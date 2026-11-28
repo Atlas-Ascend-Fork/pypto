@@ -149,9 +149,9 @@ CallPtr OpRegistry::Create(const std::string& opName, const std::vector<ExprPtr>
     PRO_IR_CHECK(ExternalError::KEY_ERROR, it != registry_.end()) << "Operator '" + opName + "' not found in registry";
 
     const auto& entry = it->second;
-    const auto normalized = NormalizeKwargs(kwargs);
 
     // Validate kwargs against allowed attributes (stored in Op)
+    const auto normalized = NormalizeKwargs(kwargs);
     if (!normalized.empty()) {
         OpPtr op = entry.GetOp();
         const auto& allowedKwargs = op->GetAttrs();

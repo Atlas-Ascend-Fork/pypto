@@ -23,6 +23,7 @@
 #include <vector>
 
 #include "core/any_cast.h"
+#include "core/common.h"
 #include "core/dtype.h"
 #include "core/logging.h"
 #include "ir/core.h"
@@ -265,7 +266,7 @@ const char* LayoutToPythonName(Layout layout)
 {
     const char* full = EnumToString(layout);
     const char* sep = std::strstr(full, "::");
-    return sep ? sep + 2 : full; // NOLINT: length of "::" separator
+    return sep ? sep + NUM_VALUE_2 : full; // NOLINT: length of "::" separator
 }
 
 static void PrintKwargValue(std::ostream& stream, const std::string& prefix, const std::string& key,

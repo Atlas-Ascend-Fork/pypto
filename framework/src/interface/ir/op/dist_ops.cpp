@@ -482,9 +482,9 @@ TypePtr DeduceDistBufferChannelType(const std::vector<ExprPtr>& args,
     }
     PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, hasAddr && hasBytes)
         << "dist.buffer_channel requires the 'buf_addr' and 'buf_bytes' keywords";
-    PRO_IR_CHECK(ExternalError::INVALID_VAL, bufAddr >= 0 && bufAddr % 64 == 0)
+    PRO_IR_CHECK(ExternalError::INVALID_VAL, bufAddr >= 0 && bufAddr % NUM_VALUE_64 == 0)
         << "dist.buffer_channel buf_addr must be a non-negative 64-byte aligned address, but got " << bufAddr;
-    PRO_IR_CHECK(ExternalError::INVALID_VAL, bufBytes >= 128 && bufBytes % 64 == 0)
+    PRO_IR_CHECK(ExternalError::INVALID_VAL, bufBytes >= NUM_VALUE_128 && bufBytes % NUM_VALUE_64 == 0)
         << "dist.buffer_channel buf_bytes must be a 64-byte multiple of at least 128, but got " << bufBytes;
     // Opaque handle: an int64 the frontend guarantees is a buffer-channel token.
     return std::make_shared<ScalarType>(DataType::INT64);
