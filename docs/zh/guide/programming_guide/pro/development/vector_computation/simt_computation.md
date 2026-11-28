@@ -284,6 +284,10 @@ load（MTE2） → MTE2/V同步 → SIMD或SIMT计算（V）→ V/MTE3同步 →
 
 需要在Warp内查询线程状态、交换数据或进行归约时，可使用[Warp API](../../../../../api/pro_api/SIMT-API/warp/index.md)。Warp接口的参与线程、来源Lane及数据类型须满足各接口约束，不能用Warp内协作代替整个Thread Block的同步。
 
+### 协作组与组内通信
+
+协作组可按不同范围组织线程协作。当前支持ThreadBlock、ThreadBlockTile、CoalescedGroup和GridGroup四种协作组，使用方式见[协作组简介](../../../../../api/pro_api/SIMT-API/cooperative_groups/cooperative_groups_intro.md)。
+
 ### 数学函数与类型转换
 
 SIMT函数可以使用公共Scalar表达式，还提供以下常用功能，此处仅列举部分接口：

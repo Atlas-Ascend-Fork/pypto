@@ -7,6 +7,7 @@
 execution/index
 synchronization/index
 warp/index
+cooperative_groups/index
 scalar_compute/index
 atomic/index
 ```

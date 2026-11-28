@@ -27,3 +27,4 @@
 | **WQE** | 工作队列元素（Work Queue Element），提交给通信引擎的一次请求描述，用于描述一次数据传输或原子操作。 |
 | **WQEBB** | WQE基本块（WQE Basic Block），工作队列中64字节的槽位。一个WQE由一个或多个WQEBB组成，带通知的写操作和原子操作各占两个WQEBB。 |
 | **CQE** | 完成队列元素（Completion Queue Element），通信引擎上报请求完成的记录。Channel中每个WQE产生一个CQE；BufferChannel的整个批次只产生一个CQE，供drain等待完成。 |
+| **协作组（Cooperative Groups）** | 用于组织SIMT线程协作的线程组。线程可以通过组对象查询组信息，并执行该组支持的同步、数据交换等操作。 |
