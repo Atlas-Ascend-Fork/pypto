@@ -357,7 +357,7 @@ JSON文件解析失败，内容不符合JSON语法规范。
    ```
 
 3. 检查任务依赖图中是否存在循环依赖或资源竞争。
-4. 若问题仍未解决，请访问社区提交[Issue](https://gitcode.com/cann/pypto/issues)。
+4. 若问题仍未解决，请提交[Issue](https://gitcode.com/cann/pypto/issues)。
 
 ## F94001 NO_SO_EXISTS
 
@@ -495,4 +495,4 @@ NA
 
 **处理方式**
 
-1. 请访问社区提交[Issue](https://gitcode.com/cann/pypto/issues)。
+1. 请提交[Issue](https://gitcode.com/cann/pypto/issues)。

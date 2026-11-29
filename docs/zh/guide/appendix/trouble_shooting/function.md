@@ -206,4 +206,4 @@
 
 **处理方式：**
 
-- 请访问社区提交[Issue](https://gitcode.com/cann/pypto/issues)。
+- 请提交[Issue](https://gitcode.com/cann/pypto/issues)。

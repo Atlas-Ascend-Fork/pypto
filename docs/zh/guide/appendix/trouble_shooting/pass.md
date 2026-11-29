@@ -232,7 +232,7 @@ Operation嵌套层级超过框架限制。
 
 1. 检查报错Operation所在嵌套结构是否过深。
 2. 简化嵌套层级，或拆分为多个合法的中间步骤。
-3. 若问题仍未解决，请访问社区提交[Issue](https://gitcode.com/cann/pypto/issues)。
+3. 若问题仍未解决，请提交[Issue](https://gitcode.com/cann/pypto/issues)。
 
 ## F41006 OP_SEQUENCE_ERROR
 
@@ -250,7 +250,7 @@ Operation序列包含当前pass或后端执行不支持的操作组合。
 
 1. 根据报错位置检查相邻Operation的组合是否合法。
 2. 调整Operation顺序或拆分不支持的组合。
-3. 若问题仍未解决，请访问社区提交[Issue](https://gitcode.com/cann/pypto/issues)。
+3. 若问题仍未解决，请提交[Issue](https://gitcode.com/cann/pypto/issues)。
 
 ## F42000 FUNCTION_GRAPH_STRUCTURE
 

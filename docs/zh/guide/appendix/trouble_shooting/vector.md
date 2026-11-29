@@ -36,7 +36,7 @@ Vector入参非法错误，如参数取值、维度、格式等不满足约束�
    out = pypto.add(a, b)
    ```
 
-2. 若问题仍未解决，请访问社区提交[Issue](https://gitcode.com/cann/pypto/issues)。
+2. 若问题仍未解决，请提交[Issue](https://gitcode.com/cann/pypto/issues)。
 
 ## FC0001 ERR_PARAM_DTYPE_UNSUPPORTED
 
@@ -73,7 +73,7 @@ Vector入参数据类型不支持：使用了当前算子或硬件不支持的dt
    out = pypto.sin(x)
    ```
 
-2. 若问题仍未解决，请访问社区提交[Issue](https://gitcode.com/cann/pypto/issues)。
+2. 若问题仍未解决，请提交[Issue](https://gitcode.com/cann/pypto/issues)。
 
 ## FC0002 ERR_PARAM_SHAPE_DIM_UNSUPPORTED
 
@@ -112,7 +112,7 @@ Vector入参Shape维度不支持：输入输出Tensor的维度数不在算子支
    out = pypto.pow(a, b)
    ```
 
-2. 若问题仍未解决，请访问社区提交[Issue](https://gitcode.com/cann/pypto/issues)。
+2. 若问题仍未解决，请提交[Issue](https://gitcode.com/cann/pypto/issues)。
 
 ## FC0003 ERR_PARAM_COUNT_INVALID
 
@@ -127,7 +127,7 @@ Vector入参操作数（operand）个数非法：算子在执行或输出shape�
 **处理方式**
 
 1. 对照打屏日志中的操作数期望个数，查阅对应算子文档（如[pypto.scatter_](../../../api/tensor_api/operation/pypto-scatter_.md)、[pypto.concat](../../../api/tensor_api/operation/pypto-concat.md)、[pypto.where](../../../api/tensor_api/operation/pypto-where.md)）确认输入输出个数与调用方式匹配。
-2. 若调用方式正确仍报此错（疑似框架内部接线问题），请访问社区提交[Issue](https://gitcode.com/cann/pypto/issues)。
+2. 若调用方式正确仍报此错（疑似框架内部接线问题），请提交[Issue](https://gitcode.com/cann/pypto/issues)。
 
 ## FC1000 ERR_CONFIG_TILE
 
@@ -193,7 +193,7 @@ Vector切分（Tile）配置非法。
    # 输出：[4, 16]
    ```
 
-4. 若问题仍未解决，请访问社区提交[Issue](https://gitcode.com/cann/pypto/issues)。
+4. 若问题仍未解决，请提交[Issue](https://gitcode.com/cann/pypto/issues)。
 
 ## FC1001 ERR_CONFIG_ALIGNMENT
 
@@ -223,7 +223,7 @@ Vector对齐约束不满足：地址或shape未按硬件要求对齐。
    out = pypto.amax(x, -1, True)
    ```
 
-2. 若问题仍未解决，请访问社区提交[Issue](https://gitcode.com/cann/pypto/issues)。
+2. 若问题仍未解决，请提交[Issue](https://gitcode.com/cann/pypto/issues)。
 
 ## FC2000 ERR_RUNTIME_NULLPTR
 
@@ -246,7 +246,7 @@ NA
    out = pypto.add(a, b)
    ```
 
-2. 若问题仍未解决，请访问社区提交[Issue](https://gitcode.com/cann/pypto/issues)。
+2. 若问题仍未解决，请提交[Issue](https://gitcode.com/cann/pypto/issues)。
 
 ## FC2001 ERR_RUNTIME_LOGIC
 
@@ -264,4 +264,4 @@ NA
 
 2. 检查核心计算逻辑的前置条件（如TileShape设置、上下文与配置句柄初始化）是否满足。
 
-3. 若问题仍未解决，请访问社区提交[Issue](https://gitcode.com/cann/pypto/issues)。
+3. 若问题仍未解决，请提交[Issue](https://gitcode.com/cann/pypto/issues)。

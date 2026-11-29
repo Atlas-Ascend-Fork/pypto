@@ -1,4 +1,4 @@
-# 目录文件维护要求
+# PyPTO目录文件维护要求
 
 适用范围：涉及文档文件新增、删除、移动、重命名，或修改 `index.md` / `index_hiascend.md` / toctree / 图片资源的 PR。
 

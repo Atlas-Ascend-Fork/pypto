@@ -46,7 +46,7 @@ Tile图切分阶段，在为MMAD（矩阵乘累加）操作设置属性时，输
 
 2. 在output目录下使用pto-toolkit打开dump的计算图，定位到报错的Conv Operation或Conv_backward_input/Conv_backward_filter Operation节点，检查其输入tensor和输出tensor是否均存在且非空。
 3. 若为动态shape场景，检查`pypto.view`的offset和shape参数是否合法，确认view后的子tensor能正确传递到`pypto.conv`或`pypto.conv_backward_input`/`pypto.conv_backward_filter`。
-4. 若上述排查均未发现问题，请按CONV组件提issue或问题单，附带完整报错日志、dump计算图与复现用例。
+4. 若上述排查均未发现问题，请按CONV组件提交[Issue](https://gitcode.com/cann/pypto/issues)，附带完整报错日志、dump计算图与复现用例。
 
 ## FC6202 EXPANDFUNC_TENSOR_ATTR_GET_FAILED
 
@@ -73,7 +73,7 @@ Tile图切分阶段，在为MMAD（矩阵乘累加）操作设置属性时，输
 1. 确认运行芯片型号，检查是否走了NZ2NZ路径（`ConstructTensorGraphNZ2NZ`）。
 2. 开启编译debug模式dump计算图，卷积正向：在dump图中搜索Conv Operation节点，检查其属性列表是否包含`ori_fmap_shape`和`ori_weight_shape`；卷积反向输入：在dump图中搜索Conv_backward_input Operation节点，检查其属性列表是否包含`ori_gradOutput_shape`和`ori_weight_shape`；卷积反向权重：在dump图中搜索Conv_backward_filter Operation节点，检查其属性列表是否包含`ori_gradOutput_shape`和`ori_input_shape`。
 3. 确认Operation是否通过标准`pypto.conv`、`pypto.conv_backward_input`或者`pypto.conv_backward_filter`接口构造，若使用了自定义Pass修改Conv节点，检查是否误删了shape属性。
-4. 若上述排查均未发现问题，请按CONV组件提issue或问题单，附带完整报错日志、芯片型号信息与复现用例。
+4. 若上述排查均未发现问题，请按CONV组件提交[Issue](https://gitcode.com/cann/pypto/issues)，附带完整报错日志、芯片型号信息与复现用例。
 
 ## FC6203 EXPANDFUNC_TILE_OP_NULLPTR
 
@@ -107,7 +107,7 @@ Tile图切分阶段，Tile图新生成的节点出现空指针，包括：当前
 1. 确认`pypto.conv`、`pypto.conv_backward_input`或者`pypto.conv_backward_filter`调用位于`@pypto.frontend.jit`装饰的函数内部，不能在普通Python函数中直接调用。
 2. 若使用了bias，确认`extend_params['bias_tensor']`传入的是有效的Tensor对象，而非None。
 3. 开启编译debug模式dump计算图，检查Tile图展开后各节点的tensor连接关系是否完整。
-4. 若上述排查均未发现问题，请按CONV组件提issue或问题单，附带完整报错日志与复现用例。
+4. 若上述排查均未发现问题，请按CONV组件提交[Issue](https://gitcode.com/cann/pypto/issues)，附带完整报错日志与复现用例。
 
 ## FC6204 EXPANDFUNC_PARAMS_INVALID
 
@@ -132,7 +132,7 @@ Tile图切分阶段，Conv Operation或Conv_backward_input Operation的输入操
 1. 开启编译debug模式dump计算图，在dump图中定位报错的Conv Operation或Conv_backward_input Operation节点，检查其输入边的数量和类型。
 2. 确认输入操作数数量与`hasBias`标记一致：无bias时操作数为2，有bias时操作数为3。
 3. 若使用了自定义Pass，检查是否误修改了Conv Operation或Conv_backward_input Operation的输入边。
-4. 若上述排查均未发现问题，请按CONV组件提issue或问题单，附带完整报错日志、dump计算图与复现用例。
+4. 若上述排查均未发现问题，请按CONV组件提交[Issue](https://gitcode.com/cann/pypto/issues)，附带完整报错日志、dump计算图与复现用例。
 
 ## FC6205 EXPANDFUNC_INNER_STATUS_FAILED
 
@@ -146,7 +146,7 @@ NA
 
 **处理方式**
 
-1. 此错误码为预留码，当前版本未使用。若遇到此报错，请按CONV组件提issue或问题单，附带完整报错日志与复现用例。
+1. 此错误码为预留码，当前版本未使用。若遇到此报错，请按CONV组件提交[Issue](https://gitcode.com/cann/pypto/issues)，附带完整报错日志与复现用例。
 
 ## FC6301 CODEGEN_GET_ATTR_FAILED
 
@@ -172,7 +172,7 @@ Codegen代码生成阶段，获取Conv TileOp或Conv_backward_input/Conv_backwar
 1. 开启编译debug模式dump计算图，在dump图中定位到Conv或Conv_backward_input/Conv_backward_filter的Load（CopyIn）/Store（CopyOut）操作节点，检查其属性是否包含`COPY_IN_MODE`/`COPY_OUT_MODE`。
 2. 检查是否使用了自定义Pass修改了Conv或Conv_backward_input/Conv_backward_filter的Load/Store节点，确认属性未被误删。
 3. 在生成的kernel代码文件（`kernel_aicore`目录下的`TENSOR***.cpp`）中搜索对应的TileOp调用，确认参数是否完整。
-4. 若上述排查均未发现问题，请按Codegen组件提issue或问题单，附带完整报错日志、dump计算图与复现用例。
+4. 若上述排查均未发现问题，请按Codegen组件提交[Issue](https://gitcode.com/cann/pypto/issues)，附带完整报错日志、dump计算图与复现用例。
 
 ## FC6302 CODEGEN_CHECK_ATTR_INVALID
 
@@ -200,7 +200,7 @@ Codegen代码生成阶段，Conv TileOp或Conv_backward_input/Conv_backward_filt
 1. 开启编译debug模式dump计算图，在dump图中定位到Conv或Conv_backward_input/Conv_backward_filter的Load/Store操作节点，检查`COPY_IN_MODE`/`COPY_OUT_MODE`/`CUT_W`属性值是否合法。
 2. CopyInMode合法值：`ND2NZ`（1）、`NZ2NZ`（2）、`DN2NZ`（3）；CopyOutMode合法值：`NZ2ND`（0）、`NZ2NZ`（1）、`NZ2DN`（3）。
 3. 确认Tile图展开流程未被自定义Pass干扰，这些属性由框架根据输入tensor格式和芯片型号自动推导。
-4. 若上述排查均未发现问题，请按Codegen组件提issue或问题单，附带完整报错日志、dump计算图与复现用例。
+4. 若上述排查均未发现问题，请按Codegen组件提交[Issue](https://gitcode.com/cann/pypto/issues)，附带完整报错日志、dump计算图与复现用例。
 
 ## FC6303 CODEGEN_CHECK_DIM_INVALID
 
@@ -230,7 +230,7 @@ Codegen代码生成阶段，Conv或Conv_backward_input/Conv_backward_filter Tile
 2. 确认shape维度与卷积类型匹配：1D conv对应3维（NCL），2D conv对应4维（NCHW），3D conv对应5维（NCDHW）。
 3. 若为动态shape场景，检查`pypto.view`构造的子tensor shape维度是否与原始输入一致。
 4. 检查生成的kernel代码文件（`kernel_aicore`目录下），确认TileOp调用的shape/offset参数维度正确。
-5. 若上述排查均未发现问题，请按Codegen组件提issue或问题单，附带完整报错日志、dump计算图与复现用例。
+5. 若上述排查均未发现问题，请按Codegen组件提交[Issue](https://gitcode.com/cann/pypto/issues)，附带完整报错日志、dump计算图与复现用例。
 
 ## FC6401 TILEOP_TENSOR_FORMAT_FAILED
 
@@ -256,7 +256,7 @@ TileOp阶段，tensor硬件FORMAT校验失败。Conv或Conv_backward_input/Conv_
 1. 此错误码对应的校验为编译期`static_assert`，会在kernel代码编译阶段报错。在生成的kernel代码文件（`kernel_aicore`目录下）中搜索`TLoadConv`/`TStoreConv`调用，检查传入的tensor类型声明。
 2. 确认Load操作的dst tensor声明为L1 Buffer类型（如`ConvTile<TileType::Mat, ..., Hardware::L1>`），src为GM类型。
 3. 确认Store操作的src tensor声明为L0C Buffer类型，dst为GM类型。
-4. 若未修改Tile图展开逻辑但仍出现此报错，请按CONV组件提issue或问题单，附带kernel代码文件与复现用例。
+4. 若未修改Tile图展开逻辑但仍出现此报错，请按CONV组件提交[Issue](https://gitcode.com/cann/pypto/issues)，附带kernel代码文件与复现用例。
 
 ## FC6402 TILEOP_SHAPE_SIZE_FAILED
 
@@ -281,7 +281,7 @@ TileOp阶段，L0C Buffer tensor的shape size校验失败。Store操作要求L0C
 1. 此错误码对应的校验为编译期`static_assert`。在生成的kernel代码文件中搜索`TStoreConv`调用，检查L0C Buffer tensor的shape声明。
 2. 确认L0C Buffer tensor的shape为2维，即`（M, N）`。
 3. 开启编译debug模式dump计算图，在dump图中检查MMAD输出到Store操作的L0C Buffer tensor节点shape。
-4. 若上述排查均未发现问题，请按CONV组件提issue或问题单，附带kernel代码文件与复现用例。
+4. 若上述排查均未发现问题，请按CONV组件提交[Issue](https://gitcode.com/cann/pypto/issues)，附带kernel代码文件与复现用例。
 
 ## FC6403 TILEOP_STC_SHAPE_INVALID
 
@@ -304,7 +304,7 @@ TileOp阶段，static shape（编译期常量shape）校验非法。Conv或Conv_
 1. 检查`pypto.set_conv_tile_shapes`或`pypto.set_convbp_tile_shapes`设置的TileShape各维度值是否均为正整数。
 2. 确认TileShape中需要为编译期常量的维度（如`tileN`、`tileWout`等）在动态shape场景下使用了`pypto.symbolic_scalar`正确声明。
 3. 开启编译debug模式，查看编译日志中TileShape的展开结果是否合法。
-4. 若上述排查均未发现问题，请按CONV组件提issue或问题单，附带完整报错日志与复现用例。
+4. 若上述排查均未发现问题，请按CONV组件提交[Issue](https://gitcode.com/cann/pypto/issues)，附带完整报错日志与复现用例。
 
 ## FC6404 TILEOP_INDEX_INVALID
 
@@ -329,4 +329,4 @@ TileOp阶段，获取shape/stride的index校验非法。shape/stride访问index�
 1. 此错误码对应的校验为编译期`static_assert`。检查报错对应的TileOp调用，确认传入的index参数是否合法（须 < 5）。
 2. 开启编译debug模式dump计算图，检查Conv或Conv_backward_input Load/Store节点的tensor shape维度是否与卷积类型匹配（2D 卷积为4维+pad=5维，3D 卷积为5维+pad=6维内部处理）。
 3. 确认卷积类型判断正确：1D 卷积输入为3维，2D 卷积输入为4维，3D 卷积输入为5维。
-4. 若上述排查均未发现问题，请按CONV组件提issue或问题单，附带kernel代码文件与复现用例。
+4. 若上述排查均未发现问题，请按CONV组件提交[Issue](https://gitcode.com/cann/pypto/issues)，附带kernel代码文件与复现用例。

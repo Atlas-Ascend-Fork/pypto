@@ -13,7 +13,7 @@ NA
 **处理方式**
 
 1. 查阅[pypto.matmul](../../../api/tensor_api/operation/pypto-matmul.md)、[pypto.scaled_mm](../../../api/tensor_api/operation/pypto-scaled_mm.md)文档确认输入输出满足要求。
-2. 若问题仍未解决，请访问社区提交[Issue](https://gitcode.com/cann/pypto/issues)。
+2. 若问题仍未解决，请提交[Issue](https://gitcode.com/cann/pypto/issues)。
 
 ## FC3001 ERR_PARAM_MISMATCH
 
@@ -28,7 +28,7 @@ NA
 **处理方式**
 
 1. 查阅[pypto.matmul](../../../api/tensor_api/operation/pypto-matmul.md)、[pypto.scaled_mm](../../../api/tensor_api/operation/pypto-scaled_mm.md)文档确认输入输出满足要求。
-2. 若问题仍未解决，请访问社区提交[Issue](https://gitcode.com/cann/pypto/issues)。
+2. 若问题仍未解决，请提交[Issue](https://gitcode.com/cann/pypto/issues)。
 
 ## FC3002 ERR_PARAM_UNSUPPORTED
 
@@ -43,7 +43,7 @@ Matmul内部入参不支持：框架内部使用了不支持的参数组合。
 **处理方式**
 
 1. 查阅[pypto.matmul](../../../api/tensor_api/operation/pypto-matmul.md)、[pypto.scaled_mm](../../../api/tensor_api/operation/pypto-scaled_mm.md)文档确认输入输出满足要求。
-2. 若问题仍未解决，请访问社区提交[Issue](https://gitcode.com/cann/pypto/issues)。
+2. 若问题仍未解决，请提交[Issue](https://gitcode.com/cann/pypto/issues)。
 
 ## FC5000 ERR_RUNTIME_NULLPTR
 
@@ -66,7 +66,7 @@ NA
    out = pypto.matmul(a, b, pypto.DT_FP16)
    ```
 
-2. 若问题仍未解决，请访问社区提交[Issue](https://gitcode.com/cann/pypto/issues)。
+2. 若问题仍未解决，请提交[Issue](https://gitcode.com/cann/pypto/issues)。
 
 ## FC5002 ERR_RUNTIME_LOGIC
 
@@ -82,4 +82,4 @@ Matmul运行时逻辑异常：前置校验未通过或计算流程进入异常�
 **处理方式**
 
 1. 查阅[pypto.matmul](../../../api/tensor_api/operation/pypto-matmul.md)、[pypto.scaled_mm](../../../api/tensor_api/operation/pypto-scaled_mm.md)文档确认输入输出满足要求。
-2. 若问题仍未解决，请访问社区提交[Issue](https://gitcode.com/cann/pypto/issues)。
+2. 若问题仍未解决，请提交[Issue](https://gitcode.com/cann/pypto/issues)。
