@@ -35,6 +35,7 @@ from pypto._utils import (
 )
 from pypto.cost_model import _cost_model_run_once_data_from_host
 from pypto.error import FeError, _catch_and_wrap_error
+from pypto.frontend import litenpu_kernel_cache
 from pypto.frontend.parser.diagnostics import Source
 from pypto.frontend.parser.parser import NestedFunctionMarker, Parser
 from pypto.logging import log_debug
@@ -695,11 +696,14 @@ class JitCallableWrapper:
         """Build this kernel to a device object file and return its path.
 
         Parses ``*args``/``**kwargs`` the same way ``__call__`` does and compiles under a ``jit_scope``.
+        When the on-disk cache hits for this LiteNPU build, the returned path is the cached object
+        file (a same-named ``.json`` sits beside it). Otherwise it is the single object file under
+        ``LogTopFolder()/kernel_aicore``.
 
         Returns
         -------
         Path
-            The single object file the backend emitted under ``LogTopFolder()/kernel_aicore``.
+            Cached ``.o`` on a disk-cache hit, otherwise the object just emitted.
 
         Raises
         ------
@@ -717,6 +721,11 @@ class JitCallableWrapper:
             )
             with pypto.options("jit_scope"):
                 self._set_config_option()
+                cache = litenpu_kernel_cache.cache_hit(
+                    self, in_tensors, input_tensor_defs, non_tensor_values
+                )
+                if cache:
+                    return litenpu_kernel_cache.cache_get(cache)
                 pypto_impl.DeviceInit()
                 self.compile(pto_tensors)
 
@@ -728,10 +737,13 @@ class JitCallableWrapper:
             if len(matches) != 1:
                 raise RuntimeError(
                     f"Expected exactly 1 kernel object (*.o) under {output_path}, found {len(matches)}: "
-                    f"{sorted(m.name for m in matches)}. This deploy entry supports single-object kernels only - "
-                    f"a partitioned (cloud-soc) or control-flow kernel produces several objects and cannot be "
-                    f"deployed through this path."
+                    f"{sorted(m.name for m in matches)}. This deploy entry supports "
+                    f"single-object kernels only - a partitioned (cloud-soc) or control-flow kernel "
+                    f"produces several objects and cannot be deployed through this path."
                 )
+            # Store only after the single-object check. Moving it above would persist a
+            # partitioned or control-flow kernel that this entry refuses to deploy.
+            litenpu_kernel_cache.cache_insert(cache, matches[0])
             return matches[0]
 
     def _check_input_defs_match_tensors(self, in_tensors: list, input_tensor_defs: list[pypto.Tensor]) -> None:
