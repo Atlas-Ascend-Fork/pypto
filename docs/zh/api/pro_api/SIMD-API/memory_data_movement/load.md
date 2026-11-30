@@ -114,6 +114,8 @@ pypto_pro.language.load(
     - 如果循环使用`S_step = M_TILE // G`推进S轴，仍需保证`M_TILE % G == 0`，否则相邻窗口会重叠。
     单次load支持部分矩阵，并不意味着上述循环能够正确覆盖整个Tensor。
 
+- 普通ND Tensor搬入UB或L1 Buffer时，连续搬运轴的stride必须为1。
+
 ## 返回值说明
 
 无。
