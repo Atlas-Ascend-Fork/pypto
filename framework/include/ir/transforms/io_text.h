@@ -680,6 +680,20 @@ static inline const npu::tile_fwk::BiMap<npu::tile_fwk::DataType>& GetTileFwkDat
     return dict;
 }
 
+static inline const npu::tile_fwk::BiMap<npu::tile_fwk::TileOpFormat>& GetTileOpFormatDict()
+{
+    using npu::tile_fwk::TileOpFormat;
+    static npu::tile_fwk::BiMap<TileOpFormat> dict{{
+        {TileOpFormat::TILEOP_ND, "TILEOP_ND"},
+        {TileOpFormat::TILEOP_NZ, "TILEOP_NZ"},
+        {TileOpFormat::TILEOP_NC1HWC0, "TILEOP_NC1HWC0"},
+        {TileOpFormat::TILEOP_NDC1HWC0, "TILEOP_NDC1HWC0"},
+        {TileOpFormat::TILEOP_FRACTAL_Z, "TILEOP_FRACTAL_Z"},
+        {TileOpFormat::TILEOP_FRACTAL_Z_3D, "TILEOP_FRACTAL_Z_3D"},
+    }};
+    return dict;
+}
+
 static inline const npu::tile_fwk::BiMap<npu::tile_fwk::SymbolicOpcode>& GetSymbolicOpcodeDict()
 {
     using npu::tile_fwk::SymbolicOpcode;

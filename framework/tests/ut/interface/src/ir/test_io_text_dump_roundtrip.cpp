@@ -911,5 +911,40 @@ TEST_F(IoTextDumpRoundTripTest, NonFiniteScalarAttrRoundTrip)
     EXPECT_EQ(TextDump(reloaded), fromFile);
 }
 
+TEST_F(IoTextDumpRoundTripTest, RawTensorRoundTrip)
+{
+    const auto path = std::filesystem::path(IO_TEXT_TEST_DATA_DIR) / "rawtensor_format.pypto";
+    std::ifstream in(path);
+    ASSERT_TRUE(in.good()) << path;
+    std::stringstream buffer;
+    buffer << in.rdbuf();
+    std::string error;
+    auto program = TextLoadProgram(buffer.str(), error);
+    ASSERT_NE(program, nullptr) << error;
+    auto func = program->functions_.at("rawtensor");
+    ASSERT_EQ(func->params_.size(), 2u);
+    auto weight = std::dynamic_pointer_cast<const npu::tile_fwk::LogicalTensor>(func->params_[0]);
+    auto alias = std::dynamic_pointer_cast<const npu::tile_fwk::LogicalTensor>(func->params_[1]);
+    ASSERT_NE(weight, nullptr);
+    ASSERT_NE(alias, nullptr);
+    ASSERT_NE(weight->tensor, nullptr);
+    ASSERT_NE(alias->tensor, nullptr);
+    EXPECT_EQ(weight->tensor.get(), alias->tensor.get());
+    EXPECT_EQ(weight->tensor->format, npu::tile_fwk::TileOpFormat::TILEOP_NZ);
+
+    auto seq = std::dynamic_pointer_cast<const SeqStmts>(func->body_);
+    ASSERT_NE(seq, nullptr);
+    std::shared_ptr<const npu::tile_fwk::LogicalTensor> viewOut;
+    for (const auto& stmt : seq->stmts_) {
+        auto tensorStmt = std::dynamic_pointer_cast<const TensorOpStmt>(stmt);
+        if (tensorStmt != nullptr && !tensorStmt->result_.empty() && tensorStmt->result_[0]->name_ == "0_3") {
+            viewOut = std::dynamic_pointer_cast<const npu::tile_fwk::LogicalTensor>(tensorStmt->result_[0]);
+        }
+    }
+    ASSERT_NE(viewOut, nullptr);
+    ASSERT_NE(viewOut->tensor, nullptr);
+    EXPECT_TRUE(viewOut->tensor->symbol.empty());
+}
+
 } // namespace ir
 } // namespace pypto

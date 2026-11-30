@@ -544,6 +544,8 @@ bool IRTextParser::SetTensorAttrDict(const VarPtr& var, const std::map<std::stri
             SetValue(values.dtype, value);
         } else if (key == "shape") {
             SetValue(values.shape, value);
+        } else if (key == "rawshape") {
+            SetValue(values.rawShape.emplace(), value);
         } else if (key == "offset") {
             SetValue(values.offset, value);
         } else if (key == "dynvalidshape") {
@@ -554,29 +556,35 @@ bool IRTextParser::SetTensorAttrDict(const VarPtr& var, const std::map<std::stri
             SetValue(values.dynOffset, value);
         } else if (key == "memId") {
             values.memId = static_cast<int>(AnyCast<int64_t>(value));
+        } else if (key == "format") {
+            values.format.emplace(
+                GetTileOpFormatDict().Find(AnyCast<std::string>(value), npu::tile_fwk::TileOpFormat::TILEOP_ND));
         } else {
             Error("unknown logical tensor attr: #" + key);
             return false;
         }
     }
-    t->tensor->datatype = values.dtype;
-    t->tensor->rawshape = values.shape;
-    if (values.memId >= 0 && t->tensor != nullptr) {
-        t->tensor->memoryId = values.memId;
-    }
-    t->shape = values.shape;
-    t->oriShape = values.shape;
-    t->offset = values.offset.empty() ? npu::tile_fwk::Offset(values.shape.size(), 0) : values.offset;
-    t->dynValidShape_ = values.dynValidShape;
-    t->dynOffset_ = values.dynOffset;
-    // Prefer the symbolic raw shape; fall back to the concrete #shape for legacy text.
     if (t->tensor != nullptr) {
+        t->tensor->datatype = values.dtype;
+        t->tensor->rawshape = values.rawShape.has_value() ? *values.rawShape : values.shape;
+        if (values.format.has_value()) {
+            t->tensor->format = *values.format;
+        }
+        if (values.memId >= 0) {
+            t->tensor->memoryId = values.memId;
+        }
+        // Prefer the symbolic raw shape; fall back to the concrete #shape for legacy text.
         if (!values.dynRawShape.empty()) {
             t->tensor->UpdateDynRawShape(values.dynRawShape);
         } else if (t->tensor->GetDynRawShape().empty() && !values.shape.empty()) {
             t->tensor->UpdateDynRawShape(npu::tile_fwk::SymbolicScalar::FromConcrete(values.shape));
         }
     }
+    t->shape = values.shape;
+    t->oriShape = values.shape;
+    t->offset = values.offset.empty() ? npu::tile_fwk::Offset(values.shape.size(), 0) : values.offset;
+    t->dynValidShape_ = values.dynValidShape;
+    t->dynOffset_ = values.dynOffset;
     return true;
 }
 

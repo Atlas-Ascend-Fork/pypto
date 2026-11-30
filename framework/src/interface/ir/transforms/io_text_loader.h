@@ -292,6 +292,8 @@ protected:
         std::vector<npu::tile_fwk::SymbolicScalar> dynRawShape;
         std::vector<npu::tile_fwk::SymbolicScalar> dynOffset;
         int memId = -1;
+        std::optional<npu::tile_fwk::TileOpFormat> format;
+        std::optional<std::vector<int64_t>> rawShape;
     };
     bool SetTensorAttrDict(const VarPtr& var, const std::map<std::string, std::any>& attrDict);
     bool SetFunctionAttrDict(const FunctionPtr& func, const std::map<std::string, std::any>& attrDict);
@@ -304,6 +306,7 @@ private:
     size_t cur_ = 0;
     size_t functionStart_ = 0;
     std::unordered_map<std::string, VarPtr> symtab_;
+    std::unordered_map<int, std::shared_ptr<npu::tile_fwk::RawTensor>> rawByMagic_;
     IRTextParserSuccessPtr success_;
     std::string errorMsg_;
     size_t errorPos_ = 0;
