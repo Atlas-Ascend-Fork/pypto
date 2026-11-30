@@ -20,6 +20,7 @@
 #include "interface/utils/operator_tracer.h"
 #include "passes/pass_utils/pass_utils.h"
 #include "tilefwk/error_code.h"
+#include "tilefwk/platform.h"
 #include "tilefwk/tilefwk_op.h"
 #include "tensor_transformation.h"
 
@@ -227,60 +228,91 @@ void TileReduceNew(Function& function, const TileShape& tileShape, const std::st
     }
 }
 
+static void LowerWholeLastAxisArgReduce(Function& function, const std::string& op, const LogicalTensorPtr& in,
+                                        const LogicalTensorPtr& result, int axis,
+                                        const std::vector<SymbolicScalar>& validShape)
+{
+    const auto dtype = in->Datatype();
+    const auto indexDtype = dtype == DT_FP32 ? DT_INT32 : DT_INT16;
+    // Preserve the existing A5 whole-tile graph until its native NaN behavior is addressed.
+    const bool preserveA5Graph = Platform::Instance().GetSoc().GetNPUArch() == NPUArch::DAV_3510;
+    const bool directIndex = indexDtype == DT_INT32 && !preserveA5Graph;
+    auto value = std::make_shared<LogicalTensor>(function, dtype, result->shape, validShape);
+    auto index = directIndex ? result :
+                               std::make_shared<LogicalTensor>(function, indexDtype, result->shape, validShape);
+    const auto rank = in->shape.size();
+    auto scratchShape = rank == 1 ? in->shape : Shape{in->shape[rank - 2], in->shape.back()};
+    auto scratch = std::make_shared<LogicalTensor>(function, dtype, scratchShape, validShape);
+    auto input = in->View(function, in->shape, Offset(rank, 0));
+    auto& reduce = function.AddOperation(FindOpcode("TILE_ROW" + op + "WITHVALUE_SINGLE"), {input},
+                                         {value, index, scratch});
+    reduce.SetAttribute(OP_ATTR_PREFIX + "AXIS", axis);
+    if (directIndex) {
+        return;
+    }
+
+    if (preserveA5Graph) {
+        auto copy = std::make_shared<LogicalTensor>(function, indexDtype, result->shape, validShape);
+        auto& add = function.AddOperation(Opcode::OP_ADDS, {index}, {copy});
+        add.SetAttribute(OpAttributeKey::scalar, Element(indexDtype, 0));
+        add.SetAttribute(OP_ATTR_PREFIX + "reverseOperand", false);
+        index = copy;
+    }
+    if (indexDtype == DT_INT16) {
+        auto fp32Index = TensorCastOperation<CastOpType::CAST>(function, index, DT_FP32);
+        auto& cast = function.AddOperation(Opcode::OP_CAST, {fp32Index}, {result});
+        cast.SetAttribute(OP_ATTR_PREFIX + "mode", CastMode::CAST_NONE);
+        cast.SetAttribute(OP_ATTR_PREFIX + "satmode", static_cast<int64_t>(SaturationMode::OFF));
+    } else {
+        auto& add = function.AddOperation(Opcode::OP_ADDS, {index}, {result});
+        add.SetAttribute(OpAttributeKey::scalar, Element(indexDtype, 0));
+        add.SetAttribute(OP_ATTR_PREFIX + "reverseOperand", false);
+    }
+}
+
 void TileArgReduce(Function& function, const TileShape& tileShape, const std::string& op, const LogicalTensorPtr& in,
                    const LogicalTensorPtr& result, int axis = -1)
 {
-    auto indexDtype = in->Datatype() == DataType::DT_FP32 ? DataType::DT_INT32 : DataType::DT_INT16;
-    axis = axis < 0 ? in->shape.size() + axis : axis;
-    auto& vecTile = tileShape.GetVecTile();
-    const bool ignoreNan = IgnoreNanForCurrentTileOp() && IsFloat(in->Datatype());
-    const auto axisTileNum = (in->shape[axis] + vecTile[axis] - 1) / vecTile[axis];
-    const bool lastAxis = static_cast<size_t>(axis) == in->shape.size() - 1;
+    const auto& vecTile = tileShape.GetVecTile();
+    const bool ignoreNan = IgnoreNanForCurrentTileOp();
+    const auto axisTileNum = CeilDiv(in->shape[axis], vecTile[axis]);
+    const bool lastAxis = static_cast<size_t>(axis) + 1 == in->shape.size();
 
-    std::vector<int64_t> tileValueShape = result->shape;
-    std::vector<int64_t> tileSourceShape = in->shape;
-    std::vector<int64_t> tileSourceOffset(tileSourceShape.size(), 0);
+    auto validShape = in->GetDynValidShape();
+    if (!validShape.empty()) {
+        validShape[axis] = SymbolicScalar(1);
+    }
+    if (!ignoreNan && lastAxis && axisTileNum == 1) {
+        LowerWholeLastAxisArgReduce(function, op, in, result, axis, validShape);
+        return;
+    }
+
+    const bool preferSignedZero = !ignoreNan && lastAxis;
+    const auto dtype = in->Datatype() == DT_BF16 ? DT_FP32 : in->Datatype();
+    auto tileSourceShape = in->shape;
+    Offset tileSourceOffset(in->shape.size(), 0);
     std::vector<LogicalTensorPtr> valueList;
     std::vector<LogicalTensorPtr> indexList;
-    std::vector<SymbolicScalar> inValidShape = in->GetDynValidShape();
-    std::vector<SymbolicScalar> argReudceValidShape;
-    if (!inValidShape.empty()) {
-        argReudceValidShape = inValidShape;
-        argReudceValidShape[axis] = SymbolicScalar(1);
-    }
-    for (int i = 0; i < in->shape[axis]; i += vecTile[axis]) {
+    for (int64_t i = 0; i < in->shape[axis]; i += vecTile[axis]) {
         tileSourceShape[axis] = std::min(vecTile[axis], in->shape[axis] - i);
         tileSourceOffset[axis] = i;
-        auto inputTile = in->View(function, tileSourceShape, tileSourceOffset);
-        auto valueTile = std::make_shared<LogicalTensor>(function, in->Datatype(), tileValueShape, argReudceValidShape);
-        auto indexTile = std::make_shared<LogicalTensor>(function, indexDtype, tileValueShape, argReudceValidShape);
-        LogicalTensors outputs{valueTile, indexTile};
-        if (!ignoreNan) {
-            std::vector<int64_t> tmpShape;
-            if (inputTile->shape.size() == 1) {
-                tmpShape = {tileSourceShape[axis]};
-            } else {
-                tmpShape = lastAxis ? std::vector<int64_t>{tileSourceShape[axis - 1], tileSourceShape[axis]} :
-                                      std::vector<int64_t>{
-                                          1, static_cast<int64_t>(REPEAT_BYTE / BytesOf(in->Datatype()) * NUM3)};
-            }
-            outputs.push_back(std::make_shared<LogicalTensor>(function, in->Datatype(), tmpShape, argReudceValidShape));
+        auto input = in->View(function, tileSourceShape, tileSourceOffset);
+        if (input->Datatype() != dtype) {
+            input = TensorCastOperation<CastOpType::CAST>(function, input, dtype);
         }
-        auto& argreduceOp = AddNanReduceOperation(
-            function, "TILE_ROW" + op + (lastAxis ? "WITHVALUE_SINGLE" : "WITHVALUE_LINE"), {inputTile}, outputs, axis);
-        argreduceOp.SetAttribute(OP_ATTR_PREFIX + "AXIS", axis);
-        if (ignoreNan) {
-            argreduceOp.SetAttribute(OP_ATTR_PREFIX + "nan_index_offset", static_cast<int64_t>(i));
-            argreduceOp.SetAttribute(OP_ATTR_PREFIX + "nan_finalize", axisTileNum == 1);
-        } else {
-            auto addsTile = std::make_shared<LogicalTensor>(function, indexDtype, tileValueShape, argReudceValidShape);
-            auto& indexUpdateOp = function.AddOperation(Opcode::OP_ADDS, {indexTile}, {addsTile});
-            indexUpdateOp.SetAttribute(OpAttributeKey::scalar, Element(indexDtype, i));
-            indexUpdateOp.SetAttribute(OP_ATTR_PREFIX + "reverseOperand", false);
-            indexTile = addsTile;
+        auto value = std::make_shared<LogicalTensor>(function, dtype, result->shape, validShape);
+        auto index = std::make_shared<LogicalTensor>(function, DT_INT32, result->shape, validShape);
+        auto& argReduceOp = AddNanReduceOperation(function,
+                                                  "TILE_ROW" + op + (lastAxis ? "WITHVALUE_SINGLE" : "WITHVALUE_LINE"),
+                                                  {input}, {value, index}, axis, !ignoreNan);
+        argReduceOp.SetAttribute(OP_ATTR_PREFIX + "AXIS", axis);
+        argReduceOp.SetAttribute(OP_ATTR_PREFIX + "nan_index_offset", i);
+        argReduceOp.SetAttribute(OP_ATTR_PREFIX + "nan_finalize", axisTileNum == 1);
+        if (preferSignedZero) {
+            argReduceOp.SetAttribute(OP_ATTR_PREFIX + "prefer_signed_zero", true);
         }
-        valueList.push_back(valueTile);
-        indexList.push_back(indexTile);
+        valueList.push_back(value);
+        indexList.push_back(index);
     }
 
     std::vector<LogicalTensorPtr> workValueList = valueList;
@@ -295,14 +327,14 @@ void TileArgReduce(Function& function, const TileShape& tileShape, const std::st
                 nextValueList.push_back(workValueList[i]);
                 nextIndexList.push_back(workIndexList[i]);
             } else {
-                auto pairValue = std::make_shared<LogicalTensor>(function, in->Datatype(), workValueList[0]->shape,
+                auto pairValue = std::make_shared<LogicalTensor>(function, dtype, workValueList[0]->shape,
                                                                  workValueList[0]->GetDynValidShape());
-                auto pairIndex = std::make_shared<LogicalTensor>(function, indexDtype, workIndexList[0]->shape,
+                auto pairIndex = std::make_shared<LogicalTensor>(function, DT_INT32, workIndexList[0]->shape,
                                                                  workIndexList[0]->GetDynValidShape());
                 auto pairOpcode = op == "ARGMAX" ? Opcode::OP_PAIRARGMAX : Opcode::OP_PAIRARGMIN;
                 AddNanSmallOperation(function, pairOpcode,
                                      {workValueList[i], workIndexList[i], workValueList[i + 1], workIndexList[i + 1]},
-                                     {pairValue, pairIndex}, currentSize == 2);
+                                     {pairValue, pairIndex}, currentSize == 2, !ignoreNan, preferSignedZero);
                 nextValueList.push_back(pairValue);
                 nextIndexList.push_back(pairIndex);
             }
@@ -311,23 +343,7 @@ void TileArgReduce(Function& function, const TileShape& tileShape, const std::st
         workIndexList = std::move(nextIndexList);
         currentSize = halfSize;
     }
-    if (ignoreNan) {
-        function.AddOperation(Opcode::OP_REGISTER_COPY, {workIndexList[0]}, {result});
-    } else if (indexDtype == DataType::DT_INT16 && result->Datatype() == DataType::DT_INT32) {
-        auto fp32Index = std::make_shared<LogicalTensor>(function, DataType::DT_FP32, result->shape,
-                                                         workIndexList[0]->GetDynValidShape());
-        auto& castToFp32 = function.AddOperation(Opcode::OP_CAST, {workIndexList[0]}, {fp32Index});
-        castToFp32.SetAttribute(OP_ATTR_PREFIX + "mode", CastMode::CAST_NONE);
-        castToFp32.SetAttribute(OP_ATTR_PREFIX + "satmode", static_cast<int64_t>(SaturationMode::OFF));
-        auto& castOp = function.AddOperation(Opcode::OP_CAST, {fp32Index}, {result});
-        castOp.SetAttribute(OP_ATTR_PREFIX + "mode", CastMode::CAST_NONE);
-        castOp.SetAttribute(OP_ATTR_PREFIX + "satmode", static_cast<int64_t>(SaturationMode::OFF));
-    } else {
-        auto& indexUpdateOp = function.AddOperation(Opcode::OP_ADDS, {workIndexList[0]}, {result});
-        indexUpdateOp.SetAttribute(OpAttributeKey::scalar, Element(indexDtype, 0));
-        indexUpdateOp.SetAttribute(OP_ATTR_PREFIX + "reverseOperand", false);
-    }
-    return;
+    function.AddOperation(Opcode::OP_REGISTER_COPY, {workIndexList[0]}, {result});
 }
 
 void ReduceSingle(size_t cur, const std::string& op, Input& input, const LogicalTensorPtr result,
@@ -372,6 +388,10 @@ void TiledReduceSingle(Function& function, const TileShape& tileShape, const std
     if (axis < 0) {
         axis = operand->shape.size() + axis;
     }
+
+    const auto& vecTile = tileShape.GetVecTile();
+    CHECK(VectorErrorCode::ERR_CONFIG_TILE, vecTile.valid() && vecTile.size() >= operand->shape.size())
+        << "Reduce requires a positive vector tile size for each input axis";
 
     // for loops before reduce axis
     TileInfo tileInfo(operand->shape, operand->offset);
@@ -436,7 +456,8 @@ static int NormalizeAndValidateReductionAxis(const Tensor& self, int axis)
 {
     CheckAxisRange(self, axis);
     auto vecTile = TileShape::Current().GetVecTile();
-    CHECK(VectorErrorCode::ERR_CONFIG_TILE, vecTile.valid()) << "TileShape is not set for reduce op";
+    CHECK(VectorErrorCode::ERR_CONFIG_TILE, vecTile.valid() && vecTile.size() >= self.GetShape().size())
+        << "Reduce requires a positive vector tile size for each input axis";
     return axis;
 }
 

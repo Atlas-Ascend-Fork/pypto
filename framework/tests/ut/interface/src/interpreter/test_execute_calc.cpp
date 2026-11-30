@@ -1295,6 +1295,71 @@ TEST_F(CalcCommonTest, ExecuteOpTopkExtractIndexBasic)
     EXPECT_EQ(outputView->Get<int32_t>(1), 3);
 }
 
+TEST_F(CalcCommonTest, ArgReductionPropagatesNanThroughTileMerge)
+{
+    auto func = std::make_shared<Function>(Program::GetInstance(), "ArgNan", "ArgNan", nullptr);
+    const Shape inputShape{2, 4};
+    const Shape resultShape{2, 1};
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    auto makeView = [](auto data) { return std::make_shared<LogicalTensorData>(data); };
+    auto lhs = makeView(
+        RawTensorData::CreateTensor<float>(Tensor(DT_FP32, inputShape), {1.f, nan, 4.f, 3.f, -0.f, 0.f, -1.f, -2.f}));
+    auto rhs = makeView(
+        RawTensorData::CreateTensor<float>(Tensor(DT_FP32, inputShape), {nan, 8.f, 3.f, 4.f, 0.f, -0.f, -1.f, -2.f}));
+    auto value = Tensor(DT_FP32, resultShape);
+    auto index = Tensor(DT_INT32, resultShape);
+    auto lhsValue = makeView(RawTensorData::CreateConstantTensor<float>(value, 0.f));
+    auto rhsValue = makeView(RawTensorData::CreateConstantTensor<float>(value, 0.f));
+    auto outValue = makeView(RawTensorData::CreateConstantTensor<float>(value, 0.f));
+    auto lhsIndex = makeView(RawTensorData::CreateConstantTensor<int32_t>(index, -1));
+    auto rhsIndex = makeView(RawTensorData::CreateConstantTensor<int32_t>(index, -1));
+    auto outIndex = makeView(RawTensorData::CreateConstantTensor<int32_t>(index, -1));
+    auto scratch = Tensor(DT_UINT8, {1, 32});
+    auto scratchView = makeView(RawTensorData::CreateConstantTensor<uint8_t>(scratch, 0));
+
+    auto inout = std::make_shared<FunctionIODataPair>();
+    FunctionFrame frame(func.get(), nullptr, nullptr, inout, 0);
+    OperationInterpreter interpreter;
+    auto execute = [&](Operation& op, std::vector<LogicalTensorDataPtr> inputs,
+                       std::vector<LogicalTensorDataPtr> outputs) {
+        ExecuteOperationContext ctx{&frame, &interpreter, &op, &inputs, nullptr, &outputs};
+        interpreter.ExecuteOperation(&ctx);
+    };
+    auto input = Tensor(DT_FP32, inputShape);
+    auto& single = func->AddOperation(Opcode::OP_ROWARGMAX_SINGLE, {input.GetStorage()}, {index.GetStorage()});
+    single.SetAttribute(OP_ATTR_PREFIX + "AXIS", int64_t{1});
+    for (const bool propagate : {false, true}) {
+        single.SetAttribute(OP_ATTR_PREFIX + "propagate_nan", propagate);
+        execute(single, {lhs}, {outIndex});
+        EXPECT_EQ(outIndex->Get<int32_t>(0), propagate ? 1 : 2);
+        EXPECT_EQ(outIndex->Get<int32_t>(1), propagate ? 1 : 0);
+    }
+
+    auto& leaf = func->AddOperation(Opcode::OP_ROWARGMAXWITHVALUE_SINGLE, {input.GetStorage()},
+                                    {value.GetStorage(), index.GetStorage(), scratch.GetStorage()});
+    leaf.SetAttribute(OP_ATTR_PREFIX + "AXIS", int64_t{1});
+    leaf.SetAttribute(OP_ATTR_PREFIX + "nan_tile", true);
+    leaf.SetAttribute(OP_ATTR_PREFIX + "propagate_nan", true);
+    leaf.SetAttribute(OP_ATTR_PREFIX + "prefer_signed_zero", true);
+    leaf.SetAttribute(OP_ATTR_PREFIX + "nan_index_offset", int64_t{0});
+    execute(leaf, {lhs}, {lhsValue, lhsIndex, scratchView});
+    leaf.SetAttribute(OP_ATTR_PREFIX + "nan_index_offset", int64_t{4});
+    execute(leaf, {rhs}, {rhsValue, rhsIndex, scratchView});
+    EXPECT_EQ(rhsIndex->Get<int32_t>(0), 4);
+    EXPECT_EQ(rhsIndex->Get<int32_t>(1), 4);
+
+    auto& merge = func->AddOperation(Opcode::OP_PAIRARGMAX,
+                                     {value.GetStorage(), index.GetStorage(), value.GetStorage(), index.GetStorage()},
+                                     {value.GetStorage(), index.GetStorage(), scratch.GetStorage()});
+    merge.SetAttribute(OP_ATTR_PREFIX + "nan_tile", true);
+    merge.SetAttribute(OP_ATTR_PREFIX + "propagate_nan", true);
+    merge.SetAttribute(OP_ATTR_PREFIX + "prefer_signed_zero", true);
+    merge.SetAttribute(OP_ATTR_PREFIX + "nan_finalize", true);
+    execute(merge, {lhsValue, lhsIndex, rhsValue, rhsIndex}, {outValue, outIndex, scratchView});
+    EXPECT_EQ(outIndex->Get<int32_t>(0), 1);
+    EXPECT_EQ(outIndex->Get<int32_t>(1), 1);
+}
+
 // 测试 ExecuteOpReduceAcc，验证多输入累加
 TEST_F(CalcCommonTest, ExecuteOpReduceAccBasic)
 {

@@ -551,7 +551,7 @@ TEST_F(TestCodegenDynBinary, NanPairArgFinalization)
             op.SetAttribute(OP_ATTR_PREFIX + "nan_finalize", finalize);
             const auto generated = GenOpCodeFromOp(*function, op);
             const std::string expected = std::string("TNanPairArg<") + (maximum ? "true" : "false") + ", " +
-                                         (finalize ? "true" : "false") + ", 3, 24>";
+                                         (finalize ? "true" : "false") + ", 3, 24, false, false>";
             EXPECT_NE(generated.find(expected), std::string::npos) << generated;
         }
     }
@@ -588,7 +588,7 @@ TEST_F(TestCodegenDynBinary, NanReductionAxisAndIndexOffset)
                 const auto generated = GenOpCodeFromOp(*function, op);
                 const std::string expected = std::string("TNanReduce<") + (column ? "3" : "4") + ", " +
                                              (maximum ? "true" : "false") + ", " + (arg ? "true" : "false") +
-                                             ", 4, 32" + (arg ? ", 32, true>" : ">");
+                                             ", 4, 32" + (arg ? ", 32, true, false, false>" : ">");
                 EXPECT_NE(generated.find(expected), std::string::npos) << generated;
             }
         }

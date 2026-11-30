@@ -23,9 +23,7 @@
 
 ## 功能说明
 
-对一个多维向量在指定的维度求最大值的索引。
-
-定义指定计算的维度（Reduce轴）为R轴，非指定维度（Normal轴）为A轴。对Shape为\(2, 3\)的二维矩阵进行运算，指定在第一维求最大值索引，输出结果为\[1, 1, 1\]；指定在第二维求最大值索引，输出结果为\[2, 2\]。
+沿dim归约的一组元素称为归约切片。每个归约切片返回一个最大值的索引，索引从0开始。对于二维输入，dim=0时按列归约，dim=1时按行归约。
 
 ## 函数原型
 
@@ -35,67 +33,81 @@ argmax(input: Tensor, dim: int = -1, keepdim: bool = False, propagate_nan: bool 
 
 ## 参数说明
 
-| 参数名  | 输入/输出 | 说明                                                                 |
-|---------|-----------|----------------------------------------------------------------------|
-| input   | 输入      | 源操作数。<br>支持的类型为：Tensor。<br>Tensor支持的数据类型为：DT_FP16，DT_BF16，DT_FP32。<br>不支持空Tensor；Shape仅支持1-4维；Shape Size不大于2147483647（即INT32_MAX）。 |
-| dim     | 输入      | 指定进行归约的维度。<br>支持任意单轴。<br>默认值为-1。                            |
-| keepdim | 输入      | 归约后是否保留被归约的维度。<br>默认值为False。 |
-| propagate_nan | 输入 | 编译期bool常量。<br>为True时沿用原有设备规约及其NaN索引行为。为False时排除NaN并返回首个极值索引，全NaN时返回0。输出索引类型为DT_INT32。<br>默认值为True。 |
+| 参数名 | 输入/输出 | 说明 |
+| --- | --- | --- |
+| input | 输入 | 输入Tensor，支持DT_FP16、DT_BF16和DT_FP32。输入须为1～4维非空Tensor，元素总数不超过INT32_MAX。 |
+| dim | 输入 | 归约维度。支持单个维度和负索引，默认值为-1，表示最后一维。 |
+| keepdim | 输入 | 是否保留归约维度，默认值为False。 |
+| propagate_nan | 输入 | 编译期布尔常量，默认值为True。为True时传播NaN，含NaN的归约切片返回首个NaN的索引。为False时忽略NaN。 |
 
 ## 返回值说明
 
-返回输出Tensor，输出Tensor的数据类型为DT_INT32，Shape与keepdim参数相关。
+返回DT_INT32 Tensor。
 
-若keepdim参数为True，则在执行归约操作后保留被归约的维度。输出Tensor在除dim指定的维度外，其他维度的Shape与输入Tensor的Shape一致，而在dim指定的维度上的大小为1。
+- keepdim=True时保留dim指定的维度，该维度的长度为1，其余维度与输入Tensor一致。
+- keepdim=False时移除dim指定的维度，TileShape仍保留原维数。调用其他Operation前，建议按输出Tensor的维数重新设置TileShape。
 
-若keepdim参数为False（默认），则被归约的维度会从输出Tensor中移除，而TileShape中对应的维度不变，所以建议在调其他operation前重设TileShape。
+沿dim返回首个最大值的索引。NaN的处理取决于propagate_nan。
+
+- propagate_nan=False时忽略NaN。归约切片全为NaN时返回0。
+- propagate_nan=True时传播NaN。归约切片含NaN时返回首个NaN的索引。尾轴不切分的型号说明见[约束说明](#约束说明)。
 
 ## 约束说明
 
-- TileShape大小不超过64KB；
+- 调用前通过set_vec_tile_shapes设置TileShape，维数与输入Tensor一致。若TileShape在dim上的长度小于输入Tensor在该维度上的长度，则归约轴切分。
+- 输入Tile不超过64KB，且不支持TileOpFormat.TILEOP_NZ。UB行步长按32字节对齐，归约轴长度可以不对齐。
 
-- propagate_nan为True时沿用原有尾轴32字节对齐要求。propagate_nan为False时支持非对齐逻辑长度，编译器对UB中的物理布局执行32字节对齐。
+<!-- npu="A3,910b" id7 -->
+- Atlas A2系列产品和Atlas A3系列产品在propagate_nan=True且尾轴不切分时，含NaN的归约切片返回首个NaN的索引。
+<!-- end id7 -->
+<!-- npu="950" id8 -->
+- Ascend 950PR&950DT系列产品在propagate_nan=True且尾轴不切分时，DT_FP16输入转为DT_FP32计算。DT_FP16和DT_FP32输入的NaN索引取决于所用PTO-ISA版本的尾轴归约行为。如需保证返回首个NaN的索引，请切分尾轴。
+<!-- end id8 -->
 
-- Tensor类型输入不支持`TileOpFormat.TILEOP_NZ`格式。
-- 输入Tile、输出Tile和临时空间的总占用须小于可用UB。
-   - propagate_nan=True沿用原生路径。记计算元素字节数为E（FP16输入先转FP32，其余输入沿用原类型），当前Tile的归约轴长度为K，尾轴归约时倒数第二维长度为H。专用临时空间在一维输入时为 `K * E` 字节，尾轴归约时为 `H * K * E` 字节，非尾轴归约时为768字节，物理布局按32字节对齐。
-   - propagate_nan=False使用FP32计算，索引为INT32。以padding和轴组合后的二维布局计算H/W，尾轴时H为行数，非尾轴时H为归约轴长度。W按当前Tile的逻辑形状计算，非尾轴时为归约轴之后各维长度的乘积（先将输入尾维按32字节对齐）。源输入的额外padding通过算子内部的紧凑副本处理，不扩大工作区行步长。令 `A(x)=ceil(x/32)*32`、`B(x)=ceil(x/256)*256`，将W对齐为 `A(4*W)/4`，再计算：
-     - 紧凑输入副本和工作数据各为 `D=4*H*W`，比较保护区 `C=B(4*W)-4*W`，位掩码 `M=H*A(ceil(W/8))`。
-     - 单个结果区P在尾轴时为 `H*32`，非尾轴时为 `4*W`；结果行字节数F分别为32和 `4*W`。尾轴的数值、候选标记和索引共占3P；非尾轴的数值和索引直接写输出，scratch仅保留候选标记P。
-     - 尾轴指令区G按 `4*W<=256`、`256<4*W<=512`、`4*W>512` 三档分别为 `H*32`、`H*256`、`H*floor(4*W/512)*256` 字节；非尾轴G=768。
-     - 尾轴归约TileOp申请 `max(2*D+C+M+3*P+G+32, 2*D+C+M+2*P+B(F)-F)` 字节；非尾轴申请 `max(2*D+C+M+P+G+32, 2*D+C+M+P+B(F)-F)` 字节。
-     - 归约轴切分时，按每个输出二维切片计算。令 `R=4*Ws`、`S=Hs*A(ceil(Ws/8))+32`、`J=Hs*A(R)`。当 `R>256` 且 `B(R)!=R` 时，比较工作区T为 `2*(Hs*R+B(R)-R)`，其余情况T=0。该切片申请 `S+J+T` 字节。外层切片顺序复用此空间。
-     FP16/BF16转FP32的中间张量，以及输入、输出和各中间结果各自计入UB，最终峰值按生命周期取最大，而非各项求和。
-   - 总占用超出UB时，编译器报告容量错误。
+### UB临时空间
+
+输入Tile、输出Tile、中间张量和临时空间的UB峰值须小于可用容量。以下公式仅计算临时空间，单位为字节。A(x)和B(x)分别表示向上对齐到32和256字节。
+
+- **propagate_nan=True**。尾轴不切分时，每个Tile使用 `H * A(K * E)`。H为Tile倒数第二维的长度，一维输入取1。K为归约轴长度。DT_BF16输入的E取2，DT_FP32输入和转为DT_FP32计算的DT_FP16输入取4。尾轴切分或非尾轴归约时，按下表计算。
+- **propagate_nan=False**。无论归约轴是否切分，均按下表计算。
+- **跨块合并**。归约轴切分时额外计算合并临时空间。
+
+下表按DT_FP32计算。H为行数，R为向上对齐到32字节的行字节数。尾轴归约以每个Tile的归约长度为列数。非尾轴归约以每个Tile的归约长度为行数，归约轴后的维度合并为列，其中输入尾维先按32字节对齐。
+
+| 归约方向 | 每个Tile的临时空间 |
+| --- | --- |
+| 尾轴 | `S + max(96*H + G + 32, 64*H + 224)` |
+| 非尾轴 | `S + R + 800` |
+
+`S = H * (2*R + A(R / 32)) + B(R) - R`。R不超过256时，G为 `32*H`。R大于256且不超过512时，G为 `256*H`。R大于512时，G为 `256*H*floor(R / 512)`。
+
+合并时，H和R分别取输出切片的行数和对齐后的行字节数。每次合并使用 `H * (R + A(R / 32)) + 32`，并按以下条件增加空间。
+
+- R大于256且不是256的整数倍时，增加 `2 * (H*R + B(R) - R)`。
+- propagate_nan=True且尾轴切分时，若R小于256，最后一次合并增加 `256 - R`。
 
 ## 调用示例
 
-### TileShape设置示例
-
-调用该operation接口前，应通过set_vec_tile_shapes设置TileShape。
-
-TileShape维度应和输入input一致。
-
-如输入input shape为[m, n]，输出为[m, 1]，TileShape设置为[m1, n1]，则m1，n1分别用于切分m，n轴。
-
 ```python
-pypto.set_vec_tile_shapes(4, 16)
-```
+import pypto
+import torch
+import torch_npu  # 注册NPU设备。
 
-注意：如果keepdim设置为false，则被归约的维度会从输出Tensor中移除，而TileShape中对应的维度不变，所以建议在调其他operation前重设TileShape。
 
-### 接口调用示例
+@pypto.frontend.jit()
+def argmax_example(x: pypto.Tensor(), out: pypto.Tensor()):
+    pypto.set_vec_tile_shapes(2, 2)
+    out[:] = pypto.argmax(x, dim=-1, keepdim=True)
 
-```python
-x = pypto.tensor([2, 3], pypto.DT_FP32)
-y = pypto.argmax(x, -1, True)
+
+x = torch.tensor([[1, 4, 2, 0], [5, 2, 2, 1]], dtype=torch.float32, device="npu")
+out = torch.empty((2, 1), dtype=torch.int32, device=x.device)
+argmax_example(x, out)
+print(out.cpu().tolist())
 ```
 
 结果示例如下：
 
-```python
-输入数据x: [[1.0 2.0 3.0],
-             [1.0 2.0 3.0]]
-输出数据y: [[2],
-             [2]]
+```text
+[[1], [0]]
 ```

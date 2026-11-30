@@ -1678,7 +1678,7 @@ static void NanScalar(const TensorData& out, const TensorData& self, const Eleme
 }
 
 static void NanReduce(const TensorData& out, const TensorData& index, const TensorData& self, int axis, bool maximum,
-                      int64_t indexOffset, bool finalize)
+                      int64_t indexOffset, bool finalize, bool propagateNan, bool preferSignedZero)
 {
     auto src = From(self).second;
     const auto identity = maximum ? -std::numeric_limits<float>::infinity() : std::numeric_limits<float>::infinity();
@@ -1693,6 +1693,18 @@ static void NanReduce(const TensorData& out, const TensorData& index, const Tens
         if (arg) {
             indices = torch::full(shape, invalid, src.options().dtype(torch::kInt32));
         }
+    } else if (propagateNan) {
+        auto [reduced, idx] = maximum ? torch::max(src, axis, true) : torch::min(src, axis, true);
+        value = reduced;
+        if (preferSignedZero) {
+            const auto negative = torch::signbit(src);
+            const auto preferred = src.eq(0) & (maximum ? ~negative : negative);
+            const auto usePreferred = value.eq(0) & preferred.any(axis, true);
+            idx = torch::where(usePreferred, torch::argmax(preferred.to(torch::kInt32), axis, true), idx);
+            const auto zero = torch::zeros_like(value);
+            value = torch::where(usePreferred, maximum ? zero : -zero, value);
+        }
+        indices = idx + indexOffset;
     } else {
         const auto valid = ~torch::isnan(src);
         const auto clean = torch::where(valid, src, identity);
@@ -1724,7 +1736,7 @@ static void NanReduce(const TensorData& out, const TensorData& index, const Tens
 
 static void NanPairArg(const TensorData& out, const TensorData& index, const TensorData& lhs,
                        const TensorData& lhsIndex, const TensorData& rhs, const TensorData& rhsIndex, bool maximum,
-                       bool finalize)
+                       bool finalize, bool propagateNan, bool preferSignedZero)
 {
     auto a = From(lhs).second;
     auto b = From(rhs).second;
@@ -1732,6 +1744,16 @@ static void NanPairArg(const TensorData& out, const TensorData& index, const Ten
     auto bi = From(rhsIndex).second;
     auto earlier = ai.le(bi);
     auto takeA = (maximum ? a.gt(b) : a.lt(b)) | (a.eq(b) & earlier);
+    if (preferSignedZero) {
+        const auto aNegative = torch::signbit(a);
+        const auto oppositeZeros = a.eq(0) & b.eq(0) & aNegative.ne(torch::signbit(b));
+        takeA = torch::where(oppositeZeros, maximum ? ~aNegative : aNegative, takeA);
+    }
+    if (propagateNan) {
+        const auto aNan = torch::isnan(a);
+        const auto bNan = torch::isnan(b);
+        takeA = takeA | (aNan & (~bNan | earlier));
+    }
     const auto invalid = std::numeric_limits<int32_t>::max();
     takeA = bi.eq(invalid) | (ai.ne(invalid) & takeA);
     ToOperand(torch::where(takeA, a, b), From(out).first, out.dtype);

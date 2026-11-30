@@ -18,6 +18,7 @@
 #include "utils/layout.h"
 #include "utils/sync.h"
 #include "pto_tile.h"
+#include "nan_compare.h"
 #include "utils/tile_tensor.h"
 
 template <int W, typename D, typename S>
@@ -44,15 +45,21 @@ TILEOP void CopyPairArgCompareInput(D& dst, S& src, uint64_t addr)
     }
 }
 
-template <bool Max, bool Finalize, int H, int W, typename V, typename I, typename A, typename AI, typename B,
-          typename BI, typename T>
+template <bool Max, bool Finalize, int H, int W, bool PropagateNan, bool PreferSignedZero, typename V, typename I,
+          typename A, typename AI, typename B, typename BI, typename T>
 TILEOP void NanPairArgTile(V& value, I& index, A& a, AI& ai, B& b, BI& bi, T& tmp)
 {
     constexpr size_t maskBytes = H * ((W + 255) / 256 * 32);
     constexpr size_t rowBytes = W * sizeof(int32_t);
     constexpr size_t indexBytes = H * rowBytes;
-    constexpr size_t compareOffset = maskBytes + indexBytes + 32;
-    // rowPad covers short rows. A wide partial repeat needs a guarded copy.
+    static_assert(!PreferSignedZero || PropagateNan, "Signed-zero preference requires NaN propagation");
+    // The final value has no consumer to request rowPad. For a short row,
+    // compute it in the index scratch and leave a full repeat accessible.
+    constexpr bool GuardMerged = Finalize && PreferSignedZero && rowBytes < 256;
+    constexpr size_t mergedGuard = GuardMerged ? 256 - rowBytes : 0;
+    constexpr size_t selectorOffset = maskBytes + indexBytes + mergedGuard;
+    constexpr size_t compareOffset = selectorOffset + 32;
+    // rowPad covers short input rows. A wide partial repeat needs a guarded copy.
     constexpr bool GuardTail = rowBytes > 256 && rowBytes % 256 != 0;
     constexpr size_t compareBytes = GuardTail ? indexBytes + 256 - rowBytes % 256 : 0;
     static_assert(compareOffset + 2 * compareBytes <= TileOp::GetTileSizeBytes<T>(),
@@ -68,67 +75,133 @@ TILEOP void NanPairArgTile(V& value, I& index, A& a, AI& ai, B& b, BI& bi, T& tm
         return;
     }
     Mask mask(h, (w + 7) / 8);
-    Tie tie(h, w);
     Selector selector;
     const auto scratch = tmp.GetAddr();
     pto::TASSIGN(mask, scratch);
-    pto::TASSIGN(tie, scratch + maskBytes);
-    pto::TASSIGN(selector, scratch + maskBytes + indexBytes);
+    pto::TASSIGN(selector, scratch + selectorOffset);
     CompareValue cmpA(h, w), cmpB(h, w);
     const auto compareAddr = scratch + compareOffset;
     if constexpr (GuardTail) {
         pto::TASSIGN(cmpA, compareAddr);
         pto::TASSIGN(cmpB, compareAddr + compareBytes);
         CopyPairArgCompareInput<W>(cmpA, a, compareAddr);
+    }
+    if constexpr (PreferSignedZero) {
+        // Select the value with native extrema, then locate the same bit pattern.
+        // This branch is used only by the FP32 trailing-axis split reduction.
+        if constexpr (GuardMerged) {
+            CompareValue merged(h, w);
+            pto::TASSIGN(merged, scratch + maskBytes);
+            if constexpr (Max)
+                pto::TMAX(merged, a, b);
+            else
+                pto::TMIN(merged, a, b);
+            SyncV();
+            CompareArgValueBits(mask, a, merged);
+        } else {
+            if constexpr (Max)
+                pto::TMAX(value, a, b);
+            else
+                pto::TMIN(value, a, b);
+            SyncV();
+            if constexpr (GuardTail) {
+                CopyPairArgCompareInput<W>(cmpB, value, compareAddr + compareBytes);
+                CompareArgValueBits(mask, cmpA, cmpB);
+            } else {
+                CompareArgValueBits(mask, a, value);
+            }
+        }
+    } else if constexpr (GuardTail) {
         CopyPairArgCompareInput<W>(cmpB, b, compareAddr + compareBytes);
         pto::TCMP(mask, cmpA, cmpB, Max ? pto::CmpMode::GE : pto::CmpMode::LE);
     } else {
         pto::TCMP(mask, a, b, Max ? pto::CmpMode::GE : pto::CmpMode::LE);
     }
     SyncV();
+    if constexpr (PropagateNan) {
+        // A right-hand NaN wins against a number. Select the left candidate
+        // when it is NaN as well, including when both candidates are NaN.
+        // Both numeric comparisons also pick the left candidate on a tie.
+        // The left subtree precedes the right and an empty left implies an empty right.
+        static_assert(maskBytes <= indexBytes, "NaN mask must fit in the index scratch");
+        Mask leftNan(h, (w + 7) / 8);
+        pto::TASSIGN(leftNan, scratch + maskBytes);
+        if constexpr (GuardTail)
+            pto::TCMP(leftNan, cmpA, cmpA, pto::CmpMode::NE);
+        else
+            pto::TCMP(leftNan, a, a, pto::CmpMode::NE);
+        SyncV();
+        pto::TOR(mask, mask, leftNan);
+        SyncV();
+    }
     pto::TPARTSEL(index, mask, ai, bi, selector);
     SyncV();
-    if constexpr (Max)
-        pto::TMAX(value, a, b);
-    else
-        pto::TMIN(value, a, b);
-    SyncV();
-    pto::TMIN(tie, ai, bi);
-    SyncV();
-    if constexpr (GuardTail)
-        pto::TCMP(mask, cmpA, cmpB, pto::CmpMode::EQ);
-    else
-        pto::TCMP(mask, a, b, pto::CmpMode::EQ);
-    SyncV();
-    pto::TPARTSEL(index, mask, tie, index, selector);
-    SyncV();
-    // Invalid partials already lose through the identity value and minimum-index tie break.
-    if constexpr (Finalize) {
-        // Only the final pair converts an all-invalid result to index zero.
-        Tie compareIndex(h, w);
+    if constexpr (!PreferSignedZero && !(PropagateNan && Finalize)) {
+        if constexpr (PropagateNan)
+            pto::TPARTSEL(value, mask, a, b, selector);
+        else if constexpr (Max)
+            pto::TMAX(value, a, b);
+        else
+            pto::TMIN(value, a, b);
+        SyncV();
+    }
+    if constexpr (PropagateNan) {
+        if constexpr (Finalize) {
+            // A sentinel in the left input means the entire slice was empty.
+            if constexpr (GuardTail) {
+                Tie compareIndex(h, w);
+                pto::TASSIGN(compareIndex, compareAddr);
+                CopyPairArgCompareInput<W>(compareIndex, ai, compareAddr);
+                pto::TCMPS(mask, compareIndex, INT32_MAX, pto::CmpMode::EQ);
+            } else {
+                pto::TCMPS(mask, ai, INT32_MAX, pto::CmpMode::EQ);
+            }
+            SyncV();
+            pto::TNOT(mask, mask);
+            SyncV();
+            pto::TSELS(index, mask, index, selector, 0);
+            SyncV();
+        }
+    } else {
+        Tie tie(h, w);
+        pto::TASSIGN(tie, scratch + maskBytes);
+        pto::TMIN(tie, ai, bi);
+        SyncV();
         if constexpr (GuardTail) {
-            pto::TASSIGN(compareIndex, compareAddr);
-            CopyPairArgCompareInput<W>(compareIndex, ai, compareAddr);
-            pto::TCMPS(mask, compareIndex, INT32_MAX, pto::CmpMode::EQ);
+            pto::TCMP(mask, cmpA, cmpB, pto::CmpMode::EQ);
         } else {
-            pto::TCMPS(mask, ai, INT32_MAX, pto::CmpMode::EQ);
+            pto::TCMP(mask, a, b, pto::CmpMode::EQ);
         }
         SyncV();
-        pto::TNOT(mask, mask);
+        pto::TPARTSEL(index, mask, tie, index, selector);
         SyncV();
-        pto::TSELS(tie, mask, ai, selector, 0);
-        SyncV();
-        if constexpr (GuardTail) {
-            CopyPairArgCompareInput<W>(compareIndex, bi, compareAddr);
-            pto::TCMPS(mask, compareIndex, INT32_MAX, pto::CmpMode::EQ);
-        } else {
-            pto::TCMPS(mask, bi, INT32_MAX, pto::CmpMode::EQ);
+        if constexpr (Finalize) {
+            // Only the final pair converts an all-invalid result to index zero.
+            Tie compareIndex(h, w);
+            if constexpr (GuardTail) {
+                pto::TASSIGN(compareIndex, compareAddr);
+                CopyPairArgCompareInput<W>(compareIndex, ai, compareAddr);
+                pto::TCMPS(mask, compareIndex, INT32_MAX, pto::CmpMode::EQ);
+            } else {
+                pto::TCMPS(mask, ai, INT32_MAX, pto::CmpMode::EQ);
+            }
+            SyncV();
+            pto::TNOT(mask, mask);
+            SyncV();
+            pto::TSELS(tie, mask, ai, selector, 0);
+            SyncV();
+            if constexpr (GuardTail) {
+                CopyPairArgCompareInput<W>(compareIndex, bi, compareAddr);
+                pto::TCMPS(mask, compareIndex, INT32_MAX, pto::CmpMode::EQ);
+            } else {
+                pto::TCMPS(mask, bi, INT32_MAX, pto::CmpMode::EQ);
+            }
+            SyncV();
+            pto::TNOT(mask, mask);
+            SyncV();
+            pto::TPARTSEL(index, mask, index, tie, selector);
+            SyncV();
         }
-        SyncV();
-        pto::TNOT(mask, mask);
-        SyncV();
-        pto::TPARTSEL(index, mask, index, tie, selector);
-        SyncV();
     }
 }
 
@@ -514,10 +587,11 @@ TILEOP void TPairArgMin(T0 dstValue, T1 dstIndex, T2 src0Value, T3 src0Index, T4
     PairArgBinaryCompute<PairBinaryOp::ARGMIN>(dstValue, dstIndex, src0Value, src0Index, src1Value, src1Index);
 }
 
-template <bool Max, bool Finalize, int H, int W, typename V, typename I, typename A, typename AI, typename B,
-          typename BI, typename T>
+template <bool Max, bool Finalize, int H, int W, bool PropagateNan = false, bool PreferSignedZero = false, typename V,
+          typename I, typename A, typename AI, typename B, typename BI, typename T>
 TILEOP void TNanPairArg(V value, I index, A a, AI ai, B b, BI bi, T tmp)
 {
+    constexpr bool preferSignedZero = TileOp::PreferSignedZeroForArgReduce<PreferSignedZero>;
     const auto layout = value.GetLayout();
     PtoTile<V> dstValue(value);
     PtoTile<I> dstIndex(index);
@@ -534,8 +608,9 @@ TILEOP void TNanPairArg(V value, I index, A a, AI ai, B b, BI bi, T tmp)
             leftIndex.Assign(ai, offset);
             rightValue.Assign(b, offset);
             rightIndex.Assign(bi, offset);
-            NanPairArgTile<Max, Finalize, H, W>(dstValue.Data(), dstIndex.Data(), leftValue.Data(), leftIndex.Data(),
-                                                rightValue.Data(), rightIndex.Data(), tmp);
+            NanPairArgTile<Max, Finalize, H, W, PropagateNan, preferSignedZero>(
+                dstValue.Data(), dstIndex.Data(), leftValue.Data(), leftIndex.Data(), rightValue.Data(),
+                rightIndex.Data(), tmp);
         }
     }
 }

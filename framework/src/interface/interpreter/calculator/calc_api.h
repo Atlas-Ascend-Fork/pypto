@@ -296,9 +296,9 @@ struct CalcOps {
     void (*SBitwiseLeftShift)(const TensorData&, const Element&, const TensorData&);
     void (*NanBinary)(const TensorData&, const TensorData&, const TensorData&, bool, bool);
     void (*NanScalar)(const TensorData&, const TensorData&, const Element&, bool);
-    void (*NanReduce)(const TensorData&, const TensorData&, const TensorData&, int, bool, int64_t, bool);
+    void (*NanReduce)(const TensorData&, const TensorData&, const TensorData&, int, bool, int64_t, bool, bool, bool);
     void (*NanPairArg)(const TensorData&, const TensorData&, const TensorData&, const TensorData&, const TensorData&,
-                       const TensorData&, bool, bool);
+                       const TensorData&, bool, bool, bool, bool);
     void (*ViewType)(const TensorData&, const TensorData&);
 };
 

@@ -275,9 +275,10 @@ def argmax(input: Tensor, dim: int = -1, keepdim: bool = False, propagate_nan: b
         Whether the output tensor has dim retained. Default is False.
 
     propagate_nan : bool, optional
-        Compile-time constant, default True. If True, use the existing backend reduction,
-        including its NaN index behavior.
-        If False, NaNs are ignored; an all-NaN slice returns index 0.
+        Compile-time constant, default True. If True, return the first NaN index if present,
+        otherwise return the first extremum index. NaN handling on an unsplit last axis may
+        vary by device. If False, ignore NaNs and return the first extremum index, or index 0
+        if the entire slice is NaN.
 
     Returns
     -------
@@ -312,9 +313,10 @@ def argmin(input: Tensor, dim: int = -1, keepdim: bool = False, propagate_nan: b
         Whether the output tensor has dim retained. Default is False.
 
     propagate_nan : bool, optional
-        Compile-time constant, default True. If True, use the existing backend reduction,
-        including its NaN index behavior.
-        If False, NaNs are ignored; an all-NaN slice returns index 0.
+        Compile-time constant, default True. If True, return the first NaN index if present,
+        otherwise return the first extremum index. NaN handling on an unsplit last axis may
+        vary by device. If False, ignore NaNs and return the first extremum index, or index 0
+        if the entire slice is NaN.
 
     Returns
     -------

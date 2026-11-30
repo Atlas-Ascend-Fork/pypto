@@ -452,7 +452,7 @@ static size_t NanReduceScratchBytes(const Shape& tile, DataType dtype, size_t ax
     return std::max(flagReadEnd, selectorEnd);
 }
 
-static size_t NanSmallScratchBytes(const LogicalTensorPtr& tile, bool pairArg)
+static size_t NanSmallScratchBytes(const LogicalTensorPtr& tile, bool pairArg, bool guardMergedValue)
 {
     const auto& shape = tile->shape;
     const size_t w = AlignUp(shape.back(), static_cast<int64_t>(BLOCK_SIZE / BytesOf(tile->Datatype())));
@@ -467,7 +467,8 @@ static size_t NanSmallScratchBytes(const LogicalTensorPtr& tile, bool pairArg)
     const size_t rowBytes = w * sizeof(int32_t);
     const size_t guard = AlignUp(rowBytes, size_t{REPEAT_BYTE}) - rowBytes;
     const size_t compareBytes = rowBytes > REPEAT_BYTE && guard != 0 ? 2 * (h * rowBytes + guard) : 0;
-    return maskBytes + indexBytes + BLOCK_SIZE + compareBytes;
+    const size_t mergedGuard = guardMergedValue && rowBytes < REPEAT_BYTE ? guard : 0;
+    return maskBytes + indexBytes + mergedGuard + BLOCK_SIZE + compareBytes;
 }
 
 bool IgnoreNanForCurrentTileOp()
@@ -478,12 +479,12 @@ bool IgnoreNanForCurrentTileOp()
 }
 
 Operation& AddNanReduceOperation(Function& function, const std::string& name, LogicalTensors inputs,
-                                 LogicalTensors outputs, size_t axis)
+                                 LogicalTensors outputs, size_t axis, bool propagateArgNan)
 {
     const auto code = FindOpcode(name);
     const bool arg = code == Opcode::OP_ROWARGMAXWITHVALUE_SINGLE || code == Opcode::OP_ROWARGMINWITHVALUE_SINGLE ||
                      code == Opcode::OP_ROWARGMAXWITHVALUE_LINE || code == Opcode::OP_ROWARGMINWITHVALUE_LINE;
-    if (!IgnoreNanForCurrentTileOp() || !IsFloat(inputs[0]->Datatype())) {
+    if ((!propagateArgNan && !IgnoreNanForCurrentTileOp()) || !IsFloat(inputs[0]->Datatype())) {
         return function.AddOperation(code, inputs, outputs);
     }
     const auto dtype = inputs[0]->Datatype();
@@ -499,26 +500,36 @@ Operation& AddNanReduceOperation(Function& function, const std::string& name, Lo
     outputs.push_back(scratch);
     auto& result = function.AddOperation(code, inputs, outputs);
     result.SetAttribute(OP_ATTR_PREFIX + "nan_tile", true);
+    if (propagateArgNan) {
+        result.SetAttribute(OP_ATTR_PREFIX + "propagate_nan", true);
+    }
     result.SetAttribute(OpAttributeKey::excludeBufferReuse, true);
     return result;
 }
 
 Operation& AddNanSmallOperation(Function& function, Opcode code, LogicalTensors inputs, LogicalTensors outputs,
-                                bool finalize)
+                                bool finalize, bool propagateArgNan, bool preferSignedZero)
 {
     const bool pairArg = code == Opcode::OP_PAIRARGMAX || code == Opcode::OP_PAIRARGMIN;
-    if (!IgnoreNanForCurrentTileOp() || (!pairArg && !IsFloat(inputs[0]->Datatype())))
+    if ((!propagateArgNan && !IgnoreNanForCurrentTileOp()) || (!pairArg && !IsFloat(inputs[0]->Datatype())))
         return function.AddOperation(code, inputs, outputs);
-    auto tmp = MakeNanScratch(function, outputs[0]->shape.size(), NanSmallScratchBytes(outputs[0], pairArg));
+    const auto scratchBytes = NanSmallScratchBytes(outputs[0], pairArg, finalize && preferSignedZero);
+    auto tmp = MakeNanScratch(function, outputs[0]->shape.size(), scratchBytes);
     outputs.push_back(tmp);
     auto& result = function.AddOperation(code, inputs, outputs);
     result.SetAttribute(OP_ATTR_PREFIX + "nan_tile", true);
+    if (propagateArgNan) {
+        result.SetAttribute(OP_ATTR_PREFIX + "propagate_nan", true);
+    }
     if (pairArg) {
         // One flag per input operand: the PAIR ops keep their non-overlapping tail.
         // SetAttr (not SetAttribute) because std::vector<bool> cannot be iterated by reference.
         result.SetAttr(OpAttributeKey::rowPad, std::vector<bool>(inputs.size(), true));
         if (finalize) {
             result.SetAttribute(OP_ATTR_PREFIX + "nan_finalize", true);
+        }
+        if (preferSignedZero) {
+            result.SetAttribute(OP_ATTR_PREFIX + "prefer_signed_zero", true);
         }
     }
     result.SetAttribute(OpAttributeKey::excludeBufferReuse, true);

@@ -66,7 +66,7 @@ TEST_P(NanReduceTest, SignedZeroAndNan)
     const std::vector<int64_t> stride = axis == 0 ? std::vector<int64_t>{rows, 1} : std::vector<int64_t>{1, 1};
     std::vector<uint8_t> output(rows * BytesOf(dtype));
     TensorData dst{output.data(), shape, shape, stride, 0, dtype};
-    ops->NanReduce(dst, {}, src, axis, maximum, 0, true);
+    ops->NanReduce(dst, {}, src, axis, maximum, 0, true, false, false);
     std::vector<float> actual(rows);
     TensorData result{actual.data(), shape, shape, stride, 0, DT_FP32};
     ops->Cast(result, dst, CastMode::CAST_NONE);
@@ -92,7 +92,7 @@ TEST_P(NanReduceTest, SignedZeroAndNan)
     // Signed-zero value correction must not change the first equal arg index.
     std::vector<int32_t> indices(rows);
     TensorData index{indices.data(), shape, shape, stride, 0, DT_INT32};
-    ops->NanReduce({}, index, src, axis, maximum, 0, true);
+    ops->NanReduce({}, index, src, axis, maximum, 0, true, false, false);
     const std::vector<int32_t> expectedIndices = {
         0, 0, 0, 0, 0, maximum ? 1 : 0, maximum ? 1 : 0, 1, maximum ? 1 : 0, maximum ? 0 : 1};
     EXPECT_EQ(indices, expectedIndices);
@@ -147,10 +147,35 @@ TEST(NanPairArgTest, InvalidPartialsAndFirstEqualIndex)
     TensorData index{indices.data(), {1, 6}, {1, 6}, {6, 1}, 0, DT_INT32};
     for (const bool maximum : {false, true}) {
         for (const bool finalize : {false, true}) {
-            GetCalcOps()->NanPairArg(value, index, lhs, leftIndex, rhs, rightIndex, maximum, finalize);
+            GetCalcOps()->NanPairArg(value, index, lhs, leftIndex, rhs, rightIndex, maximum, finalize, false, false);
             EXPECT_EQ(indices, (std::vector<int32_t>{2, maximum ? 4 : 9, 8, 3, finalize ? 0 : invalid, 7}));
             EXPECT_EQ(values, (std::vector<float>{5, maximum ? 3.0f : 1.0f, 2, 2, -inf, inf}));
         }
+    }
+}
+
+TEST(NanPairArgTest, PropagateNanAndPreferSignedZero)
+{
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    std::vector<float> left = {3.0f, nan, -0.0f, 0.0f};
+    std::vector<float> right = {nan, nan, 0.0f, -0.0f};
+    std::vector<float> values(4);
+    std::vector<int32_t> leftIndices(4, 0), rightIndices(4, 1), indices(4);
+    const std::vector<int64_t> shape{4, 1};
+    const std::vector<int64_t> strides{1, 1};
+    TensorData lhs{left.data(), shape, shape, strides, 0, DT_FP32};
+    TensorData rhs{right.data(), shape, shape, strides, 0, DT_FP32};
+    TensorData ai{leftIndices.data(), shape, shape, strides, 0, DT_INT32};
+    TensorData bi{rightIndices.data(), shape, shape, strides, 0, DT_INT32};
+    TensorData value{values.data(), shape, shape, strides, 0, DT_FP32};
+    TensorData index{indices.data(), shape, shape, strides, 0, DT_INT32};
+    for (const bool maximum : {false, true}) {
+        GetCalcOps()->NanPairArg(value, index, lhs, ai, rhs, bi, maximum, true, true, true);
+        EXPECT_EQ(indices, (std::vector<int32_t>{1, 0, maximum ? 1 : 0, maximum ? 0 : 1}));
+        EXPECT_TRUE(std::isnan(values[0]));
+        EXPECT_TRUE(std::isnan(values[1]));
+        EXPECT_EQ(std::signbit(values[2]), !maximum);
+        EXPECT_EQ(std::signbit(values[3]), !maximum);
     }
 }
 
@@ -165,16 +190,16 @@ TEST(NanReduceBoundaryTest, EmptyPartialAndIndexOffset)
     TensorData value{values.data(), {2, 1}, {2, 1}, {1, 1}, 0, DT_FP32};
     TensorData index{indices.data(), {2, 1}, {2, 1}, {1, 1}, 0, DT_INT32};
     for (const bool maximum : {false, true}) {
-        GetCalcOps()->NanReduce(value, {}, empty, 1, maximum, 32, true);
+        GetCalcOps()->NanReduce(value, {}, empty, 1, maximum, 32, true, false, false);
         EXPECT_TRUE(std::isnan(values[0]));
         EXPECT_TRUE(std::isnan(values[1]));
         for (const bool finalize : {false, true}) {
-            GetCalcOps()->NanReduce(value, index, empty, 1, maximum, 32, finalize);
+            GetCalcOps()->NanReduce(value, index, empty, 1, maximum, 32, finalize, false, false);
             EXPECT_EQ(indices, (std::vector<int32_t>(2, finalize ? 0 : std::numeric_limits<int32_t>::max())));
             EXPECT_EQ(values, (std::vector<float>(2, maximum ? -inf : inf)));
             std::vector<float> data = {nan, maximum ? -inf : inf, maximum ? -inf : inf, nan, nan, nan};
             TensorData src{data.data(), {2, 3}, {2, 3}, {3, 1}, 0, DT_FP32};
-            GetCalcOps()->NanReduce(value, index, src, 1, maximum, 32, finalize);
+            GetCalcOps()->NanReduce(value, index, src, 1, maximum, 32, finalize, false, false);
             EXPECT_EQ(indices[0], 33);
             EXPECT_EQ(indices[1], finalize ? 0 : std::numeric_limits<int32_t>::max());
         }

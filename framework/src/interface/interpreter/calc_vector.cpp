@@ -302,7 +302,8 @@ void ExecuteOpReduce(ExecuteOperationContext* ctx)
                   opcode == Opcode::OP_ROWMIN_SINGLE || opcode == Opcode::OP_ROWMINLINE) {
         const bool maximum = opcode == Opcode::OP_ROWMAX_SINGLE || opcode == Opcode::OP_ROWMAXLINE;
         if (IgnoreNan(*ctx->op, iop->GetDataType())) {
-            calc::GetCalcOps()->NanReduce(NanValidData(oop), {}, NanValidData(iop), axis, maximum, 0, true);
+            calc::GetCalcOps()->NanReduce(NanValidData(oop), {}, NanValidData(iop), axis, maximum, 0, true, false,
+                                          false);
             return;
         }
     }
@@ -357,9 +358,12 @@ void ExecuteOpArgReduceSingle(ExecuteOperationContext* ctx)
     auto oop = ctx->ooperandInplaceDataViewList->at(0);
     auto iop = ctx->ioperandDataViewList->at(0);
     int axis = ctx->op->GetIntAttribute(OP_ATTR_PREFIX + "AXIS");
-    if (IgnoreNan(*ctx->op, iop->GetDataType())) {
+    const bool ignoreNan = IgnoreNan(*ctx->op, iop->GetDataType());
+    const bool preferSignedZero = !ignoreNan && static_cast<size_t>(axis) + 1 == iop->GetShape().size();
+    if (preferSignedZero || ignoreNan) {
         calc::GetCalcOps()->NanReduce({}, NanValidData(oop), NanValidData(iop), axis,
-                                      opcode == Opcode::OP_ROWARGMAX_SINGLE, 0, true);
+                                      opcode == Opcode::OP_ROWARGMAX_SINGLE, 0, true, preferSignedZero,
+                                      preferSignedZero);
         return;
     }
     if (oop->GetShape()[axis] != 1) {
@@ -396,9 +400,12 @@ void ExecuteOpArgReduceWithValue(ExecuteOperationContext* ctx)
     if (ctx->op->GetBoolAttribute(OP_ATTR_PREFIX + "nan_tile")) {
         const bool maximum = opcode == Opcode::OP_ROWARGMAXWITHVALUE_SINGLE ||
                              opcode == Opcode::OP_ROWARGMAXWITHVALUE_LINE;
+        const bool finalize = ctx->op->GetBoolAttribute(OP_ATTR_PREFIX + "nan_finalize");
+        const bool propagateNan = ctx->op->GetBoolAttribute(OP_ATTR_PREFIX + "propagate_nan");
+        const bool preferSignedZero = ctx->op->GetBoolAttribute(OP_ATTR_PREFIX + "prefer_signed_zero");
         calc::GetCalcOps()->NanReduce(NanValidData(outValue), NanValidData(outIndex), NanValidData(iop), axis, maximum,
-                                      ctx->op->GetIntAttribute(OP_ATTR_PREFIX + "nan_index_offset"),
-                                      ctx->op->GetBoolAttribute(OP_ATTR_PREFIX + "nan_finalize"));
+                                      ctx->op->GetIntAttribute(OP_ATTR_PREFIX + "nan_index_offset"), finalize,
+                                      propagateNan, preferSignedZero);
         return;
     }
     switch (opcode) {
@@ -440,7 +447,9 @@ void ExecuteOpPairArgReduce(ExecuteOperationContext* ctx)
         calc::GetCalcOps()->NanPairArg(NanValidData(outValue), NanValidData(outIndex), NanValidData(value1),
                                        NanValidData(index1), NanValidData(value2), NanValidData(index2),
                                        opcode == Opcode::OP_PAIRARGMAX,
-                                       ctx->op->GetBoolAttribute(OP_ATTR_PREFIX + "nan_finalize"));
+                                       ctx->op->GetBoolAttribute(OP_ATTR_PREFIX + "nan_finalize"),
+                                       ctx->op->GetBoolAttribute(OP_ATTR_PREFIX + "propagate_nan"),
+                                       ctx->op->GetBoolAttribute(OP_ATTR_PREFIX + "prefer_signed_zero"));
         return;
     }
     switch (opcode) {
