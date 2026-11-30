@@ -224,7 +224,15 @@ std::string ExecuteOperationContext::Dump() const
 }
 
 namespace {
-int InterpreterSyncSimEventKey(const OpSyncQueue& q) { return q.eventId_; }
+// 硬件通道身份 = (eventId, 等待侧pipe/核/AIV); dav_3510会改写WAIT侧的set pipe, 故只取等待侧字段保证SET/WAIT同键
+uint64_t InterpreterSyncSimChannelKey(const OpSyncQueue& q)
+{
+    const uint64_t id = static_cast<uint64_t>(q.eventId_) & 0xFFFFULL;
+    const uint64_t waitPipe = static_cast<uint64_t>(static_cast<int>(q.trigPipeId_)) & 0xFFULL;
+    const uint64_t waitCore = static_cast<uint64_t>(static_cast<int>(q.trigCoreType_)) & 0xFFULL;
+    const uint64_t waitAiv = static_cast<uint64_t>(static_cast<int>(q.waitAivCore_)) & 0xFFULL;
+    return id | (waitPipe << 16) | (waitCore << 24) | (waitAiv << 32);
+}
 
 std::string FormatInterpreterCvSyncSimLogCtx(const OpSyncQueue& q)
 {
@@ -254,20 +262,21 @@ void InterpreterSyncSimulationState::Reset()
 
 void InterpreterSyncSimulationState::Set(const OpSyncQueue& sq, int opMagic)
 {
-    const int evKey = InterpreterSyncSimEventKey(sq);
+    const uint64_t evKey = InterpreterSyncSimChannelKey(sq);
     std::lock_guard<std::mutex> lock(interpreterSyncSimMutex_);
     uint32_t& cnt = interpreterSyncSimPending_[evKey];
     ++cnt;
     interpreterSyncSimCv_.notify_all();
     const std::string desc = FormatInterpreterCvSyncSimLogCtx(sq);
-    INTERPRETER_LOGI(
-        "[InterpreterCvSyncSim] SET opMagic=%d eventId=%d key=eventId pending_after=%u detail={%s} thread=%s", opMagic,
-        evKey, static_cast<unsigned>(cnt), desc.c_str(), CurrentInterpreterThreadTag().c_str());
+    INTERPRETER_LOGI("[InterpreterCvSyncSim] SET opMagic=%d eventId=%d key=channel:0x%llx pending_after=%u detail={%s} "
+                     "thread=%s",
+                     opMagic, sq.eventId_, static_cast<unsigned long long>(evKey), static_cast<unsigned>(cnt),
+                     desc.c_str(), CurrentInterpreterThreadTag().c_str());
 }
 
 void InterpreterSyncSimulationState::Wait(const OpSyncQueue& sq, int opMagic)
 {
-    const int evKey = InterpreterSyncSimEventKey(sq);
+    const uint64_t evKey = InterpreterSyncSimChannelKey(sq);
     std::unique_lock<std::mutex> lock(interpreterSyncSimMutex_);
     const auto prefIt = interpreterSyncSimPending_.find(evKey);
     const bool preflightReady = prefIt != interpreterSyncSimPending_.end() && prefIt->second > 0;
@@ -285,12 +294,12 @@ void InterpreterSyncSimulationState::Wait(const OpSyncQueue& sq, int opMagic)
 
     ASSERT(ControlFlowScene::INTERPRETER_SYNC_SIM_WAIT_TIMEOUT, ready)
         << "Timeout waiting for interpreter CV sync set (mix parallel / ordering), timeoutMs="
-        << INTERPRETER_SYNC_SIM_WAIT_TIMEOUT_MS << ", opMagic=" << opMagic << ", eventId=" << evKey
-        << ", sync_queue=" << sq.Dump();
+        << INTERPRETER_SYNC_SIM_WAIT_TIMEOUT_MS << ", opMagic=" << opMagic << ", eventId=" << sq.eventId_
+        << ", channelKey=0x" << std::hex << evKey << std::dec << ", sync_queue=" << sq.Dump();
     auto it = interpreterSyncSimPending_.find(evKey);
     ASSERT(ExecuteOperationScene::RUNTIME_EXCEPTION, it != interpreterSyncSimPending_.end() && it->second > 0)
-        << "Interpreter CV sync wait race after wake, opMagic=" << opMagic << ", eventId=" << evKey
-        << ", sync_queue=" << sq.Dump();
+        << "Interpreter CV sync wait race after wake, opMagic=" << opMagic << ", eventId=" << sq.eventId_
+        << ", channelKey=0x" << std::hex << evKey << std::dec << ", sync_queue=" << sq.Dump();
     const uint32_t pendingBefore = it->second;
     it->second--;
     const uint32_t pendingAfter = it->second;
@@ -298,12 +307,11 @@ void InterpreterSyncSimulationState::Wait(const OpSyncQueue& sq, int opMagic)
         interpreterSyncSimPending_.erase(it);
     }
     const std::string desc = FormatInterpreterCvSyncSimLogCtx(sq);
-    INTERPRETER_LOGI(
-        "[InterpreterCvSyncSim] WAIT consumed opMagic=%d eventId=%d key=eventId wait_us=%lld preflight_ready=%s "
-        "pending_before=%u pending_after=%u detail={%s} thread=%s",
-        opMagic, evKey, static_cast<long long>(waitUs), preflightReady ? "true" : "false",
-        static_cast<unsigned>(pendingBefore), static_cast<unsigned>(pendingAfter), desc.c_str(),
-        CurrentInterpreterThreadTag().c_str());
+    INTERPRETER_LOGI("[InterpreterCvSyncSim] WAIT consumed opMagic=%d eventId=%d key=channel:0x%llx wait_us=%lld "
+                     "preflight_ready=%s pending_before=%u pending_after=%u detail={%s} thread=%s",
+                     opMagic, sq.eventId_, static_cast<unsigned long long>(evKey), static_cast<long long>(waitUs),
+                     preflightReady ? "true" : "false", static_cast<unsigned>(pendingBefore),
+                     static_cast<unsigned>(pendingAfter), desc.c_str(), CurrentInterpreterThreadTag().c_str());
 }
 
 void OperationInterpreter::ResetInterpreterSyncSimulation() { syncSim_->Reset(); }

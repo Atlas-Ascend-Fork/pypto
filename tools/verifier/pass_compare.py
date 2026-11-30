@@ -192,6 +192,8 @@ class PassComparator:
         if key == ":magic" and a_shape == b_shape and not is_leaf:
             return True
         else:
+            if len(a_offset) != len(a_shape) or len(b_offset) != len(b_shape) or len(a_shape) != len(b_shape):
+                return False
             for a_off, b_off, a_sh, b_sh in zip(a_offset, b_offset, a_shape, b_shape):
                 if (a_off < b_off) or ((a_off + a_sh) > (b_off + b_sh)):
                     return False

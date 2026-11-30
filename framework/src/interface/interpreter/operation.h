@@ -49,7 +49,8 @@ public:
 private:
     std::mutex interpreterSyncSimMutex_;
     std::condition_variable interpreterSyncSimCv_;
-    std::unordered_map<int, uint32_t> interpreterSyncSimPending_;
+    // key为复合通道身份(eventId+等待侧pipe/核/AIV), 对齐硬件每核独立flag语义
+    std::unordered_map<uint64_t, uint32_t> interpreterSyncSimPending_;
 };
 
 struct ExecuteOperationContext {
