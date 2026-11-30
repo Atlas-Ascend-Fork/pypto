@@ -54,6 +54,8 @@ python3 build_ci.py --clean --no_isolation
 >
 > - 若未指定编译并行度，将默认根据 CPU 核数和可用内存（含 cgroup 内存上限）自动计算。
 > - 也可通过`-j`参数或环境变量`PYPTO_BUILD_JOB_NUM`显式覆盖，在`build_ci.py`入口生效。
+> - Ninja 生成器同样遵循显式参数优先、其次环境变量的顺序；两者均未提供有效正整数时，由 Ninja 自动决定并行度。
+> - Host 回归可在仓根执行 `python3 python/tests/ut/test_build_job_num.py`（需已安装 setuptools 和 packaging）；测试真实共享函数及两个构建调用入口，不实际启动编译或 NPU 测试。
 
 ### 安装
 

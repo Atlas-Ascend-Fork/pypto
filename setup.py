@@ -398,7 +398,7 @@ class CMakeUserOption:
         # CMake Options 修正
         cmake_option_lst = [o.replace(" ", "") for o in (self.cmake_options.split(" ") if self.cmake_options else [])]
         if self.cmake_generator:
-            for option in cmake_option_lst:
+            for option in list(cmake_option_lst):
                 if option.startswith("-DCMAKE_GENERATOR="):
                     cmake_option_lst.remove(option)
                     logging.warning(
@@ -406,14 +406,14 @@ class CMakeUserOption:
                         "in case of conflict, the former prevails."
                     )
         if self.cmake_build_type:
-            for option in cmake_option_lst:
+            for option in list(cmake_option_lst):
                 if option.startswith("-DCMAKE_BUILD_TYPE="):
                     cmake_option_lst.remove(option)
                     logging.warning(
                         "Configuration via --cmake-build-type has higher priority than --cmake-options; "
                         "in case of conflict, the former prevails."
                     )
-        self.cmake_options = " ".join(cmake_option_lst) if cmake_option_lst else self.cmake_options
+        self.cmake_options = " ".join(cmake_option_lst) if cmake_option_lst else None
 
 
 class CMakeBuild(build_ext, CMakeUserOption, EditModeHelper):

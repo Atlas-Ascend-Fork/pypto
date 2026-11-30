@@ -75,7 +75,7 @@ class Analysis:
             import pybind11
 
             pybind11_dir = Path(pybind11.get_cmake_dir()).resolve()
-        except ModuleNotFoundError or ImportError:
+        except (ModuleNotFoundError, ImportError):
             pass
         return str(pybind11_dir) if pybind11_dir else ""
 
@@ -122,7 +122,8 @@ class Analysis:
         except ImportError:
             pass
         finally:
-            os.environ = os_env
+            os.environ.clear()
+            os.environ.update(os_env)
 
 
 if __name__ == "__main__":

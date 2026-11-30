@@ -116,7 +116,10 @@ def _find_fixes(source):
 def _apply(source, fixes):
     if not fixes:
         return source
-    lines = source.splitlines(keepends=True)
+    # Split and rejoin on LF so line indexes match the tokenizer, which
+    # breaks lines only on "\n" (str.splitlines would also break string
+    # literals containing \v, \f, \u2028, \u2029, ...).
+    lines = source.split("\n")
     # Process right-to-left within each line so earlier edits do not shift
     # the column offsets of later ones. For equal start columns, deletions
     # (end_col > start_col) must precede zero-width insertions.
@@ -124,7 +127,7 @@ def _apply(source, fixes):
     for line_idx, start_col, end_col, replacement in fixes:
         line = lines[line_idx]
         lines[line_idx] = line[:start_col] + replacement + line[end_col:]
-    return "".join(lines)
+    return "\n".join(lines)
 
 
 def fix_file(filepath):

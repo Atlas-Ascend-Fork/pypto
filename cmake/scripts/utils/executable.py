@@ -212,7 +212,7 @@ class Exec:
             _,
         ) = self.run(params=["--gtest_list_tests"], check=True)  # GoogleTest native parameter
         for line in ret.stdout.split('\n'):
-            line = line.rstrip()
+            line = line.split('#', 1)[0].rstrip()
             if not line or line.startswith('#') or "GoogleTestVerification" in line:
                 continue
             if line.endswith('.'):

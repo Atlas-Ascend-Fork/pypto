@@ -142,10 +142,6 @@ def get_job_num(
     :return: Job count, or None for Ninja / automatic.
     :rtype: Optional[int]
     """
-    # Ninja decides its own parallelism
-    if generator and generator.strip().strip('"').lower() in ("ninja",):
-        return None
-
     # Priority 1: explicit CLI flag
     if job_num and job_num > 0:
         return job_num
@@ -154,6 +150,10 @@ def get_job_num(
     env_val = _parse_env_int(ENV_JOB_NUM)
     if env_val:
         return env_val
+
+    # Ninja decides default parallelism only when no explicit override exists.
+    if generator and generator.strip().strip('"').lower() in ("ninja",):
+        return None
 
     # Priority 3: memory-aware default
     cpu_based = min(int(math.ceil(float(multiprocessing.cpu_count()) * max_cpu_ratio)), max_cpu)

@@ -54,6 +54,8 @@ python3 build_ci.py --clean --no_isolation
 >
 > - If the compilation parallelism is not specified, it is automatically calculated based on the number of CPU cores and available memory (including the cgroup memory limit) by default.
 > - You can also explicitly override the parallelism by using the `-j` parameter or the environment variable `PYPTO_BUILD_JOB_NUM`. The override takes effect at the `build_ci.py` entry.
+> - The Ninja generator also gives precedence to the explicit argument, followed by the environment variable. If neither provides a valid positive integer, Ninja determines the parallelism automatically.
+> - For the Host regression, run `python3 python/tests/ut/test_build_job_num.py` from the repository root after installing setuptools and packaging. The tests exercise the actual shared function and both build entry points without starting compilation or NPU tests.
 
 ### Installation
 

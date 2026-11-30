@@ -15,6 +15,7 @@ import json
 import os
 from pathlib import Path
 import pkgutil
+import shutil
 import sys
 
 import pytest
@@ -47,10 +48,10 @@ class TestCaseLauncher:
 
     def tear_up(self):
         if os.path.exists(self.log_path):
-            os.system(f"rm -rf {self.log_path}")
+            shutil.rmtree(self.log_path, ignore_errors=True)
         os.mkdir(self.log_path)
         if os.path.exists(self.plog_cache_path):
-            os.system(f"rm -rf {self.plog_cache_path}")
+            shutil.rmtree(self.plog_cache_path, ignore_errors=True)
         os.mkdir(self.plog_cache_path)
         if os.path.exists(self.report_file):
             os.remove(self.report_file)
@@ -120,9 +121,10 @@ class TestCaseLauncher:
         analyzer = TestCaseLogAnalyzer(case_index, case_name, case_op, log_file, self.report_file)
         is_pass = analyzer.run()
         if not is_pass or self.save_data:
-            os.system(f"cp -rf {self.plog_cache_path} {log_path}")
-        os.system(f"mv {log_file} {log_path}")
-        os.system(f"rm -rf {self.plog_cache_path}")
+            plog_in_log_path = os.path.join(log_path, os.path.basename(self.plog_cache_path))
+            shutil.copytree(self.plog_cache_path, plog_in_log_path, dirs_exist_ok=True)
+        shutil.move(log_file, log_path)
+        shutil.rmtree(self.plog_cache_path, ignore_errors=True)
 
     def run_pto_test_case(self, test_case_info):
         case_name = test_case_info["case_name"]
