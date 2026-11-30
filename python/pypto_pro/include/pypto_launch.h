@@ -13,6 +13,7 @@
 #include <acl/acl_rt.h>
 #include <cstdint>
 #include <cstdio>
+#include <limits>
 
 namespace pypto {
 
@@ -39,7 +40,7 @@ constexpr uint32_t kAutoBlockDim = 0;
 
 inline int64_t EncodeLaunchError(LaunchError kind, uint32_t detail)
 {
-    return -static_cast<int64_t>((static_cast<uint64_t>(kind) << 32) | detail);
+    return -static_cast<int64_t>((static_cast<uint64_t>(kind) << std::numeric_limits<uint32_t>::digits) | detail);
 }
 
 template <aclrtDevResLimitType Resource, uint32_t CoresPerBlock>

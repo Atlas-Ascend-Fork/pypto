@@ -44,7 +44,7 @@ std::optional<PipeType> Pipe(const CallPtr& call)
     auto info = backend::BackendCCE::Instance().GetOpInfo(name);
     if (info && info->pipe)
         return info->pipe;
-    if ((name == "block.move" || name == "block.insert") && call->args_.size() >= 2) {
+    if ((name == "block.move" || name == "block.insert") && call->args_.size() >= NUM_VALUE_2) {
         auto dst = Memory(call->args_[0]);
         auto src = Memory(call->args_[1]);
         if (src == MemorySpace::Acc && (dst == MemorySpace::Vec || dst == MemorySpace::Mat))
