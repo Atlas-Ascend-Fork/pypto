@@ -32,6 +32,7 @@
 #include "passes/pass_mgr/pass_manager.h"
 #include "interface/configs/config_manager.h"
 #include "interface/configs/config_manager_ng.h"
+#include "interface/operation/operation_impl.h"
 #include "passes/pass_utils/graph_utils.h"
 #define private public
 #include "interface/operation/operation.h"
@@ -1347,6 +1348,203 @@ TEST_F(TestExpandFunctionPass, ViewDerivesVecTileFromCubeMatmulConsumer)
     ASSERT_EQ(expandFunction.RunOnFunction(*func), SUCCESS);
 
     EXPECT_EQ(CountInputSliceOpsWithSecondDimOffset(*func, incastB, kCubeN), 1);
+}
+
+// MX matmul 的 B scale 搬入 L1 时，DN2NZ 路径保留上游连续的 VIEW。
+TEST_F(TestExpandFunctionPass, TransposedBScaleMatmulPreservesInputViewChain)
+{
+    Platform::Instance().GetSoc().SetNPUArch(NPUArch::DAV_3510);
+    config::SetPassOption(ENABLE_SLICE, true);
+    for (bool transposeBScale : {true, false}) {
+        SCOPED_TRACE(::testing::Message() << "transposeBScale=" << transposeBScale);
+        auto func = std::make_shared<Function>(Program::GetInstance(), "MxScaleViews", "MxScaleViews", nullptr);
+        func->SetGraphType(GraphType::TENSOR_GRAPH);
+
+        constexpr int64_t m = 16;
+        constexpr int64_t k = 128;
+        constexpr int64_t n = 64;
+        constexpr int64_t nTile = 32;
+        constexpr int64_t kTile = 64;
+        constexpr int64_t kScale = k / kTile;
+        auto makeTensor = [](DataType dtype, const Shape& shape) {
+            return IRBuilder().CreateTensorVar(dtype, shape, SymbolicScalar::FromConcrete(shape));
+        };
+        auto makeBScale = [&](int64_t columns) {
+            return makeTensor(DT_FP8E8M0, transposeBScale ? Shape{columns, kScale, 2} : Shape{kScale, columns, 2});
+        };
+        auto a = makeTensor(DT_FP8E4M3, {m, k});
+        auto b = makeTensor(DT_FP8E4M3, {n, k});
+        auto aScale = makeTensor(DT_FP8E8M0, {m, kScale, 2});
+        auto bScaleInput = makeBScale(n + 2 * nTile);
+        auto bScaleView = makeBScale(n + nTile);
+        auto bScale = makeBScale(n);
+        auto out = makeTensor(DT_FP32, {m, n});
+        func->inCasts_ = {a, b, aScale, bScaleInput};
+        func->outCasts_ = {out};
+
+        const Offset viewOffset = transposeBScale ? Offset{nTile, 0, 0} : Offset{0, nTile, 0};
+        auto& firstView = PassOperationUtils::AddOperation(*func, Opcode::OP_VIEW, {bScaleInput}, {bScaleView});
+        SetViewOpAttribute(firstView, viewOffset, bScaleView->GetShape());
+        auto& secondView = PassOperationUtils::AddOperation(*func, Opcode::OP_VIEW, {bScaleView}, {bScale});
+        SetViewOpAttribute(secondView, viewOffset, bScale->GetShape());
+
+        auto& matmul = PassOperationUtils::AddOperation(*func, Opcode::OP_A_MUL_B, {a, b, aScale, bScale}, {out});
+        matmul.GetTileShapeForSetting().SetCubeTile({m, m}, {kTile, kTile}, {nTile, nTile});
+        matmul.SetAttribute(Matrix::A_MUL_B_TRANS_B, true);
+        matmul.SetAttribute(Matrix::A_MUL_B_MX_ATTR, true);
+        matmul.SetAttribute(Matrix::A_MUL_B_SCALE_A_COPY_IN_MODE, static_cast<int64_t>(Matrix::CopyInMode::ND2NZ));
+        const auto bScaleMode = transposeBScale ? Matrix::CopyInMode::DN2NZ : Matrix::CopyInMode::ND2NZ;
+        matmul.SetAttribute(Matrix::A_MUL_B_SCALE_B_COPY_IN_MODE, static_cast<int64_t>(bScaleMode));
+
+        ExpandFunction expandFunction;
+        ASSERT_EQ(expandFunction.RunOnFunction(*func), SUCCESS);
+        for (const auto& [input, output] : {std::pair{bScaleInput, bScaleView}, std::pair{bScaleView, bScale}}) {
+            const auto& producers = output->GetProducers();
+            ASSERT_FALSE(producers.empty());
+            if (transposeBScale) {
+                ASSERT_EQ(producers.size(), 1U);
+                const auto* view = *producers.begin();
+                ASSERT_EQ(view->GetOpcode(), Opcode::OP_VIEW);
+                EXPECT_EQ(view->GetIOperands(), LogicalTensors{input});
+                const auto attr = std::dynamic_pointer_cast<ViewOpAttribute>(view->GetOpAttribute());
+                ASSERT_NE(attr, nullptr);
+                EXPECT_EQ(attr->GetFromOffset(), viewOffset);
+            } else {
+                for (const auto* producer : producers) {
+                    EXPECT_EQ(producer->GetOpcode(), Opcode::OP_CONTRACT);
+                }
+            }
+        }
+    }
+}
+
+// MX matmul 的 A scale 搬入 L1 时，DN2NZ 路径同样保留上游连续的 VIEW。
+TEST_F(TestExpandFunctionPass, TransposedAScaleMatmulPreservesInputViewChain)
+{
+    Platform::Instance().GetSoc().SetNPUArch(NPUArch::DAV_3510);
+    config::SetPassOption(ENABLE_SLICE, true);
+    for (bool transposeAScale : {true, false}) {
+        SCOPED_TRACE(::testing::Message() << "transposeAScale=" << transposeAScale);
+        auto func = std::make_shared<Function>(Program::GetInstance(), "MxAScaleViews", "MxAScaleViews", nullptr);
+        func->SetGraphType(GraphType::TENSOR_GRAPH);
+
+        constexpr int64_t m = 64;
+        constexpr int64_t k = 128;
+        constexpr int64_t n = 32;
+        constexpr int64_t mTile = 32;
+        constexpr int64_t kTile = 64;
+        constexpr int64_t kScale = k / kTile;
+        auto makeTensor = [](DataType dtype, const Shape& shape) {
+            return IRBuilder().CreateTensorVar(dtype, shape, SymbolicScalar::FromConcrete(shape));
+        };
+        auto makeAScale = [&](int64_t rows) {
+            return makeTensor(DT_FP8E8M0, transposeAScale ? Shape{kScale, rows, 2} : Shape{rows, kScale, 2});
+        };
+        auto a = makeTensor(DT_FP8E4M3, {m, k});
+        auto b = makeTensor(DT_FP8E4M3, {k, n});
+        auto aScaleInput = makeAScale(m + 2 * mTile);
+        auto aScaleView = makeAScale(m + mTile);
+        auto aScale = makeAScale(m);
+        auto bScale = makeTensor(DT_FP8E8M0, {kScale, n, 2});
+        auto out = makeTensor(DT_FP32, {m, n});
+        func->inCasts_ = {a, b, aScaleInput, bScale};
+        func->outCasts_ = {out};
+
+        const Offset viewOffset = transposeAScale ? Offset{0, mTile, 0} : Offset{mTile, 0, 0};
+        auto& firstView = PassOperationUtils::AddOperation(*func, Opcode::OP_VIEW, {aScaleInput}, {aScaleView});
+        SetViewOpAttribute(firstView, viewOffset, aScaleView->GetShape());
+        auto& secondView = PassOperationUtils::AddOperation(*func, Opcode::OP_VIEW, {aScaleView}, {aScale});
+        SetViewOpAttribute(secondView, viewOffset, aScale->GetShape());
+
+        auto& matmul = PassOperationUtils::AddOperation(*func, Opcode::OP_A_MUL_B, {a, b, aScale, bScale}, {out});
+        matmul.GetTileShapeForSetting().SetCubeTile({mTile, mTile}, {kTile, kTile}, {n, n});
+        matmul.SetAttribute(Matrix::A_MUL_B_MX_ATTR, true);
+        matmul.SetAttribute(Matrix::A_MUL_B_SCALE_B_COPY_IN_MODE, static_cast<int64_t>(Matrix::CopyInMode::ND2NZ));
+        const auto aScaleMode = transposeAScale ? Matrix::CopyInMode::DN2NZ : Matrix::CopyInMode::ND2NZ;
+        matmul.SetAttribute(Matrix::A_MUL_B_SCALE_A_COPY_IN_MODE, static_cast<int64_t>(aScaleMode));
+
+        ExpandFunction expandFunction;
+        ASSERT_EQ(expandFunction.RunOnFunction(*func), SUCCESS);
+        for (const auto& [input, output] : {std::pair{aScaleInput, aScaleView}, std::pair{aScaleView, aScale}}) {
+            const auto& producers = output->GetProducers();
+            ASSERT_FALSE(producers.empty());
+            if (transposeAScale) {
+                ASSERT_EQ(producers.size(), 1U);
+                const auto* view = *producers.begin();
+                ASSERT_EQ(view->GetOpcode(), Opcode::OP_VIEW);
+                EXPECT_EQ(view->GetIOperands(), LogicalTensors{input});
+            } else {
+                for (const auto* producer : producers) {
+                    EXPECT_EQ(producer->GetOpcode(), Opcode::OP_CONTRACT);
+                }
+            }
+        }
+    }
+}
+
+// View 的消费者、token 和 needCopy 守卫失败时，不能跳过该 View 的展开。
+TEST_F(TestExpandFunctionPass, TransposedScaleMatmulViewGuardsKeepExpansion)
+{
+    Platform::Instance().GetSoc().SetNPUArch(NPUArch::DAV_3510);
+    config::SetPassOption(ENABLE_SLICE, true);
+    for (const auto& guard : {"fanout", "token", "needCopy"}) {
+        SCOPED_TRACE(guard);
+        auto func = std::make_shared<Function>(Program::GetInstance(), "MxScaleViewGuard", "MxScaleViewGuard", nullptr);
+        func->SetGraphType(GraphType::TENSOR_GRAPH);
+        constexpr int64_t m = 16;
+        constexpr int64_t k = 128;
+        constexpr int64_t n = 64;
+        constexpr int64_t nTile = 32;
+        constexpr int64_t kTile = 64;
+        constexpr int64_t kScale = k / kTile;
+        auto makeTensor = [](DataType dtype, const Shape& shape) {
+            return IRBuilder().CreateTensorVar(dtype, shape, SymbolicScalar::FromConcrete(shape));
+        };
+        auto a = makeTensor(DT_FP8E4M3, {m, k});
+        auto b = makeTensor(DT_FP8E4M3, {n, k});
+        auto aScale = makeTensor(DT_FP8E8M0, {m, kScale, 2});
+        auto bScaleInput = makeTensor(DT_FP8E8M0, {n + 2 * nTile, kScale, 2});
+        auto bScaleView = makeTensor(DT_FP8E8M0, {n + nTile, kScale, 2});
+        auto bScale = makeTensor(DT_FP8E8M0, {n, kScale, 2});
+        auto out = makeTensor(DT_FP32, {m, n});
+        func->inCasts_ = {a, b, aScale, bScaleInput};
+        func->outCasts_ = {out};
+
+        const Offset viewOffset = {nTile, 0, 0};
+        auto& firstView = PassOperationUtils::AddOperation(*func, Opcode::OP_VIEW, {bScaleInput}, {bScaleView});
+        SetViewOpAttribute(firstView, viewOffset, bScaleView->GetShape());
+        auto& secondView = PassOperationUtils::AddOperation(*func, Opcode::OP_VIEW, {bScaleView}, {bScale});
+        SetViewOpAttribute(secondView, viewOffset, bScale->GetShape());
+        if (std::string(guard) == "fanout") {
+            auto fanout = makeTensor(DT_FP8E8M0, bScaleView->GetShape());
+            auto& fanoutView = PassOperationUtils::AddOperation(*func, Opcode::OP_VIEW, {bScaleView}, {fanout});
+            SetViewOpAttribute(fanoutView, {0, 0, 0}, fanout->GetShape());
+            func->outCasts_.push_back(fanout);
+        } else if (std::string(guard) == "needCopy") {
+            firstView.SetAttribute(OpAttributeKey::needCopy, true);
+        }
+
+        auto& matmul = PassOperationUtils::AddOperation(*func, Opcode::OP_A_MUL_B, {a, b, aScale, bScale}, {out});
+        matmul.GetTileShapeForSetting().SetCubeTile({m, m}, {kTile, kTile}, {nTile, nTile});
+        matmul.SetAttribute(Matrix::A_MUL_B_TRANS_B, true);
+        matmul.SetAttribute(Matrix::A_MUL_B_MX_ATTR, true);
+        matmul.SetAttribute(Matrix::A_MUL_B_SCALE_A_COPY_IN_MODE, static_cast<int64_t>(Matrix::CopyInMode::ND2NZ));
+        matmul.SetAttribute(Matrix::A_MUL_B_SCALE_B_COPY_IN_MODE, static_cast<int64_t>(Matrix::CopyInMode::DN2NZ));
+        if (std::string(guard) == "token") {
+            auto token = IRContext::Get().MakeSemanticToken("scale_read", ir::TokenKind::READ, ir::Span::Unknown());
+            bScaleInput->AddReadToken(token);
+            firstView.result_token_ = {token};
+            matmul.tokens_ = {token};
+        }
+
+        ASSERT_EQ(ExpandFunction().RunOnFunction(*func), SUCCESS);
+        ASSERT_FALSE(bScaleView->GetProducers().empty());
+        for (const auto* producer : bScaleView->GetProducers()) {
+            EXPECT_EQ(producer->GetOpcode(), Opcode::OP_CONTRACT);
+        }
+        ASSERT_EQ(bScale->GetProducers().size(), 1U);
+        EXPECT_EQ((*bScale->GetProducers().begin())->GetOpcode(), Opcode::OP_VIEW);
+    }
 }
 
 TEST_F(TestExpandFunctionPass, MatmulValidRegionViewDoesNotRetileScore)

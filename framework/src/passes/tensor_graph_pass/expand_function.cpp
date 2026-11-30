@@ -1084,6 +1084,76 @@ bool IsDdrAlias(Operation* op)
     return IsDdrOrUnknown(memory);
 }
 
+bool HasOnlyConsumer(const LogicalTensorPtr& tensor, const Operation* expectedConsumer)
+{
+    const auto& consumers = tensor->GetConsumers();
+    return consumers.size() == 1 && *consumers.begin() == expectedConsumer;
+}
+
+bool IsDn2NzScale(const Operation& matmul, const std::string& attr)
+{
+    return matmul.HasAttr(attr) && matmul.GetIntAttribute(attr) == static_cast<int64_t>(Matrix::CopyInMode::DN2NZ);
+}
+
+bool IsTransposedScaleView(Operation* producer, const Operation* expectedConsumer)
+{
+    return producer->GetOpcode() == Opcode::OP_VIEW && IsDdrAlias(producer) && !producer->GetOOperands().empty() &&
+           HasOnlyConsumer(producer->GetOOperands().front(), expectedConsumer);
+}
+
+// 与 tile_shape_resolver.cpp 中 MX matmul 的操作数顺序一致：A、B、A scale、B scale。
+constexpr size_t kMxAScaleOperandIndex = 2;
+constexpr size_t kMxBScaleOperandIndex = 3;
+
+void AddTransposedScaleOperand(Operation* matmul, const std::string& attr, size_t index,
+                               std::vector<std::pair<LogicalTensorPtr, Operation*>>& pending)
+{
+    if (IsDn2NzScale(*matmul, attr) && matmul->GetIOperands().size() > index) {
+        pending.emplace_back(matmul->GetIOperands()[index], matmul);
+    }
+}
+
+// MX matmul 的 A/B scale 搬入模式为 DN2NZ 时，搬往 L1 的 SLICE 会交换 scale 的轴。
+// 换轴后的读分块无法与上游 VIEW 展开生成的 CONTRACT 写分块一一匹配，
+// 后续 Pass 因此无法消除中间写回，产生额外的 FP8 scale DDR 缓冲和搬运。
+// 仅收集 scale 操作数上游、无 token/needCopy 的 DDR 别名 VIEW，且要求每个 VIEW
+// 只有当前链上的下一个消费者。待 SplitLargeFanoutTensor 支持带换轴的 VIEW/SLICE
+// 匹配后，可重新评估是否放开展开。
+std::unordered_set<Operation*> CollectTransposedScaleMatmulViews(const std::vector<OperationPtr>& tensorOperations)
+{
+    std::unordered_set<Operation*> views;
+    for (const auto& matmul : tensorOperations) {
+        if (matmul == nullptr || !IsMatmulOpcode(matmul->GetOpcode()) || !matmul->HasAttr(Matrix::A_MUL_B_MX_ATTR)) {
+            continue;
+        }
+
+        if (!IsDn2NzScale(*matmul, Matrix::A_MUL_B_SCALE_A_COPY_IN_MODE) &&
+            !IsDn2NzScale(*matmul, Matrix::A_MUL_B_SCALE_B_COPY_IN_MODE)) {
+            continue;
+        }
+
+        std::vector<std::pair<LogicalTensorPtr, Operation*>> pending;
+        AddTransposedScaleOperand(matmul.get(), Matrix::A_MUL_B_SCALE_A_COPY_IN_MODE, kMxAScaleOperandIndex, pending);
+        AddTransposedScaleOperand(matmul.get(), Matrix::A_MUL_B_SCALE_B_COPY_IN_MODE, kMxBScaleOperandIndex, pending);
+        while (!pending.empty()) {
+            const auto [input, expectedConsumer] = std::move(pending.back());
+            pending.pop_back();
+            for (auto* producer : input->GetProducers()) {
+                if (!IsTransposedScaleView(producer, expectedConsumer)) {
+                    continue;
+                }
+                if (views.insert(producer).second) {
+                    const auto& operands = producer->GetIOperands();
+                    if (!operands.empty()) {
+                        pending.emplace_back(operands.front(), producer);
+                    }
+                }
+            }
+        }
+    }
+    return views;
+}
+
 bool CollectIncastViewChain(Function& function, LogicalTensorPtr input, std::unordered_set<Operation*>& viewChain)
 {
     while (!input->GetProducers().empty()) {
@@ -1442,6 +1512,8 @@ std::unordered_set<Operation*> ExpandFunction::CollectSkipExpandOps(
         MergeSkipExpandOps("gather_in_l1_src", gatherInL1SrcSkipOps, skipExpandOps);
         auto incastGatherSkipOps = CollectIncastGatherSkipExpandOps(function, tensorOperations, incastGatherOutputs);
         MergeSkipExpandOps("incast_gather_alias", incastGatherSkipOps, skipExpandOps);
+        auto transposedScaleMatmulViews = CollectTransposedScaleMatmulViews(tensorOperations);
+        MergeSkipExpandOps("transposed_scale_matmul_views", transposedScaleMatmulViews, skipExpandOps);
         RefreshViewAssembleTileShapes(tensorOperations, skipExpandOps);
     }
     return skipExpandOps;
