@@ -94,9 +94,9 @@ def index_add(input: Tensor, dim: int, index: Tensor, source: Tensor, *, alpha: 
     """
     The out-of-place version of index_add_()
     """
-    input0 = input
-    pypto_impl.IndexAdd_(input0, source, index, dim, pypto_impl.Element(input.dtype, alpha))
-    return input0
+    result = pypto_impl.Assign(input)
+    pypto_impl.IndexAdd_(result, source, index, dim, pypto_impl.Element(input.dtype, alpha))
+    return result
 
 
 @op_wrapper
