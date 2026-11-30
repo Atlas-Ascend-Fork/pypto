@@ -36,7 +36,7 @@ cann-log-evaluation skill。
 最后只输出一段 JSON，包裹在下面两行标记之间，标记之外不要有其它内容：
 
 LOG_CHECK_JSON_BEGIN
-{"findings": [{"file": "相对仓库根目录的路径", "line": 行号, "severity": "致命|严重|中等|提示", "rule": "规则表中的规则名", "message": "问题描述", "suggestion": "修复建议"}]}
+{"findings": [{"file": "相对仓库根目录的路径", "line": 行号, "severity": "致命|严重|一般|提示", "rule": "规则表中的规则名", "message": "问题描述", "suggestion": "修复建议"}]}
 LOG_CHECK_JSON_END
 
 没有问题时输出 `{"findings": []}`。

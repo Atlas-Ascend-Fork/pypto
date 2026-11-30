@@ -72,8 +72,9 @@ SEVERITY_ALIASES = {
     "blocker": "致命",
     "major": "严重",
     "serious": "严重",
-    "medium": "中等",
-    "moderate": "中等",
+    "medium": "一般",
+    "moderate": "一般",
+    "中等": "一般",
     "minor": "提示",
     "info": "提示",
     "hint": "提示",
@@ -178,7 +179,7 @@ def staged_diff(files, context=4):
 
 FINDING_SCHEMA = (
     '{"findings": [{"file": "相对仓库根目录的路径", "line": 行号, '
-    '"severity": "致命|严重|中等|提示", "rule": "规则表中的规则名", '
+    '"severity": "致命|严重|一般|提示", "rule": "规则表中的规则名", '
     '"message": "问题描述", "suggestion": "修复建议"}]}'
 )
 
@@ -417,7 +418,7 @@ def main():
 
     blocking = report(in_scope)
     if blocking == 0:
-        log(f"发现 {len(in_scope)} 个非阻断级问题（中等/提示），不影响提交。")
+        log(f"发现 {len(in_scope)} 个非阻断级问题（一般/提示），不影响提交。")
         return 0
     log(f"发现 {blocking} 个阻断级问题（{'/'.join(BLOCKING_SEVERITIES)}），提交已拦截。")
     log("确认为误报时可用 SKIP=log-spec-check git commit ... 跳过本检查。")
