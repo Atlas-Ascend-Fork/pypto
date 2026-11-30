@@ -1631,12 +1631,11 @@ TEST(CCECodegenTest, HoistsAutoDeclaredVFDestinations)
     // the assign target and patches it in as the leading argument before the
     // backend sees the call (decl-before-first-use is what bisheng requires
     // in __simd_vf__ bodies).
-    auto fp32Scalar = std::make_shared<const ir::ScalarType>(ir::DataType::FP32);
-    auto int32Scalar = std::make_shared<const ir::ScalarType>(ir::DataType::INT32);
     auto regFp32 = std::make_shared<const ir::RegType>(ir::RegKind::VecReg, ir::DataType::FP32);
-    auto src0 = MakeVar("src0", fp32Scalar);
-    auto src1 = MakeVar("src1", fp32Scalar);
-    auto mask = MakeVar("mask", int32Scalar);
+    auto regMask = std::make_shared<const ir::RegType>(ir::RegKind::PredReg, ir::DataType::INT32);
+    auto src0 = MakeVar("src0", regFp32);
+    auto src1 = MakeVar("src1", regFp32);
+    auto mask = MakeVar("mask", regMask);
     auto dst0 = MakeVar("dst0", regFp32);
     auto dst1 = MakeVar("dst1", regFp32);
     auto add0 = std::make_shared<const ir::AssignStmt>(

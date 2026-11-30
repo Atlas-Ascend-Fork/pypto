@@ -196,23 +196,28 @@ class Vf:
 
     @staticmethod
     @_api_decl
-    def store_align(tile, src, preg=None, offset=None, /, *, dist: Optional[StoreDist] = None,
+    def store_align(tile, src, preg=None, offset=None, /, repeat_stride=None, *,
+                    dist: Optional[StoreDist] = None,
                     data_copy_mode: Optional[DataCopyMode] = None,
-                    block_stride=None, repeat_stride=None,
-                    post_update: bool = False):
+                    block_stride=None, post_update: bool = False):
         """Store aligned data from a VF register to a UB Tile (vsts instruction).
 
         Statement form only (no assignment form --- dst is a UB tile, not a register):
 
             vf.store_align(dst_tile, src, preg)
 
-        An optional offset may be appended as the last positional argument.
-        It may be an integer, an AddrReg, or a 2-element list ``[row, col]``
+        An optional offset may be appended as the 4th positional argument. It
+        may be an integer, an AddrReg, or a 2-element list ``[row, col]``
         where ``row`` is the row offset (unit = number of columns, i.e.
-        ``shape[1]``) and ``col`` is the element offset within the row::
+        ``shape[1]``) and ``col`` is the element offset within the row. In
+        ``DATA_BLOCK_COPY`` mode this position is ``block_stride``, and the 5th
+        positional is ``repeat_stride``::
 
             vf.store_align(dst_tile, src, preg, [i, j])   # list offset
             vf.store_align(dst_tile, src, preg, addr_reg)  # AddrReg offset
+            vf.store_align(dst_tile, src, mask, block_stride, repeat_stride,
+                           data_copy_mode=pl.DataCopyMode.DATA_BLOCK_COPY,
+                           post_update=True)
 
         When ``src`` is a MaskReg, ``preg`` is omitted (the mask_reg IS the
         source). For interleaved dual-register store (``dist=StoreDist.INTLV*``),
@@ -222,8 +227,11 @@ class Vf:
             tile: Destination UB Tile pointer
             src: Source register (RegTensor or MaskReg)
             preg: Predicate mask register (None when src is a MaskReg)
-            offset: Optional trailing positional arg — integer, AddrReg, or
-                ``[row, col]`` list/tuple (linear offset = ``row * shape[1] + col``)
+            offset: Optional 4th positional arg — integer, AddrReg, or
+                ``[row, col]`` list/tuple (linear offset = ``row * shape[1] + col``).
+                In ``DATA_BLOCK_COPY`` mode this position is block_stride.
+            repeat_stride: Optional 5th positional (or keyword) — DataBlock copy
+                repeat stride (only with ``post_update=True``).
 
         Kwargs:
             dist: ``pl.StoreDist`` value selecting the store distribution pattern.
@@ -240,8 +248,8 @@ class Vf:
                 A MaskReg src needs a trailing stride argument, and an AddrReg
                 offset cannot be combined with post_update.
             data_copy_mode: ``pl.DataCopyMode.DATA_BLOCK_COPY`` for vsstb instruction
-            block_stride: DataBlock copy block stride
-            repeat_stride: DataBlock copy repeat stride
+            block_stride: DataBlock copy block stride (or use the 4th positional)
+            repeat_stride: DataBlock copy repeat stride (or use the 5th positional)
         """
 
     @staticmethod

@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Copyright (c) 2026 Huawei Technologies Co., Ltd.
  * This program is free software, you can redistribute it and/or modify it under the terms and conditions of
  * CANN Open Software License Agreement Version 2.0 (the "License").
@@ -115,6 +115,30 @@ static size_t VFDstCount(const ir::CallPtr& op)
     PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, false)
         << op->name_ << " has unexpected value-form result type " << op->GetType()->TypeName();
     return 0;
+}
+
+static bool IsNoneOrUnknown(const ir::TypePtr& type)
+{
+    return type == nullptr || ir::As<ir::NoneType>(type) != nullptr || ir::As<ir::UnknownType>(type) != nullptr;
+}
+
+static bool IsRegPairTuple(const ir::TypePtr& type)
+{
+    auto tuple = ir::As<ir::TupleType>(type);
+    if (tuple == nullptr || tuple->types_.empty()) {
+        return false;
+    }
+    for (const auto& element : tuple->types_) {
+        if (ir::As<ir::RegType>(element) == nullptr) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool IsNonRegPairTuple(const ir::TypePtr& type)
+{
+    return ir::As<ir::TupleType>(type) != nullptr && !IsRegPairTuple(type);
 }
 
 template <typename Fn>
@@ -915,6 +939,15 @@ static std::string EmitVFDuplicate(const ir::CallPtr& op, codegen::CodegenBase& 
     // Args order (dst prepended by codegen): [dst, src, (optional) mask].
     PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() >= 2 && op->args_.size() <= 3)
         << "vf.full requires 2-3 args (dst, src[, mask])";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, IsNoneOrUnknown(op->args_[1]->GetType()) ||
+                                                       ir::As<ir::ScalarType>(op->args_[1]->GetType()) != nullptr ||
+                                                       ir::IsRegTensor(op->args_[1]->GetType()))
+        << op->name_ << " src must be a scalar expression or a reg_tensor";
+    if (op->args_.size() == 3) {
+        PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                          IsNoneOrUnknown(op->args_[2]->GetType()) || ir::IsMaskReg(op->args_[2]->GetType()))
+            << op->name_ << " mask must be a mask_reg";
+    }
     // vdup supports b8/b16/b32/b64 element widths (bool, int, float, FP8/FP4/HF8 types)
     DataType srcDt = GetExprDtype(op->args_[1], DataType::FP32);
     PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
@@ -925,15 +958,14 @@ static std::string EmitVFDuplicate(const ir::CallPtr& op, codegen::CodegenBase& 
     // The fill width follows the DST, not a bare scalar literal (which is
     // INT64 and would wrongly route a b16/b32 fill into the b64 split path).
     // ``dtype`` is the documented Scalar-mode declaration; otherwise use the
-    // synthesized dst's type (args[0] is prepended by the value-form wrapper),
-    // and only then the src dtype (Tensor mode mirrors src).
-    DataType dstDt = srcDt;
+    // synthesized dst's type (args[0] is prepended by the value-form wrapper).
+    // Frontend IR deduces that type from ``dtype`` or the source, so this only
+    // overrides hand-built IR that declares a different dst width.
+    DataType dstDt;
     if (op->HasKwarg("dtype")) {
         dstDt = op->GetKwarg<DataType>("dtype");
-    } else if (const auto& dstType = op->args_[0]->GetType(); dstType != nullptr) {
-        dstDt = GetTypeDtype(dstType);
-    } else if (const auto& srcType = op->args_[1]->GetType(); srcType != nullptr) {
-        dstDt = GetTypeDtype(srcType);
+    } else {
+        dstDt = GetTypeDtype(op->args_[0]->GetType(), srcDt);
     }
     std::string dst = codegen.GetExprAsCode(op->args_[0]);
     std::string srcStr = codegen.GetExprAsCode(op->args_[1]);
@@ -1044,6 +1076,25 @@ static std::string GetUBufPtr(codegen::CCECodegen& codegen, const ir::ExprPtr& e
 static std::string EmitVFLoadAlign(const ir::CallPtr& op, codegen::CodegenBase& codegenBase)
 {
     auto& codegen = dynamic_cast<codegen::CCECodegen&>(codegenBase);
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT,
+                      op->args_.size() == 2 || op->args_.size() == 3 || op->args_.size() == 4)
+        << "vf.load_align requires 2-4 args (dst[, dst1], src_ptr[, offset])";
+    const bool vfDualDst = ir::As<ir::TupleType>(op->GetType()) != nullptr;
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, !vfDualDst || op->args_.size() >= 3)
+        << "vf.load_align dual-dst form requires (dst0, dst1, src_ptr[, offset])";
+    const size_t vfSrcIdx = (vfDualDst || op->args_.size() == 4) ? 2 : 1;
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, IsNoneOrUnknown(op->args_[vfSrcIdx]->GetType()) ||
+                                                       ir::As<ir::TileType>(op->args_[vfSrcIdx]->GetType()) != nullptr)
+        << op->name_ << " src must be a tile";
+    if (op->args_.size() > vfSrcIdx + 1) {
+        PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                          IsNoneOrUnknown(op->args_[vfSrcIdx + 1]->GetType()) ||
+                              ir::As<ir::ScalarType>(op->args_[vfSrcIdx + 1]->GetType()) != nullptr ||
+                              ir::IsMaskReg(op->args_[vfSrcIdx + 1]->GetType()) ||
+                              ir::IsAddrReg(op->args_[vfSrcIdx + 1]->GetType()) ||
+                              IsNonRegPairTuple(op->args_[vfSrcIdx + 1]->GetType()))
+            << op->name_ << " offset must be a scalar expression, a mask_reg, an addr_reg, or a tuple value";
+    }
     // Args order (dst prepended by codegen — includes the dst register(s)).
     // 1-arg source form: load_align(ptr) — MaskReg dst → plds, RegTensor dst → vlds
     if (op->args_.size() == 2) {
@@ -1337,6 +1388,35 @@ static std::string EmitVFStoreAlign(const ir::CallPtr& op, codegen::CodegenBase&
     // args: [dst_ptr, src_reg, mask, (optional) block_stride, (optional) repeat_stride]
     PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() >= 2)
         << "vf.store_align requires at least 2 args (dst_ptr, src_reg)";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, IsNoneOrUnknown(op->args_[0]->GetType()) ||
+                                                       ir::As<ir::TileType>(op->args_[0]->GetType()) != nullptr)
+        << op->name_ << " dst must be a tile";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, IsNoneOrUnknown(op->args_[1]->GetType()) ||
+                                                       ir::IsRegTensor(op->args_[1]->GetType()) ||
+                                                       ir::IsMaskReg(op->args_[1]->GetType()))
+        << op->name_ << " src must be a reg_tensor or a mask_reg";
+    if (op->args_.size() >= 4) {
+        PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                          IsNoneOrUnknown(op->args_[2]->GetType()) || ir::IsRegTensor(op->args_[2]->GetType()) ||
+                              ir::IsMaskReg(op->args_[2]->GetType()) ||
+                              ir::As<ir::ScalarType>(op->args_[2]->GetType()) != nullptr ||
+                              ir::IsAddrReg(op->args_[2]->GetType()) || IsNonRegPairTuple(op->args_[2]->GetType()))
+            << op->name_
+            << " third operand must be a reg_tensor, a mask_reg, a scalar expression, an addr_reg, or a tuple value";
+        PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                          IsNoneOrUnknown(op->args_[3]->GetType()) || ir::IsMaskReg(op->args_[3]->GetType()) ||
+                              ir::As<ir::ScalarType>(op->args_[3]->GetType()) != nullptr ||
+                              ir::IsAddrReg(op->args_[3]->GetType()) || IsNonRegPairTuple(op->args_[3]->GetType()))
+            << op->name_ << " fourth operand must be a mask_reg, a scalar expression, an addr_reg, or a tuple value";
+    } else if (op->args_.size() == 3) {
+        PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                          IsNoneOrUnknown(op->args_[2]->GetType()) || ir::IsRegTensor(op->args_[2]->GetType()) ||
+                              ir::IsMaskReg(op->args_[2]->GetType()) ||
+                              ir::As<ir::ScalarType>(op->args_[2]->GetType()) != nullptr ||
+                              ir::IsAddrReg(op->args_[2]->GetType()) || IsNonRegPairTuple(op->args_[2]->GetType()))
+            << op->name_
+            << " third operand must be a reg_tensor, a mask_reg, a scalar expression, an addr_reg, or a tuple value";
+    }
     DataType srcDt = GetExprDtype(op->args_[1]);
     // vsts supports b8/b16/b32/b64 element widths
     PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
@@ -1582,12 +1662,12 @@ static std::string EmitVFStoreAlign(const ir::CallPtr& op, codegen::CodegenBase&
         PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
                           IsB8Type(dcSrcDt) || dcSrcDt.GetBit() == 16 || dcSrcDt.GetBit() == 32)
             << "vf.store_align (DATA_BLOCK_COPY) only supports b8/b16/b32, got " << DTypeStr(dcSrcDt);
-        // In DataBlock mode, args[2] is a mask register. block_stride and
-        // repeat_stride are keyword arguments, and the mode has no offset
-        // argument (the load path rejects one as well).
-        PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() == 3)
-            << "vf.store_align with data_copy_mode requires 3 args (dst_ptr, src_reg, mask); "
-               "block_stride/repeat_stride must be keyword arguments and an offset is not supported";
+        // In DataBlock mode, args[2] is a mask register; the 4th/5th positional
+        // arguments are block_stride/repeat_stride (the API docs also accept
+        // them as keyword arguments).
+        PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() >= 3 && op->args_.size() <= 5)
+            << "vf.store_align (DATA_BLOCK_COPY) requires 3-5 args "
+               "(dst_ptr, src_reg, mask[, block_stride[, repeat_stride]])";
         auto dbMaskVar = ir::As<ir::Var>(op->args_[2]);
         PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, dbMaskVar != nullptr)
             << "vf.store_align (DATA_BLOCK_COPY) requires args[2] to be a mask register, but got non-Var type";
@@ -1596,10 +1676,22 @@ static std::string EmitVFStoreAlign(const ir::CallPtr& op, codegen::CodegenBase&
         std::string maskReg = codegen.GetExprAsCode(op->args_[2]);
         std::string blockStride = "0";
         std::string repeatStride = "0";
-        if (op->HasKwarg("block_stride")) {
+        if (op->args_.size() >= 4) {
+            PRO_CODEGEN_CHECK(
+                ExternalError::INVALID_TYPE,
+                IsNoneOrUnknown(op->args_[3]->GetType()) || ir::As<ir::ScalarType>(op->args_[3]->GetType()) != nullptr)
+                << op->name_ << " block_stride must be a scalar expression";
+            blockStride = codegen.GetExprAsCode(op->args_[3]);
+        } else if (op->HasKwarg("block_stride")) {
             blockStride = std::to_string(op->GetKwarg<int>("block_stride"));
         }
-        if (op->HasKwarg("repeat_stride")) {
+        if (op->args_.size() >= 5) {
+            PRO_CODEGEN_CHECK(
+                ExternalError::INVALID_TYPE,
+                IsNoneOrUnknown(op->args_[4]->GetType()) || ir::As<ir::ScalarType>(op->args_[4]->GetType()) != nullptr)
+                << op->name_ << " repeat_stride must be a scalar expression";
+            repeatStride = codegen.GetExprAsCode(op->args_[4]);
+        } else if (op->HasKwarg("repeat_stride")) {
             repeatStride = std::to_string(op->GetKwarg<int>("repeat_stride"));
         }
         if (postUpdate) {
@@ -1714,6 +1806,15 @@ static std::string EmitVFMax(const ir::CallPtr& op, codegen::CodegenBase& codege
     // Args order (dst prepended by codegen): [dst, src0, src1, mask].
     PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() == 4)
         << "vf.max requires 4 args (dst, src0, src1, mask)";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                      IsNoneOrUnknown(op->args_[1]->GetType()) || ir::IsRegTensor(op->args_[1]->GetType()))
+        << op->name_ << " argument 2 must be a reg_tensor";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                      IsNoneOrUnknown(op->args_[2]->GetType()) || ir::IsRegTensor(op->args_[2]->GetType()))
+        << op->name_ << " argument 3 must be a reg_tensor";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                      IsNoneOrUnknown(op->args_[3]->GetType()) || ir::IsMaskReg(op->args_[3]->GetType()))
+        << op->name_ << " argument 4 must be a mask_reg";
     DataType s0Dt = GetExprDtype(op->args_[1]);
     PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, (IsArithIntType(s0Dt) || s0Dt == DataType::FP16 ||
                                                     s0Dt == DataType::FP32 || s0Dt == DataType::BF16))
@@ -1793,6 +1894,15 @@ static std::string EmitVFAdd(const ir::CallPtr& op, codegen::CodegenBase& codege
     // Args order (dst prepended by codegen): [dst, src0, src1, mask].
     PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() == 4)
         << "vf.add requires 4 args (dst, src0, src1, mask)";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                      IsNoneOrUnknown(op->args_[1]->GetType()) || ir::IsRegTensor(op->args_[1]->GetType()))
+        << op->name_ << " argument 2 must be a reg_tensor";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                      IsNoneOrUnknown(op->args_[2]->GetType()) || ir::IsRegTensor(op->args_[2]->GetType()))
+        << op->name_ << " argument 3 must be a reg_tensor";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                      IsNoneOrUnknown(op->args_[3]->GetType()) || ir::IsMaskReg(op->args_[3]->GetType()))
+        << op->name_ << " argument 4 must be a mask_reg";
     DataType s0Dt = GetExprDtype(op->args_[1]);
     PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, (IsArithIntType(s0Dt) || s0Dt == DataType::FP16 ||
                                                     s0Dt == DataType::FP32 || s0Dt == DataType::BF16))
@@ -1847,6 +1957,15 @@ static std::string EmitVFSub(const ir::CallPtr& op, codegen::CodegenBase& codege
     // Args order (dst prepended by codegen): [dst, src0, src1, mask].
     PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() == 4)
         << "vf.sub requires 4 args (dst, src0, src1, mask)";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                      IsNoneOrUnknown(op->args_[1]->GetType()) || ir::IsRegTensor(op->args_[1]->GetType()))
+        << op->name_ << " argument 2 must be a reg_tensor";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                      IsNoneOrUnknown(op->args_[2]->GetType()) || ir::IsRegTensor(op->args_[2]->GetType()))
+        << op->name_ << " argument 3 must be a reg_tensor";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                      IsNoneOrUnknown(op->args_[3]->GetType()) || ir::IsMaskReg(op->args_[3]->GetType()))
+        << op->name_ << " argument 4 must be a mask_reg";
     DataType s0Dt = GetExprDtype(op->args_[1]);
     PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, (IsArithIntType(s0Dt) || s0Dt == DataType::FP16 ||
                                                     s0Dt == DataType::FP32 || s0Dt == DataType::BF16))
@@ -1907,6 +2026,17 @@ static std::string EmitVFAnd(const ir::CallPtr& op, codegen::CodegenBase& codege
     // Args order (dst prepended by codegen): [dst, src0, src1, mask].
     PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() == 4)
         << "vf.and_ requires 4 args (dst, src0, src1, mask)";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, IsNoneOrUnknown(op->args_[1]->GetType()) ||
+                                                       ir::IsRegTensor(op->args_[1]->GetType()) ||
+                                                       ir::IsMaskReg(op->args_[1]->GetType()))
+        << op->name_ << " argument 2 must be a reg_tensor or a mask_reg";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, IsNoneOrUnknown(op->args_[2]->GetType()) ||
+                                                       ir::IsRegTensor(op->args_[2]->GetType()) ||
+                                                       ir::IsMaskReg(op->args_[2]->GetType()))
+        << op->name_ << " argument 3 must be a reg_tensor or a mask_reg";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                      IsNoneOrUnknown(op->args_[3]->GetType()) || ir::IsMaskReg(op->args_[3]->GetType()))
+        << op->name_ << " argument 4 must be a mask_reg";
     std::string dst = codegen.GetExprAsCode(op->args_[0]);
     std::string src0 = codegen.GetExprAsCode(op->args_[1]);
     std::string src1 = codegen.GetExprAsCode(op->args_[2]);
@@ -1969,6 +2099,17 @@ static std::string EmitVFBinaryBitwise(const ir::CallPtr& op, codegen::CodegenBa
     // Args order (dst prepended by codegen): [dst, src0, src1, mask].
     PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() == 4)
         << opName << " requires 4 args (dst, src0, src1, mask)";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, IsNoneOrUnknown(op->args_[1]->GetType()) ||
+                                                       ir::IsRegTensor(op->args_[1]->GetType()) ||
+                                                       ir::IsMaskReg(op->args_[1]->GetType()))
+        << op->name_ << " argument 2 must be a reg_tensor or a mask_reg";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, IsNoneOrUnknown(op->args_[2]->GetType()) ||
+                                                       ir::IsRegTensor(op->args_[2]->GetType()) ||
+                                                       ir::IsMaskReg(op->args_[2]->GetType()))
+        << op->name_ << " argument 3 must be a reg_tensor or a mask_reg";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                      IsNoneOrUnknown(op->args_[3]->GetType()) || ir::IsMaskReg(op->args_[3]->GetType()))
+        << op->name_ << " argument 4 must be a mask_reg";
     std::string dst = codegen.GetExprAsCode(op->args_[0]);
     std::string src0 = codegen.GetExprAsCode(op->args_[1]);
     std::string src1 = codegen.GetExprAsCode(op->args_[2]);
@@ -2044,6 +2185,12 @@ static std::string EmitVFReduceImpl(const ir::CallPtr& op, codegen::CodegenBase&
     // Args order (dst prepended by codegen): [dst, src, mask].
     PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() == 3)
         << op->name_ << " requires 3 args (dst, src, mask)";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                      IsNoneOrUnknown(op->args_[1]->GetType()) || ir::IsRegTensor(op->args_[1]->GetType()))
+        << op->name_ << " argument 2 must be a reg_tensor";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                      IsNoneOrUnknown(op->args_[2]->GetType()) || ir::IsMaskReg(op->args_[2]->GetType()))
+        << op->name_ << " argument 3 must be a mask_reg";
     DataType srcDt = GetExprDtype(op->args_[1]);
     bool datablock = false;
     if (op->HasKwarg("datablock")) {
@@ -2130,6 +2277,15 @@ static std::string EmitVFMul(const ir::CallPtr& op, codegen::CodegenBase& codege
     // Args order (dst prepended by codegen): [dst, src0, src1, mask].
     PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() == 4)
         << "vf.mul requires 4 args (dst, src0, src1, mask)";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                      IsNoneOrUnknown(op->args_[1]->GetType()) || ir::IsRegTensor(op->args_[1]->GetType()))
+        << op->name_ << " argument 2 must be a reg_tensor";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                      IsNoneOrUnknown(op->args_[2]->GetType()) || ir::IsRegTensor(op->args_[2]->GetType()))
+        << op->name_ << " argument 3 must be a reg_tensor";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                      IsNoneOrUnknown(op->args_[3]->GetType()) || ir::IsMaskReg(op->args_[3]->GetType()))
+        << op->name_ << " argument 4 must be a mask_reg";
     DataType s0Dt = GetExprDtype(op->args_[1]);
     PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, (s0Dt.GetBit() == 16 || s0Dt.GetBit() == 32 || s0Dt.GetBit() == 64))
         << "vf.mul src only supports supported types, got " << DTypeStr(s0Dt);
@@ -2194,6 +2350,30 @@ static std::string EmitVFMulAddDst(const ir::CallPtr& op, codegen::CodegenBase& 
     // accumulate instruction).
     PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() == 4 || op->args_.size() == 5)
         << op->name_ << " requires 4 args (dst, src0, src1, mask) or 5 (dst, old, src0, src1, mask)";
+    if (op->args_.size() == 5) {
+        PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                          IsNoneOrUnknown(op->args_[1]->GetType()) || ir::IsRegTensor(op->args_[1]->GetType()))
+            << op->name_ << " old must be a reg_tensor";
+        PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                          IsNoneOrUnknown(op->args_[2]->GetType()) || ir::IsRegTensor(op->args_[2]->GetType()))
+            << op->name_ << " src0 must be a reg_tensor";
+        PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                          IsNoneOrUnknown(op->args_[3]->GetType()) || ir::IsRegTensor(op->args_[3]->GetType()))
+            << op->name_ << " src1 must be a reg_tensor";
+        PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                          IsNoneOrUnknown(op->args_[4]->GetType()) || ir::IsMaskReg(op->args_[4]->GetType()))
+            << op->name_ << " mask must be a mask_reg";
+    } else {
+        PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                          IsNoneOrUnknown(op->args_[1]->GetType()) || ir::IsRegTensor(op->args_[1]->GetType()))
+            << op->name_ << " src0 must be a reg_tensor";
+        PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                          IsNoneOrUnknown(op->args_[2]->GetType()) || ir::IsRegTensor(op->args_[2]->GetType()))
+            << op->name_ << " src1 must be a reg_tensor";
+        PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                          IsNoneOrUnknown(op->args_[3]->GetType()) || ir::IsMaskReg(op->args_[3]->GetType()))
+            << op->name_ << " mask must be a mask_reg";
+    }
     size_t base = op->args_.size() == 5 ? 1 : 0;
     DataType s0Dt = GetExprDtype(op->args_[base + 1]);
     PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, IsMulAddDstType(s0Dt))
@@ -2226,6 +2406,15 @@ static std::string EmitVFDiv(const ir::CallPtr& op, codegen::CodegenBase& codege
     // Args order (dst prepended by codegen): [dst, src0, src1, mask].
     PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() == 4)
         << "vf.div requires 4 args (dst, src0, src1, mask)";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                      IsNoneOrUnknown(op->args_[1]->GetType()) || ir::IsRegTensor(op->args_[1]->GetType()))
+        << op->name_ << " argument 2 must be a reg_tensor";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                      IsNoneOrUnknown(op->args_[2]->GetType()) || ir::IsRegTensor(op->args_[2]->GetType()))
+        << op->name_ << " argument 3 must be a reg_tensor";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                      IsNoneOrUnknown(op->args_[3]->GetType()) || ir::IsMaskReg(op->args_[3]->GetType()))
+        << op->name_ << " argument 4 must be a mask_reg";
     DataType s0Dt = GetExprDtype(op->args_[1]);
     // No vdiv overloads for 8-bit ints (mirrors AscendC DivImpl: u16..i64 + half/float).
     PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
@@ -2514,6 +2703,15 @@ static std::string EmitVFMuls(const ir::CallPtr& op, codegen::CodegenBase& codeg
     // Args order (dst prepended by codegen): [dst, src, scalar, mask].
     PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() == 4)
         << "vf.muls requires 4 args (dst, src, scalar, mask)";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                      IsNoneOrUnknown(op->args_[1]->GetType()) || ir::IsRegTensor(op->args_[1]->GetType()))
+        << op->name_ << " argument 2 must be a reg_tensor";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, IsNoneOrUnknown(op->args_[2]->GetType()) ||
+                                                       ir::As<ir::ScalarType>(op->args_[2]->GetType()) != nullptr)
+        << op->name_ << " argument 3 must be a scalar expression";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                      IsNoneOrUnknown(op->args_[3]->GetType()) || ir::IsMaskReg(op->args_[3]->GetType()))
+        << op->name_ << " argument 4 must be a mask_reg";
     DataType srcDt = GetExprDtype(op->args_[1]);
     PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
                       (srcDt == DataType::INT16 || srcDt == DataType::UINT16 || srcDt == DataType::INT32 ||
@@ -2590,6 +2788,12 @@ static std::string EmitVFUnary(const ir::CallPtr& op, codegen::CodegenBase& code
     // Args order (dst prepended by codegen): [dst, src, mask].
     PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() == 3)
         << opName << " requires 3 args (dst, src, mask)";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                      IsNoneOrUnknown(op->args_[1]->GetType()) || ir::IsRegTensor(op->args_[1]->GetType()))
+        << op->name_ << " argument 2 must be a reg_tensor";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                      IsNoneOrUnknown(op->args_[2]->GetType()) || ir::IsMaskReg(op->args_[2]->GetType()))
+        << op->name_ << " argument 3 must be a mask_reg";
     std::string dst = codegen.GetExprAsCode(op->args_[0]);
     std::string src = codegen.GetExprAsCode(op->args_[1]);
     std::string mask = codegen.GetExprAsCode(op->args_[2]);
@@ -2883,6 +3087,13 @@ static std::string EmitVFNot(const ir::CallPtr& op, codegen::CodegenBase& codege
     // Args order (dst prepended by codegen): [dst, src, mask].
     PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() == 3)
         << "vf.not_ requires 3 args (dst, src, mask)";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, IsNoneOrUnknown(op->args_[1]->GetType()) ||
+                                                       ir::IsRegTensor(op->args_[1]->GetType()) ||
+                                                       ir::IsMaskReg(op->args_[1]->GetType()))
+        << op->name_ << " argument 2 must be a reg_tensor or a mask_reg";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                      IsNoneOrUnknown(op->args_[2]->GetType()) || ir::IsMaskReg(op->args_[2]->GetType()))
+        << op->name_ << " argument 3 must be a mask_reg";
     std::string dst = codegen.GetExprAsCode(op->args_[0]);
     std::string src = codegen.GetExprAsCode(op->args_[1]);
     std::string mask = codegen.GetExprAsCode(op->args_[2]);
@@ -3088,6 +3299,15 @@ static std::string EmitVFAdds(const ir::CallPtr& op, codegen::CodegenBase& codeg
     // Args order (dst prepended by codegen): [dst, src, scalar, mask].
     PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() == 4)
         << "vf.adds requires 4 args (dst, src, scalar, mask)";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                      IsNoneOrUnknown(op->args_[1]->GetType()) || ir::IsRegTensor(op->args_[1]->GetType()))
+        << op->name_ << " argument 2 must be a reg_tensor";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, IsNoneOrUnknown(op->args_[2]->GetType()) ||
+                                                       ir::As<ir::ScalarType>(op->args_[2]->GetType()) != nullptr)
+        << op->name_ << " argument 3 must be a scalar expression";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                      IsNoneOrUnknown(op->args_[3]->GetType()) || ir::IsMaskReg(op->args_[3]->GetType()))
+        << op->name_ << " argument 4 must be a mask_reg";
     DataType srcDt = GetExprDtype(op->args_[1]);
     PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, (IsArithIntType(srcDt) || srcDt == DataType::FP16 ||
                                                     srcDt == DataType::FP32 || srcDt == DataType::BF16))
@@ -3161,6 +3381,15 @@ static std::string EmitVFMins(const ir::CallPtr& op, codegen::CodegenBase& codeg
     // Args order (dst prepended by codegen): [dst, src, scalar, mask].
     PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() == 4)
         << "vf.mins requires 4 args (dst, src, scalar, mask)";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                      IsNoneOrUnknown(op->args_[1]->GetType()) || ir::IsRegTensor(op->args_[1]->GetType()))
+        << op->name_ << " argument 2 must be a reg_tensor";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, IsNoneOrUnknown(op->args_[2]->GetType()) ||
+                                                       ir::As<ir::ScalarType>(op->args_[2]->GetType()) != nullptr)
+        << op->name_ << " argument 3 must be a scalar expression";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                      IsNoneOrUnknown(op->args_[3]->GetType()) || ir::IsMaskReg(op->args_[3]->GetType()))
+        << op->name_ << " argument 4 must be a mask_reg";
     DataType srcDt = GetExprDtype(op->args_[1]);
     PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, (IsArithIntType(srcDt) || srcDt == DataType::FP16 ||
                                                     srcDt == DataType::FP32 || srcDt == DataType::BF16))
@@ -3241,6 +3470,15 @@ static std::string EmitVFMaxs(const ir::CallPtr& op, codegen::CodegenBase& codeg
     // Args order (dst prepended by codegen): [dst, src, scalar, mask].
     PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() == 4)
         << "vf.maxs requires 4 args (dst, src, scalar, mask)";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                      IsNoneOrUnknown(op->args_[1]->GetType()) || ir::IsRegTensor(op->args_[1]->GetType()))
+        << op->name_ << " argument 2 must be a reg_tensor";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, IsNoneOrUnknown(op->args_[2]->GetType()) ||
+                                                       ir::As<ir::ScalarType>(op->args_[2]->GetType()) != nullptr)
+        << op->name_ << " argument 3 must be a scalar expression";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                      IsNoneOrUnknown(op->args_[3]->GetType()) || ir::IsMaskReg(op->args_[3]->GetType()))
+        << op->name_ << " argument 4 must be a mask_reg";
     DataType srcDt = GetExprDtype(op->args_[1]);
     PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, (IsArithIntType(srcDt) || srcDt == DataType::FP16 ||
                                                     srcDt == DataType::FP32 || srcDt == DataType::BF16))
@@ -3320,6 +3558,15 @@ static std::string EmitVFLeakyRelu(const ir::CallPtr& op, codegen::CodegenBase& 
     // Args order (dst prepended by codegen): [dst, src, alpha, mask].
     PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() == 4)
         << "vf.leaky_relu requires 4 args (dst, src, alpha, mask)";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                      IsNoneOrUnknown(op->args_[1]->GetType()) || ir::IsRegTensor(op->args_[1]->GetType()))
+        << op->name_ << " argument 2 must be a reg_tensor";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, IsNoneOrUnknown(op->args_[2]->GetType()) ||
+                                                       ir::As<ir::ScalarType>(op->args_[2]->GetType()) != nullptr)
+        << op->name_ << " argument 3 must be a scalar expression";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                      IsNoneOrUnknown(op->args_[3]->GetType()) || ir::IsMaskReg(op->args_[3]->GetType()))
+        << op->name_ << " argument 4 must be a mask_reg";
     DataType srcDt = GetExprDtype(op->args_[1]);
     PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, (srcDt == DataType::FP16 || srcDt == DataType::FP32))
         << "vf.leaky_relu src only supports supported types, got " << DTypeStr(srcDt);
@@ -3345,6 +3592,14 @@ static std::string EmitVFInterleave(const ir::CallPtr& op, codegen::CodegenBase&
     // Args order (dst pair prepended by codegen): [dst0, dst1, src0, src1].
     PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() == 4)
         << "vf.interleave requires 4 args (dst0, dst1, src0, src1)";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, IsNoneOrUnknown(op->args_[2]->GetType()) ||
+                                                       ir::IsRegTensor(op->args_[2]->GetType()) ||
+                                                       ir::IsMaskReg(op->args_[2]->GetType()))
+        << op->name_ << " argument 3 must be a reg_tensor or a mask_reg";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, IsNoneOrUnknown(op->args_[3]->GetType()) ||
+                                                       ir::IsRegTensor(op->args_[3]->GetType()) ||
+                                                       ir::IsMaskReg(op->args_[3]->GetType()))
+        << op->name_ << " argument 4 must be a reg_tensor or a mask_reg";
     std::string dst0 = codegen.GetExprAsCode(op->args_[0]);
     std::string dst1 = codegen.GetExprAsCode(op->args_[1]);
     std::string src0 = codegen.GetExprAsCode(op->args_[2]);
@@ -3412,6 +3667,12 @@ static std::string EmitVFPairReduceSum(const ir::CallPtr& op, codegen::CodegenBa
     // Args order (dst prepended by codegen): [dst, src, mask].
     PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() == 3)
         << "vf.pair_reduce_sum requires 3 args (dst, src, mask)";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                      IsNoneOrUnknown(op->args_[1]->GetType()) || ir::IsRegTensor(op->args_[1]->GetType()))
+        << op->name_ << " argument 2 must be a reg_tensor";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                      IsNoneOrUnknown(op->args_[2]->GetType()) || ir::IsMaskReg(op->args_[2]->GetType()))
+        << op->name_ << " argument 3 must be a mask_reg";
     DataType srcDt = GetExprDtype(op->args_[1]);
     PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, (srcDt == DataType::FP16 || srcDt == DataType::FP32))
         << "vf.pair_reduce_sum src only supports FP16/FP32, got " << DTypeStr(srcDt);
@@ -3433,6 +3694,15 @@ static std::string EmitVFAbsSub(const ir::CallPtr& op, codegen::CodegenBase& cod
     // Args order (dst prepended by codegen): [dst, src0, src1, mask].
     PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() == 4)
         << "vf.abs_sub requires 4 args (dst, src0, src1, mask)";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                      IsNoneOrUnknown(op->args_[1]->GetType()) || ir::IsRegTensor(op->args_[1]->GetType()))
+        << op->name_ << " argument 2 must be a reg_tensor";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                      IsNoneOrUnknown(op->args_[2]->GetType()) || ir::IsRegTensor(op->args_[2]->GetType()))
+        << op->name_ << " argument 3 must be a reg_tensor";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                      IsNoneOrUnknown(op->args_[3]->GetType()) || ir::IsMaskReg(op->args_[3]->GetType()))
+        << op->name_ << " argument 4 must be a mask_reg";
     DataType s0Dt = GetExprDtype(op->args_[1]);
     PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
                       (s0Dt == DataType::FP16 || s0Dt == DataType::FP32 || s0Dt == DataType::INT64))
@@ -3526,6 +3796,30 @@ static std::string EmitVFAxpy(const ir::CallPtr& op, codegen::CodegenBase& codeg
     // accumulate instruction).
     PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() == 4 || op->args_.size() == 5)
         << op->name_ << " requires 4 args (dst, src, scalar, mask) or 5 (dst, old, src, scalar, mask)";
+    if (op->args_.size() == 5) {
+        PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                          IsNoneOrUnknown(op->args_[1]->GetType()) || ir::IsRegTensor(op->args_[1]->GetType()))
+            << op->name_ << " old must be a reg_tensor";
+        PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                          IsNoneOrUnknown(op->args_[2]->GetType()) || ir::IsRegTensor(op->args_[2]->GetType()))
+            << op->name_ << " src must be a reg_tensor";
+        PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, IsNoneOrUnknown(op->args_[3]->GetType()) ||
+                                                           ir::As<ir::ScalarType>(op->args_[3]->GetType()) != nullptr)
+            << op->name_ << " scalar must be a scalar expression";
+        PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                          IsNoneOrUnknown(op->args_[4]->GetType()) || ir::IsMaskReg(op->args_[4]->GetType()))
+            << op->name_ << " mask must be a mask_reg";
+    } else {
+        PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                          IsNoneOrUnknown(op->args_[1]->GetType()) || ir::IsRegTensor(op->args_[1]->GetType()))
+            << op->name_ << " src must be a reg_tensor";
+        PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, IsNoneOrUnknown(op->args_[2]->GetType()) ||
+                                                           ir::As<ir::ScalarType>(op->args_[2]->GetType()) != nullptr)
+            << op->name_ << " scalar must be a scalar expression";
+        PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                          IsNoneOrUnknown(op->args_[3]->GetType()) || ir::IsMaskReg(op->args_[3]->GetType()))
+            << op->name_ << " mask must be a mask_reg";
+    }
     size_t base = op->args_.size() == 5 ? 1 : 0;
     DataType srcDt = GetExprDtype(op->args_[base + 1]);
     PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, (srcDt == DataType::FP16 || srcDt == DataType::FP32 ||
@@ -3618,6 +3912,30 @@ static std::string EmitVFMulDstAdd(const ir::CallPtr& op, codegen::CodegenBase& 
     // accumulate instruction).
     PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() == 4 || op->args_.size() == 5)
         << op->name_ << " requires 4 args (dst, src0, src1, mask) or 5 (dst, old, src0, src1, mask)";
+    if (op->args_.size() == 5) {
+        PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                          IsNoneOrUnknown(op->args_[1]->GetType()) || ir::IsRegTensor(op->args_[1]->GetType()))
+            << op->name_ << " old must be a reg_tensor";
+        PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                          IsNoneOrUnknown(op->args_[2]->GetType()) || ir::IsRegTensor(op->args_[2]->GetType()))
+            << op->name_ << " src0 must be a reg_tensor";
+        PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                          IsNoneOrUnknown(op->args_[3]->GetType()) || ir::IsRegTensor(op->args_[3]->GetType()))
+            << op->name_ << " src1 must be a reg_tensor";
+        PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                          IsNoneOrUnknown(op->args_[4]->GetType()) || ir::IsMaskReg(op->args_[4]->GetType()))
+            << op->name_ << " mask must be a mask_reg";
+    } else {
+        PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                          IsNoneOrUnknown(op->args_[1]->GetType()) || ir::IsRegTensor(op->args_[1]->GetType()))
+            << op->name_ << " src0 must be a reg_tensor";
+        PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                          IsNoneOrUnknown(op->args_[2]->GetType()) || ir::IsRegTensor(op->args_[2]->GetType()))
+            << op->name_ << " src1 must be a reg_tensor";
+        PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                          IsNoneOrUnknown(op->args_[3]->GetType()) || ir::IsMaskReg(op->args_[3]->GetType()))
+            << op->name_ << " mask must be a mask_reg";
+    }
     size_t base = op->args_.size() == 5 ? 1 : 0;
     DataType s0Dt = GetExprDtype(op->args_[base + 1]);
     PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
@@ -3653,6 +3971,10 @@ static std::string EmitVFPack(const ir::CallPtr& op, codegen::CodegenBase& codeg
     // Args order (dst prepended by codegen): [dst, src]. The dst kind
     // mirrors the source (MaskReg src keeps the mask dialect).
     PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() == 2) << "vf.pack requires 2 args (dst, src)";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, IsNoneOrUnknown(op->args_[1]->GetType()) ||
+                                                       ir::IsRegTensor(op->args_[1]->GetType()) ||
+                                                       ir::IsMaskReg(op->args_[1]->GetType()))
+        << op->name_ << " argument 2 must be a reg_tensor or a mask_reg";
     std::string dst = codegen.GetExprAsCode(op->args_[0]);
     std::string src = codegen.GetExprAsCode(op->args_[1]);
     std::string part = "LOWER";
@@ -3725,6 +4047,10 @@ static std::string EmitVFUnpack(const ir::CallPtr& op, codegen::CodegenBase& cod
     // Args order (dst prepended by codegen): [dst, src]. The dst kind
     // mirrors the source (MaskReg src keeps the mask dialect).
     PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() == 2) << "vf.unpack requires 2 args (dst, src)";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, IsNoneOrUnknown(op->args_[1]->GetType()) ||
+                                                       ir::IsRegTensor(op->args_[1]->GetType()) ||
+                                                       ir::IsMaskReg(op->args_[1]->GetType()))
+        << op->name_ << " argument 2 must be a reg_tensor or a mask_reg";
     std::string dst = codegen.GetExprAsCode(op->args_[0]);
     std::string src = codegen.GetExprAsCode(op->args_[1]);
     std::string part = "LOWER";
@@ -3803,6 +4129,15 @@ static std::string EmitVFPRelu(const ir::CallPtr& op, codegen::CodegenBase& code
     // Args order (dst prepended by codegen): [dst, src, slope, mask].
     PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() == 4)
         << "vf.prelu requires 4 args (dst, src, slope, mask)";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                      IsNoneOrUnknown(op->args_[1]->GetType()) || ir::IsRegTensor(op->args_[1]->GetType()))
+        << op->name_ << " argument 2 must be a reg_tensor";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                      IsNoneOrUnknown(op->args_[2]->GetType()) || ir::IsRegTensor(op->args_[2]->GetType()))
+        << op->name_ << " argument 3 must be a reg_tensor";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                      IsNoneOrUnknown(op->args_[3]->GetType()) || ir::IsMaskReg(op->args_[3]->GetType()))
+        << op->name_ << " argument 4 must be a mask_reg";
     DataType srcDt = GetExprDtype(op->args_[1]);
     PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, (srcDt == DataType::FP16 || srcDt == DataType::FP32))
         << "vf.prelu src only supports supported types, got " << DTypeStr(srcDt);
@@ -3844,6 +4179,16 @@ static std::string EmitVFShift(const ir::CallPtr& op, codegen::CodegenBase& code
     // Args order (dst prepended by codegen): [dst, src, shift, mask].
     PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() == 4)
         << opName << " requires 4 args (dst, src, shift, mask)";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                      IsNoneOrUnknown(op->args_[1]->GetType()) || ir::IsRegTensor(op->args_[1]->GetType()))
+        << op->name_ << " argument 2 must be a reg_tensor";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, IsNoneOrUnknown(op->args_[2]->GetType()) ||
+                                                       ir::As<ir::ScalarType>(op->args_[2]->GetType()) != nullptr ||
+                                                       ir::IsRegTensor(op->args_[2]->GetType()))
+        << op->name_ << " argument 3 must be a scalar expression or a reg_tensor";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                      IsNoneOrUnknown(op->args_[3]->GetType()) || ir::IsMaskReg(op->args_[3]->GetType()))
+        << op->name_ << " argument 4 must be a mask_reg";
     DataType srcDt = GetExprDtype(op->args_[1]);
     PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, srcDt == DataType::INT8 || srcDt == DataType::UINT8 ||
                                                        srcDt == DataType::INT16 || srcDt == DataType::UINT16 ||
@@ -3879,22 +4224,40 @@ static std::string EmitVFShift(const ir::CallPtr& op, codegen::CodegenBase& code
         } else {
             // Right shift: for INT64 (arithmetic), for UINT64 (logical)
             std::string carry = p + "_carry_";
+            std::string hiCarry = p + "_hi_carry_";
             EmitRtWrapDecl(codegen, ir::DataType::UINT32, carry);
+            EmitRtWrapDecl(codegen, ir::DataType::UINT32, hiCarry);
             if (srcDt == DataType::INT64) {
                 // Arithmetic right shift: sign-extend hi. The vshrs overload
                 // requires dst and src to have the same signedness, so the hi
                 // half is shifted in the int32 domain on both sides (mirrors
-                // AscendC ShiftR<int32_t>).
+                // AscendC ShiftRightsB64Impl<int64_t>).
                 codegen.Emit("vshrs((RegTensor<int32_t>&)" + hiDst + ", (RegTensor<int32_t>&)" + hiS + ", (int16_t)(" +
                              shift + "), " + allM + ", MODE_ZEROING);");
             } else {
                 codegen.Emit("vshrs(" + hiDst + ", " + hiS + ", (int16_t)(" + shift + "), " + allM +
                              ", MODE_ZEROING);");
             }
-            codegen.Emit("vshls(" + carry + ", " + hiS + ", (int16_t)(32 - (" + shift + ")), " + allM +
-                         ", MODE_ZEROING);");
+            // The low half takes the low bits of the high half. For INT64 a
+            // shift > 32 makes (32 - shift) negative and vshls then performs a
+            // right shift; only the int32_t view makes it arithmetic (sign
+            // fill). With the unsigned view the fill is logical (0x7FFF...),
+            // which is the repro's wrong result. Mirrors AscendC
+            // ShiftRightsB64Impl<int64_t>, which casts the hi half to int32_t.
+            if (srcDt == DataType::INT64) {
+                codegen.Emit("vshls((RegTensor<int32_t>&)" + carry + ", (RegTensor<int32_t>&)" + hiS +
+                             ", (int16_t)(32 - (" + shift + ")), " + allM + ", MODE_ZEROING);");
+            } else {
+                codegen.Emit("vshls(" + carry + ", " + hiS + ", (int16_t)(32 - (" + shift + ")), " + allM +
+                             ", MODE_ZEROING);");
+            }
             codegen.Emit("vshrs(" + loDst + ", " + loS + ", (int16_t)(" + shift + "), " + allM + ", MODE_ZEROING);");
             codegen.Emit("vor(" + loDst + ", " + loDst + ", " + carry + ", " + allM + ", MODE_ZEROING);");
+            // The high half also takes the low half's bits shifted by 32 + shift
+            // (0 for a 32-bit shift; mirrors AscendC ShiftRightsB64Impl).
+            codegen.Emit("vshrs(" + hiCarry + ", " + loS + ", (int16_t)(32 + (" + shift + ")), " + allM +
+                         ", MODE_ZEROING);");
+            codegen.Emit("vor(" + hiDst + ", " + hiDst + ", " + hiCarry + ", " + allM + ", MODE_ZEROING);");
         }
         EmitB64Interleave(codegen, dst, loDst, hiDst, p + "_ilv");
         EmitB64Zeroing(codegen, dst, dst, mask, p + "_zero");
@@ -3959,6 +4322,15 @@ static std::string EmitVFMull(const ir::CallPtr& op, codegen::CodegenBase& codeg
     // Args order (dst pair prepended by codegen): [dst_lo, dst_hi, src0, src1, mask].
     PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() == 5)
         << "vf.mull requires 5 args (dst_lo, dst_hi, src0, src1, mask)";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                      IsNoneOrUnknown(op->args_[2]->GetType()) || ir::IsRegTensor(op->args_[2]->GetType()))
+        << op->name_ << " argument 3 must be a reg_tensor";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                      IsNoneOrUnknown(op->args_[3]->GetType()) || ir::IsRegTensor(op->args_[3]->GetType()))
+        << op->name_ << " argument 4 must be a reg_tensor";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                      IsNoneOrUnknown(op->args_[4]->GetType()) || ir::IsMaskReg(op->args_[4]->GetType()))
+        << op->name_ << " argument 5 must be a mask_reg";
     DataType s0Dt = GetExprDtype(op->args_[2]);
     PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, (s0Dt == DataType::INT32 || s0Dt == DataType::UINT32))
         << "vf.mull src only supports supported types, got " << DTypeStr(s0Dt);
@@ -3987,6 +4359,18 @@ static std::string EmitVFAddc(const ir::CallPtr& op, codegen::CodegenBase& codeg
     // Args order (dst pair prepended by codegen): [carry, sum, src0, src1, carry_in, mask].
     PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() == 6)
         << "vf.addc requires 6 args (carry, sum, src0, src1, carry_in, mask)";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                      IsNoneOrUnknown(op->args_[2]->GetType()) || ir::IsRegTensor(op->args_[2]->GetType()))
+        << op->name_ << " argument 3 must be a reg_tensor";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                      IsNoneOrUnknown(op->args_[3]->GetType()) || ir::IsRegTensor(op->args_[3]->GetType()))
+        << op->name_ << " argument 4 must be a reg_tensor";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                      IsNoneOrUnknown(op->args_[4]->GetType()) || ir::IsMaskReg(op->args_[4]->GetType()))
+        << op->name_ << " argument 5 must be a mask_reg";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                      IsNoneOrUnknown(op->args_[5]->GetType()) || ir::IsMaskReg(op->args_[5]->GetType()))
+        << op->name_ << " argument 6 must be a mask_reg";
     DataType s0Dt = GetExprDtype(op->args_[2]);
     PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, s0Dt == DataType::INT32 || s0Dt == DataType::UINT32)
         << "vf.addc src0 only supports INT32/UINT32, got " << DTypeStr(s0Dt);
@@ -4014,6 +4398,18 @@ static std::string EmitVFSubc(const ir::CallPtr& op, codegen::CodegenBase& codeg
     // Args order (dst pair prepended by codegen): [borrow, diff, src0, src1, borrow_in, mask].
     PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() == 6)
         << "vf.subc requires 6 args (borrow, diff, src0, src1, borrow_in, mask)";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                      IsNoneOrUnknown(op->args_[2]->GetType()) || ir::IsRegTensor(op->args_[2]->GetType()))
+        << op->name_ << " argument 3 must be a reg_tensor";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                      IsNoneOrUnknown(op->args_[3]->GetType()) || ir::IsRegTensor(op->args_[3]->GetType()))
+        << op->name_ << " argument 4 must be a reg_tensor";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                      IsNoneOrUnknown(op->args_[4]->GetType()) || ir::IsMaskReg(op->args_[4]->GetType()))
+        << op->name_ << " argument 5 must be a mask_reg";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                      IsNoneOrUnknown(op->args_[5]->GetType()) || ir::IsMaskReg(op->args_[5]->GetType()))
+        << op->name_ << " argument 6 must be a mask_reg";
     DataType s0Dt = GetExprDtype(op->args_[2]);
     PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, s0Dt == DataType::INT32 || s0Dt == DataType::UINT32)
         << "vf.subc src0 only supports INT32/UINT32, got " << DTypeStr(s0Dt);
@@ -4089,6 +4485,15 @@ static std::string EmitVFExpSub(const ir::CallPtr& op, codegen::CodegenBase& cod
     // Args order (dst prepended by codegen): [dst, src, max, mask].
     PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() == 4)
         << "vf.exp_sub requires 4 args (dst, src, max, mask)";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                      IsNoneOrUnknown(op->args_[1]->GetType()) || ir::IsRegTensor(op->args_[1]->GetType()))
+        << op->name_ << " argument 2 must be a reg_tensor";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                      IsNoneOrUnknown(op->args_[2]->GetType()) || ir::IsRegTensor(op->args_[2]->GetType()))
+        << op->name_ << " argument 3 must be a reg_tensor";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                      IsNoneOrUnknown(op->args_[3]->GetType()) || ir::IsMaskReg(op->args_[3]->GetType()))
+        << op->name_ << " argument 4 must be a mask_reg";
     // vexpdiff: dst must be FP32, src can be FP32 or FP16
     DataType srcDt = GetExprDtype(op->args_[1]);
     PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, srcDt == DataType::FP32 || srcDt == DataType::FP16)
@@ -4130,6 +4535,12 @@ static std::string EmitVFCast(const ir::CallPtr& op, codegen::CodegenBase& codeg
     // carried by the mandatory dtype kwarg.
     PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() == 3)
         << "vf.astype requires 3 args (dst, src, mask)";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                      IsNoneOrUnknown(op->args_[1]->GetType()) || ir::IsRegTensor(op->args_[1]->GetType()))
+        << op->name_ << " argument 2 must be a reg_tensor";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                      IsNoneOrUnknown(op->args_[2]->GetType()) || ir::IsMaskReg(op->args_[2]->GetType()))
+        << op->name_ << " argument 3 must be a mask_reg";
     DataType srcDtype = GetExprDtype(op->args_[1], DataType::FP32);
     // vf.astype is a type-changing op: the frontend deduce requires the dtype
     // kwarg (and rejects astype without it), so the destination dtype is
@@ -4687,6 +5098,14 @@ static std::string EmitVFDeInterleave(const ir::CallPtr& op, codegen::CodegenBas
     // Args order (dst pair prepended by codegen): [dst0, dst1, src0, src1].
     PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() == 4)
         << "vf.de_interleave requires 4 args (dst0, dst1, src0, src1)";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, IsNoneOrUnknown(op->args_[2]->GetType()) ||
+                                                       ir::IsRegTensor(op->args_[2]->GetType()) ||
+                                                       ir::IsMaskReg(op->args_[2]->GetType()))
+        << op->name_ << " argument 3 must be a reg_tensor or a mask_reg";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, IsNoneOrUnknown(op->args_[3]->GetType()) ||
+                                                       ir::IsRegTensor(op->args_[3]->GetType()) ||
+                                                       ir::IsMaskReg(op->args_[3]->GetType()))
+        << op->name_ << " argument 4 must be a reg_tensor or a mask_reg";
     std::string dst0 = codegen.GetExprAsCode(op->args_[0]);
     std::string dst1 = codegen.GetExprAsCode(op->args_[1]);
     std::string src0 = codegen.GetExprAsCode(op->args_[2]);
@@ -4791,6 +5210,17 @@ static std::string EmitVFSelect(const ir::CallPtr& op, codegen::CodegenBase& cod
     // The dst kind mirrors src_true.
     PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() == 4)
         << "vf.select requires 4 args (dst, src_true, src_false, mask)";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, IsNoneOrUnknown(op->args_[1]->GetType()) ||
+                                                       ir::IsRegTensor(op->args_[1]->GetType()) ||
+                                                       ir::IsMaskReg(op->args_[1]->GetType()))
+        << op->name_ << " argument 2 must be a reg_tensor or a mask_reg";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, IsNoneOrUnknown(op->args_[2]->GetType()) ||
+                                                       ir::IsRegTensor(op->args_[2]->GetType()) ||
+                                                       ir::IsMaskReg(op->args_[2]->GetType()))
+        << op->name_ << " argument 3 must be a reg_tensor or a mask_reg";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                      IsNoneOrUnknown(op->args_[3]->GetType()) || ir::IsMaskReg(op->args_[3]->GetType()))
+        << op->name_ << " argument 4 must be a mask_reg";
     std::string dst = codegen.GetExprAsCode(op->args_[0]);
     std::string srcTrue = codegen.GetExprAsCode(op->args_[1]);
     std::string srcFalse = codegen.GetExprAsCode(op->args_[2]);
@@ -4846,6 +5276,9 @@ static std::string EmitVFUpdateMask(const ir::CallPtr& op, codegen::CodegenBase&
     auto& codegen = dynamic_cast<codegen::CCECodegen&>(codegenBase);
     PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() == 2)
         << "vf.update_mask requires 2 args (dst, scalar)";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, IsNoneOrUnknown(op->args_[1]->GetType()) ||
+                                                       ir::As<ir::ScalarType>(op->args_[1]->GetType()) != nullptr)
+        << op->name_ << " argument 2 must be a scalar expression";
     std::string scalar = codegen.GetExprAsCode(op->args_[1]);
     std::string regName = codegen.GetExprAsCode(op->args_[0]);
     // Default to b32 (float), use dtype kwarg to select b16 or b8
@@ -4888,6 +5321,24 @@ static std::string EmitVFHistograms(const ir::CallPtr& op, codegen::CodegenBase&
     // instruction).
     PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() == 3 || op->args_.size() == 4)
         << op->name_ << " requires 3 args (dst, src, mask) or 4 (dst, old, src, mask)";
+    if (op->args_.size() == 4) {
+        PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                          IsNoneOrUnknown(op->args_[1]->GetType()) || ir::IsRegTensor(op->args_[1]->GetType()))
+            << op->name_ << " old must be a reg_tensor";
+        PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                          IsNoneOrUnknown(op->args_[2]->GetType()) || ir::IsRegTensor(op->args_[2]->GetType()))
+            << op->name_ << " src must be a reg_tensor";
+        PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                          IsNoneOrUnknown(op->args_[3]->GetType()) || ir::IsMaskReg(op->args_[3]->GetType()))
+            << op->name_ << " mask must be a mask_reg";
+    } else {
+        PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                          IsNoneOrUnknown(op->args_[1]->GetType()) || ir::IsRegTensor(op->args_[1]->GetType()))
+            << op->name_ << " src must be a reg_tensor";
+        PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                          IsNoneOrUnknown(op->args_[2]->GetType()) || ir::IsMaskReg(op->args_[2]->GetType()))
+            << op->name_ << " mask must be a mask_reg";
+    }
     size_t base = op->args_.size() == 4 ? 1 : 0;
     std::string dst = codegen.GetExprAsCode(op->args_[0]);
     std::string src = codegen.GetExprAsCode(op->args_[base + 1]);
@@ -4922,6 +5373,16 @@ static std::string EmitVFCompareImpl(const ir::CallPtr& op, codegen::CodegenBase
     // Args order (dst prepended by codegen): [dst, src0, src1, mask_src].
     PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() == 4)
         << op->name_ << " requires 4 args (dst, src0, src1, mask)";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                      IsNoneOrUnknown(op->args_[1]->GetType()) || ir::IsRegTensor(op->args_[1]->GetType()))
+        << op->name_ << " argument 2 must be a reg_tensor";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, IsNoneOrUnknown(op->args_[2]->GetType()) ||
+                                                       ir::IsRegTensor(op->args_[2]->GetType()) ||
+                                                       ir::As<ir::ScalarType>(op->args_[2]->GetType()) != nullptr)
+        << op->name_ << " argument 3 must be a reg_tensor or a scalar expression";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                      IsNoneOrUnknown(op->args_[3]->GetType()) || ir::IsMaskReg(op->args_[3]->GetType()))
+        << op->name_ << " argument 4 must be a mask_reg";
     std::string maskDst = codegen.GetExprAsCode(op->args_[0]);
     std::string src0 = codegen.GetExprAsCode(op->args_[1]);
     std::string src1 = codegen.GetExprAsCode(op->args_[2]);
@@ -4941,9 +5402,6 @@ static std::string EmitVFCompareImpl(const ir::CallPtr& op, codegen::CodegenBase
     PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, !isFp8Fp4(s0Dt) && !isFp8Fp4(s1Dt))
         << op->name_ << " does not support FP8/FP4 compare types, got src0=" << DTypeStr(s0Dt)
         << " src1=" << DTypeStr(s1Dt);
-    // Bit width check: in scalar path, uses is_convertible (allows int64 scalar -> int32 reg)
-    // so we defer the strict check to the vector-vector path only.
-    // Here we just ensure s1 is not a wider type that can't convert (e.g. float vs int).
     bool isScalarSrc = !ir::IsRegTensor(op->args_[2]->GetType());
     if (!isScalarSrc) {
         // AscendC CompareImpl takes both sources as the same register type U —
@@ -4951,11 +5409,6 @@ static std::string EmitVFCompareImpl(const ir::CallPtr& op, codegen::CodegenBase
         PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, s0Dt == s1Dt)
             << op->name_ << " requires src0 and src1 to have the same type, got src0=" << DTypeStr(s0Dt)
             << " src1=" << DTypeStr(s1Dt);
-    } else {
-        // Scalar compare: is_convertible allows scalar to be wider than reg
-        PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, s1Dt.GetBit() >= s0Dt.GetBit())
-            << op->name_ << " scalar must be convertible to reg type, got src0=" << DTypeStr(s0Dt)
-            << " scalar=" << DTypeStr(s1Dt);
     }
     std::string suffix = "eq";
     if (cmpMode == "NE")
@@ -5078,6 +5531,12 @@ static std::string EmitVFSqueeze(const ir::CallPtr& op, codegen::CodegenBase& co
     // deduce gives the dst the src's element type, so no cast is needed.
     PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() == 3)
         << "vf.squeeze requires 3 args (dst, src, mask)";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                      IsNoneOrUnknown(op->args_[1]->GetType()) || ir::IsRegTensor(op->args_[1]->GetType()))
+        << op->name_ << " argument 2 must be a reg_tensor";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                      IsNoneOrUnknown(op->args_[2]->GetType()) || ir::IsMaskReg(op->args_[2]->GetType()))
+        << op->name_ << " argument 3 must be a mask_reg";
     std::string dst = codegen.GetExprAsCode(op->args_[0]);
     std::string src = codegen.GetExprAsCode(op->args_[1]);
     std::string mask = codegen.GetExprAsCode(op->args_[2]);
@@ -5109,6 +5568,9 @@ static std::string EmitVFArange(const ir::CallPtr& op, codegen::CodegenBase& cod
     // Args order (dst prepended by codegen): [dst, start].
     PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() == 2)
         << "vf.arange requires 2 args (dst, start)";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, IsNoneOrUnknown(op->args_[1]->GetType()) ||
+                                                       ir::As<ir::ScalarType>(op->args_[1]->GetType()) != nullptr)
+        << op->name_ << " argument 2 must be a scalar expression";
     std::string dst = codegen.GetExprAsCode(op->args_[0]);
     std::string start = codegen.GetExprAsCode(op->args_[1]);
     DataType dstDt = DataType::INT32;
@@ -5210,6 +5672,18 @@ static std::string EmitVFGather(const ir::CallPtr& op, codegen::CodegenBase& cod
     //   UB-to-Reg:  args = [dst, src_ub, indices, mask] — with mask, b8 zero-extends to b16
     PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() == 3 || op->args_.size() == 4)
         << "vf.gather requires 3 args (dst, src, indices) or 4 (dst, src, indices, mask)";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, IsNoneOrUnknown(op->args_[1]->GetType()) ||
+                                                       ir::As<ir::TileType>(op->args_[1]->GetType()) != nullptr ||
+                                                       ir::IsRegTensor(op->args_[1]->GetType()))
+        << op->name_ << " src must be a tile or a reg_tensor";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                      IsNoneOrUnknown(op->args_[2]->GetType()) || ir::IsRegTensor(op->args_[2]->GetType()))
+        << op->name_ << " indices must be a reg_tensor";
+    if (op->args_.size() == 4) {
+        PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                          IsNoneOrUnknown(op->args_[3]->GetType()) || ir::IsMaskReg(op->args_[3]->GetType()))
+            << op->name_ << " mask must be a mask_reg";
+    }
     auto srcTileType = ir::As<ir::TileType>(op->args_[1]->GetType());
     if (!srcTileType) {
         // Reg-to-Reg form
@@ -5253,9 +5727,10 @@ static std::string EmitVFGather(const ir::CallPtr& op, codegen::CodegenBase& cod
         << "vf.gather requires 4 args (dst, src, indices, mask)";
     std::string dst = codegen.GetExprAsCode(op->args_[0]);
     DataType srcDt = GetExprDtype(op->args_[1]);
-    // Element width of the source tile. The destination register type is
-    // inferred by the frontend (b8 zero-extends to b16) and is not read here;
-    // the width below selects the gather layout, so it follows the source.
+    // Element width of the source tile. The frontend deduces the dst register
+    // type from the source tile (a b8 tile stays b8 in the IR); the b8->b16
+    // gather layout is implemented by casting the dst below, so the width here
+    // follows the source.
     DataType srcElemDt = srcDt;
     DataType idxDt = GetExprDtype(op->args_[2]);
     std::string indices = codegen.GetExprAsCode(op->args_[2]);
@@ -5389,6 +5864,24 @@ static std::string EmitVFStoreUnAlign(const ir::CallPtr& op, codegen::CodegenBas
     auto& codegen = dynamic_cast<codegen::CCECodegen&>(codegenBase);
     PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() >= 2)
         << "vf.store_unalign requires at least 2 args (dst, src)";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, IsNoneOrUnknown(op->args_[0]->GetType()) ||
+                                                       ir::As<ir::TileType>(op->args_[0]->GetType()) != nullptr)
+        << op->name_ << " dst must be a tile";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, IsNoneOrUnknown(op->args_[1]->GetType()) ||
+                                                       ir::IsRegTensor(op->args_[1]->GetType()) ||
+                                                       ir::IsMaskReg(op->args_[1]->GetType()))
+        << op->name_ << " src must be a reg_tensor or a mask_reg";
+    if (op->args_.size() >= 3) {
+        PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                          IsNoneOrUnknown(op->args_[2]->GetType()) || ir::IsUnalignReg(op->args_[2]->GetType()))
+            << op->name_ << " ureg must be an unalign_reg";
+    }
+    if (op->args_.size() >= 4) {
+        PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, IsNoneOrUnknown(op->args_[3]->GetType()) ||
+                                                           ir::As<ir::ScalarType>(op->args_[3]->GetType()) != nullptr ||
+                                                           ir::IsAddrReg(op->args_[3]->GetType()))
+            << op->name_ << " stride must be a scalar expression or an addr_reg";
+    }
     // MaskReg src path: when args[1] is a MaskReg, dispatch to pstu
     bool srcIsMask = false;
     if (auto srcV = ir::As<ir::Var>(op->args_[1])) {
@@ -5482,6 +5975,16 @@ static std::string EmitVFStoreUnAlignPost(const ir::CallPtr& op, codegen::Codege
     PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() >= 3)
         << "vf.store_unalign_post requires 3 args (dst, ureg, stride|areg); "
         << "use vf.squeeze_store_unalign_post for strideless (vstar) mode";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, IsNoneOrUnknown(op->args_[0]->GetType()) ||
+                                                       ir::As<ir::TileType>(op->args_[0]->GetType()) != nullptr)
+        << op->name_ << " dst must be a tile";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                      IsNoneOrUnknown(op->args_[1]->GetType()) || ir::IsUnalignReg(op->args_[1]->GetType()))
+        << op->name_ << " ureg must be an unalign_reg";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, IsNoneOrUnknown(op->args_[2]->GetType()) ||
+                                                       ir::As<ir::ScalarType>(op->args_[2]->GetType()) != nullptr ||
+                                                       ir::IsAddrReg(op->args_[2]->GetType()))
+        << op->name_ << " stride must be a scalar expression or an addr_reg";
     DataType tileDt = GetExprDtype(op->args_[0]);
     auto uregVar = ir::As<ir::Var>(op->args_[1]);
     if (uregVar) {
@@ -5540,6 +6043,15 @@ static std::string EmitVFSqueezeStoreUnAlign(const ir::CallPtr& op, codegen::Cod
     auto& codegen = dynamic_cast<codegen::CCECodegen&>(codegenBase);
     PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() == 3)
         << "vf.squeeze_store_unalign requires 3 args (dst, src, align_reg)";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, IsNoneOrUnknown(op->args_[0]->GetType()) ||
+                                                       ir::As<ir::TileType>(op->args_[0]->GetType()) != nullptr)
+        << op->name_ << " argument 1 must be a tile";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                      IsNoneOrUnknown(op->args_[1]->GetType()) || ir::IsRegTensor(op->args_[1]->GetType()))
+        << op->name_ << " argument 2 must be a reg_tensor";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                      IsNoneOrUnknown(op->args_[2]->GetType()) || ir::IsUnalignReg(op->args_[2]->GetType()))
+        << op->name_ << " argument 3 must be an unalign_reg";
     // Squeeze path does not support mask_reg src — use vf.store_unalign (pstu) for mask store.
     if (auto srcV = ir::As<ir::Var>(op->args_[1])) {
         PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, !ir::IsMaskReg(srcV->GetType()))
@@ -5590,6 +6102,12 @@ static std::string EmitVFSqueezeStoreUnAlignPost(const ir::CallPtr& op, codegen:
     auto& codegen = dynamic_cast<codegen::CCECodegen&>(codegenBase);
     PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() == 2)
         << "vf.squeeze_store_unalign_post requires 2 args (dst, align_reg)";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, IsNoneOrUnknown(op->args_[0]->GetType()) ||
+                                                       ir::As<ir::TileType>(op->args_[0]->GetType()) != nullptr)
+        << op->name_ << " argument 1 must be a tile";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                      IsNoneOrUnknown(op->args_[1]->GetType()) || ir::IsUnalignReg(op->args_[1]->GetType()))
+        << op->name_ << " argument 2 must be an unalign_reg";
     DataType tileDt = GetExprDtype(op->args_[0]);
     // vstar supports b8/b16/b32/b64 element widths
     PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
@@ -5659,6 +6177,12 @@ static std::string EmitVFLoadUnalignPre(const ir::CallPtr& op, codegen::CodegenB
     auto& codegen = dynamic_cast<codegen::CCECodegen&>(codegenBase);
     PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() == 2)
         << "vf.load_unalign_pre requires 2 args (ureg, src_ptr)";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                      IsNoneOrUnknown(op->args_[0]->GetType()) || ir::IsUnalignReg(op->args_[0]->GetType()))
+        << op->name_ << " argument 1 must be an unalign_reg";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, IsNoneOrUnknown(op->args_[1]->GetType()) ||
+                                                       ir::As<ir::TileType>(op->args_[1]->GetType()) != nullptr)
+        << op->name_ << " argument 2 must be a tile";
     std::string ureg = codegen.GetExprAsCode(op->args_[0]);
     auto uregVar = ir::As<ir::Var>(op->args_[0]);
     if (uregVar) {
@@ -5707,6 +6231,17 @@ static std::string EmitVFLoadUnalign(const ir::CallPtr& op, codegen::CodegenBase
     // stepping the pointer.
     PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() == 3 || op->args_.size() == 4)
         << "vf.load_unalign requires 3-4 args (dst, ureg, src_ptr [, stride]), got " << op->args_.size();
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                      IsNoneOrUnknown(op->args_[1]->GetType()) || ir::IsUnalignReg(op->args_[1]->GetType()))
+        << op->name_ << " ureg must be an unalign_reg";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, IsNoneOrUnknown(op->args_[2]->GetType()) ||
+                                                       ir::As<ir::TileType>(op->args_[2]->GetType()) != nullptr)
+        << op->name_ << " src must be a tile";
+    if (op->args_.size() == 4) {
+        PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, IsNoneOrUnknown(op->args_[3]->GetType()) ||
+                                                           ir::As<ir::ScalarType>(op->args_[3]->GetType()) != nullptr)
+            << op->name_ << " stride must be a scalar expression";
+    }
     std::string dst = codegen.GetExprAsCode(op->args_[0]);
     std::string ureg = codegen.GetExprAsCode(op->args_[1]);
     auto uregVar = ir::As<ir::Var>(op->args_[1]);
@@ -5766,6 +6301,18 @@ static std::string EmitVFScatter(const ir::CallPtr& op, codegen::CodegenBase& co
     auto& codegen = dynamic_cast<codegen::CCECodegen&>(codegenBase);
     PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() == 4)
         << "vf.scatter requires 4 args (base_ptr, src, index, mask)";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, IsNoneOrUnknown(op->args_[0]->GetType()) ||
+                                                       ir::As<ir::TileType>(op->args_[0]->GetType()) != nullptr)
+        << op->name_ << " argument 1 must be a tile";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                      IsNoneOrUnknown(op->args_[1]->GetType()) || ir::IsRegTensor(op->args_[1]->GetType()))
+        << op->name_ << " argument 2 must be a reg_tensor";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                      IsNoneOrUnknown(op->args_[2]->GetType()) || ir::IsRegTensor(op->args_[2]->GetType()))
+        << op->name_ << " argument 3 must be a reg_tensor";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                      IsNoneOrUnknown(op->args_[3]->GetType()) || ir::IsMaskReg(op->args_[3]->GetType()))
+        << op->name_ << " argument 4 must be a mask_reg";
     std::string src = codegen.GetExprAsCode(op->args_[1]);
     std::string index = codegen.GetExprAsCode(op->args_[2]);
     std::string mask = codegen.GetExprAsCode(op->args_[3]);
@@ -5844,6 +6391,9 @@ static std::string EmitVFUnsqueeze(const ir::CallPtr& op, codegen::CodegenBase& 
     // mirrors the source (MaskReg src keeps the mask dialect).
     PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() == 2)
         << "vf.unsqueeze requires 2 args (dst, mask)";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                      IsNoneOrUnknown(op->args_[1]->GetType()) || ir::IsMaskReg(op->args_[1]->GetType()))
+        << op->name_ << " argument 2 must be a mask_reg";
     // PrefixSum (vusqz): int8/uint8/int16/uint16/int32/uint32 only
     std::string dst = codegen.GetExprAsCode(op->args_[0]);
     std::string mask = codegen.GetExprAsCode(op->args_[1]);
@@ -5869,6 +6419,12 @@ static std::string EmitVFTruncate(const ir::CallPtr& op, codegen::CodegenBase& c
     // Args order (dst prepended by codegen): [dst, src, mask].
     PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() == 3)
         << "vf.truncate requires 3 args (dst, src, mask)";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                      IsNoneOrUnknown(op->args_[1]->GetType()) || ir::IsRegTensor(op->args_[1]->GetType()))
+        << op->name_ << " argument 2 must be a reg_tensor";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                      IsNoneOrUnknown(op->args_[2]->GetType()) || ir::IsMaskReg(op->args_[2]->GetType()))
+        << op->name_ << " argument 3 must be a mask_reg";
     DataType srcDt = GetExprDtype(op->args_[1]);
     PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
                       srcDt == DataType::FP16 || srcDt == DataType::BF16 || srcDt == DataType::FP32)
@@ -5913,6 +6469,9 @@ static std::string EmitVFMaskGenWithRegTensor(const ir::CallPtr& op, codegen::Co
     auto& codegen = dynamic_cast<codegen::CCECodegen&>(codegenBase);
     PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() == 2)
         << "vf.mask_gen_with_reg_tensor requires 2 args (dst, src)";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                      IsNoneOrUnknown(op->args_[1]->GetType()) || ir::IsRegTensor(op->args_[1]->GetType()))
+        << op->name_ << " argument 2 must be a reg_tensor";
     std::string src = codegen.GetExprAsCode(op->args_[1]);
     std::string maskDst = codegen.GetExprAsCode(op->args_[0]);
     std::string offset = "0";
@@ -6502,6 +7061,12 @@ static std::string EmitVFLog2(const ir::CallPtr& op, codegen::CodegenBase& codeg
     // Args order (dst prepended by codegen): [dst, src, mask].
     PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() == 3)
         << "vf.log2 requires 3 args (dst, src, mask)";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                      IsNoneOrUnknown(op->args_[1]->GetType()) || ir::IsRegTensor(op->args_[1]->GetType()))
+        << op->name_ << " argument 2 must be a reg_tensor";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                      IsNoneOrUnknown(op->args_[2]->GetType()) || ir::IsMaskReg(op->args_[2]->GetType()))
+        << op->name_ << " argument 3 must be a mask_reg";
     DataType srcDt = GetExprDtype(op->args_[1]);
     PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, (srcDt == DataType::FP16 || srcDt == DataType::FP32))
         << "vf.log2 src only supports FP16/FP32, got " << DTypeStr(srcDt);
@@ -6554,6 +7119,12 @@ static std::string EmitVFLog10(const ir::CallPtr& op, codegen::CodegenBase& code
     // Args order (dst prepended by codegen): [dst, src, mask].
     PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() == 3)
         << "vf.log10 requires 3 args (dst, src, mask)";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                      IsNoneOrUnknown(op->args_[1]->GetType()) || ir::IsRegTensor(op->args_[1]->GetType()))
+        << op->name_ << " argument 2 must be a reg_tensor";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                      IsNoneOrUnknown(op->args_[2]->GetType()) || ir::IsMaskReg(op->args_[2]->GetType()))
+        << op->name_ << " argument 3 must be a mask_reg";
     DataType srcDt = GetExprDtype(op->args_[1]);
     PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, (srcDt == DataType::FP16 || srcDt == DataType::FP32))
         << "vf.log10 src only supports FP16/FP32, got " << DTypeStr(srcDt);
@@ -6606,6 +7177,15 @@ static std::string EmitVFMulsCast(const ir::CallPtr& op, codegen::CodegenBase& c
     // Args order (dst prepended by codegen): [dst, src, scalar, mask].
     PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() == 4)
         << "vf.muls_cast requires 4 args (dst, src, scalar, mask)";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                      IsNoneOrUnknown(op->args_[1]->GetType()) || ir::IsRegTensor(op->args_[1]->GetType()))
+        << op->name_ << " argument 2 must be a reg_tensor";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, IsNoneOrUnknown(op->args_[2]->GetType()) ||
+                                                       ir::As<ir::ScalarType>(op->args_[2]->GetType()) != nullptr)
+        << op->name_ << " argument 3 must be a scalar expression";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                      IsNoneOrUnknown(op->args_[3]->GetType()) || ir::IsMaskReg(op->args_[3]->GetType()))
+        << op->name_ << " argument 4 must be a mask_reg";
     DataType srcDt = GetExprDtype(op->args_[1]);
     PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, srcDt == DataType::FP32)
         << "vf.muls_cast source only supports FP32, got " << DTypeStr(srcDt);
@@ -6662,6 +7242,14 @@ static std::string EmitVFLoad(const ir::CallPtr& op, codegen::CodegenBase& codeg
     // Args order (dst prepended by codegen): [dst, src_ptr, (stride)].
     PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() >= 2 && op->args_.size() <= 3)
         << "vf.load requires 2-3 args (dst, src_ptr[, stride])";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, IsNoneOrUnknown(op->args_[1]->GetType()) ||
+                                                       ir::As<ir::TileType>(op->args_[1]->GetType()) != nullptr)
+        << op->name_ << " src must be a tile";
+    if (op->args_.size() == 3) {
+        PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, IsNoneOrUnknown(op->args_[2]->GetType()) ||
+                                                           ir::As<ir::ScalarType>(op->args_[2]->GetType()) != nullptr)
+            << op->name_ << " stride must be a scalar expression";
+    }
     std::string dst = codegen.GetExprAsCode(op->args_[0]);
     DataType dstDt = GetExprDtype(op->args_[1]);
     if (const auto& t = op->args_[1]->GetType(); t != nullptr) {
@@ -6721,6 +7309,17 @@ static std::string EmitVFStore(const ir::CallPtr& op, codegen::CodegenBase& code
     auto& codegen = dynamic_cast<codegen::CCECodegen&>(codegenBase);
     PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() >= 2 && op->args_.size() <= 3)
         << "vf.store requires 2-3 args (dst_ptr, src[, count])";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, IsNoneOrUnknown(op->args_[0]->GetType()) ||
+                                                       ir::As<ir::TileType>(op->args_[0]->GetType()) != nullptr)
+        << op->name_ << " dst must be a tile";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                      IsNoneOrUnknown(op->args_[1]->GetType()) || ir::IsRegTensor(op->args_[1]->GetType()))
+        << op->name_ << " src must be a reg_tensor";
+    if (op->args_.size() == 3) {
+        PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, IsNoneOrUnknown(op->args_[2]->GetType()) ||
+                                                           ir::As<ir::ScalarType>(op->args_[2]->GetType()) != nullptr)
+            << op->name_ << " count must be a scalar expression";
+    }
     DataType srcDt = GetExprDtype(op->args_[1]);
     // vstus/vstas support b8/b16/b32/b64 element widths
     PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
@@ -6805,6 +7404,24 @@ static std::string EmitVFCreateAddrReg(const ir::CallPtr& op, codegen::CodegenBa
     auto& codegen = dynamic_cast<codegen::CCECodegen&>(codegenBase);
     PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() >= 1 && op->args_.size() <= 4)
         << "vf.create_addr_reg requires 1-4 strides";
+    if (op->args_.size() == 4) {
+        PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, IsNoneOrUnknown(op->args_[3]->GetType()) ||
+                                                           ir::As<ir::ScalarType>(op->args_[3]->GetType()) != nullptr)
+            << op->name_ << " stride3 must be a scalar expression";
+    }
+    if (op->args_.size() >= 3) {
+        PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, IsNoneOrUnknown(op->args_[2]->GetType()) ||
+                                                           ir::As<ir::ScalarType>(op->args_[2]->GetType()) != nullptr)
+            << op->name_ << " stride2 must be a scalar expression";
+    }
+    if (op->args_.size() >= 2) {
+        PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, IsNoneOrUnknown(op->args_[1]->GetType()) ||
+                                                           ir::As<ir::ScalarType>(op->args_[1]->GetType()) != nullptr)
+            << op->name_ << " stride1 must be a scalar expression";
+    }
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, IsNoneOrUnknown(op->args_[0]->GetType()) ||
+                                                       ir::As<ir::ScalarType>(op->args_[0]->GetType()) != nullptr)
+        << op->name_ << " stride0 must be a scalar expression";
     std::string regName = codegen.GetCurrentResultTarget();
     // Determine element width from dtype kwarg (default b32)
     DataType dt = DataType::FP32;
@@ -6862,6 +7479,32 @@ static std::string EmitVFMove(const ir::CallPtr& op, codegen::CodegenBase& codeg
     PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT,
                       op->args_.size() == 2 || op->args_.size() == 3 || op->args_.size() == 4)
         << op->name_ << " requires 2 args (dst, src), 3 args (dst, src, mask), or 4 (dst, old, src, mask)";
+    if (op->args_.size() == 4) {
+        PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, IsNoneOrUnknown(op->args_[1]->GetType()) ||
+                                                           ir::IsRegTensor(op->args_[1]->GetType()) ||
+                                                           ir::IsMaskReg(op->args_[1]->GetType()))
+            << op->name_ << " old must be a reg_tensor or a mask_reg";
+        PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, IsNoneOrUnknown(op->args_[2]->GetType()) ||
+                                                           ir::IsRegTensor(op->args_[2]->GetType()) ||
+                                                           ir::IsMaskReg(op->args_[2]->GetType()))
+            << op->name_ << " src must be a reg_tensor or a mask_reg";
+        PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                          IsNoneOrUnknown(op->args_[3]->GetType()) || ir::IsMaskReg(op->args_[3]->GetType()))
+            << op->name_ << " mask must be a mask_reg";
+    } else if (op->args_.size() == 3) {
+        PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, IsNoneOrUnknown(op->args_[1]->GetType()) ||
+                                                           ir::IsRegTensor(op->args_[1]->GetType()) ||
+                                                           ir::IsMaskReg(op->args_[1]->GetType()))
+            << op->name_ << " src must be a reg_tensor or a mask_reg";
+        PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                          IsNoneOrUnknown(op->args_[2]->GetType()) || ir::IsMaskReg(op->args_[2]->GetType()))
+            << op->name_ << " mask must be a mask_reg";
+    } else {
+        PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, IsNoneOrUnknown(op->args_[1]->GetType()) ||
+                                                           ir::IsRegTensor(op->args_[1]->GetType()) ||
+                                                           ir::IsMaskReg(op->args_[1]->GetType()))
+            << op->name_ << " src must be a reg_tensor or a mask_reg";
+    }
     size_t base = op->args_.size() == 4 ? 1 : 0;
     std::string dst = codegen.GetExprAsCode(op->args_[0]);
     std::string src = codegen.GetExprAsCode(op->args_[base + 1]);
@@ -6968,6 +7611,9 @@ static std::string EmitVFBitCast(const ir::CallPtr& op, codegen::CodegenBase& co
     // reinterpret assignment works because the dst is already declared.
     PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() == 2)
         << "vf.bit_cast requires 2 args (dst, src)";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                      IsNoneOrUnknown(op->args_[1]->GetType()) || ir::IsRegTensor(op->args_[1]->GetType()))
+        << op->name_ << " argument 2 must be a reg_tensor";
     DataType targetDt = op->GetKwarg<DataType>("dtype");
     std::string dst = codegen.GetExprAsCode(op->args_[0]);
     std::string src = codegen.GetExprAsCode(op->args_[1]);
