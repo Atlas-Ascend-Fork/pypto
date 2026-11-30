@@ -123,15 +123,16 @@ protected:
 };
 
 /**
- * \brief Render a ConstInt payload as a C literal, honouring the dtype's signedness
+ * \brief Render a ConstInt payload as a C constant expression, honouring the dtype's signedness
  *
- * ConstInt stores an int64_t that doubles as the bit image of a uint64_t. Only a value above INT64_MAX
- * is stored folded, and only that one has to be spelled unsigned to stay in range; every other value
- * keeps the plain signed spelling so the surrounding integer promotions do not change.
+ * ConstInt stores an int64_t that doubles as the bit image of a uint64_t. Values above INT64_MAX
+ * are stored folded and spelled unsigned to stay in range. Signed INT64_MIN is rendered as a
+ * parenthesized constant expression because its positive magnitude exceeds the signed literal range.
+ * Other values keep the plain signed spelling so the surrounding integer promotions do not change.
  *
  * \param value Stored value
  * \param dtype Data type the value belongs to
- * \return C literal text
+ * \return Complete C integer literal or parenthesized constant expression. Callers must not append type suffixes.
  */
 std::string FormatIntCLiteral(int64_t value, const ir::DataType& dtype);
 
