@@ -348,6 +348,73 @@ def test_channel_write_reduce_rejects_bad_op():
         _parse(kernel)
     assert "must be a ReduceOp" in str(caught.value)
 
+def test_dist_channel_read_reduce():
+    """Reduce-on-read takes a local accumulator and a remote source pointer (read order)."""
+
+    @pl.jit(arch="3510", auto_mutex=False)
+    def kernel(win: pld.Window, dst: pl.Tensor[[1, 8], pl.DT_BF16],
+               src: pl.Tensor[[1, 8], pl.DT_BF16]):
+        with pl.section_vector():
+            ch = pld.channel(win, 64, peer=1)
+            src_rptr = ch.remote_ptr(src)
+            ch.read_reduce(dst, src_rptr, op=pld.ReduceOp.SUM, submit=False, timeout=101)
+    _assert_ir(kernel, "test_dist_channel_read_reduce")
+
+def test_channel_read_reduce_rejects_unsupported_dtype():
+    """uint8 is not a reduce dtype even though it is a valid read destination."""
+
+    @pl.jit(arch="3510", auto_mutex=False)
+    def kernel(win: pld.Window, dst: pl.Tensor[[1, 8], pl.DT_UINT8],
+               src: pl.Tensor[[1, 8], pl.DT_UINT8]):
+        with pl.section_vector():
+            ch = pld.channel(win, 64, peer=1)
+            src_rptr = ch.remote_ptr(src)
+            ch.read_reduce(dst, src_rptr, op=pld.ReduceOp.SUM)
+
+    with pytest.raises(InvalidType) as caught:
+        _parse(kernel)
+    assert "does not support dtype" in str(caught.value)
+
+def test_channel_read_reduce_requires_a_tensor_accumulator():
+    @pl.jit(arch="3510", auto_mutex=False)
+    def kernel(win: pld.Window, dst: pl.Tensor[[1, 8], pl.DT_FP32],
+               src: pl.Tensor[[1, 8], pl.DT_FP32]):
+        with pl.section_vector():
+            ch = pld.channel(win, 64, peer=1)
+            dst_rptr = ch.remote_ptr(dst)
+            src_rptr = ch.remote_ptr(src)
+            ch.read_reduce(dst_rptr, src_rptr, op=pld.ReduceOp.SUM)
+
+    with pytest.raises(InvalidType) as caught:
+        _parse(kernel)
+    assert "must be a kernel GM tensor" in str(caught.value)
+
+def test_channel_read_reduce_dtype_must_match_the_pointer():
+    @pl.jit(arch="3510", auto_mutex=False)
+    def kernel(win: pld.Window, dst: pl.Tensor[[1, 8], pl.DT_BF16],
+               src: pl.Tensor[[1, 8], pl.DT_INT32]):
+        with pl.section_vector():
+            ch = pld.channel(win, 64, peer=1)
+            src_rptr = ch.remote_ptr(src)
+            ch.read_reduce(dst, src_rptr, op=pld.ReduceOp.SUM)
+
+    with pytest.raises(InvalidType) as caught:
+        _parse(kernel)
+    assert "destination dtype must match the source pointer" in str(caught.value)
+
+def test_channel_read_reduce_requires_op():
+    @pl.jit(arch="3510", auto_mutex=False)
+    def kernel(win: pld.Window, dst: pl.Tensor[[1, 8], pl.DT_INT32],
+               src: pl.Tensor[[1, 8], pl.DT_INT32]):
+        with pl.section_vector():
+            ch = pld.channel(win, 64, peer=1)
+            src_rptr = ch.remote_ptr(src)
+            ch.read_reduce(dst, src_rptr)
+
+    with pytest.raises(InvalidArgument) as caught:
+        _parse(kernel)
+    assert "requires op=pld.ReduceOp.SUM/MAX/MIN" in str(caught.value)
+
 def test_dist_channel_atomic_fetch_add():
     """Fetch-and-add takes the previous remote value into a local one-element tensor."""
 
@@ -613,6 +680,51 @@ def test_dist_channel_lock():
     _assert_ir(kernel, "test_dist_channel_lock")
 
 
+def test_dist_channel_try_drain():
+    """try_drain is a value-returning, non-blocking completion test."""
+
+    @pl.jit(arch="3510", auto_mutex=False)
+    def kernel(win: pld.Window, dst: pl.Tensor[[1, 8], pl.DT_INT32],
+               src: pl.Tensor[[1, 8], pl.DT_INT32]):
+        with pl.section_vector():
+            ch = pld.channel(win, 64, peer=1)
+            ch.write(ch.remote_ptr(dst), src, submit=False)
+            ch.submit()
+            while True:
+                if ch.try_drain():
+                    break
+    _assert_ir(kernel, "test_dist_channel_try_drain")
+
+
+def test_channel_try_drain_takes_no_arguments():
+    @pl.jit(arch="3510", auto_mutex=False)
+    def kernel(win: pld.Window):
+        with pl.section_vector():
+            ch = pld.channel(win, 64, peer=1)
+            ch.try_drain(1)
+
+    with pytest.raises(InvalidArgument) as caught:
+        _parse(kernel)
+    assert "takes no arguments" in str(caught.value)
+
+
+def test_dist_buffer_channel_try_drain():
+    """The staged form delegates to the base channel and takes no arguments."""
+
+    @pl.jit(arch="3510", auto_mutex=False)
+    def kernel(win: pld.Window, dst: pl.Tensor[[1, 8], pl.DT_INT32],
+               src: pl.Tensor[[1, 8], pl.DT_INT32]):
+        with pl.section_vector():
+            ch = pld.channel(win, 64, peer=1)
+            bch = pld.buffer_channel(ch, 512, 256)
+            bch.write(ch.remote_ptr(dst), src)
+            bch.submit()
+            while True:
+                if bch.try_drain():
+                    break
+    _assert_ir(kernel, "test_dist_buffer_channel_try_drain")
+
+
 def test_dist_buffer_channel_lifecycle():
     """Bind a staging buffer, append two writes, publish once, drain."""
 
@@ -662,6 +774,22 @@ def test_dist_buffer_channel_engine_ops_stage_too():
             bch.submit()
             bch.drain()
     _assert_ir(kernel, "test_dist_buffer_channel_engine_ops_stage_too")
+
+
+def test_dist_buffer_channel_read_reduce():
+    """read_reduce stages into the ring like the other engine ops."""
+
+    @pl.jit(arch="3510", auto_mutex=False)
+    def kernel(win: pld.Window, dst: pl.Tensor[[1, 8], pl.DT_BF16],
+               src: pl.Tensor[[1, 8], pl.DT_BF16]):
+        with pl.section_vector():
+            ch = pld.channel(win, 64, peer=1)
+            src_rptr = ch.remote_ptr(src)
+            bch = pld.buffer_channel(ch, 512, 512)
+            bch.read_reduce(dst, src_rptr, op=pld.ReduceOp.SUM)
+            bch.submit()
+            bch.drain()
+    _assert_ir(kernel, "test_dist_buffer_channel_read_reduce")
 
 
 def test_buffer_channel_write_rejects_submit():

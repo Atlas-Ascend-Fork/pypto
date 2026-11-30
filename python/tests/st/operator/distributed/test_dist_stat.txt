@@ -1,8 +1,8 @@
 # PyPTO distributed Channel / BufferChannel performance baseline.
 #
-# Hardware: Ascend950PR, 4 ranks (devices 0-3).
+# Hardware: Ascend950PR, 4 ranks (4 GPUs in one HCCS group).
 # Software: Python 3.14.10, torch 2.14.0, torch_npu 2.14.0.
-# Measured: 2026-11-19.
+# Measured: 2026-11-19 (try_drain re-measured 2026-11-30 after the counter-check change)
 #
 # Unit: AIV cycles per operation (1000 cycles = 1 us at 1 GHz).
 # Results are the median across 4 ranks, each using the minimum of 3 samples.
@@ -19,6 +19,7 @@ ch.write (post)|478.00|0.15
 ch.write (submit)|497.00|0.20
 ch.write value|476.00|0.15
 ch.read|546.64|0.15
+ch.read_reduce|494.80|0.15
 ch.write_reduce|547.62|0.15
 ch.write_notify (submit)|520.00|0.15
 ch.write_notify (post)|525.00|0.15
@@ -28,11 +29,13 @@ bch.write 64B| 9.73
 bch.write 2KB| 9.72
 bch.write value| 9.13
 bch.read| 9.77
+bch.read_reduce| 9.76
 bch.write_reduce| 9.77
 bch.write_notify| 18.88
 bch.atomic_fetch_add| 20.11
 bch.atomic_cas| 20.11
 ch.submit|3.86|0.20
 ch.drain|647.05
+ch.try_drain|82.25|0.20
 bch.submit|2.59|0.15
 bch.drain|235.42

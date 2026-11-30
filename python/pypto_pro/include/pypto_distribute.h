@@ -322,9 +322,9 @@ template <typename T, uint32_t kReduceOp>
 __aicore__ inline void CheckReduceType()
 {
     static_assert(GetReduceDataType<T>() != ReduceDataType::INVALID,
-                  "write_reduce supports int8/int16/int32/uint32/half/float/bfloat16 only");
+                  "reduce operations support int8/int16/int32/uint32/half/float/bfloat16 only");
     static_assert(kReduceOp == 0x8U || kReduceOp == 0x9U || kReduceOp == 0xAU,
-                  "write_reduce supports ReduceOp.MAX/MIN/SUM only");
+                  "reduce operations support ReduceOp.MAX/MIN/SUM only");
 }
 
 // A single WQE carries at most kDistMaxTransferBytes.
@@ -536,6 +536,26 @@ public:
         PostSqe<kTimeoutCycles, kSubmit>(1U);
     }
 
+    // Reduce-on-read: fetch remote `src` and accumulate it into local `dst` in T
+    // (<= 256 MiB; split larger transfers). Read `dst` only after Drain().
+    // Accumulations into one target are serialized but unordered: for a fixed
+    // multi-peer order, mark each peer range's first and last SQE strong
+    // (ODR_STRONG | ODR_IN_ORDER_COMPLETION | CQE), the middle relaxed.
+    template <int64_t kTimeoutCycles, typename T, uint32_t kReduceOp, bool kSubmit, uint32_t kSqeOption>
+    __aicore__ inline void ReadReduce(GM_ADDR src, __gm__ uint8_t* dst, int64_t num_bytes)
+    {
+        CheckSqeOption<kSqeOption>();
+        CheckReduceType<T, kReduceOp>();
+        CheckWqeMaxBytes(num_bytes);
+        // The word-4 reduce fields only take effect with the UDF flag set.
+        FillSqeHeader<UrmaOpCode::READ, kDistSqeUdfFlag | kSqeFlags<kSqeOption>>(src);
+        auto* w = reinterpret_cast<__ubuf__ uint64_t*>(stage_);
+        w[4] |= ReduceDescriptorBits<T, kReduceOp>();
+        w[6] = static_cast<uint64_t>(num_bytes); // SGE length
+        w[7] = reinterpret_cast<uint64_t>(dst);  // local accumulate destination
+        PostSqe<kTimeoutCycles, kSubmit>(1U);
+    }
+
     template <int64_t kTimeoutCycles, uint32_t kSqeOption, bool kSubmit = true>
     __aicore__ inline void WriteNotify(GM_ADDR dst, __gm__ uint8_t* src, int64_t num_bytes, __gm__ uint8_t* notify_addr,
                                        uint64_t val)
@@ -595,10 +615,22 @@ public:
         PostSqe<kTimeoutCycles, kSubmit>(2U);
     }
 
+    // Publish staged WQEs (doorbell). Scope follows IsShared().
+    __aicore__ inline void Submit() { jetty_.RingDoorbell(); }
+
     template <int64_t kTimeoutCycles>
     __aicore__ inline void Drain()
     {
         PollCqUntil<kTimeoutCycles>(static_cast<uint32_t>(info_->packedHead >> 32U));
+    }
+
+    // Non-blocking test: true iff the hardware-published SQ completion tail has caught
+    // up with the SQ head, i.e. every posted WQE has completed. Pure counter check — it
+    // reclaims no CQEs and never traps; Drain() does the reclaiming.
+    __aicore__ inline bool TryDrain()
+    {
+        const uint32_t target = static_cast<uint32_t>(info_->packedHead);
+        return LoadDev<uint32_t>(info_->completionTailAddr) == target;
     }
 
     // Cross-AIV exclusion over the channel's shared queue state. On a shared window the
@@ -935,14 +967,13 @@ public:
         pending_ = 0U;
     }
 
-    // Publish the staged batch — the vendor BatchCommit shape: one Flush (one SQ
-    // reservation, one wrap-aware DMA, one AdvanceSq) plus one doorbell. Always rings,
-    // so it also publishes an engine op posted earlier with submit=false.
+    // Publish the staged batch: one Flush plus one doorbell. Always rings, so it
+    // also publishes an engine op posted earlier with submit=false.
     template <int64_t kTimeoutCycles>
     __aicore__ inline void Submit()
     {
         Flush<kTimeoutCycles>();
-        ch_->jetty_.RingDoorbell();
+        ch_->Submit();
     }
 
     // Same scope as the base channel's; traps if WQEBBs were staged and never submitted.
@@ -953,6 +984,17 @@ public:
             pypto_panic("dist.buffer_channel: %u staged WQEBBs were never submitted before drain\n", pending_);
         }
         ch_->template Drain<kTimeoutCycles>();
+    }
+
+    // Publish any staged batch first (flush to the SQ, then ring the doorbell so the
+    // engine can see it), then run the non-blocking test on the base channel.
+    __aicore__ inline bool TryDrain()
+    {
+        if (pending_ != 0U) {
+            Flush<INT64_MAX>();
+            ch_->Submit();
+        }
+        return ch_->TryDrain();
     }
 
     // Engine-written read and atomic results are available after Drain.
@@ -975,6 +1017,18 @@ public:
                                                                                                                  1U);
         w[6] = num_bytes;
         w[7] = reinterpret_cast<uint64_t>(src);
+        ++pending_;
+    }
+
+    // Stage a reduce-on-read WQE: UDF flag set, reduce fields in word 4.
+    template <uint32_t kSqeOption, typename T, uint32_t kReduceOp>
+    __aicore__ inline void ReadReduceSqe(GM_ADDR src, __gm__ uint8_t* dst, uint64_t num_bytes)
+    {
+        CheckReduceType<T, kReduceOp>();
+        auto* w = BeginSqe<UrmaOpCode::READ, kSqeOption, kDistSqeUdfFlag, ReduceDescriptorBits<T, kReduceOp>()>(src,
+                                                                                                                1U);
+        w[6] = num_bytes;
+        w[7] = reinterpret_cast<uint64_t>(dst);
         ++pending_;
     }
 
@@ -1048,6 +1102,14 @@ public:
     {
         CheckWqeMaxBytes(num_bytes);
         WriteReduceSqe<kSqeOption, T, kReduceOp>(dst, src, static_cast<uint64_t>(num_bytes));
+    }
+
+    // Append a reduce-on-read (one WQEBB, <= 256 MiB); read `dst` after Drain().
+    template <uint32_t kSqeOption, typename T, uint32_t kReduceOp>
+    __aicore__ inline void ReadReduce(GM_ADDR src, __gm__ uint8_t* dst, int64_t num_bytes)
+    {
+        CheckWqeMaxBytes(num_bytes);
+        ReadReduceSqe<kSqeOption, T, kReduceOp>(src, dst, static_cast<uint64_t>(num_bytes));
     }
 
     template <uint32_t kSqeOption, typename T>

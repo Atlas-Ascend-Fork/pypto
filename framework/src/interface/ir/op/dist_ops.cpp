@@ -348,6 +348,47 @@ TypePtr DeduceDistBufferChannelWriteReduceType(const std::vector<ExprPtr>& args,
     return GetNoneType();
 }
 
+TypePtr DeduceDistBufferChannelReadReduceType(const std::vector<ExprPtr>& args,
+                                              const std::vector<std::pair<std::string, std::any>>& kwargs)
+{
+    PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, args.size() == 0x4)
+        << "buffer_channel.read_reduce requires 4 arguments [channel, src_ptr, num_bytes, tensor], but got "
+        << args.size();
+    CheckChannelOperand(args, "buffer_channel.read_reduce");
+    const DataType srcDType = ChannelDstPtrDType(args, 1, "buffer_channel.read_reduce");
+    PRO_IR_CHECK(ExternalError::INVALID_TYPE, IsIntScalar(args[2]))
+        << "buffer_channel.read_reduce num_bytes must be an integer scalar, but got " << args[2]->GetType()->TypeName();
+    const auto tensorType = As<TensorType>(args[3]->GetType());
+    PRO_IR_CHECK(ExternalError::INVALID_TYPE, tensorType)
+        << "buffer_channel.read_reduce destination must be a TensorType, but got " << args[3]->GetType()->TypeName();
+    PRO_IR_CHECK(ExternalError::INVALID_TYPE, IsSupportedReduceDType(tensorType->dtype_))
+        << "buffer_channel.read_reduce does not support dtype " << tensorType->dtype_.ToString()
+        << "; supported: INT8/INT16/INT32/UINT32/FP16/FP32/BF16";
+    PRO_IR_CHECK(ExternalError::INVALID_TYPE, tensorType->dtype_ == srcDType)
+        << "buffer_channel.read_reduce destination dtype must match the source pointer (" << srcDType.ToString()
+        << "), but got " << tensorType->dtype_.ToString();
+    bool hasReduceOp = false;
+    int reduceOp = 0;
+    for (const auto& [name, value] : kwargs) {
+        if (name == "reduce_op") {
+            PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, value.type() == typeid(int64_t))
+                << "buffer_channel.read_reduce 'reduce_op' must be a compile-time ReduceOp";
+            reduceOp = AnyCastFromIR<int>(value, name);
+            hasReduceOp = true;
+            continue;
+        }
+        // option is validated by ParseAppendOption below; anything else is rejected.
+        PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, name == "option")
+            << "buffer_channel.read_reduce does not accept keyword argument '" << name << "'";
+    }
+    PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, hasReduceOp)
+        << "buffer_channel.read_reduce requires the 'reduce_op' keyword";
+    PRO_IR_CHECK(ExternalError::INVALID_VAL, reduceOp == 0x8 || reduceOp == 0x9 || reduceOp == 0xA)
+        << "buffer_channel.read_reduce reduce_op must be ReduceOp.MAX/MIN/SUM, got " << reduceOp;
+    (void)ParseAppendOption(kwargs, "buffer_channel.read_reduce", {"reduce_op"});
+    return GetNoneType();
+}
+
 TypePtr DeduceDistBufferChannelWriteNotifyType(const std::vector<ExprPtr>& args,
                                                const std::vector<std::pair<std::string, std::any>>& kwargs)
 {
@@ -579,6 +620,16 @@ TypePtr DeduceDistChannelIsSharedType(const std::vector<ExprPtr>& args,
     return std::make_shared<ScalarType>(DataType::BOOL);
 }
 
+TypePtr DeduceDistChannelTryDrainType(const std::vector<ExprPtr>& args,
+                                      const std::vector<std::pair<std::string, std::any>>& kwargs)
+{
+    PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, args.size() == 0x1)
+        << "channel.try_drain requires 1 argument (the channel), but got " << args.size();
+    CheckChannelOperand(args, "channel.try_drain");
+    PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, kwargs.empty()) << "channel.try_drain accepts no keyword arguments";
+    return std::make_shared<ScalarType>(DataType::BOOL);
+}
+
 TypePtr DeduceDistRemotePtrType(const std::vector<ExprPtr>& args,
                                 const std::vector<std::pair<std::string, std::any>>& kwargs)
 {
@@ -718,6 +769,19 @@ REGISTER_OP("buffer_channel.write_reduce")
         return DeduceDistBufferChannelWriteReduceType(args, kwargs);
     });
 
+REGISTER_OP("buffer_channel.read_reduce")
+    .set_op_category("DistOp")
+    .set_description("Stage a reduce-on-read in the buffer channel's UB staging area "
+                     "(UDF-flagged READ WQE); reduce_op selects MAX/MIN/SUM")
+    .add_argument("channel", "Buffer channel handle (opaque integer token)")
+    .add_argument("src_ptr", "Source remote pointer from channel.remote_ptr (PtrType)")
+    .add_argument("num_bytes", "Transfer length in bytes (integer scalar)")
+    .add_argument("tensor", "Local GM destination tensor (TensorType)")
+    .f_deduce_type([]([[maybe_unused]] const std::vector<ExprPtr>& args,
+                      [[maybe_unused]] const std::vector<std::pair<std::string, std::any>>& kwargs) {
+        return DeduceDistBufferChannelReadReduceType(args, kwargs);
+    });
+
 REGISTER_OP("buffer_channel.atomic_fetch_add")
     .set_op_category("DistOp")
     .set_description("Stage a remote fetch-and-add (two WQEBBs: header + immediate payload) in the "
@@ -800,6 +864,16 @@ REGISTER_OP("channel.is_shared")
     .f_deduce_type([]([[maybe_unused]] const std::vector<ExprPtr>& args,
                       [[maybe_unused]] const std::vector<std::pair<std::string, std::any>>& kwargs) {
         return DeduceDistChannelIsSharedType(args, kwargs);
+    });
+
+REGISTER_OP("channel.try_drain")
+    .set_op_category("DistOp")
+    .set_description("Non-blocking test: true iff nothing is outstanding on the channel; "
+                     "reclaims completed WQEs without waiting")
+    .add_argument("channel", "Channel handle (opaque integer token)")
+    .f_deduce_type([]([[maybe_unused]] const std::vector<ExprPtr>& args,
+                      [[maybe_unused]] const std::vector<std::pair<std::string, std::any>>& kwargs) {
+        return DeduceDistChannelTryDrainType(args, kwargs);
     });
 
 REGISTER_OP("dist.remote_ptr")
@@ -916,6 +990,65 @@ TypePtr DeduceDistChannelWriteReduceType(const std::vector<ExprPtr>& args,
             << "channel.write_reduce option must include cqe (drain waits for one completion per WQE), got " << option;
         PRO_IR_CHECK(ExternalError::INVALID_VAL, (option & 0x3) != 0x3)
             << "channel.write_reduce option cannot set the relaxed and strong order bits together, got " << option;
+    }
+    return GetNoneType();
+}
+
+TypePtr DeduceDistChannelReadReduceType(const std::vector<ExprPtr>& args,
+                                        const std::vector<std::pair<std::string, std::any>>& kwargs)
+{
+    PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, args.size() == 0x4)
+        << "channel.read_reduce requires 4 arguments [channel, src_ptr, num_bytes, tensor], but got " << args.size();
+    CheckChannelOperand(args, "channel.read_reduce");
+    const DataType srcDType = ChannelDstPtrDType(args, 1, "channel.read_reduce");
+    PRO_IR_CHECK(ExternalError::INVALID_TYPE, IsIntScalar(args[2]))
+        << "channel.read_reduce num_bytes must be an integer scalar, but got " << args[2]->GetType()->TypeName();
+    const auto tensorType = As<TensorType>(args[3]->GetType());
+    PRO_IR_CHECK(ExternalError::INVALID_TYPE, tensorType)
+        << "channel.read_reduce destination must be a TensorType, but got " << args[3]->GetType()->TypeName();
+    PRO_IR_CHECK(ExternalError::INVALID_TYPE, IsSupportedReduceDType(tensorType->dtype_))
+        << "channel.read_reduce does not support dtype " << tensorType->dtype_.ToString()
+        << "; supported: INT8/INT16/INT32/UINT32/FP16/FP32/BF16";
+    PRO_IR_CHECK(ExternalError::INVALID_TYPE, tensorType->dtype_ == srcDType)
+        << "channel.read_reduce destination dtype must match the source pointer (" << srcDType.ToString()
+        << "), but got " << tensorType->dtype_.ToString();
+    bool hasReduceOp = false;
+    int reduceOp = 0;
+    bool hasOption = false;
+    int option = 0x2D;
+    for (const auto& [name, value] : kwargs) {
+        if (name == "reduce_op") {
+            PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, value.type() == typeid(int64_t))
+                << "channel.read_reduce 'reduce_op' must be a compile-time ReduceOp";
+            reduceOp = AnyCastFromIR<int>(value, name);
+            hasReduceOp = true;
+        } else if (name == "submit") {
+            PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, value.type() == typeid(bool))
+                << "channel.read_reduce 'submit' must be a compile-time bool";
+        } else if (name == "timeout_cycles") {
+            PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, value.type() == typeid(int64_t))
+                << "channel.read_reduce 'timeout_cycles' must be a compile-time constant integer";
+        } else if (name == "option") {
+            PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, value.type() == typeid(int64_t))
+                << "channel.read_reduce 'option' must be a compile-time constant integer";
+            option = AnyCastFromIR<int>(value, name);
+            hasOption = true;
+        } else {
+            PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, false)
+                << "channel.read_reduce does not accept keyword argument '" << name << "'";
+        }
+    }
+    PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, hasReduceOp)
+        << "channel.read_reduce requires the reduce_op keyword (pld.ReduceOp.SUM/MAX/MIN)";
+    PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, reduceOp == 0x8 || reduceOp == 0x9 || reduceOp == 0xA)
+        << "channel.read_reduce reduce_op must be a pld.ReduceOp member (SUM=10/MAX=8/MIN=9), got " << reduceOp;
+    if (hasOption) {
+        PRO_IR_CHECK(ExternalError::INVALID_VAL, option >= 0 && (option & ~0x2F) == 0)
+            << "channel.read_reduce option sets unsupported WQE flag bits, got " << option;
+        PRO_IR_CHECK(ExternalError::INVALID_VAL, (option & 0x20) != 0)
+            << "channel.read_reduce option must include cqe (drain waits for one completion per WQE), got " << option;
+        PRO_IR_CHECK(ExternalError::INVALID_VAL, (option & 0x3) != 0x3)
+            << "channel.read_reduce option cannot set the relaxed and strong order bits together, got " << option;
     }
     return GetNoneType();
 }
@@ -1081,6 +1214,19 @@ REGISTER_OP("channel.write_reduce")
     .f_deduce_type([]([[maybe_unused]] const std::vector<ExprPtr>& args,
                       [[maybe_unused]] const std::vector<std::pair<std::string, std::any>>& kwargs) {
         return DeduceDistChannelWriteReduceType(args, kwargs);
+    });
+
+REGISTER_OP("channel.read_reduce")
+    .set_op_category("DistOp")
+    .set_description("Async reduce-on-read from the peer's window into a local GM tensor "
+                     "(UDF-flagged READ WQE); read after channel.drain")
+    .add_argument("channel", "Channel handle (opaque integer token)")
+    .add_argument("src_ptr", "Source remote pointer from channel.remote_ptr (PtrType)")
+    .add_argument("num_bytes", "Transfer length in bytes (integer scalar)")
+    .add_argument("tensor", "Local GM destination tensor (TensorType)")
+    .f_deduce_type([]([[maybe_unused]] const std::vector<ExprPtr>& args,
+                      [[maybe_unused]] const std::vector<std::pair<std::string, std::any>>& kwargs) {
+        return DeduceDistChannelReadReduceType(args, kwargs);
     });
 
 } // namespace ir

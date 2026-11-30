@@ -49,7 +49,7 @@ setattr(Window, "close", _close_window)
 
 
 class ReduceOp(enum.IntEnum):
-    """Element-wise reduction mode of :meth:`Channel.write_reduce`.
+    """Element-wise reduction mode of :meth:`Channel.read_reduce` and :meth:`Channel.write_reduce`.
 
     The values are the engine's wire codes; the declaration order is locked to the
     vendor enum.
@@ -185,6 +185,26 @@ class Channel(NamedTuple):
         """
 
     @_api_decl
+    def read_reduce(self, dst, src, /, *, op: ReduceOp, submit: bool = True,
+                    timeout: int | None = None,
+                    option: UrmaOption = UrmaOption.DEFAULT) -> None:
+        """Async reduce-on-read from the peer's window into a local tensor (device-only).
+
+        Reads remote ``src`` and accumulates it into local ``dst`` per ``op``
+        (``pld.ReduceOp.SUM/MAX/MIN``). Source and destination dtypes must match.
+        Supported dtypes: int8/int16/int32/uint32/float16/float32/bfloat16.
+        At most 256 MiB per call; split larger transfers. Read ``dst`` only after
+        :meth:`drain`.
+
+        Accumulations into one target are serialized but unordered. For a fixed
+        multi-peer order, mark each peer range's first and last SQE strong
+        (``UrmaOption.ODR_STRONG | UrmaOption.ODR_IN_ORDER_COMPLETION |
+        UrmaOption.CQE``); keep the middle relaxed.
+        ``submit=False`` stages the WQE for :meth:`submit`. ``option`` sets the WQE
+        flags; the reduce UDF flag is added automatically.
+        """
+
+    @_api_decl
     def atomic_fetch_add(self, dst, fetch, val, /, *, submit: bool = True,
                    timeout: int | None = None,
                    option: UrmaOption = UrmaOption.DEFAULT) -> None:
@@ -249,9 +269,19 @@ class Channel(NamedTuple):
 
         Same scope as :meth:`submit`. ``timeout`` is a compile-time device-cycle
         bound in [0, 2^31-1]; expiry traps the AIV. ``None`` waits forever, ``0``
-        does not wait. :meth:`drain` never
-        publishes WQEs staged with ``submit=False``: they need :meth:`submit`, or a
-        later post that runs out of queue capacity.
+        traps unless the channel is already complete. :meth:`drain` never publishes
+        WQEs staged with ``submit=False``: they need :meth:`submit`, or a later post
+        that runs out of queue capacity.
+        """
+
+    @_api_decl
+    def try_drain(self) -> bool:
+        """Non-blocking test: true iff nothing is outstanding on this channel (device-only).
+
+        Compares the hardware-published SQ completion tail with the SQ head and returns
+        immediately. It never waits, never reclaims CQEs, never publishes staged WQEs and
+        never traps; :meth:`drain` consumes the completions. Use it to overlap compute with
+        engine work: ``while not ch.try_drain():``.
         """
 
     @_api_decl
@@ -336,6 +366,15 @@ class BufferChannel(NamedTuple):
         """
 
     @_api_decl
+    def try_drain(self) -> bool:
+        """Non-blocking test on the base channel (device-only).
+
+        True iff nothing is outstanding. Staged WQEs are published with a flush
+        first, so polling before :meth:`submit` still makes progress. Never waits
+        for engine completion.
+        """
+
+    @_api_decl
     def read(self, dst, src, /, *, option: UrmaOption = UrmaOption.DEFAULT) -> None:
         """Append an engine read to the staging ring (device-only).
 
@@ -355,6 +394,18 @@ class BufferChannel(NamedTuple):
         is asserted in sanitizer builds). Concurrent reduces from several ranks into
         one target are hardware-serialized and not ordered against other engine ops
         — :meth:`drain` first. ``option`` semantics match :meth:`write`.
+        """
+
+    @_api_decl
+    def read_reduce(self, dst, src, /, *, op: ReduceOp,
+                    option: UrmaOption = UrmaOption.DEFAULT) -> None:
+        """Append a reduce-on-read to the staging ring (device-only).
+
+        Accumulates remote ``src`` into local ``dst`` per ``op``. Source and
+        destination dtypes must match. At most 256 MiB per call; split larger
+        transfers. Read ``dst`` only after :meth:`drain`. For a fixed multi-peer
+        order, mark each peer range's first and last SQE strong and keep the middle
+        relaxed. ``option`` semantics match :meth:`write`.
         """
 
     @_api_decl
@@ -485,10 +536,10 @@ def buffer_channel(ch: Channel, buf_addr: int, buf_bytes: int, /) -> BufferChann
     - ``bch.submit()`` publishes the staged batch with one SQ reservation, one bulk
       DMA, one head advance and one doorbell, adding fence+cqe to the last WQEBB at
       submit — **one CQE per batch**. A full buffer is a trap, not a flush.
-    - ``bch.read`` / ``write_reduce`` / ``write_notify`` / the atomics also **stage**
-      into the ring (reads and atomics are engine-written and their results are
-      readable only after :meth:`drain`; the published final WQEBB's fence retires the
-      batch in order).
+    - ``bch.read`` / ``read_reduce`` / ``write_reduce`` / ``write_notify`` / the atomics
+      also **stage** into the ring (reads, reductions and atomics are engine-written and
+      their results are readable only after :meth:`drain`; the published final WQEBB's
+      fence retires the batch in order).
     - ``bch.drain()`` traps if WQEBBs were staged and never submitted.
 
     Do not call ``ch`` posting methods while a batch is staged — submit checks the

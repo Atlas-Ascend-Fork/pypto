@@ -26,5 +26,6 @@
 | **Jetty** | UB网络通信端点，作用类似RoCE的QP，承载URMA工作队列并连接本端与对端。共享窗口中每个AIV持有私有Jetty；per-endpoint窗口中每个对端对应一个Jetty，由多个AIV共享。 |
 | **WQE** | 工作队列元素（Work Queue Element），提交给通信引擎的一次请求描述，用于描述一次数据传输或原子操作。 |
 | **WQEBB** | WQE基本块（WQE Basic Block），工作队列中64字节的槽位。一个WQE由一个或多个WQEBB组成，带通知的写操作和原子操作各占两个WQEBB。 |
+| **SQE** | 提交队列元素（Submission Queue Entry），软件写入提交队列的一次请求；引擎以其为单位执行，并在完成队列中上报对应的CQE。 |
 | **CQE** | 完成队列元素（Completion Queue Element），通信引擎上报请求完成的记录。Channel中每个WQE产生一个CQE；BufferChannel的整个批次只产生一个CQE，供drain等待完成。 |
 | **协作组（Cooperative Groups）** | 用于组织SIMT线程协作的线程组。线程可以通过组对象查询组信息，并执行该组支持的同步、数据交换等操作。 |

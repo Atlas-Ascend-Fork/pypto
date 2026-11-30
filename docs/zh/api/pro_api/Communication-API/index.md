@@ -15,12 +15,14 @@ channel
 Channel-remote_ptr
 Channel-write
 Channel-read
+Channel-read_reduce
 Channel-write_reduce
 Channel-atomic_fetch_add
 Channel-atomic_cas
 Channel-write_notify
 Channel-submit
 Channel-drain
+Channel-try_drain
 Channel-lock
 Channel-unlock
 Channel-is_shared
@@ -29,7 +31,9 @@ BufferChannel-write
 BufferChannel-write_notify
 BufferChannel-submit
 BufferChannel-drain
+BufferChannel-try_drain
 BufferChannel-read
+BufferChannel-read_reduce
 BufferChannel-write_reduce
 BufferChannel-atomic_fetch_add
 BufferChannel-atomic_cas

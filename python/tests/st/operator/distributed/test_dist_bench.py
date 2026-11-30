@@ -147,6 +147,23 @@ def bench_ch_write_reduce(win: pld.Window, ws: pl.Tensor[[_WS_BYTES], pl.DT_UINT
 
 
 @pl.jit(auto_mutex=True)
+def bench_ch_read_reduce(win: pld.Window, ws: pl.Tensor[[_WS_BYTES], pl.DT_UINT8],
+                         dst: pl.Tensor[[_REDUCE_WORDS], pl.DT_INT32], out: pl.Tensor[[4], pl.DT_INT64]):
+    with pl.section_vector():
+        me, nr = win.rank(), win.nrank()
+        ch = pld.channel(win, _CH_UB, peer=(me + 1) % nr)
+        src = pl.make_ptr(ch.remote_ptr(ws), pl.DT_INT32)
+        t0 = pl.get_cycle()
+        for _ in pl.range(_CH_ITERS):
+            ch.read_reduce(dst, src, op=pld.ReduceOp.SUM)
+        t1 = pl.get_cycle()
+        out[0] = t1 - t0
+        out[1] = _CH_ITERS
+        ch.drain()
+        pld.barrier(win)
+
+
+@pl.jit(auto_mutex=True)
 def bench_ch_write_notify_post(win: pld.Window, ws: pl.Tensor[[_WS_BYTES], pl.DT_UINT8],
                                sig: pl.Tensor[[_SIG_SLOTS], pl.DT_INT64],
                                src: pl.Tensor[[_PAYLOAD_BYTES], pl.DT_UINT8], out: pl.Tensor[[4], pl.DT_INT64]):
@@ -335,6 +352,25 @@ def bench_bch_read(win: pld.Window, ws: pl.Tensor[[_WS_BYTES], pl.DT_UINT8],
 
 
 @pl.jit(auto_mutex=True)
+def bench_bch_read_reduce(win: pld.Window, ws: pl.Tensor[[_WS_BYTES], pl.DT_UINT8],
+                          dst: pl.Tensor[[_REDUCE_WORDS], pl.DT_INT32], out: pl.Tensor[[4], pl.DT_INT64]):
+    with pl.section_vector():
+        me, nr = win.rank(), win.nrank()
+        ch = pld.channel(win, _CH_UB, peer=(me + 1) % nr)
+        bch = pld.buffer_channel(ch, _BCH_UB, _BCH_BYTES)
+        src = pl.make_ptr(ch.remote_ptr(ws), pl.DT_INT32)
+        t0 = pl.get_cycle()
+        for _ in pl.range(_BCH_2WQE_ITERS):
+            bch.read_reduce(dst, src, op=pld.ReduceOp.SUM)
+        t1 = pl.get_cycle()
+        out[0] = t1 - t0
+        out[1] = _BCH_2WQE_ITERS
+        bch.submit()
+        bch.drain()
+        pld.barrier(win)
+
+
+@pl.jit(auto_mutex=True)
 def bench_bch_write_reduce(win: pld.Window, ws: pl.Tensor[[_WS_BYTES], pl.DT_UINT8],
                            src: pl.Tensor[[_REDUCE_WORDS], pl.DT_INT32], out: pl.Tensor[[4], pl.DT_INT64]):
     with pl.section_vector():
@@ -450,6 +486,34 @@ def bench_bch_drain(win: pld.Window, ws: pl.Tensor[[_WS_BYTES], pl.DT_UINT8],
         pld.barrier(win)
 
 
+@pl.jit(auto_mutex=True)
+def bench_ch_try_drain(win: pld.Window, ws: pl.Tensor[[_WS_BYTES], pl.DT_UINT8],
+                       src: pl.Tensor[[_PAYLOAD_BYTES], pl.DT_UINT8], out: pl.Tensor[[4], pl.DT_INT64]):
+    """Cost of the empty-poll fast path: drain first, then poll a completed channel.
+
+    The loop accumulates into a loop-carried scalar and stores once, so the measured
+    span is the ``TryDrain`` early-return path (one GM counter read) rather than a
+    per-iteration GM store."""
+    with pl.section_vector():
+        me, nr = win.rank(), win.nrank()
+        ch = pld.channel(win, _CH_UB, peer=(me + 1) % nr)
+        dst = ch.remote_ptr(ws)
+        for _ in pl.range(_CH_ITERS):
+            ch.write(dst, src, submit=False)
+        ch.submit()
+        ch.drain()  # nothing outstanding below, so every poll takes the fast path
+        t0 = pl.get_cycle()
+        drained = 0
+        for _ in pl.range(_CH_ITERS):
+            if ch.try_drain():
+                drained += 1
+        t1 = pl.get_cycle()
+        out[0] = t1 - t0
+        out[1] = _CH_ITERS
+        out[2] = drained
+        pld.barrier(win)
+
+
 def _load_baseline():
     path = os.path.join(os.path.dirname(os.path.abspath(__file__)), _BASELINE_FILE)
     if not os.path.exists(path):
@@ -520,6 +584,7 @@ def worker(rank, nrank):
         ("ch.write value", bench_ch_write_value, (win, sig, out)),
         ("ch.read", bench_ch_read, (win, ws, rbuf, out)),
         ("ch.write_reduce", bench_ch_write_reduce, (win, ws, src32, out)),
+        ("ch.read_reduce", bench_ch_read_reduce, (win, ws, src32, out)),
         ("ch.write_notify (submit)", bench_ch_write_notify_submit, (win, ws, sig, src, out)),
         ("ch.write_notify (post)", bench_ch_write_notify_post, (win, ws, sig, src, out)),
         ("ch.atomic_fetch_add", bench_ch_atomic_faa, (win, sig, fetch, out)),
@@ -529,6 +594,7 @@ def worker(rank, nrank):
         ("bch.write value", bench_bch_write_value, (win, sig, out)),
         ("bch.read", bench_bch_read, (win, ws, rbuf, out)),
         ("bch.write_reduce", bench_bch_write_reduce, (win, ws, src32, out)),
+        ("bch.read_reduce", bench_bch_read_reduce, (win, ws, src32, out)),
         ("bch.write_notify", bench_bch_write_notify, (win, ws, sig, src, out)),
         ("bch.atomic_fetch_add", bench_bch_atomic_faa, (win, sig, fetch, out)),
         ("bch.atomic_cas", bench_bch_atomic_cas, (win, sig, fetch, out)),
@@ -538,6 +604,7 @@ def worker(rank, nrank):
         ("ch.drain", bench_ch_drain, (win, ws, src, out)),
         ("bch.submit", bench_bch_submit, (win, ws, src, out)),
         ("bch.drain", bench_bch_drain, (win, ws, src, out)),
+        ("ch.try_drain", bench_ch_try_drain, (win, ws, src, out)),
     ]
 
     selected = os.getenv("DIST_BENCH_CASE")

@@ -1629,8 +1629,8 @@ class ExpressionParserMixin:
         return self._dispatch_op(op_name, node, op_func, obj=obj)
 
     _CHANNEL_METHODS = frozenset(
-        {"remote_ptr", "write", "read", "write_reduce", "atomic_fetch_add", "atomic_cas",
-         "write_notify", "submit", "drain", "lock", "unlock", "is_shared"}
+        {"remote_ptr", "write", "read", "write_reduce", "read_reduce", "atomic_fetch_add", "atomic_cas",
+         "write_notify", "submit", "drain", "try_drain", "lock", "unlock", "is_shared"}
     )
 
     def _route_channel_method(self, node: ast.Call):

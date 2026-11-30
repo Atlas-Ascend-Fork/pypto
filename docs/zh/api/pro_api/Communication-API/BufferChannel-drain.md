@@ -26,7 +26,7 @@ pypto_pro.language.distribute.BufferChannel.drain(timeout: int | None = None) ->
 
 | 参数名 | 输入/输出 | 说明 |
 |---|---|---|
-| timeout | 输入 | 编译期设备cycle上限，取值范围为[0, 2^31-1]；None表示永久等待；0表示不等待。 |
+| timeout | 输入 | 编译期设备cycle上限，取值范围为[0, 2^31-1]；None表示永久等待；0表示批次已完成时立即返回，否则触发错误。 |
 
 ## 返回值说明
 

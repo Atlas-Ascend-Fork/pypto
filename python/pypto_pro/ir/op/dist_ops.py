@@ -670,6 +670,69 @@ def _build_channel_write_reduce(parser, call, channel):
     )
 
 
+def _build_channel_read_reduce(parser, call, channel):
+    """``ch.read_reduce(dst_tensor, src_ptr, op=, submit=, timeout=)`` -> channel.read_reduce.
+
+    Operand order follows ``ch.read`` (the source is the remote pointer), not
+    ``ch.write_reduce`` (whose source is the local tensor)."""
+    span = parser.span_tracker.get_span(call)
+    kwargs_parsed = _parse_op_kwargs(parser, call)
+    for name in kwargs_parsed:
+        if name not in ("op", "submit", "timeout", "option"):
+            raise InvalidArgument(f"ch.read_reduce does not accept keyword argument '{name}'")
+    if any(isinstance(a, ast.Starred) for a in call.args):
+        raise InvalidArgument("ch.read_reduce does not accept star-args")
+    if len(call.args) != 2:
+        raise InvalidArgument(
+            f"ch.read_reduce requires (dst_tensor, src_ptr), got {len(call.args)} arguments after the channel",
+            hint="Resolve the remote source with rptr = ch.remote_ptr(tensor) first",
+        )
+    if "op" not in kwargs_parsed:
+        raise InvalidArgument(
+            "ch.read_reduce requires op=pld.ReduceOp.SUM/MAX/MIN",
+            hint="The reduction mode is explicit so a lossy MAX/MIN is never spelled as a silent default",
+        )
+    from ...language.distribute import ReduceOp
+
+    reduce_op = int(require_enum(kwargs_parsed["op"], ReduceOp, subject="ch.read_reduce op").value)
+    if reduce_op not in _REDUCE_OPS:
+        raise InvalidVal(
+            f"ch.read_reduce op must be a pld.ReduceOp member (SUM/MAX/MIN), got {reduce_op}")
+
+    dst = parser.parse_expression(call.args[0])
+    if not isinstance(dst, _ir_core.Var) or not isinstance(dst.type, _ir_core.TensorType):
+        raise InvalidType(
+            "ch.read_reduce destination must be a kernel GM tensor (the engine accumulates into it), "
+            f"got {ast.unparse(call.args[0])}")
+    if dst.type.dtype not in _REDUCE_DTYPES:
+        raise InvalidType(
+            "ch.read_reduce does not support dtype "
+            f"{dst.type.dtype}; supported: int8/int16/int32/uint32/float16/float32/bfloat16")
+    _check_tensor_source_layout(dst, "ch.read_reduce", span, name="destination")
+    source = parser.parse_expression(call.args[1])
+    if not isinstance(source, _ir_core.Expr) or not isinstance(source.type, _ir_core.PtrType):
+        raise InvalidType(
+            "ch.read_reduce source must be a remote pointer resolved by ch.remote_ptr(...) "
+            f"(the engine pulls and accumulates from the peer's region), got {ast.unparse(call.args[1])}")
+    if _ptr_dtype(source, "ch.read_reduce") != dst.type.dtype:
+        raise InvalidType(
+            "ch.read_reduce destination dtype must match the source pointer "
+            f"({_ptr_dtype(source, 'ch.read_reduce')}), got {dst.type.dtype}")
+    submit = kwargs_parsed.get("submit", True)
+    if not isinstance(submit, bool):
+        raise InvalidType(f"ch.read_reduce submit must be a compile-time bool, got {submit!r}")
+    timeout = _timeout_value(kwargs_parsed.get("timeout", None), "ch.read_reduce")
+    option = _urma_option(kwargs_parsed.get("option", _URMA_OPTION_DEFAULT), "ch.read_reduce")
+
+    num_bytes_arg = _shape_byte_count(dst.type.shape, dst.type.dtype, span)
+    return _ir_core.create_op_call(
+        "channel.read_reduce",
+        [channel.token, source, num_bytes_arg, dst],
+        {"reduce_op": reduce_op, "submit": submit, "timeout_cycles": timeout, "option": option},
+        span,
+    )
+
+
 _ATOMIC_DTYPES = (
     _ir_core.DataType.INT32,
     _ir_core.DataType.UINT32,
@@ -873,6 +936,14 @@ def _build_channel_drain(parser, call, channel):
     )
 
 
+def _build_channel_try_drain(parser, call, channel):
+    """``ch.try_drain()`` -> channel.try_drain (runtime bool)."""
+    span = parser.span_tracker.get_span(call)
+    if call.args or call.keywords:
+        raise InvalidArgument("ch.try_drain takes no arguments")
+    return _ir_core.create_op_call("channel.try_drain", [channel.token], {}, span)
+
+
 def _build_channel_is_shared(parser, call, channel):
     """``ch.is_shared()`` -> channel.is_shared (runtime bool)."""
     span = parser.span_tracker.get_span(call)
@@ -889,6 +960,8 @@ def parse_channel_method(parser, channel, method, call):
         return _build_channel_read(parser, call, channel)
     if method == "write_reduce":
         return _build_channel_write_reduce(parser, call, channel)
+    if method == "read_reduce":
+        return _build_channel_read_reduce(parser, call, channel)
     if method == "atomic_fetch_add":
         return _build_channel_atomic_fetch_add(parser, call, channel)
     if method == "atomic_cas":
@@ -901,6 +974,8 @@ def parse_channel_method(parser, channel, method, call):
         return _build_channel_submit(parser, call, channel)
     if method == "drain":
         return _build_channel_drain(parser, call, channel)
+    if method == "try_drain":
+        return _build_channel_try_drain(parser, call, channel)
     if method == "lock":
         return _build_channel_lock(parser, call, channel)
     if method == "unlock":
@@ -925,10 +1000,14 @@ def parse_buffer_channel_method(parser, bchannel, method, call):
         return _build_buffer_channel_submit(parser, call, bchannel)
     if method == "drain":
         return parse_channel_method(parser, bchannel, method, call)
+    if method == "try_drain":
+        return parse_channel_method(parser, bchannel, method, call)
     if method == "read":
         return _build_buffer_channel_read(parser, call, bchannel)
     if method == "write_reduce":
         return _build_buffer_channel_write_reduce(parser, call, bchannel)
+    if method == "read_reduce":
+        return _build_buffer_channel_read_reduce(parser, call, bchannel)
     if method == "write_notify":
         return _build_buffer_channel_write_notify(parser, call, bchannel)
     if method == "atomic_fetch_add":
@@ -1080,6 +1159,62 @@ def _build_buffer_channel_write_reduce(parser, call, bchannel):
     return _ir_core.create_op_call(
         "buffer_channel.write_reduce",
         [bchannel.token, dst, num_bytes_arg, source],
+        {"reduce_op": reduce_op, "option": option},
+        span,
+    )
+
+
+def _build_buffer_channel_read_reduce(parser, call, bchannel):
+    """``bch.read_reduce(dst_tensor, src_ptr, op=, option=)`` -> buffer_channel.read_reduce (staged)."""
+    span = parser.span_tracker.get_span(call)
+    kwargs_parsed = _parse_op_kwargs(parser, call)
+    for name in kwargs_parsed:
+        if name not in ("op", "option"):
+            raise InvalidArgument(f"bch.read_reduce does not accept keyword argument '{name}' (it only stages)")
+    if any(isinstance(a, ast.Starred) for a in call.args):
+        raise InvalidArgument("bch.read_reduce does not accept star-args")
+    if len(call.args) != 2:
+        raise InvalidArgument(
+            f"bch.read_reduce requires (dst_tensor, src_ptr), got {len(call.args)} arguments after the buffer channel",
+            hint="Resolve the remote source with ch.remote_ptr(tensor) on the base channel first",
+        )
+    if "op" not in kwargs_parsed:
+        raise InvalidArgument(
+            "bch.read_reduce requires op=pld.ReduceOp.SUM/MAX/MIN",
+            hint="The reduction mode is explicit so a lossy MAX/MIN is never spelled as a silent default",
+        )
+    from ...language.distribute import ReduceOp
+
+    reduce_op = int(require_enum(kwargs_parsed["op"], ReduceOp, subject="bch.read_reduce op").value)
+    if reduce_op not in _REDUCE_OPS:
+        raise InvalidVal(
+            f"bch.read_reduce op must be a pld.ReduceOp member (SUM/MAX/MIN), got {reduce_op}")
+
+    dst = parser.parse_expression(call.args[0])
+    if not isinstance(dst, _ir_core.Var) or not isinstance(dst.type, _ir_core.TensorType):
+        raise InvalidType(
+            "bch.read_reduce destination must be a kernel GM tensor (the engine accumulates into it), "
+            f"got {ast.unparse(call.args[0])}")
+    if dst.type.dtype not in _REDUCE_DTYPES:
+        raise InvalidType(
+            "bch.read_reduce does not support dtype "
+            f"{dst.type.dtype}; supported: int8/int16/int32/uint32/float16/float32/bfloat16")
+    _check_tensor_source_layout(dst, "bch.read_reduce", span, name="destination")
+    source = parser.parse_expression(call.args[1])
+    if not isinstance(source, _ir_core.Expr) or not isinstance(source.type, _ir_core.PtrType):
+        raise InvalidType(
+            "bch.read_reduce source must be a remote pointer resolved by ch.remote_ptr(...) "
+            f"(the engine pulls and accumulates from the peer's region), got {ast.unparse(call.args[1])}")
+    if _ptr_dtype(source, "bch.read_reduce") != dst.type.dtype:
+        raise InvalidType(
+            "bch.read_reduce destination dtype must match the source pointer "
+            f"({_ptr_dtype(source, 'bch.read_reduce')}), got {dst.type.dtype}")
+    option = _urma_append_option(kwargs_parsed.get("option", _URMA_OPTION_DEFAULT), "bch.read_reduce")
+
+    num_bytes_arg = _shape_byte_count(dst.type.shape, dst.type.dtype, span)
+    return _ir_core.create_op_call(
+        "buffer_channel.read_reduce",
+        [bchannel.token, source, num_bytes_arg, dst],
         {"reduce_op": reduce_op, "option": option},
         span,
     )

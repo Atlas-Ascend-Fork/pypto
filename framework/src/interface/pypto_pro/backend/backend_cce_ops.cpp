@@ -1937,6 +1937,39 @@ static std::string MakeDistBufferChannelReadCodegenCCE(const ir::CallPtr& op, co
     return "";
 }
 
+static std::string MakeDistBufferChannelReadReduceCodegenCCE(const ir::CallPtr& op, codegen::CodegenBase& codegenBase)
+{
+    auto& codegen = dynamic_cast<codegen::CCECodegen&>(codegenBase);
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() == 4)
+        << "buffer_channel.read_reduce requires 4 arguments [channel, src_ptr, num_bytes, tensor], but got "
+        << op->args_.size();
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_OPERATION, codegen.GetTarget() == ir::SectionKind::Vector)
+        << "buffer_channel.read_reduce requires the Vector target (the write engine runs on the AIV)";
+
+    auto dstVar = ir::As<ir::Var>(op->args_[3]);
+    PRO_CODEGEN_INTERNAL_CHECK(npu::tile_fwk::InternalError::CODEGEN_INNER_ERROR, dstVar)
+        << "buffer_channel.read_reduce destination must be a tensor Var";
+    PRO_CODEGEN_INTERNAL_CHECK(npu::tile_fwk::InternalError::CODEGEN_INNER_ERROR,
+                               ir::As<ir::TensorType>(dstVar->GetType()))
+        << "buffer_channel.read_reduce destination must have TensorType";
+
+    const int reduceOp = op->HasKwarg("reduce_op") ? op->GetKwarg<int>("reduce_op") : 0;
+    const int option = op->HasKwarg("option") ? op->GetKwarg<int>("option") : 0x0D;
+
+    auto srcPtrType = ir::As<ir::PtrType>(op->args_[1]->GetType());
+    PRO_CODEGEN_INTERNAL_CHECK(npu::tile_fwk::InternalError::CODEGEN_INNER_ERROR, srcPtrType != nullptr)
+        << "buffer_channel.read_reduce source must be a pointer";
+    const std::string dtypeStr = codegen.GetTypeString(ir::ExtractPtrElemDataType(srcPtrType));
+
+    const std::string channel = codegen.GetExprAsCode(op->args_[0]);
+    const std::string srcPtr = cce::GetOperandAsCode(codegen, op->args_[1]);
+    const std::string dstPtr = codegen.GetPointer(codegen.GetVarName(dstVar));
+    codegen.Emit(channel + ".ReadReduce<" + std::to_string(option) + ", " + dtypeStr + ", " + std::to_string(reduceOp) +
+                 "U>(reinterpret_cast<GM_ADDR>(" + srcPtr + "), reinterpret_cast<__gm__ uint8_t*>(" + dstPtr +
+                 "), static_cast<int64_t>(" + codegen.GetExprAsCode(op->args_[2]) + "));");
+    return "";
+}
+
 static std::string MakeDistBufferChannelWriteReduceCodegenCCE(const ir::CallPtr& op, codegen::CodegenBase& codegenBase)
 {
     auto& codegen = dynamic_cast<codegen::CCECodegen&>(codegenBase);
@@ -2183,6 +2216,42 @@ static std::string MakeDistChannelWriteReduceCodegenCCE(const ir::CallPtr& op, c
     return "";
 }
 
+static std::string MakeDistChannelReadReduceCodegenCCE(const ir::CallPtr& op, codegen::CodegenBase& codegenBase)
+{
+    auto& codegen = dynamic_cast<codegen::CCECodegen&>(codegenBase);
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() == 4)
+        << "channel.read_reduce requires 4 arguments [channel, src_ptr, num_bytes, tensor], but got "
+        << op->args_.size();
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_OPERATION, codegen.GetTarget() == ir::SectionKind::Vector)
+        << "channel.read_reduce requires the Vector target (the write engine runs on the AIV)";
+
+    auto dstVar = ir::As<ir::Var>(op->args_[3]);
+    PRO_CODEGEN_INTERNAL_CHECK(npu::tile_fwk::InternalError::CODEGEN_INNER_ERROR, dstVar)
+        << "channel.read_reduce destination must be a tensor Var";
+    PRO_CODEGEN_INTERNAL_CHECK(npu::tile_fwk::InternalError::CODEGEN_INNER_ERROR,
+                               ir::As<ir::TensorType>(dstVar->GetType()))
+        << "channel.read_reduce destination must have TensorType";
+
+    const bool submit = op->HasKwarg("submit") ? op->GetKwarg<bool>("submit") : true;
+    const int timeoutCycles = op->HasKwarg("timeout_cycles") ? op->GetKwarg<int>("timeout_cycles") : -1;
+    const int reduceOp = op->HasKwarg("reduce_op") ? op->GetKwarg<int>("reduce_op") : 0;
+    const int option = op->HasKwarg("option") ? op->GetKwarg<int>("option") : 0x2D;
+
+    auto srcPtrType = ir::As<ir::PtrType>(op->args_[1]->GetType());
+    PRO_CODEGEN_INTERNAL_CHECK(npu::tile_fwk::InternalError::CODEGEN_INNER_ERROR, srcPtrType != nullptr)
+        << "channel.read_reduce source must be a pointer";
+    const std::string dtypeStr = codegen.GetTypeString(ir::ExtractPtrElemDataType(srcPtrType));
+
+    const std::string channel = codegen.GetExprAsCode(op->args_[0]);
+    const std::string srcPtr = cce::GetOperandAsCode(codegen, op->args_[1]);
+    const std::string dstPtr = codegen.GetPointer(codegen.GetVarName(dstVar));
+    codegen.Emit(channel + ".ReadReduce<" + DistTimeoutLiteral(timeoutCycles) + ", " + dtypeStr + ", " +
+                 std::to_string(reduceOp) + "U, " + (submit ? "true" : "false") + ", " + std::to_string(option) +
+                 ">(reinterpret_cast<GM_ADDR>(" + srcPtr + "), reinterpret_cast<__gm__ uint8_t*>(" + dstPtr +
+                 "), static_cast<int64_t>(" + codegen.GetExprAsCode(op->args_[2]) + "));");
+    return "";
+}
+
 static std::string MakeDistChannelWriteNotifyCodegenCCE(const ir::CallPtr& op, codegen::CodegenBase& codegenBase)
 {
     auto& codegen = dynamic_cast<codegen::CCECodegen&>(codegenBase);
@@ -2296,7 +2365,7 @@ static std::string MakeDistChannelSubmitCodegenCCE(const ir::CallPtr& op, codege
     PRO_CODEGEN_CHECK(ExternalError::INVALID_OPERATION, codegen.GetTarget() == ir::SectionKind::Vector)
         << "channel.submit requires the Vector target";
 
-    codegen.Emit(codegen.GetExprAsCode(op->args_[0]) + ".jetty_.RingDoorbell();");
+    codegen.Emit(codegen.GetExprAsCode(op->args_[0]) + ".Submit();");
     return "";
 }
 
@@ -2333,6 +2402,16 @@ static std::string MakeDistChannelUnlockCodegenCCE(const ir::CallPtr& op, codege
         << "channel.unlock requires the Vector target";
     codegen.Emit(codegen.GetExprAsCode(op->args_[0]) + ".Unlock();");
     return "";
+}
+
+static std::string MakeDistChannelTryDrainCodegenCCE(const ir::CallPtr& op, codegen::CodegenBase& codegenBase)
+{
+    auto& codegen = dynamic_cast<codegen::CCECodegen&>(codegenBase);
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() == 1)
+        << "channel.try_drain requires 1 argument, but got " << op->args_.size();
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_OPERATION, codegen.GetTarget() == ir::SectionKind::Vector)
+        << "channel.try_drain requires the Vector target";
+    return codegen.GetExprAsCode(op->args_[0]) + ".TryDrain()";
 }
 
 static std::string MakeDistChannelIsSharedCodegenCCE(const ir::CallPtr& op, codegen::CodegenBase& codegenBase)
@@ -2379,6 +2458,12 @@ REGISTER_BACKEND_OP(BackendCCE, "buffer_channel.read")
     .set_pipe(ir::PipeType::S)
     .f_codegen([](const ir::CallPtr& op, codegen::CodegenBase& codegen) {
         return MakeDistBufferChannelReadCodegenCCE(op, codegen);
+    });
+
+REGISTER_BACKEND_OP(BackendCCE, "buffer_channel.read_reduce")
+    .set_pipe(ir::PipeType::S)
+    .f_codegen([](const ir::CallPtr& op, codegen::CodegenBase& codegen) {
+        return MakeDistBufferChannelReadReduceCodegenCCE(op, codegen);
     });
 
 REGISTER_BACKEND_OP(BackendCCE, "buffer_channel.write_reduce")
@@ -2447,6 +2532,12 @@ REGISTER_BACKEND_OP(BackendCCE, "channel.write_reduce")
         return MakeDistChannelWriteReduceCodegenCCE(op, codegen);
     });
 
+REGISTER_BACKEND_OP(BackendCCE, "channel.read_reduce")
+    .set_pipe(ir::PipeType::MTE3)
+    .f_codegen([](const ir::CallPtr& op, codegen::CodegenBase& codegen) {
+        return MakeDistChannelReadReduceCodegenCCE(op, codegen);
+    });
+
 REGISTER_BACKEND_OP(BackendCCE, "channel.submit")
     .set_pipe(ir::PipeType::S)
     .f_codegen([](const ir::CallPtr& op, codegen::CodegenBase& codegen) {
@@ -2469,6 +2560,12 @@ REGISTER_BACKEND_OP(BackendCCE, "channel.unlock")
     .set_pipe(ir::PipeType::S)
     .f_codegen([](const ir::CallPtr& op, codegen::CodegenBase& codegen) {
         return MakeDistChannelUnlockCodegenCCE(op, codegen);
+    });
+
+REGISTER_BACKEND_OP(BackendCCE, "channel.try_drain")
+    .set_pipe(ir::PipeType::S)
+    .f_codegen([](const ir::CallPtr& op, codegen::CodegenBase& codegen) {
+        return MakeDistChannelTryDrainCodegenCCE(op, codegen);
     });
 
 REGISTER_BACKEND_OP(BackendCCE, "channel.is_shared")

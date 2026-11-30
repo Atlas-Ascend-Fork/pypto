@@ -14,7 +14,7 @@
 
 ## 功能说明
 
-[Channel.write_reduce](../Channel-write_reduce.md)和[BufferChannel.write_reduce](../BufferChannel-write_reduce.md)的逐元素归约模式。枚举值为引擎的线缆编码，声明顺序与硬件枚举一致。
+[Channel.write_reduce](../Channel-write_reduce.md)、[BufferChannel.write_reduce](../BufferChannel-write_reduce.md)、[Channel.read_reduce](../Channel-read_reduce.md)和[BufferChannel.read_reduce](../BufferChannel-read_reduce.md)的逐元素归约模式。枚举值为引擎的线缆编码，声明顺序与硬件枚举一致。
 
 ## 原型定义
 
@@ -27,8 +27,8 @@ class ReduceOp(enum.IntEnum):
 
 ## 约束说明
 
-- 归约源必须是支持的数据类型：DT_INT8、DT_INT16、DT_INT32、DT_UINT32、DT_FP16、DT_FP32、DT_BF16。
-- 归约源的数据类型必须与远端目标指针的元素类型一致。
+- 参与归约的本地Tensor元素类型必须是支持的数据类型：DT_INT8、DT_INT16、DT_INT32、DT_UINT32、DT_FP16、DT_FP32、DT_BF16。
+- 本地Tensor的元素类型必须与对端指针的元素类型一致。
 - op必须显式指定，没有默认值；不支持省略。
 - 多个rank同时归约到同一目标地址时，硬件会串行执行，但结果与其他引擎操作之间没有顺序保证；需要先调用对应通道的drain方法。
 - 单次归约的数据量不能超过256 MiB，超过时需要调用方拆分。

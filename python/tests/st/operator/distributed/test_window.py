@@ -958,6 +958,54 @@ def test_channel_read_ring(world_size: int = 4):
     torch.multiprocessing.spawn(channel_read_ring_worker, args=(nprocs,), nprocs=nprocs)
 
 
+@pl.jit(auto_mutex=True)
+def try_drain_kernel(win: pld.Window, ws: pl.Tensor[[_WS_BYTES], pl.DT_UINT8],
+                     src: pl.Tensor[[1, _SHIFT_N], _SHIFT_DTYPE],
+                     out: pl.Tensor[[1, _SHIFT_N], _SHIFT_DTYPE]):
+    """Publish a write, then wait for it with the non-blocking try_drain() test.
+
+    Each loop iteration stores a tile while the engine write is outstanding; the
+    final store overwrites it with this rank's window readback."""
+    with pl.section_vector():
+        tile_type = pl.TileType(shape=[1, _SHIFT_N], dtype=_SHIFT_DTYPE, target_memory=pl.MemorySpace.Vec)
+        tg = pl.make_tile_group(type=tile_type, addrs=_SHIFT_N * 2, mutex_ids=[0])
+        t2 = tg.current()
+        me, nr = win.rank(), win.nrank()
+        ch = pld.channel(win, _CH_UB_ADDR, peer=(me + 1) % nr)
+        pl.load(t2, src, [0, 0])
+        ch.write(ch.remote_ptr(ws), src, submit=False)
+        ch.submit()
+        while True:
+            if ch.try_drain():
+                break
+            pl.store(out, t2, [0, 0])
+        pld.barrier(win)  # every rank's write is visible before the readback
+        local_view = pl.make_tensor(pld.remote_ptr(win, ws, me), [1, _SHIFT_N], dtype=_SHIFT_DTYPE)
+        pl.load(t2, local_view, [0, 0])
+        pl.store(out, t2, [0, 0])
+        pld.barrier(win)
+
+
+def try_drain_worker(rank, nrank):
+    win, ws, src, out = _shift_setup(rank, nrank)
+    try_drain_kernel[None, 1](win, ws, src, out)
+    torch.npu.synchronize()
+    expected = torch.full((1, _SHIFT_N), float((rank - 1) % nrank), dtype=torch.bfloat16)
+    assert torch.equal(out.cpu(), expected), (
+        f"[rank {rank}] try_drain got {out.cpu()[0, :3].tolist()}..., "
+        f"expected rank {(rank - 1) % nrank}'s data")
+    print(f"[rank {rank}] try_drain ok", flush=True)
+    win.close()
+    dist.destroy_process_group()
+
+
+@pytest.mark.skip(reason="distributed python case")
+@pytest.mark.world_size(4)
+def test_try_drain(world_size: int = 4):
+    nprocs = min(world_size, torch.npu.device_count())
+    torch.multiprocessing.spawn(try_drain_worker, args=(nprocs,), nprocs=nprocs)
+
+
 _RED_N = 64  # int32/fp32 words per rank slot (256 B, a 32-byte multiple)
 
 
@@ -1769,6 +1817,172 @@ def test_buffer_channel_write_notify(world_size: int = 4):
     torch.multiprocessing.spawn(buffer_channel_write_notify_worker, args=(nprocs,), nprocs=nprocs)
 
 
+_RR_FLOATS = 24  # three 8-float SQEs per peer
+_RR_SQE_FLOATS = 8
+_RR_LO_UB = 0x2000  # channel scratch for the lower peer index
+_RR_HI_UB = 0x3000  # channel scratch for the higher peer index
+_RR_BUF_BYTES = 512  # staging ring for the three buffer-channel reduce-on-read SQEs
+# Mixed magnitudes make the fp32 accumulation order observable: 2^24 has an ulp of
+# 2, so adding two 1.0 contributions before it differs bitwise from adding them after.
+_RR_MAG = (16777216.0, 1.0, 1.0)
+# Strong placement + in-order completion + one CQE (odr=6, cqe set).
+_RR_STRONG = int(pld.UrmaOption.ODR_STRONG | pld.UrmaOption.ODR_IN_ORDER_COMPLETION | pld.UrmaOption.CQE)
+
+
+def _read_reduce_contribution(rank):
+    return torch.tensor([[_RR_MAG[(rank + i) % len(_RR_MAG)] for i in range(_RR_FLOATS)]],
+                        dtype=torch.float32)
+
+
+@pl.jit(auto_mutex=True)
+def read_reduce_ring_strong(win: pld.Window, ws: pl.Tensor[[_WS_BYTES], pl.DT_UINT8],
+                            src_contrib: pl.Tensor[[1, _RR_FLOATS], pl.DT_FP32],
+                            acc: pl.Tensor[[1, _RR_FLOATS], pl.DT_FP32]):
+    """Accumulate two peers' contributions into a locally seeded fp32 accumulator.
+
+    Each peer's 24-float row is split into three 8-float SQEs; the first and last SQE
+    of a peer's chain carry strong placement (odr=6), the middle one stays relaxed.
+    Both peer chains are published before either is drained, so the two engines run
+    concurrently and the accumulation order is decided solely by the strong boundary
+    SQEs: the lower peer's range is issued first, so it must complete before the
+    higher peer's range interleaves. Any interleaving reorders the fp32 adds and breaks
+    the bitwise host reference."""
+    with pl.section_vector():
+        tile_type = pl.TileType(shape=[1, _RR_FLOATS], dtype=pl.DT_FP32, target_memory=pl.MemorySpace.Vec)
+        t = pl.make_tile(tile_type, addr=0)
+        me, nr = win.rank(), win.nrank()
+        prev = (me + nr - 1) % nr
+        prev2 = (me + nr - 2) % nr
+        lo = prev if prev < prev2 else prev2
+        hi = prev2 if prev < prev2 else prev
+        # Publish this rank's contribution into its own window row.
+        pl.load(t, src_contrib, [0, 0])
+        pl.store(pl.make_tensor(pld.remote_ptr(win, ws, me), [1, _RR_FLOATS], dtype=pl.DT_FP32), t, [0, 0])
+        pld.barrier(win)  # the seeds are visible to the peers' engines
+
+        ch_lo = pld.channel(win, _RR_LO_UB, peer=lo)
+        ch_hi = pld.channel(win, _RR_HI_UB, peer=hi)
+        src_lo = pl.make_ptr(ch_lo.remote_ptr(ws), pl.DT_FP32)
+        src_hi = pl.make_ptr(ch_hi.remote_ptr(ws), pl.DT_FP32)
+        acc0 = pl.make_tensor(pl.addptr(pl.make_ptr(acc), 0), [1, _RR_SQE_FLOATS], dtype=pl.DT_FP32)
+        acc1 = pl.make_tensor(pl.addptr(pl.make_ptr(acc), _RR_SQE_FLOATS), [1, _RR_SQE_FLOATS],
+                              dtype=pl.DT_FP32)
+        acc2 = pl.make_tensor(pl.addptr(pl.make_ptr(acc), 2 * _RR_SQE_FLOATS), [1, _RR_SQE_FLOATS],
+                              dtype=pl.DT_FP32)
+
+        # Lower peer: strong boundary, relaxed interior. Publish the chain but do
+        # not drain it — the higher chain must be in flight at the same time.
+        ch_lo.read_reduce(acc0, pl.addptr(src_lo, 0), op=pld.ReduceOp.SUM,
+                          option=_RR_STRONG, submit=False)
+        ch_lo.read_reduce(acc1, pl.addptr(src_lo, _RR_SQE_FLOATS), op=pld.ReduceOp.SUM, submit=False)
+        ch_lo.read_reduce(acc2, pl.addptr(src_lo, 2 * _RR_SQE_FLOATS), op=pld.ReduceOp.SUM,
+                          option=_RR_STRONG)
+
+        # Higher peer: same boundary pattern, published while the lower chain is
+        # still in flight. No drain between the chains.
+        ch_hi.read_reduce(acc0, pl.addptr(src_hi, 0), op=pld.ReduceOp.SUM,
+                          option=_RR_STRONG, submit=False)
+        ch_hi.read_reduce(acc1, pl.addptr(src_hi, _RR_SQE_FLOATS), op=pld.ReduceOp.SUM, submit=False)
+        ch_hi.read_reduce(acc2, pl.addptr(src_hi, 2 * _RR_SQE_FLOATS), op=pld.ReduceOp.SUM,
+                          option=_RR_STRONG)
+        # Only now wait for completions; the order above came from the strong flags,
+        # not from these drains.
+        ch_lo.drain()
+        ch_hi.drain()
+        pld.barrier(win)
+
+
+def read_reduce_ring_strong_worker(rank, nrank):
+    torch.npu.set_device(rank)
+    group = init_dist(rank, nrank)
+    ws = torch.zeros(_WS_BYTES, dtype=torch.uint8, device='npu')
+    win = pld.create_window(group, memories=[(ws, _PROTOCOL)])
+    contrib = _read_reduce_contribution(rank).npu()
+    acc = contrib.clone()
+    read_reduce_ring_strong[None, 1](win, ws, contrib, acc)
+    torch.npu.synchronize()
+
+    ref = _read_reduce_contribution(rank)
+    peers = sorted([(rank - 1) % nrank, (rank - 2) % nrank])
+    for peer in peers:
+        ref = ref + _read_reduce_contribution(peer)
+    got = acc.cpu()
+    assert torch.equal(got, ref), (
+        f"[rank {rank}] read_reduce mismatch at {(got != ref).nonzero()[:4].tolist()}; "
+        f"got {got.flatten()[:6].tolist()}, expected {ref.flatten()[:6].tolist()} (peers {peers})")
+    print(f"[rank {rank}] read_reduce_ring_strong ok (peers {peers})", flush=True)
+    win.close()
+    dist.destroy_process_group()
+
+
+@pytest.mark.skip(reason="distributed python case")
+@pytest.mark.world_size(4)
+def test_read_reduce_ring_strong(world_size: int = 4):
+    nprocs = min(world_size, torch.npu.device_count())
+    torch.multiprocessing.spawn(read_reduce_ring_strong_worker, args=(nprocs,), nprocs=nprocs)
+
+
+@pl.jit(auto_mutex=True)
+def buffer_channel_read_reduce_ring(win: pld.Window, ws: pl.Tensor[[_WS_BYTES], pl.DT_UINT8],
+                                    src_contrib: pl.Tensor[[1, _RR_FLOATS], pl.DT_FP32],
+                                    acc: pl.Tensor[[1, _RR_FLOATS], pl.DT_FP32]):
+    """Stage three reduce-on-read SQEs in one buffer batch and check the result.
+
+    The base channel pulls the predecessor's seeded row; the buffer channel stages the
+    three reductions, publishes them with a single submit (fence+cqe on the last WQEBB)
+    and drains. The accumulator is verified bitwise against the host reference."""
+    with pl.section_vector():
+        tile_type = pl.TileType(shape=[1, _RR_FLOATS], dtype=pl.DT_FP32, target_memory=pl.MemorySpace.Vec)
+        t = pl.make_tile(tile_type, addr=0)
+        me, nr = win.rank(), win.nrank()
+        prev = (me + nr - 1) % nr
+        pl.load(t, src_contrib, [0, 0])
+        pl.store(pl.make_tensor(pld.remote_ptr(win, ws, me), [1, _RR_FLOATS], dtype=pl.DT_FP32), t, [0, 0])
+        pld.barrier(win)  # the seed is visible to the peer's engine
+
+        ch = pld.channel(win, _RR_LO_UB, peer=prev)
+        bch = pld.buffer_channel(ch, _RR_HI_UB, _RR_BUF_BYTES)
+        src = pl.make_ptr(ch.remote_ptr(ws), pl.DT_FP32)
+        acc0 = pl.make_tensor(pl.addptr(pl.make_ptr(acc), 0), [1, _RR_SQE_FLOATS], dtype=pl.DT_FP32)
+        acc1 = pl.make_tensor(pl.addptr(pl.make_ptr(acc), _RR_SQE_FLOATS), [1, _RR_SQE_FLOATS],
+                              dtype=pl.DT_FP32)
+        acc2 = pl.make_tensor(pl.addptr(pl.make_ptr(acc), 2 * _RR_SQE_FLOATS), [1, _RR_SQE_FLOATS],
+                              dtype=pl.DT_FP32)
+        bch.read_reduce(acc0, pl.addptr(src, 0), op=pld.ReduceOp.SUM)
+        bch.read_reduce(acc1, pl.addptr(src, _RR_SQE_FLOATS), op=pld.ReduceOp.SUM)
+        bch.read_reduce(acc2, pl.addptr(src, 2 * _RR_SQE_FLOATS), op=pld.ReduceOp.SUM)
+        bch.submit()
+        bch.drain()
+        pld.barrier(win)
+
+
+def buffer_channel_read_reduce_ring_worker(rank, nrank):
+    torch.npu.set_device(rank)
+    group = init_dist(rank, nrank)
+    ws = torch.zeros(_WS_BYTES, dtype=torch.uint8, device='npu')
+    win = pld.create_window(group, memories=[(ws, _PROTOCOL)])
+    contrib = _read_reduce_contribution(rank).npu()
+    acc = contrib.clone()
+    buffer_channel_read_reduce_ring[None, 1](win, ws, contrib, acc)
+    torch.npu.synchronize()
+    prev = (rank - 1) % nrank
+    ref = _read_reduce_contribution(rank) + _read_reduce_contribution(prev)
+    got = acc.cpu()
+    assert torch.equal(got, ref), (
+        f"[rank {rank}] bch.read_reduce mismatch at {(got != ref).nonzero()[:4].tolist()}; "
+        f"got {got.flatten()[:6].tolist()}, expected {ref.flatten()[:6].tolist()} (peer {prev})")
+    print(f"[rank {rank}] buffer_channel_read_reduce_ring ok (peer {prev})", flush=True)
+    win.close()
+    dist.destroy_process_group()
+
+
+@pytest.mark.skip(reason="distributed python case")
+@pytest.mark.world_size(4)
+def test_buffer_channel_read_reduce_ring(world_size: int = 4):
+    nprocs = min(world_size, torch.npu.device_count())
+    torch.multiprocessing.spawn(buffer_channel_read_reduce_ring_worker, args=(nprocs,), nprocs=nprocs)
+
+
 @pl.jit(auto_mutex=True)
 def buffer_channel_read_reduce_kernel(win: pld.Window, ws: pl.Tensor[[_WS_BYTES], pl.DT_UINT8],
                                       src: pl.Tensor[[1, _SHIFT_N], _SHIFT_DTYPE],
@@ -1935,6 +2149,7 @@ if __name__ == '__main__':
     test_write_notify()
     test_write_notify_post()
     test_channel_read_ring()
+    test_try_drain()
     test_write_reduce_sum_max_min()
     test_atomic_add_cas_race()
     test_atomic_faa_loop()
@@ -1947,5 +2162,7 @@ if __name__ == '__main__':
     test_buffer_channel_value_flush()
     test_buffer_channel_write_notify()
     test_buffer_channel_read_reduce()
+    test_read_reduce_ring_strong()
+    test_buffer_channel_read_reduce_ring()
     test_buffer_channel_atomic32()
     test_channel_lock()

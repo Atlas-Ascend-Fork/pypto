@@ -78,9 +78,13 @@ def _dist_pointer_codegen_kernel(
         ch.unlock()
         ch.read(out, pl.addptr(wptr, 512))
         ch.write_reduce(pl.make_ptr(pl.addptr(wptr, 768), pl.DT_FP32), out2f, op=pld.ReduceOp.SUM)
+        ch.read_reduce(out2f, pl.make_ptr(pl.addptr(wptr, 896), pl.DT_FP32), op=pld.ReduceOp.SUM)
         ch.atomic_fetch_add(pl.make_ptr(pl.addptr(wptr, 1024), pl.DT_INT64), out2, 1)
         ch.atomic_cas(pl.make_ptr(pl.addptr(wptr, 1032), pl.DT_INT64), out2, 0, 1)
         ch.drain()
+        while True:
+            if ch.try_drain():
+                break
         bch = pld.buffer_channel(ch, 0x4000, 256)
         bch.write(wptr, src)
         bch.write(pl.make_ptr(pl.addptr(wptr, 64), pl.DT_INT64), 7)
@@ -89,9 +93,13 @@ def _dist_pointer_codegen_kernel(
         bch.read(out, pl.addptr(wptr, 512))
         bch.atomic_fetch_add(pl.make_ptr(pl.addptr(wptr, 1024), pl.DT_INT64), out2, 1)
         bch.write_reduce(pl.make_ptr(pl.addptr(wptr, 768), pl.DT_FP32), out2f, op=pld.ReduceOp.SUM)
+        bch.read_reduce(out2f, pl.make_ptr(pl.addptr(wptr, 896), pl.DT_FP32), op=pld.ReduceOp.SUM)
         bch.atomic_cas(pl.make_ptr(pl.addptr(wptr, 1032), pl.DT_INT64), out2, 0, 1)
         bch.submit()
         bch.drain()
+        while True:
+            if bch.try_drain():
+                break
         ch2 = pld.channel(win, 0x3000, peer=peer)
         ch2.write(pl.addptr(ch2.remote_ptr(ws), 256), src, option=pld.UrmaOption.CQE)
         ch2.drain()
