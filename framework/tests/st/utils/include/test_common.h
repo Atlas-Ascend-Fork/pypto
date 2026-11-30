@@ -17,14 +17,18 @@
 
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
+#include <algorithm>
+#include <cstdint>
 #include <fstream>
+#include <map>
+#include <string>
+#include <vector>
 #include "tilefwk/tilefwk.h"
 #include "interface/inner/tilefwk.h"
 #include "interface/program/program.h"
 #include "machine/runtime/memory_utils/memory_pool.h"
 #include "machine/runtime/runner/runtime_utils.h"
 #include "interface/tensor/logical_tensor.h"
-#include "cost_model/simulation/emulator/SoftMemory.h"
 #include "interface/configs/config_manager.h"
 #include "test_common_types.h"
 
@@ -523,13 +527,7 @@ void* readToDev(const std::string& path, int size)
     DevMemoryPool::Instance().AllocDevAddr(&devPtr, bytes);
     if (devPtr == nullptr) {
         std::cout << "RuntimeMalloc failed" << std::endl;
-        devPtr = reinterpret_cast<uint8_t*>(CostModel::SoftMemory::Instance().AllocateData(bytes, data));
-        if (devPtr == nullptr) {
-            std::cout << "SoftMemory RuntimeMalloc failed" << std::endl;
-            return nullptr;
-        } else {
-            return devPtr;
-        }
+        return nullptr;
     }
     RuntimeMemcpy(devPtr, bytes, data.data(), bytes, RtMemcpyKind::HOST_TO_DEVICE);
     return devPtr;
@@ -541,14 +539,6 @@ void* readToDev(const std::string& path, int size)
     DevMemoryPool::Instance().AllocDevAddr(&devPtr, size);
     if (devPtr == nullptr) {
         std::cout << "allocDevAddr RuntimeMalloc failed" << std::endl;
-        std::vector<uint8_t> data(size);
-        devPtr = reinterpret_cast<uint8_t*>(CostModel::SoftMemory::Instance().AllocateData(size, data));
-        if (devPtr == nullptr) {
-            std::cout << "SoftMemory RuntimeMalloc failed" << std::endl;
-            return nullptr;
-        } else {
-            return devPtr;
-        }
         return nullptr;
     }
 
