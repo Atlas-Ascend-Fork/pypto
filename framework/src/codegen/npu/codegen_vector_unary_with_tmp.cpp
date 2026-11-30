@@ -182,10 +182,16 @@ std::string CodeGenOpNPU::PrintNanReduce() const
     } else {
         int64_t indexOffset = 0;
         bool finalize = false;
+        bool propagateNan = false;
+        GetOpAttr(OP_ATTR_PREFIX + "propagate_nan", propagateNan);
         GetOpAttr(OP_ATTR_PREFIX + "nan_index_offset", indexOffset);
         GetOpAttr(OP_ATTR_PREFIX + "nan_finalize", finalize);
         templateParams.emplace_back(std::to_string(indexOffset));
         templateParams.emplace_back(finalize ? "true" : "false");
+        bool preferSignedZero = false;
+        GetOpAttr(OP_ATTR_PREFIX + "prefer_signed_zero", preferSignedZero);
+        templateParams.emplace_back(propagateNan ? "true" : "false");
+        templateParams.emplace_back(preferSignedZero ? "true" : "false");
     }
     return "TNanReduce" + WrapParamByAngleBrackets(templateParams) + WrapParamByParentheses(params) + STMT_END;
 }

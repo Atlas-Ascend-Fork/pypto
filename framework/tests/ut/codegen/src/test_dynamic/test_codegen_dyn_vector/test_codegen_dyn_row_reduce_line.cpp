@@ -192,8 +192,8 @@ TEST_F(TestCodegenDynRowReduceLine, TestOperationArgMaxReduceAxisTile)
     auto function = Program::GetInstance().GetFunctionByRawName(FUNCTION_PREFIX + funcName + SUB_FUNC_SUFFIX +
                                                                 HIDDEN_FUNC_SUFFIX);
     std::string res = GenCodeByFunction(*function);
-    const std::string expect = R"(TRowArgMaxWithValueSingle(ubTensor_2, ubTensor_3, ubTensor_0, ubTensor_4);)";
-    CheckStringExist(expect, res);
+    CheckStringExist("TNanReduce<4, true, true, 4, 32,", res);
+    CheckStringExist("TNanPairArg<true, false, 4, 8, true, true>", res);
 }
 
 TEST_F(TestCodegenDynRowReduceLine, TestOperationArgMinReduceAxisTile)
@@ -223,8 +223,8 @@ TEST_F(TestCodegenDynRowReduceLine, TestOperationArgMinReduceAxisTile)
                                                                 HIDDEN_FUNC_SUFFIX);
 
     std::string res = GenCodeByFunction(*function);
-    const std::string expect = R"(TRowArgMinWithValueSingle(ubTensor_2, ubTensor_3, ubTensor_0, ubTensor_4);)";
-    CheckStringExist(expect, res);
+    CheckStringExist("TNanReduce<4, false, true, 4, 32,", res);
+    CheckStringExist("TNanPairArg<false, false, 4, 8, true, true>", res);
 }
 
 TEST_F(TestCodegenDynRowReduceLine, TestOperationArgMaxReduceAxisTileLine)
@@ -235,7 +235,7 @@ TEST_F(TestCodegenDynRowReduceLine, TestOperationArgMaxReduceAxisTileLine)
     int shape0 = 4;
     int shape1 = 128;
     std::vector<int64_t> shape = {shape0, shape1};
-    std::vector<int64_t> outshape = {shape0, 1};
+    std::vector<int64_t> outshape = {1, shape1};
     TileShape::Current().SetVecTile({4, 32});
 
     Tensor input_a(DataType::DT_FP32, shape, "A");
@@ -253,8 +253,7 @@ TEST_F(TestCodegenDynRowReduceLine, TestOperationArgMaxReduceAxisTileLine)
     auto function = Program::GetInstance().GetFunctionByRawName(FUNCTION_PREFIX + funcName + SUB_FUNC_SUFFIX +
                                                                 HIDDEN_FUNC_SUFFIX);
     std::string res = GenCodeByFunction(*function);
-    const std::string expect = R"(TRowArgMaxWithValueLine<3>(ubTensor_2, ubTensor_3, ubTensor_0, ubTensor_4);)";
-    CheckStringExist(expect, res);
+    CheckStringExist("TNanReduce<3, true, true, 4, 32, 0, true, true, false>", res);
 }
 
 TEST_F(TestCodegenDynRowReduceLine, TestOperationArgMinReduceAxisTileLine)
@@ -265,7 +264,7 @@ TEST_F(TestCodegenDynRowReduceLine, TestOperationArgMinReduceAxisTileLine)
     int shape0 = 4;
     int shape1 = 128;
     std::vector<int64_t> shape = {shape0, shape1};
-    std::vector<int64_t> outshape = {shape0, 1};
+    std::vector<int64_t> outshape = {1, shape1};
     TileShape::Current().SetVecTile({4, 32});
 
     Tensor input_a(DataType::DT_FP32, shape, "A");
@@ -284,7 +283,6 @@ TEST_F(TestCodegenDynRowReduceLine, TestOperationArgMinReduceAxisTileLine)
                                                                 HIDDEN_FUNC_SUFFIX);
 
     std::string res = GenCodeByFunction(*function);
-    const std::string expect = R"(TRowArgMinWithValueLine<3>(ubTensor_2, ubTensor_3, ubTensor_0, ubTensor_4);)";
-    CheckStringExist(expect, res);
+    CheckStringExist("TNanReduce<3, false, true, 4, 32, 0, true, true, false>", res);
 }
 } // namespace npu::tile_fwk

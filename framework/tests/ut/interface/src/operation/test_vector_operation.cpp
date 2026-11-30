@@ -1859,6 +1859,99 @@ TEST_F(TestNanWorkspaceGraph, IgnoreNanArgAppliesOffsetsAndFinalizesOnlyAtRoot)
     }
 }
 
+TEST_F(TestNanWorkspaceGraph, PropagatingArgReductionSplitsBf16AndGuardsFinalMerge)
+{
+    for (const int64_t axis : {0, 1}) {
+        SCOPED_TRACE(axis);
+        function->ResetOperations();
+        const Shape inputShape{4, 65};
+        Shape resultShape = inputShape;
+        resultShape[axis] = 1;
+        auto input = Tensor(DT_BF16, inputShape);
+        auto result = Tensor(DT_INT32, resultShape);
+        const auto opcode = Opcode::OP_ROWARGMIN_SINGLE;
+        auto& root = function->AddOperation(opcode, {input}, {result});
+        root.SetAttribute(OP_ATTR_PREFIX + "AXIS", axis);
+        root.SetAttribute(OP_ATTR_PREFIX + "propagate_nan", true);
+        ExpandFunction::CurrentTileOpGuard guard(root);
+        TileShape tile;
+        tile.SetVecTile(axis == 0 ? 2 : 4, axis == 0 ? 65 : 32);
+        auto expand = TiledFuncRegistry::GetInstance().GetTiledFunc(opcode);
+        ASSERT_TRUE(expand);
+        expand(*function, tile, {input}, {result}, root);
+
+        const auto leaf = axis == 0 ? Opcode::OP_ROWARGMINWITHVALUE_LINE : Opcode::OP_ROWARGMINWITHVALUE_SINGLE;
+        std::vector<int64_t> offsets;
+        std::vector<int64_t> mergeScratch;
+        for (auto& op : function->Operations(false)) {
+            if (op.GetOpcode() == leaf) {
+                offsets.push_back(op.GetIntAttribute(OP_ATTR_PREFIX + "nan_index_offset"));
+                EXPECT_EQ(op.GetInputOperand(0)->Datatype(), DT_FP32);
+                EXPECT_TRUE(op.GetBoolAttribute(OP_ATTR_PREFIX + "propagate_nan"));
+                EXPECT_EQ(op.GetBoolAttribute(OP_ATTR_PREFIX + "prefer_signed_zero"), axis == 1);
+            } else if (op.GetOpcode() == Opcode::OP_PAIRARGMIN) {
+                EXPECT_TRUE(op.GetBoolAttribute(OP_ATTR_PREFIX + "propagate_nan"));
+                EXPECT_EQ(op.GetBoolAttribute(OP_ATTR_PREFIX + "prefer_signed_zero"), axis == 1);
+                mergeScratch.push_back(op.GetOutputOperand(2)->shape.back());
+                EXPECT_EQ(op.GetBoolAttribute(OP_ATTR_PREFIX + "nan_finalize"), axis == 0 || mergeScratch.size() == 2);
+            }
+        }
+        EXPECT_EQ(offsets, (axis == 0 ? std::vector<int64_t>{0, 2} : std::vector<int64_t>{0, 32, 64}));
+        EXPECT_EQ(mergeScratch, (axis == 0 ? std::vector<int64_t>{1376} : std::vector<int64_t>{288, 512}));
+    }
+}
+
+TEST_F(TestNanWorkspaceGraph, WholeArgReductionRetainsDeviceIndexPath)
+{
+    auto& soc = Platform::Instance().GetSoc();
+    struct ArchGuard {
+        decltype(soc)& target;
+        NPUArch previous;
+        ~ArchGuard() { target.SetNPUArch(previous); }
+    } archGuard{soc, soc.GetNPUArch()};
+    for (const auto arch : {NPUArch::DAV_2201, NPUArch::DAV_3510}) {
+        soc.SetNPUArch(arch);
+        for (const auto dtype : {DT_FP32, DT_BF16}) {
+            SCOPED_TRACE(static_cast<int>(arch));
+            SCOPED_TRACE(static_cast<int>(dtype));
+            function->ResetOperations();
+            auto input = Tensor(dtype, {32});
+            auto result = Tensor(DT_INT32, {1});
+            const auto opcode = Opcode::OP_ROWARGMAX_SINGLE;
+            auto& root = function->AddOperation(opcode, {input}, {result});
+            root.SetAttribute(OP_ATTR_PREFIX + "AXIS", int64_t{0});
+            root.SetAttribute(OP_ATTR_PREFIX + "propagate_nan", true);
+            ExpandFunction::CurrentTileOpGuard guard(root);
+            TileShape tile;
+            tile.SetVecTile(32);
+            auto expand = TiledFuncRegistry::GetInstance().GetTiledFunc(opcode);
+            ASSERT_TRUE(expand);
+            expand(*function, tile, {input}, {result}, root);
+
+            size_t rowOps = 0;
+            size_t adds = 0;
+            size_t casts = 0;
+            const bool a5 = arch == NPUArch::DAV_3510;
+            for (auto& op : function->Operations(false)) {
+                EXPECT_NE(op.GetOpcode(), Opcode::OP_REGISTER_COPY);
+                if (op.GetOpcode() == Opcode::OP_ROWARGMAXWITHVALUE_SINGLE) {
+                    ++rowOps;
+                    EXPECT_FALSE(op.GetBoolAttribute(OP_ATTR_PREFIX + "nan_tile"));
+                    EXPECT_EQ(op.GetOutputOperand(1)->Datatype(), dtype == DT_FP32 ? DT_INT32 : DT_INT16);
+                    EXPECT_EQ(op.GetOutputOperand(2)->shape, (Shape{32}));
+                } else if (op.GetOpcode() == Opcode::OP_ADDS) {
+                    ++adds;
+                } else if (op.GetOpcode() == Opcode::OP_CAST) {
+                    ++casts;
+                }
+            }
+            EXPECT_EQ(rowOps, 1U);
+            EXPECT_EQ(adds, a5 ? (dtype == DT_FP32 ? 2U : 1U) : 0U);
+            EXPECT_EQ(casts, dtype == DT_BF16 ? 2U : 0U);
+        }
+    }
+}
+
 TEST_F(TestNanWorkspaceGraph, RowScratchUsesPaddedWidth)
 {
     for (const auto& [width, dtype, bytes] :

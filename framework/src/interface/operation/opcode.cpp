@@ -559,13 +559,15 @@ void OpcodeManager::RegisterVectorReduction()
                  {MemoryType::MEM_UB, MemoryType::MEM_UB, MemoryType::MEM_UB},
                  {"TileOp::Tpairargmax", PIPE_V, PIPE_V, CoreType::AIV}, OpCalcType::BROADCAST,
                  {OpAttributeKey::inputCombineAxis, OpAttributeKey::excludeBufferReuse, OP_ATTR_PREFIX + "nan_tile",
-                  OP_ATTR_PREFIX + "nan_finalize", OpAttributeKey::rowPad});
+                  OP_ATTR_PREFIX + "nan_finalize", OP_ATTR_PREFIX + "propagate_nan",
+                  OP_ATTR_PREFIX + "prefer_signed_zero", OpAttributeKey::rowPad});
     RegisterInfo(Opcode::OP_PAIRARGMIN, OpCoreType::AIV, "PAIRARGMIN",
                  {MemoryType::MEM_UB, MemoryType::MEM_UB, MemoryType::MEM_UB, MemoryType::MEM_UB},
                  {MemoryType::MEM_UB, MemoryType::MEM_UB, MemoryType::MEM_UB},
                  {"TileOp::Tpairargmin", PIPE_V, PIPE_V, CoreType::AIV}, OpCalcType::BROADCAST,
                  {OpAttributeKey::inputCombineAxis, OpAttributeKey::excludeBufferReuse, OP_ATTR_PREFIX + "nan_tile",
-                  OP_ATTR_PREFIX + "nan_finalize", OpAttributeKey::rowPad});
+                  OP_ATTR_PREFIX + "nan_finalize", OP_ATTR_PREFIX + "propagate_nan",
+                  OP_ATTR_PREFIX + "prefer_signed_zero", OpAttributeKey::rowPad});
     RegisterInfo(Opcode::OP_PAIRPROD, OpCoreType::AIV, "PAIRPROD", {MemoryType::MEM_UB, MemoryType::MEM_UB},
                  {MemoryType::MEM_UB}, {"TileOp::Tmulpair", PIPE_V, PIPE_V, CoreType::AIV}, OpCalcType::BROADCAST,
                  {OpAttributeKey::inputCombineAxis, OpAttributeKey::excludeBufferReuse});
@@ -603,26 +605,30 @@ void OpcodeManager::RegisterVectorReduction()
                  {MemoryType::MEM_UB}, {MemoryType::MEM_UB, MemoryType::MEM_UB, MemoryType::MEM_UB},
                  {"TileOp::Trowargmaxwithvaluesingle", PIPE_V, PIPE_V, CoreType::AIV}, OpCalcType::REDUCE,
                  {OP_ATTR_PREFIX + "AXIS", OpAttributeKey::excludeBufferReuse, OP_ATTR_PREFIX + "nan_tile",
-                  OP_ATTR_PREFIX + "nan_index_offset", OP_ATTR_PREFIX + "nan_finalize"},
+                  OP_ATTR_PREFIX + "nan_index_offset", OP_ATTR_PREFIX + "nan_finalize",
+                  OP_ATTR_PREFIX + "propagate_nan", OP_ATTR_PREFIX + "prefer_signed_zero"},
                  TileShapeVerifier::Verify);
     RegisterInfo(Opcode::OP_ROWARGMINWITHVALUE_SINGLE, OpCoreType::AIV, "ROWARGMINWITHVALUE_SINGLE",
                  {MemoryType::MEM_UB}, {MemoryType::MEM_UB, MemoryType::MEM_UB, MemoryType::MEM_UB},
                  {"TileOp::Trowargminwithvaluesingle", PIPE_V, PIPE_V, CoreType::AIV}, OpCalcType::REDUCE,
                  {OP_ATTR_PREFIX + "AXIS", OpAttributeKey::excludeBufferReuse, OP_ATTR_PREFIX + "nan_tile",
-                  OP_ATTR_PREFIX + "nan_index_offset", OP_ATTR_PREFIX + "nan_finalize"},
+                  OP_ATTR_PREFIX + "nan_index_offset", OP_ATTR_PREFIX + "nan_finalize",
+                  OP_ATTR_PREFIX + "propagate_nan", OP_ATTR_PREFIX + "prefer_signed_zero"},
                  TileShapeVerifier::Verify);
-    RegisterInfo(Opcode::OP_ROWARGMAXWITHVALUE_LINE, OpCoreType::AIV, "ROWARGMAXWITHVALUE_LINE", {MemoryType::MEM_UB},
-                 {MemoryType::MEM_UB, MemoryType::MEM_UB, MemoryType::MEM_UB},
-                 {"TileOp::Trowargmaxwithvalueline", PIPE_V, PIPE_V, CoreType::AIV}, OpCalcType::REDUCE,
-                 {OP_ATTR_PREFIX + "AXIS", OpAttributeKey::excludeBufferReuse, OP_ATTR_PREFIX + "nan_tile",
-                  OP_ATTR_PREFIX + "nan_index_offset", OP_ATTR_PREFIX + "nan_finalize"},
-                 TileShapeVerifier::Verify);
-    RegisterInfo(Opcode::OP_ROWARGMINWITHVALUE_LINE, OpCoreType::AIV, "ROWARGMINWITHVALUE_LINE", {MemoryType::MEM_UB},
-                 {MemoryType::MEM_UB, MemoryType::MEM_UB, MemoryType::MEM_UB},
-                 {"TileOp::Trowargminwithvalueline", PIPE_V, PIPE_V, CoreType::AIV}, OpCalcType::REDUCE,
-                 {OP_ATTR_PREFIX + "AXIS", OpAttributeKey::excludeBufferReuse, OP_ATTR_PREFIX + "nan_tile",
-                  OP_ATTR_PREFIX + "nan_index_offset", OP_ATTR_PREFIX + "nan_finalize"},
-                 TileShapeVerifier::Verify);
+    RegisterInfo(
+        Opcode::OP_ROWARGMAXWITHVALUE_LINE, OpCoreType::AIV, "ROWARGMAXWITHVALUE_LINE", {MemoryType::MEM_UB},
+        {MemoryType::MEM_UB, MemoryType::MEM_UB, MemoryType::MEM_UB},
+        {"TileOp::Trowargmaxwithvalueline", PIPE_V, PIPE_V, CoreType::AIV}, OpCalcType::REDUCE,
+        {OP_ATTR_PREFIX + "AXIS", OpAttributeKey::excludeBufferReuse, OP_ATTR_PREFIX + "nan_tile",
+         OP_ATTR_PREFIX + "nan_index_offset", OP_ATTR_PREFIX + "nan_finalize", OP_ATTR_PREFIX + "propagate_nan"},
+        TileShapeVerifier::Verify);
+    RegisterInfo(
+        Opcode::OP_ROWARGMINWITHVALUE_LINE, OpCoreType::AIV, "ROWARGMINWITHVALUE_LINE", {MemoryType::MEM_UB},
+        {MemoryType::MEM_UB, MemoryType::MEM_UB, MemoryType::MEM_UB},
+        {"TileOp::Trowargminwithvalueline", PIPE_V, PIPE_V, CoreType::AIV}, OpCalcType::REDUCE,
+        {OP_ATTR_PREFIX + "AXIS", OpAttributeKey::excludeBufferReuse, OP_ATTR_PREFIX + "nan_tile",
+         OP_ATTR_PREFIX + "nan_index_offset", OP_ATTR_PREFIX + "nan_finalize", OP_ATTR_PREFIX + "propagate_nan"},
+        TileShapeVerifier::Verify);
     RegisterInfo(Opcode::OP_ONLINE_SOFTMAX, OpCoreType::AIV, "ONLINE_SOFTMAX", {MemoryType::MEM_UB},
                  {MemoryType::MEM_UB, MemoryType::MEM_UB, MemoryType::MEM_UB, MemoryType::MEM_UB, MemoryType::MEM_UB},
                  {"TileOp::TOnlineSoftmax", PIPE_V, PIPE_V, CoreType::AIV}, OpCalcType::BROADCAST,

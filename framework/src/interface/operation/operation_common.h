@@ -198,9 +198,9 @@ public:
 
 bool IgnoreNanForCurrentTileOp();
 Operation& AddNanReduceOperation(Function& function, const std::string& name, LogicalTensors inputs,
-                                 LogicalTensors outputs, size_t axis);
+                                 LogicalTensors outputs, size_t axis, bool propagateArgNan = false);
 Operation& AddNanSmallOperation(Function& function, Opcode code, LogicalTensors inputs, LogicalTensors outputs,
-                                bool finalize = false);
+                                bool finalize = false, bool propagateArgNan = false, bool preferSignedZero = false);
 } // namespace npu::tile_fwk
 
 #endif // INTERFACE_MAIN_OPERATION_COMMON_H

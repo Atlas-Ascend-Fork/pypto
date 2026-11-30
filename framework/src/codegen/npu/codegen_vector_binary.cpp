@@ -272,13 +272,19 @@ std::string CodeGenOpNPU::GenPairArgReduce() const
     bool nan = false;
     if (GetOpAttr(OP_ATTR_PREFIX + "nan_tile", nan) && nan) {
         bool finalize = false;
+        bool propagateNan = false;
+        GetOpAttr(OP_ATTR_PREFIX + "propagate_nan", propagateNan);
         GetOpAttr(OP_ATTR_PREFIX + "nan_finalize", finalize);
         const auto& tile = shape[0];
         const auto h = tile.size() > 1 ? tile[tile.size() - 2] : 1;
         const auto w = AlignUp(tile.back(), BLOCK_SIZE / BytesOf(operandDtype[0]));
-        return "TNanPairArg" +
-               WrapParamByAngleBrackets({opCode == Opcode::OP_PAIRARGMAX ? "true" : "false",
-                                         finalize ? "true" : "false", std::to_string(h), std::to_string(w)}) +
+        std::vector<std::string> templateParams{opCode == Opcode::OP_PAIRARGMAX ? "true" : "false",
+                                                finalize ? "true" : "false", std::to_string(h), std::to_string(w)};
+        bool preferSignedZero = false;
+        GetOpAttr(OP_ATTR_PREFIX + "prefer_signed_zero", preferSignedZero);
+        templateParams.emplace_back(propagateNan ? "true" : "false");
+        templateParams.emplace_back(preferSignedZero ? "true" : "false");
+        return "TNanPairArg" + WrapParamByAngleBrackets(templateParams) +
                WrapParamByParentheses(GetTileOpParamsWithTmpBuf({2U})) + STMT_END;
     }
 

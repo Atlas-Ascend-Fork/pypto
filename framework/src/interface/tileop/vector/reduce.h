@@ -17,6 +17,7 @@
 #define TILEOP_TILE_OPERATOR_REDUCE__H
 #include "utils/sync.h"
 #include "pto_tile.h"
+#include "nan_compare.h"
 #include "utils/layout.h"
 #include "utils/tile_tensor.h"
 
@@ -545,8 +546,8 @@ TILEOP void NanCandidateReduce(V& value, I& index, X& scores, Q& tmp)
 }
 
 // All results used by CMP/SEL have an explicit row-major layout. The input is read-only.
-template <bool Max, bool Column, bool Arg, int WorkWidth, int32_t IndexOffset, bool Finalize, typename V, typename I,
-          typename X, typename T>
+template <bool Max, bool Column, bool Arg, int WorkWidth, int32_t IndexOffset, bool Finalize, bool PropagateNan,
+          bool PreferSignedZero, typename V, typename I, typename X, typename T>
 TILEOP void NanReduceTile(V& dst, I& dstIndex, X& src, T& tmp)
 {
     // BF16 and non-FP32 arg inputs are converted by the operation layer.
@@ -599,8 +600,10 @@ TILEOP void NanReduceTile(V& dst, I& dstIndex, X& src, T& tmp)
     const auto reduceAddr = base + reduceOffset;
     pto::TASSIGN(work, workAddr);
     pto::TASSIGN(converted, base);
-    if constexpr (Column)
+    if constexpr (Column && !(Arg && PropagateNan && Finalize))
         pto::TASSIGN(value, reinterpret_cast<uint64_t>(dst.data()));
+    else if constexpr (Column)
+        pto::TASSIGN(value, base + flagOffset); // The score flag is written after the extreme is consumed.
     else
         pto::TASSIGN(value, base + valueOffset);
     pto::TASSIGN(flag, base + flagOffset);
@@ -684,28 +687,46 @@ TILEOP void NanReduceTile(V& dst, I& dstIndex, X& src, T& tmp)
         SyncV();
     } else {
         NanExpand<Column>(work, value);
-        pto::TCMP(mask, converted, work, pto::CmpMode::EQ);
+        if constexpr (PreferSignedZero)
+            CompareArgValueBits(mask, converted, work);
+        else
+            pto::TCMP(mask, converted, work, pto::CmpMode::EQ);
         SyncV();
         pto::TEXPANDS(work, static_cast<E>(1));
         SyncV();
         pto::TSELS(work, mask, work, selector, static_cast<E>(0));
         SyncV();
+        if constexpr (PropagateNan) {
+            // Scores are 2 for NaN, 1 for the numeric extremum and 0 otherwise.
+            pto::TCMP(mask, converted, converted, pto::CmpMode::EQ);
+            SyncV();
+            pto::TSELS(work, mask, work, selector, static_cast<E>(2));
+            SyncV();
+        }
         NanCandidateReduce<Column>(flag, index, work, q);
+        if constexpr (PropagateNan && !Finalize) {
+            pto::TCMPS(resultMask, flag, static_cast<E>(2), pto::CmpMode::NE);
+            SyncV();
+            pto::TSELS(value, resultMask, value, selector, static_cast<E>(nan.f));
+            SyncV();
+        }
         if constexpr (IndexOffset != 0) {
             // Apply the block offset before installing the sentinel for invalid rows or columns.
             pto::TADDS(index, index, IndexOffset);
             SyncV();
         }
-        pto::TCMPS(resultMask, flag, static_cast<E>(0), pto::CmpMode::NE);
-        SyncV();
-        pto::TSELS(index, resultMask, index, selector, Finalize ? 0 : INT32_MAX);
-        SyncV();
+        if constexpr (!PropagateNan) {
+            pto::TCMPS(resultMask, flag, static_cast<E>(0), pto::CmpMode::NE);
+            SyncV();
+            pto::TSELS(index, resultMask, index, selector, Finalize ? 0 : INT32_MAX);
+            SyncV();
+        }
         if constexpr (!Column) {
             pto::TROWMIN(dstIndex, index, q);
             SyncV();
         }
     }
-    if constexpr (!Column) {
+    if constexpr (!Column && !(Arg && PropagateNan && Finalize)) {
         // Row results must be packed into the output's column-major layout.
         pto::TROWMIN(dst, value, q);
         SyncV();
@@ -714,9 +735,10 @@ TILEOP void NanReduceTile(V& dst, I& dstIndex, X& src, T& tmp)
 
 // Same iteration/stride convention as the existing row and column reduction wrappers.
 template <int Axis, bool Max, bool Arg, int H, int WorkWidth, int32_t IndexOffset = 0, bool Finalize = false,
-          typename V, typename I, typename X, typename T>
+          bool PropagateNan = false, bool PreferSignedZero = false, typename V, typename I, typename X, typename T>
 TILEOP void TNanReduce(V dst, I dstIndex, X src, T tmp)
 {
+    constexpr bool preferSignedZero = TileOp::PreferSignedZeroForArgReduce<PreferSignedZero>;
     constexpr bool Column = Axis != 4;
     constexpr auto Rank = Std::tuple_size<typename X::Shape>::value;
     // Source columns describe physical strides; work columns use the planned compact layout.
@@ -758,19 +780,22 @@ TILEOP void TNanReduce(V dst, I dstIndex, X src, T tmp)
                 pto::TASSIGN(i, dstIndex.GetAddr() + GenTileOffset(dstIndex, offset) * sizeof(int32_t));
                 if (Column ? h == 0 : w == 0) {
                     // An empty physical R tile must initialize its partial result.
-                    union {
-                        uint32_t u;
-                        float f;
-                    } infinity = {0x7f800000U}, nan = {0x7fc00000U};
-                    auto identity = static_cast<typename V::Type>(Max ? -infinity.f : infinity.f);
-                    pto::TEXPANDS(v, !Arg ? static_cast<typename V::Type>(nan.f) : identity);
+                    if constexpr (!(Arg && PropagateNan && Finalize)) {
+                        union {
+                            uint32_t u;
+                            float f;
+                        } infinity = {0x7f800000U}, nan = {0x7fc00000U};
+                        auto identity = static_cast<typename V::Type>(Max ? -infinity.f : infinity.f);
+                        pto::TEXPANDS(v, !Arg ? static_cast<typename V::Type>(nan.f) : identity);
+                    }
                     if constexpr (Arg) {
                         pto::TEXPANDS(i, Finalize ? 0 : INT32_MAX);
                     }
                     SyncV();
                     continue;
                 }
-                NanReduceTile<Max, Column, Arg, WorkWidth, IndexOffset, Finalize>(v, i, x, tmp);
+                NanReduceTile<Max, Column, Arg, WorkWidth, IndexOffset, Finalize, PropagateNan, preferSignedZero>(
+                    v, i, x, tmp);
             }
         }
     }
