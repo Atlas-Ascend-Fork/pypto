@@ -496,6 +496,163 @@ TEST_F(ReplaceTensorTest, ForwardIndexPutUpdatesCopyInOffset)
     EXPECT_EQ(OpImmediate::ToSpecified(copyInAttr->GetFromOffset()), CreateTestConstIntVector({kNumFive, kNumTwo}));
 }
 
+TEST_F(ReplaceTensorTest, BackwardInputIdxRebasesCopyOutToOffset)
+{
+    Function function(Program::GetInstance(), "BackwardInputIdxRebasesCopyOut", "BackwardInputIdxRebasesCopyOut",
+                      nullptr);
+    const std::vector<int64_t> tileShape = {kNumFour, kNumFour};
+    const std::vector<int64_t> indexShape = {kNumFour};
+    const std::vector<int64_t> inRawShape = {kNumEight, kNumEight};
+    const std::vector<int64_t> outRawShape = {kNumSixteen, kNumSixteen};
+    const Offset inOffset = {kNumOne, kNumTwo};
+    const Offset rootOffset = {kNumThree, kNumFive};
+    const Offset initialToOffset = {kNumOne, kNumThree};
+    const std::vector<int64_t> expectedToOffset = {kNumThree, kNumSix};
+    IRBuilder builder;
+    // graph: source(UB) --OP_COPY_OUT--> inTensor(DDR) --OP_INDEX_ADD(inplaceIdx=0)--> outTensor(DDR)
+    auto source = builder.CreateTensorVar(DT_FP32, tileShape, CreateTestConstIntVector(tileShape));
+    source->SetMemoryTypeBoth(MEM_UB, true);
+    auto inTensor = builder.CreateTensorVar(std::make_shared<RawTensor>(DT_FP32, inRawShape), inOffset, tileShape,
+                                            CreateTestConstIntVector(tileShape));
+    inTensor->SetMemoryTypeBoth(MEM_DEVICE_DDR, true);
+    auto outTensor = builder.CreateTensorVar(std::make_shared<RawTensor>(DT_FP32, outRawShape), rootOffset, tileShape,
+                                             CreateTestConstIntVector(tileShape));
+    outTensor->SetMemoryTypeBoth(MEM_DEVICE_DDR, true);
+    auto values = builder.CreateTensorVar(DT_FP32, tileShape, CreateTestConstIntVector(tileShape));
+    auto indices = builder.CreateTensorVar(DT_INT32, indexShape, CreateTestConstIntVector(indexShape));
+    auto tmpTensor = builder.CreateTensorVar(DT_FP32, tileShape, CreateTestConstIntVector(tileShape));
+
+    auto& copyOut = PassOperationUtils::AddOperation(function, Opcode::OP_COPY_OUT, {source}, {inTensor});
+    auto copyOutAttr = std::make_shared<CopyOpAttribute>(MEM_UB, OpImmediate::Specified(initialToOffset),
+                                                         OpImmediate::Specified(tileShape),
+                                                         OpImmediate::Specified(inRawShape));
+    copyOut.SetOpAttribute(copyOutAttr);
+    auto& indexAdd = PassOperationUtils::AddOperation(function, Opcode::OP_INDEX_ADD, {inTensor, values, indices},
+                                                      {outTensor, tmpTensor});
+    indexAdd.SetAttribute(OpAttributeKey::inplaceIdx, 0);
+
+    ReplaceTensor pass;
+    EXPECT_EQ(pass.BackwardInputIdx(&indexAdd, outTensor, function), SUCCESS);
+
+    EXPECT_EQ(inTensor->tensor, outTensor->tensor);
+    EXPECT_EQ(inTensor->GetOffset(), rootOffset);
+    EXPECT_EQ(OpImmediate::ToSpecified(copyOutAttr->GetToOffset()), CreateTestConstIntVector(expectedToOffset));
+    EXPECT_EQ(OpImmediate::ToSpecified(copyOutAttr->GetRawShape()), outTensor->tensor->GetDynRawShape());
+}
+
+TEST_F(ReplaceTensorTest, BackwardInputIdxFailsWhenCopyOutToOffsetRankMismatched)
+{
+    Function function(Program::GetInstance(), "BackwardInputIdxRankMismatch", "BackwardInputIdxRankMismatch", nullptr);
+    const std::vector<int64_t> tileShape = {kNumFour, kNumFour};
+    const std::vector<int64_t> indexShape = {kNumFour};
+    const Offset inOffset = {kNumOne, kNumTwo};
+    const Offset rootOffset = {kNumThree, kNumFive};
+    IRBuilder builder;
+    auto source = builder.CreateTensorVar(DT_FP32, tileShape, CreateTestConstIntVector(tileShape));
+    source->SetMemoryTypeBoth(MEM_UB, true);
+    auto inTensor = builder.CreateTensorVar(std::make_shared<RawTensor>(DT_FP32, tileShape), inOffset, tileShape,
+                                            CreateTestConstIntVector(tileShape));
+    inTensor->SetMemoryTypeBoth(MEM_DEVICE_DDR, true);
+    auto outTensor = builder.CreateTensorVar(std::make_shared<RawTensor>(DT_FP32, tileShape), rootOffset, tileShape,
+                                             CreateTestConstIntVector(tileShape));
+    outTensor->SetMemoryTypeBoth(MEM_DEVICE_DDR, true);
+    auto values = builder.CreateTensorVar(DT_FP32, tileShape, CreateTestConstIntVector(tileShape));
+    auto indices = builder.CreateTensorVar(DT_INT32, indexShape, CreateTestConstIntVector(indexShape));
+    auto tmpTensor = builder.CreateTensorVar(DT_FP32, tileShape, CreateTestConstIntVector(tileShape));
+
+    auto& copyOut = PassOperationUtils::AddOperation(function, Opcode::OP_COPY_OUT, {source}, {inTensor});
+    // toOffset 维度(1)与 inTensor offset 维度(2)不一致, 属性校验失败
+    copyOut.SetOpAttribute(std::make_shared<CopyOpAttribute>(MEM_UB, OpImmediate::Specified(Offset{kNumOne}),
+                                                             OpImmediate::Specified(tileShape),
+                                                             OpImmediate::Specified(tileShape)));
+    auto& indexAdd = PassOperationUtils::AddOperation(function, Opcode::OP_INDEX_ADD, {inTensor, values, indices},
+                                                      {outTensor, tmpTensor});
+    indexAdd.SetAttribute(OpAttributeKey::inplaceIdx, 0);
+
+    ReplaceTensor pass;
+    EXPECT_EQ(pass.BackwardInputIdx(&indexAdd, outTensor, function), FAILED);
+    // 校验已前置: 失败时 inTensor 未被 rebase, 不留半改状态
+    EXPECT_NE(inTensor->tensor, outTensor->tensor);
+    EXPECT_EQ(inTensor->GetOffset(), inOffset);
+}
+
+TEST_F(ReplaceTensorTest, BackwardInputIdxSkipsWhenCopyOutAttrMissing)
+{
+    Function function(Program::GetInstance(), "BackwardInputIdxAttrMissing", "BackwardInputIdxAttrMissing", nullptr);
+    const std::vector<int64_t> tileShape = {kNumFour, kNumFour};
+    const std::vector<int64_t> indexShape = {kNumFour};
+    const Offset inOffset = {kNumOne, kNumTwo};
+    const Offset rootOffset = {kNumThree, kNumFive};
+    IRBuilder builder;
+    auto source = builder.CreateTensorVar(DT_FP32, tileShape, CreateTestConstIntVector(tileShape));
+    source->SetMemoryTypeBoth(MEM_UB, true);
+    auto inTensor = builder.CreateTensorVar(std::make_shared<RawTensor>(DT_FP32, tileShape), inOffset, tileShape,
+                                            CreateTestConstIntVector(tileShape));
+    inTensor->SetMemoryTypeBoth(MEM_DEVICE_DDR, true);
+    auto outTensor = builder.CreateTensorVar(std::make_shared<RawTensor>(DT_FP32, tileShape), rootOffset, tileShape,
+                                             CreateTestConstIntVector(tileShape));
+    outTensor->SetMemoryTypeBoth(MEM_DEVICE_DDR, true);
+    auto values = builder.CreateTensorVar(DT_FP32, tileShape, CreateTestConstIntVector(tileShape));
+    auto indices = builder.CreateTensorVar(DT_INT32, indexShape, CreateTestConstIntVector(indexShape));
+    auto tmpTensor = builder.CreateTensorVar(DT_FP32, tileShape, CreateTestConstIntVector(tileShape));
+
+    // COPY_OUT 未设置 CopyOpAttribute, 按既有约定记日志并跳过该 producer, rebase 照常执行
+    PassOperationUtils::AddOperation(function, Opcode::OP_COPY_OUT, {source}, {inTensor});
+    auto& indexAdd = PassOperationUtils::AddOperation(function, Opcode::OP_INDEX_ADD, {inTensor, values, indices},
+                                                      {outTensor, tmpTensor});
+    indexAdd.SetAttribute(OpAttributeKey::inplaceIdx, 0);
+
+    ReplaceTensor pass;
+    EXPECT_EQ(pass.BackwardInputIdx(&indexAdd, outTensor, function), SUCCESS);
+    EXPECT_EQ(inTensor->tensor, outTensor->tensor);
+    EXPECT_EQ(inTensor->GetOffset(), rootOffset);
+}
+
+TEST_F(ReplaceTensorTest, BackwardInputIdxSkipsNonCopyOutProducers)
+{
+    Function function(Program::GetInstance(), "BackwardInputIdxNonCopyOut", "BackwardInputIdxNonCopyOut", nullptr);
+    const std::vector<int64_t> tileShape = {kNumFour, kNumFour};
+    const std::vector<int64_t> indexShape = {kNumFour};
+    const std::vector<int64_t> inRawShape = {kNumEight, kNumEight};
+    const std::vector<int64_t> outRawShape = {kNumSixteen, kNumSixteen};
+    const Offset inOffset = {kNumOne, kNumTwo};
+    const Offset rootOffset = {kNumThree, kNumFive};
+    const Offset initialToOffset = {kNumOne, kNumThree};
+    const std::vector<int64_t> expectedToOffset = {kNumThree, kNumSix};
+    IRBuilder builder;
+    // graph: values --OP_COPY_IN--> inTensor(DDR) --OP_INDEX_ADD(inplaceIdx=0)--> outTensor(DDR)
+    //        source(UB) --OP_COPY_OUT--> inTensor
+    auto source = builder.CreateTensorVar(DT_FP32, tileShape, CreateTestConstIntVector(tileShape));
+    source->SetMemoryTypeBoth(MEM_UB, true);
+    auto inTensor = builder.CreateTensorVar(std::make_shared<RawTensor>(DT_FP32, inRawShape), inOffset, tileShape,
+                                            CreateTestConstIntVector(tileShape));
+    inTensor->SetMemoryTypeBoth(MEM_DEVICE_DDR, true);
+    auto outTensor = builder.CreateTensorVar(std::make_shared<RawTensor>(DT_FP32, outRawShape), rootOffset, tileShape,
+                                             CreateTestConstIntVector(tileShape));
+    outTensor->SetMemoryTypeBoth(MEM_DEVICE_DDR, true);
+    auto values = builder.CreateTensorVar(DT_FP32, tileShape, CreateTestConstIntVector(tileShape));
+    auto indices = builder.CreateTensorVar(DT_INT32, indexShape, CreateTestConstIntVector(indexShape));
+    auto tmpTensor = builder.CreateTensorVar(DT_FP32, tileShape, CreateTestConstIntVector(tileShape));
+
+    // 非 COPY_OUT producer 不参与 toOffset 重定向, 但不影响 COPY_OUT 的重定向
+    PassOperationUtils::AddOperation(function, Opcode::OP_COPY_IN, {values}, {inTensor});
+    auto& copyOut = PassOperationUtils::AddOperation(function, Opcode::OP_COPY_OUT, {source}, {inTensor});
+    auto copyOutAttr = std::make_shared<CopyOpAttribute>(MEM_UB, OpImmediate::Specified(initialToOffset),
+                                                         OpImmediate::Specified(tileShape),
+                                                         OpImmediate::Specified(inRawShape));
+    copyOut.SetOpAttribute(copyOutAttr);
+    auto& indexAdd = PassOperationUtils::AddOperation(function, Opcode::OP_INDEX_ADD, {inTensor, values, indices},
+                                                      {outTensor, tmpTensor});
+    indexAdd.SetAttribute(OpAttributeKey::inplaceIdx, 0);
+
+    ReplaceTensor pass;
+    EXPECT_EQ(pass.BackwardInputIdx(&indexAdd, outTensor, function), SUCCESS);
+
+    EXPECT_EQ(inTensor->tensor, outTensor->tensor);
+    EXPECT_EQ(inTensor->GetOffset(), rootOffset);
+    EXPECT_EQ(OpImmediate::ToSpecified(copyOutAttr->GetToOffset()), CreateTestConstIntVector(expectedToOffset));
+}
+
 TEST_F(ReplaceTensorTest, ForwardViewRebasesDdrCopyIn)
 {
     Function function(Program::GetInstance(), "ForwardViewRebasesDdrCopyIn", "ForwardViewRebasesDdrCopyIn", nullptr);

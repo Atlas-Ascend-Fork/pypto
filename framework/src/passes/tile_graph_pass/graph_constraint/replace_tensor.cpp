@@ -737,8 +737,34 @@ Status ReplaceTensor::BackwardInputIdx(Operation* op, LogicalTensorPtr& rootTens
     if (!function.IsFromOutCast(outTensor)) {
         function.UpdateLinkMap(outTensor, inTensor);
     }
+    const auto oldOffset = inTensor->GetOffset();
+    std::vector<std::shared_ptr<CopyOpAttribute>> copyOuts;
+    for (auto* producer : inTensor->GetProducers()) {
+        if (producer->GetOpcode() != Opcode::OP_COPY_OUT) {
+            continue;
+        }
+        auto copyAttr = std::dynamic_pointer_cast<CopyOpAttribute>(producer->GetOpAttribute());
+        if (copyAttr == nullptr) {
+            APASS_LOG_INFO_F(Elements::Operation, "Copy Op %d Attribute is nullptr.", producer->GetOpMagic());
+            continue;
+        }
+        if (copyAttr->GetToOffset().size() != oldOffset.size()) {
+            APASS_LOG_ERROR_F(Elements::Operation, "Invalid COPY_OUT[%d] attributes.", producer->GetOpMagic());
+            return FAILED;
+        }
+        copyOuts.push_back(std::move(copyAttr));
+    }
     SetRawTensor(inTensor, rootTensor->tensor);
     inTensor->UpdateOffset(rootTensor->GetOffset());
+    for (auto& copyAttr : copyOuts) {
+        auto toOffset = copyAttr->GetToOffset();
+        for (size_t dim = 0; dim < toOffset.size(); ++dim) {
+            const auto delta = inTensor->GetOffset()[dim] - oldOffset[dim];
+            toOffset[dim] = toOffset[dim] + OpImmediate::Specified(SymbolicScalar(delta));
+        }
+        copyAttr->SetToOffset(std::move(toOffset));
+        copyAttr->SetRawShape(OpImmediate::Specified(inTensor->tensor->GetDynRawShape()));
+    }
     forRoots.push(inTensor);
     return SUCCESS;
 }

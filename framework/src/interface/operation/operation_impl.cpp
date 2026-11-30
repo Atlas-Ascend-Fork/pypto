@@ -38,7 +38,7 @@ using namespace npu::tile_fwk;
 namespace {
 
 void CheckFwkOpTileShape(const VecTile& vecTile, const std::shared_ptr<LogicalTensor>& tensor,
-                         const std::string& fwkOpName)
+                         const std::string& fwkOpName, bool requireLastDimAligned = true)
 {
     const auto& tensorShape = tensor->GetShape();
     CHECK_OP(vecTile.size() >= tensorShape.size()) << "FwkOp tile shape dimension mismatch! "
@@ -47,6 +47,9 @@ void CheckFwkOpTileShape(const VecTile& vecTile, const std::shared_ptr<LogicalTe
                                                    << "Tensor dims: " << tensorShape.size() << ", "
                                                    << "Dump tensor: " << tensor->Dump();
 
+    if (!requireLastDimAligned) {
+        return;
+    }
     DataType dataType = tensor->Datatype();
     size_t lastDimBytes = vecTile[vecTile.size() - 1] * BytesOf(dataType);
     CHECK_OP(lastDimBytes % BLOCK_SIZE == 0) << "FwkOp tile shape's last dim is not aligned. "
@@ -856,7 +859,7 @@ Tensor Assign(const Tensor& operand)
 
 #define CALL(n, ...) Tensor##n(__VA_ARGS__)
 
-void TiledInnerRegisterCopy(const int dimIdx, Function& function, const TileShape& tileShape,
+void TiledInnerRegisterCopy(const int dimIdx, Function& function, const VecTile& vecTile,
                             const LogicalTensorPtr& operand, const LogicalTensorPtr& result,
                             std::vector<int64_t> actTileShape, std::vector<int64_t> actOffset)
 {
@@ -866,22 +869,25 @@ void TiledInnerRegisterCopy(const int dimIdx, Function& function, const TileShap
         function.AddOperation("TILE_REGISTER_COPY", {inputTile}, {resultTile});
         return;
     }
-    auto& vecTile = tileShape.GetVecTile();
-    CheckFwkOpTileShape(vecTile, result, "TILE_REGISTER_COPY");
-
     for (auto i = 0; i < result->GetShape()[dimIdx]; i += vecTile[dimIdx]) {
         actTileShape[dimIdx] = std::min(result->GetShape()[dimIdx] - i, vecTile[dimIdx]);
         actOffset[dimIdx] = i;
-        TiledInnerRegisterCopy(dimIdx + 1, function, tileShape, operand, result, actTileShape, actOffset);
+        TiledInnerRegisterCopy(dimIdx + 1, function, vecTile, operand, result, actTileShape, actOffset);
     }
 }
 
 void TiledInnerRegisterCopy(Function& function, const TileShape& tileShape, const LogicalTensorPtr& operand,
                             const LogicalTensorPtr& result)
 {
-    std::vector<int64_t> actOffset(result->GetShape().size(), 0);
-    std::vector<int64_t> actTileShape(result->GetShape().size(), 1);
-    TiledInnerRegisterCopy(0, function, tileShape, operand, result, actTileShape, actOffset);
+    const auto rank = result->GetShape().size();
+    const auto& copyTile = tileShape.GetVecTile();
+    if (rank != 0) {
+        // ND copies use an aligned UB layout while preserving the logical tile shape.
+        CheckFwkOpTileShape(copyTile, result, "TILE_REGISTER_COPY", result->Format() != TileOpFormat::TILEOP_ND);
+    }
+    std::vector<int64_t> actOffset(rank, 0);
+    std::vector<int64_t> actTileShape(rank, 1);
+    TiledInnerRegisterCopy(0, function, copyTile, operand, result, actTileShape, actOffset);
 }
 
 void TiledInnerCompact(Function& function, const TileShape& tileShape, const LogicalTensorPtr& operand,
