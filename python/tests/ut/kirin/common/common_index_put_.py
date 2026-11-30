@@ -310,6 +310,8 @@ def run_index_put_test(
     elif torch_x_dtype == torch.int32:
         x = torch.randint(-2147483648, 2147483647, shape_x, dtype=torch_x_dtype, device=device)
         values = torch.randint(-2147483648, 2147483647, shape_values, dtype=torch_x_dtype, device=device)
+    else:
+        raise ValueError(f"Unsupported torch_x_dtype: {torch_x_dtype}")
 
     indices_list = []
     torch_int32_indices_list = []
