@@ -572,6 +572,106 @@ def test_per_channel_store_tile():
     logging.info("test_per_channel_store_tile passed.")
 
 
+# ============================================================================
+# Test 7: per-channel scale with atomic accumulation
+# ============================================================================
+
+
+def _make_per_channel_atomic_kernel(name, use_store_tile):
+    @pl.jit(name=name, auto_mutex=True)
+    def kernel(
+        q: pl.Tensor[[pl.DYNAMIC, pl.DYNAMIC], pl.DT_FP32],
+        k: pl.Tensor[[pl.DYNAMIC, pl.DYNAMIC], pl.DT_FP32],
+        fp_params: pl.Tensor[[1, pl.DYNAMIC], pl.DT_INT64],
+        out: pl.Tensor[[pl.DYNAMIC, pl.DYNAMIC], pl.DT_INT8],
+    ):
+        with pl.section_cube():
+            mat_type = pl.TileType(shape=[64, 64], dtype=pl.DT_FP32, target_memory=pl.MemorySpace.Mat, layout=pl.NZ)
+            q_mat_group = pl.make_tile_group(type=mat_type, addrs=0x0000, mutex_ids="auto", depth=1)
+            q_mat = q_mat_group.current()
+            k_mat_group = pl.make_tile_group(type=mat_type, addrs=0x4000, mutex_ids="auto", depth=1)
+            k_mat = k_mat_group.current()
+
+            fp_mat_type = pl.TileType(shape=[1, 64], dtype=pl.DT_INT64, target_memory=pl.MemorySpace.Mat, layout=pl.ND)
+            fp_mat_group = pl.make_tile_group(type=fp_mat_type, addrs=0x8000, mutex_ids="auto", depth=1)
+            fp_mat = fp_mat_group.current()
+
+            left_type = pl.TileType(shape=[64, 64], dtype=pl.DT_FP32, target_memory=pl.MemorySpace.Left, layout=pl.NZ)
+            q_left_group = pl.make_tile_group(type=left_type, addrs=0x0000, mutex_ids="auto", depth=1)
+            q_left = q_left_group.current()
+
+            right_type = pl.TileType(shape=[64, 64], dtype=pl.DT_FP32, target_memory=pl.MemorySpace.Right, layout=pl.ZN)
+            k_right_group = pl.make_tile_group(type=right_type, addrs=0x0000, mutex_ids="auto", depth=1)
+            k_right = k_right_group.current()
+
+            acc_type = pl.TileType(
+                shape=[64, 64], dtype=pl.DT_FP32, target_memory=pl.MemorySpace.Acc, layout=pl.NZ, fractal=1024
+            )
+            acc_group = pl.make_tile_group(type=acc_type, addrs=0x0000, mutex_ids="auto", depth=1)
+            acc = acc_group.current()
+
+            fp_type = pl.TileType(shape=[1, 64], dtype=pl.DT_INT64, target_memory=pl.MemorySpace.Scaling)
+            fp_tile_group = pl.make_tile_group(type=fp_type, addrs=0x0000, mutex_ids="auto", depth=1)
+            fp_tile = fp_tile_group.current()
+
+            pl.load(q_mat, q, [0, 0])
+            pl.load(k_mat, k, [0, 0])
+            pl.load(fp_mat, fp_params, [0, 0])
+
+            pl.move(q_left, q_mat)
+            pl.move(k_right, k_mat)
+
+            pl.matmul(acc, q_left, k_right)
+
+            pl.move(fp_tile, fp_mat)
+
+            # Both blocks accumulate into the same output.
+            if use_store_tile:
+                pl.store_tile(out, acc, [0, 0], scale=fp_tile, atomic=pl.AtomicType.AtomicAdd)
+            else:
+                pl.store(out, acc, [0, 0], scale=fp_tile, atomic=pl.AtomicType.AtomicAdd)
+
+    return kernel
+
+
+_per_channel_store_atomic = _make_per_channel_atomic_kernel("per_channel_store_atomic", False)
+_per_channel_store_tile_atomic = _make_per_channel_atomic_kernel("per_channel_store_tile_atomic", True)
+
+
+def _check_per_channel_atomic(kernel):
+    block_dim = 2
+    device = ST_DEVICE
+    torch.npu.set_device(device)
+
+    rng = torch.Generator().manual_seed(2026)
+    # Bound each contribution by 54 so two blocks plus the initial value fit in INT8.
+    q = torch.empty(64, 64).uniform_(-0.75, 0.75, generator=rng)
+    k = torch.empty(64, 64).uniform_(-0.75, 0.75, generator=rng)
+    scales = torch.empty(64).uniform_(-1.5, 1.5, generator=rng)
+    initial = torch.randint(-7, 8, (64, 64), dtype=torch.int8, generator=rng)
+
+    out = initial.to(device)
+    fp_params = _make_scale_tensor(device, scales.tolist())
+    kernel[None, block_dim](q.to(device), k.to(device), fp_params, out)
+    torch.npu.synchronize()
+
+    quantized = torch.clamp(torch.round((q @ k) * scales), -128, 127).int()
+    expected = initial.int() + block_dim * quantized
+    # Allow one INT8 quantization unit per block, matching the other scale tests.
+    torch.testing.assert_close(out.cpu().int(), expected, rtol=0, atol=block_dim)
+
+
+
+@pytest.mark.soc("950", "960")
+def test_per_channel_store_atomic_add():
+    _check_per_channel_atomic(_per_channel_store_atomic)
+
+
+@pytest.mark.soc("950", "960")
+def test_per_channel_store_tile_atomic_add():
+    _check_per_channel_atomic(_per_channel_store_tile_atomic)
+
+
 if __name__ == "__main__":
     # store_tile basic scenarios
     test_store_tile_basic()
@@ -592,5 +692,9 @@ if __name__ == "__main__":
 
     # per-channel store_tile
     test_per_channel_store_tile()
+
+    # per-channel atomic stores
+    test_per_channel_store_atomic_add()
+    test_per_channel_store_tile_atomic_add()
 
     logging.info("\nAll P3 tests passed!")

@@ -589,11 +589,6 @@ def _ir_store(
     _check_layout_dtype(op_name, src_tile, dst_tensor, quant=is_quant)
     if relu_pre_mode is not None and _src_mem is not None and _src_mem != _ir_core.MemorySpace.Acc:
         raise NotSupported(f"{op_name}: relu_pre_mode is only supported for Acc (L0C) source tiles")
-    if fp_tile is not None and atomic != AtomicType.AtomicNone:
-        raise InvalidOperation(
-            "scale (per-channel) cannot be combined with atomic — the fixpipe quantization "
-            "path does not emit atomic instructions; per-tensor scalar scale + atomic is supported"
-        )
     kwargs = _build_store_kwargs(
         relu_pre_mode=relu_pre_mode,
         tile_dims=tile_dims,
@@ -667,11 +662,6 @@ def _ir_store_tile(
     _check_layout_dtype(op_name, src_tile, dst_tensor, quant=is_quant)
     if relu_pre_mode is not None and _src_mem is not None and _src_mem != _ir_core.MemorySpace.Acc:
         raise NotSupported(f"{op_name}: relu_pre_mode is only supported for Acc (L0C) source tiles")
-    if fp_tile is not None and atomic != AtomicType.AtomicNone:
-        raise InvalidOperation(
-            "scale (per-channel) cannot be combined with atomic — the fixpipe quantization "
-            "path does not emit atomic instructions; per-tensor scalar scale + atomic is supported"
-        )
     kwargs = _build_store_kwargs(
         relu_pre_mode=relu_pre_mode,
         tile_dims=tile_dims,

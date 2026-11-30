@@ -15,7 +15,10 @@
 3. scale=Tensor 拒绝（Tensor 自动路径已移除）
 4. per-channel 维度错误（1D/3D/0D tile、[N,1]、col 未对齐）
 5. 旧参数废弃验证（pre_quant_scalar/fp_tile）
-6. offset/atomic/bool/dual-mode 守卫（静默丢参与硬件互斥防护）
+6. offset/bool/dual-mode 守卫（静默丢参与硬件互斥防护）
+
+per-channel scale 与 AtomicAdd 的正向组合由同目录的
+test_block_ops.py::test_per_channel_scale_atomic_add 覆盖 store 和 store_tile。
 
 错误在 kernel 首次调用（lazy 编译、AST 解析）时触发。hook/builder 抛出的
 ValueError/TypeError 会被 parse_target_program 包装为 NotSupported，
@@ -410,7 +413,7 @@ def test_err_legacy_fp_tile():
 
 
 # ============================================================================
-# 5. offset/atomic/bool 守卫（静默丢参防护）
+# 5. offset/bool 守卫（静默丢参防护）
 # ============================================================================
 
 
@@ -455,48 +458,6 @@ def test_err_acc_to_vec_move_offset_with_scalar_scale():
     q, k = _make_qk()
     out = torch.zeros(64, 64, dtype=torch.int8)
     with pytest.raises(NotSupported, match="offset cannot be combined with scale"):
-        kernel(q, k, out)
-
-
-def test_err_store_per_channel_with_atomic():
-    """per-channel scale 不能与 atomic 同时使用（store_fp 路径不发射原子指令）；标量 scale + atomic 不受影响"""
-
-    @pl.jit()
-    def kernel(
-        q: pl.Tensor[[pl.DYNAMIC, pl.DYNAMIC], pl.DT_FP32],
-        k: pl.Tensor[[pl.DYNAMIC, pl.DYNAMIC], pl.DT_FP32],
-        out: pl.Tensor[[pl.DYNAMIC, pl.DYNAMIC], pl.DT_INT8],
-    ):
-        with pl.section_cube():
-            acc = _make_acc()
-            fp_type = pl.TileType(shape=[1, 64], dtype=pl.DT_INT64, target_memory=pl.MemorySpace.Scaling)
-            fp_tile = pl.make_tile(fp_type, addr=0x0000)
-            pl.store(out, acc, [0, 0], scale=fp_tile, atomic=pl.AtomicType.AtomicAdd)
-
-    q, k = _make_qk()
-    out = torch.zeros(64, 64, dtype=torch.int8)
-    with pytest.raises(InvalidOperation, match="cannot be combined with atomic"):
-        kernel(q, k, out)
-
-
-def test_err_store_tile_per_channel_with_atomic():
-    """store_tile 的 per-channel scale 同样不能与 atomic 同时使用"""
-
-    @pl.jit()
-    def kernel(
-        q: pl.Tensor[[pl.DYNAMIC, pl.DYNAMIC], pl.DT_FP32],
-        k: pl.Tensor[[pl.DYNAMIC, pl.DYNAMIC], pl.DT_FP32],
-        out: pl.Tensor[[pl.DYNAMIC, pl.DYNAMIC], pl.DT_INT8],
-    ):
-        with pl.section_cube():
-            acc = _make_acc()
-            fp_type = pl.TileType(shape=[1, 64], dtype=pl.DT_INT64, target_memory=pl.MemorySpace.Scaling)
-            fp_tile = pl.make_tile(fp_type, addr=0x0000)
-            pl.store_tile(out, acc, [0, 0], scale=fp_tile, atomic=pl.AtomicType.AtomicAdd)
-
-    q, k = _make_qk()
-    out = torch.zeros(64, 64, dtype=torch.int8)
-    with pytest.raises(InvalidOperation, match="cannot be combined with atomic"):
         kernel(q, k, out)
 
 
