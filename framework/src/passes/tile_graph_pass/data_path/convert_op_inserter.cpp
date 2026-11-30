@@ -580,7 +580,7 @@ std::shared_ptr<LogicalTensor> ConvertInserter::RecordInsertConvertOp(const std:
 {
     (void)function;
     std::shared_ptr<LogicalTensor> input = oOperand;
-    for (size_t i = 0; i < paths.size() - 1; ++i) {
+    for (size_t i = 0; i + 1 < paths.size(); ++i) {
         std::shared_ptr<LogicalTensor> output = CreateTensorLikeForConvert(input, paths[i + 1]);
         converts.emplace_back(ConvertOpInfo{paths[i], paths[i + 1], input, output});
         APASS_LOG_DEBUG_F(Elements::Tensor, "%s[%d] --> tensor[%d](%s) --> Convert --> %s.", op.GetOpcodeStr().c_str(),
@@ -622,9 +622,20 @@ void ConvertInserter::GraphReconnect(const std::shared_ptr<LogicalTensor>& oOper
 bool ConvertInserter::CreateMoveOpForConvert(Operation& op)
 {
     auto convertOpAttribute = dynamic_cast<ConvertOpAttribute*>(op.GetOpAttribute().get());
+    if (convertOpAttribute == nullptr) {
+        APASS_LOG_WARN_F(Elements::Operation, "Convert op[%d] has no ConvertOpAttribute, skip creating move op.",
+                         op.GetOpMagic());
+        return false;
+    }
     auto [from, to] = convertOpAttribute->GetConvertPath();
 
     if (from == MemoryType::MEM_DEVICE_DDR) {
+        if (op.oOperand.empty() || op.oOperand.front()->GetConsumers().empty()) {
+            APASS_LOG_WARN_F(Elements::Operation,
+                             "Convert op[%d] from DDR has no output operand or consumer, skip creating move op.",
+                             op.GetOpMagic());
+            return false;
+        }
         op.SetOpCode(GetMoveInOpcode(mode_)); // 将convert改为搬入操作，后续GenerateMoveOp Pass会转化为copyin
         op.SetOpAttribute(BuildMoveInAttrForConvert(op, to));
         auto childOp = *op.oOperand.front()->GetConsumers().begin();
@@ -634,6 +645,12 @@ bool ConvertInserter::CreateMoveOpForConvert(Operation& op)
     }
 
     if (to == MemoryType::MEM_DEVICE_DDR) {
+        if (op.iOperand.empty() || op.iOperand.front()->GetProducers().empty()) {
+            APASS_LOG_WARN_F(Elements::Operation,
+                             "Convert op[%d] to DDR has no input operand or producer, skip creating move op.",
+                             op.GetOpMagic());
+            return false;
+        }
         op.SetOpCode(GetMoveOutOpcode(mode_)); // 将convert改为搬出操作，后续GenerateMoveOp Pass会转化为copyout
         op.SetOpAttribute(BuildMoveOutAttrForConvert(op, from));
         auto parentOp = *op.iOperand.front()->GetProducers().begin();
@@ -655,8 +672,14 @@ void ConvertInserter::InsertConvertOps(Function& function, std::vector<Operation
         auto& convertOp = builder.CreateTensorOpStmt(function, Opcode::OP_CONVERT, {c.input}, {c.output});
         convertOp.SetOpAttribute(std::make_shared<ConvertOpAttribute>(c.from, c.to));
         if (!CreateMoveOpForConvert(convertOp)) {
-            auto producerScopeInfo = (*(c.input->GetProducers().begin()))->GetScopeInfo();
-            convertOp.SetScopeInfo(producerScopeInfo); // convert 是拷贝出操作，和producer一个子图
+            if (c.input->GetProducers().empty()) {
+                APASS_LOG_WARN_F(Elements::Operation,
+                                 "Convert input tensor[%d] has no producer, keep the default scope info.",
+                                 c.input->magic);
+            } else {
+                auto producerScopeInfo = (*(c.input->GetProducers().begin()))->GetScopeInfo();
+                convertOp.SetScopeInfo(producerScopeInfo); // convert 是拷贝出操作，和producer一个子图
+            }
         }
         if (addedOps != nullptr) {
             addedOps->push_back(&convertOp);

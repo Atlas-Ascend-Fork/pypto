@@ -99,7 +99,7 @@ def extract_pass_logs(log_file_paths, output_dir, target_function_name=None):
 
     os.makedirs(output_dir, exist_ok=True)
 
-    pass_pattern = re.compile(r'Apply pass <([^>]+)> on function: ([^.]+)\.')
+    pass_pattern = re.compile(r'Apply pass <([^>]+)> on function: (.+)\.(?=\s|$)')
     runtime_pattern = re.compile(
         r'The Runtime of pass ([^\s]+) for program\s+([^\s]+)\s+function\s+([^\s]+) is \d+ us\.'
     )
@@ -155,11 +155,11 @@ def main():
         description='提取PyPTO日志中的pass部分并保存到单独的文件中',
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
-示例:
-  python extract_pass_logs.py pypto-log-xxx.log
-  python extract_pass_logs.py pypto-log-xxx.log -o ./output
-  python extract_pass_logs.py log1.log log2.log log3.log -o ./output
-  python extract_pass_logs.py 'log*.log' -o ./output
+示例（在tools/scripts目录下执行）:
+  python extract_pass_log.py pypto-log-xxx.log
+  python extract_pass_log.py pypto-log-xxx.log -o ./output
+  python extract_pass_log.py log1.log log2.log log3.log -o ./output
+  python extract_pass_log.py 'log*.log' -o ./output
         """,
     )
     parser.add_argument('log_files', nargs='+', help='日志文件路径（支持通配符）')
