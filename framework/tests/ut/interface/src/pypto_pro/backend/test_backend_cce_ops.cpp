@@ -220,7 +220,7 @@ TEST(BackendCceOpsTest, GetSpr)
     auto call = std::make_shared<const ir::Call>("get_spr", std::vector<ir::ExprPtr>{}, int_type, ir::Span::Unknown());
     const auto* info = BackendCCE::Instance().GetOpInfo("get_spr");
     ASSERT_NE(info, nullptr);
-    EXPECT_EQ(info->pipe, ir::PipeType::V);
+    EXPECT_EQ(info->pipe, ir::PipeType::S);
 
     codegen::CCECodegen codegen(ir::SectionKind::Vector);
     EXPECT_EQ(info->codegenFunc(call, codegen), "get_ar()");
