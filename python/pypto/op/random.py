@@ -122,20 +122,20 @@ def uniform(shape, key, counter, alg, dtype) -> Tensor:
               [0.6877538  0.24809706 0.95886254 0.24039495]]
     """
     if len(shape) < 1 or len(shape) > 4:
-        raise PyptoError(0xF00002, ValueError(f"output shape dim should be in [1, 4], but got {len(shape)}."))
+        raise PyptoError(0xF00002, ValueError(f"uniform: output shape dim should be in [1, 4], but got {len(shape)}."))
 
     if len(key) != 1:
-        raise PyptoError(0xF00002, ValueError(f"input key number should be 1, but got {len(key)}."))
+        raise PyptoError(0xF00002, ValueError(f"uniform: input key number should be 1, but got {len(key)}."))
 
     if len(counter) != 2:
-        raise PyptoError(0xF00002, ValueError(f"input counter number should be 2, but got {len(counter)}."))
+        raise PyptoError(0xF00002, ValueError(f"uniform: input counter number should be 2, but got {len(counter)}."))
 
     if len(alg) != 1:
-        raise PyptoError(0xF00002, ValueError(f"input alg number should be 1, but got {len(alg)}."))
+        raise PyptoError(0xF00002, ValueError(f"uniform: input alg number should be 1, but got {len(alg)}."))
 
     alg = alg[0]
     if alg != 1 and alg != 3:
-        raise PyptoError(0xF00002, ValueError("alg only support Philox."))
+        raise PyptoError(0xF00002, ValueError(f"uniform: alg only supports Philox (1 or 3), but got {alg}."))
 
     tile_shapes = pypto.get_vec_tile_shapes()
     tile_shape_one_dim = 1
@@ -218,20 +218,20 @@ def normal(shape, key, counter, alg, dtype) -> Tensor:
         return f4
 
     if len(shape) < 1 or len(shape) > 4:
-        raise PyptoError(0xF00002, ValueError(f"output shape dim should be in [1, 4], but got {len(shape)}."))
+        raise PyptoError(0xF00002, ValueError(f"normal: output shape dim should be in [1, 4], but got {len(shape)}."))
 
     if len(key) != 1:
-        raise PyptoError(0xF00002, ValueError(f"input key number should be 1, but got {len(key)}."))
+        raise PyptoError(0xF00002, ValueError(f"normal: input key number should be 1, but got {len(key)}."))
 
     if len(counter) != 2:
-        raise PyptoError(0xF00002, ValueError(f"input counter number should be 2, but got {len(counter)}."))
+        raise PyptoError(0xF00002, ValueError(f"normal: input counter number should be 2, but got {len(counter)}."))
 
     if len(alg) != 1:
-        raise PyptoError(0xF00002, ValueError(f"input alg number should be 1, but got {len(alg)}."))
+        raise PyptoError(0xF00002, ValueError(f"normal: input alg number should be 1, but got {len(alg)}."))
 
     alg = alg[0]
     if alg != 1 and alg != 3:
-        raise PyptoError(0xF00002, ValueError("alg only support Philox."))
+        raise PyptoError(0xF00002, ValueError(f"normal: alg only supports Philox (1 or 3), but got {alg}."))
 
     tile_shapes = pypto.get_vec_tile_shapes()
     tile_shape_one_dim = 1

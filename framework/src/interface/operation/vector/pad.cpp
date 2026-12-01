@@ -162,7 +162,8 @@ LogicalTensorPtr TensorPadOperation(Function& function, const Tensor& self, cons
         outputShape[ndim - NUM_VALUE_2] += padTop + padBottom;
     }
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, padLeft >= 0 && padRight >= 0 && padTop >= 0 && padBottom >= 0)
-        << "Pad: padding values must be non-negative. Negative padding (for cropping) is not supported.";
+        << "Pad: padding values must be non-negative, got left: " << padLeft << ", right: " << padRight
+        << ", top: " << padTop << ", bottom: " << padBottom;
 
     // Left/top is exposed only on Kirin9030/KirinX90 (LiteNPU); other platforms keep right/bottom-only.
     if (!IsLiteNPU(Platform::Instance().GetSoc().GetNPUArch())) {
@@ -258,7 +259,7 @@ LogicalTensorPtr TensorFillPadOperation(Function& function, const Tensor& self, 
     auto operand = self.GetStorage();
     std::vector<int64_t> outputShape = operand->shape;
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, outputShape.size() == 1 || outputShape.size() == NUM_VALUE_2)
-        << "FillPad: only 1D or 2D input is supported.";
+        << "FillPad: only 1D or 2D input is supported, but got rank: " << outputShape.size();
     auto result = std::make_shared<LogicalTensor>(function, operand->Datatype(), outputShape,
                                                   SymbolicScalar::FromConcrete(outputShape));
     auto& op = function.AddOperation(Opcode::OP_FILLPAD, {operand}, {result});

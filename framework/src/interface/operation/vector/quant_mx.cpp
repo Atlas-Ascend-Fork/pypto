@@ -141,7 +141,7 @@ void CheckQuantMXInput(const Tensor& input, DataType quantDtype, DequantScaleRou
         << "QuantMX only supports TILEOP_ND input.";
     CHECK(VectorErrorCode::ERR_PARAM_SHAPE_DIM_UNSUPPORTED,
           QUANT_MX_MIN_RANK <= input.GetShape().size() && input.GetShape().size() <= QUANT_MX_MAX_RANK)
-        << "QuantMX only supports 1D to 4D input.";
+        << "QuantMX only supports 1D to 4D input, current rank: " << input.GetShape().size();
     const auto& inputShape = input.GetShape();
     CheckQuantMXAxis(axis, inputShape.size());
     const int64_t normalizedAxis = NormalizeQuantMXAxis(axis, inputShape.size());
@@ -177,7 +177,8 @@ void CheckQuantMXPerformanceTileShape(const LogicalTensorPtr& input, const VecTi
         return;
     }
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, vecTile.size() == input->GetShape().size())
-        << "QuantMX performance mode tile shape rank must match input rank.";
+        << "QuantMX performance mode tile shape rank must match input rank, tile rank: " << vecTile.size()
+        << ", input rank: " << input->GetShape().size();
     const int64_t normalizedAxis = NormalizeQuantMXAxis(axis, input->GetShape().size());
     if (IsQuantMXDnAxis(normalizedAxis, input->GetShape().size())) {
         return;
@@ -321,16 +322,17 @@ void CheckQuantMXTileShape(const LogicalTensorPtr& input, const VecTile& vecTile
                            int64_t performanceMode)
 {
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, vecTile.size() == input->GetShape().size())
-        << "QuantMX tile shape rank must match input rank.";
+        << "QuantMX tile shape rank must match input rank, tile rank: " << vecTile.size()
+        << ", input rank: " << input->GetShape().size();
     const int64_t normalizedAxis = NormalizeQuantMXAxis(axis, input->GetShape().size());
     if (IsQuantMXDnAxis(normalizedAxis, input->GetShape().size())) {
         CHECK(VectorErrorCode::ERR_PARAM_INVALID, vecTile[normalizedAxis] > 0)
-            << "QuantMX axis=-2 tile shape second-last dim must be positive.";
+            << "QuantMX axis=-2 tile shape second-last dim must be positive, current dim: " << vecTile[normalizedAxis];
         CHECK(VectorErrorCode::ERR_PARAM_INVALID, vecTile[normalizedAxis] % QUANT_MX_SCALE_GROUP_COLS == 0)
             << "QuantMX axis=-2 tile shape second-last dim must be 64-aligned. Current dim: "
             << vecTile[normalizedAxis];
         CHECK(VectorErrorCode::ERR_PARAM_INVALID, vecTile[vecTile.size() - 1] > 0)
-            << "QuantMX axis=-2 tile shape last dim must be positive.";
+            << "QuantMX axis=-2 tile shape last dim must be positive, current dim: " << vecTile[vecTile.size() - 1];
         if (quantDtype == DT_FP4_E2M1) {
             CHECK(VectorErrorCode::ERR_PARAM_INVALID, vecTile[vecTile.size() - 1] % QUANT_MX_SCALE_GROUP_COLS == 0)
                 << "QuantMX FP4 axis=-2 requires tile shape's last dim to be 64-aligned. Current dim: "

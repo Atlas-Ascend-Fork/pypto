@@ -49,8 +49,10 @@ std::vector<int64_t> PermuteTileVector(const std::vector<int64_t>& values, const
 void PermuteOperationOperandCheck(const std::vector<LogicalTensorPtr>& iOperand,
                                   const std::vector<LogicalTensorPtr>& oOperand)
 {
-    CHECK(VectorErrorCode::ERR_PARAM_INVALID, iOperand.size() == 1) << "Permute input operand count should be 1";
-    CHECK(VectorErrorCode::ERR_PARAM_INVALID, oOperand.size() == 1) << "Permute output operand count should be 1";
+    CHECK(VectorErrorCode::ERR_PARAM_INVALID, iOperand.size() == 1)
+        << "Permute input operand count should be 1, but got " << iOperand.size();
+    CHECK(VectorErrorCode::ERR_PARAM_INVALID, oOperand.size() == 1)
+        << "Permute output operand count should be 1, but got " << oOperand.size();
 }
 
 std::vector<int64_t> PermuteResultShape(const std::vector<int64_t>& inputShape, const std::vector<int>& perm)

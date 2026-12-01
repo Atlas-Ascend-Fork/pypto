@@ -50,7 +50,8 @@ void TiledOneHot(Function& function, const TileShape& tileShape, const LogicalTe
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, self->shape.size() == self->offset.size())
         << "Shape size and offset size should be equal";
     CHECK(VectorErrorCode::ERR_CONFIG_TILE, numClasses == tileShape.GetVecTile()[result->shape.size() - 1])
-        << "The numClasses and last axis of tileshape should be equal";
+        << "The numClasses and last axis of tileshape should be equal, numClasses: " << numClasses
+        << ", last axis of tileshape: " << tileShape.GetVecTile()[result->shape.size() - 1];
 
     TileInfo inputTileInfo(self->shape.size(), self->offset.size());
     TileInfo outputTileInfo(result->shape.size(), result->offset.size());
@@ -79,7 +80,8 @@ Tensor OneHot(const Tensor& self, int numClasses)
     std::unordered_set<DataType> supportedTypes = {DT_INT8, DT_INT16, DT_INT32, DT_INT64};
     CheckTensorDataType(self.GetStorage(), supportedTypes, "ONEHOT");
     CheckTensorDimRange(self.GetStorage(), 1, NUM_VALUE_3, "ONEHOT");
-    CHECK(VectorErrorCode::ERR_PARAM_INVALID, numClasses > 0) << "numClasses must be greater than 0";
+    CHECK(VectorErrorCode::ERR_PARAM_INVALID, numClasses > 0)
+        << "numClasses must be greater than 0, but got " << numClasses;
     auto res = CALL(OneHot, *Program::GetInstance().GetCurrentFunction(), self.GetStorage(), numClasses);
     CheckTensorShapeSize(res.GetStorage(), "ONEHOT");
     return res;
