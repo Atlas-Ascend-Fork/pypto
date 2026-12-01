@@ -150,6 +150,16 @@ class TestScalarAttrAdaptation:
         assert "args.opt_f = static_cast<float>(1.5);" in src
         assert 'GetAttrValueOpt(ctx, "opt_f", args.opt_f);' in src
 
+    def test_nonfinite_fp32_defaults(self):
+        names = ["nan_value", "pos_inf", "neg_inf"]
+        specs = [_spec_scalar(name, _D.FP32) for name in names]
+        defaults = {"nan_value": float("nan"), "pos_inf": float("inf"), "neg_inf": float("-inf")}
+        src = _generate(specs, names, defaults)["kernel_source"]
+
+        assert 'args.nan_value = static_cast<float>(__builtin_nanf(""));' in src
+        assert "args.pos_inf = static_cast<float>(__builtin_huge_valf());" in src
+        assert "args.neg_inf = static_cast<float>((-__builtin_huge_valf()));" in src
+
     def test_legacy_getattr_api_is_gone(self):
         src = self._sources()["kernel_source"]
         assert "ctx.GetAttr(" not in src.split("namespace aicpu {")[0].split("// Kernel body")[0]
