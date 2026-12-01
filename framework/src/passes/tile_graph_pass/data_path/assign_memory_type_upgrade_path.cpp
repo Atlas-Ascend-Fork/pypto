@@ -1082,16 +1082,97 @@ static bool IsEqualShapeContractSlice(const Operation& contract)
            });
 }
 
+// 从已知需求推断尚未落定的驻留，显式跨内存的边保留为遍历边界。
+bool AssignMemoryType::IsUbOffsetPathEdge(const LogicalTensorPtr& input, const Operation& consumer) const
+{
+    const auto& inputs = consumer.GetIOperands();
+    const auto& outputs = consumer.GetOOperands();
+    if (inputs.empty() || inputs.front() != input || outputs.size() != 1 || outputs.front() == nullptr) {
+        return false;
+    }
+    const auto requirement = inserter.GetRequirementOrUnknown(input, consumer);
+    if (requirement != MEM_UNKNOWN && requirement != MEM_UB) {
+        return false;
+    }
+    const auto& output = outputs.front();
+    const auto original = output->GetMemoryTypeOriginal();
+    return original == MEM_UB || (original == MEM_UNKNOWN && inserter.TryGetUniqueKnownRequiredType(output) == MEM_UB);
+}
+
+// 沿 UB 内可消除的拷贝和可合并的视图追踪带源偏移的拼接端。
+const Operation* AssignMemoryType::FindL0C2UBAssembleWithSourceOffset(const Operation& slice) const
+{
+    if (!IsSliceOutputTarget(slice, MEM_UB)) {
+        return nullptr;
+    }
+    const auto sliceAttr = std::dynamic_pointer_cast<ViewOpAttribute>(slice.GetOpAttribute());
+    if (sliceAttr == nullptr) {
+        return nullptr;
+    }
+    std::vector<std::pair<LogicalTensorPtr, bool>> pending{
+        {slice.GetOOperands().front(), !IsZeroOffset(sliceAttr->GetFromOffset(), sliceAttr->GetFromDynOffset())}};
+    std::unordered_set<LogicalTensorPtr> visitedWithoutOffset;
+    std::unordered_set<LogicalTensorPtr> visitedWithOffset;
+    while (!pending.empty()) {
+        auto [input, hasOffset] = pending.back();
+        pending.pop_back();
+        auto& visited = hasOffset ? visitedWithOffset : visitedWithoutOffset;
+        if (!visited.insert(input).second) {
+            continue;
+        }
+        for (auto* consumer : input->GetConsumers()) {
+            if (consumer == nullptr || !IsUbOffsetPathEdge(input, *consumer)) {
+                continue;
+            }
+            const auto opcode = consumer->GetOpcode();
+            // 折叠读取拼接的首个输入，即使目的偏移为零也要求源偏移为零。
+            if (hasOffset && IsAssembleLike(opcode)) {
+                return consumer;
+            }
+            if (consumer->GetIOperands().size() != 1) {
+                continue;
+            }
+            const auto& output = consumer->GetOOperands().front();
+            if (opcode == Opcode::OP_REGISTER_COPY && input->GetShape() == output->GetShape()) {
+                pending.emplace_back(output, hasOffset);
+            } else if (IsViewLike(opcode)) {
+                const auto viewAttr = std::dynamic_pointer_cast<ViewOpAttribute>(consumer->GetOpAttribute());
+                if (viewAttr != nullptr) {
+                    pending.emplace_back(
+                        output, hasOffset || !IsZeroOffset(viewAttr->GetFromOffset(), viewAttr->GetFromDynOffset()));
+                }
+            }
+        }
+    }
+    return nullptr;
+}
+
+// 等形状优先规则遇到潜在双侧偏移时保留常规升级顺序。
+// 如需更保守的回退，满足此判定的场景可跳过所有 L0C2UB 升级。
+bool AssignMemoryType::ShouldSkipEqualShapeL0C2UB(const Operation& contract, const std::string& reason) const
+{
+    for (const auto* slice : contract.GetOOperands().front()->GetConsumers()) {
+        const auto* assemble = FindL0C2UBAssembleWithSourceOffset(*slice);
+        if (assemble != nullptr) {
+            APASS_LOG_DEBUG_F(Elements::Operation,
+                              "Skip %s: CONTRACT[%d], SLICE[%d] can carry a source offset into a direct copy "
+                              "feeding %s[%d].",
+                              reason.c_str(), contract.GetOpMagic(), slice->GetOpMagic(),
+                              assemble->GetOpcodeStr().c_str(), assemble->GetOpMagic());
+            return true;
+        }
+    }
+    return false;
+}
+
 // 等形状路径优先让中间张量驻留 L0C，由各 SLICE 将数据搬入 UB。
-// 中间张量含负维时，由 CheckContractSliceTopology 拒绝直连升级。
 Status AssignMemoryType::ProcessL0C2UBEqualShape(const std::vector<Operation*>& contracts)
 {
     const std::string reason = "ProcessL0C2UBEqualShape";
     for (auto* contract : contracts) {
-        if (!IsEqualShapeContractSlice(*contract)) {
-            continue;
+        if (IsEqualShapeContractSlice(*contract) && !ShouldSkipEqualShapeL0C2UB(*contract, reason)) {
+            RETURN_IF_NOT_SUCCESS(TryUpgradeL0C2UBContractSlice(*contract, reason));
         }
-        RETURN_IF_NOT_SUCCESS(TryUpgradeL0C2UBContractSlice(*contract, reason));
     }
     return SUCCESS;
 }
@@ -1269,7 +1350,7 @@ bool AssignMemoryType::HasOnlySliceConsumers(const LogicalTensorPtr& tensor) con
     });
 }
 
-bool AssignMemoryType::IsSliceOutputTarget(Operation& sliceOp, MemoryType targetType) const
+bool AssignMemoryType::IsSliceOutputTarget(const Operation& sliceOp, MemoryType targetType) const
 {
     if (sliceOp.GetOpcode() != Opcode::OP_SLICE || sliceOp.oOperand.empty() || sliceOp.oOperand.front() == nullptr) {
         return false;

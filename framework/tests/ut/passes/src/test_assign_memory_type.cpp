@@ -2700,6 +2700,73 @@ TEST_F(AssignMemoryTypeTest, TestL0C2UBEqualShapePrefersSliceCopies)
     }
 }
 
+// 等形状搬入后的同层视图经寄存器拷贝连接拼接，读偏移决定是否保留 SLICE 侧直连。
+TEST_F(AssignMemoryTypeTest, L0C2UBEqualShapeChecksDownstreamViewOffsets)
+{
+    config::SetPassOption(ENABLE_SLICE, true);
+    const Shape fullShape{NUM_32, NUM_32};
+    const Shape windowShape{NUM_16, NUM_32};
+    const Offset zeroOffset{0, 0};
+    const std::vector<std::pair<std::string, Offset>> cases{
+        {"ZeroReadOffset", zeroOffset},
+        {"NonZeroReadOffset", {NUM_16, 0}},
+    };
+    for (const auto& [name, readOffset] : cases) {
+        SCOPED_TRACE(name);
+        auto& program = Program::GetInstance();
+        auto function = std::make_shared<Function>(program, name, name, nullptr);
+        program.InsertFuncToFunctionMap(name, function);
+        IRBuilder builder;
+        auto makeTensor = [&builder](const Shape& shape) {
+            return builder.CreateTensorVar(DT_FP32, shape, CreateTestConstIntVector(shape));
+        };
+        auto source = makeTensor(fullShape);
+        auto middle = makeTensor(fullShape);
+        auto sliceOutput = makeTensor(fullShape);
+        auto viewInput = makeTensor(fullShape);
+        auto viewOutput = makeTensor(windowShape);
+        auto assembleInput = makeTensor(windowShape);
+        auto output = makeTensor(fullShape);
+        source->SetMemoryTypeBoth(MEM_L0C, true);
+        output->SetMemoryTypeBoth(MEM_UB, true);
+        auto& contract = builder.CreateTensorOpStmt(*function, Opcode::OP_CONTRACT, {source}, {middle});
+        contract.SetOpAttribute(std::make_shared<AssembleOpAttribute>(MEM_UNKNOWN, zeroOffset));
+        auto& slice = builder.CreateTensorOpStmt(*function, Opcode::OP_SLICE, {middle}, {sliceOutput});
+        slice.SetOpAttribute(std::make_shared<ViewOpAttribute>(zeroOffset, MEM_UB));
+        auto& registerCopy = builder.CreateTensorOpStmt(*function, Opcode::OP_REGISTER_COPY, {sliceOutput},
+                                                        {viewInput});
+        auto& view = builder.CreateTensorOpStmt(*function, Opcode::OP_VIEW, {viewInput}, {viewOutput});
+        view.SetOpAttribute(std::make_shared<ViewOpAttribute>(readOffset, MEM_UB));
+        builder.CreateTensorOpStmt(*function, Opcode::OP_REGISTER_COPY, {viewOutput}, {assembleInput});
+        // 目的偏移为零的拼接也需要保留独立的读偏移。
+        auto& assemble = builder.CreateTensorOpStmt(*function, Opcode::OP_CONTRACT, {assembleInput}, {output});
+        assemble.SetOpAttribute(std::make_shared<AssembleOpAttribute>(MEM_UB, zeroOffset));
+
+        PrepareA5Platform();
+        AssignMemoryType pass;
+        const auto status = pass.RunOnFunction(*function);
+        Platform::Instance().ReloadMemoryPaths("2201");
+        ASSERT_EQ(status, SUCCESS);
+        const bool hasReadOffset = readOffset != zeroOffset;
+        EXPECT_EQ(middle->GetMemoryTypeOriginal(), hasReadOffset ? MEM_UB : MEM_L0C);
+        EXPECT_EQ(contract.GetOpcode(), hasReadOffset ? Opcode::OP_CONTRACT : Opcode::OP_ASSEMBLE);
+        EXPECT_EQ(slice.GetOpcode(), hasReadOffset ? Opcode::OP_VIEW : Opcode::OP_SLICE);
+        EXPECT_EQ(assemble.GetOpcode(), Opcode::OP_ASSEMBLE);
+        if (hasReadOffset) {
+            // 完整 Pass 的图用于验证选路。此处人为把驻留和消费需求置回未知，单独验证遍历的内存类型回退。
+            // 调整拼接输入顺序，验证偏移检查只匹配折叠读取的首个输入。
+            slice.SetOpCode(Opcode::OP_SLICE);
+            sliceOutput->SetMemoryTypeBoth(MEM_UNKNOWN, true);
+            viewInput->SetMemoryTypeBoth(MEM_UNKNOWN, true);
+            pass.inserter.UpdateTensorTobeMap(sliceOutput, registerCopy, MEM_UNKNOWN);
+            assemble.iOperand.push_back(makeTensor(windowShape));
+            EXPECT_EQ(pass.FindL0C2UBAssembleWithSourceOffset(slice), &assemble);
+            std::swap(assemble.iOperand.front(), assemble.iOperand.back());
+            EXPECT_EQ(pass.FindL0C2UBAssembleWithSourceOffset(slice), nullptr);
+        }
+    }
+}
+
 TEST_F(AssignMemoryTypeTest, TestL0C2UBSmallToLarge)
 {
     auto shapes = PrepareA5Platform();

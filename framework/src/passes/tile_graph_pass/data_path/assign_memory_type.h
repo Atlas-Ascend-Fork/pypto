@@ -207,6 +207,9 @@ private:
     Status ProcessL0C2L1LargeToSmall(const std::vector<Operation*>& contracts);
     bool CheckConsumerMoveInShapeMultiple(const LogicalTensorPtr& output, const LogicalTensorPtr& input);
     bool AreAllSliceConsumerShapesPreserved(const LogicalTensorPtr& tensor) const;
+    bool IsUbOffsetPathEdge(const LogicalTensorPtr& input, const Operation& consumer) const;
+    const Operation* FindL0C2UBAssembleWithSourceOffset(const Operation& slice) const;
+    bool ShouldSkipEqualShapeL0C2UB(const Operation& contract, const std::string& reason) const;
     Status ProcessL0C2UBEqualShape(const std::vector<Operation*>& contracts);
     Status ProcessL0C2UBSmallToLarge(const std::vector<Operation*>& slices);
     Status ProcessL0C2UBLargeToSmall(const std::vector<Operation*>& contracts);
@@ -279,7 +282,7 @@ private:
     bool IsOutCastTensor(const LogicalTensorPtr& tensor) const;
     bool HasOnlyContractProducers(const LogicalTensorPtr& tensor) const;
     bool HasOnlySliceConsumers(const LogicalTensorPtr& tensor) const;
-    bool IsSliceOutputTarget(Operation& sliceOp, MemoryType targetType) const;
+    bool IsSliceOutputTarget(const Operation& sliceOp, MemoryType targetType) const;
     Status EnsureSliceOutputTarget(Operation& sliceOp, MemoryType targetType, const std::string& reason);
     Status ApplySliceContractUpgrade(Operation& sliceOp, MemoryType sourceType, MemoryType targetType,
                                      const std::string& reason);
