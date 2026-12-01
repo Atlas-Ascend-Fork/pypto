@@ -53,7 +53,7 @@ The mask_reg mode also supports three types of data movement APIs (normal moveme
 ## Prototype
 
 ```python
-store_align(tile, src, preg=None, offset=None, /, *, dist: Optional[StoreDist] = None, data_copy_mode: Optional[DataCopyMode] = None, block_stride=None, repeat_stride=None, post_update: bool = False)
+store_align(tile, src, preg=None, offset=None, /, repeat_stride=None, *, dist: Optional[StoreDist] = None, data_copy_mode: Optional[DataCopyMode] = None, block_stride=None, post_update: bool = False)
 ```
 
 ## Parameters

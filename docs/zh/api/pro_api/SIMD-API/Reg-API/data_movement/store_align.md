@@ -53,7 +53,7 @@ mask_reg模式同样支持三类搬运接口（普通搬运/PostUpdate/AddrReg�
 ## 函数原型
 
 ```python
-store_align(tile, src, preg=None, offset=None, /, *, dist: Optional[StoreDist] = None, data_copy_mode: Optional[DataCopyMode] = None, block_stride=None, repeat_stride=None, post_update: bool = False)
+store_align(tile, src, preg=None, offset=None, /, repeat_stride=None, *, dist: Optional[StoreDist] = None, data_copy_mode: Optional[DataCopyMode] = None, block_stride=None, post_update: bool = False)
 ```
 
 ## 参数说明

@@ -77,11 +77,6 @@ private:
 
 ir::TypePtr ScalarType(ir::DataType dtype) { return std::make_shared<const ir::ScalarType>(dtype); }
 
-ir::VarPtr MakeVar(const std::string& name, ir::DataType dtype = ir::DataType::FP32)
-{
-    return std::make_shared<const ir::Var>(name, ScalarType(dtype), ir::Span::Unknown());
-}
-
 ir::VarPtr MakeMaskVar(const std::string& name, ir::DataType dtype = ir::DataType::UINT32)
 {
     auto type = std::make_shared<const ir::RegType>(ir::RegKind::PredReg, dtype);
@@ -260,6 +255,7 @@ TEST(BackendCCEVFOpsTest, RegistersExpectedVectorFunctionOperations)
                                             VF_PAIR_REDUCE_SUM,
                                             VF_ABS_SUB,
                                             VF_AXPY,
+                                            VF_AXPY_ACC,
                                             VF_MUL_DST_ADD,
                                             VF_MUL_DST_ADD_ACC,
                                             VF_PACK,
@@ -277,6 +273,7 @@ TEST(BackendCCEVFOpsTest, RegistersExpectedVectorFunctionOperations)
                                             VF_UPDATE_MASK,
                                             VF_MEM_BAR,
                                             VF_HISTOGRAMS,
+                                            VF_HISTOGRAM_ACC,
                                             VF_EQ,
                                             VF_NE,
                                             VF_LT,
@@ -304,7 +301,8 @@ TEST(BackendCCEVFOpsTest, RegistersExpectedVectorFunctionOperations)
                                             VF_LOAD,
                                             VF_STORE,
                                             VF_CREATE_ADDR_REG,
-                                            VF_MOVE};
+                                            VF_MOVE,
+                                            VF_MOVE_MERG};
 
     for (const auto& name : names) {
         const auto* info = BackendCCE::Instance().GetOpInfo(name);
@@ -317,11 +315,11 @@ TEST(BackendCCEVFOpsTest, RegistersExpectedVectorFunctionOperations)
 TEST(BackendCCEVFOpsTest, EmitsDeclarationsMasksBroadcastsAndMoves)
 {
     CapturingCCECodegen codegen(ir::SectionKind::Vector);
-    auto fp = MakeVar("fp");
-    auto s4 = MakeVar("s4", ir::DataType::INT4);
+    auto fp = MakeRegVar("fp");
+    auto s4 = MakeRegVar("s4", ir::DataType::INT4);
     auto mask = MakeMaskVar("mask");
-    auto mask2 = MakeVar("mask2", ir::DataType::UINT32);
-    auto addr = MakeVar("addr", ir::DataType::INT64);
+    auto mask2 = MakeMaskVar("mask2", ir::DataType::UINT32);
+    auto addr = MakeAddrRegVar("addr", ir::DataType::INT64);
 
     // Value-form: the declaration and name registration are synthesized by
     // codegen's assignment dispatch (VisitExpr_(CallPtr)), not by the backend
@@ -367,14 +365,14 @@ TEST(BackendCCEVFOpsTest, EmitsDeclarationsMasksBroadcastsAndMoves)
 TEST(BackendCCEVFOpsTest, EmitsArithmeticIntrinsics)
 {
     CapturingCCECodegen codegen(ir::SectionKind::Vector);
-    auto dst = MakeVar("dst");
-    auto src0 = MakeVar("src0");
-    auto src1 = MakeVar("src1");
-    auto int_dst = MakeVar("int_dst", ir::DataType::INT32);
-    auto int_src0 = MakeVar("int_src0", ir::DataType::INT32);
-    auto int_src1 = MakeVar("int_src1", ir::DataType::INT32);
-    auto mask = MakeVar("mask", ir::DataType::UINT32);
-    auto carry = MakeVar("carry", ir::DataType::UINT32);
+    auto dst = MakeRegVar("dst");
+    auto src0 = MakeRegVar("src0");
+    auto src1 = MakeRegVar("src1");
+    auto int_dst = MakeRegVar("int_dst", ir::DataType::INT32);
+    auto int_src0 = MakeRegVar("int_src0", ir::DataType::INT32);
+    auto int_src1 = MakeRegVar("int_src1", ir::DataType::INT32);
+    auto mask = MakeMaskVar("mask");
+    auto carry = MakeMaskVar("carry", ir::DataType::UINT32);
 
     const Kwargs zeroing = {{"mode", EnumValue(ir::MergeMode::ZEROING)}};
     // Value-form ops take the dst from the result target, not from args.
@@ -402,7 +400,7 @@ TEST(BackendCCEVFOpsTest, EmitsArithmeticIntrinsics)
     expect_binary(VF_PRELU, "vprelu(");
 
     // vf.mul_add_dst has no b64 vmula form: the documented 16/32-bit set is enforced
-    auto src64 = MakeVar("src64", ir::DataType::INT64);
+    auto src64 = MakeRegVar("src64", ir::DataType::INT64);
     ExpectInvoke(codegen, VF_MUL_ADD_DST, {"vmula("}, {int_src0, int_src1, mask}, zeroing, "dst",
                  std::make_shared<const ir::RegType>(ir::RegKind::VecReg, ir::DataType::INT32));
     EXPECT_ANY_THROW(Invoke(codegen, VF_MUL_ADD_DST, {src64, src64, mask}, zeroing, "dst"));
@@ -411,10 +409,10 @@ TEST(BackendCCEVFOpsTest, EmitsArithmeticIntrinsics)
     // B64 bitwise ops (mirrors AscendC b64 path): b64 mask packed via ppack,
     // operands deinterleaved into u32 lo/hi halves, b32 vand/vxor/vor/vnot per
     // half with the packed mask, halves re-interleaved into the b64 dst.
-    auto dst64 = MakeVar("dst64", ir::DataType::INT64);
-    auto src64a = MakeVar("src64a", ir::DataType::INT64);
-    auto src64b = MakeVar("src64b", ir::DataType::INT64);
-    auto mask64 = MakeVar("mask64", ir::DataType::UINT64);
+    auto dst64 = MakeRegVar("dst64", ir::DataType::INT64);
+    auto src64a = MakeRegVar("src64a", ir::DataType::INT64);
+    auto src64b = MakeRegVar("src64b", ir::DataType::INT64);
+    auto mask64 = MakeMaskVar("mask64", ir::DataType::UINT64);
     ExpectInvoke(codegen, VF_AND,
                  {"ppack(dst64_and__pm_, mask64, LOWER)", "vdintlv(dst64_and_s0_lo_", "vand(dst64_and__lod_",
                   "vand(dst64_and__hid_", "vintlv((RegTensor<uint32_t>&)dst64"},
@@ -466,11 +464,11 @@ TEST(BackendCCEVFOpsTest, EmitsArithmeticIntrinsics)
     expect_scalar(VF_MINS, "vmins(");
     expect_scalar(VF_MAXS, "vmaxs(");
     expect_scalar(VF_LEAKY_RELU, "vlrelu(");
-    auto fp32_src = MakeVar("fp32_src", ir::DataType::FP32);
-    auto fp16_dst = MakeVar("fp16_dst", ir::DataType::FP16);
+    auto fp32_src = MakeRegVar("fp32_src", ir::DataType::FP32);
+    auto fp16_dst = MakeRegVar("fp16_dst", ir::DataType::FP16);
     ExpectInvoke(codegen, VF_MULS_CAST, {"vmulscvt("}, {fp32_src, Float(0.5), mask},
                  {{"mode", EnumValue(ir::MergeMode::ZEROING)}, {"dtype", ir::DataType::FP16}}, "fp16_dst");
-    auto f8_src = MakeVar("f8_src", ir::DataType::FP8E4M3FN);
+    auto f8_src = MakeRegVar("f8_src", ir::DataType::FP8E4M3FN);
     ExpectInvoke(codegen, VF_FULL, {"vdup("}, {f8_src, mask},
                  {{"mode", EnumValue(ir::MergeMode::ZEROING)}, {"pos", EnumValue(ir::DuplicatePos::LOWEST)}}, "f8_src");
 }
@@ -478,16 +476,16 @@ TEST(BackendCCEVFOpsTest, EmitsArithmeticIntrinsics)
 TEST(BackendCCEVFOpsTest, EmitsReductionAndPermutationIntrinsics)
 {
     CapturingCCECodegen codegen(ir::SectionKind::Vector);
-    auto dst = MakeVar("dst");
-    auto dst2 = MakeVar("dst2");
-    auto src0 = MakeVar("src0");
-    auto src1 = MakeVar("src1");
-    auto int_dst = MakeVar("int_dst", ir::DataType::INT32);
-    auto int_src0 = MakeVar("int_src0", ir::DataType::INT32);
-    auto int_src1 = MakeVar("int_src1", ir::DataType::INT32);
+    auto dst = MakeRegVar("dst");
+    auto dst2 = MakeRegVar("dst2");
+    auto src0 = MakeRegVar("src0");
+    auto src1 = MakeRegVar("src1");
+    auto int_dst = MakeRegVar("int_dst", ir::DataType::INT32);
+    auto int_src0 = MakeRegVar("int_src0", ir::DataType::INT32);
+    auto int_src1 = MakeRegVar("int_src1", ir::DataType::INT32);
     auto int_src = MakeRegVar("int_src", ir::DataType::INT32);
-    auto mask = MakeVar("mask", ir::DataType::UINT32);
-    auto carry = MakeVar("carry", ir::DataType::UINT32);
+    auto mask = MakeMaskVar("mask");
+    auto carry = MakeMaskVar("carry", ir::DataType::UINT32);
     const Kwargs zeroing = {{"mode", EnumValue(ir::MergeMode::ZEROING)}};
     auto dualRegTuple = std::make_shared<const ir::TupleType>(
         std::vector<ir::TypePtr>{std::make_shared<const ir::RegType>(ir::RegKind::VecReg, ir::DataType::FP32),
@@ -521,23 +519,23 @@ TEST(BackendCCEVFOpsTest, EmitsReductionAndPermutationIntrinsics)
 TEST(BackendCCEVFOpsTest, EmitsPackAndCastIntrinsics)
 {
     CapturingCCECodegen codegen(ir::SectionKind::Vector);
-    auto fp32 = MakeVar("fp32", ir::DataType::FP32);
-    auto fp16 = MakeVar("fp16", ir::DataType::FP16);
-    auto bf16 = MakeVar("bf16", ir::DataType::BF16);
-    auto i64 = MakeVar("i64", ir::DataType::INT64);
-    auto i32 = MakeVar("i32", ir::DataType::INT32);
-    auto i16 = MakeVar("i16", ir::DataType::INT16);
-    auto i8 = MakeVar("i8", ir::DataType::INT8);
-    auto u16 = MakeVar("u16", ir::DataType::UINT16);
-    auto u32 = MakeVar("u32", ir::DataType::UINT32);
-    auto u8 = MakeVar("u8", ir::DataType::UINT8);
-    auto s4 = MakeVar("s4", ir::DataType::INT4);
-    auto f8e4m3 = MakeVar("f8e4m3", ir::DataType::FP8E4M3FN);
-    auto f8e5m2 = MakeVar("f8e5m2", ir::DataType::FP8E5M2);
-    auto hf8 = MakeVar("hf8", ir::DataType::HF8);
-    auto f4e2m1 = MakeVar("f4e2m1", ir::DataType::FP4E2M1);
-    auto f4e1m2 = MakeVar("f4e1m2", ir::DataType::FP4E1M2);
-    auto mask = MakeVar("mask", ir::DataType::UINT32);
+    auto fp32 = MakeRegVar("fp32", ir::DataType::FP32);
+    auto fp16 = MakeRegVar("fp16", ir::DataType::FP16);
+    auto bf16 = MakeRegVar("bf16", ir::DataType::BF16);
+    auto i64 = MakeRegVar("i64", ir::DataType::INT64);
+    auto i32 = MakeRegVar("i32", ir::DataType::INT32);
+    auto i16 = MakeRegVar("i16", ir::DataType::INT16);
+    auto i8 = MakeRegVar("i8", ir::DataType::INT8);
+    auto u16 = MakeRegVar("u16", ir::DataType::UINT16);
+    auto u32 = MakeRegVar("u32", ir::DataType::UINT32);
+    auto u8 = MakeRegVar("u8", ir::DataType::UINT8);
+    auto s4 = MakeRegVar("s4", ir::DataType::INT4);
+    auto f8e4m3 = MakeRegVar("f8e4m3", ir::DataType::FP8E4M3FN);
+    auto f8e5m2 = MakeRegVar("f8e5m2", ir::DataType::FP8E5M2);
+    auto hf8 = MakeRegVar("hf8", ir::DataType::HF8);
+    auto f4e2m1 = MakeRegVar("f4e2m1", ir::DataType::FP4E2M1);
+    auto f4e1m2 = MakeRegVar("f4e1m2", ir::DataType::FP4E1M2);
+    auto mask = MakeMaskVar("mask");
 
     ExpectInvoke(codegen, VF_PACK, {"vpack(", "HIGHER"}, {u32},
                  {{"part", EnumValue(ir::PackPart::UPPER)}, {"dtype", ir::DataType::UINT16}}, "u16");
@@ -681,25 +679,25 @@ TEST(BackendCCEVFOpsTest, EmitsPackAndCastIntrinsics)
 TEST(BackendCCEVFOpsTest, RejectsMismatchedSrcDstTypes)
 {
     CapturingCCECodegen codegen(ir::SectionKind::Vector);
-    auto fp32_dst = MakeVar("fp32_dst", ir::DataType::FP32);
-    auto fp16_src = MakeVar("fp16_src", ir::DataType::FP16);
-    auto mask = MakeVar("mask", ir::DataType::UINT32);
+    auto fp32_dst = MakeRegVar("fp32_dst", ir::DataType::FP32);
+    auto fp16_src = MakeRegVar("fp16_src", ir::DataType::FP16);
+    auto mask = MakeMaskVar("mask", ir::DataType::UINT32);
 
     // vf.add/sub: src0=FP32, src1=FP16 -> should reject (value-form sources must match)
     EXPECT_ANY_THROW(Invoke(codegen, VF_ADD, {fp32_dst, fp16_src, mask}));
     EXPECT_ANY_THROW(Invoke(codegen, VF_SUB, {fp32_dst, fp16_src, mask}));
     // vf.xor: src0=32-bit, src1=16-bit -> should reject (bit width mismatch)
-    auto fp16_dst = MakeVar("fp16_dst", ir::DataType::FP16);
+    auto fp16_dst = MakeRegVar("fp16_dst", ir::DataType::FP16);
     EXPECT_ANY_THROW(Invoke(codegen, VF_XOR, {fp32_dst, fp16_src, mask}));
 }
 
 TEST(BackendCCEVFOpsTest, RejectsMergingForZeroingOnlyOps)
 {
     CapturingCCECodegen codegen(ir::SectionKind::Vector);
-    auto dst = MakeVar("dst", ir::DataType::FP32);
-    auto src0 = MakeVar("src0", ir::DataType::FP32);
-    auto src1 = MakeVar("src1", ir::DataType::FP32);
-    auto mask = MakeVar("mask", ir::DataType::UINT32);
+    auto dst = MakeRegVar("dst", ir::DataType::FP32);
+    auto src0 = MakeRegVar("src0", ir::DataType::FP32);
+    auto src1 = MakeRegVar("src1", ir::DataType::FP32);
+    auto mask = MakeMaskVar("mask", ir::DataType::UINT32);
     const Kwargs merging = {{"mode", EnumValue(ir::MergeMode::MERGING)}};
 
     // Ops that only support ZEROING should reject MERGING (value-form: no dst arg)
@@ -729,8 +727,8 @@ TEST(BackendCCEVFOpsTest, RejectsInvalidParameterCombinations)
     CapturingCCECodegen codegen(ir::SectionKind::Vector);
     auto tile = MakeTile("tile", ir::DataType::FP16);
     auto tile8 = MakeTile("tile8", ir::DataType::UINT8);
-    auto fp16 = MakeVar("fp16", ir::DataType::FP16);
-    auto mask = MakeVar("mask", ir::DataType::UINT32);
+    auto fp16 = MakeRegVar("fp16", ir::DataType::FP16);
+    auto mask = MakeMaskVar("mask", ir::DataType::UINT32);
     auto addr = MakeAddrRegVar("addr");
 
     // load_align 1-arg with data_copy_mode (mask missing) → should reject
@@ -738,7 +736,7 @@ TEST(BackendCCEVFOpsTest, RejectsInvalidParameterCombinations)
                             {{"data_copy_mode", EnumValue(ir::DataCopyMode::DATA_BLOCK_COPY)}}, "fp16"));
 
     // load_align (de-interleave) with data_copy_mode → should reject
-    auto fp16b = MakeVar("fp16b", ir::DataType::FP16);
+    auto fp16b = MakeRegVar("fp16b", ir::DataType::FP16);
     EXPECT_ANY_THROW(Invoke(
         codegen, VF_LOAD_ALIGN, {tile, Int(0)},
         {{"dist", EnumValue(ir::LoadDist::DINTLV_B16)},
@@ -750,13 +748,13 @@ TEST(BackendCCEVFOpsTest, RejectsInvalidParameterCombinations)
                             {{"data_copy_mode", EnumValue(ir::DataCopyMode::DATA_BLOCK_COPY)}}));
 
     // store_align INTLV with data_copy_mode → should reject
-    auto fp16c = MakeVar("fp16c", ir::DataType::FP16);
+    auto fp16c = MakeRegVar("fp16c", ir::DataType::FP16);
     EXPECT_ANY_THROW(Invoke(
         codegen, VF_STORE_ALIGN, {tile, fp16, fp16c, mask},
         {{"dist", EnumValue(ir::StoreDist::INTLV)}, {"data_copy_mode", EnumValue(ir::DataCopyMode::DATA_BLOCK_COPY)}}));
 
     // gather reg→reg with 4 args (mask) → should reject
-    auto u16_idx = MakeVar("u16_idx", ir::DataType::UINT16);
+    auto u16_idx = MakeRegVar("u16_idx", ir::DataType::UINT16);
     EXPECT_ANY_THROW(Invoke(codegen, VF_GATHER, {fp16, fp16b, u16_idx, mask}));
 
     // gather reg→reg with data_copy_mode → should reject
@@ -767,9 +765,9 @@ TEST(BackendCCEVFOpsTest, RejectsInvalidParameterCombinations)
 TEST(BackendCCEVFOpsTest, RejectsInvalidAstypeRoundMode)
 {
     CapturingCCECodegen codegen(ir::SectionKind::Vector);
-    auto fp16 = MakeVar("fp16", ir::DataType::FP16);
-    auto fp32 = MakeVar("fp32", ir::DataType::FP32);
-    auto mask = MakeVar("mask", ir::DataType::UINT32);
+    auto fp16 = MakeRegVar("fp16", ir::DataType::FP16);
+    auto fp32 = MakeRegVar("fp32", ir::DataType::FP32);
+    auto mask = MakeMaskVar("mask", ir::DataType::UINT32);
 
     // FP16→FP32 widening with round_mode=CAST_ROUND → should reject
     EXPECT_ANY_THROW(Invoke(codegen, VF_ASTYPE, {fp16, mask},
@@ -780,7 +778,7 @@ TEST(BackendCCEVFOpsTest, RejectsInvalidAstypeRoundMode)
                             "fp32"));
 
     // FP32→FP8E4M3FN with round_mode=CAST_ROUND (only CAST_RINT allowed) → should reject
-    auto f8_dst = MakeVar("f8_dst", ir::DataType::FP8E4M3FN);
+    auto f8_dst = MakeRegVar("f8_dst", ir::DataType::FP8E4M3FN);
     EXPECT_ANY_THROW(Invoke(codegen, VF_ASTYPE, {fp32, mask},
                             {{"layout", EnumValue(ir::CastLayout::ZERO)},
                              {"round_mode", EnumValue(ir::VFRoundMode::CAST_ROUND)},
@@ -789,7 +787,7 @@ TEST(BackendCCEVFOpsTest, RejectsInvalidAstypeRoundMode)
                             "f8_dst"));
 
     // INT32→FP32 (is_int_to_float) with round_mode=CAST_ODD → should reject
-    auto i32 = MakeVar("i32", ir::DataType::INT32);
+    auto i32 = MakeRegVar("i32", ir::DataType::INT32);
     EXPECT_ANY_THROW(Invoke(codegen, VF_ASTYPE, {i32, mask},
                             {{"layout", EnumValue(ir::CastLayout::ZERO)},
                              {"round_mode", EnumValue(ir::VFRoundMode::CAST_ODD)},
@@ -800,15 +798,15 @@ TEST(BackendCCEVFOpsTest, RejectsInvalidAstypeRoundMode)
 TEST(BackendCCEVFOpsTest, RejectsInvalidAstypeSaturateAndLayout)
 {
     CapturingCCECodegen codegen(ir::SectionKind::Vector);
-    auto fp16 = MakeVar("fp16", ir::DataType::FP16);
-    auto fp32 = MakeVar("fp32", ir::DataType::FP32);
-    auto bf16 = MakeVar("bf16", ir::DataType::BF16);
-    auto mask = MakeVar("mask", ir::DataType::UINT32);
+    auto fp16 = MakeRegVar("fp16", ir::DataType::FP16);
+    auto fp32 = MakeRegVar("fp32", ir::DataType::FP32);
+    auto bf16 = MakeRegVar("bf16", ir::DataType::BF16);
+    auto mask = MakeMaskVar("mask", ir::DataType::UINT32);
 
     // FP32→FP8 widening path with saturate=ON → should reject (not applicable for narrowing)
     // Actually FP32→FP8 is narrowing RND_SAT_PP, saturate must be ON.
     // Test the reverse: FP8→FP32 widening with saturate=ON → should reject
-    auto f8_src = MakeVar("f8_src", ir::DataType::FP8E4M3FN);
+    auto f8_src = MakeRegVar("f8_src", ir::DataType::FP8E4M3FN);
     EXPECT_ANY_THROW(Invoke(codegen, VF_ASTYPE, {f8_src, mask},
                             {{"layout", EnumValue(ir::CastLayout::ZERO)},
                              {"saturate", EnumValue(ir::SaturateMode::ON)},
@@ -816,7 +814,7 @@ TEST(BackendCCEVFOpsTest, RejectsInvalidAstypeSaturateAndLayout)
                             "fp32"));
 
     // FP32→INT32 (is_float_to_same_int) with layout=ONE → should reject (layout not applicable)
-    auto i32_dst = MakeVar("i32_dst", ir::DataType::INT32);
+    auto i32_dst = MakeRegVar("i32_dst", ir::DataType::INT32);
     EXPECT_ANY_THROW(Invoke(codegen, VF_ASTYPE, {fp32, mask},
                             {{"layout", EnumValue(ir::CastLayout::ONE)},
                              {"round_mode", EnumValue(ir::VFRoundMode::CAST_RINT)},
@@ -825,7 +823,7 @@ TEST(BackendCCEVFOpsTest, RejectsInvalidAstypeSaturateAndLayout)
                             "i32_dst"));
 
     // HF8→FP16 widening with layout=TWO → should reject (only ZERO/ONE for 2x widening)
-    auto hf8 = MakeVar("hf8", ir::DataType::HF8);
+    auto hf8 = MakeRegVar("hf8", ir::DataType::HF8);
     EXPECT_ANY_THROW(Invoke(codegen, VF_ASTYPE, {hf8, mask},
                             {{"layout", EnumValue(ir::CastLayout::TWO)}, {"dtype", ir::DataType::FP16}}, "fp16"));
 }
@@ -834,12 +832,12 @@ TEST(BackendCCEVFOpsTest, EmitsCompareHistogramAndMaskConversions)
 {
     CapturingCCECodegen codegen(ir::SectionKind::Vector);
     auto fp32 = MakeRegVar("fp32", ir::DataType::FP32);
-    auto fp16 = MakeVar("fp16", ir::DataType::FP16);
-    auto i64 = MakeVar("i64", ir::DataType::INT64);
-    auto i32 = MakeVar("i32", ir::DataType::INT32);
-    auto u16 = MakeVar("u16", ir::DataType::UINT16);
-    auto u8 = MakeVar("u8", ir::DataType::UINT8);
-    auto mask = MakeVar("mask", ir::DataType::UINT32);
+    auto fp16 = MakeRegVar("fp16", ir::DataType::FP16);
+    auto i64 = MakeRegVar("i64", ir::DataType::INT64);
+    auto i32 = MakeRegVar("i32", ir::DataType::INT32);
+    auto u16 = MakeRegVar("u16", ir::DataType::UINT16);
+    auto u8 = MakeRegVar("u8", ir::DataType::UINT8);
+    auto mask = MakeMaskVar("mask");
 
     ExpectInvoke(codegen, VF_UPDATE_MASK, {"plt_b8("}, {Int(17)}, {{"dtype", ir::DataType::UINT8}}, "mask8");
     ExpectInvoke(codegen, VF_UPDATE_MASK, {"plt_b16("}, {Int(17)}, {{"dtype", ir::DataType::FP16}}, "mask16");
@@ -880,16 +878,16 @@ TEST(BackendCCEVFOpsTest, EmitsAlignedDataMovement)
     auto tile = MakeTile("tile", ir::DataType::FP16);
     auto tile8 = MakeTile("tile8", ir::DataType::UINT8);
     auto tile64 = MakeTile("tile64", ir::DataType::INT64);
-    auto fp16 = MakeVar("fp16", ir::DataType::FP16);
-    auto fp16b = MakeVar("fp16b", ir::DataType::FP16);
-    auto u8 = MakeVar("u8", ir::DataType::UINT8);
-    auto i64 = MakeVar("i64", ir::DataType::INT64);
-    auto u64 = MakeVar("u64", ir::DataType::UINT64);
+    auto fp16 = MakeRegVar("fp16", ir::DataType::FP16);
+    auto fp16b = MakeRegVar("fp16b", ir::DataType::FP16);
+    auto u8 = MakeRegVar("u8", ir::DataType::UINT8);
+    auto i64 = MakeRegVar("i64", ir::DataType::INT64);
+    auto u64 = MakeRegVar("u64", ir::DataType::UINT64);
     auto mask = MakeMaskVar("mask");
     auto addr = MakeAddrRegVar("addr");
-    auto f8 = MakeVar("f8", ir::DataType::FP8E4M3FN);
+    auto f8 = MakeRegVar("f8", ir::DataType::FP8E4M3FN);
 
-    ExpectInvoke(codegen, VF_LOAD_ALIGN, {"vlds(fp16"}, {tile, Int(0)}, {}, "fp16");
+    ExpectInvoke(codegen, VF_LOAD_ALIGN, {"vlds(fp16, tile"}, {tile, Int(0)}, {}, "fp16", fp16->GetType());
     ExpectInvoke(codegen, VF_LOAD_ALIGN, {"BRC_B8"}, {tile8, Int(1)}, {{"dist", EnumValue(ir::LoadDist::BRC)}}, "u8",
                  u8->GetType());
     ExpectInvoke(codegen, VF_LOAD_ALIGN, {"(2)", "POST_UPDATE"}, {tile64, Int(2)}, {{"post_update", true}}, "i64",
@@ -935,8 +933,18 @@ TEST(BackendCCEVFOpsTest, EmitsAlignedDataMovement)
                   {"block_stride", 2},
                   {"repeat_stride", 3},
                   {"post_update", true}});
-    // DataBlock mode has no offset argument: the 4th positional is rejected.
-    EXPECT_ANY_THROW(Invoke(codegen, VF_STORE_ALIGN, {tile, fp16, mask, Int(0)},
+    // DataBlock mode: the 4th/5th positional args are block_stride/repeat_stride.
+    ExpectInvoke(codegen, VF_STORE_ALIGN, {"vsstb("}, {tile, fp16, mask, Int(2)},
+                 {{"data_copy_mode", EnumValue(ir::DataCopyMode::DATA_BLOCK_COPY)}});
+    ExpectInvoke(codegen, VF_STORE_ALIGN, {"vsstb(", "POST_UPDATE"}, {tile, fp16, mask, Int(2), Int(3)},
+                 {{"data_copy_mode", EnumValue(ir::DataCopyMode::DATA_BLOCK_COPY)}, {"post_update", true}});
+    // A non-scalar positional stride or an over-long positional list must be
+    // rejected instead of emitting invalid CCE.
+    auto rowColOffset = std::make_shared<const ir::MakeTuple>(std::vector<ir::ExprPtr>{Int(0), Int(0)},
+                                                              ir::Span::Unknown());
+    EXPECT_ANY_THROW(Invoke(codegen, VF_STORE_ALIGN, {tile, fp16, mask, rowColOffset},
+                            {{"data_copy_mode", EnumValue(ir::DataCopyMode::DATA_BLOCK_COPY)}}));
+    EXPECT_ANY_THROW(Invoke(codegen, VF_STORE_ALIGN, {tile, fp16, mask, Int(2), Int(3), Int(4)},
                             {{"data_copy_mode", EnumValue(ir::DataCopyMode::DATA_BLOCK_COPY)}}));
     ExpectInvoke(codegen, VF_STORE_ALIGN, {"vst(fp16"}, {tile, fp16, mask, addr});
     ExpectInvoke(codegen, VF_STORE_ALIGN, {"NORM_B8"}, {tile8, f8, mask});
@@ -977,7 +985,7 @@ TEST(BackendCCEVFOpsTest, RejectsInvalidPostUpdateForms)
     EXPECT_ANY_THROW(Invoke(codegen, VF_STORE_ALIGN, {tile, mask, addr}, {{"post_update", true}}));
     // vsldb has no b64 form.
     auto tile64 = MakeTile("tile64", ir::DataType::INT64);
-    auto i64 = MakeVar("i64", ir::DataType::INT64);
+    auto i64 = MakeRegVar("i64", ir::DataType::INT64);
     EXPECT_ANY_THROW(Invoke(codegen, VF_LOAD_ALIGN, {tile64, mask},
                             {{"data_copy_mode", EnumValue(ir::DataCopyMode::DATA_BLOCK_COPY)}}, "i64", i64->GetType()));
 }
@@ -1007,13 +1015,13 @@ TEST(BackendCCEVFOpsTest, EmitsGatherAndUnalignedDataMovement)
     auto tile8 = MakeTile("tile8", ir::DataType::UINT8);
     auto tile64 = MakeTile("tile64", ir::DataType::INT64);
     auto tile_u64 = MakeTile("tile_u64", ir::DataType::UINT64);
-    auto fp16 = MakeVar("fp16", ir::DataType::FP16);
-    auto u8 = MakeVar("u8", ir::DataType::UINT8);
-    auto i64 = MakeVar("i64", ir::DataType::INT64);
-    auto u64 = MakeVar("u64", ir::DataType::UINT64);
-    auto index = MakeVar("index", ir::DataType::UINT32);
-    auto index_u16 = MakeVar("index_u16", ir::DataType::UINT16);
-    auto mask = MakeVar("mask", ir::DataType::UINT32);
+    auto fp16 = MakeRegVar("fp16", ir::DataType::FP16);
+    auto u8 = MakeRegVar("u8", ir::DataType::UINT8);
+    auto i64 = MakeRegVar("i64", ir::DataType::INT64);
+    auto u64 = MakeRegVar("u64", ir::DataType::UINT64);
+    auto index = MakeRegVar("index", ir::DataType::UINT32);
+    auto index_u16 = MakeRegVar("index_u16", ir::DataType::UINT16);
+    auto mask = MakeMaskVar("mask");
     auto ureg = MakeUnalignRegVar("ureg");
 
     // b16 src + uint16 index -> vgather2
@@ -1058,19 +1066,19 @@ TEST(BackendCCEVFOpsTest, EmitsGatherAndUnalignedDataMovement)
 TEST(BackendCCEVFOpsTest, EmitsScatterWithVariousDtypes)
 {
     CapturingCCECodegen codegen(ir::SectionKind::Vector);
-    auto mask = MakeVar("mask", ir::DataType::UINT32);
-    auto fp16_reg = MakeVar("fp16_reg", ir::DataType::FP16);
-    auto int8_reg = MakeVar("int8_reg", ir::DataType::INT8);
-    auto uint8_reg = MakeVar("uint8_reg", ir::DataType::UINT8);
-    auto int16_reg = MakeVar("int16_reg", ir::DataType::INT16);
-    auto int32_reg = MakeVar("int32_reg", ir::DataType::INT32);
-    auto uint32_reg = MakeVar("uint32_reg", ir::DataType::UINT32);
-    auto fp32_reg = MakeVar("fp32_reg", ir::DataType::FP32);
-    auto int64_reg = MakeVar("int64_reg", ir::DataType::INT64);
-    auto uint64_reg = MakeVar("uint64_reg", ir::DataType::UINT64);
-    auto idx_u16 = MakeVar("idx_u16", ir::DataType::UINT16);
-    auto idx_u32 = MakeVar("idx_u32", ir::DataType::UINT32);
-    auto idx_u64 = MakeVar("idx_u64", ir::DataType::UINT64);
+    auto mask = MakeMaskVar("mask");
+    auto fp16_reg = MakeRegVar("fp16_reg", ir::DataType::FP16);
+    auto int8_reg = MakeRegVar("int8_reg", ir::DataType::INT8);
+    auto uint8_reg = MakeRegVar("uint8_reg", ir::DataType::UINT8);
+    auto int16_reg = MakeRegVar("int16_reg", ir::DataType::INT16);
+    auto int32_reg = MakeRegVar("int32_reg", ir::DataType::INT32);
+    auto uint32_reg = MakeRegVar("uint32_reg", ir::DataType::UINT32);
+    auto fp32_reg = MakeRegVar("fp32_reg", ir::DataType::FP32);
+    auto int64_reg = MakeRegVar("int64_reg", ir::DataType::INT64);
+    auto uint64_reg = MakeRegVar("uint64_reg", ir::DataType::UINT64);
+    auto idx_u16 = MakeRegVar("idx_u16", ir::DataType::UINT16);
+    auto idx_u32 = MakeRegVar("idx_u32", ir::DataType::UINT32);
+    auto idx_u64 = MakeRegVar("idx_u64", ir::DataType::UINT64);
 
     // b8 src + u16 index → vscatter with uint16_t index cast
     ExpectInvoke(codegen, VF_SCATTER, {"vscatter(", "RegTensor<uint16_t>"}, {MakeTile("t8"), int8_reg, idx_u16, mask});
@@ -1104,9 +1112,9 @@ TEST(BackendCCEVFOpsTest, EmitsStoreWithUint64Reinterpret)
 {
     CapturingCCECodegen codegen(ir::SectionKind::Vector);
     auto u64_tile = MakeTile("tile_u64", ir::DataType::UINT64);
-    auto u64_reg = MakeVar("reg_u64", ir::DataType::UINT64);
+    auto u64_reg = MakeRegVar("reg_u64", ir::DataType::UINT64);
     auto i64_tile = MakeTile("tile_i64", ir::DataType::INT64);
-    auto i64_reg = MakeVar("reg_i64", ir::DataType::INT64);
+    auto i64_reg = MakeRegVar("reg_i64", ir::DataType::INT64);
 
     // UINT64: vstus/vstas must reinterpret src as uint32_t pairs and double count
     ExpectInvoke(
@@ -1126,9 +1134,9 @@ TEST(BackendCCEVFOpsTest, EmitsStoreWithB8NativeType)
 {
     CapturingCCECodegen codegen(ir::SectionKind::Vector);
     auto tile_u8 = MakeTile("tile_u8", ir::DataType::UINT8);
-    auto reg_u8 = MakeVar("reg_u8", ir::DataType::UINT8);
+    auto reg_u8 = MakeRegVar("reg_u8", ir::DataType::UINT8);
     auto tile_i8 = MakeTile("tile_i8", ir::DataType::INT8);
-    auto reg_i8 = MakeVar("reg_i8", ir::DataType::INT8);
+    auto reg_i8 = MakeRegVar("reg_i8", ir::DataType::INT8);
 
     // INT8/UINT8 have direct vstus/vstas overloads, no reinterpret needed.
     // Pointer type matches the tile's native C type (int8_t / uint8_t).
@@ -1142,7 +1150,7 @@ TEST(BackendCCEVFOpsTest, EmitsStoreWithDefaultCount)
 {
     CapturingCCECodegen codegen(ir::SectionKind::Vector);
     auto tile = MakeTile("tile", ir::DataType::FP32);
-    auto reg = MakeVar("reg", ir::DataType::FP32);
+    auto reg = MakeRegVar("reg", ir::DataType::FP32);
 
     // Default count = 256/4 = 64 for FP32
     ExpectInvoke(codegen, VF_STORE, {"UnalignReg __ureg_st_", "vstus(", "vstas(", "POST_UPDATE", "64"}, {tile, reg});
@@ -1152,7 +1160,7 @@ TEST(BackendCCEVFOpsTest, EmitsStoreRejectsExceedCount)
 {
     CapturingCCECodegen codegen(ir::SectionKind::Vector);
     auto tile = MakeTile("tile", ir::DataType::FP32);
-    auto reg = MakeVar("reg", ir::DataType::FP32);
+    auto reg = MakeRegVar("reg", ir::DataType::FP32);
 
     // FP32 max count = 256/4 = 64; 1000 exceeds the limit
     EXPECT_THROW(Invoke(codegen, VF_STORE, {tile, reg, Int(1000)}), std::exception);
@@ -1166,13 +1174,13 @@ TEST(BackendCCEVFOpsTest, EmitsLoadWithUnifiedPointerType)
 {
     CapturingCCECodegen codegen(ir::SectionKind::Vector);
     auto tile_fp16 = MakeTile("tile_fp16", ir::DataType::FP16);
-    auto fp16_reg = MakeVar("fp16_reg", ir::DataType::FP16);
+    auto fp16_reg = MakeRegVar("fp16_reg", ir::DataType::FP16);
     auto tile_i64 = MakeTile("tile_i64", ir::DataType::INT64);
-    auto i64_reg = MakeVar("i64_reg", ir::DataType::INT64);
+    auto i64_reg = MakeRegVar("i64_reg", ir::DataType::INT64);
     auto tile_u8 = MakeTile("tile_u8", ir::DataType::UINT8);
-    auto u8_reg = MakeVar("u8_reg", ir::DataType::UINT8);
+    auto u8_reg = MakeRegVar("u8_reg", ir::DataType::UINT8);
     auto tile_u64 = MakeTile("tile_u64", ir::DataType::UINT64);
-    auto u64_reg = MakeVar("u64_reg", ir::DataType::UINT64);
+    auto u64_reg = MakeRegVar("u64_reg", ir::DataType::UINT64);
 
     // FP16: vldas and vldus both use the same pointer (native half, no separate int ptr).
     // Value-form: the dst comes from the result target, the call carries [src_ptr, (stride)].
@@ -1231,7 +1239,7 @@ TEST(BackendCCEVFOpsTest, EmitsMaskMemoryAndSpecialRegisterOperations)
 {
     CapturingCCECodegen codegen(ir::SectionKind::Vector);
     auto tile = MakeTile("tile", ir::DataType::UINT32);
-    auto reg = MakeVar("reg", ir::DataType::UINT16);
+    auto reg = MakeRegVar("reg", ir::DataType::UINT16);
     auto mask0 = MakeMaskVar("mask0");
     auto mask1 = MakeMaskVar("mask1");
     auto addr = MakeAddrRegVar("addr");
@@ -1254,7 +1262,7 @@ TEST(BackendCCEVFOpsTest, EmitsMaskMemoryAndSpecialRegisterOperations)
 TEST(BackendCCEVFOpsTest, BitCastEmitsReferenceCastAssignment)
 {
     CapturingCCECodegen codegen(ir::SectionKind::Vector);
-    auto src = MakeVar("src", ir::DataType::FP8E4M3FN);
+    auto src = MakeRegVar("src", ir::DataType::FP8E4M3FN);
 
     // Value-form: the reinterpret cast is emitted as an assignment to the
     // result target register declared by the value-form synthesis.
@@ -1267,17 +1275,17 @@ TEST(BackendCCEVFOpsTest, EmitsB64LoadStoreAndNewCastPaths)
     CapturingCCECodegen codegen(ir::SectionKind::Vector);
     auto tile64 = MakeTile("tile64", ir::DataType::INT64);
     auto tile64u = MakeTile("tile64u", ir::DataType::UINT64);
-    auto i64 = MakeVar("i64", ir::DataType::INT64);
-    auto u64 = MakeVar("u64", ir::DataType::UINT64);
-    auto i32 = MakeVar("i32", ir::DataType::INT32);
-    auto u32 = MakeVar("u32", ir::DataType::UINT32);
-    auto u16 = MakeVar("u16", ir::DataType::UINT16);
-    auto u8 = MakeVar("u8", ir::DataType::UINT8);
-    auto i16 = MakeVar("i16", ir::DataType::INT16);
-    auto i8 = MakeVar("i8", ir::DataType::INT8);
-    auto fp16 = MakeVar("fp16", ir::DataType::FP16);
-    auto fp32 = MakeVar("fp32", ir::DataType::FP32);
-    auto bf16 = MakeVar("bf16", ir::DataType::BF16);
+    auto i64 = MakeRegVar("i64", ir::DataType::INT64);
+    auto u64 = MakeRegVar("u64", ir::DataType::UINT64);
+    auto i32 = MakeRegVar("i32", ir::DataType::INT32);
+    auto u32 = MakeRegVar("u32", ir::DataType::UINT32);
+    auto u16 = MakeRegVar("u16", ir::DataType::UINT16);
+    auto u8 = MakeRegVar("u8", ir::DataType::UINT8);
+    auto i16 = MakeRegVar("i16", ir::DataType::INT16);
+    auto i8 = MakeRegVar("i8", ir::DataType::INT8);
+    auto fp16 = MakeRegVar("fp16", ir::DataType::FP16);
+    auto fp32 = MakeRegVar("fp32", ir::DataType::FP32);
+    auto bf16 = MakeRegVar("bf16", ir::DataType::BF16);
     auto mask = MakeMaskVar("mask");
 
     // B64 load_align with post_update: b32 vlds simulation (RegTensor<uint32_t>&)
@@ -1332,7 +1340,7 @@ TEST(BackendCCEVFOpsTest, EmitsB64LoadStoreAndNewCastPaths)
                  {{"layout", EnumValue(ir::CastLayout::ZERO)}, {"dtype", ir::DataType::INT32}}, "i32");
 
     // INT16→INT4 (s16_to_s4 two-step)
-    auto s4 = MakeVar("s4", ir::DataType::INT4);
+    auto s4 = MakeRegVar("s4", ir::DataType::INT4);
     ExpectInvoke(codegen, VF_ASTYPE,
                  {"vcvt(s4_f16_tmp, i16, mask, ROUND_R, MODE_ZEROING);",
                   "vcvt_f162s4(s4, s4_f16_tmp, mask, ROUND_R, RS_DISABLE, PART_P0, MODE_ZEROING);"},
@@ -1433,14 +1441,14 @@ TEST(BackendCCEVFOpsTest, EmitsB64LoadStoreAndNewCastPaths)
 TEST(BackendCCEVFOpsTest, EmitsB64ArithmeticShiftAndArangeSequences)
 {
     CapturingCCECodegen codegen(ir::SectionKind::Vector);
-    auto dst64 = MakeVar("dst64", ir::DataType::INT64);
-    auto src64a = MakeVar("src64a", ir::DataType::INT64);
-    auto src64b = MakeVar("src64b", ir::DataType::INT64);
-    auto dstu64 = MakeVar("dstu64", ir::DataType::UINT64);
-    auto srcu64 = MakeVar("srcu64", ir::DataType::UINT64);
-    auto i64 = MakeVar("i64", ir::DataType::INT64);
-    auto fp32 = MakeVar("fp32", ir::DataType::FP32);
-    auto mask64 = MakeVar("mask64", ir::DataType::UINT64);
+    auto dst64 = MakeRegVar("dst64", ir::DataType::INT64);
+    auto src64a = MakeRegVar("src64a", ir::DataType::INT64);
+    auto src64b = MakeRegVar("src64b", ir::DataType::INT64);
+    auto dstu64 = MakeRegVar("dstu64", ir::DataType::UINT64);
+    auto srcu64 = MakeRegVar("srcu64", ir::DataType::UINT64);
+    auto i64 = MakeRegVar("i64", ir::DataType::INT64);
+    auto fp32 = MakeRegVar("fp32", ir::DataType::FP32);
+    auto mask64 = MakeMaskVar("mask64", ir::DataType::UINT64);
 
     const Kwargs zeroing = {{"mode", EnumValue(ir::MergeMode::ZEROING)}};
 
@@ -1494,6 +1502,47 @@ TEST(BackendCCEVFOpsTest, EmitsB64ArithmeticShiftAndArangeSequences)
     // Shift right (UINT64): logical u32 hi-half shift (no int32 cast).
     ExpectInvoke(codegen, VF_SHIFT_RIGHT, {"vshrs(dstu64_shift__hid_", "vintlv((RegTensor<uint32_t>&)dstu64"},
                  {srcu64, Int(2), mask64}, zeroing, "dstu64");
+    // Shift right > 32 (INT64): (32 - shift) is negative and vshls only
+    // sign-extends through the int32 view, so the carry must be int32; the hi
+    // half also ORs the lo half's 32 + shift bits (mirrors AscendC
+    // ShiftRightsB64Impl<int64_t>). Regression: 0xFFFFFFFF00000000 instead of -1.
+    ExpectInvoke(
+        codegen, VF_SHIFT_RIGHT,
+        {"vshls((RegTensor<int32_t>&)dst64_shift__carry_, (RegTensor<int32_t>&)dst64_shift_s_hi_",
+         "vshrs(dst64_shift__hi_carry_, dst64_shift_s_lo_, (int16_t)(32 + (33))", "vintlv((RegTensor<uint32_t>&)dst64"},
+        {src64a, Int(33), mask64}, zeroing, "dst64");
+    // Shift right > 32 (UINT64): the carry stays logical u32; the same 32 + shift
+    // term lands in the hi half.
+    ExpectInvoke(codegen, VF_SHIFT_RIGHT,
+                 {"vshls(dstu64_shift__carry_, dstu64_shift_s_hi_",
+                  "vshrs(dstu64_shift__hi_carry_, dstu64_shift_s_lo_, (int16_t)(32 + (33))",
+                  "vintlv((RegTensor<uint32_t>&)dstu64"},
+                 {srcu64, Int(33), mask64}, zeroing, "dstu64");
+    // Shift right 32 (INT64): boundary case; the carry shift becomes 0 and the
+    // hi half is the sign fill.
+    ExpectInvoke(
+        codegen, VF_SHIFT_RIGHT,
+        {"vshls((RegTensor<int32_t>&)dst64_shift__carry_, (RegTensor<int32_t>&)dst64_shift_s_hi_",
+         "vshrs(dst64_shift__hi_carry_, dst64_shift_s_lo_, (int16_t)(32 + (32))", "vintlv((RegTensor<uint32_t>&)dst64"},
+        {src64a, Int(32), mask64}, zeroing, "dst64");
+    // Shift right 63 (INT64): maximum shift; both halves are sign fill.
+    ExpectInvoke(
+        codegen, VF_SHIFT_RIGHT,
+        {"vshls((RegTensor<int32_t>&)dst64_shift__carry_, (RegTensor<int32_t>&)dst64_shift_s_hi_",
+         "vshrs(dst64_shift__hi_carry_, dst64_shift_s_lo_, (int16_t)(32 + (63))", "vintlv((RegTensor<uint32_t>&)dst64"},
+        {src64a, Int(63), mask64}, zeroing, "dst64");
+    // Shift right 32 (UINT64): boundary case on the logical path.
+    ExpectInvoke(codegen, VF_SHIFT_RIGHT,
+                 {"vshls(dstu64_shift__carry_, dstu64_shift_s_hi_",
+                  "vshrs(dstu64_shift__hi_carry_, dstu64_shift_s_lo_, (int16_t)(32 + (32))",
+                  "vintlv((RegTensor<uint32_t>&)dstu64"},
+                 {srcu64, Int(32), mask64}, zeroing, "dstu64");
+    // Shift right 63 (UINT64): maximum shift on the logical path.
+    ExpectInvoke(codegen, VF_SHIFT_RIGHT,
+                 {"vshls(dstu64_shift__carry_, dstu64_shift_s_hi_",
+                  "vshrs(dstu64_shift__hi_carry_, dstu64_shift_s_lo_, (int16_t)(32 + (63))",
+                  "vintlv((RegTensor<uint32_t>&)dstu64"},
+                 {srcu64, Int(63), mask64}, zeroing, "dstu64");
 
     // Cast: FP32->INT64 cross-width uses the 7-arg vcvt (ROUND, RS, PART, MODE).
     ExpectInvoke(codegen, VF_ASTYPE, {"vcvt(i64, fp32, mask64, ROUND_R, RS_DISABLE, PART_EVEN, MODE_ZEROING);"},
@@ -1520,14 +1569,14 @@ TEST(BackendCCEVFOpsTest, EmitsB64ArithmeticShiftAndArangeSequences)
 TEST(BackendCCEVFOpsTest, EmitsB64DivReduceAndReluSequences)
 {
     CapturingCCECodegen codegen(ir::SectionKind::Vector);
-    auto dst64 = MakeVar("dst64", ir::DataType::INT64);
-    auto src64a = MakeVar("src64a", ir::DataType::INT64);
-    auto src64b = MakeVar("src64b", ir::DataType::INT64);
-    auto dstu64 = MakeVar("dstu64", ir::DataType::UINT64);
-    auto srcu64a = MakeVar("srcu64a", ir::DataType::UINT64);
-    auto srcu64b = MakeVar("srcu64b", ir::DataType::UINT64);
-    auto mask64 = MakeVar("mask64", ir::DataType::UINT64);
-    auto mask = MakeVar("mask", ir::DataType::UINT32);
+    auto dst64 = MakeRegVar("dst64", ir::DataType::INT64);
+    auto src64a = MakeRegVar("src64a", ir::DataType::INT64);
+    auto src64b = MakeRegVar("src64b", ir::DataType::INT64);
+    auto dstu64 = MakeRegVar("dstu64", ir::DataType::UINT64);
+    auto srcu64a = MakeRegVar("srcu64a", ir::DataType::UINT64);
+    auto srcu64b = MakeRegVar("srcu64b", ir::DataType::UINT64);
+    auto mask64 = MakeMaskVar("mask64", ir::DataType::UINT64);
+    auto mask = MakeMaskVar("mask", ir::DataType::UINT32);
 
     const Kwargs zeroing = {{"mode", EnumValue(ir::MergeMode::ZEROING)}};
 
@@ -1558,10 +1607,12 @@ TEST(BackendCCEVFOpsTest, EmitsB64DivReduceAndReluSequences)
     ExpectInvoke(codegen, VF_REDUCE_MAX,
                  {"ppack(dst64_b64rm_pm, mask, LOWER)", "vcmax((RegTensor<int32_t>&)dst64_b64rm_hir_",
                   "vdup(dst64_b64rm_bc_, dst64_b64rm_hir_, dst64_b64rm_pm, POS_LOWEST, MODE_ZEROING);",
-                  "vcmp_eq(dst64_b64rm_eqm_", "vcmax(dst64_b64rm_lor_", "vintlv((RegTensor<uint32_t>&)dst64"},
+                  "vcmp_eq(dst64_b64rm_eqm_", "vcmax(dst64_b64rm_lor_", "vintlv((RegTensor<uint32_t>&)dst64",
+                  "pset_b32(PAT_VL1)", "vand("},
                  {src64a, mask}, {}, "dst64");
     ExpectInvoke(codegen, VF_REDUCE_MIN,
-                 {"vcmin((RegTensor<int32_t>&)dst64_b64rm_hir_", "vcmp_eq(dst64_b64rm_eqm_", "vcmin(dst64_b64rm_lor_"},
+                 {"vcmin((RegTensor<int32_t>&)dst64_b64rm_hir_", "vcmp_eq(dst64_b64rm_eqm_", "vcmin(dst64_b64rm_lor_",
+                  "pset_b32(PAT_VL1)", "vand("},
                  {src64a, mask}, {}, "dst64");
 
     // Relu (INT64): ppack mask + hi/lo two-stage compare vs scalar(0) + vsel +
@@ -1581,15 +1632,15 @@ TEST(BackendCCEVFOpsTest, EmitsB64DivReduceAndReluSequences)
 TEST(BackendCCEVFOpsTest, EmitsB64SelectCompareAndMiscSequences)
 {
     CapturingCCECodegen codegen(ir::SectionKind::Vector);
-    auto dst64 = MakeVar("dst64", ir::DataType::INT64);
-    auto dst64b = MakeVar("dst64b", ir::DataType::INT64);
+    auto dst64 = MakeRegVar("dst64", ir::DataType::INT64);
+    auto dst64b = MakeRegVar("dst64b", ir::DataType::INT64);
     auto src64a = MakeRegVar("src64a", ir::DataType::INT64);
     auto src64b = MakeRegVar("src64b", ir::DataType::INT64);
     auto src64u = MakeRegVar("src64u", ir::DataType::UINT64);
-    auto dst64u = MakeVar("dst64u", ir::DataType::UINT64);
-    auto cmp_dst = MakeVar("cmp_dst", ir::DataType::INT64);
-    auto mask64 = MakeVar("mask64", ir::DataType::UINT64);
-    auto mask = MakeVar("mask", ir::DataType::UINT32);
+    auto dst64u = MakeRegVar("dst64u", ir::DataType::UINT64);
+    auto cmp_dst = MakeRegVar("cmp_dst", ir::DataType::INT64);
+    auto mask64 = MakeMaskVar("mask64", ir::DataType::UINT64);
+    auto mask = MakeMaskVar("mask", ir::DataType::UINT32);
     auto int64RegPair = std::make_shared<const ir::TupleType>(
         std::vector<ir::TypePtr>{src64a->GetType(), src64a->GetType()});
 
@@ -1666,7 +1717,7 @@ TEST(BackendCCEVFOpsTest, LoadAlignDataBlockRequiresMaskRegNotOffset)
 {
     CapturingCCECodegen codegen(ir::SectionKind::Vector);
     auto tile = MakeTile("tile", ir::DataType::FP16);
-    auto fp16 = MakeVar("fp16", ir::DataType::FP16);
+    auto fp16 = MakeRegVar("fp16", ir::DataType::FP16);
 
     // DataBlock mode with integer offset instead of mask → should reject
     EXPECT_ANY_THROW(Invoke(codegen, VF_LOAD_ALIGN, {tile, Int(0)},
@@ -1677,7 +1728,7 @@ TEST(BackendCCEVFOpsTest, LoadAlignDataBlockRejectsNonMaskVar)
 {
     CapturingCCECodegen codegen(ir::SectionKind::Vector);
     auto tile = MakeTile("tile", ir::DataType::FP16);
-    auto fp16 = MakeVar("fp16", ir::DataType::FP16);
+    auto fp16 = MakeRegVar("fp16", ir::DataType::FP16);
 
     // DataBlock mode with a RegTensor (not MaskReg) as args[1] → should reject
     EXPECT_ANY_THROW(Invoke(codegen, VF_LOAD_ALIGN, {tile, fp16},
@@ -1700,7 +1751,7 @@ TEST(BackendCCEVFOpsTest, LoadAlignSingleDstRejectsDintlvDist)
 {
     CapturingCCECodegen codegen(ir::SectionKind::Vector);
     auto tile = MakeTile("tile", ir::DataType::FP16);
-    auto fp16 = MakeVar("fp16", ir::DataType::FP16);
+    auto fp16 = MakeRegVar("fp16", ir::DataType::FP16);
 
     // Single-dst load_align with DINTLV_B16 dist → should reject
     // (use dst0, dst1 = vf.load_align(...DINTLV...)).
@@ -1712,8 +1763,8 @@ TEST(BackendCCEVFOpsTest, LoadAlign4ArgRejectsNonDintlvDist)
 {
     CapturingCCECodegen codegen(ir::SectionKind::Vector);
     auto tile = MakeTile("tile", ir::DataType::FP16);
-    auto fp16 = MakeVar("fp16", ir::DataType::FP16);
-    auto fp16b = MakeVar("fp16b", ir::DataType::FP16);
+    auto fp16 = MakeRegVar("fp16", ir::DataType::FP16);
+    auto fp16b = MakeRegVar("fp16b", ir::DataType::FP16);
 
     // DINTLV requires a 2-element tuple target; a single-register target rejects.
     EXPECT_ANY_THROW(Invoke(codegen, VF_LOAD_ALIGN, {tile, Int(0)}, {{"dist", EnumValue(ir::LoadDist::DINTLV_B16)}},
@@ -1737,7 +1788,7 @@ TEST(BackendCCEVFOpsTest, StoreAlignDataBlockRejectsNonMaskArg)
 {
     CapturingCCECodegen codegen(ir::SectionKind::Vector);
     auto tile = MakeTile("tile", ir::DataType::FP16);
-    auto fp16 = MakeVar("fp16", ir::DataType::FP16);
+    auto fp16 = MakeRegVar("fp16", ir::DataType::FP16);
 
     // DataBlock mode with RegTensor (not MaskReg) as args[2] → should reject
     EXPECT_ANY_THROW(Invoke(codegen, VF_STORE_ALIGN, {tile, fp16, fp16},
@@ -1748,8 +1799,8 @@ TEST(BackendCCEVFOpsTest, StoreAlignIntlvRejectsNonMaskArg3)
 {
     CapturingCCECodegen codegen(ir::SectionKind::Vector);
     auto tile = MakeTile("tile", ir::DataType::FP16);
-    auto fp16 = MakeVar("fp16", ir::DataType::FP16);
-    auto fp16b = MakeVar("fp16b", ir::DataType::FP16);
+    auto fp16 = MakeRegVar("fp16", ir::DataType::FP16);
+    auto fp16b = MakeRegVar("fp16b", ir::DataType::FP16);
 
     // INTLV mode with RegTensor (not MaskReg) as args[3] → should reject
     EXPECT_ANY_THROW(
@@ -1760,8 +1811,8 @@ TEST(BackendCCEVFOpsTest, StoreAlign4ArgNonIntlvRejectsRegArg)
 {
     CapturingCCECodegen codegen(ir::SectionKind::Vector);
     auto tile = MakeTile("tile", ir::DataType::FP16);
-    auto fp16 = MakeVar("fp16", ir::DataType::FP16);
-    auto fp16b = MakeVar("fp16b", ir::DataType::FP16);
+    auto fp16 = MakeRegVar("fp16", ir::DataType::FP16);
+    auto fp16b = MakeRegVar("fp16b", ir::DataType::FP16);
 
     // 4-arg non-INTLV, non-post_update with RegTensor as args[2] → should reject
     EXPECT_ANY_THROW(Invoke(codegen, VF_STORE_ALIGN, {tile, fp16, fp16b, fp16}));
@@ -1771,7 +1822,7 @@ TEST(BackendCCEVFOpsTest, StoreAlignPostUpdateAccepts4Args)
 {
     CapturingCCECodegen codegen(ir::SectionKind::Vector);
     auto tile = MakeTile("tile", ir::DataType::INT64);
-    auto i64 = MakeVar("i64", ir::DataType::INT64);
+    auto i64 = MakeRegVar("i64", ir::DataType::INT64);
     auto mask = MakeMaskVar("mask");
 
     // 4-arg post_update path (dst, src, mask, stride) → should succeed
@@ -1782,7 +1833,7 @@ TEST(BackendCCEVFOpsTest, StoreAlignExplicitNormDistExpandsToWidthQualified)
 {
     CapturingCCECodegen codegen(ir::SectionKind::Vector);
     auto tile = MakeTile("tile", ir::DataType::FP32);
-    auto fp32 = MakeVar("fp32", ir::DataType::FP32);
+    auto fp32 = MakeRegVar("fp32", ir::DataType::FP32);
     auto mask = MakeMaskVar("mask");
 
     auto emitted = Invoke(codegen, VF_STORE_ALIGN, {tile, fp32, mask}, {{"dist", EnumValue(ir::StoreDist::NORM)}});
@@ -1795,8 +1846,8 @@ TEST(BackendCCEVFOpsTest, StoreAlignExplicitWidthQualifiedDist)
 {
     CapturingCCECodegen codegen(ir::SectionKind::Vector);
     auto tile = MakeTile("tile", ir::DataType::FP16);
-    auto fp16 = MakeVar("fp16", ir::DataType::FP16);
-    auto fp16b = MakeVar("fp16b", ir::DataType::FP16);
+    auto fp16 = MakeRegVar("fp16", ir::DataType::FP16);
+    auto fp16b = MakeRegVar("fp16b", ir::DataType::FP16);
     auto mask = MakeMaskVar("mask");
 
     // Width-qualified dists select the granularity explicitly and are not
@@ -1828,8 +1879,8 @@ TEST(BackendCCEVFOpsTest, StoreAlignAddrRegHonorsDist)
     CapturingCCECodegen codegen(ir::SectionKind::Vector);
     auto tile = MakeTile("tile", ir::DataType::FP16);
     auto tile64 = MakeTile("tile64", ir::DataType::INT64);
-    auto fp16 = MakeVar("fp16", ir::DataType::FP16);
-    auto i64 = MakeVar("i64", ir::DataType::INT64);
+    auto fp16 = MakeRegVar("fp16", ir::DataType::FP16);
+    auto i64 = MakeRegVar("i64", ir::DataType::INT64);
     auto mask = MakeMaskVar("mask");
     auto addr = MakeAddrRegVar("addr");
 
@@ -1856,10 +1907,10 @@ TEST(BackendCCEVFOpsTest, LoadUnalignB64SimAndSqueezeDstWhitelist)
 {
     CapturingCCECodegen codegen(ir::SectionKind::Vector);
     auto tile64 = MakeTile("tile64", ir::DataType::INT64);
-    auto fp16 = MakeVar("fp16", ir::DataType::FP16);
-    auto bf16 = MakeVar("bf16", ir::DataType::BF16);
-    auto i64 = MakeVar("i64", ir::DataType::INT64);
-    auto mask = MakeVar("mask", ir::DataType::UINT32);
+    auto fp16 = MakeRegVar("fp16", ir::DataType::FP16);
+    auto bf16 = MakeRegVar("bf16", ir::DataType::BF16);
+    auto i64 = MakeRegVar("i64", ir::DataType::INT64);
+    auto mask = MakeMaskVar("mask", ir::DataType::UINT32);
     auto ureg = MakeUnalignRegVar("ureg");
 
     // load_unalign b64 with stride: simulated as uint32_t with stride*2
@@ -1874,10 +1925,10 @@ TEST(BackendCCEVFOpsTest, LoadAlignDualDstWidthAndB64Dist)
     CapturingCCECodegen codegen(ir::SectionKind::Vector);
     auto tile = MakeTile("tile", ir::DataType::FP16);
     auto tile64 = MakeTile("tile64", ir::DataType::INT64);
-    auto fp16 = MakeVar("fp16", ir::DataType::FP16);
-    auto bf16 = MakeVar("bf16", ir::DataType::BF16);
-    auto i64 = MakeVar("i64", ir::DataType::INT64);
-    auto u32 = MakeVar("u32", ir::DataType::UINT32);
+    auto fp16 = MakeRegVar("fp16", ir::DataType::FP16);
+    auto bf16 = MakeRegVar("bf16", ir::DataType::BF16);
+    auto i64 = MakeRegVar("i64", ir::DataType::INT64);
+    auto u32 = MakeRegVar("u32", ir::DataType::UINT32);
 
     // 4-arg (de-interleave) form: dst1 is loaded at dst0's element width, so a
     // dst0/dst1 bit width mismatch is rejected
@@ -1899,8 +1950,8 @@ TEST(BackendCCEVFOpsTest, RejectsDistOutsideOpEnum)
 {
     CapturingCCECodegen codegen(ir::SectionKind::Vector);
     auto tile = MakeTile("tile", ir::DataType::FP16);
-    auto fp16 = MakeVar("fp16", ir::DataType::FP16);
-    auto mask = MakeVar("mask", ir::DataType::UINT32);
+    auto fp16 = MakeRegVar("fp16", ir::DataType::FP16);
+    auto mask = MakeMaskVar("mask", ir::DataType::UINT32);
 
     // The dist kwarg is type-erased to int at the Python/C++ boundary, so the
     // backend validates that the value is a valid enumerator of the op's own
@@ -1927,10 +1978,10 @@ TEST(BackendCCEVFOpsTest, RejectsAstypeUint64)
 {
     CapturingCCECodegen codegen(ir::SectionKind::Vector);
     auto tile = MakeTile("tile", ir::DataType::FP32);
-    auto u64 = MakeVar("u64", ir::DataType::UINT64);
-    auto f32 = MakeVar("f32", ir::DataType::FP32);
-    auto i64 = MakeVar("i64", ir::DataType::INT64);
-    auto mask = MakeVar("mask", ir::DataType::UINT32);
+    auto u64 = MakeRegVar("u64", ir::DataType::UINT64);
+    auto f32 = MakeRegVar("f32", ir::DataType::FP32);
+    auto i64 = MakeRegVar("i64", ir::DataType::INT64);
+    auto mask = MakeMaskVar("mask", ir::DataType::UINT32);
 
     // vcvt has no uint64 overloads, and the AscendC Cast micro instruction
     // doesn't support uint64 either — reject early instead of failing late
@@ -1944,7 +1995,7 @@ TEST(BackendCCEVFOpsTest, StoreAlignInt64NormalStoreEmitsB32Simulation)
 {
     CapturingCCECodegen codegen(ir::SectionKind::Vector);
     auto tile = MakeTile("tile", ir::DataType::INT64);
-    auto i64 = MakeVar("i64", ir::DataType::INT64);
+    auto i64 = MakeRegVar("i64", ir::DataType::INT64);
     auto mask = MakeMaskVar("mask");
 
     auto emitted = Invoke(codegen, VF_STORE_ALIGN, {tile, i64, mask});
@@ -1956,7 +2007,7 @@ TEST(BackendCCEVFOpsTest, StoreAlignInt64PostUpdateEmitsB32Simulation)
 {
     CapturingCCECodegen codegen(ir::SectionKind::Vector);
     auto tile = MakeTile("tile", ir::DataType::INT64);
-    auto i64 = MakeVar("i64", ir::DataType::INT64);
+    auto i64 = MakeRegVar("i64", ir::DataType::INT64);
     auto mask = MakeMaskVar("mask");
 
     auto emitted = Invoke(codegen, VF_STORE_ALIGN, {tile, i64, mask, Int(2)}, {{"post_update", true}});
@@ -1968,7 +2019,7 @@ TEST(BackendCCEVFOpsTest, StoreAlignRejectsTooFewArgs)
 {
     CapturingCCECodegen codegen(ir::SectionKind::Vector);
     auto tile = MakeTile("tile", ir::DataType::FP16);
-    auto fp16 = MakeVar("fp16", ir::DataType::FP16);
+    auto fp16 = MakeRegVar("fp16", ir::DataType::FP16);
 
     // Only 2 args (dst_ptr, src_reg) without MaskReg src → should reject
     EXPECT_ANY_THROW(Invoke(codegen, VF_STORE_ALIGN, {tile, fp16}));
@@ -1990,9 +2041,9 @@ TEST(BackendCCEVFOpsTest, CoercesFloatScalarToInt64Minimum)
 TEST(BackendCCEVFOpsTest, CoercesFloatScalarToIntForInt32Src)
 {
     CapturingCCECodegen codegen(ir::SectionKind::Vector);
-    auto i32_dst = MakeVar("i32_dst", ir::DataType::INT32);
-    auto i32_src = MakeVar("i32_src", ir::DataType::INT32);
-    auto mask = MakeVar("mask", ir::DataType::UINT32);
+    auto i32_dst = MakeRegVar("i32_dst", ir::DataType::INT32);
+    auto i32_src = MakeRegVar("i32_src", ir::DataType::INT32);
+    auto mask = MakeMaskVar("mask", ir::DataType::UINT32);
     const Kwargs zeroing = {{"mode", EnumValue(ir::MergeMode::ZEROING)}};
 
     // Float 3.5 should be truncated to 3 in the emitted code, not "3.500000"
@@ -2009,13 +2060,13 @@ TEST(BackendCCEVFOpsTest, CoercesFloatScalarToIntForInt32Src)
 TEST(BackendCCEVFOpsTest, CoercesFloatScalarForUintAndInt16)
 {
     CapturingCCECodegen codegen(ir::SectionKind::Vector);
-    auto u16_dst = MakeVar("u16_dst", ir::DataType::UINT16);
-    auto u16_src = MakeVar("u16_src", ir::DataType::UINT16);
-    auto u32_dst = MakeVar("u32_dst", ir::DataType::UINT32);
-    auto u32_src = MakeVar("u32_src", ir::DataType::UINT32);
-    auto i16_dst = MakeVar("i16_dst", ir::DataType::INT16);
-    auto i16_src = MakeVar("i16_src", ir::DataType::INT16);
-    auto mask = MakeVar("mask", ir::DataType::UINT32);
+    auto u16_dst = MakeRegVar("u16_dst", ir::DataType::UINT16);
+    auto u16_src = MakeRegVar("u16_src", ir::DataType::UINT16);
+    auto u32_dst = MakeRegVar("u32_dst", ir::DataType::UINT32);
+    auto u32_src = MakeRegVar("u32_src", ir::DataType::UINT32);
+    auto i16_dst = MakeRegVar("i16_dst", ir::DataType::INT16);
+    auto i16_src = MakeRegVar("i16_src", ir::DataType::INT16);
+    auto mask = MakeMaskVar("mask", ir::DataType::UINT32);
     const Kwargs zeroing = {{"mode", EnumValue(ir::MergeMode::ZEROING)}};
 
     // UINT16: 3.5→3, emitted with "u" suffix
@@ -2031,9 +2082,9 @@ TEST(BackendCCEVFOpsTest, CoercesFloatScalarForUintAndInt16)
 TEST(BackendCCEVFOpsTest, DoesNotCoerceForFloatSrc)
 {
     CapturingCCECodegen codegen(ir::SectionKind::Vector);
-    auto fp32_dst = MakeVar("fp32_dst", ir::DataType::FP32);
-    auto fp32_src = MakeVar("fp32_src", ir::DataType::FP32);
-    auto mask = MakeVar("mask", ir::DataType::UINT32);
+    auto fp32_dst = MakeRegVar("fp32_dst", ir::DataType::FP32);
+    auto fp32_src = MakeRegVar("fp32_src", ir::DataType::FP32);
+    auto mask = MakeMaskVar("mask", ir::DataType::UINT32);
     const Kwargs zeroing = {{"mode", EnumValue(ir::MergeMode::ZEROING)}};
 
     // FP32 src: float scalar should NOT be coerced — stays as float literal
@@ -2046,9 +2097,9 @@ TEST(BackendCCEVFOpsTest, DoesNotCoerceForFloatSrc)
 TEST(BackendCCEVFOpsTest, MulsAcceptsInt64ScalarConvertedToSrcType)
 {
     CapturingCCECodegen codegen(ir::SectionKind::Vector);
-    auto i32_dst = MakeVar("i32_dst", ir::DataType::INT32);
-    auto i32_src = MakeVar("i32_src", ir::DataType::INT32);
-    auto mask = MakeVar("mask", ir::DataType::UINT32);
+    auto i32_dst = MakeRegVar("i32_dst", ir::DataType::INT32);
+    auto i32_src = MakeRegVar("i32_src", ir::DataType::INT32);
+    auto mask = MakeMaskVar("mask", ir::DataType::UINT32);
     const Kwargs zeroing = {{"mode", EnumValue(ir::MergeMode::ZEROING)}};
 
     ExpectInvoke(codegen, VF_MULS, {"vmuls("}, {i32_src, Int(3), mask}, zeroing, "i32_dst");
@@ -2057,9 +2108,9 @@ TEST(BackendCCEVFOpsTest, MulsAcceptsInt64ScalarConvertedToSrcType)
 TEST(BackendCCEVFOpsTest, MulsRejectsUnlistedIntTypes)
 {
     CapturingCCECodegen codegen(ir::SectionKind::Vector);
-    auto i8_src = MakeVar("i8_src", ir::DataType::INT8);
-    auto u8_src = MakeVar("u8_src", ir::DataType::UINT8);
-    auto mask = MakeVar("mask", ir::DataType::UINT32);
+    auto i8_src = MakeRegVar("i8_src", ir::DataType::INT8);
+    auto u8_src = MakeRegVar("u8_src", ir::DataType::UINT8);
+    auto mask = MakeMaskVar("mask", ir::DataType::UINT32);
     const Kwargs zeroing = {{"mode", EnumValue(ir::MergeMode::ZEROING)}};
 
     // INT8/UINT8 src not in the supported type list (b16/b32/b64 int + FP16/FP32)
@@ -2071,9 +2122,9 @@ TEST(BackendCCEVFOpsTest, MulsRejectsUnlistedIntTypes)
 TEST(BackendCCEVFOpsTest, CompareScalarCoercesFloatToInt)
 {
     CapturingCCECodegen codegen(ir::SectionKind::Vector);
-    auto i32_dst = MakeVar("i32_dst", ir::DataType::UINT32);
-    auto i32_src = MakeVar("i32_src", ir::DataType::INT32);
-    auto mask = MakeVar("mask", ir::DataType::UINT32);
+    auto i32_dst = MakeRegVar("i32_dst", ir::DataType::UINT32);
+    auto i32_src = MakeRegVar("i32_src", ir::DataType::INT32);
+    auto mask = MakeMaskVar("mask", ir::DataType::UINT32);
 
     // vcmps_eq with INT32 src + float 3.5 scalar → should emit "3" not "3.500000"
     ExpectInvoke(codegen, VF_EQ, {"vcmps_eq("}, {i32_src, Float(3.5), mask}, {}, "i32_dst");
@@ -2086,7 +2137,7 @@ TEST(BackendCCEVFOpsTest, StoreAlignAcceptsCompatibleIntDtypes)
 {
     CapturingCCECodegen codegen(ir::SectionKind::Vector);
     auto tile_i32 = MakeTile("tile_i32", ir::DataType::INT32);
-    auto u32_reg = MakeVar("u32_reg", ir::DataType::UINT32);
+    auto u32_reg = MakeRegVar("u32_reg", ir::DataType::UINT32);
     auto mask = MakeMaskVar("mask");
 
     // INT32 dst + UINT32 src: GetUBufPtr casts dst pointer to src type
@@ -2096,9 +2147,9 @@ TEST(BackendCCEVFOpsTest, StoreAlignAcceptsCompatibleIntDtypes)
 TEST(BackendCCEVFOpsTest, AxpyAcceptsInt64Scalar)
 {
     CapturingCCECodegen codegen(ir::SectionKind::Vector);
-    auto i64_dst = MakeVar("i64_dst", ir::DataType::INT64);
-    auto i64_src = MakeVar("i64_src", ir::DataType::INT64);
-    auto mask = MakeVar("mask", ir::DataType::UINT32);
+    auto i64_dst = MakeRegVar("i64_dst", ir::DataType::INT64);
+    auto i64_src = MakeRegVar("i64_src", ir::DataType::INT64);
+    auto mask = MakeMaskVar("mask", ir::DataType::UINT32);
     const Kwargs zeroing = {{"mode", EnumValue(ir::MergeMode::ZEROING)}};
 
     // Python int 2 → ConstInt(INT64) → allowed for axpy. B64 axpy lowers to
@@ -2114,9 +2165,9 @@ TEST(BackendCCEVFOpsTest, AxpyAcceptsInt64Scalar)
 TEST(BackendCCEVFOpsTest, AxpyCoercesFloatScalarToInt64)
 {
     CapturingCCECodegen codegen(ir::SectionKind::Vector);
-    auto i64_dst = MakeVar("i64_dst", ir::DataType::INT64);
-    auto i64_src = MakeVar("i64_src", ir::DataType::INT64);
-    auto mask = MakeVar("mask", ir::DataType::UINT32);
+    auto i64_dst = MakeRegVar("i64_dst", ir::DataType::INT64);
+    auto i64_src = MakeRegVar("i64_src", ir::DataType::INT64);
+    auto mask = MakeMaskVar("mask", ir::DataType::UINT32);
     const Kwargs zeroing = {{"mode", EnumValue(ir::MergeMode::ZEROING)}};
 
     // INT64 src + float 3.5 → coerced to int 3 in the b64 scalar broadcast
@@ -2129,8 +2180,8 @@ TEST(BackendCCEVFOpsTest, StoreAlignAddrRegRejectsNonMaskArg2)
 {
     CapturingCCECodegen codegen(ir::SectionKind::Vector);
     auto tile = MakeTile("tile", ir::DataType::FP16);
-    auto fp16 = MakeVar("fp16", ir::DataType::FP16);
-    auto fp16b = MakeVar("fp16b", ir::DataType::FP16);
+    auto fp16 = MakeRegVar("fp16", ir::DataType::FP16);
+    auto fp16b = MakeRegVar("fp16b", ir::DataType::FP16);
 
     // AddrReg path: 4 args with RegTensor (not MaskReg) as args[2] → reject
     EXPECT_ANY_THROW(Invoke(codegen, VF_STORE_ALIGN, {tile, fp16, fp16b, fp16b}));
@@ -2143,9 +2194,9 @@ TEST(BackendCCEVFOpsTest, StoreAlignAddrRegRejectsNonMaskArg2)
 TEST(BackendCCEVFOpsTest, ReduceSumInt16EmitsInt32AccumulatorCast)
 {
     CapturingCCECodegen codegen(ir::SectionKind::Vector);
-    auto i16_dst = MakeVar("i16_dst", ir::DataType::INT16);
-    auto i16_src = MakeVar("i16_src", ir::DataType::INT16);
-    auto mask = MakeVar("mask", ir::DataType::UINT32);
+    auto i16_dst = MakeRegVar("i16_dst", ir::DataType::INT16);
+    auto i16_src = MakeRegVar("i16_src", ir::DataType::INT16);
+    auto mask = MakeMaskVar("mask", ir::DataType::UINT32);
 
     // INT16 src: vcadd requires 32-bit accumulator, dst cast to RegTensor<int32_t>&
     ExpectInvoke(codegen, VF_REDUCE_SUM, {"vcadd(", "RegTensor<int32_t>&"}, {i16_src, mask}, {}, "i16_dst");
@@ -2154,9 +2205,9 @@ TEST(BackendCCEVFOpsTest, ReduceSumInt16EmitsInt32AccumulatorCast)
 TEST(BackendCCEVFOpsTest, ReduceSumUint16EmitsUint32AccumulatorCast)
 {
     CapturingCCECodegen codegen(ir::SectionKind::Vector);
-    auto u16_dst = MakeVar("u16_dst", ir::DataType::UINT16);
-    auto u16_src = MakeVar("u16_src", ir::DataType::UINT16);
-    auto mask = MakeVar("mask", ir::DataType::UINT32);
+    auto u16_dst = MakeRegVar("u16_dst", ir::DataType::UINT16);
+    auto u16_src = MakeRegVar("u16_src", ir::DataType::UINT16);
+    auto mask = MakeMaskVar("mask", ir::DataType::UINT32);
 
     // UINT16 src: dst cast to RegTensor<uint32_t>&
     ExpectInvoke(codegen, VF_REDUCE_SUM, {"vcadd(", "RegTensor<uint32_t>&"}, {u16_src, mask}, {}, "u16_dst");
@@ -2165,9 +2216,9 @@ TEST(BackendCCEVFOpsTest, ReduceSumUint16EmitsUint32AccumulatorCast)
 TEST(BackendCCEVFOpsTest, ReduceSumInt32NoCast)
 {
     CapturingCCECodegen codegen(ir::SectionKind::Vector);
-    auto i32_dst = MakeVar("i32_dst", ir::DataType::INT32);
-    auto i32_src = MakeVar("i32_src", ir::DataType::INT32);
-    auto mask = MakeVar("mask", ir::DataType::UINT32);
+    auto i32_dst = MakeRegVar("i32_dst", ir::DataType::INT32);
+    auto i32_src = MakeRegVar("i32_src", ir::DataType::INT32);
+    auto mask = MakeMaskVar("mask", ir::DataType::UINT32);
 
     // INT32 src: same-type, no cast needed
     auto emitted = Invoke(codegen, VF_REDUCE_SUM, {i32_src, mask}, {}, "i32_dst");
@@ -2178,9 +2229,9 @@ TEST(BackendCCEVFOpsTest, ReduceSumInt32NoCast)
 TEST(BackendCCEVFOpsTest, ReduceSumFp32NoCast)
 {
     CapturingCCECodegen codegen(ir::SectionKind::Vector);
-    auto fp32_dst = MakeVar("fp32_dst", ir::DataType::FP32);
-    auto fp32_src = MakeVar("fp32_src", ir::DataType::FP32);
-    auto mask = MakeVar("mask", ir::DataType::UINT32);
+    auto fp32_dst = MakeRegVar("fp32_dst", ir::DataType::FP32);
+    auto fp32_src = MakeRegVar("fp32_src", ir::DataType::FP32);
+    auto mask = MakeMaskVar("mask", ir::DataType::UINT32);
 
     auto emitted = Invoke(codegen, VF_REDUCE_SUM, {fp32_src, mask}, {}, "fp32_dst");
     ExpectContains(emitted, {"vcadd("});
@@ -2190,9 +2241,9 @@ TEST(BackendCCEVFOpsTest, ReduceSumFp32NoCast)
 TEST(BackendCCEVFOpsTest, ReduceSumDatablockInt16NoCast)
 {
     CapturingCCECodegen codegen(ir::SectionKind::Vector);
-    auto i16_dst = MakeVar("i16_dst", ir::DataType::INT16);
-    auto i16_src = MakeVar("i16_src", ir::DataType::INT16);
-    auto mask = MakeVar("mask", ir::DataType::UINT32);
+    auto i16_dst = MakeRegVar("i16_dst", ir::DataType::INT16);
+    auto i16_src = MakeRegVar("i16_src", ir::DataType::INT16);
+    auto mask = MakeMaskVar("mask", ir::DataType::UINT32);
 
     // Datablock mode uses vcgadd which supports INT16 same-type, no cast needed
     auto emitted = Invoke(codegen, VF_REDUCE_SUM, {i16_src, mask}, {{"datablock", true}}, "i16_dst");
@@ -2204,9 +2255,9 @@ TEST(BackendCCEVFOpsTest, ReduceSumDatablockInt16NoCast)
 TEST(BackendCCEVFOpsTest, ReduceSumAcceptsInt64)
 {
     CapturingCCECodegen codegen(ir::SectionKind::Vector);
-    auto i64_dst = MakeVar("i64_dst", ir::DataType::INT64);
-    auto i64_src = MakeVar("i64_src", ir::DataType::INT64);
-    auto mask = MakeVar("mask", ir::DataType::UINT32);
+    auto i64_dst = MakeRegVar("i64_dst", ir::DataType::INT64);
+    auto i64_src = MakeRegVar("i64_src", ir::DataType::INT64);
+    auto mask = MakeMaskVar("mask", ir::DataType::UINT32);
 
     // B64 sum lowers to the 16-bit carry decomposition (no native b64 vcadd).
     ExpectInvoke(codegen, VF_REDUCE_SUM,
@@ -2218,9 +2269,9 @@ TEST(BackendCCEVFOpsTest, ReduceSumAcceptsInt64)
 TEST(BackendCCEVFOpsTest, ReduceSumAcceptsUint64)
 {
     CapturingCCECodegen codegen(ir::SectionKind::Vector);
-    auto u64_dst = MakeVar("u64_dst", ir::DataType::UINT64);
-    auto u64_src = MakeVar("u64_src", ir::DataType::UINT64);
-    auto mask = MakeVar("mask", ir::DataType::UINT32);
+    auto u64_dst = MakeRegVar("u64_dst", ir::DataType::UINT64);
+    auto u64_src = MakeRegVar("u64_src", ir::DataType::UINT64);
+    auto mask = MakeMaskVar("mask", ir::DataType::UINT32);
 
     ExpectInvoke(
         codegen, VF_REDUCE_SUM,
@@ -2231,9 +2282,9 @@ TEST(BackendCCEVFOpsTest, ReduceSumAcceptsUint64)
 TEST(BackendCCEVFOpsTest, ReduceSumRejectsBf16)
 {
     CapturingCCECodegen codegen(ir::SectionKind::Vector);
-    auto bf16_dst = MakeVar("bf16_dst", ir::DataType::BF16);
-    auto bf16_src = MakeVar("bf16_src", ir::DataType::BF16);
-    auto mask = MakeVar("mask", ir::DataType::UINT32);
+    auto bf16_dst = MakeRegVar("bf16_dst", ir::DataType::BF16);
+    auto bf16_src = MakeRegVar("bf16_src", ir::DataType::BF16);
+    auto mask = MakeMaskVar("mask", ir::DataType::UINT32);
 
     EXPECT_ANY_THROW(Invoke(codegen, VF_REDUCE_SUM, {bf16_src, mask}, {}, "bf16_dst"));
 }
@@ -2241,9 +2292,9 @@ TEST(BackendCCEVFOpsTest, ReduceSumRejectsBf16)
 TEST(BackendCCEVFOpsTest, ReduceSumRejectsInt8)
 {
     CapturingCCECodegen codegen(ir::SectionKind::Vector);
-    auto i8_dst = MakeVar("i8_dst", ir::DataType::INT8);
-    auto i8_src = MakeVar("i8_src", ir::DataType::INT8);
-    auto mask = MakeVar("mask", ir::DataType::UINT32);
+    auto i8_dst = MakeRegVar("i8_dst", ir::DataType::INT8);
+    auto i8_src = MakeRegVar("i8_src", ir::DataType::INT8);
+    auto mask = MakeMaskVar("mask", ir::DataType::UINT32);
 
     EXPECT_ANY_THROW(Invoke(codegen, VF_REDUCE_SUM, {i8_src, mask}, {}, "i8_dst"));
 }
@@ -2256,7 +2307,7 @@ TEST(BackendCCEVFOpsTest, SqueezeStoreUnAlignEmitsVstur)
 {
     CapturingCCECodegen codegen(ir::SectionKind::Vector);
     auto tile = MakeTile("tile", ir::DataType::FP32);
-    auto fp32 = MakeVar("fp32", ir::DataType::FP32);
+    auto fp32 = MakeRegVar("fp32", ir::DataType::FP32);
     auto ureg = MakeUnalignRegVar("ureg");
 
     auto emitted = Invoke(codegen, VF_SQUEEZE_STORE_UNALIGN, {tile, fp32, ureg});
@@ -2267,7 +2318,7 @@ TEST(BackendCCEVFOpsTest, SqueezeStoreUnAlignRejectsWrongArgCount)
 {
     CapturingCCECodegen codegen(ir::SectionKind::Vector);
     auto tile = MakeTile("tile", ir::DataType::FP32);
-    auto fp32 = MakeVar("fp32", ir::DataType::FP32);
+    auto fp32 = MakeRegVar("fp32", ir::DataType::FP32);
 
     // 2 args (missing align_reg) → should reject
     EXPECT_ANY_THROW(Invoke(codegen, VF_SQUEEZE_STORE_UNALIGN, {tile, fp32}));
@@ -2288,7 +2339,7 @@ TEST(BackendCCEVFOpsTest, SqueezeStoreUnAlignPostRejectsWrongArgCount)
     CapturingCCECodegen codegen(ir::SectionKind::Vector);
     auto tile = MakeTile("tile", ir::DataType::FP32);
     auto ureg = MakeUnalignRegVar("ureg");
-    auto extra = MakeVar("extra", ir::DataType::UINT32);
+    auto extra = MakeRegVar("extra", ir::DataType::UINT32);
 
     // 3 args (extra) → should reject
     EXPECT_ANY_THROW(Invoke(codegen, VF_SQUEEZE_STORE_UNALIGN_POST, {tile, ureg, extra}));
@@ -2298,7 +2349,7 @@ TEST(BackendCCEVFOpsTest, StoreUnAlignStrideRejectsPostUpdateFalse)
 {
     CapturingCCECodegen codegen(ir::SectionKind::Vector);
     auto tile = MakeTile("tile", ir::DataType::FP32);
-    auto fp32 = MakeVar("fp32", ir::DataType::FP32);
+    auto fp32 = MakeRegVar("fp32", ir::DataType::FP32);
     auto ureg = MakeUnalignRegVar("ureg");
 
     // stride requires post_update=True (vstus postUpdateStride advances the pointer)
@@ -2322,7 +2373,7 @@ TEST(BackendCCEVFOpsTest, StoreUnAlignAddrRegEmitsVstu)
 {
     CapturingCCECodegen codegen(ir::SectionKind::Vector);
     auto tile = MakeTile("tile", ir::DataType::FP32);
-    auto fp32 = MakeVar("fp32", ir::DataType::FP32);
+    auto fp32 = MakeRegVar("fp32", ir::DataType::FP32);
     auto ureg = MakeUnalignRegVar("ureg");
     auto addr = MakeAddrRegVar("addr");
 
@@ -2335,7 +2386,7 @@ TEST(BackendCCEVFOpsTest, StoreUnAlignAddrRegNormEmitsVstuWithNorm)
 {
     CapturingCCECodegen codegen(ir::SectionKind::Vector);
     auto tile = MakeTile("tile", ir::DataType::FP32);
-    auto fp32 = MakeVar("fp32", ir::DataType::FP32);
+    auto fp32 = MakeRegVar("fp32", ir::DataType::FP32);
     auto ureg = MakeUnalignRegVar("ureg");
     auto addr = MakeAddrRegVar("addr");
 
@@ -2373,7 +2424,7 @@ TEST(BackendCCEVFOpsTest, StoreUnAlignB64EmitsVstusWithInt32CastAndDoubledStride
 {
     CapturingCCECodegen codegen(ir::SectionKind::Vector);
     auto tile = MakeTile("tile", ir::DataType::INT64);
-    auto i64 = MakeVar("i64", ir::DataType::INT64);
+    auto i64 = MakeRegVar("i64", ir::DataType::INT64);
     auto ureg = MakeUnalignRegVar("ureg");
 
     // b64 strided: cast to int32_t, stride doubled (mirrors AscendC b64 vstus path)
@@ -2399,9 +2450,9 @@ TEST(BackendCCEVFOpsTest, StoreUnAlignPostB64EmitsVstasWithInt32CastAndDoubledSt
 TEST(BackendCCEVFOpsTest, HighPrecisionEmitsSubnormalThreshold)
 {
     CapturingCCECodegen codegen(ir::SectionKind::Vector);
-    auto dst = MakeVar("dst");
-    auto src = MakeVar("src");
-    auto mask = MakeVar("mask", ir::DataType::UINT32);
+    auto dst = MakeRegVar("dst");
+    auto src = MakeRegVar("src");
+    auto mask = MakeMaskVar("mask", ir::DataType::UINT32);
 
     // All unary high-precision ops must emit the subnormal threshold 0x007FFFFF
     ExpectInvoke(codegen, VF_EXP, {"0x007FFFFF"}, {src, mask}, {{"precision", true}}, "dst");
@@ -2415,9 +2466,9 @@ TEST(BackendCCEVFOpsTest, HighPrecisionEmitsSubnormalThreshold)
 TEST(BackendCCEVFOpsTest, HighPrecisionEmitsUnionAndTempRegs)
 {
     CapturingCCECodegen codegen(ir::SectionKind::Vector);
-    auto dst = MakeVar("dst");
-    auto src = MakeVar("src");
-    auto mask = MakeVar("mask", ir::DataType::UINT32);
+    auto dst = MakeRegVar("dst");
+    auto src = MakeRegVar("src");
+    auto mask = MakeMaskVar("mask", ir::DataType::UINT32);
 
     // exp: union + MaskReg + RtWrap<float> temps
     ExpectInvoke(codegen, VF_EXP, {"union { uint32_t i; float f; }", "MaskReg ", "RtWrap<float> "}, {src, mask},
@@ -2433,10 +2484,10 @@ TEST(BackendCCEVFOpsTest, HighPrecisionEmitsUnionAndTempRegs)
 TEST(BackendCCEVFOpsTest, HighPrecisionDivEmitsTempRegsAndInstructions)
 {
     CapturingCCECodegen codegen(ir::SectionKind::Vector);
-    auto dst = MakeVar("dst");
-    auto src0 = MakeVar("src0");
-    auto src1 = MakeVar("src1");
-    auto mask = MakeVar("mask", ir::DataType::UINT32);
+    auto dst = MakeRegVar("dst");
+    auto src0 = MakeRegVar("src0");
+    auto src1 = MakeRegVar("src1");
+    auto mask = MakeMaskVar("mask", ir::DataType::UINT32);
 
     // div high-precision: emits RegTensor<float> temps + full DivPrecisionImpl
     // sequence (bypass mask, subnormal scaling, +/-1 ulp rounding correction)
@@ -2450,10 +2501,10 @@ TEST(BackendCCEVFOpsTest, HighPrecisionDivEmitsTempRegsAndInstructions)
 TEST(BackendCCEVFOpsTest, HighPrecisionDivFp16EmitsIeee754HalfImpl)
 {
     CapturingCCECodegen codegen(ir::SectionKind::Vector);
-    auto dst = MakeVar("dst", ir::DataType::FP16);
-    auto src0 = MakeVar("src0", ir::DataType::FP16);
-    auto src1 = MakeVar("src1", ir::DataType::FP16);
-    auto mask = MakeVar("mask", ir::DataType::UINT32);
+    auto dst = MakeRegVar("dst", ir::DataType::FP16);
+    auto src0 = MakeRegVar("src0", ir::DataType::FP16);
+    auto src1 = MakeRegVar("src1", ir::DataType::FP16);
+    auto mask = MakeMaskVar("mask", ir::DataType::UINT32);
 
     // FP16 high-precision mirrors AscendC DivIEEE754HalfImpl: subnormal
     // normalization (threshold 0x03FF, scale 2^10), exponent standardization
@@ -2468,10 +2519,10 @@ TEST(BackendCCEVFOpsTest, HighPrecisionDivFp16EmitsIeee754HalfImpl)
 TEST(BackendCCEVFOpsTest, HighPrecisionDivRejectsNonFloat)
 {
     CapturingCCECodegen codegen(ir::SectionKind::Vector);
-    auto i32_dst = MakeVar("i32_dst", ir::DataType::INT32);
-    auto i32_src0 = MakeVar("i32_src0", ir::DataType::INT32);
-    auto i32_src1 = MakeVar("i32_src1", ir::DataType::INT32);
-    auto mask = MakeVar("mask", ir::DataType::UINT32);
+    auto i32_dst = MakeRegVar("i32_dst", ir::DataType::INT32);
+    auto i32_src0 = MakeRegVar("i32_src0", ir::DataType::INT32);
+    auto i32_src1 = MakeRegVar("i32_src1", ir::DataType::INT32);
+    auto mask = MakeMaskVar("mask", ir::DataType::UINT32);
 
     // INT32 src + precision=True → should reject (only FP16/FP32 supported)
     EXPECT_ANY_THROW(Invoke(codegen, VF_DIV, {i32_src0, i32_src1, mask}, {{"precision", true}}, "i32_dst"));
@@ -2480,9 +2531,9 @@ TEST(BackendCCEVFOpsTest, HighPrecisionDivRejectsNonFloat)
 TEST(BackendCCEVFOpsTest, PrecisionFalseBehavesAsDefault)
 {
     CapturingCCECodegen codegen(ir::SectionKind::Vector);
-    auto dst = MakeVar("dst");
-    auto src = MakeVar("src");
-    auto mask = MakeVar("mask", ir::DataType::UINT32);
+    auto dst = MakeRegVar("dst");
+    auto src = MakeRegVar("src");
+    auto mask = MakeMaskVar("mask", ir::DataType::UINT32);
     const Kwargs zeroing = {{"mode", EnumValue(ir::MergeMode::ZEROING)}, {"precision", false}};
 
     // precision=False should emit standard single-instruction, not multi-instruction
@@ -2496,9 +2547,9 @@ TEST(BackendCCEVFOpsTest, PrecisionFalseBehavesAsDefault)
 TEST(BackendCCEVFOpsTest, HighPrecisionLog2EmitsCorrectCompensation)
 {
     CapturingCCECodegen codegen(ir::SectionKind::Vector);
-    auto dst = MakeVar("dst");
-    auto src = MakeVar("src");
-    auto mask = MakeVar("mask", ir::DataType::UINT32);
+    auto dst = MakeRegVar("dst");
+    auto src = MakeRegVar("src");
+    auto mask = MakeMaskVar("mask", ir::DataType::UINT32);
 
     // log2 high-precision: compensation is -23 (integer), scale factor 1/ln2
     auto emitted = Invoke(codegen, VF_LOG2, {src, mask}, {{"precision", true}}, "dst");
@@ -2510,9 +2561,9 @@ TEST(BackendCCEVFOpsTest, HighPrecisionLog2EmitsCorrectCompensation)
 TEST(BackendCCEVFOpsTest, HighPrecisionLog10EmitsCorrectCompensation)
 {
     CapturingCCECodegen codegen(ir::SectionKind::Vector);
-    auto dst = MakeVar("dst");
-    auto src = MakeVar("src");
-    auto mask = MakeVar("mask", ir::DataType::UINT32);
+    auto dst = MakeRegVar("dst");
+    auto src = MakeRegVar("src");
+    auto mask = MakeMaskVar("mask", ir::DataType::UINT32);
 
     // log10 high-precision: compensation is -6.923689900271567f, scale 1/ln10
     auto emitted = Invoke(codegen, VF_LOG10, {src, mask}, {{"precision", true}}, "dst");
@@ -2524,9 +2575,9 @@ TEST(BackendCCEVFOpsTest, HighPrecisionLog10EmitsCorrectCompensation)
 TEST(BackendCCEVFOpsTest, HighPrecisionHalfEmitsHalfSubnormalThreshold)
 {
     CapturingCCECodegen codegen(ir::SectionKind::Vector);
-    auto dst = MakeVar("dst", ir::DataType::FP16);
-    auto src = MakeVar("src", ir::DataType::FP16);
-    auto mask = MakeVar("mask", ir::DataType::UINT32);
+    auto dst = MakeRegVar("dst", ir::DataType::FP16);
+    auto src = MakeRegVar("src", ir::DataType::FP16);
+    auto mask = MakeMaskVar("mask", ir::DataType::UINT32);
 
     ExpectInvoke(codegen, VF_EXP, {"0x03FF"}, {src, mask}, {{"precision", true}}, "dst");
     ExpectInvoke(codegen, VF_LN, {"0x03FF"}, {src, mask}, {{"precision", true}}, "dst");
@@ -2539,9 +2590,9 @@ TEST(BackendCCEVFOpsTest, HighPrecisionHalfEmitsHalfSubnormalThreshold)
 TEST(BackendCCEVFOpsTest, HighPrecisionHalfEmitsHalfTypeRegsAndConstants)
 {
     CapturingCCECodegen codegen(ir::SectionKind::Vector);
-    auto dst = MakeVar("dst", ir::DataType::FP16);
-    auto src = MakeVar("src", ir::DataType::FP16);
-    auto mask = MakeVar("mask", ir::DataType::UINT32);
+    auto dst = MakeRegVar("dst", ir::DataType::FP16);
+    auto src = MakeRegVar("src", ir::DataType::FP16);
+    auto mask = MakeMaskVar("mask", ir::DataType::UINT32);
 
     auto emitted = Invoke(codegen, VF_LN, {src, mask}, {{"precision", true}}, "dst");
     ExpectContains(emitted, {"RtWrap<half>", "1024.0f", "-6.931471805599453094172f"});
@@ -2564,8 +2615,8 @@ TEST(BackendCCEVFOpsTest, HighPrecisionHalfEmitsHalfTypeRegsAndConstants)
 TEST(BackendCCEVFOpsTest, Log2Log10HalfPrecisionWidensToFloat)
 {
     CapturingCCECodegen codegen(ir::SectionKind::Vector);
-    auto src = MakeVar("src", ir::DataType::FP16);
-    auto mask = MakeVar("mask", ir::DataType::UINT32);
+    auto src = MakeRegVar("src", ir::DataType::FP16);
+    auto mask = MakeMaskVar("mask", ir::DataType::UINT32);
 
     // High-precision FP16 promotes half to fp32 (vintlv + 2x vcvt), runs
     // vln/vmuls in fp32, then narrows back with a single CAST_RINT rounding
@@ -2588,7 +2639,7 @@ TEST(BackendCCEVFOpsTest, Log2Log10HalfPrecisionWidensToFloat)
 TEST(BackendCCEVFOpsTest, CompareRejectsMixedDtypeSources)
 {
     CapturingCCECodegen codegen(ir::SectionKind::Vector);
-    auto mask = MakeVar("mask", ir::DataType::UINT32);
+    auto mask = MakeMaskVar("mask", ir::DataType::UINT32);
     auto i32_src = MakeRegVar("i32_src", ir::DataType::INT32);
     auto u32_src = MakeRegVar("u32_src", ir::DataType::UINT32);
     auto fp32_src = MakeRegVar("fp32_src", ir::DataType::FP32);
@@ -2605,9 +2656,9 @@ TEST(BackendCCEVFOpsTest, CompareRejectsMixedDtypeSources)
 TEST(BackendCCEVFOpsTest, BitCastEmitsReferenceCast)
 {
     CapturingCCECodegen codegen(ir::SectionKind::Vector);
-    auto bf16_reg = MakeVar("bf16_reg", ir::DataType::BF16);
-    auto u32_reg = MakeVar("u32_reg", ir::DataType::UINT32);
-    auto view = MakeVar("view", ir::DataType::UINT16);
+    auto bf16_reg = MakeRegVar("bf16_reg", ir::DataType::BF16);
+    auto u32_reg = MakeRegVar("u32_reg", ir::DataType::UINT32);
+    auto view = MakeRegVar("view", ir::DataType::UINT16);
     const auto* info = BackendCCE::Instance().GetOpInfo(VF_BIT_CAST);
     ASSERT_NE(info, nullptr);
 
@@ -2639,7 +2690,7 @@ TEST(BackendCCEVFOpsTest, UsesAddrRegElementViewForB8)
 {
     CapturingCCECodegen codegen(ir::SectionKind::Vector);
     auto tile8 = MakeTile("tile8", ir::DataType::INT8);
-    auto i8 = MakeVar("i8", ir::DataType::INT8);
+    auto i8 = MakeRegVar("i8", ir::DataType::INT8);
     auto mask = MakeMaskVar("mask", ir::DataType::UINT8);
     auto addr = MakeAddrRegVar("addr");
 
@@ -2648,6 +2699,345 @@ TEST(BackendCCEVFOpsTest, UsesAddrRegElementViewForB8)
     ExpectInvoke(codegen, VF_STORE_ALIGN,
                  {"vst((RegTensor<uint8_t>&)i8", "(__ubuf__ uint8_t *)tile8", "addr", "NORM_B8", "mask"},
                  {tile8, i8, mask, addr});
+}
+
+ir::ExprPtr WrongOperandKind(const ir::ExprPtr& operand)
+{
+    return ir::As<ir::TileType>(operand->GetType()) != nullptr ? MakeRegVar("bad_reg") : MakeTile("bad_tile");
+}
+
+// Every operand position of a valid baseline call is replaced by a
+// different-kind operand; the emitter must reject each substitution. This
+// drives the false branch of the per-interface operand-kind checks.
+void ExpectRejectsOperandKind(CapturingCCECodegen& codegen, const std::string& name, std::vector<ir::ExprPtr> args,
+                              Kwargs kwargs = {}, const std::string& target = "result",
+                              ir::TypePtr targetType = nullptr)
+{
+    for (size_t i = 0; i < args.size(); ++i) {
+        auto mutated = args;
+        mutated[i] = WrongOperandKind(args[i]);
+        EXPECT_ANY_THROW(Invoke(codegen, name, std::move(mutated), kwargs, target, targetType))
+            << name << " position " << i;
+    }
+}
+
+TEST(BackendCCEVFOpsTest, EmitsAccumulatorAndMergeAliases)
+{
+    CapturingCCECodegen codegen(ir::SectionKind::Vector);
+    auto dst = MakeRegVar("dst");
+    auto old = MakeRegVar("old");
+    auto src = MakeRegVar("src");
+    auto mask = MakeMaskVar("mask");
+    auto u8 = MakeRegVar("u8", ir::DataType::UINT8);
+    auto u16 = MakeRegVar("u16", ir::DataType::UINT16);
+
+    ExpectInvoke(codegen, VF_AXPY_ACC, {"dst = old;", "vaxpy("}, {old, src, Float(0.5), mask}, {}, "dst");
+    ExpectInvoke(codegen, VF_MUL_DST_ADD_ACC, {"dst = old;", "vmadd("}, {old, src, src, mask}, {}, "dst");
+    ExpectInvoke(codegen, VF_HISTOGRAM_ACC, {"u16 = old;", "chistv2("}, {old, u8, mask},
+                 {{"bin_type", EnumValue(ir::BinType::BIN0)}}, "u16", u16->GetType());
+    ExpectInvoke(codegen, VF_MOVE_MERG, {"dst = old;", "vmov("}, {old, src, mask}, {}, "dst");
+}
+
+TEST(BackendCCEVFOpsTest, RejectsWrongOperandKindsAcrossEmitters)
+{
+    CapturingCCECodegen codegen(ir::SectionKind::Vector);
+    const ir::DataType badDt(static_cast<uint8_t>(0xFF));
+    auto tile = MakeTile("tile");
+    auto tile8 = MakeTile("tile8", ir::DataType::INT8);
+    auto reg = MakeRegVar("reg");
+    auto f16 = MakeRegVar("f16", ir::DataType::FP16);
+    auto i8 = MakeRegVar("i8", ir::DataType::INT8);
+    auto i16 = MakeRegVar("i16", ir::DataType::INT16);
+    auto i32 = MakeRegVar("i32", ir::DataType::INT32);
+    auto i64 = MakeRegVar("i64", ir::DataType::INT64);
+    auto u8 = MakeRegVar("u8", ir::DataType::UINT8);
+    auto u32 = MakeRegVar("u32", ir::DataType::UINT32);
+    auto fp8 = MakeRegVar("fp8", ir::DataType::FP8E4M3FN);
+    auto badReg = MakeRegVar("bad_dtype_reg", badDt);
+    auto mask = MakeMaskVar("mask");
+    auto mask2 = MakeMaskVar("mask2");
+    auto addr = MakeAddrRegVar("addr");
+    auto ureg = MakeUnalignRegVar("ureg");
+    auto pairType = std::make_shared<const ir::TupleType>(std::vector<ir::TypePtr>{reg->GetType(), reg->GetType()});
+    auto i16Scalar = std::make_shared<const ir::ConstInt>(1, ir::DataType::INT16, ir::Span::Unknown());
+    auto badScalar = std::make_shared<const ir::ConstFloat>(0.5, badDt, ir::Span::Unknown());
+
+    // Broadcast / move.
+    ExpectRejectsOperandKind(codegen, VF_FULL, {Float(0.5), mask});
+    ExpectRejectsOperandKind(codegen, VF_MOVE, {reg, mask});
+    ExpectRejectsOperandKind(codegen, VF_MOVE, {mask, mask2});
+    ExpectRejectsOperandKind(codegen, VF_MOVE_MERG, {reg, reg, mask});
+    ExpectRejectsOperandKind(codegen, VF_MOVE_MERG, {mask, mask2, mask});
+
+    // Binary elementwise.
+    ExpectRejectsOperandKind(codegen, VF_MAX, {reg, reg, mask});
+    EXPECT_ANY_THROW(Invoke(codegen, VF_MAX, {badReg, reg, mask}));
+    EXPECT_ANY_THROW(Invoke(codegen, VF_MAX, {reg, badReg, mask}));
+    EXPECT_ANY_THROW(Invoke(codegen, VF_MAX, {i32, u32, mask}));
+    EXPECT_ANY_THROW(Invoke(codegen, VF_MIN, {badReg, reg, mask}));
+    EXPECT_ANY_THROW(Invoke(codegen, VF_MIN, {reg, badReg, mask}));
+    EXPECT_ANY_THROW(Invoke(codegen, VF_MIN, {i32, u32, mask}));
+    ExpectRejectsOperandKind(codegen, VF_ADD, {reg, reg, mask});
+    EXPECT_ANY_THROW(Invoke(codegen, VF_ADD, {badReg, reg, mask}));
+    EXPECT_ANY_THROW(Invoke(codegen, VF_ADD, {i32, u32, mask}));
+    ExpectRejectsOperandKind(codegen, VF_SUB, {reg, reg, mask});
+    EXPECT_ANY_THROW(Invoke(codegen, VF_SUB, {badReg, reg, mask}));
+    EXPECT_ANY_THROW(Invoke(codegen, VF_SUB, {i32, u32, mask}));
+    ExpectRejectsOperandKind(codegen, VF_AND, {reg, reg, mask});
+    EXPECT_ANY_THROW(Invoke(codegen, VF_AND, {badReg, reg, mask}));
+    EXPECT_ANY_THROW(Invoke(codegen, VF_AND, {reg, badReg, mask}));
+    EXPECT_ANY_THROW(Invoke(codegen, VF_AND, {i32, u32, mask}));
+    ExpectRejectsOperandKind(codegen, VF_XOR, {reg, reg, mask});
+    EXPECT_ANY_THROW(Invoke(codegen, VF_XOR, {badReg, reg, mask}));
+    EXPECT_ANY_THROW(Invoke(codegen, VF_XOR, {reg, badReg, mask}));
+    EXPECT_ANY_THROW(Invoke(codegen, VF_XOR, {i32, u32, mask}));
+    ExpectRejectsOperandKind(codegen, VF_OR, {reg, reg, mask});
+    EXPECT_ANY_THROW(Invoke(codegen, VF_OR, {badReg, reg, mask}));
+    EXPECT_ANY_THROW(Invoke(codegen, VF_OR, {reg, badReg, mask}));
+    EXPECT_ANY_THROW(Invoke(codegen, VF_OR, {i32, u32, mask}));
+    ExpectRejectsOperandKind(codegen, VF_MUL, {reg, reg, mask});
+    EXPECT_ANY_THROW(Invoke(codegen, VF_MUL, {badReg, reg, mask}));
+    EXPECT_ANY_THROW(Invoke(codegen, VF_MUL, {reg, badReg, mask}));
+    EXPECT_ANY_THROW(Invoke(codegen, VF_MUL, {i32, u32, mask}));
+    ExpectRejectsOperandKind(codegen, VF_DIV, {reg, reg, mask});
+    EXPECT_ANY_THROW(Invoke(codegen, VF_DIV, {i8, i8, mask}));
+    EXPECT_ANY_THROW(Invoke(codegen, VF_DIV, {i32, u32, mask}));
+    ExpectRejectsOperandKind(codegen, VF_ABS_SUB, {reg, reg, mask});
+    EXPECT_ANY_THROW(Invoke(codegen, VF_ABS_SUB, {badReg, reg, mask}));
+    EXPECT_ANY_THROW(Invoke(codegen, VF_ABS_SUB, {f16, reg, mask}));
+    ExpectRejectsOperandKind(codegen, VF_EXP_SUB, {reg, reg, mask});
+    EXPECT_ANY_THROW(Invoke(codegen, VF_EXP_SUB, {badReg, reg, mask}));
+    EXPECT_ANY_THROW(Invoke(codegen, VF_EXP_SUB, {f16, reg, mask}));
+    EXPECT_ANY_THROW(Invoke(codegen, VF_EXP_SUB, {f16, f16, mask}, {}, "result", f16->GetType()));
+
+    // Reduce / pair-reduce.
+    ExpectRejectsOperandKind(codegen, VF_REDUCE_SUM, {reg, mask});
+    EXPECT_ANY_THROW(Invoke(codegen, VF_REDUCE_SUM, {badReg, mask}));
+    EXPECT_ANY_THROW(Invoke(codegen, VF_REDUCE_SUM, {badReg, mask}, {{"datablock", true}}));
+    ExpectRejectsOperandKind(codegen, VF_REDUCE_MAX, {reg, mask});
+    ExpectRejectsOperandKind(codegen, VF_REDUCE_MIN, {reg, mask});
+    ExpectRejectsOperandKind(codegen, VF_PAIR_REDUCE_SUM, {reg, mask});
+    EXPECT_ANY_THROW(Invoke(codegen, VF_PAIR_REDUCE_SUM, {i8, mask}));
+
+    // Scalar and unary elementwise.
+    ExpectRejectsOperandKind(codegen, VF_MULS, {reg, Int(1), mask});
+    EXPECT_ANY_THROW(Invoke(codegen, VF_MULS, {badReg, Int(1), mask}));
+    EXPECT_ANY_THROW(Invoke(codegen, VF_MULS, {reg, badScalar, mask}));
+    ExpectRejectsOperandKind(codegen, VF_ADDS, {reg, Int(1), mask});
+    EXPECT_ANY_THROW(Invoke(codegen, VF_ADDS, {badReg, Int(1), mask}));
+    EXPECT_ANY_THROW(Invoke(codegen, VF_ADDS, {reg, badScalar, mask}));
+    ExpectRejectsOperandKind(codegen, VF_MINS, {reg, Int(1), mask});
+    EXPECT_ANY_THROW(Invoke(codegen, VF_MINS, {badReg, Int(1), mask}));
+    EXPECT_ANY_THROW(Invoke(codegen, VF_MINS, {reg, badScalar, mask}));
+    ExpectRejectsOperandKind(codegen, VF_MAXS, {reg, Int(1), mask});
+    EXPECT_ANY_THROW(Invoke(codegen, VF_MAXS, {badReg, Int(1), mask}));
+    EXPECT_ANY_THROW(Invoke(codegen, VF_MAXS, {reg, badScalar, mask}));
+    ExpectRejectsOperandKind(codegen, VF_LEAKY_RELU, {reg, Float(0.1), mask});
+    EXPECT_ANY_THROW(Invoke(codegen, VF_LEAKY_RELU, {badReg, Float(0.1), mask}));
+    EXPECT_ANY_THROW(Invoke(codegen, VF_LEAKY_RELU, {reg, Int(1), mask}));
+    ExpectRejectsOperandKind(codegen, VF_LN, {reg, mask});
+    EXPECT_ANY_THROW(Invoke(codegen, VF_LN, {i32, mask}));
+    ExpectRejectsOperandKind(codegen, VF_LOG, {reg, mask});
+    EXPECT_ANY_THROW(Invoke(codegen, VF_LOG, {i32, mask}));
+    EXPECT_ANY_THROW(Invoke(codegen, VF_EXP, {i32, mask}));
+    EXPECT_ANY_THROW(Invoke(codegen, VF_ABS, {u32, mask}));
+    EXPECT_ANY_THROW(Invoke(codegen, VF_SQRT, {i32, mask}));
+    EXPECT_ANY_THROW(Invoke(codegen, VF_RELU, {i8, mask}));
+    EXPECT_ANY_THROW(Invoke(codegen, VF_NEG, {u32, mask}));
+    ExpectRejectsOperandKind(codegen, VF_NOT, {reg, mask});
+    EXPECT_ANY_THROW(Invoke(codegen, VF_NOT, {badReg, mask}));
+    ExpectRejectsOperandKind(codegen, VF_TRUNCATE, {reg, mask});
+    EXPECT_ANY_THROW(Invoke(codegen, VF_TRUNCATE, {i32, mask}));
+    ExpectRejectsOperandKind(codegen, VF_LOG2, {reg, mask});
+    EXPECT_ANY_THROW(Invoke(codegen, VF_LOG2, {i32, mask}));
+    ExpectRejectsOperandKind(codegen, VF_LOG10, {reg, mask});
+    EXPECT_ANY_THROW(Invoke(codegen, VF_LOG10, {i32, mask}));
+    ExpectRejectsOperandKind(codegen, VF_MULS_CAST, {reg, Int(1), mask});
+    EXPECT_ANY_THROW(Invoke(codegen, VF_MULS_CAST, {badReg, Int(1), mask}));
+    EXPECT_ANY_THROW(Invoke(codegen, VF_MULS_CAST, {reg, badScalar, mask}, {}, "result", f16->GetType()));
+
+    // Dual-destination and carry-pair value forms.
+    ExpectRejectsOperandKind(codegen, VF_INTERLEAVE, {reg, reg}, {}, "result", pairType);
+    EXPECT_ANY_THROW(Invoke(codegen, VF_INTERLEAVE, {f16, reg}, {}, "result", pairType));
+    ExpectRejectsOperandKind(codegen, VF_INTERLEAVE, {mask, mask2}, {{"dtype", ir::DataType::INT64}});
+    ExpectRejectsOperandKind(codegen, VF_DE_INTERLEAVE, {reg, reg}, {}, "result", pairType);
+    EXPECT_ANY_THROW(Invoke(codegen, VF_DE_INTERLEAVE, {f16, reg}, {}, "result", pairType));
+    ExpectRejectsOperandKind(codegen, VF_MULL, {reg, reg, mask}, {}, "result", pairType);
+    EXPECT_ANY_THROW(Invoke(codegen, VF_MULL, {badReg, badReg, mask}, {}, "result", pairType));
+    EXPECT_ANY_THROW(Invoke(codegen, VF_MULL, {i32, u32, mask}, {}, "result", pairType));
+    ExpectRejectsOperandKind(codegen, VF_ADDC, {reg, reg, mask, mask2}, {}, "result", pairType);
+    EXPECT_ANY_THROW(Invoke(codegen, VF_ADDC, {badReg, badReg, mask, mask2}, {}, "result", pairType));
+    EXPECT_ANY_THROW(Invoke(codegen, VF_ADDC, {i32, u32, mask, mask2}, {}, "result", pairType));
+    ExpectRejectsOperandKind(codegen, VF_SUBC, {reg, reg, mask, mask2}, {}, "result", pairType);
+    EXPECT_ANY_THROW(Invoke(codegen, VF_SUBC, {badReg, badReg, mask, mask2}, {}, "result", pairType));
+    EXPECT_ANY_THROW(Invoke(codegen, VF_SUBC, {i32, u32, mask, mask2}, {}, "result", pairType));
+
+    // Accumulating value forms (also the _acc aliases).
+    ExpectRejectsOperandKind(codegen, VF_AXPY, {reg, Float(0.5), mask});
+    EXPECT_ANY_THROW(Invoke(codegen, VF_AXPY, {badReg, Float(0.5), mask}));
+    EXPECT_ANY_THROW(Invoke(codegen, VF_AXPY, {reg, badScalar, mask}));
+    ExpectRejectsOperandKind(codegen, VF_AXPY_ACC, {reg, reg, Float(0.5), mask});
+    EXPECT_ANY_THROW(Invoke(codegen, VF_AXPY_ACC, {reg, badReg, Float(0.5), mask}));
+    ExpectRejectsOperandKind(codegen, VF_MUL_ADD_DST, {reg, reg, mask});
+    EXPECT_ANY_THROW(Invoke(codegen, VF_MUL_ADD_DST, {badReg, badReg, mask}));
+    EXPECT_ANY_THROW(Invoke(codegen, VF_MUL_ADD_DST, {i8, i8, mask}));
+    EXPECT_ANY_THROW(Invoke(codegen, VF_MUL_ADD_DST, {f16, reg, mask}));
+    ExpectRejectsOperandKind(codegen, VF_MUL_ADD_DST_ACC, {reg, reg, reg, mask});
+    EXPECT_ANY_THROW(Invoke(codegen, VF_MUL_ADD_DST_ACC, {reg, badReg, reg, mask}));
+    EXPECT_ANY_THROW(Invoke(codegen, VF_MUL_ADD_DST_ACC, {reg, i8, i8, mask}));
+    ExpectRejectsOperandKind(codegen, VF_MUL_DST_ADD, {reg, reg, mask});
+    EXPECT_ANY_THROW(Invoke(codegen, VF_MUL_DST_ADD, {badReg, badReg, mask}));
+    EXPECT_ANY_THROW(Invoke(codegen, VF_MUL_DST_ADD, {i8, i8, mask}));
+    EXPECT_ANY_THROW(Invoke(codegen, VF_MUL_DST_ADD, {f16, reg, mask}));
+    ExpectRejectsOperandKind(codegen, VF_MUL_DST_ADD_ACC, {reg, reg, reg, mask});
+    EXPECT_ANY_THROW(Invoke(codegen, VF_MUL_DST_ADD_ACC, {reg, badReg, reg, mask}));
+    ExpectRejectsOperandKind(codegen, VF_PRELU, {reg, reg, mask});
+    EXPECT_ANY_THROW(Invoke(codegen, VF_PRELU, {badReg, badReg, mask}));
+    EXPECT_ANY_THROW(Invoke(codegen, VF_PRELU, {f16, reg, mask}));
+
+    // Shifts, packs, casts, selects, compares.
+    ExpectRejectsOperandKind(codegen, VF_SHIFT_LEFT, {reg, Int(1), mask});
+    EXPECT_ANY_THROW(Invoke(codegen, VF_SHIFT_LEFT, {i32, f16, mask}));
+    ExpectRejectsOperandKind(codegen, VF_SHIFT_RIGHT, {reg, Int(1), mask});
+    ExpectRejectsOperandKind(codegen, VF_PACK, {reg});
+    EXPECT_ANY_THROW(Invoke(codegen, VF_PACK, {i8}));
+    ExpectRejectsOperandKind(codegen, VF_UNPACK, {reg});
+    EXPECT_ANY_THROW(Invoke(codegen, VF_UNPACK, {i16}));
+    ExpectRejectsOperandKind(codegen, VF_ASTYPE, {reg, mask}, {{"dtype", ir::DataType::FP16}});
+    EXPECT_ANY_THROW(Invoke(codegen, VF_ASTYPE, {reg, mask}));
+    EXPECT_ANY_THROW(Invoke(codegen, VF_ASTYPE, {reg, mask}, {{"dtype", ir::DataType::FP32}}));
+    ExpectRejectsOperandKind(codegen, VF_SELECT, {reg, reg, mask});
+    EXPECT_ANY_THROW(Invoke(codegen, VF_SELECT, {badReg, reg, mask}));
+    EXPECT_ANY_THROW(Invoke(codegen, VF_SELECT, {f16, reg, mask}));
+    ExpectRejectsOperandKind(codegen, VF_EQ, {reg, reg, mask});
+    EXPECT_ANY_THROW(Invoke(codegen, VF_EQ, {badReg, reg, mask}));
+    EXPECT_ANY_THROW(Invoke(codegen, VF_EQ, {fp8, fp8, mask}));
+    ExpectInvoke(codegen, VF_EQ, {"vcmps_eq("}, {reg, i16Scalar, mask});
+
+    // Scalar/mask/aux-register interfaces.
+    ExpectRejectsOperandKind(codegen, VF_UPDATE_MASK, {Int(1)});
+    EXPECT_ANY_THROW(Invoke(codegen, VF_UPDATE_MASK, {Int(1)}, {{"dtype", ir::DataType::INT4}}));
+    ExpectRejectsOperandKind(codegen, VF_ARANGE, {Int(0)});
+    EXPECT_ANY_THROW(Invoke(codegen, VF_ARANGE, {Int(0)}, {{"dtype", ir::DataType::UINT64}}));
+    ExpectRejectsOperandKind(codegen, VF_SQUEEZE, {reg, mask});
+    EXPECT_ANY_THROW(Invoke(codegen, VF_SQUEEZE, {i64, mask}));
+    ExpectRejectsOperandKind(codegen, VF_HISTOGRAMS, {u8, mask});
+    EXPECT_ANY_THROW(Invoke(codegen, VF_HISTOGRAMS, {reg, mask}));
+    ExpectRejectsOperandKind(codegen, VF_HISTOGRAM_ACC, {reg, u8, mask});
+    EXPECT_ANY_THROW(Invoke(codegen, VF_HISTOGRAM_ACC, {reg, reg, mask}));
+    ExpectRejectsOperandKind(codegen, VF_UNSQUEEZE, {mask}, {}, "result", u8->GetType());
+    EXPECT_ANY_THROW(Invoke(codegen, VF_UNSQUEEZE, {mask}));
+    ExpectRejectsOperandKind(codegen, VF_MASK_GEN_WITH_REG_TENSOR, {reg});
+    EXPECT_ANY_THROW(Invoke(codegen, VF_MASK_GEN_WITH_REG_TENSOR, {i8}));
+    EXPECT_ANY_THROW(Invoke(codegen, VF_MASK_GEN_WITH_REG_TENSOR, {reg}, {{"offset", 32}}));
+    ExpectRejectsOperandKind(codegen, VF_CREATE_ADDR_REG, {Int(0), Int(0), Int(0), Int(0)});
+    EXPECT_ANY_THROW(Invoke(codegen, VF_CREATE_ADDR_REG, {Int(1), Int(1), Int(1), Int(1), Int(1)}));
+    EXPECT_ANY_THROW(Invoke(codegen, VF_CREATE_ADDR_REG, {Int(0)}, {{"dtype", ir::DataType::INT4}}));
+
+    // Data movement.
+    ExpectRejectsOperandKind(codegen, VF_LOAD_ALIGN, {tile, Int(0)});
+    ExpectRejectsOperandKind(codegen, VF_LOAD_ALIGN, {tile, Int(0)}, {}, "result", pairType);
+    EXPECT_ANY_THROW(Invoke(codegen, VF_LOAD_ALIGN, {tile, Int(0)},
+                            {{"data_copy_mode", EnumValue(ir::DataCopyMode::DATA_BLOCK_COPY)}}));
+    EXPECT_ANY_THROW(
+        Invoke(codegen, VF_LOAD_ALIGN, {tile}, {{"data_copy_mode", EnumValue(ir::DataCopyMode::DATA_BLOCK_COPY)}}));
+    EXPECT_ANY_THROW(Invoke(codegen, VF_LOAD_ALIGN, {tile}, {{"block_stride", 1}}));
+    EXPECT_ANY_THROW(Invoke(codegen, VF_LOAD_ALIGN, {tile}, {{"repeat_stride", 1}}));
+    EXPECT_ANY_THROW(Invoke(codegen, VF_LOAD_ALIGN, {tile}, {{"post_update", true}}));
+    EXPECT_ANY_THROW(Invoke(codegen, VF_STORE_ALIGN, {tile, mask}, {{"post_update", true}}));
+    EXPECT_ANY_THROW(Invoke(codegen, VF_STORE_ALIGN, {tile, mask, Int(0)}, {{"block_stride", 1}}));
+    EXPECT_ANY_THROW(Invoke(codegen, VF_STORE_ALIGN, {tile, mask, Int(0)}, {{"repeat_stride", 1}}));
+    EXPECT_ANY_THROW(Invoke(codegen, VF_STORE_ALIGN, {tile, mask, addr}, {{"post_update", true}}));
+    EXPECT_ANY_THROW(Invoke(codegen, VF_STORE_ALIGN, {tile, reg}));
+    EXPECT_ANY_THROW(Invoke(codegen, VF_STORE_ALIGN, {tile, reg}, {{"post_update", true}}));
+    EXPECT_ANY_THROW(Invoke(codegen, VF_STORE_ALIGN, {tile, reg},
+                            {{"data_copy_mode", EnumValue(ir::DataCopyMode::DATA_BLOCK_COPY)}}));
+    EXPECT_ANY_THROW(Invoke(codegen, VF_STORE_ALIGN, {tile, reg, Int(0)}));
+    EXPECT_ANY_THROW(Invoke(codegen, VF_STORE_ALIGN, {tile, reg, Int(0)}, {{"post_update", true}}));
+    EXPECT_ANY_THROW(Invoke(codegen, VF_STORE_ALIGN, {tile, reg, Int(0)},
+                            {{"data_copy_mode", EnumValue(ir::DataCopyMode::DATA_BLOCK_COPY)}}));
+    EXPECT_ANY_THROW(Invoke(codegen, VF_STORE_ALIGN, {tile, reg, Int(0), addr}));
+    EXPECT_ANY_THROW(
+        Invoke(codegen, VF_STORE_ALIGN, {tile, reg, mask, addr}, {{"dist", EnumValue(ir::StoreDist::INTLV)}}));
+    EXPECT_ANY_THROW(Invoke(codegen, VF_STORE_ALIGN, {tile, reg, reg, Int(0)}));
+    EXPECT_ANY_THROW(Invoke(codegen, VF_STORE_ALIGN, {tile, reg, mask}, {{"dist", EnumValue(ir::StoreDist::INTLV)}}));
+    ExpectRejectsOperandKind(codegen, VF_STORE_ALIGN, {tile, reg, mask});
+    ExpectRejectsOperandKind(codegen, VF_STORE_ALIGN, {tile, mask, Int(0)});
+    ExpectRejectsOperandKind(codegen, VF_STORE_ALIGN, {tile, reg, mask},
+                             {{"data_copy_mode", EnumValue(ir::DataCopyMode::DATA_BLOCK_COPY)}});
+    ExpectRejectsOperandKind(codegen, VF_STORE_ALIGN, {tile, reg, reg, mask},
+                             {{"dist", EnumValue(ir::StoreDist::INTLV)}});
+    EXPECT_ANY_THROW(Invoke(codegen, VF_STORE_ALIGN, {tile, reg, reg, mask},
+                            {{"dist", EnumValue(ir::StoreDist::INTLV)}, {"post_update", true}}));
+    EXPECT_ANY_THROW(
+        Invoke(codegen, VF_STORE_ALIGN, {tile, reg, mask, Int(0)}, {{"dist", EnumValue(ir::StoreDist::INTLV)}}));
+    EXPECT_ANY_THROW(Invoke(codegen, VF_STORE, {tile, f16, Int(0)}));
+    ExpectRejectsOperandKind(codegen, VF_LOAD, {tile, Int(0)});
+    ExpectRejectsOperandKind(codegen, VF_STORE, {tile, reg, Int(0)});
+    ExpectRejectsOperandKind(codegen, VF_GATHER, {tile, reg, mask});
+    EXPECT_ANY_THROW(Invoke(codegen, VF_GATHER, {tile, tile, mask}));
+    EXPECT_ANY_THROW(Invoke(codegen, VF_GATHER, {tile, reg, tile}));
+    EXPECT_ANY_THROW(Invoke(codegen, VF_GATHER, {i64, i64}, {}, "result", i64->GetType()));
+    ExpectRejectsOperandKind(codegen, VF_SCATTER, {tile, reg, u32, mask});
+    EXPECT_ANY_THROW(Invoke(codegen, VF_SCATTER, {tile, badReg, u32, mask}));
+    EXPECT_ANY_THROW(Invoke(codegen, VF_SCATTER, {tile, i16, u32, mask}));
+    ExpectRejectsOperandKind(codegen, VF_STORE_UNALIGN, {tile, reg, ureg, Int(0)});
+    ExpectRejectsOperandKind(codegen, VF_STORE_UNALIGN, {tile8, mask, ureg});
+    ExpectRejectsOperandKind(codegen, VF_STORE_UNALIGN_POST, {tile, ureg, Int(0)});
+    EXPECT_ANY_THROW(Invoke(codegen, VF_STORE_UNALIGN_POST, {tile, ureg, addr}, {{"post_update", true}}));
+    ExpectRejectsOperandKind(codegen, VF_SQUEEZE_STORE_UNALIGN, {tile, reg, ureg});
+    EXPECT_ANY_THROW(Invoke(codegen, VF_SQUEEZE_STORE_UNALIGN, {tile, badReg, ureg}));
+    EXPECT_ANY_THROW(Invoke(codegen, VF_SQUEEZE_STORE_UNALIGN, {tile, mask, ureg}));
+    ExpectRejectsOperandKind(codegen, VF_SQUEEZE_STORE_UNALIGN_POST, {tile, ureg});
+    ExpectRejectsOperandKind(codegen, VF_LOAD_UNALIGN_PRE, {ureg, tile});
+    ExpectRejectsOperandKind(codegen, VF_LOAD_UNALIGN, {ureg, tile, Int(0)});
+}
+
+TEST(BackendCCEVFOpsTest, ValidatesVfOperandKinds)
+{
+    CapturingCCECodegen codegen(ir::SectionKind::Vector);
+    auto tile = MakeTile("tile", ir::DataType::FP32);
+    auto reg = MakeRegVar("reg", ir::DataType::FP32);
+    auto mask = MakeMaskVar("mask");
+    auto addr = MakeAddrRegVar("addr");
+    auto pairType = std::make_shared<const ir::TupleType>(std::vector<ir::TypePtr>{reg->GetType(), reg->GetType()});
+    auto pair = std::make_shared<const ir::Var>("pair", pairType, ir::Span::Unknown());
+
+    EXPECT_NO_THROW(Invoke(codegen, VF_ADD, {reg, reg, mask}));
+    EXPECT_NO_THROW(Invoke(codegen, VF_LOAD_ALIGN, {tile, Int(0)}));
+    EXPECT_NO_THROW(Invoke(codegen, VF_LOAD_ALIGN, {tile, addr}));
+    EXPECT_NO_THROW(Invoke(codegen, VF_STORE_ALIGN, {tile, reg, mask, Int(0)}));
+    // A tuple-typed result that carries no dst pair is not a valid dual-dst form.
+    EXPECT_ANY_THROW(Invoke(codegen, VF_LOAD_ALIGN, {tile, Int(0)}, {}, "pair",
+                            std::make_shared<const ir::TupleType>(std::vector<ir::TypePtr>{})));
+    EXPECT_ANY_THROW(Invoke(codegen, VF_ADD, {tile, reg, mask}));
+    EXPECT_ANY_THROW(Invoke(codegen, VF_LOAD_ALIGN, {tile, reg}));
+    EXPECT_ANY_THROW(Invoke(codegen, VF_ADD, {pair, reg, mask}));
+    // New per-emitter operand-kind checks: each negative hits a check failure
+    // branch (the positive paths are covered by the op tests above).
+    EXPECT_ANY_THROW(Invoke(codegen, VF_LOAD_ALIGN, {reg, Int(0)}));
+    EXPECT_ANY_THROW(Invoke(codegen, VF_STORE_ALIGN, {reg, reg, mask, Int(0)}));
+    EXPECT_ANY_THROW(Invoke(codegen, VF_STORE_ALIGN, {tile, tile, mask, Int(0)}));
+    EXPECT_ANY_THROW(Invoke(codegen, VF_MAX, {tile, reg, mask}));
+    EXPECT_ANY_THROW(Invoke(codegen, VF_SUB, {tile, reg, mask}));
+    EXPECT_ANY_THROW(Invoke(codegen, VF_MUL, {tile, reg, mask}));
+    EXPECT_ANY_THROW(Invoke(codegen, VF_DIV, {tile, reg, mask}));
+    EXPECT_ANY_THROW(Invoke(codegen, VF_MULS, {tile, Int(1), mask}));
+    EXPECT_ANY_THROW(Invoke(codegen, VF_MINS, {tile, Int(1), mask}));
+    EXPECT_ANY_THROW(Invoke(codegen, VF_MAXS, {tile, Int(1), mask}));
+    EXPECT_ANY_THROW(Invoke(codegen, VF_INTERLEAVE, {tile, reg, mask}));
+    EXPECT_ANY_THROW(Invoke(codegen, VF_SELECT, {tile, reg, mask}));
+    EXPECT_ANY_THROW(Invoke(codegen, VF_EQ, {tile, reg, mask}));
+    EXPECT_ANY_THROW(Invoke(codegen, VF_GATHER, {tile, reg, mask}));
+    EXPECT_ANY_THROW(Invoke(codegen, VF_LOAD, {reg, tile, Int(0)}));
+    EXPECT_ANY_THROW(Invoke(codegen, VF_STORE, {reg, reg, Int(0)}));
+    EXPECT_ANY_THROW(Invoke(codegen, VF_STORE, {tile, tile, Int(0)}));
+    EXPECT_ANY_THROW(Invoke(codegen, VF_STORE, {tile, reg, reg}));
+    EXPECT_ANY_THROW(Invoke(codegen, VF_MOVE, {tile, mask}));
+    EXPECT_ANY_THROW(Invoke(codegen, VF_ASTYPE, {tile, mask}, {{"dtype", ir::DataType::FP32}}));
+    EXPECT_ANY_THROW(Invoke(codegen, VF_CREATE_MASK, {},
+                            {{"pattern", EnumValue(ir::MaskPattern::ALL)}, {"dtype", ir::DataType::INT4}}));
+    EXPECT_ANY_THROW(Invoke(codegen, VF_CREATE_ADDR_REG, {}));
 }
 
 } // namespace
