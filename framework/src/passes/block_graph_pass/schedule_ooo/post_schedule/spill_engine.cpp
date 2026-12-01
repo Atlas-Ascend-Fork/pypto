@@ -1559,7 +1559,7 @@ int SpillEngine::GetBufNextUseTime(int curMemId)
 Status SpillEngine::UpdateCopyoutScheduleInfo(Operation* op, const SpillSource& source, int sourceMemId)
 {
     LogicalTensorPtr spillTensor = source.tensor;
-    state_.opReqMemIdsMap[op] = {sourceMemId};
+    state_.opReqMemIdsMap[op].assign(1, sourceMemId);
     state_.schedInfoMap[op].isRetired = source.producedInPast;
     state_.schedInfoMap[op].isAlloc = false;
     state_.schedInfoMap[op].pipeType = RescheduleUtils::GetOpPipeType(op);
