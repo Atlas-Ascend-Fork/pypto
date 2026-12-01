@@ -24,7 +24,7 @@
 ## 函数原型
 
 ```python
-where(self, condition: 'Tensor', y: Union['Tensor', float]) -> 'Tensor'
+where(self, condition: 'Tensor', y: Union['Tensor', Element, float]) -> 'Tensor'
 ```
 
 ## 接口说明

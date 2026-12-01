@@ -833,10 +833,8 @@ class Tensor:
         return pypto.minimum(self, other, propagate_nan)
 
     @source_location
-    def where(
-        self, condition: 'Tensor', x: Union['Tensor', Element, float], y: Union['Tensor', Element, float]
-    ) -> 'Tensor':
-        return pypto.where(self, condition, x, y)
+    def where(self, condition: 'Tensor', y: Union['Tensor', Element, float]) -> 'Tensor':
+        return pypto.where(condition, self, y)
 
     @source_location
     def lrelu(self, negative_slope: Union[float, Element] = 0.01) -> 'Tensor':
