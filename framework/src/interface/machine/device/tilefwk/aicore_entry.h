@@ -23,6 +23,7 @@
 #include "tilefwk/aicore_runtime.h"
 #include "tilefwk/aicore_print.h"
 #include "tilefwk/aicore_pto_debug.h"
+#include "tilefwk/aikernel_drco_leaf_task_ready_queue.h"
 #include "tilefwk/core_func_data.h"
 
 // device switch head file begin
@@ -155,6 +156,19 @@ constexpr uint8_t EVENT_ID15 = 15;
 constexpr uint8_t EVENT_NUMS_PER_AIV = 16;
 enum class MixResourceType { MIX_UNKNOWN = 0, MIX_1C1V = 1, MIX_1C2V = 2 };
 
+#if ENABLE_AICORE_RESOLVE && defined(__DAV_C310__) && defined(__MIX__)
+INLINE __ssbuf__ volatile npu::tile_fwk::DrcoSsbufState* DrcoMixSyncState()
+{
+    return reinterpret_cast<__ssbuf__ volatile npu::tile_fwk::DrcoSsbufState*>(0);
+}
+
+INLINE void DrcoSetAiv1StackBusy(uint32_t busy)
+{
+    DrcoMixSyncState()->aiv1StackBusy = busy;
+    __asm__ volatile("DSB #0");
+}
+#endif
+
 #if IS_MIX_ARCH
 INLINE void PipeSyncPre(uint8_t mixResourceType, uint8_t lastMixResourceType)
 {
@@ -170,8 +184,12 @@ INLINE void PipeSyncPre(uint8_t mixResourceType, uint8_t lastMixResourceType)
     if (mixResourceType == static_cast<uint8_t>(MixResourceType::MIX_1C2V)) {
         wait_intra_block(PIPE_S, EVENT_ID15);                      // 等待Vec0
         wait_intra_block(PIPE_S, EVENT_ID15 + EVENT_NUMS_PER_AIV); // 等待Vec1
-        set_intra_block(PIPE_S, EVENT_ID15);                       // 作用于Vec0
-        set_intra_block(PIPE_S, EVENT_ID15 + EVENT_NUMS_PER_AIV);  // 作用与Vec1
+#if ENABLE_AICORE_RESOLVE && defined(__DAV_C310__) && defined(__MIX__) && defined(__AIC__)
+        // The previous AIV1 leaf is drained. Publish ownership before starting the new one.
+        DrcoSetAiv1StackBusy(1);
+#endif
+        set_intra_block(PIPE_S, EVENT_ID15);                      // 作用于Vec0
+        set_intra_block(PIPE_S, EVENT_ID15 + EVENT_NUMS_PER_AIV); // 作用与Vec1
     } else {
         wait_intra_block(PIPE_S, EVENT_ID15); // 等待Vec0
         set_intra_block(PIPE_S, EVENT_ID15);  // 作用于Vec0
@@ -308,9 +326,28 @@ INLINE void ExecDynCoreFunctionKernel(ExecuteContext* ctx, uint32_t taskId, uint
     __gm__ FedProfLeafTaskProf* taskStat = nullptr;
     taskStat = InitTaskStat(ctx);
 
+#if ENABLE_AICORE_RESOLVE && defined(__DAV_C310__) && defined(__MIX__) && defined(__AIC__)
+    if (mixResourceType == static_cast<uint8_t>(MixResourceType::MIX_1C1V) &&
+        lastMixResourceType == static_cast<uint8_t>(MixResourceType::MIX_1C2V)) {
+        while (DrcoMixSyncState()->aiv1StackBusy != 0) {
+            if (get_sys_cnt() - t1 > AICORE_LEAF_TASK_RUN_TIMEOUT) {
+                SetLastWordStatus(ctx->args, STAGE_RUN_LEAFTASK_TIMEOUT);
+                Trap();
+                return;
+            }
+        }
+    }
+#endif
 #if IS_MIX_ARCH
     PipeSyncPre(mixResourceType, lastMixResourceType);
+#if ENABLE_AICORE_RESOLVE && defined(__DAV_C310__) && defined(__MIX__) && defined(__AIC__)
+    // Standalone leaves do not establish that the previous MIX AIV1 has finished.
+    if (mixResourceType != static_cast<uint8_t>(MixResourceType::MIX_UNKNOWN)) {
+        lastMixResourceType = mixResourceType;
+    }
+#else
     lastMixResourceType = mixResourceType;
+#endif
 #else
     (void)lastMixResourceType;
 #endif
@@ -318,6 +355,11 @@ INLINE void ExecDynCoreFunctionKernel(ExecuteContext* ctx, uint32_t taskId, uint
                     (__gm__ int64_t*)cachedTask.header->startArgs->commContexts, taskStat);
     SetStatus(ctx->args, STAGE_FINISH_EXEC_COREFUNC_KERNEL);
     PipeSync();
+#if ENABLE_AICORE_RESOLVE && defined(__DAV_C310__) && defined(__MIX__) && defined(__AIV__)
+    if (mixResourceType == static_cast<uint8_t>(MixResourceType::MIX_1C2V) && get_subblockid() == 1) {
+        DrcoSetAiv1StackBusy(0);
+    }
+#endif
     SetStatus(ctx->args, STAGE_FINISH_PIPE_SYNC);
     if (unlikely(ctx->profLevel == PRO_LEVEL2 || ctx->profLevel == PRO_LEVEL1)) {
         FedProfLeafTaskProfRecord(ctx, ctx->SeqNo(), taskId, opAttrs[0], t1);
