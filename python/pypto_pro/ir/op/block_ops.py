@@ -409,6 +409,7 @@ def _ir_load(
         dst_tile, src_tensor, offsets_tuple.elements, tile_dims, order, op_name
     )
     _validate_nz_transfer_axes(src_tensor.type, resolved_tile_dims, op_name)
+    _validate_load_stride(dst_tile, src_tensor, resolved_tile_dims, is_transpose, op_name)
     nd_inner = _validate_merged_row_load(dst_tile, src_tensor, resolved_tile_dims, op_name, order=order)
     if nd_inner is not None and _const_int_value(offsets_tuple.elements[resolved_tile_dims[1]]) != 0:
         raise InvalidArgument(f"{op_name}: a merged-row load's middle axis offset must be a compile-time zero")
@@ -461,6 +462,7 @@ def _ir_load_tile(
         dst_tile, src_tensor, offsets_tuple.elements, tile_dims, order, op_name
     )
     _validate_nz_transfer_axes(src_tensor.type, resolved_tile_dims, op_name)
+    _validate_load_stride(dst_tile, src_tensor, resolved_tile_dims, is_transpose, op_name)
 
     # Block strides follow Tile-axis order; IR tile_dims remain ascending.
     offset_tile_dims = resolved_tile_dims[::-1] if is_transpose else resolved_tile_dims
@@ -1696,6 +1698,30 @@ def _validate_load_operands(
     tile_shape = list(out.type.shape)
     tile_dims, access_size = _validate_tile_dims(tile_dims, tensor_ndim, tile_shape, op_name)
     return tile_shape, tile_dims, access_size
+
+
+def _validate_load_stride(
+    out: Expr, tensor: Expr, tile_dims: list[int] | None, is_transpose: bool, op_name: str
+) -> None:
+    """Ordinary ND loads copy a contiguous burst, not a strided gather."""
+    view = tensor.type.tensor_view
+    if view is None or view.layout != Layout.ND or not view.stride:
+        return
+    if _tile_layout(out.type) in (Layout.ZZ, Layout.NN):
+        return  # MX scale loads use a separate physical phase axis.
+    if tile_dims is not None and len(tile_dims) != 2:
+        return  # Merged-row loads have their own validation.
+
+    axis = 0 if tile_dims is None else tile_dims[-1]
+    # Match codegen's DN single-column access: its burst runs along rows.
+    if tile_dims is not None and not is_transpose and _has_unit_last_axis(out.type.shape):
+        axis = tile_dims[0]
+    stride = _const_int_value(view.stride[axis])
+    if stride is not None and stride != 1:
+        raise InvalidArgument(
+            f"{op_name}: ND loads require a stride of 1 "
+            f"on contiguous axis {axis}, got {stride}"
+        )
 
 
 def _validate_merged_row_load(

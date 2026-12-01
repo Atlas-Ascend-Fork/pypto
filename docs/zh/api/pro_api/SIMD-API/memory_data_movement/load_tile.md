@@ -71,6 +71,8 @@ pypto_pro.language.load_tile(
 
   开启auto_mutex时，如果连续两次pypto_pro.language.load_tile写入同一个UB或L1 Buffer地址，且两次搬运之间没有操作读取前一次搬入的数据，需要在两次搬运之间调用[pypto_pro.language.system.bar_mte2](../synchronization/bar_mte2.md)。pypto_pro.language.system.bar_mte2仅保证两次写操作的先后顺序；如果后续仍需使用前一次搬入的数据，应在复用地址前先读取或复制该数据。
 
+- 普通ND Tensor搬入UB或L1 Buffer时，连续搬运轴的stride必须为1。
+
 ## 返回值说明
 
 无。

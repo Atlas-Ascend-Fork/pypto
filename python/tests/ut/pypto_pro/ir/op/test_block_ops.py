@@ -1989,6 +1989,102 @@ def test_non_column_dn_load_tile_rejects_ascending_order():
         main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
 
 
+@pytest.mark.parametrize("operation_name", ["load", "load_tile"])
+@pytest.mark.parametrize("transposed", [False, True])
+@pytest.mark.parametrize(
+    "memory_space,fractal", [(pl.MemorySpace.Vec, None), (pl.MemorySpace.Vec, 32), (pl.MemorySpace.Mat, None)]
+)
+def test_load_rejects_strided_contiguous_axis(operation_name, transposed, memory_space, fractal):
+    operation = getattr(pl, operation_name)
+    tile_shape = [64, 16] if transposed else [16, 64]
+    if memory_space == pl.MemorySpace.Mat:
+        layout = pl.ZN if transposed else pl.NZ
+        section = ir.SectionKind.Cube
+    else:
+        layout = pl.DN if transposed else pl.ND
+        section = ir.SectionKind.Vector
+    order = [1, 0] if transposed else [0, 1]
+
+    @pl.jit(arch="3510", auto_mutex=False)
+    def main(x: pl.Tensor[[16, 128], pl.DT_FP32]):
+        view = pl.make_tensor(x, [16, 64], [128, 2])
+        tile_type = pl.TileType(
+            shape=tile_shape, dtype=pl.DT_FP32, target_memory=memory_space, layout=layout, fractal=fractal
+        )
+        tile = pl.make_tile(tile_type, addr=0)
+        operation(tile, view, [0, 0], order=order)
+
+    with pytest.raises(InvalidArgument, match=rf"{operation_name}: .*contiguous axis 1, got 2"):
+        main.to_kernel_def().parse_target_program(section)
+
+
+@pytest.mark.parametrize("memory_space", [pl.MemorySpace.Vec, pl.MemorySpace.Mat])
+def test_load_stride_accepts_dynamic_contiguous_stride(memory_space):
+    span = ir.Span.unknown()
+    inner_stride = ir.Var("inner_stride", ir.ScalarType(pl.DT_INT64), span)
+    view = ir.TensorView([ir.ConstInt(128, pl.DT_INT64, span), inner_stride], ir.Layout.ND)
+    tensor = ir.Var("x", ir.TensorType([16, 128], pl.DT_FP32, None, view), span)
+    layout = pl.NZ if memory_space == pl.MemorySpace.Mat else pl.ND
+    tile = block_ops.make_mutex_tile_expr([16, 64], pl.DT_FP32, memory_space, addr=0, layout=layout)
+    block_ops._validate_load_stride(tile, tensor, [0, 1], False, "load")
+
+
+@pytest.mark.parametrize(
+    "tensor_shape,strides,tile_shape,tile_dims,is_transpose,layout",
+    [
+        ([2, 128], [128, 1], [2, 64], [0, 1], False, pl.ND),
+        ([2, 128], [128, 1], [64, 2], [0, 1], True, pl.DN),
+        ([2, 4, 128], [512, 2, 1], [2, 64], [0, 2], False, pl.ND),
+        ([2, 128, 4], [512, 1, 2], [2, 64], [0, 1], False, pl.ND),
+        ([128, 2], [1, 128], [64, 1], [0, 1], False, pl.DN),
+        ([128], [1], [1, 64], None, False, pl.ND),
+    ],
+)
+def test_vec_load_stride_accepts_contiguous_access(
+    tensor_shape, strides, tile_shape, tile_dims, is_transpose, layout
+):
+    span = ir.Span.unknown()
+    stride_exprs = [ir.ConstInt(value, pl.DT_INT64, span) for value in strides]
+    view = ir.TensorView(stride_exprs, ir.Layout.ND)
+    tensor = ir.Var("x", ir.TensorType(tensor_shape, pl.DT_FP32, None, view), span)
+    tile = block_ops.make_mutex_tile_expr(
+        tile_shape, pl.DT_FP32, pl.MemorySpace.Vec, addr=0, layout=layout
+    )
+    block_ops._validate_load_stride(tile, tensor, tile_dims, is_transpose, "load")
+
+
+def test_vec_load_stride_rejects_strided_single_column():
+    span = ir.Span.unknown()
+    view = ir.TensorView([ir.ConstInt(value, pl.DT_INT64, span) for value in [2, 1]], ir.Layout.ND)
+    tensor = ir.Var("x", ir.TensorType([128, 2], pl.DT_FP32, None, view), span)
+    tile = block_ops.make_mutex_tile_expr(
+        [64, 1], pl.DT_FP32, pl.MemorySpace.Vec, addr=0, layout=pl.DN
+    )
+    with pytest.raises(InvalidArgument, match=r"load: .*contiguous axis 0, got 2"):
+        block_ops._validate_load_stride(tile, tensor, [0, 1], False, "load")
+
+
+@pytest.mark.parametrize("transposed", [False, True])
+def test_mat_load_stride_accepts_contiguous_access(transposed):
+    span = ir.Span.unknown()
+    view = ir.TensorView([ir.ConstInt(value, pl.DT_INT64, span) for value in [128, 1]], ir.Layout.ND)
+    tensor = ir.Var("x", ir.TensorType([16, 128], pl.DT_FP32, None, view), span)
+    shape = [64, 16] if transposed else [16, 64]
+    layout = pl.ZN if transposed else pl.NZ
+    tile = block_ops.make_mutex_tile_expr(shape, pl.DT_FP32, pl.MemorySpace.Mat, addr=0, layout=layout)
+    block_ops._validate_load_stride(tile, tensor, [0, 1], transposed, "load")
+
+
+def test_load_stride_preserves_mx_scale_phase_layout():
+    span = ir.Span.unknown()
+    view = ir.TensorView([ir.ConstInt(value, pl.DT_INT64, span) for value in [8, 2, 1]], ir.Layout.ND)
+    tensor = ir.Var("x", ir.TensorType([16, 4, 2], pl.DT_FP8E8M0, None, view), span)
+    tile = block_ops.make_mutex_tile_expr(
+        [16, 8], pl.DT_FP8E8M0, pl.MemorySpace.Mat, addr=0, layout=pl.ZZ, fractal=32
+    )
+    block_ops._validate_load_stride(tile, tensor, [0, 1], False, "load")
+
+
 def test_non_column_dn_load_accepts_descending_order():
     @pl.jit(auto_mutex=False)
     def main(x: pl.Tensor[[64, 64], pl.DT_FP32]):
