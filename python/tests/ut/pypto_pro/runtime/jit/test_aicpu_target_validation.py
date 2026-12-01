@@ -256,7 +256,7 @@ def test_tensor_view_surface_parses_and_folds_to_the_source_pointer():
     # make_ptr/make_tensor accept a Tensor operand, with the AI Core view
     # semantics: pure metadata over the same GM pointer, nothing copied.
     @pl.jit(mode="aicpu_kernel")
-    def kernel(x: pl.Tensor[[64, 128], pl.DT_FP16], out: pl.Tensor[[64, 128], pl.DT_FP16]):
+    def kernel(x: pl.Tensor[[64, 128], pl.DT_FP32], out: pl.Tensor[[64, 128], pl.DT_FP32]):
         p = pl.make_ptr(x)
         row1 = pl.make_tensor(p, [128], [1])
         trans = pl.make_tensor(x, [128, 64], [1, 128])
@@ -268,7 +268,7 @@ def test_tensor_view_surface_parses_and_folds_to_the_source_pointer():
     )
     # The views fold back to the tensor's own pointer: reinterpret_cast and
     # direct dereference -- no copy anywhere.
-    assert "((half*)(x_0_ptr))" in body
+    assert "((float*)(x_0_ptr))" in body
     assert "copy" not in body.lower()
 
 
@@ -371,6 +371,70 @@ def test_validate_target_ops_accepts_gm_scalar_access():
     ):
         program = _program_with_call(op_name, args, [tensor])
         ir.Pass.validate_target_ops(ir.SectionKind.Aicpu)(program)
+
+
+# ---------------------------------------------------------------------------
+# The AICPU dtype rule lives in the IR target validator: parameters up front, then
+# one post-order check on every non-Var expression node, AICPU only. These are the
+# pass's own unit tests on hand-built IR (no parser); the user-facing diagnostics
+# are pinned in language/parser/test_aicpu_half_precision_rejection.py.
+# ---------------------------------------------------------------------------
+
+_HALF_DTYPES = (("DT_BF16", ir.DataType.BF16), ("DT_FP16", ir.DataType.FP16))
+_REJECT = "AI CPU kernels do not support DT_BF16/DT_FP16"
+
+
+def _var(name, ir_type):
+    return ir.Var(name, ir_type, ir.Span.unknown())
+
+
+def _aicpu_and_vector(program):
+    """The AICPU validation rejects ``program`` with the dtype rule; the AI Core one accepts it."""
+    with pytest.raises(ValueError) as caught:
+        ir.Pass.validate_target_ops(ir.SectionKind.Aicpu)(program)
+    assert _REJECT in str(caught.value)
+    ir.Pass.validate_target_ops(ir.SectionKind.Vector)(program)
+    return caught.value
+
+
+def test_validate_target_ops_rejects_half_precision():
+    for name, dtype in _HALF_DTYPES:
+        # Tensor, Scalar and Ptr parameters alike.
+        for ir_type in (ir.TensorType([4], dtype, None), ir.ScalarType(dtype), ir.PtrType(dtype)):
+            program = _program_with_call("numel", [], [_var("p", ir_type)])
+            assert f"parameter 'p' has dtype {name}" in str(_aicpu_and_vector(program))
+
+        span = ir.Span.unknown()
+        target = _gm_tensor_param()
+        zero = ir.ConstInt(0, ir.DataType.INT64, span)
+        scalar = _var("s", ir.ScalarType(ir.DataType.FP32))
+        # pl.setval(out, i, pl.astype(x, DT_FP16)): the parser narrows the stored value
+        # once more to the container dtype, so the half-precision node is the inner cast.
+        cast = ir.cast(ir.cast(scalar, dtype, span), ir.DataType.FP32, span)
+        program = _program_with_call("block.setval", [target, zero, cast], [target, scalar])
+        assert "a cast has dtype" in str(_aicpu_and_vector(program))
+        # A half-precision constant (pl.const) is reported as the constant node itself.
+        const = ir.ConstFloat(1.5, dtype, span)
+        program = _program_with_call("block.setval", [target, zero, const], [target])
+        assert f"a constant has dtype {name}" in str(_aicpu_and_vector(program))
+
+
+def test_validate_target_ops_admits_other_dtypes_and_skips_variables():
+    zero = ir.ConstInt(0, ir.DataType.INT64, ir.Span.unknown())
+    aicpu = ir.Pass.validate_target_ops(ir.SectionKind.Aicpu)
+    for dtype in (ir.DataType.FP32, ir.DataType.INT32, ir.DataType.INT64, ir.DataType.UINT64, ir.DataType.BOOL):
+        tensor = _var("t", ir.TensorType([4], dtype, None))
+        aicpu(_program_with_call("block.getval", [tensor, zero], [tensor]))
+        aicpu(_program_with_call("block.setval", [tensor, zero, zero], [tensor]))
+        scalar = _var("s", ir.ScalarType(ir.DataType.FP32))
+        cast = ir.cast(scalar, dtype, ir.Span.unknown())
+        aicpu(_program_with_call("block.setval", [tensor, zero, cast], [scalar]))
+
+    # Var nodes are not reported: a Var only carries the type of its definition, and the
+    # base AssignStmt visitor would otherwise name the equally typed target before the
+    # value. A bare half-precision Var operand (hand-built IR only) is therefore not flagged.
+    half = _var("h", ir.ScalarType(ir.DataType.FP16))
+    aicpu(_program_with_call("block.setval", [_gm_tensor_param(), zero, half], [_gm_tensor_param()]))
 
 
 @pytest.mark.parametrize(

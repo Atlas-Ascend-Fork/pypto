@@ -144,6 +144,55 @@ std::optional<CoreMask> SyncOpCores(const CallPtr& call)
     return std::nullopt;
 }
 
+bool IsAicpuHalfPrecision(const DataType& dtype) { return dtype == DataType::BF16 || dtype == DataType::FP16; }
+
+const char* HalfPrecisionName(const DataType& dtype) { return dtype == DataType::BF16 ? "DT_BF16" : "DT_FP16"; }
+
+std::optional<DataType> ElementDtype(const TypePtr& type)
+{
+    if (!type) {
+        return std::nullopt;
+    }
+    if (auto tensor = As<TensorType>(type)) {
+        return tensor->dtype_;
+    }
+    if (auto scalar = As<ScalarType>(type)) {
+        return scalar->dtype_;
+    }
+    if (auto ptr = As<PtrType>(type)) {
+        return ptr->dtype_;
+    }
+    return std::nullopt;
+}
+
+std::string DescribeNode(const ExprPtr& expr)
+{
+    if (auto call = As<Call>(expr)) {
+        return "operation '" + call->name_ + "'";
+    }
+    if (As<Cast>(expr)) {
+        return "a cast";
+    }
+    if (As<ConstInt>(expr) || As<ConstFloat>(expr) || As<ConstBool>(expr)) {
+        return "a constant";
+    }
+    return "a '" + expr->TypeName() + "' expression";
+}
+
+void ValidateAicpuDtype(const ExprPtr& expr, const std::string& what)
+{
+    auto dtype = ElementDtype(expr->GetType());
+    if (!dtype || !IsAicpuHalfPrecision(*dtype)) {
+        return;
+    }
+    pro::SpanScope spanScope(expr->span_);
+    PRO_IR_THROW(ValueError, ExternalError::NOT_IMPLEMENTED_ERROR)
+        << "AI CPU kernels do not support DT_BF16/DT_FP16 (DT_FP32 is the only supported float dtype): " << what
+        << " has dtype " << HalfPrecisionName(*dtype) << ".";
+}
+
+void ValidateAicpuDtype(const ExprPtr& expr) { ValidateAicpuDtype(expr, DescribeNode(expr)); }
+
 class TargetValidator final : public IRVisitor {
 public:
     explicit TargetValidator(CoreMask target) : target_(target) {}
@@ -153,11 +202,27 @@ public:
         // VF definitions have their own execution context; validate their launch at the call site.
         if (target_ == CoreMask::Cube && IsVectorFunction(func->funcType_))
             return;
+        if (target_ == CoreMask::Aicpu) {
+            for (const auto& param : func->params_) {
+                ValidateAicpuDtype(param, "parameter '" + param->name_ + "'");
+            }
+        }
         IRVisitor::VisitFunction(func);
+    }
+
+    // Var nodes are skipped: a Var only carries the type of its definition, and the base
+    // AssignStmt visitor would otherwise report the (equally typed) target before the value.
+    void VisitExpr(const ExprPtr& expr) override
+    {
+        IRVisitor::VisitExpr(expr);
+        if (target_ == CoreMask::Aicpu && !As<Var>(expr)) {
+            ValidateAicpuDtype(expr);
+        }
     }
 
 private:
     using IRVisitor::VisitExpr_;
+
     void VisitExpr_(const CallPtr& call) override
     {
         ValidateCorePlacement(call, GetAllowedCores(call), target_);

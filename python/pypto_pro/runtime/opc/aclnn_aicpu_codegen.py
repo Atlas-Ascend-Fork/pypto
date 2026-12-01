@@ -84,7 +84,6 @@ def _cann_dtype_name(dtype) -> str:
         "uint16": "DT_UINT16",
         "uint32": "DT_UINT32",
         "uint64": "DT_UINT64",
-        "fp16": "DT_FLOAT16",
         "fp32": "DT_FLOAT",
     }
     name = mapping.get(str(dtype))
@@ -101,7 +100,7 @@ def _scalar_attr_getter(dtype) -> str:
         return "GetBool"
     if key in int_family:
         return "GetInt"
-    if key in ("fp16", "fp32"):
+    if key == "fp32":
         return "GetFloat"
     raise ValueError(f"AICPU offline delivery has no attr getter for scalar dtype {dtype}")
 
@@ -228,7 +227,6 @@ def generate_cpu_kernel_sources(
     target library in the opInfo json -- the ops-transformer custom package
     merges all AICPU objects into one ``libtransformer_aicpu_kernels.so``.
     """
-    reject_unsupported_aicpu_params(param_specs, "offline delivery", param_names)
 
     dyn_vars = collect_dyn_vars(param_specs)
     fields = _args_fields(param_specs, dyn_vars)
@@ -413,9 +411,17 @@ def _literal_defaults(func) -> dict:
     return out
 
 
-def _validate_offline_specs(param_specs) -> None:
-    """Fail fast on parameter forms the CpuKernel adapter cannot express."""
-    reject_unsupported_aicpu_params(param_specs, "offline delivery")
+def _validate_offline_specs(param_specs, param_names) -> None:
+    """The offline path's single parameter gate, run before any source is generated.
+
+    ``reject_unsupported_aicpu_params`` owns the parameter *forms* (TILING/WINDOW
+    have no offline channel; ``param_names`` must align with ``param_specs``);
+    the dtype policy is the IR target validator's, already enforced by
+    ``_parse_aicpu_program``. The dtype mappings below then describe what the
+    CpuKernel adapter itself can marshal: a CANN DataType per tensor, an
+    AttrValue getter per scalar.
+    """
+    reject_unsupported_aicpu_params(param_specs, "offline delivery", param_names)
     for spec in param_specs:
         if spec.kind.name == "TENSOR":
             _cann_dtype_name(spec.dtype)
@@ -435,9 +441,8 @@ def _prepare_from_kernel(kernel, arch: str, op_type: str | None, out_dir, kernel
     kernel_def, program, param_specs = _parse_aicpu_program(kernel)
     op_name = _get_kernel_ir_function(program).name
     op_type = op_type or op_name
-    _validate_offline_specs(param_specs)
-
     param_names = list(inspect.signature(kernel._func).parameters)
+    _validate_offline_specs(param_specs, param_names)
     defaults = _literal_defaults(kernel._func)
 
     cce_body = generate_aicpu_bare_body(program, arch_npu, op_name)

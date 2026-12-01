@@ -31,6 +31,8 @@ def batch_row_plan(
 | [pypto_pro.language.setval](../../../../api/pro_api/SIMD-API/transpose_and_element_access/setval.md)(t, i, v) | 将标量值v写入GM中第i个元素。             |
 | `t is None` / `t is not None`                                                              | 判断Tensor是否传入；运行时None实参按空指针打包。 |
 
+getval/setval不支持DT_BF16、DT_FP16元素类型（AI CPU Kernel的浮点类型仅支持DT_FP32）：前端在解析阶段即抛出NotSupported，参见[Kernel核函数创建](kernel_function.md#参数)。DT_FP4、DT_FP8、DT_INT4等仅存储的低精度类型在AI Core Kernel与AI CPU Kernel两侧均不支持。
+
 以下形式不支持：
 
 - Tensor对象方法调用（如`t.size()`、`t.numel()`）：仅支持上表中的函数调用形式；
@@ -39,6 +41,6 @@ def batch_row_plan(
 
 ## Scalar参数与控制流
 
-- Scalar参数以数据类型标注声明（如[pypto_pro.language.DataType](../../../../api/pro_api/SIMD-API/basic_data_structures/DataType.md)中的DT_INT32、DT_INT64），运行时按值传入；
+- Scalar参数以数据类型标注声明（如[pypto_pro.language.DataType](../../../../api/pro_api/SIMD-API/basic_data_structures/DataType.md)中的DT_INT32、DT_INT64），运行时按值传入；DT_BF16、DT_FP16标量形参不支持（浮点类型仅支持DT_FP32），前端在解析阶段即抛出NotSupported，详见[Kernel核函数创建](kernel_function.md#参数)；浮点标量请以DT_FP32声明，或以一元素Tensor承载该值；
 - 标量运算支持算术、比较、逻辑运算（含整除与取模）与[pypto_pro.language.astype](../../../../api/pro_api/Utils-API/python_syntax_sugar/astype.md)类型转换；
 - 控制流支持Python条件分支（if/elif/else）、while循环和[pypto_pro.language.range](../../../../api/pro_api/SIMD-API/controlflow/range.md)循环。
