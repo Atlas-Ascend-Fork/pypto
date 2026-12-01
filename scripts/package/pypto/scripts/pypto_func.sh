@@ -219,18 +219,6 @@ _update_install_info() {
     _update_install_param "PyPTO_PyLocal" "${ARG_PY_LOCAL}" "${PKG_INSTALL_INFO_FILE}"
 }
 
-# 功能: 复制包内 version.info 到安装路径
-_update_version_info() {
-    if [ -f "${PKG_SHARE_INFO_INSTALL_PATH}/version.info" ]; then
-        rm -f "${PKG_SHARE_INFO_INSTALL_PATH}/version.info"
-        cp -f "${TMP_PKG_VERSION_FILE}" "${PKG_SHARE_INFO_INSTALL_PATH}"
-        comm_log "INFO" "Upgrade base version successfully!"
-    else
-        cp -f "${TMP_PKG_VERSION_FILE}" "${PKG_SHARE_INFO_INSTALL_PATH}"
-        comm_log "INFO" "Base version set successfully!"
-    fi
-}
-
 ########################################################################################################################
 # Docker root 路径处理
 ########################################################################################################################
@@ -437,7 +425,7 @@ _unchattr_files() {
 }
 
 # 功能: 安装执行框架
-#   流程: update_install_path -> update_install_info -> 实际文件拷贝(占位) -> update_version_info -> chmod_end
+#   流程: _pkg_install_path_check_install_for_all -> _update_install_info -> 实际文件拷贝(占位) -> chmod_end
 _do_install() {
     _pkg_install_path_check_install_for_all
     _update_install_info
@@ -447,9 +435,8 @@ _do_install() {
     #   三层分工: 本函数管框架, 子进程管拷贝+后处理, install_common_parser.sh 管通用引擎
     #   参数: 所依赖的参数均已通过 环境变量导出的方式向子进程传递
     if bash "${TMP_PKG_SCRIPTS_PATH}/run_pypto_install.sh"; then
-        _update_version_info
-        comm_log "INFO" "PyPTO package installed successfully! The new version takes effect immediately."
         chmod_end
+        comm_log "INFO" "PyPTO package installed successfully! The new version takes effect immediately."
     else
         chmod_end
         comm_log "ERROR" "PyPTO package install failed, please retry after uninstall!"
