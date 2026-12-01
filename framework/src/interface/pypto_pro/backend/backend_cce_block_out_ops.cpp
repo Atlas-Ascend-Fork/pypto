@@ -767,6 +767,9 @@ static std::string MakeBlockOutStoreCodegenCCE(const ir::CallPtr& op, codegen::C
                                        GetReluPreModeCCE(op->GetKwarg<int>("relu_pre_mode")) :
                                        "";
         std::string atomicTemplate = reluTemplate.empty() ? "" : "AtomicType::AtomicNone";
+        if (op->HasKwarg("atomic")) {
+            atomicTemplate = GetAtomicTypeCCE(op->GetKwarg<int>("atomic"));
+        }
         std::string srcType = TileTypeStringForTemplate(codegen, srcTile, op->args_[1]);
         std::string fpType = TileTypeStringForTemplate(codegen, fpTile, op->args_[3]);
         EmitTemplated(

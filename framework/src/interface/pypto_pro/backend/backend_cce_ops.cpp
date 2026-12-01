@@ -662,7 +662,7 @@ static std::string MakeGetSprCodegenCCE(const ir::CallPtr& op, codegen::CodegenB
 }
 
 REGISTER_BACKEND_OP(BackendCCE, "get_spr")
-    .set_pipe(ir::PipeType::V)
+    .set_pipe(ir::PipeType::S)
     .f_codegen([](const ir::CallPtr& op, codegen::CodegenBase& codegen) { return MakeGetSprCodegenCCE(op, codegen); });
 
 // Helper function for get_cycle (reads the system cycle counter via get_sys_cnt())

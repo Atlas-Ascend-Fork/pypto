@@ -1920,6 +1920,31 @@ TEST(BackendCCEBlockOutOps, StoreWithScalingTile)
     EXPECT_CONTAINS(code, ">(tensor, tile.tile, fp.tile);");
 }
 
+TEST(BackendCCEBlockOutOps, StoreWithScalingTileAndAtomicAdd)
+{
+    auto src = MakeVar("tile", MakeTileType({16, 16}, ir::DataType::FP32, MakeMemRef(ir::MemorySpace::Acc)));
+    auto fp = MakeVar("fp", MakeTileType({1, 16}, ir::DataType::INT64, MakeMemRef(ir::MemorySpace::Scaling)));
+    auto dst = MakeVar("tensor", MakeTensorType({16, 16}, ir::DataType::INT8));
+    auto* info = BackendCCE::Instance().GetOpInfo("block.store");
+    ASSERT_NE(info, nullptr);
+    for (bool withRelu : {false, true}) {
+        TestableCCECodegen codegen(ir::SectionKind::Cube);
+        codegen.RegisterPointer("tensor", "raw_ptr");
+        std::vector<std::pair<std::string, std::any>> kwargs{{"atomic", static_cast<int>(ir::AtomicType::AtomicAdd)}};
+        if (withRelu) {
+            kwargs.emplace_back("relu_pre_mode", 0);
+        }
+        auto call = MakeCallWithKwargs("block.store", {dst, src, MakeOffsets(0, 0), fp}, kwargs);
+        info->codegenFunc(call, codegen);
+        auto code = codegen.GetEmittedCode();
+        if (withRelu) {
+            EXPECT_CONTAINS(code, "AtomicType::AtomicAdd, ReluPreMode::NormalRelu>(tensor, tile.tile, fp.tile)");
+        } else {
+            EXPECT_CONTAINS(code, "AtomicType::AtomicAdd>(tensor, tile.tile, fp.tile)");
+        }
+    }
+}
+
 TEST(BackendCCEBlockOutOps, StoreWithScalingTileAndPhase)
 {
     TestableCCECodegen codegen(ir::SectionKind::Vector);

@@ -1035,6 +1035,15 @@ def test_plain_store_accepts_dtypes_without_atomic_add_support(store_op, dtype):
     assert "atomic" not in call.kwargs
 
 
+def test_per_channel_scale_atomic_add(store_op):
+    tensor, tile = _operands(pl.DT_FP32, pl.DT_INT8, pl.MemorySpace.Acc)
+    scale = block_ops.make_mutex_tile_expr([1, 64], pl.DT_INT64, pl.MemorySpace.Scaling, addr=0, layout=pl.ND)
+    call = store_op(tensor, tile, [0, 0], scale=scale, atomic=pl.AtomicType.AtomicAdd)
+    assert call.name == "block.store"
+    assert len(call.args) == 4
+    assert int(call.kwargs["atomic"]) == int(pl.AtomicType.AtomicAdd)
+
+
 def test_scalar_scale_atomic_add_checks_destination_dtype(store_op):
     tensor, tile = _operands(pl.DT_FP32, pl.DT_INT8, pl.MemorySpace.Acc)
     scale = ir.ConstFloat(0.5, pl.DT_FP32, ir.Span.unknown())
