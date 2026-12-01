@@ -129,6 +129,26 @@ TEST_F(OperationImplConvTest, Test_Conv1d_FP16_Bias_A2A3)
     Platform::Instance().GetSoc().SetNPUArch(NPUArch::DAV_UNKNOWN);
 }
 
+TEST_F(OperationImplConvTest, Test_Conv2d_FP16_IllegalBiasShape_A2A3)
+{
+    Platform::Instance().GetSoc().SetNPUArch(NPUArch::DAV_2201);
+    Conv::TileL1Info l1TileShape(2, 2, 64, 64, 16, 16, 16, 1);
+    Conv::TileL0Info l0TileShape(2, 64, 16, 16);
+    TileShape::Current().SetConvTile(l1TileShape, l0TileShape, true);
+    TileShape::Current().SetVecTile({16, 16, 2, 16});
+    Tensor fmap(DT_FP16, {1, 16, 2, 64}, "fmap");
+    Tensor weight(DT_FP16, {32, 16, 3, 3}, "weight");
+    Tensor bias(DT_FP16, {16}, "bias");
+    Conv::ConvExtendParam convExtendParam;
+    convExtendParam.biasTensor = bias;
+    FUNCTION("TestConvIllegalBiasA2A3")
+    {
+        EXPECT_THROW(npu::tile_fwk::Conv::Conv(DT_FP16, fmap, weight, {1, 1}, {1, 1, 1, 1}, {1, 1}, convExtendParam, 1),
+                     std::exception);
+    }
+    Platform::Instance().GetSoc().SetNPUArch(NPUArch::DAV_UNKNOWN);
+}
+
 TEST_F(OperationImplConvTest, Test_Conv2d_FP16_A5)
 {
     Platform::Instance().GetSoc().SetNPUArch(NPUArch::DAV_3510);
