@@ -46,6 +46,7 @@ from __future__ import annotations
 import dataclasses
 import inspect
 import json
+import math
 from pathlib import Path
 
 from pypto.pypto_impl import ir
@@ -122,6 +123,10 @@ def _cpp_default_literal(value) -> str | None:
     if isinstance(value, int):
         return str(value)
     if isinstance(value, float):
+        if math.isnan(value):
+            return '__builtin_nanf("")'
+        if math.isinf(value):
+            return "__builtin_huge_valf()" if value > 0 else "(-__builtin_huge_valf())"
         return repr(value)
     return None
 
