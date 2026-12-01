@@ -208,6 +208,7 @@ constexpr uint32_t DRCO_PARALLEL_WINDOW_SLOT_NUM = 8;
 struct DrcoSsbufState {
     DrcoMixHubC2VReadyQueue mixHubC2VReadyQueue[DRCO_PARALLEL_WINDOW_SLOT_NUM][2];
     DrcoWarpExecuteCount warpExecuteCount;
+    uint32_t aiv1StackBusy; // Cube sets before releasing 1C2V, AIV1 clears after draining its leaf.
 };
 
 /* per core pending queue mechanism can be used in both codr and cudr */
