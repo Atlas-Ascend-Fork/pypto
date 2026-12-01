@@ -54,7 +54,7 @@ Tensor Log(const Tensor& self, LogBaseType base, PrecisionType precisionType)
 
     CHECK(VectorErrorCode::ERR_PARAM_INVALID,
           base == LogBaseType::LOG_E || base == LogBaseType::LOG_2 || base == LogBaseType::LOG_10)
-        << "base is incorrect";
+        << "Log base " << static_cast<int>(base) << " is invalid; expected LOG_E, LOG_2 or LOG_10";
     std::unordered_set<DataType> supportedTypes = {DT_BF16, DT_FP16, DT_FP32};
     CheckTensorDataType(self.GetStorage(), supportedTypes, "LOG");
     CheckTensorDimRange(self.GetStorage(), 1, NUM_VALUE_4, "LOG");

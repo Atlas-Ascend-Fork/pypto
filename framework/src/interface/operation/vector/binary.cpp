@@ -55,7 +55,9 @@ void CheckBinOpOperandsValid(const LogicalTensorPtr& operand1, const LogicalTens
     CheckOperandsValid(operand1, operand2);
     for (size_t i = 0; i < operand1->shape.size(); ++i) {
         if (operand1->shape[i] != operand2->shape[i] && (operand1->shape[i] != 1 && operand2->shape[i] != 1)) {
-            CHECK(VectorErrorCode::ERR_PARAM_INVALID, false) << "shape not support binary operation";
+            CHECK(VectorErrorCode::ERR_PARAM_INVALID, false)
+                << "Binary operation shapes are not broadcastable at axis " << i << ": left size " << operand1->shape[i]
+                << ", right size " << operand2->shape[i] << "; sizes must match or one must be 1";
         }
     }
 }
@@ -87,7 +89,9 @@ void BinaryOperationOperandCheck(const std::vector<LogicalTensorPtr>& iOperand,
 // Return value 0 = NONE, 1 = LEFT_OPERAND, 2 = RIGHT_OPERAND
 int BrcAxisBinaryOp(LogicalTensorPtr operand1, LogicalTensorPtr operand2, int64_t axisNum)
 {
-    CHECK(VectorErrorCode::ERR_PARAM_INVALID, operand1->shape.size() == operand2->shape.size()) << "Dims not match";
+    CHECK(VectorErrorCode::ERR_PARAM_INVALID, operand1->shape.size() == operand2->shape.size())
+        << "Binary broadcast input ranks must match, left rank: " << operand1->shape.size()
+        << ", right rank: " << operand2->shape.size();
     int64_t shapeSize = operand1->shape.size();
     int operandNum = 0;
 
@@ -291,12 +295,14 @@ Tensor Clip(const Tensor& self, const Element& min, const Element& max)
     Tensor result = self;
     if (min_.GetDataType() != DT_BOTTOM) {
         CHECK(VectorErrorCode::ERR_PARAM_INVALID, min_.GetDataType() == self.GetDataType())
-            << "The datatype of inputs should be same";
+            << "Clip min dtype " << DataType2String(min_.GetDataType()) << " must match input dtype "
+            << DataType2String(self.GetDataType());
         result = Maximum(result, min_);
     }
     if (max_.GetDataType() != DT_BOTTOM) {
         CHECK(VectorErrorCode::ERR_PARAM_INVALID, max_.GetDataType() == self.GetDataType())
-            << "The datatype of inputs should be same";
+            << "Clip max dtype " << DataType2String(max_.GetDataType()) << " must match input dtype "
+            << DataType2String(self.GetDataType());
         result = Minimum(result, max_);
     }
     result.GetStorage()->UpdateDynValidShape(self.GetStorage()->GetDynValidShape());

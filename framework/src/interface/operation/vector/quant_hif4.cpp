@@ -28,7 +28,8 @@ std::vector<int64_t> ExpShape(std::vector<int64_t> shape)
 std::vector<int64_t> TileStep(const std::vector<int64_t>& shape, const VecTile& tile)
 {
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, tile.size() == shape.size())
-        << "QuantHiF4 tile shape rank must match input rank.";
+        << "QuantHiF4 tile shape rank must match input rank, tile rank: " << tile.size()
+        << ", input rank: " << shape.size();
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, tile[tile.size() - 1] > 0 && tile[tile.size() - 1] % kBlockSize == 0)
         << "QuantHiF4 tile shape last dimension must be a positive multiple of 64.";
     auto step = shape;
@@ -73,7 +74,8 @@ void QuantHiF4TileFunc(Function& function, const TileShape& tileShape, const std
                        const std::vector<LogicalTensorPtr>& outputs, const Operation& op)
 {
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, inputs.size() == 1 && outputs.size() == 3)
-        << "QuantHiF4 expects one input and three outputs (dst, exp, scratch).";
+        << "QuantHiF4 expects one input and three outputs (dst, exp, scratch), current inputs: " << inputs.size()
+        << ", current outputs: " << outputs.size();
     int64_t scaleAlg = 0;
     int64_t axis = -1;
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, op.GetAttr(OpAttributeKey::hif4ScaleAlg, scaleAlg))
@@ -95,7 +97,7 @@ std::tuple<Tensor, Tensor> QuantHiF4(const Tensor& input, DataType quantDtype, i
         << "QuantHiF4 requires ND input.";
     const auto& shape = input.GetShape();
     CHECK(VectorErrorCode::ERR_PARAM_SHAPE_DIM_UNSUPPORTED, !shape.empty() && shape.size() <= 4)
-        << "QuantHiF4 supports 1D to 4D input.";
+        << "QuantHiF4 supports 1D to 4D input, current rank: " << shape.size();
     if (axis < 0) {
         axis += static_cast<int64_t>(shape.size());
     }

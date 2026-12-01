@@ -67,7 +67,7 @@ std::shared_ptr<LogicalTensor> transDataPadNC1HWC0(Function& function, const std
     auto inputShape = inputTile->GetShape();
     int64_t N = inputShape[0];
     int64_t C = inputShape[1];
-    CHECK(VectorErrorCode::ERR_PARAM_INVALID, C0 > 0) << "The C0 is not valid !";
+    CHECK(VectorErrorCode::ERR_PARAM_INVALID, C0 > 0) << "C0 must be positive, current C0: " << C0;
     int64_t C1 = (C + C0 - 1) / C0;
     int64_t padC = C1 * C0 - C;
     int64_t H = inputShape[SHAPE_DIM2];
@@ -102,7 +102,7 @@ std::shared_ptr<LogicalTensor> transDataPadFractalZ(Function& function, const st
     int64_t W = static_cast<int64_t>(tileParams[FZ_TILE_PARAMS_W_IDX]);
     int64_t N = inputShape[0];
     int64_t C = inputShape[1] / H / W;
-    CHECK(VectorErrorCode::ERR_PARAM_INVALID, C0 > 0) << "The C0 is not valid !";
+    CHECK(VectorErrorCode::ERR_PARAM_INVALID, C0 > 0) << "C0 must be positive, current C0: " << C0;
     int64_t C1 = (C + C0 - 1) / C0;
     int64_t padC = C1 * C0 - C;
     int64_t N0 = NUM_VALUE_16;
@@ -154,7 +154,7 @@ std::shared_ptr<LogicalTensor> transDataPadFractalZ3D(Function& function,
     int64_t H = static_cast<int64_t>(tileParams[FZ3D_TILE_PARAMS_H_IDX]);
     int64_t W = static_cast<int64_t>(tileParams[FZ3D_TILE_PARAMS_W_IDX]);
     int64_t C = CDHW / D / H / W;
-    CHECK(VectorErrorCode::ERR_PARAM_INVALID, C0 > 0) << "The C0 is not valid !";
+    CHECK(VectorErrorCode::ERR_PARAM_INVALID, C0 > 0) << "C0 must be positive, current C0: " << C0;
     int64_t C1 = (C + C0 - 1) / C0;
     int64_t padC = C1 * C0 - C;
     int64_t N0 = NUM_VALUE_16;
@@ -202,7 +202,7 @@ std::shared_ptr<LogicalTensor> transDataPadNDC1HWC0(Function& function, const st
     int64_t N = inputShape[0];
     int64_t D = inputShape[1];
     int64_t C = inputShape[SHAPE_DIM2];
-    CHECK(VectorErrorCode::ERR_PARAM_INVALID, C0 > 0) << "The C0 is not valid !";
+    CHECK(VectorErrorCode::ERR_PARAM_INVALID, C0 > 0) << "C0 must be positive, current C0: " << C0;
     int64_t C1 = (C + C0 - 1) / C0;
     int64_t padC = C1 * C0 - C;
     int64_t H = inputShape[SHAPE_DIM3];
@@ -236,7 +236,7 @@ std::shared_ptr<LogicalTensor> transDataPadFractalZLegacy(Function& function,
     auto inputShape = inputTile->GetShape();
     int64_t N = inputShape[0];
     int64_t C = inputShape[1];
-    CHECK(VectorErrorCode::ERR_PARAM_INVALID, C0 > 0) << "The C0 is not valid !";
+    CHECK(VectorErrorCode::ERR_PARAM_INVALID, C0 > 0) << "C0 must be positive, current C0: " << C0;
     int64_t C1 = (C + C0 - 1) / C0;
     int64_t padC = C1 * C0 - C;
     int64_t H = inputShape[SHAPE_DIM2];
@@ -287,7 +287,7 @@ std::shared_ptr<LogicalTensor> transDataPadFractalZ3DLegacy(Function& function,
     int64_t N = inputShape[0];
     int64_t C = inputShape[1];
     int64_t D = inputShape[SHAPE_DIM2];
-    CHECK(VectorErrorCode::ERR_PARAM_INVALID, C0 > 0) << "The C0 is not valid !";
+    CHECK(VectorErrorCode::ERR_PARAM_INVALID, C0 > 0) << "C0 must be positive, current C0: " << C0;
     int64_t C1 = (C + C0 - 1) / C0;
     int64_t padC = C1 * C0 - C;
     int64_t H = inputShape[SHAPE_DIM3];
@@ -760,7 +760,7 @@ void InnerTransDataND(size_t cur, Function& function, const TileShape& tileShape
 
     std::unordered_map<int64_t, int64_t> format2InputAxis = {{SHAPE_DIM5, 1}, {SHAPE_DIM6, SHAPE_DIM2}};
     int64_t inputGroupAxis = format2InputAxis[inputSize];
-    CHECK(VectorErrorCode::ERR_PARAM_INVALID, group > 0) << "The group is not valid !";
+    CHECK(VectorErrorCode::ERR_PARAM_INVALID, group > 0) << "group must be positive, current group: " << group;
     int64_t inputPerGroup = input->GetShape()[inputGroupAxis] / group;
 
     if (cur == input->GetShape().size()) {
@@ -1022,7 +1022,7 @@ void InnerTransData(size_t cur, Function& function, const TileShape& tileShape, 
                                                                    {TileOpFormat::TILEOP_NDC1HWC0, SHAPE_DIM2},
                                                                    {TileOpFormat::TILEOP_FRACTAL_Z_3D, 1}};
     int64_t outputGroupAxis = format2OutputAxis[T];
-    CHECK(VectorErrorCode::ERR_PARAM_INVALID, group > 0) << "The group is not valid !";
+    CHECK(VectorErrorCode::ERR_PARAM_INVALID, group > 0) << "group must be positive, current group: " << group;
     int64_t inputPerGroup = input->GetShape()[inputGroupAxis] / group;
     int64_t factor = (T == TileOpFormat::TILEOP_FRACTAL_Z || T == TileOpFormat::TILEOP_FRACTAL_Z_3D) ? N0 : C0;
     bool isFractalZ = T == TileOpFormat::TILEOP_FRACTAL_Z || T == TileOpFormat::TILEOP_FRACTAL_Z_3D;
@@ -1151,7 +1151,8 @@ void HandleFractalZ2NCHW(Function& function, const LogicalTensorPtr& dstTensor, 
     int64_t N0 = NUM_VALUE_16;
     CHECK(VectorErrorCode::ERR_PARAM_INVALID,
           inputTile->GetShape()[SHAPE_DIM2] == N0 && inputTile->GetShape()[SHAPE_DIM3] == C0)
-        << "The transdata NZ input shape must be [C1HW, N1, 16, C0]!";
+        << "NZ input dimensions 2 and 3 must equal N0=" << N0 << " and C0=" << C0
+        << ", actual: " << inputTile->GetShape()[SHAPE_DIM2] << " and " << inputTile->GetShape()[SHAPE_DIM3];
     int64_t N1 = inputTile->GetShape()[1];
     int64_t C1HW = inputTile->GetShape()[0];
     int64_t H = 1;
@@ -1194,7 +1195,8 @@ void HandleFractalZ3D2NCDHW(Function& function, const LogicalTensorPtr& dstTenso
     int64_t N0 = NUM_VALUE_16;
     CHECK(VectorErrorCode::ERR_PARAM_INVALID,
           inputTile->GetShape()[SHAPE_DIM2] == N0 && inputTile->GetShape()[SHAPE_DIM3] == C0)
-        << "The transdata NZ input shape must be [DC1HW, N1, 16, C0]!";
+        << "NZ input dimensions 2 and 3 must equal N0=" << N0 << " and C0=" << C0
+        << ", actual: " << inputTile->GetShape()[SHAPE_DIM2] << " and " << inputTile->GetShape()[SHAPE_DIM3];
 
     auto inputShape = inputTile->GetShape();
     int64_t N1 = inputShape[1];
@@ -1383,8 +1385,8 @@ LogicalTensorPtr TransDataNCHW2NC1HWC0(Function& function, const LogicalTensorPt
     Shape resultShape = self->GetShape();
     int64_t C = resultShape[1];
     int64_t C0 = BLOCK_SIZE / BytesOf(self->Datatype());
-    CHECK(VectorErrorCode::ERR_PARAM_INVALID, C0 > 0) << "The C0 is not valid !";
-    CHECK(VectorErrorCode::ERR_PARAM_INVALID, group > 0) << "The group is not valid !";
+    CHECK(VectorErrorCode::ERR_PARAM_INVALID, C0 > 0) << "C0 must be positive, current C0: " << C0;
+    CHECK(VectorErrorCode::ERR_PARAM_INVALID, group > 0) << "group must be positive, current group: " << group;
     int perGroupC = C / group;
     int perGroupC1 = (perGroupC + C0 - 1) / C0;
     int totalC1 = perGroupC1 * group;
@@ -1393,7 +1395,7 @@ LogicalTensorPtr TransDataNCHW2NC1HWC0(Function& function, const LogicalTensorPt
 
     VecTile oriVectile = TileShape::Current().GetVecTile();
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, oriVectile.tile[1] % C0 == 0)
-        << "The tileShape C should be an integer multiple of C0!";
+        << "tile C must be a multiple of C0=" << C0 << ", current tile C: " << oriVectile.tile[1];
 
     std::vector<SymbolicScalar> resultValidShape(self->GetDynValidShape());
     SymbolicScalar validShapeC = resultValidShape[1];
@@ -1428,7 +1430,7 @@ LogicalTensorPtr TransDataNCHW2Fractal_ZLegacy(Function& function, const Logical
     int64_t H = self->GetShape()[SHAPE_DIM2];
     int64_t W = self->GetShape()[SHAPE_DIM3];
     int64_t N0 = NUM_VALUE_16;
-    CHECK(VectorErrorCode::ERR_PARAM_INVALID, group > 0) << "The group is not valid !";
+    CHECK(VectorErrorCode::ERR_PARAM_INVALID, group > 0) << "group must be positive, current group: " << group;
     int64_t perGroupN = N / group;
     int64_t perGroupN1 = (perGroupN + N0 - 1) / N0;
     int64_t C0 = BLOCK_SIZE / BytesOf(self->Datatype());
@@ -1445,7 +1447,7 @@ LogicalTensorPtr TransDataNCHW2Fractal_ZLegacy(Function& function, const Logical
 
     VecTile oriVectile = TileShape::Current().GetVecTile();
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, oriVectile.tile[0] % N0 == 0)
-        << "The tileShape N should be an integer multiple of N0(16)!";
+        << "tile N must be a multiple of N0=" << N0 << ", current tile N: " << oriVectile.tile[0];
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, oriVectile.tile[1] == C0)
         << "The tileShape C should be equal to C0, actual is " << oriVectile.tile[1];
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, oriVectile.tile[SHAPE_DIM2] == 1)
@@ -1481,7 +1483,7 @@ LogicalTensorPtr TransDataNCHW2Fractal_Z(Function& function, const LogicalTensor
         return TransDataNCHW2Fractal_ZLegacy(function, self, group);
     }
     int64_t N0 = NUM_VALUE_16;
-    CHECK(VectorErrorCode::ERR_PARAM_INVALID, group > 0) << "The group is not valid !";
+    CHECK(VectorErrorCode::ERR_PARAM_INVALID, group > 0) << "group must be positive, current group: " << group;
     int64_t perGroupN = N / group;
     int64_t perGroupN1 = (perGroupN + N0 - 1) / N0;
     int64_t C0 = BLOCK_SIZE / BytesOf(self->Datatype());
@@ -1500,7 +1502,7 @@ LogicalTensorPtr TransDataNCHW2Fractal_Z(Function& function, const LogicalTensor
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, oriVectile.tile[0] % N0 == 0)
         << "The tileShape N should be an integer multiple of N0(16), actual is " << oriVectile.tile[0];
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, oriVectile.tile[1] % C0 == 0)
-        << "The tileShape C should be an integer multiple of C0, actual is " << oriVectile.tile[1];
+        << "tile C must be a multiple of C0=" << C0 << ", current tile C: " << oriVectile.tile[1];
 
     auto result = std::make_shared<LogicalTensor>(function, self->Datatype(), resultShape, resultValidShape,
                                                   TileOpFormat::TILEOP_FRACTAL_Z);
@@ -1540,8 +1542,8 @@ LogicalTensorPtr TransDataNCDHW2NDC1HWC0(Function& function, const LogicalTensor
     int64_t H = self->GetShape()[SHAPE_DIM3];
     int64_t W = self->GetShape()[SHAPE_DIM4];
     int64_t C0 = BLOCK_SIZE / BytesOf(self->Datatype());
-    CHECK(VectorErrorCode::ERR_PARAM_INVALID, C0 > 0) << "The C0 is not valid !";
-    CHECK(VectorErrorCode::ERR_PARAM_INVALID, group > 0) << "The group is not valid !";
+    CHECK(VectorErrorCode::ERR_PARAM_INVALID, C0 > 0) << "C0 must be positive, current C0: " << C0;
+    CHECK(VectorErrorCode::ERR_PARAM_INVALID, group > 0) << "group must be positive, current group: " << group;
     int64_t perGroupC = C / group;
     int64_t perGroupC1 = (perGroupC + C0 - 1) / C0;
     int64_t totalC1 = perGroupC1 * group;
@@ -1567,7 +1569,7 @@ LogicalTensorPtr TransDataNCDHW2NDC1HWC0(Function& function, const LogicalTensor
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, oriVectile.tile[0] == 1)
         << "The tileShape N should be equal to 1, actual is " << oriVectile.tile[0];
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, oriVectile.tile[1] % C0 == 0)
-        << "The tileShape C should be an integer multiple of C0!";
+        << "tile C must be a multiple of C0=" << C0 << ", current tile C: " << oriVectile.tile[1];
     VecTile tmpVectile = TileShape::Current().GetVecTile();
     std::swap(tmpVectile.tile[1], tmpVectile.tile[SHAPE_DIM2]);
     TileShape::Current().SetVecTile(tmpVectile);
@@ -1597,7 +1599,7 @@ LogicalTensorPtr TransDataFRACTAL_Z_3DLegacy(Function& function, const LogicalTe
     int64_t H = self->GetShape()[SHAPE_DIM3];
     int64_t W = self->GetShape()[SHAPE_DIM4];
     int64_t N0 = NUM_VALUE_16;
-    CHECK(VectorErrorCode::ERR_PARAM_INVALID, group > 0) << "The group is not valid !";
+    CHECK(VectorErrorCode::ERR_PARAM_INVALID, group > 0) << "group must be positive, current group: " << group;
     int64_t perGroupN = N / group;
     int64_t perGroupN1 = (perGroupN + N0 - 1) / N0;
     int64_t C0 = BLOCK_SIZE / BytesOf(self->Datatype());
@@ -1617,9 +1619,9 @@ LogicalTensorPtr TransDataFRACTAL_Z_3DLegacy(Function& function, const LogicalTe
 
     VecTile oriVectile = TileShape::Current().GetVecTile();
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, oriVectile.tile[0] % N0 == 0)
-        << "The tileShape N should be an integer multiple of N0(16)!";
+        << "tile N must be a multiple of N0=" << N0 << ", current tile N: " << oriVectile.tile[0];
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, oriVectile.tile[1] == C0)
-        << "The tileShape C should be equal to C0, actual is " << oriVectile.tile[1];
+        << "tile C must equal C0=" << C0 << ", current tile C: " << oriVectile.tile[1];
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, oriVectile.tile[SHAPE_DIM3] == 1)
         << "The tileShape H should be equal to 1, actual is " << oriVectile.tile[SHAPE_DIM3];
 
@@ -1661,7 +1663,7 @@ LogicalTensorPtr TransDataFRACTAL_Z_3D(Function& function, const LogicalTensorPt
         return TransDataFRACTAL_Z_3DLegacy(function, self, group);
     }
     int64_t N0 = NUM_VALUE_16;
-    CHECK(VectorErrorCode::ERR_PARAM_INVALID, group > 0) << "The group is not valid !";
+    CHECK(VectorErrorCode::ERR_PARAM_INVALID, group > 0) << "group must be positive, current group: " << group;
     int64_t perGroupN = N / group;
     int64_t perGroupN1 = (perGroupN + N0 - 1) / N0;
     int64_t C0 = BLOCK_SIZE / BytesOf(self->Datatype());
@@ -1683,7 +1685,7 @@ LogicalTensorPtr TransDataFRACTAL_Z_3D(Function& function, const LogicalTensorPt
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, oriVectile.tile[0] % N0 == 0)
         << "The tileShape N should be an integer multiple of N0(16), actual is " << oriVectile.tile[0];
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, oriVectile.tile[1] % C0 == 0)
-        << "The tileShape C should be an integer multiple of C0, actual is " << oriVectile.tile[1];
+        << "tile C must be a multiple of C0=" << C0 << ", current tile C: " << oriVectile.tile[1];
 
     auto result = std::make_shared<LogicalTensor>(function, self->Datatype(), resultShape, resultValidShape,
                                                   TileOpFormat::TILEOP_FRACTAL_Z_3D);
@@ -1724,7 +1726,7 @@ LogicalTensorPtr TransDataNDC1HWC02NCDHW(Function& function, const LogicalTensor
     SymbolicScalar dstValidC = output->GetDynValidShape()[1];
     SymbolicScalar inputValidC1 = self->GetDynValidShape()[SHAPE_DIM2];
     int64_t C0 = BLOCK_SIZE / BytesOf(self->Datatype());
-    CHECK(VectorErrorCode::ERR_PARAM_INVALID, group > 0) << "The group is not valid !";
+    CHECK(VectorErrorCode::ERR_PARAM_INVALID, group > 0) << "group must be positive, current group: " << group;
     SymbolicScalar padSize = (inputValidC1 * C0 - dstValidC) / group;
 
     Shape resultShape = output->GetShape();
@@ -1735,11 +1737,11 @@ LogicalTensorPtr TransDataNDC1HWC02NCDHW(Function& function, const LogicalTensor
     resultValidShape[SHAPE_DIM2] = tmpValidShape;
 
     VecTile oriVectile = TileShape::Current().GetVecTile();
-    CHECK(VectorErrorCode::ERR_PARAM_INVALID, C0 > 0) << "The C0 is not valid !";
+    CHECK(VectorErrorCode::ERR_PARAM_INVALID, C0 > 0) << "C0 must be positive, current C0: " << C0;
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, oriVectile.tile[0] == 1)
         << "The tileShape N should be equal to 1, actual is " << oriVectile.tile[0];
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, oriVectile.tile[SHAPE_DIM5] == C0)
-        << "The tileShape c0 should be equal to C0!";
+        << "tile c0 must equal C0=" << C0 << ", current tile c0: " << oriVectile.tile[SHAPE_DIM5];
 
     auto result = std::make_shared<LogicalTensor>(function, self->Datatype(), resultShape, resultValidShape,
                                                   self->Format());
@@ -1773,13 +1775,13 @@ LogicalTensorPtr TransDataNC1HWC02NCHW(Function& function, const LogicalTensorPt
     SymbolicScalar dstValidC = output->GetDynValidShape()[1];
     SymbolicScalar inputValidC1 = self->GetDynValidShape()[1];
     int64_t C0 = BLOCK_SIZE / BytesOf(self->Datatype());
-    CHECK(VectorErrorCode::ERR_PARAM_INVALID, group > 0) << "The group is not valid !";
+    CHECK(VectorErrorCode::ERR_PARAM_INVALID, group > 0) << "group must be positive, current group: " << group;
     SymbolicScalar padSize = (inputValidC1 * C0 - dstValidC) / group;
 
     VecTile oriVectile = TileShape::Current().GetVecTile();
-    CHECK(VectorErrorCode::ERR_PARAM_INVALID, C0 > 0) << "The C0 is not valid !";
+    CHECK(VectorErrorCode::ERR_PARAM_INVALID, C0 > 0) << "C0 must be positive, current C0: " << C0;
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, oriVectile.tile[SHAPE_DIM4] == C0)
-        << "The tileShape c0 should be equal to C0!";
+        << "tile c0 must equal C0=" << C0 << ", current tile c0: " << oriVectile.tile[SHAPE_DIM4];
 
     auto result = std::make_shared<LogicalTensor>(function, self->Datatype(), output->GetShape(),
                                                   output->dynValidShape_, TileOpFormat::TILEOP_ND);
@@ -1806,7 +1808,7 @@ LogicalTensorPtr TransDataNC1HWC02NCHW(Function& function, const LogicalTensorPt
 LogicalTensorPtr TransDataFractalZ2NCHW(Function& function, const LogicalTensorPtr& self,
                                         const LogicalTensorPtr& output, int group)
 {
-    CHECK(VectorErrorCode::ERR_PARAM_INVALID, group > 0) << "The group is not valid !";
+    CHECK(VectorErrorCode::ERR_PARAM_INVALID, group > 0) << "group must be positive, current group: " << group;
     SymbolicScalar dstValidPerN = output->GetDynValidShape()[0] / group;
     SymbolicScalar dstValidC = output->GetDynValidShape()[1];
     int64_t N0 = NUM_VALUE_16;
@@ -1815,11 +1817,11 @@ LogicalTensorPtr TransDataFractalZ2NCHW(Function& function, const LogicalTensorP
     SymbolicScalar padCSize = (dstValidC + C0 - 1) / C0 * C0 - dstValidC;
 
     VecTile oriVectile = TileShape::Current().GetVecTile();
-    CHECK(VectorErrorCode::ERR_PARAM_INVALID, C0 > 0) << "The C0 is not valid !";
+    CHECK(VectorErrorCode::ERR_PARAM_INVALID, C0 > 0) << "C0 must be positive, current C0: " << C0;
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, oriVectile.tile[SHAPE_DIM2] == N0)
-        << "The tileShape n0 should be equal to N0!";
+        << "tile n0 must equal N0=" << N0 << ", current tile n0: " << oriVectile.tile[SHAPE_DIM2];
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, oriVectile.tile[SHAPE_DIM3] == C0)
-        << "The tileShape c0 should be equal to C0!";
+        << "tile c0 must equal C0=" << C0 << ", current tile c0: " << oriVectile.tile[SHAPE_DIM3];
 
     auto result = std::make_shared<LogicalTensor>(function, self->Datatype(), output->GetShape(),
                                                   output->dynValidShape_, TileOpFormat::TILEOP_ND);
@@ -1847,7 +1849,7 @@ LogicalTensorPtr TransDataFractalZ2NCHW(Function& function, const LogicalTensorP
 LogicalTensorPtr TransDataFractalZ3D2NCDHW(Function& function, const LogicalTensorPtr& self,
                                            const LogicalTensorPtr& output, int group)
 {
-    CHECK(VectorErrorCode::ERR_PARAM_INVALID, group > 0) << "The group is not valid !";
+    CHECK(VectorErrorCode::ERR_PARAM_INVALID, group > 0) << "group must be positive, current group: " << group;
     SymbolicScalar dstValidPerN = output->GetDynValidShape()[0] / group;
     SymbolicScalar dstValidC = output->GetDynValidShape()[1];
     int64_t N0 = NUM_VALUE_16;
@@ -1856,11 +1858,11 @@ LogicalTensorPtr TransDataFractalZ3D2NCDHW(Function& function, const LogicalTens
     SymbolicScalar padCSize = (dstValidC + C0 - 1) / C0 * C0 - dstValidC;
 
     VecTile oriVectile = TileShape::Current().GetVecTile();
-    CHECK(VectorErrorCode::ERR_PARAM_INVALID, C0 > 0) << "The C0 is not valid !";
+    CHECK(VectorErrorCode::ERR_PARAM_INVALID, C0 > 0) << "C0 must be positive, current C0: " << C0;
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, oriVectile.tile[SHAPE_DIM2] == N0)
-        << "The tileShape n0 should be equal to N0!";
+        << "tile n0 must equal N0=" << N0 << ", current tile n0: " << oriVectile.tile[SHAPE_DIM2];
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, oriVectile.tile[SHAPE_DIM3] == C0)
-        << "The tileShape c0 should be equal to C0!";
+        << "tile c0 must equal C0=" << C0 << ", current tile c0: " << oriVectile.tile[SHAPE_DIM3];
 
     auto result = std::make_shared<LogicalTensor>(function, self->Datatype(), output->GetShape(),
                                                   output->dynValidShape_, TileOpFormat::TILEOP_ND);

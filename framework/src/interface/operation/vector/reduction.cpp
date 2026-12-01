@@ -393,7 +393,8 @@ void TiledReduceSingle(Function& function, const TileShape& tileShape, const std
 
     const auto& vecTile = tileShape.GetVecTile();
     CHECK(VectorErrorCode::ERR_CONFIG_TILE, vecTile.valid() && vecTile.size() >= operand->shape.size())
-        << "Reduce requires a positive vector tile size for each input axis";
+        << "TiledReduceSingle: Reduce requires a positive vector tile size for each input axis, tile shape: "
+        << vecTile.tile << ", input rank: " << operand->shape.size();
 
     // for loops before reduce axis
     TileInfo tileInfo(operand->shape, operand->offset);
@@ -460,7 +461,8 @@ static int NormalizeAndValidateReductionAxis(const Tensor& self, int axis)
     CheckAxisRange(self, axis);
     auto vecTile = TileShape::Current().GetVecTile();
     CHECK(VectorErrorCode::ERR_CONFIG_TILE, vecTile.valid() && vecTile.size() >= self.GetShape().size())
-        << "Reduce requires a positive vector tile size for each input axis";
+        << "Reduction axis validation: Reduce requires a positive vector tile size for each input axis, tile shape: "
+        << vecTile.tile << ", input rank: " << self.GetShape().size();
     return axis;
 }
 
