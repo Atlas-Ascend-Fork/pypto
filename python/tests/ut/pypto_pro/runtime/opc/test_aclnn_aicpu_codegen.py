@@ -118,6 +118,32 @@ class TestTensorPtrUnifiedExtraction:
         assert "GetDataType" not in src
 
 
+class TestOfflineDtypeMapping:
+    """The offline dtype mapping carries fp32 only among the floats; DT_BF16/DT_FP16 have no entry.
+
+    The mapping facts are what the adapter can marshal; the policy that rejects a
+    half-precision parameter is the IR target validator's, tested where it lives
+    (runtime/jit/test_aicpu_codegen_compile.py).
+    """
+
+    def test_float_mapping_is_fp32_only(self):
+        assert opc_codegen._cann_dtype_name(_D.FP32) == "DT_FLOAT"
+        for half in (_D.FP16, _D.BF16):
+            with pytest.raises(ValueError, match="no CANN dtype mapping"):
+                opc_codegen._cann_dtype_name(half)
+            with pytest.raises(ValueError, match="no attr getter"):
+                opc_codegen._scalar_attr_getter(half)
+        specs = [
+            _spec_tensor("src", _D.FP32, ["__pypto_dyn_src_0"]),
+            _spec_tensor("out", _D.FP32, ["__pypto_dyn_out_0"], TensorDirection.OUTPUT),
+            _spec_ptr("extra", _D.FP32),
+        ]
+        sources = _generate(specs, ["src", "out", "extra"], {})
+        assert "float* src;" in sources["args_header"]
+        assert "float* out;" in sources["args_header"]
+        assert "float* extra;" in sources["args_header"]
+        assert sources["kernel_source"].count("static_cast<float*>(t_") == 3
+
 class TestScalarAttrAdaptation:
     """Scalar optionality comes from the Python default, via GetAttrValue/Opt."""
 
@@ -187,22 +213,24 @@ class TestScalarAttrAdaptation:
 
 
 class TestUnsupportedParams:
+    """``_validate_offline_specs`` is the offline path's single parameter gate."""
+
     def test_tiling_and_window_stay_rejected(self):
         from pypto_pro._errors import InvalidVal
 
         specs = [_spec_tensor("data", _D.FP32, []), ParamSpec("tiling", ParamKind.TILING, None, None)]
         with pytest.raises(InvalidVal, match="TILING"):
-            _generate(specs, ["data", "tiling"], {})
+            opc_codegen._validate_offline_specs(specs, ["data", "tiling"])
         specs = [_spec_tensor("data", _D.FP32, []), ParamSpec("win", ParamKind.WINDOW, None, None)]
         with pytest.raises(InvalidVal, match="WINDOW"):
-            _generate(specs, ["data", "win"], {})
+            opc_codegen._validate_offline_specs(specs, ["data", "win"])
 
     def test_param_names_must_align_with_specs(self):
         from pypto_pro._errors import InvalidVal
 
         specs = [_spec_tensor("data", _D.FP32, [])]
         with pytest.raises(InvalidVal, match="param_names must align 1:1"):
-            _generate(specs, ["data", "extra"], {})
+            opc_codegen._validate_offline_specs(specs, ["data", "extra"])
 
 
 class TestEndToEndAicpuKernel:

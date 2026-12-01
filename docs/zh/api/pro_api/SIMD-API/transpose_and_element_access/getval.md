@@ -26,7 +26,7 @@ pypto_pro.language.getval(container: Tile | Tensor, offset: int) -> Scalar
 
 | 参数名 | 输入/输出 | 说明 |
 |---|---|---|
-| container | 输入 | 源操作数，Tile或Tensor类型，从中读取单个元素。Tile必须位于UB；Tensor为GM Tensor。支持可参与标量表达式的整型或浮点类型，不支持DT_FP4、DT_FP4E2M1、DT_FP4E1M2、DT_FP8E4M3FN、DT_FP8E5M2、DT_FP8E8M0、DT_INT4、DT_UINT4、DT_HF4、DT_HF8等仅用于存储的低精度类型。 |
+| container | 输入 | 源操作数，Tile或Tensor类型，从中读取单个元素。元素类型须为可参与标量表达式的整型或浮点类型，不支持DT_FP4、DT_FP4E2M1、DT_FP4E1M2、DT_FP8E4M3FN、DT_FP8E5M2、DT_FP8E8M0、DT_INT4、DT_UINT4、DT_HF4、DT_HF8等仅用于存储的低精度类型。<br>- **AI Core Kernel**：Tile必须位于UB；Tensor为GM Tensor。<br>- **AI CPU Kernel**（mode="aicpu_kernel"）：container仅支持Tensor，传入Tile会被拒绝（AI CPU Kernel不支持Tile编程，只能直接读写GM Tensor）；仅支持函数调用形式，Tensor对象方法调用（如`t.size()`）及其他接收Tensor的接口在解析阶段抛出NotSupported；不支持DT_BF16、DT_FP16，container元素类型为DT_BF16或DT_FP16时前端在解析阶段即抛出NotSupported并定位到该表达式（浮点类型仅支持DT_FP32），整体约束参见[Kernel核函数创建](../../../../guide/programming_guide/pro/aicpu_development/kernel_function.md)。 |
 | offset | 输入 | 读取位置，以元素为单位的线性偏移。支持整型常量或运行时整型标量表达式（包括循环变量）；取值范围为0 ≤ offset < 总元素数，越界行为不确定。也可使用`container[i]`或`container[i, j, ...]`按坐标读取，编译器会将下标转换为线性偏移；下标个数须与容器的rank一致。 |
 
 ## 返回值说明
@@ -39,14 +39,7 @@ SIMT函数中不支持显式调用pypto_pro.language.getval，应使用上述下
 
 ## 约束说明
 
-### AI CPU Kernel中的使用约束
-
-mode="aicpu_kernel"声明的AI CPU Kernel中，本接口仅支持以下用法：
-
-- container仅支持Tensor，传入Tile会被拒绝：AI CPU Kernel不支持Tile编程，只能直接读写GM Tensor；
-- 仅支持函数调用形式；Tensor对象方法调用（如`t.size()`）及其他接收Tensor的接口在解析阶段抛出NotSupported。
-
-完整操作集合（numel、getval、setval与Tensor是否传入的判断）参见[numel](../../AICPU-API/numel.md)。
+无。
 
 ## 调用示例
 

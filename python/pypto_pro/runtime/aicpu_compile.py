@@ -121,7 +121,6 @@ def generate_aicpu_sources(cce_body: str, param_specs, op_name: str) -> dict[str
         erasure macros + the flat ``Kernel`` entry declaration), so fast-launch
         delivery is two files instead of three.
     """
-    reject_unsupported_aicpu_params(param_specs, "fast-launch")
     entry = entry_params_from_param_specs(param_specs)
     fields = [(f"{typ}*" if is_ptr else typ, name) for typ, name, is_ptr in entry]
 
@@ -262,7 +261,9 @@ def build_aicpu_jit_so(out_dir: str, op_name: str, cpp_path: Path, host_path: Pa
         Path(hcc, "aarch64-target-linux-gnu", "include", "c++", "14.3.0", "aarch64-target-linux-gnu"),
         Path(hcc, "aarch64-target-linux-gnu", "include", "c++", "14.3.0", "backward"),
     ]
-    kernel_obj = Path(out_dir, f"{op_name}_aicpu_kernel.o")
+    # Objects live beside their sources (the per-source-set directory), never in
+    # the shared build directory where same-named kernels would overwrite them.
+    kernel_obj = Path(cpp_path.parent, f"{op_name}_aicpu_kernel.o")
     kernel_cmd = [
         bisheng, "-O2", "-c", "-std=c++17",
         "-fvisibility=default", "-fvisibility-inlines-hidden",
@@ -281,7 +282,7 @@ def build_aicpu_jit_so(out_dir: str, op_name: str, cpp_path: Path, host_path: Pa
 
     # Host TU: the ASC dialect understands <<<>>> on the __aicpu__ entry.
     npu_arch = arch.name.lower().replace("_", "-") if hasattr(arch, "name") else "dav-3510"
-    host_obj = Path(out_dir, f"{op_name}_aicpu_host.o")
+    host_obj = Path(cpp_path.parent, f"{op_name}_aicpu_host.o")
     host_cmd = [
         bisheng, "-O2", "-std=c++17", "-fPIC", "--asc-aicore-lang",
         # Keep the host <<<>>> lowering in the same interface launch mode as the kernel TU.
@@ -295,13 +296,17 @@ def build_aicpu_jit_so(out_dir: str, op_name: str, cpp_path: Path, host_path: Pa
     run_aicpu_build_step("host compile", host_cmd, op_name, timeout)
 
     # Link: the kernel object registers its .aicpu_binary with the ACL runtime;
-    # the host object's <<<>>> lowering resolves it at launch time.
+    # the host object's <<<>>> lowering resolves it at launch time. The link
+    # writes a temporary and is renamed into place, so a concurrent process with
+    # the same source set never dlopen()s a half-written library.
+    tmp_so = so_path.with_name(so_path.name + ".tmp")
     link_cmd = [
         bisheng, "-shared", "-fPIC", "-std=c++17",
-        str(kernel_obj), str(host_obj), "-o", str(so_path),
+        str(kernel_obj), str(host_obj), "-o", str(tmp_so),
         f"-L{sp / 'lib64'}", "-lascendcl", "-lascendc_runtime",
     ]
     run_aicpu_build_step("link", link_cmd, op_name, timeout)
+    os.replace(tmp_so, so_path)
 
 
 def _parse_aicpu_program(kernel, concrete_key=None, datatype_consts=None, bound_signature=None):
@@ -362,6 +367,7 @@ def compile_aicpu_variant(kernel, concrete_key, spec, bound_signature, static_si
 
     op_name = _jit._get_kernel_ir_function(program).name
 
+    reject_unsupported_aicpu_params(param_specs, "fast-launch")
     # Kernel body via the shared CCE codegen (all IR→C++ emission), bare mode.
     cce_body = generate_aicpu_bare_body(program, arch, op_name)
     sources = generate_aicpu_sources(cce_body, param_specs, op_name)
@@ -370,19 +376,21 @@ def compile_aicpu_variant(kernel, concrete_key, spec, bound_signature, static_si
         tilingkey_suffix=_jit._static_signature_suffix(static_signature),
     )
     out_dir = _jit._make_tilingkey_dir(build_dir, tilingkey_packed)
-    Path(out_dir).mkdir(parents=True, exist_ok=True)
-    cpp_path = Path(out_dir, f"{op_name}_aicpu.cpp")
-    host_path = Path(out_dir, f"{op_name}_aicpu_host.cpp")
-    _jit._atomic_write_text(cpp_path, sources["kernel_source"])
-    _jit._atomic_write_text(host_path, sources["host_source"])
-    # The .so name embeds a source digest: distinct source sets (e.g. different
-    # static shapes folding different constants) get distinct libraries -- a
-    # shared flat name overwritten in place would keep the old inode mapped in
-    # this process, and dlopen would then silently run the first variant's code
-    # for every later variant.
+    # The source digest keys the library and the per-source intermediate
+    # directory: distinct source sets (e.g. different static shapes folding
+    # different constants, or same-named kernels compiled concurrently by other
+    # processes) never share an intermediate or a .so -- a shared flat name
+    # overwritten in place would keep the old inode mapped in this process, and
+    # a shared object file would link another source set's code into this one.
     so_digest = hashlib.sha256(
         (sources["kernel_source"] + sources["host_source"]).encode()
     ).hexdigest()[:12]
+    src_dir = Path(out_dir, so_digest)
+    src_dir.mkdir(parents=True, exist_ok=True)
+    cpp_path = Path(src_dir, f"{op_name}_aicpu.cpp")
+    host_path = Path(src_dir, f"{op_name}_aicpu_host.cpp")
+    _jit._atomic_write_text(cpp_path, sources["kernel_source"])
+    _jit._atomic_write_text(host_path, sources["host_source"])
     so_path = Path(out_dir, f"lib{op_name}_aicpu_{so_digest}.so")
 
     build_aicpu_jit_so(

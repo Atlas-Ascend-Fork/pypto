@@ -43,13 +43,19 @@ from unittest.mock import MagicMock
 
 from pypto_pro import ir
 import pypto_pro.language as pl
-from pypto_pro.runtime.aicpu_compile import compile_aicpu_variant, generate_aicpu_bare_body, generate_aicpu_sources
+from pypto_pro.runtime.aicpu_compile import (
+    compile_aicpu_variant,
+    generate_aicpu_bare_body,
+    generate_aicpu_sources,
+    reject_unsupported_aicpu_params,
+)
 from pypto_pro.runtime.jit import (
     _extract_param_specs,
     _generate_caller_cpp,
     _get_kernel_ir_function,
     _make_global_entry,
 )
+from pypto_pro.runtime.kernel import validate_target_ops_or_raise
 import pytest
 
 # The runtime package re-exports the `jit` decorator, shadowing the module name;
@@ -65,8 +71,12 @@ jit = import_module("pypto_pro.runtime.jit")
 def _generate(kernel):
     kdef = kernel.to_kernel_def()
     program, _ = kdef.parse_target_program(ir.SectionKind.Aicpu)
+    # Same order as _parse_aicpu_program: the IR target validator (the AICPU dtype
+    # rule) runs right after parsing, then parameters, then the body.
+    validate_target_ops_or_raise(ir.SectionKind.Aicpu, program)
     specs = _extract_param_specs(program, None)
     name = _get_kernel_ir_function(program).name
+    reject_unsupported_aicpu_params(specs, "fast-launch")
     body = generate_aicpu_bare_body(program, __import__("pypto_pro").runtime.platform.NpuArch.DAV_3510, name)
     return generate_aicpu_sources(body, specs, name)
 
@@ -196,6 +206,181 @@ def test_status_abi_emission():
                 capture_output=True,
                 text=True,
             )
+
+
+# ---------------------------------------------------------------------------
+# Scalar parameters: FP32 on both deliveries, half precision on neither
+# ---------------------------------------------------------------------------
+
+
+def _scale_kernel():
+    @pl.jit(mode="aicpu_kernel")
+    def scale_kernel(
+        t: pl.Tensor[[pl.DYNAMIC], pl.DT_INT32, pl.Input],
+        out: pl.Tensor[[pl.DYNAMIC], pl.DT_INT32, pl.Output],
+        n: pl.DT_INT32 = 0,
+        scale: pl.DT_FP32 = 0.0,
+        bias: pl.DT_FP32 = 0.0,
+    ):
+        for i in pl.range(n):
+            v = pl.getval(t, i)
+            y = v * scale + bias
+            pl.setval(out, i, y)
+
+    return scale_kernel
+
+
+def test_fp32_scalar_parameters_on_both_deliveries(monkeypatch, tmp_path):
+    """FP32 scalar parameters ride every lane: fast-launch ABI, launch packing, offline attrs.
+
+    Tensors stay INT32 (pointer slots in the flattened entry); ``scale``/``bias``
+    travel by value as plain ``float`` on the impl, the entry and the Run shim, so
+    both TUs stay host-checkable; the body mixes an int32 load with the float
+    attrs (promotion to FP32) and stores the narrowing result back into the
+    int32 output (ScalarCast FP32->INT32 as a plain C cast). ``pack_launch_args``
+    validates every scalar against its ParamSpec dtype on each launch, so a
+    mis-typed scalar never reaches ctypes. The offline CpuKernel adapter stores
+    an fp32 scalar as a ``float`` Args field filled through ``GetAttrValueOpt``
+    (the generated ``GetFloat`` overload) with the Python default pre-assigned;
+    ``_scalar_attr_getter`` has no getter for fp16/bf16/fp64, so those are
+    rejected before any source is generated.
+    """
+    from pypto_pro import DataType
+    from pypto_pro._errors import InvalidType
+    from pypto_pro.runtime.entry_params import _validate_scalar_arg
+    from pypto_pro.runtime.jit import ParamKind, ParamSpec
+
+    scale_kernel = _scale_kernel()
+    sources = _generate(scale_kernel)
+    kernel_src = sources["kernel_source"]
+    host_src = sources["host_source"]
+
+    # The scalars keep their fp32 dtype through param-spec extraction.
+    kdef = scale_kernel.to_kernel_def()
+    program, _ = kdef.parse_target_program(ir.SectionKind.Aicpu)
+    specs = _extract_param_specs(program, None)
+    float_scalars = [s for s in specs if s.kind.name == "SCALAR" and str(s.dtype) == "fp32"]
+    assert [s.name for s in float_scalars] == ["scale_0", "bias_0"]
+
+    # Kernel TU: scalars travel by value as plain `float` on the impl and entry.
+    assert (
+        "inline uint32_t scale_kernel_impl_aicpu(int32_t* t_0_ptr, int32_t* out_0_ptr, int32_t n_0, "
+        "float scale_0, float bias_0, "
+    ) in kernel_src
+    assert (
+        'extern "C" __global__ __aicpu__ uint32_t scale_kernelKernel('
+        "int32_t* t_0, int32_t* out_0, int32_t n_0, float scale_0, float bias_0, "
+    ) in kernel_src
+    # Mixed arithmetic: the int32 load widens to FP32, the store narrows back.
+    assert "((float)v_0)" in kernel_src
+    assert "* scale_0)" in kernel_src
+    assert "+ bias_0)" in kernel_src
+    assert "= ((int32_t)y_0);" in kernel_src
+    # FP32 never routes through the BF16-only pypto_scalar helpers.
+    assert "pypto_scalar::Cast<" not in kernel_src
+
+    # Host TU: the flat entry declaration, the Run shim, and the <<<>>> forward
+    # all carry the float scalars in ABI order.
+    assert (
+        "extern __global__ __aicpu__ uint32_t scale_kernelKernel("
+        "int32_t* t_0, int32_t* out_0, int32_t n_0, float scale_0, float bias_0, "
+    ) in host_src
+    assert (
+        'extern "C" uint32_t scale_kernelRun('
+        "int32_t* t_0, int32_t* out_0, int32_t n_0, float scale_0, float bias_0, "
+    ) in host_src
+    assert (
+        "scale_kernelKernel<<<1, nullptr, static_cast<aclrtStream>(stm)>>>("
+        "t_0, out_0, n_0, scale_0, bias_0, __pypto_dyn_t_0, __pypto_dyn_out_0);"
+    ) in host_src
+
+    if shutil.which("g++"):
+        with tempfile.TemporaryDirectory() as tmp:
+            cpp = Path(tmp, "scale_kernel_aicpu.cpp")
+            cpp.write_text(kernel_src)
+            # Plain float keeps the kernel TU g++-checkable without bisheng.
+            subprocess.run(
+                ["g++", "-std=c++17", "-fsyntax-only", f"-I{tmp}", str(cpp)],
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+
+    # Launch boundary: a Python float only for float scalar slots, an int only for integer ones.
+    fp32 = ParamSpec("scale", ParamKind.SCALAR, DataType.FP32, None)
+    int32 = ParamSpec("n", ParamKind.SCALAR, DataType.INT32, None)
+    _validate_scalar_arg(0, 0.5, fp32)
+    _validate_scalar_arg(1, 4, int32)
+    with pytest.raises(InvalidType, match="float value passed for non-float dtype"):
+        _validate_scalar_arg(0, 0.5, int32)
+    with pytest.raises(InvalidType, match="int value passed for non-integer dtype"):
+        _validate_scalar_arg(0, 1, fp32)
+
+    # The whole admitted scalar family (int8..uint64, bool, fp32) generates sources.
+    @pl.jit(mode="aicpu_kernel")
+    def family_kernel(t: pl.Tensor[[pl.DYNAMIC], pl.DT_INT32, pl.Input],
+                      out: pl.Tensor[[pl.DYNAMIC], pl.DT_INT32, pl.Output],
+                      a: pl.DT_INT8 = 0, b: pl.DT_UINT64 = 0, c: pl.DT_BOOL = False,
+                      d: pl.DT_FP32 = 0.0, n: pl.DT_INT32 = 0):
+        for i in pl.range(n):
+            pl.setval(out, i, pl.getval(t, i))
+
+    family_sources = _generate(family_kernel)["kernel_source"]
+    assert "inline uint32_t family_kernel_impl_aicpu(" in family_sources
+    assert "float d_0" in family_sources
+
+    # Offline delivery: AttrValue::GetFloat for fp32, no getter for the other float dtypes.
+    aclnn = pytest.importorskip(
+        "pypto_pro.runtime.opc.aclnn_aicpu_codegen",
+        reason="offline delivery needs the CANN opc toolchain (asc_op_compile_base)",
+    )
+    assert aclnn._scalar_attr_getter(DataType.FP32) == "GetFloat"
+    for bad_dtype in (DataType.FP16, DataType.BF16, DataType.FP64):
+        with pytest.raises(ValueError, match="no attr getter"):
+            aclnn._scalar_attr_getter(bad_dtype)
+
+    monkeypatch.setattr(aclnn, "_setup_arch_env", lambda arch: arch)
+    result = aclnn._prepare_from_kernel(_scale_kernel(), "3510", None, tmp_path, "libprobe.so")
+    args_header = Path(result.args_header_path).read_text(encoding="utf-8")
+    assert "float scale_0;" in args_header
+    assert "float bias_0;" in args_header
+    adapter = Path(result.kernel_cpp_path).read_text(encoding="utf-8")
+    assert "value = attr->GetFloat();" in adapter
+    assert "args.scale_0 = static_cast<float>(0.0);" in adapter
+    assert 'GetAttrValueOpt(ctx, "scale", args.scale_0);' in adapter
+
+
+def test_half_precision_parameter_is_rejected_on_both_deliveries(monkeypatch, tmp_path):
+    """Both entry points surface the IR validator's diagnostic before generating anything.
+
+    Fast-launch (``compile_aicpu_variant``) and the offline adapter
+    (``_prepare_from_kernel``) share ``_parse_aicpu_program``, so one parameter
+    case per delivery proves the entry point; the per-position diagnostics are
+    pinned in language/parser/test_aicpu_half_precision_rejection.py.
+    """
+    from pypto_pro._errors import NotSupported
+
+    @pl.jit(mode="aicpu_kernel")
+    def kernel(t: pl.Tensor[[pl.DYNAMIC], pl.DT_BF16, pl.Input],
+               out: pl.Tensor[[pl.DYNAMIC], pl.DT_FP32, pl.Output],
+               n: pl.DT_INT32 = 0):
+        for i in pl.range(n):
+            pl.setval(out, i, pl.getval(t, i))
+
+    aclnn = pytest.importorskip(
+        "pypto_pro.runtime.opc.aclnn_aicpu_codegen",
+        reason="offline delivery needs the CANN opc toolchain (asc_op_compile_base)",
+    )
+    monkeypatch.setattr(aclnn, "_setup_arch_env", lambda arch: arch)
+    for delivery, generate in (
+        ("fast_launch", lambda: _generate(kernel)),
+        ("offline", lambda: aclnn._prepare_from_kernel(kernel, "3510", None, tmp_path, "libprobe.so")),
+    ):
+        with pytest.raises(NotSupported, match="AI CPU kernels do not support DT_BF16/DT_FP16") as caught:
+            generate()
+        assert "parameter 't_0' has dtype DT_BF16" in caught.value.message, delivery
+        assert caught.value.span["line"] > 0, delivery  # a parse-stage diagnostic with the parameter span
+    assert not list(tmp_path.iterdir())  # the offline entry point wrote nothing before the rejection
 
 
 # ---------------------------------------------------------------------------
