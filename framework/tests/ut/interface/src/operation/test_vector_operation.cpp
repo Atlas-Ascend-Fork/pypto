@@ -2261,3 +2261,12 @@ TEST_F(VectorOperationTest, test_BitwiseLeftShift_BroadcastDimMismatch)
     EXPECT_EQ(validShape[0].Concrete(), 2);
     EXPECT_EQ(validShape[1].Concrete(), 4);
 }
+
+TEST_F(VectorOperationTest, test_Sum_dim1_axis0)
+{
+    int axis = 0;
+    TileShape::Current().SetVecTile(16);
+    Tensor input(DT_FP32, {16}, "input");
+    Tensor result;
+    FUNCTION("TestSumDim1") { result = Sum(input, axis); }
+}

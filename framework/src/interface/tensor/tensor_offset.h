@@ -16,6 +16,7 @@
 #pragma once
 
 #include <vector>
+#include <algorithm>
 #include <set>
 #include <string>
 #include <memory>
@@ -67,7 +68,10 @@ public:
     }
 
     static std::vector<int64_t> Zero(const std::vector<int64_t>& off) { return std::vector<int64_t>(off.size(), 0); }
-    static bool IsZero(const std::vector<int64_t>& off) { return Zero(off) == off; }
+    static bool IsZero(const std::vector<int64_t>& off)
+    {
+        return std::all_of(off.begin(), off.end(), [](int64_t value) { return value == 0; });
+    }
 
     static std::pair<std::vector<int64_t>, std::vector<SymbolicScalar>> Add(const std::vector<int64_t>& lhs,
                                                                             const std::vector<SymbolicScalar>& lhsDyn,

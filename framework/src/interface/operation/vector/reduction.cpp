@@ -193,7 +193,8 @@ void TileReduceNew(Function& function, const TileShape& tileShape, const std::st
                                       REPEAT_BYTE / BytesOf(in->Datatype());
                     }
                     if (in->shape.size() == 1) {
-                        tmpShape = {tmpShape[1]};
+                        const int64_t singleDim = tmpShape[1];
+                        tmpShape.assign(1, singleDim);
                     }
                     const auto name = "TILE_ROW" + op + "_SINGLE";
                     // In NaN-ignore mode, AddNanReduceOperation allocates its own scratch to replace the native one.
