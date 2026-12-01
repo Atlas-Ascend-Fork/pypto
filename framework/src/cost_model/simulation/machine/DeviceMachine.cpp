@@ -271,7 +271,7 @@ void DeviceMachine::BuildSubTasksFromTopoJson()
     for (auto& taskM : taskMapQueue) {
         GetSim()->ProcessTaskMap(taskM, std::to_string(cnt));
         cnt++;
-        SIMULATION_LOGI("[Cycle: %lu][DeviceMachine] taskMap Size: %zu",
+        SIMULATION_LOGD("[Cycle: %lu][DeviceMachine] taskMap Size: %zu",
                         static_cast<unsigned long>(GetSim()->GetCycles()), taskM.size());
     }
     return;

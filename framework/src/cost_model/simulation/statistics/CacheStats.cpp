@@ -40,5 +40,5 @@ void CacheStats::Report(std::string& name)
     rpt->ReportVal("Total Write Count", totalWriteNum);
 
     float avgRespLatency = ((totalQueryNum != 0) ? (float(totalResponseLatency) / totalQueryNum) : float(0.0));
-    rpt->ReportVal("Average Response Latency", avgRespLatency);
+    rpt->ReportVal("Average Response Latency (cycles)", avgRespLatency);
 }

@@ -159,16 +159,14 @@ def main():
 
     if action == "save":
         path = save_baseline(case_name, metrics_path, baseline_path)
-        logger.info("Saved '%s' from %s", case_name, path)
-        logger.info("Baseline file: %s", baseline_path)
+        logger.info("Saved '%s' from %s, baseline file: %s", case_name, path, baseline_path)
     elif action == "check":
         regressions = check_baseline(case_name, metrics_path, baseline_path)
         if regressions:
             sys.exit(2)
     elif action == "update":
         path = update_baseline(case_name, metrics_path, baseline_path)
-        logger.info("Updated '%s' from %s", case_name, path)
-        logger.info("Baseline file: %s", baseline_path)
+        logger.info("Updated '%s' from %s, baseline file: %s", case_name, path, baseline_path)
     else:
         logger.error("Unknown action: %s", action)
         sys.exit(1)

@@ -65,8 +65,12 @@ public:
             if (it != dispatcher.end()) {
                 it->second(cfgValue);
             } else {
-                SIMULATION_LOGE(CostModel::ExternalErrorScene::INVALID_CONFIG_NAME, "Invalid config name: %s",
-                                cfgName.c_str());
+                std::string validNames;
+                for (const auto& item : dispatcher) {
+                    validNames += prefix + "." + item.first + " ";
+                }
+                SIMULATION_LOGE(CostModel::ExternalErrorScene::INVALID_CONFIG_NAME,
+                                "Invalid config name: %s, expected one of: %s", cfgName.c_str(), validNames.c_str());
             }
         }
     }

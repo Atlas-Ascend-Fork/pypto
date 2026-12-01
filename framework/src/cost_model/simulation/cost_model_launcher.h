@@ -239,7 +239,7 @@ private:
         modelData->functionTime.resize(attr->devLeafIndex2Hash.size(), 0);
         for (const auto& [index, hash] : attr->devLeafIndex2Hash) {
             auto time = costModelAgent.GetLeafFunctionTimeCost(hash);
-            DEV_INFO("devLeafIndex2Hash, %d -> %lu: %lu", index, hash, time);
+            DEV_DEBUG("devLeafIndex2Hash, %d -> %lu: %lu", index, hash, time);
             modelData->functionTime[index] = time;
         }
         kArgs->costmodeldata = modelData;

@@ -73,7 +73,7 @@ void Machine::SetQueueCounter()
     functionCacheTid = (queueSeq++) + coreTid;
 
     ASSERT(npu::tile_fwk::InternalError::SIM_INNER_ERROR, queueSeq <= reversedTidNum)
-        << "[SIMULATION]: Queue Counter thread id is conflict with reversedTidNum."
+        << "[SIMULATION]: Queue Counter thread id conflicts with reversedTidNum."
         << " queueSeq=" << queueSeq << ", reversedTidNum=" << reversedTidNum;
 }
 void Machine::SubmitTask(TaskPack task, uint64_t extraDelay)

@@ -248,7 +248,8 @@ public:
             auto loaderArgs = SplitString(loaderCmd);
             ret = SafeExecCommand(loaderArgs);
             if (ret != 0) {
-                SIMULATION_LOGE(CostModel::PrecisionSimErrorScene::CMD_ERROR, "cmd error: %s", loaderCmd);
+                SIMULATION_LOGE(CostModel::PrecisionSimErrorScene::CMD_ERROR, "Compile camodel loader cmd error: %s",
+                                loaderCmd);
                 throw std::runtime_error("failed to compile camodel loader");
             }
             void* loader = dlopen(loaderSo.c_str(), RTLD_LAZY | RTLD_GLOBAL);
@@ -379,12 +380,15 @@ public:
         int ret = snprintf_s(cmd, sizeof(cmd), sizeof(cmd) - 1, "llvm-objcopy -O binary -j .text %s %s",
                              objPath.c_str(), binPath.c_str());
         if (ret < 0 || ret >= static_cast<int>(sizeof(cmd))) {
-            SIMULATION_LOGE(CostModel::PrecisionSimErrorScene::CMD_ERROR, "snprintf_s: %s", cmd);
+            SIMULATION_LOGE(CostModel::PrecisionSimErrorScene::CMD_ERROR,
+                            "Format objcopy command failed, ret: %d, buffer size: %zu, objPath: %s, binPath: %s", ret,
+                            sizeof(cmd), objPath.c_str(), binPath.c_str());
+            throw std::runtime_error("failed to build objcopy command");
         }
         auto args = SplitString(cmd);
         ret = SafeExecCommand(args);
         if (ret != 0) {
-            SIMULATION_LOGE(CostModel::PrecisionSimErrorScene::CMD_ERROR, "cmd error: %s", cmd);
+            SIMULATION_LOGE(CostModel::PrecisionSimErrorScene::CMD_ERROR, "Run objcopy cmd error: %s", cmd);
         }
 
         cceBin.emplace_back(
