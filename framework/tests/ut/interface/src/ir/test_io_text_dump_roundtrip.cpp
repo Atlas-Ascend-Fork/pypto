@@ -39,6 +39,7 @@
 #include "ir/transforms/io_text.h"
 #include "ir/transforms/structural_comparison.h"
 #include "interface/configs/config_manager_ng.h"
+#include "interface/operation/operation.h"
 #include "interface/tensor/logical_tensor.h"
 #include "ir/type.h"
 #include "tilefwk/symbolic_scalar.h"
@@ -297,7 +298,15 @@ TEST_F(IoTextDumpRoundTripTest, TestTypeRoundTrip)
     EXPECT_TRUE(error.empty());
 
     EXPECT_EQ(TextDumpType(GetUnknownType()), "unknown");
-    EXPECT_EQ(TextDumpType(GetTokenType()), "token");
+    EXPECT_EQ(TextDumpType(GetTokenType()), "token<normal>");
+    EXPECT_EQ(TextDumpType(GetReadTokenType()), "token<read>");
+    EXPECT_EQ(TextDumpType(GetWriteTokenType()), "token<write>");
+    auto loadedReadToken = As<TokenType>(TextLoadType("token<read>", error));
+    ASSERT_NE(loadedReadToken, nullptr) << error;
+    EXPECT_EQ(loadedReadToken->kind_, TokenKind::READ);
+    auto loadedNormalToken = As<TokenType>(TextLoadType("token", error));
+    ASSERT_NE(loadedNormalToken, nullptr) << error;
+    EXPECT_EQ(loadedNormalToken->kind_, TokenKind::NORMAL);
     EXPECT_EQ(TextDumpType(GetNoneType()), "none");
 
     EXPECT_EQ(TextDumpType(std::make_shared<PtrType>(DataType::FP16)), "ptr<half>");
@@ -909,6 +918,90 @@ TEST_F(IoTextDumpRoundTripTest, NonFiniteScalarAttrRoundTrip)
     auto reloaded = TextLoadStmt(fromFile, error);
     ASSERT_NE(reloaded, nullptr) << error;
     EXPECT_EQ(TextDump(reloaded), fromFile);
+}
+
+TEST_F(IoTextDumpRoundTripTest, RawTensorRoundTrip)
+{
+    const auto path = std::filesystem::path(IO_TEXT_TEST_DATA_DIR) / "rawtensor_format.pypto";
+    std::ifstream in(path);
+    ASSERT_TRUE(in.good()) << path;
+    std::stringstream buffer;
+    buffer << in.rdbuf();
+    std::string error;
+    auto program = TextLoadProgram(buffer.str(), error);
+    ASSERT_NE(program, nullptr) << error;
+    auto func = program->functions_.at("rawtensor");
+    ASSERT_EQ(func->params_.size(), 2u);
+    auto weight = std::dynamic_pointer_cast<const npu::tile_fwk::LogicalTensor>(func->params_[0]);
+    auto alias = std::dynamic_pointer_cast<const npu::tile_fwk::LogicalTensor>(func->params_[1]);
+    ASSERT_NE(weight, nullptr);
+    ASSERT_NE(alias, nullptr);
+    ASSERT_NE(weight->tensor, nullptr);
+    ASSERT_NE(alias->tensor, nullptr);
+    EXPECT_EQ(weight->tensor.get(), alias->tensor.get());
+    EXPECT_EQ(weight->tensor->format, npu::tile_fwk::TileOpFormat::TILEOP_NZ);
+
+    auto seq = std::dynamic_pointer_cast<const SeqStmts>(func->body_);
+    ASSERT_NE(seq, nullptr);
+    std::shared_ptr<const npu::tile_fwk::LogicalTensor> viewOut;
+    for (const auto& stmt : seq->stmts_) {
+        auto tensorStmt = std::dynamic_pointer_cast<const TensorOpStmt>(stmt);
+        if (tensorStmt != nullptr && !tensorStmt->result_.empty() && tensorStmt->result_[0]->name_ == "0_3") {
+            viewOut = std::dynamic_pointer_cast<const npu::tile_fwk::LogicalTensor>(tensorStmt->result_[0]);
+        }
+    }
+    ASSERT_NE(viewOut, nullptr);
+    ASSERT_NE(viewOut->tensor, nullptr);
+    EXPECT_TRUE(viewOut->tensor->symbol.empty());
+}
+
+TEST_F(IoTextDumpRoundTripTest, InplaceConfigRoundTrip)
+{
+    const auto path = std::filesystem::path(IO_TEXT_TEST_DATA_DIR) / "inplace_config.pypto";
+    std::ifstream in(path);
+    ASSERT_TRUE(in.good()) << path;
+    std::stringstream buffer;
+    buffer << in.rdbuf();
+    std::string error;
+    auto program = TextLoadProgram(buffer.str(), error);
+    ASSERT_NE(program, nullptr) << error;
+    auto func = program->functions_.at("inplace");
+    auto seq = std::dynamic_pointer_cast<const SeqStmts>(func->body_);
+    ASSERT_NE(seq, nullptr);
+
+    const TensorOpStmt* config = nullptr;
+    std::shared_ptr<const npu::tile_fwk::Operation> axpyOperation;
+    for (const auto& stmt : seq->stmts_) {
+        auto tensorStmt = std::dynamic_pointer_cast<const TensorOpStmt>(stmt);
+        if (tensorStmt == nullptr) {
+            continue;
+        }
+        if (tensorStmt->opcode_ == "OP_CONFIG") {
+            config = tensorStmt.get();
+        } else if (tensorStmt->opcode_ == "AXPY") {
+            axpyOperation = std::dynamic_pointer_cast<const npu::tile_fwk::Operation>(stmt);
+        }
+    }
+    ASSERT_NE(config, nullptr);
+    ASSERT_NE(axpyOperation, nullptr);
+
+    using Int64Map = std::map<int64_t, int64_t>;
+    const std::any* reuse = nullptr;
+    for (const auto& [name, value] : config->attrs_) {
+        if (name == "pass.cube_l1_reuse_setting") {
+            reuse = &value;
+        }
+    }
+    ASSERT_NE(reuse, nullptr);
+    ASSERT_EQ(reuse->type(), typeid(Int64Map));
+    EXPECT_TRUE(std::any_cast<Int64Map>(*reuse).empty());
+
+    const auto attrs = axpyOperation->GetAllAttribute();
+    const auto inplaceIt = attrs.find("inplace_info");
+    ASSERT_NE(inplaceIt, attrs.end());
+    ASSERT_EQ(inplaceIt->second.type(), typeid(npu::tile_fwk::OpAttrInplaceDict));
+    ASSERT_EQ(std::any_cast<npu::tile_fwk::OpAttrInplaceDict>(inplaceIt->second).size(), 1u);
+    EXPECT_EQ(std::any_cast<npu::tile_fwk::OpAttrInplaceDict>(inplaceIt->second).at(0), 0);
 }
 
 } // namespace ir

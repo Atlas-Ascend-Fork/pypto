@@ -130,7 +130,7 @@ Status SrcDstBufferMergeImpl::CheckHasInplaced(const Operation& oriOps, const Op
                                                bool& hasInplaced)
 {
     if (oriOps.HasAttr(OpAttributeKey::inplaceInfo)) {
-        std::map<int, int> inplaceInfo;
+        OpAttrInplaceDict inplaceInfo;
         if (!oriOps.GetAttr(OpAttributeKey::inplaceInfo, inplaceInfo)) {
             APASS_LOG_ERROR_F(Elements::Tensor, "OriOps:%s[%d] get inplaceInfo error.%s", oriOps.GetOpcodeStr().c_str(),
                               oriOps.GetOpMagic(), GetFormatBacktrace(oriOps).c_str());
@@ -142,9 +142,9 @@ Status SrcDstBufferMergeImpl::CheckHasInplaced(const Operation& oriOps, const Op
                 APASS_LOG_ERROR_F(
                     Elements::Tensor,
                     "The number of inputs or outputs for op:%s[%d] does not match inplaceInfo, inputs size: %zu, iIdx: "
-                    "%d, outputs size: %zu, oIdx: %d.",
-                    oriOps.GetOpcodeStr().c_str(), oriOps.GetOpMagic(), ops.GetIOperands().size(), iIdx,
-                    ops.GetOOperands().size(), oIdx);
+                    "%lld, outputs size: %zu, oIdx: %lld.",
+                    oriOps.GetOpcodeStr().c_str(), oriOps.GetOpMagic(), ops.GetIOperands().size(),
+                    static_cast<long long>(iIdx), ops.GetOOperands().size(), static_cast<long long>(oIdx));
                 return FAILED;
             }
             auto in = ops.GetIOperands()[iIdx];

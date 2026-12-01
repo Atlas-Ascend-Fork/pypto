@@ -19,6 +19,7 @@
 #include <cstring>
 #include <cmath>
 #include <iomanip>
+#include <map>
 #include <typeindex>
 
 #include "core/dtype.h"
@@ -205,7 +206,10 @@ void IRTextDumper::VisitType_(const PtrTypePtr& op)
     stream_ << IR_KW_PTR << IR_PUN_LT << op->dtype_.ToCTypeString() << IR_PUN_GT;
 }
 
-void IRTextDumper::VisitType_(const TokenTypePtr&) { stream_ << IR_KW_TOKEN; }
+void IRTextDumper::VisitType_(const TokenTypePtr& op)
+{
+    stream_ << IR_KW_TOKEN << IR_PUN_LT << GetTokenKindDict().Find(op->kind_, "") << IR_PUN_GT;
+}
 
 void IRTextDumper::VisitType_(const NoneTypePtr&) { stream_ << IR_KW_NONE; }
 
@@ -312,7 +316,7 @@ bool IsRoundTrippableGenericAttr(const std::any& value)
     const auto& type = value.type();
     return type == typeid(int64_t) || type == typeid(bool) || type == typeid(std::string) || type == typeid(double) ||
            type == typeid(std::vector<int64_t>) || type == typeid(npu::tile_fwk::Element) ||
-           type == typeid(npu::tile_fwk::SymbolicScalar);
+           type == typeid(npu::tile_fwk::SymbolicScalar) || type == typeid(npu::tile_fwk::OpAttrInplaceDict);
 }
 
 void IRTextDumper::PrintAttrDict(const std::map<std::string, std::any>& attrDict)

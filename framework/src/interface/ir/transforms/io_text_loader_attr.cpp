@@ -19,6 +19,7 @@
 #include <limits>
 #include <map>
 #include <memory>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
@@ -238,6 +239,30 @@ bool DecodeTileAttr(const std::string& key, std::any& value, std::string& error)
 
 } // namespace
 
+namespace {
+
+// Restore map type when an empty config map is dumped as [].
+void NormalizeEmptyConfigMap(const std::string& key, std::any& value)
+{
+    const auto* list = std::any_cast<std::vector<std::any>>(&value);
+    if (list == nullptr || !list->empty()) {
+        return;
+    }
+    static const std::set<std::string> kIntMapKeys = {"pass.cube_l1_reuse_setting", "pass.cube_nbuffer_setting",
+                                                      "pass.vec_nbuffer_setting"};
+    static const std::set<std::string> kStringMapKeys = {
+        "pass.cube_l1_reuse_setting_by_func", "pass.cube_l1_reuse_setting_by_label",
+        "pass.cube_nbuffer_setting_by_func",  "pass.cube_nbuffer_setting_by_label",
+        "pass.vec_nbuffer_setting_by_func",   "pass.vec_nbuffer_setting_by_label"};
+    if (kIntMapKeys.count(key) != 0) {
+        value = npu::tile_fwk::OpAttrInplaceDict{};
+    } else if (kStringMapKeys.count(key) != 0) {
+        value = std::map<std::string, int64_t>{};
+    }
+}
+
+} // namespace
+
 // ---- Attr list:  #name(attr_value) { #name(attr_value) } ----
 IRTextParserStringPtr IRTextParser::ParseAttrName()
 {
@@ -262,6 +287,7 @@ IRTextParserAttrDictPtr IRTextParser::ParseAttrDict()
         if (!DecodeTileAttr(key->data, decoded, decodeError)) {
             return Error(decodeError);
         }
+        NormalizeEmptyConfigMap(key->data, decoded);
         result->data[key->data] = std::move(decoded);
     }
     return result;
@@ -544,6 +570,8 @@ bool IRTextParser::SetTensorAttrDict(const VarPtr& var, const std::map<std::stri
             SetValue(values.dtype, value);
         } else if (key == "shape") {
             SetValue(values.shape, value);
+        } else if (key == "rawshape") {
+            SetValue(values.rawShape.emplace(), value);
         } else if (key == "offset") {
             SetValue(values.offset, value);
         } else if (key == "dynvalidshape") {
@@ -554,29 +582,35 @@ bool IRTextParser::SetTensorAttrDict(const VarPtr& var, const std::map<std::stri
             SetValue(values.dynOffset, value);
         } else if (key == "memId") {
             values.memId = static_cast<int>(AnyCast<int64_t>(value));
+        } else if (key == "format") {
+            values.format.emplace(
+                GetTileOpFormatDict().Find(AnyCast<std::string>(value), npu::tile_fwk::TileOpFormat::TILEOP_ND));
         } else {
             Error("unknown logical tensor attr: #" + key);
             return false;
         }
     }
-    t->tensor->datatype = values.dtype;
-    t->tensor->rawshape = values.shape;
-    if (values.memId >= 0 && t->tensor != nullptr) {
-        t->tensor->memoryId = values.memId;
-    }
-    t->shape = values.shape;
-    t->oriShape = values.shape;
-    t->offset = values.offset.empty() ? npu::tile_fwk::Offset(values.shape.size(), 0) : values.offset;
-    t->dynValidShape_ = values.dynValidShape;
-    t->dynOffset_ = values.dynOffset;
-    // Prefer the symbolic raw shape; fall back to the concrete #shape for legacy text.
     if (t->tensor != nullptr) {
+        t->tensor->datatype = values.dtype;
+        t->tensor->rawshape = values.rawShape.has_value() ? *values.rawShape : values.shape;
+        if (values.format.has_value()) {
+            t->tensor->format = *values.format;
+        }
+        if (values.memId >= 0) {
+            t->tensor->memoryId = values.memId;
+        }
+        // Prefer the symbolic raw shape; fall back to the concrete #shape for legacy text.
         if (!values.dynRawShape.empty()) {
             t->tensor->UpdateDynRawShape(values.dynRawShape);
         } else if (t->tensor->GetDynRawShape().empty() && !values.shape.empty()) {
             t->tensor->UpdateDynRawShape(npu::tile_fwk::SymbolicScalar::FromConcrete(values.shape));
         }
     }
+    t->shape = values.shape;
+    t->oriShape = values.shape;
+    t->offset = values.offset.empty() ? npu::tile_fwk::Offset(values.shape.size(), 0) : values.offset;
+    t->dynValidShape_ = values.dynValidShape;
+    t->dynOffset_ = values.dynOffset;
     return true;
 }
 
@@ -660,7 +694,9 @@ void IRTextParser::SetOpTileShape(npu::tile_fwk::Operation& op, const std::strin
 
 void IRTextParser::SetOpGenericAttr(npu::tile_fwk::Operation& op, const std::string& key, const std::any& value)
 {
-    if (value.type() == typeid(int64_t)) {
+    if (value.type() == typeid(npu::tile_fwk::OpAttrInplaceDict)) {
+        op.SetAttr(key, AnyCast<npu::tile_fwk::OpAttrInplaceDict>(value));
+    } else if (value.type() == typeid(int64_t)) {
         op.SetAttr(key, AnyCast<int64_t>(value));
     } else if (value.type() == typeid(bool)) {
         op.SetAttr(key, AnyCast<bool>(value));
@@ -848,7 +884,7 @@ IRTextParserAttrValuePtr IRTextParser::ParseAttrValueList()
         } while (CheckToken(IRTextLexerTokenKind::PunComma, true));
     }
     MUST_MATCH(ParseToken(IRTextLexerTokenKind::PunRBracket));
-    std::map<int64_t, int64_t> intMap;
+    npu::tile_fwk::OpAttrInplaceDict intMap;
     if (AsKeyMap(vals, intMap)) {
         return std::make_shared<IRTextParserAttrValuePtr::element_type>(std::any(std::move(intMap)));
     }

@@ -30,6 +30,7 @@
 #include "core/dtype.h"
 #include "ir/memory_space.h"
 #include "tilefwk/element.h"
+#include "tilefwk/error.h"
 #include "tilefwk/symbolic_scalar.h"
 
 #include "interface/operation/attribute.h"
@@ -248,8 +249,8 @@ void IRTextDumper::PrintAttrValue(const std::string& key, const std::any& value)
     } else if (value.type() == typeid(std::vector<std::pair<std::string, std::string>>)) {
         const auto& vals = AnyCast<std::vector<std::pair<std::string, std::string>>>(value, key);
         PrintVector(stream_, vals);
-    } else if (value.type() == typeid(std::map<int64_t, int64_t>)) {
-        const auto& vals = AnyCast<std::map<int64_t, int64_t>>(value, key);
+    } else if (value.type() == typeid(npu::tile_fwk::OpAttrInplaceDict)) {
+        const auto& vals = AnyCast<npu::tile_fwk::OpAttrInplaceDict>(value, key);
         PrintMap(stream_, vals);
     } else if (value.type() == typeid(std::map<std::string, int64_t>)) {
         const auto& vals = AnyCast<std::map<std::string, int64_t>>(value, key);
@@ -424,7 +425,15 @@ std::map<std::string, std::any> IRTextDumper::GetTensorAttrDict(const VarPtr& va
     }
     attrs["dtype"] = std::string(GetTileFwkDataTypeDict().Find(t->Datatype()));
     attrs["shape"] = t->shape;
+    if (t->tensor != nullptr && !t->tensor->rawshape.empty() && t->tensor->rawshape != t->shape) {
+        attrs["rawshape"] = t->tensor->rawshape;
+    }
     attrs["offset"] = t->offset;
+    if (t->tensor != nullptr && t->tensor->format != npu::tile_fwk::TileOpFormat::TILEOP_ND) {
+        FE_ASSERT(GetTileOpFormatDict().Count(t->tensor->format))
+            << "invalid TileOpFormat: " << static_cast<int>(t->tensor->format);
+        attrs["format"] = GetTileOpFormatDict().Find(t->tensor->format, "");
+    }
     if (!t->dynValidShape_.empty()) {
         attrs["dynvalidshape"] = t->dynValidShape_;
     }

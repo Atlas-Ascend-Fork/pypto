@@ -730,7 +730,7 @@ TEST_F(SplitLargeFanoutTensorTest, EquivalentSplitRegionsServeBothBranches)
             }
             if (variant == 3) {
                 graph.GetOp("compute" + std::to_string(i))
-                    ->SetAttr(OpAttributeKey::inplaceInfo, std::map<int, int>{{0, 0}});
+                    ->SetAttr(OpAttributeKey::inplaceInfo, OpAttrInplaceDict{{0, 0}});
             }
             if (variant == 4 && !tiles.empty()) {
                 graph.GetTensor(tile)->tensor->memoryId = tiles.front()->tensor->memoryId;

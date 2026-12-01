@@ -69,7 +69,7 @@ void InnerTiledScatterElementS(size_t cur, Function& function, const TileShape& 
         }
         if (scatterPara.inplace) {
             op.SetAttribute(OpAttributeKey::inplaceIdx, 0);
-            op.SetAttr(OpAttributeKey::inplaceInfo, std::map<int, int>{{0, 0}});
+            op.SetAttr(OpAttributeKey::inplaceInfo, OpAttrInplaceDict{{0, 0}});
             if (IsVectorOpSimtEnabled(Opcode::OP_SCATTER_ELEMENT_INPLACE)) {
                 op.SetAttribute(OpAttributeKey::dontTouch, true);
             }
@@ -148,7 +148,7 @@ void TensorScatterElementS(Function& function, const ScatterElementSPara& scatte
     op.SetAttribute(OP_ATTR_PREFIX + "axis", scatterPara.axis);
     op.SetAttribute(OpAttributeKey::scalar, scatterPara.scalar);
     op.SetAttribute(OP_ATTR_PREFIX + "scatter_mode", scatterPara.scatterMode);
-    op.SetAttr(OpAttributeKey::inplaceInfo, std::map<int, int>{{0, 0}});
+    op.SetAttr(OpAttributeKey::inplaceInfo, OpAttrInplaceDict{{0, 0}});
 }
 
 static void CheckScatterElementSParamsInvalid(const Tensor& self, const Tensor& indices, const Element& src, int axis,
@@ -274,7 +274,7 @@ void InnerTiledScatter(size_t cur, Function& function, const TileShape& tileShap
             op.SetAttribute(OP_ATTR_PREFIX + "scatter_gm_offset", scatterTileInfo.selfInfo.offset);
         }
         if (scatterPara.inplace) {
-            std::map<int, int> inplaceInfo = {{0, 0}};
+            OpAttrInplaceDict inplaceInfo = {{0, 0}};
             op.SetAttr(OpAttributeKey::inplaceInfo, inplaceInfo);
             op.SetAttribute(OpAttributeKey::inplaceIdx, 0);
             if (IsVectorOpSimtEnabled(Opcode::OP_SCATTER_INPLACE)) {
@@ -356,14 +356,14 @@ void TensorScatter(Function& function, const ScatterPara& scatterPara)
     op.SetAttribute(OP_ATTR_PREFIX + "axis", scatterPara.axis);
     op.SetAttribute(OP_ATTR_PREFIX + "scatter_mode", scatterPara.scatterMode);
     if (scatterPara.inplace) {
-        std::map<int, int> inplaceInfo = {{0, 0}};
+        OpAttrInplaceDict inplaceInfo = {{0, 0}};
         op.SetAttr(OpAttributeKey::inplaceInfo, inplaceInfo);
         op.SetAttribute(OpAttributeKey::inplaceIdx, 0);
         if (IsVectorOpSimtEnabled(Opcode::OP_SCATTER_INPLACE)) {
             op.SetAttribute(OpAttributeKey::dontTouch, true);
         }
     } else {
-        op.SetAttr(OpAttributeKey::inplaceInfo, std::map<int, int>{{0, 0}});
+        op.SetAttr(OpAttributeKey::inplaceInfo, OpAttrInplaceDict{{0, 0}});
     }
 }
 
@@ -461,7 +461,7 @@ void Scatter_(Tensor& self, const Tensor& indices, const Element& src, int axis,
     op.SetAttribute(OpAttributeKey::scalar, src);
     op.SetAttribute(OP_ATTR_PREFIX + "scatter_mode", static_cast<int>(reduce));
     op.SetAttribute(OpAttributeKey::inplaceIdx, 0);
-    op.SetAttr(OpAttributeKey::inplaceInfo, std::map<int, int>{{0, 0}});
+    op.SetAttr(OpAttributeKey::inplaceInfo, OpAttrInplaceDict{{0, 0}});
     op.SetAttribute(OpAttributeKey::dontTouch, true);
     Program::GetInstance().GetCurrentFunction()->SetSameMemId(self.GetStorage(), dst.GetStorage());
     self = dst;

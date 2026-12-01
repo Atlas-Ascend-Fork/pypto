@@ -191,7 +191,7 @@ def test_basic_types():
 
     # TokenType
     tt3 = ir.TokenType()
-    assert str(tt3) == "token"
+    assert str(tt3) == "token<normal>"
 
     # NoneType
     nt = ir.NoneType()
@@ -400,9 +400,9 @@ def test_basic_stmt():
     # ScalarOpStmt and TensorOpStmt
     token = ir.Var("tok", ir.TokenType(), span)
     scalar_op = pypto_impl.ir.ScalarOpStmt(x, token, "add", [val1], span)
-    assert str(scalar_op) == "int32_t %x, token %tok = add(1);"
+    assert str(scalar_op) == "int32_t %x, token<normal> %tok = add(1);"
     tensor_op = ir.TensorOpStmt([x], [token], "matmul", [val1], [], {}, span)
-    assert str(tensor_op) == "int32_t %x, token %tok = matmul(1) token();"
+    assert str(tensor_op) == "int32_t %x, token<normal> %tok = matmul(1) token();"
 
     # Function
     func = ir.Function("test_func", [x], [st], assign_x, span)

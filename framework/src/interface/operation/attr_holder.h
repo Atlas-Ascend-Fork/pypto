@@ -28,6 +28,7 @@
 #include "interface/inner/element.h"
 
 namespace npu::tile_fwk {
+using OpAttrInplaceDict = std::map<int64_t, int64_t>;
 const std::string OP_ATTR_PREFIX = "op_attr_";
 const std::string OP_EMUOP_PREFIX = "op_emuop_";
 
@@ -61,7 +62,7 @@ private:
         return oss.str();
     }
 
-    static std::string DumpMapIntIntAttr(const std::map<int, int>& dict)
+    static std::string DumpMapAttr(const OpAttrInplaceDict& dict)
     {
         std::ostringstream oss;
         size_t index = 0;
@@ -192,8 +193,8 @@ public:
         } else if (it->second.type() == typeid(std::vector<bool>)) {
             auto scalarList = pypto::AnyCastRef<std::vector<bool>>(it->second);
             result = IntVecToStr<bool>(scalarList);
-        } else if (it->second.type() == typeid(std::map<int, int>)) {
-            result = DumpMapIntIntAttr(pypto::AnyCastRef<std::map<int, int>>(it->second));
+        } else if (it->second.type() == typeid(OpAttrInplaceDict)) {
+            result = DumpMapAttr(pypto::AnyCastRef<OpAttrInplaceDict>(it->second));
         } else {
             result += "unsupported type ";
             result += it->second.type().name();
@@ -234,9 +235,9 @@ public:
                     return nlohmann::json(pypto::AnyCastRef<bool>(second));
                 } else if (second.type() == typeid(Element)) {
                     return ToJson(pypto::AnyCastRef<Element>(second));
-                } else if (second.type() == typeid(std::map<int, int>)) {
+                } else if (second.type() == typeid(OpAttrInplaceDict)) {
                     nlohmann::json dict = nlohmann::json::object();
-                    auto inplaceInfo = pypto::AnyCast<std::map<int, int>>(second);
+                    auto inplaceInfo = pypto::AnyCast<OpAttrInplaceDict>(second);
                     for (const auto& [src, dst] : inplaceInfo) {
                         dict[std::to_string(src)] = dst;
                     }

@@ -1,0 +1,6 @@
+program #entry(rawtensor) {
+    function rawtensor incast(v0_logical_tensor %weight@7 #dtype(int8_t) #format(TILEOP_NZ) #offset([0, 0]) #shape([16, 16]), v0_logical_tensor %weight_alias@7 #dtype(int8_t) #format(TILEOP_NZ) #offset([0, 0]) #shape([16, 16])) outcast() #entry(true) #type(Opaque) {
+        v0_logical_tensor %0_3@9 #dtype(int8_t) #format(TILEOP_NZ) #offset([0, 0]) #shape([16, 16]) = !10000 VIEW(%weight@7) token() #fromOffset([0, 0]) #toValidShape([16, 16]);
+        return %0_3@9;
+    }
+}

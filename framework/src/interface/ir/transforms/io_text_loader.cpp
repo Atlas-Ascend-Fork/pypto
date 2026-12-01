@@ -16,7 +16,9 @@
 
 #include "ir/transforms/io_text.h"
 
+#include <algorithm>
 #include <any>
+#include <cctype>
 #include <cstdint>
 #include <cstdlib>
 #include <optional>
@@ -371,6 +373,24 @@ VarPtr IRTextParser::ParseLogicalTensorVar(const std::string& varName)
 
     MUST_VALID(attrDict, ParseAttrDict());
 
+    // `%name@rawmagic`: reuse the shared RawTensor so multiple logical views of one buffer stay consistent.
+    const auto bindRawTensor = [this](int magic, const npu::tile_fwk::LogicalTensorPtr& tensor) {
+        if (magic < 0) {
+            return false;
+        }
+        auto rawIt = rawByMagic_.find(magic);
+        if (rawIt != rawByMagic_.end()) {
+            tensor->tensor = rawIt->second;
+            return true;
+        }
+        rawByMagic_.emplace(magic, tensor->tensor);
+        if (tensor->tensor->memoryId == tensor->tensor->rawmagic) {
+            tensor->tensor->memoryId = magic;
+        }
+        tensor->tensor->rawmagic = magic;
+        return false;
+    };
+
     // Same name + rawmagic (e.g. ASSEMBLE into an input): reuse it instead of cloning a suffix.
     auto existing = symtab_.find(name);
     if (existing != symtab_.end()) {
@@ -383,13 +403,12 @@ VarPtr IRTextParser::ParseLogicalTensorVar(const std::string& varName)
     npu::tile_fwk::IRBuilder builder;
     npu::tile_fwk::LogicalTensorPtr tensor = builder.CreateTensorVar(npu::tile_fwk::DT_INT64, {},
                                                                      npu::tile_fwk::TileOpFormat::TILEOP_ND, name);
-    if (rawmagic >= 0) {
-        // Ctor set memoryId = rawmagic (pre-planning alias); keep that invariant when
-        // overriding rawmagic from the text, or the stale IdGen value leaks into dumps.
-        if (tensor->tensor->memoryId == tensor->tensor->rawmagic) {
-            tensor->tensor->memoryId = rawmagic;
-        }
-        tensor->tensor->rawmagic = rawmagic;
+    const bool reusedRaw = bindRawTensor(rawmagic, tensor);
+    const bool autoName = !name.empty() && std::all_of(name.begin(), name.end(), [](char c) {
+        return std::isdigit(static_cast<unsigned char>(c)) != 0 || c == '_';
+    });
+    if (autoName && !reusedRaw) {
+        tensor->tensor->SetSymbol("");
     }
     VarPtr var = tensor;
     if (!SetTensorAttrDict(var, attrDict->data)) {
@@ -452,7 +471,13 @@ TypePtr IRTextParser::ParseTypeMemRefType()
 TypePtr IRTextParser::ParseTypeToken()
 {
     MUST_MATCH(ParseToken(IRTextLexerTokenKind::KwToken));
-    return GetTokenType();
+    TokenKind kind = TokenKind::NORMAL;
+    if (CheckToken(IRTextLexerTokenKind::PunLt, false)) {
+        MUST_MATCH(ParseToken(IRTextLexerTokenKind::PunLt));
+        kind = GetTokenKindDict().Find(tokens_[cur_++].text, TokenKind::NORMAL);
+        MUST_MATCH(ParseToken(IRTextLexerTokenKind::PunGt));
+    }
+    return GetTokenType(kind);
 }
 
 TypePtr IRTextParser::ParseTypeNone()
@@ -1365,6 +1390,7 @@ FunctionPtr IRTextParser::ParseFunction()
     npu::tile_fwk::IRContext::Get().Reset();
     // One name scope per function: a later function must not reuse an earlier name + rawmagic.
     symtab_.clear();
+    rawByMagic_.clear();
     functionStart_ = cur_;
     MUST_MATCH(ParseToken(IRTextLexerTokenKind::KwFunction));
     MUST_VALID(name, ParseIdent());
