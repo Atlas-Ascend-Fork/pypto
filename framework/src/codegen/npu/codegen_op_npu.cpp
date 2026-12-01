@@ -727,7 +727,7 @@ void CodeGenOpNPU::UpdateTileTensorInfo()
         TileTensor tileTensor = BuildTileTensor(i, usingType, tileTensorShape);
         std::string tensorName = sm->AddTileTensor(originalOp.GetOpMagic(), tileTensor);
         tensorNames_[i] = tensorName;
-        CODEGEN_LOGI("AddTileTensor op idx: %d, result usingType: %s, tensorName: %s", i, usingType.c_str(),
+        CODEGEN_LOGD("AddTileTensor op idx: %d, result usingType: %s, tensorName: %s", i, usingType.c_str(),
                      tensorName.c_str());
     }
 }
@@ -796,7 +796,7 @@ void CodeGenOpNPU::UpdateLoopInfo()
             continue;
         }
         TileTensorShape tileTensorShape = BuildTileTensorShapeInLoop(i);
-        CODEGEN_LOGI("tileTensorShape: isInLoop is %s newShape is %s, newRawShape is %s, newDynValidShape is %s",
+        CODEGEN_LOGD("tileTensorShape: isInLoop is %s newShape is %s, newRawShape is %s, newDynValidShape is %s",
                      tileTensorShape.isInLoop ? "true" : "false", IntVecToStr(tileTensorShape.shape).c_str(),
                      IntVecToStr(tileTensorShape.rawShape).c_str(),
                      IntVecToStr(tileTensorShape.dynamicValidShape).c_str());
@@ -954,7 +954,7 @@ std::string CodeGenOpNPU::GenOpCode() const
     ret += InsertOpComment(tileOpSourceCode);
 
     if (forBlkMgr_ == nullptr || !forBlkMgr_->IsInLoop()) {
-        CODEGEN_LOGI_FULL("op codegen result: \n%s", ret.c_str());
+        CODEGEN_LOGI_FULL("Op codegen result outside loop: %s", EscapeCodegenLogNewlines(ret).c_str());
         return ret;
     }
 
@@ -972,7 +972,7 @@ std::string CodeGenOpNPU::GenOpCode() const
 
     ret = forBlkMgr_->Print();
     forBlkMgr_->OutLoop();
-    CODEGEN_LOGI_FULL("op codegen result: \n%s", ret.c_str());
+    CODEGEN_LOGI_FULL("Op codegen result for completed loop: %s", EscapeCodegenLogNewlines(ret).c_str());
     return ret;
 }
 
@@ -1002,7 +1002,7 @@ std::vector<std::string> CodeGenOpNPU::GetTileOpParamsByOrder(int paramCnt) cons
         params.emplace_back(QueryTileTensorNameByIdx(i));
     }
 
-    CODEGEN_LOGI("TileOp params is %s", IntVecToStr(params).c_str());
+    CODEGEN_LOGI("%s: TileOp params: %s", __func__, IntVecToStr(params).c_str());
     return params;
 }
 
@@ -1019,7 +1019,7 @@ std::vector<std::string> CodeGenOpNPU::GetTileOpParamsWithTmpBuf(const std::vect
         params.emplace_back(QueryTileTensorNameByIdx(ti));
     }
 
-    CODEGEN_LOGI("TileOp params is %s", IntVecToStr(params).c_str());
+    CODEGEN_LOGI("%s: TileOp params: %s", __func__, IntVecToStr(params).c_str());
     return params;
 }
 

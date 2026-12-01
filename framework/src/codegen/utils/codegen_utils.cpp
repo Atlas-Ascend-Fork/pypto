@@ -27,6 +27,22 @@
 namespace npu::tile_fwk {
 constexpr const int8_t CORE_NUM_MULTIPLE = 2;
 
+std::string EscapeCodegenLogNewlines(const std::string& text)
+{
+    std::string escaped;
+    escaped.reserve(text.size());
+    for (char ch : text) {
+        if (ch == '\n') {
+            escaped += "\\n";
+        } else if (ch == '\r') {
+            escaped += "\\r";
+        } else {
+            escaped += ch;
+        }
+    }
+    return escaped;
+}
+
 std::vector<int64_t> NormalizeShape(const std::vector<int64_t>& shapeVec, unsigned dim)
 {
     std::vector<int64_t> normalizedVec(dim, 1);

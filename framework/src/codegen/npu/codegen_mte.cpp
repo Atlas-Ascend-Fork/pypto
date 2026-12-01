@@ -54,7 +54,7 @@ DynamicParamPackMTE CodeGenOpNPU::PrepareDynamicShapeInfoForMTE(int dynShapeIdx,
         pack.gmShapeExpr = GenGetParamMacroPacked(dynShapeIdx, dim, PREFIX_STR_RAW_SHAPE);
     }
     FillVecWithDummyInHead<std::string>(pack.gmShapeExpr, shapeDim - dim, "1");
-    CODEGEN_LOGI("dynamic gmShape param: %s", IntVecToStr(pack.gmShapeExpr).c_str());
+    CODEGEN_LOGI("%s: dynamic gmShape param: %s", __func__, IntVecToStr(pack.gmShapeExpr).c_str());
 
     if (GetOffsetFromAttr(dynShapeIdx)[ID0].IsValid()) {
         pack.gmOffsetExpr = GenSymbolicArgument(GetOffsetFromAttr(dynShapeIdx));
@@ -62,7 +62,7 @@ DynamicParamPackMTE CodeGenOpNPU::PrepareDynamicShapeInfoForMTE(int dynShapeIdx,
         pack.gmOffsetExpr = GenGetParamMacroPacked(dynShapeIdx, dim, PREFIX_STR_OFFSET);
     }
     FillVecWithDummyInHead<std::string>(pack.gmOffsetExpr, shapeDim - dim, "0");
-    CODEGEN_LOGI("dynamic gmOffset param: %s", IntVecToStr(pack.gmOffsetExpr).c_str());
+    CODEGEN_LOGI("%s: dynamic gmOffset param: %s", __func__, IntVecToStr(pack.gmOffsetExpr).c_str());
 
     for (const auto& gs : pack.gmShapeExpr) {
         pack.paramList.emplace_back(gs);
@@ -722,10 +722,10 @@ std::string CodeGenOpNPU::PrintMemCopyWithL0CDynamic(const PrintMemCopyWithL0CPa
     int oriTileShape1 = std::min(shape[localIdx][ID1], localRawShape[ID1]);
 
     std::vector<std::string> gmShapeExpr = GenGetParamMacroPacked(param.gmIdx, SHAPE_DIM2, PREFIX_STR_RAW_SHAPE);
-    CODEGEN_LOGI("dynamic gmShape param: %s", IntVecToStr(gmShapeExpr).c_str());
+    CODEGEN_LOGI("%s: dynamic gmShape param: %s", __func__, IntVecToStr(gmShapeExpr).c_str());
 
     std::vector<std::string> gmOffsetExpr = GenGetParamMacroPacked(param.gmIdx, SHAPE_DIM2, PREFIX_STR_OFFSET);
-    CODEGEN_LOGI("dynamic gmOffset param: %s", IntVecToStr(gmOffsetExpr).c_str());
+    CODEGEN_LOGI("%s: dynamic gmOffset param: %s", __func__, IntVecToStr(gmOffsetExpr).c_str());
 
     char buffer[BUFFER_SIZE_1024] = "CG_ERROR";
 
@@ -934,10 +934,10 @@ std::string CodeGenOpNPU::PrintMemCopyWithL1Dynamic(const PrintMemCopyWithL1Para
     const std::vector<std::string>& dataTypeExpr = param.dataTypeExpr;
 
     std::vector<std::string> gmShapeExpr = GenGetParamMacroPacked(param.gmIdx, SHAPE_DIM2, PREFIX_STR_RAW_SHAPE);
-    CODEGEN_LOGI("dynamic gmShape param: %s", IntVecToStr(gmShapeExpr).c_str());
+    CODEGEN_LOGI("%s: dynamic gmShape param: %s", __func__, IntVecToStr(gmShapeExpr).c_str());
 
     std::vector<std::string> gmOffsetExpr = GenGetParamMacroPacked(param.gmIdx, SHAPE_DIM2, PREFIX_STR_OFFSET);
-    CODEGEN_LOGI("dynamic gmOffset param: %s", IntVecToStr(gmOffsetExpr).c_str());
+    CODEGEN_LOGI("%s: dynamic gmOffset param: %s", __func__, IntVecToStr(gmOffsetExpr).c_str());
 
     std::string opName = tileOpName;
     std::string addrBuffer = addrExpr[ID1];

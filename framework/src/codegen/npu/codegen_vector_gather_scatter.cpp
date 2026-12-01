@@ -425,7 +425,7 @@ std::string CodeGenOpNPU::GenScatterElementSOp() const
         std::string dstDtypeStr = DataType2CCEStr(dstDtype);
         std::string src0DtypeStr = DataType2CCEStr(src0Dtype);
         std::string src1DtypeStr = DataType2CCEStr(src1Dtype);
-        CODEGEN_LOGI("GenScatterElementSOp, dstDtypeStr: %s", dstDtypeStr.c_str());
+        CODEGEN_LOGI("GenScatterElementSOp (in-place), dstDtypeStr: %s", dstDtypeStr.c_str());
         CODEGEN_LOGI("GenScatterElementSOp, src1DtypeStr: %s", src1DtypeStr.c_str());
         ASSERT(GenCodeErr::PRINT_MODE_ERROR, isSupportTileTensor)
             << "In-place scalar Scatter requires tile-tensor code generation";
@@ -484,7 +484,7 @@ std::string CodeGenOpNPU::GenScatterElementSOp() const
     std::string dstDtypeStr = DataType2CCEStr(dstDtype);
     std::string src0DtypeStr = DataType2CCEStr(src0Dtype);
     std::string src1DtypeStr = DataType2CCEStr(src1Dtype);
-    CODEGEN_LOGI("GenScatterElementSOp, dstDtypeStr: %s", dstDtypeStr.c_str());
+    CODEGEN_LOGI("GenScatterElementSOp (out-of-place), dstDtypeStr: %s", dstDtypeStr.c_str());
     CODEGEN_LOGI("GenScatterElementSOp, src1DtypeStr: %s", src1DtypeStr.c_str());
 
     AppendLocalBufVarOffsetInOrder(dstVar, src0Var, src1Var);

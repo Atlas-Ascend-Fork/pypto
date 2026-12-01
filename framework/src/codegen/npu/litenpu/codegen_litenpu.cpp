@@ -68,9 +68,8 @@ std::unordered_map<int, std::string> CodeGenLiteNPU::GenParamsSymbolMap(const Su
         for (size_t i = 0; i < invokeArgs.size(); i++) {
             size_t paramOff = (offset + i);
             uint32_t paramLoc = invokeArgs[i].paramLoc;
-            CODEGEN_LOGD("paramLoc %u --> offset %zu", paramLoc, paramOff);
-            CODEGEN_LOGI(
-                " paramLoc is %u, paramOff is %zu, SymDDRId is %d, SymName is %s, Symbol is %s, dataType is %zu",
+            CODEGEN_LOGD(
+                "paramLoc is %u, paramOff is %zu, SymDDRId is %d, SymName is %s, Symbol is %s, dataType is %zu",
                 paramLoc, paramOff, invokeArgs[i].symDDRId, invokeArgs[i].symName.c_str(), invokeArgs[i].symbol.c_str(),
                 static_cast<size_t>(invokeArgs[i].dataType));
             symbolMap.insert({paramLoc, invokeArgs[i].symbol});
@@ -90,7 +89,7 @@ std::unordered_map<int, std::string> CodeGenLiteNPU::GenParamsSymbolMap(const Su
         std::map<std::string, int32_t> startArgsOrder;
         int32_t order = 0;
         for (auto t : Program::GetInstance().GetLastFunction()->GetDyndevAttribute()->startArgsInputTensorList) {
-            CODEGEN_LOGI("Tensor[%s] already exists in inputTensorList", t.get().GetName().c_str());
+            CODEGEN_LOGD("Assign start argument order %d to tensor %s", order, t.get().GetName().c_str());
             startArgsOrder[t.get().GetName()] = order++;
         }
         startArgsOrder.insert(std::make_pair("workspace", startArgsOrder.size()));
@@ -170,13 +169,12 @@ void CodeGenLiteNPU::GenFuncBody(Function& subFunc, Function& topFunc, std::ostr
     std::string tileOpSourceRegion;
     tileOpSourceRegion.reserve(CODE_RESERVED_SIZE);
     for (const auto& op : operationList) {
-        CODEGEN_LOGI("======================== Op CodeGenNPU Start ========================\nGen OP IS: %s",
-                     op.Dump().c_str());
+        CODEGEN_LOGD_FULL("Start codegen for op %d: %s", op.GetOpMagic(), EscapeCodegenLogNewlines(op.Dump()).c_str());
         // Skip ops (VIEW/RESHAPE/ALLOC/...) emit no TileOp, but may carry needAlloc on
         // in/out tensors; still register symbols before ignoring instruction codegen.
         GenAllocForLocalBuffer(op, symbolMgr);
         if (SKIP_OPCODE_FOR_CODEGEN.find(op.GetOpcode()) != SKIP_OPCODE_FOR_CODEGEN.end()) {
-            CODEGEN_LOGI("ignore this op\n------------------------ Op CodeGenNPU Finish -----------------------");
+            CODEGEN_LOGD("Skip instruction codegen for op %d", op.GetOpMagic());
             continue;
         }
 
@@ -192,7 +190,7 @@ void CodeGenLiteNPU::GenFuncBody(Function& subFunc, Function& topFunc, std::ostr
 
         tileOpSourceRegion.append(tileOpSourceCode);
 
-        CODEGEN_LOGI("------------------------ Op CodeGenNPU Finish -----------------------");
+        CODEGEN_LOGD("Finish codegen for op %d", op.GetOpMagic());
     }
 
     floatSpecValMgr.PrintFloatSpecVal(oss);
