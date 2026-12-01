@@ -29,6 +29,8 @@ Reference docs: docs/zh/api/controlflow/
 - pypto-loop_unroll
 """
 
+import functools
+
 import pytest
 import torch
 
@@ -618,32 +620,52 @@ _LOOP_FACTORY_BY_KIND = {
 }
 
 
+class _LazyKernels:
+    """Kernel-name -> kernel mapping built lazily on first access.
+
+    A kernel is only built when a test actually runs it, so cases marked with
+    ``pytest.mark.skip`` never pay the (jit) build cost at import time and a
+    build failure in a skipped case cannot turn into a module collection error.
+    """
+
+    def __init__(self, builders):
+        self._builders = builders
+        self._built = {}
+
+    def __getitem__(self, name):
+        if name not in self._built:
+            build = self._builders.pop(name)
+            self._built[name] = build()
+        return self._built[name]
+
+
 def create_loop_kernels(soc_version):
-    kernels = {}
+    builders = {}
     for p in LOOP_TEST_CASES:
         kernel_name, _, dtype, tile_shapes, loop_num, block, _, kind = p.values
-        kernels[kernel_name] = _LOOP_FACTORY_BY_KIND[kind](
-            soc_version, kernel_name, dtype, tile_shapes, loop_num, block
+        factory = _LOOP_FACTORY_BY_KIND[kind]
+        builders[kernel_name] = functools.partial(
+            factory, soc_version, kernel_name, dtype, tile_shapes, loop_num, block
         )
-    return kernels
+    return _LazyKernels(builders)
 
 
 def create_dynamic_kernels(soc_version):
-    kernels = {}
+    builders = {}
     for cases, factory in ((DYNAMIC_TEST_CASES, make_dynamic_add_kernel),
                            (DYNAMIC_MULTI_TEST_CASES, make_dynamic_multi_kernel)):
         for p in cases:
             name, _, dtype, tile_shapes, _ = p.values
-            kernels[name] = factory(soc_version, name, dtype, tile_shapes)
-    return kernels
+            builders[name] = functools.partial(factory, soc_version, name, dtype, tile_shapes)
+    return _LazyKernels(builders)
 
 
 def create_adam_kernels(soc_version):
-    kernels = {}
+    builders = {}
     for p in ADAM_TEST_CASES:
         name, _, dtype, tile_shapes, _ = p.values
-        kernels[name] = make_nested_loop_adam_kernel(soc_version, name, dtype, tile_shapes)
-    return kernels
+        builders[name] = functools.partial(make_nested_loop_adam_kernel, soc_version, name, dtype, tile_shapes)
+    return _LazyKernels(builders)
 
 
 if __name__ == "__main__":
