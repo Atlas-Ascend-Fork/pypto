@@ -2032,21 +2032,21 @@ def reset_ctrl_spr(start_bit: int, end_bit: int, /) -> None:
 
 
 @_api_decl
-def array(size: int, /, *, dtype: DType) -> Array:
+def array(size: int, /, *, type: DType) -> Array:
     """Declare a fixed-length, mutable kernel-local array of scalars.
 
     The storage is uninitialized: write every element before reading it. The
-    element dtype and length are part of the IR type, so they are fixed at
+    element type and length are part of the IR type, so they are fixed at
     compile time. Each call creates independent storage; assigning the array to
     another name aliases the same storage.
 
     Args:
         size: Positive compile-time element count
-        dtype: Explicit supported scalar element dtype, e.g. ``pl.DT_INT32``
+        type: Explicit supported scalar element type, e.g. ``pl.DT_INT32``
 
     Example::
 
-        datas = pl.array(8, dtype=pl.DT_INT32)
+        datas = pl.array(8, type=pl.DT_INT32)
         datas[0] = 7
         a = datas[0]          # captures the int32 value 7
         alias = datas         # same storage

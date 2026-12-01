@@ -2085,18 +2085,18 @@ def _ir_setval(container: Expr, offset: Expr, value: Expr, *, span: Span | None 
 
 
 @op_impl("array")
-def _build_array(self, size: Expr, *, dtype: DataType, span: Span) -> Expr:
-    """Declare ``pl.array(size, dtype=...)`` as an ``array.create`` IR call."""
+def _build_array(self, size: Expr, *, type: DataType, span: Span) -> Expr:
+    """Declare ``pl.array(size, type=...)`` as an ``array.create`` IR call."""
     element_count = require_const_int(size, subject="pl.array() size", lower_bound=1)
-    if not isinstance(dtype, DataType):
+    if not isinstance(type, DataType):
         raise InvalidType(
-            f"pl.array() dtype must be a scalar dtype such as pl.DT_INT32, got {type(dtype).__name__}",
+            f"pl.array() type must be a scalar dtype such as pl.DT_INT32, got {type.__class__.__name__}",
             span=span,
             parser_retry=True,
         )
-    require_scalar_dtype(dtype, subject="pl.array() element")
+    require_scalar_dtype(type, subject="pl.array() element")
     return _ir_core.create_op_call(
-        "array.create", [], {"size": element_count, "dtype": dtype}, span,
+        "array.create", [], {"size": element_count, "dtype": type}, span,
     )
 
 

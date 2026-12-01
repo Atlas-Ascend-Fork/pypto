@@ -14,12 +14,12 @@
 
 ## 功能说明
 
-声明一个长度固定、可读写的标量数组，元素数据类型和长度均为编译期常量。数组为Kernel内部存储，`A[i]`读取指定元素并返回元素类型的标量，`A[i] = value`写入一个元素。适用于在Kernel内保存少量、长度为编译期常量、需要跨语句或跨循环迭代复用的标量（如计数器、临时索引）；若这些标量需要随结构体一起传递，可使用[pypto_pro.language.struct](./struct.md)的一维数组字段。
+声明一个长度固定、可读写的标量数组，元素类型和长度均为编译期常量。数组为Kernel内部存储，`A[i]`读取指定元素并返回元素类型的标量，`A[i] = value`写入一个元素。适用于在Kernel内保存少量、长度为编译期常量、需要跨语句或跨循环迭代复用的标量（如计数器、临时索引）；若这些标量需要随结构体一起传递，可使用[pypto_pro.language.struct](./struct.md)的一维数组字段。
 
 ## 函数原型
 
 ```python
-pypto_pro.language.array(size: int, /, *, dtype: Any) -> Any
+pypto_pro.language.array(size: int, /, *, type: DType) -> Any
 ```
 
 ## 参数说明
@@ -27,7 +27,7 @@ pypto_pro.language.array(size: int, /, *, dtype: Any) -> Any
 | 参数名 | 输入/输出 | 说明 |
 |---|---|---|
 | size | 输入 | 编译期正整数，表示元素个数。取值必须为整数字面量或Kernel内常量。 |
-| dtype | 输入 | 标量元素数据类型，例如pypto_pro.language.DT_INT32。支持pypto_pro.language.DT_INT8、pypto_pro.language.DT_INT16、pypto_pro.language.DT_INT32、pypto_pro.language.DT_INT64、pypto_pro.language.DT_UINT8、pypto_pro.language.DT_UINT16、pypto_pro.language.DT_UINT32、pypto_pro.language.DT_UINT64、pypto_pro.language.DT_FP16、pypto_pro.language.DT_FP32、pypto_pro.language.DT_BF16、pypto_pro.language.DT_BOOL；仅用于存储的低精度类型（如pypto_pro.language.DT_INT4、pypto_pro.language.DT_FP8E4M3FN）不支持。 |
+| type | 输入 | 标量元素类型，例如pypto_pro.language.DT_INT32。支持pypto_pro.language.DT_INT8、pypto_pro.language.DT_INT16、pypto_pro.language.DT_INT32、pypto_pro.language.DT_INT64、pypto_pro.language.DT_UINT8、pypto_pro.language.DT_UINT16、pypto_pro.language.DT_UINT32、pypto_pro.language.DT_UINT64、pypto_pro.language.DT_FP16、pypto_pro.language.DT_FP32、pypto_pro.language.DT_BF16、pypto_pro.language.DT_BOOL；仅用于存储的低精度类型（如pypto_pro.language.DT_INT4、pypto_pro.language.DT_FP8E4M3FN）不支持。 |
 
 ## 约束说明
 
@@ -55,7 +55,7 @@ import pypto_pro.language as pl
 
 @pl.jit()
 def alias_kernel(out: pl.Tensor[[3], pl.DT_INT32]):
-    values = pl.array(8, dtype=pl.DT_INT32)
+    values = pl.array(8, type=pl.DT_INT32)
     values[0] = 7
     a = values[0]          # 捕获int32值7
     alias = values         # 指向同一份存储
@@ -75,7 +75,7 @@ import pypto_pro.language as pl
 
 @pl.jit()
 def loop_kernel(out: pl.Tensor[[8], pl.DT_INT32]):
-    values = pl.array(8, dtype=pl.DT_INT32)
+    values = pl.array(8, type=pl.DT_INT32)
     for i in pl.range(0, 8):
         values[i] = i * 2 + 1
     with pl.section_vector():
