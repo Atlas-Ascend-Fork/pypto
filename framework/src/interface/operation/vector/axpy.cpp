@@ -132,7 +132,7 @@ LogicalTensorPtr TensorAxpyOperation(Function& function, const Tensor& self, con
                                                   selfTensor->Format());
     auto& op = function.AddOperation(Opcode::OP_AXPY, {selfTensor, otherTensor}, {result});
     op.SetAttribute(OpAttributeKey::scalar, Element(selfTensor->Datatype(), alpha));
-    std::map<int, int> inplaceInfo = {{0, 0}};
+    OpAttrInplaceDict inplaceInfo = {{0, 0}};
     op.SetAttr(OpAttributeKey::inplaceInfo, inplaceInfo);
 
     return result;

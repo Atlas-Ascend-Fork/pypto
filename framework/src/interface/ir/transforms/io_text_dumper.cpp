@@ -19,6 +19,7 @@
 #include <cstring>
 #include <cmath>
 #include <iomanip>
+#include <map>
 #include <typeindex>
 
 #include "core/dtype.h"
@@ -314,7 +315,7 @@ bool IsRoundTrippableGenericAttr(const std::any& value)
     const auto& type = value.type();
     return type == typeid(int64_t) || type == typeid(bool) || type == typeid(std::string) || type == typeid(double) ||
            type == typeid(std::vector<int64_t>) || type == typeid(npu::tile_fwk::Element) ||
-           type == typeid(npu::tile_fwk::SymbolicScalar);
+           type == typeid(npu::tile_fwk::SymbolicScalar) || type == typeid(npu::tile_fwk::OpAttrInplaceDict);
 }
 
 void IRTextDumper::PrintAttrDict(const std::map<std::string, std::any>& attrDict)

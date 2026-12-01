@@ -1,0 +1,7 @@
+program #entry(inplace) {
+    function inplace incast(v0_logical_tensor %target@0 #dtype(float) #offset([0, 0]) #shape([16, 16]), v0_logical_tensor %source@1 #dtype(float) #offset([0, 0]) #shape([16, 16])) outcast() #entry(true) #type(Opaque) {
+        OP_CONFIG() token() #pass.cube_l1_reuse_setting([]);
+        v0_logical_tensor %target_0@2 #dtype(float) #offset([0, 0]) #shape([16, 16]) = !10000 AXPY(%target@0, %source@1) token() #SCALAR(v0elem(float, 1)) #inplace_info([[0, 0]]);
+        return %target_0@2;
+    }
+}

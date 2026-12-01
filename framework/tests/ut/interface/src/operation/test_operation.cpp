@@ -769,7 +769,7 @@ TEST_F(OperationOpsTest, DumpAttr_PrintsInplaceInfoMap)
         ASSERT_NE(func, nullptr);
         ASSERT_EQ(func->GetOperationSize(), 1);
         auto opDump = func->Operations(false).back().DumpAttr();
-        EXPECT_NE(opDump.find("#INPLACE_INFO{0:0}"), std::string::npos);
+        EXPECT_NE(opDump.find("#inplace_info{0:0}"), std::string::npos);
         EXPECT_EQ(opDump.find("unsupported type"), std::string::npos);
 
         auto opAttrJson = func->Operations(false).back().DumpAttrJson(OpAttributeKey::inplaceInfo);

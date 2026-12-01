@@ -39,6 +39,7 @@
 #include "ir/transforms/io_text.h"
 #include "ir/transforms/structural_comparison.h"
 #include "interface/configs/config_manager_ng.h"
+#include "interface/operation/operation.h"
 #include "interface/tensor/logical_tensor.h"
 #include "ir/type.h"
 #include "tilefwk/symbolic_scalar.h"
@@ -944,6 +945,55 @@ TEST_F(IoTextDumpRoundTripTest, RawTensorRoundTrip)
     ASSERT_NE(viewOut, nullptr);
     ASSERT_NE(viewOut->tensor, nullptr);
     EXPECT_TRUE(viewOut->tensor->symbol.empty());
+}
+
+TEST_F(IoTextDumpRoundTripTest, InplaceConfigRoundTrip)
+{
+    const auto path = std::filesystem::path(IO_TEXT_TEST_DATA_DIR) / "inplace_config.pypto";
+    std::ifstream in(path);
+    ASSERT_TRUE(in.good()) << path;
+    std::stringstream buffer;
+    buffer << in.rdbuf();
+    std::string error;
+    auto program = TextLoadProgram(buffer.str(), error);
+    ASSERT_NE(program, nullptr) << error;
+    auto func = program->functions_.at("inplace");
+    auto seq = std::dynamic_pointer_cast<const SeqStmts>(func->body_);
+    ASSERT_NE(seq, nullptr);
+
+    const TensorOpStmt* config = nullptr;
+    std::shared_ptr<const npu::tile_fwk::Operation> axpyOperation;
+    for (const auto& stmt : seq->stmts_) {
+        auto tensorStmt = std::dynamic_pointer_cast<const TensorOpStmt>(stmt);
+        if (tensorStmt == nullptr) {
+            continue;
+        }
+        if (tensorStmt->opcode_ == "OP_CONFIG") {
+            config = tensorStmt.get();
+        } else if (tensorStmt->opcode_ == "AXPY") {
+            axpyOperation = std::dynamic_pointer_cast<const npu::tile_fwk::Operation>(stmt);
+        }
+    }
+    ASSERT_NE(config, nullptr);
+    ASSERT_NE(axpyOperation, nullptr);
+
+    using Int64Map = std::map<int64_t, int64_t>;
+    const std::any* reuse = nullptr;
+    for (const auto& [name, value] : config->attrs_) {
+        if (name == "pass.cube_l1_reuse_setting") {
+            reuse = &value;
+        }
+    }
+    ASSERT_NE(reuse, nullptr);
+    ASSERT_EQ(reuse->type(), typeid(Int64Map));
+    EXPECT_TRUE(std::any_cast<Int64Map>(*reuse).empty());
+
+    const auto attrs = axpyOperation->GetAllAttribute();
+    const auto inplaceIt = attrs.find("inplace_info");
+    ASSERT_NE(inplaceIt, attrs.end());
+    ASSERT_EQ(inplaceIt->second.type(), typeid(npu::tile_fwk::OpAttrInplaceDict));
+    ASSERT_EQ(std::any_cast<npu::tile_fwk::OpAttrInplaceDict>(inplaceIt->second).size(), 1u);
+    EXPECT_EQ(std::any_cast<npu::tile_fwk::OpAttrInplaceDict>(inplaceIt->second).at(0), 0);
 }
 
 } // namespace ir

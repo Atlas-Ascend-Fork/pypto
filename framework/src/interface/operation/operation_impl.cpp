@@ -1007,7 +1007,7 @@ void TiledSort(Function& function, const LogicalTensorPtr& x, const LogicalTenso
     auto& op = function.AddOperation(Opcode::OP_SORT, {x}, {y, yIdx, temp});
     op.SetAttribute(SORT_START_INDEX, static_cast<int>(idxStart));
     op.SetAttribute(SORT_ORDER, static_cast<int>(descending));
-    std::map<int, int> inplaceInfo = {{0, 0}};
+    OpAttrInplaceDict inplaceInfo = {{0, 0}};
     op.SetAttr(OpAttributeKey::inplaceInfo, inplaceInfo);
 }
 
@@ -1031,7 +1031,7 @@ void TiledCompareAndSwap(Function& function, const LogicalTensorPtr& x0, const L
 {
     auto& op = function.AddOperation(Opcode::OP_COMPARE_SWAP, {x0, idx0, x1, idx1}, {y0, yIdx0, y1, yIdx1});
     op.SetAttribute(SORT_ORDER, static_cast<int>(descending));
-    std::map<int, int> inplaceInfo = {{0, 0}, {1, 1}};
+    OpAttrInplaceDict inplaceInfo = {{0, 0}, {1, 1}};
     op.SetAttr(OpAttributeKey::inplaceInfo, inplaceInfo);
 }
 
@@ -1054,7 +1054,7 @@ void TiledMerge(Function& function, const LogicalTensorPtr& x, const LogicalTens
     auto& op = function.AddOperation(Opcode::OP_MERGE, {x, idx}, {y, yIdx, temp});
     op.SetAttribute(SORT_ORDER, static_cast<int>(descending));
     op.SetAttribute(SORT_FULL, static_cast<int>(fullSort));
-    std::map<int, int> inplaceInfo = {{0, 0}, {1, 1}};
+    OpAttrInplaceDict inplaceInfo = {{0, 0}, {1, 1}};
     op.SetAttr(OpAttributeKey::inplaceInfo, inplaceInfo);
 }
 

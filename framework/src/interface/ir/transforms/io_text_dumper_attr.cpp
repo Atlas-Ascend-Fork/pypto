@@ -249,8 +249,8 @@ void IRTextDumper::PrintAttrValue(const std::string& key, const std::any& value)
     } else if (value.type() == typeid(std::vector<std::pair<std::string, std::string>>)) {
         const auto& vals = AnyCast<std::vector<std::pair<std::string, std::string>>>(value, key);
         PrintVector(stream_, vals);
-    } else if (value.type() == typeid(std::map<int64_t, int64_t>)) {
-        const auto& vals = AnyCast<std::map<int64_t, int64_t>>(value, key);
+    } else if (value.type() == typeid(npu::tile_fwk::OpAttrInplaceDict)) {
+        const auto& vals = AnyCast<npu::tile_fwk::OpAttrInplaceDict>(value, key);
         PrintMap(stream_, vals);
     } else if (value.type() == typeid(std::map<std::string, int64_t>)) {
         const auto& vals = AnyCast<std::map<std::string, int64_t>>(value, key);
