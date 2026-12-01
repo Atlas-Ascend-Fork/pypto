@@ -1,4 +1,4 @@
-/**
+﻿/**
  * Copyright (c) 2026 Huawei Technologies Co., Ltd.
  * This program is free software, you can redistribute it and/or modify it under the terms and conditions of
  * CANN Open Software License Agreement Version 2.0 (the "License").
@@ -656,7 +656,15 @@ static void EmitB64Div(codegen::CCECodegen& codegen, const std::string& dst, con
         codegen.Emit("pand(" + workM + ", " + nonzeroM + ", " + notlargeM + ", " + pm + ");");
         codegen.Emit("pand(" + workM + ", " + workM + ", " + nononeM + ", " + pm + ");");
     } else {
+        codegen.Emit("vcmp_lt(" + usrc1M + ", (RegTensor<int32_t>&)" + abs1Hi + ", (RegTensor<int32_t>&)" + zHi + ", " +
+                     pm + ");");
+        VcmpGeUsingU32(srccmpM, abs0, abs1, pm);
+        codegen.Emit("pand(" + cmpdivM + ", " + srccmpM + ", " + usrc1M + ", " + pm + ");");
+        VselUsingU32(q, c1, z, cmpdivM);
+        codegen.Emit("vcmp_ge(" + notlargeM + ", (RegTensor<int32_t>&)" + abs1Hi + ", (RegTensor<int32_t>&)" + zHi +
+                     ", " + pm + ");");
         codegen.Emit("pand(" + workM + ", " + nononeM + ", " + nonzeroM + ", " + pm + ");");
+        codegen.Emit("pand(" + workM + ", " + workM + ", " + notlargeM + ", " + pm + ");");
     }
     // Newton-Raphson reciprocal refinement.
     const std::string t2 = p + "t2f", t3 = p + "t3f", t4 = p + "t4u";
@@ -740,9 +748,9 @@ static void EmitB64Div(codegen::CCECodegen& codegen, const std::string& dst, con
     AddB64(t9, t6, c1, ge0);
     VselUsingU32(t6, t9, t6, ge0);
     VselUsingU32(t6, abs0, t6, oneM);
-    if (!isSigned) {
-        VselUsingU32(t6, q, t6, usrc1M);
-    }
+    // Sign-agnostic large-divisor result (unsigned: divisor > INT64_MAX,
+    // signed: divisor == INT64_MIN).
+    VselUsingU32(t6, q, t6, usrc1M);
     // DivSignCal + negate the quotient when the operand signs differ (signed).
     // The negation (0 - q) runs under the full mask (mirrors
     // Int64DivSignedRestoreSign: the negate happens on every lane and the
