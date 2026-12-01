@@ -298,7 +298,15 @@ TEST_F(IoTextDumpRoundTripTest, TestTypeRoundTrip)
     EXPECT_TRUE(error.empty());
 
     EXPECT_EQ(TextDumpType(GetUnknownType()), "unknown");
-    EXPECT_EQ(TextDumpType(GetTokenType()), "token");
+    EXPECT_EQ(TextDumpType(GetTokenType()), "token<normal>");
+    EXPECT_EQ(TextDumpType(GetReadTokenType()), "token<read>");
+    EXPECT_EQ(TextDumpType(GetWriteTokenType()), "token<write>");
+    auto loadedReadToken = As<TokenType>(TextLoadType("token<read>", error));
+    ASSERT_NE(loadedReadToken, nullptr) << error;
+    EXPECT_EQ(loadedReadToken->kind_, TokenKind::READ);
+    auto loadedNormalToken = As<TokenType>(TextLoadType("token", error));
+    ASSERT_NE(loadedNormalToken, nullptr) << error;
+    EXPECT_EQ(loadedNormalToken->kind_, TokenKind::NORMAL);
     EXPECT_EQ(TextDumpType(GetNoneType()), "none");
 
     EXPECT_EQ(TextDumpType(std::make_shared<PtrType>(DataType::FP16)), "ptr<half>");

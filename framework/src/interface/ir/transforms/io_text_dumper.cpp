@@ -208,7 +208,10 @@ void IRTextDumper::VisitType_(const PtrTypePtr& op)
     stream_ << IR_PUN_GT;
 }
 
-void IRTextDumper::VisitType_(const TokenTypePtr&) { stream_ << IR_KW_TOKEN; }
+void IRTextDumper::VisitType_(const TokenTypePtr& op)
+{
+    stream_ << IR_KW_TOKEN << IR_PUN_LT << GetTokenKindDict().Find(op->kind_, "") << IR_PUN_GT;
+}
 
 void IRTextDumper::VisitType_(const NoneTypePtr&) { stream_ << IR_KW_NONE; }
 

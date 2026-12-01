@@ -27,7 +27,8 @@ attr_list               ::= { attr }
 ## Types
 
 ```ebnf
-type                    ::= 'unknown' | dtype | 'memref_type' | 'token' | 'none'
+type                    ::= 'unknown' | dtype | 'memref_type' | 'none'
+                         |  'token' [ '<' token_kind '>' ]
                          |  'ptr' '<' dtype '>'
                          |  'reg' '<' reg_kind ',' dtype '>'
                          |  'simt_group' '<' group_kind '>'
@@ -37,6 +38,7 @@ type                    ::= 'unknown' | dtype | 'memref_type' | 'token' | 'none'
                          |  'tile' '<' shape ',' dtype ',' tile_view ',' hw_info '>'
                          |  v0_logical_tensor;
 reg_kind                ::= 'vec_reg' | 'pred_reg' | 'addr_reg' | 'unalign_reg';
+token_kind              ::= 'normal' | 'read' | 'write';
 type_list               ::= type { ',' type };
 group_kind              ::= '0' | '1' | '2' | '3'; // ThreadBlock, ThreadBlockTile, CoalescedGroup, GridGroup
 shape                   ::= expr { 'x' expr };

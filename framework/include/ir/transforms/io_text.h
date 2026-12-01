@@ -694,6 +694,16 @@ static inline const npu::tile_fwk::BiMap<npu::tile_fwk::TileOpFormat>& GetTileOp
     return dict;
 }
 
+static inline const npu::tile_fwk::BiMap<TokenKind>& GetTokenKindDict()
+{
+    static npu::tile_fwk::BiMap<TokenKind> dict{{
+        {TokenKind::NORMAL, "normal"},
+        {TokenKind::READ, "read"},
+        {TokenKind::WRITE, "write"},
+    }};
+    return dict;
+}
+
 static inline const npu::tile_fwk::BiMap<npu::tile_fwk::SymbolicOpcode>& GetSymbolicOpcodeDict()
 {
     using npu::tile_fwk::SymbolicOpcode;

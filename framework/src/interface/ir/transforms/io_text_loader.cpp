@@ -471,7 +471,13 @@ TypePtr IRTextParser::ParseTypeMemRefType()
 TypePtr IRTextParser::ParseTypeToken()
 {
     MUST_MATCH(ParseToken(IRTextLexerTokenKind::KwToken));
-    return GetTokenType();
+    TokenKind kind = TokenKind::NORMAL;
+    if (CheckToken(IRTextLexerTokenKind::PunLt, false)) {
+        MUST_MATCH(ParseToken(IRTextLexerTokenKind::PunLt));
+        kind = GetTokenKindDict().Find(tokens_[cur_++].text, TokenKind::NORMAL);
+        MUST_MATCH(ParseToken(IRTextLexerTokenKind::PunGt));
+    }
+    return GetTokenType(kind);
 }
 
 TypePtr IRTextParser::ParseTypeNone()
