@@ -208,7 +208,7 @@ void DevControlFlowCache::ReadyQueueDataPingPongSwap(DynDeviceTaskBase* base, ui
     }
     /* Shadow is the fast path. A missing shadow falls back to the mainline rebuild. */
     if (readyQueueBackup->drcoShadowReady != 0) {
-        DrcoShadowPingPongSwap(base);
+        DrcoShadowPingPongSwap(base, nrValidAic, arch);
         return;
     }
     DrcoReadyQueueDataRestore(base, nrValidAic, arch);

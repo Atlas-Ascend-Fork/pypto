@@ -474,7 +474,7 @@ TEST(CtrlFlowCacheDrcoUt, ReadyQueueDataBackupRestore_WithDrco)
     // Dirty the published image, then restore must refresh the inactive buffer from the canon.
     drco.root.perCorePendingQueueArray[3]->size = 7;
     drco.root.perCorePendingQueueArray[3]->taskList[0] = MakeTaskID(9, 9);
-    ctrl.DrcoShadowPingPongRestore(dyntask.get());
+    ctrl.DrcoShadowPingPongRestore(dyntask.get(), 4, ArchInfo::DAV_3510);
     auto* backup = dyntask->readyQueueBackup;
     auto* inactive = (drco.root.perCorePendingQueueArray[3] == backup->perCorePendingPing[3]) ?
                          backup->perCorePendingPong[3] :

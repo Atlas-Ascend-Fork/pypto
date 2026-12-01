@@ -476,9 +476,9 @@ struct DevControlFlowCache {
 
     void BackupDrcoReplayShadow(DynDeviceTaskBase* base);
 
-    void DrcoShadowPingPongSwap(DynDeviceTaskBase* base);
+    void DrcoShadowPingPongSwap(DynDeviceTaskBase* base, uint32_t nrValidAic, ArchInfo arch);
 
-    void DrcoShadowPingPongRestore(DynDeviceTaskBase* base);
+    void DrcoShadowPingPongRestore(DynDeviceTaskBase* base, uint32_t nrValidAic, ArchInfo arch);
 
     void DrcoPredCountPingPongSwap(DynDeviceTaskBase* base);
 

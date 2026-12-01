@@ -227,7 +227,8 @@ void DeviceExecuteContext::PingPongRestoreAll(DevStartArgs* startArgs)
         devProg->ctrlFlowCacheAnchor->ReadyQueueDataPingPongRestore(dynTask);
         devProg->ctrlFlowCacheAnchor->DieReadyQueuePingPongRestore(dynTask);
         devProg->ctrlFlowCacheAnchor->MixTaskDataPingPongRestore(dynTask);
-        devProg->ctrlFlowCacheAnchor->DrcoShadowPingPongRestore(dynTask);
+        devProg->ctrlFlowCacheAnchor->DrcoShadowPingPongRestore(dynTask, startArgs->nrValidAic,
+                                                                devProg->devArgs.archInfo);
         devProg->ctrlFlowCacheAnchor->DrcoPredCountPingPongRestore(dynTask);
     }
     if (isFullCache) {

@@ -48,6 +48,23 @@ size_t LocalReadyImageBytes(const npu::tile_fwk::DrcoLocalReadyQueue* queue)
            static_cast<size_t>(queue->size) * sizeof(npu::tile_fwk::LeafTaskId);
 }
 
+/* DRCO only touches cores [0, nrValidAic*(1+AIV_PER_CORE)) and their local groups;
+ * bound cache maintenance by the active range instead of the 140-core compile-time max. */
+uint32_t DrcoActiveCoreCount(uint32_t nrValidAic, ArchInfo arch)
+{
+    uint32_t cores = nrValidAic * (1 + GetAivNumPerCore(arch));
+    return cores > npu::tile_fwk::MAX_AICORE_NUM_FOR_QUEUE ? npu::tile_fwk::MAX_AICORE_NUM_FOR_QUEUE : cores;
+}
+
+uint32_t DrcoActiveGroupCount(uint32_t queueType, uint32_t nrValidAic, ArchInfo arch)
+{
+    const uint32_t aivNumPerCore = GetAivNumPerCore(arch);
+    uint32_t cores = queueType == npu::tile_fwk::DRCO_QUEUE_AIV ? nrValidAic * aivNumPerCore : nrValidAic;
+    uint32_t groups = (cores + npu::tile_fwk::LOCAL_GROUP_SIZE - 1) / npu::tile_fwk::LOCAL_GROUP_SIZE;
+    const uint32_t groupEnd = groups > npu::tile_fwk::NUM_LOCAL_GROUPS ? npu::tile_fwk::NUM_LOCAL_GROUPS : groups;
+    return groupEnd;
+}
+
 /* canon and pong are fresh copies; ping stays the recording-time live object. Null src is a hole. */
 template <typename T, typename Alloc>
 bool BackupShadowPair(Alloc&& alloc, T* src, size_t bytes, T*& canon, T*& ping, T*& pong)
@@ -330,18 +347,24 @@ void DevControlFlowCache::BackupDrcoReplayShadow(DynDeviceTaskBase* base)
     backup->drcoShadowReady = 1;
 }
 
-void DevControlFlowCache::DrcoShadowPingPongSwap(DynDeviceTaskBase* base)
+void DevControlFlowCache::DrcoShadowPingPongSwap(DynDeviceTaskBase* base, uint32_t nrValidAic, ArchInfo arch)
 {
     ReadyQueueCache* backup = base->readyQueueBackup;
     auto* root = base->drcoRootFuncList;
     if (backup == nullptr || root == nullptr) {
         return;
     }
-    for (size_t i = 0; i < npu::tile_fwk::MAX_AICORE_NUM_FOR_QUEUE; ++i) {
+    const uint32_t activeCores = DrcoActiveCoreCount(nrValidAic, arch);
+    DEV_DEBUG("Arch: %u, nrValidAic: %u, activeCores: %u, groups: AIV=%u AIC=%u MIX=%u.", static_cast<uint32_t>(arch),
+              nrValidAic, activeCores, DrcoActiveGroupCount(npu::tile_fwk::DRCO_QUEUE_AIV, nrValidAic, arch),
+              DrcoActiveGroupCount(npu::tile_fwk::DRCO_QUEUE_AIC, nrValidAic, arch),
+              DrcoActiveGroupCount(npu::tile_fwk::DRCO_QUEUE_MIX, nrValidAic, arch));
+    for (uint32_t i = 0; i < activeCores; ++i) {
         PublishOther(root->perCorePendingQueueArray[i], backup->perCorePendingPing[i], backup->perCorePendingPong[i]);
     }
     for (uint32_t ct = 0; ct < npu::tile_fwk::DRCO_QUEUE_MAX; ++ct) {
-        for (uint32_t i = 0; i < npu::tile_fwk::NUM_LOCAL_GROUPS; ++i) {
+        const uint32_t groupEnd = DrcoActiveGroupCount(ct, nrValidAic, arch);
+        for (uint32_t i = 0; i < groupEnd; ++i) {
             PublishOther(root->localReadyQueueArray[ct][i], backup->localReadyPing[ct][i],
                          backup->localReadyPong[ct][i]);
         }
@@ -365,7 +388,7 @@ void DevControlFlowCache::DrcoShadowPingPongSwap(DynDeviceTaskBase* base)
     npu::tile_fwk::DrcoRootFuncListRestorePrecount(root, base->drcoPrecountExecuted, base->drcoPrecountFinishFlag);
 }
 
-void DevControlFlowCache::DrcoShadowPingPongRestore(DynDeviceTaskBase* base)
+void DevControlFlowCache::DrcoShadowPingPongRestore(DynDeviceTaskBase* base, uint32_t nrValidAic, ArchInfo arch)
 {
     ReadyQueueCache* backup = base->readyQueueBackup;
     auto* root = base->drcoRootFuncList;
@@ -373,7 +396,12 @@ void DevControlFlowCache::DrcoShadowPingPongRestore(DynDeviceTaskBase* base)
     if (backup == nullptr || root == nullptr || backup->drcoShadowReady == 0) {
         return;
     }
-    for (size_t i = 0; i < npu::tile_fwk::MAX_AICORE_NUM_FOR_QUEUE; ++i) {
+    const uint32_t activeCores = DrcoActiveCoreCount(nrValidAic, arch);
+    DEV_DEBUG("Arch: %u, nrValidAic: %u, activeCores: %u, groups: AIV=%u AIC=%u MIX=%u.", static_cast<uint32_t>(arch),
+              nrValidAic, activeCores, DrcoActiveGroupCount(npu::tile_fwk::DRCO_QUEUE_AIV, nrValidAic, arch),
+              DrcoActiveGroupCount(npu::tile_fwk::DRCO_QUEUE_AIC, nrValidAic, arch),
+              DrcoActiveGroupCount(npu::tile_fwk::DRCO_QUEUE_MIX, nrValidAic, arch));
+    for (uint32_t i = 0; i < activeCores; ++i) {
         auto* canon = backup->perCorePendingQueueList[i];
         if (canon == nullptr) {
             continue;
@@ -382,7 +410,8 @@ void DevControlFlowCache::DrcoShadowPingPongRestore(DynDeviceTaskBase* base)
                         canon, PerCoreImageBytes(canon));
     }
     for (uint32_t ct = 0; ct < npu::tile_fwk::DRCO_QUEUE_MAX; ++ct) {
-        for (uint32_t i = 0; i < npu::tile_fwk::NUM_LOCAL_GROUPS; ++i) {
+        const uint32_t groupEnd = DrcoActiveGroupCount(ct, nrValidAic, arch);
+        for (uint32_t i = 0; i < groupEnd; ++i) {
             auto* readyCanon = backup->localReadyCanon[ct][i];
             if (readyCanon != nullptr) {
                 RefreshInactive(root->localReadyQueueArray[ct][i], backup->localReadyPing[ct][i],
