@@ -148,7 +148,7 @@ LogicalTensorPtr TensorCompareOperation(Function& function, const Tensor& self, 
     if (mode == OutType::BIT) {
         resultType = DT_UINT8;
         CHECK(VectorErrorCode::ERR_CONFIG_ALIGNMENT, resultShape.empty() || resultShape.back() % NUM_VALUE_8 == 0)
-            << "Last dimension must be divisible by 8 in BIT mode";
+            << "Tensor comparison: Last dimension must be divisible by 8 in BIT mode, but got " << resultShape.back();
         if (!resultShape.empty()) {
             resultShape.back() /= NUM_VALUE_8;
             if (!resultValidShape.empty()) {
@@ -178,7 +178,7 @@ LogicalTensorPtr TensorCompareOperationScalar(Function& function, const Tensor& 
         if (!resultShape.empty()) {
             int64_t lastDim = resultShape.back();
             CHECK(VectorErrorCode::ERR_CONFIG_ALIGNMENT, lastDim % NUM_VALUE_8 == 0)
-                << "Last dimension must be divisible by 8 in BIT mode";
+                << "Scalar comparison: Last dimension must be divisible by 8 in BIT mode, but got " << lastDim;
             resultShape.back() = lastDim / NUM_VALUE_8;
             if (!resultValidShape.empty()) {
                 auto& lastSymDim = resultValidShape.back();
@@ -231,7 +231,8 @@ void TiledCmpsOperationImpl(Function& function, const TileShape& tileShape, size
 
         const int64_t COUNT_MODE_SIZE = 4096;
         size_t element_size = BytesOf(input.tensor.GetDataType());
-        CHECK(VectorErrorCode::ERR_RUNTIME_LOGIC, element_size != 0) << "Element size cannot be zero.";
+        CHECK(VectorErrorCode::ERR_RUNTIME_LOGIC, element_size != 0)
+            << "Scalar comparison tiling: Element size cannot be zero.";
         int64_t elements_per_chunk = COUNT_MODE_SIZE / element_size;
         int64_t vcmp_bits_size = (elements_per_chunk + NUM_VALUE_8 - 1) / NUM_VALUE_8;
 

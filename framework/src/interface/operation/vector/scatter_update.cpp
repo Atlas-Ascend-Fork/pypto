@@ -143,11 +143,14 @@ void TiledScatterUpdateFor2Dims(Function& function, const TileShape& tileShape, 
     int64_t tileBS = vecTile[0];
     int64_t tileD = vecTile[1];
     int64_t s = index->shape[1];
-    CHECK(VectorErrorCode::ERR_PARAM_INVALID, s != 0) << "1 dim of index is zero.";
-    CHECK(VectorErrorCode::ERR_PARAM_INVALID, tileBS != 0) << "0 dim of tileshape is zero.";
-    CHECK(VectorErrorCode::ERR_PARAM_INVALID, tileD != 0) << "1 dim of tileshape is zero.";
+    CHECK(VectorErrorCode::ERR_PARAM_INVALID, s != 0)
+        << "ScatterUpdate 2D index dimension 1 (s) must not be zero, got " << s;
+    CHECK(VectorErrorCode::ERR_PARAM_INVALID, tileBS != 0)
+        << "ScatterUpdate 2D tileBS must not be zero, got " << tileBS;
+    CHECK(VectorErrorCode::ERR_PARAM_INVALID, tileD != 0) << "ScatterUpdate 2D tileD must not be zero, got " << tileD;
     CHECK(VectorErrorCode::ERR_CONFIG_TILE, (tileBS <= s && s % tileBS == 0) || (tileBS > s && tileBS % s == 0))
-        << "tileshape 0 is invalid, tileshape(" << tileBS << ", " << tileD << ")";
+        << "Tile shape (" << tileBS << ", " << tileD << ") is invalid for index dimension s=" << s
+        << ": tileBS must divide s when tileBS <= s, or be a multiple of s when tileBS > s";
     int64_t tileB = CeilDiv(tileBS, s);
     int64_t tileS = tileBS < s ? tileBS : s;
     int64_t bsOffset = 0;
@@ -180,10 +183,10 @@ void TiledScatterUpdateFor4Dims(Function& function, const TileShape& tileShape, 
     int64_t tileS = vecTile[1];
     int64_t tileN = vecTile[NUM_VALUE_2];
     int64_t tileD = vecTile[NUM_VALUE_3];
-    CHECK(VectorErrorCode::ERR_PARAM_INVALID, tileB != 0) << "0 dim of tileshape is zero.";
-    CHECK(VectorErrorCode::ERR_PARAM_INVALID, tileS != 0) << "1 dim of tileshape is zero.";
-    CHECK(VectorErrorCode::ERR_PARAM_INVALID, tileN != 0) << "2 dim of tileshape is zero.";
-    CHECK(VectorErrorCode::ERR_PARAM_INVALID, tileD != 0) << "3 dim of tileshape is zero.";
+    CHECK(VectorErrorCode::ERR_PARAM_INVALID, tileB != 0) << "ScatterUpdate 4D tileB must not be zero, got " << tileB;
+    CHECK(VectorErrorCode::ERR_PARAM_INVALID, tileS != 0) << "ScatterUpdate 4D tileS must not be zero, got " << tileS;
+    CHECK(VectorErrorCode::ERR_PARAM_INVALID, tileN != 0) << "ScatterUpdate 4D tileN must not be zero, got " << tileN;
+    CHECK(VectorErrorCode::ERR_PARAM_INVALID, tileD != 0) << "ScatterUpdate 4D tileD must not be zero, got " << tileD;
     for (int64_t i = 0; i < src->shape[0]; i += tileB) {
         for (int64_t j = 0; j < src->shape[1]; j += tileS) {
             auto indexTile = index->View(

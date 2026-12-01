@@ -313,7 +313,8 @@ LogicalTensorPtr TensorWhereOperation(Function& function, const Tensor& conditio
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, condition.GetShape().size() == condition.GetStorage()->offset.size())
         << "The shape size of condition and offset must be equal";
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, input.GetShape().size() == input.GetStorage()->offset.size())
-        << "The shape size of input and offset must be equal";
+        << "Where tensor/tensor input shape rank " << input.GetShape().size() << " must equal offset rank "
+        << input.GetStorage()->offset.size();
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, other.GetShape().size() == other.GetStorage()->offset.size())
         << "The shape size of other and offset must be equal";
 
@@ -360,7 +361,8 @@ LogicalTensorPtr TensorWhereOperation(Function& function, const Tensor& conditio
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, condition.GetShape().size() == condition.GetStorage()->offset.size())
         << "The shape size of condition and offset must be equal";
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, input.GetShape().size() == input.GetStorage()->offset.size())
-        << "The shape size of input and offset must be equal";
+        << "Where tensor/scalar input shape rank " << input.GetShape().size() << " must equal offset rank "
+        << input.GetStorage()->offset.size();
     if (condition.GetStorage()->Datatype() == DT_UINT8) {
         int bitsNumOfByte = NUM_VALUE_8;
         int broadcastFlag = 1;

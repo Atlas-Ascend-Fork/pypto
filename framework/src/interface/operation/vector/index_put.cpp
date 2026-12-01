@@ -91,10 +91,17 @@ void TiledIndexPut(Function& function, const TileShape& tileShape, const Logical
                    const LogicalTensorPtr& values, const std::vector<LogicalTensorPtr>& indices,
                    const LogicalTensorPtr& result, bool accumulate)
 {
-    CHECK(VectorErrorCode::ERR_PARAM_INVALID, self->GetShape().size() == self->GetOffset().size());
-    CHECK(VectorErrorCode::ERR_PARAM_INVALID, values->GetShape().size() == values->GetOffset().size());
+    CHECK(VectorErrorCode::ERR_PARAM_INVALID, self->GetShape().size() == self->GetOffset().size())
+        << "IndexPut: self shape size and offset size should be equal, shape size: " << self->GetShape().size()
+        << ", offset size: " << self->GetOffset().size();
+    CHECK(VectorErrorCode::ERR_PARAM_INVALID, values->GetShape().size() == values->GetOffset().size())
+        << "IndexPut: values shape size and offset size should be equal, shape size: " << values->GetShape().size()
+        << ", offset size: " << values->GetOffset().size();
     for (size_t i = 0; i < indices.size(); i++) {
-        CHECK(VectorErrorCode::ERR_PARAM_INVALID, indices[i]->GetShape().size() == indices[i]->GetOffset().size());
+        CHECK(VectorErrorCode::ERR_PARAM_INVALID, indices[i]->GetShape().size() == indices[i]->GetOffset().size())
+            << "IndexPut: indices[" << i
+            << "] shape size and offset size should be equal, shape size: " << indices[i]->GetShape().size()
+            << ", offset size: " << indices[i]->GetOffset().size();
     }
     TileInfo valuesTileInfo(values->shape.size(), values->offset.size());
     TileInfo selfTileInfo(self->shape.size(), self->offset.size());
@@ -140,11 +147,11 @@ static void CheckIndexPutParamsInvalid(const Tensor& self, const std::vector<Ten
         }
     }
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, indices.size() >= 1 && indices.size() <= NUM_VALUE_4)
-        << "indicesSize is out of range [1, 4]";
+        << "indicesSize is out of range [1, 4], current indicesSize: " << indices.size();
     CheckTensorDimRange(self.GetStorage(), 1, NUM_VALUE_4, "INDEXPUT");
     CheckTensorDimRange(values.GetStorage(), 1, NUM_VALUE_4, "INDEXPUT");
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, self.GetShape().size() + 1 == indices.size() + values.GetShape().size())
-        << "unsupport the inputs shape combination: dimSelf + 1 != indicesSize + dimValues";
+        << "Unsupported input shape combination: dimSelf + 1 != indicesSize + dimValues";
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, values.GetShape()[0] == indicesShape)
         << "valuesFirstDim should be equal to indicesShape";
     for (size_t i = 1; i < values.GetShape().size(); i++) {

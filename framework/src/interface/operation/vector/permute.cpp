@@ -88,7 +88,8 @@ void NormalizePermutation(std::vector<int>& perm, int shapeSize)
 void ValidatePermutation(const std::vector<int>& perm, int shapeSize)
 {
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, perm.size() == static_cast<size_t>(shapeSize))
-        << "Permute dim num should match input dim num. Expected: " << shapeSize << ", Got: " << perm.size();
+        << "Permute normalized permutation validation: dim num should match input dim num. Expected: " << shapeSize
+        << ", Got: " << perm.size();
 
     std::vector<bool> used(shapeSize, false);
     for (int p : perm) {
@@ -248,7 +249,8 @@ Tensor Permute(Function& function, const Tensor& self, std::vector<int> perm)
     const int shapeSize = static_cast<int>(self.GetShape().size());
 
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, perm.size() == static_cast<size_t>(shapeSize))
-        << "Permute dim num should match input dim num. Expected: " << shapeSize << ", Got: " << perm.size();
+        << "Permute input validation: dim num should match input dim num. Expected: " << shapeSize
+        << ", Got: " << perm.size();
 
     if (shapeSize == 1) {
         return self;

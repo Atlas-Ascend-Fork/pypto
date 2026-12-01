@@ -52,7 +52,8 @@ void CheckCat(const std::vector<Tensor>& tensors, int axis)
                 continue;
             }
             CHECK(VectorErrorCode::ERR_PARAM_INVALID, shape[i] == tensor.GetShape()[i])
-                << "The shape of all tensors should be equal except at axis";
+                << "The shape of all tensors should be equal except at axis " << axis << ", dimension " << i
+                << ": expected " << shape[i] << ", but got " << tensor.GetShape()[i];
         }
     }
 }

@@ -80,7 +80,7 @@ void TiledExp2(Function& function, const TileShape& tileShape, size_t cur, Input
         std::vector<int64_t> srcTileShape(input.tileInfo.shape);
         auto tileShapeLen = srcTileShape.size();
         CHECK(VectorErrorCode::ERR_PARAM_INVALID, SHAPE_DIM1 <= tileShapeLen && tileShapeLen <= SHAPE_DIM4)
-            << "Length of tile shape only supports 1~4";
+            << "Length of tile shape only supports 1~4, but got " << tileShapeLen;
         std::vector<int64_t> tmpShape;
         std::vector<int64_t> tmpShape2;
         if (srcTileShape.size() == 1) {
@@ -119,7 +119,8 @@ void TiledExp2(Function& function, const TileShape& tileShape, const LogicalTens
                const LogicalTensorPtr& result)
 {
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, operand->shape.size() == operand->offset.size())
-        << "The shape size of operand and offset must be equal";
+        << "The shape size of operand and offset must be equal, shape size: " << operand->shape.size()
+        << ", offset size: " << operand->offset.size();
 
     TileInfo tileInfo(result->shape.size(), result->offset.size());
     auto input = Input{operand, tileInfo};
@@ -166,7 +167,7 @@ void TiledExpm1(Function& function, const TileShape& tileShape, size_t cur, Inpu
         std::vector<int64_t> srcTileShape(input.tileInfo.shape);
         auto tileShapeLen = srcTileShape.size();
         CHECK(VectorErrorCode::ERR_PARAM_INVALID, SHAPE_DIM1 <= tileShapeLen && tileShapeLen <= SHAPE_DIM4)
-            << "Length of tile shape only supports 1~4";
+            << "Length of tile shape only supports 1~4, but got " << tileShapeLen;
         std::vector<int64_t> tmpShape;
         if (input.tensor.GetDataType() == DT_FP32) {
             tmpShape = {BLOCK_SIZE / sizeof(float)};
@@ -195,7 +196,8 @@ void TiledExpm1(Function& function, const TileShape& tileShape, const LogicalTen
                 const LogicalTensorPtr& result)
 {
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, operand->shape.size() == operand->offset.size())
-        << "The shape size of operand and offset must be equal";
+        << "The shape size of operand and offset must be equal, shape size: " << operand->shape.size()
+        << ", offset size: " << operand->offset.size();
 
     TileInfo tileInfo(result->shape.size(), result->offset.size());
     auto input = Input{operand, tileInfo};

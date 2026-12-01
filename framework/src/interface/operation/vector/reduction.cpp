@@ -381,9 +381,10 @@ void TiledReduceSingle(Function& function, const TileShape& tileShape, const std
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, op == "MAX" || op == "MIN" || op == "SUM" || op == "PROD" ||
                                                   op == "ARGMAX" || op == "ARGMIN" || op == "MAX_COMBINE_AXIS" ||
                                                   op == "SUM_COMBINE_AXIS")
-        << "Not support op:" << op;
+        << "TiledReduceSingle: unsupported reduction op: " << op;
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, operand->shape.size() == operand->offset.size())
-        << "The shape size of operand and offset should be equal";
+        << "The shape size of operand and offset should be equal, shape size: " << operand->shape.size()
+        << ", offset size: " << operand->offset.size();
 
     if (axis < 0) {
         axis = operand->shape.size() + axis;
@@ -410,9 +411,10 @@ void TiledReduceSingle(Function& function, const TileShape& tileShape, const std
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, op == "MAX" || op == "MIN" || op == "SUM" || op == "PROD" ||
                                                   op == "ARGMAX" || op == "ARGMIN" || op == "MAX_COMBINE_AXIS" ||
                                                   op == "SUM_COMBINE_AXIS")
-        << "Not support op:" << op;
+        << "TensorReduceSingle: unsupported reduction op: " << op;
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, operand.GetShape().size() == operand.GetStorage()->offset.size())
-        << "The shape size of operand and offset should be equal";
+        << "The shape size of operand and offset should be equal, shape size: " << operand.GetShape().size()
+        << ", offset size: " << operand.GetStorage()->offset.size();
     auto opCode = Opcode::OP_ROWMAX_SINGLE;
     if (op == "MAX") {
         opCode = Opcode::OP_ROWMAX_SINGLE;
@@ -626,9 +628,11 @@ static void VarParamVaildCheck(const Tensor& input, std::vector<int>& dim)
     Shape shape = input.GetShape();
     uint64_t shapeSize = shape.size();
 
-    CHECK(VectorErrorCode::ERR_PARAM_INVALID, dim.size() <= shapeSize) << "The dim.size() should <= input.size()";
+    CHECK(VectorErrorCode::ERR_PARAM_INVALID, dim.size() <= shapeSize)
+        << "The dim.size() must not exceed the input rank, dim.size(): " << dim.size() << ", input rank: " << shapeSize;
     for (uint64_t i = 0; i < shapeSize; i++) {
-        CHECK(VectorErrorCode::ERR_PARAM_INVALID, shape[i] > 0) << "The input shape should > 0";
+        CHECK(VectorErrorCode::ERR_PARAM_INVALID, shape[i] > 0)
+            << "The input shape dimension must be > 0, shape[" << i << "]: " << shape[i];
     }
 
     if (dim.empty()) {
@@ -642,7 +646,8 @@ static void VarParamVaildCheck(const Tensor& input, std::vector<int>& dim)
     for (size_t i = 0; i < dim.size(); i++) {
         CHECK(VectorErrorCode::ERR_PARAM_INVALID,
               dim[i] < static_cast<int>(shapeSize) && dim[i] >= -(static_cast<int>(shapeSize)))
-            << "The value in dim is out of range";
+            << "The value in dim is out of range, dim[" << i << "]: " << dim[i] << ", expected range: ["
+            << -static_cast<int>(shapeSize) << ", " << static_cast<int>(shapeSize) - 1 << "]";
         if (dim[i] < 0) {
             dim[i] = dim[i] + static_cast<int>(shapeSize);
         }
@@ -726,13 +731,17 @@ Tensor Var(const Tensor& input, const std::vector<int>& dim, float correction, b
 void TiledReduceExpand(Function& function, const TileShape& tileShape, const std::string& op,
                        const LogicalTensorPtr& operand, const LogicalTensorPtr& result)
 {
-    CHECK(VectorErrorCode::ERR_PARAM_INVALID, op == "MAX" || op == "SUM") << "Not support op:" << op;
+    CHECK(VectorErrorCode::ERR_PARAM_INVALID, op == "MAX" || op == "SUM")
+        << "TiledReduceExpand: unsupported reduction op: " << op;
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, operand->shape.size() == operand->offset.size())
-        << "The shape size of operand and offset should be equal";
+        << "The shape size of operand and offset should be equal, shape size: " << operand->shape.size()
+        << ", offset size: " << operand->offset.size();
 
     // 目前只支持2维操作
     if (operand->shape.size() != NUM_VALUE_2) {
-        CHECK(VectorErrorCode::ERR_PARAM_INVALID, false) << "unsupported dimension";
+        CHECK(VectorErrorCode::ERR_PARAM_INVALID, false)
+            << "TiledReduceExpand: Unsupported operand rank: " << operand->shape.size()
+            << ", expected: " << NUM_VALUE_2;
     }
 
     auto& vecTile = tileShape.GetVecTile();
@@ -754,9 +763,11 @@ void TiledReduceExpand(Function& function, const TileShape& tileShape, const std
 
 void TensorReduceExpand(Function& function, const std::string& op, const Tensor& operand, const Tensor& result)
 {
-    CHECK(VectorErrorCode::ERR_PARAM_INVALID, op == "MAX" || op == "SUM") << "Not support op:" << op;
+    CHECK(VectorErrorCode::ERR_PARAM_INVALID, op == "MAX" || op == "SUM")
+        << "TensorReduceExpand: unsupported reduction op: " << op;
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, operand.GetShape().size() == operand.GetStorage()->offset.size())
-        << "The shape size of operand and offset must be equal";
+        << "The shape size of operand and offset must be equal, shape size: " << operand.GetShape().size()
+        << ", offset size: " << operand.GetStorage()->offset.size();
     function.AddOperation(op == "MAX" ? Opcode::OP_ROWEXPMAX : Opcode::OP_ROWEXPSUM, {operand.GetStorage()},
                           {result.GetStorage()});
     return;
@@ -774,7 +785,9 @@ void TiledReduceExpandNew(Function& function, const TileShape& tileShape, const 
 {
     // 目前只支持2维操作
     if (operand->shape.size() != NUM_VALUE_2) {
-        CHECK(VectorErrorCode::ERR_PARAM_INVALID, false) << "unsupported dimension";
+        CHECK(VectorErrorCode::ERR_PARAM_INVALID, false)
+            << "TiledReduceExpandNew: Unsupported operand rank: " << operand->shape.size()
+            << ", expected: " << NUM_VALUE_2;
     }
     auto& vecTile = tileShape.GetVecTile();
     TileInfo tileInfo({vecTile[0], operand->shape[1]}, std::vector<int64_t>(operand->offset.size()));

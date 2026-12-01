@@ -339,7 +339,7 @@ void CheckQuantMXTileShape(const LogicalTensorPtr& input, const VecTile& vecTile
         return;
     }
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, vecTile[vecTile.size() - 1] > 0)
-        << "QuantMX tile shape last dim must be positive.";
+        << "QuantMX tile shape last dim must be positive, current dim: " << vecTile[vecTile.size() - 1];
 
     if (performanceMode == 0) {
         CHECK(VectorErrorCode::ERR_PARAM_INVALID, vecTile[vecTile.size() - 1] % QUANT_MX_SCALE_GROUP_COLS == 0)
@@ -472,8 +472,10 @@ void TiledQuantMXOperation(Function& function, const TileShape& tileShape, size_
 void QuantMXTileFunc(Function& function, const TileShape& tileShape, const std::vector<LogicalTensorPtr>& iOperand,
                      const std::vector<LogicalTensorPtr>& oOperand, [[maybe_unused]] const Operation& op)
 {
-    CHECK(VectorErrorCode::ERR_PARAM_INVALID, iOperand.size() == 1) << "QuantMX expects 1 input tensor.";
-    CHECK(VectorErrorCode::ERR_PARAM_INVALID, oOperand.size() == NUM_VALUE_4) << "QuantMX expects 4 output tensors.";
+    CHECK(VectorErrorCode::ERR_PARAM_INVALID, iOperand.size() == 1)
+        << "QuantMX expects 1 input tensor, current count: " << iOperand.size();
+    CHECK(VectorErrorCode::ERR_PARAM_INVALID, oOperand.size() == NUM_VALUE_4)
+        << "QuantMX expects 4 output tensors, current count: " << oOperand.size();
 
     const auto& src = iOperand[0];
     const auto& dst = oOperand[0];

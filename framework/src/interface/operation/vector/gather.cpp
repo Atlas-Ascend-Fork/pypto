@@ -82,9 +82,11 @@ void TiledGatherOperation(Function& function, const TileShape& tileShape, size_t
 std::vector<int64_t> GatherOperationResultShape(LogicalTensorPtr params, LogicalTensorPtr indices, int axis)
 {
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, params->shape.size() == params->offset.size())
-        << "The size of params shape and offset should be equal";
+        << "Gather result shape inference: The size of params shape and offset should be equal, shape size: "
+        << params->shape.size() << ", offset size: " << params->offset.size();
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, indices->shape.size() == indices->offset.size())
-        << "The size of indices shape and offset should be equal";
+        << "The size of indices shape and offset should be equal, shape size: " << indices->shape.size()
+        << ", offset size: " << indices->offset.size();
     int paramsRank = params->shape.size();
     if (axis < 0) {
         axis = axis + paramsRank;
@@ -103,23 +105,27 @@ void TiledGatherOperation(Function& function, const TileShape& tileShape, const 
     // Check Operands Valid
     std::vector<int64_t> expectedShape = GatherOperationResultShape(params, indices, axis);
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, result->shape.size() == expectedShape.size())
-        << "The size of result shape and expectedShape should be equal";
+        << "The size of result shape and expectedShape should be equal, result size: " << result->shape.size()
+        << ", expected size: " << expectedShape.size();
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, result->shape.size() == result->offset.size())
-        << "The size of result shape and offset should be equal";
+        << "The size of result shape and offset should be equal, shape size: " << result->shape.size()
+        << ", offset size: " << result->offset.size();
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, params->shape.size() == params->offset.size())
-        << "The size of params shape and offset should be equal";
+        << "Gather tiling: The size of params shape and offset should be equal, shape size: " << params->shape.size()
+        << ", offset size: " << params->offset.size();
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, indices->shape.size() == indices->offset.size())
-        << "The size of indices shape and offset should be equal";
+        << "The size of indices shape and offset should be equal, shape size: " << indices->shape.size()
+        << ", offset size: " << indices->offset.size();
 
     CHECK(VectorErrorCode::ERR_PARAM_SHAPE_DIM_UNSUPPORTED, result->shape.size() <= NUM_VALUE_5)
-        << "Not support shape size of result greater than 5";
+        << "Not support shape size of result greater than 5, but got " << result->shape.size();
     CHECK(VectorErrorCode::ERR_PARAM_SHAPE_DIM_UNSUPPORTED, indices->shape.size() <= NUM_VALUE_2)
-        << "Not support shape size of indices greater than 2";
+        << "Not support shape size of indices greater than 2, but got " << indices->shape.size();
     if (axis < 0) {
         axis += params->shape.size();
     }
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, axis >= 0 && axis < static_cast<int>(params->shape.size()))
-        << "The axis should be greater than or equal to 0 and less than shape size of params";
+        << "The normalized axis must be in [0, " << params->shape.size() << "), but got " << axis;
     TileInfo paramsTileInfo(params->shape.size(), params->offset.size());
     TileInfo indicesTileInfo(indices->shape.size(), indices->offset.size());
     TileInfo resultTileInfo(result->shape.size(), result->offset.size());
@@ -137,7 +143,7 @@ LogicalTensorPtr TensorGatherOperation(Function& function, const LogicalTensorPt
     if (axis < 0) {
         axis += paramsRank;
         CHECK(VectorErrorCode::ERR_PARAM_INVALID, axis >= 0 && axis < paramsRank)
-            << "The configuration of the axis is incorrect";
+            << "The normalized axis must be in [0, " << paramsRank << "), but got " << axis;
     }
     std::vector<int64_t> resultShape = GatherOperationResultShape(params, indices, axis);
     auto result = std::make_shared<LogicalTensor>(function, params->Datatype(), resultShape);
@@ -235,11 +241,14 @@ void TiledGatherElementOperation(Function& function, const TileShape& tileShape,
 {
     // Check Operands Valid
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, result->shape.size() == result->offset.size())
-        << "The size of result shape and offset should be equal";
+        << "GatherElements tiling: The size of result shape and offset should be equal, shape size: "
+        << result->shape.size() << ", offset size: " << result->offset.size();
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, params->shape.size() == params->offset.size())
-        << "The size of params shape and offset should be equal";
+        << "GatherElements tiling: The size of params shape and offset should be equal, shape size: "
+        << params->shape.size() << ", offset size: " << params->offset.size();
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, indices->shape.size() == indices->offset.size())
-        << "The size of indices shape and offset should be equal";
+        << "The size of indices shape and offset should be equal, shape size: " << indices->shape.size()
+        << ", offset size: " << indices->offset.size();
 
     TileInfo paramsTileInfo(params->shape.size(), params->offset.size());
     TileInfo indicesTileInfo(indices->shape.size(), indices->offset.size());
@@ -276,7 +285,8 @@ Tensor GatherElements(const Tensor& params, const Tensor& indices, int axis)
             continue;
         }
         CHECK(VectorErrorCode::ERR_PARAM_INVALID, indices.GetShape()[i] <= params.GetShape()[i])
-            << "The shape of params and indices should be equal";
+            << "The indices shape must not exceed the params shape at dimension " << i
+            << ", indices: " << indices.GetShape()[i] << ", params: " << params.GetShape()[i];
     }
     const auto& combinations = ConfigManager::Instance().GetOpSupportedInputDtypes(Opcode::OP_GATHER_ELEMENT);
     CheckTensorDataTypeCombination({params.GetDataType(), indices.GetDataType()}, combinations, "GATHERELEMENTS");

@@ -49,18 +49,22 @@ int64_t UpdateGatherMaskShape(std::vector<int64_t>& shape, const VecTile& vecTil
     if (IsHalfGatherMaskPattern(pattern)) {
         divisor = NUM_VALUE_2;
         CHECK(VectorErrorCode::ERR_PARAM_INVALID, shape.back() % divisor == 0)
-            << "The last axis of input shape should be divisible by 2 when patternMode is 1 or 2";
+            << "The last axis of input shape must be divisible by " << divisor << ", but got " << shape.back()
+            << ", patternMode: " << static_cast<unsigned>(pattern);
         CHECK(VectorErrorCode::ERR_PARAM_INVALID, vecTile.tile.back() % divisor == 0)
-            << "The last axis of tileshape should be divisible by 2 when patternMode is 1 or 2";
+            << "The last axis of tileshape must be divisible by " << divisor << ", but got " << vecTile.tile.back()
+            << ", patternMode: " << static_cast<unsigned>(pattern);
     } else if (IsQuarterGatherMaskPattern(pattern)) {
         divisor = NUM_VALUE_4;
         CHECK(VectorErrorCode::ERR_PARAM_INVALID, shape.back() % divisor == 0)
-            << "The last axis of input shape should be divisible by 4 when patternMode is 3, 4, 5 or 6";
+            << "The last axis of input shape must be divisible by " << divisor << ", but got " << shape.back()
+            << ", patternMode: " << static_cast<unsigned>(pattern);
         CHECK(VectorErrorCode::ERR_PARAM_INVALID, vecTile.tile.back() % divisor == 0)
-            << "The last axis of tileshape should be divisible by 4 when patternMode is 3, 4, 5 or 6";
+            << "The last axis of tileshape must be divisible by " << divisor << ", but got " << vecTile.tile.back()
+            << ", patternMode: " << static_cast<unsigned>(pattern);
     } else {
         CHECK(VectorErrorCode::ERR_PARAM_INVALID, pattern == GatherMaskPattern::P1111)
-            << "Just support patternMode is 1, 2, 3, 4, 5, 6, 7";
+            << "patternMode must be in [1, 7], but got " << static_cast<unsigned>(pattern);
     }
     shape.back() = shape.back() / divisor;
     return divisor;
@@ -163,7 +167,7 @@ void GatherMaskBuildInOperationTileFunc(Function& function, const TileShape& til
         if (iOperand[0]->GetAttr("ORIGINAL_SHAPE", originalShape) && !originalShape.empty() &&
             originalShape.size() == viewShape.size() && originalShape.back() > 0 && viewShape.back() > 0) {
             CHECK(VectorErrorCode::ERR_PARAM_INVALID, viewShape.back() >= originalShape.back())
-                << "GatherMask requires the last axis of self.shape not to be split by view. "
+                << "GatherMask tiling: ORIGINAL_SHAPE requires the last axis of self.shape not to be split by view. "
                 << "self.shape last axis: " << originalShape.back() << ", viewshape last axis: " << viewShape.back();
         }
     }

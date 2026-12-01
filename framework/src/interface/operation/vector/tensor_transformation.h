@@ -45,7 +45,7 @@ Opcode GetCastOpName()
     switch (T) {
         CASE(CAST);
         default:
-            CHECK(VectorErrorCode::ERR_PARAM_INVALID, false) << "unknown cast op type";
+            CHECK(VectorErrorCode::ERR_PARAM_INVALID, false) << "Unknown cast op type: " << static_cast<int>(T);
     }
 #undef CASE
 }

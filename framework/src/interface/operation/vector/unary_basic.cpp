@@ -269,7 +269,7 @@ void TiledRound(Function& function, const TileShape& tileShape, size_t cur, Inpu
         std::vector<int64_t> srcTileShape(input.tileInfo.shape);
         auto tileShapeLen = srcTileShape.size();
         CHECK(VectorErrorCode::ERR_PARAM_INVALID, SHAPE_DIM1 <= tileShapeLen && tileShapeLen <= SHAPE_DIM4)
-            << "Length of tile shape only supports 1~4";
+            << "Length of tile shape only supports 1~4, but got " << tileShapeLen;
         std::vector<int64_t> tmpShape;
         if (result->Datatype() == DT_FP32) {
             tmpShape = {BLOCK_SIZE / sizeof(float)};

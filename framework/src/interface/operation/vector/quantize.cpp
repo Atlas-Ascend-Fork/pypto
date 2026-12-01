@@ -115,9 +115,11 @@ void TiledQuantizeSymmetric(Function& function, const TileShape& tileShape, cons
                             uint32_t workspaceSize)
 {
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, src->shape.size() == src->offset.size())
-        << "Source shape size and offset size should be equal";
+        << "Source shape size and offset size should be equal, shape size: " << src->shape.size()
+        << ", offset size: " << src->offset.size();
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, dst->shape.size() == dst->offset.size())
-        << "Destination shape size and offset size should be equal";
+        << "Destination shape size and offset size should be equal, shape size: " << dst->shape.size()
+        << ", offset size: " << dst->offset.size();
 
     TileInfo srcTileInfo(src->shape.size(), src->offset.size());
     TileInfo scaleTileInfo(scale->shape.size(), scale->offset.size());
@@ -199,9 +201,11 @@ void TiledQuantizeAsymmetric(Function& function, const TileShape& tileShape, con
                              int64_t axis, uint32_t workspaceSize)
 {
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, src->shape.size() == src->offset.size())
-        << "Source shape size and offset size should be equal";
+        << "Source shape size and offset size should be equal, shape size: " << src->shape.size()
+        << ", offset size: " << src->offset.size();
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, dst->shape.size() == dst->offset.size())
-        << "Destination shape size and offset size should be equal";
+        << "Destination shape size and offset size should be equal, shape size: " << dst->shape.size()
+        << ", offset size: " << dst->offset.size();
 
     TileInfo srcTileInfo(src->shape.size(), src->offset.size());
     TileInfo scaleTileInfo(scale->shape.size(), scale->offset.size());
@@ -281,12 +285,12 @@ Tensor QuantizeAlongLastAxis(const Tensor& input, const Tensor& scale, DataType 
     bool isAsymmetric = (zeroPoints.GetStorage() != nullptr);
     if (isAsymmetric) {
         CHECK(VectorErrorCode::ERR_PARAM_DTYPE_UNSUPPORTED, dtype == DataType::DT_UINT8)
-            << "Asymmetric quantization output type should be UINT8";
+            << "Asymmetric quantization output type should be UINT8, current type: " << DataType2String(dtype);
         return CALL(QuantizeAsymmetricOperation, *Program::GetInstance().GetCurrentFunction(), input.GetStorage(),
                     scale.GetStorage(), zeroPoints.GetStorage(), axis);
     }
     CHECK(VectorErrorCode::ERR_PARAM_DTYPE_UNSUPPORTED, dtype == DataType::DT_INT8)
-        << "Symmetric quantization output type should be INT8";
+        << "Symmetric quantization output type should be INT8, current type: " << DataType2String(dtype);
     return CALL(QuantizeSymmetricOperation, *Program::GetInstance().GetCurrentFunction(), input.GetStorage(),
                 scale.GetStorage(), axis);
 }
@@ -302,12 +306,13 @@ Tensor Quantize(const Tensor& input, const Tensor& scale, DataType dtype, int ax
     if (zeroPoints.GetStorage() != nullptr) {
         CheckVectorOperand(zeroPoints.GetStorage(), "Quantize");
         CHECK(VectorErrorCode::ERR_PARAM_INVALID, zeroPoints.GetShape() == scale.GetShape())
-            << "zero_points shape should be the same as scale";
+            << "zero_points shape should be the same as scale, zero_points shape: " << zeroPoints.GetShape()
+            << ", scale shape: " << scale.GetShape();
     }
 
     CHECK(VectorErrorCode::ERR_PARAM_SHAPE_DIM_UNSUPPORTED,
           input.GetShape().size() >= SHAPE_DIM1 && input.GetShape().size() <= SHAPE_DIM5)
-        << "The shape.size() only supports 1~5";
+        << "The shape.size() only supports 1~5, current rank: " << input.GetShape().size();
     bool is1DInput = (input.GetShape().size() == 1);
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, !(is1DInput && axis == -NUM_VALUE_2))
         << "1D input only supports axis=-1, axis=-2 is not supported";
@@ -318,12 +323,13 @@ Tensor Quantize(const Tensor& input, const Tensor& scale, DataType dtype, int ax
     CHECK(VectorErrorCode::ERR_PARAM_DTYPE_UNSUPPORTED,
           std::find(SUPPORT_INPUT_DATATYPES.begin(), SUPPORT_INPUT_DATATYPES.end(), input.GetDataType()) !=
               SUPPORT_INPUT_DATATYPES.end())
-        << "The input datatype is not supported";
+        << "The input datatype is not supported, current type: " << DataType2String(input.GetDataType())
+        << ", supported types: [FP32]";
 
     int ndim = static_cast<int>(processedInput.GetShape().size());
     int normalizedAxis = axis >= 0 ? axis - ndim : axis;
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, normalizedAxis == -1 || normalizedAxis == -NUM_VALUE_2)
-        << "Only axis=-1 (per-row) and axis=-2 (per-column) are supported";
+        << "Only axis=-1 (per-row) and axis=-2 (per-column) are supported, current normalized axis: " << normalizedAxis;
 
     // axis 原样下传: tileop 按量化轴编译期分派 行广播(axis=-1) / 列广播(axis=-2), 不再做 Transpose
     Tensor result = QuantizeAlongLastAxis(processedInput, scale, dtype, normalizedAxis, zeroPoints);
