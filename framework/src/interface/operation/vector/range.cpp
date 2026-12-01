@@ -67,7 +67,8 @@ int64_t GetRangeResSize(Element& start, Element& end, Element& step)
         int64_t endValue = end.GetSignedData();
         int64_t stepValue = step.GetSignedData();
         if (abs(stepValue) <= 0) {
-            CHECK(VectorErrorCode::ERR_PARAM_INVALID, false) << "stepValue must not be 0";
+            CHECK(VectorErrorCode::ERR_PARAM_INVALID, false)
+                << "Range integer stepValue must not be 0, but got " << stepValue;
         }
         resultSize = (endValue - startValue) % stepValue ? (endValue - startValue) / stepValue + 1 :
                                                            (endValue - startValue) / stepValue;
@@ -76,7 +77,8 @@ int64_t GetRangeResSize(Element& start, Element& end, Element& step)
         double endValue = end.GetFloatData();
         double stepValue = step.GetFloatData();
         if (abs(stepValue) <= EPSILON) {
-            CHECK(VectorErrorCode::ERR_PARAM_INVALID, false) << "stepValue must not be 0";
+            CHECK(VectorErrorCode::ERR_PARAM_INVALID, false)
+                << "Range floating-point abs(stepValue) must exceed " << EPSILON << ", stepValue: " << stepValue;
         }
         resultSize = static_cast<int64_t>(std::ceil((endValue - startValue) / stepValue));
     }
@@ -227,7 +229,8 @@ Tensor Range(const Element& start, const Element& end, const Element& step)
             << "Unsupported Output DataType " << DataType2String(dataType);
     }
     CHECK(VectorErrorCode::ERR_PARAM_DTYPE_UNSUPPORTED, dataType != DT_INT64 || SupportsInt64Range())
-        << "RANGE: DT_INT64 is only supported on DAV_3510 and DAV_9201 architectures.";
+        << "RANGE: DT_INT64 is only supported on DAV_3510 and DAV_9201 architectures, current architecture: "
+        << NPUArchToString(Platform::Instance().GetSoc().GetNPUArch());
     DataType outputDataType = DT_INT32;
     outputDataType = GetOutputDataType(start, end, step);
 

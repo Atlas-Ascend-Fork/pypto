@@ -100,8 +100,10 @@ std::tuple<Tensor, Tensor> QuantHiF4(const Tensor& input, DataType quantDtype, i
         axis += static_cast<int64_t>(shape.size());
     }
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, axis == static_cast<int64_t>(shape.size()) - 1)
-        << "QuantHiF4 supports the last axis.";
-    CHECK(VectorErrorCode::ERR_PARAM_INVALID, scaleAlg == 0 || scaleAlg == 1) << "QuantHiF4 scaleAlg must be 0 or 1.";
+        << "QuantHiF4 supports the last axis, current axis: " << axis
+        << ", expected: " << static_cast<int64_t>(shape.size()) - 1;
+    CHECK(VectorErrorCode::ERR_PARAM_INVALID, scaleAlg == 0 || scaleAlg == 1)
+        << "QuantHiF4 scaleAlg must be 0 or 1, current scaleAlg: " << scaleAlg;
     const auto& valid = input.GetStorage()->GetDynValidShape();
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, shape.back() > 0 && shape.back() % kBlockSize == 0)
         << "QuantHiF4 requires a positive 64-aligned ViewShape last dimension; valid last dimension must be even.";

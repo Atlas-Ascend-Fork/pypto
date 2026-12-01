@@ -14,6 +14,7 @@
  */
 
 #include <limits>
+#include <iomanip>
 #include <cmath>
 #include "interface/utils/operator_tracer.h"
 #include "passes/pass_utils/graph_utils.h"
@@ -150,13 +151,18 @@ void TiledIndexAddUB(Function& function, const TileShape& tileShape, const Index
     // Check Operands Valid
     CHECK(VectorErrorCode::ERR_PARAM_INVALID,
           indexaddPara.selfInput->GetShape().size() == indexaddPara.selfInput->GetOffset().size())
-        << "The size of indexaddPara selfinput shape and selfinput offset should be equal";
+        << "The size of indexaddPara selfinput shape and selfinput offset should be equal, shape size: "
+        << indexaddPara.selfInput->GetShape().size() << ", offset size: " << indexaddPara.selfInput->GetOffset().size();
     CHECK(VectorErrorCode::ERR_PARAM_INVALID,
           indexaddPara.srcInput->GetShape().size() == indexaddPara.srcInput->GetOffset().size())
-        << "The size of indexaddPara srcInput shape and srcInput offset should be equal";
+        << "IndexAddUB tiling: The size of indexaddPara srcInput shape and srcInput offset should be equal, "
+        << "shape size: " << indexaddPara.srcInput->GetShape().size()
+        << ", offset size: " << indexaddPara.srcInput->GetOffset().size();
     CHECK(VectorErrorCode::ERR_PARAM_INVALID,
           indexaddPara.indicesInput->GetShape().size() == indexaddPara.indicesInput->GetOffset().size())
-        << "The size of indexaddPara indicesInput shape and indicesInput offset should be equal";
+        << "IndexAddUB tiling: The size of indexaddPara indicesInput shape and indicesInput offset should be equal, "
+        << "shape size: " << indexaddPara.indicesInput->GetShape().size()
+        << ", offset size: " << indexaddPara.indicesInput->GetOffset().size();
 
     IndexAddTileInfoPara indexaddTileInfo{
         TileInfo(indexaddPara.selfInput->GetShape().size(), indexaddPara.selfInput->GetOffset().size()),
@@ -203,20 +209,23 @@ void CheckIndexAddParamsInvalid(const Tensor& self, const Tensor& src, const Ten
 {
     CHECK(VectorErrorCode::ERR_PARAM_INVALID,
           axis < static_cast<int>(self.GetShape().size()) && axis >= -static_cast<int>(self.GetShape().size()))
-        << "axis out of range of shape size";
+        << "axis must be in [" << -static_cast<int>(self.GetShape().size()) << ", " << self.GetShape().size()
+        << "), but got " << axis;
 
     CheckTensorDimRange(self.GetStorage(), 1, NUM_VALUE_5, "INDEXADD");
     CheckTensorDimRange(indices.GetStorage(), 1, 1, "INDEXADD");
     std::vector<LogicalTensorPtr> tensors = {self.GetStorage(), src.GetStorage()};
     CheckTensorsDimConsistency(tensors, "INDEXADD");
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, src.GetShape()[axis] == indices.GetShape()[0])
-        << "src shape[axis] and indices[0] must equal";
+        << "src shape[axis] and indices[0] must be equal, axis: " << axis
+        << ", src shape[axis]: " << src.GetShape()[axis] << ", indices[0]: " << indices.GetShape()[0];
     for (size_t i = 0; i < self.GetShape().size(); ++i) {
         if (static_cast<int>(i) == axis) {
             continue;
         }
         CHECK(VectorErrorCode::ERR_PARAM_INVALID, src.GetShape()[i] == self.GetShape()[i])
-            << "src shape and self shape should be equal";
+            << "src shape and self shape should be equal at dimension " << i << ", src: " << src.GetShape()[i]
+            << ", self: " << self.GetShape()[i];
     }
 
     // 检查数据类型和格式
@@ -232,8 +241,32 @@ void CheckIndexAddParamsInvalid(const Tensor& self, const Tensor& src, const Ten
 
     // 检验 alpha 溢出
     if (CheckAlphaOverflow(alpha, self.GetDataType())) {
+        double minValue = -std::numeric_limits<float>::max();
+        double maxValue = std::numeric_limits<float>::max();
+        switch (self.GetDataType()) {
+            case DT_INT8:
+                minValue = std::numeric_limits<int8_t>::min();
+                maxValue = std::numeric_limits<int8_t>::max();
+                break;
+            case DT_INT16:
+                minValue = std::numeric_limits<int16_t>::min();
+                maxValue = std::numeric_limits<int16_t>::max();
+                break;
+            case DT_INT32:
+                minValue = std::numeric_limits<int32_t>::min();
+                maxValue = std::numeric_limits<int32_t>::max();
+                break;
+            case DT_FP16:
+                minValue = -FP16_MAX;
+                maxValue = FP16_MAX;
+                break;
+            default:
+                break;
+        }
         CHECK(VectorErrorCode::ERR_RUNTIME_LOGIC, false)
-            << "Value cannot be converted to type " << DataType2String(self.GetDataType()) << " without overflow!";
+            << std::setprecision(std::numeric_limits<double>::max_digits10) << "alpha must be finite and in ["
+            << minValue << ", " << maxValue << "] for type " << DataType2String(self.GetDataType()) << ", but got "
+            << alpha.Cast<double>();
     }
 }
 
@@ -359,13 +392,19 @@ void TiledIndexAdd(Function& function, const TileShape& tileShape, const IndexAd
     // Check Operands Valid
     CHECK(VectorErrorCode::ERR_PARAM_INVALID,
           indexaddPara.selfInput->GetShape().size() == indexaddPara.selfInput->GetOffset().size())
-        << "The size of indexaddPara selfinput shape and selfinput offset should be equal";
+        << "IndexAdd tiling: The size of indexaddPara selfinput shape and selfinput offset should be equal, "
+        << "shape size: " << indexaddPara.selfInput->GetShape().size()
+        << ", offset size: " << indexaddPara.selfInput->GetOffset().size();
     CHECK(VectorErrorCode::ERR_PARAM_INVALID,
           indexaddPara.srcInput->GetShape().size() == indexaddPara.srcInput->GetOffset().size())
-        << "The size of indexaddPara srcInput shape and srcInput offset should be equal";
+        << "IndexAdd tiling: The size of indexaddPara srcInput shape and srcInput offset should be equal, "
+        << "shape size: " << indexaddPara.srcInput->GetShape().size()
+        << ", offset size: " << indexaddPara.srcInput->GetOffset().size();
     CHECK(VectorErrorCode::ERR_PARAM_INVALID,
           indexaddPara.indicesInput->GetShape().size() == indexaddPara.indicesInput->GetOffset().size())
-        << "The size of indexaddPara indicesInput shape and indicesInput offset should be equal";
+        << "IndexAdd tiling: The size of indexaddPara indicesInput shape and indicesInput offset should be equal, "
+        << "shape size: " << indexaddPara.indicesInput->GetShape().size()
+        << ", offset size: " << indexaddPara.indicesInput->GetOffset().size();
 
     IndexAddTileInfoPara indexaddTileInfo{
         TileInfo(indexaddPara.selfInput->GetShape().size(), indexaddPara.selfInput->GetOffset().size()),

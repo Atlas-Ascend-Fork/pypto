@@ -192,7 +192,7 @@ Tensor Tan(const Tensor& operand)
     auto dType = operand.GetStorage()->Datatype();
     CHECK(VectorErrorCode::ERR_PARAM_DTYPE_UNSUPPORTED,
           dType == DataType::DT_FP32 || dType == DataType::DT_FP16 || dType == DataType::DT_BF16)
-        << "The datatype is not supported";
+        << "Tan datatype " << DataType2String(dType) << " is not supported, expected DT_FP32, DT_FP16 or DT_BF16";
     RETURN_CALL(TanOperation, *Program::GetInstance().GetCurrentFunction(), operand.GetStorage());
 }
 

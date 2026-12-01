@@ -90,8 +90,10 @@ bool checkIsExceedUB(const std::vector<int64_t>& tileShape, const std::vector<in
     for (const auto& num : tileShape) {
         tileRowShapeSize *= num;
     }
-    CHECK(VectorErrorCode::ERR_PARAM_INVALID, tileShape[axis] > 0) << "tileShape in axis must greater than 0.";
-    CHECK(VectorErrorCode::ERR_PARAM_INVALID, blockSize > 0) << "blockSize must greater than 0.";
+    CHECK(VectorErrorCode::ERR_PARAM_INVALID, tileShape[axis] > 0)
+        << "Sort tile size along axis " << axis << " must be greater than 0, got " << tileShape[axis];
+    CHECK(VectorErrorCode::ERR_PARAM_INVALID, blockSize > 0)
+        << "Sort blockSize must be greater than 0, got " << blockSize;
     tileRowShapeSize = tileRowShapeSize / tileShape[axis] * ((shape[axis] + blockSize - 1) / blockSize * blockSize);
     int64_t maxShapeSize = tileRowShapeSize * NUM_VALUE_2 * NUM_VALUE_4 * NUM_VALUE_4; // every element is 8B
     bool isInGM = maxShapeSize >= UBSize ? true : false;
@@ -369,25 +371,25 @@ std::tuple<Tensor, Tensor> sort(const Tensor& self, int axis = -1, bool descendi
     CheckTensorDataType(self.GetStorage(), supportedTypes, "SORT");
     CheckTensorDimRange(self.GetStorage(), 1, NUM_VALUE_4, "SORT");
     auto len = static_cast<int>(self.GetShape().size());
-    CHECK(VectorErrorCode::ERR_PARAM_INVALID, len >= 1 && len <= NUM_VALUE_4) << "Only 1D to 4D input is supported.\n";
+    CHECK(VectorErrorCode::ERR_PARAM_INVALID, len >= 1 && len <= NUM_VALUE_4) << "Only 1D to 4D input is supported.";
 
     axis = axis >= 0 ? axis : axis + len;
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, axis >= 0 && axis < len)
-        << "Invalid axis value: " << axis << ". Expected range: [-" << len << "," << len - 1 << "]\n";
+        << "Invalid normalized axis value: " << axis << ". Expected range: [0," << len - 1 << "]";
 
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, len != NUM_VALUE_4 || axis != 0)
-        << "Sort not support the 0th axis of 4D input.\n";
+        << "Sort does not support the 0th axis of 4D input.";
 
     auto validShape = self.GetStorage()->GetDynValidShape();
     auto vecTileShape = TileShape::Current().GetVecTile();
     CHECK(VectorErrorCode::ERR_CONFIG_ALIGNMENT, vecTileShape[axis] % NUM_VALUE_32 == 0)
         << "The size of the tile shape along axis " << axis << " must be a multiple of 32. Got " << vecTileShape[axis]
-        << ".\n";
+        << ".";
 
     if (checkIsExceedUB(vecTileShape.tile, self.GetShape(), axis, NUM_VALUE_32)) {
         int64_t tileNum = (self.GetShape()[axis] + vecTileShape[axis] - 1) / vecTileShape[axis];
         CHECK(VectorErrorCode::ERR_PARAM_INVALID, tileNum < NUM_VALUE_128)
-            << "For Large Shape in GM, the number of tile on sort axis must be less than 128.";
+            << "For large shapes in GM, the number of tiles on the sort axis must be less than 128, got " << tileNum;
     }
 
     auto transposeSelf = Transpose(self, {axis, len - 1});

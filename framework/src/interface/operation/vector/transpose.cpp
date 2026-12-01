@@ -654,8 +654,10 @@ Tensor Transpose(const Tensor& self, std::vector<int> perm)
     if (perm[1] < 0) {
         perm[1] += shapeSize;
     }
-    CHECK(VectorErrorCode::ERR_PARAM_INVALID, perm[0] < shapeSize && perm[0] >= 0) << "Transpose dim 0 is invalid.";
-    CHECK(VectorErrorCode::ERR_PARAM_INVALID, perm[1] < shapeSize && perm[1] >= 0) << "Transpose dim 1 is invalid.";
+    CHECK(VectorErrorCode::ERR_PARAM_INVALID, perm[0] < shapeSize && perm[0] >= 0)
+        << "Transpose normalized perm[0]=" << perm[0] << " is invalid, expected range [0, " << shapeSize << ")";
+    CHECK(VectorErrorCode::ERR_PARAM_INVALID, perm[1] < shapeSize && perm[1] >= 0)
+        << "Transpose normalized perm[1]=" << perm[1] << " is invalid, expected range [0, " << shapeSize << ")";
 
     std::sort(perm.begin(), perm.end());
     Tensor degenerate;

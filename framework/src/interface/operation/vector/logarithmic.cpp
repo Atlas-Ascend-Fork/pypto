@@ -133,7 +133,7 @@ void TiledLog1pOperation(Function& function, const TileShape& tileShape, size_t 
         const auto& vecTile = tileShape.GetVecTile().tile;
         auto tileShapeLen = vecTile.size();
         CHECK(VectorErrorCode::ERR_PARAM_INVALID, SHAPE_DIM1 <= tileShapeLen && tileShapeLen <= SHAPE_DIM4)
-            << "Length of tile shape only supports 1~4";
+            << "Length of tile shape only supports 1~4, current length: " << tileShapeLen;
 
         // The tileop keeps four scratch blocks (tmp0/tmp1/tmp2/mask), each the size of the last
         // two tile axes (tileH * tileW). Align the last axis to 32 bytes; treat 1-D tiles as tileH == 1.

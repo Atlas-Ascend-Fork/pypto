@@ -83,9 +83,11 @@ void InnerTiledScatterElementS(size_t cur, Function& function, const TileShape& 
     // 按照dstShape进行切分
     auto& vecTile = tileShape.GetVecTile();
     CHECK(VectorErrorCode::ERR_CONFIG_TILE, dynamicGm || vecTile[axis] >= dstTensor->shape[axis])
-        << "The axis is not supported for tile splitting";
+        << "Tile size " << vecTile[axis] << " along axis " << axis
+        << " must be greater than or equal to destination dimension " << dstTensor->shape[axis];
     CHECK(VectorErrorCode::ERR_CONFIG_TILE, vecTile[axis] >= idxInput->shape[axis])
-        << "The axis is not supported for tile splitting";
+        << "Tile size " << vecTile[axis] << " along axis " << axis
+        << " must be greater than or equal to indices dimension " << idxInput->shape[axis];
     int64_t tmpTile = vecTile[cur];
     if (static_cast<int>(cur) == axis) {
         tmpTile = std::max(dstTensor->shape[axis], idxInput->shape[axis]);
@@ -120,7 +122,7 @@ void TiledScatterElementS(Function& function, const TileShape& tileShape, const 
         auto memoryType = scatterPara.srcInput->GetMemoryTypeOriginal();
         CHECK(VectorErrorCode::ERR_PARAM_INVALID,
               memoryType == MemoryType::MEM_UNKNOWN || memoryType == MemoryType::MEM_DEVICE_DDR)
-            << "Dynamic Scatter self requires GM storage";
+            << "Dynamic scalar Scatter tiling: srcInput requires GM storage, got " << MemoryTypeToString(memoryType);
         scatterPara.srcInput->SetMemoryTypeOriginal(MemoryType::MEM_DEVICE_DDR);
         scatterPara.dstTensor->SetMemoryTypeOriginal(MemoryType::MEM_DEVICE_DDR);
     }
@@ -169,7 +171,8 @@ static void CheckScatterElementSParamsInvalid(const Tensor& self, const Tensor& 
             continue;
         }
         CHECK(VectorErrorCode::ERR_PARAM_INVALID, indices.GetShape()[i] <= self.GetShape()[i])
-            << "The shape of indices and self should be equal";
+            << "Indices dimension " << indices.GetShape()[i] << " at axis " << i
+            << " must be less than or equal to self dimension " << self.GetShape()[i];
     }
     CheckTensorDimRange(self.GetStorage(), 1, NUM_VALUE_4, "SCATTER");
 }
@@ -236,7 +239,7 @@ void SetDynamicScatterMemory(const ScatterPara& scatterPara)
     auto memoryType = scatterPara.selfInput->GetMemoryTypeOriginal();
     CHECK(VectorErrorCode::ERR_PARAM_INVALID,
           memoryType == MemoryType::MEM_UNKNOWN || memoryType == MemoryType::MEM_DEVICE_DDR)
-        << "Dynamic Scatter self requires GM storage";
+        << "Dynamic tensor Scatter tiling: selfInput requires GM storage, got " << MemoryTypeToString(memoryType);
     scatterPara.selfInput->SetMemoryTypeOriginal(MemoryType::MEM_DEVICE_DDR);
     scatterPara.dstTensor->SetMemoryTypeOriginal(MemoryType::MEM_DEVICE_DDR);
 }
@@ -288,9 +291,11 @@ void InnerTiledScatter(size_t cur, Function& function, const TileShape& tileShap
     auto& vecTile = tileShape.GetVecTile();
     CHECK(VectorErrorCode::ERR_CONFIG_TILE,
           HasDynamicScatterSelf(scatterPara) || vecTile[axis] >= dstTensor->shape[axis])
-        << "The axis is not supported for tile splitting";
+        << "Tile size " << vecTile[axis] << " along axis " << axis
+        << " must be greater than or equal to destination dimension " << dstTensor->shape[axis];
     CHECK(VectorErrorCode::ERR_CONFIG_TILE, vecTile[axis] >= idxInput->shape[axis])
-        << "The axis is not supported for tile splitting";
+        << "Tile size " << vecTile[axis] << " along axis " << axis
+        << " must be greater than or equal to indices dimension " << idxInput->shape[axis];
     int64_t tmpTile = vecTile[cur];
     if (static_cast<int>(cur) == axis) {
         tmpTile = std::max(dstTensor->shape[axis], idxInput->shape[axis]);
@@ -383,14 +388,16 @@ static void CheckScatterParamsInvalid(const Tensor& self, const Tensor& indices,
         << "The ScatterMode of reduce should be less than UNKNOWN";
     for (size_t i = 0; i < self.GetShape().size(); i++) {
         CHECK(VectorErrorCode::ERR_PARAM_INVALID, indices.GetShape()[i] <= src.GetShape()[i])
-            << "The shape size of src and indices should be equal";
+            << "Indices dimension " << indices.GetShape()[i] << " at axis " << i
+            << " must be less than or equal to src dimension " << src.GetShape()[i];
         if (static_cast<int>(i) == axis) {
             continue;
         }
         CHECK(VectorErrorCode::ERR_PARAM_INVALID,
               (IsVectorOpSimtEnabled(Opcode::OP_SCATTER_INPLACE) && self.GetShape()[i] < 0) ||
                   indices.GetShape()[i] <= self.GetShape()[i])
-            << "The shape size of src and indices should be equal";
+            << "Indices dimension " << indices.GetShape()[i] << " at axis " << i
+            << " must be less than or equal to self dimension " << self.GetShape()[i];
     }
     CheckTensorDimRange(self.GetStorage(), 1, NUM_VALUE_4, "SCATTER");
 }
@@ -450,7 +457,8 @@ void Scatter_(Tensor& self, const Tensor& indices, const Element& src, int axis,
         auto memoryType = self.GetStorage()->GetMemoryTypeOriginal();
         CHECK(VectorErrorCode::ERR_PARAM_INVALID,
               memoryType == MemoryType::MEM_UNKNOWN || memoryType == MemoryType::MEM_DEVICE_DDR)
-            << "Dynamic Scatter self requires GM storage";
+            << "Dynamic scalar Scatter input validation: self requires GM storage, got "
+            << MemoryTypeToString(memoryType);
         self.GetStorage()->SetMemoryTypeOriginal(MemoryType::MEM_DEVICE_DDR);
         dst.GetStorage()->SetMemoryTypeOriginal(MemoryType::MEM_DEVICE_DDR);
     }

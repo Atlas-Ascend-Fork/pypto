@@ -162,7 +162,8 @@ Tensor Cast(const Tensor& self, DataType dstDataType, CastMode mode, SaturationM
     CheckCastTypeSupport(self.GetDataType(), dstDataType, "CAST");
     CheckTensorDimRange(self.GetStorage(), 1, NUM_VALUE_4, "CAST");
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, self.GetShape().size() == self.GetStorage()->offset.size())
-        << "The shape size of self and offset should be equal";
+        << "The shape size of self and offset should be equal, shape size: " << self.GetShape().size()
+        << ", offset size: " << self.GetStorage()->offset.size();
     // Cast to same dType with no mode will do nothing
     if (self.GetStorage()->tensor->datatype == dstDataType && (mode == CAST_NONE || mode == CAST_RINT)) {
         return self;
@@ -174,7 +175,8 @@ Tensor Cast(const Tensor& self, DataType dstDataType, CastMode mode, SaturationM
         const auto& vecTile = TileShape::Current().GetVecTile();
         if (vecTile.valid()) {
             CHECK(VectorErrorCode::ERR_CONFIG_TILE, vecTile.size() == self.GetShape().size())
-                << "CAST tile shape rank must equal input tensor rank";
+                << "CAST tile shape rank must equal input tensor rank, tile rank: " << vecTile.size()
+                << ", input rank: " << self.GetShape().size();
             const auto tileSize = vecTile[self.GetShape().size() - 1];
             const auto effectiveTileSize = innerSize == -1 ? tileSize : std::min(innerSize, tileSize);
             CHECK(ExternalError::INVALID_SHAPE, (effectiveTileSize & 1) == 0)
@@ -188,7 +190,8 @@ Tensor Cast(const Tensor& self, DataType dstDataType, CastMode mode, SaturationM
 inline void CastOperationOperandCheck(const std::vector<LogicalTensorPtr>& iOperand,
                                       const std::vector<LogicalTensorPtr>& oOperand)
 {
-    CHECK(VectorErrorCode::ERR_PARAM_INVALID, iOperand.size() == 1) << "The input operand size should be 1";
+    CHECK(VectorErrorCode::ERR_PARAM_INVALID, iOperand.size() == 1)
+        << "The input operand size should be 1, but got " << iOperand.size();
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, oOperand.size() == 1) << "The output operand size should be 1";
 }
 

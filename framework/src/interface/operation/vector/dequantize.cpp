@@ -190,7 +190,7 @@ Tensor Dequantize(const Tensor& input, const Tensor& scale, DataType otype, int 
 
     CHECK(VectorErrorCode::ERR_PARAM_SHAPE_DIM_UNSUPPORTED,
           input.GetShape().size() >= SHAPE_DIM1 && input.GetShape().size() <= SHAPE_DIM5)
-        << "The shape.size() only supports 1~5";
+        << "The shape.size() only supports 1~5, but got " << input.GetShape().size();
     bool is1DInput = (input.GetShape().size() == 1);
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, !(is1DInput && axis == -NUM_VALUE_2))
         << "1D input only supports axis=-1, axis=-2 is not supported";

@@ -74,9 +74,11 @@ void TiledPReLUOperation(Function& function, const TileShape& tileShape, const L
                          const LogicalTensorPtr& weight, const LogicalTensorPtr& result)
 {
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, input->shape.size() == input->offset.size())
-        << "The shape size of input and offset must be equal";
+        << "The shape size of input and offset must be equal, shape size: " << input->shape.size()
+        << ", offset size: " << input->offset.size();
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, weight->shape.size() == weight->offset.size())
-        << "The shape size of weight and offset must be equal";
+        << "The shape size of weight and offset must be equal, shape size: " << weight->shape.size()
+        << ", offset size: " << weight->offset.size();
 
     TileInfo inputTileInfo(input->shape.size(), input->offset.size());
     TileInfo weightTileInfo(weight->shape.size(), weight->offset.size());
@@ -97,7 +99,8 @@ void PReLUOperationOperandCheck(const LogicalTensorPtr& selfTensor, const Logica
     } else {
         // For a 2D, 3D, or 4D input, weight must match the second dimension of self.
         CHECK(VectorErrorCode::ERR_PARAM_INVALID, weightTensor->shape[0] == selfTensor->shape[1])
-            << "The weight size should be equal to the input's second dimension";
+            << "The weight size should be equal to the input's second dimension, weight size: "
+            << weightTensor->shape[0] << ", input second dimension: " << selfTensor->shape[1];
     }
 }
 

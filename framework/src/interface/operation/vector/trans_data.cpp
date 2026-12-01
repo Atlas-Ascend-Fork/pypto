@@ -1942,8 +1942,9 @@ LogicalTensorPtr TransData(Function& function, const LogicalTensorPtr& self, con
         tileNum *= (shape[i] + oriVectile.tile[i] - 1) / oriVectile.tile[i];
     }
     if (tileNum >= MAX_TILE_NUM) {
-        VECTOR_LOGW("TransData tileNum=%ld exceeds limit, shape may be too large. Adjust `view_shape` or `tile_shape`.",
-                    tileNum);
+        VECTOR_LOGW("TransData tileNum=%ld reaches or exceeds limit %ld, shape may be too large. "
+                    "Adjust `view_shape` or `tile_shape`.",
+                    tileNum, MAX_TILE_NUM);
     }
     switch (transDataType) {
         case TileOpFormat::TILEOP_NC1HWC0:

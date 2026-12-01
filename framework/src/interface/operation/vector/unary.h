@@ -130,7 +130,8 @@ std::string GetUnaryOpName()
         case UnaryOpType::DIGAMMA:
             return "DIGAMMA";
         default:
-            CHECK(VectorErrorCode::ERR_PARAM_INVALID, false) << "unknown unary op type";
+            CHECK(VectorErrorCode::ERR_PARAM_INVALID, false)
+                << "Unary name resolution: unknown op type " << static_cast<int>(T);
             return "";
     }
 }
@@ -176,7 +177,8 @@ Opcode GetUnaryOpNameCode()
         CASE(ASIN);
         CASE(ACOS);
         default:
-            CHECK(VectorErrorCode::ERR_PARAM_INVALID, false) << "unknown unary op type";
+            CHECK(VectorErrorCode::ERR_PARAM_INVALID, false)
+                << "Unary opcode resolution: unknown op type " << static_cast<int>(T);
     }
 #undef CASE
 }

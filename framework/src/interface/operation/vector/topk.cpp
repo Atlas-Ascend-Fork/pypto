@@ -269,7 +269,7 @@ void TiledTopK(Function& function, const TileShape& tileShape, size_t cur, Input
 {
     auto& vecTile = tileShape.GetVecTile();
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, k <= vecTile[axis])
-        << "The k should be less than or equal to " << vecTile[axis];
+        << "The k (" << k << ") should be less than or equal to tile size " << vecTile[axis] << " along axis " << axis;
     if (static_cast<int>(cur) == axis) {
         auto source = input.tensor.GetStorage()->View(function, input.tileInfo.shape, input.tileInfo.offset);
         std::vector<int64_t> vecTileAlign = vecTile.tile;
@@ -544,7 +544,7 @@ void TiledTopK(Function& function, const TileShape& tileShape, const LogicalTens
     } else if (algo == TopKAlgo::RADIX_SELECT) {
         auto size = operand->shape.size();
         CHECK(VectorErrorCode::ERR_PARAM_INVALID, operand->shape[size - 1] <= tileShape.GetVecTile()[size - 1])
-            << "The tile_shape[-1] should greater than or equal to input.shape[-1]. "
+            << "The tile_shape[-1] should be greater than or equal to input.shape[-1]. "
             << "tile_shape[-1] = " << tileShape.GetVecTile()[size - 1]
             << ", input.shape[-1] = " << operand->shape[size - 1];
         int64_t ubSize = Platform::Instance().GetDie().GetMemoryLimit(MemoryType::MEM_UB);
@@ -587,7 +587,8 @@ std::tuple<Tensor, Tensor> TopK(const Tensor& self, int k, int axis, bool isLarg
     }
     CheckTensorDimRange(self.GetStorage(), 1, NUM_VALUE_4, "TOPK");
     const auto len = static_cast<int>(self.GetShape().size());
-    CHECK(VectorErrorCode::ERR_PARAM_INVALID, axis == len - 1 || axis == -1) << "TopK only supports the last axis";
+    CHECK(VectorErrorCode::ERR_PARAM_INVALID, axis == len - 1 || axis == -1)
+        << "TopK only supports the last axis (" << len - 1 << " or -1), but got " << axis;
     if (algo == TopKAlgo::RADIX_SELECT) {
         static const std::vector<NPUArch> supportedArches = {NPUArch::DAV_3510, NPUArch::DAV_9201};
         CheckSupportedNPUArch(supportedArches, "TOPK(Radix Select)");
