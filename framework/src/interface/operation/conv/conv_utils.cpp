@@ -398,7 +398,7 @@ void CheckOriginShape(const Tensor& inputTensor, const Tensor& weightTensor, con
     }
     int64_t cOut = weightTensor.GetShape()[NCHW_N_IDX];
     CHECK(ExternalError::INVALID_VAL, biasTensor.GetShape()[0] == cOut)
-        << "Input illegal bias shape:" << biasTensor.GetShape()[0] << ", which must equal to Cout:" << cOut << ".";
+        << "Input illegal bias shape:" << biasTensor.GetShape()[0] << ", which must be equal to Cout:" << cOut << ".";
 }
 
 } // namespace
