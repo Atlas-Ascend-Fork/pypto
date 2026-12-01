@@ -187,7 +187,7 @@ _parse_args() {
         -*)
             comm_log "ERROR" "ERR_NO:0x0004;ERR_DES: Unsupported parameters : $1"
             comm_log "INFO" "Please input this command for help: ./${ARG_RUN_FILE_NAME} --help"
-            exit 0
+            exit 1
             ;;
         *)
             break
