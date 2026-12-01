@@ -127,7 +127,8 @@ TILEOP void DivModV220Int8Compute(DstTile qTile, DstTile rTile, Src0Tile src0Til
     pto::TASSIGN(tmp1Tile, DivModTmpAddr(tmp, offset, tileShapeSize, 1, sizeof(float)));
     pto::TASSIGN(tmp2Tile, DivModTmpAddr(tmp, offset, tileShapeSize, 2, sizeof(float)));
     pto::TASSIGN(tmp3Tile, DivModTmpAddr(tmp, offset, tileShapeSize, 3, sizeof(float)));
-    pto::TASSIGN(qTileHalf, DivModTmpAddr(tmp, offset, tileShapeSize, 2, sizeof(float)));
+    // fp32->half TCVT is not safe with overlapping src/dst; use plane0's unused second half.
+    pto::TASSIGN(qTileHalf, DivModTmpAddr(tmp, offset + tileShapeSize * sizeof(half), tileShapeSize, 0, sizeof(float)));
     pto::TASSIGN(rTileHalf, DivModTmpAddr(tmp, offset, tileShapeSize, 3, sizeof(float)));
     pto::TASSIGN(qSentHalf, DivModTmpAddr(tmp, offset, tileShapeSize, 3, sizeof(float)));
     pto::TASSIGN(zeroMask, DivModTmpAddr(tmp, offset, tileShapeSize, 4, sizeof(float)));
@@ -219,7 +220,8 @@ TILEOP void DivModNonV220Int8Compute(DstTile qTile, DstTile rTile, Src0Tile src0
     pto::TASSIGN(tmp1Tile, DivModTmpAddr(tmp, offset, tileShapeSize, 1, sizeof(float)));
     pto::TASSIGN(tmp2Tile, DivModTmpAddr(tmp, offset, tileShapeSize, 2, sizeof(float)));
     pto::TASSIGN(tmp3Tile, DivModTmpAddr(tmp, offset, tileShapeSize, 3, sizeof(float)));
-    pto::TASSIGN(qTileHalf, DivModTmpAddr(tmp, offset, tileShapeSize, 2, sizeof(float)));
+    // Same fix on the non-V220 int8 path: keep qTileHalf off the fp32 plane.
+    pto::TASSIGN(qTileHalf, DivModTmpAddr(tmp, offset + tileShapeSize * sizeof(half), tileShapeSize, 0, sizeof(float)));
     pto::TASSIGN(rTileHalf, DivModTmpAddr(tmp, offset, tileShapeSize, 3, sizeof(float)));
     pto::TASSIGN(qSentHalf, DivModTmpAddr(tmp, offset, tileShapeSize, 3, sizeof(float)));
     pto::TASSIGN(zeroMask, DivModTmpAddr(tmp, offset, tileShapeSize, 4, sizeof(float)));
@@ -294,7 +296,8 @@ TILEOP void DivModNonV220Uint8Compute(DstTile qTile, DstTile rTile, Src0Tile src
     pto::TASSIGN(tmp1Tile, DivModTmpAddr(tmp, offset, tileShapeSize, 1, sizeof(float)));
     pto::TASSIGN(tmp2Tile, DivModTmpAddr(tmp, offset, tileShapeSize, 2, sizeof(float)));
     pto::TASSIGN(tmp3Tile, DivModTmpAddr(tmp, offset, tileShapeSize, 3, sizeof(float)));
-    pto::TASSIGN(qTileHalf, DivModTmpAddr(tmp, offset, tileShapeSize, 2, sizeof(float)));
+    // Keep qTileHalf off the tmp2 plane on the non-V220 uint8 path as well.
+    pto::TASSIGN(qTileHalf, DivModTmpAddr(tmp, offset + tileShapeSize * sizeof(half), tileShapeSize, 0, sizeof(float)));
     pto::TASSIGN(rTileHalf, DivModTmpAddr(tmp, offset, tileShapeSize, 3, sizeof(float)));
     pto::TASSIGN(zeroMask, DivModTmpAddr(tmp, offset, tileShapeSize, 4, sizeof(float)));
     pto::TASSIGN(aZeroMask, DivModTmpAddr(tmp, offset, tileShapeSize, 3, sizeof(float)));

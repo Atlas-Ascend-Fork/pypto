@@ -72,4 +72,10 @@ DIVMOD_TESTS = [
           (64, 64), (64, 64)),
     _case(10, 'DivMod_int32_tiled', 'int32', (256, 128), (256, 128), (-1000, 1000), (1, 1000),
           (128, 64), (32, 64)),
+    # V220 int8: W=96 (>64 and not a multiple of 64) exercises the bad column band 64..79.
+    _case(11, 'DivMod_int8_wide_tile_v220', 'int8', (32, 768), (32, 768), (1, 128), (1, 128),
+          (32, 96), (32, 96)),
+    # uint8 wide tile covers the unsigned V220 branch and the non-V220 uint8 qTileHalf placement on A5.
+    _case(12, 'DivMod_uint8_wide_tile', 'uint8', (32, 768), (32, 768), (1, 256), (1, 256),
+          (32, 96), (32, 96)),
 ]
