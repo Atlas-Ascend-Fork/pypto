@@ -134,14 +134,13 @@ def list_baseline(baseline_path: str = DEFAULT_BASELINE_PATH) -> None:
 
 
 def main():
+    logging.basicConfig(level=logging.INFO)
     if len(sys.argv) < 2:
-        logger.info(
-            "Usage:\n"
-            "  python3 perf_baseline.py save   <case_name> <metrics_json_path> [baseline_file]\n"
-            "  python3 perf_baseline.py check  <case_name> <metrics_json_path> [baseline_file]\n"
-            "  python3 perf_baseline.py update <case_name> <metrics_json_path> [baseline_file]\n"
-            "  python3 perf_baseline.py list   [baseline_file]"
-        )
+        logger.info("Usage:")
+        logger.info("  python3 perf_baseline.py save   <case_name> <metrics_json_path> [baseline_file]")
+        logger.info("  python3 perf_baseline.py check  <case_name> <metrics_json_path> [baseline_file]")
+        logger.info("  python3 perf_baseline.py update <case_name> <metrics_json_path> [baseline_file]")
+        logger.info("  python3 perf_baseline.py list   [baseline_file]")
         sys.exit(1)
 
     action = sys.argv[1]

@@ -34,7 +34,7 @@ void ParseInput::ParseJson(std::shared_ptr<CostModel::SimSys> sim, const std::st
 {
     std::ifstream input(jsonPath);
     if (!input.is_open()) {
-        SIMULATION_LOGE(CostModel::ExternalErrorScene::FILE_OPEN_FAILED, "Error: fail to open file: %s",
+        SIMULATION_LOGE(CostModel::ExternalErrorScene::FILE_OPEN_FAILED, "Failed to open input json file: %s",
                         jsonPath.c_str());
         return;
     }
@@ -404,7 +404,7 @@ void ParseInput::BuildFunction(std::shared_ptr<CostModel::SimSys> sim, npu::tile
 
 void ParseInput::CheckTileOp(FunctionPtr func)
 {
-    SIMULATION_LOGW("\n[Simulation Check Function]: %s", func->funcName.c_str());
+    SIMULATION_LOGW("[Simulation Check Function]: %s", func->funcName.c_str());
     for (const auto& op : func->tileOps) {
         if (op->IsCall()) {
             continue;
@@ -590,7 +590,8 @@ void ParseInput::ParseJsonConfig(const std::string& path, std::vector<std::strin
 {
     std::ifstream file(path);
     if (!file.is_open()) {
-        SIMULATION_LOGE(CostModel::ExternalErrorScene::FILE_OPEN_FAILED, "Error: fail to open file: %s", path.c_str());
+        SIMULATION_LOGE(CostModel::ExternalErrorScene::FILE_OPEN_FAILED, "Failed to open json config file: %s",
+                        path.c_str());
         return;
     }
     Json j;
@@ -606,7 +607,8 @@ void ParseInput::ParseConfig(const std::string& path, std::vector<std::string>& 
 {
     std::ifstream file(path);
     if (!file.is_open()) {
-        SIMULATION_LOGE(CostModel::ExternalErrorScene::FILE_OPEN_FAILED, "Error: fail to open file: %s", path.c_str());
+        SIMULATION_LOGE(CostModel::ExternalErrorScene::FILE_OPEN_FAILED, "Failed to open config file: %s",
+                        path.c_str());
         return;
     }
     std::string line;
@@ -626,7 +628,7 @@ void ParseInput::ParseCalendarJson(std::shared_ptr<CostModel::SimSys> sim, const
 {
     std::ifstream jsonInput(jsonPath);
     if (!jsonInput.is_open()) {
-        SIMULATION_LOGE(CostModel::ExternalErrorScene::FILE_OPEN_FAILED, "Error: fail to open file: %s",
+        SIMULATION_LOGE(CostModel::ExternalErrorScene::FILE_OPEN_FAILED, "Failed to open calendar json file: %s",
                         jsonPath.c_str());
         return;
     }
@@ -673,7 +675,8 @@ void ParseInput::ParseFixedLatencyTask(std::shared_ptr<CostModel::SimSys> sim, s
 {
     std::ifstream jsonInput(path);
     if (!jsonInput.is_open()) {
-        SIMULATION_LOGE(CostModel::ExternalErrorScene::FILE_OPEN_FAILED, "Error: fail to open file: %s", path.c_str());
+        SIMULATION_LOGE(CostModel::ExternalErrorScene::FILE_OPEN_FAILED, "Failed to open fixed latency task file: %s",
+                        path.c_str());
         return;
     }
     Json fixedLatencyTask;
@@ -729,7 +732,8 @@ void ParseInput::ParseTopoJson(std::string path, std::deque<TaskMap>& taskMapQue
 {
     std::ifstream jsonInput(path);
     if (!jsonInput.is_open()) {
-        SIMULATION_LOGE(CostModel::ExternalErrorScene::FILE_OPEN_FAILED, "Error: fail to open file: %s", path.c_str());
+        SIMULATION_LOGE(CostModel::ExternalErrorScene::FILE_OPEN_FAILED, "Failed to open topo json file: %s",
+                        path.c_str());
         return;
     }
     Json topoJson;
@@ -769,7 +773,8 @@ void ParseInput::ParseReplayInfoJson(const std::string& path,
 {
     std::ifstream file(path);
     if (!file.is_open()) {
-        SIMULATION_LOGE(CostModel::ExternalErrorScene::FILE_OPEN_FAILED, "Error: fail to open file: %s", path.c_str());
+        SIMULATION_LOGE(CostModel::ExternalErrorScene::FILE_OPEN_FAILED, "Failed to open replay info json file: %s",
+                        path.c_str());
         return;
     }
     Json j;

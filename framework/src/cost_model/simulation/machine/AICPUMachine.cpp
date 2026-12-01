@@ -169,13 +169,13 @@ void AICPUMachine::UpdatePollingStates(std::vector<bool>& threadGroupActive)
 {
     for (uint64_t threadId = 0; threadId < threadsNum; threadId++) {
         if (GetSim()->GetCycles() < threadState->currentCompletionEnd[threadId]) {
-            SIMULATION_LOGI("[Cycle: %lu][AICPUMachine: %lu][updatepolling] %lu", GetSim()->GetCycles(), machineId,
-                            pollingTimeAxe);
+            SIMULATION_LOGD("[Cycle: %lu][AICPUMachine: %lu][updatepolling][wait] %lu", GetSim()->GetCycles(),
+                            machineId, pollingTimeAxe);
             GetSim()->UpdateNextCycles(std::min<uint64_t>(INT_MAX, pollingTimeAxe));
         } else {
             pollingTimeAxe = INT_MAX;
-            SIMULATION_LOGI("[Cycle: %lu][AICPUMachine: %lu][updatepolling] %lu", GetSim()->GetCycles(), machineId,
-                            pollingTimeAxe);
+            SIMULATION_LOGD("[Cycle: %lu][AICPUMachine: %lu][updatepolling][reset] %lu", GetSim()->GetCycles(),
+                            machineId, pollingTimeAxe);
 
             GetSim()->UpdateNextCycles(std::min<uint64_t>(INT_MAX, pollingTimeAxe));
         }
@@ -194,13 +194,13 @@ void AICPUMachine::UpdateDispatchStates(std::vector<bool>& threadGroupActive, st
 {
     for (uint64_t threadId = 0; threadId < threadsNum; threadId++) {
         if (GetSim()->GetCycles() < threadState->currentSchedulerEnd[threadId]) {
-            SIMULATION_LOGI("[Cycle: %lu][AICPUMachine: %lu][updatedispatch] %lu", GetSim()->GetCycles(), machineId,
-                            dispatchTimeAxe);
+            SIMULATION_LOGD("[Cycle: %lu][AICPUMachine: %lu][updatedispatch][wait] %lu", GetSim()->GetCycles(),
+                            machineId, dispatchTimeAxe);
             GetSim()->UpdateNextCycles(std::min<uint64_t>(INT_MAX, dispatchTimeAxe));
         } else {
             dispatchTimeAxe = INT_MAX;
-            SIMULATION_LOGI("[Cycle: %lu][AICPUMachine: %lu][updatedispatch] %lu", GetSim()->GetCycles(), machineId,
-                            dispatchTimeAxe);
+            SIMULATION_LOGD("[Cycle: %lu][AICPUMachine: %lu][updatedispatch][reset] %lu", GetSim()->GetCycles(),
+                            machineId, dispatchTimeAxe);
             GetSim()->UpdateNextCycles(std::min<uint64_t>(INT_MAX, dispatchTimeAxe));
         }
         currentCycle.at(threadId) = std::max<uint64_t>(
@@ -304,14 +304,14 @@ void AICPUMachine::WakeupSuccessors(uint64_t threadId, uint64_t& resCycles, std:
     SIMULATION_LOGI("[Cycle: %lu][AICPUMachine][AnalysisPacket] Found %zu successors", GetSim()->GetCycles(),
                     successors.size());
     for (uint64_t successorTaskId : successors) {
-        SIMULATION_LOGI("[Cycle: %lu][AICPUMachine][AnalysisPacket] Processing successor taskId: %lu",
+        SIMULATION_LOGD("[Cycle: %lu][AICPUMachine][AnalysisPacket] Processing successor taskId: %lu",
                         GetSim()->GetCycles(), successorTaskId);
 
         auto& successor = top->taskMap.at(successorTaskId);
         if (successor->remainingPredecessors == 0) {
             continue;
         }
-        SIMULATION_LOGI("[Cycle: %lu][AICPUMachine][AnalysisPacket] Remaining before: %d", GetSim()->GetCycles(),
+        SIMULATION_LOGD("[Cycle: %lu][AICPUMachine][AnalysisPacket] Remaining before: %d", GetSim()->GetCycles(),
                         successor->remainingPredecessors);
 
         successor->remainingPredecessors--;
@@ -320,11 +320,11 @@ void AICPUMachine::WakeupSuccessors(uint64_t threadId, uint64_t& resCycles, std:
         stats->resolveNum++;
         top->stats->resolveNum++;
         threadCompletionCycles[threadId] += config.resolveCycles;
-        SIMULATION_LOGI("[Cycle: %lu][AICPUMachine][AnalysisPacket] Remaining after: %d", GetSim()->GetCycles(),
+        SIMULATION_LOGD("[Cycle: %lu][AICPUMachine][AnalysisPacket] Remaining after: %d", GetSim()->GetCycles(),
                         successor->remainingPredecessors);
 
         if (successor->remainingPredecessors == 0) {
-            SIMULATION_LOGI("[Cycle: %lu][AICPUMachine][AnalysisPacket] Successor is now READY, pushing to ready queue",
+            SIMULATION_LOGD("[Cycle: %lu][AICPUMachine][AnalysisPacket] Successor is now READY, pushing to ready queue",
                             GetSim()->GetCycles());
 
             lastCycles = GetSim()->GetCycles();
@@ -551,7 +551,7 @@ void AICPUMachine::DispatchHUBTask()
         if (taskIt == top->taskMap.end()) {
             continue;
         }
-        SIMULATION_LOGI("[Cycle: %lu][AICPU][DispatchHUBTask] process Hub task %lu", GetSim()->GetCycles(), taskId);
+        SIMULATION_LOGD("[Cycle: %lu][AICPU][DispatchHUBTask] process Hub task %lu", GetSim()->GetCycles(), taskId);
         task = taskIt->second;
         successors = task->successors;
         LogHUBTask(task, hubStartCycle);
@@ -640,12 +640,12 @@ void AICPUMachine::DispatchPacket()
 
         dispatchTimeAxe = std::min<uint64_t>(INT_MAX, threadState->currentSchedulerEnd[threadId]);
         if (threadSchedulerCycles[threadId] != 0) {
-            SIMULATION_LOGI("[Cycle: %lu][AICPUMachine: %lu][dispatch] %lu", GetSim()->GetCycles(), machineId,
-                            dispatchTimeAxe);
+            SIMULATION_LOGD("[Cycle: %lu][AICPUMachine: %lu][dispatch][scheduled] %lu", GetSim()->GetCycles(),
+                            machineId, dispatchTimeAxe);
             GetSim()->UpdateNextCycles(dispatchTimeAxe);
         } else {
-            SIMULATION_LOGI("[Cycle: %lu][AICPUMachine: %lu][dispatch] %lu", GetSim()->GetCycles(), machineId,
-                            GetSim()->GetCycles() + 1);
+            SIMULATION_LOGD("[Cycle: %lu][AICPUMachine: %lu][dispatch][immediate] %lu", GetSim()->GetCycles(),
+                            machineId, GetSim()->GetCycles() + 1);
             GetSim()->UpdateNextCycles(GetSim()->GetCycles() + 1);
         }
     }

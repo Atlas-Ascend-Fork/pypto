@@ -13,6 +13,9 @@
 import argparse
 from collections import namedtuple
 import json
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 def find_block_with_idx(data, idx):
@@ -106,10 +109,11 @@ def process_time_and_blocks(filename, aic_config, aiv_config, time_config):
     with open('processed_tilefwk_prof_data.json', 'w') as f:
         json.dump(new_data, f, indent=2)
 
-    print("Onboard Json Processed!")
+    logger.info("Onboard Json Processed!")
 
 
 def main():
+    logging.basicConfig(level=logging.INFO)
     parser = argparse.ArgumentParser(description='Process profile log')
     parser.add_argument('--input_file', default="tilefwk_prof_data.json", help='Input JSON file path')
     parser.add_argument('--aic_block_num', type=int, default=25, help='AIC block number')

@@ -263,7 +263,7 @@ bool CoreMachine::CalendarCountReady(const TaskPack& packetHead)
         int expectValue = wait.second;
         if (sim->calendarCounter[counterId] < expectValue) {
             SIMULATION_LOGI(
-                "[Cycle: %lu][CoreMachine][ReceivePacket] task id%lu counter %d expectValue %d current value %d",
+                "[Cycle: %lu][CoreMachine][ReceivePacket] task id %lu counter %d expectValue %d current value %d",
                 static_cast<unsigned long>(GetSim()->GetCycles()), static_cast<unsigned long>(packetHead.taskId),
                 counterId, expectValue, sim->calendarCounter[counterId]);
 
@@ -559,9 +559,12 @@ void CoreMachine::IssueTileOp()
             bufferSize[buffer] += tile->SizeinBytes();
             aliveBuffer[buffer].insert(magic);
             if (bufferSize[buffer] > GetSim()->GetBufferThreshold(buffer)) {
-                SIMULATION_LOGI("[Cycle: %lu][CoreMachine][IssueTileOp] MachineId:%lu Buffer %s exceeds limit!!!",
+                SIMULATION_LOGI("[Cycle: %lu][CoreMachine][IssueTileOp] MachineId:%lu Buffer %s exceeds limit, "
+                                "current size: %lu, threshold: %lu",
                                 static_cast<unsigned long>(GetSim()->GetCycles()),
-                                static_cast<unsigned long>(machineId), CorePipeName(buffer).c_str());
+                                static_cast<unsigned long>(machineId), CorePipeName(buffer).c_str(),
+                                static_cast<unsigned long>(bufferSize[buffer]),
+                                static_cast<unsigned long>(GetSim()->GetBufferThreshold(buffer)));
             }
             logInfo = tile->Dump();
         } else {
@@ -680,7 +683,7 @@ void CoreMachine::RunAtEnd()
         }
     } else if (executingTask && exectingFixLatencyTask) {
         if (fixedLatencyTaskEndCycle <= GetSim()->GetCycles()) {
-            SIMULATION_LOGI("[Cycle: %lu][CoreMachine:%lu][CheckDeadlock] Completed!!!!!",
+            SIMULATION_LOGI("[Cycle: %lu][CoreMachine:%lu][CheckDeadlock] Completed",
                             static_cast<unsigned long>(GetSim()->GetCycles()), static_cast<unsigned long>(machineId));
             LoggerRecordTaskEnd();
             exectingFixLatencyTask = false;
@@ -772,7 +775,7 @@ void CoreMachine::CheckDeadlock()
         GetSim()->ReportDeadlock(machineId);
         return;
     }
-    SIMULATION_LOGI("[Cycle: %lu][CoreMachine][CheckDeadlock] Completed!!!!!!!!!!!!!!!",
+    SIMULATION_LOGI("[Cycle: %lu][CoreMachine][CheckDeadlock] Completed",
                     static_cast<unsigned long>(GetSim()->GetCycles()));
     if (executingTask && GetSim() && GetSim()->GetLogger()) {
         LoggerRecordTaskEnd();

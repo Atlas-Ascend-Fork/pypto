@@ -26,7 +26,7 @@
 #include "machine/device/dynamic/costmodel_utils.h"
 #include "machine/runtime/launcher/device_launcher.h"
 #include "machine/runtime/launcher/cell_match_dynamic.h"
-#include "cost_model/simulation/backend.h"
+#include "cost_model/simulation/cost_model_backend.h"
 #include "tilefwk/pypto_fwk_log.h"
 
 namespace npu::tile_fwk::dynamic {
@@ -239,7 +239,7 @@ private:
         modelData->functionTime.resize(attr->devLeafIndex2Hash.size(), 0);
         for (const auto& [index, hash] : attr->devLeafIndex2Hash) {
             auto time = costModelAgent.GetLeafFunctionTimeCost(hash);
-            DEV_INFO("devLeafIndex2Hash, %d -> %lu: %lu\n", index, hash, time);
+            DEV_INFO("devLeafIndex2Hash, %d -> %lu: %lu", index, hash, time);
             modelData->functionTime[index] = time;
         }
         kArgs->costmodeldata = modelData;

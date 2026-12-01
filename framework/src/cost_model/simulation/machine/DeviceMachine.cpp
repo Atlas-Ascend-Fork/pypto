@@ -299,24 +299,24 @@ void DeviceMachine::PrintFunctionTopo(FunctionPtr func)
 {
     auto cache = GetSim()->functionCache.cache;
     SIMULATION_LOGI("Function -> %s", func->funcName.c_str());
-    SIMULATION_LOGI("incast:");
+    SIMULATION_LOGI("Function incast:");
     for (const auto& incast : func->incastMagic) {
         SIMULATION_LOGI("%s", func->tileMap[incast]->Dump().c_str());
     }
 
-    SIMULATION_LOGI("outcast:");
+    SIMULATION_LOGI("Function outcast:");
     for (const auto& outcast : func->outcastMagic) {
         SIMULATION_LOGI("%s", func->tileMap[outcast]->Dump().c_str());
     }
 
     for (const auto& op : func->tileOps) {
         SIMULATION_LOGI("%s", op->opcode.c_str());
-        SIMULATION_LOGI("incast:");
+        SIMULATION_LOGI("Op incast:");
         for (auto& incast : op->iOperand) {
             SIMULATION_LOGI("%s", incast->Dump().c_str());
         }
 
-        SIMULATION_LOGI("outcast:");
+        SIMULATION_LOGI("Op outcast:");
         for (auto& outcast : op->oOperand) {
             SIMULATION_LOGI("%s", outcast->Dump().c_str());
         }

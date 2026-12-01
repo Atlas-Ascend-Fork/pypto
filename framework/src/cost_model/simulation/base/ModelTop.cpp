@@ -619,8 +619,9 @@ bool SimSys::IsTerminate() const { return terminate; }
 void SimSys::ReportDeadlock(size_t machineId)
 {
     deadlock = true;
-    SIMULATION_LOGE(CostModel::ForwardSimErrorScene::DEAD_LOCK, "[ReportDeadlock] Machine %zu is deadlock at cycle %lu",
-                    machineId, static_cast<unsigned long>(globalCycles));
+    SIMULATION_LOGE(CostModel::ForwardSimErrorScene::DEAD_LOCK,
+                    "[ReportDeadlock] Machine %zu is deadlocked at cycle %lu", machineId,
+                    static_cast<unsigned long>(globalCycles));
 }
 
 bool SimSys::IsDeadlock() const { return deadlock; }
@@ -718,7 +719,7 @@ void SimSys::OutputTrace(std::string prefix)
     totalTraceLogger->ToTrace(os);
     os.close();
     SIMULATION_LOGW("Please Use Smartperf For Visualization:");
-    SIMULATION_LOGW("Trace Path: %s \n", outPath.c_str());
+    SIMULATION_LOGW("Trace Path: %s", outPath.c_str());
 }
 
 void SimSys::OutputPerfettoTrace(std::string prefix)
@@ -729,7 +730,7 @@ void SimSys::OutputPerfettoTrace(std::string prefix)
     os << trace.dump(1) << std::endl;
     os.close();
     SIMULATION_LOGW("Please Use Perfetto For Visualization:");
-    SIMULATION_LOGW("Perfetto Trace Path: %s \n", outPath.c_str());
+    SIMULATION_LOGW("Perfetto Trace Path: %s", outPath.c_str());
 }
 
 void SimSys::DumpFunctionExecuteTime(std::string prefix)
@@ -766,7 +767,8 @@ void SimSys::OutputLogForPipeSwimLane(std::string prefix)
     auto args = SplitString(cmd);
     int ret = SafeExecCommand(args);
     if (ret != 0) {
-        SIMULATION_LOGE(CostModel::ExternalErrorScene::PYTHON_CMD_ERROR, "draw pipe swim lane cmd error");
+        SIMULATION_LOGE(CostModel::ExternalErrorScene::PYTHON_CMD_ERROR, "Draw pipe swim lane cmd error, cmd: %s",
+                        cmd.c_str());
     }
 }
 
@@ -802,7 +804,8 @@ void SimSys::OutputLogForSwimLane(std::string prefix)
     auto args1 = SplitString(cmd);
     int result1 = SafeExecCommand(args1);
     if (result1 != 0) {
-        SIMULATION_LOGE(CostModel::ExternalErrorScene::PYTHON_CMD_ERROR, "draw swim lane cmd error.");
+        SIMULATION_LOGE(CostModel::ExternalErrorScene::PYTHON_CMD_ERROR, "Draw swim lane cmd error, cmd: %s",
+                        cmd.c_str());
     }
 
     std::string mergeScriptPath = GetPyptoLibPath() + "/scripts/draw_swim_lane.py";
@@ -830,13 +833,13 @@ void SimSys::OutputLogForSwimLane(std::string prefix)
         CHECK(static_cast<unsigned>(CostModel::ExternalErrorScene::INVALID_PATH),
               npu::tile_fwk::IsPathExist(topoOutFile))
             << "topo.json does not exist. topoOutFile: " << topoOutFile;
-        SIMULATION_LOGW("devicePtr->config.submitTopo: %d", devicePtr->config.submitTopo);
         cmd = "python3 " + mergeScriptPath + " " + outSwimPath + " " + topoOutFile;
     }
     auto args2 = SplitString(cmd);
     int result2 = SafeExecCommand(args2);
     if (result2 != 0) {
-        SIMULATION_LOGE(CostModel::ExternalErrorScene::PYTHON_CMD_ERROR, "draw swim lane cmd error.");
+        SIMULATION_LOGE(CostModel::ExternalErrorScene::PYTHON_CMD_ERROR, "Merge swim lane cmd error, cmd: %s",
+                        cmd.c_str());
     }
 }
 
@@ -1118,7 +1121,7 @@ void SimSys::PrintStat()
         coutBuf = reporter.ReportSetOutStreamFile(outPath);
     }
     if (deadlock) {
-        reporter.ReportTitle("Simulation Deadlock !!!!!!!!!");
+        reporter.ReportTitle("Simulation Deadlock");
     }
     std::string topName = "ASC++ MachineModel Report";
     stats->Report(topName);

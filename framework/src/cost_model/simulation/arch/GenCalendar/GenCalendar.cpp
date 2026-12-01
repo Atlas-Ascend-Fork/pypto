@@ -16,6 +16,7 @@
 #include "cost_model/simulation/arch/GenCalendar/GenCalendar.h"
 
 #include <fstream>
+#include <string>
 #include "tilefwk/pypto_fwk_log.h"
 
 namespace CostModel {
@@ -167,14 +168,16 @@ void GenCalendar::RemoveBarrierCounter()
     uint64_t barrierCounterId = 100;
     uint64_t maxCounterId = 128;
     for (auto& x : waitToTaskMap) {
+        std::string waitMask;
         for (auto w : x.first) {
-            SIMULATION_LOGI("%lu ", w);
+            waitMask += std::to_string(w) + " ";
         }
-        SIMULATION_LOGI("\n -- > ");
+        SIMULATION_LOGI("Calendar wait mask: %s", waitMask.c_str());
+        std::string waitTasks;
         for (auto w : x.second) {
-            SIMULATION_LOGI("%lu ", w);
+            waitTasks += std::to_string(w) + " ";
         }
-        SIMULATION_LOGI("\n");
+        SIMULATION_LOGI("Calendar waiting tasks: %s", waitTasks.c_str());
         auto total_send_wait = x.first.size() * x.second.size();
         auto total_wait_task = x.second.size();
         auto saved_send_wait = total_send_wait - total_wait_task;
@@ -182,7 +185,7 @@ void GenCalendar::RemoveBarrierCounter()
             // This is not our case.
             continue;
         }
-        SIMULATION_LOGI("%zu !!!!\n", saved_send_wait);
+        SIMULATION_LOGI("Calendar saved send_wait: %zu", saved_send_wait);
         if (barrierCounterId == maxCounterId) {
             // I have used all my barrier counters.
             break;

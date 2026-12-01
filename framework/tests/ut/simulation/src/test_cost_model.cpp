@@ -17,7 +17,7 @@
 #include <algorithm>
 #include <dlfcn.h>
 
-#include "cost_model/simulation/backend.h"
+#include "cost_model/simulation/cost_model_backend.h"
 
 #include "cost_model/simulation/common/CommonType.h"
 #include "tilefwk/tilefwk.h"

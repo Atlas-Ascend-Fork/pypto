@@ -13,7 +13,7 @@
  * \brief
  */
 
-#include "simulation/backend.h"
+#include "cost_model/simulation/cost_model_backend.h"
 
 #include <cctype>
 #include "cost_model/simulation/arch/ArchRegistry.h"

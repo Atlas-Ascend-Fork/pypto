@@ -9,7 +9,7 @@
  */
 
 /*!
- * \file backend.h
+ * \file cost_model_backend.h
  * \brief
  */
 

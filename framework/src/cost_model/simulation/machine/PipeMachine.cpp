@@ -221,7 +221,7 @@ void PipeMachine::ProcessTileOp()
     uint64_t latency = 0;
     if (tileOp != nullptr) {
         latency = pipeImpl->PostSimulate(tileOp);
-        SIMULATION_LOGI("[task: %lu][op: %s] latency: %lu", tileOp->taskId, tileOp->opcode.c_str(), latency);
+        SIMULATION_LOGI("[task: %lu][op: %s] latency: %lu cycles", tileOp->taskId, tileOp->opcode.c_str(), latency);
         if (sim->config.calendarMode != static_cast<uint64_t>(CalendarMode::DEVICE)) {
             // For calendar schuedule fluctuate
             float basePercent = 100.0;
@@ -248,7 +248,7 @@ void PipeMachine::ProcessTileOp()
         tile->exeInfo.cycleInfo.executeStartCycle = GetSim()->GetCycles();
         magic = tile->magic;
     }
-    SIMULATION_LOGI("[Cycle: %lu][PipeMachine: %zu] latency: %lu", GetSim()->GetCycles(), machineId, latency);
+    SIMULATION_LOGI("[Cycle: %lu][PipeMachine: %zu] latency: %lu cycles", GetSim()->GetCycles(), machineId, latency);
     nextCycles = GetSim()->GetCycles() + latency;
     GetSim()->UpdateNextCycles(GetSim()->GetCycles() + latency);
     retireCycle = GetSim()->GetCycles() + latency;

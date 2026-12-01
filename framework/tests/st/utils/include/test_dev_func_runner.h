@@ -31,7 +31,7 @@
 #include "machine/runtime/runner/kernel_binary.h"
 #include "machine/runtime/runner/runtime_utils.h"
 #include "interface/program/program.h"
-#include "cost_model/simulation/backend.h"
+#include "cost_model/simulation/cost_model_backend.h"
 
 using namespace npu::tile_fwk::dynamic;
 

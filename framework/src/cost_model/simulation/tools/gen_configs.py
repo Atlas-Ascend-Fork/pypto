@@ -10,10 +10,13 @@
 # -----------------------------------------------------------------------------------------------------------
 """ """
 
+import logging
 import os
 import pathlib
 
 import toml
+
+logger = logging.getLogger(__name__)
 
 
 def delete_config(path_to_config):
@@ -22,12 +25,12 @@ def delete_config(path_to_config):
     with open(file=path_to_config, mode='r') as f:
         line = f.readline()
         if line == '// generated from config.toml\n':
-            print('delete', path_to_config)
+            logger.info('delete %s', path_to_config)
             if path_to_config.exists():
                 path_to_config.unlink()
 
             path_cpp = path_to_config.with_suffix('.cpp')
-            print('delete', path_cpp)
+            logger.info('delete %s', path_cpp)
             if path_cpp.exists():
                 path_cpp.unlink()
 
@@ -35,7 +38,7 @@ def delete_config(path_to_config):
 def process_toml(path_to_toml):
     d = toml.load(path_to_toml)
 
-    print("processing", path_to_toml)
+    logger.info("processing %s", path_to_toml)
     name = list(d.keys())[0]
     cfgs = d[name]
     dirname = os.path.dirname(path_to_toml)
@@ -171,6 +174,7 @@ struct {name}Config : public Config {{
 
 
 if __name__ == '__main__':
+    logging.basicConfig(level=logging.INFO)
     search_path = os.path.join(os.path.dirname(__file__), '../..')
     toml_paths = pathlib.Path(search_path).rglob('*.toml')
 

@@ -12,9 +12,12 @@
 
 import argparse
 import json
+import logging
 import os
 
 import matplotlib.pyplot as plt
+
+logger = logging.getLogger(__name__)
 
 # Define color mapping
 COLORS = {"ATTN": "blue", "FFN": "green"}
@@ -78,6 +81,7 @@ def plot_swim_lane(input_data, out_path):
 
 
 def main():
+    logging.basicConfig(level=logging.INFO)
     # Parse command-line arguments
     parser = argparse.ArgumentParser(description="Generate a swim lane diagram from JSON data.")
     parser.add_argument("json_path", type=str, help="Path to the JSON file")
@@ -86,7 +90,7 @@ def main():
     # Get the JSON file path
     json_path = args.json_path
     if not os.path.isfile(json_path):
-        print(f"Error: JSON file not found at {json_path}")
+        logger.error("JSON file not found at %s", json_path)
         return
 
     # Set the output file path
@@ -96,7 +100,7 @@ def main():
     # Read JSON data and plot the diagram
     data = read_json(json_path)
     plot_swim_lane(data, output_path)
-    print(f"Swim lane diagram saved to {output_path}")
+    logger.info("Swim lane diagram saved to %s", output_path)
 
 
 if __name__ == "__main__":
