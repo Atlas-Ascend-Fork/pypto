@@ -433,7 +433,8 @@ def env_selfcheck(auto_patch: bool = True) -> bool:
     else:
         logger.info("  [正常] 找到 aicore_pto_debug.h 与 pto_debug 实现树")
 
-    body = open(pto_debug_h, encoding="utf-8", errors="replace").read()
+    with open(pto_debug_h, encoding="utf-8", errors="replace") as fp:
+        body = fp.read()
     if _BAD_SYS_CNT in body:
         if auto_patch:
             _patch_once(pto_debug_h, _BAD_SYS_CNT, _GOOD_SYS_CNT,
