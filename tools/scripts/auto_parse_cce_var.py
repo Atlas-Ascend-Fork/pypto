@@ -24,14 +24,28 @@ def int_list(input_list, base=10):
     return [int(item, base) for item in input_list if item != ""]
 
 
+# 当前 DumpAttr 格式 "@(rawidx:0 attridx:1)" 归一化为旧版 "@0"，in:/out: 标签剔除
+RAWIDX_PATTERN = re.compile(r'@\(rawidx:(\d+)\s+attridx:\d+\)')
+IO_LABEL_PATTERN = re.compile(r'\b(in|out):')
+INVOKE_ATTRS_PATTERN = re.compile(r'#invokeAttrs\s*:\s*')
+
+
 def extract_func(func_str_list, raw_tensor_addrs):
     func_hash_tuple_list = []
-    for idx in range(0, len(func_str_list), 2):
-        func_hash = func_str_list[idx].split("#funcHash:")[1].split(' #')[0].strip()
+    for idx, line in enumerate(func_str_list):
+        if "#funcHash:" not in line:
+            continue
+        func_hash = line.split("#funcHash:")[1].split(' #')[0].strip()
         if int(func_hash) == 0:
             continue
 
-        invoke_attrs = format_list(func_str_list[idx + 1].split("#invokeAttrs : ")[1].split("@"))
+        # invokeAttrs 紧跟在 funcHash 行之后; 缺失时(日志截断/布局异常)跳过该 op 而不是整体崩溃
+        if idx + 1 >= len(func_str_list) or "#invokeAttrs" not in func_str_list[idx + 1]:
+            print(f"[WARN] funcHash {func_hash}: 未找到 invokeAttrs 行, 跳过该 op")
+            continue
+        invoke_attrs_str = INVOKE_ATTRS_PATTERN.split(func_str_list[idx + 1], maxsplit=1)[1]
+        invoke_attrs_str = IO_LABEL_PATTERN.sub(' ', RAWIDX_PATTERN.sub(r'@\1', invoke_attrs_str))
+        invoke_attrs = format_list(invoke_attrs_str.strip().split("@"))
         tensor_info = []
         for tensor_info_str in invoke_attrs:
             tensor_info_list = int_list(tensor_info_str.replace(',', '').split(' '), 10)
@@ -85,6 +99,8 @@ def extract_kernel_params(kernel_path):
                 with open(entry_path, 'r', encoding='utf-8') as f:
                     content = f.read()
                 func_hash = hash_pattern.findall(content)
+                if not func_hash:
+                    continue  # aicore_*.cpp 入口包装等文件没有 funcHash, 不是动态 leaf 函数
 
                 with open(entry_path, 'r', encoding='utf-8') as f:
                     content = f.read()
@@ -105,8 +121,9 @@ def extract_func_data(file_path):
     tensor_info = [tensorAddr, offset, shape, rawShape, validShape]
 
     """
+    # 匹配#funcData: [ 到 ] 之间的内容(非贪婪模式); 块内不得再出现 #funcData:, 避免被截断的块跨到下一个完整块
     pattern = re.compile(
-        r'#funcData:\s*\[(.*?)\n\]',  # 匹配#funcData: [ 到 ] 之间的内容(非贪婪模式)
+        r'#funcData:\s*\[((?:(?!#funcData:).)*?)\n\]',
         re.DOTALL | re.IGNORECASE,  # DOTALL允许.匹配换行符,IGNORECASE忽略大小写
     )
 
@@ -115,6 +132,9 @@ def extract_func_data(file_path):
 
     # 查找所有匹配的funcData块
     func_datas = pattern.findall(content)
+    incomplete = content.count('#funcData:') - len(func_datas)
+    if incomplete > 0:
+        print(f"[WARN] 有 {incomplete} 个 funcData 块不完整(日志截断?), 已忽略")
 
     func_data_result = {}
     for i, func_data in enumerate(func_datas):
@@ -122,8 +142,10 @@ def extract_func_data(file_path):
         func_data_str = re.sub(r'^\s+|\s+$', '', func_data)  # 去除首尾空白
         func_str = func_data_str.split('#rawTensorAddrs:')[0].strip()
 
+        # 剥离当前格式的地址元数据 "addr(location:1 offsetOrIdex: 0)"
         raw_tensor_addrs = (
-            func_data_str.replace('\n', '')
+            re.sub(r'\(location:[^)]*\)', '', func_data_str)
+            .replace('\n', '')
             .replace('\r', '')
             .replace(' ', '')
             .split('#rawTensorAddrs:')[1]
@@ -157,6 +179,9 @@ def parse_cce_var(kernel_params, func_data):
     tensor_info = [tensorAddr, offset, shape, rawShape, validShape]
 
     """
+    # 当前 cce 形如 "= (RUNTIME_COA_GET_PARAM_VALID_SHAPE(...)); //GET_PARAM_VALID_SHAPE_BY_IDX(param, 0, 1, 2, 0);"，
+    # 宏已落入注释；旧版 "= GET_PARAM_VALID_SHAPE_BY_IDX(param, ...);" 仍然兼容
+    param_pattern = re.compile(r'GET_PARAM_\w+_BY_IDX\(param,\s*([^)]*)\)')
     func_data_kernel_var_map = {}
     for func_data_key, func_data_val in func_data.items():
         func_hash_kernel_var_list = []
@@ -166,16 +191,42 @@ def parse_cce_var(kernel_params, func_data):
             kernel_bin = kernel_params[func_hash][0]
             kernel_var_code = kernel_params[func_hash][1]
             kernel_var_value = []
+            restored = {}
+            alias_vars = []
             for sym_var in kernel_var_code:
-                var_info = int_list(sym_var.split(");")[0].split("param, ")[1].split(", "))
+                param_match = param_pattern.search(sym_var)
+                if param_match is None:
+                    alias_vars.append(sym_var)
+                    continue
+                var_info = int_list(param_match.group(1).split(", "))
                 tensor_id = var_info[0]
                 valid_shape_dim = var_info[3]
                 var_value = tensor_info[tensor_id][4][valid_shape_dim]
                 tensor_addr = tensor_info[tensor_id][0]
-                new_sym_var_code = (
-                    sym_var.replace(" = GET", f" = {var_value};  // GET") + f"  // tensorAddr: {tensor_addr}"
-                )
+                decl, _, rest = sym_var.partition(" = ")
+                expr, _, tail = rest.partition(";")
+                new_sym_var_code = f"{decl} = {var_value};  // {expr};{tail}  // tensorAddr: {tensor_addr}"
                 kernel_var_value.append(new_sym_var_code)
+                restored[decl.split()[-1]] = (var_value, tensor_addr)
+            # "sym_x = sym_y;" 别名行（replacedSymbol）跟随基符号真值, 按不动点迭代以覆盖别名链
+            pending = alias_vars
+            while pending:
+                pending_next = []
+                for sym_var in pending:
+                    decl, _, rest = sym_var.partition(" = ")
+                    expr, _, tail = rest.partition(";")
+                    if expr.strip() not in restored:
+                        pending_next.append(sym_var)
+                        continue
+                    var_value, tensor_addr = restored[expr.strip()]
+                    new_sym_var_code = f"{decl} = {var_value};  // {expr};{tail}  // tensorAddr: {tensor_addr}"
+                    kernel_var_value.append(new_sym_var_code)
+                    restored[decl.split()[-1]] = (var_value, tensor_addr)
+                if len(pending_next) == len(pending):
+                    break
+                pending = pending_next
+            for sym_var in pending:
+                print(f"[WARN] {kernel_bin}: 无法解析变量 {sym_var.strip()}, 结果中缺失该变量")
             func_hash_kernel_var_list.append((func_hash, kernel_bin, kernel_var_value))
         func_data_kernel_var_map.setdefault(func_data_key, func_hash_kernel_var_list)
 
