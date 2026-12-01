@@ -153,7 +153,7 @@ def test_inplace_scatter_keeps_write_after_read_dependency():
     )
     tensor_ops = [stmt for stmt in after_remove.body if isinstance(stmt, ir.TensorOpStmt)]
     adds = next(op for op in tensor_ops if op.opcode == "ADDS")
-    scatter = next(op for op in tensor_ops if op.opcode == "SCATTER")
+    scatter = next(op for op in tensor_ops if op.opcode in ("SCATTER", "SCATTER_INPLACE"))
     assert adds.result_token[0] in scatter.tokens
 
 
