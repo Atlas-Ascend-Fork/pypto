@@ -18,6 +18,7 @@ native tests. Device coverage lives in the sanitizer ST test_sanitizer_simt.py.
 from pathlib import Path
 import re
 import struct
+from tempfile import TemporaryDirectory
 
 from pypto_pro._errors import DynamicShapeUnsupported, NotSupported
 import pypto_pro.language as pl
@@ -33,14 +34,13 @@ import pytest
 from pypto.pypto_impl import ir
 
 
-def _compile_to_cce(kernel, arch: str = "3510", *, sanitizer: bool = False) -> str:
-    from pypto_pro.runtime.jit import _add_kernel_header, _assemble_cv_source, _parse_and_codegen_targets
+def _compile_to_cce(kernel, arch: str = "3510", *, sanitizer=None) -> str:
+    from pypto_pro.runtime.jit import _codegen, _parse_ir
     from pypto_pro.runtime.platform import normalize_arch
-
-    cube, vector = _parse_and_codegen_targets(
-        kernel.to_kernel_def(), normalize_arch(arch), "", sanitizer=sanitizer,
-    )
-    return _add_kernel_header(_assemble_cv_source(cube, vector)).content
+    with TemporaryDirectory() as build_dir, pytest.MonkeyPatch.context() as patch:
+        patch.setattr(kernel, "_sanitizer", kernel._sanitizer if sanitizer is None else sanitizer)
+        prepared = _parse_ir(kernel, arch=normalize_arch(arch), build_dir=build_dir)
+        return _codegen(prepared).content
 
 
 def _assert_cpp_golden(cpp, name):
@@ -601,7 +601,7 @@ def test_scalar_subscripts_preserve_axes_in_both_function_modes(index_dtype, col
 
 
 def test_non_simt_tile_coordinates_use_runtime_valid_shape():
-    @pl.jit(auto_mutex=False)
+    @pl.jit(auto_mutex=False, sanitizer=True)
     def kernel(row: pl.DT_INT64, col: pl.DT_UINT64, rows: pl.DT_INT64, cols: pl.DT_INT64):
         tile_type = pl.TileType(
             shape=[4, 8], dtype=pl.DT_INT32, target_memory=pl.MemorySpace.Vec,
@@ -612,7 +612,8 @@ def test_non_simt_tile_coordinates_use_runtime_valid_shape():
             pl.set_validshape(tile, [rows, cols])
             tile[row, col] = tile[row, col] + 1
 
-    _compile_to_cce(kernel, sanitizer=True)
+    assert "sanitizer_log_capacity" not in _compile_to_cce(kernel, sanitizer=False)
+    assert "sanitizer_log_capacity" in _compile_to_cce(kernel)
     function = _sanitized_program(kernel).get_function("kernel")
     _assert_axis_records_before_accesses(function, 2)
     calls = list(_statement_calls(function.body))
@@ -1989,19 +1990,18 @@ def test_tile_valid_shape_reports_effective_region_instead_of_allocation():
 
 
 # Host: simt.launch retains the existing static Tensor shape contract.
-@pytest.mark.parametrize("sanitizer", [False, True])
-def test_simt_launch_rejects_dynamic_tensor_shape(sanitizer):
+def test_simt_launch_rejects_dynamic_tensor_shape():
     @pl.vector_function(mode="simt", max_threads=1)
     def dynamic_access(data):
         pl.simt.atomic_add(data, [0, 0, 0], 1)
 
-    @pl.jit(sanitizer=sanitizer)
+    @pl.jit
     def kernel(data: pl.Tensor[[pl.DYNAMIC, pl.DYNAMIC, pl.DYNAMIC], pl.DT_INT32]):
         with pl.section_vector():
             dynamic_access[1](data)
 
     with pytest.raises(DynamicShapeUnsupported, match="must have a static shape"):
-        _compile_to_cce(kernel, sanitizer=sanitizer)
+        _compile_to_cce(kernel)
 
 
 # -----------------------------------------------------------------------------------------------------------

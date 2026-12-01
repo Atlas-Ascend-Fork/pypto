@@ -39,6 +39,7 @@ import pypto_pro.language as pl
 from pypto_pro.language import Vf as vf  # noqa: N813
 from pypto_pro.runtime.platform import NpuArch
 import pytest
+from test_common import capture_codegen_targets
 
 from pypto.pypto_impl import ir
 
@@ -241,7 +242,6 @@ def test_the_preview_quotes_the_offending_line_with_context():
 
 def test_a_codegen_check_renders_its_location_block_like_a_parse_one():
     """A C++ check reaching Python from codegen carries the same block a parse check does."""
-    from pypto_pro.runtime.jit import _parse_and_codegen_targets
 
     @pl.vector_function
     def unsqueeze_a_float_mask(in_a, t_u0):
@@ -264,7 +264,7 @@ def test_a_codegen_check_renders_its_location_block_like_a_parse_one():
             pl.store(out, t_u0, [0, 0])
 
     with pytest.raises(PyptoProError) as excinfo:
-        _parse_and_codegen_targets(kernel.to_kernel_def(), NpuArch.DAV_3510, "")
+        capture_codegen_targets(kernel.to_kernel_def(), NpuArch.DAV_3510, "")
     rendered = Rendered(excinfo.value)
 
     # The C++ first line is passed through whole: its own file, module and code.

@@ -9,8 +9,9 @@
 
 import pypto_pro.language as pl
 from pypto_pro.language import Vf as vf  # noqa: N813
-from pypto_pro.runtime.jit import _assemble_cv_source, _parse_and_codegen_targets
+from pypto_pro.runtime.jit import _assemble_cv_source
 from pypto_pro.runtime.platform import NpuArch
+from test_common import capture_codegen_targets
 
 
 @pl.vector_function(mode="simd")
@@ -41,7 +42,7 @@ def pointer_kernel(count: pl.DT_INT32):
 
 
 def test_simd_valid_shape_codegen(assert_golden):
-    cube, vector = _parse_and_codegen_targets(pointer_kernel.to_kernel_def(), NpuArch.DAV_3510, "")
+    cube, vector = capture_codegen_targets(pointer_kernel.to_kernel_def(), NpuArch.DAV_3510, "")
     source = _assemble_cv_source(cube, vector).content
     assert_golden(source, "cce")
     assert "__simd_callee__ inline void copy_valid(__ubuf__ float* dst_0, __ubuf__ float* src_0)" in source

@@ -19,6 +19,7 @@ from pypto_pro.language.parser._ast_parser import ASTParser
 from pypto_pro.language.parser._scope_manager import PhiState
 from pypto_pro.runtime.platform import NpuArch
 import pytest
+from test_common import capture_codegen_targets
 
 from pypto.pypto_impl import ir
 
@@ -122,7 +123,7 @@ def test_jit_parses_each_target_once_when_auto_is_present(monkeypatch):
         lambda program, arch, build_dir, *, target, **kwargs: SimpleNamespace(target=target, sanitizer=False),
     )
 
-    cube, vector = jit_runtime._parse_and_codegen_targets(kernel_def, NpuArch.DAV_3510, "")
+    cube, vector = capture_codegen_targets(kernel_def, NpuArch.DAV_3510, "")
 
     assert kernel_def.parse_targets == [ir.SectionKind.Cube, ir.SectionKind.Vector]
     assert cube.target == ir.SectionKind.Cube
@@ -141,7 +142,7 @@ def test_jit_skips_mutex_id_resolution_without_auto_tile_group(monkeypatch):
         lambda program, arch, build_dir, *, target, **kwargs: SimpleNamespace(target=target, sanitizer=False),
     )
 
-    cube, vector = jit_runtime._parse_and_codegen_targets(_kernel_def(k), NpuArch.DAV_3510, "")
+    cube, vector = capture_codegen_targets(_kernel_def(k), NpuArch.DAV_3510, "")
 
     assert cube.target == ir.SectionKind.Cube
     assert vector.target == ir.SectionKind.Vector
@@ -159,7 +160,7 @@ def test_jit_preserves_different_manual_ids_in_manual_only_alias_component(monke
         lambda program, arch, build_dir, *, target, **kwargs: SimpleNamespace(target=target, sanitizer=False),
     )
 
-    cube, vector = jit_runtime._parse_and_codegen_targets(_kernel_def(k), NpuArch.DAV_3510, "")
+    cube, vector = capture_codegen_targets(_kernel_def(k), NpuArch.DAV_3510, "")
 
     assert cube.target == ir.SectionKind.Cube
     assert vector.target == ir.SectionKind.Vector

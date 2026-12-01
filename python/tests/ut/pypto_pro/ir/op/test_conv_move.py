@@ -21,6 +21,7 @@ format-converting TEXTRACT rather than a plain TMOV.
 from pypto_pro._errors import InvalidArgument, NotSupported
 import pypto_pro.language as pl
 import pytest
+from test_common import capture_codegen_targets
 
 from pypto.pypto_impl import ir
 
@@ -193,7 +194,7 @@ def test_move_conv_weight_rejects_phase():
 
 
 def test_move_conv_weight_lowers_to_textract():
-    from pypto_pro.runtime.jit import _assemble_cv_source, _parse_and_codegen_targets
+    from pypto_pro.runtime.jit import _assemble_cv_source
     from pypto_pro.runtime.platform import NpuArch
 
     @pl.jit()
@@ -204,13 +205,13 @@ def test_move_conv_weight_lowers_to_textract():
             pl.load(src, w, [0, 0, 0, 0])
             pl.move(dst, src, [0, 0])
 
-    cube, vector = _parse_and_codegen_targets(kernel.to_kernel_def(), NpuArch.DAV_3510, "")
+    cube, vector = capture_codegen_targets(kernel.to_kernel_def(), NpuArch.DAV_3510, "")
     src = _assemble_cv_source(cube, vector).content
     assert "TEXTRACT<" in src
 
 
 def test_move_conv3d_weight_lowers_to_textract():
-    from pypto_pro.runtime.jit import _assemble_cv_source, _parse_and_codegen_targets
+    from pypto_pro.runtime.jit import _assemble_cv_source
     from pypto_pro.runtime.platform import NpuArch
 
     @pl.jit()
@@ -221,6 +222,6 @@ def test_move_conv3d_weight_lowers_to_textract():
             pl.load(src, w, [0, 0, 0, 0, 0])
             pl.move(dst, src, [0, 0])
 
-    cube, vector = _parse_and_codegen_targets(kernel.to_kernel_def(), NpuArch.DAV_3510, "")
+    cube, vector = capture_codegen_targets(kernel.to_kernel_def(), NpuArch.DAV_3510, "")
     src = _assemble_cv_source(cube, vector).content
     assert "TEXTRACT<" in src

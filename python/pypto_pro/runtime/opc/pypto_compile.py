@@ -99,6 +99,7 @@ from ..._errors import (
     InvalidOperation,
     InvalidType,
     InvalidVal,
+    NotSupported,
     OutOfRange,
     RuntimeFailure,
     message_of,
@@ -156,7 +157,10 @@ def _load_kernel(op_path: str):
     kernels = [v for v in vars(mod).values() if isinstance(v, _TileJitKernel)]
     if len(kernels) != 1:
         raise InvalidArgument(f"kernel module '{op_path}' must define exactly one @pl.jit kernel, found {len(kernels)}")
-    return kernels[0]
+    kernel = kernels[0]
+    if kernel._sanitizer:
+        raise NotSupported(f"PyPTO binary delivery does not support sanitizer=True on kernel '{kernel.__name__}'")
+    return kernel
 
 
 def _write_tilingkey_header(schema, kernel_name: str, output_dir: str) -> None:
@@ -348,20 +352,16 @@ def _prepare_infer_cpp(
     kernel_meta_dir: str,
 ) -> tuple[str, KernelMetaType]:
     """Generate the infer source from one default legal TilingKey and prepare its headers."""
-    from pypto_pro.runtime.jit import _codegen
+    from pypto_pro.runtime.jit import _codegen, _parse_ir
 
     valid_combos = schema.enumerate_valid()
     if not valid_combos:
         raise InvalidVal(f"tiling_key schema '{schema.cls_name}' has no valid tilingkey combination")
     concrete_key = dict(zip(schema.field_names(), valid_combos[0]))
     default_tiling_key = schema.pack(concrete_key)
-    infer_cg = _codegen(
-        kernel.to_kernel_def(concrete_key, dtype_consts),
-        arch,
-        clean_up=False,
-        tilingkey_packed=default_tiling_key,
-        out_dir=os.path.join(kernel_meta_dir, "_cg_infer"),
-    )
+    build_dir = os.path.join(kernel_meta_dir, "_cg_infer")
+    prepared = _parse_ir(kernel, arch, concrete_key, datatype_consts=dtype_consts, build_dir=build_dir)
+    infer_cg = _codegen(prepared)
     if infer_cg is None:
         raise RuntimeFailure(f"pypto codegen failed for default tilingkey {default_tiling_key}")
     kernel_type = _kernel_type_from_codegen(infer_cg, arch)
@@ -686,7 +686,7 @@ def _filter_tiling_keys(tiling_key_list, extend_options, ctx, kernel_name):
 
 def _codegen_variants(kernel, cce_file, arch, dtype_consts, tiling_keys, kernel_meta_dir, kernel_name):
     """Specialize independent keys before touching shared OPC state or output files."""
-    from pypto_pro.runtime.jit import _codegen
+    from pypto_pro.runtime.jit import _codegen, _parse_ir
 
     from ._parallel_codegen import codegen_budget, parallel_codegen
 
@@ -702,13 +702,9 @@ def _codegen_variants(kernel, cce_file, arch, dtype_consts, tiling_keys, kernel_
         else:
             results = []
             for packed, concrete in tasks:
-                cg = _codegen(
-                    kernel.to_kernel_def(concrete, dtype_consts),
-                    arch,
-                    clean_up=False,
-                    tilingkey_packed=packed,
-                    out_dir=os.path.join(kernel_meta_dir, f"_cg_tk_{packed}"),
-                )
+                build_dir = os.path.join(kernel_meta_dir, f"_cg_tk_{packed}")
+                prepared = _parse_ir(kernel, arch, concrete, datatype_consts=dtype_consts, build_dir=build_dir)
+                cg = _codegen(prepared)
                 if cg is None:
                     raise RuntimeFailure(f"pypto codegen failed for tilingkey {packed}")
                 # Do not retain hundreds of large source strings/native type graphs

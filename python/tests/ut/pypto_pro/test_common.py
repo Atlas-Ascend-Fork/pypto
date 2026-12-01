@@ -11,10 +11,12 @@
 """Helpers shared by the pypto_pro unit tests."""
 
 import difflib
+from importlib import import_module
 import os
 from pathlib import Path
 import re
 from typing import Any
+from unittest.mock import DEFAULT, patch
 
 
 def assert_ir_matches_dump(ir_node: Any, golden_path: Path) -> None:
@@ -39,3 +41,23 @@ def assert_ir_matches_dump(ir_node: Any, golden_path: Path) -> None:
             )
         )
         raise AssertionError("IR dump mismatch in %s:\n%s" % (golden_path, diff))
+
+
+def capture_codegen_targets(kernel_def, arch, build_dir):
+    """Capture Cube/Vector CCE before assembly, headers and artifact writes."""
+    jit = import_module("pypto_pro.runtime.jit")
+    programs, declared_directions, required_dynamic_ub_size = jit._parse_target_programs(kernel_def)
+    prepared = jit._PreparedTargetPrograms(
+        programs=programs,
+        build_dir=build_dir,
+        declared_directions=declared_directions,
+        required_dynamic_ub_size=required_dynamic_ub_size,
+        arch=arch,
+        source_file=getattr(kernel_def, "_source_file", ""),
+        sanitizer=False,
+    )
+    with patch.multiple(
+        jit, _assemble_cv_source=DEFAULT, _add_kernel_header=DEFAULT, _write_codegen_artifacts=DEFAULT,
+    ) as stages:
+        jit._codegen(prepared)
+    return stages["_assemble_cv_source"].call_args.args

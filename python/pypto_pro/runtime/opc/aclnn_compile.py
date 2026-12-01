@@ -21,7 +21,7 @@ from asc_op_compile_base.common.buildcfg import get_current_build_config
 from asc_op_compile_base.common.context import op_context
 
 from pypto_pro._errors import InvalidArgument, NotSupported, RuntimeFailure
-from pypto_pro.runtime.jit import ParamKind, _codegen
+from pypto_pro.runtime.jit import ParamKind, _codegen, _parse_ir
 from pypto_pro.runtime.platform import NpuArch
 
 from .pypto_compile import (
@@ -139,10 +139,9 @@ def compile_aclnn_kernel(kernel, op_info, options, op_compile_option, extend_opt
     for index, packed in enumerate(keys):
         packed = int(packed)
         key = dict(zip(schema.field_names(), combinations[packed]))
-        cg = _codegen(
-            kernel.to_kernel_def(key, dtype_consts), arch, clean_up=False, tilingkey_packed=packed,
-            out_dir=str(root / f"_cg_aclnn_{packed}"),
-        )
+        build_dir = str(root / f"_cg_aclnn_{packed}")
+        prepared = _parse_ir(kernel, arch, key, datatype_consts=dtype_consts, build_dir=build_dir)
+        cg = _codegen(prepared)
         if cg is None:
             raise RuntimeFailure(f"ACLNN codegen failed for TilingKey {packed}")
         _validate_entry(cg, op_info)

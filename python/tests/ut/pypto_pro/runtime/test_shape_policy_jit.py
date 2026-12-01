@@ -11,7 +11,6 @@
 """Cache/control-flow tests for shape-specialized PyPTO Pro JIT kernels."""
 
 import importlib
-import inspect
 
 import pypto_pro.language as pl
 
@@ -69,13 +68,6 @@ def test_to_kernel_def_preserves_concrete_tilingkey_positional_api():
     kernel_def = mixed_policy_kernel.to_kernel_def(concrete_key)
 
     assert getattr(kernel_def, "_tilingkey_consts") == concrete_key
-
-
-def test_codegen_preserves_opc_tilingkey_arguments():
-    parameters = inspect.signature(_private(jit_runtime, "_codegen")).parameters
-
-    assert "tilingkey_packed" in parameters
-    assert "out_dir" in parameters
 
 
 def test_static_signature_produces_stable_distinct_artifact_suffixes():

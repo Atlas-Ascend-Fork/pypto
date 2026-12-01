@@ -13,6 +13,7 @@
 import importlib
 
 import pytest
+from test_common import capture_codegen_targets
 
 
 @pytest.fixture
@@ -34,7 +35,7 @@ def codegen_9201(monkeypatch, assert_golden):
         with monkeypatch.context() as patch:
             patch.setenv("PYPTOPRO_JIT_ARCH", str(arch))
             patch.setattr(jit_module, "_codegen_target_cce", checked)
-            results = jit_module._parse_and_codegen_targets(kernel_def, arch, "")
+            results = capture_codegen_targets(kernel_def, arch, "")
         assert captured == [target for target, result in zip(("cube", "vector"), results) if result is not None]
         return results
 

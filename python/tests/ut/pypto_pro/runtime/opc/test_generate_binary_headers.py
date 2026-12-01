@@ -19,7 +19,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from asc_op_compile_base.asc_op_compiler.ascendc_constants import KernelMetaType
-from pypto_pro._errors import InvalidArgument
+from pypto_pro._errors import InvalidArgument, NotSupported
 import pypto_pro.language as pl
 from pypto_pro.runtime.opc.pypto_compile import (
     _build_compile_info,
@@ -300,3 +300,17 @@ def test_load_kernel_requires_exactly_one_jit_kernel(tmp_path, kernel_count):
 
     with pytest.raises(InvalidArgument, match=rf"exactly one @pl.jit kernel, found {kernel_count}"):
         _load_kernel(str(kernel_file))
+
+
+def test_prepare_binary_headers_rejects_sanitizer(tmp_path):
+    kernel_file = tmp_path / "kernel.py"
+    kernel_file.write_text(
+        "import pypto_pro.language as pl\n"
+        "@pl.jit(sanitizer=True)\n"
+        "def kernel(x: pl.Ptr[pl.DT_FP16]):\n"
+        "    pass\n",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(NotSupported, match="binary delivery does not support sanitizer=True"):
+        prepare_binary_headers(str(kernel_file))

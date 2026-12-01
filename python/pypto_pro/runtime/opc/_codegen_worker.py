@@ -41,16 +41,12 @@ def _initialize(request):
 
 
 def _generate(task):
-    from pypto_pro.runtime.jit import _codegen
+    from pypto_pro.runtime.jit import _codegen, _parse_ir
 
     packed, concrete = task
-    cg = _codegen(
-        _KERNEL.to_kernel_def(concrete, _DTYPE_CONSTS),
-        _ARCH,
-        clean_up=False,
-        tilingkey_packed=packed,
-        out_dir=str(Path(_OUTPUT_DIR, f"_cg_tk_{packed}")),
-    )
+    build_dir = str(Path(_OUTPUT_DIR, f"_cg_tk_{packed}"))
+    prepared = _parse_ir(_KERNEL, _ARCH, concrete, datatype_consts=_DTYPE_CONSTS, build_dir=build_dir)
+    cg = _codegen(prepared)
     if cg is None:
         raise RuntimeError("codegen returned no result")
     # Only plain metadata crosses the process boundary; IR and DataType

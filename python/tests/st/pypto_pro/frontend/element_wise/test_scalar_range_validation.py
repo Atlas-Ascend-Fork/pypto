@@ -34,6 +34,7 @@ Requires an Ascend 950 (3510) device; skips otherwise.
 """
 
 import os
+from tempfile import TemporaryDirectory
 
 from pypto_pro import ir
 from pypto_pro._errors import OutOfRange
@@ -77,10 +78,11 @@ def _run(kernel, *args, **kwargs):
 
 
 def _compile_to_cce(kernel) -> str:
-    from pypto_pro.runtime.jit import _assemble_cv_source, _parse_and_codegen_targets, get_current_arch
+    from pypto_pro.runtime.jit import _codegen, _parse_ir, get_current_arch
 
-    cube, vector = _parse_and_codegen_targets(kernel.to_kernel_def(), get_current_arch(), "")
-    return _assemble_cv_source(cube, vector).content
+    with TemporaryDirectory() as build_dir:
+        prepared = _parse_ir(kernel, arch=get_current_arch(), build_dir=build_dir)
+        return _codegen(prepared).content
 
 
 def _walk_stmts(stmt):

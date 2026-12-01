@@ -19,6 +19,7 @@ from pypto_pro.language import Vf as vf  # noqa: N813
 from pypto_pro.language.parser._ast_parser import ASTParser
 from pypto_pro.runtime.platform import NpuArch
 import pytest
+from test_common import capture_codegen_targets
 
 
 def _parse_body(body, closure=None, func_type=ir.FunctionType.SimdTileVF, *, tile_params=False):
@@ -528,7 +529,7 @@ def test_jit_calls_plugin_only_for_target_with_tile_functions(
     monkeypatch.setattr(jit.ir, "PGOVFRun", run_plugin)
     monkeypatch.setattr(jit, "_codegen_target_cce", codegen)
     with expect_pgo_vf(required=expected):
-        cube, vector = jit._parse_and_codegen_targets(_kernel(mode, called), NpuArch.DAV_3510, "")
+        cube, vector = capture_codegen_targets(_kernel(mode, called), NpuArch.DAV_3510, "")
         assert cube is None
         assert vector is not None
     assert codegen_targets == ([] if expected and not pgo_vf_available else [ir.SectionKind.Vector])

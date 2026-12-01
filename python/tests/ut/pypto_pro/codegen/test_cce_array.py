@@ -11,12 +11,13 @@
 
 import pypto_pro.language as pl
 from pypto_pro.runtime.platform import NpuArch
+from test_common import capture_codegen_targets
 
 
 def _compile_to_cce(kernel) -> str:
-    from pypto_pro.runtime.jit import _assemble_cv_source, _parse_and_codegen_targets
+    from pypto_pro.runtime.jit import _assemble_cv_source
 
-    cube, vector = _parse_and_codegen_targets(kernel.to_kernel_def(), NpuArch.DAV_3510, "")
+    cube, vector = capture_codegen_targets(kernel.to_kernel_def(), NpuArch.DAV_3510, "")
     return _assemble_cv_source(cube, vector).content
 
 

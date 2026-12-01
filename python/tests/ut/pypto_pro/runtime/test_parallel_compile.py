@@ -20,7 +20,7 @@ import pytest
 _FAKE_JIT = """
 import sys
 from pathlib import Path
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 
 
 def record(event):
@@ -36,13 +36,15 @@ class CompiledKernel:
 class Kernel:
     compiled = None
 
-    def _compile_variant(self, *args):
+    def _compile_variant(self, concrete_key, spec, bound_signature):
         record("compile")
         self.compiled = CompiledKernel()
         return self.compiled
 
     def __call__(self):
-        compiled = self.compiled or self._compile_variant(None, (None, None, None, 0), (), ())
+        compiled = self.compiled or self._compile_variant(
+            None, (None, None, None, 0), SimpleNamespace(static_signature=())
+        )
         return jit._launch(compiled)
 
 

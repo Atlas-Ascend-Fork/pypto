@@ -13,11 +13,11 @@ from pypto_pro.language.parser._ast_parser import ASTParser
 from pypto_pro.runtime.jit import (
     _add_kernel_header,
     _assemble_cv_source,
-    _parse_and_codegen_targets,
     _write_codegen_artifacts,
 )
 from pypto_pro.runtime.platform import NpuArch
 import pytest
+from test_common import capture_codegen_targets
 
 
 @pl.pipeline.stage
@@ -48,7 +48,7 @@ def stamped_kernel(flag: pl.DT_INT32):
 
 
 def generate(tmp_path, kernel=stamped_kernel, arch=NpuArch.DAV_3510):
-    return _assemble_cv_source(*_parse_and_codegen_targets(kernel.to_kernel_def(), arch, str(tmp_path)))
+    return _assemble_cv_source(*capture_codegen_targets(kernel.to_kernel_def(), arch, str(tmp_path)))
 
 
 @pytest.fixture
@@ -258,7 +258,7 @@ def test_compile_time_id_expression_and_reparse(tmp_path):
 
     kernel_def = constant.to_kernel_def()
     for _ in range(2):
-        result = _assemble_cv_source(*_parse_and_codegen_targets(kernel_def, NpuArch.DAV_3510, str(tmp_path)))
+        result = _assemble_cv_source(*capture_codegen_targets(kernel_def, NpuArch.DAV_3510, str(tmp_path)))
         assert 'mark_stamp<PIPE_S, 3>' in result.content
 
 

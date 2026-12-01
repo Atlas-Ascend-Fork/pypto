@@ -8,13 +8,16 @@
 # INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY, OR FITNESS FOR A PARTICULAR PURPOSE.
 # See LICENSE in the root of the software repository for the full text of the License.
 # -----------------------------------------------------------------------------------------------------------
+import json
+from pathlib import Path
+
 from pypto_pro._errors import InvalidType
 import pypto_pro.language as pl
-from pypto_pro.runtime.jit import _validate_datatype_key
+from pypto_pro.runtime.jit import _codegen, _parse_ir, _validate_datatype_key
 from pypto_pro.runtime.tilingkey import TilingKeyField
 import pytest
 
-from pypto.pypto_impl import ir
+from pypto.pypto_impl import NpuArch, ir
 
 
 def _parse_launch_key(kernel, key):
@@ -78,3 +81,31 @@ def test_datatype_shared_variable_requires_matching_dtypes():
             kernel.datatype_schema,
             {"x": pl.DT_FP16, "y": pl.DT_BF16},
         )
+
+
+def test_parse_ir_prepares_specialized_build_dir(tmp_path, monkeypatch):
+    class TK:
+        Mode = TilingKeyField(bits=1, values=[2, 4])
+
+    @pl.jit(tiling_key=TK, datatype={"x": "x_dtype"})
+    def kernel(x: pl.Ptr[pl.DT_UINT8]):
+        with pl.section_vector():
+            if x_dtype == pl.DT_FP16:  # noqa: F821
+                tmp: pl.DT_INT64 = Mode  # noqa: F821, F841
+
+    monkeypatch.setenv("ASCEND_WORK_PATH", str(tmp_path))
+    key = {"Mode": 4}
+    _, dtype_consts, dtype_metadata, dtype_hash = kernel._resolve_spec_identity(key, {"x": pl.DT_FP16})
+    prepared = _parse_ir(kernel, NpuArch.DAV_3510, key, datatype_consts=dtype_consts)
+
+    assert set(prepared.programs) == {ir.SectionKind.Vector}
+    build_dir = Path(prepared.build_dir)
+    assert build_dir.is_dir() and tmp_path in build_dir.parents
+    assert build_dir.name == "tk_1"
+    assert build_dir.parent.name == f"dt_{dtype_hash}"
+    assert json.loads((build_dir.parent / "datatype.json").read_text(encoding="utf-8")) == dtype_metadata
+    assert not (build_dir / "kernel.cpp").exists()
+
+    result = _codegen(prepared)
+    assert result.build_dir == prepared.build_dir
+    assert (build_dir / "kernel.cpp").is_file()
