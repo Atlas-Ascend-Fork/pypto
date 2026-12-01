@@ -130,7 +130,7 @@ void ForBlockManager::PrintSetAddrSingle(std::ostringstream& os, const std::stri
 void ForBlockManager::PrintTileOps(std::ostringstream& os) const
 {
     for (const auto& tileOp : opList_) {
-        CODEGEN_LOGI("tileOp is : %s", tileOp.c_str());
+        CODEGEN_LOGD("Loop tile op: %s", EscapeCodegenLogNewlines(tileOp).c_str());
         PrintIndent(os, MAX_LOOP_DEPTH + 1);
         os << tileOp;
     }

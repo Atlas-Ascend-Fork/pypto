@@ -20,6 +20,7 @@
 #include <fstream>
 #include <map>
 
+#include "codegen/utils/codegen_utils.h"
 #include "codegen/utils/parallel_execute.h"
 #include "codegen_op_npu.h"
 #include "utils/file_utils.h"
@@ -460,7 +461,7 @@ std::string CodeGenNPU::PrepareCmd(const CompileInfo& compileInfo, const std::st
 
     std::string compileCmd = oss.str();
 
-    CODEGEN_LOGI_FULL("compile kernel...\n%s", compileCmd.c_str());
+    CODEGEN_LOGI_FULL("Compile kernel: %s", EscapeCodegenLogNewlines(compileCmd).c_str());
     return compileCmd;
 }
 
@@ -629,7 +630,7 @@ void CodeGenNPU::GenAlloc(const std::shared_ptr<SymbolManager>& sm, BufferType b
 void CodeGenNPU::CompileCode(const std::string& compileCmd) const
 {
     if (config::GetHostOption<int64_t>(COMPILE_STAGE) == CS_CODEGEN_INSTRUCTION) {
-        CODEGEN_LOGI("Compile stage terminates after codegen instruction.");
+        CODEGEN_LOGI("%s: Compile stage terminates after codegen instruction.", __func__);
         return;
     }
     int ret = DoCompileCmd(compileCmd);
@@ -827,8 +828,8 @@ int CodeGenNPU::DoCompileCmd(const std::string& compileCmd) const
         ret = std::system(compileCmd.c_str());
     }
     if (ret != 0) {
-        CODEGEN_LOGE(CmpCodeErr::COMPILE_CODE_FAILED, "kernel compilation failed, ret = %d\ncompile cmd is:\n %s", ret,
-                     compileCmd.c_str());
+        CODEGEN_LOGE(CmpCodeErr::COMPILE_CODE_FAILED, "Kernel compilation failed, ret = %d, command: %s", ret,
+                     EscapeCodegenLogNewlines(compileCmd).c_str());
     }
     return ret;
 }
@@ -967,7 +968,7 @@ void CodeGenNPU::GenerateMakefile(const std::string& makefilePath) const
 void CodeGenNPU::ExecuteParallelCompile(const Function& topFunc)
 {
     if (config::GetHostOption<int64_t>(COMPILE_STAGE) == CS_CODEGEN_INSTRUCTION) {
-        CODEGEN_LOGI("Compile stage terminates after codegen instruction.");
+        CODEGEN_LOGI("%s: Compile stage terminates after codegen instruction.", __func__);
         return;
     }
 

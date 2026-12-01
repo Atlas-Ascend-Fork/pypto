@@ -33,6 +33,8 @@
 namespace npu::tile_fwk {
 constexpr int COMMENT_PREFIX_LENGTH = 2;
 
+std::string EscapeCodegenLogNewlines(const std::string& text);
+
 template <typename T>
 inline void FillVecWithDummyInHead(std::vector<T>& input, unsigned padNum, T dummy)
 {

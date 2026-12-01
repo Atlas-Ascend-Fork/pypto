@@ -158,13 +158,12 @@ void CodeGenCloudNPU::GenFuncBodyImpl(Function& subFunc, Function& topFunc, std:
     std::string tileOpSourceRegion;
     tileOpSourceRegion.reserve(CODE_RESERVED_SIZE);
     for (const auto& op : operationList) {
-        CODEGEN_LOGI("======================== Op CodeGenNPU Start ========================\nGen OP IS: %s",
-                     op.Dump().c_str());
+        CODEGEN_LOGD_FULL("Start codegen for op %d: %s", op.GetOpMagic(), EscapeCodegenLogNewlines(op.Dump()).c_str());
         // Skip ops (VIEW/RESHAPE/ALLOC/...) emit no TileOp, but may carry needAlloc on
         // in/out tensors; still register symbols before ignoring instruction codegen.
         GenAllocForLocalBuffer(op, symbolMgr);
         if (SKIP_OPCODE_FOR_CODEGEN.find(op.GetOpcode()) != SKIP_OPCODE_FOR_CODEGEN.end()) {
-            CODEGEN_LOGI("ignore this op\n------------------------ Op CodeGenNPU Finish -----------------------");
+            CODEGEN_LOGD("Skip instruction codegen for op %d", op.GetOpMagic());
             continue;
         }
 
@@ -187,7 +186,7 @@ void CodeGenCloudNPU::GenFuncBodyImpl(Function& subFunc, Function& topFunc, std:
 
         tileOpSourceRegion.append(symbolMgr->GenNewTileTensorDefs());
         tileOpSourceRegion.append(tileOpSourceCode);
-        CODEGEN_LOGI("------------------------ Op CodeGenNPU Finish -----------------------");
+        CODEGEN_LOGD("Finish codegen for op %d", op.GetOpMagic());
     }
 
     std::ostringstream preamble;
