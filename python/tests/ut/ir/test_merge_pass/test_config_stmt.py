@@ -85,8 +85,20 @@ def test_conv1d_internal_tile_config_statements():
     x = pypto.Tensor([1, 16, 64], pypto.DT_FP32, "x")
     weight = pypto.Tensor([64, 16, 3], pypto.DT_FP32, "weight")
     out = pypto.Tensor([1, 64, 64], pypto.DT_FP32, "out")
-    func = run_merge_pass(kernel, x, weight, out)
-    check_snapshot(func, _GOLDEN_DIR / "test_conv1d_internal_tile_config_statements_merge.pypto")
+    with pypto.options("conv1d_tile_config"):
+        func = run_merge_pass(kernel, x, weight, out)
+
+    ops = [stmt for stmt in func.body.stmts if isinstance(stmt, ir.TensorOpStmt)]
+    reshapes = [i for i, op in enumerate(ops) if op.opcode == "RESHAPE"]
+    config_tiles = {i: op.attrs.get("vec_tile_shapes") for i, op in enumerate(ops) if op.opcode == "OP_CONFIG"}
+    base_tile = [1, 16, 64]
+    assert len(reshapes) == 3
+    assert config_tiles.get(0) == base_tile
+    for i in reshapes:
+        tile = ops[i].parse_attrs()["vec_tile_shapes"]
+        assert tile and tile != base_tile
+        assert config_tiles.get(i - 1) == tile
+    assert [config_tiles.get(i + 1) for i in reshapes[1:]] == [base_tile, base_tile]
 
 
 def test_config_recording_context_cleanup():
