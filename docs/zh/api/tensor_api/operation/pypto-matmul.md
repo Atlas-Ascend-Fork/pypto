@@ -153,9 +153,12 @@ matmul(input, mat2, out_dtype, *, a_trans = False, b_trans = False, c_matrix_nz 
 
 | input | mat2 | out_dtype | bias_tensor |
 |:------|:-----|:----------|:------------|
-| DT_FP16 | DT_FP16 | DT_FP16 | DT_FP16|
+| DT_FP16 | DT_FP16 | DT_FP16 | DT_FP16 |
 | DT_INT8 | DT_INT8 | DT_INT32 | DT_INT32 |
-
+| DT_FP16 | DT_FP16 | DT_INT8 | DT_FP16 |
+| DT_INT8 | DT_INT8 | DT_FP16 | DT_INT32 |
+| DT_INT8 | DT_INT8 | DT_INT8 | DT_INT32 |
+- out_dtype为DT_INT8（量化）或DT_INT8输入且out_dtype为DT_FP16（反量化）的场景需通过extend_params传入scale_tensor。
 <!-- end id14 -->
 
 ## 调用示例
