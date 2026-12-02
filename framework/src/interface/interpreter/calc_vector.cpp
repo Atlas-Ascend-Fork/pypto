@@ -978,7 +978,7 @@ REGISTER_CALC_OP(OP_QUANT_MX, Opcode::OP_QUANT_MX, ExecuteOpQuantMX);
 void ExecuteOpQuantHiF4(ExecuteOperationContext* ctx)
 {
     ASSERT(ExecuteOperationScene::CTX_INPUT_COUNT_MISMATCH, ctx->ioperandDataViewList->size() == 1);
-    ASSERT(ExecuteOperationScene::CTX_OUTPUT_COUNT_MISMATCH, ctx->ooperandInplaceDataViewList->size() == 3);
+    ASSERT(ExecuteOperationScene::CTX_OUTPUT_COUNT_MISMATCH, ctx->ooperandInplaceDataViewList->size() == 0x3);
     int64_t scaleAlg = 0;
     ASSERT(ExecuteOperationScene::RUNTIME_EXCEPTION, ctx->op->GetAttr(OpAttributeKey::hif4ScaleAlg, scaleAlg))
         << "QuantHiF4 missing required attribute: " << OpAttributeKey::hif4ScaleAlg;
@@ -1016,8 +1016,8 @@ REGISTER_CALC_OP(OP_MOVE_UB_TO_UB, Opcode::OP_MOVE_UB_TO_UB, ExecuteOpMoveUbToUb
 
 void ExecuteOpDivMod(ExecuteOperationContext* ctx)
 {
-    ASSERT(ExecuteOperationScene::CTX_INPUT_COUNT_MISMATCH, ctx->ioperandDataViewList->size() == 2);
-    ASSERT(ExecuteOperationScene::CTX_OUTPUT_COUNT_MISMATCH, ctx->ooperandInplaceDataViewList->size() >= 2);
+    ASSERT(ExecuteOperationScene::CTX_INPUT_COUNT_MISMATCH, ctx->ioperandDataViewList->size() == 0x2);
+    ASSERT(ExecuteOperationScene::CTX_OUTPUT_COUNT_MISMATCH, ctx->ooperandInplaceDataViewList->size() >= 0x2);
     auto quotient = ctx->ooperandInplaceDataViewList->at(0);
     auto remainder = ctx->ooperandInplaceDataViewList->at(1);
     auto dividend = ctx->ioperandDataViewList->at(0);

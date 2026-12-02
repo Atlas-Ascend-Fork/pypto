@@ -94,7 +94,7 @@ struct FunctionIODataPair {
                 << ", incastCount=" << src.incastDataViewList.size();
             if (storageDeepCopyDict.count(storage) == 0) {
                 size_t availKB = GetHostMemAvailableKB();
-                ASSERT(ControlFlowScene::FUNC_CAPTURE_ALLOC_FAILED, availKB >= storage->size() / 1024 + kMemReserveKB)
+                ASSERT(ControlFlowScene::FUNC_CAPTURE_ALLOC_FAILED, availKB >= storage->size() / 0x400 + kMemReserveKB)
                     << "Insufficient host memory before capture deep copy: castList=incast"
                     << ", tensorIndex=" << k << ", copyingBytes=" << storage->size() << ", memAvailableKB=" << availKB
                     << ", memReserveKB=" << kMemReserveKB << ", incastCount=" << src.incastDataViewList.size()
