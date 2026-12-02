@@ -1129,6 +1129,21 @@ TEST_F(AssignMemoryTypeTest, AssembleAlignmentPreservesRankAndDynamicShapeHandli
     EXPECT_FALSE(aligned);
 }
 
+TEST_F(AssignMemoryTypeTest, SliceAlignmentTreatsDynamicRawShapeAsUnaligned)
+{
+    ComputationalGraphBuilder G;
+    ASSERT_TRUE(G.AddTensor(DT_FP32, Shape{NUM_8, -1}, MemoryType::MEM_UB, "input"));
+    ASSERT_TRUE(G.AddTensor(DT_FP32, Shape{1, 1}, MemoryType::MEM_UB, "output"));
+    ASSERT_TRUE(G.AddOp(Opcode::OP_SLICE, {"input"}, {"output"}, "slice"));
+    auto* slice = G.GetOp("slice");
+    slice->SetOpAttribute(std::make_shared<ViewOpAttribute>(Offset{1, 1}));
+
+    AssignMemoryType pass;
+    bool aligned = true;
+    EXPECT_EQ(pass.IsSliceFromOffsetAligned(*slice, G.GetTensor("input"), aligned), SUCCESS);
+    EXPECT_FALSE(aligned);
+}
+
 TEST_F(AssignMemoryTypeTest, UnalignedHighRankContractPreservesDdrRequirement)
 {
     for (size_t rank : {6U, 7U}) {
@@ -4016,6 +4031,40 @@ TEST_F(AssignMemoryTypeTest, SplitReshapeParallelUbSliceAvoidsDdrRoundTrip)
             EXPECT_NE(tensor->GetMemoryTypeOriginal(), MemoryType::MEM_DEVICE_DDR);
         }
     }
+}
+
+// 计算图（FP32）：
+// tile[128,1](L0C) --CONTRACT--> assembled[128,1](DDR) --RESHAPE--> reshaped[1,128] --SLICE(0,0)--> main_out[1,128](UB)
+//                                      `--SLICE(127,0)--> parallel_out[1,1](UB)
+// parallel slice 的线性偏移为 127 个元素（508 字节），未满足 32 字节对齐，因此 assembled 保留 DDR copy-out。
+TEST_F(AssignMemoryTypeTest, SplitReshapeWithUnalignedParallelSliceKeepsDdrCopyOut)
+{
+    Platform::Instance().GetSoc().SetNPUArch(NPUArch::DAV_3510);
+    ComputationalGraphBuilder G;
+    const Shape inputShape{128, 1};
+    const Shape outputShape{1, 128};
+    ASSERT_TRUE(G.AddTensor(DT_FP32, inputShape, MemoryType::MEM_L0C, "tile"));
+    ASSERT_TRUE(G.AddTensor(DT_FP32, inputShape, MemoryType::MEM_UNKNOWN, "assembled"));
+    ASSERT_TRUE(G.AddTensor(DT_FP32, outputShape, MemoryType::MEM_UNKNOWN, "reshaped"));
+    ASSERT_TRUE(G.AddTensor(DT_FP32, outputShape, MemoryType::MEM_UB, "main_out"));
+    ASSERT_TRUE(G.AddTensor(DT_FP32, Shape{1, 1}, MemoryType::MEM_UB, "parallel_out"));
+    ASSERT_TRUE(G.AddOp(Opcode::OP_CONTRACT, {"tile"}, {"assembled"}, "contract"));
+    G.GetOp("contract")->SetOpAttribute(std::make_shared<AssembleOpAttribute>(MemoryType::MEM_L0C, Offset{0, 0}));
+    ASSERT_TRUE(G.AddOp(Opcode::OP_RESHAPE, {"assembled"}, {"reshaped"}, "reshape"));
+    ASSERT_TRUE(G.AddOp(Opcode::OP_SLICE, {"reshaped"}, {"main_out"}, "main_slice"));
+    G.GetOp("main_slice")->SetOpAttribute(std::make_shared<ViewOpAttribute>(Offset{0, 0}, MemoryType::MEM_UB));
+    ASSERT_TRUE(G.AddOp(Opcode::OP_SLICE, {"assembled"}, {"parallel_out"}, "parallel_slice"));
+    auto& parallelSlice = *G.GetOp("parallel_slice");
+    parallelSlice.SetOpAttribute(std::make_shared<ViewOpAttribute>(Offset{127, 0}, MemoryType::MEM_UB));
+
+    AssignMemoryType pass;
+    ASSERT_EQ(pass.RunOnFunction(*G.GetFunction()), SUCCESS);
+    ASSERT_EQ(pass.PostCheck(*G.GetFunction()), SUCCESS);
+    auto assembled = G.GetTensor("assembled");
+    EXPECT_EQ(assembled->GetMemoryTypeOriginal(), MemoryType::MEM_DEVICE_DDR);
+    EXPECT_EQ(parallelSlice.iOperand.front(), assembled);
+    EXPECT_EQ(parallelSlice.GetOpcode(), Opcode::OP_SLICE);
+    EXPECT_EQ(assembled->GetConsumers().size(), 2U);
 }
 
 TEST_F(AssignMemoryTypeTest, SplitReshapeSkipsBatchMatmulUbRetention)
