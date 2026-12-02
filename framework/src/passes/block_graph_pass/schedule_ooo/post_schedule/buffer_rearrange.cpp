@@ -181,7 +181,7 @@ void GroupBubbles(std::vector<std::pair<size_t, size_t>>& bubbleGroups, size_t s
         if (start + 1 >= end) { // 至少要选中两个气泡作为一组
             APASS_LOG_WARN_F(Elements::Tensor,
                              "Rearrange buffer unexpected result: only choose one bubble for rearrange.");
-            APASS_LOG_WARN_F(Elements::Tensor, "sizeNeeded : %zu.", sizeNeeded);
+            APASS_LOG_WARN_F(Elements::Tensor, "sizeNeeded: %zu bytes.", sizeNeeded);
             failed = true;
             break;
         }

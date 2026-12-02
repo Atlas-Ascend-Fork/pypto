@@ -36,6 +36,7 @@
 #include "passes/block_graph_pass/schedule_ooo/post_schedule/buffer_rearrange.h"
 #include "passes/block_graph_pass/schedule_ooo/post_schedule/spill_engine.h"
 #include "passes/block_graph_pass/schedule_ooo/pre_schedule/cluster_list_sort.h"
+#include "passes/block_graph_pass/schedule_ooo/pre_schedule/latency_estimator.h"
 #include "passes/block_graph_pass/schedule_ooo/pre_schedule/core_assign.h"
 #include "passes/block_graph_pass/schedule_ooo/pre_schedule/prior_dfs_sort.h"
 #include "passes/block_graph_pass/schedule_ooo/pre_schedule/task_splitter.h"
@@ -5759,3 +5760,179 @@ TEST_F(ScheduleOoOTest, FinalizeSingleSideSpillInsufficientSpace)
 }
 
 } // namespace npu::tile_fwk
+
+namespace npu {
+namespace tile_fwk {
+
+// 覆盖 OoOScheduleChecker::PostCheckLocalTensor 的内存区间小于 tensor 大小日志分支
+TEST_F(ScheduleOoOTest, PostCheckLocalTensorReportsRangeSmallerThanTensorSize)
+{
+    auto t = npu::tile_fwk::IRBuilder().CreateTensorVar(DT_FP32, std::vector<int64_t>{16, 16},
+                                                        CreateTestConstIntVector({16, 16}));
+    t->SetMemoryTypeOriginal(MemoryType::MEM_UB);
+    t->memoryrange.start = 0;
+    t->memoryrange.end = 100; // tensor 大小为 16*16*4=1024, 大于 100
+
+    OoOScheduleChecker checker;
+    EXPECT_FALSE(checker.PostCheckLocalTensor(t, 0));
+
+    // 正常场景: 内存区间足够
+    t->memoryrange.start = 0;
+    t->memoryrange.end = 2048;
+    EXPECT_TRUE(checker.PostCheckLocalTensor(t, 0));
+}
+
+// 覆盖 UnionIndexOutcastOps 的 memId 未初始化告警分支
+TEST_F(ScheduleOoOTest, UnionIndexOutcastReportsUninitializedMemId)
+{
+    ComputationalGraphBuilder subGraph;
+    ASSERT_TRUE(subGraph.AddTensors(DataType::DT_FP32, {256, 256}, {"t1", "t2"}));
+    ASSERT_TRUE(subGraph.AddOps({Opcode::OP_INDEX_OUTCAST}, {{"t1"}}, {{"t2"}}, {"outcast"}, true));
+    Operation* outcastOp = subGraph.GetOp("outcast");
+    ASSERT_NE(outcastOp, nullptr);
+    // memId 未初始化(负值)
+    outcastOp->GetOOperands()[0]->memoryrange.memId = -1;
+
+    TaskSplitter splitter;
+    splitter.opList_ = subGraph.GetFunction()->Operations(false).DuplicatedOpList();
+    splitter.opCoreTypes_.assign(splitter.opList_.size(), ScheduleCoreType::AIC);
+    DSUWithOrder dsu(static_cast<int>(splitter.opList_.size()));
+    splitter.UnionIndexOutcastOps(dsu);
+}
+
+// 覆盖 UnionIndexOutcastOps 的不同核类型跳过合并告警分支
+TEST_F(ScheduleOoOTest, UnionIndexOutcastReportsDifferentCoreTypes)
+{
+    ComputationalGraphBuilder subGraph;
+    ASSERT_TRUE(subGraph.AddTensors(DataType::DT_FP32, {256, 256}, {"t1", "t2", "t3"}));
+    ASSERT_TRUE(subGraph.AddOps({Opcode::OP_INDEX_OUTCAST, Opcode::OP_INDEX_OUTCAST}, {{"t1"}, {"t1"}},
+                                {{"t2"}, {"t3"}}, {"outcast1", "outcast2"}, true));
+    Operation* outcast1 = subGraph.GetOp("outcast1");
+    Operation* outcast2 = subGraph.GetOp("outcast2");
+    ASSERT_NE(outcast1, nullptr);
+    ASSERT_NE(outcast2, nullptr);
+    // 同一 memId 但不同核类型
+    outcast1->GetOOperands()[0]->memoryrange.memId = 5;
+    outcast2->GetOOperands()[0]->memoryrange.memId = 5;
+
+    TaskSplitter splitter;
+    splitter.opList_ = subGraph.GetFunction()->Operations(false).DuplicatedOpList();
+    splitter.opCoreTypes_ = {ScheduleCoreType::AIC, ScheduleCoreType::AIV};
+    DSUWithOrder dsu(static_cast<int>(splitter.opList_.size()));
+    splitter.UnionIndexOutcastOps(dsu);
+}
+
+// 覆盖 PropagateAtomicScopeToReshape 的 prod/cons 继承调试日志分支
+TEST_F(ScheduleOoOTest, PropagateAtomicScopeToReshapeLogsInheritance)
+{
+    // producer 分支: 原子 scope op -> RESHAPE
+    {
+        ComputationalGraphBuilder subGraph;
+        ASSERT_TRUE(subGraph.AddTensors(DataType::DT_FP32, {256, 256}, {"t1", "t2", "t3"}));
+        ASSERT_TRUE(subGraph.AddOps({Opcode::OP_ADDS, Opcode::OP_RESHAPE}, {{"t1"}, {"t2"}}, {{"t2"}, {"t3"}},
+                                    {"atomic_src", "reshape"}, true));
+        subGraph.GetOp("atomic_src")->SetAtomicScopeId(1);
+        subGraph.GetOp("reshape")->SetAtomicScopeId(-1);
+
+        TaskSplitter splitter;
+        splitter.opList_ = subGraph.GetFunction()->Operations(false).DuplicatedOpList();
+        splitter.BuildOpGraph();
+        splitter.PropagateAtomicScopeToReshape();
+        EXPECT_EQ(subGraph.GetOp("reshape")->GetAtomicScopeId(), 1);
+    }
+    // consumer 分支: RESHAPE -> 原子 scope op
+    {
+        ComputationalGraphBuilder subGraph;
+        ASSERT_TRUE(subGraph.AddTensors(DataType::DT_FP32, {256, 256}, {"t1", "t2", "t3"}));
+        ASSERT_TRUE(subGraph.AddOps({Opcode::OP_RESHAPE, Opcode::OP_ADDS}, {{"t1"}, {"t2"}}, {{"t2"}, {"t3"}},
+                                    {"reshape", "atomic_dst"}, true));
+        subGraph.GetOp("reshape")->SetAtomicScopeId(-1);
+        subGraph.GetOp("atomic_dst")->SetAtomicScopeId(2);
+
+        TaskSplitter splitter;
+        splitter.opList_ = subGraph.GetFunction()->Operations(false).DuplicatedOpList();
+        splitter.BuildOpGraph();
+        splitter.PropagateAtomicScopeToReshape();
+        EXPECT_EQ(subGraph.GetOp("reshape")->GetAtomicScopeId(), 2);
+    }
+}
+
+// 覆盖 SpillEngine::UpdateRemainMemid 的 bufRefCount 缺失日志分支
+TEST_F(ScheduleOoOTest, UpdateRemainMemidReportsMissingBufRefCount)
+{
+    auto function = std::make_shared<Function>(Program::GetInstance(), "SpillBufRefMissing", "SpillBufRefMissing",
+                                               nullptr);
+    ScheduleState state;
+    SpillEngine engine(state, *function);
+    std::vector<Operation*> remapped;
+    SpillContext ctx;
+    ErrorManager::Instance().OutputErrorMessage(true);
+    EXPECT_EQ(engine.UpdateRemainMemid(3, 4, remapped, ctx), FAILED);
+    std::string errMsg;
+    EXPECT_TRUE(ErrorManager::Instance().GetFirstErrorMessage(errMsg));
+    EXPECT_NE(errMsg.find("UpdateRemainMemid: bufRefCount cannot find Tensor[3]."), std::string::npos);
+    ErrorManager::Instance().OutputErrorMessage(true);
+}
+
+// 覆盖 LatencyEstimator::FreeBuffer 的释放后内存水位越界日志分支
+TEST_F(ScheduleOoOTest, LatencyFreeBufferReportsCurrentSizeOutOfRange)
+{
+    ComputationalGraphBuilder subGraph;
+    ASSERT_TRUE(subGraph.AddTensors(DataType::DT_FP32, {256, 256}, {"t1", "t2"}));
+    ASSERT_TRUE(subGraph.AddOps({Opcode::OP_ADD}, {{"t1"}}, {{"t2"}}, {"op"}, true));
+    Operation* op = subGraph.GetOp("op");
+    ASSERT_NE(op, nullptr);
+    auto oTensor = op->GetOOperands()[0];
+    oTensor->SetMemoryTypeOriginal(MemoryType::MEM_UB);
+    oTensor->memoryrange.memId = 1;
+
+    LatencyEstimator estimator;
+    auto buffer = std::make_shared<LocalBuffer>(1, 100, 0, MemoryType::MEM_UB);
+    estimator.state_.localBufferMap[1] = buffer;
+    // DelBufRefCount 先减 1, 从 1 减到 0 才会走释放路径
+    estimator.state_.bufRefCount[1] = 1;
+    // 释放后水位超过上限: 1000 + 100 > 1000
+    estimator.state_.localMemSize[MemoryType::MEM_UB] = 1000;
+    estimator.state_.localMemoryCurrentSize[MemoryType::MEM_UB] = 1000;
+
+    ErrorManager::Instance().OutputErrorMessage(true);
+    EXPECT_EQ(estimator.FreeBuffer(op), FAILED);
+    std::string errMsg;
+    EXPECT_TRUE(ErrorManager::Instance().GetFirstErrorMessage(errMsg));
+    EXPECT_NE(errMsg.find("Free tensor [1] failed: currentSize=1100 B, valid range=[0, 1000] B."), std::string::npos);
+    ErrorManager::Instance().OutputErrorMessage(true);
+}
+
+// 覆盖 LatencyEstimator::ExecuteAllocIssue 的分配后内存水位越界日志分支
+TEST_F(ScheduleOoOTest, LatencyExecuteAllocIssueReportsCurrentSizeOutOfRange)
+{
+    ComputationalGraphBuilder subGraph;
+    ASSERT_TRUE(subGraph.AddTensors(DataType::DT_FP32, {256, 256}, {"t1", "t2"}));
+    ASSERT_TRUE(subGraph.AddOps({Opcode::OP_UB_ALLOC}, {{"t1"}}, {{"t2"}}, {"alloc"}, true));
+    Operation* op = subGraph.GetOp("alloc");
+    ASSERT_NE(op, nullptr);
+    auto oTensor = op->GetOOperands()[0];
+    oTensor->SetMemoryTypeOriginal(MemoryType::MEM_UB);
+    oTensor->memoryrange.memId = 1;
+
+    LatencyEstimator estimator;
+    auto buffer = std::make_shared<LocalBuffer>(1, 100, 0, MemoryType::MEM_UB);
+    estimator.state_.localBufferMap[1] = buffer;
+    // 当前水位已超上限, 分配后仍超上限
+    estimator.state_.localMemSize[MemoryType::MEM_UB] = 1000;
+    estimator.state_.localMemoryCurrentSize[MemoryType::MEM_UB] = 5000;
+
+    OpQueue pipe;
+    pipe.Insert(op);
+    uint64_t commitCnt = 0;
+    ErrorManager::Instance().OutputErrorMessage(true);
+    EXPECT_EQ(estimator.ExecuteAllocIssue(commitCnt, MemoryType::MEM_UB, pipe), FAILED);
+    std::string errMsg;
+    EXPECT_TRUE(ErrorManager::Instance().GetFirstErrorMessage(errMsg));
+    EXPECT_NE(errMsg.find("Allocate Tensor["), std::string::npos);
+    EXPECT_NE(errMsg.find("valid range=[0, 1000] B."), std::string::npos);
+    ErrorManager::Instance().OutputErrorMessage(true);
+}
+
+} // namespace tile_fwk
+} // namespace npu

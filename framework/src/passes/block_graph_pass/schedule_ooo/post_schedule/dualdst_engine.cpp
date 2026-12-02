@@ -385,7 +385,7 @@ Status DualDstEngine::GetMatchedAivUbAllocOffset(Operation* allocOp, bool& hasMa
     if (peerRecord.size != static_cast<uint64_t>(buf->size)) {
         APASS_LOG_ERROR_F(
             Elements::Operation,
-            "AIV UB alloc alignment size mismatch before alloc %s. Current memId: %d, size: %lu; peer {%s}.",
+            "AIV UB alloc alignment size mismatch before alloc %s. Current memId: %d, size: %lu bytes; peer {%s}.",
             state_.GetOpInfo(allocOp).c_str(), memId, buf->size, FormatAivUbAllocRecord(peerRecord).c_str());
         return FAILED;
     }
@@ -807,13 +807,16 @@ void DualDstEngine::CommitDualDstAlloc(Operation* allocA, const DualDstAllocCtx&
     ctx.bufA->startCycle = state_.clock;
     ctx.bufB->startCycle = state_.clock;
     // dualdst 会同时在两个 UB 池分配，两侧各打一条事件。
-    APASS_LOG_DEBUG_F(
-        Elements::Operation, "[pool-evt] alloc clock=%llu cycles core=%d mt=0 memId=%d size=%llu bytes dualdst=A",
-        (unsigned long long)state_.clock, static_cast<int>(ctx.coreA), ctx.memIdA, (unsigned long long)ctx.bufA->size);
-    APASS_LOG_DEBUG_F(
-        Elements::Operation, "[pool-evt] alloc clock=%llu cycles core=%d mt=0 memId=%d size=%llu bytes dualdst=B",
-        (unsigned long long)state_.clock, static_cast<int>(ctx.coreB), ctx.memIdB, (unsigned long long)ctx.bufB->size);
-    APASS_LOG_DEBUG_F(Elements::Operation, "DualDst alloc[%d]: placed memId[%d]/[%d] at offset %lu (size %lu).",
+    APASS_LOG_DEBUG_F(Elements::Operation,
+                      "[pool-evt] alloc clock=%llu cycles core=%d mt=%d memId=%d size=%llu bytes dualdst=A",
+                      (unsigned long long)state_.clock, static_cast<int>(ctx.coreA),
+                      static_cast<int>(MemoryType::MEM_UB), ctx.memIdA, (unsigned long long)ctx.bufA->size);
+    APASS_LOG_DEBUG_F(Elements::Operation,
+                      "[pool-evt] alloc clock=%llu cycles core=%d mt=%d memId=%d size=%llu bytes dualdst=B",
+                      (unsigned long long)state_.clock, static_cast<int>(ctx.coreB),
+                      static_cast<int>(MemoryType::MEM_UB), ctx.memIdB, (unsigned long long)ctx.bufB->size);
+    APASS_LOG_DEBUG_F(Elements::Operation,
+                      "DualDst alloc[%d]: placed memId[%d]/[%d] at offset %lu bytes (size %lu bytes).",
                       allocA->GetOpMagic(), ctx.memIdA, ctx.memIdB, off, ctx.bufA->size);
 }
 
@@ -885,7 +888,7 @@ void DualDstEngine::LogDualDstAllocMiss(Operation* allocA, BufferPool& poolA, Bu
     }
     APASS_LOG_DEBUG_F(
         Elements::Tensor,
-        "[dualdst-debug] DualDst alloc[%d] FindCommonFreeOffset miss: size=%lu, poolA free=%s, poolB free=%s",
+        "[dualdst-debug] DualDst alloc[%d] FindCommonFreeOffset miss: size=%lu bytes, poolA free=%s, poolB free=%s",
         allocA->GetOpMagic(), size, sA.c_str(), sB.c_str());
 }
 
@@ -921,7 +924,8 @@ Status DualDstEngine::RunDualDstFuse(std::vector<Operation*>& opList)
     dualDstL0CDirection_.clear();
     std::vector<DualDstPair> pairs;
     if (IdentifyDualDstPairs(pairs) != SUCCESS) {
-        APASS_LOG_ERROR_F(Elements::Operation, "IdentifyDualDstPairs failed.");
+        APASS_LOG_ERROR_F(Elements::Operation, "IdentifyDualDstPairs failed for %zu ops, %zu pairs identified.",
+                          opList.size(), pairs.size());
         return FAILED;
     }
     if (pairs.empty()) {
@@ -929,7 +933,8 @@ Status DualDstEngine::RunDualDstFuse(std::vector<Operation*>& opList)
         return SUCCESS;
     }
     if (RealignAllocByIso(opList) != SUCCESS) {
-        APASS_LOG_ERROR_F(Elements::Operation, "RealignAllocByIso failed!");
+        APASS_LOG_ERROR_F(Elements::Operation, "RealignAllocByIso failed for %zu ops, %zu pairs.", opList.size(),
+                          pairs.size());
         return FAILED;
     }
     for (size_t i = 0; i < opList.size(); ++i) {
@@ -938,7 +943,7 @@ Status DualDstEngine::RunDualDstFuse(std::vector<Operation*>& opList)
         }
     }
     if (FuseDualDstPairs(pairs) != SUCCESS) {
-        APASS_LOG_ERROR_F(Elements::Operation, "FuseDualDstPairs failed.");
+        APASS_LOG_ERROR_F(Elements::Operation, "FuseDualDstPairs failed for %zu pairs.", pairs.size());
         return FAILED;
     }
     return SUCCESS;

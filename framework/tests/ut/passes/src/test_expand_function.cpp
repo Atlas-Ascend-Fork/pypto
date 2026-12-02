@@ -506,4 +506,17 @@ TEST_F(TestExpandFunction, AssembleWaitsForInplaceIndexAddCompletion)
     }
     EXPECT_EQ(waitingContractCount, 2UL);
 }
+
+// 覆盖 ExpandFunction::ExpandTensorOperations 的空 op 日志分支
+TEST_F(TestExpandFunction, ExpandTensorOperationsReportsNullOperation)
+{
+    auto function = std::make_shared<Function>(Program::GetInstance(), "NullOpExpand", "NullOpExpand", nullptr);
+    ExpandFunction pass;
+    // tensorOperations 中包含空指针, 应携带函数名与索引上报并返回 FAILED
+    std::vector<OperationPtr> tensorOperations = {nullptr};
+    std::unordered_set<Operation*> skipExpandOps;
+    std::unordered_set<LogicalTensor*> incastGatherOutputs;
+    EXPECT_EQ(pass.ExpandTensorOperations(*function, tensorOperations, skipExpandOps, incastGatherOutputs), FAILED);
+}
+
 } // namespace npu::tile_fwk

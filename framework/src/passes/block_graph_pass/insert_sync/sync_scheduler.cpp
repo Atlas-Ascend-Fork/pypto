@@ -392,7 +392,8 @@ Status PipeSync::IssueOp(Function& function, const std::vector<Operation*>& opLo
         return FAILED;
     }
     if (totalIssued != allIssued) {
-        APASS_LOG_ERROR_F(Elements::Operation, "Issue error, IssueOp failed.");
+        APASS_LOG_ERROR_F(Elements::Operation, "Issue error, IssueOp failed: issued=%zu, expected=%zu.", totalIssued,
+                          allIssued);
         return FAILED;
     }
     APASS_LOG_DEBUG_F(Elements::Operation, "ALL op issued: %zu", totalIssued);

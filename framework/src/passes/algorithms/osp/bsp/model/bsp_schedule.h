@@ -256,7 +256,10 @@ public:
             }
         } else {
             APASS_LOG_ERROR_F(Elements::Config,
-                              "Invalid Argument while assigning node to superstep: index out of range.");
+                              "Invalid Argument while assigning node to superstep: node=%llu, superstep=%u, valid "
+                              "node range=[0, %llu).",
+                              static_cast<unsigned long long>(node), superstep,
+                              static_cast<unsigned long long>(instance_->NumberOfVertices()));
             throw std::invalid_argument("Invalid Argument while assigning node to superstep: index out of range.");
         }
     }

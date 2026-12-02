@@ -582,7 +582,9 @@ Status SplitReshape::ShapeAlign(std::vector<int64_t> shape1, std::vector<int64_t
         if (prod1 != 1) {
             if (prod1 % shape2[i2] != 0 && shape2[i2] % prod1 != 0) {
                 APASS_LOG_WARN_F(Elements::Tensor,
-                                 "Non-segmentable axis, cannot apply splitting for current tiling case.");
+                                 "Non-segmentable axis index %zu: prod value %ld and shape value %ld are not "
+                                 "divisible; cannot apply splitting for current tiling case.",
+                                 i2, static_cast<long>(prod1), static_cast<long>(shape2[i2]));
                 return WARNING;
             }
             if (shape2[i2] > prod1) {

@@ -116,7 +116,9 @@ Status OoOScheduleStatistic::HealthCheckOoOSchedule()
     for (auto memType :
          {MemoryType::MEM_UB, MemoryType::MEM_L1, MemoryType::MEM_L0A, MemoryType::MEM_L0B, MemoryType::MEM_L0C}) {
         if (memorySize[memType] == 0) {
-            APASS_LOG_ERROR_F(Elements::Function, "Max buffer size is 0, HealthCheckOoOSchedule failed!");
+            APASS_LOG_ERROR_F(Elements::Function,
+                              "Max buffer size is 0 for memory type %s, HealthCheckOoOSchedule failed!",
+                              MemoryTypeToString(memType).c_str());
             return FAILED;
         }
     }

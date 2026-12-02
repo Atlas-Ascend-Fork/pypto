@@ -494,7 +494,7 @@ bool ReduceCopyMerge::IsEnforceMergeBoundary(LogicalTensorPtr& tensor)
 {
     std::unordered_set<int> boundaryScopeIds;
     for (auto& op : tensor->GetProducers()) {
-        APASS_LOG_DEBUG_F(Elements::Operation, "Boundary tensor %d has produce %d with scopeInfoCvFuseId %d.",
+        APASS_LOG_DEBUG_F(Elements::Operation, "Boundary tensor %d has producer %d with scopeInfoCvFuseId %d.",
                           tensor->GetMagic(), op->GetOpMagic(), op->GetCvFuseId());
         if (op->GetCvFuseId() == -1) {
             return false;
@@ -1586,8 +1586,8 @@ bool MixGraphMerger::IsHingeSerialLossAbsorbable(int hingeRoot, const std::set<i
     const int64_t serialLoss = sumBranchLatency - maxBranchLatency;
     const int64_t budget = kSerialLossRatio * baselineLatency;
     APASS_LOG_DEBUG_F(Elements::Operation,
-                      "Hinge serial-loss gate: hinge=%d branchSum=%lld branchMax=%lld "
-                      "baseline=%lld serialLoss=%lld budget=%lld decision=%s.",
+                      "Hinge serial-loss gate: hinge=%d branchSum=%lld cycles branchMax=%lld cycles "
+                      "baseline=%lld cycles serialLoss=%lld cycles budget=%lld cycles decision=%s.",
                       hingeRoot, static_cast<long long>(sumBranchLatency), static_cast<long long>(maxBranchLatency),
                       static_cast<long long>(baselineLatency), static_cast<long long>(serialLoss),
                       static_cast<long long>(budget), serialLoss <= budget ? "allow" : "reject");
@@ -1719,8 +1719,8 @@ bool MixGraphMerger::IsSinkMergeUnbeneficial(int root, const std::set<int>& inco
         return serialLoss > 0;
     }
     APASS_LOG_DEBUG_F(Elements::Operation,
-                      "Sink merge gate: root=%d rootLatency=%lld branches=%zu serialLoss=%lld lossPerRoot=%lld, "
-                      "merge %s.",
+                      "Sink merge gate: root=%d rootLatency=%lld cycles branches=%zu serialLoss=%lld cycles "
+                      "lossPerRoot=%lld cycles, merge %s.",
                       root, static_cast<long long>(rootLatency), incomingRoots.size(),
                       static_cast<long long>(serialLoss), static_cast<long long>(serialLoss / rootLatency),
                       serialLoss > rootLatency * kSerialLossRatio ? "rejected" : "allowed");

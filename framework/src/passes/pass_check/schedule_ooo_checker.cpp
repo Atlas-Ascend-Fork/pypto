@@ -286,8 +286,8 @@ bool OoOScheduleChecker::PostCheckLocalTensor(const LogicalTensorPtr tensor, con
         int tensorsize = tensorshape * BytesOf(tensor->Datatype());
         if (memoryRange < tensorsize) {
             APASS_LOG_ERROR_F(Elements::Operation,
-                              "Program %d: %d tensor memory range < tensor size, OoOSchedule Postcheck failed!",
-                              programIdx, tensor->GetMagic());
+                              "Program %d: %d tensor memory range %d < tensor size %d, OoOSchedule Postcheck failed!",
+                              programIdx, tensor->GetMagic(), memoryRange, tensorsize);
             return false;
         }
     }

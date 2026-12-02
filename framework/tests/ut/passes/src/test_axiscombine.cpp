@@ -368,3 +368,35 @@ TEST_F(TestAxisCombine, AlignedIfNeedPadsCurrentDim)
     EXPECT_EQ(AlignedIfNeed(currentDim, K_16), SUCCESS);
     EXPECT_EQ(currentDim, K_16);
 }
+
+// GetPaddingValue 为 axis_combine.cpp 内的自由函数(外部链接), 补充声明后直接验证
+namespace npu {
+namespace tile_fwk {
+Status GetPaddingValue(const LogicalTensorPtr& tensor, int64_t& padValue);
+} // namespace tile_fwk
+} // namespace npu
+
+// tensor 为空或缺少 RawTensor 时对齐基为 0, 应携带 tensor magic/数据类型信息返回 FAILED
+// (覆盖 axis_combine.cpp "datatype is not supported" 日志分支)
+TEST_F(TestAxisCombine, GetPaddingValueRejectsInvalidTensor)
+{
+    int64_t padValue = 0;
+    // 空 tensor 场景
+    EXPECT_EQ(GetPaddingValue(nullptr, padValue), FAILED);
+
+    // RawTensor 为空的场景
+    Program::GetInstance().Reset();
+    config::Reset();
+    config::SetHostOption(COMPILE_STAGE, CS_EXECUTE_GRAPH);
+    ComputationalGraphBuilder graph;
+    ASSERT_TRUE(graph.AddTensor(DT_FP32, {4, 8}, "t"));
+    auto tensor = graph.GetTensor("t");
+    tensor->tensor = nullptr;
+    EXPECT_EQ(GetPaddingValue(tensor, padValue), FAILED);
+
+    // 正常场景: FP32 的对齐基为 256/32 = 8
+    ComputationalGraphBuilder graph2;
+    ASSERT_TRUE(graph2.AddTensor(DT_FP32, {4, 8}, "t2"));
+    EXPECT_EQ(GetPaddingValue(graph2.GetTensor("t2"), padValue), SUCCESS);
+    EXPECT_EQ(padValue, K_8);
+}

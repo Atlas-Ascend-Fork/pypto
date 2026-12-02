@@ -114,13 +114,15 @@ std::string ScheduleState::GetOpInfo(Operation* op) const
 Status ScheduleState::DelBufRefCount(const int memId)
 {
     if (bufRefCount.find(memId) == bufRefCount.end()) {
-        APASS_LOG_ERROR_F(Elements::Tensor, "bufRefCount cannot find Tensor[%d].", memId);
+        APASS_LOG_ERROR_F(Elements::Tensor, "DelBufRefCount: bufRefCount cannot find Tensor[%d].", memId);
         return FAILED;
     }
     bufRefCount[memId]--;
     APASS_LOG_DEBUG_F(Elements::Tensor, "DelBufRefCount: memId [%d], refcount [%d].", memId, bufRefCount[memId]);
     if (bufRefCount[memId] < 0) {
-        APASS_LOG_ERROR_F(Elements::Tensor, "Tensor[%d] bufRefCount cannot be less than 0.", memId);
+        APASS_LOG_ERROR_F(Elements::Tensor,
+                          "Tensor[%d] bufRefCount cannot be less than 0: current refcount=%d, valid range=[0, +inf).",
+                          memId, bufRefCount[memId]);
         return FAILED;
     }
     return SUCCESS;
@@ -293,9 +295,9 @@ Status ScheduleState::CheckOpBufferSize(Operation* op)
             }
         } else {
             APASS_LOG_ERROR_C(TensorErr::TENSOR_MEMORY_ALLOCATION, Elements::Operation,
-                              "OP %s[%d] in/output total size [%ld] exceeds %s size [%ld]!", op->GetOpcodeStr().c_str(),
-                              op->GetOpMagic(), bufferPair.second, MemoryTypeToString(bufferPair.first).c_str(),
-                              localMemSize[bufferPair.first]);
+                              "OP %s[%d] in/output total size [%ld bytes] exceeds %s size [%ld bytes]!",
+                              op->GetOpcodeStr().c_str(), op->GetOpMagic(), bufferPair.second,
+                              MemoryTypeToString(bufferPair.first).c_str(), localMemSize[bufferPair.first]);
             APASS_LOG_ERROR_F(Elements::Operation, " %s.", DumpOpInfo(*op).c_str());
         }
         return FAILED;

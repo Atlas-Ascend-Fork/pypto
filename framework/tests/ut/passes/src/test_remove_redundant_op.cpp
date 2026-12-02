@@ -23,6 +23,7 @@
 #include "interface/configs/config_manager.h"
 #include "ut_json/ut_json_tool.h"
 #include "passes/tile_graph_pass/graph_optimization/remove_redundant_op.h"
+#include "passes/pass_check/remove_redundant_op_checker.h"
 #include "computational_graph_builder.h"
 #include "interface/operation/attribute.h"
 #include <fstream>
@@ -325,4 +326,30 @@ TEST_F(RemoveRedundantOpTest, ReshapeWithUnmigratableTokenKeptInPlace)
     ASSERT_EQ(out->GetProducers().size(), 1U);
     EXPECT_EQ(*out->GetProducers().begin(), &reshape);
     EXPECT_EQ(reshape.GetIOperands().front(), mid);
+}
+
+// 覆盖 RemoveRedundantOpChecker::PostCheckAssemble 的同 shape/内存类型冗余检查失败日志分支
+TEST_F(RemoveRedundantOpTest, PostCheckAssembleReportsEqualInOutShape)
+{
+    auto function = std::make_shared<Function>(Program::GetInstance(), "AssembleEqualShape", "AssembleEqualShape",
+                                               nullptr);
+    const Shape shape = {8, 8};
+    auto input = IRBuilder().CreateTensorVar(DT_FP32, shape, CreateTestConstIntVector(shape));
+    auto midTensor = IRBuilder().CreateTensorVar(DT_FP32, shape, CreateTestConstIntVector(shape));
+    auto output = IRBuilder().CreateTensorVar(DT_FP32, shape, CreateTestConstIntVector(shape));
+    input->SetMemoryTypeOriginal(MemoryType::MEM_DEVICE_DDR, true);
+    midTensor->SetMemoryTypeOriginal(MemoryType::MEM_UB, true);
+    output->SetMemoryTypeOriginal(MemoryType::MEM_UB, true);
+    // COPY_IN 为 input 提供生产者, 使第一个 ASSEMBLE 通过 producer 检查
+    auto& copyIn = IRBuilder().CreateTensorOpStmt(*function, Opcode::OP_COPY_IN, {input}, {midTensor});
+    (void)copyIn;
+    copyIn.UpdateSubgraphID(0);
+    auto& assemble = IRBuilder().CreateTensorOpStmt(*function, Opcode::OP_ASSEMBLE, {midTensor}, {output});
+    assemble.SetOpAttribute(std::make_shared<AssembleOpAttribute>(MemoryType::MEM_UB, Offset{0, 0}));
+    assemble.UpdateSubgraphID(0);
+    function->inCasts_.push_back(input);
+    function->outCasts_.push_back(output);
+
+    RemoveRedundantOpChecker checker;
+    EXPECT_EQ(checker.DoPostCheck(*function), FAILED);
 }

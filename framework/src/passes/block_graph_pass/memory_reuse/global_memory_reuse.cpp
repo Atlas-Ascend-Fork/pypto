@@ -927,7 +927,7 @@ void Allocator::HandleNewTensor(Operation& callOp, size_t outputIdx, LogicalTens
 
     // 处理actualRawmagic的tensor集合
     UpdateStorageForActualRaw(outputTensor);
-    APASS_LOG_INFO_F(Elements::Tensor, "New storage created for tensor: magic=%d size=%lu.", outputTensor->magic,
+    APASS_LOG_INFO_F(Elements::Tensor, "New storage created for tensor: magic=%d size=%lu bytes.", outputTensor->magic,
                      outputTensor->storage_->length_);
 }
 
@@ -1168,7 +1168,7 @@ Status Allocator::Allocate()
             auto& tensor = *(tensorsDesc.tensors.begin());
             TensorBucket& bucket = GetBestFitBucket(tensorsDesc);
             bucket.AddTensorGroup(tensorsDesc);
-            APASS_LOG_DEBUG_F(Elements::Tensor, "Allocating storage for tensor: rawmagic=%d size=%lu.",
+            APASS_LOG_DEBUG_F(Elements::Tensor, "Allocating storage for tensor: rawmagic=%d size=%lu bytes.",
                               tensor->GetRawMagic(), static_cast<unsigned long>(tensor->storage_->length_));
         }
     }

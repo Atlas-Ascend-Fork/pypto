@@ -472,8 +472,9 @@ Status GenerateMoveOp::ProcessConvAssemble(Operation& op, AssembleOpAttribute* a
 {
     // 调用方已校验 attr / input / output 非空，此处仅校验 input/output 数量为 1
     if (op.GetIOperands().size() != 1 || op.GetOOperands().size() != 1) {
-        APASS_LOG_ERROR_F(Elements::Operation, "Conv ASSEMBLE[%d] must have exactly one input/output.",
-                          op.GetOpMagic());
+        APASS_LOG_ERROR_F(Elements::Operation,
+                          "Conv ASSEMBLE[%d] must have exactly one input/output, got %zu inputs and %zu outputs.",
+                          op.GetOpMagic(), op.GetIOperands().size(), op.GetOOperands().size());
         return FAILED;
     }
     auto assembleInput = op.iOperand.front();
@@ -488,8 +489,13 @@ Status GenerateMoveOp::ProcessConvAssemble(Operation& op, AssembleOpAttribute* a
     if (transFormatOp == nullptr || !IsTransFormatOp(transFormatOp->GetOpcode()) ||
         transFormatOp->GetIOperands().size() != 1 || transFormatOp->GetOOperands().size() != 1 ||
         transFormatOp->GetIOperands().front() == nullptr || transFormatOp->GetOOperands().front() != assembleInput) {
-        APASS_LOG_ERROR_F(Elements::Operation, "Conv ASSEMBLE[%d] input producer must be a single-input TRANS_FORMAT.",
-                          op.GetOpMagic());
+        APASS_LOG_ERROR_F(Elements::Operation,
+                          "Conv ASSEMBLE[%d] input producer must be a single-input TRANS_FORMAT, actual producer is "
+                          "%s[%d] with %zu inputs and %zu outputs.",
+                          op.GetOpMagic(), transFormatOp == nullptr ? "nullptr" : transFormatOp->GetOpcodeStr().c_str(),
+                          transFormatOp == nullptr ? -1 : transFormatOp->GetOpMagic(),
+                          transFormatOp == nullptr ? 0 : transFormatOp->GetIOperands().size(),
+                          transFormatOp == nullptr ? 0 : transFormatOp->GetOOperands().size());
         return FAILED;
     }
 
@@ -849,8 +855,10 @@ Status GenerateMoveOp::CreateMoveOpForAssemble(Function& function, Operation& op
     op.SetOpCode(Opcode::OP_COPY_OUT);
     if (assembleOpAttribute->GetFrom() != assembleInput->GetMemoryTypeOriginal()) {
         APASS_LOG_WARN_F(Elements::Operation,
-                         "Assemble op from Attr is different from iOperand, opmagic: %d, do force setting.",
-                         op.opmagic);
+                         "Assemble op from Attr is different from iOperand, opmagic: %d, attribute from=%s, iOperand "
+                         "memory type=%s, do force setting.",
+                         op.opmagic, MemoryTypeToString(assembleOpAttribute->GetFrom()).c_str(),
+                         MemoryTypeToString(assembleInput->GetMemoryTypeOriginal()).c_str());
     }
     op.SetOpAttribute(std::make_shared<CopyOpAttribute>(
         assembleInput->GetMemoryTypeOriginal(), OpImmediate::Specified(assembleOpAttribute->GetToTensorOffset()),

@@ -120,10 +120,13 @@ Status SubGraphToFuncChecker::CheckOpSubgraphTopo(const Operation& op, size_t op
     return SUCCESS;
 }
 
-Status SubGraphToFuncChecker::EdgeIndexCheck(const bool found, const int newIndex, const size_t graphSize) const
+Status SubGraphToFuncChecker::EdgeIndexCheck(const int opMagic, const bool found, const int newIndex,
+                                             const size_t graphSize) const
 {
     if (!found) {
-        APASS_LOG_ERROR_C(FunctionErr::FUNCTION_GRAPH_CONNECTION, Elements::Function, "op magic not found");
+        APASS_LOG_ERROR_C(FunctionErr::FUNCTION_GRAPH_CONNECTION, Elements::Function,
+                          "op magic %d not found in operations of current function when building graph connection",
+                          opMagic);
         return FAILED;
     }
     if (static_cast<size_t>(newIndex) >= graphSize) {
@@ -143,7 +146,7 @@ Status SubGraphToFuncChecker::BuildInGraph(Function& function)
         for (auto& inOperand : operationViewer[i].GetIOperands()) {
             for (auto& parentOp : inOperand->GetProducers()) {
                 auto [parentSeqNo, found] = operationViewer.FindOpPosition(*parentOp);
-                if (EdgeIndexCheck(found, parentSeqNo, inGraph_.size()) != SUCCESS) {
+                if (EdgeIndexCheck(parentOp->GetOpMagic(), found, parentSeqNo, inGraph_.size()) != SUCCESS) {
                     APASS_LOG_ERROR_C(FunctionErr::FUNCTION_GRAPH_CONNECTION, Elements::Function,
                                       "Error inserting producer op magic %d in function %d %s to inGraph. %s",
                                       parentOp->GetOpMagic(), function.GetFuncMagic(), function.GetRawName().c_str(),
@@ -159,7 +162,7 @@ Status SubGraphToFuncChecker::BuildInGraph(Function& function)
 
         for (const auto& inControlOp : operationViewer[i].GetInCtrlOperations()) {
             auto [parentSeqNo, found] = operationViewer.FindOpPosition(*inControlOp);
-            if (EdgeIndexCheck(found, parentSeqNo, inGraph_.size()) != SUCCESS) {
+            if (EdgeIndexCheck(inControlOp->GetOpMagic(), found, parentSeqNo, inGraph_.size()) != SUCCESS) {
                 APASS_LOG_ERROR_C(FunctionErr::FUNCTION_GRAPH_CONNECTION, Elements::Function,
                                   "Error inserting control op magic %d in function %d %s to inGraph. %s",
                                   inControlOp->GetOpMagic(), function.GetFuncMagic(), function.GetRawName().c_str(),
@@ -183,7 +186,7 @@ Status SubGraphToFuncChecker::BuildOutGraph(Function& function)
         for (auto& outOperand : operationViewer[i].GetOOperands()) {
             for (auto& childOp : outOperand->GetConsumers()) {
                 auto [childSeqNo, found] = operationViewer.FindOpPosition(*childOp);
-                if (EdgeIndexCheck(found, childSeqNo, inGraph_.size()) != SUCCESS) {
+                if (EdgeIndexCheck(childOp->GetOpMagic(), found, childSeqNo, inGraph_.size()) != SUCCESS) {
                     APASS_LOG_ERROR_C(FunctionErr::FUNCTION_GRAPH_CONNECTION, Elements::Function,
                                       "Error inserting consumer op magic %d in function %d %s to outGraph_. %s",
                                       childOp->GetOpMagic(), function.GetFuncMagic(), function.GetRawName().c_str(),
@@ -199,7 +202,7 @@ Status SubGraphToFuncChecker::BuildOutGraph(Function& function)
 
         for (const auto& outControlOp : operationViewer[i].GetOutCtrlOperations()) {
             auto [childSeqNo, found] = operationViewer.FindOpPosition(*outControlOp);
-            if (EdgeIndexCheck(found, childSeqNo, inGraph_.size()) != SUCCESS) {
+            if (EdgeIndexCheck(outControlOp->GetOpMagic(), found, childSeqNo, inGraph_.size()) != SUCCESS) {
                 APASS_LOG_ERROR_C(FunctionErr::FUNCTION_GRAPH_CONNECTION, Elements::Function,
                                   "Error inserting control op magic %d in function %d %s to outGraph_. %s",
                                   outControlOp->GetOpMagic(), function.GetFuncMagic(), function.GetRawName().c_str(),
@@ -410,7 +413,7 @@ Status SubGraphToFuncChecker::DoPreCheck(Function& function)
 
     // Check iOperands and oOperands are matched
     if (CheckInAndOutGraphMatch(function) != SUCCESS) {
-        APASS_LOG_ERROR_F(Elements::Function, "check input ioperands and ooperands relation failed");
+        APASS_LOG_ERROR_F(Elements::Function, "check input operands and output operands relation failed");
         return FAILED;
     }
     return SUCCESS;

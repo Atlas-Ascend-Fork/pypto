@@ -186,23 +186,37 @@ bool InsertOpForViewAssemble::NeedInsertCopy(LogicalTensorPtr& assembleOut)
             return false;
         }
         if (assembleAttr->GetToOffset() != viewAttr->GetFromOffset()) {
-            APASS_LOG_INFO_F(Elements::Operation, "assOp[%d] GetToOffset is not equal to viewOp[%d] GetFromOffset.",
-                             assOp->GetOpMagic(), prodOp->GetOpMagic());
+            const auto& toOffset = assembleAttr->GetToOffset();
+            const auto& fromOffset = viewAttr->GetFromOffset();
+            std::string toStr;
+            std::string fromStr;
+            for (const auto& v : toOffset) {
+                toStr += std::to_string(v) + " ";
+            }
+            for (const auto& v : fromOffset) {
+                fromStr += std::to_string(v) + " ";
+            }
+            APASS_LOG_INFO_F(Elements::Operation,
+                             "assOp[%d] GetToOffset [%s] is not equal to viewOp[%d] GetFromOffset [%s].",
+                             assOp->GetOpMagic(), toStr.c_str(), prodOp->GetOpMagic(), fromStr.c_str());
             isNeedInsert = true;
             continue;
         }
         if (assembleAttr->GetToDynOffset().size() != viewAttr->GetFromDynOffset().size()) {
             APASS_LOG_INFO_F(Elements::Operation,
-                             "assOp[%d] GetToDynOffset size is not equal to viewOp[%d] GetFromDynOffset size.",
-                             assOp->GetOpMagic(), prodOp->GetOpMagic());
+                             "assOp[%d] GetToDynOffset size %zu is not equal to viewOp[%d] GetFromDynOffset size %zu.",
+                             assOp->GetOpMagic(), assembleAttr->GetToDynOffset().size(), prodOp->GetOpMagic(),
+                             viewAttr->GetFromDynOffset().size());
             isNeedInsert = true;
             continue;
         }
         for (size_t i = 0; i < assembleAttr->GetToDynOffset().size(); i++) {
             if (assembleAttr->GetToDynOffset()[i].Dump() != viewAttr->GetFromDynOffset()[i].Dump()) {
                 APASS_LOG_INFO_F(Elements::Operation,
-                                 "assOp[%d] GetToDynOffset value is not equal to viewOp[%d] GetFromDynOffset value.",
-                                 assOp->GetOpMagic(), prodOp->GetOpMagic());
+                                 "assOp[%d] GetToDynOffset[%zu] %s is not equal to viewOp[%d] GetFromDynOffset[%zu] "
+                                 "%s.",
+                                 assOp->GetOpMagic(), i, assembleAttr->GetToDynOffset()[i].Dump().c_str(),
+                                 prodOp->GetOpMagic(), i, viewAttr->GetFromDynOffset()[i].Dump().c_str());
                 isNeedInsert = true;
                 break;
             }
@@ -211,16 +225,18 @@ bool InsertOpForViewAssemble::NeedInsertCopy(LogicalTensorPtr& assembleOut)
         auto inShape = viewIn->GetShape();
         auto outShape = assembleOut->GetShape();
         if (inShape.size() != outShape.size()) {
-            APASS_LOG_INFO_F(Elements::Operation, "assOp[%d] GetShape size is not equal to viewOp[%d] GetShape size.",
-                             assOp->GetOpMagic(), prodOp->GetOpMagic());
+            APASS_LOG_INFO_F(Elements::Operation,
+                             "assOp[%d] GetShape size %zu is not equal to viewOp[%d] GetShape size %zu.",
+                             assOp->GetOpMagic(), inShape.size(), prodOp->GetOpMagic(), outShape.size());
             isNeedInsert = true;
             continue;
         }
         for (size_t i = 0; i < inShape.size(); i++) {
             if (inShape[i] != outShape[i]) {
                 APASS_LOG_INFO_F(Elements::Operation,
-                                 "assOp[%d] GetShape value is not equal to viewOp[%d] GetShape value.",
-                                 assOp->GetOpMagic(), prodOp->GetOpMagic());
+                                 "assOp[%d] GetShape[%zu] %ld is not equal to viewOp[%d] GetShape[%zu] %ld.",
+                                 assOp->GetOpMagic(), i, static_cast<long>(inShape[i]), prodOp->GetOpMagic(), i,
+                                 static_cast<long>(outShape[i]));
                 isNeedInsert = true;
                 break;
             }

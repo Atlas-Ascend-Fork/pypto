@@ -93,7 +93,7 @@ Status MixInternalComponentsAnalyzer::ProcessInternalSubgraphIDs(
         return postcheck;
     }
 
-    APASS_LOG_INFO_F(Elements::Operation, "Success to group operations into %zu internal components",
+    APASS_LOG_INFO_F(Elements::Operation, "Successfully grouped operations into %zu internal components",
                      componentsByInternalID.size());
     return SUCCESS;
 }
@@ -112,8 +112,10 @@ Status MixInternalComponentsAnalyzer::PreCheckSubGraphIDs(Function& mixSubgraphF
         if (!IsSyncOperation(const_cast<Operation*>(&op))) {
             int internalSubgraphID = op.GetInternalSubgraphID();
             if (internalSubgraphID < 0) {
-                APASS_LOG_ERROR_F(Elements::Operation, "[PreCheck]:Invalid non-sync operation %s[%d] found!",
-                                  op.GetOpcodeStr().c_str(), op.GetOpMagic());
+                APASS_LOG_ERROR_F(Elements::Operation,
+                                  "[PreCheck]: Invalid non-sync operation %s[%d] found: internalSubgraphID=%d, "
+                                  "expected >= 0!",
+                                  op.GetOpcodeStr().c_str(), op.GetOpMagic(), internalSubgraphID);
                 return FAILED;
             }
         }
@@ -135,8 +137,9 @@ Status MixInternalComponentsAnalyzer::PostCheckSubGraphIDs(Function& mixSubgraph
         // 核心规则：校验所有算子必须有合法的internalSubgraphID(>=0)
         int internalSubgraphID = op.GetInternalSubgraphID();
         if (internalSubgraphID < 0) {
-            APASS_LOG_ERROR_F(Elements::Operation, "[PostCheck]: Invalid operation %s[%d] found!",
-                              op.GetOpcodeStr().c_str(), op.GetOpMagic());
+            APASS_LOG_ERROR_F(Elements::Operation,
+                              "[PostCheck]: Invalid operation %s[%d] found: internalSubgraphID=%d, expected >= 0!",
+                              op.GetOpcodeStr().c_str(), op.GetOpMagic(), internalSubgraphID);
             return FAILED;
         }
     }
@@ -536,8 +539,10 @@ bool MixInternalComponentsAnalyzer::CheckAllCubeAttrConsistent(const InternalCom
         }
         if (refIsCube != curIsCube) {
             APASS_LOG_ERROR_F(Elements::Operation,
-                              "Component %s has inconsistent isCube attribute! Error op magic=%d, opcode=%s.",
-                              component.suffix.c_str(), op->GetOpMagic(), op->GetOpcodeStr().c_str());
+                              "Component %s has inconsistent isCube attribute! Error op magic=%d, opcode=%s, current "
+                              "isCube=%d, reference isCube=%d.",
+                              component.suffix.c_str(), op->GetOpMagic(), op->GetOpcodeStr().c_str(),
+                              static_cast<int>(curIsCube), static_cast<int>(refIsCube));
             return false;
         }
     }
@@ -639,8 +644,11 @@ Status MixInternalComponentsAnalyzer::CheckVecScopeAivCoreConsistant(const std::
         AIVCore check_core = check_op->GetAIVCore();
         // 非UNSPECIFIED的AIVCore必须与基准值一致
         if (check_core != AIVCore::UNSPECIFIED && check_core != refAIVCore) {
-            APASS_LOG_ERROR_F(Elements::Operation, "[AIVCore_CHECK] Component %d has inconsistent AIVCore!",
-                              componentID);
+            APASS_LOG_ERROR_F(Elements::Operation,
+                              "[AIVCore_CHECK] Component %d has inconsistent AIVCore! Op magic=%d, opcode=%s, current "
+                              "AIVCore=%d, reference AIVCore=%d.",
+                              componentID, check_op->GetOpMagic(), check_op->GetOpcodeStr().c_str(),
+                              static_cast<int>(check_core), static_cast<int>(refAIVCore));
             return FAILED;
         }
     }
@@ -662,8 +670,11 @@ Status MixInternalComponentsAnalyzer::CheckL0CCopyUBConsumerAIVCoreConsistency(O
         AIVCore refConsumerAivCore = consumerAivCores.front();
         for (size_t i = 1; i < consumerAivCores.size(); i++) {
             if (consumerAivCores[i] != refConsumerAivCore) {
-                APASS_LOG_ERROR_F(Elements::Operation, "Component %d, L0C_COPY_UB op %d has inconsistent AIVCore.",
-                                  componentID, copyOp->GetOpMagic());
+                APASS_LOG_ERROR_F(Elements::Operation,
+                                  "Component %d, L0C_COPY_UB op %d has inconsistent AIVCore: consumer index %zu, "
+                                  "current AIVCore=%d, reference AIVCore=%d.",
+                                  componentID, copyOp->GetOpMagic(), i, static_cast<int>(consumerAivCores[i]),
+                                  static_cast<int>(refConsumerAivCore));
                 return FAILED;
             }
         }

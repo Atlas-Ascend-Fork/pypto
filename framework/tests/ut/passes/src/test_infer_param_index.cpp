@@ -63,3 +63,37 @@ TEST_F(InferParamIndexTest, CopyInWithFewerInputsThanOutputsFails)
     EXPECT_NE(errMsg.find("does not support fewer inputs (1) than outputs (2)"), std::string::npos);
     ErrorManager::Instance().OutputErrorMessage(true);
 }
+
+// UpdateParamIndex 对空的 sub function 调 InferShape 失败, 应携带函数名上报
+// (覆盖 infer_param_index.cpp "InferShape failed for function %s" 与 "UpdateParamIndex failed for function %s" 分支)
+TEST_F(InferParamIndexTest, UpdateParamIndexReportsInferShapeFailureForEmptyProgram)
+{
+    auto function = std::make_shared<Function>(Program::GetInstance(), "EmptySubRoot", "EmptySubRoot", nullptr);
+    auto emptySubFunc = std::make_shared<Function>(Program::GetInstance(), "EmptySub", "EmptySub", nullptr);
+    function->rootFunc_ = function.get();
+    function->programs_[0] = emptySubFunc.get();
+
+    InferParamIndex pass;
+    // 先直接覆盖 UpdateParamIndex 内部对 sub function 的 InferShape 失败日志
+    EXPECT_EQ(pass.UpdateParamIndex(*function), FAILED);
+    // 再通过 RunOnFunction 覆盖 UpdateParamIndex failed 的汇总日志
+    EXPECT_EQ(pass.RunOnFunction(*function), FAILED);
+}
+
+// UpdateValidShape 中 InsertAddr2ValidShapeSpecified 失败时, 应携带 op magic 与函数名上报
+// (覆盖 infer_param_index.cpp "InsertAddr2ValidShapeSpecified failed for op %d in function %s" 分支)
+TEST_F(InferParamIndexTest, UpdateValidShapeReportsInsertAddrFailure)
+{
+    ComputationalGraphBuilder graph;
+    EXPECT_TRUE(graph.AddTensor(DataType::DT_FP32, {8, 8}, "gm"));
+    EXPECT_TRUE(graph.AddTensor(DataType::DT_FP32, {8, 8}, "l1a"));
+    EXPECT_TRUE(graph.AddTensor(DataType::DT_FP32, {8, 8}, "l1b"));
+    EXPECT_TRUE(graph.AddOp(Opcode::OP_COPY_IN, {"gm"}, {"l1a", "l1b"}, "copyin"));
+
+    InferParamIndex pass;
+    std::map<int, std::vector<SymbolicScalar>> addr2ValidShape;
+    std::map<int, std::vector<SymbolicScalar>> addr2ValidShapeSpecified;
+    std::map<int, int> magic2Coa;
+    EXPECT_EQ(pass.UpdateValidShape(*graph.GetFunction(), addr2ValidShape, addr2ValidShapeSpecified, magic2Coa),
+              FAILED);
+}

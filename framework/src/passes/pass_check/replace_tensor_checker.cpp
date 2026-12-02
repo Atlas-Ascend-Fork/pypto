@@ -64,9 +64,9 @@ Status ReplaceTensorChecker::DoPreCheck(Function& function)
         if (tensorIn->GetMemoryTypeOriginal() != tensorOut->GetMemoryTypeOriginal()) {
             APASS_LOG_ERROR_F(
                 Elements::Tensor,
-                "unmatched input output memory type for reshape opmagic: %d, input mem type: %s, output mem type: %s; "
-                "Please check the input and output.",
-                op.opmagic, MemoryTypeToString(tensorIn->GetMemoryTypeOriginal()).c_str(),
+                "[ReplaceTensor check] unmatched input output memory type for %s opmagic: %d, input mem type: "
+                "%s, output mem type: %s; Please check the input and output.",
+                op.GetOpcodeStr().c_str(), op.opmagic, MemoryTypeToString(tensorIn->GetMemoryTypeOriginal()).c_str(),
                 MemoryTypeToString(tensorOut->GetMemoryTypeOriginal()).c_str());
             return FAILED;
         }
@@ -235,7 +235,9 @@ Status ReplaceTensorChecker::DoPostCheck(Function& function)
 {
     APASS_LOG_INFO_F(Elements::Operation, "PostCheck for ReplaceTensor.");
     if (InplaceCheck(function) != SUCCESS) {
-        APASS_LOG_ERROR_F(Elements::Operation, "InplaceCheck failed.");
+        APASS_LOG_ERROR_F(Elements::Operation,
+                          "InplaceCheck failed for function %s; please check the preceding op-level error log.",
+                          function.GetRawName().c_str());
         return FAILED;
     }
     APASS_LOG_INFO_F(Elements::Operation, "PostCheck for ReplaceTensor success.");

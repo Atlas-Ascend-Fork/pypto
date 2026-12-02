@@ -1688,7 +1688,7 @@ Status SpillEngine::UpdateScheduleStatus(OpMemIdMap opMemidMap, int memId, Opera
 Status SpillEngine::UpdateRemainMemid(int oldMemId, int newMemId, std::vector<Operation*>& remapped, SpillContext& ctx)
 {
     if (state_.bufRefCount.find(oldMemId) == state_.bufRefCount.end()) {
-        APASS_LOG_ERROR_F(Elements::Tensor, "bufRefCount cannot find Tensor[%d]. ", oldMemId);
+        APASS_LOG_ERROR_F(Elements::Tensor, "UpdateRemainMemid: bufRefCount cannot find Tensor[%d].", oldMemId);
         return FAILED;
     }
     state_.bufRefCount[newMemId] = 0;

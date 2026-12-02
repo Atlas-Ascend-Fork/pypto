@@ -185,7 +185,7 @@ Status OptimizeSort::FindConsumerList(size_t consumerIndex, std::vector<size_t>&
                                       std::shared_ptr<std::vector<Operation*>> curOpList)
 {
     if ((*curOpList)[consumerIndex] == backTraceOp_) {
-        APASS_LOG_WARN_F(Elements::Operation, "backTraceOp_ is one of the predecessor node.");
+        APASS_LOG_WARN_F(Elements::Operation, "backTraceOp_ is one of the predecessor nodes.");
         return FAILED;
     }
     if ((*curOpList)[consumerIndex] == rollBackNodeOp_) {

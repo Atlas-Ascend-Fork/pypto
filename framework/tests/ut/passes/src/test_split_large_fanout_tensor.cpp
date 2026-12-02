@@ -3749,3 +3749,14 @@ TEST_F(SplitLargeFanoutTensorTest, MtoMSkipsDualOverlapViewWithoutViewAttribute)
 
 } // namespace tile_fwk
 } // namespace npu
+
+TEST_F(SplitLargeFanoutTensorTest, LCMRejectsZeroGcd)
+{
+    SplitLargeFanoutTensor pass;
+    int64_t lcm = 0;
+    // x 与 y 均为 0 时 gcd 为 0, 应失败并携带参与计算的 x/y 值上报
+    EXPECT_EQ(pass.LCM(0, 0, lcm), FAILED);
+    // 正常场景应成功
+    EXPECT_EQ(pass.LCM(4, 6, lcm), SUCCESS);
+    EXPECT_EQ(lcm, 12);
+}

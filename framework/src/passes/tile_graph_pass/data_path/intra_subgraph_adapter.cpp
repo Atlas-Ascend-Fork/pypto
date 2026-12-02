@@ -228,9 +228,9 @@ Status IntraSubgraphAdapter::CheckColorCount(Function& function, LogicalTensorPt
     if (commonColorCount > 1) {
         APASS_LOG_ERROR_F(
             Elements::Tensor,
-            "Process boundary tensor failed, tensor magic : %d; The producers and consumers cannot simultaneously "
-            "appear in more than one subgraph.",
-            tensor->GetMagic());
+            "Process boundary tensor failed, tensor magic : %d, commonColorCount : %zu (expected <= 1); The "
+            "producers and consumers cannot simultaneously appear in more than one subgraph.",
+            tensor->GetMagic(), commonColorCount);
         return FAILED;
     }
     if (commonColorCount == 0) {
@@ -250,8 +250,8 @@ Status IntraSubgraphAdapter::CheckBoundaryTensor(LogicalTensorPtr tensor)
     if (tensor->GetMemoryTypeOriginal() != tensor->GetMemoryTypeToBe()) {
         APASS_LOG_ERROR_F(
             Elements::Tensor,
-            "There is a conflict in the memory type, tensor magic : %d, tensor original memory type : %s, tensor tobe "
-            "memory type : %s; The original memory type and tobe memory type should be consistent.",
+            "There is a conflict in the memory type, tensor magic : %d, tensor original memory type : %s, tensor "
+            "to-be memory type : %s; The original memory type and to-be memory type should be consistent.",
             tensor->GetMagic(), MemoryTypeToString(tensor->GetMemoryTypeOriginal()).c_str(),
             MemoryTypeToString(tensor->GetMemoryTypeToBe()).c_str());
         return FAILED;
@@ -306,9 +306,9 @@ Status IntraSubgraphAdapter::SplitProducerToMainSubgraph(Function& function, con
     if (producerInputs.size() != 1) {
         APASS_LOG_ERROR_F(
             Elements::Operation,
-            "Producer input error, boundary tensor magic : %d, producer op magic : %d, producer op : %s; The "
-            "Assemble-family producer should have one input operand.%s",
-            tensor->GetMagic(), producer->GetOpMagic(), producer->GetOpcodeStr().c_str(),
+            "Producer input error, boundary tensor magic : %d, producer op magic : %d, producer op : %s, producer "
+            "input operand count : %zu (expected 1); The Assemble-family producer should have one input operand.%s",
+            tensor->GetMagic(), producer->GetOpMagic(), producer->GetOpcodeStr().c_str(), producerInputs.size(),
             GetFormatBacktrace(*producer).c_str());
         return FAILED;
     }
@@ -338,7 +338,7 @@ Status IntraSubgraphAdapter::InsertContractBeforeSubsidiaryConsumers(Function& f
     for (const auto& consumer : tensor->GetConsumers()) {
         if (consumer->GetSubgraphID() != mainSubgraphID) {
             subsidiaryConsumers.push_back(consumer);
-            APASS_LOG_DEBUG_F(Elements::Operation, "Insert %s[%d] to the subsidiaryConsumers.",
+            APASS_LOG_DEBUG_F(Elements::Operation, "Insert %s[%d] into the subsidiaryConsumers.",
                               consumer->GetOpcodeStr().c_str(), consumer->GetOpMagic());
         }
     }
@@ -420,8 +420,11 @@ Status IntraSubgraphAdapter::AdaptMultiProducersToDdr(const LogicalTensorPtr& te
         if (OpcodeManager::Inst().GetOpCalcType(producer->GetOpcode()) != OpCalcType::MOVE_OUT &&
             OpcodeManager::Inst().GetOpCalcType(producer->GetOpcode()) != OpCalcType::MOVE_LOCAL) {
             APASS_LOG_ERROR_F(Elements::Operation,
-                              "OpCalcType error; If the tensor has multiple producers, then the producers can only be "
+                              "OpCalcType error, tensor magic : %d, producer op %s[%d], current OpCalcType : %d; If "
+                              "the tensor has multiple producers, then the producers can only be "
                               "assemble-family/OP_COPY_OUT.%s",
+                              tensor->GetMagic(), producer->GetOpcodeStr().c_str(), producer->GetOpMagic(),
+                              static_cast<int>(OpcodeManager::Inst().GetOpCalcType(producer->GetOpcode())),
                               GetFormatBacktrace(*producer).c_str());
             return FAILED;
         }
@@ -435,10 +438,10 @@ Status IntraSubgraphAdapter::AdaptMultiProducersToDdr(const LogicalTensorPtr& te
 Status IntraSubgraphAdapter::AdaptSingleProducerToDdr(Function& function, const LogicalTensorPtr& tensor)
 {
     Operation* producer = *(tensor->GetProducers().begin());
-    APASS_LOG_DEBUG_F(Elements::Operation, "|---- Producer %s[%d].", producer->GetOpcodeStr().c_str(),
+    APASS_LOG_DEBUG_F(Elements::Operation, "|---- Single Producer %s[%d].", producer->GetOpcodeStr().c_str(),
                       producer->GetOpMagic());
     if (producer->GetOpcode() == config::GetContractOpcode()) {
-        APASS_LOG_DEBUG_F(Elements::Operation, "|---- Op Attr: %s", producer->Dump().c_str());
+        APASS_LOG_DEBUG_F(Elements::Operation, "|---- Single Producer Op Attr: %s", producer->Dump().c_str());
     }
     if (GraphUtils::IsCrossCoreMoveOp(producer)) {
         RewriteCrossCoreProducerToCopyOut(producer, tensor);
@@ -561,7 +564,7 @@ LogicalTensorPtr IntraSubgraphAdapter::InsertOpBetween(Function& function, Opcod
     }
     GraphUtils::CopyDynStatus(newTensor, tensor);
     op.ReplaceOutputOperand(tensor, newTensor);
-    APASS_LOG_DEBUG_F(Elements::Tensor, "Compare Ori (InsertOpBetween): %s", tensor->Dump().c_str());
+    APASS_LOG_DEBUG_F(Elements::Tensor, "Compare Original (InsertOpBetween): %s", tensor->Dump().c_str());
     APASS_LOG_DEBUG_F(Elements::Tensor, "Compare New (InsertOpBetween): %s", newTensor->Dump().c_str());
 
     std::vector<int64_t> offset(tensor->GetShape().size(), 0);

@@ -240,7 +240,7 @@ Status SplitLargeFanoutTensor::RunOnFunction(Function& function)
         }
     }
     if (!config::EnableSlice()) {
-        APASS_LOG_INFO_F(Elements::Function, "===> End SplitLargeFanoutTensor.");
+        APASS_LOG_INFO_F(Elements::Function, "===> End SplitLargeFanoutTensor (slice disabled).");
         return SUCCESS;
     }
     // VIEW 链合并和有效形状推导可能形成新的 SLICE-CONTRACT-SLICE，完成后再次清理。
@@ -291,7 +291,8 @@ Status SplitLargeFanoutTensor::LCM(int64_t x, int64_t y, int64_t& lcm)
 {
     auto gcd = GCD(x, y);
     if (gcd == 0) {
-        APASS_LOG_ERROR_F(Elements::Tensor, "gcd is 0; gcd can't be 0.");
+        APASS_LOG_ERROR_F(Elements::Tensor, "gcd of x=%ld and y=%ld is 0; gcd can't be 0, expected gcd > 0.",
+                          static_cast<long>(x), static_cast<long>(y));
         return FAILED;
     } else {
         lcm = x * y / gcd;
@@ -822,7 +823,7 @@ void SplitLargeFanoutTensor::CreateOpForMtoM(Function& function, const LogicalTe
         addedOps_.push_back(assembleOp);
         APASS_LOG_INFO_F(Elements::Operation,
                          "In multiple-to-multiple situation, create a %s[%d], "
-                         "input is a overlap[%d], output is a newTensor[%d].",
+                         "input is an overlap[%d], output is a newTensor[%d].",
                          assembleOp->GetOpcodeStr().c_str(), assembleOp->GetOpMagic(), overlap->GetMagic(),
                          newTensor->GetMagic());
     }
@@ -1121,7 +1122,7 @@ void SplitLargeFanoutTensor::FindOverlapAndCreateViewOp(Function& function, cons
                         std::make_shared<ViewOpAttribute>(newViewOffset, overlap->GetMemoryTypeOriginal()));
                 });
             APASS_LOG_INFO_F(Elements::Operation,
-                             "For more split situation, create an ViewOp[%d], input is a "
+                             "For more split situation, create a ViewOp[%d], input is an "
                              "overlapGcdTile[%d], output is a newGcdTensor[%d].",
                              newViewOp.GetOpMagic(), overlap->GetMagic(), newGcdTensor->GetMagic());
         }
@@ -1713,8 +1714,8 @@ void SplitLargeFanoutTensor::UpdateForRedundantAssemble(Operation& op)
             auto newStaticOffset = TensorOffset::Add(viewOffset.offset_, tensorOffset.offset_);
             auto newDynOffset = TensorOffset::Add(viewOffset.dynOffset_, tensorOffset.dynOffset_);
             viewOpAttribute->SetFromOffset(newStaticOffset, newDynOffset);
-            APASS_LOG_INFO_F(Elements::Tensor, "Update offset for %s with opmagic %d.", childOp->GetOpcodeStr().c_str(),
-                             childOp->GetOpMagic());
+            APASS_LOG_DEBUG_F(Elements::Tensor, "Update offset for %s with opmagic %d.",
+                              childOp->GetOpcodeStr().c_str(), childOp->GetOpMagic());
         }
     }
 }

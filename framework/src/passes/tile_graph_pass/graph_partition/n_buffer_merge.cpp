@@ -661,8 +661,8 @@ Status NBufferMerge::MergeProcessForMulityInOut(const OperationsViewer& opOriLis
             if (colorValues.empty())
                 continue;
             auto sortedColors = RefineGatherConsumerGroups({colorValues}, gatherConsumerGroups);
-            APASS_LOG_INFO_F(Elements::Operation, "HashOrder %d, HashValue %lu (MulityInOut mode): subgraphs %s.",
-                             hashOrder_[colorHashValue], colorHashValue, IntVecToStr(colorValues).c_str());
+            APASS_LOG_DEBUG_F(Elements::Operation, "HashOrder %d, HashValue %lu (MulityInOut mode): subgraphs %s.",
+                              hashOrder_[colorHashValue], colorHashValue, IntVecToStr(colorValues).c_str());
             size_t numDBMerge = (vecNBuffermode_ == autoMulityInOutMerge) ? hashMergeNum.at(colorHashValue) :
                                                                             hashMergeNum.at(hashOrder_[colorHashValue]);
             MergePingPong(sortedColors, opOriList, hashColor, numDBMerge, hashOrder_[colorHashValue]);
@@ -689,7 +689,7 @@ Status NBufferMerge::MergeProcess(const OperationsViewer& opOriList, std::map<ui
             auto sortedColors = RefineGatherConsumerGroups(SortColorWithInput(colorValues), gatherConsumerGroups);
             if (sortedColors.empty())
                 continue;
-            APASS_LOG_INFO_F(
+            APASS_LOG_DEBUG_F(
                 Elements::Operation, "HashOrder %d, HashValue %lu: total %zu groups, subgraphs before grouping: %s.",
                 hashOrder_[colorHashValue], colorHashValue, sortedColors.size(), IntVecToStr(colorValues).c_str());
             for (size_t groupIdx = 0; groupIdx < sortedColors.size(); groupIdx++) {

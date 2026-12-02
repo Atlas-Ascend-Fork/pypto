@@ -119,7 +119,7 @@ Status AutoCast::RunOnFunction(Function& function)
         return FAILED;
     }
     if (Platform::Instance().GetSoc().GetNPUArch() == NPUArch::DAV_3510 && InsertInt32Fp16Cast(function) != SUCCESS) {
-        APASS_LOG_ERROR_F(Elements::Function, "Failed to insert fp32 between int32 to fp16 cast.");
+        APASS_LOG_ERROR_F(Elements::Function, "Failed to insert fp32 cast between int32 and fp16.");
         return FAILED;
     }
     if (RemoveRedundantCastChain(function) != SUCCESS) {

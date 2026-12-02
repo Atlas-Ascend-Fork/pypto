@@ -209,8 +209,8 @@ public:
     {
         auto it = nodeMap_.find(key);
         if (it == nodeMap_.end()) {
-            APASS_LOG_ERROR_F(Elements::Config, "Key does not exist in the heap.");
-            throw std::invalid_argument("Key does not exist in the heap.");
+            APASS_LOG_ERROR_F(Elements::Config, "Key does not exist in the heap when calling Update.");
+            throw std::invalid_argument("Key does not exist in the heap when calling Update.");
         }
 
         Node* node = it->second;
@@ -250,8 +250,8 @@ public:
     {
         auto it = nodeMap_.find(key);
         if (it == nodeMap_.end()) {
-            APASS_LOG_ERROR_F(Elements::Config, "Key does not exist in the heap.");
-            throw std::invalid_argument("Key does not exist in the heap.");
+            APASS_LOG_ERROR_F(Elements::Config, "Key does not exist in the heap when calling Erase.");
+            throw std::invalid_argument("Key does not exist in the heap when calling Erase.");
         }
         Node* nodeToErase = it->second;
 
@@ -280,8 +280,8 @@ public:
     {
         auto it = nodeMap_.find(key);
         if (it == nodeMap_.end()) {
-            APASS_LOG_ERROR_F(Elements::Config, "Key does not exist in the heap.");
-            throw std::invalid_argument("Key does not exist in the heap.");
+            APASS_LOG_ERROR_F(Elements::Config, "Key does not exist in the heap when calling GetValue.");
+            throw std::invalid_argument("Key does not exist in the heap when calling GetValue.");
         }
         return it->second->value_;
     }

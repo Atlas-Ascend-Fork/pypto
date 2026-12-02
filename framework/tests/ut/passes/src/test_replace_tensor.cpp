@@ -30,6 +30,7 @@
 #include <string>
 #include "computational_graph_builder.h"
 #include "interface/tensor/irbuilder.h"
+#include "passes/pass_check/replace_tensor_checker.h"
 
 namespace npu {
 namespace tile_fwk {
@@ -3179,6 +3180,152 @@ TEST_F(ReplaceTensorTest, AdjustOffsetAndRawShapeRejectsUnevenViewTypeOffset)
 
     ReplaceTensor pass;
     EXPECT_EQ(pass.AdjustOffsetAndRawShape(fromView, toView), FAILED);
+}
+
+// 覆盖 ReplaceTensorChecker::DoPreCheck 的输入输出内存类型不一致日志分支
+
+TEST_F(ReplaceTensorTest, CheckerPreCheckReportsUnmatchedMemoryType)
+{
+    auto function = std::make_shared<Function>(Program::GetInstance(), "CheckerMemTypeMismatch",
+                                               "CheckerMemTypeMismatch", nullptr);
+    const Shape shape = {kNumEight, kNumEight};
+    auto input = IRBuilder().CreateTensorVar(DT_FP32, shape, CreateTestConstIntVector(shape));
+    auto output = IRBuilder().CreateTensorVar(DT_FP32, shape, CreateTestConstIntVector(shape));
+    input->SetMemoryTypeOriginal(MemoryType::MEM_UB, true);
+    output->SetMemoryTypeOriginal(MemoryType::MEM_DEVICE_DDR, true);
+    auto& reshape = PassOperationUtils::AddOperation(*function, Opcode::OP_RESHAPE, {input}, {output});
+    reshape.UpdateSubgraphID(0);
+    function->inCasts_.push_back(input);
+    function->outCasts_.push_back(output);
+
+    std::unordered_set<int> forwardOps;
+    std::unordered_set<int> backwardOps;
+    ReplaceTensorChecker checker(forwardOps, backwardOps);
+    EXPECT_EQ(checker.DoPreCheck(*function), FAILED);
+}
+
+// 覆盖 ReplaceTensorChecker::DoPostCheck 的 InplaceCheck 失败日志分支
+TEST_F(ReplaceTensorTest, CheckerPostCheckReportsInplaceCheckFailure)
+{
+    auto function = std::make_shared<Function>(Program::GetInstance(), "CheckerInplaceFail", "CheckerInplaceFail",
+                                               nullptr);
+    const Shape shape = {kNumEight, kNumEight};
+    auto input1 = IRBuilder().CreateTensorVar(DT_FP32, shape, CreateTestConstIntVector(shape));
+    auto input2 = IRBuilder().CreateTensorVar(DT_FP32, shape, CreateTestConstIntVector(shape));
+    auto output = IRBuilder().CreateTensorVar(DT_FP32, shape, CreateTestConstIntVector(shape));
+    // VIEW 期望单输入单输出, 这里给两个输入触发 InplaceCheck 失败
+    auto& view = PassOperationUtils::AddOperation(*function, Opcode::OP_VIEW, {input1, input2}, {output});
+    view.UpdateSubgraphID(0);
+    function->inCasts_.push_back(input1);
+    function->outCasts_.push_back(output);
+
+    std::unordered_set<int> forwardOps;
+    std::unordered_set<int> backwardOps;
+    ReplaceTensorChecker checker(forwardOps, backwardOps);
+    EXPECT_EQ(checker.DoPostCheck(*function), FAILED);
+}
+
+// 覆盖 InsertCopyDDRToUBAndUBToDDR 的 padded tensor size 超出 UB 阈值日志分支(带 bytes 单位)
+TEST_F(ReplaceTensorTest, InsertCopyDDRToUBReportsOverSizeInBytes)
+{
+    auto function = std::make_shared<Function>(Program::GetInstance(), "UbOversize", "UbOversize", nullptr);
+    const Shape tinyShape = {8, 8};
+    auto inTensor = IRBuilder().CreateTensorVar(DT_FP32, tinyShape, CreateTestConstIntVector(tinyShape));
+    auto outTensor = IRBuilder().CreateTensorVar(DT_FP32, tinyShape, CreateTestConstIntVector(tinyShape));
+    auto& op = PassOperationUtils::AddOperation(*function, Opcode::OP_COPY_IN, {inTensor}, {outTensor});
+    // 小 tensor + 极小 UB 阈值, 触发 padded size 超限分支
+    const Shape smallShape = {16, 16};
+    auto smallTensor = IRBuilder().CreateTensorVar(DT_FP32, smallShape, CreateTestConstIntVector(smallShape));
+    smallTensor->SetMemoryTypeOriginal(MemoryType::MEM_DEVICE_DDR, true);
+
+    ReplaceTensor pass;
+    pass.ubSizeThreshold_ = 1; // 1 字节阈值, 任何 tensor 均超限
+    ErrorManager::Instance().OutputErrorMessage(true);
+    EXPECT_EQ(pass.InsertCopyDDRToUBAndUBToDDR(*function, &op, smallTensor, nullptr), FAILED);
+    std::string errMsg;
+    EXPECT_TRUE(ErrorManager::Instance().GetFirstErrorMessage(errMsg));
+    EXPECT_NE(errMsg.find("exceeds the UB size"), std::string::npos);
+    EXPECT_NE(errMsg.find("bytes"), std::string::npos);
+    ErrorManager::Instance().OutputErrorMessage(true);
+}
+
+// 覆盖 ForwardInputIdx 的 copyIn 属性更新失败日志分支
+TEST_F(ReplaceTensorTest, ForwardInputIdxReportsCopyInAttrFailure)
+{
+    auto function = std::make_shared<Function>(Program::GetInstance(), "FwdCopyInNoAttr", "FwdCopyInNoAttr", nullptr);
+    const Shape shape = {kNumEight, kNumEight};
+    auto inTensor = IRBuilder().CreateTensorVar(DT_FP32, shape, CreateTestConstIntVector(shape));
+    auto outTensor = IRBuilder().CreateTensorVar(DT_FP32, shape, CreateTestConstIntVector(shape));
+    auto consumerOut = IRBuilder().CreateTensorVar(DT_FP32, shape, CreateTestConstIntVector(shape));
+    auto& op = PassOperationUtils::AddOperation(*function, Opcode::OP_ADDS, {inTensor}, {outTensor});
+    op.SetAttribute(OpAttributeKey::inplaceIdx, static_cast<int64_t>(0));
+    // outTensor 的 consumer 为无属性的 COPY_IN, 触发 UpdateCopyInAttr 失败
+    PassOperationUtils::AddOperation(*function, Opcode::OP_COPY_IN, {outTensor}, {consumerOut});
+
+    ReplaceTensor pass;
+    LogicalTensorPtr rootTensor = inTensor;
+    ErrorManager::Instance().OutputErrorMessage(true);
+    EXPECT_EQ(pass.ForwardInputIdx(&op, rootTensor, *function), FAILED);
+    std::string errMsg;
+    // 逐条弹出校验: 先是 UpdateCopyInAttr 的内部错误, 后是 ForwardInputIdx 分支的汇总日志
+    EXPECT_TRUE(ErrorManager::Instance().GetFirstErrorMessage(errMsg));
+    EXPECT_NE(errMsg.find("CopyInOp["), std::string::npos);
+    ErrorManager::Instance().OutputErrorMessage(false);
+    EXPECT_TRUE(ErrorManager::Instance().GetFirstErrorMessage(errMsg));
+    EXPECT_NE(errMsg.find("attr failed in ForwardInputIdx branch."), std::string::npos);
+    ErrorManager::Instance().OutputErrorMessage(true);
+}
+
+// 覆盖 BackwardAssemble 的 copyIn 属性更新失败日志分支
+TEST_F(ReplaceTensorTest, BackwardAssembleReportsCopyInAttrFailure)
+{
+    auto function = std::make_shared<Function>(Program::GetInstance(), "BwdCopyInNoAttr", "BwdCopyInNoAttr", nullptr);
+    const Shape shape = {kNumEight, kNumEight};
+    auto producerOut = IRBuilder().CreateTensorVar(DT_FP32, shape, CreateTestConstIntVector(shape));
+    auto assembleIn = IRBuilder().CreateTensorVar(DT_FP32, shape, CreateTestConstIntVector(shape));
+    auto assembleOut = IRBuilder().CreateTensorVar(DT_FP32, shape, CreateTestConstIntVector(shape));
+    auto copyInOut = IRBuilder().CreateTensorVar(DT_FP32, shape, CreateTestConstIntVector(shape));
+    auto& producer = PassOperationUtils::AddOperation(*function, Opcode::OP_SQRT, {producerOut}, {assembleIn});
+    (void)producer;
+    auto& assembleOp = PassOperationUtils::AddOperation(*function, Opcode::OP_ASSEMBLE, {assembleIn}, {assembleOut});
+    assembleOp.SetOpAttribute(std::make_shared<AssembleOpAttribute>(MemoryType::MEM_UB, Offset{kNumZero, kNumZero}));
+    // assembleIn 的另一个 consumer 为无属性的 COPY_IN, 触发 UpdateCopyInAttr 失败
+    PassOperationUtils::AddOperation(*function, Opcode::OP_COPY_IN, {assembleIn}, {copyInOut});
+
+    ReplaceTensor pass;
+    LogicalTensorPtr rootTensor = assembleOut;
+    ErrorManager::Instance().OutputErrorMessage(true);
+    EXPECT_EQ(pass.BackwardAssemble(&assembleOp, rootTensor), FAILED);
+    std::string errMsg;
+    // 逐条弹出校验: 先是 UpdateCopyInAttr 的内部错误, 后是 BackwardAssemble 分支的汇总日志
+    EXPECT_TRUE(ErrorManager::Instance().GetFirstErrorMessage(errMsg));
+    EXPECT_NE(errMsg.find("CopyInOp["), std::string::npos);
+    ErrorManager::Instance().OutputErrorMessage(false);
+    EXPECT_TRUE(ErrorManager::Instance().GetFirstErrorMessage(errMsg));
+    EXPECT_NE(errMsg.find("attr failed in BackwardAssemble branch."), std::string::npos);
+    ErrorManager::Instance().OutputErrorMessage(true);
+}
+
+// 覆盖 ReplaceTensorHub::ProcessAssemble 的精确 HUB-ASSEMBLE-OUTCAST 链 INFO 日志分支
+TEST_F(ReplaceTensorTest, HubProcessAssembleLogsExactChain)
+{
+    auto function = std::make_shared<Function>(Program::GetInstance(), "HubExactChain", "HubExactChain", nullptr);
+    const Shape shape = {kNumEight, kNumEight};
+    auto hubIn = IRBuilder().CreateTensorVar(DT_FP32, shape, CreateTestConstIntVector(shape));
+    auto hubOut = IRBuilder().CreateTensorVar(DT_FP32, shape, CreateTestConstIntVector(shape));
+    auto assembleOut = IRBuilder().CreateTensorVar(DT_FP32, shape, CreateTestConstIntVector(shape));
+    hubIn->SetMemoryTypeOriginal(MemoryType::MEM_UB, true);
+    hubOut->SetMemoryTypeOriginal(MemoryType::MEM_UB, true);
+    assembleOut->SetMemoryTypeOriginal(MemoryType::MEM_UB, true);
+    auto& hubOp = PassOperationUtils::AddOperation(*function, Opcode::OP_SQRT, {hubIn}, {hubOut});
+    (void)hubOp;
+    auto& assembleOp = PassOperationUtils::AddOperation(*function, Opcode::OP_ASSEMBLE, {hubOut}, {assembleOut});
+    (void)assembleOp;
+    function->outCasts_.push_back(assembleOut);
+
+    // 覆盖 "[Replace tensor hub] Found exact HUB-ASSEMBLE-OUTCAST chain" INFO 日志分支
+    ReplaceTensorHub hub;
+    hub.ProcessAssemble(*function, hubOp, assembleOp, hubIn, hubOut);
 }
 
 } // namespace tile_fwk

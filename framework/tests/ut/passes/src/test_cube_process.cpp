@@ -2193,3 +2193,123 @@ TEST_F(ProcessAtomicTest, TestAtomicRMWContractSharedInputCloneProducer)
 
 } // namespace tile_fwk
 } // namespace npu
+
+TEST_F(ProcessAtomicTest, TestCheckValidCubeRejectsMultiOutputs)
+{
+    ComputationalGraphBuilder G;
+    G.AddTensor(DataType::DT_FP32, {16, 16}, "cube_in");
+    auto cubeIn = G.GetTensor("cube_in");
+    cubeIn->SetMemoryTypeBoth(MemoryType::MEM_L0A, true);
+    G.AddTensor(DataType::DT_FP32, {16, 16}, "cube_out1");
+    auto cubeOut1 = G.GetTensor("cube_out1");
+    cubeOut1->SetMemoryTypeBoth(MemoryType::MEM_L0C, true);
+    G.AddTensor(DataType::DT_FP32, {16, 16}, "cube_out2");
+    auto cubeOut2 = G.GetTensor("cube_out2");
+    cubeOut2->SetMemoryTypeBoth(MemoryType::MEM_L0C, true);
+    G.AddOp(Opcode::OP_A_MUL_B, {"cube_in"}, {"cube_out1"}, "mul_op");
+    auto* mulOp = G.GetOp("mul_op");
+    mulOp->GetOOperands().push_back(cubeOut2);
+    G.AddOp(Opcode::OP_ADD, {"cube_out1"}, {"cube_out1"}, "consumer");
+
+    CubeProcess cubeProcess;
+    EXPECT_EQ(cubeProcess.CheckValidCube(*mulOp), FAILED);
+}
+
+TEST_F(ProcessAtomicTest, TestCheckValidCubeRejectsNonL0COutput)
+{
+    ComputationalGraphBuilder G;
+    G.AddTensor(DataType::DT_FP32, {16, 16}, "cube_in");
+    auto cubeIn = G.GetTensor("cube_in");
+    cubeIn->SetMemoryTypeBoth(MemoryType::MEM_L0A, true);
+    G.AddTensor(DataType::DT_FP32, {16, 16}, "cube_out");
+    auto cubeOut = G.GetTensor("cube_out");
+    cubeOut->SetMemoryTypeBoth(MemoryType::MEM_UB, true);
+    G.AddOp(Opcode::OP_A_MUL_B, {"cube_in"}, {"cube_out"}, "mul_op");
+    G.AddOp(Opcode::OP_ADD, {"cube_out"}, {"cube_out"}, "consumer");
+
+    CubeProcess cubeProcess;
+    EXPECT_EQ(cubeProcess.CheckValidCube(*G.GetOp("mul_op")), FAILED);
+}
+
+TEST_F(ProcessAtomicTest, TestUpdateL0cDtypeRejectsUnsupportedDtypePair)
+{
+    ComputationalGraphBuilder G;
+    G.AddTensor(DataType::DT_FP16, {16, 16}, "mat_a");
+    auto matA = G.GetTensor("mat_a");
+    matA->SetMemoryTypeBoth(MemoryType::MEM_L0A, true);
+    G.AddTensor(DataType::DT_INT8, {16, 16}, "mat_b");
+    auto matB = G.GetTensor("mat_b");
+    matB->SetMemoryTypeBoth(MemoryType::MEM_L0B, true);
+    G.AddTensor(DataType::DT_FP32, {16, 16}, "mat_c");
+    G.AddOp(Opcode::OP_A_MUL_B, {"mat_a", "mat_b"}, {"mat_c"}, "mul_op");
+
+    CubeProcess cubeProcess;
+    EXPECT_EQ(cubeProcess.UpdateL0cDtype(*G.GetOp("mul_op")), FAILED);
+}
+
+TEST_F(ProcessAtomicTest, TestGetL0CCopyOutsRejectsMultiOutputCopyOut)
+{
+    ComputationalGraphBuilder G;
+    G.AddTensor(DataType::DT_FP32, {16, 16}, "l0_c");
+    auto l0c = G.GetTensor("l0_c");
+    l0c->SetMemoryTypeBoth(MemoryType::MEM_L0C, true);
+    G.AddTensor(DataType::DT_FP32, {16, 16}, "out_ub1");
+    auto outUb1 = G.GetTensor("out_ub1");
+    outUb1->SetMemoryTypeBoth(MemoryType::MEM_UB, true);
+    G.AddTensor(DataType::DT_FP32, {16, 16}, "out_ub2");
+    auto outUb2 = G.GetTensor("out_ub2");
+    outUb2->SetMemoryTypeBoth(MemoryType::MEM_UB, true);
+    G.AddOp(Opcode::OP_COPY_OUT, {"l0_c"}, {"out_ub1"}, "L0C_Copy_out");
+    auto* copyOut = G.GetOp("L0C_Copy_out");
+    copyOut->GetOOperands().push_back(outUb2);
+
+    CubeProcess cubeProcess;
+    std::vector<Operation*> copyOuts;
+    EXPECT_EQ(cubeProcess.GetL0CCopyOuts(*G.GetOp("L0C_Copy_out"), copyOuts), FAILED);
+}
+
+// 覆盖 ProcessAtomicInput 的 producer 不是 Contract/受支持 Reshape 链时的日志分支
+TEST_F(ProcessAtomicTest, ProcessAtomicInputReportsNonContractProducer)
+{
+    auto function = std::make_shared<Function>(Program::GetInstance(), "AtomicBadProducer", "AtomicBadProducer",
+                                               nullptr);
+    const std::vector<int64_t> shape = {16, 16};
+    auto input = CreateDdrTensor(*function, DataType::DT_FP16, shape);
+    auto atomicInput = CreateDdrTensor(*function, DataType::DT_FP16, shape);
+    auto atomicOutput = CreateDdrTensor(*function, DataType::DT_FP16, shape);
+
+    // 普通算子作为 atomic 输入的 producer, 非 Contract/Assemble/Reshape
+    auto& sqrtOp = AddTestOp(*function, Opcode::OP_SQRT, {input}, {atomicInput});
+    (void)sqrtOp;
+    auto& atomic = AddTestOp(*function, Opcode::OP_ATOMIC_RMW, {atomicInput}, {atomicOutput});
+    atomic.SetAttribute(OpAttributeKey::rmwMode, static_cast<int>(AtomicRMWMode::ADD));
+    function->inCasts_ = {input};
+    function->outCasts_ = {atomicOutput};
+
+    ProcessAtomic pass;
+    std::vector<Operation*> replacementProducers;
+    EXPECT_EQ(
+        pass.ProcessAtomicInput(atomic, atomicInput, atomicOutput, AtomicRMWMode::ADD, {}, {}, replacementProducers),
+        FAILED);
+}
+
+// 覆盖 ProcessAtomicInput 的输入无 producer 场景(producerInfo 为空时的兜底文案)
+TEST_F(ProcessAtomicTest, ProcessAtomicInputReportsNoProducer)
+{
+    auto function = std::make_shared<Function>(Program::GetInstance(), "AtomicNoProducer", "AtomicNoProducer", nullptr);
+    const std::vector<int64_t> shape = {16, 16};
+    auto atomicInput = CreateDdrTensor(*function, DataType::DT_FP16, shape);
+    auto atomicOutput = CreateDdrTensor(*function, DataType::DT_FP16, shape);
+
+    // 输入无任何 producer
+    auto& atomic = AddTestOp(*function, Opcode::OP_ATOMIC_RMW, {atomicInput}, {atomicOutput});
+    atomic.SetAttribute(OpAttributeKey::rmwMode, static_cast<int>(AtomicRMWMode::ADD));
+    function->inCasts_ = {atomicInput};
+    function->outCasts_ = {atomicOutput};
+
+    ProcessAtomic pass;
+    std::vector<Operation*> replacementProducers;
+    EXPECT_EQ(
+        pass.ProcessAtomicInput(atomic, atomicInput, atomicOutput, AtomicRMWMode::ADD, {}, {}, replacementProducers),
+        FAILED);
+}

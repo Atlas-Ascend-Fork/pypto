@@ -76,20 +76,20 @@ Status LoopUnroll::AddNewOperation(Operation* localOp,
 {
     LogicalTensors globalIOperands;
     if (MapLocalTensorToGlobal(localOp->GetIOperands(), globalIOperands, tensorLocal2Global) != SUCCESS) {
-        APASS_LOG_ERROR_F(Elements::Operation, "%s[%d] input MapLocalTensorToGlobal failed.%s",
+        APASS_LOG_ERROR_F(Elements::Operation, "%s[%d] input MapLocalTensorToGlobal failed. %s",
                           localOp->GetOpcodeStr().c_str(), localOp->GetOpMagic(), GetFormatBacktrace(*localOp).c_str());
         return FAILED;
     }
     LogicalTensors globalOOperands;
     if (MapLocalTensorToGlobal(localOp->GetOOperands(), globalOOperands, tensorLocal2Global) != SUCCESS) {
-        APASS_LOG_ERROR_F(Elements::Operation, "%s[%d] output MapLocalTensorToGlobal failed.%s",
+        APASS_LOG_ERROR_F(Elements::Operation, "%s[%d] output MapLocalTensorToGlobal failed. %s",
                           localOp->GetOpcodeStr().c_str(), localOp->GetOpMagic(), GetFormatBacktrace(*localOp).c_str());
         return FAILED;
     }
     Operation& cloneOp = localOp->CloneOperation(*topFunction_, globalIOperands, globalOOperands);
     // 更新op属性
     if (UpdateCloneOpAttributes(localOp, &cloneOp, opDynOffsetMap, opDynShapeMap) != SUCCESS) {
-        APASS_LOG_ERROR_F(Elements::Operation, "UpdateCloneOpAttributes failed.%s",
+        APASS_LOG_ERROR_F(Elements::Operation, "UpdateCloneOpAttributes failed. %s",
                           GetFormatBacktrace(*localOp).c_str());
         return FAILED;
     }
@@ -106,7 +106,7 @@ Status LoopUnroll::UpdateCloneOpAttributes(Operation* localOp, Operation* cloneO
     // 更新shape相关属性
     if (opDynShapeMap.find(localOp) != opDynShapeMap.end()) {
         if (opDynShapeMap[localOp].empty()) {
-            APASS_LOG_ERROR_F(Elements::Operation, "%s[%d] cannot find dynShape.%s", localOp->GetOpcodeStr().c_str(),
+            APASS_LOG_ERROR_F(Elements::Operation, "%s[%d] cannot find dynShape. %s", localOp->GetOpcodeStr().c_str(),
                               localOp->GetOpMagic(), GetFormatBacktrace(*localOp).c_str());
             return FAILED;
         }
@@ -130,7 +130,7 @@ Status LoopUnroll::UpdateCloneOpAttributes(Operation* localOp, Operation* cloneO
     // 更新offset
     if (opDynOffsetMap.find(localOp) != opDynOffsetMap.end()) {
         if (opDynOffsetMap[localOp].empty()) {
-            APASS_LOG_ERROR_F(Elements::Operation, "%s[%d] cannot find dynOffset.%s", localOp->GetOpcodeStr().c_str(),
+            APASS_LOG_ERROR_F(Elements::Operation, "%s[%d] cannot find dynOffset. %s", localOp->GetOpcodeStr().c_str(),
                               localOp->GetOpMagic(), GetFormatBacktrace(*localOp).c_str());
             return FAILED;
         }
@@ -383,7 +383,8 @@ Status LoopUnroll::CreateLoopUnrollFunc(Function* function)
 Status LoopUnroll::TopFunctionUnroll(Function* function, std::vector<Operation*> callopList)
 {
     if (CreateLoopUnrollFunc(function) != SUCCESS) {
-        APASS_LOG_ERROR_F(Elements::Function, "CreateLoopUnrollFunc failed.");
+        APASS_LOG_ERROR_F(Elements::Function, "CreateLoopUnrollFunc failed for function[%s].",
+                          function->GetRawName().c_str());
         return FAILED;
     }
     for (auto incast : function->GetIncast()) {

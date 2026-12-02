@@ -131,8 +131,9 @@ Status OoOScheduler::DetectSpillDeadLoop()
             if (state_.spillNoProgressCnt >= MAX_SPILL_NO_PROGRESS_ROUNDS) {
                 APASS_LOG_ERROR_F(Elements::Operation,
                                   "Spill dead-loop detected: %d consecutive spills without total queue size reduction "
-                                  "(current=%d, last=%d).",
-                                  state_.spillNoProgressCnt, curPreSpillTotalQSize, state_.lastPreSpillTotalQSize);
+                                  "(current=%d, last=%d, max allowed consecutive rounds=%d).",
+                                  state_.spillNoProgressCnt, curPreSpillTotalQSize, state_.lastPreSpillTotalQSize,
+                                  MAX_SPILL_NO_PROGRESS_ROUNDS);
                 return FAILED;
             }
         } else {
@@ -604,7 +605,7 @@ Status OoOScheduler::PrintSpillFailedInfo(Operation* allocOp)
                       GetFormatBacktrace(*allocOp).c_str());
 
     APASS_LOG_ERROR_F(Elements::Operation, "---- alloc request ----");
-    APASS_LOG_ERROR_F(Elements::Operation, "op:%s need buffer size: %lu bytes. %s", state_.GetOpInfo(allocOp).c_str(),
+    APASS_LOG_ERROR_F(Elements::Operation, "op:%s needs buffer size: %lu bytes. %s", state_.GetOpInfo(allocOp).c_str(),
                       state_.localBufferMap[state_.GetOpMemIds(allocOp)[0]]->size,
                       GetFormatBacktrace(*allocOp).c_str());
 

@@ -444,7 +444,8 @@ Status TuneSyncForVF::RunOnFunction(Function& function)
             return FAILED;
         }
         program.second->ScheduleBy(opList_, true);
-        APASS_LOG_DEBUG_F(Elements::Function, "---------------------------------------------------");
+        APASS_LOG_DEBUG_F(Elements::Function, "---- Output op list after TuneSyncForVF, function %s (funcId %zu) ----",
+                          program.second->GetRawName().c_str(), funcId);
         LogOpList("Output");
         funcId++;
     }

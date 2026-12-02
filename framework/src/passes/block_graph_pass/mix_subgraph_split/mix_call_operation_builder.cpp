@@ -118,8 +118,8 @@ Status MixCallOperationBuilder::CreateCallOpInRootFunction(Function& rootFunc, F
                                                      newOOperands, processedIncasts, processedOutcasts);
     APASS_LOG_INFO_F(Elements::Tensor, "===> FindIOperandsAndOOperands end.");
     auto& callOp = irBuilder_.CreateTensorOpStmt(rootFunc, Opcode::OP_CALL, newIOperands, newOOperands);
-    APASS_LOG_INFO_F(Elements::Tensor, "Created operands for new callOp %d: %zu inputs, %zu outputs",
-                     callOp.GetOpMagic(), newIOperands.size(), newOOperands.size());
+    APASS_LOG_DEBUG_F(Elements::Tensor, "Created operands for new callOp %d: %zu inputs, %zu outputs",
+                      callOp.GetOpMagic(), newIOperands.size(), newOOperands.size());
     // 寻找新call op的IOpAttrOffset和OOpAttrOffset
     FindIOpAttrOffsetAndOOpAttrOffset(leafFunc, invokeInfo, info.iOffsets, info.oOffsets, originalMixFunc,
                                       originalCallOp);
@@ -128,8 +128,8 @@ Status MixCallOperationBuilder::CreateCallOpInRootFunction(Function& rootFunc, F
                        subgraphToFunction, info);
     // 将创建的call op记录到info中
     info.createdCallOp = &callOp;
-    APASS_LOG_INFO_F(Elements::Operation, "Successfully created callOp %d in root function for programID=%lu, leaf=%s",
-                     callOp.GetOpMagic(), newProgramID, leafFunc.GetRawName().c_str());
+    APASS_LOG_DEBUG_F(Elements::Operation, "Successfully created callOp %d in root function for programID=%lu, leaf=%s",
+                      callOp.GetOpMagic(), newProgramID, leafFunc.GetRawName().c_str());
     return SUCCESS;
 }
 

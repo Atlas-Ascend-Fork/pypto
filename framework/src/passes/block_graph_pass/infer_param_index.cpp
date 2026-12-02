@@ -247,7 +247,7 @@ Status InferParamIndex::ResetDynValidShape(Function& function)
         if (op.GetOpcode() == Opcode::OP_VIEW) {
             if (ResetViewDynValidShape(op) != SUCCESS) {
                 APASS_LOG_ERROR_F(Elements::Operation,
-                                  "Fail to reset the output operand shape of VIEW operation %d in function %s. %s",
+                                  "Failed to reset the output operand shape of VIEW operation %d in function %s. %s",
                                   op.GetOpMagic(), function.GetRawName().c_str(), GetFormatBacktrace(op).c_str());
                 return FAILED;
             }
@@ -256,7 +256,8 @@ Status InferParamIndex::ResetDynValidShape(Function& function)
         if (op.GetOpcode() == Opcode::OP_ASSEMBLE) {
             if (ResetAssembleDynValidShape(op) != SUCCESS) {
                 APASS_LOG_ERROR_F(Elements::Operation,
-                                  "Fail to reset the output operand shape of ASSEMBLE operation %d in function %s. %s",
+                                  "Failed to reset the output operand shape of ASSEMBLE operation %d in function %s. "
+                                  "%s",
                                   op.GetOpMagic(), function.GetRawName().c_str(), GetFormatBacktrace(op).c_str());
                 return FAILED;
             }
@@ -348,7 +349,8 @@ Status InferParamIndex::UpdateValidShape(Function& subFunc, std::map<int, std::v
 {
     for (auto& op : subFunc.Operations(false)) {
         if (InsertAddr2ValidShapeSpecified(op, addr2ValidShape, addr2ValidShapeSpecified, magic2Coa) != SUCCESS) {
-            APASS_LOG_ERROR_F(Elements::Function, "InsertAddr2ValidShapeSpecified failed");
+            APASS_LOG_ERROR_F(Elements::Function, "InsertAddr2ValidShapeSpecified failed for op %d in function %s",
+                              op.GetOpMagic(), subFunc.GetRawName().c_str());
             return FAILED;
         }
     }
@@ -408,11 +410,16 @@ Status InferParamIndex::UpdateParamIndex(Function& function)
         auto& subFunc = *subProgram.second;
         if (ResetDynValidShape(subFunc) != SUCCESS) {
             APASS_LOG_ERROR_F(Elements::Function,
-                              "ResetDynValidShape failed; Please check the ResetDynValidShape method.");
+                              "ResetDynValidShape failed for function %s; Please check the ResetDynValidShape "
+                              "method.",
+                              subFunc.GetRawName().c_str());
             return FAILED;
         }
         if (InferShape(subFunc) != SUCCESS) {
-            APASS_LOG_ERROR_F(Elements::Function, "InferShape failed; Please check the InferShape method.");
+            APASS_LOG_ERROR_F(Elements::Function,
+                              "InferShape failed for function %s; Please check the InferShape "
+                              "method.",
+                              subFunc.GetRawName().c_str());
             return FAILED;
         }
         APASS_LOG_DEBUG_F(Elements::Function, "Print function before update: %s", subFunc.Dump().c_str());
@@ -442,7 +449,9 @@ Status InferParamIndex::RunOnFunction(Function& function)
 {
     APASS_LOG_INFO_F(Elements::Function, "===> Start InferParamIndex.");
     if (UpdateParamIndex(function) != SUCCESS) {
-        APASS_LOG_ERROR_F(Elements::Function, "UpdateParamIndex failed; Please check the UpdateParamIndex method.");
+        APASS_LOG_ERROR_F(Elements::Function,
+                          "UpdateParamIndex failed for function %s; Please check the UpdateParamIndex method.",
+                          function.GetRawName().c_str());
         return FAILED;
     }
     APASS_LOG_INFO_F(Elements::Function, "===> End InferParamIndex By Sequential Execution.");

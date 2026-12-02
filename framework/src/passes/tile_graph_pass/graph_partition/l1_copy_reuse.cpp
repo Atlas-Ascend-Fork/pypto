@@ -451,10 +451,11 @@ void L1CopyInReuseRunner::HashUpdate(Function& func, int color, const std::vecto
     for (auto& entry : hashOrder_) {
         auto& subgraphIds = hashMap_[entry.first];
         std::string fullHashOrder = "func" + std::to_string(funcMagic) + "_" + std::to_string(entry.second);
-        APASS_LOG_INFO_F(Elements::Function, "Cube nbuffer hashOrder: %s, Subgraph count: %zu, Subgraph IDs: %s",
-                         fullHashOrder.c_str(), subgraphIds.size(), IntVecToStr(subgraphIds).c_str());
+        APASS_LOG_DEBUG_F(Elements::Function, "Cube nbuffer hashOrder: %s, Subgraph count: %zu, Subgraph IDs: %s",
+                          fullHashOrder.c_str(), subgraphIds.size(), IntVecToStr(subgraphIds).c_str());
     }
-    APASS_LOG_INFO_F(Elements::Function, "Computation graph [%s] overview end.", func.GetMagicName().c_str());
+    APASS_LOG_INFO_F(Elements::Function, "Computation graph [%s] overview end after apply by func config.",
+                     func.GetMagicName().c_str());
 }
 
 Status L1CopyInReuseRunner::ApplyByFuncConfig(int currentFuncMagic,
@@ -593,7 +594,7 @@ Status L1CopyInReuseRunner::L1MergeProcess(OperationsViewer& opOriList, std::vec
             opOriList[t].UpdateSubgraphID(tmpColor);
             colorNode[tmpColor].push_back(t);
         }
-        APASS_LOG_INFO_F(Elements::Operation, "Subgraph merge (color reduce): %d, %d.", i, tmpColor);
+        APASS_LOG_DEBUG_F(Elements::Operation, "Subgraph merge (color reduce): %d, %d.", i, tmpColor);
         colorNode[i].clear();
         colorCopyIn[tmpColor] = colorCopyIn[tmpColor] + colorCopyIn[i];
         mergedNum[i] = 0;
@@ -1068,7 +1069,7 @@ void L1CopyInReuseRunner::CubeMergeProcess(std::vector<std::vector<int>>& colorN
                 opOriList[opIdxMergedDB].UpdateSubgraphID(pingColor);
                 colorNode[pingColor].push_back(opIdxMergedDB);
             }
-            APASS_LOG_INFO_F(Elements::Operation, "Subgraph merge (ping/pong): %d, %d.", pingColor, pongColor);
+            APASS_LOG_DEBUG_F(Elements::Operation, "Subgraph merge (ping/pong): %d, %d.", pingColor, pongColor);
             colorNode[pongColor].clear();
         }
     }
@@ -1107,7 +1108,8 @@ void L1CopyInReuseRunner::LogL1ReuseHashOverview(const Function& func) const
         APASS_LOG_DEBUG_F(Elements::Function, "L1 reuse hashOrder: %s, Subgraph count: %zu, Subgraph IDs: %s",
                           fullHashOrder.c_str(), entry.second.size(), IntVecToStr(entry.second).c_str());
     }
-    APASS_LOG_INFO_F(Elements::Function, "Computation graph [%s] overview end.", func.GetMagicName().c_str());
+    APASS_LOG_INFO_F(Elements::Function, "Computation graph [%s] overview end after L1 reuse phase.",
+                     func.GetMagicName().c_str());
 }
 
 Status L1CopyInReuseRunner::RunL1ReusePhase(Function& func, int color, std::vector<std::vector<int>>& colorNode,

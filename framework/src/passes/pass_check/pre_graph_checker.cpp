@@ -44,8 +44,8 @@ Status PreGraphProcessChecker::DoPreCheck(Function& function)
         if ((op.GetIOperands().size() != 1) || (op.GetOOperands().size() != 1)) {
             // 校验非空单输入单输出
             APASS_LOG_ERROR_C(OperationErr::OP_INVALID_OPERAND_COUNT, Elements::Operation,
-                              "Invalid %s[%d], input num: %zu, output num: %zu .%s", op.GetOpcodeStr().c_str(),
-                              op.opmagic, op.GetIOperands().size(), op.GetOOperands().size(),
+                              "Invalid %s[%d], input num: %zu (expected 1), output num: %zu (expected 1). %s",
+                              op.GetOpcodeStr().c_str(), op.opmagic, op.GetIOperands().size(), op.GetOOperands().size(),
                               GetFormatBacktrace(op).c_str());
             return FAILED;
         }

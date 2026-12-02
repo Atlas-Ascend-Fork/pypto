@@ -681,8 +681,8 @@ void RemoveUnalignedReshape::ReplaceDynUnalignedReshapeOpsForDDR(Function& funct
     for (const auto& dim : changedDims) {
         if ((size_t)dim >= outputValidShape.size()) {
             APASS_LOG_WARN_F(Elements::Operation,
-                             "The dynValidShape of output[%d] of op[%d] has no [%ld] index, valid index range is "
-                             "[0, %zu).",
+                             "[ReplaceDynUnalignedReshapeOpsForDDR] The dynValidShape of output[%d] of op[%d] has "
+                             "no [%ld] index, valid index range is [0, %zu).",
                              output->GetMagic(), op.GetOpMagic(), static_cast<long>(dim), outputValidShape.size());
             break;
         } else if (!outputValidShape[dim].IsImmediate()) {

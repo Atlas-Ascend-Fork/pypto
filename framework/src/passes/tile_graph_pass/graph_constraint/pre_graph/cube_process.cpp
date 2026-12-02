@@ -160,8 +160,9 @@ Status CubeProcess::CheckValidCube(const Operation& op)
 {
     /* 校验有且只有一个输出 */
     if (op.GetOOperands().size() != 1) {
-        APASS_LOG_ERROR_F(Elements::Operation, "%s[%d] has output num != 1; Please check ooperands. %s",
-                          op.GetOpcodeStr().c_str(), op.GetOpMagic(), GetFormatBacktrace(op).c_str());
+        APASS_LOG_ERROR_F(Elements::Operation, "%s[%d] has %zu outputs, expected 1; Please check ooperands. %s",
+                          op.GetOpcodeStr().c_str(), op.GetOpMagic(), op.GetOOperands().size(),
+                          GetFormatBacktrace(op).c_str());
         return FAILED;
     }
     /* 校验输出: 1. 非空，2. mem类型为L0C, 3.有消费者 */
@@ -172,8 +173,10 @@ Status CubeProcess::CheckValidCube(const Operation& op)
         return FAILED;
     }
     if (outputL0C->GetMemoryTypeOriginal() != MemoryType::MEM_L0C) {
-        APASS_LOG_ERROR_F(Elements::Operation, "%s[%d] output is NOT L0C; Please check outputL0C MemoryType. %s",
-                          op.GetOpcodeStr().c_str(), op.GetOpMagic(), GetFormatBacktrace(op).c_str());
+        APASS_LOG_ERROR_F(
+            Elements::Operation, "%s[%d] output memory type is %s, expected L0C; Please check outputL0C MemoryType. %s",
+            op.GetOpcodeStr().c_str(), op.GetOpMagic(), MemoryTypeToString(outputL0C->GetMemoryTypeOriginal()).c_str(),
+            GetFormatBacktrace(op).c_str());
         return FAILED;
     }
     if (outputL0C->GetConsumers().size() < 1) {
@@ -202,10 +205,17 @@ Status CubeProcess::UpdateL0cDtype(Operation& op)
         }
         return SUCCESS;
     } else {
+        std::string supportedDtypes;
+        for (const auto& dtypePair : supportDtypeMap) {
+            supportedDtypes += std::string(DataType2String(dtypePair.first.first, true)) + "/" +
+                               DataType2String(dtypePair.first.second, true) + ", ";
+        }
         APASS_LOG_ERROR_F(Elements::Operation,
-                          "%s[%d] has unsupported input dtypes (L0A: %s, L0B: %s), update L0C dtype Failed. %s",
+                          "%s[%d] has unsupported input dtypes (L0A: %s, L0B: %s), supported input dtype "
+                          "combinations (L0A/L0B) are: %s; update L0C dtype Failed. %s",
                           op.GetOpcodeStr().c_str(), op.GetOpMagic(), DataType2String(inputDtypes.first, true),
-                          DataType2String(inputDtypes.second, true), GetFormatBacktrace(op).c_str());
+                          DataType2String(inputDtypes.second, true), supportedDtypes.c_str(),
+                          GetFormatBacktrace(op).c_str());
         return FAILED;
     }
 }
@@ -239,19 +249,19 @@ Status CubeProcess::GetL0CCopyOuts(Operation& op, std::vector<Operation*>& l0CCo
     }
     for (auto chainEndCopyOut : l0CCopyOuts) {
         if (chainEndCopyOut->GetOOperands().size() != 1) {
-            APASS_LOG_ERROR_F(Elements::Operation, "%s[%d] has more than ONE outputs. %s",
+            APASS_LOG_ERROR_F(Elements::Operation, "%s[%d] has %zu outputs, expected 1. %s",
                               chainEndCopyOut->GetOpcodeStr().c_str(), chainEndCopyOut->GetOpMagic(),
-                              GetFormatBacktrace(op).c_str());
+                              chainEndCopyOut->GetOOperands().size(), GetFormatBacktrace(op).c_str());
             return FAILED;
         }
         auto finalOutput = chainEndCopyOut->GetOOperands().front();
         if (finalOutput->GetMemoryTypeOriginal() != MemoryType::MEM_DEVICE_DDR &&
             finalOutput->GetMemoryTypeOriginal() != MemoryType::MEM_L1 &&
             finalOutput->GetMemoryTypeOriginal() != MemoryType::MEM_UB) {
-            APASS_LOG_ERROR_F(Elements::Operation, "%s[%d] has invalid output memType: %s. %s",
-                              chainEndCopyOut->GetOpcodeStr().c_str(), chainEndCopyOut->GetOpMagic(),
-                              MemoryTypeToString(finalOutput->GetMemoryTypeOriginal()).c_str(),
-                              GetFormatBacktrace(op).c_str());
+            APASS_LOG_ERROR_F(
+                Elements::Operation, "%s[%d] has invalid output memType: %s, expected one of DDR/L1/UB. %s",
+                chainEndCopyOut->GetOpcodeStr().c_str(), chainEndCopyOut->GetOpMagic(),
+                MemoryTypeToString(finalOutput->GetMemoryTypeOriginal()).c_str(), GetFormatBacktrace(op).c_str());
             return FAILED;
         }
     }

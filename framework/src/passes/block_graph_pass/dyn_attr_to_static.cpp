@@ -136,7 +136,10 @@ struct CoaInfo {
         } else if (macroType == CoaType::PARAM) {
             return idx;
         }
-        APASS_LOG_ERROR_F(Elements::Operation, "GetCoaFinalIdx Coa type is invalid.");
+        APASS_LOG_ERROR_F(Elements::Operation,
+                          "CalculateCoaIndex Coa type is invalid, macroType=%d, expected one of "
+                          "PARAM_OFFSET/PARAM_VALID_SHAPE/PARAM/PARAM_RAW_SHAPE.",
+                          static_cast<int>(macroType));
         return 0;
     }
 
@@ -154,7 +157,10 @@ struct CoaInfo {
         } else if (macroType == CoaType::PARAM_RAW_SHAPE) {
             return MAYBE_CONST_COA_GetRawShape(isConst, attrValue, dim, base, idx);
         }
-        APASS_LOG_ERROR_F(Elements::Operation, "BuildMaybeConstCoa Coa type is invalid.");
+        APASS_LOG_ERROR_F(Elements::Operation,
+                          "BuildMaybeConstCoa Coa type is invalid, macroType=%d, expected one of "
+                          "PARAM_OFFSET/PARAM_VALID_SHAPE/PARAM/PARAM_RAW_SHAPE.",
+                          static_cast<int>(macroType));
         return 0;
     }
 };

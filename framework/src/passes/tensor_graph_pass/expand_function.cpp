@@ -739,7 +739,8 @@ Status FinalizeExpansion(Function& function)
     function.BuildTensorMap();
     function.expandFunctionAccelerate = false;
     if (TokenUtils::SplitMultiProducerTokens(function) != SUCCESS) {
-        APASS_LOG_ERROR_F(Elements::Operation, "SplitMultiProducerTokens failed.");
+        APASS_LOG_ERROR_F(Elements::Operation, "SplitMultiProducerTokens failed for function[%s].",
+                          function.GetRawName().c_str());
         return FAILED;
     }
     return SUCCESS;
@@ -1535,9 +1536,12 @@ Status ExpandFunction::ExpandTensorOperations(Function& function, const std::vec
                                               const std::unordered_set<Operation*>& skipExpandOps,
                                               const std::unordered_set<LogicalTensor*>& incastGatherOutputs) const
 {
-    for (auto& op : tensorOperations) {
+    for (size_t opIdx = 0; opIdx < tensorOperations.size(); opIdx++) {
+        auto& op = tensorOperations[opIdx];
         if (op == nullptr) {
-            APASS_LOG_ERROR_F(Elements::Operation, "Encountered null operation in function.");
+            APASS_LOG_ERROR_F(Elements::Operation,
+                              "Encountered null operation in function %s at operation index %zu of %zu.",
+                              function.GetRawName().c_str(), opIdx, tensorOperations.size());
             return FAILED;
         }
         if (op->GetOpcode() == Opcode::OP_PRINT) {
@@ -1552,7 +1556,8 @@ Status ExpandFunction::ExpandTensorOperations(Function& function, const std::vec
         config::SetSemanticLabel(op->GetSemanticLabel());
         size_t opListPreSize = function.Operations(false).size();
         if (ExpandOperation(function, *op) != SUCCESS) {
-            APASS_LOG_ERROR_F(Elements::Operation, "ExpandOperation failed.");
+            APASS_LOG_ERROR_F(Elements::Operation, "ExpandOperation failed for op %s[%d].", op->GetOpcodeStr().c_str(),
+                              op->GetOpMagic());
             return FAILED;
         }
         auto opListPost = function.Operations(false);
@@ -1596,7 +1601,8 @@ Status ExpandFunction::Expandfunction(Function& function) const
     std::unordered_set<LogicalTensor*> incastGatherOutputs;
     auto skipExpandOps = CollectSkipExpandOps(function, tensorOperations, incastGatherOutputs);
     if (ClearIOOperand(tensorOperations) != SUCCESS) {
-        APASS_LOG_ERROR_F(Elements::Operation, "ClearIOOperand failed.");
+        APASS_LOG_ERROR_F(Elements::Operation, "ClearIOOperand failed for function[%s].",
+                          function.GetRawName().c_str());
         return FAILED;
     }
 

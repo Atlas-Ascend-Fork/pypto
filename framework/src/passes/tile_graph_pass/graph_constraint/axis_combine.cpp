@@ -48,7 +48,12 @@ Status GetPaddingValue(const LogicalTensorPtr& tensor, int64_t& padValue)
 {
     padValue = AlignmentUtils::GetLastDimAlignBase(tensor);
     if (padValue <= 0) {
-        APASS_LOG_ERROR_F(Elements::Tensor, "tensor %d's datatype is not supported.", tensor->GetMagic());
+        const bool tensorValid = (tensor != nullptr) && (tensor->tensor != nullptr);
+        APASS_LOG_ERROR_F(Elements::Tensor,
+                          "tensor %d's datatype %s is not supported, only datatypes whose bit width divides 256 bits "
+                          "(32 bytes) are supported.",
+                          tensorValid ? tensor->GetMagic() : -1,
+                          tensorValid ? DataType2String(tensor->Datatype(), true) : "invalid(null) tensor");
         return FAILED;
     }
     return SUCCESS;

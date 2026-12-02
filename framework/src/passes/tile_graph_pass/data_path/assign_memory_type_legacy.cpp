@@ -459,7 +459,7 @@ Status AssignMemoryType::InferAssembleMemoryTypeLegacy(Operation& operation)
     }
     if (std::dynamic_pointer_cast<AssembleOpAttribute>(operation.GetOpAttribute()) == nullptr) {
         APASS_LOG_ERROR_F(Elements::Operation,
-                          "Infer OP_ASSEMBLE[%d] memory type failed because assemble attr is null.",
+                          "[Legacy path] Infer OP_ASSEMBLE[%d] memory type failed because assemble attr is null.",
                           operation.GetOpMagic());
         return FAILED;
     }
@@ -581,7 +581,8 @@ Status AssignMemoryType::SyncAssembleInputRequirementAndAttr(Operation& operatio
     }
     auto assembleOpAttribute = std::dynamic_pointer_cast<AssembleOpAttribute>(operation.GetOpAttribute());
     if (assembleOpAttribute == nullptr) {
-        APASS_LOG_ERROR_F(Elements::Operation, "Infer OP_ASSEMBLE[%d] failed because assemble attr is null.",
+        APASS_LOG_ERROR_F(Elements::Operation,
+                          "[Legacy path] Infer OP_ASSEMBLE[%d] failed because assemble attr is null.",
                           operation.GetOpMagic());
         return FAILED;
     }

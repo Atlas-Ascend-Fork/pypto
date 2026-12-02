@@ -59,9 +59,9 @@ Status InplaceProcess::PreCheck(Function& function)
         if (tensorIn->GetMemoryTypeOriginal() != tensorOut->GetMemoryTypeOriginal()) {
             APASS_LOG_ERROR_F(
                 Elements::Tensor,
-                "unmatched input output memory type for reshape opmagic: %d, input mem type: %s, output mem type: %s; "
-                "Please check the input and output.",
-                op.opmagic, MemoryTypeToString(tensorIn->GetMemoryTypeOriginal()).c_str(),
+                "[Inplace process] unmatched input output memory type for %s opmagic: %d, input mem type: %s, "
+                "output mem type: %s; Please check the input and output.",
+                op.GetOpcodeStr().c_str(), op.opmagic, MemoryTypeToString(tensorIn->GetMemoryTypeOriginal()).c_str(),
                 MemoryTypeToString(tensorOut->GetMemoryTypeOriginal()).c_str());
             return FAILED;
         }
@@ -148,7 +148,7 @@ Status InplaceProcess::ProcessAssembleOp(Function& function, Operation& op)
 {
     if (std::find(hubRelatedAssembleOpMagics.begin(), hubRelatedAssembleOpMagics.end(), op.GetOpMagic()) !=
         hubRelatedAssembleOpMagics.end()) {
-        APASS_LOG_ERROR_F(Elements::Operation, "skip processing HUB-related ASSEMBLE[%d]", op.GetOpMagic());
+        APASS_LOG_WARN_F(Elements::Operation, "skip processing HUB-related ASSEMBLE[%d]", op.GetOpMagic());
         return SUCCESS;
     }
     return InplaceProcessAssemble(function, op);
@@ -303,7 +303,8 @@ bool InplaceProcess::IsExactHubAssembleOutcast(Function& function, Operation& hu
         return false;
     }
     APASS_LOG_INFO_F(Elements::Operation,
-                     "Found exact HUB-ASSEMBLE-OUTCAST chain: HUB[%d] -> ASSEMBLE[%d] -> OUTCAST[%d]",
+                     "[Inplace process] Found exact HUB-ASSEMBLE-OUTCAST chain: HUB[%d] -> ASSEMBLE[%d] -> "
+                     "OUTCAST[%d]",
                      hubOp.GetOpMagic(), assembleOp.GetOpMagic(), assembleOutput->GetMagic());
     return true;
 }

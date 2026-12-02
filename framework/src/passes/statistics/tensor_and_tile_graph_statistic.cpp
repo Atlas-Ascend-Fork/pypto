@@ -336,8 +336,10 @@ Status CheckTileShapeAIC(Operation* op, std::vector<int>& res)
     auto TensorB = op->GetIOperands()[1];
     if (TensorA->GetShape().size() != NUM2 || TensorB->GetShape().size() != NUM2) {
         APASS_LOG_WARN_F(Elements::Operation,
-                         "Cube operation %d %s input tensor shape size is not 2, CheckTileShapeAIC failed!",
-                         op->GetOpMagic(), op->GetOpcodeStr().c_str());
+                         "Cube operation %d %s input tensor shape size is not 2 (TensorA shape size is %zu, TensorB "
+                         "shape size is %zu), CheckTileShapeAIC failed!",
+                         op->GetOpMagic(), op->GetOpcodeStr().c_str(), TensorA->GetShape().size(),
+                         TensorB->GetShape().size());
         return FAILED;
     }
     bool L1A = false;
@@ -440,7 +442,9 @@ void HealthCheckTileGraph(Function& function, const std::string& reportPath, con
 
     // 5. 冗余搬运统计
     if (CalRedundantCopy(function, tileGraphReport) != SUCCESS) {
-        APASS_LOG_ERROR_F(Elements::Function, "HealthCheckTileGraph failed at function CalRedundantCopy!");
+        APASS_LOG_WARN_F(Elements::Function, "HealthCheckTileGraph failed at function CalRedundantCopy!");
+        // 报告自身标注该节缺失, 避免静默产出不完整产物
+        tileGraphReport["redundantCopyStatus"] = "missing due to CalRedundantCopy failure";
     }
 
     // 6. 写出健康报告
