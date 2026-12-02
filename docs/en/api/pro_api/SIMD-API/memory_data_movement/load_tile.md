@@ -49,9 +49,9 @@ pypto_pro.language.load_tile(
   | Source → Destination| Fractal Requirements| Data Type Requirements|
   |---|---|---|
   | GM → UB | The source and destination fractals must be the same. ND, DN, and NZ are supported.| The bit widths of the source and destination data types must be the same. DT_INT8, DT_UINT8, DT_FP16, DT_BF16, DT_INT16, DT_UINT16, DT_FP32, DT_INT32, DT_UINT32, DT_INT64, DT_UINT64, DT_FP8E8M0, DT_FP8E4M3FN, DT_FP8E5M2, DT_HF8, DT_FP4E2M1, and DT_FP4E1M2 are supported.|
-  | GM → L1 Buffer | ND → NZ.| The bit widths of the source and destination data types must be the same. DT_INT8, DT_UINT8, DT_FP16, DT_BF16, DT_INT16, DT_UINT16, DT_FP32, DT_INT32, DT_UINT32, DT_FP8E8M0, DT_FP8E4M3FN, DT_FP8E5M2, DT_HF8, DT_FP4E2M1, and DT_FP4E1M2 are supported.|
-  | GM → L1 Buffer | DN → NZ.| The bit widths of the source and destination data types must be the same. DT_INT8, DT_UINT8, DT_FP16, DT_BF16, DT_INT16, DT_UINT16, DT_FP32, DT_INT32, DT_UINT32, DT_FP8E8M0, DT_FP8E4M3FN, DT_FP8E5M2, and DT_HF8 are supported.|
-  | GM → L1 Buffer | DN → ZN, and NZ → NZ.| The bit widths of the source and destination data types must be the same. DT_INT8, DT_UINT8, DT_FP16, DT_BF16, DT_INT16, DT_UINT16, DT_FP32, DT_INT32, DT_UINT32, DT_INT64, DT_UINT64, DT_FP8E8M0, DT_FP8E4M3FN, DT_FP8E5M2, DT_HF8, DT_FP4E2M1, and DT_FP4E1M2 are supported.|
+  | GM → L1 Buffer | ND → NZ.| The source and destination data types must be the same. DT_INT8, DT_UINT8, DT_FP16, DT_BF16, DT_INT16, DT_UINT16, DT_FP32, DT_INT32, DT_UINT32, DT_FP8E8M0, DT_FP8E4M3FN, DT_FP8E5M2, DT_HF8, DT_FP4E2M1, and DT_FP4E1M2 are supported.|
+  | GM → L1 Buffer | DN → NZ.| The source and destination data types must be the same. DT_INT8, DT_UINT8, DT_FP16, DT_BF16, DT_INT16, DT_UINT16, DT_FP32, DT_INT32, DT_UINT32, DT_FP8E8M0, DT_FP8E4M3FN, DT_FP8E5M2, and DT_HF8 are supported.|
+  | GM → L1 Buffer | DN → ZN, and NZ → NZ.| The source and destination data types must be the same. DT_INT8, DT_UINT8, DT_FP16, DT_BF16, DT_INT16, DT_UINT16, DT_FP32, DT_INT32, DT_UINT32, DT_INT64, DT_UINT64, DT_FP8E8M0, DT_FP8E4M3FN, DT_FP8E5M2, DT_HF8, DT_FP4E2M1, and DT_FP4E1M2 are supported.|
   | GM → L1 Buffer | ND → ND.| The source and destination data types must be the same. Only DT_INT64 and DT_UINT64 are supported.|
   | GM → L1 Buffer | ND/DN → ZZ/NN, used only for loading quantization coefficients of pypto_pro.language.matmul_mx or pypto_pro.language.matmul_mx_acc.| The source and destination data types must be DT_FP8E8M0.|
 

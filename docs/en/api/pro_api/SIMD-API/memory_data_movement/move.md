@@ -62,7 +62,7 @@ pypto_pro.language.move(
   | L1 Buffer → L0B_MX Buffer | The source and destination fractals are both NN.| The source and destination must be the same. Only DT_FP8E8M0 is supported.|
   | L0C Buffer → UB (with neither offset nor scale configured)| NZ → ND, NZ → DN, and NZ → NZ.| DT_FP32 → DT_FP32/DT_FP16/DT_BF16 and DT_INT32 → DT_INT32 are supported.|
   | L0C Buffer → UB (with offset configured and scale not configured)| NZ → ND and NZ → NZ.| DT_FP32 → DT_FP32/DT_FP16/DT_BF16 and DT_INT32 → DT_INT32 are supported.|
-  | L0C Buffer → UB (with offset not configured and scale configured)| NZ → ND, NZ → DN, and NZ → NZ.| DT_FP32 → DT_INT8/DT_UINT8/DT_HF8/DT_FP16/DT_BF16/DT_FP8E4M3FN/DT_FP32 and DT_INT32 → DT_INT8/DT_UINT8/DT_FP16/DT_BF16 are supported.|
+  | L0C Buffer → UB (with offset not configured and scale configured)| NZ → ND, NZ → DN, and NZ → NZ.| DT_FP32 → DT_INT8/DT_UINT8/DT_HF8/DT_FP16/DT_BF16/DT_FP8E4M3FN and DT_INT32 → DT_INT8/DT_UINT8/DT_FP16/DT_BF16 are supported.|
   | L0C Buffer → L1 Buffer (with neither offset nor scale configured)| NZ → NZ, NZ → ND, and NZ → DN.| DT_FP32 → DT_FP32/DT_FP16/DT_BF16 and DT_INT32 → DT_INT32 are supported.|
   | L0C Buffer → L1 Buffer (with offset not configured and scale configured)| NZ → NZ, NZ → ND, and NZ → DN.| DT_FP32 → DT_INT8/DT_UINT8/DT_FP16/DT_BF16/DT_HF8/DT_FP8E4M3FN and DT_INT32 → DT_INT8/DT_UINT8/DT_FP16/DT_BF16 are supported.|
   | L0C Buffer → L1 Buffer (with offset configured and scale not configured)| NZ → NZ.| DT_FP32 → DT_FP32/DT_FP16/DT_BF16 and DT_INT32 → DT_INT32 are supported.|
