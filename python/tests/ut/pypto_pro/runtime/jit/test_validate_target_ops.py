@@ -12,6 +12,7 @@ from pypto_pro.language import Vf as vf  # noqa: N813
 import pypto_pro.language.distribute as pld
 from pypto_pro.runtime.platform import NpuArch
 import pytest
+from test_common import capture_codegen_targets
 
 from pypto.pypto_impl import ir
 
@@ -19,7 +20,7 @@ jit = importlib.import_module("pypto_pro.runtime.jit")
 
 
 def _codegen(kernel, tmp_path):
-    return jit._parse_and_codegen_targets(kernel.to_kernel_def(), NpuArch.DAV_3510, str(tmp_path))
+    return capture_codegen_targets(kernel.to_kernel_def(), NpuArch.DAV_3510, str(tmp_path))
 
 
 def _placement_error(target, allowed):

@@ -14,6 +14,7 @@ from types import SimpleNamespace
 import pypto_pro.language as pl
 from pypto_pro.runtime.platform import NpuArch
 import pytest
+from test_common import capture_codegen_targets
 
 from pypto.pypto_impl import ir
 
@@ -126,7 +127,7 @@ def test_cube_and_vector_facts_are_aggregated_for_one_kernel(monkeypatch, cube_h
 
     monkeypatch.setattr(jit, "_codegen_target_cce", fake_codegen)
 
-    jit._parse_and_codegen_targets(FakeKernelDef(), NpuArch.DAV_3510, "unused")
+    capture_codegen_targets(FakeKernelDef(), NpuArch.DAV_3510, "unused")
 
     assert recorded_dynamic_ub == {
         ir.SectionKind.Cube: expected_dynamic_ub,

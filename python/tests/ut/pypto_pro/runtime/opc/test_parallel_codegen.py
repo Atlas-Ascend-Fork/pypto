@@ -145,9 +145,9 @@ def test_failed_key_reaps_blocked_sibling(kernel_file, tmp_path, monkeypatch):
         from pathlib import Path
         import time
 
-        def fail_codegen(prog, arch, **kwargs):
+        def fail_preparation(kernel, arch, concrete_key, datatype_consts, build_dir):
             root = Path(__file__).parent
-            if kwargs["tilingkey_packed"] == 0:
+            if Path(build_dir).name == "_cg_tk_0":
                 deadline = time.monotonic() + 15
                 while not (root / "sibling_started").exists() and time.monotonic() < deadline:
                     time.sleep(0.01)
@@ -156,7 +156,7 @@ def test_failed_key_reaps_blocked_sibling(kernel_file, tmp_path, monkeypatch):
             time.sleep(10)
             (root / "sibling_finished").touch()
 
-        importlib.import_module("pypto_pro.runtime.jit")._codegen = fail_codegen
+        importlib.import_module("pypto_pro.runtime.jit")._parse_ir = fail_preparation
     ''') + kernel_file.read_text(), encoding="utf-8")
     reader, writer = os.pipe()
     try:
@@ -264,9 +264,9 @@ def test_running_codegen_uses_late_jobserver_tokens(kernel_file, tmp_path):
         import time
         from types import SimpleNamespace
 
-        def controlled_codegen(prog, arch, **kwargs):
+        def controlled_codegen(prepared):
+            key = prepared.key
             root = Path(__file__).parent
-            key = kwargs["tilingkey_packed"]
             (root / f"started_{key}_{os.getpid()}").touch()
             deadline = time.monotonic() + 30
             gate = "release_last" if key == 0 else "release"
@@ -275,11 +275,15 @@ def test_running_codegen_uses_late_jobserver_tokens(kernel_file, tmp_path):
                     raise RuntimeError("late workers did not start")
                 time.sleep(0.01)
             return SimpleNamespace(
-                build_dir=kwargs["out_dir"], kernel_name="probe", entry_params=[],
+                build_dir=prepared.build_dir, kernel_name="probe", entry_params=[],
                 has_cube=True, has_vector=True,
             )
 
-        importlib.import_module("pypto_pro.runtime.jit")._codegen = controlled_codegen
+        jit = importlib.import_module("pypto_pro.runtime.jit")
+        jit._parse_ir = lambda kernel, arch, concrete_key, datatype_consts, build_dir: SimpleNamespace(
+            key=concrete_key["operation"], build_dir=build_dir,
+        )
+        jit._codegen = controlled_codegen
     ''') + kernel_file.read_text().replace("bits=1, values=[0, 1]", "bits=2, values=[0, 1, 2, 3]"), encoding="utf-8")
     driver = tmp_path / "expand.py"
     driver.write_text(textwrap.dedent(f'''\

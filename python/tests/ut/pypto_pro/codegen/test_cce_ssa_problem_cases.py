@@ -13,12 +13,13 @@ from textwrap import dedent
 
 import pypto_pro.language as pl
 from pypto_pro.runtime.platform import NpuArch
+from test_common import capture_codegen_targets
 
 
 def _compile_cube(kernel) -> str:
-    from pypto_pro.runtime.jit import _assemble_cv_source, _parse_and_codegen_targets
+    from pypto_pro.runtime.jit import _assemble_cv_source
 
-    cube, vector = _parse_and_codegen_targets(kernel.to_kernel_def(), NpuArch.DAV_3510, "")
+    cube, vector = capture_codegen_targets(kernel.to_kernel_def(), NpuArch.DAV_3510, "")
     source = _assemble_cv_source(cube, vector).content
     return source.split("#if defined(__DAV_VEC__)")[0]
 

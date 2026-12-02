@@ -66,14 +66,15 @@ def test_name_is_shared_by_ir_launch_sk_and_profiling(name, mode, monkeypatch, t
         assert captured_ast.name == expected
     assert original_kernel.__name__ == "original_kernel"
 
-    cube, vector = jit._parse_and_codegen_targets(definition, NpuArch.DAV_3510, str(tmp_path))
-    cg = jit._assemble_cv_source(cube, vector)
+    prepared = jit._parse_ir(original_kernel, arch=original_kernel.arch, build_dir=str(tmp_path))
+    cg = jit._codegen(prepared)
     assert cg.kernel_name == expected
     assert f"void {expected}_impl(" in cg.content
     monkeypatch.setattr(jit, "_compile_shared_library", lambda *_args: "unused.so")
     monkeypatch.setattr(jit, "_codegen", lambda *_args, **_kwargs: cg)
     monkeypatch.setattr(jit, "_setup_arch_env", lambda arch: arch)
-    compiled = original_kernel._compile_variant(None, (None, None, None, None), None, ())
+    monkeypatch.setattr(jit, "_parse_ir", lambda *_args, **_kwargs: prepared)
+    compiled = original_kernel._compile_variant(None, jit._NO_SPEC, original_kernel._bind_static_shapes(None))
     assert compiled.kernel_name == expected
     assert cg.kernel_name == expected
     caller = (tmp_path / "call_kernel.cpp").read_text(encoding="utf-8")

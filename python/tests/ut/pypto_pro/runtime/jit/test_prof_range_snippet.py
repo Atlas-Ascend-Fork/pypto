@@ -25,10 +25,10 @@ from pypto_pro.runtime.jit import (
     _generate_caller_cpp,
     _generate_prof_range_snippet,
     _launch_error_message,
-    _parse_and_codegen_targets,
 )
 from pypto_pro.runtime.platform import NpuArch
 import pytest
+from test_common import capture_codegen_targets
 
 
 def _snippet(kernel_name, specs, dims):
@@ -56,7 +56,7 @@ def test_output_annotation_sets_direction():
             pl.store(out, ta, [0, 0])
 
     kernel_def = marked_kernel.to_kernel_def()
-    cube, vector = _parse_and_codegen_targets(kernel_def, NpuArch.DAV_3510, "")
+    cube, vector = capture_codegen_targets(kernel_def, NpuArch.DAV_3510, "")
     cg = cube or vector
     assert kernel_def.last_param_directions == {1: pl.Output}
     assert cg.param_specs[0].direction is pl.Input
@@ -76,7 +76,7 @@ def test_call_style_output_annotation_sets_direction():
             pl.store(out, ta, [0, 0])
 
     kernel_def = marked_kernel.to_kernel_def()
-    cube, vector = _parse_and_codegen_targets(kernel_def, NpuArch.DAV_3510, "")
+    cube, vector = capture_codegen_targets(kernel_def, NpuArch.DAV_3510, "")
     cg = cube or vector
     assert kernel_def.last_param_directions == {1: pl.Output}
     assert cg.param_specs[0].direction is pl.Input
@@ -97,7 +97,7 @@ def test_output_direction_uses_absolute_parameter_index():
             pl.store(out, ta, [0, 0])
 
     kernel_def = marked_kernel.to_kernel_def()
-    cube, vector = _parse_and_codegen_targets(kernel_def, NpuArch.DAV_3510, "")
+    cube, vector = capture_codegen_targets(kernel_def, NpuArch.DAV_3510, "")
     cg = cube or vector
     assert kernel_def.last_param_directions == {2: pl.Output}
     assert cg.param_specs[0].kind is ParamKind.SCALAR
@@ -119,7 +119,7 @@ def test_omitted_direction_defaults_to_input():
         with pl.section_vector():
             pl.store(out, ta, [0, 0])
 
-    cube, vector = _parse_and_codegen_targets(unmarked_kernel.to_kernel_def(), NpuArch.DAV_3510, "")
+    cube, vector = capture_codegen_targets(unmarked_kernel.to_kernel_def(), NpuArch.DAV_3510, "")
     cg = cube or vector
     assert cg.param_specs[0].direction is pl.Input
 
@@ -199,7 +199,7 @@ def test_caller_embeds_metadata_around_launch_static(simt_kernel):
         out[0, index] = a[0, index] + a[0, index]
 
     kernel = simt_static_kernel if simt_kernel else static_kernel
-    cube, vector = _parse_and_codegen_targets(kernel.to_kernel_def(), NpuArch.DAV_3510, "")
+    cube, vector = capture_codegen_targets(kernel.to_kernel_def(), NpuArch.DAV_3510, "")
     from pypto_pro.runtime.compile_config import get_jit_compile_config
 
     target = get_jit_compile_config().resolve_kernel_target(NpuArch.DAV_3510, has_cube=cube is not None,
@@ -253,7 +253,7 @@ def test_metadata_checks_collection_and_capture_independently():
             pl.add(tc, ta, ta)
             pl.store(out, tc, [0, 0])
 
-    cube, vector = _parse_and_codegen_targets(bare_kernel.to_kernel_def(), NpuArch.DAV_3510, "")
+    cube, vector = capture_codegen_targets(bare_kernel.to_kernel_def(), NpuArch.DAV_3510, "")
     from pypto_pro.runtime.compile_config import get_jit_compile_config
 
     target = get_jit_compile_config().resolve_kernel_target(NpuArch.DAV_3510, has_cube=cube is not None,

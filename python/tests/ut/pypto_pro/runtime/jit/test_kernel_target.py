@@ -108,10 +108,8 @@ def test_simt_kernel_caller_emits_entry_and_launch(monkeypatch, tmp_path, max_th
             out[index] = scale
 
     target = get_jit_compile_config().resolve_kernel_target(NpuArch.DAV_3510, has_cube=False, has_vector=True)
-    cube, vector = jit._parse_and_codegen_targets(
-        simt_kernel.to_kernel_def(), NpuArch.DAV_3510, str(tmp_path),
-    )
-    cg = jit._assemble_cv_source(cube, vector)
+    prepared = jit._parse_ir(simt_kernel, arch=NpuArch.DAV_3510, build_dir=str(tmp_path))
+    cg = jit._codegen(prepared)
     monkeypatch.setattr(jit, "_compile_shared_library", lambda *_args: "unused.so")
     jit._build_jit_so(cg, NpuArch.DAV_3510, clean_up=False, compile_timeout=30, target=target)
     caller = (tmp_path / "call_kernel.cpp").read_text()
@@ -379,8 +377,8 @@ def test_compilation_preserves_target_for_cached_launch_and_debug(monkeypatch, t
     build = MagicMock(return_value="/tmp/test-kernel.so")
     monkeypatch.setattr(jit, "_build_jit_so", build)
     kernel = jit._TileJitKernel(lambda: None, arch=NpuArch.DAV_3510, compile_timeout=30)
-    monkeypatch.setattr(kernel, "to_kernel_def", lambda *_args, **_kwargs: None)
-    compiled = kernel._compile_variant(None, (None, None, None, None), None, ())
+    monkeypatch.setattr(jit, "_parse_ir", lambda *_args, **_kwargs: None)
+    compiled = kernel._compile_variant(None, jit._NO_SPEC, kernel._bind_static_shapes(None))
     resolve.assert_called_once_with(NpuArch.DAV_3510, has_cube=True, has_vector=True)
     assert compiled.target is build.call_args.kwargs["target"]
     assert compiled.target is config.kernel_targets[NpuArch.DAV_3510]["cube_vec"]

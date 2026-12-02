@@ -17,6 +17,7 @@ when called with scalar arguments.
 import pypto_pro.language as pl
 from pypto_pro.runtime.platform import NpuArch
 import pytest
+from test_common import capture_codegen_targets
 
 from pypto.pypto_impl import ir
 
@@ -87,9 +88,9 @@ def test_setval_literal_forms_keep_the_same_ir_dtype_and_codegen():
     assert all(isinstance(store.args[2], ir.ConstInt) for store in stores)
     assert all(store.args[2].type.dtype == pl.DT_INT64 for store in stores)
 
-    from pypto_pro.runtime.jit import _assemble_cv_source, _parse_and_codegen_targets
+    from pypto_pro.runtime.jit import _assemble_cv_source
 
-    cube, vector = _parse_and_codegen_targets(kernel.to_kernel_def(), NpuArch.DAV_3510, "")
+    cube, vector = capture_codegen_targets(kernel.to_kernel_def(), NpuArch.DAV_3510, "")
     source = _assemble_cv_source(cube, vector).content
     setval_lines = [line.strip() for line in source.splitlines() if ".SetValue(" in line]
     assert len(setval_lines) == 2

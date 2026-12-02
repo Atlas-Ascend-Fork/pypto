@@ -54,8 +54,9 @@ from pypto_pro.runtime.entry_params import (
 from pypto_pro.runtime.entry_params import (
     pack_launch_args as _pack_launch_args,
 )
-from pypto_pro.runtime.kernel import targets_for_func_type, validate_target_ops_or_raise
+from pypto_pro.runtime.kernel import KernelDef, targets_for_func_type, validate_target_ops_or_raise
 from pypto_pro.runtime.platform import NpuArch, normalize_arch
+from pypto_pro.runtime.shape_policy import BoundKernelSignature
 
 from .._errors import (
     CommonInner,
@@ -1228,29 +1229,38 @@ def _static_signature_suffix(static_signature: tuple[tuple[int, int, int], ...])
     return f"__shape_{digest}"
 
 
-def _prepare_codegen_inputs(
-    kernel_def,
+def _prepare_parse_input(
+    kernel: _TileJitKernel,
     arch: NpuArch,
-    tilingkey_packed: int | None = None,
-    out_dir: str | None = None,
-    datatype_hash: str | None = None,
-    datatype_metadata: dict | None = None,
-    *,
-    bound_signature=None,
-    static_signature: tuple[tuple[int, int, int], ...] = (),
-) -> tuple[object, str]:
-    """Transform the KernelDef AST and create its per-tilingkey output directory.
+    concrete_key: dict | None = None,
+    datatype_consts: dict | None = None,
+    bound_signature: BoundKernelSignature | None = None,
+    build_dir: str | None = None,
+) -> tuple[KernelDef, str]:
+    """Specialize the kernel, transform its AST and create its per-tilingkey output directory.
 
     Tilingkey field values are baked into the IR as constants, so each concrete key produces
     its own ``kernel.cpp``. All keys of one kernel share the kernel build dir; this returns
     the KernelDef and the per-key subdir ``<build_dir>/tk_<packed>`` where that
     key's kernel.cpp, tiling headers, launcher and .so all live together.
 
-    ``out_dir`` overrides the default ``<build_dir>/tk_<packed>`` location: callers that must
+    ``build_dir`` overrides the default ``<build_dir>/tk_<packed>`` location: callers that must
     keep concurrent codegen isolated (e.g. binary compile forks one process per dtype-combo, all
     sharing cwd) pass a caller-unique directory so distinct kernels never share a kernel.cpp.
     """
-    artifact_prefix = _artifact_prefix_from_filename(getattr(kernel_def, "_source_file", None))
+    kernel_def = kernel.to_kernel_def(concrete_key, datatype_consts=datatype_consts)
+    tilingkey_packed = None
+    dtype_metadata = None
+    dtype_hash = None
+    if build_dir is None:
+        if concrete_key is not None and kernel.tilingkey_schema is not None:
+            tilingkey_packed = kernel.tilingkey_schema.pack(concrete_key)
+        if datatype_consts:
+            schema = kernel.datatype_schema
+            dtype_key = {param_name: datatype_consts[var_name] for param_name, var_name in (schema or {}).items()}
+            dtype_metadata = _datatype_metadata(schema, dtype_key, datatype_consts)
+        dtype_hash = _datatype_hash(dtype_metadata)
+
     generated_source = None
     if kernel_def._pipeline is not None:
         from pypto_pro.runtime.pipeline import transform_pipeline
@@ -1289,30 +1299,32 @@ def _prepare_codegen_inputs(
         )
         kernel_def._pipeline = None
 
-    if out_dir is None:
-        build_dir = _make_artifact_build_dir(
-            kernel_def, arch, test_prefix=artifact_prefix, tilingkey_suffix=_static_signature_suffix(static_signature)
+    if build_dir is None:
+        static_signature = bound_signature.static_signature if bound_signature is not None else ()
+        kernel_dir = _make_artifact_build_dir(
+            kernel_def, arch, test_prefix=_artifact_prefix_from_filename(kernel_def._source_file),
+            tilingkey_suffix=_static_signature_suffix(static_signature),
         )
-        if datatype_hash is not None:
-            build_dir = os.path.join(build_dir, f"dt_{datatype_hash}")
-            write_datatype_metadata(build_dir, datatype_metadata)
-        out_dir = _make_tilingkey_dir(build_dir, tilingkey_packed)
-    Path(out_dir).mkdir(parents=True, exist_ok=True)
-    # Dumped after out_dir exists so the transformed source lands next to the
+        if dtype_hash is not None:
+            kernel_dir = os.path.join(kernel_dir, f"dt_{dtype_hash}")
+            write_datatype_metadata(kernel_dir, dtype_metadata)
+        build_dir = _make_tilingkey_dir(kernel_dir, tilingkey_packed)
+    Path(build_dir).mkdir(parents=True, exist_ok=True)
+    # Dumped after build_dir exists so the transformed source lands next to the
     # kernel.cpp it produced, instead of in a cwd-relative ./build tree of its own.
-    _dump_pipeline_generated_source(kernel_def, generated_source, out_dir)
-    return kernel_def, out_dir
+    _dump_pipeline_generated_source(kernel_def, generated_source, build_dir)
+    return kernel_def, build_dir
 
 
-def _make_jit_paths(out_dir: str) -> CompilePaths:
+def _make_jit_paths(build_dir: str) -> CompilePaths:
     """JIT artifact paths within one tilingkey's output dir: kernel.cpp, call_kernel.cpp and
-    the compiled library all live side by side in ``out_dir``. The compiled library is built
+    the compiled library all live side by side in ``build_dir``. The compiled library is built
     under a process-unique temp name and renamed to call_kernel_<digest>.so
     (see :func:`_compile_shared_library`)."""
     return CompilePaths(
-        build_dir=out_dir,
-        raw_cpp_path=os.path.join(out_dir, "kernel.cpp"),
-        final_kernel=os.path.join(out_dir, "call_kernel.cpp"),
+        build_dir=build_dir,
+        raw_cpp_path=os.path.join(build_dir, "kernel.cpp"),
+        final_kernel=os.path.join(build_dir, "call_kernel.cpp"),
     )
 
 
@@ -1719,19 +1731,29 @@ def _assemble_cv_source(
     )
 
 
-def _parse_and_codegen_targets(
-    kernel_def,
-    arch: NpuArch,
-    build_dir: str,
-    bound_signature=None,
+@dataclasses.dataclass(frozen=True)
+class _PreparedTargetPrograms:
+    """The active AICore programs ready for target code generation."""
+    programs: dict[ir.SectionKind, ir.Program]
+    build_dir: str
+    declared_directions: dict[int, TensorDirection]
+    required_dynamic_ub_size: int
+    arch: NpuArch
+    source_file: str
+    sanitizer: bool
+
+
+def _parse_target_programs(
+    kernel_def: KernelDef,
+    bound_signature: BoundKernelSignature | None = None,
     sanitizer: bool = False,
-) -> tuple[CodegenResult | None, CodegenResult | None]:
+) -> tuple[dict[ir.SectionKind, ir.Program], dict[int, TensorDirection], int]:
     """Parse selected targets, treating a sectionless kernel as shared by them.
 
     With ``sanitizer`` enabled, each parsed target program is instrumented
     (block.sanitizer_log records injected, one per detection type and
-    sanitizer_log pointer + capacity scalar appended to the kernel signature);
-        the flag is carried on the returned CodegenResults."""
+    sanitizer_log pointer + capacity scalar appended to the kernel signature).
+    """
     programs = {}
     matched = {}
     has_tile_function = {}
@@ -1781,25 +1803,38 @@ def _parse_and_codegen_targets(
         for target in target_list:
             programs[target] = sanitizer_pass(programs[target])
 
-    results = {
-        target: (
-            _codegen_target_cce(
-                programs.get(target),
-                arch,
-                build_dir,
-                target=target,
-                declared_directions=declared_directions,
-                required_dynamic_ub_size=required_dynamic_ub_size,
-            )
-            if matched.get(target)
-            else None
-        )
-        for target in (ir.SectionKind.Cube, ir.SectionKind.Vector)
-    }
-    for target in (ir.SectionKind.Cube, ir.SectionKind.Vector):
-        if results[target] is not None:
-            results[target].sanitizer = sanitizer
-    return results[ir.SectionKind.Cube], results[ir.SectionKind.Vector]
+    return (
+        {target: programs[target] for target in targets if matched[target]},
+        declared_directions,
+        required_dynamic_ub_size,
+    )
+
+
+def _parse_ir(
+    kernel: _TileJitKernel,
+    arch: NpuArch,
+    concrete_key: dict | None = None,
+    datatype_consts: dict | None = None,
+    bound_signature: BoundKernelSignature | None = None,
+    build_dir: str | None = None,
+) -> _PreparedTargetPrograms:
+    """Specialize an AICore JIT kernel and return its active target programs after IR passes."""
+    kernel_def, build_dir = _prepare_parse_input(
+        kernel, arch, concrete_key, datatype_consts=datatype_consts, bound_signature=bound_signature,
+        build_dir=build_dir,
+    )
+    programs, declared_directions, required_dynamic_ub_size = _parse_target_programs(
+        kernel_def, bound_signature=bound_signature, sanitizer=kernel._sanitizer,
+    )
+    return _PreparedTargetPrograms(
+        programs=programs,
+        build_dir=build_dir,
+        declared_directions=declared_directions,
+        required_dynamic_ub_size=required_dynamic_ub_size,
+        arch=arch,
+        source_file=kernel_def._source_file,
+        sanitizer=kernel._sanitizer,
+    )
 
 
 def _write_codegen_artifacts(result: CodegenResult) -> None:
@@ -1844,17 +1879,17 @@ def _add_kernel_header(result: CodegenResult) -> CodegenResult:
 def _dump_pipeline_generated_source(
     kernel_def,
     source: str | None,
-    out_dir: str,
+    build_dir: str,
 ) -> None:
     """Preserve the transformed-pipeline debug artifact next to this key's kernel.cpp.
 
-    ``out_dir`` is already unique per tilingkey/dtype (``tk_<packed>`` for JIT, a
+    ``build_dir`` is already unique per tilingkey/dtype (``tk_<packed>`` for JIT, a
     caller-supplied per-key dir for binary compile), so the dump lands beside the
     kernel.cpp it produced and needs no variant suffix to stay distinct.
     """
     if not source:
         return
-    path = Path(out_dir, "pipeline_generated.py")
+    path = Path(build_dir, "pipeline_generated.py")
     _atomic_write_text(path, source)
     # The parse that follows reports against this file: the reparsed function's nodes
     # carry their positions in it, and the original file has no line for a generated one.
@@ -1976,53 +2011,28 @@ def _compile_shared_library(
             os.remove(tmp_lib_path)
 
 
-def _codegen(
-    prog,
-    arch: NpuArch,
-    clean_up: bool,
-    tilingkey_packed: int | None = None,
-    out_dir: str | None = None,
-    datatype_hash: str | None = None,
-    datatype_metadata: dict | None = None,
-    *,
-    bound_signature=None,
-    static_signature: tuple[tuple[int, int, int], ...] = (),
-    sanitizer: bool = False,
-) -> CodegenResult | None:
-    """Codegen: parse + generate the kernel source for one concrete tilingkey.
-
-    Tilingkey field values are folded into the IR as constants, so each key produces a
-    distinct kernel.cpp written into that key's output dir ``<build_dir>/tk_<packed>``.
-
-    ``out_dir`` overrides that default location (see :func:`_prepare_codegen_inputs`) — pass a
-    caller-unique dir when concurrent codegen would otherwise share the default path.
-    """
-    from pypto_pro.runtime.kernel import KernelDef
-
-    if not isinstance(prog, KernelDef):
-        raise CommonInner("CCE codegen requires a KernelDef with an explicit target section")
-
-    source, out_dir = _prepare_codegen_inputs(
-        prog,
-        arch,
-        tilingkey_packed,
-        out_dir,
-        datatype_hash,
-        datatype_metadata,
-        bound_signature=bound_signature,
-        static_signature=static_signature,
-    )
-
-    cube, vector = _parse_and_codegen_targets(
-        source,
-        arch,
-        out_dir,
-        bound_signature,
-        sanitizer,
-    )
+def _codegen(prepared: _PreparedTargetPrograms) -> CodegenResult:
+    """Emit CCE for the prepared targets and write the assembled kernel and headers."""
+    programs = prepared.programs
+    results = {
+        target: (
+            _codegen_target_cce(
+                programs.get(target),
+                prepared.arch,
+                prepared.build_dir,
+                target=target,
+                declared_directions=prepared.declared_directions,
+                required_dynamic_ub_size=prepared.required_dynamic_ub_size,
+            )
+            if target in programs
+            else None
+        )
+        for target in (ir.SectionKind.Cube, ir.SectionKind.Vector)
+    }
+    cube, vector = results[ir.SectionKind.Cube], results[ir.SectionKind.Vector]
     result = _assemble_cv_source(cube, vector)
-    result.sanitizer = (cube is not None and cube.sanitizer) or (vector is not None and vector.sanitizer)
-    result.source_file = getattr(source, "_source_file", "")
+    result.sanitizer = prepared.sanitizer
+    result.source_file = prepared.source_file
 
     result = _add_kernel_header(result)
     _write_codegen_artifacts(result)
@@ -3058,7 +3068,7 @@ class _TileJitKernel:
 
         if bound_signature is None:
             bound_signature = self._bind_runtime_args(args)
-        return self._compile_variant(concrete_key, spec, bound_signature, static_signature)
+        return self._compile_variant(concrete_key, spec, bound_signature)
 
     def _compile_for_key(self, concrete_key: dict | None = None, dtype_key: dict | None = None):
         """Compile one specialization ahead of any launch, without runtime arguments.
@@ -3075,18 +3085,19 @@ class _TileJitKernel:
         cached = self._compiled_by_signature.get(cache_key)
         if cached is not None:
             return cached
-        return self._compile_variant(concrete_key, spec, bound_signature, static_signature)
+        return self._compile_variant(concrete_key, spec, bound_signature)
 
-    def _compile_variant(self, concrete_key, spec, bound_signature, static_signature):
+    def _compile_variant(self, concrete_key, spec, bound_signature):
         """Codegen + build one variant and install it in the cache. Cache-miss path only.
 
         For tilingkey kernels, ``concrete_key`` selects the concrete field values baked into
         the IR; the packed 64-bit value keys the in-process cache and the per-key output subdir
         ``<build_dir>/tk_<packed>``. Codegen and compile are both per-key (the constants differ).
         """
+        static_signature = bound_signature.static_signature
         if self._func_type == ir.FunctionType.AicpuKernel:
             return _compile_aicpu_variant_impl(self, concrete_key, spec, bound_signature, static_signature)
-        tilingkey_packed, dtype_consts, dtype_metadata, dtype_hash = spec
+        tilingkey_packed, dtype_consts, _, dtype_hash = spec
         self._arch = _setup_arch_env(self._arch)
         arch = self._arch
         logging.info(
@@ -3094,18 +3105,11 @@ class _TileJitKernel:
             self.__name__,
             static_signature or "<dynamic-only>",
         )
-        kernel_def = self.to_kernel_def(concrete_key, datatype_consts=dtype_consts)
-        cg = _codegen(
-            kernel_def,
-            arch,
-            clean_up=False,
-            tilingkey_packed=tilingkey_packed,
-            datatype_hash=dtype_hash,
-            datatype_metadata=dtype_metadata,
+        prepared = _parse_ir(
+            self, arch, concrete_key, datatype_consts=dtype_consts,
             bound_signature=bound_signature,
-            static_signature=static_signature,
-            sanitizer=self._sanitizer,
         )
+        cg = _codegen(prepared)
         if cg is None:
             raise RuntimeFailure(f"Failed to generate code for kernel '{self.__name__}'")
 
@@ -3183,7 +3187,7 @@ class _TileJitKernel:
             needs_print_debug=cg.needs_print_debug,
             sk_cap=self._sk_cap,
         )
-        if self._sanitizer:
+        if cg.sanitizer:
             # Pre-bind the sanitizer wrapper as the launch entry: it allocates
             # the GM log buffer, appends the hidden sanitizer_log arguments,
             # launches via the upstream entry, builds the single report file

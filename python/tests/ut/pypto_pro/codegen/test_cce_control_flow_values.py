@@ -15,6 +15,7 @@ import subprocess
 import pypto_pro.language as pl
 from pypto_pro.runtime.platform import NpuArch
 import pytest
+from test_common import capture_codegen_targets
 
 
 @pl.jit
@@ -350,12 +351,12 @@ CASES = [
 
 @pytest.fixture(scope="module", params=CASES, ids=lambda case: case[0].__name__)
 def control_flow_binary(request, tmp_path_factory):
-    from pypto_pro.runtime.jit import _assemble_cv_source, _parse_and_codegen_targets
+    from pypto_pro.runtime.jit import _assemble_cv_source
 
     kernel, expected = request.param
     build = tmp_path_factory.mktemp(kernel.__name__)
     (build / "pypto_dump.h").write_text("")
-    cube, vector = _parse_and_codegen_targets(kernel.to_kernel_def(), NpuArch.DAV_3510, "")
+    cube, vector = capture_codegen_targets(kernel.to_kernel_def(), NpuArch.DAV_3510, "")
     source = build / "kernel.cpp"
     source.write_text(
         "#include <cstdint>\n#include <cstdio>\n#include <cstdlib>\n"
