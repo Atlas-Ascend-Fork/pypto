@@ -3291,3 +3291,66 @@ def test_integer_tile_scalar_contract_preserves_valid_ir(monkeypatch):
     program, matched = main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
     assert matched
     assert_ir_matches_dump(program, Path(__file__).with_name("test_integer_tile_scalar_contract.pypto"))
+
+
+_COL_ONLY_SUM_DTYPES = (
+    ir.DataType.INT8,
+    ir.DataType.UINT8,
+    ir.DataType.UINT16,
+    ir.DataType.UINT32,
+    ir.DataType.BF16,
+)
+
+
+@pytest.mark.parametrize("dtype", _COL_ONLY_SUM_DTYPES)
+def test_sum_dim1_accepts_col_sum_dtypes(dtype):
+    """dim=1 uses the TCOLSUM dtype whitelist, which is wider than TROWSUM's."""
+
+    span = ir.Span.unknown()
+    src = ir.Var("src", ir.TileType([64, 128], dtype), span)
+    out = ir.Var("out", ir.TileType([1, 128], dtype), span)
+    tmp = ir.Var("tmp", ir.TileType([64, 128], dtype), span)
+
+    call = block_ops._ir_sum(None, out, src, tmp, span=span, dim=1)
+
+    assert call.name == "block.col_sum"
+
+
+@pytest.mark.parametrize("dtype", _COL_ONLY_SUM_DTYPES)
+def test_sum_dim0_rejects_col_only_dtypes(dtype):
+    """dim=0 keeps the narrower TROWSUM whitelist."""
+
+    span = ir.Span.unknown()
+    src = ir.Var("src", ir.TileType([64, 128], dtype), span)
+    out = ir.Var("out", ir.TileType([64, 1], dtype), span)
+    tmp = ir.Var("tmp", ir.TileType([64, 128], dtype), span)
+
+    with pytest.raises(NotSupported, match="sum: dim=0 reduce does not support src dtype"):
+        block_ops._ir_sum(None, out, src, tmp, span=span, dim=0)
+
+
+@pytest.mark.parametrize("dtype", _COL_ONLY_SUM_DTYPES)
+def test_col_sum_accepts_col_sum_dtypes(dtype):
+    """The fixed-axis col_sum builder uses the same TCOLSUM whitelist."""
+
+    span = ir.Span.unknown()
+    src = ir.Var("src", ir.TileType([64, 128], dtype), span)
+    out = ir.Var("out", ir.TileType([1, 128], dtype), span)
+    tmp = ir.Var("tmp", ir.TileType([64, 128], dtype), span)
+
+    call = block_ops._ir_col_sum(None, out, src, tmp, span=span)
+
+    assert call.name == "block.col_sum"
+
+
+@pytest.mark.parametrize("dtype", _COL_ONLY_SUM_DTYPES)
+def test_row_sum_rejects_col_only_dtypes(dtype):
+    """The fixed-axis row_sum builder keeps the narrower TROWSUM whitelist."""
+
+    span = ir.Span.unknown()
+    src = ir.Var("src", ir.TileType([64, 128], dtype), span)
+    out = ir.Var("out", ir.TileType([64, 1], dtype), span)
+    tmp = ir.Var("tmp", ir.TileType([64, 128], dtype), span)
+
+    with pytest.raises(InvalidType, match="row_sum: unsupported dtype"):
+        block_ops._ir_row_sum(None, out, src, tmp, span=span)
