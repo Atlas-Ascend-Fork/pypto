@@ -188,7 +188,7 @@ void TensorSlotScope::BuildIncastOutcastSlot(const std::unordered_map<TensorSlot
     for (size_t idx = 0; idx < tensorFunc->GetOutcast().size(); idx++) {
         for (auto& h : outcastWriteSlotSet[idx]) {
             FE_ASSERT(FeError::NOT_EXIST, slotIndexDict.count(h) != 0)
-                << "TensorSlot[" << h.GetSymbolName() << "] not found in slotIndexDict.";
+                << "outcast TensorSlot[" << h.GetSymbolName() << "] not found in slotIndexDict.";
             ioslot.outcastSlot[idx].push_back(slotIndexDict.find(h)->second);
         }
         std::sort(ioslot.outcastSlot[idx].begin(), ioslot.outcastSlot[idx].end());
@@ -680,9 +680,9 @@ void TensorSlotManager::UpdateReshapeInplaceSlots(IncastOutcastLink& link)
 {
     for (auto& [slotIn, slotOut] : reshapeInplaceDict) {
         FE_ASSERT(slotIndexDict.find(slotIn) != slotIndexDict.end())
-            << "slotIn[" << slotIn.GetSymbolName() << "]is not in slotIndexDict";
+            << "slotIn[" << slotIn.GetSymbolName() << "] is not in slotIndexDict";
         FE_ASSERT(slotIndexDict.find(slotOut) != slotIndexDict.end())
-            << "slotOut[" << slotOut.GetSymbolName() << "]is not in slotIndexDict";
+            << "slotOut[" << slotOut.GetSymbolName() << "] is not in slotIndexDict";
 
         for (auto& iter : link.ioslotDict) {
             auto& ioslot = iter.second;
@@ -732,7 +732,7 @@ IncastOutcastLink TensorSlotManager::BuildIncastOutcastLink([[maybe_unused]] con
     }
     for (auto& output : outputSlotList) {
         FE_ASSERT(slotIndexDict.count(output) != 0)
-            << "TensorSlot[" << output.GetSymbolName() << "] not found in slotIndexDict.";
+            << "output TensorSlot[" << output.GetSymbolName() << "] not found in slotIndexDict.";
         link.outputSlotIndexList.push_back(slotIndexDict[output]);
         auto iter = inplaceDict.find(output);
         if (iter != inplaceDict.end()) {

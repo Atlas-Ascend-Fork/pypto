@@ -47,7 +47,7 @@ void SubmitCompileTask(Function* dynFunc)
 
     FE_LOGI("FinalizeDynamicFunction SubmitCompileTask queue_size=%zu", compileFuncs.size());
     for (auto* func : compileFuncs) {
-        FE_LOGI("FinalizeDynamicFunction enqueue compile task: %s ops=%zu", func->GetMagicName().c_str(),
+        FE_LOGD("FinalizeDynamicFunction enqueue compile task: %s ops=%zu", func->GetMagicName().c_str(),
                 func->Operations(false).size());
         program.RefillCompileQueue(func);
     }

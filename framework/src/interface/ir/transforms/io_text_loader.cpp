@@ -357,9 +357,9 @@ VarPtr IRTextParser::ParseVarDef()
     }
     // Non-tensor vars keep no attrs; consume the attr dict (if any) for format tolerance
     MUST_VALID(attrDict, ParseAttrDict());
-    auto v = std::make_shared<Var>(name->data, type, Span::Unknown());
-    symtab_[name->data] = v;
-    return v;
+    auto newVar = std::make_shared<Var>(name->data, type, Span::Unknown());
+    symtab_[name->data] = newVar;
+    return newVar;
 }
 
 // v0_logical_tensor %name #shape(..) #offset(..) #dynvalidshape(..) #dynvalidoffset(..)
@@ -435,8 +435,8 @@ IRTextParserExprListPtr IRTextParser::ParseShape()
 ExprPtr IRTextParser::MakeUnary(const std::string& opName, const ExprPtr& operand, const TypePtr& type)
 {
     DataType dt = DataType::INT64;
-    if (auto st = std::dynamic_pointer_cast<const ScalarType>(type)) {
-        dt = st->dtype_;
+    if (auto scalarType = std::dynamic_pointer_cast<const ScalarType>(type)) {
+        dt = scalarType->dtype_;
     }
     auto result = MakeUnaryOp(opName, operand, dt);
     if (!result) {
@@ -1219,13 +1219,13 @@ StmtPtr IRTextParser::ParseStmtV0TensorOp(const VarDefList& defVarList)
     auto& opRef = hostFunc_->AddRawOperation(npu::tile_fwk::FindOpcode(opcode->data), iOperands, oOperands,
                                              Span::Unknown());
     opRef.SetOpMagic(static_cast<int>(opmagic->data));
-    auto op = std::static_pointer_cast<npu::tile_fwk::Operation>(opRef.shared_from_this());
-    op->result_token_ = defVarList.tokenList;
-    op->tokens_ = tokenList;
-    if (!SetOperationAttrDict(op, attrDict->data)) {
+    auto operation = std::static_pointer_cast<npu::tile_fwk::Operation>(opRef.shared_from_this());
+    operation->result_token_ = defVarList.tokenList;
+    operation->tokens_ = tokenList;
+    if (!SetOperationAttrDict(operation, attrDict->data)) {
         return nullptr;
     }
-    return op;
+    return operation;
 }
 
 // Assignment: type %result = expr;

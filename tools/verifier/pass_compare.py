@@ -18,7 +18,6 @@ from multiprocessing import Pool, cpu_count
 import os
 import sys
 import time
-import traceback
 from typing import Any, Dict, List, Optional, Tuple
 
 from dtype_decode import decode_tensor_data
@@ -382,8 +381,7 @@ class PassComparator:
                         record = PassComparator.add_comparison_record(a=ai, compare_result=None)
                         comparison_records.append(record)
         except Exception as e:
-            stack_trace = traceback.format_exc()
-            logging.error(f"Exception in multiprocessing: error={str(e)}\nStack trace:\n{stack_trace}")
+            logging.exception("Exception while collecting comparison records: error=%s", e)
             return comparison_records
         return comparison_records
 
@@ -651,8 +649,7 @@ class PassComparator:
                 self.comparison_records.append(record)
                 self.row_num += 1
         except Exception as e:
-            stack_trace = traceback.format_exc()
-            logging.error(f"Exception in multiprocessing: error={str(e)}\nStack trace:\n{stack_trace}")
+            logging.exception("Exception while saving comparison results: error=%s", e)
             self.save_comparison_results()
         self.save_comparison_results()
 
@@ -713,7 +710,7 @@ def main():
     args = parser.parse_args()
 
     if len(args.p) != 2:
-        logging.error("The number of input passes is not 2!")
+        logging.error("Expected 2 input passes, got %d.", len(args.p))
         sys.exit(1)
 
     if len(args.verify_path) == 2:
@@ -723,7 +720,8 @@ def main():
         verify_path_pass1 = args.verify_path[0]
         verify_path_pass2 = args.verify_path[0]
     else:
-        logging.error("The verify_path parameter is incorrect !")
+        logging.error("Expected 1 or 2 --verify_path values, got %d: %s",
+                      len(args.verify_path), args.verify_path)
         sys.exit(1)
 
     comparator = PassComparator(

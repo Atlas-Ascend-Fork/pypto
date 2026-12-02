@@ -47,3 +47,21 @@ TEST_F(TestProgram, DumpJsonFileInvalidPath)
 {
     EXPECT_THROW(Program::GetInstance().DumpJsonFile("/invalid/path/that/does/not/exist.json"), std::exception);
 }
+
+namespace npu::tile_fwk {
+void GetEnv(const char* const envName, std::string& envValue);
+}
+
+TEST(TestProgramMergeGetEnv, MissingEnvLeavesValueUnchanged)
+{
+    std::string value;
+    GetEnv("PYPTO_UT_DEFINITELY_NOT_EXIST_ENV_987654321", value);
+    EXPECT_TRUE(value.empty());
+}
+
+TEST(TestProgramMergeFuncPtr, UnknownPtrReturnsNull)
+{
+    Function* unknown = reinterpret_cast<Function*>(1);
+    auto shared = Program::GetInstance().GetFunctionSharedPtr(unknown);
+    EXPECT_EQ(shared, nullptr);
+}

@@ -185,11 +185,11 @@ def _parse_params(ctx, func: Union[ast.FunctionDef, ast.Lambda], defaults, kwdef
     # The entry kernel keeps a fixed signature. A helper called from inside a
     # kernel may pack leftover keywords into **kwargs. *args stays unsupported.
     if func.args.vararg is not None:
-        ctx.raise_error(func, "vararg and kwarg not supported")
+        ctx.raise_error(func, "vararg not supported")
     kwarg = None
     if func.args.kwarg is not None:
         if not allow_kwarg:
-            ctx.raise_error(func, "vararg and kwarg not supported")
+            ctx.raise_error(func, "kwarg not supported")
         kwarg = func.args.kwarg.arg
 
     positional = [arg.arg for arg in func.args.posonlyargs + func.args.args]

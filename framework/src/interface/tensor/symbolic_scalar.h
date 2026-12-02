@@ -514,7 +514,6 @@ public:
         } else if (opcode == SymbolicOpcode::T_MOP_MAX || opcode == SymbolicOpcode::T_MOP_MIN) {
             return RawSymbolicExpression::GetSymbolicCalcMultiple(opcode)(immediateList);
         }
-        FE_ASSERT(false) << "undefined behavior.";
         return 0;
     }
 
@@ -760,7 +759,6 @@ protected:
                 result = EvaluateExpression(expr);
             } break;
             default:
-                FE_ASSERT(false) << " undefined behavior.";
                 break;
         }
         return result;
@@ -1040,6 +1038,7 @@ private:
     }
 };
 
+std::vector<uint8_t> LoadSectionBinary(const std::string& binaryFilePath);
 std::vector<uint8_t> CompileAndLoadSection(const std::string& code, const std::string& sourceFilePath,
                                            const std::string& aicpuPath, std::vector<std::string>& exprSrcFiles,
                                            const std::string& gcc, const std::string& ld, const std::string& objcopy,

@@ -48,7 +48,7 @@ def test_varargs_error():
     x = torch.randn(4, 4, dtype=torch.float32)
     out = torch.zeros(4, 4, dtype=torch.float32)
 
-    with pytest.raises(PyptoGeneralError, match="vararg and kwarg not supported"):
+    with pytest.raises(PyptoGeneralError, match="vararg not supported"):
         varargs_kernel(x, out)
 
 
@@ -62,7 +62,7 @@ def test_kwargs_error():
     x = torch.randn(4, 4, dtype=torch.float32)
     out = torch.zeros(4, 4, dtype=torch.float32)
 
-    with pytest.raises(PyptoGeneralError, match="vararg and kwarg not supported"):
+    with pytest.raises(PyptoGeneralError, match="kwarg not supported"):
         kwargs_kernel(x, out)
 
 

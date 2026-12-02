@@ -286,3 +286,16 @@ TEST_F(TestConfigManager, ComputeDeterminismLevelGlobalConfig)
         EXPECT_EQ(ConfigManagerNg::GetGlobalConfig<int64_t>("compute_determinism_level"), level);
     }
 }
+
+TEST(TestConfigValidateMerge, MissingFieldsReturnsFalse)
+{
+    EXPECT_FALSE(ValidatePlatformOpDtypeConfig(nlohmann::json::parse("{}"), "ut.json"));
+}
+
+TEST(TestConfigValidateMerge, InvalidArchReturnsFalse)
+{
+    nlohmann::json j;
+    j["npu_arch"] = 999999;
+    j["ops"] = nlohmann::json::object();
+    EXPECT_FALSE(ValidatePlatformOpDtypeConfig(j, "ut.json"));
+}

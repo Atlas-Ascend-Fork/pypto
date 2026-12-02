@@ -456,7 +456,7 @@ void Program::HandleTaskSubmission(Function* result)
             if (!result->IsHiddenFunction() || result->Operations().size() > 0) {
                 HostMachine::GetInstance().StashTask(result);
             } else {
-                FE_LOGI("Empty function: %s, skip stashing and removed", result->GetRawName().c_str());
+                FE_LOGI("Empty function: %s, skip stashing and removal", result->GetRawName().c_str());
                 auto& scopes = GetTensorSlotManager()->scopeList;
                 scopes.erase(std::remove_if(scopes.begin(), scopes.end(),
                                             [result](const std::shared_ptr<TensorSlotScope>& scope) {
@@ -489,7 +489,7 @@ std::tuple<Function*, Operation*, bool> Program::EndFunction(const std::string& 
     }
     currentFunctionPtr_->SetUnderDynamicFunction(Program::GetInstance().GetCurrentDynamicFunction() != nullptr);
     if (currentFunctionPtr_->IsStatic() && funcName != currentFunctionPtr_->GetRawName()) {
-        FE_LOGE(FeError::NOT_EXIST, "Function name not match current: %s != %s",
+        FE_LOGE(FeError::NOT_EXIST, "Function name does not match current: %s != %s",
                 currentFunctionPtr_->GetRawName().c_str(), funcName.c_str());
         return std::make_tuple(nullptr, nullptr, false);
     }

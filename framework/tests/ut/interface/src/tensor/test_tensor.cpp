@@ -105,3 +105,27 @@ TEST_F(TestTensor, GetRawDataSizeWithNegativeDimension)
     auto rawTensor = storage->GetRawTensor();
     EXPECT_EQ(rawTensor->GetRawDataSize(), INT64_MAX);
 }
+
+TEST_F(TestTensor, GetTensorDataDimMismatchThrows)
+{
+    Program::GetInstance().Reset();
+    Tensor tensor(DT_INT32, {4, 4}, "tensor");
+    std::vector<SymbolicScalar> offset{SymbolicScalar(0)};
+    EXPECT_THROW(GetTensorData(tensor, offset), std::exception);
+}
+
+TEST_F(TestTensor, SetTensorDataDimMismatchThrows)
+{
+    Program::GetInstance().Reset();
+    Tensor dst(DT_INT32, {4, 4}, "dst");
+    std::vector<SymbolicScalar> off{SymbolicScalar(0)};
+    EXPECT_THROW(SetTensorData(SymbolicScalar(0), off, dst), std::exception);
+}
+
+TEST_F(TestTensor, SetTensorDataNotUnderDynamicThrows)
+{
+    Program::GetInstance().Reset();
+    Tensor dst(DT_INT32, {4}, "dst");
+    std::vector<SymbolicScalar> off{SymbolicScalar(0)};
+    EXPECT_THROW(SetTensorData(SymbolicScalar(0), off, dst), std::exception);
+}

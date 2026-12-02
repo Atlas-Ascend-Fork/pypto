@@ -148,7 +148,7 @@ public:
     std::shared_ptr<Tensor> GetTensorDataDesc(int index) const
     {
         FE_ASSERT(FeError::INVALID_VAL, index >= 0 && static_cast<size_t>(index) < getTensorDataDescList.size())
-            << "Invalid GetTensorDataDesc index: " << index;
+            << "Invalid GetTensorDataDesc index: " << index << ", expected [0, " << getTensorDataDescList.size() << ")";
         auto assembleTensor = getTensorDataDescList[index];
         FE_ASSERT(FeError::INVALID_PTR, assembleTensor != nullptr) << "GetTensorDataDesc is nullptr, index: " << index;
         return assembleTensor;

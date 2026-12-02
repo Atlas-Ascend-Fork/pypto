@@ -131,6 +131,8 @@ struct InternalGlobalConfig {
 // 槽位顺序与算子输入的声明顺序一致；DT_BOTTOM 表示该槽位为可选/任意（对应 JSON 中的空串 ""）。
 using OpInputDtypeCombinations = std::vector<std::vector<DataType>>;
 
+bool ValidatePlatformOpDtypeConfig(const nlohmann::json& j, const std::string& file);
+
 class ConfigManager {
 public:
     static ConfigManager& Instance();
