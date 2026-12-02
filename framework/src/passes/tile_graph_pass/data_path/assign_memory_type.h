@@ -339,6 +339,17 @@ private:
     void DowngradeConsumerRequirements(const LogicalTensorPtr& tensor, MemoryType fromType);
     void ProcessL0C2L1SmallToLargeLegacy(Function& function);
     void ProcessL0C2L1LargeToSmallLegacy(Function& function);
+    bool CanAssembleL0CToUb(const LogicalTensorPtr& iOperand, const LogicalTensorPtr& oOperand, bool isConvTile);
+    bool ConsumersAllowUbAssemble(const LogicalTensorPtr& input, const LogicalTensorPtr& output);
+    void AssignUbToL1Assemble(const LogicalTensorPtr& iOperand, const LogicalTensorPtr& oOperand);
+    void CheckUbToL1ViewTile(Operation& op, const LogicalTensorPtr& iOperand, const LogicalTensorPtr& oOperand);
+    bool IsOnChipShapeTransport(Operation& op, const LogicalTensorPtr& iOperand, const LogicalTensorPtr& oOperand,
+                                MemoryType fromType, MemoryType& toType, bool is3510);
+    bool CheckEndpointTransports(const std::vector<LogicalTensorPtr>& prodOutputs,
+                                 const std::vector<LogicalTensorPtr>& consInputs, Shape& firstBadProdShape,
+                                 Shape& firstBadConsShape) const;
+    void CheckShapeTransportEndpoints(Operation& op, const LogicalTensorPtr& iOperand, const LogicalTensorPtr& oOperand,
+                                      MemoryType fromType, MemoryType toType);
     void ProcessL0C2UBSmallToLargeLegacy(Function& function);
     void ProcessL0C2UBLargeToSmallLegacy(Function& function);
     void ProcessUB2L1SmallToLargeLegacy(Function& function);

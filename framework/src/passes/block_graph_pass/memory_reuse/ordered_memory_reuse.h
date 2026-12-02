@@ -71,6 +71,10 @@ private:
     bool Order(const Endpoints& ends, const Endpoints& producers);
     bool ProveWidth(size_t floor);
     bool WitnessSurvives() const;
+    size_t FindShortestAugmentingPath(const std::vector<std::vector<size_t>>& edges,
+                                      std::vector<size_t>& distance) const;
+    bool AugmentMatching(const std::vector<std::vector<size_t>>& edges, std::vector<size_t>& distance, size_t shortest,
+                         size_t floor);
     void FindAntichain(const std::vector<std::vector<size_t>>& edges);
 
     std::vector<Operation*> operations_;
@@ -95,6 +99,9 @@ public:
     static uint64_t CollectLifetime(Allocator& allocator, TensorsDesc& tensorsDesc, Operation& op, bool isProducer);
 
 private:
+    std::vector<size_t> CollectBucketCandidates(Allocator& allocator, const TensorsDesc& tensorsDesc,
+                                                int64_t minimumSize);
+    Status BuildOrderedPlan(Allocator& allocator, size_t naturalWidth, uint64_t naturalBytes);
     using Endpoints = OrderedReuseGraph::Endpoints;
     struct AddedToken {
         Operation* end;

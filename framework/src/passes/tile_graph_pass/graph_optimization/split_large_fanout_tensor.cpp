@@ -534,33 +534,27 @@ void InheritTokenFromOldAssemble(Function& function, const Operation& oldAssembl
     }
 }
 
+static const Operation* FindLastTokenAssemble(const std::unordered_set<ir::StmtPtr>& statements)
+{
+    const Operation* assemble = nullptr;
+    for (auto& stmt : statements) {
+        auto* op = static_cast<const Operation*>(stmt.get());
+        if (op != nullptr && op->GetOpcode() == Opcode::OP_ASSEMBLE) {
+            assemble = op;
+        }
+    }
+    return assemble;
+}
+
 void RemoveObsoleteTokensAfterSplit(Function& function)
 {
     auto& varDependency = function.GetVarDependency();
     std::vector<ir::VarPtr> tokensToRemove;
 
     for (auto& [token, entry] : varDependency.GetAllDependencies()) {
-        bool hasAssembleProducer = false;
-        bool hasAssembleConsumer = false;
-        Operation* producerAssemble = nullptr;
-        Operation* consumerAssemble = nullptr;
-
-        for (auto& stmt : entry.producers) {
-            auto* op = const_cast<Operation*>(static_cast<const Operation*>(stmt.get()));
-            if (op != nullptr && op->GetOpcode() == Opcode::OP_ASSEMBLE) {
-                hasAssembleProducer = true;
-                producerAssemble = op;
-            }
-        }
-        for (auto& stmt : entry.consumers) {
-            auto* op = const_cast<Operation*>(static_cast<const Operation*>(stmt.get()));
-            if (op != nullptr && op->GetOpcode() == Opcode::OP_ASSEMBLE) {
-                hasAssembleConsumer = true;
-                consumerAssemble = op;
-            }
-        }
-
-        if (hasAssembleProducer && hasAssembleConsumer && producerAssemble != nullptr && consumerAssemble != nullptr) {
+        const auto* producerAssemble = FindLastTokenAssemble(entry.producers);
+        const auto* consumerAssemble = FindLastTokenAssemble(entry.consumers);
+        if (producerAssemble != nullptr && consumerAssemble != nullptr) {
             auto producerOutput = producerAssemble->oOperand.empty() ? nullptr : producerAssemble->oOperand.front();
             auto consumerOutput = consumerAssemble->oOperand.empty() ? nullptr : consumerAssemble->oOperand.front();
             if (producerOutput != nullptr && consumerOutput != nullptr &&
@@ -628,76 +622,48 @@ Operation* AddNewAssembleOp(Function& function, LogicalTensorPtr overlap, Logica
     return &newOp;
 }
 
-// 对于一对一、一对多场景创建新的AssembleOp和Tensor
-void SplitLargeFanoutTensor::CreateOpFor1toM(Function& function, const LogicalTensorPtr& largeTensor,
-                                             const Shape& lcmTileShape, const Offset& lcmTileOffset,
-                                             const LogicalTensors& overlaps, const LogicalTensors& dualOverlaps)
+void SplitLargeFanoutTensor::CreateIndependentFanoutViews(Function& function, const LogicalTensorPtr& largeTensor,
+                                                          const Shape& lcmTileShape, const Offset& lcmTileOffset,
+                                                          const LogicalTensorPtr& overlap,
+                                                          const LogicalTensors& dualOverlaps)
 {
-    if (overlaps.empty()) {
-        return;
-    }
-    auto overlap = overlaps[0];
-    auto oldAssemble = FindAssembleFamilyProducer(overlap, largeTensor);
-    auto isPureAlias = [](Operation* op, Opcode opcode) {
-        bool needCopy = false;
-        return op != nullptr && op->GetOpcode() == opcode && op->tokens_.empty() && op->result_token_.empty() &&
-               !(op->GetAttr<bool>(OpAttributeKey::needCopy, needCopy) && needCopy) &&
-               !op->HasAttribute(OpAttributeKey::inplaceIdx) && !op->HasAttribute(OpAttributeKey::rmwMode);
-    };
-    const bool aliasFanout = isPureAlias(oldAssemble, Opcode::OP_ASSEMBLE) &&
-                             std::all_of(dualOverlaps.begin(), dualOverlaps.end(), [&](const LogicalTensorPtr& tensor) {
-                                 auto view = FindViewFamilyProducer(tensor, largeTensor);
-                                 return isPureAlias(view, Opcode::OP_VIEW);
-                             });
-    // Independent alias consumers need independent buffers so cube tiles can be
-    // partitioned separately. Copy operations and token contracts retain sharing.
-    if (!config::EnableSlice() || aliasFanout) {
-        for (const auto& dualOverlap : dualOverlaps) {
-            auto viewOp = *dualOverlap->GetProducers().begin();
-            if (viewOp->GetIOperands().empty() ||
-                viewOp->GetIOperands().front()->tensor->rawmagic != largeTensor->tensor->rawmagic) {
-                APASS_LOG_DEBUG_F(Elements::Tensor,
-                                  "ViewOp[%d]'s input has been replaced, don't deal with this ViewOp.",
-                                  viewOp->GetOpMagic());
-                continue;
-            }
-            auto newTensor = irBuilder_.CreateTensorVar(largeTensor->Datatype(), lcmTileShape,
-                                                        std::vector<SymbolicScalar>{}, largeTensor->Format());
-            if (AddNewAssembleOp(function, overlap, largeTensor, lcmTileOffset, newTensor) == nullptr) {
-                continue;
-            }
-            auto assembleOp = *newTensor->GetProducers().begin();
-            APASS_LOG_DEBUG_F(Elements::Operation,
-                              "In one-to-multiple situation, create an AssembleOp[%d], input is an "
-                              "overlap[%d], output is a newTensor[%d].",
-                              assembleOp->GetOpMagic(), overlap->GetMagic(), newTensor->GetMagic());
-            auto viewOpAttr = dynamic_cast<ViewOpAttribute*>(viewOp->GetOpAttribute().get());
-            Shape newViewOffset = viewOpAttr->GetFromOffset();
-            for (size_t j = 0; j < newViewOffset.size(); j++) {
-                newViewOffset[j] -= lcmTileOffset[j];
-            }
-            viewOpAttr->SetFromOffset(newViewOffset);
-            GraphUtils::UpdateViewAttr(function, *viewOp);
-            viewOp->ReplaceInput(newTensor, largeTensor);
-            APASS_LOG_DEBUG_F(Elements::Operation,
-                              "In one-to-multiple situation, "
-                              "ViewOp[%d]'s input[%d] has been replaced with newTensor[%d].",
-                              viewOp->GetOpMagic(), largeTensor->GetMagic(), newTensor->GetMagic());
+    for (const auto& dualOverlap : dualOverlaps) {
+        auto viewOp = *dualOverlap->GetProducers().begin();
+        if (viewOp->GetIOperands().empty() ||
+            viewOp->GetIOperands().front()->tensor->rawmagic != largeTensor->tensor->rawmagic) {
+            APASS_LOG_DEBUG_F(Elements::Tensor, "ViewOp[%d]'s input has been replaced, don't deal with this ViewOp.",
+                              viewOp->GetOpMagic());
+            continue;
         }
-        return;
+        auto newTensor = irBuilder_.CreateTensorVar(largeTensor->Datatype(), lcmTileShape,
+                                                    std::vector<SymbolicScalar>{}, largeTensor->Format());
+        if (AddNewAssembleOp(function, overlap, largeTensor, lcmTileOffset, newTensor) == nullptr) {
+            continue;
+        }
+        auto assembleOp = *newTensor->GetProducers().begin();
+        APASS_LOG_DEBUG_F(Elements::Operation,
+                          "In one-to-multiple situation, create an AssembleOp[%d], input is an "
+                          "overlap[%d], output is a newTensor[%d].",
+                          assembleOp->GetOpMagic(), overlap->GetMagic(), newTensor->GetMagic());
+        auto viewOpAttr = dynamic_cast<ViewOpAttribute*>(viewOp->GetOpAttribute().get());
+        Shape newViewOffset = viewOpAttr->GetFromOffset();
+        for (size_t j = 0; j < newViewOffset.size(); j++) {
+            newViewOffset[j] -= lcmTileOffset[j];
+        }
+        viewOpAttr->SetFromOffset(newViewOffset);
+        GraphUtils::UpdateViewAttr(function, *viewOp);
+        viewOp->ReplaceInput(newTensor, largeTensor);
+        APASS_LOG_DEBUG_F(Elements::Operation,
+                          "In one-to-multiple situation, "
+                          "ViewOp[%d]'s input[%d] has been replaced with newTensor[%d].",
+                          viewOp->GetOpMagic(), largeTensor->GetMagic(), newTensor->GetMagic());
     }
-    auto newTensor = irBuilder_.CreateTensorVar(largeTensor->Datatype(), lcmTileShape, std::vector<SymbolicScalar>{},
-                                                largeTensor->Format());
-    auto assembleOp = AddNewAssembleOp(function, overlap, largeTensor, lcmTileOffset, newTensor);
-    if (assembleOp == nullptr) {
-        return;
-    }
-    addedOps_.push_back(assembleOp);
-    APASS_LOG_DEBUG_F(Elements::Operation,
-                      "In one-to-multiple situation, create a %s[%d], input is an "
-                      "overlap[%d], output is a newTensor[%d].",
-                      assembleOp->GetOpcodeStr().c_str(), assembleOp->GetOpMagic(), overlap->GetMagic(),
-                      newTensor->GetMagic());
+}
+
+void SplitLargeFanoutTensor::ReplaceSharedFanoutViews(Function& function, const LogicalTensorPtr& largeTensor,
+                                                      const Offset& lcmTileOffset, const LogicalTensorPtr& newTensor,
+                                                      const LogicalTensors& dualOverlaps)
+{
     for (const auto& dualOverlap : dualOverlaps) {
         auto viewOp = FindViewFamilyProducer(dualOverlap, largeTensor);
         if (viewOp == nullptr) {
@@ -730,6 +696,48 @@ void SplitLargeFanoutTensor::CreateOpFor1toM(Function& function, const LogicalTe
                           viewOp->GetOpcodeStr().c_str(), viewOp->GetOpMagic(), largeTensor->GetMagic(),
                           newTensor->GetMagic());
     }
+}
+
+// 对于一对一、一对多场景创建新的AssembleOp和Tensor
+void SplitLargeFanoutTensor::CreateOpFor1toM(Function& function, const LogicalTensorPtr& largeTensor,
+                                             const Shape& lcmTileShape, const Offset& lcmTileOffset,
+                                             const LogicalTensors& overlaps, const LogicalTensors& dualOverlaps)
+{
+    if (overlaps.empty()) {
+        return;
+    }
+    auto overlap = overlaps[0];
+    auto oldAssemble = FindAssembleFamilyProducer(overlap, largeTensor);
+    auto isPureAlias = [](Operation* op, Opcode opcode) {
+        bool needCopy = false;
+        return op != nullptr && op->GetOpcode() == opcode && op->tokens_.empty() && op->result_token_.empty() &&
+               !(op->GetAttr<bool>(OpAttributeKey::needCopy, needCopy) && needCopy) &&
+               !op->HasAttribute(OpAttributeKey::inplaceIdx) && !op->HasAttribute(OpAttributeKey::rmwMode);
+    };
+    const bool aliasFanout = isPureAlias(oldAssemble, Opcode::OP_ASSEMBLE) &&
+                             std::all_of(dualOverlaps.begin(), dualOverlaps.end(), [&](const LogicalTensorPtr& tensor) {
+                                 auto view = FindViewFamilyProducer(tensor, largeTensor);
+                                 return isPureAlias(view, Opcode::OP_VIEW);
+                             });
+    // Independent alias consumers need independent buffers so cube tiles can be
+    // partitioned separately. Copy operations and token contracts retain sharing.
+    if (!config::EnableSlice() || aliasFanout) {
+        CreateIndependentFanoutViews(function, largeTensor, lcmTileShape, lcmTileOffset, overlap, dualOverlaps);
+        return;
+    }
+    auto newTensor = irBuilder_.CreateTensorVar(largeTensor->Datatype(), lcmTileShape, std::vector<SymbolicScalar>{},
+                                                largeTensor->Format());
+    auto assembleOp = AddNewAssembleOp(function, overlap, largeTensor, lcmTileOffset, newTensor);
+    if (assembleOp == nullptr) {
+        return;
+    }
+    addedOps_.push_back(assembleOp);
+    APASS_LOG_DEBUG_F(Elements::Operation,
+                      "In one-to-multiple situation, create a %s[%d], input is an "
+                      "overlap[%d], output is a newTensor[%d].",
+                      assembleOp->GetOpcodeStr().c_str(), assembleOp->GetOpMagic(), overlap->GetMagic(),
+                      newTensor->GetMagic());
+    ReplaceSharedFanoutViews(function, largeTensor, lcmTileOffset, newTensor, dualOverlaps);
 }
 
 void SplitLargeFanoutTensor::ExtractDualOverlapTiles(Function& function, const LogicalTensorPtr& largeTensor,
@@ -802,31 +810,10 @@ void SplitLargeFanoutTensor::FilterOverlaps(Function& function, const LogicalTen
     overlaps = filteredOverlaps;
 }
 
-// 对于多对一、多对多场景创建新的AssembleOp和Tensor
-void SplitLargeFanoutTensor::CreateOpForMtoM(Function& function, const LogicalTensorPtr& largeTensor,
-                                             const Shape& lcmTileShape, const Offset& lcmTileOffset,
-                                             const LogicalTensors& overlaps, const LogicalTensors& dualOverlaps)
+void SplitLargeFanoutTensor::ReplaceManyToManyViews(Function& function, const LogicalTensorPtr& largeTensor,
+                                                    const Offset& lcmTileOffset, const LogicalTensorPtr& newTensor,
+                                                    const LogicalTensors& dualOverlaps)
 {
-    auto newTensor = irBuilder_.CreateTensorVar(largeTensor->Datatype(), lcmTileShape, std::vector<SymbolicScalar>{},
-                                                largeTensor->Format());
-    // 仅 slice 路径使用共享候选；清理前检查可能被重写丢失的依赖和未知属性。
-    if (config::EnableSlice() && std::all_of(overlaps.begin(), overlaps.end(), [&](const LogicalTensorPtr& input) {
-            return CollectSplitRegionRequirements(FindAssembleFamilyProducer(input, largeTensor));
-        })) {
-        mtoMSplitTensors_.push_back(newTensor);
-    }
-    for (const auto& overlap : overlaps) {
-        auto assembleOp = AddNewAssembleOp(function, overlap, largeTensor, lcmTileOffset, newTensor);
-        if (assembleOp == nullptr) {
-            continue;
-        }
-        addedOps_.push_back(assembleOp);
-        APASS_LOG_INFO_F(Elements::Operation,
-                         "In multiple-to-multiple situation, create a %s[%d], "
-                         "input is an overlap[%d], output is a newTensor[%d].",
-                         assembleOp->GetOpcodeStr().c_str(), assembleOp->GetOpMagic(), overlap->GetMagic(),
-                         newTensor->GetMagic());
-    }
     for (const auto& dualOverlap : dualOverlaps) {
         auto viewOp = FindViewFamilyProducer(dualOverlap, largeTensor);
         if (viewOp == nullptr) {
@@ -861,6 +848,34 @@ void SplitLargeFanoutTensor::CreateOpForMtoM(Function& function, const LogicalTe
                              newTensor->GetMagic());
         }
     }
+}
+
+// 对于多对一、多对多场景创建新的AssembleOp和Tensor
+void SplitLargeFanoutTensor::CreateOpForMtoM(Function& function, const LogicalTensorPtr& largeTensor,
+                                             const Shape& lcmTileShape, const Offset& lcmTileOffset,
+                                             const LogicalTensors& overlaps, const LogicalTensors& dualOverlaps)
+{
+    auto newTensor = irBuilder_.CreateTensorVar(largeTensor->Datatype(), lcmTileShape, std::vector<SymbolicScalar>{},
+                                                largeTensor->Format());
+    // 仅 slice 路径使用共享候选；清理前检查可能被重写丢失的依赖和未知属性。
+    if (config::EnableSlice() && std::all_of(overlaps.begin(), overlaps.end(), [&](const LogicalTensorPtr& input) {
+            return CollectSplitRegionRequirements(FindAssembleFamilyProducer(input, largeTensor));
+        })) {
+        mtoMSplitTensors_.push_back(newTensor);
+    }
+    for (const auto& overlap : overlaps) {
+        auto assembleOp = AddNewAssembleOp(function, overlap, largeTensor, lcmTileOffset, newTensor);
+        if (assembleOp == nullptr) {
+            continue;
+        }
+        addedOps_.push_back(assembleOp);
+        APASS_LOG_INFO_F(Elements::Operation,
+                         "In multiple-to-multiple situation, create a %s[%d], "
+                         "input is an overlap[%d], output is a newTensor[%d].",
+                         assembleOp->GetOpcodeStr().c_str(), assembleOp->GetOpMagic(), overlap->GetMagic(),
+                         newTensor->GetMagic());
+    }
+    ReplaceManyToManyViews(function, largeTensor, lcmTileOffset, newTensor, dualOverlaps);
     // 进一步拆分, 未来通过旋钮的方式适时打开
     if (enableMoreSplit_) {
         MoreSplit(function, largeTensor, overlaps, dualOverlaps);
@@ -1301,13 +1316,8 @@ bool SplitLargeFanoutTensor::RegisterMixedConsumerTensorIfNeeded(const LogicalTe
     return true;
 }
 
-// 遍历所有的tensor, 对前序为Assemble后序为View的大Tensor进行拆分
-void SplitLargeFanoutTensor::CollectLargeTensor(Function& function)
+static std::unordered_set<int> FindAliasedStorage(OperationsViewer& operations)
 {
-    APASS_LOG_INFO_F(Elements::Function, "---> CollectLargeTensor.");
-    std::unordered_set<int> visited;
-    const auto multiLogicalTensorRawMagics = GraphUtils::GetRawMagicsWithMultipleLogicalTensors(function);
-    auto operations = function.Operations(false);
     std::unordered_map<int, int> rawByMemory;
     std::unordered_set<int> aliasedMemory;
     auto recordStorage = [&](const LogicalTensorPtr& tensor) {
@@ -1327,63 +1337,87 @@ void SplitLargeFanoutTensor::CollectLargeTensor(Function& function)
             recordStorage(tensor);
         }
     }
+    return aliasedMemory;
+}
+
+static bool HasAssembleToViewEdges(const LogicalTensorPtr& logicalTensor, bool& allConsumersView)
+{
+    bool allProducersAssemble = std::all_of(
+        logicalTensor->GetProducers().begin(), logicalTensor->GetProducers().end(),
+        [](Operation* producer) { return producer != nullptr && IsAssembleLike(producer->GetOpcode()); });
+    bool hasAnyViewConsumer = false;
+    allConsumersView = true;
+    for (const auto& consumer : logicalTensor->GetConsumers()) {
+        if (consumer == nullptr) {
+            continue;
+        }
+        if (IsViewLike(consumer->GetOpcode())) {
+            hasAnyViewConsumer = true;
+        } else {
+            allConsumersView = false;
+        }
+    }
+    return allProducersAssemble && hasAnyViewConsumer;
+}
+
+void SplitLargeFanoutTensor::CollectSplittableTensor(const LogicalTensorPtr& logicalTensor,
+                                                     std::unordered_set<int>& visited,
+                                                     const std::unordered_set<int>& aliasedMemory,
+                                                     const std::unordered_set<int64_t>& multiLogicalTensorRawMagics)
+{
+    if (logicalTensor == nullptr || !visited.emplace(logicalTensor->GetMagic()).second ||
+        logicalTensor->GetProducers().empty() || logicalTensor->GetConsumers().empty()) {
+        return;
+    }
+    // Splitting one raw tensor independently would disconnect accesses through its storage aliases.
+    if (aliasedMemory.count(logicalTensor->tensor->memoryId) != 0) {
+        return;
+    }
+    bool allConsumersView = true;
+    if (!HasAssembleToViewEdges(logicalTensor, allConsumersView)) {
+        return;
+    }
+    // 6维及以上大tensor不支持copyout，拆分后必然产生多个copyout，跳过拆分
+    if (logicalTensor->GetShape().size() > MAX_SPLIT_LARGE_FANOUT_TENSOR_DIM) {
+        APASS_LOG_INFO_F(Elements::Tensor,
+                         "Skip SplitLargeTensor for magic[%d] since dim[%zu] exceeds the max copyout "
+                         "supported dim[%zu].",
+                         logicalTensor->GetMagic(), logicalTensor->GetShape().size(),
+                         MAX_SPLIT_LARGE_FANOUT_TENSOR_DIM);
+        return;
+    }
+    // Splitting one version can hide earlier writes from another. Group splitting needs
+    // coordinated storage and offset remapping while preserving token dependencies.
+    if (multiLogicalTensorRawMagics.count(logicalTensor->GetRawMagic()) > 0) {
+        APASS_LOG_DEBUG_F(Elements::Tensor,
+                          "Skip splitting large tensor[%d] because raw tensor[%d] has multiple logical tensors.",
+                          logicalTensor->GetMagic(), logicalTensor->GetRawMagic());
+        return;
+    }
+    if (!RegisterMixedConsumerTensorIfNeeded(logicalTensor, allConsumersView)) {
+        return;
+    }
+    largeTensors_.push_back(logicalTensor);
+    CollectLargeTensorToInfo(logicalTensor);
+    CollectLargeTensorFromInfo(logicalTensor);
+    APASS_LOG_DEBUG_F(Elements::Tensor, "Large tensor magic is %d.", logicalTensor->GetMagic());
+}
+
+// 遍历所有的tensor, 对前序为Assemble后序为View的大Tensor进行拆分
+void SplitLargeFanoutTensor::CollectLargeTensor(Function& function)
+{
+    APASS_LOG_INFO_F(Elements::Function, "---> CollectLargeTensor.");
+    std::unordered_set<int> visited;
+    const auto multiLogicalTensorRawMagics = GraphUtils::GetRawMagicsWithMultipleLogicalTensors(function);
+    auto operations = function.Operations(false);
+    auto aliasedMemory = FindAliasedStorage(operations);
     visited.reserve(operations.size());
     for (auto& op : operations) {
         if (!IsAssembleLike(op.GetOpcode())) {
             continue;
         }
         for (const auto& logicalTensor : op.GetOOperands()) {
-            if (logicalTensor == nullptr || !visited.emplace(logicalTensor->GetMagic()).second ||
-                logicalTensor->GetProducers().empty() || logicalTensor->GetConsumers().empty()) {
-                continue;
-            }
-            // Splitting one raw tensor independently would disconnect accesses through its storage aliases.
-            if (aliasedMemory.count(logicalTensor->tensor->memoryId) != 0) {
-                continue;
-            }
-            bool allProducersAssemble = std::all_of(
-                logicalTensor->GetProducers().begin(), logicalTensor->GetProducers().end(),
-                [](Operation* producer) { return producer != nullptr && IsAssembleLike(producer->GetOpcode()); });
-            bool hasAnyViewConsumer = false;
-            bool allConsumersView = true;
-            for (const auto& consumer : logicalTensor->GetConsumers()) {
-                if (consumer == nullptr) {
-                    continue;
-                }
-                if (IsViewLike(consumer->GetOpcode())) {
-                    hasAnyViewConsumer = true;
-                } else {
-                    allConsumersView = false;
-                }
-            }
-            if (!allProducersAssemble || !hasAnyViewConsumer) {
-                continue;
-            }
-            // 6维及以上大tensor不支持copyout，拆分后必然产生多个copyout，跳过拆分
-            if (logicalTensor->GetShape().size() > MAX_SPLIT_LARGE_FANOUT_TENSOR_DIM) {
-                APASS_LOG_INFO_F(Elements::Tensor,
-                                 "Skip SplitLargeTensor for magic[%d] since dim[%zu] exceeds the max copyout "
-                                 "supported dim[%zu].",
-                                 logicalTensor->GetMagic(), logicalTensor->GetShape().size(),
-                                 MAX_SPLIT_LARGE_FANOUT_TENSOR_DIM);
-                continue;
-            }
-            // Splitting one version can hide earlier writes from another. Group splitting needs
-            // coordinated storage and offset remapping while preserving token dependencies.
-            if (multiLogicalTensorRawMagics.count(logicalTensor->GetRawMagic()) > 0) {
-                APASS_LOG_DEBUG_F(
-                    Elements::Tensor,
-                    "Skip splitting large tensor[%d] because raw tensor[%d] has multiple logical tensors.",
-                    logicalTensor->GetMagic(), logicalTensor->GetRawMagic());
-                continue;
-            }
-            if (!RegisterMixedConsumerTensorIfNeeded(logicalTensor, allConsumersView)) {
-                continue;
-            }
-            largeTensors_.push_back(logicalTensor);
-            CollectLargeTensorToInfo(logicalTensor);
-            CollectLargeTensorFromInfo(logicalTensor);
-            APASS_LOG_DEBUG_F(Elements::Tensor, "Large tensor magic is %d.", logicalTensor->GetMagic());
+            CollectSplittableTensor(logicalTensor, visited, aliasedMemory, multiLogicalTensorRawMagics);
         }
     }
     for (const auto& largeTensor : largeTensors_) {
@@ -1449,27 +1483,35 @@ void insertShapeIfNotDup(std::multiset<Shape, ShapeComparator>& set, const Shape
     set.insert(shape);
 }
 
+bool SplitLargeFanoutTensor::HasSplittableAssembleTiles(Function& function, const LogicalTensorPtr& largeTensor)
+{
+    int rawMagic = largeTensor->tensor->rawmagic;
+    // 验证Assemble成LargeTensor的tileTensor们需要包含于LargeTensor
+    if (!IsBeCovered(function, largeTensor, toInfoMap_[rawMagic])) {
+        return false;
+    }
+    // 验证Assemble成LargeTensor的tileTensor们(的Offset)需要彼此不同
+    if (HasDuplicateToTile(toInfoMap_[rawMagic])) {
+        return false;
+    }
+    // 同一输入tensor被多个assemble写入同一largeTensor时，写入区域存在歧义，无法可靠判定覆盖，
+    // 保守放弃拆分以保留原读取连接，避免拆分出无生产者的tensor导致断图
+    if (HasDuplicateToTensor(toInfoMap_[rawMagic])) {
+        APASS_LOG_INFO_F(Elements::Tensor,
+                         "Skip SplitLargeTensor for magic[%d] since some input tensor is assembled into the "
+                         "large tensor more than once.",
+                         largeTensor->GetMagic());
+        return false;
+    }
+    return true;
+}
+
 // 遍历所有的大tensor, 对前后不同的tileShape计算lcmShape, 并尝试拆分
 void SplitLargeFanoutTensor::SplitLargeTensor(Function& function)
 {
     for (const auto& largeTensor : largeTensors_) {
         std::multiset<Shape, ShapeComparator> lcmShapes;
-        int rawMagic = largeTensor->tensor->rawmagic;
-        // 验证Assemble成LargeTensor的tileTensor们需要包含于LargeTensor
-        if (!IsBeCovered(function, largeTensor, toInfoMap_[rawMagic])) {
-            continue;
-        }
-        // 验证Assemble成LargeTensor的tileTensor们(的Offset)需要彼此不同
-        if (HasDuplicateToTile(toInfoMap_[rawMagic])) {
-            continue;
-        }
-        // 同一输入tensor被多个assemble写入同一largeTensor时，写入区域存在歧义，无法可靠判定覆盖，
-        // 保守放弃拆分以保留原读取连接，避免拆分出无生产者的tensor导致断图
-        if (HasDuplicateToTensor(toInfoMap_[rawMagic])) {
-            APASS_LOG_INFO_F(Elements::Tensor,
-                             "Skip SplitLargeTensor for magic[%d] since some input tensor is assembled into the "
-                             "large tensor more than once.",
-                             largeTensor->GetMagic());
+        if (!HasSplittableAssembleTiles(function, largeTensor)) {
             continue;
         }
         for (const auto& toShape : toShapes_[largeTensor]) {
@@ -1720,6 +1762,36 @@ void SplitLargeFanoutTensor::UpdateForRedundantAssemble(Operation& op)
     }
 }
 
+void SplitLargeFanoutTensor::CollectRedundantAssemble(Operation& op, const LogicalTensorPtr& input,
+                                                      const LogicalTensorPtr& output,
+                                                      std::vector<Operation*>& redundantCopyOuts)
+{
+    if (op.GetOpcode() != Opcode::OP_ASSEMBLE) {
+        return;
+    }
+    if (output->GetProducers().size() != 1 || output->GetConsumers().size() != 1) {
+        return;
+    }
+    auto consumerOp = *(output->GetConsumers().begin());
+    // Assemble输入和输出的raw tensor大小不相等，意味着要做拷贝
+    bool requireCopy = (input->tensor->GetRawShapeSize() != output->tensor->GetRawShapeSize());
+    if (consumerOp != nullptr && consumerOp->GetOpcode() == Opcode::OP_VIEW && !requireCopy) {
+        /*
+        Before: input --> Assmeble --> output --> View
+        After:  input --> View
+        因为input和output的raw shape相同，所以View上的offset不需要修改
+        */
+        redundantCopyOuts.push_back(&op);
+        return;
+    }
+    if (input->shape == output->shape && input->GetMemoryTypeOriginal() == MemoryType::MEM_DEVICE_DDR &&
+        output->GetMemoryTypeOriginal() == MemoryType::MEM_DEVICE_DDR) {
+        /* 因为input和output raw shape size不同，但shape相同，因此删除前需要重新计算View的offset */
+        UpdateForRedundantAssemble(op);
+        redundantCopyOuts.push_back(&op);
+    }
+}
+
 void SplitLargeFanoutTensor::EraseRedundantAssembleOp(Function& function)
 {
     APASS_LOG_INFO_F(Elements::Operation, "---> Remove redundant Assemble op.");
@@ -1749,30 +1821,7 @@ void SplitLargeFanoutTensor::EraseRedundantAssembleOp(Function& function)
             /* input --> Assemble/Contract --> output(非OCAST, 且没有consumer) */
             redundantCopyOuts.push_back(&op);
         }
-        if (op.GetOpcode() != Opcode::OP_ASSEMBLE) {
-            continue;
-        }
-        if (output->GetProducers().size() != 1 || output->GetConsumers().size() != 1) {
-            continue;
-        }
-        auto consumerOp = *(output->GetConsumers().begin());
-        // Assemble输入和输出的raw tensor大小不相等，意味着要做拷贝
-        bool requireCopy = (input->tensor->GetRawShapeSize() != output->tensor->GetRawShapeSize());
-        if (consumerOp != nullptr && consumerOp->GetOpcode() == Opcode::OP_VIEW && !requireCopy) {
-            /*
-            Before: input --> Assmeble --> output --> View
-            After:  input --> View
-            因为input和output的raw shape相同，所以View上的offset不需要修改
-            */
-            redundantCopyOuts.push_back(&op);
-            continue;
-        }
-        if (input->shape == output->shape && input->GetMemoryTypeOriginal() == MemoryType::MEM_DEVICE_DDR &&
-            output->GetMemoryTypeOriginal() == MemoryType::MEM_DEVICE_DDR) {
-            /* 因为input和output raw shape size不同，但shape相同，因此删除前需要重新计算View的offset */
-            UpdateForRedundantAssemble(op);
-            redundantCopyOuts.push_back(&op);
-        }
+        CollectRedundantAssemble(op, input, output, redundantCopyOuts);
     }
     if (!redundantCopyOuts.empty()) {
         RemoveOps(function, redundantCopyOuts);
@@ -1828,6 +1877,23 @@ tensor -> View1 -> tensor1 -> View2 -> tesnor2
 after:
 tensor -> View2_new -> tensor2
 */
+static bool CanBypassViewConsumer(const Operation* opNext, bool isViewToL1)
+{
+    if (opNext == nullptr || !IsViewLike(opNext->GetOpcode())) {
+        return false;
+    }
+    auto viewOpAttribute = dynamic_cast<ViewOpAttribute*>(opNext->GetOpAttribute().get());
+    bool isL1MultiLoad = (viewOpAttribute->GetTo() == MemoryType::MEM_L1);
+    // 大包搬运场景下前端插入的view输入和输出shape相同
+    auto inTensor = opNext->GetIOperands().front();
+    auto outTensor = opNext->GetOOperands().front();
+    isL1MultiLoad &= (inTensor->GetShape() == outTensor->GetShape());
+    if (isViewToL1 || isL1MultiLoad) {
+        return false;
+    }
+    return true;
+}
+
 void SplitLargeFanoutTensor::EraseRedundantViewOp(Function& function)
 {
     APASS_LOG_INFO_F(Elements::Operation, "---> Remove redundant View op.");
@@ -1848,19 +1914,7 @@ void SplitLargeFanoutTensor::EraseRedundantViewOp(Function& function)
             continue;
         }
         bool allChildrenView = std::all_of(consumers.begin(), consumers.end(), [=](const Operation* opNext) {
-            if (opNext == nullptr || !IsViewLike(opNext->GetOpcode())) {
-                return false;
-            }
-            auto viewOpAttribute = dynamic_cast<ViewOpAttribute*>(opNext->GetOpAttribute().get());
-            bool isL1MultiLoad = (viewOpAttribute->GetTo() == MemoryType::MEM_L1);
-            // 大包搬运场景下前端插入的view输入和输出shape相同
-            auto inTensor = opNext->GetIOperands().front();
-            auto outTensor = opNext->GetOOperands().front();
-            isL1MultiLoad &= (inTensor->GetShape() == outTensor->GetShape());
-            if (isViewToL1 || isL1MultiLoad) {
-                return false;
-            }
-            return true;
+            return CanBypassViewConsumer(opNext, isViewToL1);
         });
         if (allChildrenView) {
             GraphUtils::UpdateViewAttr(function, op);

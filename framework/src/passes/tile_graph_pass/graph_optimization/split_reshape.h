@@ -168,6 +168,18 @@ private:
     Status CheckOp(Function& function, Operation& op);
     Status UpdateReshapeOp(Function& function, Operation& op, const OverlapStatus& status,
                            const CalcOverlapPara& calcpara);
+    AlignResult AlignCopyOutSource(const copyOutTilePara& copyOutTile, const LogicalTensorPtr& copyOutSource,
+                                   ReshapeTilePara& CopyOutInfo);
+    Status ReuseMatchingReshape(Function& function, Operation& op, const std::shared_ptr<ReshapeOp>& existOp,
+                                const LogicalTensorPtr& input, ViewOpAttribute* viewOpAttribute);
+    LogicalTensorPtr CreateMatchedReshapeSource(int reshapeSourceRawMagic, const LogicalTensors& overlaps,
+                                                const LogicalTensorPtr& reshapeSource,
+                                                const std::vector<int64_t>& newReshapeSourceTileOffset,
+                                                const std::vector<int64_t>& newReshapeSourceTileShape);
+    Status CheckReshapeNeighborhood(const LogicalTensorPtr& input, const CheckOutputParam& checkOutputParam);
+    Status UpdateCheckedView(Function& function, Operation& op, const CheckOutputParam& checkOutputParam,
+                             const LogicalTensorPtr& inputView, const LogicalTensorPtr& input,
+                             const LogicalTensorPtr& output);
     Status ProcessPerfectlyMatch(Function& function, Operation& op, const PerfectlyMatchPara& para);
     Status ProcessOnetoOne(Function& function, Operation& op, const CalcOverlapPara& para);
     Status ProcessBeCovered(Function& function, Operation& op, const BeCoveredPara& para);

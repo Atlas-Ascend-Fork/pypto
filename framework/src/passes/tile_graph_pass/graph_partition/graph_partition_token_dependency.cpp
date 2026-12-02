@@ -414,6 +414,44 @@ bool IsValidSubgraphBoundaryTensor(const LogicalTensorPtr& tensor)
            memoryType == MemoryType::MEM_DEVICE_DDR;
 }
 
+static Status MergeBoundaryTensorUsers(const LogicalTensorPtr& tensor, Function& function, SubgraphUnionFind& unionFind,
+                                       std::vector<uint32_t>& subgraphCoreFlags,
+                                       std::vector<std::set<int>>& mergedGraph, bool& changed)
+{
+    for (auto* producer : tensor->GetProducers()) {
+        if (producer == nullptr || producer->GetSubgraphID() < 0) {
+            continue;
+        }
+        for (auto* consumer : tensor->GetConsumers()) {
+            if (consumer == nullptr || consumer->GetSubgraphID() < 0) {
+                continue;
+            }
+            const int producerRoot = unionFind.Find(producer->GetSubgraphID());
+            const int consumerRoot = unionFind.Find(consumer->GetSubgraphID());
+            if (producerRoot == consumerRoot) {
+                continue;
+            }
+            const auto pathClosure = CollectPathClosure(mergedGraph, producerRoot, consumerRoot);
+            uint32_t mergedCoreFlags = 0U;
+            for (int subgraphId : pathClosure) {
+                mergedCoreFlags |= subgraphCoreFlags[unionFind.Find(subgraphId)];
+            }
+            if (pathClosure.empty() || HasAicAivConflict(mergedCoreFlags)) {
+                APASS_LOG_ERROR_F(Elements::Tensor, "Cannot keep local tensor %d inside a core-homogeneous subgraph.",
+                                  tensor->GetMagic());
+                return FAILED;
+            }
+            for (int subgraphId : pathClosure) {
+                unionFind.Union(producerRoot, subgraphId);
+            }
+            subgraphCoreFlags[unionFind.Find(producerRoot)] = mergedCoreFlags;
+            mergedGraph = BuildMergedSubgraphDependencyGraph(function, unionFind);
+            changed = true;
+        }
+    }
+    return SUCCESS;
+}
+
 Status MergeInvalidBoundaryConnectedSubgraphs(Function& function, bool inferPostLoweringCore = false)
 {
     const int maxSubgraphId = GetMaxSubgraphId(function);
@@ -430,37 +468,9 @@ Status MergeInvalidBoundaryConnectedSubgraphs(Function& function, bool inferPost
             if (IsValidSubgraphBoundaryTensor(tensor) || !visitedTensors.insert(tensor.get()).second) {
                 continue;
             }
-            for (auto* producer : tensor->GetProducers()) {
-                if (producer == nullptr || producer->GetSubgraphID() < 0) {
-                    continue;
-                }
-                for (auto* consumer : tensor->GetConsumers()) {
-                    if (consumer == nullptr || consumer->GetSubgraphID() < 0) {
-                        continue;
-                    }
-                    const int producerRoot = unionFind.Find(producer->GetSubgraphID());
-                    const int consumerRoot = unionFind.Find(consumer->GetSubgraphID());
-                    if (producerRoot == consumerRoot) {
-                        continue;
-                    }
-                    const auto pathClosure = CollectPathClosure(mergedGraph, producerRoot, consumerRoot);
-                    uint32_t mergedCoreFlags = 0U;
-                    for (int subgraphId : pathClosure) {
-                        mergedCoreFlags |= subgraphCoreFlags[unionFind.Find(subgraphId)];
-                    }
-                    if (pathClosure.empty() || HasAicAivConflict(mergedCoreFlags)) {
-                        APASS_LOG_ERROR_F(Elements::Tensor,
-                                          "Cannot keep local tensor %d inside a core-homogeneous subgraph.",
-                                          tensor->GetMagic());
-                        return FAILED;
-                    }
-                    for (int subgraphId : pathClosure) {
-                        unionFind.Union(producerRoot, subgraphId);
-                    }
-                    subgraphCoreFlags[unionFind.Find(producerRoot)] = mergedCoreFlags;
-                    mergedGraph = BuildMergedSubgraphDependencyGraph(function, unionFind);
-                    changed = true;
-                }
+            if (MergeBoundaryTensorUsers(tensor, function, unionFind, subgraphCoreFlags, mergedGraph, changed) !=
+                SUCCESS) {
+                return FAILED;
             }
         }
     }
@@ -468,6 +478,55 @@ Status MergeInvalidBoundaryConnectedSubgraphs(Function& function, bool inferPost
         UpdateMergedSubgraphIds(function, unionFind);
     }
     return SUCCESS;
+}
+
+static bool TryCoalesceAffectedPath(Operation& producer, Operation* consumer, Function& function,
+                                    SubgraphUnionFind& unionFind, std::vector<uint32_t>& subgraphCoreFlags,
+                                    std::vector<std::set<int>>& mergedGraph, std::vector<uint8_t>& affectedState)
+{
+    const int producerRoot = unionFind.Find(producer.GetSubgraphID());
+    const int consumerRoot = unionFind.Find(consumer->GetSubgraphID());
+    if (producerRoot == consumerRoot) {
+        return false;
+    }
+    const auto pathClosure = CollectPathClosure(mergedGraph, producerRoot, consumerRoot);
+    uint32_t mergedCoreFlags = 0U;
+    bool allAffected = !pathClosure.empty();
+    for (int subgraphId : pathClosure) {
+        const int root = unionFind.Find(subgraphId);
+        mergedCoreFlags |= subgraphCoreFlags[root];
+        allAffected = allAffected && affectedState[root] == 1U;
+    }
+    if (!allAffected || HasAicAivConflict(mergedCoreFlags)) {
+        return false;
+    }
+    for (int subgraphId : pathClosure) {
+        unionFind.Union(producerRoot, subgraphId);
+    }
+    const int mergedRoot = unionFind.Find(producerRoot);
+    subgraphCoreFlags[mergedRoot] = mergedCoreFlags;
+    affectedState[mergedRoot] = 1U;
+    mergedGraph = BuildMergedSubgraphDependencyGraph(function, unionFind);
+    return true;
+}
+
+static std::vector<uint8_t> CollectAffectedState(Function& function,
+                                                 const std::unordered_set<const Operation*>& affectedOperations,
+                                                 int maxSubgraphId)
+{
+    std::vector<uint8_t> affectedState(static_cast<size_t>(maxSubgraphId + 1), 0U);
+    for (auto& op : function.Operations()) {
+        const int subgraphId = op.GetSubgraphID();
+        if (subgraphId < 0) {
+            continue;
+        }
+        if (affectedOperations.count(&op) == 0U) {
+            affectedState[subgraphId] = 2U;
+        } else if (affectedState[subgraphId] == 0U) {
+            affectedState[subgraphId] = 1U;
+        }
+    }
+    return affectedState;
 }
 
 void CoalesceCompatibleAffectedSubgraphs(Function& function,
@@ -481,18 +540,7 @@ void CoalesceCompatibleAffectedSubgraphs(Function& function,
     SubgraphUnionFind unionFind(static_cast<size_t>(maxSubgraphId + 1));
     auto subgraphCoreFlags = CollectSubgraphCoreFlags(function, maxSubgraphId, inferPostLoweringCore);
     auto mergedGraph = BuildMergedSubgraphDependencyGraph(function, unionFind);
-    std::vector<uint8_t> affectedState(static_cast<size_t>(maxSubgraphId + 1), 0U);
-    for (auto& op : function.Operations()) {
-        const int subgraphId = op.GetSubgraphID();
-        if (subgraphId < 0) {
-            continue;
-        }
-        if (affectedOperations.count(&op) == 0U) {
-            affectedState[subgraphId] = 2U;
-        } else if (affectedState[subgraphId] == 0U) {
-            affectedState[subgraphId] = 1U;
-        }
-    }
+    auto affectedState = CollectAffectedState(function, affectedOperations, maxSubgraphId);
 
     bool changed = false;
     for (auto& producer : function.Operations()) {
@@ -507,30 +555,10 @@ void CoalesceCompatibleAffectedSubgraphs(Function& function,
                 if (consumer == nullptr || affectedOperations.count(consumer) == 0U) {
                     continue;
                 }
-                const int producerRoot = unionFind.Find(producer.GetSubgraphID());
-                const int consumerRoot = unionFind.Find(consumer->GetSubgraphID());
-                if (producerRoot == consumerRoot) {
-                    continue;
+                if (TryCoalesceAffectedPath(producer, consumer, function, unionFind, subgraphCoreFlags, mergedGraph,
+                                            affectedState)) {
+                    changed = true;
                 }
-                const auto pathClosure = CollectPathClosure(mergedGraph, producerRoot, consumerRoot);
-                uint32_t mergedCoreFlags = 0U;
-                bool allAffected = !pathClosure.empty();
-                for (int subgraphId : pathClosure) {
-                    const int root = unionFind.Find(subgraphId);
-                    mergedCoreFlags |= subgraphCoreFlags[root];
-                    allAffected = allAffected && affectedState[root] == 1U;
-                }
-                if (!allAffected || HasAicAivConflict(mergedCoreFlags)) {
-                    continue;
-                }
-                for (int subgraphId : pathClosure) {
-                    unionFind.Union(producerRoot, subgraphId);
-                }
-                const int mergedRoot = unionFind.Find(producerRoot);
-                subgraphCoreFlags[mergedRoot] = mergedCoreFlags;
-                affectedState[mergedRoot] = 1U;
-                mergedGraph = BuildMergedSubgraphDependencyGraph(function, unionFind);
-                changed = true;
             }
         }
     }
@@ -569,20 +597,92 @@ void UpdateAffectedSubgraphCoreAttributes(Function& function,
     }
 }
 
-Status SplitMixedCoreSubgraphs(Function& function, const std::unordered_set<int>& subgraphIds,
-                               bool inferPostLoweringCore = false)
+static int FindAssignedAnchor(const std::set<Operation*, LogicalTensor::CompareOp>& neighbors, int oldSubgraphId,
+                              const std::unordered_map<const Operation*, int>& originalSubgraphIds,
+                              const std::unordered_map<const Operation*, int>& assignedSubgraphIds)
 {
-    function.SortOperations(SortOperationsMode::LIGHTWEIGHT_STABLE);
-    const auto sortedOperations = function.Operations(false).DuplicatedOpList();
-    std::unordered_map<const Operation*, int> originalSubgraphIds;
-    for (const auto* op : sortedOperations) {
-        originalSubgraphIds.emplace(op, op->GetSubgraphID());
+    int anchoredSubgraphId = -1;
+    for (const auto* neighbor : neighbors) {
+        const auto originalIter = originalSubgraphIds.find(neighbor);
+        const auto assignedIter = assignedSubgraphIds.find(neighbor);
+        if (originalIter == originalSubgraphIds.end() || originalIter->second != oldSubgraphId ||
+            assignedIter == assignedSubgraphIds.end()) {
+            continue;
+        }
+        if (anchoredSubgraphId >= 0 && anchoredSubgraphId != assignedIter->second) {
+            anchoredSubgraphId = -1;
+            break;
+        }
+        anchoredSubgraphId = assignedIter->second;
     }
-    std::unordered_set<const Operation*> affectedOperations;
+    return anchoredSubgraphId;
+}
+
+static bool AnchorConsumerMoves(Function& function, const std::vector<Operation*>& sortedOperations,
+                                const std::unordered_map<const Operation*, int>& originalSubgraphIds,
+                                std::unordered_map<const Operation*, int>& assignedSubgraphIds,
+                                std::unordered_map<int, uint32_t>& splitCoreFlags, int nextSubgraphId)
+{
+    bool consumerAnchorChanged = false;
+    std::vector<std::set<int>> dependencyGraph;
+    std::vector<uint32_t> coreFlags;
+    bool dependencyGraphDirty = true;
+    for (auto iter = sortedOperations.rbegin(); iter != sortedOperations.rend(); ++iter) {
+        auto* op = *iter;
+        if (!IsConsumerAnchoredPostLoweringMove(*op)) {
+            continue;
+        }
+        const int oldSubgraphId = originalSubgraphIds.at(op);
+        int anchoredSubgraphId = FindAssignedAnchor(op->GetOOperands().front()->GetConsumers(), oldSubgraphId,
+                                                    originalSubgraphIds, assignedSubgraphIds);
+        const uint32_t opCoreFlag = GetPostLoweringOperationCoreFlag(*op);
+        if (anchoredSubgraphId < 0 || anchoredSubgraphId == op->GetSubgraphID() ||
+            HasAicAivConflict(splitCoreFlags[anchoredSubgraphId] | opCoreFlag)) {
+            continue;
+        }
+        // Moving a copy past an intervening core segment can recreate a token dependency cycle.
+        if (dependencyGraphDirty) {
+            dependencyGraph = BuildSubgraphDependencyGraph(function);
+            coreFlags = CollectSubgraphCoreFlags(function, nextSubgraphId - 1, true);
+            dependencyGraphDirty = false;
+        }
+        const auto pathClosure = CollectPathClosure(dependencyGraph, op->GetSubgraphID(), anchoredSubgraphId);
+        uint32_t pathCoreFlags = opCoreFlag;
+        for (int subgraphId : pathClosure) {
+            pathCoreFlags |= coreFlags[subgraphId];
+        }
+        if (HasAicAivConflict(pathCoreFlags)) {
+            continue;
+        }
+        op->UpdateSubgraphID(anchoredSubgraphId);
+        assignedSubgraphIds[op] = anchoredSubgraphId;
+        splitCoreFlags[anchoredSubgraphId] |= opCoreFlag;
+        consumerAnchorChanged = true;
+        dependencyGraphDirty = true;
+    }
+    return consumerAnchorChanged;
+}
+
+static uint32_t SplitOperationCoreFlag(Operation* op, bool inferPostLoweringCore)
+{
+    uint32_t opCoreFlag = GetOperationCoreFlag(*op);
+    if (inferPostLoweringCore) {
+        const uint32_t postLoweringCoreFlag = GetPostLoweringOperationCoreFlag(*op);
+        if (postLoweringCoreFlag != 0U) {
+            opCoreFlag = postLoweringCoreFlag;
+        }
+    }
+    return opCoreFlag;
+}
+
+static void AssignSplitSubgraphs(const std::vector<Operation*>& sortedOperations,
+                                 const std::unordered_set<int>& subgraphIds, bool inferPostLoweringCore,
+                                 const std::unordered_map<const Operation*, int>& originalSubgraphIds,
+                                 std::unordered_map<const Operation*, int>& assignedSubgraphIds,
+                                 std::unordered_set<const Operation*>& affectedOperations,
+                                 std::unordered_map<int, uint32_t>& splitCoreFlags, int& nextSubgraphId)
+{
     std::unordered_map<int, int> preservedSubgraphIds;
-    std::unordered_map<const Operation*, int> assignedSubgraphIds;
-    std::unordered_map<int, uint32_t> splitCoreFlags;
-    int nextSubgraphId = 0;
     int currentSplitSubgraphId = -1;
     int previousOldSubgraphId = -1;
     uint32_t currentCoreFlags = 0U;
@@ -601,41 +701,17 @@ Status SplitMixedCoreSubgraphs(Function& function, const std::unordered_set<int>
         }
 
         affectedOperations.insert(op);
-        uint32_t opCoreFlag = GetOperationCoreFlag(*op);
-        if (inferPostLoweringCore) {
-            const uint32_t postLoweringCoreFlag = GetPostLoweringOperationCoreFlag(*op);
-            if (postLoweringCoreFlag != 0U) {
-                opCoreFlag = postLoweringCoreFlag;
-            }
-        }
+        uint32_t opCoreFlag = SplitOperationCoreFlag(op, inferPostLoweringCore);
         int anchoredSubgraphId = -1;
         if (inferPostLoweringCore && IsProducerAnchoredPostLoweringMove(*op)) {
-            for (const auto* producer : op->GetIOperands().front()->GetProducers()) {
-                const auto originalIter = originalSubgraphIds.find(producer);
-                const auto assignedIter = assignedSubgraphIds.find(producer);
-                if (originalIter == originalSubgraphIds.end() || originalIter->second != oldSubgraphId ||
-                    assignedIter == assignedSubgraphIds.end()) {
-                    continue;
-                }
-                if (anchoredSubgraphId >= 0 && anchoredSubgraphId != assignedIter->second) {
-                    anchoredSubgraphId = -1;
-                    break;
-                }
-                anchoredSubgraphId = assignedIter->second;
-            }
+            anchoredSubgraphId = FindAssignedAnchor(op->GetIOperands().front()->GetProducers(), oldSubgraphId,
+                                                    originalSubgraphIds, assignedSubgraphIds);
         }
         if (anchoredSubgraphId >= 0 && !HasAicAivConflict(splitCoreFlags[anchoredSubgraphId] | opCoreFlag)) {
-            op->UpdateSubgraphID(anchoredSubgraphId);
-            assignedSubgraphIds.emplace(op, anchoredSubgraphId);
-            splitCoreFlags[anchoredSubgraphId] |= opCoreFlag;
             currentSplitSubgraphId = anchoredSubgraphId;
             currentCoreFlags = splitCoreFlags[anchoredSubgraphId];
-            previousOldSubgraphId = oldSubgraphId;
-            previousWasSplit = true;
-            continue;
-        }
-        if (!previousWasSplit || previousOldSubgraphId != oldSubgraphId ||
-            HasAicAivConflict(currentCoreFlags | opCoreFlag)) {
+        } else if (!previousWasSplit || previousOldSubgraphId != oldSubgraphId ||
+                   HasAicAivConflict(currentCoreFlags | opCoreFlag)) {
             currentSplitSubgraphId = nextSubgraphId++;
             currentCoreFlags = 0U;
         }
@@ -646,57 +722,26 @@ Status SplitMixedCoreSubgraphs(Function& function, const std::unordered_set<int>
         previousOldSubgraphId = oldSubgraphId;
         previousWasSplit = true;
     }
-    bool consumerAnchorChanged = false;
-    if (inferPostLoweringCore) {
-        std::vector<std::set<int>> dependencyGraph;
-        std::vector<uint32_t> coreFlags;
-        bool dependencyGraphDirty = true;
-        for (auto iter = sortedOperations.rbegin(); iter != sortedOperations.rend(); ++iter) {
-            auto* op = *iter;
-            if (!IsConsumerAnchoredPostLoweringMove(*op)) {
-                continue;
-            }
-            const int oldSubgraphId = originalSubgraphIds.at(op);
-            int anchoredSubgraphId = -1;
-            for (auto* consumer : op->GetOOperands().front()->GetConsumers()) {
-                const auto originalIter = originalSubgraphIds.find(consumer);
-                const auto assignedIter = assignedSubgraphIds.find(consumer);
-                if (originalIter == originalSubgraphIds.end() || originalIter->second != oldSubgraphId ||
-                    assignedIter == assignedSubgraphIds.end()) {
-                    continue;
-                }
-                if (anchoredSubgraphId >= 0 && anchoredSubgraphId != assignedIter->second) {
-                    anchoredSubgraphId = -1;
-                    break;
-                }
-                anchoredSubgraphId = assignedIter->second;
-            }
-            const uint32_t opCoreFlag = GetPostLoweringOperationCoreFlag(*op);
-            if (anchoredSubgraphId < 0 || anchoredSubgraphId == op->GetSubgraphID() ||
-                HasAicAivConflict(splitCoreFlags[anchoredSubgraphId] | opCoreFlag)) {
-                continue;
-            }
-            // Moving a copy past an intervening core segment can recreate a token dependency cycle.
-            if (dependencyGraphDirty) {
-                dependencyGraph = BuildSubgraphDependencyGraph(function);
-                coreFlags = CollectSubgraphCoreFlags(function, nextSubgraphId - 1, true);
-                dependencyGraphDirty = false;
-            }
-            const auto pathClosure = CollectPathClosure(dependencyGraph, op->GetSubgraphID(), anchoredSubgraphId);
-            uint32_t pathCoreFlags = opCoreFlag;
-            for (int subgraphId : pathClosure) {
-                pathCoreFlags |= coreFlags[subgraphId];
-            }
-            if (HasAicAivConflict(pathCoreFlags)) {
-                continue;
-            }
-            op->UpdateSubgraphID(anchoredSubgraphId);
-            assignedSubgraphIds[op] = anchoredSubgraphId;
-            splitCoreFlags[anchoredSubgraphId] |= opCoreFlag;
-            consumerAnchorChanged = true;
-            dependencyGraphDirty = true;
-        }
+}
+
+Status SplitMixedCoreSubgraphs(Function& function, const std::unordered_set<int>& subgraphIds,
+                               bool inferPostLoweringCore = false)
+{
+    function.SortOperations(SortOperationsMode::LIGHTWEIGHT_STABLE);
+    const auto sortedOperations = function.Operations(false).DuplicatedOpList();
+    std::unordered_map<const Operation*, int> originalSubgraphIds;
+    for (const auto* op : sortedOperations) {
+        originalSubgraphIds.emplace(op, op->GetSubgraphID());
     }
+    std::unordered_set<const Operation*> affectedOperations;
+    std::unordered_map<const Operation*, int> assignedSubgraphIds;
+    std::unordered_map<int, uint32_t> splitCoreFlags;
+    int nextSubgraphId = 0;
+    AssignSplitSubgraphs(sortedOperations, subgraphIds, inferPostLoweringCore, originalSubgraphIds, assignedSubgraphIds,
+                         affectedOperations, splitCoreFlags, nextSubgraphId);
+    bool consumerAnchorChanged = inferPostLoweringCore &&
+                                 AnchorConsumerMoves(function, sortedOperations, originalSubgraphIds,
+                                                     assignedSubgraphIds, splitCoreFlags, nextSubgraphId);
     if (consumerAnchorChanged) {
         SubgraphUnionFind identityUnionFind(static_cast<size_t>(nextSubgraphId));
         UpdateMergedSubgraphIds(function, identityUnionFind);
@@ -822,6 +867,41 @@ bool HasAliasedRawTensorAccess(const TensorAccesses& producerAccesses, const Ten
     return false;
 }
 
+static bool TryMergeAliasedPath(Operation* producerOp, Operation* consumerOp,
+                                const std::unordered_map<int, TensorAccesses>& subgraphAccesses, Function& function,
+                                SubgraphUnionFind& unionFind, std::vector<uint32_t>& subgraphCoreFlags,
+                                std::vector<std::set<int>>& mergedGraph)
+{
+    const int producerId = producerOp->GetSubgraphID();
+    const int consumerId = consumerOp->GetSubgraphID();
+    if (producerId == consumerId ||
+        !HasAliasedRawTensorAccess(subgraphAccesses.at(producerId), subgraphAccesses.at(consumerId))) {
+        return false;
+    }
+    const int producerRoot = unionFind.Find(producerId);
+    const int consumerRoot = unionFind.Find(consumerId);
+    if (producerRoot == consumerRoot) {
+        return false;
+    }
+    const auto pathClosure = CollectPathClosure(mergedGraph, producerRoot, consumerRoot);
+    if (pathClosure.empty()) {
+        return false;
+    }
+    uint32_t mergedCoreFlags = 0U;
+    for (int subgraphId : pathClosure) {
+        mergedCoreFlags |= subgraphCoreFlags[unionFind.Find(subgraphId)];
+    }
+    if (HasAicAivConflict(mergedCoreFlags)) {
+        return false;
+    }
+    for (int subgraphId : pathClosure) {
+        unionFind.Union(producerRoot, subgraphId);
+    }
+    subgraphCoreFlags[unionFind.Find(producerRoot)] = mergedCoreFlags;
+    mergedGraph = BuildMergedSubgraphDependencyGraph(function, unionFind);
+    return true;
+}
+
 Status MergeAliasedTokenConnectedSubgraphs(Function& function)
 {
     const int maxSubgraphId = GetMaxSubgraphId(function);
@@ -846,34 +926,10 @@ Status MergeAliasedTokenConnectedSubgraphs(Function& function)
                 if (consumerOp == nullptr || consumerOp->GetSubgraphID() < 0) {
                     continue;
                 }
-                const int producerId = producerOp->GetSubgraphID();
-                const int consumerId = consumerOp->GetSubgraphID();
-                if (producerId == consumerId ||
-                    !HasAliasedRawTensorAccess(subgraphAccesses.at(producerId), subgraphAccesses.at(consumerId))) {
-                    continue;
+                if (TryMergeAliasedPath(producerOp, consumerOp, subgraphAccesses, function, unionFind,
+                                        subgraphCoreFlags, mergedGraph)) {
+                    changed = true;
                 }
-                const int producerRoot = unionFind.Find(producerId);
-                const int consumerRoot = unionFind.Find(consumerId);
-                if (producerRoot == consumerRoot) {
-                    continue;
-                }
-                const auto pathClosure = CollectPathClosure(mergedGraph, producerRoot, consumerRoot);
-                if (pathClosure.empty()) {
-                    continue;
-                }
-                uint32_t mergedCoreFlags = 0U;
-                for (int subgraphId : pathClosure) {
-                    mergedCoreFlags |= subgraphCoreFlags[unionFind.Find(subgraphId)];
-                }
-                if (HasAicAivConflict(mergedCoreFlags)) {
-                    continue;
-                }
-                for (int subgraphId : pathClosure) {
-                    unionFind.Union(producerRoot, subgraphId);
-                }
-                subgraphCoreFlags[unionFind.Find(producerRoot)] = mergedCoreFlags;
-                mergedGraph = BuildMergedSubgraphDependencyGraph(function, unionFind);
-                changed = true;
             }
         }
     }

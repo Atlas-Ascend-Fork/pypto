@@ -95,6 +95,19 @@ private:
                                LogicalTensors& tensors) const;
     bool IsTensorCoveredByTile(const Offset& tensorOffset, const Shape& tensorShape, const Offset& tileOffset,
                                const Shape& tileShape) const;
+    void CreateIndependentFanoutViews(Function& function, const LogicalTensorPtr& largeTensor,
+                                      const Shape& lcmTileShape, const Offset& lcmTileOffset,
+                                      const LogicalTensorPtr& overlap, const LogicalTensors& dualOverlaps);
+    void ReplaceSharedFanoutViews(Function& function, const LogicalTensorPtr& largeTensor, const Offset& lcmTileOffset,
+                                  const LogicalTensorPtr& newTensor, const LogicalTensors& dualOverlaps);
+    void ReplaceManyToManyViews(Function& function, const LogicalTensorPtr& largeTensor, const Offset& lcmTileOffset,
+                                const LogicalTensorPtr& newTensor, const LogicalTensors& dualOverlaps);
+    bool HasSplittableAssembleTiles(Function& function, const LogicalTensorPtr& largeTensor);
+    void CollectRedundantAssemble(Operation& op, const LogicalTensorPtr& input, const LogicalTensorPtr& output,
+                                  std::vector<Operation*>& redundantCopyOuts);
+    void CollectSplittableTensor(const LogicalTensorPtr& logicalTensor, std::unordered_set<int>& visited,
+                                 const std::unordered_set<int>& aliasedMemory,
+                                 const std::unordered_set<int64_t>& multiLogicalTensorRawMagics);
     void CreateOpFor1toM(Function& function, const LogicalTensorPtr& largeTensor, const Shape& lcmTileShape,
                          const Offset& lcmTileOffset, const LogicalTensors& overlaps,
                          const LogicalTensors& dualOverlaps);

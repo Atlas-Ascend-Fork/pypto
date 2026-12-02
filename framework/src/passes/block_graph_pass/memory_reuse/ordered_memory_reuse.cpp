@@ -175,16 +175,9 @@ TensorBucket& OrderedMemoryReuse::GetBestFitNaturalBucket(Allocator& allocator, 
     return allocator.buckets_[best];
 }
 
-TensorBucket& OrderedMemoryReuse::GetBestFitBucket(Allocator& allocator, const TensorsDesc& tensorsDesc,
-                                                   int64_t minimumSize)
+std::vector<size_t> OrderedMemoryReuse::CollectBucketCandidates(Allocator& allocator, const TensorsDesc& tensorsDesc,
+                                                                int64_t minimumSize)
 {
-    const auto& first = *tensorsDesc.tensors.begin();
-    const int64_t rawDataSize = first->tensor->GetRawDataSize();
-    auto select = [&](size_t index) -> TensorBucket& {
-        allocator.bucketsIdxToSize_[index] = rawDataSize;
-        allocator.UpdateTensorMagicToBucketIdx(tensorsDesc.tensors, static_cast<int>(index));
-        return allocator.buckets_[index];
-    };
     std::deque<LogicalTensorPtr> predecessorTensors(tensorsDesc.tensors.begin(), tensorsDesc.tensors.end());
     std::unordered_set<int> visitedTensor;
     std::unordered_set<size_t> visitedBucket;
@@ -218,6 +211,20 @@ TensorBucket& OrderedMemoryReuse::GetBestFitBucket(Allocator& allocator, const T
         return allocator.bucketsIdxToSize_[a] < allocator.bucketsIdxToSize_[b];
     });
     candidates.insert(candidates.end(), globalCandidates.begin(), globalCandidates.end());
+    return candidates;
+}
+
+TensorBucket& OrderedMemoryReuse::GetBestFitBucket(Allocator& allocator, const TensorsDesc& tensorsDesc,
+                                                   int64_t minimumSize)
+{
+    const auto& first = *tensorsDesc.tensors.begin();
+    const int64_t rawDataSize = first->tensor->GetRawDataSize();
+    auto select = [&](size_t index) -> TensorBucket& {
+        allocator.bucketsIdxToSize_[index] = rawDataSize;
+        allocator.UpdateTensorMagicToBucketIdx(tensorsDesc.tensors, static_cast<int>(index));
+        return allocator.buckets_[index];
+    };
+    auto candidates = CollectBucketCandidates(allocator, tensorsDesc, minimumSize);
     // Prefer reuse requiring no additional ordering across both search paths.
     for (size_t index : candidates) {
         if (NaturallyOrdered(allocator.buckets_[index], tensorsDesc)) {
@@ -404,6 +411,68 @@ bool OrderedReuseGraph::WitnessSurvives() const
     return true;
 }
 
+size_t OrderedReuseGraph::FindShortestAugmentingPath(const std::vector<std::vector<size_t>>& edges,
+                                                     std::vector<size_t>& distance) const
+{
+    const size_t count = calls_.size();
+    const size_t infinity = count + 1;
+    std::queue<size_t> ready;
+    std::fill(distance.begin(), distance.end(), infinity);
+    for (size_t left = 0; left < count; ++left) {
+        if (leftMatch_[left] == count) {
+            distance[left] = 0;
+            ready.push(left);
+        }
+    }
+    size_t shortest = infinity;
+    while (!ready.empty()) {
+        const size_t left = ready.front();
+        ready.pop();
+        if (distance[left] >= shortest) {
+            continue;
+        }
+        for (size_t right : edges[left]) {
+            const size_t next = rightMatch_[right];
+            if (next == count) {
+                shortest = distance[left] + 1;
+            } else if (distance[next] == infinity) {
+                distance[next] = distance[left] + 1;
+                ready.push(next);
+            }
+        }
+    }
+    return shortest;
+}
+
+bool OrderedReuseGraph::AugmentMatching(const std::vector<std::vector<size_t>>& edges, std::vector<size_t>& distance,
+                                        size_t shortest, size_t floor)
+{
+    const size_t count = calls_.size();
+    const size_t infinity = count + 1;
+    std::function<bool(size_t)> augment = [&](size_t left) {
+        for (size_t right : edges[left]) {
+            const size_t next = rightMatch_[right];
+            if ((next == count && distance[left] + 1 == shortest) ||
+                (next != count && distance[next] == distance[left] + 1 && augment(next))) {
+                leftMatch_[left] = right;
+                rightMatch_[right] = left;
+                return true;
+            }
+        }
+        distance[left] = infinity;
+        return false;
+    };
+    for (size_t left = 0; left < count; ++left) {
+        if (leftMatch_[left] == count && augment(left)) {
+            ++matched_;
+            if (count - matched_ < floor) {
+                return false; // An upper bound already disproves the requested floor.
+            }
+        }
+    }
+    return true;
+}
+
 bool OrderedReuseGraph::ProveWidth(size_t floor)
 {
     const size_t count = calls_.size();
@@ -428,54 +497,12 @@ bool OrderedReuseGraph::ProveWidth(size_t floor)
     const size_t infinity = count + 1;
     std::vector<size_t> distance(count);
     while (true) {
-        std::queue<size_t> ready;
-        std::fill(distance.begin(), distance.end(), infinity);
-        for (size_t left = 0; left < count; ++left) {
-            if (leftMatch_[left] == count) {
-                distance[left] = 0;
-                ready.push(left);
-            }
-        }
-        size_t shortest = infinity;
-        while (!ready.empty()) {
-            const size_t left = ready.front();
-            ready.pop();
-            if (distance[left] >= shortest) {
-                continue;
-            }
-            for (size_t right : edges[left]) {
-                const size_t next = rightMatch_[right];
-                if (next == count) {
-                    shortest = distance[left] + 1;
-                } else if (distance[next] == infinity) {
-                    distance[next] = distance[left] + 1;
-                    ready.push(next);
-                }
-            }
-        }
+        const size_t shortest = FindShortestAugmentingPath(edges, distance);
         if (shortest == infinity) {
             break;
         }
-        std::function<bool(size_t)> augment = [&](size_t left) {
-            for (size_t right : edges[left]) {
-                const size_t next = rightMatch_[right];
-                if ((next == count && distance[left] + 1 == shortest) ||
-                    (next != count && distance[next] == distance[left] + 1 && augment(next))) {
-                    leftMatch_[left] = right;
-                    rightMatch_[right] = left;
-                    return true;
-                }
-            }
-            distance[left] = infinity;
+        if (!AugmentMatching(edges, distance, shortest, floor)) {
             return false;
-        };
-        for (size_t left = 0; left < count; ++left) {
-            if (leftMatch_[left] == count && augment(left)) {
-                ++matched_;
-                if (count - matched_ < floor) {
-                    return false; // An upper bound already disproves the requested floor.
-                }
-            }
         }
     }
     FindAntichain(edges);
@@ -619,28 +646,8 @@ uint64_t OrderedMemoryReuse::Bytes(const std::vector<TensorBucket>& buckets, con
     return result;
 }
 
-Status OrderedMemoryReuse::Build(Allocator& allocator)
+Status OrderedMemoryReuse::BuildOrderedPlan(Allocator& allocator, size_t naturalWidth, uint64_t naturalBytes)
 {
-    if (Preflight(allocator) != SUCCESS) {
-        return FAILED;
-    }
-    BuildBuckets(allocator);
-    if (allocator.skipReuseJudgment_) {
-        return SUCCESS;
-    }
-    if (!graph_.Init(*allocator.function_)) {
-        APASS_LOG_WARN_F(Elements::Graph, "Cannot prove root scheduling DAG; retaining natural memory reuse.");
-        return SUCCESS;
-    }
-    const size_t naturalWidth = graph_.Width();
-    const uint64_t naturalBytes = Bytes(allocator.buckets_, allocator.dummyPackets_);
-    if (naturalWidth <= floor_) {
-        APASS_LOG_INFO_F(Elements::Graph,
-                         "Retaining natural memory reuse: initial CALL width=%zu does not exceed floor=%zu; "
-                         "natural bucket bytes=%lu, added dependencies=0.",
-                         naturalWidth, floor_, naturalBytes);
-        return SUCCESS;
-    }
     auto natural = std::move(allocator.buckets_);
     auto naturalDummy = std::move(allocator.dummyPackets_);
     allocator.orderedReuse_.active = this;
@@ -680,5 +687,30 @@ Status OrderedMemoryReuse::Build(Allocator& allocator)
         }
     }
     return SUCCESS;
+}
+
+Status OrderedMemoryReuse::Build(Allocator& allocator)
+{
+    if (Preflight(allocator) != SUCCESS) {
+        return FAILED;
+    }
+    BuildBuckets(allocator);
+    if (allocator.skipReuseJudgment_) {
+        return SUCCESS;
+    }
+    if (!graph_.Init(*allocator.function_)) {
+        APASS_LOG_WARN_F(Elements::Graph, "Cannot prove root scheduling DAG; retaining natural memory reuse.");
+        return SUCCESS;
+    }
+    const size_t naturalWidth = graph_.Width();
+    const uint64_t naturalBytes = Bytes(allocator.buckets_, allocator.dummyPackets_);
+    if (naturalWidth <= floor_) {
+        APASS_LOG_INFO_F(Elements::Graph,
+                         "Retaining natural memory reuse: initial CALL width=%zu does not exceed floor=%zu; "
+                         "natural bucket bytes=%lu, added dependencies=0.",
+                         naturalWidth, floor_, naturalBytes);
+        return SUCCESS;
+    }
+    return BuildOrderedPlan(allocator, naturalWidth, naturalBytes);
 }
 } // namespace npu::tile_fwk

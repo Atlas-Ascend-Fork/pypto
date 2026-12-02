@@ -135,6 +135,27 @@ private:
     // TaskSplitter::UnionSameCoreOps, L1 special-case included; singleton groups form no task) +
     // prefix bitset propagation in topological order.
     bool IsCubeOp(const Operation& op) const;
+    size_t FindCubeRoot(std::vector<size_t>& parent, size_t idx) const;
+    bool IsDdrToL1CubeMove(const GraphContext& graph, size_t opIndex) const;
+    void UnionCubeProducers(const GraphContext& graph, std::vector<size_t>& parent,
+                            std::unordered_map<size_t, size_t>& rootMemberCount) const;
+    void LogCubeTaskMembers(const std::vector<std::vector<size_t>>& taskMembers,
+                            const std::vector<std::vector<std::string>>& taskMatMulOps) const;
+    bool HasCommonPrefixBit(const std::vector<uint64_t>& lhs, const std::vector<uint64_t>& rhs) const;
+    std::vector<uint64_t> BuildSideAncestorClosure(const PrefixContext& prefixCtx,
+                                                   const std::vector<uint64_t>& prefix) const;
+    bool IsDifferenceTaskAnchored(const PrefixContext& prefixCtx, size_t taskIndex,
+                                  const std::vector<uint64_t>& oppositePrefix,
+                                  const std::vector<uint64_t>& oppositeClosure) const;
+    bool CanCompactClusterWithConsumer(const GraphContext& graph, size_t consumerIndex, int clusterId,
+                                       const std::vector<size_t>& clusterOpIndices,
+                                       const AncestorBits& ancestorBits) const;
+    bool CanCompactMergedClusters(const GraphContext& graph, size_t consumerIndex, int targetClusterId,
+                                  int inputClusterId, const std::vector<size_t>& targetOpIndices,
+                                  const std::vector<size_t>& inputOpIndices, const AncestorBits& ancestorBits,
+                                  const PrefixContext& prefixCtx) const;
+    void LogScheduledClusterOps(const std::unordered_map<int, std::vector<Operation*>>& clusters,
+                                const std::vector<Operation*>& scheduledOps, const Function& function) const;
     void BuildCubeTasks(const GraphContext& graph, std::vector<int>& cubeTaskOfOp,
                         std::vector<std::vector<size_t>>& taskMembers,
                         std::vector<std::vector<std::string>>& taskMatMulOps) const;

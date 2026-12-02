@@ -165,6 +165,68 @@ void CodegenPreproc::SetTensorParamAddr(LogicalTensor& tensor, int64_t tensorPar
     tensor.SetAttr<std::map<TensorAddrKey, SymbolicScalar>>(TensorAttributeKey::tensorAddr, opParamAddrs);
 }
 
+void CodegenPreproc::CollectGmParamOffsets(Operation& op,
+                                           std::map<int, std::vector<Operation*>>& gmParamInCallFunc) const
+{
+    if (IsCopyNeedSave(op)) {
+        int coaIndex = OpcodeManager::Inst().IsCopyIn(op.GetOpcode()) ? op.GetIOpAttrOffset(0) : op.GetOOpAttrOffset(0);
+        gmParamInCallFunc[coaIndex].emplace_back(&op);
+    }
+    if (op.GetOpcode() == Opcode::OP_GATHER_IN_L1 || op.GetOpcode() == Opcode::OP_GATHER_IN_UB) {
+        gmParamInCallFunc[op.GetIOpAttrOffset(0)].emplace_back(&op);
+        gmParamInCallFunc[op.GetIOpAttrOffset(1)].emplace_back(&op);
+        gmParamInCallFunc[op.GetIOpAttrOffset(2)].emplace_back(&op);
+    }
+    if (op.GetOpcode() == Opcode::OP_GATHER) {
+        gmParamInCallFunc[op.GetIOpAttrOffset(0)].emplace_back(&op);
+        gmParamInCallFunc[op.GetIOpAttrOffset(1)].emplace_back(&op);
+    }
+    if (IsGmGatherElement(op)) {
+        gmParamInCallFunc[op.GetIOpAttrOffset(0)].emplace_back(&op);
+    }
+    if (IsGmScatter(op)) {
+        gmParamInCallFunc[op.GetIOpAttrOffset(0)].emplace_back(&op);
+    }
+    if (op.GetOpcode() == Opcode::OP_PERMUTE || op.GetOpcode() == Opcode::OP_PERMUTE_ELEMENT) {
+        gmParamInCallFunc[op.GetIOpAttrOffset(0)].emplace_back(&op);
+    }
+}
+
+void CodegenPreproc::AssignGmParamAddresses(Function& subProgram, IRBuilder& builder) const
+{
+    for (auto& op : subProgram.Operations(false)) {
+        int64_t gmTensorParamIdx{0};
+        if (op.HasAttribute(OpAttributeKey::gmTensorParamIdxInCall)) {
+            op.GetAttr(OpAttributeKey::gmTensorParamIdxInCall, gmTensorParamIdx);
+        }
+        TensorAddrKey addrKey{subProgram.GetFuncMagic(), op.GetOpMagic()};
+        int attrOffset{0};
+        for (size_t i = 0; i < op.GetIOperands().size(); ++i) {
+            auto& tensor = op.GetIOperands()[i];
+            // attroffset of shem follows natural incremental order
+            if (OpcodeManager::Inst().IsSharedMemory(op.GetOpcode())) {
+                attrOffset = i;
+            }
+            if (tensor->GetMemoryTypeToBe() == MEM_DEVICE_DDR) {
+                SetTensorParamAddr(*tensor, gmTensorParamIdx, builder.CreateConstInt(op.GetIOpAttrOffset(attrOffset++)),
+                                   addrKey);
+            }
+        }
+        attrOffset = 0;
+        for (size_t i = 0; i < op.GetOOperands().size(); ++i) {
+            auto& tensor = op.GetOOperands()[i];
+            // attroffset of shem follows natural incremental order
+            if (OpcodeManager::Inst().IsSharedMemory(op.GetOpcode())) {
+                attrOffset = i;
+            }
+            if (tensor->GetMemoryTypeToBe() == MEM_DEVICE_DDR) {
+                SetTensorParamAddr(*tensor, gmTensorParamIdx, builder.CreateConstInt(op.GetOOpAttrOffset(attrOffset++)),
+                                   addrKey);
+            }
+        }
+    }
+}
+
 // only used in DYNAMIC_LOOP_PATH scene
 Status CodegenPreproc::SaveGmTensorParamIdxToOp(Function& func) const
 {
@@ -173,35 +235,11 @@ Status CodegenPreproc::SaveGmTensorParamIdxToOp(Function& func) const
         return SUCCESS;
     }
 
-    // op magic -> <tensor magic, param offset in call op>
-    std::unordered_map<int, std::unordered_map<int, int>> gmParamOffsetInOp;
     std::map<int, std::vector<Operation*>> gmParamInCallFunc;
     for (auto& subProgram : func.rootFunc_->programs_) {
         gmParamInCallFunc.clear();
         for (auto& op : subProgram.second->Operations(false)) {
-            if (IsCopyNeedSave(op)) {
-                int coaIndex = OpcodeManager::Inst().IsCopyIn(op.GetOpcode()) ? op.GetIOpAttrOffset(0) :
-                                                                                op.GetOOpAttrOffset(0);
-                gmParamInCallFunc[coaIndex].emplace_back(&op);
-            }
-            if (op.GetOpcode() == Opcode::OP_GATHER_IN_L1 || op.GetOpcode() == Opcode::OP_GATHER_IN_UB) {
-                gmParamInCallFunc[op.GetIOpAttrOffset(0)].emplace_back(&op);
-                gmParamInCallFunc[op.GetIOpAttrOffset(1)].emplace_back(&op);
-                gmParamInCallFunc[op.GetIOpAttrOffset(2)].emplace_back(&op);
-            }
-            if (op.GetOpcode() == Opcode::OP_GATHER) {
-                gmParamInCallFunc[op.GetIOpAttrOffset(0)].emplace_back(&op);
-                gmParamInCallFunc[op.GetIOpAttrOffset(1)].emplace_back(&op);
-            }
-            if (IsGmGatherElement(op)) {
-                gmParamInCallFunc[op.GetIOpAttrOffset(0)].emplace_back(&op);
-            }
-            if (IsGmScatter(op)) {
-                gmParamInCallFunc[op.GetIOpAttrOffset(0)].emplace_back(&op);
-            }
-            if (op.GetOpcode() == Opcode::OP_PERMUTE || op.GetOpcode() == Opcode::OP_PERMUTE_ELEMENT) {
-                gmParamInCallFunc[op.GetIOpAttrOffset(0)].emplace_back(&op);
-            }
+            CollectGmParamOffsets(op, gmParamInCallFunc);
         }
 
         APASS_LOG_INFO_F(Elements::Operation, "%d:%s gmParamInCallFunc size: %zu", __LINE__, __FUNCTION__,
@@ -214,37 +252,7 @@ Status CodegenPreproc::SaveGmTensorParamIdxToOp(Function& func) const
             }
         }
 
-        for (auto& op : subProgram.second->Operations(false)) {
-            int64_t gmTensorParamIdx{0};
-            if (op.HasAttribute(OpAttributeKey::gmTensorParamIdxInCall)) {
-                op.GetAttr(OpAttributeKey::gmTensorParamIdxInCall, gmTensorParamIdx);
-            }
-            TensorAddrKey addrKey{subProgram.second->GetFuncMagic(), op.GetOpMagic()};
-            int attrOffset{0};
-            for (size_t i = 0; i < op.GetIOperands().size(); ++i) {
-                auto& tensor = op.GetIOperands()[i];
-                // attroffset of shem follows natural incremental order
-                if (OpcodeManager::Inst().IsSharedMemory(op.GetOpcode())) {
-                    attrOffset = i;
-                }
-                if (tensor->GetMemoryTypeToBe() == MEM_DEVICE_DDR) {
-                    SetTensorParamAddr(*tensor, gmTensorParamIdx,
-                                       builder.CreateConstInt(op.GetIOpAttrOffset(attrOffset++)), addrKey);
-                }
-            }
-            attrOffset = 0;
-            for (size_t i = 0; i < op.GetOOperands().size(); ++i) {
-                auto& tensor = op.GetOOperands()[i];
-                // attroffset of shem follows natural incremental order
-                if (OpcodeManager::Inst().IsSharedMemory(op.GetOpcode())) {
-                    attrOffset = i;
-                }
-                if (tensor->GetMemoryTypeToBe() == MEM_DEVICE_DDR) {
-                    SetTensorParamAddr(*tensor, gmTensorParamIdx,
-                                       builder.CreateConstInt(op.GetOOpAttrOffset(attrOffset++)), addrKey);
-                }
-            }
-        }
+        AssignGmParamAddresses(*subProgram.second, builder);
     }
 
     return SUCCESS;

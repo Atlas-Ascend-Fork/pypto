@@ -987,6 +987,28 @@ static bool AreAllConsumerRequirementsTowardsUb(ConvertInserter& inserter, const
     });
 }
 
+bool AssignMemoryType::ConsumersAllowUbAssemble(const LogicalTensorPtr& input, const LogicalTensorPtr& output)
+{
+    return !HasParallelDifferentConsumerRequirementLegacy(input, MemoryType::MEM_UB) &&
+           AreAllConsumerRequirementsTowardsUb(inserter, output);
+}
+
+bool AssignMemoryType::CanAssembleL0CToUb(const LogicalTensorPtr& iOperand, const LogicalTensorPtr& oOperand,
+                                          bool isConvTile)
+{
+    bool isConsumerOutputMultiple = CheckConsumerMoveInShapeMultiple(oOperand, iOperand);
+    bool isVecTileShapeValid = isConvTile ? MemoryPathUtils::CheckUBConvTileShape(iOperand) :
+                                            MemoryPathUtils::CheckUBTileShape(iOperand);
+    if (!ConsumersAllowUbAssemble(iOperand, oOperand) || !inserter.IsL0C2UbSupportedDtype(iOperand)) {
+        return false;
+    }
+    if (!MemoryPathUtils::IsDimMultiple(oOperand->GetShape(), iOperand->GetShape())) {
+        return false;
+    }
+    return isConsumerOutputMultiple && isVecTileShapeValid &&
+           MemoryPathUtils::FitsAssembleOutputMemoryLimit(oOperand, MemoryType::MEM_UB);
+}
+
 void AssignMemoryType::ProcessL0C2UBSmallToLargeLegacy(Function& function)
 {
     constexpr size_t kMatrixShapeDimCount = 2; // 矩阵形状维度数 (M, N)
@@ -1007,15 +1029,7 @@ void AssignMemoryType::ProcessL0C2UBSmallToLargeLegacy(Function& function)
                             oOperand->GetShape().size() != kMatrixShapeDimCount)) {
             continue;
         }
-        bool isConsumerOutputMultiple = CheckConsumerMoveInShapeMultiple(oOperand, iOperand);
-        bool isVecTileShapeValid = isConvTile ? MemoryPathUtils::CheckUBConvTileShape(iOperand) :
-                                                MemoryPathUtils::CheckUBTileShape(iOperand);
-        bool canUseUb = !HasParallelDifferentConsumerRequirementLegacy(iOperand, MemoryType::MEM_UB) &&
-                        AreAllConsumerRequirementsTowardsUb(inserter, oOperand) &&
-                        inserter.IsL0C2UbSupportedDtype(iOperand) &&
-                        MemoryPathUtils::IsDimMultiple(oOperand->GetShape(), iOperand->GetShape()) &&
-                        isConsumerOutputMultiple && isVecTileShapeValid &&
-                        MemoryPathUtils::FitsAssembleOutputMemoryLimit(oOperand, MemoryType::MEM_UB);
+        bool canUseUb = CanAssembleL0CToUb(iOperand, oOperand, isConvTile);
         if (!canUseUb) {
             if (oOperand->GetMemoryTypeOriginal() != MemoryType::MEM_DEVICE_DDR) {
                 APASS_LOG_DEBUG_F(Elements::Tensor,
@@ -1080,6 +1094,52 @@ void AssignMemoryType::ProcessL0C2UBLargeToSmallLegacy(Function& function)
     }
 }
 
+void AssignMemoryType::AssignUbToL1Assemble(const LogicalTensorPtr& iOperand, const LogicalTensorPtr& oOperand)
+{
+    if (!inserter.IsUb2L1SupportedDtype(iOperand)) {
+        APASS_LOG_DEBUG_F(Elements::Operation,
+                          "UB2L1 small to large: dtype %s of tensor %d is not supported by UB2L1, "
+                          "downgrade to DDR",
+                          DataType2String(iOperand->Datatype()), iOperand->magic);
+        if (oOperand->GetMemoryTypeOriginal() != MemoryType::MEM_DEVICE_DDR) {
+            APASS_LOG_DEBUG_F(
+                Elements::Tensor,
+                "AssignMemoryType::ProcessUB2L1SmallToLargeLegacy: tensor[%d] original %s -> %s because UB2L1 "
+                "dtype is unsupported.",
+                oOperand->GetMagic(), BriefMemoryTypeToString(oOperand->GetMemoryTypeOriginal()).c_str(),
+                BriefMemoryTypeToString(MemoryType::MEM_DEVICE_DDR).c_str());
+        }
+        oOperand->SetMemoryTypeOriginal(MemoryType::MEM_DEVICE_DDR, true);
+        return;
+    }
+    if (ShouldSkipUB2L1SmallToLarge(iOperand, oOperand)) {
+        if (oOperand->GetMemoryTypeOriginal() != MemoryType::MEM_DEVICE_DDR) {
+            APASS_LOG_DEBUG_F(Elements::Tensor,
+                              "AssignMemoryType::ProcessUB2L1SmallToLargeLegacy: tensor[%d] original %s -> %s because "
+                              "ShouldSkipUB2L1SmallToLarge is true.",
+                              oOperand->GetMagic(), BriefMemoryTypeToString(oOperand->GetMemoryTypeOriginal()).c_str(),
+                              BriefMemoryTypeToString(MemoryType::MEM_DEVICE_DDR).c_str());
+        }
+        oOperand->SetMemoryTypeOriginal(MemoryType::MEM_DEVICE_DDR, true);
+        return;
+    }
+    if (HasParallelDifferentConsumerRequirementLegacy(iOperand, MemoryType::MEM_L1) ||
+        !AreAllConsumerRequirements(oOperand, MemoryType::MEM_L1) ||
+        !MemoryPathUtils::IsDimMultiple(oOperand->GetShape(), iOperand->GetShape()) ||
+        !CheckConsumerMoveInShapeMultiple(oOperand, iOperand)) {
+        if (oOperand->GetMemoryTypeOriginal() != MemoryType::MEM_DEVICE_DDR) {
+            APASS_LOG_DEBUG_F(
+                Elements::Tensor,
+                "AssignMemoryType::ProcessUB2L1SmallToLargeLegacy: tensor[%d] original %s -> %s because consumer "
+                "requirement or shape check failed.",
+                oOperand->GetMagic(), BriefMemoryTypeToString(oOperand->GetMemoryTypeOriginal()).c_str(),
+                BriefMemoryTypeToString(MemoryType::MEM_DEVICE_DDR).c_str());
+        }
+        oOperand->SetMemoryTypeOriginal(MemoryType::MEM_DEVICE_DDR, true);
+        DowngradeConsumerRequirements(oOperand, MemoryType::MEM_UB);
+    }
+}
+
 void AssignMemoryType::ProcessUB2L1SmallToLargeLegacy(Function& function)
 {
     constexpr size_t kMatrixShapeDimCount = 2; // 矩阵形状维度数 (M, N)
@@ -1097,49 +1157,42 @@ void AssignMemoryType::ProcessUB2L1SmallToLargeLegacy(Function& function)
             oOperand->GetShape().size() != kMatrixShapeDimCount) {
             continue;
         }
-        if (!inserter.IsUb2L1SupportedDtype(iOperand)) {
-            APASS_LOG_DEBUG_F(Elements::Operation,
-                              "UB2L1 small to large: dtype %s of tensor %d is not supported by UB2L1, "
-                              "downgrade to DDR",
-                              DataType2String(iOperand->Datatype()), iOperand->magic);
-            if (oOperand->GetMemoryTypeOriginal() != MemoryType::MEM_DEVICE_DDR) {
-                APASS_LOG_DEBUG_F(
-                    Elements::Tensor,
-                    "AssignMemoryType::ProcessUB2L1SmallToLargeLegacy: tensor[%d] original %s -> %s because UB2L1 "
-                    "dtype is unsupported.",
-                    oOperand->GetMagic(), BriefMemoryTypeToString(oOperand->GetMemoryTypeOriginal()).c_str(),
-                    BriefMemoryTypeToString(MemoryType::MEM_DEVICE_DDR).c_str());
-            }
-            oOperand->SetMemoryTypeOriginal(MemoryType::MEM_DEVICE_DDR, true);
-            continue;
-        }
-        if (ShouldSkipUB2L1SmallToLarge(iOperand, oOperand)) {
-            if (oOperand->GetMemoryTypeOriginal() != MemoryType::MEM_DEVICE_DDR) {
-                APASS_LOG_DEBUG_F(
-                    Elements::Tensor,
-                    "AssignMemoryType::ProcessUB2L1SmallToLargeLegacy: tensor[%d] original %s -> %s because "
-                    "ShouldSkipUB2L1SmallToLarge is true.",
-                    oOperand->GetMagic(), BriefMemoryTypeToString(oOperand->GetMemoryTypeOriginal()).c_str(),
-                    BriefMemoryTypeToString(MemoryType::MEM_DEVICE_DDR).c_str());
-            }
-            oOperand->SetMemoryTypeOriginal(MemoryType::MEM_DEVICE_DDR, true);
-            continue;
-        }
-        if (HasParallelDifferentConsumerRequirementLegacy(iOperand, MemoryType::MEM_L1) ||
-            !AreAllConsumerRequirements(oOperand, MemoryType::MEM_L1) ||
-            !MemoryPathUtils::IsDimMultiple(oOperand->GetShape(), iOperand->GetShape()) ||
-            !CheckConsumerMoveInShapeMultiple(oOperand, iOperand)) {
-            if (oOperand->GetMemoryTypeOriginal() != MemoryType::MEM_DEVICE_DDR) {
-                APASS_LOG_DEBUG_F(
-                    Elements::Tensor,
-                    "AssignMemoryType::ProcessUB2L1SmallToLargeLegacy: tensor[%d] original %s -> %s because consumer "
-                    "requirement or shape check failed.",
-                    oOperand->GetMagic(), BriefMemoryTypeToString(oOperand->GetMemoryTypeOriginal()).c_str(),
-                    BriefMemoryTypeToString(MemoryType::MEM_DEVICE_DDR).c_str());
-            }
-            oOperand->SetMemoryTypeOriginal(MemoryType::MEM_DEVICE_DDR, true);
-            DowngradeConsumerRequirements(oOperand, MemoryType::MEM_UB);
-        }
+        AssignUbToL1Assemble(iOperand, oOperand);
+    }
+}
+
+void AssignMemoryType::CheckUbToL1ViewTile(Operation& op, const LogicalTensorPtr& iOperand,
+                                           const LogicalTensorPtr& oOperand)
+{
+    const size_t UB_LIMIT = static_cast<size_t>(Platform::Instance().GetDie().GetMemoryLimit(MemoryType::MEM_UB) *
+                                                UB_THRESHOLD_NORMAL);
+    size_t totalSize = CalcNZTensorSizeLegacy(iOperand);
+    if (totalSize > UB_LIMIT) {
+        APASS_LOG_DEBUG_F(Elements::Operation,
+                          "UB2L1 large to small: totalSize %zu bytes exceeds UB_LIMIT %zu bytes, downgrade to DDR",
+                          totalSize, UB_LIMIT);
+        inserter.UpdateTensorTobeMap(iOperand, op, MEM_DEVICE_DDR);
+        return;
+    }
+    int64_t copyInModeValue = 0;
+    if (op.GetAttr<int64_t>("op_attr_copy_in_mode", copyInModeValue) && copyInModeValue == 0) {
+        APASS_LOG_DEBUG_F(Elements::Operation,
+                          "UB2L1 large to small skip: bias/scale tensor (copy_in_mode=%ld), View Op[%d]",
+                          static_cast<long>(copyInModeValue), op.GetOpMagic());
+        inserter.UpdateTensorTobeMap(iOperand, op, MEM_DEVICE_DDR);
+        return;
+    }
+    // MXMatmul场景K轴非64对齐不支持UB2L1直连（MX补齐仅由DDR路径支持），回退DDR
+    if (MemoryPathUtils::IsMxPaddingMode(op)) {
+        APASS_LOG_DEBUG_F(Elements::Operation,
+                          "UB2L1 large to small skip: MX matmul K not 64-aligned (copy_in_l1_padding_mode), "
+                          "View Op[%d]",
+                          op.GetOpMagic());
+        inserter.UpdateTensorTobeMap(iOperand, op, MEM_DEVICE_DDR);
+        return;
+    }
+    if (!MemoryPathUtils::IsDimMultiple(iOperand->GetShape(), oOperand->GetShape())) {
+        inserter.UpdateTensorTobeMap(iOperand, op, MEM_DEVICE_DDR);
     }
 }
 
@@ -1178,36 +1231,7 @@ void AssignMemoryType::ProcessUB2L1LargeToSmallLegacy(Function& function)
             inserter.UpdateTensorTobeMap(iOperand, op, MEM_DEVICE_DDR);
             continue;
         }
-        const size_t UB_LIMIT = static_cast<size_t>(Platform::Instance().GetDie().GetMemoryLimit(MemoryType::MEM_UB) *
-                                                    UB_THRESHOLD_NORMAL);
-        size_t totalSize = CalcNZTensorSizeLegacy(iOperand);
-        if (totalSize > UB_LIMIT) {
-            APASS_LOG_DEBUG_F(Elements::Operation,
-                              "UB2L1 large to small: totalSize %zu bytes exceeds UB_LIMIT %zu bytes, downgrade to DDR",
-                              totalSize, UB_LIMIT);
-            inserter.UpdateTensorTobeMap(iOperand, op, MEM_DEVICE_DDR);
-            continue;
-        }
-        int64_t copyInModeValue = 0;
-        if (op.GetAttr<int64_t>("op_attr_copy_in_mode", copyInModeValue) && copyInModeValue == 0) {
-            APASS_LOG_DEBUG_F(Elements::Operation,
-                              "UB2L1 large to small skip: bias/scale tensor (copy_in_mode=%ld), View Op[%d]",
-                              static_cast<long>(copyInModeValue), op.GetOpMagic());
-            inserter.UpdateTensorTobeMap(iOperand, op, MEM_DEVICE_DDR);
-            continue;
-        }
-        // MXMatmul场景K轴非64对齐不支持UB2L1直连（MX补齐仅由DDR路径支持），回退DDR
-        if (MemoryPathUtils::IsMxPaddingMode(op)) {
-            APASS_LOG_DEBUG_F(Elements::Operation,
-                              "UB2L1 large to small skip: MX matmul K not 64-aligned (copy_in_l1_padding_mode), "
-                              "View Op[%d]",
-                              op.GetOpMagic());
-            inserter.UpdateTensorTobeMap(iOperand, op, MEM_DEVICE_DDR);
-            continue;
-        }
-        if (!MemoryPathUtils::IsDimMultiple(iOperand->GetShape(), oOperand->GetShape())) {
-            inserter.UpdateTensorTobeMap(iOperand, op, MEM_DEVICE_DDR);
-        }
+        CheckUbToL1ViewTile(op, iOperand, oOperand);
     }
 }
 
@@ -1273,6 +1297,160 @@ std::vector<LogicalTensorPtr> CollectRealEndpoints(const LogicalTensorPtr& tenso
 }
 } // namespace
 
+static bool Is3510UbTransport(MemoryType fromType, MemoryType toType)
+{
+    return (fromType == MEM_L0C && toType == MEM_UB) || (fromType == MEM_UB && toType == MEM_L1);
+}
+
+bool AssignMemoryType::IsOnChipShapeTransport(Operation& op, const LogicalTensorPtr& iOperand,
+                                              const LogicalTensorPtr& oOperand, MemoryType fromType, MemoryType& toType,
+                                              bool is3510)
+{
+    auto opcode = op.GetOpcode();
+    if (opcode == Opcode::OP_VIEW) {
+        auto viewAttr = std::dynamic_pointer_cast<ViewOpAttribute>(op.GetOpAttribute());
+        if (viewAttr == nullptr) {
+            return false;
+        }
+        toType = viewAttr->GetTo();
+        // L0C→L1 全平台; L0C→UB / UB→L1 仅 DAV_3510
+        bool pathL0C2L1 = (fromType == MEM_L0C && toType == MEM_L1);
+        return (pathL0C2L1 || (is3510 && Is3510UbTransport(fromType, toType))) &&
+               inserter.GetRequirementOrUnknown(iOperand, op) != MEM_DEVICE_DDR;
+    }
+    if (opcode == Opcode::OP_ASSEMBLE) {
+        toType = oOperand->GetMemoryTypeOriginal();
+        if (toType == MEM_DEVICE_DDR) {
+            return false;
+        }
+        // L0C→L1(iOperand=L0C, oOperand≠UB) 全平台; L0C→UB / UB→L1 仅 DAV_3510
+        bool pathL0C2L1 = (fromType == MEM_L0C && toType != MEM_UB);
+        return pathL0C2L1 || (is3510 && Is3510UbTransport(fromType, toType));
+    }
+    return false;
+}
+
+static bool CheckRegisterCopyShapes(std::vector<Operation*>& rcOps, const Shape& smallerShape, Shape& firstBadRcShape)
+{
+    std::sort(rcOps.begin(), rcOps.end(),
+              [](const auto* lhs, const auto* rhs) { return lhs->GetOpMagic() < rhs->GetOpMagic(); });
+    for (auto* rcOp : rcOps) {
+        // REGISTER_COPY is defined as a single-input/single-output copy operation.
+        ASSERT(rcOp->GetIOperands().size() == 1) << "REGISTER_COPY should have 1 input";
+        ASSERT(rcOp->GetOOperands().size() == 1) << "REGISTER_COPY should have 1 output";
+        const auto& rcShape = rcOp->GetIOperands().front()->GetShape();
+        if (rcShape.size() != smallerShape.size()) {
+            firstBadRcShape = rcShape;
+            return false;
+        }
+        if (!MemoryPathUtils::IsDimMultiple(rcShape, smallerShape)) {
+            firstBadRcShape = rcShape;
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool CheckEndpointRegisterCopies(const std::vector<LogicalTensorPtr>& prodOutputs,
+                                        const std::vector<LogicalTensorPtr>& consInputs,
+                                        std::vector<Operation*>& prodRegisterCopies,
+                                        std::vector<Operation*>& consRegisterCopies, Shape& firstBadProdShape,
+                                        Shape& firstBadConsShape, Shape& firstBadRcShape)
+{
+    bool allowed = true;
+    for (const auto& prodOut : prodOutputs) {
+        for (const auto& consIn : consInputs) {
+            const auto& prodShape = prodOut->GetShape();
+            const auto& consShape = consIn->GetShape();
+            Shape smallerShape;
+            smallerShape.reserve(prodShape.size());
+            for (size_t i = 0; i < prodShape.size(); i++) {
+                smallerShape.push_back(std::min(prodShape[i], consShape[i]));
+            }
+            if (!CheckRegisterCopyShapes(prodRegisterCopies, smallerShape, firstBadRcShape) ||
+                !CheckRegisterCopyShapes(consRegisterCopies, smallerShape, firstBadRcShape)) {
+                allowed = false;
+                firstBadProdShape = prodShape;
+                firstBadConsShape = consShape;
+                break;
+            }
+        }
+        if (!allowed) {
+            break;
+        }
+    }
+    return allowed;
+}
+
+bool AssignMemoryType::CheckEndpointTransports(const std::vector<LogicalTensorPtr>& prodOutputs,
+                                               const std::vector<LogicalTensorPtr>& consInputs,
+                                               Shape& firstBadProdShape, Shape& firstBadConsShape) const
+{
+    bool allowed = !prodOutputs.empty() && !consInputs.empty();
+    for (const auto& prodOut : prodOutputs) {
+        for (const auto& consIn : consInputs) {
+            if (!IsAllowedTransport(prodOut, consIn)) {
+                allowed = false;
+                firstBadProdShape = prodOut->GetShape();
+                firstBadConsShape = consIn->GetShape();
+                break;
+            }
+        }
+        if (!allowed) {
+            break;
+        }
+    }
+    return allowed;
+}
+
+void AssignMemoryType::CheckShapeTransportEndpoints(Operation& op, const LogicalTensorPtr& iOperand,
+                                                    const LogicalTensorPtr& oOperand, MemoryType fromType,
+                                                    MemoryType toType)
+{
+    auto opcode = op.GetOpcode();
+    // 收集穿透端点：iOperand 向前找真实生产者输出，oOperand 向后找真实消费者输入；
+    // 穿透限定在各自层级内(fromType/toType)，跨层级边界即停
+    // 同时收集穿透路径上的 REGISTER_COPY（两侧都收集），用于后续 tileshape 整数倍校验
+    std::vector<Operation*> prodRegisterCopies;
+    std::vector<Operation*> consRegisterCopies;
+    auto prodOutputs = CollectRealEndpoints(iOperand, fromType, TraverseDirection::PRODUCER, &prodRegisterCopies);
+    auto consInputs = CollectRealEndpoints(oOperand, toType, TraverseDirection::CONSUMER, &consRegisterCopies);
+    // 所有端点对 IsAllowedTransport 全成立才放行；端点集为空或任一不成立则拦截。
+    // 空端点集（如函数出口/无 producer 的 tensor）无法证明兼容，保守拦截回退 DDR
+    Shape firstBadProdShape;
+    Shape firstBadConsShape;
+    bool allowed = CheckEndpointTransports(prodOutputs, consInputs, firstBadProdShape, firstBadConsShape);
+    // 额外条件：穿透路径上有 REGISTER_COPY 时，其输入输出 tensor shape 必须是端点对中
+    // 逐维较小 shape 的整数倍，否则拦截回退 DDR（避免搬运粒度不匹配导致数据错位）
+    Shape firstBadRcShape;
+    if (allowed && (!prodRegisterCopies.empty() || !consRegisterCopies.empty())) {
+        allowed = CheckEndpointRegisterCopies(prodOutputs, consInputs, prodRegisterCopies, consRegisterCopies,
+                                              firstBadProdShape, firstBadConsShape, firstBadRcShape);
+    }
+    if (allowed) {
+        return;
+    }
+    // 拦截：view→tobe=DDR; assemble→origin=DDR+DowngradeConsumerRequirements
+    APASS_LOG_DEBUG_F(Elements::Tensor,
+                      "ShapeTransportFallback intercepts %s[%d] on-chip path %s->%s to DDR: prodOut=%s consIn=%s "
+                      "rcShape=%s.",
+                      op.GetOpcodeStr().c_str(), op.GetOpMagic(), BriefMemoryTypeToString(fromType).c_str(),
+                      BriefMemoryTypeToString(toType).c_str(), IntVecToStr(firstBadProdShape).c_str(),
+                      IntVecToStr(firstBadConsShape).c_str(), IntVecToStr(firstBadRcShape).c_str());
+    if (opcode == Opcode::OP_VIEW) {
+        inserter.UpdateTensorTobeMap(iOperand, op, MEM_DEVICE_DDR);
+    } else {
+        if (oOperand->GetMemoryTypeOriginal() != MEM_DEVICE_DDR) {
+            APASS_LOG_DEBUG_F(Elements::Tensor,
+                              "AssignMemoryType::ProcessShapeTransportFallback: tensor[%d] original %s -> %s.",
+                              oOperand->GetMagic(), BriefMemoryTypeToString(oOperand->GetMemoryTypeOriginal()).c_str(),
+                              BriefMemoryTypeToString(MEM_DEVICE_DDR).c_str());
+        }
+        oOperand->SetMemoryTypeOriginal(MEM_DEVICE_DDR, true);
+        DowngradeConsumerRequirements(oOperand, fromType);
+    }
+}
+
 // 穿透式 shape 兜底：对仍走 L0C↔L1/L0C↔UB/UB↔L1 片上直连的 view/assemble，
 // 用真实生产者输出×真实消费者输入做双向逐维整除判断，不满足则拦截回退 DDR
 void AssignMemoryType::ProcessShapeTransportFallback(Function& function)
@@ -1280,7 +1458,6 @@ void AssignMemoryType::ProcessShapeTransportFallback(Function& function)
     function.SortOperations(SortOperationsMode::LIGHTWEIGHT);
     bool is3510 = (Platform::Instance().GetSoc().GetNPUArch() == NPUArch::DAV_3510);
     for (auto& op : function.Operations()) {
-        auto opcode = op.GetOpcode();
         if (op.GetIOperands().empty() || op.GetOOperands().empty()) {
             continue;
         }
@@ -1288,124 +1465,11 @@ void AssignMemoryType::ProcessShapeTransportFallback(Function& function)
         auto oOperand = op.GetOOperands().front();
         MemoryType fromType = iOperand->GetMemoryTypeOriginal();
         MemoryType toType = MEM_DEVICE_DDR;
-        bool isTransport = false;
-        if (opcode == Opcode::OP_VIEW) {
-            auto viewAttr = std::dynamic_pointer_cast<ViewOpAttribute>(op.GetOpAttribute());
-            if (viewAttr == nullptr) {
-                continue;
-            }
-            toType = viewAttr->GetTo();
-            // L0C→L1 全平台; L0C→UB / UB→L1 仅 DAV_3510
-            bool pathL0C2L1 = (fromType == MEM_L0C && toType == MEM_L1);
-            bool path3510 = is3510 &&
-                            ((fromType == MEM_L0C && toType == MEM_UB) || (fromType == MEM_UB && toType == MEM_L1));
-            isTransport = (pathL0C2L1 || path3510) && inserter.GetRequirementOrUnknown(iOperand, op) != MEM_DEVICE_DDR;
-        } else if (opcode == Opcode::OP_ASSEMBLE) {
-            toType = oOperand->GetMemoryTypeOriginal();
-            if (toType == MEM_DEVICE_DDR) {
-                continue;
-            }
-            // L0C→L1(iOperand=L0C, oOperand≠UB) 全平台; L0C→UB / UB→L1 仅 DAV_3510
-            bool pathL0C2L1 = (fromType == MEM_L0C && toType != MEM_UB);
-            bool path3510 = is3510 &&
-                            ((fromType == MEM_L0C && toType == MEM_UB) || (fromType == MEM_UB && toType == MEM_L1));
-            isTransport = (pathL0C2L1 || path3510);
-        }
+        bool isTransport = IsOnChipShapeTransport(op, iOperand, oOperand, fromType, toType, is3510);
         if (!isTransport) {
             continue;
         }
-        // 收集穿透端点：iOperand 向前找真实生产者输出，oOperand 向后找真实消费者输入；
-        // 穿透限定在各自层级内(fromType/toType)，跨层级边界即停
-        // 同时收集穿透路径上的 REGISTER_COPY（两侧都收集），用于后续 tileshape 整数倍校验
-        std::vector<Operation*> prodRegisterCopies;
-        std::vector<Operation*> consRegisterCopies;
-        auto prodOutputs = CollectRealEndpoints(iOperand, fromType, TraverseDirection::PRODUCER, &prodRegisterCopies);
-        auto consInputs = CollectRealEndpoints(oOperand, toType, TraverseDirection::CONSUMER, &consRegisterCopies);
-        // 所有端点对 IsAllowedTransport 全成立才放行；端点集为空或任一不成立则拦截。
-        // 空端点集（如函数出口/无 producer 的 tensor）无法证明兼容，保守拦截回退 DDR
-        Shape firstBadProdShape;
-        Shape firstBadConsShape;
-        bool allowed = !prodOutputs.empty() && !consInputs.empty();
-        for (const auto& prodOut : prodOutputs) {
-            for (const auto& consIn : consInputs) {
-                if (!IsAllowedTransport(prodOut, consIn)) {
-                    allowed = false;
-                    firstBadProdShape = prodOut->GetShape();
-                    firstBadConsShape = consIn->GetShape();
-                    break;
-                }
-            }
-            if (!allowed) {
-                break;
-            }
-        }
-        // 额外条件：穿透路径上有 REGISTER_COPY 时，其输入输出 tensor shape 必须是端点对中
-        // 逐维较小 shape 的整数倍，否则拦截回退 DDR（避免搬运粒度不匹配导致数据错位）
-        Shape firstBadRcShape;
-        if (allowed && (!prodRegisterCopies.empty() || !consRegisterCopies.empty())) {
-            for (const auto& prodOut : prodOutputs) {
-                for (const auto& consIn : consInputs) {
-                    const auto& prodShape = prodOut->GetShape();
-                    const auto& consShape = consIn->GetShape();
-                    Shape smallerShape;
-                    smallerShape.reserve(prodShape.size());
-                    for (size_t i = 0; i < prodShape.size(); i++) {
-                        smallerShape.push_back(std::min(prodShape[i], consShape[i]));
-                    }
-                    auto checkRegisterCopies = [&](std::vector<Operation*>& rcOps) -> bool {
-                        std::sort(rcOps.begin(), rcOps.end(), [](const auto* lhs, const auto* rhs) {
-                            return lhs->GetOpMagic() < rhs->GetOpMagic();
-                        });
-                        for (auto* rcOp : rcOps) {
-                            // REGISTER_COPY is defined as a single-input/single-output copy operation.
-                            ASSERT(rcOp->GetIOperands().size() == 1) << "REGISTER_COPY should have 1 input";
-                            ASSERT(rcOp->GetOOperands().size() == 1) << "REGISTER_COPY should have 1 output";
-                            const auto& rcShape = rcOp->GetIOperands().front()->GetShape();
-                            if (rcShape.size() != smallerShape.size()) {
-                                firstBadRcShape = rcShape;
-                                return false;
-                            }
-                            if (!MemoryPathUtils::IsDimMultiple(rcShape, smallerShape)) {
-                                firstBadRcShape = rcShape;
-                                return false;
-                            }
-                        }
-                        return true;
-                    };
-                    if (!checkRegisterCopies(prodRegisterCopies) || !checkRegisterCopies(consRegisterCopies)) {
-                        allowed = false;
-                        firstBadProdShape = prodShape;
-                        firstBadConsShape = consShape;
-                        break;
-                    }
-                }
-                if (!allowed) {
-                    break;
-                }
-            }
-        }
-        if (allowed) {
-            continue;
-        }
-        // 拦截：view→tobe=DDR; assemble→origin=DDR+DowngradeConsumerRequirements
-        APASS_LOG_DEBUG_F(Elements::Tensor,
-                          "ShapeTransportFallback intercepts %s[%d] on-chip path %s->%s to DDR: prodOut=%s consIn=%s "
-                          "rcShape=%s.",
-                          op.GetOpcodeStr().c_str(), op.GetOpMagic(), BriefMemoryTypeToString(fromType).c_str(),
-                          BriefMemoryTypeToString(toType).c_str(), IntVecToStr(firstBadProdShape).c_str(),
-                          IntVecToStr(firstBadConsShape).c_str(), IntVecToStr(firstBadRcShape).c_str());
-        if (opcode == Opcode::OP_VIEW) {
-            inserter.UpdateTensorTobeMap(iOperand, op, MEM_DEVICE_DDR);
-        } else {
-            if (oOperand->GetMemoryTypeOriginal() != MEM_DEVICE_DDR) {
-                APASS_LOG_DEBUG_F(
-                    Elements::Tensor, "AssignMemoryType::ProcessShapeTransportFallback: tensor[%d] original %s -> %s.",
-                    oOperand->GetMagic(), BriefMemoryTypeToString(oOperand->GetMemoryTypeOriginal()).c_str(),
-                    BriefMemoryTypeToString(MEM_DEVICE_DDR).c_str());
-            }
-            oOperand->SetMemoryTypeOriginal(MEM_DEVICE_DDR, true);
-            DowngradeConsumerRequirements(oOperand, fromType);
-        }
+        CheckShapeTransportEndpoints(op, iOperand, oOperand, fromType, toType);
     }
 }
 

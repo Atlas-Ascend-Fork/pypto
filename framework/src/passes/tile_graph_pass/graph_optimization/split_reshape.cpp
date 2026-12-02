@@ -45,33 +45,27 @@ void InheritTokenFromOldAssemble(Function& function, const Operation& oldAssembl
     }
 }
 
+static const Operation* FindLastTokenAssemble(const std::unordered_set<ir::StmtPtr>& statements)
+{
+    const Operation* assemble = nullptr;
+    for (auto& stmt : statements) {
+        auto* op = static_cast<const Operation*>(stmt.get());
+        if (op != nullptr && op->GetOpcode() == Opcode::OP_ASSEMBLE) {
+            assemble = op;
+        }
+    }
+    return assemble;
+}
+
 void RemoveObsoleteTokensAfterSplit(Function& function)
 {
     auto& varDependency = function.GetVarDependency();
     std::vector<ir::VarPtr> tokensToRemove;
 
     for (auto& [token, entry] : varDependency.GetAllDependencies()) {
-        bool hasAssembleProducer = false;
-        bool hasAssembleConsumer = false;
-        Operation* producerAssemble = nullptr;
-        Operation* consumerAssemble = nullptr;
-
-        for (auto& stmt : entry.producers) {
-            auto* op = const_cast<Operation*>(static_cast<const Operation*>(stmt.get()));
-            if (op != nullptr && op->GetOpcode() == Opcode::OP_ASSEMBLE) {
-                hasAssembleProducer = true;
-                producerAssemble = op;
-            }
-        }
-        for (auto& stmt : entry.consumers) {
-            auto* op = const_cast<Operation*>(static_cast<const Operation*>(stmt.get()));
-            if (op != nullptr && op->GetOpcode() == Opcode::OP_ASSEMBLE) {
-                hasAssembleConsumer = true;
-                consumerAssemble = op;
-            }
-        }
-
-        if (hasAssembleProducer && hasAssembleConsumer && producerAssemble != nullptr && consumerAssemble != nullptr) {
+        const auto* producerAssemble = FindLastTokenAssemble(entry.producers);
+        const auto* consumerAssemble = FindLastTokenAssemble(entry.consumers);
+        if (producerAssemble != nullptr && consumerAssemble != nullptr) {
             auto producerOutput = producerAssemble->oOperand.empty() ? nullptr : producerAssemble->oOperand.front();
             auto consumerOutput = consumerAssemble->oOperand.empty() ? nullptr : consumerAssemble->oOperand.front();
             if (producerOutput != nullptr && consumerOutput != nullptr &&
@@ -562,6 +556,28 @@ Status SplitReshape::CollectCopyOut(Function& function)
     return SUCCESS;
 }
 
+static Status ConsumeAlignedFactor(int64_t& prod1, int64_t& prod2, const std::vector<int64_t>& shape2, size_t& i2,
+                                   std::vector<int64_t>& alignedShape)
+{
+    if (prod1 % shape2[i2] != 0 && shape2[i2] % prod1 != 0) {
+        APASS_LOG_WARN_F(Elements::Tensor,
+                         "Non-segmentable axis index %zu: prod value %ld and shape value %ld are not "
+                         "divisible; cannot apply splitting for current tiling case.",
+                         i2, static_cast<long>(prod1), static_cast<long>(shape2[i2]));
+        return WARNING;
+    }
+    if (shape2[i2] > prod1) {
+        alignedShape.push_back(prod1);
+        prod2 = shape2[i2] / prod1;
+        prod1 = 1;
+    } else {
+        alignedShape.push_back(shape2[i2]);
+        prod1 = prod1 / shape2[i2];
+    }
+    i2++;
+    return SUCCESS;
+}
+
 // shape1和shape2分别为reshape前后的shape
 // 移除shape1和shape2中为1的元素
 // 进行的操作为细分对齐：
@@ -580,22 +596,9 @@ Status SplitReshape::ShapeAlign(std::vector<int64_t> shape1, std::vector<int64_t
     shape2.erase(std::remove(shape2.begin(), shape2.end(), 1), shape2.end());
     while (i1 < shape1.size() || i2 < shape2.size()) {
         if (prod1 != 1) {
-            if (prod1 % shape2[i2] != 0 && shape2[i2] % prod1 != 0) {
-                APASS_LOG_WARN_F(Elements::Tensor,
-                                 "Non-segmentable axis index %zu: prod value %ld and shape value %ld are not "
-                                 "divisible; cannot apply splitting for current tiling case.",
-                                 i2, static_cast<long>(prod1), static_cast<long>(shape2[i2]));
+            if (ConsumeAlignedFactor(prod1, prod2, shape2, i2, alignedShape) != SUCCESS) {
                 return WARNING;
             }
-            if (shape2[i2] > prod1) {
-                alignedShape.push_back(prod1);
-                prod2 = shape2[i2] / prod1;
-                prod1 = 1;
-            } else {
-                alignedShape.push_back(shape2[i2]);
-                prod1 = prod1 / shape2[i2];
-            }
-            i2++;
             continue;
         }
         if (prod2 != 1) {
@@ -745,6 +748,25 @@ Status SplitReshape::RawToAlign(const ReshapeTilePara& shapePara, std::vector<in
     return SUCCESS;
 }
 
+static bool CanDivideRawStride(int stride, const std::vector<int64_t>& rawShape, size_t i)
+{
+    if (rawShape[i] == 0) {
+        APASS_LOG_ERROR_F(Elements::Tensor,
+                          "Incorrect rawShape, rawShape[%zu] is 0, which should be greater than 0; Please set "
+                          "the correct rawShape.",
+                          i);
+        return false;
+    }
+    if (stride % rawShape[i] != 0) {
+        APASS_LOG_ERROR_F(Elements::Tensor,
+                          "Incorrect alignment, stride %ld should be divisible by rawShape[i] %ld; Please set "
+                          "the correct alignment.",
+                          static_cast<long>(stride), static_cast<long>(rawShape[i]));
+        return false;
+    }
+    return true;
+}
+
 // 用于将rawShape的分片信息映射到新的目标形状newRawshape上(本质上是加细的还原)
 // 生成对应的newOffset和新形状newShape
 // 核心逻辑将原始分片信息 “重组” 到新维度上，特定条件下会清空结果并返回成功。
@@ -773,18 +795,7 @@ Status SplitReshape::AlignToRaw(const ReshapeTilePara& shapePara, std::vector<in
         int stride = newRawshape[j];
         bool flag = true; // flag为true表示尚未遇到不为1的tile_shape
         while (stride > 1) {
-            if (rawShape[i] == 0) {
-                APASS_LOG_ERROR_F(Elements::Tensor,
-                                  "Incorrect rawShape, rawShape[%zu] is 0, which should be greater than 0; Please set "
-                                  "the correct rawShape.",
-                                  i);
-                return FAILED;
-            }
-            if (stride % rawShape[i] != 0) {
-                APASS_LOG_ERROR_F(Elements::Tensor,
-                                  "Incorrect alignment, stride %ld should be divisible by rawShape[i] %ld; Please set "
-                                  "the correct alignment.",
-                                  static_cast<long>(stride), static_cast<long>(rawShape[i]));
+            if (!CanDivideRawStride(stride, rawShape, i)) {
                 return FAILED;
             }
             stride /= rawShape[i];
@@ -808,6 +819,34 @@ Status SplitReshape::AlignToRaw(const ReshapeTilePara& shapePara, std::vector<in
     return SUCCESS;
 }
 
+AlignResult SplitReshape::AlignCopyOutSource(const copyOutTilePara& copyOutTile, const LogicalTensorPtr& copyOutSource,
+                                             ReshapeTilePara& CopyOutInfo)
+{
+    AlignResult result;
+    int assembleOpMagic = mapAssembleOpMagic_[std::make_pair(copyOutSource->GetMagic(),
+                                                             copyOutTile.reshapeSource->GetMagic())];
+    int reshapeOpMagic = copyOutTile.reshapeOpMagic;
+    auto it = rawToAlignCache_.find(std::make_pair(assembleOpMagic, reshapeOpMagic));
+    if (it != rawToAlignCache_.end()) {
+        result = it->second;
+    } else {
+        // 存在多个tensor assemble成一个tensor再reshape的场景，需要使用assemble op的offset计算
+        std::vector<int64_t> copyOutOffset = ObtainMapOffset(copyOutSource, copyOutTile.reshapeSource);
+        CopyOutInfo.tileOffset = std::move(copyOutOffset);
+        CopyOutInfo.tileShape = copyOutSource->shape;
+        std::vector<int64_t> newCopyOutTileShape;
+        std::vector<int64_t> newCopyOutTileOffset;
+        result.st = RawToAlign(CopyOutInfo, newCopyOutTileOffset, newCopyOutTileShape);
+        if (result.st == SUCCESS) {
+            result.newCopyOutSource = irBuilder_.CreateTensorVar(copyOutTile.reshapeSource->GetRawTensor(),
+                                                                 newCopyOutTileOffset, newCopyOutTileShape,
+                                                                 std::vector<SymbolicScalar>{});
+        }
+        rawToAlignCache_[std::make_pair(assembleOpMagic, reshapeOpMagic)] = result;
+    }
+    return result;
+}
+
 Status SplitReshape::ObtainCopyOutTile(Function& function, const copyOutTilePara& copyOutTile, LogicalTensors& overlaps,
                                        LogicalTensors& newOverlaps, OverlapStatus& overlapStatus)
 {
@@ -818,28 +857,7 @@ Status SplitReshape::ObtainCopyOutTile(Function& function, const copyOutTilePara
     CopyOutInfo.newShape = copyOutTile.alignedShape;
     int64_t coveredSize = 0;
     for (const auto& copyOutSource : assembleOutToInput_[copyOutTile.reshapeSource->GetRawTensor()->GetRawMagic()]) {
-        AlignResult result;
-        int assembleOpMagic = mapAssembleOpMagic_[std::make_pair(copyOutSource->GetMagic(),
-                                                                 copyOutTile.reshapeSource->GetMagic())];
-        int reshapeOpMagic = copyOutTile.reshapeOpMagic;
-        auto it = rawToAlignCache_.find(std::make_pair(assembleOpMagic, reshapeOpMagic));
-        if (it != rawToAlignCache_.end()) {
-            result = it->second;
-        } else {
-            // 存在多个tensor assemble成一个tensor再reshape的场景，需要使用assemble op的offset计算
-            std::vector<int64_t> copyOutOffset = ObtainMapOffset(copyOutSource, copyOutTile.reshapeSource);
-            CopyOutInfo.tileOffset = std::move(copyOutOffset);
-            CopyOutInfo.tileShape = copyOutSource->shape;
-            std::vector<int64_t> newCopyOutTileShape;
-            std::vector<int64_t> newCopyOutTileOffset;
-            result.st = RawToAlign(CopyOutInfo, newCopyOutTileOffset, newCopyOutTileShape);
-            if (result.st == SUCCESS) {
-                result.newCopyOutSource = irBuilder_.CreateTensorVar(copyOutTile.reshapeSource->GetRawTensor(),
-                                                                     newCopyOutTileOffset, newCopyOutTileShape,
-                                                                     std::vector<SymbolicScalar>{});
-            }
-            rawToAlignCache_[std::make_pair(assembleOpMagic, reshapeOpMagic)] = result;
-        }
+        auto result = AlignCopyOutSource(copyOutTile, copyOutSource, CopyOutInfo);
         if (result.st == WARNING) {
             APASS_LOG_WARN_F(Elements::Tensor, "Found RawToAlign warning case, copyOutInfo is %s.",
                              GetStr(CopyOutInfo).c_str());
@@ -897,6 +915,21 @@ Status SplitReshape::ObtainReshapeSource(Function& function, const OpPara& para,
     return SUCCESS;
 }
 
+Status SplitReshape::ReuseMatchingReshape(Function& function, Operation& op, const std::shared_ptr<ReshapeOp>& existOp,
+                                          const LogicalTensorPtr& input, ViewOpAttribute* viewOpAttribute)
+{
+    op.ReplaceInput(existOp->output, input);
+    viewOpAttribute->SetFromOffset(existOp->output->offset);
+    GraphUtils::UpdateViewAttr(function, op);
+    if (UpdateDynShape(existOp) != SUCCESS || GroupReshapeOffset(existOp, existOp->output->offset) != SUCCESS) {
+        APASS_LOG_ERROR_F(Elements::Operation,
+                          "Failed to UpdateDynShape or GroupReshapeOffset for existOp in ProcessPerfectlyMatch. %s",
+                          GetFormatBacktrace(op).c_str());
+        return FAILED;
+    }
+    return SUCCESS;
+}
+
 Status SplitReshape::ProcessPerfectlyMatch(Function& function, Operation& op, const PerfectlyMatchPara& para)
 {
     auto overlap = para.overlap;
@@ -921,16 +954,7 @@ Status SplitReshape::ProcessPerfectlyMatch(Function& function, Operation& op, co
     }
     auto existOp = ReshapeOperationExist(isAddReshapeOp);
     if (existOp != nullptr) {
-        op.ReplaceInput(existOp->output, input);
-        viewOpAttribute->SetFromOffset(existOp->output->offset);
-        GraphUtils::UpdateViewAttr(function, op);
-        if (UpdateDynShape(existOp) != SUCCESS || GroupReshapeOffset(existOp, existOp->output->offset) != SUCCESS) {
-            APASS_LOG_ERROR_F(Elements::Operation,
-                              "Failed to UpdateDynShape or GroupReshapeOffset for existOp in ProcessPerfectlyMatch. %s",
-                              GetFormatBacktrace(op).c_str());
-            return FAILED;
-        }
-        return SUCCESS;
+        return ReuseMatchingReshape(function, op, existOp, input, viewOpAttribute);
     }
     if (AddAssembleOp(overlap->GetMemoryTypeOriginal(), assembleOffset, overlap, newReshapeSource,
                       assembleOpPtrs_[std::make_pair(overlap->GetMagic(), reshapeSource->GetMagic())]) != SUCCESS) {
@@ -1160,6 +1184,27 @@ Status SplitReshape::ProcessPerfectlyMatchWithAll(Function& function, Operation&
     return SUCCESS;
 }
 
+LogicalTensorPtr SplitReshape::CreateMatchedReshapeSource(int reshapeSourceRawMagic, const LogicalTensors& overlaps,
+                                                          const LogicalTensorPtr& reshapeSource,
+                                                          const std::vector<int64_t>& newReshapeSourceTileOffset,
+                                                          const std::vector<int64_t>& newReshapeSourceTileShape)
+{
+    if (reshapeRawInputs_.find(reshapeSourceRawMagic) == reshapeRawInputs_.end()) {
+        auto reshapeRawInput = irBuilder_.CreateRawTensor(
+            overlaps.front()->Datatype(), reshapeSource->GetRawTensor()->GetRawShape(), overlaps.front()->Format());
+        reshapeRawInputs_[reshapeSourceRawMagic] = reshapeRawInput;
+    }
+    auto newReshapeSource = irBuilder_.CreateTensorVar(reshapeRawInputs_[reshapeSourceRawMagic],
+                                                       newReshapeSourceTileOffset, newReshapeSourceTileShape,
+                                                       std::vector<SymbolicScalar>{});
+    if (newReshapeSource == nullptr) {
+        APASS_LOG_ERROR_F(Elements::Tensor, "Failed to make a newReshapeSource ptr.");
+        return nullptr;
+    }
+    newReshapeSource->SetMemoryTypeBoth(reshapeSource->GetMemoryTypeOriginal());
+    return newReshapeSource;
+}
+
 Status SplitReshape::UpdateForPerfectlyMatchWithAll(Function& function, Operation& op, const CalcOverlapPara& para,
                                                     const ReshapeSourcePara& sourcePara)
 {
@@ -1171,19 +1216,11 @@ Status SplitReshape::UpdateForPerfectlyMatchWithAll(Function& function, Operatio
     auto newReshapeSourceTileShape = sourcePara.newReshapeSourceTileShape;
     auto newReshapeSourceTileOffset = sourcePara.newReshapeSourceTileOffset;
     int reshapeSourceRawMagic = reshapeSource->GetRawTensor()->GetRawMagic();
-    if (reshapeRawInputs_.find(reshapeSourceRawMagic) == reshapeRawInputs_.end()) {
-        auto reshapeRawInput = irBuilder_.CreateRawTensor(
-            overlaps.front()->Datatype(), reshapeSource->GetRawTensor()->GetRawShape(), overlaps.front()->Format());
-        reshapeRawInputs_[reshapeSourceRawMagic] = reshapeRawInput;
-    }
-    auto newReshapeSource = irBuilder_.CreateTensorVar(reshapeRawInputs_[reshapeSourceRawMagic],
-                                                       newReshapeSourceTileOffset, newReshapeSourceTileShape,
-                                                       std::vector<SymbolicScalar>{});
+    auto newReshapeSource = CreateMatchedReshapeSource(reshapeSourceRawMagic, overlaps, reshapeSource,
+                                                       newReshapeSourceTileOffset, newReshapeSourceTileShape);
     if (newReshapeSource == nullptr) {
-        APASS_LOG_ERROR_F(Elements::Tensor, "Failed to make a newReshapeSource ptr.");
         return FAILED;
     }
-    newReshapeSource->SetMemoryTypeBoth(reshapeSource->GetMemoryTypeOriginal());
     if (reshapeRawOutputs_.find(reshapeSourceRawMagic) == reshapeRawOutputs_.end()) {
         auto reshaperawOutput = irBuilder_.CreateRawTensor(input->Datatype(), inputView->GetRawTensor()->GetRawShape(),
                                                            inputView->Format());
@@ -1318,44 +1355,8 @@ bool SplitReshape::HasAssembleLikeInputProducedByReduceAcc(const LogicalTensorPt
     return false;
 }
 
-Status SplitReshape::CheckReshapeSkip(const LogicalTensorPtr& input, const LogicalTensorPtr& output,
-                                      CheckOutputParam& checkOutputParam)
+Status SplitReshape::CheckReshapeNeighborhood(const LogicalTensorPtr& input, const CheckOutputParam& checkOutputParam)
 {
-    if (input->shape == output->shape) {
-        APASS_LOG_DEBUG_F(Elements::Tensor,
-                          "The input and output of view op have the same shape, no need to split reshape (if "
-                          "exist) for each view op.");
-        return WARNING;
-    }
-    const int inputRawMagic = input->GetRawTensor()->GetRawMagic();
-    auto reshapeSourceIter = reshapeSources_.find(inputRawMagic);
-    if (reshapeSourceIter == reshapeSources_.end()) {
-        APASS_LOG_DEBUG_F(Elements::Tensor, "View op has no preceding reshape op.");
-        return WARNING;
-    }
-    if (input->GetProducers().size() != 1) {
-        APASS_LOG_DEBUG_F(Elements::Tensor,
-                          "Skip splitreshape because the read tensor has %zu producers; expected a single reshape.",
-                          input->GetProducers().size());
-        return WARNING;
-    }
-    auto* reshapeProducer = *input->GetProducers().begin();
-    if (reshapeProducer == nullptr) {
-        APASS_LOG_DEBUG_F(Elements::Tensor, "Skip splitreshape because the read tensor producer is null.");
-        return WARNING;
-    }
-    if (reshapeProducer->GetOpcode() != Opcode::OP_RESHAPE) {
-        APASS_LOG_DEBUG_F(Elements::Tensor,
-                          "Skip splitreshape because the read tensor producer is %s[%d]; expected a reshape.",
-                          reshapeProducer->GetOpcodeStr().c_str(), reshapeProducer->GetOpMagic());
-        return WARNING;
-    }
-    if (groupReshapeNoSplitRawMagics_.count(inputRawMagic) > 0) {
-        APASS_LOG_DEBUG_F(Elements::Tensor, "Skip splitreshape because reshape op has %s flag.",
-                          OpAttributeKey::groupReshapeNoSplit.c_str());
-        return WARNING;
-    }
-    checkOutputParam.reshapeSource = reshapeSourceIter->second;
     int assembleLikeOpMagic = -1;
     if (HasAssembleLikeInputProducedByReduceAcc(checkOutputParam.reshapeSource, assembleLikeOpMagic)) {
         APASS_LOG_DEBUG_F(Elements::Tensor,
@@ -1394,6 +1395,47 @@ Status SplitReshape::CheckReshapeSkip(const LogicalTensorPtr& input, const Logic
         return WARNING;
     }
     return SUCCESS;
+}
+
+Status SplitReshape::CheckReshapeSkip(const LogicalTensorPtr& input, const LogicalTensorPtr& output,
+                                      CheckOutputParam& checkOutputParam)
+{
+    if (input->shape == output->shape) {
+        APASS_LOG_DEBUG_F(Elements::Tensor,
+                          "The input and output of view op have the same shape, no need to split reshape (if "
+                          "exist) for each view op.");
+        return WARNING;
+    }
+    const int inputRawMagic = input->GetRawTensor()->GetRawMagic();
+    auto reshapeSourceIter = reshapeSources_.find(inputRawMagic);
+    if (reshapeSourceIter == reshapeSources_.end()) {
+        APASS_LOG_DEBUG_F(Elements::Tensor, "View op has no preceding reshape op.");
+        return WARNING;
+    }
+    if (input->GetProducers().size() != 1) {
+        APASS_LOG_DEBUG_F(Elements::Tensor,
+                          "Skip splitreshape because the read tensor has %zu producers; expected a single reshape.",
+                          input->GetProducers().size());
+        return WARNING;
+    }
+    auto* reshapeProducer = *input->GetProducers().begin();
+    if (reshapeProducer == nullptr) {
+        APASS_LOG_DEBUG_F(Elements::Tensor, "Skip splitreshape because the read tensor producer is null.");
+        return WARNING;
+    }
+    if (reshapeProducer->GetOpcode() != Opcode::OP_RESHAPE) {
+        APASS_LOG_DEBUG_F(Elements::Tensor,
+                          "Skip splitreshape because the read tensor producer is %s[%d]; expected a reshape.",
+                          reshapeProducer->GetOpcodeStr().c_str(), reshapeProducer->GetOpMagic());
+        return WARNING;
+    }
+    if (groupReshapeNoSplitRawMagics_.count(inputRawMagic) > 0) {
+        APASS_LOG_DEBUG_F(Elements::Tensor, "Skip splitreshape because reshape op has %s flag.",
+                          OpAttributeKey::groupReshapeNoSplit.c_str());
+        return WARNING;
+    }
+    checkOutputParam.reshapeSource = reshapeSourceIter->second;
+    return CheckReshapeNeighborhood(input, checkOutputParam);
 }
 
 Status SplitReshape::CheckValidOp(const CheckParam& para, CheckOutputParam& checkOutputParam)
@@ -1445,59 +1487,12 @@ Status SplitReshape::CheckValidOp(const CheckParam& para, CheckOutputParam& chec
     return SUCCESS;
 }
 
-Status SplitReshape::CheckOp(Function& function, Operation& op)
+Status SplitReshape::UpdateCheckedView(Function& function, Operation& op, const CheckOutputParam& checkOutputParam,
+                                       const LogicalTensorPtr& inputView, const LogicalTensorPtr& input,
+                                       const LogicalTensorPtr& output)
 {
     LogicalTensors overlaps;
     LogicalTensors newOverlaps;
-    auto input = op.GetIOperands().front();
-    auto output = op.GetOOperands().front();
-    if (input == nullptr || output == nullptr || input->GetRawTensor() == nullptr) {
-        APASS_LOG_ERROR_F(Elements::Operation,
-                          "Invalid op [%d], at least one of input, output or raw tensor of input is nullptr; "
-                          "Please check the input and output of op. %s",
-                          op.GetOpMagic(), GetFormatBacktrace(op).c_str());
-        return FAILED;
-    }
-    auto viewOpAttribute = dynamic_cast<ViewOpAttribute*>(op.GetOpAttribute().get());
-    if (viewOpAttribute == nullptr) {
-        APASS_LOG_ERROR_F(Elements::Operation, "Failed to obtain a view attr for op[%d]. %s", op.opmagic,
-                          GetFormatBacktrace(op).c_str());
-        return FAILED;
-    }
-    // Overlap selection uses static offsets. A different runtime offset can select another source tile,
-    // and the rewrite below would replace it with a constant offset.
-    const auto& dynOffset = viewOpAttribute->GetFromDynOffset();
-    const auto& offset = viewOpAttribute->GetFromOffset();
-    if (!dynOffset.empty()) {
-        if (dynOffset.size() != offset.size()) {
-            APASS_LOG_DEBUG_F(Elements::Operation, "Skip splitreshape for op[%d]: view offset ranks differ.",
-                              op.GetOpMagic());
-            return SUCCESS;
-        }
-        for (size_t i = 0; i < dynOffset.size(); ++i) {
-            const auto value = dynOffset[i].Simplify();
-            if (!value.IsImmediate() || value.Concrete() != offset[i]) {
-                APASS_LOG_DEBUG_F(Elements::Operation,
-                                  "Skip splitreshape for op[%d]: runtime view offset differs from static offset.",
-                                  op.GetOpMagic());
-                return SUCCESS;
-            }
-        }
-    }
-    auto inputView = irBuilder_.CreateTensorVar(input->GetRawTensor(), viewOpAttribute->GetFrom(), output->shape,
-                                                std::vector<SymbolicScalar>{});
-    CheckOutputParam checkOutputParam;
-    CheckParam checkParam = {input, output, inputView};
-    auto checkRet = CheckValidOp(checkParam, checkOutputParam);
-    if (checkRet == WARNING) {
-        APASS_LOG_DEBUG_F(Elements::Operation, "Skip splitreshape for op[%d].", op.GetOpMagic());
-        return SUCCESS;
-    }
-    if (checkRet == FAILED) {
-        APASS_LOG_ERROR_F(Elements::Operation, "Failed to CheckValidOp for op[%d]. %s", op.GetOpMagic(),
-                          GetFormatBacktrace(op).c_str());
-        return FAILED;
-    }
     auto newInputView = irBuilder_.CreateTensorVar(inputView->GetRawTensor(), checkOutputParam.newInputViewTileOffset,
                                                    checkOutputParam.newInputViewTileShape,
                                                    std::vector<SymbolicScalar>{});
@@ -1530,6 +1525,68 @@ Status SplitReshape::CheckOp(Function& function, Operation& op)
         return FAILED;
     }
     return SUCCESS;
+}
+
+static bool MatchesStaticViewOffset(Operation& op, ViewOpAttribute* viewOpAttribute)
+{
+    // Overlap selection uses static offsets. A different runtime offset can select another source tile,
+    // and the rewrite below would replace it with a constant offset.
+    const auto& dynOffset = viewOpAttribute->GetFromDynOffset();
+    const auto& offset = viewOpAttribute->GetFromOffset();
+    if (!dynOffset.empty()) {
+        if (dynOffset.size() != offset.size()) {
+            APASS_LOG_DEBUG_F(Elements::Operation, "Skip splitreshape for op[%d]: view offset ranks differ.",
+                              op.GetOpMagic());
+            return false;
+        }
+        for (size_t i = 0; i < dynOffset.size(); ++i) {
+            const auto value = dynOffset[i].Simplify();
+            if (!value.IsImmediate() || value.Concrete() != offset[i]) {
+                APASS_LOG_DEBUG_F(Elements::Operation,
+                                  "Skip splitreshape for op[%d]: runtime view offset differs from static offset.",
+                                  op.GetOpMagic());
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+Status SplitReshape::CheckOp(Function& function, Operation& op)
+{
+    auto input = op.GetIOperands().front();
+    auto output = op.GetOOperands().front();
+    if (input == nullptr || output == nullptr || input->GetRawTensor() == nullptr) {
+        APASS_LOG_ERROR_F(Elements::Operation,
+                          "Invalid op [%d], at least one of input, output or raw tensor of input is nullptr; "
+                          "Please check the input and output of op. %s",
+                          op.GetOpMagic(), GetFormatBacktrace(op).c_str());
+        return FAILED;
+    }
+    auto viewOpAttribute = dynamic_cast<ViewOpAttribute*>(op.GetOpAttribute().get());
+    if (viewOpAttribute == nullptr) {
+        APASS_LOG_ERROR_F(Elements::Operation, "Failed to obtain a view attr for op[%d]. %s", op.opmagic,
+                          GetFormatBacktrace(op).c_str());
+        return FAILED;
+    }
+    if (!MatchesStaticViewOffset(op, viewOpAttribute)) {
+        return SUCCESS;
+    }
+    auto inputView = irBuilder_.CreateTensorVar(input->GetRawTensor(), viewOpAttribute->GetFrom(), output->shape,
+                                                std::vector<SymbolicScalar>{});
+    CheckOutputParam checkOutputParam;
+    CheckParam checkParam = {input, output, inputView};
+    auto checkRet = CheckValidOp(checkParam, checkOutputParam);
+    if (checkRet == WARNING) {
+        APASS_LOG_DEBUG_F(Elements::Operation, "Skip splitreshape for op[%d].", op.GetOpMagic());
+        return SUCCESS;
+    }
+    if (checkRet == FAILED) {
+        APASS_LOG_ERROR_F(Elements::Operation, "Failed to CheckValidOp for op[%d]. %s", op.GetOpMagic(),
+                          GetFormatBacktrace(op).c_str());
+        return FAILED;
+    }
+    return UpdateCheckedView(function, op, checkOutputParam, inputView, input, output);
 }
 
 Status SplitReshape::CheckCopyIn(Function& function)
