@@ -24,7 +24,7 @@
 #include "interface/tensor/logical_tensor.h"
 #include "interface/utils/common.h"
 #include "interface/inner/tilefwk.h"
-#include "interface/program/program.h"
+#include "interface/program/tilefwk_program.h"
 #include "interface/configs/config_manager.h"
 #include "passes/pass_log/pass_log.h"
 #include "passes/pass_utils/checker_utils.h"

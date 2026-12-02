@@ -18,7 +18,7 @@
 #include "interface/inner/tilefwk.h"
 #include "interface/configs/config_manager.h"
 #include "interface/cache/function_cache.h"
-#include "machine/host/backend.h"
+#include "machine/host/host_codegen.h"
 
 using namespace npu::tile_fwk;
 

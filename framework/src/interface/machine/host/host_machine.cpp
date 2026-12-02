@@ -20,7 +20,7 @@
 #include "tilefwk/tilefwk.h"
 #include "tilefwk/pypto_fwk_log.h"
 #include "interface/function/function.h"
-#include "interface/program/program.h"
+#include "interface/program/tilefwk_program.h"
 #include "interface/utils/op_info_manager.h"
 #include "tilefwk/error_code.h"
 #include "interface/compiler_monitor/monitor_manager.h"

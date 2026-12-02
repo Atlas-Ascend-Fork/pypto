@@ -18,7 +18,7 @@
 #include "interface/tensor/float.h"
 #include "tilefwk/data_type.h"
 #include "tilefwk/symbolic_scalar.h"
-#include "interface/program/program.h"
+#include "interface/program/tilefwk_program.h"
 #include "test_suite_stest_ops.h"
 #include "interface/interpreter/raw_tensor_data.h"
 #include "test_dev_func_runner.h"

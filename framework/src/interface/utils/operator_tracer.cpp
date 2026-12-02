@@ -14,7 +14,7 @@
  */
 
 #include "operator_tracer.h"
-#include "interface/program/program.h"
+#include "interface/program/tilefwk_program.h"
 #include "interface/utils/id_gen.h"
 #include "interface/configs/config_manager.h"
 

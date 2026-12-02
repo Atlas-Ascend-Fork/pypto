@@ -16,7 +16,7 @@
 #include "gtest/gtest.h"
 
 #include "interface/tensor/logical_tensor.h"
-#include "interface/program/program.h"
+#include "interface/program/tilefwk_program.h"
 #include "tilefwk/tilefwk.h"
 #include "interface/tensor/irbuilder.h"
 #include "passes/pass_utils/pass_operation_utils.h"

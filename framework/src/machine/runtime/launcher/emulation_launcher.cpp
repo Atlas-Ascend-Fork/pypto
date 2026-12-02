@@ -17,8 +17,8 @@
 #include <map>
 #include <thread>
 #include "tilefwk/error_code.h"
-#include "tilefwk/error.h"
-#include "machine/host/backend.h"
+#include "tilefwk/tilefwk_error.h"
+#include "machine/host/host_codegen.h"
 #include "machine/runtime/launcher/device_launcher.h"
 #include "machine/runtime/runner/runtime_utils.h"
 #include "machine/runtime/launcher/device_launcher_binding.h"

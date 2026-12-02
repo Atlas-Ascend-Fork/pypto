@@ -11,7 +11,7 @@
 #include <mutex>
 #include <dlfcn.h>
 
-#include "tilefwk/error.h"
+#include "tilefwk/tilefwk_error.h"
 #include "interface/interpreter/interpreter_log.h"
 #include "utils/file_utils.h"
 #include "tilefwk/error_code.h"

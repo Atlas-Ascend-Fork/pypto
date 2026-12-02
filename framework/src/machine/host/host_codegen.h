@@ -9,7 +9,7 @@
  */
 
 /*!
- * \file backend.h
+ * \file host_codegen.h
  * \brief
  */
 

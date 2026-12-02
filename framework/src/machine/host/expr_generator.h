@@ -20,7 +20,7 @@
 #include <vector>
 #include <sstream>
 #include <unordered_map>
-#include "interface/tensor/symbolic_scalar.h"
+#include "interface/tensor/raw_symbolic_scalar.h"
 
 namespace npu::tile_fwk {
 namespace {

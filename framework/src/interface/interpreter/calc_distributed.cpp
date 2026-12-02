@@ -15,9 +15,9 @@
 
 #include <memory>
 #include <iostream>
-#include "interface/interpreter/operation.h"
-#include "tensor/symbolic_scalar.h"
-#include "tilefwk/error.h"
+#include "interface/interpreter/op_interpreter.h"
+#include "tensor/raw_symbolic_scalar.h"
+#include "tilefwk/tilefwk_error.h"
 #include "tilefwk/tilefwk_op.h"
 #include "tilefwk/comm_group_recorder.h"
 #include "calc.h"

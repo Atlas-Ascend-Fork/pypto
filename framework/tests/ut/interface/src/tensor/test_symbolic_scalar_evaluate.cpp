@@ -17,7 +17,7 @@
 #include <string>
 #include <memory>
 #include "gtest/gtest.h"
-#include "interface/tensor/symbolic_scalar.h"
+#include "interface/tensor/raw_symbolic_scalar.h"
 #include "interface/tensor/irbuilder.h"
 #include "interface/interpreter/raw_tensor_data.h"
 #include "interface/interpreter/function.h"

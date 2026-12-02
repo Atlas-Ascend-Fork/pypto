@@ -17,8 +17,8 @@
 #include <pybind11/pybind11.h>
 #include <pybind11/stl.h>
 
-#include "bindings/ir/bindings.h"
-#include "core/error.h"
+#include "bindings/ir/ir_bindings.h"
+#include "core/ir_error.h"
 #include "interface/plugin/plugin.h"
 #include "interface/utils/common.h"
 #include "ir/transforms/ir_property.h"

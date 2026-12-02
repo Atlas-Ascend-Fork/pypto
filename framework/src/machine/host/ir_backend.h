@@ -20,9 +20,9 @@
 #include <vector>
 #include <sstream>
 
-#include "machine/host/backend.h"
+#include "machine/host/host_codegen.h"
 #include "machine/host/expr_generator.h"
-#include "interface/program/program.h"
+#include "interface/program/tilefwk_program.h"
 #include "interface/function/function.h"
 #include "interface/configs/config_manager.h"
 #include "ir/scalar_expr.h"

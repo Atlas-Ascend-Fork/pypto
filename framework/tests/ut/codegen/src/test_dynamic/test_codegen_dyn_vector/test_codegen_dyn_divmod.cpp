@@ -7,7 +7,7 @@
 #include "interface/configs/config_manager.h"
 #include "interface/inner/tilefwk.h"
 #include "interface/operation/operation.h"
-#include "interface/program/program.h"
+#include "interface/program/tilefwk_program.h"
 #include "tilefwk/data_type.h"
 #include "tilefwk/platform.h"
 #include "test_codegen_utils.h"

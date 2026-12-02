@@ -19,10 +19,10 @@
 #include <regex>
 #include "tilefwk/tilefwk.h"
 #include "interface/inner/tilefwk.h"
-#include "interface/inner/tile_shape.h"
+#include "interface/inner/tile_shape_codec.h"
 #include "interface/function/function.h"
 #include "interface/operation/operation.h"
-#include "interface/tensor/symbolic_scalar.h"
+#include "interface/tensor/raw_symbolic_scalar.h"
 #include "interface/configs/config_manager.h"
 #include "interface/interpreter/raw_tensor_data.h"
 

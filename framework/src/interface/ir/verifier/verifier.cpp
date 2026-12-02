@@ -17,7 +17,7 @@
 #include <utility>
 #include <vector>
 
-#include "core/error.h"
+#include "core/ir_error.h"
 #include "ir/program.h"
 
 namespace pypto {

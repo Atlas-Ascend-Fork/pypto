@@ -277,7 +277,7 @@ if (ENABLE_FEATURE_PYTHON_FRONT_END)
         #
         install(FILES
                     framework/include/tilefwk/data_type.h
-                    framework/include/tilefwk/error.h
+                    framework/include/tilefwk/tilefwk_error.h
                     framework/include/tilefwk/error_code.h
                     framework/include/tilefwk/lazy.h
                     framework/include/tilefwk/element.h
@@ -330,7 +330,7 @@ if (ENABLE_FEATURE_PYTHON_FRONT_END)
                 COMPONENT pypto
         )
         install(FILES
-                    framework/src/interface/inner/element.h
+                    framework/src/interface/inner/element_convert.h
                     framework/src/interface/inner/function.h
                     framework/src/interface/inner/hash_buffer.h
                     framework/src/interface/inner/pre_def.h
@@ -384,7 +384,7 @@ if (ENABLE_FEATURE_PYTHON_FRONT_END)
                 COMPONENT pypto
         )
         install(FILES
-                    framework/src/interface/program/program.h
+                    framework/src/interface/program/tilefwk_program.h
                 DESTINATION ${PyPTO_WhlName}/lib/framework/src/interface/program
                 COMPONENT pypto
         )
@@ -407,7 +407,7 @@ if (ENABLE_FEATURE_PYTHON_FRONT_END)
                     framework/src/interface/tensor/runtime_slot.h
                     framework/src/interface/tensor/storage.h
                     framework/src/interface/tensor/symbol_handler.h
-                    framework/src/interface/tensor/symbolic_scalar.h
+                    framework/src/interface/tensor/raw_symbolic_scalar.h
                     framework/src/interface/tensor/tensor_offset.h
                     framework/src/interface/tensor/tensor_slot.h
                     framework/src/interface/tensor/tensormap.h
@@ -421,7 +421,7 @@ if (ENABLE_FEATURE_PYTHON_FRONT_END)
         )
         install(FILES
                     framework/src/interface/utils/common.h
-                    framework/src/interface/utils/error.h
+                    framework/src/interface/utils/terminate_handler.h
                     framework/src/interface/utils/op_info_manager.h
                     framework/src/interface/utils/string_utils.h
                     framework/src/interface/utils/enum_flags.h

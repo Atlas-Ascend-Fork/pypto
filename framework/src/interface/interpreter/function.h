@@ -32,7 +32,7 @@
 #include "interface/interpreter/interpreter_log.h"
 #include "interface/interpreter/thread_pool.h"
 #include "interface/tensor/tensor_slot.h"
-#include "interface/interpreter/operation.h"
+#include "interface/interpreter/op_interpreter.h"
 #include "interface/tensor/symbolic_scalar_evaluate.h"
 #include "calc.h"
 #include "tilefwk/error_code.h"

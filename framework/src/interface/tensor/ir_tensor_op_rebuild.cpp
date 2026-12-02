@@ -11,7 +11,7 @@
 
 #include "interface/operation/operation.h"
 #include "interface/tensor/logical_tensor.h"
-#include "tilefwk/error.h"
+#include "tilefwk/tilefwk_error.h"
 
 using namespace pypto;
 

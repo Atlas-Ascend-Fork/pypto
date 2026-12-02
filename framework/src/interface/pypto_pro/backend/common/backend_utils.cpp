@@ -15,7 +15,7 @@
 #include <limits>
 #include <sstream>
 
-#include "core/error.h"
+#include "core/ir_error.h"
 #include "codegen/cce/cce_codegen.h"
 #include "codegen/codegen_base.h"
 #include "core/logging.h"
@@ -25,7 +25,7 @@
 #include "ir/scalar_expr_ops.h"
 #include "ir/type_inference.h"
 #include "pypto_pro/error.h"
-#include "tilefwk/error.h"
+#include "tilefwk/tilefwk_error.h"
 
 namespace pypto {
 namespace backend {

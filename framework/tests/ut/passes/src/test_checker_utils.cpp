@@ -15,7 +15,7 @@
 
 #include <gtest/gtest.h>
 #include "passes/pass_utils/checker_utils.h"
-#include "interface/program/program.h"
+#include "interface/program/tilefwk_program.h"
 #include "interface/tensor/irbuilder.h"
 
 using namespace npu::tile_fwk;

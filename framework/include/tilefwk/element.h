@@ -19,7 +19,7 @@
 #include <variant>
 
 #include "tilefwk/data_type.h"
-#include "tilefwk/error.h"
+#include "tilefwk/tilefwk_error.h"
 
 namespace npu::tile_fwk {
 class Element {

@@ -16,7 +16,7 @@
 #include <string>
 #include <vector>
 
-#include "core/error.h"
+#include "core/ir_error.h"
 #include "core/logging.h"
 #include "ir/op_attr_types.h"
 #include "ir/expr.h"
@@ -27,7 +27,7 @@
 #include "ir/scalar_expr_ops.h"
 #include "ir/type.h"
 #include "pypto_pro/error.h"
-#include "tilefwk/error.h"
+#include "tilefwk/tilefwk_error.h"
 
 namespace pypto {
 

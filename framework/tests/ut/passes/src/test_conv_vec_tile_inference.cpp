@@ -20,7 +20,7 @@
 #include "tilefwk/tilefwk_op.h"
 #include "tilefwk/data_type.h"
 #include "tilefwk/platform.h"
-#include "interface/program/program.h"
+#include "interface/program/tilefwk_program.h"
 #include "interface/configs/config_manager.h"
 #include "interface/operation/conv/conv_vec_tile_inference.h"
 

@@ -21,11 +21,11 @@
 #include <memory>
 #include <optional>
 #include "interface/inner/hash_buffer.h"
-#include "tilefwk/error.h"
+#include "tilefwk/tilefwk_error.h"
 #include "tilefwk/data_type.h"
 #include "interface/cache/hash.h"
 #include "interface/cache/hash.h"
-#include "interface/tensor/symbolic_scalar.h"
+#include "interface/tensor/raw_symbolic_scalar.h"
 #include "interface/tensor/logical_tensor.h"
 
 namespace npu::tile_fwk {

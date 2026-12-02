@@ -17,7 +17,7 @@
 #include "adapter/api/runtime_api.h"
 #include "interface/function/function.h"
 #include "interface/utils/op_info_manager.h"
-#include "interface/program/program.h"
+#include "interface/program/tilefwk_program.h"
 #include "machine/runtime/launcher/device_launcher.h"
 #include "machine/runtime/launcher/device_launcher_binding.h"
 #include "machine/runtime/context/stream_context.h"

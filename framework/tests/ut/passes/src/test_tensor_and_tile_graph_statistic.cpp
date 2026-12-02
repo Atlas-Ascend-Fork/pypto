@@ -18,7 +18,7 @@
 #include <memory>
 #include <nlohmann/json.hpp>
 
-#include "interface/program/program.h"
+#include "interface/program/tilefwk_program.h"
 #include "interface/function/function.h"
 #include "passes/statistics/tensor_and_tile_graph_statistic.h"
 #include "tilefwk/error_manager.h"

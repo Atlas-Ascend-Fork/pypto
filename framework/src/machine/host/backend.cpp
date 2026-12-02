@@ -13,13 +13,13 @@
  * \brief
  */
 
-#include "machine/host/backend.h"
+#include "machine/host/host_codegen.h"
 #include <dlfcn.h>
 #include "tilefwk/pypto_fwk_log.h"
 #include "tilefwk/error_code.h"
 #include "tilefwk/comm_group_recorder.h"
 #include "tilefwk/config.h"
-#include "interface/program/program.h"
+#include "interface/program/tilefwk_program.h"
 #include "interface/function/rebuildable_attribute.h"
 #include "interface/operation/operation.h"
 #include "interface/configs/config_manager.h"

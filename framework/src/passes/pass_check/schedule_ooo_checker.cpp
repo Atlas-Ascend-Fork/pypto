@@ -19,7 +19,7 @@
 #include "interface/tensor/logical_tensor.h"
 #include "tilefwk/tilefwk.h"
 #include "interface/inner/tilefwk.h"
-#include "interface/program/program.h"
+#include "interface/program/tilefwk_program.h"
 #include "passes/pass_utils/parallel_tool.h"
 #include "passes/pass_utils/subgraph_utils.h"
 #include "passes/pass_log/pass_log.h"

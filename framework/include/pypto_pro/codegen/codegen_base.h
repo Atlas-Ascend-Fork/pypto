@@ -15,7 +15,7 @@
 #include <string>
 
 #include "core/dtype.h"
-#include "core/error.h"
+#include "core/ir_error.h"
 #include "ir/expr.h"
 #include "pypto_pro/error.h"
 #include "ir/transforms/base/visitor.h"

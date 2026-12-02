@@ -20,7 +20,7 @@
 #include "adapter/api/acl_api.h"
 #include "machine/runtime/launcher/device_launcher.h"
 #include "machine/runtime/launcher/device_launcher_driver_gate.h"
-#include "tilefwk/error.h"
+#include "tilefwk/tilefwk_error.h"
 #include "tilefwk/platform.h"
 
 using namespace npu::tile_fwk;
@@ -183,7 +183,7 @@ TEST_F(DriverVersionGateTest, RunGateBody_PassesWhenVersionMeetsMinimum)
 TEST_F(DriverVersionGateTest, RunGateBody_ThrowsWhenVersionBelowMinimum)
 {
     SetSysGetVersionStrHookForTest(HookVersion25_4_0);
-    // Host UT: ASSERT maps to throw Error (see tilefwk/error.h), not abort — EXPECT_DEATH is invalid here.
+    // Host UT: ASSERT maps to throw Error (see tilefwk/tilefwk_error.h), not abort — EXPECT_DEATH is invalid here.
     EXPECT_THROW(RunDriverVersionCheck(), Error);
 }
 

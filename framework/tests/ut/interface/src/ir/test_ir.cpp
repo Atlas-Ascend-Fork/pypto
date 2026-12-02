@@ -21,7 +21,7 @@
 #include <vector>
 
 #include "core/dtype.h"
-#include "core/error.h"
+#include "core/ir_error.h"
 #include "core/logging.h"
 #include "ir/core.h"
 #include "ir/expr.h"
@@ -34,7 +34,7 @@
 #include "ir/transforms/printer.h"
 #include "ir/transforms/structural_comparison.h"
 #include "ir/type.h"
-#include "tilefwk/error.h"
+#include "tilefwk/tilefwk_error.h"
 
 namespace pypto {
 namespace ir {

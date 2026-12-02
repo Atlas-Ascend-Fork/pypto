@@ -10,7 +10,7 @@
 
 #include "gtest/gtest.h"
 #include "machine/host/expr_generator.h"
-#include "machine/host/backend.h"
+#include "machine/host/host_codegen.h"
 #include <fstream>
 #include <sstream>
 #include <cstdio>

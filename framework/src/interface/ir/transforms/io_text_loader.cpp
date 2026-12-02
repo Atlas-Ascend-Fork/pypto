@@ -49,7 +49,7 @@
 
 #include "interface/tensor/irbuilder.h"
 #include "interface/operation/operation.h"
-#include "interface/program/program.h"
+#include "interface/program/tilefwk_program.h"
 #include "interface/function/function.h"
 #include "interface/configs/config_manager_ng.h"
 

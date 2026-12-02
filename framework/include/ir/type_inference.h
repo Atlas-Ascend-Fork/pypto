@@ -30,7 +30,7 @@
 
 #include "core/any_cast.h"
 #include "core/dtype.h"
-#include "core/error.h"
+#include "core/ir_error.h"
 #include "ir/expr.h"
 #include "ir/type.h"
 #include "pypto_pro/error.h"

@@ -38,7 +38,7 @@
 #include "machine/runtime/launcher/ctrl_flow_cache_manager.h"
 #include "machine/runtime/bundle/pack/kernel_bundle_pack.h"
 #include "machine/host/perf_analysis.h"
-#include "interface/program/program.h"
+#include "interface/program/tilefwk_program.h"
 
 namespace npu::tile_fwk::dynamic {
 namespace {

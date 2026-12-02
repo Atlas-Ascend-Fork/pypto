@@ -17,7 +17,7 @@
 #include "interface/operation/opcode.h"
 #include "interface/operation/operation_common.h"
 #include "interface/function/function.h"
-#include "interface/program/program.h"
+#include "interface/program/tilefwk_program.h"
 #include "interface/operation/vector/tensor_transformation.h"
 
 #include <unordered_set>

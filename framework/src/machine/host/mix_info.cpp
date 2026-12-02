@@ -16,7 +16,7 @@
 #include <fstream>
 #include <nlohmann/json.hpp>
 #include "mix_info.h"
-#include "interface/program/program.h"
+#include "interface/program/tilefwk_program.h"
 #include "interface/operation/operation.h"
 using json = nlohmann::json;
 namespace npu {

@@ -27,7 +27,7 @@
 #include <utility>
 #include <vector>
 
-#include "core/error.h"
+#include "core/ir_error.h"
 #include "core/logging.h"
 #include "interface/tensor/irbuilder.h"
 #include "ir/function.h"

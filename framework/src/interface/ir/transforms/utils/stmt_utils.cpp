@@ -20,7 +20,7 @@
 #include "ir/transforms/base/visitor.h"
 
 #include "interface/tensor/ir.h"
-#include "interface/tensor/symbolic_scalar.h"
+#include "interface/tensor/raw_symbolic_scalar.h"
 #include "interface/tensor/logical_tensor.h"
 
 namespace pypto {

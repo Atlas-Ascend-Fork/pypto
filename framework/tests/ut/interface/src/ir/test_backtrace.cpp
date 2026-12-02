@@ -29,7 +29,7 @@
  */
 
 #include "gtest/gtest.h"
-#include "core/error.h"
+#include "core/ir_error.h"
 #include <iostream>
 
 using namespace pypto::ir;

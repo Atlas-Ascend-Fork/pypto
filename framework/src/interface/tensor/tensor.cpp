@@ -18,10 +18,10 @@
 #include "raw_tensor.h"
 #include "tilefwk/tilefwk.h"
 #include "interface/inner/tilefwk.h"
-#include "interface/utils/error.h"
-#include "interface/program/program.h"
+#include "interface/utils/terminate_handler.h"
+#include "interface/program/tilefwk_program.h"
 #include "tilefwk/data_type.h"
-#include "tilefwk/error.h"
+#include "tilefwk/tilefwk_error.h"
 #include "interface/utils/id_gen.h"
 #include "irbuilder.h"
 

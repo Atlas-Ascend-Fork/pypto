@@ -26,7 +26,7 @@
 #include "interface/function/function.h"
 #include "tilefwk/tilefwk.h"
 #include "interface/inner/tilefwk.h"
-#include "interface/program/program.h"
+#include "interface/program/tilefwk_program.h"
 #include "interface/operation/opcode.h"
 #include "interface/operation/operation.h"
 #include "interface/configs/config_manager.h"

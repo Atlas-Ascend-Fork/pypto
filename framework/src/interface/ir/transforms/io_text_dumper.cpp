@@ -40,7 +40,7 @@
 #include "interface/operation/operation.h"
 #include "interface/configs/config_manager_ng.h"
 
-#include "../../tensor/symbolic_scalar.h"
+#include "../../tensor/raw_symbolic_scalar.h"
 #include "../../tensor/logical_tensor.h"
 #include "tilefwk/element.h"
 

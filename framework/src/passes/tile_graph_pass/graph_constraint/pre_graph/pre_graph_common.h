@@ -23,7 +23,7 @@
 #include "passes/pass_utils/pass_utils.h"
 #include "passes/pass_utils/graph_utils.h"
 #include "interface/inner/tilefwk.h"
-#include "interface/program/program.h"
+#include "interface/program/tilefwk_program.h"
 #include "interface/function/function.h"
 #include "interface/operation/opcode.h"
 #include "interface/configs/config_manager.h"

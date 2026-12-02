@@ -10,7 +10,7 @@
 
 #include "codegen/npu/cce_split.h"
 #include "gtest/gtest.h"
-#include "tilefwk/error.h"
+#include "tilefwk/tilefwk_error.h"
 
 #include <cstdlib>
 #include <filesystem>

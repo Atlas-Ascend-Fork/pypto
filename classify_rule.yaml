@@ -113,7 +113,7 @@ frontend@pypto:
       - framework/include/core/bimap.h
       - framework/include/core/common.h
       - framework/include/core/dtype.h
-      - framework/include/core/error.h
+      - framework/include/core/ir_error.h
       - framework/include/core/logging.h
       - framework/include/tilefwk/config.h
       - framework/include/tilefwk/data_type.h
@@ -138,7 +138,7 @@ frontend@pypto:
       - framework/src/interface/utils/common.cpp
       - framework/src/interface/utils/common.h
       - framework/src/interface/utils/error.cpp
-      - framework/src/interface/utils/error.h
+      - framework/src/interface/utils/terminate_handler.h
       - framework/src/interface/utils/id_gen.h
       - framework/src/interface/utils/operator_tracer.cpp
       - framework/src/interface/utils/operator_tracer.h
@@ -147,7 +147,7 @@ frontend@pypto:
       - framework/src/interface/utils/serialization.h
       - framework/src/interface/utils/string_utils.h
       - framework/src/machine/device/dump/
-      - python/src/bindings/bindings.h
+      - python/src/bindings/tilefwk_bindings.h
       - python/src/bindings/controller.cpp
       - python/src/bindings/element.cpp
       - python/src/bindings/enum.cpp
@@ -195,7 +195,7 @@ machine@pypto:
     release:
       - framework/include/tilefwk/error_code.h
       - framework/include/tilefwk/error_manager.h
-      - framework/include/tilefwk/error.h
+      - framework/include/tilefwk/tilefwk_error.h
       - framework/include/tilefwk/pypto_fwk_log.h
       - framework/include/tilefwk/tilefwk_log.h
       - framework/src/adapter/

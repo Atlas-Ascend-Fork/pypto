@@ -16,7 +16,7 @@
 #include "passes/pass_utils/parallel_tool.h"
 #include "tilefwk/tilefwk.h"
 #include "interface/inner/tilefwk.h"
-#include "interface/program/program.h"
+#include "interface/program/tilefwk_program.h"
 #include "interface/configs/config_manager.h"
 
 namespace npu::tile_fwk {

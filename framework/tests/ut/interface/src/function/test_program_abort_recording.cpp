@@ -16,8 +16,8 @@
 #include "gtest/gtest.h"
 #include "tilefwk/tilefwk.h"
 #include "interface/inner/tilefwk.h"
-#include "interface/inner/tile_shape.h"
-#include "interface/program/program.h"
+#include "interface/inner/tile_shape_codec.h"
+#include "interface/program/tilefwk_program.h"
 #include "interface/configs/config_manager.h"
 #include "tilefwk/data_type.h"
 

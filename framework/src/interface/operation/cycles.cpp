@@ -17,7 +17,7 @@
 #include <algorithm>
 #include "cycles.h"
 #include "tilefwk/error_code.h"
-#include "tilefwk/error.h"
+#include "tilefwk/tilefwk_error.h"
 
 namespace npu::tile_fwk {
 constexpr const int BYTES_PER_REPEAT = 256;

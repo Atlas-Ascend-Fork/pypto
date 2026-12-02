@@ -23,7 +23,7 @@
 #include "ir/core.h"
 #include "ir/expr.h"
 #include "ir/reflection/field_traits.h"
-#include "tilefwk/error.h"
+#include "tilefwk/tilefwk_error.h"
 
 namespace pypto {
 namespace ir {

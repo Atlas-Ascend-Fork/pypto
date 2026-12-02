@@ -15,7 +15,7 @@
 
 #include "copy_out_resolve.h"
 
-#include "interface/program/program.h"
+#include "interface/program/tilefwk_program.h"
 #include "passes/pass_utils/pass_operation_utils.h"
 #include "tilefwk/error_code.h"
 

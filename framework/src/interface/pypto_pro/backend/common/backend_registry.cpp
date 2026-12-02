@@ -16,10 +16,10 @@
 
 #include "backend/common/backend.h"
 #include "backend/common/soc.h"
-#include "core/error.h"
+#include "core/ir_error.h"
 #include "core/logging.h"
 #include "pypto_pro/error.h"
-#include "tilefwk/error.h"
+#include "tilefwk/tilefwk_error.h"
 
 namespace pypto {
 namespace backend {

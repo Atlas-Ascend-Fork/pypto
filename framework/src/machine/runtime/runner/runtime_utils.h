@@ -16,7 +16,7 @@
 #pragma once
 
 #include "tilefwk/pypto_fwk_log.h"
-#include "tilefwk/error.h"
+#include "tilefwk/tilefwk_error.h"
 #include "tilefwk/error_code.h"
 #include "tilefwk/platform.h"
 #include "adapter/api/runtime_api.h"

@@ -24,7 +24,7 @@
 
 #include "core/any_cast.h"
 #include "core/dtype.h"
-#include "tilefwk/error.h"
+#include "tilefwk/tilefwk_error.h"
 #include "ir/core.h"
 #include "ir/expr.h"
 #include "ir/function.h"

@@ -9,7 +9,7 @@
  */
 
 /*!
- * \file bindings.h
+ * \file tilefwk_bindings.h
  * \brief
  */
 

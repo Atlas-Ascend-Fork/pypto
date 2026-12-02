@@ -17,7 +17,7 @@
 
 #include "codegen_cce.h"
 #include "interface/configs/config_manager.h"
-#include "interface/program/program.h"
+#include "interface/program/tilefwk_program.h"
 #include "utils/file_utils.h"
 
 namespace npu::tile_fwk {

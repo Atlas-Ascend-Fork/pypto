@@ -34,7 +34,7 @@
 #include "config_manager_ng.h"
 #include "tilefwk/tile_shape.h"
 #include "tilefwk/pypto_fwk_log.h"
-#include "interface/utils/error.h"
+#include "interface/utils/terminate_handler.h"
 
 namespace npu::tile_fwk {
 

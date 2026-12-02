@@ -21,7 +21,7 @@
 #include <vector>
 #include "interface/operation/operation.h"
 #include "interface/tensor/logical_tensor.h"
-#include "interface/tensor/symbolic_scalar.h"
+#include "interface/tensor/raw_symbolic_scalar.h"
 #include "interface/function/function.h"
 #include "tilefwk/error_code.h"
 

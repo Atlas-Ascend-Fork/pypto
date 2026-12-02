@@ -17,7 +17,7 @@
 
 #include "interface/configs/config_manager.h"
 #include "interface/interpreter/raw_tensor_data.h"
-#include "interface/program/program.h"
+#include "interface/program/tilefwk_program.h"
 
 namespace npu::tile_fwk {
 class DeviceLauncherContext {

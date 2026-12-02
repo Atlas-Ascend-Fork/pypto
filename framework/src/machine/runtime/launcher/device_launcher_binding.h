@@ -20,7 +20,7 @@
 #include "adapter/api/acl_define.h"
 #include "adapter/api/runtime_define.h"
 #include "interface/function/function.h"
-#include "interface/program/program.h"
+#include "interface/program/tilefwk_program.h"
 #include "machine/utils/dynamic/dev_encode_program.h"
 #include "machine/runtime/launcher/device_launcher_types.h"
 

@@ -26,7 +26,7 @@
 #include "tilefwk/tilefwk.h"
 #include "tilefwk/platform.h"
 #include "interface/inner/tilefwk.h"
-#include "interface/program/program.h"
+#include "interface/program/tilefwk_program.h"
 #include "passes/tile_graph_pass/graph_partition/hash_order_utils.h"
 namespace npu::tile_fwk {
 

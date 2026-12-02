@@ -30,7 +30,7 @@
 #define private public
 #define protected public
 #include "interface/function/function.h"
-#include "interface/program/program.h"
+#include "interface/program/tilefwk_program.h"
 #undef private
 #undef protected
 

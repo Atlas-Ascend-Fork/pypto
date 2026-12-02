@@ -9,7 +9,7 @@
  */
 
 /*!
- * \file tile_shape.h
+ * \file tile_shape_codec.h
  * \brief
  */
 

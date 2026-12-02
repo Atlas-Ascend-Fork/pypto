@@ -23,7 +23,7 @@
 #include "tilefwk/tilefwk.h"
 #include "tilefwk/platform.h"
 #include "interface/inner/tilefwk.h"
-#include "interface/program/program.h"
+#include "interface/program/tilefwk_program.h"
 #include "interface/configs/config_manager.h"
 #include "npu/cloudnpu/codegen_cloudnpu.h"
 #include "tilefwk/error_code.h"

@@ -23,7 +23,7 @@
 #include "ir/scalar_expr.h"
 #include "ir/span.h"
 #include "pypto_pro/error.h"
-#include "tilefwk/error.h"
+#include "tilefwk/tilefwk_error.h"
 
 namespace pypto {
 namespace ir {

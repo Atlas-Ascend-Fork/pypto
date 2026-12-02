@@ -16,7 +16,7 @@
 #include <iomanip>
 #include <map>
 
-#include "tilefwk/error.h"
+#include "tilefwk/tilefwk_error.h"
 #include "tilefwk/error_code.h"
 #include "tilefwk/pypto_fwk_log.h"
 #include "tilefwk/platform.h"

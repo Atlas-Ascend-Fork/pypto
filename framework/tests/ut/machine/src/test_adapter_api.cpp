@@ -22,7 +22,7 @@
 #include "adapter/api/runtime_capture_context.h"
 #include "adapter/manager/adapter_manager.h"
 #include "adapter/stubs/adump_stubs.h"
-#include "tilefwk/error.h"
+#include "tilefwk/tilefwk_error.h"
 
 namespace npu::tile_fwk {
 // Check whether CANN shared libraries are actually loaded (not just whether ASCEND_HOME_PATH is set).

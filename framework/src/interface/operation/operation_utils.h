@@ -17,7 +17,7 @@
 #define INTERFACE_OPERATION_OPERATION_UTILS_H
 
 #include "interface/operation/operation.h"
-#include "interface/program/program.h"
+#include "interface/program/tilefwk_program.h"
 #include "interface/tensor/logical_tensor.h"
 #include "tilefwk/tensor.h"
 

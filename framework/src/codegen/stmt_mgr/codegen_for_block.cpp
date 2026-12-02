@@ -16,7 +16,7 @@
 #include "codegen_for_block.h"
 
 #include "interface/operation/operation.h"
-#include "interface/tensor/symbolic_scalar.h"
+#include "interface/tensor/raw_symbolic_scalar.h"
 #include "codegen/utils/codegen_utils.h"
 
 namespace npu::tile_fwk {

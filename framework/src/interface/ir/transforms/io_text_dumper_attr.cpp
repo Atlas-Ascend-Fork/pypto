@@ -30,7 +30,7 @@
 #include "core/dtype.h"
 #include "ir/memory_space.h"
 #include "tilefwk/element.h"
-#include "tilefwk/error.h"
+#include "tilefwk/tilefwk_error.h"
 #include "tilefwk/symbolic_scalar.h"
 
 #include "interface/operation/attribute.h"

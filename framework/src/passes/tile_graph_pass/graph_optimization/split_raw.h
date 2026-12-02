@@ -23,7 +23,7 @@
 #include "passes/pass_interface/pass.h"
 #include "tilefwk/tilefwk.h"
 #include "interface/inner/tilefwk.h"
-#include "interface/program/program.h"
+#include "interface/program/tilefwk_program.h"
 #include "interface/function/function.h"
 #include "passes/pass_utils/pass_utils.h"
 #include "passes/pass_check/split_raw_tensor_checker.h"

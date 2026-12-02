@@ -22,7 +22,7 @@
 #include "machine/runtime/bundle/kernel_bundle_format.h"
 #include "machine/runtime/bundle/pack/kernel_bundle_packer.h"
 #include "interface/function/function.h"
-#include "interface/tensor/symbolic_scalar.h"
+#include "interface/tensor/raw_symbolic_scalar.h"
 #include "utils/file_utils.h"
 #include "tilefwk/pypto_fwk_log.h"
 

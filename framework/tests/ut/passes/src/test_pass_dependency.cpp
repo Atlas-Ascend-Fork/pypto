@@ -14,7 +14,7 @@
  */
 
 #include <gtest/gtest.h>
-#include "interface/program/program.h"
+#include "interface/program/tilefwk_program.h"
 #include "passes/pass_mgr/pass_dependency.h"
 #include "interface/configs/config_manager.h"
 

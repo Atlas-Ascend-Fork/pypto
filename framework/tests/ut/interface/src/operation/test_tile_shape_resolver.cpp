@@ -41,7 +41,7 @@
 #include "interface/operation/operation.h"
 #include "interface/operation/operation_impl.h"
 #include "interface/operation/tile_shape_resolver.h"
-#include "interface/program/program.h"
+#include "interface/program/tilefwk_program.h"
 #include "interface/tensor/irbuilder.h"
 #include "interface/tensor/logical_tensor.h"
 #include "passes/tensor_graph_pass/expand_function.h"

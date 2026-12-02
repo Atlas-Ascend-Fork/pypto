@@ -19,7 +19,7 @@
 #include <map>
 #include "tilefwk/tilefwk.h"
 #include "interface/inner/tilefwk.h"
-#include "interface/program/program.h"
+#include "interface/program/tilefwk_program.h"
 #include <nlohmann/json.hpp>
 
 namespace npu {

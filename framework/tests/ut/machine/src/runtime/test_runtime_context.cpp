@@ -19,7 +19,7 @@
 #undef private
 #include "machine/runtime/launcher/launcher_router.h"
 #include "interface/configs/config_manager.h"
-#include "interface/program/program.h"
+#include "interface/program/tilefwk_program.h"
 
 using namespace npu::tile_fwk;
 using namespace npu::tile_fwk::dynamic;

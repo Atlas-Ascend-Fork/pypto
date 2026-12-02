@@ -14,8 +14,8 @@
  */
 
 #include "bindings/torch_tensor_converter.h"
-#include "tilefwk/error.h"
-#include "interface/utils/error.h"
+#include "tilefwk/tilefwk_error.h"
+#include "interface/utils/terminate_handler.h"
 
 #include <optional>
 #include <stdexcept>

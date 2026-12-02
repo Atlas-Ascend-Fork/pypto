@@ -17,7 +17,7 @@
 
 #include <gtest/gtest.h>
 #include "interface/interpreter/raw_tensor_data.h"
-#include "interface/program/program.h"
+#include "interface/program/tilefwk_program.h"
 #include "machine/utils/dynamic/dev_encode.h"
 #include "machine/utils/device_log.h"
 #include "machine/runtime/launcher/device_launcher.h"

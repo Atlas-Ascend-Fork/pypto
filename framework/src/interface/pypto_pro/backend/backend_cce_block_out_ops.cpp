@@ -29,7 +29,7 @@
 #include "backend/common/backend_utils.h"
 #include "codegen/cce/cce_codegen.h"
 #include "codegen/codegen_base.h"
-#include "core/error.h"
+#include "core/ir_error.h"
 #include "core/logging.h"
 #include "ir/expr.h"
 #include "ir/kind_traits.h"
@@ -39,7 +39,7 @@
 #include "ir/pipe.h"
 #include "ir/type.h"
 #include "pypto_pro/error.h"
-#include "tilefwk/error.h"
+#include "tilefwk/tilefwk_error.h"
 
 namespace pypto {
 namespace backend {

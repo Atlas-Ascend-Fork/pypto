@@ -22,11 +22,11 @@
 
 #include "backend/common/soc.h"
 #include "core/logging.h"
-#include "tilefwk/error.h"
+#include "tilefwk/tilefwk_error.h"
 #include "ir/memref.h"
 #include "ir/pipe.h"
 #include "pypto_pro/error.h"
-#include "tilefwk/error.h"
+#include "tilefwk/tilefwk_error.h"
 
 namespace pypto {
 namespace backend {

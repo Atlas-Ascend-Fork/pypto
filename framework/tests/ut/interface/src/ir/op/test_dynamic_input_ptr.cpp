@@ -20,7 +20,7 @@
 #include <vector>
 
 #include "core/dtype.h"
-#include "core/error.h"
+#include "core/ir_error.h"
 #include "ir/expr.h"
 #include "ir/kind_traits.h"
 #include "ir/op_attr_types.h"
@@ -29,7 +29,7 @@
 #include "ir/type.h"
 #include "ir/type_inference.h"
 #include "test_op_helpers.h"
-#include "tilefwk/error.h"
+#include "tilefwk/tilefwk_error.h"
 
 namespace pypto {
 namespace ir {

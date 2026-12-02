@@ -15,7 +15,7 @@
 #include <unordered_set>
 #include <vector>
 
-#include "core/error.h"
+#include "core/ir_error.h"
 #include "ir/expr.h"
 #include "ir/kind_traits.h"
 #include "ir/program.h"

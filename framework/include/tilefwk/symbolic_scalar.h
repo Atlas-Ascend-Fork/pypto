@@ -21,7 +21,7 @@
 #include <vector>
 #include <unordered_map>
 #include <unordered_set>
-#include "error.h"
+#include "tilefwk_error.h"
 
 #include "ir/expr.h"
 

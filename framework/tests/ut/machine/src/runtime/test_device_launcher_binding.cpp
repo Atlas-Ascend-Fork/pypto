@@ -15,7 +15,7 @@
 
 #include <gtest/gtest.h>
 #include "machine/runtime/launcher/device_launcher_binding.h"
-#include "interface/program/program.h"
+#include "interface/program/tilefwk_program.h"
 #include "tilefwk/tilefwk.h"
 #include "tilefwk/tilefwk_op.h"
 #include "interface/inner/tilefwk.h"

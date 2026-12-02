@@ -16,7 +16,7 @@
 #include "interface/utils/operator_tracer.h"
 #include "passes/pass_utils/graph_utils.h"
 #include "interface/function/function.h"
-#include "interface/program/program.h"
+#include "interface/program/tilefwk_program.h"
 #include "interface/configs/config_manager.h"
 #include "interface/operation/operation_common.h"
 #include "interface/operation/vector/gather_mask_common.h"

@@ -13,11 +13,11 @@
 #include "ir/transforms/passes.h"
 #include "ir/transforms/utils/dead_code_elimination.h"
 
-#include "interface/program/program.h"
+#include "interface/program/tilefwk_program.h"
 #include "interface/function/function.h"
 
 #include "irbuilder.h"
-#include "symbolic_scalar.h"
+#include "raw_symbolic_scalar.h"
 #include "logical_tensor.h"
 #include "ir_func_builder.h"
 #include "ir_finalize.h"

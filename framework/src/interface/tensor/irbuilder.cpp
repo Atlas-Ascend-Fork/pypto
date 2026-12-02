@@ -13,7 +13,7 @@
 #include "raw_tensor.h"
 #include "interface/function/function.h"
 #include "interface/operation/opcode.h"
-#include "interface/program/program.h"
+#include "interface/program/tilefwk_program.h"
 #include "interface/utils/id_gen.h"
 
 #include "ir/expr.h"

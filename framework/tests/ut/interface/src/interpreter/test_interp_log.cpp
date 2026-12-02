@@ -26,11 +26,11 @@
 #include "interface/inner/tilefwk.h"
 #include "interface/inner/pre_def.h"
 #include "interface/configs/config_manager.h"
-#include "interface/program/program.h"
+#include "interface/program/tilefwk_program.h"
 #include "interface/function/function.h"
 #include "interface/tensor/logical_tensor.h"
 #include "interface/operation/operation.h"
-#include "interface/interpreter/operation.h"
+#include "interface/interpreter/op_interpreter.h"
 #include "interface/interpreter/calc.h"
 
 namespace npu::tile_fwk {

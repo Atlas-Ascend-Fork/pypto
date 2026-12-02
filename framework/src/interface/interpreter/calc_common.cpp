@@ -19,7 +19,7 @@
 #include "interface/interpreter/interpreter_log.h"
 #include "tilefwk/data_type.h"
 #include "interface/interpreter/calculator/dtype_utils.h"
-#include "interface/interpreter/operation.h"
+#include "interface/interpreter/op_interpreter.h"
 #include "interface/operation/operation_impl.h"
 #include "tilefwk/error_code.h"
 

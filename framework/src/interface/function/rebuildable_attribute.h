@@ -27,7 +27,7 @@
 #include <vector>
 
 #include "interface/utils/entry_registrar.h"
-#include "tilefwk/error.h"
+#include "tilefwk/tilefwk_error.h"
 
 namespace npu::tile_fwk {
 namespace dynamic {

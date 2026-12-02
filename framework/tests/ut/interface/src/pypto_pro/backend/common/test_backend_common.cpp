@@ -13,7 +13,7 @@
 #include "backend/common/backend_registry.h"
 #include "backend/common/backend_utils.h"
 #include "backend/common/soc.h"
-#include "core/error.h"
+#include "core/ir_error.h"
 
 namespace pypto {
 namespace backend {

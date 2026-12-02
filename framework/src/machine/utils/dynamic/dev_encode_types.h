@@ -21,7 +21,7 @@
 #include <memory>
 #include <vector>
 
-#include "tilefwk/error.h"
+#include "tilefwk/tilefwk_error.h"
 #include "tilefwk/data_type.h"
 #include "tilefwk/aicpu_common.h"
 #include "tilefwk/aikernel_data.h"

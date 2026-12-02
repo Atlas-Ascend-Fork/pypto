@@ -15,10 +15,10 @@
 #include <unordered_set>
 
 #include "interface/configs/config_manager.h"
-#include "interface/program/program.h"
+#include "interface/program/tilefwk_program.h"
 #include "interface/machine/device/tilefwk/core_func_data.h"
 #include "interface/operation/operation.h"
-#include "interface/program/program.h"
+#include "interface/program/tilefwk_program.h"
 #include "interface/utils/common.h"
 #include "machine/host/expr_generator.h"
 #include "tilefwk/error_code.h"

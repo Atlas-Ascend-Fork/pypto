@@ -16,7 +16,7 @@
 #include "passes/pass_interface/pass.h"
 #include <fstream>
 #include "tilefwk/tilefwk.h"
-#include "interface/program/program.h"
+#include "interface/program/tilefwk_program.h"
 #include "interface/function/function.h"
 #include "utils/file_utils.h"
 #include "passes/pass_log/pass_log.h"

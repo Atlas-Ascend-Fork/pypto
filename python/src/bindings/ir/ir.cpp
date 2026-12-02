@@ -21,11 +21,11 @@
 #include <utility>
 #include <vector>
 
-#include "bindings/ir/bindings.h"
+#include "bindings/ir/ir_bindings.h"
 #include "core/any_cast.h"
 #include "core/common.h"
 #include "core/dtype.h"
-#include "core/error.h"
+#include "core/ir_error.h"
 #include "interface/function/function.h"
 #include "interface/operation/operation.h"
 #include "ir/core.h"

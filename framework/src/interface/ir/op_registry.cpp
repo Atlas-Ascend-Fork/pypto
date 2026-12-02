@@ -20,7 +20,7 @@
 
 #include "core/any_cast.h"
 #include "core/dtype.h"
-#include "core/error.h"
+#include "core/ir_error.h"
 #include "core/logging.h"
 #include "ir/expr.h"
 #include "ir/memref.h"

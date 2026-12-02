@@ -24,7 +24,7 @@
 #include <vector>
 
 #include "core/any_cast.h"
-#include "core/error.h"
+#include "core/ir_error.h"
 #include "core/logging.h"
 #include "ir/kind_traits.h"
 #include "ir/op_attr_types.h"

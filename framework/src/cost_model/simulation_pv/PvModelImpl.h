@@ -34,7 +34,7 @@
 #include "interface/utils/common.h"
 #include "tilefwk/platform.h"
 #include "tilefwk/pypto_fwk_log.h"
-#include "tilefwk/error.h"
+#include "tilefwk/tilefwk_error.h"
 #include "tilefwk/error_code.h"
 
 constexpr int INVALID_ARG_INDEX = 0xFFFFFFFF;

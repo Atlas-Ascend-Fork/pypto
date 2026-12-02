@@ -22,7 +22,7 @@
 #include "gtest/gtest.h"
 #include "tilefwk/tilefwk.h"
 #include "tilefwk/platform.h"
-#include "interface/program/program.h"
+#include "interface/program/tilefwk_program.h"
 #include "interface/configs/config_manager.h"
 #include "interface/utils/id_gen.h"
 

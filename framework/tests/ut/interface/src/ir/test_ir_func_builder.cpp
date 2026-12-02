@@ -33,7 +33,7 @@
 #include "interface/operation/attribute.h"
 #include "interface/operation/opcode.h"
 #include "interface/operation/operation.h"
-#include "interface/program/program.h"
+#include "interface/program/tilefwk_program.h"
 #include "interface/tensor/irbuilder.h"
 #include "interface/tensor/logical_tensor.h"
 #include "interface/tensor/tensor_slot.h"

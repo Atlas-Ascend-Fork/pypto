@@ -20,7 +20,7 @@
 #include "interface/inner/tilefwk.h"
 #include "passes/pass_mgr/pass_manager.h"
 #include "interface/configs/config_manager.h"
-#include "interface/tensor/symbolic_scalar.h"
+#include "interface/tensor/raw_symbolic_scalar.h"
 #include "interface/tensor/symbolic_scalar_evaluate.h"
 #include "interface/interpreter/raw_tensor_data.h"
 #define private public

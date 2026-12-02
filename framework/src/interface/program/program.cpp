@@ -28,11 +28,11 @@
 #include "interface/function/function.h"
 #include "interface/interpreter/flow_verifier.h"
 #include "interface/machine/host/host_machine.h"
-#include "interface/program/program.h"
+#include "interface/program/tilefwk_program.h"
 #include "interface/configs/config_manager_ng.h"
 #include "interface/tensor/irbuilder.h"
 #include "interface/compiler_monitor/monitor_manager.h"
-#include "interface/utils/error.h"
+#include "interface/utils/terminate_handler.h"
 #include "passes/pass_mgr/pass_manager.h"
 #include "tilefwk/tile_shape.h"
 

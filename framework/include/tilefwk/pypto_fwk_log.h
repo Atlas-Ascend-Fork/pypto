@@ -18,7 +18,7 @@
 #include "tilefwk/tilefwk_log.h"
 #include "tilefwk/error_code.h"
 #include "tilefwk/error_manager.h"
-#include "tilefwk/error.h"
+#include "tilefwk/tilefwk_error.h"
 
 #ifndef __DEVICE__
 

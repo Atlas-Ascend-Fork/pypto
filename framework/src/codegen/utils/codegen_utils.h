@@ -25,7 +25,7 @@
 #include "codegen/codegen_common.h"
 #include "tilefwk/error_code.h"
 #include "tilefwk/data_type.h"
-#include "interface/tensor/symbolic_scalar.h"
+#include "interface/tensor/raw_symbolic_scalar.h"
 #include "interface/inner/pre_def.h"
 #include "interface/utils/common.h"
 #include "interface/operation/opcode.h"

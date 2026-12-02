@@ -21,7 +21,7 @@
 #include "machine/runtime/launcher/emulation_launcher.h"
 #undef private
 #undef protected
-#include "interface/program/program.h"
+#include "interface/program/tilefwk_program.h"
 #include "interface/interpreter/raw_tensor_data.h"
 
 using namespace npu::tile_fwk;

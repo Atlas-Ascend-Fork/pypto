@@ -24,7 +24,7 @@
 
 #include "machine/compile/aicore_compiler.h"
 #include "machine/compile/gen_aicore_code.h"
-#include "interface/program/program.h"
+#include "interface/program/tilefwk_program.h"
 #include "utils/file_utils.h"
 #include "interface/utils/op_info_manager.h"
 #include "tilefwk/pypto_fwk_log.h"

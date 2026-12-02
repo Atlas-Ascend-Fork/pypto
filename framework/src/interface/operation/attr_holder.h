@@ -25,7 +25,7 @@
 #include "interface/utils/common.h"
 #include "interface/utils/string_utils.h"
 #include "tilefwk/error_code.h"
-#include "interface/inner/element.h"
+#include "interface/inner/element_convert.h"
 
 namespace npu::tile_fwk {
 using OpAttrInplaceDict = std::map<int64_t, int64_t>;

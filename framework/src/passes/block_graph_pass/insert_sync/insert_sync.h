@@ -26,7 +26,7 @@
 #include "tilefwk/platform.h"
 #include "tilefwk/tilefwk.h"
 #include "interface/inner/tilefwk.h"
-#include "interface/program/program.h"
+#include "interface/program/tilefwk_program.h"
 #include "interface/operation/opcode.h"
 #include "passes/block_graph_pass/insert_sync/sync_types.h"
 #include "passes/block_graph_pass/insert_sync/event_instance_tracker.h"

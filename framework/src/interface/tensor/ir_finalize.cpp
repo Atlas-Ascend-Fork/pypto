@@ -13,7 +13,7 @@
 #include <vector>
 
 #include "interface/function/function.h"
-#include "interface/program/program.h"
+#include "interface/program/tilefwk_program.h"
 #include "tilefwk/pypto_fwk_log.h"
 
 namespace npu::tile_fwk {

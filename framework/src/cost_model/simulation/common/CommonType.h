@@ -27,7 +27,7 @@
 #include "CommonData.h"
 #include "tilefwk/data_type.h"
 #include "interface/utils/common.h"
-#include "tilefwk/error.h"
+#include "tilefwk/tilefwk_error.h"
 
 #define PRIOR_SCHEDULING // comment it to disable PriorScheduling pass
 

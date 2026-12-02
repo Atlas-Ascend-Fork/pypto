@@ -23,7 +23,7 @@
 #include "interface/tensor/irbuilder.h"
 #include "tilefwk/tilefwk.h"
 #include "interface/inner/tilefwk.h"
-#include "interface/program/program.h"
+#include "interface/program/tilefwk_program.h"
 #include "interface/operation/operation_impl.h"
 #include "interface/operation/tile_shape_resolver.h"
 #include "interface/configs/config_manager.h"
