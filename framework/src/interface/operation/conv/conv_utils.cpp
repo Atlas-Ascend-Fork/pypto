@@ -160,7 +160,8 @@ void CheckValueRange(int64_t value, const std::string& name, int64_t min, int64_
 
 void CheckAlignment(int64_t value, int64_t alignment, const std::string& valueName)
 {
-    CHECK(ExternalError::INVALID_VAL, alignment != 0) << "Error in alignment check for " << valueName << ".";
+    CHECK(ExternalError::INVALID_VAL, alignment != 0)
+        << "Invalid alignment for " << valueName << ": alignment=" << alignment << ", expected non-zero.";
     CHECK(ExternalError::INVALID_VAL, value % alignment == 0)
         << "Invalid " << valueName << ":" << value << ", requires " << alignment << "-element alignment.";
 }
@@ -196,7 +197,9 @@ void CheckHowoTile(const Tensor& inputTensor, const Tensor& weightTensor, const 
     int64_t hOut = ConvComputeHo(inputTensor, weightTensor, attrParam);
     int64_t wOut = ConvComputeWo(inputTensor, weightTensor, attrParam);
     if (wOut % NUM16 != 0) {
-        CHECK(ExternalError::INVALID_VAL, tileHout == 1) << "When wOut is not a multiple of 16, tileHout should be 1.";
+        CHECK(ExternalError::INVALID_VAL, tileHout == 1)
+            << "When wOut (" << wOut << ") is not a multiple of 16, tileHout should be 1, but current tileHout is "
+            << tileHout << ".";
     }
     CheckValueRange(tileHout, "tileHout", NUM1, hOut);
     CheckValueRange(tileWout, "tileWout", NUM1, ConvAlignB(wOut, NUM16));
@@ -348,12 +351,12 @@ void CheckLoad3dShape(DataType outType, const Tensor& weightTensor, const ConvAt
     CHECK(ExternalError::OUT_OF_RANGE, kh <= MAX_PAD_KERNEL && kw <= MAX_PAD_KERNEL)
         << "Weight shapes do not satisfy Load3D's" << (attrParam.isConv1D ? " limit: kw=" : " limits: kh=")
         << (attrParam.isConv1D ? kw : kh) << (attrParam.isConv1D ? "" : ", kw=" + std::to_string(kw))
-        << ", which must <= " << MAX_PAD_KERNEL << ".";
+        << ", which must be <= " << MAX_PAD_KERNEL << ".";
 
     int64_t k0 = ALIGN_SIZE_32 / BytesOf(outType);
     CHECK(ExternalError::OUT_OF_RANGE, kh * kw * k0 <= SHAPE_INNER_AXIS_MAX_SIZE)
         << "Weight shapes do not satisfy Load3D's limits: kh*kw*k0=" << kh * kw * k0
-        << "(k0 = 32 bytes / dtypesize), which must <=" << SHAPE_INNER_AXIS_MAX_SIZE << ".";
+        << " (k0 = 32 bytes / dtypesize), which must be <=" << SHAPE_INNER_AXIS_MAX_SIZE << ".";
 }
 
 void CheckAttrShape(DataType outType, const Tensor& inputTensor, const Tensor& weightTensor,
