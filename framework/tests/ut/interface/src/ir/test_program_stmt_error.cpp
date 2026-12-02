@@ -20,7 +20,7 @@
 #include <vector>
 
 #include "core/dtype.h"
-#include "core/error.h"
+#include "core/ir_error.h"
 #include "ir/expr.h"
 #include "ir/function.h"
 #include "ir/kind_traits.h"

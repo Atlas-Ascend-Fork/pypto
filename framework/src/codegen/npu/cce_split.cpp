@@ -9,7 +9,7 @@
  */
 
 #include "cce_split.h"
-#include "tilefwk/error.h"
+#include "tilefwk/tilefwk_error.h"
 
 #include <algorithm>
 #include <cctype>

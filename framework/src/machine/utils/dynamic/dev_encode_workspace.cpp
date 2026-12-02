@@ -17,7 +17,7 @@
 #include "machine/utils/dynamic/dev_cell_match_mem_layout.h"
 #include "machine/utils/dynamic/workspace_budget_calculator.h"
 #include "interface/operation/operation.h"
-#include "interface/program/program.h"
+#include "interface/program/tilefwk_program.h"
 #include "interface/configs/config_manager.h"
 #include "interface/configs/config_manager_ng.h"
 #include "interface/utils/common.h"

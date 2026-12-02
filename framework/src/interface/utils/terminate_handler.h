@@ -7,8 +7,8 @@
  * INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY, OR FITNESS FOR A PARTICULAR PURPOSE.
  * See LICENSE in the root of the software repository for the full text of the License.
  */
-#ifndef INTERFACE_UTILS_ERROR_H_
-#define INTERFACE_UTILS_ERROR_H_
+#ifndef INTERFACE_UTILS_TERMINATE_HANDLER_H_
+#define INTERFACE_UTILS_TERMINATE_HANDLER_H_
 
 #include <stdlib.h>
 #include <signal.h>
@@ -16,7 +16,7 @@
 #include <execinfo.h>
 #include <iostream>
 
-#include "tilefwk/error.h"
+#include "tilefwk/tilefwk_error.h"
 #include "tilefwk/error_code.h"
 #include "tilefwk/pypto_fwk_log.h"
 #include "tilefwk/error_manager.h"

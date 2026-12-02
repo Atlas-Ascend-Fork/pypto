@@ -26,7 +26,7 @@
 
 #include "interface/configs/config_manager.h"
 #include "utils/file_utils.h"
-#include "interface/program/program.h"
+#include "interface/program/tilefwk_program.h"
 #include "passes/pass_interface/pass.h"
 #include "passes/pass_log/pass_log.h"
 

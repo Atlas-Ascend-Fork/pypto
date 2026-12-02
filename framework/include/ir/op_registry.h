@@ -37,7 +37,7 @@
 #include "ir/span.h"
 #include "ir/type.h"
 #include "pypto_pro/error.h"
-#include "tilefwk/error.h"
+#include "tilefwk/tilefwk_error.h"
 
 namespace pypto {
 namespace ir {

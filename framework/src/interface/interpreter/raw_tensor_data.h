@@ -24,7 +24,7 @@
 #include "interface/interpreter/interpreter_log.h"
 #include "tilefwk/data_type.h"
 #include "tilefwk/tensor.h"
-#include "interface/inner/element.h"
+#include "interface/inner/element_convert.h"
 #include "interface/configs/config_manager.h"
 #include "interface/tensor/tensor_offset.h"
 #include "interface/interpreter/calculator/dtype_utils.h"

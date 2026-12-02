@@ -18,7 +18,7 @@
 
 #include "interface/tensor/logical_tensor.h"
 #include "interface/operation/operation.h"
-#include "interface/program/program.h"
+#include "interface/program/tilefwk_program.h"
 #include "interface/utils/id_gen.h"
 #include "codegen/symbol_mgr/codegen_symbol.h"
 #include "codegen/npu/cloudnpu/codegen_cloudnpu.h"

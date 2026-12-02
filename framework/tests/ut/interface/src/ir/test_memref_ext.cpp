@@ -18,7 +18,7 @@
 #include <memory>
 
 #include "core/dtype.h"
-#include "core/error.h"
+#include "core/ir_error.h"
 #include "ir/memref.h"
 #include "ir/scalar_expr.h"
 

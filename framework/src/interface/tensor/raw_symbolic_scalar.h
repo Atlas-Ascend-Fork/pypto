@@ -9,7 +9,7 @@
  */
 
 /*!
- * \file symbolic_scalar.h
+ * \file raw_symbolic_scalar.h
  * \brief
  */
 
@@ -29,10 +29,10 @@
 
 #include <tilefwk/symbolic_scalar.h>
 
-#include "tilefwk/error.h"
+#include "tilefwk/tilefwk_error.h"
 #include "interface/inner/hash_buffer.h"
 #include "symbol_handler.h"
-#include "interface/utils/error.h"
+#include "interface/utils/terminate_handler.h"
 #include "interface/utils/string_utils.h"
 #include "interface/utils/common.h"
 #include "ir/scalar_expr.h"

@@ -13,7 +13,7 @@
  * \brief
  */
 
-#include "interface/tensor/symbolic_scalar.h"
+#include "interface/tensor/raw_symbolic_scalar.h"
 #include <sys/mman.h>
 #include <thread>
 #include <sstream>

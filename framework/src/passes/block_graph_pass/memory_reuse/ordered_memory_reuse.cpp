@@ -15,7 +15,7 @@
 #include <functional>
 #include <queue>
 #include "global_memory_reuse.h"
-#include "interface/program/program.h"
+#include "interface/program/tilefwk_program.h"
 #include "interface/tensor/irbuilder.h"
 #include "passes/pass_log/pass_log.h"
 #include "passes/pass_utils/pass_token_utils.h"

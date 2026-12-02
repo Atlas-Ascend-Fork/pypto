@@ -16,7 +16,7 @@
 #include <queue>
 #include <optional>
 #include "interface/function/function.h"
-#include "interface/program/program.h"
+#include "interface/program/tilefwk_program.h"
 #include "interface/operation/attribute.h"
 #include "infer_dyn_shape.h"
 #include "passes/pass_check/infer_dyn_shape_checker.h"

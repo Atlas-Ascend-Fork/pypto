@@ -17,7 +17,7 @@
 #include <gtest/gtest.h>
 #include "interface/configs/config_manager.h"
 #include "interface/configs/config_manager_ng.h"
-#include "interface/program/program.h"
+#include "interface/program/tilefwk_program.h"
 #include "machine/utils/dynamic/dev_cell_match_mem_layout.h"
 #include "machine/utils/dynamic/dev_encode_program.h"
 #include "machine/utils/dynamic/dev_stitch_dependency_enhanced.h"

@@ -31,7 +31,7 @@
 #include "ir/transforms/base/visitor.h"
 #include "ir/type.h"
 
-#include "interface/tensor/symbolic_scalar.h"
+#include "interface/tensor/raw_symbolic_scalar.h"
 #include "tilefwk/data_type.h"
 
 /* ===========================================================================

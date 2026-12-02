@@ -15,7 +15,7 @@
 
 #include "passes/pass_utils/dump_function_utils.h"
 #include "interface/operation/opcode.h"
-#include "interface/program/program.h"
+#include "interface/program/tilefwk_program.h"
 #include "passes/pass_log/pass_log.h"
 
 #define MODULE_NAME "DumpFunctionUtils"

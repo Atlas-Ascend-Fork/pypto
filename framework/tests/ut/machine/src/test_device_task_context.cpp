@@ -29,7 +29,7 @@
 #include "machine/utils/machine_ws_intf.h"
 
 #include "interface/inner/tilefwk.h"
-#include "interface/program/program.h"
+#include "interface/program/tilefwk_program.h"
 #include "machine/device/dynamic/context/device_task_context.h"
 #include "machine/device/dynamic/context/device_stitch_context.h"
 #include "machine/device/dynamic/context/device_execute_context.h"

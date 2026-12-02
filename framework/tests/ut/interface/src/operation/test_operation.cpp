@@ -21,7 +21,7 @@
 #include "interface/operation/operation.h"
 #include "interface/operation/operation_impl.h"
 #include "passes/tensor_graph_pass/expand_function.h"
-#include "interface/program/program.h"
+#include "interface/program/tilefwk_program.h"
 #include "tilefwk/hif4_scratch.h"
 #include "tilefwk/data_type.h"
 #include "tilefwk/platform.h"

@@ -15,7 +15,7 @@
 #include "interface/operation/attribute.h"
 #include "interface/operation/operation.h"
 #include "interface/operation/opcode.h"
-#include "interface/program/program.h"
+#include "interface/program/tilefwk_program.h"
 #include "interface/tensor/tensor_slot.h"
 #include "tilefwk/tensor.h"
 #include "interface/utils/id_gen.h"

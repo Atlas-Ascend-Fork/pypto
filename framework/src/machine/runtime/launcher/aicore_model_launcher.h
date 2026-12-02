@@ -22,7 +22,7 @@
 #include <string>
 #include <vector>
 #include "tilefwk/pypto_fwk_log.h"
-#include "tilefwk/error.h"
+#include "tilefwk/tilefwk_error.h"
 #include "interface/interpreter/raw_tensor_data.h"
 #include "machine/runtime/launcher/device_launcher_binding.h"
 #include "machine/runtime/runner/runtime_utils.h"

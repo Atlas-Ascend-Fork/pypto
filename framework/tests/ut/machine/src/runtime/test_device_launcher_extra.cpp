@@ -19,7 +19,7 @@
 #undef private
 #include "machine/runtime/context/device_launcher_context.h"
 #include "machine/runtime/memory_utils/emulation_memory_utils.h"
-#include "interface/program/program.h"
+#include "interface/program/tilefwk_program.h"
 #include "interface/configs/config_manager.h"
 
 using namespace npu::tile_fwk;

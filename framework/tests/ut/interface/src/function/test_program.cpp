@@ -16,7 +16,7 @@
 #include "gtest/gtest.h"
 #include "tilefwk/tilefwk.h"
 #include "interface/inner/tilefwk.h"
-#include "interface/program/program.h"
+#include "interface/program/tilefwk_program.h"
 #include "tilefwk/data_type.h"
 
 using namespace npu::tile_fwk;

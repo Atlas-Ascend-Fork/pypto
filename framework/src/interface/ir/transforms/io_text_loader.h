@@ -33,8 +33,8 @@
 #include "ir/type.h"
 
 #include "interface/function/function.h"
-#include "interface/program/program.h"
-#include "interface/tensor/symbolic_scalar.h"
+#include "interface/program/tilefwk_program.h"
+#include "interface/tensor/raw_symbolic_scalar.h"
 
 namespace npu {
 namespace tile_fwk {

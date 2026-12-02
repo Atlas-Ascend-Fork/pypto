@@ -19,7 +19,7 @@
 
 #include "interface/interpreter/function.h"
 #include "interface/interpreter/interpreter_log.h"
-#include "interface/interpreter/operation.h"
+#include "interface/interpreter/op_interpreter.h"
 #include "interface/operation/operation_common.h"
 #include "tilefwk/error_code.h"
 

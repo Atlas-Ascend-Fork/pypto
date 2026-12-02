@@ -54,7 +54,7 @@ TEST(CoreAnyCastTest, TestAnyCastBool)
     ASSERT_EQ(result, true);
 }
 
-// Temporarily commented out - depends on core/error.h
+// Temporarily commented out - depends on core/ir_error.h
 /*
 TEST(CoreAnyCastTest, TestAnyCastTypeMismatch) {
     // Test that type mismatch throws TypeError
@@ -101,7 +101,7 @@ TEST(CoreAnyCastTest, TestAnyCastRef)
     }
 }
 
-// Temporarily commented out - depends on core/error.h
+// Temporarily commented out - depends on core/ir_error.h
 /*
 TEST(CoreAnyCastTest, TestAnyCastRefTypeMismatch) {
     // Test that AnyCastRef type mismatch throws TypeError
@@ -158,7 +158,7 @@ TEST(CoreAnyCastTest, TestAnyCastConstRef)
     }
 }
 
-// Temporarily commented out - depends on core/error.h
+// Temporarily commented out - depends on core/ir_error.h
 /*
 TEST(CoreAnyCastTest, TestAnyCastErrorMessage) {
     // Test that error message contains useful information

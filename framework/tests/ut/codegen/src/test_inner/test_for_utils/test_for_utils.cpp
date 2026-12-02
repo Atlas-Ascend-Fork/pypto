@@ -17,7 +17,7 @@
 
 #include "codegen/utils/codegen_utils.h"
 #include "tilefwk/data_type.h"
-#include "tilefwk/error.h"
+#include "tilefwk/tilefwk_error.h"
 #include "interface/utils/common.h"
 
 namespace npu::tile_fwk {

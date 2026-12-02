@@ -19,7 +19,7 @@
 #include "ir/stmt.h"
 #include "ir/transforms/structural_comparison.h"
 #include "op/test_op_helpers.h"
-#include "tilefwk/error.h"
+#include "tilefwk/tilefwk_error.h"
 
 namespace pypto {
 namespace ir {

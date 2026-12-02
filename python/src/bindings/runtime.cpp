@@ -32,7 +32,7 @@
 #include "adapter/api/runtime_define.h"
 #include "interface/interpreter/raw_tensor_data.h"
 #include "interface/utils/op_info_manager.h"
-#include "interface/utils/error.h"
+#include "interface/utils/terminate_handler.h"
 #include "interface/compiler_monitor/monitor_manager.h"
 #include "interface/compiler_monitor/monitor_stage_scope.h"
 #include "interface/function/rebuildable_attribute.h"

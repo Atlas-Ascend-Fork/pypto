@@ -17,7 +17,7 @@
 #pragma once
 
 #include "interface/operation/attribute.h"
-#include "interface/tensor/symbolic_scalar.h"
+#include "interface/tensor/raw_symbolic_scalar.h"
 #include "interface/interpreter/raw_tensor_data.h"
 #include "interface/function/function.h"
 #include "interface/interpreter/communication.h"

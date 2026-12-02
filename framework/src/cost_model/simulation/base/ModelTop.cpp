@@ -28,7 +28,7 @@
 #include "utils/file_utils.h"
 #include "interface/utils/common.h"
 #include "tilefwk/pypto_fwk_log.h"
-#include "tilefwk/error.h"
+#include "tilefwk/tilefwk_error.h"
 
 namespace {
 

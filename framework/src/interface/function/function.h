@@ -24,11 +24,11 @@
 #include <unordered_map>
 #include <unordered_set>
 
-#include "tilefwk/error.h"
+#include "tilefwk/tilefwk_error.h"
 #include "tilefwk/tilefwk.h"
 #include "interface/operation/operation.h"
 #include "interface/inner/pre_def.h"
-#include "interface/tensor/symbolic_scalar.h"
+#include "interface/tensor/raw_symbolic_scalar.h"
 #include "tilefwk/tensor.h"
 #include "interface/tensor/tensormap.h"
 #include "interface/tensor/tensor_slot.h"

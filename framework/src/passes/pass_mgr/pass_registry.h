@@ -24,7 +24,7 @@
 #include <mutex>
 
 #include "passes/pass_interface/pass.h"
-#include "tilefwk/error.h"
+#include "tilefwk/tilefwk_error.h"
 #include "tilefwk/error_code.h"
 
 namespace npu::tile_fwk {

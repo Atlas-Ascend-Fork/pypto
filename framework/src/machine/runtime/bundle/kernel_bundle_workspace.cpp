@@ -26,7 +26,7 @@
 #include "machine/runtime/launcher/device_launcher_binding.h"
 #include "machine/runtime/launcher/cell_match_dynamic.h"
 #include "interface/function/function.h"
-#include "interface/tensor/symbolic_scalar.h"
+#include "interface/tensor/raw_symbolic_scalar.h"
 #include "tilefwk/pypto_fwk_log.h"
 
 namespace npu::tile_fwk::bundle {

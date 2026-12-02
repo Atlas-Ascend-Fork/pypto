@@ -16,7 +16,7 @@
 #include <set>
 
 #include "interface/interpreter/function.h"
-#include "interface/interpreter/operation.h"
+#include "interface/interpreter/op_interpreter.h"
 #include "interface/operation/operation.h"
 #include "interface/operation/operation_impl.h"
 #include "interface/operation/opcode.h"

@@ -17,7 +17,7 @@
 #include "interface/inner/pre_def.h"
 #include "interface/operation/operation.h"
 #include "interface/operation/operation_common.h"
-#include "interface/program/program.h"
+#include "interface/program/tilefwk_program.h"
 #include "interface/tensor/logical_tensor.h"
 #include "interface/utils/common.h"
 

@@ -28,7 +28,7 @@
 
 #include "backend/common/backend.h"
 #include "backend/common/backend_utils.h"
-#include "core/error.h"
+#include "core/ir_error.h"
 #include "core/logging.h"
 #include "ir/expr.h"
 #include "ir/function.h"
@@ -44,7 +44,7 @@
 #include "ir/transforms/structural_comparison.h"
 #include "ir/type.h"
 #include "pypto_pro/error.h"
-#include "tilefwk/error.h"
+#include "tilefwk/tilefwk_error.h"
 
 namespace pypto {
 namespace codegen {

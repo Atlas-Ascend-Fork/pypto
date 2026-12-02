@@ -17,7 +17,7 @@
 
 #include <algorithm>
 
-#include "interface/utils/error.h"
+#include "interface/utils/terminate_handler.h"
 #include "interface/operation/opcode.h"
 #include "interface/operation/operation_common.h"
 #include "interface/operation/operation_impl.h"

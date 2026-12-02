@@ -25,11 +25,11 @@
 #include "machine/utils/dynamic/dev_workspace.h"
 #include "machine/utils/dynamic/dev_encode.h"
 #include "tilefwk/data_type.h"
-#include "tilefwk/error.h"
+#include "tilefwk/tilefwk_error.h"
 #include "tilefwk/tilefwk_op.h"
 #include "interface/configs/config_manager.h"
 #include "interface/configs/config_manager_ng.h"
-#include "interface/program/program.h"
+#include "interface/program/tilefwk_program.h"
 
 namespace npu::tile_fwk::dynamic {
 void AddTokenDependEdgesToColorGraph(std::vector<Operation*>& callopList,

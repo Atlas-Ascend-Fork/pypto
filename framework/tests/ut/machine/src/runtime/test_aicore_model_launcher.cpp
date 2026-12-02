@@ -20,7 +20,7 @@
 #undef private
 #include "machine/simulation/aicore_hardware.h"
 #include "tilefwk/aicpu_common.h"
-#include "interface/program/program.h"
+#include "interface/program/tilefwk_program.h"
 #include "interface/interpreter/raw_tensor_data.h"
 
 using namespace npu::tile_fwk;

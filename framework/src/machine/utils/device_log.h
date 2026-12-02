@@ -38,7 +38,7 @@
 #include "machine/device/dynamic/aicpu_instrumentation.h"
 #else
 #include "tilefwk/pypto_fwk_log.h"
-#include "tilefwk/error.h"
+#include "tilefwk/tilefwk_error.h"
 #endif
 
 namespace npu::tile_fwk {

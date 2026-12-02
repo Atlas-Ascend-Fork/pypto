@@ -17,7 +17,7 @@
 #include "interface/interpreter/function.h"
 #include "interface/operation/attribute.h"
 #include "interface/tensor/irbuilder.h"
-#include "tensor/symbolic_scalar.h"
+#include "tensor/raw_symbolic_scalar.h"
 
 #include <string>
 

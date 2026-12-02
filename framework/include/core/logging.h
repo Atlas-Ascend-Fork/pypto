@@ -35,7 +35,7 @@
 #include <utility>
 #include <vector>
 
-#include "core/error.h"
+#include "core/ir_error.h"
 #include "securec.h"
 
 namespace pypto {

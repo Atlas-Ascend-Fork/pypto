@@ -20,7 +20,7 @@
 #include <torch/torch.h>
 #include "calc_api.h"
 #include "fp_convert.h"
-#include "tilefwk/error.h"
+#include "tilefwk/tilefwk_error.h"
 #include "securec.h"
 #include "calc_error.h"
 

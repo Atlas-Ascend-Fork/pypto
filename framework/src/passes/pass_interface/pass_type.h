@@ -16,7 +16,7 @@
 #pragma once
 #include <cstdint>
 #include <map>
-#include "tilefwk/error.h"
+#include "tilefwk/tilefwk_error.h"
 #include "tilefwk/error_code.h"
 
 namespace npu::tile_fwk {

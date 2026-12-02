@@ -24,7 +24,7 @@
 #include "passes/pass_interface/pass.h"
 #include "passes/pass_interface/pass_type.h"
 #include "pass_registry.h"
-#include "tilefwk/error.h"
+#include "tilefwk/tilefwk_error.h"
 #include "tilefwk/platform.h"
 #include "pass_dependency.h"
 // tensor graph pass

@@ -16,7 +16,7 @@
 #include <iosfwd>
 #include <vector>
 #include <nlohmann/json.hpp>
-#include "interface/program/program.h"
+#include "interface/program/tilefwk_program.h"
 #include "utils/file_utils.h"
 #include "interface/utils/common.h"
 #include "interface/configs/config_manager.h"

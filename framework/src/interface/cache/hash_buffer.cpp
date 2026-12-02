@@ -14,7 +14,7 @@
  */
 
 #include "interface/inner/hash_buffer.h"
-#include "tilefwk/error.h"
+#include "tilefwk/tilefwk_error.h"
 
 namespace npu::tile_fwk {
 

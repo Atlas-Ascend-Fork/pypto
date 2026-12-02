@@ -14,7 +14,7 @@
 #include "tilefwk/pypto_fwk_log.h"
 #include "tilefwk/error_code.h"
 #include "machine/runtime/runner/runtime_utils.h"
-#include "tilefwk/error.h"
+#include "tilefwk/tilefwk_error.h"
 #include "adapter/api/msprof_api.h"
 #include "adapter/api/acl_api.h"
 #include "interface/tensor/logical_tensor.h"

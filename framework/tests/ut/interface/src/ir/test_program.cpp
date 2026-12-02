@@ -20,14 +20,14 @@
 #include <vector>
 
 #include "core/dtype.h"
-#include "core/error.h"
+#include "core/ir_error.h"
 #include "ir/expr.h"
 #include "ir/function.h"
 #include "ir/program.h"
 #include "ir/scalar_expr.h"
 #include "ir/stmt.h"
 #include "ir/type.h"
-#include "tilefwk/error.h"
+#include "tilefwk/tilefwk_error.h"
 
 namespace pypto {
 namespace ir {

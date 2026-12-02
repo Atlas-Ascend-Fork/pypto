@@ -15,9 +15,9 @@
 
 #include <string>
 
-#include "core/error.h"
-#include "bindings/ir/bindings.h"
-#include "tilefwk/error.h"
+#include "core/ir_error.h"
+#include "bindings/ir/ir_bindings.h"
+#include "tilefwk/tilefwk_error.h"
 
 namespace py = pybind11;
 

@@ -29,9 +29,9 @@
 #include <string>
 #include <utility>
 
-#include "core/error.h"
+#include "core/ir_error.h"
 #include "ir/span.h"
-#include "tilefwk/error.h"
+#include "tilefwk/tilefwk_error.h"
 #include "tilefwk/error_code.h"
 
 namespace pypto {

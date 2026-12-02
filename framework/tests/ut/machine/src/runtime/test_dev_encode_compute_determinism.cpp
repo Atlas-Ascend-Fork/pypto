@@ -20,7 +20,7 @@
 #define protected public
 
 #include "machine/utils/dynamic/dev_encode_program.h"
-#include "interface/program/program.h"
+#include "interface/program/tilefwk_program.h"
 #include "interface/configs/config_manager.h"
 #include "interface/configs/config_manager_ng.h"
 #include "tilefwk/tilefwk_op.h"

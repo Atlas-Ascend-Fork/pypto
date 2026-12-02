@@ -22,7 +22,7 @@
 #include "tilefwk/tilefwk.h"
 #include "interface/configs/config_manager_ng.h"
 #include "interface/inner/tilefwk.h"
-#include "interface/program/program.h"
+#include "interface/program/tilefwk_program.h"
 #include "interface/function/function.h"
 #include "interface/tensor/irbuilder.h"
 #include "interface/tensor/logical_tensor.h"

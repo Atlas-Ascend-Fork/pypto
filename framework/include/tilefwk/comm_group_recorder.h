@@ -18,7 +18,7 @@
 #include <string>
 #include <vector>
 #include <sstream>
-#include "tilefwk/error.h"
+#include "tilefwk/tilefwk_error.h"
 #include "tilefwk/core_func_data.h"
 #include "tilefwk/error_code.h"
 

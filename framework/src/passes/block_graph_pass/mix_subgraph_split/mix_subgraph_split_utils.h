@@ -22,7 +22,7 @@
 #include "passes/pass_interface/pass.h"
 #include "interface/function/function.h"
 #include "interface/operation/operation.h"
-#include "interface/program/program.h"
+#include "interface/program/tilefwk_program.h"
 #include "interface/tensor/logical_tensor.h"
 #include "tilefwk/tilefwk.h"
 #include "passes/tile_graph_pass/subgraph_to_function.h"

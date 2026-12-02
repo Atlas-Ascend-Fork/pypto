@@ -18,7 +18,7 @@
 #include <limits>
 #include "fp_convert.h"
 #include "calc_error.h"
-#include "tilefwk/error.h"
+#include "tilefwk/tilefwk_error.h"
 
 namespace npu::tile_fwk {
 

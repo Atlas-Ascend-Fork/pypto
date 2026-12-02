@@ -20,7 +20,7 @@
 #include <securec.h>
 #include <algorithm>
 
-#include "error.h"
+#include "terminate_handler.h"
 #include "utils/host_log/log_time.h"
 #include "interface/utils/string_utils.h"
 #include "tilefwk/pypto_fwk_log.h"

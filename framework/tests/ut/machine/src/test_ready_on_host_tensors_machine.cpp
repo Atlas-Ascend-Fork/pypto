@@ -22,9 +22,9 @@
 
 #include "interface/configs/config_manager.h"
 #include "interface/function/function.h"
-#include "interface/program/program.h"
+#include "interface/program/tilefwk_program.h"
 #include "interface/tensor/logical_tensor.h"
-#include "machine/host/backend.h"
+#include "machine/host/host_codegen.h"
 #include "tilefwk/tilefwk.h"
 
 using namespace npu::tile_fwk;

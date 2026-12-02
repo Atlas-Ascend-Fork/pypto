@@ -21,7 +21,7 @@
 #include "tilefwk/tilefwk.h"
 #include "interface/interpreter/interpreter_log.h"
 #include "interface/inner/tilefwk.h"
-#include "interface/program/program.h"
+#include "interface/program/tilefwk_program.h"
 #include "interface/configs/config_manager.h"
 #include "tilefwk/error_code.h"
 #include "tilefwk/comm_group_recorder.h"

@@ -19,8 +19,8 @@
 #include "interface/inner/tilefwk.h"
 #include "interface/configs/config_manager.h"
 #include "interface/configs/config_manager_ng.h"
-#include "interface/utils/error.h"
-#include "interface/program/program.h"
+#include "interface/utils/terminate_handler.h"
+#include "interface/program/tilefwk_program.h"
 #include "interface/utils/string_utils.h"
 #include "irbuilder.h"
 namespace npu::tile_fwk {

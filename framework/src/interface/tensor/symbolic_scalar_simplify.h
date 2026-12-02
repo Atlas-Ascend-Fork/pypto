@@ -17,7 +17,7 @@
  */
 #pragma once
 
-#include "symbolic_scalar.h"
+#include "raw_symbolic_scalar.h"
 
 #include <algorithm>
 #include <optional>

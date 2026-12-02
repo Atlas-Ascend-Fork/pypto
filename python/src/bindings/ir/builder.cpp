@@ -15,7 +15,7 @@
 #include <utility>
 #include <vector>
 
-#include "bindings.h"
+#include "ir_bindings.h"
 #include "interface/tensor/irbuilder.h"
 #include "interface/function/function.h"
 #include "ir/kind_traits.h"

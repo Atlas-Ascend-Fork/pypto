@@ -27,7 +27,7 @@
 #include <map>
 
 #include "core/dtype.h"
-#include "core/error.h"
+#include "core/ir_error.h"
 #include "tilefwk/tile_shape.h"
 #include "ir/expr.h"
 #include "ir/function.h"

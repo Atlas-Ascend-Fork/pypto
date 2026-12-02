@@ -20,7 +20,7 @@
 #include <fstream>
 #include "tilefwk/tilefwk.h"
 #include "interface/inner/tilefwk.h"
-#include "interface/program/program.h"
+#include "interface/program/tilefwk_program.h"
 #include "machine/runtime/memory_utils/memory_pool.h"
 #include "machine/runtime/runner/runtime_utils.h"
 #include "interface/tensor/logical_tensor.h"

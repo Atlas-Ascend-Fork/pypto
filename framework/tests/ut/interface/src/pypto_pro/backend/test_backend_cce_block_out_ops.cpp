@@ -24,7 +24,7 @@
 #include "backend/common/backend.h"
 #include "backend/common/backend_utils.h"
 #include "codegen/cce/cce_codegen.h"
-#include "core/error.h"
+#include "core/ir_error.h"
 #include "ir/debug_info.h"
 #include "ir/expr.h"
 #include "ir/function.h"

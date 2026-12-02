@@ -24,7 +24,7 @@
 #include <string>
 #include <unordered_map>
 
-#include "tilefwk/error.h"
+#include "tilefwk/tilefwk_error.h"
 #include "interface/utils/common.h"
 #include "interface/tensor/logical_tensor.h"
 #include "codegen/utils/codegen_utils.h"

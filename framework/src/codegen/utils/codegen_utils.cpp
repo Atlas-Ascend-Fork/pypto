@@ -21,7 +21,7 @@
 #include <unistd.h>
 
 #include "interface/configs/config_manager.h"
-#include "interface/inner/element.h"
+#include "interface/inner/element_convert.h"
 #include "codegen/codegen_common.h"
 
 namespace npu::tile_fwk {

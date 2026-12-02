@@ -20,7 +20,7 @@
 #include "machine/runtime/launcher/ctrl_flow_cache_manager.h"
 #undef private
 #include "interface/configs/config_manager.h"
-#include "interface/program/program.h"
+#include "interface/program/tilefwk_program.h"
 #include "adapter/api/acl_api.h"
 
 using namespace npu::tile_fwk;

@@ -29,7 +29,7 @@
 #include "tilefwk/symbolic_scalar.h"
 #include "tilefwk/tilefwk.h"
 #include "interface/inner/tilefwk.h"
-#include "interface/program/program.h"
+#include "interface/program/tilefwk_program.h"
 #include "interface/operation/attribute.h"
 #include "interface/tensor/logical_tensor.h"
 #include "interface/interpreter/raw_tensor_data.h"

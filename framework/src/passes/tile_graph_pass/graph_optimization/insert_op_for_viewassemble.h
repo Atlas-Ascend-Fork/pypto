@@ -20,7 +20,7 @@
 #include "tilefwk/tilefwk.h"
 
 #include "interface/inner/tilefwk.h"
-#include "interface/program/program.h"
+#include "interface/program/tilefwk_program.h"
 
 #include "passes/pass_interface/pass.h"
 #include "passes/pass_utils/pass_utils.h"

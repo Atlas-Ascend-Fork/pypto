@@ -26,7 +26,7 @@
 #include "interface/inner/pre_def.h"
 #include "raw_tensor.h"
 #include "interface/operation/attr_holder.h"
-#include "symbolic_scalar.h"
+#include "raw_symbolic_scalar.h"
 #include "tensor_offset.h"
 
 #include <nlohmann/json.hpp>

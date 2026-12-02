@@ -27,7 +27,7 @@
 #include <cstdint>
 #include <set>
 
-#include "tilefwk/error.h"
+#include "tilefwk/tilefwk_error.h"
 #include "tilefwk/symbolic_scalar.h"
 #include "core/bimap.h"
 #include "tilefwk/core_func_data.h"

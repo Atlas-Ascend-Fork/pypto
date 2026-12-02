@@ -18,7 +18,7 @@
 #include <cstddef>
 #include <memory>
 #include "tilefwk/pypto_fwk_log.h"
-#include "tilefwk/error.h"
+#include "tilefwk/tilefwk_error.h"
 #include "tilefwk/error_code.h"
 #include "interface/interpreter/raw_tensor_data.h"
 #include "securec.h"

@@ -23,7 +23,7 @@
 #include <vector>
 
 #include "interface/cache/function_cache.h"
-#include "machine/host/backend.h"
+#include "machine/host/host_codegen.h"
 #include "machine/host/expr_generator.h"
 
 namespace npu::tile_fwk {

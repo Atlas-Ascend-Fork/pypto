@@ -21,7 +21,7 @@
 #include "interface/configs/config_manager.h"
 #include "tilefwk/data_type.h"
 #include "interface/inner/tilefwk.h"
-#include "interface/inner/tile_shape.h"
+#include "interface/inner/tile_shape_codec.h"
 #include "interface/function/function.h"
 #include "interface/interpreter/raw_tensor_data.h"
 #include "passes/pass_check/checker.h"

@@ -9,7 +9,7 @@
  */
 
 /*!
- * \file program.h
+ * \file tilefwk_program.h
  * \brief
  */
 

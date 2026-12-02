@@ -25,7 +25,7 @@
 #include "interface/configs/config_manager.h"
 #include "interface/interpreter/raw_tensor_data.h"
 #include "interface/interpreter/calc.h"
-#include "interface/interpreter/operation.h"
+#include "interface/interpreter/op_interpreter.h"
 #include "interface/interpreter/function.h"
 #include "tilefwk/tilefwk_op.h"
 #include "tilefwk/tilefwk.h"

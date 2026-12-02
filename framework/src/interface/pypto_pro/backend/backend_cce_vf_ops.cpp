@@ -32,7 +32,7 @@
 #include "ir/type.h"
 #include "ir/reg_op.h"
 #include "pypto_pro/error.h"
-#include "tilefwk/error.h"
+#include "tilefwk/tilefwk_error.h"
 
 namespace pypto {
 namespace backend {

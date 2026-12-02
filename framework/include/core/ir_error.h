@@ -9,7 +9,7 @@
  */
 
 /*!
- * \file error.h
+ * \file ir_error.h
  * \brief Core error handling framework with stack trace support
  *
  * This header provides a comprehensive error handling system that captures

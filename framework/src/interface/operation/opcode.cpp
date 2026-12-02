@@ -21,10 +21,10 @@
 #include "interface/operation/operation.h"
 #include "interface/utils/common.h"
 #include "tilefwk/data_type.h"
-#include "tilefwk/error.h"
+#include "tilefwk/tilefwk_error.h"
 #include "tilefwk/tilefwk.h"
 #include "interface/inner/tilefwk.h"
-#include "interface/program/program.h"
+#include "interface/program/tilefwk_program.h"
 #include "tile_shape_verifier.h"
 
 namespace npu::tile_fwk {

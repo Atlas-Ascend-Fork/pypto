@@ -23,7 +23,7 @@
 
 #include "core/common.h"
 #include "core/dtype.h"
-#include "core/error.h"
+#include "core/ir_error.h"
 #include "core/logging.h"
 #include "interface/inner/dist_utils.h"
 #include "ir/expr.h"

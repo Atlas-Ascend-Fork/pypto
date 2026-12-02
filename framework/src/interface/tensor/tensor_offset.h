@@ -23,8 +23,8 @@
 #include <unordered_set>
 #include <functional>
 
-#include "tilefwk/error.h"
-#include "symbolic_scalar.h"
+#include "tilefwk/tilefwk_error.h"
+#include "raw_symbolic_scalar.h"
 
 namespace npu::tile_fwk {
 

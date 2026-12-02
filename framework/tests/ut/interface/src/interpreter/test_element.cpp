@@ -17,7 +17,7 @@
 
 #include <vector>
 
-#include "interface/inner/element.h"
+#include "interface/inner/element_convert.h"
 
 namespace npu::tile_fwk {
 

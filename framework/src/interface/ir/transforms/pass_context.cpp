@@ -15,7 +15,7 @@
 #include <utility>
 #include <vector>
 
-#include "core/error.h"
+#include "core/ir_error.h"
 #include "core/logging.h"
 #include "ir/program.h"
 #include "ir/transforms/ir_property.h"

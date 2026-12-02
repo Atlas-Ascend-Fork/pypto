@@ -22,7 +22,7 @@
 #include "interface/operation/attribute.h"
 #include "interface/tensor/irbuilder.h"
 #include "passes/pass_log/pass_log.h"
-#include "tilefwk/error.h"
+#include "tilefwk/tilefwk_error.h"
 #include "tilefwk/platform.h"
 
 #define MODULE_NAME "FunctionUtils"

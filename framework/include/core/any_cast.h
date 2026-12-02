@@ -27,7 +27,7 @@
 #include <string>
 #include <typeinfo>
 
-#include "core/error.h"
+#include "core/ir_error.h"
 
 namespace pypto {
 

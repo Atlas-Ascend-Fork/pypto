@@ -16,7 +16,7 @@
 #include "gtest/gtest.h"
 #include <chrono>
 #include "symbolic_scalar_test_utils.h"
-#include "interface/program/program.h"
+#include "interface/program/tilefwk_program.h"
 #include "passes/pass_check/assemble_checker.h"
 #include "computational_graph_builder.h"
 #include "interface/tensor/irbuilder.h"

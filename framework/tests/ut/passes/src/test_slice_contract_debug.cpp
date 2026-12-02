@@ -22,7 +22,7 @@
 #include "tilefwk/tilefwk_op.h"
 #include "interface/function/function.h"
 #include "interface/inner/tilefwk.h"
-#include "interface/program/program.h"
+#include "interface/program/tilefwk_program.h"
 #include "interface/configs/config_manager.h"
 #include "passes/pass_mgr/pass_manager.h"
 #include "tilefwk/platform.h"

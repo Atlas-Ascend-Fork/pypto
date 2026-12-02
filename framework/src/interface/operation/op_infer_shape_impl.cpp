@@ -18,7 +18,7 @@
 #include "interface/operation/operation.h"
 #include "interface/operation/operation_impl.h"
 #include "interface/operation/vector/gather_mask_common.h"
-#include "interface/tensor/symbolic_scalar.h"
+#include "interface/tensor/raw_symbolic_scalar.h"
 #include "interface/utils/common.h"
 #include "tilefwk/error_code.h"
 #include "tilefwk/error_code.h"

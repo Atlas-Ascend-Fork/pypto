@@ -16,7 +16,7 @@
 #include "interface/utils/operator_tracer.h"
 #include "interface/operation/operation_common.h"
 #include "interface/function/function.h"
-#include "interface/program/program.h"
+#include "interface/program/tilefwk_program.h"
 #include "interface/configs/config_manager.h"
 #include "tensor_transformation.h"
 #include <algorithm>

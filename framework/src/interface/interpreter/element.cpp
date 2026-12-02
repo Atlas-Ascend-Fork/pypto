@@ -13,8 +13,8 @@
  * \brief
  */
 
-#include "interface/inner/element.h"
-#include "tilefwk/error.h"
+#include "interface/inner/element_convert.h"
+#include "tilefwk/tilefwk_error.h"
 #include "tilefwk/error_code.h"
 
 namespace npu::tile_fwk {

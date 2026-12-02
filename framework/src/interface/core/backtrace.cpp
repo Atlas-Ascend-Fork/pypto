@@ -8,7 +8,7 @@
  * See LICENSE in the root of the software repository for the full text of the License.
  */
 
-#include "core/error.h"
+#include "core/ir_error.h"
 #include "interface/utils/common.h"
 
 #include <cxxabi.h>
@@ -35,11 +35,12 @@ namespace ir {
 
 /// Patterns to filter out from backtraces (internal/infrastructure frames)
 const std::vector<std::string> kFileNameFilter = {
-    "nanobind",     // Python binding layer
-    "__libc_",      // C library internals
-    "include/c++/", // C++ standard library
-    "object.h",     // Python object.h
-    "error.h"       // exception throwing infrastructure
+    "nanobind",           // Python binding layer
+    "__libc_",            // C library internals
+    "include/c++/",       // C++ standard library
+    "object.h",           // Python object.h
+    "error.h",            // exception throwing infrastructure
+    "terminate_handler.h" // fatal signal handler
 };
 
 std::string StackFrame::ToString() const

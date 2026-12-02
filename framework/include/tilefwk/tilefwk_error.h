@@ -9,7 +9,7 @@
  */
 
 /*!
- * \file error.h
+ * \file tilefwk_error.h
  * \brief
  */
 

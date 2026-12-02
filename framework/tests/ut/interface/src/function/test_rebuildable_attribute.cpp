@@ -18,7 +18,7 @@
 #include "gtest/gtest.h"
 #include "interface/function/function.h"
 #include "interface/function/rebuildable_attribute.h"
-#include "interface/program/program.h"
+#include "interface/program/tilefwk_program.h"
 
 using namespace npu::tile_fwk;
 

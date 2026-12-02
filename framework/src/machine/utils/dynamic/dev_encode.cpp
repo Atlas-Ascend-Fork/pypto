@@ -30,7 +30,7 @@
 #include "interface/function/function.h"
 #include "interface/function/rebuildable_attribute.h"
 #include "machine/utils/dynamic/rebuildable_workspace_desc.h"
-#include "interface/program/program.h"
+#include "interface/program/tilefwk_program.h"
 #include "interface/configs/config_manager.h"
 #include "interface/configs/config_manager_ng.h"
 #include "tilefwk/pypto_fwk_log.h"

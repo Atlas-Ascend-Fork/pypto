@@ -21,7 +21,7 @@
 #include "interface/machine/device/tilefwk/aikernel_data.h"
 #include "tilefwk/data_type.h"
 #include "interface/utils/common.h"
-#include "interface/program/program.h"
+#include "interface/program/tilefwk_program.h"
 #include "runtime_utils.h"
 #include "interface/configs/config_manager.h"
 #include "utils/file_utils.h"

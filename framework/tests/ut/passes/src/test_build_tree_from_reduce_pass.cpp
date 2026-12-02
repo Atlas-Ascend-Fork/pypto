@@ -23,7 +23,7 @@
 #include "computational_graph_builder.h"
 #include "interface/configs/config_manager.h"
 #include "interface/configs/config_manager_ng.h"
-#include "interface/program/program.h"
+#include "interface/program/tilefwk_program.h"
 #include "passes/pass_utils/pass_utils.h"
 #include "passes/pass_utils/pass_attr_defs.h"
 #include "passes/tile_graph_pass/graph_optimization/build_tree_from_reduce.h"

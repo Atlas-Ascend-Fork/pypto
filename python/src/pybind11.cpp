@@ -14,9 +14,9 @@
  */
 
 #include "pybind_common.h"
-#include "bindings/bindings.h"
+#include "bindings/tilefwk_bindings.h"
 #include "bindings/pypto_pro/bindings.h"
-#include "bindings/ir/bindings.h"
+#include "bindings/ir/ir_bindings.h"
 
 using namespace npu::tile_fwk;
 

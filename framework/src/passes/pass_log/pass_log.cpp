@@ -22,7 +22,7 @@
 #include "passes/pass_log/pass_log.h"
 
 #include "interface/configs/config_manager.h"
-#include "interface/program/program.h"
+#include "interface/program/tilefwk_program.h"
 #include "utils/file_utils.h"
 #include "utils/host_log/log_manager.h"
 
