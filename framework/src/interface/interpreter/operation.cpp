@@ -231,7 +231,7 @@ uint64_t InterpreterSyncSimChannelKey(const OpSyncQueue& q)
     const uint64_t waitPipe = static_cast<uint64_t>(static_cast<int>(q.trigPipeId_)) & 0xFFULL;
     const uint64_t waitCore = static_cast<uint64_t>(static_cast<int>(q.trigCoreType_)) & 0xFFULL;
     const uint64_t waitAiv = static_cast<uint64_t>(static_cast<int>(q.waitAivCore_)) & 0xFFULL;
-    return id | (waitPipe << 16) | (waitCore << 24) | (waitAiv << 32);
+    return id | (waitPipe << 0x10) | (waitCore << 0x18) | (waitAiv << 0x20);
 }
 
 std::string FormatInterpreterCvSyncSimLogCtx(const OpSyncQueue& q)

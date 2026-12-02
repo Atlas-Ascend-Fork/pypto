@@ -2089,12 +2089,12 @@ static torch::Tensor ConvNchwToNc1hwc0(const torch::Tensor& in, int64_t c1, int6
         for (int64_t g = 0; g < groups; g++) {
             tG.select(1, g)
                 .slice(1, 0, cinPG)
-                .slice(2, 0, s[2])
-                .slice(3, 0, s[3])
+                .slice(0x2, 0, s[0x2])
+                .slice(0x3, 0, s[0x3])
                 .copy_(in.slice(1, g * cinPG, (g + 1) * cinPG));
         }
     } else {
-        t.slice(1, 0, s[1]).slice(2, 0, s[2]).slice(3, 0, s[3]).copy_(in);
+        t.slice(1, 0, s[1]).slice(0x2, 0, s[0x2]).slice(0x3, 0, s[0x3]).copy_(in);
     }
     t = t.view({s[0], c1, c0, hT, wT});
     return t.permute({0, 1, 3, 4, 2});
@@ -2135,7 +2135,7 @@ static torch::Tensor ConvNcdhwToNdc1hwc0(const torch::Tensor& in, int64_t c1, in
         int64_t cinPG = s[1] / groups;
         auto tG = t.view({s[0], s[2], groups, c1pg * c0, s[3], s[4]});
         for (int64_t g = 0; g < groups; g++) {
-            tG.select(2, g).slice(1, 0, cinPG).copy_(in.slice(1, g * cinPG, (g + 1) * cinPG));
+            tG.select(0x2, g).slice(1, 0, cinPG).copy_(in.slice(1, g * cinPG, (g + 1) * cinPG));
         }
     }
     t = t.view({s[0], s[2], c1, c0, s[3], s[4]});
@@ -2158,7 +2158,7 @@ static torch::Tensor ConvNdc1hwc0ToNcdhw(const torch::Tensor& in, int64_t groups
                     break;
                 }
                 out.slice(1, g * chPG + j * c0, g * chPG + j * c0 + validL)
-                    .copy_(tG.select(2, g).slice(2, j * c0, j * c0 + validL));
+                    .copy_(tG.select(0x2, g).slice(0x2, j * c0, j * c0 + validL));
             }
         }
         return out;
@@ -2284,11 +2284,11 @@ static void Conv(const TensorData& out, const TensorData& fmap, const TensorData
     }
     if (param.outFormat == CONV_FMT_NC1HWC0) {
         auto os = tout.second.sizes().vec();
-        r = r.slice(1, 0, os[1] * os[4]).slice(2, 0, os[2]).slice(3, 0, os[3]);
+        r = r.slice(1, 0, os[1] * os[0x4]).slice(0x2, 0, os[0x2]).slice(0x3, 0, os[0x3]);
         tout.second.copy_(ConvNchwToNc1hwc0(r, os[1], os[4], os[2], os[3], param.groups));
     } else if (param.outFormat == CONV_FMT_NDC1HWC0) {
         auto os = tout.second.sizes().vec();
-        r = r.slice(1, 0, os[2] * os[5]).slice(3, 0, os[3]).slice(4, 0, os[4]);
+        r = r.slice(1, 0, os[0x2] * os[0x5]).slice(0x3, 0, os[0x3]).slice(0x4, 0, os[0x4]);
         tout.second.copy_(ConvNcdhwToNdc1hwc0(r, os[2], os[5], param.groups));
     } else {
         tout.second.copy_(r);
@@ -2508,7 +2508,7 @@ static void ConvTransL0C(const TensorData& out, const TensorData& l0c, ConvL0CPa
     int64_t dynW = param.validW;
     int64_t dynN = param.validN;
     int64_t dynD = param.validD;
-    if (param.copyOutMode == 3) {
+    if (param.copyOutMode == 0x3) {
         // dst valid shape may be unclamped for views that overflow storage; derive from the L0C tile
         dynW = param.cutW > 0 ? param.cutW : dynW;
         dynN = tc.size(1);
@@ -2528,7 +2528,7 @@ static void ConvTransL0C(const TensorData& out, const TensorData& l0c, ConvL0CPa
         }
     }
     auto opts = torch::TensorOptions().dtype(torch::kLong);
-    if (param.copyOutMode != 3) {
+    if (param.copyOutMode != 0x3) {
         // NZ2NZ dst tile spans the full c1 * c0 columns; GetValidDataView may have sliced the L0C
         // input to its valid N (group-tail tiles), restore the aligned pad columns as zeros
         int64_t fullN = os[os.size() - 1] * os[os.size() - 4];
@@ -2554,12 +2554,12 @@ static void ConvTransL0C(const TensorData& out, const TensorData& l0c, ConvL0CPa
         // write only the valid region of the (possibly offset) dst view
         if (param.isConv3D != 0) {
             tout.second.slice(1, 0, dynN)
-                .slice(2, 0, dynD)
-                .slice(3, 0, dynH)
-                .slice(4, 0, dynW)
+                .slice(0x2, 0, dynD)
+                .slice(0x3, 0, dynH)
+                .slice(0x4, 0, dynW)
                 .copy_(vals.unsqueeze(1).expand({dynN, dynD, dynH, dynW}));
         } else {
-            tout.second.slice(1, 0, dynN).slice(2, 0, dynH).slice(3, 0, dynW).copy_(vals);
+            tout.second.slice(1, 0, dynN).slice(0x2, 0, dynH).slice(0x3, 0, dynW).copy_(vals);
         }
         ToOperand(tout.second, tout.first, out.dtype);
         return;
@@ -2569,9 +2569,9 @@ static void ConvTransL0C(const TensorData& out, const TensorData& l0c, ConvL0CPa
     int64_t c1 = os[os.size() - 4];
     auto padded = tc.index_select(0, rows).slice(1, 0, c1 * c0).reshape({dynH, dynW, c1, c0}).permute({2, 0, 1, 3});
     if (param.isConv3D != 0) {
-        r.slice(2, 0, c1).slice(3, 0, dynH).slice(4, 0, dynW).copy_(padded.unsqueeze(0).unsqueeze(0));
+        r.slice(0x2, 0, c1).slice(0x3, 0, dynH).slice(0x4, 0, dynW).copy_(padded.unsqueeze(0).unsqueeze(0));
     } else {
-        r.slice(1, 0, c1).slice(2, 0, dynH).slice(3, 0, dynW).copy_(padded);
+        r.slice(1, 0, c1).slice(0x2, 0, dynH).slice(0x3, 0, dynW).copy_(padded);
     }
     tout.second.copy_(r);
     ToOperand(tout.second, tout.first, out.dtype);
@@ -4236,11 +4236,11 @@ static uint8_t EncodeE6M2(float maxAbs)
         mantBits = 0;
         biasedExp += 1;
     }
-    if (biasedExp > 0x3F || (biasedExp == 0x3F && mantBits == 3)) {
+    if (biasedExp > 0x3F || (biasedExp == 0x3F && mantBits == 0x3)) {
         biasedExp = 0x3F;
         mantBits = 0x2; // 0xFF is NaN in e6m2; saturate to max finite
     }
-    return static_cast<uint8_t>((biasedExp << 2) | mantBits);
+    return static_cast<uint8_t>((biasedExp << 0x2) | mantBits);
 }
 
 static float DecodeE6M2(uint8_t code)
@@ -4304,7 +4304,7 @@ static QuantHiF4Shapes BuildQuantHiF4Shapes(const torch::Tensor& input, DataType
     ASSERT(CalculatorErrorScene::QUANTHIF4_RANK_INVALID, normalizedAxis == rank - 1)
         << "QuantHiF4 interpreter only supports the last axis. Current axis: " << axis << ", input rank: " << rank;
     shapes.cols = shapes.quantShape.back();
-    ASSERT(CalculatorErrorScene::QUANTHIF4_RANK_INVALID, shapes.cols % 2 == 0)
+    ASSERT(CalculatorErrorScene::QUANTHIF4_RANK_INVALID, shapes.cols % 0x2 == 0)
         << "QuantHiF4 requires an even valid last dimension. Current last dim: " << shapes.cols;
     shapes.totalElem = input.numel();
 
@@ -4403,7 +4403,7 @@ static void QuantHiF4(const TensorData& out, const TensorData& exp, const Tensor
     auto tout = From(out);
     auto texp = From(exp);
     auto input = From(self).second.to(torch::kFloat32).contiguous();
-    ASSERT(CalculatorErrorScene::QUANTHIF4_RANK_INVALID, input.dim() >= 1 && input.dim() <= 4)
+    ASSERT(CalculatorErrorScene::QUANTHIF4_RANK_INVALID, input.dim() >= 1 && input.dim() <= 0x4)
         << "QuantHiF4 supports 1D to 4D input.";
     ASSERT(CalculatorErrorScene::QUANTHIF4_RANK_INVALID, self.dtype == DT_BF16) << "QuantHiF4 requires BF16 input.";
     ASSERT(CalculatorErrorScene::QUANTHIF4_RANK_INVALID, scaleAlg == 0 || scaleAlg == 1)

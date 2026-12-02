@@ -97,7 +97,7 @@ void ExecuteOpConv(ExecuteOperationContext* ctx)
     ASSERT(ExecuteOperationScene::CTX_OP_NULL, ctx->op != nullptr);
     ASSERT(ExecuteOperationScene::CTX_OUTPUT_COUNT_MISMATCH, ctx->ooperandInplaceDataViewList->size() == 1);
     ASSERT(ExecuteOperationScene::CTX_INPUT_COUNT_MISMATCH,
-           ctx->ioperandDataViewList->size() == 2 || ctx->ioperandDataViewList->size() == 3);
+           ctx->ioperandDataViewList->size() == 0x2 || ctx->ioperandDataViewList->size() == 0x3);
     auto ret = ctx->ooperandInplaceDataViewList->at(0);
     auto fmap = ctx->ioperandDataViewList->at(0);
     auto weight = ctx->ioperandDataViewList->at(1);
@@ -119,11 +119,11 @@ void ExecuteOpConv(ExecuteOperationContext* ctx)
                          (is3d ? Conv::CONV3D_PAD_ATTR_DEFAULT_LIST : Conv::CONV2D_PAD_ATTR_DEFAULT_LIST);
     if (op->HasAttr(Conv::CONV_ORI_WEIGHT_SHAPE_ATTR)) {
         auto weightShape = op->GetVectorIntAttribute(Conv::CONV_ORI_WEIGHT_SHAPE_ATTR);
-        if (weightShape.size() == 3) {
+        if (weightShape.size() == 0x3) {
             param.kernelSize = {1, weightShape[2]};
-        } else if (weightShape.size() == 4) {
+        } else if (weightShape.size() == 0x4) {
             param.kernelSize = {weightShape[2], weightShape[3]};
-        } else if (weightShape.size() == 5) {
+        } else if (weightShape.size() == 0x5) {
             param.kernelSize = {weightShape[2], weightShape[3], weightShape[4]};
         }
     }
@@ -169,7 +169,7 @@ int64_t GetFractalZInputHW(const Operation* op, const LogicalTensorDataPtr& self
     }
     // InferParamIndex rewrites transDataOffset into runtime params, so the H/W pair stops being concrete.
     // The tmp tile size still carries it: tmp = N * C * H * W + alignUp(H * W * C0).
-    if (op->GetOOperands().size() < 2 || op->GetOOperands()[1]->GetShape().empty()) {
+    if (op->GetOOperands().size() < 0x2 || op->GetOOperands()[1]->GetShape().empty()) {
         return 0;
     }
     int64_t tmpSize = op->GetOOperands()[1]->GetShape()[0];
@@ -254,7 +254,7 @@ void ExecuteOpTransData(ExecuteOperationContext* ctx)
         calc::Permute(ncdhw, self, {0, 2, 1, 3, 4});
         calc::FormatTransConv(ret, ncdhw, srcFmt, dstFmt, group);
     } else if (outputIsNdchw) {
-        if (ret->GetShape().size() == 4) {
+        if (ret->GetShape().size() == 0x4) {
             calc::FormatTransConv(ret, self, srcFmt, FMT_ND, group);
         } else {
             auto ndchwShape = ret->GetShape();
@@ -369,8 +369,8 @@ void ExecuteOpTransFormatL0C(ExecuteOperationContext* ctx)
     param.validN = l0cValidN;
     const auto& validShape = ret->GetValidShape();
     if (param.copyOutMode == static_cast<int64_t>(Conv::CopyOutMode::COPY_MOD_NZ2DN)) {
-        param.validD = (param.isConv3D != 0 && validShape.size() >= 3) ? validShape[2] : 1;
-        param.validH = validShape.size() >= 2 ? validShape[validShape.size() - 2] : 1;
+        param.validD = (param.isConv3D != 0 && validShape.size() >= 0x3) ? validShape[0x2] : 1;
+        param.validH = validShape.size() >= 0x2 ? validShape[validShape.size() - 0x2] : 1;
         param.validW = validShape.size() >= 1 ? validShape[validShape.size() - 1] : 1;
         // Merged graph: the op writes the res tensor through a CopyOpAttribute "toOffset" view.
         // The dst region is one L0 copy-out tile: [1(batch), validN, (1(d),) m/w, w]; deriving it from the
@@ -408,9 +408,9 @@ void ExecuteOpTransFormatL0C(ExecuteOperationContext* ctx)
             ret = std::make_shared<LogicalTensorData>(ret->GetData(), regionShape, toOffset);
         }
     } else {
-        param.validD = (param.isConv3D != 0 && validShape.size() >= 4) ? validShape[validShape.size() - 4] : 1;
-        param.validH = validShape.size() >= 3 ? validShape[validShape.size() - 3] : 1;
-        param.validW = validShape.size() >= 2 ? validShape[validShape.size() - 2] : 1;
+        param.validD = (param.isConv3D != 0 && validShape.size() >= 0x4) ? validShape[validShape.size() - 0x4] : 1;
+        param.validH = validShape.size() >= 0x3 ? validShape[validShape.size() - 0x3] : 1;
+        param.validW = validShape.size() >= 0x2 ? validShape[validShape.size() - 0x2] : 1;
     }
     calc::ConvTransL0C(ret, l0c, param);
 }

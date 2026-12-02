@@ -98,7 +98,7 @@ float DecodeFp8E6M2(uint8_t x)
     }
     const int expBits = (static_cast<int>(x) >> 2) & 0x3F;
     const int mantBits = static_cast<int>(x) & 0x3;
-    return (1.0f + static_cast<float>(mantBits) * 0.25f) * std::pow(2.0f, static_cast<float>(expBits - 48));
+    return (1.0f + static_cast<float>(mantBits) * 0.25f) * std::pow(2.0f, static_cast<float>(expBits - 0x30));
 }
 
 float DecodeHf8(uint8_t x)

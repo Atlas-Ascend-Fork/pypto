@@ -22,6 +22,7 @@ namespace {
 
 constexpr int64_t FMT_ND = 0;
 constexpr int64_t FMT_NC1HWC0 = 2;
+constexpr int64_t FMT_NDC1HWC0 = 3;
 constexpr int64_t FMT_FRACTAL_Z = 4;
 
 ConvParam MakeConv2DParam(const std::vector<int64_t>& strides, const std::vector<int64_t>& paddings,
@@ -535,6 +536,150 @@ TEST_F(TorchAdaptorTest, ConvND3D)
     param.isConv3D = 1;
     calc::Conv(out, fmap, weight, nullptr, param);
     ASSERT_ALLCLOSE(out, golden);
+}
+
+TEST_F(TorchAdaptorTest, FormatTransConvNc1hwc0Groups)
+{
+    // ND -> NC1HWC0 with group=2: block (g, j) holds group g's channels [j * C0, ...), so
+    // group 1's channels land in c1 block 1 (a plain contiguous copy would put them in block 0).
+    // self [1, 4, 2, 2]: value = c * 100 + h * 10 + w + 1
+    std::vector<float> sdata(16);
+    for (int c = 0; c < 4; c++) {
+        for (int h = 0; h < 2; h++) {
+            for (int w = 0; w < 2; w++) {
+                sdata[c * 4 + h * 2 + w] = static_cast<float>(c * 100 + h * 10 + w + 1);
+            }
+        }
+    }
+    auto self = makeTensorData(DT_FP32, {1, 4, 2, 2}, sdata);
+    auto out5d = makeTensorData(DT_FP32, {1, 2, 2, 2, 16}, std::vector<float>(128, 0.0f));
+    calc::FormatTransConv(out5d, self, FMT_ND, FMT_NC1HWC0, 2);
+    // out[0, g, h, w, c0] = self[0, g * 2 + c0, h, w] for c0 < 2 else 0 (pad);
+    // flat idx = ((g * 2 + h) * 2 + w) * 16 + c0
+    ASSERT_EQ(out5d->Get<float>(0), 1.0f);     // g=0 h=0 w=0 c0=0 -> ch0
+    ASSERT_EQ(out5d->Get<float>(1), 101.0f);   // g=0 h=0 w=0 c0=1 -> ch1
+    ASSERT_EQ(out5d->Get<float>(2), 0.0f);     // c0=2 -> pad
+    ASSERT_EQ(out5d->Get<float>(15), 0.0f);    // c0=15 -> pad
+    ASSERT_EQ(out5d->Get<float>(16), 2.0f);    // g=0 h=0 w=1 -> ch0
+    ASSERT_EQ(out5d->Get<float>(32), 11.0f);   // g=0 h=1 w=0 -> ch0
+    ASSERT_EQ(out5d->Get<float>(33), 111.0f);  // g=0 h=1 w=0 c0=1 -> ch1
+    ASSERT_EQ(out5d->Get<float>(64), 201.0f);  // g=1 h=0 w=0 c0=0 -> ch2
+    ASSERT_EQ(out5d->Get<float>(65), 301.0f);  // g=1 h=0 w=0 c0=1 -> ch3
+    ASSERT_EQ(out5d->Get<float>(112), 212.0f); // g=1 h=1 w=1 c0=0 -> ch2
+    ASSERT_EQ(out5d->Get<float>(113), 312.0f); // g=1 h=1 w=1 c0=1 -> ch3
+}
+
+TEST_F(TorchAdaptorTest, ConvND3DNdc1hwc0)
+{
+    // conv3d ND -> NDC1HWC0 out (group=1): fmap [1, 2, 1, 2, 2] all 1.0, weight [4, 2, 1, 1, 1]
+    // all 1.0 -> ND result all 2.0, stored as out [N=1, D=1, c1=1, H=2, W=2, c0=16]: channels
+    // 0..3 occupy c0 slots 0..3, the remaining slots are zero padding
+    auto fmap = makeTensorData(DT_FP32, {1, 2, 1, 2, 2}, 1.0f);
+    auto weight = makeTensorData(DT_FP32, {4, 2, 1, 1, 1}, 1.0f);
+    auto out = makeTensorData(DT_FP32, {1, 1, 1, 2, 2, 16}, std::vector<float>(64, 0.0f));
+    ConvParam param;
+    param.strides = {1, 1, 1};
+    param.paddings = {0, 0, 0, 0, 0, 0};
+    param.dilations = {1, 1, 1};
+    param.kernelSize = {1, 1, 1};
+    param.groups = 1;
+    param.isConv3D = 1;
+    param.outFormat = FMT_NDC1HWC0;
+    calc::Conv(out, fmap, weight, nullptr, param);
+    // out[0, 0, 0, h, w, c0] = 2.0 for c0 < 4 else 0; flat idx = (h * 2 + w) * 16 + c0
+    ASSERT_EQ(out->Get<float>(0), 2.0f);  // h=0 w=0 c0=0
+    ASSERT_EQ(out->Get<float>(3), 2.0f);  // c0=3 last valid channel
+    ASSERT_EQ(out->Get<float>(4), 0.0f);  // c0=4 -> pad
+    ASSERT_EQ(out->Get<float>(16), 2.0f); // h=0 w=1 c0=0
+    ASSERT_EQ(out->Get<float>(32), 2.0f); // h=1 w=0 c0=0
+    ASSERT_EQ(out->Get<float>(63), 0.0f); // h=1 w=1 c0=15 -> pad
+}
+
+TEST_F(TorchAdaptorTest, ConvND3DNdc1hwc0Groups)
+{
+    // conv3d ND -> NDC1HWC0 out with groups=2 (one input channel per group): fmap [1, 2, 1, 2, 2]
+    // ch0 = 1.0 / ch1 = 3.0, weight [2, 1, 1, 1, 1] all 1.0 -> ND result ch0 = 1.0, ch1 = 3.0,
+    // stored as out [N=1, D=1, c1=2, H=2, W=2, c0=16]. Locks in the current group copy behavior:
+    // each group's single channel is replicated across all c0 slots of its c1 block
+    std::vector<float> fmapData(1 * 2 * 1 * 2 * 2, 1.0f);
+    for (int i = 4; i < 8; i++) {
+        fmapData[i] = 3.0f; // channel 1
+    }
+    auto fmap = makeTensorData(DT_FP32, {1, 2, 1, 2, 2}, fmapData);
+    auto weight = makeTensorData(DT_FP32, {2, 1, 1, 1, 1}, 1.0f);
+    auto out = makeTensorData(DT_FP32, {1, 1, 2, 2, 2, 16}, std::vector<float>(128, 0.0f));
+    ConvParam param;
+    param.strides = {1, 1, 1};
+    param.paddings = {0, 0, 0, 0, 0, 0};
+    param.dilations = {1, 1, 1};
+    param.kernelSize = {1, 1, 1};
+    param.groups = 2;
+    param.isConv3D = 1;
+    param.outFormat = FMT_NDC1HWC0;
+    calc::Conv(out, fmap, weight, nullptr, param);
+    // out[0, 0, g, h, w, c0] = 1.0 (g=0) / 3.0 (g=1) for every c0; flat idx = ((g * 2 + h) * 2 + w) * 16 + c0
+    ASSERT_EQ(out->Get<float>(0), 1.0f);   // g=0 c0=0
+    ASSERT_EQ(out->Get<float>(15), 1.0f);  // g=0 c0=15 (replicated)
+    ASSERT_EQ(out->Get<float>(48), 1.0f);  // g=0 h=1 w=1 c0=0
+    ASSERT_EQ(out->Get<float>(64), 3.0f);  // g=1 h=0 w=0 c0=0
+    ASSERT_EQ(out->Get<float>(79), 3.0f);  // g=1 c0=15 (replicated)
+    ASSERT_EQ(out->Get<float>(127), 3.0f); // g=1 h=1 w=1 c0=15
+}
+
+TEST_F(TorchAdaptorTest, FormatTransConvNdc1hwc0Groups)
+{
+    // NDC1HWC0 -> ND with group=2 (chPG = 1): out channel g gathers c0 slot 0 of c1 block g.
+    // self [N=1, D=1, c1=2, H=2, W=2, c0=16]: value = c1 * 1000 + h * 100 + w * 10 + c0 + 1
+    std::vector<float> sdata(128);
+    for (int c1 = 0; c1 < 2; c1++) {
+        for (int h = 0; h < 2; h++) {
+            for (int w = 0; w < 2; w++) {
+                for (int c0 = 0; c0 < 16; c0++) {
+                    sdata[((c1 * 2 + h) * 2 + w) * 16 + c0] = static_cast<float>(c1 * 1000 + h * 100 + w * 10 + c0 + 1);
+                }
+            }
+        }
+    }
+    auto self = makeTensorData(DT_FP32, {1, 1, 2, 2, 2, 16}, sdata);
+    auto out = makeTensorData(DT_FP32, {1, 2, 1, 2, 2}, std::vector<float>(8, 0.0f));
+    calc::FormatTransConv(out, self, FMT_NDC1HWC0, FMT_ND, 2);
+    // out[0, c, 0, h, w] = self[0, 0, c, h, w, 0]; flat idx = c * 4 + h * 2 + w
+    ASSERT_EQ(out->Get<float>(0), 1.0f);    // c=0 h=0 w=0
+    ASSERT_EQ(out->Get<float>(1), 11.0f);   // c=0 h=0 w=1
+    ASSERT_EQ(out->Get<float>(2), 101.0f);  // c=0 h=1 w=0
+    ASSERT_EQ(out->Get<float>(3), 111.0f);  // c=0 h=1 w=1
+    ASSERT_EQ(out->Get<float>(4), 1001.0f); // c=1 h=0 w=0
+    ASSERT_EQ(out->Get<float>(5), 1011.0f); // c=1 h=0 w=1
+    ASSERT_EQ(out->Get<float>(6), 1101.0f); // c=1 h=1 w=0
+    ASSERT_EQ(out->Get<float>(7), 1111.0f); // c=1 h=1 w=1
+}
+
+TEST_F(TorchAdaptorTest, ConvTransL0CNz2DN3D)
+{
+    // 3D NZ2DN copy-out: l0c tile [4, 8] (M = h(2) * cutW(2), N = 8), dst ND view
+    // [N=1, C=4, D=1, H=2, W=2]: dynN derives from the l0c N (8) and clamps to the dst C (4),
+    // dynD = 1 per tile; out[0, n, 0, h, w] = l0c[h * cutW + w, n]
+    std::vector<float> cData(4 * 8, 0.0f);
+    for (int m = 0; m < 4; m++) {
+        for (int n = 0; n < 8; n++) {
+            cData[m * 8 + n] = static_cast<float>(m * 10 + n + 1);
+        }
+    }
+    auto l0c = makeTensorData(DT_FP32, {4, 8}, cData);
+    auto out = makeTensorData(DT_FP32, {1, 4, 1, 2, 2}, std::vector<float>(16, 0.0f));
+    ConvL0CParam param;
+    param.copyOutMode = 3;
+    param.isConv3D = 1;
+    param.cutW = 2;
+    calc::ConvTransL0C(out, l0c, param);
+    // flat idx = n * 4 + h * 2 + w
+    ASSERT_EQ(out->Get<float>(0), 1.0f);   // n=0 h=0 w=0 -> m=0
+    ASSERT_EQ(out->Get<float>(1), 11.0f);  // n=0 h=0 w=1 -> m=1
+    ASSERT_EQ(out->Get<float>(2), 21.0f);  // n=0 h=1 w=0 -> m=2
+    ASSERT_EQ(out->Get<float>(3), 31.0f);  // n=0 h=1 w=1 -> m=3
+    ASSERT_EQ(out->Get<float>(4), 2.0f);   // n=1 h=0 w=0 -> l0c[0, 1]
+    ASSERT_EQ(out->Get<float>(14), 24.0f); // n=3 h=1 w=0 -> l0c[2, 3]
+    ASSERT_EQ(out->Get<float>(15), 34.0f); // n=3 h=1 w=1 -> l0c[3, 3]
 }
 
 TEST_F(TorchAdaptorTest, ConvBiasPadDebug)
