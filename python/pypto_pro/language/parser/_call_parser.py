@@ -448,7 +448,7 @@ class CallParserMixin:
     # survivors are exactly the ops that lower to a scalar expression or a loop
     # bound and emit no pipe, buffer or section work of their own.
     _VF_SCALAR_PL_OPS: frozenset[str] = frozenset(
-        {"range", "min", "max", "const", "scalar_abs", "ceil", "floor", "ceildiv"}
+        {"range", "min", "max", "const", "astype", "scalar_abs", "ceil", "floor", "ceildiv"}
     )
 
     # Tile-group cursor accessors emit scalar work that must stay outside VEC_SCOPE.
@@ -852,7 +852,7 @@ class CallParserMixin:
             raise NotSupported(
                 f"Operation 'pl.{op_name}' is not supported inside @pl.vector_function",
                 hint="VF bodies support vf.* operations, pl.range, and scalar "
-                "pl.min/pl.max/pl.const/pl.scalar_abs/pl.ceil/pl.floor/pl.ceildiv. "
+                "pl.min/pl.max/pl.const/pl.astype/pl.scalar_abs/pl.ceil/pl.floor/pl.ceildiv. "
                 "Move other pl.* operations outside the vector function and pass their results as arguments.",
             )
 

@@ -91,6 +91,10 @@ VF bodies, with VF-specific restrictions: pl.range bounds in [0, 65535], no
   53. nested for with INT32 outer/inner slots fed by INT16/UINT16 values
   54. an if wrapping a for whose narrow loop carry feeds the mask
   55. a for wrapping an if with branch-local stores
+  56. a scalar pl.astype chain inside a VF body (FP32 -> INT32 -> FP32)
+      used directly as a vf.muls argument
+  57. pl.astype on the VF loop counter and kernel scalar arguments
+      (UINT16 -> INT32 offset, INT64 -> FP32 factor, FP32 -> INT32 mask length)
 
 Requires an Ascend 950 (3510) device; skips otherwise.
 """
@@ -4538,3 +4542,95 @@ def test_vf_addr_reg_u64_load_store():
     _addr_reg_u64_kernel[None, 1](x, y)
     torch.npu.synchronize()
     torch.testing.assert_close(y.view(torch.int64).cpu(), x.view(torch.int64).cpu(), rtol=0, atol=0)
+
+
+@pl.vector_function
+def _scalar_astype_chain_vf(src, dst, alpha):
+    preg = vf.create_mask(pattern=pl.MaskPattern.ALL, dtype=pl.DT_FP32)
+    reg = vf.load_align(src, 0)
+    # Runtime FP32 -> INT32 (truncation) -> FP32, used directly as a vf argument.
+    reg = vf.muls(reg, pl.astype(pl.astype(alpha, pl.DT_INT32), pl.DT_FP32), preg)
+    vf.store_align(dst, reg, preg, 0)
+
+
+@pl.jit(auto_mutex=True)
+def _scalar_astype_chain_kernel(
+    x: pl.Tensor[[1, BLOCK], pl.DT_FP32],
+    y: pl.Tensor[[1, BLOCK], pl.DT_FP32],
+    alpha: pl.DT_FP32,
+):
+    tile_type = pl.TileType(shape=[1, BLOCK], dtype=pl.DT_FP32, target_memory=pl.MemorySpace.Vec)
+    inputs = pl.make_tile_group(type=tile_type, addrs=[0], mutex_ids=[0])
+    outputs = pl.make_tile_group(type=tile_type, addrs=[512], mutex_ids=[1])
+    with pl.section_vector():
+        src = inputs.next()
+        dst = outputs.next()
+        pl.load(src, x, [0, 0])
+        _scalar_astype_chain_vf(src, dst, alpha)
+        pl.store(y, dst, [0, 0])
+
+
+@pytest.mark.soc("950", "960")
+def test_scalar_astype_cast_chain_in_vector_function():
+    if not _check_npu():
+        return
+    device = _device()
+    x = torch.arange(BLOCK, dtype=torch.float32).reshape(1, BLOCK).to(device)
+    y = torch.empty([1, BLOCK], device=device, dtype=torch.float32)
+    # 2.9 truncates to 2 when cast to INT32, so the factor must be 2.0.
+    _scalar_astype_chain_kernel[None, 1](x, y, 2.9)
+    torch.npu.synchronize()
+    torch.testing.assert_close(y.cpu(), x.cpu() * 2.0, rtol=0, atol=0)
+
+
+@pl.vector_function
+def _scalar_astype_loop_vf(src, dst, count, scale, alpha):
+    for offset in pl.range(0, count, BLOCK):
+        # The VF loop counter is UINT16 in the body: cast it to INT32 for the
+        # element offset of the aligned load/store.
+        idx = pl.astype(offset, pl.DT_INT32)
+        # An INT64 kernel scalar becomes the FP32 vf.muls factor.
+        factor = pl.astype(scale, pl.DT_FP32)
+        # A runtime FP32 scalar becomes the INT32 mask length (truncation).
+        active = pl.astype(alpha, pl.DT_INT32)
+        mask = vf.update_mask(active, dtype=pl.DT_FP32)
+        reg = vf.load_align(src, idx)
+        reg = vf.muls(reg, factor, mask)
+        vf.store_align(dst, reg, mask, idx)
+
+
+@pl.jit(auto_mutex=True)
+def _scalar_astype_loop_kernel(
+    x: pl.Tensor[[1, N], pl.DT_FP32],
+    y: pl.Tensor[[1, N], pl.DT_FP32],
+    count: pl.DT_INT64,
+    scale: pl.DT_INT64,
+    alpha: pl.DT_FP32,
+):
+    tile_type = pl.TileType(shape=[1, N], dtype=pl.DT_FP32, target_memory=pl.MemorySpace.Vec)
+    inputs = pl.make_tile_group(type=tile_type, addrs=[0], mutex_ids=[0])
+    outputs = pl.make_tile_group(type=tile_type, addrs=[512], mutex_ids=[1])
+    with pl.section_vector():
+        src = inputs.next()
+        dst = outputs.next()
+        pl.load(src, x, [0, 0])
+        pl.load(dst, y, [0, 0])
+        _scalar_astype_loop_vf(src, dst, count, scale, alpha)
+        pl.store(y, dst, [0, 0])
+
+
+@pytest.mark.soc("950", "960")
+def test_scalar_astype_loop_and_kernel_scalars_in_vector_function():
+    if not _check_npu():
+        return
+    device = _device()
+    x = _input(device)
+    y = torch.full((1, N), SENTINEL, device=device)
+    # alpha=48.75 truncates to 48 active lanes in each 64-lane block.
+    _scalar_astype_loop_kernel[None, 1](x, y, N, 3, 48.75)
+    torch.npu.synchronize()
+
+    expected = torch.full((1, N), SENTINEL)
+    expected[:, 0:48] = x.cpu()[:, 0:48] * 3.0
+    expected[:, BLOCK:BLOCK + 48] = x.cpu()[:, BLOCK:BLOCK + 48] * 3.0
+    torch.testing.assert_close(y.cpu(), expected, rtol=0, atol=0)

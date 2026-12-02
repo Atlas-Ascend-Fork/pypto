@@ -1624,6 +1624,49 @@ TEST(BackendCCEVFOpsTest, EmitsB64DivReduceAndReluSequences)
                  {src64a, mask64}, zeroing, "dst64");
 }
 
+TEST(BackendCCEVFOpsTest, EmitsB64DivLargeDivisorBypass)
+{
+    CapturingCCECodegen codegen(ir::SectionKind::Vector);
+    auto dst64 = MakeRegVar("dst64", ir::DataType::INT64);
+    auto src64a = MakeRegVar("src64a", ir::DataType::INT64);
+    auto src64b = MakeRegVar("src64b", ir::DataType::INT64);
+    auto dstu64 = MakeRegVar("dstu64", ir::DataType::UINT64);
+    auto srcu64a = MakeRegVar("srcu64a", ir::DataType::UINT64);
+    auto srcu64b = MakeRegVar("srcu64b", ir::DataType::UINT64);
+    auto mask64 = MakeMaskVar("mask64", ir::DataType::UINT64);
+
+    const Kwargs zeroing = {{"mode", EnumValue(ir::MergeMode::ZEROING)}};
+
+    // Signed b64 div: |divisor| >= 2^63 is only INT64_MIN. The large-divisor
+    // mask is derived from the abs hi half, those lanes are excluded from the
+    // f32-Newton work mask, and the precomputed 0/1 quotient is applied by the
+    // final sign-agnostic bypass select.
+    auto signedDiv = Invoke(codegen, VF_DIV, {src64a, src64b, mask64}, zeroing, "dst64");
+    ExpectContains(signedDiv, {"vcmp_lt(dst64_div_u1m, (RegTensor<int32_t>&)dst64_div_abs1_hi",
+                               "vsel((RegTensor<uint32_t>&)dst64_div_q_lo, (RegTensor<uint32_t>&)dst64_div_c1_lo, "
+                               "(RegTensor<uint32_t>&)dst64_div_z_lo, dst64_div_cdm",
+                               "vcmp_ge(dst64_div_nlm, (RegTensor<int32_t>&)dst64_div_abs1_hi",
+                               "pand(dst64_div_wm, dst64_div_wm, dst64_div_nlm",
+                               "vsel((RegTensor<uint32_t>&)dst64_div_t6_lo, (RegTensor<uint32_t>&)dst64_div_q_lo, "
+                               "(RegTensor<uint32_t>&)dst64_div_t6_lo, dst64_div_u1m"});
+    // The signed path keeps q = 1 only for |src0| >= |src1|; the unsigned
+    // two-step compare (q = 0 for src0 < src1) must not be emitted for it.
+    EXPECT_EQ(signedDiv.find("vsel((RegTensor<uint32_t>&)dst64_div_q_lo, (RegTensor<uint32_t>&)dst64_div_z_lo, "
+                             "(RegTensor<uint32_t>&)dst64_div_c1_lo, dst64_div_cdm"),
+              std::string::npos);
+
+    // Unsigned b64 div keeps the two-step quotient (>= -> 1, < -> 0) and the
+    // divisor hi-half large test.
+    auto unsignedDiv = Invoke(codegen, VF_DIV, {srcu64a, srcu64b, mask64}, zeroing, "dstu64");
+    ExpectContains(unsignedDiv, {"vcmp_lt(dstu64_div_u1m, (RegTensor<int32_t>&)dstu64_div_s1_hi",
+                                 "vcmp_ge(dstu64_div_nlm, (RegTensor<int32_t>&)dstu64_div_s1_hi",
+                                 "pand(dstu64_div_wm, dstu64_div_nzm, dstu64_div_nlm",
+                                 "vsel((RegTensor<uint32_t>&)dstu64_div_q_lo, (RegTensor<uint32_t>&)dstu64_div_z_lo, "
+                                 "(RegTensor<uint32_t>&)dstu64_div_c1_lo, dstu64_div_cdm",
+                                 "vsel((RegTensor<uint32_t>&)dstu64_div_t6_lo, (RegTensor<uint32_t>&)dstu64_div_q_lo, "
+                                 "(RegTensor<uint32_t>&)dstu64_div_t6_lo, dstu64_div_u1m"});
+}
+
 // ============================================================================
 // B64 select / compare / interleave / abs_sub / full / move emulation
 // sequences (INT64 lowering).

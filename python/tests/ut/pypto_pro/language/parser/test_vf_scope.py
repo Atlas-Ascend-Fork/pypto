@@ -179,6 +179,26 @@ def test_scalar_operations_remain_valid_in_vector_function():
     _check_ir_snapshot(str(func), "test_scalar_operations_remain_valid_in_vector_function")
 
 
+def test_scalar_astype_remains_valid_in_vector_function():
+    func = _parse_body(
+        "wide = pl.astype(n, pl.DT_INT32)\nnarrow = pl.astype(wide + 1, pl.DT_UINT16)",
+        vector_function=True,
+    )
+    # The runtime expression `wide + 1` gets its own materialized Add statement,
+    # so collect every Cast instead of assuming one statement per source line.
+    casts = [
+        stmt.value
+        for stmt in func.body.stmts
+        if isinstance(stmt, ir.AssignStmt) and isinstance(stmt.value, ir.Cast)
+    ]
+    assert [cast.type.dtype for cast in casts] == [ir.DataType.INT32, ir.DataType.UINT16]
+
+
+def test_scalar_astype_rejects_storage_only_dtype_in_vector_function():
+    with pytest.raises(NotSupported, match="storage-only"):
+        _parse_body("value = pl.astype(n, pl.DT_FP8E4M3FN)", vector_function=True)
+
+
 def test_vf_range_and_constants_remain_valid():
     func = _parse_body(
         textwrap.dedent("""\
