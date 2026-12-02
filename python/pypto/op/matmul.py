@@ -449,7 +449,7 @@ def __validate_bias(input_tensor, extend_params) -> None:
             raise PyptoError(
                 0xF00003,
                 RuntimeError(
-                    "Bias tensor dimension mismatch for 4D. Expect bias_dim equals to 2, "
+                    "Bias tensor dimension mismatch for 4D. Expect bias_dim to equal 2, "
                     f"got input_dim: {input_dim}, bias_dim: {bias_dim}."
                 ),
             )
@@ -482,7 +482,7 @@ def __validate_inputs(input_tensor1, input_tensor2, out_dtype, optional_param, i
     input1_dtype = input_tensor1.GetDataType()
     input2_dtype = input_tensor2.GetDataType()
     if is_out_nz:
-        raise PyptoError(0xF00002, ValueError("Output tensor do not support NZ currently."))
+        raise PyptoError(0xF00002, ValueError("Output tensor does not support NZ currently."))
     if (input1_dtype == pypto_impl.DataType.DT_HF8 or input2_dtype == pypto_impl.DataType.DT_HF8) and __is_a2a3_arch():
         raise PyptoError(
             0xF00002,
@@ -597,7 +597,7 @@ def __validate_scaled_inputs(input_tensor1, input_tensor2, input_scale1, input_s
         raise PyptoError(
             0xF00003,
             RuntimeError(
-                "Tensor dimension mismatch. Expect scale_a_dim == scale_b_dim and both equal to input_dim + 1 "
+                "Tensor dimension mismatch. Expect scale_a_dim == scale_b_dim and both equal input_dim + 1 "
                 f"({expected_scale_dim}), "
                 f"got scale_a_dim: {scale_a_dim}, scale_b_dim: {scale_b_dim}."
             ),
@@ -633,7 +633,7 @@ def __validate_scaled_shape(input_tensor1, input_tensor2, input_scale1, input_sc
                 0xF00003,
                 RuntimeError(
                     f"Scale batch dimension mismatch at axis {batch_idx}. Expected scale_a batch dimension to "
-                    f"equal paired mat_a batch dimension {input_shape[batch_idx]}, got {scale1_shape[batch_idx]}."
+                    f"equal the paired mat_a batch dimension {input_shape[batch_idx]}, got {scale1_shape[batch_idx]}."
                 ),
             )
         if scale2_shape[batch_idx] != other_shape[batch_idx]:
@@ -641,7 +641,7 @@ def __validate_scaled_shape(input_tensor1, input_tensor2, input_scale1, input_sc
                 0xF00003,
                 RuntimeError(
                     f"Scale batch dimension mismatch at axis {batch_idx}. Expected scale_b batch dimension to "
-                    f"equal paired mat_b batch dimension {other_shape[batch_idx]}, got {scale2_shape[batch_idx]}."
+                    f"equal the paired mat_b batch dimension {other_shape[batch_idx]}, got {scale2_shape[batch_idx]}."
                 ),
             )
     m_scale_dim, k_a_scale0_dim, k_a_scale1_dim = (
@@ -714,7 +714,8 @@ def __validate_scale_k_alignment(ka_dim, k_a_scale0_dim, align_64):
         raise PyptoError(
             0xF00003,
             RuntimeError(
-                "Input tensor K-dimension does not match expect scale K-dimension size. Scale K != ceil(input K, 64)."
+                "Input tensor K-dimension does not match expected scale K-dimension size. "
+                "Scale K != ceil(input K, 64). "
                 f"input tensor K: {ka_dim}, scale K: {k_a_scale0_dim}"
             ),
         )

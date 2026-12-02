@@ -855,7 +855,7 @@ void CheckLiteNPUMatmulParam(const Tensor& operand1, const Tensor& operand2, con
 Status CheckMatmulOperands(DataType outType, const Tensor& operand1, const Tensor& operand2,
                            const MatmulAttrParam& attrParam, const MatmulExtendParam& param = {})
 {
-    MATMUL_LOGD("Begin Matmul Operand Legality Check.\n");
+    MATMUL_LOGD("Begin Matmul Operand Legality Check.");
     CheckNullptr(operand1, operand2);
     if (IsLiteNPU(Platform::Instance().GetSoc().GetNPUArch())) {
         CheckLiteNPUMatmulParam(operand1, operand2, attrParam, param);
@@ -888,7 +888,7 @@ Status CheckMatmulOperands(DataType outType, const Tensor& operand1, const Tenso
     CheckFixpipeParam(operand2, outType, attrParam.transB, param);
     // trans mode valid check
     CheckTransModeParam(operand1.GetDataType(), param);
-    MATMUL_LOGD("Finish Matmul Operand Legality Check.\n");
+    MATMUL_LOGD("Finish Matmul Operand Legality Check.");
     return SUCCESS;
 }
 
@@ -1745,14 +1745,14 @@ static bool IsGmAccumulationEnabled(const CubeTile& cubeTile, const Tensor& aMat
 Tensor Matmul(DataType outType, const Tensor& aMatrix, const Tensor& bMatrix, bool isATrans, bool isBTrans,
               bool isCMatrixNZ)
 {
-    MatmulAttrParam attrParam(isATrans, isBTrans, isCMatrixNZ);
     MATMUL_LOGD("Matmul[Basic]: Start.");
+    MatmulAttrParam attrParam(isATrans, isBTrans, isCMatrixNZ);
     Status checkStatus = CheckMatmulOperands(outType, aMatrix, bMatrix, attrParam);
     CHECK(MatmulErrorCode::ERR_RUNTIME_LOGIC, checkStatus == SUCCESS) << "Matmul operands check failed";
     MatmulGraphNodes tensorGraphNodes(aMatrix.GetStorage(), bMatrix.GetStorage());
     auto& cubeTile = TileShape::Current().GetCubeTile();
     if (IsGmAccumulationEnabled(cubeTile, aMatrix, attrParam)) {
-        MATMUL_LOGD("Matmul: Using GM accumulation mode.");
+        MATMUL_LOGD("Matmul[Basic]: Using GM accumulation mode.");
         return ConstructGmAccumulationTensorGraph(outType, aMatrix, bMatrix, attrParam);
     }
     return ConstructTensorGraph(outType, tensorGraphNodes, attrParam);
@@ -1768,7 +1768,7 @@ Tensor Matmul(DataType outType, const Tensor& aMatrix, const Tensor& bMatrix, co
     MatmulGraphNodes tensorGraphNodes(aMatrix.GetStorage(), bMatrix.GetStorage());
     auto& cubeTile = TileShape::Current().GetCubeTile();
     if (IsGmAccumulationEnabled(cubeTile, aMatrix, attrParam)) {
-        MATMUL_LOGD("Matmul: Using GM accumulation mode.");
+        MATMUL_LOGD("Matmul[Extend]: Using GM accumulation mode.");
         return ConstructGmAccumulationTensorGraph(outType, aMatrix, bMatrix, attrParam, param);
     }
     return ConstructTensorGraph(outType, tensorGraphNodes, attrParam, param);
@@ -1857,7 +1857,7 @@ Tensor MatmulMX(DataType outType, const Tensor& aMatrix, const Tensor& aScale, c
                                       bScale.GetStorage());
     auto& cubeTile = TileShape::Current().GetCubeTile();
     if (IsGmAccumulationEnabled(cubeTile, aMatrix, attrParam)) {
-        MATMUL_LOGD("Matmul[Basic]: Using GM accumulation mode.");
+        MATMUL_LOGD("MatmulMX[Basic]: Using GM accumulation mode.");
         return ConstructMXGmAccumulationTensorGraph(outType, aMatrix, aScale, bMatrix, bScale, attrParam);
     }
     return ConstructTensorGraph(outType, tensorGraphNodes, attrParam);
@@ -1875,7 +1875,7 @@ Tensor MatmulMX(DataType outType, const Tensor& aMatrix, const Tensor& aScale, c
                                       bScale.GetStorage());
     auto& cubeTile = TileShape::Current().GetCubeTile();
     if (IsGmAccumulationEnabled(cubeTile, aMatrix, attrParam)) {
-        MATMUL_LOGD("Matmul[Extend]: Using GM accumulation mode.");
+        MATMUL_LOGD("MatmulMX[Extend]: Using GM accumulation mode.");
         return ConstructMXGmAccumulationTensorGraph(outType, aMatrix, aScale, bMatrix, bScale, attrParam);
     }
     return ConstructTensorGraph(outType, tensorGraphNodes, attrParam, param);
@@ -2353,12 +2353,13 @@ static Tensor ConstructBatchGmAccumulationTensorGraph4D(DataType outType, const 
 Tensor BatchMatmul(DataType dataType, const Tensor& aMatrix, const Tensor& bMatrix, const bool isTransA,
                    const bool isTransB, const bool isCMatrixNZ)
 {
+    MATMUL_LOGD("BatchMatmul[Basic]: Start.");
     MatmulAttrParam attrParam(isTransA, isTransB, isCMatrixNZ);
     CheckMatmulOperands(dataType, aMatrix, bMatrix, attrParam);
     CheckABatchMulB(aMatrix, bMatrix);
     auto& cubeTile = TileShape::Current().GetCubeTile();
     if (IsGmAccumulationEnabled(cubeTile, aMatrix, attrParam)) {
-        MATMUL_LOGD("BatchMatmul: Using GM accumulation mode.");
+        MATMUL_LOGD("BatchMatmul[Basic]: Using GM accumulation mode.");
         if (aMatrix.GetShape().size() == SHAPE_DIM4) {
             return ConstructBatchGmAccumulationTensorGraph4D(dataType, aMatrix, bMatrix, attrParam);
         } else {
@@ -2375,12 +2376,13 @@ Tensor BatchMatmul(DataType dataType, const Tensor& aMatrix, const Tensor& bMatr
 Tensor BatchMatmul(DataType dataType, const Tensor& aMatrix, const Tensor& bMatrix, const MatmulExtendParam& param,
                    const bool isTransA, const bool isTransB, const bool isCMatrixNZ)
 {
+    MATMUL_LOGD("BatchMatmul[Extend]: Start.");
     MatmulAttrParam attrParam(isTransA, isTransB, isCMatrixNZ);
     CheckMatmulOperands(dataType, aMatrix, bMatrix, attrParam, param);
     CheckABatchMulB(aMatrix, bMatrix, param);
     auto& cubeTile = TileShape::Current().GetCubeTile();
     if (IsGmAccumulationEnabled(cubeTile, aMatrix, attrParam)) {
-        MATMUL_LOGD("BatchMatmul: Using GM accumulation mode.");
+        MATMUL_LOGD("BatchMatmul[Extend]: Using GM accumulation mode.");
         if (aMatrix.GetShape().size() == SHAPE_DIM4) {
             return ConstructBatchGmAccumulationTensorGraph4D(dataType, aMatrix, bMatrix, attrParam, param);
         } else {
@@ -2575,7 +2577,7 @@ Tensor BatchMatmulMX(DataType dataType, const Tensor& aMatrix, const Tensor& aSc
                      const Tensor& bScale, const MatmulExtendParam& param, const bool isTransA, bool isAScaleTrans,
                      const bool isTransB, bool isBScaleTrans, const bool isCMatrixNZ)
 {
-    MATMUL_LOGD("BatchMatmulMX[Basic]: Start.");
+    MATMUL_LOGD("BatchMatmulMX[Extend]: Start.");
     MatmulAttrParam attrParam(isTransA, isAScaleTrans, isTransB, isBScaleTrans, isCMatrixNZ);
     Status checkStatus = CheckMatmulOperands(dataType, aMatrix, bMatrix, attrParam, param);
     CHECK(MatmulErrorCode::ERR_RUNTIME_LOGIC, checkStatus == SUCCESS) << "MXMatmul operands check failed";
@@ -2594,6 +2596,7 @@ Tensor BatchMatmulMX(DataType dataType, const Tensor& aMatrix, const Tensor& aSc
 // 当前仅支持：(M, B, K) @ (B, K, N) -> (M, B, N)
 Tensor TransposedBatchMatmul(DataType dataType, const Tensor& aMatrix, const Tensor& bMatrix)
 {
+    MATMUL_LOGD("TransposedBatchMatmul: Start.");
     CHECK(ExternalError::INVALID_SHAPE,
           aMatrix.GetShape().size() == SHAPE_DIM3 && bMatrix.GetShape().size() == SHAPE_DIM3)
         << "TransposedBatchMatmul only support 3-dim inputs, aMatrix dim: " << aMatrix.GetShape().size()
