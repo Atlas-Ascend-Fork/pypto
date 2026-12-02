@@ -56,6 +56,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from utils.args_action import ArgsEnvDictAction
 from utils.executable import Exec
+from utils.log_utils import log_lines
 from utils.table import Table
 
 
@@ -683,7 +684,8 @@ class TestsAccelerate(ABC):
 
     def process(self):
         """Execute tasks"""
-        logging.info("\n\n%s Accelerate Args:%s", self.mark, Table.table(datas=self.brief))
+        logging.info("%s Accelerate Args:", self.mark)
+        log_lines(logging.INFO, Table.table(datas=self.brief))
         # Execution flow
         ts = datetime.now(tz=timezone.utc)
         self._main()
@@ -957,7 +959,7 @@ class TestsAccelerate(ABC):
         # Container execution result statistics and reporting
         self._put_cntr_execution_info(info=ctx.brief)
         if not ctx.exit_code:
-            logging.info("%s Send terminate event upload.", self._get_process_desc())
+            logging.info("%s Send terminate event upload on normal exit.", self._get_process_desc())
         logging.info(
             "%s Exit[%s] %s %s",
             self._get_process_desc(),
@@ -1064,7 +1066,7 @@ class TestsAccelerate(ABC):
             # Verify the setting (optional)
         except OSError as e:
             # CPU affinity setting failure does not affect case execution
-            logging.error("%s[%s] Failed to set CPU affinity: %s", self.cntr_name, cntr_id, e)
+            logging.warning("%s[%s] Failed to set CPU affinity: %s", self.cntr_name, cntr_id, e)
         current_affinity = os.sched_getaffinity(0)  # 0 represents the current process PID
         logging.debug("%s[%s] cpu affinity cores: %s", self.cntr_name, cntr_id, current_affinity)
 
@@ -1090,13 +1092,13 @@ class TestsAccelerate(ABC):
             else:
                 msg = f"{ret.stdout}\n{ret.stderr}"
                 logging.info(
-                    "%s[%s] [END] %s %s Output Below:\n%s",
+                    "%s[%s] [END] %s %s Output Below:",
                     self.cntr_name,
                     cntr_id,
                     run_desc,
                     self._case_progress(update=True),
-                    msg,
                 )
+                log_lines(logging.INFO, msg, f"{self.cntr_name}[{cntr_id}] Case({case_name}) ")
                 self._put_case_execution_info(info=ctx.brief)
         except subprocess.TimeoutExpired as e:
             self._put_case_terminate_info(info=ctx.brief)  # On timeout, proactively exit and report elapsed duration
@@ -1123,7 +1125,7 @@ class TestsAccelerate(ABC):
         # Post-exception handling
         if self.exe_halt_on_error:
             self.cntr_terminate_event.set()
-            logging.info("%s Send terminate event upload.", self._get_process_desc())
+            logging.info("%s Send terminate event upload on case failure.", self._get_process_desc())
             exit(ret_code)  # Trigger Container execution process to detect Case execution exception
 
     def _cntr_progress(self, update=True) -> str:

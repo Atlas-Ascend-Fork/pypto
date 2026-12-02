@@ -31,6 +31,7 @@ import time
 from typing import Any, List, Tuple
 
 from golden_register import GoldenRegInfo, GoldenRegister
+from utils.log_utils import log_lines
 from utils.table import Table
 
 
@@ -51,7 +52,8 @@ class GoldenCtrl:
         self.job_num: int = min(max(args.job_num, 1), multiprocessing.cpu_count(), self._MAX_JOB_NUM, len(self.cases))
         #
         self.json_file_name: str = "golden_desc.json"
-        logging.info("\n\nGolden Ctrl Args:\n%s", Table.table(datas=self.brief))
+        logging.info("Golden Ctrl Args:")
+        log_lines(logging.INFO, Table.table(datas=self.brief))
 
     @property
     def brief(self) -> List[Any]:
@@ -130,10 +132,10 @@ class GoldenCtrl:
         """
         for impl_d in self.impl_dirs:
             if not impl_d.exists():
-                logging.error("ImplDir(%s) not exist.", impl_d)
+                logging.error("ImplDir(%s) does not exist.", impl_d)
                 return False
             if not impl_d.is_dir():
-                logging.error("ImplDir(%s) is not directory.", impl_d)
+                logging.error("ImplDir(%s) is not a directory.", impl_d)
                 return False
             if impl_d not in self.sys_paths and impl_d not in sys.path:
                 sys.path.append(str(impl_d))
@@ -195,7 +197,7 @@ class GoldenCtrl:
         # Case Golden path processing
         case_output, need_gen = self._prepare_output(case=c, reg_info=reg_info)
         if not need_gen:
-            logging.info("Generate golden skip Idx[%s/%s] Case(%s).", idx, len(self.cases), c)
+            logging.info("Generate golden skipped Idx[%s/%s] Case(%s).", idx, len(self.cases), c)
             return True
         try:
             if case_idx is None:

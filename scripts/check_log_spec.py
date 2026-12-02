@@ -12,7 +12,7 @@
 
 The skill is agent-driven, so this hook is a no-op when no agent CLI is
 installed (the CI runners).  Only findings on lines added by the current
-commit are reported; 致命/严重 findings block the commit.
+commit are reported; fatal/major findings block the commit.
 """
 
 import argparse
@@ -66,6 +66,13 @@ AGENT_ORDER = ["cannbot", "cursor-agent", "claude", "codex", "opencode"]
 
 # Severity levels come from references/log-rules.md; 致命/严重 block the commit.
 BLOCKING_SEVERITIES = ("致命", "严重")
+SEVERITY_DISPLAY = {
+    "致命": "fatal",
+    "严重": "major",
+    "中等": "minor",
+    "一般": "minor",
+    "提示": "info",
+}
 SEVERITY_ALIASES = {
     "fatal": "致命",
     "critical": "致命",
@@ -74,7 +81,7 @@ SEVERITY_ALIASES = {
     "serious": "严重",
     "medium": "中等",
     "moderate": "中等",
-    "minor": "提示",
+    "minor": "中等",
     "info": "提示",
     "hint": "提示",
 }
@@ -111,17 +118,17 @@ def select_agent():
     requested = os.environ.get("PYPTO_LOG_CHECK_AGENT", "").strip()
     if requested:
         if requested not in AGENT_COMMANDS:
-            log(f"PYPTO_LOG_CHECK_AGENT={requested} 不是支持的 agent，"
-                f"可选：{', '.join(AGENT_ORDER)}；跳过日志规范检查。")
+            log(f"PYPTO_LOG_CHECK_AGENT={requested} is not a supported agent; "
+                f"available: {', '.join(AGENT_ORDER)}; skipping log spec check.")
         elif shutil.which(requested) is None:
-            log(f"PYPTO_LOG_CHECK_AGENT={requested} 未安装，跳过日志规范检查。")
+            log(f"PYPTO_LOG_CHECK_AGENT={requested} is not installed; skipping log spec check.")
         else:
             return requested
         return None
     for name in AGENT_ORDER:
         if shutil.which(name) is not None:
             return name
-    log(f"未检测到本地 agent CLI（{', '.join(AGENT_ORDER)}），跳过日志规范检查。")
+    log(f"No local agent CLI detected ({', '.join(AGENT_ORDER)}); skipping log spec check.")
     return None
 
 
@@ -233,12 +240,12 @@ def report_progress(line, state):
         match = BANNER_RE.match(text)
         if match:
             state["model"] = match.group("model")
-            log(f"步骤 2/4：当前模型 = {state['model']}")
+            log(f"Step 2/4: current model = {state['model']}")
             return
     if not state["skill"] and SKILL_LOADED_MARKER in text:
         state["skill"] = True
-        log(f"步骤 3/4：skill 加载成功（{SKILL_FILE} + {RULES_FILE}）")
-        log(f"步骤 4/4：评测 {state['files']} 个文件 ...")
+        log(f"Step 3/4: skill loaded ({SKILL_FILE} + {RULES_FILE})")
+        log(f"Step 4/4: reviewing {state['files']} file(s) ...")
 
 
 def run_agent(agent, prompt, timeout, state):
@@ -268,7 +275,7 @@ def run_agent(agent, prompt, timeout, state):
                 env=env,
             )
         except OSError as exc:
-            log(f"{agent} 调用失败（{exc}），跳过日志规范检查。")
+            log(f"{agent} invocation failed ({exc}); skipping log spec check.")
             return None
 
         def reader():
@@ -286,15 +293,15 @@ def run_agent(agent, prompt, timeout, state):
         except subprocess.TimeoutExpired:
             process.kill()
             process.wait()
-            log(f"{agent} 超过 {timeout}s 未返回，跳过日志规范检查。")
+            log(f"{agent} did not return within {timeout}s; skipping log spec check.")
             return None
         finally:
             thread.join(timeout=5)
 
         if process.returncode != 0:
             detail = "".join(collected).strip().splitlines()
-            tail = detail[-1] if detail else "无输出"
-            log(f"{agent} 返回码 {process.returncode}（{tail}），跳过日志规范检查。")
+            tail = detail[-1] if detail else "no output"
+            log(f"{agent} returned {process.returncode} ({tail}); skipping log spec check.")
             return None
         return "".join(collected)
     finally:
@@ -355,10 +362,11 @@ def report(findings):
     """Print the findings and return the number of blocking ones."""
     blocking = 0
     for item in sorted(findings, key=lambda f: (f["file"], f["line"])):
-        log(f"{item['severity']} {item['file']}:{item['line']} "
+        severity = SEVERITY_DISPLAY.get(item["severity"], item["severity"])
+        log(f"{severity} {item['file']}:{item['line']} "
             f"[{item['rule']}] {item['message']}")
         if item["suggestion"]:
-            log(f"         建议：{item['suggestion']}")
+            log(f"         Suggestion: {item['suggestion']}")
         if item["severity"] in BLOCKING_SEVERITIES:
             blocking += 1
     return blocking
@@ -377,10 +385,10 @@ def main():
     if not files:
         return 0
     if not os.path.exists(RULES_FILE) or not os.path.exists(SKILL_FILE):
-        log("未找到规则或 skill 文件，跳过日志规范检查。")
+        log("Rules or skill file not found; skipping log spec check.")
         return 0
 
-    log("步骤 1/4：检测本地 agent CLI ...")
+    log("Step 1/4: detecting local agent CLI ...")
     agent = select_agent()
     if agent is None:
         return 0
@@ -389,13 +397,13 @@ def main():
     staged = {path: value for path, value in staged.items()
               if value[0] and any(LOG_SIGNAL_RE.search(text) for text in value[1])}
     if not staged:
-        log("本次新增行未检测到日志/打印语句，跳过 agent 评测。")
+        log("No log/print statements found in added lines; skipping agent review.")
         return 0
 
     files = sorted(staged)
     allowed_lines = {path: lines for path, (lines, _) in staged.items()}
     timeout = int(os.environ.get("PYPTO_LOG_CHECK_TIMEOUT", DEFAULT_TIMEOUT))
-    log(f"步骤 1/4：agent = {agent} 可用，待评测 {len(files)} 个文件，最长等待 {timeout}s")
+    log(f"Step 1/4: agent = {agent} is available; reviewing {len(files)} file(s), timeout {timeout}s")
 
     diff_text = staged_diff(files)
     state = {"model": None, "skill": False, "files": len(files)}
@@ -403,24 +411,25 @@ def main():
     if output is None:
         return 0
     if not state["skill"]:
-        log("提示：未捕获到 skill 加载标记，agent 可能未按步骤加载 skill。")
+        log("Skill load marker not captured; the agent may not have loaded the skill as instructed.")
 
     findings = parse_findings(output)
     if findings is None:
-        log(f"{agent} 输出无法解析为评测结果，跳过日志规范检查。")
+        log(f"Unable to parse {agent} output as review results; skipping log spec check.")
         return 0
 
     in_scope = [f for f in (normalize(f, allowed_lines) for f in findings) if f]
     if not in_scope:
-        log("本次改动的日志语句未发现规范问题。")
+        log("No log spec issues found in the changed log statements.")
         return 0
 
     blocking = report(in_scope)
     if blocking == 0:
-        log(f"发现 {len(in_scope)} 个非阻断级问题（中等/提示），不影响提交。")
+        log(f"Found {len(in_scope)} non-blocking issue(s) (minor/info); commit not blocked.")
         return 0
-    log(f"发现 {blocking} 个阻断级问题（{'/'.join(BLOCKING_SEVERITIES)}），提交已拦截。")
-    log("确认为误报时可用 SKIP=log-spec-check git commit ... 跳过本检查。")
+    blocking_names = "/".join(SEVERITY_DISPLAY.get(severity, severity) for severity in BLOCKING_SEVERITIES)
+    log(f"Found {blocking} blocking issue(s) ({blocking_names}); commit blocked.")
+    log("To skip this check for confirmed false positives, use SKIP=log-spec-check git commit ...")
     return 1
 
 

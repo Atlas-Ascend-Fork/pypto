@@ -85,12 +85,12 @@ class Analysis:
     def analysis_object(self, o: Path) -> bool:
         # Get the .d file corresponding to .o
         if not o.exists():
-            logging.error("%s object-file not exist, %s", self.target_name, o)
+            logging.error("%s object-file does not exist, %s", self.target_name, o)
             return False
         d = Path(str(o) + ".d")
         d = d if d.exists() else o.with_suffix(".d")
         if not d.exists():
-            logging.error("%s dependence-file not exist, %s", self.target_name, d)
+            logging.error("%s dependence-file does not exist, %s", self.target_name, d)
             return False
         # Parse .d to get specific .h dependency list
         h_lst = []

@@ -25,6 +25,7 @@ import subprocess
 from typing import Any, Dict, List, Optional, Tuple
 import zipfile
 
+from utils.log_utils import log_lines
 from utils.table import Table
 import yaml
 
@@ -389,8 +390,8 @@ class GenCoverage:
     def _check_ret(cls, ret, cmd: str):
         if ret.returncode != 0:
             logging.error(f"cmd: {cmd}, ret: {ret.returncode}")
-            logging.error(f"stdout:\n{ret.stdout}")
-            logging.error(f"stderr:\n{ret.stderr}")
+            log_lines(logging.ERROR, ret.stdout, "stdout: ")
+            log_lines(logging.ERROR, ret.stderr, "stderr: ")
 
     def chk_env(self):
         """Check environment dependencies"""
@@ -735,7 +736,7 @@ class GenCoverage:
         # Get the latest code changes
         self.latest_changes = self._detect_changes_from_git_diff()
         if not self.latest_changes:
-            logging.error("No code changes detected, skipping increment coverage calculation.")
+            logging.info("No code changes detected, skipping increment coverage calculation.")
             return
 
         # Filter changes based on classify_rule.yaml
@@ -862,7 +863,7 @@ class GenCoverage:
         report = '\n'.join(lines) + "\n" + brief
         with open(self.incr_text_report_file, 'w') as f:
             f.write(report)
-        logging.info("\n" + report)
+        log_lines(logging.INFO, report)
 
     def compress_result_root(self):
         """Compress result directory to zip format"""
@@ -885,7 +886,7 @@ class GenCoverage:
                 add_files_to_zip(zipf, self.result_dir)
             logging.info("Compressed result directory to %s", zip_file)
         except Exception as e:
-            logging.error("Failed to compress result directory: %s", e)
+            logging.error("Failed to compress result directory %s: %s", zip_file, e)
             raise
 
     def _detect_changes_from_git_diff(self) -> Dict[str, List[Tuple[int, int]]]:
@@ -1011,9 +1012,9 @@ class GenCoverage:
                 filtered_changes[file_path] = line_ranges
 
         if filtered_changes:
-            logging.info("Detected %d files changes:", len(filtered_changes))
+            logging.info("Detected %d changed file(s) (details at debug level)", len(filtered_changes))
             for file, line_ranges in filtered_changes.items():
-                logging.info("    %s: %s", file, line_ranges)
+                logging.debug("    %s: %s", file, line_ranges)
 
         self.latest_changes = filtered_changes
 
@@ -1122,7 +1123,8 @@ class GenCoverage:
         ret = subprocess.run(cmd.split(), capture_output=True, check=False, encoding='utf-8')
         self._check_ret(ret=ret, cmd=cmd)
         ret.check_returncode()
-        logging.info("Python coverage report:\n%s", ret.stdout)
+        logging.info("Python coverage report:")
+        log_lines(logging.INFO, ret.stdout)
 
     def gen_py_incr_cov_report(self):
         """Generate Python incremental coverage report
@@ -1287,7 +1289,7 @@ class GenCoverage:
         report = '\n'.join(lines) + "\n" + brief
         with open(self.py_incr_text_report_file, 'w') as f:
             f.write(report)
-        logging.info("\n" + report)
+        log_lines(logging.INFO, report)
 
     def _gen_py_incr_cov_html_report(self, incr_rst: Dict[str, Any]):
         """Generate Python incremental coverage HTML report
@@ -1306,4 +1308,4 @@ if __name__ == "__main__":
     ts = datetime.now(tz=timezone.utc)
     GenCoverage.main()
     duration = int((datetime.now(tz=timezone.utc) - ts).seconds)
-    logging.info("Generate Coverage use %s secs.", duration)
+    logging.info("Generate Coverage used %s secs.", duration)
