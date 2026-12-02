@@ -861,13 +861,13 @@ def test_helper_var_keyword_parsed():
     def kernel(**kw):
         _x = kw.get("a")
 
-    with pytest.raises(SyntaxError, match="vararg and kwarg not supported"):
+    with pytest.raises(SyntaxError, match="kwarg not supported"):
         pil.ast2pil(kernel)
 
     def vararg_helper(*args):
         return args[0]
 
-    with pytest.raises(SyntaxError, match="vararg and kwarg not supported"):
+    with pytest.raises(SyntaxError, match="vararg not supported"):
         pil.ast2pil(vararg_helper, entry_point=False)
 
 

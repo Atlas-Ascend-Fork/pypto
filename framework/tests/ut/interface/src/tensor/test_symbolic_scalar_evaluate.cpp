@@ -406,4 +406,9 @@ TEST_F(TestSymbolicScalarEvaluate, EvaluateSymbolicScalarExpressionMultipleMin)
     EXPECT_EQ(ret, 10);
 }
 
+TEST(TestSymbolicLoadMerge, NonExistFileReturnsEmpty)
+{
+    EXPECT_TRUE(LoadSectionBinary("/nonexistent_pypto_ut_dir/subsection.bin").empty());
+}
+
 } // namespace npu::tile_fwk

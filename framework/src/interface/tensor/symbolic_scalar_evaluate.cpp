@@ -155,7 +155,7 @@ ScalarImmediateType EvaluateSymbolicCallRuntimeTernaryOP(EvaluateSymbol* evaluat
                                                          const std::vector<ScalarImmediateType>& dataList)
 {
     UNUSED(evaluateSymbol);
-    FE_ASSERT(dataList.size() == SIZE_THREE);
+    FE_ASSERT(dataList.size() == SIZE_THREE) << "TernaryOP expects 3 operands, got: " << dataList.size();
     // Matches RUNTIME_TernaryOP(cond, lhs, rhs) in aicpu_runtime.h: ((cond) ? (lhs) : (rhs))
     return dataList[0] != 0 ? dataList[1] : dataList[2];
 }
@@ -164,7 +164,7 @@ ScalarImmediateType EvaluateSymbolicCallRuntimeGetViewValidShapeDim(EvaluateSymb
                                                                     const std::vector<ScalarImmediateType>& dataList)
 {
     UNUSED(evaluateSymbol);
-    FE_ASSERT(dataList.size() == SIZE_THREE);
+    FE_ASSERT(dataList.size() == SIZE_THREE) << "GetViewValidShapeDim expects 3 operands, got: " << dataList.size();
     auto validshape = dataList[0];
     auto viewOffset = dataList[1];
     auto viewshape = dataList[2];

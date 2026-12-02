@@ -59,7 +59,8 @@ static std::vector<SymbolicScalar> ToDynShape(const std::string& tname, const Sh
 {
     auto dynShape = SymbolicScalar::FromConcrete(shape);
     for (size_t dim = 0; dim < shape.size(); dim++) {
-        CHECK(ExternalError::INVALID_VAL, shape[dim] >= -1) << "Invalid shape " << shape[dim];
+        CHECK(ExternalError::INVALID_VAL, shape[dim] >= -1)
+            << "Invalid shape value: " << shape[dim] << ", expected >= -1";
         if (shape[dim] == -1) {
             auto name = SymbolHandler::GetNameByHandlerId(SymbolHandlerId::GetInputShapeDim);
             auto handler = SymbolicScalar(AddRuntimePrefix(name));
@@ -89,7 +90,7 @@ void CheckShapeValid(DataType& dataType, const Shape& shape, TileOpFormat& forma
         const bool inputIsEven = ((shape.back() & 1) == 0);
         CHECK(ExternalError::INVALID_SHAPE, inputIsEven)
             << "Current inner axis: " << (size_t)shape.back()
-            << ", when input is ND format and 4bit dtype, inner axis must be even number";
+            << ", when input is ND format and 4bit dtype, inner axis must be an even number";
     }
 }
 
@@ -297,7 +298,7 @@ namespace npu::tile_fwk {
 SymbolicScalar GetInputData(const Tensor& t, const std::vector<SymbolicScalar>& offset)
 {
     FE_ASSERT(FeError::INVALID_VAL, t.Dim() == offset.size())
-        << "t.Dim(): " << t.Dim() << "!= offset.size(): " << offset.size();
+        << "t.Dim(): " << t.Dim() << " != offset.size(): " << offset.size();
     FE_ASSERT(FeError::INVALID_VAL, t.Dim() > 0 && t.Dim() <= 0x4) << "t.Dim(): " << t.Dim() << ", limit: [1, 4]";
     FE_ASSERT(FeError::INVALID_VAL, IsInteger(t.GetDataType()))
         << "Not Int type, got: " << DataType2String(t.GetDataType());
@@ -330,7 +331,7 @@ static SymbolicScalar DoGetTensorDataInt32(SymbolHandlerId handlerId, const Tens
     Program::GetInstance().GetTensorSlotManager()->TensorRead(t);
 
     auto currDynFunc = Program::GetInstance().GetCurrentDynamicFunction();
-    FE_ASSERT(FeError::INVALID_OPERATION, currDynFunc != nullptr) << "Not under dynamic function!\n";
+    FE_ASSERT(FeError::INVALID_OPERATION, currDynFunc != nullptr) << "Not under dynamic function!";
 
     auto assemble = std::make_shared<Tensor>(TensorExtract(t, offset));
     auto builder = IRBuilder();
@@ -379,7 +380,7 @@ SymbolicScalar GetTensorData(const Tensor& t, const std::vector<SymbolicScalar>&
     }
     CHECK(ExternalError::INVALID_TYPE, t.GetDataType() == DT_INT32) << "Tensor dtype must be DT_INT32.";
     CHECK(ExternalError::OUT_OF_RANGE, offset.size() <= MAX_GET_TENSOR_DATA_DIM)
-        << "Offset.size() must be less than " << MAX_GET_TENSOR_DATA_DIM;
+        << "Offset.size() must be <= " << MAX_GET_TENSOR_DATA_DIM << ", got: " << offset.size();
     SymbolHandlerId handlerId = static_cast<SymbolHandlerId>(static_cast<int>(SymbolHandlerId::GetTensorDataInt32Dim1) +
                                                              offset.size() - 1);
     return DoGetTensorDataInt32(handlerId, t, offset);

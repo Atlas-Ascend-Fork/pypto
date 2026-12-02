@@ -41,7 +41,7 @@ public:
     static std::vector<Tret> AddRaw(const std::vector<Tlhs>& lhs, const std::vector<Trhs>& rhs)
     {
         FE_ASSERT(FeError::INVALID_VAL, lhs.size() == rhs.size())
-            << "lhs.size():" << lhs.size() << ", rhs.size():" << rhs.size();
+            << "AddRaw offset size mismatch, lhs.size():" << lhs.size() << ", rhs.size():" << rhs.size();
         std::vector<Tret> ret(lhs.size());
         for (size_t k = 0; k < lhs.size(); k++) {
             ret[k] = lhs[k] + rhs[k];
@@ -79,7 +79,7 @@ public:
                                                                             const std::vector<SymbolicScalar>& rhsDyn)
     {
         FE_ASSERT(FeError::INVALID_VAL, lhs.size() == rhs.size())
-            << "lhs.size():" << lhs.size() << ", rhs.size():" << rhs.size();
+            << "Add(concrete+dyn) offset size mismatch, lhs.size():" << lhs.size() << ", rhs.size():" << rhs.size();
         std::vector<int64_t> ret = Add(lhs, rhs);
 
         std::vector<SymbolicScalar> retDyn;
@@ -97,7 +97,7 @@ public:
     static std::vector<int64_t> Sub(const std::vector<int64_t>& lhs, const std::vector<int64_t>& rhs)
     {
         FE_ASSERT(FeError::INVALID_VAL, lhs.size() == rhs.size())
-            << "lhs.size():" << lhs.size() << ", rhs.size():" << rhs.size();
+            << "Sub(concrete) offset size mismatch, lhs.size():" << lhs.size() << ", rhs.size():" << rhs.size();
         std::vector<int64_t> result(lhs.size());
         std::transform(lhs.begin(), lhs.end(), rhs.begin(), result.begin(), [](int a, int b) { return a - b; });
         return result;
@@ -109,7 +109,7 @@ public:
             return {};
         }
         FE_ASSERT(FeError::INVALID_VAL, lhs.size() == rhs.size())
-            << "lhs.size():" << lhs.size() << ", rhs.size():" << rhs.size();
+            << "Sub(symbolic) offset size mismatch, lhs.size():" << lhs.size() << ", rhs.size():" << rhs.size();
         std::vector<SymbolicScalar> result(lhs.size());
         std::transform(lhs.begin(), lhs.end(), rhs.begin(), result.begin(),
                        [](const SymbolicScalar& a, int b) { return a - b; });

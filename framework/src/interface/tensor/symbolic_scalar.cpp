@@ -156,6 +156,26 @@ std::vector<std::string> ParallelCompile(const std::vector<std::string>& sourceF
     return objs;
 }
 
+std::vector<uint8_t> LoadSectionBinary(const std::string& binaryFilePath)
+{
+    FILE* fbin = fopen(binaryFilePath.c_str(), "rb");
+    if (fbin == nullptr) {
+        FE_LOGE(FeError::BAD_FD, "open binary file %s failed", binaryFilePath.c_str());
+        return {};
+    }
+    long fileSize = 0;
+    if (fseek(fbin, 0, SEEK_END) != 0 || (fileSize = ftell(fbin)) < 0 || fseek(fbin, 0, SEEK_SET) != 0) {
+        FE_LOGE(FeError::BAD_FD, "Fail to get the size of binary file %s", binaryFilePath.c_str());
+        fclose(fbin);
+        return {};
+    }
+    size_t size = static_cast<size_t>(fileSize);
+    std::vector<uint8_t> binary(size);
+    size_t readSize = fread(binary.data(), 1, size, fbin);
+    fclose(fbin);
+    return (readSize == size) ? binary : std::vector<uint8_t>{};
+}
+
 std::vector<uint8_t> CompileAndLoadSection(const std::string& code, const std::string& sourceFilePath,
                                            const std::string& aicpuPath, std::vector<std::string>& exprSrcFiles,
                                            const std::string& gcc, const std::string& ld, const std::string& objcopy,
@@ -196,18 +216,7 @@ std::vector<uint8_t> CompileAndLoadSection(const std::string& code, const std::s
                 .c_str());
     FE_ASSERT(SafeExecCommand(argsObjcopy) == 0);
 
-    FILE* fbin = fopen(binaryFilePath.c_str(), "rb");
-    if (fbin == nullptr) {
-        FE_LOGE(FeError::BAD_FD, "open binary file name failed");
-        return {};
-    }
-    fseek(fbin, 0, SEEK_END);
-    int size = static_cast<int>(ftell(fbin));
-    fseek(fbin, 0, SEEK_SET);
-    std::vector<uint8_t> binary(size);
-    size_t readSize = fread(binary.data(), 1, size, fbin);
-    fclose(fbin);
-    return (readSize == static_cast<size_t>(size)) ? binary : std::vector<uint8_t>{};
+    return LoadSectionBinary(binaryFilePath);
 }
 
 void SymbolicExpressionTable::SetElementKeyOnce(const std::string& key)
@@ -591,7 +600,7 @@ bool SymbolicExpressionTable::CheckExprDependCore(const RawSymbolicScalarPtr& ra
                 if (CallIsGetInputData(callee)) {
                     auto argExpr = operandList[1];
                     const std::string& argName = std::dynamic_pointer_cast<RawSymbolicSymbol>(argExpr)->Name();
-                    FE_LOGI("[RunCmd] Value depend tensor name:%s", argName.c_str());
+                    FE_LOGI("[RunCmd] Value depends on tensor name: %s", argName.c_str());
                     valueDependTensorNames.insert(argName);
                     auto it = tensorNameToDependCore.find(argName);
                     FE_ASSERT(FeError::NOT_EXIST, it != tensorNameToDependCore.end())

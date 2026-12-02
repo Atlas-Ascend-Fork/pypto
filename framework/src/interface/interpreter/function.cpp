@@ -271,7 +271,7 @@ void FunctionInterpreter::DumpBinary(std::vector<int64_t>& shape, std::vector<in
     } else {
         size_t res = fwrite(data + offset[0] * dtypeSize, dtypeSize, shape[0], fdata);
         if (res != static_cast<size_t>(shape[0])) {
-            INTERPRETER_LOGW("Write size is not equal to actual size.");
+            INTERPRETER_LOGW("Write size %zu does not match expected size %zu.", res, static_cast<size_t>(shape[0]));
         }
     }
 }
@@ -292,8 +292,9 @@ void FunctionInterpreter::DumpTensorBinary(const std::shared_ptr<LogicalTensorDa
 {
     std::string dumpTensorFilePath = execDumpDir + "/" + dumpTensorFileName;
     auto rawShape = dataView->GetData()->GetShape();
-    if (std::any_of(rawShape.begin(), rawShape.end(), [](const int64_t& val) { return val <= 0; })) {
-        INTERPRETER_LOGW("The tensor size is not greater than 0.");
+    auto invalidIt = std::find_if(rawShape.begin(), rawShape.end(), [](const int64_t& val) { return val <= 0; });
+    if (invalidIt != rawShape.end()) {
+        INTERPRETER_LOGW("The tensor size is not greater than 0, got: %lld.", static_cast<long long>(*invalidIt));
         return;
     }
     auto validShape = dataView->GetValidShape();

@@ -128,6 +128,21 @@ Status ConfigManager::Initialize()
     return SUCCESS;
 }
 
+bool ValidatePlatformOpDtypeConfig(const nlohmann::json& j, const std::string& file)
+{
+    if (!j.is_object() || !j.contains("npu_arch") || !j["npu_arch"].is_number() || !j.contains("ops") ||
+        !j["ops"].is_object()) {
+        FE_LOGW("Invalid platform op dtype config %s: missing or invalid 'npu_arch'/'ops'.", file.c_str());
+        return false;
+    }
+    auto arch = static_cast<NPUArch>(j["npu_arch"].get<int>());
+    if (!IsValidNPUArch(arch)) {
+        FE_LOGW("Unrecognized npu_arch %d in %s.", static_cast<int>(arch), file.c_str());
+        return false;
+    }
+    return true;
+}
+
 void ConfigManager::LoadPlatformSupportedOpDtypes()
 {
     const std::string dirPath = RealPath(GetPyptoLibPath() + "/configs/platform_op_supported_dtypes");
@@ -149,16 +164,10 @@ void ConfigManager::LoadPlatformSupportedOpDtypes()
         ifs >> j;
         ifs.close();
         FE_LOGI("Parsed platform op dtype config %s.", filePath.c_str());
-        if (!j.is_object() || !j.contains("npu_arch") || !j["npu_arch"].is_number() || !j.contains("ops") ||
-            !j["ops"].is_object()) {
-            FE_LOGW("Invalid platform op dtype config %s.", file.c_str());
+        if (!ValidatePlatformOpDtypeConfig(j, file)) {
             continue;
         }
         auto arch = static_cast<NPUArch>(j["npu_arch"].get<int>());
-        if (!IsValidNPUArch(arch)) {
-            FE_LOGW("Unrecognized npu_arch in %s.", file.c_str());
-            continue;
-        }
         const auto& ops = j["ops"];
         for (auto it = ops.begin(); it != ops.end(); ++it) {
             const std::string& opcodeStr = it.key();
@@ -286,7 +295,8 @@ static std::string CreateLogTopFolder()
                      << std::setw(PID_WIDTH) << std::setfill('0') << getpid();
     folderPath = folderPathStream.str();
     ret = CreateDir(folderPath);
-    FE_ASSERT(FeError::BAD_FD, ret) << "Failed to create dir: " << folderPath << ", ensure its parent dir exists.";
+    FE_ASSERT(FeError::BAD_FD, ret) << "Failed to create pid sub dir: " << folderPath
+                                    << ", ensure its parent dir exists.";
 
     return folderPath;
 }

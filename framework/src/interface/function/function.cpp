@@ -1167,8 +1167,8 @@ void Function::OperationLoopCheck(const std::string& errorMsg)
                         if (dupOpMagic != -1) {
                             FE_LOGE(InternalError::FE_INNER_ERROR, "[OperationLoopCheck]     Tensor:    %s",
                                     oop->Dump().c_str());
-                            FE_LOGE(InternalError::FE_INNER_ERROR, "[OperationLoopCheck]     Operation: %s",
-                                    curr->Dump().c_str());
+                            FE_LOGE(InternalError::FE_INNER_ERROR,
+                                    "[OperationLoopCheck]     Operation (backtrace step): %s", curr->Dump().c_str());
                             if (magic == dupOpMagic) {
                                 dupOpMagic = -1; // stop dumpping
                             }
@@ -1287,7 +1287,6 @@ auto Function::AnnotateOperation()
         }
         subgraphs[op.GetSubgraphID()].emplace_back(&op);
         opToSubgraph[op.GetOpMagic()] = op.GetSubgraphID();
-        FE_LOGD("Operation: %d Belong To subgraph: %d", op.GetOpMagic(), op.GetSubgraphID());
     }
 
     for (const auto& pair : subgraphs) {
@@ -1369,8 +1368,8 @@ std::unordered_set<int> Function::LoopCheck()
                             for (const auto& producer : oop->GetProducers()) {
                                 FE_LOGE(InternalError::FE_INNER_ERROR, "%d", producer->GetOpMagic());
                             }
-                            FE_LOGE(InternalError::FE_INNER_ERROR, "[Cycle Detection]     subgraph id: %d",
-                                    currSubgraph);
+                            FE_LOGE(InternalError::FE_INNER_ERROR,
+                                    "[Cycle Detection]     subgraph id (backtrace step): %d", currSubgraph);
                             subGraphInCycle.emplace(currSubgraph);
                             if (currSubgraph == duplicatedSubgraphID) {
                                 duplicatedSubgraphID = -2; // stop dumpping
@@ -1795,8 +1794,8 @@ unsigned long Function::ComputeHashOrderless() const
     }
     std::hash<std::string> hasher;
     auto result = hasher(ss.str());
-    FE_LOGD("Hash for function %d %s is %s hash value is %lu\n", functionMagic_, GetMagicName().c_str(),
-            ss.str().c_str(), result);
+    FE_LOGD("Hash for function %d %s is %s hash value is %lu", functionMagic_, GetMagicName().c_str(), ss.str().c_str(),
+            result);
     return result;
 }
 
@@ -2389,7 +2388,7 @@ void Function::UpdateLinkMap(const std::shared_ptr<LogicalTensor>& oriLogicalTen
         if (it != outIncastLinkMap.end()) {
             outIncastLinkMap[newLogicalTensor->tensor] = it->second;
             newLogicalTensor->tensor->memoryId = it->second->memoryId;
-            FE_LOGD("UpdateLinkMap memoryId to %d  \n", it->second->memoryId);
+            FE_LOGD("UpdateLinkMap memoryId to %d", it->second->memoryId);
             outIncastLinkMap.erase(it);
         }
     } else {

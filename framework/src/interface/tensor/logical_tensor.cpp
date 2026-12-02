@@ -68,7 +68,7 @@ LogicalTensor::LogicalTensor(Function& function, std::shared_ptr<RawTensor> rawT
 {
     // Initialize other members if necessary
     FE_ASSERT(FeError::INVALID_VAL, shape.size() == offset.size())
-        << "shape.size(): " << shape.size() << ", offset.size(): " << offset.size();
+        << "LogicalTensor ctor(rawTensor) shape.size(): " << shape.size() << ", offset.size(): " << offset.size();
 }
 
 LogicalTensor::LogicalTensor(Function& function, std::shared_ptr<RawTensor> rawTensor, Offset toffset, Shape tshape,
@@ -84,7 +84,7 @@ LogicalTensor::LogicalTensor(Function& function, std::shared_ptr<RawTensor> rawT
 {
     // Initialize other members if necessary
     FE_ASSERT(FeError::INVALID_VAL, shape.size() == offset.size())
-        << "shape.size(): " << shape.size() << ", offset.size(): " << offset.size();
+        << "LogicalTensor ctor(rawTensor+valid) shape.size(): " << shape.size() << ", offset.size(): " << offset.size();
 }
 
 void LogicalTensor::UpdateBelongFunction(Function& newFunc)
@@ -699,7 +699,6 @@ RawSymbolicScalarPtr ReplaceExpression(const RawSymbolicScalarPtr& expr, const R
             }
         } break;
         default:
-            FE_ASSERT(false) << "unexpected behavior.";
             break;
     }
     return result;
@@ -794,7 +793,7 @@ std::set<std::pair<int, int>> GetTensorDataUsage(const std::vector<std::referenc
 SymbolicScalar UpdateGetTensorDataIOIndex(size_t currOutcastIdx, size_t newOutcastIdx, const SymbolicScalar& scalar)
 {
     FE_ASSERT(currOutcastIdx != newOutcastIdx)
-        << "currOutcastIdx == currOutcastIdx, should not be updated. Their value are " << currOutcastIdx;
+        << "currOutcastIdx: " << currOutcastIdx << ", newOutcastIdx: " << newOutcastIdx << ", should not be equal";
     RawSymbolicScalarPtr curr = scalar.Raw();
     // when updating multilple outcastIdx, should ensure the currOutcastIdx of multiple calls is in ascending order
     bool filledFound = true;

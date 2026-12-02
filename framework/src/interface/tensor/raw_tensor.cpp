@@ -110,7 +110,7 @@ void RawTensor::SetIsDummy(bool dummy) { isDummy_ = dummy; }
 
 void RawTensor::AddRefCount(int value)
 {
-    FE_ASSERT(value == 1 || value == -1) << "value: " << value;
+    FE_ASSERT(value == 1 || value == -1) << "invalid refCount update value: " << value << ", expected 1 or -1";
     refCount_ += value;
     if (refCount_ < 0) {
         FE_LOGI("rawmagic = %d, refCount_ is negative: %d", rawmagic, refCount_);

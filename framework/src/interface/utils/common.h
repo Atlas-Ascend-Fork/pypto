@@ -223,12 +223,12 @@ void CombineLastTwoAxisOffset(std::vector<T>& offset, const std::vector<int64_t>
         return;
     }
     ASSERT(TensorErr::TENSOR_SHAPE_MISMATCH, shapeSize >= NUM2)
-        << "shapeSize " << shapeSize << " must be greater than " << NUM2;
+        << "shapeSize " << shapeSize << " must be greater than or equal to " << NUM2;
     ASSERT(TensorErr::TENSOR_SHAPE_MISMATCH, offset.size() == shapeSize)
-        << "offset size " << offset.size() << "must be equal to shapeSize " << shapeSize << ", offset "
+        << "offset size " << offset.size() << " must be equal to shapeSize " << shapeSize << ", offset "
         << IntVecToStr(offset);
     ASSERT(TensorErr::TENSOR_SHAPE_MISMATCH, rawShape.size() == shapeSize)
-        << "rawShape size " << rawShape.size() << "must be equal to shapeSize " << shapeSize << ", rawShape "
+        << "rawShape size " << rawShape.size() << " must be equal to shapeSize " << shapeSize << ", rawShape "
         << IntVecToStr(rawShape);
     offset[shapeSize - 1] = offset[shapeSize - NUM2] * rawShape[shapeSize - 1] + offset[shapeSize - 1];
     offset[shapeSize - NUM2] = 0;
@@ -542,7 +542,7 @@ inline int Max(int a, int b) { return (a > b) ? a : b; }
 inline std::set<int> PowersOf2(int n)
 {
     std::set<int> result;
-    ASSERT(n > 0) << "n: " << n;
+    ASSERT(n > 0) << "n must be greater than 0, current n: " << n;
     int power = 0;
     while (true) {
         int current = 1 << power; // 计算 2^power

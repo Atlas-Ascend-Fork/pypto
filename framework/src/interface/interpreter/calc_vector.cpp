@@ -35,6 +35,11 @@ static bool IgnoreNan(const Operation& op, DataType dtype)
             !op.GetBoolAttribute(OP_ATTR_PREFIX + "propagate_nan"));
 }
 
+static void ReportUnsupportedOpcode(const ExecuteOperationContext* ctx)
+{
+    ASSERT(ExecuteOperationScene::UNSUPPORTED_OPCODE, false) << "opcode not supported: " << ctx->op->GetOpcodeStr();
+}
+
 template <Opcode opcode>
 void ExecuteOpBinary(ExecuteOperationContext* ctx)
 {
@@ -339,7 +344,7 @@ void ExecuteOpReduce(ExecuteOperationContext* ctx)
             calc::RowProdLine(oop, iop, axis);
             break;
         default:
-            ASSERT(ExecuteOperationScene::UNSUPPORTED_OPCODE, false) << "opcode not support" << ctx->op->GetOpcodeStr();
+            ReportUnsupportedOpcode(ctx);
     }
 }
 REGISTER_CALC_OP(OP_ROWSUM_SINGLE, Opcode::OP_ROWSUM_SINGLE, ExecuteOpReduce<Opcode::OP_ROWSUM_SINGLE>);
@@ -380,7 +385,7 @@ void ExecuteOpArgReduceSingle(ExecuteOperationContext* ctx)
             calc::RowArgMinSingle(oop, iop, axis);
             break;
         default:
-            ASSERT(ExecuteOperationScene::UNSUPPORTED_OPCODE, false) << "opcode not support" << ctx->op->GetOpcodeStr();
+            ReportUnsupportedOpcode(ctx);
     }
 }
 REGISTER_CALC_OP(OP_ROWARGMAX_SINGLE, Opcode::OP_ROWARGMAX_SINGLE,
@@ -422,7 +427,7 @@ void ExecuteOpArgReduceWithValue(ExecuteOperationContext* ctx)
             calc::RowArgMinWithValueLine(outValue, outIndex, outTemp, iop, axis);
             break;
         default:
-            ASSERT(ExecuteOperationScene::UNSUPPORTED_OPCODE, false) << "opcode not support" << ctx->op->GetOpcodeStr();
+            ReportUnsupportedOpcode(ctx);
     }
 }
 REGISTER_CALC_OP(OP_ROWARGMAXWITHVALUE_SINGLE, Opcode::OP_ROWARGMAXWITHVALUE_SINGLE,
@@ -460,7 +465,7 @@ void ExecuteOpPairArgReduce(ExecuteOperationContext* ctx)
             calc::PairArgMin(outValue, outIndex, value1, index1, value2, index2);
             break;
         default:
-            ASSERT(ExecuteOperationScene::UNSUPPORTED_OPCODE, false) << "opcode not support" << ctx->op->GetOpcodeStr();
+            ReportUnsupportedOpcode(ctx);
     }
 }
 REGISTER_CALC_OP(OP_PAIRARGMAX, Opcode::OP_PAIRARGMAX, ExecuteOpPairArgReduce<Opcode::OP_PAIRARGMAX>);

@@ -79,7 +79,7 @@ std::vector<ir::VarPtr> IRContext::GetDependToken(Operation& op)
 ir::VarPtr IRContext::MakeSemanticToken(std::string name, ir::TokenKind kind, ir::Span span)
 {
     FE_ASSERT(FeError::INVALID_VAL, kind == ir::TokenKind::READ || kind == ir::TokenKind::WRITE)
-        << "MakeSemanticToken requires READ or WRITE kind";
+        << "MakeSemanticToken requires READ or WRITE kind, got: " << static_cast<int>(kind);
     return MakeVar(std::move(name), ir::GetTokenType(kind), span);
 }
 

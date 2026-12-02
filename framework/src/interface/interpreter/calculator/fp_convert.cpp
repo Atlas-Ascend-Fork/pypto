@@ -639,7 +639,7 @@ torch::Tensor Float32ToFp4Packed(const torch::Tensor& self, DataType actualType)
     }
     int64_t lastFloat = sizes.back();
     ASSERT(CalculatorErrorScene::FP4_PACKED_LAST_DIM_INVALID, lastFloat % 0x2 == 0)
-        << "FP4 packed conversion requires an even last dimension";
+        << "FP4 packed conversion requires an even last dimension, got: " << lastFloat;
     int64_t lastPacked = lastFloat / 0x2;
     std::vector<int64_t> outSizes = sizes;
     outSizes.back() = lastPacked;

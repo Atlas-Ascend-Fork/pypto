@@ -64,7 +64,7 @@ void TensorMap::Insert(std::shared_ptr<LogicalTensor> tobject, bool checkOverlap
     if (checkOverlap) {
         auto match = Find(tobject);
         if (!match.empty()) {
-            FE_LOGI("Tensor %d is full covered in function %s", tobject->magic, belongTo.GetRawName().c_str());
+            FE_LOGI("Tensor %d is fully covered in function %s", tobject->magic, belongTo.GetRawName().c_str());
             return;
         }
     }

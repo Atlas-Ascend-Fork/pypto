@@ -268,7 +268,7 @@ class VerifyRes:
         self.verify_path = verify_path
         verify_res_file = os.path.join(self.verify_path, "verify_graph_data_metainfo.csv")
         if not os.path.exists(verify_res_file):
-            logging.error(f"verify path {verify_path} not exist.")
+            logging.error(f"verify path {verify_path} does not exist.")
             return
 
         df = pd.read_csv(verify_res_file, encoding="utf-8")
@@ -747,7 +747,7 @@ class CompactDumpTensorInfoParser:
                     tensor_info["B>EXEC_TIMESTAMP"] = exec_time["execEnd"]
 
     def tensor_compare(self):
-        logging.info("Start compare tensors.")
+        logging.info("Start comparing tensors.")
         merged_result = []
         if not self.task_tensor_info:
             for _, tensor_infos in self.task_tensor_info.items():

@@ -356,27 +356,27 @@ void IRTextDumper::PrintVarRef(const VarPtr& var)
 {
     stream_ << IR_PUN_VARNAME << var->name_;
     if (As<LogicalTensorType>(var->GetType())) {
-        auto t = std::dynamic_pointer_cast<const LogicalTensor>(var);
-        stream_ << IR_PUN_MEMREF << std::to_string(t->tensor->rawmagic);
+        auto logicalTensor = std::dynamic_pointer_cast<const LogicalTensor>(var);
+        stream_ << IR_PUN_MEMREF << std::to_string(logicalTensor->tensor->rawmagic);
     }
 }
 
 void IRTextDumper::PrintVarDefList(const std::vector<VarPtr>& varList, const std::vector<VarPtr>& tokenList)
 {
     bool first = true;
-    for (const auto& v : varList) {
+    for (const auto& variable : varList) {
         if (!first) {
             stream_ << IR_PUN_COMMA << " ";
         }
-        PrintVarDef(v);
+        PrintVarDef(variable);
         first = false;
     }
-    for (const auto& t : tokenList) {
-        if (t) {
+    for (const auto& token : tokenList) {
+        if (token) {
             if (!first) {
                 stream_ << IR_PUN_COMMA << " ";
             }
-            PrintVarDef(t);
+            PrintVarDef(token);
             first = false;
         }
     }
@@ -388,10 +388,10 @@ void IRTextDumper::PrintVarDefList(const std::vector<VarPtr>& varList, const std
 void IRTextDumper::PrintIterArgs(const std::vector<IterArgPtr>& iterArgs)
 {
     stream_ << " " << IR_KW_ITER << " " << IR_PUN_LBRACE;
-    for (const auto& ia : iterArgs) {
+    for (const auto& iterArg : iterArgs) {
         stream_ << " ";
-        PrintVarDefList({ia->iterVar_});
-        VisitExpr(ia->initValue_);
+        PrintVarDefList({iterArg->iterVar_});
+        VisitExpr(iterArg->initValue_);
         stream_ << IR_PUN_SEMI;
     }
     stream_ << " " << IR_PUN_RBRACE;
@@ -460,8 +460,8 @@ void IRTextDumper::VisitExpr_(const GetItemExprPtr& op)
 
 void IRTextDumper::VisitExpr_(const ScalarExprPtr& op)
 {
-    auto p = std::dynamic_pointer_cast<const RawSymbolicExpression>(op);
-    PrintScalarExpr(std::static_pointer_cast<const npu::tile_fwk::RawSymbolicScalar>(p));
+    auto rawExpr = std::dynamic_pointer_cast<const RawSymbolicExpression>(op);
+    PrintScalarExpr(std::static_pointer_cast<const npu::tile_fwk::RawSymbolicScalar>(rawExpr));
 }
 
 void IRTextDumper::VisitBinaryExpr_(const BinaryExprPtr& op)
