@@ -47,9 +47,15 @@ class GoldenRegister:
             for name in case_name_list:
                 ori_func = cls._REG_MAP.get(name, None)
                 if ori_func:
-                    logging.debug("Case(%s) update func %s -> %s to %s", name, ori_func, func, hex(id(cls._REG_MAP)))
+                    logging.debug(
+                        "Case(%s) updates func %s -> %s in registry %s",
+                        name,
+                        ori_func,
+                        func,
+                        hex(id(cls._REG_MAP)),
+                    )
                 else:
-                    logging.debug("Case(%s) register func %s to %s", name, func, hex(id(cls._REG_MAP)))
+                    logging.debug("Case(%s) registers func %s to %s", name, func, hex(id(cls._REG_MAP)))
                 cls._REG_MAP[name] = GoldenRegInfo(func=func, version=version, timeout=timeout)
             return func
 

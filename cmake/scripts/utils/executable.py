@@ -42,6 +42,8 @@ import shlex
 import subprocess
 from typing import Dict, List, Optional, Tuple
 
+from .log_utils import log_lines
+
 
 class Exec:
     """Executable file wrapper class
@@ -113,9 +115,9 @@ class Exec:
         # Determine the list of case names to be executed
         if case_name_list is None or len(case_name_list) == 0 or "*" in case_name_list:
             case_name_list = self._get_case_name_list_origin()
-            logging.info("Determine TestCase from file, get %s cases", len(case_name_list))
+            logging.info("Determined TestCase from file, got %s cases", len(case_name_list))
         else:
-            logging.info("Determine TestCase from args, get %s cases", len(case_name_list))
+            logging.info("Determined TestCase from args, got %s cases", len(case_name_list))
         desc_dict = {name: self.CaseDesc(name=name) for name in case_name_list}
 
         # Supplement and refresh estimated duration information
@@ -180,10 +182,9 @@ class Exec:
             )
         except subprocess.CalledProcessError as e:
             # 透出被捕获的 stdout/stderr(如 ASAN/LSAN 报告), 便于 CI 日志定位真实失败原因
-            logging.error(
-                "Execute failed(retcode=%s): %s\n--- stdout ---\n%s\n--- stderr ---\n%s",
-                e.returncode, e.cmd, e.stdout, e.stderr,
-            )
+            logging.error("Execute failed(retcode=%s): %s", e.returncode, e.cmd)
+            log_lines(logging.ERROR, e.stdout, "stdout: ")
+            log_lines(logging.ERROR, e.stderr, "stderr: ")
             raise
         return ret, cmd, datetime.now(tz=timezone.utc) - ts
 

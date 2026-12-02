@@ -53,7 +53,7 @@ class Module:
                     logging.debug("Changed(%s) hit writeList(%s), skip Module(%s)", c, w, self.name)
                     break
             if not c_skip:
-                logging.debug("Changed(%s) not hit writeList, trigger Module(%s)", c, self.name)
+                logging.debug("Changed(%s) does not hit writeList, triggering Module(%s)", c, self.name)
                 return True, self.cases
         return False, []
 
@@ -176,9 +176,9 @@ class Analysis:
                     match_group = True
                     break
             if not match_group:
-                logging.debug("Module(%s) not match group %s", module.name, self.group)
+                logging.debug("Module(%s) does not match group %s", module.name, self.group)
                 continue
-            logging.debug("Module(%s) match group %s", module.name, self.group)
+            logging.debug("Module(%s) matches group %s", module.name, self.group)
             trigger, module_cases = module.is_trigger(changed=self.changed)
             if not trigger:
                 continue
