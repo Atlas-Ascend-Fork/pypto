@@ -1586,7 +1586,7 @@ def _ir_expands(self, out: Expr, scalar: Expr, *, span: Span | None = None) -> E
 @op_impl("row_sum")
 def _ir_row_sum(self, out: Expr, src: Expr, tmp: Expr, *, span: Span | None = None) -> Expr:
     dt = getattr(src.type, "dtype", None)
-    require_dtype_in(dt, _SUM_DTYPES, subject="row_sum")
+    require_dtype_in(dt, _ROW_SUM_DTYPES, subject="row_sum")
     require_dtypes_match([dt], getattr(out.type, "dtype", None), subject="row_sum")
     return _ir_core.create_op_call(block_ir_op("row_sum"), [out, src, tmp], {}, span or _span())
 
@@ -1594,7 +1594,7 @@ def _ir_row_sum(self, out: Expr, src: Expr, tmp: Expr, *, span: Span | None = No
 @op_impl("col_sum")
 def _ir_col_sum(self, out: Expr, src: Expr, tmp: Expr, *, span: Span | None = None) -> Expr:
     dt = getattr(src.type, "dtype", None)
-    require_dtype_in(dt, _SUM_DTYPES, subject="col_sum")
+    require_dtype_in(dt, _COL_SUM_DTYPES, subject="col_sum")
     require_dtypes_match([dt], getattr(out.type, "dtype", None), subject="col_sum")
     return _ir_core.create_op_call(block_ir_op("col_sum"), [out, src, tmp], {}, span or _span())
 
@@ -1893,10 +1893,6 @@ _RELU_DTYPES: tuple[DataType, ...] = (DataType.INT32, DataType.FP16, DataType.FP
 _AXPY_DTYPES: tuple[DataType, ...] = (DataType.FP16, DataType.FP32)
 _CMP_DTYPES: tuple[DataType, ...] = _BINARY_DTYPES
 _EXPANDS_DTYPES: tuple[DataType, ...] = _BINARY_DTYPES
-_SUM_DTYPES: tuple[DataType, ...] = (
-    DataType.INT16, DataType.INT32, DataType.FP16, DataType.FP32,
-    DataType.INT64, DataType.UINT64,
-)
 _SEL_DTYPES: tuple[DataType, ...] = _BINARY_DTYPES + (DataType.BOOL,)
 # init_output fills GM through a flat [1, numel] view, so only the element width
 # matters: the doc-supported b8/b16/b32/b64 integer and float types.
@@ -4892,8 +4888,9 @@ def _validate_scaling_tile(scale: Expr | None) -> None:
 # Reduce input-dtype support per dim on Ascend 950PR/950DT, from the ISA
 # instruction dtype lists (pto-isa docs/isa/TROWMAX_zh.md etc.). Row and col
 # instructions differ: e.g. TROWMAX/TROWMIN have no bf16 while TCOLMAX/TCOLMIN
-# do, and TROWSUM/TCOLSUM have no int8/uint8. Checked against the reduce input
-# (src) dtype; argmax/argmin have no ISA dtype list and are not gated here.
+# do, and TROWSUM lacks int8/uint8/uint16/uint32/bf16 while TCOLSUM supports
+# them. Checked against the reduce input (src) dtype; argmax/argmin have no ISA
+# dtype list and are not gated here.
 _ROW_SUM_DTYPES = (
     DataType.FP16,
     DataType.FP32,
@@ -5036,7 +5033,6 @@ def _ir_ge(self, out: Expr, lhs: Expr, rhs: Expr, *, span: Span | None = None) -
 @op_impl("sum")
 def _ir_sum(self, out: Expr, src: Expr, tmp: Expr, *, span: Span | None = None, dim: int | Expr = 0) -> Expr:
     dt = getattr(src.type, "dtype", None)
-    require_dtype_in(dt, _SUM_DTYPES, subject="sum")
     require_dtypes_match([dt], getattr(out.type, "dtype", None), subject="sum")
     return _create_dim_op([out, src, tmp], row_op="row_sum", col_op="col_sum", dim=dim, span=span)
 
