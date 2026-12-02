@@ -1293,6 +1293,7 @@ Status AssignMemoryType::TrySetSplitReshapeUb(Operation& operation, const Logica
 Status AssignMemoryType::InferParallelSplitReshapeSlices(Operation& operation, const LogicalTensorPtr& input,
                                                          bool& compatible)
 {
+    compatible = false;
     for (auto* consumer : input->GetConsumers()) {
         if (consumer == &operation || consumer->GetOpcode() != Opcode::OP_SLICE) {
             continue;
@@ -1300,7 +1301,14 @@ Status AssignMemoryType::InferParallelSplitReshapeSlices(Operation& operation, c
         RETURN_IF_NOT_SUCCESS(InferSliceMemoryType(*consumer));
         auto attr = std::dynamic_pointer_cast<ViewOpAttribute>(consumer->GetOpAttribute());
         if (attr != nullptr && attr->GetTo() != MemoryType::MEM_UNKNOWN && attr->GetTo() != MemoryType::MEM_UB) {
-            compatible = false;
+            return SUCCESS;
+        }
+        bool aligned = false;
+        RETURN_IF_NOT_SUCCESS(IsSliceFromOffsetAligned(*consumer, input, aligned));
+        if (!aligned) {
+            APASS_LOG_DEBUG_F(Elements::Operation,
+                              "Skip split reshape[%d] UB retention: parallel slice[%d] has an unaligned source offset.",
+                              operation.GetOpMagic(), consumer->GetOpMagic());
             return SUCCESS;
         }
     }
@@ -1372,12 +1380,15 @@ Status AssignMemoryType::IsSliceFromOffsetAligned(Operation& sliceOp, const Logi
 {
     aligned = false;
     auto viewOpAttribute = std::dynamic_pointer_cast<ViewOpAttribute>(sliceOp.GetOpAttribute());
-    if (viewOpAttribute == nullptr || input == nullptr) {
+    if (viewOpAttribute == nullptr || input == nullptr || input->GetRawTensor() == nullptr) {
+        return SUCCESS;
+    }
+    const auto& rawShape = input->GetRawTensor()->rawshape;
+    if (std::any_of(rawShape.begin(), rawShape.end(), [](int64_t dim) { return dim < 0; })) {
         return SUCCESS;
     }
     int64_t lineOffset = 0;
-    RETURN_IF_NOT_SUCCESS(
-        CalcLineOffset(input->GetRawTensor()->rawshape, viewOpAttribute->GetFromOffset(), lineOffset));
+    RETURN_IF_NOT_SUCCESS(CalcLineOffset(rawShape, viewOpAttribute->GetFromOffset(), lineOffset));
     static constexpr int ASSEMBLE_ALIGN_BYTES = 32;
     int64_t tensorBytes = static_cast<int64_t>(BytesOf(input->Datatype()));
     aligned = (tensorBytes * lineOffset) % ASSEMBLE_ALIGN_BYTES == 0;
