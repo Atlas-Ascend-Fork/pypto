@@ -353,3 +353,170 @@ TEST_F(SubgraphToFunctionCheckTest, CheckSubGraphBoundary_Output_DDR_Only)
     auto status = checker.CheckSubGraphBoundary(*f);
     EXPECT_EQ(status, FAILED);
 }
+
+TEST_F(SubgraphToFunctionCheckTest, EdgeIndexCheckReportsOpMagicWhenNotFound)
+{
+    SubGraphToFuncChecker checker;
+    // 未找到 op 时应携带 op magic 上报并返回失败
+    EXPECT_EQ(checker.EdgeIndexCheck(10086, false, 0, 4), FAILED);
+    // 正常场景应返回成功
+    EXPECT_EQ(checker.EdgeIndexCheck(10086, true, 0, 4), SUCCESS);
+    // 越界场景应返回失败
+    EXPECT_EQ(checker.EdgeIndexCheck(10086, true, 4, 4), FAILED);
+}
+
+// 覆盖 BuildInGraph 的 op magic not found 上报分支(带 op magic 参数)
+TEST_F(SubgraphToFunctionCheckTest, BuildInGraphReportsMagicWhenOpMissingFromViewer)
+{
+    config::SetHostOption(COMPILE_STAGE, CS_EXECUTE_GRAPH);
+
+    auto f = std::make_shared<Function>(Program::GetInstance(), "test_edge_index_magic", "test_edge_index_magic",
+                                        nullptr);
+    Program::GetInstance().InsertFuncToFunctionMap("test_edge_index_magic", f);
+
+    ComputationalGraphBuilder G(f.get());
+    ASSERT_TRUE(G.AddTensor(DataType::DT_FP32, kShape88, "in"));
+    ASSERT_TRUE(G.AddTensor(DataType::DT_FP32, kShape88, "out"));
+    ASSERT_TRUE(G.AddOp(Opcode::OP_ADD, {"in"}, {"out"}, "add_op"));
+
+    // 构造一个不在当前函数中的外部 op, 使 FindOpPosition 找不到, 走 op magic not found 分支
+    auto externalFunc = std::make_shared<Function>(Program::GetInstance(), "external_func", "external_func", nullptr);
+    ComputationalGraphBuilder externalGraph(externalFunc.get());
+    ASSERT_TRUE(externalGraph.AddTensor(DataType::DT_FP32, kShape88, "ext_in"));
+    ASSERT_TRUE(externalGraph.AddTensor(DataType::DT_FP32, kShape88, "ext_out"));
+    ASSERT_TRUE(externalGraph.AddOp(Opcode::OP_ADD, {"ext_in"}, {"ext_out"}, "ext_op"));
+    Operation* externalOp = externalGraph.GetOp("ext_op");
+    ASSERT_NE(externalOp, nullptr);
+
+    G.GetOp("add_op")->GetIOperands()[0]->AddProducer(externalOp);
+
+    SubGraphToFuncChecker checker;
+    // 先初始化 inGraph_/outGraph_ 尺寸, 再执行 BuildInGraph
+    std::vector<std::vector<size_t>> inGraph(1);
+    std::vector<std::vector<size_t>> outGraph(1);
+    checker.SetInOutGraph(inGraph, outGraph);
+    EXPECT_EQ(checker.BuildInGraph(*f), FAILED);
+}
+
+// 覆盖 BuildOutGraph 的 op magic not found 上报分支(带 op magic 参数)
+TEST_F(SubgraphToFunctionCheckTest, BuildOutGraphReportsMagicWhenOpMissingFromViewer)
+{
+    config::SetHostOption(COMPILE_STAGE, CS_EXECUTE_GRAPH);
+
+    auto f = std::make_shared<Function>(Program::GetInstance(), "test_edge_index_out_magic",
+                                        "test_edge_index_out_magic", nullptr);
+    Program::GetInstance().InsertFuncToFunctionMap("test_edge_index_out_magic", f);
+
+    ComputationalGraphBuilder G(f.get());
+    ASSERT_TRUE(G.AddTensor(DataType::DT_FP32, kShape88, "in"));
+    ASSERT_TRUE(G.AddTensor(DataType::DT_FP32, kShape88, "out"));
+    ASSERT_TRUE(G.AddOp(Opcode::OP_ADD, {"in"}, {"out"}, "add_op"));
+
+    // 外部 op 作为 add_op 输出的 consumer
+    auto externalFunc = std::make_shared<Function>(Program::GetInstance(), "external_func2", "external_func2", nullptr);
+    ComputationalGraphBuilder externalGraph(externalFunc.get());
+    ASSERT_TRUE(externalGraph.AddTensor(DataType::DT_FP32, kShape88, "ext_in"));
+    ASSERT_TRUE(externalGraph.AddTensor(DataType::DT_FP32, kShape88, "ext_out"));
+    ASSERT_TRUE(externalGraph.AddOp(Opcode::OP_ADD, {"ext_in"}, {"ext_out"}, "ext_op"));
+    Operation* externalOp = externalGraph.GetOp("ext_op");
+    ASSERT_NE(externalOp, nullptr);
+
+    G.GetOp("add_op")->GetOOperands()[0]->AddConsumer(externalOp);
+
+    SubGraphToFuncChecker checker;
+    std::vector<std::vector<size_t>> inGraph(1);
+    std::vector<std::vector<size_t>> outGraph(1);
+    checker.SetInOutGraph(inGraph, outGraph);
+    EXPECT_EQ(checker.BuildOutGraph(*f), FAILED);
+}
+
+// 覆盖 DoPreCheck 的 CheckInAndOutGraphMatch 失败上报分支
+TEST_F(SubgraphToFunctionCheckTest, PreCheckReportsInAndOutGraphRelationFailure)
+{
+    config::SetHostOption(COMPILE_STAGE, CS_EXECUTE_GRAPH);
+
+    auto f = std::make_shared<Function>(Program::GetInstance(), "test_graph_relation_fail", "test_graph_relation_fail",
+                                        nullptr);
+    Program::GetInstance().InsertFuncToFunctionMap("test_graph_relation_fail", f);
+
+    ComputationalGraphBuilder G(f.get());
+    ASSERT_TRUE(G.AddTensor(DataType::DT_FP32, kShape88, "a_in"));
+    ASSERT_TRUE(G.AddTensor(DataType::DT_FP32, kShape88, "a_out"));
+    ASSERT_TRUE(G.AddTensor(DataType::DT_FP32, kShape88, "b_in"));
+    ASSERT_TRUE(G.AddTensor(DataType::DT_FP32, kShape88, "b_out"));
+    ASSERT_TRUE(G.AddOp(Opcode::OP_ADD, {"a_in"}, {"a_out"}, "op_a"));
+    ASSERT_TRUE(G.AddOp(Opcode::OP_ADD, {"b_in"}, {"b_out"}, "op_b"));
+
+    // 手工注入不对称的 producer: op_a 并未产出 b_in, 但 b_in 声称 op_a 为 producer
+    G.GetOp("op_b")->GetIOperands()[0]->AddProducer(G.GetOp("op_a"));
+
+    SubGraphToFuncChecker checker;
+    EXPECT_EQ(checker.CheckInAndOutGraphMatch(*f), FAILED);
+}
+
+// 覆盖 BuildInGraph/BuildOutGraph 的控制边 op magic not found 上报分支
+TEST_F(SubgraphToFunctionCheckTest, BuildInOutGraphReportCtrlOpMagicNotFound)
+{
+    config::SetHostOption(COMPILE_STAGE, CS_EXECUTE_GRAPH);
+
+    auto f = std::make_shared<Function>(Program::GetInstance(), "test_ctrl_edge_magic", "test_ctrl_edge_magic",
+                                        nullptr);
+    Program::GetInstance().InsertFuncToFunctionMap("test_ctrl_edge_magic", f);
+
+    ComputationalGraphBuilder G(f.get());
+    ASSERT_TRUE(G.AddTensor(DataType::DT_FP32, kShape88, "in"));
+    ASSERT_TRUE(G.AddTensor(DataType::DT_FP32, kShape88, "out"));
+    ASSERT_TRUE(G.AddOp(Opcode::OP_ADD, {"in"}, {"out"}, "add_op"));
+
+    // 外部 op 挂到 add_op 的输入/输出控制边, 走 control op magic not found 分支
+    auto externalFunc = std::make_shared<Function>(Program::GetInstance(), "external_func3", "external_func3", nullptr);
+    ComputationalGraphBuilder externalGraph(externalFunc.get());
+    ASSERT_TRUE(externalGraph.AddTensor(DataType::DT_FP32, kShape88, "ext_in"));
+    ASSERT_TRUE(externalGraph.AddTensor(DataType::DT_FP32, kShape88, "ext_out"));
+    ASSERT_TRUE(externalGraph.AddOp(Opcode::OP_ADD, {"ext_in"}, {"ext_out"}, "ext_op"));
+    Operation* externalOp = externalGraph.GetOp("ext_op");
+    ASSERT_NE(externalOp, nullptr);
+
+    auto* addOp = G.GetOp("add_op");
+    ASSERT_NE(addOp, nullptr);
+    // AddInCtrlOperation 会拦截跨函数控制边, 此处直接注入成员集合以覆盖防御分支
+    addOp->inputCtrlOps.emplace(externalOp);
+    addOp->outputCtrlOps.emplace(externalOp);
+
+    SubGraphToFuncChecker checker;
+    std::vector<std::vector<size_t>> inGraph(1);
+    std::vector<std::vector<size_t>> outGraph(1);
+    checker.SetInOutGraph(inGraph, outGraph);
+    EXPECT_EQ(checker.BuildInGraph(*f), FAILED);
+
+    checker.SetInOutGraph(inGraph, outGraph);
+    EXPECT_EQ(checker.BuildOutGraph(*f), FAILED);
+}
+
+// 覆盖 DoPreCheck 的 in/out 图一致性检查失败上报分支
+TEST_F(SubgraphToFunctionCheckTest, PreCheckReportsInOutGraphRelationFailure)
+{
+    config::SetHostOption(COMPILE_STAGE, CS_EXECUTE_GRAPH);
+
+    auto f = std::make_shared<Function>(Program::GetInstance(), "test_inout_relation", "test_inout_relation", nullptr);
+    Program::GetInstance().InsertFuncToFunctionMap("test_inout_relation", f);
+
+    ComputationalGraphBuilder G(f.get());
+    ASSERT_TRUE(G.AddTensor(DataType::DT_FP32, kShape88, "a_in"));
+    ASSERT_TRUE(G.AddTensor(DataType::DT_FP32, kShape88, "a_out"));
+    ASSERT_TRUE(G.AddTensor(DataType::DT_FP32, kShape88, "b_in"));
+    ASSERT_TRUE(G.AddTensor(DataType::DT_FP32, kShape88, "b_out"));
+    ASSERT_TRUE(G.AddOp(Opcode::OP_ADD, {"a_in"}, {"a_out"}, "op_a"));
+    ASSERT_TRUE(G.AddOp(Opcode::OP_ADD, {"b_in"}, {"b_out"}, "op_b"));
+    G.GetOp("op_a")->UpdateSubgraphID(0);
+    G.GetOp("op_b")->UpdateSubgraphID(0);
+    G.SetInCast({"a_in"});
+    G.SetOutCast({"a_out", "b_out"});
+    f->SetTotalSubGraphCount(1);
+
+    // 手工注入不对称 producer, 使 inGraph 与 outGraph 不一致
+    G.GetOp("op_b")->GetIOperands()[0]->AddProducer(G.GetOp("op_a"));
+
+    SubGraphToFuncChecker checker;
+    EXPECT_EQ(checker.DoPreCheck(*f), FAILED);
+}

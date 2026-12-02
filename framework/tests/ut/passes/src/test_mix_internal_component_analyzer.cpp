@@ -532,5 +532,44 @@ TEST_F(MixInternalComponentsAnalyzerTest, TestNonSyncFailed)
     // 3. 结果校验
     ASSERT_EQ(status, FAILED) << "Should return FAILED";
 }
+
+// 覆盖 PostCheckSubGraphIDs 的 internalSubgraphID 非法日志分支
+TEST_F(MixInternalComponentsAnalyzerTest, PostCheckReportsInvalidInternalSubgraphID)
+{
+    auto func = std::make_shared<Function>(Program::GetInstance(), "MixPostCheckInvalid", "MixPostCheckInvalid",
+                                           nullptr);
+    const std::vector<int64_t> shape = {8, 8};
+    auto inTensor = IRBuilder().CreateTensorVar(DT_FP32, shape, CreateTestConstIntVector(shape));
+    auto outTensor = IRBuilder().CreateTensorVar(DT_FP32, shape, CreateTestConstIntVector(shape));
+    auto& op = IRBuilder().CreateTensorOpStmt(*func, Opcode::OP_ADD, {inTensor}, {outTensor});
+    op.UpdateInternalSubgraphID(-1); // 非法子图 ID
+    func->inCasts_.push_back(inTensor);
+    func->outCasts_.push_back(outTensor);
+
+    MixInternalComponentsAnalyzer analyzer;
+    EXPECT_EQ(analyzer.PostCheckSubGraphIDs(*func), FAILED);
+}
+
+// 覆盖 CheckL0CCopyUBConsumerAIVCoreConsistency 的消费者 AIVCore 不一致日志分支:
+// 两个 Vector 消费者分别位于 AIV0/AIV1, 携带当前值/参考值上报
+TEST_F(MixInternalComponentsAnalyzerTest, L0CCopyUBConsumerAIVCoreInconsistencyReported)
+{
+    auto func = std::make_shared<Function>(Program::GetInstance(), "AivCoreInconsistent", "AivCoreInconsistent",
+                                           nullptr);
+    const std::vector<int64_t> shape = {16, 16};
+    auto l0c = IRBuilder().CreateTensorVar(DT_FP16, shape, CreateTestConstIntVector(shape));
+    auto ub = IRBuilder().CreateTensorVar(DT_FP16, shape, CreateTestConstIntVector(shape));
+    auto out1 = IRBuilder().CreateTensorVar(DT_FP16, shape, CreateTestConstIntVector(shape));
+    auto out2 = IRBuilder().CreateTensorVar(DT_FP16, shape, CreateTestConstIntVector(shape));
+    auto& copyOp = IRBuilder().CreateTensorOpStmt(*func, Opcode::OP_L0C_COPY_UB, {l0c}, {ub});
+    auto& consumer1 = IRBuilder().CreateTensorOpStmt(*func, Opcode::OP_SQRT, {ub}, {out1});
+    auto& consumer2 = IRBuilder().CreateTensorOpStmt(*func, Opcode::OP_SQRT, {ub}, {out2});
+    consumer1.SetAIVCore(AIVCore::AIV0);
+    consumer2.SetAIVCore(AIVCore::AIV1);
+
+    MixInternalComponentsAnalyzer analyzer;
+    EXPECT_EQ(analyzer.CheckL0CCopyUBConsumerAIVCoreConsistency(&copyOp, 0), FAILED);
+}
+
 } // namespace tile_fwk
 } // namespace npu

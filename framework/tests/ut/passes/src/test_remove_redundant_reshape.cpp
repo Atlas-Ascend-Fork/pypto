@@ -1121,3 +1121,16 @@ TEST_F(RemoveRedundantReshapeTest, TestReshapeAssembleFaninWithMatmul)
     EXPECT_EQ(reshapeCount, 1) << "One metadata reshape should be re-created";
     EXPECT_EQ(matmulCount, 2) << "Matmul ops should be preserved";
 }
+
+TEST_F(RemoveRedundantReshapeTest, RejectsReshapeWithMultipleInputs)
+{
+    Function function(Program::GetInstance(), "malformed_reshape_inputs", "malformed_reshape_inputs", nullptr);
+    const std::vector<int64_t> shape{16};
+    auto first = IRBuilder().CreateTensorVar(DT_FP32, shape, CreateTestConstIntVector(shape));
+    auto second = IRBuilder().CreateTensorVar(DT_FP32, shape, CreateTestConstIntVector(shape));
+    auto output = IRBuilder().CreateTensorVar(DT_FP32, shape, CreateTestConstIntVector(shape));
+    auto& reshape = IRBuilder().CreateTensorOpStmt(function, Opcode::OP_RESHAPE, {first}, {output});
+    reshape.GetIOperands().push_back(second);
+    RemoveRedundantReshape pass;
+    EXPECT_EQ(pass.RemoveReshape(function), FAILED);
+}

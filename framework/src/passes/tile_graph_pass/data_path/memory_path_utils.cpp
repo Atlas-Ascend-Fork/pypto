@@ -736,7 +736,13 @@ Status MemoryPathUtils::HandleScatterInplaceMemoryType(ConvertInserter& inserter
     }
     if (!operation.HasAttr(OP_ATTR_PREFIX + "scatter_mode") ||
         operation.GetIntAttribute(OP_ATTR_PREFIX + "scatter_mode") != 0) {
-        APASS_LOG_ERROR_F(Elements::Operation, "In-place Scatter only supports overwrite.");
+        APASS_LOG_ERROR_F(Elements::Operation,
+                          "In-place Scatter[%d] only supports overwrite (scatter_mode=0), current scatter_mode "
+                          "attribute is missing or %lld.",
+                          operation.GetOpMagic(),
+                          operation.HasAttr(OP_ATTR_PREFIX + "scatter_mode") ?
+                              static_cast<long long>(operation.GetIntAttribute(OP_ATTR_PREFIX + "scatter_mode")) :
+                              -1LL);
         return FAILED;
     }
     if (operation.iOperand.empty() || operation.oOperand.empty() || operation.iOperand[0] == nullptr ||

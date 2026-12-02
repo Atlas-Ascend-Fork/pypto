@@ -1633,5 +1633,65 @@ TEST_F(InplaceProcessTest, RefactorViewConnectReconnectsInplaceConsumer)
     EXPECT_EQ(nextInplace.GetInputOperand(0)->GetRawTensor(), raw);
 }
 
+// 覆盖 InplaceProcess::DoPreCheck 的输入输出内存类型不一致日志分支
+TEST_F(InplaceProcessTest, PreCheckReportsUnmatchedInOutMemoryType)
+{
+    auto currFunctionPtr = std::make_shared<Function>(Program::GetInstance(), "InplaceMemMismatch",
+                                                      "InplaceMemMismatch", nullptr);
+    const std::vector<int64_t> shape = {8, 8};
+    auto inTensor = IRBuilder().CreateTensorVar(DT_FP32, shape, CreateTestConstIntVector(shape));
+    inTensor->SetMemoryTypeOriginal(MemoryType::MEM_UB, true);
+    auto outTensor = IRBuilder().CreateTensorVar(DT_FP32, shape, CreateTestConstIntVector(shape));
+    outTensor->SetMemoryTypeOriginal(MemoryType::MEM_L1, true);
+    auto& reshapeOp = IRBuilder().CreateTensorOpStmt(*currFunctionPtr, Opcode::OP_RESHAPE, {inTensor}, {outTensor});
+    reshapeOp.UpdateSubgraphID(0);
+    currFunctionPtr->inCasts_.push_back(inTensor);
+    currFunctionPtr->outCasts_.push_back(outTensor);
+
+    InplaceProcess pass;
+    EXPECT_EQ(pass.PreCheck(*currFunctionPtr), FAILED);
+}
+
+// 覆盖 InplaceProcess::ProcessAssembleOp 跳过 HUB 相关 ASSEMBLE 的 WARN 日志分支
+TEST_F(InplaceProcessTest, ProcessAssembleOpSkipsHubRelatedAssemble)
+{
+    auto currFunctionPtr = std::make_shared<Function>(Program::GetInstance(), "InplaceSkipHub", "InplaceSkipHub",
+                                                      nullptr);
+    const std::vector<int64_t> shape = {8, 8};
+    auto inTensor = IRBuilder().CreateTensorVar(DT_FP32, shape, CreateTestConstIntVector(shape));
+    inTensor->SetMemoryTypeOriginal(MemoryType::MEM_UB, true);
+    auto outTensor = IRBuilder().CreateTensorVar(DT_FP32, shape, CreateTestConstIntVector(shape));
+    outTensor->SetMemoryTypeOriginal(MemoryType::MEM_UB, true);
+    auto& assembleOp = IRBuilder().CreateTensorOpStmt(*currFunctionPtr, Opcode::OP_ASSEMBLE, {inTensor}, {outTensor});
+    assembleOp.UpdateSubgraphID(0);
+    currFunctionPtr->inCasts_.push_back(inTensor);
+    currFunctionPtr->outCasts_.push_back(outTensor);
+
+    InplaceProcess pass;
+    // 将该 ASSEMBLE 标记为 HUB 相关, ProcessAssembleOp 应跳过处理并返回 SUCCESS
+    pass.hubRelatedAssembleOpMagics.push_back(assembleOp.GetOpMagic());
+    EXPECT_EQ(pass.ProcessAssembleOp(*currFunctionPtr, assembleOp), SUCCESS);
+}
+
 } // namespace tile_fwk
 } // namespace npu
+
+// 覆盖 IsExactHubAssembleOutcast 的精确 HUB-ASSEMBLE-OUTCAST 链 INFO 日志分支
+TEST_F(InplaceProcessTest, IsExactHubAssembleOutcastLogsExactChain)
+{
+    auto currFunctionPtr = std::make_shared<Function>(Program::GetInstance(), "ExactHubChain", "ExactHubChain",
+                                                      nullptr);
+    const std::vector<int64_t> shape = {8, 8};
+    auto hubIn = IRBuilder().CreateTensorVar(DT_FP32, shape, CreateTestConstIntVector(shape));
+    auto hubOut = IRBuilder().CreateTensorVar(DT_FP32, shape, CreateTestConstIntVector(shape));
+    auto assembleOut = IRBuilder().CreateTensorVar(DT_FP32, shape, CreateTestConstIntVector(shape));
+    auto& hubOp = IRBuilder().CreateTensorOpStmt(*currFunctionPtr, Opcode::OP_ADD, {hubIn}, {hubOut});
+    (void)hubOp;
+    auto& assembleOp = IRBuilder().CreateTensorOpStmt(*currFunctionPtr, Opcode::OP_ASSEMBLE, {hubOut}, {assembleOut});
+    (void)assembleOp;
+    // assemble 输出为 outcast
+    currFunctionPtr->outCasts_.push_back(assembleOut);
+
+    InplaceProcess pass;
+    EXPECT_TRUE(pass.IsExactHubAssembleOutcast(*currFunctionPtr, hubOp, assembleOp, assembleOut));
+}

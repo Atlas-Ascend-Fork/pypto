@@ -37,10 +37,14 @@ Status RunIsoPartition(Function& function)
         return FAILED;
     }
     if (partitioner.PartitionGraph(function) != SUCCESS) {
-        APASS_LOG_ERROR_F(Elements::Function, "GraphPartition failed.");
+        APASS_LOG_ERROR_F(Elements::Function, "GraphPartition failed, function: %s, total ops: %zu.",
+                          function.GetRawName().c_str(), function.Operations().size());
         return FAILED;
     }
     if (FinalizePartitionWithTokenDependency(function) != SUCCESS) {
+        APASS_LOG_ERROR_F(Elements::Function,
+                          "FinalizePartitionWithTokenDependency failed (RunIsoPartition), function: %s.",
+                          function.GetRawName().c_str());
         return FAILED;
     }
     APASS_LOG_INFO_F(Elements::Function, "===> End GraphPartition.");
@@ -58,10 +62,14 @@ Status RunOspPartition(Function& function, const std::string& partitionMode)
         return FAILED;
     }
     if (partitioner.PartitionGraph(function) != SUCCESS) {
-        APASS_LOG_ERROR_F(Elements::Function, "GraphPartitionOSP failed.");
+        APASS_LOG_ERROR_F(Elements::Function, "GraphPartitionOSP failed, function: %s, total ops: %zu.",
+                          function.GetRawName().c_str(), function.Operations().size());
         return FAILED;
     }
     if (FinalizePartitionWithTokenDependency(function) != SUCCESS) {
+        APASS_LOG_ERROR_F(Elements::Function,
+                          "FinalizePartitionWithTokenDependency failed (RunOspPartition), function: %s.",
+                          function.GetRawName().c_str());
         return FAILED;
     }
     APASS_LOG_INFO_F(Elements::Function, "===> End GraphPartitionOSP.");

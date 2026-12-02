@@ -358,7 +358,8 @@ Status MixSubgraphSplit::GenNewFunctions(Function& rootFunc, Function* originalM
         // 在ComputeHash之前设置mixId和resourceType
         auto leafAttr = newFunc->GetLeafFuncAttribute();
         if (leafAttr == nullptr) {
-            APASS_LOG_ERROR_F(Elements::Function, "LeafFuncAttribute not set for new function");
+            APASS_LOG_ERROR_F(Elements::Function, "LeafFuncAttribute not set for new function %s (programID=%lu)",
+                              newFunc->GetRawName().c_str(), newProgramIDs[i]);
             return FAILED;
         }
         leafAttr->mixId = mixId;

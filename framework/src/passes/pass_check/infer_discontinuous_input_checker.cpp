@@ -16,6 +16,7 @@
 #include "infer_discontinuous_input_checker.h"
 #include <queue>
 #include <set>
+#include "interface/utils/common.h"
 #include "passes/pass_log/pass_log.h"
 #include "passes/pass_utils/graph_utils.h"
 #include "tilefwk/error_code.h"
@@ -46,8 +47,10 @@ Status checkAssemble(const std::unordered_map<LogicalTensorPtr, int64_t>& tensor
             rawMagicToRawOffset[rawMagic] = rawOffset;
         } else if (rawMagicToRawOffset[rawMagic] != rawOffset) {
             APASS_LOG_ERROR_C(TensorErr::TENSOR_SHAPE_MISMATCH, Elements::Operation,
-                              "LogicTensor(%d) relative position to rawTensor(%ld) changed after the assemble op.",
-                              logicTensor->GetMagic(), static_cast<long>(rawMagic));
+                              "LogicTensor(%d) relative offset to rawTensor(%ld) changed after the assemble op: "
+                              "previous=[%s] current=[%s].",
+                              logicTensor->GetMagic(), static_cast<long>(rawMagic),
+                              IntVecToStr(rawMagicToRawOffset[rawMagic]).c_str(), IntVecToStr(rawOffset).c_str());
             return FAILED;
         }
     }

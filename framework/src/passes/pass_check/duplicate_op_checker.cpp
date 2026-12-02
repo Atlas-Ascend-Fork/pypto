@@ -149,7 +149,8 @@ Status DuplicateOpChecker::DoPreCheck(Function& function)
 {
     APASS_LOG_INFO_F(Elements::Operation, "PreCheck for DuplicateOp");
     if (CheckCompleteness(function) != SUCCESS) {
-        APASS_LOG_ERROR_F(Elements::Function, "CheckCompleteness for function[%d] failed!", function.GetFuncMagic());
+        APASS_LOG_ERROR_F(Elements::Function, "CheckCompleteness for function[%d] failed in PreCheck!",
+                          function.GetFuncMagic());
         return FAILED;
     }
     for (const auto& op : function.Operations()) {
@@ -166,7 +167,8 @@ Status DuplicateOpChecker::DoPostCheck(Function& function)
 {
     APASS_LOG_INFO_F(Elements::Operation, "PostCheck for DuplicateOp");
     if (CheckCompleteness(function) != SUCCESS) {
-        APASS_LOG_ERROR_F(Elements::Function, "CheckCompleteness for function[%d] failed!", function.GetFuncMagic());
+        APASS_LOG_ERROR_F(Elements::Function, "CheckCompleteness for function[%d] failed in PostCheck!",
+                          function.GetFuncMagic());
         return FAILED;
     }
     for (const auto& op : function.Operations()) {

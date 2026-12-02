@@ -310,7 +310,9 @@ Status OoOScheduler::TryRegularAllocOnce(Operation* op, MemoryType memType, Core
     APASS_LOG_DEBUG_F(Elements::Operation, "ALLOCATE: %s.", state_.GetOpInfo(op).c_str());
     Status allocStatus = hasMatchedOffset ? pool.AllocateAtOffset(buf, matchedOffset) : pool.Allocate(buf, avoidRanges);
     if (allocStatus != SUCCESS) {
-        APASS_LOG_ERROR_F(Elements::Tensor, "Allocate Tensor[%d] failed.", reqMemIds[0]);
+        APASS_LOG_ERROR_F(Elements::Tensor, "Allocate Tensor[%d] failed: memType=%s, alloc status=%d, op info: %s.",
+                          reqMemIds[0], MemoryTypeToString(memType).c_str(), static_cast<int>(allocStatus),
+                          state_.GetOpInfo(op).c_str());
         return FAILED;
     }
     if (vfScopeId >= VF_CLUSTER_ID_START) {
@@ -713,7 +715,7 @@ Status OoOScheduler::RetireIssue(Operation* op)
 Status OoOScheduler::ExecuteAllocIssue(Operation* op, size_t& pcIdx)
 {
     if (state_.localBufferMap.find(state_.GetOpMemIds(op)[0]) == state_.localBufferMap.end()) {
-        APASS_LOG_ERROR_F(Elements::Tensor, "Tensor[%d] cannot find in localBufferMap!", state_.GetOpMemIds(op)[0]);
+        APASS_LOG_ERROR_F(Elements::Tensor, "Tensor[%d] cannot be found in localBufferMap!", state_.GetOpMemIds(op)[0]);
         return FAILED;
     }
     LocalBufferPtr allocBuffer = state_.localBufferMap[state_.GetOpMemIds(op)[0]];
@@ -783,7 +785,8 @@ Status OoOScheduler::SeqSchedule()
     LOG_SCOPE_END(tGenSpillSchedule);
     for (auto bufRef : state_.bufRefCount) {
         if (bufRef.second != 0) {
-            APASS_LOG_ERROR_F(Elements::Tensor, "Tensor[%d] bufRefCount not equal to 0!", bufRef.first);
+            APASS_LOG_ERROR_F(Elements::Tensor, "Tensor[%d] bufRefCount=%d not equal to expected 0!", bufRef.first,
+                              bufRef.second);
             return FAILED;
         }
     }

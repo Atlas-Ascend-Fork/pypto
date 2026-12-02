@@ -5547,4 +5547,32 @@ TEST_F(AssignMemoryTypeTest, PrecheckAmulBWithLoad2dAndImg2colProducers)
     EXPECT_EQ(assignMemoryType.PreCheck(*G2.GetFunction()), FAILED);
 }
 
+// 覆盖 legacy 路径 InferAssembleMemoryTypeLegacy 的 assemble 属性为空日志分支
+TEST_F(AssignMemoryTypeTest, LegacyAssembleInferenceRequiresAssembleAttributes)
+{
+    ComputationalGraphBuilder graph;
+    ASSERT_TRUE(graph.AddTensor(DT_FP32, {16}, "in"));
+    ASSERT_TRUE(graph.AddTensor(DT_FP32, {16}, "out"));
+    ASSERT_TRUE(graph.AddOp(Opcode::OP_ASSEMBLE, {"in"}, {"out"}, "assemble_no_attr"));
+
+    AssignMemoryType pass;
+    Operation* assembleOp = graph.GetOp("assemble_no_attr");
+    ASSERT_NE(assembleOp, nullptr);
+    EXPECT_EQ(pass.InferAssembleMemoryTypeLegacy(*assembleOp), FAILED);
+}
+
+// 覆盖 legacy 路径 SyncAssembleInputRequirementAndAttr 的 assemble 属性为空日志分支
+TEST_F(AssignMemoryTypeTest, LegacySyncAssembleInputRequiresAssembleAttributes)
+{
+    ComputationalGraphBuilder graph;
+    ASSERT_TRUE(graph.AddTensor(DT_FP32, {16}, "in"));
+    ASSERT_TRUE(graph.AddTensor(DT_FP32, {16}, "out"));
+    ASSERT_TRUE(graph.AddOp(Opcode::OP_ASSEMBLE, {"in"}, {"out"}, "assemble_no_attr"));
+
+    AssignMemoryType pass;
+    Operation* assembleOp = graph.GetOp("assemble_no_attr");
+    ASSERT_NE(assembleOp, nullptr);
+    EXPECT_EQ(pass.SyncAssembleInputRequirementAndAttr(*assembleOp, MemoryType::MEM_UB, "ut"), FAILED);
+}
+
 } // namespace npu

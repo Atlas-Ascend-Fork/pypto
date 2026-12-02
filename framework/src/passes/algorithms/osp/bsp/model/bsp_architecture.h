@@ -116,12 +116,14 @@ public:
                     sendCosts.size(), numberOfProcessors);
                 throw std::invalid_argument("sendCosts_ needs to be a processors x processors matrix.\n");
             }
-            if (std::any_of(sendCosts.begin(), sendCosts.end(),
-                            [numberOfProcessors](const auto& thing) { return thing.size() != numberOfProcessors; })) {
-                APASS_LOG_ERROR_F(Elements::Config,
-                                  "BspArchitecture: sendCosts_ row length does not match number of processors (%u).",
-                                  numberOfProcessors);
-                throw std::invalid_argument("sendCosts_ needs to be a processors x processors matrix.\n");
+            for (size_t rowIdx = 0; rowIdx < sendCosts.size(); rowIdx++) {
+                if (sendCosts[rowIdx].size() != numberOfProcessors) {
+                    APASS_LOG_ERROR_F(Elements::Config,
+                                      "BspArchitecture: sendCosts_ row[%zu] length (%zu) does not match number of "
+                                      "processors (%u).",
+                                      rowIdx, sendCosts[rowIdx].size(), numberOfProcessors);
+                    throw std::invalid_argument("sendCosts_ needs to be a processors x processors matrix.\n");
+                }
             }
 
             sendCosts_.reserve(numberOfProcessors * numberOfProcessors);

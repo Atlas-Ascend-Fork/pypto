@@ -214,8 +214,8 @@ Status RemoveRedundantOpChecker::PostCheckAssemble(Function& function, const Ope
     if (EqualInOutShape(op)) {
         APASS_LOG_ERROR_F(
             Elements::Operation,
-            "PostCheck for assemble op[%d] failed: input and output has the same shape and memorytype; Please check "
-            "assemble op[%d].%s",
+            "PostCheck for assemble op[%d] failed: input and output have the same shape and memory type; Please "
+            "check assemble op[%d].%s",
             op.GetOpMagic(), op.GetOpMagic(), GetFormatBacktrace(op).c_str());
         return FAILED;
     }
@@ -261,7 +261,7 @@ Status RemoveRedundantOpChecker::PostCheckRegCopy(const Operation& op)
         regcopyIn->GetMemoryTypeOriginal() == regcopyOut->GetMemoryTypeOriginal()) {
         APASS_LOG_ERROR_F(
             Elements::Operation,
-            "PostCheck for regcopy op[%d] failed: the shape of input equals to the output; Please check regcopy "
+            "PostCheck for regcopy op[%d] failed: the shape of input equals the output shape; Please check regcopy "
             "op[%d].%s",
             op.GetOpMagic(), op.GetOpMagic(), GetFormatBacktrace(op).c_str());
         return FAILED;

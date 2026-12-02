@@ -35,14 +35,14 @@ Status AutoCastChecker::DoDefaultEnabledPreCheck(Function& function)
         int inputNum = static_cast<int>(op->GetIOperands().size());
         if (inputNum != 1) {
             APASS_LOG_ERROR_C(OperationErr::OP_INVALID_OPERAND_COUNT, Elements::Operation,
-                              "CAST op %d has %d input tensor, which should be 1.", op->GetOpMagic(), inputNum);
+                              "CAST op %d has %d input tensors, which should be 1.", op->GetOpMagic(), inputNum);
             return FAILED;
         }
 
         int outputNum = static_cast<int>(op->GetOOperands().size());
         if (outputNum != 1) {
             APASS_LOG_ERROR_C(OperationErr::OP_INVALID_OPERAND_COUNT, Elements::Operation,
-                              "CAST op %d has %d output tensor, which should be 1.", op->GetOpMagic(), outputNum);
+                              "CAST op %d has %d output tensors, which should be 1.", op->GetOpMagic(), outputNum);
             return FAILED;
         }
     }

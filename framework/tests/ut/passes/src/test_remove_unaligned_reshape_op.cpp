@@ -2171,3 +2171,26 @@ TEST_F(TestRemoveUnalignedReshapeOp, TestReplaceDynUnalignedReshapeOpForDDRMissi
     }
     EXPECT_EQ(copyOpCnt, 0U);
 }
+
+// 覆盖 ReplaceDynUnalignedReshapeOpsForDDR 的输出 dynValidShape 索引越界日志分支
+TEST_F(TestRemoveUnalignedReshapeOp, DdrVariantReportsDynValidShapeIndexOutOfRange)
+{
+    auto currFunctionPtr = std::make_shared<Function>(Program::GetInstance(), "DdrDynValidIdx", "DdrDynValidIdx",
+                                                      nullptr);
+    std::vector<int64_t> shape = {8, 8};
+    std::vector<int64_t> reshapeShape = {4, 16};
+    auto inTensor = npu::tile_fwk::IRBuilder().CreateTensorVar(DT_FP32, shape, CreateTestConstIntVector(shape));
+    inTensor->SetMemoryTypeBoth(MEM_DEVICE_DDR);
+    // 不设置 dynValidShape, 使维度索引越界分支可达
+    auto outTensor = npu::tile_fwk::IRBuilder().CreateTensorVar(DT_FP32, reshapeShape);
+    outTensor->SetMemoryTypeBoth(MEM_DEVICE_DDR);
+    auto& reshapeOp = IRBuilder().CreateTensorOpStmt(*currFunctionPtr, Opcode::OP_RESHAPE, {inTensor}, {outTensor});
+    (void)reshapeOp;
+    currFunctionPtr->inCasts_.push_back(inTensor);
+    currFunctionPtr->outCasts_.push_back(outTensor);
+
+    // WARN 日志路径: 输出 dynValidShape 为空时维度索引越界, 直接告警跳出, 不插入拷贝
+    RemoveUnalignedReshape pass;
+    pass.ReplaceDynUnalignedReshapeOpsForDDR(*currFunctionPtr, reshapeOp);
+    EXPECT_EQ(currFunctionPtr->Operations().size(), 1U);
+}

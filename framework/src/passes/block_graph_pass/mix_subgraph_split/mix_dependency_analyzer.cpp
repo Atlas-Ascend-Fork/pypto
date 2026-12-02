@@ -661,7 +661,7 @@ Status MixDependencyAnalyzer::ValidateCrossComponentDependencies(
     }
     APASS_LOG_INFO_F(Elements::Tensor, "=== CHECKING BIDIRECTIONAL DEPENDENCIES ===");
     for (const auto& [comp1, comp2] : bidirectionalDeps) {
-        APASS_LOG_INFO_F(Elements::Tensor, "Checking component %d <-> component %d:", comp1, comp2);
+        APASS_LOG_DEBUG_F(Elements::Tensor, "Checking component %d <-> component %d:", comp1, comp2);
         // 获取两个方向的tensor
         auto it1 = crossComponentTensors.find({comp1, comp2});
         auto it2 = crossComponentTensors.find({comp2, comp1});
@@ -706,8 +706,8 @@ bool MixDependencyAnalyzer::CheckDirectionAndCollectValid(const std::vector<Logi
     bool directionValid = false;
     for (auto& tensor : tensors) {
         bool isInIncast = IsTensorInComponentIncasts(dst, tensor);
-        APASS_LOG_INFO_F(Elements::Tensor, "    - tensor magic=%d (raw=%d), in comp%d.incasts=%s", tensor->magic,
-                         tensor->GetRawMagic(), dst, isInIncast ? "YES" : "NO");
+        APASS_LOG_DEBUG_F(Elements::Tensor, "    - tensor magic=%d (raw=%d), in comp%d.incasts=%s", tensor->magic,
+                          tensor->GetRawMagic(), dst, isInIncast ? "YES" : "NO");
         if (isInIncast) {
             directionValid = true;
             hasValid = true;

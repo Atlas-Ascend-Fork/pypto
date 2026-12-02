@@ -311,7 +311,7 @@ static Status HandleSplitLargeTileShape(std::vector<ShapeStatus>& inStatus, std:
         if (i == (alignedIndexes.end() - 1)) {
             if (tempShape < alignedShape) {
                 APASS_LOG_WARN_F(Elements::Operation,
-                                 "Split last large tile shape fail, Tensor Shape:%s, TileShape:%s, AlignedShape:%s",
+                                 "Split last large tile shape failed, Tensor Shape:%s, TileShape:%s, AlignedShape:%s",
                                  GetShapeStr(inStatus).c_str(), GetTileStr(inStatus).c_str(),
                                  GetShapeStr(alignedStatus).c_str());
                 return WARNING;
@@ -319,9 +319,10 @@ static Status HandleSplitLargeTileShape(std::vector<ShapeStatus>& inStatus, std:
             alignStatus.tileSize = tempShape;
         } else {
             if (tempShape % alignedShape != 0) {
-                APASS_LOG_WARN_F(
-                    Elements::Operation, "Split large tile shape fail, Tensor Shape:%s, TileShape:%s, AlignedShape:%s",
-                    GetShapeStr(inStatus).c_str(), GetTileStr(inStatus).c_str(), GetShapeStr(alignedStatus).c_str());
+                APASS_LOG_WARN_F(Elements::Operation,
+                                 "Split large tile shape failed, Tensor Shape:%s, TileShape:%s, AlignedShape:%s",
+                                 GetShapeStr(inStatus).c_str(), GetTileStr(inStatus).c_str(),
+                                 GetShapeStr(alignedStatus).c_str());
                 return WARNING;
             }
             alignStatus.tileSize = alignedShape;
@@ -553,7 +554,8 @@ static Status CheckTileShape(const std::vector<int64_t>& inShape, const std::vec
     int64_t ouTileCnt = TiledReshape(outShape, outTile, outActTileShape, outActOffset);
     if (inTileCnt != ouTileCnt || inTileCnt <= 0 || ouTileCnt <= 0) {
         /* 检查tile展开后的个数是否相等 */
-        APASS_LOG_WARN_F(Elements::Operation, "inTileCnt:%ld is not same as ouTileCnt:%ld", inTileCnt, ouTileCnt);
+        APASS_LOG_WARN_F(Elements::Operation, "inTileCnt:%ld, ouTileCnt:%ld, expected both > 0 and equal", inTileCnt,
+                         ouTileCnt);
         return WARNING;
     }
 

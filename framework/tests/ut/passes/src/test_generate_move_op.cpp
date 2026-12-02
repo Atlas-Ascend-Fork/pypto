@@ -24,6 +24,7 @@
 #include "ut_json/ut_json_tool.h"
 #include "passes/tile_graph_pass/data_path/generate_move_op.h"
 #include "passes/tile_graph_pass/data_path/convert_op_inserter.h"
+#include "passes/tile_graph_pass/data_path/memory_path_utils.h"
 #include "interface/configs/config_manager.h"
 #include "interface/operation/operation_impl.h"
 #include <fstream>
@@ -2125,5 +2126,78 @@ TEST_F(GenerateMoveOpPassTest, RunOnFunctionFailsForNegativeCopyShape)
     GenerateMoveOp pass;
     EXPECT_EQ(pass.RunOnFunction(*graph.GetFunction()), FAILED);
 }
+
+// 覆盖 ProcessConvAssemble 的输入/输出操作数数量不等于 1 的日志分支
+
+TEST_F(GenerateMoveOpPassTest, ConvAssembleRejectsInvalidOperandCounts)
+{
+    ComputationalGraphBuilder graph;
+    ASSERT_TRUE(graph.AddTensor(DT_FP16, {16, 16}, "conv_in1"));
+    ASSERT_TRUE(graph.AddTensor(DT_FP16, {16, 16}, "conv_in2"));
+    ASSERT_TRUE(graph.AddTensor(DT_FP32, {16, 16}, "conv_out"));
+    ASSERT_TRUE(graph.AddOp(Opcode::OP_ASSEMBLE, {"conv_in1", "conv_in2"}, {"conv_out"}, "conv_assemble"));
+
+    GenerateMoveOp pass;
+    EXPECT_EQ(pass.ProcessConvAssemble(*graph.GetOp("conv_assemble"), nullptr), FAILED);
+}
+
+// 覆盖 ProcessConvAssemble 的 producer 不是单输入 TRANS_FORMAT 的日志分支
+TEST_F(GenerateMoveOpPassTest, ConvAssembleRejectsNonTransFormatProducer)
+{
+    ComputationalGraphBuilder graph;
+    ASSERT_TRUE(graph.AddTensor(DT_FP16, {16, 16}, "src"));
+    ASSERT_TRUE(graph.AddTensor(DT_FP16, {16, 16}, "mid"));
+    ASSERT_TRUE(graph.AddTensor(DT_FP16, {16, 16}, "l0c"));
+    ASSERT_TRUE(graph.AddOp(Opcode::OP_TRANSPOSE_VNCHWCONV, {"src"}, {"mid"}, "non_trans_producer"));
+    ASSERT_TRUE(graph.AddOp(Opcode::OP_ASSEMBLE, {"mid"}, {"l0c"}, "conv_assemble"));
+    graph.GetTensor("mid")->SetMemoryTypeBoth(MemoryType::MEM_L0C, true);
+
+    GenerateMoveOp pass;
+    EXPECT_EQ(pass.ProcessConvAssemble(*graph.GetOp("conv_assemble"), nullptr), FAILED);
+}
+
+// 覆盖 CreateMoveOpForAssemble 的属性 from 与输入内存类型不一致时强制设置的 WARN 日志分支
+TEST_F(GenerateMoveOpPassTest, AssembleFromAttrDiffersFromIOperandForceSetting)
+{
+    ComputationalGraphBuilder graph;
+    ASSERT_TRUE(graph.AddTensor(DT_FP16, {16, 16}, "src"));
+    ASSERT_TRUE(graph.AddTensor(DT_FP16, {16, 16}, "ub_in"));
+    ASSERT_TRUE(graph.AddTensor(DT_FP16, {16, 16}, "ddr_out"));
+    graph.GetTensor("src")->SetMemoryTypeBoth(MemoryType::MEM_DEVICE_DDR, true);
+    graph.GetTensor("ub_in")->SetMemoryTypeBoth(MemoryType::MEM_UB, true);
+    graph.GetTensor("ddr_out")->SetMemoryTypeBoth(MemoryType::MEM_DEVICE_DDR, true);
+    ASSERT_TRUE(graph.AddOp(Opcode::OP_COPY_IN, {"src"}, {"ub_in"}, "copy_in"));
+    ASSERT_TRUE(graph.AddOp(Opcode::OP_ASSEMBLE, {"ub_in"}, {"ddr_out"}, "assemble"));
+    Operation* assembleOp = graph.GetOp("assemble");
+    ASSERT_NE(assembleOp, nullptr);
+    // 属性 from 为 L1, 与输入的 UB 类型不一致
+    assembleOp->SetOpAttribute(std::make_shared<AssembleOpAttribute>(MemoryType::MEM_L1, Offset{0, 0}));
+
+    GenerateMoveOp pass;
+    EXPECT_EQ(pass.CreateMoveOpForAssemble(*graph.GetFunction(), *assembleOp), SUCCESS);
+    // 校验已强制设置为 COPY_OUT
+    EXPECT_EQ(assembleOp->GetOpcode(), Opcode::OP_COPY_OUT);
+}
+
+// 覆盖 MemoryPathUtils::HandleScatterInplaceMemoryType 的 scatter_mode 非 overwrite 日志分支
+TEST_F(GenerateMoveOpPassTest, ScatterInplaceRejectsMissingScatterMode)
+{
+    ComputationalGraphBuilder graph;
+    ASSERT_TRUE(graph.AddTensor(DT_FP32, {16, 16}, "self"));
+    ASSERT_TRUE(graph.AddTensor(DT_FP32, {16, 16}, "indices"));
+    ASSERT_TRUE(graph.AddTensor(DT_FP32, {16, 16}, "updates"));
+    ASSERT_TRUE(graph.AddTensor(DT_FP32, {16, 16}, "out"));
+    ASSERT_TRUE(graph.AddOp(Opcode::OP_SCATTER_INPLACE, {"self", "indices", "updates"}, {"out"}, "scatter"));
+
+    ConvertInserter inserter(AssignMemoryTypeMode::SLICE_CONTRACT);
+    ErrorManager::Instance().OutputErrorMessage(true);
+    EXPECT_EQ(MemoryPathUtils::HandleScatterInplaceMemoryType(inserter, *graph.GetFunction(), *graph.GetOp("scatter")),
+              FAILED);
+    std::string errMsg;
+    EXPECT_TRUE(ErrorManager::Instance().GetFirstErrorMessage(errMsg));
+    EXPECT_NE(errMsg.find("only supports overwrite"), std::string::npos);
+    ErrorManager::Instance().OutputErrorMessage(true);
+}
+
 } // namespace tile_fwk
 } // namespace npu

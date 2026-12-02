@@ -46,7 +46,8 @@ void ReplaceTensorHub::ProcessAssemble(Function& function, Operation& hubOp, Ope
         return;
     }
     APASS_LOG_INFO_F(Elements::Operation,
-                     "Found exact HUB-ASSEMBLE-OUTCAST chain: HUB[%d] -> ASSEMBLE[%d] -> OUTCAST[%d]",
+                     "[Replace tensor hub] Found exact HUB-ASSEMBLE-OUTCAST chain: HUB[%d] -> ASSEMBLE[%d] -> "
+                     "OUTCAST[%d]",
                      hubOp.GetOpMagic(), assembleOp.GetOpMagic(), assembleOutput->GetMagic());
     auto hubInputMemType = hubInput->GetMemoryTypeOriginal();
     auto hubOutputMemType = hubOutput->GetMemoryTypeOriginal();

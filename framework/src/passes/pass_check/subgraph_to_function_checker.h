@@ -48,7 +48,7 @@ private:
     bool foundNodeInNeighbor(const int dstNode, const std::vector<int>& searchGraph) const;
     Status BuildInGraph(Function& function);
     Status BuildOutGraph(Function& function);
-    Status EdgeIndexCheck(const bool found, const int newIndex, const size_t graphSize) const;
+    Status EdgeIndexCheck(const int opMagic, const bool found, const int newIndex, const size_t graphSize) const;
     Status CheckInAndOutGraphMatch(Function& function);
     bool HasOnlyViewProducers(const std::set<Operation*, LogicalTensor::CompareOp>& producers);
     Status CheckSubGraphBoundary(Function& function);

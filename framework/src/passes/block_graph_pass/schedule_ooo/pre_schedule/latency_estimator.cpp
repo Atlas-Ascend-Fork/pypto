@@ -60,7 +60,10 @@ Status LatencyEstimator::FreeBuffer(Operation* op)
             if (state_.localMemoryCurrentSize[state_.localBufferMap[memId]->memType] >
                     state_.localMemSize[state_.localBufferMap[memId]->memType] ||
                 state_.localMemoryCurrentSize[state_.localBufferMap[memId]->memType] < 0) {
-                APASS_LOG_ERROR_F(Elements::Tensor, "Free tensor [%d] failed.", memId);
+                APASS_LOG_ERROR_F(
+                    Elements::Tensor, "Free tensor [%d] failed: currentSize=%ld B, valid range=[0, %ld] B.", memId,
+                    static_cast<long>(state_.localMemoryCurrentSize[state_.localBufferMap[memId]->memType]),
+                    static_cast<long>(state_.localMemSize[state_.localBufferMap[memId]->memType]));
                 return FAILED;
             }
             APASS_LOG_DEBUG_F(Elements::Tensor, "Free tensor [%d] success.", memId);
@@ -143,8 +146,12 @@ Status LatencyEstimator::ExecuteAllocIssue(uint64_t& commitCnt, MemoryType memTy
                               memType, static_cast<long>(state_.localMemoryCurrentSize[memType]), memId);
             if (state_.localMemoryCurrentSize[memType] > state_.localMemSize[memType] ||
                 state_.localMemoryCurrentSize[memType] < 0) {
-                APASS_LOG_ERROR_F(Elements::Tensor, "Allocate Tensor[%d] failed.",
-                                  state_.GetInOutOperandCached(op)[0]->GetMagic());
+                APASS_LOG_ERROR_F(Elements::Tensor,
+                                  "Allocate Tensor[%d] failed: memType=%d, currentSize=%ld B, valid range=[0, "
+                                  "%ld] B.",
+                                  state_.GetInOutOperandCached(op)[0]->GetMagic(), memType,
+                                  static_cast<long>(state_.localMemoryCurrentSize[memType]),
+                                  static_cast<long>(state_.localMemSize[memType]));
                 return FAILED;
             }
             pipe.PopFront();
@@ -266,7 +273,7 @@ void LatencyEstimator::InitMemWithoutAlloc()
         if (memIdAllocMap.find(memId) != memIdAllocMap.end()) {
             continue;
         }
-        APASS_LOG_INFO_F(Elements::Operation, "The alloc op of memId[%d] in other graph", memId);
+        APASS_LOG_DEBUG_F(Elements::Operation, "The alloc op of memId[%d] in other graph", memId);
         for (size_t i = 0; i < taskList.size(); ++i) {
             if (opMemidMap[taskList[i]].find(memId) == opMemidMap[taskList[i]].end()) {
                 continue;

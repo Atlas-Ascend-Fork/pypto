@@ -3001,5 +3001,20 @@ TEST_F(TestSplitReshapePass, TestGroupReshapeNoSplitFlagSurviveExpandFunction)
     EXPECT_EQ(CountReshapeOps(func), reshapeCountBefore);
 }
 
+// 覆盖 ShapeAlign 的 prod 与 shape 互不可整除时的 Non-segmentable axis 日志分支
+TEST_F(TestSplitReshapePass, TestShapeAlignNonSegmentableAxisIndex)
+{
+    SplitReshape pass;
+    std::vector<int64_t> alignedShape;
+    // 6 与 3 可整除后 prod1=2, 与第二轴 5 互不可整除, 触发带轴下标的告警
+    Status status = pass.ShapeAlign({kNumSix, 7}, {kNumThree, kNumEight}, alignedShape);
+    EXPECT_EQ(status, WARNING);
+
+    // 正常对齐场景仍应成功
+    alignedShape.clear();
+    status = pass.ShapeAlign({kExpSix, kExpSix}, {kExpFive, kExpSeven}, alignedShape);
+    EXPECT_EQ(status, SUCCESS);
+}
+
 } // namespace tile_fwk
 } // namespace npu

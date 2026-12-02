@@ -25,6 +25,7 @@
 #include "interface/interpreter/raw_tensor_data.h"
 #define private public
 #include "passes/tensor_graph_pass/loop_unroll.h"
+#include "symbolic_scalar_test_utils.h"
 #undef private
 #include "computational_graph_builder.h"
 
@@ -423,5 +424,111 @@ TEST_F(LoopUnrollTest, CreateGlobalTensorOutputMultiSlotFails)
     EXPECT_TRUE(FindReportedErrorContains("] has multi slot[2], not support now.", errMsg));
     ErrorManager::Instance().OutputErrorMessage(true);
 }
+
+// UpdateCloneOpAttributes 在 opDynShapeMap 中找不到有效 dynShape 时, 应携带 op 信息上报
+TEST_F(LoopUnrollTest, UpdateCloneOpAttributesReportsMissingDynShape)
+{
+    ComputationalGraphBuilder graph;
+    EXPECT_TRUE(graph.AddTensor(DataType::DT_FP32, {8, 8}, "a"));
+    EXPECT_TRUE(graph.AddTensor(DataType::DT_FP32, {8, 8}, "b"));
+    EXPECT_TRUE(graph.AddOp(Opcode::OP_VIEW, {"a"}, {"b"}, "view"));
+    Operation* localOp = graph.GetOp("view");
+
+    LoopUnroll pass;
+    std::unordered_map<Operation*, std::vector<int64_t>> opDynOffsetMap;
+    std::unordered_map<Operation*, std::vector<int64_t>> opDynShapeMap;
+    opDynShapeMap[localOp] = {}; // 空的 dynShape
+    ErrorManager::Instance().OutputErrorMessage(true);
+    EXPECT_EQ(pass.UpdateCloneOpAttributes(localOp, localOp, opDynOffsetMap, opDynShapeMap), FAILED);
+    std::string errMsg;
+    EXPECT_TRUE(FindReportedErrorContains("cannot find dynShape.", errMsg));
+    ErrorManager::Instance().OutputErrorMessage(true);
+}
+
+// UpdateCloneOpAttributes 在 opDynOffsetMap 中找不到有效 dynOffset 时, 应携带 op 信息上报
+TEST_F(LoopUnrollTest, UpdateCloneOpAttributesReportsMissingDynOffset)
+{
+    ComputationalGraphBuilder graph;
+    EXPECT_TRUE(graph.AddTensor(DataType::DT_FP32, {8, 8}, "a"));
+    EXPECT_TRUE(graph.AddTensor(DataType::DT_FP32, {8, 8}, "b"));
+    EXPECT_TRUE(graph.AddOp(Opcode::OP_VIEW, {"a"}, {"b"}, "view"));
+    Operation* localOp = graph.GetOp("view");
+
+    LoopUnroll pass;
+    std::unordered_map<Operation*, std::vector<int64_t>> opDynOffsetMap;
+    std::unordered_map<Operation*, std::vector<int64_t>> opDynShapeMap;
+    opDynOffsetMap[localOp] = {}; // 空的 dynOffset
+    ErrorManager::Instance().OutputErrorMessage(true);
+    EXPECT_EQ(pass.UpdateCloneOpAttributes(localOp, localOp, opDynOffsetMap, opDynShapeMap), FAILED);
+    std::string errMsg;
+    EXPECT_TRUE(FindReportedErrorContains("cannot find dynOffset.", errMsg));
+    ErrorManager::Instance().OutputErrorMessage(true);
+}
+
+// AddNewOperation 的输入 tensor 未在 tensorLocal2Global 中时, 应上报 input MapLocalTensorToGlobal 失败
+TEST_F(LoopUnrollTest, AddNewOperationReportsInputMapFailure)
+{
+    ComputationalGraphBuilder graph;
+    EXPECT_TRUE(graph.AddTensor(DataType::DT_FP32, {8, 8}, "a"));
+    EXPECT_TRUE(graph.AddTensor(DataType::DT_FP32, {8, 8}, "b"));
+    EXPECT_TRUE(graph.AddOp(Opcode::OP_VIEW, {"a"}, {"b"}, "view"));
+    Operation* localOp = graph.GetOp("view");
+
+    LoopUnroll pass;
+    std::unordered_map<int, LogicalTensorPtr> emptyMap;
+    std::unordered_map<Operation*, std::vector<int64_t>> opDynOffsetMap;
+    std::unordered_map<Operation*, std::vector<int64_t>> opDynShapeMap;
+    ErrorManager::Instance().OutputErrorMessage(true);
+    EXPECT_EQ(pass.AddNewOperation(localOp, emptyMap, opDynOffsetMap, opDynShapeMap), FAILED);
+    std::string errMsg;
+    EXPECT_TRUE(FindReportedErrorContains("input MapLocalTensorToGlobal failed.", errMsg));
+    ErrorManager::Instance().OutputErrorMessage(true);
+}
+
+// AddNewOperation 的输出 tensor 未在 tensorLocal2Global 中时, 应上报 output MapLocalTensorToGlobal 失败
+TEST_F(LoopUnrollTest, AddNewOperationReportsOutputMapFailure)
+{
+    ComputationalGraphBuilder graph;
+    EXPECT_TRUE(graph.AddTensor(DataType::DT_FP32, {8, 8}, "a"));
+    EXPECT_TRUE(graph.AddTensor(DataType::DT_FP32, {8, 8}, "b"));
+    EXPECT_TRUE(graph.AddOp(Opcode::OP_VIEW, {"a"}, {"b"}, "view"));
+    Operation* localOp = graph.GetOp("view");
+
+    LoopUnroll pass;
+    // 仅注册输入 tensor, 输出未注册
+    std::unordered_map<int, LogicalTensorPtr> tensorLocal2Global = {
+        {graph.GetTensor("a")->GetMagic(), graph.GetTensor("a")}};
+    std::unordered_map<Operation*, std::vector<int64_t>> opDynOffsetMap;
+    std::unordered_map<Operation*, std::vector<int64_t>> opDynShapeMap;
+    ErrorManager::Instance().OutputErrorMessage(true);
+    EXPECT_EQ(pass.AddNewOperation(localOp, tensorLocal2Global, opDynOffsetMap, opDynShapeMap), FAILED);
+    std::string errMsg;
+    EXPECT_TRUE(FindReportedErrorContains("output MapLocalTensorToGlobal failed.", errMsg));
+    ErrorManager::Instance().OutputErrorMessage(true);
+}
+
+// AddNewOperation 的 UpdateCloneOpAttributes 失败时, 应上报汇总失败日志
+TEST_F(LoopUnrollTest, AddNewOperationReportsUpdateCloneOpAttributesFailure)
+{
+    auto function = std::make_shared<Function>(Program::GetInstance(), "UpdateCloneFail", "UpdateCloneFail", nullptr);
+    const std::vector<int64_t> shape = {8, 8};
+    auto inTensor = npu::tile_fwk::IRBuilder().CreateTensorVar(DT_FP32, shape, CreateTestConstIntVector(shape));
+    auto outTensor = npu::tile_fwk::IRBuilder().CreateTensorVar(DT_FP32, shape, CreateTestConstIntVector(shape));
+    auto& localOp = npu::tile_fwk::IRBuilder().CreateTensorOpStmt(*function, Opcode::OP_VIEW, {inTensor}, {outTensor});
+
+    LoopUnroll pass;
+    pass.topFunction_ = function.get();
+    std::unordered_map<int, LogicalTensorPtr> tensorLocal2Global = {{inTensor->GetMagic(), inTensor},
+                                                                    {outTensor->GetMagic(), outTensor}};
+    std::unordered_map<Operation*, std::vector<int64_t>> opDynOffsetMap;
+    std::unordered_map<Operation*, std::vector<int64_t>> opDynShapeMap;
+    opDynShapeMap[&localOp] = {}; // 空 dynShape 触发 UpdateCloneOpAttributes 失败
+    ErrorManager::Instance().OutputErrorMessage(true);
+    EXPECT_EQ(pass.AddNewOperation(&localOp, tensorLocal2Global, opDynOffsetMap, opDynShapeMap), FAILED);
+    std::string errMsg;
+    EXPECT_TRUE(FindReportedErrorContains("UpdateCloneOpAttributes failed.", errMsg));
+    ErrorManager::Instance().OutputErrorMessage(true);
+}
+
 } // namespace tile_fwk
 } // namespace npu

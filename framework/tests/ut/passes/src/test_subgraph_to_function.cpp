@@ -1330,5 +1330,22 @@ TEST_F(SubgraphToFunctionTest, UB2L1DynamicAttributesUseL1Tensor)
     EXPECT_EQ(attr->GetToDynValidShape()[0].GetSpecifiedValue().Concrete(), 17);
     EXPECT_EQ(GetTensorDataSubgraphTensor(op), output);
 }
+
+// 覆盖 SubgraphToFunction::TransViewToCopyInBeforeGenSubgraph 的 VIEW 输出操作数不为 1 的日志分支
+TEST_F(SubgraphToFunctionTest, TransViewToCopyInRejectsMultiOutputView)
+{
+    auto currFunctionPtr = std::make_shared<Function>(Program::GetInstance(), "ViewMultiOut", "ViewMultiOut", nullptr);
+    const Shape shape = {8, 8};
+    auto input = IRBuilder().CreateTensorVar(DT_FP32, shape, CreateTestConstIntVector(shape));
+    auto output1 = IRBuilder().CreateTensorVar(DT_FP32, shape, CreateTestConstIntVector(shape));
+    auto output2 = IRBuilder().CreateTensorVar(DT_FP32, shape, CreateTestConstIntVector(shape));
+    auto& viewOp = PassOperationUtils::AddOperation(*currFunctionPtr, Opcode::OP_VIEW, {input}, {output1});
+    viewOp.GetOOperands().push_back(output2);
+    viewOp.SetAttribute(OpAttributeKey::inplaceIdx, static_cast<int64_t>(0));
+
+    SubgraphToFunction pass;
+    EXPECT_EQ(pass.TransViewToCopyInBeforeGenSubgraph(*currFunctionPtr), FAILED);
+}
+
 } // namespace tile_fwk
 } // namespace npu

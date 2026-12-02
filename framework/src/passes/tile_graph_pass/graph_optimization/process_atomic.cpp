@@ -741,9 +741,18 @@ Status ProcessAtomic::ProcessAtomicInput(Operation& atomicOp, const std::shared_
         return ProcessAtomicThroughReshape(atomicOp, input, output, rmwMode, rmwOffset, rmwDynOffset,
                                            replacementProducers);
     }
+    std::string producerInfo;
+    for (auto* producerOp : input->GetProducers()) {
+        producerInfo += std::string(producerOp->GetOpcodeStr()) + "[" + std::to_string(producerOp->GetOpMagic()) + "] ";
+    }
+    if (producerInfo.empty()) {
+        producerInfo = "none";
+    }
     APASS_LOG_ERROR_F(Elements::Operation,
-                      "AtomicRMW[%d] input producers must be Contract or a supported Reshape chain.%s",
-                      atomicOp.GetOpMagic(), GetFormatBacktrace(atomicOp).c_str());
+                      "AtomicRMW[%d] input tensor[%d] producer op %s is not Contract or a supported Reshape "
+                      "chain.%s",
+                      atomicOp.GetOpMagic(), input->GetMagic(), producerInfo.c_str(),
+                      GetFormatBacktrace(atomicOp).c_str());
     return FAILED;
 }
 

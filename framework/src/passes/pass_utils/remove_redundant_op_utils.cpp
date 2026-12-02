@@ -1685,7 +1685,9 @@ bool RemoveRedundantOpUtils::ProcessPerfectMatch(Function& function, LogicalTens
 {
     graphUpdated = false;
     if (!IsValidViewAssemble(startTensor, endTensor)) {
-        APASS_LOG_DEBUG_F(Elements::Tensor, "Not valid view-assemble-like case.");
+        APASS_LOG_DEBUG_F(Elements::Tensor,
+                          "Not valid view-assemble-like case (ProcessPerfectMatch): startTensor[%d], endTensor[%d].",
+                          startTensor->magic, endTensor->magic);
         return false;
     }
     if (endTensorIsOutcast && !HasCompleteOutcastCoverage(startTensor, endTensor)) {
@@ -1801,7 +1803,7 @@ bool RemoveRedundantOpUtils::IsValidViewAssemble(LogicalTensorPtr& startTensor, 
     bool isDataReplace = IsDataReplace(endTensor);
     if (isDataReplace) {
         APASS_LOG_DEBUG_F(Elements::Tensor,
-                          "Assemble-like output endTensor[%d] is replaced comparing with startTensor[%d].",
+                          "Assemble-like output endTensor[%d] is replaced compared with startTensor[%d].",
                           endTensor->magic, startTensor->magic);
         return false;
     }
@@ -1854,7 +1856,9 @@ bool RemoveRedundantOpUtils::GenerateNewViewLike(Function& function, Operation& 
     std::vector<SymbolicScalar> newDynOffset;
     bool isExistingValidCase = IsValidViewAssemble(startTensor, endTensor);
     if (!isExistingValidCase && !TryCalculateTranslatedViewOffset(startTensor, endTensor, newOffset, newDynOffset)) {
-        APASS_LOG_DEBUG_F(Elements::Tensor, "Not valid view-assemble-like case.");
+        APASS_LOG_DEBUG_F(Elements::Tensor,
+                          "Not valid view-assemble-like case (GenerateNewViewLike): startTensor[%d], endTensor[%d].",
+                          startTensor->magic, endTensor->magic);
         return false;
     }
     // endTensor 是 outcast（无消费者）时不处理，避免图断裂

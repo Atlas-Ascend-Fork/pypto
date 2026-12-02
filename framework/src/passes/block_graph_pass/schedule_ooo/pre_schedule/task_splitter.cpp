@@ -588,8 +588,10 @@ void TaskSplitter::UnionIndexOutcastOps(DSUWithOrder& dsu)
         int outMemId = op->GetOOperands()[0]->memoryrange.memId;
         // memId 未初始化时跳过(对齐 AddAlloc 对 memId==-1 的处理口径), 避免不相关 op 静默落入同组
         if (outMemId < 0) {
-            APASS_LOG_ERROR_F(Elements::Operation, "%d INDEX_OUTCAST output tensor memId is uninitialized, skip union.",
-                              op->GetOpMagic());
+            APASS_LOG_WARN_F(Elements::Operation,
+                             "%d INDEX_OUTCAST output tensor memId is uninitialized (memId=%d, expected >= 0), skip "
+                             "union.",
+                             op->GetOpMagic(), outMemId);
             continue;
         }
         outcastGroups[outMemId].push_back(i);
@@ -601,8 +603,11 @@ void TaskSplitter::UnionIndexOutcastOps(DSUWithOrder& dsu)
             // 已将某侧并入 AIC cluster 时发生 AIC/AIV cluster 误合并
             if (opCoreTypes_[opIndices[k]] != opCoreTypes_[opIndices[0]]) {
                 APASS_LOG_WARN_F(Elements::Operation,
-                                 "Skip union of INDEX_OUTCAST[%d] and [%d] with different core types.",
-                                 opList_[opIndices[0]]->GetOpMagic(), opList_[opIndices[k]]->GetOpMagic());
+                                 "Skip union of INDEX_OUTCAST[%d] and [%d] with different core types (coreType %d vs "
+                                 "%d).",
+                                 opList_[opIndices[0]]->GetOpMagic(), opList_[opIndices[k]]->GetOpMagic(),
+                                 static_cast<int>(opCoreTypes_[opIndices[0]]),
+                                 static_cast<int>(opCoreTypes_[opIndices[k]]));
                 continue;
             }
             dsu.Union(opIndices[0], opIndices[k]);
@@ -1239,16 +1244,16 @@ void TaskSplitter::PropagateAtomicScopeToReshape()
         // 如果所有 producer 的 atomicScopeId 都相同且 > 0，直接继承
         if (inScope.size() == 1 && *inScope.begin() > 0) {
             opList_[i]->SetAtomicScopeId(*inScope.begin());
-            APASS_LOG_INFO_F(Elements::Operation, "PropagateAtomicScopeToReshape(prod): %s[%d] -> atomicScope=%d.",
-                             opList_[i]->GetOpcodeStr().c_str(), opList_[i]->GetOpMagic(), *inScope.begin());
+            APASS_LOG_DEBUG_F(Elements::Operation, "PropagateAtomicScopeToReshape(prod): %s[%d] -> atomicScope=%d.",
+                              opList_[i]->GetOpcodeStr().c_str(), opList_[i]->GetOpMagic(), *inScope.begin());
             continue;
         }
 
         // 如果所有 consumer 的 atomicScopeId 都相同且 > 0，直接继承
         if (outScope.size() == 1 && *outScope.begin() > 0) {
             opList_[i]->SetAtomicScopeId(*outScope.begin());
-            APASS_LOG_INFO_F(Elements::Operation, "PropagateAtomicScopeToReshape(cons): %s[%d] -> atomicScope=%d.",
-                             opList_[i]->GetOpcodeStr().c_str(), opList_[i]->GetOpMagic(), *outScope.begin());
+            APASS_LOG_DEBUG_F(Elements::Operation, "PropagateAtomicScopeToReshape(cons): %s[%d] -> atomicScope=%d.",
+                              opList_[i]->GetOpcodeStr().c_str(), opList_[i]->GetOpMagic(), *outScope.begin());
             continue;
         }
     }
@@ -1280,9 +1285,9 @@ void TaskSplitter::UnionByAtomicScope(DSUWithOrder& dsu)
                 }
             }
         }
-        APASS_LOG_INFO_F(Elements::Operation,
-                         "UnionByAtomicScope: atomicScopeId=%d coreType=%s, %zu ops, %d edge unions.", key.first,
-                         key.second == ScheduleCoreType::AIC ? "AIC" : "AIV", opIndices.size(), mergeCount);
+        APASS_LOG_DEBUG_F(Elements::Operation,
+                          "UnionByAtomicScope: atomicScopeId=%d coreType=%s, %zu ops, %d edge unions.", key.first,
+                          key.second == ScheduleCoreType::AIC ? "AIC" : "AIV", opIndices.size(), mergeCount);
     }
 }
 

@@ -370,5 +370,77 @@ TEST_F(TestInsertCopyPass, TestSixDimSharedDdrAssembleInputSkipsCopyInOut)
         EXPECT_NE(op.GetOpcode(), Opcode::OP_COPY_OUT);
     }
 }
+
+namespace {
+// 构造 inTensor -> VIEW -> midTensor -> ASSEMBLE -> outTensor 的最小链, 用于直接触发 NeedInsertCopy 各比较分支
+struct ViewAssembleMismatchGraph {
+    std::shared_ptr<Function> function;
+    LogicalTensorPtr outTensor;
+    void Build(const Offset& viewOffset, const Offset& assembleOffset, const std::vector<SymbolicScalar>& viewDynOffset,
+               const std::vector<SymbolicScalar>& assembleDynOffset, const std::vector<int64_t>& inShape,
+               const std::vector<int64_t>& outShape)
+    {
+        function = std::make_shared<Function>(Program::GetInstance(), "NeedInsertCopyUT", "NeedInsertCopyUT", nullptr);
+        auto inTensor = IRBuilder().CreateTensorVar(DT_FP32, inShape, CreateTestConstIntVector(inShape));
+        inTensor->SetMemoryTypeOriginal(MemoryType::MEM_DEVICE_DDR, true);
+        auto midTensor = IRBuilder().CreateTensorVar(DT_FP32, outShape, CreateTestConstIntVector(outShape));
+        midTensor->SetMemoryTypeOriginal(MemoryType::MEM_DEVICE_DDR, true);
+        outTensor = IRBuilder().CreateTensorVar(DT_FP32, outShape, CreateTestConstIntVector(outShape));
+        outTensor->SetMemoryTypeOriginal(MemoryType::MEM_DEVICE_DDR, true);
+
+        auto& viewOp = PassOperationUtils::AddOperation(*function, Opcode::OP_VIEW, {inTensor}, {midTensor});
+        viewOp.SetOpAttribute(std::make_shared<ViewOpAttribute>(viewOffset, MemoryType::MEM_DEVICE_DDR, viewDynOffset));
+        auto& assOp = PassOperationUtils::AddOperation(*function, Opcode::OP_ASSEMBLE, {midTensor}, {outTensor});
+        assOp.SetOpAttribute(
+            std::make_shared<AssembleOpAttribute>(MemoryType::MEM_DEVICE_DDR, assembleOffset, assembleDynOffset));
+    }
+};
+} // namespace
+
+TEST_F(TestInsertCopyPass, NeedInsertCopyReportsOffsetMismatch)
+{
+    ViewAssembleMismatchGraph graph;
+    graph.Build({kSizeZero, kSizeZero}, {kSizeZero, kNumFour}, {}, {}, {kNumExpFour, kNumExpFour},
+                {kNumExpFour, kNumExpFour});
+    InsertOpForViewAssemble pass;
+    EXPECT_TRUE(pass.NeedInsertCopy(graph.outTensor));
+}
+
+TEST_F(TestInsertCopyPass, NeedInsertCopyReportsDynOffsetSizeMismatch)
+{
+    ViewAssembleMismatchGraph graph;
+    graph.Build({kSizeZero, kSizeZero}, {kSizeZero, kSizeZero}, CreateTestConstIntVector({0}),
+                CreateTestConstIntVector({0, 0}), {kNumExpFour, kNumExpFour}, {kNumExpFour, kNumExpFour});
+    InsertOpForViewAssemble pass;
+    EXPECT_TRUE(pass.NeedInsertCopy(graph.outTensor));
+}
+
+TEST_F(TestInsertCopyPass, NeedInsertCopyReportsDynOffsetValueMismatch)
+{
+    ViewAssembleMismatchGraph graph;
+    graph.Build({kSizeZero, kSizeZero}, {kSizeZero, kSizeZero}, CreateTestConstIntVector({0}),
+                CreateTestConstIntVector({1}), {kNumExpFour, kNumExpFour}, {kNumExpFour, kNumExpFour});
+    InsertOpForViewAssemble pass;
+    EXPECT_TRUE(pass.NeedInsertCopy(graph.outTensor));
+}
+
+TEST_F(TestInsertCopyPass, NeedInsertCopyReportsShapeSizeMismatch)
+{
+    ViewAssembleMismatchGraph graph;
+    graph.Build({kSizeZero, kSizeZero, kSizeZero}, {kSizeZero, kSizeZero, kSizeZero}, {}, {},
+                {kNumExpFour, kNumExpFour, kNumExpFour}, {kNumExpFour, kNumExpFour});
+    InsertOpForViewAssemble pass;
+    EXPECT_TRUE(pass.NeedInsertCopy(graph.outTensor));
+}
+
+TEST_F(TestInsertCopyPass, NeedInsertCopyReportsShapeValueMismatch)
+{
+    ViewAssembleMismatchGraph graph;
+    graph.Build({kSizeZero, kSizeZero}, {kSizeZero, kSizeZero}, {}, {}, {kNumExpFour, kNumExpFour},
+                {kNumExpFour, kNumFour});
+    InsertOpForViewAssemble pass;
+    EXPECT_TRUE(pass.NeedInsertCopy(graph.outTensor));
+}
+
 } // namespace tile_fwk
 } // namespace npu

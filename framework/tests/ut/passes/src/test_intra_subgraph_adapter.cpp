@@ -839,4 +839,97 @@ TEST_F(IntraSubgraphAdapterTest, TestL1BoundaryNoDirectPathToDDRFailed)
     Platform::Instance().ReloadMemoryPaths("3510");
 }
 
+// 覆盖 CheckColorCount 的 commonColorCount > 1 日志分支
+TEST_F(IntraSubgraphAdapterTest, CheckColorCountReportsExceededCommonColorCount)
+{
+    ComputationalGraphBuilder graph;
+    ASSERT_TRUE(graph.AddTensor(DT_FP32, {8, 8}, "t"));
+    graph.GetTensor("t")->SetMemoryTypeBoth(MemoryType::MEM_UB, true);
+
+    IntraSubgraphAdapter pass;
+    EXPECT_EQ(pass.CheckColorCount(*graph.GetFunction(), graph.GetTensor("t"), 2), FAILED);
+}
+
+// 覆盖 CheckBoundaryTensor 的原始/目标内存类型冲突日志分支
+TEST_F(IntraSubgraphAdapterTest, CheckBoundaryTensorReportsMemoryTypeConflict)
+{
+    ComputationalGraphBuilder graph;
+    ASSERT_TRUE(graph.AddTensor(DT_FP32, {8, 8}, "t"));
+    graph.GetTensor("t")->SetMemoryTypeOriginal(MemoryType::MEM_UB, true);
+    graph.GetTensor("t")->SetMemoryTypeToBe(MemoryType::MEM_DEVICE_DDR);
+
+    IntraSubgraphAdapter pass;
+    EXPECT_EQ(pass.CheckBoundaryTensor(graph.GetTensor("t")), FAILED);
+}
+
+// 覆盖 SplitProducerToMainSubgraph 的 producer 输入操作数数量不为 1 日志分支
+TEST_F(IntraSubgraphAdapterTest, SplitProducerReportsInvalidInputOperandCount)
+{
+    ComputationalGraphBuilder graph;
+    ASSERT_TRUE(graph.AddTensor(DT_FP32, {8, 8}, "in1"));
+    ASSERT_TRUE(graph.AddTensor(DT_FP32, {8, 8}, "in2"));
+    ASSERT_TRUE(graph.AddTensor(DT_FP32, {8, 8}, "out"));
+    graph.GetTensor("out")->SetMemoryTypeBoth(MemoryType::MEM_DEVICE_DDR, true);
+    ASSERT_TRUE(graph.AddOp(Opcode::OP_COPY_OUT, {"in1", "in2"}, {"out"}, "copy_out"));
+    Operation* copyOutOp = graph.GetOp("copy_out");
+    ASSERT_NE(copyOutOp, nullptr);
+    copyOutOp->UpdateSubgraphID(0);
+
+    IntraSubgraphAdapter pass;
+    LogicalTensors newBoundaryTensors;
+    EXPECT_EQ(pass.SplitProducerToMainSubgraph(*graph.GetFunction(), graph.GetTensor("out"), copyOutOp, 1,
+                                               newBoundaryTensors),
+              FAILED);
+}
+
+// 覆盖 AdaptSingleProducerToDdr 的 Single Producer 调试日志分支
+TEST_F(IntraSubgraphAdapterTest, AdaptSingleProducerToDdrLogsSingleProducer)
+{
+    ComputationalGraphBuilder graph;
+    ASSERT_TRUE(graph.AddTensor(DT_FP32, {8, 8}, "in"));
+    ASSERT_TRUE(graph.AddTensor(DT_FP32, {8, 8}, "out"));
+    graph.GetTensor("out")->SetMemoryTypeBoth(MemoryType::MEM_DEVICE_DDR, true);
+    ASSERT_TRUE(graph.AddOp(Opcode::OP_ASSEMBLE, {"in"}, {"out"}, "assemble"));
+
+    IntraSubgraphAdapter pass;
+    EXPECT_EQ(pass.AdaptSingleProducerToDdr(*graph.GetFunction(), graph.GetTensor("out")), SUCCESS);
+}
+
+// 覆盖 AdaptMultiProducersToDdr 的多 producer OpCalcType 非法日志分支
+TEST_F(IntraSubgraphAdapterTest, AdaptMultiProducersReportsOpCalcTypeError)
+{
+    ComputationalGraphBuilder graph;
+    ASSERT_TRUE(graph.AddTensor(DT_FP32, {8, 8}, "in"));
+    ASSERT_TRUE(graph.AddTensor(DT_FP32, {8, 8}, "out"));
+    graph.GetTensor("out")->SetMemoryTypeBoth(MemoryType::MEM_DEVICE_DDR, true);
+    // out 有两个 producer: sqrt(非 MOVE_OUT/MOVE_LOCAL) 与 assemble
+    ASSERT_TRUE(graph.AddOp(Opcode::OP_SQRT, {"in"}, {"out"}, "sqrt_producer"));
+    ASSERT_TRUE(graph.AddOp(Opcode::OP_ASSEMBLE, {"in"}, {"out"}, "assemble_producer"));
+    Operation* assembleProducer = graph.GetOp("assemble_producer");
+    ASSERT_NE(assembleProducer, nullptr);
+    assembleProducer->UpdateSubgraphID(1);
+
+    IntraSubgraphAdapter pass;
+    EXPECT_EQ(pass.AdaptMultiProducersToDdr(graph.GetTensor("out")), FAILED);
+}
+
+// 覆盖 InsertContractBeforeSubsidiaryConsumers 的 subsidiaryConsumers 调试日志分支
+TEST_F(IntraSubgraphAdapterTest, InsertContractBeforeSubsidiaryConsumersLogsInsertion)
+{
+    ComputationalGraphBuilder graph;
+    ASSERT_TRUE(graph.AddTensor(DT_FP32, {8, 8}, "in"));
+    ASSERT_TRUE(graph.AddTensor(DT_FP32, {8, 8}, "out"));
+    ASSERT_TRUE(graph.AddOp(Opcode::OP_ADD, {"in"}, {"out"}, "consumer"));
+    Operation* consumer = graph.GetOp("consumer");
+    ASSERT_NE(consumer, nullptr);
+    consumer->UpdateSubgraphID(2); // 与主子图(1)不同
+
+    IntraSubgraphAdapter pass;
+    LogicalTensors newBoundaryTensors;
+    EXPECT_EQ(pass.InsertContractBeforeSubsidiaryConsumers(*graph.GetFunction(), graph.GetTensor("in"), 1,
+                                                           newBoundaryTensors),
+              SUCCESS);
+    EXPECT_FALSE(newBoundaryTensors.empty());
+}
+
 } // namespace npu::tile_fwk

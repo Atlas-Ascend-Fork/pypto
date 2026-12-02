@@ -395,9 +395,9 @@ void LoopaxesProc::ProcessCutStaticGroup(std::vector<int>& cutResult, std::vecto
             SetOpLoopEnd(lastOpInLoop1);
         }
         sameLoopOpGroup[cutResult[i] + 1]->SetAttribute(OpAttributeKey::loopGroupStart, true);
-        APASS_LOG_INFO_F(Elements::Operation, "Op Code %s, Op[%d] set loopGroupStart (static cut) ++Start++",
-                         sameLoopOpGroup[cutResult[i] + 1]->GetOpcodeStr().c_str(),
-                         sameLoopOpGroup[cutResult[i] + 1]->GetOpMagic());
+        APASS_LOG_DEBUG_F(Elements::Operation, "Op Code %s, Op[%d] set loopGroupStart (static cut) ++Start++",
+                          sameLoopOpGroup[cutResult[i] + 1]->GetOpcodeStr().c_str(),
+                          sameLoopOpGroup[cutResult[i] + 1]->GetOpMagic());
         if (i != cutResult.size() - 1) {
             for (int opIdx = cutResult[i] + 1; opIdx <= cutResult[i + 1]; opIdx++) {
                 sameLoopOpGroup[opIdx]->SetAttribute(OpAttributeKey::loopGroup, groupIdx);
@@ -419,9 +419,9 @@ void LoopaxesProc::ProcessCutDynGroup(std::vector<int>& cutResult, std::vector<O
             SetOpDynLoopEnd(lastOpInLoop1);
         }
         sameLoopOpGroup[cutResult[i] + 1]->SetAttribute(OpAttributeKey::dynloopGroupStart, true);
-        APASS_LOG_INFO_F(Elements::Operation, "Op Code %s, Op[%d] set dynloopGroupStart (dyn cut) ++Start++",
-                         sameLoopOpGroup[cutResult[i] + 1]->GetOpcodeStr().c_str(),
-                         sameLoopOpGroup[cutResult[i] + 1]->GetOpMagic());
+        APASS_LOG_DEBUG_F(Elements::Operation, "Op Code %s, Op[%d] set dynloopGroupStart (dyn cut) ++Start++",
+                          sameLoopOpGroup[cutResult[i] + 1]->GetOpcodeStr().c_str(),
+                          sameLoopOpGroup[cutResult[i] + 1]->GetOpMagic());
         if (i != cutResult.size() - 1) {
             for (int opIdx = cutResult[i] + 1; opIdx <= cutResult[i + 1]; opIdx++) {
                 sameLoopOpGroup[opIdx]->SetAttribute(OpAttributeKey::dynloopGroup, dynGroupIdx);

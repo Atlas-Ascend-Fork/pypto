@@ -600,7 +600,8 @@ Status ReplaceTensor::ForwardInputIdx(Operation* op, LogicalTensorPtr& rootTenso
             continue;
         }
         if (UpdateCopyInAttr(consumer, isScatterInplace || oldOffset != newOffset) == FAILED) {
-            APASS_LOG_ERROR_F(Elements::Operation, "Update copyIn[%d] attr failed.", consumer->GetOpMagic());
+            APASS_LOG_ERROR_F(Elements::Operation, "Update copyIn[%d] attr failed in ForwardInputIdx branch.",
+                              consumer->GetOpMagic());
             return FAILED;
         }
     }
@@ -713,7 +714,8 @@ Status ReplaceTensor::BackwardAssemble(Operation* op, LogicalTensorPtr& rootTens
         for (auto& consumer : op->GetIOperands()[0]->GetConsumers()) {
             if (IsCopyIn(consumer->GetOpcode())) {
                 if (UpdateCopyInAttr(consumer) == FAILED) {
-                    APASS_LOG_ERROR_F(Elements::Operation, "Update copyIn[%d] attr failed.", consumer->GetOpMagic());
+                    APASS_LOG_ERROR_F(Elements::Operation, "Update copyIn[%d] attr failed in BackwardAssemble branch.",
+                                      consumer->GetOpMagic());
                     return FAILED;
                 }
             }
@@ -728,7 +730,7 @@ Status ReplaceTensor::BackwardInputIdx(Operation* op, LogicalTensorPtr& rootTens
     auto inTensor = op->GetIOperands()[index];
     auto outTensor = op->GetOOperands().front();
     if (outTensor != rootTensor) {
-        APASS_LOG_INFO_F(Elements::Operation, "op %s[%d] tensorOut %d is not same as rootTensor %d, tensorIn: %d.",
+        APASS_LOG_INFO_F(Elements::Operation, "OP %s[%d] tensorOut %d is not same as rootTensor %d, tensorIn: %d.",
                          op->GetOpcodeStr().c_str(), op->GetOpMagic(), outTensor->GetMagic(), rootTensor->GetMagic(),
                          inTensor->GetMagic());
         return SUCCESS;
@@ -1108,7 +1110,8 @@ Status ReplaceTensor::InsertCopyDDRToUBAndUBToDDR(Function& function, Operation*
     const int ubSizeThreshold = GetUbSizeThreshold();
     if (ubDataSize > ubSizeThreshold) {
         APASS_LOG_ERROR_F(Elements::Tensor,
-                          "Tensor [%d] can not copy to UB, padded tensor size [%ld] exceeds the UB size [%d] limit.",
+                          "Tensor [%d] can not copy to UB, padded tensor size [%ld bytes] exceeds the UB size [%d "
+                          "bytes] limit.",
                           edgeTensor->magic, ubDataSize, ubSizeThreshold);
         return FAILED;
     }
@@ -1457,7 +1460,7 @@ Status ReplaceTensor::FindForwardInsertCopy(Operation& op, std::unordered_set<Op
         const int ubSizeThreshold = GetUbSizeThreshold();
         APASS_LOG_ERROR_F(Elements::Tensor,
                           "Cannot insert forward copy for Reshape[%d]: padded copy of DDR tensor[%d] exceeds "
-                          "UB size [%d] (raw data size [%ld]).",
+                          "UB size [%d bytes] (raw data size [%ld bytes]).",
                           op.GetOpMagic(), reshapeInput->GetMagic(), ubSizeThreshold, reshapeInput->GetDataSize());
         return FAILED;
     }

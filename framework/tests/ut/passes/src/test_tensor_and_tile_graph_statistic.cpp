@@ -21,7 +21,9 @@
 #include "interface/program/program.h"
 #include "interface/function/function.h"
 #include "passes/statistics/tensor_and_tile_graph_statistic.h"
+#include "tilefwk/error_manager.h"
 #include "computational_graph_builder.h"
+#include "interface/tensor/irbuilder.h"
 #include "symbolic_scalar_test_utils.h"
 
 using json = nlohmann::json;
@@ -92,3 +94,45 @@ TEST(AllLogsCover, LOG04_TO_12_ALL)
     Strategy_AllRemainingLogs(*func);
 }
 } // namespace npu::tile_fwk
+namespace npu {
+namespace tile_fwk {
+
+// tensor_and_tile_graph_statistic.cpp 内的自由函数(外部链接), 补充声明后直接验证
+Status CheckTileShapeAIC(Operation* op, std::vector<int>& res);
+
+// 覆盖 CheckTileShapeAIC 的输入 shape 维数不是 2 的日志分支
+TEST(AllLogsCover, LOG10_CheckTileShapeAICInvalidShapeDim)
+{
+    auto func = std::make_shared<Function>(Program::GetInstance(), "aic_shape_dim", "aic_shape_dim", nullptr);
+    ComputationalGraphBuilder graph(func.get());
+    ASSERT_TRUE(graph.AddTensor(DT_FP16, {2, 2, 2}, "mat_a"));
+    ASSERT_TRUE(graph.AddTensor(DT_FP16, {2, 2, 2}, "mat_b"));
+    ASSERT_TRUE(graph.AddTensor(DT_FP32, {2, 2, 2}, "mat_c"));
+    ASSERT_TRUE(graph.AddOp(Opcode::OP_A_MUL_B, {"mat_a", "mat_b"}, {"mat_c"}, "mul"));
+
+    std::vector<int> res;
+    EXPECT_EQ(CheckTileShapeAIC(graph.GetOp("mul"), res), FAILED);
+}
+
+// 覆盖 HealthCheckTileGraph 的 CalRedundantCopy 失败分支(评审修复的 WARN + 报告标注):
+// COPY_IN 无属性时 CalRedundantCopy 返回 FAILED, 日志降级为 WARN 且报告 JSON 写入 redundantCopyStatus
+TEST(AllLogsCover, LOG11_HealthCheckTileGraphAnnotatesMissingRedundantCopy)
+{
+    auto func = std::make_shared<Function>(Program::GetInstance(), "test", "test", nullptr);
+    const std::vector<int64_t> shape = {8, 8};
+    auto gm = IRBuilder().CreateTensorVar(DT_FP32, shape, CreateTestConstIntVector(shape));
+    auto ub = IRBuilder().CreateTensorVar(DT_FP32, shape, CreateTestConstIntVector(shape));
+    // 用裸 IRBuilder 构造 COPY_IN 且不设置 op 属性(builder 会默认挂 CopyOpAttribute),
+    // 触发 CalRedundantCopy 的 "attr is nullptr" 失败分支
+    IRBuilder().CreateTensorOpStmt(*func, Opcode::OP_COPY_IN, {gm}, {ub});
+
+    ErrorManager::Instance().OutputErrorMessage(true);
+    HealthCheckTileGraph(*func, "./", "ut_missing_redundant");
+    std::string errMsg;
+    EXPECT_TRUE(ErrorManager::Instance().GetFirstErrorMessage(errMsg));
+    EXPECT_NE(errMsg.find("COPYIN op attr is nullptr, CalRedundantCopy failed!"), std::string::npos);
+    ErrorManager::Instance().OutputErrorMessage(true);
+}
+
+} // namespace tile_fwk
+} // namespace npu

@@ -986,7 +986,10 @@ Status SubgraphToFunction::FinalizeRootFunction(Function& function, Function& ro
     auto rootName = Function::CreateRootRawName(function.GetRawName());
     auto rootEndResult = Program::GetInstance().EndFunction(rootName, false);
     if (std::get<0>(rootEndResult) != &rootFunc) {
-        APASS_LOG_ERROR_F(Elements::Function, "Root function mismatch after finalization.");
+        APASS_LOG_ERROR_F(
+            Elements::Function, "Root function mismatch after finalization: expected %s, got %s.",
+            rootFunc.GetRawName().c_str(),
+            std::get<0>(rootEndResult) == nullptr ? "nullptr" : std::get<0>(rootEndResult)->GetRawName().c_str());
         return FAILED;
     }
     if (function.GetFunctionType() == FunctionType::STATIC) {
@@ -1360,7 +1363,7 @@ Status SubgraphToFunction::TransViewToCopyInBeforeGenSubgraph(Function& function
         }
         if (op.GetOOperands().size() != 1) {
             APASS_LOG_ERROR_F(Elements::Operation,
-                              "Operation[%d] is OP_VIEW. We Expect it has one OOperand but get %zu instead. %s",
+                              "Operation[%d] is OP_VIEW. We expect it has one OOperand but got %zu instead. %s",
                               op.GetOpMagic(), op.GetOOperands().size(), GetFormatBacktrace(op).c_str());
             return FAILED;
         }

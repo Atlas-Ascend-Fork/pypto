@@ -119,7 +119,7 @@ Status OoOSchedule::ModifyTaskOplist(std::vector<Operation*>& taskList,
         if (taskAllocMap.find(memId) != taskAllocMap.end()) {
             continue;
         }
-        APASS_LOG_INFO_F(Elements::Operation, "The alloc op of memId[%d] in other graph (ModifyTaskOplist)", memId);
+        APASS_LOG_DEBUG_F(Elements::Operation, "The alloc op of memId[%d] in other graph (ModifyTaskOplist)", memId);
         auto it = allocMap.find(memId);
         if (it != allocMap.end()) {
             taskList.push_back(it->second);

@@ -1398,7 +1398,8 @@ Status InferMemoryConflict::InsertPrecededCopy(Function& function, Operation& op
         }
     }
     if (InferTileShape(copyOp, inputTensor, ObtainTileShape(copyOp.ProducerOps()), reshapeTile) != SUCCESS) {
-        APASS_LOG_ERROR_F(Elements::Operation, "InferTileShape failed. %s", GetFormatBacktrace(copyOp).c_str());
+        APASS_LOG_ERROR_F(Elements::Operation, "InferTileShape failed for input copy (InsertPrecededCopy). %s",
+                          GetFormatBacktrace(copyOp).c_str());
         return FAILED;
     }
     op.ReplaceInput(newTensor, inputTensor);
@@ -1444,7 +1445,8 @@ Status InferMemoryConflict::InsertPostCopys(Function& function)
             return FAILED;
         }
         if (InferTileShape(copyOp, outputTensor, ObtainTileShape(copyOp.ConsumerOps()), reshapeTile) != SUCCESS) {
-            APASS_LOG_ERROR_F(Elements::Operation, "InferTileShape failed. %s", GetFormatBacktrace(copyOp).c_str());
+            APASS_LOG_ERROR_F(Elements::Operation, "InferTileShape failed for output copy (InsertPostCopys). %s",
+                              GetFormatBacktrace(copyOp).c_str());
             return FAILED;
         }
         outputTensor->RemoveConsumer(op);

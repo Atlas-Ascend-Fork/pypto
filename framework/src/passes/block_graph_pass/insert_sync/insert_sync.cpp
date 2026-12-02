@@ -679,8 +679,8 @@ Status InsertSync::InsertSyncMainLoop(Function* subGraphFunc)
         }
     }
     subGraphFunc->ScheduleBy(opListNew, true);
-    APASS_LOG_DEBUG_F(Elements::Operation,
-                      "==========================================================================================");
+    APASS_LOG_DEBUG_F(Elements::Operation, "==== Sync operations after InsertSyncMainLoop of function %s ====",
+                      subGraphFunc->GetMagicName().c_str());
     for (const auto& op : subGraphFunc->Operations(false).DuplicatedOpList()) {
         if (op->GetOpcodeStr().find("SYNC_SRC") != std::string::npos ||
             op->GetOpcodeStr().find("SYNC_DST") != std::string::npos || op->GetOpcode() == Opcode::OP_BAR_V ||

@@ -32,13 +32,13 @@ namespace {
 Status CheckIOOperands(const Operation& op, LogicalTensorPtr& in, LogicalTensorPtr& out)
 {
     if (op.GetIOperands().size() != 1) {
-        APASS_LOG_ERROR_F(Elements::Operation, "Op [%d] has invalid input operands. %s", op.GetOpMagic(),
-                          GetFormatBacktrace(op).c_str());
+        APASS_LOG_ERROR_F(Elements::Operation, "Op [%d] has %zu input operands, expected exactly 1. %s",
+                          op.GetOpMagic(), op.GetIOperands().size(), GetFormatBacktrace(op).c_str());
         return FAILED;
     }
     if (op.GetOOperands().size() != 1) {
-        APASS_LOG_ERROR_F(Elements::Operation, "Op [%d] has invalid output operands. %s", op.GetOpMagic(),
-                          GetFormatBacktrace(op).c_str());
+        APASS_LOG_ERROR_F(Elements::Operation, "Op [%d] has %zu output operands, expected exactly 1. %s",
+                          op.GetOpMagic(), op.GetOOperands().size(), GetFormatBacktrace(op).c_str());
         return FAILED;
     }
     in = op.GetIOperands().front();

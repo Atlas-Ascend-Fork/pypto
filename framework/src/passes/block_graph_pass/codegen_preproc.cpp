@@ -204,7 +204,7 @@ Status CodegenPreproc::SaveGmTensorParamIdxToOp(Function& func) const
             }
         }
 
-        APASS_LOG_INFO_F(Elements::Operation, "%d:%sgmParamInCallFunc size: %zu", __LINE__, __FUNCTION__,
+        APASS_LOG_INFO_F(Elements::Operation, "%d:%s gmParamInCallFunc size: %zu", __LINE__, __FUNCTION__,
                          gmParamInCallFunc.size());
 
         int64_t tensorParamIdx{0};
