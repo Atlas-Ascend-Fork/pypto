@@ -253,7 +253,7 @@ def download_coverage_report(url: str, output_dir: Optional[str] = None) -> Tupl
         with tarfile.open(tmp_path, 'r:gz') as tar:
             safe_extractall(tar, extract_dir)
 
-        logger.info("覆盖率报告解压到: {extract_dir}")
+        logger.info(f"覆盖率报告解压到: {extract_dir}")
 
         os.unlink(tmp_path)
 
