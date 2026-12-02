@@ -1250,6 +1250,10 @@ TEST(BackendCCEVFOpsTest, EmitsMaskMemoryAndSpecialRegisterOperations)
     ExpectInvoke(codegen, VF_LOAD_ALIGN, {"pld(mask1"}, {tile, addr}, {}, "mask1", mask1->GetType());
     ExpectInvoke(codegen, VF_STORE_ALIGN, {"psts(mask0"}, {tile, mask0, mask1},
                  {{"dist", EnumValue(ir::StoreDist::NORM)}});
+    // A scalar third argument is an immediate byte offset for the mask store
+    // (AscendC asc_storealign(dst, mask, int32_t offset)), not a dropped value.
+    ExpectInvoke(codegen, VF_STORE_ALIGN, {"psts(mask0", ", 32, NORM"}, {tile, mask0, Int(32)},
+                 {{"dist", EnumValue(ir::StoreDist::NORM)}});
     ExpectInvoke(codegen, VF_STORE_ALIGN, {"pst(mask0"}, {tile, mask0, addr});
     ExpectInvoke(codegen, VF_STORE_UNALIGN, {"pstu("}, {tile, mask0, ureg});
     ExpectInvoke(codegen, VF_MASK_GEN_WITH_REG_TENSOR, {"movvp(generated_mask, (RegTensor<uint16_t> &)reg, 4)"}, {reg},

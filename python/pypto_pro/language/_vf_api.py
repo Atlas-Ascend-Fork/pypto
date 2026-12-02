@@ -220,16 +220,23 @@ class Vf:
                            post_update=True)
 
         When ``src`` is a MaskReg, ``preg`` is omitted (the mask_reg IS the
-        source). For interleaved dual-register store (``dist=StoreDist.INTLV*``),
+        source); a trailing integer in that position is an immediate byte
+        offset relative to the Tile start when ``post_update`` is False, or the
+        post-update stride in bytes when ``post_update`` is True. For
+        interleaved dual-register store (``dist=StoreDist.INTLV*``),
         use ``store_align(tile, src_even, src_odd, preg, dist=...)``.
 
         Args:
             tile: Destination UB Tile pointer
             src: Source register (RegTensor or MaskReg)
-            preg: Predicate mask register (None when src is a MaskReg)
+            preg: Predicate mask register (None when src is a MaskReg; that
+                position then carries the optional offset instead)
             offset: Optional 4th positional arg — integer, AddrReg, or
                 ``[row, col]`` list/tuple (linear offset = ``row * shape[1] + col``).
                 In ``DATA_BLOCK_COPY`` mode this position is block_stride.
+                For a MaskReg src the offset is passed in the ``preg`` position
+                and is a byte offset (``post_update=False``) or the post-update
+                stride in bytes (``post_update=True``).
             repeat_stride: Optional 5th positional (or keyword) — DataBlock copy
                 repeat stride (only with ``post_update=True``).
 
