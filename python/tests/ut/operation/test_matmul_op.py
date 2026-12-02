@@ -256,3 +256,39 @@ def test_scaled_mm_rejects_input_outside_mx_combos():
 
     with pytest.raises(PyptoError, match=r"Unsupported input dtype combination"):
         pypto.scaled_mm(mat_a, mat_b, pypto.DT_FP16, scale_a, scale_b)
+
+
+def test_matmul_gm_accumulation():
+    dtype = pypto.DT_FP16
+    a = pypto.tensor((64, 128), dtype, "A")
+    b = pypto.tensor((128, 64), dtype, "B")
+    a3 = pypto.tensor((2, 64, 128), dtype, "A3")
+    b3 = pypto.tensor((2, 128, 64), dtype, "B3")
+
+    with pypto.function("MATMUL_GM_ACC", a, b, a3, b3):
+        pypto.set_cube_tile_shapes([64, 64], [64, 64], [64, 64], enable_split_k=True)
+        c = pypto.matmul(a, b, pypto.DT_FP32)
+        d = pypto.matmul(a, b, pypto.DT_FP32, extend_params={})
+        e = pypto.matmul(a3, b3, pypto.DT_FP32)
+        f = pypto.matmul(a3, b3, pypto.DT_FP32, extend_params={})
+
+    assert c.shape == [64, 64]
+    assert d.shape == [64, 64]
+    assert e.shape == [2, 64, 64]
+    assert f.shape == [2, 64, 64]
+
+
+@npuarch("DAV_3510")
+def test_scaled_mm_gm_accumulation():
+    mat_a = pypto.tensor((16, 128), pypto.DT_FP8E4M3, "mat_a")
+    mat_b = pypto.tensor((128, 32), pypto.DT_FP8E4M3, "mat_b")
+    scale_a = pypto.tensor((16, 2, 2), pypto.DT_FP8E8M0, "scale_a")
+    scale_b = pypto.tensor((2, 32, 2), pypto.DT_FP8E8M0, "scale_b")
+
+    with pypto.function("SCALED_MM_GM_ACC", mat_a, mat_b):
+        pypto.set_cube_tile_shapes([32, 32], [64, 64], [32, 32], enable_split_k=True)
+        c = pypto.scaled_mm(mat_a, mat_b, pypto.DT_FP32, scale_a, scale_b)
+        d = pypto.scaled_mm(mat_a, mat_b, pypto.DT_FP32, scale_a, scale_b, extend_params={})
+
+    assert c.shape == [16, 32]
+    assert d.shape == [16, 32]
