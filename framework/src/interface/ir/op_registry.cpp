@@ -18,6 +18,7 @@
 #include <utility>
 #include <vector>
 
+#include "core/any_cast.h"
 #include "core/dtype.h"
 #include "core/error.h"
 #include "core/logging.h"
@@ -78,28 +79,33 @@ void ValidateKwargs(const std::vector<std::pair<std::string, std::any>>& kwargs,
             PRO_IR_CHECK(ExternalError::INVALID_TYPE,
                          std::type_index(value.type()) == std::type_index(typeid(std::string)))
                 << "Kwarg '" << key << "' for operator '" << opName
-                << "' expects a dtype string, but got incompatible type";
+                << "' expects a dtype string, but got incompatible type " << DemangleTypeName(value.type().name());
         } else if (it->second == std::type_index(typeid(int))) {
             PRO_IR_CHECK(ExternalError::INVALID_TYPE, std::type_index(value.type()) == std::type_index(typeid(int64_t)))
-                << "Kwarg '" << key << "' for operator '" << opName << "' expects int64, but got incompatible type";
+                << "Kwarg '" << key << "' for operator '" << opName << "' expects int64, but got incompatible type "
+                << DemangleTypeName(value.type().name());
         } else if (it->second == std::type_index(typeid(MemorySpace))) {
             PRO_IR_CHECK(ExternalError::INVALID_VAL,
                          std::type_index(value.type()) == std::type_index(typeid(std::string)))
                 << "Kwarg '" << key << "' for operator '" << opName
-                << "' expects a memory-space string, but got incompatible type";
+                << "' expects a memory-space string, but got incompatible type "
+                << DemangleTypeName(value.type().name());
         } else if (it->second == std::type_index(typeid(std::vector<int>))) {
             PRO_IR_CHECK(ExternalError::INVALID_TYPE,
                          std::type_index(value.type()) == std::type_index(typeid(std::vector<int64_t>)))
                 << "Kwarg '" << key << "' for operator '" << opName
-                << "' expects std::vector<int64_t>, but got incompatible type";
+                << "' expects std::vector<int64_t>, but got incompatible type "
+                << DemangleTypeName(value.type().name());
         } else if (it->second == std::type_index(typeid(std::vector<std::string>))) {
             PRO_IR_CHECK(ExternalError::INVALID_TYPE,
                          std::type_index(value.type()) == std::type_index(typeid(std::vector<std::string>)))
                 << "Kwarg '" << key << "' for operator '" << opName
-                << "' expects std::vector<std::string>, but got incompatible type";
+                << "' expects std::vector<std::string>, but got incompatible type "
+                << DemangleTypeName(value.type().name());
         } else if (std::type_index(value.type()) != it->second) {
             PRO_IR_CHECK(ExternalError::INVALID_TYPE, false)
-                << "Kwarg '" << key << "' for operator '" << opName << "' has incompatible type";
+                << "Kwarg '" << key << "' for operator '" << opName << "' has incompatible type, expected "
+                << DemangleTypeName(it->second.name()) << ", but got " << DemangleTypeName(value.type().name());
         }
     }
 }

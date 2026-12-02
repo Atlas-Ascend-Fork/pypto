@@ -845,7 +845,7 @@ def _build_launch_entry(compiled: "CompiledKernel"):
                 if not sync_dump_runtime_info(compiled, block_dim, dump_sizes):
                     dump_size_indices = None
             except Exception:
-                logger.exception("Failed to prepare exception dump for %s", compiled.kernel_name)
+                logger.exception("Failed to prepare exception dump for %s at kernel launch", compiled.kernel_name)
                 discard_dump_schema(compiled)
                 dump_size_indices = None
         # Resolve limits and launch in one C call, avoiding two torch_npu C-extension

@@ -55,7 +55,8 @@ TypePtr DeduceWindowGetType(const std::vector<ExprPtr>& args,
 
     PRO_IR_CHECK(ExternalError::OUT_OF_RANGE, dist::WindowScalarFieldName(field->value_) != nullptr)
         << "dist.window_get field index " << field->value_
-        << " is not a scalar field (remote_ptrs array reads are not supported yet)";
+        << " is not a scalar field (remote_ptrs array reads are not supported yet)"
+        << ", valid scalar field index range is [0, 1]";
     return std::make_shared<ScalarType>(dist::WindowFieldIsInt32(field->value_) ? DataType::INT32 : DataType::INT64);
 }
 
@@ -224,7 +225,8 @@ ChannelWriteKwargs ParseChannelWriteKwargs(const std::vector<std::pair<std::stri
         << opName << " timeout_cycles must be >= -1 (-1 = wait forever, 0 = no wait), but got " << parsed.timeoutCycles;
     // WQE flag byte: odr[2:0], fence[3], cqe[5]; cqe is required for drain accounting.
     PRO_IR_CHECK(ExternalError::INVALID_VAL, parsed.option >= 0 && (parsed.option & ~0x2F) == 0)
-        << opName << " option sets unsupported WQE flag bits, got " << parsed.option;
+        << opName << " option sets unsupported WQE flag bits, got " << parsed.option
+        << ", valid bits are within mask 0x2F and option must be non-negative";
     PRO_IR_CHECK(ExternalError::INVALID_VAL, (parsed.option & 0x20) != 0)
         << opName << " option must include cqe (drain waits for one completion per WQE), got " << parsed.option;
     PRO_IR_CHECK(ExternalError::INVALID_VAL, (parsed.option & 0x3) != 0x3)
@@ -288,7 +290,8 @@ int ParseAppendOption(const std::vector<std::pair<std::string, std::any>>& kwarg
             << opName << " does not accept keyword argument '" << name << "'";
     }
     PRO_IR_CHECK(ExternalError::INVALID_VAL, option >= 0 && (option & ~0x2F) == 0)
-        << opName << " option sets unsupported WQE flag bits, got " << option;
+        << opName << " option sets unsupported WQE flag bits, got " << option
+        << ", valid bits are within mask 0x2F and option must be non-negative";
     PRO_IR_CHECK(ExternalError::INVALID_VAL, (option & 0x3) != 0x3)
         << opName << " option cannot set the relaxed and strong order bits together, got " << option;
     return option & ~0x20; // cqe is the publish's: stripped from the body byte
@@ -985,7 +988,8 @@ TypePtr DeduceDistChannelWriteReduceType(const std::vector<ExprPtr>& args,
     if (hasOption) {
         // Same WQE flag-byte validation ParseChannelWriteKwargs applies to the writes.
         PRO_IR_CHECK(ExternalError::INVALID_VAL, option >= 0 && (option & ~0x2F) == 0)
-            << "channel.write_reduce option sets unsupported WQE flag bits, got " << option;
+            << "channel.write_reduce option sets unsupported WQE flag bits, got " << option
+            << ", valid bits are within mask 0x2F and option must be non-negative";
         PRO_IR_CHECK(ExternalError::INVALID_VAL, (option & 0x20) != 0)
             << "channel.write_reduce option must include cqe (drain waits for one completion per WQE), got " << option;
         PRO_IR_CHECK(ExternalError::INVALID_VAL, (option & 0x3) != 0x3)
