@@ -48,6 +48,7 @@ import re
 import shutil
 import subprocess
 import sys
+from typing import Optional
 
 import pytest
 import torch
@@ -103,16 +104,17 @@ def _run_subprocess(script_path: Path, work_dir: str, timeout: int = 300) -> sub
         )
 
 
-def _run_repro(work_dir: str, timeout: int = 300) -> subprocess.CompletedProcess:
+def _run_repro(work_dir: str, timeout: int = 300, op_timeout: Optional[int] = None) -> subprocess.CompletedProcess:
     dump_dir = os.path.join(work_dir, "extra-info", "data-dump", str(ST_DEVICE_ID))
     # The tool's own inner timeout (default 600s) exceeds this gate, so a
     # hanging repro run is killed from outside without any of its own
     # diagnostics. Pass a smaller -t so the tool times out first and reports
     # the timeout-class result (and its singlecommit diagnosis) itself.
     tool_timeout = max(timeout - 60, 60)
+    extra_args = ["--op-timeout", str(op_timeout)] if op_timeout else []
     try:
         return subprocess.run(
-            [sys.executable, str(_REPRO_SCRIPT), "-p", dump_dir, "-t", str(tool_timeout)],
+            [sys.executable, str(_REPRO_SCRIPT), "-p", dump_dir, "-t", str(tool_timeout), *extra_args],
             capture_output=True, text=True, timeout=timeout, env=_make_env(work_dir), cwd=work_dir,
         )
     except subprocess.TimeoutExpired:
@@ -224,7 +226,7 @@ def test_oob_load_aicore_error():
         f"AICORE error not raised via synchronize():\nstdout: {result.stdout}\nstderr: {result.stderr}"
     assert "DONE" in result.stdout, f"trigger script not completed:\n{result.stdout}"
 
-    _assert_dump_and_repro(str(work_dir))
+    _assert_dump_and_repro(str(work_dir), expected_dynamic_dims=8)
 
 
 # ---------------------------------------------------------------------------
@@ -321,15 +323,33 @@ print("DONE")
 """
 
 
-def _assert_dump_and_repro(work_dir: str, *, expect_workspace: bool = False) -> None:
+def _assert_dump_and_repro(work_dir: str, *, expected_dynamic_dims: int, expect_workspace: bool = False,
+                           op_timeout: Optional[int] = None, allow_missing_original_bits: bool = False) -> str:
     """Common post-trigger gate: dump artifacts, offline repro, ErrorPC localization."""
     dump_ok, files = _check_dump_files(work_dir)
     assert dump_ok, f"Dump artifacts (data file + _call_kernel.so) not found. Files: {files}"
 
-    repro = _run_repro(work_dir)
+    repro = _run_repro(work_dir, op_timeout=op_timeout)
     repro_output = repro.stdout + repro.stderr
-    assert "AICORE error reproduced" in repro.stdout, \
-        f"Repro did not reproduce error:\nstdout: {repro.stdout}\nstderr: {repro.stderr}"
+    assert repro.returncode == 0, repro_output
+    abi = re.search(r"Recovered ABI: (\d+) arguments, (\d+) dynamic dimensions", repro_output)
+    assert abi, f"Recovered ABI line missing from repro output:\n{repro_output}"
+    assert int(abi.group(2)) == expected_dynamic_dims, \
+        f"Dynamic dimensions mismatch: expected {expected_dynamic_dims}, got {abi.group(2)}"
+    report = Path(work_dir, "aicore_error_debug", "reproduction_report.txt").read_text(encoding="utf-8")
+    assert "排查建议" in report
+    comparison = re.search(r"^错误码对比：Runtime 返回码：原始 (\d+)，复现 \1；设备错误位：(.+)$",
+                           report, re.MULTILINE)
+    assert comparison, report
+    result_lines = repro_output.splitlines()
+    if allow_missing_original_bits and "Reproduction result: reproduced_unverified" in result_lines:
+        assert "无法确认是否复现。" in report
+        assert comparison[2] in ("原始未上报具体错误位，复现 95", "原始未采到具体错误位，复现 95"), report
+    else:
+        assert "Reproduction result: reproduced" in result_lines, repro_output
+        assert "复现成功。" in report
+    assert "排查动作" in report
+    assert "检查目标" in report
     if expect_workspace:
         assert "workspace" in repro_output.lower(), \
             f"Workspace tensor not found in repro output:\n{repro_output}"
@@ -343,11 +363,12 @@ def _assert_dump_and_repro(work_dir: str, *, expect_workspace: bool = False) -> 
     dump_dir = os.path.join(work_dir, "extra-info", "data-dump", str(ST_DEVICE_ID))
     assert any(f.endswith("_device_linked.so") for f in os.listdir(dump_dir)), \
         f"Linked device ELF not persisted to dump dir:\n{os.listdir(dump_dir)}"
+    return repro_output
 
 
 @pytest.mark.soc("950", "960")
 def test_fusion_dump_and_repro():
-    """cv 融合 kernel 的异常：dump 产物生成且离线复现成功。
+    """cv 融合 kernel 的异常：dump 产物生成且离线复现捕获设备异常。
 
     覆盖：融合架构（has_cube + has_vector → dav-c310 + fatobj）下异常
     回调的 -g 重编译链接、tiling 参数被捕获为 WORKSPACE tensor、
@@ -366,7 +387,8 @@ def test_fusion_dump_and_repro():
     assert result.returncode == 0, f"Trigger failed:\nstdout: {result.stdout}\nstderr: {result.stderr}"
     assert "DONE" in result.stdout, f"trigger script not completed:\n{result.stdout}"
 
-    _assert_dump_and_repro(str(work_dir), expect_workspace=True)
+    _assert_dump_and_repro(str(work_dir), expected_dynamic_dims=8, expect_workspace=True,
+                           allow_missing_original_bits=True)
 
 
 # ---------------------------------------------------------------------------
@@ -451,7 +473,7 @@ def test_cube_dump_and_repro():
     assert result.returncode == 0, f"Trigger failed:\nstdout: {result.stdout}\nstderr: {result.stderr}"
     assert "DONE" in result.stdout, f"trigger script not completed:\n{result.stdout}"
 
-    _assert_dump_and_repro(str(work_dir))
+    _assert_dump_and_repro(str(work_dir), expected_dynamic_dims=6)
 
 
 # ---------------------------------------------------------------------------
@@ -527,9 +549,115 @@ def test_ptr_scalar_dump_and_repro():
     assert result.returncode == 0, f"Trigger failed:\nstdout: {result.stdout}\nstderr: {result.stderr}"
     assert "DONE" in result.stdout, f"trigger script not completed:\n{result.stdout}"
 
-    _assert_dump_and_repro(str(work_dir))
+    _assert_dump_and_repro(str(work_dir), expected_dynamic_dims=0)
 
 
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     pytest.main([__file__, "-v", "-s"])
+
+
+_TIMEOUT_TRIGGER = '''
+import os
+import torch
+import torch_npu
+import pypto_pro.language as pl
+
+@pl.jit(auto_mutex=False)
+def unpaired_wait_kernel(a: pl.Tensor[[16, 16], pl.DT_FP32], out: pl.Tensor[[16, 16], pl.DT_FP32]):
+    tile = pl.make_tile(pl.TileType(shape=[16, 16], dtype=pl.DT_FP32, target_memory=pl.MemorySpace.Vec), addr=0)
+    with pl.section_vector():
+        pl.load_tile(tile, a, [0, 0])
+        pl.system.sync_dst(set_pipe=pl.PipeType.MTE2, wait_pipe=pl.PipeType.MTE3, event_id=7)
+        pl.store_tile(out, tile, [0, 0])
+
+device = f"npu:{os.environ['TILE_FWK_DEVICE_ID']}"
+torch.npu.set_device(device)
+a = torch.ones((16, 16), dtype=torch.float32, device=device)
+out = torch.zeros_like(a)
+import ctypes
+acl = ctypes.CDLL('libascendcl.so')
+acl.aclrtSetOpExecuteTimeOut.argtypes = [ctypes.c_uint32]
+acl.aclrtSetOpExecuteTimeOut.restype = ctypes.c_int
+assert acl.aclrtSetOpExecuteTimeOut(5) == 0
+unpaired_wait_kernel[1](a, out)
+try:
+    torch.npu.synchronize()
+except RuntimeError as exc:
+    print(f"EXPECTED DEVICE FAILURE: {exc}", flush=True)
+else:
+    print("COMPLETED", flush=True)
+'''
+
+
+@pytest.mark.soc("950")
+def test_unpaired_wait_timeout_guidance():
+    """Missing event notification produces device evidence and bounded timeout troubleshooting."""
+    _check_npu()
+    work = _make_work_dir("unpaired_wait_timeout")
+    script = work / "trigger_unpaired_wait.py"
+    script.write_text(_TIMEOUT_TRIGGER)
+    result = _run_subprocess(script, str(work), timeout=120)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "EXPECTED DEVICE FAILURE:" in result.stdout, result.stdout + result.stderr
+    repro_output = _assert_dump_and_repro(str(work), expected_dynamic_dims=0, op_timeout=5)
+    report_dir = work / "aicore_error_debug"
+    report = (report_dir / "reproduction_report.txt").read_text()
+    assert "set_cross_core/wait_cross_core" in report
+    assert "sync_all(MIX)" in report
+    assert (report_dir / "reproduction_report--singlecommit.txt").is_file()
+    assert "Reproduction device timeout: 5 s (ACL)" in repro_output
+
+
+@pytest.mark.soc("950")
+def test_multicard_original_evidence_and_replay():
+    """Either input device directory selects and replays the earliest original dump on three test devices."""
+    requested = os.environ.get("PYPTO_AICORE_TEST_DEVICES", "")
+    if not requested:
+        pytest.skip("Set PYPTO_AICORE_TEST_DEVICES to three available fault-test device IDs")
+    devices = [int(value) for value in requested.split(",")]
+    assert len(devices) == 3 and len(set(devices)) == 3
+    work = _make_work_dir("multicard_original_evidence")
+    originals = {}
+    for device, trigger_text in zip(devices, (_CUBE_OOB_TRIGGER, _OOB_LOAD_TRIGGER, _OOB_LOAD_TRIGGER)):
+        script = work / f"trigger_device_{device}.py"
+        script.write_text(trigger_text)
+        env = _make_env(str(work))
+        env["TILE_FWK_DEVICE_ID"] = str(device)
+        with (work / f"original-device-{device}.log").open("w") as log:
+            process = subprocess.Popen([sys.executable, "-u", str(script)], cwd=work, env=env,
+                                       stdout=log, stderr=subprocess.STDOUT)
+            originals[device] = process.pid
+            try:
+                code = process.wait(timeout=300)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+                pytest.fail(f"Original trigger on device {device} timed out")
+        output = (work / f"original-device-{device}.log").read_text()
+        assert code == 0 and "AICORE error raised" in output, output
+    selected_device = devices[0]
+    for device in reversed(devices):
+        report_dir = work / f"report-from-device-{device}"
+        env = _make_env(str(work))
+        env["TILE_FWK_DEVICE_ID"] = str(device)
+        result = subprocess.run(
+            [sys.executable, str(_REPRO_SCRIPT), "-p", str(work / "extra-info/data-dump" / str(device)),
+             "-out", str(report_dir), "-t", "120"], cwd=work, env=env,
+            capture_output=True, text=True, timeout=180)
+        (work / f"replay-from-device-{device}.log").write_text(result.stdout + result.stderr)
+        assert result.returncode == 0, result.stdout + result.stderr
+        report = (report_dir / "reproduction_report.txt").read_text(encoding="utf-8")
+        original = report.split("原始故障证据", 1)[1].split("独立复现结果", 1)[0]
+        replay = report.split("独立复现结果", 1)[1]
+        assert "日志设备标识" not in original
+        assert "Ascend950" in original
+        assert "161" in original and "FIXP_BIU_RDWR_RESP" in original
+        assert "263 —" not in original and "95 —" not in original
+        assert re.search(rf"^首张报错卡\s*:\s*{selected_device}", report, re.MULTILINE)
+        assert re.search(rf"^复现设备编号\s*:\s*{selected_device}$", report, re.MULTILINE)
+        assert re.search(r"^核函数名称\s*:\s*cube_oob_kernel$", report, re.MULTILINE)
+        assert re.search(rf"^选卡方式\s*:\s*自动选择 {selected_device} 号卡$", report, re.MULTILINE)
+        assert "复现成功" in replay
+        replay_pid = re.search(r"^Reproduction PID: (\d+)$", result.stdout, re.MULTILINE)
+        assert replay_pid and int(replay_pid.group(1)) not in originals.values()

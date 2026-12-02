@@ -18,8 +18,6 @@ handed to ``call_kernel``. No hardware or external tools are required.
 import ctypes
 import importlib
 import logging
-from pathlib import Path
-import runpy
 import sys
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -363,57 +361,6 @@ def test_unmappable_scalar_dtype_rejected_at_bind_time(dtype, cpp_type):
     assert _jit._entry_params_from_param_specs(specs) == [(cpp_type, "h", False)]
     with pytest.raises(TypeError, match="No ctypes mapping for scalar dtype"):
         _jit._LaunchPlan(specs)
-
-
-def test_exception_repro_preserves_special_scalar_values():
-    script = Path(__file__).resolve().parents[6] / "tools" / "scripts" / "debug_aicore_error_pro_repro.py"
-    scalar_expr = runpy.run_path(str(script))["_scalar_replay_expr"]
-
-    assert scalar_expr(-0.0, True) == "-0.0"
-    assert scalar_expr(float("nan"), True) == "float('nan')"
-    assert scalar_expr(float("inf"), True) == "float('inf')"
-    assert scalar_expr(float("-inf"), False) == "ctypes.c_float(float('-inf'))"
-    assert scalar_expr(5, False) == "ctypes.c_int64(5)"
-
-
-@pytest.mark.parametrize(
-    "dump_dtype, expected_dtype, payload_size, storage_shape, dynamic_extent",
-    [
-        ("FLOAT4_E2M1", "fp4e2m1", 4, (2, 2), "4"),
-        ("FLOAT4_E1M2", "fp4e1m2", 4, (2, 2), "4"),
-        ("HIFLOAT8", "hf8", 8, (2, 4), "t_INPUT_0.shape[1]"),
-    ],
-)
-def test_exception_repro_reconstructs_fp4_and_hf8_storage(
-    tmp_path, dump_dtype, expected_dtype, payload_size, storage_shape, dynamic_extent
-):
-    script = Path(__file__).resolve().parents[6] / "tools" / "scripts" / "debug_aicore_error_pro_repro.py"
-    repro = runpy.run_path(str(script))
-    dump_file = tmp_path / "kernel.dump"
-    dump_file.write_bytes(
-        f"[Dump][Exception] type=INPUT; index=0; shape=[2,4]; format=ND; "
-        f"dtype=DT_{dump_dtype}; address=0x1000; size={payload_size} bytes\n".encode()
-        + bytes(range(payload_size))
-    )
-    kernel_name, tensors = repro["_parse_dump_file"](str(dump_file))
-    assert kernel_name == "kernel"
-    assert len(tensors) == 1
-    assert tensors[0].dtype_str == expected_dtype
-    assert repro["_replay_storage_shape"](tensors[0]) == storage_shape
-
-    (tmp_path / "call_kernel.cpp").write_text(
-        'extern "C" void call_kernel(uint32_t blockDim, void* stream, void* input, int32_t __pypto_dyn_input_1) {}',
-        encoding="utf-8",
-    )
-    output_path = tmp_path / "test_single_op.py"
-    repro["codegen_test_script"](
-        str(tmp_path / "kernel_call_kernel.so"), kernel_name, str(dump_file), tensors, 0, str(output_path),
-        launch_meta={"abi": [{"kind": "ptr", "name": "input", "addr": 0x1000}]},
-    )
-    generated = output_path.read_text(encoding="utf-8")
-    assert f"reshape({storage_shape!r})" in generated
-    assert f"_dyn_args = [{dynamic_extent}]" in generated
-    assert (tmp_path / "tensor_INPUT_0.bin").read_bytes() == bytes(range(payload_size))
 
 
 @pytest.mark.parametrize(

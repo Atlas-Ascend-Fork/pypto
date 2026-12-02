@@ -324,6 +324,26 @@ TEST(ExceptionDumpCallbackTest, CallbackWritesLaunchMetadataFromRuntimeArguments
         std::string::npos);
     EXPECT_NE(metadata.find("\"value\":17"), std::string::npos);
 
+    launchArgs[2] = 0U;
+    launchArgs[3] = 0U;
+    ASSERT_EQ(pro_test_exception_dump_callback_with_runtime_info(kernelName, launchArgs, sizeof(launchArgs), nullptr,
+                                                                 &outArgAddr, &outArgSize, nullptr, nullptr, 0,
+                                                                 &extraTensorNum, &mode),
+              0);
+    file = std::fopen(metaPath.c_str(), "rb");
+    ASSERT_NE(file, nullptr);
+    const size_t unresolvedSize = std::fread(buffer, 1, sizeof(buffer) - 1U, file);
+    std::fclose(file);
+    const std::string unresolvedMeta(buffer, unresolvedSize);
+    EXPECT_NE(unresolvedMeta.find(
+                  "\"name\":\"workspace\",\"kind\":\"ptr\",\"dtype\":\"DT_UINT8\",\"addr\":0,\"size\":0,\"shape\":[],"
+                  "\"is_null\":true}"),
+              std::string::npos);
+    EXPECT_NE(unresolvedMeta.find(
+                  "\"name\":\"input\",\"kind\":\"ptr\",\"dtype\":\"DT_FP16\",\"addr\":0,\"size\":0,\"shape\":[],"
+                  "\"is_null\":false}"),
+              std::string::npos);
+
     ::unsetenv("ASCEND_WORK_PATH");
     ::unsetenv("TILE_FWK_DEVICE_ID");
 }

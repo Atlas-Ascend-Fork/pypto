@@ -23,20 +23,51 @@ python debug_aicore_error_pro_repro.py -p <work_dir> [-d <device_id>]
 
 import argparse
 import dataclasses
-import glob
 import inspect
 import json
 import logging
 import math
 import os
+from pathlib import Path
 import re
+import shlex
 import struct
 import subprocess
 import sys
 import time
 from typing import Dict, List, Optional, Tuple
 
+_SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+if _SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPT_DIR)
+
+from aicore_error_advice.evidence import (  # noqa: E402
+    collect_dump_records,
+    collect_original_failures,
+    error_evidence,
+    is_device_execution_timeout,
+    original_error_evidence,
+    parse_original_logs,
+    replay_plog_errors,
+    reproduction_outcome,
+)
+from aicore_error_advice.report import (  # noqa: E402
+    align_colon_lines,
+    format_basic_info,
+    format_error_code_advice,
+    format_original_failure,
+    format_plog_errors,
+    format_replay_error_pcs,
+    format_report,
+    format_selection_info,
+    format_singlecommit_supplement,
+    format_troubleshooting_guidance,
+)
+
 logging.basicConfig(level=logging.INFO, format="%(message)s")
+
+_REPLAY_PASS = "PASS: No AICORE error — execution succeeded"
+_SINGLECOMMIT_REPORT = "reproduction_report--singlecommit.txt"
 
 
 _STR_TO_TORCH = {
@@ -90,25 +121,34 @@ class TensorInfo:
     index: int
 
 
-def _parse_dump_file(dump_file: str) -> Tuple[str, List[TensorInfo]]:
-    """从 dump 文件中解析 kernel name 和 tensor 信息。
+def _dump_payload_offset(content: bytes, file_size=None) -> int:
+    """CANN dump records start with an eight-byte protobuf header length."""
+    if len(content) < 8:
+        raise ValueError("Truncated dump: missing the eight-byte header length")
+    offset = 8 + struct.unpack_from("<Q", content)[0]
+    if offset > (len(content) if file_size is None else file_size):
+        raise ValueError("Truncated dump: header length exceeds file size")
+    return offset
 
-    dump 文件格式:
-    - 8 字节 uint64 total_size
-    - protobuf 二进制头: 每个 tensor 的 dataType / shape / size / index
-    - 文本元数据: [Dump][Exception] 行，记录 type / index / shape / dtype / address / size
-    - 纯 tensor 数据（按 index 顺序连续排列）
-    """
+
+def _read_dump_header(dump_file):
     with open(dump_file, "rb") as f:
-        content = f.read()
+        offset = _dump_payload_offset(f.read(8), os.fstat(f.fileno()).st_size)
+        return f.read(offset - 8).decode("utf-8", errors="replace")
 
-    text = content.decode("utf-8", errors="replace")
+
+_DUMP_TENSOR_RE = re.compile(
+    r"type=(\w+);\s*index=(\d+);\s*shape=\[([\d,]*)\];\s*format=\w+;\s*dtype=DT_(\w+);"
+    r"\s*address=(0x[0-9a-fA-F]+);\s*size=(\d+)\s*bytes"
+)
+
+
+def _parse_dump_file(dump_file: str) -> Tuple[str, List[TensorInfo]]:
+    """Parse the first CANN dump record without treating appended records or tensor bytes as metadata."""
+    text = _read_dump_header(dump_file)
 
     tensors: List[TensorInfo] = []
-    for m in re.finditer(
-        r"type=(\w+);\s*index=(\d+);\s*shape=\[([\d,]*)\];\s*format=\w+;\s*dtype=DT_(\w+);\s*address=(0x[0-9a-fA-F]+);\s*size=(\d+)\s*bytes",
-        text
-    ):
+    for m in _DUMP_TENSOR_RE.finditer(text):
         io_type, index = m.group(1), int(m.group(2))
         shape = tuple(int(x) for x in m.group(3).split(",")) if m.group(3) else ()
         addr, size = int(m.group(5), 16), int(m.group(6))
@@ -149,13 +189,6 @@ def _replay_storage_shape(tensor: TensorInfo) -> tuple:
     return storage_shape
 
 
-def _replay_dynamic_dim(tensor: TensorInfo, var: str, axis: int) -> str:
-    """Use the logical FP4 extent rather than the packed storage extent in the ABI tail."""
-    if tensor.dtype_str in _PACKED_FP4_DTYPES:
-        return str(tensor.shape[axis])
-    return f"{var}.shape[{axis}]"
-
-
 # C type name in call_kernel.cpp -> ctypes expression for argtypes binding.
 _C_CTYPE_MAP = {
     "void*": "ctypes.c_void_p",
@@ -183,94 +216,122 @@ _C_CTYPE_MAP = {
 }
 
 
-def _load_launch_meta(dump_dir: str, kernel_name: str) -> Optional[dict]:
-    """Load the <kernel>_launch_args.json sidecar written by the exception-dump callback.
-
-    It records the full launch ABI in signature order (ptr / scalar / tiling
-    args plus block_dim), which the dump data file alone cannot recover.
-    """
-    path = os.path.join(dump_dir, f"{kernel_name}_launch_args.json")
-    if not os.path.isfile(path):
-        return None
+def _load_launch_meta(path: Path, kernel_name: str) -> dict:
+    """Read the launch ABI and block dimension recorded by the PyPTO dump callback."""
     try:
-        with open(path, encoding="utf-8") as f:
-            meta = json.load(f)
-        if isinstance(meta, dict) and isinstance(meta.get("abi"), list):
-            return meta
-        logging.warning(f"launch-args sidecar malformed, ignored: {path}")
-    except (OSError, ValueError) as exc:
-        logging.warning(f"launch-args sidecar unreadable ({exc}), ignored: {path}")
-    return None
+        with path.open(encoding="utf-8") as file:
+            meta = json.load(file)
+    except ValueError as exc:
+        raise ValueError(f"Invalid launch metadata {path}: {exc}") from exc
+    if not isinstance(meta, dict) or meta.get("kernel_name") != kernel_name:
+        raise ValueError(f"Invalid launch metadata {path}: expected kernel {kernel_name}")
+    abi = meta.get("abi")
+    if not isinstance(abi, list) or not abi or not all(isinstance(entry, dict) for entry in abi):
+        raise ValueError(f"Invalid launch metadata {path}: missing launch ABI")
+    block_dim = meta.get("block_dim")
+    if type(block_dim) is not int or not 0 <= block_dim <= 0xFFFFFFFF:
+        raise ValueError(f"Invalid launch metadata {path}: missing or invalid block_dim")
+    return meta
 
 
-def _scalar_replay_expr(value, have_signature: bool) -> str:
+def _scalar_replay_expr(value) -> str:
     """Return a Python expression that preserves nonfinite launch scalars."""
     if isinstance(value, float):
         if math.isnan(value):
-            literal = "float('nan')"
-        elif math.isinf(value):
-            literal = "float('-inf')" if value < 0 else "float('inf')"
-        else:
-            literal = repr(value)
-        return literal if have_signature else f"ctypes.c_float({literal})"
-    return repr(value) if have_signature else f"ctypes.c_int64({value!r})"
+            return "float('nan')"
+        if math.isinf(value):
+            return "float('-inf')" if value < 0 else "float('inf')"
+    return repr(value)
 
 
-def _parse_call_kernel_signature(ck_cpp: str) -> Tuple[List[str], List[str]]:
-    """Parse call_kernel.cpp's extern "C" entry into (arg names, ctypes exprs).
-
-    Args are those after (blockDim, stream), in ABI order. The return type is
-    ignored (void or int64_t alike). Unknown C types yield a None entry; the
-    caller then skips argtypes binding rather than mis-binding values.
-    """
+def _parse_call_kernel_signature(ck_cpp: str) -> Tuple[List[str], List[str], bool]:
+    """Validate the C launch signature and recover the argument and return types."""
+    error = "Cannot restore launch ABI: call_kernel.cpp signature is missing or unsupported"
     try:
         with open(ck_cpp, encoding="utf-8", errors="replace") as f:
             ck_text = f.read()
-    except OSError:
-        return [], []
-    m = re.search(r'extern\s+"C"\s+\w+\s+call_kernel\s*\((.*?)\)', ck_text, re.S)
-    if not m:
-        return [], []
-    params = [p.strip() for p in m.group(1).split(",") if p.strip()]
-    arg_names: List[str] = []
-    arg_ctypes: List[str] = []
-    for p in params[2:]:
-        toks = p.split()
-        if len(toks) < 2:
-            return [], []
-        arg_names.append(toks[-1].lstrip("*"))
-        arg_ctypes.append(_C_CTYPE_MAP.get(" ".join(toks[:-1])))
-    return arg_names, arg_ctypes
+    except OSError as exc:
+        raise ValueError(error) from exc
+    signature = re.search(r'extern\s+"C"\s+(\w+)\s+call_kernel\s*\(([^()]*)\)', ck_text)
+    if signature is None or signature[1] not in ("void", "int64_t"):
+        raise ValueError(error)
+    names, types = [], []
+    for param in signature[2].split(","):
+        match = re.fullmatch(r"(.+[\s*])([A-Za-z_]\w*)", param.strip())
+        if match is None:
+            raise ValueError(error)
+        types.append(re.sub(r"\s*\*\s*", "*", match[1].strip()))
+        names.append(match[2])
+    if types[:2] != ["uint32_t", "void*"] or any(ctype not in _C_CTYPE_MAP for ctype in types[2:]):
+        raise ValueError(error)
+    return names[2:], [_C_CTYPE_MAP[ctype] for ctype in types[2:]], signature[1] == "int64_t"
 
 
-def _find_call_kernel_so(work_dir: str, dump_dir: Optional[str] = None,
-                         kernel_name: Optional[str] = None) -> Optional[str]:
-    """查找 call_kernel.so。
-
-    优先使用异常回调复制到 dump 目录的 <kernel_name>_call_kernel.so 副本
-    （随 dump 产物一起保存，不依赖 build 目录存活）；dump 目录没有副本时，
-    再回退到 build 目录下搜索 call_kernel*.so（JIT 编译产物带 content digest 后缀）。
-    """
-    if dump_dir and os.path.isdir(dump_dir):
-        if kernel_name:
-            exact = os.path.join(dump_dir, f"{kernel_name}_call_kernel.so")
-            if os.path.isfile(exact):
-                return exact
-        copies = sorted(f for f in os.listdir(dump_dir) if f.endswith("_call_kernel.so"))
-        if copies:
-            return os.path.join(dump_dir, copies[0])
-    search_dirs = [
-        os.path.join(work_dir, "build"),
-        os.path.join(os.path.dirname(os.path.abspath(work_dir)), "build"),
-        os.path.join(os.getcwd(), "build"),
-        os.path.join(os.environ.get("ASCEND_WORK_PATH", ""), "build"),
-    ]
-    for build_dir in search_dirs:
-        if os.path.isdir(build_dir):
-            hits = glob.glob(os.path.join(build_dir, "**", "call_kernel*.so"), recursive=True)
-            if hits:
-                return hits[0]
-    return None
+def _bind_launch_arguments(arg_names, arg_ctypes, tensors, launch_meta):
+    """Recover every ABI argument, rejecting incomplete or ambiguous bindings before launch."""
+    if not arg_names or len(arg_names) != len(arg_ctypes) or any(ct is None for ct in arg_ctypes):
+        raise ValueError("Cannot restore launch ABI: call_kernel.cpp signature is missing or unsupported")
+    tensors_by_addr = {}
+    for tensor in tensors:
+        tensors_by_addr.setdefault(tensor.addr, []).append(tensor)
+    entries = launch_meta["abi"]
+    if [entry.get("name") for entry in entries] != arg_names[:len(entries)]:
+        raise ValueError("Cannot restore launch ABI: sidecar/order differs from call_kernel.cpp")
+    launch, shapes = [], {}
+    for entry, ct in zip(entries, arg_ctypes):
+        name = entry["name"]
+        if entry.get("kind") == "ptr" and ct == "ctypes.c_void_p":
+            address = entry.get("addr")
+            if address == 0:
+                is_null = entry.get("is_null")
+                if is_null is False:
+                    raise ValueError(f"Cannot restore launch ABI: runtime could not resolve non-null pointer {name}")
+                if is_null is not True:
+                    raise ValueError(f"Cannot restore launch ABI: zero address for {name} without a valid is_null "
+                                     "marker; capture a new dump with a compatible runtime")
+                shapes[name] = None
+                launch.append("ctypes.c_void_p(0)")
+                continue
+            candidates = tensors_by_addr.get(address)
+            if not candidates:
+                raise ValueError(f"Cannot restore launch ABI: no dumped tensor for {name}")
+            expected_shape = tuple(entry.get("shape") or ())
+            expected_size = entry.get("size")
+            matching = [tensor for tensor in candidates
+                        if not expected_size or tensor.size == expected_size]
+            if not matching:
+                raise ValueError(f"Cannot restore launch ABI: inconsistent size for {name}")
+            tensor = next((item for item in matching if item.shape == expected_shape), None)
+            if tensor is None and (not expected_shape or not any(item.shape for item in matching)):
+                tensor = matching[0]
+            if tensor is None:
+                raise ValueError(f"Cannot restore launch ABI: inconsistent shape for {name}")
+            shapes[name] = tuple(tensor.shape)
+            storage = max(candidates, key=lambda item: item.size)
+            launch.append(f"ctypes.c_void_p(t_{storage.io_type}_{storage.index}.data_ptr())")
+        elif (entry.get("kind") == "scalar" and ct != "ctypes.c_void_p"
+              and isinstance(entry.get("value"), (int, float, bool))):
+            launch.append(_scalar_replay_expr(entry["value"]))
+        elif entry.get("kind") == "window" and ct == "ctypes.c_void_p":
+            logging.warning(f"launch-args: distributed Window descriptor for {name} cannot be"
+                            " restored offline; passing null")
+            launch.append("ctypes.c_void_p(0)")
+        else:
+            raise ValueError(f"Cannot restore launch ABI: unsupported value/type for {name}")
+    dynamic = []
+    for name, ct in zip(arg_names[len(entries):], arg_ctypes[len(entries):]):
+        match = re.fullmatch(r"__pypto_dyn_(.+)_(\d+)", name)
+        if match is None or ct not in ("ctypes.c_int64", "ctypes.c_int32"):
+            raise ValueError(f"Cannot restore launch ABI: missing scalar or unsupported dynamic dimension {name}")
+        base, axis = match.group(1), int(match.group(2))
+        candidates = [key for key in (base, base + "_0") if key in shapes]
+        if len(candidates) != 1:
+            raise ValueError(f"Cannot restore launch ABI: unresolved or ambiguous dynamic dimension {name}")
+        shape = shapes[candidates[0]]
+        if shape is not None and axis >= len(shape):
+            raise ValueError(f"Cannot restore launch ABI: unresolved or ambiguous dynamic dimension {name}")
+        dynamic.append("0" if shape is None else repr(shape[axis]))
+    return launch, dynamic
 
 
 def _elf_sections(data: bytes) -> Dict[str, Tuple[int, int]]:
@@ -548,10 +609,9 @@ def _source_snippet(src_file: str, src_line: int, context: int = 3) -> str:
 
 
 # -------------------------------------------------------------------
-# Timeout-class diagnosis: msnpureport singlecommit (inter-core sync check)
+# Timeout-class diagnosis: compare execution under msnpureport singlecommit
 # -------------------------------------------------------------------
 
-_TIMEOUT_SIGNATURE = re.compile(r"times out|timeout|trap", re.IGNORECASE)
 
 
 def _find_msnpureport() -> str:
@@ -581,15 +641,12 @@ def _is_docker_env() -> bool:
     return False
 
 
-def _msnpureport_set_singlecommit(enable: bool, device_id: int, is_docker: bool = False):
-    """Enable/disable device singlecommit mode. Returns (success, cmd_str, output)."""
-    val = "1" if enable else "0"
-    cmd = [_find_msnpureport(), "config", "--set", "--singlecommit", val, "-d", str(device_id)]
+def _msnpureport_config(tool, device_id, is_docker, *options):
+    cmd = [tool, "config", *options, "-d", str(device_id)]
     if is_docker:
         cmd.append("--docker")
     cmd_str = " ".join(cmd)
-    action = "enable" if enable else "restore"
-    logging.info(f"{action} singlecommit: {cmd_str}")
+    logging.info("msnpureport config: %s", cmd_str)
     try:
         result = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
         output = result.stdout.strip()
@@ -601,47 +658,50 @@ def _msnpureport_set_singlecommit(enable: bool, device_id: int, is_docker: bool 
 
 
 def run_singlecommit_diagnosis(script_path: str, device_id: int, out_dir: str,
-                               timeout: int) -> dict:
-    """Re-run the repro under singlecommit=1; the caller analyzes the result.
-
-    singlecommit serializes task commit on the device, removing inter-core
-    concurrency. For timeout-class faults the trap PC parks in compiler
-    internals (e.g. PrintState) and is useless; under singlecommit the
-    snapshot lands on the real stuck loop, so the caller re-parses the
-    singlecommit run's plog for ALL stuck cores' ErrorPCs afterwards.
-
-    Uses ``out_dir`` directly as the ASCEND_WORK_PATH for the singlecommit
-    run (no subdirectory); the caller's ``since=sc_start`` time window isolates
-    the plog records that belong to this run.
-
-    Returns {executed, passed, sc_work, sc_start, output, log}. Device config
-    is always restored (finally). ``executed`` is False only when msnpureport
-    is unavailable/enabling failed; a subprocess timeout still counts as
-    executed (the device may have written plog records before the kill).
-    """
+                                timeout: int) -> dict:
+    """Compare with singlecommit enabled only when the original setting is disabled."""
     result: dict = {"executed": False, "passed": False, "sc_work": "",
-                    "sc_start": 0.0, "output": "", "log": ""}
-    if not os.path.isfile(_find_msnpureport()):
+                    "sc_start": 0.0, "output": "", "log": "", "reason": ""}
+    tool = _find_msnpureport()
+    if not os.path.isfile(tool):
+        result["reason"] = "找不到驱动工具 msnpureport"
         result["log"] = "msnpureport not found, singlecommit diagnosis skipped\n"
         logging.warning(result["log"].strip())
         return result
 
     is_docker = _is_docker_env()
-    sc_work = out_dir
-    result["sc_work"] = sc_work
-
-    ok, cmd_str, msn_out = _msnpureport_set_singlecommit(True, device_id, is_docker)
-    log_lines: List[str] = [f"msnpureport enable single-step: {cmd_str}", msn_out, ""]
-    if not ok:
-        logging.warning(f"enable singlecommit failed: {msn_out}")
-        _msnpureport_set_singlecommit(False, device_id, is_docker)
-        result["log"] = "\n".join(log_lines) + "\n"
+    ok, cmd_str, config = _msnpureport_config(tool, device_id, is_docker, "--get")
+    log_lines = [f"msnpureport read config: {cmd_str}", config, ""]
+    modes = re.findall(
+        r"^[ \t|]*(?:(?:ai[ \t]*core|aic)[ \t]+)?single[ _-]*commit(?:[ \t]+mode)?"
+        r"[ \t]*[:=|][ \t]*(0|1|off|on|enable[d]?|disable[d]?)[ \t|]*$",
+        config, re.IGNORECASE | re.MULTILINE,
+    )
+    enabled_states = {mode.lower() in {"1", "on", "enable", "enabled"} for mode in modes}
+    if not ok or enabled_states != {False}:
+        reason = "singlecommit already enabled" if ok and enabled_states == {True} else (
+            "could not read a unique singlecommit setting"
+        )
+        result["reason"] = ("设备原本已启用 singlecommit，无法与未开启 singlecommit 的运行作对照"
+                            if ok and enabled_states == {True} else "无法读取唯一的 singlecommit 配置")
+        message = f"Singlecommit diagnosis skipped: {reason}"
+        logging.warning(message)
+        result["log"] = "\n".join([*log_lines, message]) + "\n"
         return result
 
+    result["sc_work"] = out_dir
     run_output = ""
     try:
+        ok, cmd_str, msn_out = _msnpureport_config(tool, device_id, is_docker, "--set", "--singlecommit", "1")
+        log_lines += [f"msnpureport enable single-step: {cmd_str}", msn_out, ""]
+        if not ok:
+            logging.warning("enable singlecommit failed: %s", msn_out)
+            result["reason"] = "驱动拒绝开启 singlecommit，见诊断日志中的命令输出"
+            log_lines.append("Singlecommit diagnosis skipped: enable command failed")
+            return result
+
         env = os.environ.copy()
-        env["ASCEND_WORK_PATH"] = sc_work
+        env["ASCEND_WORK_PATH"] = out_dir
         logging.info("========== Re-executing under singlecommit=1 ==========")
         result["sc_start"] = time.time()
         try:
@@ -650,59 +710,70 @@ def run_singlecommit_diagnosis(script_path: str, device_id: int, out_dir: str,
             run_output = r.stdout or ""
             if r.stderr:
                 run_output += "\n[stderr]\n" + r.stderr
-            result["passed"] = r.returncode == 0
+            result["passed"] = r.returncode == 0 and _REPLAY_PASS in run_output.splitlines()
             result["executed"] = True
-        except subprocess.TimeoutExpired:
-            run_output = f"[ERROR] repro timed out ({timeout}s) under singlecommit=1"
+        except subprocess.TimeoutExpired as exc:
+            captured = (exc.stdout or b"", exc.stderr or b"")
+            run_output = "\n".join(text.decode("utf-8", errors="replace") if isinstance(text, bytes) else text
+                                   for text in captured)
+            result["reason"] = f"对照进程超过工具等待时限（{timeout} 秒）"
+            run_output += f"\n[ERROR] repro timed out ({timeout}s) under singlecommit=1"
             result["executed"] = True
+        except OSError as exc:
+            result["reason"] = "无法启动对照进程，见诊断日志中的错误信息"
+            run_output = f"[ERROR] could not start singlecommit replay: {exc}"
         result["output"] = run_output
-    finally:
-        ok2, cmd_str2, msn_out2 = _msnpureport_set_singlecommit(False, device_id, is_docker)
         log_lines.append(f"Re-execute (singlecommit=1):\n{run_output}")
-        log_lines += ["", f"msnpureport restore: {cmd_str2}",
-                      msn_out2 if ok2 else f"[ERROR] restore failed: {msn_out2}", ""]
-    result["log"] = "\n".join(log_lines) + "\n"
+    finally:
+        restored, cmd_str, msn_out = _msnpureport_config(tool, device_id, is_docker, "--set", "--singlecommit", "0")
+        if not restored:
+            logging.warning("restore singlecommit failed: %s", msn_out)
+        log_lines += ["", f"msnpureport restore: {cmd_str}",
+                      msn_out if restored else f"[ERROR] restore command failed: {msn_out}", ""]
+        result["log"] = "\n".join(log_lines) + "\n"
     return result
 
 
-def _locate_error_pc(so_path: str, work_dir: str, since: float) -> Optional[Tuple[int, str, Optional[Tuple[str, int]]]]:
-    """Locate the Error PC from freshly written plogs and resolve it to source.
-
-    Embedded verbatim (together with the resolver helpers) into generated
-    repro scripts so they can print the localization themselves. Returns
-    (pc, symbol, (file, line) | None) or None.
-
-    Searches ``work_dir/log`` first, then falls back to the default ascend
-    log path (``~/ascend/log``) so that scripts work even when
-    ``ASCEND_WORK_PATH`` is not exported.
-
-    The symbol line carries the true PC as symbol+offset; it is preferred over
-    fixedPCOffset, whose zero-based normalization assumes a single kernel
-    entry at .text 0. On fatobj (mix) kernels the AIV entry symbol sits at a
-    non-zero .text offset, and fixedPCOffset is then shifted by exactly that
-    amount, pointing at the wrong source row.
-    """
-    pc_line_re = re.compile(r"Error PC information\..*?fixedPCOffset=0x([0-9a-fA-F]+)")
-    sym_re = re.compile(r"Error symbol information\..*?symbol=(\S+?)(?:\+0x([0-9a-fA-F]+))?\.?\s*$", re.MULTILINE)
-    plogs: List[Tuple[float, str]] = []
-    for base_dir in (os.path.join(work_dir, "log"),
-                     os.path.join(os.path.expanduser("~"), "ascend", "log")):
-        if os.path.isdir(base_dir):
-            for root, _, fnames in os.walk(base_dir):
-                for fname in fnames:
-                    fpath = os.path.join(root, fname)
-                    try:
-                        mtime = os.path.getmtime(fpath)
-                    except OSError:
-                        continue
-                    if mtime >= since:
-                        plogs.append((mtime, fpath))
-    for _, plog in sorted(plogs, reverse=True):
+def _read_error_plogs(work_dir: str, since: float, pid: Optional[int]):
+    """Read candidate plogs; original evidence requires dump anchoring and replay requires its PID."""
+    directories = (os.path.join(work_dir, "log"), os.environ.get("ASCEND_PROCESS_LOG_PATH"),
+                   os.path.join(os.path.expanduser("~"), "ascend", "log"))
+    if pid is None:
+        directories = (os.path.join(work_dir, "log"),)
+    plogs = {}
+    for base_dir in directories:
+        if not base_dir or not os.path.isdir(base_dir):
+            continue
+        for root, _, fnames in os.walk(base_dir):
+            for fname in fnames:
+                if not fname.startswith(f"plog-{pid}_" if pid is not None else "plog-"):
+                    continue
+                fpath = os.path.realpath(os.path.join(root, fname))
+                try:
+                    mtime = os.path.getmtime(fpath)
+                except OSError:
+                    continue
+                if mtime >= since:
+                    plogs[fpath] = mtime
+    for path in sorted(plogs, key=plogs.get, reverse=True):
         try:
-            with open(plog, encoding="utf-8", errors="replace") as f:
-                text = f.read()
+            with open(path, encoding="utf-8", errors="replace") as log:
+                yield path, log.read()
         except OSError:
             continue
+
+
+def _reproduction_pid(output: str) -> Optional[int]:
+    """Get the process identity emitted by the generated reproduction script."""
+    match = re.search(r"^Reproduction PID: ([0-9]+)$", output, re.MULTILINE)
+    return int(match.group(1)) if match else None
+
+
+def _locate_error_pc(so_path: str, work_dir: str, since: float) -> Optional[Tuple[int, str, Optional[Tuple[str, int]]]]:
+    """Locate this process's Error PC and resolve it using the embedded helpers."""
+    pc_line_re = re.compile(r"Error PC information\..*?fixedPCOffset=0x([0-9a-fA-F]+)")
+    sym_re = re.compile(r"Error symbol information\..*?symbol=(\S+?)(?:\+0x([0-9a-fA-F]+))?\.?\s*$", re.MULTILINE)
+    for _, text in _read_error_plogs(work_dir, since, os.getpid()):
         m = pc_line_re.search(text)
         if m:
             sym, sym_off = "", 0
@@ -725,74 +796,51 @@ _SYM_ALL_RE = re.compile(
     re.MULTILINE)
 
 
-def _locate_error_pcs(so_path: str, work_dir: str, since: float) -> List[dict]:
-    """Collect the ErrorPC of EVERY stuck core from a run's own plog.
+def _dump_source_location(location, dump_dir):
+    if not location:
+        return None
+    source, line = location
+    copy = Path(dump_dir) / Path(source).name
+    return (str(copy) if copy.is_file() else source, line)
 
-    A cv-fusion (mix) kernel hangs with cube and vector cores parked at
-    DIFFERENT wait points — the pair of stuck locations is the evidence of a
-    deadlock, so only reporting the first record hides one side. This walks
-    the same plog set as the embedded single-record locator but parses ALL
-    "Error PC information" / "Error symbol information" lines, pairs them by
-    (coreId, coreType), aggregates identical (coreType, PC, symbol) records
-    and resolves each to a source line.
 
-    Returns a list of {core_type, core_ids, pc, symbol, symbol_offset, src}
-    in first-seen order. (Kept separate from _locate_error_pc, which is
-    embedded verbatim into generated repro scripts and must stay
-    self-contained.)
-    """
-    plogs: List[Tuple[float, str]] = []
-    for base_dir in (os.path.join(work_dir, "log"),
-                     os.path.join(os.path.expanduser("~"), "ascend", "log")):
-        if os.path.isdir(base_dir):
-            for root, _, fnames in os.walk(base_dir):
-                for fname in fnames:
-                    fpath = os.path.join(root, fname)
-                    try:
-                        mtime = os.path.getmtime(fpath)
-                    except OSError:
-                        continue
-                    if mtime >= since:
-                        plogs.append((mtime, fpath))
-
-    pcs_by_core: Dict[Tuple[str, str], List[int]] = {}
-    syms_by_core: Dict[Tuple[str, str], List[Tuple[str, int]]] = {}
-    for _, plog in sorted(plogs, reverse=True):
-        try:
-            with open(plog, encoding="utf-8", errors="replace") as f:
-                text = f.read()
-        except OSError:
-            continue
+def _locate_error_pcs(so_path: str, work_dir: str, since: float, pid: Optional[int] = None) -> List[dict]:
+    """Collect logged Error PCs from the reproduction process and resolve their source locations."""
+    if pid is None:
+        return []
+    aggregated: Dict[Tuple[str, int, str, int], dict] = {}
+    for _, text in _read_error_plogs(work_dir, since, pid):
         if not _PC_ALL_RE.search(text):
             continue
+        pcs_by_core: Dict[Tuple[str, str], List[int]] = {}
+        syms_by_core: Dict[Tuple[str, str], List[Tuple[str, int]]] = {}
         for m in _PC_ALL_RE.finditer(text):
             pcs_by_core.setdefault((m.group(1), m.group(2)), []).append(int(m.group(3), 16))
         for m in _SYM_ALL_RE.finditer(text):
             sym = m.group(3)
             off = int(m.group(4), 16) if m.group(4) else 0
             syms_by_core.setdefault((m.group(1), m.group(2)), []).append((sym, off))
-        break  # all records belong to this (newest matching) plog
-
-    aggregated: Dict[Tuple[str, int, str, int], dict] = {}
-    for key, pcs in pcs_by_core.items():
-        syms = syms_by_core.get(key, [])
-        for i, pc in enumerate(pcs):
-            sym, off = syms[i] if i < len(syms) else ("", 0)
-            akey = (key[1], pc, sym, off)
-            rec = aggregated.get(akey)
-            if rec is None:
-                rec = {"core_type": int(key[1]), "core_ids": set(), "pc": pc,
-                       "symbol": sym, "symbol_offset": off, "src": None}
-                aggregated[akey] = rec
-            rec["core_ids"].add(int(key[0]))
+        for key, pcs in pcs_by_core.items():
+            syms = syms_by_core.get(key, [])
+            for i, pc in enumerate(pcs):
+                sym, off = syms[i] if i < len(syms) else ("", 0)
+                akey = (key[1], pc, sym, off)
+                rec = aggregated.get(akey)
+                if rec is None:
+                    rec = {"core_type": int(key[1]), "core_ids": set(), "pc": pc,
+                           "symbol": sym, "symbol_offset": off, "src": None}
+                    aggregated[akey] = rec
+                rec["core_ids"].add(int(key[0]))
 
     records = []
+
+    def lookup(pc, **symbol):
+        return _resolve_pc_to_source_with_chain(so_path, pc, **symbol)
+
     for rec in aggregated.values():
-        resolved = _resolve_pc_to_source_with_chain(so_path, rec["pc"],
-                                                    symbol=rec["symbol"],
-                                                    symbol_offset=rec["symbol_offset"])
+        resolved = lookup(rec["pc"], symbol=rec["symbol"], symbol_offset=rec["symbol_offset"])
         if resolved:
-            rec["src"] = (resolved[0], resolved[1])
+            rec["src"] = _dump_source_location(resolved[:2], Path(so_path).parent)
             rec["inline_chain"] = resolved[2]
         else:
             rec["src"] = None
@@ -803,40 +851,30 @@ def _locate_error_pcs(so_path: str, work_dir: str, since: float) -> List[dict]:
 
 
 def _format_error_pc_records(records: List[dict], dump_dir: str) -> str:
-    """Render all stuck-core records (one per aggregated PC) for the report.
-
-    Each record shows the inline chain (innermost → outermost frame) so the
-    user sees not only the intrinsic that faulted but also which call site in
-    their kernel code reached it.
-    """
+    """Render logged Error PCs, source mappings, and inline call chains."""
     if not records:
-        return "Error PC not found in plog (symbol locator output absent)\n"
+        return "Error PC：复现日志中未找到可归属到本次运行的记录。\n"
     out: List[str] = []
     for rec in records:
         label = "AICORE(cube)" if rec["core_type"] == 0 else "AIVECTOR(vec)"
         sym_repr = f"{rec['symbol']}+0x{rec['symbol_offset']:x}" if rec["symbol"] else "<unknown>"
         out.append(f"[{label} cores={','.join(str(c) for c in rec['core_ids'])}] "
                    f"ErrorPC: 0x{rec['pc']:x}  symbol={sym_repr}")
-        chain = rec.get("inline_chain") or []
+        chain = rec.get("inline_chain") or ([rec["src"]] if rec["src"] else [])
         if chain:
             src_file, src_line = rec["src"] if rec["src"] is not None else chain[-1]
             for idx, (c_file, c_line) in enumerate(chain):
                 # Prefer the source copies shipped inside the dump dir so the
                 # report never depends on the (ephemeral) build tree.
-                local_copy = os.path.join(dump_dir, os.path.basename(c_file))
-                if os.path.isfile(local_copy):
-                    c_file = local_copy
+                c_file, c_line = _dump_source_location((c_file, c_line), dump_dir)
                 arrow = "->" if os.path.basename(c_file) == os.path.basename(src_file) and c_line == src_line else " |"
                 out.append(f"    {arrow} {c_file}:{c_line}")
             src_file, src_line = rec["src"] if rec["src"] is not None else chain[-1]
-            logging.info(f"[{label}] ErrorPC 0x{rec['pc']:x} ({sym_repr}) -> {src_file}:{src_line}")
             snippet = _source_snippet(src_file, src_line)
             if snippet:
                 out.append(snippet.rstrip("\n"))
         else:
             out.append("    Source: <line table not resolvable in call_kernel.so>")
-            logging.warning(f"[{label}] ErrorPC 0x{rec['pc']:x} ({sym_repr}) -> "
-                            "source line not resolvable")
         out.append("")
     return "\n".join(out)
 
@@ -848,23 +886,21 @@ def codegen_test_script(
     tensors: List[TensorInfo],
     device_id: int,
     output_path: str,
+    launch_meta: dict,
     block_dim: int = 1,
-    launch_meta: Optional[dict] = None,
     work_dir: str = "",
+    op_timeout: Optional[int] = None,
 ) -> None:
     """生成单算子复现脚本。"""
     with open(dump_file, "rb") as f:
         all_data = f.read()
 
-    # Tensor data sits after the [Dump] text header (which ends right after
-    # the last "bytes\n" line within its first 4KB).
-    dump_text_start = all_data.find(b"[Dump]")
-    region = all_data[dump_text_start:dump_text_start + 4096] if dump_text_start != -1 else b""
-    last_bytes = region.rfind(b"bytes\n")
-    text_end = dump_text_start + last_bytes + len(b"bytes\n") if last_bytes != -1 else 0
+    text_end = _dump_payload_offset(all_data)
 
     tensor_data_list = []
     offset = text_end
+    if sum(t.size for t in tensors) > len(all_data) - offset:
+        raise ValueError("Truncated dump tensor payload")
     for t in sorted(tensors, key=lambda x: x.index):
         tensor_data = all_data[offset:offset + t.size]
         tensor_data_list.append(tensor_data)
@@ -872,8 +908,11 @@ def codegen_test_script(
 
     bin_dir = os.path.dirname(output_path)
     load_lines: List[str] = []
-    tensor_vars: List[str] = []
     tensors_sorted = sorted(tensors, key=lambda x: x.index)
+
+    ck_cpp = os.path.join(os.path.dirname(call_kernel_so), "call_kernel.cpp")
+    arg_names, arg_ctypes, returns_dimension = _parse_call_kernel_signature(ck_cpp)
+    launch_exprs, dyn_vals = _bind_launch_arguments(arg_names, arg_ctypes, tensors_sorted, launch_meta)
 
     for t, data in zip(tensors_sorted, tensor_data_list):
         bin_path = os.path.join(bin_dir, f"tensor_{t.io_type}_{t.index}.bin")
@@ -889,82 +928,7 @@ def codegen_test_script(
         load_lines.append(f"{var}_np = {var}_np.reshape({shape_repr})")
         load_lines.append(f"{var} = torch.tensor(")
         load_lines.append(f"    {var}_np, device=device).view({torch_dtype})")
-        tensor_vars.append(var)
-    tensor_by_var = dict(zip(tensor_vars, tensors_sorted))
-
-    # Launch ABI binding. The C entry is
-    # call_kernel(blockDim, stream, <ptr/scalar/tiling args...>, int32 dyn...)
-    # where each __pypto_dyn_<param>_<k> arg takes the k-th dim of that tensor
-    # param's runtime shape. Two sources rebuild it:
-    #   1. <kernel>_launch_args.json sidecar (preferred): the exception-time
-    #      record of every ABI arg plus block_dim — covers standalone scalars
-    #      and multi-block launches that the signature alone cannot express.
-    #   2. call_kernel.cpp signature alone (fallback, single-block, ptr-only):
-    #      tensors in dump order, dyn args from shapes.
-    ck_cpp = os.path.join(os.path.dirname(call_kernel_so), "call_kernel.cpp")
-    arg_names: List[str] = []
-    arg_ctypes: List[str] = []
-    if os.path.isfile(ck_cpp):
-        arg_names, arg_ctypes = _parse_call_kernel_signature(ck_cpp)
-    have_signature = bool(arg_names) and all(ct is not None for ct in arg_ctypes)
-
-    dyn_vals: List[str] = []
-    launch_exprs: List[str] = []
-
-    if launch_meta is not None and launch_meta.get("abi"):
-        var_by_addr = {t.addr: var for t, var in zip(tensors_sorted, tensor_vars)}
-        used_vars: set = set()
-        var_by_name: Dict[str, str] = {}
-        for entry in launch_meta["abi"]:
-            if entry.get("kind") != "ptr":
-                continue
-            name = str(entry.get("name", ""))
-            var = var_by_addr.get(int(entry.get("addr") or 0))
-            if var is None:
-                var = next((v for v in tensor_vars if v not in used_vars), None)
-            if var is None:
-                logging.warning(f"launch-args: no dumped tensor for ptr '{name}', passing null")
-            else:
-                used_vars.add(var)
-                var_by_name[name] = var
-        for entry in launch_meta["abi"]:
-            if entry.get("kind") == "ptr":
-                var = var_by_name.get(str(entry.get("name", "")))
-                launch_exprs.append(f"ctypes.c_void_p({var}.data_ptr())" if var else "ctypes.c_void_p(0)")
-            elif entry.get("kind") == "window":
-                logging.warning("launch-args: distributed Window descriptor cannot be restored offline; passing null")
-                launch_exprs.append("ctypes.c_void_p(0)")
-            else:
-                value = entry.get("value")
-                # Plain literal when argtypes binds the width; otherwise pin
-                # int64 so a wide scalar cannot be truncated by ctypes' default.
-                launch_exprs.append(_scalar_replay_expr(value, have_signature))
-        for name in arg_names:
-            dm = re.fullmatch(r"__pypto_dyn_(.+)_(\d+)", name)
-            if dm and dm.group(1) in var_by_name:
-                var = var_by_name[dm.group(1)]
-                dyn_vals.append(_replay_dynamic_dim(tensor_by_var[var], var, int(dm.group(2))))
-    else:
-        ptr_names = [n for n in arg_names if not n.startswith("__pypto_dyn_")]
-        var_by_param = dict(zip(ptr_names, tensor_vars))
-        for name in arg_names:
-            dm = re.fullmatch(r"__pypto_dyn_(.+)_(\d+)", name)
-            if dm and dm.group(1) in var_by_param:
-                var = var_by_param[dm.group(1)]
-                dyn_vals.append(_replay_dynamic_dim(tensor_by_var[var], var, int(dm.group(2))))
-        launch_exprs = [f"ctypes.c_void_p({v}.data_ptr())" for v in tensor_vars]
-
-    if not dyn_vals:
-        logging.warning("call_kernel.cpp signature not usable, launching without dynamic-shape args")
-
-    # Bind argtypes when the parsed signature covers every launch value — this
-    # is what makes wide int64 scalars survive the ctypes call. arg_names
-    # already includes the dyn tail, so arg_ctypes alone completes the list.
-    argtypes_expr: Optional[str] = None
-    if have_signature and len(arg_names) == len(launch_exprs) + len(dyn_vals):
-        argtypes_expr = (
-            "[ctypes.c_uint32, ctypes.c_void_p, " + ", ".join(arg_ctypes) + "]"
-        )
+    argtypes_expr = "[" + ", ".join(["ctypes.c_uint32", "ctypes.c_void_p", *arg_ctypes]) + "]"
 
     lines = [
         "#!/usr/bin/env python3",
@@ -1006,6 +970,8 @@ def codegen_test_script(
     lines.append("")
     lines.append(inspect.getsource(_resolve_pc_to_source).rstrip())
     lines.append("")
+    lines.append(inspect.getsource(_read_error_plogs).rstrip())
+    lines.append("")
     lines.append(inspect.getsource(_locate_error_pc).rstrip())
     lines.append("")
     lines.append("")
@@ -1013,6 +979,8 @@ def codegen_test_script(
     lines += [
         f"device = torch.device('npu:{device_id}')",
         "torch.npu.set_device(device)",
+        "print(f'Reproduction PID: {os.getpid()}', flush=True)",
+        "print(f'Reproduction device: {torch.npu.get_device_name(device)}', flush=True)",
         "",
         f"_so_path = r'{call_kernel_so}'",
         "_SO = ctypes.CDLL(_so_path)",
@@ -1021,6 +989,14 @@ def codegen_test_script(
         "",
     ]
     lines.extend(load_lines)
+    if op_timeout is not None:
+        lines += ["_acl = ctypes.CDLL('libascendcl.so')",
+                  "_acl.aclrtSetOpExecuteTimeOut.argtypes = [ctypes.c_uint32]",
+                  "_acl.aclrtSetOpExecuteTimeOut.restype = ctypes.c_int",
+                  f"_timeout_status = _acl.aclrtSetOpExecuteTimeOut({op_timeout})",
+                  "if _timeout_status != 0:",
+                  "    raise RuntimeError(f'Cannot set device execution timeout: {_timeout_status}')",
+                  f"print('Reproduction device timeout: {op_timeout} s (ACL)', flush=True)"]
     lines += [
         "",
         f"_launch_vals = [{', '.join(launch_exprs)}]",
@@ -1028,21 +1004,21 @@ def codegen_test_script(
         "_stream = torch.npu.current_stream()",
         f"_block_dim = {block_dim}",
         "",
-    ]
-    if argtypes_expr:
-        lines += [
-            f"_SO.call_kernel.argtypes = {argtypes_expr}",
-            "",
-        ]
-    lines += [
-        "print(f'Launching kernel with block_dim={_block_dim}')",
-        "_SO.call_kernel(_block_dim, getattr(_stream, '_as_parameter_'), *_launch_vals, *_dyn_args)",
+        f"_SO.call_kernel.argtypes = {argtypes_expr}",
+        f"_SO.call_kernel.restype = {'ctypes.c_int64' if returns_dimension else 'None'}",
+        f"print('Recovered ABI: {len(launch_exprs)} arguments, {len(dyn_vals)} dynamic dimensions', flush=True)",
+        "print(f'Dynamic dimensions: {_dyn_args}', flush=True)",
+        "print(f'Launching kernel with block_dim={_block_dim}', flush=True)",
+        "_launch_result = _SO.call_kernel(_block_dim, getattr(_stream, '_as_parameter_'), *_launch_vals, *_dyn_args)",
+        "if _launch_result is not None and _launch_result < 0:",
+        "    raise RuntimeError(f'call_kernel launch setup failed: {_launch_result}')",
+        "print(f'Launch returned: {_launch_result}', flush=True)",
         "try:",
         "    torch.npu.synchronize()",
-        "    print('PASS: No AICORE error — execution succeeded')",
+        f"    print({_REPLAY_PASS!r})",
         "    sys.exit(0)",
         "except Exception as e:",
-        "    print(f'FAIL: AICORE error reproduced: {e}')",
+        "    print(f'Execution failed: {e}')",
         "    _work = os.environ.get('ASCEND_WORK_PATH') or _work_dir",
         "    _hit = _locate_error_pc(_so_path, _work, time.time() - 120.0)",
         "    if _hit:",
@@ -1065,152 +1041,315 @@ def codegen_test_script(
 
 
 def parse_args():
-    parser = argparse.ArgumentParser(description="PyPTO Pro AICORE Error Offline Reproduction Tool")
+    parser = argparse.ArgumentParser(
+        description="PyPTO Pro AICORE Error Offline Reproduction Tool")
     parser.add_argument("-p", type=str, required=True,
-                        help="Directory holding the dump artifacts for ONE device "
-                             "(ASCEND_WORK_PATH/extra-info/data-dump/<device_id>, "
-                             "where the dump data file and _call_kernel.so live)")
-    parser.add_argument("-d", type=str, default=None, help="Device ID")
+                        help="Original ASCEND_WORK_PATH or any directory inside it;"
+                             " the earliest device-error print selects the input")
+    parser.add_argument("-d", type=str, default=None,
+                        help="Device whose dump is analyzed and replayed (default: the earliest erroring device)")
     parser.add_argument("-out", type=str, default=None,
                         help="Output directory (default: <work_dir>/aicore_error_debug)")
     parser.add_argument("-t", type=int, default=600, help="Timeout (seconds)")
-    return parser.parse_args()
+    parser.add_argument("--op-timeout", type=int, default=None,
+                        help="Override this reproduction process's device execution timeout in seconds")
+    args = parser.parse_args()
+    if args.op_timeout is not None and not 0 < args.op_timeout <= 0xFFFFFFFF:
+        parser.error("--op-timeout must be in [1, 4294967295] seconds")
+    return args
 
 
 def _work_dir_from_dump_dir(dump_dir: str) -> str:
-    """dump 目录位于 <work>/extra-info/data-dump/<device_id>,上溯三级得到 work 目录。"""
-    return os.path.abspath(os.path.join(dump_dir, os.pardir, os.pardir, os.pardir))
+    """Find the original work root from an entry directory within its collected artifacts."""
+    entry = Path(dump_dir).resolve()
+    for candidate in (entry, *entry.parents):
+        if (candidate / "extra-info" / "data-dump").is_dir():
+            return str(candidate)
+    raise ValueError(f"No original extra-info/data-dump directory found above {entry}")
+
+
+def _map_original_pcs(original, call_kernel_so):
+    """Keep original PC offsets and map them with the original A5 debug artifact when available."""
+    locations = {}
+    groups = original.get("pc_groups", {})
+    can_map = groups and call_kernel_so and original.get("device_name", "").startswith("Ascend950")
+    tools = _find_bisheng_tools() if can_map else None
+    for start, current in groups:
+        offset = int(current, 16) - int(start, 16)
+        if offset >= 0 and int(start, 16) != 0:
+            resolved = None
+            if tools:
+                try:
+                    source = _resolve_pc_to_source_via_tools(
+                        call_kernel_so, offset, tools, symbol=original.get("error_symbol", ""),
+                        symbol_offset=original.get("error_symbol_offset", 0))
+                    resolved = _dump_source_location(source[:2], Path(call_kernel_so).parent) if source else None
+                except (OSError, ValueError, subprocess.SubprocessError) as exc:
+                    logging.warning("Original ErrorPC 0x%x mapping skipped: %s", offset, exc)
+            locations[(start, current)] = (offset, resolved)
+    return locations
+
+
+def _scan_dump_directory(dump_root):
+    """Collect this run's timestamp-suffixed CANN dump files."""
+    root = Path(dump_root)
+    if not root.is_dir():
+        return []
+    return [path for device in root.iterdir() if device.name.isdigit() and device.is_dir()
+            for path in device.iterdir() if path.suffix[1:].isdigit() and path.is_file()]
+
+
+def _first_erroring_device(devices, error_times):
+    if len(devices) == 1:
+        return next(iter(devices)), ""
+    missing = sorted((device for device in devices if not error_times.get(device)), key=int)
+    if missing:
+        return None, f"plog has no AICore Error time for device {', '.join(missing)}"
+    earliest = min(error_times[device] for device in devices)
+    first = sorted((device for device in devices if error_times[device] == earliest), key=int)
+    if len(first) > 1:
+        return None, f"same AICore Error time for devices {', '.join(first)}"
+    return first[0], ""
+
+
+def _select_device_dump(device, error_time, paths, records):
+    timed = [record for record in records if record["error_ts"] is not None]
+    if timed:
+        choices = {Path(record["path"]) for record in timed if record["error_ts"] == error_time}
+    else:
+        linked = {Path(record["path"]) for record in records}
+        choices = linked if len(linked) == 1 else paths
+    if not choices:
+        raise ValueError(f"Missing dump for device {device}'s AICore Error")
+    if len(choices) > 1:
+        raise ValueError(f"Ambiguous dump for device {device}: {', '.join(str(path) for path in sorted(choices))}")
+    return next(iter(choices))
+
+
+def _select_replay_dump(logged, error_times, on_disk, requested_device):
+    devices = error_times.keys() | {path.parent.name for path in on_disk} | {record["device"] for record in logged}
+    if not devices:
+        raise ValueError("No dump files or AICore Error records found in this work directory.")
+    if requested_device is not None and requested_device not in devices:
+        raise ValueError(f"No dump or AICore Error record found for device {requested_device}.")
+    processes_by_device = {}
+    for record in logged:
+        pid = record.get("pid")
+        if pid is not None:
+            processes_by_device.setdefault(record["device"], set()).add(pid)
+    repeated = sorted((device for device, pids in processes_by_device.items() if len(pids) > 1), key=int)
+    if repeated:
+        reason = f"multiple original dump processes for device {', '.join(repeated)}"
+        if requested_device is None or requested_device in repeated:
+            raise ValueError(f"Cannot select a dump: {reason}. Use an ASCEND_WORK_PATH from one original run.")
+        first = None
+    else:
+        first, reason = _first_erroring_device(devices, error_times)
+    if first is None and requested_device is None:
+        raise ValueError(f"Cannot determine the first erroring device: {reason}. Use -d to select a device.")
+    device = requested_device if requested_device is not None else first
+    paths = {path for path in on_disk if path.parent.name == device}
+    records = [record for record in logged if record["device"] == device]
+    dump = _select_device_dump(device, error_times.get(device), paths, records)
+    return dump, first if first is not None else f"undetermined ({reason})"
+
+
+def _prepare_replay(dump_path):
+    kernel_name = dump_path.name.split(".", 1)[0]
+    dump_dir = dump_path.parent
+    call_kernel_so = dump_dir / f"{kernel_name}_call_kernel.so"
+    launch_meta_path = dump_dir / f"{kernel_name}_launch_args.json"
+    required = (dump_path, call_kernel_so, dump_dir / "call_kernel.cpp", launch_meta_path)
+    missing = [str(path) for path in required if not path.is_file()]
+    if missing:
+        raise ValueError(f"Missing required replay files: {', '.join(missing)}")
+    _, tensors = _parse_dump_file(dump_path)
+    if not tensors:
+        raise ValueError(f"No tensors parsed from dump file {dump_path}")
+    launch_meta = _load_launch_meta(launch_meta_path, kernel_name)
+    return kernel_name, tensors, str(call_kernel_so), launch_meta
 
 
 def main():
     args = parse_args()
 
-    dump_dir = os.path.abspath(args.p)
-    if not os.path.isdir(dump_dir):
-        logging.error(f"dump directory not found: {dump_dir}")
+    input_dir = os.path.abspath(args.p)
+    if not os.path.isdir(input_dir):
+        logging.error(f"input directory not found: {input_dir}")
         sys.exit(1)
-    work_dir = _work_dir_from_dump_dir(dump_dir)
-
-    # Multi-card safe: the device id comes from the dump directory itself
-    # (.../data-dump/<device_id>/), never defaulted to card 0. -d overrides.
-    dev_name = os.path.basename(dump_dir.rstrip(os.sep))
-    device_id = int(args.d) if args.d is not None else int(dev_name) if dev_name.isdigit() else 0
-    logging.info(f"device_id = {device_id}")
-    logging.info(f"dump dir = {dump_dir}")
-
+    try:
+        work_dir = _work_dir_from_dump_dir(input_dir)
+    except ValueError as exc:
+        logging.error(str(exc))
+        sys.exit(1)
     if args.out is None:
         args.out = os.path.join(work_dir, "aicore_error_debug")
-    os.makedirs(args.out, exist_ok=True)
-    logging.info(f"output dir = {args.out}")
-
-    # ADDITIONAL mode can also write native exception_info.* files.
-    dump_names = sorted(os.listdir(dump_dir))
-    dump_names.sort(key=lambda name: not os.path.isfile(
-        os.path.join(dump_dir, name.split(".")[0] + "_launch_args.json")))
-    dump_file = None
-    for fname in dump_names:
-        fpath = os.path.join(dump_dir, fname)
-        if os.path.isfile(fpath) and not fname.endswith(("_host.o", "_debug.o", ".so", ".cpp", ".h", ".json")):
-            dump_file = fpath
-            break
-    if dump_file is None:
-        logging.error("No dump data file found")
+    original_logs = parse_original_logs(_read_error_plogs(work_dir, 0, None))
+    dump_root = os.path.join(work_dir, "extra-info", "data-dump")
+    logged, error_times = collect_dump_records(original_logs, dump_root)
+    try:
+        requested_device = str(int(args.d)) if args.d is not None else None
+    except ValueError:
+        logging.error(f"Invalid -d value {args.d!r}: must be a device number.")
         sys.exit(1)
-    logging.info(f"dump file = {dump_file}")
-
-    kernel_name, tensors = _parse_dump_file(dump_file)
-    if not tensors:
-        logging.error("No tensors parsed from dump file")
+    try:
+        dump_path, first_error_device = _select_replay_dump(
+            logged, error_times, _scan_dump_directory(dump_root), requested_device)
+    except (OSError, ValueError) as exc:
+        logging.error(str(exc))
         sys.exit(1)
-    logging.info(f"kernel_name = {kernel_name}, {len(tensors)} tensors")
 
-    call_kernel_so = _find_call_kernel_so(work_dir, dump_dir=dump_dir, kernel_name=kernel_name)
-    if not call_kernel_so:
-        logging.error("call_kernel.so not found in build directory")
-        sys.exit(1)
-    logging.info(f"call_kernel.so = {call_kernel_so}")
-
-    launch_meta = _load_launch_meta(dump_dir, kernel_name)
-    block_dim = 1
-    if launch_meta is not None:
-        recorded = launch_meta.get("block_dim")
-        if isinstance(recorded, int) and recorded > 0:
-            block_dim = recorded
-            logging.info(f"block_dim = {block_dim} (from launch-args sidecar)")
-        else:
-            logging.warning("launch-args sidecar has no block_dim, defaulting to 1")
-
+    dump_file = str(dump_path)
+    device_id = int(dump_path.parent.name)
     script_path = os.path.join(args.out, "test_single_op.py")
-    codegen_test_script(call_kernel_so, kernel_name, dump_file, tensors, device_id, script_path,
-                        block_dim=block_dim, launch_meta=launch_meta, work_dir=work_dir)
+    try:
+        kernel_name, tensors, call_kernel_so, launch_meta = _prepare_replay(dump_path)
+        os.makedirs(args.out, exist_ok=True)
+        codegen_test_script(call_kernel_so, kernel_name, dump_file, tensors, device_id, script_path,
+                            block_dim=launch_meta["block_dim"], launch_meta=launch_meta, work_dir=work_dir,
+                            op_timeout=args.op_timeout)
+    except (OSError, ValueError, TypeError, struct.error) as exc:
+        logging.error(f"Cannot reproduce on device {device_id} from {dump_file}: {exc}")
+        sys.exit(1)
 
-    logging.info("========== Executing Single-Operator Test ==========")
+    selection_info = format_selection_info(device_id, requested_device is not None)
+    logging.info(selection_info.rstrip())
+    logging.info(f"Reproduction device ID = {device_id}")
+    report_path = os.path.join(args.out, "reproduction_report.txt")
+    original = collect_original_failures(original_logs, [dump_file])[dump_file]
+    replay_dir = Path(call_kernel_so).parent
+    launch_target = f"{replay_dir / (kernel_name + '_launch_args.json')}；{script_path}"
+    original_kernel = dump_path.name.split(".", 1)[0]
+    original_so = str(dump_path.with_name(f"{original_kernel}_call_kernel.so"))
+    try:
+        original_pc_locations = _map_original_pcs(original, original_so)
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        original_pc_locations = {}
+        logging.warning(f"Original PC mapping skipped: {exc}")
+    for offset, resolved in original_pc_locations.values():
+        if resolved:
+            logging.info("Original ErrorPC: 0x%x -> %s:%s", offset, resolved[0], resolved[1])
+    original_evidence = original_error_evidence(original)
+    original_advice = format_original_failure(original, original_evidence, original_pc_locations.values())
     repro_start = time.time()
-    # Pin ASCEND_WORK_PATH so the repro run's plog lands in work_dir/log,
-    # where _locate_error_pcs looks for it (the caller's env may point
-    # elsewhere or be unset, losing the Error PC records).
     repro_env = os.environ.copy()
     repro_env["ASCEND_WORK_PATH"] = work_dir
+    replay_command = [sys.executable, script_path]
+    timed_out = False
+    logging.info("========== Executing Single-Operator Test ==========")
     try:
-        result = subprocess.run([sys.executable, script_path], capture_output=True, text=True,
+        result = subprocess.run(replay_command, capture_output=True, text=True,
                                 timeout=args.t, env=repro_env)
-    except subprocess.TimeoutExpired:
-        logging.error(f"Test script timed out ({args.t}s)")
-        sys.exit(1)
+    except subprocess.TimeoutExpired as exc:
+        timed_out = True
+        captured = [value.decode("utf-8", errors="replace") if isinstance(value, bytes) else value or ""
+                    for value in (exc.stdout, exc.stderr)]
+        result = subprocess.CompletedProcess(exc.cmd, 124, captured[0],
+                                             captured[1] + f"\nTool wait timed out ({args.t}s)")
+    except OSError as exc:
+        result = subprocess.CompletedProcess(replay_command, 1, "", f"{type(exc).__name__}: {exc}")
 
     output = result.stdout or ""
     if result.stderr:
         output += "\n[stderr]\n" + result.stderr
     print(output)
 
-    pc_info = ""
+    repro_pid = _reproduction_pid(output)
+    replay_logs = list(_read_error_plogs(work_dir, repro_start, repro_pid)) if repro_pid is not None else []
+    advice_output = output + "".join("\n" + text for _, text in replay_logs)
+    replay = error_evidence(advice_output)
+    passed = result.returncode == 0 and _REPLAY_PASS in output.splitlines()
+    outcome = reproduction_outcome(replay, original_evidence, passed=passed)
+    device_error_observed = outcome in ("reproduced", "reproduced_unverified", "code_mismatch")
+    replay_pcs = _locate_error_pcs(call_kernel_so, work_dir, repro_start, repro_pid) \
+        if outcome != "not_reproduced" else []
+    advice = format_error_code_advice(replay, original_evidence, outcome, launch_target=launch_target)
+    if device_error_observed or replay_pcs:
+        logging.info("%s", _format_error_pc_records(replay_pcs, str(replay_dir)).rstrip())
+        advice += format_replay_error_pcs(replay_pcs)
+    elif outcome == "not_reproduced":
+        advice += align_colon_lines(["复现 ErrorPC：本次单算子复现正常结束，未采到复现 ErrorPC。"])[0] + "\n"
+    if outcome == "execution_failed":
+        error_log = "\n".join(line for line in output.splitlines()
+                              if not line.startswith("Reproduction PID:")).strip()
+        advice += "\n复现运行错误日志：\n" + (error_log or "复现进程未输出错误信息。") + "\n"
+    kernel_source = replay_dir / "kernel.cpp"
+    source_target = str(kernel_source) if kernel_source.is_file() else f"复现核函数 {kernel_name} 的源码"
+    timeout_config = re.search(r"^Reproduction device timeout: (\d+) s \(ACL\)$", output, re.MULTILINE)
+    logging.info(f"Reproduction result: {outcome}")
     sc_info = ""
-    if result.returncode != 0:
-        logging.info("FAIL: AICORE error reproduced")
-        records = _locate_error_pcs(call_kernel_so, work_dir, repro_start)
-        pc_info = _format_error_pc_records(records, dump_dir)
-        if _TIMEOUT_SIGNATURE.search(output):
-            logging.info("Timeout-class failure: re-reproducing under singlecommit=1")
+    sc_supplement, sc_records = "", []
+    reproduced_timeout = outcome == "reproduced" and is_device_execution_timeout(replay)
+    original_timeout = original_evidence is not None and is_device_execution_timeout(original_evidence)
+    if original_timeout and outcome != "execution_failed":
+        if timed_out:
+            sc_supplement = format_singlecommit_supplement("未执行（首次复现进程已达到工具等待时限，无法进行对照）")
+        else:
             sc = run_singlecommit_diagnosis(script_path, device_id, args.out, args.t)
-            sc_info += "Singlecommit diagnosis (timeout-class):\n" + sc["log"]
-            if sc["executed"]:
-                if sc["passed"]:
-                    conclusion = ("Conclusion: PASS in singlecommit mode -> inter-core "
-                                  "synchronization issue (concurrency/timing)\n")
-                    sc_info += conclusion
-                    logging.info(conclusion.strip())
-                else:
-                    sc_info += ("Conclusion: still FAIL in singlecommit mode -> not an "
-                                "inter-core sync issue; stuck cores of this run:\n")
-                    sc_records = _locate_error_pcs(call_kernel_so, sc["sc_work"], sc["sc_start"])
-                    sc_info += _format_error_pc_records(sc_records, dump_dir)
-    else:
-        logging.info("PASS: No AICORE error — execution succeeded")
+            sc_logs, sc_evidence = [], None
+            sc_pid = _reproduction_pid(sc["output"])
+            if sc_pid is not None:
+                sc_logs = list(_read_error_plogs(sc["sc_work"], sc["sc_start"], sc_pid))
+                sc_evidence = error_evidence(sc["output"] + "".join("\n" + text for _, text in sc_logs))
+            sc_timeout = sc_evidence is not None and is_device_execution_timeout(sc_evidence)
+            if sc["reason"]:
+                status = f"未完成（{sc['reason']}）" if sc["executed"] else f"未执行（{sc['reason']}）"
+                sc_kind = "timeout" if sc["executed"] else "skipped"
+            elif sc["passed"]:
+                status = "单提交模式下以相同输入重新执行，算子正常执行完成"
+                sc_kind = "passed"
+            elif sc_timeout:
+                status = "单提交模式下以相同输入重新执行，算子故障依旧复现" if reproduced_timeout \
+                    else "单提交模式下以相同输入重新执行，算子未执行完成（设备执行超时）"
+                sc_kind = "device_timeout"
+            elif sc_evidence is not None and (sc_evidence.runtime_codes or sc_evidence.codes):
+                codes = sc_evidence.runtime_codes or [str(code) for code in sc_evidence.codes]
+                status = f"单提交模式下以相同输入重新执行，算子报其他设备异常（{', '.join(codes)}）"
+                sc_kind = "device_error"
+            else:
+                status = "单提交模式下对照进程运行出错，未采到设备异常证据"
+                sc_kind = "run_error"
+            sc_supplement = format_singlecommit_supplement(
+                status, report_name=_SINGLECOMMIT_REPORT, kind=sc_kind, sc_evidence=sc_evidence,
+                reproduced_timeout=reproduced_timeout, outcome=outcome)
+            sc_info = f"对照结果：{status}。\n"
+            logging.info("%s", sc["log"].rstrip())
+            if sc["executed"] and not sc["passed"]:
+                sc_records = _locate_error_pcs(call_kernel_so, sc["sc_work"], sc["sc_start"],
+                                               _reproduction_pid(sc["output"]))
+                logging.info("%s", _format_error_pc_records(sc_records, str(replay_dir)).rstrip())
+                sc_info += format_replay_error_pcs(sc_records, run="对照")
+            if sc["log"]:
+                sc_info += f"\n对照诊断日志：\n{sc['log'].rstrip()}\n"
 
-    report_path = os.path.join(args.out, "reproduction_report.txt")
-    with open(report_path, "w") as f:
-        f.write(f"Kernel: {kernel_name}\nDevice: {device_id}\n"
-                f"call_kernel.so: {call_kernel_so}\ndump file: {dump_file}\n"
-                f"Tensors: {len(tensors)}\n")
-        for t in tensors:
-            f.write(f"  {t.io_type}[{t.index}] addr=0x{t.addr:x} size={t.size} dtype={t.dtype_str} shape={t.shape}\n")
-        if pc_info:
-            f.write(f"\nError PC localization:\n{pc_info}\n")
-        f.write(f"\nExecution result (exit code={result.returncode}):\n{output}")
+    guidance = format_troubleshooting_guidance(
+        replay, outcome, original=original_evidence, replay_output=advice_output, timed_out=timed_out,
+        source_target=source_target, launch_target=launch_target,
+        device_timeout_seconds=timeout_config.group(1) if timeout_config else None,
+        replay_pcs=replay_pcs,
+        replay_command=f"export ASCEND_WORK_PATH={shlex.quote(work_dir)}\n{shlex.join(replay_command)}",
+        singlecommit_supplement=sc_supplement, singlecommit_pcs=sc_records,
+    )
+
+    basic_info = selection_info + format_basic_info(
+        dump_path, kernel_name, first_error_device, device_id, call_kernel_so, tensors)
+    replay_plog = format_plog_errors("复现", replay_plog_errors(replay_logs))
+    with open(report_path, "w", encoding="utf-8") as f:
+        f.write(format_report((
+            ("基本信息", basic_info),
+            ("原始故障证据", original_advice),
+            ("独立复现结果", advice + replay_plog),
+            ("排查建议", guidance),
+        )))
     logging.info(f"Report saved: {report_path}")
 
     if sc_info:
-        sc_path = os.path.join(args.out, "reproduction_report--singlecommit.txt")
-        with open(sc_path, "w") as f:
-            f.write(f"Kernel: {kernel_name}\nDevice: {device_id}\n"
-                    f"call_kernel.so: {call_kernel_so}\ndump file: {dump_file}\n")
-            for t in tensors:
-                _fmt = f"  {t.io_type}[{t.index}] addr=0x{t.addr:x}"
-                f.write(f"{_fmt} size={t.size} dtype={t.dtype_str} shape={t.shape}\n")
-            f.write(f"\n{sc_info}")
-            f.write(f"\nExecution result (exit code={result.returncode}):\n{output}")
+        sc_path = os.path.join(args.out, _SINGLECOMMIT_REPORT)
+        with open(sc_path, "w", encoding="utf-8") as f:
+            f.write(format_report((("Singlecommit 执行结果", sc_info),)))
         logging.info(f"Singlecommit report saved: {sc_path}")
+    return 124 if timed_out else int(outcome == "execution_failed")
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

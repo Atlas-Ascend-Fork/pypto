@@ -345,7 +345,8 @@ static std::string BuildSchemaLaunchMeta(const char* kernelName, const DumpKerne
             AdxTensorInfo info;
             if (!ResolveSchemaTensor(param, args, argSlots, info)) {
                 stream << "{\"name\":\"" << param.name << "\",\"kind\":\"ptr\",\"dtype\":\"" << param.dtypeName
-                       << "\",\"addr\":0,\"size\":0,\"shape\":[]}";
+                       << "\",\"addr\":0,\"size\":0,\"shape\":[],\"is_null\":"
+                       << (args[param.argSlot] == 0U ? "true" : "false") << '}';
                 continue;
             }
             stream << "{\"name\":\"" << param.name << "\",\"kind\":\"ptr\",\"dtype\":\"" << param.dtypeName
