@@ -71,7 +71,7 @@ SimtGroupType::SimtGroupType(SimtGroupKind kind) : kind_(kind)
     using npu::tile_fwk::ExternalError;
     PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT,
                  kind >= SimtGroupKind::ThreadBlock && kind <= SimtGroupKind::GridGroup)
-        << "Invalid SIMT group kind";
+        << "Invalid SIMT group kind, got " << static_cast<int>(kind) << ", expected in [ThreadBlock, GridGroup]";
 }
 
 } // namespace ir

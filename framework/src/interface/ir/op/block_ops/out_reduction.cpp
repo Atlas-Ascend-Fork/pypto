@@ -52,7 +52,7 @@ REGISTER_OP("block.row_sum")
     .f_deduce_type([]([[maybe_unused]] const std::vector<ExprPtr>& args,
                       [[maybe_unused]] const std::vector<std::pair<std::string, std::any>>& kwargs) {
         PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, args.size() == 0x3)
-            << "The operator block.row_sum requires 3 arguments (out, tile, tmp)";
+            << "The operator block.row_sum requires 3 arguments (out, tile, tmp), but got " << args.size();
         CheckTileArg(args, 0, "block.row_sum", {MemorySpace::Vec});
         CheckTileArg(args, 1, "block.row_sum", {MemorySpace::Vec});
         CheckTileArg(args, 2, "block.row_sum", {MemorySpace::Vec});
@@ -68,7 +68,7 @@ REGISTER_OP("block.row_max")
     .f_deduce_type([]([[maybe_unused]] const std::vector<ExprPtr>& args,
                       [[maybe_unused]] const std::vector<std::pair<std::string, std::any>>& kwargs) {
         PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, args.size() == 0x3)
-            << "The operator block.row_max requires 3 arguments (out, tile, tmp)";
+            << "The operator block.row_max requires 3 arguments (out, tile, tmp), but got " << args.size();
         CheckTileArg(args, 0, "block.row_max", {MemorySpace::Vec});
         CheckTileArg(args, 1, "block.row_max", {MemorySpace::Vec});
         CheckTileArg(args, 2, "block.row_max", {MemorySpace::Vec});
@@ -84,7 +84,7 @@ REGISTER_OP("block.row_min")
     .f_deduce_type([]([[maybe_unused]] const std::vector<ExprPtr>& args,
                       [[maybe_unused]] const std::vector<std::pair<std::string, std::any>>& kwargs) {
         PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, args.size() == 0x3)
-            << "The operator block.row_min requires 3 arguments (out, tile, tmp)";
+            << "The operator block.row_min requires 3 arguments (out, tile, tmp), but got " << args.size();
         CheckTileArg(args, 0, "block.row_min", {MemorySpace::Vec});
         CheckTileArg(args, 1, "block.row_min", {MemorySpace::Vec});
         CheckTileArg(args, 2, "block.row_min", {MemorySpace::Vec});
@@ -100,7 +100,7 @@ REGISTER_OP("block.col_max")
     .f_deduce_type([]([[maybe_unused]] const std::vector<ExprPtr>& args,
                       [[maybe_unused]] const std::vector<std::pair<std::string, std::any>>& kwargs) {
         PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, args.size() == 0x3)
-            << "The operator block.col_max requires 3 arguments (out, tile, tmp)";
+            << "The operator block.col_max requires 3 arguments (out, tile, tmp), but got " << args.size();
         CheckTileArg(args, 0, "block.col_max", {MemorySpace::Vec});
         CheckTileArg(args, 1, "block.col_max", {MemorySpace::Vec});
         CheckTileArg(args, 2, "block.col_max", {MemorySpace::Vec});
@@ -116,7 +116,7 @@ REGISTER_OP("block.col_sum")
     .f_deduce_type([]([[maybe_unused]] const std::vector<ExprPtr>& args,
                       [[maybe_unused]] const std::vector<std::pair<std::string, std::any>>& kwargs) {
         PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, args.size() == 0x3)
-            << "The operator block.col_sum requires 3 arguments (out, tile, tmp)";
+            << "The operator block.col_sum requires 3 arguments (out, tile, tmp), but got " << args.size();
         CheckTileArg(args, 0, "block.col_sum", {MemorySpace::Vec});
         CheckTileArg(args, 1, "block.col_sum", {MemorySpace::Vec});
         CheckTileArg(args, 2, "block.col_sum", {MemorySpace::Vec});
@@ -132,7 +132,7 @@ REGISTER_OP("block.col_min")
     .f_deduce_type([]([[maybe_unused]] const std::vector<ExprPtr>& args,
                       [[maybe_unused]] const std::vector<std::pair<std::string, std::any>>& kwargs) {
         PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, args.size() == 0x3)
-            << "The operator block.col_min requires 3 arguments (out, tile, tmp)";
+            << "The operator block.col_min requires 3 arguments (out, tile, tmp), but got " << args.size();
         CheckTileArg(args, 0, "block.col_min", {MemorySpace::Vec});
         CheckTileArg(args, 1, "block.col_min", {MemorySpace::Vec});
         CheckTileArg(args, 2, "block.col_min", {MemorySpace::Vec});
@@ -148,7 +148,7 @@ REGISTER_OP("block.row_prod")
     .f_deduce_type([]([[maybe_unused]] const std::vector<ExprPtr>& args,
                       [[maybe_unused]] const std::vector<std::pair<std::string, std::any>>& kwargs) {
         PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, args.size() == 0x3)
-            << "The operator block.row_prod requires 3 arguments (out, tile, tmp)";
+            << "The operator block.row_prod requires 3 arguments (out, tile, tmp), but got " << args.size();
         CheckTileArg(args, 0, "block.row_prod", {MemorySpace::Vec});
         CheckTileArg(args, 1, "block.row_prod", {MemorySpace::Vec});
         CheckTileArg(args, 2, "block.row_prod", {MemorySpace::Vec});
@@ -164,7 +164,7 @@ REGISTER_OP("block.col_prod")
     .f_deduce_type([]([[maybe_unused]] const std::vector<ExprPtr>& args,
                       [[maybe_unused]] const std::vector<std::pair<std::string, std::any>>& kwargs) {
         PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, args.size() == 0x3)
-            << "The operator block.col_prod requires 3 arguments (out, tile, tmp)";
+            << "The operator block.col_prod requires 3 arguments (out, tile, tmp), but got " << args.size();
         CheckTileArg(args, 0, "block.col_prod", {MemorySpace::Vec});
         CheckTileArg(args, 1, "block.col_prod", {MemorySpace::Vec});
         CheckTileArg(args, 2, "block.col_prod", {MemorySpace::Vec});

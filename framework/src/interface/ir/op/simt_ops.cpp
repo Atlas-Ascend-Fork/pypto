@@ -340,7 +340,7 @@ ScalarTypePtr DeduceSimtWarpShuffleCommonType(const std::string& opName, const s
     if (width) {
         PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT,
                      width->value_ >= 1 && width->value_ <= NUM_VALUE_32 && (width->value_ & (width->value_ - 1)) == 0)
-            << opName << " width must be one of 1, 2, 4, 8, 16, or 32";
+            << opName << " width must be one of 1, 2, 4, 8, 16, or 32, got " << width->value_;
     }
     return std::make_shared<ScalarType>(valueType->dtype_);
 }
@@ -358,7 +358,7 @@ TypePtr DeduceSimtWarpShflType(const std::string& opName, const std::vector<Expr
     auto srcLane = As<ConstInt>(args[1]);
     if (srcLane) {
         PRO_IR_CHECK(ExternalError::OUT_OF_RANGE, srcLane->value_ >= 0 && srcLane->value_ < NUM_VALUE_32)
-            << opName << " src_lane must be in [0, 31]";
+            << opName << " src_lane must be in [0, 31], got " << srcLane->value_;
     }
     return valueType;
 }
@@ -376,7 +376,7 @@ TypePtr DeduceSimtWarpShflUpDownType(const std::string& opName, const std::vecto
     auto delta = As<ConstInt>(args[1]);
     if (delta) {
         PRO_IR_CHECK(ExternalError::OUT_OF_RANGE, delta->value_ >= 0 && delta->value_ < NUM_VALUE_32)
-            << opName << " delta must be in [0, 31]";
+            << opName << " delta must be in [0, 31], got " << delta->value_;
     }
     return valueType;
 }
@@ -394,10 +394,11 @@ TypePtr DeduceSimtWarpShflXorType(const std::string& opName, const std::vector<E
     auto laneMask = As<ConstInt>(args[1]);
     if (laneMask) {
         PRO_IR_CHECK(ExternalError::OUT_OF_RANGE, laneMask->value_ >= 0 && laneMask->value_ < NUM_VALUE_32)
-            << opName << " lane_mask must be in [0, 31]";
+            << opName << " lane_mask must be in [0, 31], got " << laneMask->value_;
         auto width = As<ConstInt>(args[2]);
         PRO_IR_CHECK(ExternalError::OUT_OF_RANGE, !width || laneMask->value_ < width->value_)
-            << opName << " lane_mask must be less than width";
+            << opName << " lane_mask must be less than width, got lane_mask=" << laneMask->value_
+            << ", width=" << width->value_;
     }
     return valueType;
 }
@@ -470,7 +471,7 @@ TypePtr DeduceSimtLaunchType(const std::vector<ExprPtr>& args,
         << "simt.launch total thread count must not exceed 2048, got total_threads=" << totalThreads;
     int maxThreads = GetOpKwarg<int>(kwargs, "max_threads");
     PRO_IR_CHECK(ExternalError::OUT_OF_RANGE, maxThreads >= 1 && maxThreads <= kMaxSimtThreads)
-        << "simt.launch max_threads must be in [1, 2048]";
+        << "simt.launch max_threads must be in [1, 2048], got max_threads=" << maxThreads;
     PRO_IR_CHECK(ExternalError::OUT_OF_RANGE, totalThreads <= maxThreads)
         << "simt.launch threads " << totalThreads << " exceed callee max_threads " << maxThreads;
     for (std::size_t i = 3; i < args.size(); ++i) {
@@ -1455,7 +1456,7 @@ TypePtr DeduceSimtTiledPartitionType(const std::vector<ExprPtr>& args,
     if (auto size = As<ConstInt>(args[1])) {
         PRO_IR_CHECK(ExternalError::INVALID_VAL,
                      size->value_ > 0 && size->value_ <= NUM_VALUE_32 && (size->value_ & (size->value_ - 1)) == 0)
-            << "tiled_partition size must be a power of two in [1, 32]";
+            << "tiled_partition size must be a power of two in [1, 32], got size=" << size->value_;
     }
     return std::make_shared<SimtGroupType>(SimtGroupKind::ThreadBlockTile);
 }
@@ -1516,7 +1517,8 @@ TypePtr DeduceSimtThreadBlockGroupIndexType(const std::vector<ExprPtr>& args,
     PRO_IR_CHECK(ExternalError::INVALID_TYPE, group && group->kind_ == SimtGroupKind::ThreadBlock)
         << "simt.thread_block.group_index requires a ThreadBlock receiver";
     const int axis = GetOpKwarg<int>(attrs, "axis");
-    PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, axis >= 0 && axis < NUM_VALUE_3) << "Invalid coordinate axis";
+    PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, axis >= 0 && axis < NUM_VALUE_3)
+        << "Invalid coordinate axis, got axis=" << axis << ", expected range [0, 3)";
     return std::make_shared<ScalarType>(DataType::UINT32);
 }
 
@@ -1529,7 +1531,8 @@ TypePtr DeduceSimtThreadBlockThreadIndexType(const std::vector<ExprPtr>& args,
     PRO_IR_CHECK(ExternalError::INVALID_TYPE, group && group->kind_ == SimtGroupKind::ThreadBlock)
         << "simt.thread_block.thread_index requires a ThreadBlock receiver";
     const int axis = GetOpKwarg<int>(attrs, "axis");
-    PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, axis >= 0 && axis < NUM_VALUE_3) << "Invalid coordinate axis";
+    PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, axis >= 0 && axis < NUM_VALUE_3)
+        << "Invalid coordinate axis, got axis=" << axis << ", expected range [0, 3)";
     return std::make_shared<ScalarType>(DataType::UINT32);
 }
 
@@ -1542,7 +1545,8 @@ TypePtr DeduceSimtThreadBlockGroupDimType(const std::vector<ExprPtr>& args,
     PRO_IR_CHECK(ExternalError::INVALID_TYPE, group && group->kind_ == SimtGroupKind::ThreadBlock)
         << "simt.thread_block.group_dim requires a ThreadBlock receiver";
     const int axis = GetOpKwarg<int>(attrs, "axis");
-    PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, axis >= 0 && axis < NUM_VALUE_3) << "Invalid coordinate axis";
+    PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, axis >= 0 && axis < NUM_VALUE_3)
+        << "Invalid coordinate axis, got axis=" << axis << ", expected range [0, 3)";
     return std::make_shared<ScalarType>(DataType::UINT32);
 }
 
@@ -1898,7 +1902,8 @@ TypePtr DeduceSimtGridGroupGroupDimType(const std::vector<ExprPtr>& args,
     PRO_IR_CHECK(ExternalError::INVALID_TYPE, group && group->kind_ == SimtGroupKind::GridGroup)
         << "simt.grid_group.group_dim requires a GridGroup receiver";
     const int axis = GetOpKwarg<int>(attrs, "axis");
-    PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, axis >= 0 && axis < NUM_VALUE_3) << "Invalid coordinate axis";
+    PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, axis >= 0 && axis < NUM_VALUE_3)
+        << "Invalid coordinate axis, got axis=" << axis << ", expected range [0, 3)";
     return std::make_shared<ScalarType>(DataType::UINT32);
 }
 
@@ -1911,7 +1916,8 @@ TypePtr DeduceSimtGridGroupBlockIndexType(const std::vector<ExprPtr>& args,
     PRO_IR_CHECK(ExternalError::INVALID_TYPE, group && group->kind_ == SimtGroupKind::GridGroup)
         << "simt.grid_group.block_index requires a GridGroup receiver";
     const int axis = GetOpKwarg<int>(attrs, "axis");
-    PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, axis >= 0 && axis < NUM_VALUE_3) << "Invalid coordinate axis";
+    PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, axis >= 0 && axis < NUM_VALUE_3)
+        << "Invalid coordinate axis, got axis=" << axis << ", expected range [0, 3)";
     return std::make_shared<ScalarType>(DataType::UINT32);
 }
 

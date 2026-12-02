@@ -73,15 +73,17 @@ static TypePtr DeduceBlockOutFillPadType([[maybe_unused]] const std::vector<Expr
     int padValue = static_cast<int>(hw.pad);
     PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT,
                  padValue >= static_cast<int>(TilePad::null) && padValue <= static_cast<int>(TilePad::min))
-        << opName << ": out.hardware_info.pad must be one of TilePad.null/zero/max/min";
+        << opName << ": out.hardware_info.pad must be one of TilePad.null/zero/max/min, but got " << padValue;
     if (outSpace == MemorySpace::Mat) {
         PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT,
                      hw.convLayout < 0 && hw.blayout == TileLayout::col_major && hw.slayout == TileLayout::row_major)
-            << opName << ": Mat (L1) tiles must use NZ layout";
+            << opName << ": Mat (L1) tiles must use NZ layout, but got conv_layout=" << hw.convLayout
+            << ", blayout=" << static_cast<int>(hw.blayout) << ", slayout=" << static_cast<int>(hw.slayout);
         // The L1 path fills zero for both TilePad.null and TilePad.zero and has
         // no way to express max/min.
         PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, hw.pad == TilePad::null || hw.pad == TilePad::zero)
-            << opName << ": out.hardware_info.pad must be TilePad.null or TilePad.zero for a Mat (L1) tile";
+            << opName << ": out.hardware_info.pad must be TilePad.null or TilePad.zero for a Mat (L1) tile"
+            << ", but got " << padValue;
     } else {
         PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, padValue != static_cast<int>(TilePad::null))
             << opName << ": out.hardware_info.pad must not be TilePad.null";
@@ -104,7 +106,8 @@ static TypePtr DeduceBlockOutFillPadType([[maybe_unused]] const std::vector<Expr
             << opName << ": src/out tile shapes must be static";
         PRO_IR_CHECK(ExternalError::INVALID_SHAPE,
                      outRows->value_ == srcRows->value_ && outCols->value_ == srcCols->value_)
-            << opName << ": src and out tile rows/cols must match";
+            << opName << ": src and out tile rows/cols must match, but got out=(" << outRows->value_ << ", "
+            << outCols->value_ << "), src=(" << srcRows->value_ << ", " << srcCols->value_ << ")";
     }
 
     if (mode == FillPadMode::EXPAND) {
@@ -119,7 +122,8 @@ static TypePtr DeduceBlockOutFillPadType([[maybe_unused]] const std::vector<Expr
             << opName << ": src/out tile shapes must be static";
         PRO_IR_CHECK(ExternalError::INVALID_SHAPE,
                      outRows->value_ >= srcRows->value_ && outCols->value_ >= srcCols->value_)
-            << opName << ": out tile rows/cols must be >= src tile rows/cols";
+            << opName << ": out tile rows/cols must be >= src tile rows/cols, but got out=(" << outRows->value_ << ", "
+            << outCols->value_ << "), src=(" << srcRows->value_ << ", " << srcCols->value_ << ")";
     }
     return resultType;
 }
@@ -296,7 +300,7 @@ REGISTER_OP("block.ssbuf_store")
     .f_deduce_type([]([[maybe_unused]] const std::vector<ExprPtr>& args,
                       [[maybe_unused]] const std::vector<std::pair<std::string, std::any>>& kwargs) {
         PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, args.size() == 2)
-            << "The operator block.ssbuf_store requires 2 arguments (struct_var, offset)";
+            << "The operator block.ssbuf_store requires 2 arguments (struct_var, offset), but got " << args.size();
         return GetNoneType();
     });
 
@@ -310,7 +314,7 @@ REGISTER_OP("block.ssbuf_load")
     .f_deduce_type([]([[maybe_unused]] const std::vector<ExprPtr>& args,
                       [[maybe_unused]] const std::vector<std::pair<std::string, std::any>>& kwargs) {
         PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, args.size() == 2)
-            << "The operator block.ssbuf_load requires 2 arguments (struct_var, offset)";
+            << "The operator block.ssbuf_load requires 2 arguments (struct_var, offset), but got " << args.size();
         return GetNoneType();
     });
 

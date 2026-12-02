@@ -72,7 +72,7 @@ TypePtr DeduceBlockCreateMutexTileType([[maybe_unused]] const std::vector<ExprPt
                                        const std::string& opName)
 {
     PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, args.size() == NUM_VALUE_3)
-        << "The operator " << opName << " requires shape, valid_shape and mutex_ids";
+        << "The operator " << opName << " requires shape, valid_shape and mutex_ids, but got " << args.size();
     auto mutexIds = As<MakeTuple>(args[2]);
     PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, mutexIds != nullptr)
         << "make_mutex_tile mutex_ids must be a fixed-size tuple";
@@ -91,7 +91,7 @@ TypePtr DeduceBlockCreateMutexTileType([[maybe_unused]] const std::vector<ExprPt
     if (conv_layout < 0) {
         // Every non-conv tile is rank-2.
         PRO_IR_CHECK(ExternalError::NOT_IMPLEMENTED_ERROR, shapeTuple->elements_.size() == 0x2)
-            << "TileType only supports rank-2 shape; "
+            << "TileType only supports rank-2 shape, but got rank " << shapeTuple->elements_.size() << "; "
             << "for a 1-D tensor with shape [N], use TileType shape [N, 1] or [1, N], "
             << "and keep the same convention for all tile shapes of that tensor";
     }
@@ -648,8 +648,11 @@ REGISTER_OP("block.tile_mutex_id")
         PRO_IR_CHECK(ExternalError::INVALID_TYPE, As<TileType>(args[0]->GetType()) && index && index->value_ >= 0)
             << "tile_mutex_id requires a tile and a non-negative constant index";
         auto type = As<MutexTileType>(args[0]->GetType());
-        PRO_IR_IRCHECK(ExternalError::INVALID_ARGUMENT, type && index->value_ < type->mutexCount_)
-            << "tile_mutex_id index is outside the tile's mutex binding";
+        PRO_IR_IRCHECK(ExternalError::INVALID_ARGUMENT, type)
+            << "tile_mutex_id requires a tile with a mutex binding, but got " << args[0]->GetType()->TypeName();
+        PRO_IR_IRCHECK(ExternalError::INVALID_ARGUMENT, index->value_ < type->mutexCount_)
+            << "tile_mutex_id index is outside the tile's mutex binding, got index " << index->value_
+            << ", mutex count " << type->mutexCount_;
         return std::make_shared<ScalarType>(DataType::INT64);
     });
 

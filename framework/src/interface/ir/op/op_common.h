@@ -119,7 +119,8 @@ inline void ValidateScalarAccessIndex(const ExprPtr& container, const ExprPtr& i
         const auto rank = tileType ? tileType->shape_.size() : tensorType->shape_.size();
         PRO_IR_CHECK(ExternalError::INVALID_SHAPE,
                      !coordinates->elements_.empty() && coordinates->elements_.size() == rank)
-            << opName << " coordinate count must match container rank " << rank;
+            << opName << " coordinate count must match container rank " << rank << ", but got "
+            << coordinates->elements_.size();
         for (const auto& coordinate : coordinates->elements_) {
             checkInteger(coordinate);
         }
