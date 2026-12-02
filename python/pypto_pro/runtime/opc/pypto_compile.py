@@ -87,7 +87,6 @@ from asc_op_compile_base.asc_op_compiler.get_op_tiling import TilingInfo, get_ti
 from asc_op_compile_base.asc_op_compiler.global_storage import global_var_storage
 from asc_op_compile_base.asc_op_compiler.kernel_info_infer import KernelInfoInfer
 from asc_op_compile_base.common.context import op_context
-from asc_op_compile_base.common.utils import log as logger
 
 # --- reused asc_op_compile_base backend leaves -------------------------------------------------------
 from pypto_pro import DataType
@@ -104,6 +103,7 @@ from ..._errors import (
     RuntimeFailure,
     message_of,
 )
+from . import _log as logger
 
 # (AscendC core channel, object suffix, compile-make suffix)
 _CORE_COMPILE_TARGETS = {
