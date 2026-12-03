@@ -183,6 +183,33 @@ def test_tensor_rtruediv():
     assert_allclose(actual.numpy(), expected.numpy(), rtol=1e-4, atol=1e-4)
 
 
+@pypto.frontend.jit()
+def rtruediv_fp16_kernel(
+    x: pypto.Tensor([pypto.STATIC, pypto.STATIC], pypto.DT_FP16),
+    y: pypto.Tensor([pypto.STATIC, pypto.STATIC], pypto.DT_FP16),
+):
+    pypto.set_vec_tile_shapes(32, 32)
+    y.move(0.5 / x)
+
+
+def test_tensor_rtruediv_fp16_small_denominator():
+    device_id = int(os.environ.get('TILE_FWK_DEVICE_ID', 0))
+    torch.npu.set_device(device_id)
+
+    shape = (64, 64)
+    x_data = torch.full(shape, 1.0e-5, dtype=torch.float16, device=f'npu:{device_id}')
+    x_data[0, 0] = 2.0
+    y_data = torch.zeros(shape, dtype=torch.float16, device=f'npu:{device_id}')
+
+    rtruediv_fp16_kernel(x_data, y_data)
+    torch_npu.npu.synchronize()
+
+    x_cpu = x_data.cpu()
+    expected = torch.full_like(x_cpu, 0.5) / x_cpu
+    actual = y_data.cpu()
+    assert_allclose(actual.numpy(), expected.numpy(), rtol=1e-3, atol=1e-3)
+
+
 # =============================================================================
 # Test 3: Other binary operators (__floordiv__, __mod__, __pow__)
 # =============================================================================

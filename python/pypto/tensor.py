@@ -403,7 +403,11 @@ class Tensor:
 
     @source_location
     def __rtruediv__(self, other: 'Tensor | int | float') -> 'Tensor':
-        return pypto.mul(pypto.reciprocal(self), other)
+        if isinstance(other, Tensor):
+            numerator = other
+        else:
+            numerator = pypto.full(self.shape, other, self.dtype)
+        return pypto.div(numerator, self)
 
     @source_location
     def __floordiv__(self, other: 'Tensor | int | float') -> 'Tensor':
