@@ -125,7 +125,8 @@ std::string GetBinaryOpName()
         case BinaryOpType::FLOORDIV:
             return "FLOORDIV";
         default:
-            CHECK(VectorErrorCode::ERR_PARAM_INVALID, false) << "unknown binary op type";
+            CHECK(VectorErrorCode::ERR_PARAM_INVALID, false)
+                << "Binary operation name lookup does not support op type " << static_cast<int>(T);
             return "";
     }
 }
@@ -162,7 +163,8 @@ Opcode GetBinaryOpNameCode()
             case BinaryOpType::LRELU:
                 return Opcode::OP_LRELU;
             default:
-                CHECK(VectorErrorCode::ERR_PARAM_INVALID, false) << "unknown binary op type";
+                CHECK(VectorErrorCode::ERR_PARAM_INVALID, false)
+                    << "Binary scalar opcode lookup does not support op type " << static_cast<int>(T);
         }
 #undef CASE
     }
@@ -180,7 +182,8 @@ Opcode GetBinaryOpNameCode()
             CASE(MIN);
             CASE(GCD);
             default:
-                CHECK(VectorErrorCode::ERR_PARAM_INVALID, false) << "unknown binary op type";
+                CHECK(VectorErrorCode::ERR_PARAM_INVALID, false)
+                    << "Binary broadcast opcode lookup does not support op type " << static_cast<int>(T);
         }
 #undef CASE
     }
@@ -214,7 +217,8 @@ Opcode GetBinaryOpNameCode()
         CASE(GCD);
         CASE(FLOORDIV);
         default:
-            CHECK(VectorErrorCode::ERR_PARAM_INVALID, false) << "unknown binary op type";
+            CHECK(VectorErrorCode::ERR_PARAM_INVALID, false)
+                << "Binary tensor opcode lookup does not support op type " << static_cast<int>(T);
     }
 #undef CASE
 }

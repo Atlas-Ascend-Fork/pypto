@@ -60,8 +60,8 @@ Tensor UnPack(const Tensor& self, DataType dstDataType)
     int64_t dstByte = BytesOf(dstDataType);
     auto srcShape = self.GetShape();
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, dstByte != 0 && srcShape[0] * BytesOf(DT_UINT8) % dstByte == 0)
-        << "Cannot unpack tile to " << DataType2String(dstDataType, true) << ": total bytes not divisible by "
-        << dstByte << " bytes";
+        << "Cannot unpack tile to " << DataType2String(dstDataType, true) << ": total bytes "
+        << srcShape[0] * BytesOf(DT_UINT8) << " must be divisible by " << dstByte << " bytes";
 
     std::vector<int64_t> resultShape;
     resultShape.emplace_back(srcShape[0] / dstByte);

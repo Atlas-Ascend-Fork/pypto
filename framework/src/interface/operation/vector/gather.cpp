@@ -85,8 +85,8 @@ std::vector<int64_t> GatherOperationResultShape(LogicalTensorPtr params, Logical
         << "Gather result shape inference: The size of params shape and offset should be equal, shape size: "
         << params->shape.size() << ", offset size: " << params->offset.size();
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, indices->shape.size() == indices->offset.size())
-        << "The size of indices shape and offset should be equal, shape size: " << indices->shape.size()
-        << ", offset size: " << indices->offset.size();
+        << "Gather result shape inference: The size of indices shape and offset should be equal, shape size: "
+        << indices->shape.size() << ", offset size: " << indices->offset.size();
     int paramsRank = params->shape.size();
     if (axis < 0) {
         axis = axis + paramsRank;
@@ -114,13 +114,13 @@ void TiledGatherOperation(Function& function, const TileShape& tileShape, const 
         << "Gather tiling: The size of params shape and offset should be equal, shape size: " << params->shape.size()
         << ", offset size: " << params->offset.size();
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, indices->shape.size() == indices->offset.size())
-        << "The size of indices shape and offset should be equal, shape size: " << indices->shape.size()
+        << "Gather tiling: The size of indices shape and offset should be equal, shape size: " << indices->shape.size()
         << ", offset size: " << indices->offset.size();
 
     CHECK(VectorErrorCode::ERR_PARAM_SHAPE_DIM_UNSUPPORTED, result->shape.size() <= NUM_VALUE_5)
-        << "Not support shape size of result greater than 5, but got " << result->shape.size();
+        << "Gather result rank must be at most 5, but got " << result->shape.size();
     CHECK(VectorErrorCode::ERR_PARAM_SHAPE_DIM_UNSUPPORTED, indices->shape.size() <= NUM_VALUE_2)
-        << "Not support shape size of indices greater than 2, but got " << indices->shape.size();
+        << "Gather indices rank must be at most 2, but got " << indices->shape.size();
     if (axis < 0) {
         axis += params->shape.size();
     }

@@ -126,7 +126,8 @@ void TiledFillPadOperation(Function& function, const TileShape& tileShape, const
                            const LogicalTensorPtr& result, const Element& padValue)
 {
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, operand->shape.size() == operand->offset.size())
-        << "The shape size of operand and offset must be equal";
+        << "The shape size of operand and offset must be equal, shape size: " << operand->shape.size()
+        << ", offset size: " << operand->offset.size();
 
     TileInfo tileInfo(result->shape.size(), result->offset.size());
     auto input = Input{operand, tileInfo};
@@ -136,7 +137,8 @@ void TiledFillPadOperation(Function& function, const TileShape& tileShape, const
 LogicalTensorPtr TensorPadOperation(Function& function, const Tensor& self, const std::vector<int64_t>& padding,
                                     const std::string& mode, const Element& value)
 {
-    CHECK(VectorErrorCode::ERR_PARAM_INVALID, mode == "constant") << "Pad: only 'constant' mode is supported.";
+    CHECK(VectorErrorCode::ERR_PARAM_INVALID, mode == "constant")
+        << "Pad: only 'constant' mode is supported, current mode: " << mode;
     auto operand = self.GetStorage();
     std::vector<int64_t> outputShape = operand->shape;
     size_t ndim = operand->shape.size();
@@ -147,13 +149,14 @@ LogicalTensorPtr TensorPadOperation(Function& function, const Tensor& self, cons
 
     if (ndim == 1) {
         CHECK(VectorErrorCode::ERR_PARAM_INVALID, padding.size() == NUM_VALUE_2)
-            << "Pad: 1D tensor only supports 2 padding values.";
+            << "Pad: 1D tensor only supports 2 padding values, current count: " << padding.size();
         padLeft = padding[0];
         padRight = padding[1];
         outputShape[0] += padLeft + padRight;
     } else {
         CHECK(VectorErrorCode::ERR_PARAM_INVALID, padding.size() == NUM_VALUE_4)
-            << "Pad: only the last 2 axes support padding.";
+            << "Pad: only the last 2 axes support padding, expected 4 padding values, current count: "
+            << padding.size();
         padLeft = padding[0];
         padRight = padding[1];
         padTop = padding[NUM_VALUE_2];
@@ -169,7 +172,9 @@ LogicalTensorPtr TensorPadOperation(Function& function, const Tensor& self, cons
     if (!IsLiteNPU(Platform::Instance().GetSoc().GetNPUArch())) {
         CHECK(VectorErrorCode::ERR_PARAM_INVALID, padLeft == 0 && padTop == 0)
             << "Pad: left/top padding is only supported on Kirin9030/KirinX90 "
-               "(only right/bottom padding is supported here).";
+               "(only right/bottom padding is supported here). Current architecture: "
+            << NPUArchToString(Platform::Instance().GetSoc().GetNPUArch())
+            << ", expected left/top: 0, current left: " << padLeft << ", top: " << padTop;
     }
 
     std::vector<SymbolicScalar> resultValidShape;
@@ -255,7 +260,8 @@ Tensor Pad(const Tensor& self, const std::vector<int64_t>& padding, std::string 
 LogicalTensorPtr TensorFillPadOperation(Function& function, const Tensor& self, const std::string& mode,
                                         const Element& value)
 {
-    CHECK(VectorErrorCode::ERR_PARAM_INVALID, mode == "constant") << "FillPad: only 'constant' mode is supported.";
+    CHECK(VectorErrorCode::ERR_PARAM_INVALID, mode == "constant")
+        << "FillPad: only 'constant' mode is supported, current mode: " << mode;
     auto operand = self.GetStorage();
     std::vector<int64_t> outputShape = operand->shape;
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, outputShape.size() == 1 || outputShape.size() == NUM_VALUE_2)

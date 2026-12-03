@@ -64,7 +64,7 @@ void TiledSignOperation(Function& function, const TileShape& tileShape, const Lo
                         const LogicalTensorPtr& result)
 {
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, self->shape.size() == self->offset.size())
-        << "Shape size and offset size should be equal";
+        << "Sign input shape rank " << self->shape.size() << " must match offset rank " << self->offset.size();
 
     TileInfo tileInfo(result->shape.size(), result->offset.size());
     auto input = Input{self, tileInfo};
@@ -97,7 +97,7 @@ void TiledSignbitOperation(Function& function, const TileShape& tileShape, const
                            const LogicalTensorPtr& result)
 {
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, self->shape.size() == self->offset.size())
-        << "Shape size and offset size should be equal";
+        << "Signbit input shape rank " << self->shape.size() << " must match offset rank " << self->offset.size();
 
     TileInfo tileInfo(result->shape.size(), result->offset.size());
     auto input = Input{self, tileInfo};

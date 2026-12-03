@@ -99,11 +99,14 @@ std::vector<int> GetBroadcastAxes(const Shape& shape1, const Shape& shape2)
 
 void CheckAxisRange(const Tensor& tensor, int& axis)
 {
+    const int inputAxis = axis;
     int shapeSize = tensor.GetShape().size();
     if (axis < 0) {
         axis += shapeSize;
     }
-    CHECK(VectorErrorCode::ERR_PARAM_INVALID, axis >= 0 && axis < shapeSize) << "Axis is not in the reasonable range!";
+    CHECK(VectorErrorCode::ERR_PARAM_INVALID, axis >= 0 && axis < shapeSize)
+        << "Axis " << inputAxis << " normalizes to " << axis << " for input rank " << shapeSize
+        << ", expected normalized axis in [0, " << shapeSize << ")";
 }
 
 void CheckTensorDimRange(const LogicalTensorPtr& tensor, size_t minDim, size_t maxDim, const std::string& opName)

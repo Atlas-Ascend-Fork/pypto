@@ -75,7 +75,8 @@ void TiledCastOperation(Function& function, const TileShape& tileShape, const Lo
                         const LogicalTensorPtr& result, const CastMode& mode, const SaturationMode& satmode)
 {
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, operand->shape.size() == operand->offset.size())
-        << "The shape size of operand and offset should be equal";
+        << "Cast tiling shape size and offset size should be equal, shape size: " << operand->shape.size()
+        << ", offset size: " << operand->offset.size();
 
     TileInfo tileInfo(result->shape.size(), result->offset.size());
     auto input = Input{operand, tileInfo};
@@ -192,7 +193,8 @@ inline void CastOperationOperandCheck(const std::vector<LogicalTensorPtr>& iOper
 {
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, iOperand.size() == 1)
         << "The input operand size should be 1, but got " << iOperand.size();
-    CHECK(VectorErrorCode::ERR_PARAM_INVALID, oOperand.size() == 1) << "The output operand size should be 1";
+    CHECK(VectorErrorCode::ERR_PARAM_INVALID, oOperand.size() == 1)
+        << "The output operand size should be 1, but got " << oOperand.size();
 }
 
 void CastOperationTileFunc(Function& function, const TileShape& tileShape,

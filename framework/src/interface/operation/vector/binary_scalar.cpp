@@ -148,8 +148,8 @@ Tensor Pow(const Tensor& self, const Element& other, PrecisionType precisionType
     }
     if (IsInteger(castSelf->Datatype())) {
         CHECK(VectorErrorCode::ERR_PARAM_DTYPE_UNSUPPORTED, IsInteger(other.GetDataType()))
-            << "Scalar dtype incorrect. When self dtype in UINT32/INT16/UINT16/INT8/UINT8, "
-            << "Scalar dtype should be int, actual is: " << DataType2String(other.GetDataType());
+            << "Pow with input dtype " << DataType2String(self.GetDataType()) << " requires an integer scalar, but got "
+            << DataType2String(other.GetDataType());
         auto [res, op] = TensorBinaryOperationScalarWithOp<BinaryOpType::POW>(
             *Program::GetInstance().GetCurrentFunction(), castSelf, Element(DT_INT32, other.Cast<int>()));
         op->SetAttribute(OpAttributeKey::precisionType, static_cast<int64_t>(PrecisionType::INTRINSIC));

@@ -74,7 +74,8 @@ Opcode GetTransposeOpName()
         CASE(TRANSPOSE_MOVEIN);
         CASE(TRANSPOSE_VNCHWCONV);
         default:
-            CHECK(VectorErrorCode::ERR_PARAM_INVALID, false) << "unknown transpose op type";
+            CHECK(VectorErrorCode::ERR_PARAM_INVALID, false)
+                << "Transpose opcode resolution: unknown op type " << static_cast<int>(T);
     }
 #undef CASE
 }
@@ -237,7 +238,7 @@ void TensorInnerTranspose(Function& function, const LogicalTensorPtr& self, cons
 
     CHECK(VectorErrorCode::ERR_PARAM_INVALID,
           self->shape.size() == NUM_VALUE_3 || self->shape.size() == NUM_VALUE_4) // input should be 3 or 4 dims
-        << "Transpose shape should be [A1,T1,A2,T2] or [T1,A2,T2]";
+        << "Transpose shape should be [A1,T1,A2,T2] or [T1,A2,T2], expected rank 3 or 4, got " << self->shape.size();
 
     // [A1,T1,A2,T2] to [A1,A2,T1,T2] or [T1,A2,T2] to [A2,T1,T2]
     auto oldVecTileShapes = TileShape::Current().GetVecTile();
@@ -646,7 +647,7 @@ Tensor Transpose(const Tensor& self, std::vector<int> perm)
     CheckTensorDataTypeCombination({self.GetDataType()}, combinations, "TRANSPOSE");
     CheckTensorDimRange(self.GetStorage(), 1, NUM_VALUE_5, "TRANSPOSE");
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, perm.size() == NUM_VALUE_2)
-        << "Transpose dim num should be 2."; // perm should be 2 dims
+        << "Transpose perm size must be 2, got " << perm.size(); // perm should be 2 dims
     int shapeSize = self.GetShape().size();
     if (perm[0] < 0) {
         perm[0] += shapeSize;
@@ -667,14 +668,14 @@ Tensor Transpose(const Tensor& self, std::vector<int> perm)
 
     auto outerVecTile = TileShape::Current().GetVecTile();
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, (int)outerVecTile.size() == shapeSize)
-        << "TileShape dim num should be the same as input.";
+        << "Transpose tile rank " << outerVecTile.size() << " must match input rank " << shapeSize;
     // srcValid 保持输入维序（缺失时退化为具体 shape），源/目的维序的 valid shape 都从它派生。
     auto srcValid = self.GetStorage()->GetDynValidShape();
     if (srcValid.empty()) {
         srcValid = SymbolicScalar::FromConcrete(self.GetShape());
     }
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, (int)srcValid.size() == shapeSize)
-        << "ValidShape dim num should be the same as input.";
+        << "Transpose valid-shape rank " << srcValid.size() << " must match input rank " << shapeSize;
 
     std::vector<int64_t> resultShape(self.GetShape());
     std::swap(resultShape[perm[0]], resultShape[perm[1]]);

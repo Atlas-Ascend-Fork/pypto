@@ -154,7 +154,8 @@ Tensor Axpy(const Tensor& self, const Tensor& other, float alpha)
         CheckTensorDataType(self.GetStorage(), supportedTypes, "AXPY");
     } else {
         CHECK(VectorErrorCode::ERR_PARAM_INVALID, selfDtype == DT_FP32 && otherDtype == DT_FP16)
-            << "AXPY: when dtype mismatch, only dst(y)=fp32 with src(x)=fp16 is supported.";
+            << "AXPY with mixed dtypes requires an FP32 destination and an FP16 source, but got dst(y)="
+            << DataType2String(selfDtype) << ", src(x)=" << DataType2String(otherDtype);
     }
     RETURN_CALL(AxpyOperation, *Program::GetInstance().GetCurrentFunction(), self, other, alpha);
 }

@@ -149,7 +149,8 @@ void TiledCumOperation(Function& function, const TileShape& tileShape, const Cum
 {
     CHECK(VectorErrorCode::ERR_PARAM_INVALID,
           cumOperationPara.input->GetShape().size() == cumOperationPara.input->GetOffset().size())
-        << "Shape size and offset size should be equal";
+        << "Cumulative input shape rank " << cumOperationPara.input->GetShape().size() << " must match offset rank "
+        << cumOperationPara.input->GetOffset().size();
 
     const int rank = static_cast<int>(cumOperationPara.input->GetShape().size());
     CHECK(VectorErrorCode::ERR_PARAM_INVALID,
@@ -247,14 +248,8 @@ void CheckCumOperation(const Tensor& input, const int& axis, const bool& is_sum)
         CheckTensorDataType(input.GetStorage(), supportedTypes, "CUMPROD");
         CheckTensorDimRange(input.GetStorage(), 1, NUM_VALUE_4, "CUMPROD");
     }
-    int tmpAxis0 = axis;
-    CheckAxisRange(input, tmpAxis0);
-    if (input.GetShape().size() == 1) {
-        CHECK(VectorErrorCode::ERR_PARAM_INVALID, tmpAxis0 == 0)
-            << "when input.GetShape().size() is 1, axis must be 0, but got " << tmpAxis0;
-    }
-    CHECK(VectorErrorCode::ERR_PARAM_INVALID, tmpAxis0 == 0 || static_cast<size_t>(tmpAxis0) < input.GetShape().size())
-        << "The tmpAxis0 should be 0 and less than shape size";
+    int normalizedAxis = axis;
+    CheckAxisRange(input, normalizedAxis);
 }
 
 Tensor CumOperation(const Tensor& input, const int& axis, const bool& is_sum)

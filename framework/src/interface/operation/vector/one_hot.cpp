@@ -48,7 +48,8 @@ void TiledOneHot(Function& function, const TileShape& tileShape, const LogicalTe
                  const LogicalTensorPtr& result, int numClasses)
 {
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, self->shape.size() == self->offset.size())
-        << "Shape size and offset size should be equal";
+        << "Shape size and offset size should be equal, shape size: " << self->shape.size()
+        << ", offset size: " << self->offset.size();
     CHECK(VectorErrorCode::ERR_CONFIG_TILE, numClasses == tileShape.GetVecTile()[result->shape.size() - 1])
         << "The numClasses and last axis of tileshape should be equal, numClasses: " << numClasses
         << ", last axis of tileshape: " << tileShape.GetVecTile()[result->shape.size() - 1];

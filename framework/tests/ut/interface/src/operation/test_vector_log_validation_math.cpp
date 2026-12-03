@@ -13,15 +13,20 @@
 // The invalid enum reaches a throwing CHECK that is not annotated noreturn.
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wreturn-type"
+#include "interface/operation/vector/binary.h"
 #include "interface/operation/vector/unary.h"
 namespace npu::tile_fwk {
 template Opcode GetUnaryOpNameCode<static_cast<UnaryOpType>(99)>();
-}
+template Opcode GetBinaryOpNameCode<static_cast<BinaryOpType>(99), true, false>();
+template Opcode GetBinaryOpNameCode<static_cast<BinaryOpType>(99), false, true>();
+template Opcode GetBinaryOpNameCode<static_cast<BinaryOpType>(99), false, false>();
+} // namespace npu::tile_fwk
 #pragma GCC diagnostic pop
 
 using namespace npu::tile_fwk;
 
 namespace npu::tile_fwk {
+void CheckOperandsValid(const LogicalTensorPtr&, const LogicalTensorPtr&);
 void CastOperationTileFunc(Function&, const TileShape&, const std::vector<LogicalTensorPtr>&,
                            const std::vector<LogicalTensorPtr>&, const Operation&);
 LogicalTensorPtr TensorCompareOperation(Function&, const Tensor&, const Tensor&, OpType, OutType);
@@ -43,6 +48,10 @@ void TensorReduceExpand(Function&, const std::string&, const Tensor&, const Tens
 void TiledReduceExpandNew(Function&, const TileShape&, const std::string&, const LogicalTensorPtr&,
                           const LogicalTensorPtr&);
 void TiledRound(Function&, const TileShape&, const LogicalTensorPtr&, const LogicalTensorPtr&, const int&);
+void TiledTanhOperation(Function&, const TileShape&, const LogicalTensorPtr&, const LogicalTensorPtr&);
+void TiledSignOperation(Function&, const TileShape&, const LogicalTensorPtr&, const LogicalTensorPtr&);
+void TiledSignbitOperation(Function&, const TileShape&, const LogicalTensorPtr&, const LogicalTensorPtr&);
+Tensor RealRange(Element&, Element&, Element&);
 } // namespace npu::tile_fwk
 
 namespace {
@@ -98,6 +107,18 @@ TEST_F(VectorLogValidationTest, CompareScalarBitModeReportsLastDimension)
     ExpectDiagnostic(
         [&] { (void)TensorCompareOperationScalar(function, input, Element(DT_FP32, 0.0f), OpType::EQ, OutType::BIT); },
         {"Scalar comparison: Last dimension must be divisible by 8 in BIT mode, but got 9"});
+}
+
+TEST_F(VectorLogValidationTest, CumulativeReportsOutOfRangeAxis)
+{
+    Tensor input(DT_FP32, {2, 8}, "input");
+    FUNCTION("CumulativeInvalidAxis", {input})
+    {
+        ExpectDiagnostic([&] { (void)CumSum(input, -3); },
+                         {"Axis -3 normalizes to -1 for input rank 2", "expected normalized axis in [0, 2)"});
+        ExpectDiagnostic([&] { (void)CumProd(input, 2); },
+                         {"Axis 2 normalizes to 2 for input rank 2", "expected normalized axis in [0, 2)"});
+    }
 }
 
 TEST_F(VectorLogValidationTest, MathCumulativeTilingReportsUnsupportedRank)
@@ -347,4 +368,111 @@ TEST_F(VectorLogValidationTest, MathRoundTilingReportsUnsupportedRank)
     tile.GetVecTile().tile = {1, 1, 1, 1, 8};
     ExpectDiagnostic([&] { TiledRound(function, tile, input, output, 0); },
                      {"Length of tile shape only supports 1~4, but got 5"});
+}
+
+TEST_F(VectorLogValidationTest, MathBinaryLookupsReportUnknownOperation)
+{
+    ExpectDiagnostic([] { (void)GetBinaryOpName<static_cast<BinaryOpType>(99)>(); },
+                     {"Binary operation name lookup does not support op type 99"});
+    ExpectDiagnostic([] { (void)GetBinaryOpNameCode<static_cast<BinaryOpType>(99), true, false>(); },
+                     {"Binary scalar opcode lookup does not support op type 99"});
+    ExpectDiagnostic([] { (void)GetBinaryOpNameCode<static_cast<BinaryOpType>(99), false, true>(); },
+                     {"Binary broadcast opcode lookup does not support op type 99"});
+    ExpectDiagnostic([] { (void)GetBinaryOpNameCode<static_cast<BinaryOpType>(99), false, false>(); },
+                     {"Binary tensor opcode lookup does not support op type 99"});
+}
+
+TEST_F(VectorLogValidationTest, MathBinaryReportsBothInputRanks)
+{
+    Function function(Program::GetInstance(), "BinaryRankDiagnostic", "BinaryRankDiagnostic", nullptr);
+    auto lhs = MakeMathTensor(function, {4, 8});
+    auto rhs = MakeMathTensor(function, {8});
+    ExpectDiagnostic([&] { CheckOperandsValid(lhs, rhs); }, {"Binary input ranks must match, but got 2 and 1"});
+}
+
+TEST_F(VectorLogValidationTest, MathBinaryReportsOperandCounts)
+{
+    Function function(Program::GetInstance(), "BinaryOperandDiagnostic", "BinaryOperandDiagnostic", nullptr);
+    auto input = MakeMathTensor(function, {8});
+    ExpectDiagnostic([&] { BinaryOperationOperandCheck({}, {input}); },
+                     {"Binary input operand count must be 2, but got 0"});
+    ExpectDiagnostic([&] { BinaryOperationOperandCheck({input, input}, {}); },
+                     {"Binary output operand count must be 1, but got 0"});
+}
+
+TEST_F(VectorLogValidationTest, MathUnaryReportsOperandCounts)
+{
+    Function function(Program::GetInstance(), "UnaryCountDiagnostic", "UnaryCountDiagnostic", nullptr);
+    auto input = MakeMathTensor(function, {8});
+    ExpectDiagnostic([&] { UnaryOperationOperandCheck({}, {input}); },
+                     {"Unary operation expects one input operand, but got 0"});
+    ExpectDiagnostic([&] { UnaryOperationOperandCheck({input}, {}); },
+                     {"Unary operation expects one output operand, but got 0"});
+}
+
+TEST_F(VectorLogValidationTest, MathTilersReportInputShapeAndOffsetRanks)
+{
+    Function function(Program::GetInstance(), "MathOffsetDiagnostics", "MathOffsetDiagnostics", nullptr);
+    auto input = MakeMathTensor(function, {4, 8});
+    auto output = MakeMathTensor(function, {4, 8});
+    auto& operation = function.AddOperation(Opcode::OP_CUM_SUM, {input}, {output});
+    operation.SetAttribute(OP_ATTR_PREFIX + "axis", 1);
+    operation.SetAttribute(OP_ATTR_PREFIX + "flag", true);
+    input->offset = {0};
+    ExpectDiagnostic([&] { CumSumOperationTileFunc(function, TileShape(), {input}, {output}, operation); },
+                     {"Cumulative input shape rank 2 must match offset rank 1"});
+    ExpectDiagnostic([&] { TiledTanhOperation(function, TileShape(), input, output); },
+                     {"Tanh input shape rank 2 must match offset rank 1"});
+    ExpectDiagnostic([&] { TiledSignOperation(function, TileShape(), input, output); },
+                     {"Sign input shape rank 2 must match offset rank 1"});
+    ExpectDiagnostic([&] { TiledSignbitOperation(function, TileShape(), input, output); },
+                     {"Signbit input shape rank 2 must match offset rank 1"});
+}
+
+TEST_F(VectorLogValidationTest, MathRangeReportsNonPositiveResultSize)
+{
+    FUNCTION("MathRangeNonPositiveResultSize")
+    {
+        ExpectDiagnostic(
+            [] { (void)Range(Element(DT_INT32, 4), Element(DT_INT32, 4), Element(DT_INT32, 1)); },
+            {"Range result size must be positive, but got 0", "The step must advance from start toward end"});
+        ExpectDiagnostic(
+            [] { (void)Range(Element(DT_INT32, 4), Element(DT_INT32, 0), Element(DT_INT32, 1)); },
+            {"Range result size must be positive, but got -4", "The step must advance from start toward end"});
+    }
+}
+
+TEST_F(VectorLogValidationTest, MathPowReportsInputAndNonIntegerScalarDtypes)
+{
+    Function function(Program::GetInstance(), "PowScalarDtypeDiagnostic", "PowScalarDtypeDiagnostic", nullptr);
+    Tensor input(MakeMathTensor(function, {4, 8}, DT_INT16));
+    ExpectDiagnostic([&] { (void)Pow(input, Element(DT_FP32, 0.5f), PrecisionType::INTRINSIC); },
+                     {"Pow with input dtype DT_INT16 requires an integer scalar, but got DT_FP32"});
+}
+
+TEST_F(VectorLogValidationTest, MathRangeReportsUnsupportedParameterDtypes)
+{
+    const std::string supportedTypes = "supported types: DT_FP32, DT_FP16, DT_BF16, DT_INT64, DT_INT32, DT_INT16";
+    FUNCTION("MathRangeUnsupportedParameterDtypes")
+    {
+        ExpectDiagnostic([] { (void)Range(Element(DT_INT8, 0), Element(DT_INT32, 4), Element(DT_INT32, 1)); },
+                         {"Unsupported Start DataType DT_INT8", supportedTypes});
+        ExpectDiagnostic([] { (void)Range(Element(DT_INT32, 0), Element(DT_INT8, 4), Element(DT_INT32, 1)); },
+                         {"Unsupported End DataType DT_INT8", supportedTypes});
+        ExpectDiagnostic([] { (void)Range(Element(DT_INT32, 0), Element(DT_INT32, 4), Element(DT_INT8, 1)); },
+                         {"Unsupported Step DataType DT_INT8", supportedTypes});
+    }
+}
+
+TEST_F(VectorLogValidationTest, MathRangeReportsUnsupportedComputeDtype)
+{
+    FUNCTION("MathRangeUnsupportedComputeDtype")
+    {
+        // Range promotes INT16 to INT32; call the compute entry point to exercise its own validation.
+        Element start(DT_INT16, 0);
+        Element end(DT_INT16, 4);
+        Element step(DT_INT16, 1);
+        ExpectDiagnostic([&] { (void)RealRange(start, end, step); },
+                         {"Unsupported DataType DT_INT16", "supported compute types: DT_INT32, DT_INT64, DT_FP32"});
+    }
 }

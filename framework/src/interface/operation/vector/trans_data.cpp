@@ -348,7 +348,9 @@ std::shared_ptr<LogicalTensor> transDataPad(Function& function, const std::share
             return isMergedLayout ? transDataPadFractalZ3D(function, inputTile, tileParams, C0) :
                                     transDataPadFractalZ3DLegacy(function, inputTile, C0);
         default:
-            CHECK(VectorErrorCode::ERR_PARAM_INVALID, false) << "The transDataType is not supported";
+            CHECK(VectorErrorCode::ERR_PARAM_INVALID, false)
+                << "TransData padding requires NC1HWC0, FRACTAL_Z, NDC1HWC0 or FRACTAL_Z_3D, but got format "
+                << std::to_string(T) << " (" << static_cast<int>(T) << ")";
     }
     return inputTile;
 }
@@ -777,7 +779,8 @@ void InnerTransDataND(size_t cur, Function& function, const TileShape& tileShape
                 HandleNCDHW6DimFormat(function, dstTensor, inputTile, tileParams, transDataTileInfoPara, transDataPara);
                 return;
             default:
-                CHECK(VectorErrorCode::ERR_PARAM_INVALID, false) << "The transDataType is not supported";
+                CHECK(VectorErrorCode::ERR_PARAM_INVALID, false)
+                    << "TransData tiling requires an input rank of 5 or 6, but got " << inputSize;
         }
     }
 
@@ -1051,7 +1054,10 @@ void InnerTransData(size_t cur, Function& function, const TileShape& tileShape, 
                                        tileShape);
                 return;
             default:
-                CHECK(VectorErrorCode::ERR_PARAM_INVALID, false) << "The transDataType is not supported";
+                CHECK(VectorErrorCode::ERR_PARAM_INVALID, false)
+                    << "TransData target layout tiling requires NC1HWC0, FRACTAL_Z, NDC1HWC0 or FRACTAL_Z_3D, but got "
+                       "format "
+                    << std::to_string(T) << " (" << static_cast<int>(T) << ")";
         }
     }
 
@@ -1269,7 +1275,8 @@ void InnerTransDataFz2ND(size_t cur, Function& function, const TileShape& tileSh
                                     transDataPara);
                 return;
             default:
-                CHECK(VectorErrorCode::ERR_PARAM_INVALID, false) << "The transDataType is not supported";
+                CHECK(VectorErrorCode::ERR_PARAM_INVALID, false)
+                    << "TransData FRACTAL_Z to NCHW tiling requires output rank 4, but got " << outputSize;
         }
     }
 
@@ -1449,7 +1456,7 @@ LogicalTensorPtr TransDataNCHW2Fractal_ZLegacy(Function& function, const Logical
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, oriVectile.tile[0] % N0 == 0)
         << "tile N must be a multiple of N0=" << N0 << ", current tile N: " << oriVectile.tile[0];
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, oriVectile.tile[1] == C0)
-        << "The tileShape C should be equal to C0, actual is " << oriVectile.tile[1];
+        << "tile C must equal C0=" << C0 << ", current tile C: " << oriVectile.tile[1];
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, oriVectile.tile[SHAPE_DIM2] == 1)
         << "The tileShape H should be equal to 1, actual is " << oriVectile.tile[SHAPE_DIM2];
 
@@ -1920,7 +1927,9 @@ LogicalTensorPtr TensorTransData(Function& function, const LogicalTensorPtr& sel
         case TileOpFormat::TILEOP_ND:
             return TransDataReverse(function, self, output, group); // 反向
         default:
-            CHECK(VectorErrorCode::ERR_PARAM_INVALID, false) << "The transDataType is not supported";
+            CHECK(VectorErrorCode::ERR_PARAM_INVALID, false)
+                << "TransData graph construction supports ND, NC1HWC0, FRACTAL_Z, NDC1HWC0 or FRACTAL_Z_3D, "
+                << "but got format " << std::to_string(transDataType) << " (" << static_cast<int>(transDataType) << ")";
     }
     return self;
 }
@@ -1965,7 +1974,9 @@ LogicalTensorPtr TransData(Function& function, const LogicalTensorPtr& self, con
             CheckTensorDimRange(self, SHAPE_DIM4, SHAPE_DIM6, "TRANSDATA ND");
             break;
         default:
-            CHECK(VectorErrorCode::ERR_PARAM_INVALID, false) << "The transDataType is not supported";
+            CHECK(VectorErrorCode::ERR_PARAM_INVALID, false)
+                << "TransData target format must be ND, NC1HWC0, FRACTAL_Z, NDC1HWC0 or FRACTAL_Z_3D, but got "
+                << std::to_string(transDataType) << " (" << static_cast<int>(transDataType) << ")";
     }
     return TensorTransData(function, self, output, transDataType, group);
 }
@@ -2015,7 +2026,9 @@ void TransDataTileFunc(Function& function, const TileShape& tileShape, const std
             TiledTransData<TileOpFormat::TILEOP_ND>(function, tileShape, transDataPara);
             break;
         default:
-            CHECK(VectorErrorCode::ERR_PARAM_INVALID, false) << "The transDataType is not supported";
+            CHECK(VectorErrorCode::ERR_PARAM_INVALID, false)
+                << "TransData tiling has no handler for opcode " << op.GetOpcodeStr() << " ("
+                << static_cast<int>(op.GetOpcode()) << ")";
     }
 }
 

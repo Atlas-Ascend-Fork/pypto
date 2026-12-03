@@ -95,7 +95,7 @@ void PReLUOperationOperandCheck(const LogicalTensorPtr& selfTensor, const Logica
     if (selfTensor->shape.size() == 1) {
         // For a 1D input, weight must have shape [1].
         CHECK(VectorErrorCode::ERR_PARAM_INVALID, weightTensor->shape[0] == 1)
-            << "The weight size should be [1] when input is 1D";
+            << "The weight size should be [1] when input is 1D, current weight size: " << weightTensor->shape[0];
     } else {
         // For a 2D, 3D, or 4D input, weight must match the second dimension of self.
         CHECK(VectorErrorCode::ERR_PARAM_INVALID, weightTensor->shape[0] == selfTensor->shape[1])

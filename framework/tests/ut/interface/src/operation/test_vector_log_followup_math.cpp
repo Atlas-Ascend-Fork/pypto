@@ -95,6 +95,49 @@ TEST_F(VectorLogFollowupMathTest, BinaryReportsBothInputRanks)
                      {"Binary broadcast input ranks must match, left rank: 2, right rank: 1"});
 }
 
+TEST_F(VectorLogFollowupMathTest, BinaryBroadcastReportsOutOfRangeAxis)
+{
+    Function function(Program::GetInstance(), "BinaryAxisDiagnostic", "BinaryAxisDiagnostic", nullptr);
+    auto left = MakeTensor(function, {2, 3});
+    auto right = MakeTensor(function, {1, 3});
+    for (int axis : {-3, 2}) {
+        ExpectDiagnostic([&] { (void)BrcAxisBinaryOp(left, right, axis); },
+                         {"Binary broadcast axis must be in [-2, 2), but got " + std::to_string(axis)});
+    }
+}
+
+TEST_F(VectorLogFollowupMathTest, DivModReportsArchForInt64Operands)
+{
+    Tensor dividend(DT_INT64, {8});
+    Tensor divisor(DT_INT64, {8});
+    FUNCTION("DivModInt64OnA2", {dividend, divisor})
+    {
+        ExpectDiagnostic([&] { (void)DivMod(dividend, divisor); },
+                         {"DivMod only supports DT_INT64 on A5 (DAV_3510), but got DAV_2201"});
+    }
+}
+
+TEST_F(VectorLogFollowupMathTest, AxpyReportsReversedMixedDtypes)
+{
+    Tensor dst(DT_FP16, {8});
+    Tensor src(DT_FP32, {8});
+    FUNCTION("AxpyReversedMixedDtypes", {dst, src})
+    {
+        ExpectDiagnostic([&] { (void)Axpy(dst, src, 1.0F); },
+                         {"requires an FP32 destination and an FP16 source", "dst(y)=DT_FP16, src(x)=DT_FP32"});
+    }
+}
+
+TEST_F(VectorLogFollowupMathTest, UnPackReportsMisalignedByteCount)
+{
+    Tensor input(DT_UINT8, {7});
+    FUNCTION("UnPackMisalignedByteCount", {input})
+    {
+        ExpectDiagnostic([&] { (void)UnPack(input, DT_INT32); },
+                         {"Cannot unpack tile to INT32: total bytes 7 must be divisible by 4 bytes"});
+    }
+}
+
 TEST_F(VectorLogFollowupMathTest, ClipReportsMinDtype)
 {
     Function function(Program::GetInstance(), "ClipMinDiagnostic", "ClipMinDiagnostic", nullptr);

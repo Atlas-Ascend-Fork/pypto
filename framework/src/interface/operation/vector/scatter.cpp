@@ -83,10 +83,10 @@ void InnerTiledScatterElementS(size_t cur, Function& function, const TileShape& 
     // 按照dstShape进行切分
     auto& vecTile = tileShape.GetVecTile();
     CHECK(VectorErrorCode::ERR_CONFIG_TILE, dynamicGm || vecTile[axis] >= dstTensor->shape[axis])
-        << "Tile size " << vecTile[axis] << " along axis " << axis
+        << "Scatter scalar tiling: Tile size " << vecTile[axis] << " along axis " << axis
         << " must be greater than or equal to destination dimension " << dstTensor->shape[axis];
     CHECK(VectorErrorCode::ERR_CONFIG_TILE, vecTile[axis] >= idxInput->shape[axis])
-        << "Tile size " << vecTile[axis] << " along axis " << axis
+        << "Scatter scalar tiling: Tile size " << vecTile[axis] << " along axis " << axis
         << " must be greater than or equal to indices dimension " << idxInput->shape[axis];
     int64_t tmpTile = vecTile[cur];
     if (static_cast<int>(cur) == axis) {
@@ -128,12 +128,15 @@ void TiledScatterElementS(Function& function, const TileShape& tileShape, const 
     }
     // Check Operands Valid
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, scatterPara.srcInput->shape.size() == scatterPara.srcInput->offset.size())
-        << "The size of srcInput shape and offset should be equal";
+        << "Scatter scalar tiling: The size of srcInput shape and offset should be equal, shape size: "
+        << scatterPara.srcInput->shape.size() << ", offset size: " << scatterPara.srcInput->offset.size();
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, scatterPara.idxInput->shape.size() == scatterPara.idxInput->offset.size())
-        << "The size of idxInput shape and offset should be equal";
+        << "Scatter scalar tiling: The size of idxInput shape and offset should be equal, shape size: "
+        << scatterPara.idxInput->shape.size() << ", offset size: " << scatterPara.idxInput->offset.size();
     CHECK(VectorErrorCode::ERR_PARAM_INVALID,
           scatterPara.dstTensor->shape.size() == scatterPara.dstTensor->offset.size())
-        << "The size of dst shape and offset should be equal";
+        << "Scatter scalar tiling: The size of dst shape and offset should be equal, shape size: "
+        << scatterPara.dstTensor->shape.size() << ", offset size: " << scatterPara.dstTensor->offset.size();
 
     ScatterElementSTileInfoPara scatterTileInfo{
         TileInfo(scatterPara.srcInput->shape.size(), scatterPara.srcInput->offset.size()),
@@ -159,13 +162,15 @@ static void CheckScatterElementSParamsInvalid(const Tensor& self, const Tensor& 
     const auto& combinations = ConfigManager::Instance().GetOpSupportedInputDtypes(Opcode::OP_SCATTER_ELEMENT);
     CheckTensorDataTypeCombination({self.GetDataType(), indices.GetDataType()}, combinations, "SCATTER");
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, src.GetDataType() == self.GetDataType())
-        << "Scatter scalar dtype must match self dtype";
+        << "Scatter scalar dtype must match self dtype, scalar dtype: " << DataType2String(src.GetDataType())
+        << ", self dtype: " << DataType2String(self.GetDataType());
     std::vector<LogicalTensorPtr> tensors = {self.GetStorage(), indices.GetStorage()};
     CheckTensorsDimConsistency(tensors, "SCATTER");
     CheckTensorsFormatConsistency(self.GetStorage(), indices.GetStorage(), "SCATTER");
     CheckAxisRange(self, axis);
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, reduce <= ScatterMode::UNKNOWN)
-        << "The ScatterMode of reduce should be less than UNKNOWN";
+        << "Scatter scalar reduce mode must not exceed UNKNOWN (" << static_cast<int>(ScatterMode::UNKNOWN) << "), got "
+        << static_cast<int>(reduce);
     for (size_t i = 0; i < self.GetShape().size(); i++) {
         if (static_cast<int>(i) == axis) {
             continue;
@@ -291,10 +296,10 @@ void InnerTiledScatter(size_t cur, Function& function, const TileShape& tileShap
     auto& vecTile = tileShape.GetVecTile();
     CHECK(VectorErrorCode::ERR_CONFIG_TILE,
           HasDynamicScatterSelf(scatterPara) || vecTile[axis] >= dstTensor->shape[axis])
-        << "Tile size " << vecTile[axis] << " along axis " << axis
+        << "Scatter tensor tiling: Tile size " << vecTile[axis] << " along axis " << axis
         << " must be greater than or equal to destination dimension " << dstTensor->shape[axis];
     CHECK(VectorErrorCode::ERR_CONFIG_TILE, vecTile[axis] >= idxInput->shape[axis])
-        << "Tile size " << vecTile[axis] << " along axis " << axis
+        << "Scatter tensor tiling: Tile size " << vecTile[axis] << " along axis " << axis
         << " must be greater than or equal to indices dimension " << idxInput->shape[axis];
     int64_t tmpTile = vecTile[cur];
     if (static_cast<int>(cur) == axis) {
@@ -333,15 +338,19 @@ void TiledScatter(Function& function, const TileShape& tileShape, const ScatterP
     SetDynamicScatterMemory(scatterPara);
     // Check Operands Valid
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, scatterPara.srcInput->shape.size() == scatterPara.srcInput->offset.size())
-        << "The shape size of srcInput and offset should be equal";
+        << "Scatter tensor tiling: The shape size of srcInput and offset should be equal, shape size: "
+        << scatterPara.srcInput->shape.size() << ", offset size: " << scatterPara.srcInput->offset.size();
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, scatterPara.idxInput->shape.size() == scatterPara.idxInput->offset.size())
-        << "The shape size of idxInput and offset should be equal";
+        << "Scatter tensor tiling: The shape size of idxInput and offset should be equal, shape size: "
+        << scatterPara.idxInput->shape.size() << ", offset size: " << scatterPara.idxInput->offset.size();
     CHECK(VectorErrorCode::ERR_PARAM_INVALID,
           scatterPara.dstTensor->shape.size() == scatterPara.dstTensor->offset.size())
-        << "The shape size of dst and offset should be equal";
+        << "Scatter tensor tiling: The shape size of dst and offset should be equal, shape size: "
+        << scatterPara.dstTensor->shape.size() << ", offset size: " << scatterPara.dstTensor->offset.size();
     CHECK(VectorErrorCode::ERR_PARAM_INVALID,
           scatterPara.selfInput->shape.size() == scatterPara.selfInput->offset.size())
-        << "The shape size of selfInput and offset should be equal";
+        << "Scatter tensor tiling: The shape size of selfInput and offset should be equal, shape size: "
+        << scatterPara.selfInput->shape.size() << ", offset size: " << scatterPara.selfInput->offset.size();
 
     ScatterTileInfoPara scatterTileInfo{
         TileInfo(scatterPara.srcInput->shape.size(), scatterPara.srcInput->offset.size()),
@@ -385,7 +394,8 @@ static void CheckScatterParamsInvalid(const Tensor& self, const Tensor& indices,
     CheckTensorsFormatConsistency(indices.GetStorage(), src.GetStorage(), "SCATTER");
     CheckAxisRange(self, axis);
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, reduce <= ScatterMode::UNKNOWN)
-        << "The ScatterMode of reduce should be less than UNKNOWN";
+        << "Scatter tensor reduce mode must not exceed UNKNOWN (" << static_cast<int>(ScatterMode::UNKNOWN) << "), got "
+        << static_cast<int>(reduce);
     for (size_t i = 0; i < self.GetShape().size(); i++) {
         CHECK(VectorErrorCode::ERR_PARAM_INVALID, indices.GetShape()[i] <= src.GetShape()[i])
             << "Indices dimension " << indices.GetShape()[i] << " at axis " << i

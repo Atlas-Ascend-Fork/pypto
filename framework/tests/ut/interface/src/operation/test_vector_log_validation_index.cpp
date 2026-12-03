@@ -9,6 +9,7 @@
  */
 
 #include <limits>
+#include <vector>
 #include "vector_log_validation_common.h"
 #include "interface/operation/vector/gather_mask_common.h"
 
@@ -39,6 +40,8 @@ void TiledScatterUpdateFor2Dims(Function&, const TileShape&, const LogicalTensor
                                 const LogicalTensorPtr&, const LogicalTensorPtr&, int, std::string, int);
 void TiledScatterUpdateFor4Dims(Function&, const TileShape&, const LogicalTensorPtr&, const LogicalTensorPtr&,
                                 const LogicalTensorPtr&, const LogicalTensorPtr&, int, std::string, int);
+void TiledScatterUpdate(Function&, const TileShape&, const LogicalTensorPtr&, const LogicalTensorPtr&,
+                        const LogicalTensorPtr&, const LogicalTensorPtr&, int, std::string, int);
 bool checkIsExceedUB(const std::vector<int64_t>&, const std::vector<int64_t>&, int, int);
 void TiledTopK(Function&, const TileShape&, const LogicalTensorPtr, const LogicalTensorPtr, const LogicalTensorPtr, int,
                int, int, TopKAlgo);
@@ -179,7 +182,7 @@ TEST_F(VectorLogValidationTest, GatherInferenceGuardsMalformedInputOffsetsBefore
         ExpectDiagnostic(
             [&] { TiledGatherOperation(function, LogTile({2, 8}), params, indices, 0, result); },
             {operand == 0 ? "Gather result shape inference: The size of params shape and offset should be equal" :
-                            "The size of indices shape and offset should be equal",
+                            "Gather result shape inference: The size of indices shape and offset should be equal",
              operand == 0 ? "shape size: 2, offset size: 1" : "shape size: 1, offset size: 0"});
     }
 }
@@ -200,12 +203,12 @@ TEST_F(VectorLogValidationTest, GatherReportsResultRankOffsetAndRankLimits)
     indices = MakeLogOperand(function, DT_INT32, {2, 2});
     result = MakeLogOperand(function, DT_FP32, {2, 2, 2, 2, 2, 2});
     ExpectDiagnostic([&] { TiledGatherOperation(function, LogTile({2, 2, 2, 2, 2, 2}), params, indices, 0, result); },
-                     {"Not support shape size of result greater than 5, but got 6"});
+                     {"Gather result rank must be at most 5, but got 6"});
     params = MakeLogOperand(function, DT_FP32, {8});
     indices = MakeLogOperand(function, DT_INT32, {2, 2, 2});
     result = MakeLogOperand(function, DT_FP32, {2, 2, 2});
     ExpectDiagnostic([&] { TiledGatherOperation(function, LogTile({2, 2, 2}), params, indices, 0, result); },
-                     {"Not support shape size of indices greater than 2, but got 3"});
+                     {"Gather indices rank must be at most 2, but got 3"});
 }
 
 TEST_F(VectorLogValidationTest, GatherReportsNormalizedNegativeAxisBeforeShapeIndexing)
@@ -325,9 +328,61 @@ TEST_F(VectorLogValidationTest, ScatterTilingReportsDestinationAndIndicesTileBou
                         ScatterOperationTileFunc(function, LogTile({2, 4}), inputs, {result}, op);
                     }
                 },
-                {"Tile size 4 along axis 1 must be greater than or equal to " +
+                {std::string(scalar ? "Scatter scalar tiling: " : "Scatter tensor tiling: ") +
+                 "Tile size 4 along axis 1 must be greater than or equal to " +
                  std::string(indexLimit ? "indices" : "destination") + " dimension 8"});
         }
+    }
+}
+
+TEST_F(VectorLogValidationTest, ScatterTilingReportsEveryOperandOffsetCount)
+{
+    for (bool scalar : {false, true}) {
+        for (size_t operand = 0; operand < (scalar ? 3U : 4U); ++operand) {
+            SCOPED_TRACE("scalar=" + std::to_string(scalar) + ", operand=" + std::to_string(operand));
+            Function function(Program::GetInstance(), "ScatterInvalidOffset", "ScatterInvalidOffset", nullptr);
+            auto self = MakeLogOperand(function, DT_FP32, {2, 8});
+            auto indices = MakeLogOperand(function, DT_INT32, {2, 8});
+            auto source = MakeLogOperand(function, DT_FP32, {2, 8});
+            auto result = MakeLogOperand(function, DT_FP32, {2, 8});
+            LogicalTensors inputs{self, indices};
+            LogicalTensors checkedOperands{scalar ? self : source, indices, result};
+            if (!scalar) {
+                inputs.push_back(source);
+                checkedOperands.push_back(self);
+            }
+            auto& op = function.AddOperation(scalar ? Opcode::OP_SCATTER_ELEMENT : Opcode::OP_SCATTER, inputs,
+                                             {result});
+            op.SetAttribute(OP_ATTR_PREFIX + "axis", 1);
+            op.SetAttribute(OP_ATTR_PREFIX + "scatter_mode", static_cast<int>(ScatterMode::NONE));
+            op.SetAttribute(OpAttributeKey::scalar, Element(DT_FP32, 1.0));
+            checkedOperands[operand]->offset.pop_back();
+            const std::string names[] = {"srcInput", "idxInput", "dst", "selfInput"};
+            const std::string message = scalar ? "Scatter scalar tiling: The size of " + names[operand] +
+                                                     " shape and offset should be equal" :
+                                                 "Scatter tensor tiling: The shape size of " + names[operand] +
+                                                     " and offset should be equal";
+            ExpectDiagnostic(
+                [&] {
+                    if (scalar) {
+                        ScatterElementSOperationTileFunc(function, LogTile({2, 8}), inputs, {result}, op);
+                    } else {
+                        ScatterOperationTileFunc(function, LogTile({2, 8}), inputs, {result}, op);
+                    }
+                },
+                {message, "shape size: 2, offset size: 1"});
+        }
+    }
+}
+
+TEST_F(VectorLogValidationTest, ScatterReportsScalarAndSelfDtypes)
+{
+    Tensor self(DT_FP32, {2, 8});
+    Tensor indices(DT_INT32, {2, 8});
+    FUNCTION("ScatterInvalidScalarDtype", {self, indices})
+    {
+        ExpectDiagnostic([&] { (void)Scatter(self, indices, Element(DT_INT32, 1), 1); },
+                         {"Scatter scalar dtype must match self dtype, scalar dtype: DT_INT32, self dtype: DT_FP32"});
     }
 }
 
@@ -376,6 +431,60 @@ TEST_F(VectorLogValidationTest, ScatterDynamicScalarInputReportsMemoryType)
         self.GetStorage()->SetMemoryTypeOriginal(MemoryType::MEM_UB);
         ExpectDiagnostic([&] { Scatter_(self, indices, Element(DT_FP32, 1.0), 0); },
                          {"Dynamic scalar Scatter input validation: self requires GM storage, got MEM_UB"});
+    }
+}
+
+TEST_F(VectorLogValidationTest, ScatterUpdateTilingReportsSourceRank)
+{
+    Function function(Program::GetInstance(), "ScatterUpdateInvalidRank", "ScatterUpdateInvalidRank", nullptr);
+    auto src = MakeLogOperand(function, DT_FP32, {2, 3, 4});
+    auto index = MakeLogOperand(function, DT_INT32, {2, 2});
+    auto dst = MakeLogOperand(function, DT_FP32, {2, 3, 4});
+    auto result = MakeLogOperand(function, DT_FP32, {2, 3, 4});
+    ExpectDiagnostic(
+        [&] { TiledScatterUpdate(function, LogTile({2, 3, 4}), result, src, index, dst, 0, "PA_BSND", 1); },
+        {"ScatterUpdate PA_BSND tiling: src rank must be 2 or 4, got 3"});
+}
+
+TEST_F(VectorLogValidationTest, ScatterUpdateTilingReportsEveryOperandOffsetCount)
+{
+    for (size_t operand = 0; operand < 3; ++operand) {
+        SCOPED_TRACE(operand);
+        Function function(Program::GetInstance(), "ScatterUpdateInvalidOffset", "ScatterUpdateInvalidOffset", nullptr);
+        auto src = MakeLogOperand(function, DT_FP32, {4, 16});
+        auto index = MakeLogOperand(function, DT_INT32, {2, 2});
+        auto dst = MakeLogOperand(function, DT_FP32, {4, 16});
+        auto result = MakeLogOperand(function, DT_FP32, {4, 16});
+        const LogicalTensors checkedOperands{result, src, index};
+        checkedOperands[operand]->offset.pop_back();
+        const std::string names[] = {"result", "src", "index"};
+        ExpectDiagnostic([&] { TiledScatterUpdate(function, LogTile({4, 16}), result, src, index, dst, 0, "", 1); },
+                         {"ScatterUpdate tiling: The shape size of " + names[operand] + " and offset should be equal",
+                          "shape size: 2, offset size: 1"});
+    }
+}
+
+TEST_F(VectorLogValidationTest, ScatterUpdateReportsInvalidInputShape)
+{
+    Tensor src(DT_FP32, {2, 3, 4});
+    Tensor dst(DT_FP32, {2, 3, 4});
+    Tensor index(DT_INT32, {2, 2});
+    FUNCTION("ScatterUpdateInvalidInputShape", {src, dst, index})
+    {
+        ExpectDiagnostic([&] { (void)ScatterUpdate(dst, index, src, 0, "", 1); },
+                         {"ScatterUpdate input must have 2 or 4 dimensions with non-zero sizes, got shape: [2, 3, 4]"});
+    }
+}
+
+TEST_F(VectorLogValidationTest, ScatterUpdateReportsIndexShape)
+{
+    Tensor src(DT_FP32, {4, 16});
+    Tensor dst(DT_FP32, {4, 16});
+    Tensor index(DT_INT32, {2, 3, 4});
+    FUNCTION("ScatterUpdateInvalidIndexShape", {src, dst, index})
+    {
+        ExpectDiagnostic([&] { (void)ScatterUpdate(dst, index, src, 0, "", 1); },
+                         {"ScatterUpdate index must have 2 dimensions with non-zero sizes, got shape: [2, 3, 4]"});
     }
 }
 
@@ -447,12 +556,11 @@ TEST_F(VectorLogValidationTest, SortReportsNormalizedAxisAlignmentAndTileCount)
     }
 }
 
-TEST_F(VectorLogValidationTest, SortRankGuardPrecedesRedundantRankCheck)
+TEST_F(VectorLogValidationTest, SortReportsInvalidInputRank)
 {
     Tensor input(DT_FP32, {2, 2, 2, 2, 32});
     FUNCTION("SortInvalidRank", {input})
     {
-        // The redundant len CHECK in sort is unreachable after CheckTensorDimRange rejects this rank.
         ExpectDiagnostic([&] { (void)ArgSort(input); },
                          {"dims of tensor is out of range [1, 4]", "actual dims: 5 for op: SORT"});
     }
@@ -476,4 +584,37 @@ TEST_F(VectorLogValidationTest, TopKReportsLastAxisAndTileBounds)
         [&] { TiledTopK(function, LogTile({2, 32}), operand, values, indices, 1, 40, 1, TopKAlgo::RADIX_SELECT); },
         {"The tile_shape[-1] should be greater than or equal to input.shape[-1].",
          "tile_shape[-1] = 32, input.shape[-1] = 64"});
+}
+
+TEST_F(VectorLogValidationTest, ScatterReportsReduceModeValueAndInclusiveLimit)
+{
+    Tensor self(DT_FP32, {2, 8});
+    Tensor indices(DT_INT32, {2, 8});
+    Tensor source(DT_FP32, {2, 8});
+    const auto unsupportedMode = static_cast<ScatterMode>(static_cast<int>(ScatterMode::UNKNOWN) + 1);
+    FUNCTION("ScatterInvalidReduceMode", {self, indices, source})
+    {
+        ExpectDiagnostic([&] { (void)Scatter(self, indices, Element(DT_FP32, 1.0), 1, unsupportedMode); },
+                         {"Scatter scalar reduce mode must not exceed UNKNOWN (3), got 4"});
+        ExpectDiagnostic([&] { (void)Scatter(self, indices, source, 1, unsupportedMode); },
+                         {"Scatter tensor reduce mode must not exceed UNKNOWN (3), got 4"});
+    }
+}
+
+TEST_F(VectorLogValidationTest, TransposeReportsPermutationAndMetadataRanks)
+{
+    // Nondegenerate dimensions avoid an early reshape return before the rank checks.
+    Tensor input(DT_FP32, {4, 8});
+    FUNCTION("TransposeInvalidParameterRanks", {input})
+    {
+        ExpectDiagnostic([&] { (void)Transpose(input, {0}); }, {"Transpose perm size must be 2, got 1"});
+        TileShape::Current().SetVecTile(4);
+        ExpectDiagnostic([&] { (void)Transpose(input, {0, 1}); }, {"Transpose tile rank 1 must match input rank 2"});
+        TileShape::Current().SetVecTile(4, 8);
+        const auto validShape = input.GetStorage()->GetDynValidShape();
+        input.GetStorage()->UpdateDynValidShape({SymbolicScalar(4)});
+        ExpectDiagnostic([&] { (void)Transpose(input, {0, 1}); },
+                         {"Transpose valid-shape rank 1 must match input rank 2"});
+        input.GetStorage()->UpdateDynValidShape(validShape);
+    }
 }
