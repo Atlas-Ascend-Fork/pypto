@@ -8,7 +8,7 @@
 
 basic_data_structures/index
 create_window
-dump_topology
+get_topology
 Window
 barrier
 channel

@@ -94,6 +94,26 @@ HcommResult StubCommMemReg(HcommHandle comm, const char* memTag, const CommMem* 
     return HCOMM_SUCCESS;
 }
 
+HcommResult StubGetRankId(HcommHandle comm, uint32_t* rank)
+{
+    ADAPTER_LOGD("Enter stub function of GetRankId.");
+    (void)comm;
+    if (rank != nullptr) {
+        *rank = 0;
+    }
+    return HCOMM_E_NOT_SUPPORT;
+}
+
+HcommResult StubGetRankSize(HcommHandle comm, uint32_t* rankSize)
+{
+    ADAPTER_LOGD("Enter stub function of GetRankSize.");
+    (void)comm;
+    if (rankSize != nullptr) {
+        *rankSize = 0;
+    }
+    return HCOMM_E_NOT_SUPPORT;
+}
+
 HcommResult StubRankGraphGetLayers(HcommHandle comm, uint32_t** netLayers, uint32_t* netLayerNum)
 {
     ADAPTER_LOGD("Enter stub function of RankGraphGetLayers.");

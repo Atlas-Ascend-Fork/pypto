@@ -21,6 +21,14 @@ using namespace npu::tile_fwk;
 using namespace npu::tile_fwk::Distributed;
 
 namespace pypto {
+namespace {
+template <typename T>
+py::tuple ToTuple(const std::vector<T>& values)
+{
+    return py::tuple(py::cast(values));
+}
+} // namespace
+
 void BindDistributed(py::module_& m)
 {
     py::class_<ShmemTensor>(m, "ShmemTensor")
@@ -182,6 +190,81 @@ void BindDistributed(py::module_& m)
             },
             "Release resources; all-rank collective.");
 
+    py::enum_<CommProtocol>(dist, "CommProtocol",
+                            "Physical link protocol (HCOMM CommProtocol). Distinct from Protocol, which selects the "
+                            "access plane of a registered memory region (UB_MEM / URMA).")
+        .value("HCCS", CommProtocol::HCCS)
+        .value("ROCE", CommProtocol::ROCE)
+        .value("PCIE", CommProtocol::PCIE)
+        .value("SIO", CommProtocol::SIO)
+        .value("UB_CTP", CommProtocol::UB_CTP)
+        .value("UBC_TP", CommProtocol::UBC_TP)
+        .value("UB_MEM", CommProtocol::UB_MEM)
+        .value("UBOE", CommProtocol::UBOE)
+        .value("HCCS_ONLY", CommProtocol::HCCS_ONLY)
+        .value("UB_RTP", CommProtocol::UB_RTP);
+
+    py::enum_<EndpointLocation>(dist, "EndpointLocation", "Location of a link endpoint (HCOMM EndpointLocType).")
+        .value("DEVICE", EndpointLocation::DEVICE)
+        .value("HOST", EndpointLocation::HOST);
+
+    py::enum_<AddressType>(dist, "AddressType", "Address family of a link endpoint (HCOMM CommAddrType).")
+        .value("IPV4", AddressType::IPV4)
+        .value("IPV6", AddressType::IPV6)
+        .value("ID", AddressType::ID)
+        .value("EID", AddressType::EID);
+
+    py::class_<Endpoint>(dist, "Endpoint", "One endpoint of a directional link.")
+        .def_readonly("rank", &Endpoint::rank, "Process-group-local rank the endpoint belongs to.")
+        .def_readonly("location", &Endpoint::location, "Whether the endpoint lives on a device or the host.")
+        .def_property_readonly(
+            "device_id",
+            [](const Endpoint& endpoint) -> py::object {
+                return endpoint.deviceId < 0 ? py::none() : py::cast(endpoint.deviceId);
+            },
+            "Physical device id when location is DEVICE and the vendor reports it; None otherwise.")
+        .def_readonly("address_type", &Endpoint::addressType, "Address family of address.")
+        .def_property_readonly(
+            "address", [](const Endpoint& endpoint) { return endpoint.ToString(); },
+            "Textual address: dotted IPv4, colon-separated IPv6, \"id <decimal>\" for ID, "
+            "\"eid <hex>\" for EID.");
+
+    py::class_<Link>(dist, "Link", "A directional link originating from the queried rank (HCOMM CommLink).")
+        .def_readonly("src", &Link::src, "Endpoint the link originates from.")
+        .def_readonly("dst", &Link::dst, "Endpoint the link terminates at.")
+        .def_readonly("protocol", &Link::protocol, "Physical link protocol.")
+        .def_readonly("hops", &Link::hops, "Link hop count; greater than 1 means the fabric forwards it.");
+
+    py::class_<NetworkLayer>(dist, "NetworkLayer", "One network layer of the rank graph.")
+        .def_readonly("id", &NetworkLayer::id, "Network layer id.")
+        .def_readonly("type", &NetworkLayer::type, "Topology type of the layer.")
+        .def_property_readonly(
+            "ranks", [](const NetworkLayer& layer) { return ToTuple(layer.ranks); },
+            "Ranks reachable from this rank's group on the layer.")
+        .def_property_readonly(
+            "links", [](const NetworkLayer& layer) { return ToTuple(layer.links); },
+            "Links originating from the queried rank.");
+
+    py::class_<Topology>(dist, "Topology",
+                         "Owned snapshot of the local rank's HCCL rank-graph topology. Accessors do not query HCOMM "
+                         "again, so the snapshot stays valid after the communicator is destroyed.")
+        .def_readonly("rank", &Topology::rank, "This rank's index in the process group.")
+        .def_readonly("rank_size", &Topology::rankSize, "Process-group size.")
+        .def_property_readonly(
+            "layers", [](const Topology& topology) { return ToTuple(topology.layers); },
+            "Network layers, in HCOMM order.")
+        .def("get_layer", &Topology::GetLayer, py::arg("layer"),
+             "Snapshot of the layer with id layer; raises ValueError when absent.")
+        .def(
+            "get_links",
+            [](const Topology& topology, int32_t peer, int32_t layer, std::optional<CommProtocol> protocol) {
+                return ToTuple(topology.GetLinks(peer, layer, protocol));
+            },
+            py::arg("peer"), py::kw_only(), py::arg("layer") = -1, py::arg("protocol") = py::none(),
+            "Links from this rank to peer, optionally restricted to a layer and protocol; raises ValueError for an "
+            "out-of-range peer or an absent layer.")
+        .def("__str__", &Topology::ToString, "Human-readable topology report, one section per network layer.");
+
     dist.def(
         "create_window",
         [](int32_t rank, int32_t nrank, int64_t streamAddr, const std::string& hcclGroupName, const std::string& name,
@@ -204,14 +287,10 @@ void BindDistributed(py::module_& m)
         "Create and connect a symmetric window for the requested layer; each (addr, size, protocol) entry is "
         "registered in list order before the connect collective.");
 
-    dist.def(
-        "dump_topology",
-        [](const std::string& hcclGroupName, int32_t rank, int32_t nrank, int32_t layer) {
-            return GetGroupTopology(hcclGroupName, rank, nrank, layer);
-        },
-        py::arg("hccl_name"), py::arg("rank"), py::arg("nrank"), py::arg("layer") = -1,
-        "Dump the rank-graph topology of an HCCL comm: per net layer its interconnect topology, the ranks "
-        "reachable from this rank, and the links to each peer. layer < 0 dumps every layer.");
+    dist.def("get_topology", &GetTopology, py::arg("hccl_name"), py::arg("layer") = -1,
+             "Owned, host-side snapshot of an HCCL comm's rank graph: rank/rank_size and per net layer its topology "
+             "type, the ranks reachable from this rank's group, and links originating from this rank. layer = -1 "
+             "queries every layer.");
 #endif
 }
 

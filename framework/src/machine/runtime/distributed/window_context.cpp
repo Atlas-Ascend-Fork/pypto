@@ -13,10 +13,11 @@
 
 #include <algorithm>
 #include <arpa/inet.h>
-#include <cstdio>
 #include <cstring>
 #include <iomanip>
+#include <set>
 #include <sstream>
+#include <stdexcept>
 #include <unordered_map>
 #include <utility>
 
@@ -32,6 +33,28 @@ namespace {
 constexpr uint32_t kNotifyNum = 3;                // notify slots per channel, same as DeepEP/HCCL
 constexpr int32_t kAclDevAttrVectorCoreNum = 201; // aclrtDevAttr::ACL_DEV_ATTR_VECTOR_CORE_NUM
 constexpr int64_t kMinRegionBytes = 32;           // engine write granularity; region sizes must be a multiple
+
+// The public topology enums are exported to Python with the HCOMM wire codes; fail the
+// build if the vendor headers ever disagree.
+static_assert(static_cast<int32_t>(CommProtocol::HCCS) == COMM_PROTOCOL_HCCS, "CommProtocol must mirror HCOMM");
+static_assert(static_cast<int32_t>(CommProtocol::ROCE) == COMM_PROTOCOL_ROCE, "CommProtocol must mirror HCOMM");
+static_assert(static_cast<int32_t>(CommProtocol::PCIE) == COMM_PROTOCOL_PCIE, "CommProtocol must mirror HCOMM");
+static_assert(static_cast<int32_t>(CommProtocol::SIO) == COMM_PROTOCOL_SIO, "CommProtocol must mirror HCOMM");
+static_assert(static_cast<int32_t>(CommProtocol::UB_CTP) == COMM_PROTOCOL_UB_CTP, "CommProtocol must mirror HCOMM");
+static_assert(static_cast<int32_t>(CommProtocol::UBC_TP) == COMM_PROTOCOL_UBC_TP, "CommProtocol must mirror HCOMM");
+static_assert(static_cast<int32_t>(CommProtocol::UB_MEM) == COMM_PROTOCOL_UB_MEM, "CommProtocol must mirror HCOMM");
+static_assert(static_cast<int32_t>(CommProtocol::UBOE) == COMM_PROTOCOL_UBOE, "CommProtocol must mirror HCOMM");
+static_assert(static_cast<int32_t>(CommProtocol::HCCS_ONLY) == COMM_PROTOCOL_HCCS_ONLY,
+              "CommProtocol must mirror HCOMM");
+static_assert(static_cast<int32_t>(CommProtocol::UB_RTP) == COMM_PROTOCOL_UB_RTP, "CommProtocol must mirror HCOMM");
+static_assert(static_cast<int32_t>(EndpointLocation::DEVICE) == ENDPOINT_LOC_TYPE_DEVICE,
+              "EndpointLocation must mirror HCOMM");
+static_assert(static_cast<int32_t>(EndpointLocation::HOST) == ENDPOINT_LOC_TYPE_HOST,
+              "EndpointLocation must mirror HCOMM");
+static_assert(static_cast<int32_t>(AddressType::IPV4) == COMM_ADDR_TYPE_IP_V4, "AddressType must mirror HCOMM");
+static_assert(static_cast<int32_t>(AddressType::IPV6) == COMM_ADDR_TYPE_IP_V6, "AddressType must mirror HCOMM");
+static_assert(static_cast<int32_t>(AddressType::ID) == COMM_ADDR_TYPE_ID, "AddressType must mirror HCOMM");
+static_assert(static_cast<int32_t>(AddressType::EID) == COMM_ADDR_TYPE_EID, "AddressType must mirror HCOMM");
 
 bool IsSameEndpoint(const EndpointDesc& lhs, const EndpointDesc& rhs)
 {
@@ -49,11 +72,14 @@ std::vector<CommLink> GetPeerLinks(void* comm, uint32_t netLayer, int32_t rank, 
     auto ret = HcommRankGraphGetLinks(comm, netLayer, static_cast<uint32_t>(rank), static_cast<uint32_t>(peer), &links,
                                       &numLinks);
     DIST_CHECK(ret == HCOMM_SUCCESS) << "HcclRankGraphGetLinks(peer " << peer << ") failed, ret " << ret;
+    if (links == nullptr || numLinks == 0) {
+        return {};
+    }
     return std::vector<CommLink>(links, links + numLinks);
 }
 
 std::vector<HcclChannelDesc> BuildPeerDescs(void* comm, uint32_t netLayer, int32_t rank, int32_t nrank,
-                                            CommProtocol protocol, const std::vector<HcclMemHandle>& memHandles)
+                                            ::CommProtocol protocol, const std::vector<HcclMemHandle>& memHandles)
 {
     std::vector<HcclChannelDesc> descs;
     descs.reserve(static_cast<size_t>(nrank - 1));
@@ -196,94 +222,65 @@ uint32_t SelectNetLayer(void* comm, int32_t layer)
     return static_cast<uint32_t>(layer);
 }
 
-// Tolerant variant of GetPeerLinks for topology dumps: a peer with no link on this layer
-// (e.g. a cross-server peer at layer 0) is reported by the caller instead of aborting.
-bool TryGetPeerLinks(void* comm, uint32_t netLayer, int32_t rank, int32_t peer, std::vector<CommLink>& links)
+std::vector<uint8_t> GetCommAddrBytes(const CommAddr& addr)
 {
-    CommLink* rawLinks = nullptr;
-    uint32_t numLinks = 0;
-    auto ret = HcommRankGraphGetLinks(comm, netLayer, static_cast<uint32_t>(rank), static_cast<uint32_t>(peer),
-                                      &rawLinks, &numLinks);
-    if (ret != HCOMM_SUCCESS) {
-        return false;
+    switch (addr.type) {
+        case COMM_ADDR_TYPE_IP_V4: {
+            const auto* bytes = reinterpret_cast<const uint8_t*>(&addr.addr);
+            return std::vector<uint8_t>(bytes, bytes + sizeof(addr.addr));
+        }
+        case COMM_ADDR_TYPE_IP_V6: {
+            const auto* bytes = reinterpret_cast<const uint8_t*>(&addr.addr6);
+            return std::vector<uint8_t>(bytes, bytes + sizeof(addr.addr6));
+        }
+        case COMM_ADDR_TYPE_EID:
+            return std::vector<uint8_t>(addr.eid, addr.eid + sizeof(addr.eid));
+        case COMM_ADDR_TYPE_ID: {
+            const auto* bytes = reinterpret_cast<const uint8_t*>(&addr.id);
+            return std::vector<uint8_t>(bytes, bytes + sizeof(addr.id));
+        }
+        default:
+            return {};
     }
-    links.assign(rawLinks, rawLinks + numLinks);
-    return true;
 }
 
-const char* TopoName(HCommTopo topo)
+Endpoint MakeTopologyEndpoint(const EndpointDesc& desc, int32_t rank)
 {
-    switch (topo) {
+    Endpoint endpoint;
+    endpoint.rank = rank;
+    endpoint.location = static_cast<EndpointLocation>(desc.loc.locType);
+
+    if (desc.loc.locType == ENDPOINT_LOC_TYPE_DEVICE && desc.loc.device.devPhyId != 0xFFFFFFFFU) {
+        endpoint.deviceId = static_cast<int64_t>(desc.loc.device.devPhyId);
+    }
+    endpoint.addressType = static_cast<AddressType>(desc.commAddr.type);
+    endpoint.address = GetCommAddrBytes(desc.commAddr);
+    return endpoint;
+}
+
+Link MakeTopologyLink(const CommLink& link, int32_t rank, int32_t peer)
+{
+    Link out;
+    out.src = MakeTopologyEndpoint(link.srcEndpointDesc, rank);
+    out.dst = MakeTopologyEndpoint(link.dstEndpointDesc, peer);
+    out.protocol = static_cast<CommProtocol>(link.linkAttr.linkProtocol);
+    out.hops = static_cast<int32_t>(link.linkAttr.hop);
+    return out;
+}
+
+// Map an HCOMM CommTopo value to the public type string.
+std::string TopologyTypeName(int32_t rawType)
+{
+    switch (rawType) {
         case HCOMM_TOPO_CLOS:
             return "CLOS";
         case HCOMM_TOPO_1DMESH:
-            return "1DMesh";
+            return "MESH";
         case HCOMM_TOPO_CUSTOM:
-            return "Custom";
+            return "CUSTOM";
         default:
-            return "Unknown";
+            return "UNKNOWN";
     }
-}
-
-const char* ProtocolName(CommProtocol protocol)
-{
-    switch (protocol) {
-        case COMM_PROTOCOL_ROCE:
-            return "ROCE";
-        case COMM_PROTOCOL_PCIE:
-            return "PCIE";
-        case COMM_PROTOCOL_UB_CTP:
-            return "UB_CTP";
-        case COMM_PROTOCOL_UBC_TP:
-            return "UBC_TP";
-        case COMM_PROTOCOL_UB_MEM:
-            return "UB_MEM";
-        case COMM_PROTOCOL_UBOE:
-            return "UBOE";
-        case COMM_PROTOCOL_UB_RTP:
-            return "UB_RTP";
-        default:
-            return "unknown";
-    }
-}
-
-std::string FormatCommAddr(const CommAddr& addr)
-{
-    char buf[INET6_ADDRSTRLEN] = {0};
-    switch (addr.type) {
-        case COMM_ADDR_TYPE_IP_V4:
-            if (inet_ntop(AF_INET, &addr.addr, buf, sizeof(buf)) != nullptr) {
-                return buf;
-            }
-            return "ipv4 ?";
-        case COMM_ADDR_TYPE_IP_V6:
-            if (inet_ntop(AF_INET6, &addr.addr6, buf, sizeof(buf)) != nullptr) {
-                return buf;
-            }
-            return "ipv6 ?";
-        case COMM_ADDR_TYPE_ID:
-            return "id " + std::to_string(addr.id);
-        case COMM_ADDR_TYPE_EID: {
-            std::ostringstream hex;
-            for (size_t i = 0; i < sizeof(addr.eid); ++i) {
-                hex << std::hex << std::setw(2) << std::setfill('0') << static_cast<int>(addr.eid[i]);
-            }
-            return "eid " + hex.str();
-        }
-        default:
-            return "addr ?";
-    }
-}
-
-std::string FormatLocDevice(const EndpointLoc& loc)
-{
-    if (loc.locType == ENDPOINT_LOC_TYPE_DEVICE) {
-        return std::to_string(loc.device.devPhyId);
-    }
-    if (loc.locType == ENDPOINT_LOC_TYPE_HOST) {
-        return "host " + std::to_string(loc.host.id);
-    }
-    return "?";
 }
 
 } // namespace
@@ -383,7 +380,7 @@ std::shared_ptr<WindowContext> CreateWindow(int32_t rank, int32_t nrank, int64_t
                                            layer);
 }
 
-std::string GetGroupTopology(const std::string& hcclGroupName, int32_t rank, int32_t nrank, int32_t layer)
+Topology GetTopology(const std::string& hcclGroupName, int32_t layer)
 {
     void* comm = nullptr;
     auto ret = HcommCommGetHandleWithName(hcclGroupName.c_str(), &comm);
@@ -391,71 +388,225 @@ std::string GetGroupTopology(const std::string& hcclGroupName, int32_t rank, int
     DIST_CHECK(comm != nullptr) << "GetGroupTopology: HCCL comm of group " << hcclGroupName
                                 << " unavailable (not a CANN build, libhccl not loaded, or no such comm)";
 
+    uint32_t rank = 0;
+    uint32_t rankSize = 0;
+    ret = HcommGetRankId(comm, &rank);
+    DIST_CHECK(ret == HCOMM_SUCCESS) << "HcclGetRankId failed, ret " << ret;
+    ret = HcommGetRankSize(comm, &rankSize);
+    DIST_CHECK(ret == HCOMM_SUCCESS) << "HcclGetRankSize failed, ret " << ret;
+    DIST_CHECK(rankSize > 0 && rank < rankSize) << "invalid rank " << rank << " / rank size " << rankSize;
+
     const auto layers = GetNetLayers(comm);
+    DIST_CHECK(layer >= -1) << "invalid net layer " << layer;
     DIST_CHECK(layer < 0 || std::find(layers.begin(), layers.end(), static_cast<uint32_t>(layer)) != layers.end())
         << "net layer " << layer << " not in rank graph of group " << hcclGroupName;
 
-    std::ostringstream out;
-    for (const auto l : layers) {
-        if (layer >= 0 && static_cast<uint32_t>(layer) != l) {
+    Topology topology;
+    topology.rank = static_cast<int32_t>(rank);
+    topology.rankSize = static_cast<int32_t>(rankSize);
+
+    for (const auto netLayer : layers) {
+        if (layer >= 0 && static_cast<uint32_t>(layer) != netLayer) {
             continue;
         }
-        HCommTopo topo = HCOMM_TOPO_RESERVED;
-        (void)HcommRankGraphGetTopoTypeByLayer(comm, l, &topo); // best-effort; "Unknown" on failure
 
-        // Ranks reachable from this rank at layer l (copy out immediately: library-managed
-        // list that repeated calls may invalidate). Falls back to the whole comm.
-        std::vector<uint32_t> peers;
+        NetworkLayer layerInfo;
+        layerInfo.id = static_cast<int32_t>(netLayer);
+
+        // Raw CommTopo values; mapped to the public strings once the links are known.
+        int32_t layerType = HCOMM_TOPO_RESERVED;
+        HCommTopo layerTopo = HCOMM_TOPO_RESERVED;
+        ret = HcommRankGraphGetTopoTypeByLayer(comm, netLayer, &layerTopo);
+        if (ret == HCOMM_SUCCESS) {
+            layerType = static_cast<int32_t>(layerTopo);
+        } else {
+            // Net types that CommTopo cannot express (e.g. MESH_2D) are reported as
+            // reserved by the vendor; anything else is a real failure.
+            DIST_CHECK(ret == HCOMM_E_PARA)
+                << "HcclRankGraphGetTopoTypeByLayer(layer " << netLayer << ") failed, ret " << ret;
+        }
+
+        // Ranks of this rank's group on the layer (copy out immediately: the vendor
+        // returns library-managed memory). Rank ids are comm-local; drop anything
+        // outside the comm in case a vendor reports world ranks for a subgroup.
         uint32_t* ranks = nullptr;
         uint32_t numRanks = 0;
-        if (HcommRankGraphGetRanksByLayer(comm, l, &ranks, &numRanks) == HCOMM_SUCCESS) {
-            peers.assign(ranks, ranks + numRanks);
-        } else {
-            peers.reserve(static_cast<size_t>(nrank));
-            for (int32_t r = 0; r < nrank; ++r) {
-                peers.push_back(static_cast<uint32_t>(r));
+        ret = HcommRankGraphGetRanksByLayer(comm, netLayer, &ranks, &numRanks);
+        DIST_CHECK(ret == HCOMM_SUCCESS) << "HcclRankGraphGetRanksByLayer(layer " << netLayer << ") failed, ret "
+                                         << ret;
+        for (uint32_t index = 0; index < numRanks; ++index) {
+            if (ranks[index] < rankSize) {
+                layerInfo.ranks.push_back(static_cast<int32_t>(ranks[index]));
+            } else {
+                DISTRIBUTED_LOGW("layer %u reports rank %u outside comm rank size %u; skipped", netLayer, ranks[index],
+                                 rankSize);
             }
         }
 
-        const std::string separator(88, '-');
-        out << "HCCL Topology\n" << separator << "\n";
-        out << "Local Rank   : " << rank << " / " << nrank << "\n";
-        out << "Network Layer: " << l << "\n";
-        out << "Topology     : " << TopoName(topo) << "\n";
-        out << "Reachable    : " << peers.size() << " / " << nrank << " ranks\n";
-        out << separator << "\n\n";
-
-        // Fixed-width columns (%-Ns): an address longer than its column simply extends it.
-        out << "Peer  Transport  Hops  LocalDevice  LocalAddress        RemoteDevice  RemoteAddress\n";
-        out << "----  ---------  ----  -----------  ------------------  ------------  ------------------\n";
-        std::vector<uint32_t> unlinked;
-        for (const auto peer : peers) {
-            // Only comm ranks can be queried; a rank id outside [0, nrank) means the vendor
-            // reported world ranks of a subgroup — query what maps, skip the rest.
-            if (static_cast<int32_t>(peer) == rank || peer >= static_cast<uint32_t>(nrank)) {
+        // Links originating from this rank to every peer of the layer. GetLinks returns
+        // success with an empty list when the pair has no path on the layer.
+        for (const auto peer : layerInfo.ranks) {
+            if (peer == topology.rank) {
                 continue;
             }
-            std::vector<CommLink> links;
-            if (!TryGetPeerLinks(comm, l, rank, static_cast<int32_t>(peer), links) || links.empty()) {
-                unlinked.push_back(peer);
-                continue;
-            }
+            const auto links = GetPeerLinks(comm, netLayer, topology.rank, peer);
             for (const auto& link : links) {
-                char row[512];
-                (void)snprintf(row, sizeof(row), "%-4s  %-9s  %-4s  %-11s  %-18s  %-12s  %s\n",
-                               std::to_string(peer).c_str(), ProtocolName(link.linkAttr.linkProtocol),
-                               std::to_string(static_cast<int>(link.linkAttr.hop)).c_str(),
-                               FormatLocDevice(link.srcEndpointDesc.loc).c_str(),
-                               FormatCommAddr(link.srcEndpointDesc.commAddr).c_str(),
-                               FormatLocDevice(link.dstEndpointDesc.loc).c_str(),
-                               FormatCommAddr(link.dstEndpointDesc.commAddr).c_str());
-                out << row;
+                layerInfo.links.push_back(MakeTopologyLink(link, topology.rank, peer));
             }
         }
-        for (const auto peer : unlinked) {
-            out << "peer " << peer << ": no link\n";
+
+        layerInfo.type = TopologyTypeName(layerType);
+
+        topology.layers.push_back(std::move(layerInfo));
+    }
+    return topology;
+}
+
+NetworkLayer Topology::GetLayer(int32_t layer) const
+{
+    for (const auto& item : layers) {
+        if (item.id == layer) {
+            return item;
         }
-        out << "\n";
+    }
+    throw std::invalid_argument("network layer " + std::to_string(layer) + " not in topology");
+}
+
+std::vector<Link> Topology::GetLinks(int32_t peer, int32_t layer, std::optional<CommProtocol> protocol) const
+{
+    if (peer < 0 || peer >= rankSize) {
+        throw std::invalid_argument("peer rank " + std::to_string(peer) + " out of range [0, " +
+                                    std::to_string(rankSize) + ")");
+    }
+    bool layerFound = layer == -1;
+    std::vector<Link> out;
+    for (const auto& netLayer : layers) {
+        if (layer != -1 && netLayer.id != layer) {
+            continue;
+        }
+        layerFound = true;
+        for (const auto& link : netLayer.links) {
+            if (link.dst.rank == peer && (!protocol.has_value() || link.protocol == *protocol)) {
+                out.push_back(link);
+            }
+        }
+    }
+    if (!layerFound) {
+        throw std::invalid_argument("network layer " + std::to_string(layer) + " not in topology");
+    }
+    return out;
+}
+
+namespace {
+const char* ProtocolName(CommProtocol protocol)
+{
+    switch (protocol) {
+        case CommProtocol::HCCS:
+            return "HCCS";
+        case CommProtocol::ROCE:
+            return "ROCE";
+        case CommProtocol::PCIE:
+            return "PCIE";
+        case CommProtocol::SIO:
+            return "SIO";
+        case CommProtocol::UB_CTP:
+            return "UB_CTP";
+        case CommProtocol::UBC_TP:
+            return "UBC_TP";
+        case CommProtocol::UB_MEM:
+            return "UB_MEM";
+        case CommProtocol::UBOE:
+            return "UBOE";
+        case CommProtocol::HCCS_ONLY:
+            return "HCCS_ONLY";
+        case CommProtocol::UB_RTP:
+            return "UB_RTP";
+        default:
+            return "UNKNOWN";
+    }
+}
+
+std::string FormatDevice(const Endpoint& endpoint)
+{
+    if (endpoint.location == EndpointLocation::DEVICE) {
+        return endpoint.deviceId < 0 ? "device ?" : std::to_string(endpoint.deviceId);
+    }
+    if (endpoint.location == EndpointLocation::HOST) {
+        return "host";
+    }
+    return "?";
+}
+
+std::string FormatAddress(const Endpoint& endpoint)
+{
+    if (endpoint.addressType == AddressType::IPV4 && endpoint.address.size() == 4) {
+        char text[INET_ADDRSTRLEN] = {};
+        if (inet_ntop(AF_INET, endpoint.address.data(), text, sizeof(text)) != nullptr) {
+            return text;
+        }
+    } else if (endpoint.addressType == AddressType::IPV6 && endpoint.address.size() == 16) {
+        char text[INET6_ADDRSTRLEN] = {};
+        if (inet_ntop(AF_INET6, endpoint.address.data(), text, sizeof(text)) != nullptr) {
+            return text;
+        }
+    } else if (endpoint.addressType == AddressType::ID && endpoint.address.size() == 4) {
+        uint32_t id = 0;
+        std::memcpy(&id, endpoint.address.data(), sizeof(id));
+        return "id " + std::to_string(id);
+    } else if (endpoint.addressType == AddressType::EID) {
+        std::ostringstream out;
+        out << "eid " << std::hex << std::setfill('0');
+        for (const auto byte : endpoint.address) {
+            out << std::setw(2) << static_cast<uint32_t>(byte);
+        }
+        return out.str();
+    }
+    return "addr ?";
+}
+} // namespace
+
+std::string Endpoint::ToString() const { return FormatAddress(*this); }
+
+std::string Topology::ToString() const
+{
+    const std::string separator(88, '-');
+    const auto add = [](std::vector<std::string>& lines, std::string line) { lines.push_back(std::move(line)); };
+
+    std::vector<std::string> lines;
+    add(lines, "HCCL Topology");
+    add(lines, separator);
+    add(lines, "Local Rank   : " + std::to_string(rank) + " / " + std::to_string(rankSize));
+    for (const auto& layer : layers) {
+        add(lines, "Network Layer: " + std::to_string(layer.id));
+        add(lines, "Topology     : " + layer.type);
+        add(lines,
+            "Reachable    : " + std::to_string(layer.ranks.size()) + " / " + std::to_string(rankSize) + " ranks");
+        add(lines, separator);
+        add(lines, "Peer  Transport  Hops  LocalDevice  LocalAddress        RemoteDevice  RemoteAddress");
+        std::set<int32_t> linkedPeers;
+        for (const auto& link : layer.links) {
+            std::ostringstream line;
+            line << std::left << std::setw(4) << link.dst.rank << "  " << std::setw(9) << ProtocolName(link.protocol)
+                 << "  " << std::setw(4) << link.hops << "  " << std::setw(11) << FormatDevice(link.src) << "  "
+                 << std::setw(18) << FormatAddress(link.src) << "  " << std::setw(12) << FormatDevice(link.dst) << "  "
+                 << FormatAddress(link.dst);
+            add(lines, line.str());
+            linkedPeers.insert(link.dst.rank);
+        }
+        for (const auto peer : layer.ranks) {
+            if (peer != rank && linkedPeers.count(peer) == 0) {
+                add(lines, "peer " + std::to_string(peer) + ": no link");
+            }
+        }
+        add(lines, "");
+    }
+
+    std::ostringstream out;
+    for (size_t index = 0; index < lines.size(); ++index) {
+        if (index != 0) {
+            out << "\n";
+        }
+        out << lines[index];
     }
     return out.str();
 }

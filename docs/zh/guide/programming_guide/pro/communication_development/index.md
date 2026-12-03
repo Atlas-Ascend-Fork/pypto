@@ -70,11 +70,11 @@ HCCL将通信域内rank间的连接关系建模为分层的rank graph，每一�
 
 | 层级 | 典型范围 | 典型拓扑 | 说明 |
 |---|---|---|---|
-| layer 0 | 服务器/节点内NPU互连 | 1DMesh、CLOS | 可包含多个拓扑实例，每个实例有自己的拓扑类型；通常每个服务器/节点一个实例。 |
+| layer 0 | 服务器/节点内NPU互连 | MESH | 通常每个服务器/节点组成一个分组，组内NPU可互达。 |
 | layer 1 | 服务器/节点间、超节点内互连 | CLOS网络 | 通常覆盖整个通信域，是该通信域的顶层网络。 |
 | layer 2及以上 | 更大规模集群 | 多级CLOS | 按实际组网分层。 |
 
-例如，2台服务器、每台3个NPU组成6 rank通信域时，layer 0可能有两个拓扑实例（每个3 rank，拓扑类型为1DMesh或CLOS），layer 1有一个拓扑实例（6 rank，拓扑类型为CLOS）。实际层级和拓扑类型以[pypto_pro.language.distribute.dump_topology()](../../../../api/pro_api/Communication-API/dump_topology.md)输出为准。
+例如，2台服务器、每台3个NPU组成6 rank通信域时，layer 0为服务器内的3 rank分组（拓扑类型为MESH），layer 1覆盖6 rank（拓扑类型为CLOS）。实际层级、可达rank及链路协议以[pypto_pro.language.distribute.get_topology()](../../../../api/pro_api/Communication-API/get_topology.md)返回的快照为准；调试时可直接打印快照（`str(topology)`）输出文本报告。每个链路都带有`CommProtocol`，可据此区分URMA可使用的UB链路与RoCE链路。
 
 [pypto_pro.language.distribute.create_window()](../../../../api/pro_api/Communication-API/create_window.md)的layer参数用于选择窗口通道使用的网络层级：-1自动选择最高层，0表示服务器/节点内，1表示服务器/节点间。窗口建链后，通道固定在该层拓扑上。
 

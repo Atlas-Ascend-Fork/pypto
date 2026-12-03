@@ -40,6 +40,10 @@ HcommResult HcommCommMemReg(HcommHandle comm, const char* memTag, const CommMem*
 
 HcommResult HcommRankGraphGetLayers(HcommHandle comm, uint32_t** netLayers, uint32_t* netLayerNum);
 
+HcommResult HcommGetRankId(HcommHandle comm, uint32_t* rank);
+
+HcommResult HcommGetRankSize(HcommHandle comm, uint32_t* rankSize);
+
 HcommResult HcommRankGraphGetLinks(HcommHandle comm, uint32_t netLayer, uint32_t srcRank, uint32_t dstRank,
                                    CommLink** links, uint32_t* linkNum);
 

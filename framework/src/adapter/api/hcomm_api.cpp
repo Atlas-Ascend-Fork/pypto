@@ -152,6 +152,30 @@ HcommResult HcommRankGraphGetLayers(HcommHandle comm, uint32_t** netLayers, uint
     return StubRankGraphGetLayers(comm, netLayers, netLayerNum);
 }
 
+HcommResult HcommGetRankId(HcommHandle comm, uint32_t* rank)
+{
+#if defined(BUILD_WITH_CANN)
+    void* func = AdapterManager::Instance().GetHcclAdapter().GetFunction(HcclFunc::GetRankId);
+    if (func != nullptr) {
+        HcclResult (*hcommFunc)(HcclComm, uint32_t*) = reinterpret_cast<HcclResult (*)(HcclComm, uint32_t*)>(func);
+        return static_cast<HcommResult>(hcommFunc(comm, rank));
+    }
+#endif
+    return StubGetRankId(comm, rank);
+}
+
+HcommResult HcommGetRankSize(HcommHandle comm, uint32_t* rankSize)
+{
+#if defined(BUILD_WITH_CANN)
+    void* func = AdapterManager::Instance().GetHcclAdapter().GetFunction(HcclFunc::GetRankSize);
+    if (func != nullptr) {
+        HcclResult (*hcommFunc)(HcclComm, uint32_t*) = reinterpret_cast<HcclResult (*)(HcclComm, uint32_t*)>(func);
+        return static_cast<HcommResult>(hcommFunc(comm, rankSize));
+    }
+#endif
+    return StubGetRankSize(comm, rankSize);
+}
+
 HcommResult HcommRankGraphGetLinks(HcommHandle comm, uint32_t netLayer, uint32_t srcRank, uint32_t dstRank,
                                    CommLink** links, uint32_t* linkNum)
 {

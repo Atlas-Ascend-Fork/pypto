@@ -36,7 +36,7 @@ pypto_pro.language.distribute.create_window(
 | group | 输入 | torch.distributed进程组，后端必须为hccl。窗口的rank和nrank取自该进程组，nrank必须满足2 ≤ nrank ≤ 256。 |
 | name | 输入 | 可选，窗口名称，同时作为区域标签前缀：屏障区域为"\<name>_barrier"，第i个业务区域为"\<name>_mem\<i>"；省略时使用HCCL通信域名作为前缀。同一通信域上的多个窗口必须使用不同的名称；同一窗口内区域名称不能重复，不同列表位置使用不同的_mem\<i>后缀。 |
 | memories | 输入 | 可选，业务内存列表，每项为`(tensor, protocol)`二元组。tensor必须是NPU设备上的连续Tensor；protocol为[pypto_pro.language.distribute.Protocol](basic_data_structures/Protocol.md)枚举值的按位或组合，具体成员与取值参见该文档。各区域按列表顺序注册；每个区域的大小为`tensor.numel() * tensor.element_size()`，必须大于0且为32字节的整数倍。省略时不注册业务内存，窗口只包含屏障区域。 |
-| layer | 输入 | HCCL网络层级。-1表示自动选择最高层，显式取值可通过[pypto_pro.language.distribute.dump_topology](dump_topology.md)查询。该参数在create_window内部建链时生效，非法层级会在本接口中报错。 |
+| layer | 输入 | HCCL网络层级。-1表示自动选择最高层，显式取值可通过[pypto_pro.language.distribute.get_topology](get_topology.md)查询（`topology.layers[i].id`）。该参数在create_window内部建链时生效，无效层级会在本接口中报错。 |
 
 ## 返回值说明
 

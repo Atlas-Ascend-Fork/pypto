@@ -37,6 +37,10 @@ HcommResult StubCommGetHandleWithName(const char* commName, HcommHandle* comm);
 
 HcommResult StubCommMemReg(HcommHandle comm, const char* memTag, const CommMem* mem, HcclMemHandle* memHandle);
 
+HcommResult StubGetRankId(HcommHandle comm, uint32_t* rank);
+
+HcommResult StubGetRankSize(HcommHandle comm, uint32_t* rankSize);
+
 HcommResult StubRankGraphGetLayers(HcommHandle comm, uint32_t** netLayers, uint32_t* netLayerNum);
 
 HcommResult StubRankGraphGetLinks(HcommHandle comm, uint32_t netLayer, uint32_t srcRank, uint32_t dstRank,

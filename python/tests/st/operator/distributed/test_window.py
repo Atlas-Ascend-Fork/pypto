@@ -89,9 +89,9 @@ def layer_worker(rank, nrank):
     torch.npu.set_device(rank)
     group = init_dist(rank, nrank)
 
-    # Explicit layer: take the first id dump_topology reports (0 = intra-server mesh).
-    topo = pld.dump_topology(group)
-    layer = int(topo.split("Network Layer: ")[1].split()[0])
+    # Explicit layer: take the first id get_topology reports (0 = intra-server mesh).
+    topo = pld.get_topology(group)
+    layer = topo.layers[0].id
     # Layer selection happens inside create_window (at connect), not at creation.
     win = pld.create_window(group, name="layer_probe", layer=layer)
     assert f"layer {layer}" in str(win), f"[rank {rank}] window not built on layer {layer}:\n{win}"

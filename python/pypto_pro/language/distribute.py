@@ -20,7 +20,7 @@ if TYPE_CHECKING:
 
 __all__ = [
     "create_window",
-    "dump_topology",
+    "get_topology",
     "barrier",
     "channel",
     "buffer_channel",
@@ -33,6 +33,13 @@ __all__ = [
     "Protocol",
     "UrmaOption",
     "ReduceOp",
+    "Topology",
+    "NetworkLayer",
+    "Link",
+    "Endpoint",
+    "CommProtocol",
+    "EndpointLocation",
+    "AddressType",
 ]
 
 Window = pypto_impl.dist.Window
@@ -46,6 +53,14 @@ def _close_window(win):
 
 
 setattr(Window, "close", _close_window)
+
+Topology = pypto_impl.dist.Topology
+NetworkLayer = pypto_impl.dist.NetworkLayer
+Link = pypto_impl.dist.Link
+Endpoint = pypto_impl.dist.Endpoint
+CommProtocol = pypto_impl.dist.CommProtocol
+EndpointLocation = pypto_impl.dist.EndpointLocation
+AddressType = pypto_impl.dist.AddressType
 
 
 class ReduceOp(enum.IntEnum):
@@ -583,7 +598,7 @@ def create_window(group: "dist.ProcessGroup", name=None, memories=None, layer: i
         memories: optional iterable of ``(tensor, protocol)`` pairs; ``tensor`` must be a
             contiguous NPU tensor and ``protocol`` selects the engine plane(s).
         layer: HCCL net layer for the window's channels; ``-1`` auto-selects the top
-            layer, explicit ids are listed by :func:`dump_topology`.
+            layer, explicit ids are listed by :func:`get_topology`.
 
     Returns:
         :class:`Window`: connected and ready for kernel launches.
@@ -621,17 +636,14 @@ def create_window(group: "dist.ProcessGroup", name=None, memories=None, layer: i
     return win
 
 
-def dump_topology(group: "dist.ProcessGroup", layer: int = -1) -> str:
-    """Dump the communication topology of ``group`` (host-side; not a collective).
-
-    Queries the HCCL rank graph of the group's comm: per net layer the interconnect
-    topology (e.g. ``1DMesh`` intra-server, ``CLOS`` inter-server), the ranks reachable
-    from this rank on that layer, and the physical links to every peer (protocol, hop
-    count, endpoint addresses).
+def get_topology(group: "dist.ProcessGroup", layer: int = -1) -> Topology:
+    """Query the rank-graph topology of ``group`` (host-side; not a collective).
 
     Args:
         group: ``torch.distributed`` process group with the ``hccl`` backend.
-        layer: dump only this net layer (e.g. ``0`` for the intra-server mesh, ``1``
-            for the inter-server network); ``-1`` (default) dumps every layer.
+        layer: query only this net layer; ``-1`` (default) queries every layer.
+
+    Raises:
+        RuntimeError: the HCOMM query failed or ``layer`` is not in the rank graph.
     """
-    return pypto_impl.dist.dump_topology(_get_hccl_name(group), group.rank(), group.size(), layer)
+    return pypto_impl.dist.get_topology(_get_hccl_name(group), layer)
