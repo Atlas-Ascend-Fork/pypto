@@ -484,9 +484,9 @@ std::string CodeGenOpNPU::GenUnaryOpWithTmpBuff() const
 
     if (opCode == Opcode::OP_SIGN || opCode == Opcode::OP_SIGNBIT || opCode == Opcode::OP_SINH ||
         opCode == Opcode::OP_COSH || opCode == Opcode::OP_TANH || opCode == Opcode::OP_ASIN ||
-        opCode == Opcode::OP_ACOS || opCode == Opcode::OP_TAN || opCode == Opcode::OP_ASINH ||
-        opCode == Opcode::OP_ACOSH || opCode == Opcode::OP_ATANH || opCode == Opcode::OP_ISFINITE ||
-        opCode == Opcode::OP_LOG1P || opCode == Opcode::OP_ISNAN) {
+        opCode == Opcode::OP_ACOS || opCode == Opcode::OP_ASINH || opCode == Opcode::OP_ACOSH ||
+        opCode == Opcode::OP_ATANH || opCode == Opcode::OP_ISFINITE || opCode == Opcode::OP_LOG1P ||
+        opCode == Opcode::OP_ISNAN) {
         return PrintUnaryWithTmpTileTensor();
     }
 
@@ -498,9 +498,8 @@ std::string CodeGenOpNPU::GenUnaryOpWithTmpBuff() const
         return PrintRound();
     }
 
-    if (opCode == Opcode::OP_EXPM1 || opCode == Opcode::OP_SIN || opCode == Opcode::OP_COS ||
-        opCode == Opcode::OP_ERF || opCode == Opcode::OP_ERFC || opCode == Opcode::OP_ATAN ||
-        opCode == Opcode::OP_DIGAMMA) {
+    if (opCode == Opcode::OP_EXPM1 || opCode == Opcode::OP_COS || opCode == Opcode::OP_ERF ||
+        opCode == Opcode::OP_ERFC || opCode == Opcode::OP_ATAN || opCode == Opcode::OP_DIGAMMA) {
         return PrintUnaryOpWithTmpBuff();
     }
 

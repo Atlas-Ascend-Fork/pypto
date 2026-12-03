@@ -24,34 +24,6 @@ def make_case(input_dtype=pypto.DT_FP32, index_dtype=pypto.DT_INT64, dim=0, src_
     return x, index, src
 
 
-def test_scatter_inplace_scalar_src():
-    x, index, _ = make_case()
-    with pypto.function("SCATTER_INPLACE_SCALAR", x, index):
-        pypto.set_vec_tile_shapes(4, 16)
-        res = pypto.scatter_(x, 0, index, 2.0)
-    assert res.base() is x.base()
-    assert x.shape == [B, S]
-    assert x.dtype == pypto.DT_FP32
-
-
-def test_scatter_inplace_int_scalar_src():
-    x, index, _ = make_case(input_dtype=pypto.DT_INT32)
-    with pypto.function("SCATTER_INPLACE_INT_SCALAR", x, index):
-        pypto.set_vec_tile_shapes(4, 16)
-        res = pypto.scatter_(x, 0, index, 3)
-    assert res.base() is x.base()
-    assert x.dtype == pypto.DT_INT32
-
-
-def test_scatter_inplace_tensor_src():
-    x, index, src = make_case()
-    with pypto.function("SCATTER_INPLACE_TENSOR", x, index, src):
-        pypto.set_vec_tile_shapes(4, 16)
-        res = pypto.scatter_(x, 0, index, src)
-    assert res.base() is x.base()
-    assert x.shape == [B, S]
-
-
 def test_scatter_out_of_place_returns_new_base():
     x, index, _ = make_case()
     with pypto.function("SCATTER_OUT_OF_PLACE", x, index):

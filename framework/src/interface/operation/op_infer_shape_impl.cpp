@@ -294,6 +294,10 @@ REGISTER_INFER_SHAPE_FUNC(OP_DIVMOD, Opcode::OP_DIVMOD, DivModInferShapeFunc);
 template <int64_t TailScale>
 void InferShapeWithTailScaleFunc(Operation* op, std::vector<std::vector<SymbolicScalar>>& outValidShapes)
 {
+    if (op->GetOOperands().size() == 1) {
+        ElewiseInferFunc(op, outValidShapes);
+        return;
+    }
     auto inputValidShape = op->GetIOperands()[0]->GetDynValidShape();
     if (inputValidShape.empty()) {
         return;
@@ -302,11 +306,24 @@ void InferShapeWithTailScaleFunc(Operation* op, std::vector<std::vector<Symbolic
     outValidShapes.emplace_back(inputValidShape);
     outValidShapes.emplace_back(std::vector<SymbolicScalar>{inputValidShape[ndim - 1] * TailScale});
 }
-REGISTER_INFER_SHAPE_FUNC(OP_SINH, Opcode::OP_SINH, InferShapeWithTailScaleFunc<NUM_VALUE_4>);
+void SinhInferShapeFunc(Operation* op, std::vector<std::vector<SymbolicScalar>>& outValidShapes)
+{
+    const auto arch = Platform::Instance().GetSoc().GetNPUArch();
+    if (arch == NPUArch::DAV_3510 || arch == NPUArch::DAV_9201) {
+        ElewiseInferFunc(op, outValidShapes);
+        if (op->GetOOperands().size() > 1) {
+            outValidShapes[1] = SymbolicScalar::FromConcrete(op->GetOutputOperand(1)->GetShape());
+        }
+        return;
+    }
+    InferShapeWithTailScaleFunc<NUM_VALUE_4>(op, outValidShapes);
+}
+REGISTER_INFER_SHAPE_FUNC(OP_SINH, Opcode::OP_SINH, SinhInferShapeFunc);
 REGISTER_INFER_SHAPE_FUNC(OP_COSH, Opcode::OP_COSH, InferShapeWithTailScaleFunc<1>);
-REGISTER_INFER_SHAPE_FUNC(OP_TAN, Opcode::OP_TAN, InferShapeWithTailScaleFunc<NUM_VALUE_7>);
 REGISTER_INFER_SHAPE_FUNC(OP_ASINH, Opcode::OP_ASINH, InferShapeWithTailScaleFunc<NUM_VALUE_4>);
 REGISTER_INFER_SHAPE_FUNC(OP_ACOSH, Opcode::OP_ACOSH, InferShapeWithTailScaleFunc<NUM_VALUE_3>);
+
+REGISTER_INFER_SHAPE_FUNC(OP_TAN, Opcode::OP_TAN, InferShapeWithTailScaleFunc<NUM_VALUE_7>);
 
 void AsinAcosInferShapeFunc(Operation* op, std::vector<std::vector<SymbolicScalar>>& outValidShapes)
 {
