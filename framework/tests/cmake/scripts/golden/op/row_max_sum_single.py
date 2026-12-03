@@ -54,8 +54,7 @@ def reduce_sum(x, axis=-1):
 
 def golden_generator(dir_path, case_name, x_shape, dtype, reduce_axis=-1, reduce_type="Max"):
     x_shape_dir_path = Path(dir_path, '_'.join([str(i) for i in x_shape]))
-    if not os.path.exists(x_shape_dir_path):
-        os.makedirs(x_shape_dir_path)
+    os.makedirs(x_shape_dir_path, exist_ok=True)
 
     x_path = Path(x_shape_dir_path, "x.bin")
     out_path = Path(x_shape_dir_path, f"{reduce_type.lower()}_res.bin")
