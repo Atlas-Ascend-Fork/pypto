@@ -26,3 +26,16 @@ def test_from_torch():
 
     a_pto_default = pypto.from_torch(a_data)
     assert a_pto_default.dtype == pypto.DT_INT32
+
+
+def test_from_torch_scalar_can_register_as_verify_golden():
+    scalar = torch.tensor(2.0)
+
+    pto_scalar = pypto.from_torch(scalar)
+    assert pto_scalar.shape == [1]
+    assert pto_scalar.ori_shape == [1]
+
+    try:
+        pypto.set_verify_golden_data(goldens=[scalar])
+    finally:
+        pypto.runtime._pto_verify_datas.reset()

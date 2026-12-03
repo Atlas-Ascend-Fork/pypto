@@ -154,6 +154,7 @@ def from_torch(
             data_ptr=tensor.data_ptr(),
             format=tensor_format,
             device=tensor.device,
+            ori_shape=[1],
         )
     dyn_shape = list(tensor.shape)
     if tensor_format == TileOpFormat.TILEOP_NZ:
