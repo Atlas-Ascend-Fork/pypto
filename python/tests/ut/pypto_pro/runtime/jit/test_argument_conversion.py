@@ -63,11 +63,13 @@ torch = importlib.import_module("torch")
 
 
 @pytest.fixture(autouse=True)
-def _mock_torch():
+def _mock_torch(monkeypatch):
     """Inject mock torch into sys.modules for the duration of each test only."""
     _jit_mod = importlib.import_module("pypto_pro.runtime.jit")
     _torch_mock.npu.get_stream_limit.reset_mock(side_effect=True, return_value=True)
     _torch_mock.npu.get_stream_limit.side_effect = AssertionError("The native launcher owns resource queries")
+    torch_npu = SimpleNamespace(_C=SimpleNamespace(_npu_getCurrentRawStream=MagicMock()))
+    monkeypatch.setitem(sys.modules, "torch_npu", torch_npu)
 
     _saved_torch = sys.modules.get("torch")
     _saved_npu = sys.modules.get("torch.npu")
@@ -783,28 +785,34 @@ def test_packed_dyn_dim_mismatch_with_unpacked_param(launch):
         launch(specs, args)
 
 
-def test_cached_launch_passes_actual_stream_without_python_query(monkeypatch):
+@pytest.mark.parametrize("simt_kernel", [False, True], ids=["simd", "simt"])
+def test_cached_launch_passes_actual_stream_without_python_query(monkeypatch, simt_kernel):
     """Binding and cached launches must use the native topology without consulting Python compile configuration."""
     lib = _FakeLib()
     monkeypatch.setattr(_jit, "ctypes", _CtypesProxy(lib))
     config_lookup = MagicMock(side_effect=AssertionError("Core usage belongs only in generated C++"))
     monkeypatch.setattr(_jit, "get_jit_compile_config", config_lookup)
-    streams = [MagicMock(), MagicMock(), _FAKE_STREAM]
-    _torch_mock.npu.current_stream.side_effect = streams[:2]
+    streams = [SimpleNamespace(_as_parameter_=handle) for handle in (0x1234, 0x5678, 0x9ABC)]
+    current_stream = MagicMock(side_effect=streams[:2])
+    current_device = MagicMock(side_effect=[0, 1])
+    raw_stream = MagicMock(side_effect=[s._as_parameter_ for s in streams[:2]])
+    monkeypatch.setattr(sys.modules["torch_npu"]._C, "_npu_getCurrentRawStream", raw_stream)
+    monkeypatch.setattr(_torch_mock.npu, "current_stream", current_stream)
+    monkeypatch.setattr(_torch_mock.npu, "current_device", current_device)
     target = _jit.KernelTarget("test-compiled-target", 1, 1, True)
-    compiled = CompiledKernel(lib_path="<fake>", param_specs=[], target=target)
-    try:
-        _jit._launch(compiled, (), 12, None)
-        entry = compiled.entry
-        _jit._launch(compiled, (), 12, None)
-        _jit._launch(compiled, (), 12, streams[2])
-        assert compiled.entry is entry
-        assert [call[0] for call in lib.call_kernel.calls] == [12, 12, 12]
-        assert [call[1] for call in lib.call_kernel.calls] == [s._as_parameter_ for s in streams]
-        _torch_mock.npu.get_stream_limit.assert_not_called()
-        config_lookup.assert_not_called()
-    finally:
-        _torch_mock.npu.current_stream.side_effect = None
+    compiled = CompiledKernel(lib_path="<fake>", param_specs=[], target=target, simt_kernel=simt_kernel)
+    launch_config = ((12, 2, 1), (32, 1, 1)) if simt_kernel else 12
+    geometry = (12, 2, 1, 32, 1, 1) if simt_kernel else (12,)
+    _jit._launch(compiled, (), launch_config, None)
+    entry = compiled.entry
+    _jit._launch(compiled, (), launch_config, None)
+    _jit._launch(compiled, (), launch_config, streams[2])
+    assert compiled.entry is entry
+    assert lib.call_kernel.calls == [(*geometry, s._as_parameter_) for s in streams]
+    assert [call.args for call in raw_stream.call_args_list] == [(0,), (1,)]
+    current_stream.assert_not_called()
+    _torch_mock.npu.get_stream_limit.assert_not_called()
+    config_lookup.assert_not_called()
 
 
 def test_registered_dump_schema_removes_per_launch_snapshot(monkeypatch):

@@ -812,6 +812,11 @@ def _build_launch_entry(compiled: "CompiledKernel"):
         logger.exception("Failed to register exception-dump schema for %s", compiled.kernel_name)
         dump_size_indices = None
 
+    from torch_npu import _C
+
+    # Cache the regular (non-NoWait) accessor, not the stream handle.
+    get_raw_stream = _C._npu_getCurrentRawStream
+
     def entry(args: tuple, launch_config, stream):
         nonlocal dump_size_indices
         # Keep the packed Tiling tensor in this args tuple so exception-dump can
@@ -821,10 +826,13 @@ def _build_launch_entry(compiled: "CompiledKernel"):
         abi_args = _pack_launch_args(plan, args, window_cls)
 
         if stream is None:
-            stream = torch.npu.current_stream()
+            stream_handle = get_raw_stream(torch.npu.current_device())
+        else:
+            stream_handle = stream._as_parameter_
+
         if simt_kernel:
             grid, thread_block = launch_config
-            call_kernel(*grid, *thread_block, stream._as_parameter_, *abi_args)
+            call_kernel(*grid, *thread_block, stream_handle, *abi_args)
             return
 
         block_dim = launch_config
@@ -850,7 +858,7 @@ def _build_launch_entry(compiled: "CompiledKernel"):
                 dump_size_indices = None
         # Resolve limits and launch in one C call, avoiding two torch_npu C-extension
         # calls and Python dict/loop work. Errors return before any device launch.
-        actual_block_dim = call_kernel(block_dim, stream._as_parameter_, *abi_args)
+        actual_block_dim = call_kernel(block_dim, stream_handle, *abi_args)
         if actual_block_dim < 0:
             raise RuntimeFailure(_launch_error_message(actual_block_dim, block_dim, compiled))
         # The capture probe only feeds these two log lines; skip it when neither can emit.
@@ -3000,16 +3008,54 @@ class _TileJitKernel:
         return self._shape_signature_spec.bind_static_shapes(static_shapes)
 
     def _static_dim_slots(self):
-        """Parameters carrying a StaticDim/StaticTail, i.e. the only ones whose runtime
-        shape can contribute to ``static_signature``. Computed once; empty for a kernel
-        declared entirely with ``pl.DYNAMIC`` and fixed dims, which lets _ensure_compiled
-        skip binding the signature altogether."""
+        """Cache parameter index, rank, STATIC axes, tail start and storage packing.
+
+        Only STATIC/ellipsis dimensions contribute to the compiled-cache key. Fixed
+        and dynamic dimensions are still checked by the launch entry on cache hits.
+        """
         slots = self._static_dim_slots_cache
         if slots is None:
-            slots = self._static_dim_slots_cache = tuple(
-                t.parameter_index for t in self._shape_signature_spec.tensors if t.requires_binding
-            )
+            from pypto_pro.runtime.shape_policy import StaticDim
+
+            slots = []
+            for tensor in self._shape_signature_spec.tensors:
+                if not tensor.requires_binding:
+                    continue
+                rank = len(tensor.dimensions) - int(tensor.has_ellipsis)
+                axes = tuple(axis for axis, dim in enumerate(tensor.dimensions) if isinstance(dim, StaticDim))
+                pack = _pack_factor(tensor.dtype)
+                slots.append((tensor.parameter_index, rank, axes, rank if tensor.has_ellipsis else None, pack))
+            slots = self._static_dim_slots_cache = tuple(slots)
         return slots
+
+    def _runtime_static_signature(self, args: tuple) -> tuple[tuple[int, int, int], ...]:
+        """Extract a cache key from normalized arguments without binding.
+
+        Check the tensors needed for the key once positional arguments are normalized.
+        Positivity is checked by full binding on misses and entry on hits.
+        """
+        slots = self._static_dim_slots()
+        if not slots:
+            return ()
+        signature = []
+        for index, rank, axes, tail, pack in slots:
+            arg = args[index]
+            if not isinstance(arg, torch.Tensor):
+                raise InvalidType(f"arg[{index}] expected torch.Tensor, got {type(arg).__name__}")
+            shape = arg.shape
+            ndim = len(shape)
+            if ndim != rank and (tail is None or ndim < rank):
+                expected = str(rank) if tail is None else f"at least {rank}"
+                raise InvalidType(f"arg[{index}] rank mismatch: expected {expected}, got {ndim}")
+            # Use logical element counts for the packed last axis, as the binder does.
+            if pack != 1 and ndim:
+                shape = tuple(shape[:-1]) + (shape[-1] * pack,)
+            for axis in axes:
+                signature.append((index, axis, shape[axis]))
+            if tail is not None:
+                for axis in range(tail, ndim):
+                    signature.append((index, axis, shape[axis]))
+        return tuple(signature)
 
     def _resolve_spec_identity(self, concrete_key, dtype_key):
         """Pack the specialization half of the cache key.
@@ -3045,17 +3091,9 @@ class _TileJitKernel:
             spec = self._resolve_spec_identity(concrete_key, dtype_key)
         tilingkey_packed, _, _, dtype_hash = spec
 
-        # A cache hit needs only the key, so binding the full signature -- an
-        # inspect.Signature.bind call plus a BoundDimension per declared dimension -- is
-        # deferred to the miss path, where codegen actually consumes it.
-        if not self._static_dim_slots():
-            # No parameter carries a StaticDim/StaticTail, so no dimension can ever be
-            # marked static and the signature is provably empty for every launch.
-            bound_signature = None
-            static_signature = ()
-        else:
-            bound_signature = self._bind_runtime_args(args)
-            static_signature = bound_signature.static_signature
+        # Hits need only STATIC values, not Signature.bind or BoundDimension objects.
+        # Full binding remains authoritative on misses.
+        static_signature = self._runtime_static_signature(args)
 
         # Unified recompile decision: every kernel type keys the per-instance
         # signature cache (AICPU's tilingkey/datatype are rejected at decoration,
@@ -3068,8 +3106,7 @@ class _TileJitKernel:
             # per launch only duplicates the same TypeError.
             return cached
 
-        if bound_signature is None:
-            bound_signature = self._bind_runtime_args(args)
+        bound_signature = self._bind_runtime_args(args)
         return self._compile_variant(concrete_key, spec, bound_signature)
 
     def _compile_for_key(self, concrete_key: dict | None = None, dtype_key: dict | None = None):
