@@ -372,7 +372,7 @@ void HostMachine::CompileThreadFunc()
 
 void HostMachine::PushFinishQueue(std::unique_ptr<MachineTask> task)
 {
-    COMPILER_LOGI("Stashed function idx:%d finish compile. \n", task->GetFunctionIndex());
+    COMPILER_LOGI("Stashed function idx:%d finished compilation.", task->GetFunctionIndex());
     finishQueue_.Push(std::move(task));
 }
 

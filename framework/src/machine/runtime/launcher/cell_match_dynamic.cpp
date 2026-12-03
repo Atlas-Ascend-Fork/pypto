@@ -203,10 +203,10 @@ void ValidateDynamicCellMatchTableMemBudget(const DyndevFunctionAttribute& dynAt
         const auto* desc = reinterpret_cast<const DevCellMatchTableDesc*>(cfgBytes + launchMeta.descOffset);
         const uint64_t cellMatchStride0 = desc->stride.dimStride[0];
         if (cellMatchStride0 > static_cast<uint64_t>(MAX_CELLMATCHSSTRIDE)) {
-            MACHINE_LOGD("Cell-match table exceeds limit: cell_shape=%s cellMatchStride=%s table_entries=%lu limit=%lu",
-                         DumpShape(desc->cellShape).c_str(), DumpStride(desc->stride).c_str(),
-                         static_cast<unsigned long>(cellMatchStride0),
-                         static_cast<unsigned long>(MAX_CELLMATCHSSTRIDE));
+            MACHINE_LOGD(
+                "Cell-match table exceeds limit: cell_shape=%s cellMatchStride=%s cellMatchStride0=%lu limit=%lu",
+                DumpShape(desc->cellShape).c_str(), DumpStride(desc->stride).c_str(),
+                static_cast<unsigned long>(cellMatchStride0), static_cast<unsigned long>(MAX_CELLMATCHSSTRIDE));
             MACHINE_LOGE(ProgEncodeErr::ASSEMBLE_STITCH_MEMORY_EXCESS,
                          "Excessive memory consumption due to insufficient tile shapes. "
                          "Consider increasing tile shapes (e.g. set_vec_tile_shapes).");

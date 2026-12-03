@@ -61,7 +61,7 @@ public:
     void SetDevSchedSyncMode(uint8_t devScheSyncMode)
     {
         devScheSyncMode_ = devScheSyncMode;
-        DEV_INFO("Current front set devSchedSynMode is %s", devScheSyncMode == 1 ? "SynMode" : "AsyncMode");
+        DEV_INFO("Frontend devScheSyncMode is %s", devScheSyncMode == 1 ? "SyncMode" : "AsyncMode");
     }
 
     int RunThread(int threadIdx, DevStartArgs* devStartArgs, DeviceArgs* args, int schedIdx, int arbitratedScheNum)
@@ -190,7 +190,8 @@ struct DynMachineManager {
         }
         reservedCnt_.store(cnt, std::memory_order_release);
         aicpuSetReservedCpuCnt_(kAicpuReservedPyptoType, cnt);
-        DEV_VERBOSE_DEBUG("AicpuSetReservedCpuCnt(type=%u, %u)", static_cast<unsigned>(kAicpuReservedPyptoType), cnt);
+        DEV_VERBOSE_DEBUG("AicpuSetReservedCpuCnt mode=absolute type=%u reservedCnt=%u",
+                          static_cast<unsigned>(kAicpuReservedPyptoType), cnt);
     }
 
     void SetAicpuReservedCpuCntWithDelta(int32_t delta)
@@ -205,8 +206,8 @@ struct DynMachineManager {
         reservedCnt_.fetch_add(static_cast<uint32_t>(delta), std::memory_order_acq_rel);
         const uint32_t newCnt = reservedCnt_.load(std::memory_order_acquire);
         aicpuSetReservedCpuCnt_(kAicpuReservedPyptoType, newCnt);
-        DEV_VERBOSE_DEBUG("AicpuSetReservedCpuCnt(type=%u, %u)", static_cast<unsigned>(kAicpuReservedPyptoType),
-                          newCnt);
+        DEV_VERBOSE_DEBUG("AicpuSetReservedCpuCnt mode=delta type=%u delta=%d reservedCnt=%u",
+                          static_cast<unsigned>(kAicpuReservedPyptoType), delta, newCnt);
     }
 
     void SignalReg(const sig_act_f sigAct)
@@ -547,7 +548,7 @@ struct DynMachineManager {
                 return EntrySplittedStreamSche(kargs, entry);
                 break;
             default:
-                DEV_ERROR(DevCommonErr::PARAM_INVALID, "#dev.entry.invalid_mode: Invalid run mode: %d\n",
+                DEV_ERROR(DevCommonErr::PARAM_INVALID, "#dev.entry.invalid_mode: Invalid run mode: %d",
                           (int)kargs->parameter.runMode);
                 break;
         }

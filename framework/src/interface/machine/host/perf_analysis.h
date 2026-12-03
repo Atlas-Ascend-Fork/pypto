@@ -16,6 +16,8 @@
 #include <cstdint>
 #include <string>
 
+#include "tilefwk/pypto_fwk_log.h"
+
 namespace npu::tile_fwk {
 
 #define TRACEPHASE_LIST                      \
@@ -339,7 +341,8 @@ public:
             if (fileStream.is_open()) {
                 output = &fileStream;
             } else {
-                std::cerr << "Failed to open file: " << filename << ", outputting to console instead." << std::endl;
+                COMPILER_LOGW("Failed to open performance report file [%s], writing the report to the console instead",
+                              filename.c_str());
             }
         }
 

@@ -75,11 +75,13 @@ int32_t HostProf::HostProfInit(uint32_t type, void* data, uint32_t len)
         return -1;
     }
     if (type != static_cast<uint32_t>(RtProfCtrlType::SWITCH)) {
-        MACHINE_LOGW("Prof type [%u] is invalid", type);
+        MACHINE_LOGW("Prof type [%u] is invalid, expected %u (SWITCH)", type,
+                     static_cast<uint32_t>(RtProfCtrlType::SWITCH));
         return -1;
     }
     if (len < sizeof(MspfCommandHandle)) {
-        MACHINE_LOGW("Prof CommandHandle len [%u] is invalid", len);
+        MACHINE_LOGW("Prof CommandHandle len [%u] is invalid, expected at least %zu bytes", len,
+                     sizeof(MspfCommandHandle));
         return -1;
     }
     MspfCommandHandle* hostProfHandleConfig = reinterpret_cast<MspfCommandHandle*>(data);
@@ -224,7 +226,6 @@ void HostProf::PackTensorInfo(MspfTensorInfo* profTensorData, const uint32_t gro
     for (size_t j = shapeLen; j < MSPF_GE_TENSOR_DATA_SHAPE_LEN; j++) {
         profTensorData->tensorData[modId].shape[j] = 0;
     }
-    iOtensorInfo << "\n";
     MACHINE_LOGD("tensorInfo %s", iOtensorInfo.str().c_str());
 }
 

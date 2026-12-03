@@ -442,5 +442,20 @@ TEST_F(TestExprBatchGenerator, CollectGetInputCseFiltersNonFixedArgs)
     EXPECT_EQ(cse.ordered[0].second.find("sym_foo"), std::string::npos);
 }
 
+// Output files that cannot be opened must report the failing path and raise an assertion.
+TEST_F(TestExprBatchGenerator, UnwritableOutputDirReportsFileAndThrows)
+{
+    const std::string badDir = testDir_ + "/missing_dir";
+    ExprBatchGenerator generator(badDir, 1, 100);
+    std::ostringstream oss;
+    std::vector<std::string> exprSrcFiles;
+
+    EXPECT_ANY_THROW(generator.HeaderFileEnd(oss));
+    EXPECT_ANY_THROW(generator.GenerateLinkScript());
+
+    generator.dumpEnabled_ = true;
+    EXPECT_ANY_THROW(generator.GenerateBatchFile(nullptr, oss, oss, "ut_expr", {}, exprSrcFiles, 0, 1));
+}
+
 } // namespace test
 } // namespace npu::tile_fwk

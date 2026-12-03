@@ -277,7 +277,7 @@ int32_t DeviceTrace::ConnectTraceD2H(void* targ)
             DEV_WARN("Create pypto event trace failed");
             return static_cast<int32_t>(DevCommonErr::LOAD_LIBRARY_FAILED);
         }
-        DEV_INFO("Create pypto eventHandle_ successful");
+        DEV_DEBUG("Created pypto event handle, index=%d.", i);
         eventHandleArry_[i] = eventHandle;
     }
     return 0;
@@ -312,7 +312,8 @@ TraHandle DeviceTrace::CreateTraceHandle()
         pyptoHandleArray_[threadIdx] = pyptoHandle;
     } else {
         pyptoHandle = -1;
-        DEV_WARN("Create pypto trace failed because aicpu count exceeds %d", MAX_AICPU_NUM);
+        DEV_WARN("Cannot create pypto trace for thread index %d, expected index in [0, %d).",
+                 static_cast<int>(threadIdx), MAX_AICPU_NUM);
         return pyptoHandle;
     }
     DEV_INFO("Create pypto trace Handle successful");

@@ -90,7 +90,7 @@ inline void EstablishDependenciesWithType(uint64_t cellMemBase, uint64_t* cellMa
                                              slotIdx);
 
         DEV_VERBOSE_DEBUG("Stitch dependency: (%u!%u) -> (%zu!%u), cellopType=%u, cellopCount=%u, "
-                          "slotIdx=%d, opTagid=%x, curOpTagid=%lx",
+                          "slotIdx=%d, opTagid=%x, curOpTagid=%lx, path=typed",
                           funcIdx, opIdx, devCurrIdx, operationIdx, opType, opCount, slotIdx,
                           static_cast<uint32_t>(opId >> CELL_MATCH_META_TAGID_SHIFT32), tagId);
     }
@@ -191,7 +191,7 @@ inline void CellMatchStitchOverlappingNormalWrites(uint64_t cellMemBase, uint64_
                                              slotIdx);
 
         DEV_VERBOSE_DEBUG("Stitch dependency: (%u!%u) -> (%zu!%u), cellopType=%u, cellopCount=%u, "
-                          "slotIdx=%d, opTagid=%x, curOpTagid=%lx",
+                          "slotIdx=%d, opTagid=%x, curOpTagid=%lx, path=overlap_normal_write",
                           funcIdx, opIdx, devCurrIdx, operationIdx,
                           static_cast<uint32_t>(CELL_MATCH_OP_TYPE_NORMAL_WRITE), writerCount, slotIdx,
                           static_cast<uint32_t>(opId >> CELL_MATCH_META_TAGID_SHIFT32), tagId);

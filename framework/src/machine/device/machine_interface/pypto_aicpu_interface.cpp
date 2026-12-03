@@ -47,7 +47,9 @@ __attribute__((visibility("default"))) uint32_t DynPyptoKernelServerNull(void* a
     auto devArgs = reinterpret_cast<DeviceArgs*>(kargs->cfgdata);
     auto data = reinterpret_cast<char*>(devArgs->aicpuSoBin);
     if (!g_handleManager.SaveSoFile(data, devArgs->aicpuSoLen, devArgs->deviceId)) {
-        PYPTO_SHIM_ERROR(DevCommonErr::FILE_ERROR, "#sche.task.pre.dyn.server: create so failed");
+        PYPTO_SHIM_ERROR(DevCommonErr::FILE_ERROR,
+                         "#sche.task.pre.dyn.server: Failed to prepare server SO memfd for device=%u, imageBytes=%lu",
+                         static_cast<unsigned>(devArgs->deviceId), devArgs->aicpuSoLen);
         return static_cast<uint32_t>(DevCommonErr::FILE_ERROR);
     }
     g_handleManager.SetTileFwkKernelMap();
@@ -68,17 +70,18 @@ __attribute__((visibility("default"))) uint32_t DynPyptoKernelServer(void* args)
 
 __attribute__((visibility("default"))) uint32_t DynPyptoKernelServerInit(void* args)
 {
-    if (DynPyptoKernelServerNull(args) != 0) {
+    const uint32_t setupRet = DynPyptoKernelServerNull(args);
+    if (setupRet != 0) {
         PYPTO_SHIM_ERROR(ServerKernelErr::KERNEL_EXEC_FAILED,
-                         "#sche.task.pre.dyn.server.init: TileFwk kernelFunc [%s] exec not Success",
-                         dynServerKernelInitFun.c_str());
+                         "#sche.task.pre.dyn.server.init: Setup for TileFwk kernel function [%s] failed, ret=%u",
+                         dynServerKernelInitFun.c_str(), setupRet);
         return static_cast<uint32_t>(ServerKernelErr::KERNEL_EXEC_FAILED);
     }
     auto ret = g_handleManager.ExecuteFunc(args, dyInitFuncKey);
     if (ret != 0) {
         PYPTO_SHIM_ERROR(ServerKernelErr::KERNEL_EXEC_FAILED,
-                         "#sche.task.pre.dyn.server.init: TileFwk kernelFunc [%s] exec not Success",
-                         dynServerKernelInitFun.c_str());
+                         "#sche.task.pre.dyn.server.init: TileFwk kernel function [%s] failed, ret=%d",
+                         dynServerKernelInitFun.c_str(), ret);
         return static_cast<uint32_t>(ServerKernelErr::KERNEL_EXEC_FAILED);
     }
     return 0;

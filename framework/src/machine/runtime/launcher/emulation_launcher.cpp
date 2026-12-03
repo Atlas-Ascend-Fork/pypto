@@ -116,7 +116,7 @@ int EmulationLauncher::EmulationLaunchOnceWithHostTensorData(
     Function* function, const std::vector<DeviceTensorData>& inputList, const std::vector<DeviceTensorData>& outputList,
     DevControlFlowCache* ctrlCache, EmulationMemoryUtils& memUtils, const DeviceLauncherConfig& config)
 {
-    MACHINE_LOGD("!!! Emulation Launch\n");
+    MACHINE_LOGD("!!! Emulation Launch");
     DeviceKernelArgs kArgs;
     auto dynAttr = function->GetDyndevAttribute();
     DeviceLauncher::DeviceInitDistributedContext(memUtils, dynAttr->commGroupNames, kArgs);
@@ -241,7 +241,7 @@ static void TryResetBlockDimForPreLaunch(DevControlFlowCache* ctrlFlowCache, Dev
     uint32_t ctualMaxCore = std::max(actualMaxC, actualMaxV / dynamic::AIV_NUM_PER_AI_CORE);
     if ((actualMaxC != 0 && actualMaxV != 0) && ctualMaxCore <= static_cast<uint32_t>(config.blockdim)) {
         devProg->ctrlBlockDim = ctualMaxCore;
-        MACHINE_LOGI("control aicore before launch, nrValidAic changed to %u\n", devProg->devArgs.nrValidAic);
+        MACHINE_LOGI("Control AICore before launch: ctrlBlockDim changed to %u", devProg->ctrlBlockDim);
     }
 }
 
@@ -342,7 +342,7 @@ int EmulationLauncher::BuildControlFlowCache(Function* function, EmulationMemory
         }
         return ss.str();
     };
-    MACHINE_LOGI("!!! Emulation ControlFlowCache shape {%s}\n", getShapeString(inputList).c_str());
+    MACHINE_LOGI("!!! Emulation ControlFlowCache shape {%s}", getShapeString(inputList).c_str());
 
     /* python front end use inputs/output as unified tensors, outputList is always null */
     if (inputList.size() == 0 && outputList.size() == 0) {

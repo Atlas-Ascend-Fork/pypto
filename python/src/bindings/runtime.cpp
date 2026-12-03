@@ -195,7 +195,8 @@ static ExportedOperator* GetValidatedOperator(uintptr_t opAddr)
     }
 
     if (opAddr % alignof(ExportedOperator) != 0) {
-        MACHINE_LOGE(DevCommonErr::PARAM_INVALID, "Invalid operator address alignment");
+        MACHINE_LOGE(DevCommonErr::PARAM_INVALID, "Invalid operator address alignment: addr=%p, alignment=%zu bytes",
+                     reinterpret_cast<void*>(opAddr), alignof(ExportedOperator));
         return nullptr;
     }
     return reinterpret_cast<ExportedOperator*>(opAddr);

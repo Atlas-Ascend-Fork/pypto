@@ -1366,3 +1366,92 @@ TEST_F(TestDeviceTaskContext, ComputeDrcoGraphFeatures_CollectsFeaturesAndGatesE
     EXPECT_EQ(root->drcoGraphTotalOps, static_cast<uint32_t>(kOpCount));
     EXPECT_EQ(root->percoreEagerConsumeEnable, 1U);
 }
+
+// DumpDepend must also walk stitch / expression / incast / outcast sections when they are populated.
+TEST_F(TestDeviceTaskContext, DumpDepend_CoversStitchExprIncastOutcastLogging)
+{
+    constexpr size_t kOpCount = 2;
+    constexpr size_t kDuppedDataBufferSize = 4096;
+
+    std::unique_ptr<uint8_t[]> funcBuffer;
+    uint8_t* funcDataPtr;
+    DevAscendFunction* devFunc = CreateDevAscendFunctionBuffer(funcBuffer, funcDataPtr, kOpCount, 4096);
+    SetupDevAscendFunctionData(devFunc, funcDataPtr, funcBuffer.get(), kOpCount);
+
+    std::unique_ptr<uint8_t[]> duppedDataBuffer;
+    uint8_t* duppedDataPtr;
+    DevAscendFunctionDuppedData* duppedData = CreateDevAscendFunctionDuppedData(
+        duppedDataBuffer, duppedDataPtr, devFunc, kOpCount, kDuppedDataBufferSize);
+
+    // Extra sections live in the zeroed tail of the buffer; offsets are relative to data_ as GET_DATA expects.
+    uint8_t* dataBase = duppedData->data_;
+    uint8_t* cursor = duppedDataBuffer.get() + kDuppedDataBufferSize / 2;
+    auto align = [&cursor]() {
+        cursor = reinterpret_cast<uint8_t*>((reinterpret_cast<uintptr_t>(cursor) + 7U) & ~static_cast<uintptr_t>(7U));
+    };
+
+    align();
+    *reinterpret_cast<uint64_t*>(cursor) = 42;
+    duppedData->expressionList_.base = static_cast<uint32_t>(cursor - dataBase);
+    duppedData->expressionList_.size = 1;
+    cursor += sizeof(uint64_t);
+
+    align();
+    *reinterpret_cast<AddressDescriptor*>(cursor) = AddressDescriptor{};
+    duppedData->incastList_.base = static_cast<uint32_t>(cursor - dataBase);
+    duppedData->incastList_.size = 1;
+    cursor += sizeof(AddressDescriptor);
+
+    align();
+    *reinterpret_cast<AddressDescriptor*>(cursor) = AddressDescriptor{};
+    duppedData->outcastList_.base = static_cast<uint32_t>(cursor - dataBase);
+    duppedData->outcastList_.size = 1;
+    cursor += sizeof(AddressDescriptor);
+
+    align();
+    auto* stitchLists = reinterpret_cast<DevAscendFunctionDuppedStitchList*>(cursor);
+    new (stitchLists) DevAscendFunctionDuppedStitchList();
+    new (stitchLists + 1) DevAscendFunctionDuppedStitchList();
+    DevAscendFunctionDuppedStitchNode stitchNode{};
+    stitchLists[1].PushBack(MakeTaskID(0, 1), [&stitchNode]() { return &stitchNode; });
+    duppedData->operationList_.stitchBase = static_cast<uint32_t>(cursor - dataBase);
+    duppedData->operationList_.stitchCount = 2;
+    cursor += 2 * sizeof(DevAscendFunctionDuppedStitchList);
+    ASSERT_LT(cursor, duppedDataBuffer.get() + kDuppedDataBufferSize);
+
+    DeviceWorkspaceAllocator workspace;
+    auto dyntask = std::make_unique<DynDeviceTask>(workspace);
+    dyntask->devTask.coreFunctionCnt = 1;
+    DynFuncHeader header{};
+    header.seqNo = 1;
+    header.funcNum = 1;
+    header.funcSize = sizeof(DynFuncHeader);
+    dyntask->dynFuncDataList = &header;
+    dyntask->dynFuncDataCacheList[0].devFunc = devFunc;
+    dyntask->dynFuncDataCacheList[0].duppedData = duppedData;
+    dyntask->dynFuncDataCacheListSize = 1;
+
+    std::array<taskid_t, 4> bufAiv{};
+    std::array<taskid_t, 4> bufAic{};
+    std::array<taskid_t, 4> bufAicpu{};
+    ReadyCoreFunctionQueue qslot[READY_QUEUE_SIZE];
+    InitReadyQueueSlot(qslot[0], bufAiv, 0, 1, MakeTaskID(0, 0));
+    InitReadyQueueSlot(qslot[1], bufAic, 0, 1, MakeTaskID(0, 1));
+    InitReadyQueueSlot(qslot[2], bufAicpu, 0, 0, 0);
+    for (size_t i = 0; i < READY_QUEUE_SIZE; ++i) {
+        dyntask->readyQueue[i] = &qslot[i];
+    }
+
+    std::array<DevTensorData, 2> tensors{};
+    tensors[0].address = 0x1000ULL;
+    tensors[1].address = 0x2000ULL;
+    DevStartArgs startArgs{};
+    startArgs.contextWorkspaceAddr = 0x3000ULL;
+    startArgs.inputTensorSize = 1;
+    startArgs.outputTensorSize = 1;
+    startArgs.devTensorList = tensors.data();
+
+    DevAscendProgram devProg{};
+    DeviceTaskContext::DumpDepend(dyntask.get(), &devProg, &startArgs, "ut_sections");
+    SUCCEED();
+}

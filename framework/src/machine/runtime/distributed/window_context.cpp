@@ -339,7 +339,8 @@ WindowContext::Impl::Impl(int32_t rank, int32_t nrank, void* stream, const std::
                           const std::string& name, int32_t layer)
     : rank_(rank), nrank_(nrank), stream_(stream), hcclGroupName_(hcclGroupName), name_(name), netLayer_(layer)
 {
-    DIST_CHECK(nrank > 1 && rank >= 0 && rank < nrank) << "invalid rank/nrank: " << rank << "/" << nrank;
+    DIST_CHECK(nrank > 1 && rank >= 0 && rank < nrank)
+        << "invalid rank/nrank: rank=" << rank << ", nrank=" << nrank << "; expected nrank > 1 and 0 <= rank < nrank";
     DIST_CHECK(nrank <= pypto::dist::kNumMaxRanks)
         << "nrank " << nrank << " exceeds supported max " << pypto::dist::kNumMaxRanks << " (region table size)";
     DIST_CHECK(!hcclGroupName_.empty()) << "hccl group name is empty";
@@ -387,7 +388,7 @@ std::string GetGroupTopology(const std::string& hcclGroupName, int32_t rank, int
     void* comm = nullptr;
     auto ret = HcommCommGetHandleWithName(hcclGroupName.c_str(), &comm);
     DIST_CHECK(ret == HCOMM_SUCCESS) << "HcclCommGetHandleWithName(" << hcclGroupName << ") failed, ret " << ret;
-    DIST_CHECK(comm != nullptr) << "HCCL comm of group " << hcclGroupName
+    DIST_CHECK(comm != nullptr) << "GetGroupTopology: HCCL comm of group " << hcclGroupName
                                 << " unavailable (not a CANN build, libhccl not loaded, or no such comm)";
 
     const auto layers = GetNetLayers(comm);
@@ -471,7 +472,7 @@ void WindowContext::Impl::Connect()
 
     auto ret = HcommCommGetHandleWithName(hcclGroupName_.c_str(), &comm_);
     DIST_CHECK(ret == HCOMM_SUCCESS) << "HcclCommGetHandleWithName(" << hcclGroupName_ << ") failed, ret " << ret;
-    DIST_CHECK(comm_ != nullptr) << "HCCL comm of group " << hcclGroupName_
+    DIST_CHECK(comm_ != nullptr) << "WindowContext::Connect: HCCL comm of group " << hcclGroupName_
                                  << " unavailable (not a CANN build, libhccl not loaded, or no such comm)";
 
     netLayer_ = static_cast<int32_t>(SelectNetLayer(comm_, netLayer_));
@@ -545,7 +546,7 @@ void WindowContext::Impl::AcquireUlbmemChannels()
             DIST_CHECK(it != peerRegions.end()) << "peer " << peer << " did not register region '" << reg.name << "'";
             DIST_CHECK(it->second->size == static_cast<uint64_t>(reg.size))
                 << "region '" << reg.name << "' size mismatch with peer " << peer << ": local " << reg.size
-                << ", remote " << it->second->size;
+                << " bytes, remote " << it->second->size << " bytes";
             regionBases_[id][peer] = reinterpret_cast<int64_t>(it->second->addr);
         }
     }
@@ -610,7 +611,8 @@ void WindowContext::Impl::WriteDeviceWindow()
     window.is_shared = isShared_ ? 1 : 0;
     window.num_regions = static_cast<int32_t>(regions_.size());
 
-    DIST_CHECK(regionBases_.size() == regions_.size()) << "region bases incomplete";
+    DIST_CHECK(regionBases_.size() == regions_.size())
+        << "region bases incomplete: actual=" << regionBases_.size() << ", expected=" << regions_.size();
     regionEntries_.assign(regions_.size(), pypto::dist::RegionEntry{});
     for (size_t id = 0; id < regions_.size(); ++id) {
         auto& entry = regionEntries_[id];

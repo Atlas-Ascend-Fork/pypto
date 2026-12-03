@@ -75,7 +75,7 @@ void GenCustomOpInfo(const std::string& funcName, const std::string& controlAicp
     GenAicpuOpInfoJson(customOp, {costomInit, costomRun});
     std::string fileName = controlAicpuPath + "/" + constrolSoName + ".json";
     if (!SaveFile(fileName, customOp.dump(DUMP_LEVEL_FOUR))) {
-        MACHINE_LOGE(DevCommonErr::FILE_ERROR, "Save custom op json failed");
+        MACHINE_LOGE(DevCommonErr::FILE_ERROR, "Failed to save custom op JSON file [%s]", fileName.c_str());
         return;
     }
     OpInfoManager::GetInstance().GetCustomOpJsonPath() = fileName;

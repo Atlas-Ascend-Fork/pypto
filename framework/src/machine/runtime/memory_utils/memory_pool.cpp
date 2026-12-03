@@ -191,7 +191,7 @@ void DevMemoryPool::PrintSentinelVal(std::vector<uint64_t>& sentinelVal, uint8_t
             oss << " ";
         }
         if ((i + 1) % 64 == 0) {
-            MACHINE_LOGW("Sentinel Addr:%p Val:[\n%s]", sentinelAddr + i, oss.str().c_str());
+            MACHINE_LOGW("Sentinel Addr:%p Val:[%s]", sentinelAddr + i, oss.str().c_str());
             oss.str("");
         }
     }
@@ -214,7 +214,7 @@ bool DevMemoryPool::CheckSentinel(uint8_t* baseAddr, bool remove)
     bool allGood = true;
     auto& sentinelVec = iter->second;
     for (auto sentinelAddr : sentinelVec) {
-        MACHINE_LOGI("Check Sentinel: baseAddr=%p, sentinelAddr=%p.", baseAddr, sentinelAddr);
+        MACHINE_LOGD("Check Sentinel: baseAddr=%p, sentinelAddr=%p.", baseAddr, sentinelAddr);
         if (NormalizedRtMemcpy(sentinelVal.data(), SENTINEL_MEM_SIZE, sentinelAddr, SENTINEL_MEM_SIZE,
                                RtMemcpyKind::DEVICE_TO_HOST) != 0) {
             MACHINE_LOGW("Memory copy D2H failed! Do not check memory.");
@@ -241,7 +241,7 @@ void DevMemoryPool::DynamicRecycle()
     auto it = memoryBlocks_.begin();
     while (it != memoryBlocks_.end()) {
         if ((*it)->usedSize == 0) {
-            MACHINE_LOGI("Recycling empty block: addr=%p", (*it)->baseAddr);
+            MACHINE_LOGD("Recycling empty block: addr=%p", (*it)->baseAddr);
             FreeMemBlock(*it);
             it = memoryBlocks_.erase(it);
         } else {

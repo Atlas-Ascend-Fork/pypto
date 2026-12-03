@@ -107,7 +107,7 @@ constexpr uint32_t DRCO_AIV_NUM_PER_CORE = 1;
 #endif // DRCO_PERCORE_EAGER_CONSUME
 
 #if ENABLE_AICORE_PRINT
-#define DRCO_LOG(ctx, fmt, ...) AICORE_LOGE((ctx)->logger.Context(), fmt, ##__VA_ARGS__)
+#define DRCO_LOG(ctx, fmt, ...) AICORE_LOGD((ctx)->logger.Context(), fmt, ##__VA_ARGS__)
 #else
 #define DRCO_LOG(ctx, fmt, ...) \
     do {                        \

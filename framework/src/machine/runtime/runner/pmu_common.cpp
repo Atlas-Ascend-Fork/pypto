@@ -58,7 +58,7 @@ void SetPmuEventTypeDAV2201(int32_t profPmuType, std::vector<int64_t>& pmuEvtTyp
             pmuEvtType = {0x500, 0x502, 0x504, 0x506, 0x508, 0x50a, 0x0, 0x0};
             break;
         default:
-            MACHINE_LOGW("Invalid profPmuType %d, only support [1,2,4,5,6,7,8].\n", profPmuType);
+            MACHINE_LOGW("Invalid profPmuType %d for DAV2201; supported values are [1,2,4,5,6,7,8]", profPmuType);
     }
 }
 
@@ -88,7 +88,7 @@ void SetPmuEventTypeDAV3510(int32_t profPmuType, std::vector<int64_t>& pmuEvtTyp
             pmuEvtType = {0x424, 0x425, 0x426, 0x42a, 0x42b, 0x42c, 0x0, 0x0, 0x0, 0x0};
             break;
         default:
-            MACHINE_LOGW("Invalid profPmuType %d, only support [1,2,4,5,6,7,8].\n", profPmuType);
+            MACHINE_LOGW("Invalid profPmuType %d for DAV3510; supported values are [1,2,4,5,6,7,8]", profPmuType);
     }
 }
 } // namespace
@@ -100,7 +100,7 @@ void PmuCommon::InitPmuEventType(const ArchInfo& archInfo, std::vector<int64_t>&
     // 获取pmu事件类型环境变量获取方式
     std::string eventTypeStr = GetEnvVar("PYPTO_PROF_PMU_EVENT_TYPE");
     if (eventTypeStr.empty()) {
-        MACHINE_LOGW("Don't support PYPTO_PROF_PMU_EVENT_TYPE env, use default pmu event type PIPE_UTILIZATION.\n");
+        MACHINE_LOGW("PYPTO_PROF_PMU_EVENT_TYPE is unset or empty; using default PIPE_UTILIZATION");
         eventTypeStr = "2";
     }
     int32_t profPmuType = PIPE_UTILIZATION;

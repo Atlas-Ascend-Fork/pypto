@@ -292,8 +292,9 @@ public:
             DEV_IF_VERBOSE_DEBUG
             {
                 uint32_t wrapId = wrapInfo->wrapId;
-                DEV_VERBOSE_DEBUG("#trace.mix.wrapresolve: tid=%d wrapId=%u wrapAicoreIdx=%u taskId=%u", schedIdx_,
-                                  wrapId, static_cast<uint32_t>(WRAP_IDX_AIC), wrapInfo->tasklist[WRAP_IDX_AIC]);
+                DEV_VERBOSE_DEBUG("#trace.mix.wrapresolve: tid=%d wrapId=%u wrapAicoreIdx=%u taskId=%u resource=1C2V",
+                                  schedIdx_, wrapId, static_cast<uint32_t>(WRAP_IDX_AIC),
+                                  wrapInfo->tasklist[WRAP_IDX_AIC]);
             }
             SendMixTasksToCore(wrapInfo->tasklist, wrapInfo->mixResourceType, aicIdx, aivIdx0);
             removeMixCoreIdx(wrapInfo->mixResourceType, aicIdx, aivIdx0);
@@ -309,8 +310,9 @@ public:
             DEV_IF_VERBOSE_DEBUG
             {
                 uint32_t wrapId = wrapInfo->wrapId;
-                DEV_VERBOSE_DEBUG("#trace.mix.wrapresolve: tid=%d wrapId=%u wrapAicoreIdx=%u taskId=%u", schedIdx_,
-                                  wrapId, static_cast<uint32_t>(WRAP_IDX_AIC), wrapInfo->tasklist[WRAP_IDX_AIC]);
+                DEV_VERBOSE_DEBUG("#trace.mix.wrapresolve: tid=%d wrapId=%u wrapAicoreIdx=%u taskId=%u resource=1C1V",
+                                  schedIdx_, wrapId, static_cast<uint32_t>(WRAP_IDX_AIC),
+                                  wrapInfo->tasklist[WRAP_IDX_AIC]);
             }
             SendMixTasksToCore(wrapInfo->tasklist, wrapInfo->mixResourceType, aicIdx, aivIdx0);
             removeMixCoreIdx(wrapInfo->mixResourceType, aicIdx, aivIdx0);
@@ -341,8 +343,8 @@ public:
         {
             if (pendingIds_[coreIdx] != AICORE_TASK_INIT || runningIds_[coreIdx] != AICORE_TASK_INIT) {
                 DEV_ERROR(CtrlErr::TASK_STATS_ABNORMAL,
-                          "#sche.task.run.wrap.stats: core[%u]: pendingId=%x, runningId=%x, is illegal!", coreIdx,
-                          pendingIds_[coreIdx], runningIds_[coreIdx]);
+                          "#sche.task.run.wrap.stats: core[%u]: pendingId=%x, runningId=%x, expected init state=%x.",
+                          coreIdx, pendingIds_[coreIdx], runningIds_[coreIdx], static_cast<uint32_t>(AICORE_TASK_INIT));
             }
         }
     }

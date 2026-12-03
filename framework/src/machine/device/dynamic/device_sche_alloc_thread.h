@@ -310,7 +310,7 @@ inline int AllocThreadIdxForDav3510Impl(DeviceArgs* devArgs, int cpu, int& curTh
     int level = PerformArbitrationDav3510(devArgs, cpumask, globalArbitrationLevel, arbitrationCpumask);
     if (level == ARBIT_FAILED) {
         DEV_ERROR(ThreadErr::THREAD_CPU_ALLOC_FAILED,
-                  "#sche.thread.arbitration: Currently aicpus resources are insufficient. "
+                  "#sche.thread.arbitration: DAV3510 aicpu resources are insufficient. "
                   "Please use the launchSchedAicpuNum frontend interface to reduce the number of aicpus being used.");
         return DEVICE_MACHINE_ERROR;
     }
@@ -477,7 +477,7 @@ static inline int AllocThreadIdxForDav2201Impl(const DeviceArgs* devArgs, const 
 
     if (level == ARBIT_FAILED) {
         DEV_ERROR(ThreadErr::THREAD_CPU_ALLOC_FAILED,
-                  "#sche.thread.arbitration: Currently aicpus resources are insufficient. "
+                  "#sche.thread.arbitration: DAV2201 aicpu resources are insufficient. "
                   "Please use the launchSchedAicpuNum frontend interface to reduce the number of aicpus being used.");
         return DEVICE_MACHINE_ERROR;
     }

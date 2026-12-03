@@ -223,7 +223,7 @@ void HandleActualRaw(const OrderedSet<std::shared_ptr<RawTensor>>& incastRawList
                 encoded.ioIndex = -1;
                 encoded.ioProperty = DevIOProperty::NONE;
             }
-            MACHINE_LOGD("Tensor %d use tensor %d's addr io index %d", rawTensor->rawmagic, rawTensor->actualRawmagic,
+            MACHINE_LOGD("Tensor %d uses tensor %d's addr io index %d", rawTensor->rawmagic, rawTensor->actualRawmagic,
                          encoded.ioIndex);
         }
     }
@@ -1131,14 +1131,14 @@ void DevAscendFunction::VerifyOperationEncodedContent(const OrderedSet<Operation
             << At(operationList_, idx).depGraphPredCount;
         if (static_cast<uint32_t>(dupData->GetOperationCurrPredCount(idx)) != callOpPredDict.find(op)->second) {
             MACHINE_LOGE(ProgEncodeErr::CALL_OP_COUNT_EXCEEDS_UINT16_MAX,
-                         "OperationCurrPredCount: %d Callopsize is %u exceeds the maximum allowed value of 65535.",
-                         dupData->GetOperationCurrPredCount(idx), dupData->GetOperationSize());
+                         "OperationCurrPredCount mismatch: current=%u, expected=%llu, callOpSize=%u.",
+                         static_cast<uint32_t>(dupData->GetOperationCurrPredCount(idx)),
+                         static_cast<unsigned long long>(callOpPredDict.find(op)->second), dupData->GetOperationSize());
         }
         ASSERT(DevCommonErr::PARAM_CHECK_FAILED,
                static_cast<uint32_t>(dupData->GetOperationCurrPredCount(idx)) == callOpPredDict.find(op)->second)
-            << "GetOperationCurrPredCount mismatch: expected " << dupData->GetOperationCurrPredCount(idx) << ", got "
-            << callOpPredDict.find(op)->second << ", Callopsize is " << dupData->GetOperationSize()
-            << " exceeds the maximum allowed value of 65535.";
+            << "GetOperationCurrPredCount mismatch: expected " << callOpPredDict.find(op)->second << ", got "
+            << dupData->GetOperationCurrPredCount(idx) << ", callOpSize is " << dupData->GetOperationSize();
         // 节点结构校验（全量 succNode 存储）：区间/容量/末条 pair bit；类型同质仅校验散射
         // 节点（chunked 分桶保证；非散射节点混合类型，节点头 ct 仅为首条目 debug 值）
         const auto& succInfo = At(operationSuccInfoList_, idx);
@@ -2211,10 +2211,10 @@ struct EncodeDevAscendFunctionInfo {
 
     void PrintColorGraph(int colorNum)
     {
-        MACHINE_LOGI("*********** Call OP Graph ***********\n");
+        MACHINE_LOGI("*********** Call OP Graph ***********");
         for (int index = 0; index < colorNum; index++) {
-            MACHINE_LOGI("%d: %zu", index, colorOutGraph[index].size());
-            MACHINE_LOGI("%s", IntVecToStr(colorOutGraph[index]).c_str());
+            MACHINE_LOGD("%d: %zu", index, colorOutGraph[index].size());
+            MACHINE_LOGD("%s", IntVecToStr(colorOutGraph[index]).c_str());
         }
         int outCount = 0;
         for (int index = 0; index < colorNum; index++) {
@@ -2274,7 +2274,7 @@ struct EncodeDevAscendFunctionInfo {
         for (int index = 0; index < colorNum; index++) {
             // make redundantColorOutGraph[index]'s order grow
             std::sort(redundantColorOutGraph[index].begin(), redundantColorOutGraph[index].end());
-            MACHINE_LOGI("Redundant outgraph of %d is %s.", index, IntVecToStr(redundantColorOutGraph[index]).c_str());
+            MACHINE_LOGD("Redundant outgraph of %d is %s.", index, IntVecToStr(redundantColorOutGraph[index]).c_str());
             // update color_out_graph
             std::vector<int> newGraph;
             size_t n = 0U;

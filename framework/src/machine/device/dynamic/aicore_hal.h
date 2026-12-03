@@ -291,7 +291,7 @@ public:
         volatile KernelArgs* arg = reinterpret_cast<KernelArgs*>(sharedBuffer_ + coreIdx * SHARED_BUFFER_SIZE);
         DEV_ERROR(SchedErr::ABNOMAL_LAST_WORD,
                   "!!***********************aicore %d last status **************************!!", coreIdx);
-        DEV_ERROR(SchedErr::ABNOMAL_LAST_WORD, "hello status %ld.", arg->dfxBuffer[0]);
+        DEV_ERROR(SchedErr::ABNOMAL_LAST_WORD, "Aicore[%d] last status=%ld.", coreIdx, arg->dfxBuffer[0]);
         DEV_ERROR(SchedErr::ABNOMAL_LAST_WORD, "last_taskId %ld task status [%ld, %ld, %ld, %ld].",
                   arg->dfxBuffer[NUM_ONE], arg->dfxBuffer[NUM_TWO], arg->dfxBuffer[NUM_THREE], arg->dfxBuffer[NUM_FOUR],
                   arg->dfxBuffer[NUM_FIVE]);
@@ -431,7 +431,7 @@ public:
             GetActiveModel()->SetParallelDevTaskCtxVersion(args_[coreIdx], version);
         }
 
-        DEV_VERBOSE_DEBUG("Refresh core %d parall version %u", coreIdx, version);
+        DEV_VERBOSE_DEBUG("Refresh core %d parallel version %u", coreIdx, version);
     }
 
     void ResetCoreStopSlot(int coreIdx)

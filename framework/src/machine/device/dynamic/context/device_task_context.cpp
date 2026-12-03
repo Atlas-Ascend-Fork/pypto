@@ -450,7 +450,7 @@ void DeviceTaskContext::DumpDepend(DynDeviceTask* dyntask, DevAscendProgram* dev
         for (auto taskId : *q) {
             uint32_t dupIndex = FuncID(taskId);
             uint32_t opIndex = TaskID(taskId);
-            DEV_DEBUG("%s: ready %d-%d:L(%d,%d,%d)\n", prefix, (int)i, k++, (int)dyntask->GetDynFuncDataList()->seqNo,
+            DEV_DEBUG("%s: ready %d-%d:L(%d,%d,%d)", prefix, (int)i, k++, (int)dyntask->GetDynFuncDataList()->seqNo,
                       (int)dupIndex, (int)opIndex);
         }
     }
@@ -476,7 +476,7 @@ void DeviceTaskContext::DumpDepend(DynDeviceTask* dyntask, DevAscendProgram* dev
 
         predcount_t* pred = &duppedData->GetOperationCurrPredCount(0);
         for (size_t opIndex = 0; opIndex < duppedData->GetOperationSize(); opIndex++) {
-            DEV_DEBUG("%s: L(%d,%d,%d) pred:%d\n", prefix, (int)deviceIndex, (int)dupIndex, (int)opIndex,
+            DEV_DEBUG("%s: L(%d,%d,%d) pred:%d", prefix, (int)deviceIndex, (int)dupIndex, (int)opIndex,
                       (int)pred[opIndex]);
         }
         for (size_t stitchIndex = 1; stitchIndex < duppedData->GetStitchSize(); stitchIndex++) {
@@ -484,12 +484,12 @@ void DeviceTaskContext::DumpDepend(DynDeviceTask* dyntask, DevAscendProgram* dev
             stitchList.ForEach([&](int succTaskId) {
                 uint32_t succDupIndex = FuncID(succTaskId);
                 uint32_t succOpIndex = TaskID(succTaskId);
-                DEV_DEBUG("%s: R(%d,%d).succ-%d: L(%d,%d,%d)\n", prefix, (int)deviceIndex, (int)dupIndex,
+                DEV_DEBUG("%s: R(%d,%d).succ-%d: L(%d,%d,%d)", prefix, (int)deviceIndex, (int)dupIndex,
                           (int)stitchIndex, (int)deviceIndex, (int)succDupIndex, (int)succOpIndex);
             });
         }
         for (size_t exprIndex = 0; exprIndex < duppedData->GetExpressionSize(); exprIndex++) {
-            DEV_DEBUG("%s: R(%d,%d).expr-%d: %lld\n", prefix, (int)deviceIndex, (int)dupIndex, (int)exprIndex,
+            DEV_DEBUG("%s: R(%d,%d).expr-%d: %lld", prefix, (int)deviceIndex, (int)dupIndex, (int)exprIndex,
                       (long long)duppedData->GetExpression(exprIndex));
         }
         for (size_t incastIndex = 0; incastIndex < duppedData->GetIncastSize(); incastIndex++) {
@@ -497,7 +497,7 @@ void DeviceTaskContext::DumpDepend(DynDeviceTask* dyntask, DevAscendProgram* dev
             AddressDescriptor addrDesc = addr;
             DevControlFlowCache::RelocDescToCache(addrDesc, relocWorkspace, cacheInputOutputDict);
 
-            DEV_DEBUG("%s: R(%d,%d).incast-%d: 0x%llx - 0x%llx\n", prefix, (int)deviceIndex, (int)dupIndex,
+            DEV_DEBUG("%s: R(%d,%d).incast-%d: 0x%llx - 0x%llx", prefix, (int)deviceIndex, (int)dupIndex,
                       (int)incastIndex, (unsigned long long)addrDesc.GetAddressValue(),
                       (unsigned long long)addr.GetAddressValue());
         }
@@ -505,38 +505,38 @@ void DeviceTaskContext::DumpDepend(DynDeviceTask* dyntask, DevAscendProgram* dev
             AddressDescriptor addr = duppedData->GetOutcastAddress(outcastIndex);
             AddressDescriptor addrDesc = addr;
             DevControlFlowCache::RelocDescToCache(addrDesc, relocWorkspace, cacheInputOutputDict);
-            DEV_DEBUG("%s: R(%d,%d).outcast-%d: 0x%llx - 0x%llx\n", prefix, (int)deviceIndex, (int)dupIndex,
+            DEV_DEBUG("%s: R(%d,%d).outcast-%d: 0x%llx - 0x%llx", prefix, (int)deviceIndex, (int)dupIndex,
                       (int)outcastIndex, (unsigned long long)addrDesc.GetAddressValue(),
                       (unsigned long long)addr.GetAddressValue());
         }
-        DEV_DEBUG("%s: R(%d,%d).workspace: 0x%llx\n", prefix, (int)deviceIndex, (int)dupIndex,
+        DEV_DEBUG("%s: R(%d,%d).workspace: 0x%llx", prefix, (int)deviceIndex, (int)dupIndex,
                   (unsigned long long)duppedData->GetRuntimeWorkspace());
-        DEV_DEBUG("%s: R(%d,%d).outcastWorkspace: 0x%llx\n", prefix, (int)deviceIndex, (int)dupIndex,
+        DEV_DEBUG("%s: R(%d,%d).outcastWorkspace: 0x%llx", prefix, (int)deviceIndex, (int)dupIndex,
                   (unsigned long long)duppedData->GetRuntimeOutcastWorkspace());
 
-        DEV_DEBUG("%s: R(%d,%d).opAttrList: 0x%llx\n", prefix, (int)deviceIndex, (int)dupIndex,
+        DEV_DEBUG("%s: R(%d,%d).opAttrList: 0x%llx", prefix, (int)deviceIndex, (int)dupIndex,
                   (unsigned long long)dynFuncData.opAttrs);
-        DEV_DEBUG("%s: R(%d,%d).opAttrList:Dupped: 0x%llx\n", prefix, (int)deviceIndex, (int)dupIndex,
+        DEV_DEBUG("%s: R(%d,%d).opAttrList:Dupped: 0x%llx", prefix, (int)deviceIndex, (int)dupIndex,
                   (unsigned long long)duppedData->GetSource()->GetSymoffset(0));
 
-        DEV_DEBUG("%s: R(%d,%d).opAttrOffsetList: 0x%llx\n", prefix, (int)deviceIndex, (int)dupIndex,
+        DEV_DEBUG("%s: R(%d,%d).opAttrOffsetList: 0x%llx", prefix, (int)deviceIndex, (int)dupIndex,
                   (unsigned long long)dynFuncData.opAtrrOffsets);
-        DEV_DEBUG("%s: R(%d,%d).opAttrOffsetList:Dupped: 0x%llx\n", prefix, (int)deviceIndex, (int)dupIndex,
+        DEV_DEBUG("%s: R(%d,%d).opAttrOffsetList:Dupped: 0x%llx", prefix, (int)deviceIndex, (int)dupIndex,
                   (unsigned long long)duppedData->GetSource()->GetOpAttrOffsetAddr());
 
-        DEV_DEBUG("%s: R(%d,%d).exprTbl: 0x%llx\n", prefix, (int)deviceIndex, (int)dupIndex,
+        DEV_DEBUG("%s: R(%d,%d).exprTbl: 0x%llx", prefix, (int)deviceIndex, (int)dupIndex,
                   (unsigned long long)dynFuncData.exprTbl);
-        DEV_DEBUG("%s: R(%d,%d).exprTbl:Dupped: 0x%llx\n", prefix, (int)deviceIndex, (int)dupIndex,
+        DEV_DEBUG("%s: R(%d,%d).exprTbl:Dupped: 0x%llx", prefix, (int)deviceIndex, (int)dupIndex,
                   (unsigned long long)duppedData->GetExpressionAddr());
 
-        DEV_DEBUG("%s: R(%d,%d).rawTensorDesc: 0x%llx\n", prefix, (int)deviceIndex, (int)dupIndex,
+        DEV_DEBUG("%s: R(%d,%d).rawTensorDesc: 0x%llx", prefix, (int)deviceIndex, (int)dupIndex,
                   (unsigned long long)dynFuncData.rawTensorDesc);
-        DEV_DEBUG("%s: R(%d,%d).rawTensorDesc:Dupped: 0x%llx\n", prefix, (int)deviceIndex, (int)dupIndex,
+        DEV_DEBUG("%s: R(%d,%d).rawTensorDesc:Dupped: 0x%llx", prefix, (int)deviceIndex, (int)dupIndex,
                   (unsigned long long)duppedData->GetSource()->GetRawTensorDesc(0));
 
-        DEV_DEBUG("%s: R(%d,%d).rawTensorDesc: 0x%llx\n", prefix, (int)deviceIndex, (int)dupIndex,
+        DEV_DEBUG("%s: R(%d,%d).rawTensorAddr: 0x%llx", prefix, (int)deviceIndex, (int)dupIndex,
                   (unsigned long long)dynFuncData.rawTensorAddr);
-        DEV_DEBUG("%s: R(%d,%d).rawTensorDesc:Dupped: 0x%llx\n", prefix, (int)deviceIndex, (int)dupIndex,
+        DEV_DEBUG("%s: R(%d,%d).rawTensorAddr:Dupped: 0x%llx", prefix, (int)deviceIndex, (int)dupIndex,
                   (unsigned long long)&duppedData->GetIncastAddress(0));
     }
 }
