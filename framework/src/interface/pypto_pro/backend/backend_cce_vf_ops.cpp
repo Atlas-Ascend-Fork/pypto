@@ -1461,9 +1461,10 @@ static std::string EmitVFStoreAlign(const ir::CallPtr& op, codegen::CodegenBase&
         // psts POST_UPDATE consumes the trailing arg as its post-update stride.
         PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, !maskPostUpdate || op->args_.size() >= 3)
             << "vf.store_align (MaskReg, post_update) requires an offset/stride argument";
-        // AddrReg offset path: 3rd arg is AddrReg -> pst(mask, ptr, areg, dist)
+        std::string thirdArg;
         if (op->args_.size() >= 3) {
-            std::string thirdArg = codegen.GetExprAsCode(op->args_[2]);
+            thirdArg = codegen.GetExprAsCode(op->args_[2]);
+            // AddrReg offset path: 3rd arg is AddrReg -> pst(mask, ptr, areg, dist)
             if (ir::IsAddrReg(op->args_[2]->GetType())) {
                 PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, !maskPostUpdate)
                     << "vf.store_align (MaskReg, AddrReg) does not support post_update; recreate the AddrReg offset "
@@ -1480,9 +1481,13 @@ static std::string EmitVFStoreAlign(const ir::CallPtr& op, codegen::CodegenBase&
                 return "";
             }
         }
-        // Default: psts with offset=0
+        // Default: psts with the immediate scalar offset when provided (bytes,
+        // mirrors AscendC asc_storealign(dst, mask, int32_t offset)), else 0.
+        const bool hasImmediateOffset = op->args_.size() >= 3 &&
+                                        ir::As<ir::ScalarType>(op->args_[2]->GetType()) != nullptr;
+        const std::string offset = hasImmediateOffset ? thirdArg : "0";
         std::string ubPtr = GetUBufPtr(codegen, op->args_[0], "uint32_t");
-        codegen.Emit("psts(" + srcReg + ", " + ubPtr + ", 0, " + dist + ");");
+        codegen.Emit("psts(" + srcReg + ", " + ubPtr + ", " + offset + ", " + dist + ");");
         return "";
     }
     // Resolve the dist kwarg for the single-source paths (vst/vsts). The MaskReg
