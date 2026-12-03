@@ -65,6 +65,7 @@ public:
     const std::vector<Operation*>& Operations() const { return operations_; }
 
 private:
+    bool AddDependencyEdges();
     bool AddEdge(Operation* from, Operation* to);
     bool RefreshReachability();
     bool Reaches(size_t from, size_t to) const;
@@ -75,6 +76,7 @@ private:
 
     std::vector<Operation*> operations_;
     std::unordered_map<Operation*, size_t> indices_;
+    std::vector<size_t> dispatchNodes_;
     std::vector<size_t> indegrees_;
     std::vector<std::set<size_t>> successors_;
     std::vector<LargeBitmap> ancestors_;

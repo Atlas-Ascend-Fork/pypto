@@ -240,12 +240,50 @@ bool OrderedReuseGraph::Init(Function& function)
     indices_.clear();
     indegrees_.assign(operations_.size(), 0);
     successors_.assign(operations_.size(), {});
+    std::unordered_map<int32_t, size_t> wrapHubs;
+    dispatchNodes_.resize(operations_.size());
     for (size_t i = 0; i < operations_.size(); ++i) {
-        if (operations_[i]->BelongTo() != &function) {
+        Operation* op = operations_[i];
+        if (op->BelongTo() != &function) {
             return false;
         }
-        indices_.emplace(operations_[i], i);
+        indices_.emplace(op, i);
+        dispatchNodes_[i] = i;
+        if (op->GetOpcode() != Opcode::OP_CALL) {
+            continue;
+        }
+        const auto* attr = dynamic_cast<const CallOpAttribute*>(op->GetOpAttribute().get());
+        if (attr == nullptr || attr->wrapId == -1) {
+            continue;
+        }
+        // HUB_MIX waits for all incoming dependencies before dispatching any member.
+        const auto [hub, inserted] = wrapHubs.try_emplace(attr->wrapId, successors_.size());
+        if (inserted) {
+            successors_.emplace_back();
+            indegrees_.push_back(0);
+        }
+        dispatchNodes_[i] = hub->second;
+        successors_[hub->second].insert(i);
+        ++indegrees_[i];
     }
+    if (!AddDependencyEdges()) {
+        return false;
+    }
+    calls_.clear();
+    for (size_t i = 0; i < operations_.size(); ++i) {
+        if (operations_[i]->GetOpcode() == Opcode::OP_CALL) {
+            calls_.push_back(i);
+        }
+    }
+    leftMatch_.assign(calls_.size(), calls_.size());
+    rightMatch_ = leftMatch_;
+    antichain_.clear();
+    matched_ = 0;
+    return RefreshReachability() && ProveWidth(0);
+}
+
+bool OrderedReuseGraph::AddDependencyEdges()
+{
     for (Operation* op : operations_) {
         // DATA self references describe aliasing, as in ConnectionMatrix. Explicit
         // token/control/depend self edges are real scheduling cycles and are rejected.
@@ -272,17 +310,7 @@ bool OrderedReuseGraph::Init(Function& function)
             }
         }
     }
-    calls_.clear();
-    for (size_t i = 0; i < operations_.size(); ++i) {
-        if (operations_[i]->GetOpcode() == Opcode::OP_CALL) {
-            calls_.push_back(i);
-        }
-    }
-    leftMatch_.assign(calls_.size(), calls_.size());
-    rightMatch_ = leftMatch_;
-    antichain_.clear();
-    matched_ = 0;
-    return RefreshReachability() && ProveWidth(0);
+    return true;
 }
 
 bool OrderedReuseGraph::AddEdge(Operation* from, Operation* to)
@@ -292,18 +320,20 @@ bool OrderedReuseGraph::AddEdge(Operation* from, Operation* to)
     if (before == indices_.end() || after == indices_.end() || from == to) {
         return false;
     }
-    if (successors_[before->second].insert(after->second).second) {
-        ++indegrees_[after->second];
+    const size_t dispatch = dispatchNodes_[after->second];
+    if (successors_[before->second].insert(dispatch).second) {
+        ++indegrees_[dispatch];
     }
     return true;
 }
 
 bool OrderedReuseGraph::RefreshReachability()
 {
-    ancestors_.assign(operations_.size(), LargeBitmap(operations_.size()));
+    const size_t count = successors_.size();
+    ancestors_.assign(count, LargeBitmap(count));
     auto indegrees = indegrees_;
     std::queue<size_t> ready;
-    for (size_t i = 0; i < operations_.size(); ++i) {
+    for (size_t i = 0; i < count; ++i) {
         if (indegrees[i] == 0) {
             ready.push(i);
         }
@@ -321,7 +351,7 @@ bool OrderedReuseGraph::RefreshReachability()
             }
         }
     }
-    return visited == operations_.size();
+    return visited == count;
 }
 
 bool OrderedReuseGraph::Reaches(size_t from, size_t to) const { return from != to && ancestors_[to].GetBit(from); }
@@ -358,7 +388,7 @@ bool OrderedReuseGraph::Order(const Endpoints& ends, const Endpoints& producers)
         }
         for (Operation* producer : producers) {
             const auto after = indices_.find(producer);
-            if (after == indices_.end() || end == producer || Reaches(after->second, before->second)) {
+            if (after == indices_.end() || end == producer || Reaches(dispatchNodes_[after->second], before->second)) {
                 return false;
             }
         }
@@ -370,14 +400,14 @@ bool OrderedReuseGraph::Order(const Endpoints& ends, const Endpoints& producers)
     for (Operation* end : ends) {
         const size_t from = indices_.at(end);
         for (Operation* producer : producers) {
-            const size_t to = indices_.at(producer);
+            const size_t to = dispatchNodes_[indices_.at(producer)];
             if (Reaches(from, to)) {
                 continue;
             }
             AddEdge(end, producer);
             LargeBitmap prefix = ancestors_[from];
             prefix.SetBit(from);
-            for (size_t node = 0; node < operations_.size(); ++node) {
+            for (size_t node = 0; node < successors_.size(); ++node) {
                 if (node == to || Reaches(to, node)) {
                     ancestors_[node].Or(prefix);
                 }

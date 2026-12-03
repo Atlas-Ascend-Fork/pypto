@@ -23,8 +23,9 @@ namespace npu::tile_fwk {
 namespace {
 auto GraphSnapshot(const OrderedReuseGraph& graph)
 {
-    return std::make_tuple(graph.operations_, graph.indices_, graph.indegrees_, graph.successors_, graph.ancestors_,
-                           graph.calls_, graph.leftMatch_, graph.rightMatch_, graph.antichain_, graph.matched_);
+    return std::make_tuple(graph.operations_, graph.indices_, graph.dispatchNodes_, graph.indegrees_, graph.successors_,
+                           graph.ancestors_, graph.calls_, graph.leftMatch_, graph.rightMatch_, graph.antichain_,
+                           graph.matched_);
 }
 
 // Independent oracle: Floyd closure and exhaustive enumeration of all CALL subsets.
@@ -302,6 +303,39 @@ TEST_F(TestOrderedMemoryReuse, CrossedProducerEndPathsAreRejectedWithoutMutation
     ASSERT_TRUE(graph.TryOrder({ops[0]}, {ops[2]}, 1));
     EXPECT_EQ(graph.Width(), 1U);
     tokensBefore.ExpectUnchanged(*builder.GetFunction());
+}
+
+TEST_F(TestOrderedMemoryReuse, RejectsOrderingBetweenCallsInSameMixWrap)
+{
+    ComputationalGraphBuilder builder;
+    Independent(builder, 2);
+    for (Operation* op : ops) {
+        std::static_pointer_cast<CallOpAttribute>(op->GetOpAttribute())->wrapId = 0;
+    }
+    ExpectOrderingRejected(builder, Desc(builder, 0), Desc(builder, 1));
+}
+
+TEST_F(TestOrderedMemoryReuse, MixWrapWaitsForDependenciesOfAllMembers)
+{
+    ComputationalGraphBuilder builder;
+    Independent(builder, 4);
+    std::static_pointer_cast<CallOpAttribute>(ops[0]->GetOpAttribute())->wrapId = 0;
+    std::static_pointer_cast<CallOpAttribute>(ops[1]->GetOpAttribute())->wrapId = 0;
+    std::static_pointer_cast<CallOpAttribute>(ops[2]->GetOpAttribute())->wrapId = 1;
+    std::static_pointer_cast<CallOpAttribute>(ops[3]->GetOpAttribute())->wrapId = 1;
+    ops[2]->AddInCtrlOperation(*ops[0]);
+    ops[0]->AddOutCtrlOperation(*ops[2]);
+    OrderedReuseGraph graph;
+    ASSERT_TRUE(graph.Init(*builder.GetFunction()));
+    EXPECT_TRUE(graph.AllReachable({ops[0]}, {ops[2], ops[3]}));
+    EXPECT_FALSE(graph.AllReachable({ops[1]}, {ops[2], ops[3]}));
+    const auto before = GraphSnapshot(graph);
+    // Adding 3 -> 1 would close a cycle through both dispatch nodes.
+    EXPECT_FALSE(graph.TryOrder({ops[3]}, {ops[1]}, 1));
+    EXPECT_EQ(GraphSnapshot(graph), before);
+    ASSERT_TRUE(graph.TryOrder({ops[1]}, {ops[3]}, 2));
+    EXPECT_TRUE(graph.AllReachable({ops[0], ops[1]}, {ops[2], ops[3]}));
+    EXPECT_EQ(graph.Width(), 2U);
 }
 
 TEST_F(TestOrderedMemoryReuse, RejectsForeignAndSelfEndpointsWithoutMutation)
