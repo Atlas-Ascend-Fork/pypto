@@ -78,8 +78,15 @@ public:
                 ++currentIndex; // 跳过下一个参数
             }
         } else {
-            SIMULATION_LOGE(CostModel::ExternalErrorScene::INVALID_CONFIG, "Unknown parameter: %s",
-                            args[currentIndex].c_str());
+            std::string validParams;
+            for (const auto& p : params_) {
+                validParams += p.first + " ";
+            }
+            for (const auto& p : paramArrays_) {
+                validParams += p.first + " ";
+            }
+            SIMULATION_LOGE(CostModel::ExternalErrorScene::INVALID_CONFIG, "Unknown parameter: %s, expected one of: %s",
+                            args[currentIndex].c_str(), validParams.c_str());
         }
     }
 

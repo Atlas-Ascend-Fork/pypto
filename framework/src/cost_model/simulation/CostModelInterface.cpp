@@ -62,10 +62,11 @@ int CostModelInterface::BuildCostModel(std::vector<std::string>& inputConfigs)
     }
 
     if (!configs.empty()) {
-        SIMULATION_LOGW("Override configurations:");
+        std::string allCfgs;
         for (auto& cfg : configs) {
-            SIMULATION_LOGW("%s", cfg.c_str());
+            allCfgs += cfg + "; ";
         }
+        SIMULATION_LOGW("Override configurations: %s", allCfgs.c_str());
     }
 
     (void)CreateDir(outdir);

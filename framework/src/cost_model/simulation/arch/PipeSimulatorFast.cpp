@@ -317,7 +317,8 @@ uint64_t PipeSimulatorFast<PostSimulator>::Simulate(const TileOpPtr& tileOp)
     }
 
     ASSERT(CostModel::ForwardSimErrorScene::SHAPE_INVALID, !shape.empty() && !shape[0].empty())
-        << "[SIMULATION]: shape is invalid, opcode: " << op;
+        << "[SIMULATION]: shape must be non-empty, opcode: " << op << ", shape.size(): " << shape.size()
+        << (!shape.empty() ? ", shape[0].size(): " + std::to_string(shape[0].size()) : "");
 
     const int shapeSize = GetMinShapeSize(shape);
     const int shapeCnt = GetShapeCntSize(shape);

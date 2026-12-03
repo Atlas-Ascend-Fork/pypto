@@ -417,7 +417,7 @@ void ParseInput::CheckTileOp(FunctionPtr func)
             SIMULATION_LOGW("Simulation Op: %s", op->Dump(true).c_str());
         }
         if (op->oOperand.size() == 0) {
-            SIMULATION_LOGW("Function: %s Op: %s has no input", func->funcName.c_str(), op->Dump(true).c_str());
+            SIMULATION_LOGW("Function: %s Op: %s has no output", func->funcName.c_str(), op->Dump(true).c_str());
         }
     }
 }

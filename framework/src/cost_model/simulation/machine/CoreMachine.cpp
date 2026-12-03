@@ -72,7 +72,7 @@ void CoreMachine::SetCalendar()
             counterSetQueue.Enqueue(calendarSecondSet);
         }
 
-        SIMULATION_LOGI("[Cycle: %lu][CoreMachine][SetCalendar] task id %lu SetCalendar pass!!!",
+        SIMULATION_LOGI("[Cycle: %lu][CoreMachine][SetCalendar] task id %lu SetCalendar pass",
                         static_cast<unsigned long>(GetSim()->GetCycles()), static_cast<unsigned long>(executingTaskId));
     }
 }
@@ -168,7 +168,7 @@ void CoreMachine::StepQueue()
         counterSetQueue.CalendarPopFront();
         sim->calendarCounter[sim->taskSetMap[executingTaskId]]++;
 
-        SIMULATION_LOGI(
+        SIMULATION_LOGD(
             "[Cycle: %lu][CoreMachine][StepQueue] task id %lu set counter %d value before %d value after %d",
             static_cast<unsigned long>(GetSim()->GetCycles()), static_cast<unsigned long>(executingTaskId),
             sim->taskSetMap[executingTaskId], sim->calendarCounter[sim->taskSetMap[executingTaskId]] - 1,
@@ -430,8 +430,8 @@ void CoreMachine::GenDependence(std::shared_ptr<CostModel::Function> func)
     }
     totalOperations = tileOps.size();
 
-    SIMULATION_LOGI("[Cycle: %lu][CoreMachine][GenDependence] Tile Number:",
-                    static_cast<unsigned long>(GetSim()->GetCycles()));
+    SIMULATION_LOGI("[Cycle: %lu][CoreMachine][GenDependence] Tile Number:%zu",
+                    static_cast<unsigned long>(GetSim()->GetCycles()), tiles.size());
     SIMULATION_LOGI("[Cycle: %lu][CoreMachine][GenDependence] Operation Number:%zu",
                     static_cast<unsigned long>(GetSim()->GetCycles()), tileOps.size());
 }
@@ -560,7 +560,7 @@ void CoreMachine::IssueTileOp()
             aliveBuffer[buffer].insert(magic);
             if (bufferSize[buffer] > GetSim()->GetBufferThreshold(buffer)) {
                 SIMULATION_LOGI("[Cycle: %lu][CoreMachine][IssueTileOp] MachineId:%lu Buffer %s exceeds limit, "
-                                "current size: %lu, threshold: %lu",
+                                "current size: %lu bytes, threshold: %lu bytes",
                                 static_cast<unsigned long>(GetSim()->GetCycles()),
                                 static_cast<unsigned long>(machineId), CorePipeName(buffer).c_str(),
                                 static_cast<unsigned long>(bufferSize[buffer]),
@@ -580,7 +580,7 @@ void CoreMachine::IssueTileOp()
         numTileopSentToPipe[qid][pipeIndexSelect]++;
         selectedMachine->SubmitTask(packet);
         noIssue = false;
-        SIMULATION_LOGI("[Cycle: %lu][CoreMachine][IssueTileOp] MachineId:%lu ISSUE %s",
+        SIMULATION_LOGD("[Cycle: %lu][CoreMachine][IssueTileOp] MachineId:%lu ISSUE %s",
                         static_cast<unsigned long>(GetSim()->GetCycles()), static_cast<unsigned long>(machineId),
                         logInfo.c_str());
 
@@ -739,7 +739,7 @@ void CoreMachine::AnalysisDeadlock(std::set<int>& unissuedTileMagics)
                             readyQ.readyQueue.size(), tiles[front]->Dump().c_str());
         }
     }
-    SIMULATION_LOGW("[Cycle: %lu][CoreMachine][AnalysisDeadlock] ERROR: DEADLOCK!!! [MachineID: %lu]",
+    SIMULATION_LOGW("[Cycle: %lu][CoreMachine][AnalysisDeadlock] Deadlock detected, machineId: %lu",
                     static_cast<unsigned long>(GetSim()->GetCycles()), static_cast<unsigned long>(machineId));
     SIMULATION_LOGW("[Cycle: %lu][CoreMachine][AnalysisDeadlock] DeadLock Task: %lu",
                     static_cast<unsigned long>(GetSim()->GetCycles()), static_cast<unsigned long>(executingTaskId));

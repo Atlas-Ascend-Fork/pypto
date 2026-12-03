@@ -79,6 +79,10 @@ void ModelVisualizer::DrawFunction(FunctionPtr func, const std::string& outdir, 
 {
     std::string path = outdir + "/" + func->funcName + "_graph.dot";
     std::ofstream os(path);
+    if (!os.is_open()) {
+        SIMULATION_LOGE(CostModel::ExternalErrorScene::FILE_OPEN_FAILED, "Failed to open graph file: %s", path.c_str());
+        return;
+    }
 
     os << "digraph {" << std::endl;
     os << "\tlabel=\"" << func->funcName << "\\nhash:" << std::to_string(func->functionHash) << "\";" << std::endl;
@@ -98,7 +102,7 @@ void ModelVisualizer::DrawFunction(FunctionPtr func, const std::string& outdir, 
     }
     os << "}" << std::endl;
     os.close();
-    SIMULATION_LOGW("Path: %s", path.c_str());
+    SIMULATION_LOGI("Function visualization graph saved: %s", path.c_str());
 }
 
 void ModelVisualizer::DebugFunction(FunctionPtr func, std::unordered_map<int, TilePtr>& tiles,
@@ -106,6 +110,11 @@ void ModelVisualizer::DebugFunction(FunctionPtr func, std::unordered_map<int, Ti
 {
     std::string path = outdir + "/" + func->funcName + ".deadlock_debug_graph.dot";
     std::ofstream os(path);
+    if (!os.is_open()) {
+        SIMULATION_LOGE(CostModel::ExternalErrorScene::FILE_OPEN_FAILED, "Failed to open deadlock debug graph file: %s",
+                        path.c_str());
+        return;
+    }
 
     os << "digraph {" << std::endl;
     os << "\tlabel=\"deadlock_debug_graph\";" << std::endl;
@@ -125,13 +134,18 @@ void ModelVisualizer::DebugFunction(FunctionPtr func, std::unordered_map<int, Ti
     }
     os << "}" << std::endl;
     os.close();
-    SIMULATION_LOGW("Path: %s", path.c_str());
+    SIMULATION_LOGI("Deadlock debug graph saved: %s", path.c_str());
 }
 
 void ModelVisualizer::DrawTasks(const TaskMap& taskMap, bool drawDetail, std::string outPath)
 {
     std::string globalLabel = drawDetail ? "Tasks Graph" : "Tasks Thumbnail Graph";
     std::ofstream os(outPath);
+    if (!os.is_open()) {
+        SIMULATION_LOGE(CostModel::ExternalErrorScene::FILE_OPEN_FAILED, "Failed to open tasks graph file: %s",
+                        outPath.c_str());
+        return;
+    }
 
     os << "digraph {" << std::endl;
     os << "\tlabel=\"" << globalLabel << "\";" << std::endl;

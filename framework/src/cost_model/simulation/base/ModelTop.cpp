@@ -581,7 +581,7 @@ void SimSys::AddMachine(std::shared_ptr<Machine> m)
 
 void SimSys::Step()
 {
-    SIMULATION_LOGI("[ModelTop][Step] ========== %lu ========== [ModelTop][Step]",
+    SIMULATION_LOGD("[ModelTop][Step] ========== %lu ========== [ModelTop][Step]",
                     static_cast<unsigned long>(globalCycles));
     for (const auto& machine : machines) {
         machine->Step();
@@ -673,7 +673,7 @@ void SimSys::DrawTasks(const TaskMap& taskMap, std::string prefix)
         ModelVisualizer visualizer;
         std::string outPath = GetFileName(graphsOutdir, jsonPath, prefix, startFuncName + ".taskGraph.dot");
         visualizer.DrawTasks(taskMap, true, outPath);
-        SIMULATION_LOGW("Task Graph Path: %s", outPath.c_str());
+        SIMULATION_LOGI("Task Graph Path: %s", outPath.c_str());
     }
 }
 
@@ -706,7 +706,7 @@ void SimSys::DumpTasksTopo(const TaskMap& taskMap, std::string prefix)
 
     std::string fileName = GetFileName(outdir, jsonPath, prefix, "topo.json");
     topoOutFile = fileName;
-    SIMULATION_LOGW("Topo File Path: %s", fileName.c_str());
+    SIMULATION_LOGI("Topo File Path: %s", fileName.c_str());
     std::ofstream ofs(fileName);
     ofs << totalTopoJson.dump(1) << std::endl;
     ofs.close();
@@ -718,8 +718,8 @@ void SimSys::OutputTrace(std::string prefix)
     std::ofstream os(outPath);
     totalTraceLogger->ToTrace(os);
     os.close();
-    SIMULATION_LOGW("Please Use Smartperf For Visualization:");
-    SIMULATION_LOGW("Trace Path: %s", outPath.c_str());
+    SIMULATION_LOGI("Please Use Smartperf For Visualization:");
+    SIMULATION_LOGI("Trace Path: %s", outPath.c_str());
 }
 
 void SimSys::OutputPerfettoTrace(std::string prefix)
@@ -729,8 +729,8 @@ void SimSys::OutputPerfettoTrace(std::string prefix)
     Json trace = totalTraceLogger->ToJson();
     os << trace.dump(1) << std::endl;
     os.close();
-    SIMULATION_LOGW("Please Use Perfetto For Visualization:");
-    SIMULATION_LOGW("Perfetto Trace Path: %s", outPath.c_str());
+    SIMULATION_LOGI("Please Use Perfetto For Visualization:");
+    SIMULATION_LOGI("Perfetto Trace Path: %s", outPath.c_str());
 }
 
 void SimSys::DumpFunctionExecuteTime(std::string prefix)
@@ -755,7 +755,7 @@ void SimSys::OutputLogForPipeSwimLane(std::string prefix)
     totalTraceLogger->ToPipeTrace(osPipeSwim);
     osPipeSwim.close();
 
-    SIMULATION_LOGW("Pipe SwimLane Graph Generated (PNG & HTML): %s", pipeDetailPath.c_str());
+    SIMULATION_LOGI("Pipe SwimLane Graph Generated (PNG & HTML): %s", pipeDetailPath.c_str());
     std::string drawScriptPath = GetPyptoLibPath() + "/scripts/draw_pipe_swim_lane.py";
     CHECK(static_cast<unsigned>(CostModel::ExternalErrorScene::INVALID_PATH),
           npu::tile_fwk::IsPathExist(drawScriptPath))
@@ -793,7 +793,7 @@ void SimSys::OutputLogForSwimLane(std::string prefix)
     if (globalCycles > config.drawPngThresholdCycle) {
         return;
     }
-    SIMULATION_LOGW("SwimLane Graph Generated (PNG): %s", outSwimPath.c_str());
+    SIMULATION_LOGI("SwimLane Graph Generated (PNG): %s", outSwimPath.c_str());
     std::string drawScriptPath = GetPyptoLibPath() + "/scripts/print_swim_lane.py";
     CHECK(static_cast<unsigned>(CostModel::ExternalErrorScene::INVALID_PATH),
           npu::tile_fwk::IsPathExist(drawScriptPath))
@@ -810,13 +810,13 @@ void SimSys::OutputLogForSwimLane(std::string prefix)
 
     std::string mergeScriptPath = GetPyptoLibPath() + "/scripts/draw_swim_lane.py";
     auto devicePtr = std::dynamic_pointer_cast<DeviceMachine>(machineGroup[int(MachineType::DEVICE)][0]);
-    SIMULATION_LOGW("devicePtr->config.submitTopo: %d", devicePtr->config.submitTopo);
+    SIMULATION_LOGI("config submitTopo: %d (1: merge dyn_topo.txt and program.json, 0: use topo.json)",
+                    static_cast<int>(devicePtr->config.submitTopo));
     std::string topo_txt_path = outdir + "/../" + "dyn_topo.txt";
-    SIMULATION_LOGI("topo_txt_path: %s", topo_txt_path.c_str());
     std::string program_json_path = outdir + "/../" + "program.json";
-    SIMULATION_LOGI("program_json_path: %s", program_json_path.c_str());
     std::string label_type = "--label_type=1 --time_convert_denominator=1800"; // default 1.8GHz
-    SIMULATION_LOGI("label_type: %s", label_type.c_str());
+    SIMULATION_LOGI("topo_txt_path: %s, program_json_path: %s, label_type: %s", topo_txt_path.c_str(),
+                    program_json_path.c_str(), label_type.c_str());
     CHECK(static_cast<unsigned>(CostModel::ExternalErrorScene::INVALID_PATH),
           npu::tile_fwk::IsPathExist(mergeScriptPath))
         << "draw_pipe_swim_lane.py does not exist. drawScriptPath: " << mergeScriptPath;
@@ -850,7 +850,7 @@ void SimSys::OutputCalendarScheduleCpp(std::string prefix)
     }
     std::string outPath = GetFileName(outdir, jsonPath, prefix, ".calendar.cpp");
     calendarGenerator->GenCalendarCpp(outPath);
-    SIMULATION_LOGW("Generate Calendar File: %s", outPath.c_str());
+    SIMULATION_LOGI("Generate Calendar File: %s", outPath.c_str());
 }
 
 std::map<uint64_t, std::vector<uint64_t>> SimSys::ComputeTaskAmounts(const TaskMap& taskMap)
@@ -990,13 +990,13 @@ void SimSys::OutputPerfMetrics(std::string prefix)
     std::ofstream os(outPath);
     os << output.dump(1) << std::endl;
     os.close();
-    SIMULATION_LOGW("[PerfMetrics] Output path: %s", outPath.c_str());
+    SIMULATION_LOGI("[PerfMetrics] Output path: %s", outPath.c_str());
 }
 
 void SimSys::OutputConfig(std::string prefix)
 {
     std::string outPath = GetFileName(outdir, jsonPath, prefix, "config.ini");
-    SIMULATION_LOGW("Config Path: %s", outPath.c_str());
+    SIMULATION_LOGI("Config Path: %s", outPath.c_str());
     std::ofstream os(outPath);
     os << config.DumpParameters() << std::endl;
     if (!machineGroup[int(MachineType::DEVICE)].empty()) {
@@ -1117,7 +1117,7 @@ void SimSys::PrintStat()
     std::streambuf* coutBuf = nullptr;
     if (config.statisticReportToFile) {
         std::string outPath = GetFileName(outdir, jsonPath, "", "stat.report.txt");
-        SIMULATION_LOGW("Statistic Path: %s", outPath.c_str());
+        SIMULATION_LOGI("Statistic Path: %s", outPath.c_str());
         coutBuf = reporter.ReportSetOutStreamFile(outPath);
     }
     if (deadlock) {

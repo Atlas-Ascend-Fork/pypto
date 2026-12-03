@@ -100,7 +100,7 @@ void AICPUMachine::Xfer()
     lastCycles = GetSim()->GetCycles();
     nextCycles = INT_MAX;
     nextCycles = std::min(nextCycles, GetQueueNextCycles());
-    SIMULATION_LOGI("[Cycle: %lu][AICPUMachine: %lu][Xfer] %lu", GetSim()->GetCycles(), machineId, nextCycles);
+    SIMULATION_LOGD("[Cycle: %lu][AICPUMachine: %lu][Xfer] %lu", GetSim()->GetCycles(), machineId, nextCycles);
     GetSim()->UpdateNextCycles(nextCycles);
 }
 
@@ -287,7 +287,7 @@ void AICPUMachine::ResolveDependence(const std::shared_ptr<CoreMachine>& core, u
     top->taskMap.erase(taskId);
 
     resolveTimeAxe = std::min<uint64_t>(INT_MAX, resCycles);
-    SIMULATION_LOGI("[Cycle: %lu][AICPUMachine: %lu][resolve] %lu", GetSim()->GetCycles(), machineId, resolveTimeAxe);
+    SIMULATION_LOGD("[Cycle: %lu][AICPUMachine: %lu][resolve] %lu", GetSim()->GetCycles(), machineId, resolveTimeAxe);
     GetSim()->UpdateNextCycles(resolveTimeAxe);
 
     // 如果没有successor，则不需要解依赖耗时
@@ -379,7 +379,7 @@ void AICPUMachine::PollingMachine()
         threadState->currentCompletionEnd[threadId] = GetSim()->GetCycles() + threadCompletionCycles[threadId];
 
         pollingTimeAxe = std::min<uint64_t>(INT_MAX, threadState->currentCompletionEnd[threadId]);
-        SIMULATION_LOGI("[Cycle: %lu][AICPUMachine: %lu][polling] %lu", GetSim()->GetCycles(), machineId,
+        SIMULATION_LOGD("[Cycle: %lu][AICPUMachine: %lu][polling] %lu", GetSim()->GetCycles(), machineId,
                         pollingTimeAxe);
 
         GetSim()->UpdateNextCycles(pollingTimeAxe);
@@ -413,7 +413,7 @@ void AICPUMachine::SendTask(uint64_t taskId, std::shared_ptr<Machine> subMachine
         task->status = true;
         top->executingTaskMap[subMachine->machineId]++;
         subMachine->SubmitTask(packet, delay);
-        SIMULATION_LOGI("[Cycle: %lu][AICPU][DispatchPacket] submit task %lu to Machine %lu", GetSim()->GetCycles(),
+        SIMULATION_LOGD("[Cycle: %lu][AICPU][DispatchPacket] submit task %lu to Machine %lu", GetSim()->GetCycles(),
                         taskId, subMachine->machineId);
 
         StatTaskType(subMachine->machineType, threadId);

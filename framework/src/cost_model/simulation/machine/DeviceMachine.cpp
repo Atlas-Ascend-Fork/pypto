@@ -63,7 +63,7 @@ void DeviceMachine::RunAtBegin()
             if (!core->localReadyQueues.Empty()) {
                 uint64_t taskId = -1;
                 core->localReadyQueues.Dequeue(taskId);
-                SIMULATION_LOGI("Dequeued task ID: %lu", taskId);
+                SIMULATION_LOGD("Dequeued task ID: %lu", taskId);
                 PushReadyQueue(taskMap.at(taskId)->machineType, taskId);
             }
         }
@@ -90,7 +90,7 @@ void DeviceMachine::SubmitDeviceTask()
             PushReadyQueue(task->machineType, taskId);
         }
     }
-    SIMULATION_LOGW("[Cycle: %lu][Device %lu] submit a new device task to AICPUs, size = %zu", GetSim()->GetCycles(),
+    SIMULATION_LOGI("[Cycle: %lu][Device %lu] submit a new device task to AICPUs, size = %zu", GetSim()->GetCycles(),
                     machineId, taskMap.size());
 }
 
@@ -131,7 +131,7 @@ void DeviceMachine::Xfer()
     lastCycles = GetSim()->GetCycles();
     currentHeartModulo = GetSim()->GetCycles() % (GetSim()->config.heartInterval);
     if (currentHeartModulo < lastHeartModulo) {
-        SIMULATION_LOGW("@CostModel Heart Cycle: %lu, submit tasks: %lu", GetSim()->GetCycles(), stats->totalSubmitNum);
+        SIMULATION_LOGI("@CostModel Heart Cycle: %lu, submit tasks: %lu", GetSim()->GetCycles(), stats->totalSubmitNum);
     }
     lastHeartModulo = currentHeartModulo;
 }
@@ -239,13 +239,13 @@ void DeviceMachine::BuildSubtasksFromRootFuncTopo()
     }
 
     for (const auto& it : taskM) {
-        SIMULATION_LOGI("Task ID: %lu", static_cast<unsigned long>(it.second->taskId));
-        SIMULATION_LOGI("  Remaining task num: %d", it.second->remainingPredecessors);
+        SIMULATION_LOGD("Task ID: %lu", static_cast<unsigned long>(it.second->taskId));
+        SIMULATION_LOGD("  Remaining task num: %d", it.second->remainingPredecessors);
         for (auto& pre : it.second->predecessors) {
-            SIMULATION_LOGI("  Predecessor: %lu", static_cast<unsigned long>(pre));
+            SIMULATION_LOGD("  Predecessor: %lu", static_cast<unsigned long>(pre));
         }
         for (auto& suc : it.second->successors) {
-            SIMULATION_LOGI("  Successor: %lu", static_cast<unsigned long>(suc));
+            SIMULATION_LOGD("  Successor: %lu", static_cast<unsigned long>(suc));
         }
     }
     taskMapQueue.push_back(taskM);
@@ -298,27 +298,27 @@ void DeviceMachine::BuildSingleFuncTask()
 void DeviceMachine::PrintFunctionTopo(FunctionPtr func)
 {
     auto cache = GetSim()->functionCache.cache;
-    SIMULATION_LOGI("Function -> %s", func->funcName.c_str());
-    SIMULATION_LOGI("Function incast:");
+    SIMULATION_LOGD("Function -> %s", func->funcName.c_str());
+    SIMULATION_LOGD("Function incast:");
     for (const auto& incast : func->incastMagic) {
-        SIMULATION_LOGI("%s", func->tileMap[incast]->Dump().c_str());
+        SIMULATION_LOGD("%s", func->tileMap[incast]->Dump().c_str());
     }
 
-    SIMULATION_LOGI("Function outcast:");
+    SIMULATION_LOGD("Function outcast:");
     for (const auto& outcast : func->outcastMagic) {
-        SIMULATION_LOGI("%s", func->tileMap[outcast]->Dump().c_str());
+        SIMULATION_LOGD("%s", func->tileMap[outcast]->Dump().c_str());
     }
 
     for (const auto& op : func->tileOps) {
-        SIMULATION_LOGI("%s", op->opcode.c_str());
-        SIMULATION_LOGI("Op incast:");
+        SIMULATION_LOGD("%s", op->opcode.c_str());
+        SIMULATION_LOGD("Op incast:");
         for (auto& incast : op->iOperand) {
-            SIMULATION_LOGI("%s", incast->Dump().c_str());
+            SIMULATION_LOGD("%s", incast->Dump().c_str());
         }
 
-        SIMULATION_LOGI("Op outcast:");
+        SIMULATION_LOGD("Op outcast:");
         for (auto& outcast : op->oOperand) {
-            SIMULATION_LOGI("%s", outcast->Dump().c_str());
+            SIMULATION_LOGD("%s", outcast->Dump().c_str());
         }
 
         if (op->IsCall()) {
@@ -341,9 +341,9 @@ void DeviceMachine::PrintTopo()
     if (func->parentFunction) {
         auto topo = func->parentFunction->topoInfo_;
         for (auto& e : topo.topology_) {
-            SIMULATION_LOGI("[TOPO] %s, %s", std::to_string(e.esgId).c_str(), std::to_string(e.readyState).c_str());
+            SIMULATION_LOGD("[TOPO] esgId: %d, readyState: %d", e.esgId, e.readyState);
             for (auto& o : e.outGraph) {
-                SIMULATION_LOGI("[TOPO] out -> %s", std::to_string(o).c_str());
+                SIMULATION_LOGD("[TOPO] out -> %d", o);
             }
         }
     }
