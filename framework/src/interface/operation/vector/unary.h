@@ -14,6 +14,8 @@
  */
 
 #pragma once
+#include <array>
+#include <cstddef>
 #include <string>
 #include "interface/utils/common.h"
 #include "interface/operation/opcode.h"
@@ -59,81 +61,54 @@ enum class UnaryOpType {
     ACOSH,
 };
 
+inline constexpr auto UNARY_OP_NAMES = [] {
+    std::array<const char*, static_cast<std::size_t>(UnaryOpType::ACOSH) + 1> names{};
+    names[static_cast<std::size_t>(UnaryOpType::EXP)] = "EXP";
+    names[static_cast<std::size_t>(UnaryOpType::RSQRT)] = "RSQRT";
+    names[static_cast<std::size_t>(UnaryOpType::RELU)] = "RELU";
+    names[static_cast<std::size_t>(UnaryOpType::SQRT)] = "SQRT";
+    names[static_cast<std::size_t>(UnaryOpType::CEIL)] = "CEIL";
+    names[static_cast<std::size_t>(UnaryOpType::FLOOR)] = "FLOOR";
+    names[static_cast<std::size_t>(UnaryOpType::TRUNC)] = "TRUNC";
+    names[static_cast<std::size_t>(UnaryOpType::RECIPROCAL)] = "RECIPROCAL";
+    names[static_cast<std::size_t>(UnaryOpType::DUPLICATE)] = "DUPLICATE";
+    names[static_cast<std::size_t>(UnaryOpType::ABS)] = "ABS";
+    names[static_cast<std::size_t>(UnaryOpType::LN)] = "LN";
+    names[static_cast<std::size_t>(UnaryOpType::HUB)] = "HUB";
+    names[static_cast<std::size_t>(UnaryOpType::BITWISENOT)] = "BITWISENOT";
+    names[static_cast<std::size_t>(UnaryOpType::SIGN)] = "SIGN";
+    names[static_cast<std::size_t>(UnaryOpType::SIGNBIT)] = "SIGNBIT";
+    names[static_cast<std::size_t>(UnaryOpType::TANH)] = "TANH";
+    names[static_cast<std::size_t>(UnaryOpType::ISFINITE)] = "ISFINITE";
+    names[static_cast<std::size_t>(UnaryOpType::ISNAN)] = "ISNAN";
+    names[static_cast<std::size_t>(UnaryOpType::ATAN)] = "ATAN";
+    names[static_cast<std::size_t>(UnaryOpType::SINH)] = "SINH";
+    names[static_cast<std::size_t>(UnaryOpType::COSH)] = "COSH";
+    names[static_cast<std::size_t>(UnaryOpType::ATANH)] = "ATANH";
+    names[static_cast<std::size_t>(UnaryOpType::SIN)] = "SIN";
+    names[static_cast<std::size_t>(UnaryOpType::COS)] = "COS";
+    names[static_cast<std::size_t>(UnaryOpType::ERFC)] = "ERFC";
+    names[static_cast<std::size_t>(UnaryOpType::PACK)] = "PACK";
+    names[static_cast<std::size_t>(UnaryOpType::UNPACK)] = "UNPACK";
+    names[static_cast<std::size_t>(UnaryOpType::ASIN)] = "ASIN";
+    names[static_cast<std::size_t>(UnaryOpType::ACOS)] = "ACOS";
+    names[static_cast<std::size_t>(UnaryOpType::ERF)] = "ERF";
+    names[static_cast<std::size_t>(UnaryOpType::DIGAMMA)] = "DIGAMMA";
+    names[static_cast<std::size_t>(UnaryOpType::ASINH)] = "ASINH";
+    names[static_cast<std::size_t>(UnaryOpType::ACOSH)] = "ACOSH";
+    return names;
+}();
+
 template <UnaryOpType T>
 std::string GetUnaryOpName()
 {
-    switch (T) {
-        case UnaryOpType::EXP:
-            return "EXP";
-        case UnaryOpType::RSQRT:
-            return "RSQRT";
-        case UnaryOpType::RELU:
-            return "RELU";
-        case UnaryOpType::SQRT:
-            return "SQRT";
-        case UnaryOpType::CEIL:
-            return "CEIL";
-        case UnaryOpType::FLOOR:
-            return "FLOOR";
-        case UnaryOpType::TRUNC:
-            return "TRUNC";
-        case UnaryOpType::RECIPROCAL:
-            return "RECIPROCAL";
-        case UnaryOpType::DUPLICATE:
-            return "DUPLICATE";
-        case UnaryOpType::ABS:
-            return "ABS";
-        case UnaryOpType::LN:
-            return "LN";
-        case UnaryOpType::ISFINITE:
-            return "ISFINITE";
-        case UnaryOpType::ISNAN:
-            return "ISNAN";
-        case UnaryOpType::ATAN:
-            return "ATAN";
-        case UnaryOpType::HUB:
-            return "HUB";
-        case UnaryOpType::BITWISENOT:
-            return "BITWISENOT";
-        case UnaryOpType::SIGN:
-            return "SIGN";
-        case UnaryOpType::SIGNBIT:
-            return "SIGNBIT";
-        case UnaryOpType::SINH:
-            return "SINH";
-        case UnaryOpType::COSH:
-            return "COSH";
-        case UnaryOpType::ATANH:
-            return "ATANH";
-        case UnaryOpType::SIN:
-            return "SIN";
-        case UnaryOpType::COS:
-            return "COS";
-        case UnaryOpType::ERFC:
-            return "ERFC";
-        case UnaryOpType::PACK:
-            return "PACK";
-        case UnaryOpType::UNPACK:
-            return "UNPACK";
-        case UnaryOpType::ASINH:
-            return "ASINH";
-        case UnaryOpType::ACOSH:
-            return "ACOSH";
-        case UnaryOpType::TANH:
-            return "TANH";
-        case UnaryOpType::ASIN:
-            return "ASIN";
-        case UnaryOpType::ACOS:
-            return "ACOS";
-        case UnaryOpType::ERF:
-            return "ERF";
-        case UnaryOpType::DIGAMMA:
-            return "DIGAMMA";
-        default:
-            CHECK(VectorErrorCode::ERR_PARAM_INVALID, false)
-                << "Unary name resolution: unknown op type " << static_cast<int>(T);
-            return "";
+    constexpr auto index = static_cast<std::size_t>(T);
+    if constexpr (index < UNARY_OP_NAMES.size() && UNARY_OP_NAMES[index] != nullptr) {
+        return UNARY_OP_NAMES[index];
     }
+    CHECK(VectorErrorCode::ERR_PARAM_INVALID, false)
+        << "Unary name resolution: unknown op type " << static_cast<int>(T);
+    return "";
 }
 
 template <UnaryOpType T>

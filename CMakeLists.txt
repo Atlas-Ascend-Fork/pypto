@@ -377,6 +377,7 @@ if (ENABLE_FEATURE_PYTHON_FRONT_END)
         install(FILES
                     framework/src/interface/operation/attr_holder.h
                     framework/src/interface/operation/attribute.h
+                    framework/src/interface/operation/attribute_key.h
                     framework/src/interface/operation/opcode.h
                     framework/src/interface/operation/operation_common.h
                     framework/src/interface/operation/operation.h

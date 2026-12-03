@@ -35,6 +35,7 @@ file(GLOB _Interface_Srcs
         operation/conv/*.cpp
         operation/convbp/*.cpp
         operation/vector/*.cpp
+        operation/vector/*/*.cpp
         operation/distributed/*.cpp
 
         # Machine

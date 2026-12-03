@@ -33,6 +33,16 @@ class SubfuncInvokeInfoTy;
 
 constexpr int32_t VALUE1 = 1;
 constexpr int32_t VALUE3 = 3;
+
+struct OperandAttribute {
+    OperandAttribute() : offset(-1), attr(0) {}
+    OperandAttribute(int off_in, int attr_in = 0) : offset(off_in), attr(attr_in) {}
+    bool isAtomic() const { return attr & 0x1; }
+
+    int offset;
+    int attr;
+};
+
 class OpAttribute {
 public:
     virtual std::string Dump() const = 0;

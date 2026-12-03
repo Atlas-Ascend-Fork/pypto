@@ -23,6 +23,37 @@
 
 namespace npu::tile_fwk {
 
+static int64_t GetLogicalNotTmpBytes(DataType dtype)
+{
+    constexpr int64_t elementCount = 2048;
+    constexpr int64_t maskBytes = elementCount / NUM_VALUE_8;
+    int64_t totalBytes;
+    switch (dtype) {
+        // The integer path needs one buffer of elementCount elements at compute width.
+        case DT_INT16:
+        case DT_UINT16:
+            totalBytes = elementCount * BytesOf(DT_INT16);
+            break;
+        case DT_INT32:
+        case DT_UINT32:
+            totalBytes = elementCount * BytesOf(DT_INT32);
+            break;
+        case DT_INT64:
+        case DT_UINT64:
+            // The two-step gather reuses the same buffer.
+            totalBytes = elementCount * BytesOf(DT_INT64);
+            break;
+        default: {
+            const auto selectDtype = dtype == DT_FP32 || dtype == DT_BF16 ? DT_FP32 : DT_FP16;
+            // vcmpBitResult + compareCondition + oneCondition + castCondition + startAddrUB
+            totalBytes = elementCount * NUM_VALUE_2 + elementCount * BytesOf(selectDtype) * NUM_VALUE_2 + maskBytes +
+                         NUM_VALUE_8;
+            break;
+        }
+    }
+    return AlignUp(totalBytes, NUM_VALUE_32);
+}
+
 void TiledLogicalNotOperation(Function& function, const TileShape& tileShape, size_t cur, Input& input,
                               const LogicalTensorPtr& result)
 {
@@ -30,42 +61,11 @@ void TiledLogicalNotOperation(Function& function, const TileShape& tileShape, si
         auto tile = input.tensor.GetStorage()->View(function, input.tileInfo.shape, input.tileInfo.offset);
         auto resultTile = result->View(function, input.tileInfo.shape, input.tileInfo.offset);
 
-        constexpr int64_t COUNT_NUM = 2048;
-        constexpr int64_t vcmp_bit_size = COUNT_NUM / NUM_VALUE_8;
-        constexpr size_t ALIGN_SIZE = NUM_VALUE_32;
-
-        DataType select_dtype;
-        if (input.tensor.GetDataType() == DT_FP32 || input.tensor.GetDataType() == DT_BF16) {
-            select_dtype = DT_FP32;
-        } else if (input.tensor.GetDataType() == DT_INT16 || input.tensor.GetDataType() == DT_UINT16) {
-            select_dtype = DT_INT16;
-        } else if (input.tensor.GetDataType() == DT_INT32 || input.tensor.GetDataType() == DT_UINT32) {
-            select_dtype = DT_INT32;
-        } else if (input.tensor.GetDataType() == DT_INT64 || input.tensor.GetDataType() == DT_UINT64) {
-            select_dtype = DT_INT64;
-        } else {
-            select_dtype = DT_FP16;
-        }
-
-        int64_t total_size;
-        if (input.tensor.GetDataType() == DT_INT16 || input.tensor.GetDataType() == DT_UINT16 ||
-            input.tensor.GetDataType() == DT_INT32 || input.tensor.GetDataType() == DT_UINT32 ||
-            input.tensor.GetDataType() == DT_INT64 || input.tensor.GetDataType() == DT_UINT64) {
-            // New integer path: one buffer of 2048 elements at compute width
-            // For int64, two-step gather reuses the same buffer
-            total_size = COUNT_NUM * BytesOf(select_dtype);
-        } else {
-            // Existing path: vcmpBitResult + compareCondition + oneCondition + castCondition + startAddrUB
-            total_size = COUNT_NUM * NUM_VALUE_2 + COUNT_NUM * BytesOf(select_dtype) * NUM_VALUE_2 + vcmp_bit_size +
-                         NUM_VALUE_8;
-        }
-        total_size = (total_size + ALIGN_SIZE - 1) / ALIGN_SIZE * ALIGN_SIZE;
-        std::vector<int64_t> tmpShape({total_size});
-
+        const auto dtype = input.tensor.GetDataType();
+        std::vector<int64_t> tmpShape{GetLogicalNotTmpBytes(dtype)};
         auto tmpTensor = std::make_shared<LogicalTensor>(function, DT_INT8, tmpShape);
         auto& op = function.AddOperation(Opcode::OP_LOGICALNOT, {tile}, {resultTile, tmpTensor});
-        if (input.tensor.GetDataType() == DT_FP32 || input.tensor.GetDataType() == DT_BF16 ||
-            input.tensor.GetDataType() == DT_FP16) {
+        if (dtype == DT_FP32 || dtype == DT_BF16 || dtype == DT_FP16) {
             std::vector<bool> dimMap({true});
             op.SetAttr(OpAttributeKey::rowPad, dimMap);
         }
