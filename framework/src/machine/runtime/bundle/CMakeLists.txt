@@ -100,6 +100,7 @@ if (ENABLE_TILE_FWK_BUNDLE_STANDALONE)
             ${_FwkRoot}/interface/plugin/*.cpp
             ${_FwkRoot}/interface/operation/*.cpp
             ${_FwkRoot}/interface/operation/vector/*.cpp
+            ${_FwkRoot}/interface/operation/vector/*/*.cpp
             ${_FwkRoot}/interface/operation/distributed/*.cpp
             ${_FwkRoot}/interface/cache/*.cpp
             ${_FwkRoot}/interface/machine/*.cpp

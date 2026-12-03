@@ -2785,7 +2785,7 @@
         "tileop"
       ],
       "files_to_check": [
-        "framework/src/interface/tileop/vector/gather.h"
+        "framework/src/interface/tileop/vector/index/gather.h"
       ],
       "symptom_keywords": [
         "TgatherElement",

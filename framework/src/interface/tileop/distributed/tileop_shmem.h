@@ -20,7 +20,7 @@
 #include <type_traits>
 #include "utils/layout.h"
 #include "utils/tile_tensor.h"
-#include "vector/mte.h"
+#include "vector/move/mte.h"
 
 #ifdef SUPPORT_TILE_TENSOR
 #include "pto/comm/pto_comm_inst.hpp"

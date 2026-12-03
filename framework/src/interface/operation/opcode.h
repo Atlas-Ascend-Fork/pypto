@@ -1122,6 +1122,58 @@ const std::unordered_set<Opcode> LASTUSE_OPS{
     Opcode::OP_MOD,           Opcode::OP_SIGN,          Opcode::OP_PRELU,      Opcode::OP_ROWPROD_SINGLE,
     Opcode::OP_SIGNBIT};
 
+const std::unordered_set<Opcode> COPY_ATTR_OPS{Opcode::OP_L1_COPY_IN,
+                                               Opcode::OP_L1_COPY_OUT,
+                                               Opcode::OP_COPY_IN,
+                                               Opcode::OP_L0C_TO_L1,
+                                               Opcode::OP_L0C_COPY_UB,
+                                               Opcode::OP_L1_COPY_UB,
+                                               Opcode::OP_L0C_COPY_UB_DUAL_DST,
+                                               Opcode::OP_L0C_COPY_UB_CONV,
+                                               Opcode::OP_L1_TO_BT,
+                                               Opcode::OP_L1_TO_FIX_QUANT_PRE,
+                                               Opcode::OP_L1_TO_L0A,
+                                               Opcode::OP_L1_TO_L0B,
+                                               Opcode::OP_L1_TO_L0_AT,
+                                               Opcode::OP_L1_TO_L0_BT,
+                                               Opcode::OP_UB_COPY_L1,
+                                               Opcode::OP_COPY_OUT,
+                                               Opcode::OP_RESHAPE_COPY_IN,
+                                               Opcode::OP_RESHAPE_COPY_OUT,
+                                               Opcode::OP_INDEX_OUTCAST,
+                                               Opcode::OP_INDEX_PUT,
+                                               Opcode::OP_INDEX_ADD,
+                                               Opcode::OP_TRANSPOSE_MOVEIN,
+                                               Opcode::OP_TRANSPOSE_MOVEOUT,
+                                               Opcode::OP_NCHW2NC1HWC0,
+                                               Opcode::OP_NCHW2Fractal_Z,
+                                               Opcode::OP_NC1HWC02NCHW,
+                                               Opcode::OP_NCDHW2NDC1HWC0,
+                                               Opcode::OP_NCDHW2FRACTAL_Z_3D,
+                                               Opcode::OP_NDC1HWC02NCDHW,
+                                               Opcode::OP_FractalZ2NCHW,
+                                               Opcode::OP_FractalZ3D2NCDHW,
+                                               Opcode::OP_SHMEM_PUT,
+                                               Opcode::OP_SHMEM_STORE,
+                                               Opcode::OP_SHMEM_SIGNAL,
+                                               Opcode::OP_SHMEM_GET,
+                                               Opcode::OP_SHMEM_LOAD,
+                                               Opcode::OP_SHMEM_SET,
+                                               Opcode::OP_GATHER_IN_UB,
+                                               Opcode::OP_L1_COPY_IN_A_SCALE,
+                                               Opcode::OP_L1_COPY_IN_B_SCALE,
+                                               Opcode::OP_L1_TO_L0A_SCALE,
+                                               Opcode::OP_L1_TO_L0B_SCALE,
+                                               Opcode::OP_L1_COPY_IN_CONV,
+                                               Opcode::OP_L1_COPY_IN_CONV_BP_DX_DY,
+                                               Opcode::OP_L1_COPY_IN_CONV_BP_DW_DY,
+                                               Opcode::OP_L1_COPY_IN_CONV_BP,
+                                               Opcode::OP_L0C_COPY_OUT,
+                                               Opcode::OP_L0C_COPY_OUT_CONV,
+                                               Opcode::OP_L0C_COPY_OUT_CONV_DW,
+                                               Opcode::OP_L1_RESHAPE_COPY_IN,
+                                               Opcode::OP_L0C_RESHAPE_COPY_OUT};
+
 inline bool IsAllocOpCode(Opcode opCode) { return (ALLOC_OPCODE.count(opCode) != 0); }
 
 inline bool IsCopyIn(const Opcode opCode)
@@ -1143,6 +1195,8 @@ inline bool IsCopyOut(const Opcode& op)
             op == Opcode::OP_L0C_COPY_OUT_CONV || op == Opcode::OP_L0C_COPY_OUT_CONV_DW ||
             op == Opcode::OP_L0C_RESHAPE_COPY_OUT);
 }
+
+inline bool IsCopyAttrOp(Opcode op) { return COPY_ATTR_OPS.count(op) != 0; }
 
 inline bool IsViewLike(Opcode op) { return op == Opcode::OP_VIEW || op == Opcode::OP_SLICE; }
 

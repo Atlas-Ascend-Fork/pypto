@@ -1276,176 +1276,219 @@ bool Operation::IsNeedStackGM() const
            (OpcodeManager::Inst().IsCopyOut(opcode_) && std::any_of(oOperand.cbegin(), oOperand.cend(), isStack));
 }
 
+static void AppendViewDynAttr(Operation& op, std::vector<std::reference_wrapper<SymbolicScalar>>& dynamicAttributeList)
+{
+    auto viewAttr = std::static_pointer_cast<ViewOpAttribute>(op.GetOpAttribute());
+    if (viewAttr != nullptr) {
+        std::vector<SymbolicScalar>& viewFromDynOffset = viewAttr->GetFromDynOffset();
+        for (auto& offset : viewFromDynOffset) {
+            dynamicAttributeList.push_back(std::reference_wrapper<SymbolicScalar>(offset));
+        }
+        std::vector<SymbolicScalar>& viewToDynValidShape = viewAttr->GetToDynValidShape();
+        for (auto& shape : viewToDynValidShape) {
+            dynamicAttributeList.push_back(std::reference_wrapper<SymbolicScalar>(shape));
+        }
+    }
+    for (auto& shape : op.oOperand[0]->GetDynValidShape()) {
+        dynamicAttributeList.push_back(std::reference_wrapper<SymbolicScalar>(shape));
+    }
+}
+
+static void AppendAssembleDynAttr(Operation& op,
+                                  std::vector<std::reference_wrapper<SymbolicScalar>>& dynamicAttributeList)
+{
+    auto assembleAttr = std::static_pointer_cast<AssembleOpAttribute>(op.GetOpAttribute());
+    if (assembleAttr != nullptr) {
+        std::vector<SymbolicScalar>& assembleToDynOffset = assembleAttr->GetToDynOffset();
+        for (auto& offset : assembleToDynOffset) {
+            dynamicAttributeList.push_back(std::reference_wrapper<SymbolicScalar>(offset));
+        }
+        std::vector<SymbolicScalar>& assembleFromDynValidShape = assembleAttr->GetFromDynValidShape();
+        for (auto& shape : assembleFromDynValidShape) {
+            dynamicAttributeList.push_back(std::reference_wrapper<SymbolicScalar>(shape));
+        }
+    }
+    for (auto& shape : op.iOperand[0]->GetDynValidShape()) {
+        dynamicAttributeList.push_back(std::reference_wrapper<SymbolicScalar>(shape));
+    }
+}
+
+static void AppendCopyInDynAttr(Operation& op,
+                                std::vector<std::reference_wrapper<SymbolicScalar>>& dynamicAttributeList)
+{
+    auto copyAttr = std::static_pointer_cast<CopyOpAttribute>(op.GetOpAttribute());
+    if (copyAttr != nullptr) {
+        for (auto& offset : copyAttr->GetFromOffset()) {
+            if (offset.IsSpecified()) {
+                dynamicAttributeList.push_back(std::reference_wrapper<SymbolicScalar>(offset.GetSpecifiedValue()));
+            }
+        }
+        for (auto& shape : copyAttr->GetToDynValidShape()) {
+            if (shape.IsSpecified()) {
+                dynamicAttributeList.push_back(std::reference_wrapper<SymbolicScalar>(shape.GetSpecifiedValue()));
+            }
+        }
+    }
+}
+
+static void AppendCopyOutDynAttr(Operation& op,
+                                 std::vector<std::reference_wrapper<SymbolicScalar>>& dynamicAttributeList)
+{
+    auto copyAttr = std::static_pointer_cast<CopyOpAttribute>(op.GetOpAttribute());
+    if (copyAttr) {
+        for (auto& offset : copyAttr->GetToOffset()) {
+            if (offset.IsSpecified()) {
+                dynamicAttributeList.push_back(std::reference_wrapper<SymbolicScalar>(offset.GetSpecifiedValue()));
+            }
+        }
+        for (auto& shape : copyAttr->GetFromDynValidShape()) {
+            if (shape.IsSpecified()) {
+                dynamicAttributeList.push_back(std::reference_wrapper<SymbolicScalar>(shape.GetSpecifiedValue()));
+            }
+        }
+    }
+}
+
+static void AppendVecDupDynAttr(Operation& op,
+                                std::vector<std::reference_wrapper<SymbolicScalar>>& dynamicAttributeList)
+{
+    auto scalar = op.GetAttr<SymbolicScalar>(OpAttributeKey::dynScalar);
+    if (scalar) {
+        dynamicAttributeList.push_back(std::reference_wrapper<SymbolicScalar>(*scalar));
+    }
+}
+
+static void AppendPrintDynAttr(Operation& op, std::vector<std::reference_wrapper<SymbolicScalar>>& dynamicAttributeList)
+{
+    auto cond = op.GetAttr<SymbolicScalar>(OP_ATTR_PREFIX + "cond");
+    if (cond) {
+        dynamicAttributeList.push_back(std::reference_wrapper<SymbolicScalar>(*cond));
+    }
+    auto scalars = op.GetAttr<std::vector<SymbolicScalar>>(OP_ATTR_PREFIX + "scalars");
+    if (scalars) {
+        for (auto& scalar : *scalars) {
+            dynamicAttributeList.push_back(std::reference_wrapper<SymbolicScalar>(scalar));
+        }
+    }
+}
+
+static void AppendBindTensorDynAttr(Operation& op,
+                                    std::vector<std::reference_wrapper<SymbolicScalar>>& dynamicAttributeList)
+{
+    auto& attrDict = op.GetAllAttr();
+    auto it = attrDict.find(OpAttributeKey::bindTensor);
+    if (it != attrDict.end()) {
+        auto& value = pypto::AnyCastRef<SymbolicScalar>(it->second);
+        dynamicAttributeList.push_back(std::reference_wrapper<SymbolicScalar>(value));
+    }
+}
+
+static void AppendCallDynAttr(Operation& op, std::vector<std::reference_wrapper<SymbolicScalar>>& dynamicAttributeList)
+{
+    auto callAttr = std::static_pointer_cast<CallOpAttribute>(op.GetOpAttribute());
+    if (callAttr != nullptr) {
+        for (auto& arg : callAttr->GetLinearArgList()) {
+            dynamicAttributeList.push_back(std::reference_wrapper<SymbolicScalar>(arg));
+        }
+    }
+}
+
+static void AppendShmemDynAttr(Operation& op, std::vector<std::reference_wrapper<SymbolicScalar>>& dynamicAttributeList)
+{
+    auto copyAttr = std::static_pointer_cast<CopyOpAttribute>(op.GetOpAttribute());
+    if (copyAttr == nullptr) {
+        return;
+    }
+    for (auto& shape : copyAttr->GetToDynValidShape()) {
+        if (!shape.IsSpecified()) {
+            continue;
+        }
+        dynamicAttributeList.push_back(std::reference_wrapper<SymbolicScalar>(shape.GetSpecifiedValue()));
+    }
+    for (auto& shape : copyAttr->GetFromDynValidShape()) {
+        if (!shape.IsSpecified()) {
+            continue;
+        }
+        dynamicAttributeList.push_back(std::reference_wrapper<SymbolicScalar>(shape.GetSpecifiedValue()));
+    }
+    for (auto& offset : copyAttr->GetToOffset()) {
+        if (!offset.IsSpecified()) {
+            continue;
+        }
+        dynamicAttributeList.push_back(std::reference_wrapper<SymbolicScalar>(offset.GetSpecifiedValue()));
+    }
+    for (auto& offset : copyAttr->GetFromOffset()) {
+        if (!offset.IsSpecified()) {
+            continue;
+        }
+        dynamicAttributeList.push_back(std::reference_wrapper<SymbolicScalar>(offset.GetSpecifiedValue()));
+    }
+}
+
+static void AppendReshapeCopyDynAttr(Operation& op,
+                                     std::vector<std::reference_wrapper<SymbolicScalar>>& dynamicAttributeList)
+{
+    auto copyAttr = std::static_pointer_cast<CopyOpAttribute>(op.GetOpAttribute());
+    if (copyAttr) {
+        for (auto& shape : copyAttr->GetFromDynValidShape()) {
+            if (shape.IsSpecified()) {
+                dynamicAttributeList.push_back(std::reference_wrapper<SymbolicScalar>(shape.GetSpecifiedValue()));
+            }
+        }
+        for (auto& shape : copyAttr->GetToDynValidShape()) {
+            if (shape.IsSpecified()) {
+                dynamicAttributeList.push_back(std::reference_wrapper<SymbolicScalar>(shape.GetSpecifiedValue()));
+            }
+        }
+    }
+}
+
 std::vector<std::reference_wrapper<SymbolicScalar>> Operation::GetDynamicAttributeList()
 {
     std::vector<std::reference_wrapper<SymbolicScalar>> dynamicAttributeList;
     switch (GetOpcode()) {
         case Opcode::OP_VIEW:
-        case Opcode::OP_SLICE: {
-            auto viewAttr = std::static_pointer_cast<ViewOpAttribute>(GetOpAttribute());
-            if (viewAttr != nullptr) {
-                std::vector<SymbolicScalar>& viewFromDynOffset = viewAttr->GetFromDynOffset();
-                for (auto& offset : viewFromDynOffset) {
-                    dynamicAttributeList.push_back(std::reference_wrapper<SymbolicScalar>(offset));
-                }
-                std::vector<SymbolicScalar>& viewToDynValidShape = viewAttr->GetToDynValidShape();
-                for (auto& shape : viewToDynValidShape) {
-                    dynamicAttributeList.push_back(std::reference_wrapper<SymbolicScalar>(shape));
-                }
-            }
-            for (auto& shape : oOperand[0]->GetDynValidShape()) {
-                dynamicAttributeList.push_back(std::reference_wrapper<SymbolicScalar>(shape));
-            }
-        } break;
+        case Opcode::OP_SLICE:
+            AppendViewDynAttr(*this, dynamicAttributeList);
+            break;
         case Opcode::OP_ASSEMBLE:
         case Opcode::OP_CONTRACT:
-            [[fallthrough]];
-        case Opcode::OP_ATOMIC_RMW: {
-            auto assembleAttr = std::static_pointer_cast<AssembleOpAttribute>(GetOpAttribute());
-            if (assembleAttr != nullptr) {
-                std::vector<SymbolicScalar>& assembleToDynOffset = assembleAttr->GetToDynOffset();
-                for (auto& offset : assembleToDynOffset) {
-                    dynamicAttributeList.push_back(std::reference_wrapper<SymbolicScalar>(offset));
-                }
-                std::vector<SymbolicScalar>& assembleFromDynValidShape = assembleAttr->GetFromDynValidShape();
-                for (auto& shape : assembleFromDynValidShape) {
-                    dynamicAttributeList.push_back(std::reference_wrapper<SymbolicScalar>(shape));
-                }
-            }
-            for (auto& shape : iOperand[0]->GetDynValidShape()) {
-                dynamicAttributeList.push_back(std::reference_wrapper<SymbolicScalar>(shape));
-            }
-        } break;
+        case Opcode::OP_ATOMIC_RMW:
+            AppendAssembleDynAttr(*this, dynamicAttributeList);
+            break;
         case Opcode::OP_COPY_IN:
-            [[fallthrough]];
         case Opcode::OP_UB_COPY_IN:
-            [[fallthrough]];
-        case Opcode::OP_UB_COPY_L1: {
-            auto copyAttr = std::static_pointer_cast<CopyOpAttribute>(GetOpAttribute());
-            if (copyAttr != nullptr) {
-                for (auto& offset : copyAttr->GetFromOffset()) {
-                    if (offset.IsSpecified()) {
-                        dynamicAttributeList.push_back(
-                            std::reference_wrapper<SymbolicScalar>(offset.GetSpecifiedValue()));
-                    }
-                }
-                for (auto& shape : copyAttr->GetToDynValidShape()) {
-                    if (shape.IsSpecified()) {
-                        dynamicAttributeList.push_back(
-                            std::reference_wrapper<SymbolicScalar>(shape.GetSpecifiedValue()));
-                    }
-                }
-            }
-        } break;
+        case Opcode::OP_UB_COPY_L1:
+            AppendCopyInDynAttr(*this, dynamicAttributeList);
+            break;
         case Opcode::OP_COPY_OUT:
-            [[fallthrough]];
-        case Opcode::OP_UB_COPY_OUT: {
-            auto copyAttr = std::static_pointer_cast<CopyOpAttribute>(GetOpAttribute());
-            if (copyAttr) {
-                for (auto& offset : copyAttr->GetToOffset()) {
-                    if (offset.IsSpecified()) {
-                        dynamicAttributeList.push_back(
-                            std::reference_wrapper<SymbolicScalar>(offset.GetSpecifiedValue()));
-                    }
-                }
-                for (auto& shape : copyAttr->GetFromDynValidShape()) {
-                    if (shape.IsSpecified()) {
-                        dynamicAttributeList.push_back(
-                            std::reference_wrapper<SymbolicScalar>(shape.GetSpecifiedValue()));
-                    }
-                }
-            }
-        } break;
-        case Opcode::OP_VEC_DUP: {
-            auto scalar = GetAttr<SymbolicScalar>(OpAttributeKey::dynScalar);
-            if (scalar) {
-                dynamicAttributeList.push_back(std::reference_wrapper<SymbolicScalar>(*scalar));
-            }
-        } break;
-        case Opcode::OP_PRINT: {
-            auto cond = GetAttr<SymbolicScalar>(OP_ATTR_PREFIX + "cond");
-            if (cond) {
-                dynamicAttributeList.push_back(std::reference_wrapper<SymbolicScalar>(*cond));
-            }
-            auto scalars = GetAttr<std::vector<SymbolicScalar>>(OP_ATTR_PREFIX + "scalars");
-            if (scalars) {
-                for (auto& scalar : *scalars) {
-                    dynamicAttributeList.push_back(std::reference_wrapper<SymbolicScalar>(scalar));
-                }
-            }
-        } break;
-        case Opcode::OP_BIND_TENSOR: {
-            auto& attrDict = GetAllAttr();
-            auto it = attrDict.find(OpAttributeKey::bindTensor);
-            if (it != attrDict.end()) {
-                auto& value = pypto::AnyCastRef<SymbolicScalar>(it->second);
-                dynamicAttributeList.push_back(std::reference_wrapper<SymbolicScalar>(value));
-            }
-        } break;
-        case Opcode::OP_CALL: {
-            auto callAttr = std::static_pointer_cast<CallOpAttribute>(GetOpAttribute());
-            if (callAttr != nullptr) {
-                for (auto& arg : callAttr->GetLinearArgList()) {
-                    dynamicAttributeList.push_back(std::reference_wrapper<SymbolicScalar>(arg));
-                }
-            }
-        } break;
+        case Opcode::OP_UB_COPY_OUT:
+            AppendCopyOutDynAttr(*this, dynamicAttributeList);
+            break;
+        case Opcode::OP_VEC_DUP:
+            AppendVecDupDynAttr(*this, dynamicAttributeList);
+            break;
+        case Opcode::OP_PRINT:
+            AppendPrintDynAttr(*this, dynamicAttributeList);
+            break;
+        case Opcode::OP_BIND_TENSOR:
+            AppendBindTensorDynAttr(*this, dynamicAttributeList);
+            break;
+        case Opcode::OP_CALL:
+            AppendCallDynAttr(*this, dynamicAttributeList);
+            break;
         case Opcode::OP_SHMEM_PUT:
         case Opcode::OP_SHMEM_STORE:
         case Opcode::OP_SHMEM_GET:
-        case Opcode::OP_SHMEM_LOAD: {
-            auto copyAttr = std::static_pointer_cast<CopyOpAttribute>(GetOpAttribute());
-            if (copyAttr == nullptr) {
-                break;
-            }
-            for (auto& shape : copyAttr->GetToDynValidShape()) {
-                if (!shape.IsSpecified()) {
-                    continue;
-                }
-                dynamicAttributeList.push_back(std::reference_wrapper<SymbolicScalar>(shape.GetSpecifiedValue()));
-            }
-            for (auto& shape : copyAttr->GetFromDynValidShape()) {
-                if (!shape.IsSpecified()) {
-                    continue;
-                }
-                dynamicAttributeList.push_back(std::reference_wrapper<SymbolicScalar>(shape.GetSpecifiedValue()));
-            }
-            for (auto& offset : copyAttr->GetToOffset()) {
-                if (!offset.IsSpecified()) {
-                    continue;
-                }
-                dynamicAttributeList.push_back(std::reference_wrapper<SymbolicScalar>(offset.GetSpecifiedValue()));
-            }
-            for (auto& offset : copyAttr->GetFromOffset()) {
-                if (!offset.IsSpecified()) {
-                    continue;
-                }
-                dynamicAttributeList.push_back(std::reference_wrapper<SymbolicScalar>(offset.GetSpecifiedValue()));
-            }
-        } break;
+        case Opcode::OP_SHMEM_LOAD:
+            AppendShmemDynAttr(*this, dynamicAttributeList);
+            break;
         case Opcode::OP_L1_RESHAPE_COPY_IN:
-            [[fallthrough]];
         case Opcode::OP_L0C_RESHAPE_COPY_OUT:
-            [[fallthrough]];
         case Opcode::OP_RESHAPE_COPY_OUT:
-            [[fallthrough]];
-        case Opcode::OP_RESHAPE_COPY_IN: {
-            auto copyAttr = std::static_pointer_cast<CopyOpAttribute>(GetOpAttribute());
-            if (copyAttr) {
-                for (auto& shape : copyAttr->GetFromDynValidShape()) {
-                    if (shape.IsSpecified()) {
-                        dynamicAttributeList.push_back(
-                            std::reference_wrapper<SymbolicScalar>(shape.GetSpecifiedValue()));
-                    }
-                }
-                for (auto& shape : copyAttr->GetToDynValidShape()) {
-                    if (shape.IsSpecified()) {
-                        dynamicAttributeList.push_back(
-                            std::reference_wrapper<SymbolicScalar>(shape.GetSpecifiedValue()));
-                    }
-                }
-            }
-        } break;
+        case Opcode::OP_RESHAPE_COPY_IN:
+            AppendReshapeCopyDynAttr(*this, dynamicAttributeList);
+            break;
         default:
             break;
     }

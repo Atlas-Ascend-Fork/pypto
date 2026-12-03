@@ -14,6 +14,8 @@
  */
 
 #pragma once
+#include <array>
+#include <cstddef>
 #include <string>
 #include "interface/utils/common.h"
 #include "interface/operation/opcode.h"
@@ -64,71 +66,49 @@ enum class BinaryOpType {
     FLOORDIV,
 };
 
+inline constexpr auto BINARY_OP_NAMES = [] {
+    std::array<const char*, static_cast<std::size_t>(BinaryOpType::FLOORDIV) + 1> names{};
+    names[static_cast<std::size_t>(BinaryOpType::ADD)] = "ADD";
+    names[static_cast<std::size_t>(BinaryOpType::SUB)] = "SUB";
+    names[static_cast<std::size_t>(BinaryOpType::MUL)] = "MUL";
+    names[static_cast<std::size_t>(BinaryOpType::DIV)] = "DIV";
+    names[static_cast<std::size_t>(BinaryOpType::MAX)] = "MAX";
+    names[static_cast<std::size_t>(BinaryOpType::MIN)] = "MIN";
+    names[static_cast<std::size_t>(BinaryOpType::POW)] = "POW";
+    names[static_cast<std::size_t>(BinaryOpType::S_ADD)] = "S_ADD";
+    names[static_cast<std::size_t>(BinaryOpType::S_SUB)] = "S_SUB";
+    names[static_cast<std::size_t>(BinaryOpType::S_MUL)] = "S_MUL";
+    names[static_cast<std::size_t>(BinaryOpType::S_DIV)] = "S_DIV";
+    names[static_cast<std::size_t>(BinaryOpType::S_MAX)] = "S_MAX";
+    names[static_cast<std::size_t>(BinaryOpType::S_MIN)] = "S_MIN";
+    names[static_cast<std::size_t>(BinaryOpType::MAXIMUM)] = "MAXIMUM";
+    names[static_cast<std::size_t>(BinaryOpType::MINIMUM)] = "MINIMUM";
+    names[static_cast<std::size_t>(BinaryOpType::LRELU)] = "LRELU";
+    names[static_cast<std::size_t>(BinaryOpType::ATAN2)] = "ATAN2";
+    names[static_cast<std::size_t>(BinaryOpType::CMP)] = "CMP";
+    names[static_cast<std::size_t>(BinaryOpType::MOD)] = "MOD";
+    names[static_cast<std::size_t>(BinaryOpType::REM)] = "REM";
+    names[static_cast<std::size_t>(BinaryOpType::REMR)] = "REMR";
+    names[static_cast<std::size_t>(BinaryOpType::BITWISEAND)] = "BITWISEAND";
+    names[static_cast<std::size_t>(BinaryOpType::BITWISEOR)] = "BITWISEOR";
+    names[static_cast<std::size_t>(BinaryOpType::BITWISEXOR)] = "BITWISEXOR";
+    names[static_cast<std::size_t>(BinaryOpType::EXPANDEXPDIF)] = "EXPANDEXPDIF";
+    names[static_cast<std::size_t>(BinaryOpType::COPYSIGN)] = "COPYSIGN";
+    names[static_cast<std::size_t>(BinaryOpType::GCD)] = "GCD";
+    names[static_cast<std::size_t>(BinaryOpType::FLOORDIV)] = "FLOORDIV";
+    return names;
+}();
+
 template <BinaryOpType T>
 std::string GetBinaryOpName()
 {
-    switch (T) {
-        case BinaryOpType::ADD:
-            return "ADD";
-        case BinaryOpType::SUB:
-            return "SUB";
-        case BinaryOpType::MUL:
-            return "MUL";
-        case BinaryOpType::DIV:
-            return "DIV";
-        case BinaryOpType::MAX:
-            return "MAX";
-        case BinaryOpType::MIN:
-            return "MIN";
-        case BinaryOpType::MAXIMUM:
-            return "MAXIMUM";
-        case BinaryOpType::MINIMUM:
-            return "MINIMUM";
-        case BinaryOpType::LRELU:
-            return "LRELU";
-        case BinaryOpType::ATAN2:
-            return "ATAN2";
-        case BinaryOpType::POW:
-            return "POW";
-        case BinaryOpType::MOD:
-            return "MOD";
-        case BinaryOpType::REM:
-            return "REM";
-        case BinaryOpType::REMR:
-            return "REMR";
-        case BinaryOpType::CMP:
-            return "CMP";
-        case BinaryOpType::S_ADD:
-            return "S_ADD";
-        case BinaryOpType::S_SUB:
-            return "S_SUB";
-        case BinaryOpType::S_MUL:
-            return "S_MUL";
-        case BinaryOpType::S_DIV:
-            return "S_DIV";
-        case BinaryOpType::S_MAX:
-            return "S_MAX";
-        case BinaryOpType::S_MIN:
-            return "S_MIN";
-        case BinaryOpType::BITWISEAND:
-            return "BITWISEAND";
-        case BinaryOpType::BITWISEOR:
-            return "BITWISEOR";
-        case BinaryOpType::BITWISEXOR:
-            return "BITWISEXOR";
-        case BinaryOpType::EXPANDEXPDIF:
-            return "EXPANDEXPDIF";
-        case BinaryOpType::COPYSIGN:
-            return "COPYSIGN";
-        case BinaryOpType::GCD:
-            return "GCD";
-        case BinaryOpType::FLOORDIV:
-            return "FLOORDIV";
-        default:
-            CHECK(VectorErrorCode::ERR_PARAM_INVALID, false)
-                << "Binary operation name lookup does not support op type " << static_cast<int>(T);
-            return "";
+    constexpr auto index = static_cast<std::size_t>(T);
+    if constexpr (index < BINARY_OP_NAMES.size() && BINARY_OP_NAMES[index] != nullptr) {
+        return BINARY_OP_NAMES[index];
     }
+    CHECK(VectorErrorCode::ERR_PARAM_INVALID, false)
+        << "Binary operation name lookup does not support op type " << static_cast<int>(T);
+    return "";
 }
 
 template <BinaryOpType T, bool WithElement = false, bool WithBrc = false>

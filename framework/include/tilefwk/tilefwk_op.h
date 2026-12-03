@@ -29,40 +29,22 @@ class Element;
 constexpr const int TILE_VEC_DIMS = 2;
 constexpr const int TILE_CUBE_DIMS = 6;
 
-enum class OpType {
-    EQ,
-    NE,
-    LT,
-    LE,
-    GT,
-    GE,
-};
-enum class OutType {
-    BOOL,
-    BIT,
-};
-enum class TopKAlgo {
-    MERGE_SORT,
-    RADIX_SELECT,
-};
+enum class OpType { EQ, NE, LT, LE, GT, GE };
+
+enum class OutType { BOOL, BIT };
+
+enum class TopKAlgo { MERGE_SORT, RADIX_SELECT };
 
 enum class AtomicRMWMode { ADD, MAX, MIN };
 
-enum class DequantScaleRoundingMode : int64_t {
-    ROUND_UP = 0,
-    ROUND_DOWN = 1,
-};
+enum class DequantScaleRoundingMode : int64_t { ROUND_UP = 0, ROUND_DOWN = 1 };
 
-enum class SaturationMode : uint8_t {
-    ON = 0,
-    OFF = 1,
-};
+enum class SaturationMode : uint8_t { ON = 0, OFF = 1 };
 
 // 统一的精度类型枚举
-enum class PrecisionType : uint8_t {
-    INTRINSIC = 0,     // 指令模式，直接使用芯片指令
-    HIGH_PRECISION = 1 // 高精度模式
-};
+// INTRINSIC：指令模式，直接使用芯片指令
+// HIGH_PRECISION：高精度模式
+enum class PrecisionType : uint8_t { INTRINSIC = 0, HIGH_PRECISION = 1 };
 
 namespace experimental {
 struct PrintHelper {
@@ -212,12 +194,7 @@ Tensor Gather(const Tensor& params, const Tensor& indices, int axis);
 Tensor GatherElements(const Tensor& params, const Tensor& indices, int axis);
 Tensor GatherMask(const Tensor& self, const uint8_t patternMode);
 
-enum class ScatterMode {
-    NONE,
-    ADD,
-    MULTIPLY,
-    UNKNOWN,
-};
+enum class ScatterMode { NONE, ADD, MULTIPLY, UNKNOWN };
 
 /**
  * \brief Write the scalar value of src into self Tensor, with the write position specified by the indices Tensor.
@@ -416,20 +393,14 @@ struct PaTileShapeConfig {
     std::array<int, TILE_VEC_DIMS> v2TileShape;
 };
 
-enum class ReduceMode {
-    ATOMIC_ADD,
-};
+enum class ReduceMode { ATOMIC_ADD };
 // template <ReduceMode reduceMode>
 Tensor Reduce(const std::vector<Tensor>& aggregation, const ReduceMode reduceMode);
 
 Tensor Maxpool(const Tensor& operand, const std::vector<int>& pools, const std::vector<int>& strides,
                const std::vector<int>& paddings);
 
-enum class LogBaseType {
-    LOG_E,
-    LOG_2,
-    LOG_10,
-};
+enum class LogBaseType { LOG_E, LOG_2, LOG_10 };
 Tensor Log(const Tensor& self, LogBaseType base = LogBaseType::LOG_E,
            PrecisionType precisionType = PrecisionType::INTRINSIC);
 Tensor Log1p(const Tensor& self);
@@ -622,11 +593,7 @@ Tensor ConvBackwardFilter(DataType outType, const Tensor& gradOutput, const Tens
 } // namespace ConvBp
 
 namespace Distributed {
-enum class DistReduceType {
-    DIST_REDUCE_ADD,
-    DIST_REDUCE_MAX,
-    DIST_REDUCE_MIN,
-};
+enum class DistReduceType { DIST_REDUCE_ADD, DIST_REDUCE_MAX, DIST_REDUCE_MIN };
 
 enum class AtomicType { SET, ADD };
 

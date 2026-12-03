@@ -15,6 +15,8 @@
 
 #include "unary.h"
 #include <string>
+#include <unordered_map>
+#include <unordered_set>
 #include "tensor_transformation.h"
 #include "interface/utils/operator_tracer.h"
 #include "tilefwk/error_code.h"
@@ -83,74 +85,85 @@ void TiledCastOperation(Function& function, const TileShape& tileShape, const Lo
     TiledCastOperation<T>(function, tileShape, 0, input, result, mode, satmode);
 }
 
+namespace {
+using ConversionTable = std::unordered_map<DataType, std::unordered_set<DataType>>;
+
+struct CastConversionTables {
+    ConversionTable a5SupportedConversions = {
+        {DT_FP32, {DT_FP16, DT_BF16, DT_INT16, DT_INT32, DT_INT64, DT_FP8E4M3, DT_FP8E5M2, DT_HF8}},
+        {DT_FP16, {DT_FP32, DT_INT32, DT_INT16, DT_INT8, DT_UINT8, DT_HF8}},
+        {DT_BF16, {DT_FP32, DT_INT32, DT_FP16, DT_FP4_E1M2, DT_FP4_E2M1}},
+        {DT_UINT8, {DT_FP16, DT_UINT16}},
+        {DT_INT8, {DT_FP16, DT_INT16, DT_INT32}},
+        {DT_INT16, {DT_UINT8, DT_FP16, DT_FP32, DT_UINT32, DT_INT32}},
+        {DT_INT32, {DT_FP32, DT_INT16, DT_UINT16, DT_INT64, DT_UINT8, DT_FP16}},
+        {DT_UINT32, {DT_UINT8, DT_UINT16, DT_INT16}},
+        {DT_INT64, {DT_FP32, DT_INT32}},
+        {DT_FP8E4M3, {DT_FP32}},
+        {DT_FP8E5M2, {DT_FP32}},
+        {DT_HF8, {DT_FP32}},
+        {DT_FP4_E1M2, {DT_BF16}},
+        {DT_FP4_E2M1, {DT_BF16}}};
+    ConversionTable a6SupportedConversions = {
+        {DT_FP32, {DT_FP16, DT_BF16, DT_INT16, DT_INT32, DT_INT64, DT_FP8E4M3, DT_FP8E5M2, DT_HF8}},
+        {DT_FP16, {DT_FP32, DT_INT32, DT_INT16, DT_INT8, DT_UINT8, DT_HF8}},
+        {DT_BF16, {DT_FP32, DT_INT32, DT_FP16, DT_FP4_E1M2, DT_FP4_E2M1}},
+        {DT_UINT8, {DT_FP16, DT_UINT16}},
+        {DT_INT8, {DT_FP16, DT_INT16, DT_INT32}},
+        {DT_INT16, {DT_UINT8, DT_FP16, DT_FP32, DT_UINT32, DT_INT32}},
+        {DT_INT32, {DT_FP32, DT_INT16, DT_UINT16, DT_INT64, DT_UINT8, DT_FP16}},
+        {DT_UINT32, {DT_UINT8, DT_UINT16, DT_INT16}},
+        {DT_INT64, {DT_FP32, DT_INT32}},
+        {DT_FP8E4M3, {DT_FP32}},
+        {DT_FP8E5M2, {DT_FP32}},
+        {DT_HF8, {DT_FP32}},
+        {DT_FP4_E1M2, {DT_BF16}},
+        {DT_FP4_E2M1, {DT_BF16}}};
+    ConversionTable liteNPUSupportedConversions = {{DT_FP32, {DT_FP16, DT_INT32, DT_INT16}},
+                                                   {DT_FP16, {DT_FP32, DT_INT32, DT_INT16, DT_INT8, DT_UINT8}},
+                                                   {DT_INT32, {DT_FP32}},
+                                                   {DT_INT16, {DT_FP32, DT_FP16}},
+                                                   {DT_UINT8, {DT_FP16}},
+                                                   {DT_INT8, {DT_FP16}}};
+    ConversionTable a2a3SupportedConversions = {{DT_FP16, {DT_FP32, DT_INT32, DT_INT16, DT_INT8, DT_UINT8, DT_INT4}},
+                                                {DT_BF16, {DT_FP32, DT_INT32}},
+                                                {DT_INT32, {DT_FP32, DT_INT16, DT_INT64, DT_FP16}},
+                                                {DT_FP32, {DT_BF16, DT_FP16, DT_INT16, DT_INT32, DT_INT64}},
+                                                {DT_UINT8, {DT_FP16}},
+                                                {DT_INT8, {DT_FP16}},
+                                                {DT_INT16, {DT_FP32, DT_FP16}},
+                                                {DT_INT64, {DT_FP32, DT_INT32}},
+                                                {DT_INT4, {DT_FP16}}};
+};
+
+const ConversionTable& GetCastConversionTable(NPUArch arch)
+{
+    static const CastConversionTables tables;
+    static const std::unordered_map<NPUArch, const ConversionTable*> supportedConversionsByArch = {
+        {NPUArch::DAV_2201, &tables.a2a3SupportedConversions},
+        {NPUArch::DAV_3510, &tables.a5SupportedConversions},
+        {NPUArch::DAV_9201, &tables.a6SupportedConversions},
+        {NPUArch::DAV_3003, &tables.liteNPUSupportedConversions},
+        {NPUArch::DAV_3113, &tables.liteNPUSupportedConversions},
+        {NPUArch::DAV_5101, &tables.liteNPUSupportedConversions},
+    };
+    const auto archIt = supportedConversionsByArch.find(arch);
+    return archIt != supportedConversionsByArch.end() ? *archIt->second : tables.a2a3SupportedConversions;
+}
+} // namespace
+
 void CheckCastTypeSupport(DataType srcType, DataType dstType, const std::string& opName)
 {
-    using ConversionTable = std::unordered_map<DataType, std::unordered_set<DataType>>;
     // 同类型转换始终支持
     if (srcType == dstType) {
         return;
     }
 
-    static const ConversionTable a5SupportedConversions = {
-        {DT_FP32, {DT_FP16, DT_BF16, DT_INT16, DT_INT32, DT_INT64, DT_FP8E4M3, DT_FP8E5M2, DT_HF8}},
-        {DT_FP16, {DT_FP32, DT_INT32, DT_INT16, DT_INT8, DT_UINT8, DT_HF8}},
-        {DT_BF16, {DT_FP32, DT_INT32, DT_FP16, DT_FP4_E1M2, DT_FP4_E2M1}},
-        {DT_UINT8, {DT_FP16, DT_UINT16}},
-        {DT_INT8, {DT_FP16, DT_INT16, DT_INT32}},
-        {DT_INT16, {DT_UINT8, DT_FP16, DT_FP32, DT_UINT32, DT_INT32}},
-        {DT_INT32, {DT_FP32, DT_INT16, DT_UINT16, DT_INT64, DT_UINT8, DT_FP16}},
-        {DT_UINT32, {DT_UINT8, DT_UINT16, DT_INT16}},
-        {DT_INT64, {DT_FP32, DT_INT32}},
-        {DT_FP8E4M3, {DT_FP32}},
-        {DT_FP8E5M2, {DT_FP32}},
-        {DT_HF8, {DT_FP32}},
-        {DT_FP4_E1M2, {DT_BF16}},
-        {DT_FP4_E2M1, {DT_BF16}}};
-    static const ConversionTable a6SupportedConversions = {
-        {DT_FP32, {DT_FP16, DT_BF16, DT_INT16, DT_INT32, DT_INT64, DT_FP8E4M3, DT_FP8E5M2, DT_HF8}},
-        {DT_FP16, {DT_FP32, DT_INT32, DT_INT16, DT_INT8, DT_UINT8, DT_HF8}},
-        {DT_BF16, {DT_FP32, DT_INT32, DT_FP16, DT_FP4_E1M2, DT_FP4_E2M1}},
-        {DT_UINT8, {DT_FP16, DT_UINT16}},
-        {DT_INT8, {DT_FP16, DT_INT16, DT_INT32}},
-        {DT_INT16, {DT_UINT8, DT_FP16, DT_FP32, DT_UINT32, DT_INT32}},
-        {DT_INT32, {DT_FP32, DT_INT16, DT_UINT16, DT_INT64, DT_UINT8, DT_FP16}},
-        {DT_UINT32, {DT_UINT8, DT_UINT16, DT_INT16}},
-        {DT_INT64, {DT_FP32, DT_INT32}},
-        {DT_FP8E4M3, {DT_FP32}},
-        {DT_FP8E5M2, {DT_FP32}},
-        {DT_HF8, {DT_FP32}},
-        {DT_FP4_E1M2, {DT_BF16}},
-        {DT_FP4_E2M1, {DT_BF16}}};
-    static const ConversionTable liteNPUSupportedConversions = {
-        {DT_FP32, {DT_FP16, DT_INT32, DT_INT16}},
-        {DT_FP16, {DT_FP32, DT_INT32, DT_INT16, DT_INT8, DT_UINT8}},
-        {DT_INT32, {DT_FP32}},
-        {DT_INT16, {DT_FP32, DT_FP16}},
-        {DT_UINT8, {DT_FP16}},
-        {DT_INT8, {DT_FP16}}};
-    static const ConversionTable a2a3SupportedConversions = {
-        {DT_FP16, {DT_FP32, DT_INT32, DT_INT16, DT_INT8, DT_UINT8, DT_INT4}},
-        {DT_BF16, {DT_FP32, DT_INT32}},
-        {DT_INT32, {DT_FP32, DT_INT16, DT_INT64, DT_FP16}},
-        {DT_FP32, {DT_BF16, DT_FP16, DT_INT16, DT_INT32, DT_INT64}},
-        {DT_UINT8, {DT_FP16}},
-        {DT_INT8, {DT_FP16}},
-        {DT_INT16, {DT_FP32, DT_FP16}},
-        {DT_INT64, {DT_FP32, DT_INT32}},
-        {DT_INT4, {DT_FP16}}};
-
-    static const std::unordered_map<NPUArch, const ConversionTable*> supportedConversionsByArch = {
-        {NPUArch::DAV_2201, &a2a3SupportedConversions},    {NPUArch::DAV_3510, &a5SupportedConversions},
-        {NPUArch::DAV_9201, &a6SupportedConversions},      {NPUArch::DAV_3003, &liteNPUSupportedConversions},
-        {NPUArch::DAV_3113, &liteNPUSupportedConversions}, {NPUArch::DAV_5101, &liteNPUSupportedConversions},
-    };
-    auto arch = Platform::Instance().GetSoc().GetNPUArch();
-    auto archIt = supportedConversionsByArch.find(arch);
-    const auto* supportedConversions = archIt != supportedConversionsByArch.end() ? archIt->second :
-                                                                                    &a2a3SupportedConversions;
-    auto srcIt = supportedConversions->find(srcType);
+    const auto arch = Platform::Instance().GetSoc().GetNPUArch();
+    const auto& supportedConversions = GetCastConversionTable(arch);
+    const auto srcIt = supportedConversions.find(srcType);
     CHECK(VectorErrorCode::ERR_PARAM_DTYPE_UNSUPPORTED,
-          srcIt != supportedConversions->end() && srcIt->second.count(dstType) != 0)
+          srcIt != supportedConversions.end() && srcIt->second.count(dstType) != 0)
         << NPUArchToString(arch) << " architecture does not support cast from " << DataType2String(srcType) << " to "
         << DataType2String(dstType) << " in " << opName;
 }
