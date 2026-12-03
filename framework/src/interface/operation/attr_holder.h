@@ -51,6 +51,17 @@ private:
         return "";
     }
 
+    static std::string DumpElementListAttr(const std::vector<Element>& elementList)
+    {
+        std::string result = "{";
+        for (size_t i = 0; i < elementList.size(); i++) {
+            result += (i == 0) ? "" : ",";
+            result += DumpElementAttr(elementList[i]);
+        }
+        result += "}";
+        return result;
+    }
+
     static std::string DumpSymbolicScalarListAttr(const std::vector<SymbolicScalar>& scalarList)
     {
         std::ostringstream oss;
@@ -190,6 +201,8 @@ public:
             result = scalar.Dump();
         } else if (it->second.type() == typeid(std::vector<SymbolicScalar>)) {
             result = DumpSymbolicScalarListAttr(pypto::AnyCastRef<std::vector<SymbolicScalar>>(it->second));
+        } else if (it->second.type() == typeid(std::vector<Element>)) {
+            result = DumpElementListAttr(pypto::AnyCastRef<std::vector<Element>>(it->second));
         } else if (it->second.type() == typeid(std::vector<bool>)) {
             auto scalarList = pypto::AnyCastRef<std::vector<bool>>(it->second);
             result = IntVecToStr<bool>(scalarList);
