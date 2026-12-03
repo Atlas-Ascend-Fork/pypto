@@ -218,7 +218,7 @@ void TiledScatterUpdate(Function& function, const TileShape& tileShape, const Lo
 {
     if (cacheMode == "PA_BSND") {
         CHECK(VectorErrorCode::ERR_PARAM_INVALID, src->shape.size() == NUM_VALUE_2 || src->shape.size() == NUM_VALUE_4)
-            << "shape must be 2 or 4";
+            << "ScatterUpdate PA_BSND tiling: src rank must be 2 or 4, got " << src->shape.size();
         if (src->shape.size() == NUM_VALUE_2) {
             TiledScatterUpdateFor2Dims(function, tileShape, result, src, index, dst, axis, cacheMode, blockSize);
         } else if (src->shape.size() == NUM_VALUE_4) {
@@ -228,11 +228,14 @@ void TiledScatterUpdate(Function& function, const TileShape& tileShape, const Lo
     }
     // Check Operands Valid
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, result->shape.size() == result->offset.size())
-        << "The shape of result and offset should be equal";
+        << "ScatterUpdate tiling: The shape size of result and offset should be equal, shape size: "
+        << result->shape.size() << ", offset size: " << result->offset.size();
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, src->shape.size() == src->offset.size())
-        << "The shape of src and offset should be equal";
+        << "ScatterUpdate tiling: The shape size of src and offset should be equal, shape size: " << src->shape.size()
+        << ", offset size: " << src->offset.size();
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, index->shape.size() == index->offset.size())
-        << "The shape of index and offset should be equal";
+        << "ScatterUpdate tiling: The shape size of index and offset should be equal, shape size: "
+        << index->shape.size() << ", offset size: " << index->offset.size();
 
     TileInfo srcTileInfo(src->shape.size(), src->offset.size());
     TileInfo indexTileInfo(index->shape.size(), index->offset.size());
@@ -273,10 +276,7 @@ static void CheckScatterUpdateInput(const Tensor& input)
               (input.GetShape().size() == NUM_VALUE_4 &&
                (input.GetShape(0) != 0 && input.GetShape(1) != 0 && input.GetShape(NUM_VALUE_2) != 0 &&
                 input.GetShape(NUM_VALUE_3) != 0)))
-        << "The shape of input is invalid";
-    CHECK(VectorErrorCode::ERR_PARAM_INVALID,
-          input.GetShape().size() == NUM_VALUE_2 || input.GetShape().size() == NUM_VALUE_4)
-        << "The shape size of input is invalid";
+        << "ScatterUpdate input must have 2 or 4 dimensions with non-zero sizes, got shape: " << input.GetShape();
     CheckTensorDimRange(input.GetStorage(), NUM_VALUE_2, NUM_VALUE_4, "SCATTERUPDATE");
 }
 
@@ -284,7 +284,7 @@ static void CheckScatterUpdateIndex(const Tensor& index)
 {
     CHECK(VectorErrorCode::ERR_PARAM_INVALID,
           index.GetShape().size() == NUM_VALUE_2 && index.GetShape(0) != 0 && index.GetShape(1) != 0)
-        << "The shape of index is invalid";
+        << "ScatterUpdate index must have 2 dimensions with non-zero sizes, got shape: " << index.GetShape();
 }
 
 static void CheckScatterUpdateInvalid(const Tensor& dst, const Tensor& index, const Tensor& src)
@@ -324,7 +324,7 @@ Tensor ScatterUpdate(Tensor& dst, const Tensor& index, const Tensor& src, int ax
     if (cacheMode == "PA_NZ") {
         axis = 1;
         CHECK(VectorErrorCode::ERR_PARAM_INVALID, src.GetShape().size() == NUM_VALUE_2)
-            << "Only 2D input is supported"; // only 2D input is supported
+            << "ScatterUpdate PA_NZ requires 2D src, got rank " << src.GetShape().size(); // only 2D input is supported
 
         Tensor newIndex = Reshape(index, {1, index.GetShape()[0] * index.GetShape()[1]});
         CALL(ScatterUpdate, *Program::GetInstance().GetCurrentFunction(), result.GetStorage(), dst.GetStorage(),

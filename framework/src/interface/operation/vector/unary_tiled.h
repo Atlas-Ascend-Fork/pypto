@@ -58,7 +58,8 @@ void TiledUnaryOperation(Function& function, const TileShape& tileShape, const L
                          const LogicalTensorPtr& result, int32_t workspaceSize = 0, int64_t precisionType = 0)
 {
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, operand->shape.size() == operand->offset.size())
-        << "The shape size of operand and offset must be equal";
+        << "Unary tiling input shape rank " << operand->shape.size() << " must match offset rank "
+        << operand->offset.size();
 
     TileInfo tileInfo(result->shape.size(), result->offset.size());
     auto input = Input{operand, tileInfo};

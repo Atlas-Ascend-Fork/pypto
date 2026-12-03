@@ -186,8 +186,10 @@ Opcode GetUnaryOpNameCode()
 inline void UnaryOperationOperandCheck(const std::vector<LogicalTensorPtr>& iOperand,
                                        const std::vector<LogicalTensorPtr>& oOperand)
 {
-    CHECK(VectorErrorCode::ERR_PARAM_INVALID, iOperand.size() == 1) << "The input operand size should be 1";
-    CHECK(VectorErrorCode::ERR_PARAM_INVALID, oOperand.size() == 1) << "The output operand size should be 1";
+    CHECK(VectorErrorCode::ERR_PARAM_INVALID, iOperand.size() == 1)
+        << "Unary operation expects one input operand, but got " << iOperand.size();
+    CHECK(VectorErrorCode::ERR_PARAM_INVALID, oOperand.size() == 1)
+        << "Unary operation expects one output operand, but got " << oOperand.size();
 }
 
 template <typename T>

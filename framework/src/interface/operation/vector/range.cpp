@@ -131,10 +131,12 @@ Tensor RealRange(Element& start, Element& end, Element& step)
         resultSize = GetRangeResSize<float, DT_FP32>(start, end, step);
     } else {
         CHECK(VectorErrorCode::ERR_PARAM_DTYPE_UNSUPPORTED, false)
-            << "Unsupported DataType " << DataType2String(start.GetDataType());
+            << "Unsupported DataType " << DataType2String(start.GetDataType())
+            << ", supported compute types: DT_INT32, DT_INT64, DT_FP32";
     }
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, resultSize > 0)
-        << "The positivity or negativity of the step should be aligned with the end-start";
+        << "Range result size must be positive, but got " << resultSize
+        << ". The step must advance from start toward end.";
     resTensorShape.push_back(resultSize);
     auto resTensor = Tensor(start.GetDataType(), resTensorShape);
     RETURN_CALL(Range, *Program::GetInstance().GetCurrentFunction(), resTensor.GetStorage(), start, step);
@@ -153,15 +155,18 @@ DataType GetComputeDataType(const Element& start, const Element& end, const Elem
     DataType stepType = step.GetDataType();
     if (IsDataTypeUnsupport(startType)) {
         CHECK(VectorErrorCode::ERR_PARAM_DTYPE_UNSUPPORTED, false)
-            << "Unsupported Start DataType " << DataType2String(startType);
+            << "Unsupported Start DataType " << DataType2String(startType)
+            << ", supported types: DT_FP32, DT_FP16, DT_BF16, DT_INT64, DT_INT32, DT_INT16";
     }
     if (IsDataTypeUnsupport(endType)) {
         CHECK(VectorErrorCode::ERR_PARAM_DTYPE_UNSUPPORTED, false)
-            << "Unsupported End DataType " << DataType2String(endType);
+            << "Unsupported End DataType " << DataType2String(endType)
+            << ", supported types: DT_FP32, DT_FP16, DT_BF16, DT_INT64, DT_INT32, DT_INT16";
     }
     if (IsDataTypeUnsupport(stepType)) {
         CHECK(VectorErrorCode::ERR_PARAM_DTYPE_UNSUPPORTED, false)
-            << "Unsupported Step DataType " << DataType2String(stepType);
+            << "Unsupported Step DataType " << DataType2String(stepType)
+            << ", supported types: DT_FP32, DT_FP16, DT_BF16, DT_INT64, DT_INT32, DT_INT16";
     }
     bool startIsFloat = (startType == DT_FP32 || startType == DT_FP16 || startType == DT_BF16);
     bool endIsFloat = (endType == DT_FP32 || endType == DT_FP16 || endType == DT_BF16);
@@ -226,7 +231,8 @@ Tensor Range(const Element& start, const Element& end, const Element& step)
     DataType dataType = GetComputeDataType(start, end, step);
     if (dataType != DT_FP32 && dataType != DT_INT32 && dataType != DT_INT64) {
         CHECK(VectorErrorCode::ERR_PARAM_DTYPE_UNSUPPORTED, false)
-            << "Unsupported Output DataType " << DataType2String(dataType);
+            << "Unsupported Output DataType " << DataType2String(dataType)
+            << ", supported compute types: DT_FP32, DT_INT32, DT_INT64";
     }
     CHECK(VectorErrorCode::ERR_PARAM_DTYPE_UNSUPPORTED, dataType != DT_INT64 || SupportsInt64Range())
         << "RANGE: DT_INT64 is only supported on DAV_3510 and DAV_9201 architectures, current architecture: "

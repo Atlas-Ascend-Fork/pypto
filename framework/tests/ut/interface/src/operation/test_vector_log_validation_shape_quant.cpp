@@ -23,6 +23,8 @@ namespace npu::tile_fwk {
 void ValidatePermutation(const std::vector<int>& perm, int shapeSize);
 void TiledExpand(Function& function, const TileShape& tileShape, const LogicalTensorPtr& operand,
                  const LogicalTensorPtr& result, const std::vector<SymbolicScalar>& validShape);
+LogicalTensorPtr TensorTransData(Function&, const LogicalTensorPtr&, const LogicalTensorPtr&, TileOpFormat, int);
+void TransDataTileFunc(Function&, const TileShape&, const LogicalTensors&, const LogicalTensors&, const Operation&);
 } // namespace npu::tile_fwk
 
 using namespace npu::tile_fwk;
@@ -221,4 +223,52 @@ TEST_F(VectorLogValidationTest, ShapeWhereTensorScalarOffsetRank)
                          {"Where tensor/scalar input shape rank 2 must equal offset rank 1"});
         input.GetStorage()->offset = offset;
     }
+}
+
+TEST_F(VectorLogValidationTest, WherePackedMaskReportsElementCount)
+{
+    Tensor condition(DT_UINT8, {2, 1}, "condition");
+    Tensor input(DT_FP32, {2, 4}, "input");
+    Tensor other(DT_FP32, {2, 8}, "other");
+    FUNCTION("WherePackedMaskReportsElementCount", {condition, input, other})
+    {
+        ExpectDiagnostic([&] { (void)Where(condition, input, other); },
+                         {"input last dimension must be 1 or a multiple of 8 elements", "but got 4"});
+    }
+}
+
+TEST_F(VectorLogValidationTest, TransDataReportsUnsupportedTargetFormat)
+{
+    Tensor input(DT_FP16, {1, 2, 4, 8}, "input");
+    FUNCTION("TransDataReportsUnsupportedTargetFormat", {input})
+    {
+        ExpectDiagnostic([&] { (void)TransData(input, TileOpFormat::TILEOP_NZ, {1, 2, 4, 8}, {}); },
+                         {"TransData target format must be", "but got TILEOP_NZ"});
+    }
+}
+
+TEST_F(VectorLogValidationTest, TransDataGraphReportsUnsupportedTargetFormat)
+{
+    Function function(Program::GetInstance(), "TransDataGraphFormatDiagnostic", "TransDataGraphFormatDiagnostic",
+                      nullptr);
+    auto input = std::make_shared<LogicalTensor>(function, DT_FP16, Shape{1, 2, 4, 8});
+    auto output = std::make_shared<LogicalTensor>(function, DT_FP16, Shape{1, 2, 4, 8});
+    // The public entry point rejects NZ first; exercise the graph constructor's defensive check directly.
+    ExpectDiagnostic([&] { (void)TensorTransData(function, input, output, TileOpFormat::TILEOP_NZ, 1); },
+                     {"TransData graph construction supports ND, NC1HWC0, FRACTAL_Z, NDC1HWC0 or FRACTAL_Z_3D",
+                      "but got format TILEOP_NZ (1)"});
+}
+
+TEST_F(VectorLogValidationTest, TransDataTilingReportsUnsupportedOpcode)
+{
+    Function function(Program::GetInstance(), "TransDataTilingOpcodeDiagnostic", "TransDataTilingOpcodeDiagnostic",
+                      nullptr);
+    auto input = std::make_shared<LogicalTensor>(function, DT_FP16, Shape{2, 8});
+    auto output = std::make_shared<LogicalTensor>(function, DT_FP16, Shape{2, 8});
+    auto& operation = function.AddOperation(Opcode::OP_ADD, {input, input}, {output});
+    operation.SetAttribute(OpAttributeKey::transDataOffset, std::vector<SymbolicScalar>{});
+    operation.SetAttribute(OP_ATTR_PREFIX + "group", 1);
+    ExpectDiagnostic(
+        [&] { TransDataTileFunc(function, TileShape(), {input, input}, {output}, operation); },
+        {"TransData tiling has no handler for opcode ADD (", std::to_string(static_cast<int>(Opcode::OP_ADD)) + ")"});
 }

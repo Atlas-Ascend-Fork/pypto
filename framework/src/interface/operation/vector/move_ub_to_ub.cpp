@@ -69,7 +69,7 @@ void CheckMoveUbToUbShapeConsistency(const LogicalTensorPtr& src, const LogicalT
 void CheckMoveUbToUbInput(const Tensor& input)
 {
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, input.Format() == TileOpFormat::TILEOP_ND)
-        << "MoveUbToUb only supports TILEOP_ND input.";
+        << "MoveUbToUb only supports TILEOP_ND input, current format: " << std::to_string(input.Format());
     CHECK(VectorErrorCode::ERR_PARAM_SHAPE_DIM_UNSUPPORTED,
           MOVE_UB_TO_UB_MIN_RANK <= input.GetShape().size() && input.GetShape().size() <= MOVE_UB_TO_UB_MAX_RANK)
         << "MoveUbToUb only supports 1D to 5D input. Current input rank: " << input.GetShape().size();
@@ -106,8 +106,10 @@ void TiledMoveUbToUbOperation(Function& function, const TileShape& tileShape, si
 void MoveUbToUbTileFunc(Function& function, const TileShape& tileShape, const std::vector<LogicalTensorPtr>& iOperand,
                         const std::vector<LogicalTensorPtr>& oOperand, [[maybe_unused]] const Operation& op)
 {
-    CHECK(VectorErrorCode::ERR_PARAM_INVALID, iOperand.size() == 1) << "MoveUbToUb expects 1 input tensor.";
-    CHECK(VectorErrorCode::ERR_PARAM_INVALID, oOperand.size() == 1) << "MoveUbToUb expects 1 output tensor.";
+    CHECK(VectorErrorCode::ERR_PARAM_INVALID, iOperand.size() == 1)
+        << "MoveUbToUb expects 1 input tensor, current count: " << iOperand.size();
+    CHECK(VectorErrorCode::ERR_PARAM_INVALID, oOperand.size() == 1)
+        << "MoveUbToUb expects 1 output tensor, current count: " << oOperand.size();
 
     const auto& src = iOperand[0];
     const auto& dst = oOperand[0];

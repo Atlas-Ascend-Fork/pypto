@@ -159,7 +159,8 @@ void TiledLog1pOperation(Function& function, const TileShape& tileShape, const L
                          const LogicalTensorPtr& result)
 {
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, self->shape.size() == self->offset.size())
-        << "Shape size and offset size should be equal";
+        << "Shape size and offset size should be equal, shape size: " << self->shape.size()
+        << ", offset size: " << self->offset.size();
 
     TileInfo tileInfo(result->shape.size(), result->offset.size());
     auto input = Input{self, tileInfo};

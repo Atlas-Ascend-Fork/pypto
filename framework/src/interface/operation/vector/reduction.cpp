@@ -645,7 +645,9 @@ static void VarParamVaildCheck(const Tensor& input, std::vector<int>& dim)
     }
     std::set<int> dupDimSet(dim.begin(), dim.end());
 
-    CHECK(VectorErrorCode::ERR_PARAM_INVALID, dupDimSet.size() == dim.size()) << "There are duplicate elements in dim";
+    CHECK(VectorErrorCode::ERR_PARAM_INVALID, dupDimSet.size() == dim.size())
+        << "There are duplicate elements in dim: " << dim << ", unique count: " << dupDimSet.size()
+        << ", dim count: " << dim.size();
     for (size_t i = 0; i < dim.size(); i++) {
         CHECK(VectorErrorCode::ERR_PARAM_INVALID,
               dim[i] < static_cast<int>(shapeSize) && dim[i] >= -(static_cast<int>(shapeSize)))

@@ -244,3 +244,24 @@ TEST_F(VectorLogValidationTest, QuantNormalizedAxis)
             {"Only axis=-1 (per-row) and axis=-2 (per-column) are supported", "current normalized axis: -3"});
     }
 }
+
+TEST_F(VectorLogValidationTest, QuantMXNormalizedAxisRange)
+{
+    Platform::Instance().GetSoc().SetNPUArch(NPUArch::DAV_3510);
+    Tensor input(DT_BF16, {2, 64}, "input");
+    FUNCTION("QuantMXNormalizedAxisRange", {input})
+    {
+        ExpectDiagnostic([&] { (void)QuantMX(input, DT_FP8E4M3, DequantScaleRoundingMode::ROUND_DOWN, -3); },
+                         {"QuantMX normalized axis is out of range", "Current axis: -1", "expected range: [0, 2)"});
+    }
+}
+
+TEST_F(VectorLogValidationTest, PadReportsPaddingCount)
+{
+    Tensor input(DT_FP32, {4, 8}, "input");
+    FUNCTION("PadReportsPaddingCount", {input})
+    {
+        ExpectDiagnostic([&] { (void)Pad(input, {0, 1}, "constant", Element(DT_FP32, 0.0f)); },
+                         {"Pad: only the last 2 axes support padding", "expected 4 padding values, current count: 2"});
+    }
+}

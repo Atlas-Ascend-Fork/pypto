@@ -92,7 +92,8 @@ std::string GetBitwiseShiftOpName()
         case BitwiseShiftOpType::SBITWISELEFTSHIFT:
             return "SBITWISELEFTSHIFT";
         default:
-            CHECK(VectorErrorCode::ERR_PARAM_INVALID, false) << "unknown binary op type";
+            CHECK(VectorErrorCode::ERR_PARAM_INVALID, false)
+                << "Bitwise shift operation name lookup does not support op type " << static_cast<int>(T);
             return "";
     }
 }
@@ -108,7 +109,8 @@ Opcode GetBitwiseShiftOpNameCode()
             CASE(BITWISERIGHTSHIFT);
             CASE(BITWISELEFTSHIFT);
             default:
-                CHECK(VectorErrorCode::ERR_PARAM_INVALID, false) << "unknown binary op type";
+                CHECK(VectorErrorCode::ERR_PARAM_INVALID, false)
+                    << "Bitwise shift scalar opcode lookup does not support op type " << static_cast<int>(T);
         }
 #undef CASE
     }
@@ -122,7 +124,8 @@ Opcode GetBitwiseShiftOpNameCode()
         CASE(SBITWISERIGHTSHIFT);
         CASE(SBITWISELEFTSHIFT);
         default:
-            CHECK(VectorErrorCode::ERR_PARAM_INVALID, false) << "unknown binary op type";
+            CHECK(VectorErrorCode::ERR_PARAM_INVALID, false)
+                << "Bitwise shift tensor opcode lookup does not support op type " << static_cast<int>(T);
     }
 #undef CASE
 }

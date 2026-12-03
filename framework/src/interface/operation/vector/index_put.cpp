@@ -143,7 +143,8 @@ static void CheckIndexPutParamsInvalid(const Tensor& self, const std::vector<Ten
             indicesShape = indices[i].GetShape()[0];
         } else {
             CHECK(VectorErrorCode::ERR_PARAM_INVALID, indices[i].GetShape()[0] == indicesShape)
-                << "Tensors in indices should have the same shape";
+                << "IndexPut indices[" << i << "] first dimension must equal " << indicesShape
+                << ", current first dimension: " << indices[i].GetShape()[0];
         }
     }
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, indices.size() >= 1 && indices.size() <= NUM_VALUE_4)
@@ -151,14 +152,17 @@ static void CheckIndexPutParamsInvalid(const Tensor& self, const std::vector<Ten
     CheckTensorDimRange(self.GetStorage(), 1, NUM_VALUE_4, "INDEXPUT");
     CheckTensorDimRange(values.GetStorage(), 1, NUM_VALUE_4, "INDEXPUT");
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, self.GetShape().size() + 1 == indices.size() + values.GetShape().size())
-        << "Unsupported input shape combination: dimSelf + 1 != indicesSize + dimValues";
+        << "Unsupported input shape combination: dimSelf + 1 != indicesSize + dimValues, dimSelf: "
+        << self.GetShape().size() << ", indicesSize: " << indices.size() << ", dimValues: " << values.GetShape().size();
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, values.GetShape()[0] == indicesShape)
         << "valuesFirstDim should be equal to indicesShape, valuesFirstDim: " << values.GetShape()[0]
         << ", indicesShape: " << indicesShape;
     for (size_t i = 1; i < values.GetShape().size(); i++) {
         CHECK(VectorErrorCode::ERR_PARAM_INVALID,
               self.GetShape()[self.GetShape().size() - i] == values.GetShape()[values.GetShape().size() - i])
-            << "valuesShape should match selfShape";
+            << "IndexPut trailing dimension mismatch at axis -" << i << ": values.shape["
+            << values.GetShape().size() - i << "]=" << values.GetShape()[values.GetShape().size() - i]
+            << ", self.shape[" << self.GetShape().size() - i << "]=" << self.GetShape()[self.GetShape().size() - i];
     }
     CheckTensorsFormatConsistency(self.GetStorage(), values.GetStorage(), "INDEXPUT");
     for (size_t i = 0; i < indices.size(); i++) {

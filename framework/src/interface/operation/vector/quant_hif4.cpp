@@ -31,7 +31,8 @@ std::vector<int64_t> TileStep(const std::vector<int64_t>& shape, const VecTile& 
         << "QuantHiF4 tile shape rank must match input rank, tile rank: " << tile.size()
         << ", input rank: " << shape.size();
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, tile[tile.size() - 1] > 0 && tile[tile.size() - 1] % kBlockSize == 0)
-        << "QuantHiF4 tile shape last dimension must be a positive multiple of 64.";
+        << "QuantHiF4 tile shape last dimension must be a positive multiple of 64, current last dimension: "
+        << tile[tile.size() - 1];
     auto step = shape;
     for (size_t i = 0; i < shape.size(); ++i) {
         step[i] = std::min(shape[i], std::max<int64_t>(1, tile[i]));
@@ -92,9 +93,10 @@ std::tuple<Tensor, Tensor> QuantHiF4(const Tensor& input, DataType quantDtype, i
     DECLARE_TRACER();
     CheckSupportedNPUArch({NPUArch::DAV_9201}, "QuantHiF4");
     CHECK(VectorErrorCode::ERR_PARAM_DTYPE_UNSUPPORTED, input.GetDataType() == DT_BF16 && quantDtype == DT_HF4)
-        << "QuantHiF4 requires BF16 input and HF4 output.";
+        << "QuantHiF4 requires BF16 input and HF4 output, current input dtype: " << DataType2String(input.GetDataType())
+        << ", current quant dtype: " << DataType2String(quantDtype);
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, input.Format() == TileOpFormat::TILEOP_ND)
-        << "QuantHiF4 requires ND input.";
+        << "QuantHiF4 requires ND input, current format: " << std::to_string(input.Format());
     const auto& shape = input.GetShape();
     CHECK(VectorErrorCode::ERR_PARAM_SHAPE_DIM_UNSUPPORTED, !shape.empty() && shape.size() <= 4)
         << "QuantHiF4 supports 1D to 4D input, current rank: " << shape.size();
@@ -108,7 +110,8 @@ std::tuple<Tensor, Tensor> QuantHiF4(const Tensor& input, DataType quantDtype, i
         << "QuantHiF4 scaleAlg must be 0 or 1, current scaleAlg: " << scaleAlg;
     const auto& valid = input.GetStorage()->GetDynValidShape();
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, shape.back() > 0 && shape.back() % kBlockSize == 0)
-        << "QuantHiF4 requires a positive 64-aligned ViewShape last dimension; valid last dimension must be even.";
+        << "QuantHiF4 requires a positive 64-aligned ViewShape last dimension, current last dimension: "
+        << shape.back();
     const auto& tile = TileShape::Current().GetVecTile();
     const auto capacity = tile.tile.empty() ? shape : TileStep(shape, tile);
     const auto scratchBytes = ScratchBytes(capacity);

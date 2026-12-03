@@ -305,7 +305,7 @@ void TiledRound(Function& function, const TileShape& tileShape, const LogicalTen
                 const LogicalTensorPtr& result, const int& decimals = 0)
 {
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, operand->shape.size() == operand->offset.size())
-        << "The shape size of operand and offset must be equal";
+        << "Round input shape rank " << operand->shape.size() << " must match offset rank " << operand->offset.size();
 
     TileInfo tileInfo(result->shape.size(), result->offset.size());
     auto input = Input{operand, tileInfo};

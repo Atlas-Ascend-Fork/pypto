@@ -120,11 +120,12 @@ Tensor Uniform(const Element& key, const SymbolicScalar& counter0, const Element
     DECLARE_TRACER();
     CheckSupportedNPUArch(UNIFORM_SUPPORTED_ARCHITECTURES, "Uniform");
     uint16_t roundsVal = rounds.Cast<uint16_t>();
-    CHECK(VectorErrorCode::ERR_PARAM_INVALID, shape.size() == 1) << "Uniform: shape must be 1-dimensional";
+    CHECK(VectorErrorCode::ERR_PARAM_INVALID, shape.size() == 1)
+        << "Uniform: shape must be 1-dimensional, got rank " << shape.size();
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, roundsVal == NUM_VALUE_7 || roundsVal == NUM_VALUE_10)
         << "Uniform: rounds must be 7 or 10, but got " << roundsVal;
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, dtype == DT_FP32 || dtype == DT_FP16 || dtype == DT_BF16)
-        << "Uniform: dtype must be DT_FP32, DT_FP16 or DT_BF16";
+        << "Uniform: dtype must be DT_FP32, DT_FP16 or DT_BF16, got " << DataType2String(dtype);
     CheckDstShapeSize(shape, "UNIFORM");
 
     return RealUniform(key.Cast<uint64_t>(), counter0, counter1.Cast<uint64_t>(), shape, roundsVal, dtype);

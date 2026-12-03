@@ -159,7 +159,7 @@ void TiledTanOperation(Function& function, const TileShape& tileShape, const Log
                        const LogicalTensorPtr& result, DataType srcDtype)
 {
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, self->shape.size() == self->offset.size())
-        << "Shape size and offset size should be equal";
+        << "Tan input shape rank " << self->shape.size() << " must match offset rank " << self->offset.size();
 
     TileInfo tileInfo(result->shape.size(), result->offset.size());
     auto input = Input{self, tileInfo};

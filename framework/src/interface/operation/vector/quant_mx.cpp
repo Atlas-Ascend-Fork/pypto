@@ -54,13 +54,15 @@ void CheckQuantMXDtypeCombination(DataType inputDtype, DataType quantDtype)
     if (quantDtype == DataType::DT_FP8E4M3) {
         CHECK(VectorErrorCode::ERR_PARAM_DTYPE_UNSUPPORTED,
               inputDtype == DataType::DT_FP32 || inputDtype == DataType::DT_FP16 || inputDtype == DataType::DT_BF16)
-            << "QuantMX DT_FP8E4M3 output only supports DT_FP32, DT_FP16, and DT_BF16 input.";
+            << "QuantMX DT_FP8E4M3 output only supports DT_FP32, DT_FP16, and DT_BF16 input, current input dtype: "
+            << DataType2String(inputDtype);
         return;
     }
     if (quantDtype == DataType::DT_FP4_E2M1) {
         CHECK(VectorErrorCode::ERR_PARAM_DTYPE_UNSUPPORTED,
               inputDtype == DataType::DT_FP16 || inputDtype == DataType::DT_BF16)
-            << "QuantMX DT_FP4_E2M1 output only supports DT_FP16 and DT_BF16 input.";
+            << "QuantMX DT_FP4_E2M1 output only supports DT_FP16 and DT_BF16 input, current input dtype: "
+            << DataType2String(inputDtype);
     }
 }
 
@@ -68,7 +70,8 @@ void CheckQuantMXMode(DequantScaleRoundingMode mode)
 {
     CHECK(VectorErrorCode::ERR_PARAM_INVALID,
           mode == DequantScaleRoundingMode::ROUND_DOWN || mode == DequantScaleRoundingMode::ROUND_UP)
-        << "QuantMX currently only supports ROUND_DOWN (OCP) and ROUND_UP (NV) modes.";
+        << "QuantMX currently only supports ROUND_DOWN (OCP) and ROUND_UP (NV) modes, current mode: "
+        << static_cast<int64_t>(mode);
 }
 
 void CheckQuantMXPerformanceMode(int64_t performanceMode)
@@ -107,7 +110,7 @@ int64_t NormalizeQuantMXAxis(int64_t axis, size_t rank)
         axis += static_cast<int64_t>(rank);
     }
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, axis >= 0 && axis < static_cast<int64_t>(rank))
-        << "QuantMX axis is out of range. Current axis: " << axis << ", input rank: " << rank;
+        << "QuantMX normalized axis is out of range. Current axis: " << axis << ", expected range: [0, " << rank << ")";
     return axis;
 }
 
@@ -133,12 +136,13 @@ void CheckQuantMXInput(const Tensor& input, DataType quantDtype, DequantScaleRou
     const auto inputDtype = input.GetDataType();
     CHECK(VectorErrorCode::ERR_PARAM_DTYPE_UNSUPPORTED,
           QUANT_MX_SUPPORTED_INPUT_TYPES.find(inputDtype) != QUANT_MX_SUPPORTED_INPUT_TYPES.end())
-        << "QuantMX currently only supports DT_FP16, DT_BF16, and DT_FP32 input.";
+        << "QuantMX currently only supports DT_FP16, DT_BF16, and DT_FP32 input, current input dtype: "
+        << DataType2String(inputDtype);
     CheckQuantMXDtype(quantDtype);
     CheckQuantMXDtypeCombination(inputDtype, quantDtype);
     CheckQuantMXMode(mode);
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, input.Format() == TileOpFormat::TILEOP_ND)
-        << "QuantMX only supports TILEOP_ND input.";
+        << "QuantMX only supports TILEOP_ND input, current format: " << std::to_string(input.Format());
     CHECK(VectorErrorCode::ERR_PARAM_SHAPE_DIM_UNSUPPORTED,
           QUANT_MX_MIN_RANK <= input.GetShape().size() && input.GetShape().size() <= QUANT_MX_MAX_RANK)
         << "QuantMX only supports 1D to 4D input, current rank: " << input.GetShape().size();

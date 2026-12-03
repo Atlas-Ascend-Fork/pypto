@@ -47,7 +47,7 @@ LogicalTensorPtr BinaryOperationBroadCast(const LogicalTensorPtr& operand, const
 void CheckOperandsValid(const LogicalTensorPtr& operand1, const LogicalTensorPtr& operand2)
 {
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, operand1->shape.size() == operand2->shape.size())
-        << "The shape size of the two input tensors must be equal";
+        << "Binary input ranks must match, but got " << operand1->shape.size() << " and " << operand2->shape.size();
 }
 
 void CheckBinOpOperandsValid(const LogicalTensorPtr& operand1, const LogicalTensorPtr& operand2)
@@ -81,8 +81,10 @@ void BinaryOperationOperandCheck(const std::vector<LogicalTensorPtr>& iOperand,
 {
     constexpr size_t inOpSize = NUM_VALUE_2;
     constexpr size_t outOpSize = 1;
-    CHECK(VectorErrorCode::ERR_PARAM_INVALID, iOperand.size() == inOpSize) << "iOperand size should be 2";
-    CHECK(VectorErrorCode::ERR_PARAM_INVALID, oOperand.size() == outOpSize) << "oOperand size should be 1";
+    CHECK(VectorErrorCode::ERR_PARAM_INVALID, iOperand.size() == inOpSize)
+        << "Binary input operand count must be 2, but got " << iOperand.size();
+    CHECK(VectorErrorCode::ERR_PARAM_INVALID, oOperand.size() == outOpSize)
+        << "Binary output operand count must be 1, but got " << oOperand.size();
 }
 
 // Identify which operand need brc at a specific axis counting from the first
@@ -97,7 +99,7 @@ int BrcAxisBinaryOp(LogicalTensorPtr operand1, LogicalTensorPtr operand2, int64_
 
     int64_t idx = (axisNum < 0) ? (shapeSize + axisNum) : axisNum;
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, idx >= 0 && idx < shapeSize)
-        << "axisNum " << axisNum << " out of range for shapeSize " << shapeSize;
+        << "Binary broadcast axis must be in [" << -shapeSize << ", " << shapeSize << "), but got " << axisNum;
     if ((operand1->shape[idx] != 1) && (operand2->shape[idx] == 1)) {
         operandNum = NUM_VALUE_2;
     } else if ((operand1->shape[idx] == 1) && (operand2->shape[idx] != 1)) {
@@ -324,7 +326,7 @@ Tensor Clip(const Tensor& self, const Tensor& min, const Tensor& max)
         CheckTensorsFormatConsistency(self.GetStorage(), min.GetStorage(), "CLIP");
         std::vector minBroadcastAxes = GetBroadcastAxes(min.GetShape(), self.GetShape());
         CHECK(VectorErrorCode::ERR_PARAM_INVALID, minBroadcastAxes.size() <= 1)
-            << "minBroadcastAxes size should be <= 1";
+            << "Clip min broadcast axis count must be at most 1, but got " << minBroadcastAxes.size();
         result = Maximum(result, min);
     }
     if (max.GetStorage() != nullptr) {
@@ -332,7 +334,7 @@ Tensor Clip(const Tensor& self, const Tensor& min, const Tensor& max)
         CheckTensorsFormatConsistency(self.GetStorage(), max.GetStorage(), "CLIP");
         std::vector maxBroadcastAxes = GetBroadcastAxes(max.GetShape(), self.GetShape());
         CHECK(VectorErrorCode::ERR_PARAM_INVALID, maxBroadcastAxes.size() <= 1)
-            << "maxBroadcastAxes size should be <= 1";
+            << "Clip max broadcast axis count must be at most 1, but got " << maxBroadcastAxes.size();
         result = Minimum(result, max);
     }
     result.GetStorage()->UpdateDynValidShape(self.GetStorage()->GetDynValidShape());
@@ -384,7 +386,8 @@ std::tuple<Tensor, Tensor> DivMod(const Tensor& self, const Tensor& other, Preci
     if (IsDivModA5OnlyDtype(dtype)) {
         CHECK(VectorErrorCode::ERR_PARAM_DTYPE_UNSUPPORTED,
               Platform::Instance().GetSoc().GetNPUArch() == NPUArch::DAV_3510)
-            << "DivMod only supports " << DataType2String(dtype) << " on A5 (DAV_3510)";
+            << "DivMod only supports " << DataType2String(dtype) << " on A5 (DAV_3510), but got "
+            << NPUArchToString(Platform::Instance().GetSoc().GetNPUArch());
     }
 
     auto dividend = self.GetStorage();

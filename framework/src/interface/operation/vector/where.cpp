@@ -173,7 +173,8 @@ void TiledWhereOperation(Function& function, const TileShape& tileShape, const L
     if (condition->Datatype() == DT_UINT8) {
         int bitsNumOfByte = NUM_VALUE_8;
         CHECK(VectorErrorCode::ERR_CONFIG_ALIGNMENT, tileShape.GetVecTile().tile.back() % bitsNumOfByte == 0)
-            << "The tileShape of last axis must be aligned to 8 bytes!";
+            << "Where with a packed UINT8 condition requires the last tile dimension to be a multiple of "
+            << bitsNumOfByte << " elements, but got " << tileShape.GetVecTile().tile.back();
         conditionValidShape.back() = conditionValidShape.back() / bitsNumOfByte;
         conditionExpandShape.back() = conditionExpandShape.back() / bitsNumOfByte;
     }
@@ -311,22 +312,26 @@ LogicalTensorPtr TensorWhereOperation(Function& function, const Tensor& conditio
                                       const Tensor& other)
 {
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, condition.GetShape().size() == condition.GetStorage()->offset.size())
-        << "The shape size of condition and offset must be equal";
+        << "Where tensor/tensor condition shape rank " << condition.GetShape().size() << " must equal offset rank "
+        << condition.GetStorage()->offset.size();
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, input.GetShape().size() == input.GetStorage()->offset.size())
         << "Where tensor/tensor input shape rank " << input.GetShape().size() << " must equal offset rank "
         << input.GetStorage()->offset.size();
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, other.GetShape().size() == other.GetStorage()->offset.size())
-        << "The shape size of other and offset must be equal";
+        << "Where tensor/tensor other shape rank " << other.GetShape().size() << " must equal offset rank "
+        << other.GetStorage()->offset.size();
 
     if (condition.GetStorage()->Datatype() == DT_UINT8) {
         int bitsNumOfByte = NUM_VALUE_8;
         int broadcastFlag = 1;
         CHECK(VectorErrorCode::ERR_CONFIG_ALIGNMENT, input.GetStorage()->shape.back() % bitsNumOfByte == 0 ||
                                                          input.GetStorage()->shape.back() == broadcastFlag)
-            << "The input shape of last axis must be 8-byte aligned or equal to 1";
+            << "Where tensor/tensor input last dimension must be 1 or a multiple of " << bitsNumOfByte
+            << " elements for a packed UINT8 condition, but got " << input.GetStorage()->shape.back();
         CHECK(VectorErrorCode::ERR_CONFIG_ALIGNMENT, other.GetStorage()->shape.back() % bitsNumOfByte == 0 ||
                                                          other.GetStorage()->shape.back() == broadcastFlag)
-            << "The other shape of last axis must be 8-byte aligned or equal to 1";
+            << "Where tensor/tensor other last dimension must be 1 or a multiple of " << bitsNumOfByte
+            << " elements for a packed UINT8 condition, but got " << other.GetStorage()->shape.back();
     }
     auto conditionT0 = condition.GetStorage();
     auto inputT1 = input.GetStorage();
@@ -342,7 +347,9 @@ LogicalTensorPtr TensorWhereOperation(Function& function, const Tensor& conditio
         conditionT0 = BinaryOperationUnsqueeze(conditionT0, resultShape);
         ShrinkTensorLastDimension(conditionT0);
     } else {
-        CHECK(VectorErrorCode::ERR_PARAM_DTYPE_UNSUPPORTED, false) << "condition Datatype must be uint8 or bool.";
+        CHECK(VectorErrorCode::ERR_PARAM_DTYPE_UNSUPPORTED, false)
+            << "Where tensor/tensor condition dtype must be DT_UINT8 or DT_BOOL, but got "
+            << DataType2String(condition.GetDataType());
     }
 
     inputT1 = BinaryOperationUnsqueeze(inputT1, resultShape);
@@ -359,7 +366,8 @@ LogicalTensorPtr TensorWhereOperation(Function& function, const Tensor& conditio
                                       const Element& other)
 {
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, condition.GetShape().size() == condition.GetStorage()->offset.size())
-        << "The shape size of condition and offset must be equal";
+        << "Where tensor/scalar condition shape rank " << condition.GetShape().size() << " must equal offset rank "
+        << condition.GetStorage()->offset.size();
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, input.GetShape().size() == input.GetStorage()->offset.size())
         << "Where tensor/scalar input shape rank " << input.GetShape().size() << " must equal offset rank "
         << input.GetStorage()->offset.size();
@@ -368,7 +376,8 @@ LogicalTensorPtr TensorWhereOperation(Function& function, const Tensor& conditio
         int broadcastFlag = 1;
         CHECK(VectorErrorCode::ERR_CONFIG_ALIGNMENT, input.GetStorage()->shape.back() % bitsNumOfByte == 0 ||
                                                          input.GetStorage()->shape.back() == broadcastFlag)
-            << "The input shape of last axis must be 8-byte aligned or equal to 1";
+            << "Where tensor/scalar input last dimension must be 1 or a multiple of " << bitsNumOfByte
+            << " elements for a packed UINT8 condition, but got " << input.GetStorage()->shape.back();
     }
     auto conditionT0 = condition.GetStorage();
     auto inputT1 = input.GetStorage();
@@ -383,7 +392,9 @@ LogicalTensorPtr TensorWhereOperation(Function& function, const Tensor& conditio
         conditionT0 = BinaryOperationUnsqueeze(conditionT0, resultShape);
         ShrinkTensorLastDimension(conditionT0);
     } else {
-        CHECK(VectorErrorCode::ERR_PARAM_DTYPE_UNSUPPORTED, false) << "condition Datatype must be uint8 or bool.";
+        CHECK(VectorErrorCode::ERR_PARAM_DTYPE_UNSUPPORTED, false)
+            << "Where tensor/scalar condition dtype must be DT_UINT8 or DT_BOOL, but got "
+            << DataType2String(condition.GetDataType());
     }
     inputT1 = BinaryOperationUnsqueeze(inputT1, resultShape);
     std::vector<SymbolicScalar> resultValidShape = GetResultValidShape(conditionT0, inputT1, other, resultShape);
@@ -398,15 +409,18 @@ LogicalTensorPtr TensorWhereOperation(Function& function, const Tensor& conditio
                                       const Tensor& other)
 {
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, condition.GetShape().size() == condition.GetStorage()->offset.size())
-        << "The shape size of condition and offset must be equal";
+        << "Where scalar/tensor condition shape rank " << condition.GetShape().size() << " must equal offset rank "
+        << condition.GetStorage()->offset.size();
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, other.GetShape().size() == other.GetStorage()->offset.size())
-        << "The shape size of other and offset must be equal";
+        << "Where scalar/tensor other shape rank " << other.GetShape().size() << " must equal offset rank "
+        << other.GetStorage()->offset.size();
     if (condition.GetStorage()->Datatype() == DT_UINT8) {
         int bitsNumOfByte = NUM_VALUE_8;
         int broadcastFlag = 1;
         CHECK(VectorErrorCode::ERR_CONFIG_ALIGNMENT, other.GetStorage()->shape.back() % bitsNumOfByte == 0 ||
                                                          other.GetStorage()->shape.back() == broadcastFlag)
-            << "The other shape of last axis must be 8-byte aligned or equal to 1";
+            << "Where scalar/tensor other last dimension must be 1 or a multiple of " << bitsNumOfByte
+            << " elements for a packed UINT8 condition, but got " << other.GetStorage()->shape.back();
     }
     auto conditionT0 = condition.GetStorage();
     auto otherT1 = other.GetStorage();
@@ -421,7 +435,9 @@ LogicalTensorPtr TensorWhereOperation(Function& function, const Tensor& conditio
         conditionT0 = BinaryOperationUnsqueeze(conditionT0, resultShape);
         ShrinkTensorLastDimension(conditionT0);
     } else {
-        CHECK(VectorErrorCode::ERR_PARAM_DTYPE_UNSUPPORTED, false) << "condition Datatype must be uint8 or bool.";
+        CHECK(VectorErrorCode::ERR_PARAM_DTYPE_UNSUPPORTED, false)
+            << "Where scalar/tensor condition dtype must be DT_UINT8 or DT_BOOL, but got "
+            << DataType2String(condition.GetDataType());
     }
     otherT1 = BinaryOperationUnsqueeze(otherT1, resultShape);
     std::vector<SymbolicScalar> resultValidShape = GetResultValidShape(conditionT0, input, otherT1, resultShape);
@@ -437,7 +453,8 @@ LogicalTensorPtr TensorWhereOperation(Function& function, const Tensor& conditio
                                       const Element& other)
 {
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, condition.GetShape().size() == condition.GetStorage()->offset.size())
-        << "The shape size of condition and offset must be equal";
+        << "Where scalar/scalar condition shape rank " << condition.GetShape().size() << " must equal offset rank "
+        << condition.GetStorage()->offset.size();
     auto conditionT0 = condition.GetStorage();
     std::vector<int64_t> resultShape = {};
 
@@ -448,7 +465,9 @@ LogicalTensorPtr TensorWhereOperation(Function& function, const Tensor& conditio
         resultShape = GetBroadCastShapeReturnInt64_t(conditionT0, conditionT0);
         ShrinkTensorLastDimension(conditionT0);
     } else {
-        CHECK(VectorErrorCode::ERR_PARAM_DTYPE_UNSUPPORTED, false) << "condition Datatype must be uint8 or bool.";
+        CHECK(VectorErrorCode::ERR_PARAM_DTYPE_UNSUPPORTED, false)
+            << "Where scalar/scalar condition dtype must be DT_UINT8 or DT_BOOL, but got "
+            << DataType2String(condition.GetDataType());
     }
     std::vector<SymbolicScalar> resultValidShape = conditionT0->GetDynValidShape();
     if (conditionT0->Datatype() == DT_UINT8) {
