@@ -591,6 +591,35 @@ def test_acc_to_mat_move_with_scaling_tile_offset_builds_move():
     assert call.args[3].type.memref.memory_space_ == ir.MemorySpace.Scaling
 
 
+@pytest.mark.parametrize("arch", ["3510", "9201"])
+@pytest.mark.parametrize("layout", [pl.ND, pl.DN, pl.NZ])
+@pytest.mark.parametrize("scale_kind", ["constant", "runtime", "tile"])
+def test_acc_to_vec_fp32_move_rejects_scale(monkeypatch, arch, layout, scale_kind):
+    monkeypatch.setenv("PYPTOPRO_JIT_ARCH", arch)
+
+    @pl.jit(auto_mutex=False)
+    def main(scale_value: pl.DT_FP32):
+        src_type = pl.TileType(shape=[32, 32], dtype=pl.DT_FP32, target_memory=pl.MemorySpace.Acc, layout=pl.NZ)
+        dst_type = pl.TileType(
+            shape=[32, 32], dtype=pl.DT_FP32, target_memory=pl.MemorySpace.Vec, layout=layout, fractal=1024
+        )
+        src = pl.make_tile(src_type, addr=0)
+        dst = pl.make_tile(dst_type, addr=0)
+        if scale_kind == "tile":
+            scale_type = pl.TileType(
+                shape=[1, 32], dtype=pl.DT_INT64, target_memory=pl.MemorySpace.Scaling, layout=pl.ND
+            )
+            scale = pl.make_tile(scale_type, addr=0)
+        elif scale_kind == "runtime":
+            scale = scale_value
+        else:
+            scale = 2.0
+        pl.move(dst, src, scale=scale, acc_to_vec_mode=pl.AccToVecMode.SingleModeVec0)
+
+    with pytest.raises(InvalidType, match="move: unsupported quantized layout/dtype combination"):
+        main.to_kernel_def().parse_target_program(ir.SectionKind.Cube)
+
+
 def test_scaling_tile_move_rejects_unsupported_memory_path():
     with pytest.raises(NotSupported, match="Scaling Tile scale only supports Acc-to-Vec or Acc-to-Mat"):
 
@@ -1885,6 +1914,61 @@ def test_store_and_store_tile_with_scaling_tile_use_store_op(monkeypatch):
     main = main_program.get_function(main.__name__)
     ir_text = _program_ir(main)
     assert ir_text.count("block.store") == 2
+
+
+@pytest.mark.parametrize("arch", ["3510", "9201"])
+@pytest.mark.parametrize("operation_name", ["load", "load_tile"])
+@pytest.mark.parametrize(
+    "src_dtype,dst_dtype",
+    [(pl.DT_FP16, pl.DT_BF16), (pl.DT_INT16, pl.DT_UINT16), (pl.DT_FP32, pl.DT_INT32)],
+)
+@pytest.mark.parametrize(
+    "src_layout,dst_layout,order",
+    [
+        (pl.ND, pl.NZ, [0, 1]),
+        (pl.ND, pl.NZ, [1, 0]),
+        (pl.ND, pl.ZN, [1, 0]),
+        (pl.NZ, pl.NZ, [0, 1]),
+    ],
+)
+def test_mat_load_rejects_dtype_mismatch(
+    monkeypatch, arch, operation_name, src_dtype, dst_dtype, src_layout, dst_layout, order,
+):
+    monkeypatch.setenv("PYPTOPRO_JIT_ARCH", arch)
+    operation = getattr(pl, operation_name)
+
+    @pl.jit(auto_mutex=False)
+    def main(x: pl.Tensor[[64, 64], src_dtype, src_layout]):
+        tile_type = pl.TileType(
+            shape=[32, 32], dtype=dst_dtype, target_memory=pl.MemorySpace.Mat, layout=dst_layout
+        )
+        tile = pl.make_tile(tile_type, addr=0)
+        operation(tile, x, [0, 0], order=order)
+
+    with pytest.raises(InvalidType, match=rf"{operation_name}: unsupported layout/dtype combination"):
+        main.to_kernel_def().parse_target_program(ir.SectionKind.Cube)
+
+
+@pytest.mark.parametrize("arch", ["3510", "9201"])
+@pytest.mark.parametrize("operation_name", ["load", "load_tile"])
+@pytest.mark.parametrize(
+    "src_dtype,dst_dtype",
+    [(pl.DT_FP16, pl.DT_BF16), (pl.DT_INT16, pl.DT_UINT16), (pl.DT_FP32, pl.DT_INT32)],
+)
+def test_vec_load_accepts_same_width_dtype_mismatch(monkeypatch, arch, operation_name, src_dtype, dst_dtype):
+    monkeypatch.setenv("PYPTOPRO_JIT_ARCH", arch)
+    operation = getattr(pl, operation_name)
+
+    @pl.jit(auto_mutex=False)
+    def main(x: pl.Tensor[[64, 64], src_dtype]):
+        tile_type = pl.TileType(shape=[32, 32], dtype=dst_dtype, target_memory=pl.MemorySpace.Vec, layout=pl.ND)
+        tile = pl.make_tile(tile_type, addr=0)
+        operation(tile, x, [0, 0])
+
+    program, _ = main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    call = _find_call(program.get_function(main.__name__), "block.load")
+    assert call.args[0].type.dtype == dst_dtype
+    assert call.args[1].type.dtype == src_dtype
 
 
 def test_high_dimensional_nz_load_rejects_non_final_transfer_axes():
