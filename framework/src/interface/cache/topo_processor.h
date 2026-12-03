@@ -123,7 +123,7 @@ private:
                              it->first, it->second.size(), virtualTopoId);
                 ConnectVirtualTopo(it->second, virtualTopoId, false);
             } else {
-                MACHINE_LOGD("[TopoProcessor]erase unvalid new topo %lu, size %lu", it->first, it->second.size());
+                MACHINE_LOGD("[TopoProcessor]erase invalid new topo %lu, size %lu", it->first, it->second.size());
             }
         }
     }
@@ -196,7 +196,7 @@ private:
                                   sizeof(uint64_t) * (tempPtr->depNum + tempPtr->extParamNum);
             curCoreFuncOffset += tempLength;
             topoPtr += tempLength;
-            MACHINE_LOGD("[TopoProcessor]gen final toppo, add topo, id = %lu, coretype = %lu", id, tempPtr->coreType);
+            MACHINE_LOGD("[TopoProcessor]gen final topo, add topo, id = %lu, coretype = %lu", id, tempPtr->coreType);
         };
 
         for (uint32_t i = 0; i < srcTopoNum_; i++) {
