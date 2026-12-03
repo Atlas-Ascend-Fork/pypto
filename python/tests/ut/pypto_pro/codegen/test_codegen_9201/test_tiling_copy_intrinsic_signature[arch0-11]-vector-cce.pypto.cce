@@ -26,6 +26,7 @@ __aicore__ inline void _tiling_copy_impl_vector(__gm__ int32_t* x_0, __gm__ uint
     set_flag(PIPE_MTE2, PIPE_S, EVENT_ID0);
     wait_flag(PIPE_MTE2, PIPE_S, EVENT_ID0);
     copy_data_align64((uint8_t*)&tiling_0, (__ubuf__ uint8_t *)tiling_0_in_ub, tiling_0_all_bytes);
+    pipe_barrier(PIPE_ALL);
     #endif
 
     auto _expr_tmp_0_0 = tiling_0.total;
