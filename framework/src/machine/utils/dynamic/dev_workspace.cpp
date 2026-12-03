@@ -66,7 +66,7 @@ void DeviceWorkspaceAllocator::Init(DevStartArgs* devStartArgs)
 
 #if DEBUG_INFINITE_LIFETIME
     dumpTensorWsAllocator_.InitTensorAllocator(baseAddr, devProg->memBudget.debug.dumpTensor);
-    DEV_DEBUG("[DumpTensor] dumpTensorWsAllocator_: ptr=0x%lx, size=%lu", baseAddr,
+    DEV_DEBUG("[DumpTensor] dumpTensorWsAllocator_: ptr=0x%lx, size=%lu bytes", baseAddr,
               devProg->memBudget.debug.dumpTensor);
     baseAddr += devProg->memBudget.debug.dumpTensor;
 

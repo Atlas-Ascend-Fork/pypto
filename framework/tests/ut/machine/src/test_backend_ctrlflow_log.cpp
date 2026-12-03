@@ -12,7 +12,7 @@
 #include <fstream>
 #include <string>
 #include <unistd.h>
-#include "tilefwk/error.h"
+#include "tilefwk/tilefwk_error.h"
 #include "utils/file_utils.h"
 
 // CompileControlFlow is file-local; compiling the translation unit here is the only way to reach its failure paths.

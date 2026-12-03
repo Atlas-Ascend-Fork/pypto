@@ -72,7 +72,7 @@ int RuntimeAgent::GetAicoreRegInfo(std::vector<int64_t>& aic, std::vector<int64_
                          reinterpret_cast<void*>(&outMapPara), nullptr);
     if (ret != HAL_ERROR_NONE) {
         MACHINE_LOGE(HostLauncherErr::MAP_REG_ADDR_FAILED,
-                     "Map reg addr fail, maybe others are using current device. (ret=%d, DEVICE_ID=%d).", ret,
+                     "Map reg addr failed, maybe others are using current device. (ret=%d, DEVICE_ID=%d).", ret,
                      deviceId);
         return ret;
     }

@@ -229,7 +229,7 @@ int32_t GetDeviceExceptionDumpInfo(RtAicoreExDetailInfo& aicoreExceptionInfo, Ad
     char* kernelName = static_cast<char*>(kernelArg[0]);
     // only support handle pto exception info
     if (kernelName != nullptr && strncmp(kernelName, "PyPTO", 5) != 0) {
-        MACHINE_LOGI("Current exception info not PyPTO, which kernelName is[%s]", kernelName);
+        MACHINE_LOGI("Current exception info is not from PyPTO, kernelName=[%s]", kernelName);
         return 0;
     }
     for (uint32_t i = 0; i < exceptionDumpSize; ++i) {

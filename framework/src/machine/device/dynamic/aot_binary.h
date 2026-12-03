@@ -100,7 +100,7 @@ struct AOTBinary {
             return;
         }
         if (size > AOT_CODE_POOL_CODE_SIZE) {
-            DEV_ERROR(DevCommonErr::MEMCPY_FAILED, "AOTBinary code size %zu is too large, max %d", size,
+            DEV_ERROR(DevCommonErr::MEMCPY_FAILED, "AOTBinary code size %zu bytes is too large, max %d bytes", size,
                       AOT_CODE_POOL_CODE_SIZE);
             DEV_ASSERT(DevCommonErr::MEMCPY_FAILED, false);
             return;

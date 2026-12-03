@@ -497,7 +497,7 @@ int DeviceLauncher::GetOrCreatePreSyncEvent(AclRtEvent& event)
         AclRtEvent created = nullptr;
         AclError ret = AclRtCreateEventExWithFlag(&created, ACL_EVENT_SYNC);
         if (ret != ACLRT_SUCCESS) {
-            MACHINE_LOGE(RtErr::RT_EVENT_FAILED, "AclRtCreateEvent failed %d\n", ret);
+            MACHINE_LOGE(RtErr::RT_EVENT_FAILED, "AclRtCreateEvent failed: rc=%d", ret);
             return -1;
         }
         preSyncEvent_ = created;
@@ -512,7 +512,7 @@ void DeviceLauncher::Finalize()
     if (preSyncEvent_ != nullptr) {
         AclError ret = AclRtDestroyEvent(preSyncEvent_);
         if (ret != ACLRT_SUCCESS) {
-            MACHINE_LOGW("AclRtDestroyEvent failed %d\n", ret);
+            MACHINE_LOGW("AclRtDestroyEvent failed: rc=%d", ret);
         }
         preSyncEvent_ = nullptr;
     }

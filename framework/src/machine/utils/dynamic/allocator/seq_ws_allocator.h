@@ -50,8 +50,8 @@ public:
     WsAllocation Malloc(uint64_t memReq, WsMemCategory category = WsMemCategory::UNCLASSIFIED)
     {
         DEV_ASSERT_MSG(WsErr::WORKSPACE_INIT_RESOURCE_ERROR, CanAllocate(memReq),
-                       "Memory not enough(alloc %lu), WsProperty:%s, WsAddr:%lu, WsSize:%lu, "
-                       "AllocatedCnt:%lu, ResetTimes:%u",
+                       "Memory not enough(alloc %lu bytes), WsProperty:%s, WsAddr:%lu, WsSize:%lu bytes, "
+                       "AllocatedBytes:%lu, ResetTimes:%u",
                        memReq, GetWsAllocatorPropertyName(property_), workspaceAddr_, workspaceSize_, allocated_,
                        resetTimes_);
 
@@ -113,10 +113,10 @@ public:
     void DumpMemoryUsage(const char* hint, const char* title) const
     {
 #if DEBUG_MEM_DUMP_LEVEL >= DEBUG_MEM_DUMP_LIGHT
-        DEV_MEM_DUMP("%s memory usage (%s)\n", title, hint);
-        DEV_MEM_DUMP("            Memory pool size: %10lu bytes\n", workspaceSize_);
-        DEV_MEM_DUMP("    Total memory requirement: %10zu bytes\n", dfx_.totalMemReq);
-        DEV_MEM_DUMP("      Total allocation count: %10zu\n", dfx_.allocNum);
+        DEV_MEM_DUMP("%s memory usage (%s)", title, hint);
+        DEV_MEM_DUMP("            Memory pool size: %10lu bytes", workspaceSize_);
+        DEV_MEM_DUMP("    Total memory requirement: %10zu bytes", dfx_.totalMemReq);
+        DEV_MEM_DUMP("      Total allocation count: %10zu", dfx_.allocNum);
 #endif // DEBUG_MEM_DUMP_LEVEL >= DEBUG_MEM_DUMP_LIGHT
         (void)title;
         (void)hint;
