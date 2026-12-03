@@ -176,7 +176,7 @@ Tensor Tanh(const Tensor& self)
     RETURN_CALL(TanhOperation, *Program::GetInstance().GetCurrentFunction(), self.GetStorage());
 }
 
-template <UnaryOpType T, int64_t TmpBlockNum>
+template <UnaryOpType T, int64_t TmpBlockNum, uint64_t MinWorkspaceBytes = 0>
 void Fp32AlignedTmpUnaryOperationTileFunc(Function& function, const TileShape& tileShape,
                                           const std::vector<LogicalTensorPtr>& iOperand,
                                           const std::vector<LogicalTensorPtr>& oOperand,
@@ -190,7 +190,8 @@ void Fp32AlignedTmpUnaryOperationTileFunc(Function& function, const TileShape& t
     tmpShape[dim - 1] = AlignUp(tmpShape[dim - 1], alignSize) * TmpBlockNum;
     uint64_t intermediateBytes = std::accumulate(tmpShape.begin(), tmpShape.end(), 1LL, std::multiplies<int64_t>()) *
                                  BytesOf(DT_FP32);
-    return TiledUnaryOperation<T>(function, tileShape, iOperand[0], oOperand[0], intermediateBytes);
+    return TiledUnaryOperation<T>(function, tileShape, iOperand[0], oOperand[0],
+                                  std::max(intermediateBytes, MinWorkspaceBytes));
 }
 
 void AtanhOperationTileFunc(Function& function, const TileShape& tileShape,
@@ -215,8 +216,20 @@ void TanhOperationTileFunc(Function& function, const TileShape& tileShape,
     TiledTanhOperation(function, tileShape, iOperand[0], oOperand[0]);
 }
 
-REGISTER_OPERATION_TILED_FUNC(OP_SINH, Opcode::OP_SINH,
-                              (Fp32AlignedTmpUnaryOperationTileFunc<UnaryOpType::SINH, NUM_VALUE_4>));
+void SinhOperationTileFunc(Function& function, const TileShape& tileShape,
+                           const std::vector<LogicalTensorPtr>& iOperand, const std::vector<LogicalTensorPtr>& oOperand,
+                           const Operation& op)
+{
+    const auto arch = Platform::Instance().GetSoc().GetNPUArch();
+    if (arch == NPUArch::DAV_3510 || arch == NPUArch::DAV_9201) {
+        Fp32AlignedTmpUnaryOperationTileFunc<UnaryOpType::SINH, NUM_VALUE_4, NUM_VALUE_6 * BLOCK_SIZE>(
+            function, tileShape, iOperand, oOperand, op);
+        return;
+    }
+    Fp32AlignedTmpUnaryOperationTileFunc<UnaryOpType::SINH, NUM_VALUE_4>(function, tileShape, iOperand, oOperand, op);
+}
+
+REGISTER_OPERATION_TILED_FUNC(OP_SINH, Opcode::OP_SINH, SinhOperationTileFunc);
 REGISTER_OPERATION_TILED_FUNC(OP_COSH, Opcode::OP_COSH,
                               (Fp32AlignedTmpUnaryOperationTileFunc<UnaryOpType::COSH, NUM_VALUE_3>));
 REGISTER_OPERATION_TILED_FUNC(OP_ATANH, Opcode::OP_ATANH, AtanhOperationTileFunc);

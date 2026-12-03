@@ -134,11 +134,16 @@ Tensor Acos(const Tensor& self)
 }
 
 void TiledTanOperation(Function& function, const TileShape& tileShape, size_t cur, Input& input,
-                       const LogicalTensorPtr& result, DataType srcDtype)
+                       const LogicalTensorPtr& result, bool useSimt)
 {
     if (cur == input.tensor.GetShape().size()) {
         auto tile = input.tensor.GetStorage()->View(function, input.tileInfo.shape, input.tileInfo.offset);
         auto resultTile = result->View(function, input.tileInfo.shape, input.tileInfo.offset);
+        if (useSimt) {
+            function.AddOperation(Opcode::OP_TAN, {tile}, {resultTile})
+                .SetAttribute(OP_ATTR_PREFIX + "requires_simt", true);
+            return;
+        }
 
         int64_t tmpSize = NUM_VALUE_9 * MultiplyLastTwoDims<float>(input.tileInfo.shape);
         std::vector<int64_t> tmpShape({tmpSize});
@@ -151,19 +156,19 @@ void TiledTanOperation(Function& function, const TileShape& tileShape, size_t cu
     for (int i = 0; i < input.tensor.GetShape()[cur]; i += vecTile[cur]) {
         input.tileInfo.shape[cur] = std::min(input.tensor.GetShape()[cur] - i, vecTile[cur]);
         input.tileInfo.offset[cur] = i;
-        TiledTanOperation(function, tileShape, cur + 1, input, result, srcDtype);
+        TiledTanOperation(function, tileShape, cur + 1, input, result, useSimt);
     }
 }
 
 void TiledTanOperation(Function& function, const TileShape& tileShape, const LogicalTensorPtr& self,
-                       const LogicalTensorPtr& result, DataType srcDtype)
+                       const LogicalTensorPtr& result)
 {
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, self->shape.size() == self->offset.size())
         << "Tan input shape rank " << self->shape.size() << " must match offset rank " << self->offset.size();
 
     TileInfo tileInfo(result->shape.size(), result->offset.size());
     auto input = Input{self, tileInfo};
-    TiledTanOperation(function, tileShape, 0, input, result, srcDtype);
+    TiledTanOperation(function, tileShape, 0, input, result, IsVectorOpSimtEnabled(Opcode::OP_TAN));
 }
 
 LogicalTensorPtr TensorTanOperation(Function& function, LogicalTensorPtr self)
@@ -214,16 +219,17 @@ void SinOperationTileFunc(Function& function, const TileShape& tileShape, const 
                           const std::vector<LogicalTensorPtr>& oOperand, [[maybe_unused]] const Operation& op)
 {
     UnaryOperationOperandCheck(iOperand, oOperand);
-    auto shape = tileShape.GetVecTile().tile;
-    std::vector<int64_t> tmpShape;
-    tmpShape.assign(shape.begin(), shape.end());
-    auto alignSize = BLOCK_SIZE / BytesOf(DT_FP32);
-    tmpShape[tmpShape.size() - 1] = (tmpShape[tmpShape.size() - 1] + alignSize - 1) / alignSize * alignSize;
-    // 3个中间变量
-    uint64_t intermediateBytes = static_cast<int64_t>(BytesOf(DT_FP32)) * NUM_VALUE_3 *
-                                 std::accumulate(tmpShape.begin(), tmpShape.end(), 1LL, std::multiplies<int64_t>());
-
-    return TiledUnaryOperation<UnaryOpType::SIN>(function, tileShape, iOperand[0], oOperand[0], intermediateBytes);
+    const bool useSimt = IsVectorOpSimtEnabled(Opcode::OP_SIN);
+    int32_t workspaceSize = 0;
+    if (!useSimt) {
+        auto workspaceShape = tileShape.GetVecTile().tile;
+        const auto fp32Bytes = BytesOf(DT_FP32);
+        workspaceShape.back() = AlignUp(workspaceShape.back(), BLOCK_SIZE / fp32Bytes);
+        const int64_t scratchBytesPerElement = NUM_VALUE_3 * fp32Bytes;
+        workspaceSize = std::accumulate(workspaceShape.begin(), workspaceShape.end(), scratchBytesPerElement,
+                                        std::multiplies<int64_t>());
+    }
+    TiledUnaryOperation<UnaryOpType::SIN>(function, tileShape, iOperand[0], oOperand[0], workspaceSize, 0, useSimt);
 }
 
 void CosOperationTileFunc(Function& function, const TileShape& tileShape, const std::vector<LogicalTensorPtr>& iOperand,
@@ -261,7 +267,7 @@ void AsinAcosOperationTileFunc(Function& function, const TileShape& tileShape,
 void TanOperationTileFunc(Function& function, const TileShape& tileShape, const std::vector<LogicalTensorPtr>& iOperand,
                           const std::vector<LogicalTensorPtr>& oOperand, [[maybe_unused]] const Operation& op)
 {
-    TiledTanOperation(function, tileShape, iOperand[0], oOperand[0], iOperand[0]->tensor->datatype);
+    TiledTanOperation(function, tileShape, iOperand[0], oOperand[0]);
 }
 
 REGISTER_OPERATION_TILED_FUNC(OP_ATAN, Opcode::OP_ATAN, AtanOperationTileFunc);

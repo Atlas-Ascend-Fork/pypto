@@ -130,6 +130,8 @@ CodeGenOpNPU::CodeGenOpNPU(const CodeGenOpNPUCtx& ctx)
           {Opcode::OP_BRCB, [this]() { return GenUnaryOp(); }},
           {Opcode::OP_PACK, [this]() { return GenUnaryOp(); }},
           {Opcode::OP_UNPACK, [this]() { return GenUnaryOp(); }},
+          {Opcode::OP_TAN, [this]() { return PrintTileOpWithFullParamsInOrder(); }},
+          {Opcode::OP_SIN, [this]() { return PrintTileOpWithFullParamsInOrder(); }},
           {Opcode::OP_QUANT_MX, [this]() { return GenQuantMXOp(); }},
           {Opcode::OP_MOVE_UB_TO_UB, [this]() { return GenMoveUbToUbOp(); }},
           {Opcode::OP_QUANT_HIF4, [this]() { return GenQuantHiF4Op(); }},
@@ -155,8 +157,6 @@ CodeGenOpNPU::CodeGenOpNPU(const CodeGenOpNPUCtx& ctx)
 
           {Opcode::OP_SIGN, [this]() { return GenUnaryOpWithTmpBuff(); }},
           {Opcode::OP_SIGNBIT, [this]() { return GenUnaryOpWithTmpBuff(); }},
-          {Opcode::OP_TAN, [this]() { return GenUnaryOpWithTmpBuff(); }},
-          {Opcode::OP_SIN, [this]() { return GenUnaryOpWithTmpBuff(); }},
           {Opcode::OP_COS, [this]() { return GenUnaryOpWithTmpBuff(); }},
           {Opcode::OP_ERF, [this]() { return GenUnaryOpWithTmpBuff(); }},
           {Opcode::OP_DIGAMMA, [this]() { return GenUnaryOpWithTmpBuff(); }},

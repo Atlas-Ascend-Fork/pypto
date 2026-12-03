@@ -10,15 +10,14 @@
 
 /*!
  * \file tan.h
- * \brief tan operator: rational approximation aligned to CANN TBE tan_compute_v2
+ * \brief Tan tile operations. A5 and A6 use the CANN SIMT tanf algorithm.
  *
- * Algorithm: tan(x) = x * P(x^2) / ((x^2 + R3) * (x + pi/2) * (x - pi/2))
- * Range reduction: 4-part Cody-Waite with pi decomposition
- * Polynomial: P(x^2) = (x^2 * R0 + R1) * x^2 + R2
+ * The SIMD path uses the rational approximation from CANN TBE tan_compute_v2.
  */
 
 #ifndef TILEOP_TILE_OPERATOR_TAN__H
 #define TILEOP_TILE_OPERATOR_TAN__H
+#include "trig_simt.h"
 #include "utils/layout.h"
 #include "utils/sync.h"
 #include "utils/tile_tensor.h"
@@ -163,13 +162,48 @@ TILEOP void TanHalfImpl(DstTile dstTile, SrcTile srcTile, TmpTile tmpTile, TmpFp
 }
 
 #define OP_TILE_OP_TAN Ttan
-template <typename LastUse = LastUse2Dim<0, 0>, typename T0, typename T1, typename T2>
-TILEOP void Ttan(T0 dst, T1 src, T2 tmp)
+
+#if defined(PTO_NPU_ARCH_A5) || defined(PTO_NPU_ARCH_A6)
+struct TanSimtOp {
+    __simt_callee__ AICORE static inline float Compute(float x)
+    {
+        int32_t quadrant;
+        const float reduced = TrigSimt::ReduceAngle(x, 252.898206f, quadrant);
+        const float square = reduced * reduced;
+        float polynomial = __fma(square, 4.38117981e-3f, 8.94600598e-5f);
+        polynomial = __fma(square, polynomial, 1.08341556e-2f);
+        polynomial = __fma(square, polynomial, 2.12811474e-2f);
+        polynomial = __fma(square, polynomial, 5.40602170e-2f);
+        polynomial = __fma(square, polynomial, 1.33326918e-1f);
+        polynomial = __fma(square, polynomial, 3.33333433e-1f);
+        polynomial *= square;
+        float result = __fma(polynomial, reduced, reduced);
+        if (quadrant & 1) {
+            // Restore the odd quadrants with the compensated negative reciprocal.
+            const float residual = __fma(polynomial, reduced, reduced - result);
+            const float reciprocal = -1.0f / result;
+            result = __fma(result, reciprocal, 1.0f);
+            result = __fma(residual, reciprocal, result);
+            result = __fma(result, reciprocal, reciprocal);
+        }
+        return result;
+    }
+};
+
+template <typename T0, typename T1>
+TILEOP void Ttan(T0 dst, T1 src)
+{
+    TrigSimt::LaunchUnary<TanSimtOp>(dst, src);
+}
+#endif
+
+template <typename LastUse = LastUse2Dim<0, 0>, typename Dst, typename Tmp, typename Src>
+TILEOP void Ttan(Dst dst, Tmp tmp, Src src)
 {
     const auto dstLayout = dst.GetLayout();
     const auto srcLayout = src.GetLayout();
-    constexpr auto dstTypeSize = sizeof(typename T0::Type);
-    constexpr auto srcTypeSize = sizeof(typename T1::Type);
+    constexpr auto dstTypeSize = sizeof(typename Dst::Type);
+    constexpr auto srcTypeSize = sizeof(typename Src::Type);
 
     auto dstShape0 = dstLayout.template GetShapeDim<DIM_1ST, MAX_DIMS>();
     auto dstShape1 = dstLayout.template GetShapeDim<DIM_2ND, MAX_DIMS>();
@@ -188,10 +222,10 @@ TILEOP void Ttan(T0 dst, T1 src, T2 tmp)
     auto srcStride1 = srcLayout.template GetStrideDim<DIM_2ND, MAX_DIMS>();
     auto srcStride2 = srcLayout.template GetStrideDim<DIM_3RD, MAX_DIMS>();
 
-    constexpr auto dstTileH = TileOp::GetTensorTileShapeDim<T0, DIM_4TH, MAX_DIMS>();
-    constexpr auto dstTileW = TileOp::GetTensorTileShapeDim<T0, DIM_5TH, MAX_DIMS>();
+    constexpr auto dstTileH = TileOp::GetTensorTileShapeDim<Dst, DIM_4TH, MAX_DIMS>();
+    constexpr auto dstTileW = TileOp::GetTensorTileShapeDim<Dst, DIM_5TH, MAX_DIMS>();
 
-    using SrcExecConfig = ElementwiseOperandExecConfig<T0, T1>;
+    using SrcExecConfig = ElementwiseOperandExecConfig<Dst, Src>;
     constexpr auto srcTileH = SrcExecConfig::tileH;
     constexpr auto srcTileW = SrcExecConfig::tileW;
 
@@ -200,9 +234,9 @@ TILEOP void Ttan(T0 dst, T1 src, T2 tmp)
     constexpr auto tmpTileW32Bit = (srcTileW + TileOp::BLOCK_NELEM_B32 - 1) / TileOp::BLOCK_NELEM_B32 *
                                    TileOp::BLOCK_NELEM_B32;
 
-    using DstTile = pto::Tile<pto::TileType::Vec, typename T0::Type, dstTileH, dstTileW, pto::BLayout::RowMajor, -1,
+    using DstTile = pto::Tile<pto::TileType::Vec, typename Dst::Type, dstTileH, dstTileW, pto::BLayout::RowMajor, -1,
                               -1>;
-    using SrcTile = pto::Tile<pto::TileType::Vec, typename T1::Type, srcTileH, srcTileW, pto::BLayout::RowMajor, -1,
+    using SrcTile = pto::Tile<pto::TileType::Vec, typename Src::Type, srcTileH, srcTileW, pto::BLayout::RowMajor, -1,
                               -1>;
     using TmpFp32Tile = pto::Tile<pto::TileType::Vec, float, srcTileH, tmpTileW32Bit, pto::BLayout::RowMajor, -1, -1>;
     using TmpInt32Tile = pto::Tile<pto::TileType::Vec, int32_t, srcTileH, tmpTileW32Bit, pto::BLayout::RowMajor, -1,
@@ -253,13 +287,13 @@ TILEOP void Ttan(T0 dst, T1 src, T2 tmp)
                 pto::TASSIGN(dstTile, (uint64_t)(dst.GetAddr() + dstOffset * dstTypeSize));
                 pto::TASSIGN(srcTile, (uint64_t)(src.GetAddr() + srcOffset * srcTypeSize));
 
-                if constexpr (std::is_same<typename T1::Type, float>::value) {
+                if constexpr (std::is_same<typename Src::Type, float>::value) {
                     TanImpl<LastUse, DstTile, SrcTile, TmpFp32Tile, TmpInt32Tile, Tmp2Tile, Tmp3Tile, Tmp4Tile,
                             Tmp5Tile, Tmp6Tile, Tmp7Tile, Tmp8Tile>(dstTile, srcTile, tmpFp32Tile, tmpInt32Tile,
                                                                     tmp2Tile, tmp3Tile, tmp4Tile, tmp5Tile, tmp6Tile,
                                                                     tmp7Tile, tmp8Tile);
-                } else if constexpr (std::is_same<typename T1::Type, half>::value ||
-                                     std::is_same<typename T1::Type, bfloat16_t>::value) {
+                } else if constexpr (std::is_same<typename Src::Type, half>::value ||
+                                     std::is_same<typename Src::Type, bfloat16_t>::value) {
                     TanHalfImpl<LastUse, DstTile, SrcTile, TmpFp32Tile, TmpFp32Tile, TmpInt32Tile, Tmp2Tile, Tmp3Tile,
                                 Tmp4Tile, Tmp5Tile, Tmp6Tile, Tmp7Tile, Tmp8Tile>(
                         dstTile, srcTile, tmpFp32Tile, tmpFp32Tile, tmpInt32Tile, tmp2Tile, tmp3Tile, tmp4Tile,

@@ -16,12 +16,14 @@
 #pragma once
 
 #include "unary.h"
+#include <functional>
+#include <numeric>
 
 namespace npu::tile_fwk {
 
 template <UnaryOpType T>
 void TiledUnaryOperation(Function& function, const TileShape& tileShape, size_t cur, Input& input,
-                         const LogicalTensorPtr& result, uint32_t workspaceSize = 0, int64_t precisionType = 0)
+                         const LogicalTensorPtr& result, uint32_t workspaceSize, int64_t precisionType, bool useSimt)
 {
     if (cur == input.tensor.GetShape().size()) {
         auto tile = input.tensor.GetStorage()->View(function, input.tileInfo.shape, input.tileInfo.offset);
@@ -33,6 +35,9 @@ void TiledUnaryOperation(Function& function, const TileShape& tileShape, size_t 
             LogicalTensorPtr workspace = std::make_shared<LogicalTensor>(function, DT_UINT8,
                                                                          std::vector<int64_t>{workspaceSize});
             op = &function.AddOperation(GetUnaryOpNameCode<T>(), {tile}, {resultTile, workspace});
+        }
+        if (useSimt) {
+            op->SetAttribute(OP_ATTR_PREFIX + "requires_simt", true);
         }
         if (T == UnaryOpType::EXP || T == UnaryOpType::SQRT || T == UnaryOpType::LN || T == UnaryOpType::RECIPROCAL) {
             op->SetAttribute(OpAttributeKey::precisionType, precisionType);
@@ -49,13 +54,14 @@ void TiledUnaryOperation(Function& function, const TileShape& tileShape, size_t 
     for (int i = 0; i < input.tensor.GetShape()[cur]; i += vecTile[cur]) {
         input.tileInfo.shape[cur] = std::min(input.tensor.GetShape()[cur] - i, vecTile[cur]);
         input.tileInfo.offset[cur] = i;
-        TiledUnaryOperation<T>(function, tileShape, cur + 1, input, result, workspaceSize, precisionType);
+        TiledUnaryOperation<T>(function, tileShape, cur + 1, input, result, workspaceSize, precisionType, useSimt);
     }
 }
 
 template <UnaryOpType T>
 void TiledUnaryOperation(Function& function, const TileShape& tileShape, const LogicalTensorPtr& operand,
-                         const LogicalTensorPtr& result, int32_t workspaceSize = 0, int64_t precisionType = 0)
+                         const LogicalTensorPtr& result, int32_t workspaceSize = 0, int64_t precisionType = 0,
+                         bool useSimt = false)
 {
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, operand->shape.size() == operand->offset.size())
         << "Unary tiling input shape rank " << operand->shape.size() << " must match offset rank "
@@ -63,7 +69,7 @@ void TiledUnaryOperation(Function& function, const TileShape& tileShape, const L
 
     TileInfo tileInfo(result->shape.size(), result->offset.size());
     auto input = Input{operand, tileInfo};
-    TiledUnaryOperation<T>(function, tileShape, 0, input, result, workspaceSize, precisionType);
+    TiledUnaryOperation<T>(function, tileShape, 0, input, result, workspaceSize, precisionType, useSimt);
 }
 
 } // namespace npu::tile_fwk
