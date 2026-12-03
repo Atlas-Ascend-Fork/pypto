@@ -305,7 +305,8 @@ MemoryBlock* DevMemoryPool::CreateNewBlock(uint64_t alignSize)
         return block;
     }
 
-    MACHINE_LOGE(DevCommonErr::ALLOC_FAILED, "All memory alloc strategies failed");
+    MACHINE_LOGE(DevCommonErr::ALLOC_FAILED, "All memory alloc strategies failed: size=%lu bytes",
+                 static_cast<unsigned long>(alignSize));
     return nullptr;
 }
 

@@ -72,7 +72,7 @@ public:
 
     void DumpStitchWindowMemoryUsage() const
     {
-        DEV_MEM_DUMP("Stitch Window Memory Usage:\n");
+        DEV_MEM_DUMP("Stitch Window Memory Usage:");
 
         auto rangeToString = [](size_t l, size_t r) {
             if (l == r) {
@@ -130,7 +130,7 @@ public:
         }
         auto lines = sheet.DumpLines();
         for (auto&& line : lines) {
-            DEV_MEM_DUMP("%s\n", line.c_str());
+            DEV_MEM_DUMP("%s", line.c_str());
             (void)line;
         }
     }

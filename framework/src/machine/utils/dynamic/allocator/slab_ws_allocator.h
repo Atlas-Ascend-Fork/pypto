@@ -170,7 +170,7 @@ public:
 
         totalSlabCount_ = totalMemSize_ / slabAlignSize_;
         allocatedSlabCount_ = 0;
-        DEV_DEBUG("[SlabWsAllocator]Init SlabWsAllocator: base=%p, size=%u, align=%u.\n", memBaseaddr_, totalMemSize_,
+        DEV_DEBUG("[SlabWsAllocator]Init SlabWsAllocator: base=%p, size=%u, align=%u.", memBaseaddr_, totalMemSize_,
                   slabAlignSize_);
     }
 
@@ -186,7 +186,7 @@ public:
 
         if (caches_[type].objSize != 0) {
             if (caches_[type].objSize >= objSize) {
-                DEV_DEBUG("[SlabWsAllocator]Slab cache exists: objsize=%u, cacheType=%u.\n", objSize, type);
+                DEV_DEBUG("[SlabWsAllocator]Slab cache exists: objsize=%u, cacheType=%u.", objSize, type);
                 return true;
             }
             DEV_ERROR(WsErr::SLAB_ADD_CACHE_FAILED,
@@ -197,7 +197,7 @@ public:
         uint32_t slotStride = CalcSlotStride(objSize);
         caches_[type] = SlabCache(objSize, slotStride, this);
         numCaches_++;
-        DEV_DEBUG("[SlabWsAllocator]Add slab cache: objsize=%u, slotStride=%u, type=%u.\n", objSize, slotStride, type);
+        DEV_DEBUG("[SlabWsAllocator]Add slab cache: objsize=%u, slotStride=%u, type=%u.", objSize, slotStride, type);
         return true;
     }
 
@@ -272,20 +272,20 @@ public:
             if (cache.freeList == nullptr) {
                 cache.freeListTail = nullptr;
             }
-            DEV_VERBOSE_DEBUG("[SlabWsAllocator]Alloc from slab free list: objsize = %u .\n", objSize);
+            DEV_VERBOSE_DEBUG("[SlabWsAllocator]Alloc from slab free list: objsize = %u.", objSize);
         } else if (cache.activeSlab && cache.activeSlab->allocatedCount < cache.activeSlab->totalCount) {
             SlabHeader* slab = cache.activeSlab;
             obj = static_cast<uint8_t*>(static_cast<void*>(slab)) + FirstObjBaseOffset() +
                   slab->allocatedCount * cache.slotStride;
             slab->allocatedCount++;
-            DEV_VERBOSE_DEBUG("[SlabWsAllocator]Alloc from active slab: slab = %p, objsize = %u, allocCnt=%u .\n", slab,
+            DEV_VERBOSE_DEBUG("[SlabWsAllocator]Alloc from active slab: slab = %p, objsize = %u, allocCnt=%u.", slab,
                               objSize, slab->allocatedCount);
         } else {
             void* slabMem = get_free_slab();
             if (!slabMem) {
                 DEV_IF_DEBUG { DumpMemoryStatusWhenAbnormal("alloc null:"); }
 
-                DEV_DEBUG("[SlabWsAllocator]Alloc memory cacheType=%u not enough: objsize=%u.\n", cacheType, objSize);
+                DEV_DEBUG("[SlabWsAllocator]Alloc memory cacheType=%u not enough: objsize=%u.", cacheType, objSize);
                 return nullptr; // memory not enough
             }
 
@@ -317,13 +317,12 @@ public:
             cache.totalObjCount += header->totalCount;
             allocatedSlabCount_++;
 
-            DEV_VERBOSE_DEBUG("[SlabWsAllocator]Alloc from new slab: slab = %p, objsize = %u, totalCnt=%u .\n", header,
+            DEV_VERBOSE_DEBUG("[SlabWsAllocator]Alloc from new slab: slab = %p, objsize = %u, totalCnt=%u.", header,
                               objSize, header->totalCount);
         }
 
         AfterAllocSuccess(cache, obj, objSize);
-        DEV_VERBOSE_DEBUG("[SlabWsAllocator]Alloc success obj = %p cacheType = %u size = %u .\n", obj, cacheType,
-                          objSize);
+        DEV_VERBOSE_DEBUG("[SlabWsAllocator]Alloc success obj = %p cacheType = %u size = %u.", obj, cacheType, objSize);
         return static_cast<uint8_t*>(obj) + SLAB_OBJ_META_SIZE;
     }
 
@@ -339,7 +338,7 @@ public:
         void* temp = caches_[cacheIdx].stageAllocHead;
         if (temp == nullptr) {
             DEV_ERROR(WsErr::SLAB_STAGE_LIST_INCONSISTENT,
-                      "workspace.slab.stage: stageAllocHead is null for cacheIndex=%u\n", cacheIdx);
+                      "workspace.slab.stage: stageAllocHead is null for cacheIndex=%u", cacheIdx);
         }
         DEV_ASSERT(WsErr::SLAB_STAGE_LIST_INCONSISTENT, temp != nullptr);
 
@@ -353,14 +352,14 @@ public:
         if (temp == nullptr) {
             DEV_ERROR(WsErr::SLAB_STAGE_LIST_INCONSISTENT,
                       "workspace.slab.stage: stageAllocHead is null after loop for cacheIndex=%u, "
-                      "stageAllocTail=%p\n",
+                      "stageAllocTail=%p",
                       cacheIdx, caches_[cacheIdx].stageAllocTail);
         }
         DEV_ASSERT(WsErr::SLAB_STAGE_LIST_INCONSISTENT, temp != nullptr);
 
         *static_cast<void**>(temp) = nullptr;
         info.tails[cacheIdx] = temp;
-        DEV_VERBOSE_DEBUG("Keep tail not pop %p \n", caches_[cacheIdx].stageAllocTail);
+        DEV_VERBOSE_DEBUG("Keep tail not pop %p", caches_[cacheIdx].stageAllocTail);
         caches_[cacheIdx].stageAllocHead = caches_[cacheIdx].stageAllocTail;
         info.objCnt[cacheIdx] = caches_[cacheIdx].unPopAllocatedObjCount - 1;
         caches_[cacheIdx].unPopAllocatedObjCount = 1;
@@ -398,7 +397,7 @@ public:
             {
                 void* temp = info.heads[i];
                 while (temp) {
-                    DEV_VERBOSE_DEBUG("[SlabWsAllocator]recycle success obj = %p cacheType = %d size = %u .\n", temp, i,
+                    DEV_VERBOSE_DEBUG("[SlabWsAllocator]recycle success obj = %p cacheType = %d size = %u.", temp, i,
                                       cache.objSize);
                     temp = *static_cast<void**>(temp);
                 }
@@ -572,7 +571,7 @@ public:
     }
     void DumpMemoryStatusWhenAbnormal(const char* title) const
     {
-        DEV_WARN("[SlabWsAllocator]%s\n", title);
+        DEV_WARN("[SlabWsAllocator]%s", title);
         int percent = 100;
 
         // Dump allocator-level statistics
@@ -584,7 +583,7 @@ public:
 
             CacheStats cacheStats = GetCacheStats(i);
             DEV_DEBUG("Slab cache[%d]: ObjSize=%u, AlloCatedSlabs=%u, TotalObjs=%u,"
-                      "AllocatedObjs=%u, FreeObjs=%u, Usage=%.2f%%\n",
+                      "AllocatedObjs=%u, FreeObjs=%u, Usage=%.2f%%",
                       i, cacheStats.objSize, cacheStats.slabCount, cacheStats.totalObjCount,
                       cacheStats.allocatedObjCount, cacheStats.freeObjCount, cacheStats.usage * percent);
         }
@@ -593,10 +592,10 @@ public:
     void DumpMemoryUsage(const char* hint, const char* title) const
     {
 #if DEBUG_MEM_DUMP_LEVEL >= DEBUG_MEM_DUMP_LIGHT
-        DEV_MEM_DUMP("%s memory usage (%s)\n", title, hint);
-        DEV_MEM_DUMP("            Memory pool size: %10u bytes\n", totalMemSize_);
-        DEV_MEM_DUMP("    Total memory requirement: %10u bytes\n", totalMemReq_);
-        DEV_MEM_DUMP("      Total allocation count: %10u\n", totalAllocNum_);
+        DEV_MEM_DUMP("%s memory usage (%s)", title, hint);
+        DEV_MEM_DUMP("            Memory pool size: %10u bytes", totalMemSize_);
+        DEV_MEM_DUMP("    Total memory requirement: %10u bytes", totalMemReq_);
+        DEV_MEM_DUMP("      Total allocation count: %10u", totalAllocNum_);
 #endif // DEBUG_MEM_DUMP_LEVEL >= DEBUG_MEM_DUMP_LIGHT
         (void)title;
         (void)hint;

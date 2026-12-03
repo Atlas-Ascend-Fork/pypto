@@ -32,7 +32,10 @@ int AicorePrintHostManager::Init(const DeviceArgs& args)
     sharedBuffer_ = reinterpret_cast<uint8_t*>(args.sharedBuffer);
     MACHINE_LOGD("AicorePrintHostManager Init: numCores=%u, sharedBuffer=%p", numCores_, sharedBuffer_);
     if (sharedBuffer_ == nullptr || numCores_ == 0) {
-        MACHINE_LOGW("AicorePrintHostManager init skipped: sharedBuffer=0 or numCores=0");
+        MACHINE_LOGW(
+            "AicorePrintHostManager init skipped: sharedBuffer=%p, numCores=%u; expected non-null sharedBuffer and "
+            "numCores > 0",
+            static_cast<void*>(sharedBuffer_), numCores_);
         return static_cast<int>(DevCommonErr::PARAM_INVALID);
     }
     for (uint32_t i = 0; i < numCores_; i++) {

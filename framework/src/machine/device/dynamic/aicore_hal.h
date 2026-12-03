@@ -207,8 +207,8 @@ public:
         if (costModel_) {
             costModel_->SendTask(coreIdx, taskId);
         }
-        DEV_DEBUG("CostModel AICore add task: aicoreIdx=%d, taskId=%#lx, newQueueSize=%lu, finishTime=%lu.", coreIdx,
-                  taskId, taskIds[coreIdx].size(), time + timeCost);
+        DEV_DEBUG("CostModel AICore add task: aicoreIdx=%d, taskId=%#lx, newQueueSize=%lu, finishTime=%lu cycles.",
+                  coreIdx, taskId, taskIds[coreIdx].size(), time + timeCost);
     }
 
     int64_t GetSharedBuffer() { return sharedBuffer_; }
@@ -268,7 +268,7 @@ public:
         for (int i = 0; i < prof->status.leafTaskCount; i++) {
             volatile FedProfLeafTaskProf* stat = &prof->leafTaskProfList[i];
             aicoreProf_->ProfGetLog(coreIdx, &(prof)->leafTaskProfList[i]);
-            DEV_VERBOSE_DEBUG("  Dump prof for task %d, execstart: %ld execend :%ld.", stat->taskId,
+            DEV_VERBOSE_DEBUG("Dump prof for task %d, execStart=%ld cycles, execEnd=%ld cycles.", stat->taskId,
                               stat->timestampStart, stat->timestampEnd);
         }
         return 0;

@@ -655,7 +655,7 @@ private:
              ParallelIndex(pendingIds_[coreIdx]) == devTaskCtx->parallelIdx) ||
             (runningIds_[coreIdx] != AICORE_TASK_INIT &&
              ParallelIndex(runningIds_[coreIdx]) == devTaskCtx->parallelIdx)) {
-            DEV_VERBOSE_DEBUG("core %d have tail un-finished task %x  %x.", coreIdx, pendingIds_[coreIdx],
+            DEV_VERBOSE_DEBUG("core %d has tail un-finished task %x %x.", coreIdx, pendingIds_[coreIdx],
                               runningIds_[coreIdx]);
             return true;
         }

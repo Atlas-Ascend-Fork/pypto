@@ -49,7 +49,8 @@ public:
         }
         if (idx < 0 || idx >= MAX_DEVICE_TASK_NUM) {
             DEV_ERROR(CtrlErr::CTRL_FLOW_EXEC_FAILED,
-                      "#ctrl.push.init_dtask: Init Task control failed, idx=%d out of bounds.", idx);
+                      "#ctrl.push.init_dtask: Init Task control failed, idx=%d out of bounds [0, %d).", idx,
+                      MAX_DEVICE_TASK_NUM);
             return nullptr;
         }
         auto taskCtrl = &GetTaskCtrlInPool(idx);
@@ -437,7 +438,7 @@ public:
             return -1;
         }
         if (kargs->inputs == nullptr || kargs->cfgdata == nullptr) {
-            DEV_ERROR(DevCommonErr::NULLPTR, "#ctrl.init: Args has null in inputs[%p] work[%p] or cfg[%p].\n",
+            DEV_ERROR(DevCommonErr::NULLPTR, "#ctrl.init: Args has null in inputs[%p] work[%p] or cfg[%p].",
                       kargs->inputs, kargs->workspace, kargs->cfgdata);
             return -1;
         }

@@ -188,7 +188,7 @@ DevControlFlowCache* EmulationLauncher::CreateHostCtrlFlowCache(DevAscendProgram
                                                        reinterpret_cast<uintptr_t>(&encodeCtrlCache));
     (void)memset_s(rawCache, headerBytes, 0, headerBytes);
     DevControlFlowCache* hostCtrlFlowCache = reinterpret_cast<DevControlFlowCache*>(rawCache);
-    MACHINE_LOGI("#ctrl.cache.align: site=CreateHostCtrlFlowCache base=%p size=%u align64=%lu %s",
+    MACHINE_LOGI("#ctrl.cache.align: site=CreateHostCtrlFlowCache base=%p size=%uB align64=%lu %s",
                  static_cast<void*>(hostCtrlFlowCache), ctrlCacheAllocSize,
                  static_cast<unsigned long>(reinterpret_cast<uintptr_t>(hostCtrlFlowCache) %
                                             npu::tile_fwk::DUPPED_STITCH_NODE_ALIGN),

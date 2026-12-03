@@ -201,11 +201,11 @@ def gen_perfetto_command(input_file, output_file, input_kernel_file=None):
         merge_aicpu_aicore_swim_lane(perfetto_data, input_kernel_file)
         with open(output_file, 'w', encoding='utf-8') as f:
             json.dump(perfetto_data, f, ensure_ascii=False, indent=2)
-        print(f"Success to generate perfetto file: {output_file}")
+        print(f"Successfully generated perfetto file: {output_file}")
 
         complete_events = [e for e in perfetto_data["traceEvents"] if e.get('ph') == 'X']
         metadata_events = [e for e in perfetto_data["traceEvents"] if e.get('ph') == 'M']
-        print(f"Process {len(complete_events)} task events, {len(metadata_events)} meta data events")
+        print(f"Processed {len(complete_events)} task events, {len(metadata_events)} metadata events")
 
         print("\ninfo: upload this json file to https://ui.perfetto.dev/")
     except FileNotFoundError:
@@ -252,8 +252,8 @@ def gen_perfetto_example():
     result = convert_to_perfetto_format(sample_data)
     with open('perfetto_output.json', 'w', encoding='utf-8') as f:
         json.dump(result, f, ensure_ascii=False, indent=2)
-    print("example have saved to perfetto_output.json")
-    print("You can check it by upload this file to https://ui.perfetto.dev/")
+    print("The example has been saved to perfetto_output.json")
+    print("You can check it by uploading this file to https://ui.perfetto.dev/")
 
 
 def load_json(file_path: Path) -> Any:

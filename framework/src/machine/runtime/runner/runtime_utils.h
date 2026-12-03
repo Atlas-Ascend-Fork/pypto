@@ -126,7 +126,7 @@ inline int32_t GetLogDeviceId()
     int32_t logicDeviceId = 0;
     int32_t userDeviceId = GetUserDeviceId();
     ASSERT(RtErr::RT_DEVICE_FAILED, RuntimeGetLogicDevIdByUserDevId(userDeviceId, &logicDeviceId) == RT_SUCCESS)
-        << "Trans usrDeviceId: " << userDeviceId << " to logDevId not success";
+        << "Failed to translate userDeviceId " << userDeviceId << " to logicDeviceId";
     MACHINE_LOGD("Current userDeviceId=%d, logicDeviceId=%d.", userDeviceId, logicDeviceId);
     return logicDeviceId;
 }
@@ -154,7 +154,8 @@ inline void* DevMallocWithAlignSize(const uint64_t size, const RtMemType memType
         return nullptr;
     }
     if (RuntimeMemset(devPtr, AlignSize(size), 0, AlignSize(size)) != 0) {
-        MACHINE_LOGW("Fail to memset of size[%lu] bytes.", size);
+        MACHINE_LOGW("Failed to memset %lu bytes of device memory at %p", static_cast<unsigned long>(size),
+                     static_cast<const void*>(devPtr));
         RuntimeFree(devPtr);
         return nullptr;
     }

@@ -201,7 +201,7 @@ void KernelBinary::DestroyRingEvents(bool isCapture)
         if (events[i] != nullptr) {
             AclError ret = AclRtDestroyEvent(events[i]);
             if (ret != ACLRT_SUCCESS) {
-                MACHINE_LOGW("AclRtDestroyEvent failed for ring event %ld, ret %d.\n", i, ret);
+                MACHINE_LOGW("AclRtDestroyEvent failed for ring event %ld: rc=%d", i, ret);
             }
             events[i] = nullptr;
         }
@@ -680,7 +680,7 @@ void KernelBinary::InitAiCpuSoBin(DeviceArgs& devArgs)
     }
     devArgs.aicpuSoBin = reinterpret_cast<uint64_t>(devBufferPtr);
     devArgs.aicpuSoLen = buffer.size();
-    MACHINE_LOGI("[aicpu-so] init backend server .so from %s, len=%zu", source.c_str(), buffer.size());
+    MACHINE_LOGI("[aicpu-so] init backend server .so from %s, len=%zu bytes", source.c_str(), buffer.size());
     HOST_PERF_TRACE(TracePhase::RunDevKernelInitAicpuSo);
 }
 
@@ -721,8 +721,8 @@ int KernelBinary::InitDeviceArgsCore(DeviceArgs& args)
     args.sharedBuffer = reinterpret_cast<uint64_t>(DevAlloc(nrCore * SHARED_BUFFER_SIZE));
     args.corePmuAddr = reinterpret_cast<uint64_t>(DevAlloc(nrCore * PMU_BUFFER_SIZE));
     if (args.sharedBuffer == 0 || args.corePmuAddr == 0) {
-        MACHINE_LOGE(DevCommonErr::ALLOC_FAILED, "Fail alloc sharedBuffer[%lu] or corePmuAddr[%lu].", args.sharedBuffer,
-                     args.corePmuAddr);
+        MACHINE_LOGE(DevCommonErr::ALLOC_FAILED, "Failed to allocate sharedBuffer[%lu] or corePmuAddr[%lu].",
+                     args.sharedBuffer, args.corePmuAddr);
         return static_cast<int>(DevCommonErr::ALLOC_FAILED);
     }
 
@@ -730,14 +730,14 @@ int KernelBinary::InitDeviceArgsCore(DeviceArgs& args)
     size_t regSize = regs.size() * sizeof(uint64_t);
     args.coreRegAddr = reinterpret_cast<uint64_t>(CopyDataToDevice(regs.data(), regSize));
     if (args.coreRegAddr == 0) {
-        MACHINE_LOGE(DevCommonErr::MEMCPY_FAILED, "Fail to copy aicore reg data from host to device.");
+        MACHINE_LOGE(DevCommonErr::MEMCPY_FAILED, "Failed to copy aicore reg data from host to device.");
         return static_cast<int>(DevCommonErr::MEMCPY_FAILED);
     }
 
     // core reg pmu
     args.corePmuRegAddr = reinterpret_cast<uint64_t>(CopyDataToDevice(regsPmu.data(), regSize));
     if (args.corePmuRegAddr == 0) {
-        MACHINE_LOGE(DevCommonErr::MEMCPY_FAILED, "Fail to copy aicore pmu reg data from host to device.");
+        MACHINE_LOGE(DevCommonErr::MEMCPY_FAILED, "Failed to copy aicore pmu reg data from host to device.");
         return static_cast<int>(DevCommonErr::MEMCPY_FAILED);
     }
     MACHINE_LOGI("Dev args :aic %u aiv %u, sharedBuffer %lx coreRegAddr %lx corePmuRegAddr %lx", args.nrAic, args.nrAiv,
@@ -754,12 +754,12 @@ int KernelBinary::InitDeviceArgsCore(DeviceArgs& args)
     args.pmuEventAddr = reinterpret_cast<uint64_t>(
         CopyDataToDevice(pmuEvtType.data(), pmuEvtType.size() * sizeof(int64_t)));
     if (args.pmuEventAddr == 0) {
-        MACHINE_LOGE(DevCommonErr::MEMCPY_FAILED, "Fail to copy pmu evt type from host to device.");
+        MACHINE_LOGE(DevCommonErr::MEMCPY_FAILED, "Failed to copy pmu evt type from host to device.");
         return static_cast<int>(DevCommonErr::MEMCPY_FAILED);
     }
 
     if (!DeviceDfx::GetInstance().Init(args)) {
-        MACHINE_LOGE(DevCommonErr::INIT_FAILED, "Device dfx info init not success.");
+        MACHINE_LOGE(DevCommonErr::INIT_FAILED, "Device dfx info init failed.");
         return static_cast<int>(DevCommonErr::INIT_FAILED);
     }
     return 0;

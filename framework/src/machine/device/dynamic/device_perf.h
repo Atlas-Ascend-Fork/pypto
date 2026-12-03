@@ -237,7 +237,7 @@ struct PerfEvtMgr {
             FedProfLaunchDevTaskProf& perfSlot = aicpuProf->devTaskPerfs[tid][idx];
             uint64_t& devCnt = perfSlot.cnt;
             if (unlikely(devCnt >= PERF_TRACE_COUNT_DEVTASK_MAX_NUM)) {
-                DEV_EVENT("Dev task num larger than: %u, the excess part will not be recorded",
+                DEV_EVENT("Dev task num %lu exceeds max %u, the excess part will not be recorded", devCnt,
                           PERF_TRACE_COUNT_DEVTASK_MAX_NUM);
                 return;
             }
