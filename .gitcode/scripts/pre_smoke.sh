@@ -79,6 +79,9 @@ case "${GIT_TARGET_BRANCH}" in
     9.2.0)
         PTO_ISA_URL="https://opencann-obs.obs.cn-north-4.myhuaweicloud.com/pto-isa/9.2.0/cann-pto-isa_linux-aarch64.run"
         ;;
+    9.3.0-beta.2)
+        PTO_ISA_URL="https://opencann-obs.obs.cn-north-4.myhuaweicloud.com/pto-isa/9.2.0/cann-pto-isa_linux-aarch64.run"
+        ;;
     *)
         PTO_ISA_URL="https://ascend-ci.obs.cn-north-4.myhuaweicloud.com/pto-isa/daily/cann-pto-isa_linux-aarch64.run"
         ;;

@@ -46,6 +46,8 @@ elif [ "${GIT_TARGET_BRANCH}" = "9.1.0" ]; then
     wget https://opencann-obs.obs.cn-north-4.myhuaweicloud.com/pto-isa/9.1.0/cann-pto-isa_linux-x86_64.run
 elif [ "${GIT_TARGET_BRANCH}" = "9.2.0" ]; then
     wget https://opencann-obs.obs.cn-north-4.myhuaweicloud.com/pto-isa/9.2.0/cann-pto-isa_linux-x86_64.run
+elif [ "${GIT_TARGET_BRANCH}" = "9.3.0-beta.2" ]; then
+    wget https://opencann-obs.obs.cn-north-4.myhuaweicloud.com/pto-isa/9.3.0-beta.2/cann-pto-isa_linux-x86_64.run
 else
     wget https://ascend-ci.obs.cn-north-4.myhuaweicloud.com/pto-isa/daily/cann-pto-isa_linux-x86_64.run
 fi
