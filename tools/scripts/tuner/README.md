@@ -48,9 +48,7 @@ files": [
 4. In pypto.frontend.jit specify debug mode
 
 ```
-@pypto.frontend.jit(runtime_options={
-    debug_options={"runtime_debug_mode": 1}
-})
+@pypto.frontend.jit(debug_options={"runtime_debug_mode": 1})
 ```
 
 5. Run the tuner.py script.
