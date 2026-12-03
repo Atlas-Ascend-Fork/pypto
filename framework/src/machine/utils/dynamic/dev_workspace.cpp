@@ -138,7 +138,8 @@ void DeviceWorkspaceAllocator::LogTuningUsage(uint64_t taskId, size_t stitchCoun
         DEV_INFO("[Workspace Runtime Pool] parallelId=%u, "
                  "rootInner={current=%" PRIu64 ",peak=%" PRIu64 ",capacity=%" PRIu64 "}, "
                  "exclusiveOutcast={current=%" PRIu64 ",peak=%" PRIu64 ",capacity=%" PRIu64 "}, "
-                 "assembleOutcast={currentSlots=%" PRIu64 ",peakSlots=%" PRIu64 ",capacitySlots=%" PRIu64 "}.",
+                 "assembleOutcast={currentSlots=%" PRIu64 ",peakSlots=%" PRIu64 ",capacitySlots=%" PRIu64 "}. "
+                 "units={rootInner:bytes,exclusiveOutcast:bytes,assembleOutcast:slots}.",
                  i, rootCurrent, peak.rootInnerBytes, rootCapacity, exclusiveCurrent, peak.exclusiveOutcastBytes,
                  exclusiveCapacity, innerCurrent, peak.innerTemporalOutcastSlots, innerCapacity);
         const uint64_t rootInnerDepth = CeilDiv(peak.rootInnerBytes, tensorBudget.workspacePool.rootInnerUnitBytes);
@@ -614,7 +615,8 @@ void DeviceWorkspaceAllocator::LogTuningSummary() const
         DEV_INFO("[Workspace Runtime Summary] parallelId=%u, "
                  "rootInner={peak=%" PRIu64 ",capacity=%" PRIu64 "}, "
                  "exclusiveOutcast={peak=%" PRIu64 ",capacity=%" PRIu64 "}, "
-                 "assembleOutcast={peakSlots=%" PRIu64 ",capacitySlots=%" PRIu64 "}.",
+                 "assembleOutcast={peakSlots=%" PRIu64 ",capacitySlots=%" PRIu64 "}. "
+                 "units={rootInner:bytes,exclusiveOutcast:bytes,assembleOutcast:slots}.",
                  i, peak.rootInnerBytes, rootCapacity, peak.exclusiveOutcastBytes, exclusiveCapacity,
                  peak.innerTemporalOutcastSlots, tensorBudget.devTaskInnerTemporalOutcastNum);
         const uint64_t rootInnerDepth = CeilDiv(peak.rootInnerBytes, tensorBudget.workspacePool.rootInnerUnitBytes);
@@ -752,7 +754,7 @@ uint64_t DeviceWorkspaceAllocator::CalcMetadataSlotAllocatorMemSize(const DevAsc
 uint32_t DeviceWorkspaceAllocator::CalcSlabMemObjmaxSize()
 {
     uint32_t slabMemObjmaxSize = CalcAicpuMetaSlabAlloctorSlabMemObjmaxSize();
-    DEV_DEBUG("[workspaceSize] slabMemObjmaxSize=%u", slabMemObjmaxSize);
+    DEV_DEBUG("[workspaceSize] slabMemObjmaxSize=%u bytes", slabMemObjmaxSize);
     return slabMemObjmaxSize;
 }
 
@@ -835,8 +837,8 @@ void DeviceWorkspaceAllocator::CalculateSlabCapacityPerType(uint32_t slabSize, u
     }
     constexpr uint32_t maxSlabTypes = ToUnderlying(WsAicpuSlabMemType::COHERENT_SLAB_MEM_TYPE_BUTT);
     if (slabTypeNum > maxSlabTypes) {
-        DEV_ERROR(WsErr::SLAB_TYPE_INVALID, "#workspace.init.check: slabTypeNum exceeds the allowed maxSlabTypes=%u",
-                  maxSlabTypes);
+        DEV_ERROR(WsErr::SLAB_TYPE_INVALID, "#workspace.init.check: slabTypeNum=%u exceeds the allowed maxSlabTypes=%u",
+                  slabTypeNum, maxSlabTypes);
         return;
     }
     for (size_t i = 0; i < slabTypeNum; ++i) {
@@ -850,7 +852,7 @@ void DeviceWorkspaceAllocator::CalculateSlabCapacityPerType(uint32_t slabSize, u
 WsAllocation DeviceWorkspaceAllocator::SlabAlloc(uint32_t objSize, WsAicpuSlabMemType type)
 {
     void* ptr = nullptr;
-    DEV_VERBOSE_DEBUG("SlabAlloc type = %u, size = %u.", ToUnderlying(type), objSize);
+    DEV_VERBOSE_DEBUG("SlabAlloc type = %u, size = %u bytes.", static_cast<unsigned>(ToUnderlying(type)), objSize);
     SlabTryDynAddCache(type, objSize);
 
     TIMEOUT_CHECK_INIT(devProg_->devArgs.archInfo, TIMEOUT_20MIN);
@@ -1271,15 +1273,17 @@ void DeviceWorkspaceAllocator::InitAicpuDuppedStitchSlabAllocator(void* memBase,
     const uint32_t cacheType = ToUnderlying(WsAicpuSlabMemType::DUPPED_STITCH);
     [[maybe_unused]] bool registCacheRes = metadataAllocators_.duppedStitchSlab.RegistCache(cacheType, objSize);
     DEV_ASSERT(WsErr::WORKSPACE_ALLOCATOR_REGIST_FAILED, registCacheRes);
-    DEV_INFO("Dupped stitch pool init: addr=%p size=%u slabSize=%u limitMaxAllocatedCount=%u submitLimit=%u.", memBase,
-             totalSize, slabSize, metadataAllocators_.duppedStitchSlab.GetLimitMaxAllocatedCount(cacheType),
+    DEV_INFO("Dupped stitch pool init: addr=%p size=%u bytes slabSize=%u bytes limitMaxAllocatedCount=%u objects "
+             "submitLimit=%u%%.",
+             memBase, totalSize, slabSize, metadataAllocators_.duppedStitchSlab.GetLimitMaxAllocatedCount(cacheType),
              DUPPED_STITCH_POOL_SUBMIT_LIMIT);
 }
 
 void DeviceWorkspaceAllocator::SlabTryDynAddCache(WsAicpuSlabMemType type, uint32_t objSize)
 {
     if (type >= WsAicpuSlabMemType::SLAB_MEM_TYPE_BUTT) {
-        DEV_ERROR(WsErr::SLAB_TYPE_INVALID, "#workspace.init.check: Invalid slab memory type: %u",
+        DEV_ERROR(WsErr::SLAB_TYPE_INVALID,
+                  "#workspace.init.check: Invalid slab memory type: %u, operation=SlabTryDynAddCache",
                   static_cast<unsigned int>(ToUnderlying(type)));
         DEV_ASSERT(WsErr::SLAB_TYPE_INVALID, false);
         return;

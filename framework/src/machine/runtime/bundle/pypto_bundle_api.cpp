@@ -114,7 +114,7 @@ int LaunchImpl(const std::shared_ptr<LoadedBundle>& bundle, const PyptoTensorDes
                void* workspaceAddr, void* stream, int sync)
 {
     if (bundle == nullptr) {
-        MACHINE_LOGE(DevCommonErr::PARAM_CHECK_FAILED, "[kernel-bundle] EnsureLoaded failed for launch");
+        MACHINE_LOGE(DevCommonErr::PARAM_CHECK_FAILED, "[kernel-bundle] Cannot launch a null bundle");
         return -1;
     }
     void* binHandle = KernelBundleRegistry::GetInstance().GetOrRegisterKernel(bundle->bundleKey, bundle->aicoreKernel);

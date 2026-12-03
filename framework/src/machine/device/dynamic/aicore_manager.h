@@ -262,7 +262,9 @@ public:
                     return DEVICE_MACHINE_OK;
                 }
                 default:
-                    DEV_ERROR(SchedErr::FSM_STATUS_ERROR, "Invalid stage %d.", ToUnderlying(deviceTaskCtx->CurStage()));
+                    DEV_ERROR(SchedErr::FSM_STATUS_ERROR, "Invalid stage %d, expected stage in [%d, %d].",
+                              ToUnderlying(deviceTaskCtx->CurStage()), ToUnderlying(DevTaskExecStage::INIT),
+                              ToUnderlying(DevTaskExecStage::FINISH));
                     ret = ToUnderlying(SchedErr::FSM_STATUS_ERROR);
                     break;
             }
@@ -285,9 +287,9 @@ public:
                   ToUnderlying(deviceTaskCtx->CurStage()), ret);
         if (unlikely(ret != DEVICE_MACHINE_OK)) {
             DEV_ERROR(SchedErr::CORE_TASK_PROCESS_FAILED,
-                      "#sche.dtask.leave: Aicpu[%d] proc finish: finishedFunctionCnt=%lu, "
-                      "coreFunctionCnt=%lu, taskId=%lu, but timeout !.",
-                      aicpuIdx_, deviceTaskCtx->GetDeviceTaskCtrl()->finishedFunctionCnt.load(),
+                      "#sche.dtask.leave: Aicpu[%d] proc failed: ret=%d, expected=%d, finishedFunctionCnt=%lu, "
+                      "coreFunctionCnt=%lu, taskId=%lu.",
+                      aicpuIdx_, ret, DEVICE_MACHINE_OK, deviceTaskCtx->GetDeviceTaskCtrl()->finishedFunctionCnt.load(),
                       deviceTaskCtx->GetDeviceTask()->coreFunctionCnt, deviceTaskCtx->TaskId());
         }
         return ret;
@@ -300,8 +302,8 @@ public:
 
         // The initialization of aicpu tasks takes time, so to reduce headroom overhead, a batch of tasks is sent first.
         if (!deviceTaskCtx->isFirstTaskSend) {
-            DEV_VERBOSE_DEBUG("#trace.dtask.start: tid=%d taskId=%lu coreFunctionCnt=%lu isLast=%d", schedIdx_,
-                              deviceTaskCtx->TaskId(), deviceTaskCtx->GetDeviceTask()->coreFunctionCnt,
+            DEV_VERBOSE_DEBUG("#trace.dtask.start: tid=%d taskId=%lu coreFunctionCnt=%lu isLast=%d path=preprocess",
+                              schedIdx_, deviceTaskCtx->TaskId(), deviceTaskCtx->GetDeviceTask()->coreFunctionCnt,
                               reinterpret_cast<DynDeviceTask*>(deviceTaskCtx->GetDeviceTask())->IsLastTask() ? 1 : 0);
             InitDevTask(deviceTaskCtx);
             ret = RunCoreTask(deviceTaskCtx);
@@ -753,7 +755,7 @@ private:
                 DEV_ERROR(
                     SchedErr::TASK_WAIT_TIMEOUT,
                     "#sche.task.end.sync.timeout: left aic core %d not stop, pending:%x, running:%x, regfinishid: %lx,"
-                    "core last status:%lu, warning status:%lu, lastword status:%lu",
+                    " core last status:%lu, warning status:%lu, lastword status:%lu",
                     i, pendingIds_[i], runningIds_[i], aicoreHal_.GetFinishedTask(i), aicoreHal_.GetAicoreStatus(i),
                     aicoreHal_.GetAicoreWarningStatus(i), aicoreHal_.GetAicoreStatusLastWord(i));
             }
@@ -764,7 +766,7 @@ private:
                 DEV_ERROR(
                     SchedErr::TASK_WAIT_TIMEOUT,
                     "#sche.task.end.sync.timeout: left aiv core %d not stop, pending:%x, running:%x, regfinishid: %lx,"
-                    "core last status:%lu, warning status:%lu, lastword status:%lu",
+                    " core last status:%lu, warning status:%lu, lastword status:%lu",
                     i, pendingIds_[i], runningIds_[i], aicoreHal_.GetFinishedTask(i), aicoreHal_.GetAicoreStatus(i),
                     aicoreHal_.GetAicoreWarningStatus(i), aicoreHal_.GetAicoreStatusLastWord(i));
             }
@@ -952,7 +954,7 @@ private:
         if (unlikely(coreRunReadyCnt > coreNum || corePendReadyCnt > coreNum)) {
             DEV_ERROR(SchedErr::CORE_INFO_INVALID,
                       "Core info is invalid aicpu %d, %s coreNum: %u, coreRunReadCnt: %u,"
-                      "corePendReadyCnt: %u",
+                      " corePendReadyCnt: %u",
                       aicpuIdx_, type == CoreType::AIC ? "AIC" : "AIV", coreNum, coreRunReadyCnt, corePendReadyCnt);
             return DEVICE_MACHINE_ERROR;
         }
@@ -1485,7 +1487,8 @@ private:
                 coreType, context_->coreStatusMgr.GetCoreRunReadyCnt(coreType) - 1);
             context_->coreStatusMgr.RemoveReadyCoreIdxTail(coreIdx, coreType);
             context_->coreStatusMgr.RemovePendReadyCoreIdx(coreType);
-            DEV_VERBOSE_DEBUG("Direct send task when task ready %x.", taskId);
+            DEV_VERBOSE_DEBUG("Direct send task when task ready %x, source=run_ready coreType=%d coreIdx=%u.", taskId,
+                              coreType, coreIdx);
             SendTaskToAiCore(devTaskCtx, static_cast<CoreType>(coreType), coreIdx, taskId);
             return true;
         }
@@ -1514,7 +1517,8 @@ private:
         context_->coreStatusMgr.SetLastPendReadyCoreIdx(
             coreType, static_cast<uint32_t>(startIdx + (idx - startIdx + 1) % (coreNum)));
         context_->coreStatusMgr.RemovePendReadyCoreIdx(coreType);
-        DEV_VERBOSE_DEBUG("Direct send task when task ready %x.", taskId);
+        DEV_VERBOSE_DEBUG("Direct send task when task ready %x, source=pending_ready coreType=%d coreIdx=%d.", taskId,
+                          coreType, idx);
         SendTaskToAiCore(devTaskCtx, static_cast<CoreType>(coreType), idx, taskId);
         return true;
     }
@@ -1939,9 +1943,10 @@ private:
         FillParallelDevtaskCtx();
         if (!context_->DevTaskEmpty()) {
             auto deviceTaskCtx = context_->FrontDevTaskCtx();
-            DEV_VERBOSE_DEBUG("#trace.dtask.start: tid=%d taskId=%lu coreFunctionCnt=%lu isLast=%d", schedIdx_,
-                              deviceTaskCtx->TaskId(), deviceTaskCtx->GetDeviceTask()->coreFunctionCnt,
-                              reinterpret_cast<DynDeviceTask*>(deviceTaskCtx->GetDeviceTask())->IsLastTask() ? 1 : 0);
+            DEV_VERBOSE_DEBUG(
+                "#trace.dtask.start: tid=%d taskId=%lu coreFunctionCnt=%lu isLast=%d path=handshake_prefetch",
+                schedIdx_, deviceTaskCtx->TaskId(), deviceTaskCtx->GetDeviceTask()->coreFunctionCnt,
+                reinterpret_cast<DynDeviceTask*>(deviceTaskCtx->GetDeviceTask())->IsLastTask() ? 1 : 0);
             InitDevTask(deviceTaskCtx);
             needSendAic = (deviceTaskCtx->readyAicCoreFunctionQue->UnsafeSize() > 0);
             needSendAiv = (deviceTaskCtx->readyAivCoreFunctionQue->UnsafeSize() > 0);
@@ -2108,7 +2113,8 @@ private:
                     DumpAicoreStatusWhenTimeout(handFlag);
                     return DEVICE_MACHINE_ERROR;
                 },
-                "#sche.handshake: HandShakeByGmWithPreSendTask, notHandshakeNum=%d.", mngAicoreNum - handShakeNum);
+                "#sche.handshake: pending=%d elapsed_cycles=%lu timeout_cycles=%lu", mngAicoreNum - handShakeNum,
+                GetCycles() - start, timeout_cycles);
         }
         HandShakeCorrectReadyCore(CoreType::AIV);
         HandShakeCorrectReadyCore(CoreType::AIC);
@@ -2335,7 +2341,7 @@ private:
             }
 
             if (!context_->CanParallelWith(taskCtrl)) {
-                DEV_DEBUG("Cur ctx cannot parallel with device task, %lu, forid=%u", taskCtrl->taskId,
+                DEV_DEBUG("Current context cannot run in parallel with device task, %lu, forid=%u", taskCtrl->taskId,
                           taskCtrl->ParallelForId());
                 break; // different parallel-forid devtask cannot scheduled together
             }

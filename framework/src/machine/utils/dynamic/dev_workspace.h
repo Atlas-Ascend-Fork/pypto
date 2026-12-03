@@ -492,7 +492,8 @@ private:
         if (type < WsAicpuSlabMemType::SLAB_MEM_TYPE_BUTT) {
             return metadataAllocators_.stitchSlab;
         }
-        DEV_ERROR(WsErr::SLAB_TYPE_INVALID, "#workspace.init.check: Invalid slab memory type: %u",
+        DEV_ERROR(WsErr::SLAB_TYPE_INVALID,
+                  "#workspace.init.check: Invalid slab memory type: %u, operation=GetSlabAllocator",
                   static_cast<unsigned int>(ToUnderlying(type)));
         DEV_ASSERT(WsErr::SLAB_TYPE_INVALID, false);
         return metadataAllocators_.stitchSlab;

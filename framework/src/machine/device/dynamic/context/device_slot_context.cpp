@@ -134,8 +134,8 @@ static uint32_t UpdateSlotsForOutCastFullCoverStitch(int slotIdx, DevAscendFunct
     auto tableData = &devRootSrc->At(outcast.cellMatchRuntimeFullUpdateTable, 0);
     uint32_t errCode = CellMatchFillIncastOutcast(devRootSrc, producerList, outcast.producerConsumerList.size(),
                                                   expressionList, cellMatchTableDesc, tableData);
-    DEV_VERBOSE_DEBUG(
-        "[UpdateSlots] slot %d  CellMatchFull=%s cellMatchTagId=%x, ret=0x%x\n", slotIdx,
+    DEV_VERBOSE_DEBUG_SPLIT(
+        "[UpdateSlots] slot %d CellMatchFull=%s cellMatchTagId=%x, ret=0x%x", slotIdx,
         DevAscendFunctionDuppedStitchList::DumpTask(tableData, outcast.cellMatchRuntimeFullUpdateTable.size()).c_str(),
         cellMatchTagId, errCode);
     return errCode;
@@ -269,10 +269,10 @@ static void MarkPartialUpdateSlots(DeviceExecuteSlot* slotList, size_t slotSize,
                 update.cellMatchRuntimePartialUpdateTable.Data() == nullptr) {
                 slotList[slotIndex].isDynamicCellMatchNeedAlloc = true;
             }
-            DEV_VERBOSE_DEBUG("Partial Update Slot %d mask=0x%x.\n", slotIndex,
+            DEV_VERBOSE_DEBUG("Partial Update Slot %d mask=0x%x.", slotIndex,
                               static_cast<unsigned>(update.stitchCtrlBitMask));
         } else {
-            DEV_VERBOSE_DEBUG("FullCover Update Slot %d mask=0x%x.\n", slotIndex,
+            DEV_VERBOSE_DEBUG("FullCover Update Slot %d mask=0x%x.", slotIndex,
                               static_cast<unsigned>(update.stitchCtrlBitMask));
         }
     }

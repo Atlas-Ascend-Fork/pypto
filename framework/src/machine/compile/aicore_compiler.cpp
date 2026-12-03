@@ -76,9 +76,11 @@ static void LogBishengCompileFailure(const std::string& logPath)
     const auto logBytes = ReadFile(logPath, &readOk);
     if (readOk && !logBytes.empty()) {
         const std::string log(reinterpret_cast<const char*>(logBytes.data()), logBytes.size());
-        MACHINE_LOGE(HostBackEndErr::COMPILE_CCEC_FAILED, "Compile ccec failed.\n%s", log.c_str());
+        MACHINE_LOGE(HostBackEndErr::COMPILE_CCEC_FAILED, "Compile ccec failed. Log file [%s]. %s", logPath.c_str(),
+                     log.c_str());
     } else {
-        MACHINE_LOGE(HostBackEndErr::COMPILE_CCEC_FAILED, "Compile ccec failed.");
+        MACHINE_LOGE(HostBackEndErr::COMPILE_CCEC_FAILED,
+                     "Compile ccec failed. Log file [%s] could not be read or is empty", logPath.c_str());
     }
 }
 
@@ -307,13 +309,13 @@ std::string GenSubFuncCall(std::map<uint64_t, Function*>& leafDict, CoreType cor
     code << "        default:\n";
     code << "            return;\n";
     code << "    };\n    return;\n}\n";
-    MACHINE_LOGD("Sub func call code [\n%s\n].", code.str().c_str());
+    MACHINE_LOGD_FULL("Sub func call code [%s].", code.str().c_str());
 
     std::string head_file = (coreType == CoreType::AIC) ? "sub_func_aic_call_" : "sub_func_aiv_call_";
     head_file = ccePath + head_file + std::to_string(tilingKey) + ".h";
     FILE* fsrc = fopen(head_file.c_str(), "w");
     if (fsrc == nullptr) {
-        MACHINE_LOGE(DevCommonErr::FILE_ERROR, "Fail to open call.h.");
+        MACHINE_LOGE(DevCommonErr::FILE_ERROR, "Failed to open sub-function call header [%s]", head_file.c_str());
         return "";
     }
     (void)fprintf(fsrc, "%s", code.str().c_str());
@@ -415,7 +417,8 @@ int CompileAICoreKernel(std::map<uint64_t, Function*>& leafDict, dynamic::Encode
     std::string aiv_obj = ccePath + "dy_kernel_" + funcHash + "_aiv_" + std::to_string(tilingKey) + ".o";
     std::string aicoreSrcFile = ccePath + "aicore_" + funcHash + ".cpp";
     if (!GenAicoreSrcFile(aicoreSrcFile)) {
-        MACHINE_LOGE(HostBackEndErr::GEN_AICORE_FILE_FAILED, "Fail to generate aicore src file.");
+        MACHINE_LOGE(HostBackEndErr::GEN_AICORE_FILE_FAILED, "Failed to generate AICore source file [%s]",
+                     aicoreSrcFile.c_str());
         return -1;
     }
     std::deque<std::function<void(void)>> tasks;

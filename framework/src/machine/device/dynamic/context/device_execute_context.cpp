@@ -105,7 +105,7 @@ int DeviceExecuteContext::RunInit(DevStartArgs* startArgs, PushTaskEntry tPushTa
         DevInputSymbol& param = startArgs->GetInputSymbol(index);
         int inputSymbolIndex = this->devProg->startArgsInputSymbolIndexList[index];
         symbolTable[inputSymbolIndex] = param.value;
-        DEV_INFO("Param %d Symbol Table %d = %ld.", index, inputSymbolIndex, param.value);
+        DEV_DEBUG("Param %d Symbol Table %d = %ld.", index, inputSymbolIndex, param.value);
     }
 
     workspace.AllocateStitchCache();

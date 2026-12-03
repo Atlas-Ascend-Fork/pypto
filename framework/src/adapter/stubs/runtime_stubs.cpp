@@ -24,8 +24,16 @@ RtError StubMalloc(void** devPtr, uint64_t size, RtMemType type, const uint16_t 
     ADAPTER_LOGD("Enter stub function of Malloc.");
     (void)type;
     (void)moduleId;
-    if (devPtr == nullptr || size == 0 || size > MAX_MALLOC_SIZE) {
-        ADAPTER_LOGW("devPtr is null or size %lu exceeds max %lu", size, MAX_MALLOC_SIZE);
+    if (devPtr == nullptr) {
+        ADAPTER_LOGW("StubMalloc skipped: output pointer is null");
+        return RT_SUCCESS;
+    }
+    if (size == 0) {
+        ADAPTER_LOGW("StubMalloc skipped: requested size is 0 bytes");
+        return RT_SUCCESS;
+    }
+    if (size > MAX_MALLOC_SIZE) {
+        ADAPTER_LOGW("StubMalloc skipped: requested size %lu bytes exceeds limit %lu bytes", size, MAX_MALLOC_SIZE);
         return RT_SUCCESS;
     }
     *devPtr = malloc(size);

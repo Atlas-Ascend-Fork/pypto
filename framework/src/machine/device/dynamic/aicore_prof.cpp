@@ -49,15 +49,16 @@ uint32_t AiCoreProf::devProfType_ = 0;
 int32_t AiCoreProf::DevProfInit(uint32_t type, void* data, uint32_t len)
 {
     if (data == nullptr || len == 0) {
-        DEV_WARN("Para is invalid");
+        DEV_WARN("Invalid profiling parameters: data=%p, len=%u bytes; expected non-null data and len > 0.", data, len);
         return -1;
     }
     if (type != 1) {
-        DEV_WARN("Prof type [%u] is invalid", type);
+        DEV_WARN("Prof type [%u] is invalid, expected type 1", type);
         return -1;
     }
     if (len < sizeof(PyPtoMsprofCommandHandle)) {
-        DEV_WARN("Prof CommandHandle len [%u] is invalid", len);
+        DEV_WARN("Prof CommandHandle len [%u] bytes is invalid, expected at least %zu bytes", len,
+                 sizeof(PyPtoMsprofCommandHandle));
         return -1;
     }
     PyPtoMsprofCommandHandle* hostProfHandleConfig = reinterpret_cast<PyPtoMsprofCommandHandle*>(data);
@@ -423,7 +424,7 @@ void AiCoreProf::ProfStopPmu()
     hostAicoreMng_.ForEachManageAicore([&](int coreIdx) {
         if (pmuHead_[coreIdx]->cnt != 0) {
             int32_t ret = profReportAdditionalInfoFunc_(1, &pmuMsg_[coreIdx], sizeof(PyPtoMsprofAdditionalInfo));
-            DEV_DEBUG("aicore profiling send pmu mesg, core id: %d, task num: %d, ret: %d.", coreIdx,
+            DEV_DEBUG("aicore profiling send pmu mesg, core id: %d, task num: %d, ret: %d. phase=stop_flush", coreIdx,
                       pmuHead_[coreIdx]->cnt, ret);
             (void)(ret);
             memset_s(&pmuMsg_[coreIdx], pmuMsgSize_, 0, pmuMsgSize_);
@@ -496,7 +497,7 @@ void AiCoreProf::ProfGetPmu(int32_t coreIdx, uint32_t subGraphId, uint32_t taskI
         pmuMsg_[coreIdx].dataLen += pmuDataSize_;
         pmuHead_[coreIdx]->cnt++;
         int32_t ret = profReportAdditionalInfoFunc_(1, &pmuMsg_[coreIdx], sizeof(PyPtoMsprofAdditionalInfo));
-        DEV_DEBUG("aicore profiling send pmu mesg, core id: %d, task num: %d, ret: %d.", coreIdx,
+        DEV_DEBUG("aicore profiling send pmu mesg, core id: %d, task num: %d, ret: %d. phase=batch_full", coreIdx,
                   pmuHead_[coreIdx]->cnt, ret);
         (void)(ret);
         memset_s(&pmuMsg_[coreIdx], pmuMsgSize_, 0, pmuMsgSize_);

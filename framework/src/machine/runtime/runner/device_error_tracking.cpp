@@ -228,7 +228,7 @@ void InitializeErrorCallback()
 {
     AclError ret = AclRtSetExceptionInfoCallback(&PyPTOExceptionInfoCallBack);
     if (ret != ACLRT_SUCCESS) {
-        printf("Failed to set exception callback: %d\n", ret);
+        MACHINE_LOGW("Failed to set exception callback: ret=%d", ret);
     }
 }
 } // namespace npu::tile_fwk

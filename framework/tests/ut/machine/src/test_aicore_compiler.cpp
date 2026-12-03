@@ -182,3 +182,23 @@ TEST_F(TestAicoreCompiler, GenAicoreSrcFileUsesRequiresSimtMacro)
     EXPECT_NE(content.find("{12U, sizeof(uint32_t), 4U}"), std::string::npos);
     EXPECT_NE(content.find("{7U, sizeof(uint32_t), 8U * 1024U}"), std::string::npos);
 }
+
+// A leaf with matching core type reaches fopen(); an unwritable ccePath must report the header path and raise.
+TEST_F(TestAicoreCompiler, GenSubFuncCall_OpenHeaderFailsReportsPath)
+{
+    auto leaf = std::make_shared<Function>(Program::GetInstance(), "leaf_open_fail", "leaf_open_fail", nullptr);
+    auto attr = std::make_shared<LeafFuncAttribute>();
+    attr->coreType = CoreType::AIC;
+    attr->kernelName = "leaf_open_fail_kernel";
+    attr->kernelDeclare = "extern void leaf_open_fail_kernel();";
+    attr->binPath = "leaf_open_fail.o";
+    leaf->SetLeafFuncAttribute(attr);
+    std::map<uint64_t, Function*> leafDict{{1U, leaf.get()}};
+
+    dynamic::EncodeDevAscendFunctionParam param = {};
+    param.calleeHashIndexDict[leaf->ComputeHash().GetHash()] = 0;
+    std::stringstream srcObj;
+    const std::string badCcePath = GetTestTmpDir() + "/no_such_dir/cce/";
+
+    EXPECT_THROW(GenSubFuncCall(leafDict, CoreType::AIC, param, badCcePath, 0, srcObj), npu::tile_fwk::Error);
+}

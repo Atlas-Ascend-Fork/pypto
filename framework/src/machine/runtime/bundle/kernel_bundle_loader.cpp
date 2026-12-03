@@ -116,13 +116,17 @@ std::string BundlePathName(const std::string& path, uint64_t bundleKey)
 std::shared_ptr<LoadedBundle> KernelBundleLoader::LoadFromMemory(const uint8_t* p, size_t n)
 {
     if (p == nullptr || n < sizeof(BundleHeader)) {
-        MACHINE_LOGE(DevCommonErr::FILE_ERROR, "[kernel-bundle] buffer too small: %zu", n);
+        MACHINE_LOGE(
+            DevCommonErr::FILE_ERROR,
+            "[kernel-bundle] invalid buffer: data=%p size=%zu bytes; expected non-null data and at least %zu bytes",
+            static_cast<const void*>(p), n, sizeof(BundleHeader));
         return nullptr;
     }
     BundleHeader hdr{};
     MemcpyS(&hdr, sizeof(hdr), p, sizeof(BundleHeader));
     if (hdr.magic != kBundleMagic) {
-        MACHINE_LOGE(DevCommonErr::FILE_ERROR, "[kernel-bundle] bad magic %#lx", hdr.magic);
+        MACHINE_LOGE(DevCommonErr::FILE_ERROR, "[kernel-bundle] bad magic %#lx, expected %#lx", hdr.magic,
+                     kBundleMagic);
         return nullptr;
     }
     if (hdr.version > kBundleVersion) {
@@ -141,7 +145,9 @@ std::shared_ptr<LoadedBundle> KernelBundleLoader::LoadFromMemory(const uint8_t* 
     }
     const uint64_t tlvRegion = sizeof(BundleHeader) + static_cast<uint64_t>(hdr.tlvCount) * sizeof(TlvHeader);
     if (tlvRegion > n) {
-        MACHINE_LOGE(DevCommonErr::FILE_ERROR, "[kernel-bundle] TLV table out of range");
+        MACHINE_LOGE(DevCommonErr::FILE_ERROR,
+                     "[kernel-bundle] TLV table out of range: end=%lu bytes, bufferSize=%zu bytes, count=%u", tlvRegion,
+                     n, hdr.tlvCount);
         return nullptr;
     }
 
@@ -152,7 +158,10 @@ std::shared_ptr<LoadedBundle> KernelBundleLoader::LoadFromMemory(const uint8_t* 
         MemcpyS(&t, sizeof(t), p + sizeof(BundleHeader) + static_cast<size_t>(i) * sizeof(TlvHeader),
                 sizeof(TlvHeader));
         if (t.valueOffset > n || t.valueLength > n - t.valueOffset) {
-            MACHINE_LOGE(DevCommonErr::FILE_ERROR, "[kernel-bundle] TLV[%u] value out of range", i);
+            MACHINE_LOGE(
+                DevCommonErr::FILE_ERROR,
+                "[kernel-bundle] TLV[%u] value out of range: offset=%lu bytes, length=%lu bytes, bufferSize=%zu bytes",
+                i, t.valueOffset, t.valueLength, n);
             return nullptr;
         }
         const uint8_t* vp = p + t.valueOffset;
@@ -189,7 +198,7 @@ std::shared_ptr<LoadedBundle> KernelBundleLoader::LoadFromMemory(const uint8_t* 
     ResetCachedOperandAttributes(b->devProgram);
     b->bundleKey = bundleKey;
     b->displayName = BundleKeyName(bundleKey);
-    MACHINE_LOGI("[kernel-bundle] loaded: bundleKey=%#lx hashKey=%#lx workspaceSize=%lu archInfo=%u ctrlCache=%zuB "
+    MACHINE_LOGI("[kernel-bundle] loaded: bundleKey=%#lx hashKey=%#lx workspaceSize=%luB archInfo=%u ctrlCache=%zuB "
                  "symbolMeta=%zuB",
                  b->bundleKey, b->GetHashKey(), b->GetWorkspaceSize(), b->GetArchInfo(), b->ctrlFlowCache.size(),
                  b->symbolMeta.size());

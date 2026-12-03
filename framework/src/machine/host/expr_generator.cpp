@@ -51,7 +51,7 @@ void ExprBatchGenerator::HeaderFileEnd(std::ostringstream& out) const
     std::string headerPath = outputDir_ + "/control_flow_expr_table.h";
     std::ofstream header(headerPath);
     if (!header.is_open()) {
-        ASSERT(DevCommonErr::FILE_ERROR, false) << "File batch_expr.h open failed!";
+        ASSERT(DevCommonErr::FILE_ERROR, false) << "Failed to open expression table header [" << headerPath << "]";
         return;
     }
     out << "\n} // namespace npu::tile_fwk\n";
@@ -115,7 +115,7 @@ void ExprBatchGenerator::GenerateBatchFile(SymbolicExpressionTable* exprTable, s
         std::string filePath = outputDir_ + "/" + batch.fileName;
         std::ofstream out(filePath);
         if (!out.is_open()) {
-            ASSERT(DevCommonErr::FILE_ERROR, false) << "File set_expr open failed!";
+            ASSERT(DevCommonErr::FILE_ERROR, false) << "Failed to open expression file [" << filePath << "]";
             return;
         }
         // Write file header
@@ -449,7 +449,7 @@ void ExprBatchGenerator::GenerateLinkScript() const
     std::string scriptFile = outputDir_ + "/merge.link";
     std::ofstream file(scriptFile);
     if (!file.is_open()) {
-        ASSERT(DevCommonErr::FILE_ERROR, false) << "File merge.link open failed!";
+        ASSERT(DevCommonErr::FILE_ERROR, false) << "Failed to open linker script [" << scriptFile << "]";
         return;
     }
     // Orphan .eh_frame is not dumped into the AOT bin, but ld places it at 0x10000

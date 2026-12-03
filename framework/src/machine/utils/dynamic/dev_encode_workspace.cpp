@@ -210,7 +210,7 @@ uint64_t CalcGeneralMetadataSlabWorkspace(DevAscendProgram* devProg)
 
     for (int i = 0; i < ToUnderlying(WsAicpuSlabMemType::COHERENT_SLAB_MEM_TYPE_BUTT); i++) {
         devProg->memBudget.metadata.slabTypeBudget[i] = {};
-        MACHINE_LOGI("SlabCapacity[%d] is %u.", i, slabCapacity[i]);
+        MACHINE_LOGD("SlabCapacity[%d] is %u.", i, slabCapacity[i]);
         if (slabCapacity[i] == 0) {
             continue;
         }
@@ -220,7 +220,7 @@ uint64_t CalcGeneralMetadataSlabWorkspace(DevAscendProgram* devProg)
         }
         devProg->memBudget.metadata.slabTypeBudget[i].estimatedObjs = static_cast<uint32_t>(objUsedNum[i]);
         devProg->memBudget.metadata.slabTypeBudget[i].estimatedPages = requiredSlabNum;
-        MACHINE_LOGI("[workspaceSize] RequiredSlabNum[%d] is %u.", i, requiredSlabNum);
+        MACHINE_LOGD("[workspaceSize] RequiredSlabNum[%d] is %u.", i, requiredSlabNum);
         generalMetadataSlabSize += static_cast<uint64_t>(requiredSlabNum) * slabSize;
     }
     MACHINE_LOGI("[workspaceSize] General->MetadataSlabSize is %lu bytes.",

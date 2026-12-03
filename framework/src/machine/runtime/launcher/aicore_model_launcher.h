@@ -38,7 +38,8 @@ struct AicoreModelMemoryUtils {
     {
         (void)cachedDevAddrHolder;
         if (size == 0 || size > 0x500000000) {
-            MACHINE_LOGE(DevCommonErr::PARAM_INVALID, "AllocDev failed: size=%zu bytes", size);
+            MACHINE_LOGE(DevCommonErr::PARAM_INVALID,
+                         "Invalid allocation size: %zu bytes, valid range is (0, 0x500000000] bytes", size);
             return nullptr;
         }
         uint8_t* rawPtr = (uint8_t*)aligned_alloc(align, (size + align - 1) / align * align);

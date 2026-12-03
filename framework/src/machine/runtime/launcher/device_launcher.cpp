@@ -110,7 +110,7 @@ int RunRingEventWaitBeforeCtrl(int64_t sequence, RtStream ctrlStream, KernelBina
     const int64_t idx = (sequence - waitDepth - 1) % KernelBinary::kRingPingPongCount;
     int rc = AclRtStreamWaitEvent(ctrlStream, kernel->RingEvent(isCapture, idx));
     if (rc < 0) {
-        MACHINE_LOGE(RtErr::RT_EVENT_FAILED, "AclRtStreamWaitEvent (ctrl) failed %d\n", rc);
+        MACHINE_LOGE(RtErr::RT_EVENT_FAILED, "AclRtStreamWaitEvent (ctrl) failed: rc=%d", rc);
         return rc;
     }
     return 0;
@@ -121,7 +121,7 @@ int RunRingEventRecordAfterAicore(int64_t sequence, AclRtStream aicoreStream, Ke
     const int64_t idx = (sequence - 1) % KernelBinary::kRingPingPongCount;
     int rc = AclRtRecordEvent(kernel->RingEvent(isCapture, idx), aicoreStream);
     if (rc < 0) {
-        MACHINE_LOGE(RtErr::RT_EVENT_FAILED, "AclRtRecordEvent failed %d\n", rc);
+        MACHINE_LOGE(RtErr::RT_EVENT_FAILED, "AclRtRecordEvent failed: rc=%d", rc);
         return rc;
     }
     return 0;
@@ -189,7 +189,7 @@ int DeviceLauncher::DynamicLaunchSynchronize(RtStream schedStream, RtStream ctrl
         rcCtrl = RuntimeStreamSynchronize(ctrlStream);
     }
     if (IsPtoDataDumpEnabled()) {
-        MACHINE_LOGD("DataDumpServerUnInit is called \n");
+        MACHINE_LOGD("AdxDumpDataDumpServerUnInit called during DynamicLaunchSynchronize");
         (void)AdxDumpDataDumpServerUnInit();
     }
     int retAicorePrint = DeviceDfx::GetInstance().DumpAicoreLog();
@@ -341,10 +341,10 @@ CachedOperator* DeviceLauncher::GetDevRunCacheOperator(Function* func)
 void DeviceLauncher::DataDumpInit()
 {
     if (IsPtoDataDumpEnabled()) {
-        MACHINE_LOGD("DataDumpServerInit is called \n");
+        MACHINE_LOGD("AdxDumpDataDumpServerInit is called");
         int sf = AdxDumpDataDumpServerInit();
         if (sf != 0) {
-            MACHINE_LOGW("ERROR AdxDataDumpServerInit failed \n");
+            MACHINE_LOGW("AdxDumpDataDumpServerInit failed, ret=%d", sf);
         }
     }
 }
@@ -352,10 +352,10 @@ void DeviceLauncher::DataDumpInit()
 void DeviceLauncher::DataDumpUnInit()
 {
     if (IsPtoDataDumpEnabled()) {
-        MACHINE_LOGD("DataDumpServerUnInit is called \n");
+        MACHINE_LOGD("AdxDumpDataDumpServerUnInit called during DataDumpUnInit");
         int sf = AdxDumpDataDumpServerUnInit();
         if (sf != 0) {
-            MACHINE_LOGW("AdxDataDumpServerUnInit failed, ret=%d \n", sf);
+            MACHINE_LOGW("AdxDumpDataDumpServerUnInit failed, ret=%d", sf);
         }
     }
 }
@@ -528,21 +528,21 @@ int DeviceLauncher::RunPreSync(RtStream scheStream, RtStream ctrlStream, RtStrea
     }
     rc = AclRtRecordEvent(event, aicoreStream);
     if (rc != ACLRT_SUCCESS) {
-        MACHINE_LOGE(RtErr::RT_EVENT_FAILED, "AclRtRecordEvent failed %d\n", rc);
+        MACHINE_LOGE(RtErr::RT_EVENT_FAILED, "AclRtRecordEvent failed: rc=%d", rc);
         return rc;
     }
 
     if (scheStream) {
         rc = AclRtStreamWaitEvent(scheStream, event);
         if (rc != ACLRT_SUCCESS) {
-            MACHINE_LOGE(RtErr::RT_EVENT_FAILED, "AclRtStreamWaitEvent failed %d\n", rc);
+            MACHINE_LOGE(RtErr::RT_EVENT_FAILED, "AclRtStreamWaitEvent (sche) failed: rc=%d", rc);
             return rc;
         }
     }
 
     rc = AclRtStreamWaitEvent(ctrlStream, event);
     if (rc != ACLRT_SUCCESS) {
-        MACHINE_LOGE(RtErr::RT_EVENT_FAILED, "AclRtStreamWaitEvent failed %d\n", rc);
+        MACHINE_LOGE(RtErr::RT_EVENT_FAILED, "AclRtStreamWaitEvent (ctrl) failed: rc=%d", rc);
         return rc;
     }
     return 0;
@@ -700,7 +700,7 @@ int DeviceLauncher::LaunchKernel(AclRtStream aicoreStream, uint8_t* ctrlFlowCach
         // 2)、pypto 的数据内存格式与rt
         // 本身数据格式内存大小不一致，属性设置失败，此时需要及时中断，否则任务死锁，导致异常卡死。
         if (SetLaunchNoBlocking(aicoreStream) != 0) {
-            MACHINE_LOGE(MachineError::HOST_LAUNCHER, "May exect failed, please update CANN Package");
+            MACHINE_LOGE(MachineError::HOST_LAUNCHER, "SetLaunchNoBlocking failed; please update the CANN package");
             return static_cast<int32_t>(MachineError::HOST_LAUNCHER);
         }
     }

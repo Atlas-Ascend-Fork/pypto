@@ -56,7 +56,7 @@ bool CreateDir(const std::string& path, bool recursive)
 {
     char fullpath[PATH_MAX];
     if (strcpy_s(fullpath, PATH_MAX, path.c_str()) != 0) {
-        std::cerr << "Create dir[" << path << "] failed, path is too long" << std::endl;
+        std::cerr << "Cannot create directory [" << path << "]: path is too long" << std::endl;
         return false;
     }
     if (recursive) {
@@ -69,14 +69,14 @@ bool CreateDir(const std::string& path, bool recursive)
             }
             *p = '\0';
             if (fullpath[0] != '\0' && mkdir(fullpath, DIR_MODE) != 0 && errno != EEXIST) {
-                std::cerr << "Create dir[" << fullpath << "] failed, reason is " << strerror(errno) << std::endl;
+                std::cerr << "Failed to create parent directory [" << fullpath << "]: " << strerror(errno) << std::endl;
                 return false;
             }
             *p = '/';
         }
     }
     if (mkdir(fullpath, DIR_MODE) != 0 && errno != EEXIST) {
-        std::cerr << "Create dir[" << fullpath << "] failed, reason is " << strerror(errno) << std::endl;
+        std::cerr << "Failed to create target directory [" << fullpath << "]: " << strerror(errno) << std::endl;
         return false;
     }
     return true;
@@ -86,11 +86,11 @@ void DeleteDir(const std::string& path, bool recursive)
 {
     if (recursive) {
         if (nftw(path.c_str(), RemoveFile, 0x10, FTW_DEPTH | FTW_PHYS)) {
-            PYPTO_LOGW("Delete dir[%s] failed, reason is %d", path.c_str(), errno);
+            PYPTO_LOGW("Failed to delete directory [%s] recursively, errno=%d", path.c_str(), errno);
         }
     } else {
         if (rmdir(path.c_str()) != 0) {
-            PYPTO_LOGW("Delete dir[%s] failed, reason is %d", path.c_str(), errno);
+            PYPTO_LOGW("Failed to remove directory [%s] with rmdir, errno=%d", path.c_str(), errno);
         }
     }
 }
@@ -136,13 +136,14 @@ std::vector<uint8_t> ReadFile(const std::string& path, bool* isSuccess)
     const std::streamoff size = ifs.tellg();
     ifs.seekg(0, std::ios::beg);
     if (size < 0) {
-        PYPTO_LOGW("Read file %s failed.", path.c_str());
+        PYPTO_LOGW("Failed to determine size of file [%s]", path.c_str());
         return binary;
     }
     binary.resize(static_cast<size_t>(size));
     ifs.read(reinterpret_cast<char*>(binary.data()), size);
     if (!ifs.good()) {
-        PYPTO_LOGW("Read file %s failed.", path.c_str());
+        PYPTO_LOGW("Failed to read contents of file [%s]: expected %lld bytes, got %lld bytes", path.c_str(),
+                   static_cast<long long>(size), static_cast<long long>(ifs.gcount()));
         return binary;
     }
 

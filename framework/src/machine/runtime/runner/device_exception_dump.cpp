@@ -139,12 +139,12 @@ void GetTensorInfo(uint32_t inputSize, DevTensorData* tensorData, AdxExceptionDu
 {
     auto func = Program::GetInstance().GetLastFunction();
     if (func == nullptr) {
-        MACHINE_LOGW("Function is nullptr not support to dump exception info");
+        MACHINE_LOGW("Function is nullptr, cannot dump exception info");
         return;
     }
     auto dynAttr = func->GetDyndevAttribute();
     if (dynAttr == nullptr) {
-        MACHINE_LOGW("dynAttr is nullptr not support to dump exception info");
+        MACHINE_LOGW("dynAttr is nullptr, cannot dump exception info");
         return;
     }
     auto& disableL2List = dynAttr->disableL2List;
@@ -249,11 +249,11 @@ void FillExceptionKernelName(const char* kernelName, AdxExceptionDumpInfo* excep
     if (kernelName != nullptr) {
         auto ret = strcpy_s(exceptionDumpInfo->kernelName, MAX_KERNEL_BUF_LEN, kernelName);
         if (ret != 0) {
-            MACHINE_LOGW("Mem cpy KernelName from exceptionKernelInfo failed");
+            MACHINE_LOGW("strcpy_s failed for exceptionDumpInfo.kernelName, ret=%d", ret);
         }
         ret = strcpy_s(exceptionDumpInfo->kernelDisplayName, MAX_KERNEL_BUF_LEN, kernelName);
         if (ret != 0) {
-            MACHINE_LOGW("Mem cpy kernelDisplayName from exceptionKernelInfo failed");
+            MACHINE_LOGW("strcpy_s failed for exceptionDumpInfo.kernelDisplayName, ret=%d", ret);
         }
     }
 }
@@ -265,7 +265,7 @@ void FillExceptionKernelDisplayName(const char* kernelName, AdxExceptionDumpInfo
     }
     const auto ret = strcpy_s(exceptionDumpInfo->kernelDisplayName, MAX_KERNEL_BUF_LEN, kernelName);
     if (ret != 0) {
-        MACHINE_LOGW("Mem cpy kernelDisplayName failed");
+        MACHINE_LOGW("strcpy_s failed while filling kernelDisplayName, ret=%d", ret);
     }
 }
 

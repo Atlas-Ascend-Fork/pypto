@@ -33,9 +33,8 @@ static inline uint32_t MakeDrcoStitchTaskId(DevAscendProgram* devProg, DevAscend
     uint32_t calleeIdx = consumerDup.GetSource()->GetCalleeIndexAddr()[consumerOperationIdx];
     uint32_t coreType = devProg->GetCceBinary(0)[calleeIdx].coreType;
     if (!npu::tile_fwk::IsValidDrcoCoreType(coreType)) {
-        DEV_ERROR(CtrlErr::CTRL_FLOW_EXEC_FAILED,
-                  "#drco.stitch.encode: unexpected succ coreType=%u (func=%u op=%u), fallback to AIV.", coreType,
-                  consumerIdx, static_cast<uint32_t>(consumerOperationIdx));
+        DEV_WARN("#drco.stitch.encode: unexpected succ coreType=%u (func=%u op=%u), fallback to AIV.", coreType,
+                 consumerIdx, static_cast<uint32_t>(consumerOperationIdx));
         coreType = static_cast<uint32_t>(CoreType::AIV);
     }
     return npu::tile_fwk::EncodeDrcoCoreType(taskId, coreType);
@@ -343,8 +342,8 @@ int DeviceStitchContext::MoveTo(DynDeviceTask* dynTask)
 
     if (dynTask->stitchedList.size() > MAX_STITCH_FUNC_NUM) {
         DEV_ERROR(ProgEncodeErr::STITCH_LIST_TOO_LARGE,
-                  "#ctrl.stitch.toomany_root: Stitch list size:%u exceeds maximum allowed cached function number:%zu.",
-                  dynTask->stitchedList.size(), MAX_STITCH_FUNC_NUM);
+                  "#ctrl.stitch.toomany_root: Stitch list size:%zu exceeds maximum allowed cached function number:%zu.",
+                  static_cast<size_t>(dynTask->stitchedList.size()), MAX_STITCH_FUNC_NUM);
         return DEVICE_MACHINE_ERROR;
     }
     int size = static_cast<int>(dynTask->stitchedList.size());
@@ -383,7 +382,7 @@ static void ValidateAndDumpStitchEdge(const DevAscendFunctionDupped& producerDup
                   consumerOperationIdx, consumerDup.GetSource()->GetOperationSize());
         return;
     }
-    DEV_VERBOSE_DEBUG("[Stitch] slot:%d kind:%s dupIdx:%d funcKey:%d,op:%d -> funcKey:%d,op:%d\n", debugSlotIdx,
+    DEV_VERBOSE_DEBUG("[Stitch] slot:%d kind:%s dupIdx:%d funcKey:%d,op:%d -> funcKey:%d,op:%d", debugSlotIdx,
                       DeviceStitchContext::GetStitchKindName(debugStitchKind).c_str(), (int)consumerIdx,
                       producerDup.GetSource()->GetFuncKey(), (int)producerOperationIdx,
                       consumerDup.GetSource()->GetFuncKey(), (int)consumerOperationIdx);
@@ -508,9 +507,9 @@ uint64_t DeviceStitchContext::FullCoverUpdateStitch(DevAscendFunctionDupped& nex
     auto* prevSrc = prevDup.GetSource();
     auto& outcast = prevSrc->GetOutcast(slot.stitchOutcastIdx);
     auto* nextSrc = nextDup.GetSource();
-    DEV_VERBOSE_DEBUG("outcast %lu fullcover update stitch\n", (unsigned long)slot.stitchOutcastIdx);
+    DEV_VERBOSE_DEBUG("outcast %lu fullcover update stitch", (unsigned long)slot.stitchOutcastIdx);
     DEV_VERBOSE_DEBUG("=================FullCoverUpdateStitch partialProducerCount=%zu partialConsumerCount=%zu "
-                      "fullCoverConsumerCount=%zu=================\n",
+                      "fullCoverConsumerCount=%zu=================",
                       outcast.producerConsumerList.size(), incast.consumerList.size(),
                       incast.stitchPolicyFullCoverConsumerList.size());
 

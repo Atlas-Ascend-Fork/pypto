@@ -40,7 +40,8 @@ namespace npu::tile_fwk::dynamic {
 uint8_t* AllocHostAddr(size_t size)
 {
     if (size == 0 || size > 0x500000000) {
-        DISTRIBUTED_LOGE(DistributedErrorCode::CONTEXT_CONFIGURE_FAILED, "AllocHostAddr failed size %zu bytes", size);
+        DISTRIBUTED_LOGE(DistributedErrorCode::CONTEXT_CONFIGURE_FAILED,
+                         "Invalid host allocation size: %zu bytes, valid range is (0, 0x500000000] bytes", size);
         return nullptr;
     }
     auto hostPtr = (uint8_t*)malloc(size);

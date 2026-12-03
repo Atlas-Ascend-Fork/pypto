@@ -531,7 +531,7 @@ static void FillL2PrefetchInfo(std::shared_ptr<DyndevFunctionAttribute> attr)
         }
         idx++;
     }
-    MACHINE_LOGI("Need prefetch tensor size is:%zu\n", attr->l2InfoList.size());
+    MACHINE_LOGI("Prefetch tensor count: %zu", attr->l2InfoList.size());
     return;
 }
 
@@ -576,7 +576,7 @@ static void SetDyndevProgBinary(Function* function, bool disableCtrlFlowCache, b
     if (config::GetPassDefaultConfig(npu::tile_fwk::KEY_PRINT_PROGRAM, false)) {
         SaveFile(config::LogTopFolder() + "/program.tifwkbin", dynAttrPtr->devProgBinary);
     }
-    MACHINE_LOGI("Dev prog binary size is:%zu bytes\n", dynAttrPtr->devProgBinary.size());
+    MACHINE_LOGI("Dev prog binary size is: %zu bytes", dynAttrPtr->devProgBinary.size());
 }
 
 std::vector<SymbolicExpressionTable*> GetAllExpressionTable(
@@ -717,7 +717,7 @@ static void OverCallOpMaxNum(Function* devRoot, DevAscendFunction* funcBin)
     uint32_t CallOpmaxSize = MAX_STITCH_LEAFFUNC_NUM;
     auto funcMagicName = devRoot->GetRawName() + "_" + std::to_string(devRoot->GetFuncMagic());
     MACHINE_LOGE(DevCommonErr::PARAM_CHECK_FAILED,
-                 "the loop function operation: %s size is %u hitting the maximum single-loop-operation limit:%u.\n",
+                 "the loop function operation: %s size is %u hitting the maximum single-loop-operation limit:%u.",
                  funcMagicName.c_str(), CallOpSize, CallOpmaxSize);
     ASSERT(DevCommonErr::PARAM_CHECK_FAILED, CallOpSize <= CallOpmaxSize)
         << " loopFunction: " << funcMagicName << " CallOpSize: " << CallOpSize << " CallOpmaxSize: " << CallOpmaxSize;
@@ -733,13 +733,15 @@ static void CompileControlFlow(const std::string& aicpuDirPath, const std::strin
     MACHINE_LOGD("Dump path is %s, functionName %s, path is %s", aicpuDirPath.c_str(), funcName.c_str(),
                  controlFlowCompilepath.c_str());
     if (!CreateDir(controlFlowCompilepath, true)) {
-        MACHINE_LOGE(DevCommonErr::FILE_ERROR, "Failed to create AicpuCompile directory\n");
+        MACHINE_LOGE(DevCommonErr::FILE_ERROR, "Failed to create AICPU compile directory [%s]",
+                     controlFlowCompilepath.c_str());
         return;
     }
     std::string controlFlowFileName = controlFlowCompilepath + "/controlFlow_dev" + funcName + ".h";
     std::string expressFileName = controlFlowCompilepath + "/expression_0.h";
     if (!SaveFile(controlFlowFileName, constrolFlow) || !SaveFile(expressFileName, express)) {
-        MACHINE_LOGD("Save controlFlow and express files failed\n");
+        MACHINE_LOGD("Failed to save generated files: controlFlow=[%s], expression=[%s]", controlFlowFileName.c_str(),
+                     expressFileName.c_str());
         return;
     }
 #ifdef BUILD_WITH_CANN

@@ -219,7 +219,7 @@ int AicoreModelLauncher::AicoreModelLaunchOnceWithHostTensorData(
     Function* function, const std::vector<DeviceTensorData>& inputList, const std::vector<DeviceTensorData>& outputList,
     DevControlFlowCache* ctrlCache, AicoreModelMemoryUtils& memUtils, const DeviceLauncherConfig& config)
 {
-    MACHINE_LOGI("!!! Launch AicoreModel Host Sim\n");
+    MACHINE_LOGI("!!! Launch AicoreModel Host Sim");
     DeviceKernelArgs kArgs;
     auto dynAttr = function->GetDyndevAttribute();
     DeviceLauncher::DeviceInitDistributedContext(memUtils, dynAttr->commGroupNames, kArgs);
@@ -247,7 +247,7 @@ int AicoreModelLauncher::AicoreModelRunOnce(Function* function, DevControlFlowCa
             inputCtrlCache->usedCacheSize, nullptr, static_cast<size_t>(npu::tile_fwk::DUPPED_STITCH_NODE_ALIGN)));
         if (launchCtrlFlowCache) {
             MACHINE_LOGI(
-                "#ctrl.cache.align: site=AicoreModelRunOnce base=%p size=%llu align64=%lu %s",
+                "#ctrl.cache.align: site=AicoreModelRunOnce base=%p size=%lluB align64=%lu %s",
                 static_cast<void*>(launchCtrlFlowCache), static_cast<unsigned long long>(inputCtrlCache->usedCacheSize),
                 static_cast<unsigned long>(reinterpret_cast<uintptr_t>(launchCtrlFlowCache) %
                                            npu::tile_fwk::DUPPED_STITCH_NODE_ALIGN),
@@ -270,7 +270,8 @@ static std::vector<DeviceTensorData> toHostTensorData(const std::vector<DeviceTe
     for (auto& devData : devDataList) {
         int64_t size = devData.GetDataSize();
         if (size == 0 || size > 0x500000000) {
-            MACHINE_LOGE(DevCommonErr::PARAM_INVALID, "AllocDev failed: size=%ld bytes", size);
+            MACHINE_LOGE(DevCommonErr::PARAM_INVALID,
+                         "Invalid tensor size for host copy: %ld bytes, valid range is (0, 0x500000000] bytes", size);
             return {};
         }
         void* ptr = malloc(size);

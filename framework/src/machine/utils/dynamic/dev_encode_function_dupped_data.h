@@ -134,10 +134,10 @@ struct DevAscendFunctionDuppedData {
         DEV_IF_NONDEVICE
         {
             if (!maybeNull && stitchIndex == 0) {
-                DEV_ERROR(
-                    ProgEncodeErr::STITCH_HANDLE_INDEX_OUT_OF_RANGE,
-                    "#ctrl.encode.stitch.outcast: GetOperationStitch: operationIndex=%d has invalid stitch index 0",
-                    operationIndex);
+                DEV_ERROR(ProgEncodeErr::STITCH_HANDLE_INDEX_OUT_OF_RANGE,
+                          "#ctrl.encode.stitch.outcast: GetOperationStitch: operationIndex=%d has invalid stitch index "
+                          "0 (access=const)",
+                          operationIndex);
             }
             DEV_ASSERT(ProgEncodeErr::STITCH_HANDLE_INDEX_OUT_OF_RANGE, maybeNull || stitchIndex != 0);
         }
@@ -153,7 +153,7 @@ struct DevAscendFunctionDuppedData {
             if (!maybeNull && stitchIndex == 0) {
                 DEV_ERROR(ProgEncodeErr::STITCH_HANDLE_INDEX_OUT_OF_RANGE,
                           "#ctrl.encode.stitch.outcast: GetOperationStitch: operationIndex=%d has invalid stitch "
-                          "index 0",
+                          "index 0 (access=mutable)",
                           operationIndex);
             }
             DEV_ASSERT(ProgEncodeErr::STITCH_HANDLE_INDEX_OUT_OF_RANGE, maybeNull || stitchIndex != 0);

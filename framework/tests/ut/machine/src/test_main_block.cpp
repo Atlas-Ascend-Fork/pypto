@@ -124,6 +124,36 @@ TEST_F(TestMainBlock, CollectLeafMainBlockConds_ShapeNotEqualsValidShape)
     EXPECT_TRUE(builder.mainBlockDisabled_);
 }
 
+TEST_F(TestMainBlock, CollectCallopMainBlockConds_ShapeMismatchLogsWarning)
+{
+    auto func = std::make_shared<Function>(Program::GetInstance(), "callopShapeMismatch", "callopShapeMismatch",
+                                           nullptr);
+    std::vector<int64_t> shape = {16, 16};
+    // dynValidShape differs from the static shape so CheckShapeEquality fails on the first operand
+    auto input = IRBuilder().CreateTensorVar(DT_FP32, shape, MakeConstIntVectors({8, 8}));
+    auto output = IRBuilder().CreateTensorVar(DT_FP32, shape, MakeConstIntVectors(shape));
+    func->inCasts_.push_back(input);
+    func->outCasts_.push_back(output);
+    (void)PassOperationUtils::AddOperation(*func, Opcode::OP_COPY_IN, {input}, {output});
+
+    MainBlockCondBulider builder;
+    builder.CollectCallopMainBlockConds(func.get());
+
+    // the false condition disables mainblock and the shape-check warning is emitted before returning
+    EXPECT_TRUE(builder.mainBlockDisabled_);
+}
+
+TEST_F(TestMainBlock, BuildMainBlockExpression_NestingDepthExceedsLimit)
+{
+    MainBlockCondBulider builder;
+    builder.mainBlockCondGroup_.assign(MAX_RUNTIME_AND_NESTING_DEPTH + 1, SymbolicScalar(true));
+
+    auto cond = builder.BuildMainBlockExpression();
+
+    // over-limit group is rejected with a warning and falls back to runtime select(false)
+    EXPECT_NE(cond.Dump().find("RUNTIME_Select"), std::string::npos);
+}
+
 TEST_F(TestMainBlock, CollectLeafMainBlockConds_CoaIndexBaseNegative)
 {
     auto func = std::make_shared<Function>(Program::GetInstance(), "testFunc3", "testFunc3", nullptr);

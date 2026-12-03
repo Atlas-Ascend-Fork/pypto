@@ -68,7 +68,7 @@ void LoadAicpuOp::CustomAiCpuSoLoad()
     auto ret = RuntimeBinaryLoadFromFile(customOpJsonPath.c_str(), &optionCfg,
                                          reinterpret_cast<void**>(&customBinHandle_));
     if (ret != 0) {
-        MACHINE_LOGE(RtErr::RT_LOAD_FAILED, "Load aicpu json failed ret is %d", ret);
+        MACHINE_LOGE(RtErr::RT_LOAD_FAILED, "Load AICPU JSON [%s] failed, ret=%d", customOpJsonPath.c_str(), ret);
     }
     OpInfoManager::GetInstance().SetControlBinHandle(customBinHandle_);
 #endif
@@ -129,7 +129,7 @@ int LoadAicpuOp::LaunchAicpuServerInit(int64_t* devArgsAddr)
     launchDesc.blockDim = 1U;
     auto ret = LaunchBuiltInOpWithHostArgs(launchDesc, "PyptoInit");
     if (ret != 0) {
-        MACHINE_LOGE(DevCommonErr::INIT_FAILED, "kernel_launch init is failed");
+        MACHINE_LOGE(DevCommonErr::INIT_FAILED, "PyptoInit kernel launch failed, ret=%d", ret);
         return ret;
     }
     return RuntimeStreamSynchronize(aicpuStream);
@@ -152,7 +152,8 @@ int LoadAicpuOp::GetBuiltInOpBinHandle(int64_t* devArgsAddr, const std::string& 
     void* binHandle;
     auto ret = RuntimeBinaryLoadFromFile(builtInOpJsonPath_.c_str(), &optionCfg, reinterpret_cast<void**>(&binHandle));
     if (ret != 0) {
-        MACHINE_LOGE(RtErr::RT_LOAD_FAILED, "Get built in bin handle failed");
+        MACHINE_LOGE(RtErr::RT_LOAD_FAILED, "Get built-in binary handle from [%s] failed, ret=%d",
+                     builtInOpJsonPath_.c_str(), ret);
         return static_cast<int>(RtErr::RT_LOAD_FAILED);
     }
 

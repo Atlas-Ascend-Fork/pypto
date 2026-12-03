@@ -110,7 +110,7 @@ void MainBlockCondBulider::CollectCallopMainBlockConds(Function* func)
     auto checkOperand = [&](auto& op, auto& shape, auto& validshape, const char* tag) -> bool {
         auto cond = CheckShapeEquality(shape, validshape);
         if (!cond) {
-            MACHINE_LOGW("get mainBlock flag false, op code %s, %s shape is %s, validShape is %s",
+            MACHINE_LOGW("MainBlock shape check failed for CallOp: opcode=%s, %s shape=%s, validShape=%s",
                          op.GetOpcodeStr().c_str(), tag, IntVecToStr(shape).c_str(), IntVecToStr(validshape).c_str());
         }
         return cond;
@@ -165,7 +165,7 @@ bool MainBlockCondBulider::CheckLeafOperand(const Operation& op, const std::shar
 
     auto cond = CheckShapeEquality(shape, dynValidShape);
     if (!cond) {
-        MACHINE_LOGW("get mainBlock flag false, op code %s, %s shape is %s, validShape is %s",
+        MACHINE_LOGW("MainBlock shape check failed for leaf operand: opcode=%s, %s shape=%s, validShape=%s",
                      op.GetOpcodeStr().c_str(), tag, IntVecToStr(shape).c_str(), IntVecToStr(dynValidShape).c_str());
     }
     return cond;
@@ -211,7 +211,8 @@ SymbolicScalar MainBlockCondBulider::BuildMainBlockExpression()
     }
 
     if (mainBlockCondGroup_.size() > MAX_RUNTIME_AND_NESTING_DEPTH) {
-        MACHINE_LOGW("runtimeAnd nesting depth too large (%zu), disable mainblock", mainBlockCondGroup_.size());
+        MACHINE_LOGW("runtimeAnd nesting depth %zu exceeds maximum %zu, disabling mainblock",
+                     mainBlockCondGroup_.size(), MAX_RUNTIME_AND_NESTING_DEPTH);
         return runtimeSelect(false, 1, 0);
     }
 

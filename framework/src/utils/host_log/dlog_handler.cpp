@@ -70,30 +70,30 @@ DLogHandler::DLogHandler()
     std::string dLogLibPath = homePath + "/lib64/libunified_dlog.so";
     handle_ = dlopen(dLogLibPath.c_str(), RTLD_NOW | RTLD_GLOBAL);
     if (handle_ == nullptr) {
-        std::cerr << "Fail to dlopen " << dLogLibPath << ", error:" << dlerror() << std::endl;
+        std::cerr << "Failed to open log library " << dLogLibPath << ": " << dlerror() << std::endl;
         return;
     }
     checkLevelFunc_ = reinterpret_cast<int32_t (*)(int32_t, int32_t)>(dlsym(handle_, "CheckLogLevel"));
     if (checkLevelFunc_ == nullptr) {
-        std::cerr << "Fail to dlsym CheckLogLevel function from " << dLogLibPath << std::endl;
+        std::cerr << "Failed to resolve CheckLogLevel in " << dLogLibPath << std::endl;
         CloseHandle();
         return;
     }
     logRecordFunc_ = reinterpret_cast<void (*)(int32_t, int32_t, const char*, ...)>(dlsym(handle_, "DlogRecord"));
     if (logRecordFunc_ == nullptr) {
-        std::cerr << "Fail to dlsym DlogRecord function from " << dLogLibPath << std::endl;
+        std::cerr << "Failed to resolve DlogRecord in " << dLogLibPath << std::endl;
         CloseHandle();
         return;
     }
     getLevelFunc_ = reinterpret_cast<int32_t (*)(int32_t, int32_t*)>(dlsym(handle_, "dlog_getlevel"));
     if (getLevelFunc_ == nullptr) {
-        std::cerr << "Fail to dlsym dlog_getlevel function from " << dLogLibPath << std::endl;
+        std::cerr << "Failed to resolve dlog_getlevel in " << dLogLibPath << std::endl;
         CloseHandle();
         return;
     }
     setLevelFunc_ = reinterpret_cast<int32_t (*)(int32_t, int32_t, int32_t)>(dlsym(handle_, "dlog_setlevel"));
     if (setLevelFunc_ == nullptr) {
-        std::cerr << "Fail to dlsym dlog_setlevel function from " << dLogLibPath << std::endl;
+        std::cerr << "Failed to resolve dlog_setlevel in " << dLogLibPath << std::endl;
         CloseHandle();
         return;
     }
@@ -107,7 +107,7 @@ void DLogHandler::CloseHandle()
         return;
     }
     if (dlclose(handle_) != 0) {
-        std::cerr << "Fail to close dlog library, error:" << dlerror() << std::endl;
+        std::cerr << "Failed to close log library: " << dlerror() << std::endl;
     }
     handle_ = nullptr;
     checkLevelFunc_ = nullptr;
