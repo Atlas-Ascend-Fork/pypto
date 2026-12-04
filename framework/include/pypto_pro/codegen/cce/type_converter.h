@@ -122,6 +122,14 @@ public:
     [[nodiscard]] std::string ConvertCastRoundMode(int mode) const;
 
     /**
+     * \brief Convert a saturation mode value to a pto-isa SaturationMode string
+     *
+     * \param mode The IR saturation mode (SaturateMode::OFF == 0, SaturateMode::ON == 1)
+     * \return pto-isa SaturationMode string with "SaturationMode::" prefix
+     */
+    [[nodiscard]] std::string ConvertSaturationMode(int mode) const;
+
+    /**
      * \brief Convert TileLayout to layout string
      *
      * Maps PyPTO TileLayout to pto-isa layout strings:

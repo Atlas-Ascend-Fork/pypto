@@ -12,6 +12,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -330,6 +331,18 @@ std::string TypeConverter::ConvertCastRoundMode(int mode) const
 {
     auto m = static_cast<ir::RoundMode>(mode);
     return ir::EnumToString(m);
+}
+
+std::string TypeConverter::ConvertSaturationMode(int mode) const
+{
+    // The frontend carries satmode as ir::SaturateMode (OFF == 0, ON == 1). pto-isa's
+    // SaturationMode encodes the same two modes with the opposite numbers (ON == 0,
+    // OFF == 1, see pto/common/type.hpp), so only the member name is emitted and the
+    // generated code selects the backend encoding.
+    const char* irName = ir::EnumToString(static_cast<ir::SaturateMode>(mode));
+    PRO_CODEGEN_IRCHECK(ExternalError::INVALID_VAL, std::strcmp(irName, "UNKNOWN") != 0)
+        << "Invalid saturate mode value: " << mode << " (expected 0 for OFF or 1 for ON)";
+    return std::string("SaturationMode::") + (std::strrchr(irName, ':') + 1);
 }
 
 std::string TypeConverter::ConvertTileLayout(ir::TileLayout layout) const

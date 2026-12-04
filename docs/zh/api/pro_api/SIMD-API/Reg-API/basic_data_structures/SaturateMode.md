@@ -14,13 +14,13 @@
 
 ## 功能说明
 
-SaturateMode定义了[vf.astype](../type_conversion/astype.md)缩窄类型转换时的饱和处理模式，用于控制源数据超出目标类型表示范围时的处理策略。
+SaturateMode定义了[vf.astype](../type_conversion/astype.md)与Tile级[cast](../../tile_computation/type_conversion/cast.md)缩窄类型转换时的饱和处理模式，用于控制源数据超出目标类型表示范围时的处理策略。两个接口的缺省值不同：vf.astype缺省为OFF；cast缺省按转换路径取默认值（多数路径为ON），详见cast接口文档。
 
 ## 原型定义
 
 ```python
 class SaturateMode(enum.Enum):
-     OFF = ...  # 非饱和模式（默认），超出范围的值截断或行为因转换场景而异
+     OFF = ...  # 非饱和模式（vf.astype缺省），超出范围的值截断或行为因转换场景而异
      ON = ...  # 饱和模式，超出范围的值截断到目标类型的最大值或最小值
 ```
 

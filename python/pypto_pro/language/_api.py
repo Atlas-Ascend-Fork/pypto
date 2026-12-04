@@ -40,6 +40,7 @@ from pypto.ir import (
     QuantMode,
     ReluPreMode,
     RoundMode,
+    SaturateMode,
     SaturationFlagMode,
     STPhase,
     TLoadL2Hint,
@@ -670,7 +671,13 @@ def fillpad(out: Tile, src: Tile, *, mode: FillPadMode = FillPadMode.NORMAL) -> 
 
 
 @_api_decl
-def cast(out: Tile, src: Tile, *, mode: Optional[RoundMode] = None) -> None:
+def cast(
+    out: Tile,
+    src: Tile,
+    *,
+    mode: Optional[RoundMode] = None,
+    satmode: Optional[SaturateMode] = None,
+) -> None:
     """Cast Tile to a different data type.
 
     The target dtype is inferred from ``out`` tile's dtype.
@@ -685,6 +692,18 @@ def cast(out: Tile, src: Tile, *, mode: Optional[RoundMode] = None) -> None:
             rounds to nearest even only, so there only ``CAST_RINT``/``CAST_NONE`` are accepted (and an
             omitted ``mode`` resolves to ``CAST_RINT`` there, while every other path defaults to
             ``CAST_ROUND``).
+        satmode: Saturation mode for the conversion, ``pl.SaturateMode.OFF``
+            (saturation disabled: out-of-range results wrap per the conversion path --
+            float to integer keeps the low bits, float to float overflows to ``+/-inf``
+            and keeps NaN) or ``pl.SaturateMode.ON`` (clamp to the target type's
+            representable range). Omitted (the default) keeps the underlying TCVT
+            path's own default saturation, which is ON for most conversion paths
+            and OFF for ``DT_FP16`` to ``DT_UINT8``/``DT_INT8``,
+            ``DT_FP32``/``DT_FP16`` to ``DT_INT16``, ``DT_INT64`` to ``DT_INT32``,
+            and ``DT_INT32`` to ``DT_INT16``. Paths that cannot overflow the
+            destination (type extension, integer to float, same type, and integer
+            widening such as ``DT_INT16`` to ``DT_UINT32``) have nothing to
+            saturate, so ``satmode`` need not be passed on them.
     """
 
 

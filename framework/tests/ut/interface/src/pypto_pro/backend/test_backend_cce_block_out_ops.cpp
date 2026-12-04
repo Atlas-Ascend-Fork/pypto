@@ -619,8 +619,19 @@ TEST(BackendCCEBlockOutOps, Cast)
 {
     auto tile = MakeTileType();
     auto call = MakeCallWithKwargs("block.cast", {MakeVar("dst", tile), MakeVar("src", tile)}, {{"mode", 3}});
-    auto code = RunCodegen("block.cast", call);
-    EXPECT_CONTAINS(code, "TCVT(dst.tile, src.tile, RoundMode::CAST_FLOOR);");
+    EXPECT_EQ(RunCodegen("block.cast", call), ReadCodegenGolden("cast_default.pypto.cce"));
+
+    auto callSatOff = MakeCallWithKwargs("block.cast", {MakeVar("dst", tile), MakeVar("src", tile)},
+                                         {{"mode", 3}, {"satmode", 0}});
+    EXPECT_EQ(RunCodegen("block.cast", callSatOff), ReadCodegenGolden("cast_sat_off.pypto.cce"));
+
+    auto callSatOn = MakeCallWithKwargs("block.cast", {MakeVar("dst", tile), MakeVar("src", tile)},
+                                        {{"mode", 3}, {"satmode", 1}});
+    EXPECT_EQ(RunCodegen("block.cast", callSatOn), ReadCodegenGolden("cast_sat_on.pypto.cce"));
+
+    auto callBadSat = MakeCallWithKwargs("block.cast", {MakeVar("dst", tile), MakeVar("src", tile)},
+                                         {{"mode", 3}, {"satmode", 2}});
+    EXPECT_THROW(RunCodegen("block.cast", callBadSat), ir::ValueError);
 }
 
 TEST(BackendCCEBlockOutOps, Cmp)

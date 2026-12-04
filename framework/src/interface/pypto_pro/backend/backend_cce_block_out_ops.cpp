@@ -1341,10 +1341,18 @@ static std::string MakeBlockOutCastCodegenCCE(const ir::CallPtr& op, codegen::Co
     std::string dst = cce::GetOperandAsCode(codegen, op->args_[0]);
     std::string src = cce::GetOperandAsCode(codegen, op->args_[1]);
 
-    // Get round mode from kwargs - block.cast uses an int mode (RoundMode enum)
-    int modeIdx = op->GetKwarg<int>("mode");
-
-    codegen.Emit("TCVT(" + dst + ", " + src + ", " + codegen.GetTypeConverter().ConvertCastRoundMode(modeIdx) + ");");
+    // Get round mode and, when requested, saturation mode from kwargs - block.cast uses int enums
+    // (RoundMode/SaturateMode). A call without "satmode" (hand-built IR, older dumps, or the
+    // frontend default) must keep the 3-arg TCVT so the conversion retains pto-isa's per-path
+    // default saturation instead of being silently forced to one mode.
+    int mode_idx = op->GetKwarg<int>("mode");
+    const std::string round_mode = codegen.GetTypeConverter().ConvertCastRoundMode(mode_idx);
+    if (op->HasKwarg("satmode")) {
+        codegen.Emit("TCVT(" + dst + ", " + src + ", " + round_mode + ", " +
+                     codegen.GetTypeConverter().ConvertSaturationMode(op->GetKwarg<int>("satmode")) + ");");
+    } else {
+        codegen.Emit("TCVT(" + dst + ", " + src + ", " + round_mode + ");");
+    }
     return "";
 }
 
