@@ -819,14 +819,26 @@ TEST_F(CostModelTest, TestGetCyclesForPassSo)
     request.outShapeDims = dims;
     request.outCount = 1;
     request.outDtypes = dtypes;
+    struct DlHandleGuard {
+        void* handle = nullptr;
+        ~DlHandleGuard()
+        {
+            if (handle != nullptr) {
+                dlclose(handle);
+            }
+        }
+    };
     std::string soPath = "libtile_fwk_simulation.so";
-    void* handle = dlopen(soPath.c_str(), RTLD_LAZY);
-    EXPECT_NO_THROW(if (!handle) { throw std::runtime_error("can not load library: " + std::string(dlerror())); });
+    DlHandleGuard handleGuard{dlopen(soPath.c_str(), RTLD_LAZY)};
+    const char* dlopenErr = dlerror();
+    ASSERT_NE(handleGuard.handle, nullptr)
+        << "can not load library: " << (dlopenErr != nullptr ? dlopenErr : "unknown error");
 
-    GetCyclesForPassFunc get_cycles_func = (GetCyclesForPassFunc)dlsym(handle, "GetCyclesForPass");
-    EXPECT_NO_THROW(if (!get_cycles_func) {
-        throw std::runtime_error("Failed to find symbol GetCyclesForPass: " + std::string(dlerror()));
-    });
+    dlerror();
+    GetCyclesForPassFunc get_cycles_func = (GetCyclesForPassFunc)dlsym(handleGuard.handle, "GetCyclesForPass");
+    const char* dlsymErr = dlerror();
+    ASSERT_NE(get_cycles_func, nullptr) << "Failed to find symbol GetCyclesForPass: "
+                                        << (dlsymErr != nullptr ? dlsymErr : "unknown error");
     int64_t cycle = get_cycles_func(&request);
     EXPECT_GT(cycle, 0);
 }
