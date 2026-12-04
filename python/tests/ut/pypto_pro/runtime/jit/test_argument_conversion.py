@@ -16,6 +16,7 @@ handed to ``call_kernel``. No hardware or external tools are required.
 """
 
 import ctypes
+from dataclasses import dataclass
 import importlib
 import logging
 import sys
@@ -36,12 +37,20 @@ import pytest
 _torch_mock = MagicMock()
 
 
+def _mock_device(kind, index=None):
+    if ":" in kind:
+        kind, index = kind.split(":")
+        index = int(index)
+    return SimpleNamespace(type=kind, index=index)
+
+
 class _MockTensor:
     """Minimal stand-in for torch.Tensor used in validation tests."""
 
     def __init__(self, shape: list[int], dtype):
         self.shape = shape
         self.dtype = dtype
+        self.device = _mock_device("npu:0")
 
     @staticmethod
     def data_ptr() -> int:
@@ -60,13 +69,16 @@ _build_launch_entry = getattr(_jit, "_build_launch_entry")
 _collect_dyn_vars = getattr(_jit, "_collect_dyn_vars")
 _pack_factor = getattr(_jit, "_pack_factor")
 torch = importlib.import_module("torch")
+_torch_mock.device = _mock_device
 
 
 @pytest.fixture(autouse=True)
 def _mock_torch(monkeypatch):
     """Inject mock torch into sys.modules for the duration of each test only."""
     _jit_mod = importlib.import_module("pypto_pro.runtime.jit")
-    _torch_mock.npu.get_stream_limit.reset_mock(side_effect=True, return_value=True)
+    # A fresh npu namespace per test: a child mock left specced or with a deleted
+    # attribute by an earlier test would reject the monkeypatch.setattr calls below.
+    _torch_mock.npu = MagicMock()
     _torch_mock.npu.get_stream_limit.side_effect = AssertionError("The native launcher owns resource queries")
     torch_npu = SimpleNamespace(_C=SimpleNamespace(_npu_getCurrentRawStream=MagicMock()))
     monkeypatch.setitem(sys.modules, "torch_npu", torch_npu)
@@ -130,6 +142,7 @@ class _CtypesProxy:
 
 _FAKE_STREAM = MagicMock()
 _FAKE_STREAM._as_parameter_ = 0
+_FAKE_STREAM.device = _mock_device("npu:0")
 _BLOCK_DIM = 8
 
 
@@ -253,14 +266,14 @@ def test_simt_kernel_uses_shared_launch_entry(monkeypatch):
     [(True, False), (False, True), (True, True)],
 )
 def test_aicpu_launch_validates_tensor_arguments(monkeypatch, explicit_stream, same_device, contiguous):
-    device0, device1 = torch.device("npu:0"), torch.device("npu:1")
+    device0, device1 = _mock_device("npu:0"), _mock_device("npu:1")
     default_stream = SimpleNamespace(device=device0, npu_stream=101)
     monkeypatch.setattr(_torch_mock.npu, "current_stream", MagicMock(return_value=default_stream))
     stream_device, other_device = (device1, device0) if explicit_stream else (device0, device1)
     stream = SimpleNamespace(device=stream_device, npu_stream=102) if explicit_stream else None
     tensor = _MockTensor([4], torch.int32)
     held_index = stream_device.index if same_device else other_device.index
-    tensor.device = torch.device(f"npu:{held_index}")
+    tensor.device = _mock_device(f"npu:{held_index}")
     tensor.is_contiguous = lambda: contiguous
 
     run = MagicMock(return_value=0)
@@ -785,6 +798,142 @@ def test_packed_dyn_dim_mismatch_with_unpacked_param(launch):
         launch(specs, args)
 
 
+@pytest.mark.parametrize("simt", [False, True])
+@pytest.mark.parametrize("explicit_stream", [False, True])
+@pytest.mark.parametrize("pointer", [False, True])
+@pytest.mark.parametrize("argument_index", [1, 2])
+@pytest.mark.parametrize("device_name", ["npu:0", "npu:1", "cpu"])
+def test_aicore_launch_validates_tensor_devices(
+    monkeypatch, simt, explicit_stream, pointer, argument_index, device_name
+):
+    default_stream = SimpleNamespace(device=_mock_device("npu:0"), _as_parameter_=101)
+    explicit = SimpleNamespace(device=_mock_device("npu:1"), _as_parameter_=102)
+    current_stream = MagicMock(return_value=default_stream)
+    current_device = MagicMock(return_value=0)
+    raw_stream = MagicMock(return_value=default_stream._as_parameter_)
+    monkeypatch.setattr(sys.modules["torch_npu"]._C, "_npu_getCurrentRawStream", raw_stream)
+    monkeypatch.setattr(_torch_mock.npu, "current_stream", current_stream)
+    monkeypatch.setattr(_torch_mock.npu, "current_device", current_device)
+    stream_arg = explicit if explicit_stream else None
+    stream = explicit if explicit_stream else default_stream
+    lib = _FakeLib()
+    monkeypatch.setattr(_jit, "ctypes", _CtypesProxy(lib))
+    specs = [
+        _ptr_spec(name, DataType.INT32) if pointer else _tensor_spec(name, DataType.INT32, [4])
+        for name in ("src", "out")
+    ]
+    compiled = CompiledKernel(
+        lib_path="<fake>",
+        param_specs=[_scalar_spec("count", DataType.INT32), *specs],
+        simt_kernel=simt,
+    )
+    entry = _build_launch_entry(compiled)
+    launch_config = ((1, 1, 1), (32, 1, 1)) if simt else 1
+    tensors = [_MockTensor([4], torch.int32), _MockTensor([4], torch.int32)]
+    for tensor in tensors:
+        tensor.device = stream.device
+
+    # A valid call followed by changed arguments must still validate a cached entry.
+    entry((4, *tensors), launch_config, stream_arg)
+    assert len(lib.call_kernel.calls) == 1
+    assert lib.call_kernel.calls[0][6 if simt else 1] == stream._as_parameter_
+    changed_tensor = _MockTensor([4], torch.int32)
+    changed_tensor.device = _mock_device(device_name)
+    changed_tensor.data_ptr = MagicMock(return_value=987)
+    tensors[argument_index - 1] = changed_tensor
+    args = (4, *tensors)
+    if changed_tensor.device != stream.device:
+        name = "src" if argument_index == 1 else "out"
+        with pytest.raises(InvalidArgument, match=rf"arg\[{argument_index}\] '{name}': AICore launch requires"):
+            entry(args, launch_config, stream_arg)
+        assert len(lib.call_kernel.calls) == 1
+        changed_tensor.data_ptr.assert_not_called()
+    else:
+        entry(args, launch_config, stream_arg)
+        assert len(lib.call_kernel.calls) == 2
+        changed_tensor.data_ptr.assert_called_once_with()
+
+    if explicit_stream:
+        raw_stream.assert_not_called()
+        current_device.assert_not_called()
+    else:
+        assert [call.args for call in raw_stream.call_args_list] == [(0,), (0,)]
+        assert current_device.call_count == 2
+    current_stream.assert_not_called()
+
+
+def test_aicore_launch_skips_null_tensor_and_scalar(launch):
+    specs = [_tensor_spec("optional", DataType.INT32, [4]), _scalar_spec("count", DataType.INT32)]
+    assert launch(specs, (None, 4)) == [(ctypes.c_void_p, None), (ctypes.c_int32, 4)]
+
+
+def test_aicore_cached_entry_tracks_current_stream_device(monkeypatch):
+    current_device = MagicMock(side_effect=[0, 1, 1, 1, 0])
+    raw_stream = MagicMock(side_effect=[101, 102, 103, 104, 105])
+    make_device = MagicMock(side_effect=_mock_device)
+    c_api = SimpleNamespace(_npu_getCurrentRawStream=raw_stream)
+    monkeypatch.setitem(sys.modules, "torch_npu", SimpleNamespace(_C=c_api))
+    monkeypatch.setattr(_torch_mock.npu, "current_device", current_device)
+    monkeypatch.setattr(_torch_mock, "device", make_device)
+    lib = _FakeLib()
+    monkeypatch.setattr(_jit, "ctypes", _CtypesProxy(lib))
+    compiled = CompiledKernel(lib_path="<fake>", param_specs=[_tensor_spec("src", DataType.INT32, [4])])
+    entry = _build_launch_entry(compiled)
+    tensor = _MockTensor([4], torch.int32)
+
+    entry((tensor,), 1, None)
+    with pytest.raises(InvalidArgument, match="requires tensors on stream device"):
+        entry((tensor,), 1, None)
+    assert len(lib.call_kernel.calls) == 1
+    tensor_on_device1 = _MockTensor([4], torch.int32)
+    tensor_on_device1.device = _mock_device("npu:1")
+    entry((tensor_on_device1,), 1, None)
+    entry((tensor_on_device1,), 1, None)
+    entry((tensor,), 1, None)
+    assert [call[1] for call in lib.call_kernel.calls] == [101, 103, 104, 105]
+    assert [call.args for call in raw_stream.call_args_list] == [(0,), (1,), (1,), (1,), (0,)]
+    assert [call.args for call in make_device.call_args_list] == [("npu", 0), ("npu", 1)]
+
+
+def test_aicore_window_keeps_descriptor_abi(monkeypatch, launch):
+    class Window:
+        @staticmethod
+        def data_ptr():
+            return 0x1234
+
+    impl = importlib.import_module("pypto.pypto_impl")
+    monkeypatch.setattr(impl, "dist", SimpleNamespace(Window=Window), raising=False)
+    specs = [ParamSpec("window", ParamKind.WINDOW, None, None)]
+    assert launch(specs, (Window(),)) == [(ctypes.c_void_p, 0x1234)]
+
+
+def test_aicore_tiling_uses_explicit_stream_device(monkeypatch):
+    @dataclass
+    class Tiling:
+        blocks: int
+
+    stream = SimpleNamespace(device=_mock_device("npu:1"), _as_parameter_=102)
+    tiling_api = importlib.import_module("pypto_pro.language.typing._tiling")
+    check_tiling = MagicMock(wraps=tiling_api.is_tiling_class)
+    monkeypatch.setattr(tiling_api, "is_tiling_class", check_tiling)
+    host_buffer = MagicMock()
+    device_buffer = _MockTensor([8], torch.uint8)
+    device_buffer.device = stream.device
+    host_buffer.to.return_value = device_buffer
+    monkeypatch.setattr(_torch_mock, "frombuffer", MagicMock(return_value=host_buffer))
+    lib = _FakeLib()
+    monkeypatch.setattr(_jit, "ctypes", _CtypesProxy(lib))
+    compiled = CompiledKernel(
+        lib_path="<fake>", param_specs=[ParamSpec("tiling", ParamKind.TILING, None, None)]
+    )
+
+    _build_launch_entry(compiled)((Tiling(1),), 1, stream)
+
+    check_tiling.assert_called_once_with(Tiling)
+    host_buffer.to.assert_called_once_with(stream.device)
+    assert lib.call_kernel.calls == [(1, stream._as_parameter_, device_buffer.data_ptr())]
+
+
 @pytest.mark.parametrize("simt_kernel", [False, True], ids=["simd", "simt"])
 def test_cached_launch_passes_actual_stream_without_python_query(monkeypatch, simt_kernel):
     """Binding and cached launches must use the native topology without consulting Python compile configuration."""
@@ -792,7 +941,10 @@ def test_cached_launch_passes_actual_stream_without_python_query(monkeypatch, si
     monkeypatch.setattr(_jit, "ctypes", _CtypesProxy(lib))
     config_lookup = MagicMock(side_effect=AssertionError("Core usage belongs only in generated C++"))
     monkeypatch.setattr(_jit, "get_jit_compile_config", config_lookup)
-    streams = [SimpleNamespace(_as_parameter_=handle) for handle in (0x1234, 0x5678, 0x9ABC)]
+    streams = [
+        SimpleNamespace(_as_parameter_=handle, device=_mock_device("npu:0"))
+        for handle in (0x1234, 0x5678, 0x9ABC)
+    ]
     current_stream = MagicMock(side_effect=streams[:2])
     current_device = MagicMock(side_effect=[0, 1])
     raw_stream = MagicMock(side_effect=[s._as_parameter_ for s in streams[:2]])
