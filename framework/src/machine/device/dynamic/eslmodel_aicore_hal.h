@@ -29,10 +29,14 @@ public:
     void Init()
     {
         void* eslDriverHandle = dlopen("libnpu_drv.so", RTLD_LAZY | RTLD_NOLOAD);
+        if (eslDriverHandle == nullptr) {
+            return;
+        }
         caReadReg64_ = reinterpret_cast<CaReadReg64Func>(dlsym(eslDriverHandle, "ca_read_reg64"));
         caWriteReg64_ = reinterpret_cast<CaWriteReg64Func>(dlsym(eslDriverHandle, "ca_write_reg64"));
         busDirectRead_ = reinterpret_cast<BusDirectReadFunc>(dlsym(eslDriverHandle, "ca_read_ddr"));
         busDirectWrite_ = reinterpret_cast<BusDirectWriteFunc>(dlsym(eslDriverHandle, "ca_write_ddr"));
+        dlclose(eslDriverHandle);
     }
 
     inline std::pair<int, int> GetSubCoreId(int coreIdx)

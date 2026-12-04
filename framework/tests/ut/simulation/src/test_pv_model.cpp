@@ -14,6 +14,7 @@
  */
 
 #include <fstream>
+#include <stdexcept>
 #include "gtest/gtest.h"
 #include "tilefwk/platform.h"
 #include "cost_model/simulation_pv/PvModelImpl.h"
@@ -74,6 +75,12 @@ TEST(PvModelTest, TestDynFactory)
     npu::tile_fwk::Platform::Instance().GetSoc().SetNPUArch(npu::tile_fwk::NPUArch::DAV_3510);
     pv = CostModel::PvModelFactory::CreateDyn();
     EXPECT_NE(pv, nullptr);
+}
+
+TEST(PvModelTest, TestDynFactoryErrorPaths)
+{
+    EXPECT_THROW(CostModel::PvModelFactory::CreateDyn("/no/such/dir/libnot_exist.so"), std::runtime_error);
+    EXPECT_THROW(CostModel::PvModelFactory::CreateDyn("libc.so.6"), std::runtime_error);
 }
 
 TEST(PvModelTest, TestDynCodegen)

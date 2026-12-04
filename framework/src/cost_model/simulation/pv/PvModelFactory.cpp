@@ -21,7 +21,8 @@ std::shared_ptr<DynPvModel> PvModelFactory::CreateDyn(const std::string& soPath)
 {
     void* handle = dlopen(soPath.c_str(), RTLD_LAZY);
     if (!handle) {
-        throw std::runtime_error("can not load library: ");
+        const char* err = dlerror();
+        throw std::runtime_error("can not load library: " + soPath + (err ? ": " + std::string(err) : ""));
     }
 
     // 获取工厂函数符号
@@ -30,7 +31,9 @@ std::shared_ptr<DynPvModel> PvModelFactory::CreateDyn(const std::string& soPath)
     auto createFunc = (CreateFunc)(dlsym(handle, funcName.c_str()));
     if (createFunc == nullptr) {
         const char* err = dlerror();
-        throw std::runtime_error("can not find symbol: " + funcName + (err ? ": " + std::string(err) : ""));
+        std::string errMsg = "can not find symbol: " + funcName + (err ? ": " + std::string(err) : "");
+        dlclose(handle);
+        throw std::runtime_error(errMsg);
     }
 
     // 创建对象并返回

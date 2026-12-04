@@ -50,31 +50,22 @@ public:
         return hostPtr;
     }
 
-    void Finalize()
-    {
-        if (hostInited) {
-            DestroyMemory();
-        }
-    }
+    void Finalize() { DestroyMemory(); }
 
     ~HostAgentStub() { Finalize(); }
 
 protected:
-    HostAgentStub() { Init(); }
+    HostAgentStub() = default;
 
     void DestroyMemory()
     {
         for (uint8_t* addr : allocatedHostAddr) {
             free(addr);
         }
+        allocatedHostAddr.clear();
     }
 
 private:
-    void Init() { hostInited = true; }
-
-private:
-    bool hostInited{false};
-
     std::vector<uint8_t*> allocatedHostAddr;
 };
 
