@@ -59,6 +59,8 @@ struct MergeInput {
     std::vector<int> subgraphAIVLatency;
     std::vector<int> subgraphAICOpNum;
     std::vector<int> subgraphAIVOpNum;
+    std::vector<int64_t> subgraphUbToL1Bytes;
+    int64_t maxSubgraphUbToL1Bytes{0};
     std::vector<std::set<int>> subGraphInGraph;
     std::vector<std::set<int>> subGraphOutGraph;
     std::vector<std::vector<int>> mergeGroup;
@@ -176,6 +178,8 @@ private:
     // hinge 端点 -> 组内分支集合: 端点(组内或组外)通过 boundary tensor 直连的组内 root 全集
     std::unordered_map<int, std::set<int>> CollectHingeToBranchRoots(const std::vector<int>& actualGroup,
                                                                      const std::unordered_set<int>& mergedRoot);
+    // hinge L1 门: 多路 hinge(扇入/扇出)候选组内 UB->L1 搬运量达到上限时拒绝合并
+    bool IsUbToL1Excessive(int hingeRoot, const std::set<int>& branches);
     // 同环豁免: 分支两两共享 loop-carry 通路(同一 ring 的多链)时非独立并行分支
     bool AreBranchesRingCoupled(const std::set<int>& branches);
     // 规模豁免: 独立分支串行化损失(Σ-max)可被 hinge 规模消化, 或直连 1:N hinge 的

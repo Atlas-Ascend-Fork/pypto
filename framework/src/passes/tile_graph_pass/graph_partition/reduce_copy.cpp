@@ -19,6 +19,8 @@
 #include "passes/pass_log/pass_log.h"
 #include "passes/pass_utils/graph_utils.h"
 #include "passes/tile_graph_pass/data_path/memory_path_utils.h"
+#include "interface/configs/config_manager.h"
+#include "interface/configs/config_manager_ng.h"
 #include "interface/utils/common.h"
 #include <vector>
 #include <numeric>
@@ -45,6 +47,22 @@ constexpr int kAutoMixMaxMergeLatency = 250000;
 // 自动 CV Mix 合图护栏: 合并后子图 AIC/AIV op 数上限(历史默认值), 超限拒绝合并
 constexpr int kMaxSubgraphAICOpNum = 2000;
 constexpr int kMaxSubgraphAIVOpNum = 2240;
+
+// hinge L1 门阈值系数: 多路 hinge(扇入/扇出)合并后, 组内 UB->L1 搬运量达到 L1 容量的该倍数时调度器无法把
+// L1 块全部常驻, 会把 UB->L1 直连改成经 GM 的 spill 并按核数放大占用 workspace, 拒绝合并
+// (经验值: 512KB L1 对应 4MB)。
+constexpr int64_t kUbToL1L1CapacityRatio = 8;
+
+// 合并上限初始化; hinge L1 门仅在配置了 workspace 上限时启用(上限为 0 表示不限制, spill 不会导致编译失败)。
+static void SetMergeLimits(MergeInput& mergeInput)
+{
+    mergeInput.maxLatency = kAutoMixMaxMergeLatency;
+    mergeInput.maxSubgraphAICOpNum = kMaxSubgraphAICOpNum;
+    mergeInput.maxSubgraphAIVOpNum = kMaxSubgraphAIVOpNum;
+    const int64_t maxWorkspaceKb = config::GetRuntimeOption<int64_t>(MAX_WORKSPACE_KB);
+    const int64_t l1Limit = static_cast<int64_t>(Platform::Instance().GetDie().GetMemoryLimit(MemoryType::MEM_L1));
+    mergeInput.maxSubgraphUbToL1Bytes = maxWorkspaceKb > 0 ? l1Limit * kUbToL1L1CapacityRatio : 0;
+}
 
 // 串行损失阈值: 汇聚 sink 合并的串行化损失(Σbranch − max)超过合入 root 总 latency 的
 // 该倍数时, 为省边界通信付出的代价远超 root 可消化的规模, 拒绝合并(经验调优值)。
@@ -93,9 +111,7 @@ Status ReduceCopyMerge::RunOnFunction(Function& function)
     }
     size_t subgraphNumBefore = function.GetTotalSubGraphCount();
     MergeInput mergeInput;
-    mergeInput.maxLatency = kAutoMixMaxMergeLatency;
-    mergeInput.maxSubgraphAICOpNum = kMaxSubgraphAICOpNum;
-    mergeInput.maxSubgraphAIVOpNum = kMaxSubgraphAIVOpNum;
+    SetMergeLimits(mergeInput);
     mergeInput.aivRatio = {1e-6, 1e6};
     APASS_LOG_DEBUG_F(Elements::Operation, "Merge limits: graph=%s maxSubgraphAICOpNum=%d maxSubgraphAIVOpNum=%d.",
                       function.GetMagicName().c_str(), mergeInput.maxSubgraphAICOpNum, mergeInput.maxSubgraphAIVOpNum);
@@ -448,6 +464,31 @@ void ReduceCopyMerge::MarkFeedbackSubgraphs(Function& function, MergeInput& merg
     MarkLoopGroupedCarryPaths(mergeInput, slotList, readers, writers, mergeInput.subgraphLoopPaths);
 }
 
+// 目的: 按子图累计 UB->L1 搬运 op(SLICE/CONTRACT 等, 输入在 UB、输出在 L1)的输出大小,
+// 作为该子图的 L1 常驻需求; 多个输出 tensor 指向同一块底层内存(同一 raw tensor)时只累加一次。
+static void AccumulateUbToL1Bytes(Operation& op, int64_t& ubToL1Bytes, std::unordered_set<int>& l1RawMagics)
+{
+    bool hasUbInput = false;
+    for (auto& operand : op.GetIOperands()) {
+        if (operand != nullptr && operand->GetMemoryTypeOriginal() == MemoryType::MEM_UB) {
+            hasUbInput = true;
+            break;
+        }
+    }
+    if (!hasUbInput) {
+        return;
+    }
+    for (auto& operand : op.GetOOperands()) {
+        if (operand == nullptr || operand->GetMemoryTypeOriginal() != MemoryType::MEM_L1 ||
+            operand->GetRawTensor() == nullptr) {
+            continue;
+        }
+        if (l1RawMagics.insert(operand->GetRawMagic()).second) {
+            ubToL1Bytes += static_cast<int64_t>(operand->MemorySize());
+        }
+    }
+}
+
 Status ReduceCopyMerge::BuildGraph(Function& function, MergeInput& mergeInput)
 {
     int subgraphNum = function.GetTotalSubGraphCount();
@@ -460,6 +501,8 @@ Status ReduceCopyMerge::BuildGraph(Function& function, MergeInput& mergeInput)
     mergeInput.subgraphAICOpNum.resize(subgraphNum, 0);
     mergeInput.subgraphAIVOpNum.clear();
     mergeInput.subgraphAIVOpNum.resize(subgraphNum, 0);
+    mergeInput.subgraphUbToL1Bytes.assign(subgraphNum, 0);
+    std::vector<std::unordered_set<int>> l1RawMagics(subgraphNum);
     mergeInput.subGraphOutGraph.clear();
     mergeInput.subGraphOutGraph.resize(subgraphNum);
     mergeInput.subGraphInGraph.clear();
@@ -478,6 +521,7 @@ Status ReduceCopyMerge::BuildGraph(Function& function, MergeInput& mergeInput)
             mergeInput.subgraphAIVOpNum[src] += 1;
             mergeInput.subgraphAIVLatency[src] += opLatency;
         }
+        AccumulateUbToL1Bytes(op, mergeInput.subgraphUbToL1Bytes[src], l1RawMagics[src]);
         for (auto& consumer : op.ConsumerOps()) {
             int dst = consumer->GetSubgraphID();
             if (src != dst) {
@@ -1535,6 +1579,30 @@ std::unordered_map<int, std::set<int>> MixGraphMerger::CollectHingeToBranchRoots
     return hingeToBranchRoots;
 }
 
+bool MixGraphMerger::IsUbToL1Excessive(int hingeRoot, const std::set<int>& branches)
+{
+    if (mInput.maxSubgraphUbToL1Bytes <= 0 ||
+        mInput.subgraphUbToL1Bytes.size() != static_cast<size_t>(mInput.numSubgraph)) {
+        return false;
+    }
+    int64_t totalUbToL1 = 0;
+    for (int i = 0; i < mInput.numSubgraph; ++i) {
+        const int root = FindParent(i);
+        if (root == hingeRoot || branches.count(root) > 0) {
+            totalUbToL1 += mInput.subgraphUbToL1Bytes[i];
+        }
+    }
+    if (totalUbToL1 < mInput.maxSubgraphUbToL1Bytes) {
+        return false;
+    }
+    APASS_LOG_DEBUG_F(Elements::Operation,
+                      "Structural merge skipped: hinge root %d with %zu branches, ubToL1=%lld bytes reaches "
+                      "maxSubgraphUbToL1Bytes=%lld bytes.",
+                      hingeRoot, branches.size(), static_cast<long long>(totalUbToL1),
+                      static_cast<long long>(mInput.maxSubgraphUbToL1Bytes));
+    return true;
+}
+
 bool MixGraphMerger::AreBranchesRingCoupled(const std::set<int>& branches)
 {
     if (mRootLoopPaths.empty()) {
@@ -1632,6 +1700,9 @@ bool MixGraphMerger::CheckStructuralHingeBenefit(const std::vector<int>& actualG
         }
         if (hasDependentPair) {
             continue;
+        }
+        if (IsUbToL1Excessive(kv.first, kv.second)) {
+            return false;
         }
         if (IsHingeSerialLossAbsorbable(kv.first, kv.second, pattern)) {
             continue;
