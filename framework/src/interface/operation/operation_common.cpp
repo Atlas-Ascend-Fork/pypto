@@ -516,7 +516,10 @@ Operation& AddNanSmallOperation(Function& function, Opcode code, LogicalTensors 
     const bool pairArg = code == Opcode::OP_PAIRARGMAX || code == Opcode::OP_PAIRARGMIN;
     if ((!propagateArgNan && !IgnoreNanForCurrentTileOp()) || (!pairArg && !IsFloat(inputs[0]->Datatype())))
         return function.AddOperation(code, inputs, outputs);
-    const auto scratchBytes = NanSmallScratchBytes(outputs[0], pairArg, finalize && preferSignedZero);
+    const auto arch = Platform::Instance().GetSoc().GetNPUArch();
+    const bool guardMergedValue = preferSignedZero &&
+                                  (finalize || (arch != NPUArch::DAV_3510 && arch != NPUArch::DAV_9201));
+    const auto scratchBytes = NanSmallScratchBytes(outputs[0], pairArg, guardMergedValue);
     auto tmp = MakeNanScratch(function, outputs[0]->shape.size(), scratchBytes);
     outputs.push_back(tmp);
     auto& result = function.AddOperation(code, inputs, outputs);

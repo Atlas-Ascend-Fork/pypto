@@ -1859,8 +1859,16 @@ TEST_F(TestNanWorkspaceGraph, IgnoreNanArgAppliesOffsetsAndFinalizesOnlyAtRoot)
     }
 }
 
-TEST_F(TestNanWorkspaceGraph, PropagatingArgReductionSplitsBf16AndGuardsFinalMerge)
+TEST_F(TestNanWorkspaceGraph, PropagatingArgReductionSplitsBf16AndGuardsShortMerges)
 {
+    auto& soc = Platform::Instance().GetSoc();
+    struct ArchGuard {
+        decltype(soc)& target;
+        NPUArch previous;
+        ~ArchGuard() { target.SetNPUArch(previous); }
+    } archGuard{soc, soc.GetNPUArch()};
+    soc.SetNPUArch(NPUArch::DAV_2201);
+
     for (const int64_t axis : {0, 1}) {
         SCOPED_TRACE(axis);
         function->ResetOperations();
@@ -1897,7 +1905,7 @@ TEST_F(TestNanWorkspaceGraph, PropagatingArgReductionSplitsBf16AndGuardsFinalMer
             }
         }
         EXPECT_EQ(offsets, (axis == 0 ? std::vector<int64_t>{0, 2} : std::vector<int64_t>{0, 32, 64}));
-        EXPECT_EQ(mergeScratch, (axis == 0 ? std::vector<int64_t>{1376} : std::vector<int64_t>{288, 512}));
+        EXPECT_EQ(mergeScratch, (axis == 0 ? std::vector<int64_t>{1376} : std::vector<int64_t>{512, 512}));
     }
 }
 

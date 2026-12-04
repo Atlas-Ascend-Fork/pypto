@@ -53,9 +53,9 @@ TILEOP void NanPairArgTile(V& value, I& index, A& a, AI& ai, B& b, BI& bi, T& tm
     constexpr size_t rowBytes = W * sizeof(int32_t);
     constexpr size_t indexBytes = H * rowBytes;
     static_assert(!PreferSignedZero || PropagateNan, "Signed-zero preference requires NaN propagation");
-    // The final value has no consumer to request rowPad. For a short row,
-    // compute it in the index scratch and leave a full repeat accessible.
-    constexpr bool GuardMerged = Finalize && PreferSignedZero && rowBytes < 256;
+    // TCMP reads the merged output inside this operation.
+    // Keep a full repeat accessible in scratch for the comparison.
+    constexpr bool GuardMerged = PreferSignedZero && rowBytes < 256;
     constexpr size_t mergedGuard = GuardMerged ? 256 - rowBytes : 0;
     constexpr size_t selectorOffset = maskBytes + indexBytes + mergedGuard;
     constexpr size_t compareOffset = selectorOffset + 32;
@@ -97,6 +97,14 @@ TILEOP void NanPairArgTile(V& value, I& index, A& a, AI& ai, B& b, BI& bi, T& tm
             else
                 pto::TMIN(merged, a, b);
             SyncV();
+            if constexpr (!Finalize) {
+                if constexpr (Max) {
+                    pto::TMAX(value, a, b);
+                } else {
+                    pto::TMIN(value, a, b);
+                }
+                SyncV();
+            }
             CompareArgValueBits(mask, a, merged);
         } else {
             if constexpr (Max)
