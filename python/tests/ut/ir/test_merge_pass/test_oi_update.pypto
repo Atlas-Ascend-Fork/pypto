@@ -1,66 +1,62 @@
 function foo incast(v0_logical_tensor %a@0 #dtype(float) #dynvalidshape([32, 32]) #offset([0, 0]) #shape([32, 32]), v0_logical_tensor %b@1 #dtype(float) #dynvalidshape([32, 32]) #offset([0, 0]) #shape([32, 32])) outcast() #entry(false) #type(Opaque) {
-    v0_logical_tensor %b_24@14 #dtype(float) #dynvalidshape([32, 32]) #offset([0, 0]) #shape([32, 32]) = for %loop_idx_10 inrange 0, 10, 1 iter { v0_logical_tensor %b_1@1 #dtype(float) #dynvalidshape([32, 32]) #offset([0, 0]) #shape([32, 32]) = %b@1; } #_config_scope(Unsupported) #_loop_conds([v0ge(loop_idx_10, 0), v0lt(loop_idx_10, 10)]) #parallel(false) #submit_before_loop(false) #unroll_times(1) {
-        v0_logical_tensor %b_22@14 #dtype(float) #dynvalidshape([32, 32]) #offset([0, 0]) #shape([32, 32]) = for %loop_idx_16 inrange 0, 10, 1 iter { v0_logical_tensor %b_3@1 #dtype(float) #dynvalidshape([32, 32]) #offset([0, 0]) #shape([32, 32]) = %b_1@1; } #_config_scope(Unsupported) #_loop_conds([v0ge(loop_idx_16, 0), v0lt(loop_idx_16, 10)]) #parallel(false) #submit_before_loop(false) #unroll_times(1) {
+    v0_logical_tensor %b_24@11 #dtype(float) #dynvalidshape([32, 32]) #offset([0, 0]) #shape([32, 32]) = for %loop_idx_10 inrange 0, 10, 1 iter { v0_logical_tensor %b_1@1 #dtype(float) #dynvalidshape([32, 32]) #offset([0, 0]) #shape([32, 32]) = %b@1; } #_config_scope(Unsupported) #_loop_conds([v0ge(loop_idx_10, 0), v0lt(loop_idx_10, 10)]) #parallel(false) #submit_before_loop(false) #unroll_times(1) {
+        v0_logical_tensor %b_22@11 #dtype(float) #dynvalidshape([32, 32]) #offset([0, 0]) #shape([32, 32]) = for %loop_idx_16 inrange 0, 10, 1 iter { v0_logical_tensor %b_3@1 #dtype(float) #dynvalidshape([32, 32]) #offset([0, 0]) #shape([32, 32]) = %b_1@1; } #_config_scope(Unsupported) #_loop_conds([v0ge(loop_idx_16, 0), v0lt(loop_idx_16, 10)]) #parallel(false) #submit_before_loop(false) #unroll_times(1) {
             v0_logical_tensor %oi_update_1@2 #dtype(float) #dynvalidshape([32, 32]) #offset([0, 0]) #shape([32, 32]) = TENSOR_ALLOC() token();
-            v0_logical_tensor %b_13@10 #dtype(float) #dynvalidshape([32, 32]) #offset([0, 0]) #shape([32, 32]), v0_logical_tensor %oi_update_13@7 #dtype(float) #dynvalidshape([32, 32]) #offset([0, 0]) #shape([32, 32]) = for %loop_idx_34 inrange 0, v0mul(v0div(v0sub(n, 0), 2), 2), 2 iter { v0_logical_tensor %b_5@1 #dtype(float) #dynvalidshape([32, 32]) #offset([0, 0]) #shape([32, 32]) = %b_3@1; v0_logical_tensor %oi_update_3@2 #dtype(float) #dynvalidshape([32, 32]) #offset([0, 0]) #shape([32, 32]) = %oi_update_1@2; } #_config_scope(Unsupported) #_loop_conds([v0ge(loop_idx_34, 0), v0lt(v0add(loop_idx_34, 1), n)]) #parallel(false) #submit_before_loop(false) #unroll_times(2) {
-                v0_logical_tensor %oi_update_27@15 #dtype(float) #dynvalidshape([32, 32]) #offset([0, 0]) #shape([32, 32]), v0_logical_tensor %b_26@16 #dtype(float) #dynvalidshape([32, 32]) #offset([0, 0]) #shape([32, 32]) = if v0eq(loop_idx_34, 0) then {
-                    v0_logical_tensor %oi_update_31@18 #dtype(float) #dynvalidshape([32, 32]) #offset([0, 0]) #shape([32, 32]), v0_logical_tensor %b_11@10 #dtype(float) #dynvalidshape([32, 32]) #offset([0, 0]) #shape([32, 32]) = if v0le(n, v0add(loop_idx_34, 2)) then {
+            v0_logical_tensor %b_13@8 #dtype(float) #dynvalidshape([32, 32]) #offset([0, 0]) #shape([32, 32]), v0_logical_tensor %oi_update_13@6 #dtype(float) #dynvalidshape([32, 32]) #offset([0, 0]) #shape([32, 32]) = for %loop_idx_34 inrange 0, v0mul(v0div(v0sub(n, 0), 2), 2), 2 iter { v0_logical_tensor %b_5@1 #dtype(float) #dynvalidshape([32, 32]) #offset([0, 0]) #shape([32, 32]) = %b_3@1; v0_logical_tensor %oi_update_3@2 #dtype(float) #dynvalidshape([32, 32]) #offset([0, 0]) #shape([32, 32]) = %oi_update_1@2; } #_config_scope(Unsupported) #_loop_conds([v0ge(loop_idx_34, 0), v0lt(v0add(loop_idx_34, 1), n)]) #parallel(false) #submit_before_loop(false) #unroll_times(2) {
+                v0_logical_tensor %oi_update_27@12 #dtype(float) #dynvalidshape([32, 32]) #offset([0, 0]) #shape([32, 32]), v0_logical_tensor %b_26@13 #dtype(float) #dynvalidshape([32, 32]) #offset([0, 0]) #shape([32, 32]) = if v0eq(loop_idx_34, 0) then {
+                    v0_logical_tensor %oi_update_31@15 #dtype(float) #dynvalidshape([32, 32]) #offset([0, 0]) #shape([32, 32]), v0_logical_tensor %b_11@8 #dtype(float) #dynvalidshape([32, 32]) #offset([0, 0]) #shape([32, 32]) = if v0le(n, v0add(loop_idx_34, 2)) then {
                         v0_logical_tensor %oi_update_4@3 #dtype(float) #dynvalidshape([32, 32]) #offset([0, 0]) #shape([32, 32]) = !10000 ADDS(%a@0) token() #SCALAR(v0elem(float, 1));
-                        v0_logical_tensor %oi_update_9@8 #dtype(float) #dynvalidshape([32, 32]) #offset([0, 0]) #shape([32, 32]) = !10013 SUBS(%oi_update_4@3) token() #SCALAR(v0elem(float, 1));
-                        v0_logical_tensor %6@9 #dtype(float) #dynvalidshape([32, 32]) #offset([0, 0]) #shape([32, 32]) = !10012 DIVS(%oi_update_9@8) token() #SCALAR(v0elem(float, 2)) #precision_type(1);
-                        v0_logical_tensor %b_9@10 #dtype(float) #dynvalidshape([32, 32]) #offset([0, 0]) #shape([32, 32]) = !10007 FLOOR(%6@9) token();
-                        yield %oi_update_9@8, %b_9@10;
+                        v0_logical_tensor %oi_update_9@7 #dtype(float) #dynvalidshape([32, 32]) #offset([0, 0]) #shape([32, 32]) = !10010 SUBS(%oi_update_4@3) token() #SCALAR(v0elem(float, 1));
+                        v0_logical_tensor %b_9@8 #dtype(float) #dynvalidshape([32, 32]) #offset([0, 0]) #shape([32, 32]) = !10009 FLOORDIVS(%oi_update_9@7) token() #SCALAR(v0elem(float, 2));
+                        yield %oi_update_9@7, %b_9@8;
                     } else {
-                        v0_logical_tensor %oi_update_33@19 #dtype(float) #dynvalidshape([32, 32]) #offset([0, 0]) #shape([32, 32]) = !10015 ADDS(%a@0) token() #SCALAR(v0elem(float, 1));
-                        v0_logical_tensor %oi_update_35@20 #dtype(float) #dynvalidshape([32, 32]) #offset([0, 0]) #shape([32, 32]) = !10016 SUBS(%oi_update_33@19) token() #SCALAR(v0elem(float, 1));
-                        yield %oi_update_35@20, %b_5@1;
+                        v0_logical_tensor %oi_update_33@16 #dtype(float) #dynvalidshape([32, 32]) #offset([0, 0]) #shape([32, 32]) = !10012 ADDS(%a@0) token() #SCALAR(v0elem(float, 1));
+                        v0_logical_tensor %oi_update_35@17 #dtype(float) #dynvalidshape([32, 32]) #offset([0, 0]) #shape([32, 32]) = !10013 SUBS(%oi_update_33@16) token() #SCALAR(v0elem(float, 1));
+                        yield %oi_update_35@17, %b_5@1;
                     }
-                    yield %oi_update_31@18, %b_11@10;
+                    yield %oi_update_31@15, %b_11@8;
                 } else {
-                    v0_logical_tensor %oi_update_39@22 #dtype(float) #dynvalidshape([32, 32]) #offset([0, 0]) #shape([32, 32]), v0_logical_tensor %b_28@26 #dtype(float) #dynvalidshape([32, 32]) #offset([0, 0]) #shape([32, 32]) = if v0le(n, v0add(loop_idx_34, 2)) then {
+                    v0_logical_tensor %oi_update_39@19 #dtype(float) #dynvalidshape([32, 32]) #offset([0, 0]) #shape([32, 32]), v0_logical_tensor %b_28@22 #dtype(float) #dynvalidshape([32, 32]) #offset([0, 0]) #shape([32, 32]) = if v0le(n, v0add(loop_idx_34, 2)) then {
                         v0_logical_tensor %oi_update_5@4 #dtype(float) #dynvalidshape([32, 32]) #offset([0, 0]) #shape([32, 32]) = !10001 SUBS(%oi_update_3@2) token() #SCALAR(v0elem(float, 1));
-                        v0_logical_tensor %oi_update_45@28 #dtype(float) #dynvalidshape([32, 32]) #offset([0, 0]) #shape([32, 32]) = !10019 SUBS(%oi_update_5@4) token() #SCALAR(v0elem(float, 1));
-                        v0_logical_tensor %6_0@25 #dtype(float) #dynvalidshape([32, 32]) #offset([0, 0]) #shape([32, 32]) = !10020 DIVS(%oi_update_45@28) token() #SCALAR(v0elem(float, 2)) #precision_type(1);
-                        v0_logical_tensor %b_30@27 #dtype(float) #dynvalidshape([32, 32]) #offset([0, 0]) #shape([32, 32]) = !10021 FLOOR(%6_0@25) token();
-                        yield %oi_update_45@28, %b_30@27;
+                        v0_logical_tensor %oi_update_45@24 #dtype(float) #dynvalidshape([32, 32]) #offset([0, 0]) #shape([32, 32]) = !10016 SUBS(%oi_update_5@4) token() #SCALAR(v0elem(float, 1));
+                        v0_logical_tensor %b_30@23 #dtype(float) #dynvalidshape([32, 32]) #offset([0, 0]) #shape([32, 32]) = !10017 FLOORDIVS(%oi_update_45@24) token() #SCALAR(v0elem(float, 2));
+                        yield %oi_update_45@24, %b_30@23;
                     } else {
-                        v0_logical_tensor %oi_update_41@23 #dtype(float) #dynvalidshape([32, 32]) #offset([0, 0]) #shape([32, 32]) = !10017 SUBS(%oi_update_3@2) token() #SCALAR(v0elem(float, 1));
-                        v0_logical_tensor %oi_update_43@24 #dtype(float) #dynvalidshape([32, 32]) #offset([0, 0]) #shape([32, 32]) = !10018 SUBS(%oi_update_41@23) token() #SCALAR(v0elem(float, 1));
-                        yield %oi_update_43@24, %b_5@1;
+                        v0_logical_tensor %oi_update_41@20 #dtype(float) #dynvalidshape([32, 32]) #offset([0, 0]) #shape([32, 32]) = !10014 SUBS(%oi_update_3@2) token() #SCALAR(v0elem(float, 1));
+                        v0_logical_tensor %oi_update_43@21 #dtype(float) #dynvalidshape([32, 32]) #offset([0, 0]) #shape([32, 32]) = !10015 SUBS(%oi_update_41@20) token() #SCALAR(v0elem(float, 1));
+                        yield %oi_update_43@21, %b_5@1;
                     }
-                    yield %oi_update_39@22, %b_28@26;
+                    yield %oi_update_39@19, %b_28@22;
                 }
-                continue %b_26@16, %oi_update_27@15;
+                continue %b_26@13, %oi_update_27@12;
             }
-            v0_logical_tensor %b_20@14 #dtype(float) #dynvalidshape([32, 32]) #offset([0, 0]) #shape([32, 32]), v0_logical_tensor %oi_update_21@11 #dtype(float) #dynvalidshape([32, 32]) #offset([0, 0]) #shape([32, 32]) = for %loop_idx_34_0 inrange v0mul(v0div(v0sub(n, 0), 2), 2), %n, 1 iter { v0_logical_tensor %b_15@10 #dtype(float) #dynvalidshape([32, 32]) #offset([0, 0]) #shape([32, 32]) = %b_13@10; v0_logical_tensor %oi_update_15@7 #dtype(float) #dynvalidshape([32, 32]) #offset([0, 0]) #shape([32, 32]) = %oi_update_13@7; } #_config_scope(Unsupported) #_loop_conds([v0ge(loop_idx_34_0, 0), v0lt(loop_idx_34_0, n)]) #parallel(false) #submit_before_loop(false) #unroll_times(1) {
-                v0_logical_tensor %oi_update_19@11 #dtype(float) #dynvalidshape([32, 32]) #offset([0, 0]) #shape([32, 32]), v0_logical_tensor %b_32@29 #dtype(float) #dynvalidshape([32, 32]) #offset([0, 0]) #shape([32, 32]) = if v0eq(loop_idx_34_0, 0) then {
-                    v0_logical_tensor %oi_update_47@30 #dtype(float) #dynvalidshape([32, 32]) #offset([0, 0]) #shape([32, 32]), v0_logical_tensor %b_18@14 #dtype(float) #dynvalidshape([32, 32]) #offset([0, 0]) #shape([32, 32]) = if v0le(n, v0add(loop_idx_34_0, 1)) then {
-                        v0_logical_tensor %oi_update_16@11 #dtype(float) #dynvalidshape([32, 32]) #offset([0, 0]) #shape([32, 32]) = !10008 ADDS(%a@0) token() #SCALAR(v0elem(float, 1));
-                        v0_logical_tensor %10@13 #dtype(float) #dynvalidshape([32, 32]) #offset([0, 0]) #shape([32, 32]) = !10022 DIVS(%oi_update_16@11) token() #SCALAR(v0elem(float, 2)) #precision_type(1);
-                        v0_logical_tensor %b_16@14 #dtype(float) #dynvalidshape([32, 32]) #offset([0, 0]) #shape([32, 32]) = !10011 FLOOR(%10@13) token();
-                        yield %oi_update_16@11, %b_16@14;
+            v0_logical_tensor %b_20@11 #dtype(float) #dynvalidshape([32, 32]) #offset([0, 0]) #shape([32, 32]), v0_logical_tensor %oi_update_21@9 #dtype(float) #dynvalidshape([32, 32]) #offset([0, 0]) #shape([32, 32]) = for %loop_idx_34_0 inrange v0mul(v0div(v0sub(n, 0), 2), 2), %n, 1 iter { v0_logical_tensor %b_15@8 #dtype(float) #dynvalidshape([32, 32]) #offset([0, 0]) #shape([32, 32]) = %b_13@8; v0_logical_tensor %oi_update_15@6 #dtype(float) #dynvalidshape([32, 32]) #offset([0, 0]) #shape([32, 32]) = %oi_update_13@6; } #_config_scope(Unsupported) #_loop_conds([v0ge(loop_idx_34_0, 0), v0lt(loop_idx_34_0, n)]) #parallel(false) #submit_before_loop(false) #unroll_times(1) {
+                v0_logical_tensor %oi_update_19@9 #dtype(float) #dynvalidshape([32, 32]) #offset([0, 0]) #shape([32, 32]), v0_logical_tensor %b_32@25 #dtype(float) #dynvalidshape([32, 32]) #offset([0, 0]) #shape([32, 32]) = if v0eq(loop_idx_34_0, 0) then {
+                    v0_logical_tensor %oi_update_47@26 #dtype(float) #dynvalidshape([32, 32]) #offset([0, 0]) #shape([32, 32]), v0_logical_tensor %b_18@11 #dtype(float) #dynvalidshape([32, 32]) #offset([0, 0]) #shape([32, 32]) = if v0le(n, v0add(loop_idx_34_0, 1)) then {
+                        v0_logical_tensor %oi_update_16@9 #dtype(float) #dynvalidshape([32, 32]) #offset([0, 0]) #shape([32, 32]) = !10006 ADDS(%a@0) token() #SCALAR(v0elem(float, 1));
+                        v0_logical_tensor %b_16@11 #dtype(float) #dynvalidshape([32, 32]) #offset([0, 0]) #shape([32, 32]) = !10018 FLOORDIVS(%oi_update_16@9) token() #SCALAR(v0elem(float, 2));
+                        yield %oi_update_16@9, %b_16@11;
                     } else {
-                        v0_logical_tensor %oi_update_49@31 #dtype(float) #dynvalidshape([32, 32]) #offset([0, 0]) #shape([32, 32]) = !10024 ADDS(%a@0) token() #SCALAR(v0elem(float, 1));
-                        yield %oi_update_49@31, %b_15@10;
+                        v0_logical_tensor %oi_update_49@27 #dtype(float) #dynvalidshape([32, 32]) #offset([0, 0]) #shape([32, 32]) = !10020 ADDS(%a@0) token() #SCALAR(v0elem(float, 1));
+                        yield %oi_update_49@27, %b_15@8;
                     }
-                    yield %oi_update_47@30, %b_18@14;
+                    yield %oi_update_47@26, %b_18@11;
                 } else {
-                    v0_logical_tensor %oi_update_51@32 #dtype(float) #dynvalidshape([32, 32]) #offset([0, 0]) #shape([32, 32]), v0_logical_tensor %b_36@36 #dtype(float) #dynvalidshape([32, 32]) #offset([0, 0]) #shape([32, 32]) = if v0le(n, v0add(loop_idx_34_0, 1)) then {
-                        v0_logical_tensor %oi_update_17@12 #dtype(float) #dynvalidshape([32, 32]) #offset([0, 0]) #shape([32, 32]) = !10009 SUBS(%oi_update_15@7) token() #SCALAR(v0elem(float, 1));
-                        v0_logical_tensor %10_0@34 #dtype(float) #dynvalidshape([32, 32]) #offset([0, 0]) #shape([32, 32]) = !10026 DIVS(%oi_update_17@12) token() #SCALAR(v0elem(float, 2)) #precision_type(1);
-                        v0_logical_tensor %b_34@35 #dtype(float) #dynvalidshape([32, 32]) #offset([0, 0]) #shape([32, 32]) = !10027 FLOOR(%10_0@34) token();
-                        yield %oi_update_17@12, %b_34@35;
+                    v0_logical_tensor %oi_update_51@28 #dtype(float) #dynvalidshape([32, 32]) #offset([0, 0]) #shape([32, 32]), v0_logical_tensor %b_36@31 #dtype(float) #dynvalidshape([32, 32]) #offset([0, 0]) #shape([32, 32]) = if v0le(n, v0add(loop_idx_34_0, 1)) then {
+                        v0_logical_tensor %oi_update_17@10 #dtype(float) #dynvalidshape([32, 32]) #offset([0, 0]) #shape([32, 32]) = !10007 SUBS(%oi_update_15@6) token() #SCALAR(v0elem(float, 1));
+                        v0_logical_tensor %b_34@30 #dtype(float) #dynvalidshape([32, 32]) #offset([0, 0]) #shape([32, 32]) = !10022 FLOORDIVS(%oi_update_17@10) token() #SCALAR(v0elem(float, 2));
+                        yield %oi_update_17@10, %b_34@30;
                     } else {
-                        v0_logical_tensor %oi_update_53@33 #dtype(float) #dynvalidshape([32, 32]) #offset([0, 0]) #shape([32, 32]) = !10025 SUBS(%oi_update_15@7) token() #SCALAR(v0elem(float, 1));
-                        yield %oi_update_53@33, %b_15@10;
+                        v0_logical_tensor %oi_update_53@29 #dtype(float) #dynvalidshape([32, 32]) #offset([0, 0]) #shape([32, 32]) = !10021 SUBS(%oi_update_15@6) token() #SCALAR(v0elem(float, 1));
+                        yield %oi_update_53@29, %b_15@8;
                     }
-                    yield %oi_update_51@32, %b_36@36;
+                    yield %oi_update_51@28, %b_36@31;
                 }
-                continue %b_32@29, %oi_update_19@11;
+                continue %b_32@25, %oi_update_19@9;
             }
-            continue %b_20@14;
+            continue %b_20@11;
         }
-        continue %b_22@14;
+        continue %b_22@11;
     }
-    return %a@0, %b_24@14;
+    return %a@0, %b_24@11;
 }

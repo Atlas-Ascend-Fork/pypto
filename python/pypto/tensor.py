@@ -411,7 +411,7 @@ class Tensor:
 
     @source_location
     def __floordiv__(self, other: 'Tensor | int | float') -> 'Tensor':
-        return pypto.floor(pypto.div(self, other))
+        return pypto.floor_div(self, other)
 
     @source_location
     def __divmod__(self, other: 'Tensor') -> 'Tuple[Tensor, Tensor]':

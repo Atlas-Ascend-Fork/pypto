@@ -113,6 +113,33 @@ def test_tensor_subs_tensor_element():
     assert c.dtype == dtype
 
 
+def test_tensor_floordiv_tensor_keeps_integer_dtype():
+    dtype = pypto.DT_INT32
+    shape = [8, 8]
+    a = pypto.tensor(shape, dtype, "tensor_a")
+    b = pypto.tensor(shape, dtype, "tensor_b")
+
+    with pypto.function("FLOORDIV", a, b):
+        pypto.set_vec_tile_shapes(8, 8)
+        c = a // b
+
+    assert c.shape == shape
+    assert c.dtype == dtype
+
+
+def test_tensor_floordiv_scalar_keeps_integer_dtype():
+    dtype = pypto.DT_INT32
+    shape = [8, 8]
+    a = pypto.tensor(shape, dtype, "tensor_a")
+
+    with pypto.function("FLOORDIVS", a):
+        pypto.set_vec_tile_shapes(8, 8)
+        c = a // 3
+
+    assert c.shape == shape
+    assert c.dtype == dtype
+
+
 def test_tensor_nz_format():
     a = pypto.from_torch(torch.randn((64, 64)), "a", tensor_format=pypto.TileOpFormat.TILEOP_NZ)
     assert a.format == pypto.TileOpFormat.TILEOP_NZ
