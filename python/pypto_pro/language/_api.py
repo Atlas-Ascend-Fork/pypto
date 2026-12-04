@@ -645,14 +645,24 @@ def relu(out: Tile, src: Tile) -> None:
 
 @_api_decl
 def fillpad(out: Tile, src: Tile, *, mode: FillPadMode = FillPadMode.NORMAL) -> None:
-    """Fill padding region of a Tile.
+    """Copy the valid region of ``src`` and fill the remaining region of ``out``.
 
     Args:
-        out: Destination Tile.
-        src: Source Tile.
-        mode: Fill mode — ``pl.FillPadMode.NORMAL`` (default, dst and src same shape),
-            ``pl.FillPadMode.EXPAND`` (dst larger than src, expand fill),
-            ``pl.FillPadMode.INPLACE`` (dst and src share the same address).
+        out: Destination Tile. For a UB Tile, its ``pad`` must not be
+            ``pl.TilePad.null``.
+        src: Source Tile. Its element bit width must match ``out``.
+        mode: Fill mode — ``pl.FillPadMode.NORMAL`` (default; same physical
+            shape), ``pl.FillPadMode.EXPAND`` (each destination physical
+            dimension is at least the corresponding source dimension), or
+            ``pl.FillPadMode.INPLACE`` (same shape and backing address).
+
+    UB Tiles must be rank-2 and use 4-, 8-, 16-, or 32-bit elements. The
+    caller must ensure that source valid rows do not exceed destination valid
+    rows, destination valid rows do not exceed its physical rows, and source
+    valid columns do not exceed destination physical columns.
+    L1 Tiles support only ``NORMAL`` mode and must have matching NZ-layout
+    Tile types with ``pl.TilePad.null`` or ``pl.TilePad.zero``. Only ``out`` is
+    zero-padded in place; data is not copied from ``src``.
     """
 
 

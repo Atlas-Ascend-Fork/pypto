@@ -10,9 +10,7 @@
 
 /**
  * @file block_ops/out_memory.cpp
- * \brief Block memory operations with explicit output tiles: load, store, move, ub_copy, full, fillpad,
- *
- * fillpad_inplace, fillpad_expand.
+ * \brief Block memory operations with explicit output tiles: load, store, move, ub_copy, fillpad.
  *
  * Each block explicit-output op receives the pre-allocated output buffer as its first argument.
  * Operations that write to existing tiles return NoneType.
@@ -32,10 +30,8 @@
 #include "ir/expr.h"
 #include "ir/kind_traits.h"
 #include "ir/memref.h"
-#include "ir/op/op_common.h"
 #include "ir/op_attr_types.h"
 #include "ir/op_registry.h"
-#include "ir/transforms/structural_comparison.h"
 #include "ir/type.h"
 #include "ir/type_inference.h"
 #include "pypto_pro/error.h"
@@ -43,90 +39,6 @@
 namespace pypto {
 namespace ir {
 using npu::tile_fwk::ExternalError;
-
-// ---------------------------------------------------------------------------
-// Common helpers
-// ---------------------------------------------------------------------------
-
-static TypePtr DeduceBlockOutFillPadType([[maybe_unused]] const std::vector<ExprPtr>& args,
-                                         [[maybe_unused]] const std::vector<std::pair<std::string, std::any>>& kwargs,
-                                         const std::string& opName, FillPadMode mode)
-{
-    auto resultType = DeduceBlockOutType(args, kwargs, opName, 2);
-    CheckTileArg(args, 0, opName, {MemorySpace::Vec, MemorySpace::Mat});
-    CheckTileArg(args, 1, opName, {MemorySpace::Vec, MemorySpace::Mat});
-
-    auto outType = As<TileType>(args[0]->GetType());
-    auto srcType = As<TileType>(args[1]->GetType());
-    PRO_IR_CHECK(ExternalError::INVALID_VAL, outType->hardwareInfo_.has_value())
-        << opName << ": out tile must carry hardware_info metadata";
-
-    MemorySpace outSpace = (*outType->memref_)->memorySpace_;
-    MemorySpace srcSpace = (*srcType->memref_)->memorySpace_;
-    PRO_IR_CHECK(ExternalError::INVALID_OPERATION, outSpace == srcSpace)
-        << opName << ": src must live in the same memory space as out, but got src=" << MemorySpaceToString(srcSpace)
-        << ", out=" << MemorySpaceToString(outSpace);
-    PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, outSpace != MemorySpace::Mat || mode == FillPadMode::NORMAL)
-        << opName << ": Mat (L1) tiles only support NORMAL mode";
-
-    HardwareInfo hw = outType->hardwareInfo_.value();
-    int padValue = static_cast<int>(hw.pad);
-    PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT,
-                 padValue >= static_cast<int>(TilePad::null) && padValue <= static_cast<int>(TilePad::min))
-        << opName << ": out.hardware_info.pad must be one of TilePad.null/zero/max/min, but got " << padValue;
-    if (outSpace == MemorySpace::Mat) {
-        PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT,
-                     hw.convLayout < 0 && hw.blayout == TileLayout::col_major && hw.slayout == TileLayout::row_major)
-            << opName << ": Mat (L1) tiles must use NZ layout, but got conv_layout=" << hw.convLayout
-            << ", blayout=" << static_cast<int>(hw.blayout) << ", slayout=" << static_cast<int>(hw.slayout);
-        // The L1 path fills zero for both TilePad.null and TilePad.zero and has
-        // no way to express max/min.
-        PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, hw.pad == TilePad::null || hw.pad == TilePad::zero)
-            << opName << ": out.hardware_info.pad must be TilePad.null or TilePad.zero for a Mat (L1) tile"
-            << ", but got " << padValue;
-    } else {
-        PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, padValue != static_cast<int>(TilePad::null))
-            << opName << ": out.hardware_info.pad must not be TilePad.null";
-    }
-
-    if (mode == FillPadMode::INPLACE) {
-        PRO_IR_CHECK(ExternalError::INVALID_OPERATION,
-                     structural_equal((*srcType->memref_)->addr_, (*outType->memref_)->addr_))
-            << opName << ": src and out must share backing storage";
-    }
-
-    if (outSpace == MemorySpace::Vec && mode != FillPadMode::EXPAND) {
-        PRO_IR_CHECK(ExternalError::INVALID_SHAPE, srcType->shape_.size() == 0x2 && outType->shape_.size() == 0x2)
-            << opName << ": src/out tile shapes must be rank-2";
-        auto srcRows = As<ConstInt>(srcType->shape_[0]);
-        auto srcCols = As<ConstInt>(srcType->shape_[1]);
-        auto outRows = As<ConstInt>(outType->shape_[0]);
-        auto outCols = As<ConstInt>(outType->shape_[1]);
-        PRO_IR_CHECK(ExternalError::DYNAMIC_SHAPE_COMPUTE_UNSUPPORTED, srcRows && srcCols && outRows && outCols)
-            << opName << ": src/out tile shapes must be static";
-        PRO_IR_CHECK(ExternalError::INVALID_SHAPE,
-                     outRows->value_ == srcRows->value_ && outCols->value_ == srcCols->value_)
-            << opName << ": src and out tile rows/cols must match, but got out=(" << outRows->value_ << ", "
-            << outCols->value_ << "), src=(" << srcRows->value_ << ", " << srcCols->value_ << ")";
-    }
-
-    if (mode == FillPadMode::EXPAND) {
-        PRO_IR_CHECK(ExternalError::INVALID_SHAPE, srcType->shape_.size() == 0x2 && outType->shape_.size() == 0x2)
-            << opName << ": src/out tile shapes must be rank-2";
-
-        auto srcRows = As<ConstInt>(srcType->shape_[0]);
-        auto srcCols = As<ConstInt>(srcType->shape_[1]);
-        auto outRows = As<ConstInt>(outType->shape_[0]);
-        auto outCols = As<ConstInt>(outType->shape_[1]);
-        PRO_IR_CHECK(ExternalError::DYNAMIC_SHAPE_COMPUTE_UNSUPPORTED, srcRows && srcCols && outRows && outCols)
-            << opName << ": src/out tile shapes must be static";
-        PRO_IR_CHECK(ExternalError::INVALID_SHAPE,
-                     outRows->value_ >= srcRows->value_ && outCols->value_ >= srcCols->value_)
-            << opName << ": out tile rows/cols must be >= src tile rows/cols, but got out=(" << outRows->value_ << ", "
-            << outCols->value_ << "), src=(" << srcRows->value_ << ", " << srcCols->value_ << ")";
-    }
-    return resultType;
-}
 
 // ---------------------------------------------------------------------------
 // Op registration
@@ -330,41 +242,25 @@ REGISTER_OP("block.full")
         return DeduceBlockOutType(args, kwargs, "block.full", 2);
     });
 
-// block.fillpad: (out, src_tile) -> NoneType
+// block.fillpad: (out, src_tile) + mode -> NoneType
 REGISTER_OP("block.fillpad")
     .set_op_category("BlockOp")
-    .set_description("Block explicit-output fill-with-padding: Vec copies src data and pads out; "
-                     "Mat only zero-pads out using its valid shape, without copying src data.")
+    .set_description("Block explicit-output fill-with-padding: copy a Vec src tile into out and pad remaining "
+                     "elements, or zero-pad one Mat tile in place.")
     .add_argument("out", "Pre-allocated destination tile (TileType)")
     .add_argument("src", "Source tile (TileType)")
-    .f_deduce_type([]([[maybe_unused]] const std::vector<ExprPtr>& args,
-                      [[maybe_unused]] const std::vector<std::pair<std::string, std::any>>& kwargs) {
-        return DeduceBlockOutFillPadType(args, kwargs, "block.fillpad", FillPadMode::NORMAL);
-    });
-
-// block.fillpad_inplace: (out, src_tile) -> NoneType
-REGISTER_OP("block.fillpad_inplace")
-    .set_op_category("BlockOp")
-    .set_description(
-        "Block explicit-output inplace fill-with-padding: src and out share backing storage while preserving distinct "
-        "metadata.")
-    .add_argument("out", "Pre-allocated destination tile (TileType)")
-    .add_argument("src", "Source tile (TileType)")
-    .f_deduce_type([]([[maybe_unused]] const std::vector<ExprPtr>& args,
-                      [[maybe_unused]] const std::vector<std::pair<std::string, std::any>>& kwargs) {
-        return DeduceBlockOutFillPadType(args, kwargs, "block.fillpad_inplace", FillPadMode::INPLACE);
-    });
-
-// block.fillpad_expand: (out, src_tile) -> NoneType
-REGISTER_OP("block.fillpad_expand")
-    .set_op_category("BlockOp")
-    .set_description(
-        "Block explicit-output fill-with-padding: copy src tile into a larger out tile and pad remaining elements.")
-    .add_argument("out", "Pre-allocated destination tile (TileType)")
-    .add_argument("src", "Source tile (TileType)")
-    .f_deduce_type([]([[maybe_unused]] const std::vector<ExprPtr>& args,
-                      [[maybe_unused]] const std::vector<std::pair<std::string, std::any>>& kwargs) {
-        return DeduceBlockOutFillPadType(args, kwargs, "block.fillpad_expand", FillPadMode::EXPAND);
+    .set_attr<int>("mode")
+    .f_deduce_type([](const std::vector<ExprPtr>& args, const std::vector<std::pair<std::string, std::any>>& kwargs) {
+        auto resultType = DeduceBlockOutType(args, kwargs, "block.fillpad", 2);
+        auto outType = As<TileType>(args[0]->GetType());
+        auto srcType = As<TileType>(args[1]->GetType());
+        PRO_IR_CHECK(ExternalError::INVALID_TYPE, srcType) << "block.fillpad: src must be TileType";
+        PRO_IR_CHECK(ExternalError::INVALID_SHAPE, outType->shape_.size() == 2 && srcType->shape_.size() == 2)
+            << "block.fillpad: src and out tiles must be rank-2";
+        auto mode = static_cast<FillPadMode>(GetOpKwarg<int>(kwargs, "mode"));
+        PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, mode >= FillPadMode::NORMAL && mode <= FillPadMode::INPLACE)
+            << "block.fillpad: mode must be NORMAL, EXPAND, or INPLACE, got " << static_cast<int>(mode);
+        return resultType;
     });
 
 // block.set_validshape: (tile, d0, ..., dN) -> NoneType

@@ -14,13 +14,13 @@
 
 ## 功能说明
 
-fillpad接口使用的填充模式枚举，用于指定源Tile与目标Tile的地址和形状关系。
+pypto_pro.language.fillpad接口使用的填充模式枚举，用于选择常规填充、扩展填充或原地填充。
 
 ## 原型定义
 
 ```python
 class FillPadMode:
-    NORMAL = 0   # 源Tile与目标Tile的形状相同、地址不同。
-    EXPAND = 1   # 目标Tile的各维形状不小于源Tile，并填充扩展区域。
-    INPLACE = 2  # 源Tile与目标Tile的形状相同，并共享同一地址。
+    NORMAL = 0   # 常规填充，保留有效数据并填充padding区域。
+    EXPAND = 1   # 扩展填充，复制有效数据并填充目标Tile的剩余区域。
+    INPLACE = 2  # 原地填充，仅填充padding区域，不复制有效数据。
 ```

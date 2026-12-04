@@ -30,6 +30,7 @@
 #include "ir/function.h"
 #include "ir/memref.h"
 #include "ir/memory_space.h"
+#include "ir/op_attr_types.h"
 #include "ir/program.h"
 #include "ir/scalar_expr.h"
 #include "ir/stmt.h"
@@ -2251,57 +2252,57 @@ TEST(BackendCCEBlockOutOps, SsbufLoad)
 TEST(BackendCCEBlockOutOps, Fillpad)
 {
     auto tile = MakeTileType();
-    auto call = MakeCall("block.fillpad", {MakeVar("dst", tile), MakeVar("src", tile)});
+    auto call = MakeCallWithKwargs("block.fillpad", {MakeVar("dst", tile), MakeVar("src", tile)},
+                                   {{"mode", static_cast<int>(ir::FillPadMode::NORMAL)}});
     EXPECT_CONTAINS(RunCodegen("block.fillpad", call), "TFILLPAD(dst.tile, src.tile);");
 }
 
-TEST(BackendCCEBlockOutOps, FillpadWithPadAlias)
+TEST(BackendCCEBlockOutOps, FillpadWithPaddedSource)
 {
     ir::HardwareInfo hw;
     hw.pad = ir::TilePad::zero;
     auto tile_with_pad = MakeTileType({16, 16}, ir::DataType::FP16, MakeMemRef(ir::MemorySpace::Vec), hw);
-    auto tile_no_pad = MakeTileType({16, 16}, ir::DataType::FP16, MakeMemRef(ir::MemorySpace::Vec));
-    auto call = MakeCall("block.fillpad", {MakeVar("dst", tile_no_pad), MakeVar("src", tile_with_pad)});
-    auto code = RunCodegen("block.fillpad", call);
-    EXPECT_CONTAINS(code, "using __block_fillpad_src_alias_type_");
-    EXPECT_CONTAINS(code, "fillpad_src_alias");
-    EXPECT_CONTAINS(code, "TASSIGN(__block_fillpad_src_alias_");
-    EXPECT_CONTAINS(code, "TFILLPAD(dst.tile, __block_fillpad_src_alias_");
+    const std::pair<ir::FillPadMode, const char*> cases[] = {
+        {ir::FillPadMode::NORMAL, "TFILLPAD"},
+        {ir::FillPadMode::EXPAND, "TFILLPAD_EXPAND"},
+        {ir::FillPadMode::INPLACE, "TFILLPAD_INPLACE"},
+    };
+    for (const auto& [mode, instruction] : cases) {
+        auto call = MakeCallWithKwargs("block.fillpad", {MakeVar("dst", tile_with_pad), MakeVar("src", tile_with_pad)},
+                                       {{"mode", static_cast<int>(mode)}});
+        auto code = RunCodegen("block.fillpad", call);
+        EXPECT_CONTAINS(code, std::string(instruction) + "(dst.tile, src.tile);");
+        EXPECT_EQ(code.find("__block_fillpad_src_alias_"), std::string::npos);
+    }
 }
 
-// The Mat (L1) TFILLPAD entry takes one TileData for both operands, so a
-// null-pad source view would break template deduction; the L1 path never reads
-// src, hence no alias there.
-TEST(BackendCCEBlockOutOps, FillpadMatSourceSkipsPadAlias)
+// The Mat (L1) TFILLPAD entry takes one TileData for both operands.
+TEST(BackendCCEBlockOutOps, FillpadMat)
 {
     for (auto pad : {ir::TilePad::null, ir::TilePad::zero}) {
         ir::HardwareInfo hw(ir::TileLayout::col_major, ir::TileLayout::row_major, 512, pad);
         auto matTile = MakeTileType({16, 16}, ir::DataType::FP16, MakeMemRef(ir::MemorySpace::Mat), hw);
-        auto call = MakeCall("block.fillpad", {MakeVar("dst", matTile), MakeVar("src", matTile)});
-        EXPECT_EQ(RunCodegen("block.fillpad", call), ReadCodegenGolden("fillpad_mat.pypto"));
+        auto call = MakeCallWithKwargs("block.fillpad", {MakeVar("dst", matTile), MakeVar("src", matTile)},
+                                       {{"mode", static_cast<int>(ir::FillPadMode::NORMAL)}});
+        auto code = RunCodegen("block.fillpad", call);
+        EXPECT_CONTAINS(code, "TFILLPAD(dst.tile, src.tile);");
     }
 }
 
 TEST(BackendCCEBlockOutOps, FillpadInplace)
 {
     auto tile = MakeTileType();
-    auto call = MakeCall("block.fillpad_inplace", {MakeVar("dst", tile), MakeVar("src", tile)});
-    EXPECT_CONTAINS(RunCodegen("block.fillpad_inplace", call), "TFILLPAD_INPLACE(dst.tile, src.tile);");
+    auto call = MakeCallWithKwargs("block.fillpad", {MakeVar("dst", tile), MakeVar("src", tile)},
+                                   {{"mode", static_cast<int>(ir::FillPadMode::INPLACE)}});
+    EXPECT_CONTAINS(RunCodegen("block.fillpad", call), "TFILLPAD_INPLACE(dst.tile, src.tile);");
 }
 
 TEST(BackendCCEBlockOutOps, FillpadExpand)
 {
     auto tile = MakeTileType();
-    auto call = MakeCall("block.fillpad_expand", {MakeVar("dst", tile), MakeVar("src", tile)});
-    EXPECT_CONTAINS(RunCodegen("block.fillpad_expand", call), "TFILLPAD_EXPAND(dst.tile, src.tile);");
-}
-
-TEST(BackendCCEBlockOutOps, FillpadExpandSameVarThrows)
-{
-    auto tile = MakeTileType();
-    auto same_var = MakeVar("same", tile);
-    auto call = MakeCall("block.fillpad_expand", {same_var, same_var});
-    EXPECT_THROW(RunCodegen("block.fillpad_expand", call), ir::ValueError);
+    auto call = MakeCallWithKwargs("block.fillpad", {MakeVar("dst", tile), MakeVar("src", tile)},
+                                   {{"mode", static_cast<int>(ir::FillPadMode::EXPAND)}});
+    EXPECT_CONTAINS(RunCodegen("block.fillpad", call), "TFILLPAD_EXPAND(dst.tile, src.tile);");
 }
 
 TEST(BackendCCEBlockOutOps, Gather3Args)

@@ -2257,6 +2257,75 @@ def _ir_cast(self,
     )
 
 
+def _validate_fillpad(out: Expr, src: Expr, mode: FillPadMode) -> None:
+    # TFillPad (3510) specializes on 1/2/4-byte elements (sub-byte types are
+    # filled as byte patterns) and requires dst/src to share the element size.
+    out_dt = out.type.dtype
+    src_dt = src.type.dtype
+    if out_dt.get_bit() not in (4, 8, 16, 32):
+        raise InvalidType(f"fillpad: unsupported dtype {out_dt}, supported: b4/b8/b16/b32")
+    if out_dt.get_bit() != src_dt.get_bit():
+        raise InvalidType(f"fillpad: dtype size mismatch between dst ({out_dt}) and src ({src_dt})")
+
+    out_space = out.type.memref.memory_space
+    src_space = src.type.memref.memory_space
+    if out_space not in (MemorySpace.Vec, MemorySpace.Mat) or src_space != out_space:
+        raise InvalidOperation("fillpad: src and out must use the same Vec or Mat memory space")
+    pad = int(out.type.hardware_info.pad)
+
+    # Mat shares one ISA TileData type; Vec allows different pad/valid-shape types.
+    # Unwrap mutex counts, which are not part of the ISA TileData type.
+    if out_space == MemorySpace.Mat:
+        if not _ir_core.structural_equal(unwrap_type(out.type), unwrap_type(src.type), enable_auto_mapping=False):
+            raise InvalidType("fillpad: src and out Mat (L1) tile types must match")
+        if mode != FillPadMode.NORMAL:
+            raise InvalidArgument("fillpad: Mat (L1) tiles only support NORMAL mode")
+        if _tile_layout(out.type) != Layout.NZ:
+            hw = out.type.hardware_info
+            raise InvalidArgument(
+                f"fillpad: Mat (L1) tiles must use NZ layout, but got conv_layout={hw.conv_layout}, "
+                f"blayout={int(hw.blayout)}, slayout={int(hw.slayout)}"
+            )
+        if pad not in (_PAD_VALUES[TilePad.null], _PAD_VALUES[TilePad.zero]):
+            raise InvalidArgument(
+                "fillpad: out.hardware_info.pad must be TilePad.null or TilePad.zero for a Mat tile, "
+                f"but got {pad}"
+            )
+        return
+
+    if pad == _PAD_VALUES[TilePad.null]:
+        raise InvalidArgument(f"fillpad: out.hardware_info.pad must not be TilePad.null, but got {pad}")
+    out_shape = _tile_shape_ints(out.type)
+    src_shape = _tile_shape_ints(src.type)
+
+    src_valid_rows = _const_int_value(src.type.tile_view.valid_shape[0])
+    out_valid_rows = _const_int_value(out.type.tile_view.valid_shape[0])
+    if (
+        src_valid_rows is not None
+        and out_valid_rows is not None
+        and 0 <= out_valid_rows < src_valid_rows
+    ):
+        raise InvalidShape(
+            f"fillpad: src valid rows ({src_valid_rows}) must not exceed out valid rows ({out_valid_rows})"
+        )
+
+    if mode == FillPadMode.EXPAND:
+        if any(out_dim < src_dim for out_dim, src_dim in zip(out_shape, src_shape)):
+            raise InvalidShape(
+                "fillpad: out tile rows/cols must be >= src tile rows/cols, "
+                f"but got out={tuple(out_shape)}, src={tuple(src_shape)}"
+            )
+        return
+
+    if out_shape != src_shape:
+        raise InvalidShape(
+            "fillpad: src and out tile rows/cols must match, "
+            f"but got out={tuple(out_shape)}, src={tuple(src_shape)}"
+        )
+    if mode == FillPadMode.INPLACE and not _ir_core.structural_equal(out.type.memref.addr, src.type.memref.addr):
+        raise InvalidOperation("fillpad: src and out must share backing storage")
+
+
 @op_impl("fillpad")
 def _ir_fillpad(self,
     out: Expr,
@@ -2265,28 +2334,11 @@ def _ir_fillpad(self,
     span: Span | None = None,
     mode: FillPadMode = FillPadMode.NORMAL,
 ) -> Expr:
-    # TFillPad (3510) specializes on 1/2/4-byte elements (sub-byte types are
-    # filled as byte patterns) and requires dst/src to share the element size.
-    out_dt = getattr(out.type, "dtype", None)
-    src_dt = getattr(src.type, "dtype", None)
-    if out_dt is not None and out_dt.get_bit() not in (4, 8, 16, 32):
-        raise InvalidType(f"fillpad: unsupported dtype {out_dt}, supported: b4/b8/b16/b32")
-    if out_dt is not None and src_dt is not None and out_dt.get_bit() != src_dt.get_bit():
-        raise InvalidType(f"fillpad: dtype size mismatch between dst ({out_dt}) and src ({src_dt})")
-    # Mat shares one ISA TileData type; Vec allows different pad/valid-shape types.
-    # Unwrap mutex counts, which are not part of the ISA TileData type.
-    if out.type.memref.memory_space_ == MemorySpace.Mat:
-        if not _ir_core.structural_equal(unwrap_type(out.type), unwrap_type(src.type), enable_auto_mapping=False):
-            raise InvalidType("fillpad: src and out Mat (L1) tile types must match", span=span)
-    name = {
-        FillPadMode.NORMAL: "fillpad",
-        FillPadMode.EXPAND: "fillpad_expand",
-        FillPadMode.INPLACE: "fillpad_inplace",
-    }[mode]
+    _validate_fillpad(out, src, mode)
     return _ir_core.create_op_call(
-        block_ir_op(name),
+        block_ir_op("fillpad"),
         [out, src],
-        {},
+        {"mode": mode},
         span or _span(),
     )
 
