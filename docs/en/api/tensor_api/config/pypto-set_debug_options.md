@@ -11,15 +11,6 @@
 <!-- npu="910b" id3 -->
 - Atlas A2 products: Supported
 <!-- end id3 -->
-<!-- npu="9030" id4 -->
-- Kirin 9030 processors: Supported
-<!-- end id4 -->
-<!-- npu="x90" id5 -->
-- Kirin X90 processors: Supported
-<!-- end id5 -->
-<!-- npu="9050" id9 -->
-- Kirin 9050 processors: Supported
-<!-- end id9 -->
 
 ## Description
 
@@ -54,18 +45,6 @@ void: The Set method does not return any value. The setting takes effect immedia
 - The dump_pass_graph configuration item is set to the Pass identifier in the current Pass strategy, for example, "RemoveRedundantReshape", instead of the Pass name enumeration value in C++.
 - dump_pass_graph supports the configuration of multiple Pass identifiers. The identifiers that do not match the current Pass strategy in the list will be ignored, and an alarm will be generated. If none of the identifiers in the list is matched, the computational graph or IR of any Pass will not be output.
 - If both compile_debug_mode=1 and dump_pass_graph are set, compile_debug_mode=1 takes precedence. In this case, the computational graph dump and IR printing of all Passes are enabled.
-<!-- npu="x90,9030,9050" id6 -->
-- runtime_debug_mode usage:
-    <!-- npu="9030" id7 -->
-    - Kirin 9030 processors: Setting runtime_debug_mode to 1, 3, or 4 is not supported.
-    <!-- end id7 -->
-    <!-- npu="x90" id8 -->
-    - Kirin X90 processors: Setting runtime_debug_mode to 1, 3, or 4 is not supported.
-    <!-- end id8 -->
-    <!-- npu="9050" id10 -->
-    - Kirin 9050 processors: Setting runtime_debug_mode to 1, 3, or 4 is not supported.
-    <!-- end id10 -->
-<!-- end id6 -->
 
 ## Examples
 

@@ -11,15 +11,6 @@
 <!-- npu="910b" id3 -->
 - Atlas A2 products: Supported
 <!-- end id3 -->
-<!-- npu="9030" id4 -->
-- Kirin 9030 processors: Supported
-<!-- end id4 -->
-<!-- npu="x90" id5 -->
-- Kirin X90 processors: Supported
-<!-- end id5 -->
-<!-- npu="9050" id6 -->
-- Kirin 9050 processors: Supported
-<!-- end id6 -->
 
 ## Description
 
@@ -35,7 +26,7 @@ rms_norm(input: Tensor, gamma: Tensor = None, epsilon: float = 1e-6) -> Tensor
 
 | Parameter | Input/Output| Description                                                                |
 |---------|-----------|----------------------------------------------------------------------|
-| input   | Input     | Source operand.<br>The supported data types are those supported by PyPTO. <!-- npu="x90,9030,9050" id9 -->Kirin processors: DT_FP16 and DT_FP32.<!-- end id9 --><br>It can be a tensor of any shape [..., C], where the last dimension C usually represents the number of channels or features.|
+| input   | Input     | Source operand.<br>The supported data types are those supported by PyPTO. <br>It can be a tensor of any shape [..., C], where the last dimension C usually represents the number of channels or features.|
 | gamma   | Input     | Optional scaling parameter. The shape should be [C].|
 | epsilon | Input     | Numerical stability constant. The default value is 1e-6.|
 

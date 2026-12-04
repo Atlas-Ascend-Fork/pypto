@@ -122,10 +122,6 @@ For developers with Ascend devices, if you want to manually set up an Ascend env
         - \$\{soc\_name\}: indicates the NPU model name.
         - \$\{install\_path\}: indicates the specified installation path. The ops package must be installed in the same path as the toolkit package. For the root user, the default installation directory is `/usr/local/Ascend`.
 
-        <!-- npu="x90,9030,9050" id2 -->
-        Kirin processor products: only the CANN toolkit package is required, and the CANN ops package does not need to be installed.
-        <!-- end id2 -->
-
 - **Scenario 2: Experience the capabilities of a released PyPTO version or perform development based on a released version**
 
     Visit the [CANN official website download center](https://www.hiascend.com/cann/download), select the released CANN version that matches the PyPTO version, download the corresponding packages based on the product model and environment architecture, and run the commands provided on the web page to complete the installation.
@@ -153,9 +149,6 @@ For developers with Ascend devices, if you want to manually set up an Ascend env
         - **Order**: Install `TorchNPU` only after the toolkit package described in the preceding "Installing the CANN Packages" section is installed.
         - Install them separately based on the Python version of the actual environment. For detailed instructions, refer to [TorchNPU Software Installation](https://www.hiascend.com/developer/software/ai-frameworks/pytorch/download).
         - **Important**: Ensure that `PyTorch`, `TorchNPU`, and `PyPTO` use the same Python version.
-        <!-- npu="x90,9030,9050" id1 -->
-        Kirin processor products: only PyTorch is required, and TorchNPU does not need to be installed.
-        <!-- end id1 -->
 
 2. **Install other dependencies**
 

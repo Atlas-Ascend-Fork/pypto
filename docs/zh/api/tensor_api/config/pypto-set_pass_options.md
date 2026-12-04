@@ -11,15 +11,6 @@
 <!-- npu="910b" id3 -->
 - Atlas A2系列产品：支持
 <!-- end id3 -->
-<!-- npu="9030" id24 -->
-- Kirin9030处理器系列产品：支持
-<!-- end id24 -->
-<!-- npu="x90" id25 -->
-- KirinX90处理器系列产品：支持
-<!-- end id25 -->
-<!-- npu="9050" id26 -->
-- Kirin9050处理器系列产品：支持
-<!-- end id26 -->
 
 ## 功能说明
 
@@ -74,15 +65,6 @@ set_pass_options(*,
    <!-- npu="910b" id103 -->
    - Atlas A2系列产品：支持vec_nbuffer_setting、cube_l1_reuse_setting、cube_nbuffer_setting；sg_set_scope支持纯Vector或纯Cube的scope配置，不支持CV混合场景的scope配置；不支持sg_set_ooo_scope、ooo_sched_mode、sg_set_tunevf_mode（因为不支持cv mix合图）。
    <!-- end id103 -->
-   <!-- npu="9030" id104 -->
-   - Kirin9030处理器系列产品：支持sg_set_ooo_scope、ooo_sched_mode、sg_set_tunevf_mode；不支持vec_nbuffer_setting、cube_l1_reuse_setting、cube_nbuffer_setting、sg_set_scope（Kirin处理器系列产品不支持切图）。
-   <!-- end id104 -->
-   <!-- npu="x90" id105 -->
-   - KirinX90处理器系列产品：支持sg_set_ooo_scope、ooo_sched_mode、sg_set_tunevf_mode；不支持vec_nbuffer_setting、cube_l1_reuse_setting、cube_nbuffer_setting、sg_set_scope（Kirin处理器系列产品不支持切图）。
-   <!-- end id105 -->
-   <!-- npu="9050" id106 -->
-   - Kirin9050处理器系列产品：支持sg_set_ooo_scope、ooo_sched_mode、sg_set_tunevf_mode；不支持vec_nbuffer_setting、cube_l1_reuse_setting、cube_nbuffer_setting、sg_set_scope（Kirin处理器系列产品不支持切图）。
-   <!-- end id106 -->
 
 ## 调用示例
 

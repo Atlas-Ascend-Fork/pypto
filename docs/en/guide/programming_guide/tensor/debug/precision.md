@@ -55,7 +55,7 @@ flowchart LR
 
 The basic pre-check provides guidance on common but easily overlooked issues with a high probability of errors. If you or the debugger confirm that the corresponding check items are correct, you can skip these steps.
 
-1. Use the asys tool to check hardware issues. For details, see [Troubleshooting](https://gitcode.com/cann/docs/blob/master/docs/en/troubleshooting/00_troubleshooting.md).
+1. Use the asys tool to check hardware issues. For details, see [Troubleshooting](https://gitcode.com/cann/docs/blob/9.3.0-beta.2/docs/en/troubleshooting/00_troubleshooting.md).
     1. Use the hardware self-test tool to rule out hardware installation issues.
     2. Use the hardware stress test tool to rule out hardware faults.
 
@@ -396,21 +396,6 @@ output/output_*/dump_tensor_*/device_{deviceId}/
 - Automatically merges sharded tensors into a complete raw tensor (for scenarios where multiple tasks process the same raw tensor).
 - Supports codegen pass tensor comparison verification (used together with `enable_pass_verify`).
 
-<!-- npu="x90,9030,9050" id1 -->
-**Restrictions:**
-
-- Applicable Products:
-    <!-- npu="9030" id7 -->
-    - Kirin 9030 processor products: Not supported
-    <!-- end id7 -->
-    <!-- npu="x90" id8 -->
-    - Kirin X90 processor products: Not supported
-    <!-- end id8 -->
-    <!-- npu="9050" id11 -->
-    - Kirin 9050 processor products: Not supported
-    <!-- end id11 -->
-<!-- end id1 -->
-
 **Usage:**
 
 ```bash
@@ -718,21 +703,6 @@ Field prefix description:
 ### Function Overview
 
 Supports on-board dump of operator-level input and output tensors across the entire network.
-
-<!-- npu="x90,9030,9050" id4 -->
-### Limitations
-
-- Applicable Products:
-    <!-- npu="9030" id9 -->
-    - Kirin 9030 processor products: Not supported
-    <!-- end id9 -->
-    <!-- npu="x90" id10 -->
-    - Kirin X90 processor products: Not supported
-    <!-- end id10 -->
-    <!-- npu="9050" id12 -->
-    - Kirin 9050 processor products: Not supported
-    <!-- end id12 -->
-<!-- end id4 -->
 
 ### Enabling Method
 

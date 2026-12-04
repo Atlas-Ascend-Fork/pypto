@@ -11,15 +11,6 @@
 <!-- npu="910b" id3 -->
 - Atlas A2 products: Supported
 <!-- end id3 -->
-<!-- npu="9030" id4 -->
-- Kirin 9030 processors: Supported
-<!-- end id4 -->
-<!-- npu="x90" id5 -->
-- Kirin X90 processors: Supported
-<!-- end id5 -->
-<!-- npu="9050" id6 -->
-- Kirin 9050 processors: Supported
-<!-- end id6 -->
 
 ## Description
 
@@ -64,15 +55,6 @@ Returns the converted pypto.Tensor.
     - torch.int64
     - torch.uint64
     - torch.bool
-    <!-- npu="9030" id7 -->
-    - Kirin 9030 series: torch.float16, torch.float32, torch.int8, torch.uint8, torch.int16, torch.int32, torch.int64, and torch.bool
-    <!-- end id7 -->
-    <!-- npu="x90" id8 -->
-    - Kirin X90 series: torch.float16, torch.float32, torch.int8, torch.uint8, torch.int16, torch.int32, torch.int64, and torch.bool
-    <!-- end id8 -->
-    <!-- npu="9050" id9 -->
-    - Kirin 9050 series: torch.float16, torch.float32, torch.int8, torch.uint8, torch.int16, torch.int32, torch.int64, and torch.bool
-    <!-- end id9 -->
 
 ## Examples
 

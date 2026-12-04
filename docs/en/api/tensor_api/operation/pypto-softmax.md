@@ -11,15 +11,6 @@
 <!-- npu="910b" id3 -->
 - Atlas A2 products: Supported
 <!-- end id3 -->
-<!-- npu="9030" id4 -->
-- Kirin 9030 processors: Supported
-<!-- end id4 -->
-<!-- npu="x90" id5 -->
-- Kirin X90 processors: Supported
-<!-- end id5 -->
-<!-- npu="9050" id6 -->
-- Kirin 9050 processors: Supported
-<!-- end id6 -->
 
 ## Description
 
@@ -39,8 +30,8 @@ softmax(input: Tensor, dim: int) -> Tensor
 
 | Parameter | Input/Output| Description                                                                |
 |---------|-----------|----------------------------------------------------------------------|
-| input   | Input     | Source operand.<br>Supported data type: DT_FP32. <!-- npu="x90,9030,9050" id11 -->Kirin processors: DT_FP16 and DT_FP32.<!-- end id11 --><br>Empty tensors are not supported. The shape size must not exceed 2147483647 (INT32_MAX).|
-| dim     | Input     | Dimension along which normalization is performed.<br>Negative indexing is supported (for example, -1 indicates the last dimension).<br>The value must be within the range of [-input.dim, input.dim-1]. <!-- npu="x90,9030,9050" id12 -->Kirin processors: -1.<!-- end id12 --> |
+| input   | Input     | Source operand.<br>Supported data type: DT_FP32. <br>Empty tensors are not supported. The shape size must not exceed 2147483647 (INT32_MAX).|
+| dim     | Input     | Dimension along which normalization is performed.<br>Negative indexing is supported (for example, -1 indicates the last dimension).<br>The value must be within the range of [-input.dim, input.dim-1].  |
 
 ## Return Value
 

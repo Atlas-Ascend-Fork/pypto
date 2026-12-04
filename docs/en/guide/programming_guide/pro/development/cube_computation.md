@@ -165,7 +165,7 @@ Taking a two-dimensional cube as an example, the meanings of several common form
 - **NZ**: Fractals are arranged in column-major order between fractals, and elements are arranged in row-major order inside a fractal. For a cube with shape [M, N], after padding and splitting into [M1, M0, N1, N0], the physical permutation order is [N1, M1, M0, N0].
 - **ZN**: Fractals are arranged in row-major order between fractals, and elements are arranged in column-major order inside a fractal. For a cube with shape [K, N], after padding and splitting into [K1, K0, N1, N0], the physical permutation order is [K1, N1, N0, K0].
 
-For details about data layout formats such as ND, NZ, and ZN, see [Data Layout Format](https://gitcode.com/cann/asc-devkit/blob/master/docs/zh/guide/technical_appendix/concepts_and_terms/neural_networks_and_operators/data_layout.md).
+For details about data layout formats such as ND, NZ, and ZN, see [Data Layout Format](https://gitcode.com/cann/asc-devkit/blob/9.3.0-beta.2/docs/zh/guide/technical_appendix/concepts_and_terms/neural_networks_and_operators/data_layout.md).
 
 For cube multiplication `C = A × B`, the left cube A uses NZ, the right cube B uses ZN, and the result cube C uses NZ. When the left cube reads data by row and the right cube reads data by column, the corresponding elements can all be read from consecutive addresses.
 

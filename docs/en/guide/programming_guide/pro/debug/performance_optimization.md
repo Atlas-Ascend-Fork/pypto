@@ -11,7 +11,7 @@ Performance optimization should be based on the premise that functionality and p
 | Tool | Scenarios | Primary Outputs or Analysis Content |
 |---|---|---|
 | torch_npu.profiler | Controls the collection scope in Python code, suitable for collecting performance data of PyPTO Pro kernels. | Operator time consumption, AI Core pipeline metrics, and task timeline. |
-| [msOpProf](https://gitcode.com/Ascend/msopprof/blob/master/docs/en/user_guide/msopprof_user_guide.md) | On-board performance analysis of a single operator and intra-core pipeline collection. | Operator time consumption, AI Core pipeline, memory, cache, resource conflicts, and intra-core pipeline diagram. |
+| [msOpProf](https://gitcode.com/Ascend/msopprof/blob/26.2.0/docs/en/user_guide/msopprof_user_guide.md) | On-board performance analysis of a single operator and intra-core pipeline collection. | Operator time consumption, AI Core pipeline, memory, cache, resource conflicts, and intra-core pipeline diagram. |
 
 `msOpProf` is provided by the `msopprof` executable in the CANN package, and its command API is consistent with `msprof op`. The following uses the `msprof op` command for illustration.
 
@@ -68,7 +68,7 @@ Use the `msprof op` command to collect on-device performance data for the operat
 msprof op python3 test_example.py
 ```
 
-Before formal collection, complete JIT warm-up in the test script. Use `--aic-metrics` to select the required AI Core metrics; when collecting multiple groups of metrics, keep the input and running conditions unchanged. For the collection commands and parameter configuration of the intra-core pipeline, see [*msOpProf User Guide*](https://gitcode.com/Ascend/msopprof/blob/master/docs/en/user_guide/msopprof_user_guide.md). Common metrics are as follows:
+Before formal collection, complete JIT warm-up in the test script. Use `--aic-metrics` to select the required AI Core metrics; when collecting multiple groups of metrics, keep the input and running conditions unchanged. For the collection commands and parameter configuration of the intra-core pipeline, see [*msOpProf User Guide*](https://gitcode.com/Ascend/msopprof/blob/26.2.0/docs/en/user_guide/msopprof_user_guide.md). Common metrics are as follows:
 
 | Metric | Primary Check Content | Locatable Issues |
 |---|---|---|

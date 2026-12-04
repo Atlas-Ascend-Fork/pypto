@@ -11,15 +11,6 @@
 <!-- npu="910b" id3 -->
 - Atlas A2 products: Supported
 <!-- end id3 -->
-<!-- npu="9030" id7 -->
-- Kirin 9030 processors: Supported
-<!-- end id7 -->
-<!-- npu="x90" id8 -->
-- Kirin X90 processors: Supported
-<!-- end id8 -->
-<!-- npu="9050" id11 -->
-- Kirin 9050 processors: Supported
-<!-- end id11 -->
 
 ## Description
 
@@ -69,12 +60,3 @@ The supported data types vary depending on the product models.
 <!-- npu="910b" id5 -->
 - Atlas A2 products: DT_FP8E4M3, DT_FP8E5M2, and DT_FP8E8M0 are not supported.
 <!-- end id5 -->
-<!-- npu="9030" id9 -->
-- Kirin 9030 processors: DT_INT4, DT_INT64, DT_FP8, DT_BF16, DT_HF4, DT_HF8, DT_FP4E2M1, DT_FP8E4M3, DT_FP8E5M2, DT_FP8E8M0, DT_FP4_E2M1X2, DT_FP4_E1M2X2, DT_UINT16, DT_UINT32, DT_UINT64, and DT_DOUBLE are not supported.
-<!-- end id9 -->
-<!-- npu="x90" id10 -->
-- Kirin X90 processors: DT_INT4, DT_INT64, DT_FP8, DT_BF16, DT_HF4, DT_HF8, DT_FP4E2M1, DT_FP8E4M3, DT_FP8E5M2, DT_FP8E8M0, DT_FP4_E2M1X2, DT_FP4_E1M2X2, DT_UINT16, DT_UINT32, DT_UINT64, and DT_DOUBLE are not supported.
-<!-- end id10 -->
-<!-- npu="9050" id12 -->
-- Kirin 9050 processors: DT_INT4, DT_INT64, DT_FP8, DT_BF16, DT_HF4, DT_HF8, DT_FP4E2M1, DT_FP8E4M3, DT_FP8E5M2, DT_FP8E8M0, DT_FP4_E2M1X2, DT_FP4_E1M2X2, DT_UINT16, DT_UINT32, DT_UINT64, and DT_DOUBLE are not supported.
-<!-- end id12 -->

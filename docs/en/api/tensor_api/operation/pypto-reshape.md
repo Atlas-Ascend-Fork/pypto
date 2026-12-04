@@ -11,15 +11,6 @@
 <!-- npu="910b" id3 -->
 - Atlas A2 products: Supported
 <!-- end id3 -->
-<!-- npu="9030" id4 -->
-- Kirin 9030 processors: Supported
-<!-- end id4 -->
-<!-- npu="x90" id5 -->
-- Kirin X90 processors: Supported
-<!-- end id5 -->
-<!-- npu="9050" id10 -->
-- Kirin 9050 processors: Supported
-<!-- end id10 -->
 
 ## Description
 
@@ -42,7 +33,7 @@ reshape(input: Tensor,shape: List[int],*,valid_shape: Optional[List[Union[int, S
 
 | Parameter     | Input/Output| Description                                                                |
 |-------------|-----------|----------------------------------------------------------------------|
-| input       | Input     | Source operand.<br>The supported data types are those supported by PyPTO. <!-- npu="x90,9030,9050" id9 -->For details about the supported data types of Kirin, see [Tensor Data Types](#constraints).<!-- end id9 --><br>Empty tensors are not supported.|
+| input       | Input     | Source operand.<br>The supported data types are those supported by PyPTO. <br>Empty tensors are not supported.|
 | shape       | Input     | Target shape.<br>- **Static shape**: `-1` can be used to automatically infer a dimension.<br>- **Dynamic shape**: `-1` is not supported. All dimension values must be explicitly specified. A dimension value can be a concrete integer or SymbolicScalar (obtained from the dynamic axis).|
 | valid_shape | Input     | Shape of the valid data of the output tensor.<br>If the input contains validshape, the framework does not automatically infer the output validshape. If the output needs to retain the validshape, you must compute it and pass it through this parameter.|
 | inplace     | Input     | Whether to perform the operation inplace, defaulting to False. If this parameter is set to True, no new address is allocated for the output.|
@@ -57,18 +48,6 @@ Returns the output tensor. Its data type is the same as that of input, and its s
 2. When inplace is True, reshape usually needs to be placed alone in loop (1). When there are no other types of operations alongside it, loop (1) can be omitted and the framework automatically completes it, as shown in Example 2.
 3. The output of inplace=True cannot be used as the final output of the function.
 4. inplace=False applies only to static shapes. inplace=True applies to both static and dynamic shapes.
-<!-- npu="x90,9030,9050" id6 -->
-5. A tensor supports the following data types:
-   <!-- npu="9030" id7 -->
-   - Kirin 9030 processors: DT_FP16, DT_FP32, DT_INT32, DT_INT16, and DT_INT8
-   <!-- end id7 -->
-   <!-- npu="x90" id8 -->
-   - Kirin X90 processors: DT_FP16, DT_FP32, DT_INT32, DT_INT16, and DT_INT8
-   <!-- end id8 -->
-   <!-- npu="9050" id11 -->
-   - Kirin 9050 processors: DT_FP16, DT_FP32, DT_INT32, DT_INT16, and DT_INT8
-   <!-- end id11 -->
-<!-- end id6 -->
 
 ## Examples
 

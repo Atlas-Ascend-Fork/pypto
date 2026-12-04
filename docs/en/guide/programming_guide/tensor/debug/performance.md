@@ -38,21 +38,6 @@ Two parallel collection methods are currently supported: **swimlane diagram coll
 
 3. Collection results are output to the current working directory `output/output_<timestamp>` (for details, see "Collection Result File Description").
 
-<!-- npu="x90,9030,9050" id6 -->
-**Restrictions**:
-
-- Applicable Products:
-  <!-- npu="9030" id9 -->
-  - Kirin 9030 processor products: Not supported
-  <!-- end id9 -->
-  <!-- npu="x90" id10 -->
-  - Kirin X90 processor products: Not supported
-  <!-- end id10 -->
-  <!-- npu="9050" id12 -->
-  - Kirin 9050 processor products: Not supported
-  <!-- end id12 -->
-<!-- end id6 -->
-
 #### Method 2: AI CPU/AI Core Joint Collection (`DUMP_DEVICE_PERF`)
 
 **Applicable scenarios**: Used to analyze the collaborative relationship between AI CPU scheduling and AI Core execution, and to locate issues such as slow first-task startup and scheduling waits.
@@ -65,18 +50,6 @@ Two parallel collection methods are currently supported: **swimlane diagram coll
     ```txt
     Dev task num larger than: 20, the excess part will not be recorded
     ```
-<!-- npu="x90,9030,9050" id11 -->
-- Applicable Products:
-  <!-- npu="9030" id14 -->
-  - Kirin 9030 processor products: Not supported
-  <!-- end id14 -->
-  <!-- npu="x90" id15 -->
-  - Kirin X90 processor products: Not supported
-  <!-- end id15 -->
-  <!-- npu="9050" id17 -->
-  - Kirin 9050 processor products: Not supported
-  <!-- end id17 -->
-<!-- end id11 -->
 
 1. Enable it through an environment variable:
 
@@ -169,21 +142,6 @@ Files related to the swimlane diagram in the `output/output_timestamp` directory
 
 The PMU (Performance Monitoring Unit) is a critical hardware module in modern processors, specifically designed to monitor and analyze processor performance. The PMU contains multiple programmable counters, each capable of monitoring one or more types of events.
 
-<!-- npu="x90,9030,9050" id16 -->
-**Restrictions**:
-
-- Applicable Products:
-  <!-- npu="9030" id19 -->
-  - Kirin 9030 processor products: Not supported
-  <!-- end id19 -->
-  <!-- npu="x90" id20 -->
-  - Kirin X90 processor products: Not supported
-  <!-- end id20 -->
-  <!-- npu="9050" id21 -->
-  - Kirin 9050 processor products: Not supported
-  <!-- end id21 -->
-<!-- end id16 -->
-
 **Step 1: Select Collection Mode**
 
 Select the collection mode via environment variables:
@@ -235,15 +193,6 @@ PMU Trace is used for intra-core pipeline analysis and is an important tool for 
   <!-- npu="910b" id3 -->
   - Atlas A2 products: Not supported
   <!-- end id3 -->
-  <!-- npu="9030" id4 -->
-  - Kirin 9030 processor products: Not supported
-  <!-- end id4 -->
-  <!-- npu="x90" id5 -->
-  - Kirin X90 processor products: Not supported
-  <!-- end id5 -->
-  <!-- npu="9050" id7 -->
-  - Kirin 9050 processor products: Not supported
-  <!-- end id7 -->
 - Currently only single-operator collection is supported. Full-network scenarios are not supported.
 - Currently, data can be collected from a maximum of 6 cores.
 

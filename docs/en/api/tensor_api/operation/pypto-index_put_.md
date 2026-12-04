@@ -11,15 +11,6 @@
 <!-- npu="910b" id3 -->
 - Atlas A2 products: Supported
 <!-- end id3 -->
-<!-- npu="9030" id4 -->
-- Kirin 9030 processors: Supported
-<!-- end id4 -->
-<!-- npu="x90" id5 -->
-- Kirin X90 processors: Supported
-<!-- end id5 -->
-<!-- npu="9050" id11 -->
-- Kirin 9050 processors: Supported
-<!-- end id11 -->
 
 ## Description
 
@@ -35,9 +26,9 @@ index_put_(input: Tensor, indices: tuple, values: Tensor, accumulate: bool = Fal
 
 |   Parameter  | Input/Output| Description                                                                 |
 |------------|-----------|----------------------------------------------------------------------|
-|   input    |    Input  | Source operand.<br>Supported type: Tensor.<br>A tensor supports the following data types: DT_INT8, DT_UINT8, DT_INT16, DT_UINT16, DT_INT32, DT_UINT32, DT_INT64, DT_UINT64, DT_BF16, DT_FP16, and DT_FP32. <!-- npu="x90,9030,9050" id8 -->For details about the supported data types of Kirin, see [Tensor Data Types](#constraints).<!-- end id8 --><br>Empty tensors are not supported. The shape supports only 1 to 4 dimensions. The shape size must not exceed 2147483647 (INT32_MAX).|
-|  indices   |   Input   | A tuple of the Tensor type, where each tensor represents the index of one dimension.<br>Supported type: tuple\[Tensor\]. Each tensor is one-dimensional and has the same dimension.<br>A tensor supports the following data types: DT_INT8, DT_UINT8, DT_INT16, DT_UINT16, DT_INT32, DT_UINT32, DT_INT64, and DT_UINT64. <!-- npu="x90,9030,9050" id9 -->For details about the supported data types of Kirin, see [Tensor Data Types](#constraints).<!-- end id9 --><br>Empty tensors are not supported. The number of tensors in the tuple cannot be greater than the number of dimensions of the input.|
-|   values   |   Input   | Values to be updated into input.<br>Supported type: Tensor.<br>A tensor supports the following data types: DT_INT8, DT_UINT8, DT_INT16, DT_UINT16, DT_INT32, DT_UINT32, DT_INT64, DT_UINT64, DT_BF16, DT_FP16, and DT_FP32. <!-- npu="x90,9030,9050" id10 -->For details about the supported data types of Kirin, see [Tensor Data Types](#constraints).<!-- end id10 --><br>Empty tensors are not supported. The number of dimensions cannot exceed that of input.|
+|   input    |    Input  | Source operand.<br>Supported type: Tensor.<br>A tensor supports the following data types: DT_INT8, DT_UINT8, DT_INT16, DT_UINT16, DT_INT32, DT_UINT32, DT_INT64, DT_UINT64, DT_BF16, DT_FP16, and DT_FP32. <br>Empty tensors are not supported. The shape supports only 1 to 4 dimensions. The shape size must not exceed 2147483647 (INT32_MAX).|
+|  indices   |   Input   | A tuple of the Tensor type, where each tensor represents the index of one dimension.<br>Supported type: tuple\[Tensor\]. Each tensor is one-dimensional and has the same dimension.<br>A tensor supports the following data types: DT_INT8, DT_UINT8, DT_INT16, DT_UINT16, DT_INT32, DT_UINT32, DT_INT64, and DT_UINT64. <br>Empty tensors are not supported. The number of tensors in the tuple cannot be greater than the number of dimensions of the input.|
+|   values   |   Input   | Values to be updated into input.<br>Supported type: Tensor.<br>A tensor supports the following data types: DT_INT8, DT_UINT8, DT_INT16, DT_UINT16, DT_INT32, DT_UINT32, DT_INT64, DT_UINT64, DT_BF16, DT_FP16, and DT_FP32. <br>Empty tensors are not supported. The number of dimensions cannot exceed that of input.|
 | accumulate |   Input (optional)   | Accumulation parameter, defaulting to False.<br>Supported type: bool.|
 
 ## Return Value
@@ -61,38 +52,6 @@ Performs in-place operations on input and returns no value.
 7. When accumulate is True, the data types of input and values support DT_BF16, DT_FP16, DT_FP32, DT_INT8, DT_INT16, and DT_INT32.
 
 8. Tensor inputs do not support the `TileOpFormat.TILEOP_NZ` format.
-
-<!-- npu="x90,9030,9050" id6 -->
-9. A tensor supports the following data types:
-   <!-- npu="9030" id12 -->
-   - Kirin 9030 processors:
-      - input/values: DT_FP16, DT_FP32, DT_INT8, DT_INT16, and DT_INT32
-      - indices: DT_INT8, DT_INT16, DT_INT32, DT_INT64, DT_UINT8, DT_UINT16, DT_UINT32, and DT_UINT64
-   <!-- end id12 -->
-   <!-- npu="x90" id13 -->
-   - Kirin X90 processors:
-      - input/values: DT_FP16, DT_FP32, DT_INT8, DT_INT16, and DT_INT32
-      - indices: DT_INT8, DT_INT16, DT_INT32, DT_INT64, DT_UINT8, DT_UINT16, DT_UINT32, and DT_UINT64
-   <!-- end id13 -->
-   <!-- npu="9050" id16 -->
-   - Kirin 9050 processors:
-      - input/values: DT_FP16, DT_FP32, DT_INT8, DT_INT16, and DT_INT32
-      - indices: DT_INT8, DT_INT16, DT_INT32, DT_INT64, DT_UINT8, DT_UINT16, DT_UINT32, and DT_UINT64
-   <!-- end id16 -->
-<!-- end id6 -->
-
-<!-- npu="x90,9030,9050" id7 -->
-10. accumulate support:
-    <!-- npu="9030" id14 -->
-    - Kirin 9030 processors: Not supported. This parameter must be set to False.
-    <!-- end id14 -->
-    <!-- npu="x90" id15 -->
-    - Kirin X90 processors: Not supported. This parameter must be set to False.
-    <!-- end id15 -->
-    <!-- npu="9050" id17 -->
-    - Kirin 9050 processors: Not supported. This parameter must be set to False.
-    <!-- end id17 -->
-<!-- end id7 -->
 
 ## Examples
 

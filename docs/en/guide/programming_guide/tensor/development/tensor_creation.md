@@ -33,7 +33,7 @@ In PyPTO, a tensor represents the structure and attributes of its data, which en
     Supported formats:
 
     - TILEOP\_ND: ND format, an N-dimensional array using row-major mode in PyPTO.
-    - TILEOP\_NZ: NZ format, a special format related to cube multiplication. A two-dimensional cube is divided into several fractals (the fractal size better fits a single Cube computation), and the fractals are arranged in column-major order, that is, in an N shape. Each fractal is arranged in row-major order, that is, in a Z shape. For details, see [Data Layout Format](https://gitcode.com/cann/asc-devkit/blob/master/docs/zh/guide/technical_appendix/concepts_and_terms/neural_networks_and_operators/data_layout.md).
+    - TILEOP\_NZ: NZ format, a special format related to cube multiplication. A two-dimensional cube is divided into several fractals (the fractal size better fits a single Cube computation), and the fractals are arranged in column-major order, that is, in an N shape. Each fractal is arranged in row-major order, that is, in a Z shape. For details, see [Data Layout Format](https://gitcode.com/cann/asc-devkit/blob/9.3.0-beta.2/docs/zh/guide/technical_appendix/concepts_and_terms/neural_networks_and_operators/data_layout.md).
 
 - Creating a tensor in a sub-function and returning it to the main function
 

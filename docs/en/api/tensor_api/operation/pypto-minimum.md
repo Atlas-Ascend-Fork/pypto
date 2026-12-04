@@ -11,15 +11,6 @@
 <!-- npu="910b" id3 -->
 - Atlas A2 products: Supported
 <!-- end id3 -->
-<!-- npu="9030" id10 -->
-- Kirin 9030 processors: Supported
-<!-- end id10 -->
-<!-- npu="x90" id11 -->
-- Kirin X90 processors: Supported
-<!-- end id11 -->
-<!-- npu="9050" id16 -->
-- Kirin 9050 processors: Supported
-<!-- end id16 -->
 
 ## Description
 
@@ -65,15 +56,6 @@ If one of the two source operands is a tensor, a tensor with the same shape as t
    <!-- npu="910b" id6 -->
    - Atlas A2 products: DT_INT32, DT_INT16, DT_FP16, DT_FP32, and DT_BF16
    <!-- end id6 -->
-   <!-- npu="9030" id12 -->
-   - Kirin 9030 processors: DT_INT32, DT_INT16, DT_FP16, and DT_FP32
-   <!-- end id12 -->
-   <!-- npu="x90" id13 -->
-   - Kirin X90 processors: DT_INT32, DT_INT16, DT_FP16, and DT_FP32
-   <!-- end id13 -->
-   <!-- npu="9050" id17 -->
-   - Kirin 9050 processors: DT_INT32, DT_INT16, DT_FP16, and DT_FP32
-   <!-- end id17 -->
 2. When one input is of the Tensor type and the other is of the Element type, the supported data types are as follows:
    <!-- npu="950" id7 -->
    - Ascend 950PR&950DT products: DT_INT32, DT_INT16, DT_FP16, DT_FP32, DT_BF16, DT_INT64, and DT_UINT64
@@ -84,15 +66,6 @@ If one of the two source operands is a tensor, a tensor with the same shape as t
    <!-- npu="910b" id9 -->
    - Atlas A2 products: DT_INT32, DT_INT16, DT_FP16, DT_FP32, and DT_BF16
    <!-- end id9 -->
-   <!-- npu="9030" id14 -->
-   - Kirin 9030 processors: DT_INT32, DT_INT16, DT_FP16, and DT_FP32
-   <!-- end id14 -->
-   <!-- npu="x90" id15 -->
-   - Kirin X90 processors: DT_INT32, DT_INT16, DT_FP16, and DT_FP32
-   <!-- end id15 -->
-   <!-- npu="9050" id18 -->
-   - Kirin 9050 processors: DT_INT32, DT_INT16, DT_FP16, and DT_FP32
-   <!-- end id18 -->
 3. Tensor inputs do not support the `TileOpFormat.TILEOP_NZ` format.
 
 ## Examples

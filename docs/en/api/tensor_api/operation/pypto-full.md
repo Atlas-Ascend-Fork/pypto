@@ -11,15 +11,6 @@
 <!-- npu="910b" id3 -->
 - Atlas A2 products: Supported
 <!-- end id3 -->
-<!-- npu="9030" id7 -->
-- Kirin 9030 processors: Supported
-<!-- end id7 -->
-<!-- npu="x90" id8 -->
-- Kirin X90 processors: Supported
-<!-- end id8 -->
-<!-- npu="9050" id11 -->
-- Kirin 9050 processors: Supported
-<!-- end id11 -->
 
 ## Description
 
@@ -66,15 +57,6 @@ Returns the output tensor. Its data type is the same as that of dtype, its shape
    <!-- npu="910b" id6 -->
    - Atlas A2 products: DT_FP32, DT_FP16, DT_BF16, DT_INT8, DT_INT16, DT_INT32, DT_UINT8, DT_UINT16, DT_UINT32, and DT_BOOL
    <!-- end id6 -->
-   <!-- npu="9030" id9 -->
-   - Kirin 9030 processors: DT_INT32, DT_INT16, DT_INT8, DT_FP16, and DT_FP32
-   <!-- end id9 -->
-   <!-- npu="x90" id10 -->
-   - Kirin X90 processors: DT_INT32, DT_INT16, DT_INT8, DT_FP16, and DT_FP32
-   <!-- end id10 -->
-   <!-- npu="9050" id12 -->
-   - Kirin 9050 processors: DT_INT32, DT_INT16, DT_INT8, DT_FP16, and DT_FP32
-   <!-- end id12 -->
 
 ## Examples
 

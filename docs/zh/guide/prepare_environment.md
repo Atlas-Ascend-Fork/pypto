@@ -47,4 +47,4 @@
 具体使用文档参考[PyPTO Toolkit文档](https://pypto-tools.gitcode.com/index.html)。
 
 > [!NOTE] 说明
-> 对于PyPTO开发，并非必须安装驱动固件。在非昇腾设备上，可以利用CPU仿真环境先行进行PyPTO开发和测试，并在准备就绪后，利用昇腾设备进行验证和加速计算。仿真功能当前为试验特性，后续版本可能存在变更，暂不支持应用于生产环境。非昇腾设备的安装请参考《[CANN软件安装](https://www.hiascend.com/document/detail/zh/CANNCommunityEdition/latest/softwareinst/instg/instg_0000.html?OS=openEuler&InstallType=netyum)》中“附录B：常用操作 > 在非昇腾设备上安装CANN”章节。
+> 对于PyPTO开发，并非必须安装驱动固件。在非昇腾设备上，可以利用CPU仿真环境先行进行PyPTO开发和测试，并在准备就绪后，利用昇腾设备进行验证和加速计算。仿真功能当前为试验特性，后续版本可能存在变更，暂不支持应用于生产环境。非昇腾设备的安装请参考《[CANN软件安装](https://www.hiascend.com/document/detail/zh/CANNCommunityEdition/930beta2/softwareinst/instg/instg_0000.html?OS=openEuler&InstallType=netyum)》中“附录B：常用操作 > 在非昇腾设备上安装CANN”章节。

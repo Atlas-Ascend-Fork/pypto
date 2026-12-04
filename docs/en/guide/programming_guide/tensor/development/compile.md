@@ -83,31 +83,6 @@ pypto.set_codegen_options(support_dynamic_aligned=True)
 
 It is recommended to prioritize using JIT parameters to configure various options, because JIT configuration options provide configuration convenience while avoiding code unrelated to data flow and computation inside the compute function.
 
-<!-- npu="x90,9030,9050" id1 -->
-## Specifying soc_version
-
-This section applies only to the Kirin scenario. By default (when not specified), the framework obtains the soc_version of the NPU hardware mounted in the current cloud environment through the runtime API (rtGetSocVersion). In scenarios without mounted hardware (the Kirin scenario has no hardware by default), use the soc_version parameter of set_codegen_options to specify the target chip version.
-
-For details about the API, see [set_codegen_options API](../../../../api/tensor_api/config/pypto-set_codegen_options.md).
-
-The frontend JIT configuration is as follows:
-
-```python
-@pypto.frontend.jit(
-    codegen_options={"soc_version": "Kirin9030"}
-)
-def advanced_function(input0, input1):
-    # Implement the custom computation logic
-    pass
-```
-
-The standalone configuration is as follows:
-
-```python
-pypto.set_codegen_options(soc_version="Kirin9030")
-```
-<!-- end id1 -->
-
 ## Defining Multiple JIT Functions
 
 You can define multiple JIT functions and use them together:

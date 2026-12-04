@@ -317,15 +317,6 @@ AICORE_LOGD(param->ctx, "INT8 input loaded");
    <!-- npu="910b" id3 -->
    - Atlas A2 products: Supported
    <!-- end id3 -->
-   <!-- npu="9030" id4 -->
-   - Kirin 9030 processor products: Not supported
-   <!-- end id4 -->
-   <!-- npu="x90" id5 -->
-   - Kirin X90 processor products: Not supported
-   <!-- end id5 -->
-   <!-- npu="9050" id6 -->
-   - Kirin 9050 processor products: Not supported
-   <!-- end id6 -->
 
 4. **AiCorePrintUbTensor cannot be used in the AIC (Cube core)**: The scalar processor (SP) of the AIC has no physical path to the UB address space, and thus cannot read scalar data from UB. This restriction is enforced at compile time via `static_assert`. Calling `AiCorePrintUbTensor` in an AIC kernel will trigger a compilation error:
 

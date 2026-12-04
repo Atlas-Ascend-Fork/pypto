@@ -11,15 +11,6 @@
 <!-- npu="910b" id3 -->
 - Atlas A2 products: Supported
 <!-- end id3 -->
-<!-- npu="9030" id12 -->
-- Kirin 9030 processors: Supported
-<!-- end id12 -->
-<!-- npu="x90" id13 -->
-- Kirin X90 processors: Supported
-<!-- end id13 -->
-<!-- npu="9050" id18 -->
-- Kirin 9050 processors: Supported
-<!-- end id18 -->
 
 ## Description
 
@@ -61,15 +52,6 @@ If the input is of the floating-point type, the output tensor has the same data 
    <!-- npu="910b" id9 -->
    - Atlas A2 products: DT_FP16, DT_FP32, DT_BF16, DT_INT16, and DT_INT32
    <!-- end id9 -->
-   <!-- npu="9030" id14 -->
-   - Kirin 9030 processors: DT_FP16 and DT_FP32
-   <!-- end id14 -->
-   <!-- npu="x90" id15 -->
-   - Kirin X90 processors: DT_FP16 and DT_FP32
-   <!-- end id15 -->
-   <!-- npu="9050" id20 -->
-   - Kirin 9050 processors: DT_FP16 and DT_FP32
-   <!-- end id20 -->
 3. **Precision mode description**:
     - **HIGH_PRECISION**: This is the default mode. It uses a higher-precision computation mode in the underlying implementation. The support for different models is as follows:
       <!-- npu="950" id4 -->
@@ -81,15 +63,6 @@ If the input is of the floating-point type, the output tensor has the same data 
       <!-- npu="910b" id6 -->
       - Atlas A2 products: Not supported
       <!-- end id6 -->
-      <!-- npu="9030" id16 -->
-      - Kirin 9030 processors: Not supported
-      <!-- end id16 -->
-      <!-- npu="x90" id17 -->
-      - Kirin X90 processors: Not supported
-      <!-- end id17 -->
-      <!-- npu="9050" id19 -->
-      - Kirin 9050 processors: Not supported
-      <!-- end id19 -->
     - **INTRINSIC**: This mode directly uses chip instructions for computation.
 4. Tensor inputs do not support the `TileOpFormat.TILEOP_NZ` format.
 5. Integer input constraints:

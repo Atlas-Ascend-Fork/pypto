@@ -11,15 +11,6 @@
 <!-- npu="910b" id3 -->
 - Atlas A2 products: Supported
 <!-- end id3 -->
-<!-- npu="9030" id7 -->
-- Kirin 9030 processors: Supported
-<!-- end id7 -->
-<!-- npu="x90" id8 -->
-- Kirin X90 processors: Supported
-<!-- end id8 -->
-<!-- npu="9050" id35 -->
-- Kirin 9050 processors: Supported
-<!-- end id35 -->
 
 ## Description
 
@@ -96,15 +87,6 @@ Returns the decorated function, which can be directly called and executed.
    <!-- npu="910b" id6 -->
    - Atlas A2 products: A maximum of five AI CPUs are available. All runtime configuration items are supported. run_mode can be set to 0 (execution on the NPU) or 1 (execution on the simulator).
    <!-- end id6 -->
-   <!-- npu="9030" id9 -->
-   - Kirin 9030 processors: The maximum number of available AI CPUs is 0 (no AI CPU is available). The device_sched_mode, stitch_function_max_num, max_workspace_kb, ready_on_host_tensors, launch_sched_aicpu_num, and device_sched_parallelism parameters are not supported. run_mode can only be set to 1 (execution on the simulator). valid_shape_optimize is supported (in the Kirin scenario, dynamic shape is converted to static shape by default).
-   <!-- end id9 -->
-   <!-- npu="x90" id10 -->
-   - Kirin X90 processors: The maximum number of available AI CPUs is 0 (no AI CPU is available). The device_sched_mode, stitch_function_max_num, max_workspace_kb, ready_on_host_tensors, launch_sched_aicpu_num, and device_sched_parallelism parameters are not supported. run_mode can only be set to 1 (execution on the simulator). valid_shape_optimize is supported (in the Kirin scenario, dynamic shape is converted to static shape by default).
-   <!-- end id10 -->
-   <!-- npu="9050" id11 -->
-   - Kirin 9050 processors: The maximum number of available AI CPUs is 0 (no AI CPU is available). The device_sched_mode, stitch_function_max_num, max_workspace_kb, ready_on_host_tensors, launch_sched_aicpu_num, and device_sched_parallelism parameters are not supported. run_mode can only be set to 1 (execution on the simulator). valid_shape_optimize is supported (in the Kirin scenario, dynamic shape is converted to static shape by default).
-   <!-- end id11 -->
 
 **Description of pypto.Tensor[...]**:
 

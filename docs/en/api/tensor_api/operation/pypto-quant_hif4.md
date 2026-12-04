@@ -2,9 +2,6 @@
 
 ## Applicable Products
 
-<!-- npu="960" id1 -->
-- Ascend 960DT products: Supported
-<!-- end id1 -->
 <!-- npu="950" id2 -->
 - Ascend 950PR&950DT products: Not supported
 <!-- end id2 -->
@@ -14,12 +11,6 @@
 <!-- npu="910b" id4 -->
 - Atlas A2 products: Not supported
 <!-- end id4 -->
-<!-- npu="9030" id5 -->
-- Kirin 9030 processors: Not supported
-<!-- end id5 -->
-<!-- npu="x90" id6 -->
-- Kirin X90 processors: Not supported
-<!-- end id6 -->
 
 ## Description
 

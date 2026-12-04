@@ -11,15 +11,6 @@
 <!-- npu="910b" id3 -->
 - Atlas A2 products: Supported
 <!-- end id3 -->
-<!-- npu="9030" id4 -->
-- Kirin 9030 processors: Supported
-<!-- end id4 -->
-<!-- npu="x90" id5 -->
-- Kirin X90 processors: Supported
-<!-- end id5 -->
-<!-- npu="9050" id10 -->
-- Kirin 9050 processors: Supported
-<!-- end id10 -->
 
 ## Description
 
@@ -35,7 +26,7 @@ concat(tensors: List[Tensor], dim: int = 0) -> Tensor
 
 | Parameter | Input/Output| Description                                                                                                                                                                                                    |
 | ------- | --------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| tensors | Input     | Source operand. Supported type: Tensor. A tensor supports the following data types: DT_INT8, DT_UINT8, DT_INT16, DT_UINT16, DT_INT32, DT_UINT32, DT_FP16, DT_FP32, DT_BF16, DT_INT64, and DT_UINT64. <!-- npu="x90,9030,9050" id9 -->For details about the supported data types of Kirin, see [Tensor Data Types](#constraints). <!-- end id9 -->Empty tensors are not supported. The shape size must not exceed 2147483647 (INT32_MAX).|
+| tensors | Input     | Source operand. Supported type: Tensor. A tensor supports the following data types: DT_INT8, DT_UINT8, DT_INT16, DT_UINT16, DT_INT32, DT_UINT32, DT_FP16, DT_FP32, DT_BF16, DT_INT64, and DT_UINT64. Empty tensors are not supported. The shape size must not exceed 2147483647 (INT32_MAX).|
 | dim     | Input     | Dimension along which concatenation is performed. Supported data type: int. The default value is 0.                                                                                                                                                     |
 
 ## Return Value
@@ -55,19 +46,6 @@ Returns the output tensor. Its data type is the same as that of any tensor defin
 5. The valid shape of the output tensor must be correctly specified prior to calling concat, as this API does not perform automatic inference.
 
 6. Tensor inputs do not support the `TileOpFormat.TILEOP_NZ` format.
-
-<!-- npu="x90,9030,9050" id6 -->
-7. A tensor supports the following data types:
-   <!-- npu="9030" id7 -->
-   - Kirin 9030 processors: DT_INT32, DT_INT16, DT_INT8, DT_FP16, and DT_FP32
-   <!-- end id7 -->
-   <!-- npu="x90" id8 -->
-   - Kirin X90 processors: DT_INT32, DT_INT16, DT_INT8, DT_FP16, and DT_FP32
-   <!-- end id8 -->
-   <!-- npu="9050" id11 -->
-   - Kirin 9050 processors: DT_INT32, DT_INT16, DT_INT8, DT_FP16, and DT_FP32
-   <!-- end id11 -->
-<!-- end id6 -->
 
 ## Examples
 

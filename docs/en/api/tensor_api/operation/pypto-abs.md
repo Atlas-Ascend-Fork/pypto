@@ -11,15 +11,6 @@
 <!-- npu="910b" id3 -->
 - Atlas A2 products: Supported
 <!-- end id3 -->
-<!-- npu="9030" id9 -->
-- Kirin 9030 processors: Supported
-<!-- end id9 -->
-<!-- npu="x90" id10 -->
-- Kirin X90 processors: Supported
-<!-- end id10 -->
-<!-- npu="9050" id11 -->
-- Kirin 9050 processors: Supported
-<!-- end id11 -->
 
 ## Description
 
@@ -53,15 +44,6 @@ Returns a tensor. Its shape and data type are the same as those of the input ten
    <!-- npu="910b" id6 -->
    - Atlas A2 products: DT_FP16, DT_BF16, and DT_FP32
    <!-- end id6 -->
-   <!-- npu="9030" id7 -->
-   - Kirin 9030 processors: DT_FP16 and DT_FP32
-   <!-- end id7 -->
-   <!-- npu="x90" id8 -->
-   - Kirin X90 processors: DT_FP16 and DT_FP32
-   <!-- end id8 -->
-   <!-- npu="9050" id12 -->
-   - Kirin 9050 processors: DT_FP16 and DT_FP32
-   <!-- end id12 -->
 2. Tensor inputs do not support the `TileOpFormat.TILEOP_NZ` format.
 
 ## Examples
