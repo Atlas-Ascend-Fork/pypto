@@ -2327,6 +2327,96 @@ TEST_F(ReduceCopyTest, SkipsOnNonCVMixPlatform)
     EXPECT_EQ(function->GetTotalSubGraphCount(), Num6);
 }
 
+// 扇入结构: sg1..sg10 各自产出一条 boundary tensor, 全部汇入 hinge sg0(N:1)。
+static MergeInput BuildWideHingeFanInInput()
+{
+    const int numSubgraphs = kWideFanoutBranchCount + 1;
+    std::vector<std::set<int>> outGraph(numSubgraphs);
+    std::vector<int> group{0};
+    for (int branch = 1; branch < numSubgraphs; ++branch) {
+        outGraph[branch].insert(0);
+        group.push_back(branch);
+    }
+    MergeInput input = BuildSimpleMergeInput(numSubgraphs, outGraph, {group});
+    input.isEnforceMergeGroup = {false};
+    input.subgraphToBoundaryTensorIds.resize(numSubgraphs);
+    for (int branch = 1; branch < numSubgraphs; ++branch) {
+        const int tensorIdx = branch - 1;
+        input.boundaryTensors.push_back({100 + tensorIdx, {branch}, {0}, true, {}, {}});
+        input.subgraphToBoundaryTensorIds[0].push_back(tensorIdx);
+        input.subgraphToBoundaryTensorIds[branch] = {tensorIdx};
+    }
+    input.subgraphAICLatency[0] = 200;
+    input.subgraphAIVLatency[0] = 200;
+    return input;
+}
+
+// 扇入基线: hinge 与 10 个独立分支在 sink 保护和 hinge 门的预算之内, 合并归 1
+TEST_F(ReduceCopyTest, L1Gate_AllowsFanInWithoutUbToL1)
+{
+    auto input = BuildWideHingeFanInInput();
+    input.maxSubgraphUbToL1Bytes = 4 * 1024 * 1024;
+
+    MixGraphMerger merger;
+    MergeOutput output = merger.Merge(input);
+
+    const int Num1 = 1;
+    EXPECT_EQ(output.numSubgraphUpdated, Num1);
+}
+
+// 负向: 扇入候选组内 UB->L1 搬运量(10 x 2MB)达到上限 -> 拒绝合并
+TEST_F(ReduceCopyTest, L1Gate_RejectsFanInWhenUbToL1ReachesLimit)
+{
+    auto input = BuildWideHingeFanInInput();
+    input.subgraphUbToL1Bytes.assign(input.numSubgraph, 2 * 1024 * 1024);
+    input.maxSubgraphUbToL1Bytes = 4 * 1024 * 1024;
+
+    MixGraphMerger merger;
+    MergeOutput output = merger.Merge(input);
+
+    EXPECT_EQ(output.numSubgraphUpdated, input.numSubgraph);
+}
+
+// 正向: 组内 UB->L1 搬运量低于上限 -> 放行
+TEST_F(ReduceCopyTest, L1Gate_AllowsFanInWhenUbToL1BelowLimit)
+{
+    auto input = BuildWideHingeFanInInput();
+    input.subgraphUbToL1Bytes.assign(input.numSubgraph, 256 * 1024);
+    input.maxSubgraphUbToL1Bytes = 4 * 1024 * 1024;
+
+    MixGraphMerger merger;
+    MergeOutput output = merger.Merge(input);
+
+    const int Num1 = 1;
+    EXPECT_EQ(output.numSubgraphUpdated, Num1);
+}
+
+// 未配置 workspace 上限(上限为 0): 门不生效, 按原逻辑放行
+TEST_F(ReduceCopyTest, L1Gate_SkipsWhenWorkspaceUnlimited)
+{
+    auto input = BuildWideHingeFanInInput();
+    input.subgraphUbToL1Bytes.assign(input.numSubgraph, 2 * 1024 * 1024);
+
+    MixGraphMerger merger;
+    MergeOutput output = merger.Merge(input);
+
+    const int Num1 = 1;
+    EXPECT_EQ(output.numSubgraphUpdated, Num1);
+}
+
+// 范围: 扇出(1:N) hinge 同样经过该门, 组内 UB->L1 搬运量达到上限 -> 拒绝合并
+TEST_F(ReduceCopyTest, L1Gate_RejectsFanOutWhenUbToL1ReachesLimit)
+{
+    auto input = BuildWideHingeFanoutInput();
+    input.subgraphUbToL1Bytes.assign(input.numSubgraph, 2 * 1024 * 1024);
+    input.maxSubgraphUbToL1Bytes = 4 * 1024 * 1024;
+
+    MixGraphMerger merger;
+    MergeOutput output = merger.Merge(input);
+
+    EXPECT_EQ(output.numSubgraphUpdated, input.numSubgraph);
+}
+
 // PostCheck takes the same non-DAV_3510 skip branch and returns SUCCESS without inspecting the graph.
 TEST_F(ReduceCopyTest, PostCheckSkipsOnNonCVMixPlatform)
 {
