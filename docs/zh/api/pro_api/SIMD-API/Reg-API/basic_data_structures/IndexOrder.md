@@ -21,7 +21,7 @@ IndexOrder定义了[vf.arange](../sorting_and_indexing/arange.md)生成的索引
 ```python
 class IndexOrder(enum.Enum):
      INCREASE_ORDER = ...  # 递增序列：dst[i] = start + i（默认）
-     DECREASE_ORDER = ...  # 递减序列：dst[i] = start - i
+     DECREASE_ORDER = ...  # 递减序列（start为最终值）：dst[i] = start + (N - 1 - i)，N = 256 / sizeof(dtype)
 ```
 
 ## 调用示例

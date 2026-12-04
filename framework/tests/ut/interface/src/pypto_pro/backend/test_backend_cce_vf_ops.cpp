@@ -1561,9 +1561,13 @@ TEST(BackendCCEVFOpsTest, EmitsB64ArithmeticShiftAndArangeSequences)
                  {"vci(dst64_b64_lo_", "vdup(dst64_b64_hi_, 0", "vdup(dst64_b64_sclo_, (int32_t)((int64_t)(5))",
                   "vaddc(dst64_b64_carry_", "vaddcs(dst64_b64_carry_", "vintlv((RegTensor<uint32_t> &)dst64"},
                  {Int(5)}, {{"dtype", ir::DataType::INT64}}, "dst64");
-    // Arange (INT64, DECREASE_ORDER): vneg the index, same carry chain.
-    ExpectInvoke(codegen, VF_ARANGE, {"vneg(dst64_b64_lo_", "vaddcs(dst64_b64_carry_"}, {Int(5)},
-                 {{"index_order", EnumValue(ir::IndexOrder::DECREASE_ORDER)}, {"dtype", ir::DataType::INT64}}, "dst64");
+    // Arange (INT64, DECREASE_ORDER): vneg the index and fold start + (N - 1)
+    // into the scalar so the sequence ends at start (vci termination value).
+    ExpectInvoke(
+        codegen, VF_ARANGE,
+        {"vneg(dst64_b64_lo_", "vdup(dst64_b64_sclo_, (int32_t)(((int64_t)(5) + 31))", "vaddcs(dst64_b64_carry_"},
+        {Int(5)}, {{"index_order", EnumValue(ir::IndexOrder::DECREASE_ORDER)}, {"dtype", ir::DataType::INT64}},
+        "dst64");
 }
 
 // ============================================================================
