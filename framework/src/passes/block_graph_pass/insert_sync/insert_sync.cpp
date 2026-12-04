@@ -337,10 +337,13 @@ void InsertSync::InsertCvSyncOps(Function* subGraphFunc, std::vector<Operation*>
     createForceSync(Opcode::OP_WAIT_FLAG_DEV, PipeType::PIPE_S, CoreType::AIV, AIVCore::AIV0);
     createForceSync(Opcode::OP_FFTS_CROSS_CORE_SYNC, PipeType::PIPE_MTE3, CoreType::AIV, AIVCore::AIV0);
     createBarAll(AIVCore::AIV0);
-    createBarAll(AIVCore::AIV1);
-    createForceSync(Opcode::OP_WAIT_FLAG_DEV, PipeType::PIPE_S, CoreType::AIV, AIVCore::AIV1);
-    createForceSync(Opcode::OP_FFTS_CROSS_CORE_SYNC, PipeType::PIPE_MTE3, CoreType::AIV, AIVCore::AIV1);
-    createBarAll(AIVCore::AIV1);
+    // 9201 单 AIV: 与 AddCrossCoreForceSyncOps 对齐, 不向不存在的 AIV1 核发同步
+    if (Platform::Instance().GetSoc().GetNPUArch() != NPUArch::DAV_9201) {
+        createBarAll(AIVCore::AIV1);
+        createForceSync(Opcode::OP_WAIT_FLAG_DEV, PipeType::PIPE_S, CoreType::AIV, AIVCore::AIV1);
+        createForceSync(Opcode::OP_FFTS_CROSS_CORE_SYNC, PipeType::PIPE_MTE3, CoreType::AIV, AIVCore::AIV1);
+        createBarAll(AIVCore::AIV1);
+    }
 }
 
 void InsertSync::InsertCvPipeAll(Function* subGraphFunc)
@@ -544,7 +547,7 @@ void InsertSync::ReorderOpListForClusters(std::vector<Operation*>& opList, const
 Status InsertSync::AdjustSyncByAtomicScope(std::vector<Operation*>& opList,
                                            const std::unordered_set<Operation*>& forceSyncOps)
 {
-    if (Platform::Instance().GetSoc().GetNPUArch() != NPUArch::DAV_3510) {
+    if (!IsCVMixArch(Platform::Instance().GetSoc().GetNPUArch())) {
         return SUCCESS;
     }
 
@@ -1006,7 +1009,7 @@ bool PipeSync::GenSyncOp(PipeCoreRealEx set, PipeCoreRealEx wait, int eventId, b
         if (!IsLiteNPU(Platform::Instance().GetSoc().GetNPUArch())) {
             op.SetOpCode(isSet ? Opcode::OP_CV_SYNC_SRC : Opcode::OP_CV_SYNC_DST);
         }
-        if (Platform::Instance().GetSoc().GetNPUArch() == NPUArch::DAV_3510 && !isSet && wait.core == CoreType::AIV) {
+        if (IsCVMixArch(Platform::Instance().GetSoc().GetNPUArch()) && !isSet && wait.core == CoreType::AIV) {
             set.pipe = PipeType::PIPE_V;
         }
         op.syncQueue_ = {set.pipe, wait.pipe, set.core, wait.core, eventId, set.aivCore, wait.aivCore};
@@ -1027,7 +1030,7 @@ bool PipeSync::GenSyncOp(PipeCoreRealEx set, PipeCoreRealEx wait, int eventId, b
     // 同步相关的信息放在operation属性里
     op.syncQueue_ = {set.pipe, wait.pipe, set.core, wait.core, eventId, set.aivCore, wait.aivCore};
     if (set.core == CoreType::AIV && set.pipe == PipeType::PIPE_V && wait.pipe == PipeType::PIPE_V) {
-        if ((Platform::Instance().GetSoc().GetNPUArch() == NPUArch::DAV_3510) ||
+        if (IsCVMixArch(Platform::Instance().GetSoc().GetNPUArch()) ||
             (IsLiteNPU(Platform::Instance().GetSoc().GetNPUArch()))) {
             return false;
         }
@@ -1109,12 +1112,14 @@ void PipeSync::AddCrossCoreForceSyncOps(size_t setIdx, std::vector<IndexOp>& syn
     CreateForceSyncOp(Opcode::OP_FFTS_CROSS_CORE_SYNC, prevAiv0Pipe, CoreType::AIV, AIVCore::AIV0, insertIdx, function,
                       syncedOpLog);
     CreateBarAllOp(AIVCore::AIV0, insertIdx, function, syncedOpLog);
-    CreateBarAllOp(AIVCore::AIV1, insertIdx, function, syncedOpLog);
-    CreateForceSyncOp(Opcode::OP_WAIT_FLAG_DEV, PipeType::PIPE_S, CoreType::AIV, AIVCore::AIV1, insertIdx, function,
-                      syncedOpLog);
-    CreateForceSyncOp(Opcode::OP_FFTS_CROSS_CORE_SYNC, prevAiv1Pipe, CoreType::AIV, AIVCore::AIV1, insertIdx, function,
-                      syncedOpLog);
-    CreateBarAllOp(AIVCore::AIV1, insertIdx, function, syncedOpLog);
+    if (Platform::Instance().GetSoc().GetNPUArch() != NPUArch::DAV_9201) {
+        CreateBarAllOp(AIVCore::AIV1, insertIdx, function, syncedOpLog);
+        CreateForceSyncOp(Opcode::OP_WAIT_FLAG_DEV, PipeType::PIPE_S, CoreType::AIV, AIVCore::AIV1, insertIdx, function,
+                          syncedOpLog);
+        CreateForceSyncOp(Opcode::OP_FFTS_CROSS_CORE_SYNC, prevAiv1Pipe, CoreType::AIV, AIVCore::AIV1, insertIdx,
+                          function, syncedOpLog);
+        CreateBarAllOp(AIVCore::AIV1, insertIdx, function, syncedOpLog);
+    }
 }
 
 Status PipeSync::AddGlobalCrossCoreBarrier(Function& function, size_t boundary, uint64_t insertIdx,

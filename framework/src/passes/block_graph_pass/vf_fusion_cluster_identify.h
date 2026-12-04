@@ -54,7 +54,7 @@ class VFFusionClusterIdentify : public Pass {
 public:
     VFFusionClusterIdentify() : Pass("VFFusionClusterIdentify")
     {
-        SetSupportedArches({NPUArch::DAV_3510, NPUArch::DAV_3003, NPUArch::DAV_3113});
+        SetSupportedArches({NPUArch::DAV_3510, NPUArch::DAV_3003, NPUArch::DAV_3113, NPUArch::DAV_9201});
     }
     ~VFFusionClusterIdentify() override = default;
 

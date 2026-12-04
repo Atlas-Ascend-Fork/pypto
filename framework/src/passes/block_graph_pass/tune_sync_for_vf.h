@@ -27,7 +27,7 @@ class TuneSyncForVF : public Pass {
 public:
     TuneSyncForVF() : Pass("TuneSyncForVF")
     {
-        SetSupportedArches({NPUArch::DAV_3510, NPUArch::DAV_3003, NPUArch::DAV_3113});
+        SetSupportedArches({NPUArch::DAV_3510, NPUArch::DAV_3003, NPUArch::DAV_3113, NPUArch::DAV_9201});
     }
     ~TuneSyncForVF() override = default;
 

@@ -413,7 +413,7 @@ Status AssignMemoryType::AssignAssembleToOutCastRequirement(Operation& operation
     }
     MemoryType inputRequirement = input->GetMemoryTypeOriginal();
     // A5 cannot write an L1 assemble result directly to GM. Route only the outcast edge through UB.
-    if (Platform::Instance().GetSoc().GetNPUArch() == NPUArch::DAV_3510 && inputRequirement == MemoryType::MEM_L1) {
+    if (IsCVMixArch(Platform::Instance().GetSoc().GetNPUArch()) && inputRequirement == MemoryType::MEM_L1) {
         inputRequirement = MemoryType::MEM_UB;
     }
     MemoryPathUtils::ForceSetRequirement(inserter, input, operation, inputRequirement,
@@ -841,7 +841,7 @@ Status AssignMemoryType::ApplyPlatformPathFallbackRules(Function& function)
 {
     ProcessL0C2L1SmallToLargeLegacy(function);
     ProcessL0C2L1LargeToSmallLegacy(function);
-    if (Platform::Instance().GetSoc().GetNPUArch() == NPUArch::DAV_3510) {
+    if (IsCVMixArch(Platform::Instance().GetSoc().GetNPUArch())) {
         ProcessL0C2UBSmallToLargeLegacy(function);
         ProcessL0C2UBLargeToSmallLegacy(function);
         ProcessUB2L1SmallToLargeLegacy(function);
@@ -943,8 +943,8 @@ void AssignMemoryType::ProcessL0C2L1LargeToSmallLegacy(Function& function)
             inserter.UpdateTensorTobeMap(iOperand, op, MEM_DEVICE_DDR);
             continue;
         }
-        if (Platform::Instance().GetSoc().GetNPUArch() != NPUArch::DAV_3510 &&
-            iOperand->GetMemoryTypeOriginal() == MEM_UB && oOperand->shape != iOperand->shape) {
+        if (!IsCVMixArch(Platform::Instance().GetSoc().GetNPUArch()) && iOperand->GetMemoryTypeOriginal() == MEM_UB &&
+            oOperand->shape != iOperand->shape) {
             inserter.UpdateTensorTobeMap(iOperand, op, MEM_DEVICE_DDR);
             continue;
         }
@@ -1304,7 +1304,7 @@ static bool Is3510UbTransport(MemoryType fromType, MemoryType toType)
 
 bool AssignMemoryType::IsOnChipShapeTransport(Operation& op, const LogicalTensorPtr& iOperand,
                                               const LogicalTensorPtr& oOperand, MemoryType fromType, MemoryType& toType,
-                                              bool is3510)
+                                              bool isCVMixArch)
 {
     auto opcode = op.GetOpcode();
     if (opcode == Opcode::OP_VIEW) {
@@ -1315,7 +1315,7 @@ bool AssignMemoryType::IsOnChipShapeTransport(Operation& op, const LogicalTensor
         toType = viewAttr->GetTo();
         // L0C→L1 全平台; L0C→UB / UB→L1 仅 DAV_3510
         bool pathL0C2L1 = (fromType == MEM_L0C && toType == MEM_L1);
-        return (pathL0C2L1 || (is3510 && Is3510UbTransport(fromType, toType))) &&
+        return (pathL0C2L1 || (isCVMixArch && Is3510UbTransport(fromType, toType))) &&
                inserter.GetRequirementOrUnknown(iOperand, op) != MEM_DEVICE_DDR;
     }
     if (opcode == Opcode::OP_ASSEMBLE) {
@@ -1325,7 +1325,7 @@ bool AssignMemoryType::IsOnChipShapeTransport(Operation& op, const LogicalTensor
         }
         // L0C→L1(iOperand=L0C, oOperand≠UB) 全平台; L0C→UB / UB→L1 仅 DAV_3510
         bool pathL0C2L1 = (fromType == MEM_L0C && toType != MEM_UB);
-        return pathL0C2L1 || (is3510 && Is3510UbTransport(fromType, toType));
+        return pathL0C2L1 || (isCVMixArch && Is3510UbTransport(fromType, toType));
     }
     return false;
 }
@@ -1456,7 +1456,7 @@ void AssignMemoryType::CheckShapeTransportEndpoints(Operation& op, const Logical
 void AssignMemoryType::ProcessShapeTransportFallback(Function& function)
 {
     function.SortOperations(SortOperationsMode::LIGHTWEIGHT);
-    bool is3510 = (Platform::Instance().GetSoc().GetNPUArch() == NPUArch::DAV_3510);
+    bool isCVMixArch = IsCVMixArch(Platform::Instance().GetSoc().GetNPUArch());
     for (auto& op : function.Operations()) {
         if (op.GetIOperands().empty() || op.GetOOperands().empty()) {
             continue;
@@ -1465,7 +1465,7 @@ void AssignMemoryType::ProcessShapeTransportFallback(Function& function)
         auto oOperand = op.GetOOperands().front();
         MemoryType fromType = iOperand->GetMemoryTypeOriginal();
         MemoryType toType = MEM_DEVICE_DDR;
-        bool isTransport = IsOnChipShapeTransport(op, iOperand, oOperand, fromType, toType, is3510);
+        bool isTransport = IsOnChipShapeTransport(op, iOperand, oOperand, fromType, toType, isCVMixArch);
         if (!isTransport) {
             continue;
         }

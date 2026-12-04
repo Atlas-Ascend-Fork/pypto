@@ -250,7 +250,7 @@ Status OoOSchedule::DoOoOSchedule(std::vector<Operation*>& opList, Function& fun
     Status schedStat;
     if (Platform::Instance().GetSoc().GetAICToAIVCoreRatio() == SoCAICToAIVCoreRatio::ONE_AIC_TO_ONE_AIV_CORE) {
         schedStat = oooSchedule.Schedule(opList, CORE_INIT_CONFIGS_HARDWARE_ONE_AIV);
-    } else if (Platform::Instance().GetSoc().GetNPUArch() != NPUArch::DAV_3510 || !IsMixGraph(opList)) {
+    } else if (!IsCVMixArch(Platform::Instance().GetSoc().GetNPUArch()) || !IsMixGraph(opList)) {
         schedStat = oooSchedule.Schedule(opList);
     } else {
         schedStat = oooSchedule.Schedule(opList, CORE_INIT_CONFIGS_HARDWARE_TWO_AIV);
@@ -286,7 +286,7 @@ Status OoOSchedule::Schedule(std::vector<Operation*>& opList, Function& function
         return FAILED;
     }
     bool enableDualDst = false;
-    if (Platform::Instance().GetSoc().GetNPUArch() != NPUArch::DAV_3510 || !IsMixGraph(opList)) {
+    if (!IsCVMixArch(Platform::Instance().GetSoc().GetNPUArch()) || !IsMixGraph(opList)) {
         OptimizeSort sort(opList, *program.second);
         if (sort.SortOps() != SUCCESS) {
             return FAILED;

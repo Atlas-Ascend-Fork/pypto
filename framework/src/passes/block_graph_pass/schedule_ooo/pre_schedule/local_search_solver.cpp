@@ -121,6 +121,20 @@ void LocalSearchSolver::SelectBestAIVCore(
     TaskNode& task, std::map<int, TargetCoreType>& pin,
     std::unordered_map<TargetCoreType, std::vector<std::pair<int, int>>>& availTime, int depStart)
 {
+    if (Platform::Instance().GetSoc().GetNPUArch() == NPUArch::DAV_9201) {
+        TargetCoreType core = TargetCoreType::AIV0;
+        int idx = -1;
+        std::pair<int, int> interval{-1, -1};
+        CoreScheduler::FindEarliestSlot(availTime[core], depStart, task.latency, idx, interval);
+        if (task.vecBranchId >= 0) {
+            pin[task.vecBranchId] = core;
+        }
+        task.targetCoreTypeCandidate = core;
+        task.startTimeCandidate = interval.first;
+        task.endTimeCandidate = interval.second;
+        CoreScheduler::UpdateInterval(availTime[core], idx, interval);
+        return;
+    }
     int idx0 = -1, idx1 = -1;
     std::pair<int, int> iv0{-1, -1}, iv1{-1, -1};
     CoreScheduler::FindEarliestSlot(availTime[TargetCoreType::AIV0], depStart, task.latency, idx0, iv0);
@@ -338,6 +352,9 @@ void LocalSearchSolver::InitSearchState(TaskGraph& taskGraph, double baselineCos
 
 bool LocalSearchSolver::RunBranchFlips(TaskGraph& taskGraph, SearchState& ss, Fallback& fb, bool& improved)
 {
+    if (Platform::Instance().GetSoc().GetNPUArch() == NPUArch::DAV_9201) {
+        return false;
+    }
     for (int b : ss.branches) {
         auto it = ss.curPin.find(b);
         if (it == ss.curPin.end())

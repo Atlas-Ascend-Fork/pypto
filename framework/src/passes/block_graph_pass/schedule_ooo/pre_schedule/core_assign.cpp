@@ -188,6 +188,70 @@ std::vector<int> CoreScheduler::GetDFSTopoSeq(TaskGraph& taskGraph)
     return topoSeq;
 }
 
+// EFTWithInsertSchedule 的单 task 核选择: AIC 直接排 AIC; AIV 先查分支 pin,
+// 再按架构走单核/双核择早; 分支归属在所有 AIV 路径后统一记录
+void CoreScheduler::SelectEFTTaskCore(TaskNode& task,
+                                      std::unordered_map<TargetCoreType, std::vector<std::pair<int, int>>>& availTime,
+                                      std::unordered_map<int, TargetCoreType>& vecBranchToCore, int evalDepTimeStart,
+                                      TargetCoreType& evalCore, int& currentIdx, std::pair<int, int>& currentInterval)
+{
+    if (task.coreType == ScheduleCoreType::AIC) {
+        evalCore = TargetCoreType::AIC;
+        FindEarliestSlot(availTime[evalCore], evalDepTimeStart, task.latency, currentIdx, currentInterval);
+        return;
+    }
+    TargetCoreType pinnedCore = LookupPinnedAIVCore(task, vecBranchToCore);
+    if (pinnedCore != TargetCoreType::UNKNOWN) {
+        evalCore = pinnedCore;
+        FindEarliestSlot(availTime[evalCore], evalDepTimeStart, task.latency, currentIdx, currentInterval);
+    } else if (Platform::Instance().GetSoc().GetNPUArch() == NPUArch::DAV_9201) {
+        evalCore = TargetCoreType::AIV0;
+        FindEarliestSlot(availTime[evalCore], evalDepTimeStart, task.latency, currentIdx, currentInterval);
+    } else {
+        SelectEFTDualAivCore(task, availTime, evalDepTimeStart, evalCore, currentIdx, currentInterval);
+    }
+    if (task.vecBranchId >= 0) {
+        vecBranchToCore[task.vecBranchId] = evalCore;
+    }
+}
+
+// 双 AIV 择早: 真平局时查 dualdst 亲和候选, 命中 AIV1 则倒向 AIV1, 否则维持倒向 AIV0
+void CoreScheduler::SelectEFTDualAivCore(
+    TaskNode& task, std::unordered_map<TargetCoreType, std::vector<std::pair<int, int>>>& availTime,
+    int evalDepTimeStart, TargetCoreType& evalCore, int& currentIdx, std::pair<int, int>& currentInterval)
+{
+    int currentIdxAIV0 = -1;
+    std::pair<int, int> currentIntervalAIV0{-1, -1};
+    int currentIdxAIV1 = -1;
+    std::pair<int, int> currentIntervalAIV1{-1, -1};
+    FindEarliestSlot(availTime[TargetCoreType::AIV0], evalDepTimeStart, task.latency, currentIdxAIV0,
+                     currentIntervalAIV0);
+    FindEarliestSlot(availTime[TargetCoreType::AIV1], evalDepTimeStart, task.latency, currentIdxAIV1,
+                     currentIntervalAIV1);
+    if (currentIntervalAIV0.first < currentIntervalAIV1.first) {
+        evalCore = TargetCoreType::AIV0;
+        currentIdx = currentIdxAIV0;
+        currentInterval = currentIntervalAIV0;
+    } else if (currentIntervalAIV1.first < currentIntervalAIV0.first) {
+        evalCore = TargetCoreType::AIV1;
+        currentIdx = currentIdxAIV1;
+        currentInterval = currentIntervalAIV1;
+    } else {
+        // 真平局：两核最早开始时间严格相等。查 dualdst 亲和候选，
+        // 命中 AIV1 则倒向 AIV1，否则维持原有"倒向 AIV0"的行为。
+        auto candIt = branchCandidate_.find(task.vecBranchId);
+        if (candIt != branchCandidate_.end() && candIt->second == TargetCoreType::AIV1) {
+            evalCore = TargetCoreType::AIV1;
+            currentIdx = currentIdxAIV1;
+            currentInterval = currentIntervalAIV1;
+        } else {
+            evalCore = TargetCoreType::AIV0;
+            currentIdx = currentIdxAIV0;
+            currentInterval = currentIntervalAIV0;
+        }
+    }
+}
+
 // 基于最早完成时间和空闲时间槽的任务排布
 void CoreScheduler::EFTWithInsertSchedule(TaskGraph& taskGraph, std::vector<int>& topoSeq)
 {
@@ -205,50 +269,7 @@ void CoreScheduler::EFTWithInsertSchedule(TaskGraph& taskGraph, std::vector<int>
             evalDepTimeStart = std::max(evalDepTimeStart, taskGraph.tasks[prevTaskId].endTimeCandidate);
         }
         TargetCoreType evalCore = TargetCoreType::UNKNOWN;
-        if (task.coreType == ScheduleCoreType::AIC) {
-            evalCore = TargetCoreType::AIC;
-            FindEarliestSlot(availTime[evalCore], evalDepTimeStart, task.latency, currentIdx, currentInterval);
-        } else {
-            TargetCoreType pinnedCore = LookupPinnedAIVCore(task, vecBranchToCore);
-            if (pinnedCore != TargetCoreType::UNKNOWN) {
-                evalCore = pinnedCore;
-                FindEarliestSlot(availTime[evalCore], evalDepTimeStart, task.latency, currentIdx, currentInterval);
-            } else {
-                int currentIdxAIV0 = -1;
-                std::pair<int, int> currentIntervalAIV0{-1, -1};
-                int currentIdxAIV1 = -1;
-                std::pair<int, int> currentIntervalAIV1{-1, -1};
-                FindEarliestSlot(availTime[TargetCoreType::AIV0], evalDepTimeStart, task.latency, currentIdxAIV0,
-                                 currentIntervalAIV0);
-                FindEarliestSlot(availTime[TargetCoreType::AIV1], evalDepTimeStart, task.latency, currentIdxAIV1,
-                                 currentIntervalAIV1);
-                if (currentIntervalAIV0.first < currentIntervalAIV1.first) {
-                    evalCore = TargetCoreType::AIV0;
-                    currentIdx = currentIdxAIV0;
-                    currentInterval = currentIntervalAIV0;
-                } else if (currentIntervalAIV1.first < currentIntervalAIV0.first) {
-                    evalCore = TargetCoreType::AIV1;
-                    currentIdx = currentIdxAIV1;
-                    currentInterval = currentIntervalAIV1;
-                } else {
-                    // 真平局：两核最早开始时间严格相等。查 dualdst 亲和候选，
-                    // 命中 AIV1 则倒向 AIV1，否则维持原有"倒向 AIV0"的行为。
-                    auto candIt = branchCandidate_.find(task.vecBranchId);
-                    if (candIt != branchCandidate_.end() && candIt->second == TargetCoreType::AIV1) {
-                        evalCore = TargetCoreType::AIV1;
-                        currentIdx = currentIdxAIV1;
-                        currentInterval = currentIntervalAIV1;
-                    } else {
-                        evalCore = TargetCoreType::AIV0;
-                        currentIdx = currentIdxAIV0;
-                        currentInterval = currentIntervalAIV0;
-                    }
-                }
-            }
-            if (task.vecBranchId >= 0) {
-                vecBranchToCore[task.vecBranchId] = evalCore;
-            }
-        }
+        SelectEFTTaskCore(task, availTime, vecBranchToCore, evalDepTimeStart, evalCore, currentIdx, currentInterval);
         task.targetCoreTypeCandidate = evalCore;
         task.startTimeCandidate = currentInterval.first;
         task.endTimeCandidate = currentInterval.second;
@@ -319,6 +340,11 @@ void CoreScheduler::SelectAIVCore(TaskGraph& taskGraph, int taskId,
                                   int evalDepTimeStart, int latency, TargetCoreType& evalCore, int& currentIdx,
                                   std::pair<int, int>& currentInterval)
 {
+    if (Platform::Instance().GetSoc().GetNPUArch() == NPUArch::DAV_9201) {
+        evalCore = TargetCoreType::AIV0;
+        FindEarliestSlot(availTime[evalCore], evalDepTimeStart, latency, currentIdx, currentInterval);
+        return;
+    }
     int idxAIV0 = -1;
     std::pair<int, int> intervalAIV0{-1, -1};
     FindEarliestSlot(availTime[TargetCoreType::AIV0], evalDepTimeStart, latency, idxAIV0, intervalAIV0);
@@ -802,6 +828,9 @@ static constexpr size_t DUAL_DST_PAIR_SIZE = 2;
 void CoreScheduler::AssignDualDstCandidates(TaskGraph& taskGraph, const std::vector<int>& order)
 {
     branchCandidate_.clear();
+    if (Platform::Instance().GetSoc().GetNPUArch() == NPUArch::DAV_9201) {
+        return;
+    }
 
     // op* -> taskId，本地构建，不依赖 TaskSplitter 内部结构。
     std::unordered_map<Operation*, int> opToTask;

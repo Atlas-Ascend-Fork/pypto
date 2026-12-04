@@ -167,14 +167,14 @@ Status AxisCombine::AlignBroadCastOpInputs(Function& function, Operation& op)
             return FAILED;
         }
         const bool enableAxisCombine = axisCombineMarker.IsTensorEnableAxisCombine(srcTensor);
-        const bool isDAV3510 = Platform::Instance().GetSoc().GetNPUArch() == NPUArch::DAV_3510;
+        const bool isCVMixArch = IsCVMixArch(Platform::Instance().GetSoc().GetNPUArch());
         if (!enableAxisCombine) {
             if (InsertExpandForOperand(function, op, inputTensor, idx) != SUCCESS) {
                 return FAILED;
             }
             continue;
         }
-        if (!isDAV3510 && !IsLiteNPU(Platform::Instance().GetSoc().GetNPUArch())) {
+        if (!isCVMixArch && !IsLiteNPU(Platform::Instance().GetSoc().GetNPUArch())) {
             if (InsertBrcbForOperand(function, op, inputTensor, idx, padValue) != SUCCESS) {
                 return FAILED;
             }

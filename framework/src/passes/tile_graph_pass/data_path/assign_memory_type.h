@@ -344,7 +344,7 @@ private:
     void AssignUbToL1Assemble(const LogicalTensorPtr& iOperand, const LogicalTensorPtr& oOperand);
     void CheckUbToL1ViewTile(Operation& op, const LogicalTensorPtr& iOperand, const LogicalTensorPtr& oOperand);
     bool IsOnChipShapeTransport(Operation& op, const LogicalTensorPtr& iOperand, const LogicalTensorPtr& oOperand,
-                                MemoryType fromType, MemoryType& toType, bool is3510);
+                                MemoryType fromType, MemoryType& toType, bool isCVMixArch);
     bool CheckEndpointTransports(const std::vector<LogicalTensorPtr>& prodOutputs,
                                  const std::vector<LogicalTensorPtr>& consInputs, Shape& firstBadProdShape,
                                  Shape& firstBadConsShape) const;

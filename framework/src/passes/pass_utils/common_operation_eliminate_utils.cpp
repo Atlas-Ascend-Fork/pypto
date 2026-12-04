@@ -930,7 +930,7 @@ std::unordered_map<Operation*, int> CommonOperationEliminateUtils::BuildAivConne
 std::unordered_map<Operation*, int> CommonOperationEliminateUtils::BuildAivBranchMap(
     Function& function, const std::unordered_set<int>& mixSubgraphIds)
 {
-    if (Platform::Instance().GetSoc().GetNPUArch() != NPUArch::DAV_3510 || mixSubgraphIds.empty()) {
+    if (!IsCVMixArch(Platform::Instance().GetSoc().GetNPUArch()) || mixSubgraphIds.empty()) {
         return {};
     }
     std::vector<Operation*> aivOps;

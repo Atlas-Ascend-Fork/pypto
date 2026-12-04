@@ -535,7 +535,7 @@ Status AssignMemoryType::ApplyPlatformPathUpgradeRules(Function& function)
     RETURN_IF_NOT_SUCCESS(ProcessL1DdrL1(contracts));
     RETURN_IF_NOT_SUCCESS(ProcessL0C2L1LargeToSmall(contracts));
     RETURN_IF_NOT_SUCCESS(ProcessL0C2L1SmallToLarge(slices));
-    if (Platform::Instance().GetSoc().GetNPUArch() == NPUArch::DAV_3510 ||
+    if (IsCVMixArch(Platform::Instance().GetSoc().GetNPUArch()) ||
         IsLiteNPU(Platform::Instance().GetSoc().GetNPUArch())) {
         RETURN_IF_NOT_SUCCESS(ProcessL0C2UBEqualShape(contracts));
         RETURN_IF_NOT_SUCCESS(ProcessL0C2UBSmallToLarge(slices));
@@ -1824,7 +1824,7 @@ bool AssignMemoryType::CollectCompatibleContractSlices(const ContractSlicePath& 
     const auto& middle = path.middle;
     const auto sourceType = path.sourceType;
     const auto targetType = path.targetType;
-    const bool allowPartialUpgrade = Platform::Instance().GetSoc().GetNPUArch() == NPUArch::DAV_3510 &&
+    const bool allowPartialUpgrade = IsCVMixArch(Platform::Instance().GetSoc().GetNPUArch()) &&
                                      MemoryPathUtils::IsSpecialDirectMemoryPath(sourceType, targetType) &&
                                      !MemoryPathUtils::HasConvProducer(input);
     // A5 的部分升级只允许倍数关系不符的分支回退，其他检查仍适用于所有 Slice。

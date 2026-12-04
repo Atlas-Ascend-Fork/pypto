@@ -204,7 +204,7 @@ private:
 
 class ReduceCopyMerge : public Pass {
 public:
-    ReduceCopyMerge() : Pass("ReduceCopyMerge") { SetSupportedArches({NPUArch::DAV_3510}); }
+    ReduceCopyMerge() : Pass("ReduceCopyMerge") { SetSupportedArches({NPUArch::DAV_3510, NPUArch::DAV_9201}); }
     ~ReduceCopyMerge() override = default;
 
 private:

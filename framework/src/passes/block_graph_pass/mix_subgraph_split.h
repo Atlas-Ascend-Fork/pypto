@@ -103,7 +103,7 @@ struct GlobalSplitRecord {
 
 class MixSubgraphSplit : public Pass {
 public:
-    MixSubgraphSplit() : Pass("MixSubgraphSplit") { SetSupportedArches({NPUArch::DAV_3510}); }
+    MixSubgraphSplit() : Pass("MixSubgraphSplit") { SetSupportedArches({NPUArch::DAV_3510, NPUArch::DAV_9201}); }
     ~MixSubgraphSplit() override = default;
 
     Status RunOnFunction(Function& function) override;

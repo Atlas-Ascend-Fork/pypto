@@ -32,6 +32,8 @@ namespace tile_fwk {
 const std::unordered_set<DataType> kA2A3SupportedDtypes = {DT_INT4, DT_INT8, DT_UINT8, DT_FP16, DT_BF16, DT_INT16};
 const std::unordered_set<DataType> kA5SupportedDtypes = {DT_INT4, DT_INT8, DT_UINT8, DT_FP16,
                                                          DT_BF16, DT_HF8,  DT_FP8,   DT_FP32};
+const std::unordered_set<DataType> kA6SupportedDtypes = {DT_INT4, DT_INT8, DT_UINT8, DT_FP16,
+                                                         DT_BF16, DT_HF8,  DT_FP8,   DT_FP32};
 const std::unordered_set<DataType> kL0C2L1SupportedDtypes = {DT_FP16, DT_BF16};
 const std::unordered_set<DataType> kUb2L1SupportedDtypes = {DT_FP32, DT_FP16,    DT_BF16,   DT_INT8,
                                                             DT_HF8,  DT_FP8E5M2, DT_FP8E4M3};
@@ -44,6 +46,7 @@ const static std::unordered_map<NPUArch, std::unordered_set<DataType>> kArch2Sup
     {NPUArch::DAV_1001, kA2A3SupportedDtypes},
     {NPUArch::DAV_2201, kA2A3SupportedDtypes},
     {NPUArch::DAV_3510, kA5SupportedDtypes},
+    {NPUArch::DAV_9201, kA6SupportedDtypes},
     {NPUArch::DAV_UNKNOWN, kA2A3SupportedDtypes}};
 
 void ConvertInserter::UpdateTensorTobeMap(const LogicalTensorPtr& tensor, Operation& operation, MemoryType t,

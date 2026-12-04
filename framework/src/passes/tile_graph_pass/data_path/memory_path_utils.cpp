@@ -167,9 +167,9 @@ bool MemoryPathUtils::IsAdvancedMemoryPath(MemoryType from, MemoryType to)
     if (from == MemoryType::MEM_L0C && to == MemoryType::MEM_L1) {
         return true;
     }
-    bool isA5 = (Platform::Instance().GetSoc().GetNPUArch() == NPUArch::DAV_3510);
-    return isA5 && ((from == MemoryType::MEM_L0C && to == MemoryType::MEM_UB) ||
-                    (from == MemoryType::MEM_UB && to == MemoryType::MEM_L1));
+    bool isCVMixArch = IsCVMixArch(Platform::Instance().GetSoc().GetNPUArch());
+    return isCVMixArch && ((from == MemoryType::MEM_L0C && to == MemoryType::MEM_UB) ||
+                           (from == MemoryType::MEM_UB && to == MemoryType::MEM_L1));
 }
 
 bool MemoryPathUtils::IsAssembleProducer(Operation* operation)

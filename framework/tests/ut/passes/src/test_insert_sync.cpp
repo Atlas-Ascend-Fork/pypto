@@ -5787,3 +5787,119 @@ TEST_F(InsertSyncTest, A5FullPoolHandshakeRequiresOrderedReceivingPipes)
         }
     }
 }
+
+TEST_F(InsertSyncTest, CrossCoreForceSyncOpsAppendAiv1SequenceOnNon9201)
+{
+    NpuArchScope archScope(NPUArch::DAV_3510);
+    auto funcs = SetupDebugFunc("CrossCoreForceSyncOpsAppendAiv1SequenceOnNon9201");
+    PipeSync ps;
+    std::vector<IndexOp> syncedOpLog;
+    ps.AddCrossCoreForceSyncOps(0, syncedOpLog, *funcs.second);
+
+    // AIC/AIV0 基础 8 个同步 + 非 9201 追加的 AIV1 段 4 个
+    ASSERT_EQ(syncedOpLog.size(), 12U);
+    const std::vector<Opcode> expectOpcodes = {
+        Opcode::OP_BAR_ALL, Opcode::OP_FFTS_CROSS_CORE_SYNC, Opcode::OP_WAIT_FLAG_DEV,        Opcode::OP_BAR_ALL,
+        Opcode::OP_BAR_ALL, Opcode::OP_WAIT_FLAG_DEV,        Opcode::OP_FFTS_CROSS_CORE_SYNC, Opcode::OP_BAR_ALL,
+        Opcode::OP_BAR_ALL, Opcode::OP_WAIT_FLAG_DEV,        Opcode::OP_FFTS_CROSS_CORE_SYNC, Opcode::OP_BAR_ALL};
+    for (size_t i = 0; i < syncedOpLog.size(); i++) {
+        EXPECT_EQ(syncedOpLog[i].second.get().GetOpcode(), expectOpcodes[i]) << "index " << i;
+        EXPECT_EQ(syncedOpLog[i].first, i + 1) << "insertIdx " << i; // setIdx=0, insertIdx 从 1 递增
+    }
+
+    // AIV1 段(index 8~11)的 syncQueue 与核属性校验
+    const auto& barAll1 = syncedOpLog[8].second.get();
+    EXPECT_EQ(barAll1.GetAIVCore(), AIVCore::AIV1);
+    EXPECT_EQ(barAll1.syncQueue_.pipeId_, PIPE_ALL);
+    EXPECT_EQ(barAll1.syncQueue_.trigPipeId_, PIPE_ALL);
+    EXPECT_EQ(barAll1.syncQueue_.coreType_, CoreType::AIV);
+    EXPECT_EQ(barAll1.syncQueue_.eventId_, -1);
+    EXPECT_EQ(barAll1.syncQueue_.setAivCore_, AIVCore::AIV1);
+    EXPECT_EQ(barAll1.syncQueue_.waitAivCore_, AIVCore::AIV1);
+
+    const auto& waitFlag = syncedOpLog[IS_NUM9].second.get();
+    EXPECT_EQ(waitFlag.GetOpcode(), Opcode::OP_WAIT_FLAG_DEV);
+    EXPECT_EQ(waitFlag.GetAIVCore(), AIVCore::AIV1);
+    EXPECT_EQ(waitFlag.syncQueue_.pipeId_, PIPE_S);
+    EXPECT_EQ(waitFlag.syncQueue_.trigPipeId_, PIPE_S);
+    EXPECT_EQ(waitFlag.syncQueue_.coreType_, CoreType::AIV);
+    EXPECT_EQ(waitFlag.syncQueue_.eventId_, PipeSync::EVENT_ID7);
+    EXPECT_EQ(waitFlag.syncQueue_.setAivCore_, AIVCore::AIV1);
+    EXPECT_EQ(waitFlag.syncQueue_.waitAivCore_, AIVCore::AIV1);
+
+    const auto& ffts = syncedOpLog[IS_NUM10].second.get();
+    EXPECT_EQ(ffts.GetOpcode(), Opcode::OP_FFTS_CROSS_CORE_SYNC);
+    EXPECT_EQ(ffts.GetAIVCore(), AIVCore::AIV1);
+    EXPECT_EQ(ffts.syncQueue_.pipeId_, PIPE_MTE3); // prevAiv1Pipe
+    EXPECT_EQ(ffts.syncQueue_.trigPipeId_, PIPE_MTE3);
+    EXPECT_EQ(ffts.syncQueue_.coreType_, CoreType::AIV);
+    EXPECT_EQ(ffts.syncQueue_.eventId_, PipeSync::EVENT_ID7);
+    EXPECT_EQ(ffts.syncQueue_.setAivCore_, AIVCore::AIV1);
+    EXPECT_EQ(ffts.syncQueue_.waitAivCore_, AIVCore::AIV1);
+
+    const auto& barAll2 = syncedOpLog[IS_NUM11].second.get();
+    EXPECT_EQ(barAll2.GetOpcode(), Opcode::OP_BAR_ALL);
+    EXPECT_EQ(barAll2.GetAIVCore(), AIVCore::AIV1);
+    EXPECT_EQ(barAll2.syncQueue_.eventId_, -1);
+
+    EXPECT_EQ(ps.forceSyncOps_.size(), 12U);
+}
+
+TEST_F(InsertSyncTest, CrossCoreForceSyncOpsSkipAiv1On9201)
+{
+    NpuArchScope archScope(NPUArch::DAV_9201);
+    auto funcs = SetupDebugFunc("CrossCoreForceSyncOpsSkipAiv1On9201");
+    PipeSync ps;
+    std::vector<IndexOp> syncedOpLog;
+    ps.AddCrossCoreForceSyncOps(0, syncedOpLog, *funcs.second);
+
+    // 9201 上仅 AIC/AIV0 基础 8 个, 不生成 AIV1 段
+    ASSERT_EQ(syncedOpLog.size(), 8U);
+    for (const auto& entry : syncedOpLog) {
+        EXPECT_NE(entry.second.get().GetAIVCore(), AIVCore::AIV1);
+    }
+    for (const auto* op : ps.forceSyncOps_) {
+        EXPECT_NE(op->GetAIVCore(), AIVCore::AIV1);
+    }
+    EXPECT_EQ(ps.forceSyncOps_.size(), 8U);
+}
+
+TEST_F(InsertSyncTest, InsertCvSyncOpsSkipAiv1SequenceOn9201)
+{
+    NpuArchScope archScope(NPUArch::DAV_9201);
+    auto funcs = SetupDebugFunc("InsertCvSyncOpsSkipAiv1SequenceOn9201");
+    InsertSync syncPass;
+    std::vector<Operation*> newOpList;
+    syncPass.InsertCvSyncOps(funcs.second.get(), newOpList);
+
+    // 调试路径(enableDebug_/cvHardSync_)与生产 AddCrossCoreForceSyncOps 对齐: 9201 仅基础 8 个
+    ASSERT_EQ(newOpList.size(), 8U);
+    for (auto* op : newOpList) {
+        EXPECT_NE(op->GetAIVCore(), AIVCore::AIV1);
+    }
+}
+
+TEST_F(InsertSyncTest, InsertCvSyncOpsKeepAiv1SequenceOnNon9201)
+{
+    NpuArchScope archScope(NPUArch::DAV_3510);
+    auto funcs = SetupDebugFunc("InsertCvSyncOpsKeepAiv1SequenceOnNon9201");
+    InsertSync syncPass;
+    std::vector<Operation*> newOpList;
+    syncPass.InsertCvSyncOps(funcs.second.get(), newOpList);
+
+    // 非 9201: 基础 8 个 + AIV1 段 4 个, AIV1 段顺序 BAR_ALL/WAIT_FLAG_DEV/FFTS/BAR_ALL
+    ASSERT_EQ(newOpList.size(), 12U);
+    size_t aiv1Count = 0;
+    for (auto* op : newOpList) {
+        if (op->GetAIVCore() == AIVCore::AIV1) {
+            aiv1Count++;
+        }
+    }
+    EXPECT_EQ(aiv1Count, 4U);
+    EXPECT_EQ(newOpList[8]->GetOpcode(), Opcode::OP_BAR_ALL);
+    EXPECT_EQ(newOpList[IS_NUM9]->GetOpcode(), Opcode::OP_WAIT_FLAG_DEV);
+    EXPECT_EQ(newOpList[IS_NUM10]->GetOpcode(), Opcode::OP_FFTS_CROSS_CORE_SYNC);
+    EXPECT_EQ(newOpList[IS_NUM11]->GetOpcode(), Opcode::OP_BAR_ALL);
+    EXPECT_EQ(newOpList[IS_NUM9]->syncQueue_.pipeId_, PIPE_S);
+    EXPECT_EQ(newOpList[IS_NUM10]->syncQueue_.pipeId_, PIPE_MTE3);
+}

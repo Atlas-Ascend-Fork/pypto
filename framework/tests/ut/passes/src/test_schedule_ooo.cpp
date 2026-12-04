@@ -38,6 +38,7 @@
 #include "passes/block_graph_pass/schedule_ooo/pre_schedule/cluster_list_sort.h"
 #include "passes/block_graph_pass/schedule_ooo/pre_schedule/latency_estimator.h"
 #include "passes/block_graph_pass/schedule_ooo/pre_schedule/core_assign.h"
+#include "passes/block_graph_pass/schedule_ooo/pre_schedule/local_search_solver.h"
 #include "passes/block_graph_pass/schedule_ooo/pre_schedule/prior_dfs_sort.h"
 #include "passes/block_graph_pass/schedule_ooo/pre_schedule/task_splitter.h"
 #include "passes/block_graph_pass/schedule_ooo/pre_schedule/vf_affinity_sort.h"
@@ -5757,6 +5758,34 @@ TEST_F(ScheduleOoOTest, FinalizeSingleSideSpillInsufficientSpace)
               SUCCESS);
     uint64_t reqSize = scheduler.state_.localBufferMap[memId2]->size;
     EXPECT_EQ(scheduler.FinalizeSingleSideSpill(subGraph.GetOp("copyin2"), MemoryType::MEM_UB, reqSize), FAILED);
+}
+
+// 9201 单核向量调度: SelectBestAIVCore 只在 AIV0 上排布, 即使 AIV1 空闲更早。
+// 若误走双核择早路径(会选 AIV1 的 [2,7]), 核与时间断言将失败, 借此区分两个分支。
+TEST_F(ScheduleOoOTest, SelectBestAIVCoreAlwaysPinsAiv0On9201)
+{
+    Platform::Instance().GetSoc().SetNPUArch(NPUArch::DAV_9201);
+    LocalSearchSolver solver;
+    TaskNode task("vec", 0, ScheduleCoreType::AIV, 5);
+    task.vecBranchId = 3;
+    std::map<int, TargetCoreType> pin;
+    std::unordered_map<TargetCoreType, std::vector<std::pair<int, int>>> availTime;
+    availTime[TargetCoreType::AIV0] = {{10, 100}};
+    availTime[TargetCoreType::AIV1] = {{0, 100}}; // AIV1 空闲更早, 用于区分双核择早路径
+    solver.SelectBestAIVCore(task, pin, availTime, 2);
+
+    EXPECT_EQ(task.targetCoreTypeCandidate, TargetCoreType::AIV0);
+    EXPECT_EQ(task.startTimeCandidate, 10); // max(AIV0 start 10, depStart 2)
+    EXPECT_EQ(task.endTimeCandidate, 15);
+    ASSERT_EQ(pin.size(), 1U);
+    EXPECT_EQ(pin[3], TargetCoreType::AIV0);
+    // AIV0 占用 [10,15] 后仅剩 [15,100]
+    ASSERT_EQ(availTime[TargetCoreType::AIV0].size(), 1U);
+    EXPECT_EQ(availTime[TargetCoreType::AIV0][0], std::make_pair(15, 100));
+    // AIV1 时间槽完全未被触碰
+    ASSERT_EQ(availTime[TargetCoreType::AIV1].size(), 1U);
+    EXPECT_EQ(availTime[TargetCoreType::AIV1][0], std::make_pair(0, 100));
+    Platform::Instance().GetSoc().SetNPUArch(NPUArch::DAV_UNKNOWN);
 }
 
 } // namespace npu::tile_fwk

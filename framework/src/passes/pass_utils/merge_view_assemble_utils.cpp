@@ -1834,7 +1834,7 @@ bool MergeViewAssembleUtils::ShouldStopAssembleChain(const std::vector<Operation
     if (useTokenSemantics_) {
         return HasChainTokenDependency(chain, consumers);
     }
-    return Platform::Instance().GetSoc().GetNPUArch() != NPUArch::DAV_3510;
+    return !IsCVMixArch(Platform::Instance().GetSoc().GetNPUArch());
 }
 
 bool MergeViewAssembleUtils::HasCompleteAssembleGroup(const std::vector<size_t>& group) const

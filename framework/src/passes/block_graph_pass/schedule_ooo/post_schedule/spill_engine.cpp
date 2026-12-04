@@ -298,8 +298,8 @@ Operation* SpillEngine::CreateCopyinOp(LogicalTensorPtr iOperand, LogicalTensorP
     }
     copyinOp.SetAttribute(OpAttributeKey::isCube, isCube);
     if (oOperand->GetMemoryTypeOriginal() == MemoryType::MEM_L1) {
-        // 镜像里存的是 ND 才分形: 上溯走过了 ND2NZ, 或 DAV_3510 上 L1 一律按 NZ 存。
-        bool needND2NZ = Platform::Instance().GetSoc().GetNPUArch() == NPUArch::DAV_3510 || isND2NZ;
+        // 镜像里存的是 ND 才分形: 上溯走过了 ND2NZ, 或 DAV_3510/DAV_9201 上 L1 一律按 NZ 存。
+        bool needND2NZ = IsCVMixArch(Platform::Instance().GetSoc().GetNPUArch()) || isND2NZ;
         auto mode = needND2NZ ? Matrix::CopyInMode::ND2NZ : Matrix::CopyInMode::ND2ND;
         copyinOp.SetAttribute(OpAttributeKey::copyInMode, static_cast<int64_t>(mode));
     }

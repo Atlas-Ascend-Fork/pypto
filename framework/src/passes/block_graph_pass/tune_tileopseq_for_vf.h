@@ -27,7 +27,7 @@ class TuneTileOpSeqForVF : public Pass {
 public:
     TuneTileOpSeqForVF() : Pass("TuneTileOpSeqForVF")
     {
-        SetSupportedArches({NPUArch::DAV_3510, NPUArch::DAV_3003, NPUArch::DAV_3113});
+        SetSupportedArches({NPUArch::DAV_3510, NPUArch::DAV_3003, NPUArch::DAV_3113, NPUArch::DAV_9201});
     }
     ~TuneTileOpSeqForVF() override = default;
 

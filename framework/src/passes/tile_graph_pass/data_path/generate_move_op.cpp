@@ -172,7 +172,7 @@ Status GenerateMoveOp::ProcessGmInput(bool& isGmOutput, Operation& op, ViewOpAtt
                             HasConvConsumer(op);
         op.SetOpCode(isConv ? Opcode::OP_L1_COPY_IN_CONV : Opcode::OP_COPY_IN);
         // A5 conv 输入: 合并 consumer OP_TRANS_FORMAT_L1，删除冗余操作
-        if (isConv && Platform::Instance().GetSoc().GetNPUArch() == NPUArch::DAV_3510) {
+        if (isConv && IsCVMixArch(Platform::Instance().GetSoc().GetNPUArch())) {
             return CollapseTransFormatL1Consumer(op, viewOpAttribute);
         }
         SetCopyAttr(op, viewOpAttribute);
@@ -526,7 +526,7 @@ bool GenerateMoveOp::TryInsertModeDispatch(Function& function, Operation& op, As
 {
     auto ASSEMBLE_in = op.iOperand.front();
     auto parentOp = *ASSEMBLE_in->GetProducers().begin();
-    if (Platform::Instance().GetSoc().GetNPUArch() == NPUArch::DAV_3510 && inputMemtype == MemoryType::MEM_L1 &&
+    if (IsCVMixArch(Platform::Instance().GetSoc().GetNPUArch()) && inputMemtype == MemoryType::MEM_L1 &&
         outputMemtype == MemoryType::MEM_DEVICE_DDR && parentOp->GetOpcode() == Opcode::OP_UB_COPY_L1 &&
         parentOp->GetIOperands().size() == 1) {
         auto l1Input = ASSEMBLE_in;
@@ -1146,7 +1146,7 @@ Status GenerateMoveOp::ProcessL0CCopyOutConv(Operation& op) const
 
 Status GenerateMoveOp::ProcessViewOp(Function& function, Operation& op) const
 {
-    if (Platform::Instance().GetSoc().GetNPUArch() == NPUArch::DAV_3510) {
+    if (IsCVMixArch(Platform::Instance().GetSoc().GetNPUArch())) {
         Status status = A5CreateMoveOpForView(function, op);
         if (status != SUCCESS) {
             return status;

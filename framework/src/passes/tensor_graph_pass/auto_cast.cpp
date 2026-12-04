@@ -103,7 +103,7 @@ Status AutoCast::GetInOutConnectedTensor(Function& function)
 Status AutoCast::RunOnFunction(Function& function)
 {
     APASS_LOG_INFO_F(Elements::Function, "===> Start AutoCast for function [%s].", function.GetRawName().c_str());
-    if (Platform::Instance().GetSoc().GetNPUArch() != NPUArch::DAV_3510) {
+    if (!IsCVMixArch(Platform::Instance().GetSoc().GetNPUArch())) {
         legalCastPair.insert({DataType::DT_INT32, DataType::DT_FP16});
     }
     if (GetInOutConnectedTensor(function) != SUCCESS) {
@@ -118,7 +118,7 @@ Status AutoCast::RunOnFunction(Function& function)
         APASS_LOG_ERROR_F(Elements::Function, "Failed to insert CAST for FP16 unsupported Operations.");
         return FAILED;
     }
-    if (Platform::Instance().GetSoc().GetNPUArch() == NPUArch::DAV_3510 && InsertInt32Fp16Cast(function) != SUCCESS) {
+    if (IsCVMixArch(Platform::Instance().GetSoc().GetNPUArch()) && InsertInt32Fp16Cast(function) != SUCCESS) {
         APASS_LOG_ERROR_F(Elements::Function, "Failed to insert fp32 cast between int32 and fp16.");
         return FAILED;
     }
@@ -159,7 +159,7 @@ Status AutoCast::InsertInt32Fp16Cast(Function& function)
 
 bool AutoCast::SupportBF16(Operation* op)
 {
-    if (Platform::Instance().GetSoc().GetNPUArch() == NPUArch::DAV_3510) {
+    if (IsCVMixArch(Platform::Instance().GetSoc().GetNPUArch())) {
         if (UNSUPPORT_BF16_ARCH35_OPS.count(op->GetOpcode()) > 0)
             return false;
     } else {
@@ -173,7 +173,7 @@ bool AutoCast::SupportBF16(Operation* op)
 
 bool AutoCast::SupportFP16(Operation* op)
 {
-    if (Platform::Instance().GetSoc().GetNPUArch() == NPUArch::DAV_3510) {
+    if (IsCVMixArch(Platform::Instance().GetSoc().GetNPUArch())) {
         if (UNSUPPORT_FP16_ARCH35_OPS.count(op->GetOpcode()) > 0)
             return false;
     } else {

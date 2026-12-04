@@ -75,7 +75,7 @@ private:
     void UpdateInternalTensorCoreFlag(const LogicalTensorPtr& tensor,
                                       std::unordered_map<int, uint32_t>& subgraphCoreFlags) const;
     std::unordered_set<int> GetMixSubgraphIds(Function& function) const;
-    // mix 子图分析: mixSubgraphIds_(供 WouldExpose 门) + aivBranchOfOp_(供 branch 门, 仅 DAV_3510)
+    // mix 子图分析: mixSubgraphIds_(供 WouldExpose 门) + aivBranchOfOp_(供 branch 门, 仅 DAV_3510/DAV_9201)
     void AnalyzeMixSubgraphs(Function& function);
     std::unordered_map<Operation*, int> BuildAivBranchMap(Function& function,
                                                           const std::unordered_set<int>& mixSubgraphIds);

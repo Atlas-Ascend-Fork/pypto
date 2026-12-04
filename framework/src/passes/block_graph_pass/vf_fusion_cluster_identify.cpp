@@ -1783,7 +1783,7 @@ Status VFFusionClusterIdentify::RunOnFunction(Function& function)
         return SUCCESS;
     }
     const auto arch = Platform::Instance().GetSoc().GetNPUArch();
-    if (arch != NPUArch::DAV_3510 && !IsLiteNPU(arch)) {
+    if (!IsCVMixArch(arch) && !IsLiteNPU(arch)) {
         APASS_LOG_DEBUG_F(Elements::Function, "VFFusionClusterIdentify is skipped for unsupported architecture.");
         return SUCCESS;
     }

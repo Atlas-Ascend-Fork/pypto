@@ -148,6 +148,18 @@ public:
     void AssignDualDstCandidates(TaskGraph& taskGraph, const std::vector<int>& order);
 
 private:
+    // EFTWithInsertSchedule 的单 task 核选择: AIC 直接排 AIC; AIV 先查分支 pin,
+    // 再按架构走单核/双核择早; 分支归属在所有 AIV 路径后统一记录
+    void SelectEFTTaskCore(TaskNode& task,
+                           std::unordered_map<TargetCoreType, std::vector<std::pair<int, int>>>& availTime,
+                           std::unordered_map<int, TargetCoreType>& vecBranchToCore, int evalDepTimeStart,
+                           TargetCoreType& evalCore, int& currentIdx, std::pair<int, int>& currentInterval);
+    // 双 AIV 择早: 真平局时查 dualdst 亲和候选, 命中 AIV1 则倒向 AIV1, 否则维持倒向 AIV0
+    void SelectEFTDualAivCore(TaskNode& task,
+                              std::unordered_map<TargetCoreType, std::vector<std::pair<int, int>>>& availTime,
+                              int evalDepTimeStart, TargetCoreType& evalCore, int& currentIdx,
+                              std::pair<int, int>& currentInterval);
+
     // 需求2的种子对判定：同一 L0C 的两个 L0C_COPY_UB 是否几何相邻、后继两 aiv task
     // 不同且不连通；命中则给对应 branch 写入候选（offset 小→AIV0，大→AIV1）。
     void TrySeedDualDstPair(Operation* copyA, Operation* copyB, TaskGraph& taskGraph,

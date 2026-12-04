@@ -87,7 +87,7 @@ Status ReduceCopyMerge::RunOnFunction(Function& function)
     APASS_LOG_DEBUG_F(Elements::Operation,
                       "***************************** ReduceCopy Pass start, graph: %s *****************************",
                       function.GetMagicName().c_str());
-    if (Platform::Instance().GetSoc().GetNPUArch() != NPUArch::DAV_3510) {
+    if (!IsCVMixArch(Platform::Instance().GetSoc().GetNPUArch())) {
         APASS_LOG_INFO_F(Elements::Operation, "Platform does not support CV mix graph, skip ReduceCopy Pass.");
         return SUCCESS;
     }
@@ -734,7 +734,7 @@ Status ReduceCopyMerge::PostCheck(Function& function)
 {
     (void)function;
     APASS_LOG_INFO_F(Elements::Function, "PostCheck for ReduceCopy.");
-    if (Platform::Instance().GetSoc().GetNPUArch() != NPUArch::DAV_3510) {
+    if (!IsCVMixArch(Platform::Instance().GetSoc().GetNPUArch())) {
         APASS_LOG_INFO_F(Elements::Operation,
                          "Platform does not support CV mix graph, skip PostCheck for ReduceCopy Pass.");
         return SUCCESS;

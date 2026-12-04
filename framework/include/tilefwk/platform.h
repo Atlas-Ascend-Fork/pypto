@@ -432,6 +432,8 @@ inline bool IsLiteNPU(NPUArch arch)
     return arch == NPUArch::DAV_3113 || arch == NPUArch::DAV_3003 || arch == NPUArch::DAV_5101;
 }
 
+inline bool IsCVMixArch(NPUArch arch) { return arch == NPUArch::DAV_3510 || arch == NPUArch::DAV_9201; }
+
 // NPU_ARCH (core architecture) of each standard soc_version, consistent with the NpuArch key
 // in CANN platform_config ini, e.g. Ascend950PR_9589 -> 3510, Ascend910B2 -> 2201.
 inline NPUArch DPlatformToNPUArch(DPlatform platform)

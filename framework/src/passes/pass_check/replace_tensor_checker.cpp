@@ -206,7 +206,7 @@ Status ReplaceTensorChecker::InplaceCheck(Function& function)
         {Opcode::OP_A_MULACC_B,
          {[this](const Operation& op) { return this->CheckAMulAccBConflict(op); }, nullptr,
           [](size_t inputCount) {
-              size_t maxInputs = Platform::Instance().GetSoc().GetNPUArch() == NPUArch::DAV_3510 ?
+              size_t maxInputs = IsCVMixArch(Platform::Instance().GetSoc().GetNPUArch()) ?
                                      OperandCount::A_MULACC_B_MAX_INPUTS_A5 :
                                      OperandCount::A_MULACC_B_MAX_INPUTS;
               return inputCount >= OperandCount::A_MULACC_B_MIN_INPUTS && inputCount <= maxInputs;

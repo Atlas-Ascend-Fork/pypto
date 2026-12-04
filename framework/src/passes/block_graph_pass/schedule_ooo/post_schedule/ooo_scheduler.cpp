@@ -1256,8 +1256,7 @@ Status OoOScheduler::Init(const std::vector<Operation*>& opList,
         bool requiresSimt = op->HasAttribute(simtAttr) && op->GetBoolAttribute(simtAttr);
         if (requiresSimt) {
             auto arch = Platform::Instance().GetSoc().GetNPUArch();
-            FE_ASSERT(arch == NPUArch::DAV_3510 || arch == NPUArch::DAV_9201)
-                << "requires_simt is only supported on DAV_3510 or DAV_9201";
+            FE_ASSERT(IsCVMixArch(arch)) << "requires_simt is only supported on DAV_3510 or DAV_9201";
             const auto simtUbSize = GetSimtDynamicUbSize(arch);
             state_.localMemSize[MemoryType::MEM_UB] = simtUbSize;
             break;
@@ -1325,10 +1324,13 @@ void OoOScheduler::UpdateL0MXMap(const std::vector<Operation*>& opList)
 
 void OoOScheduler::UpdateDualDstL0MXRange()
 {
-    constexpr int kL0mxAddrShiftBits = 4;
     for (auto& entry : dualDstEngine_.GetL02L0MXMap()) {
         auto l0Tensor = entry.first;
         auto l0MXTensor = entry.second;
+        int kL0mxAddrShiftBits = 4;
+        if (l0Tensor->Datatype() == DataType::DT_HF4) {
+            kL0mxAddrShiftBits = 3;
+        }
         int l0MemID = l0Tensor->memoryrange.memId;
         int l0MemMXID = l0MXTensor->memoryrange.memId;
         l0MXTensor->memoryrange = TileRange(state_.localBufferMap[l0MemID]->start >> kL0mxAddrShiftBits,

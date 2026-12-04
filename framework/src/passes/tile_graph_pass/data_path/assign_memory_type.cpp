@@ -558,8 +558,8 @@ bool AssignMemoryType::TryHandleSpecialDirectMemoryPath(Operation& operation, Me
         }
         return true;
     }
-    bool isA5 = (Platform::Instance().GetSoc().GetNPUArch() == NPUArch::DAV_3510);
-    if (isA5 && from == MemoryType::MEM_L0C && to == MemoryType::MEM_UB) {
+    bool isCVMixArch = IsCVMixArch(Platform::Instance().GetSoc().GetNPUArch());
+    if (isCVMixArch && from == MemoryType::MEM_L0C && to == MemoryType::MEM_UB) {
         directPath = (input != nullptr) && inserter.IsL0C2UbSupportedDtype(input);
         if (!directPath && input != nullptr) {
             APASS_LOG_DEBUG_F(Elements::Operation, "Reject L0C-to-UB dtype for %s[%d]: tensor[%d] shape=%s, dtype=%s.",
@@ -568,7 +568,7 @@ bool AssignMemoryType::TryHandleSpecialDirectMemoryPath(Operation& operation, Me
         }
         return true;
     }
-    if (isA5 && from == MemoryType::MEM_UB && to == MemoryType::MEM_L1) {
+    if (isCVMixArch && from == MemoryType::MEM_UB && to == MemoryType::MEM_L1) {
         SetA5UbToL1DirectPath(operation, input, from, to, directPath);
         return true;
     }
@@ -1810,7 +1810,7 @@ Status AssignMemoryType::NormalizeViewAssembleOpcodes(Function& function)
 Status AssignMemoryType::MarkSimtOps(Function& function)
 {
     const auto arch = Platform::Instance().GetSoc().GetNPUArch();
-    if (arch != NPUArch::DAV_3510 && arch != NPUArch::DAV_9201) {
+    if (!IsCVMixArch(arch)) {
         return SUCCESS;
     }
     for (auto& op : function.Operations()) {
