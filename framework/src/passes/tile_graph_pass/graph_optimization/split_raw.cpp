@@ -24,7 +24,8 @@ namespace tile_fwk {
 std::vector<int64_t> SplitRawTensor::UpdateOffset(std::vector<int64_t>& offset, const std::vector<int64_t>& diff) const
 {
     std::vector<int64_t> result = offset;
-    for (size_t i = 0; i < offset.size(); i++) {
+    auto validSize = std::min(offset.size(), diff.size());
+    for (size_t i = 0; i < validSize; i++) {
         if (offset[i] >= diff[i]) {
             result[i] = offset[i] - diff[i];
         }
@@ -36,7 +37,8 @@ std::vector<SymbolicScalar> SplitRawTensor::UpdateDynOffset(std::vector<Symbolic
                                                             const std::vector<SymbolicScalar>& diff) const
 {
     std::vector<SymbolicScalar> result = offset;
-    for (size_t i = 0; i < offset.size(); i++) {
+    auto validSize = std::min(offset.size(), diff.size());
+    for (size_t i = 0; i < validSize; i++) {
         if (offset[i] >= diff[i]) {
             result[i] = offset[i] - diff[i];
         }
