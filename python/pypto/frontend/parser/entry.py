@@ -673,7 +673,7 @@ class JitCallableWrapper:
             # static ESL-model launch instead, which reaches DoLaunch -> EslModelLiteLaunch.
             is_lite_npu = (
                 self._codegen_options is not None
-                and self._codegen_options.get("soc_version") in ("Kirin9030", "KirinX90")
+                and self._codegen_options.get("soc_version") in ("Kirin9030", "KirinX90", "Kirin9050")
             )
             if cann_is_configed and (
                 pypto.get_global_config("simulation.accuracy_level") == 2 or is_lite_npu
@@ -696,9 +696,12 @@ class JitCallableWrapper:
         """Build this kernel to a device object file and return its path.
 
         Parses ``*args``/``**kwargs`` the same way ``__call__`` does and compiles under a ``jit_scope``.
-        When the on-disk cache hits for this LiteNPU build, the returned path is the cached object
-        file (a same-named ``.json`` sits beside it). Otherwise it is the single object file under
-        ``LogTopFolder()/kernel_aicore``.
+        The returned path depends on the target:
+
+        - For CloudNPU: the on-disk cache is not used, so this is always the single object file under
+          ``LogTopFolder()/kernel_aicore``.
+        - For LiteNPU: the cached object file (a same-named ``.json`` sits beside it) when the on-disk
+          cache hits, otherwise the single object file under ``LogTopFolder()/kernel_aicore``.
 
         Returns
         -------
