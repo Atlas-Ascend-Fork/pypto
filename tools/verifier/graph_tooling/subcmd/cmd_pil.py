@@ -34,7 +34,7 @@ def pil_compile(src_filepath, dst_filepath):
             dst_file.write(pil_code)
 
 
-@command(help='PIL transformation')
+@command(help_info='PIL transformation')
 @argument('input_files', type=str, nargs='+')
 @argument('--output', '-o', type=str, default=None)
 def pil(input_files, output):

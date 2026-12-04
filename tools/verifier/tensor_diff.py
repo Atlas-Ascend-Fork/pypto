@@ -15,10 +15,22 @@ import os
 import sys
 from typing import Any, Dict, NamedTuple, Optional, Tuple, Union
 
+import numpy as np
 import pandas as pd
 import torch
 
 MAX_PRECISION = sys.float_info.dig + 1
+
+
+def to_compare_tensor(arr) -> torch.Tensor:
+    """Convert a numpy array to torch tensor without losing integer precision.
+
+    Integer dtypes are kept as-is so check_isclose can compare them exactly;
+    other dtypes are widened to float64.
+    """
+    if arr.dtype.kind in "iu":
+        return torch.from_numpy(arr)
+    return torch.from_numpy(arr.astype(np.float64))
 
 
 class IsCloseConfig(NamedTuple):
@@ -90,14 +102,22 @@ class TensorComparator:
         rtol, atol, calc_dtype, shape, is_ignore_bothzero, is_detail, fail_factor, is_extra, top_k = config
         if calc_dtype not in [torch.float64, torch.float32]:
             raise ValueError(f'not support calculating dtype: {calc_dtype}')
+        orig_shape = a.shape if a.dim() >= b.dim() else b.shape
         aa = a.flatten()
         bb = b.flatten()
+        int_domain = not aa.dtype.is_floating_point and not bb.dtype.is_floating_point
         a = aa.to(calc_dtype)
         b = bb.to(calc_dtype)
 
         a_abs = a.abs()
         b_abs = b.abs()
         ab_sub = a - b
+        if int_domain:
+            # integers beyond calc_dtype exact-integer range (2^53 for float64) round to the
+            # same float and collapse the diff to 0; restore a nonzero diff where the original
+            # integer values differ, so zero-tolerance integer comparison never passes them
+            collapsed = torch.ne(aa, bb) & torch.eq(ab_sub, 0)
+            ab_sub = torch.where(collapsed, torch.ones_like(ab_sub), ab_sub)
         ab_sub_abs = ab_sub.abs()
         ab_abs_add = a_abs + b_abs
         tol_warn = ab_abs_add * rtol / 2 + atol
@@ -144,16 +164,20 @@ class TensorComparator:
             if shape:
                 to_shape = shape
             else:
-                to_shape = a.shape if a.dim() >= b.dim() else b.shape
+                to_shape = orig_shape
             arg_warn_raw = torch.argwhere(mask_warn.reshape(to_shape))
             arg_fail_raw = torch.argwhere(mask_fail.reshape(to_shape))
             arg_infnan_raw = torch.argwhere(mask_infnan.reshape(to_shape))
 
+            # torch CPU has no indexing kernel for uint64; report those values via calc_dtype
+            aa_det = a if aa.dtype == torch.uint64 else aa
+            bb_det = b if bb.dtype == torch.uint64 else bb
+
             data_warn_info_list = (
                 arg_warn,
                 arg_warn_raw,
-                aa.take(arg_warn),
-                bb.take(arg_warn),
+                aa_det.take(arg_warn),
+                bb_det.take(arg_warn),
                 ab_ad.take(arg_warn),
                 ab_rd.take(arg_warn),
                 tol_warn.take(arg_warn),
@@ -161,17 +185,17 @@ class TensorComparator:
             data_fail_info_list = (
                 arg_fail,
                 arg_fail_raw,
-                aa.take(arg_fail),
-                bb.take(arg_fail),
+                aa_det.take(arg_fail),
+                bb_det.take(arg_fail),
                 ab_ad.take(arg_fail),
                 ab_rd.take(arg_fail),
-                tol_fail.take(arg_warn),
+                tol_fail.take(arg_fail),
             )
             data_infnan_info_list = (
                 arg_infnan,
                 arg_infnan_raw,
-                aa.take(arg_infnan),
-                bb.take(arg_infnan),
+                aa_det.take(arg_infnan),
+                bb_det.take(arg_infnan),
                 ab_ad.take(arg_infnan),
                 ab_rd.take(arg_infnan),
                 arg_infnan,
@@ -315,7 +339,9 @@ def compare_tensors_result_dict(
 
     top_k = config.top_k
     comparator = TensorComparator()
-    result_is_close, result_reason, result_info = comparator.check_isclose(tensor_a, tensor_b, config)
+    result_is_close, result_reason, result_info = comparator.check_isclose(
+        tensor_a, tensor_b, config._replace(is_detail=True)
+    )
 
     record = {}
     if result_is_close:

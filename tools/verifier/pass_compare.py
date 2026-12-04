@@ -24,7 +24,7 @@ from dtype_decode import decode_tensor_data
 import numpy as np
 import pandas as pd
 from parse_dump_tensors import scan_pass_info_from_path
-from tensor_diff import IsCloseConfig, compare_tensors_result_dict
+from tensor_diff import IsCloseConfig, compare_tensors_result_dict, to_compare_tensor
 import torch
 
 # 数据类型 -> 文件原始字节存储 dtype；INT4/FP8*/HF8/BF16/FP4* 为打包类型，读入后需经 decode_tensor_data 解码
@@ -454,8 +454,8 @@ class PassComparator:
             if input_dict:
                 a_shape = json.loads(input_dict[0][":validshape"])
 
-        tensor_a = torch.from_numpy(data_a.astype(np.float64)).to(torch.float64)
-        tensor_b = torch.from_numpy(data_b.astype(np.float64)).to(torch.float64)
+        tensor_a = to_compare_tensor(data_a)
+        tensor_b = to_compare_tensor(data_b)
 
         config = IsCloseConfig(
             rtol=rtol, atol=atol, is_detail=True, shape=a_shape, calc_dtype=torch.float64, top_k=topk
@@ -603,6 +603,10 @@ class PassComparator:
             for loop_info in loop_info_list:
                 df_loop = df_path[df_path["LOOP_INFO"] == loop_info]
                 loop_tasks.append({'df_loop': df_loop, 'path': path, 'loop_info': loop_info})
+
+        if not loop_tasks:
+            logging.warning("No comparison tasks match the selected passes and functions.")
+            return
 
         # 使用多进程批量处理loop任务
         num_workers = min(min(cpu_count(), len(loop_tasks)), 32)

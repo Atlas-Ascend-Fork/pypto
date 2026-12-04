@@ -183,6 +183,58 @@ TEST_F(RawTensorDataTest, Load_TruncatedData)
     std::remove(path.c_str());
 }
 
+// ===== Load failure: corrupted head dimension beyond LOGICAL_TENSOR_DATA_HEAD_MAX_DIM =====
+// Without the dimension bound check the shape loop would read head.shape out of bounds
+TEST_F(RawTensorDataTest, Load_DimensionTooLarge)
+{
+    std::string path = tmpPath("rt_dim_too_large.bin");
+    {
+        auto tensor = makeTensorData(DT_INT32, {2, 2}, std::vector<int32_t>{1, 2, 3, 4});
+        tensor->Save(path);
+        std::fstream fs(path, std::ios::in | std::ios::out | std::ios::binary);
+        uint32_t badDim = 6;
+        fs.seekp(8); // offset of LogicalTensorDataHead::dimension
+        fs.write(reinterpret_cast<const char*>(&badDim), sizeof(badDim));
+    }
+    auto result = LogicalTensorData::Load(path);
+    EXPECT_EQ(result, nullptr);
+    std::remove(path.c_str());
+}
+
+// ===== Load failure: huge dimension would trigger a giant vector allocation =====
+TEST_F(RawTensorDataTest, Load_DimensionOverflow)
+{
+    std::string path = tmpPath("rt_dim_overflow.bin");
+    {
+        auto tensor = makeTensorData(DT_INT32, {2, 2}, std::vector<int32_t>{1, 2, 3, 4});
+        tensor->Save(path);
+        std::fstream fs(path, std::ios::in | std::ios::out | std::ios::binary);
+        uint32_t badDim = 0xFFFFFFFFu;
+        fs.seekp(8); // offset of LogicalTensorDataHead::dimension
+        fs.write(reinterpret_cast<const char*>(&badDim), sizeof(badDim));
+    }
+    auto result = LogicalTensorData::Load(path);
+    EXPECT_EQ(result, nullptr);
+    std::remove(path.c_str());
+}
+
+// ===== Load failure: negative shape dim would corrupt RawTensorData sizing =====
+TEST_F(RawTensorDataTest, Load_NegativeShape)
+{
+    std::string path = tmpPath("rt_negative_shape.bin");
+    {
+        auto tensor = makeTensorData(DT_INT32, {2, 2}, std::vector<int32_t>{1, 2, 3, 4});
+        tensor->Save(path);
+        std::fstream fs(path, std::ios::in | std::ios::out | std::ios::binary);
+        int64_t badShape = -1;
+        fs.seekp(16); // offset of LogicalTensorDataHead::shape[0]
+        fs.write(reinterpret_cast<const char*>(&badShape), sizeof(badShape));
+    }
+    auto result = LogicalTensorData::Load(path);
+    EXPECT_EQ(result, nullptr);
+    std::remove(path.c_str());
+}
+
 // ===== ToString unsigned branch (L242) =====
 TEST_F(RawTensorDataTest, ToString_UnsignedBranch)
 {

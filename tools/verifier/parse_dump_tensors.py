@@ -24,7 +24,7 @@ from typing import Dict
 from dtype_decode import decode_tensor_data
 import numpy as np
 import pandas as pd
-from tensor_diff import IsCloseConfig, compare_tensors_result_dict
+from tensor_diff import IsCloseConfig, compare_tensors_result_dict, to_compare_tensor
 import torch
 
 # ===================== 核心配置（需和C/C++端一致）=====================
@@ -139,7 +139,7 @@ class VerifyRes:
         Returns:
             {'s_idx': 0, 'b_idx': 0, 'loop_idx_0': 0}
         """
-        if not loop_info_str:
+        if not isinstance(loop_info_str, str) or not loop_info_str:
             return {}
 
         result = {}
@@ -252,8 +252,8 @@ class VerifyRes:
                 sliced_verify = verify_tensor_data[tuple(slices)]
 
                 config = _get_compare_config(dtype_result[0])
-                tensor_a = torch.from_numpy(sliced_data.astype(np.float64)).to(torch.float64)
-                tensor_b = torch.from_numpy(sliced_verify.astype(np.float64)).to(torch.float64)
+                tensor_a = to_compare_tensor(sliced_data)
+                tensor_b = to_compare_tensor(sliced_verify)
                 file_name = tensor_info["B>FILENAME"].split('/')[-1]
                 csv_path = os.path.join(RESULT_FILE[:-4] + ".DETAIL", file_name[:-5] + ".csv")
                 cmp_result = compare_tensors_result_dict(tensor_a, tensor_b, csv_path, config=config)
@@ -305,9 +305,8 @@ class VerifyRes:
             # 如果 tensor_loop_dict 存在且非空，要求 verify_loop_dict 存在且匹配
             tensor_loop_dict = tensor_info.get("B>loopVarInfos")
             verify_loop_dict = self.parse_loop_info(op_info.get("LOOP_INFO"))
-            if tensor_loop_dict and verify_loop_dict:
-                if not self.match_loop_info(tensor_loop_dict, verify_loop_dict):
-                    continue
+            if tensor_loop_dict and not self.match_loop_info(tensor_loop_dict, verify_loop_dict):
+                continue
 
             tensor_info["PHASE_NAME"] = op_info.get("PHASE_NAME")
             if ioflag.startswith("i") and op_info.get(":opcode") in ["COPY_IN", "VIEW"]:
@@ -613,10 +612,8 @@ class CompactDumpTensorInfoParser:
             verify_tensor_data = verify_tensor_data.reshape(verify_tshape)
 
             config = _get_compare_config(dtype_result[0])
-            tensor_a = torch.from_numpy(decode_tensor_data(raw_data, dtype_result[0]).astype(np.float64)).to(
-                torch.float64
-            )
-            tensor_b = torch.from_numpy(verify_tensor_data.astype(np.float64)).to(torch.float64)
+            tensor_a = to_compare_tensor(decode_tensor_data(raw_data, dtype_result[0]))
+            tensor_b = to_compare_tensor(verify_tensor_data)
             file_name = merge_tensor_info["B>FILENAME"].split('/')[-1]
             csv_path = os.path.join(RESULT_FILE[:-4] + ".DETAIL", file_name[:-5] + ".csv")
             cmp_result = compare_tensors_result_dict(tensor_a, tensor_b, csv_path, config=config)
@@ -651,6 +648,14 @@ class CompactDumpTensorInfoParser:
         if result.get("B>version") != 1:
             raise ValueError(f"Version mismatch: expected 1, got {result.get('B>version')}")
 
+        head_size = result["B>headSize"]
+        if head_size < self.struct_compact_size or offset + head_size > len(bin_data):
+            raise ValueError(
+                f"Invalid headSize: {head_size}; expected at least {self.struct_compact_size} bytes within file"
+            )
+        if result["B>loopVarCount"] > 8:
+            raise ValueError(f"Invalid loopVarCount: {result['B>loopVarCount']}; maximum is 8")
+
         result.pop("B>rsrv_01", None)
         result.pop("B>rsrv_02", None)
 
@@ -659,7 +664,7 @@ class CompactDumpTensorInfoParser:
         result["B>loopVarInfos"] = {}
 
         if loop_var_count > 0:
-            actual_count = min(loop_var_count, 16)
+            actual_count = loop_var_count
             for _ in range(actual_count):
                 var_info, bytes_used = self._parse_loop_var_info(bin_data, current_offset)
                 result["B>loopVarInfos"].update(var_info)
@@ -687,6 +692,10 @@ class CompactDumpTensorInfoParser:
 
         tensor_info = self.parse_single(bin_data, 0)
         dtype = _get_data_type(tensor_info["datatype"])[1]
+        if dtype is None:
+            # 不支持的 dtype（BOTTOM/未知码）：按原始存储字节落盘，不做数值解释，
+            # 对比阶段的 unsupported dtype 分支会对这类 tensor 记 SKIP
+            dtype = np.uint8
         data = np.frombuffer(bin_data, dtype, offset=tensor_info["B>headSize"])
         bin_file = f"{file_path[:-6]}.data"
         data.tofile(bin_file)
@@ -726,19 +735,14 @@ class CompactDumpTensorInfoParser:
                 key = (block_idx, task.get("taskId"), task.get("seqNo"))
                 exec_time_index[key] = {"execStart": task.get("execStart", 0), "execEnd": task.get("execEnd", 0)}
 
-        # 批量更新任务执行时间
+        # 批量更新任务执行时间：按各 tensor 自身的 (blockIdx, taskId, seqNo) 查询；
+        # 同一 task 在不同 core 上的执行时间不同，不能用组内首个 core 的时间覆盖整组
         for _, tensor_infos in self.task_tensor_info.items():
-            if not tensor_infos:
-                continue
-
-            block_idx = tensor_infos[0].get("B>blockIdx")
-            task_id = tensor_infos[0].get("B>taskId")
-            seq_no = tensor_infos[0].get("B>seqNo")
-            key = (block_idx, task_id, seq_no)
-            if key not in exec_time_index:
-                continue
-            exec_time = exec_time_index[key]
             for tensor_info in tensor_infos:
+                key = (tensor_info.get("B>blockIdx"), tensor_info.get("B>taskId"), tensor_info.get("B>seqNo"))
+                if key not in exec_time_index:
+                    continue
+                exec_time = exec_time_index[key]
                 tensor_info["B>execStart"] = exec_time["execStart"]
                 tensor_info["B>execEnd"] = exec_time["execEnd"]
                 if tensor_info["IO_FLAG"].startswith("i"):

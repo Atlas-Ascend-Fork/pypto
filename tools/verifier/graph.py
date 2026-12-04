@@ -10,10 +10,13 @@
 # -----------------------------------------------------------------------------------------------------------
 """ """
 
+import importlib
+
 import graph_tooling.utils.cli as cli
 
 
 def main():
+    importlib.import_module("graph_tooling.subcmd.cmd_pil")
     cli.run()
 
 
