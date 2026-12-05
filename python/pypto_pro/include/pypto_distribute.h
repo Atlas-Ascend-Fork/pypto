@@ -762,7 +762,9 @@ public:
                 published = true;
             }
             // No completion left to reclaim (equality), or the CQ counters disagree.
-            pypto_assert(cqTail < expected, "dist.channel: SQ/CQ accounting inconsistent\n");
+            pypto_assert(cqTail < expected,
+                         "dist.channel: SQ/CQ accounting inconsistent, cqTail %u must be below expected %u\n", cqTail,
+                         expected);
 
             if constexpr (kTimeoutCycles > 0) {
                 if (get_sys_cnt() - start >= kTimeoutCycles) {
@@ -784,7 +786,7 @@ private:
             idx = static_cast<uint32_t>(get_block_idx() * get_subblockdim() + get_subblockid());
         } else {
             if (peer < 0) {
-                pypto_panic("dist.channel: invalid peeer %d\n", peer);
+                pypto_panic("dist.channel: invalid peer %d\n", peer);
             }
             idx = static_cast<uint32_t>(peer < win->rank ? peer : peer - 1);
         }
@@ -989,7 +991,7 @@ public:
     {
         CheckAtomicWord<T>();
         if (reinterpret_cast<uint64_t>(dst) % sizeof(T) != 0U) {
-            pypto_panic("dist.channel.atomic_fetch_add: destination 0x%llx is not %u-byte aligned\n",
+            pypto_panic("dist.buffer_channel.atomic_fetch_add: destination 0x%llx is not %u-byte aligned\n",
                         static_cast<unsigned long long>(reinterpret_cast<uint64_t>(dst)),
                         static_cast<unsigned>(sizeof(T)));
         }
@@ -1016,7 +1018,7 @@ public:
     {
         CheckAtomicWord<T>();
         if (reinterpret_cast<uint64_t>(dst) % sizeof(T) != 0U) {
-            pypto_panic("dist.channel.atomic_cas: destination 0x%llx is not %u-byte aligned\n",
+            pypto_panic("dist.buffer_channel.atomic_cas: destination 0x%llx is not %u-byte aligned\n",
                         static_cast<unsigned long long>(reinterpret_cast<uint64_t>(dst)),
                         static_cast<unsigned>(sizeof(T)));
         }

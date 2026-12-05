@@ -28,7 +28,7 @@ def _load_slog():
                 target_path = os.path.join(path, "libunified_dlog.so")
                 if os.path.isfile(target_path):
                     library = ctypes.cdll.LoadLibrary(target_path)
-                    print("success to load log")
+                    print("Successfully loaded libunified_dlog.so")
                     return library
         print("[Warning]Can not find libunified_dlog.so")
         return None
