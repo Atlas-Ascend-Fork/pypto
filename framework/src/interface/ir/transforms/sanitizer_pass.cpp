@@ -62,6 +62,12 @@ constexpr size_t kTileSliceMetadataFieldCount = 7;   // Layout, inner shape, and
 constexpr size_t kTileAddressMetadataFieldCount = 4; // Address, physical shape, and dtype bits.
 constexpr char kTileAddrOp[] = "block.tile_addr";
 
+bool IsConvTile(const ExprPtr& tile)
+{
+    auto type = As<TileType>(tile->GetType());
+    return type != nullptr && type->hardwareInfo_.has_value() && type->hardwareInfo_->convLayout >= 0;
+}
+
 // Runtime-evaluated GetValidRow()/GetValidCol() of the tile.
 ExprPtr TileDim(const ExprPtr& tile, int axis)
 {
@@ -144,8 +150,12 @@ public:
             }
             ExprPtr winRow = TileDim(c->args_[0], 0);
             ExprPtr winCol = TileDim(c->args_[0], 1);
-            auto src = RecordTileAccess(c, 1, srcOffRow, srcOffCol, winRow, winCol);
             auto dst = RecordTileAccess(c, 0, Int64Const(0), Int64Const(0), winRow, winCol);
+            if (IsConvTile(c->args_[1])) {
+                // TEXTRACT offsets address the folded weight matrix in (K, N) coordinates.
+                return dst;
+            }
+            auto src = RecordTileAccess(c, 1, srcOffRow, srcOffCol, winRow, winCol);
             return SeqStmts::Flatten({src, dst}, c->span_);
         };
         auto tileInsertBounds = [this](const CallPtr& c) {
@@ -510,6 +520,11 @@ StmtPtr SanitizerInstrumenter::RecordGmAccess(const CallPtr& call)
         << "sanitizer: no access-arg contract for op " << call->name_;
     ExprPtr tensor = call->args_[indices.tensorArgIdx];
     ExprPtr tile = call->args_[indices.tileArgIdx];
+    auto tensorType = As<TensorType>(tensor->GetType());
+    if (IsConvTile(tile) || (call->name_ == "block.store" && backend::cce::IsConvTensorType(tensorType))) {
+        // The GM window of a convolution transfer depends on its layout.
+        return nullptr;
+    }
     auto offTuple = As<MakeTuple>(call->args_[indices.offsetsArgIdx]);
     PRO_PASS_INTERNAL_CHECK(npu::tile_fwk::InternalError::PASS_INNER_ERROR, offTuple != nullptr)
         << "sanitizer: " << call->name_ << " offsets must be a MakeTuple";
@@ -519,7 +534,6 @@ StmtPtr SanitizerInstrumenter::RecordGmAccess(const CallPtr& call)
     // are ConstInt, dynamic dims are Var expressions the codegen resolves to
     // the ABI scalars, so the record carries the runtime truth with no host
     // id<->shape mapping (aliases and dynamic dims included).
-    auto tensorType = As<TensorType>(tensor->GetType());
     PRO_PASS_INTERNAL_CHECK(npu::tile_fwk::InternalError::PASS_INNER_ERROR, tensorType != nullptr)
         << "sanitizer: " << call->name_ << " tensor operand must be a Tensor";
     uint32_t ndim = std::min<uint32_t>(static_cast<uint32_t>(offTuple->elements_.size()), kSanitizerMaxTensorDims);

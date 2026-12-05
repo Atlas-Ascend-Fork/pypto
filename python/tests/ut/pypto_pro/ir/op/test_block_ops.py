@@ -1016,6 +1016,25 @@ def test_acc_to_vec_move_accepts_acc_to_vec_mode_and_relu_pre_mode():
     assert "relu_pre_mode" in call.kwargs
 
 
+@pytest.mark.parametrize(
+    "mode,shape",
+    [(pl.AccToVecMode.DualModeSplitM, [16, 32]), (pl.AccToVecMode.DualModeSplitN, [32, 16])],
+)
+def test_acc_to_vec_move_rejects_dual_mode_with_relu_pre_mode(mode, shape, monkeypatch):
+    monkeypatch.setenv("PYPTOPRO_JIT_ARCH", "3510")
+
+    @pl.jit(auto_mutex=False)
+    def kernel(_jit_entry: pl.DT_INT64):
+        src_type = pl.TileType(shape=[32, 32], dtype=pl.DT_FP32, target_memory=pl.MemorySpace.Acc, layout=pl.NZ)
+        dst_type = pl.TileType(shape=shape, dtype=pl.DT_FP32, target_memory=pl.MemorySpace.Vec)
+        src = pl.make_tile(src_type, addr=0x0000)
+        dst = pl.make_tile(dst_type, addr=0x4000)
+        pl.move(dst, src, acc_to_vec_mode=mode, relu_pre_mode=pl.ReluPreMode.NormalRelu)
+
+    with pytest.raises(NotSupported, match="relu_pre_mode cannot be combined with dual-mode"):
+        kernel.to_kernel_def().parse_target_program(ir.SectionKind.Cube)
+
+
 _ATOMIC_ADD_DTYPES = (pl.DT_INT8, pl.DT_FP16, pl.DT_BF16, pl.DT_INT16, pl.DT_FP32, pl.DT_INT32)
 _UNSUPPORTED_DTYPES = [
     getattr(ir.DataType, name) for name in dir(ir.DataType)

@@ -1053,6 +1053,12 @@ def _ir_move(
                 "on dav-9201",
                 span=actual_span,
             )
+        if relu_pre_mode is not None:
+            raise NotSupported(
+                "move: relu_pre_mode cannot be combined with dual-mode acc_to_vec_mode "
+                "(DualModeSplitM/DualModeSplitN)",
+                span=actual_span,
+            )
 
     if relu_pre_mode is not None and (_src_mem, _dst_mem) not in {
         (MemorySpace.Acc, MemorySpace.Vec),
