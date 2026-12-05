@@ -3427,6 +3427,8 @@ void CCECodegen::EmitTilingStructCopy(const ir::FunctionPtr& func)
             emitter_.EmitLine("wait_flag(PIPE_MTE2, PIPE_S, EVENT_ID0);");
             emitter_.EmitLine("copy_data_align64((uint8_t*)&" + name + ", (__ubuf__ uint8_t *)" + name + "_in_ub, " +
                               name + "_all_bytes);");
+            // Finish reading the tiling scratch before the next copy or tile reuses UB0.
+            emitter_.EmitLine("pipe_barrier(PIPE_ALL);");
         };
         if (target_ == ir::SectionKind::Cube) {
             emitCubeCopy();
