@@ -1304,8 +1304,8 @@ def test_main_shows_attributed_plog_evidence(repro, tmp_path, monkeypatch, plog_
     monkeypatch.setattr(repro, 'codegen_test_script', lambda *a, **k: None)
     parse_dump = repro._parse_dump_file
 
-    def parse_with_output(path):
-        kernel, tensors = parse_dump(path)
+    def parse_with_output(path, launch_meta=None):
+        kernel, tensors = parse_dump(path, launch_meta)
         if multicard:
             tensors.append(repro.TensorInfo(0x2000, 4, "float32", (1,), "output", 0))
         return kernel, tensors

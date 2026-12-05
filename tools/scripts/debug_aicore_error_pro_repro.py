@@ -77,6 +77,7 @@ _STR_TO_TORCH = {
     "bfloat16": "torch.bfloat16", "bool": "torch.bool",
     "fp8e4m3fn": "torch.float8_e4m3fn", "fp8e5m2": "torch.float8_e5m2", "fp8e8m0": "torch.uint8",
     "hf8": "torch.uint8", "fp4e2m1": "torch.uint8", "fp4e1m2": "torch.uint8",
+    "hf4": "torch.uint8", "int4": "torch.uint8",
 }
 
 _STR_TO_NP = {
@@ -85,7 +86,7 @@ _STR_TO_NP = {
     "uint8": "np.uint8", "uint16": "np.int16", "uint32": "np.int32", "uint64": "np.int64",
     "bfloat16": "np.int16", "bool": "np.bool_",
     "fp8e4m3fn": "np.uint8", "fp8e5m2": "np.uint8", "fp8e8m0": "np.uint8",
-    "hf8": "np.uint8", "fp4e2m1": "np.uint8", "fp4e1m2": "np.uint8",
+    "hf8": "np.uint8", "fp4e2m1": "np.uint8", "fp4e1m2": "np.uint8", "hf4": "np.uint8", "int4": "np.uint8",
 }
 
 _DTYPE_TO_SIZE = {
@@ -97,18 +98,22 @@ _DTYPE_TO_SIZE = {
 }
 
 _DT_NAME_TO_STR = {
-    "FLOAT": "float32", "FLOAT16": "float16", "FLOAT64": "float64",
+    "FLOAT": "float32", "FLOAT16": "float16", "DOUBLE": "float64",
     "INT8": "int8", "INT16": "int16", "INT32": "int32", "INT64": "int64",
     "UINT8": "uint8", "UINT16": "uint16", "UINT32": "uint32", "UINT64": "uint64",
-    "BOOL": "bool", "BFLOAT16": "bfloat16",
-    "FP8E5M2": "fp8e5m2", "FP8E4M3FN": "fp8e4m3fn", "FLOAT8_E8M0": "fp8e8m0", "FP8E8M0": "fp8e8m0",
-    "HIFLOAT8": "hf8", "HF8": "hf8",
-    "FLOAT4_E2M1": "fp4e2m1", "FLOAT4_E1M2": "fp4e1m2",
-    "FP4E2M1": "fp4e2m1", "FP4E1M2": "fp4e1m2",
+    "BOOL": "bool", "BF16": "bfloat16",
+    "FLOAT8_E5M2": "fp8e5m2", "FLOAT8_E4M3FN": "fp8e4m3fn", "FLOAT8_E8M0": "fp8e8m0",
+    "HIFLOAT8": "hf8",
+    "FLOAT4_E2M1": "fp4e2m1", "FLOAT4_E1M2": "fp4e1m2", "HIFLOAT4": "hf4", "INT4": "int4",
 }
+# The sidecar's ``dtype`` is the PyPTO DataType name and never depended on the
+# dump library's enum, so it is authoritative for both new and old dumps.
+_SIDECAR_DTYPE_ALIASES = {"fp16": "float16", "fp32": "float32", "bfloat16": "bfloat16", "fp64": "float64"}
+_SIDECAR_DTYPES = frozenset(_STR_TO_TORCH) | set(_SIDECAR_DTYPE_ALIASES.values()) | {"bfloat16"}
+_PACKED_DTYPES = frozenset(("fp4e2m1", "fp4e1m2", "hf4", "int4"))
 
 _SIZE_TO_DTYPE = {1: "uint8", 2: "float16", 4: "float32", 8: "float64"}
-_PACKED_FP4_DTYPES = frozenset(("fp4e2m1", "fp4e1m2"))
+_PACKED_FP4_DTYPES = frozenset(("fp4e2m1", "fp4e1m2", "hf4", "int4"))  # 4-bit packed: two per byte
 
 
 @dataclasses.dataclass
@@ -143,29 +148,49 @@ _DUMP_TENSOR_RE = re.compile(
 )
 
 
-def _parse_dump_file(dump_file: str) -> Tuple[str, List[TensorInfo]]:
-    """Parse the first CANN dump record without treating appended records or tensor bytes as metadata."""
+def _parse_dump_file(dump_file: str, launch_meta: Optional[dict] = None) -> Tuple[str, List[TensorInfo]]:
+    """Parse the first CANN dump record without treating appended records or tensor bytes as metadata.
+
+    ``launch_meta`` is the ``<kernel>_launch_args.json`` sidecar. Its ``dtype`` and
+    ``direction`` fields come from the framework and are correct for old dumps too,
+    so they take precedence over the dump header, which older runtimes wrote with a
+    mismatched dtype enum and with every tensor labelled ``input``.
+    """
     text = _read_dump_header(dump_file)
+    sidecar_by_addr: Dict[int, dict] = {}
+    if launch_meta:
+        for entry in launch_meta.get("abi", []):
+            if entry.get("kind") == "ptr" and entry.get("addr"):
+                sidecar_by_addr.setdefault(int(entry["addr"]), entry)
 
     tensors: List[TensorInfo] = []
     for m in _DUMP_TENSOR_RE.finditer(text):
         io_type, index = m.group(1), int(m.group(2))
         shape = tuple(int(x) for x in m.group(3).split(",")) if m.group(3) else ()
         addr, size = int(m.group(5), 16), int(m.group(6))
+        sidecar = sidecar_by_addr.get(addr)
 
-        # dtype: trust the dump header; fall back to size/shape inference
-        # (bytes per element) for unknown names or size mismatches.
+        # dtype priority: sidecar (framework name) > header name > size/shape inference.
         elems = 1
         for s in shape:
             elems *= s
         per_elem = size // elems if elems else 0
-        dtype_str = _DT_NAME_TO_STR.get(m.group(4))
+        dtype_str = None
+        if sidecar is not None:
+            dtype_str = _SIDECAR_DTYPE_ALIASES.get(str(sidecar.get("dtype")), sidecar.get("dtype"))
+            dtype_str = dtype_str if dtype_str in _SIDECAR_DTYPES else None
+        if dtype_str is None:
+            dtype_str = _DT_NAME_TO_STR.get(m.group(4))
         if dtype_str is None:
             dtype_str = _SIZE_TO_DTYPE.get(per_elem, "float16") if elems else "uint8"
-        elif elems and dtype_str not in _PACKED_FP4_DTYPES and _DTYPE_TO_SIZE.get(dtype_str, -1) != per_elem:
+        elif elems and dtype_str not in _PACKED_DTYPES and _DTYPE_TO_SIZE.get(dtype_str, -1) != per_elem:
+            # Only a header-derived dtype may be overridden by the size heuristic; a
+            # sidecar dtype is authoritative and is reported, not replaced.
             fixed = _SIZE_TO_DTYPE.get(per_elem, dtype_str)
             logging.warning(f"  tensor[{index}] dtype {dtype_str} mismatch with size/shape, using {fixed}")
             dtype_str = fixed
+        if sidecar is not None and sidecar.get("direction") in ("output", "workspace"):
+            io_type = sidecar["direction"]
 
         tensors.append(TensorInfo(addr, size, dtype_str, shape, io_type, index))
         logging.info(f"  tensor[{index}] {io_type} addr=0x{addr:x} size={size} dtype={dtype_str} shape={shape}")
@@ -318,6 +343,29 @@ def _bind_launch_arguments(arg_names, arg_ctypes, tensors, launch_meta):
             launch.append("ctypes.c_void_p(0)")
         else:
             raise ValueError(f"Cannot restore launch ABI: unsupported value/type for {name}")
+    # Dynamic-dimension tail args (__pypto_dyn_*). Newer sidecars record, per tensor,
+    # the launch-argument slot feeding each dynamic dimension; when present it is the
+    # authoritative mapping and the signature is only used for the count/order check.
+    tail_count = len(arg_names) - len(entries)
+    slot_map: Dict[int, str] = {}
+    if tail_count:
+        for entry in entries:
+            slots = entry.get("dynamic_slots")
+            if not slots or entry.get("kind") != "ptr":
+                continue
+            shape = shapes.get(entry.get("name"))
+            for axis, slot in enumerate(slots):
+                if slot is None or slot < 0:
+                    continue
+                if shape is None:
+                    slot_map[int(slot)] = "0"
+                elif axis < len(shape):
+                    slot_map[int(slot)] = repr(shape[axis])
+        if slot_map:
+            if len(slot_map) != tail_count:
+                raise ValueError("Cannot restore launch ABI: sidecar dynamic_slots do not match the "
+                                 f"signature's {tail_count} dynamic dimension arguments")
+            return launch, [slot_map[slot] for slot in sorted(slot_map)]
     dynamic = []
     for name, ct in zip(arg_names[len(entries):], arg_ctypes[len(entries):]):
         match = re.fullmatch(r"__pypto_dyn_(.+)_(\d+)", name)
@@ -1163,10 +1211,10 @@ def _prepare_replay(dump_path):
     missing = [str(path) for path in required if not path.is_file()]
     if missing:
         raise ValueError(f"Missing required replay files: {', '.join(missing)}")
-    _, tensors = _parse_dump_file(dump_path)
+    launch_meta = _load_launch_meta(launch_meta_path, kernel_name)
+    _, tensors = _parse_dump_file(dump_path, launch_meta)
     if not tensors:
         raise ValueError(f"No tensors parsed from dump file {dump_path}")
-    launch_meta = _load_launch_meta(launch_meta_path, kernel_name)
     return kernel_name, tensors, str(call_kernel_so), launch_meta
 
 

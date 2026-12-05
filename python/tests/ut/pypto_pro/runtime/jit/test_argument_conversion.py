@@ -987,7 +987,7 @@ def test_registered_dump_schema_removes_per_launch_snapshot(monkeypatch):
     _jit._launch(compiled, (), 12, _FAKE_STREAM)
 
     prepare_dump_schema.assert_called_once_with(compiled)
-    set_dump_runtime_info.assert_called_once_with(compiled, 12, ())
+    set_dump_runtime_info.assert_called_once_with(compiled, 0, 0, 12, ())
     assert len(lib.call_kernel.calls) == 2
 
 
@@ -1025,6 +1025,28 @@ def test_dump_schema_registration_error_does_not_block_launch(monkeypatch):
     assert len(lib.call_kernel.calls) == 1
 
 
+def test_auto_launch_records_resolved_block_dim(monkeypatch):
+    # call_kernel resolves the "auto" sentinel 0 to the real core count; the dump
+    # state must end up with that resolved count, not the 0 that was requested.
+    lib = _FakeLib()
+    lib.call_kernel.result = 3
+    monkeypatch.setattr(_jit, "ctypes", _CtypesProxy(lib))
+    dump = importlib.import_module("pypto_pro.runtime.exception_dump")
+    prepare_dump_schema = MagicMock(return_value=())
+    sync_dump_runtime_info = MagicMock(return_value=True)
+    set_dump_runtime_info = MagicMock()
+    monkeypatch.setattr(dump, "prepare_dump_schema", prepare_dump_schema)
+    monkeypatch.setattr(dump, "sync_dump_runtime_info", sync_dump_runtime_info)
+    monkeypatch.setattr(dump, "set_dump_runtime_info", set_dump_runtime_info)
+    compiled = CompiledKernel(lib_path="<fake>", param_specs=[])
+
+    _jit._launch(compiled, (), 0, _FAKE_STREAM)     # auto: resolved 0 -> 3, written back
+    _jit._launch(compiled, (), 3, _FAKE_STREAM)     # explicit 3 == resolved 3, no write-back
+
+    set_dump_runtime_info.assert_called_once_with(compiled, 0, 0, 3, ())
+    assert sync_dump_runtime_info.call_count == 2
+
+
 def test_dump_schema_update_error_does_not_block_launch(monkeypatch):
     lib = _FakeLib()
     monkeypatch.setattr(_jit, "ctypes", _CtypesProxy(lib))
@@ -1040,7 +1062,7 @@ def test_dump_schema_update_error_does_not_block_launch(monkeypatch):
     _jit._launch(compiled, (), 12, _FAKE_STREAM)
     _jit._launch(compiled, (), 12, _FAKE_STREAM)
 
-    sync_dump_runtime_info.assert_called_once_with(compiled, 12, ())
+    sync_dump_runtime_info.assert_called_once_with(compiled, 0, 0, 12, ())
     discard_dump_schema.assert_called_once_with(compiled)
     assert len(lib.call_kernel.calls) == 2
 

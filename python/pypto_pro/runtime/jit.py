@@ -350,6 +350,15 @@ def _infer_test_artifact_prefix() -> str | None:
     return None
 
 
+def _stream_device_id(stream) -> int:
+    """The logical device index a stream belongs to (0 when it cannot be determined)."""
+    index = getattr(getattr(stream, "device", None), "index", None)
+    if isinstance(index, int) and not isinstance(index, bool):
+        return index
+    current = _current_device_id()
+    return int(current) if isinstance(current, int) or (isinstance(current, str) and current.isdigit()) else 0
+
+
 def _current_device_id() -> str | None:
     """The NPU device id this process is bound to, or None if the NPU is not initialized."""
     try:
@@ -804,7 +813,12 @@ def _build_launch_entry(compiled: "CompiledKernel"):
     # Runtime retains the concrete launch argument buffer on an AICore exception, so
     # Python does not snapshot addresses and shapes before every launch. The schema
     # is refreshed only when switching between same-named compiled variants.
-    from pypto_pro.runtime.exception_dump import discard_dump_schema, prepare_dump_schema, sync_dump_runtime_info
+    from pypto_pro.runtime.exception_dump import (
+        discard_dump_schema,
+        prepare_dump_schema,
+        set_dump_runtime_info,
+        sync_dump_runtime_info,
+    )
 
     try:
         dump_size_indices = prepare_dump_schema(compiled) if not simt_kernel else None
@@ -856,7 +870,10 @@ def _build_launch_entry(compiled: "CompiledKernel"):
                     for index in dump_size_indices
                     for arg in (args[index],)
                 )
-                if not sync_dump_runtime_info(compiled, block_dim, dump_sizes):
+                # Key by the stream's own device: a stream may belong to another device
+                # than the current one when the caller passes it explicitly.
+                device_id = _stream_device_id(stream)
+                if not sync_dump_runtime_info(compiled, device_id, stream_handle, block_dim, dump_sizes):
                     dump_size_indices = None
             except Exception:
                 logger.exception("Failed to prepare exception dump for %s at kernel launch", compiled.kernel_name)
@@ -867,6 +884,14 @@ def _build_launch_entry(compiled: "CompiledKernel"):
         actual_block_dim = call_kernel(block_dim, stream_handle, *abi_args)
         if actual_block_dim < 0:
             raise RuntimeFailure(_launch_error_message(actual_block_dim, block_dim, compiled))
+        if dump_size_indices is not None and actual_block_dim != block_dim:
+            # An "auto" launch (block_dim == 0) resolves the real core count inside
+            # call_kernel; record it so an exception dump replays the true geometry.
+            try:
+                set_dump_runtime_info(compiled, _stream_device_id(stream), stream_handle, actual_block_dim,
+                                     dump_sizes)
+            except Exception:
+                logger.exception("Failed to record resolved block dim for %s", compiled.kernel_name)
         # The capture probe only feeds these two log lines; skip it when neither can emit.
         if logger.isEnabledFor(logging.INFO):
             try:
