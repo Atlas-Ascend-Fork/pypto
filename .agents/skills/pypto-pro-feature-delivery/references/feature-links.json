@@ -1,0 +1,636 @@
+{
+  "version": 2,
+  "features": {
+    "arch": {
+      "label": "目标架构 arch",
+      "band": 3,
+      "aliases": ["架构", "目标架构", "target", "平台", "soc", "npu_arch", "3510", "9201", "a5"],
+      "orth": ["ORTH-01"],
+      "links": ["simt_vf", "dtype_bitwidth", "codegen", "aot", "jit", "dist", "atomics", "graph_capture"],
+      "why": "arch 决定 codegen 指令集、SIMT/原子支持、dtype 位宽路径、离线目标以及 1:2 vs 1:1 核数配比（影响图捕获控核预算）",
+      "code_entries": [
+        "python/pypto_pro/runtime/platform.py",
+        "python/pypto_pro/runtime/compile_config.py",
+        "framework/src/interface/pypto_pro/codegen/cce/cce_codegen.cpp (IsRegisterBasedArch)"
+      ],
+      "pitfalls": [
+        "SIMT kernel 当前仅支持 arch='3510'，在 9201 上必须明确报 NotSupported；950(1:2) 与 960/9201(1:1) 核配比不同（test_npugraph_scope.py）"
+      ],
+      "test_focus": "同时在 3510 与 9201 上验证：受支持 arch 走通 codegen/ST，未支持 arch 在前端 UT 精准抛 NotSupported"
+    },
+    "jit": {
+      "label": "JIT 与缓存键",
+      "band": 3,
+      "aliases": ["jit", "缓存", "cache", "编译缓存", "@pl.jit", "KernelDef"],
+      "orth": ["ORTH-02"],
+      "links": ["tilingkey", "datatype", "arch", "compile_budget", "aot", "launch", "super_kernel", "graph_capture", "exception_dump"],
+      "why": "缓存键由 @pl.jit 选项、tilingkey、datatype、arch 与静态签名共同决定；编译产物同时供图捕获缓存复用与异常 dump -g 重编",
+      "code_entries": [
+        "python/pypto_pro/runtime/kernel.py (KernelDef)",
+        "python/pypto_pro/runtime/jit.py (_make_artifact_build_dir / _make_tilingkey_dir)"
+      ],
+      "pitfalls": [
+        "修改编译期选项后未纳入缓存键导致同进程 A→B→A 切换命中旧产物；异步 kernel 返回后 .so 句柄须保持存活"
+      ],
+      "test_focus": "同进程按 A→B→A 交替调用不同特化/选项，断言缓存隔离与命中复用均正确且输出匹配本次参数"
+    },
+    "tilingkey": {
+      "label": "TilingKey 特化",
+      "band": 3,
+      "aliases": ["tiling_key", "tilingkey", "tiling 特化", "编译期特化", "TilingKeyField", "is_valid"],
+      "orth": ["ORTH-09"],
+      "links": ["jit", "const_fold", "compile_budget", "datatype", "aot", "launch"],
+      "why": "tilingkey 字段会被折叠为编译期常量，触发静态分支裁剪、AOT 变体枚举、组合数膨胀，并在 Launch 期校验 is_valid 与派发产物",
+      "code_entries": [
+        "python/pypto_pro/runtime/tilingkey.py (TilingKeyField / is_valid)",
+        "python/pypto_pro/runtime/jit.py (_make_tilingkey_dir)"
+      ],
+      "pitfalls": [
+        "tilingkey 折叠走静态分支裁剪，容易掩盖未命中分支里的语法/类型错误或与运行期动态标量路径产生结果偏差"
+      ],
+      "test_focus": "验证合法组合 A→B→A 缓存目录隔离、Launch 期 is_valid 拦截非法组合，以及同一表达式在常量与动态入参下结果一致"
+    },
+    "datatype": {
+      "label": "dtype 特化",
+      "band": 0,
+      "aliases": ["dtype", "数据类型", "datatype 特化", "类型", "datatype.json", "DT_FP16", "DT_BF16", "DT_FP32", "DT_INT64"],
+      "orth": ["ORTH-10"],
+      "links": ["dtype_bitwidth", "jit", "precision", "tilingkey", "aot", "aggregate_types", "compile_budget", "launch", "exception_dump", "atomics"],
+      "why": "dtype 特化在 Launch 期按实参类型派发并生成独立目录与 datatype.json；同时联动低比特对齐、原子白名单、精度与异常 dump 类型表",
+      "code_entries": [
+        "python/pypto_pro/runtime/jit.py (_validate_datatype_schema / _datatype_hash)",
+        "python/pypto_pro/ir/_utils.py (require_dtype_in / require_dtypes_match / require_scalar_with_dtype)",
+        "python/pypto_pro/runtime/exception_dump.py (_PL_DTYPE_TO_ACL_DTYPE)"
+      ],
+      "pitfalls": [
+        "PR !7496 / !7626：运行期标量须精确匹配 Tile dtype，整数 Tile 须拒绝 ConstFloat（如 1.0）；新增 dtype 须同步 exception_dump 类型映射表"
+      ],
+      "test_focus": "覆盖不同底层指令路径的合法 dtype、不支持 dtype 拒绝、跨操作数/标量 dtype 错配，以及 datatype 特化 A→B→A 隔离"
+    },
+    "dtype_bitwidth": {
+      "label": "低比特位宽 / C0",
+      "band": 0,
+      "aliases": ["位宽", "低比特", "fp4", "int4", "fp8", "fp8e4m3fn", "fp8e8m0", "hif8", "C0", "matmul_mx", "packed"],
+      "orth": ["ORTH-19"],
+      "links": ["layout", "alignment", "precision", "datatype", "arch", "stride", "debug_obs"],
+      "why": "位宽决定 C0 = 256 / bit 与分形内框，联动 layout、对齐、sub-byte packed 末轴换算（entry_params）以及 dump_data 4-bit 禁用名单",
+      "code_entries": [
+        "python/pypto_pro/ir/op/block_ops.py (_validate_transfer_offset_alignment / _check_mx_plane_slots)",
+        "python/pypto_pro/runtime/entry_params.py (_pack_factor)",
+        "python/pypto_pro/ir/op/debug_ops.py (_UNSUPPORTED_DUMP_DTYPES)"
+      ],
+      "pitfalls": [
+        "PR !6963：offset[1] 按元素计数 c0=256/bit 对齐；PR !7181 / !7763：pl.min/max/astype/pl.array 须拒绝不支持的低比特；4-bit 打包 uint8 须按 pack 倍率还原逻辑列数"
+      ],
+      "test_focus": "按实际 c0 元素单位测 k*c0 与 k*c0±1；测低比特白名单拒绝、4-bit 打包 uint8 逻辑列数换算与 MX scale addr>>4 绑定"
+    },
+    "layout": {
+      "label": "布局与分形",
+      "band": 0,
+      "aliases": ["layout", "ND", "NZ", "DN", "ZN", "zN", "nZ", "分形", "fractal", "tile layout", "ConvTile", "convLayout"],
+      "orth": ["ORTH-18"],
+      "links": ["dtype_bitwidth", "memory", "codegen", "alignment", "tile_alias"],
+      "why": "dtype 与 MemorySpace 决定布局和分形档位（普通 512B / Acc 1024B / MX scale 32B）。Tile 列数与 order 共同影响 GM 搬运布局。",
+      "code_entries": [
+        "python/pypto_pro/ir/op/block_ops.py (_apply_default_layout / _validate_tile_layout_alignments)",
+        "framework/src/interface/pypto_pro/codegen/cce/type_converter.cpp"
+      ],
+      "pitfalls": [
+        "PR !5979：按 MemorySpace 推导默认布局后再查对齐。PR !7076：从 ND Tensor 加载时，单列 Vec Tile 省略 layout 或显式 DN 均可使用升序 order，显式 ND 会报 InvalidFormat。多列 DN Tile 要求降序 order。PR !5660：GM NZ 仅支持映射最后两维。"
+      ],
+      "test_focus": "验证 NZ/ZN 内框整除（如 16×16 vs 20×32）及 Acc 1024B 分形。对 ND Tensor 到 Vec FP32 的 load_tile，单列 [32, 1] 对照省略 layout、显式 DN 和显式 ND，多列 [32, 32] DN 对照升序拒绝与降序通过。"
+    },
+    "alignment": {
+      "label": "地址与偏移对齐",
+      "band": 0,
+      "aliases": ["对齐", "align", "地址对齐", "offset 对齐", "64字节", "pl.move", "pl.load_tile", "pl.store_tile", "pl.insert", "extract", "pl.Ptr", "Ptr"],
+      "orth": ["ORTH-19", "ORTH-18"],
+      "links": ["dtype_bitwidth", "layout", "memory", "sanitizer", "index", "dist"],
+      "why": "片上空间字节对齐各异（Vec/Mat 32B、Acc/Bias 64B、Scaling 128B、Left/Right 512B、DDR 无限制），传输 offset 与 L1 切片按分形/c0 对齐，dist buffer 需 64B 对齐",
+      "code_entries": [
+        "python/pypto_pro/ir/op/block_ops.py (_validate_offset_alignment / _validate_transfer_offset_alignment)",
+        "python/pypto_pro/ir/op/dist_ops.py",
+        "python/pypto_pro/runtime/sanitizer_replay.py"
+      ],
+      "pitfalls": [
+        "PR !7467：按 MemorySpace 分别校验片上地址对齐；PR !7444：L1 分形切片静态校验起点对齐、动态切片交 sanitizer 且静态不误报"
+      ],
+      "test_focus": "对各 MemorySpace 测对齐值 kA 与错位 kA-1/kA+1；DDR 与动态 offset 验证不误报；L1 分形切片与 MX addr>>4 逐项断言"
+    },
+    "memory": {
+      "label": "片上存储空间",
+      "band": 0,
+      "aliases": ["内存", "memory space", "L1", "L0A", "L0B", "L0C", "UB", "Vec", "Mat", "Acc", "bias", "scaling", "FB", "workspace", "pl.move", "pl.load", "pl.load_tile", "pl.store", "pl.store_tile"],
+      "orth": ["ORTH-17"],
+      "links": ["alignment", "layout", "auto_mutex", "performance", "sanitizer", "tile_alias", "valid_shape", "pipeline", "codegen", "debug_obs"],
+      "why": "Tile 属于固定片上地址原地修改（非 SSA），MemorySpace 决定容量、对齐、合法搬运/后处理路径（如 relu_pre_mode 限 Acc）、同步冲突、别名与 dump_data 特殊缓冲兼容",
+      "code_entries": [
+        "framework/include/ir/memory_space.h",
+        "python/pypto_pro/ir/op/block_ops.py",
+        "framework/src/interface/ir/transforms/auto_mutex_id_manager.cpp"
+      ],
+      "pitfalls": [
+        "PR !6651：relu_pre_mode 仅支持 Acc(L0C) 源 Tile；PR !7470：fillpad 耦合 MemorySpace × mode；片上容量超限或地址包含重叠需防静默踩内存"
+      ],
+      "test_focus": "验证合法/非法 MemorySpace 组合、容量边界、原地写同址与地址包含重叠（含 auto_mutex 同步与保护区哨兵检查）"
+    },
+    "valid_shape": {
+      "label": "Tile valid_shape",
+      "band": 0,
+      "aliases": ["valid_shape", "dynValidShape", "尾块", "set_validshape", "TileView", "GetValidRow"],
+      "orth": ["ORTH-21"],
+      "links": ["memory", "control_flow", "simt_vf", "index", "sanitizer", "pipeline", "tile_alias", "codegen"],
+      "why": "核内片上 Tile 的有效窗口元数据（与 Host Launch/控核无直接代码耦合）；直接驱动运行时 GetValidRow()/GetValidCol()、VF 尾 mask、sanitizer 越界校验、pipeline 描述符识别与 reinterpret 隔离",
+      "code_entries": [
+        "python/pypto_pro/ir/op/block_ops.py (_validate_validshape_bounds / set_validshape)",
+        "framework/src/interface/pypto_pro/codegen/cce/type_converter.cpp",
+        "python/pypto_pro/runtime/sanitizer_replay.py",
+        "python/pypto_pro/runtime/pipeline/_cross_core_scanner.py (_DESCRIPTOR_ONLY_OPS)"
+      ],
+      "pitfalls": [
+        "PR !5403：单侧 if 调 set_validshape 不可用全局缓存覆盖非尾块；PR !7545：静态 valid_shape 不可再调运行期 set_validshape；pl.reinterpret 不继承源 Tile 的 valid_shape"
+      ],
+      "test_focus": "VF × valid_shape × 尾块：用非对齐不对称形状（如 16×37）+ 输出周边预填哨兵，断言有效区精确、保护区 0 字节被改写且 sanitizer 准确检出越界"
+    },
+    "stride": {
+      "label": "Tensor 动态维 / stride",
+      "band": 0,
+      "aliases": ["stride", "非连续", "连续性", "non-contiguous", "strided", "tensor_view", "shape_policy", "StaticTail", "DYNAMIC", "STATIC", "动态 shape", "动态维", "make_list_tensor_desc", "dynamic_input_ptr"],
+      "orth": ["ORTH-20", "ORTH-21"],
+      "links": ["aicpu", "launch", "io_text", "dtype_bitwidth", "exception_dump"],
+      "why": "GM Tensor 的动态 shape（shape_policy/entry_params 动态维 ABI 与 sub-byte 打包换算）、连续性（AICPU 启动拦截）、ListTensor 描述符与 TensorView -2 哨兵均在此汇聚",
+      "code_entries": [
+        "python/pypto_pro/runtime/shape_policy.py",
+        "python/pypto_pro/runtime/entry_params.py",
+        "python/pypto_pro/runtime/list_tensor.py (make_list_tensor_desc)",
+        "framework/include/ir/type.h (TensorView)"
+      ],
+      "pitfalls": [
+        "PR !7741：AICPU Tensor ABI 不带 stride，传入 x.T 或 x[:, ::2] 会静默读错数据；PR !6485：动态维全链路须 int64；PR !7612：文本哨兵 -2 须在 loader 清零"
+      ],
+      "test_focus": "测连续 Tensor 正向与 x.T / x[:, ::2] 非连续拒绝（断言提交前报错且底层未执行）、动态维超 int32 元数据与 TensorView dump/load 往返"
+    },
+    "index": {
+      "label": "索引与下标越界",
+      "band": 0,
+      "aliases": ["索引", "index", "下标", "offset", "越界", "tile_offsets", "gather", "scatter"],
+      "orth": ["ORTH-11", "ORTH-21"],
+      "links": ["sanitizer", "alignment", "const_fold", "valid_shape", "atomics"],
+      "why": "静态下标越界与单位混用（tile_offsets 按块号 vs offsets 按元素）须在编译期拦截，动态访存/原子下标越界与 offset+valid_shape 联合越界由 sanitizer 检测",
+      "code_entries": [
+        "python/pypto_pro/language/parser/_expression_parser.py",
+        "python/pypto_pro/ir/op/block_ops.py",
+        "framework/src/interface/ir/transforms/sanitizer_pass.cpp"
+      ],
+      "pitfalls": [
+        "PR !7763：pl.array 静态下标 -1 / N 编译期直接报 OutOfRange；load_tile 的 tile_offsets 按块号计数，误传元素偏移会严重越界"
+      ],
+      "test_focus": "测静态下标 -1、0、N-1、N 边界与区间联合越界（offset+extent）；动态越界配 sanitizer 用例验证准确上报且合法索引不误报"
+    },
+    "precision": {
+      "label": "数值精度与舍入",
+      "band": 0,
+      "aliases": ["精度", "舍入", "round", "VFRoundMode", "SaturateMode", "溢出", "饱和", "nan", "inf", "signbit", "fma", "shift", "arange"],
+      "orth": ["ORTH-29"],
+      "links": ["dtype_bitwidth", "const_fold", "simt_vf", "datatype"],
+      "why": "精度缺陷集中在 ±0 符号位、NaN/Inf 双侧传播、.5 半值舍入模式、饱和 vs 回绕、算术/逻辑移位、负数整除、大数吃小数与常量折叠",
+      "code_entries": [
+        "python/pypto_pro/language/_vf_api.py (VFRoundMode / SaturateMode)",
+        "python/pypto_pro/ir/_limits.py",
+        "python/pypto_pro/language/parser/_expr_evaluator.py"
+      ],
+      "pitfalls": [
+        "PR !6100：DSL 标量负数整除/取模（-7//3=-3, -7%3=2）在常量折叠与运行期 CCE 均对齐 Python floor division 语义，误按 C++ 向零截断写参考会判错合法实现；仅查 isinf 不分 isposinf/isneginf 会漏检 ±Inf 互换；盲目 equal_nan=True 会洗白意外 NaN"
+      ],
+      "test_focus": "构造定向输入：[-0.0,+0.0] 查 signbit、双侧 NaN/±Inf 分查 isnan/isposinf/isneginf、±0.5/±1.5 分离舍入与饱和、四象限异号整除/取模、唯一坐标编码+保护区哨兵、双路径各对照独立 CPU 基准"
+    },
+    "aggregate_types": {
+      "label": "聚合类型 / debugInfo",
+      "band": 0,
+      "aliases": ["struct", "pl.struct", "array", "pl.array", "tuple", "pl.make_tuple", "TupleType", "IRDebugInfo", "debugInfo"],
+      "orth": ["ORTH-05", "ORTH-27"],
+      "links": ["control_flow", "codegen", "io_text", "simt_vf", "datatype", "auto_mutex"],
+      "why": "tuple/struct/array 共用 IR 聚合表示并依靠 Program::debugInfo_ 区分语义类别，跨控制流 phi/carry、auto_mutex 槽位展平（CopyTupleTypeInfo）与结构比较极易丢失类别元信息",
+      "code_entries": [
+        "python/pypto_pro/language/parser/_struct_parser.py",
+        "python/pypto_pro/language/parser/_tuple_type_registry.py",
+        "framework/src/interface/pypto_pro/codegen/cce/cce_codegen.cpp (EmitTupleVariable)",
+        "framework/src/interface/ir/transforms/auto_mutex_id_manager.cpp (CopyTupleTypeInfo)"
+      ],
+      "pitfalls": [
+        "PR !6564：struct 须校验字段存在性与字段类型；PR !7763：pl.array 仅支持 1D 编译期正整数长度且禁止非标量元素；比较聚合类型不可忽略 debugInfo"
+      ],
+      "test_focus": "覆盖嵌套 tuple/struct/array 跨 if/for/while 循环交换、含 Tile 的 tuple 经 auto_mutex 保留类别、C++ structural_equal/hash 与 io_text 往返 UT"
+    },
+    "tile_alias": {
+      "label": "Tile 别名与轮转",
+      "band": 1,
+      "aliases": ["reinterpret", "pl.reinterpret", "TileGroup", "make_tile_group", "别名", "alias", "slot", "轮转", "原地写", "mutex_ids", "地址包含"],
+      "orth": ["ORTH-17", "ORTH-07"],
+      "links": ["memory", "auto_mutex", "control_flow", "layout", "pipeline", "valid_shape", "sanitizer", "codegen"],
+      "why": "reinterpret、地址包含子块与 TileGroup 共享物理片上存储和轮转槽位，直接耦合 auto_mutex、sanitizer 地址配对、pipeline 描述符识别、codegen 同址 TASSIGN 及 valid_shape 不继承规则",
+      "code_entries": [
+        "python/pypto_pro/ir/op/block_ops.py (reinterpret / make_tile_group)",
+        "framework/src/interface/ir/transforms/auto_mutex_id_manager.cpp",
+        "framework/src/interface/ir/transforms/insert_sync.cpp",
+        "framework/src/interface/ir/transforms/sanitizer_pass.cpp"
+      ],
+      "pitfalls": [
+        "PR !7178：auto_mutex=False 时传 mutex_ids 须报错；commit 04a88a364：地址包含子块与跨分支/循环轮转须保持多列 mutex 计数一致；reinterpret 不继承 valid_shape"
+      ],
+      "test_focus": "TileGroup × reinterpret × auto-mutex × 循环：循环次数 > depth（如 depth=2 跑 6 轮），原组与视图交替读写，断言轮转同步无数据提前覆盖"
+    },
+    "control_flow": {
+      "label": "控制流 / Phi / SSA",
+      "band": 1,
+      "aliases": ["控制流", "if", "for", "while", "break", "continue", "return", "carry", "phi", "ssa", "三元表达式", "内联展开"],
+      "orth": ["ORTH-05"],
+      "links": ["const_fold", "pipeline", "auto_mutex", "simt_vf", "tile_alias", "valid_shape", "aggregate_types", "codegen"],
+      "why": "除 Tile 原地写外，Scalar/SIMD VF/SIMT VF 均走 SSA；前端 collect_written_vars、单侧 NoneType 占位与后端 EmitFullPhiIf/EmitCarriedAssignments 三处须严格对齐",
+      "code_entries": [
+        "python/pypto_pro/language/parser/_control_flow_parser.py (collect_written_vars / parse_if_statement / parse_for_loop)",
+        "python/pypto_pro/language/parser/_call_parser.py",
+        "framework/src/interface/pypto_pro/codegen/cce/cce_codegen.cpp (EmitFullPhiIf / EmitCarriedAssignments)"
+      ],
+      "pitfalls": [
+        "PR !6470：循环携带交叉交换退化为顺序赋值导致死循环、内层 for 重绑外层同名变量漏合流、内联函数局部变量 returned 与合成名冲突、三元条件副作用求值两次；PR !5403：单侧分支 set_validshape 错用全局缓存"
+      ],
+      "test_focus": "覆盖 0/1/多轮循环、a,b=b,a 同时赋值交换、内层 for 重绑外层变量、单侧分支赋值报 NameNotFound、提前 break/continue/return 与三元单次求值"
+    },
+    "const_fold": {
+      "label": "常量折叠",
+      "band": 1,
+      "aliases": ["常量折叠", "const fold", "fold", "编译期求值", "pl.const"],
+      "orth": ["ORTH-06"],
+      "links": ["tilingkey", "precision", "simt_vf", "control_flow", "index"],
+      "why": "编译期常量折叠会触发静态分支裁剪与提前算术求值，若舍入、有符号性或整数除法方向与运行期不一致将导致静态/动态结果分裂",
+      "code_entries": [
+        "python/pypto_pro/language/parser/_expr_evaluator.py",
+        "python/pypto_pro/language/parser/_expression_parser.py",
+        "python/pypto_pro/ir/_operators.py"
+      ],
+      "pitfalls": [
+        "PR !6100：负数整除/取模静态与动态语义不一致及除零漏拦；超 2^24 整数常量提前转 float32 丢失低位精度"
+      ],
+      "test_focus": "同一表达式分别走 tiling_key/pl.const 常量路径与运行期标量入参路径，双路对照逐位一致，并测 2^24、2^53、INT64 边界与常量除零"
+    },
+    "auto_mutex": {
+      "label": "auto_mutex 同步",
+      "band": 1,
+      "aliases": ["auto_mutex", "自动同步", "insert_sync", "mutex", "同步", "allocate_mutex_ids", "set_cross_core", "PipeType"],
+      "orth": ["ORTH-07"],
+      "links": ["memory", "cv_split", "performance", "pipeline", "tile_alias", "control_flow", "dist", "simt_vf", "codegen", "aggregate_types"],
+      "why": "kernel 构造期分配 mutex ID，JIT 期 insert_sync 读取后端注册的 pipe（覆盖 block.*/dist.*/simt.launch/simd.call，展开 tuple 槽位）插入同步；SIMT/AICPU 强制关闭",
+      "code_entries": [
+        "framework/src/interface/ir/transforms/auto_mutex_id_manager.cpp (pass::AllocateMutexIds)",
+        "framework/src/interface/ir/transforms/insert_sync.cpp (pass::InsertSync / Pipe)",
+        "python/pypto_pro/runtime/kernel.py"
+      ],
+      "pitfalls": [
+        "PR !6905：PipeType.S 仅支持 INTRA_BLOCK/UNICAST_BLOCK；PR !7178：auto_mutex=False 传 mutex_ids 报错；错按执行域而非真实硬件指令标 pipe（PRO-CODEGEN-002）"
+      ],
+      "test_focus": "验证 auto_mutex=True/False 行为、多轮 TileGroup/别名同步、VF/dist 同步配对、PipeType×sync_mode 非法组合拒绝及 .pypto.cce 同步指令检查"
+    },
+    "pipeline": {
+      "label": "auto-pipeline 流水",
+      "band": 1,
+      "aliases": ["pipeline", "auto-pipeline", "流水", "预取", "preload", "stage", "PipelineConfig"],
+      "orth": ["ORTH-03"],
+      "links": ["control_flow", "memory", "auto_mutex", "performance", "cv_split", "tile_alias", "simt_vf", "valid_shape"],
+      "why": "auto-pipeline 在解析前重写 kernel AST（提取 stage、访存表、跳过 _DESCRIPTOR_ONLY_OPS 如 set_validshape/reinterpret 并构同步图）；新调用若未被 _analyzer 识别会静默排错",
+      "code_entries": [
+        "python/pypto_pro/runtime/pipeline/_analyzer.py",
+        "python/pypto_pro/runtime/pipeline/_cross_core_scanner.py (_DESCRIPTOR_ONLY_OPS)",
+        "python/pypto_pro/runtime/pipeline/_transformer.py",
+        "python/pypto_pro/runtime/pipeline/_sync_graph.py"
+      ],
+      "pitfalls": [
+        "PR !6384：PipelineConfig(preload=...) 须逐元素拒绝 bool/float；PR !7653：auto-pipeline 明确拒绝 SIMT 调用"
+      ],
+      "test_focus": "auto-pipeline × 控制流 × 缓冲：测 0/1/多轮循环、preload 边界与首尾 stage 交接、不兼容模式（如 SIMT）显式拒绝，验证无越界预取与覆盖"
+    },
+    "atomics": {
+      "label": "原子操作 Atomics",
+      "band": 1,
+      "aliases": ["atomic", "atomics", "pl.atomic_add", "pl.atomic_cas", "pl.atomic_sub", "pl.atomic_min", "pl.atomic_max", "pl.atomic_exch", "simt.atomic_", "原子操作"],
+      "orth": ["ORTH-04", "ORTH-17"],
+      "links": ["arch", "codegen", "datatype", "index", "sanitizer", "scope", "simt_vf"],
+      "why": "标量原子仅作用于 GM Tensor（block.atomic_rmw/cas/load/store，PipeType::S），SIMT 原子作用于左值引用（@op_impl_ast），均由 sanitizer_pass 显式插桩检测下标越界",
+      "code_entries": [
+        "python/pypto_pro/ir/op/atomic_ops.py",
+        "python/pypto_pro/ir/op/simt_ops.py",
+        "framework/src/interface/pypto_pro/backend/backend_cce_atomic_ops.cpp",
+        "framework/src/interface/ir/transforms/sanitizer_pass.cpp"
+      ],
+      "pitfalls": [
+        "对非 GM Tensor 调标量原子、传入不支持 dtype 或向整数原子传 ConstFloat 须在前端拦截；多核/多线程高竞争累加须验证无丢更新"
+      ],
+      "test_focus": "测 GM Tensor 合法 dtype 与非 GM/错误操作数拒绝；多核/多线程高竞争累加同一目标地址，断言总和严格等于精确并发次数"
+    },
+    "scope": {
+      "label": "执行域与作用域",
+      "band": 2,
+      "aliases": ["作用域", "section", "cube", "vector", "aicpu", "simt", "vf", "simd", "simd_tile", "SectionKind"],
+      "orth": ["ORTH-04"],
+      "links": ["simt_vf", "cv_split", "validate_target_ops", "aicpu", "diagnostics", "codegen", "atomics", "debug_obs"],
+      "why": "Pro 只有两类函数（普通 def 原地内联展开，不切域；@pl.vector_function 生成独立设备函数），不同核与执行域允许的 op 集合严格隔离",
+      "code_entries": [
+        "python/pypto_pro/language/parser/_scope_manager.py",
+        "python/pypto_pro/language/parser/_call_parser.py",
+        "framework/src/interface/ir/transforms/validate_target_ops.cpp"
+      ],
+      "pitfalls": [
+        "普通 def 函数内联展开后仍继承调用点作用域，不可借普通函数切入 VF 域；仅在 Cube 有意义的 op 出现在 Vector 不可静默跳过"
+      ],
+      "test_focus": "每条非法作用域拒绝（Cube 调 VF、普通 kernel 调 vf.*、SIMD Reg VF 调受限 Tile op）都紧邻配一条合法对照组，防写崩误杀"
+    },
+    "validate_target_ops": {
+      "label": "落核校验",
+      "band": 2,
+      "aliases": ["作用域校验", "placement", "core placement", "放置", "CoreMask", "ValidateTargetOps"],
+      "orth": ["ORTH-04"],
+      "links": ["scope", "cv_split", "diagnostics"],
+      "why": "validate_target_ops 在 codegen 之前按 target 与 CoreMask 交集校验每个 op 的落核合法性，阻断错核指令进入后端",
+      "code_entries": [
+        "framework/src/interface/ir/transforms/validate_target_ops.cpp (pass::ValidateTargetOps)",
+        "python/pypto_pro/runtime/jit.py"
+      ],
+      "pitfalls": [
+        "新增内部或公开 op 若漏配 CoreMask 或在 Cube/Vector 任一侧未显式拒绝，会导致错误代码漏进 bisheng 编译炸出底层错"
+      ],
+      "test_focus": "在 UT 中对 Cube 与 Vector 两个 target 分别断言新 op 的允许与拒绝行为，并校验报错类与用户 Span"
+    },
+    "cv_split": {
+      "label": "CV 双核分离",
+      "band": 2,
+      "aliases": ["cv 分离", "cube vector", "section_cube", "section_vector", "双 target", "mix", "_assemble_cv_source"],
+      "orth": ["ORTH-08"],
+      "links": ["auto_mutex", "scope", "pipeline", "codegen", "validate_target_ops"],
+      "why": "Cube 与 Vector 经 _parse_and_codegen_targets 做两次独立解析与代码生成，再由 _assemble_cv_source 拼合，两侧参数、动态维与符号必须对齐",
+      "code_entries": [
+        "python/pypto_pro/language/parser/_control_flow_parser.py (_parse_target_section)",
+        "python/pypto_pro/runtime/jit.py (_parse_and_codegen_targets / _assemble_cv_source)"
+      ],
+      "pitfalls": [
+        "Cube 与 Vector 各自生成独立 ir::Program，同一 kernel 内的共享参数、动态维或跨核同步事件若只在一侧生效会引发死锁或符号冲突"
+      ],
+      "test_focus": "对纯 Cube、纯 Vector、CV 融合三种形态分别验证双 target 生成产物（.pypto.cce）、核数几何配比及跨核同步完整性"
+    },
+    "simt_vf": {
+      "label": "SIMD / SIMT VF",
+      "band": 2,
+      "aliases": ["simt", "vf", "simd vf", "simd_tile", "simt_vf", "PGOVFRun", "函数体", "callee", "@pl.vector_function", "RegTensor", "MaskReg", "AddrReg", "UnalignReg"],
+      "orth": ["ORTH-13"],
+      "links": ["scope", "arch", "precision", "const_fold", "valid_shape", "control_flow", "pipeline", "aggregate_types", "atomics", "codegen", "auto_mutex", "sanitizer"],
+      "why": "包含 SIMD Reg VF、SIMD Tile VF（按需经 jit.py 调用 PGOVFRun 插件）、SIMT VF 及各自 Callee；采用 SSA 表达，SIMT 入口须指定 max_threads 而直接调用的 SIMT helper 须省略，并耦合独立后端发射、insert_sync 与 sanitizer 插桩",
+      "code_entries": [
+        "python/pypto_pro/language/_vf_api.py / _simt_api.py",
+        "python/pypto_pro/ir/op/vf_ops.py / simt_ops.py",
+        "framework/src/interface/pypto_pro/backend/backend_cce_vf_ops.cpp / backend_cce_simt_ops.cpp",
+        "python/pypto_pro/runtime/jit.py (PGOVFRun)",
+        "python/src/bindings/ir/pass.cpp (GetPGOVFPlugin)",
+        "framework/src/passes/block_graph_pass/pgo_vf/pgo_vf_api.cpp"
+      ],
+      "pitfalls": [
+        "PR !6756：VF 声明漏写默认值或残留无消费者 dtype 参数；PR !6852：SimtCallee 多路返回须一致；直接调用的 SIMT helper 须省略 max_threads（带 max_threads 会被解析器拒绝）；SIMD Tile VF 按需触发外部 PGOVFRun 插件（PGO_VF_SKIP 下抛 NOT_IMPLEMENTED_ERROR）；误用 MaskReg 的 UINT16 推数据 dtype"
+      ],
+      "test_focus": "覆盖 RegTensor/MaskReg/AddrReg/UnalignReg 角色隔离、SIMT 入口带 max_threads vs 直接调用 helper 省略 max_threads、SIMD Tile VF 的 PGOVFRun 触发/跳过分发、全开/全关/尾 lane mask、VF×valid_shape 尾块保护及独立 CPU 基准校验"
+    },
+    "aicpu": {
+      "label": "AICPU 核函数",
+      "band": 2,
+      "aliases": ["aicpu", "aicpu_kernel", "控制cpu", "bare body", "cpu kernel", "aicpu_entry"],
+      "orth": ["ORTH-24"],
+      "links": ["launch", "stride", "scope", "aot", "debug_obs", "codegen"],
+      "why": "mode='aicpu_kernel' 走共享 CCECodegen 的 aicpu_bare 模式与独立启动路径，禁含 __gm__/SyncedTile/pypto_dump.h 且不经 AICore Pass，启动前独立检查连续性与同设备",
+      "code_entries": [
+        "python/pypto_pro/runtime/aicpu_compile.py (generate_aicpu_bare_body)",
+        "python/pypto_pro/runtime/opc/aclnn_aicpu_codegen.py",
+        "python/pypto_pro/runtime/jit.py (aicpu_entry)"
+      ],
+      "pitfalls": [
+        "PR !7741：AICPU Tensor ABI 不含 stride，非连续 Tensor 静默读错、跨卡 Tensor 落到设备炸 E39999；须区分 Tensor 与 Ptr 契约，且 bare body 严禁泄漏 AICore/pypto_dump.h"
+      ],
+      "test_focus": "AICPU × stream × Tensor ABI：Host UT 测默认/显式 stream × 非连续/跨设备（断言抛 InvalidArgument 且底层 run 未调用）+ 合法 Ptr + bare body 洁净校验 + NPU ST"
+    },
+    "dist": {
+      "label": "分布式 pld",
+      "band": 2,
+      "aliases": ["dist", "distributed", "pld", "通信", "跨设备", "rank", "world_size", "Channel", "window"],
+      "orth": ["ORTH-23"],
+      "links": ["alignment", "launch", "arch", "auto_mutex"],
+      "why": "分布式通信涉及 64B buffer 对齐、pld.Window 描述符启动传递（entry_params/jit）、insert_sync 对 dist.* 同步插桩以及多卡 barrier 顺序",
+      "code_entries": [
+        "python/pypto_pro/language/distribute.py",
+        "python/pypto_pro/ir/op/dist_ops.py",
+        "python/pypto_pro/include/pypto_distribute.h",
+        "framework/src/interface/ir/transforms/insert_sync.cpp"
+      ],
+      "pitfalls": [
+        "单卡下隐蔽的 barrier 错序、64B 地址未对齐或通道容量不足在多卡（world_size>=2）下会直接挂死或踩远端内存"
+      ],
+      "test_focus": "UT 校验 64B 地址对齐、Window 参数传递与通道参数非法拦截；多卡 ST（标注 world_size）验证跨卡通信结果、同步顺序与资源释放"
+    },
+    "compile_budget": {
+      "label": "编译组合预算",
+      "band": 3,
+      "aliases": ["编译耗时", "编译预算", "compile_timeout", "组合数", "变体数"],
+      "orth": ["ORTH-28"],
+      "links": ["tilingkey", "datatype", "jit", "aot"],
+      "why": "总编译变体数 = tiling_key 组合 × datatype 组合 × arch；新增特化维度易触发 compile_timeout（默认 600s）或拖慢 AOT 并行编译",
+      "code_entries": [
+        "python/pypto_pro/runtime/jit.py (compile_timeout)",
+        "python/pypto_pro/runtime/opc/_parallel_codegen.py"
+      ],
+      "pitfalls": [
+        "未用 tilingkey is_valid 裁剪无效组合导致 AOT 并行编译产物爆炸；把过多 corner case 塞入 ST 前冒烟拖垮门禁时长"
+      ],
+      "test_focus": "测 is_valid 剪枝后变体数在预算内；遵循「UT 覆盖 IR/codegen 全分支 + ST 关键场景放前冒烟、corner case 放后冒烟」分层策略"
+    },
+    "aot": {
+      "label": "AOT / opc 离线",
+      "band": 3,
+      "aliases": ["aot", "opc", "aclnn", "离线交付", "二进制交付", "pypto_compile"],
+      "orth": ["ORTH-02", "ORTH-28"],
+      "links": ["jit", "tilingkey", "datatype", "aicpu", "compile_budget", "arch"],
+      "why": "AOT/opc 需离线枚举特化变体、生成 tiling header 与二进制元信息，修改共享编译逻辑或入口参数时若只改 JIT 一侧会导致离线链路分裂",
+      "code_entries": [
+        "python/pypto_pro/runtime/opc/pypto_compile.py",
+        "python/pypto_pro/runtime/opc/aclnn_compile.py",
+        "python/pypto_pro/runtime/opc/aclnn_aicpu_codegen.py"
+      ],
+      "pitfalls": [
+        "JIT 与 AOT 各自拼装 include/cflag 或入口 ABI 导致离线编译产物签名不匹配（PRO-RUNTIME-001）"
+      ],
+      "test_focus": "改动共享编译配置、tilingkey、datatype 或 AICPU 入口时，补跑 opc/AOT codegen 与元数据生成 UT"
+    },
+    "launch": {
+      "label": "Launch 与控核",
+      "band": 3,
+      "aliases": ["launch", "启动", "block_dim", "控核", "schedmode", "call_kernel", "入口", "stream", "pl.Tensor", "tiling", "entry_params"],
+      "orth": ["ORTH-14", "ORTH-22"],
+      "links": ["super_kernel", "jit", "exception_dump", "performance", "aicpu", "stride", "sanitizer", "dist", "diagnostics", "graph_capture", "debug_obs", "tilingkey", "datatype"],
+      "why": "launch 入口串联 ABI 参数打包（Tensor 动态维/Window/Tiling）、tilingkey/datatype 派发、stream 设备一致性、控核预算裁剪、图捕获状态、异常 dump 注册与 sanitizer 缓冲分配",
+      "code_entries": [
+        "python/pypto_pro/runtime/entry_params.py",
+        "python/pypto_pro/runtime/jit.py",
+        "python/pypto_pro/include/pypto_launch.h"
+      ],
+      "pitfalls": [
+        "PR !6328：显式 kernel[0](...) 须拒绝，不可与内部哨兵 kAutoBlockDim=0 撞车；请求 block_dim 不等于实际执行核数，任务数除不尽核数易漏尾任务"
+      ],
+      "test_focus": "控核 × CV 同步 × super-kernel/capture：测 block_dim=0/-1/超上限拦截、任务数除不尽实际核数的尾块、默认/显式 stream 及 Host mock 拦截未调用底层 run"
+    },
+    "super_kernel": {
+      "label": "Super-Kernel 融合",
+      "band": 3,
+      "aliases": ["super kernel", "superkernel", "sk_cap", "SK_BIND", "__sk__", "融合"],
+      "orth": ["ORTH-12"],
+      "links": ["jit", "launch", "graph_capture", "exception_dump", "codegen"],
+      "why": "开启 sk_cap 后代码生成切换为 __sk__ / SK_BIND 融合入口，联动 npugraph_ex super_kernel_optimize、exception_dump 元数据与逻辑 block 编号/核数分片",
+      "code_entries": [
+        "python/pypto_pro/runtime/jit.py (_make_sk_caller_parts / _make_sk_bind_block)",
+        "python/pypto_pro/runtime/exception_dump.py",
+        "python/pypto_pro/include/pypto_block_meta.h"
+      ],
+      "pitfalls": [
+        "把普通 launch 的物理 block_idx 直接当作 super-kernel 逻辑编号或漏校 sk_cap/schedmode（commit c46eeda4b）导致融合调度丢任务或跨核死等"
+      ],
+      "test_focus": "开启 sk_cap 测 __sk__/SK_BIND 生成文本（.pypto.cpp）、融合调度下核数边界、npugraph 捕获重放与异常 dump 注册"
+    },
+    "graph_capture": {
+      "label": "图捕获与重放",
+      "band": 3,
+      "aliases": ["npugraph", "npugraph_ex", "graph capture", "capture", "replay", "图捕获", "重放", "limit_core_num"],
+      "orth": ["ORTH-14", "ORTH-02"],
+      "links": ["launch", "jit", "super_kernel", "debug_obs", "arch"],
+      "why": "npugraph_ex 捕获期会将 stream 控核预算（limit_core_num，区分 950 1:2 与 9201 1:1）、super_kernel 优化固化进图，且 profiler/dump 在捕获期须跳过临时张量初始化与字符串注册",
+      "code_entries": [
+        "python/pypto_pro/runtime/jit.py (capture probe / super_kernel_optimize)",
+        "python/tests/st/pypto_pro/frontend/core_limits/test_npugraph_scope.py"
+      ],
+      "pitfalls": [
+        "将可变 stream/device 状态混入编译期不可变缓存，或在 capture 期间执行不兼容的初始化导致重放核数错配或崩溃"
+      ],
+      "test_focus": "修改 launch/控核/stream/super_kernel/profiler 逻辑时，补测 npugraph_ex limit_core_num 捕获 + 多次重放（含 950 与 9201 核配比）"
+    },
+    "performance": {
+      "label": "性能与缓冲预算",
+      "band": 3,
+      "aliases": ["性能", "perf", "double buffer", "开销", "寄存器压力"],
+      "orth": ["ORTH-16"],
+      "links": ["pipeline", "auto_mutex", "memory", "launch", "sanitizer", "codegen", "debug_obs"],
+      "why": "冗余同步、额外搬运、破坏 double buffer 或开启调试/sanitizer 插桩都会直接放大设备耗时或片上缓冲占用",
+      "code_entries": [
+        "framework/src/interface/ir/transforms/insert_sync.cpp",
+        "python/pypto_pro/runtime/pipeline/_transformer.py"
+      ],
+      "pitfalls": [
+        "默认关闭的 sanitizer/debug 不得在关闭态引入额外指令或 Host 开销；避免在功能 ST 里写死毫秒级耗时断言引发抖动误报"
+      ],
+      "test_focus": "通过 codegen UT golden 检查未引入多余同步/搬运指令，并验证 sanitizer/profiler 关闭时生成代码零额外开销"
+    },
+    "codegen": {
+      "label": "CCE 代码生成",
+      "band": 4,
+      "aliases": ["codegen", "cce", "代码生成", "backend", "REGISTER_BACKEND_OP", "CCECodegen"],
+      "orth": ["ORTH-01", "ORTH-08"],
+      "links": ["arch", "scope", "memory", "performance", "io_text", "layout", "cv_split", "aggregate_types", "atomics", "debug_obs", "valid_shape", "tile_alias", "control_flow", "auto_mutex", "simt_vf", "aicpu", "super_kernel", "diagnostics"],
+      "why": "backend 按 op 名注册生成实现与 pipe 元数据并由 CCECodegen 降级 IR（含 AICore、VF/SIMT、AICPU bare body、__sk__ 与控制流）；原生 Tile 须经 cce::GetOperandAsCode 统一解包",
+      "code_entries": [
+        "framework/src/interface/pypto_pro/codegen/cce/cce_codegen.cpp",
+        "framework/src/interface/pypto_pro/backend/backend_cce_ops.cpp",
+        "framework/include/pypto_pro/backend/common/backend_utils.h (GetOperandAsCode)"
+      ],
+      "pitfalls": [
+        "新增内部 op 漏公共 OpRegistry 注册或 f_deduce_type（PRO-CODEGEN-001）；直接对 GetExprAsCode 拼 .data()（PRO-CODEGEN-003）；跨 .so 传 std::optional<Struct> 漏非平凡析构（PR !7521）"
+      ],
+      "test_focus": "优先用 codegen UT 对全分支生成完整 .pypto.cce / .pypto.cpp golden 比对（禁止仅用子串 assert 代替完整契约）"
+    },
+    "io_text": {
+      "label": "IR 序列化 / 反射",
+      "band": 4,
+      "aliases": ["序列化", "round-trip", "io_text", "GetFieldDescriptors", "printer", "golden", "dump/load", "structural_equal", "structural_hash", "AnyCastFromIR"],
+      "orth": ["ORTH-27", "ORTH-30"],
+      "links": ["codegen", "aggregate_types", "stride"],
+      "why": "printer、io_text dump/load、structural_equal/hash 与 Python binding 全由 GetFieldDescriptors 驱动；漏登记、kwargs 类型分裂或 -2 哨兵未清理会导致续跑崩/缓存误命中",
+      "code_entries": [
+        "framework/include/ir/reflection/field_traits.h",
+        "framework/src/interface/ir/transforms/io_text_dumper.cpp / io_text_loader.cpp",
+        "framework/src/interface/ir/structural_equal.cpp / structural_hash.cpp",
+        "framework/include/ir/expr.h (AnyCastFromIR)"
+      ],
+      "pitfalls": [
+        "PR !7673：kwargs 须统一 canonical int64_t 并走 AnyCastFromIR；PR !7612：文本哨兵 -2 不可残留内存 IR；Pass 重建 Function 不可漏传 attrs_/funcType_/entry_/span_"
+      ],
+      "test_focus": "新增 IR 节点或字段必补 C++ UT：test_io_text_dump_roundtrip（dump→load→dump 一致）、test_structural_equal 与 test_structural_hash"
+    },
+    "sanitizer": {
+      "label": "Sanitizer 动态检测",
+      "band": 4,
+      "aliases": ["sanitizer", "异常检测", "越界检测", "检测工具", "sanitizer_layout", "sanitizer_replay"],
+      "orth": ["ORTH-11"],
+      "links": ["memory", "alignment", "index", "performance", "launch", "atomics", "valid_shape", "tile_alias", "simt_vf"],
+      "why": "sanitizer_pass 插桩检测 Tile/GM 越界、L1 切片对齐、运行时 valid_shape、TileGroup 地址配对、原子与 SIMT 访存，经 sanitizer_layout.h（仅尾部追加）输出由 sanitizer_replay 解码；AICPU 不支持",
+      "code_entries": [
+        "framework/src/interface/ir/transforms/sanitizer_pass.cpp (pass::Sanitizer)",
+        "framework/include/ir/transforms/sanitizer_layout.h",
+        "python/pypto_pro/runtime/sanitizer_replay.py"
+      ],
+      "pitfalls": [
+        "未实现对应检测项却在分析单标「已由 sanitizer 覆盖」；修改日志结构破坏尾部追加兼容导致解码错位；动态合法边界误报成越界"
+      ],
+      "test_focus": "sanitizer × 新访存/valid_shape/原子/SIMT：验证开启插桩不改变合法用例结果、非法动态输入精准检出、关闭时零行为差异"
+    },
+    "exception_dump": {
+      "label": "异常 Dump",
+      "band": 4,
+      "aliases": ["exception dump", "dump", "异常 dump", "越界 dump", "aicore_error"],
+      "orth": ["ORTH-15"],
+      "links": ["launch", "super_kernel", "datatype", "stride", "jit"],
+      "why": "注册 CANN AICore 异常回调并缓存 Host 启动 Tensor/标量 ABI schema（含 _PL_DTYPE_TO_ACL_DTYPE、shape、block_dim、sk_cap），故障时沿用同款 JIT 参数带 -g 重编定位源码行",
+      "code_entries": [
+        "python/pypto_pro/runtime/exception_dump.py",
+        "framework/src/interface/pypto_pro/backend/call_back/exception_dump_callback.cpp"
+      ],
+      "pitfalls": [
+        "新增 dtype 漏补 _PL_DTYPE_TO_ACL_DTYPE、重复处理 exception dump（commit 9756ba99a）或 launch/sk_cap schema 漂移导致故障回放失效"
+      ],
+      "test_focus": "改动 launch/dtype/sk_cap/编译参数时，验证异常 dump schema 字段完整、同名多变体切换重注册正确且不重复触发"
+    },
+    "debug_obs": {
+      "label": "调试与可观测",
+      "band": 4,
+      "aliases": ["printf", "dump_data", "profiler", "pmu_trace", "mark_stamp", "pl.mark_stamp", "pl.dump_data", "debug_ops", "pypto_assert"],
+      "orth": ["ORTH-25"],
+      "links": ["scope", "memory", "launch", "aicpu", "performance", "codegen", "dtype_bitwidth", "graph_capture"],
+      "why": "printf、dump_data（拒 4-bit 低比特、兼容特殊 Cube 缓冲）、mark_stamp 与 profiler 需在图捕获期跳过初始化且严禁泄漏 pypto_dump.h 到 AICPU bare body",
+      "code_entries": [
+        "python/pypto_pro/ir/op/debug_ops.py",
+        "python/pypto_pro/include/pypto_dump.h / pypto_profiler.h / pypto_assert.h",
+        "python/pypto_pro/runtime/aicpu_compile.py"
+      ],
+      "pitfalls": [
+        "dump_data 不支持 INT4/UINT4/FP4/HF4；pypto_dump.h 泄漏进 AICPU bare body 直接报错；图捕获期不可执行临时张量初始化（jit.py）"
+      ],
+      "test_focus": "验证新增调试/观测 op 在允许作用域生成正确代码（.pypto/.pypto.cce）、低比特拒绝、不泄漏进 AICPU 且不干扰正常计算"
+    },
+    "diagnostics": {
+      "label": "报错与诊断契约",
+      "band": 4,
+      "aliases": ["诊断", "报错", "错误类", "span", "CheckSkipped", "diagnostic", "_errors.py", "error_code"],
+      "orth": ["ORTH-26"],
+      "links": ["scope", "launch", "validate_target_ops", "codegen"],
+      "why": "用户输入错（Invalid*/OutOfRange/NotSupported）与内部不变量破坏（*Inner）严格区分；C++ ValidateTargetOps/Codegen 经首行 ErrCode 跨语言还原，Launch 报错带 arg 索引",
+      "code_entries": [
+        "python/pypto_pro/_errors.py",
+        "python/pypto_pro/_error_codes.py",
+        "python/pypto_pro/language/parser/_span_tracker.py"
+      ],
+      "pitfalls": [
+        "新接口漏写 @_api_decl 导致跳过声明门；报错只写「参数非法」缺期望/实际值或丢 Span；UT 只写 pytest.raises(Exception) 未锁具体错误类与消息"
+      ],
+      "test_focus": "每条异常 UT 必须断言具体的 _errors.py 错误子类（如 InvalidVal/InvalidType/NotSupported）及 match 关键消息（含实际值与期望值）"
+    }
+  }
+}
