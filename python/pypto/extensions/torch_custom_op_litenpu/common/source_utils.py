@@ -17,11 +17,14 @@ scope-analysis primitives the multi-file kernel tracer uses.
 import ast
 import re
 import symtable
+import textwrap
 
 
 def _unwrap_decorated_func_source(source: str) -> str:
     """Return the def ... body of a function, stripping decorator lines."""
-    return source[source.find("def "):]
+    function = ast.parse(textwrap.dedent(source)).body[0]
+    lines = source.splitlines(keepends=True)
+    return "".join(lines[function.lineno - 1:]).lstrip(" \t")
 
 
 # ---- identity-based canonical naming ----
