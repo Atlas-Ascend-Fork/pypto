@@ -978,7 +978,8 @@ Index sequence direction for vf.arange.
 
 Members:
     INCREASE_ORDER  increasing sequence: dst[i] = start + i (default)
-    DECREASE_ORDER  decreasing sequence: dst[i] = start - i)pbdoc")
+    DECREASE_ORDER  decreasing sequence ending at start: dst[i] = start + (N - 1 - i),
+                    where N = 256 / sizeof(T))pbdoc")
         .value("INCREASE_ORDER", ir::IndexOrder::INCREASE_ORDER)
         .value("DECREASE_ORDER", ir::IndexOrder::DECREASE_ORDER);
 

@@ -5603,7 +5603,9 @@ static std::string EmitVFArange(const ir::CallPtr& op, codegen::CodegenBase& cod
     // This allows e.g. int64(index) start with int32 dst (narrowing conversion).
     // Only reject if start is smaller than dst (would lose data).
     // index_order kwarg selects the direction: INCREASE_ORDER (default) ->
-    // dst[i] = start + i; DECREASE_ORDER -> dst[i] = start - i.
+    // dst[i] = start + i; DECREASE_ORDER -> dst[i] = start + (N - 1 - i),
+    // where N is the element count per register and start is the final element
+    // (vci semantics: the scalar value is the termination value).
     bool isDecrease = false;
     if (op->HasKwarg("index_order")) {
         auto o = static_cast<ir::IndexOrder>(op->GetKwarg<int>("index_order"));
@@ -5624,11 +5626,10 @@ static std::string EmitVFArange(const ir::CallPtr& op, codegen::CodegenBase& cod
     // Build the index in u32 halves, fold in the 64-bit start scalar with a
     // carry chain (mirrors EmitVFAdds' b64 scalar add: vdup the scalar halves,
     // vaddc/vaddcs), then vintlv the halves into dst:
-    //   lo = i + (u32)start;  hi = (u32)(start >> 32) + carry
+    //   INC: lo = i + (u32)start;  hi = (u32)(start >> 32) + carry
+    //   DEC: lo = -i + (u32)(start + N - 1);  hi = sign(-i) + carry
     // (b64 vadds on a single 256B RegTensor<int64_t> is not callable — the
     // bisheng overload takes vector_2xvl_s64 512B register pairs.)
-    // NOTE: DECREASE_ORDER assumes non-negative results (no borrow from the
-    // low half into the sign-extended high half).
     if (dstDt == DataType::INT64 || dstDt == DataType::UINT64) {
         std::string lo = dst + "_b64_lo_";
         std::string hi = dst + "_b64_hi_";
@@ -5655,9 +5656,17 @@ static std::string EmitVFArange(const ir::CallPtr& op, codegen::CodegenBase& cod
         EmitRtWrapDecl(codegen, ir::DataType::UINT32, scLo);
         EmitRtWrapDecl(codegen, ir::DataType::UINT32, scHi);
         codegen.Emit("MaskReg " + carry + ";");
-        codegen.Emit("vdup(" + scLo + ", (int32_t)(" + castType + "(" + start + ")), " + m + ", MODE_ZEROING);");
-        codegen.Emit("vdup(" + scHi + ", (int32_t)((" + castType + "(" + start + ")) >> 32), " + m +
-                     ", MODE_ZEROING);");
+        // DEC negates the lane index, so fold the (N - 1) offset into the scalar
+        // to keep DECREASE_ORDER's "start is the final value" semantics:
+        //   -i + (start + N - 1) = start + (N - 1 - i).
+        std::string startCast = castType + "(" + start + ")";
+        if (isDecrease) {
+            constexpr int kVecBytes = 256;
+            const int laneCount = kVecBytes * 8 / dstDt.GetBit();
+            startCast = "(" + startCast + " + " + std::to_string(laneCount - 1) + ")";
+        }
+        codegen.Emit("vdup(" + scLo + ", (int32_t)(" + startCast + "), " + m + ", MODE_ZEROING);");
+        codegen.Emit("vdup(" + scHi + ", (int32_t)((" + startCast + ") >> 32), " + m + ", MODE_ZEROING);");
         codegen.Emit("vaddc(" + carry + ", " + b32Cast + lo + ", " + b32Cast + lo + ", " + b32Cast + scLo + ", " + m +
                      ");");
         codegen.Emit("vaddcs(" + carry + ", " + b32Cast + hi + ", " + b32Cast + hi + ", " + b32Cast + scHi + ", " +

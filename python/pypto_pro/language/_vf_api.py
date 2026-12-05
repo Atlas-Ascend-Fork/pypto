@@ -1091,7 +1091,7 @@ class Vf:
     @_api_decl
     def arange(start, dtype: DType, *,
                index_order: Optional[IndexOrder] = None):
-        r"""Generate an index sequence starting from ``start`` (vci instruction).
+        r"""Generate an index sequence based on ``start`` (vci instruction).
 
         Fills each lane with a sequential value.  The per-lane step is fixed
         at +/-1 (a hardware property of vci); use a following ``vf.muls`` to
@@ -1102,10 +1102,13 @@ class Vf:
             dst = vf.arange(start, dtype=pl.DT_INT32)  # dst[i] = start + i (INC)
             dst = vf.arange(start, dtype=pl.DT_INT32, index_order=pl.IndexOrder.INCREASE_ORDER)  # same
             dst = vf.arange(start, dtype=pl.DT_INT32, index_order=pl.IndexOrder.DECREASE_ORDER)
+            # DEC: dst[0] = start + N - 1, dst[N-1] = start
 
         .. math::
             dstReg_i = start + i \quad (\text{INC, default})
-            dstReg_i = start - i \quad (\text{DEC})
+            dstReg_i = start + (N - 1 - i) \quad (\text{DEC})
+
+        where ``N`` is the number of elements per register (``256 / sizeof(dtype)``).
 
         Args:
             start: Starting value (scalar)
@@ -1113,7 +1116,7 @@ class Vf:
 
         Kwargs:
             index_order: ``pl.IndexOrder.INCREASE_ORDER`` (default, dst[i]=start+i)
-                or ``pl.IndexOrder.DECREASE_ORDER`` (dst[i]=start-i)
+                or ``pl.IndexOrder.DECREASE_ORDER`` (dst[i]=start+(N-1-i), ending at start)
 
         Returns:
             Destination register (``RegTensor``) with sequential values.

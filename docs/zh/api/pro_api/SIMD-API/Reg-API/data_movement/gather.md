@@ -79,6 +79,7 @@ gather(src, index, preg=None, /, *, data_copy_mode: Optional[DataCopyMode] = Non
 
     支持的数据类型为：DT_INT8、DT_UINT8、DT_INT16、DT_UINT16、DT_FP16、DT_BF16、DT_INT32、DT_UINT32、DT_FP32、DT_INT64、DT_UINT64。
     索引值支持的数据类型为：DT_UINT32。
+    此模式下mask按b32格式解释：一个DataBlock对应4bit（仅最低位有效），前8个b32元素的bit 0、4、8、12、16、20、24、28分别控制DataBlock0~7。因此DT_INT64/DT_UINT64不能使用按数据dtype生成的mask，须使用b32格式的mask。
 
   - **reg→reg形式**
 

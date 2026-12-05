@@ -79,6 +79,7 @@ gather(src, index, preg=None, /, *, data_copy_mode: Optional[DataCopyMode] = Non
 
     The supported data types are DT_INT8, DT_UINT8, DT_INT16, DT_UINT16, DT_FP16, DT_BF16, DT_INT32, DT_UINT32, DT_FP32, DT_INT64, and DT_UINT64.
     The supported data type of the index value is DT_UINT32.
+    In this mode, the mask is interpreted in b32 format: each DataBlock corresponds to 4 bits (only the lowest bit is effective), and bits 0, 4, 8, 12, 16, 20, 24, and 28 of the first eight b32 elements control DataBlock0 to DataBlock7, respectively. Therefore, DT_INT64/DT_UINT64 must not use a mask created with the data dtype; a b32-format mask is required.
 
   - **reg→reg form**
 
