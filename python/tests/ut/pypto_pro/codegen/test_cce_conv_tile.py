@@ -271,3 +271,26 @@ def test_conv_load_clamps_window_c_when_cin_tails():
     src = _compile_to_cce(k)
     assert re.search(r"__conv_gt0Shape\(1, \(16 < \(3 - 0\) \? 16 : \(3 - 0\)\), 8, 8\)", src) is not None
     assert "SetValidShape" not in src
+
+
+def test_sanitizer_skips_conv_load_bounds_and_keeps_matrix_load_bounds(tmp_path):
+    from pypto_pro.runtime.jit import _codegen, _parse_ir
+
+    @pl.jit(arch="3510", auto_mutex=False, sanitizer=True)
+    def kernel(x: pl.Tensor[[1, 3, 8, 8], pl.DT_FP16], y: pl.Tensor[[16, 16], pl.DT_FP16]):
+        with pl.section_cube():
+            fmap_type = pl.TileType(shape=[1, 1, 8, 8, 16], dtype=pl.DT_FP16,
+                                    target_memory=pl.MemorySpace.Mat, layout=pl.Layout.NC1HWC0)
+            matrix_type = pl.TileType(shape=[16, 16], dtype=pl.DT_FP16,
+                                      target_memory=pl.MemorySpace.Mat, layout=pl.NZ)
+            fmap = pl.make_tile(fmap_type, addr=0)
+            matrix = pl.make_tile(matrix_type, addr=2048)
+            pl.load(fmap, x, [0, 0, 0, 0])
+            pl.load(matrix, y, [0, 0])
+
+    src = _codegen(_parse_ir(kernel, arch=NpuArch.DAV_3510, build_dir=str(tmp_path))).content
+    fmap, matrix = re.findall(r"^\s*TLOAD\(([^,]+),", src, re.MULTILINE)
+    log_writes = [line for line in src.splitlines() if "atomicExch(__log_rec" in line]
+    for getter in (".GetValidRow()", ".GetValidCol()"):
+        assert fmap + getter not in src
+        assert any(matrix + getter in line for line in log_writes)
