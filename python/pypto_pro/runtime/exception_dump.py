@@ -74,11 +74,71 @@ _PL_DTYPE_TO_ACL_DTYPE: dict[str, int] = {
     str(DataType.FP4E1M2): 41,  # ACL_FLOAT4_E1M2
 }
 
+# Tensor payloads handed to the CANN exception dump (libascend_dump) carry the
+# library's own ``DT_*`` serial code, not aclDataType. The two numbering schemes
+# mostly differ (FP16 is ACL 1 but DT 2; HF8 is ACL 34 but DT 33; INT64 and UINT32
+# swap), so passing aclDataType made the dump header print a neighbouring type
+# (fp16 -> DT_FLOAT). The values below are the DT_* codes, confirmed two ways:
+# the library's static ``DataTypeToSerialString`` table and on-board dumps.
+# "on-board" entries were observed in a real dump; "anchor" entries were read
+# from the library table and lie between two on-board entries without a gap.
+_PL_DTYPE_TO_DUMP_DTYPE: dict[str, int] = {
+    str(DataType.FP32): 1,      # DT_FLOAT        (on-board)
+    str(DataType.FP16): 2,      # DT_FLOAT16      (on-board)
+    str(DataType.INT8): 3,      # DT_INT8         (on-board)
+    str(DataType.INT32): 7,     # DT_INT32        (anchor)
+    str(DataType.UINT8): 4,     # DT_UINT8        (on-board)
+    str(DataType.INT16): 5,     # DT_INT16        (anchor)
+    str(DataType.UINT16): 6,    # DT_UINT16       (on-board)
+    str(DataType.UINT32): 9,    # DT_UINT32       (on-board)
+    str(DataType.INT64): 8,     # DT_INT64        (on-board)
+    str(DataType.UINT64): 10,   # DT_UINT64       (anchor)
+    str(DataType.BOOL): 11,     # DT_BOOL         (anchor)
+    str(DataType.FP64): 12,     # DT_DOUBLE       (anchor)
+    str(DataType.BF16): 27,     # DT_BF16         (on-board)
+    str(DataType.INT4): 28,     # DT_INT4         (anchor; 4-bit payload size is supported)
+    str(DataType.HF8): 33,      # DT_HIFLOAT8
+    str(DataType.FP8E5M2): 34,  # DT_FLOAT8_E5M2  (on-board)
+    str(DataType.FP8E4M3FN): 35,  # DT_FLOAT8_E4M3FN (on-board)
+    str(DataType.FP8E8M0): 36,  # DT_FLOAT8_E8M0  (on-board)
+    str(DataType.FP4E2M1): 39,  # DT_FLOAT4_E2M1
+    str(DataType.FP4E1M2): 40,  # DT_FLOAT4_E1M2  (on-board)
+    str(DataType.HF4): 41,      # DT_HIFLOAT4     (on-board)
+}
+
 _MAX_DIMS = 8
 _lib: ctypes.CDLL | None = None
 _registered: bool = False
 _dump_schema_lock = threading.RLock()
 _active_dump_schemas: dict[str, tuple[CompiledKernel, tuple[int, tuple[int, ...]] | None]] = {}
+# Compiled kernels already reported as carrying a dtype the exception dump cannot
+# describe; keeps the warning to one line per kernel instead of one per launch.
+_unsupported_dump_dtype_reported: set[str] = set()
+# Last state written per (kernel name, device id, stream key); deduplicates the
+# FFI write without ever comparing states across different streams.
+_launch_state_cache: dict[tuple[str, int, int], tuple[int, tuple[int, ...]]] = {}
+
+
+def _stream_key(stream_handle) -> int:
+    """The stream handle value, used only to key the dedup cache (-1 when absent).
+
+    The authoritative CANN stream id that the exception callback matches on is
+    resolved from the same handle on the C++ side; this key merely avoids repeated
+    FFI writes for launches that reuse one handle.
+    """
+    return -1 if stream_handle is None else int(getattr(stream_handle, "value", stream_handle) or 0)
+
+
+def _warn_unsupported_dump_dtype(compiled: "CompiledKernel", param_name: str, dtype) -> None:
+    key = f"{compiled.kernel_name}:{param_name}:{dtype}"
+    if key in _unsupported_dump_dtype_reported:
+        return
+    _unsupported_dump_dtype_reported.add(key)
+    logging.warning(
+        "Exception dump disabled for kernel %s: dtype %s of parameter %r has no dump encoding; "
+        "the kernel will run but no exception dump will be produced for it",
+        compiled.kernel_name, dtype, param_name,
+    )
 
 
 def _ensure_lib() -> ctypes.CDLL:
@@ -121,6 +181,8 @@ def _ensure_lib() -> ctypes.CDLL:
     _lib.pro_set_dump_runtime_info.restype = ctypes.c_int32
     _lib.pro_set_dump_runtime_info.argtypes = [
         ctypes.c_char_p,                   # kernelName
+        ctypes.c_uint32,                   # deviceId
+        ctypes.c_void_p,                   # stream handle
         ctypes.c_uint32,                   # blockDim
         ctypes.c_int32,                    # numSizes
         ctypes.POINTER(ctypes.c_size_t),   # argSizes
@@ -146,17 +208,6 @@ def register_callback() -> bool:
     else:
         logging.warning("Failed to register exception dump callback (ret=%d)", ret)
     return _registered
-
-
-def _dump_dir_path() -> str:
-    """CANN brief_dump writes to ASCEND_WORK_PATH/extra-info/data-dump/<device_id>.
-
-    Falls back to current working directory when ASCEND_WORK_PATH is not set,
-    matching CANN's own default behavior.
-    """
-    work_path = os.environ.get("ASCEND_WORK_PATH", "") or os.getcwd()
-    device_id = os.environ.get("TILE_FWK_DEVICE_ID", "0")
-    return os.path.join(work_path, "extra-info", "data-dump", device_id)
 
 
 def _build_debug_compile_cmd(compiled: "CompiledKernel") -> str:
@@ -190,7 +241,10 @@ def _build_debug_compile_cmd(compiled: "CompiledKernel") -> str:
     if not os.path.isfile(caller_cpp):
         return ""
 
-    dump_dir = _dump_dir_path()
+    # The output directory is only known when a fault reports its device, so the
+    # command carries a placeholder that the callback replaces with
+    # <work>/extra-info/data-dump/<deviceId>/ before running it.
+    dump_dir = "__PYPTO_DUMP_DIR__"
     so_path = os.path.join(dump_dir, f"{kernel_name}_call_kernel.so")
 
     ascend_home = os.environ.get("ASCEND_HOME_PATH", "")
@@ -232,7 +286,7 @@ def _build_debug_compile_cmd(compiled: "CompiledKernel") -> str:
     cmd_parts.extend(shlex.quote(f) for f in cfg.runtime_link_args())
     cmd_parts.extend(["-o", shlex.quote(so_path)])
 
-    cmd = f"mkdir -p {shlex.quote(dump_dir)} && {' '.join(cmd_parts)}"
+    cmd = f"mkdir -p {shlex.quote(dump_dir)} && {' '.join(cmd_parts)}"  # dir is the placeholder
 
     # Copy the kernel sources next to the .so so the dump directory is fully
     # self-contained: the repro tool and the user never need the (ephemeral)
@@ -298,8 +352,13 @@ def prepare_dump_schema(compiled: "CompiledKernel") -> tuple[int, ...] | None:
         kind_name = spec.kind.name
         is_tiling = kind_name == "TILING"
         dtype = DataType.UINT8 if kind_name in ("TILING", "WINDOW") else spec.dtype
-        acl_dtype = _PL_DTYPE_TO_ACL_DTYPE.get(str(dtype))
-        if acl_dtype is None:
+        is_scalar = kind_name == "SCALAR"
+        # ``dataType`` means different things per kind on the C++ side: scalars
+        # are serialised by AppendScalarJson, which switches on aclDataType,
+        # while tensor payloads go to libascend_dump, which reads DT_* codes.
+        dtype_code = (_PL_DTYPE_TO_ACL_DTYPE if is_scalar else _PL_DTYPE_TO_DUMP_DTYPE).get(str(dtype))
+        if dtype_code is None:
+            _warn_unsupported_dump_dtype(compiled, spec.name, dtype)
             return None
         is_tensor = kind_name == "TENSOR"
         shape = list(spec.shape or [])
@@ -320,7 +379,7 @@ def prepare_dump_schema(compiled: "CompiledKernel") -> tuple[int, ...] | None:
         kinds.append(int(spec.kind.value))
         direction = 2 if is_tiling else (getattr(spec.direction, "value", 0) if is_tensor else 0)
         tensor_types.append(direction)
-        data_types.append(acl_dtype)
+        data_types.append(dtype_code)
         element_bits.append(int(dtype.get_bit()))
         names.append(spec.name.encode("utf-8"))
         dtype_names.append(str(dtype).encode("utf-8"))
@@ -359,14 +418,27 @@ def prepare_dump_schema(compiled: "CompiledKernel") -> tuple[int, ...] | None:
         )
         if result == 0:
             _active_dump_schemas[compiled.kernel_name] = (compiled, None)
-    return tuple(size_indices) if result == 0 else None
+    if result != 0:
+        return None
+    # Re-registering (e.g. another compile variant of the same kernel name) makes the
+    # native side drop that kernel's launch states; drop our dedup cache too, otherwise
+    # the next sync would skip the write and leave the kernel without any launch state.
+    for key in [k for k in _launch_state_cache if k[0] == compiled.kernel_name]:
+        _launch_state_cache.pop(key, None)
+    return tuple(size_indices)
 
 
-def set_dump_runtime_info(compiled: "CompiledKernel", block_dim: int, sizes: tuple[int, ...]) -> None:
-    """Update block dim and pointer-like allocation sizes after they change."""
+def set_dump_runtime_info(compiled: "CompiledKernel", device_id: int, stream_handle, block_dim: int,
+                         sizes: tuple[int, ...]) -> None:
+    """Record the block dim and pointer-like allocation sizes of one launch.
+
+    Values are stored per (kernel, device, stream) so a concurrent launch of the
+    same kernel cannot overwrite the state an exception callback will read.
+    """
     count = len(sizes)
     c_sizes = (ctypes.c_size_t * count)(*sizes)
-    result = _ensure_lib().pro_set_dump_runtime_info(compiled.kernel_name.encode("utf-8"), block_dim, count, c_sizes)
+    result = _ensure_lib().pro_set_dump_runtime_info(
+        compiled.kernel_name.encode("utf-8"), device_id, stream_handle, block_dim, count, c_sizes)
     if result != 0:
         raise RuntimeError(f"Failed to update exception-dump runtime info for {compiled.kernel_name}")
 
@@ -374,6 +446,8 @@ def set_dump_runtime_info(compiled: "CompiledKernel", block_dim: int, sizes: tup
 def discard_dump_schema(compiled: "CompiledKernel") -> None:
     """Remove a stale schema before launching a variant that cannot use it."""
     with _dump_schema_lock:
+        for key in [k for k in _launch_state_cache if k[0] == compiled.kernel_name]:
+            _launch_state_cache.pop(key, None)
         if compiled.kernel_name not in _active_dump_schemas:
             return
         try:
@@ -387,8 +461,9 @@ def discard_dump_schema(compiled: "CompiledKernel") -> None:
         _active_dump_schemas.pop(compiled.kernel_name, None)
 
 
-def sync_dump_runtime_info(compiled: "CompiledKernel", block_dim: int, sizes: tuple[int, ...]) -> bool:
-    """Keep the process-wide schema and dynamic state in sync with this launch."""
+def sync_dump_runtime_info(compiled: "CompiledKernel", device_id: int, stream_handle, block_dim: int,
+                           sizes: tuple[int, ...]) -> bool:
+    """Keep the launch-invariant schema and this launch's state in sync."""
     with _dump_schema_lock:
         try:
             active = _active_dump_schemas.get(compiled.kernel_name)
@@ -398,10 +473,13 @@ def sync_dump_runtime_info(compiled: "CompiledKernel", block_dim: int, sizes: tu
                     discard_dump_schema(compiled)
                     return False
                 active = _active_dump_schemas[compiled.kernel_name]
+            # Deduplicate per launch key. Comparing only (block_dim, sizes) across
+            # streams used to skip the second stream's write entirely.
+            key = (compiled.kernel_name, device_id, _stream_key(stream_handle))
             state = (block_dim, sizes)
-            if active[1] != state:
-                set_dump_runtime_info(compiled, block_dim, sizes)
-                _active_dump_schemas[compiled.kernel_name] = (compiled, state)
+            if _launch_state_cache.get(key) != state:
+                set_dump_runtime_info(compiled, device_id, stream_handle, block_dim, sizes)
+                _launch_state_cache[key] = state
             return True
         except Exception:
             logging.exception("Failed to prepare exception dump for %s", compiled.kernel_name)

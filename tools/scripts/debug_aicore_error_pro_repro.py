@@ -23,7 +23,6 @@ python debug_aicore_error_pro_repro.py -p <work_dir> [-d <device_id>]
 
 import argparse
 import dataclasses
-import glob
 import inspect
 import json
 import logging
@@ -46,6 +45,7 @@ _STR_TO_TORCH = {
     "bfloat16": "torch.bfloat16", "bool": "torch.bool",
     "fp8e4m3fn": "torch.float8_e4m3fn", "fp8e5m2": "torch.float8_e5m2", "fp8e8m0": "torch.uint8",
     "hf8": "torch.uint8", "fp4e2m1": "torch.uint8", "fp4e1m2": "torch.uint8",
+    "hf4": "torch.uint8", "int4": "torch.uint8",
 }
 
 _STR_TO_NP = {
@@ -54,7 +54,7 @@ _STR_TO_NP = {
     "uint8": "np.uint8", "uint16": "np.int16", "uint32": "np.int32", "uint64": "np.int64",
     "bfloat16": "np.int16", "bool": "np.bool_",
     "fp8e4m3fn": "np.uint8", "fp8e5m2": "np.uint8", "fp8e8m0": "np.uint8",
-    "hf8": "np.uint8", "fp4e2m1": "np.uint8", "fp4e1m2": "np.uint8",
+    "hf8": "np.uint8", "fp4e2m1": "np.uint8", "fp4e1m2": "np.uint8", "hf4": "np.uint8", "int4": "np.uint8",
 }
 
 _DTYPE_TO_SIZE = {
@@ -66,18 +66,16 @@ _DTYPE_TO_SIZE = {
 }
 
 _DT_NAME_TO_STR = {
-    "FLOAT": "float32", "FLOAT16": "float16", "FLOAT64": "float64",
+    "FLOAT": "float32", "FLOAT16": "float16", "DOUBLE": "float64",
     "INT8": "int8", "INT16": "int16", "INT32": "int32", "INT64": "int64",
     "UINT8": "uint8", "UINT16": "uint16", "UINT32": "uint32", "UINT64": "uint64",
-    "BOOL": "bool", "BFLOAT16": "bfloat16",
-    "FP8E5M2": "fp8e5m2", "FP8E4M3FN": "fp8e4m3fn", "FLOAT8_E8M0": "fp8e8m0", "FP8E8M0": "fp8e8m0",
-    "HIFLOAT8": "hf8", "HF8": "hf8",
-    "FLOAT4_E2M1": "fp4e2m1", "FLOAT4_E1M2": "fp4e1m2",
-    "FP4E2M1": "fp4e2m1", "FP4E1M2": "fp4e1m2",
+    "BOOL": "bool", "BF16": "bfloat16",
+    "FLOAT8_E5M2": "fp8e5m2", "FLOAT8_E4M3FN": "fp8e4m3fn", "FLOAT8_E8M0": "fp8e8m0",
+    "HIFLOAT8": "hf8", "FLOAT4_E2M1": "fp4e2m1", "FLOAT4_E1M2": "fp4e1m2", "HIFLOAT4": "hf4", "INT4": "int4",
 }
 
 _SIZE_TO_DTYPE = {1: "uint8", 2: "float16", 4: "float32", 8: "float64"}
-_PACKED_FP4_DTYPES = frozenset(("fp4e2m1", "fp4e1m2"))
+_PACKED_FP4_DTYPES = frozenset(("fp4e2m1", "fp4e1m2", "hf4", "int4"))  # 4-bit packed: two per byte
 
 
 @dataclasses.dataclass
@@ -90,7 +88,7 @@ class TensorInfo:
     index: int
 
 
-def _parse_dump_file(dump_file: str) -> Tuple[str, List[TensorInfo]]:
+def _parse_dump_file(dump_file: str, launch_meta: Optional[dict] = None) -> Tuple[str, List[TensorInfo]]:
     """从 dump 文件中解析 kernel name 和 tensor 信息。
 
     dump 文件格式:
@@ -104,6 +102,17 @@ def _parse_dump_file(dump_file: str) -> Tuple[str, List[TensorInfo]]:
 
     text = content.decode("utf-8", errors="replace")
 
+    # The sidecar's ``dtype``/``direction`` come from the framework and never depended on
+    # the dump library's enum, so they take precedence over the dump header, which older
+    # runtimes wrote with a mismatched dtype enum and every tensor labelled ``input``.
+    sidecar_by_addr: Dict[int, dict] = {}
+    if launch_meta:
+        for entry in launch_meta.get("abi", []):
+            if entry.get("kind") == "ptr" and entry.get("addr"):
+                sidecar_by_addr.setdefault(int(entry["addr"]), entry)
+    sidecar_alias = {"fp16": "float16", "fp32": "float32", "bfloat16": "bfloat16", "fp64": "float64"}
+    known = set(_STR_TO_TORCH) | set(sidecar_alias.values())
+
     tensors: List[TensorInfo] = []
     for m in re.finditer(
         r"type=(\w+);\s*index=(\d+);\s*shape=\[([\d,]*)\];\s*format=\w+;\s*dtype=DT_(\w+);\s*address=(0x[0-9a-fA-F]+);\s*size=(\d+)\s*bytes",
@@ -112,20 +121,28 @@ def _parse_dump_file(dump_file: str) -> Tuple[str, List[TensorInfo]]:
         io_type, index = m.group(1), int(m.group(2))
         shape = tuple(int(x) for x in m.group(3).split(",")) if m.group(3) else ()
         addr, size = int(m.group(5), 16), int(m.group(6))
+        sidecar = sidecar_by_addr.get(addr)
 
-        # dtype: trust the dump header; fall back to size/shape inference
-        # (bytes per element) for unknown names or size mismatches.
+        # dtype priority: sidecar (framework name) > header name > size/shape inference.
         elems = 1
         for s in shape:
             elems *= s
         per_elem = size // elems if elems else 0
-        dtype_str = _DT_NAME_TO_STR.get(m.group(4))
+        dtype_str = None
+        if sidecar is not None:
+            named = str(sidecar.get("dtype"))
+            named = sidecar_alias.get(named, named)
+            dtype_str = named if named in known else None
+        if dtype_str is None:
+            dtype_str = _DT_NAME_TO_STR.get(m.group(4))
         if dtype_str is None:
             dtype_str = _SIZE_TO_DTYPE.get(per_elem, "float16") if elems else "uint8"
         elif elems and dtype_str not in _PACKED_FP4_DTYPES and _DTYPE_TO_SIZE.get(dtype_str, -1) != per_elem:
             fixed = _SIZE_TO_DTYPE.get(per_elem, dtype_str)
             logging.warning(f"  tensor[{index}] dtype {dtype_str} mismatch with size/shape, using {fixed}")
             dtype_str = fixed
+        if sidecar is not None and sidecar.get("direction") in ("output", "workspace"):
+            io_type = sidecar["direction"]
 
         tensors.append(TensorInfo(addr, size, dtype_str, shape, io_type, index))
         logging.info(f"  tensor[{index}] {io_type} addr=0x{addr:x} size={size} dtype={dtype_str} shape={shape}")
@@ -241,36 +258,6 @@ def _parse_call_kernel_signature(ck_cpp: str) -> Tuple[List[str], List[str]]:
         arg_names.append(toks[-1].lstrip("*"))
         arg_ctypes.append(_C_CTYPE_MAP.get(" ".join(toks[:-1])))
     return arg_names, arg_ctypes
-
-
-def _find_call_kernel_so(work_dir: str, dump_dir: Optional[str] = None,
-                         kernel_name: Optional[str] = None) -> Optional[str]:
-    """查找 call_kernel.so。
-
-    优先使用异常回调复制到 dump 目录的 <kernel_name>_call_kernel.so 副本
-    （随 dump 产物一起保存，不依赖 build 目录存活）；dump 目录没有副本时，
-    再回退到 build 目录下搜索 call_kernel*.so（JIT 编译产物带 content digest 后缀）。
-    """
-    if dump_dir and os.path.isdir(dump_dir):
-        if kernel_name:
-            exact = os.path.join(dump_dir, f"{kernel_name}_call_kernel.so")
-            if os.path.isfile(exact):
-                return exact
-        copies = sorted(f for f in os.listdir(dump_dir) if f.endswith("_call_kernel.so"))
-        if copies:
-            return os.path.join(dump_dir, copies[0])
-    search_dirs = [
-        os.path.join(work_dir, "build"),
-        os.path.join(os.path.dirname(os.path.abspath(work_dir)), "build"),
-        os.path.join(os.getcwd(), "build"),
-        os.path.join(os.environ.get("ASCEND_WORK_PATH", ""), "build"),
-    ]
-    for build_dir in search_dirs:
-        if os.path.isdir(build_dir):
-            hits = glob.glob(os.path.join(build_dir, "**", "call_kernel*.so"), recursive=True)
-            if hits:
-                return hits[0]
-    return None
 
 
 def _elf_sections(data: bytes) -> Dict[str, Tuple[int, int]]:
@@ -911,6 +898,21 @@ def codegen_test_script(
     dyn_vals: List[str] = []
     launch_exprs: List[str] = []
 
+    # Newer sidecars record, per tensor, the launch-argument slot feeding each dynamic
+    # dimension; it is the authoritative mapping and needs no name-based guessing.
+    slot_values: Dict[int, str] = {}
+    if launch_meta is not None and launch_meta.get("abi"):
+        for entry in launch_meta["abi"]:
+            slots = entry.get("dynamic_slots")
+            if entry.get("kind") != "ptr" or not slots or not entry.get("addr"):
+                continue
+            dumped = next((t for t in tensors if t.addr == int(entry["addr"])), None)
+            if dumped is None or not dumped.shape:
+                continue
+            for axis, slot in enumerate(slots):
+                if slot is not None and slot >= 0 and axis < len(dumped.shape):
+                    slot_values[int(slot)] = repr(dumped.shape[axis])
+
     if launch_meta is not None and launch_meta.get("abi"):
         var_by_addr = {t.addr: var for t, var in zip(tensors_sorted, tensor_vars)}
         used_vars: set = set()
@@ -923,6 +925,11 @@ def codegen_test_script(
             if var is None:
                 var = next((v for v in tensor_vars if v not in used_vars), None)
             if var is None:
+                if entry.get("is_null") is False:
+                    # The runtime saw a non-null pointer it could not resolve; replaying it
+                    # as null would reproduce a different fault than the one that happened.
+                    raise ValueError(f"Cannot restore launch ABI: runtime could not resolve "
+                                     f"non-null pointer '{name}'; capture a new dump")
                 logging.warning(f"launch-args: no dumped tensor for ptr '{name}', passing null")
             else:
                 used_vars.add(var)
@@ -954,8 +961,19 @@ def codegen_test_script(
                 dyn_vals.append(_replay_dynamic_dim(tensor_by_var[var], var, int(dm.group(2))))
         launch_exprs = [f"ctypes.c_void_p({v}.data_ptr())" for v in tensor_vars]
 
-    if not dyn_vals:
-        logging.warning("call_kernel.cpp signature not usable, launching without dynamic-shape args")
+    tail_names = [n for n in arg_names if n.startswith("__pypto_dyn_")]
+    if slot_values and tail_names:
+        # Slots are assigned in ABI order after the fixed arguments, so sorting by slot
+        # reproduces the tail regardless of how the codegen named the parameters.
+        if len(slot_values) != len(tail_names):
+            raise ValueError(f"Cannot restore launch ABI: sidecar dynamic_slots "
+                             f"({len(slot_values)}) do not match the {len(tail_names)} dynamic arguments")
+        dyn_vals = [slot_values[slot] for slot in sorted(slot_values)]
+    elif tail_names and not dyn_vals:
+        # Dropping dynamic dimensions silently would replay a different shape; refuse instead.
+        raise ValueError("Cannot restore launch ABI: dynamic-shape arguments "
+                         + ", ".join(tail_names)
+                         + " could not be resolved from the sidecar or call_kernel.cpp")
 
     # Bind argtypes when the parsed signature covers every launch value — this
     # is what makes wide int64 scalars survive the ctypes call. arg_names
@@ -1118,27 +1136,39 @@ def main():
         sys.exit(1)
     logging.info(f"dump file = {dump_file}")
 
-    kernel_name, tensors = _parse_dump_file(dump_file)
+    # The sidecar is loaded first: its dtype/direction fields correct the dump header.
+    kernel_name = os.path.basename(dump_file).split(".", 1)[0]
+    launch_meta = _load_launch_meta(dump_dir, kernel_name)
+    kernel_name, tensors = _parse_dump_file(dump_file, launch_meta)
     if not tensors:
         logging.error("No tensors parsed from dump file")
         sys.exit(1)
     logging.info(f"kernel_name = {kernel_name}, {len(tensors)} tensors")
 
-    call_kernel_so = _find_call_kernel_so(work_dir, dump_dir=dump_dir, kernel_name=kernel_name)
-    if not call_kernel_so:
-        logging.error("call_kernel.so not found in build directory")
+    # Replay and source-line mapping are only meaningful with the faulting kernel's own
+    # artifacts. An unrelated *_call_kernel.so from another kernel (or from the build tree)
+    # would silently reproduce and symbolicate the wrong kernel, so require all four files.
+    call_kernel_so = os.path.join(dump_dir, f"{kernel_name}_call_kernel.so")
+    required = [dump_file, call_kernel_so, os.path.join(dump_dir, "call_kernel.cpp"),
+                os.path.join(dump_dir, f"{kernel_name}_launch_args.json")]
+    missing = [path for path in required if not os.path.isfile(path)]
+    if missing:
+        logging.error("Missing required replay files: " + ", ".join(missing))
         sys.exit(1)
     logging.info(f"call_kernel.so = {call_kernel_so}")
 
-    launch_meta = _load_launch_meta(dump_dir, kernel_name)
-    block_dim = 1
-    if launch_meta is not None:
-        recorded = launch_meta.get("block_dim")
-        if isinstance(recorded, int) and recorded > 0:
-            block_dim = recorded
-            logging.info(f"block_dim = {block_dim} (from launch-args sidecar)")
-        else:
-            logging.warning("launch-args sidecar has no block_dim, defaulting to 1")
+    if launch_meta is None:
+        logging.error(f"Missing launch-args sidecar: {kernel_name}_launch_args.json; "
+                      "capture a new dump with a runtime that writes it")
+        sys.exit(1)
+    recorded = launch_meta.get("block_dim")
+    if type(recorded) is not int or not 0 <= recorded <= 0xFFFFFFFF:
+        logging.error(f"Invalid launch metadata: block_dim {recorded!r} is missing or out of range")
+        sys.exit(1)
+    # 0 is the runtime's own "auto" sentinel; replaying it lets call_kernel resolve the
+    # core count again instead of silently collapsing the fault to a single core.
+    block_dim = recorded
+    logging.info(f"block_dim = {block_dim} (from launch-args sidecar)")
 
     script_path = os.path.join(args.out, "test_single_op.py")
     codegen_test_script(call_kernel_so, kernel_name, dump_file, tensors, device_id, script_path,

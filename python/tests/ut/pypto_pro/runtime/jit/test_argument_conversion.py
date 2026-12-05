@@ -888,7 +888,7 @@ def test_registered_dump_schema_removes_per_launch_snapshot(monkeypatch):
     _jit._launch(compiled, (), 12, _FAKE_STREAM)
 
     prepare_dump_schema.assert_called_once_with(compiled)
-    set_dump_runtime_info.assert_called_once_with(compiled, 12, ())
+    set_dump_runtime_info.assert_called_once_with(compiled, 0, 0, 12, ())
     assert len(lib.call_kernel.calls) == 2
 
 
@@ -941,7 +941,7 @@ def test_dump_schema_update_error_does_not_block_launch(monkeypatch):
     _jit._launch(compiled, (), 12, _FAKE_STREAM)
     _jit._launch(compiled, (), 12, _FAKE_STREAM)
 
-    sync_dump_runtime_info.assert_called_once_with(compiled, 12, ())
+    sync_dump_runtime_info.assert_called_once_with(compiled, 0, 0, 12, ())
     discard_dump_schema.assert_called_once_with(compiled)
     assert len(lib.call_kernel.calls) == 2
 

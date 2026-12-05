@@ -18,6 +18,7 @@
 #include <cstring>
 #include <string>
 #include <sys/stat.h>
+#include <unistd.h>
 
 #include "pypto_pro/backend/common/cann_runtime.h"
 
@@ -28,15 +29,17 @@ int32_t pro_register_dump_schema(const char* kernelName, int32_t numParams, cons
                                  const char* const* names, const char* const* dtypeNames, const int32_t* shapeCounts,
                                  const int64_t* flatShapes, const int32_t* flatDynamicSlots, const char* debugCmd);
 int32_t pro_unregister_dump_schema(const char* kernelName);
-int32_t pro_set_dump_runtime_info(const char* kernelName, uint32_t blockDim, int32_t numSizes, const size_t* argSizes);
+int32_t pro_set_dump_runtime_info(const char* kernelName, uint32_t deviceId, void* stream, uint32_t blockDim,
+                                  int32_t numSizes, const size_t* argSizes);
+int32_t pro_test_make_directories(const char* path);
 int32_t pro_test_exception_dump_callback_nullptr();
 int32_t pro_test_exception_dump_callback_without_runtime_info(uint32_t* outRealSize, uint32_t* outMode);
 int32_t pro_test_exception_dump_callback_with_runtime_info(const char* kernelName, void* argAddr, uint32_t argsSize,
-                                                           void* bin, void** outArgAddr, uint32_t* outArgSize,
-                                                           void** outBin, char* outKernelName,
-                                                           uint32_t kernelNameBufSize, uint32_t* outExtraTensorNum,
-                                                           uint32_t* outMode, uint32_t dumpCapacity = 1U,
-                                                           uint32_t* outRealSize = nullptr);
+                                                           void* bin, uint32_t deviceId, uint32_t streamId,
+                                                           void** outArgAddr, uint32_t* outArgSize, void** outBin,
+                                                           char* outKernelName, uint32_t kernelNameBufSize,
+                                                           uint32_t* outExtraTensorNum, uint32_t* outMode,
+                                                           uint32_t dumpCapacity = 1U, uint32_t* outRealSize = nullptr);
 }
 
 namespace {
@@ -56,9 +59,9 @@ void RegisterDynamicSchema(const char* kernelName, const char* debugCmd = "")
     ASSERT_EQ(pro_register_dump_schema(kernelName, 3, kinds, tensorTypes, dataTypes, elementBits, names, dtypeNames,
                                        shapeCounts, flatShapes, flatDynamicSlots, debugCmd),
               0);
-    ASSERT_EQ(pro_set_dump_runtime_info(kernelName, 8, 0, nullptr), 1);
+    ASSERT_EQ(pro_set_dump_runtime_info(kernelName, 0, nullptr, 8, 0, nullptr), 1);
     size_t sizes[] = {64};
-    ASSERT_EQ(pro_set_dump_runtime_info(kernelName, 8, 1, sizes), 0);
+    ASSERT_EQ(pro_set_dump_runtime_info(kernelName, 0, nullptr, 8, 1, sizes), 0);
 }
 } // namespace
 
@@ -116,11 +119,11 @@ TEST(ExceptionDumpCallbackTest, RejectsInvalidSchemaAndRuntimeUpdates)
     shapeCounts[0] = 1;
     ASSERT_EQ(registerSchema(), 0);
 
-    EXPECT_EQ(pro_set_dump_runtime_info(nullptr, 8, 0, nullptr), 1);
-    EXPECT_EQ(pro_set_dump_runtime_info("PyPTO_MissingSchemaKernel", 8, 0, nullptr), 1);
+    EXPECT_EQ(pro_set_dump_runtime_info(nullptr, 0, nullptr, 8, 0, nullptr), 1);
+    EXPECT_EQ(pro_set_dump_runtime_info("PyPTO_MissingSchemaKernel", 0, nullptr, 8, 0, nullptr), 1);
     size_t size[] = {64};
-    EXPECT_EQ(pro_set_dump_runtime_info(kernelName, 8, 1, size), 1);
-    EXPECT_EQ(pro_set_dump_runtime_info(kernelName, 8, 0, nullptr), 0);
+    EXPECT_EQ(pro_set_dump_runtime_info(kernelName, 0, nullptr, 8, 1, size), 1);
+    EXPECT_EQ(pro_set_dump_runtime_info(kernelName, 0, nullptr, 8, 0, nullptr), 0);
     EXPECT_EQ(pro_unregister_dump_schema(nullptr), 1);
     EXPECT_EQ(pro_unregister_dump_schema(kernelName), 0);
 }
@@ -131,10 +134,10 @@ TEST(ExceptionDumpCallbackTest, CallbackWithoutSchemaDoesNotReturnStaleDumpInfo)
     uint64_t launchArgs[] = {0x1000U};
     uint32_t extraTensorNum = 99U;
     uint32_t mode = 99U;
-    ASSERT_EQ(
-        pro_test_exception_dump_callback_with_runtime_info(kernelName, launchArgs, sizeof(launchArgs), nullptr, nullptr,
-                                                           nullptr, nullptr, nullptr, 0, &extraTensorNum, &mode),
-        0);
+    ASSERT_EQ(pro_test_exception_dump_callback_with_runtime_info(kernelName, launchArgs, sizeof(launchArgs), nullptr, 0,
+                                                                 0, nullptr, nullptr, nullptr, nullptr, 0,
+                                                                 &extraTensorNum, &mode),
+              0);
     EXPECT_EQ(extraTensorNum, 0U);
     EXPECT_EQ(mode, 0U);
 }
@@ -148,10 +151,10 @@ TEST(ExceptionDumpCallbackTest, UnregisterSchemaPreventsStaleDumpInfo)
     uint64_t launchArgs[] = {0x1000U, 17U, 0x2000U, 8U};
     uint32_t extraTensorNum = 99U;
     uint32_t mode = 99U;
-    ASSERT_EQ(
-        pro_test_exception_dump_callback_with_runtime_info(kernelName, launchArgs, sizeof(launchArgs), nullptr, nullptr,
-                                                           nullptr, nullptr, nullptr, 0, &extraTensorNum, &mode),
-        0);
+    ASSERT_EQ(pro_test_exception_dump_callback_with_runtime_info(kernelName, launchArgs, sizeof(launchArgs), nullptr, 0,
+                                                                 0, nullptr, nullptr, nullptr, nullptr, 0,
+                                                                 &extraTensorNum, &mode),
+              0);
     EXPECT_EQ(extraTensorNum, 0U);
     EXPECT_EQ(mode, 0U);
 }
@@ -170,7 +173,7 @@ TEST(ExceptionDumpCallbackTest, CallbackReconstructsDynamicTensorFromRegisteredS
     uint32_t extraTensorNum = 0;
     uint32_t mode = 0;
     ASSERT_EQ(pro_test_exception_dump_callback_with_runtime_info(
-                  kernelName, launchArgs, sizeof(launchArgs), kernelBinary, &outArgAddr, &outArgSize, &outBin,
+                  kernelName, launchArgs, sizeof(launchArgs), kernelBinary, 0, 0, &outArgAddr, &outArgSize, &outBin,
                   outKernelName, sizeof(outKernelName), &extraTensorNum, &mode),
               0);
 
@@ -201,7 +204,7 @@ TEST(ExceptionDumpCallbackTest, MultiCoreCapacitySupplementsNativeDiagnosticsAnd
         uint32_t outArgSize = sizeof(launchArgs);
         void* outBin = kernelBinary;
         ASSERT_EQ(pro_test_exception_dump_callback_with_runtime_info(
-                      kernelName, launchArgs, sizeof(launchArgs), kernelBinary, &outArgAddr, &outArgSize, &outBin,
+                      kernelName, launchArgs, sizeof(launchArgs), kernelBinary, 0, 0, &outArgAddr, &outArgSize, &outBin,
                       nullptr, 0, &extraTensorNum, &mode, capacity, &realSize),
                   0);
         EXPECT_EQ(realSize, capacity == 0U ? 0U : 1U);
@@ -235,9 +238,10 @@ TEST(ExceptionDumpCallbackTest, CallbackRejectsInvalidRuntimeArgumentsAndTensorE
     const auto check = [&](void* args, uint32_t size, uint32_t expectedTensors, uint32_t expectedMode) {
         uint32_t extraTensorNum = 99U;
         uint32_t mode = 99U;
-        EXPECT_EQ(pro_test_exception_dump_callback_with_runtime_info(kernelName, args, size, nullptr, nullptr, nullptr,
-                                                                     nullptr, nullptr, 0, &extraTensorNum, &mode),
-                  0);
+        EXPECT_EQ(
+            pro_test_exception_dump_callback_with_runtime_info(kernelName, args, size, nullptr, 0, 0, nullptr, nullptr,
+                                                               nullptr, nullptr, 0, &extraTensorNum, &mode),
+            0);
         EXPECT_EQ(extraTensorNum, expectedTensors);
         EXPECT_EQ(mode, expectedMode);
     };
@@ -270,7 +274,7 @@ TEST(ExceptionDumpCallbackTest, CallbackMatchesMangledKernelName)
     uint32_t extraTensorNum = 0U;
     uint32_t mode = 0U;
     ASSERT_EQ(pro_test_exception_dump_callback_with_runtime_info(runtimeName, launchArgs, sizeof(launchArgs), nullptr,
-                                                                 nullptr, nullptr, nullptr, outKernelName,
+                                                                 0, 0, nullptr, nullptr, nullptr, outKernelName,
                                                                  sizeof(outKernelName), &extraTensorNum, &mode),
               0);
     EXPECT_STREQ(outKernelName, kernelName);
@@ -282,23 +286,20 @@ TEST(ExceptionDumpCallbackTest, CallbackWritesLaunchMetadataFromRuntimeArguments
 {
     const std::string workPath = testing::TempDir();
     ASSERT_NE(::setenv("ASCEND_WORK_PATH", workPath.c_str(), 1), -1);
-    ASSERT_NE(::setenv("TILE_FWK_DEVICE_ID", "0", 1), -1);
+    // The callback must create the dump directory itself.
     const std::string dumpDir = workPath + "/extra-info/data-dump/0";
-    for (const std::string& dir : {workPath + "/extra-info", workPath + "/extra-info/data-dump", dumpDir}) {
-        ASSERT_TRUE(::mkdir(dir.c_str(), 0755) == 0 || errno == EEXIST) << "mkdir failed: " << dir;
-    }
 
     const char kernelName[] = "PyPTO_MetadataKernel";
     RegisterDynamicSchema(kernelName);
     size_t workspaceSize[] = {128};
-    ASSERT_EQ(pro_set_dump_runtime_info(kernelName, 16, 1, workspaceSize), 0);
+    ASSERT_EQ(pro_set_dump_runtime_info(kernelName, 0, nullptr, 16, 1, workspaceSize), 0);
     uint64_t launchArgs[] = {0x1000U, 17U, 0x2000U, 8U};
     void* outArgAddr = nullptr;
     uint32_t outArgSize = 0U;
     uint32_t extraTensorNum = 0U;
     uint32_t mode = 0U;
-    ASSERT_EQ(pro_test_exception_dump_callback_with_runtime_info(kernelName, launchArgs, sizeof(launchArgs), nullptr,
-                                                                 &outArgAddr, &outArgSize, nullptr, nullptr, 0,
+    ASSERT_EQ(pro_test_exception_dump_callback_with_runtime_info(kernelName, launchArgs, sizeof(launchArgs), nullptr, 0,
+                                                                 0, &outArgAddr, &outArgSize, nullptr, nullptr, 0,
                                                                  &extraTensorNum, &mode),
               0);
     EXPECT_EQ(outArgAddr, nullptr);
@@ -314,29 +315,46 @@ TEST(ExceptionDumpCallbackTest, CallbackWritesLaunchMetadataFromRuntimeArguments
     std::fclose(file);
     const std::string metadata(buffer, size);
     EXPECT_NE(metadata.find("\"block_dim\":16"), std::string::npos);
+    EXPECT_NE(metadata.find(
+                  "\"name\":\"input\",\"kind\":\"ptr\",\"dtype\":\"DT_FP16\",\"addr\":4096,\"size\":64,\"shape\":[4,8],"
+                  "\"dynamic_slots\":[-1,3],\"direction\":\"input\"}"),
+              std::string::npos);
     EXPECT_NE(
         metadata.find(
-            "\"name\":\"input\",\"kind\":\"ptr\",\"dtype\":\"DT_FP16\",\"addr\":4096,\"size\":64,\"shape\":[4,8]"),
-        std::string::npos);
-    EXPECT_NE(
-        metadata.find(
-            "\"name\":\"workspace\",\"kind\":\"ptr\",\"dtype\":\"DT_UINT8\",\"addr\":8192,\"size\":128,\"shape\":[]"),
+            "\"name\":\"workspace\",\"kind\":\"ptr\",\"dtype\":\"DT_UINT8\",\"addr\":8192,\"size\":128,\"shape\":[],"
+            "\"dynamic_slots\":[],\"direction\":\"input\"}"),
         std::string::npos);
     EXPECT_NE(metadata.find("\"value\":17"), std::string::npos);
 
+    launchArgs[2] = 0U;
+    launchArgs[3] = 0U;
+    ASSERT_EQ(pro_test_exception_dump_callback_with_runtime_info(kernelName, launchArgs, sizeof(launchArgs), nullptr, 0,
+                                                                 0, &outArgAddr, &outArgSize, nullptr, nullptr, 0,
+                                                                 &extraTensorNum, &mode),
+              0);
+    file = std::fopen(metaPath.c_str(), "rb");
+    ASSERT_NE(file, nullptr);
+    const size_t unresolvedSize = std::fread(buffer, 1, sizeof(buffer) - 1U, file);
+    std::fclose(file);
+    const std::string unresolvedMeta(buffer, unresolvedSize);
+    EXPECT_NE(unresolvedMeta.find(
+                  "\"name\":\"workspace\",\"kind\":\"ptr\",\"dtype\":\"DT_UINT8\",\"addr\":0,\"size\":0,\"shape\":[],"
+                  "\"is_null\":true,\"direction\":\"input\"}"),
+              std::string::npos);
+    EXPECT_NE(unresolvedMeta.find(
+                  "\"name\":\"input\",\"kind\":\"ptr\",\"dtype\":\"DT_FP16\",\"addr\":0,\"size\":0,\"shape\":[],"
+                  "\"is_null\":false,\"direction\":\"input\"}"),
+              std::string::npos);
+
     ::unsetenv("ASCEND_WORK_PATH");
-    ::unsetenv("TILE_FWK_DEVICE_ID");
 }
 
 TEST(ExceptionDumpCallbackTest, WindowDoesNotPreventTensorDumpAndNonfiniteScalarMetadata)
 {
     const std::string workPath = testing::TempDir();
     ASSERT_NE(::setenv("ASCEND_WORK_PATH", workPath.c_str(), 1), -1);
-    ASSERT_NE(::setenv("TILE_FWK_DEVICE_ID", "0", 1), -1);
+    // The callback must create the dump directory itself.
     const std::string dumpDir = workPath + "/extra-info/data-dump/0";
-    for (const std::string& dir : {workPath + "/extra-info", workPath + "/extra-info/data-dump", dumpDir}) {
-        ASSERT_TRUE(::mkdir(dir.c_str(), 0755) == 0 || errno == EEXIST) << "mkdir failed: " << dir;
-    }
 
     const char kernelName[] = "PyPTO_WindowSchemaKernel";
     int32_t kinds[] = {static_cast<int32_t>(pypto::backend::KernelParamKind::WINDOW),
@@ -356,12 +374,15 @@ TEST(ExceptionDumpCallbackTest, WindowDoesNotPreventTensorDumpAndNonfiniteScalar
     ASSERT_EQ(pro_register_dump_schema(kernelName, 5, kinds, tensorTypes, dataTypes, elementBits, names, dtypeNames,
                                        shapeCounts, flatShapes, flatDynamicSlots, ""),
               0);
+    // The sidecar is only written for a launch whose state was recorded; this
+    // kernel has no pointer-like arguments, so the recorded state carries no sizes.
+    ASSERT_EQ(pro_set_dump_runtime_info(kernelName, 0, nullptr, 1, 0, nullptr), 0);
     uint64_t launchArgs[] = {0x3000U, 0x1000U, 0x7fc00000U, 0x3f9e0652U, 0x80000000U}; // NaN, 1.23456788f, -0.0f
     uint32_t extraTensorNum = 0U;
-    ASSERT_EQ(
-        pro_test_exception_dump_callback_with_runtime_info(kernelName, launchArgs, sizeof(launchArgs), nullptr, nullptr,
-                                                           nullptr, nullptr, nullptr, 0, &extraTensorNum, nullptr),
-        0);
+    ASSERT_EQ(pro_test_exception_dump_callback_with_runtime_info(kernelName, launchArgs, sizeof(launchArgs), nullptr, 0,
+                                                                 0, nullptr, nullptr, nullptr, nullptr, 0,
+                                                                 &extraTensorNum, nullptr),
+              0);
     EXPECT_EQ(extraTensorNum, 1U);
 
     const std::string metaPath = dumpDir + "/PyPTO_WindowSchemaKernel_launch_args.json";
@@ -377,5 +398,131 @@ TEST(ExceptionDumpCallbackTest, WindowDoesNotPreventTensorDumpAndNonfiniteScalar
     EXPECT_NE(metadata.find("\"name\":\"negative_zero\",\"kind\":\"scalar\",\"value\":-0."), std::string::npos);
 
     ::unsetenv("ASCEND_WORK_PATH");
-    ::unsetenv("TILE_FWK_DEVICE_ID");
+}
+
+TEST(ExceptionDumpCallbackTest, LaunchStateIsIsolatedPerStream)
+{
+    // Two streams of one kernel register different block dims; a fault on stream 1
+    // must read stream 1's value, not the most recently written one.
+    const std::string workPath = testing::TempDir();
+    ASSERT_NE(::setenv("ASCEND_WORK_PATH", workPath.c_str(), 1), -1);
+    const char kernelName[] = "PyPTO_PerStreamKernel";
+    RegisterDynamicSchema(kernelName);
+    size_t workspaceSize[] = {128};
+    // No real stream handles exist in UT; nullptr resolves to stream id 0, so the
+    // device id alone distinguishes the two launches here.
+    ASSERT_EQ(pro_set_dump_runtime_info(kernelName, 0, nullptr, 1, 1, workspaceSize), 0);
+    ASSERT_EQ(pro_set_dump_runtime_info(kernelName, 1, nullptr, 4, 1, workspaceSize), 0);
+    uint64_t launchArgs[] = {0x1000U, 17U, 0x2000U, 8U};
+    uint32_t extraTensorNum = 0U;
+    uint32_t mode = 0U;
+    ASSERT_EQ(pro_test_exception_dump_callback_with_runtime_info(kernelName, launchArgs, sizeof(launchArgs), nullptr, 1,
+                                                                 0, nullptr, nullptr, nullptr, nullptr, 0,
+                                                                 &extraTensorNum, &mode),
+              0);
+    const std::string metaPath = workPath + "/extra-info/data-dump/1/PyPTO_PerStreamKernel_launch_args.json";
+    FILE* file = std::fopen(metaPath.c_str(), "rb");
+    ASSERT_NE(file, nullptr) << "sidecar must land in the faulting device's directory";
+    char buffer[1024] = {};
+    const size_t size = std::fread(buffer, 1, sizeof(buffer) - 1U, file);
+    std::fclose(file);
+    const std::string metadata(buffer, size);
+    EXPECT_NE(metadata.find("\"block_dim\":4"), std::string::npos);
+    EXPECT_EQ(metadata.find("\"block_dim\":1"), std::string::npos);
+}
+
+TEST(ExceptionDumpCallbackTest, FaultWithoutLaunchStateSkipsMetadataInsteadOfGuessing)
+{
+    const std::string workPath = testing::TempDir();
+    ASSERT_NE(::setenv("ASCEND_WORK_PATH", workPath.c_str(), 1), -1);
+    const char kernelName[] = "PyPTO_NoStateKernel";
+    RegisterDynamicSchema(kernelName);
+    uint64_t launchArgs[] = {0x1000U, 17U, 0x2000U, 8U};
+    uint32_t extraTensorNum = 0U;
+    uint32_t mode = 0U;
+    ASSERT_EQ(pro_test_exception_dump_callback_with_runtime_info(kernelName, launchArgs, sizeof(launchArgs), nullptr, 7,
+                                                                 3, nullptr, nullptr, nullptr, nullptr, 0,
+                                                                 &extraTensorNum, &mode),
+              0);
+    EXPECT_EQ(extraTensorNum, 0U);
+    EXPECT_EQ(mode, 0U);
+    const std::string metaPath = workPath + "/extra-info/data-dump/7/PyPTO_NoStateKernel_launch_args.json";
+    EXPECT_EQ(::access(metaPath.c_str(), F_OK), -1) << "no launch state must mean no sidecar, never a guessed one";
+}
+
+TEST(ExceptionDumpCallbackTest, FaultWithoutLaunchStateStillProducesDebugArtifacts)
+{
+    // The sidecar needs block_dim from the launch state and is skipped without it, but the
+    // -g rebuild and source copy do not; Error-PC symbolisation depends on them.
+    const std::string workPath = testing::TempDir();
+    ASSERT_NE(::setenv("ASCEND_WORK_PATH", workPath.c_str(), 1), -1);
+    const char kernelName[] = "PyPTO_DebugOnlyKernel";
+    const std::string dumpDir = workPath + "/extra-info/data-dump/3";
+    const std::string marker = dumpDir + "/debug_cmd_ran";
+    const std::string debugCmd = "mkdir -p __PYPTO_DUMP_DIR__ && touch __PYPTO_DUMP_DIR__/debug_cmd_ran";
+    RegisterDynamicSchema(kernelName, debugCmd.c_str());
+    uint64_t launchArgs[] = {0x1000U, 17U, 0x2000U, 8U};
+    uint32_t extraTensorNum = 0U;
+    uint32_t mode = 0U;
+    ASSERT_EQ(pro_test_exception_dump_callback_with_runtime_info(kernelName, launchArgs, sizeof(launchArgs), nullptr, 3,
+                                                                 0, nullptr, nullptr, nullptr, nullptr, 0,
+                                                                 &extraTensorNum, &mode),
+              0);
+    EXPECT_EQ(extraTensorNum, 0U);
+    EXPECT_EQ(::access((workPath + "/extra-info/data-dump/3/PyPTO_DebugOnlyKernel_launch_args.json").c_str(), F_OK),
+              -1);
+    EXPECT_EQ(::access(marker.c_str(), F_OK), 0) << "debug command must still run without launch state";
+}
+
+TEST(ExceptionDumpCallbackTest, FaultWithoutLaunchStateDoesNotReadPastTheStateTable)
+{
+    // Regression: the no-state branch used to fall through to `state = stateIt->second`
+    // with stateIt == end(). A non-empty debug command makes the skipped path use the
+    // copied schema, so an invalid read here would surface as a crash or garbage run.
+    const std::string workPath = testing::TempDir();
+    ASSERT_NE(::setenv("ASCEND_WORK_PATH", workPath.c_str(), 1), -1);
+    const char kernelName[] = "PyPTO_NoStateDebugKernel";
+    const std::string marker = workPath + "/extra-info/data-dump/5/debug_cmd_ran";
+    const std::string debugCmd = "mkdir -p __PYPTO_DUMP_DIR__ && touch __PYPTO_DUMP_DIR__/debug_cmd_ran";
+    RegisterDynamicSchema(kernelName, debugCmd.c_str());
+    uint64_t launchArgs[] = {0x1000U, 17U, 0x2000U, 8U};
+    uint32_t extraTensorNum = 99U;
+    uint32_t mode = 99U;
+    for (int i = 0; i < 2; ++i) { // second fault on the same device must not rebuild
+        ASSERT_EQ(pro_test_exception_dump_callback_with_runtime_info(kernelName, launchArgs, sizeof(launchArgs),
+                                                                     nullptr, 5, 9, nullptr, nullptr, nullptr, nullptr,
+                                                                     0, &extraTensorNum, &mode),
+                  0);
+        EXPECT_EQ(extraTensorNum, 0U);
+        EXPECT_EQ(mode, 0U);
+    }
+    EXPECT_EQ(::access((workPath + "/extra-info/data-dump/5/PyPTO_NoStateDebugKernel_launch_args.json").c_str(), F_OK),
+              -1);
+    EXPECT_EQ(::access(marker.c_str(), F_OK), 0);
+}
+
+TEST(ExceptionDumpCallbackTest, MakeDirectoriesCreatesMissingParentsAndAcceptsExisting)
+{
+    const std::string base = testing::TempDir() + "/pypto_mkdir_test";
+    ::remove(base.c_str());
+    const std::string deep = base + "/a/b/c";
+    ASSERT_EQ(pro_test_make_directories(deep.c_str()), 1); // creates every missing level
+    struct stat st = {};
+    ASSERT_EQ(::stat(deep.c_str(), &st), 0);
+    EXPECT_TRUE(S_ISDIR(st.st_mode));
+    ASSERT_EQ(pro_test_make_directories(deep.c_str()), 1);          // already exists: not an error
+    ASSERT_EQ(pro_test_make_directories((base + "/a").c_str()), 1); // exists: not an error
+}
+
+TEST(ExceptionDumpCallbackTest, MakeDirectoriesRejectsFileInPathComponent)
+{
+    const std::string base = testing::TempDir() + "/pypto_mkdir_file_test";
+    ::remove(base.c_str());
+    FILE* f = std::fopen(base.c_str(), "w"); // a plain file where a directory is needed
+    ASSERT_NE(f, nullptr);
+    std::fclose(f);
+    EXPECT_EQ(pro_test_make_directories((base + "/child").c_str()), 0); // cannot descend through a file
+    EXPECT_EQ(pro_test_make_directories(base.c_str()), 0);              // a plain file is not a directory either
+    EXPECT_EQ(pro_test_make_directories(""), 0);                        // empty path is not a directory
+    ::remove(base.c_str());
 }

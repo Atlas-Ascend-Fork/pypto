@@ -410,11 +410,13 @@ def test_debug_command_reuses_compiled_target_without_resolving(monkeypatch, tmp
     assert "-I/toolkit/compiler/asc" in command
 
 
+# Tensor payloads carry the dump library's DT_* code (not aclDataType); HF8 and the FP4
+# pair are exactly the entries whose DT code differs from the aclDataType one.
 @pytest.mark.parametrize(
-    "dtype, acl_dtype, element_bits",
-    [(pl.DT_FP16, 1, 16), (pl.DT_HF8, 34, 8), (pl.DT_FP4E2M1, 40, 4), (pl.DT_FP4E1M2, 41, 4)],
+    "dtype, dump_dtype, element_bits",
+    [(pl.DT_FP16, 2, 16), (pl.DT_HF8, 33, 8), (pl.DT_FP4E2M1, 39, 4), (pl.DT_FP4E1M2, 40, 4)],
 )
-def test_dump_schema_records_dynamic_slots_and_pointer_sizes(monkeypatch, tmp_path, dtype, acl_dtype, element_bits):
+def test_dump_schema_records_dynamic_slots_and_pointer_sizes(monkeypatch, tmp_path, dtype, dump_dtype, element_bits):
     dump = importlib.import_module("pypto_pro.runtime.exception_dump")
     lib = MagicMock()
     lib.pro_register_dump_schema.return_value = 0
@@ -438,17 +440,17 @@ def test_dump_schema_records_dynamic_slots_and_pointer_sizes(monkeypatch, tmp_pa
     assert list(call[2]) == [
         jit.ParamKind.TENSOR.value, jit.ParamKind.SCALAR.value, jit.ParamKind.PTR.value, jit.ParamKind.TILING.value
     ]
-    assert list(call[4]) == [acl_dtype, 9, 4, 4]
+    assert list(call[4]) == [dump_dtype, 9, 4, 4]   # tensor: DT code; scalar: acl code
     assert list(call[5]) == [element_bits, 64, 8, 8]
     assert list(call[8]) == [2, 0, 0, 0]
     assert list(call[10])[:2] == [len(specs), -1]
     assert call[11] == b"debug-cmd"
 
     lib.pro_set_dump_runtime_info.return_value = 0
-    dump.set_dump_runtime_info(compiled, 8, (64, 128))
+    dump.set_dump_runtime_info(compiled, 2, 0, 8, (64, 128))
     runtime_call = lib.pro_set_dump_runtime_info.call_args.args
-    assert runtime_call[:3] == (b"schema_kernel", 8, 2)
-    assert list(runtime_call[3]) == [64, 128]
+    assert runtime_call[:5] == (b"schema_kernel", 2, 0, 8, 2)
+    assert list(runtime_call[5]) == [64, 128]
 
 
 @pytest.mark.parametrize("shape", [[0], [-1], [1] * 9])
@@ -473,10 +475,11 @@ def test_dump_schema_rejects_unmappable_dtype(monkeypatch, tmp_path):
     lib = MagicMock()
     monkeypatch.setattr(dump, "register_callback", lambda: True)
     monkeypatch.setattr(dump, "_ensure_lib", lambda: lib)
-    monkeypatch.setattr(dump, "_PL_DTYPE_TO_ACL_DTYPE", {})
+    monkeypatch.setattr(dump, "_unsupported_dump_dtype_reported", set())
     compiled = jit.CompiledKernel(
         lib_path="/tmp/kernel.so",
-        param_specs=[jit.ParamSpec("input", jit.ParamKind.TENSOR, pl.DT_FP16, [16])],
+        # UINT4 has no DT_* code, so a tensor of this dtype cannot be dumped.
+        param_specs=[jit.ParamSpec("input", jit.ParamKind.TENSOR, pl.DT_UINT4, [16])],
         kernel_name="unmappable_dtype_kernel",
         build_dir=str(tmp_path),
     )
@@ -525,15 +528,15 @@ def test_dump_schema_switches_between_same_named_compiled_kernels(monkeypatch, t
     )
 
     assert dump.prepare_dump_schema(first) == ()
-    dump.sync_dump_runtime_info(first, 8, ())
+    dump.sync_dump_runtime_info(first, 0, 0, 8, ())
     assert dump.prepare_dump_schema(second) == ()
-    dump.sync_dump_runtime_info(second, 16, ())
-    dump.sync_dump_runtime_info(first, 8, ())
-    dump.sync_dump_runtime_info(first, 8, ())
+    dump.sync_dump_runtime_info(second, 0, 0, 16, ())
+    dump.sync_dump_runtime_info(first, 0, 0, 8, ())
+    dump.sync_dump_runtime_info(first, 0, 0, 8, ())
 
     assert lib.pro_register_dump_schema.call_count == 3
     assert [list(call.args[9])[0] for call in lib.pro_register_dump_schema.call_args_list] == [16, 32, 16]
-    assert [call.args[1] for call in lib.pro_set_dump_runtime_info.call_args_list] == [8, 16, 8]
+    assert [call.args[3] for call in lib.pro_set_dump_runtime_info.call_args_list] == [8, 16, 8]
 
 
 @pytest.mark.parametrize("failure", ["registration", "runtime_update"])
@@ -559,7 +562,7 @@ def test_dump_schema_failure_discards_stale_variant(monkeypatch, tmp_path, failu
         lib.pro_register_dump_schema.return_value = 1
     else:
         lib.pro_set_dump_runtime_info.return_value = 1
-    assert dump.sync_dump_runtime_info(second, 8, ()) is False
+    assert dump.sync_dump_runtime_info(second, 0, 0, 8, ()) is False
 
     lib.pro_unregister_dump_schema.assert_called_once_with(b"shared_kernel")
     assert "shared_kernel" not in dump._active_dump_schemas
