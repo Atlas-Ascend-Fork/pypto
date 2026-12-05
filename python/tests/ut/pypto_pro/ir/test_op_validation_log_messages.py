@@ -12,7 +12,8 @@
 
 import re
 
-from pypto_pro.ir.op.block_ops import make_mutex_tile_expr
+from pypto_pro._errors import InvalidArgument, InvalidShape
+from pypto_pro.ir.op.block_ops import _ir_fillpad, make_mutex_tile_expr
 import pypto_pro.language as pl
 import pytest
 
@@ -85,8 +86,8 @@ def test_tile_mutex_id_log_reports_actual_index_and_count():
 
 
 def test_fillpad_log_reports_actual_pad():
-    with _expect(RuntimeError, "must be one of TilePad.null/zero/max/min, but got 99"):
-        ir.create_op_call("block.fillpad", [_tile([2, 8], pad=99), _tile([2, 8], pad=1)], {}, SPAN)
+    with _expect(InvalidArgument, "must not be TilePad.null, but got 0"):
+        _ir_fillpad(None, _tile([2, 8], pad=pl.TilePad.null), _tile([2, 8], pad=pl.TilePad.zero), span=SPAN)
 
 
 def test_fillpad_log_reports_actual_mat_layouts():
@@ -96,24 +97,24 @@ def test_fillpad_log_reports_actual_mat_layouts():
         f"must use NZ layout, but got conv_layout=-1, blayout={int(ir.TileLayout.row_major.value)}, "
         f"slayout={int(ir.TileLayout.none_box.value)}"
     )
-    with _expect(RuntimeError, expected):
-        ir.create_op_call("block.fillpad", [out, src], {}, SPAN)
+    with _expect(InvalidArgument, expected):
+        _ir_fillpad(None, out, src, span=SPAN)
 
 
 def test_fillpad_log_reports_actual_mat_pad():
     out = _tile([2, 64], memory=ir.MemorySpace.Mat, pad=ir.TilePad.max.value, layout=pl.Layout.NZ)
     src = _tile([2, 64], memory=ir.MemorySpace.Mat, pad=ir.TilePad.max.value, layout=pl.Layout.NZ)
-    with _expect(RuntimeError, "for a Mat (L1) tile, but got 2"):
-        ir.create_op_call("block.fillpad", [out, src], {}, SPAN)
+    with _expect(InvalidArgument, "for a Mat tile, but got 2"):
+        _ir_fillpad(None, out, src, span=SPAN)
 
 
 def test_fillpad_logs_report_actual_rows_and_cols():
     out = _tile([2, 4], pad=1)
     src = _tile([2, 8], pad=1)
-    with _expect(RuntimeError, "rows/cols must match, but got out=(2, 4), src=(2, 8)"):
-        ir.create_op_call("block.fillpad", [out, src], {}, SPAN)
-    with _expect(RuntimeError, "must be >= src tile rows/cols, but got out=(2, 4), src=(2, 8)"):
-        ir.create_op_call("block.fillpad_expand", [out, src], {}, SPAN)
+    with _expect(InvalidShape, "rows/cols must match, but got out=(2, 4), src=(2, 8)"):
+        _ir_fillpad(None, out, src, span=SPAN)
+    with _expect(InvalidShape, "must be >= src tile rows/cols, but got out=(2, 4), src=(2, 8)"):
+        _ir_fillpad(None, out, src, mode=pl.FillPadMode.EXPAND, span=SPAN)
 
 
 def test_window_get_log_reports_valid_field_range():

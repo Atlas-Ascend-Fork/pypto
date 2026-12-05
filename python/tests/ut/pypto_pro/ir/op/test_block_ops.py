@@ -416,7 +416,7 @@ def _parse_fillpad_tiles(dst_type, src_type, mode=pl.FillPadMode.NORMAL):
 
 
 @pytest.mark.parametrize("valid_shape", [None, [-1, -1], [5, 7]])
-def test_fillpad_mat_unwraps_mutex_and_preserves_valid_shape(valid_shape):
+def test_fillpad_mat_accepts_distinct_tiles_with_matching_types(valid_shape):
     dst = pl.TileType(
         shape=[16, 32], dtype=pl.DT_FP16, target_memory=pl.MemorySpace.Mat,
         valid_shape=valid_shape, pad=pl.TilePad.zero,
@@ -425,7 +425,7 @@ def test_fillpad_mat_unwraps_mutex_and_preserves_valid_shape(valid_shape):
         shape=[16, 32], dtype=pl.DT_FP16, target_memory=pl.MemorySpace.Mat,
         valid_shape=[-1, -1] if valid_shape is None else valid_shape, pad=pl.TilePad.zero,
     )
-    assert "block.fillpad" in str(_parse_fillpad_tiles(dst, src))
+    _parse_fillpad_tiles(dst, src)
 
 
 @pytest.mark.parametrize(
@@ -445,18 +445,54 @@ def test_fillpad_mat_rejects_different_tile_types(change):
     )
     dst = pl.TileType(**fields)
     src = pl.TileType(**{**fields, **change})
-    with pytest.raises(InvalidType, match=r"Mat \(L1\) tile types must match"):
+    with pytest.raises(InvalidType, match=r"src and out Mat \(L1\) tile types must match"):
         _parse_fillpad_tiles(dst, src)
 
 
-@pytest.mark.parametrize("dst_shape", [[8, 32], [32, 32], [16, 16], [16, 64]])
-def test_fillpad_vec_normal_rejects_different_physical_shape(dst_shape):
+@pytest.mark.parametrize("mode,dst_shape", [
+    (pl.FillPadMode.NORMAL, [8, 32]),
+    (pl.FillPadMode.NORMAL, [16, 16]),
+    (pl.FillPadMode.INPLACE, [32, 32]),
+    (pl.FillPadMode.INPLACE, [16, 64]),
+])
+def test_fillpad_vec_rejects_different_physical_shape(dst_shape, mode):
     dst = pl.TileType(
         shape=dst_shape, dtype=pl.DT_FP16, target_memory=pl.MemorySpace.Vec, pad=pl.TilePad.zero,
     )
     src = pl.TileType(shape=[16, 32], dtype=pl.DT_FP16, target_memory=pl.MemorySpace.Vec)
     with pytest.raises(InvalidShape, match="src and out tile rows/cols must match"):
+        _parse_fillpad_tiles(dst, src, mode)
+
+
+@pytest.mark.parametrize("dst_space,src_space", [
+    (pl.MemorySpace.Vec, pl.MemorySpace.Mat),
+    (pl.MemorySpace.Mat, pl.MemorySpace.Vec),
+    (pl.MemorySpace.Acc, pl.MemorySpace.Acc),
+])
+def test_fillpad_rejects_invalid_memory_spaces(dst_space, src_space):
+    dst = pl.TileType(shape=[16, 32], dtype=pl.DT_FP16, target_memory=dst_space, pad=pl.TilePad.zero)
+    src = pl.TileType(shape=[16, 32], dtype=pl.DT_FP16, target_memory=src_space, pad=pl.TilePad.zero)
+    with pytest.raises(InvalidOperation, match="src and out must use the same Vec or Mat memory space"):
         _parse_fillpad_tiles(dst, src)
+
+
+@pytest.mark.parametrize("layout", [pl.ND, pl.DN, pl.ZN])
+def test_fillpad_mat_rejects_non_nz_layout(layout):
+    tile_type = pl.TileType(
+        shape=[16, 32], dtype=pl.DT_FP16, target_memory=pl.MemorySpace.Mat,
+        layout=layout, pad=pl.TilePad.zero,
+    )
+    with pytest.raises(InvalidArgument, match=r"Mat \(L1\) tiles must use NZ layout"):
+        _parse_fillpad_tiles(tile_type, tile_type)
+
+
+@pytest.mark.parametrize("pad", [pl.TilePad.max, pl.TilePad.min])
+def test_fillpad_mat_rejects_nonzero_pad(pad):
+    tile_type = pl.TileType(
+        shape=[16, 32], dtype=pl.DT_FP16, target_memory=pl.MemorySpace.Mat, pad=pad,
+    )
+    with pytest.raises(InvalidArgument, match="pad must be TilePad.null or TilePad.zero"):
+        _parse_fillpad_tiles(tile_type, tile_type)
 
 
 @pytest.mark.parametrize("mode", [pl.FillPadMode.NORMAL, pl.FillPadMode.INPLACE, pl.FillPadMode.EXPAND])
@@ -470,6 +506,46 @@ def test_fillpad_vec_allows_different_pad_and_valid_shape(mode):
         valid_shape=[5, 7], pad=pl.TilePad.null,
     )
     assert "block.fillpad" in str(_parse_fillpad_tiles(dst, src, mode))
+
+
+@pytest.mark.parametrize("mode,src_valid,dst_valid", [
+    (pl.FillPadMode.NORMAL, [8, 16], [4, 32]),
+    (pl.FillPadMode.INPLACE, [8, 16], [4, 32]),
+    (pl.FillPadMode.EXPAND, [8, 16], [4, 32]),
+    (pl.FillPadMode.NORMAL, [8, -1], [4, -1]),
+])
+def test_fillpad_rejects_static_valid_rows_exceeding_destination(mode, src_valid, dst_valid):
+    src = pl.TileType(
+        shape=[16, 32], dtype=pl.DT_FP16, target_memory=pl.MemorySpace.Vec,
+        valid_shape=src_valid, pad=pl.TilePad.null,
+    )
+    dst = pl.TileType(
+        shape=[32, 32] if mode == pl.FillPadMode.EXPAND else [16, 32],
+        dtype=pl.DT_FP16, target_memory=pl.MemorySpace.Vec,
+        valid_shape=dst_valid, pad=pl.TilePad.zero,
+    )
+    with pytest.raises(InvalidShape, match=r"src valid rows .* must not exceed out valid rows"):
+        _parse_fillpad_tiles(dst, src, mode)
+
+
+@pytest.mark.parametrize("src_valid,dst_valid", [
+    ([8, 16], [8, 32]),
+    ([4, 24], [8, 8]),
+    (None, [4, 32]),
+    ([8, 16], None),
+    ([-1, 16], [4, 32]),
+    ([8, 16], [-1, 32]),
+])
+def test_fillpad_accepts_valid_or_unknown_valid_rows(src_valid, dst_valid):
+    src = pl.TileType(
+        shape=[16, 32], dtype=pl.DT_FP16, target_memory=pl.MemorySpace.Vec,
+        valid_shape=src_valid, pad=pl.TilePad.null,
+    )
+    dst = pl.TileType(
+        shape=[16, 32], dtype=pl.DT_FP16, target_memory=pl.MemorySpace.Vec,
+        valid_shape=dst_valid, pad=pl.TilePad.zero,
+    )
+    _parse_fillpad_tiles(dst, src)
 
 
 def test_fillpad_accepts_empty_valid_region_from_tile_group():
@@ -533,6 +609,132 @@ def test_set_validshape_preserves_normalized_integer_operands(shape):
     call = _ir_set_validshape(tile, ir.MakeTuple([row, col], span), span=span)
     assert ir.structural_equal(call.args[1], row)
     assert ir.structural_equal(call.args[2], col)
+
+
+def test_fillpad_modes_lower_to_one_block_op_with_mode_attr():
+    @pl.jit(auto_mutex=False)
+    def main(_jit_entry: pl.DT_INT64):
+        src_type = pl.TileType(
+            shape=[8, 8],
+            valid_shape=[-1, -1],
+            dtype=pl.DT_INT32,
+            target_memory=pl.MemorySpace.Vec,
+        )
+        dst_type = pl.TileType(
+            shape=[8, 8],
+            dtype=pl.DT_INT32,
+            target_memory=pl.MemorySpace.Vec,
+            pad=pl.TilePad.zero,
+        )
+        expanded_type = pl.TileType(
+            shape=[8, 16],
+            dtype=pl.DT_INT32,
+            target_memory=pl.MemorySpace.Vec,
+            pad=pl.TilePad.zero,
+        )
+        src = pl.make_tile(src_type, addr=0x0000)
+        dst = pl.make_tile(dst_type, addr=0x0100)
+        expanded = pl.make_tile(expanded_type, addr=0x0200)
+        inplace_src = pl.make_tile(src_type, addr=0x0400)
+        inplace_dst = pl.make_tile(dst_type, addr=0x0400)
+
+        pl.fillpad(dst, src)
+        pl.fillpad(expanded, src, mode=pl.FillPadMode.EXPAND)
+        pl.fillpad(inplace_dst, inplace_src, mode=pl.FillPadMode.INPLACE)
+
+    program, _ = main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    function = program.get_function(main.__name__)
+    calls = [
+        stmt.value
+        for stmt in function.body.stmts
+        if (isinstance(stmt, ir.AssignStmt) and not stmt.targets) and stmt.value.name == "block.fillpad"
+    ]
+
+    assert len(calls) == 3
+    assert [call.kwargs["mode"] for call in calls] == [0, 1, 2]
+
+
+def test_fillpad_normal_supports_inplace_l1_nz_tile():
+    @pl.jit(auto_mutex=False)
+    def main(_jit_entry: pl.DT_INT64):
+        tile_type = pl.TileType(
+            shape=[16, 16],
+            valid_shape=[8, 8],
+            dtype=pl.DT_FP16,
+            target_memory=pl.MemorySpace.Mat,
+            pad=pl.TilePad.zero,
+        )
+        tile = pl.make_tile(tile_type, addr=0x0000)
+        pl.fillpad(tile, tile)
+
+    program, _ = main.to_kernel_def().parse_target_program(ir.SectionKind.Cube)
+    function = program.get_function(main.__name__)
+    assert _find_call(function, "block.fillpad") is not None
+
+
+def test_fillpad_inplace_requires_aliased_storage():
+    with pytest.raises(InvalidOperation, match="src and out must share backing storage"):
+
+        @pl.jit(auto_mutex=False)
+        def main(_jit_entry: pl.DT_INT64):
+            src_type = pl.TileType(shape=[8, 8], dtype=pl.DT_INT32, target_memory=pl.MemorySpace.Vec)
+            dst_type = pl.TileType(
+                shape=[8, 8], dtype=pl.DT_INT32, target_memory=pl.MemorySpace.Vec, pad=pl.TilePad.zero
+            )
+            src = pl.make_tile(src_type, addr=0x0000)
+            dst = pl.make_tile(dst_type, addr=0x0100)
+            pl.fillpad(dst, src, mode=pl.FillPadMode.INPLACE)
+
+        main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+
+
+def test_fillpad_rejects_null_destination_pad():
+    with pytest.raises(InvalidArgument, match="pad must not be TilePad.null"):
+
+        @pl.jit(auto_mutex=False)
+        def main(_jit_entry: pl.DT_INT64):
+            tile_type = pl.TileType(shape=[8, 8], dtype=pl.DT_INT32, target_memory=pl.MemorySpace.Vec)
+            src = pl.make_tile(tile_type, addr=0x0000)
+            dst = pl.make_tile(tile_type, addr=0x0100)
+            pl.fillpad(dst, src)
+
+        main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+
+
+def test_fillpad_expand_rejects_smaller_destination():
+    with pytest.raises(InvalidShape, match="out tile rows/cols must be >= src tile rows/cols"):
+
+        @pl.jit(auto_mutex=False)
+        def main(_jit_entry: pl.DT_INT64):
+            src_type = pl.TileType(shape=[8, 16], dtype=pl.DT_INT32, target_memory=pl.MemorySpace.Vec)
+            dst_type = pl.TileType(
+                shape=[8, 8], dtype=pl.DT_INT32, target_memory=pl.MemorySpace.Vec, pad=pl.TilePad.zero
+            )
+            src = pl.make_tile(src_type, addr=0x0000)
+            dst = pl.make_tile(dst_type, addr=0x0100)
+            pl.fillpad(dst, src, mode=pl.FillPadMode.EXPAND)
+
+        main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+
+
+@pytest.mark.parametrize("mode", [pl.FillPadMode.EXPAND, pl.FillPadMode.INPLACE])
+def test_fillpad_l1_rejects_unsupported_modes(mode):
+    with pytest.raises(InvalidArgument, match=r"Mat \(L1\) tiles only support NORMAL mode"):
+
+        @pl.jit(auto_mutex=False)
+        def main(_jit_entry: pl.DT_INT64):
+            tile_type = pl.TileType(
+                shape=[16, 16],
+                valid_shape=[8, 8],
+                dtype=pl.DT_FP16,
+                target_memory=pl.MemorySpace.Mat,
+                pad=pl.TilePad.zero,
+            )
+            src = pl.make_tile(tile_type, addr=0x0000)
+            dst = pl.make_tile(tile_type, addr=0x0000)
+            pl.fillpad(dst, src, mode=mode)
+
+        main.to_kernel_def().parse_target_program(ir.SectionKind.Cube)
 
 
 def test_insert_with_offset_sequence():

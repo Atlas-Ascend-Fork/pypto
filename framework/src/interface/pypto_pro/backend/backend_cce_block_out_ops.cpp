@@ -1411,124 +1411,28 @@ static std::string MakeBlockOutFillIndexCodegenCCE(const ir::CallPtr& op, codege
     return "";
 }
 
-static bool NeedsNullPadSourceAliasCCE(const ir::TileTypePtr& tileType)
-{
-    if (tileType == nullptr || !tileType->hardwareInfo_.has_value() ||
-        tileType->hardwareInfo_.value().pad == ir::TilePad::null) {
-        return false;
-    }
-    // Mat (L1) TFILLPAD takes a single TileData for both operands, so rewriting
-    // the source pad to null would make the two argument types differ and fail
-    // template deduction. The L1 path never reads src, so the alias buys nothing.
-    // Preserve the existing alias behavior unless the source is known to be Mat.
-    return ir::GetTileMemSpace(tileType) != ir::MemorySpace::Mat;
-}
-
-static std::pair<int64_t, int64_t> GetTileRowsCols(const ir::TileTypePtr& tileType)
-{
-    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, tileType != nullptr)
-        << "block.fillpad-like: expected TileType source";
-    PRO_CODEGEN_CHECK(ExternalError::INVALID_SHAPE, tileType->shape_.size() == 2)
-        << "block.fillpad-like: expected rank-2 tile, got " << tileType->shape_.size();
-
-    auto rows = ir::As<ir::ConstInt>(tileType->shape_[0]);
-    auto cols = ir::As<ir::ConstInt>(tileType->shape_[1]);
-    PRO_CODEGEN_CHECK(ExternalError::DYNAMIC_SHAPE_COMPUTE_UNSUPPORTED, rows != nullptr && cols != nullptr)
-        << "block.fillpad-like: expected static tile rows/cols";
-    return {rows->value_, cols->value_};
-}
-
-static std::string BuildNullPadSourceAliasCCE(codegen::CCECodegen& codegen, const ir::TileTypePtr& srcTileType,
-                                              const std::string& srcName)
-{
-    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, srcTileType != nullptr)
-        << "block.fillpad-like: expected TileType source";
-    PRO_CODEGEN_CHECK(ExternalError::INVALID_VAL, srcTileType->hardwareInfo_.has_value())
-        << "block.fillpad-like: expected source hardware_info";
-
-    auto [rows, cols] = GetTileRowsCols(srcTileType);
-    auto aliasHwInfo = srcTileType->hardwareInfo_.value();
-    aliasHwInfo.pad = ir::TilePad::null;
-    auto aliasTileType = std::make_shared<ir::TileType>(srcTileType->shape_, srcTileType->dtype_, srcTileType->memref_,
-                                                        srcTileType->tileView_, aliasHwInfo);
-
-    std::string aliasTileTypeStr = codegen.GetTypeConverter().ConvertPtoTileType(aliasTileType, rows, cols);
-    static size_t fillpadAliasCounter = 0;
-    std::string aliasSuffix = std::to_string(fillpadAliasCounter++);
-    std::string aliasTypeName = "__block_fillpad_src_alias_type_" + aliasSuffix;
-    std::string aliasName = "__block_fillpad_src_alias_" + aliasSuffix;
-
-    codegen.Emit("using " + aliasTypeName + " = " + aliasTileTypeStr + ";");
-    codegen.Emit(aliasTypeName + " " + aliasName + "(" + srcName + ".GetValidRow(), " + srcName + ".GetValidCol());");
-    codegen.Emit("TASSIGN(" + aliasName + ", " + "(uint64_t)" + srcName + ".data()" + ");");
-    return aliasName;
-}
-
-// block.fillpad  - args = [dst, src]
+// block.fillpad  - args = [dst, src], mode = NORMAL(0)/EXPAND(1)/INPLACE(2)
 static std::string MakeBlockOutFillpadCodegenCCE(const ir::CallPtr& op, codegen::CodegenBase& codegenBase)
 {
     auto& codegen = dynamic_cast<codegen::CCECodegen&>(codegenBase);
     PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() == 2)
         << "block.fillpad: expected 2 args (dst, src), got " << op->args_.size();
 
-    auto srcTileType = ir::As<ir::TileType>(op->args_[1]->GetType());
-    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, srcTileType != nullptr) << "block.fillpad: expected TileType src";
+    auto src_tile_type = ir::As<ir::TileType>(op->args_[1]->GetType());
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, src_tile_type != nullptr) << "block.fillpad: expected TileType src";
 
-    std::string dst = cce::GetOperandAsCode(codegen, op->args_[0]);
-    std::string src = cce::GetOperandAsCode(codegen, op->args_[1]);
-    if (NeedsNullPadSourceAliasCCE(srcTileType)) {
-        src = BuildNullPadSourceAliasCCE(codegen, srcTileType, src);
-    }
-
-    codegen.Emit("TFILLPAD(" + dst + ", " + src + ");");
-    return "";
-}
-
-// block.fillpad_inplace  - args = [dst, src]
-static std::string MakeBlockOutFillpadInplaceCodegenCCE(const ir::CallPtr& op, codegen::CodegenBase& codegenBase)
-{
-    auto& codegen = dynamic_cast<codegen::CCECodegen&>(codegenBase);
-    PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() == 2)
-        << "block.fillpad_inplace: expected 2 args (dst, src), got " << op->args_.size();
-
-    auto srcTileType = ir::As<ir::TileType>(op->args_[1]->GetType());
-    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, srcTileType != nullptr)
-        << "block.fillpad_inplace: expected TileType src";
+    auto mode = static_cast<ir::FillPadMode>(op->GetKwarg<int>("mode"));
 
     std::string dst = cce::GetOperandAsCode(codegen, op->args_[0]);
     std::string src = cce::GetOperandAsCode(codegen, op->args_[1]);
 
-    if (NeedsNullPadSourceAliasCCE(srcTileType)) {
-        src = BuildNullPadSourceAliasCCE(codegen, srcTileType, src);
+    if (mode == ir::FillPadMode::NORMAL) {
+        codegen.Emit("TFILLPAD(" + dst + ", " + src + ");");
+    } else if (mode == ir::FillPadMode::EXPAND) {
+        codegen.Emit("TFILLPAD_EXPAND(" + dst + ", " + src + ");");
+    } else {
+        codegen.Emit("TFILLPAD_INPLACE(" + dst + ", " + src + ");");
     }
-
-    codegen.Emit("TFILLPAD_INPLACE(" + dst + ", " + src + ");");
-    return "";
-}
-
-// block.fillpad_expand  - args = [dst, src]
-static std::string MakeBlockOutFillpadExpandCodegenCCE(const ir::CallPtr& op, codegen::CodegenBase& codegenBase)
-{
-    auto& codegen = dynamic_cast<codegen::CCECodegen&>(codegenBase);
-    PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() == 2)
-        << "block.fillpad_expand: expected 2 args (dst, src), got " << op->args_.size();
-
-    auto srcTileType = ir::As<ir::TileType>(op->args_[1]->GetType());
-    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, srcTileType != nullptr)
-        << "block.fillpad_expand: expected TileType src";
-
-    std::string dst = cce::GetOperandAsCode(codegen, op->args_[0]);
-    std::string src = cce::GetOperandAsCode(codegen, op->args_[1]);
-    if (src == dst) {
-        PRO_CODEGEN_THROW(::pypto::ir::ValueError, ExternalError::NOT_IMPLEMENTED_ERROR)
-            << "block.fillpad_expand: inplace is not supported";
-    }
-
-    if (NeedsNullPadSourceAliasCCE(srcTileType)) {
-        src = BuildNullPadSourceAliasCCE(codegen, srcTileType, src);
-    }
-
-    codegen.Emit("TFILLPAD_EXPAND(" + dst + ", " + src + ");");
     return "";
 }
 
@@ -1965,18 +1869,6 @@ REGISTER_BACKEND_OP(BackendCCE, "block.full").f_codegen([](const ir::CallPtr& op
 REGISTER_BACKEND_OP(BackendCCE, "block.fillpad").f_codegen([](const ir::CallPtr& op, codegen::CodegenBase& codegen) {
     return MakeBlockOutFillpadCodegenCCE(op, codegen);
 });
-
-REGISTER_BACKEND_OP(BackendCCE, "block.fillpad_inplace")
-    .set_pipe(ir::PipeType::V)
-    .f_codegen([](const ir::CallPtr& op, codegen::CodegenBase& codegen) {
-        return MakeBlockOutFillpadInplaceCodegenCCE(op, codegen);
-    });
-
-REGISTER_BACKEND_OP(BackendCCE, "block.fillpad_expand")
-    .set_pipe(ir::PipeType::V)
-    .f_codegen([](const ir::CallPtr& op, codegen::CodegenBase& codegen) {
-        return MakeBlockOutFillpadExpandCodegenCCE(op, codegen);
-    });
 
 // ============================================================================
 // Op registrations  - Tile x Tile binary

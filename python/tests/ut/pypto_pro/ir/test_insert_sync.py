@@ -59,7 +59,7 @@ def test_fillpad_sync_uses_the_tile_memory_space(is_mat):
     )
     span = allocated.span
     tile = ir.Var("tile", allocated.type, span)
-    fillpad = ir.create_op_call("block.fillpad", [tile, tile], {}, span)
+    fillpad = ir.create_op_call("block.fillpad", [tile, tile], {"mode": int(pl.FillPadMode.NORMAL)}, span)
     function = ir.Function("fillpad_sync", [tile], [], ir.AssignStmt([], fillpad, span), span)
     program = ir.Pass.insert_sync()(ir.Program([function], "fillpad_sync", span, ir.IRDebugInfo()))
     locks = list(calls(program, "system.mutex_lock_dyn"))
