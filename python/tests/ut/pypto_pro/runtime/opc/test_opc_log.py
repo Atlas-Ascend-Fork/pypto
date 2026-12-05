@@ -105,4 +105,4 @@ def test_native_library_search_uses_original_linux_path_rules(load_log, monkeypa
     module = load_log(loader)
     assert module.S_LOGGER is library
     assert loader.call_args_list == [call("libunified_dlog.so"), call(target)]
-    assert capsys.readouterr().out == "success to load log\n"
+    assert capsys.readouterr().out == "Successfully loaded libunified_dlog.so\n"
