@@ -828,19 +828,25 @@ def _build_launch_entry(compiled: "CompiledKernel"):
 
     # Cache the regular (non-NoWait) accessor, not the stream handle.
     get_raw_stream = _C._npu_getCurrentRawStream
+    npu_devices = {}
 
     def entry(args: tuple, launch_config, stream):
         nonlocal dump_size_indices
+        if stream is None:
+            device_index = torch.npu.current_device()
+            stream_handle = get_raw_stream(device_index)
+            stream_device = npu_devices.get(device_index)
+            if stream_device is None:
+                stream_device = npu_devices[device_index] = torch.device("npu", device_index)
+        else:
+            stream_handle = stream._as_parameter_
+            stream_device = stream.device
+
         # Keep the packed Tiling tensor in this args tuple so exception-dump can
         # read its byte size after the shared ABI packer validates the arguments.
         if plan.has_tiling:
-            args = _tiling_pack_args(args)
-        abi_args = _pack_launch_args(plan, args, window_cls)
-
-        if stream is None:
-            stream_handle = get_raw_stream(torch.npu.current_device())
-        else:
-            stream_handle = stream._as_parameter_
+            args = _tiling_pack_args(args, device=stream_device)
+        abi_args = _pack_launch_args(plan, args, window_cls, stream_device=stream_device)
 
         if simt_kernel:
             grid, thread_block = launch_config
@@ -2307,7 +2313,7 @@ def _replay_sanitizer(log_buffer, capacity_u32, block_dim, build_dir, kernel_nam
         scan_report_file,
     )
 
-    torch.npu.synchronize()
+    torch.npu.synchronize(log_buffer.device)
     words_per_region = capacity_u32 + 1
     flat = log_buffer.view(torch.int32)
     # Lazy copy-back stage 1: the per-region write counters only.
@@ -2438,12 +2444,12 @@ def _build_sanitizer_entry(compiled: "CompiledKernel", build_dir: str):
         if words_per_region <= 1:
             raise RuntimeFailure("Sanitizer log budget is too small for the launch region count")
         nbytes = words_per_region * 4 * regions
-        log_buffer = torch.empty(nbytes, dtype=torch.uint8, device="npu")
+        if stream is None:
+            stream = torch.npu.current_stream()
+        log_buffer = torch.empty(nbytes, dtype=torch.uint8, device=stream.device)
         # Only the per-region ctr word must start at zero; the record area is
         # write-before-read on the device, so zeroing it would be wasted cost.
         # Record the clear on the exact stream used by the kernel.
-        if stream is None:
-            stream = torch.npu.current_stream()
         with torch.npu.stream(stream):
             log_buffer.view(torch.int32)[::words_per_region] = 0
         capacity_u32 = words_per_region - 1

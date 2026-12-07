@@ -12,6 +12,7 @@ from contextlib import nullcontext
 import importlib
 import struct
 from types import SimpleNamespace
+from unittest.mock import Mock
 import warnings
 
 from pypto_pro.runtime.sanitizer_replay import (
@@ -31,8 +32,8 @@ jit = importlib.import_module("pypto_pro.runtime.jit")
 @pytest.fixture
 def cpu_npu(monkeypatch):
     monkeypatch.setattr(jit.torch, "npu", SimpleNamespace(
-        synchronize=lambda: None,
-        current_stream=lambda: None,
+        synchronize=lambda device: None,
+        current_stream=lambda: SimpleNamespace(device="npu:0"),
         stream=lambda stream: nullcontext(),
     ), raising=False)
 
@@ -57,13 +58,14 @@ def test_sanitizer_allocates_one_region_per_core(
     empty = torch.empty
 
     def cpu_empty(nbytes, *, dtype, device):
-        assert device == "npu"
+        assert device == "npu:1"
         return empty(nbytes, dtype=dtype)
 
     def launch(args, block_dim, stream):
         log, capacity = args[-2:]
         observed.update(log=log, capacity=capacity)
         assert args[0] == "user argument"
+        assert stream.device == "npu:1"
         assert log.view(torch.int32)[::capacity + 1].tolist() == [0] * regions
 
     monkeypatch.setattr(jit.torch, "empty", cpu_empty)
@@ -73,7 +75,8 @@ def test_sanitizer_allocates_one_region_per_core(
     monkeypatch.setattr(jit, "_replay_sanitizer", lambda *args: None)
     compiled = SimpleNamespace(kernel_name="simt", source_file="test.py",
                                target=SimpleNamespace(aiv_per_block=aiv_per_block))
-    jit._build_sanitizer_entry(compiled, ".")(("user argument",), blocks, None)
+    stream = SimpleNamespace(device="npu:1")
+    jit._build_sanitizer_entry(compiled, ".")(("user argument",), blocks, stream)
     assert observed["log"].numel() == 768
     assert observed["capacity"] == capacity
 
@@ -110,8 +113,11 @@ def test_sufficient_capacity_has_no_coverage_warning(cpu_npu, tmp_path):
     assert "WARNING" not in (tmp_path / "pypto_sanitizer_report.txt").read_text()
 
 
-def test_counter_beyond_capacity_still_fails_closed(cpu_npu, tmp_path):
+def test_counter_beyond_capacity_still_fails_closed(cpu_npu, tmp_path, monkeypatch):
     log = _buffer(32)
     log.view(torch.int32)[0] = 33
+    synchronize = Mock()
+    monkeypatch.setattr(jit.torch.npu, "synchronize", synchronize)
     with pytest.raises(SanitizerReportError, match="exceeds capacity"):
         jit._replay_sanitizer(log, 32, 1, str(tmp_path), "simt", "test.py")
+    synchronize.assert_called_once_with(log.device)

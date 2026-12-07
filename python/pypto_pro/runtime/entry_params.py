@@ -23,7 +23,7 @@ from typing import TYPE_CHECKING
 
 from pypto_pro import DataType
 
-from .._errors import InvalidOperation, InvalidShape, InvalidType
+from .._errors import InvalidArgument, InvalidOperation, InvalidShape, InvalidType
 
 if TYPE_CHECKING:
     # Annotation-only: the plan/spec types stay jit-owned (no runtime import cycle).
@@ -97,11 +97,11 @@ def _validate_scalar_arg(i: int, arg, spec: ParamSpec) -> None:
         raise InvalidType(f"arg[{i}] '{spec.name}': int value passed for non-integer dtype {spec.dtype}")
 
 
-def _pack_tiling_arg(args: tuple) -> tuple:
+def _pack_tiling_arg(args: tuple, *, device) -> tuple:
     """If the last arg is a tiling class instance, replace it with a device buffer tensor.
 
     The tiling instance is serialized to its C-struct byte layout, wrapped in a uint8
-    CPU tensor, and moved to the same device as the other tensor args. The kernel
+    CPU tensor, and moved to the launch device. The kernel
     receives a single ``uint8_t*`` pointer and copies the struct in at its entry.
 
     The returned tuple holds the device tensor as its last element, which keeps it alive
@@ -109,6 +109,7 @@ def _pack_tiling_arg(args: tuple) -> tuple:
 
     Args:
         args: Runtime arguments tuple passed to launch.
+        device: Device of the launch stream.
 
     Returns:
         args with the tiling instance replaced by the device tensor (unchanged if no
@@ -125,33 +126,25 @@ def _pack_tiling_arg(args: tuple) -> tuple:
         return args
 
     buf = tiling_instance_to_bytes(last_arg)
-    # Pick the device from an existing tensor arg (inputs/outputs are already on device).
-    device = None
-    for a in args[:-1]:
-        dev = getattr(a, "device", None)
-        if dev is not None:
-            device = dev
-            break
     cpu_t = torch.frombuffer(bytearray(buf), dtype=torch.uint8)
-    tiling_t = cpu_t.to(device) if device is not None else cpu_t
-    return args[:-1] + (tiling_t,)
+    return args[:-1] + (cpu_t.to(device),)
 
 
-def pack_launch_args(plan: "_LaunchPlan", args: tuple, window_cls=None) -> list:
+def pack_launch_args(plan: "_LaunchPlan", args: tuple, window_cls=None, *, stream_device=None) -> list:
     """Validate one launch's arguments and return the flat ABI list.
 
     Shared by the device launcher and the AICPU host shim: the slots order is
     the IR parameter order, followed by the dynamic-shape
     tail in first-occurrence order. ``window_cls`` is the pre-resolved pybind
     Window class of the device launch path; window params cannot appear on an
-    AICPU kernel, whose shim passes the default None.
+    AICPU kernel, whose shim passes the default None. The AICore launcher supplies
+    the NPU stream's device to validate tensors in the same pass as pointer packing.
+    It passes any tiling argument as a tensor and keeps it alive through submission.
     """
     # torch is resolved per call: the UT harness swaps sys.modules["torch"] for a
     # mock after this shared module may already be imported.
     import torch
 
-    if plan.has_tiling:
-        args = _pack_tiling_arg(args)
     if len(args) != plan.n_params:
         raise InvalidType(f"Expected {plan.n_params} args, got {len(args)}")
 
@@ -222,6 +215,13 @@ def pack_launch_args(plan: "_LaunchPlan", args: tuple, window_cls=None) -> list:
                     )
             for dim in dyn_dims:
                 dyn_values.append(shape[dim])
+        if stream_device is not None:
+            device = arg.device
+            if device != stream_device:
+                raise InvalidArgument(
+                    f"arg[{index}] '{name}': AICore launch requires tensors on stream device "
+                    f"'{stream_device}', got '{device}'"
+                )
         append(arg.data_ptr())
 
     for var_name, where in plan.dyn_checks:
