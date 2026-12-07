@@ -23,6 +23,7 @@ import os
 import sys
 
 import torch
+import torch_npu
 import pypto
 
 torch.npu.set_device({device_id})
