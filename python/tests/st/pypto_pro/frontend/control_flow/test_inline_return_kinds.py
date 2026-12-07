@@ -14,10 +14,9 @@ C++ 形态由合流变量的类型决定。本文件按**返回值类型**和**�
 
   1. 返回值类型:scalar、同构 tuple(背景数组)、具名 tuple(叶子槽)、
      异构 tuple(聚合叶子槽)、tile(整体拷贝)、以及无返回值的提前退出。
-     注意:struct / struct 数组 / struct 嵌 tuple 不再作为 inline helper 返回值 ——
-     `pl.struct` 已迁移到 `StructType` + local storage,结果是逻辑引用而不是值;
-     两个分支各自新建的引用属于 different-root,fresh-storage 合流按 Iteration 8
-     的既定范围直接诊断。struct 改由调用方持有 storage、helper 通过引用填写。
+     注:struct / struct 数组的按值返回语义在
+     `python/tests/st/pypto_pro/frontend/struct_type/test_struct_merge.py` 上板验证;
+     本文件的 struct 用例走参数引用路径。struct 嵌 tuple 仍不能作为 inline helper 返回值。
   2. 控制流形状:for 套 if return、if 套 for return、仅 then 分支 return、
      仅 else 分支 return、两个分支都 return。
   3. 分支条件一律取自运行期的 kernel 标量参数,并对 True/False 各跑一次——编译期常量会把
@@ -87,8 +86,10 @@ def _ret_named_tuple(flag, base):
 
 
 def _fill_struct(ctx, flag, base):
-    """struct 不能作为 inline helper 的返回值(见 Iteration 8 的 fresh-merge 限制):
-    调用方持有 storage,helper 通过引用填写字段。"""
+    """struct 参数按引用传递:helper 直接填写调用方持有的 storage。
+
+    作为对照,helper 返回 struct 时按值返回,结果会拷贝到调用方独立存储。
+    """
     if flag:
         ctx.v = base + 0
         ctx.w = base + 1
@@ -231,10 +232,11 @@ def test_inline_return_named_tuple(flag, expected):
 @pytest.mark.soc("950", "960")
 @pytest.mark.parametrize("flag, expected", [(True, [5, 6, 11]), (False, [15, 16, 31])])
 def test_inline_helper_struct_mutation(flag, expected):
-    """struct 不再是 inline helper 的返回值:helper 引用调用方的 storage 填写字段。
+    """struct 参数按引用传递:helper 引用调用方的 storage 填写字段。
 
-    fresh struct 作为返回值/跨分支合流会触发 Iteration 8 的 different-root 诊断;
-    这是本迁移记录在案的兼容性差异,parser UT test_struct_merge.py 钉住了诊断。
+    helper 返回 struct 时则按值拷贝到调用方独立存储,写入返回值不会影响原存储;
+    相反,在分支或循环体内各自新建 fresh storage 并直接合流仍会被拒绝,
+    parser UT test_struct_merge.py 钉住了该诊断。
     """
     _check_npu()
     assert _run(inline_helper_struct_mutation_kernel, 3, flag, 5) == expected

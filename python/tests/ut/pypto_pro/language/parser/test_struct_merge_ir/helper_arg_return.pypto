@@ -1,0 +1,19 @@
+program #entry() {
+    struct<MergeRec> {
+        int64_t tag;
+    }
+
+    function kernel incast(int64_t %sel_0) outcast() #entry(false) #type(pro) {
+        ptr<struct<MergeRec>> %_struct_0_0 = local.alloc(type=struct<MergeRec>);
+        ptr.store(ptr.field(%_struct_0_0, field=tag), %sel_0);
+        ptr<struct<MergeRec>> %record_0 = %_struct_0_0;
+        ptr<struct<MergeRec>> %_struct_1_0 = local.alloc(type=struct<MergeRec>);
+        bool %__inline_0_returned_0 = false;
+        ptr.copy(%_struct_1_0, %record_0);
+        bool %__inline_0_returned_1 = true;
+        ptr<struct<MergeRec>> %out_0 = %_struct_1_0;
+        ptr.store(ptr.field(%out_0, field=tag), 5);
+        int64_t %_test_result_0 = ptr.load(ptr.field(%out_0, field=tag));
+        return;
+    }
+}

@@ -67,12 +67,17 @@ class StructParserMixin:
             return root, steps + (("index", ""),)
         return None
 
-    def _record_alloc(self, var: ir.Var) -> None:
-        """Record a fresh local allocation as a reference root."""
+    def _record_alloc(self, var: ir.Var, *, owner_scope=None) -> None:
+        """Record a fresh local allocation as a reference root.
+
+        ``owner_scope`` overrides the current scope for inline helper result slots.
+        """
         if not self._is_logical_reference_type(getattr(var, "type", None)):
             return
         self._ref_path_of_var[var.name] = (var, ())
-        self._alloc_scope[id(var)] = self.scope_manager.current_scope
+        self._alloc_scope[id(var)] = (
+            owner_scope if owner_scope is not None else self.scope_manager.current_scope
+        )
 
     def _register_ref_binding(self, target: ir.Var, value: Any, span: ir.Span) -> None:
         """Record the reference path a newly bound name denotes."""

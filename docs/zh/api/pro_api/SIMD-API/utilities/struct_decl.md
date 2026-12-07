@@ -51,7 +51,7 @@ pypto_pro.language.Array[size, type]是注解辅助类型。size是正编译期�
 - 嵌套结构体必须先于使用它的类声明，因此注册顺序就是合法的定义顺序。
 - 同名重复注册且布局不同会被拒绝。
 - 实例字段可读写（rec.tag = 7、rec.flags[0] = 1）。实例是存储引用：alias = rec引用同一份存储；需要独立副本时使用[pypto_pro.language.copy](./copy.md)。
-- 引用不得逃逸实例创建所在的作用域；跨分支的fresh-storage合流会被拒绝。
+- 引用不得逃逸实例创建所在的作用域；跨分支的fresh-storage合流会被拒绝。inline helper返回实例时按值返回：每次return都会把结果拷贝到调用方持有的独立存储。
 
 ## 返回值说明
 

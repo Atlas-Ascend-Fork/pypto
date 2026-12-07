@@ -29,6 +29,14 @@ from ..._errors import (
 from ._tuple_type_registry import TupleTypeKind
 
 
+class _InlineReturnAssign(ast.Assign):
+    """Parser-private assignment standing for one inline helper return.
+
+    The inline-return lowerer creates it and marks the synthetic fall-through
+    return through the instance's ``fallback`` attribute.
+    """
+
+
 class AssignmentParserMixin:
     """Mixin containing assignment parsing methods for ``ASTParser``."""
 
@@ -148,6 +156,10 @@ class AssignmentParserMixin:
         span = self.span_tracker.get_span(stmt)
         self.current_target_name = var_name
         value_expr = self.parse_expression(stmt.value, nested=False)
+        # A synthetic helper-return assignment is the single place its value is
+        # parsed; an aggregate return is copied by value instead of bound here.
+        if isinstance(stmt, _InlineReturnAssign) and self._lower_inline_return(value_expr, stmt, span):
+            return
         if value_expr is None:
             raise InvalidOperation(
                 f"Cannot assign void function result to '{var_name}'",

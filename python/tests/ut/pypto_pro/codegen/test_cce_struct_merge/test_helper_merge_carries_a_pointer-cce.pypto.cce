@@ -20,23 +20,24 @@ __aicore__ inline void cce_helper_merge_kernel_impl_vector(__gm__ int64_t* out_0
     CceMergeRec (*_array_0_0)[4] = &_array_0_0_storage;
     (*_array_0_0)[0].tag = 1;
     (*_array_0_0)[1].tag = 2;
-    CceMergeRec *__inline_0_return_val_4;
+    CceMergeRec _struct_1_0_storage;
+    CceMergeRec *_struct_1_0 = &_struct_1_0_storage;
 
     while (true) {
         auto __inline_0_returned_0 = false;
         auto _expr_tmp_2_0 = (sel_0 > 0);
         if (_expr_tmp_2_0) {
+            (*(_struct_1_0)) = (*_array_0_0)[1];
             auto __inline_0_returned_1 = true;
-            __inline_0_return_val_4 = (&(*_array_0_0)[1]);
             break;
         } else {
         }
+        (*(_struct_1_0)) = (*_array_0_0)[0];
         auto __inline_0_returned_2 = true;
-        __inline_0_return_val_4 = (&(*_array_0_0)[0]);
         break;
     }
-    __inline_0_return_val_4->tag = 5;
-    auto __pypto_load_0 = __inline_0_return_val_4->tag;
+    _struct_1_0->tag = 5;
+    auto __pypto_load_0 = _struct_1_0->tag;
     auto _expr_tmp_3_0 = __pypto_load_0;
     *((__gm__ int64_t*)out_0_ptr + 0) = _expr_tmp_3_0;
     *((__gm__ int64_t*)out_0_ptr + 1) = sel_0;

@@ -150,6 +150,15 @@ def validate_single_tail_return(func_def: ast.FunctionDef, context: str) -> tupl
     return None
 
 
+def _has_current_loop_jump(node: ast.AST) -> bool:
+    """True when *node* breaks or continues the enclosing loop."""
+    if isinstance(node, (ast.For, ast.While, ast.AsyncFor)):
+        return False
+    if isinstance(node, (ast.Break, ast.Continue)):
+        return True
+    return any(_has_current_loop_jump(child) for child in ast.iter_child_nodes(node))
+
+
 class ControlFlowParserMixin:
     """Mixin containing loop, branch, with-scope, and return parsing."""
 
@@ -372,14 +381,7 @@ class ControlFlowParserMixin:
         if break_index is None:
             return False
 
-        def has_current_loop_jump(node: ast.AST) -> bool:
-            if isinstance(node, (ast.For, ast.While, ast.AsyncFor)):
-                return False
-            if isinstance(node, (ast.Break, ast.Continue)):
-                return True
-            return any(has_current_loop_jump(child) for child in ast.iter_child_nodes(node))
-
-        return not any(has_current_loop_jump(statement) for statement in statements[:break_index])
+        return not any(_has_current_loop_jump(statement) for statement in statements[:break_index])
 
     def _validate_loop_orelse(self, stmt: ast.For | ast.While) -> None:
         if stmt.orelse:

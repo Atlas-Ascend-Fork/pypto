@@ -37,7 +37,7 @@ pypto_pro.language.struct_array(
 ## Constraints
 
 - Assigning one slot reference to another aliases the same storage; use pypto_pro.language.copy when an independent copy of the aggregate is required.
-- Re-binding a slot reference across if/else, loops, or helper returns is supported only when both sides reference the same storage root. Constructing a new struct on each path (fresh-storage merge) is rejected at compile time.
+- An inline helper returning a struct array returns it by value: each return copies the result into caller-owned storage, so the caller gets an independent copy. Re-binding a slot reference across if/else or loops is supported only when both sides reference the same storage root. Constructing a new struct on each path (fresh-storage merge) is rejected at compile time.
 - Arrays must not contain pointer fields; an array containing a pointer field cannot be copied.
 - When accessing an element of a struct array or a one-dimensional array field through a subscript, the subscript must be within the valid index range of the corresponding array.
 

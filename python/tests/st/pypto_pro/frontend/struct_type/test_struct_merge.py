@@ -9,7 +9,7 @@
 # See LICENSE in the root of the software repository for the full text of the License.
 # -----------------------------------------------------------------------------------------------------------
 
-"""Device ST for normalized logical reference merges (if, loop, helper)."""
+"""Device ST for normalized logical reference merges (if, loop, helper returns)."""
 
 from __future__ import annotations
 
@@ -93,15 +93,18 @@ def st_break_merge_kernel(out: pl.Tensor[[2], pl.DT_INT64]):
 
 
 @pl.jit()
-def st_helper_merge_kernel(out: pl.Tensor[[2], pl.DT_INT64], sel: pl.DT_INT64):
+def st_helper_merge_kernel(out: pl.Tensor[[4], pl.DT_INT64], sel: pl.DT_INT64):
     with pl.section_vector():
         arr = pl.array(4, type=StMergeRec)
         arr[0].tag = 1
         arr[1].tag = 2
         ref = st_pick(arr, sel)
+        picked = ref.tag
         ref.tag = 5
         out[0] = arr[0].tag
         out[1] = arr[1].tag
+        out[2] = picked
+        out[3] = ref.tag
 
 
 @pytest.mark.soc("950", "960")
@@ -138,8 +141,10 @@ def test_break_merge_on_device():
 @pytest.mark.soc("950", "960")
 def test_helper_merge_on_device():
     _require_npu()
-    for sel, expected in ((1, [1, 5]), (0, [5, 2])):
-        out = torch.zeros(2, device=ST_DEVICE, dtype=torch.int64)
+    # st_pick returns by value: the selected element is copied, writes through the
+    # result do not touch arr, and the copy keeps the selected value.
+    for sel, expected in ((1, [1, 2, 2, 5]), (0, [1, 2, 1, 5])):
+        out = torch.zeros(4, device=ST_DEVICE, dtype=torch.int64)
         st_helper_merge_kernel(out, sel)
         torch.npu.synchronize()
         want = torch.tensor(expected, device=ST_DEVICE, dtype=torch.int64)

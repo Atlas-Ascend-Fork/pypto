@@ -12,7 +12,7 @@
 from pathlib import Path
 
 from pypto_pro import ir
-from pypto_pro._errors import InvalidOperation, NotSupported
+from pypto_pro._errors import InvalidOperation, InvalidType, NotSupported
 import pypto_pro.language as pl
 import pytest
 from test_common import assert_ir_matches_dump
@@ -36,6 +36,16 @@ def _expect_parse_error(kernel, error_type):
     span = exc_info.value.span
     assert span is not None and span["line"] > 0
     return exc_info.value
+
+
+def _assert_caller_owned_result(func, alloc_type):
+    """Assert the result slot precedes the inline body and ptr.copy fills it inside."""
+    lines = str(func).splitlines()
+    body = next(i for i, line in enumerate(lines) if "__inline_" in line)
+    allocs = [i for i, line in enumerate(lines[:body]) if f"local.alloc(type={alloc_type})" in line]
+    assert allocs, "helper result slot is not allocated before the inline body"
+    slot = lines[allocs[-1]].split("%")[1].split(" ")[0]
+    assert any(f"ptr.copy(%{slot}," in line for line in lines[body:])
 
 
 @pl.struct
@@ -229,6 +239,24 @@ def test_helper_caller_owned_reference():
     assert_ir_matches_dump(_parse_program(kernel_helper_ref), _GOLDEN_DIR / "helper_ref.pypto")
 
 
+def test_helper_two_caller_owned_refs():
+    def pick(sel, first, second):
+        if sel > 0:
+            return first[0]
+        return second[0]
+
+    @pl.jit(auto_mutex=False)
+    def kernel(sel: pl.DT_INT64):
+        first = pl.array(2, type=MergeRec)
+        second = pl.array(2, type=MergeRec)
+        ref = pick(sel, first, second)
+        ref.tag = 5
+        _test_result = ref.tag
+
+    program, _ = _parse(kernel)
+    assert_ir_matches_dump(program, _GOLDEN_DIR / "helper_ref_two_roots.pypto")
+
+
 def test_merge_ir_round_trips():
     program, _func = _parse(kernel_if_select)
     text = str(program)
@@ -312,8 +340,8 @@ def test_err_tuple_held_reference():
     assert "value tuple" in str(error)
 
 
-def test_err_fresh_struct_helper_return_merge():
-    """A helper returning a freshly constructed struct from two exits is a different-root merge."""
+def test_helper_fresh_struct_returns_by_value():
+    """A helper returning fresh structs from several exits copies into one caller-owned slot."""
 
     def pick(sel, base):
         if sel > 0:
@@ -325,12 +353,13 @@ def test_err_fresh_struct_helper_return_merge():
         record = pick(sel, 1)
         _test_result = record.tag
 
-    error = _expect_parse_error(kernel, InvalidOperation)
-    assert "same allocation root" in str(error)
+    program, func = _parse(kernel)
+    _assert_caller_owned_result(func, "struct<MergeRec>")
+    assert_ir_matches_dump(program, _GOLDEN_DIR / "helper_fresh_return.pypto")
 
 
-def test_err_helper_shared_fresh_struct_escapes_loop_scope():
-    """A helper returning one fresh struct from both exits must not leak its storage."""
+def test_helper_local_struct_returns_by_value():
+    """A helper-local struct returned from both exits is copied into the caller-owned slot."""
 
     def pick(sel):
         record = MergeRec()
@@ -344,8 +373,242 @@ def test_err_helper_shared_fresh_struct_escapes_loop_scope():
         record = pick(sel)
         _test_result = record.tag
 
-    error = _expect_parse_error(kernel, NotSupported)
-    assert "escapes the scope" in str(error)
+    program, func = _parse(kernel)
+    _assert_caller_owned_result(func, "struct<MergeRec>")
+    assert_ir_matches_dump(program, _GOLDEN_DIR / "helper_local_return.pypto")
+
+
+def test_helper_local_array_element_returns_by_value():
+    """A struct element of helper-local array storage is copied into the caller slot."""
+
+    def first():
+        arr = pl.array(4, type=MergeRec)
+        arr[0].tag = 1
+        return arr[0]
+
+    @pl.jit(auto_mutex=False)
+    def kernel(sel: pl.DT_INT64):
+        record = first()
+        record.tag = 5
+        _test_result = record.tag
+
+    program, func = _parse(kernel)
+    _assert_caller_owned_result(func, "struct<MergeRec>")
+    assert_ir_matches_dump(program, _GOLDEN_DIR / "helper_local_array_element.pypto")
+
+
+def test_helper_local_array_returns_by_value():
+    """Whole helper-local aggregate array storage is copied into the caller slot."""
+
+    def make():
+        arr = pl.array(4, type=MergeRec)
+        arr[0].tag = 1
+        return arr
+
+    @pl.jit(auto_mutex=False)
+    def kernel(sel: pl.DT_INT64):
+        arr = make()
+        _test_result = arr[0].tag
+
+    program, func = _parse(kernel)
+    _assert_caller_owned_result(func, "array<struct<MergeRec>, 4>")
+    assert_ir_matches_dump(program, _GOLDEN_DIR / "helper_local_array.pypto")
+
+
+def test_helper_constructor_returns_by_value():
+    """An aggregate return constructor is copied into one caller-owned result slot."""
+
+    def make(sel):
+        return MergeRec(tag=sel)
+
+    @pl.jit(auto_mutex=False)
+    def kernel(sel: pl.DT_INT64):
+        record = make(sel)
+        _test_result = record.tag
+
+    program, func = _parse(kernel)
+    _assert_caller_owned_result(func, "struct<MergeRec>")
+    assert str(func).count("ptr.copy(") == 1
+    assert_ir_matches_dump(program, _GOLDEN_DIR / "helper_ctor_return.pypto")
+
+
+def test_helper_argument_returns_by_value():
+    """Returning a parameter copies the referenced value into the caller-owned slot."""
+
+    def identity(a):
+        return a
+
+    @pl.jit(auto_mutex=False)
+    def kernel(sel: pl.DT_INT64):
+        record = MergeRec(tag=sel)
+        out = identity(record)
+        out.tag = 5
+        _test_result = out.tag
+
+    program, _ = _parse(kernel)
+    assert_ir_matches_dump(program, _GOLDEN_DIR / "helper_arg_return.pypto")
+
+
+def test_helper_nested_field_returns_by_value():
+    """Returning a nested field copies that field into a caller-owned slot."""
+
+    def left_of(outer):
+        return outer.left
+
+    @pl.jit(auto_mutex=False)
+    def kernel(sel: pl.DT_INT64):
+        outer = MergeOuter(
+            left=MergeChild(x=1),
+            right=MergeChild(x=2),
+            children=[MergeChild(x=3), MergeChild(x=4)],
+        )
+        child = left_of(outer)
+        child.x = 5
+        _test_result = child.x
+
+    program, func = _parse(kernel)
+    _assert_caller_owned_result(func, "struct<MergeChild>")
+    assert_ir_matches_dump(program, _GOLDEN_DIR / "helper_field_return.pypto")
+
+
+def test_helper_array_element_returns_by_value():
+    """Returning an array element copies it into a caller-owned slot."""
+
+    def element_of(arr, i):
+        return arr[i]
+
+    @pl.jit(auto_mutex=False)
+    def kernel(sel: pl.DT_INT64):
+        arr = pl.array(4, type=MergeRec)
+        arr[0].tag = 1
+        record = element_of(arr, sel)
+        record.tag = 5
+        _test_result = record.tag
+
+    program, func = _parse(kernel)
+    _assert_caller_owned_result(func, "struct<MergeRec>")
+    assert_ir_matches_dump(program, _GOLDEN_DIR / "helper_element_return.pypto")
+
+
+def test_helper_nested_helper_returns_by_value():
+    """A helper returning another aggregate-returning helper's slot lowers by value at both levels."""
+
+    def make(sel):
+        return MergeRec(tag=sel)
+
+    def outer(sel):
+        return make(sel)
+
+    @pl.jit(auto_mutex=False)
+    def kernel(sel: pl.DT_INT64):
+        record = outer(sel)
+        _test_result = record.tag
+
+    program, func = _parse(kernel)
+    _assert_caller_owned_result(func, "struct<MergeRec>")
+    assert str(func).count("ptr.copy(") == 2
+    assert_ir_matches_dump(program, _GOLDEN_DIR / "helper_nested_helper.pypto")
+
+
+def test_helper_call_in_if_branch_owns_block_slot():
+    """The result slot of a helper called in an if branch lives in that branch."""
+
+    def make(sel):
+        return MergeRec(tag=sel)
+
+    @pl.jit(auto_mutex=False)
+    def kernel(sel: pl.DT_INT64):
+        if sel > 0:
+            record = make(sel)
+            _test_result = record.tag
+
+    program, func = _parse(kernel)
+    lines = str(func).splitlines()
+    branch = next(i for i, line in enumerate(lines) if "if %" in line)
+    slot = next(i for i, line in enumerate(lines) if "local.alloc(type=struct<MergeRec>)" in line)
+    assert slot > branch
+    assert_ir_matches_dump(program, _GOLDEN_DIR / "helper_call_in_if.pypto")
+
+
+def test_helper_call_in_loop_body_owns_block_slot():
+    """The result slot of a helper called in a loop body lives in that body."""
+
+    def make(sel):
+        return MergeRec(tag=sel)
+
+    @pl.jit(auto_mutex=False)
+    def kernel(sel: pl.DT_INT64):
+        for _i in pl.range(0, 2):
+            record = make(sel)
+            _test_result = record.tag
+
+    program, func = _parse(kernel)
+    lines = str(func).splitlines()
+    loop = next(i for i, line in enumerate(lines) if "for %" in line)
+    slot = next(i for i, line in enumerate(lines) if "local.alloc(type=struct<MergeRec>)" in line)
+    assert slot > loop
+    assert_ir_matches_dump(program, _GOLDEN_DIR / "helper_call_in_loop.pypto")
+
+
+def test_err_helper_missing_return_path():
+    """A helper that may fall through without returning an aggregate is rejected."""
+
+    def pick(sel, base):
+        if sel > 0:
+            return MergeRec(tag=base)
+
+    @pl.jit(auto_mutex=False)
+    def kernel(sel: pl.DT_INT64):
+        record = pick(sel, 1)
+        _test_result = record.tag
+
+    error = _expect_parse_error(kernel, InvalidOperation)
+    assert "may fall through" in str(error)
+
+
+def test_err_helper_mixed_aggregate_then_scalar_returns():
+    def pick(sel, base):
+        if sel > 0:
+            return MergeRec(tag=base)
+        return base
+
+    @pl.jit(auto_mutex=False)
+    def kernel(sel: pl.DT_INT64):
+        value = pick(sel, 1)
+        _test_result = value.tag
+
+    error = _expect_parse_error(kernel, InvalidType)
+    assert "non-aggregate" in str(error)
+
+
+def test_err_helper_scalar_then_aggregate_returns():
+    def pick(sel, base):
+        if sel > 0:
+            return base
+        return MergeRec(tag=base)
+
+    @pl.jit(auto_mutex=False)
+    def kernel(sel: pl.DT_INT64):
+        value = pick(sel, 1)
+        _test_result = value.tag
+
+    error = _expect_parse_error(kernel, InvalidType)
+    assert "Cannot mix aggregate" in str(error)
+
+
+def test_err_helper_inconsistent_aggregate_returns():
+    def pick(sel, base):
+        if sel > 0:
+            return MergeRec(tag=base)
+        return MergeChild(x=base)
+
+    @pl.jit(auto_mutex=False)
+    def kernel(sel: pl.DT_INT64):
+        value = pick(sel, 1)
+        _test_result = value.tag
+
+    error = _expect_parse_error(kernel, InvalidType)
+    assert "expects type" in str(error)
 
 
 def test_err_struct_in_returned_tuple():
@@ -491,9 +754,10 @@ def test_post_if_merge_ir_round_trips():
     assert ir.text_dump(ir.text_load_program(text)) == text
 
 
-def test_loop_carried_helper_post_if_merge_keeps_pointer_reference():
-    program, _ = _parse(kernel_loop_carry_helper_post_if)
-    assert_ir_matches_dump(program, _GOLDEN_DIR / "loop_carry_helper_post_if.pypto")
+def test_err_loop_carried_helper_result_escapes_block():
+    """A helper result slot is allocated in the loop body; carrying it out is rejected."""
+    error = _expect_parse_error(kernel_loop_carry_helper_post_if, InvalidOperation)
+    assert "same allocation root" in str(error)
 
 
 def test_loop_carried_nested_loop_post_if_merge_keeps_pointer_reference():

@@ -36,7 +36,7 @@ pypto_pro.language.struct(
 
 - A scalar field must be written before it is read. After an if/else, only a field written on every path counts as initialized; around a loop, only a field written before the loop (or written on every iteration of a constant non-empty loop) is readable. Reading an uninitialized field is diagnosed at compile time; the check follows direct fields of a local struct, including references merged across branches, loops, and helper returns. Reads of nested struct fields are not diagnosed, and array elements do not participate in the field-level check (see the array documentation).
 - A struct cannot be initialized from a tuple or another struct. Assigning one struct variable to another aliases the same storage; use pypto_pro.language.copy when an independent copy is required.
-- Re-binding a struct variable across if/else, loops, or helper returns is supported only when both sides reference the same storage root. Constructing a new struct on each path (fresh-storage merge) is rejected at compile time.
+- An inline helper returning a struct returns it by value: each return copies the result into caller-owned storage, so the caller gets an independent copy. Re-binding a struct variable across if/else or loops is supported only when both sides reference the same storage root. Constructing a new struct on each path (fresh-storage merge) is rejected at compile time.
 - Structs must not contain pointer fields; a struct containing a pointer field cannot be copied.
 - When accessing elements of a one-dimensional array field by subscript, the subscript must be within the valid index range of that field.
 

@@ -272,6 +272,8 @@ class ASTParser(
         # Immutable source templates for Python functions expanded at their call sites.
         self.inline_func_cache: dict[int, Any] = {}
         self.inline_call_stack: list[int] = []
+        # Per-expansion return-lowering state, innermost last.
+        self._inline_return_states: list[Any] = []
         self.inline_counter: int = 0
         self.vf_func_cache: dict[tuple, ir.Function] = {}
         self.vf_call_stack: list[int] = []

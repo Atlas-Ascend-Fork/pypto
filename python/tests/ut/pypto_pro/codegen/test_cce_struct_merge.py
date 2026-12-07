@@ -12,7 +12,9 @@
 
 A reference merged across control flow is a pointer-typed SSA value; codegen
 materializes it as a C++ pointer that holds the address of the selected local
-storage. Unmerged references stay structured storage paths.
+storage. Unmerged references stay structured storage paths. An inlined helper
+that returns an aggregate gets caller-owned storage, so the call result points
+at a copy rather than at the returned reference.
 """
 
 from __future__ import annotations
@@ -38,6 +40,10 @@ def cce_pick(arr, sel):
     if sel > 0:
         return arr[1]
     return arr[0]
+
+
+def cce_make_point(x):
+    return CceMergeRec(tag=x)
 
 
 @pl.jit(auto_mutex=False)
@@ -80,6 +86,14 @@ def cce_helper_merge_kernel(out: pl.Tensor[[2], pl.DT_INT64], sel: pl.DT_INT64):
         out[1] = sel
 
 
+@pl.jit(auto_mutex=False)
+def cce_ctor_return_kernel(out: pl.Tensor[[2], pl.DT_INT64], x: pl.DT_INT64):
+    with pl.section_vector():
+        rec = cce_make_point(x)
+        out[0] = rec.tag
+        out[1] = x
+
+
 def test_if_merge_materializes_a_pointer(assert_golden):
     assert_golden(_compile_to_cce(cce_if_merge_kernel), "cce")
 
@@ -89,7 +103,13 @@ def test_loop_merge_carries_a_pointer(assert_golden):
 
 
 def test_helper_merge_carries_a_pointer(assert_golden):
+    """An aggregate helper return is copied into caller-owned storage."""
     assert_golden(_compile_to_cce(cce_helper_merge_kernel), "cce")
+
+
+def test_ctor_return_initializes_the_caller_slot(assert_golden):
+    """A constructor return initializes a caller-owned slot before the helper body."""
+    assert_golden(_compile_to_cce(cce_ctor_return_kernel), "cce")
 
 
 @pl.jit(auto_mutex=False)
