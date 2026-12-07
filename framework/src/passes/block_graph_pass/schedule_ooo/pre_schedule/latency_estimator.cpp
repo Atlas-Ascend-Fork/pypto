@@ -48,7 +48,8 @@ Status LatencyEstimator::FreeBuffer(Operation* op)
             if (spillblockMemIds.find(memId) == spillblockMemIds.end()) {
                 state_.localMemoryCurrentSize[state_.localBufferMap[memId]->memType] += freeMemSize;
                 APASS_LOG_DEBUG_F(
-                    Elements::Operation, "FreeBuffer memType: %d, currentSize %ld, memId: %d, freeMemSize: %lu.",
+                    Elements::Operation,
+                    "FreeBuffer memType: %d, currentSize %ld bytes, memId: %d, freeMemSize %lu bytes.",
                     state_.localBufferMap[memId]->memType,
                     static_cast<long>(state_.localMemoryCurrentSize[state_.localBufferMap[memId]->memType]), memId,
                     static_cast<unsigned long>(freeMemSize));
@@ -61,8 +62,8 @@ Status LatencyEstimator::FreeBuffer(Operation* op)
                     state_.localMemSize[state_.localBufferMap[memId]->memType] ||
                 state_.localMemoryCurrentSize[state_.localBufferMap[memId]->memType] < 0) {
                 APASS_LOG_ERROR_F(
-                    Elements::Tensor, "Free tensor [%d] failed: currentSize=%ld B, valid range=[0, %ld] B.", memId,
-                    static_cast<long>(state_.localMemoryCurrentSize[state_.localBufferMap[memId]->memType]),
+                    Elements::Tensor, "Free tensor [%d] failed: currentSize=%ld bytes, valid range=[0, %ld] bytes.",
+                    memId, static_cast<long>(state_.localMemoryCurrentSize[state_.localBufferMap[memId]->memType]),
                     static_cast<long>(state_.localMemSize[state_.localBufferMap[memId]->memType]));
                 return FAILED;
             }
@@ -142,13 +143,13 @@ Status LatencyEstimator::ExecuteAllocIssue(uint64_t& commitCnt, MemoryType memTy
         if (state_.localMemoryCurrentSize[memType] >= static_cast<long int>(needMemSize)) {
             APASS_LOG_DEBUG_F(Elements::Operation, "ALLOCATE: %s.", state_.GetOpInfo(op).c_str());
             state_.localMemoryCurrentSize[memType] -= needMemSize;
-            APASS_LOG_DEBUG_F(Elements::Operation, "ExecuteAllocIssue memType: %d, currentSize %ld, memId: %d.",
+            APASS_LOG_DEBUG_F(Elements::Operation, "ExecuteAllocIssue memType: %d, currentSize %ld bytes, memId: %d.",
                               memType, static_cast<long>(state_.localMemoryCurrentSize[memType]), memId);
             if (state_.localMemoryCurrentSize[memType] > state_.localMemSize[memType] ||
                 state_.localMemoryCurrentSize[memType] < 0) {
                 APASS_LOG_ERROR_F(Elements::Tensor,
-                                  "Allocate Tensor[%d] failed: memType=%d, currentSize=%ld B, valid range=[0, "
-                                  "%ld] B.",
+                                  "Allocate Tensor[%d] failed: memType=%d, currentSize=%ld bytes, valid range=[0, "
+                                  "%ld] bytes.",
                                   state_.GetInOutOperandCached(op)[0]->GetMagic(), memType,
                                   static_cast<long>(state_.localMemoryCurrentSize[memType]),
                                   static_cast<long>(state_.localMemSize[memType]));
@@ -228,7 +229,7 @@ Status LatencyEstimator::SpillOnBlock()
                           static_cast<long>(state_.localMemSize[spillMemType]));
         return FAILED;
     }
-    APASS_LOG_DEBUG_F(Elements::Operation, "SpillOnBlock freeBuffer memType: %d, memId: %d, freeMemSize: %lu.",
+    APASS_LOG_DEBUG_F(Elements::Operation, "SpillOnBlock freeBuffer memType: %d, memId: %d, freeMemSize: %lu bytes.",
                       spillMemType, state_.GetInOutOperandCached(op)[0]->memoryrange.memId,
                       static_cast<unsigned long>(needMemSize));
     return SUCCESS;

@@ -219,8 +219,19 @@ TEST_F(TestGenerateMoveOpChecker, PreCheck_ViewOp_ConsumerNotSupportDDR)
     }
 }
 
+/*
+ViewOp_ConvertPathInvalid
+t1{16,16} -> VIEW -> t2{16,16}(DDR) -> CONVERT(L1->L0A) -> t2{16,16}(DDR)
+Temporarily set OP_CONVERT inputsMemType to {MEM_UB} so CheckViewOutTensorMemType
+reaches the convert path check. The first hop of the convert path is not DDR, so the
+check reports the invalid convert path and PreCheck fails.
+*/
 TEST_F(TestGenerateMoveOpChecker, ViewOp_ConvertPathInvalid)
 {
+    auto& convertInputsMemType = const_cast<std::vector<MemoryType>&>(
+        OpcodeManager::Inst().GetInputsMemType(Opcode::OP_CONVERT));
+    convertInputsMemType = {MemoryType::MEM_UB};
+
     auto currFunctionPtr = std::make_shared<Function>(Program::GetInstance(), "TestViewConvertPathInvalid",
                                                       "TestViewConvertPathInvalid", nullptr);
     EXPECT_TRUE(currFunctionPtr != nullptr);
@@ -247,11 +258,13 @@ TEST_F(TestGenerateMoveOpChecker, ViewOp_ConvertPathInvalid)
     currFunctionPtr->outCasts_.push_back(t2Tensor);
 
     GenerateMoveOp generateMoveOp;
-    Status preCheckStatus = FAILED;
+    Status preCheckStatus = generateMoveOp.PreCheck(*currFunctionPtr);
     auto convertAttrPtr = dynamic_cast<ConvertOpAttribute*>(convertOp.GetOpAttribute().get());
     ASSERT_NE(convertAttrPtr, nullptr);
     EXPECT_NE(convertAttrPtr->GetConvertPath().first, MemoryType::MEM_DEVICE_DDR);
     EXPECT_EQ(preCheckStatus, FAILED);
+
+    convertInputsMemType.clear();
 }
 
 /*

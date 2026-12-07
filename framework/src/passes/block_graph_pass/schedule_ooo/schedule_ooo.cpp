@@ -47,13 +47,14 @@ std::string GetOpInfo(Operation* op)
 // task 划分与核间调度的最终结果：核绑定、起止时间、task 间依赖，以及每个 task 内的 op 明细
 static void DumpTaskGraph(const TaskGraph& taskGraph)
 {
-    APASS_LOG_DEBUG_F(Elements::Operation, "============>OoO task schedule result: %zu tasks, makespan %d.",
+    APASS_LOG_DEBUG_F(Elements::Operation, "============>OoO task schedule result: %zu tasks, makespan %d cycles.",
                       taskGraph.tasks.size(), taskGraph.makespan);
     for (size_t i = 0; i < taskGraph.tasks.size(); i++) {
         const auto& t = taskGraph.tasks[i];
         APASS_LOG_DEBUG_F(Elements::Operation,
-                          "task[%zu] idx %d on %s: startTime %d - %d, latency %d, ops %zu, inTasks %s, outTasks %s.", i,
-                          t.idx, TargetCoreTypeToString(t.targetCoreType).c_str(), t.startTime, t.endTime, t.latency,
+                          "task[%zu] idx %d on %s: startTime %d - %d cycles, latency %d cycles, ops %zu, inTasks %s, "
+                          "outTasks %s.",
+                          i, t.idx, TargetCoreTypeToString(t.targetCoreType).c_str(), t.startTime, t.endTime, t.latency,
                           t.opList_.size(), IntVecToStr(t.inTasks).c_str(), IntVecToStr(t.outTasks).c_str());
         for (size_t j = 0; j < t.opList_.size(); j++) {
             APASS_LOG_DEBUG_F(Elements::Operation, "task[%d] op[%zu]: %s", t.idx, j, GetOpInfo(t.opList_[j]).c_str());
@@ -410,7 +411,7 @@ bool OoOSchedule::ShouldEnableDualDst(TaskSplitter& splitter)
     for (const auto& [start, aiv0Tasks] : aiv0ByStart) {
         auto it = aiv1ByStart.find(start);
         if (it == aiv1ByStart.end()) {
-            APASS_LOG_INFO_F(Elements::Operation, "DualDst disabled: startTime=%d only has AIV0 tasks.", start);
+            APASS_LOG_INFO_F(Elements::Operation, "DualDst disabled: startTime=%d cycles only has AIV0 tasks.", start);
             dualDstPairs_.clear();
             dualDstOpPairs_.clear();
             return false;

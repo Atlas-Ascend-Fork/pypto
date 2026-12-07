@@ -50,7 +50,7 @@ void TaskGraph::ApplyCandidate()
         task.targetCoreType = task.targetCoreTypeCandidate;
     }
     makespan = currTime;
-    APASS_LOG_INFO_F(Elements::Operation, "Found better schedule, update makespan to %d.", makespan);
+    APASS_LOG_INFO_F(Elements::Operation, "Found better schedule, update makespan to %d cycles.", makespan);
 }
 
 // 无条件把 Candidate 字段拷贝为 final；makespan 仅作为字段完整性保留，不参与任何决策
@@ -276,7 +276,7 @@ void CoreScheduler::EFTWithInsertSchedule(TaskGraph& taskGraph, std::vector<int>
         UpdateInterval(availTime[evalCore], currentIdx, currentInterval);
     }
     taskGraph.ApplyCandidate();
-    APASS_LOG_INFO_F(Elements::Operation, "EFTWithInsertSchedule get final makespan %d.", taskGraph.makespan);
+    APASS_LOG_INFO_F(Elements::Operation, "EFTWithInsertSchedule get final makespan %d cycles.", taskGraph.makespan);
 }
 
 // 基于最早完成时间的任务排布
@@ -303,7 +303,7 @@ void CoreScheduler::EFTSchedule(TaskGraph& taskGraph, std::vector<int>& topoSeq)
         currentTime[evalCore] = taskGraph.tasks[taskId].endTimeCandidate;
     }
     taskGraph.ApplyCandidate();
-    APASS_LOG_INFO_F(Elements::Operation, "EFTSchedule get final makespan %d.", taskGraph.makespan);
+    APASS_LOG_INFO_F(Elements::Operation, "EFTSchedule get final makespan %d cycles.", taskGraph.makespan);
 }
 
 // 对所有的拓扑序执行基于最早完成时间的任务排布
@@ -669,7 +669,7 @@ void CoreScheduler::OptimalScheduleWithSearch(TaskGraph& taskGraph, bool enableS
     GapMinSchedule(taskGraph, topoSeq);
     double baselineTotalCost = CalcBaselineCost(taskGraph, n);
     int baselineMakespan = taskGraph.makespan;
-    APASS_LOG_INFO_F(Elements::Operation, "GapMin baseline: makespan=%d, total_cost=%.4f.", baselineMakespan,
+    APASS_LOG_INFO_F(Elements::Operation, "GapMin baseline: makespan=%d cycles, total_cost=%.4f.", baselineMakespan,
                      baselineTotalCost);
 
     // Step 2: in-process local-search refinement (deterministic, no external solver)
@@ -941,7 +941,7 @@ void CoreScheduler::HLFSchedule(TaskGraph& taskGraph)
     AssignDualDstCandidates(taskGraph, order);
 
     EFTWithInsertSchedule(taskGraph, order);
-    APASS_LOG_INFO_F(Elements::Operation, "HLF schedule done, makespan=%d.", taskGraph.makespan);
+    APASS_LOG_INFO_F(Elements::Operation, "HLF schedule done, makespan=%d cycles.", taskGraph.makespan);
 }
 
 // 根据节点数量，判断是否遍历所有拓扑序进行任务排布

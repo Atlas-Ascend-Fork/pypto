@@ -169,8 +169,10 @@ bool GenerateMoveOpChecker::CheckViewOutTensorMemType(const Operation& op) const
         auto convertPath = convertOpAttribute->GetConvertPath();
         if (convertPath.first != MemoryType::MEM_DEVICE_DDR) {
             APASS_LOG_ERROR_C(OperationErr::OP_PRODUCER_CONSUMER, Elements::Operation,
-                              "View op [%d] consumer %s[%d] has invalid convert path.", op.GetOpMagic(),
-                              childOp->GetOpcodeStr().c_str(), childOp->GetOpMagic());
+                              "View op [%d] consumer %s[%d] has invalid convert path %s, expected first hop "
+                              "MEM_DEVICE_DDR.",
+                              op.GetOpMagic(), childOp->GetOpcodeStr().c_str(), childOp->GetOpMagic(),
+                              MemoryTypeToString(convertPath.first).c_str());
             return false;
         }
     }
