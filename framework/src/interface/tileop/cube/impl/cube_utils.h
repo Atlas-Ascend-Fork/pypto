@@ -21,7 +21,10 @@
 
 #ifdef __NPU_ARCH__
 #if __NPU_ARCH__ == 3510
-#define PTO_NPU_ARCH_A5
+#define PTO_NPU_ARCH_3510
+#endif
+#if __NPU_ARCH__ == 9201
+#define PTO_NPU_ARCH_9201
 #endif
 #endif
 
@@ -140,7 +143,7 @@ INLINE int64_t CalNZOffset(const int64_t& srcShape0, const int64_t& srcShape1, c
 template <typename T>
 constexpr INLINE bool CheckIsB4()
 {
-#if defined PTO_NPU_ARCH_A5
+#if defined PTO_NPU_ARCH_3510
     return std::is_same<typename T::Type, float4_e2m1x2_t>::value ||
            std::is_same<typename T::Type, float4_e1m2x2_t>::value;
 #else

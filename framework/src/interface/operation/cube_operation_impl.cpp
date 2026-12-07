@@ -451,7 +451,12 @@ Status CheckCubeTiling(const Tensor& operand1, const Tensor& operand2, const Mat
         << "The alignSize is zero, please check!! alignSizeA=" << alignSizeA << ", alignSizeB=" << alignSizeB;
 
     CHECK(ExternalError::INVALID_TILE, kL0 * BytesOf(operand1.GetDataType()) % ALIGN_SIZE_32 == 0)
-        << "kL0 * sizeof(dtype) = " << kL0 * BytesOf(operand1.GetDataType()) << " bytes, must be 32-byte aligned";
+        << "kL0 * sizeof(input A dtype) = " << kL0 * BytesOf(operand1.GetDataType())
+        << " bytes, must be 32-byte aligned";
+
+    CHECK(ExternalError::INVALID_TILE, kL0 * BytesOf(operand2.GetDataType()) % ALIGN_SIZE_32 == 0)
+        << "kL0 * sizeof(weight dtype) = " << kL0 * BytesOf(operand2.GetDataType())
+        << " bytes, must be 32-byte aligned";
 
     CHECK(ExternalError::INVALID_TILE, nL0 * BytesOf(operand2.GetDataType()) % ALIGN_SIZE_32 == 0)
         << "nL0 * sizeof(dtype) = " << nL0 * BytesOf(operand2.GetDataType()) << " bytes, must be 32-byte aligned";
@@ -612,17 +617,18 @@ void CheckBiasParam(const Tensor& operand2, bool transB, const MatmulExtendParam
     }
     CheckBiasShapeParam(operand2, transB, param);
 }
-
-void CheckA5BiasParam(const Tensor& operand2, bool transB, const MatmulExtendParam& param = {})
+void Check3510And9201BiasParam(const Tensor& operand1, const Tensor& operand2, bool transB,
+                               const MatmulExtendParam& param = {})
 {
     if (param.biasTensor.GetStorage() == nullptr) {
         return;
     }
-    ASSERT(MatmulErrorCode::ERR_PARAM_INVALID, Platform::Instance().GetSoc().GetNPUArch() == NPUArch::DAV_3510)
-        << "Current check only supports bias validation for the A5 platform.";
+    ASSERT(MatmulErrorCode::ERR_PARAM_INVALID, Platform::Instance().GetSoc().GetNPUArch() == NPUArch::DAV_3510 ||
+                                                   Platform::Instance().GetSoc().GetNPUArch() == NPUArch::DAV_9201)
+        << "Current check only supports bias validation for the DAV_3510 and DAV_9201 platform.";
 
-    DataType inDtype = operand2.GetDataType();
-    static const std::unordered_map<DataType, std::unordered_set<DataType>> InputToBiasTypeMapA5 = {
+    DataType inDtype = operand1.GetDataType();
+    static const std::unordered_map<DataType, std::unordered_set<DataType>> InputToBiasTypeMap = {
         {DataType::DT_FP16, {DataType::DT_FP16, DataType::DT_FP32}},
         {DataType::DT_BF16, {DataType::DT_BF16, DataType::DT_FP32}},
         {DataType::DT_FP8E5M2, {DataType::DT_FP16, DataType::DT_BF16, DataType::DT_FP32}},
@@ -635,8 +641,8 @@ void CheckA5BiasParam(const Tensor& operand2, bool transB, const MatmulExtendPar
         {DataType::DT_INT8, {DataType::DT_INT32}},
         {DataType::DT_FP32, {DataType::DT_FP32}},
     };
-    auto it = InputToBiasTypeMapA5.find(inDtype);
-    if (it == InputToBiasTypeMapA5.end()) {
+    auto it = InputToBiasTypeMap.find(inDtype);
+    if (it == InputToBiasTypeMap.end()) {
         CHECK(ExternalError::INVALID_TYPE, false)
             << "Unsupported input dtype " << DataType2String(inDtype) << " for matmul.";
         return;
@@ -683,9 +689,10 @@ void CheckLiteNPUBiasParam(const Tensor& operand2, bool transB, const MatmulExte
     CheckBiasShapeParam(operand2, transB, param);
 }
 
-void CheckFixpipeParam(const Tensor& operand2, DataType outDtype, bool transB, const MatmulExtendParam& param = {})
+void CheckFixpipeParam(const Tensor& operand1, const Tensor& operand2, DataType outDtype, bool transB,
+                       const MatmulExtendParam& param = {})
 {
-    DataType inDtype = operand2.GetDataType();
+    DataType inDtype = operand1.GetDataType();
     bool isFixpipeSupport = (outDtype == DataType::DT_FP16 && inDtype == DataType::DT_INT8) ||
                             outDtype == DataType::DT_INT8;
     if (param.scaleTensor.GetStorage() != nullptr) {
@@ -787,6 +794,8 @@ void CheckOperandDtype(DataType outType, const Tensor& operand1, const Tensor& o
     const DataType operand2Dtype = operand2.GetDataType();
     const bool isOperand1Fp8 = (operand1Dtype == DataType::DT_FP8E5M2 || operand1Dtype == DataType::DT_FP8E4M3);
     const bool isOperand1Fp4 = std::find(FP4_TYPES.begin(), FP4_TYPES.end(), operand1Dtype) != FP4_TYPES.end();
+    const bool isA16W8Input = (operand1Dtype == DataType::DT_FP16 || operand1Dtype == DataType::DT_BF16) &&
+                              (operand2Dtype == DataType::DT_FP8E4M3 || operand2Dtype == DataType::DT_INT8);
     CHECK(ExternalError::INVALID_TYPE,
           !isOperand1Fp8 || (operand2Dtype == DataType::DT_FP8E5M2 || operand2Dtype == DataType::DT_FP8E4M3))
         << "When operand1 is of type DT_FP8E4M3 or DT_FP8E5M2, operand2 must be DT_FP8E4M3 or DT_FP8E5M2. operand1 "
@@ -794,9 +803,10 @@ void CheckOperandDtype(DataType outType, const Tensor& operand1, const Tensor& o
         << DataType2String(operand1Dtype) << ", operand2 dataType: " << DataType2String(operand2Dtype);
 
     CHECK(ExternalError::INVALID_TYPE, (isOperand1Fp4 == false && isOperand1Fp8 == false) ||
-                                           (Platform::Instance().GetSoc().GetNPUArch() == NPUArch::DAV_3510))
+                                           (Platform::Instance().GetSoc().GetNPUArch() == NPUArch::DAV_3510) ||
+                                           (Platform::Instance().GetSoc().GetNPUArch() == NPUArch::DAV_9201))
         << "When operand1 data type is DT_FP8E5M2/E4M3 or FP4_E2M1X2/E1M2X2 or FP4_E2M1/E1M2, only DAV_3510 "
-           "architecture is supported.";
+           "and DAV_9201 architectures are supported.";
 
     CHECK(ExternalError::INVALID_FORMAT,
           (operand1Dtype != DataType::DT_FP8E5M2 && operand1Dtype != DataType::DT_FP4_E1M2X2) ||
@@ -808,7 +818,7 @@ void CheckOperandDtype(DataType outType, const Tensor& operand1, const Tensor& o
               operand2.Format() == TileOpFormat::TILEOP_ND)
         << "When operand2 data type is DT_FP8E5M2 or DT_FP4_E1M2X2, format must be ND.";
 
-    CHECK(ExternalError::INVALID_TYPE, isOperand1Fp8 || (operand1Dtype == operand2Dtype))
+    CHECK(ExternalError::INVALID_TYPE, isOperand1Fp8 || isA16W8Input || (operand1Dtype == operand2Dtype))
         << "input dataType must be consistent. operand1 dataType: " << DataType2String(operand1Dtype)
         << ", operand2 dataType: " << DataType2String(operand2Dtype);
 
@@ -878,14 +888,15 @@ Status CheckMatmulOperands(DataType outType, const Tensor& operand1, const Tenso
     // bias and scale valid check
     CheckDynValidShapeDim(param.biasTensor, "biasTensor");
     CheckDynValidShapeDim(param.scaleTensor, "scaleTensor");
-    if (Platform::Instance().GetSoc().GetNPUArch() == NPUArch::DAV_3510) {
-        CheckA5BiasParam(operand2, attrParam.transB, param);
+    if (Platform::Instance().GetSoc().GetNPUArch() == NPUArch::DAV_3510 ||
+        Platform::Instance().GetSoc().GetNPUArch() == NPUArch::DAV_9201) {
+        Check3510And9201BiasParam(operand1, operand2, attrParam.transB, param);
     } else if (IsLiteNPU(Platform::Instance().GetSoc().GetNPUArch())) {
         CheckLiteNPUBiasParam(operand2, attrParam.transB, param);
     } else {
         CheckBiasParam(operand2, attrParam.transB, param);
     }
-    CheckFixpipeParam(operand2, outType, attrParam.transB, param);
+    CheckFixpipeParam(operand1, operand2, outType, attrParam.transB, param);
     // trans mode valid check
     CheckTransModeParam(operand1.GetDataType(), param);
     MATMUL_LOGD("Finish Matmul Operand Legality Check.");

@@ -310,6 +310,13 @@ def scaled_mm(
 
 A2A3_ARCHS = ("DAV_1001", "DAV_2201")
 
+A16W8_A16S8_COMBOS = {
+    (pypto_impl.DataType.DT_FP16, pypto_impl.DataType.DT_FP8E4M3),
+    (pypto_impl.DataType.DT_BF16, pypto_impl.DataType.DT_FP8E4M3),
+    (pypto_impl.DataType.DT_FP16, pypto_impl.DataType.DT_INT8),
+    (pypto_impl.DataType.DT_BF16, pypto_impl.DataType.DT_INT8),
+}
+
 INPUT_COMBOS = {
     (pypto_impl.DataType.DT_FP16, pypto_impl.DataType.DT_FP16),
     (pypto_impl.DataType.DT_BF16, pypto_impl.DataType.DT_BF16),
@@ -320,7 +327,7 @@ INPUT_COMBOS = {
     (pypto_impl.DataType.DT_FP8E4M3, pypto_impl.DataType.DT_FP8E5M2),
     (pypto_impl.DataType.DT_FP8E4M3, pypto_impl.DataType.DT_FP8E4M3),
     (pypto_impl.DataType.DT_HF8, pypto_impl.DataType.DT_HF8),
-}
+} | A16W8_A16S8_COMBOS
 
 MX_INPUT_COMBOS = {
     (pypto_impl.DataType.DT_FP8E5M2, pypto_impl.DataType.DT_FP8E5M2),
@@ -380,6 +387,10 @@ def __is_kirin9050_arch() -> bool:
     if "soc_version" in codegen_options:
         soc_version = codegen_options["soc_version"]
     return soc_version == "Kirin9050"
+
+
+def __is_9201_arch() -> bool:
+    return pypto_impl.GetNPUArch() == "DAV_9201"
 
 
 def __validate_type(value: Any, expect_type: Type, arg_name: str = "input") -> None:
@@ -468,6 +479,23 @@ def __validate_nz_input(input_tensor1, input_tensor2) -> None:
             )
 
 
+def __validate_a16w8_a16s8_params(input1_dtype, input2_dtype, extend_params) -> None:
+    if (input1_dtype, input2_dtype) not in A16W8_A16S8_COMBOS:
+        return
+    if not __is_9201_arch():
+        raise PyptoError(
+            0xF00002,
+            ValueError(
+                "A16W8/A16S8 input combination is not supported on this platform, "
+                "only supported on DAV_9201."
+            ),
+        )
+    if __has_relu(extend_params):
+        raise PyptoError(0xF00002, ValueError("A16W8/A16S8 matmul does not support relu_type."))
+    if __has_quant_scale(extend_params):
+        raise PyptoError(0xF00002, ValueError("A16W8/A16S8 matmul does not support scale or scale_tensor."))
+
+
 def __validate_inputs(input_tensor1, input_tensor2, out_dtype, optional_param, input_combos) -> None:
     a_trans, b_trans, is_out_nz, extend_params = optional_param
     __validate_type(out_dtype, DataType, "out_dtype")
@@ -488,6 +516,7 @@ def __validate_inputs(input_tensor1, input_tensor2, out_dtype, optional_param, i
             0xF00002,
             ValueError("Input tensor with DT_HF8 is not supported on A2/A3 platforms, only supported on Ascend 950."),
         )
+    __validate_a16w8_a16s8_params(input1_dtype, input2_dtype, extend_params)
     __validate_nz_input(input_tensor1, input_tensor2)
     if (input1_dtype, input2_dtype) not in input_combos:
         raise PyptoError(
@@ -504,6 +533,12 @@ def __has_quant_scale(extend_params) -> bool:
     if extend_params is None:
         return False
     return extend_params.get('scale_tensor') is not None or extend_params.get('scale', 0.0) != 0.0
+
+
+def __has_relu(extend_params) -> bool:
+    if extend_params is None:
+        return False
+    return extend_params.get('relu_type', pypto_impl.ReLuType.NO_RELU) != pypto_impl.ReLuType.NO_RELU
 
 
 def __is_out_dtype_allowed(input_dtype, out_dtype, allowed_out) -> bool:

@@ -292,3 +292,46 @@ def test_scaled_mm_gm_accumulation():
 
     assert c.shape == [16, 32]
     assert d.shape == [16, 32]
+
+
+@npuarch("DAV_9201")
+def test_matrix_matmul_a16w8_with_bias_and_trans():
+    a = pypto.tensor((32, 16), pypto.DT_FP16, "a")
+    b = pypto.tensor((64, 32), pypto.DT_INT8, "b")
+    bias = pypto.tensor((1, 64), pypto.DT_FP16, "bias")
+
+    with pypto.function("MATMUL", a, b):
+        pypto.set_cube_tile_shapes([64, 64], [64, 64], [64, 64])
+        c = pypto.matmul(a, b, pypto.DT_FP16, a_trans=True, b_trans=True, extend_params={'bias_tensor': bias})
+
+    assert isinstance(c, pypto.tensor)
+    assert c.shape == [16, 64]
+
+
+def test_matmul_rejects_a16w8_input_on_non_9201():
+    a = pypto.tensor((16, 32), pypto.DT_FP16, "a")
+    b = pypto.tensor((32, 64), pypto.DT_INT8, "b")
+
+    with npuarch("DAV_3510"):
+        with pytest.raises(PyptoError, match=r"A16W8/A16S8 input combination is not supported on this platform"):
+            pypto.matmul(a, b, pypto.DT_FP16)
+
+
+def test_matmul_rejects_relu_for_a16w8():
+    a = pypto.tensor((16, 32), pypto.DT_FP16, "a")
+    b = pypto.tensor((32, 64), pypto.DT_INT8, "b")
+    extend_params = {'relu_type': pypto.ReLuType.RELU}
+
+    with npuarch("DAV_9201"):
+        with pytest.raises(PyptoError, match=r"A16W8/A16S8 matmul does not support relu_type"):
+            pypto.matmul(a, b, pypto.DT_FP16, extend_params=extend_params)
+
+
+def test_matmul_rejects_scale_for_a16w8():
+    a = pypto.tensor((16, 32), pypto.DT_FP16, "a")
+    b = pypto.tensor((32, 64), pypto.DT_INT8, "b")
+    extend_params = {'scale': 0.2}
+
+    with npuarch("DAV_9201"):
+        with pytest.raises(PyptoError, match=r"A16W8/A16S8 matmul does not support scale or scale_tensor"):
+            pypto.matmul(a, b, pypto.DT_FP16, extend_params=extend_params)

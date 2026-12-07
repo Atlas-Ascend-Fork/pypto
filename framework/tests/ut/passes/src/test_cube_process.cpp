@@ -2237,7 +2237,7 @@ TEST_F(ProcessAtomicTest, TestUpdateL0cDtypeRejectsUnsupportedDtypePair)
     G.AddTensor(DataType::DT_FP16, {16, 16}, "mat_a");
     auto matA = G.GetTensor("mat_a");
     matA->SetMemoryTypeBoth(MemoryType::MEM_L0A, true);
-    G.AddTensor(DataType::DT_INT8, {16, 16}, "mat_b");
+    G.AddTensor(DataType::DT_BF16, {16, 16}, "mat_b");
     auto matB = G.GetTensor("mat_b");
     matB->SetMemoryTypeBoth(MemoryType::MEM_L0B, true);
     G.AddTensor(DataType::DT_FP32, {16, 16}, "mat_c");

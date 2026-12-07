@@ -18,6 +18,8 @@
 
 #include "../cube_utils.h"
 
+// 9201 is 1C1V instead of 1C2V on 3510, so subblockId is ignored and only SingleModeVec0 is used.
+
 template <typename config, typename ubTileData, typename l0cTileData, typename FbTileTensor>
 TILEOP void TExtractL0CToUB(ubTileData& ubTile, l0cTileData& l0cTile, FbTileTensor& fixbuf, uint16_t l0cOffset0,
                             uint16_t l0cOffset1, int16_t subblockId, uint64_t scaleValue)
@@ -32,6 +34,10 @@ TILEOP void TExtractL0CToUB(ubTileData& ubTile, l0cTileData& l0cTile, FbTileTens
             uint64_t preQuantScalar = (scaleValue & ~(static_cast<uint64_t>(1) << DEQ_SCALAR_INT8OUT_SIGN_BIT)) |
                                       (static_cast<uint64_t>(isUBDtypeInt8)
                                        << DEQ_SCALAR_INT8OUT_SIGN_BIT); // 量化场景int8输出标志位设置
+#if defined(PTO_NPU_ARCH_9201)
+            pto::TEXTRACT<ubTileData, l0cTileData, pto::AccToVecMode::SingleModeVec0, relu_mode>(
+                ubTile, l0cTile, preQuantScalar, l0cOffset0, l0cOffset1);
+#else
             if (subblockId == 0) {
                 pto::TEXTRACT<ubTileData, l0cTileData, pto::AccToVecMode::SingleModeVec0, relu_mode>(
                     ubTile, l0cTile, preQuantScalar, l0cOffset0, l0cOffset1);
@@ -39,9 +45,15 @@ TILEOP void TExtractL0CToUB(ubTileData& ubTile, l0cTileData& l0cTile, FbTileTens
                 pto::TEXTRACT<ubTileData, l0cTileData, pto::AccToVecMode::SingleModeVec1, relu_mode>(
                     ubTile, l0cTile, preQuantScalar, l0cOffset0, l0cOffset1);
             }
+#endif
         } else {
             auto scaleData = CreateScaleTileData(fixbuf);
             pto::TASSIGN(scaleData, static_cast<uint64_t>(fixbuf.GetAddr()));
+#if defined(PTO_NPU_ARCH_9201)
+            pto::TEXTRACT<ubTileData, l0cTileData, decltype(scaleData), pto::AccToVecMode::SingleModeVec0,
+                          config::kReluMode == 0 ? pto::ReluPreMode::NoRelu : pto::ReluPreMode::NormalRelu>(
+                ubTile, l0cTile, scaleData, l0cOffset0, l0cOffset1);
+#else
             if (subblockId == 0) {
                 pto::TEXTRACT<ubTileData, l0cTileData, decltype(scaleData), pto::AccToVecMode::SingleModeVec0,
                               config::kReluMode == 0 ? pto::ReluPreMode::NoRelu : pto::ReluPreMode::NormalRelu>(
@@ -51,8 +63,14 @@ TILEOP void TExtractL0CToUB(ubTileData& ubTile, l0cTileData& l0cTile, FbTileTens
                               config::kReluMode == 0 ? pto::ReluPreMode::NoRelu : pto::ReluPreMode::NormalRelu>(
                     ubTile, l0cTile, scaleData, l0cOffset0, l0cOffset1);
             }
+#endif
         }
     } else {
+#if defined(PTO_NPU_ARCH_9201)
+        pto::TEXTRACT<ubTileData, l0cTileData, pto::AccToVecMode::SingleModeVec0,
+                      config::kReluMode == 0 ? pto::ReluPreMode::NoRelu : pto::ReluPreMode::NormalRelu>(
+            ubTile, l0cTile, l0cOffset0, l0cOffset1);
+#else
         if (subblockId == 0) {
             pto::TEXTRACT<ubTileData, l0cTileData, pto::AccToVecMode::SingleModeVec0,
                           config::kReluMode == 0 ? pto::ReluPreMode::NoRelu : pto::ReluPreMode::NormalRelu>(
@@ -62,6 +80,7 @@ TILEOP void TExtractL0CToUB(ubTileData& ubTile, l0cTileData& l0cTile, FbTileTens
                           config::kReluMode == 0 ? pto::ReluPreMode::NoRelu : pto::ReluPreMode::NormalRelu>(
                 ubTile, l0cTile, l0cOffset0, l0cOffset1);
         }
+#endif
     }
 }
 
@@ -78,6 +97,10 @@ TILEOP void TInsertL0CToUB(ubTileData& ubTile, l0cTileData& l0cTile, FbTileTenso
             constexpr bool sign = std::is_same<typename ubTileData::DType, int8_t>::value;
             uint64_t preQuantScalar = (scaleValue & ~(static_cast<uint64_t>(1) << DEQ_SCALAR_INT8OUT_SIGN_BIT)) |
                                       (static_cast<uint64_t>(sign) << DEQ_SCALAR_INT8OUT_SIGN_BIT);
+#if defined(PTO_NPU_ARCH_9201)
+            pto::TINSERT<ubTileData, l0cTileData, pto::AccToVecMode::SingleModeVec0, relu_mode>(
+                ubTile, l0cTile, preQuantScalar, ubOffset0, ubOffset1);
+#else
             if (subblockId == 0) {
                 pto::TINSERT<ubTileData, l0cTileData, pto::AccToVecMode::SingleModeVec0, relu_mode>(
                     ubTile, l0cTile, preQuantScalar, ubOffset0, ubOffset1);
@@ -85,9 +108,15 @@ TILEOP void TInsertL0CToUB(ubTileData& ubTile, l0cTileData& l0cTile, FbTileTenso
                 pto::TINSERT<ubTileData, l0cTileData, pto::AccToVecMode::SingleModeVec1, relu_mode>(
                     ubTile, l0cTile, preQuantScalar, ubOffset0, ubOffset1);
             }
+#endif
         } else {
             auto scaleData = CreateScaleTileData(fixbuf);
             pto::TASSIGN(scaleData, static_cast<uint64_t>(fixbuf.GetAddr()));
+#if defined(PTO_NPU_ARCH_9201)
+            pto::TINSERT<ubTileData, l0cTileData, decltype(scaleData), pto::AccToVecMode::SingleModeVec0,
+                         config::kReluMode == 0 ? pto::ReluPreMode::NoRelu : pto::ReluPreMode::NormalRelu>(
+                ubTile, l0cTile, scaleData, ubOffset0, ubOffset1);
+#else
             if (subblockId == 0) {
                 pto::TINSERT<ubTileData, l0cTileData, decltype(scaleData), pto::AccToVecMode::SingleModeVec0,
                              config::kReluMode == 0 ? pto::ReluPreMode::NoRelu : pto::ReluPreMode::NormalRelu>(
@@ -97,8 +126,14 @@ TILEOP void TInsertL0CToUB(ubTileData& ubTile, l0cTileData& l0cTile, FbTileTenso
                              config::kReluMode == 0 ? pto::ReluPreMode::NoRelu : pto::ReluPreMode::NormalRelu>(
                     ubTile, l0cTile, scaleData, ubOffset0, ubOffset1);
             }
+#endif
         }
     } else {
+#if defined(PTO_NPU_ARCH_9201)
+        pto::TINSERT<ubTileData, l0cTileData, pto::AccToVecMode::SingleModeVec0,
+                     config::kReluMode == 0 ? pto::ReluPreMode::NoRelu : pto::ReluPreMode::NormalRelu>(
+            ubTile, l0cTile, ubOffset0, ubOffset1);
+#else
         if (subblockId == 0) {
             pto::TINSERT<ubTileData, l0cTileData, pto::AccToVecMode::SingleModeVec0,
                          config::kReluMode == 0 ? pto::ReluPreMode::NoRelu : pto::ReluPreMode::NormalRelu>(
@@ -108,6 +143,7 @@ TILEOP void TInsertL0CToUB(ubTileData& ubTile, l0cTileData& l0cTile, FbTileTenso
                          config::kReluMode == 0 ? pto::ReluPreMode::NoRelu : pto::ReluPreMode::NormalRelu>(
                 ubTile, l0cTile, ubOffset0, ubOffset1);
         }
+#endif
     }
 }
 
