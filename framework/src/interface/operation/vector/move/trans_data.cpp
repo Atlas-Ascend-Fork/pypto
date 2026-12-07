@@ -919,6 +919,63 @@ void HandleFractalZ3DFormatLegacy(Function& function, const LogicalTensorPtr& ds
     [[maybe_unused]] auto& copyOp = function.AddOperation(Opcode::OP_REGISTER_COPY, {realDstTile}, {dstTensorTile});
 }
 
+struct FractalZ3DTileDims {
+    int64_t d;
+    int64_t h;
+    int64_t w;
+    int64_t c0;
+    int64_t c1;
+    int64_t n0;
+    int64_t n1;
+};
+
+static LogicalTensorPtr CreateFractalZ3DScratch(Function& function, const TileShape& tileShape, int64_t H, int64_t W,
+                                                int64_t C0, DataType dtype)
+{
+    const VecTile vecTile = tileShape.GetVecTile();
+    int64_t tmpTileH = vecTile.tile.size() > SHAPE_DIM4 ? vecTile.tile[SHAPE_DIM3] : H;
+    int64_t tmpTileW = vecTile.tile.size() > SHAPE_DIM4 ? vecTile.tile[SHAPE_DIM4] : W;
+    Shape tmpShape{tmpTileH * tmpTileW * C0};
+    return std::make_shared<LogicalTensor>(function, dtype, tmpShape);
+}
+
+static void EmitChannelSplitFractalZ3D(Function& function, const LogicalTensorPtr& dstTensor,
+                                       const LogicalTensorPtr& realInputTile, const LogicalTensorPtr& tmpTile,
+                                       std::vector<SymbolicScalar>& tileParams,
+                                       const TransDataTileInfoPara& transDataTileInfoPara,
+                                       const TransDataPara& transDataPara,
+                                       const std::vector<SymbolicScalar>& dstValidShape, const FractalZ3DTileDims& dims,
+                                       int64_t originC, DataType dtype)
+{
+    const auto [D, H, W, C0, C1, N0, N1] = dims;
+    // C is split across tiles: each (d, c1) entry is a row strip in dst. The transdata writes a
+    // contiguous tmp tile first, then every d slice is copied to its (d, c1) rows in dst.
+    int64_t originN = transDataPara.input->GetShape()[0];
+    int64_t originPerGroupN = originN / transDataPara.group;
+    int64_t originPerGroupPadN = (originPerGroupN + N0 - 1) / N0 * N0;
+    int64_t originC1 = (originC + C0 - 1) / C0;
+    int64_t inputOffsetN = transDataTileInfoPara.inputTileInfo.offset[0];
+    int64_t inputOffsetC1 = transDataTileInfoPara.inputTileInfo.offset[1] / (C0 * D * H * W);
+    int64_t dstRowBase = transDataPara.groupIdx * D * originC1 * H * W + inputOffsetC1 * H * W;
+    int64_t dstN1 = (inputOffsetN % originPerGroupPadN) / N0;
+    int64_t sliceRows = C1 * H * W;
+
+    Shape tmpDstShape = {D * sliceRows, N1, N0, C0};
+    auto tmpDstTile = std::make_shared<LogicalTensor>(function, dtype, tmpDstShape);
+    tmpDstTile->UpdateDynValidShape(dstValidShape);
+    auto& op = function.AddOperation(Opcode::OP_NCDHW2FRACTAL_Z_3D, {realInputTile}, {tmpDstTile, tmpTile});
+    SetTransDataOffsetWithValid(op, tileParams);
+
+    for (int64_t d = 0; d < D; ++d) {
+        Shape sliceShape = {sliceRows, N1, N0, C0};
+        Offset tmpOffset = {d * sliceRows, 0, 0, 0};
+        Offset dstOffset = {dstRowBase + d * originC1 * H * W, dstN1, 0, 0};
+        auto tmpSlice = tmpDstTile->View(function, sliceShape, tmpOffset);
+        auto dstSlice = dstTensor->View(function, sliceShape, dstOffset);
+        [[maybe_unused]] auto& copyOp = function.AddOperation(Opcode::OP_REGISTER_COPY, {tmpSlice}, {dstSlice});
+    }
+}
+
 void HandleFractalZ3DFormat(Function& function, const LogicalTensorPtr& dstTensor, const LogicalTensorPtr& inputTile,
                             std::vector<SymbolicScalar>& tileParams, const TransDataTileInfoPara& transDataTileInfoPara,
                             const TransDataPara& transDataPara, const TileShape& tileShape)
@@ -941,12 +998,7 @@ void HandleFractalZ3DFormat(Function& function, const LogicalTensorPtr& dstTenso
     int64_t C = CDHW / D / H / W;
     int64_t C1 = C / C0;
 
-    const VecTile vecTile = tileShape.GetVecTile();
-    int64_t tmpTileH = vecTile.tile.size() > SHAPE_DIM4 ? vecTile.tile[SHAPE_DIM3] : H;
-    int64_t tmpTileW = vecTile.tile.size() > SHAPE_DIM4 ? vecTile.tile[SHAPE_DIM4] : W;
-    int64_t shape2 = tmpTileH * tmpTileW * C0;
-    std::vector<int64_t> tmpShape = {shape2};
-    auto tmpTile = std::make_shared<LogicalTensor>(function, inputTile->Datatype(), tmpShape);
+    auto tmpTile = CreateFractalZ3DScratch(function, tileShape, H, W, C0, inputTile->Datatype());
 
     auto inputValidShape = realInputTile->GetDynValidShape();
     auto inputValidShapeN1 = (inputValidShape[0] + N0 - 1) / N0;
@@ -974,31 +1026,35 @@ void HandleFractalZ3DFormat(Function& function, const LogicalTensorPtr& dstTenso
         return;
     }
 
-    // C is split across tiles: each (d, c1) entry is a row strip in dst. The transdata writes a
-    // contiguous tmp tile first, then every d slice is copied to its (d, c1) rows in dst.
-    int64_t originN = originInput->GetShape()[0];
-    int64_t originPerGroupN = originN / transDataPara.group;
-    int64_t originPerGroupPadN = (originPerGroupN + N0 - 1) / N0 * N0;
-    int64_t originC1 = (originC + C0 - 1) / C0;
-    int64_t inputOffsetN = transDataTileInfoPara.inputTileInfo.offset[0];
-    int64_t inputOffsetC1 = transDataTileInfoPara.inputTileInfo.offset[1] / (C0 * D * H * W);
-    int64_t dstRowBase = transDataPara.groupIdx * D * originC1 * H * W + inputOffsetC1 * H * W;
-    int64_t dstN1 = (inputOffsetN % originPerGroupPadN) / N0;
-    int64_t sliceRows = C1 * H * W;
+    EmitChannelSplitFractalZ3D(function, dstTensor, realInputTile, tmpTile, tileParams, transDataTileInfoPara,
+                               transDataPara, dstValidShape, {D, H, W, C0, C1, N0, N1}, originC, inputTile->Datatype());
+}
 
-    Shape tmpDstShape = {D * sliceRows, N1, N0, C0};
-    auto tmpDstTile = std::make_shared<LogicalTensor>(function, inputTile->Datatype(), tmpDstShape);
-    tmpDstTile->UpdateDynValidShape(dstValidShape);
-    auto& op = function.AddOperation(Opcode::OP_NCDHW2FRACTAL_Z_3D, {realInputTile}, {tmpDstTile, tmpTile});
-    SetTransDataOffsetWithValid(op, tileParams);
-
-    for (int64_t d = 0; d < D; ++d) {
-        Shape sliceShape = {sliceRows, N1, N0, C0};
-        Offset tmpOffset = {d * sliceRows, 0, 0, 0};
-        Offset dstOffset = {dstRowBase + d * originC1 * H * W, dstN1, 0, 0};
-        auto tmpSlice = tmpDstTile->View(function, sliceShape, tmpOffset);
-        auto dstSlice = dstTensor->View(function, sliceShape, dstOffset);
-        [[maybe_unused]] auto& copyOp = function.AddOperation(Opcode::OP_REGISTER_COPY, {tmpSlice}, {dstSlice});
+template <TileOpFormat T>
+static void EmitTransDataTile(Function& function, const TileShape& tileShape, const LogicalTensorPtr& inputTile,
+                              std::vector<SymbolicScalar>& tileParams, const TransDataPara& transDataPara,
+                              TransDataTileInfoPara& transDataTileInfoPara)
+{
+    const auto& dstTensor = transDataPara.dstTensor;
+    switch (T) {
+        case TileOpFormat::TILEOP_NC1HWC0:
+            HandleNC1HWC0Format(function, dstTensor, inputTile, tileParams, transDataTileInfoPara);
+            return;
+        case TileOpFormat::TILEOP_FRACTAL_Z:
+            HandleFractalZFormat(function, dstTensor, inputTile, tileParams, transDataTileInfoPara, transDataPara);
+            return;
+        case TileOpFormat::TILEOP_NDC1HWC0:
+            HandleNDC1HWC0Format(function, dstTensor, inputTile, tileParams, transDataTileInfoPara);
+            return;
+        case TileOpFormat::TILEOP_FRACTAL_Z_3D:
+            HandleFractalZ3DFormat(function, dstTensor, inputTile, tileParams, transDataTileInfoPara, transDataPara,
+                                   tileShape);
+            return;
+        default:
+            CHECK(VectorErrorCode::ERR_PARAM_INVALID, false)
+                << "TransData target layout tiling requires NC1HWC0, FRACTAL_Z, NDC1HWC0 or FRACTAL_Z_3D, but got "
+                   "format "
+                << std::to_string(T) << " (" << static_cast<int>(T) << ")";
     }
 }
 
@@ -1039,26 +1095,8 @@ void InnerTransData(size_t cur, Function& function, const TileShape& tileShape, 
                                                                transDataTileInfoPara.inputTileInfo.offset);
         transDataTileInfoPara.inputTileInfo.offset[inputGroupAxis] = groupIdx * dstPerGroup + offsetSuffix;
 
-        switch (T) {
-            case TileOpFormat::TILEOP_NC1HWC0:
-                HandleNC1HWC0Format(function, dstTensor, inputTile, tileParams, transDataTileInfoPara);
-                return;
-            case TileOpFormat::TILEOP_FRACTAL_Z:
-                HandleFractalZFormat(function, dstTensor, inputTile, tileParams, transDataTileInfoPara, transDataPara);
-                return;
-            case TileOpFormat::TILEOP_NDC1HWC0:
-                HandleNDC1HWC0Format(function, dstTensor, inputTile, tileParams, transDataTileInfoPara);
-                return;
-            case TileOpFormat::TILEOP_FRACTAL_Z_3D:
-                HandleFractalZ3DFormat(function, dstTensor, inputTile, tileParams, transDataTileInfoPara, transDataPara,
-                                       tileShape);
-                return;
-            default:
-                CHECK(VectorErrorCode::ERR_PARAM_INVALID, false)
-                    << "TransData target layout tiling requires NC1HWC0, FRACTAL_Z, NDC1HWC0 or FRACTAL_Z_3D, but got "
-                       "format "
-                    << std::to_string(T) << " (" << static_cast<int>(T) << ")";
-        }
+        EmitTransDataTile<T>(function, tileShape, inputTile, tileParams, transDataPara, transDataTileInfoPara);
+        return;
     }
 
     int64_t tmpTile = vecTile[cur];
@@ -1332,6 +1370,48 @@ void InnerTransDataFz3D2ND(size_t cur, Function& function, const TileShape& tile
 }
 
 template <TileOpFormat T>
+static void TiledTransDataFractalZ3DToND(Function& function, const TileShape& tileShape, TransDataPara& transDataPara,
+                                         TransDataTileInfoPara& transDataTileInfoPara, int64_t C0)
+{
+    int group = transDataPara.group;
+    int dstC1 = (transDataPara.dstTensor->GetShape()[1] + C0 - 1) / C0;
+    int dstD = transDataPara.dstTensor->GetShape()[SHAPE_DIM2];
+    int dstH = transDataPara.dstTensor->GetShape()[SHAPE_DIM3];
+    for (int i = 0; i < group; i++) {
+        transDataPara.groupIdx = i;
+        for (int j = 0; j < dstD; j++) {
+            transDataPara.DIdx = j;
+            for (int k = 0; k < dstC1; k++) {
+                transDataPara.C1Idx = k;
+                for (int l = 0; l < dstH; l++) {
+                    transDataPara.HIdx = l;
+                    InnerTransDataFz3D2ND<T>(0, function, tileShape, transDataPara, transDataTileInfoPara);
+                }
+            }
+        }
+    }
+}
+
+template <TileOpFormat T>
+static void TiledTransDataFractalZToND(Function& function, const TileShape& tileShape, TransDataPara& transDataPara,
+                                       TransDataTileInfoPara& transDataTileInfoPara, int64_t C0)
+{
+    int group = transDataPara.group;
+    int dstC1 = (transDataPara.dstTensor->GetShape()[1] + C0 - 1) / C0;
+    int dstH = transDataPara.dstTensor->GetShape()[SHAPE_DIM2];
+    for (int i = 0; i < group; i++) {
+        transDataPara.groupIdx = i;
+        for (int j = 0; j < dstC1; j++) {
+            transDataPara.C1Idx = j;
+            for (int k = 0; k < dstH; k++) {
+                transDataPara.HIdx = k;
+                InnerTransDataFz2ND<T>(0, function, tileShape, transDataPara, transDataTileInfoPara);
+            }
+        }
+    }
+}
+
+template <TileOpFormat T>
 void TiledTransData(Function& function, const TileShape& tileShape, TransDataPara& transDataPara)
 {
     int64_t C0 = BLOCK_SIZE / BytesOf(transDataPara.input->Datatype());
@@ -1349,35 +1429,9 @@ void TiledTransData(Function& function, const TileShape& tileShape, TransDataPar
                 InnerTransDataND<T>(0, function, tileShape, transDataPara, transDataTileInfoPara);
             }
         } else if (inputShapeSize == SHAPE_DIM4 && outputShapeSize == SHAPE_DIM5) {
-            int dstC1 = (transDataPara.dstTensor->GetShape()[1] + C0 - 1) / C0;
-            int dstD = transDataPara.dstTensor->GetShape()[SHAPE_DIM2];
-            int dstH = transDataPara.dstTensor->GetShape()[SHAPE_DIM3];
-            for (int i = 0; i < group; i++) {
-                transDataPara.groupIdx = i;
-                for (int j = 0; j < dstD; j++) {
-                    transDataPara.DIdx = j;
-                    for (int k = 0; k < dstC1; k++) {
-                        transDataPara.C1Idx = k;
-                        for (int l = 0; l < dstH; l++) {
-                            transDataPara.HIdx = l;
-                            InnerTransDataFz3D2ND<T>(0, function, tileShape, transDataPara, transDataTileInfoPara);
-                        }
-                    }
-                }
-            }
+            TiledTransDataFractalZ3DToND<T>(function, tileShape, transDataPara, transDataTileInfoPara, C0);
         } else {
-            int dstC1 = (transDataPara.dstTensor->GetShape()[1] + C0 - 1) / C0;
-            int dstH = transDataPara.dstTensor->GetShape()[SHAPE_DIM2];
-            for (int i = 0; i < group; i++) {
-                transDataPara.groupIdx = i;
-                for (int j = 0; j < dstC1; j++) {
-                    transDataPara.C1Idx = j;
-                    for (int k = 0; k < dstH; k++) {
-                        transDataPara.HIdx = k;
-                        InnerTransDataFz2ND<T>(0, function, tileShape, transDataPara, transDataTileInfoPara);
-                    }
-                }
-            }
+            TiledTransDataFractalZToND<T>(function, tileShape, transDataPara, transDataTileInfoPara, C0);
         }
     } else {
         for (int i = 0; i < group; i++) {
@@ -1480,6 +1534,26 @@ LogicalTensorPtr TransDataNCHW2Fractal_ZLegacy(Function& function, const Logical
     return result;
 }
 
+static std::vector<SymbolicScalar> MakeFractalZTileParams(const Shape& inputShape,
+                                                          const std::vector<SymbolicScalar>& padding = {})
+{
+    std::vector<SymbolicScalar> tileParams(inputShape.size() + NUM_VALUE_2, SymbolicScalar(0));
+    tileParams.insert(tileParams.end(), padding.begin(), padding.end());
+    for (auto i : inputShape) {
+        tileParams.push_back(SymbolicScalar(i));
+    }
+    return tileParams;
+}
+
+static LogicalTensorPtr ReshapeFractalZInput(Function& function, const LogicalTensorPtr& self, const Shape& shape,
+                                             const std::vector<SymbolicScalar>& validShape)
+{
+    auto reshaped = std::make_shared<LogicalTensor>(function, self->Datatype(), shape);
+    reshaped->UpdateDynValidShape(validShape);
+    function.AddOperation("TILE_RESHAPE", {self}, {reshaped});
+    return reshaped;
+}
+
 LogicalTensorPtr TransDataNCHW2Fractal_Z(Function& function, const LogicalTensorPtr& self, int group)
 {
     int64_t N = self->GetShape()[0];
@@ -1515,24 +1589,13 @@ LogicalTensorPtr TransDataNCHW2Fractal_Z(Function& function, const LogicalTensor
                                                   TileOpFormat::TILEOP_FRACTAL_Z);
     std::vector<SymbolicScalar> selfValidShape2Dim{validShapeN, validShapeC * H * W};
     Shape selfShape2Dim{N, C * H * W};
-    auto self2Dim = std::make_shared<LogicalTensor>(function, self->Datatype(), selfShape2Dim);
-    self2Dim->UpdateDynValidShape(selfValidShape2Dim);
-    [[maybe_unused]] auto& reshapeOp = function.AddOperation("TILE_RESHAPE", {self}, {self2Dim});
+    auto self2Dim = ReshapeFractalZInput(function, self, selfShape2Dim, selfValidShape2Dim);
 
     TileShape::Current().SetVecTile({oriVectile.tile[0], oriVectile.tile[1] * H * W});
 
     auto& op = function.AddOperation(Opcode::OP_NCHW2Fractal_Z, {self2Dim}, {result});
-    std::vector<SymbolicScalar> tileParams = {};
     // n c h w idx group N C H W
-    for (auto i : self->GetShape()) {
-        (void)i;
-        tileParams.push_back(SymbolicScalar(0));
-    }
-    tileParams.push_back(0);
-    tileParams.push_back(0);
-    for (auto i : self->GetShape()) {
-        tileParams.push_back(SymbolicScalar(i));
-    }
+    auto tileParams = MakeFractalZTileParams(self->GetShape());
     tileParams[NUM_VALUE_6] = perGroupN1 * N0;
     tileParams[NUM_VALUE_7] = C1 * C0;
     SetTransDataOffsetWithValid(op, tileParams);
@@ -1636,22 +1699,10 @@ LogicalTensorPtr TransDataFRACTAL_Z_3DLegacy(Function& function, const LogicalTe
                                                   TileOpFormat::TILEOP_FRACTAL_Z_3D);
 
     auto& op = function.AddOperation(Opcode::OP_NCDHW2FRACTAL_Z_3D, {self}, {result});
-    std::vector<SymbolicScalar> tileParams = {};
     SymbolicScalar padNSize = (validShapePerGroupN + N0 - 1) / N0 * N0 - validShapePerGroupN;
     SymbolicScalar padCSize = (validShapeC + C0 - 1) / C0 * C0 - validShapeC;
     SymbolicScalar padWSize = (validShapeW + C0 - 1) / C0 * C0 - validShapeW;
-    for (auto i : self->GetShape()) {
-        (void)i;
-        tileParams.push_back(SymbolicScalar(0));
-    }
-    tileParams.push_back(0);
-    tileParams.push_back(0);
-    tileParams.push_back(padNSize);
-    tileParams.push_back(padCSize);
-    tileParams.push_back(padWSize);
-    for (auto i : self->GetShape()) {
-        tileParams.push_back(SymbolicScalar(i));
-    }
+    auto tileParams = MakeFractalZTileParams(self->GetShape(), {padNSize, padCSize, padWSize});
     tileParams[NUM_VALUE_10] = perGroupN1 * N0;
     tileParams[NUM_VALUE_10 + SHAPE_DIM1] = C1 * C0;
     SetTransDataOffsetWithValid(op, tileParams);
@@ -1698,27 +1749,13 @@ LogicalTensorPtr TransDataFRACTAL_Z_3D(Function& function, const LogicalTensorPt
                                                   TileOpFormat::TILEOP_FRACTAL_Z_3D);
     std::vector<SymbolicScalar> selfValidShape2Dim{validShapeN, validShapeC * D * H * W};
     Shape selfShape2Dim{N, C * D * H * W};
-    auto self2Dim = std::make_shared<LogicalTensor>(function, self->Datatype(), selfShape2Dim);
-    self2Dim->UpdateDynValidShape(selfValidShape2Dim);
-    [[maybe_unused]] auto& reshapeOp = function.AddOperation("TILE_RESHAPE", {self}, {self2Dim});
+    auto self2Dim = ReshapeFractalZInput(function, self, selfShape2Dim, selfValidShape2Dim);
 
     TileShape::Current().SetVecTile({oriVectile.tile[0], oriVectile.tile[1] * D * H * W});
 
     auto& op = function.AddOperation(Opcode::OP_NCDHW2FRACTAL_Z_3D, {self2Dim}, {result});
-    std::vector<SymbolicScalar> tileParams = {};
     // n c d h w idx group 0 0 0 N C D H W
-    for (auto i : self->GetShape()) {
-        (void)i;
-        tileParams.push_back(SymbolicScalar(0));
-    }
-    tileParams.push_back(0);
-    tileParams.push_back(0);
-    tileParams.push_back(0);
-    tileParams.push_back(0);
-    tileParams.push_back(0);
-    for (auto i : self->GetShape()) {
-        tileParams.push_back(SymbolicScalar(i));
-    }
+    auto tileParams = MakeFractalZTileParams(self->GetShape(), {0, 0, 0});
     tileParams[NUM_VALUE_10] = perGroupN1 * N0;
     tileParams[NUM_VALUE_10 + SHAPE_DIM1] = C1 * C0;
     SetTransDataOffsetWithValid(op, tileParams);

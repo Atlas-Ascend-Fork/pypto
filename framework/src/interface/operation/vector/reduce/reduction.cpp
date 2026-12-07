@@ -32,22 +32,39 @@ enum class ReduceType {
     SINGLE,
 };
 
-void TileReduceNew(Function& function, const TileShape& tileShape, const std::string& op, ReduceType reduceType,
-                   const LogicalTensorPtr& in, const LogicalTensorPtr& result, int axis = -1)
+// Evolving state of the hierarchical pair-wise reduce: power-of-two layout plus the tail (remainder) region
+struct PairReduceState {
+    int64_t width = 0; // power-of-two aligned reduce width
+    int padSize = 0;   // padding introduced by the vecTile alignment
+    int remainder = 0; // tail length beyond the power-of-two width
+    std::vector<int64_t> remainderShape;
+    std::vector<int64_t> remainderOffset;
+};
+
+// Align the reduce axis length to a power-of-two width and locate the tail (remainder) region
+static PairReduceState AlignPairReduceState(int axis, const std::vector<int64_t>& shape, int64_t vecTileAxis)
 {
-    axis = axis < 0 ? in->shape.size() + axis : axis;
-    std::vector<int64_t> tileAshape = in->shape;
-    std::vector<int64_t> tileBshape = in->shape;
-    std::vector<int64_t> regShape = in->shape;
-    std::vector<int64_t> regAshape = in->shape;
-    std::vector<int64_t> regBshape = in->shape;
-    std::vector<int64_t> regOffset(regShape.size(), 0);
-    std::vector<int64_t> tileAoffset(regShape.size(), 0);
-    std::vector<int64_t> tileBoffset(regShape.size(), 0);
+    const int64_t width = (shape[axis] + vecTileAxis - 1) / vecTileAxis * vecTileAxis; // 向上对齐
+    int p2width = vecTileAxis;
+    while (width >= p2width) {
+        p2width = p2width << 1;
+    }
+    p2width = p2width >> 1;
 
-    std::vector<int64_t> remainderShape = in->shape;
-    std::vector<int64_t> remainderOffset(remainderShape.size(), 0);
+    PairReduceState state;
+    state.width = p2width;
+    state.padSize = width - shape[axis];
+    state.remainder = width - p2width;
+    state.remainderShape = shape;
+    state.remainderShape[axis] = state.remainder;
+    state.remainderOffset.assign(shape.size(), 0);
+    state.remainderOffset[axis] = p2width;
+    return state;
+}
 
+// Strip the _COMBINE_AXIS suffix to get the base opcode name used by TILE_PAIR lowering
+static std::string NormalizeReduceOpName(const std::string& op)
+{
     auto opNew = op;
     if (opNew == "MAX_COMBINE_AXIS") {
         opNew = "MAX";
@@ -55,29 +72,62 @@ void TileReduceNew(Function& function, const TileShape& tileShape, const std::st
     if (opNew == "SUM_COMBINE_AXIS") {
         opNew = "SUM";
     }
-    const bool extrema = op == "MAX" || op == "MIN";
+    return opNew;
+}
+
+static void AddPairReduceOperation(Function& function, const std::string& opNew, bool extrema,
+                                   const LogicalTensorPtr& regA, const LogicalTensorPtr& regB,
+                                   const LogicalTensorPtr& regResult)
+{
+    if (extrema) {
+        AddNanSmallOperation(function, FindOpcode("TILE_PAIR" + opNew), {regA, regB}, {regResult});
+    } else {
+        function.AddOperation("TILE_PAIR" + opNew, {regA, regB}, {regResult});
+    }
+}
+
+struct PairReduceTile {
+    Shape lhsShape;
+    Shape rhsShape;
+    Offset& offset;
+};
+
+// Pair-wise reduce the lhs/rhs regions tile by tile and write the results into result
+static void PairWiseReduceRegion(Function& function, const std::string& opNew, bool extrema, int axis,
+                                 int64_t vecTileAxis, int64_t width, const LogicalTensorPtr& lhs,
+                                 const LogicalTensorPtr& rhs, const LogicalTensorPtr& result, PairReduceTile& tile)
+{
+    for (int j = 0; j < width; j += vecTileAxis) {
+        tile.lhsShape[axis] = vecTileAxis;
+        tile.rhsShape[axis] = std::min(vecTileAxis, rhs->shape[axis] - j); // 带tail的部分
+        tile.offset[axis] = j;
+
+        auto regA = lhs->View(function, tile.lhsShape, tile.offset);
+        auto regB = rhs->View(function, tile.rhsShape, tile.offset);
+        auto regResult = result->View(function, tile.lhsShape, tile.offset);
+        AddPairReduceOperation(function, opNew, extrema, regA, regB, regResult);
+    }
+}
+
+// Hierarchically pair-wise reduce the reduce axis down to a single tile, folding the tail region in
+static LogicalTensorPtr HierarchicalPairReduce(Function& function, const TileShape& tileShape, const std::string& opNew,
+                                               bool extrema, ReduceType reduceType, const LogicalTensorPtr& in,
+                                               const LogicalTensorPtr& result, int axis, Offset& regOffset)
+{
+    const auto& vecTile = tileShape.GetVecTile();
+    std::vector<int64_t> tileAshape = in->shape;
+    std::vector<int64_t> tileBshape = in->shape;
+    std::vector<int64_t> tileAoffset(in->shape.size(), 0);
+    std::vector<int64_t> tileBoffset(in->shape.size(), 0);
+    PairReduceTile tile{in->shape, in->shape, regOffset};
+    const auto layout = AlignPairReduceState(axis, in->shape, vecTile[axis]);
+    std::vector<int64_t> remainderShape = layout.remainderShape;
+    std::vector<int64_t> remainderOffset = layout.remainderOffset;
 
     auto source = in;
-
-    auto vecTile = tileShape.GetVecTile();
-    int64_t width = (source->shape[axis] + vecTile[axis] - 1) / vecTile[axis] * vecTile[axis]; // 向上对齐
-    int padSize = width - source->shape[axis];
-    int remainder = 0;
-
-    int p2width = vecTile[axis];
-    while (width >= p2width) {
-        p2width = p2width << 1;
-    }
-    p2width = p2width >> 1;
-
-    remainder = width - p2width;
-    remainderShape[axis] = remainder;
-    remainderOffset[axis] = p2width;
-
-    width = p2width;
-
-    while (width >= NUM2 * vecTile[axis]) // hierarchically pair wise reduce to a
-    // single TILE_SHAPE1
+    int64_t width = layout.width;
+    int remainder = layout.remainder;
+    while (width >= NUM2 * vecTile[axis]) // hierarchically pair wise reduce to a single TILE_SHAPE1
     {
         width = width >> 1;
 
@@ -91,20 +141,7 @@ void TileReduceNew(Function& function, const TileShape& tileShape, const std::st
         auto resultA = std::make_shared<LogicalTensor>(
             function, in->Datatype(), reduceType == npu::tile_fwk::ReduceType::EXPAND ? result->shape : source->shape,
             reduceType == npu::tile_fwk::ReduceType::EXPAND ? result->GetDynValidShape() : source->GetDynValidShape());
-        for (int j = 0; j < width; j += vecTile[axis]) {
-            regAshape[axis] = vecTile[axis];
-            regBshape[axis] = std::min(vecTile[axis], tileB->shape[axis] - j); // 带tail的部分
-            regOffset[axis] = j;
-
-            auto regA = tileA->View(function, regAshape, regOffset);
-            auto regB = tileB->View(function, regBshape, regOffset);
-            auto regResult = resultA->View(function, regAshape, regOffset);
-            if (extrema) {
-                AddNanSmallOperation(function, FindOpcode("TILE_PAIR" + opNew), {regA, regB}, {regResult});
-            } else {
-                function.AddOperation("TILE_PAIR" + opNew, {regA, regB}, {regResult});
-            }
-        }
+        PairWiseReduceRegion(function, opNew, extrema, axis, vecTile[axis], width, tileA, tileB, resultA, tile);
 
         if (remainder < width) {
             source = resultA;
@@ -112,36 +149,154 @@ void TileReduceNew(Function& function, const TileShape& tileShape, const std::st
         }
 
         if ((remainderShape[axis] + remainderOffset[axis] > in->shape[axis])) {
-            remainderShape[axis] = remainderShape[axis] - padSize;
+            remainderShape[axis] = remainderShape[axis] - layout.padSize;
         }
 
         auto tileRemainder = in->View(function, remainderShape, remainderOffset);
         auto resultAnext = std::make_shared<LogicalTensor>(function, in->Datatype(), resultA->shape,
                                                            resultA->GetDynValidShape());
-        for (int j = 0; j < width; j += vecTile[axis]) {
-            regAshape[axis] = vecTile[axis];
-            regBshape[axis] = std::min(vecTile[axis], tileRemainder->shape[axis] - j); // 带tail的部分
-            regOffset[axis] = j;
-
-            auto regA = resultA->View(function, regAshape, regOffset);
-            auto regB = tileRemainder->View(function, regBshape, regOffset);
-            auto regResult = resultAnext->View(function, regAshape, regOffset);
-            if (extrema) {
-                AddNanSmallOperation(function, FindOpcode("TILE_PAIR" + opNew), {regA, regB}, {regResult});
-            } else {
-                function.AddOperation("TILE_PAIR" + opNew, {regA, regB}, {regResult});
-            }
-        }
+        PairWiseReduceRegion(function, opNew, extrema, axis, vecTile[axis], width, resultA, tileRemainder, resultAnext,
+                             tile);
         remainder -= width;
         remainderOffset[axis] += width;
         remainderShape[axis] -= width;
 
         source = resultAnext;
     }
+    // Reuse the offset for the final tile view.
+    regOffset[axis] = 0;
+    return source;
+}
+
+static void LowerNormalReduce(Function& function, const std::string& op, const LogicalTensorPtr& result,
+                              const LogicalTensorPtr& sourceReg, const std::vector<int64_t>& regShape,
+                              const std::vector<int64_t>& regOffset)
+{
+    auto resultReg = result->View(function, regShape, regOffset);
+    // now the max is in resultReg
+    function.AddOperation("TILE_ROW" + op, {sourceReg}, {resultReg});
+}
+
+static void LowerExpandReduce(Function& function, const TileShape& tileShape, const std::string& op,
+                              const LogicalTensorPtr& in, const LogicalTensorPtr& result, const LogicalTensorPtr& temp,
+                              const LogicalTensorPtr& sourceReg, std::vector<int64_t>& regShape,
+                              std::vector<int64_t>& regOffset)
+{
+    const auto& vecTile = tileShape.GetVecTile();
+    auto resultReg = temp->View(function, regShape, regOffset);
+    // now the max is in resultReg
+    function.AddOperation("TILE_ROWEXP" + op, {sourceReg}, {resultReg});
+
+    auto resultReg1 = temp->View(function, regShape, regOffset);
+
+    for (int j = 0; j < result->shape[1]; j += vecTile[1]) // duplicate to fill result tensor
+    {
+        regShape[0] = in->shape[0];
+        regShape[1] = vecTile[1];
+
+        regOffset[0] = 0;
+        regOffset[1] = j;
+
+        resultReg = result->View(function, regShape, regOffset);
+        function.AddOperation("TILE_REGISTER_COPY", {resultReg1}, {resultReg});
+    }
+}
+
+// Adjust the scratch tensor shape for TILE_ROW{op}_SINGLE on the last axis
+static std::vector<int64_t> AdjustLastAxisSingleTmpShape(const std::string& op, const LogicalTensorPtr& in,
+                                                         const LogicalTensorPtr& sourceReg, int axis)
+{
+    std::vector<int64_t> tmpShape = {1, static_cast<int>(BLOCK_SIZE / BytesOf(in->Datatype()))};
+    tmpShape[0] = sourceReg->shape[std::max(0, axis - 1)];
+    if (op == "PROD") {
+        tmpShape[0] = 1;
+        tmpShape[1] = AlignUp((sourceReg->shape[axis] + NUM1) / NUM2, REPEAT_BYTE / BytesOf(in->Datatype()));
+    } else if (static_cast<size_t>(sourceReg->shape[axis]) <= REPEAT_BYTE / BytesOf(in->Datatype())) {
+        tmpShape[0] = 1;
+    } else if (static_cast<size_t>(sourceReg->shape[axis]) <= NUM2 * REPEAT_BYTE / BytesOf(in->Datatype())) {
+        tmpShape[1] = REPEAT_BYTE / BytesOf(in->Datatype());
+    } else {
+        tmpShape[1] = (((sourceReg->shape[axis] * BytesOf(in->Datatype())) / REPEAT_BYTE) / NUM2) * REPEAT_BYTE /
+                      BytesOf(in->Datatype());
+    }
+    if (in->shape.size() == 1) {
+        const int64_t singleDim = tmpShape[1];
+        tmpShape.assign(1, singleDim);
+    }
+    return tmpShape;
+}
+
+static void LowerLastAxisSingleReduce(Function& function, const std::string& op, bool extrema,
+                                      const LogicalTensorPtr& in, const LogicalTensorPtr& result,
+                                      const LogicalTensorPtr& sourceReg, int axis)
+{
+    const auto tmpShape = AdjustLastAxisSingleTmpShape(op, in, sourceReg, axis);
+    const auto name = "TILE_ROW" + op + "_SINGLE";
+    // In NaN-ignore mode, AddNanReduceOperation allocates its own scratch to replace the native one.
+    const bool ignoreNan = extrema && IgnoreNanForCurrentTileOp() && IsFloat(in->Datatype());
+    LogicalTensors outputs{result};
+    if (!ignoreNan) {
+        auto tempTensor = std::make_shared<LogicalTensor>(function, in->Datatype(), tmpShape);
+        tempTensor->dynValidShape_ = SymbolicScalar::FromConcrete(tmpShape);
+        outputs.push_back(tempTensor);
+    }
+    auto& newOp = extrema ? AddNanReduceOperation(function, name, {sourceReg}, outputs, axis) :
+                            function.AddOperation(name, {sourceReg}, outputs);
+    newOp.SetAttribute(OP_ATTR_PREFIX + "AXIS", axis);
+}
+
+// Row-line lowering for SUM on a non-last axis
+static void LowerSumLineReduce(Function& function, const std::string& op, const LogicalTensorPtr& in,
+                               const LogicalTensorPtr& result, const LogicalTensorPtr& sourceReg, int axis)
+{
+    std::vector<int64_t> tmpShape = {1, static_cast<int>(BLOCK_SIZE / BytesOf(in->Datatype()))};
+    tmpShape[0] = (sourceReg->shape[axis] + 1) / NUM2;
+    tmpShape[1] = (sourceReg->shape[in->shape.size() - 1] + BLOCK_NUM - 1) / BLOCK_NUM * BLOCK_NUM;
+    auto tempTensor = std::make_shared<LogicalTensor>(function, in->Datatype(), tmpShape);
+    tempTensor->dynValidShape_ = SymbolicScalar::FromConcrete(tmpShape);
+    auto& newOp = function.AddOperation("TILE_ROW" + op + "LINE", {sourceReg}, {result, tempTensor});
+    newOp.SetAttribute(OP_ATTR_PREFIX + "AXIS", axis);
+}
+
+// Row-line lowering for non-SUM ops on a non-last axis
+static void LowerLineReduce(Function& function, const std::string& op, bool extrema, const LogicalTensorPtr& result,
+                            const LogicalTensorPtr& sourceReg, int axis)
+{
+    const auto name = "TILE_ROW" + op + "LINE";
+    auto& newOp = extrema ? AddNanReduceOperation(function, name, {sourceReg}, {result}, axis) :
+                            function.AddOperation(name, {sourceReg}, {result});
+    newOp.SetAttribute(OP_ATTR_PREFIX + "AXIS", axis);
+}
+
+static void LowerSingleReduce(Function& function, const std::string& op, bool extrema, const LogicalTensorPtr& in,
+                              const LogicalTensorPtr& result, const LogicalTensorPtr& sourceReg, int axis)
+{
+    const bool lastAxis = static_cast<size_t>(axis) == (in->shape.size() - 1);
+    if (lastAxis) {
+        LowerLastAxisSingleReduce(function, op, extrema, in, result, sourceReg, axis);
+        return;
+    }
+    if (op == "SUM") {
+        LowerSumLineReduce(function, op, in, result, sourceReg, axis);
+    } else {
+        LowerLineReduce(function, op, extrema, result, sourceReg, axis);
+    }
+}
+
+void TileReduceNew(Function& function, const TileShape& tileShape, const std::string& op, ReduceType reduceType,
+                   const LogicalTensorPtr& in, const LogicalTensorPtr& result, int axis = -1)
+{
+    axis = axis < 0 ? in->shape.size() + axis : axis;
+    auto opNew = NormalizeReduceOpName(op);
+    const bool extrema = op == "MAX" || op == "MIN";
+
+    std::vector<int64_t> regShape = in->shape;
+    Offset regOffset(regShape.size(), 0);
+    auto source = HierarchicalPairReduce(function, tileShape, opNew, extrema, reduceType, in, result, axis, regOffset);
 
     // reduce to a single TILE_SHAPE1
+    const auto& vecTile = tileShape.GetVecTile();
     regShape[axis] = std::min(in->shape[axis], vecTile[axis]);
-    regOffset[axis] = 0;
 
     auto temp = std::make_shared<LogicalTensor>(
         function, in->Datatype(), reduceType == npu::tile_fwk::ReduceType::EXPAND ? result->shape : source->shape,
@@ -149,79 +304,15 @@ void TileReduceNew(Function& function, const TileShape& tileShape, const std::st
     auto sourceReg = source->View(function, regShape, regOffset);
     switch (reduceType) {
         case npu::tile_fwk::ReduceType::NORMAL: {
-            auto resultReg = result->View(function, regShape, regOffset);
-            // now the max is in resultReg
-            function.AddOperation("TILE_ROW" + op, {sourceReg}, {resultReg});
+            LowerNormalReduce(function, op, result, sourceReg, regShape, regOffset);
             break;
         }
         case npu::tile_fwk::ReduceType::EXPAND: {
-            auto resultReg = temp->View(function, regShape, regOffset);
-            // now the max is in resultReg
-            function.AddOperation("TILE_ROWEXP" + op, {sourceReg}, {resultReg});
-
-            auto resultReg1 = temp->View(function, regShape, regOffset);
-
-            for (int j = 0; j < result->shape[1]; j += vecTile[1]) // duplicate to fill result tensor
-            {
-                regShape[0] = in->shape[0];
-                regShape[1] = vecTile[1];
-
-                regOffset[0] = 0;
-                regOffset[1] = j;
-
-                resultReg = result->View(function, regShape, regOffset);
-                function.AddOperation("TILE_REGISTER_COPY", {resultReg1}, {resultReg});
-            }
+            LowerExpandReduce(function, tileShape, op, in, result, temp, sourceReg, regShape, regOffset);
             break;
         }
         case npu::tile_fwk::ReduceType::SINGLE: {
-            std::vector<int64_t> tmpShape = {1, static_cast<int>(BLOCK_SIZE / BytesOf(in->Datatype()))};
-            if (op == "SUM" || (static_cast<size_t>(axis) == (in->shape.size() - 1))) {
-                if (static_cast<size_t>(axis) == (in->shape.size() - 1)) {
-                    tmpShape[0] = sourceReg->shape[std::max(0, axis - 1)];
-                    if (op == "PROD") {
-                        tmpShape[0] = 1;
-                        tmpShape[1] = AlignUp((sourceReg->shape[axis] + NUM1) / NUM2,
-                                              REPEAT_BYTE / BytesOf(in->Datatype()));
-                    } else if (static_cast<size_t>(sourceReg->shape[axis]) <= REPEAT_BYTE / BytesOf(in->Datatype())) {
-                        tmpShape[0] = 1;
-                    } else if (static_cast<size_t>(sourceReg->shape[axis]) <=
-                               NUM2 * REPEAT_BYTE / BytesOf(in->Datatype())) {
-                        tmpShape[1] = REPEAT_BYTE / BytesOf(in->Datatype());
-                    } else {
-                        tmpShape[1] = (((sourceReg->shape[axis] * BytesOf(in->Datatype())) / REPEAT_BYTE) / NUM2) *
-                                      REPEAT_BYTE / BytesOf(in->Datatype());
-                    }
-                    if (in->shape.size() == 1) {
-                        const int64_t singleDim = tmpShape[1];
-                        tmpShape.assign(1, singleDim);
-                    }
-                    const auto name = "TILE_ROW" + op + "_SINGLE";
-                    // In NaN-ignore mode, AddNanReduceOperation allocates its own scratch to replace the native one.
-                    const bool ignoreNan = extrema && IgnoreNanForCurrentTileOp() && IsFloat(in->Datatype());
-                    LogicalTensors outputs{result};
-                    if (!ignoreNan) {
-                        auto tempTensor = std::make_shared<LogicalTensor>(function, in->Datatype(), tmpShape);
-                        tempTensor->dynValidShape_ = SymbolicScalar::FromConcrete(tmpShape);
-                        outputs.push_back(tempTensor);
-                    }
-                    auto& newOp = extrema ? AddNanReduceOperation(function, name, {sourceReg}, outputs, axis) :
-                                            function.AddOperation(name, {sourceReg}, outputs);
-                    newOp.SetAttribute(OP_ATTR_PREFIX + "AXIS", axis);
-                } else {
-                    tmpShape[0] = (sourceReg->shape[axis] + 1) / NUM2;
-                    tmpShape[1] = (sourceReg->shape[in->shape.size() - 1] + BLOCK_NUM - 1) / BLOCK_NUM * BLOCK_NUM;
-                    auto tempTensor = std::make_shared<LogicalTensor>(function, in->Datatype(), tmpShape);
-                    tempTensor->dynValidShape_ = SymbolicScalar::FromConcrete(tmpShape);
-                    auto& newOp = function.AddOperation("TILE_ROW" + op + "LINE", {sourceReg}, {result, tempTensor});
-                    newOp.SetAttribute(OP_ATTR_PREFIX + "AXIS", axis);
-                }
-            } else {
-                const auto name = "TILE_ROW" + op + "LINE";
-                auto& newOp = extrema ? AddNanReduceOperation(function, name, {sourceReg}, {result}, axis) :
-                                        function.AddOperation(name, {sourceReg}, {result});
-                newOp.SetAttribute(OP_ATTR_PREFIX + "AXIS", axis);
-            }
+            LowerSingleReduce(function, op, extrema, in, result, sourceReg, axis);
             break;
         }
         default:
@@ -271,6 +362,40 @@ static void LowerWholeLastAxisArgReduce(Function& function, const std::string& o
     }
 }
 
+static void MergeArgReduceTuples(Function& function, const std::string& op, DataType dtype,
+                                 const LogicalTensors& valueList, const LogicalTensors& indexList, int currentSize,
+                                 bool ignoreNan, bool preferSignedZero, const LogicalTensorPtr& result)
+{
+    std::vector<LogicalTensorPtr> workValueList = valueList;
+    std::vector<LogicalTensorPtr> workIndexList = indexList;
+    while (currentSize > 1) {
+        int halfSize = (currentSize + 1) / NUM_VALUE_2;
+        std::vector<LogicalTensorPtr> nextValueList;
+        std::vector<LogicalTensorPtr> nextIndexList;
+        for (int i = 0; i < currentSize; i += NUM_VALUE_2) {
+            if ((currentSize - i) == 1) {
+                nextValueList.push_back(workValueList[i]);
+                nextIndexList.push_back(workIndexList[i]);
+            } else {
+                auto pairValue = std::make_shared<LogicalTensor>(function, dtype, workValueList[0]->shape,
+                                                                 workValueList[0]->GetDynValidShape());
+                auto pairIndex = std::make_shared<LogicalTensor>(function, DT_INT32, workIndexList[0]->shape,
+                                                                 workIndexList[0]->GetDynValidShape());
+                auto pairOpcode = op == "ARGMAX" ? Opcode::OP_PAIRARGMAX : Opcode::OP_PAIRARGMIN;
+                AddNanSmallOperation(function, pairOpcode,
+                                     {workValueList[i], workIndexList[i], workValueList[i + 1], workIndexList[i + 1]},
+                                     {pairValue, pairIndex}, currentSize == NUM_VALUE_2, !ignoreNan, preferSignedZero);
+                nextValueList.push_back(pairValue);
+                nextIndexList.push_back(pairIndex);
+            }
+        }
+        workValueList = std::move(nextValueList);
+        workIndexList = std::move(nextIndexList);
+        currentSize = halfSize;
+    }
+    function.AddOperation(Opcode::OP_REGISTER_COPY, {workIndexList[0]}, {result});
+}
+
 void TileArgReduce(Function& function, const TileShape& tileShape, const std::string& op, const LogicalTensorPtr& in,
                    const LogicalTensorPtr& result, int axis = -1)
 {
@@ -316,35 +441,7 @@ void TileArgReduce(Function& function, const TileShape& tileShape, const std::st
         indexList.push_back(index);
     }
 
-    std::vector<LogicalTensorPtr> workValueList = valueList;
-    std::vector<LogicalTensorPtr> workIndexList = indexList;
-    int currentSize = axisTileNum;
-    while (currentSize > 1) {
-        int halfSize = (currentSize + 1) / NUM_VALUE_2;
-        std::vector<LogicalTensorPtr> nextValueList;
-        std::vector<LogicalTensorPtr> nextIndexList;
-        for (int i = 0; i < currentSize; i += NUM_VALUE_2) {
-            if ((currentSize - i) == 1) {
-                nextValueList.push_back(workValueList[i]);
-                nextIndexList.push_back(workIndexList[i]);
-            } else {
-                auto pairValue = std::make_shared<LogicalTensor>(function, dtype, workValueList[0]->shape,
-                                                                 workValueList[0]->GetDynValidShape());
-                auto pairIndex = std::make_shared<LogicalTensor>(function, DT_INT32, workIndexList[0]->shape,
-                                                                 workIndexList[0]->GetDynValidShape());
-                auto pairOpcode = op == "ARGMAX" ? Opcode::OP_PAIRARGMAX : Opcode::OP_PAIRARGMIN;
-                AddNanSmallOperation(function, pairOpcode,
-                                     {workValueList[i], workIndexList[i], workValueList[i + 1], workIndexList[i + 1]},
-                                     {pairValue, pairIndex}, currentSize == 2, !ignoreNan, preferSignedZero);
-                nextValueList.push_back(pairValue);
-                nextIndexList.push_back(pairIndex);
-            }
-        }
-        workValueList = std::move(nextValueList);
-        workIndexList = std::move(nextIndexList);
-        currentSize = halfSize;
-    }
-    function.AddOperation(Opcode::OP_REGISTER_COPY, {workIndexList[0]}, {result});
+    MergeArgReduceTuples(function, op, dtype, valueList, indexList, axisTileNum, ignoreNan, preferSignedZero, result);
 }
 
 void ReduceSingle(size_t cur, const std::string& op, Input& input, const LogicalTensorPtr result,

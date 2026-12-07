@@ -18,15 +18,18 @@
 #include "utils/tile_tensor.h"
 
 namespace NanTile {
+// The A2 native row scratch packs values and indices, so one scratch unit spans two repeats.
+constexpr size_t PACKED_REPEAT_BYTES = 512;
+
 __aicore__ constexpr size_t Align(size_t n, size_t a = 32) { return (n + a - 1) / a * a; }
 
 __aicore__ constexpr size_t RowScratchWidth(size_t rowBytes)
 {
-    if (rowBytes <= 256)
-        return 32;
-    if (rowBytes <= 512)
-        return 256;
-    return rowBytes / 512 * 256;
+    if (rowBytes <= TileOp::REPEAT_BYTE)
+        return TileOp::BLOCK_SIZE;
+    if (rowBytes <= PACKED_REPEAT_BYTES)
+        return TileOp::REPEAT_BYTE;
+    return rowBytes / PACKED_REPEAT_BYTES * TileOp::REPEAT_BYTE;
 }
 
 } // namespace NanTile

@@ -22,88 +22,95 @@
 
 namespace npu::tile_fwk {
 
+template <typename U>
+static DataType GetWhereSelectDtype(U& input)
+{
+    auto inputDatatype = DT_FP32;
+    if constexpr (std::is_same_v<U, Input>) {
+        inputDatatype = input.tensor.GetDataType();
+    } else if constexpr (std::is_same_v<U, const Element>) {
+        inputDatatype = input.GetDataType();
+    }
+    if (inputDatatype == DT_FP32 || inputDatatype == DT_BF16) {
+        return DT_FP32;
+    }
+    return DT_FP16;
+}
+
+static LogicalTensorPtr CreateWhereTempTensor(Function& function, DataType selectDtype)
+{
+    const size_t ALIGN_SIZE = NUM_VALUE_32;
+    int64_t castConditionTensorSize = 1024;
+    int64_t compareConditionTensorSize = 1024;
+    int64_t vcmpBitResultTensorSize = NUM_VALUE_128;
+    int64_t startAddrUBTensorSize = 1;
+    int64_t inputTempTensorSize = 1024;
+    int64_t otherTempTensorSize = 1024;
+    int64_t tempByteSize = (castConditionTensorSize + compareConditionTensorSize) * BytesOf(DT_FP16) +
+                           vcmpBitResultTensorSize * BytesOf(DT_UINT8) +
+                           ((startAddrUBTensorSize * BytesOf(DT_UINT64) + ALIGN_SIZE - 1) / ALIGN_SIZE) * ALIGN_SIZE +
+                           (inputTempTensorSize + otherTempTensorSize) * BytesOf(selectDtype);
+    std::vector<int64_t> tempShape({static_cast<int64_t>(tempByteSize)});
+    return std::make_shared<LogicalTensor>(function, DT_UINT8, tempShape);
+}
+
+static Element ConvertWhereScalarToFP32(const Element& elem)
+{
+    if (elem.GetDataType() == DT_BF16) {
+        return Element(DataType::DT_FP32, elem.GetFloatData());
+    }
+    return elem;
+}
+
+template <typename U, typename W>
+static void EmitWhereOperation(Function& function, Input& condition, U& input, W& other, const LogicalTensorPtr& result,
+                               TileInfo& resultTileInfo)
+{
+    const auto selectDtype = GetWhereSelectDtype(input);
+    auto conditionTile = condition.tensor.GetStorage()->View(function, condition.tileInfo.shape,
+                                                             condition.tileInfo.offset);
+    auto resultTile = result->View(function, resultTileInfo.shape, resultTileInfo.offset);
+    auto tempTensor = CreateWhereTempTensor(function, selectDtype);
+    int64_t whereBitMode = condition.tensor.GetDataType() == DT_UINT8 ? 1 : 0;
+    Element convertedInput;
+    Element convertedOther;
+    if constexpr (std::is_same_v<U, const Element>) {
+        convertedInput = ConvertWhereScalarToFP32(input);
+    }
+    if constexpr (std::is_same_v<W, const Element>) {
+        convertedOther = ConvertWhereScalarToFP32(other);
+    }
+
+    if constexpr (std::is_same_v<U, Input> && std::is_same_v<W, Input>) {
+        auto inputTile = input.tensor.GetStorage()->View(function, input.tileInfo.shape, input.tileInfo.offset);
+        auto otherTile = other.tensor.GetStorage()->View(function, other.tileInfo.shape, other.tileInfo.offset);
+        auto& op = function.AddOperation(Opcode::OP_WHERE_TT, {conditionTile, inputTile, otherTile},
+                                         {resultTile, tempTensor});
+        op.SetAttribute(OP_ATTR_PREFIX + "whereBitMode", whereBitMode);
+    } else if constexpr (std::is_same_v<U, Input> && std::is_same_v<W, const Element>) {
+        auto inputTile = input.tensor.GetStorage()->View(function, input.tileInfo.shape, input.tileInfo.offset);
+        auto& op = function.AddOperation(Opcode::OP_WHERE_TS, {conditionTile, inputTile}, {resultTile, tempTensor});
+        op.SetAttribute(OpAttributeKey::scalar, convertedOther);
+        op.SetAttribute(OP_ATTR_PREFIX + "whereBitMode", whereBitMode);
+    } else if constexpr (std::is_same_v<U, const Element> && std::is_same_v<W, Input>) {
+        auto otherTile = other.tensor.GetStorage()->View(function, other.tileInfo.shape, other.tileInfo.offset);
+        auto& op = function.AddOperation(Opcode::OP_WHERE_ST, {conditionTile, otherTile}, {resultTile, tempTensor});
+        op.SetAttribute(OpAttributeKey::scalar, convertedInput);
+        op.SetAttribute(OP_ATTR_PREFIX + "whereBitMode", whereBitMode);
+    } else if constexpr (std::is_same_v<U, const Element> && std::is_same_v<W, const Element>) {
+        auto& op = function.AddOperation(Opcode::OP_WHERE_SS, {conditionTile}, {resultTile, tempTensor});
+        std::vector<Element> scalars = {convertedInput, convertedOther};
+        op.SetAttribute(OpAttributeKey::vectorScalar, scalars);
+        op.SetAttribute(OP_ATTR_PREFIX + "whereBitMode", whereBitMode);
+    }
+}
+
 template <typename U, typename W>
 void TiledWhereOperation(Function& function, const TileShape& tileShape, size_t cur, Input& condition, U& input,
                          W& other, const LogicalTensorPtr& result, TileInfo& resultTileInfo)
 {
     if (cur == result->shape.size()) {
-        auto inputDatatype = DT_FP32;
-        if constexpr (std::is_same_v<U, Input>) {
-            inputDatatype = input.tensor.GetDataType();
-        } else if constexpr (std::is_same_v<U, const Element>) {
-            inputDatatype = input.GetDataType();
-        }
-        DataType selectDtype;
-        if (inputDatatype == DT_FP32 || inputDatatype == DT_BF16) {
-            selectDtype = DT_FP32;
-        } else {
-            selectDtype = DT_FP16;
-        }
-        const size_t ALIGN_SIZE = NUM_VALUE_32;
-        int64_t castConditionTensorSize = 1024;
-        int64_t compareConditionTensorSize = 1024;
-        int64_t vcmpBitResultTensorSize = NUM_VALUE_128;
-        int64_t startAddrUBTensorSize = 1;
-        int64_t inputTempTensorSize = 1024;
-        int64_t otherTempTensorSize = 1024;
-        int64_t tempByteSize = (castConditionTensorSize + compareConditionTensorSize) * BytesOf(DT_FP16) +
-                               vcmpBitResultTensorSize * BytesOf(DT_UINT8) +
-                               ((startAddrUBTensorSize * BytesOf(DT_UINT64) + ALIGN_SIZE - 1) / ALIGN_SIZE) *
-                                   ALIGN_SIZE +
-                               (inputTempTensorSize + otherTempTensorSize) * BytesOf(selectDtype);
-
-        auto conditionTile = condition.tensor.GetStorage()->View(function, condition.tileInfo.shape,
-                                                                 condition.tileInfo.offset);
-        auto resultTile = result->View(function, resultTileInfo.shape, resultTileInfo.offset);
-        std::vector<int64_t> tempShape({static_cast<int64_t>(tempByteSize)});
-        auto tempTensor = std::make_shared<LogicalTensor>(function, DT_UINT8, tempShape);
-
-        int64_t whereBitMode = 0;
-        if (condition.tensor.GetDataType() == DT_UINT8) {
-            whereBitMode = 1;
-        }
-
-        Element convertedInput;
-        Element convertedOther;
-        if constexpr (std::is_same_v<U, const Element>) {
-            if (input.GetDataType() == DT_BF16) {
-                double inputValue = input.GetFloatData();
-                convertedInput = Element(DataType::DT_FP32, inputValue);
-            } else {
-                convertedInput = input;
-            }
-        }
-        if constexpr (std::is_same_v<W, const Element>) {
-            if (other.GetDataType() == DT_BF16) {
-                double otherValue = other.GetFloatData();
-                convertedOther = Element(DataType::DT_FP32, otherValue);
-            } else {
-                convertedOther = other;
-            }
-        }
-
-        if constexpr (std::is_same_v<U, Input> && std::is_same_v<W, Input>) {
-            auto inputTile = input.tensor.GetStorage()->View(function, input.tileInfo.shape, input.tileInfo.offset);
-            auto otherTile = other.tensor.GetStorage()->View(function, other.tileInfo.shape, other.tileInfo.offset);
-            auto& op = function.AddOperation(Opcode::OP_WHERE_TT, {conditionTile, inputTile, otherTile},
-                                             {resultTile, tempTensor});
-            op.SetAttribute(OP_ATTR_PREFIX + "whereBitMode", static_cast<int64_t>(whereBitMode));
-        } else if constexpr (std::is_same_v<U, Input> && std::is_same_v<W, const Element>) {
-            auto inputTile = input.tensor.GetStorage()->View(function, input.tileInfo.shape, input.tileInfo.offset);
-            auto& op = function.AddOperation(Opcode::OP_WHERE_TS, {conditionTile, inputTile}, {resultTile, tempTensor});
-            op.SetAttribute(OpAttributeKey::scalar, convertedOther);
-            op.SetAttribute(OP_ATTR_PREFIX + "whereBitMode", static_cast<int64_t>(whereBitMode));
-        } else if constexpr (std::is_same_v<U, const Element> && std::is_same_v<W, Input>) {
-            auto otherTile = other.tensor.GetStorage()->View(function, other.tileInfo.shape, other.tileInfo.offset);
-            auto& op = function.AddOperation(Opcode::OP_WHERE_ST, {conditionTile, otherTile}, {resultTile, tempTensor});
-            op.SetAttribute(OpAttributeKey::scalar, convertedInput);
-            op.SetAttribute(OP_ATTR_PREFIX + "whereBitMode", static_cast<int64_t>(whereBitMode));
-        } else if constexpr (std::is_same_v<U, const Element> && std::is_same_v<W, const Element>) {
-            auto& op = function.AddOperation(Opcode::OP_WHERE_SS, {conditionTile}, {resultTile, tempTensor});
-            std::vector<Element> scalars = {convertedInput, convertedOther};
-            op.SetAttribute(OpAttributeKey::vectorScalar, scalars);
-            op.SetAttribute(OP_ATTR_PREFIX + "whereBitMode", static_cast<int64_t>(whereBitMode));
-        }
+        EmitWhereOperation(function, condition, input, other, result, resultTileInfo);
         return;
     }
     auto& vecTile = tileShape.GetVecTile();
@@ -154,20 +161,10 @@ void ShrinkTensorLastDimension(const LogicalTensorPtr& TensorPtr)
     TensorPtr->shape.back() = shrinkLastDim;
 }
 
-template <typename U, typename W>
-void TiledWhereOperation(Function& function, const TileShape& tileShape, const LogicalTensorPtr& condition,
-                         const U& input, const W& other, const LogicalTensorPtr& result)
+static LogicalTensorPtr PrepareWhereCondition(Function& function, const TileShape& tileShape,
+                                              const LogicalTensorPtr& condition, const LogicalTensorPtr& result)
 {
     LogicalTensorPtr conditionPtr = condition;
-    LogicalTensorPtr inputPtr = nullptr;
-    LogicalTensorPtr otherPtr = nullptr;
-    if constexpr (std::is_same_v<U, LogicalTensorPtr>) {
-        inputPtr = input;
-    }
-    if constexpr (std::is_same_v<W, LogicalTensorPtr>) {
-        otherPtr = other;
-    }
-    std::vector<SymbolicScalar> resultValidShape = result->GetDynValidShape();
     std::vector<SymbolicScalar> conditionValidShape = result->GetDynValidShape();
     std::vector<int64_t> conditionExpandShape(result->shape);
     if (condition->Datatype() == DT_UINT8) {
@@ -183,21 +180,35 @@ void TiledWhereOperation(Function& function, const TileShape& tileShape, const L
         ExpandWithResultValidShape(function, tileShape, condition, tmp, conditionValidShape);
         conditionPtr = tmp;
     }
+    return conditionPtr;
+}
+
+static LogicalTensorPtr ExpandWhereOperand(Function& function, const TileShape& tileShape,
+                                           const LogicalTensorPtr& operand, const LogicalTensorPtr& result,
+                                           const std::vector<SymbolicScalar>& resultValidShape)
+{
+    if (operand->shape != result->shape) {
+        auto targetShape = result->shape;
+        auto tmp = std::make_shared<LogicalTensor>(function, operand->Datatype(), targetShape);
+        ExpandWithResultValidShape(function, tileShape, operand, tmp, resultValidShape);
+        return tmp;
+    }
+    return operand;
+}
+
+template <typename U, typename W>
+void TiledWhereOperation(Function& function, const TileShape& tileShape, const LogicalTensorPtr& condition,
+                         const U& input, const W& other, const LogicalTensorPtr& result)
+{
+    std::vector<SymbolicScalar> resultValidShape = result->GetDynValidShape();
+    LogicalTensorPtr conditionPtr = PrepareWhereCondition(function, tileShape, condition, result);
+    LogicalTensorPtr inputPtr = nullptr;
+    LogicalTensorPtr otherPtr = nullptr;
     if constexpr (std::is_same_v<U, LogicalTensorPtr>) {
-        if (input->shape != result->shape) {
-            auto targetShape = result->shape;
-            auto tmp = std::make_shared<LogicalTensor>(function, input->Datatype(), targetShape);
-            ExpandWithResultValidShape(function, tileShape, inputPtr, tmp, resultValidShape);
-            inputPtr = tmp;
-        }
+        inputPtr = ExpandWhereOperand(function, tileShape, input, result, resultValidShape);
     }
     if constexpr (std::is_same_v<W, LogicalTensorPtr>) {
-        if (other->shape != result->shape) {
-            auto targetShape = result->shape;
-            auto tmp = std::make_shared<LogicalTensor>(function, other->Datatype(), targetShape);
-            ExpandWithResultValidShape(function, tileShape, otherPtr, tmp, resultValidShape);
-            otherPtr = tmp;
-        }
+        otherPtr = ExpandWhereOperand(function, tileShape, other, result, resultValidShape);
     }
 
     TileInfo tileInfoCondition(result->shape.size(), result->offset.size());

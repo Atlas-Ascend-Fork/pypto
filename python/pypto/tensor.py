@@ -407,6 +407,10 @@ class Tensor:
 
     @source_location
     def __floordiv__(self, other: 'Tensor | int | float') -> 'Tensor':
+        if self.dtype in (DataType.DT_INT8, DataType.DT_UINT8, DataType.DT_INT32, DataType.DT_INT64) and (
+            isinstance(other, int) or isinstance(other, Tensor) and other.dtype == self.dtype
+        ):
+            return pypto.floor_div(self, other)
         return pypto.floor(pypto.div(self, other))
 
     @source_location

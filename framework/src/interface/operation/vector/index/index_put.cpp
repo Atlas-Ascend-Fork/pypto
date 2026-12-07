@@ -25,6 +25,41 @@
 
 namespace npu::tile_fwk {
 
+static void EmitIndexPutTileOp(Function& function, const Input& inputSelf, const Input& inputValues,
+                               const std::vector<Input>& inputIndices, const LogicalTensorPtr& result, bool accumulate,
+                               size_t selfDim, size_t indicesCount)
+{
+    auto inputSelfTile = inputSelf.tensor.GetStorage()->View(function, inputSelf.tileInfo.shape,
+                                                             inputSelf.tileInfo.offset);
+    auto inputValuesTile = inputValues.tensor.GetStorage()->View(function, inputValues.tileInfo.shape,
+                                                                 inputValues.tileInfo.offset);
+    std::vector<LogicalTensorPtr> inputsTile;
+    inputsTile.push_back(inputSelfTile);
+    inputsTile.push_back(inputValuesTile);
+    for (size_t j = 0; j < indicesCount; j++) {
+        auto inputIndicesTile = inputIndices[j].tensor.GetStorage()->View(function, inputIndices[j].tileInfo.shape,
+                                                                          inputIndices[j].tileInfo.offset);
+        inputsTile.push_back(inputIndicesTile);
+    }
+    bool useSimt = IsVectorOpSimtEnabled(Opcode::OP_INDEX_PUT) && selfDim == indicesCount &&
+                   (inputSelf.tensor.GetDataType() == DT_FP32 || inputSelf.tensor.GetDataType() == DT_FP16 ||
+                    inputSelf.tensor.GetDataType() == DT_BF16) &&
+                   (inputIndices[0].tensor.GetDataType() == DT_INT32 ||
+                    inputIndices[0].tensor.GetDataType() == DT_UINT32);
+    LogicalTensors outputs{result};
+    if (useSimt) {
+        Shape tmpShape({inputValuesTile->GetShape()[0]});
+        outputs.push_back(std::make_shared<LogicalTensor>(function, inputIndices[0].tensor.GetDataType(), tmpShape));
+    }
+    auto& newOp = function.AddOperation(Opcode::OP_INDEX_PUT, inputsTile, outputs);
+    newOp.SetAttribute(OpAttributeKey::inplaceIdx, 0);
+    newOp.SetAttribute(OpAttributeKey::accumulate, accumulate);
+    newOp.SetAttribute(OpAttributeKey::indicesSize, static_cast<int>(indicesCount));
+    if (useSimt) {
+        newOp.SetAttribute(OP_ATTR_PREFIX + "requires_simt", true);
+    }
+}
+
 void TiledIndexPut(Function& function, const TileShape& tileShape, Input& inputSelf, Input& inputValues,
                    std::vector<Input>& inputIndices, const LogicalTensorPtr result, bool accumulate, size_t cur)
 {
@@ -32,36 +67,7 @@ void TiledIndexPut(Function& function, const TileShape& tileShape, Input& inputS
     size_t valuesDim = inputValues.tileInfo.shape.size();
     size_t indicesCount = inputIndices.size();
     if (cur == valuesDim) {
-        auto inputSelfTile = inputSelf.tensor.GetStorage()->View(function, inputSelf.tileInfo.shape,
-                                                                 inputSelf.tileInfo.offset);
-        auto inputValuesTile = inputValues.tensor.GetStorage()->View(function, inputValues.tileInfo.shape,
-                                                                     inputValues.tileInfo.offset);
-        std::vector<LogicalTensorPtr> inputsTile;
-        inputsTile.push_back(inputSelfTile);
-        inputsTile.push_back(inputValuesTile);
-        for (size_t j = 0; j < indicesCount; j++) {
-            auto inputIndicesTile = inputIndices[j].tensor.GetStorage()->View(function, inputIndices[j].tileInfo.shape,
-                                                                              inputIndices[j].tileInfo.offset);
-            inputsTile.push_back(inputIndicesTile);
-        }
-        bool useSimt = IsVectorOpSimtEnabled(Opcode::OP_INDEX_PUT) && selfDim == indicesCount &&
-                       (inputSelf.tensor.GetDataType() == DT_FP32 || inputSelf.tensor.GetDataType() == DT_FP16 ||
-                        inputSelf.tensor.GetDataType() == DT_BF16) &&
-                       (inputIndices[0].tensor.GetDataType() == DT_INT32 ||
-                        inputIndices[0].tensor.GetDataType() == DT_UINT32);
-        LogicalTensors outputs{result};
-        if (useSimt) {
-            Shape tmpShape({inputValuesTile->GetShape()[0]});
-            outputs.push_back(
-                std::make_shared<LogicalTensor>(function, inputIndices[0].tensor.GetDataType(), tmpShape));
-        }
-        auto& newOp = function.AddOperation(Opcode::OP_INDEX_PUT, inputsTile, outputs);
-        newOp.SetAttribute(OpAttributeKey::inplaceIdx, 0);
-        newOp.SetAttribute(OpAttributeKey::accumulate, accumulate);
-        newOp.SetAttribute(OpAttributeKey::indicesSize, static_cast<int>(indicesCount));
-        if (useSimt) {
-            newOp.SetAttribute(OP_ATTR_PREFIX + "requires_simt", true);
-        }
+        EmitIndexPutTileOp(function, inputSelf, inputValues, inputIndices, result, accumulate, selfDim, indicesCount);
         return;
     }
     const auto& vecTile = tileShape.GetVecTile();

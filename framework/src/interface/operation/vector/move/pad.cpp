@@ -22,6 +22,67 @@
 #include "passes/pass_utils/graph_utils.h"
 
 namespace npu::tile_fwk {
+static void AddPad1DTailOp(Function& function, const Input& input, const LogicalTensorPtr& result,
+                           const TileInfo& resultTileInfo, const LogicalTensorPtr& resultTile, const VecTile& vecTile,
+                           const Element& padValue)
+{
+    auto lastInputShape = input.tensor.GetShape()[0];
+    auto lastResultShape = result->shape[0];
+    auto lastShape = input.tileInfo.shape[0];
+    auto lastOffset = input.tileInfo.offset[0];
+    if (lastShape <= 0) { // 输入tile大小为0，完全在填充区域
+        auto& op = function.AddOperation("TILE_VEC_DUP", {}, {resultTile});
+        op.SetAttribute(OpAttributeKey::scalar, padValue);
+        op.SetAttribute(OP_ATTR_PREFIX + "shape", resultTileInfo.shape);
+        op.SetAttribute(OP_ATTR_PREFIX + "validShape", resultTile->GetDynValidShape());
+    } else if (lastOffset + vecTile[0] > lastInputShape) {
+        auto inputTile = input.tensor.GetStorage()->View(function, input.tileInfo.shape, input.tileInfo.offset);
+        auto& op = function.AddOperation(Opcode::OP_PAD, {inputTile}, {resultTile});
+        auto last = std::min(lastResultShape, lastOffset + vecTile[0]);
+        const int64_t padRight = last > lastInputShape ? last - lastInputShape : 0;
+        op.SetAttribute(OpAttributeKey::scalar, padValue);
+        op.SetAttribute(OP_ATTR_PREFIX + "pad_right", padRight);
+        op.SetAttribute(OP_ATTR_PREFIX + "pad_bottom", 0);
+    } else {
+        auto inputTile = input.tensor.GetStorage()->View(function, input.tileInfo.shape, input.tileInfo.offset);
+        function.AddOperation(Opcode::OP_REGISTER_COPY, {inputTile}, {resultTile});
+    }
+}
+
+static void AddPadNdimTailOp(Function& function, const Input& input, const LogicalTensorPtr& result,
+                             const TileInfo& resultTileInfo, const LogicalTensorPtr& resultTile, const VecTile& vecTile,
+                             size_t ndim, const Element& padValue)
+{
+    auto lastInputShape = input.tensor.GetShape()[ndim - 1];
+    auto lastResultShape = result->shape[ndim - 1];
+    auto lastShape = input.tileInfo.shape[ndim - 1];
+    auto lastOffset = input.tileInfo.offset[ndim - 1];
+    auto preInputShape = input.tensor.GetShape()[ndim - NUM_VALUE_2];
+    auto preResultShape = result->shape[ndim - NUM_VALUE_2];
+    auto preShape = input.tileInfo.shape[ndim - NUM_VALUE_2];
+    auto preOffset = input.tileInfo.offset[ndim - NUM_VALUE_2];
+    if (lastShape <= 0 || preShape <= 0) {
+        auto& op = function.AddOperation("TILE_VEC_DUP", {}, {resultTile});
+        op.SetAttribute(OpAttributeKey::scalar, padValue);
+        op.SetAttribute(OP_ATTR_PREFIX + "shape", resultTileInfo.shape);
+        op.SetAttribute(OP_ATTR_PREFIX + "validShape", resultTile->GetDynValidShape());
+    } else if (lastOffset + vecTile[ndim - 1] > lastInputShape ||
+               preOffset + vecTile[ndim - NUM_VALUE_2] > preInputShape) {
+        auto inputTile = input.tensor.GetStorage()->View(function, input.tileInfo.shape, input.tileInfo.offset);
+        auto& op = function.AddOperation(Opcode::OP_PAD, {inputTile}, {resultTile});
+        auto last = std::min(lastResultShape, lastOffset + vecTile[ndim - 1]);
+        auto pre = std::min(preResultShape, preOffset + vecTile[ndim - NUM_VALUE_2]);
+        const int64_t padRight = last > lastInputShape ? last - lastInputShape : 0;
+        const int64_t padBottom = pre > preInputShape ? pre - preInputShape : 0;
+        op.SetAttribute(OpAttributeKey::scalar, padValue);
+        op.SetAttribute(OP_ATTR_PREFIX + "pad_right", padRight);
+        op.SetAttribute(OP_ATTR_PREFIX + "pad_bottom", padBottom);
+    } else {
+        auto inputTile = input.tensor.GetStorage()->View(function, input.tileInfo.shape, input.tileInfo.offset);
+        function.AddOperation(Opcode::OP_REGISTER_COPY, {inputTile}, {resultTile});
+    }
+}
+
 void TiledPadImpl(Function& function, const TileShape& tileShape, size_t cur, Input& input,
                   const LogicalTensorPtr& result, TileInfo& resultTileInfo, int64_t padRight, int64_t padBottom,
                   const Element& padValue)
@@ -31,56 +92,9 @@ void TiledPadImpl(Function& function, const TileShape& tileShape, size_t cur, In
     if (cur == ndim) {
         auto resultTile = result->View(function, resultTileInfo.shape, resultTileInfo.offset);
         if (ndim == 1) {
-            auto lastInputShape = input.tensor.GetShape()[0];
-            auto lastResultShape = result->shape[0];
-            auto lastShape = input.tileInfo.shape[0];
-            auto lastOffset = input.tileInfo.offset[0];
-            if (lastShape <= 0) { // 输入tile大小为0，完全在填充区域
-                auto& op = function.AddOperation("TILE_VEC_DUP", {}, {resultTile});
-                op.SetAttribute(OpAttributeKey::scalar, padValue);
-                op.SetAttribute(OP_ATTR_PREFIX + "shape", resultTileInfo.shape);
-                op.SetAttribute(OP_ATTR_PREFIX + "validShape", resultTile->GetDynValidShape());
-            } else if (lastOffset + vecTile[0] > lastInputShape) {
-                auto inputTile = input.tensor.GetStorage()->View(function, input.tileInfo.shape, input.tileInfo.offset);
-                auto& op = function.AddOperation(Opcode::OP_PAD, {inputTile}, {resultTile});
-                auto last = std::min(lastResultShape, lastOffset + vecTile[0]);
-                padRight = last > lastInputShape ? last - lastInputShape : 0;
-                op.SetAttribute(OpAttributeKey::scalar, padValue);
-                op.SetAttribute(OP_ATTR_PREFIX + "pad_right", padRight);
-                op.SetAttribute(OP_ATTR_PREFIX + "pad_bottom", 0);
-            } else {
-                auto inputTile = input.tensor.GetStorage()->View(function, input.tileInfo.shape, input.tileInfo.offset);
-                function.AddOperation(Opcode::OP_REGISTER_COPY, {inputTile}, {resultTile});
-            }
+            AddPad1DTailOp(function, input, result, resultTileInfo, resultTile, vecTile, padValue);
         } else {
-            auto lastInputShape = input.tensor.GetShape()[ndim - 1];
-            auto lastResultShape = result->shape[ndim - 1];
-            auto lastShape = input.tileInfo.shape[ndim - 1];
-            auto lastOffset = input.tileInfo.offset[ndim - 1];
-            auto preInputShape = input.tensor.GetShape()[ndim - NUM_VALUE_2];
-            auto preResultShape = result->shape[ndim - NUM_VALUE_2];
-            auto preShape = input.tileInfo.shape[ndim - NUM_VALUE_2];
-            auto preOffset = input.tileInfo.offset[ndim - NUM_VALUE_2];
-            if (lastShape <= 0 || preShape <= 0) {
-                auto& op = function.AddOperation("TILE_VEC_DUP", {}, {resultTile});
-                op.SetAttribute(OpAttributeKey::scalar, padValue);
-                op.SetAttribute(OP_ATTR_PREFIX + "shape", resultTileInfo.shape);
-                op.SetAttribute(OP_ATTR_PREFIX + "validShape", resultTile->GetDynValidShape());
-            } else if (lastOffset + vecTile[ndim - 1] > lastInputShape ||
-                       preOffset + vecTile[ndim - NUM_VALUE_2] > preInputShape) {
-                auto inputTile = input.tensor.GetStorage()->View(function, input.tileInfo.shape, input.tileInfo.offset);
-                auto& op = function.AddOperation(Opcode::OP_PAD, {inputTile}, {resultTile});
-                auto last = std::min(lastResultShape, lastOffset + vecTile[ndim - 1]);
-                auto pre = std::min(preResultShape, preOffset + vecTile[ndim - NUM_VALUE_2]);
-                padRight = last > lastInputShape ? last - lastInputShape : 0;
-                padBottom = pre > preInputShape ? pre - preInputShape : 0;
-                op.SetAttribute(OpAttributeKey::scalar, padValue);
-                op.SetAttribute(OP_ATTR_PREFIX + "pad_right", padRight);
-                op.SetAttribute(OP_ATTR_PREFIX + "pad_bottom", padBottom);
-            } else {
-                auto inputTile = input.tensor.GetStorage()->View(function, input.tileInfo.shape, input.tileInfo.offset);
-                function.AddOperation(Opcode::OP_REGISTER_COPY, {inputTile}, {resultTile});
-            }
+            AddPadNdimTailOp(function, input, result, resultTileInfo, resultTile, vecTile, ndim, padValue);
         }
         return;
     }
@@ -134,19 +148,9 @@ void TiledFillPadOperation(Function& function, const TileShape& tileShape, const
     TiledFillPadOperation(function, tileShape, 0, input, result, padValue);
 }
 
-LogicalTensorPtr TensorPadOperation(Function& function, const Tensor& self, const std::vector<int64_t>& padding,
-                                    const std::string& mode, const Element& value)
+static void ParsePadPaddings(const std::vector<int64_t>& padding, size_t ndim, int64_t& padLeft, int64_t& padRight,
+                             int64_t& padTop, int64_t& padBottom, std::vector<int64_t>& outputShape)
 {
-    CHECK(VectorErrorCode::ERR_PARAM_INVALID, mode == "constant")
-        << "Pad: only 'constant' mode is supported, current mode: " << mode;
-    auto operand = self.GetStorage();
-    std::vector<int64_t> outputShape = operand->shape;
-    size_t ndim = operand->shape.size();
-    int64_t padLeft = 0;
-    int64_t padRight = 0;
-    int64_t padTop = 0;
-    int64_t padBottom = 0;
-
     if (ndim == 1) {
         CHECK(VectorErrorCode::ERR_PARAM_INVALID, padding.size() == NUM_VALUE_2)
             << "Pad: 1D tensor only supports 2 padding values, current count: " << padding.size();
@@ -164,40 +168,25 @@ LogicalTensorPtr TensorPadOperation(Function& function, const Tensor& self, cons
         outputShape[ndim - 1] += padLeft + padRight;
         outputShape[ndim - NUM_VALUE_2] += padTop + padBottom;
     }
-    CHECK(VectorErrorCode::ERR_PARAM_INVALID, padLeft >= 0 && padRight >= 0 && padTop >= 0 && padBottom >= 0)
-        << "Pad: padding values must be non-negative, got left: " << padLeft << ", right: " << padRight
-        << ", top: " << padTop << ", bottom: " << padBottom;
+}
 
-    // Left/top is exposed only on Kirin9030/KirinX90 (LiteNPU); other platforms keep right/bottom-only.
-    if (!IsLiteNPU(Platform::Instance().GetSoc().GetNPUArch())) {
-        CHECK(VectorErrorCode::ERR_PARAM_INVALID, padLeft == 0 && padTop == 0)
-            << "Pad: left/top padding is only supported on Kirin9030/KirinX90 "
-               "(only right/bottom padding is supported here). Current architecture: "
-            << NPUArchToString(Platform::Instance().GetSoc().GetNPUArch())
-            << ", expected left/top: 0, current left: " << padLeft << ", top: " << padTop;
-    }
+static LogicalTensorPtr TensorPadRightBottom(Function& function, const LogicalTensorPtr& operand,
+                                             const std::vector<int64_t>& outputShape,
+                                             const std::vector<SymbolicScalar>& resultValidShape, int64_t padRight,
+                                             int64_t padBottom, const Element& value)
+{
+    auto result = std::make_shared<LogicalTensor>(function, operand->Datatype(), outputShape, resultValidShape);
+    auto& op = function.AddOperation(Opcode::OP_PAD, {operand}, {result});
+    op.SetAttribute(OP_ATTR_PREFIX + "pad_right", static_cast<int64_t>(padRight));
+    op.SetAttribute(OP_ATTR_PREFIX + "pad_bottom", static_cast<int64_t>(padBottom));
+    op.SetAttribute(OpAttributeKey::scalar, value);
+    return result;
+}
 
-    std::vector<SymbolicScalar> resultValidShape;
-    const auto& inputValidShape = operand->GetDynValidShape();
-    if (!inputValidShape.empty()) {
-        resultValidShape = inputValidShape;
-        resultValidShape[ndim - 1] = resultValidShape[ndim - 1] + padLeft + padRight;
-        if (ndim >= 2) {
-            resultValidShape[ndim - NUM_VALUE_2] = resultValidShape[ndim - NUM_VALUE_2] + padTop + padBottom;
-        }
-    }
-
-    // Right/bottom-only uses the OP_PAD fast path. Left/top pads with fill+concat: zero blocks are
-    // concatenated around the input along W (last dim), then H (second-to-last dim).
-    if (padLeft == 0 && padTop == 0) {
-        auto result = std::make_shared<LogicalTensor>(function, operand->Datatype(), outputShape, resultValidShape);
-        auto& op = function.AddOperation(Opcode::OP_PAD, {operand}, {result});
-        op.SetAttribute(OP_ATTR_PREFIX + "pad_right", static_cast<int64_t>(padRight));
-        op.SetAttribute(OP_ATTR_PREFIX + "pad_bottom", static_cast<int64_t>(padBottom));
-        op.SetAttribute(OpAttributeKey::scalar, value);
-        return result;
-    }
-
+static LogicalTensorPtr TensorPadFillConcat(Function& function, const Tensor& self, const LogicalTensorPtr& operand,
+                                            size_t ndim, int64_t padLeft, int64_t padRight, int64_t padTop,
+                                            int64_t padBottom, const Element& value)
+{
     const DataType dtype = operand->Datatype();
     auto zeros = [&](const std::vector<int64_t>& shape) {
         return TensorFullOperation(function, value, SymbolicScalar(), dtype, shape,
@@ -238,6 +227,52 @@ LogicalTensorPtr TensorPadOperation(Function& function, const Tensor& self, cons
         cur = Cat(parts, static_cast<int>(ndim - NUM_VALUE_2));
     }
     return cur.GetStorage();
+}
+
+LogicalTensorPtr TensorPadOperation(Function& function, const Tensor& self, const std::vector<int64_t>& padding,
+                                    const std::string& mode, const Element& value)
+{
+    CHECK(VectorErrorCode::ERR_PARAM_INVALID, mode == "constant")
+        << "Pad: only 'constant' mode is supported, current mode: " << mode;
+    auto operand = self.GetStorage();
+    std::vector<int64_t> outputShape = operand->shape;
+    size_t ndim = operand->shape.size();
+    int64_t padLeft = 0;
+    int64_t padRight = 0;
+    int64_t padTop = 0;
+    int64_t padBottom = 0;
+
+    ParsePadPaddings(padding, ndim, padLeft, padRight, padTop, padBottom, outputShape);
+    CHECK(VectorErrorCode::ERR_PARAM_INVALID, padLeft >= 0 && padRight >= 0 && padTop >= 0 && padBottom >= 0)
+        << "Pad: padding values must be non-negative, got left: " << padLeft << ", right: " << padRight
+        << ", top: " << padTop << ", bottom: " << padBottom;
+
+    // Left/top is exposed only on Kirin9030/KirinX90 (LiteNPU); other platforms keep right/bottom-only.
+    if (!IsLiteNPU(Platform::Instance().GetSoc().GetNPUArch())) {
+        CHECK(VectorErrorCode::ERR_PARAM_INVALID, padLeft == 0 && padTop == 0)
+            << "Pad: left/top padding is only supported on Kirin9030/KirinX90 "
+               "(only right/bottom padding is supported here). Current architecture: "
+            << NPUArchToString(Platform::Instance().GetSoc().GetNPUArch())
+            << ", expected left/top: 0, current left: " << padLeft << ", top: " << padTop;
+    }
+
+    std::vector<SymbolicScalar> resultValidShape;
+    const auto& inputValidShape = operand->GetDynValidShape();
+    if (!inputValidShape.empty()) {
+        resultValidShape = inputValidShape;
+        resultValidShape[ndim - 1] = resultValidShape[ndim - 1] + padLeft + padRight;
+        if (ndim >= NUM_VALUE_2) {
+            resultValidShape[ndim - NUM_VALUE_2] = resultValidShape[ndim - NUM_VALUE_2] + padTop + padBottom;
+        }
+    }
+
+    // Right/bottom-only uses the OP_PAD fast path. Left/top pads with fill+concat: zero blocks are
+    // concatenated around the input along W (last dim), then H (second-to-last dim).
+    if (padLeft == 0 && padTop == 0) {
+        return TensorPadRightBottom(function, operand, outputShape, resultValidShape, padRight, padBottom, value);
+    }
+
+    return TensorPadFillConcat(function, self, operand, ndim, padLeft, padRight, padTop, padBottom, value);
 }
 
 Tensor Pad(const Tensor& self, const std::vector<int64_t>& padding, std::string mode, const Element& value)

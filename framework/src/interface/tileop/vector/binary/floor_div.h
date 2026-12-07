@@ -16,6 +16,8 @@
 #ifndef TILEOP_TILE_OPERATOR_VEC_BINARY_FLOOR_DIV_H
 #define TILEOP_TILE_OPERATOR_VEC_BINARY_FLOOR_DIV_H
 
+#include <limits>
+
 #include "utils/sync.h"
 #include "basic.h"
 
@@ -40,6 +42,14 @@ TILEOP void IntFloorDiv(T0 dst, T1 src0, T2 src1, T3 tmp0, T4 tmp1, T5 tmp2, T6 
     pto::TCMPS(tmp3, src1, 0, pto::CmpMode::NE);
     pto::TPARTSEL(tmp0, tmp3, src0, tmp2, tmp2);
     pto::TSELS(tmp1, tmp3, src1, tmp2, 1);
+
+    // Dividing the minimum value by 1 gives the wrapped quotient and a zero remainder.
+    using IntType = typename T0::DType;
+    pto::TCMPS(tmp3, tmp0, std::numeric_limits<IntType>::min(), pto::CmpMode::EQ);
+    pto::TCMPS(tmp4, tmp1, static_cast<IntType>(-1), pto::CmpMode::EQ);
+    pto::TAND(tmp3, tmp3, tmp4);
+    pto::TNOT(tmp3, tmp3);
+    pto::TSELS(tmp1, tmp3, tmp1, tmp2, static_cast<IntType>(1));
 
     /*
      * After zero-divisor handling:
@@ -68,6 +78,32 @@ TILEOP uint64_t FloorDivTmpAddr(TmpTensor tmp, size_t byteOffset, size_t tileSha
                                 size_t elementSize)
 {
     return (uint64_t)((__ubuf__ uint8_t*)tmp.GetAddr() + byteOffset + tileIndex * tileShapeSize * elementSize);
+}
+
+template <auto tileH, auto tileW, typename HalfTile, typename TmpTensor>
+TILEOP void WrapInt8FloorDivOverflow(HalfTile& quotient, TmpTensor tmp, size_t offset, size_t tileShapeSize)
+{
+    constexpr auto planeBytesPerElement = sizeof(float);
+    constexpr auto maskCols = planeBytesPerElement * tileW;
+    constexpr size_t overflowMaskPlane = 3;
+    constexpr size_t wrappedQuotientPlane = 4;
+    constexpr size_t selectScratchPlane = 5;
+    constexpr int32_t wrappedQuotient = std::numeric_limits<int8_t>::min();
+    constexpr int32_t overflowQuotient = -wrappedQuotient;
+    using MaskTile = pto::Tile<pto::TileType::Vec, uint8_t, tileH, maskCols, pto::BLayout::RowMajor, -1, -1>;
+    MaskTile overflow(quotient.GetValidRow(), quotient.GetValidCol());
+    HalfTile wrapped(quotient.GetValidRow(), quotient.GetValidCol());
+    HalfTile scratch(quotient.GetValidRow(), quotient.GetValidCol());
+    pto::TASSIGN(overflow, FloorDivTmpAddr(tmp, offset, tileShapeSize, overflowMaskPlane, planeBytesPerElement));
+    pto::TASSIGN(wrapped, FloorDivTmpAddr(tmp, offset, tileShapeSize, wrappedQuotientPlane, planeBytesPerElement));
+    pto::TASSIGN(scratch, FloorDivTmpAddr(tmp, offset, tileShapeSize, selectScratchPlane, planeBytesPerElement));
+    // +128 is possible only for INT8_MIN / -1. Wrap before narrowing the quotient.
+    pto::TCMPS(overflow, quotient, static_cast<half>(overflowQuotient), pto::CmpMode::EQ);
+    SyncV();
+    pto::TEXPANDS(wrapped, static_cast<half>(wrappedQuotient));
+    SyncV();
+    pto::TSEL(quotient, overflow, wrapped, quotient, scratch);
+    SyncV();
 }
 
 template <typename T0, typename T3, auto tileH, auto tileW, typename Src0Tile, typename Src1Tile, typename DstTile>
@@ -129,6 +165,9 @@ TILEOP void FloorDivV220Int8Compute(DstTile dstTile, Src0Tile src0Tile, Src1Tile
     SyncV();
     pto::TCVT(tmp0Tile, tmp2Tile, pto::RoundMode::CAST_FLOOR);
     SyncV();
+    if constexpr (std::is_same_v<typename T0::Type, int8_t>) {
+        WrapInt8FloorDivOverflow<tileH, tileW>(tmp0Tile, tmp, offset, tileShapeSize);
+    }
     pto::TCVT(dstTile, tmp0Tile, pto::RoundMode::CAST_FLOOR, pto::SaturationMode::ON);
     SyncV();
 }
@@ -224,24 +263,23 @@ TILEOP void FloorDivV220Int32Compute(DstTile dstTile, Src0Tile src0Tile, Src1Til
     pto::TSUB(tmp4I32Tile, tmp2I32Tile, tmp2I32Tile); // zero
     SyncV();
 
-    // If r2_adj < 0, q_corrected is too large: final_corr = -1; otherwise 0.
-    pto::TCVT(tmp2Fp32Tile, tmp0I32Tile, pto::RoundMode::CAST_NONE, pto::SaturationMode::OFF);
-    SyncV();
-    pto::TCMPS(tmp1MaskTile, tmp2Fp32Tile, 0.0f, pto::CmpMode::LT);
-    SyncV();
-    pto::TADDS(tmp2I32Tile, tmp4I32Tile, -1);
-    SyncV();
-    pto::TSEL(tmp0I32Tile, tmp1MaskTile, tmp2I32Tile, tmp4I32Tile, tmp5I32Tile);
-    SyncV();
-
-    // If diff >= 0, q_corrected is too small: final_corr = 1.
+    // Apply the negative remainder correction last because diff can wrap when r2_adj < 0.
     pto::TCVT(tmp2Fp32Tile, tmp3I32Tile, pto::RoundMode::CAST_NONE, pto::SaturationMode::OFF);
     SyncV();
     pto::TCMPS(tmp1MaskTile, tmp2Fp32Tile, 0.0f, pto::CmpMode::GE);
     SyncV();
     pto::TADDS(tmp2I32Tile, tmp4I32Tile, 1);
     SyncV();
-    pto::TSEL(tmp0I32Tile, tmp1MaskTile, tmp2I32Tile, tmp0I32Tile, tmp5I32Tile);
+    pto::TSEL(tmp3I32Tile, tmp1MaskTile, tmp2I32Tile, tmp4I32Tile, tmp5I32Tile);
+    SyncV();
+
+    pto::TCVT(tmp2Fp32Tile, tmp0I32Tile, pto::RoundMode::CAST_NONE, pto::SaturationMode::OFF);
+    SyncV();
+    pto::TCMPS(tmp1MaskTile, tmp2Fp32Tile, 0.0f, pto::CmpMode::LT);
+    SyncV();
+    pto::TADDS(tmp2I32Tile, tmp4I32Tile, -1);
+    SyncV();
+    pto::TSEL(tmp0I32Tile, tmp1MaskTile, tmp2I32Tile, tmp3I32Tile, tmp5I32Tile);
     SyncV();
 
     // res = q_corrected + final_corr
@@ -249,6 +287,17 @@ TILEOP void FloorDivV220Int32Compute(DstTile dstTile, Src0Tile src0Tile, Src1Til
     SyncV();
 }
 #else
+template <typename DstTile, typename SrcTile, typename MaskTile, typename TmpTile>
+TILEOP void FloorDivByInt64Min(DstTile& dst, SrcTile& dividend, MaskTile& notMin, MaskTile& nonPositive, TmpTile& tmp)
+{
+    // With divisor INT64_MIN, the quotient is 1 for INT64_MIN, -1 for positive values, and 0 otherwise.
+    pto::TCMPS(notMin, dividend, std::numeric_limits<int64_t>::min(), pto::CmpMode::NE);
+    pto::TCMPS(nonPositive, dividend, static_cast<int64_t>(0), pto::CmpMode::LE);
+    pto::TSUB(dst, dividend, dividend);
+    pto::TSELS(dst, notMin, dst, tmp, static_cast<int64_t>(1));
+    pto::TSELS(dst, nonPositive, dst, tmp, static_cast<int64_t>(-1));
+}
+
 template <typename T0, typename T3, auto tileH, auto tileW, typename Src0Tile, typename Src1Tile, typename DstTile>
 TILEOP void FloorDivNonV220Uint8Compute(DstTile dstTile, Src0Tile src0Tile, Src1Tile src1Tile, T3 tmp, size_t offset,
                                         size_t dstShape3, size_t dstShape4, size_t tileShapeSize)
@@ -292,6 +341,7 @@ TILEOP void FloorDivNonV220Int8Compute(DstTile dstTile, Src0Tile src0Tile, Src1T
     pto::TCMPS(tmp2MaskTile, tmp1DataTile, 0, pto::CmpMode::NE);
     pto::TSELS(tmp0DataTile, tmp2MaskTile, tmp0DataTile, tmp0DataTile, 0);
     pto::TDIV<pto::DivAlgorithm::HIGH_PRECISION>(tmp0DataTile, tmp0DataTile, tmp1DataTile);
+    WrapInt8FloorDivOverflow<tileH, tileW>(tmp0DataTile, tmp, offset, tileShapeSize);
     pto::TCVT(dstTile, tmp0DataTile, pto::RoundMode::CAST_FLOOR);
 }
 
@@ -327,14 +377,26 @@ TILEOP void FloorDivNonV220Int64Compute(DstTile dstTile, SrcTile src0Tile, SrcTi
     Int64TileDefine tmp2DataTile(dstShape3, dstShape4);
     MaskTileDefine tmp3MaskTile(dstShape3, dstShape4);
     MaskTileDefine tmp4MaskTile(dstShape3, dstShape4);
+    Int64TileDefine minDivisorQuotient(dstShape3, dstShape4);
+    MaskTileDefine regularDivisor(dstShape3, dstShape4);
     pto::TASSIGN(tmp0DataTile, FloorDivTmpAddr(tmp, offset, tileShapeSize, 0, sizeof(int64_t)));
     pto::TASSIGN(tmp1DataTile, FloorDivTmpAddr(tmp, offset, tileShapeSize, 1, sizeof(int64_t)));
     pto::TASSIGN(tmp2DataTile, FloorDivTmpAddr(tmp, offset, tileShapeSize, 3, sizeof(int64_t)));
     pto::TASSIGN(tmp3MaskTile, FloorDivTmpAddr(tmp, offset, tileShapeSize, 2, sizeof(int64_t)));
     pto::TASSIGN(tmp4MaskTile, FloorDivTmpAddr(tmp, offset, tileShapeSize, 3, sizeof(int64_t)));
+    constexpr size_t minDivisorQuotientPlane = 4;
+    constexpr size_t regularDivisorMaskPlane = 5;
+    pto::TASSIGN(minDivisorQuotient,
+                 FloorDivTmpAddr(tmp, offset, tileShapeSize, minDivisorQuotientPlane, sizeof(int64_t)));
+    pto::TASSIGN(regularDivisor, FloorDivTmpAddr(tmp, offset, tileShapeSize, regularDivisorMaskPlane, sizeof(int64_t)));
 
+    FloorDivByInt64Min(minDivisorQuotient, src0Tile, tmp3MaskTile, tmp4MaskTile, tmp0DataTile);
+    pto::TCMPS(regularDivisor, src1Tile, std::numeric_limits<int64_t>::min(), pto::CmpMode::NE);
+    // Substitute 1 in the special lanes so the integer divide never sees INT64_MIN as a divisor.
+    pto::TSELS(tmp1DataTile, regularDivisor, src1Tile, tmp0DataTile, static_cast<int64_t>(1));
     IntFloorDiv<INT64_NEGATIVE_DIVIDEND_ZERO_DIVISOR_RESULT, INT64_NONNEGATIVE_DIVIDEND_ZERO_DIVISOR_RESULT>(
-        dstTile, src0Tile, src1Tile, tmp0DataTile, tmp1DataTile, tmp2DataTile, tmp3MaskTile, tmp4MaskTile);
+        dstTile, src0Tile, tmp1DataTile, tmp0DataTile, tmp1DataTile, tmp2DataTile, tmp3MaskTile, tmp4MaskTile);
+    pto::TSEL(dstTile, regularDivisor, dstTile, minDivisorQuotient, tmp0DataTile);
 }
 #endif
 

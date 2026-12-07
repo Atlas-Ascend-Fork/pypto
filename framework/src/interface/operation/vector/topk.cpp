@@ -263,6 +263,154 @@ Tensor TopKExtract(const Tensor& self, int k, bool isIndex)
     return result;
 }
 
+static std::vector<int64_t> AlignTopKVecTile(const LogicalTensorPtr& source, const std::vector<int64_t>& tile, int axis)
+{
+    std::vector<int64_t> vecTileAlign = tile;
+    if (source->shape[axis] > vecTileAlign[axis] * NUM_VALUE_2) {
+        int64_t sourceShapeSize = 1;
+        for (const auto& num : source->shape) {
+            sourceShapeSize *= num;
+        }
+        int64_t tileShapeSize = sourceShapeSize / source->shape[axis] * vecTileAlign[axis];
+        if (sourceShapeSize < maxNumValue) {
+            vecTileAlign[axis] = source->shape[axis];
+        } else if (tileShapeSize < maxNumValue) {
+            vecTileAlign[axis] = std::max(
+                (int64_t)kBlockSize, maxNumValue / (sourceShapeSize / source->shape[axis]) / kBlockSize * kBlockSize);
+        }
+    }
+    vecTileAlign[axis] = (vecTileAlign[axis] + kBlockSize - 1) / kBlockSize * kBlockSize;
+    return vecTileAlign;
+}
+
+static LogicalTensors AddTopKBitsortMrgsort(Function& function, const Input& input, const LogicalTensorPtr& source,
+                                            const std::vector<int64_t>& vecTileAlign, int axis, int k, int isLargest)
+{
+    std::vector<int64_t> tileBitsortShape = source->shape;
+    std::vector<int64_t> tileMrgsortShape = source->shape;
+    std::vector<int64_t> tileSourceShape = source->shape;
+    std::vector<int64_t> tileSourceOffset(tileSourceShape.size(), 0);
+    std::vector<LogicalTensorPtr> sortList;
+    for (int i = 0; i < input.tensor.GetShape()[axis]; i += vecTileAlign[axis]) {
+        tileSourceShape[axis] = std::min(vecTileAlign[axis], source->shape[axis] - i);
+        tileSourceOffset[axis] = i;
+        auto inputTile = source->View(function, tileSourceShape, tileSourceOffset);
+        auto tileBitsortRemain = (source->shape[axis] - i + kBlockSize - 1) / kBlockSize * kBlockSize;
+        tileBitsortShape[axis] = std::min(vecTileAlign[axis] * kFactorSize, tileBitsortRemain * kFactorSize);
+        auto bitsortTile = std::make_shared<LogicalTensor>(function, source->Datatype(), tileBitsortShape);
+        std::vector<SymbolicScalar> bitSortDynValidShape(inputTile->GetDynValidShape());
+        bitSortDynValidShape[axis] = bitSortDynValidShape[axis] * NUM2;
+        bitsortTile->UpdateDynValidShape(bitSortDynValidShape);
+        std::vector<int64_t> tmpShape;
+        if (bitsortTile->shape.size() == 1) {
+            tmpShape = {bitsortTile->shape[bitsortTile->shape.size() - 1]};
+        } else {
+            tmpShape = {1, bitsortTile->shape[bitsortTile->shape.size() - 1]};
+        }
+        auto bitsortTempTensor = std::make_shared<LogicalTensor>(function, source->Datatype(), tmpShape);
+        auto& bitsortOp = function.AddOperation(Opcode::OP_BITSORT, {inputTile}, {bitsortTile, bitsortTempTensor});
+        bitsortOp.SetAttribute(TOPK_AXIS, axis);
+        bitsortOp.SetAttribute(TOPK_ORDER, static_cast<int>(isLargest));
+        bitsortOp.SetAttribute(TOPK_OFFSET, static_cast<int>(i));
+
+        int kValue = std::min(k, static_cast<int>(tileSourceShape[axis]));
+        tileMrgsortShape[axis] = (kValue + kBlockFpNum - 1) / kBlockFpNum * kBlockFpNum * NUM_VALUE_2;
+        auto mrgsortTile = std::make_shared<LogicalTensor>(function, source->Datatype(), tileMrgsortShape);
+        bitSortDynValidShape[axis] = std::min(bitSortDynValidShape[axis],
+                                              (k + kBlockFpNum - 1) / kBlockFpNum * kBlockFpNum * NUM_VALUE_2);
+        mrgsortTile->UpdateDynValidShape(bitSortDynValidShape);
+        auto mrgsortTempTensor = std::make_shared<LogicalTensor>(function, source->Datatype(), tmpShape);
+        auto& mrgsortOp = function.AddOperation(Opcode::OP_MRGSORT, {bitsortTile}, {mrgsortTile, mrgsortTempTensor});
+        mrgsortOp.SetAttribute(TOPK_AXIS, axis);
+        mrgsortOp.SetAttribute(TOPK_KVALUE, kValue);
+        mrgsortOp.SetAttribute(TOPK_MERGE_SIZE, NUM_VALUE_32);
+        sortList.push_back(mrgsortTile);
+    }
+    return sortList;
+}
+
+struct TopKMergeConfig {
+    const LogicalTensorPtr& valueResult;
+    const LogicalTensorPtr& buffer;
+    const Shape& tempShape;
+    const Shape& viewShape;
+    Offset& resultOffset;
+    int axis;
+    int k;
+};
+
+static void MergeTopKGroup(Function& function, const TopKMergeConfig& config, const LogicalTensors& inputs, int begin,
+                           int validBit, int64_t resultIdx, LogicalTensors& results)
+{
+    if (validBit == 1) {
+        results.push_back(inputs[begin]);
+        return;
+    }
+
+    auto tempTensor = std::make_shared<LogicalTensor>(function, config.valueResult->Datatype(), config.tempShape);
+    config.resultOffset[config.axis] = resultIdx * config.viewShape[config.axis];
+    auto result = config.buffer->View(function, config.viewShape, config.resultOffset);
+    result->UpdateDynValidShape(inputs[begin]->GetDynValidShape());
+    // The opcode always takes four inputs. Repeat the last input for unused slots.
+    const int last = begin + validBit - 1;
+    auto& op = function.AddOperation(Opcode::OP_TILEDMRGSORT,
+                                     {inputs[begin], inputs[begin + 1], inputs[std::min(begin + NUM_VALUE_2, last)],
+                                      inputs[std::min(begin + NUM_VALUE_3, last)]},
+                                     {result, tempTensor});
+    op.SetAttribute(TOPK_VALIDBIT, validBit);
+    op.SetAttribute(TOPK_KVALUE, config.k);
+    results.push_back(result);
+}
+
+static LogicalTensors AddTopKFirstTiledMrgsort(Function& function, const TopKMergeConfig& config,
+                                               const LogicalTensors& sortList, int64_t axisTileNum)
+{
+    LogicalTensors tiledMrgsortList;
+    for (int i = 0; i < axisTileNum; i += NUM_VALUE_4) {
+        const int validBit = static_cast<int>(std::min<int64_t>(axisTileNum - i, NUM_VALUE_4));
+        MergeTopKGroup(function, config, sortList, i, validBit, i / NUM_VALUE_4, tiledMrgsortList);
+    }
+    return tiledMrgsortList;
+}
+
+static void AddTopKMrgsortRounds(Function& function, const TopKMergeConfig& config, LogicalTensors& tiledMrgsortList,
+                                 int64_t axisTileNum)
+{
+    int roundNum = 0;
+    int width = 1;
+    while (width < axisTileNum) {
+        width = width << NUM_VALUE_2;
+        roundNum++;
+    }
+    int tileResultIdx = 0;
+    for (int i = 1; i < roundNum; ++i) {
+        int tileResultNum = tiledMrgsortList.size();
+        for (int j = tileResultIdx; j < tileResultNum; j += NUM_VALUE_4) {
+            const int validBit = std::min(tileResultNum - j, NUM_VALUE_4);
+            const int resultIdx = tileResultNum + (j - tileResultIdx) / NUM_VALUE_4;
+            MergeTopKGroup(function, config, tiledMrgsortList, j, validBit, resultIdx, tiledMrgsortList);
+        }
+        tileResultIdx = tileResultNum;
+    }
+}
+
+static void AddTopKExtractResult(Function& function, const LogicalTensorPtr& valueResult,
+                                 const LogicalTensorPtr& indexResult, const TileInfo& resultTileInfo,
+                                 const std::vector<LogicalTensorPtr>& tiledMrgsortList, int k, int isLargest)
+{
+    auto valueTile = valueResult->View(function, resultTileInfo.shape, resultTileInfo.offset);
+    auto& valueOp = function.AddOperation(Opcode::OP_EXTRACT, {tiledMrgsortList.back()}, {valueTile});
+    valueOp.SetAttribute(EXTRACT_MASKMODE, 0);
+    valueOp.SetAttribute(TOPK_KVALUE, k);
+    valueOp.SetAttribute(TOPK_ORDER, static_cast<int>(isLargest));
+
+    auto indexTile = indexResult->View(function, resultTileInfo.shape, resultTileInfo.offset);
+    auto& indexOp = function.AddOperation(Opcode::OP_EXTRACT, {tiledMrgsortList.back()}, {indexTile});
+    indexOp.SetAttribute(EXTRACT_MASKMODE, 1);
+    indexOp.SetAttribute(TOPK_KVALUE, k);
+    indexOp.SetAttribute(TOPK_ORDER, static_cast<int>(isLargest));
+}
+
 void TiledTopK(Function& function, const TileShape& tileShape, size_t cur, Input& input,
                const LogicalTensorPtr& valueResult, const LogicalTensorPtr& indexResult, TileInfo& resultTileInfo,
                int axis, int k, int isLargest)
@@ -272,65 +420,10 @@ void TiledTopK(Function& function, const TileShape& tileShape, size_t cur, Input
         << "The k (" << k << ") should be less than or equal to tile size " << vecTile[axis] << " along axis " << axis;
     if (static_cast<int>(cur) == axis) {
         auto source = input.tensor.GetStorage()->View(function, input.tileInfo.shape, input.tileInfo.offset);
-        std::vector<int64_t> vecTileAlign = vecTile.tile;
-        if (source->shape[axis] > vecTileAlign[axis] * NUM_VALUE_2) {
-            int64_t sourceShapeSize = 1;
-            for (const auto& num : source->shape) {
-                sourceShapeSize *= num;
-            }
-            int64_t tileShapeSize = sourceShapeSize / source->shape[axis] * vecTileAlign[axis];
-            if (sourceShapeSize < maxNumValue) {
-                vecTileAlign[axis] = source->shape[axis];
-            } else if (tileShapeSize < maxNumValue) {
-                vecTileAlign[axis] = std::max(
-                    (int64_t)kBlockSize,
-                    maxNumValue / (sourceShapeSize / source->shape[axis]) / kBlockSize * kBlockSize);
-            }
-        }
-        vecTileAlign[axis] = (vecTileAlign[axis] + kBlockSize - 1) / kBlockSize * kBlockSize;
+        auto vecTileAlign = AlignTopKVecTile(source, vecTile.tile, axis);
         auto axisTileNum = (source->shape[axis] + vecTileAlign[axis] - 1) / vecTileAlign[axis];
-        auto axisBlockSizeAlign = vecTileAlign[axis];
-        std::vector<int64_t> tileBitsortShape = source->shape;
-        std::vector<int64_t> tileMrgsortShape = source->shape;
-        std::vector<int64_t> tileSourceShape = source->shape;
-        std::vector<int64_t> tileSourceOffset(tileSourceShape.size(), 0);
-        std::vector<LogicalTensorPtr> sortList;
-        for (int i = 0; i < input.tensor.GetShape()[axis]; i += vecTileAlign[axis]) {
-            tileSourceShape[axis] = std::min(vecTileAlign[axis], source->shape[axis] - i);
-            tileSourceOffset[axis] = i;
-            auto inputTile = source->View(function, tileSourceShape, tileSourceOffset);
-            auto tileBitsortRemain = (source->shape[axis] - i + kBlockSize - 1) / kBlockSize * kBlockSize;
-            tileBitsortShape[axis] = std::min(axisBlockSizeAlign * kFactorSize, tileBitsortRemain * kFactorSize);
-            auto bitsortTile = std::make_shared<LogicalTensor>(function, source->Datatype(), tileBitsortShape);
-            std::vector<SymbolicScalar> bitSortDynValidShape(inputTile->GetDynValidShape());
-            bitSortDynValidShape[axis] = bitSortDynValidShape[axis] * NUM2;
-            bitsortTile->UpdateDynValidShape(bitSortDynValidShape);
-            std::vector<int64_t> tmpShape;
-            if (bitsortTile->shape.size() == 1) {
-                tmpShape = {bitsortTile->shape[bitsortTile->shape.size() - 1]};
-            } else {
-                tmpShape = {1, bitsortTile->shape[bitsortTile->shape.size() - 1]};
-            }
-            auto bitsortTempTensor = std::make_shared<LogicalTensor>(function, source->Datatype(), tmpShape);
-            auto& bitsortOp = function.AddOperation(Opcode::OP_BITSORT, {inputTile}, {bitsortTile, bitsortTempTensor});
-            bitsortOp.SetAttribute(TOPK_AXIS, axis);
-            bitsortOp.SetAttribute(TOPK_ORDER, static_cast<int>(isLargest));
-            bitsortOp.SetAttribute(TOPK_OFFSET, static_cast<int>(i));
-
-            int kValue = std::min(k, static_cast<int>(tileSourceShape[axis]));
-            tileMrgsortShape[axis] = (kValue + kBlockFpNum - 1) / kBlockFpNum * kBlockFpNum * NUM_VALUE_2;
-            auto mrgsortTile = std::make_shared<LogicalTensor>(function, source->Datatype(), tileMrgsortShape);
-            bitSortDynValidShape[axis] = std::min(bitSortDynValidShape[axis],
-                                                  (k + kBlockFpNum - 1) / kBlockFpNum * kBlockFpNum * NUM_VALUE_2);
-            mrgsortTile->UpdateDynValidShape(bitSortDynValidShape);
-            auto mrgsortTempTensor = std::make_shared<LogicalTensor>(function, source->Datatype(), tmpShape);
-            auto& mrgsortOp = function.AddOperation(Opcode::OP_MRGSORT, {bitsortTile},
-                                                    {mrgsortTile, mrgsortTempTensor});
-            mrgsortOp.SetAttribute(TOPK_AXIS, axis);
-            mrgsortOp.SetAttribute(TOPK_KVALUE, kValue);
-            mrgsortOp.SetAttribute(TOPK_MERGE_SIZE, NUM_VALUE_32);
-            sortList.push_back(mrgsortTile);
-        }
+        auto sortList = AddTopKBitsortMrgsort(function, input, source, vecTileAlign, axis, k, isLargest);
+        auto tileMrgsortShape = source->shape;
         tileMrgsortShape[axis] = (k + kBlockFpNum - 1) / kBlockFpNum * kBlockFpNum * NUM_VALUE_2;
         std::vector<int64_t> mrgsortResultOffset(tileMrgsortShape.size(), 0);
         std::vector<int64_t> tempShape = sortList[0]->shape;
@@ -340,115 +433,11 @@ void TiledTopK(Function& function, const TileShape& tileShape, size_t cur, Input
         }
         tileMrgsortShape[axis] = tileMrgsortShape[axis] * axisTileNum;
         auto mrgsortBuffer = std::make_shared<LogicalTensor>(function, valueResult->Datatype(), tileMrgsortShape);
-        std::vector<LogicalTensorPtr> tiledMrgsortList;
-        for (int i = 0; i < axisTileNum; i += NUM_VALUE_4) {
-            if ((axisTileNum - i) == NUM_VALUE_3) {
-                auto tempTensor = std::make_shared<LogicalTensor>(function, valueResult->Datatype(), tempShape);
-                mrgsortResultOffset[axis] = i / NUM_VALUE_4 * sortList[0]->shape[axis];
-                auto mrgsortRepeatResult = mrgsortBuffer->View(function, sortList[0]->shape, mrgsortResultOffset);
-                mrgsortRepeatResult->UpdateDynValidShape(sortList[i]->GetDynValidShape());
-                auto& mrgSortMultiQue = function.AddOperation(
-                    Opcode::OP_TILEDMRGSORT,
-                    {sortList[i], sortList[i + 1], sortList[i + NUM_VALUE_2], sortList[i + NUM_VALUE_2]},
-                    {mrgsortRepeatResult, tempTensor});
-                mrgSortMultiQue.SetAttribute(TOPK_VALIDBIT, NUM_VALUE_3);
-                mrgSortMultiQue.SetAttribute(TOPK_KVALUE, k);
-                tiledMrgsortList.push_back(mrgsortRepeatResult);
-            } else if ((axisTileNum - i) == NUM_VALUE_2) {
-                auto tempTensor = std::make_shared<LogicalTensor>(function, valueResult->Datatype(), tempShape);
-                mrgsortResultOffset[axis] = i / NUM_VALUE_4 * sortList[0]->shape[axis];
-                auto mrgsortRepeatResult = mrgsortBuffer->View(function, sortList[0]->shape, mrgsortResultOffset);
-                mrgsortRepeatResult->UpdateDynValidShape(sortList[i]->GetDynValidShape());
-                auto& mrgSortMultiQue = function.AddOperation(
-                    Opcode::OP_TILEDMRGSORT, {sortList[i], sortList[i + 1], sortList[i + 1], sortList[i + 1]},
-                    {mrgsortRepeatResult, tempTensor});
-                mrgSortMultiQue.SetAttribute(TOPK_VALIDBIT, NUM_VALUE_2);
-                mrgSortMultiQue.SetAttribute(TOPK_KVALUE, k);
-                tiledMrgsortList.push_back(mrgsortRepeatResult);
-            } else if ((axisTileNum - i) == 1) {
-                tiledMrgsortList.push_back(sortList[i]);
-            } else {
-                auto tempTensor = std::make_shared<LogicalTensor>(function, valueResult->Datatype(), tempShape);
-                mrgsortResultOffset[axis] = i / NUM_VALUE_4 * sortList[0]->shape[axis];
-                auto mrgsortRepeatResult = mrgsortBuffer->View(function, sortList[0]->shape, mrgsortResultOffset);
-                mrgsortRepeatResult->UpdateDynValidShape(sortList[i]->GetDynValidShape());
-                auto& mrgSortMultiQue = function.AddOperation(
-                    Opcode::OP_TILEDMRGSORT,
-                    {sortList[i], sortList[i + 1], sortList[i + NUM_VALUE_2], sortList[i + NUM_VALUE_3]},
-                    {mrgsortRepeatResult, tempTensor});
-                mrgSortMultiQue.SetAttribute(TOPK_VALIDBIT, NUM_VALUE_4);
-                mrgSortMultiQue.SetAttribute(TOPK_KVALUE, k);
-                tiledMrgsortList.push_back(mrgsortRepeatResult);
-            }
-        }
-        int roundNum = 0;
-        int width = 1;
-        while (width < axisTileNum) {
-            width = width << NUM_VALUE_2;
-            roundNum++;
-        }
-        int tileResultIdx = 0;
-        for (int i = 1; i < roundNum; ++i) {
-            int tileResultNum = tiledMrgsortList.size();
-            for (int j = tileResultIdx; j < tileResultNum; j += NUM_VALUE_4) {
-                if ((tileResultNum - j) == NUM_VALUE_3) {
-                    auto tempTensor = std::make_shared<LogicalTensor>(function, valueResult->Datatype(), tempShape);
-                    mrgsortResultOffset[axis] = (tileResultNum + (j - tileResultIdx) / NUM_VALUE_4) *
-                                                sortList[0]->shape[axis];
-                    auto mrgsortRepeatResult = mrgsortBuffer->View(function, sortList[0]->shape, mrgsortResultOffset);
-                    mrgsortRepeatResult->UpdateDynValidShape(tiledMrgsortList[j]->GetDynValidShape());
-                    auto& mrgSortMultiQue = function.AddOperation(
-                        Opcode::OP_TILEDMRGSORT,
-                        {tiledMrgsortList[j], tiledMrgsortList[j + 1], tiledMrgsortList[j + NUM_VALUE_2],
-                         tiledMrgsortList[j + NUM_VALUE_2]},
-                        {mrgsortRepeatResult, tempTensor});
-                    mrgSortMultiQue.SetAttribute(TOPK_VALIDBIT, NUM_VALUE_3);
-                    mrgSortMultiQue.SetAttribute(TOPK_KVALUE, k);
-                    tiledMrgsortList.push_back(mrgsortRepeatResult);
-                } else if ((tileResultNum - j) == NUM_VALUE_2) {
-                    auto tempTensor = std::make_shared<LogicalTensor>(function, valueResult->Datatype(), tempShape);
-                    mrgsortResultOffset[axis] = (tileResultNum + (j - tileResultIdx) / NUM_VALUE_4) *
-                                                sortList[0]->shape[axis];
-                    auto mrgsortRepeatResult = mrgsortBuffer->View(function, sortList[0]->shape, mrgsortResultOffset);
-                    mrgsortRepeatResult->UpdateDynValidShape(tiledMrgsortList[j]->GetDynValidShape());
-                    auto& mrgSortMultiQue = function.AddOperation(Opcode::OP_TILEDMRGSORT,
-                                                                  {tiledMrgsortList[j], tiledMrgsortList[j + 1],
-                                                                   tiledMrgsortList[j + 1], tiledMrgsortList[j + 1]},
-                                                                  {mrgsortRepeatResult, tempTensor});
-                    mrgSortMultiQue.SetAttribute(TOPK_VALIDBIT, NUM_VALUE_2);
-                    mrgSortMultiQue.SetAttribute(TOPK_KVALUE, k);
-                    tiledMrgsortList.push_back(mrgsortRepeatResult);
-                } else if ((tileResultNum - j) == 1) {
-                    tiledMrgsortList.push_back(tiledMrgsortList[j]);
-                } else {
-                    auto tempTensor = std::make_shared<LogicalTensor>(function, valueResult->Datatype(), tempShape);
-                    mrgsortResultOffset[axis] = (tileResultNum + (j - tileResultIdx) / NUM_VALUE_4) *
-                                                sortList[0]->shape[axis];
-                    auto mrgsortRepeatResult = mrgsortBuffer->View(function, sortList[0]->shape, mrgsortResultOffset);
-                    mrgsortRepeatResult->UpdateDynValidShape(tiledMrgsortList[j]->GetDynValidShape());
-                    auto& mrgSortMultiQue = function.AddOperation(
-                        Opcode::OP_TILEDMRGSORT,
-                        {tiledMrgsortList[j], tiledMrgsortList[j + 1], tiledMrgsortList[j + NUM_VALUE_2],
-                         tiledMrgsortList[j + NUM_VALUE_3]},
-                        {mrgsortRepeatResult, tempTensor});
-                    mrgSortMultiQue.SetAttribute(TOPK_VALIDBIT, NUM_VALUE_4);
-                    mrgSortMultiQue.SetAttribute(TOPK_KVALUE, k);
-                    tiledMrgsortList.push_back(mrgsortRepeatResult);
-                }
-            }
-            tileResultIdx = tileResultNum;
-        }
-        auto valueTile = valueResult->View(function, resultTileInfo.shape, resultTileInfo.offset);
-        auto& valueOp = function.AddOperation(Opcode::OP_EXTRACT, {tiledMrgsortList.back()}, {valueTile});
-        valueOp.SetAttribute(EXTRACT_MASKMODE, 0);
-        valueOp.SetAttribute(TOPK_KVALUE, k);
-        valueOp.SetAttribute(TOPK_ORDER, static_cast<int>(isLargest));
-
-        auto indexTile = indexResult->View(function, resultTileInfo.shape, resultTileInfo.offset);
-        auto& indexOp = function.AddOperation(Opcode::OP_EXTRACT, {tiledMrgsortList.back()}, {indexTile});
-        indexOp.SetAttribute(EXTRACT_MASKMODE, 1);
-        indexOp.SetAttribute(TOPK_KVALUE, k);
-        indexOp.SetAttribute(TOPK_ORDER, static_cast<int>(isLargest));
+        const TopKMergeConfig mergeConfig{valueResult,         mrgsortBuffer, tempShape, sortList[0]->shape,
+                                          mrgsortResultOffset, axis,          k};
+        auto tiledMrgsortList = AddTopKFirstTiledMrgsort(function, mergeConfig, sortList, axisTileNum);
+        AddTopKMrgsortRounds(function, mergeConfig, tiledMrgsortList, axisTileNum);
+        AddTopKExtractResult(function, valueResult, indexResult, resultTileInfo, tiledMrgsortList, k, isLargest);
         return;
     }
 
@@ -588,7 +577,7 @@ std::tuple<Tensor, Tensor> TopK(const Tensor& self, int k, int axis, bool isLarg
     CheckTensorDimRange(self.GetStorage(), 1, NUM_VALUE_4, "TOPK");
     const auto len = static_cast<int>(self.GetShape().size());
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, axis == len - 1 || axis == -1)
-        << "TopK only supports the last axis (" << len - 1 << " or -1), but got " << axis;
+        << "TopK only supports the last axis (" << (len - 1) << " or -1), but got " << axis;
     if (algo == TopKAlgo::RADIX_SELECT) {
         static const std::vector<NPUArch> supportedArches = {NPUArch::DAV_3510, NPUArch::DAV_9201};
         CheckSupportedNPUArch(supportedArches, "TOPK(Radix Select)");

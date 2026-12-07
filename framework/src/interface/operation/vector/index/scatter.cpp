@@ -41,42 +41,48 @@ struct ScatterElementSTileInfoPara {
     TileInfo dstTileInfo;
 };
 
+static void EmitScatterElementSOp(Function& function, const LogicalTensorPtr& dstTensor,
+                                  const LogicalTensorPtr& srcInput, const LogicalTensorPtr& idxInput,
+                                  const ScatterElementSPara& scatterPara, ScatterElementSTileInfoPara& scatterTileInfo,
+                                  const Element& scalar, const int axis, const int mode, const bool dynamicGm)
+{
+    auto srcTile = dynamicGm ?
+                       srcInput :
+                       srcInput->View(function, scatterTileInfo.srcTileInfo.shape, scatterTileInfo.srcTileInfo.offset);
+    auto idxTile = idxInput->View(function, scatterTileInfo.idxTileInfo.shape, scatterTileInfo.idxTileInfo.offset);
+    auto dstTile = scatterPara.inplace && srcInput->GetMemoryTypeOriginal() == MemoryType::MEM_DEVICE_DDR ?
+                       dstTensor :
+                       dstTensor->View(function, scatterTileInfo.dstTileInfo.shape, scatterTileInfo.dstTileInfo.offset);
+    auto opcode = scatterPara.inplace ? Opcode::OP_SCATTER_ELEMENT_INPLACE : Opcode::OP_SCATTER_ELEMENT;
+    auto& op = function.AddOperation(opcode, {srcTile, idxTile}, {dstTile});
+    if (dynamicGm) {
+        op.SetAttribute(OP_ATTR_PREFIX + "scatter_gm_offset", scatterTileInfo.srcTileInfo.offset);
+    }
+    if (scatterPara.inplace) {
+        op.SetAttribute(OpAttributeKey::inplaceIdx, 0);
+        op.SetAttr(OpAttributeKey::inplaceInfo, OpAttrInplaceDict{{0, 0}});
+        if (IsVectorOpSimtEnabled(Opcode::OP_SCATTER_ELEMENT_INPLACE)) {
+            op.SetAttribute(OpAttributeKey::dontTouch, true);
+        }
+    }
+    op.SetAttribute(OP_ATTR_PREFIX + "axis", axis);
+    op.SetAttribute(OpAttributeKey::scalar, scalar);
+    op.SetAttribute(OP_ATTR_PREFIX + "scatter_mode", mode);
+}
+
 void InnerTiledScatterElementS(size_t cur, Function& function, const TileShape& tileShape,
                                const ScatterElementSPara& scatterPara, ScatterElementSTileInfoPara& scatterTileInfo)
 {
     const LogicalTensorPtr& dstTensor = scatterPara.dstTensor;
     const LogicalTensorPtr& srcInput = scatterPara.srcInput;
     const LogicalTensorPtr& idxInput = scatterPara.idxInput;
-    const Element& scalar = scatterPara.scalar;
     const int axis = scatterPara.axis;
-    const int mode = scatterPara.scatterMode;
     const bool dynamicGm = scatterPara.inplace && std::any_of(srcInput->shape.begin(), srcInput->shape.end(),
                                                               [](int64_t dim) { return dim < 0; });
 
     if (cur == dstTensor->shape.size()) {
-        auto srcTile = dynamicGm ? srcInput :
-                                   srcInput->View(function, scatterTileInfo.srcTileInfo.shape,
-                                                  scatterTileInfo.srcTileInfo.offset);
-        auto idxTile = idxInput->View(function, scatterTileInfo.idxTileInfo.shape, scatterTileInfo.idxTileInfo.offset);
-        auto dstTile = scatterPara.inplace && srcInput->GetMemoryTypeOriginal() == MemoryType::MEM_DEVICE_DDR ?
-                           dstTensor :
-                           dstTensor->View(function, scatterTileInfo.dstTileInfo.shape,
-                                           scatterTileInfo.dstTileInfo.offset);
-        auto opcode = scatterPara.inplace ? Opcode::OP_SCATTER_ELEMENT_INPLACE : Opcode::OP_SCATTER_ELEMENT;
-        auto& op = function.AddOperation(opcode, {srcTile, idxTile}, {dstTile});
-        if (dynamicGm) {
-            op.SetAttribute(OP_ATTR_PREFIX + "scatter_gm_offset", scatterTileInfo.srcTileInfo.offset);
-        }
-        if (scatterPara.inplace) {
-            op.SetAttribute(OpAttributeKey::inplaceIdx, 0);
-            op.SetAttr(OpAttributeKey::inplaceInfo, OpAttrInplaceDict{{0, 0}});
-            if (IsVectorOpSimtEnabled(Opcode::OP_SCATTER_ELEMENT_INPLACE)) {
-                op.SetAttribute(OpAttributeKey::dontTouch, true);
-            }
-        }
-        op.SetAttribute(OP_ATTR_PREFIX + "axis", axis);
-        op.SetAttribute(OpAttributeKey::scalar, scalar);
-        op.SetAttribute(OP_ATTR_PREFIX + "scatter_mode", mode);
+        EmitScatterElementSOp(function, dstTensor, srcInput, idxInput, scatterPara, scatterTileInfo, scatterPara.scalar,
+                              axis, scatterPara.scatterMode, dynamicGm);
         return;
     }
 
@@ -249,49 +255,44 @@ void SetDynamicScatterMemory(const ScatterPara& scatterPara)
     scatterPara.dstTensor->SetMemoryTypeOriginal(MemoryType::MEM_DEVICE_DDR);
 }
 
-void InnerTiledScatter(size_t cur, Function& function, const TileShape& tileShape, const ScatterPara& scatterPara,
-                       ScatterTileInfoPara& scatterTileInfo)
+static void EmitScatterOp(Function& function, const LogicalTensorPtr& dstTensor, const LogicalTensorPtr& selfInput,
+                          const LogicalTensorPtr& idxInput, const LogicalTensorPtr& srcInput,
+                          const ScatterPara& scatterPara, ScatterTileInfoPara& scatterTileInfo, const int axis,
+                          const int mode)
 {
-    const LogicalTensorPtr& dstTensor = scatterPara.dstTensor;
-    const LogicalTensorPtr& selfInput = scatterPara.selfInput;
-    const LogicalTensorPtr& idxInput = scatterPara.idxInput;
-    const LogicalTensorPtr& srcInput = scatterPara.srcInput;
-    const int axis = scatterPara.axis;
-    const int mode = scatterPara.scatterMode;
-
-    if (cur == dstTensor->shape.size()) {
-        // add Operation
-        const bool dynamicGm = HasDynamicScatterSelf(scatterPara);
-        auto selfTile = dynamicGm ?
-                            selfInput :
-                            selfInput->View(function, scatterTileInfo.selfInfo.shape, scatterTileInfo.selfInfo.offset);
-        auto idxTile = idxInput->View(function, scatterTileInfo.idxInfo.shape, scatterTileInfo.idxInfo.offset);
-        auto srcTile = srcInput->View(function, scatterTileInfo.srcInfo.shape, scatterTileInfo.srcInfo.offset);
-        const bool inplaceToGm = scatterPara.inplace &&
-                                 selfInput->GetMemoryTypeOriginal() == MemoryType::MEM_DEVICE_DDR;
-        auto dstTile = inplaceToGm ?
-                           dstTensor :
-                           dstTensor->View(function, scatterTileInfo.dstInfo.shape, scatterTileInfo.dstInfo.offset);
-        Shape tmpShape({idxTile->GetShape()[idxTile->GetShape().size() - 1]});
-        auto tmpBuffer = std::make_shared<LogicalTensor>(function, idxTile->Datatype(), tmpShape);
-        auto opcode = scatterPara.inplace ? Opcode::OP_SCATTER_INPLACE : Opcode::OP_SCATTER;
-        auto& op = function.AddOperation(opcode, {selfTile, idxTile, srcTile}, {dstTile, tmpBuffer});
-        op.SetAttribute(OP_ATTR_PREFIX + "axis", axis);
-        op.SetAttribute(OP_ATTR_PREFIX + "scatter_mode", mode);
-        if (dynamicGm) {
-            op.SetAttribute(OP_ATTR_PREFIX + "scatter_gm_offset", scatterTileInfo.selfInfo.offset);
-        }
-        if (scatterPara.inplace) {
-            OpAttrInplaceDict inplaceInfo = {{0, 0}};
-            op.SetAttr(OpAttributeKey::inplaceInfo, inplaceInfo);
-            op.SetAttribute(OpAttributeKey::inplaceIdx, 0);
-            if (IsVectorOpSimtEnabled(Opcode::OP_SCATTER_INPLACE)) {
-                op.SetAttribute(OpAttributeKey::dontTouch, true);
-            }
-        }
-        return;
+    // add Operation
+    const bool dynamicGm = HasDynamicScatterSelf(scatterPara);
+    auto selfTile = dynamicGm ?
+                        selfInput :
+                        selfInput->View(function, scatterTileInfo.selfInfo.shape, scatterTileInfo.selfInfo.offset);
+    auto idxTile = idxInput->View(function, scatterTileInfo.idxInfo.shape, scatterTileInfo.idxInfo.offset);
+    auto srcTile = srcInput->View(function, scatterTileInfo.srcInfo.shape, scatterTileInfo.srcInfo.offset);
+    const bool inplaceToGm = scatterPara.inplace && selfInput->GetMemoryTypeOriginal() == MemoryType::MEM_DEVICE_DDR;
+    auto dstTile = inplaceToGm ?
+                       dstTensor :
+                       dstTensor->View(function, scatterTileInfo.dstInfo.shape, scatterTileInfo.dstInfo.offset);
+    Shape tmpShape({idxTile->GetShape()[idxTile->GetShape().size() - 1]});
+    auto tmpBuffer = std::make_shared<LogicalTensor>(function, idxTile->Datatype(), tmpShape);
+    auto opcode = scatterPara.inplace ? Opcode::OP_SCATTER_INPLACE : Opcode::OP_SCATTER;
+    auto& op = function.AddOperation(opcode, {selfTile, idxTile, srcTile}, {dstTile, tmpBuffer});
+    op.SetAttribute(OP_ATTR_PREFIX + "axis", axis);
+    op.SetAttribute(OP_ATTR_PREFIX + "scatter_mode", mode);
+    if (dynamicGm) {
+        op.SetAttribute(OP_ATTR_PREFIX + "scatter_gm_offset", scatterTileInfo.selfInfo.offset);
     }
+    if (scatterPara.inplace) {
+        OpAttrInplaceDict inplaceInfo = {{0, 0}};
+        op.SetAttr(OpAttributeKey::inplaceInfo, inplaceInfo);
+        op.SetAttribute(OpAttributeKey::inplaceIdx, 0);
+        if (IsVectorOpSimtEnabled(Opcode::OP_SCATTER_INPLACE)) {
+            op.SetAttribute(OpAttributeKey::dontTouch, true);
+        }
+    }
+}
 
+static int64_t CalcScatterTmpTile(size_t cur, const ScatterPara& scatterPara, const TileShape& tileShape,
+                                  const int axis, const LogicalTensorPtr& dstTensor, const LogicalTensorPtr& idxInput)
+{
     // 按照dstShape进行切分
     auto& vecTile = tileShape.GetVecTile();
     CHECK(VectorErrorCode::ERR_CONFIG_TILE,
@@ -305,6 +306,25 @@ void InnerTiledScatter(size_t cur, Function& function, const TileShape& tileShap
     if (static_cast<int>(cur) == axis) {
         tmpTile = std::max(dstTensor->shape[axis], idxInput->shape[axis]);
     }
+    return tmpTile;
+}
+
+void InnerTiledScatter(size_t cur, Function& function, const TileShape& tileShape, const ScatterPara& scatterPara,
+                       ScatterTileInfoPara& scatterTileInfo)
+{
+    const LogicalTensorPtr& dstTensor = scatterPara.dstTensor;
+    const LogicalTensorPtr& selfInput = scatterPara.selfInput;
+    const LogicalTensorPtr& idxInput = scatterPara.idxInput;
+    const LogicalTensorPtr& srcInput = scatterPara.srcInput;
+    const int axis = scatterPara.axis;
+    const int mode = scatterPara.scatterMode;
+
+    if (cur == dstTensor->shape.size()) {
+        EmitScatterOp(function, dstTensor, selfInput, idxInput, srcInput, scatterPara, scatterTileInfo, axis, mode);
+        return;
+    }
+
+    int64_t tmpTile = CalcScatterTmpTile(cur, scatterPara, tileShape, axis, dstTensor, idxInput);
     for (int i = 0; i < idxInput->shape[cur]; i += tmpTile) {
         if (static_cast<int>(cur) == axis) {
             scatterTileInfo.idxInfo.offset[cur] = 0;

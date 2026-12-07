@@ -238,6 +238,32 @@ void TiledAssembleRecursive(Function& function, const TileShape& tileShape, size
     }
 }
 
+static void AttachViewTokensAndContractAttr(Operation& viewOp, Operation& contractOp,
+                                            const std::shared_ptr<LogicalTensor>& resultTile,
+                                            const std::vector<int64_t>& tileOffset)
+{
+    auto* currentTileOp = ExpandFunction::GetCurrentTileOp();
+    if (currentTileOp != nullptr) {
+        size_t readCount = 0;
+        for (const auto& token : currentTileOp->result_token_) {
+            auto tokenType = token ? std::dynamic_pointer_cast<const ir::TokenType>(token->GetType()) : nullptr;
+            if (tokenType != nullptr && tokenType->kind_ == ir::TokenKind::READ) {
+                ++readCount;
+            }
+        }
+        FE_ASSERT(FeError::INVALID_VAL, readCount <= 1)
+            << "VIEW can have at most one READ result token, got " << readCount;
+    }
+    AttachExpandResultTokens(viewOp, contractOp, currentTileOp, nullptr);
+    resultTile->SetMemoryTypeOriginal(MemoryType::MEM_UNKNOWN);
+    std::vector<SymbolicScalar> toDynOffset;
+    toDynOffset.reserve(tileOffset.size());
+    for (size_t i = 0; i < tileOffset.size(); ++i) {
+        toDynOffset.emplace_back(SymbolicScalar(tileOffset[i]));
+    }
+    contractOp.SetOpAttribute(std::make_shared<AssembleOpAttribute>(MemoryType::MEM_UNKNOWN, tileOffset, toDynOffset));
+}
+
 void TiledViewOperationRecursive(Function& function, const TileShape& tileShape, size_t cur, Input& output,
                                  const std::shared_ptr<LogicalTensor>& operand, std::shared_ptr<ViewOpAttribute> attr)
 {
@@ -272,27 +298,7 @@ void TiledViewOperationRecursive(Function& function, const TileShape& tileShape,
 
         auto& contractOp = function.AddRawOperation(Opcode::OP_CONTRACT, {resultTile}, {resultParent});
         contractOp.SetAttr(OpAttributeKey::needCopy, true);
-        auto* currentTileOp = ExpandFunction::GetCurrentTileOp();
-        if (currentTileOp != nullptr) {
-            size_t readCount = 0;
-            for (const auto& token : currentTileOp->result_token_) {
-                auto tokenType = token ? std::dynamic_pointer_cast<const ir::TokenType>(token->GetType()) : nullptr;
-                if (tokenType != nullptr && tokenType->kind_ == ir::TokenKind::READ) {
-                    ++readCount;
-                }
-            }
-            FE_ASSERT(FeError::INVALID_VAL, readCount <= 1)
-                << "VIEW can have at most one READ result token, got " << readCount;
-        }
-        AttachExpandResultTokens(viewOp, contractOp, currentTileOp, nullptr);
-        resultTile->SetMemoryTypeOriginal(MemoryType::MEM_UNKNOWN);
-        std::vector<SymbolicScalar> toDynOffset;
-        toDynOffset.reserve(output.tileInfo.offset.size());
-        for (size_t i = 0; i < output.tileInfo.offset.size(); ++i) {
-            toDynOffset.emplace_back(SymbolicScalar(output.tileInfo.offset[i]));
-        }
-        contractOp.SetOpAttribute(
-            std::make_shared<AssembleOpAttribute>(MemoryType::MEM_UNKNOWN, output.tileInfo.offset, toDynOffset));
+        AttachViewTokensAndContractAttr(viewOp, contractOp, resultTile, output.tileInfo.offset);
         return;
     }
 
@@ -344,6 +350,72 @@ constexpr int SMALL_CHANNEL_4 = 4;
 constexpr int SMALL_CHANNEL_8 = 8;
 constexpr int SMALL_CHANNEL_16 = 16;
 
+namespace {
+
+struct MaxpoolWidthLoopConfig {
+    int c0;
+    int outputWidth;
+    int tileWidth;
+    int inputWidth;
+    int paddingLeft;
+    int paddingRight;
+    int strideW;
+    int poolW;
+    int strideH;
+    int poolH;
+    bool copyOnly;
+};
+
+struct MaxpoolHeightTile {
+    int n;
+    int c1;
+    int h;
+    int inputHeight;
+    int outputHeight;
+    int inputStart;
+    int paddingTop;
+    int paddingBottom;
+};
+
+void AddMaxpoolWLoop(Function& function, const LogicalTensorPtr& input, const LogicalTensorPtr& output,
+                     const MaxpoolWidthLoopConfig& config, const MaxpoolHeightTile& tile)
+{
+    constexpr int tileN = 1;
+    constexpr int tileC1 = 1;
+    for (int w = 0; w < config.outputWidth; w += config.tileWidth) {
+        const int tileWOut = Min(config.outputWidth - w, config.tileWidth);
+        int startWIn = -config.paddingLeft + w * config.strideW;
+        int curStartWIn = startWIn > 0 ? startWIn : 0;
+        int endWIn = -config.paddingLeft + (w + tileWOut - 1) * config.strideW + config.poolW - 1;
+        int curEndWIn = endWIn < config.inputWidth ? endWIn : config.inputWidth - 1;
+        int tileWIn = curEndWIn - curStartWIn + 1;
+        const int curPaddingLeft = startWIn > 0 ? 0 : config.paddingLeft;
+        const int curPaddingRight = endWIn < config.inputWidth ? 0 : config.paddingRight;
+
+        auto inTile = input->View(function, {tileN, tileC1, tile.inputHeight, tileWIn, config.c0},
+                                  {tile.n, tile.c1, tile.inputStart, curStartWIn, 0});
+        auto outTile = output->View(function, {tileN, tileC1, tile.outputHeight, tileWOut, config.c0},
+                                    {tile.n, tile.c1, tile.h, w, 0});
+        if (config.copyOnly) {
+            function.AddOperation(Opcode::OP_COPY_UB_TO_UB, {inTile}, {outTile});
+            continue;
+        }
+
+        auto& maxpoolOp = function.AddOperation(Opcode::OP_MAX_POOL, {inTile}, {outTile});
+
+        maxpoolOp.SetAttribute(ConvOpAttributeKey::paddingLeft, curPaddingLeft);
+        maxpoolOp.SetAttribute(ConvOpAttributeKey::paddingTop, tile.paddingTop);
+        maxpoolOp.SetAttribute(ConvOpAttributeKey::paddingRight, curPaddingRight);
+        maxpoolOp.SetAttribute(ConvOpAttributeKey::paddingBottom, tile.paddingBottom);
+        maxpoolOp.SetAttribute(ConvOpAttributeKey::strideh, config.strideH);
+        maxpoolOp.SetAttribute(ConvOpAttributeKey::stridew, config.strideW);
+        maxpoolOp.SetAttribute(PoolOpAttributeKey::poolh, config.poolH);
+        maxpoolOp.SetAttribute(PoolOpAttributeKey::poolw, config.poolH);
+    }
+}
+
+} // namespace
+
 void TiledMaxpool(Function& function, const TileShape& tileShape, const std::shared_ptr<LogicalTensor>& input,
                   const std::shared_ptr<LogicalTensor>& output, const Operation& op)
 {
@@ -366,12 +438,12 @@ void TiledMaxpool(Function& function, const TileShape& tileShape, const std::sha
     auto& vecTile = tileShape.GetVecTile();
     int tileOutH = vecTile[0];
     int tileOutW = vecTile[1];
-    bool isOnlyNeedCopy = strideH == 1 && strideW == 1 && poolH == 1 && poolW == 1;
+    const bool copyOnly = strideH == 1 && strideW == 1 && poolH == 1 && poolW == 1;
+    const MaxpoolWidthLoopConfig widthConfig{c0,      dimOutW, tileOutW, dimInW, paddingLeft, paddingRight,
+                                             strideW, poolW,   strideH,  poolH,  copyOnly};
 
     for (int n = 0; n < dimN; n++) {
-        const int tileN = 1;
         for (int c1 = 0; c1 < dimC1; c1++) {
-            const int tileC1 = 1;
             for (int h = 0; h < dimOutH; h += tileOutH) {
                 const int tileHOut = Min(dimOutH - h, tileOutH);
                 int startHIn = -paddingTop + h * strideH;
@@ -381,35 +453,9 @@ void TiledMaxpool(Function& function, const TileShape& tileShape, const std::sha
                 int tileHIn = curEndHIn - curStartHIn + 1;
                 const int curPaddingTop = startHIn > 0 ? 0 : paddingTop;
                 const int curPaddingBottom = endHIn < dimInH ? 0 : paddingBottom;
-                for (int w = 0; w < dimOutW; w += tileOutW) {
-                    const int tileWOut = Min(dimOutW - w, tileOutW);
-                    int startWIn = -paddingLeft + w * strideW;
-                    int curStartWIn = startWIn > 0 ? startWIn : 0;
-                    int endWIn = -paddingLeft + (w + tileWOut - 1) * strideW + poolW - 1;
-                    int curEndWIn = endWIn < dimInW ? endWIn : dimInW - 1;
-                    int tileWIn = curEndWIn - curStartWIn + 1;
-                    const int curPaddingLeft = startWIn > 0 ? 0 : paddingLeft;
-                    const int curPaddingRight = endWIn < dimInW ? 0 : paddingRight;
-
-                    auto inTile = input->View(function, {tileN, tileC1, tileHIn, tileWIn, c0},
-                                              {n, c1, curStartHIn, curStartWIn, 0});
-                    auto outTile = output->View(function, {tileN, tileC1, tileHOut, tileWOut, c0}, {n, c1, h, w, 0});
-                    if (isOnlyNeedCopy) {
-                        function.AddOperation(Opcode::OP_COPY_UB_TO_UB, {inTile}, {outTile});
-                        continue;
-                    }
-
-                    auto& maxpoolOp = function.AddOperation(Opcode::OP_MAX_POOL, {inTile}, {outTile});
-
-                    maxpoolOp.SetAttribute(ConvOpAttributeKey::paddingLeft, curPaddingLeft);
-                    maxpoolOp.SetAttribute(ConvOpAttributeKey::paddingTop, curPaddingTop);
-                    maxpoolOp.SetAttribute(ConvOpAttributeKey::paddingRight, curPaddingRight);
-                    maxpoolOp.SetAttribute(ConvOpAttributeKey::paddingBottom, curPaddingBottom);
-                    maxpoolOp.SetAttribute(ConvOpAttributeKey::strideh, strideH);
-                    maxpoolOp.SetAttribute(ConvOpAttributeKey::stridew, strideW);
-                    maxpoolOp.SetAttribute(PoolOpAttributeKey::poolh, poolH);
-                    maxpoolOp.SetAttribute(PoolOpAttributeKey::poolw, poolH);
-                }
+                const MaxpoolHeightTile heightTile{
+                    n, c1, h, tileHIn, tileHOut, curStartHIn, curPaddingTop, curPaddingBottom};
+                AddMaxpoolWLoop(function, input, output, widthConfig, heightTile);
             }
         }
     }
@@ -1792,6 +1838,256 @@ void Reshape(const Tensor& operand, Tensor& dst)
     }
 }
 
+namespace {
+
+void ExpandGatherInL1(Function& function, const TileShape& tileShape, const std::vector<LogicalTensorPtr>& iOperand,
+                      const std::vector<LogicalTensorPtr>& oOperand, const Operation& op)
+{
+    bool isB = op.GetBoolAttribute("isB");
+    bool isTrans = op.GetBoolAttribute("isTrans");
+    int blocksize = op.GetIntAttribute(OP_ATTR_PREFIX + "blocksize");
+    if (isB) {
+        if (isTrans) {
+            TiledGatherInL1<true, true>(function, tileShape, iOperand[0], iOperand[1], iOperand[2], oOperand[0],
+                                        blocksize);
+        } else {
+            TiledGatherInL1<true, false>(function, tileShape, iOperand[0], iOperand[1], iOperand[2], oOperand[0],
+                                         blocksize);
+        }
+    } else {
+        if (isTrans) {
+            TiledGatherInL1<false, true>(function, tileShape, iOperand[0], iOperand[1], iOperand[2], oOperand[0],
+                                         blocksize);
+        } else {
+            TiledGatherInL1<false, false>(function, tileShape, iOperand[0], iOperand[1], iOperand[2], oOperand[0],
+                                          blocksize);
+        }
+    }
+}
+
+void ExpandRegisterCopy(Function& function, const TileShape& tileShape, const std::vector<LogicalTensorPtr>& iOperand,
+                        const std::vector<LogicalTensorPtr>& oOperand, const Operation&)
+{
+    UnaryOperationOperandCheck(iOperand, oOperand);
+    TiledInnerRegisterCopy(function, tileShape, iOperand[0], oOperand[0]);
+}
+
+void ExpandAMulB(Function& function, const TileShape& tileShape, const std::vector<LogicalTensorPtr>& iOperand,
+                 const std::vector<LogicalTensorPtr>& oOperand, const Operation& op)
+{
+    Matrix::ConstructTileGraph(function, tileShape, iOperand, oOperand[0], op);
+}
+
+void ExpandAMulBEpilogue(Function& function, const TileShape& tileShape, const std::vector<LogicalTensorPtr>& iOperand,
+                         const std::vector<LogicalTensorPtr>& oOperand, const Operation& op)
+{
+    Matrix::ConstructTileGraphMacroInstr(function, tileShape, iOperand, oOperand[0], op);
+}
+
+void ExpandFakeTrans(Function& function, const TileShape&, const std::vector<LogicalTensorPtr>& iOperand,
+                     const std::vector<LogicalTensorPtr>& oOperand, const Operation&)
+{
+    function.AddOperation(Opcode::OP_FAKE_TRANS, iOperand, oOperand);
+}
+
+void ExpandTopKSort(Function& function, const TileShape&, const std::vector<LogicalTensorPtr>& iOperand,
+                    const std::vector<LogicalTensorPtr>& oOperand, const Operation& op)
+{
+    int idxStart = op.GetIntAttribute(TOPK_START_INDEX);
+    SymbolicScalar dynIdxStart;
+    if (op.HasAttr(OpAttributeKey::dynScalar)) {
+        dynIdxStart = op.GetSymbolicScalarAttribute(OpAttributeKey::dynScalar);
+    }
+    TiledTopKSort(function, iOperand[0], oOperand[0], oOperand[1], dynIdxStart, idxStart);
+}
+
+void ExpandTopKMerge(Function& function, const TileShape&, const std::vector<LogicalTensorPtr>& iOperand,
+                     const std::vector<LogicalTensorPtr>& oOperand, const Operation& op)
+{
+    int mergeSize = op.GetIntAttribute(TOPK_MERGE_SIZE);
+    TiledTopKMerge(function, iOperand[0], oOperand[0], mergeSize);
+}
+
+void ExpandTopKExtract(Function& function, const TileShape&, const std::vector<LogicalTensorPtr>& iOperand,
+                       const std::vector<LogicalTensorPtr>& oOperand, const Operation& op)
+{
+    int k = op.GetIntAttribute(TOPK_K);
+    int isIndex = op.GetIntAttribute(TOPK_INDEX);
+    TiledTopKExtract(function, iOperand[0], oOperand[0], k, isIndex);
+}
+
+void ExpandSort(Function& function, const TileShape&, const std::vector<LogicalTensorPtr>& iOperand,
+                const std::vector<LogicalTensorPtr>& oOperand, const Operation& op)
+{
+    int idxStart = op.GetIntAttribute(SORT_START_INDEX);
+    int descending = op.GetIntAttribute(SORT_ORDER);
+    TiledSort(function, iOperand[0], oOperand[0], oOperand[1], oOperand[2], idxStart, descending);
+}
+
+void ExpandCompareSwap(Function& function, const TileShape&, const std::vector<LogicalTensorPtr>& iOperand,
+                       const std::vector<LogicalTensorPtr>& oOperand, const Operation& op)
+{
+    int descending = op.GetIntAttribute(SORT_ORDER);
+    TiledCompareAndSwap(function, iOperand[0], iOperand[1], iOperand[2], iOperand[3], oOperand[0], oOperand[1],
+                        oOperand[2], oOperand[3], descending);
+}
+
+void ExpandMerge(Function& function, const TileShape&, const std::vector<LogicalTensorPtr>& iOperand,
+                 const std::vector<LogicalTensorPtr>& oOperand, const Operation& op)
+{
+    int descending = op.GetIntAttribute(SORT_ORDER);
+    int fullSort = op.GetIntAttribute(SORT_FULL);
+    TiledMerge(function, iOperand[0], iOperand[1], oOperand[0], oOperand[1], oOperand[2], fullSort, descending);
+}
+
+void ExpandReduceAcc(Function& function, const TileShape& tileShape, const std::vector<LogicalTensorPtr>& iOperand,
+                     const std::vector<LogicalTensorPtr>& oOperand, const Operation&)
+{
+    TiledReduceAcc(function, tileShape, iOperand, oOperand[0]);
+}
+
+void ExpandView(Function& function, const TileShape&, const std::vector<LogicalTensorPtr>& iOperand,
+                const std::vector<LogicalTensorPtr>& oOperand, const Operation& op)
+{
+    size_t opListPreSize = function.Operations(false).size();
+    TiledViewOperation(function, GetViewExpandTileShape(op), iOperand[0], oOperand[0], op);
+    PropagateExpandedViewOpAttrs(function, op, opListPreSize);
+}
+
+void ExpandAssemble(Function& function, const TileShape&, const std::vector<LogicalTensorPtr>& iOperand,
+                    const std::vector<LogicalTensorPtr>& oOperand, const Operation& op)
+{
+    size_t opListPreSize = function.Operations(false).size();
+    auto assembleOpAttribute = std::dynamic_pointer_cast<AssembleOpAttribute>(op.GetOpAttribute());
+    if (assembleOpAttribute == nullptr) {
+        const auto& inputShape = iOperand[0]->GetShape();
+        assembleOpAttribute = std::make_shared<AssembleOpAttribute>(std::vector<int64_t>(inputShape.size(), 0));
+    }
+    TiledAssemble(function, GetAssembleExpandTileShape(op), iOperand[0], oOperand[0], assembleOpAttribute);
+    PropagateExpandedAssembleOpAttrs(function, op, opListPreSize);
+}
+
+void ExpandAssembleSsa(Function& function, const TileShape& tileShape, const std::vector<LogicalTensorPtr>&,
+                       const std::vector<LogicalTensorPtr>&, const Operation& op)
+{
+    TiledInnerAssemble(function, tileShape, op);
+}
+
+void ExpandReshape(Function& function, const TileShape&, const std::vector<LogicalTensorPtr>& iOperand,
+                   const std::vector<LogicalTensorPtr>& oOperand, const Operation& op)
+{
+    bool isInplace = false;
+    op.GetAttr(OP_ATTR_PREFIX + "isInplace", isInplace);
+    bool groupReshapeNoSplit = false;
+    op.GetAttr(OpAttributeKey::groupReshapeNoSplit, groupReshapeNoSplit);
+    TiledInnerReshape(function, iOperand[0], oOperand[0], isInplace, groupReshapeNoSplit);
+}
+
+void ExpandMaxPool(Function& function, const TileShape& tileShape, const std::vector<LogicalTensorPtr>& iOperand,
+                   const std::vector<LogicalTensorPtr>& oOperand, const Operation& op)
+{
+    TiledMaxpool(function, tileShape, iOperand[0], oOperand[0], op);
+}
+
+void ExpandViewType(Function& function, const TileShape& tileShape, const std::vector<LogicalTensorPtr>& iOperand,
+                    const std::vector<LogicalTensorPtr>& oOperand, const Operation&)
+{
+    TiledViewTypeOperation(function, tileShape, iOperand[0], oOperand[0]);
+}
+
+void ExpandBlockCall(Function& function, const TileShape&, const std::vector<LogicalTensorPtr>& iOperand,
+                     const std::vector<LogicalTensorPtr>& oOperand, const Operation& op)
+{
+    auto& newOp = function.AddRawOperation(Opcode::OP_BLOCK_CALL, iOperand, oOperand);
+    newOp.SetOpAttribute(op.GetOpAttribute());
+    newOp.SetAttr(OpAttributeKey::dontTouch, true);
+}
+
+// The built-in fallback handles opcodes that have no registered expander.
+using BuiltinExpander = void (*)(Function&, const TileShape&, const LogicalTensors&, const LogicalTensors&,
+                                 const Operation&);
+
+BuiltinExpander GetComputeExpander(Opcode opcode)
+{
+    switch (opcode) {
+        case Opcode::OP_GATHER_IN_L1:
+            return ExpandGatherInL1;
+        case Opcode::OP_REGISTER_COPY:
+            return ExpandRegisterCopy;
+        case Opcode::OP_A_MUL_B:
+            return ExpandAMulB;
+        case Opcode::OP_A_MUL_B_EPILOGUE:
+            return ExpandAMulBEpilogue;
+        case Opcode::OP_MAX_POOL:
+            return ExpandMaxPool;
+        default:
+            return nullptr;
+    }
+}
+
+BuiltinExpander GetVectorExpander(Opcode opcode)
+{
+    switch (opcode) {
+        case Opcode::OP_FAKE_TRANS:
+            return ExpandFakeTrans;
+        case Opcode::OP_TOPK_SORT:
+            return ExpandTopKSort;
+        case Opcode::OP_TOPK_MERGE:
+            return ExpandTopKMerge;
+        case Opcode::OP_TOPK_EXTRACT:
+            return ExpandTopKExtract;
+        case Opcode::OP_SORT:
+            return ExpandSort;
+        case Opcode::OP_COMPARE_SWAP:
+            return ExpandCompareSwap;
+        case Opcode::OP_MERGE:
+            return ExpandMerge;
+        case Opcode::OP_REDUCE_ACC:
+            return ExpandReduceAcc;
+        default:
+            return nullptr;
+    }
+}
+
+BuiltinExpander GetDataMovementExpander(Opcode opcode)
+{
+    switch (opcode) {
+        case Opcode::OP_VIEW:
+            return ExpandView;
+        case Opcode::OP_ASSEMBLE:
+        case Opcode::OP_CONTRACT:
+            return ExpandAssemble;
+        case Opcode::OP_ASSEMBLE_SSA:
+            return ExpandAssembleSsa;
+        case Opcode::OP_RESHAPE:
+            return ExpandReshape;
+        case Opcode::OP_SHMEM_PUT:
+            return Distributed::TiledShmemPut;
+        case Opcode::OP_SHMEM_STORE:
+            return Distributed::TiledShmemStore;
+        case Opcode::OP_SHMEM_GET:
+            return Distributed::TiledShmemGet;
+        case Opcode::OP_SHMEM_LOAD:
+            return Distributed::TiledShmemLoad;
+        case Opcode::OP_SHMEM_SIGNAL:
+            return Distributed::TiledShmemSignal;
+        case Opcode::OP_SHMEM_WAIT_UNTIL:
+            return Distributed::TiledShmemWaitUntil;
+        case Opcode::OP_BIND_TENSOR:
+            return Distributed::TiledShmemBindTensor;
+        case Opcode::OP_SHMEM_SET:
+            return Distributed::TiledShmemSet;
+        case Opcode::OP_VIEW_TYPE:
+            return ExpandViewType;
+        case Opcode::OP_BLOCK_CALL:
+            return ExpandBlockCall;
+        default:
+            return nullptr;
+    }
+}
+
+} // namespace
+
 void ExpandOperationInto(Function& function, const TileShape& tileShape, Opcode opCode,
                          const std::vector<LogicalTensorPtr>& iOperand, const std::vector<LogicalTensorPtr>& oOperand,
                          const Operation& op)
@@ -1801,43 +2097,6 @@ void ExpandOperationInto(Function& function, const TileShape& tileShape, Opcode 
         return tileFunc(function, tileShape, iOperand, oOperand, op);
     }
     switch (opCode) {
-        case Opcode::OP_GATHER_IN_L1: {
-            bool isB = op.GetBoolAttribute("isB");
-            bool isTrans = op.GetBoolAttribute("isTrans");
-            int blocksize = op.GetIntAttribute(OP_ATTR_PREFIX + "blocksize");
-            if (isB) {
-                if (isTrans) {
-                    TiledGatherInL1<true, true>(function, tileShape, iOperand[0], iOperand[1], iOperand[2], oOperand[0],
-                                                blocksize);
-                } else {
-                    TiledGatherInL1<true, false>(function, tileShape, iOperand[0], iOperand[1], iOperand[2],
-                                                 oOperand[0], blocksize);
-                }
-            } else {
-                if (isTrans) {
-                    TiledGatherInL1<false, true>(function, tileShape, iOperand[0], iOperand[1], iOperand[2],
-                                                 oOperand[0], blocksize);
-                } else {
-                    TiledGatherInL1<false, false>(function, tileShape, iOperand[0], iOperand[1], iOperand[2],
-                                                  oOperand[0], blocksize);
-                }
-            }
-
-            break;
-        }
-        case Opcode::OP_REGISTER_COPY: {
-            UnaryOperationOperandCheck(iOperand, oOperand);
-            TiledInnerRegisterCopy(function, tileShape, iOperand[0], oOperand[0]);
-            break;
-        }
-        case Opcode::OP_A_MUL_B: {
-            Matrix::ConstructTileGraph(function, tileShape, iOperand, oOperand[0], op);
-            break;
-        }
-        case Opcode::OP_A_MUL_B_EPILOGUE: {
-            Matrix::ConstructTileGraphMacroInstr(function, tileShape, iOperand, oOperand[0], op);
-            break;
-        }
         case Opcode::OP_CONV2D:
         case Opcode::OP_CONV3D: {
             Conv::ConstructTileGraph(function, tileShape, iOperand, oOperand[0], op);
@@ -1852,129 +2111,17 @@ void ExpandOperationInto(Function& function, const TileShape& tileShape, Opcode 
             ConvBp::ConstructDwTileGraph(function, tileShape, iOperand, oOperand[0], op);
             break;
         }
-        case Opcode::OP_FAKE_TRANS: {
-            function.AddOperation(Opcode::OP_FAKE_TRANS, iOperand, oOperand);
-            break;
-        }
-        case Opcode::OP_TOPK_SORT: {
-            int idxStart = op.GetIntAttribute(TOPK_START_INDEX);
-            SymbolicScalar dynIdxStart;
-            if (op.HasAttr(OpAttributeKey::dynScalar)) {
-                dynIdxStart = op.GetSymbolicScalarAttribute(OpAttributeKey::dynScalar);
-            }
-            TiledTopKSort(function, iOperand[0], oOperand[0], oOperand[1], dynIdxStart, idxStart);
-            break;
-        }
-        case Opcode::OP_TOPK_MERGE: {
-            int mergeSize = op.GetIntAttribute(TOPK_MERGE_SIZE);
-            TiledTopKMerge(function, iOperand[0], oOperand[0], mergeSize);
-            break;
-        }
-        case Opcode::OP_TOPK_EXTRACT: {
-            int k = op.GetIntAttribute(TOPK_K);
-            int isIndex = op.GetIntAttribute(TOPK_INDEX);
-            TiledTopKExtract(function, iOperand[0], oOperand[0], k, isIndex);
-            break;
-        }
-        case Opcode::OP_SORT: {
-            int idxStart = op.GetIntAttribute(SORT_START_INDEX);
-            int descending = op.GetIntAttribute(SORT_ORDER);
-            TiledSort(function, iOperand[0], oOperand[0], oOperand[1], oOperand[2], idxStart, descending);
-            break;
-        }
-        case Opcode::OP_COMPARE_SWAP: {
-            int descending = op.GetIntAttribute(SORT_ORDER);
-            TiledCompareAndSwap(function, iOperand[0], iOperand[1], iOperand[2], iOperand[3], oOperand[0], oOperand[1],
-                                oOperand[2], oOperand[3], descending);
-            break;
-        }
-        case Opcode::OP_MERGE: {
-            int descending = op.GetIntAttribute(SORT_ORDER);
-            int fullSort = op.GetIntAttribute(SORT_FULL);
-            TiledMerge(function, iOperand[0], iOperand[1], oOperand[0], oOperand[1], oOperand[2], fullSort, descending);
-            break;
-        }
-        case Opcode::OP_REDUCE_ACC: {
-            TiledReduceAcc(function, tileShape, iOperand, oOperand[0]);
-            break;
-        }
-        case Opcode::OP_VIEW: {
-            size_t opListPreSize = function.Operations(false).size();
-            TiledViewOperation(function, GetViewExpandTileShape(op), iOperand[0], oOperand[0], op);
-            PropagateExpandedViewOpAttrs(function, op, opListPreSize);
-            break;
-        }
-        case Opcode::OP_ASSEMBLE:
-        case Opcode::OP_CONTRACT: {
-            size_t opListPreSize = function.Operations(false).size();
-            auto assembleOpAttribute = std::dynamic_pointer_cast<AssembleOpAttribute>(op.GetOpAttribute());
-            if (assembleOpAttribute == nullptr) {
-                const auto& inputShape = iOperand[0]->GetShape();
-                assembleOpAttribute = std::make_shared<AssembleOpAttribute>(std::vector<int64_t>(inputShape.size(), 0));
-            }
-            TiledAssemble(function, GetAssembleExpandTileShape(op), iOperand[0], oOperand[0], assembleOpAttribute);
-            PropagateExpandedAssembleOpAttrs(function, op, opListPreSize);
-            break;
-        }
-        case Opcode::OP_ASSEMBLE_SSA: {
-            TiledInnerAssemble(function, tileShape, op);
-            break;
-        }
-        case Opcode::OP_RESHAPE: {
-            bool isInplace = false;
-            op.GetAttr(OP_ATTR_PREFIX + "isInplace", isInplace);
-            bool groupReshapeNoSplit = false;
-            op.GetAttr(OpAttributeKey::groupReshapeNoSplit, groupReshapeNoSplit);
-            TiledInnerReshape(function, iOperand[0], oOperand[0], isInplace, groupReshapeNoSplit);
-            break;
-        }
-        case Opcode::OP_MAX_POOL: {
-            TiledMaxpool(function, tileShape, iOperand[0], oOperand[0], op);
-            break;
-        }
-        case Opcode::OP_SHMEM_PUT: {
-            npu::tile_fwk::Distributed::TiledShmemPut(function, tileShape, iOperand, oOperand, op);
-            break;
-        }
-        case Opcode::OP_SHMEM_STORE: {
-            npu::tile_fwk::Distributed::TiledShmemStore(function, tileShape, iOperand, oOperand, op);
-            break;
-        }
-        case Opcode::OP_SHMEM_GET: {
-            npu::tile_fwk::Distributed::TiledShmemGet(function, tileShape, iOperand, oOperand, op);
-            break;
-        }
-        case Opcode::OP_SHMEM_LOAD: {
-            npu::tile_fwk::Distributed::TiledShmemLoad(function, tileShape, iOperand, oOperand, op);
-            break;
-        }
-        case Opcode::OP_SHMEM_SIGNAL: {
-            npu::tile_fwk::Distributed::TiledShmemSignal(function, tileShape, iOperand, oOperand, op);
-            break;
-        }
-        case Opcode::OP_SHMEM_WAIT_UNTIL: {
-            npu::tile_fwk::Distributed::TiledShmemWaitUntil(function, tileShape, iOperand, oOperand, op);
-            break;
-        }
-        case Opcode::OP_BIND_TENSOR: {
-            npu::tile_fwk::Distributed::TiledShmemBindTensor(function, tileShape, iOperand, oOperand, op);
-            break;
-        }
-        case Opcode::OP_SHMEM_SET: {
-            npu::tile_fwk::Distributed::TiledShmemSet(function, tileShape, iOperand, oOperand, op);
-            break;
-        }
-        case Opcode::OP_VIEW_TYPE: {
-            TiledViewTypeOperation(function, tileShape, iOperand[0], oOperand[0]);
-            break;
-        }
-        case Opcode::OP_BLOCK_CALL: {
-            auto& newOp = function.AddRawOperation(Opcode::OP_BLOCK_CALL, iOperand, oOperand);
-            newOp.SetOpAttribute(op.GetOpAttribute());
-            newOp.SetAttr(OpAttributeKey::dontTouch, true);
-            break;
-        }
         default: {
+            auto builtin = GetComputeExpander(opCode);
+            if (builtin == nullptr) {
+                builtin = GetVectorExpander(opCode);
+            }
+            if (builtin == nullptr) {
+                builtin = GetDataMovementExpander(opCode);
+            }
+            if (builtin != nullptr) {
+                return builtin(function, tileShape, iOperand, oOperand, op);
+            }
             FE_LOGE(FeError::NOT_EXIST, "Unsupported opcode %d, opmagic is %d", static_cast<int>(opCode),
                     op.GetOpMagic());
             FE_ASSERT(false) << "Unsupported opcode " << static_cast<int>(opCode) << ", opmagic is " << op.GetOpMagic();
