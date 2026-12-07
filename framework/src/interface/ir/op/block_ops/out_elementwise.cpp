@@ -313,14 +313,15 @@ REGISTER_BLOCK_OUT_UNARY(not );
 
 #undef REGISTER_BLOCK_OUT_UNARY
 
-// block.cast: (out, src_tile) -> NoneType; carries target_type and mode attrs.
+// block.cast: (out, src_tile) -> NoneType; carries target_type, mode and satmode attrs.
 REGISTER_OP("block.cast")
     .set_op_category("BlockOp")
-    .set_description("Block explicit-output type-cast: out = cast(src, target_dtype, rounding_mode)")
+    .set_description("Block explicit-output type-cast: out = cast(src, target_dtype, rounding_mode[, saturation_mode])")
     .add_argument("out", "Pre-allocated output tile with target dtype (TileType)")
     .add_argument("src", "Input tile (TileType)")
     .set_attr<DataType>("target_type")
     .set_attr<int>("mode")
+    .set_attr<int>("satmode")
     .f_deduce_type([]([[maybe_unused]] const std::vector<ExprPtr>& args,
                       [[maybe_unused]] const std::vector<std::pair<std::string, std::any>>& kwargs) {
         return DeduceBlockOutUnary(args, kwargs, "block.cast");

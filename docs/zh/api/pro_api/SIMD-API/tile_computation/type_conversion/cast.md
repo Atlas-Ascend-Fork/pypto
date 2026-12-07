@@ -30,6 +30,7 @@ pypto_pro.language.cast(
     src: Tile,
     *,
     mode: Optional[RoundMode] = None,
+    satmode: Optional[SaturateMode] = None,
 ) -> None
 ```
 
@@ -40,6 +41,7 @@ pypto_pro.language.cast(
 | out | 输出 | 目标操作数，须为UB Tile，目标数据类型由out.dtype确定。out.valid_shape指定本次转换的有效区域；src必须包含与该区域对应的有效元素，且源、目的Tile的形状和布局应满足逐元素对应访问要求。支持的数据类型组合见[支持的数据类型转换](#支持的数据类型转换)。调用完成后，out的有效区域被转换结果覆盖。 |
 | src | 输入 | 源操作数，须为UB Tile。其有效区域必须覆盖out.valid_shape指定的转换区域，并保证该区域内的每个元素均可由out中的相同逻辑坐标访问。源、目的Tile的物理shape和行跨度可以不同，但均须为转换区域提供足够的存储空间。 |
 | mode | 输入 | 可选，[pypto_pro.language.RoundMode](../../basic_data_structures/RoundMode.md)枚举类型，必须是编译期可确定的RoundMode枚举值。缺省（不传或显式传None）时按路径取默认舍入：DT_FP32 -> DT_FP8E4M3FN/DT_FP8E5M2为CAST_RINT，其余路径为CAST_ROUND。该参数只在转换路径涉及舍入时影响结果；各枚举值语义见RoundMode，不同转换路径的支持情况见[舍入模式](#舍入模式)和[支持的数据类型转换](#支持的数据类型转换)。 |
+| satmode | 输入 | 可选，[pypto_pro.language.SaturateMode](../../Reg-API/basic_data_structures/SaturateMode.md)枚举类型，必须是编译期可确定的SaturateMode枚举值。缺省（不传或显式传None）时按路径取默认饱和模式。该参数只在转换可能溢出目标类型时影响结果；各枚举值语义见SaturateMode，不同转换路径的默认值见[饱和模式](#饱和模式)。 |
 
 ## 约束说明
 
@@ -56,7 +58,21 @@ RoundMode各枚举值的通用语义参见[pypto_pro.language.RoundMode](../../b
 - 对不涉及舍入的类型扩展或整数窄化路径，mode不参与结果计算，建议使用CAST_NONE表达意图。
 - DT_FP16/DT_FP32 -> DT_HF8路径固定采用CAST_ROUND；传入其他mode不会改变该路径的舍入行为。
 - DT_FP32 -> DT_FP8E4M3FN/DT_FP8E5M2路径固定采用CAST_RINT，未显式传入mode时同样按CAST_RINT处理；该路径的硬件转换只支持就近偶舍入，传入CAST_ROUND、CAST_FLOOR、CAST_CEIL、CAST_TRUNC或CAST_ODD会报错。CAST_NONE等价于CAST_RINT。
-- 除DT_FP32 -> DT_FP16外，对其他路径传入CAST_ODD不会执行奇数舍入，而会回退到CAST_NONE对应的默认规则：浮点数转整数使用CAST_TRUNC，其他路径使用CAST_RINT。
+- 除DT_FP32 -> DT_FP16外，对其他接受CAST_ODD的路径传入该模式不会执行奇数舍入，而会回退到CAST_NONE对应的默认规则：浮点数转整数使用CAST_TRUNC，其他路径使用CAST_RINT。DT_FP32 -> DT_FP8E4M3FN/DT_FP8E5M2路径不接受CAST_ODD（见上一条）。
+
+### 饱和模式
+
+`satmode` 只在转换可能溢出目标类型时影响结果，即以下路径：
+
+- 浮点 -> 整型（DT_FP16 -> DT_INT32除外：该路径不会溢出，传入 `satmode` 不产生影响）
+- 整型 -> 更窄的整型（如DT_INT32 -> DT_INT16）
+- DT_BF16 -> DT_FP16
+
+类型扩展（如DT_FP16 -> DT_FP32、DT_INT8 -> DT_INT32，包括有符号到无符号的扩宽DT_INT16 -> DT_UINT32）、整型转浮点以及同类型转换不会超出目标类型的表示范围，没有可饱和的溢出，这类路径无需传入 `satmode`。
+
+以下浮点 -> 浮点转换不受 `satmode` 影响：DT_FP32 -> DT_FP16、DT_BF16、DT_FP8E4M3FN、DT_FP8E5M2、DT_HF8，以及DT_FP16 -> DT_HF8。其中DT_FP32 -> DT_FP16、DT_BF16、DT_FP8E5M2在数值超出目标类型表示范围时输出为±inf，NaN保持不变；DT_FP32 -> DT_FP8E4M3FN超出范围的数值输出为NaN。
+
+缺省（不传）时按转换路径取默认饱和模式：DT_FP16 -> DT_UINT8/DT_INT8、DT_FP32 -> DT_INT16、DT_FP16 -> DT_INT16、DT_INT64 -> DT_INT32、DT_INT32 -> DT_INT16为OFF（截断），其余浮点 -> 整型、整型 -> 更窄整型的路径以及DT_BF16 -> DT_FP16为ON（饱和）。需要与路径默认不同的行为时，显式传入 `SaturateMode.ON` 或 `SaturateMode.OFF`。
 
 ### 支持的数据类型转换
 
@@ -96,7 +112,7 @@ RoundMode各枚举值的通用语义参见[pypto_pro.language.RoundMode](../../b
 - out和src必须均为UB Tile。转换范围由out.valid_shape确定，src的有效区域必须覆盖该范围；源、目的Tile的物理shape和行跨度可以不同，但必须保证转换区域内的元素能够按相同逻辑坐标逐元素对应。接口只定义out有效区域内的转换结果，不应依赖该区域之外的内容。
 - DT_FP32 -> DT_FP16支持out和src使用完全相同的UB起始地址进行原地转换。除该场景外，不保证源、目的存储区域发生部分重叠或完全重叠时的转换结果；使用其他数据类型组合时，应为out和src分配互不重叠的UB存储区域。
 - 对DT_FP4E2M1和DT_FP4E1M2，Tile的shape按逻辑元素计数，两个相邻元素打包在一个字节中，因此物理shape的最后一维必须为2的倍数。执行DT_BF16到FP4的转换时，valid_shape的最后一维也应为偶数，以保证每个有效元素均能组成完整的打包字节。
-- mode必须在编译期确定，不能使用运行期Scalar或Tensor值动态选择。
+- mode和satmode必须在编译期确定，不能使用运行期Scalar或Tensor值动态选择。
 
 ## 返回值说明
 

@@ -38,6 +38,7 @@ from pypto.pypto_impl.ir import (
     QuantMode,
     ReluPreMode,
     RoundMode,
+    SaturateMode,
     Span,
     STPhase,
     TilePad,
@@ -2207,8 +2208,15 @@ def _ir_cast(self,
     *,
     span: Span | None = None,
     mode: RoundMode | None = None,
+    satmode: SaturateMode | None = None,
 ) -> Expr:
     actual_span = span or _span()
+    # An omitted (or explicitly None) satmode means "keep the underlying TCVT path's
+    # own default", so the kwarg is not written to the op at all. None may arrive as
+    # the argument checker's NoneType placeholder, the same normalization mode uses.
+    # The argument checker already guarantees a SaturateMode member (ON/OFF) otherwise.
+    if isinstance(getattr(satmode, "type", None), _ir_core.NoneType):
+        satmode = None
     if isinstance(getattr(mode, "type", None), _ir_core.NoneType):
         # An explicitly passed None arrives as the argument checker's NoneType placeholder
         # (the same normalization _prepare_scale/_build_reinterpret apply); it means the
@@ -2255,12 +2263,10 @@ def _ir_cast(self,
                 span=actual_span,
             )
 
-    return _ir_core.create_op_call(
-        block_ir_op("cast"),
-        [out, src],
-        {"target_type": target_type, "mode": mode},
-        actual_span,
-    )
+    kwargs = {"target_type": target_type, "mode": mode}
+    if satmode is not None:
+        kwargs["satmode"] = satmode
+    return _ir_core.create_op_call(block_ir_op("cast"), [out, src], kwargs, actual_span)
 
 
 def _validate_fillpad(out: Expr, src: Expr, mode: FillPadMode) -> None:
