@@ -480,6 +480,12 @@ def conv2d_dynamic_hout_a2a3_kernel(
 
 
 @pytest.mark.soc("910")
+def test_conv2d_wsplit_h_gt1():
+    """Merged transdata leaf with W split (W_leaf < W_total) and H_tile > 1 (A2A3 pipeline)."""
+    _run_conv2d_case((1, 32, 8, 32), (16, 32, 1, 1), [1, 1], [0, 0, 0, 0], [1, 1],
+                     tile_l1=[8, 8, 16, 16, 16, 16, 16, 1], tile_l0=[8, 16, 16, 16])
+
+
 def test_conv2d_dynamic_hout_a2a3():
     """Conv2D dynamic hout, pad=0, stride=1, FP32, no relu (A2A3 pipeline)."""
     torch.manual_seed(0)

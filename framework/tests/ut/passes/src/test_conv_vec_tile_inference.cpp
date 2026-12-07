@@ -157,6 +157,101 @@ TEST_F(TestConvVecTileInference, InferConv3d_FP16)
     EXPECT_EQ(result.outVecTile.tile.back(), c0);
 }
 
+TEST_F(TestConvVecTileInference, InferOutMergedVecTile_LargeTile)
+{
+    ConvTile convTile;
+    convTile.tileL1Info = Conv::TileL1Info(2, 2, 64, 64, 16, 16, 16, 1);
+    convTile.tileL0Info = Conv::TileL0Info(2, 64, 16, 16);
+    convTile.setL0Tile = true;
+
+    std::vector<int64_t> oriFmapShape = {1, 16, 2, 64};
+    std::vector<int64_t> oriWeightShape = {32, 16, 3, 3};
+    auto result = Conv::InferConvVecTileShapes(convTile, DT_BF16, oriFmapShape, oriWeightShape, false, false, 1);
+
+    ASSERT_EQ(result.outVecTile.tile.size(), 5u);
+    ASSERT_EQ(result.outMergedVecTile.tile.size(), 4u);
+    EXPECT_EQ(result.outMergedVecTile.tile[0], result.outVecTile.tile[0]);
+    EXPECT_EQ(result.outMergedVecTile.tile[1], result.outVecTile.tile[1]);
+    EXPECT_EQ(result.outMergedVecTile.tile[2], result.outVecTile.tile[2]);
+    EXPECT_EQ(result.outMergedVecTile.tile[3], result.outVecTile.tile[3] * result.outVecTile.tile[4]);
+}
+
+TEST_F(TestConvVecTileInference, InferOutMergedVecTile_SmallTileFallbackTo5D)
+{
+    ConvTile convTile;
+    convTile.tileL1Info = Conv::TileL1Info(1, 1, 16, 16, 16, 16, 16, 1);
+    convTile.tileL0Info = Conv::TileL0Info(1, 16, 16, 16);
+    convTile.setL0Tile = true;
+
+    std::vector<int64_t> oriFmapShape = {1, 16, 1, 16};
+    std::vector<int64_t> oriWeightShape = {32, 16, 1, 1};
+    auto result = Conv::InferConvVecTileShapes(convTile, DT_BF16, oriFmapShape, oriWeightShape, false, false, 1);
+
+    ASSERT_FALSE(result.outVecTile.tile.empty());
+    EXPECT_TRUE(result.outMergedVecTile.tile.empty());
+}
+
+TEST_F(TestConvVecTileInference, InferOutMergedVecTile_ThresholdAt80)
+{
+    ConvTile convTile;
+    convTile.tileL1Info = Conv::TileL1Info(1, 1, 80, 80, 16, 16, 16, 1);
+    convTile.tileL0Info = Conv::TileL0Info(1, 80, 16, 16);
+    convTile.setL0Tile = true;
+
+    std::vector<int64_t> oriFmapShape = {1, 16, 1, 80};
+    std::vector<int64_t> oriWeightShape = {32, 16, 1, 1};
+    auto result = Conv::InferConvVecTileShapes(convTile, DT_BF16, oriFmapShape, oriWeightShape, false, false, 1);
+
+    ASSERT_EQ(result.outVecTile.tile.size(), 5u);
+    ASSERT_EQ(result.outMergedVecTile.tile.size(), 4u);
+    EXPECT_EQ(result.outMergedVecTile.tile[3], result.outVecTile.tile[3] * result.outVecTile.tile[4]);
+}
+
+TEST_F(TestConvVecTileInference, InferOutMergedVecTile_ThresholdBelow80)
+{
+    ConvTile convTile;
+    convTile.tileL1Info = Conv::TileL1Info(1, 1, 64, 64, 16, 16, 16, 1);
+    convTile.tileL0Info = Conv::TileL0Info(1, 64, 16, 16);
+    convTile.setL0Tile = true;
+
+    std::vector<int64_t> oriFmapShape = {1, 16, 1, 64};
+    std::vector<int64_t> oriWeightShape = {32, 16, 1, 1};
+    auto result = Conv::InferConvVecTileShapes(convTile, DT_BF16, oriFmapShape, oriWeightShape, false, false, 1);
+
+    ASSERT_FALSE(result.outVecTile.tile.empty());
+    EXPECT_TRUE(result.outMergedVecTile.tile.empty());
+}
+
+TEST_F(TestConvVecTileInference, InferOutMergedVecTile_Groups)
+{
+    ConvTile convTile;
+    convTile.tileL1Info = Conv::TileL1Info(2, 2, 64, 64, 16, 16, 16, 1);
+    convTile.tileL0Info = Conv::TileL0Info(2, 64, 16, 16);
+    convTile.setL0Tile = true;
+
+    std::vector<int64_t> oriFmapShape = {1, 32, 2, 64};
+    std::vector<int64_t> oriWeightShape = {32, 16, 3, 3};
+    auto result = Conv::InferConvVecTileShapes(convTile, DT_BF16, oriFmapShape, oriWeightShape, false, false, 2);
+
+    ASSERT_EQ(result.outMergedVecTile.tile.size(), 4u);
+    EXPECT_EQ(result.outMergedVecTile.tile[3], result.outVecTile.tile[3] * result.outVecTile.tile[4]);
+}
+
+TEST_F(TestConvVecTileInference, InferOutMergedVecTile_3DNoMerge)
+{
+    ConvTile convTile;
+    convTile.tileL1Info = Conv::TileL1Info(2, 2, 64, 64, 16, 16, 16, 1);
+    convTile.tileL0Info = Conv::TileL0Info(2, 64, 16, 16);
+    convTile.setL0Tile = true;
+
+    std::vector<int64_t> oriFmapShape = {1, 32, 2, 2, 64};
+    std::vector<int64_t> oriWeightShape = {32, 32, 2, 3, 5};
+    auto result = Conv::InferConvVecTileShapes(convTile, DT_FP16, oriFmapShape, oriWeightShape, true, false, 1);
+
+    ASSERT_FALSE(result.outVecTile.tile.empty());
+    EXPECT_TRUE(result.outMergedVecTile.tile.empty());
+}
+
 TEST_F(TestConvVecTileInference, InferEmptyTileL1Wout)
 {
     ConvTile convTile;
@@ -207,6 +302,22 @@ TEST_F(TestConvVecTileInference, SelectConvVecTile)
 
     auto fractalZTile = Conv::SelectConvVecTile(vecTiles, TileOpFormat::TILEOP_FRACTAL_Z);
     EXPECT_EQ(fractalZTile.tile, vecTiles.weightVecTile.tile);
+}
+
+TEST_F(TestConvVecTileInference, SelectConvVecTile_PreferMerged)
+{
+    Conv::ConvVecTileShapes vecTiles;
+    vecTiles.fmapVecTile.tile = {1, 16, 2, 16};
+    vecTiles.weightVecTile.tile = {16, 16, 3, 16};
+    vecTiles.outVecTile.tile = {1, 1, 2, 64, 16};
+    vecTiles.outMergedVecTile.tile = {1, 1, 2, 1024};
+
+    auto ndTile = Conv::SelectConvVecTile(vecTiles, TileOpFormat::TILEOP_ND);
+    EXPECT_EQ(ndTile.tile, vecTiles.outMergedVecTile.tile);
+
+    vecTiles.outMergedVecTile.tile.clear();
+    auto ndTile5D = Conv::SelectConvVecTile(vecTiles, TileOpFormat::TILEOP_ND);
+    EXPECT_EQ(ndTile5D.tile, vecTiles.outVecTile.tile);
 }
 
 TEST_F(TestConvVecTileInference, GetReshapeVecTile_5D_to_4D)

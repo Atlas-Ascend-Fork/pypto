@@ -29,6 +29,7 @@ namespace {
 constexpr int64_t NCHW_C_IDX = 1;
 constexpr int64_t NCHW_H_IDX = 2;
 constexpr int64_t NCHW_W_IDX = 3;
+constexpr int64_t NCHW_C0_IDX = 4;
 constexpr int64_t NCDHW_D_IDX = 2;
 constexpr int64_t NCDHW_H_IDX = 3;
 constexpr int64_t NCDHW_W_IDX = 4;
@@ -37,6 +38,10 @@ constexpr uint32_t PAD_STRIDE_W = 1;
 constexpr uint32_t PAD_STRIDE_D = 2;
 constexpr int64_t MKN_N_VAL = 16;
 constexpr int64_t FZ_MERGE_LAST_AXES_LIMIT = 169;
+// 合轴下限：每个 leaf 至少 H_tile*W_tile 个像素才合轴。太小的 tile 下，合轴引入的
+// per-C1 紧凑拷贝和额外 op 开销大于 4D 连续化收益（实测 H=1、W<=64 时劣化 7%~37%）。
+// 大 tile 不再设上限：W*C0 由 tiling 的最后一轴切分兜底。
+constexpr int64_t OUT_MERGE_MIN_LATTICE_PIXELS = 80;
 constexpr size_t VEC_TILE_C_DIM = 1;
 constexpr int64_t MIN_VEC_TILE_C_BLOCKS = 1;
 
@@ -252,7 +257,7 @@ VecTile InferWeightVecTile(const ConvInferContext& ctx, int64_t dtypeSize, size_
     return vecTile;
 }
 
-VecTile InferOutVecTile(const ConvInferContext& ctx, int64_t dtypeSize, size_t ubLimit)
+VecTile InferOutVecTileLegacy(const ConvInferContext& ctx, int64_t dtypeSize, size_t ubLimit)
 {
     int64_t c0 = ALIGN_SIZE_32 / dtypeSize;
     bool isConv3D = ctx.isConv3D;
@@ -275,6 +280,22 @@ VecTile InferOutVecTile(const ConvInferContext& ctx, int64_t dtypeSize, size_t u
     }
     return vecTile;
 }
+
+VecTile InferOutVecTileMerged(const ConvInferContext& ctx, const VecTile& legacyVecTile)
+{
+    if (ctx.isConv3D || legacyVecTile.tile.size() != SHAPE_DIM5) {
+        return VecTile{};
+    }
+    int64_t latticePixels = legacyVecTile.tile[NCHW_H_IDX] * legacyVecTile.tile[NCHW_W_IDX];
+    if (latticePixels < OUT_MERGE_MIN_LATTICE_PIXELS) {
+        return VecTile{};
+    }
+    int64_t mergedLastAxes = legacyVecTile.tile[NCHW_W_IDX] * legacyVecTile.tile[NCHW_C0_IDX];
+    VecTile vecTile = legacyVecTile;
+    vecTile.tile[NCHW_W_IDX] = mergedLastAxes;
+    vecTile.tile.pop_back();
+    return vecTile;
+}
 } // namespace
 
 ConvVecTileShapes InferAllVecTiles(const ConvInferContext& ctx, DataType dtype)
@@ -289,7 +310,8 @@ ConvVecTileShapes InferAllVecTiles(const ConvInferContext& ctx, DataType dtype)
 
     result.fmapVecTile = InferFmapVecTile(ctx, dtypeSize, ubLimit);
     result.weightVecTile = InferWeightVecTile(ctx, dtypeSize, ubLimit);
-    result.outVecTile = InferOutVecTile(ctx, dtypeSize, ubLimit);
+    result.outVecTile = InferOutVecTileLegacy(ctx, dtypeSize, ubLimit);
+    result.outMergedVecTile = InferOutVecTileMerged(ctx, result.outVecTile);
     return result;
 }
 
@@ -319,9 +341,10 @@ ConvVecTileShapes InferConvVecTileShapes(const ConvTile& convTile, DataType dtyp
 VecTile SelectConvVecTile(const ConvVecTileShapes& vecTiles, TileOpFormat targetFormat)
 {
     if (targetFormat == TileOpFormat::TILEOP_ND) {
-        CONV_LOGI("Transdata vector tile shape for output after infer is: %s",
-                  IntVecToStr(vecTiles.outVecTile.tile).c_str());
-        return vecTiles.outVecTile;
+        const VecTile& outVecTile = vecTiles.outMergedVecTile.tile.empty() ? vecTiles.outVecTile :
+                                                                             vecTiles.outMergedVecTile;
+        CONV_LOGI("Transdata vector tile shape for output after infer is: %s", IntVecToStr(outVecTile.tile).c_str());
+        return outVecTile;
     } else if (targetFormat == TileOpFormat::TILEOP_NC1HWC0 || targetFormat == TileOpFormat::TILEOP_NDC1HWC0) {
         CONV_LOGI("Transdata vector tile shape for fmap after infer is: %s",
                   IntVecToStr(vecTiles.fmapVecTile.tile).c_str());

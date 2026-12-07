@@ -31,6 +31,7 @@ struct ConvVecTileShapes {
     VecTile fmapVecTile;
     VecTile weightVecTile;
     VecTile outVecTile;
+    VecTile outMergedVecTile;
 };
 
 ConvVecTileShapes InferConvVecTileShapes(const Operation& convOp, DataType dtype);

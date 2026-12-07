@@ -35,6 +35,7 @@ constexpr char FZ_PAD_ZERO_TOKEN_SUFFIX[] = "_w";
 struct TransDataTileInfoPara {
     TileInfo inputTileInfo;
     TileInfo dstTileInfo;
+    bool allowMultiRowFmapZero{false};
 };
 
 struct TransDataPara {
@@ -360,7 +361,7 @@ std::shared_ptr<LogicalTensor> GetNC1HWC0DstTile(Function& function, const Logic
                                                  TransDataTileInfoPara& transDataTileInfoPara, int64_t C0)
 {
     const auto& inputShape = inputTile->GetShape();
-    Shape dstShape = {inputShape[0], inputShape[1] / C0, inputShape[SHAPE_DIM2], inputShape[SHAPE_DIM3], C0};
+    Shape dstShape = {inputShape[0], CeilDiv(inputShape[1], C0), inputShape[SHAPE_DIM2], inputShape[SHAPE_DIM3], C0};
     Offset dstOffset = {transDataTileInfoPara.inputTileInfo.offset[0],
                         transDataTileInfoPara.inputTileInfo.offset[1] / C0,
                         transDataTileInfoPara.inputTileInfo.offset[SHAPE_DIM2],
@@ -370,10 +371,32 @@ std::shared_ptr<LogicalTensor> GetNC1HWC0DstTile(Function& function, const Logic
 }
 
 void HandleNC1HWC0Format(Function& function, const LogicalTensorPtr& dstTensor, const LogicalTensorPtr& inputTile,
-                         std::vector<SymbolicScalar>& tileParams, TransDataTileInfoPara& transDataTileInfoPara)
+                         int64_t sourceRows, std::vector<SymbolicScalar>& tileParams,
+                         TransDataTileInfoPara& transDataTileInfoPara)
 {
-    int64_t C0 = BLOCK_SIZE / BytesOf(inputTile->Datatype());
-    auto realInputTile = transDataPad<TileOpFormat::TILEOP_NC1HWC0>(function, inputTile, tileParams, C0);
+    const auto elementBytes = BytesOf(inputTile->Datatype());
+    const int64_t C0 = BLOCK_SIZE / elementBytes;
+    const auto& inputShape = inputTile->GetShape();
+    auto& platform = Platform::Instance();
+    constexpr int64_t maxTransposeRepeats = 255;
+    const auto channels = inputShape[1];
+    const auto rows = inputShape[SHAPE_DIM2];
+    const auto width = inputShape[SHAPE_DIM3];
+    const auto paddedChannels = CeilDiv(channels, C0) * C0;
+    const auto aivCores = static_cast<int64_t>(platform.GetSoc().GetAIVCoreNum());
+    const bool useSingleRow = rows == 1 && sourceRows > aivCores;
+    const bool useMultiRow = rows >= 2 && rows <= 3 && transDataTileInfoPara.allowMultiRowFmapZero;
+    const bool useSharedZeroRow = platform.GetSoc().GetNPUArch() == NPUArch::DAV_2201 &&
+                                  (inputTile->Datatype() == DataType::DT_BF16 ||
+                                   inputTile->Datatype() == DataType::DT_FP16) &&
+                                  inputShape[0] == 1 && (useSingleRow || useMultiRow) && channels > 0 &&
+                                  channels % C0 != 0 && width > 0 && rows * CeilDiv(width, C0) <= maxTransposeRepeats &&
+                                  static_cast<uint64_t>(rows * CeilDiv(width, C0) * BLOCK_SIZE) *
+                                          (channels + paddedChannels + 1) <=
+                                      platform.GetDie().GetMemoryLimit(MemoryType::MEM_UB);
+    auto realInputTile = useSharedZeroRow ?
+                             inputTile :
+                             transDataPad<TileOpFormat::TILEOP_NC1HWC0>(function, inputTile, tileParams, C0);
     auto realInputShape = realInputTile->GetShape();
     auto dstTensorTile = GetNC1HWC0DstTile(function, dstTensor, realInputTile, transDataTileInfoPara, C0);
 
@@ -382,10 +405,10 @@ void HandleNC1HWC0Format(Function& function, const LogicalTensorPtr& dstTensor, 
     int64_t H = realInputShape[SHAPE_DIM2];
     int64_t W = realInputShape[SHAPE_DIM3];
     int64_t WPad = CeilDiv(W, C0) * C0;
-    int64_t C1 = C / C0;
+    int64_t C1 = CeilDiv(C, C0);
     int64_t yTileSizeElem = BytesOf(inputTile->Datatype()) == 1 ? NUM_VALUE_32 : NUM_VALUE_16;
     int64_t shape2 = H * WPad * ((C0 + yTileSizeElem - 1) / yTileSizeElem * yTileSizeElem);
-    std::vector<int64_t> tmpShape = {shape2};
+    std::vector<int64_t> tmpShape = {useSharedZeroRow ? H * WPad : shape2};
     auto tmpTile = std::make_shared<LogicalTensor>(function, inputTile->Datatype(), tmpShape);
     auto tmpDstTile = std::make_shared<LogicalTensor>(function, inputTile->Datatype(), Shape{N, C1, H, WPad, C0});
     auto inputValidShape = realInputTile->GetDynValidShape();
@@ -619,10 +642,10 @@ void HandleNDC1HWC0Format(Function& function, const LogicalTensorPtr& dstTensor,
     [[maybe_unused]] auto& reshapeOp = function.AddOperation("TILE_RESHAPE", {realDstTile}, {dstTensorTile});
 }
 
-std::shared_ptr<LogicalTensor> GetNCHWDstTile(Function& function, const LogicalTensorPtr& dstTensor,
-                                              const std::shared_ptr<LogicalTensor>& inputTile,
-                                              const TransDataTileInfoPara& transDataTileInfoPara,
-                                              const TransDataPara& transDataPara, int64_t C0)
+std::shared_ptr<LogicalTensor> GetNCHWDstTileLegacy(Function& function, const LogicalTensorPtr& dstTensor,
+                                                    const std::shared_ptr<LogicalTensor>& inputTile,
+                                                    const TransDataTileInfoPara& transDataTileInfoPara,
+                                                    const TransDataPara& transDataPara, int64_t C0)
 {
     auto& inputShape = inputTile->GetShape();
     int64_t shape1 = inputShape[1] * C0;
@@ -643,9 +666,31 @@ std::shared_ptr<LogicalTensor> GetNCHWDstTile(Function& function, const LogicalT
     return dstTensor->View(function, dstShape, dstOffset);
 }
 
-void HandleNCHW5DimFormat(Function& function, const LogicalTensorPtr& dstTensor, const LogicalTensorPtr& inputTile,
-                          std::vector<SymbolicScalar>& tileParams, TransDataTileInfoPara& transDataTileInfoPara,
-                          const TransDataPara& transDataPara)
+std::shared_ptr<LogicalTensor> GetNCHWDstTileMerged(Function& function, const LogicalTensorPtr& dstTensor,
+                                                    const std::shared_ptr<LogicalTensor>& inputTile,
+                                                    const TransDataTileInfoPara& transDataTileInfoPara,
+                                                    const TransDataPara& transDataPara, int64_t C0)
+{
+    auto inputShape = inputTile->GetShape();
+    int64_t W = inputShape[SHAPE_DIM3] / C0;
+    int64_t shape1 = inputShape[1] * C0;
+    int64_t dstPerGroupC = dstTensor->GetShape()[1] / transDataPara.group;
+    int64_t inputPerGroupC = (dstPerGroupC + C0 - 1) / C0 * C0;
+    int64_t offsetSuffix = (transDataTileInfoPara.inputTileInfo.offset[1] * C0) % inputPerGroupC;
+    int64_t dstCOffset = dstPerGroupC * transDataPara.groupIdx + offsetSuffix;
+    if ((offsetSuffix + shape1) > dstPerGroupC) {
+        shape1 = dstPerGroupC - offsetSuffix;
+    }
+    Shape dstShape = {inputShape[0], shape1, inputShape[SHAPE_DIM2], W};
+    Offset dstOffset = {transDataTileInfoPara.inputTileInfo.offset[0], dstCOffset,
+                        transDataTileInfoPara.inputTileInfo.offset[SHAPE_DIM2],
+                        transDataTileInfoPara.inputTileInfo.offset[SHAPE_DIM3] / C0};
+    return dstTensor->View(function, dstShape, dstOffset);
+}
+
+void HandleNCHW5DimFormatLegacy(Function& function, const LogicalTensorPtr& dstTensor,
+                                const LogicalTensorPtr& inputTile, std::vector<SymbolicScalar>& tileParams,
+                                TransDataTileInfoPara& transDataTileInfoPara, const TransDataPara& transDataPara)
 {
     int64_t N = inputTile->GetShape()[0];
     int64_t C1 = inputTile->GetShape()[1];
@@ -659,7 +704,7 @@ void HandleNCHW5DimFormat(Function& function, const LogicalTensorPtr& dstTensor,
     std::vector<int64_t> tmpShape = {shape2};
     auto tmpTile = std::make_shared<LogicalTensor>(function, inputTile->Datatype(), tmpShape);
 
-    auto dstTensorTile = GetNCHWDstTile(function, dstTensor, inputTile, transDataTileInfoPara, transDataPara, C0);
+    auto dstTensorTile = GetNCHWDstTileLegacy(function, dstTensor, inputTile, transDataTileInfoPara, transDataPara, C0);
     auto tmpDstTile = std::make_shared<LogicalTensor>(function, inputTile->Datatype(), Shape{N, C1 * C0, H, WPad});
     tmpDstTile->UpdateDynValidShape(dstTensorTile->GetDynValidShape());
     auto realInput = std::make_shared<LogicalTensor>(function, inputTile->Datatype(), Shape{N, C1, H, WPad, C0});
@@ -676,6 +721,48 @@ void HandleNCHW5DimFormat(Function& function, const LogicalTensorPtr& dstTensor,
     auto tmpDstValidTile = tmpDstTile->View(function, dstTensorTile->GetShape(), Offset{0, 0, 0, 0}, true);
     [[maybe_unused]] auto& copyOp2 = function.AddOperation(Opcode::OP_REGISTER_COPY, {tmpDstValidTile},
                                                            {dstTensorTile});
+}
+
+void HandleNCHWMergedFormat(Function& function, const LogicalTensorPtr& dstTensor, const LogicalTensorPtr& inputTile,
+                            std::vector<SymbolicScalar>& tileParams, TransDataTileInfoPara& transDataTileInfoPara,
+                            const TransDataPara& transDataPara)
+{
+    int64_t N = inputTile->GetShape()[0];
+    int64_t C1 = inputTile->GetShape()[1];
+    int64_t H = inputTile->GetShape()[SHAPE_DIM2];
+    int64_t WC0 = inputTile->GetShape()[SHAPE_DIM3];
+    int64_t C0 = BLOCK_SIZE / BytesOf(inputTile->Datatype());
+    int64_t W = WC0 / C0;
+
+    // Build a compact per-leaf input [N, C1, H, W*C0] from the leaf view. The register copy
+    // follows the source/destination tensor strides, so it handles both the parent C1 gap and
+    // a split W (H rows at the parent W stride) in a single op.
+    auto realInput = std::make_shared<LogicalTensor>(function, inputTile->Datatype(), Shape{N, C1, H, WC0});
+    realInput->UpdateDynValidShape(inputTile->GetDynValidShape());
+    auto realInputTile = realInput->View(function, inputTile->GetShape(), Offset{0, 0, 0, 0}, true);
+    function.AddOperation(Opcode::OP_REGISTER_COPY, {inputTile}, {realInputTile});
+
+    int64_t yTileSizeElem = BytesOf(inputTile->Datatype()) == 1 ? NUM_VALUE_32 : NUM_VALUE_16;
+    int64_t shape2 = C0 * ((H * W + yTileSizeElem - 1) / yTileSizeElem * yTileSizeElem);
+    std::vector<int64_t> tmpShape = {shape2};
+    auto tmpTile = std::make_shared<LogicalTensor>(function, inputTile->Datatype(), tmpShape);
+
+    auto dstTensorTile = GetNCHWDstTileMerged(function, dstTensor, inputTile, transDataTileInfoPara, transDataPara, C0);
+    auto tmpDstTile = std::make_shared<LogicalTensor>(function, inputTile->Datatype(), Shape{N, C1 * C0, H, W});
+    tmpDstTile->UpdateDynValidShape(dstTensorTile->GetDynValidShape());
+    auto& op = function.AddOperation(Opcode::OP_NC1HWC02NCHW, {realInput}, {tmpDstTile, tmpTile});
+    constexpr int shapeOffset = NUM_VALUE_8;
+    for (int i = 0; i < SHAPE_DIM4; i++) {
+        tileParams[shapeOffset + i] = SymbolicScalar(realInput->GetShape()[i]);
+    }
+    tileParams[shapeOffset + SHAPE_DIM4] = SymbolicScalar(C0);
+    SetTransDataOffsetWithValid(op, tileParams);
+    auto tmpDstValidTile = tmpDstTile->View(function, dstTensorTile->GetShape(), Offset{0, 0, 0, 0}, true);
+    auto& copyOp2 = function.AddOperation(Opcode::OP_REGISTER_COPY, {tmpDstValidTile}, {dstTensorTile});
+    auto outToken = IRContext::Get().MakeSemanticToken("nchwMergedOut" + std::to_string(op.GetOpMagic()),
+                                                       ir::TokenKind::WRITE, op.GetSpan());
+    op.result_token_.push_back(outToken);
+    copyOp2.tokens_.push_back(outToken);
 }
 
 std::shared_ptr<LogicalTensor> GetNCDHWDstTile(Function& function, const LogicalTensorPtr& dstTensor,
@@ -773,7 +860,8 @@ void InnerTransDataND(size_t cur, Function& function, const TileShape& tileShape
 
         switch (inputSize) {
             case SHAPE_DIM5:
-                HandleNCHW5DimFormat(function, dstTensor, inputTile, tileParams, transDataTileInfoPara, transDataPara);
+                HandleNCHW5DimFormatLegacy(function, dstTensor, inputTile, tileParams, transDataTileInfoPara,
+                                           transDataPara);
                 return;
             case SHAPE_DIM6:
                 HandleNCDHW6DimFormat(function, dstTensor, inputTile, tileParams, transDataTileInfoPara, transDataPara);
@@ -791,6 +879,36 @@ void InnerTransDataND(size_t cur, Function& function, const TileShape& tileShape
         transDataTileInfoPara.inputTileInfo.offset[cur] = i;
         transDataTileInfoPara.inputTileInfo.shape[cur] = std::min(curShapeLen - i, tmpTile);
         InnerTransDataND<T>(cur + 1, function, tileShape, transDataPara, transDataTileInfoPara);
+    }
+}
+
+void InnerTransDataNDMerged(size_t cur, Function& function, const TileShape& tileShape,
+                            const TransDataPara& transDataPara, TransDataTileInfoPara& transDataTileInfoPara)
+{
+    const LogicalTensorPtr& input = transDataPara.input;
+    auto vecTile = tileShape.GetVecTile();
+    std::vector<SymbolicScalar> tileParams = transDataPara.tileParams;
+    const int group = transDataPara.group;
+    const int groupIdx = transDataPara.groupIdx;
+    constexpr int64_t inputGroupAxis = SHAPE_DIM1; // merged layout [N, C1, H, W*C0]
+    int64_t inputPerGroup = input->GetShape()[inputGroupAxis] / group;
+
+    if (cur == input->GetShape().size()) {
+        int64_t offsetSuffix = transDataTileInfoPara.inputTileInfo.offset[inputGroupAxis] % inputPerGroup;
+        transDataTileInfoPara.inputTileInfo.offset[inputGroupAxis] = groupIdx * inputPerGroup + offsetSuffix;
+        std::shared_ptr<LogicalTensor> inputTile = input->View(function, transDataTileInfoPara.inputTileInfo.shape,
+                                                               transDataTileInfoPara.inputTileInfo.offset);
+        HandleNCHWMergedFormat(function, transDataPara.dstTensor, inputTile, tileParams, transDataTileInfoPara,
+                               transDataPara);
+        return;
+    }
+
+    int64_t tmpTile = vecTile[cur];
+    int64_t curShapeLen = cur == static_cast<size_t>(inputGroupAxis) ? inputPerGroup : input->GetShape()[cur];
+    for (int64_t i = 0; i < curShapeLen; i += tmpTile) {
+        transDataTileInfoPara.inputTileInfo.offset[cur] = i;
+        transDataTileInfoPara.inputTileInfo.shape[cur] = std::min(curShapeLen - i, tmpTile);
+        InnerTransDataNDMerged(cur + 1, function, tileShape, transDataPara, transDataTileInfoPara);
     }
 }
 
@@ -1038,7 +1156,8 @@ static void EmitTransDataTile(Function& function, const TileShape& tileShape, co
     const auto& dstTensor = transDataPara.dstTensor;
     switch (T) {
         case TileOpFormat::TILEOP_NC1HWC0:
-            HandleNC1HWC0Format(function, dstTensor, inputTile, tileParams, transDataTileInfoPara);
+            HandleNC1HWC0Format(function, dstTensor, inputTile, transDataPara.input->GetShape()[SHAPE_DIM2], tileParams,
+                                transDataTileInfoPara);
             return;
         case TileOpFormat::TILEOP_FRACTAL_Z:
             HandleFractalZFormat(function, dstTensor, inputTile, tileParams, transDataTileInfoPara, transDataPara);
@@ -1421,6 +1540,27 @@ void TiledTransData(Function& function, const TileShape& tileShape, TransDataPar
     int group = transDataPara.group;
     int inputShapeSize = transDataPara.input->GetShape().size();
     int outputShapeSize = transDataPara.dstTensor->GetShape().size();
+    if constexpr (T == TileOpFormat::TILEOP_NC1HWC0) {
+        const auto aivCores = Platform::Instance().GetSoc().GetAIVCoreNum();
+        const auto& shape = transDataPara.input->GetShape();
+        const auto& tile = tileShape.GetVecTile();
+        // Check the full channel extent per group so a partial tail of a multi-C1 input stays off.
+        if (aivCores > 1 && group > 0 && shape.size() == SHAPE_DIM4 && tile.size() == SHAPE_DIM4 && shape[1] > 0 &&
+            shape[1] % group == 0 && shape[1] / group < C0) {
+            const auto channelsPerGroup = shape[1] / group;
+            // Budget strictly fewer tiles than the number of available AIV cores.
+            auto remaining = (aivCores - 1) / group;
+            for (size_t axis = 0; axis < shape.size() && remaining > 0; ++axis) {
+                const auto extent = axis == 1 ? channelsPerGroup : shape[axis];
+                if (extent <= 0 || tile[axis] <= 0) {
+                    remaining = 0;
+                    break;
+                }
+                remaining /= CeilDiv(extent, tile[axis]);
+            }
+            transDataTileInfoPara.allowMultiRowFmapZero = remaining > 0;
+        }
+    }
     if (T == TileOpFormat::TILEOP_ND) {
         if ((inputShapeSize == SHAPE_DIM5 && outputShapeSize == SHAPE_DIM4) ||
             (inputShapeSize == SHAPE_DIM6 && outputShapeSize == SHAPE_DIM5)) {
@@ -1438,6 +1578,15 @@ void TiledTransData(Function& function, const TileShape& tileShape, TransDataPar
             transDataPara.groupIdx = i;
             InnerTransData<T>(0, function, tileShape, transDataPara, transDataTileInfoPara);
         }
+    }
+}
+
+void TiledTransDataNDMerged(Function& function, const TileShape& tileShape, TransDataPara& transDataPara)
+{
+    TransDataTileInfoPara transDataTileInfoPara{TileInfo(SHAPE_DIM4, SHAPE_DIM4), TileInfo(SHAPE_DIM4, SHAPE_DIM4)};
+    for (int i = 0; i < transDataPara.group; i++) {
+        transDataPara.groupIdx = i;
+        InnerTransDataNDMerged(0, function, tileShape, transDataPara, transDataTileInfoPara);
     }
 }
 
@@ -1813,8 +1962,8 @@ LogicalTensorPtr TransDataNDC1HWC02NCDHW(Function& function, const LogicalTensor
     return tmpResult.GetStorage();
 }
 
-LogicalTensorPtr TransDataNC1HWC02NCHW(Function& function, const LogicalTensorPtr& self, const LogicalTensorPtr& output,
-                                       int group)
+LogicalTensorPtr TransDataNC1HWC02NCHWLegacy(Function& function, const LogicalTensorPtr& self,
+                                             const LogicalTensorPtr& output, int group)
 {
     SymbolicScalar dstValidC = output->GetDynValidShape()[1];
     SymbolicScalar inputValidC1 = self->GetDynValidShape()[1];
@@ -1847,6 +1996,64 @@ LogicalTensorPtr TransDataNC1HWC02NCHW(Function& function, const LogicalTensorPt
     SetTransDataOffsetWithValid(op, tileParams);
     op.SetAttribute(OP_ATTR_PREFIX + "group", group);
     return result;
+}
+
+LogicalTensorPtr TransDataNC1HWC02NCHWMerged(Function& function, const LogicalTensorPtr& self,
+                                             const LogicalTensorPtr& output, int group)
+{
+    SymbolicScalar dstValidC = output->GetDynValidShape()[1];
+    SymbolicScalar inputValidC1 = self->GetDynValidShape()[1];
+    int64_t C0 = BLOCK_SIZE / BytesOf(self->Datatype());
+    SymbolicScalar padSize = (inputValidC1 * C0 - dstValidC) / group;
+
+    VecTile oriVectile = TileShape::Current().GetVecTile();
+    CHECK(VectorErrorCode::ERR_PARAM_INVALID, C0 > 0) << "The C0 is not valid !";
+    CHECK(VectorErrorCode::ERR_PARAM_INVALID, oriVectile.tile.size() == SHAPE_DIM4)
+        << "The merged tileShape should be 4 dims!";
+
+    auto result = std::make_shared<LogicalTensor>(function, self->Datatype(), output->GetShape(),
+                                                  output->dynValidShape_, TileOpFormat::TILEOP_ND);
+
+    auto selfShape = self->GetShape();
+    Shape mergedShape = {selfShape[0], selfShape[1], selfShape[SHAPE_DIM2], selfShape[SHAPE_DIM3] * C0};
+    // Keep the merged view at the full tile shape instead of clamping it to the valid shape.
+    // The NC1HWC0->NCHW tile op walks the source with the tile width as H-row stride, so a
+    // partially valid tile (e.g. the last W tile when Wout % tileWout != 0) must not be
+    // compacted: only the per-leaf copy-out uses the valid shape to trim the result.
+    std::vector<SymbolicScalar> mergedValid = {};
+    for (auto extent : mergedShape) {
+        mergedValid.push_back(SymbolicScalar(extent));
+    }
+    auto mergedSelf = std::make_shared<LogicalTensor>(function, self->Datatype(), mergedShape);
+    mergedSelf->UpdateDynValidShape(mergedValid);
+    [[maybe_unused]] auto& reshapeOp = function.AddOperation("TILE_RESHAPE", {self}, {mergedSelf});
+
+    std::vector<SymbolicScalar> tileParams = {};
+    for (int i = 0; i < SHAPE_DIM5; i++) {
+        tileParams.push_back(SymbolicScalar(0));
+    }
+    tileParams.push_back(0);
+    tileParams.push_back(0);
+    tileParams.push_back(padSize);
+    for (auto i : mergedShape) {
+        tileParams.push_back(SymbolicScalar(i));
+    }
+    tileParams.push_back(SymbolicScalar(C0));
+
+    auto& op = function.AddOperation(Opcode::OP_NC1HWC02NCHW, {mergedSelf}, {result});
+    SetTransDataOffsetWithValid(op, tileParams);
+    op.SetAttribute(OP_ATTR_PREFIX + "group", group);
+    return result;
+}
+
+LogicalTensorPtr TransDataNC1HWC02NCHW(Function& function, const LogicalTensorPtr& self, const LogicalTensorPtr& output,
+                                       int group)
+{
+    VecTile oriVectile = TileShape::Current().GetVecTile();
+    if (oriVectile.tile.size() == SHAPE_DIM4) {
+        return TransDataNC1HWC02NCHWMerged(function, self, output, group);
+    }
+    return TransDataNC1HWC02NCHWLegacy(function, self, output, group);
 }
 
 LogicalTensorPtr TransDataFractalZ2NCHW(Function& function, const LogicalTensorPtr& self,
@@ -2045,7 +2252,11 @@ void TransDataTileFunc(Function& function, const TileShape& tileShape, const std
             TiledTransData<TileOpFormat::TILEOP_FRACTAL_Z>(function, tileShape, transDataPara);
             break;
         case Opcode::OP_NC1HWC02NCHW:
-            TiledTransData<TileOpFormat::TILEOP_ND>(function, tileShape, transDataPara);
+            if (iOperand[0]->GetShape().size() == SHAPE_DIM4) {
+                TiledTransDataNDMerged(function, tileShape, transDataPara);
+            } else {
+                TiledTransData<TileOpFormat::TILEOP_ND>(function, tileShape, transDataPara);
+            }
             break;
         case Opcode::OP_NCDHW2NDC1HWC0:
             TiledTransData<TileOpFormat::TILEOP_NDC1HWC0>(function, tileShape, transDataPara);

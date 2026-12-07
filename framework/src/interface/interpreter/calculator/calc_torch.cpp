@@ -2372,7 +2372,14 @@ static void FormatTransConv(const TensorData& out, const TensorData& self, int64
     if (srcFmt == CONV_FMT_ND && dstFmt == CONV_FMT_NC1HWC0) {
         tout.second.copy_(ConvNchwToNc1hwc0(tself, os[1], os[4], os[2], os[3], group));
     } else if (srcFmt == CONV_FMT_NC1HWC0 && dstFmt == CONV_FMT_ND) {
-        tout.second.copy_(FitToDstView(ConvNc1hwc0ToNchw(tself, group, group > 1 ? os[1] / group : 0), tout.second));
+        auto src = tself;
+        // Merged leaf layout is [N, C1, H, W*C0]; split the last axis back to [N, C1, H, W, C0]
+        // so the 5D NC1HWC0 -> NCHW reference can consume it.
+        int64_t c0 = BLOCK_SIZE / BytesOf(self.dtype);
+        if (c0 > 0 && src.dim() == 4 && src.size(3) > 0 && src.size(3) % c0 == 0) {
+            src = src.reshape({src.size(0), src.size(1), src.size(2), src.size(3) / c0, c0});
+        }
+        tout.second.copy_(FitToDstView(ConvNc1hwc0ToNchw(src, group, group > 1 ? os[1] / group : 0), tout.second));
     } else if (srcFmt == CONV_FMT_ND && dstFmt == CONV_FMT_NDC1HWC0) {
         tout.second.copy_(ConvNcdhwToNdc1hwc0(tself, os[2], os[5], group));
     } else if (srcFmt == CONV_FMT_NDC1HWC0 && dstFmt == CONV_FMT_ND) {
