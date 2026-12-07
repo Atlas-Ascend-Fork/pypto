@@ -9,15 +9,12 @@
 # See LICENSE in the root of the software repository for the full text of the License.
 # -----------------------------------------------------------------------------------------------------------
 
-"""Custom-op runtime compile entry.
+"""Compile kernels through CompileEntry.
 
-``CompileEntry`` (constructed with either ``jit_kernel=`` or ``factory=``) satisfies the runtime
-compile contract: a callable ``(shapes, dtypes, attrs, soc_version) -> path`` that the host runtime
-invokes by module-attribute name.
-
-``torch`` and ``pypto`` are resolved through this module's attributes at call time, so the unit
-tests substitute lightweight fakes without an NPU toolchain (see
-``python/tests/ut/torch_custom_op_litenpu/test_op_compile_selftest.py``).
+Construct it with a JIT kernel or a kernel factory. Calling it with
+(shapes, dtypes, attrs, soc_version) returns the compiled-kernel path.
+The host calls the instance through the snippet's __pypto_compile entry.
+Torch and PyPTO are module attributes so tests can replace them.
 """
 import inspect
 import json
@@ -113,24 +110,18 @@ def _convert_shape_attr(raw, annotation, name: str):
 class CompileEntry:
     """Callable runtime kernel-JIT entry: ``op(shapes, dtypes, attrs, soc_version) -> path str``.
 
-    This is the Python callable the host runtime enters at op-compile time (via the embedded
-    ``__pypto_compile``): it infers output shapes/dtypes, JIT-builds the pypto kernel for the
-    runtime shape, and returns the compiled-kernel path (result cached per key). This is the
-    runtime compile, distinct from any build-time kernel preparation.
-
-    Pass exactly one of ``jit_kernel=`` (DIRECT: an already-built ``@pypto.frontend.jit`` kernel, no
-    factory and no synthesis) or ``factory=`` (an existing ``create_*_kernel(shape, dtype,
-    soc_version) -> jit_obj``), bind the instance to the module attribute name the host runtime
-    looks the entry up by, and attach optional hooks via ``infer_shape`` / ``infer_dtype``::
+    The host runtime enters this through the embedded ``__pypto_compile``: it infers the output shapes
+    and dtypes, JIT-builds the kernel and returns the compiled-kernel path, cached per key. Pass exactly
+    one of ``jit_kernel=`` (DIRECT) or ``factory=``, attach optional ``infer_shape`` / ``infer_dtype``
+    hooks, and bind the instance to the module attribute name the host runtime looks it up by::
 
         add_op_compile = CompileEntry(jit_kernel=add_kernel, num_inputs=2, num_outputs=1)
         add_op_compile = CompileEntry(factory=create_add_kernel, num_inputs=2)
 
-    ``num_outputs`` is not derived from the jit wrapper's signature (a ``JitCallableWrapper`` may
-    not expose a clean one); pass it explicitly for multi-output kernels. ``factory_signature``
-    names which argument shape the factory takes: ``"single"`` = ``create(shape, dtype, soc)``,
-    ``"lists"`` = ``create(shapes, dtypes, soc)``, ``"full"`` = ``create(shapes, dtypes, attrs,
-    soc)``. For a factory taking none of these forms, pass a small adapter lambda.
+    ``num_outputs`` is not derived from the jit wrapper's signature; pass it for multi-output kernels.
+    ``factory_signature`` is ``"single"`` for ``create(shape, dtype, soc)``, ``"lists"`` for
+    ``create(shapes, dtypes, soc)`` or ``"full"`` for ``create(shapes, dtypes, attrs, soc)``; wrap any
+    other form in an adapter.
     """
 
     def __init__(
@@ -199,16 +190,14 @@ class CompileEntry:
     def infer_shape(self) -> Optional[Callable]:
         """The output-shape hook, or ``None`` when the op declares none.
 
-        *fn* takes one shape (a ``tuple[int]``) per input, plus one trailing parameter per
-        shape-affecting attr (matched to the attr by name, converted per its annotation), and
-        returns the output shape, or a sequence of ``num_outputs`` shapes for multi-output ops::
+        *fn* takes one shape (a ``tuple[int]``) per input plus one trailing parameter per
+        shape-affecting attr, matched by name and converted per its annotation, and returns the output
+        shape or a sequence of ``num_outputs`` shapes. Without a hook every output takes ``shapes[0]``::
 
             def add_infer_shape(a_shape, b_shape):
                 return a_shape
 
             add_op_compile.infer_shape = add_infer_shape
-
-        Without a hook every output takes ``shapes[0]``.
         """
         return self._infer_shape_fn
 
@@ -225,14 +214,12 @@ class CompileEntry:
         """The output-dtype hook, or ``None`` when the op declares none.
 
         *fn* takes one ``torch.dtype`` per input and returns the output dtype, or a sequence of
-        ``num_outputs`` dtypes for multi-output ops::
+        ``num_outputs`` dtypes. Without a hook every output takes the first input's dtype::
 
             def norm_infer_dtype(x_dtype, w_dtype):
                 return (x_dtype, torch.float32)
 
             norm_op_compile.infer_dtype = norm_infer_dtype
-
-        Without a hook every output takes the first input's dtype.
         """
         return self._infer_dtype_fn
 
@@ -244,6 +231,40 @@ class CompileEntry:
             raise TypeError(f"infer_dtype must be callable or None, got {type(fn).__name__}")
         self._infer_dtype_fn = fn
 
+    def infer_outputs(self, shapes, dtypes, attrs=None):
+        """Infer output shapes and Torch dtypes without building a kernel.
+
+        The run path uses these values to allocate outputs when it has already
+        created the JIT kernel. This method does not change code-generation options.
+        """
+        shapes, dtype_strs = self._prepare(shapes, dtypes)
+        return self._infer_out_shapes_dtypes(shapes, [_torch_dtype(s) for s in dtype_strs], attrs)
+
+    def build_jit(self, shapes, dtypes, soc_version=None, run_mode=None, attrs=None):
+        """Return the JIT kernel, output shapes and output Torch dtypes.
+
+        Factories receive run_mode; a directly supplied JIT kernel keeps its decorator options.
+        soc_version is passed through, including None for device auto-detection.
+        Unlike __call__, this method does not require an explicit SoC and does not
+        return a compiled object-file path.
+        """
+        attrs = {} if attrs is None else dict(attrs)
+        shapes, dtype_strs = self._prepare(shapes, dtypes)
+        in_pto = [_pto_dtype(_torch_dtype(s)) for s in dtype_strs]
+        out_shapes, out_torch = self.infer_outputs(shapes, dtype_strs, attrs)
+        if self._declared_annotations:
+            out_pto = [_pto_dtype(d) for d in out_torch]
+            self._check_declared_mismatches(shapes, in_pto, out_shapes, out_pto)
+        if self._jit_kernel is not None:
+            # Compilation sets the target SoC through global code-generation options.
+            # A soc_version on the kernel's JIT decorator would override that target.
+            pypto.set_codegen_options(soc_version=soc_version)
+            jit_obj = self._jit_kernel
+        else:
+            jit_obj = self._build_jit_from_factory(shapes, in_pto, soc_version, attrs, run_mode=run_mode)
+        return jit_obj, out_shapes, out_torch
+
+    # ---- internals ----
     def _prepare(self, shapes, dtypes):
         shapes = tuple(tuple(s) for s in shapes)
         dtype_strs = tuple(dtypes)
@@ -254,50 +275,6 @@ class CompileEntry:
             )
         return shapes, dtype_strs
 
-    def infer_outputs(self, shapes, dtypes, attrs=None):
-        """Return ``(out_shapes, out_torch_dtypes)`` for *shapes*/*dtypes*; inference only, no jit build.
-
-        Used by the run path to allocate the output tensors when the jit object is produced elsewhere
-        (the DIRECT-on-NPU re-wrap), so no process-global soc is touched.
-        """
-        shapes, dtype_strs = self._prepare(shapes, dtypes)
-        return self._infer_out_shapes_dtypes(shapes, [_torch_dtype(s) for s in dtype_strs], attrs)
-
-    def build_jit(self, shapes, dtypes, soc_version=None, run_mode=None, attrs=None):
-        """Build the pypto jit kernel for *shapes*/*dtypes* and return ``(jit_obj, out_shapes, out_torch_dtypes)``.
-
-        Layers ``infer_outputs`` with the declared-annotation guard and the jit build (``__call__`` in turn
-        layers the dummies and ``build_kernel`` on top of this), and returns the live jit object and the
-        inferred output shapes/dtypes instead of a compiled ``.o`` path; the run path allocates the outputs
-        from these and invokes the jit kernel directly.
-
-        *run_mode* (a ``pypto.RunMode``) is forwarded only for the factory form (its inner jit binds it as a
-        closure param); DIRECT kernels pin run_mode at decoration, so the caller re-wraps for NPU separately.
-
-        ``soc_version`` is forwarded unchanged on this run path: a ``None`` soc stays ``None`` (pinning a
-        SIM soc onto an NPU factory build would mis-target it). When ``None`` the factory's inner
-        ``@jit(codegen_options={"soc_version": None})`` lets ``set_codegen_options`` drop the key so the
-        framework auto-detects on-device. (The deploy/compile path is ``__call__``, which requires a soc.)
-        """
-        attrs = {} if attrs is None else dict(attrs)
-        shapes, dtype_strs = self._prepare(shapes, dtypes)
-        in_pto = [_pto_dtype(_torch_dtype(s)) for s in dtype_strs]
-        out_shapes, out_torch = self.infer_outputs(shapes, dtype_strs, attrs)
-        if self._declared_annotations:
-            out_pto = [_pto_dtype(d) for d in out_torch]
-            self._check_declared_mismatches(shapes, in_pto, out_shapes, out_pto)
-        if self._jit_kernel is not None:
-            # The author's jit kernel is used as-is (the dummies drive every tensor's shape and dtype);
-            # only the process-global soc is pinned. DIRECT mode therefore requires a jit decorator
-            # that pins no ``soc_version``: pypto's per-wrapper setter would otherwise clobber the
-            # global at build time and silently mis-target the build.
-            pypto.set_codegen_options(soc_version=soc_version)
-            jit_obj = self._jit_kernel
-        else:
-            jit_obj = self._build_jit_from_factory(shapes, in_pto, soc_version, attrs, run_mode=run_mode)
-        return jit_obj, out_shapes, out_torch
-
-    # ---- internals ----
     def _infer_shape_run_args(self, in_shapes, attrs):
         """Positional args for an ``infer_shape`` call: the tensor shapes, then any shape-affecting
         attr values (the infer_shape params beyond the tensor count ``_num_inputs``), each looked
@@ -338,14 +315,12 @@ class CompileEntry:
         return out_shapes, out_dtypes
 
     def _check_declared_mismatches(self, in_shapes, in_pto, out_shapes, out_pto) -> None:
-        """Enforce author-declared explicit-constant annotations against the runtime values.
+        """Check constant shape and dtype annotations against the actual tensors.
 
-        Only fires for explicit constants (a literal shape / a ``DT_*`` dtype recorded at synthesis);
-        placeholder and variable annotations recorded ``None`` and are skipped. Policy:
-
-        * a dtype mismatch raises, since a pinned ``explicit_dtype`` silently overrides the dtype the
-          runtime hands the op (a genuine correctness hazard), so it is a hard error (input and output);
-        * a shape mismatch warns, since a pinned shape is informational and the dummy drives the real shape.
+        Skip annotations recorded as None. Reject an input or output dtype mismatch:
+        an explicit dtype annotation would otherwise override the runtime dtype.
+        Warn on shape mismatches; the tensors used for compilation provide the
+        actual shapes.
         """
         # declared_annotations has one entry per kernel positional param (inputs then output slots);
         # zip against (inputs + inferred outputs). Output-slot entries are always erased

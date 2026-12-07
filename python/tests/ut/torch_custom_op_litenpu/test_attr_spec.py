@@ -196,6 +196,20 @@ def test_torch_defn_arity_counts_inputs_plus_attrs():
                          attrs=[AttrSpec("bias", "Int", 0)])
 
 
+def test_customop_names_the_narrow_factory_that_can_never_receive_attrs():
+    # Attributes reach a factory only through the "full" calling convention.
+    # This factory uses "lists", so construction must reject it. torch_defn has
+    # the valid two-input-plus-one-attribute signature. Match the
+    # factory-specific message to distinguish this error from a Torch arity
+    # error.
+    with pytest.raises(ValueError, match="never receives attrs") as excinfo:
+        ExportedCustomOp(kernel=_plain_factory, infer_shape=_bias_infer_shape,
+                         infer_dtype=_bias_infer_dtype, torch_defn=_bias_torch,
+                         torch_op_qualname="pypto::attr_narrow_factory",
+                         attrs=[AttrSpec("bias", "Int", 0)])
+    assert "'lists'" in str(excinfo.value), "the message must name the signature form actually detected"
+
+
 # --------------------------------------------------------------------------- op_export_record round-trip
 
 def _drive_export_meta(op):
@@ -372,7 +386,6 @@ def test_shape_affecting_attr_tensor_arity_from_infer_dtype():
         ExportedCustomOp(kernel=_crop_factory, infer_shape=_crop_infer_shape, infer_dtype=_single_infer_dtype,
                          torch_defn=lambda x: x, torch_op_qualname="pypto::attr_arity_shape_bad",
                          attrs=[AttrSpec("crop_size", "ListInt", [4, 4])])
-
 
 
 def test_convert_shape_attr_typed_from_string():
