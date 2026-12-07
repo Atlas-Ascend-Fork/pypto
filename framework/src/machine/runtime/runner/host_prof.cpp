@@ -328,7 +328,7 @@ void HostProf::HostProfReportCacheTaskInfo(const AclRtStream stream, const uint3
     size_t bufferSize = sizeof(CacheTaskInfo) + sizeof(MspfTensorData) * tensorSize;
     void* buffer = malloc(bufferSize);
     if (buffer == nullptr) {
-        MACHINE_LOGW("Fail to malloc memory, size is [%zu] bytes", bufferSize);
+        MACHINE_LOGW("Failed to malloc memory, size is [%zu] bytes", bufferSize);
         return;
     }
     (void)memset_s(buffer, bufferSize, 0, bufferSize);
@@ -360,7 +360,7 @@ void HostProf::GetIOTensor(const std::vector<npu::tile_fwk::dynamic::DeviceTenso
     iDeviceTensorData_.clear();
     oDeviceTensorData_.clear();
     if (tensors.size() != directions.size()) {
-        MACHINE_LOGW("Direction size [%zu] != tensorData size [%zu], not support to msprof", directions.size(),
+        MACHINE_LOGW("Direction size [%zu] != tensorData size [%zu], not supported by msprof", directions.size(),
                      tensors.size());
         return;
     }

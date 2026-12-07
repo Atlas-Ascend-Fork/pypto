@@ -203,10 +203,10 @@ public:
                                "#ctrl.flow.exec: dev program ctr cache should not record");
                 ctrlFlowCache->contextWorkspaceAddr = devStartArgs->contextWorkspaceAddr;
             } else {
-                DEV_ASSERT_MSG(
-                    CtrlErr::CTRL_FLOW_EXEC_FAILED,
-                    !devProg->controlFlowCache.isActivated && ctrlFlowCache->isActivated,
-                    "#ctrl.flow.exec: should not active dev program cache and independent ctrl cache at same time");
+                DEV_ASSERT_MSG(CtrlErr::CTRL_FLOW_EXEC_FAILED,
+                               !devProg->controlFlowCache.isActivated && ctrlFlowCache->isActivated,
+                               "#ctrl.flow.exec: dev program cache and independent ctrl cache should not be active at "
+                               "the same time");
             }
             devCtrlFlowCache = ctrlFlowCache;
             if (devCtrlFlowCache->isActivated && !devCtrlFlowCache->isRelocMetaDev) {

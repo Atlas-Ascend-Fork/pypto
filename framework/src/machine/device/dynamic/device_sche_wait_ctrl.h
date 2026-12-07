@@ -114,12 +114,12 @@ static inline int WaitForCtrlDecision(ArchInfo archInfo, int& curThreadIdx, int&
     int scheNum = arbitratedScheNum;
     arbitratedScheNum -= 1;
     if (curThreadIdx == scheNum) {
-        DEV_INFO("Waiting for ctrl thread timed out, release sched thread %d.", curThreadIdx);
+        DEV_INFO("Timed out waiting for ctrl thread, releasing sched thread %d.", curThreadIdx);
         curThreadIdx = -1;
         return DEVICE_MACHINE_OK;
     }
-    DEV_INFO("Thread %d wait ctrl thread timeout, another sched thread released, arbitrated sche num: %d", curThreadIdx,
-             arbitratedScheNum);
+    DEV_INFO("Thread %d timed out waiting for ctrl thread, another sched thread released, arbitrated sche num: %d",
+             curThreadIdx, arbitratedScheNum);
     return DEVICE_MACHINE_OK;
 }
 } // namespace npu::tile_fwk::dynamic

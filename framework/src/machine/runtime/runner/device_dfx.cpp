@@ -67,7 +67,7 @@ bool DeviceDfx::Init(DeviceArgs& args)
     // Init again to refresh devDfxArgAddr
     FedProfManager::GetInstance().InitDeviceArgs(args);
     if (args.devDfxArgAddr == 0) {
-        MACHINE_LOGE(DevCommonErr::ALLOC_FAILED, "Fail to copy dfx info from host to device.");
+        MACHINE_LOGE(DevCommonErr::ALLOC_FAILED, "Failed to copy dfx info from host to device.");
         return false;
     }
     constexpr bool isOpenAicorePrint = static_cast<bool>(ENABLE_AICORE_PRINT);

@@ -582,7 +582,7 @@ public:
                 continue;
 
             CacheStats cacheStats = GetCacheStats(i);
-            DEV_DEBUG("Slab cache[%d]: ObjSize=%u, AlloCatedSlabs=%u, TotalObjs=%u,"
+            DEV_DEBUG("Slab cache[%d]: ObjSize=%u, AllocatedSlabs=%u, TotalObjs=%u,"
                       "AllocatedObjs=%u, FreeObjs=%u, Usage=%.2f%%",
                       i, cacheStats.objSize, cacheStats.slabCount, cacheStats.totalObjCount,
                       cacheStats.allocatedObjCount, cacheStats.freeObjCount, cacheStats.usage * percent);

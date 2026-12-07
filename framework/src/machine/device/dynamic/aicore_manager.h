@@ -754,7 +754,7 @@ private:
             if (!devTaskCtx->coreTaskFinished[i]) {
                 DEV_ERROR(
                     SchedErr::TASK_WAIT_TIMEOUT,
-                    "#sche.task.end.sync.timeout: left aic core %d not stop, pending:%x, running:%x, regfinishid: %lx,"
+                    "#sche.task.end.sync.timeout: aic core %d did not stop, pending:%x, running:%x, regfinishid: %lx,"
                     " core last status:%lu, warning status:%lu, lastword status:%lu",
                     i, pendingIds_[i], runningIds_[i], aicoreHal_.GetFinishedTask(i), aicoreHal_.GetAicoreStatus(i),
                     aicoreHal_.GetAicoreWarningStatus(i), aicoreHal_.GetAicoreStatusLastWord(i));
@@ -765,7 +765,7 @@ private:
             if (!devTaskCtx->coreTaskFinished[i]) {
                 DEV_ERROR(
                     SchedErr::TASK_WAIT_TIMEOUT,
-                    "#sche.task.end.sync.timeout: left aiv core %d not stop, pending:%x, running:%x, regfinishid: %lx,"
+                    "#sche.task.end.sync.timeout: aiv core %d did not stop, pending:%x, running:%x, regfinishid: %lx,"
                     " core last status:%lu, warning status:%lu, lastword status:%lu",
                     i, pendingIds_[i], runningIds_[i], aicoreHal_.GetFinishedTask(i), aicoreHal_.GetAicoreStatus(i),
                     aicoreHal_.GetAicoreWarningStatus(i), aicoreHal_.GetAicoreStatusLastWord(i));
@@ -953,7 +953,7 @@ private:
                           type == CoreType::AIC ? "AIC" : "AIV", coreRunReadyCnt, corePendReadyCnt, taskCount);
         if (unlikely(coreRunReadyCnt > coreNum || corePendReadyCnt > coreNum)) {
             DEV_ERROR(SchedErr::CORE_INFO_INVALID,
-                      "Core info is invalid aicpu %d, %s coreNum: %u, coreRunReadCnt: %u,"
+                      "Core info is invalid aicpu %d, %s coreNum: %u, coreRunReadyCnt: %u,"
                       " corePendReadyCnt: %u",
                       aicpuIdx_, type == CoreType::AIC ? "AIC" : "AIV", coreNum, coreRunReadyCnt, corePendReadyCnt);
             return DEVICE_MACHINE_ERROR;

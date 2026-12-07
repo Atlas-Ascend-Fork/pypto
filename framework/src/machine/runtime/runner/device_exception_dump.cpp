@@ -304,7 +304,7 @@ int32_t GetAicpuExceptionDumpInfo(RtAicpuExDetailInfo& aicpuExcepitionInfo, AdxE
     }
 
     if (argSize == 0) {
-        MACHINE_LOGD("Aicpu kernelArgs is not suitable pypto");
+        MACHINE_LOGD("Aicpu kernelArgs is not suitable for PyPTO");
         return 0;
     }
 

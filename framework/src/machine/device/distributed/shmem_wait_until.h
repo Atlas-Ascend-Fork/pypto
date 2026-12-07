@@ -251,7 +251,7 @@ public:
         targetArray[taskIndex].resetSignal_ = result.resetSignal;
         targetArray[taskIndex].taskId_ = taskId;
 
-        DEV_DEBUG("PrepareTask taskId=%lu, baseAddr=0x%lx, actualAddr=0x%lx, ownerRank=%u, actual rawShape=[%lu, %u],"
+        DEV_DEBUG("PrepareTask taskId=%lu, baseAddr=0x%lx, actualAddr=0x%lx, ownerRank=%u, actual rawShape=[%lu, %u], "
                   "actual offset=[%u, %u], buffer maxTileNum=%lu, bufferStride=%u",
                   taskId, result.rawAddr, reinterpret_cast<uint64_t>(result.addr), result.ownerRankId,
                   GetRankNum(hcclContextAddr, result.vaddr), result.totalTileNum, result.ownerRankId, result.tileIndex,
