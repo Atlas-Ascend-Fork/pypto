@@ -50,17 +50,30 @@ export ASCEND_WORK_PATH=./wk
 ${ASCEND_WORK_PATH}/extra-info/data-dump/<device_id>/
 ```
 
+其中`<device_id>`是实际发生异常的设备编号（Device ID），与CANN保存Tensor数据时使用的设备编号一致。
+
 主要包括：
 
 | 产物 | 用途 |
 | --- | --- |
-| dump数据文件 | 保存输入、输出和workspace Tensor的Shape、数据类型及原始数据。 |
+| dump数据文件 | 保存输入、输出和workspace Tensor的Shape、数据类型及原始数据。文件名以Kernel名称开头，格式为`<kernel>.<stream_id>.<task_id>.<...>.<timestamp>`。 |
 | `<kernel>_launch_args.json` | 保存Kernel名称、`block_dim`以及完整的指针和标量启动参数。 |
 | `<kernel>_call_kernel.so` | 带调试信息的Kernel执行体，用于离线复现和源码行定位。 |
 | `call_kernel_<digest>.so` | 原始JIT产物副本，用于比对和高保真复现。 |
 | `kernel.cpp`、`call_kernel.cpp`和相关头文件 | 异常Kernel对应的源码副本。 |
 
-使用以下命令解析dump并复现异常：
+Kernel以auto方式启动时（不手动指定`block_dim`，由运行时决定核数），`<kernel>_launch_args.json`中的`block_dim`记录的是运行时实际使用的核数。同名Kernel在多个Stream或多个设备上同时启动时，每次启动的参数都会单独保存，不会相互覆盖；dump对应的是其中发生异常的那一次启动。
+
+部分数据类型（如`DT_UINT4`）的Tensor无法写入dump文件。Kernel参数中含有这类Tensor时不会生成dump，运行日志中会记录一条告警。
+
+`<kernel>_launch_args.json`中有两个字段需要单独说明：
+
+- `direction`：标记每个指针参数是输入、输出还是workspace，取值为`input`、`output`或`workspace`。复现工具据此区分输入Tensor和输出Tensor。
+- `dynamic_slots`：记录Tensor Shape的每一维与启动参数的对应关系。Shape的第`i`维如果是动态的（大小由启动参数传入），该字段第`i`项就是对应启动参数的序号；如果是静态的（大小已固定在Kernel中），第`i`项为`-1`。
+
+复现之前，先到上述目录确认dump是否完整生成。目录下应同时存在dump数据文件、`<kernel>_call_kernel.so`、`call_kernel.cpp`和`<kernel>_launch_args.json`。这四类文件缺任何一个都无法离线复现，复现工具会直接报错退出。如果目录为空或缺少文件，先检查是否已取消`NPU_COLLECT_PATH`，再查看运行日志中是否有上面提到的数据类型不支持dump的告警。
+
+确认无误后，使用以下命令解析dump并复现异常：
 
 ```bash
 python tools/scripts/debug_aicore_error_pro_repro.py \
@@ -70,9 +83,14 @@ python tools/scripts/debug_aicore_error_pro_repro.py \
     [-t <seconds>]
 ```
 
-其中，`-p`指向`extra-info/data-dump/<device_id>`目录；`-d`用于覆盖从目录名解析出的Device ID；`-out`用于指定报告输出目录；`-t`用于设置单次复现的超时时间，默认值为600秒。
+其中：
 
-工具会恢复Tensor数据和Kernel启动参数，生成并执行单算子复现脚本，再从本次运行的plog中提取Error PC。主要输出包括：
+- `-p`：dump目录，即`extra-info/data-dump/<device_id>`。
+- `-d`：复现使用的Device ID。不指定时，取目录名中的设备编号。
+- `-out`：报告输出目录。
+- `-t`：单次复现脚本执行的超时时间，默认600秒。首次复现和超时类故障的singlecommit对照各自按此时间计时。
+
+工具会恢复Tensor数据和Kernel启动参数，生成并执行单算子复现脚本，再从本次运行的plog中提取Error PC。其中，Tensor的数据类型和输入输出方向取自`<kernel>_launch_args.json`，动态Shape参数也按该文件中的`dynamic_slots`还原。主要输出包括：
 
 - `test_single_op.py`：可独立执行的单算子复现脚本。
 - `reproduction_report.txt`：复现结果、出错Core、Error PC、符号、源码行、inline调用链和源码上下文。
@@ -80,6 +98,14 @@ python tools/scripts/debug_aicore_error_pro_repro.py \
 
 对于超时类故障，工具会自动在singlecommit模式下重跑：若singlecommit下执行成功，说明问题与核间并发或同步时序有关；若仍然失败，则应结合报告中的卡死Core和源码位置继续排查。
 
-若报告提示`Error PC not found in plog`，应检查CANN是否生成了symbol locator日志及日志目录配置。若报告提示源码行无法解析，应检查`ASCEND_HOME_PATH`和BiSheng工具链是否可用。旧dump缺少`<kernel>_launch_args.json`时，工具会将`block_dim`回退为`1`，依赖多核并发的问题可能无法按原现场复现。
+若报告提示`Error PC not found in plog`，应检查CANN是否生成了symbol locator日志及日志目录配置。若报告提示源码行无法解析，应检查`ASCEND_HOME_PATH`和BiSheng工具链是否可用。旧版运行时生成的dump中，`<kernel>_launch_args.json`的`block_dim`可能为`0`，表示Kernel以auto方式启动；工具会沿用auto方式复现，由运行时重新决定核数。
+
+dump数据文件头部和`<kernel>_launch_args.json`中的输入输出方向，取自Kernel参数的Tensor类型标注。Tensor类型标注中，shape和dtype之后可以声明方向，用[`pypto_pro.language.Output`](../../../../../api/pro_api/SIMD-API/basic_data_structures/Tensor.md)表示该参数是输出，例如：
+
+```python
+out: pypto_pro.language.Tensor[[64, 64], pypto_pro.language.DT_FP16, pypto_pro.language.Output]
+```
+
+未声明方向时，该Tensor一律按输入记录。因此，要让输出Tensor被正确识别，定义Kernel时应把输出参数标注为`pypto_pro.language.Output`。
 
 若根据异常位置怀疑内存访问、同步与互斥配对、相位使用等问题，可尝试开启[异常检测工具](sanitizer.md)辅助排查。工具未检出问题时，还应结合异常报告继续检查同步、地址计算和Kernel源码。
