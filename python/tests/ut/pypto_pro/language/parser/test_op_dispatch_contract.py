@@ -627,7 +627,7 @@ def test_declared_enum_rejects_an_integer_without_a_parameter_name_table(runtime
 
 def test_order_builder_extracts_integer_list_and_rejects_runtime_axes(runtime):
     helpers = runtime.load_functions(
-        "ir/op/block_ops.py", ("_prepare_order",),
+        "ir/op/memory_ops.py", ("_prepare_order",),
     )
 
     @runtime.registry.op_impl("example")
@@ -659,7 +659,7 @@ def test_dim_builder_selects_instruction_from_an_ir_constant(runtime, dim, op):
         "ir/_utils.py", ("_const_int_value", "require_const_int"), _ir=runtime.ir,
     )
     helpers = runtime.load_functions(
-        "ir/op/block_ops.py", ("_create_dim_op",), _DIM_REDUCE_DTYPES={}, block_ir_op=lambda name: f"block.{name}",
+        "ir/op/reduction_ops.py", ("_create_dim_op",), _DIM_REDUCE_DTYPES={},
         require_const_int=integer_helpers.require_const_int,
     )
     source = _Expr(_ScalarType(_DType.INT32))
@@ -683,7 +683,7 @@ def test_dim_builder_selects_instruction_from_an_ir_constant(runtime, dim, op):
 @pytest.mark.parametrize("enabled", [False, True])
 def test_layout_transform_extracts_boolean_instead_of_testing_ir_object_truthiness(runtime, enabled):
     helpers = runtime.load_functions(
-        "ir/op/system_ops.py", ("_build_system_set_mm_layout_transform",),
+        "ir/op/matmul_ops.py", ("_build_system_set_mm_layout_transform",),
         set_mm_layout_transform=lambda *, enabled, span: enabled,
     )
     runtime.registry.op_impl("example")(helpers._build_system_set_mm_layout_transform)
@@ -693,7 +693,7 @@ def test_layout_transform_extracts_boolean_instead_of_testing_ir_object_truthine
 @pytest.mark.parametrize("scale", [0, 1, 0.5])
 def test_literal_scale_keeps_float_bit_encoding_and_runtime_bits_stay_ir(runtime, scale):
     helpers = runtime.load_functions(
-        "ir/op/block_ops.py", ("_prepare_scale", "_resolve_scale_param", "_encode_deq_scalar"),
+        "ir/op/memory_ops.py", ("_prepare_scale", "_resolve_scale_param", "_encode_deq_scalar"),
         struct=struct, Expr=_Expr, ConstInt=_ConstInt, DataType=_DType, _validate_scaling_tile=lambda value: None,
     )
 
@@ -859,8 +859,8 @@ def test_ssa_vf_builder_lowers_constants_and_preserves_runtime_attributes(runtim
     def declaration(*, flag):
         pass
     runtime.declare("vf.example", declaration)
-    vf_ops = runtime.load("pypto_pro.ir.op.vf_ops", "ir/op/vf_ops.py")
-    runtime.registry.op_impl("vf.example")(vf_ops._make_vf_builder("vf.example"))
+    reg_ops = runtime.load("pypto_pro.ir.op.reg_ops", "ir/op/reg_ops.py")
+    runtime.registry.op_impl("vf.example")(reg_ops._make_vf_builder("vf.example"))
     runtime.ir.create_op_call = lambda name, args, attrs, span: attrs
     flag = _Expr(_ScalarType(_DType.BOOL))
     parser = runtime.Parser(f"vf.example(flag={written})", {"runtime_flag": flag})
@@ -878,7 +878,7 @@ def test_ssa_vf_scalar_range_check_uses_diagnostic_without_span_argument(runtime
 
     diagnostics = sys.modules["pypto_pro.language.parser.diagnostics"]
     monkeypatch.setattr(diagnostics, "check_const_expr_fits_dtype", check, raising=False)
-    helpers = runtime.load("pypto_pro.ir.op.vf_ops", "ir/op/vf_ops.py")
+    helpers = runtime.load("pypto_pro.ir.op.reg_ops", "ir/op/reg_ops.py")
     value = _ConstInt(1)
     helpers._check_vf_scalar_operands("adds", [value], _DType.INT32)
     assert checked == [(value, _DType.INT32, "vf.adds")]
@@ -1239,7 +1239,7 @@ def test_production_simt_scalar_diagnostic_uses_the_declaration(runtime, source,
 @pytest.mark.parametrize("shape", ["[1, 32]", "(1, 32)"])
 def test_tile_type_legacy_parser_parses_dimensions_without_a_tuple_anchor(runtime, shape):
     helpers = runtime.load_functions(
-        "ir/op/block_ops.py", ("_parse_tile_type", "_descriptor_integer"),
+        "ir/op/tile_ops.py", ("_parse_tile_type", "_descriptor_integer"),
         TileType=lambda **kwargs: kwargs,
     )
     runtime.registry.op_impl_ast("TileType")(helpers._parse_tile_type)
@@ -1253,7 +1253,7 @@ def test_tile_type_legacy_parser_parses_dimensions_without_a_tuple_anchor(runtim
 
 def test_tile_type_runtime_shape_dimension_keeps_its_diagnostic(runtime):
     helpers = runtime.load_functions(
-        "ir/op/block_ops.py", ("_parse_tile_type", "_descriptor_integer"),
+        "ir/op/tile_ops.py", ("_parse_tile_type", "_descriptor_integer"),
         TileType=lambda **kwargs: kwargs,
     )
     runtime.registry.op_impl_ast("TileType")(helpers._parse_tile_type)
@@ -1268,7 +1268,13 @@ def test_tile_type_runtime_shape_dimension_keeps_its_diagnostic(runtime):
 
 def test_legacy_adds_still_reaches_native_ir_validation(runtime):
     runtime.ir.create_op_call = lambda name, args, attrs, span: (name, args, attrs, span)
-    runtime.load("pypto_pro.ir.op.scalar_ops", "ir/op/scalar_ops.py")
+    # Execute the production decorator without loading unrelated native builders.
+    path = _SOURCE / "ir/op/elementwise_ops.py"
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    builder = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "_build_adds")
+    tree.body = [builder]
+    scope = {"Expr": _Expr, "Span": _Span, "_ir_core": runtime.ir, "op_impl": runtime.registry.op_impl}
+    exec(compile(tree, str(path), "exec"), scope)
     tile = _Expr(_TileType(_DType.INT32))
     tensor = _Expr(runtime.ir.TensorType(_DType.INT32))
     parser = runtime.Parser("pl.adds(out, src, 1)", {"out": tile, "src": tensor})
@@ -1404,7 +1410,7 @@ def test_const_int_sequence_probe_only_extracts_ir_constants(runtime):
 
 
 def test_legacy_tile_type_shape_probe_keeps_python_dimensions(runtime):
-    helpers = runtime.load_functions("ir/op/block_ops.py", ("_const_shape_ints", "_static_last_axis"))
+    helpers = runtime.load_functions("ir/op/tile_ops.py", ("_const_shape_ints", "_static_last_axis"))
     assert helpers._const_shape_ints([3, 4]) == [3, 4]
     assert helpers._const_shape_ints([3, _ConstInt(4)]) == [3, 4]
     assert helpers._const_shape_ints([3, True]) is None
@@ -1532,7 +1538,7 @@ def test_matmul_mx_builder_preserves_optional_bias(runtime, bias_form):
         calls.append((dst, lhs, rhs, scale_a, scale_b, bias, phase, span))
         return bias
 
-    helpers = runtime.load_functions("ir/op/block_ops.py", ("_build_matmul_mx",), _ir_matmul_mx=construct)
+    helpers = runtime.load_functions("ir/op/matmul_ops.py", ("_build_matmul_mx",), _ir_matmul_mx=construct)
     runtime.registry.op_impl("matmul_mx")(helpers._build_matmul_mx)
     operands = {name: _Expr(_TileType(_DType.FP32)) for name in ("dst", "lhs", "rhs", "sa", "sb", "bias")}
     suffix = {"omitted": "", "positional": ", bias", "keyword": ", bias_tile=bias"}[bias_form]
@@ -1552,7 +1558,7 @@ def test_transfer_builders_forward_l2_cache_mode(runtime, operation, explicit_hi
         return args, kwargs
 
     helpers = runtime.load_functions(
-        "ir/op/block_ops.py", (f"_build_{operation}",),
+        "ir/op/memory_ops.py", (f"_build_{operation}",),
         **{f"_ir_{operation}": construct},
         _prepare_order=lambda value: value, _prepare_scale=lambda value: value,
         AtomicType=types.SimpleNamespace(AtomicNone="none"),

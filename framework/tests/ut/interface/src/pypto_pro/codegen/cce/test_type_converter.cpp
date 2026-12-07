@@ -63,7 +63,7 @@ TEST(TypeConverterTest, ConvertsAllCastRoundModesThroughEnumReflection)
 }
 
 // The conv tile's shape contract (per-layout rank/C0/16 rules) is validated by the Python
-// front end for DSL-built tiles (pypto_pro/ir/op/block_ops.py); codegen emits the declared
+// front end for DSL-built tiles (pypto_pro/ir/op/tile_ops.py); codegen emits the declared
 // shape as given and mirrors a declared valid_shape into the optional ValidShape_ template
 // parameter.
 TEST(TypeConverterTest, ConvTileTypeEmittedFromDeclaredShape)

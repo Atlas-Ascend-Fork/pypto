@@ -51,7 +51,7 @@ def calls(program, name):
 
 @pytest.mark.parametrize("is_mat", [False, True])
 def test_fillpad_sync_uses_the_tile_memory_space(is_mat):
-    from pypto_pro.ir.op.block_ops import make_mutex_tile_expr
+    from pypto_pro.ir.op.tile_ops import make_mutex_tile_expr
 
     allocated = make_mutex_tile_expr(
         [16, 16], pl.DT_FP16, pl.MemorySpace.Mat if is_mat else pl.MemorySpace.Vec,
@@ -522,7 +522,7 @@ def _validate_expression(expr):
 
 
 def test_mutex_getter_checks_slot_against_the_value_binding():
-    from pypto_pro.ir.op.block_ops import make_mutex_tile_expr
+    from pypto_pro.ir.op.tile_ops import make_mutex_tile_expr
 
     tile = make_mutex_tile_expr([1, 32], pl.DT_FP32, pl.MemorySpace.Vec, addr=0, mutex_ids=[1, 2])
     getter = ir.create_op_call(
@@ -537,7 +537,7 @@ def test_mutex_getter_checks_slot_against_the_value_binding():
 
 
 def test_binding_analysis_does_not_validate_reinterpret_storage():
-    from pypto_pro.ir.op.block_ops import _ir_reinterpret, make_mutex_tile_expr
+    from pypto_pro.ir.op.tile_ops import _ir_reinterpret, make_mutex_tile_expr
 
     tile = make_mutex_tile_expr([2, 32], pl.DT_FP32, pl.MemorySpace.Vec, addr=0, mutex_ids=[1])
     span = tile.span
@@ -549,7 +549,7 @@ def test_binding_analysis_does_not_validate_reinterpret_storage():
 
 
 def test_reinterpret_skips_storage_checks_for_runtime_branch_selection():
-    from pypto_pro.ir.op.block_ops import _ir_reinterpret, make_mutex_tile_expr
+    from pypto_pro.ir.op.tile_ops import _ir_reinterpret, make_mutex_tile_expr
 
     from pypto.pypto_impl.codegen import CCECodegen
 

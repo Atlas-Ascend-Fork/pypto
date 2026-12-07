@@ -23,6 +23,7 @@ __all__ = [
     "_is_none",
     "_normalize_expr",
     "_normalize_shape",
+    "_span",
     "_to_make_tuple",
     "require_const_bool",
     "require_const_int",
@@ -269,6 +270,10 @@ def unwrap_type(ty: _ir.Type) -> _ir.Type:
     if isinstance(ty, _ir.MutexTileType):
         return _ir.TileType(ty.shape, ty.dtype, ty.memref, ty.tile_view, ty.hardware_info)
     return ty
+
+
+def _span() -> _ir.Span:
+    return _ir.Span.unknown()
 
 
 def _get_span_or_capture(span: _ir.Span | None = None, frame_offset: int = 1) -> _ir.Span:

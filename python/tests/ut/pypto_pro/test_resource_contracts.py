@@ -24,7 +24,7 @@ from pypto_pro._errors import (
     OutOfRange,
     current_span,
 )
-from pypto_pro.ir.op import block_ops
+from pypto_pro.ir.op import memory_ops, tile_ops
 import pypto_pro.language as pl
 import pytest
 
@@ -33,10 +33,10 @@ import pytest
     ir.MemorySpace.Bias, ir.MemorySpace.Scaling, ir.MemorySpace.ScaleLeft, ir.MemorySpace.ScaleRight,
 ])
 def test_parameter_buffer_capacity_is_checked(space):
-    capacity = block_ops._get_memory_capacity(space)
+    capacity = tile_ops._get_memory_capacity(space)
     assert capacity > 0
     with pytest.raises(OutOfRange) as caught:
-        block_ops._validate_tile_addr_capacity(capacity, 1, space, ir.Span("kernel.py", 7, 2))
+        tile_ops._validate_tile_addr_capacity(capacity, 1, space, ir.Span("kernel.py", 7, 2))
     assert caught.value.span["line"] == 7
 
 
@@ -49,7 +49,7 @@ def test_unknown_capacity_warns_only_for_bounded_spaces(monkeypatch, space, coun
     monkeypatch.setattr(platform, "get_memory_limit", lambda arch, space: 0)
     with warnings.catch_warnings(record=True) as recorded:
         warnings.simplefilter("always")
-        assert block_ops._get_memory_capacity(space, ir.Span("capacity_kernel.py", 13, 1)) == 0
+        assert tile_ops._get_memory_capacity(space, ir.Span("capacity_kernel.py", 13, 1)) == 0
     assert len(recorded) == count
     if recorded:
         assert recorded[0].category is CapacityUnknown
@@ -63,7 +63,7 @@ def test_make_tile_error_uses_explicit_or_current_span(explicit, addr, error):
     span = ir.Span("explicit_kernel.py", 73, 9) if explicit else None
     with current_span(ir.Span("active_kernel.py", 42, 4)):
         with pytest.raises(error) as caught:
-            block_ops.make_mutex_tile_expr([16, 16], pl.DT_FP16, ir.MemorySpace.Vec, addr=addr, span=span)
+            tile_ops.make_mutex_tile_expr([16, 16], pl.DT_FP16, ir.MemorySpace.Vec, addr=addr, span=span)
     location = caught.value.span
     expected = ("explicit_kernel.py", 73, 9) if explicit else ("active_kernel.py", 42, 4)
     assert (location["filename"], location["line"], location["column"]) == expected
@@ -77,7 +77,7 @@ def test_builder_capacity_warning_uses_explicit_or_current_span(monkeypatch, exp
     with current_span(ir.Span("active_kernel.py", 42, 4)):
         with warnings.catch_warnings(record=True) as recorded:
             warnings.simplefilter("always", CapacityUnknown)
-            block_ops.make_mutex_tile_expr([16, 16], pl.DT_FP16, ir.MemorySpace.Vec, addr=0, span=span)
+            tile_ops.make_mutex_tile_expr([16, 16], pl.DT_FP16, ir.MemorySpace.Vec, addr=0, span=span)
     assert len(recorded) == 1 and recorded[0].category is CapacityUnknown
     expected = ("explicit_kernel.py", 73) if explicit else ("active_kernel.py", 42)
     assert (recorded[0].filename, recorded[0].lineno) == expected
@@ -127,7 +127,7 @@ def test_probe_records_inline_helper_argument_types():
 def test_builder_error_inherits_the_active_call_span():
     with current_span(ir.Span("direct_kernel.py", 19, 4)):
         with pytest.raises(InvalidType) as caught:
-            block_ops._ir_store(SimpleNamespace(type=None), SimpleNamespace(type=None), [0, 0])
+            memory_ops._ir_store(SimpleNamespace(type=None), SimpleNamespace(type=None), [0, 0])
     assert caught.value.span["filename"] == "direct_kernel.py"
     assert caught.value.span["line"] == 19
 

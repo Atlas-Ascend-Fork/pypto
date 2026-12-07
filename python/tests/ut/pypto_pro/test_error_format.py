@@ -123,7 +123,7 @@ def test_first_line_names_the_framework_source_the_module_and_the_code():
 
     rendered = _render(kernel)
     assert rendered.head, f"first line does not match the spec: {rendered.lines[0]!r}"
-    assert rendered.head["origin"].startswith("block_ops.py:")
+    assert rendered.head["origin"].startswith("tile_ops.py:")
     assert rendered.head["module"] == "PRO_IR"
     assert rendered.head["code"] == "0000E"
     assert rendered.head["enum"] == "ExternalError::INVALID_ARGUMENT"

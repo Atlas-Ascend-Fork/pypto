@@ -9,8 +9,8 @@ Two layers:
 """
 
 from pypto_pro._errors import InvalidArgument, InvalidShape, InvalidType
-from pypto_pro.ir.op.block_ops import _ir_reinterpret as _build_reinterpret
-from pypto_pro.ir.op.block_ops import make_mutex_tile_expr
+from pypto_pro.ir.op.tile_ops import _ir_reinterpret as _build_reinterpret
+from pypto_pro.ir.op.tile_ops import make_mutex_tile_expr
 import pypto_pro.language as pl
 from pypto_pro.runtime.platform import NpuArch
 import pytest

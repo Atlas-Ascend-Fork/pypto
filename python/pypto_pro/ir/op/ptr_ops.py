@@ -9,7 +9,7 @@
 # See LICENSE in the root of the software repository for the full text of the License.
 # -----------------------------------------------------------------------------------------------------------
 
-"""Pointer operations for PyPTO IR (ptoas scene).
+"""Pointer, tensor view, and dynamic-input descriptor operations for PyPTO IR.
 
 These ops emit PTO MLIR instructions (pto.addptr, pto.make_tensor_view)
 """
@@ -261,3 +261,13 @@ def _build_tensor_view(self, tensor: Expr, offset: Expr, shape: Expr, *, span: S
 @op_impl("addptr")
 def _build_addptr(self, ptr: Expr, offset: Expr, *, span: Span) -> Call:
     return addptr(ptr, offset, span=span)
+
+
+@op_impl("dynamic_input_ptr")
+def _build_dynamic_input_ptr(self, x: Expr, i: Expr, /, *, span: Span) -> Expr:
+    return _ir_core.create_op_call("dynamic_input_ptr", [x, i], {}, span)
+
+
+@op_impl("dynamic_input_dim")
+def _build_dynamic_input_dim(self, x: Expr, i: Expr, axis: Expr, /, *, span: Span) -> Expr:
+    return _ir_core.create_op_call("dynamic_input_dim", [x, i, axis], {}, span)

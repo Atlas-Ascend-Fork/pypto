@@ -15,14 +15,9 @@ from pathlib import Path
 
 from pypto_pro import DataType, ir
 from pypto_pro._errors import InvalidArgument, InvalidShape, InvalidType
-from pypto_pro.ir.op.block_ops import (
-    TileType,
-    _ir_load,
-    _ir_load_tile,
-    _ir_matmul_mx,
-    _ir_matmul_mx_acc,
-    _validate_tile_addr_alignment,
-)
+from pypto_pro.ir.op.matmul_ops import _ir_matmul_mx, _ir_matmul_mx_acc
+from pypto_pro.ir.op.memory_ops import _ir_load, _ir_load_tile
+from pypto_pro.ir.op.tile_ops import TileType, _validate_tile_addr_alignment
 import pytest
 
 _MEMREF_IDS = count()

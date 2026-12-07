@@ -416,10 +416,9 @@ class ExpressionParserMixin:
                 )
             # VF section: lower to block.subview with original shape (VF codegen
             # only uses the offset as pointer arithmetic, shape is ignored).
-            from pypto_pro.ir.op.block_ops import block_ir_op
             shape_tuple = ir.MakeTuple(left.type.shape, span)
             result = ir.create_op_call(
-                block_ir_op("subview"),
+                "block.subview",
                 [left, right, shape_tuple],
                 {},
                 span,
@@ -917,7 +916,7 @@ class ExpressionParserMixin:
                 return self._parse_slice_subscript(value_expr, subscript.slice, span)
             # Retain logical coordinates until backend address lowering.
             index_expr = self._parse_scalar_subscript_index(value_expr, subscript.slice, span)
-            from pypto_pro.ir.op.block_ops import _ir_getval
+            from pypto_pro.ir.op.memory_ops import _ir_getval
             is_simt = _is_simt_func_type(self._current_func_type)
             result = _ir_getval(value_expr, index_expr, preserve_dtype=is_simt, span=span)
             self._record_op_access("getval", [(0, None, value_expr)], (), span)
@@ -1362,7 +1361,7 @@ class ExpressionParserMixin:
         - If an explicit static slice end exceeds tile shape or declared valid_shape → error.
         - An omitted end reads the current valid_shape when it is not statically declared.
         """
-        from pypto_pro.ir.op.block_ops import _tile_layout, block_ir_op
+        from pypto_pro.ir.op.tile_ops import _tile_layout
 
         container_type = container_expr.type
         physical_shape_exprs = container_type.shape
@@ -1536,7 +1535,7 @@ class ExpressionParserMixin:
         shape_tuple = ir.MakeTuple(shape_exprs, span)
         offset_tuple = ir.MakeTuple(offset_exprs, span)
         view_expr = ir.create_op_call(
-            block_ir_op("subview"),
+            "block.subview",
             [container_expr, offset_tuple, shape_tuple],
             {},
             span,

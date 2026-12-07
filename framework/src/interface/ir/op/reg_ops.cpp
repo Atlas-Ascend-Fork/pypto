@@ -9,8 +9,8 @@
  */
 
 /**
- * @file vf_ops.cpp
- * \brief VF API IR op registration.
+ * @file reg_ops.cpp
+ * \brief Reg API IR op registration.
  *
  * Registers VF ops with type deduction for the direct VF instruction path.
  * These ops are part of the merged shared IR surface and remain consumed by

@@ -23,9 +23,11 @@
 #define PYPTO_IR_OP_OP_COMMON_H_
 
 #include <algorithm>
+#include <any>
 #include <initializer_list>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "ir/expr.h"
@@ -37,6 +39,11 @@
 
 namespace pypto {
 namespace ir {
+
+inline TypePtr DeduceUnknownType(const std::vector<ExprPtr>&, const std::vector<std::pair<std::string, std::any>>&)
+{
+    return GetUnknownType();
+}
 
 // Report the memory space of a tile, or nullopt when the tile carries no
 // memref yet (nothing to check in that case).

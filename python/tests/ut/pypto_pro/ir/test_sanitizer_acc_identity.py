@@ -3,7 +3,7 @@
 """Accumulator identity records retain runtime addresses and valid_shape."""
 
 from pypto_pro import ir
-from pypto_pro.ir.op.block_ops import make_mutex_tile_expr
+from pypto_pro.ir.op.tile_ops import make_mutex_tile_expr
 import pypto_pro.language as pl
 import pytest
 

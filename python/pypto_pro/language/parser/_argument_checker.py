@@ -279,14 +279,14 @@ def _named_class(name: str, declared: Callable) -> type | None:
         # The declaration module binds this name to the TileType declaration rather
         # than to the class a caller passes, and that class is the frontend's, which
         # is a different class from the IR type of the same name.
-        from pypto_pro.ir.op.block_ops import TileType
+        from pypto_pro.ir.op.tile_ops import TileType
 
         return TileType
     if name == "Img2ColConfig":
         # Same situation as TileType: the declaration module binds this name to the
         # declaration, while the value a caller passes is the frontend descriptor
-        # class from block_ops.
-        from pypto_pro.ir.op.block_ops import Img2ColConfig
+        # class from tile_ops.
+        from pypto_pro.ir.op.memory_ops import Img2ColConfig
 
         return Img2ColConfig
     wanted = _CLASS_ALIASES.get(name, name)

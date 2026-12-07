@@ -9,7 +9,7 @@
 # See LICENSE in the root of the software repository for the full text of the License.
 # -----------------------------------------------------------------------------------------------------------
 
-"""VF op front-end: ``_OP_REGISTRY`` handlers for the ``vf.*`` namespace."""
+"""Reg API front-end: ``_OP_REGISTRY`` handlers for the ``vf.*`` namespace."""
 
 from __future__ import annotations
 

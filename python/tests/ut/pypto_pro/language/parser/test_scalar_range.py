@@ -28,7 +28,7 @@ than quietly wrapped, folded or dropped.
 from pypto_pro import ir
 from pypto_pro._errors import InvalidType, InvalidVal, OutOfRange
 from pypto_pro.ir._limits import INT64_MAX, INT64_MIN, UINT64_MAX
-from pypto_pro.ir.op.vf_ops import _is_vf_scalar_dtype_convertible
+from pypto_pro.ir.op.reg_ops import _is_vf_scalar_dtype_convertible
 import pypto_pro.language as pl
 from pypto_pro.language import Vf as vf  # noqa: N813
 import pytest

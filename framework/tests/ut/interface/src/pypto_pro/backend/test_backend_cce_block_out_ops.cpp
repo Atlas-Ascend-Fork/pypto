@@ -409,7 +409,7 @@ INSTANTIATE_TEST_SUITE_P(BlockOutQuaternaryOps, QuaternaryOpTest,
                          ::testing::Values(SimpleOpParam{"block.sel", "TSEL"}, SimpleOpParam{"block.sels", "TSELS"}));
 
 // maximum/minimum lower to TMAX/TMIN over UB tiles; the Vec memspace contract
-// is enforced at deduce time (out_elementwise.cpp).
+// is enforced at deduce time (elementwise_ops.cpp).
 
 TEST(BackendCCEBlockOutOps, Maximum_VecMemref_EmitsTmax)
 {

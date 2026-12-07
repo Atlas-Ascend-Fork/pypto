@@ -8,7 +8,13 @@
  * See LICENSE in the root of the software repository for the full text of the License.
  */
 
+/**
+ * @file system_ops.cpp
+ * \brief Synchronization, cache control, register control, and system queries.
+ */
+
 #include <any>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -16,6 +22,7 @@
 #include "ir/expr.h"
 #include "ir/kind_traits.h"
 #include "ir/memref.h"
+#include "ir/op/op_common.h"
 #include "ir/op_registry.h"
 #include "ir/type.h"
 #include "pypto_pro/error.h"
@@ -25,15 +32,6 @@ namespace ir {
 using npu::tile_fwk::ExternalError;
 
 namespace {
-
-// Helper to deduce UnknownType (for ops with no return value)
-TypePtr DeduceUnknownType([[maybe_unused]] const std::vector<ExprPtr>& args,
-                          [[maybe_unused]] const std::vector<std::pair<std::string, std::any>>& kwargs)
-{
-    (void)args;
-    (void)kwargs;
-    return GetUnknownType();
-}
 
 // Helper to deduce NoneType (for statement ops that produce no value)
 TypePtr DeduceNoneType([[maybe_unused]] const std::vector<ExprPtr>& args,
@@ -106,14 +104,6 @@ REGISTER_OP("system.sync_dst_dyn")
     .set_attr<int>("set_pipe")
     .set_attr<int>("wait_pipe")
     .f_deduce_type(DeduceUnknownType);
-
-REGISTER_OP("system.mark_stamp")
-    .set_description("Instruction profiling stamp (3510)")
-    .set_op_category("SyncOp")
-    .no_argument()
-    .set_attr<int>("pipe")
-    .set_attr<int>("stamp_id")
-    .f_deduce_type(DeduceNoneType);
 
 // Register system.bar_m (Matrix Barrier)
 // Attributes: None
@@ -337,6 +327,133 @@ REGISTER_OP("system.mutex_unlock_dyn")
     .set_attr<int>("pipe")
     .f_deduce_type(DeduceMutexDynType);
 
+TypePtr DeduceBlockGetBlockIdxType([[maybe_unused]] const std::vector<ExprPtr>& args,
+                                   [[maybe_unused]] const std::vector<std::pair<std::string, std::any>>& kwargs,
+                                   const std::string& opName)
+{
+    PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, args.size() == 0)
+        << "The operator " << opName << " requires no arguments, but got " << args.size();
+
+    return std::make_shared<ScalarType>(DataType::INT64);
+}
+
+REGISTER_OP("get_block_idx")
+    .set_op_category("LanguageOp")
+    .set_description("Get the current block index")
+    .no_argument()
+    .f_deduce_type([]([[maybe_unused]] const std::vector<ExprPtr>& args,
+                      [[maybe_unused]] const std::vector<std::pair<std::string, std::any>>& kwargs) {
+        return DeduceBlockGetBlockIdxType(args, kwargs, "get_block_idx");
+    });
+
+REGISTER_OP("get_block_num")
+    .set_op_category("LanguageOp")
+    .set_description("Get the current block number")
+    .no_argument()
+    .f_deduce_type([]([[maybe_unused]] const std::vector<ExprPtr>& args,
+                      [[maybe_unused]] const std::vector<std::pair<std::string, std::any>>& kwargs) {
+        return DeduceBlockGetBlockIdxType(args, kwargs, "get_block_num");
+    });
+
+REGISTER_OP("get_subblock_idx")
+    .set_op_category("LanguageOp")
+    .set_description("Get the current subblock index")
+    .no_argument()
+    .f_deduce_type([]([[maybe_unused]] const std::vector<ExprPtr>& args,
+                      [[maybe_unused]] const std::vector<std::pair<std::string, std::any>>& kwargs) {
+        return DeduceBlockGetBlockIdxType(args, kwargs, "get_subblock_idx");
+    });
+
+REGISTER_OP("get_subblock_num")
+    .set_op_category("LanguageOp")
+    .set_description("Get the subblock count per AI Core (task ration)")
+    .no_argument()
+    .f_deduce_type([]([[maybe_unused]] const std::vector<ExprPtr>& args,
+                      [[maybe_unused]] const std::vector<std::pair<std::string, std::any>>& kwargs) {
+        return DeduceBlockGetBlockIdxType(args, kwargs, "get_subblock_num");
+    });
+
+REGISTER_OP("get_spr")
+    .set_op_category("LanguageOp")
+    .set_description("Read special purpose register value (get_ar instruction). "
+                     "Currently only AR register is supported.")
+    .no_argument()
+    .f_deduce_type([]([[maybe_unused]] const std::vector<ExprPtr>& args,
+                      [[maybe_unused]] const std::vector<std::pair<std::string, std::any>>& kwargs) {
+        PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, args.size() == 0) << "get_spr requires no arguments";
+        return std::make_shared<ScalarType>(DataType::INT64);
+    });
+
+REGISTER_OP("get_cycle")
+    .set_op_category("LanguageOp")
+    .set_description("Read the device system cycle counter (get_sys_cnt instruction). "
+                     "Use differences between two reads to measure elapsed cycles; "
+                     "counter frequency differs by chip.")
+    .no_argument()
+    .f_deduce_type([]([[maybe_unused]] const std::vector<ExprPtr>& args,
+                      [[maybe_unused]] const std::vector<std::pair<std::string, std::any>>& kwargs) {
+        PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, args.size() == 0) << "get_cycle requires no arguments";
+        return std::make_shared<ScalarType>(DataType::INT64);
+    });
+
+REGISTER_OP("set_ctrl_spr")
+    .set_op_category("LanguageOp")
+    .set_description("Set a bit range in the CTRL special purpose register.")
+    .add_argument("start_bit", "Start bit index (0-63)")
+    .add_argument("end_bit", "End bit index (0-63)")
+    .add_argument("value", "Value to write into the bit range")
+    .f_deduce_type([](const std::vector<ExprPtr>& args,
+                      [[maybe_unused]] const std::vector<std::pair<std::string, std::any>>& kwargs) {
+        PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, args.size() == 3)
+            << "set_ctrl_spr requires 3 arguments (start_bit, end_bit, value), but got " << args.size();
+        return GetUnknownType();
+    });
+
+REGISTER_OP("get_ctrl_spr")
+    .set_op_category("LanguageOp")
+    .set_description("Read a bit range from the CTRL special purpose register.")
+    .add_argument("start_bit", "Start bit index (0-63)")
+    .add_argument("end_bit", "End bit index (0-63)")
+    .f_deduce_type([](const std::vector<ExprPtr>& args,
+                      [[maybe_unused]] const std::vector<std::pair<std::string, std::any>>& kwargs) {
+        PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, args.size() == 2)
+            << "get_ctrl_spr requires 2 arguments (start_bit, end_bit), but got " << args.size();
+        return std::make_shared<ScalarType>(DataType::INT64);
+    });
+
+REGISTER_OP("reset_ctrl_spr")
+    .set_op_category("LanguageOp")
+    .set_description("Reset a bit range in the CTRL register to default values.")
+    .add_argument("start_bit", "Start bit index (0-63)")
+    .add_argument("end_bit", "End bit index (0-63)")
+    .f_deduce_type([](const std::vector<ExprPtr>& args,
+                      [[maybe_unused]] const std::vector<std::pair<std::string, std::any>>& kwargs) {
+        PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, args.size() == 2)
+            << "reset_ctrl_spr requires 2 arguments (start_bit, end_bit), but got " << args.size();
+        return GetUnknownType();
+    });
+
+REGISTER_OP("set_saturation_flag")
+    .set_op_category("LanguageOp")
+    .set_description("Set saturation flag in CTRL special purpose register.")
+    .no_argument()
+    .set_attr<int>("mode")
+    .set_attr<bool>("enable")
+    .f_deduce_type([]([[maybe_unused]] const std::vector<ExprPtr>& args,
+                      [[maybe_unused]] const std::vector<std::pair<std::string, std::any>>& kwargs) {
+        return GetUnknownType();
+    });
+
+REGISTER_OP("get_saturation_flag")
+    .set_op_category("LanguageOp")
+    .set_description("Read saturation flag from CTRL special purpose register.")
+    .no_argument()
+    .set_attr<int>("mode")
+    .f_deduce_type([]([[maybe_unused]] const std::vector<ExprPtr>& args,
+                      [[maybe_unused]] const std::vector<std::pair<std::string, std::any>>& kwargs) {
+        return std::make_shared<ScalarType>(DataType::BOOL);
+    });
+
 // ============================================================================
 // Mask Control Ops — CCE-mode only
 // ----------------------------------------------------------------------------
@@ -371,23 +488,6 @@ REGISTER_OP("system.reset_mask")
     .set_description("Reset vector mask register to all-ones")
     .set_op_category("SyncOp")
     .no_argument()
-    .f_deduce_type(DeduceUnknownType);
-
-// ============================================================================
-// Matmul Layout Transform Op — CCE-mode only (A5)
-// ----------------------------------------------------------------------------
-// Controls the fixpipe L0C drain direction. When enabled, fixpipe drains L0C
-// in N-direction (column-first) instead of M-direction (row-first), allowing
-// cube and fixpipe to access L0C along orthogonal axes within the same slot.
-// This eliminates RAW hazards and enables single-buffer L0C with K-accumulation.
-// Maps to AscendC SDK: SetMMLayoutTransform(bool).
-// ============================================================================
-
-REGISTER_OP("system.set_mm_layout_transform")
-    .set_description("Set matmul layout transform for fixpipe N-direction drain (A5)")
-    .set_op_category("SyncOp")
-    .no_argument()
-    .set_attr<int>("enabled")
     .f_deduce_type(DeduceUnknownType);
 
 } // namespace ir

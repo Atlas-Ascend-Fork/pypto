@@ -40,7 +40,7 @@ namespace ir {
 using namespace test_helpers;
 
 // ============================================================================
-// memory.cpp: get_block_idx, get_block_num, get_subblock_idx
+// system_ops.cpp: get_block_idx, get_block_num, get_subblock_idx
 // ============================================================================
 
 class BlockOpsMemoryTest : public testing::Test {};
@@ -118,7 +118,7 @@ TEST_F(BlockOpsMemoryTest, GetSubblockNum_WithArgs_Throws)
 }
 
 // ============================================================================
-// memory.cpp: block.make_mutex_tile
+// tile_ops.cpp: block.make_mutex_tile
 // ============================================================================
 
 TEST_F(BlockOpsMemoryTest, MakeTile_BasicShape_ReturnsTileType)
@@ -236,7 +236,7 @@ TEST_F(BlockOpsMemoryTest, MakeTile_WithLayoutKwargs_ReturnsTileType)
 }
 
 // ============================================================================
-// memory.cpp: block.tile_valid_shape
+// tile_ops.cpp: block.tile_valid_shape
 // ============================================================================
 TEST_F(BlockOpsMemoryTest, TileValidShape_ReturnsInt64)
 {
@@ -266,7 +266,7 @@ TEST_F(BlockOpsMemoryTest, TileValidShape_RejectsNonTile)
 }
 
 // ============================================================================
-// memory.cpp: block.getval, block.setval
+// memory_ops.cpp: block.getval, block.setval
 // ============================================================================
 
 TEST_F(BlockOpsMemoryTest, GetVal_TileAndIndex_ReturnsScalarOfTileDtype)
@@ -390,7 +390,7 @@ TEST_F(BlockOpsMemoryTest, SetVal_NonScalarValue_Throws)
 }
 
 // ============================================================================
-// memory.cpp: block.subview
+// tile_ops.cpp: block.subview
 // ============================================================================
 
 TEST_F(BlockOpsMemoryTest, Subview_TilePreservesPhysicalTypeAndMemRef)
@@ -582,7 +582,7 @@ TEST_F(BlockOpsStructTest, StructSet_WithIndex_NullIndex_Throws)
 }
 
 // ============================================================================
-// out_elementwise.cpp: Tile x Tile binary ops
+// elementwise_ops.cpp: Tile x Tile binary ops
 // ============================================================================
 
 class BlockOpsOutElemwiseTest : public testing::Test {};
@@ -713,7 +713,7 @@ TEST_F(BlockOpsOutElemwiseTest, BlockMulCast_ReturnsNone)
 }
 
 // ============================================================================
-// out_elementwise.cpp: Tile x Scalar binary ops
+// elementwise_ops.cpp: Tile x Scalar binary ops
 // ============================================================================
 
 TEST_F(BlockOpsOutElemwiseTest, BlockAdds_TileScalarOut_ReturnsNone)
@@ -765,7 +765,7 @@ TEST_F(BlockOpsOutElemwiseTest, BlockRemainingBinaryScalarIntOps_ReturnsNone)
 }
 
 // ============================================================================
-// out_elementwise.cpp: Unary ops
+// elementwise_ops.cpp: Unary ops
 // ============================================================================
 
 TEST_F(BlockOpsOutElemwiseTest, BlockNeg_ReturnsNone)
@@ -826,7 +826,7 @@ TEST_F(BlockOpsOutElemwiseTest, BlockUnary_WrongArgCount_Throws)
 }
 
 // ============================================================================
-// out_elementwise.cpp: Ternary / multi-input ops
+// elementwise_ops.cpp: Ternary / multi-input ops
 // ============================================================================
 
 TEST_F(BlockOpsOutElemwiseTest, BlockXor_FourTiles_ReturnsNone)
@@ -894,7 +894,7 @@ TEST_F(BlockOpsOutElemwiseTest, BlockSel_WrongArgCount_Throws)
 }
 
 // ============================================================================
-// out_elementwise.cpp: Comparison ops
+// elementwise_ops.cpp: Comparison ops
 // ============================================================================
 
 TEST_F(BlockOpsOutElemwiseTest, BlockCmp_ThreeTiles_ReturnsNone)
@@ -920,7 +920,7 @@ TEST_F(BlockOpsOutElemwiseTest, BlockCmps_TileScalarOut_ReturnsNone)
 }
 
 // ============================================================================
-// out_elementwise.cpp: Scalar broadcast, layout
+// elementwise_ops.cpp: Scalar broadcast, layout
 // ============================================================================
 
 TEST_F(BlockOpsOutElemwiseTest, BlockExpands_ScalarAndOut_ReturnsNone)
@@ -960,7 +960,7 @@ TEST_F(BlockOpsOutElemwiseTest, BlockTranspose_ReturnsNone)
 }
 
 // ============================================================================
-// out_elementwise.cpp: Quantize / dequantize
+// elementwise_ops.cpp: Quantize / dequantize
 // ============================================================================
 
 TEST_F(BlockOpsOutElemwiseTest, BlockQuant_3Args_ReturnsNone)
@@ -986,7 +986,7 @@ TEST_F(BlockOpsOutElemwiseTest, BlockDequant_4Args_ReturnsNone)
 }
 
 // ============================================================================
-// out_matmul.cpp: block.matmul, block.matmul_acc, block.gemv, block.gemv_acc, block.gemv_bias
+// matmul_ops.cpp: block.matmul, block.matmul_acc, block.gemv, block.gemv_acc, block.gemv_bias
 // ============================================================================
 
 // ----------------------------------------------------------------------------
@@ -1177,7 +1177,7 @@ TEST_F(BlockOpsOutMatmulTest, BlockMatmul_WrongArgCount_Throws)
 }
 
 // ----------------------------------------------------------------------------
-// Cube memspace contract checks (out_matmul.cpp)
+// Cube memspace contract checks (matmul_ops.cpp)
 // ----------------------------------------------------------------------------
 
 TEST_F(BlockOpsOutMatmulTest, BlockMatmul_Memspaces_Match)
@@ -1252,7 +1252,7 @@ TEST_F(BlockOpsOutMatmulTest, BlockMatmulMx_BiasWrongMemspace_Throws)
 }
 
 // ============================================================================
-// out_memory.cpp: block.load, block.store
+// memory_ops.cpp: block.load, block.store
 // ============================================================================
 
 class BlockOpsOutMemoryTest : public testing::Test {};
@@ -1339,7 +1339,7 @@ TEST_F(BlockOpsOutMemoryTest, BlockStore_InvalidScaleType_Throws)
 }
 
 // ============================================================================
-// out_memory.cpp: block.move, block.ub_copy
+// memory_ops.cpp: block.move, block.ub_copy
 // ============================================================================
 
 TEST_F(BlockOpsOutMemoryTest, BlockMove_OutSrc_ReturnsNone)
@@ -1398,7 +1398,7 @@ TEST_F(BlockOpsOutMemoryTest, BlockUbCopy_ReturnsNone)
 }
 
 // ============================================================================
-// out_memory.cpp: block.insert
+// memory_ops.cpp: block.insert
 // ============================================================================
 
 TEST_F(BlockOpsOutMemoryTest, BlockInsert_4Args_ReturnsNone)
@@ -1432,7 +1432,7 @@ TEST_F(BlockOpsOutMemoryTest, BlockInsert_WrongArgCount_Throws)
 }
 
 // ============================================================================
-// out_memory.cpp: block.full, block.ssbuf_store, block.ssbuf_load
+// memory_ops.cpp: block.full, block.ssbuf_store, block.ssbuf_load
 // ============================================================================
 
 TEST_F(BlockOpsOutMemoryTest, BlockFull_OutScalar_ReturnsNone)
@@ -1462,7 +1462,7 @@ TEST_F(BlockOpsOutMemoryTest, BlockSsbufLoad_ReturnsNone)
 }
 
 // ============================================================================
-// out_memory.cpp: block.set_validshape
+// tile_ops.cpp: block.set_validshape
 // ============================================================================
 
 TEST_F(BlockOpsOutMemoryTest, BlockSetValidshape_ReturnsNone)
@@ -1476,7 +1476,7 @@ TEST_F(BlockOpsOutMemoryTest, BlockSetValidshape_ReturnsNone)
 }
 
 // ============================================================================
-// out_memory.cpp: block.init_output
+// memory_ops.cpp: block.init_output
 // ============================================================================
 
 TEST_F(BlockOpsOutMemoryTest, BlockInitOutput_ReturnsNone)
@@ -1511,7 +1511,7 @@ TEST_F(BlockOpsOutMemoryTest, BlockInitOutput_NonTensorFirst_Throws)
 }
 
 // ============================================================================
-// out_memory.cpp: block.fillpad
+// memory_ops.cpp: block.fillpad
 // ============================================================================
 
 namespace {
@@ -1583,7 +1583,7 @@ TEST_F(BlockOpsOutMemoryTest, BlockFillpad_InvalidMode_Throws)
 }
 
 // ============================================================================
-// out_reduction.cpp: reductions and broadcasts
+// reduction_ops.cpp and elementwise_ops.cpp: reductions and broadcasts
 // ============================================================================
 
 class BlockOpsOutReductionTest : public testing::Test {};
@@ -1903,11 +1903,11 @@ TEST_F(BlockOpsOutReductionTest, BlockColExpandMin_ReturnsNone)
 }
 
 // ============================================================================
-// sort.cpp: block.sort32, block.mrgsort, block.mrgsort2, block.histogram
+// vector_ops.cpp: block.sort32, block.mrgsort, block.mrgsort2, block.histogram
 // ============================================================================
 
 // ----------------------------------------------------------------------------
-// Reduction Vec memspace contract checks (out_reduction.cpp)
+// Reduction Vec memspace contract checks (reduction_ops.cpp)
 // ----------------------------------------------------------------------------
 
 TEST_F(BlockOpsOutReductionTest, BlockRowSum_NonVecMemspace_Throws)
@@ -2019,7 +2019,7 @@ TEST_F(BlockOpsSortTest, BlockHistogram_WrongArgCount_Throws)
 }
 
 // ============================================================================
-// out_elementwise.cpp: block.gather (index form and compare form)
+// vector_ops.cpp: block.gather (index form and compare form)
 // ============================================================================
 
 class BlockOpsGatherTest : public testing::Test {};
@@ -2120,7 +2120,7 @@ TEST_F(OpRegistryQueryTest, GetOp_UnregisteredOp_Throws)
 }
 
 // ============================================================================
-// memory.cpp: set_saturation_flag, get_saturation_flag
+// system_ops.cpp: set_saturation_flag, get_saturation_flag
 // ============================================================================
 
 class BlockOpsSaturationFlagTest : public testing::Test {};
@@ -2149,7 +2149,7 @@ TEST_F(BlockOpsSaturationFlagTest, GetSaturationFlag_ReturnsBoolType)
 }
 
 // ============================================================================
-// memory.cpp: set_ctrl_spr, get_ctrl_spr, reset_ctrl_spr
+// system_ops.cpp: set_ctrl_spr, get_ctrl_spr, reset_ctrl_spr
 // ============================================================================
 
 class BlockOpsCtrlSprTest : public testing::Test {};

@@ -25,7 +25,7 @@ from pypto_pro._errors import (
     NotSupported,
     OutOfRange,
 )
-from pypto_pro.ir.op import block_ops
+from pypto_pro.ir.op import memory_ops, reduction_ops, tile_ops
 import pypto_pro.language as pl
 import pytest
 from test_common import assert_ir_matches_dump
@@ -588,7 +588,7 @@ def test_set_validshape_rejects_static_declared_valid_shape():
     (1.5, InvalidType, r"set_validshape dim\[0\] must be an integer scalar"),
 ])
 def test_set_validshape_checks_integer_dimensions(row, error, match):
-    from pypto_pro.ir.op.block_ops import _ir_set_validshape
+    from pypto_pro.ir.op.tile_ops import _ir_set_validshape
 
     span = ir.Span.unknown()
     tile = ir.Var("tile", ir.TileType([64, 32], ir.DataType.FP32), span)
@@ -598,7 +598,7 @@ def test_set_validshape_checks_integer_dimensions(row, error, match):
 
 @pytest.mark.parametrize("shape", ["constant", "mixed"])
 def test_set_validshape_preserves_normalized_integer_operands(shape):
-    from pypto_pro.ir.op.block_ops import _ir_set_validshape
+    from pypto_pro.ir.op.tile_ops import _ir_set_validshape
 
     span = ir.Span.unknown()
     tile = ir.Var("tile", ir.TileType([64, 32], ir.DataType.FP32), span)
@@ -1246,11 +1246,11 @@ _UNSUPPORTED_DTYPES = [
 
 @pytest.fixture(params=["store", "store_tile"])
 def store_op(request):
-    return getattr(block_ops, "_ir_" + request.param)
+    return getattr(memory_ops, "_ir_" + request.param)
 
 
 def _operands(src_dtype, dst_dtype, memory=pl.MemorySpace.Vec):
-    tile = block_ops.make_mutex_tile_expr(
+    tile = tile_ops.make_mutex_tile_expr(
         [64, 64], src_dtype, memory, addr=0,
         layout=pl.NZ if memory == pl.MemorySpace.Acc else pl.ND,
     )
@@ -1287,7 +1287,7 @@ def test_plain_store_accepts_dtypes_without_atomic_add_support(store_op, dtype):
 
 def test_per_channel_scale_atomic_add(store_op):
     tensor, tile = _operands(pl.DT_FP32, pl.DT_INT8, pl.MemorySpace.Acc)
-    scale = block_ops.make_mutex_tile_expr([1, 64], pl.DT_INT64, pl.MemorySpace.Scaling, addr=0, layout=pl.ND)
+    scale = tile_ops.make_mutex_tile_expr([1, 64], pl.DT_INT64, pl.MemorySpace.Scaling, addr=0, layout=pl.ND)
     call = store_op(tensor, tile, [0, 0], scale=scale, atomic=pl.AtomicType.AtomicAdd)
     assert call.name == "block.store"
     assert len(call.args) == 4
@@ -2339,8 +2339,8 @@ def test_load_stride_accepts_dynamic_contiguous_stride(memory_space):
     view = ir.TensorView([ir.ConstInt(128, pl.DT_INT64, span), inner_stride], ir.Layout.ND)
     tensor = ir.Var("x", ir.TensorType([16, 128], pl.DT_FP32, None, view), span)
     layout = pl.NZ if memory_space == pl.MemorySpace.Mat else pl.ND
-    tile = block_ops.make_mutex_tile_expr([16, 64], pl.DT_FP32, memory_space, addr=0, layout=layout)
-    block_ops._validate_load_stride(tile, tensor, [0, 1], False, "load")
+    tile = tile_ops.make_mutex_tile_expr([16, 64], pl.DT_FP32, memory_space, addr=0, layout=layout)
+    memory_ops._validate_load_stride(tile, tensor, [0, 1], False, "load")
 
 
 @pytest.mark.parametrize(
@@ -2361,21 +2361,21 @@ def test_vec_load_stride_accepts_contiguous_access(
     stride_exprs = [ir.ConstInt(value, pl.DT_INT64, span) for value in strides]
     view = ir.TensorView(stride_exprs, ir.Layout.ND)
     tensor = ir.Var("x", ir.TensorType(tensor_shape, pl.DT_FP32, None, view), span)
-    tile = block_ops.make_mutex_tile_expr(
+    tile = tile_ops.make_mutex_tile_expr(
         tile_shape, pl.DT_FP32, pl.MemorySpace.Vec, addr=0, layout=layout
     )
-    block_ops._validate_load_stride(tile, tensor, tile_dims, is_transpose, "load")
+    memory_ops._validate_load_stride(tile, tensor, tile_dims, is_transpose, "load")
 
 
 def test_vec_load_stride_rejects_strided_single_column():
     span = ir.Span.unknown()
     view = ir.TensorView([ir.ConstInt(value, pl.DT_INT64, span) for value in [2, 1]], ir.Layout.ND)
     tensor = ir.Var("x", ir.TensorType([128, 2], pl.DT_FP32, None, view), span)
-    tile = block_ops.make_mutex_tile_expr(
+    tile = tile_ops.make_mutex_tile_expr(
         [64, 1], pl.DT_FP32, pl.MemorySpace.Vec, addr=0, layout=pl.DN
     )
     with pytest.raises(InvalidArgument, match=r"load: .*contiguous axis 0, got 2"):
-        block_ops._validate_load_stride(tile, tensor, [0, 1], False, "load")
+        memory_ops._validate_load_stride(tile, tensor, [0, 1], False, "load")
 
 
 @pytest.mark.parametrize("transposed", [False, True])
@@ -2385,18 +2385,18 @@ def test_mat_load_stride_accepts_contiguous_access(transposed):
     tensor = ir.Var("x", ir.TensorType([16, 128], pl.DT_FP32, None, view), span)
     shape = [64, 16] if transposed else [16, 64]
     layout = pl.ZN if transposed else pl.NZ
-    tile = block_ops.make_mutex_tile_expr(shape, pl.DT_FP32, pl.MemorySpace.Mat, addr=0, layout=layout)
-    block_ops._validate_load_stride(tile, tensor, [0, 1], transposed, "load")
+    tile = tile_ops.make_mutex_tile_expr(shape, pl.DT_FP32, pl.MemorySpace.Mat, addr=0, layout=layout)
+    memory_ops._validate_load_stride(tile, tensor, [0, 1], transposed, "load")
 
 
 def test_load_stride_preserves_mx_scale_phase_layout():
     span = ir.Span.unknown()
     view = ir.TensorView([ir.ConstInt(value, pl.DT_INT64, span) for value in [8, 2, 1]], ir.Layout.ND)
     tensor = ir.Var("x", ir.TensorType([16, 4, 2], pl.DT_FP8E8M0, None, view), span)
-    tile = block_ops.make_mutex_tile_expr(
+    tile = tile_ops.make_mutex_tile_expr(
         [16, 8], pl.DT_FP8E8M0, pl.MemorySpace.Mat, addr=0, layout=pl.ZZ, fractal=32
     )
-    block_ops._validate_load_stride(tile, tensor, [0, 1], False, "load")
+    memory_ops._validate_load_stride(tile, tensor, [0, 1], False, "load")
 
 
 def test_non_column_dn_load_accepts_descending_order():
@@ -3713,7 +3713,7 @@ def test_sum_dim1_accepts_col_sum_dtypes(dtype):
     out = ir.Var("out", ir.TileType([1, 128], dtype), span)
     tmp = ir.Var("tmp", ir.TileType([64, 128], dtype), span)
 
-    call = block_ops._ir_sum(None, out, src, tmp, span=span, dim=1)
+    call = reduction_ops._ir_sum(None, out, src, tmp, span=span, dim=1)
 
     assert call.name == "block.col_sum"
 
@@ -3728,7 +3728,7 @@ def test_sum_dim0_rejects_col_only_dtypes(dtype):
     tmp = ir.Var("tmp", ir.TileType([64, 128], dtype), span)
 
     with pytest.raises(NotSupported, match="sum: dim=0 reduce does not support src dtype"):
-        block_ops._ir_sum(None, out, src, tmp, span=span, dim=0)
+        reduction_ops._ir_sum(None, out, src, tmp, span=span, dim=0)
 
 
 @pytest.mark.parametrize("dtype", _COL_ONLY_SUM_DTYPES)
@@ -3740,7 +3740,7 @@ def test_col_sum_accepts_col_sum_dtypes(dtype):
     out = ir.Var("out", ir.TileType([1, 128], dtype), span)
     tmp = ir.Var("tmp", ir.TileType([64, 128], dtype), span)
 
-    call = block_ops._ir_col_sum(None, out, src, tmp, span=span)
+    call = reduction_ops._ir_col_sum(None, out, src, tmp, span=span)
 
     assert call.name == "block.col_sum"
 
@@ -3755,4 +3755,4 @@ def test_row_sum_rejects_col_only_dtypes(dtype):
     tmp = ir.Var("tmp", ir.TileType([64, 128], dtype), span)
 
     with pytest.raises(InvalidType, match="row_sum: unsupported dtype"):
-        block_ops._ir_row_sum(None, out, src, tmp, span=span)
+        reduction_ops._ir_row_sum(None, out, src, tmp, span=span)
