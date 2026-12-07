@@ -45,7 +45,9 @@ constexpr int REG_LOW_TASK_PING = 0;
 constexpr int REG_LOW_TASK_PONG = 1;
 
 // AICPU dispatch/sync 阶段超时时间
-#define AICPU_DISPATCH_TIMEOUT_A2A3 50000000ULL * 10
+// A2A3 原 10s；部分 AIV 延迟拉起时 sche 会卡在握手，已拉起的核与正常 sche 需等其完成才能推进。
+// dispatch/等所有 sche 退出阶段需覆盖握手超时(16min)，同时必须小于 host 侧 18min 的 AICPU 退出限制
+#define AICPU_DISPATCH_TIMEOUT_A2A3 51000000000ULL // 17min @50MHz
 #define AICPU_DISPATCH_TIMEOUT_A5 1000000000ULL * 10
 
 constexpr int SHAK_BUF_PRINT_BUFFER_INDEX = 5;
