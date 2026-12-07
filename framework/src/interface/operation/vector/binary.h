@@ -28,6 +28,20 @@ namespace npu::tile_fwk {
 
 constexpr int64_t GCD_TSEL_TMP_BYTES = NUM_VALUE_8 * BLOCK_SIZE + NUM_VALUE_64;
 
+inline Shape GetFloorDivTmpShape(Shape shape, DataType dtype)
+{
+    constexpr int64_t planeCount = 6;
+    shape.back() = AlignUp(shape.back(), BLOCK_SIZE / BytesOf(dtype));
+    if (dtype == DT_INT32 && Platform::Instance().GetSoc().GetNPUArch() == NPUArch::DAV_2201) {
+        // TCMPS reads a whole repeat from plane 2, even for the smallest tile.
+        constexpr int64_t comparePlane = 2;
+        const int64_t minCols = REPEAT_BYTE / ((planeCount - comparePlane) * BytesOf(dtype));
+        shape.back() = std::max(shape.back(), minCols);
+    }
+    shape.front() *= planeCount;
+    return shape;
+}
+
 enum class BinaryOpType {
     ADD,
     SUB,

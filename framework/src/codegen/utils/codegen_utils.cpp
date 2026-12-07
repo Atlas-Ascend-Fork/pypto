@@ -17,6 +17,7 @@
 
 #include <cstring>
 #include <algorithm>
+#include <limits>
 #include <thread>
 #include <unistd.h>
 
@@ -98,6 +99,10 @@ std::string FormatScalarLiteral(const Element& scalar)
 {
     if (scalar.IsFloat()) {
         return FormatFloat(scalar.Cast<float>(), scalar.GetDataType());
+    }
+    if (scalar.GetDataType() == DT_INT64 && scalar.GetSignedData() == std::numeric_limits<int64_t>::min()) {
+        // Express INT64_MIN as -INT64_MAX - 1 to keep the generated literal signed.
+        return "(-" + std::to_string(std::numeric_limits<int64_t>::max()) + "LL - 1LL)";
     }
     if (scalar.IsUnsigned() || scalar.IsSigned()) {
         return std::visit([](const auto& val) -> std::string { return std::to_string(val); }, scalar.GetVariantData());

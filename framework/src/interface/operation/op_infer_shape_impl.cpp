@@ -56,6 +56,37 @@ REGISTER_INFER_SHAPE_FUNC(OP_MINIMUM, Opcode::OP_MINIMUM, BinaryBrcinlineInferFu
 REGISTER_INFER_SHAPE_FUNC(OP_AXPY, Opcode::OP_AXPY, BinaryBrcinlineInferFunc);
 REGISTER_INFER_SHAPE_FUNC(OP_EXPANDEXPDIF, Opcode::OP_EXPANDEXPDIF, BinaryBrcinlineInferFunc);
 
+namespace {
+// 逐维筛选有效 shape: 该维部分输入为 1 时取非 1 输入的值; 否则优先取非 Immediate 值, 全为 Immediate 时取最小值
+SymbolicScalar SelectElewiseValidDim(const std::vector<std::vector<SymbolicScalar>>& dimValidShape,
+                                     const std::vector<std::vector<int64_t>>& dimShape, size_t dimIdx,
+                                     int64_t& inputIdx)
+{
+    size_t oneDimNum = 0;
+    size_t noOneIndex = 0;
+    for (size_t j = 0; j < dimShape[dimIdx].size(); ++j) {
+        if (dimShape[dimIdx][j] == 1) {
+            oneDimNum++;
+        } else {
+            noOneIndex = j;
+        }
+    }
+    if (oneDimNum > 0 && oneDimNum < dimShape[dimIdx].size()) {
+        inputIdx = noOneIndex;
+        return dimValidShape[dimIdx][noOneIndex];
+    }
+    SymbolicScalar minDim = SymbolicScalar();
+    for (auto dim : dimValidShape[dimIdx]) {
+        if (!(dim.IsImmediate())) {
+            return dim;
+        }
+        minDim = minDim.ConcreteValid() ? std::min(minDim.Concrete(), dim.Concrete()) : dim.Concrete();
+    }
+    // 全部都是Immediate值，取用最小的
+    return minDim;
+}
+} // namespace
+
 void ElewiseInferFunc(Operation* op, std::vector<std::vector<SymbolicScalar>>& outValidShapes)
 {
     auto inputNum = op->GetIOperands().size();
@@ -83,36 +114,7 @@ void ElewiseInferFunc(Operation* op, std::vector<std::vector<SymbolicScalar>>& o
     std::vector<int64_t> inputIdx(shapeDimNum, 0);
     std::vector<SymbolicScalar> inputValidShape;
     for (size_t i = 0; i < shapeDimNum; ++i) {
-        size_t oneDimNum = 0;
-        size_t noOneIndex = 0;
-        for (size_t j = 0; j < dimShape[i].size(); ++j) {
-            if (dimShape[i][j] == 1) {
-                oneDimNum++;
-            } else {
-                noOneIndex = j;
-            }
-        }
-        if (oneDimNum > 0 && oneDimNum < dimShape[i].size()) {
-            inputValidShape.push_back(dimValidShape[i][noOneIndex]);
-            inputIdx[i] = noOneIndex;
-            continue;
-        }
-
-        auto flag = false;
-        auto minDim = SymbolicScalar();
-        for (auto dim : dimValidShape[i]) {
-            if (!(dim.IsImmediate())) {
-                inputValidShape.push_back(dim);
-                flag = true;
-                break;
-            } else {
-                minDim = minDim.ConcreteValid() ? std::min(minDim.Concrete(), dim.Concrete()) : dim.Concrete();
-            }
-        }
-        // 全部都是Immediate值，取用最小的
-        if (!flag) {
-            inputValidShape.push_back(minDim);
-        }
+        inputValidShape.push_back(SelectElewiseValidDim(dimValidShape, dimShape, i, inputIdx[i]));
     }
 
     int64_t mode = 0;
@@ -1985,26 +1987,13 @@ void ExtractFunc(Operation* op, std::vector<std::vector<SymbolicScalar>>& outVal
 
 REGISTER_INFER_SHAPE_FUNC(OP_EXTRACT, Opcode::OP_EXTRACT, ExtractFunc);
 
-void QuantMXInferFunc(Operation* op, std::vector<std::vector<SymbolicScalar>>& outValidShapes)
+static void EmitQuantMXValidShapes(Operation* op, const std::vector<SymbolicScalar>& inputValidShape, bool isDnAxis,
+                                   std::vector<std::vector<SymbolicScalar>>& outValidShapes)
 {
     constexpr int64_t kQuantMXGroupSize = NUM_VALUE_32;
     constexpr int64_t kQuantMXScaleGroupSize = NUM_VALUE_64;
     constexpr int64_t kQuantMXScalePairSize = NUM_VALUE_2;
     constexpr int64_t kQuantMXFp32ScalingFactor = NUM_VALUE_2;
-    std::vector<std::vector<SymbolicScalar>> inputValidShapes;
-    for (auto inputTensor : op->GetIOperands()) {
-        inputValidShapes.push_back(inputTensor->GetDynValidShape());
-    }
-    if (inputValidShapes.empty()) {
-        return;
-    }
-    const auto& inputValidShape = inputValidShapes[0];
-    int64_t axis = op->GetIntAttribute(OpAttributeKey::mxQuantAxis);
-    if (axis < 0) {
-        axis += static_cast<int64_t>(inputValidShape.size());
-    }
-    const bool isDnAxis = inputValidShape.size() >= NUM_VALUE_2 &&
-                          axis == static_cast<int64_t>(inputValidShape.size()) - NUM_VALUE_2;
     if (isDnAxis) {
         auto groupedValidShape = inputValidShape;
         groupedValidShape[groupedValidShape.size() -
@@ -2041,6 +2030,25 @@ void QuantMXInferFunc(Operation* op, std::vector<std::vector<SymbolicScalar>>& o
     outValidShapes.push_back(expValidShape);
     outValidShapes.push_back(groupedValidShape);
     outValidShapes.push_back(scalingValidShape);
+}
+
+void QuantMXInferFunc(Operation* op, std::vector<std::vector<SymbolicScalar>>& outValidShapes)
+{
+    std::vector<std::vector<SymbolicScalar>> inputValidShapes;
+    for (auto inputTensor : op->GetIOperands()) {
+        inputValidShapes.push_back(inputTensor->GetDynValidShape());
+    }
+    if (inputValidShapes.empty()) {
+        return;
+    }
+    const auto& inputValidShape = inputValidShapes[0];
+    int64_t axis = op->GetIntAttribute(OpAttributeKey::mxQuantAxis);
+    if (axis < 0) {
+        axis += static_cast<int64_t>(inputValidShape.size());
+    }
+    const bool isDnAxis = inputValidShape.size() >= NUM_VALUE_2 &&
+                          axis == static_cast<int64_t>(inputValidShape.size()) - NUM_VALUE_2;
+    EmitQuantMXValidShapes(op, inputValidShape, isDnAxis, outValidShapes);
 }
 
 REGISTER_INFER_SHAPE_FUNC(OP_QUANT_MX, Opcode::OP_QUANT_MX, QuantMXInferFunc);

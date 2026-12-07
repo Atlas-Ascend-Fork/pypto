@@ -283,7 +283,8 @@ void OpcodeManager::RegisterVectorBinary()
                  TileShapeVerifier::Verify);
     RegisterInfo(Opcode::OP_FLOORDIVS, OpCoreType::AIV, "FLOORDIVS", {MemoryType::MEM_UB},
                  {MemoryType::MEM_UB, MemoryType::MEM_UB}, {"TileOp::TFloorDivS", PIPE_V, PIPE_V, CoreType::AIV},
-                 OpCalcType::BROADCAST, {OpAttributeKey::inputCombineAxis, OpAttributeKey::excludeBufferReuse},
+                 OpCalcType::BROADCAST,
+                 {OpAttributeKey::scalar, OpAttributeKey::inputCombineAxis, OpAttributeKey::excludeBufferReuse},
                  TileShapeVerifier::Verify);
     RegisterInfo(Opcode::OP_DIVMOD, OpCoreType::AIV, "DIVMOD", {MemoryType::MEM_UB, MemoryType::MEM_UB},
                  {MemoryType::MEM_UB, MemoryType::MEM_UB, MemoryType::MEM_UB},

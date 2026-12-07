@@ -22,77 +22,77 @@
 
 namespace npu::tile_fwk {
 
+struct CompareTileSteps {
+    int64_t outputStep;
+    int64_t inputStep;
+    int32_t inputScale;
+};
+
+static CompareTileSteps GetCompareTileSteps(int64_t tileSize, size_t dim, size_t rank, OutType mode)
+{
+    if (mode == OutType::BIT && dim == rank - 1) {
+        const auto step = std::max<int64_t>(tileSize / NUM_VALUE_8, 1);
+        return {step, step * NUM_VALUE_8, NUM_VALUE_8};
+    }
+    return {tileSize, tileSize, 1};
+}
+
+static LogicalTensorPtr CreateCompareTileScratch(Function& function, size_t elementSize, size_t inputCount)
+{
+    constexpr int64_t COUNT_MODE_CHUNK_BYTES = 4096;
+    constexpr size_t ALIGN_SIZE = NUM_VALUE_32;
+    const int64_t elementsPerChunk = COUNT_MODE_CHUNK_BYTES / elementSize;
+    const int64_t maskBytes = (elementsPerChunk + NUM_VALUE_7) / NUM_VALUE_8;
+    const size_t alignedMaskBytes = ((maskBytes + ALIGN_SIZE - 1) / ALIGN_SIZE) * ALIGN_SIZE;
+    const size_t arrayBytes = elementsPerChunk * elementSize;
+    const size_t alignedArrayBytes = ((arrayBytes + ALIGN_SIZE - 1) / ALIGN_SIZE) * ALIGN_SIZE;
+    const size_t totalBytes = alignedMaskBytes + NUM_VALUE_3 * alignedArrayBytes + ALIGN_SIZE * inputCount;
+    Shape tmpShape{static_cast<int64_t>(totalBytes)};
+    return std::make_shared<LogicalTensor>(function, DT_UINT8, tmpShape);
+}
+
+static void SetCompareTileAttributes(Operation& op, size_t inputCount, OpType operation, OutType mode)
+{
+    std::vector<bool> dimMap(inputCount, true);
+    op.SetAttr(OpAttributeKey::rowPad, dimMap);
+    op.SetAttribute(OP_ATTR_PREFIX + "cmp_operation", static_cast<int64_t>(operation));
+    op.SetAttribute(OP_ATTR_PREFIX + "cmp_mode", static_cast<int64_t>(mode));
+}
+
+static void EmitCompareTileOperation(Function& function, const Input& input1, const Input& input2,
+                                     const LogicalTensorPtr& result, const TileInfo& resultTileInfo, OpType operation,
+                                     OutType mode)
+{
+    auto inputTile1 = input1.tensor.GetStorage()->View(function, input1.tileInfo.shape, input1.tileInfo.offset);
+    auto inputTile2 = input2.tensor.GetStorage()->View(function, input2.tileInfo.shape, input2.tileInfo.offset);
+    auto resultTile = result->View(function, resultTileInfo.shape, resultTileInfo.offset);
+    const size_t elementSize = BytesOf(input1.tensor.GetDataType());
+    CHECK(VectorErrorCode::ERR_RUNTIME_LOGIC, elementSize != 0) << "Element size cannot be zero.";
+    const auto scratch = CreateCompareTileScratch(function, elementSize, NUM_VALUE_2);
+    auto& op = function.AddOperation(Opcode::OP_CMP, {inputTile1, inputTile2}, {resultTile, scratch});
+    SetCompareTileAttributes(op, NUM_VALUE_2, operation, mode);
+}
+
 void TiledCompareOperationImpl(Function& function, const TileShape& tileShape, size_t cur, Input& input1, Input& input2,
                                const LogicalTensorPtr& result, TileInfo& resultTileInfo, OpType operation, OutType mode)
 {
     if (cur == result->shape.size()) {
-        auto inputTile1 = input1.tensor.GetStorage()->View(function, input1.tileInfo.shape, input1.tileInfo.offset);
-        auto inputTile2 = input2.tensor.GetStorage()->View(function, input2.tileInfo.shape, input2.tileInfo.offset);
-        auto resultTile = result->View(function, resultTileInfo.shape, resultTileInfo.offset);
-
-        const int64_t COUNT_MODE_SIZE = 4096;
-        size_t element_size = BytesOf(input1.tensor.GetDataType());
-        CHECK(VectorErrorCode::ERR_RUNTIME_LOGIC, element_size != 0) << "Element size cannot be zero.";
-        int64_t elements_per_chunk = COUNT_MODE_SIZE / element_size;
-        int64_t vcmp_bits_size = (elements_per_chunk + NUM_VALUE_7) / NUM_VALUE_8;
-
-        const size_t ALIGN_SIZE = NUM_VALUE_32;
-
-        size_t vcmpBitResult_size = ((vcmp_bits_size + ALIGN_SIZE - 1) / ALIGN_SIZE) * ALIGN_SIZE;
-        size_t array_size = elements_per_chunk * element_size;
-        size_t aligned_array_size = ((array_size + ALIGN_SIZE - 1) / ALIGN_SIZE) * ALIGN_SIZE;
-
-        size_t total_bytes = vcmpBitResult_size + NUM_VALUE_3 * aligned_array_size + ALIGN_SIZE * NUM_VALUE_2;
-        std::vector<int64_t> tmp_shape({static_cast<int64_t>(total_bytes)});
-        auto tmp_tensor = std::make_shared<LogicalTensor>(function, DT_UINT8, tmp_shape);
-
-        auto& op = function.AddOperation(Opcode::OP_CMP, {inputTile1, inputTile2}, {resultTile, tmp_tensor});
-        std::vector<bool> dimMap({true, true});
-        op.SetAttr(OpAttributeKey::rowPad, dimMap);
-
-        op.SetAttribute(OP_ATTR_PREFIX + "cmp_operation", static_cast<int64_t>(operation));
-        op.SetAttribute(OP_ATTR_PREFIX + "cmp_mode", static_cast<int64_t>(mode));
+        EmitCompareTileOperation(function, input1, input2, result, resultTileInfo, operation, mode);
         return;
     }
 
-    auto& vecTile = tileShape.GetVecTile();
-    int64_t step = vecTile[cur];
-
-    if (mode == OutType::BIT && cur == result->shape.size() - 1) {
-        step = vecTile[cur] / NUM_VALUE_8;
-        if (step < 1)
-            step = 1;
-
-        int64_t actualInputStep = step * NUM_VALUE_8;
-
-        for (int i = 0; i < result->shape[cur]; i += step) {
-            resultTileInfo.offset[cur] = i;
-            resultTileInfo.shape[cur] = std::min(result->shape[cur] - i, step);
-
-            input1.tileInfo.offset[cur] = (i * NUM_VALUE_8) % input1.tensor.GetShape()[cur];
-            input1.tileInfo.shape[cur] = std::min(input1.tensor.GetShape()[cur] - input1.tileInfo.offset[cur],
-                                                  actualInputStep);
-            input2.tileInfo.offset[cur] = (i * NUM_VALUE_8) % input2.tensor.GetShape()[cur];
-            input2.tileInfo.shape[cur] = std::min(input2.tensor.GetShape()[cur] - input2.tileInfo.offset[cur],
-                                                  actualInputStep);
-
-            TiledCompareOperationImpl(function, tileShape, cur + 1, input1, input2, result, resultTileInfo, operation,
-                                      mode);
-        }
-    } else {
-        for (int i = 0; i < result->shape[cur]; i += step) {
-            resultTileInfo.offset[cur] = i;
-            resultTileInfo.shape[cur] = std::min(result->shape[cur] - i, step);
-
-            input1.tileInfo.offset[cur] = i % input1.tensor.GetShape()[cur];
-            input1.tileInfo.shape[cur] = std::min(input1.tensor.GetShape()[cur] - input1.tileInfo.offset[cur], step);
-
-            input2.tileInfo.offset[cur] = i % input2.tensor.GetShape()[cur];
-            input2.tileInfo.shape[cur] = std::min(input2.tensor.GetShape()[cur] - input2.tileInfo.offset[cur], step);
-
-            TiledCompareOperationImpl(function, tileShape, cur + 1, input1, input2, result, resultTileInfo, operation,
-                                      mode);
-        }
+    const auto steps = GetCompareTileSteps(tileShape.GetVecTile()[cur], cur, result->shape.size(), mode);
+    for (int i = 0; i < result->shape[cur]; i += steps.outputStep) {
+        resultTileInfo.offset[cur] = i;
+        resultTileInfo.shape[cur] = std::min(result->shape[cur] - i, steps.outputStep);
+        input1.tileInfo.offset[cur] = (i * steps.inputScale) % input1.tensor.GetShape()[cur];
+        input1.tileInfo.shape[cur] = std::min(input1.tensor.GetShape()[cur] - input1.tileInfo.offset[cur],
+                                              steps.inputStep);
+        input2.tileInfo.offset[cur] = (i * steps.inputScale) % input2.tensor.GetShape()[cur];
+        input2.tileInfo.shape[cur] = std::min(input2.tensor.GetShape()[cur] - input2.tileInfo.offset[cur],
+                                              steps.inputStep);
+        TiledCompareOperationImpl(function, tileShape, cur + 1, input1, input2, result, resultTileInfo, operation,
+                                  mode);
     }
 }
 
@@ -221,50 +221,37 @@ LogicalTensorPtr TensorCompareOperationScalar(Function& function, const Element&
     return TensorCompareOperationScalar(function, operand1, converted_value, operation, mode);
 }
 
+static void EmitScalarCompareTileOperation(Function& function, const Input& input, const Element& scalar,
+                                           const LogicalTensorPtr& result, const TileInfo& resultTileInfo,
+                                           OpType operation, OutType mode)
+{
+    auto inputTile = input.tensor.GetStorage()->View(function, input.tileInfo.shape, input.tileInfo.offset);
+    auto resultTile = result->View(function, resultTileInfo.shape, resultTileInfo.offset);
+    const size_t elementSize = BytesOf(input.tensor.GetDataType());
+    CHECK(VectorErrorCode::ERR_RUNTIME_LOGIC, elementSize != 0)
+        << "Scalar comparison tiling: Element size cannot be zero.";
+    const auto scratch = CreateCompareTileScratch(function, elementSize, 1);
+    auto& op = function.AddOperation(Opcode::OP_CMPS, {inputTile}, {resultTile, scratch});
+    SetCompareTileAttributes(op, 1, operation, mode);
+    op.SetAttribute(OpAttributeKey::scalar, scalar);
+}
+
 void TiledCmpsOperationImpl(Function& function, const TileShape& tileShape, size_t cur, Input& input,
                             const Element& scalar, const LogicalTensorPtr& result, TileInfo& resultTileInfo,
                             OpType operation, OutType mode)
 {
     if (cur == result->shape.size()) {
-        auto inputTile = input.tensor.GetStorage()->View(function, input.tileInfo.shape, input.tileInfo.offset);
-        auto resultTile = result->View(function, resultTileInfo.shape, resultTileInfo.offset);
-
-        const int64_t COUNT_MODE_SIZE = 4096;
-        size_t element_size = BytesOf(input.tensor.GetDataType());
-        CHECK(VectorErrorCode::ERR_RUNTIME_LOGIC, element_size != 0)
-            << "Scalar comparison tiling: Element size cannot be zero.";
-        int64_t elements_per_chunk = COUNT_MODE_SIZE / element_size;
-        int64_t vcmp_bits_size = (elements_per_chunk + NUM_VALUE_8 - 1) / NUM_VALUE_8;
-
-        const size_t ALIGN_SIZE = NUM_VALUE_32;
-
-        size_t vcmpBitResult_size = ((vcmp_bits_size + ALIGN_SIZE - 1) / ALIGN_SIZE) * ALIGN_SIZE;
-        size_t array_size = elements_per_chunk * element_size;
-        size_t aligned_array_size = ((array_size + ALIGN_SIZE - 1) / ALIGN_SIZE) * ALIGN_SIZE;
-
-        size_t total_bytes = vcmpBitResult_size + NUM_VALUE_3 * aligned_array_size + ALIGN_SIZE;
-        std::vector<int64_t> tmp_shape({static_cast<int64_t>(total_bytes)});
-        auto tmp_tensor = std::make_shared<LogicalTensor>(function, DT_UINT8, tmp_shape);
-
-        auto& op = function.AddOperation(Opcode::OP_CMPS, {inputTile}, {resultTile, tmp_tensor});
-        std::vector<bool> dimMap({true});
-        op.SetAttr(OpAttributeKey::rowPad, dimMap);
-
-        op.SetAttribute(OP_ATTR_PREFIX + "cmp_operation", static_cast<int64_t>(operation));
-        op.SetAttribute(OP_ATTR_PREFIX + "cmp_mode", static_cast<int64_t>(mode));
-        op.SetAttribute(OpAttributeKey::scalar, scalar);
+        EmitScalarCompareTileOperation(function, input, scalar, result, resultTileInfo, operation, mode);
         return;
     }
 
-    auto& vecTile = tileShape.GetVecTile();
-    int64_t inputScale = mode == OutType::BIT && cur == result->shape.size() - 1 ? NUM_VALUE_8 : 1;
-    int64_t step = inputScale == NUM_VALUE_8 ? std::max<int64_t>(vecTile[cur] / NUM_VALUE_8, 1) : vecTile[cur];
-    int64_t inputStep = step * inputScale;
-    for (int i = 0; i < result->shape[cur]; i += step) {
+    const auto steps = GetCompareTileSteps(tileShape.GetVecTile()[cur], cur, result->shape.size(), mode);
+    for (int i = 0; i < result->shape[cur]; i += steps.outputStep) {
         resultTileInfo.offset[cur] = i;
-        resultTileInfo.shape[cur] = std::min(result->shape[cur] - i, step);
-        input.tileInfo.offset[cur] = (i * inputScale) % input.tensor.GetShape()[cur];
-        input.tileInfo.shape[cur] = std::min(input.tensor.GetShape()[cur] - input.tileInfo.offset[cur], inputStep);
+        resultTileInfo.shape[cur] = std::min(result->shape[cur] - i, steps.outputStep);
+        input.tileInfo.offset[cur] = (static_cast<int64_t>(i) * steps.inputScale) % input.tensor.GetShape()[cur];
+        input.tileInfo.shape[cur] = std::min(input.tensor.GetShape()[cur] - input.tileInfo.offset[cur],
+                                             steps.inputStep);
         TiledCmpsOperationImpl(function, tileShape, cur + 1, input, scalar, result, resultTileInfo, operation, mode);
     }
 }

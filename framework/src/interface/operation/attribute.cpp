@@ -633,6 +633,14 @@ bool CopyOpAttribute::IsDynOffset(const std::vector<OpImmediate>& offset) const
     return false;
 }
 
+static void DeserializeOpImmediates(const Json& attrJson, size_t& despos, const Json& count,
+                                    std::vector<OpImmediate>& vec)
+{
+    for (size_t i = 0; i < count; i++) {
+        vec.push_back(OpImmediate::DeserializeFrom(attrJson, despos));
+    }
+}
+
 std::shared_ptr<CopyOpAttribute> CopyOpAttribute::DeserializeFrom(const Json& attrJson,
                                                                   [[maybe_unused]] Function* function)
 {
@@ -658,37 +666,21 @@ std::shared_ptr<CopyOpAttribute> CopyOpAttribute::DeserializeFrom(const Json& at
     if (isCopyOut) {
         auto from = attrJson[despos++];
         auto size = attrJson[despos++];
-        for (size_t i = 0; i < size; i++) {
-            offset.push_back(OpImmediate::DeserializeFrom(attrJson, despos));
-        }
-        for (size_t i = 0; i < size; i++) {
-            shape.push_back(OpImmediate::DeserializeFrom(attrJson, despos));
-        }
-        for (size_t i = 0; i < size; i++) {
-            rawShape.push_back(OpImmediate::DeserializeFrom(attrJson, despos));
-        }
+        DeserializeOpImmediates(attrJson, despos, size, offset);
+        DeserializeOpImmediates(attrJson, despos, size, shape);
+        DeserializeOpImmediates(attrJson, despos, size, rawShape);
         auto validShapeSize = attrJson[despos++];
-        for (size_t i = 0; i < validShapeSize; i++) {
-            dynValidShape.push_back(OpImmediate::DeserializeFrom(attrJson, despos));
-        };
+        DeserializeOpImmediates(attrJson, despos, validShapeSize, dynValidShape);
         result = std::make_shared<CopyOpAttribute>(static_cast<MemoryType>(from), offset, shape, rawShape,
                                                    dynValidShape);
     } else {
         auto to = attrJson[despos++];
         auto size = attrJson[despos++];
-        for (size_t i = 0; i < size; i++) {
-            offset.push_back(OpImmediate::DeserializeFrom(attrJson, despos));
-        }
-        for (size_t i = 0; i < size; i++) {
-            shape.push_back(OpImmediate::DeserializeFrom(attrJson, despos));
-        }
-        for (size_t i = 0; i < size; i++) {
-            rawShape.push_back(OpImmediate::DeserializeFrom(attrJson, despos));
-        }
+        DeserializeOpImmediates(attrJson, despos, size, offset);
+        DeserializeOpImmediates(attrJson, despos, size, shape);
+        DeserializeOpImmediates(attrJson, despos, size, rawShape);
         auto validShapeSize = attrJson[despos++];
-        for (size_t i = 0; i < validShapeSize; i++) {
-            dynValidShape.push_back(OpImmediate::DeserializeFrom(attrJson, despos));
-        }
+        DeserializeOpImmediates(attrJson, despos, validShapeSize, dynValidShape);
         result = std::make_shared<CopyOpAttribute>(offset, static_cast<MemoryType>(to), shape, rawShape, dynValidShape);
     }
     return result;

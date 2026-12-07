@@ -18,6 +18,8 @@
 namespace npu::tile_fwk {
 namespace {
 constexpr int64_t kBlockSize = 64;
+constexpr size_t kHiF4OutputCount = 3;
+constexpr size_t kHiF4MaxRank = 4;
 
 std::vector<int64_t> ExpShape(std::vector<int64_t> shape)
 {
@@ -74,7 +76,7 @@ void EmitTiles(Function& function, const TileShape& tileShape, const LogicalTens
 void QuantHiF4TileFunc(Function& function, const TileShape& tileShape, const std::vector<LogicalTensorPtr>& inputs,
                        const std::vector<LogicalTensorPtr>& outputs, const Operation& op)
 {
-    CHECK(VectorErrorCode::ERR_PARAM_INVALID, inputs.size() == 1 && outputs.size() == 3)
+    CHECK(VectorErrorCode::ERR_PARAM_INVALID, inputs.size() == 1 && outputs.size() == kHiF4OutputCount)
         << "QuantHiF4 expects one input and three outputs (dst, exp, scratch), current inputs: " << inputs.size()
         << ", current outputs: " << outputs.size();
     int64_t scaleAlg = 0;
@@ -98,7 +100,7 @@ std::tuple<Tensor, Tensor> QuantHiF4(const Tensor& input, DataType quantDtype, i
     CHECK(VectorErrorCode::ERR_PARAM_INVALID, input.Format() == TileOpFormat::TILEOP_ND)
         << "QuantHiF4 requires ND input, current format: " << std::to_string(input.Format());
     const auto& shape = input.GetShape();
-    CHECK(VectorErrorCode::ERR_PARAM_SHAPE_DIM_UNSUPPORTED, !shape.empty() && shape.size() <= 4)
+    CHECK(VectorErrorCode::ERR_PARAM_SHAPE_DIM_UNSUPPORTED, !shape.empty() && shape.size() <= kHiF4MaxRank)
         << "QuantHiF4 supports 1D to 4D input, current rank: " << shape.size();
     if (axis < 0) {
         axis += static_cast<int64_t>(shape.size());

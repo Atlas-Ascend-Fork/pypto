@@ -100,8 +100,8 @@ bool checkIsExceedUB(const std::vector<int64_t>& tileShape, const std::vector<in
     return isInGM;
 }
 
-void TiledSortInUb(Function& function, const LogicalTensorPtr& source, const LogicalTensorPtr& valueResult,
-                   const LogicalTensorPtr& indexResult, TileInfo& resultTileInfo, int axis, int descending)
+static std::shared_ptr<LogicalTensor> BitSortAndMergeInUb(Function& function, const LogicalTensorPtr& source, int axis,
+                                                          int descending)
 {
     // 每32个元素进行排序
     std::vector<int64_t> bitSortOutputShape = source->shape;
@@ -145,6 +145,13 @@ void TiledSortInUb(Function& function, const LogicalTensorPtr& source, const Log
     } else {
         tempTensor->UpdateDynValidShape({1, bitSortDynValidShape[axis]});
     }
+    return mrgSortOutputTensor;
+}
+
+void TiledSortInUb(Function& function, const LogicalTensorPtr& source, const LogicalTensorPtr& valueResult,
+                   const LogicalTensorPtr& indexResult, TileInfo& resultTileInfo, int axis, int descending)
+{
+    auto mrgSortOutputTensor = BitSortAndMergeInUb(function, source, axis, descending);
 
     // 提取value和index
     auto valueTile = valueResult->View(function, resultTileInfo.shape, resultTileInfo.offset);
@@ -163,30 +170,27 @@ void TiledSortInUb(Function& function, const LogicalTensorPtr& source, const Log
     return;
 }
 
-void TiledSortInGm(Function& function, const VecTile& vecTile, const Input& input, const LogicalTensorPtr& source,
-                   const LogicalTensorPtr& valueResult, const LogicalTensorPtr& indexResult, TileInfo& resultTileInfo,
-                   int axis, int descending)
+static void AssembleGmSortTile(Function& function, const LogicalTensorPtr& tile, const LogicalTensorPtr& result,
+                               const Offset& offset)
 {
-    std::vector<int64_t> vecTileAlign = vecTile.tile; // tile shape after align axis
-    vecTileAlign[axis] = (vecTileAlign[axis] + kBlockSize - 1) / kBlockSize * kBlockSize;
+    auto& assembleOp = function.AddOperation(config::GetContractOpcode(), {tile}, {result});
+    assembleOp.iOperand[0]->SetMemoryTypeOriginal(MemoryType::MEM_UB, true);
+    assembleOp.oOperand[0]->SetMemoryTypeBoth(MemoryType::MEM_DEVICE_DDR, true);
+    assembleOp.SetOpAttribute(std::make_shared<AssembleOpAttribute>(
+        MemoryType::MEM_UB, offset, std::vector<SymbolicScalar>(offset.begin(), offset.end()),
+        tile->GetDynValidShape()));
+}
 
+static void SortGmRuns(Function& function, const Input& input, const LogicalTensorPtr& source,
+                       const LogicalTensorPtr& sortOutputTensor, TileInfo& outputTileInfo, int64_t tileStep, int axis,
+                       int descending)
+{
     std::vector<int64_t> tileSourceShape = source->shape;
     std::vector<int64_t> tileSourceOffset(tileSourceShape.size(), 0);
     std::vector<int64_t> tileBitSortShape = source->shape;
 
-    // 创建一个2倍source的GM上的空间sortOutputTensor, 用于存储source排序后的结果
-    std::vector<int64_t> sortOutputShape = source->shape;
-    auto sortOutputValidShape = source->GetDynValidShape();
-    // 元素个数k和8对齐，extract中二维的vreduce才能正常转换，因为UB中32B对齐，k*4B和32B对齐，则k与8对齐
-    sortOutputShape[axis] = (sortOutputShape[axis] + kBlockFpNum - 1) / kBlockFpNum * kBlockFpNum * NUM_VALUE_2;
-    sortOutputValidShape[axis] = sortOutputValidShape[axis] * NUM_VALUE_2;
-    auto sortOutputTensor = std::make_shared<LogicalTensor>(function, source->Datatype(), sortOutputShape,
-                                                            sortOutputValidShape);
-    std::vector<int64_t> tileOutputShape = sortOutputShape;
-    std::vector<int64_t> tileOutputOffset(sortOutputShape.size(), 0);
-
-    for (int64_t i = 0; i < input.tensor.GetShape()[axis]; i += vecTileAlign[axis]) {
-        tileSourceShape[axis] = std::min(vecTileAlign[axis], source->shape[axis] - i);
+    for (int64_t i = 0; i < input.tensor.GetShape()[axis]; i += tileStep) {
+        tileSourceShape[axis] = std::min(tileStep, source->shape[axis] - i);
         tileSourceOffset[axis] = i;
         auto inputTile = source->View(function, tileSourceShape, tileSourceOffset);
         tileBitSortShape[axis] = (tileSourceShape[axis] + kBlockSize - 1) / kBlockSize * kBlockSize * NUM_VALUE_2;
@@ -194,8 +198,6 @@ void TiledSortInGm(Function& function, const VecTile& vecTile, const Input& inpu
         std::vector<int64_t> tmpShape = {1, tileBitSortShape[axis]};
         if (tileBitSortShape.size() == 1) {
             tmpShape = {tileBitSortShape[axis]};
-        } else {
-            tmpShape = {1, tileBitSortShape[axis]};
         }
         auto tempTensor = std::make_shared<LogicalTensor>(function, source->Datatype(), tmpShape);
         auto& bitSortOp = function.AddOperation(Opcode::OP_BITSORT, {inputTile}, {bitSortTile, tempTensor});
@@ -211,10 +213,10 @@ void TiledSortInGm(Function& function, const VecTile& vecTile, const Input& inpu
             tempTensor->UpdateDynValidShape({1, bitSortDynValidShape[axis]});
         }
 
-        tileOutputShape[axis] = (tileSourceShape[axis] + kBlockFpNum - 1) / kBlockFpNum * kBlockFpNum *
-                                NUM_VALUE_2; // UB 32B对齐，兼顾了DynMrgSort中的k向8对齐
-        tileOutputOffset[axis] = i * NUM_VALUE_2;
-        auto tmp = std::make_shared<LogicalTensor>(function, source->Datatype(), tileOutputShape);
+        outputTileInfo.shape[axis] = (tileSourceShape[axis] + kBlockFpNum - 1) / kBlockFpNum * kBlockFpNum *
+                                     NUM_VALUE_2; // UB 32B对齐，兼顾了DynMrgSort中的k向8对齐
+        outputTileInfo.offset[axis] = i * NUM_VALUE_2;
+        auto tmp = std::make_shared<LogicalTensor>(function, source->Datatype(), outputTileInfo.shape);
         auto& mrgSortOp = function.AddOperation(Opcode::OP_MRGSORT, {bitSortTile}, {tmp, tempTensor});
         mrgSortOp.SetAttribute(SORT_AXIS, axis);
         mrgSortOp.SetAttribute(SORT_KVALUE, static_cast<int>(tileSourceShape[axis]));
@@ -228,73 +230,82 @@ void TiledSortInGm(Function& function, const VecTile& vecTile, const Input& inpu
             tempTensor->UpdateDynValidShape({1, mrgSortDynValidShape[axis]});
         }
 
-        auto& assembleOp = function.AddOperation(config::GetContractOpcode(), {tmp}, {sortOutputTensor});
-        assembleOp.iOperand[0]->SetMemoryTypeOriginal(MemoryType::MEM_UB, true);
-        assembleOp.oOperand[0]->SetMemoryTypeBoth(MemoryType::MEM_DEVICE_DDR, true);
-        assembleOp.SetOpAttribute(std::make_shared<AssembleOpAttribute>(
-            MemoryType::MEM_UB, tileOutputOffset,
-            std::vector<SymbolicScalar>(tileOutputOffset.begin(), tileOutputOffset.end()), tmp->GetDynValidShape()));
+        AssembleGmSortTile(function, tmp, sortOutputTensor, outputTileInfo.offset);
     }
+}
 
-    vecTileAlign[axis] = vecTileAlign[axis] * NUM_VALUE_2;
-    int64_t tileNum = (sortOutputShape[axis] + vecTileAlign[axis] - 1) / vecTileAlign[axis]; // 计算有多少Tile块
+static void MergeGmSortTile(Function& function, const LogicalTensorPtr& roundInputTensor,
+                            const LogicalTensorPtr& roundOutputTensor, const TileInfo& outputTileInfo,
+                            std::vector<SymbolicScalar>& curValidShape,
+                            const std::vector<SymbolicScalar>& sortOutputValidShape, int axis, unsigned firstShape,
+                            DataType dtype)
+{
+    auto src = std::make_shared<LogicalTensor>(function, dtype, outputTileInfo.shape);
+    auto& viewOp = function.AddOperation(config::GetSliceOpcode(), {roundInputTensor}, {src});
+    curValidShape[axis] = std::max(
+        0, std::min(sortOutputValidShape[axis] - outputTileInfo.offset[axis], outputTileInfo.shape[axis]));
+    viewOp.SetOpAttribute(std::make_shared<ViewOpAttribute>(
+        outputTileInfo.offset, MemoryType::MEM_UB,
+        std::vector<SymbolicScalar>(outputTileInfo.offset.begin(), outputTileInfo.offset.end()), curValidShape));
+    src->UpdateDynValidShape(curValidShape);
 
-    int64_t roundNum = tileNum;
+    auto outputInUB = std::make_shared<LogicalTensor>(function, src->Datatype(), outputTileInfo.shape);
+    auto& twoTileMrgSortOp = function.AddOperation(Opcode::OP_TWOTILEMRGSORT, {src}, {outputInUB});
+    twoTileMrgSortOp.SetAttribute(SORT_FIRSTSHAPE, static_cast<int>(firstShape));
+    std::vector<SymbolicScalar> tileMrgSortDynValidShape(src->GetDynValidShape());
+    outputInUB->UpdateDynValidShape(tileMrgSortDynValidShape);
+
+    AssembleGmSortTile(function, outputInUB, roundOutputTensor, outputTileInfo.offset);
+}
+
+static LogicalTensorPtr MergeGmSortRuns(Function& function, const LogicalTensorPtr& sortOutputTensor,
+                                        const Shape& sortOutputShape,
+                                        const std::vector<SymbolicScalar>& sortOutputValidShape,
+                                        TileInfo& outputTileInfo, int64_t tileStep, int64_t tileNum, int axis,
+                                        DataType dtype)
+{
     std::queue<LogicalTensorPtr> q;
     q.push(sortOutputTensor);
-    bool flag = true; // 判断当前是偶数还是奇数阶段
-    for (int64_t round = 1; round <= roundNum; round++) {
+    bool mergeFromFirstTile = true;
+    for (int64_t round = 1; round <= tileNum; round++) {
         auto roundInputTensor = q.front();
         q.pop();
-        unsigned firstShape = vecTileAlign[axis];
-        auto roundOutputTensor = std::make_shared<LogicalTensor>(function, source->Datatype(), sortOutputShape,
+        unsigned firstShape = tileStep;
+        auto roundOutputTensor = std::make_shared<LogicalTensor>(function, dtype, sortOutputShape,
                                                                  sortOutputValidShape);
         std::vector<SymbolicScalar> curValidShape = sortOutputValidShape;
         for (int64_t i = 0; i < sortOutputShape[axis];) {
-            tileOutputOffset[axis] = i;
-            if (i + vecTileAlign[axis] >= sortOutputShape[axis]) { // 尾块
-                tileOutputShape[axis] = sortOutputShape[axis] - i;
-            } else if (!flag && i == 0) { // 奇数阶段的头块
-                tileOutputShape[axis] = vecTileAlign[axis];
+            outputTileInfo.offset[axis] = i;
+            if (i + tileStep >= sortOutputShape[axis]) { // 尾块
+                outputTileInfo.shape[axis] = sortOutputShape[axis] - i;
+            } else if (!mergeFromFirstTile && i == 0) { // 奇数阶段的头块
+                outputTileInfo.shape[axis] = tileStep;
             } else { // 两块
-                tileOutputShape[axis] = std::min(NUM_VALUE_2 * vecTileAlign[axis], sortOutputShape[axis] - i);
+                outputTileInfo.shape[axis] = std::min(NUM_VALUE_2 * tileStep, sortOutputShape[axis] - i);
             }
-            i += tileOutputShape[axis];
+            i += outputTileInfo.shape[axis];
 
-            auto src = std::make_shared<LogicalTensor>(function, source->Datatype(), tileOutputShape);
-            auto& viewOp = function.AddOperation(config::GetSliceOpcode(), {roundInputTensor}, {src});
-            curValidShape[axis] = std::max(
-                0, std::min(sortOutputValidShape[axis] - tileOutputOffset[axis], tileOutputShape[axis]));
-            viewOp.SetOpAttribute(std::make_shared<ViewOpAttribute>(
-                tileOutputOffset, MemoryType::MEM_UB,
-                std::vector<SymbolicScalar>(tileOutputOffset.begin(), tileOutputOffset.end()), curValidShape));
-            src->UpdateDynValidShape(curValidShape);
-
-            auto outputInUB = std::make_shared<LogicalTensor>(function, src->Datatype(), tileOutputShape);
-            auto& twoTileMrgSortOp = function.AddOperation(Opcode::OP_TWOTILEMRGSORT, {src}, {outputInUB});
-            twoTileMrgSortOp.SetAttribute(SORT_FIRSTSHAPE, static_cast<int>(firstShape));
-            std::vector<SymbolicScalar> tileMrgSortDynValidShape(src->GetDynValidShape());
-            outputInUB->UpdateDynValidShape(tileMrgSortDynValidShape);
-
-            auto& assembleOp = function.AddOperation(config::GetContractOpcode(), {outputInUB}, {roundOutputTensor});
-            assembleOp.iOperand[0]->SetMemoryTypeOriginal(MemoryType::MEM_UB, true);
-            assembleOp.oOperand[0]->SetMemoryTypeBoth(MemoryType::MEM_DEVICE_DDR, true);
-            assembleOp.SetOpAttribute(std::make_shared<AssembleOpAttribute>(
-                MemoryType::MEM_UB, tileOutputOffset,
-                std::vector<SymbolicScalar>(tileOutputOffset.begin(), tileOutputOffset.end()),
-                outputInUB->GetDynValidShape()));
+            MergeGmSortTile(function, roundInputTensor, roundOutputTensor, outputTileInfo, curValidShape,
+                            sortOutputValidShape, axis, firstShape, dtype);
         }
         q.push(roundOutputTensor);
-        flag = !flag;
+        mergeFromFirstTile = !mergeFromFirstTile;
     }
 
-    auto extractInputTensor = q.front();
-    q.pop();
-    for (int i = 0; i < sortOutputShape[axis]; i += vecTileAlign[axis]) {
-        tileOutputShape[axis] = std::min(vecTileAlign[axis], sortOutputShape[axis] - i);
-        tileOutputOffset[axis] = i;
-        auto src = extractInputTensor->View(function, tileOutputShape, tileOutputOffset);
-        resultTileInfo.shape[axis] = std::min(tileOutputShape[axis] / NUM_VALUE_2,
+    return q.front();
+}
+
+static void ExtractGmSortResults(Function& function, const LogicalTensorPtr& extractInputTensor,
+                                 const LogicalTensorPtr& source, const LogicalTensorPtr& valueResult,
+                                 const LogicalTensorPtr& indexResult, TileInfo& outputTileInfo,
+                                 TileInfo& resultTileInfo, int64_t tileStep, int64_t sortedLength, int axis,
+                                 int descending)
+{
+    for (int i = 0; i < sortedLength; i += tileStep) {
+        outputTileInfo.shape[axis] = std::min(tileStep, sortedLength - i);
+        outputTileInfo.offset[axis] = i;
+        auto src = extractInputTensor->View(function, outputTileInfo.shape, outputTileInfo.offset);
+        resultTileInfo.shape[axis] = std::min(outputTileInfo.shape[axis] / NUM_VALUE_2,
                                               source->shape[axis] - i / NUM_VALUE_2);
         resultTileInfo.offset[axis] = i / NUM_VALUE_2;
 
@@ -312,7 +323,32 @@ void TiledSortInGm(Function& function, const VecTile& vecTile, const Input& inpu
         indexOp.SetAttribute(EXTRACT_MASKMODE, 1);
         indexTile->UpdateDynValidShape(extractDynValidShape);
     }
-    return;
+}
+
+void TiledSortInGm(Function& function, const VecTile& vecTile, const Input& input, const LogicalTensorPtr& source,
+                   const LogicalTensorPtr& valueResult, const LogicalTensorPtr& indexResult, TileInfo& resultTileInfo,
+                   int axis, int descending)
+{
+    std::vector<int64_t> vecTileAlign = vecTile.tile; // tile shape after align axis
+    vecTileAlign[axis] = (vecTileAlign[axis] + kBlockSize - 1) / kBlockSize * kBlockSize;
+
+    // 创建一个2倍source的GM上的空间sortOutputTensor, 用于存储source排序后的结果
+    std::vector<int64_t> sortOutputShape = source->shape;
+    auto sortOutputValidShape = source->GetDynValidShape();
+    // 元素个数k和8对齐，extract中二维的vreduce才能正常转换，因为UB中32B对齐，k*4B和32B对齐，则k与8对齐
+    sortOutputShape[axis] = (sortOutputShape[axis] + kBlockFpNum - 1) / kBlockFpNum * kBlockFpNum * NUM_VALUE_2;
+    sortOutputValidShape[axis] = sortOutputValidShape[axis] * NUM_VALUE_2;
+    auto sortOutputTensor = std::make_shared<LogicalTensor>(function, source->Datatype(), sortOutputShape,
+                                                            sortOutputValidShape);
+    TileInfo outputTileInfo(sortOutputShape, Offset(sortOutputShape.size(), 0));
+
+    SortGmRuns(function, input, source, sortOutputTensor, outputTileInfo, vecTileAlign[axis], axis, descending);
+    vecTileAlign[axis] = vecTileAlign[axis] * NUM_VALUE_2;
+    int64_t tileNum = (sortOutputShape[axis] + vecTileAlign[axis] - 1) / vecTileAlign[axis];
+    auto merged = MergeGmSortRuns(function, sortOutputTensor, sortOutputShape, sortOutputValidShape, outputTileInfo,
+                                  vecTileAlign[axis], tileNum, axis, source->Datatype());
+    ExtractGmSortResults(function, merged, source, valueResult, indexResult, outputTileInfo, resultTileInfo,
+                         vecTileAlign[axis], sortOutputShape[axis], axis, descending);
 }
 
 void TiledSort(Function& function, const TileShape& tileShape, size_t cur, Input& input,

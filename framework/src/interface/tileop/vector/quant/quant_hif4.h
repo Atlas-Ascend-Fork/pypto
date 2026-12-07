@@ -13,6 +13,14 @@
 #include <type_traits>
 
 namespace hif4 {
+// One full batch spans 512 elements, and one full column part covers 128 elements.
+// Each scale slot covers two packed elements, so tails wider than two column parts
+// split their scales into low and high halves.
+constexpr unsigned BATCH_ELEMENTS = 512;
+constexpr unsigned COL_PART_ELEMENTS = 128;
+constexpr unsigned ELEMENTS_PER_SCALE = 2;
+constexpr unsigned SCALE_SPLIT_ELEMENTS = 256;
+
 // Arithmetic traverses the valid rows of one contiguous 2D tile linearly.
 struct VfPlan {
     unsigned rows, cols, computeCols, fullBatches, tailElements;
@@ -21,12 +29,13 @@ struct VfPlan {
         : rows(storage.elements / storage.cols),
           cols(validCols),
           computeCols(storage.cols),
-          fullBatches(storage.elements / 512),
-          tailElements(storage.elements % 512),
-          fullCols(storage.elements / 128),
-          tailCols(storage.elements % 128),
-          tailScaleLow(tailElements / 2 < 128 ? tailElements / 2 : 128),
-          tailScaleHigh(tailElements > 256 ? tailElements / 2 - 128 : 0)
+          fullBatches(storage.elements / BATCH_ELEMENTS),
+          tailElements(storage.elements % BATCH_ELEMENTS),
+          fullCols(storage.elements / COL_PART_ELEMENTS),
+          tailCols(storage.elements % COL_PART_ELEMENTS),
+          tailScaleLow(tailElements / ELEMENTS_PER_SCALE < COL_PART_ELEMENTS ? tailElements / ELEMENTS_PER_SCALE :
+                                                                               COL_PART_ELEMENTS),
+          tailScaleHigh(tailElements > SCALE_SPLIT_ELEMENTS ? tailElements / ELEMENTS_PER_SCALE - COL_PART_ELEMENTS : 0)
     {}
 };
 
@@ -59,16 +68,17 @@ __aicore__ inline __attribute__((always_inline)) void Max4Block(__ubuf__ bfloat1
                                                                 vector_u16 lane, vector_u16 absMask, vector_bool all,
                                                                 unsigned n = ELEMENTS)
 {
+    constexpr int HALF_BATCH_ELEMENTS = BATCH_ELEMENTS / 2;
     unsigned active = n / 4;
     auto mask = plt_b16(active, POST_UPDATE);
     vector_bf16 x0, x1, x2, x3, maximum;
-    if constexpr (ELEMENTS >= 256) {
+    if constexpr (ELEMENTS >= HALF_BATCH_ELEMENTS) {
         vlds(x0, x1, src, 0, DINTLV_B32);
         vand((vector_u16&)x0, (vector_u16&)x0, absMask, all);
         vand((vector_u16&)x1, (vector_u16&)x1, absMask, all);
         vmax(x0, x0, x1, all, MODE_ZEROING);
-        if constexpr (ELEMENTS == 512) {
-            vlds(x2, x3, src, 256, DINTLV_B32);
+        if constexpr (ELEMENTS == BATCH_ELEMENTS) {
+            vlds(x2, x3, src, HALF_BATCH_ELEMENTS, DINTLV_B32);
             vand((vector_u16&)x2, (vector_u16&)x2, absMask, all);
             vand((vector_u16&)x3, (vector_u16&)x3, absMask, all);
             vmax(x2, x2, x3, all, MODE_ZEROING);
@@ -77,7 +87,7 @@ __aicore__ inline __attribute__((always_inline)) void Max4Block(__ubuf__ bfloat1
             vdintlv(x0, x1, x0, x0);
         }
         vmax(maximum, x0, x1, mask, MODE_ZEROING);
-    } else if constexpr (ELEMENTS == 128) {
+    } else if constexpr (ELEMENTS == COL_PART_ELEMENTS) {
         vlds(x0, src, 0, NORM);
         vand((vector_u16&)x0, (vector_u16&)x0, absMask, all);
         vdintlv(x0, x1, x0, x0);
@@ -102,7 +112,7 @@ __aicore__ inline __attribute__((always_inline)) void Max4Block(__ubuf__ bfloat1
         vmax(x2, x2, x3, mask, MODE_ZEROING);
         vmax(maximum, maximum, x2, mask, MODE_ZEROING);
     }
-    if constexpr (ELEMENTS == 512 && FULL) {
+    if constexpr (ELEMENTS == BATCH_ELEMENTS && FULL) {
         vsts(maximum, dst, 0, NORM_B16, mask);
     } else {
         vector_align out;
@@ -354,26 +364,20 @@ __aicore__ inline void Run(__ubuf__ uint8_t* dst, __ubuf__ uint32_t* exp, __ubuf
     }
 }
 
-template <int ALG, bool PAD, unsigned MODE>
-__aicore__ inline void DispatchTail(__ubuf__ uint8_t* dst, __ubuf__ uint32_t* exp, __ubuf__ uint8_t* scratch,
-                                    __ubuf__ bfloat16_t* src, unsigned cols, unsigned expStride,
-                                    const ScratchLayout& storage)
+constexpr unsigned QUANT_GROUP_ELEMENTS = 64;
+
+// Instantiate the same kernel for each possible tail, in steps of one quantization group.
+template <int ALG, bool PAD, unsigned MODE, unsigned TAIL = 0>
+__aicore__ inline __attribute__((always_inline)) void DispatchTail(__ubuf__ uint8_t* dst, __ubuf__ uint32_t* exp,
+                                                                   __ubuf__ uint8_t* scratch, __ubuf__ bfloat16_t* src,
+                                                                   unsigned cols, unsigned expStride,
+                                                                   const ScratchLayout& storage)
 {
-#define HIF4_TAIL_CASE(N)                                                         \
-    case N:                                                                       \
-        Run<ALG, PAD, N, MODE>(dst, exp, scratch, src, cols, expStride, storage); \
-        break
-    switch (storage.elements % 512) {
-        HIF4_TAIL_CASE(0);
-        HIF4_TAIL_CASE(64);
-        HIF4_TAIL_CASE(128);
-        HIF4_TAIL_CASE(192);
-        HIF4_TAIL_CASE(256);
-        HIF4_TAIL_CASE(320);
-        HIF4_TAIL_CASE(384);
-        HIF4_TAIL_CASE(448);
+    if (storage.elements % BATCH_ELEMENTS == TAIL) {
+        Run<ALG, PAD, TAIL, MODE>(dst, exp, scratch, src, cols, expStride, storage);
+    } else if constexpr (TAIL + QUANT_GROUP_ELEMENTS < BATCH_ELEMENTS) {
+        DispatchTail<ALG, PAD, MODE, TAIL + QUANT_GROUP_ELEMENTS>(dst, exp, scratch, src, cols, expStride, storage);
     }
-#undef HIF4_TAIL_CASE
 }
 
 template <int ALG, bool PAD>

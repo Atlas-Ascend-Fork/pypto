@@ -204,6 +204,38 @@ bool CheckAlphaOverflow(Element alpha, DataType dtype)
     }
 }
 
+static void CheckAlphaValueRange(const Tensor& self, const Element& alpha)
+{
+    if (CheckAlphaOverflow(alpha, self.GetDataType())) {
+        double minValue = -std::numeric_limits<float>::max();
+        double maxValue = std::numeric_limits<float>::max();
+        switch (self.GetDataType()) {
+            case DT_INT8:
+                minValue = std::numeric_limits<int8_t>::min();
+                maxValue = std::numeric_limits<int8_t>::max();
+                break;
+            case DT_INT16:
+                minValue = std::numeric_limits<int16_t>::min();
+                maxValue = std::numeric_limits<int16_t>::max();
+                break;
+            case DT_INT32:
+                minValue = std::numeric_limits<int32_t>::min();
+                maxValue = std::numeric_limits<int32_t>::max();
+                break;
+            case DT_FP16:
+                minValue = -FP16_MAX;
+                maxValue = FP16_MAX;
+                break;
+            default:
+                break;
+        }
+        CHECK(VectorErrorCode::ERR_RUNTIME_LOGIC, false)
+            << std::setprecision(std::numeric_limits<double>::max_digits10) << "alpha must be finite and in ["
+            << minValue << ", " << maxValue << "] for type " << DataType2String(self.GetDataType()) << ", but got "
+            << alpha.Cast<double>();
+    }
+}
+
 void CheckIndexAddParamsInvalid(const Tensor& self, const Tensor& src, const Tensor& indices, const int axis,
                                 const Element& alpha, const Opcode& opCode)
 {
@@ -240,34 +272,7 @@ void CheckIndexAddParamsInvalid(const Tensor& self, const Tensor& src, const Ten
     CheckTensorDataType(indices.GetStorage(), indexSupportedTypes, "INDEXADD");
 
     // 检验 alpha 溢出
-    if (CheckAlphaOverflow(alpha, self.GetDataType())) {
-        double minValue = -std::numeric_limits<float>::max();
-        double maxValue = std::numeric_limits<float>::max();
-        switch (self.GetDataType()) {
-            case DT_INT8:
-                minValue = std::numeric_limits<int8_t>::min();
-                maxValue = std::numeric_limits<int8_t>::max();
-                break;
-            case DT_INT16:
-                minValue = std::numeric_limits<int16_t>::min();
-                maxValue = std::numeric_limits<int16_t>::max();
-                break;
-            case DT_INT32:
-                minValue = std::numeric_limits<int32_t>::min();
-                maxValue = std::numeric_limits<int32_t>::max();
-                break;
-            case DT_FP16:
-                minValue = -FP16_MAX;
-                maxValue = FP16_MAX;
-                break;
-            default:
-                break;
-        }
-        CHECK(VectorErrorCode::ERR_RUNTIME_LOGIC, false)
-            << std::setprecision(std::numeric_limits<double>::max_digits10) << "alpha must be finite and in ["
-            << minValue << ", " << maxValue << "] for type " << DataType2String(self.GetDataType()) << ", but got "
-            << alpha.Cast<double>();
-    }
+    CheckAlphaValueRange(self, alpha);
 }
 
 Tensor IndexAddUB(const Tensor& self, const Tensor& src, const Tensor& indices, int axis, const Element& alpha)

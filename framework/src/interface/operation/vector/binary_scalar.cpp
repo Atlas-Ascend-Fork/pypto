@@ -172,6 +172,70 @@ Tensor Pow(const Tensor& self, const Element& other, PrecisionType precisionType
     return result;
 }
 
+static LogicalTensorPtr CreateScalarTileScratch(Function& function, const TileShape& tileShape, Opcode opcode,
+                                                const LogicalTensorPtr& input, const Shape& resultShape,
+                                                bool useGcdSimt)
+{
+    switch (opcode) {
+        case Opcode::OP_BITWISEXORS:
+        case Opcode::OP_POWS: {
+            auto tmpShape = resultShape;
+            auto dtype = input->Datatype();
+            auto alignSize = BLOCK_SIZE / BytesOf(dtype);
+            tmpShape.back() = AlignUp(tmpShape.back(), alignSize);
+            return std::make_shared<LogicalTensor>(function, dtype, tmpShape);
+        }
+        case Opcode::OP_FLOORDIVS: {
+            auto dtype = input->Datatype();
+            auto tmpShape = GetFloorDivTmpShape(resultShape, dtype);
+            auto tmpType = dtype == DT_INT64 ? DT_INT64 : DT_FP32;
+            return std::make_shared<LogicalTensor>(function, tmpType, tmpShape);
+        }
+        case Opcode::OP_GCDS: {
+            if (useGcdSimt) {
+                return nullptr;
+            }
+            auto vecTile = tileShape.GetVecTile().tile;
+            int64_t tileW = vecTile.empty() ? 1 : vecTile.back();
+            int64_t tileH = vecTile.size() > 1 ? vecTile[vecTile.size() - NUM_VALUE_2] : 1;
+            int64_t tileFootprint = tileH * tileW;
+            int64_t maskCols = ((tileW + NUM_VALUE_7) / NUM_VALUE_8 + NUM_VALUE_31) / BLOCK_SIZE * BLOCK_SIZE;
+            int64_t intermediateBytes = NUM_VALUE_6 * tileFootprint * BytesOf(DT_INT32) +
+                                        NUM_VALUE_2 * tileFootprint * BytesOf(DT_FP32) +
+                                        NUM_VALUE_4 * tileH * maskCols + GCD_TSEL_TMP_BYTES;
+            Shape tmpShape(resultShape.size(), 1);
+            tmpShape.back() = intermediateBytes;
+            return std::make_shared<LogicalTensor>(function, DT_UINT8, tmpShape);
+        }
+        default:
+            return nullptr;
+    }
+}
+
+static void EmitScalarTileOperation(Function& function, const TileShape& tileShape, Opcode opcode,
+                                    const LogicalInput& input, const LogicalTensorPtr& result,
+                                    const TileInfo& resultTileInfo, const Element& value, bool reverseOperand,
+                                    int64_t precisionType)
+{
+    const bool useGcdSimt = opcode == Opcode::OP_GCDS && IsVectorOpSimtEnabled(Opcode::OP_GCDS);
+    auto inputTile1 = input.tensor->View(function, input.tileInfo.shape, input.tileInfo.offset);
+    auto resultTile = result->View(function, resultTileInfo.shape, resultTileInfo.offset);
+    auto scratch = CreateScalarTileScratch(function, tileShape, opcode, input.tensor, resultTile->shape, useGcdSimt);
+    auto outputs = scratch != nullptr ? LogicalTensors{resultTile, scratch} : LogicalTensors{resultTile};
+    auto& op = opcode == Opcode::OP_MAXS || opcode == Opcode::OP_MINS ?
+                   AddNanSmallOperation(function, opcode, {inputTile1}, std::move(outputs)) :
+                   function.AddOperation(opcode, {inputTile1}, outputs);
+    op.SetAttribute(OpAttributeKey::scalar, value);
+    op.SetAttribute(OP_ATTR_PREFIX + "reverseOperand", reverseOperand);
+    if (useGcdSimt) {
+        op.SetAttribute(OP_ATTR_PREFIX + "requires_simt", true);
+    }
+    // The scalar POW tile has a scratch output and does not carry precisionType.
+    if (opcode == Opcode::OP_DIVS || opcode == Opcode::OP_MODS) {
+        op.SetAttribute(OpAttributeKey::precisionType, precisionType);
+    }
+}
+
 template <BinaryOpType T>
 void TiledBinaryOperationScalar(Function& function, const TileShape& tileShape, size_t cur, LogicalInput& input1,
                                 Element& value, const LogicalTensorPtr& result, TileInfo& resultTileInfo,
@@ -179,58 +243,8 @@ void TiledBinaryOperationScalar(Function& function, const TileShape& tileShape, 
 {
     auto opNameCode = GetBinaryOpNameCode<T, true>();
     if (cur == input1.tensor->GetShape().size()) {
-        const bool useGcdSimt = opNameCode == Opcode::OP_GCDS && IsVectorOpSimtEnabled(Opcode::OP_GCDS);
-        auto inputTile1 = input1.tensor->View(function, input1.tileInfo.shape, input1.tileInfo.offset);
-        auto resultTile = result->View(function, resultTileInfo.shape, resultTileInfo.offset);
-        if (opNameCode == Opcode::OP_BITWISEXORS || opNameCode == Opcode::OP_POWS) {
-            std::vector<int64_t> tmpShape(resultTileInfo.shape);
-            auto alignSize = BLOCK_SIZE / BytesOf(input1.tensor->Datatype());
-            tmpShape[resultTileInfo.shape.size() - 1] = AlignUp(tmpShape[resultTileInfo.shape.size() - 1], alignSize);
-            auto tempTensor = std::make_shared<LogicalTensor>(function, input1.tensor->Datatype(), tmpShape);
-            auto& tmpOp = function.AddOperation(opNameCode, {inputTile1}, {resultTile, tempTensor});
-            tmpOp.SetAttribute(OpAttributeKey::scalar, value);
-            tmpOp.SetAttribute(OP_ATTR_PREFIX + "reverseOperand", reverseOperand);
-            return;
-        } else if (opNameCode == Opcode::OP_FLOORDIVS) {
-            auto alignSize = BLOCK_SIZE / BytesOf(input1.tensor->Datatype());
-            auto tmpShape = resultTileInfo.shape;
-            tmpShape.back() = AlignUp(tmpShape.back(), alignSize);
-            tmpShape.front() *= NUM_VALUE_6;
-            auto tmpType = input1.tensor->Datatype() == DT_INT64 ? DT_INT64 : DT_FP32;
-            auto tempTensor = std::make_shared<LogicalTensor>(function, tmpType, tmpShape);
-            auto& tmpOp = function.AddOperation(opNameCode, {inputTile1}, {resultTile, tempTensor});
-            tmpOp.SetAttribute(OpAttributeKey::scalar, value);
-            tmpOp.SetAttribute(OP_ATTR_PREFIX + "reverseOperand", reverseOperand);
-            return;
-        } else if (opNameCode == Opcode::OP_GCDS && !useGcdSimt) {
-            auto vecTile = tileShape.GetVecTile().tile;
-            int64_t tileW = vecTile.empty() ? 1 : vecTile.back();
-            int64_t tileH = vecTile.size() > 1 ? vecTile[vecTile.size() - NUM_VALUE_2] : 1;
-            int64_t tileFootprint = tileH * tileW;
-            int64_t maskCols = ((tileW + NUM_VALUE_7) / NUM_VALUE_8 + NUM_VALUE_31) / BLOCK_SIZE * BLOCK_SIZE;
-            int64_t intermediateBytes = (NUM_VALUE_6 * tileFootprint * BytesOf(DT_INT32)) +
-                                        (NUM_VALUE_2 * tileFootprint * BytesOf(DT_FP32)) +
-                                        NUM_VALUE_4 * tileH * maskCols + GCD_TSEL_TMP_BYTES;
-            Shape tempShape(resultTile->shape.size(), 1);
-            tempShape[tempShape.size() - 1] = intermediateBytes;
-            auto tempTensor = std::make_shared<LogicalTensor>(function, DT_UINT8, tempShape);
-            auto& tmpOp = function.AddOperation(opNameCode, {inputTile1}, {resultTile, tempTensor});
-            tmpOp.SetAttribute(OpAttributeKey::scalar, value);
-            tmpOp.SetAttribute(OP_ATTR_PREFIX + "reverseOperand", reverseOperand);
-            return;
-        }
-        // 确认接口
-        auto& op = T == BinaryOpType::MAX || T == BinaryOpType::MIN ?
-                       AddNanSmallOperation(function, opNameCode, {inputTile1}, {resultTile}) :
-                       function.AddOperation(opNameCode, {inputTile1}, {resultTile});
-        op.SetAttribute(OpAttributeKey::scalar, value);
-        op.SetAttribute(OP_ATTR_PREFIX + "reverseOperand", reverseOperand);
-        if (useGcdSimt) {
-            op.SetAttribute(OP_ATTR_PREFIX + "requires_simt", true);
-        }
-        if constexpr (T == BinaryOpType::DIV || T == BinaryOpType::MOD || T == BinaryOpType::POW) {
-            op.SetAttribute(OpAttributeKey::precisionType, precisionType);
-        }
+        EmitScalarTileOperation(function, tileShape, opNameCode, input1, result, resultTileInfo, value, reverseOperand,
+                                precisionType);
         return;
     }
     auto& vecTile = tileShape.GetVecTile();

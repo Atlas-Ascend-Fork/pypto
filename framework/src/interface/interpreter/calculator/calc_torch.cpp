@@ -900,16 +900,36 @@ DEFINE_BINARY_S_OPS(BitwiseAndS, bitwise_and_out)
 DEFINE_BINARY_S_OPS(BitwiseOrS, bitwise_or_out)
 DEFINE_BINARY_S_OPS(BitwiseXorS, bitwise_xor_out)
 
+static torch::Tensor SafeFloorDivisor(const torch::Tensor& dividend, const torch::Tensor& divisor)
+{
+    int64_t minimum;
+    switch (dividend.scalar_type()) {
+        case torch::kInt32:
+            minimum = std::numeric_limits<int32_t>::min();
+            break;
+        case torch::kInt64:
+            minimum = std::numeric_limits<int64_t>::min();
+            break;
+        default:
+            return divisor;
+    }
+    // Dividing INT_MIN by 1 produces the wrapped quotient without CPU overflow.
+    auto overflow = (dividend == minimum) & (divisor == -1);
+    return torch::where(overflow, torch::ones_like(divisor), divisor);
+}
+
 static void FloorDivS(const TensorData& out, const TensorData& self, const Element& scalar, bool reverse)
 {
     auto tout = From(out);
     auto tself = From(self);
-    auto tscalar = torch::full({}, From(scalar), tself.second.options());
+    auto result = out.dtype == DT_UINT8 ? tout.second.view(torch::kUInt8) : tout.second;
+    auto input = self.dtype == DT_UINT8 ? tself.second.view(torch::kUInt8) : tself.second;
+    auto tscalar = torch::full({}, From(scalar), input.options());
     if (reverse) {
-        torch::full_out(tout.second, out.shape, From(scalar));
-        torch::floor_divide_out(tout.second, tout.second, tself.second);
+        torch::full_out(result, out.shape, From(scalar));
+        torch::floor_divide_out(result, result, SafeFloorDivisor(result, input));
     } else {
-        torch::floor_divide_out(tout.second, tself.second, tscalar);
+        torch::floor_divide_out(result, input, SafeFloorDivisor(input, tscalar));
     }
     ToOperand(tout.second, tout.first, out.dtype);
 }
@@ -1099,7 +1119,18 @@ static void PReLU(const TensorData& out, const TensorData& self, const TensorDat
 DEFINE_BINARY_OPS(Remainder, remainder_out)
 DEFINE_BINARY_OPS(Gcd, gcd_out)
 DEFINE_BINARY_OPS(Pow, pow_out)
-DEFINE_BINARY_OPS(FloorDiv, floor_divide_out)
+
+static void FloorDiv(const TensorData& out, const TensorData& self, const TensorData& other)
+{
+    auto tout = From(out);
+    auto tself = From(self);
+    auto tother = From(other);
+    auto result = out.dtype == DT_UINT8 ? tout.second.view(torch::kUInt8) : tout.second;
+    auto dividend = self.dtype == DT_UINT8 ? tself.second.view(torch::kUInt8) : tself.second;
+    auto divisor = other.dtype == DT_UINT8 ? tother.second.view(torch::kUInt8) : tother.second;
+    torch::floor_divide_out(result, dividend, SafeFloorDivisor(dividend, divisor));
+    ToOperand(tout.second, tout.first, out.dtype);
+}
 
 namespace {
 
@@ -1180,6 +1211,9 @@ static void DivMod(const TensorData& quotient, const TensorData& remainder, cons
     auto divisor = ZeroExtendIntegerToInt64(tother.second, self.dtype);
     auto zeroDivisor = (divisor == 0);
     auto safeDivisor = torch::where(zeroDivisor, torch::ones_like(divisor), divisor);
+    if (self.dtype == DT_INT64) {
+        safeDivisor = SafeFloorDivisor(dividend, safeDivisor);
+    }
     auto quotientValue = torch::floor_divide(dividend, safeDivisor);
     auto remainderValue = dividend - quotientValue * safeDivisor;
     quotientValue = torch::where(zeroDivisor, torch::zeros_like(quotientValue), quotientValue);

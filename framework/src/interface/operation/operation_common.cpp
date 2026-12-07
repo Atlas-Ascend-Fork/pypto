@@ -498,8 +498,12 @@ Operation& AddNanReduceOperation(Function& function, const std::string& name, Lo
     const auto bytes = NanReduceScratchBytes(shape, dtype, axis, arg);
     auto scratch = MakeNanScratch(function, shape.size(), bytes);
     // Replace the original native scratch, rather than allocating both.
-    CHECK(VectorErrorCode::ERR_PARAM_INVALID, outputs.size() == (arg ? 2U : 1U))
-        << "NaN reduction expects " << (arg ? 2 : 1) << " outputs, but got " << outputs.size();
+    // NaN reduction emits one output, or two when arg tracking adds the index output.
+    constexpr size_t kNanReduceOutputs = 1;
+    constexpr size_t kNanArgReduceOutputs = 2;
+    const size_t expectedOutputs = arg ? kNanArgReduceOutputs : kNanReduceOutputs;
+    CHECK(VectorErrorCode::ERR_PARAM_INVALID, outputs.size() == expectedOutputs)
+        << "NaN reduction expects " << expectedOutputs << " outputs, but got " << outputs.size();
     outputs.push_back(scratch);
     auto& result = function.AddOperation(code, inputs, outputs);
     result.SetAttribute(OP_ATTR_PREFIX + "nan_tile", true);

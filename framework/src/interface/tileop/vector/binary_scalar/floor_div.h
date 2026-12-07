@@ -116,14 +116,13 @@ TILEOP void FloorDivSV220Int32Compute(DstTile& dstTile, SrcTile& src0Tile, Scala
 
         // Step 6: final +/-1 correction. A valid floor-div remainder must satisfy
         // 0 <= r2 * sign(x2) < abs(x2).
-        auto absSrc1 = divisor;
         if (divisor < 0) {
             pto::TMULS(tmp0I32Tile, tmp0I32Tile, -1); // r2_adj = -r2
             SyncV();
-            absSrc1 = -divisor;
         }
 
-        pto::TADDS(tmp3I32Tile, tmp0I32Tile, -absSrc1); // diff = r2_adj - abs(x2)
+        const int32_t negativeAbsDivisor = divisor > 0 ? -divisor : divisor;
+        pto::TADDS(tmp3I32Tile, tmp0I32Tile, negativeAbsDivisor); // diff = r2_adj - abs(x2)
         SyncV();
 
         // Build tensor constants and use TSEL instead of TSELS to avoid the A2/A3
@@ -131,24 +130,23 @@ TILEOP void FloorDivSV220Int32Compute(DstTile& dstTile, SrcTile& src0Tile, Scala
         pto::TSUB(tmp4I32Tile, tmp0I32Tile, tmp0I32Tile); // zero
         SyncV();
 
-        // If r2_adj < 0, q_corrected is too large: final_corr = -1; otherwise 0.
-        pto::TCVT(tmp2Fp32Tile, tmp0I32Tile, pto::RoundMode::CAST_NONE, pto::SaturationMode::OFF);
-        SyncV();
-        pto::TCMPS(tmp1MaskTile, tmp2Fp32Tile, 0.0f, pto::CmpMode::LT);
-        SyncV();
-        pto::TADDS(tmp2I32Tile, tmp4I32Tile, -1);
-        SyncV();
-        pto::TSEL(tmp0I32Tile, tmp1MaskTile, tmp2I32Tile, tmp4I32Tile, tmp5I32Tile);
-        SyncV();
-
-        // If diff >= 0, q_corrected is too small: final_corr = 1.
+        // Apply the negative remainder correction last because diff can wrap when r2_adj < 0.
         pto::TCVT(tmp2Fp32Tile, tmp3I32Tile, pto::RoundMode::CAST_NONE, pto::SaturationMode::OFF);
         SyncV();
         pto::TCMPS(tmp1MaskTile, tmp2Fp32Tile, 0.0f, pto::CmpMode::GE);
         SyncV();
         pto::TADDS(tmp2I32Tile, tmp4I32Tile, 1);
         SyncV();
-        pto::TSEL(tmp0I32Tile, tmp1MaskTile, tmp2I32Tile, tmp0I32Tile, tmp5I32Tile);
+        pto::TSEL(tmp3I32Tile, tmp1MaskTile, tmp2I32Tile, tmp4I32Tile, tmp5I32Tile);
+        SyncV();
+
+        pto::TCVT(tmp2Fp32Tile, tmp0I32Tile, pto::RoundMode::CAST_NONE, pto::SaturationMode::OFF);
+        SyncV();
+        pto::TCMPS(tmp1MaskTile, tmp2Fp32Tile, 0.0f, pto::CmpMode::LT);
+        SyncV();
+        pto::TADDS(tmp2I32Tile, tmp4I32Tile, -1);
+        SyncV();
+        pto::TSEL(tmp0I32Tile, tmp1MaskTile, tmp2I32Tile, tmp3I32Tile, tmp5I32Tile);
         SyncV();
 
         // res = q_corrected + final_corr
@@ -169,21 +167,81 @@ TILEOP void FloorDivSV220Int8Compute(DstTile& dstTile, SrcTile& src0Tile, Scalar
         using Fp32TileDefine = pto::Tile<pto::TileType::Vec, float, tileH, tileW, pto::BLayout::RowMajor, -1, -1>;
         HalfTileDefine tmp0Tile(dstShape3, dstShape4);
         Fp32TileDefine tmp1Tile(dstShape3, dstShape4);
+        Fp32TileDefine quotientTile(dstShape3, dstShape4);
+        // The in-place reciprocal multiply can undershoot exact integer quotients.
         pto::TASSIGN(tmp0Tile, FloorDivTmpAddr(tmp, dstOffset, tileShapeSize, 0, sizeof(float)));
         pto::TASSIGN(tmp1Tile, FloorDivTmpAddr(tmp, dstOffset, tileShapeSize, 1, sizeof(float)));
+        pto::TASSIGN(quotientTile, FloorDivTmpAddr(tmp, dstOffset, tileShapeSize, 2, sizeof(float)));
         pto::TCVT(tmp0Tile, src0Tile, pto::RoundMode::CAST_NONE);
         SyncV();
         pto::TCVT(tmp1Tile, tmp0Tile, pto::RoundMode::CAST_NONE);
         SyncV();
-        pto::TDIVS<pto::DivAlgorithm::HIGH_PRECISION>(tmp1Tile, tmp1Tile, static_cast<float>(src1));
+        pto::TDIVS<pto::DivAlgorithm::HIGH_PRECISION>(quotientTile, tmp1Tile, static_cast<float>(src1));
         SyncV();
-        pto::TCVT(tmp0Tile, tmp1Tile, pto::RoundMode::CAST_FLOOR);
+        pto::TCVT(tmp0Tile, quotientTile, pto::RoundMode::CAST_FLOOR);
         SyncV();
+        if constexpr (std::is_same_v<typename T0::Type, int8_t>) {
+            if (src1 == -1) {
+                WrapInt8FloorDivOverflow<tileH, tileW>(tmp0Tile, tmp, dstOffset, tileShapeSize);
+            }
+        }
         pto::TCVT(dstTile, tmp0Tile, pto::RoundMode::CAST_FLOOR, pto::SaturationMode::ON);
         SyncV();
     }
 }
 #else
+template <auto tileH, auto tileW, typename DstTile, typename SrcTile, typename TmpTensor>
+TILEOP void FloorDivSWideIntegerCompute(DstTile& dst, SrcTile& dividend, typename DstTile::DType divisor, TmpTensor tmp,
+                                        size_t offset, size_t planeSize, size_t rows, size_t cols)
+{
+    using IntType = typename DstTile::DType;
+    constexpr bool isInt64 = std::is_same_v<IntType, int64_t>;
+    constexpr IntType negativeDividend = isInt64 ? INT64_NEGATIVE_DIVIDEND_ZERO_DIVISOR_RESULT :
+                                                   INT32_NEGATIVE_DIVIDEND_ZERO_DIVISOR_RESULT;
+    constexpr IntType nonnegativeDividend = isInt64 ? INT64_NONNEGATIVE_DIVIDEND_ZERO_DIVISOR_RESULT :
+                                                      INT32_NONNEGATIVE_DIVIDEND_ZERO_DIVISOR_RESULT;
+    constexpr size_t remainderMaskPlane = isInt64 ? 3 : 1;
+    using DataTile = pto::Tile<pto::TileType::Vec, IntType, tileH, tileW, pto::BLayout::RowMajor, -1, -1>;
+    using MaskTile = pto::Tile<pto::TileType::Vec, uint8_t, tileH, sizeof(IntType) * tileW, pto::BLayout::RowMajor, -1,
+                               -1>;
+    DataTile remainder(rows, cols);
+    DataTile adjustedQuotient(rows, cols);
+    MaskTile signMask(rows, cols);
+    MaskTile remainderMask(rows, cols);
+    pto::TASSIGN(remainder, FloorDivTmpAddr(tmp, offset, planeSize, 0, sizeof(IntType)));
+    pto::TASSIGN(adjustedQuotient, FloorDivTmpAddr(tmp, offset, planeSize, 1, sizeof(IntType)));
+    pto::TASSIGN(signMask, FloorDivTmpAddr(tmp, offset, planeSize, 2, sizeof(IntType)));
+    pto::TASSIGN(remainderMask, FloorDivTmpAddr(tmp, offset, planeSize, remainderMaskPlane, sizeof(IntType)));
+
+    if (divisor == 0) {
+        pto::TCMPS(signMask, dividend, 0, pto::CmpMode::LT);
+        pto::TSELS(dst, signMask, dst, remainder, negativeDividend);
+        pto::TCMPS(signMask, dividend, 0, pto::CmpMode::GE);
+        pto::TSELS(dst, signMask, dst, remainder, nonnegativeDividend);
+        return;
+    }
+    if (divisor == -1) {
+        // Integer tile multiplication keeps the low bits for INT_MIN * -1.
+        pto::TMULS(dst, dividend, static_cast<IntType>(-1));
+        return;
+    }
+    if constexpr (isInt64) {
+        if (divisor == std::numeric_limits<IntType>::min()) {
+            FloorDivByInt64Min(dst, dividend, signMask, remainderMask, remainder);
+            return;
+        }
+    }
+
+    pto::TCMPS(signMask, dividend, 0, divisor < 0 ? pto::CmpMode::GE : pto::CmpMode::LT);
+    pto::TDIVS(dst, dividend, divisor);
+    pto::TMULS(remainder, dst, divisor);
+    pto::TSUB(remainder, dividend, remainder);
+    pto::TCMPS(remainderMask, remainder, 0, pto::CmpMode::NE);
+    pto::TAND(signMask, signMask, remainderMask);
+    pto::TADDS(adjustedQuotient, dst, -1);
+    pto::TSEL(dst, signMask, adjustedQuotient, dst, remainder);
+}
+
 template <typename T0, typename Scalar, typename T2, typename DstTile, typename SrcTile, typename Offset,
           typename Shape>
 TILEOP void FloorDivSLegacyIntegerCompute(DstTile& dstTile, SrcTile& src0Tile, Scalar src1, T2 tmp, Offset dstOffset,
@@ -213,69 +271,13 @@ TILEOP void FloorDivSLegacyIntegerCompute(DstTile& dstTile, SrcTile& src0Tile, S
             pto::TDIVS<pto::DivAlgorithm::HIGH_PRECISION>(tmp0Tile, tmp0Tile,
                                                           static_cast<half>(static_cast<float>(src1)));
         }
+        if (src1 == -1) {
+            WrapInt8FloorDivOverflow<tileH, tileW>(tmp0Tile, tmp, dstOffset, tileShapeSize);
+        }
         pto::TCVT(dstTile, tmp0Tile, pto::RoundMode::CAST_FLOOR);
-    } else if constexpr (std::is_same_v<typename T0::Type, int32_t>) {
-        using Int32TileDefine = pto::Tile<pto::TileType::Vec, int32_t, tileH, tileW, pto::BLayout::RowMajor, -1, -1>;
-        using MaskTileDefine = pto::Tile<pto::TileType::Vec, uint8_t, tileH, 4 * tileW, pto::BLayout::RowMajor, -1, -1>;
-        Int32TileDefine tmp0DataTile(dstShape3, dstShape4);
-        Int32TileDefine tmp1DataTile(dstShape3, dstShape4);
-        MaskTileDefine tmp2MaskTile(dstShape3, dstShape4);
-        MaskTileDefine tmp3MaskTile(dstShape3, dstShape4);
-        pto::TASSIGN(tmp0DataTile, FloorDivTmpAddr(tmp, dstOffset, tileShapeSize, 0, sizeof(float)));
-        pto::TASSIGN(tmp1DataTile, FloorDivTmpAddr(tmp, dstOffset, tileShapeSize, 1, sizeof(float)));
-        pto::TASSIGN(tmp2MaskTile, FloorDivTmpAddr(tmp, dstOffset, tileShapeSize, 2, sizeof(float)));
-        pto::TASSIGN(tmp3MaskTile, FloorDivTmpAddr(tmp, dstOffset, tileShapeSize, 1, sizeof(float)));
-
-        if (src1 == 0) {
-            pto::TCMPS(tmp2MaskTile, src0Tile, 0, pto::CmpMode::LT);
-            pto::TSELS(dstTile, tmp2MaskTile, dstTile, tmp0DataTile, INT32_NEGATIVE_DIVIDEND_ZERO_DIVISOR_RESULT);
-            pto::TCMPS(tmp2MaskTile, src0Tile, 0, pto::CmpMode::GE);
-            pto::TSELS(dstTile, tmp2MaskTile, dstTile, tmp0DataTile, INT32_NONNEGATIVE_DIVIDEND_ZERO_DIVISOR_RESULT);
-        } else {
-            if (src1 < 0) {
-                pto::TCMPS(tmp2MaskTile, src0Tile, 0, pto::CmpMode::GE);
-            } else {
-                pto::TCMPS(tmp2MaskTile, src0Tile, 0, pto::CmpMode::LT);
-            }
-            pto::TDIVS(dstTile, src0Tile, static_cast<int32_t>(src1));
-            pto::TMULS(tmp0DataTile, dstTile, static_cast<int32_t>(src1));
-            pto::TSUB(tmp0DataTile, src0Tile, tmp0DataTile);
-            pto::TCMPS(tmp3MaskTile, tmp0DataTile, 0, pto::CmpMode::NE);
-            pto::TAND(tmp2MaskTile, tmp2MaskTile, tmp3MaskTile);
-            pto::TADDS(tmp1DataTile, dstTile, -1);
-            pto::TSEL(dstTile, tmp2MaskTile, tmp1DataTile, dstTile, tmp0DataTile);
-        }
-    } else if constexpr (std::is_same_v<typename T0::Type, int64_t>) {
-        using Int64TileDefine = pto::Tile<pto::TileType::Vec, int64_t, tileH, tileW, pto::BLayout::RowMajor, -1, -1>;
-        using MaskTileDefine = pto::Tile<pto::TileType::Vec, uint8_t, tileH, 8 * tileW, pto::BLayout::RowMajor, -1, -1>;
-        Int64TileDefine tmp0DataTile(dstShape3, dstShape4);
-        Int64TileDefine tmp1DataTile(dstShape3, dstShape4);
-        MaskTileDefine tmp2MaskTile(dstShape3, dstShape4);
-        MaskTileDefine tmp3MaskTile(dstShape3, dstShape4);
-        pto::TASSIGN(tmp0DataTile, FloorDivTmpAddr(tmp, dstOffset, tileShapeSize, 0, sizeof(int64_t)));
-        pto::TASSIGN(tmp1DataTile, FloorDivTmpAddr(tmp, dstOffset, tileShapeSize, 1, sizeof(int64_t)));
-        pto::TASSIGN(tmp2MaskTile, FloorDivTmpAddr(tmp, dstOffset, tileShapeSize, 2, sizeof(int64_t)));
-        pto::TASSIGN(tmp3MaskTile, FloorDivTmpAddr(tmp, dstOffset, tileShapeSize, 3, sizeof(int64_t)));
-
-        if (src1 == 0) {
-            pto::TCMPS(tmp2MaskTile, src0Tile, 0, pto::CmpMode::LT);
-            pto::TSELS(dstTile, tmp2MaskTile, dstTile, tmp0DataTile, INT64_NEGATIVE_DIVIDEND_ZERO_DIVISOR_RESULT);
-            pto::TCMPS(tmp2MaskTile, src0Tile, 0, pto::CmpMode::GE);
-            pto::TSELS(dstTile, tmp2MaskTile, dstTile, tmp0DataTile, INT64_NONNEGATIVE_DIVIDEND_ZERO_DIVISOR_RESULT);
-        } else {
-            if (src1 < 0) {
-                pto::TCMPS(tmp2MaskTile, src0Tile, 0, pto::CmpMode::GE);
-            } else {
-                pto::TCMPS(tmp2MaskTile, src0Tile, 0, pto::CmpMode::LT);
-            }
-            pto::TDIVS(dstTile, src0Tile, static_cast<int64_t>(src1));
-            pto::TMULS(tmp0DataTile, dstTile, static_cast<int64_t>(src1));
-            pto::TSUB(tmp0DataTile, src0Tile, tmp0DataTile);
-            pto::TCMPS(tmp3MaskTile, tmp0DataTile, 0, pto::CmpMode::NE);
-            pto::TAND(tmp2MaskTile, tmp2MaskTile, tmp3MaskTile);
-            pto::TADDS(tmp1DataTile, dstTile, -1);
-            pto::TSEL(dstTile, tmp2MaskTile, tmp1DataTile, dstTile, tmp0DataTile);
-        }
+    } else if constexpr (std::is_same_v<typename T0::Type, int32_t> || std::is_same_v<typename T0::Type, int64_t>) {
+        FloorDivSWideIntegerCompute<tileH, tileW>(dstTile, src0Tile, static_cast<typename T0::Type>(src1), tmp,
+                                                  dstOffset, tileShapeSize, dstShape3, dstShape4);
     }
 }
 #endif

@@ -52,7 +52,7 @@ TILEOP void TFillPad(DstTensor dst, SrcTensor src)
     constexpr auto srcTileH = TileOp::GetTensorTileShapeDim<SrcTensor, DIM_4TH, MAX_DIMS>();
     constexpr auto srcTileW = TileOp::GetTensorTileShapeDim<SrcTensor, DIM_5TH, MAX_DIMS>();
     constexpr size_t PAD_TILE_INNER_SIZE = 512;
-    constexpr size_t blockElements = 32 / sizeof(DstDtype);
+    constexpr size_t blockElements = TileOp::BLOCK_SIZE / sizeof(DstDtype);
     constexpr size_t rowTileW = (dstCols + blockElements - 1) / blockElements * blockElements;
     using DstTileType = pto::Tile<pto::TileType::Vec, DstDtype, dstTileH, dstTileW, pto::BLayout::RowMajor, -1, -1,
                                   pto::SLayout::NoneBox, PAD_TILE_INNER_SIZE, padValue>;

@@ -441,7 +441,8 @@ TILEOP void DivModV220Uint16Compute(DstTile qTile, DstTile rTile, Src0Tile src0I
     pto::TCMPS(zeroMask, src1Fp32, 0.0f, pto::CmpMode::EQ);
     SyncV();
 
-    // qSentinel = 0xFFFF; safeA = zero ? 0xFFFF : a; safeB = zero ? 1 : b
+    // Zero-divisor guard: safeA is 0xFFFF and safeB is 1 when the divisor is zero, so
+    // the quotient lands on the 0xFFFF sentinel.
     pto::TSUB(qI16, src0I16, src0I16);
     SyncV();
     pto::TADDS(qI16, qI16, UINT16_DIVMOD_ZERO_DIVISOR_RESULT);

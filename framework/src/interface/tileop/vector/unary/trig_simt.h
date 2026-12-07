@@ -31,6 +31,8 @@ __simt_callee__ AICORE inline float PayneHanek(float x, int32_t& quadrant)
 {
     constexpr uint32_t TWO_OVER_PI[] = {0x517cc1b7u, 0x27220a94u, 0xfe13abe8u, 0xfa9a6ee0u, 0x6db14accu, 0x9e21c820u};
     constexpr uint32_t WORD_BITS = 32;
+    // The 2/pi word after the three contributing words supplies the low-word shift-in bits.
+    constexpr uint32_t NEXT_WORD_OFFSET = 2;
     const uint32_t bits = __builtin_bit_cast(uint32_t, x);
     const uint32_t exponent = ((bits & 0x7f800000u) >> 23) - 127u;
     const uint32_t word = exponent / WORD_BITS;
@@ -42,7 +44,7 @@ __simt_callee__ AICORE inline float PayneHanek(float x, int32_t& quadrant)
     if (shift != 0) {
         high = (high << shift) | (middle >> (WORD_BITS - shift));
         middle = (middle << shift) | (low >> (WORD_BITS - shift));
-        low = (low << shift) | (TWO_OVER_PI[word + 2] >> (WORD_BITS - shift));
+        low = (low << shift) | (TWO_OVER_PI[word + NEXT_WORD_OFFSET] >> (WORD_BITS - shift));
     }
 
     const uint32_t mantissaBits = (bits & 0x007fffffu) | 0x4f000000u;
@@ -52,8 +54,9 @@ __simt_callee__ AICORE inline float PayneHanek(float x, int32_t& quadrant)
     product += static_cast<uint64_t>(mantissa * high) << WORD_BITS;
 
     // The leading two bits encode the quadrant. Round the remainder to [-1/2, 1/2).
-    constexpr uint64_t QUARTER_TURN = 1ULL << 62;
-    quadrant = static_cast<int32_t>(product >> 62);
+    constexpr uint32_t QUADRANT_SHIFT = 62;
+    constexpr uint64_t QUARTER_TURN = 1ULL << QUADRANT_SHIFT;
+    quadrant = static_cast<int32_t>(product >> QUADRANT_SHIFT);
     product &= QUARTER_TURN - 1;
     if (product & (QUARTER_TURN >> 1)) {
         product -= QUARTER_TURN;

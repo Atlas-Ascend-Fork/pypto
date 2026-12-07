@@ -463,6 +463,62 @@ static MergeKind SelectMergeKind(const Tensor& operand, const std::vector<int>& 
     return MergeKind::ND;
 }
 
+static Tensor TransposeMerged2DWhole(const Tensor& tmpOutput, const std::vector<int64_t>& tmp3DShape,
+                                     const std::vector<SymbolicScalar>& tmp3DValid, Tensor& result,
+                                     const VecTile& outerVecTile, int64_t colTile)
+{
+    auto tmp3D = Reshape(tmpOutput, tmp3DShape, tmp3DValid);
+    TileShape::Current().SetVecTile({colTile, tmp3DShape[1], tmp3DShape[NUM_VALUE_2]});
+    CALL(InnerTranspose, *Program::GetInstance().GetCurrentFunction(), tmp3D.GetStorage(), result.GetStorage(),
+         std::vector<int>{0, 1});
+    TileShape::Current().SetVecTile(outerVecTile);
+    return result;
+}
+
+static Tensor TransposeMerged2DChunked(const Tensor& tmpOutput, const MergedTransposePlan& plan,
+                                       const std::vector<SymbolicScalar>& tmp3DValid, Tensor& result,
+                                       const std::vector<int64_t>& resultShape, const VecTile& outerVecTile,
+                                       int64_t pre, int64_t rows, int64_t cols, int64_t colTile, int64_t colChunk)
+{
+    std::vector<int64_t> tmpChunkShape = {0, pre * rows};
+    std::vector<int64_t> tmpChunkOffset = {0, 0};
+    std::vector<int64_t> tmpChunk3DShape = {0, pre, rows};
+    std::vector<int64_t> chunkResultShape = {resultShape[0], 0, resultShape[NUM_VALUE_2]};
+    std::vector<SymbolicScalar> chunkResultOffset(resultShape.size(), 0);
+    // 段内 reshape 时沿用 2D plan 的 vecTile（末维 = pre*rows，天然 32B 对齐）；转置段临时
+    // tensor 的 fwkop 若继承 3D 转置的 vecTile（末维 = rows），rows < 32B/esz 时会触发
+    // "lastDimBytes % BLOCK_SIZE == 0" 的 tile 对齐校验失败。
+    auto reshapeVecTile = plan.vecTile;
+    reshapeVecTile.back() = plan.inputShape.back();
+    TileShape::Current().SetVecTile(reshapeVecTile);
+    for (int64_t c = 0; c < cols; c += colChunk) {
+        int64_t chunk = std::min(colChunk, cols - c);
+        // 每段：取 tmpOutput 的行视图 reshape 成 [chunk, pre, rows]（视图的 valid 随偏移自动
+        // 截断，运行时不足整段的尾块按实际 valid 处理），转置到本段的独立结果 tensor。
+        tmpChunkShape[0] = chunk;
+        tmpChunkOffset[0] = c;
+        auto tmpChunk = View(tmpOutput, tmpChunkShape, tmpChunkOffset);
+        auto viewValid = tmpChunk.GetStorage()->GetDynValidShape();
+        if (viewValid.empty()) {
+            viewValid = SymbolicScalar::FromConcrete(tmpChunkShape);
+        }
+        std::vector<SymbolicScalar> tmp3DChunkValid = {viewValid[0], tmp3DValid[1], tmp3DValid[2]};
+        tmpChunk3DShape[0] = chunk;
+        auto tmp3DChunk = Reshape(tmpChunk, tmpChunk3DShape, tmp3DChunkValid);
+        chunkResultShape[1] = chunk;
+        Tensor chunkResult(tmp3DChunk.GetStorage()->Datatype(), chunkResultShape);
+        chunkResult.GetStorage()->UpdateDynValidShape({tmp3DValid[1], viewValid[0], tmp3DValid[2]});
+        TileShape::Current().SetVecTile({colTile, pre, rows});
+        CALL(InnerTranspose, *Program::GetInstance().GetCurrentFunction(), tmp3DChunk.GetStorage(),
+             chunkResult.GetStorage(), std::vector<int>{0, 1});
+        TileShape::Current().SetVecTile(reshapeVecTile);
+        chunkResultOffset[1] = SymbolicScalar(c);
+        Assemble(chunkResult, chunkResultOffset, result);
+    }
+    TileShape::Current().SetVecTile(outerVecTile);
+    return result;
+}
+
 // 动态函数下 2D 合轴：2D 转置后切出 3D 尾块再做一次转置，避免输入拷贝被按列拆成多段。
 static Tensor TransposeMerged2DDynamic(const Tensor& self, const MergedTransposePlan& plan,
                                        const std::vector<int>& perm, const std::vector<SymbolicScalar>& srcValid,
@@ -507,7 +563,7 @@ static Tensor TransposeMerged2DDynamic(const Tensor& self, const MergedTranspose
     int64_t matBytes = cols * colMatBytes;
     int64_t tmp2DBytes = cols * pre * rows * dtypeBytes; // 2D 转置输出驻留 UB 的大小（按逻辑元素数）
     int64_t chunkBudget = OpUbBudgetBytes() - std::min(tmp2DBytes, OpUbBudgetBytes());
-    chunkBudget = std::max<int64_t>(chunkBudget, UbBytes() / 4);
+    chunkBudget = std::max<int64_t>(chunkBudget, MergedTileBudgetBytes());
     // 合轴后的 result 恒为 [pre, cols, rows]（3D），其它情况不做分块，保持原路径。
     bool canChunk = resultShape.size() == NUM_VALUE_3;
     int64_t colChunk = std::max<int64_t>(1, std::min(chunkBudget / std::max<int64_t>(colMatBytes, 1), cols));
@@ -520,50 +576,10 @@ static Tensor TransposeMerged2DDynamic(const Tensor& self, const MergedTranspose
         canChunk = false;
     }
     if (!canChunk || matBytes <= chunkBudget) {
-        auto tmp3D = Reshape(tmpOutput, tmp3DShape, tmp3DValid);
-        TileShape::Current().SetVecTile({colTile, pre, rows});
-        CALL(InnerTranspose, *Program::GetInstance().GetCurrentFunction(), tmp3D.GetStorage(), result.GetStorage(),
-             std::vector<int>{0, 1});
-        TileShape::Current().SetVecTile(outerVecTile);
-        return result;
+        return TransposeMerged2DWhole(tmpOutput, tmp3DShape, tmp3DValid, result, outerVecTile, colTile);
     }
-    std::vector<int64_t> tmpChunkShape = {0, pre * rows};
-    std::vector<int64_t> tmpChunkOffset = {0, 0};
-    std::vector<int64_t> tmpChunk3DShape = {0, pre, rows};
-    std::vector<int64_t> chunkResultShape = {resultShape[0], 0, resultShape[NUM_VALUE_2]};
-    std::vector<SymbolicScalar> chunkResultOffset(resultShape.size(), 0);
-    // 段内 reshape 时沿用 2D plan 的 vecTile（末维 = pre*rows，天然 32B 对齐）；转置段临时
-    // tensor 的 fwkop 若继承 3D 转置的 vecTile（末维 = rows），rows < 32B/esz 时会触发
-    // "lastDimBytes % BLOCK_SIZE == 0" 的 tile 对齐校验失败。
-    auto reshapeVecTile = plan.vecTile;
-    reshapeVecTile.back() = plan.inputShape.back();
-    TileShape::Current().SetVecTile(reshapeVecTile);
-    for (int64_t c = 0; c < cols; c += colChunk) {
-        int64_t chunk = std::min(colChunk, cols - c);
-        // 每段：取 tmpOutput 的行视图 reshape 成 [chunk, pre, rows]（视图的 valid 随偏移自动
-        // 截断，运行时不足整段的尾块按实际 valid 处理），转置到本段的独立结果 tensor。
-        tmpChunkShape[0] = chunk;
-        tmpChunkOffset[0] = c;
-        auto tmpChunk = View(tmpOutput, tmpChunkShape, tmpChunkOffset);
-        auto viewValid = tmpChunk.GetStorage()->GetDynValidShape();
-        if (viewValid.empty()) {
-            viewValid = SymbolicScalar::FromConcrete(tmpChunkShape);
-        }
-        std::vector<SymbolicScalar> tmp3DChunkValid = {viewValid[0], tmp3DValid[1], tmp3DValid[2]};
-        tmpChunk3DShape[0] = chunk;
-        auto tmp3DChunk = Reshape(tmpChunk, tmpChunk3DShape, tmp3DChunkValid);
-        chunkResultShape[1] = chunk;
-        Tensor chunkResult(tmp3DChunk.GetStorage()->Datatype(), chunkResultShape);
-        chunkResult.GetStorage()->UpdateDynValidShape({tmp3DValid[1], viewValid[0], tmp3DValid[2]});
-        TileShape::Current().SetVecTile({colTile, pre, rows});
-        CALL(InnerTranspose, *Program::GetInstance().GetCurrentFunction(), tmp3DChunk.GetStorage(),
-             chunkResult.GetStorage(), std::vector<int>{0, 1});
-        TileShape::Current().SetVecTile(reshapeVecTile);
-        chunkResultOffset[1] = SymbolicScalar(c);
-        Assemble(chunkResult, chunkResultOffset, result);
-    }
-    TileShape::Current().SetVecTile(outerVecTile);
-    return result;
+    return TransposeMerged2DChunked(tmpOutput, plan, tmp3DValid, result, resultShape, outerVecTile, pre, rows, cols,
+                                    colTile, colChunk);
 }
 
 // 合轴路径：reshape -> 一次转置 -> reshape 回目标形状。

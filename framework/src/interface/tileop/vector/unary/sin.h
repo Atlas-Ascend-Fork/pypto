@@ -36,8 +36,10 @@ struct SinSimtOp {
         cosPoly = __fma(square, cosPoly, 4.16666567e-2f);
         cosPoly = __fma(square, cosPoly, -0.5f);
         const float cosValue = __fma(square, cosPoly, 1.0f);
+        // Quadrant bit 1 flips the sign of the result.
+        constexpr int32_t QUADRANT_SIGN_MASK = 2;
         const float result = (quadrant & 1) ? cosValue : sinValue;
-        return (quadrant & 2) ? -result : result;
+        return (quadrant & QUADRANT_SIGN_MASK) ? -result : result;
     }
 };
 
