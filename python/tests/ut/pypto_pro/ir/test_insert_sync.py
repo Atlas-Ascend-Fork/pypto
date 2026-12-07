@@ -131,20 +131,18 @@ def test_struct_field_tile_read_is_materialized_and_synchronized(field_write):
 
     program = parse(kernel)
     assert len(list(calls(program, "block.getval"))) == 1
-    writes = [call for call in calls(program, "ptr.store") if isinstance(call.args[-1], ir.Var)]
-    assert len(writes) == 1
+    (write,) = calls(program, "struct.set")
+    assert isinstance(write.args[-1], ir.Var)
 
     sequence = []
     for function in synced(kernel).functions.values():
         for stmt in statements(function.body):
             value = stmt.value if isinstance(stmt, ir.AssignStmt) else None
             if isinstance(value, ir.Call) and value.name in (
-                "system.mutex_lock_dyn", "block.getval", "system.mutex_unlock_dyn", "ptr.store"
+                "system.mutex_lock_dyn", "block.getval", "system.mutex_unlock_dyn", "struct.set"
             ):
-                if value.name == "ptr.store" and not isinstance(value.args[-1], ir.Var):
-                    continue
                 sequence.append(value.name)
-    assert sequence == ["system.mutex_lock_dyn", "block.getval", "system.mutex_unlock_dyn", "ptr.store"]
+    assert sequence == ["system.mutex_lock_dyn", "block.getval", "system.mutex_unlock_dyn", "struct.set"]
     code = cpp(kernel)
     assert code.count("get_buf(PIPE_S, 5, 0)") == code.count("rls_buf(PIPE_S, 5, 0)") == 1
 

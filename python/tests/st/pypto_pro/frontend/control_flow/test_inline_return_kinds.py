@@ -12,11 +12,9 @@
 `return` 在 inline helper 里被下降成 `while True: ... break` 加一个合流槽,因此返回值的
 C++ 形态由合流变量的类型决定。本文件按**返回值类型**和**控制流形状**两个维度上板验证:
 
-  1. 返回值类型:scalar、同构 tuple(背景数组)、具名 tuple(叶子槽)、
+  1. 返回值类型:scalar、同构 tuple(背景数组)、具名 tuple(叶子槽)、struct(整体对象)、
+     struct 数组(struct 的背景数组)、struct 嵌在异构 tuple 里(struct 元素是叶子)、
      异构 tuple(聚合叶子槽)、tile(整体拷贝)、以及无返回值的提前退出。
-     注:struct / struct 数组的按值返回语义在
-     `python/tests/st/pypto_pro/frontend/struct_type/test_struct_merge.py` 上板验证;
-     本文件的 struct 用例走参数引用路径。struct 嵌 tuple 仍不能作为 inline helper 返回值。
   2. 控制流形状:for 套 if return、if 套 for return、仅 then 分支 return、
      仅 else 分支 return、两个分支都 return。
   3. 分支条件一律取自运行期的 kernel 标量参数,并对 True/False 各跑一次——编译期常量会把
@@ -85,17 +83,25 @@ def _ret_named_tuple(flag, base):
     return pl.make_tuple(lo=base + 10, hi=base + 11)
 
 
-def _fill_struct(ctx, flag, base):
-    """struct 参数按引用传递:helper 直接填写调用方持有的 storage。
-
-    作为对照,helper 返回 struct 时按值返回,结果会拷贝到调用方独立存储。
-    """
+def _ret_struct(flag, base):
+    """struct:有自己的 C++ 类型名,合流槽是一个整体对象,整体赋值。"""
     if flag:
-        ctx.v = base + 0
-        ctx.w = base + 1
-    else:
-        ctx.v = base + 10
-        ctx.w = base + 11
+        return pl.struct("RetCtx", v=base + 0, w=base + 1)
+    return pl.struct("RetCtx", v=base + 10, w=base + 11)
+
+
+def _ret_struct_array(flag, base):
+    """struct 数组:两个元素同型,合流槽是一个 struct 的背景数组,逐元素拷贝。"""
+    if flag:
+        return pl.struct("ArrCtx", v=base + 0, w=base + 1), pl.struct("ArrCtx", v=base + 2, w=base + 3)
+    return pl.struct("ArrCtx", v=base + 10, w=base + 11), pl.struct("ArrCtx", v=base + 12, w=base + 13)
+
+
+def _ret_struct_in_tuple(flag, base):
+    """struct 嵌在异构 tuple 里:tuple 平铺成叶子槽,但 struct 元素本身是叶子,不再往下拆。"""
+    if flag:
+        return pl.struct("MixCtx", v=base + 0, w=base + 1), True
+    return pl.struct("MixCtx", v=base + 10, w=base + 11), False
 
 
 def _ret_aggregate(flag, base):
@@ -150,18 +156,49 @@ def inline_return_named_tuple_kernel(
 
 
 @pl.jit()
-def inline_helper_struct_mutation_kernel(
+def inline_return_struct_kernel(
     out: pl.Tensor[[3], pl.DT_INT32],
     flag: pl.DT_BOOL,
     base: pl.DT_INT32,
 ):
     with pl.section_vector():
-        ctx = pl.struct("RetCtx", v=0, w=0)
-        _fill_struct(ctx, flag, base)
+        ctx = _ret_struct(flag, base)
         total = ctx.v + ctx.w
         pl.setval(out, 0, ctx.v)
         pl.setval(out, 1, ctx.w)
         pl.setval(out, 2, total)
+
+
+@pl.jit()
+def inline_return_struct_array_kernel(
+    out: pl.Tensor[[4], pl.DT_INT32],
+    flag: pl.DT_BOOL,
+    base: pl.DT_INT32,
+):
+    with pl.section_vector():
+        first, second = _ret_struct_array(flag, base)
+        total = first.v + second.w
+        pl.setval(out, 0, first.v)
+        pl.setval(out, 1, first.w)
+        pl.setval(out, 2, second.v)
+        pl.setval(out, 3, total)
+
+
+@pl.jit()
+def inline_return_struct_in_tuple_kernel(
+    out: pl.Tensor[[3], pl.DT_INT32],
+    flag: pl.DT_BOOL,
+    base: pl.DT_INT32,
+):
+    with pl.section_vector():
+        ctx, taken = _ret_struct_in_tuple(flag, base)
+        total = ctx.v + ctx.w
+        pl.setval(out, 0, ctx.v)
+        pl.setval(out, 1, total)
+        if taken:
+            pl.setval(out, 2, ctx.w)
+        else:
+            pl.setval(out, 2, 0)
 
 
 @pl.jit()
@@ -231,15 +268,26 @@ def test_inline_return_named_tuple(flag, expected):
 
 @pytest.mark.soc("950", "960")
 @pytest.mark.parametrize("flag, expected", [(True, [5, 6, 11]), (False, [15, 16, 31])])
-def test_inline_helper_struct_mutation(flag, expected):
-    """struct 参数按引用传递:helper 引用调用方的 storage 填写字段。
-
-    helper 返回 struct 时则按值拷贝到调用方独立存储,写入返回值不会影响原存储;
-    相反,在分支或循环体内各自新建 fresh storage 并直接合流仍会被拒绝,
-    parser UT test_struct_merge.py 钉住了该诊断。
-    """
+def test_inline_return_struct(flag, expected):
+    """struct 返回值作为整体对象合流:两个分支各建一个 struct,整体赋值给同一个槽。"""
     _check_npu()
-    assert _run(inline_helper_struct_mutation_kernel, 3, flag, 5) == expected
+    assert _run(inline_return_struct_kernel, 3, flag, 5) == expected
+
+
+@pytest.mark.soc("950", "960")
+@pytest.mark.parametrize("flag, expected", [(True, [5, 6, 7, 13]), (False, [15, 16, 17, 33])])
+def test_inline_return_struct_array(flag, expected):
+    """struct 数组:同构 tuple 走背景数组,两个 struct 元素逐个拷贝进同一个数组槽。"""
+    _check_npu()
+    assert _run(inline_return_struct_array_kernel, 4, flag, 5) == expected
+
+
+@pytest.mark.soc("950", "960")
+@pytest.mark.parametrize("flag, expected", [(True, [5, 11, 6]), (False, [15, 31, 0])])
+def test_inline_return_struct_in_tuple(flag, expected):
+    """struct 嵌在异构 tuple 里:struct 元素作为一个整体叶子合流,字段读回仍走合流后的对象。"""
+    _check_npu()
+    assert _run(inline_return_struct_in_tuple_kernel, 3, flag, 5) == expected
 
 
 @pytest.mark.soc("950", "960")
@@ -376,7 +424,9 @@ if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     test_inline_return_pair(True, [5, 6, 11])
     test_inline_return_named_tuple(True, [5, 6, 11])
-    test_inline_helper_struct_mutation(True, [5, 6, 11])
+    test_inline_return_struct(True, [5, 6, 11])
+    test_inline_return_struct_array(True, [5, 6, 7, 13])
+    test_inline_return_struct_in_tuple(True, [5, 11, 6])
     test_inline_return_aggregate(True, [5, 6, 11])
     test_inline_return_nothing(7, [7])
     test_inline_return_tile(True)

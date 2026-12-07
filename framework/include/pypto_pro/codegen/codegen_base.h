@@ -123,12 +123,6 @@ protected:
 };
 
 /**
- * \brief Render a C++ declarator (type + identifier, including array/pointer
- *        decoration) for *type* and *name*.
- */
-[[nodiscard]] std::string CppDeclarator(const ir::TypePtr& type, const std::string& name);
-
-/**
  * \brief Render a ConstInt payload as a C literal, honouring the dtype's signedness
  *
  * ConstInt stores an int64_t that doubles as the bit image of a uint64_t. Only a value above INT64_MAX

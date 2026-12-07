@@ -35,7 +35,7 @@ def _expect_parse_error(kernel, error_type):
 def test_array_parses_exact_dsl():
     @pl.jit(auto_mutex=False)
     def kernel(_jit_entry: pl.DT_INT64):
-        datas = pl.array(8, type=pl.DT_INT32)
+        datas = pl.array(8, dtype=pl.DT_INT32)
         datas[0] = 7
         a = datas[0]
         alias = datas
@@ -51,7 +51,7 @@ def test_array_load_is_not_constant_folded():
 
     @pl.jit(auto_mutex=False)
     def kernel(_jit_entry: pl.DT_INT64):
-        datas = pl.array(8, type=pl.DT_INT32)
+        datas = pl.array(8, dtype=pl.DT_INT32)
         first = datas[0]
         datas[0] = 9
         second = datas[0]
@@ -63,7 +63,7 @@ def test_array_load_is_not_constant_folded():
 def test_array_store_reads_another_element_directly():
     @pl.jit(auto_mutex=False)
     def kernel(_jit_entry: pl.DT_INT64):
-        datas = pl.array(8, type=pl.DT_INT32)
+        datas = pl.array(8, dtype=pl.DT_INT32)
         datas[0] = 7
         datas[1] = datas[0]
         _test_result = datas[1]
@@ -74,7 +74,7 @@ def test_array_store_reads_another_element_directly():
 def test_array_runtime_index_and_loop():
     @pl.jit(auto_mutex=False)
     def kernel(_jit_entry: pl.DT_INT64):
-        datas = pl.array(8, type=pl.DT_INT32)
+        datas = pl.array(8, dtype=pl.DT_INT32)
         for i in pl.range(0, 8):
             datas[i] = i
 
@@ -84,7 +84,7 @@ def test_array_runtime_index_and_loop():
 def test_array_ir_dump_and_load_round_trip():
     @pl.jit(auto_mutex=False)
     def kernel(_jit_entry: pl.DT_INT64):
-        datas = pl.array(8, type=pl.DT_INT32)
+        datas = pl.array(8, dtype=pl.DT_INT32)
         datas[0] = 7
         a = datas[0]
         alias = datas
@@ -101,7 +101,7 @@ def test_array_ir_dump_and_load_round_trip():
 def test_array_rejects_nonconstant_size():
     @pl.jit(auto_mutex=False)
     def kernel(n: pl.DT_INT64):
-        datas = pl.array(n, type=pl.DT_INT32)
+        datas = pl.array(n, dtype=pl.DT_INT32)
         datas[0] = 1
 
     _expect_parse_error(kernel, InvalidType)
@@ -110,7 +110,7 @@ def test_array_rejects_nonconstant_size():
 def test_array_rejects_nonpositive_size():
     @pl.jit(auto_mutex=False)
     def kernel(_jit_entry: pl.DT_INT64):
-        datas = pl.array(0, type=pl.DT_INT32)
+        datas = pl.array(0, dtype=pl.DT_INT32)
         datas[0] = 1
 
     _expect_parse_error(kernel, InvalidVal)
@@ -119,7 +119,7 @@ def test_array_rejects_nonpositive_size():
 def test_array_rejects_noninteger_index():
     @pl.jit(auto_mutex=False)
     def kernel(_jit_entry: pl.DT_INT64):
-        datas = pl.array(8, type=pl.DT_INT32)
+        datas = pl.array(8, dtype=pl.DT_INT32)
         _test_result = datas[1.5]
 
     _expect_parse_error(kernel, InvalidType)
@@ -128,7 +128,7 @@ def test_array_rejects_noninteger_index():
 def test_array_rejects_constant_out_of_bounds():
     @pl.jit(auto_mutex=False)
     def kernel(_jit_entry: pl.DT_INT64):
-        datas = pl.array(8, type=pl.DT_INT32)
+        datas = pl.array(8, dtype=pl.DT_INT32)
         datas[8] = 1
 
     _expect_parse_error(kernel, OutOfRange)
@@ -137,7 +137,7 @@ def test_array_rejects_constant_out_of_bounds():
 def test_array_rejects_multidimensional_index():
     @pl.jit(auto_mutex=False)
     def kernel(_jit_entry: pl.DT_INT64):
-        datas = pl.array(8, type=pl.DT_INT32)
+        datas = pl.array(8, dtype=pl.DT_INT32)
         _test_result = datas[0, 1]
 
     _expect_parse_error(kernel, InvalidShape)
@@ -146,7 +146,7 @@ def test_array_rejects_multidimensional_index():
 def test_array_rejects_non_scalar_store_value():
     @pl.jit(auto_mutex=False)
     def kernel(_jit_entry: pl.DT_INT64):
-        datas = pl.array(8, type=pl.DT_INT32)
+        datas = pl.array(8, dtype=pl.DT_INT32)
         datas[0] = (1, 2)
 
     _expect_parse_error(kernel, InvalidType)
@@ -155,7 +155,7 @@ def test_array_rejects_non_scalar_store_value():
 def test_array_rejects_storage_only_dtype():
     @pl.jit(auto_mutex=False)
     def kernel(_jit_entry: pl.DT_INT64):
-        datas = pl.array(8, type=pl.DT_INT4)
+        datas = pl.array(8, dtype=pl.DT_INT4)
         datas[0] = 1
 
     _expect_parse_error(kernel, NotSupported)

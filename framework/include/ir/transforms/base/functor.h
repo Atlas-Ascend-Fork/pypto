@@ -261,7 +261,6 @@ protected:
     }
     virtual R VisitType_(const TupleTypePtr& op, Args... args) = 0;
     virtual R VisitType_(const ArrayTypePtr& op, Args... args) = 0;
-    virtual R VisitType_(const StructTypePtr& op, Args... args) = 0;
     virtual R VisitType_(const MemRefTypePtr& op, Args... args) = 0;
     virtual R VisitType_(const PtrTypePtr& op, Args... args) = 0;
     virtual R VisitType_(const TokenTypePtr& op, Args... args) = 0;
@@ -285,7 +284,6 @@ R TypeFunctor<R, Args...>::VisitType(const TypePtr& type, Args... args)
     TYPE_FUNCTOR_DISPATCH(ScalarType);
     TYPE_FUNCTOR_DISPATCH(TupleType);
     TYPE_FUNCTOR_DISPATCH(ArrayType);
-    TYPE_FUNCTOR_DISPATCH(StructType);
     TYPE_FUNCTOR_DISPATCH(PtrType);
     TYPE_FUNCTOR_DISPATCH(TokenType);
     TYPE_FUNCTOR_DISPATCH(NoneType);

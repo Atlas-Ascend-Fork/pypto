@@ -206,23 +206,6 @@ def validate_target_ops_or_raise(target: "ir.SectionKind", program: "ir.Program"
         raise wrapper(message) from None
 
 
-def _apply_parse_passes(program: "ir.Program", auto_mutex: bool, program_span: "ir.Span") -> "ir.Program":
-    """Apply every parse-time IR pass to a freshly parsed target program.
-
-    AUTO mutex IDs are allocated after parsing so a rejected program never
-    reaches the planner. Failures keep their own DSL class and span when the
-    C++ pass supplies one, falling back to the program span like the other
-    parse-time diagnostics.
-    """
-    if auto_mutex:
-        try:
-            program = ir.Pass.allocate_mutex_ids()(program)
-        except Exception as exc:
-            wrapper = error_class_of_spec_message(str(exc)) or CommonInner
-            raise wrapper(str(exc), span=span_of_spec_message(str(exc)) or program_span) from None
-    return program
-
-
 class KernelDef:
     """Lazy kernel definition — captures source/AST/closure at decoration time,
     defers AST parsing to compile time.
@@ -428,13 +411,21 @@ class KernelDef:
             program = ir.Program(
                 external_funcs + [ir_func], kernel_name, program_span, parser.debug_info
             )
-            program = _apply_parse_passes(program, self._auto_mutex, program_span)
             # Tensor directions are resolved with parameter types and keyed by
             # stable parameter index for JIT profiling metadata.
             self._last_param_directions = dict(parser.type_resolver.param_directions)
             self._max_vec_tile_end = parser.max_vec_tile_end
             self._requires_simt = parser.requires_simt
             self._has_tile_function = parser.has_tile_function
+            if self._auto_mutex:
+                try:
+                    program = ir.Pass.allocate_mutex_ids()(program)
+                except Exception as exc:
+                    wrapper = error_class_of_spec_message(str(exc)) or CommonInner
+                    raise wrapper(
+                        str(exc),
+                        span=span_of_spec_message(str(exc)) or program_span,
+                    ) from None
             if observer is not None:
                 observer(program, parser)
             return program, parser.matched_target

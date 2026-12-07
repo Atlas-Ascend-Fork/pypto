@@ -115,7 +115,6 @@ enum class ObjectKind {
     NoneType,
     TupleType,
     ArrayType,
-    StructType,
     LogicalTensorType,
     WindowType,
     RegType,

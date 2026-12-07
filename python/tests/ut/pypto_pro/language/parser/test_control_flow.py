@@ -15,7 +15,7 @@ from pathlib import Path
 import re
 
 from pypto_pro import ir
-from pypto_pro._errors import InvalidOperation, InvalidVal, NameNotFound, NotSupported
+from pypto_pro._errors import InvalidVal, NameNotFound, NotSupported
 import pypto_pro.language as pl
 from pypto_pro.language import Vf as vf  # noqa: N813
 import pytest
@@ -807,24 +807,21 @@ def test_if_rejects_named_tuples_with_different_fields():
         func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
 
 
-def test_if_rejects_fresh_struct_reference_merges():
-    """Two freshly constructed structs across branches are different storage roots.
+def test_if_merges_structs_with_the_same_name_and_fields():
+    @pl.jit(auto_mutex=False)
+    def func(flag: pl.DT_BOOL, value: pl.DT_INT64):
+        if flag:
+            record = pl.struct("Record", item=value)
+        else:
+            record = pl.struct("Record", item=value + 1)
+        observed = record.item
+        _test_result = observed
 
-    Iteration 8 normalizes same-root reference merges only; a fresh-on-every-path merge
-    stays an explicit diagnostic (fresh-storage hoisting is the deferred 8E slice).
-    """
-    with pytest.raises(InvalidOperation, match="same allocation root"):
+    program, _ = func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    func_ir = program.get_function(func.__name__)
+    if_stmt = next(stmt for stmt in func_ir.body.stmts if isinstance(stmt, ir.IfStmt))
 
-        @pl.jit(auto_mutex=False)
-        def func(flag: pl.DT_BOOL, value: pl.DT_INT64):
-            if flag:
-                record = pl.struct("Record", item=value)
-            else:
-                record = pl.struct("Record", item=value + 1)
-            observed = record.item
-            _test_result = observed
-
-        func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    assert isinstance(if_stmt.return_vars[0].type, ir.TupleType)
 
 
 def test_if_rejects_structs_with_different_names():

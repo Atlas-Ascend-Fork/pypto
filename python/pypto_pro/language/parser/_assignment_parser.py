@@ -29,14 +29,6 @@ from ..._errors import (
 from ._tuple_type_registry import TupleTypeKind
 
 
-class _InlineReturnAssign(ast.Assign):
-    """Parser-private assignment standing for one inline helper return.
-
-    The inline-return lowerer creates it and marks the synthetic fall-through
-    return through the instance's ``fallback`` attribute.
-    """
-
-
 class AssignmentParserMixin:
     """Mixin containing assignment parsing methods for ``ASTParser``."""
 
@@ -69,7 +61,6 @@ class AssignmentParserMixin:
         var = self.builder.let(var_name, value_expr, var_type=annotation_type, span=span)
         self._mark_make_tuple_anchor(value_expr)
         self._transfer_tile_group_metadata(var, value_expr)
-        self._register_ref_binding(var, value_expr, span)
 
         # Register in scope
         self.scope_manager.define_var(var_name, var, span=span)
@@ -144,7 +135,6 @@ class AssignmentParserMixin:
                 ir.ConstInt(i, DataType.INT64, ir.Span.unknown()),
                 span,
             )
-            self._reject_tuple_held_reference(item_expr, span)
             self._transfer_tile_group_metadata(item_expr, tuple_var)
             var = self.builder.let(elt.id, item_expr, span=span)
             const_item = value_expr.elements[i] if isinstance(value_expr, ir.MakeTuple) else item_expr
@@ -156,10 +146,6 @@ class AssignmentParserMixin:
         span = self.span_tracker.get_span(stmt)
         self.current_target_name = var_name
         value_expr = self.parse_expression(stmt.value, nested=False)
-        # A synthetic helper-return assignment is the single place its value is
-        # parsed; an aggregate return is copied by value instead of bound here.
-        if isinstance(stmt, _InlineReturnAssign) and self._lower_inline_return(value_expr, stmt, span):
-            return
         if value_expr is None:
             raise InvalidOperation(
                 f"Cannot assign void function result to '{var_name}'",
@@ -193,7 +179,6 @@ class AssignmentParserMixin:
             var = self.builder.let(var_name, value_expr, span=span)
             self._mark_make_tuple_anchor(value_expr)
             self._transfer_tile_group_metadata(var, value_expr)
-            self._register_ref_binding(var, value_expr, span)
             self.scope_manager.define_var(var_name, var, span=span)
             self._update_var_envs(var, value_expr)
         else:
@@ -222,9 +207,6 @@ class AssignmentParserMixin:
         """
         base = self.parse_expression(target.value)
         field_name = target.attr
-        if self._is_logical_reference_type(getattr(base, "type", None)):
-            self._store_struct_field(base, field_name, stmt, span)
-            return
         if not self._is_struct_value(base):
             raise InvalidOperation(
                 f"Cannot assign field '{field_name}': the target is not a struct",
@@ -275,18 +257,6 @@ class AssignmentParserMixin:
         # base.field[idx] = val, e.g. s.arr[i] = v or a[i].b[j] = v.
         if isinstance(target.value, ast.Attribute):
             base = self.parse_expression(target.value.value)
-            if (
-                isinstance(getattr(base, "type", None), ir.PtrType)
-                and isinstance(base.type.type, ir.StructType)
-            ):
-                field_name = target.value.attr
-                field_type = self._resolve_struct_field(base.type.type, field_name, span)
-                if not isinstance(field_type, ir.ArrayType):
-                    raise InvalidOperation(
-                        f"Cannot subscript struct field '{field_name}': field is not an array",
-                        hint="Only array fields (e.g. field=[0, 0, 0, 0]) support element assignment",
-                        parser_retry=True,
-                    )
             field_name = target.value.attr
             fields = self.named_fields(base)
             if fields:
@@ -339,14 +309,6 @@ class AssignmentParserMixin:
 
         container_expr = self.parse_expression(target.value)
         container_type = container_expr.type
-
-        # Declared aggregate array storage: scalar elements use ptr.store; a
-        # struct/aggregate element assignment is a copy (handled later).
-        if isinstance(container_type, ir.PtrType) and isinstance(container_type.type, ir.ArrayType):
-            self._store_array_element(
-                container_expr, container_type.type, target.slice, value_expr, span
-            )
-            return
 
         # Fixed-length array write: datas[i] = value lowers to array.store. The
         # store is C-like: a literal is converted to the element dtype, and any

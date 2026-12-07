@@ -16,7 +16,6 @@
 #include <any>
 #include <cstddef>
 #include <cstdint>
-#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -195,7 +194,6 @@ public:
     TypePtr ParseTypeSimtGroup();
     TypePtr ParseTypeTuple();
     TypePtr ParseTypeArray();
-    TypePtr ParseTypeStruct();
     TypePtr ParseTypeTensor();
     TypePtr ParseTypeTile();
     TypePtr ParseTypeMutexTile();
@@ -242,7 +240,6 @@ public:
     StmtPtr ParseStmt();
 
     // ---- Function / Program parsing ----
-    IRTextParserSuccessPtr ParseStructDefinitions();
     FunctionPtr ParseFunction();
     ProgramPtr ParseProgram();
     // Restore the dumped ambient tile so ops rebuilt during load keep their tile shape.
@@ -265,7 +262,6 @@ protected:
     IRTextParserAttrValuePtr ParseAttrValueFalse();
     IRTextParserAttrValuePtr ParseAttrValueIdent();
     IRTextParserAttrValuePtr ParseAttrValueString();
-    IRTextParserAttrValuePtr ParseAttrValueType();
     IRTextParserAttrValuePtr ParseAttrValueList();
     IRTextParserAttrValuePtr ParseAttrValueExpr();
     IRTextParserAttrValuePtr ParseAttrValueRaw();
@@ -305,15 +301,12 @@ protected:
 private:
     using ParseStmtFn = StmtPtr (IRTextParser::*)(const VarDefList&);
 
-    FunctionPtr ParseFunctionImpl();
-
     // ---- Member variables ----
     std::vector<IRTextLexerToken> tokens_;
     size_t cur_ = 0;
     size_t functionStart_ = 0;
     std::unordered_map<std::string, VarPtr> symtab_;
     std::unordered_map<int, std::shared_ptr<npu::tile_fwk::RawTensor>> rawByMagic_;
-    std::map<std::string, StructTypePtr> structTypes_;
     IRTextParserSuccessPtr success_;
     std::string errorMsg_;
     size_t errorPos_ = 0;

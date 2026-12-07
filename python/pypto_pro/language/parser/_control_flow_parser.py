@@ -150,15 +150,6 @@ def validate_single_tail_return(func_def: ast.FunctionDef, context: str) -> tupl
     return None
 
 
-def _has_current_loop_jump(node: ast.AST) -> bool:
-    """True when *node* breaks or continues the enclosing loop."""
-    if isinstance(node, (ast.For, ast.While, ast.AsyncFor)):
-        return False
-    if isinstance(node, (ast.Break, ast.Continue)):
-        return True
-    return any(_has_current_loop_jump(child) for child in ast.iter_child_nodes(node))
-
-
 class ControlFlowParserMixin:
     """Mixin containing loop, branch, with-scope, and return parsing."""
 
@@ -381,7 +372,14 @@ class ControlFlowParserMixin:
         if break_index is None:
             return False
 
-        return not any(_has_current_loop_jump(statement) for statement in statements[:break_index])
+        def has_current_loop_jump(node: ast.AST) -> bool:
+            if isinstance(node, (ast.For, ast.While, ast.AsyncFor)):
+                return False
+            if isinstance(node, (ast.Break, ast.Continue)):
+                return True
+            return any(has_current_loop_jump(child) for child in ast.iter_child_nodes(node))
+
+        return not any(has_current_loop_jump(statement) for statement in statements[:break_index])
 
     def _validate_loop_orelse(self, stmt: ast.For | ast.While) -> None:
         if stmt.orelse:
@@ -447,12 +445,6 @@ class ControlFlowParserMixin:
                     raise InvalidVal(f"Loop phi state for '{name}' has no IR type")
                 iter_var = self.builder.var(name, state.body_phi.ty, span)
                 self._transfer_tile_group_metadata(iter_var, init_value)
-            if self._is_logical_reference_type(getattr(iter_var, "type", None)):
-                path = self._ref_path(init_value)
-                if path is None:
-                    self._pending_ref_iters.add(iter_var.name)
-                else:
-                    self._ref_path_of_var[iter_var.name] = path
             slots.append(
                 _LoopMergeSlot(
                     name=name,
@@ -519,15 +511,6 @@ class ControlFlowParserMixin:
                 if is_for_loop or is_break:
                     slot.state.result_phi.propagate(value)
 
-        ref_plans: dict[str, tuple[ir.Var, tuple]] = {}
-        for slot_index, slot in enumerate(slots):
-            values = [slot.init_value, *(jump.outputs[slot_index] for jump in info.jumps)]
-            plan = self._validate_ref_merge(
-                values, slot.state.result_phi.ty, span, "a loop-carried logical reference"
-            )
-            if plan is not None:
-                ref_plans[slot.name] = plan
-
         for slot in slots:
             state = slot.state
             merged_type = state.body_phi.ty or slot.iter_var.type
@@ -540,9 +523,6 @@ class ControlFlowParserMixin:
                 self._mark_empty_control_flow_value(return_var)
             else:
                 return_var = self.builder.var(slot.name, state.result_phi.ty, span)
-                plan = ref_plans.get(slot.name)
-                if plan is not None:
-                    self._ref_path_of_var[return_var.name] = plan
             finalized.append((slot, final_iter_var, return_var))
 
         iter_args: list[ir.IterArg] = []
@@ -675,15 +655,6 @@ class ControlFlowParserMixin:
         if len(phi_states) != len(writes):
             raise InvalidVal("If jump output count must match the collected merge names")
 
-        ref_plans: dict[str, tuple[ir.Var, tuple]] = {}
-        for index, name in enumerate(writes):
-            values = [jump.outputs[index] for jump in info.jumps]
-            plan = self._validate_ref_merge(
-                values, phi_states[index].ty, span, "a logical reference merge"
-            )
-            if plan is not None:
-                ref_plans[name] = plan
-
         merged_bindings: list[tuple[str, ir.Var, PhiState]] = []
         return_vars: list[ir.Var] = []
         for name, state in zip(writes, phi_states, strict=True):
@@ -692,9 +663,6 @@ class ControlFlowParserMixin:
                 self._mark_empty_control_flow_value(merged_var)
             else:
                 merged_var = self.builder.var(name, state.ty, span)
-                plan = ref_plans.get(name)
-                if plan is not None:
-                    self._ref_path_of_var[merged_var.name] = plan
             return_vars.append(merged_var)
             merged_bindings.append((name, merged_var, state))
 

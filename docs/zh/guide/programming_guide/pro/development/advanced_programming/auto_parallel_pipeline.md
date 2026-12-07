@@ -41,7 +41,7 @@ def stage1(ki, a, b_l1, a_l1_db, left_db, right_db, acc_db, mm1_vec_db):
 > [!NOTE]说明
 >
 > - stage函数不能嵌套stage，也不能有返回值；stage调用的普通函数不能返回Tile或Tile Group。
-> - stage函数的参数支持标量（整数、浮点、布尔）、定长一维标量数组、Tensor、Tile、Tile Group、普通元组、`pypto_pro.language.make_tuple()`的返回值，以及`pypto_pro.language.struct()`创建或`pypto_pro.language.struct`装饰器声明的结构体。结构体按字段逐个快照进流水context：必须在流水循环外创建、在循环内更新字段。结构体字段只支持标量和定长一维标量数组。不支持`pypto_pro.language.struct_array()`；结构体也不能由helper返回或在各分支中分别新建（fresh-storage引用合流会被拒绝）。`pypto_pro.language.make_tuple()`和普通元组中的值需要在流水循环外确定，循环内不随迭代变化。
+> - stage函数的参数支持标量（整数、浮点、布尔）、定长一维标量数组、Tensor、Tile、Tile Group、普通元组、`pypto_pro.language.make_tuple()`的返回值，以及`pypto_pro.language.struct()`声明的结构体。结构体的字段只支持标量和定长一维标量数组。不支持`pypto_pro.language.struct_array()`。`pypto_pro.language.make_tuple()`和普通元组中的值需要在流水循环外确定，循环内不随迭代变化。
 
 ### 声明跨核共享Buffer
 

@@ -272,8 +272,7 @@ public:
      * Actual kwarg values are provided per-Call instance when calling OpRegistry::Create().
      *
      * Only specific types are allowed: bool, int, std::string, double, DataType, MemorySpace,
-     * TypePtr, std::vector<int>, std::vector<std::string>. This is enforced at compile-time
-     * via static_assert in Op::SetAttrType.
+     * std::vector<int>. This is enforced at compile-time via static_assert in Op::SetAttrType.
      *
      * Example usage:
      * @code

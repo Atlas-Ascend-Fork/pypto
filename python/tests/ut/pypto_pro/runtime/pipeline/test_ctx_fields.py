@@ -18,7 +18,6 @@ differently in each.
 
 import ast
 import inspect
-import re
 import textwrap
 
 from pipeline_test_common import assert_targets_match_dumps, transform
@@ -47,18 +46,10 @@ def _ctx_declarations(result) -> list:
     return found
 
 
-def _pipe_ctx(fields: list[str]) -> str:
-    """The multi-line `struct<PipeCtx>` declaration as it appears in a program dump."""
-    body = "".join(f"        {field}\n" for field in fields)
-    return "struct<PipeCtx> {\n" + body + "    }"
-
-
 def _ctx_struct_type(result, target) -> str:
-    """The ctx slot's struct schema in the target's IR."""
+    """The type the target's IR gives the first ctx slot."""
     text = str(result.parse_target(target)[0])
-    match = re.search(r"struct<PipeCtx> \{[^}]*\}", text)
-    assert match is not None, text
-    return match.group(0)
+    return next(line for line in text.splitlines() if "_pl_ctx_arr_0_0 = struct.create" in line).split("%")[0].strip()
 
 
 def _left():
@@ -149,12 +140,8 @@ def test_fields_typed_differently_per_section_are_declared_per_section():
     assert {name: repr(by_section["section_vector"][name]) for name in ("s", "r", "f")} == {
         "s": "0.0", "r": "0", "f": "0.0"}
     # PipeCtx is (_pl_is_valid, f, i, r, s, _pl_task_id).
-    assert _ctx_struct_type(result, ir.SectionKind.Cube) == _pipe_ctx([
-        "int64_t _pl_is_valid;", "int64_t f;", "int64_t i;",
-        "float r;", "int64_t s;", "int64_t _pl_task_id;"])
-    assert _ctx_struct_type(result, ir.SectionKind.Vector) == _pipe_ctx([
-        "int64_t _pl_is_valid;", "float f;", "int64_t i;",
-        "int64_t r;", "float s;", "int64_t _pl_task_id;"])
+    assert _ctx_struct_type(result, ir.SectionKind.Cube) == "tuple<int64_t, int64_t, int64_t, float, int64_t, int64_t>"
+    assert _ctx_struct_type(result, ir.SectionKind.Vector) == "tuple<int64_t, float, int64_t, int64_t, float, int64_t>"
     assert_targets_match_dumps(result, __file__, "typed_per_section")
 
 
@@ -185,9 +172,7 @@ def test_one_declaration_serves_both_sections_when_their_types_agree():
     assert repr(declarations[0][1]["s"]) == "0.0"
     assert repr(declarations[0][1]["r"]) == "0.0"
     for target in (ir.SectionKind.Cube, ir.SectionKind.Vector):
-        assert _ctx_struct_type(result, target) == _pipe_ctx([
-            "int64_t _pl_is_valid;", "int64_t i;", "float r;",
-            "float s;", "int64_t _pl_task_id;"])
+        assert _ctx_struct_type(result, target) == "tuple<int64_t, int64_t, float, float, int64_t>"
 
 
 def _ident(v):
@@ -242,84 +227,3 @@ def test_an_argument_inside_a_helper_does_not_type_a_stage_argument_at_the_same_
     assert repr(declarations[0][1]["s"]) == "0"
     for target in (ir.SectionKind.Cube, ir.SectionKind.Vector):
         result.parse_target(target)
-
-
-@pl.struct
-class DeclaredCfg:
-    f: pl.DT_FP32
-
-
-@pl.pipeline.stage
-def scale_declared(i, s, cfg, src, sh, ub):
-    t = ub.next()
-    pl.load(t, src, [i * TM, 0])
-    pl.muls(t, t, s)
-    pl.muls(t, t, cfg.f)
-    pl.move(sh.next(), t)
-
-
-@pl.pipeline.stage
-def take_declared(i, s, cfg, sh, left):
-    pl.move(left.next(), sh.next())
-
-
-@pl.jit(arch="3510", auto_mutex=True, pipeline=_CONFIG, name="ctx_declared_struct")
-def declared_struct(src: pl.Tensor[[NT * TM, K], pl.DT_FP16]):
-    sh = _shared()
-    ub = _ub()
-    left = _left()
-    with pl.section_vector():
-        cfg = DeclaredCfg(f=0.5)
-    with pl.section_cube():
-        cfg = DeclaredCfg(f=1.0)
-    for i in pl.range(0, NT):
-        with pl.section_vector():
-            s = i * 0.5
-        with pl.section_cube():
-            s = i + 1
-        with pl.section_vector():
-            scale_declared(i, s, cfg, src, sh, ub)
-        with pl.section_cube():
-            take_declared(i, s, cfg, sh, left)
-
-
-def test_declared_struct_stage_arg_is_snapshotted_by_field():
-    result = transform(declared_struct)
-    by_section = dict(_ctx_declarations(result))
-    assert "f" in by_section["section_vector"]
-    assert "f" in by_section["section_cube"]
-    # A field read in a stage body resolves through the slot the transform passes in.
-    for target in (ir.SectionKind.Cube, ir.SectionKind.Vector):
-        assert result.parse_target(target)[0] is not None
-
-
-@pl.struct
-class DeclaredFp16Cfg:
-    f: pl.DT_FP16
-
-
-@pl.jit(arch="3510", auto_mutex=True, pipeline=_CONFIG, name="ctx_declared_fp16_struct")
-def declared_fp16_struct(src: pl.Tensor[[NT * TM, K], pl.DT_FP16]):
-    sh = _shared()
-    ub = _ub()
-    left = _left()
-    with pl.section_vector():
-        cfg = DeclaredFp16Cfg(f=0.5)
-    with pl.section_cube():
-        cfg = DeclaredFp16Cfg(f=1.0)
-    for i in pl.range(0, NT):
-        with pl.section_vector():
-            s = i * 0.5
-        with pl.section_cube():
-            s = i + 1
-        with pl.section_vector():
-            scale_declared(i, s, cfg, src, sh, ub)
-        with pl.section_cube():
-            take_declared(i, s, cfg, sh, left)
-
-
-def test_declared_field_keeps_its_exact_dtype():
-    result = transform(declared_fp16_struct)
-    for target in (ir.SectionKind.Cube, ir.SectionKind.Vector):
-        assert "half f;" in _ctx_struct_type(result, target)
-        assert result.parse_target(target)[0] is not None

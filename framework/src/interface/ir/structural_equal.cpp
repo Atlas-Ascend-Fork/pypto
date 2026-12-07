@@ -326,9 +326,6 @@ public:
             } else if (lhsVal.type() == typeid(DataType)) {
                 valuesEqual = (AnyCast<DataType>(lhsVal, "comparing kwarg: " + lhs[i].first) ==
                                AnyCast<DataType>(rhsVal, "comparing kwarg: " + lhs[i].first));
-            } else if (lhsVal.type() == typeid(TypePtr)) {
-                valuesEqual = EqualType(AnyCast<TypePtr>(lhsVal, "comparing kwarg: " + lhs[i].first),
-                                        AnyCast<TypePtr>(rhsVal, "comparing kwarg: " + lhs[i].first));
             } else if (lhsVal.type() == typeid(std::vector<int>)) {
                 valuesEqual = (AnyCast<std::vector<int>>(lhsVal, "comparing kwarg: " + lhs[i].first) ==
                                AnyCast<std::vector<int>>(rhsVal, "comparing kwarg: " + lhs[i].first));
@@ -805,30 +802,6 @@ bool StructuralEqualImpl<AssertMode>::EqualType(const TypePtr& lhs, const TypePt
         }
         if (lhsArray->length_ != rhsArray->length_) {
             return IRAssert({}, "ArrayType length mismatch (", lhsArray->length_, " != ", rhsArray->length_, ")");
-        }
-        return true;
-    } else if (auto lhsStruct = As<StructType>(lhs)) {
-        auto rhsStruct = As<StructType>(rhs);
-        if (!rhsStruct) {
-            return IRAssert({}, "Type cast failed for StructType");
-        }
-        if (lhsStruct->name_ != rhsStruct->name_) {
-            return IRAssert({}, "StructType name mismatch ('", lhsStruct->name_, "' != '", rhsStruct->name_, "')");
-        }
-        if (lhsStruct->fields_.size() != rhsStruct->fields_.size()) {
-            return IRAssert({}, "StructType field count mismatch (", lhsStruct->fields_.size(),
-                            " != ", rhsStruct->fields_.size(), ")");
-        }
-        for (size_t i = 0; i < lhsStruct->fields_.size(); ++i) {
-            const auto& lhsField = lhsStruct->fields_[i];
-            const auto& rhsField = rhsStruct->fields_[i];
-            if (lhsField.name != rhsField.name) {
-                return IRAssert({}, "StructType field name mismatch at index ", i, " ('", lhsField.name, "' != '",
-                                rhsField.name, "')");
-            }
-            if (!EqualType(lhsField.type, rhsField.type)) {
-                return false;
-            }
         }
         return true;
     } else if (auto group = As<SimtGroupType>(lhs)) {

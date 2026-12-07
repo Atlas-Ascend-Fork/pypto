@@ -6,12 +6,11 @@ ISO/IEC 14977 EBNF: `[ X ]` = optional (zero or one); `{ X }` = zero or more rep
 ## Top-level
 
 ```ebnf
-program                 ::= 'program' attr_list '{' { struct } { function } '}';
+program                 ::= 'program' attr_list '{' { function } '}';
 function                ::= 'function' ident
                            'incast' '(' [ var_def_list ] ')'
                            'outcast' '(' [ type_list ] ')'
                            attr_list body;
-struct                  ::= 'struct' '<' ident '>' '{' { type ident ';' } '}';
 ```
 
 ## Attributes
@@ -35,7 +34,6 @@ type                    ::= 'unknown' | dtype | 'memref_type' | 'none'
                          |  'simt_group' '<' group_kind '>'
                          |  'tuple' '<' [ type_list ] '>'
                          |  'array' '<' type ',' int '>'
-                         |  'struct' '<' ident '>'
                          |  'tensor' '<' shape ',' dtype ',' tensor_view '>'
                          |  'tile' '<' shape ',' dtype ',' tile_view ',' hw_info '>'
                          |  v0_logical_tensor;
@@ -64,7 +62,7 @@ expr                    ::= var_ref | int | float | bool
 var_ref                 ::= varname;
 var_def                 ::= type varname attr_list;
 var_def_list            ::= var_def { ',' var_def };
-call_arg                ::= expr | ident '=' ( attr_value | type );
+call_arg                ::= expr | ident '=' attr_value;
 call_arg_list           ::= [ call_arg { ',' call_arg } ];
 expr_list               ::= expr { ',' expr };
 v0_scalar_expr          ::= v0_scalar_op '(' [ v0_scalar_expr_arg_list ] ')'

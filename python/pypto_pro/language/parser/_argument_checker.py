@@ -204,10 +204,6 @@ class _BoolScalar:
     """An IR scalar whose dtype is BOOL, which is neither integer nor float."""
 
 
-class _StructStorage:
-    """A logical reference to a struct: ``ptr<StructType>``."""
-
-
 # What each name written in a declaration accepts, as classes to match a value's
 # kind against. Explicit scalar and sequence arguments arrive as IR expressions,
 # regardless of whether they were written positionally or by keyword. Python
@@ -218,7 +214,7 @@ _LEAF_TYPES: dict[str, tuple[type, ...]] = {
     # A group handle lowers to a MakeTuple, so a group is a TupleType here; that
     # it is a group of tiles rather than a struct is the builder's to tell apart.
     "TileGroup": (ir.TileType, ir.TensorType, ir.TupleType),
-    "Struct": (ir.TupleType, _StructStorage),
+    "Struct": (ir.TupleType,),
     "Ptr": (ir.PtrType,),
     "Window": (ir.WindowType,),
     # Every scalar, written as a literal or lowered to an IR value. A bool is one
@@ -369,10 +365,6 @@ def value_kind(value: Any) -> type:
             return _scalar_family(value_type)
         if isinstance(value_type, ir.TileType):
             return ir.TileType
-        if isinstance(value_type, ir.PtrType) and isinstance(
-            getattr(value_type, "type", None), getattr(ir, "StructType", ())
-        ):
-            return _StructStorage
         return type(value_type)
     return type(value)
 

@@ -16,11 +16,10 @@ This module provides type annotation helpers for PyPTO's language DSL:
 - Tensor: Multi-dimensional arrays in global memory
 """
 
-__all__ = ["DYNAMIC", "STATIC", "Array", "Input", "Local", "Output", "Ptr", "Scalar", "Tensor"]
+__all__ = ["DYNAMIC", "STATIC", "Input", "Local", "Output", "Ptr", "Scalar", "Tensor"]
 
 from pypto_pro.language.typing.direction import Input, Local, Output
 from pypto_pro.language.typing.ptr import Ptr
 from pypto_pro.language.typing.scalar import Scalar
 from pypto_pro.language.typing.shape import DYNAMIC, STATIC
-from pypto_pro.language.typing.struct import Array
 from pypto_pro.language.typing.tensor import Tensor

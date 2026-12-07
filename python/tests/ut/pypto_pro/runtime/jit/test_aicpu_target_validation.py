@@ -444,12 +444,6 @@ def test_validate_target_ops_admits_other_dtypes_and_skips_variables():
         "ptr.make_ptr",
         "struct.create",
         "struct.set",
-        "local.alloc",
-        "ptr.field",
-        "ptr.index",
-        "ptr.load",
-        "ptr.store",
-        "ptr.copy",
     ],
 )
 def test_validate_target_ops_accepts_aicpu_surface_ops(op_name):
@@ -462,14 +456,6 @@ def test_validate_target_ops_accepts_aicpu_surface_ops(op_name):
         "ptr.make_ptr": [ptr],
         "struct.create": [],
         "struct.set": [],
-        # local.alloc/ptr.* replaced struct.create/struct.set in the struct
-        # surface, so they must stay admissible on every section.
-        "local.alloc": [],
-        "ptr.field": [ptr],
-        "ptr.index": [ptr, zero],
-        "ptr.load": [ptr],
-        "ptr.store": [ptr, zero],
-        "ptr.copy": [ptr, ptr],
     }
     program = _program_with_call(op_name, args_by_op[op_name], [ptr])
     # The Aicpu CoreMask admits the surface ops, and the shared Cube/Vector

@@ -23,6 +23,7 @@
 #include "ir/scalar_expr.h"
 #include "ir/span.h"
 #include "pypto_pro/error.h"
+#include "tilefwk/tilefwk_error.h"
 
 namespace pypto {
 namespace ir {
@@ -39,7 +40,6 @@ TileView NormalizeTileView(std::optional<TileView> tileView, size_t rank)
     }
     return result;
 }
-
 } // namespace
 
 ShapedType::ShapedType(DataType dtype, const std::vector<int64_t>& shape, std::optional<MemRefPtr> memref)
@@ -65,34 +65,6 @@ TileType::TileType(std::vector<ExprPtr> shape, DataType dtype, std::optional<Mem
 {}
 
 TupleType::TupleType(std::vector<TypePtr> types) : types_(std::move(types)) {}
-
-StructType::StructType(std::string name, std::vector<StructField> fields, Span span)
-    : name_(std::move(name)), fields_(std::move(fields)), span_(std::move(span))
-{
-    using npu::tile_fwk::ExternalError;
-    PRO_IR_IRCHECK(ExternalError::INVALID_ARGUMENT, IsValidIdentifier(name_)) << "Invalid StructType name: " << name_;
-    std::set<std::string> fieldNames;
-    for (const auto& field : fields_) {
-        PRO_IR_IRCHECK(ExternalError::INVALID_ARGUMENT, IsValidIdentifier(field.name))
-            << "Invalid StructType field name: " << field.name;
-        PRO_IR_IRCHECK(ExternalError::INVALID_ARGUMENT, fieldNames.insert(field.name).second)
-            << "Duplicate StructType field name: " << field.name;
-        PRO_IR_IRCHECK(ExternalError::INVALID_ARGUMENT, field.type != nullptr)
-            << "Null StructType field type for: " << field.name;
-    }
-}
-
-std::optional<TypePtr> StructType::GetFieldType(const std::string& name) const
-{
-    for (const auto& field : fields_) {
-        if (field.name == name) {
-            return field.type;
-        }
-    }
-    return std::nullopt;
-}
-
-bool StructType::HasField(const std::string& name) const { return GetFieldType(name).has_value(); }
 
 SimtGroupType::SimtGroupType(SimtGroupKind kind) : kind_(kind)
 {

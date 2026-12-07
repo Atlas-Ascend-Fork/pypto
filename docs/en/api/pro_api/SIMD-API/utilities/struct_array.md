@@ -14,7 +14,7 @@
 
 ## Description
 
-Declares kernel-local storage for N identical structs accessed by index.
+A struct array, which stores N identical structs accessed by index.
 
 ## Prototype
 
@@ -36,14 +36,13 @@ pypto_pro.language.struct_array(
 
 ## Constraints
 
-- Assigning one slot reference to another aliases the same storage; use pypto_pro.language.copy when an independent copy of the aggregate is required.
-- An inline helper returning a struct array returns it by value: each return copies the result into caller-owned storage, so the caller gets an independent copy. Re-binding a slot reference across if/else or loops is supported only when both sides reference the same storage root. Constructing a new struct on each path (fresh-storage merge) is rejected at compile time.
-- Arrays must not contain pointer fields; an array containing a pointer field cannot be copied.
+- When assigning a struct, ensure that the struct type name, and the names, order, scalar types, and array lengths of the member variables on both sides of the equation are exactly the same. For example, if the same variable is assigned a struct in the if and else branches respectively, the two structs must meet the above conditions.
+- In control flow (if/else/for/while), if a struct is created by value copy, the result is an independent copy, and modifying it does not affect the original struct.
 - When accessing an element of a struct array or a one-dimensional array field through a subscript, the subscript must be within the valid index range of the corresponding array.
 
 ## Return Value
 
-Returns the storage reference of the struct array. For each slot, the scalar field can be accessed through arr[i].field, and the array field element can be accessed through arr[i].field[j].
+Returns a struct array object. For each element, the scalar field can be accessed through arr[i].field, and the array field element can be accessed through arr[i].field[j].
 
 ## Examples
 

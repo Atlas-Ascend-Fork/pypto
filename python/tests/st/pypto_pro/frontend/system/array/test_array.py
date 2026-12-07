@@ -30,7 +30,7 @@ def _check_npu():
 
 @pl.jit()
 def array_alias_kernel(out: pl.Tensor[[3], pl.DT_INT32]):
-    datas = pl.array(8, type=pl.DT_INT32)
+    datas = pl.array(8, dtype=pl.DT_INT32)
     datas[0] = 7
     a = datas[0]
     alias = datas
@@ -54,7 +54,7 @@ def test_array_alias_and_scalar_capture():
 
 @pl.jit()
 def array_loop_kernel(out: pl.Tensor[[8], pl.DT_INT32]):
-    datas = pl.array(8, type=pl.DT_INT32)
+    datas = pl.array(8, dtype=pl.DT_INT32)
     for i in pl.range(0, 8):
         datas[i] = i * 2 + 1
     with pl.section_vector():

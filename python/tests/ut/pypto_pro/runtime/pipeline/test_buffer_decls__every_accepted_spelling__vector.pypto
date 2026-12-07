@@ -1,10 +1,4 @@
 program #entry() {
-    struct<PipeCtx> {
-        int64_t _pl_is_valid;
-        int64_t i;
-        int64_t _pl_task_id;
-    }
-
     function decl_every_accepted_spelling incast(tensor<256 x 128, half, tensor_view<-2, ND, %src_ptr>> %src_0) outcast() #entry(false) #type(pro) {
         tuple<int64_t, int64_t> %_tuple_anchor_0_0 = tuple(0, 16384);
         tuple<int64_t, int64_t> %_tuple_anchor_1_0 = tuple(12, 13);
@@ -84,41 +78,36 @@ program #entry() {
         tuple<tuple<tuple<mutex_tile<tile<64 x 128, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 1>, mutex_tile<tile<64 x 128, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 1>>, tuple<int64_t>>, tuple<tuple<mutex_tile<tile<64 x 128, half, tile_view<-1 x -1>, hw_info<col_major, row_major, 512, null, normal>>, 0>, mutex_tile<tile<64 x 128, half, tile_view<-1 x -1>, hw_info<col_major, row_major, 512, null, normal>>, 0>>, tuple<int64_t>>> %_tuple_tmp_1_0 = tuple(tuple(%_tg___inline_6_return_val_tiles_0, %_tg___inline_6_return_val_cursor_0), tuple(%_tg___inline_7_return_val_tiles_0, %_tg___inline_7_return_val_cursor_0));
         tuple<tuple<mutex_tile<tile<64 x 128, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 1>, mutex_tile<tile<64 x 128, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 1>>, tuple<int64_t>> %ub_b_0 = getitem(%_tuple_tmp_1_0, 0);
         tuple<tuple<mutex_tile<tile<64 x 128, half, tile_view<-1 x -1>, hw_info<col_major, row_major, 512, null, normal>>, 0>, mutex_tile<tile<64 x 128, half, tile_view<-1 x -1>, hw_info<col_major, row_major, 512, null, normal>>, 0>>, tuple<int64_t>> %mat_b_0 = getitem(%_tuple_tmp_1_0, 1);
-        ptr<array<struct<PipeCtx>, 2>> %_array_0_0 = local.alloc(type=array<struct<PipeCtx>, 2>);
-        ptr.store(ptr.field(ptr.index(%_array_0_0, 0), field=_pl_is_valid), 0);
-        ptr.store(ptr.field(ptr.index(%_array_0_0, 0), field=i), 0);
-        ptr.store(ptr.field(ptr.index(%_array_0_0, 0), field=_pl_task_id), 0);
-        ptr.store(ptr.field(ptr.index(%_array_0_0, 1), field=_pl_is_valid), 0);
-        ptr.store(ptr.field(ptr.index(%_array_0_0, 1), field=i), 0);
-        ptr.store(ptr.field(ptr.index(%_array_0_0, 1), field=_pl_task_id), 0);
-        ptr<array<struct<PipeCtx>, 2>> %_pl_ctx_arr_0 = %_array_0_0;
+        tuple<int64_t, int64_t, int64_t> %_pl_ctx_arr_0_0 = struct.create(0, 0, 0, name=PipeCtx, fields=[_pl_is_valid, i, _pl_task_id]);
+        tuple<int64_t, int64_t, int64_t> %_pl_ctx_arr_1_0 = struct.create(0, 0, 0, name=PipeCtx, fields=[_pl_is_valid, i, _pl_task_id]);
+        tuple<tuple<int64_t, int64_t, int64_t>, tuple<int64_t, int64_t, int64_t>> %_pl_ctx_arr_0 = tuple(%_pl_ctx_arr_0_0, %_pl_ctx_arr_1_0);
         int64_t %_pl_task_id_0 = 0;
         tuple<int64_t, int64_t> %_pl_fwd_ids_sh_0 = tuple(0, 1);
         tuple<int64_t, int64_t> %_pl_bwd_ids_sh_0 = tuple(2, 3);
         int64_t %_pl_task_id_3 = for %i__iterator_0 inrange 0, 4, 1 iter { int64_t %_pl_task_id_1 = 0; } {
             int64_t %i_0 = %i__iterator_0;
             int64_t %_expr_tmp_16_0 = (%_pl_task_id_1 mod 2);
-            ptr<struct<PipeCtx>> %_pl_ctx_0_0 = ptr.index(%_pl_ctx_arr_0, %_expr_tmp_16_0);
+            tuple<int64_t, int64_t, int64_t> %_pl_ctx_0_0 = getitem(%_pl_ctx_arr_0, %_expr_tmp_16_0);
             bool %_expr_tmp_17_0 = (%i_0 lt 4);
             if %_expr_tmp_17_0 then {
-                ptr.store(ptr.field(%_pl_ctx_0_0, field=_pl_is_valid), 1);
+                struct.set(%_pl_ctx_0_0, 1, field=_pl_is_valid);
                 yield;
             } else {
-                ptr.store(ptr.field(%_pl_ctx_0_0, field=_pl_is_valid), 0);
+                struct.set(%_pl_ctx_0_0, 0, field=_pl_is_valid);
                 yield;
             }
             tuple<int64_t, int64_t> %_tuple_anchor_18_0 = tuple(256, 128);
             tuple<int64_t, int64_t> %_tuple_anchor_19_0 = tuple(128, 1);
             tensor<256 x 128, half, tensor_view<128 x 1, ND, %src_0>> %rows_0 = ptr.make_tensor(%src_0, tuple(256, 128), tuple(128, 1));
-            ptr.store(ptr.field(%_pl_ctx_0_0, field=i), %i_0);
-            ptr.store(ptr.field(%_pl_ctx_0_0, field=_pl_task_id), %_pl_task_id_1);
-            int64_t %_expr_tmp_20_0 = ptr.load(ptr.field(%_pl_ctx_0_0, field=_pl_is_valid));
+            struct.set(%_pl_ctx_0_0, %i_0, field=i);
+            struct.set(%_pl_ctx_0_0, %_pl_task_id_1, field=_pl_task_id);
+            int64_t %_expr_tmp_20_0 = getitem(%_pl_ctx_0_0, 0);
             if %_expr_tmp_20_0 then {
-                int64_t %_expr_tmp_21_0 = ptr.load(ptr.field(%_pl_ctx_0_0, field=_pl_task_id));
+                int64_t %_expr_tmp_21_0 = getitem(%_pl_ctx_0_0, 2);
                 int64_t %_expr_tmp_22_0 = (%_expr_tmp_21_0 mod 2);
                 int64_t %_expr_tmp_23_0 = getitem(tuple(2, 3), %_expr_tmp_22_0);
                 system.wait_cross_core_dyn(%_expr_tmp_23_0, pipe=2, sync_mode=2);
-                int64_t %_expr_tmp_24_0 = ptr.load(ptr.field(%_pl_ctx_0_0, field=i));
+                int64_t %_expr_tmp_24_0 = getitem(%_pl_ctx_0_0, 1);
                 bool %__inline_8_returned_0 = false;
                 struct.set(%_tg___inline_1_return_val_cursor_0, (getitem(%_tg___inline_1_return_val_cursor_0, 0) add 1), field=cursor);
                 int64_t %_bufidx_2_0 = (getitem(%_tg___inline_1_return_val_cursor_0, 0) mod 2);
@@ -141,7 +130,7 @@ program #entry() {
                 none %__inline_8_return_val_1 = %none;
                 bool %__inline_8_returned_1 = true;
                 %__inline_8_return_val_1;
-                int64_t %_expr_tmp_28_0 = ptr.load(ptr.field(%_pl_ctx_0_0, field=_pl_task_id));
+                int64_t %_expr_tmp_28_0 = getitem(%_pl_ctx_0_0, 2);
                 int64_t %_expr_tmp_29_0 = (%_expr_tmp_28_0 mod 2);
                 int64_t %_expr_tmp_30_0 = getitem(tuple(0, 1), %_expr_tmp_29_0);
                 system.set_cross_core_dyn(%_expr_tmp_30_0, pipe=2, sync_mode=2);
@@ -151,19 +140,19 @@ program #entry() {
             }
             int64_t %_expr_tmp_31_0 = (%_pl_task_id_1 add 1);
             int64_t %_expr_tmp_32_0 = (%_expr_tmp_31_0 mod 2);
-            ptr<struct<PipeCtx>> %_pl_ctx_neg1_0 = ptr.index(%_pl_ctx_arr_0, %_expr_tmp_32_0);
+            tuple<int64_t, int64_t, int64_t> %_pl_ctx_neg1_0 = getitem(%_pl_ctx_arr_0, %_expr_tmp_32_0);
             int64_t %_pl_task_id_2 = (%_pl_task_id_1 add 1);
             continue %_pl_task_id_2;
         }
         int64_t %_pl_task_id_6 = for %_pl_drain__iterator_0 inrange 0, 1, 1 iter { int64_t %_pl_task_id_4 = %_pl_task_id_3; } {
             int64_t %_pl_drain_0 = %_pl_drain__iterator_0;
             int64_t %_expr_tmp_33_0 = (%_pl_task_id_4 mod 2);
-            ptr<struct<PipeCtx>> %_pl_ctx_0_1 = ptr.index(%_pl_ctx_arr_0, %_expr_tmp_33_0);
-            ptr.store(ptr.field(%_pl_ctx_0_1, field=_pl_is_valid), 0);
-            ptr.store(ptr.field(%_pl_ctx_0_1, field=_pl_task_id), %_pl_task_id_4);
+            tuple<int64_t, int64_t, int64_t> %_pl_ctx_0_1 = getitem(%_pl_ctx_arr_0, %_expr_tmp_33_0);
+            struct.set(%_pl_ctx_0_1, 0, field=_pl_is_valid);
+            struct.set(%_pl_ctx_0_1, %_pl_task_id_4, field=_pl_task_id);
             int64_t %_expr_tmp_34_0 = (%_pl_task_id_4 add 1);
             int64_t %_expr_tmp_35_0 = (%_expr_tmp_34_0 mod 2);
-            ptr<struct<PipeCtx>> %_pl_ctx_neg1_1 = ptr.index(%_pl_ctx_arr_0, %_expr_tmp_35_0);
+            tuple<int64_t, int64_t, int64_t> %_pl_ctx_neg1_1 = getitem(%_pl_ctx_arr_0, %_expr_tmp_35_0);
             int64_t %_pl_task_id_5 = (%_pl_task_id_4 add 1);
             continue %_pl_task_id_5;
         }

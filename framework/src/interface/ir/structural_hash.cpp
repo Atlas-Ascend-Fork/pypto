@@ -229,8 +229,6 @@ public:
                 h = HashCombine(h, std::hash<float>{}(AnyCast<float>(value, "hashing kwarg: " + key)));
             } else if (value.type() == typeid(DataType)) {
                 h = HashCombine(h, std::hash<uint8_t>{}(AnyCast<DataType>(value, "hashing kwarg: " + key).Code()));
-            } else if (value.type() == typeid(TypePtr)) {
-                h = HashCombine(h, HashType(AnyCast<TypePtr>(value, "hashing kwarg: " + key)));
             } else if (value.type() == typeid(std::vector<int>)) {
                 const auto& vec = AnyCast<std::vector<int>>(value, "hashing kwarg: " + key);
                 for (int v : vec) {
@@ -248,7 +246,7 @@ public:
                 }
             } else {
                 CHECK(false) << "Invalid kwarg type for key: " << key
-                             << ", expected int, bool, std::string, double, float, DataType, TypePtr, "
+                             << ", expected int, bool, std::string, double, float, DataType, "
                                 "or std::vector<int>, but got "
                              << DemangleTypeName(value.type().name());
             }
@@ -370,14 +368,6 @@ StructuralHasher::ResultType StructuralHasher::HashType(const TypePtr& type)
         INTERNAL_CHECK(arrayType->type_) << "structural_hash encountered null ArrayType element type";
         h = HashCombine(h, HashType(arrayType->type_));
         h = HashCombine(h, static_cast<ResultType>(arrayType->length_));
-    } else if (auto structType = As<StructType>(type)) {
-        h = HashCombine(h, static_cast<ResultType>(std::hash<std::string>{}(structType->name_)));
-        h = HashCombine(h, static_cast<ResultType>(structType->fields_.size()));
-        for (const auto& field : structType->fields_) {
-            INTERNAL_CHECK(field.type) << "structural_hash encountered null StructType field type";
-            h = HashCombine(h, static_cast<ResultType>(std::hash<std::string>{}(field.name)));
-            h = HashCombine(h, HashType(field.type));
-        }
     } else if (auto tokenType = As<TokenType>(type)) {
         h = HashCombine(h, static_cast<ResultType>(tokenType->kind_));
     } else if (auto groupType = As<SimtGroupType>(type)) {

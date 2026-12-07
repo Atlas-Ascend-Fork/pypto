@@ -244,17 +244,10 @@ std::optional<CoreMask> OpSpecificCores(const CallPtr& call)
         // TCI fills a UB tile even though its registered scheduling pipe is S.
         {"block.fill_index", CoreMask::Vector},
 
-        // AICPU kernel surface: pointer construction, local storage and struct
-        // creation/writes are target-independent IR bookkeeping that also holds
-        // on the control CPU.
+        // AICPU kernel surface: pointer construction and struct creation/writes
+        // are target-independent IR bookkeeping that also holds on the control CPU.
         {"ptr.make_ptr", CoreMask::All},
         {"ptr.make_tensor", CoreMask::All},
-        {"local.alloc", CoreMask::All},
-        {"ptr.field", CoreMask::All},
-        {"ptr.index", CoreMask::All},
-        {"ptr.load", CoreMask::All},
-        {"ptr.store", CoreMask::All},
-        {"ptr.copy", CoreMask::All},
         {"struct.create", CoreMask::All},
         {"struct.set", CoreMask::All},
 

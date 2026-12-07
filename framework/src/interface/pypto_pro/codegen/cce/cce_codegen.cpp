@@ -42,7 +42,6 @@
 #include "ir/transforms/base/mutator.h"
 #include "ir/transforms/base/visitor.h"
 #include "ir/transforms/structural_comparison.h"
-#include "ir/transforms/struct_type.h"
 #include "ir/type.h"
 #include "ir/type_inference.h"
 #include "pypto_pro/error.h"
@@ -473,7 +472,6 @@ void CCECodegen::ResetFunctionGenerationState()
     currentTargetVar_.clear();
     currentExprValue_.clear();
     currentTuple_.reset();
-    tempCounter_ = 0;
 
     tupleVarToMakeTuple_.clear();
     tupleBackingArr_.clear();
@@ -527,11 +525,6 @@ std::string CCECodegen::BuildVfFunctionSignature(const ir::FunctionPtr& func)
         if (auto scalarType = ir::As<ir::ScalarType>(param->GetType())) {
             sig << scalarType->dtype_.ToCTypeString() << " " << paramName;
         } else if (auto ptrType = ir::As<ir::PtrType>(param->GetType())) {
-            // VF bodies take ordinary pointers only; bisheng does not support a
-            // pointer-to-array parameter and no caller needs one.
-            PRO_CODEGEN_CHECK(ExternalError::NOT_IMPLEMENTED_ERROR, ir::As<ir::ArrayType>(ptrType->type_) == nullptr)
-                << (isSimt ? "SIMT function '" : "SIMD VF function '") << func->name_
-                << "' supports only ordinary pointer parameters, got ptr<" << ptrType->type_->TypeName() << ">";
             sig << GetGeneratedType(ptrType) << " " << paramName;
         } else if (auto tensorType = ir::As<ir::TensorType>(param->GetType())) {
             if (GetCurrentKernelType() == ir::FunctionType::SIMT_KERNEL) {
@@ -792,8 +785,6 @@ std::string CCECodegen::GenerateSingle(const ir::ProgramPtr& inputProgram, npu::
     emitter_.Clear();
     tilingHeaders_.clear();
     structDefinitions_.clear();
-    structTypes_ = &program->structTypes_;
-    volatileStructNames_.clear();
 
     // SIMT callee/vector functions are emitted once, before their caller: either
     // the SIMT kernel itself or a non-SIMT kernel that launches them via
@@ -816,10 +807,7 @@ std::string CCECodegen::GenerateSingle(const ir::ProgramPtr& inputProgram, npu::
         if (needsSimtGroupHeader_) {
             simtHeaders += "#include <pypto_simt_group.h>\n";
         }
-        std::string simtBody = emitter_.GetCode();
-        emitter_.Clear();
-        EmitNewStructTypes();
-        return simtHeaders + emitter_.GetCode() + simtBody;
+        return simtHeaders + emitter_.GetCode();
     }
 
     std::string simtFuncCode = emitter_.GetCode();
@@ -850,7 +838,6 @@ std::string CCECodegen::GenerateSingle(const ir::ProgramPtr& inputProgram, npu::
         // type definitions + the impl function only. No DAV section guard, no SyncedTile
         // template, no framework device headers -- those CCE scaffolds are meaningless
         // under `bisheng -x aicpu`, and the caller wraps the body in its own entry.
-        EmitNewStructTypes();
         EmitStructTypes();
         emitter_.EmitRaw(functionCode);
         return emitter_.GetCode();
@@ -870,7 +857,6 @@ std::string CCECodegen::GenerateSingle(const ir::ProgramPtr& inputProgram, npu::
     emitter_.EmitLine("    int64_t mutex_ids[N];");
     emitter_.EmitLine("};");
     emitter_.EmitLine("#endif");
-    EmitNewStructTypes();
     EmitStructTypes();
     emitter_.EmitLine("#include <pypto_dump.h>");
     if (HasWindowParam(kernelFunc)) {
@@ -922,8 +908,6 @@ std::string CCECodegen::GenerateSimdTileFunction(const ir::FunctionPtr& func, np
     emitter_.Clear();
     tilingHeaders_.clear();
     structDefinitions_.clear();
-    structTypes_ = nullptr;
-    volatileStructNames_.clear();
 
     std::ostringstream signature;
     signature << "__aicore__ inline void " << func->name_ << "(";
@@ -1037,7 +1021,6 @@ std::string CCECodegen::GenerateSimdTileFunction(const ir::FunctionPtr& func, np
     emitter_.EmitLine("    int64_t mutex_ids[N];");
     emitter_.EmitLine("};");
     emitter_.EmitLine("#endif");
-    EmitNewStructTypes();
     EmitStructTypes();
     emitter_.EmitLine("#include <pypto_dump.h>");
     if (needsScalarHelpers_) {
@@ -1079,8 +1062,6 @@ std::string CCECodegen::GenerateSimdVFFunction(const ir::FunctionPtr& func, npu:
     emitter_.Clear();
     tilingHeaders_.clear();
     structDefinitions_.clear();
-    structTypes_ = nullptr;
-    volatileStructNames_.clear();
 
     GenerateVfFunction(emitFunc);
     std::string functionCode = emitter_.GetCode();
@@ -1110,7 +1091,6 @@ std::string CCECodegen::GenerateSimdVFFunction(const ir::FunctionPtr& func, npu:
             emitter_.EmitLine("#include <pypto_vf_support.h>");
         }
     }
-    EmitNewStructTypes();
     emitter_.EmitRaw(functionCode);
     emitter_.EmitLine("#endif");
     return emitter_.GetCode();
@@ -1324,13 +1304,6 @@ void DropTopLevelTrailingBareReturn(const ir::FunctionPtr& func)
     }
 }
 
-// True for a ptr.field/ptr.index call, whose value is the address of a field or element.
-bool IsStorageSelectionCall(const ir::ExprPtr& expr)
-{
-    auto call = ir::As<ir::Call>(expr);
-    return call != nullptr && (call->name_ == "ptr.field" || call->name_ == "ptr.index");
-}
-
 } // namespace
 
 void CCECodegen::GenerateBody(const ir::FunctionPtr& func)
@@ -1427,17 +1400,15 @@ void CCECodegen::VisitStmt_(const ir::AssignStmtPtr& op)
     if (!currentExprValue_.empty()) {
         auto varType = targetVar->GetType();
         auto tileType = ir::As<ir::TileType>(varType);
-        bool isPointer = ir::As<ir::PtrType>(varType) != nullptr;
         bool isTuple = ir::As<ir::TupleType>(varType) != nullptr;
         bool rhsIsVar = ir::As<ir::Var>(op->value_) != nullptr;
-        bool isStorageSelection = isPointer && IsStorageSelectionCall(op->value_);
         if (tileType != nullptr && IsInSimdContext()) {
             emitter_.EmitLine(GetGeneratedType(varType) + " " + varName + " = " + currentExprValue_ + ";");
             context_.RegisterVar(targetVar, varName);
             EmitVFTileValidShape(targetVar, op->value_, true);
-        } else if (tileType != nullptr || isTuple || rhsIsVar || isStorageSelection ||
-                   context_.HasVarName(currentExprValue_)) {
-            // Reuse the existing C++ text instead of declaring a new variable.
+        } else if (tileType != nullptr || isTuple || rhsIsVar || context_.HasVarName(currentExprValue_)) {
+            // Tile/tuple aliases, simple var-to-var copies, and tuple items that
+            // are already-declared variables: register as alias (no code emitted).
             context_.RegisterVar(targetVar, currentExprValue_);
         } else {
             // Scalar non-trivial expression: emit a local variable declaration so the
@@ -1581,14 +1552,7 @@ std::string CCECodegen::GetGeneratedType(const ir::TypePtr& type) const
                 break;
         }
     }
-    if (auto structType = ir::As<ir::StructType>(type)) {
-        return structType->name_;
-    }
     if (auto ptrType = ir::As<ir::PtrType>(type)) {
-        // Every Ptr<Struct> value is a C++ pointer to the struct.
-        if (auto structType = ir::As<ir::StructType>(ptrType->type_)) {
-            return structType->name_ + "*";
-        }
         return GlobalMemoryQualifier() + ir::ExtractPtrElemDataType(ptrType).ToCTypeString() + "*";
     }
     if (auto tensorType = ir::As<ir::TensorType>(type)) {
@@ -1653,7 +1617,8 @@ bool CCECodegen::IsArrayTuple(const ir::TupleTypePtr& tt) const
     // aggregate so selecting or discarding a None result needs no backing array.
     if (ir::As<ir::NoneType>(tt->types_[0]) || ir::As<ir::UnknownType>(tt->types_[0]))
         return false;
-    return ir::As<ir::TupleType>(tt->types_[0]) == nullptr;
+    auto elemTuple = ir::As<ir::TupleType>(tt->types_[0]);
+    return !elemTuple || GetStructName(elemTuple) != nullptr;
 }
 
 void CCECodegen::EmitFullPhiIf(const ir::IfStmtPtr& op)
@@ -1757,17 +1722,9 @@ void CCECodegen::EmitVariable(const ir::VarPtr& target, ir::ExprPtr value, bool 
         return;
     }
 
-    // An initialized pointer slot uses `auto` so the source's address space and
-    // cv-qualifiers are preserved; an uninitialized slot needs a declarator.
-    const bool isPointer = ir::As<ir::PtrType>(type) != nullptr;
-    std::string source;
-    if (value) {
-        source = GetExprAsCode(value);
-    }
+    std::string source = value ? GetExprAsCode(value) : "";
     if (initialize) {
-        const std::string declaration = isPointer ? (value ? "auto " + name : CppDeclarator(type, name)) :
-                                                    GetGeneratedType(type) + " " + name;
-        emitter_.EmitLine(declaration + (value ? " = " + source : "") + ";");
+        emitter_.EmitLine(GetGeneratedType(type) + " " + name + (value ? " = " + source : "") + ";");
     } else {
         emitter_.EmitLine(name + " = " + source + ";");
     }
@@ -3347,70 +3304,6 @@ std::string StructFieldTypeSignature(const ir::TypePtr& type)
     return CppTypeForField(type);
 }
 
-bool IsClassTypedMember(const ir::TypePtr& type)
-{
-    if (ir::As<ir::StructType>(type)) {
-        return true;
-    }
-    if (auto arrayType = ir::As<ir::ArrayType>(type)) {
-        return IsClassTypedMember(arrayType->type_);
-    }
-    return false;
-}
-
-void CollectVolatileStructs(const ir::TypePtr& type, const std::map<std::string, ir::StructTypePtr>& types,
-                            std::set<std::string>& volatileSet)
-{
-    if (auto structType = ir::As<ir::StructType>(type)) {
-        if (!volatileSet.insert(structType->name_).second) {
-            return;
-        }
-        auto it = types.find(structType->name_);
-        if (it == types.end()) {
-            return;
-        }
-        for (const auto& field : it->second->fields_) {
-            CollectVolatileStructs(field.type, types, volatileSet);
-        }
-        return;
-    }
-    if (auto arrayType = ir::As<ir::ArrayType>(type)) {
-        CollectVolatileStructs(arrayType->type_, types, volatileSet);
-    }
-}
-
-std::string EmitStructCppDefinitions(const std::map<std::string, ir::StructTypePtr>& types,
-                                     const std::set<std::string>& volatileNames)
-{
-    std::set<std::string> volatileSet = volatileNames;
-    for (const auto& name : volatileNames) {
-        auto it = types.find(name);
-        if (it == types.end()) {
-            continue;
-        }
-        for (const auto& field : it->second->fields_) {
-            CollectVolatileStructs(field.type, types, volatileSet);
-        }
-    }
-
-    std::string out;
-    for (const auto& name : ir::StructDeclarationOrder(types)) {
-        auto it = types.find(name);
-        PRO_CODEGEN_INTERNAL_CHECK(npu::tile_fwk::InternalError::CODEGEN_INNER_ERROR, it != types.end())
-            << "Missing struct definition for '" << name << "'";
-        const auto& structType = it->second;
-        const bool structVolatile = volatileSet.count(structType->name_) != 0;
-        out += "\nstruct " + structType->name_ + " {\n";
-        for (const auto& field : structType->fields_) {
-            const bool fieldVolatile = structVolatile && !IsClassTypedMember(field.type);
-            out += "    " + std::string(fieldVolatile ? "volatile " : "") + CppDeclarator(field.type, field.name) +
-                   ";\n";
-        }
-        out += "};\n";
-    }
-    return out;
-}
-
 } // namespace
 
 std::string CCECodegen::GetStructFieldTypeString(const ir::TypePtr& type) const { return CppTypeForField(type); }
@@ -3466,15 +3359,8 @@ const std::string* CCECodegen::GetStructName(const ir::TupleTypePtr& tupleType) 
     return &info->name.value();
 }
 
-std::string CCECodegen::MarkStructVolatile(const ir::TypePtr& type)
+void CCECodegen::MarkStructVolatile(const ir::TypePtr& type)
 {
-    if (auto ptrType = ir::As<ir::PtrType>(type)) {
-        auto structType = ir::As<ir::StructType>(ptrType->type_);
-        PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, structType != nullptr)
-            << "ssbuf_load/store requires a struct storage reference";
-        volatileStructNames_.insert(structType->name_);
-        return structType->name_;
-    }
     auto tupleType = ir::As<ir::TupleType>(type);
     PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, tupleType != nullptr)
         << "ssbuf_load/store requires a struct TupleType argument";
@@ -3482,7 +3368,6 @@ std::string CCECodegen::MarkStructVolatile(const ir::TypePtr& type)
     PRO_CODEGEN_CHECK(npu::tile_fwk::InternalError::CODEGEN_INNER_ERROR, structName != nullptr)
         << "ssbuf_load/store struct type is not registered for CCE codegen";
     structDefinitions_.at(*structName).requiresVolatile = true;
-    return *structName;
 }
 
 void CCECodegen::RegisterTilingStructTypes(const ir::FunctionPtr& func)
@@ -3515,31 +3400,6 @@ void CCECodegen::EmitStructTypes()
         emitter_.EmitLine("#include \"" + headerName + "\"");
     }
 }
-
-void CCECodegen::EmitNewStructTypes()
-{
-    if (structTypes_ == nullptr || structTypes_->empty()) {
-        return;
-    }
-    for (const auto& entry : *structTypes_) {
-        PRO_CODEGEN_CHECK(ExternalError::INVALID_VAL, structDefinitions_.find(entry.first) == structDefinitions_.end())
-            << "Struct type '" << entry.first
-            << "' collides with a legacy generated struct definition in the same C++ source unit";
-    }
-    emitter_.EmitRaw(EmitStructCppDefinitions(*structTypes_, volatileStructNames_));
-}
-
-std::string CCECodegen::RenderPointee(const ir::ExprPtr& expr)
-{
-    const std::string text = GetExprAsCode(expr);
-    // ptr.field/ptr.index render "(&<lvalue>)"; the lvalue is the pointee itself.
-    if (text.size() > 3 && text.front() == '(' && text[1] == '&' && text.back() == ')') {
-        return text.substr(2, text.size() - 3);
-    }
-    return "(*(" + text + "))";
-}
-
-std::string CCECodegen::AllocTempName(const std::string& prefix) { return prefix + std::to_string(tempCounter_++); }
 
 void CCECodegen::EmitTilingStructCopy(const ir::FunctionPtr& func)
 {

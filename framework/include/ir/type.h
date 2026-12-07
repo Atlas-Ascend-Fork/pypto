@@ -625,49 +625,6 @@ public:
 
 using ArrayTypePtr = std::shared_ptr<const ArrayType>;
 
-struct StructField {
-    std::string name;
-    TypePtr type;
-
-    static constexpr auto GetFieldDescriptors()
-    {
-        return std::make_tuple(reflection::UsualField(&StructField::name, "name"),
-                               reflection::UsualField(&StructField::type, "type"));
-    }
-};
-
-/**
- * \brief Nominal struct type representation
- *
- * Represents a struct declaration with a name and an ordered list of fields.
- * Field order and names are part of the schema. Declarations with the same
- * name are canonicalized per compilation unit.
- */
-class StructType : public Type {
-public:
-    std::string name_;
-    std::vector<StructField> fields_;
-    Span span_;
-
-    StructType(std::string name, std::vector<StructField> fields, Span span = Span::Unknown());
-
-    [[nodiscard]] ObjectKind GetKind() const override { return ObjectKind::StructType; }
-    [[nodiscard]] std::string TypeName() const override { return "StructType"; }
-
-    [[nodiscard]] std::optional<TypePtr> GetFieldType(const std::string& name) const;
-    [[nodiscard]] bool HasField(const std::string& name) const;
-
-    static constexpr auto GetFieldDescriptors()
-    {
-        return std::tuple_cat(Type::GetFieldDescriptors(),
-                              std::make_tuple(reflection::UsualField(&StructType::name_, "name"),
-                                              reflection::UsualField(&StructType::fields_, "fields"),
-                                              reflection::IgnoreField(&StructType::span_, "span")));
-    }
-};
-
-using StructTypePtr = std::shared_ptr<const StructType>;
-
 /**
  * \brief Memory reference type representation
  *

@@ -258,52 +258,52 @@ def test_err_struct_array_tensor_field():
 # =============================================================================
 
 def test_err_struct_field_write_float_to_int():
-    """Writing a non-literal float to an int-locked field must be rejected."""
+    """Writing a float to an int-locked field must be rejected."""
 
-    with pytest.raises(InvalidType, match="Struct 'Cfg' field 'scale' expects dtype int64, got fp32"):
+    with pytest.raises(InvalidType, match="Struct field 'scale' expects type"):
         @pl.jit(auto_mutex=False)
-        def kernel(value: pl.DT_FP32):
+        def kernel(_jit_entry: pl.DT_INT64):
             s = pl.struct("Cfg", scale=1)
-            s.scale = value
+            s.scale = 3.5
             _test_result = s.scale
 
         _parse(kernel)
 
 
 def test_err_struct_field_write_int_to_float():
-    """Writing a non-literal int to a float-locked field must be rejected."""
+    """Writing an int to a float-locked field must be rejected (exact-match rule)."""
 
-    with pytest.raises(InvalidType, match="Struct 'Cfg' field 'scale' expects dtype fp32, got int64"):
+    with pytest.raises(InvalidType, match="Struct field 'scale' expects type"):
         @pl.jit(auto_mutex=False)
-        def kernel(value: pl.DT_INT64):
+        def kernel(_jit_entry: pl.DT_INT64):
             s = pl.struct("Cfg", scale=1.0)
-            s.scale = value
+            s.scale = 1
             _test_result = s.scale
 
         _parse(kernel)
 
 
 def test_err_struct_array_field_write_dtype_mismatch():
-    """Whole-array assignment with non-literal mismatched elements must be rejected."""
+    """Whole-array assignment with mismatched element dtype must be rejected."""
 
-    with pytest.raises(InvalidType, match=r"Struct 'S' field 'a'\[0\] expects dtype"):
+    with pytest.raises(InvalidType, match="Struct field 'a' expects type"):
         @pl.jit(auto_mutex=False)
-        def kernel(value: pl.DT_FP32):
+        def kernel(_jit_entry: pl.DT_INT64):
             s = pl.struct("S", a=[1, 2])
-            s.a = [value, value]
+            s.a = [1.0, 2.0]
             _test_result = s.a[0]
 
         _parse(kernel)
 
 
 def test_err_struct_array_field_element_write_dtype_mismatch():
-    """s.arr[i] = v with a non-literal mismatched element dtype must be rejected."""
+    """s.arr[i] = v with a mismatched element dtype must be rejected."""
 
-    with pytest.raises(InvalidType, match="array element expects dtype"):
+    with pytest.raises(InvalidType, match="Struct field 'a' expects type"):
         @pl.jit(auto_mutex=False)
-        def kernel(value: pl.DT_FP32):
+        def kernel(_jit_entry: pl.DT_INT64):
             s = pl.struct("S", a=[1, 2])
-            s.a[0] = value
+            s.a[0] = 1.0
             _test_result = s.a[0]
 
         _parse(kernel)
@@ -312,7 +312,7 @@ def test_err_struct_array_field_element_write_dtype_mismatch():
 def test_err_struct_array_field_element_write_non_scalar():
     """s.arr[i] = tensor must be rejected; element writes require a scalar."""
 
-    with pytest.raises(InvalidType, match="array element expects a scalar"):
+    with pytest.raises(InvalidType, match="Struct field 'a' expects type"):
         @pl.jit(auto_mutex=False)
         def kernel(a_t: pl.Tensor[[16], pl.DT_INT64]):
             s = pl.struct("S", a=[1, 2])
@@ -350,7 +350,7 @@ def test_err_struct_array_field_write_scalar():
 def test_err_struct_array_field_write_nested_list():
     """Assigning a nested list to a 1-D array field must be rejected."""
 
-    with pytest.raises(InvalidType, match="expects a scalar"):
+    with pytest.raises(InvalidType, match="non-scalar elements"):
         @pl.jit(auto_mutex=False)
         def kernel(_jit_entry: pl.DT_INT64):
             s = pl.struct("S", arr=[0, 0])
@@ -363,7 +363,7 @@ def test_err_struct_array_field_write_nested_list():
 def test_err_struct_scalar_field_write_list():
     """Assigning a list to a scalar field must be rejected."""
 
-    with pytest.raises(InvalidType, match="Struct 'S' field 'scale' expects a scalar"):
+    with pytest.raises(InvalidType, match="Struct field 'scale' expects type"):
         @pl.jit(auto_mutex=False)
         def kernel(_jit_entry: pl.DT_INT64):
             s = pl.struct("S", scale=0)
@@ -376,7 +376,7 @@ def test_err_struct_scalar_field_write_list():
 def test_err_struct_scalar_field_write_tensor():
     """Assigning a whole tensor to a scalar field must be rejected."""
 
-    with pytest.raises(InvalidType, match="Struct 'S' field 'scale' expects a scalar"):
+    with pytest.raises(InvalidType, match="must be a scalar or a fixed-size array"):
         @pl.jit(auto_mutex=False)
         def kernel(a_t: pl.Tensor[[16], pl.DT_INT64]):
             s = pl.struct("S", scale=0)
@@ -419,26 +419,5 @@ def test_ok_struct_array_uniform_fields():
     def kernel(_jit_entry: pl.DT_INT64):
         arr = pl.struct_array(2, "S", batch_id=0, data=[0, 0, 0])
         _test_result = arr[0].data[0] + arr[1].batch_id
-
-    _parse(kernel)
-
-
-# =============================================================================
-# Initialization tracking across whole-struct transfers
-# =============================================================================
-
-@pl.struct
-class SsbufRec:
-    n: pl.DT_UINT32
-
-
-def test_ok_struct_read_after_ssbuf_load():
-    """A whole-struct SSBUF load initializes every field of its destination."""
-
-    @pl.jit(auto_mutex=False)
-    def kernel(out: pl.Tensor[[1], pl.DT_INT32]):
-        rec = SsbufRec()
-        pl.ssbuf_load(rec, 0)
-        out[0] = rec.n
 
     _parse(kernel)

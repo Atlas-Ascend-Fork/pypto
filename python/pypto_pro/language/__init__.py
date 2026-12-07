@@ -89,7 +89,6 @@ __all__ = [
     "DT_UINT32",
     "DT_UINT64",
     "DT_BOOL",
-    "Array",
     # --- DSL stubs ---
     # Data-movement block ops
     "load",
@@ -234,7 +233,6 @@ __all__ = [
     "floor",
     "ceildiv",
     "const",
-    "copy",
     "astype",
     # Control flow
     "range",
@@ -356,7 +354,6 @@ from ._api import (
     ceil,
     ceildiv,
     const,
-    copy,
     dequant,
     div,
     dump_data,
@@ -474,8 +471,7 @@ from ._simt_api import Simt as simt  # noqa: N813
 from ._system_api import System as system  # noqa: N813
 from ._vf_api import Vf
 from .parser.decorator import inline, vector_function
-from .typing import DYNAMIC, STATIC, Array, Input, Local, Output, Ptr, Scalar, Tensor
-from .typing.struct import declare_struct as _declare_struct
+from .typing import DYNAMIC, STATIC, Input, Local, Output, Ptr, Scalar, Tensor
 
 # Legacy spelling of the two system mutex ops; the declarations are the same ones,
 # so neither spelling exposes the framework-internal span parameter.
@@ -507,30 +503,13 @@ DT_BOOL = DataType.BOOL
 
 
 def struct(*args: Any, **kwargs: Any) -> Any:
-    """Declare a nominal struct type.
-
-    Decorator form: ``@pl.struct`` registers the class as an ``ir.StructType`` in
-    the internal declaration registry and returns the class unchanged::
-
-        @pl.struct
-        class Segment:
-            src: pl.DT_UINT64
-            retry: pl.DT_INT64
-            ratio: pl.DT_FP32
-            flags: pl.Array[8, pl.DT_UINT32]
-
-    Every field annotation must be an explicit storable IR type: a ``pl.DT_*``
-    dtype, ``pl.Array``, a pointer type, or another ``@pl.struct`` class. A field
-    that names another struct requires that struct to be declared with
-    ``@pl.struct`` first.
+    """Create a compile-time struct grouping IR expressions for attribute access.
 
     Inside a kernel, ``pl.struct("StructName", field=val, ...)`` requires exactly
-    one string-literal name. The parser lowers it to kernel-local struct storage
-    and field stores. This runtime helper also accepts fields without a name, but
-    that form cannot be parsed as a kernel struct.
+    one string-literal name. The parser lowers it to ``struct.create``.
+    This runtime helper also accepts fields without a name, but that form cannot
+    be parsed as a kernel struct.
     """
-    if len(args) == 1 and isinstance(args[0], type) and not kwargs:
-        return _declare_struct(args[0])
     if args:
         # Discard the leading name positionally at runtime; the parser uses the AST
         # to extract it during IR generation.

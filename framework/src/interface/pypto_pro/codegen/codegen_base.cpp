@@ -31,40 +31,6 @@ namespace codegen {
 
 using namespace pypto::ir; // NOLINT(build/namespaces)
 
-namespace {
-
-std::string RenderCppDeclarator(const ir::TypePtr& type, const std::string& name)
-{
-    using npu::tile_fwk::ExternalError;
-    if (auto scalarType = ir::As<ir::ScalarType>(type)) {
-        std::string ctype = scalarType->dtype_.ToCTypeString();
-        PRO_IR_IRCHECK(ExternalError::INVALID_TYPE, ctype != IR_KW_TYPE_UNKNOWN)
-            << "Cannot emit a C++ type for struct field with dtype: " << scalarType->dtype_.ToString();
-        return ctype + " " + name;
-    }
-    if (auto structType = ir::As<ir::StructType>(type)) {
-        return structType->name_ + " " + name;
-    }
-    if (auto arrayType = ir::As<ir::ArrayType>(type)) {
-        PRO_IR_IRCHECK(ExternalError::INVALID_TYPE, arrayType->length_ > 0)
-            << "Struct array field length must be positive, got " << arrayType->length_;
-        return RenderCppDeclarator(arrayType->type_, name + "[" + std::to_string(arrayType->length_) + "]");
-    }
-    if (auto ptrType = ir::As<ir::PtrType>(type)) {
-        if (ir::As<ir::ArrayType>(ptrType->type_) != nullptr) {
-            return RenderCppDeclarator(ptrType->type_, "(*" + name + ")");
-        }
-        return RenderCppDeclarator(ptrType->type_, "*" + name);
-    }
-    PRO_IR_IRCHECK(ExternalError::INVALID_TYPE, false)
-        << "Cannot emit a C++ declaration for struct field of type: " << type->TypeName();
-    return {};
-}
-
-} // namespace
-
-std::string CppDeclarator(const ir::TypePtr& type, const std::string& name) { return RenderCppDeclarator(type, name); }
-
 std::string FormatIntCLiteral(int64_t value, const ir::DataType& dtype)
 {
     if (dtype.IsUnsignedInt() && value < 0) {
