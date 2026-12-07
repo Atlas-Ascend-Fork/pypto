@@ -150,7 +150,7 @@ inline void* DevMallocWithAlignSize(const uint64_t size, const RtMemType memType
 {
     uint8_t* devPtr = nullptr;
     if (RuntimeMalloc(reinterpret_cast<void**>(&devPtr), AlignSize(size), memType, PYPTO) != 0) {
-        MACHINE_LOGW("Fail to malloc dev memory with size[%lu] bytes and mem type[%u].", size, memType);
+        MACHINE_LOGW("Failed to malloc device memory with size[%lu] bytes and mem type[%u].", size, memType);
         return nullptr;
     }
     if (RuntimeMemset(devPtr, AlignSize(size), 0, AlignSize(size)) != 0) {

@@ -14,6 +14,7 @@
  */
 
 #include "machine/compile/aicore_compiler.h"
+#include <cerrno>
 #include <cstdlib>
 #include <iostream>
 #include <sstream>
@@ -139,7 +140,9 @@ int RunBishengQuiet(const std::string& compileCmd, const std::string& workDir)
     logBuf.push_back('\0');
     int logFd = mkstemp(logBuf.data());
     if (logFd < 0) {
-        MACHINE_LOGE(HostBackEndErr::COMPILE_CCEC_FAILED, "Create bisheng log failed.");
+        const int mkstempErrno = errno;
+        MACHINE_LOGE(HostBackEndErr::COMPILE_CCEC_FAILED, "Create bisheng log failed, template: %s, errno: %d.",
+                     logBuf.data(), mkstempErrno);
         return -1;
     }
     (void)close(logFd);
