@@ -178,3 +178,39 @@ def test_token_depends():
             out[:] = t + 1
 
         inner()
+
+
+def test_atomic_add_rejects_invalid_types():
+    """pypto.atomic_add must validate src / offsets / dst like assemble does.
+
+    atomic_add previously called src.base() / dst.base() directly with no check_type,
+    so an invalid argument raised Python's internal AttributeError with no argument
+    name, and the missing @source_location left C++ errors at location ':-1:-1'.
+
+    Type validation happens before the C++ call, so no atomic rmw support is needed.
+    """
+    shape = [64, 64]
+    a = pypto.tensor(shape, pypto.DT_FP32, "a")
+    b = pypto.tensor(shape, pypto.DT_FP32, "b")
+
+    # src / dst must be Tensor, reported with the argument name.
+    for bad in (42, None, "x", [1, 2]):
+        with pytest.raises(TypeError, match=r"atomic_add\(\): src must be Tensor"):
+            pypto.atomic_add(bad, [0, 0], b)
+        with pytest.raises(TypeError, match=r"atomic_add\(\): dst must be Tensor"):
+            pypto.atomic_add(a, [0, 0], bad)
+
+    # offsets must be a sequence of int / SymbolicScalar.
+    for bad in (42, None, "ab"):
+        with pytest.raises(TypeError, match=r"atomic_add\(\): offsets must be"):
+            pypto.atomic_add(a, bad, b)
+
+    # A wrong element type is reported at the offending index.
+    for bad in ([0.5, 0.5], ["a", "b"]):
+        with pytest.raises(TypeError, match=r"atomic_add\(\): offsets\[0\] must be"):
+            pypto.atomic_add(a, bad, b)
+
+    # No valid call is made here on purpose: atomic rmw is not supported in every
+    # build (see test_tensor_atomic, which is skipped for that reason), so actually
+    # invoking atomic_add would raise from the C++ side. This test only covers the
+    # Python-level validation, which runs before any C++ call.
