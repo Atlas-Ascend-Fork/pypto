@@ -41,12 +41,48 @@ import logging
 import os
 from time import perf_counter
 
+import pytest
+
 
 def pytest_configure(config):
     config.addinivalue_line(
         "markers",
         "skip_jit_discovery(reason): run only in the execution phase; for subprocess/profiler integration tests",
     )
+    config.addinivalue_line(
+        "markers",
+        "post_smoke: PyPTO Pro post-smoke cases, run on dedicated machines (-m post_smoke or PYPTO_SMOKE_STAGE=post)",
+    )
+
+
+def pytest_collection_modifyitems(config, items):
+    """Smoke-stage partition of PyPTO Pro cases.
+
+    Cases tagged ``@pytest.mark.post_smoke`` (file-level ``pytestmark`` or
+    per-test) run on dedicated post-smoke machines; everything else runs by
+    default, so default runs deselect ``post_smoke`` cases. ``PYPTO_SMOKE_STAGE``
+    (``pre``/``post``/``all``, default ``pre``) switches the stage; an explicit
+    ``-m`` expression always owns the selection.
+    """
+    suite_dir = os.path.dirname(os.path.abspath(__file__)).replace("\\", "/") + "/"
+    pro_items = [item for item in items if str(item.fspath).replace("\\", "/").startswith(suite_dir)]
+    if not pro_items or config.option.markexpr:
+        return
+
+    stage = os.environ.get("PYPTO_SMOKE_STAGE", "pre").lower()
+    if stage not in ("pre", "post", "all"):
+        raise pytest.UsageError(f"PYPTO_SMOKE_STAGE must be pre, post or all, got: {stage!r}")
+    if stage == "all":
+        return
+
+    if stage == "post":
+        deselected = [item for item in pro_items if item.get_closest_marker("post_smoke") is None]
+    else:
+        deselected = [item for item in pro_items if item.get_closest_marker("post_smoke") is not None]
+    if deselected:
+        config.hook.pytest_deselected(items=deselected)
+        deselected_ids = {id(item) for item in deselected}
+        items[:] = [item for item in items if id(item) not in deselected_ids]
 
 
 def _parallel_compile_enabled() -> bool:
