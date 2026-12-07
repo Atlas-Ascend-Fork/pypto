@@ -123,6 +123,32 @@ ir::ProgramPtr MakeVfProgram(const std::string& vfName, const ir::StmtPtr& vf_bo
                                                ir::Span::Unknown(), std::move(debug_info));
 }
 
+// Build a three-function program in the standalone VF model: a SIMD_CALLEE
+// helper, the SIMD_VF function that calls it, and the IN_CORE kernel entry.
+ir::ProgramPtr MakeVfCalleeProgram(const std::string& calleeName, const ir::StmtPtr& calleeBody,
+                                   const ir::StmtPtr& vfBody)
+{
+    auto callee = std::make_shared<const ir::Function>(calleeName, std::vector<ir::VarPtr>{},
+                                                       std::vector<ir::TypePtr>{}, calleeBody, ir::Span::Unknown(),
+                                                       ir::FunctionType::SIMD_CALLEE, false);
+    auto vf = std::make_shared<const ir::Function>("vf_body", std::vector<ir::VarPtr>{}, std::vector<ir::TypePtr>{},
+                                                   vfBody, ir::Span::Unknown(), ir::FunctionType::SIMD_VF, false);
+    auto kernel = std::make_shared<const ir::Function>(
+        "kernel", std::vector<ir::VarPtr>{}, std::vector<ir::TypePtr>{},
+        std::make_shared<const ir::SeqStmts>(std::vector<ir::StmtPtr>{}, ir::Span::Unknown()), ir::Span::Unknown(),
+        ir::FunctionType::IN_CORE, true);
+    return std::make_shared<const ir::Program>(std::vector<ir::FunctionPtr>{callee, vf, kernel}, "test_program",
+                                               ir::Span::Unknown(), std::make_shared<ir::IRDebugInfo>());
+}
+
+// A void `callee()` call statement, for use inside a SIMD VF body.
+ir::StmtPtr MakeVfCalleeCallStmt(const std::string& calleeName)
+{
+    auto call = std::make_shared<const ir::Call>(calleeName, std::vector<ir::ExprPtr>{}, ir::GetNoneType(),
+                                                 ir::Span::Unknown());
+    return std::make_shared<const ir::AssignStmt>(std::vector<ir::VarPtr>{}, call, ir::Span::Unknown());
+}
+
 size_t CountOccurrences(const std::string& text, const std::string& needle)
 {
     size_t count = 0;
@@ -734,6 +760,247 @@ TEST(CCECodegenTest, RejectsNonUnitStepLoopForAddrReg)
     } catch (const std::exception& error) {
         EXPECT_NE(std::string(error.what()).find("single-step"), std::string::npos);
     }
+}
+
+TEST(CCECodegenTest, ForcesSingleStepOnLoopsBoundByAddrRegAxes)
+{
+    // A 2-axis AddrReg reads the two innermost loop counters, so both nested
+    // loops must use ++.
+    auto scalar_type = std::make_shared<const ir::ScalarType>(ir::DataType::INT64);
+    auto addrRegType = std::make_shared<const ir::RegType>(ir::RegKind::AddrReg, ir::DataType::UINT32);
+    auto outer_var = MakeVar("i", scalar_type);
+    auto inner_var = MakeVar("j", scalar_type);
+    auto addr_reg = MakeVar("addr", addrRegType);
+    auto create_addr = std::make_shared<const ir::Call>(VF_CREATE_ADDR_REG,
+                                                        std::vector<ir::ExprPtr>{MakeConstInt(1), MakeConstInt(1)},
+                                                        addrRegType, ir::Span::Unknown());
+    auto assign = std::make_shared<const ir::AssignStmt>(std::vector<ir::VarPtr>{addr_reg}, create_addr,
+                                                         ir::Span::Unknown());
+    auto inner_loop = std::make_shared<const ir::ForStmt>(inner_var, MakeConstInt(0), MakeConstInt(2), MakeConstInt(1),
+                                                          std::vector<ir::IterArgPtr>{}, assign,
+                                                          std::vector<ir::VarPtr>{}, ir::Span::Unknown());
+    auto outer_loop = std::make_shared<const ir::ForStmt>(outer_var, MakeConstInt(0), MakeConstInt(2), MakeConstInt(1),
+                                                          std::vector<ir::IterArgPtr>{}, inner_loop,
+                                                          std::vector<ir::VarPtr>{}, ir::Span::Unknown());
+
+    CCECodegen codegen(ir::SectionKind::Vector);
+    std::string generated = codegen.GenerateSingle(MakeProgram(outer_loop), npu::tile_fwk::NPUArch::DAV_3510);
+
+    EXPECT_NE(generated.find("for (int64_t i = 0; i < 2; ++i)"), std::string::npos);
+    EXPECT_NE(generated.find("for (int64_t j = 0; j < 2; ++j)"), std::string::npos);
+}
+
+TEST(CCECodegenTest, KeepsStepOfLoopOutsideAddrRegAxes)
+{
+    // The 2-axis AddrReg binds only the two innermost loops; the third loop is
+    // outside the axes and keeps its explicit step.
+    auto scalar_type = std::make_shared<const ir::ScalarType>(ir::DataType::INT64);
+    auto addrRegType = std::make_shared<const ir::RegType>(ir::RegKind::AddrReg, ir::DataType::UINT32);
+    auto outer_var = MakeVar("i", scalar_type);
+    auto middle_var = MakeVar("j", scalar_type);
+    auto inner_var = MakeVar("k", scalar_type);
+    auto addr_reg = MakeVar("addr", addrRegType);
+    auto create_addr = std::make_shared<const ir::Call>(VF_CREATE_ADDR_REG,
+                                                        std::vector<ir::ExprPtr>{MakeConstInt(1), MakeConstInt(1)},
+                                                        addrRegType, ir::Span::Unknown());
+    auto assign = std::make_shared<const ir::AssignStmt>(std::vector<ir::VarPtr>{addr_reg}, create_addr,
+                                                         ir::Span::Unknown());
+    auto inner_loop = std::make_shared<const ir::ForStmt>(inner_var, MakeConstInt(0), MakeConstInt(2), MakeConstInt(1),
+                                                          std::vector<ir::IterArgPtr>{}, assign,
+                                                          std::vector<ir::VarPtr>{}, ir::Span::Unknown());
+    auto middle_loop = std::make_shared<const ir::ForStmt>(middle_var, MakeConstInt(0), MakeConstInt(2),
+                                                           MakeConstInt(1), std::vector<ir::IterArgPtr>{}, inner_loop,
+                                                           std::vector<ir::VarPtr>{}, ir::Span::Unknown());
+    auto outer_loop = std::make_shared<const ir::ForStmt>(outer_var, MakeConstInt(0), MakeConstInt(3), MakeConstInt(3),
+                                                          std::vector<ir::IterArgPtr>{}, middle_loop,
+                                                          std::vector<ir::VarPtr>{}, ir::Span::Unknown());
+
+    CCECodegen codegen(ir::SectionKind::Vector);
+    std::string generated = codegen.GenerateSingle(MakeProgram(outer_loop), npu::tile_fwk::NPUArch::DAV_3510);
+
+    EXPECT_NE(generated.find("for (int64_t i = 0; i < 3; i += 3)"), std::string::npos);
+    EXPECT_NE(generated.find("for (int64_t j = 0; j < 2; ++j)"), std::string::npos);
+    EXPECT_NE(generated.find("for (int64_t k = 0; k < 2; ++k)"), std::string::npos);
+}
+
+TEST(CCECodegenTest, RejectsNonUnitStepLoopBoundByAddrRegAxes)
+{
+    // The AddrReg has two axes, so the outer loop carries an axis and must
+    // reject a non-unit step even though the call is written in the inner loop.
+    auto scalar_type = std::make_shared<const ir::ScalarType>(ir::DataType::INT64);
+    auto addrRegType = std::make_shared<const ir::RegType>(ir::RegKind::AddrReg, ir::DataType::UINT32);
+    auto outer_var = MakeVar("i", scalar_type);
+    auto inner_var = MakeVar("j", scalar_type);
+    auto addr_reg = MakeVar("addr", addrRegType);
+    auto create_addr = std::make_shared<const ir::Call>(VF_CREATE_ADDR_REG,
+                                                        std::vector<ir::ExprPtr>{MakeConstInt(1), MakeConstInt(1)},
+                                                        addrRegType, ir::Span::Unknown());
+    auto assign = std::make_shared<const ir::AssignStmt>(std::vector<ir::VarPtr>{addr_reg}, create_addr,
+                                                         ir::Span::Unknown());
+    auto inner_loop = std::make_shared<const ir::ForStmt>(inner_var, MakeConstInt(0), MakeConstInt(2), MakeConstInt(1),
+                                                          std::vector<ir::IterArgPtr>{}, assign,
+                                                          std::vector<ir::VarPtr>{}, ir::Span::Unknown());
+    auto outer_loop = std::make_shared<const ir::ForStmt>(outer_var, MakeConstInt(0), MakeConstInt(4), MakeConstInt(2),
+                                                          std::vector<ir::IterArgPtr>{}, inner_loop,
+                                                          std::vector<ir::VarPtr>{}, ir::Span::Unknown());
+
+    CCECodegen codegen(ir::SectionKind::Vector);
+    try {
+        (void)codegen.GenerateSingle(MakeProgram(outer_loop), npu::tile_fwk::NPUArch::DAV_3510);
+        FAIL() << "Expected an outer loop bound by an AddrReg axis with step != 1 to fail code generation";
+    } catch (const std::exception& error) {
+        EXPECT_NE(std::string(error.what()).find("single-step"), std::string::npos);
+    }
+}
+
+TEST(CCECodegenTest, ForcesSingleStepThroughNestedAddrRegCallee)
+{
+    // The VF callee is inlined, so its own loop adds one nesting level: a
+    // 2-axis AddrReg inside the callee binds both the callee loop and the
+    // caller loop.
+    auto scalar_type = std::make_shared<const ir::ScalarType>(ir::DataType::INT64);
+    auto addrRegType = std::make_shared<const ir::RegType>(ir::RegKind::AddrReg, ir::DataType::UINT32);
+    auto addr_reg = MakeVar("addr", addrRegType);
+    auto create_addr = std::make_shared<const ir::Call>(VF_CREATE_ADDR_REG,
+                                                        std::vector<ir::ExprPtr>{MakeConstInt(1), MakeConstInt(1)},
+                                                        addrRegType, ir::Span::Unknown());
+    auto callee_loop = std::make_shared<const ir::ForStmt>(
+        MakeVar("j", scalar_type), MakeConstInt(0), MakeConstInt(2), MakeConstInt(1), std::vector<ir::IterArgPtr>{},
+        std::make_shared<const ir::AssignStmt>(std::vector<ir::VarPtr>{addr_reg}, create_addr, ir::Span::Unknown()),
+        std::vector<ir::VarPtr>{}, ir::Span::Unknown());
+    auto caller_loop = std::make_shared<const ir::ForStmt>(
+        MakeVar("i", scalar_type), MakeConstInt(0), MakeConstInt(2), MakeConstInt(1), std::vector<ir::IterArgPtr>{},
+        MakeVfCalleeCallStmt("addr_reg_helper"), std::vector<ir::VarPtr>{}, ir::Span::Unknown());
+
+    CCECodegen codegen(ir::SectionKind::Vector);
+    std::string generated = codegen.GenerateSingle(MakeVfCalleeProgram("addr_reg_helper", callee_loop, caller_loop),
+                                                   npu::tile_fwk::NPUArch::DAV_3510);
+
+    EXPECT_NE(generated.find("for (uint16_t i = 0; i < (uint16_t)(2); ++i)"), std::string::npos);
+    EXPECT_NE(generated.find("for (uint16_t j = 0; j < (uint16_t)(2); ++j)"), std::string::npos);
+}
+
+TEST(CCECodegenTest, KeepsStepOfCallerLoopOutsideCalleeAddrRegAxes)
+{
+    // The callee's single-axis AddrReg binds only the callee's own loop; the
+    // caller loop is outside the axis and keeps its explicit step.
+    auto scalar_type = std::make_shared<const ir::ScalarType>(ir::DataType::INT64);
+    auto addrRegType = std::make_shared<const ir::RegType>(ir::RegKind::AddrReg, ir::DataType::UINT32);
+    auto addr_reg = MakeVar("addr", addrRegType);
+    auto create_addr = std::make_shared<const ir::Call>(VF_CREATE_ADDR_REG, std::vector<ir::ExprPtr>{MakeConstInt(1)},
+                                                        addrRegType, ir::Span::Unknown());
+    auto callee_loop = std::make_shared<const ir::ForStmt>(
+        MakeVar("j", scalar_type), MakeConstInt(0), MakeConstInt(2), MakeConstInt(1), std::vector<ir::IterArgPtr>{},
+        std::make_shared<const ir::AssignStmt>(std::vector<ir::VarPtr>{addr_reg}, create_addr, ir::Span::Unknown()),
+        std::vector<ir::VarPtr>{}, ir::Span::Unknown());
+    auto caller_loop = std::make_shared<const ir::ForStmt>(
+        MakeVar("i", scalar_type), MakeConstInt(0), MakeConstInt(4), MakeConstInt(2), std::vector<ir::IterArgPtr>{},
+        MakeVfCalleeCallStmt("addr_reg_helper"), std::vector<ir::VarPtr>{}, ir::Span::Unknown());
+
+    CCECodegen codegen(ir::SectionKind::Vector);
+    std::string generated = codegen.GenerateSingle(MakeVfCalleeProgram("addr_reg_helper", callee_loop, caller_loop),
+                                                   npu::tile_fwk::NPUArch::DAV_3510);
+
+    EXPECT_NE(generated.find("for (uint16_t i = 0; i < (uint16_t)(4); i += 2)"), std::string::npos);
+    EXPECT_NE(generated.find("for (uint16_t j = 0; j < (uint16_t)(2); ++j)"), std::string::npos);
+}
+
+TEST(CCECodegenTest, RejectsNonUnitStepCallerOfMultiAxisAddrRegCallee)
+{
+    // Inlining the callee puts its 2-axis AddrReg two loops deep, so the caller
+    // loop carries an axis and must reject a non-unit step.
+    auto scalar_type = std::make_shared<const ir::ScalarType>(ir::DataType::INT64);
+    auto addrRegType = std::make_shared<const ir::RegType>(ir::RegKind::AddrReg, ir::DataType::UINT32);
+    auto addr_reg = MakeVar("addr", addrRegType);
+    auto create_addr = std::make_shared<const ir::Call>(VF_CREATE_ADDR_REG,
+                                                        std::vector<ir::ExprPtr>{MakeConstInt(1), MakeConstInt(1)},
+                                                        addrRegType, ir::Span::Unknown());
+    auto callee_loop = std::make_shared<const ir::ForStmt>(
+        MakeVar("j", scalar_type), MakeConstInt(0), MakeConstInt(2), MakeConstInt(1), std::vector<ir::IterArgPtr>{},
+        std::make_shared<const ir::AssignStmt>(std::vector<ir::VarPtr>{addr_reg}, create_addr, ir::Span::Unknown()),
+        std::vector<ir::VarPtr>{}, ir::Span::Unknown());
+    auto caller_loop = std::make_shared<const ir::ForStmt>(
+        MakeVar("i", scalar_type), MakeConstInt(0), MakeConstInt(4), MakeConstInt(2), std::vector<ir::IterArgPtr>{},
+        MakeVfCalleeCallStmt("addr_reg_helper"), std::vector<ir::VarPtr>{}, ir::Span::Unknown());
+
+    CCECodegen codegen(ir::SectionKind::Vector);
+    try {
+        (void)codegen.GenerateSingle(MakeVfCalleeProgram("addr_reg_helper", callee_loop, caller_loop),
+                                     npu::tile_fwk::NPUArch::DAV_3510);
+        FAIL() << "Expected a caller loop bound by a callee AddrReg axis with step != 1 to fail code generation";
+    } catch (const std::exception& error) {
+        EXPECT_NE(std::string(error.what()).find("single-step"), std::string::npos);
+    }
+}
+
+TEST(CCECodegenTest, RescansAddrRegCalleeAtEachCallDepth)
+{
+    // The same callee is called first inside a nested loop (not binding the
+    // caller loop) and then directly in the caller body (binding it). The
+    // second call must still be scanned, so the caller's non-unit step fails.
+    auto scalar_type = std::make_shared<const ir::ScalarType>(ir::DataType::INT64);
+    auto addrRegType = std::make_shared<const ir::RegType>(ir::RegKind::AddrReg, ir::DataType::UINT32);
+    auto addr_reg = MakeVar("addr", addrRegType);
+    auto create_addr = std::make_shared<const ir::Call>(VF_CREATE_ADDR_REG, std::vector<ir::ExprPtr>{MakeConstInt(1)},
+                                                        addrRegType, ir::Span::Unknown());
+    auto callee_body = std::make_shared<const ir::AssignStmt>(std::vector<ir::VarPtr>{addr_reg}, create_addr,
+                                                              ir::Span::Unknown());
+    auto nested_loop = std::make_shared<const ir::ForStmt>(
+        MakeVar("m", scalar_type), MakeConstInt(0), MakeConstInt(2), MakeConstInt(1), std::vector<ir::IterArgPtr>{},
+        MakeVfCalleeCallStmt("addr_reg_helper"), std::vector<ir::VarPtr>{}, ir::Span::Unknown());
+    auto caller_body = std::make_shared<const ir::SeqStmts>(
+        std::vector<ir::StmtPtr>{nested_loop, MakeVfCalleeCallStmt("addr_reg_helper")}, ir::Span::Unknown());
+    auto caller_loop = std::make_shared<const ir::ForStmt>(MakeVar("i", scalar_type), MakeConstInt(0), MakeConstInt(4),
+                                                           MakeConstInt(2), std::vector<ir::IterArgPtr>{}, caller_body,
+                                                           std::vector<ir::VarPtr>{}, ir::Span::Unknown());
+
+    CCECodegen codegen(ir::SectionKind::Vector);
+    try {
+        (void)codegen.GenerateSingle(MakeVfCalleeProgram("addr_reg_helper", callee_body, caller_loop),
+                                     npu::tile_fwk::NPUArch::DAV_3510);
+        FAIL() << "Expected the direct callee call to bind the caller AddrReg loop and reject step != 1";
+    } catch (const std::exception& error) {
+        EXPECT_NE(std::string(error.what()).find("single-step"), std::string::npos);
+    }
+}
+
+TEST(CCECodegenTest, KeepsStepOfOutermostLoopBeyondFourAddrRegAxes)
+{
+    // A 4-axis AddrReg binds the four innermost loops; the fifth loop is
+    // outside the axes and keeps its explicit step.
+    auto scalar_type = std::make_shared<const ir::ScalarType>(ir::DataType::INT64);
+    auto addrRegType = std::make_shared<const ir::RegType>(ir::RegKind::AddrReg, ir::DataType::UINT32);
+    auto addr_reg = MakeVar("addr", addrRegType);
+    auto create_addr = std::make_shared<const ir::Call>(
+        VF_CREATE_ADDR_REG,
+        std::vector<ir::ExprPtr>{MakeConstInt(1), MakeConstInt(1), MakeConstInt(1), MakeConstInt(1)}, addrRegType,
+        ir::Span::Unknown());
+    auto assign = std::make_shared<const ir::AssignStmt>(std::vector<ir::VarPtr>{addr_reg}, create_addr,
+                                                         ir::Span::Unknown());
+    auto e_loop = std::make_shared<const ir::ForStmt>(MakeVar("e", scalar_type), MakeConstInt(0), MakeConstInt(2),
+                                                      MakeConstInt(1), std::vector<ir::IterArgPtr>{}, assign,
+                                                      std::vector<ir::VarPtr>{}, ir::Span::Unknown());
+    auto d_loop = std::make_shared<const ir::ForStmt>(MakeVar("d", scalar_type), MakeConstInt(0), MakeConstInt(2),
+                                                      MakeConstInt(1), std::vector<ir::IterArgPtr>{}, e_loop,
+                                                      std::vector<ir::VarPtr>{}, ir::Span::Unknown());
+    auto c_loop = std::make_shared<const ir::ForStmt>(MakeVar("c", scalar_type), MakeConstInt(0), MakeConstInt(2),
+                                                      MakeConstInt(1), std::vector<ir::IterArgPtr>{}, d_loop,
+                                                      std::vector<ir::VarPtr>{}, ir::Span::Unknown());
+    auto b_loop = std::make_shared<const ir::ForStmt>(MakeVar("b", scalar_type), MakeConstInt(0), MakeConstInt(2),
+                                                      MakeConstInt(1), std::vector<ir::IterArgPtr>{}, c_loop,
+                                                      std::vector<ir::VarPtr>{}, ir::Span::Unknown());
+    auto a_loop = std::make_shared<const ir::ForStmt>(MakeVar("a", scalar_type), MakeConstInt(0), MakeConstInt(4),
+                                                      MakeConstInt(2), std::vector<ir::IterArgPtr>{}, b_loop,
+                                                      std::vector<ir::VarPtr>{}, ir::Span::Unknown());
+
+    CCECodegen codegen(ir::SectionKind::Vector);
+    std::string generated = codegen.GenerateSingle(MakeProgram(a_loop), npu::tile_fwk::NPUArch::DAV_3510);
+
+    EXPECT_NE(generated.find("for (int64_t a = 0; a < 4; a += 2)"), std::string::npos);
+    EXPECT_NE(generated.find("for (int64_t b = 0; b < 2; ++b)"), std::string::npos);
+    EXPECT_NE(generated.find("for (int64_t c = 0; c < 2; ++c)"), std::string::npos);
+    EXPECT_NE(generated.find("for (int64_t d = 0; d < 2; ++d)"), std::string::npos);
+    EXPECT_NE(generated.find("for (int64_t e = 0; e < 2; ++e)"), std::string::npos);
 }
 
 TEST(CCECodegenTest, KeepsExplicitStepForNonAddrRegLoop)
