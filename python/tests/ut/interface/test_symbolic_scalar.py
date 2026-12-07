@@ -342,3 +342,36 @@ def test_symbolic_scalar_logical_ops():
     expr3 = 0 & y
     assert isinstance(expr3, pypto.symbolic_scalar)
     assert str(expr3) == '0'
+
+
+def test_operation_min_max_rejects_invalid_types():
+    """pypto.min/max must raise a uniform TypeError for invalid argument types.
+
+    Previously only the first argument was promoted/validated, so an invalid first
+    argument raised Python's internal AttributeError while an invalid second argument
+    raised TypeError from the binding.
+    """
+    import pytest
+
+    from pypto import operation
+
+    scalar = pypto.symbolic_scalar(1)
+
+    # Valid combinations keep working.
+    assert operation.min(1, 2) is not None
+    assert operation.min(scalar, 2) is not None
+    assert operation.min(1, scalar) is not None
+    assert operation.min(scalar, scalar) is not None
+    assert operation.max(1, 2) is not None
+    assert operation.max(scalar, scalar) is not None
+
+    # Invalid types must raise TypeError regardless of argument position.
+    for bad in ("x", 1.5, None, [1], {}):
+        with pytest.raises(TypeError, match=r"min\(\) argument 'a' must be SymbolicScalar or int"):
+            operation.min(bad, 1)
+        with pytest.raises(TypeError, match=r"min\(\) argument 'b' must be SymbolicScalar or int"):
+            operation.min(1, bad)
+        with pytest.raises(TypeError, match=r"max\(\) argument 'a' must be SymbolicScalar or int"):
+            operation.max(bad, 1)
+        with pytest.raises(TypeError, match=r"max\(\) argument 'b' must be SymbolicScalar or int"):
+            operation.max(1, bad)

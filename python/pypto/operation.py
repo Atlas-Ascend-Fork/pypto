@@ -149,18 +149,39 @@ def assemble(*args, parallel: bool = False) -> None:
         )
 
 
+def _check_min_max_arg(value, arg_name, func_name):
+    """Reject anything that is neither SymbolicScalar nor int, with a clear message.
+
+    The value is returned unchanged so the call still reaches SymbolicScalar.min/max
+    exactly as before; only invalid types are rejected earlier and consistently.
+    """
+    # bool is intentionally accepted: it is a subclass of int and was already accepted
+    # by the previous isinstance(a, int) check.
+    if not isinstance(value, (SymbolicScalar, int)):
+        raise TypeError(
+            f"{func_name}() argument '{arg_name}' must be SymbolicScalar or int, "
+            f"got {type(value).__name__}."
+        )
+    return value
+
+
 def min(a: "SymbolicScalar | int", b: "SymbolicScalar | int") -> "SymbolicScalar":
+    a = _check_min_max_arg(a, "a", "min")
+    b = _check_min_max_arg(b, "b", "min")
     if isinstance(a, int):
         a = SymbolicScalar(a)
     return a.min(b)
 
 
 def max(a: "SymbolicScalar | int", b: "SymbolicScalar | int") -> "SymbolicScalar":
+    a = _check_min_max_arg(a, "a", "max")
+    b = _check_min_max_arg(b, "b", "max")
     if isinstance(a, int):
         a = SymbolicScalar(a)
     return a.max(b)
 
 
+@source_location
 def atomic_add(src: Tensor, offsets: List[Union[int, SymbolicScalar]], dst: Tensor):
     """
     Atomic add operation on the input tensor.
@@ -176,6 +197,9 @@ def atomic_add(src: Tensor, offsets: List[Union[int, SymbolicScalar]], dst: Tens
     dst: Tensor
         The output tensor that will contain the atomic add result.
     """
+    check_type(src, Tensor, "atomic_add(): src")
+    check_type(offsets, Sequence[Union[int, SymbolicScalar]], "atomic_add(): offsets")
+    check_type(dst, Tensor, "atomic_add(): dst")
     pypto_impl.AtomicRMW(src.base(), to_syms(offsets), dst.base(), AtomicRMWMode.ADD)
 
 
