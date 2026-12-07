@@ -19,7 +19,6 @@
 #include "ir/expr.h"
 #include "ir/kind_traits.h"
 #include "ir/type.h"
-#include "ir/transforms/printer.h" // for test
 #include "ir/transforms/infer_token_pass.h"
 
 using namespace pypto;

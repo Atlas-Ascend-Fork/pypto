@@ -31,7 +31,6 @@
 #include "ir/stmt.h"
 #include "ir/type.h"
 #include "ir/transforms/io_text.h"
-#include "ir/transforms/printer.h"
 #include "ir/transforms/structural_comparison.h"
 #include "test_op_helpers.h"
 #include "tilefwk/tilefwk_error.h"
@@ -73,19 +72,6 @@ TEST(SimtOpsTest, GroupTypeRoundTripComparisonAndHashPreserveKind)
     EXPECT_NE(structural_hash(block), structural_hash(tile));
     EXPECT_NE(structural_hash(block), structural_hash(active));
     EXPECT_NE(structural_hash(tile), structural_hash(active));
-}
-
-TEST(SimtOpsTest, GroupTypePythonPrintUsesSimtNamespace)
-{
-    const std::vector<std::pair<SimtGroupKind, std::string>> cases = {
-        {SimtGroupKind::ThreadBlock, "ThreadBlock"},
-        {SimtGroupKind::ThreadBlockTile, "ThreadBlockTile"},
-        {SimtGroupKind::CoalescedGroup, "CoalescedGroup"},
-        {SimtGroupKind::GridGroup, "GridGroup"},
-    };
-    for (const auto& [kind, name] : cases) {
-        EXPECT_EQ(PythonPrint(std::make_shared<SimtGroupType>(kind), "pl"), "pl.simt." + name);
-    }
 }
 
 TEST(SimtOpsTest, GroupTextLoaderRejectsMalformedKinds)

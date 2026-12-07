@@ -43,7 +43,7 @@
 #include "passes/pass_utils/graph_utils.h"
 #include "interface/tensor/irbuilder.h"
 #include "passes/tensor_graph_pass/expand_function.h"
-#include "ir/transforms/printer.h"
+#include "ir/transforms/io_text.h"
 using namespace npu::tile_fwk;
 
 namespace {
@@ -1780,7 +1780,7 @@ unsigned long Function::ComputeHashOrderless() const
     if (functionType_ == FunctionType::DYNAMIC) {
         ss << "dynamic unaligned:" << config::GetCodeGenOption<bool>(SUPPORT_DYNAMIC_ALIGNED);
         if (body_ != nullptr) {
-            ss << "body:" << ir::PythonPrint(std::static_pointer_cast<const ir::IRNode>(body_));
+            ss << "body:" << ir::TextDump(std::static_pointer_cast<const ir::IRNode>(body_));
         }
     }
     if (leafFuncAttr_ != nullptr) {

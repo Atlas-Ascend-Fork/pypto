@@ -42,7 +42,6 @@
 #include "ir/stmt.h"
 #include "ir/transforms/io_text.h"
 #include "ir/transforms/op_conversion_registry.h"
-#include "ir/transforms/printer.h"
 #include "ir/transforms/structural_comparison.h"
 #include "ir/type.h"
 #include "tilefwk/symbolic_scalar.h"
@@ -405,11 +404,11 @@ void BindTypeClass(py::module_& ir)
         .def(
             "__str__", [](const IRNodePtr& self) { return TextDump(self); }, "IR text representation")
         .def(
-            "as_python", [](const IRNodePtr& self, const std::string& prefix) { return PythonPrint(self, prefix); },
+            "as_python", [](const IRNodePtr& self, const std::string& /*prefix*/) { return TextDump(self); },
             py::arg("prefix") = "ir",
-            "Convert to Python-style string representation.\n\n"
+            "Return the io_text IR text representation.\n\n"
             "Args:\n"
-            "    prefix: Module prefix (default 'ir' for 'import pypto_pro.ir as ir')");
+            "    prefix: Deprecated and ignored; kept for API compatibility.");
 
     // Expr - abstract base, const shared_ptr
     auto exprClass = py::class_<Expr, IRNode, std::shared_ptr<Expr>>(ir, "Expr", "Base class for all expressions");

@@ -314,6 +314,14 @@ def test_basic_expr():
     assert str(memref) == "memref(Vec, 0, 2048)"
 
 
+def test_as_python_returns_text_dump_and_ignores_prefix():
+    span = ir.Span("test", 1, 1)
+    node = ir.ConstInt(42, ir.INT32, span)
+
+    assert node.as_python() == str(node)
+    assert node.as_python(prefix="ignored") == str(node)
+
+
 def test_basic_stmt():
     from pypto import pypto_impl
 

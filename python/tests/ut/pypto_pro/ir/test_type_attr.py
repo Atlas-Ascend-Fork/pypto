@@ -60,6 +60,7 @@ def test_type_attr_equality_and_hash():
     assert ir.structural_hash(lhs) != ir.structural_hash(other)
 
 
-def test_type_attr_python_print():
+def test_type_attr_as_python_uses_text_dump():
     call = _call(ir.ArrayType(ir.ScalarType(ir.INT32), 4))
-    assert "ir.Array[ir.Scalar[ir.INT32], 4]" in call.as_python()
+    assert call.as_python() == "test.op(type=array<int32_t, 4>)"
+    assert call.as_python(prefix="ignored") == ir.text_dump(call)

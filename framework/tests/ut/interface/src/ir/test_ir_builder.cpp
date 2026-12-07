@@ -26,7 +26,7 @@
 #include "ir/program.h"
 #include "ir/scalar_expr.h"
 #include "ir/stmt.h"
-#include "ir/transforms/printer.h"
+#include "ir/transforms/io_text.h"
 #include "ir/type.h"
 
 namespace pypto {
@@ -137,8 +137,8 @@ TEST_F(IRBuilderTest, TestFunctionStrMatchesManual)
     auto manualFunc = std::make_shared<Function>("test_func", std::vector<VarPtr>{manualX}, std::vector<TypePtr>{st},
                                                  manualAssign, sp);
 
-    ASSERT_EQ(PythonPrint(std::static_pointer_cast<const IRNode>(builtFunc)),
-              PythonPrint(std::static_pointer_cast<const IRNode>(manualFunc)));
+    ASSERT_EQ(TextDump(std::static_pointer_cast<const IRNode>(builtFunc)),
+              TextDump(std::static_pointer_cast<const IRNode>(manualFunc)));
 }
 
 // ============================================================================
@@ -168,7 +168,7 @@ TEST_F(IRBuilderTest, TestAssign)
     b.EndFunction(sp);
 
     ASSERT_NE(stmt, nullptr);
-    ASSERT_EQ(PythonPrint(std::static_pointer_cast<const IRNode>(stmt)), "x: ir.Scalar[ir.INT32] = 42");
+    ASSERT_EQ(TextDump(std::static_pointer_cast<const IRNode>(stmt)), "int32_t %x = 42;");
 }
 
 TEST_F(IRBuilderTest, TestReturnWithValues)
@@ -299,8 +299,8 @@ TEST_F(IRBuilderTest, TestForLoopStrMatchesManual)
         std::make_shared<YieldStmt>(std::vector<ExprPtr>{std::make_shared<ConstInt>(1, DataType::INT32, sp)}, sp),
         std::vector<VarPtr>{manualRetVar}, sp);
 
-    ASSERT_EQ(PythonPrint(std::static_pointer_cast<const IRNode>(builtFor)),
-              PythonPrint(std::static_pointer_cast<const IRNode>(manualFor)));
+    ASSERT_EQ(TextDump(std::static_pointer_cast<const IRNode>(builtFor)),
+              TextDump(std::static_pointer_cast<const IRNode>(manualFor)));
 }
 
 // ============================================================================
@@ -472,8 +472,8 @@ TEST_F(IRBuilderTest, TestIfElseStrMatchesManual)
     auto manualIf = std::make_shared<IfStmt>(std::make_shared<ConstBool>(true, sp), manualThen, manualElse,
                                              std::vector<VarPtr>{}, sp);
 
-    ASSERT_EQ(PythonPrint(std::static_pointer_cast<const IRNode>(builtIf)),
-              PythonPrint(std::static_pointer_cast<const IRNode>(manualIf)));
+    ASSERT_EQ(TextDump(std::static_pointer_cast<const IRNode>(builtIf)),
+              TextDump(std::static_pointer_cast<const IRNode>(manualIf)));
 }
 
 // ============================================================================

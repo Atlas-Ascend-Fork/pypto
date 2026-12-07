@@ -35,7 +35,7 @@
 #include "ir/scalar_expr.h"
 #include "ir/span.h"
 #include "ir/stmt.h"
-#include "ir/transforms/printer.h"
+#include "ir/transforms/io_text.h"
 #include "ir/transforms/structural_comparison.h"
 #include "ir/type.h"
 
@@ -509,7 +509,7 @@ private:
             if (context.lhs || context.rhs) {
                 msg << "Left-hand side:\n";
                 if (context.lhs) {
-                    std::string lhsStr = PythonPrint(context.lhs, "pl");
+                    std::string lhsStr = TextDump(context.lhs);
                     std::istringstream iss(lhsStr);
                     std::string line;
                     while (std::getline(iss, line)) {
@@ -521,7 +521,7 @@ private:
 
                 msg << "\nRight-hand side:\n";
                 if (context.rhs) {
-                    std::string rhsStr = PythonPrint(context.rhs, "pl");
+                    std::string rhsStr = TextDump(context.rhs);
                     std::istringstream iss(rhsStr);
                     std::string line;
                     while (std::getline(iss, line)) {
