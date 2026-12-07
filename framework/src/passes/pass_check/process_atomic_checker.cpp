@@ -91,8 +91,9 @@ Status ProcessAtomicChecker::CheckMulOpValidity(const Operation& op)
 {
     if (op.GetOOperands().size() != 1) {
         APASS_LOG_ERROR_F(Elements::Operation,
-                          "Invalid op: [%d] has output num not equal to one; Please check if the output num is one.%s",
-                          op.GetOpMagic(), GetFormatBacktrace(op).c_str());
+                          "Invalid op: [%d] has output num %zu not equal to one; Please check if the output num is "
+                          "one.%s",
+                          op.GetOpMagic(), op.GetOOperands().size(), GetFormatBacktrace(op).c_str());
         return FAILED;
     }
     auto output = op.GetOOperands().front();
@@ -115,8 +116,8 @@ Status ProcessAtomicChecker::CheckReduceAccOpValidity(const Operation& op)
     }
     if (op.GetOOperands().size() != 1) {
         APASS_LOG_ERROR_F(Elements::Operation,
-                          "Op[%d] has output num not equal to one; Please check if the output num is one.%s",
-                          op.GetOpMagic(), GetFormatBacktrace(op).c_str());
+                          "Op[%d] has output num %zu not equal to one; Please check if the output num is one.%s",
+                          op.GetOpMagic(), op.GetOOperands().size(), GetFormatBacktrace(op).c_str());
         return FAILED;
     }
     for (const auto& in : op.GetIOperands()) {

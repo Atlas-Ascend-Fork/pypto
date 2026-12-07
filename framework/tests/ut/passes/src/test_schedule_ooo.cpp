@@ -358,6 +358,18 @@ TEST_F(ScheduleOoOTest, SpillCapacityCannotExceedLocalMemoryLimit)
     EXPECT_EQ(estimator.SpillOnBlock(), FAILED);
 }
 
+TEST_F(ScheduleOoOTest, SpillOnBlockSucceedsWithinLocalMemoryLimit)
+{
+    ComputationalGraphBuilder graph;
+    ASSERT_TRUE(graph.AddTensor(DT_FP32, {16}, MEM_UB, "local"));
+    ASSERT_TRUE(graph.AddOp(Opcode::OP_UB_ALLOC, {}, {"local"}, "alloc"));
+    LatencyEstimator estimator;
+    estimator.allocIssueQueue[MEM_UB].Insert(graph.GetOp("alloc"));
+    estimator.state_.localMemSize[MEM_UB] = 1024;
+    estimator.state_.localMemoryCurrentSize[MEM_UB] = 0;
+    EXPECT_EQ(estimator.SpillOnBlock(), SUCCESS);
+}
+
 TEST_F(ScheduleOoOTest, PostCheckRejectsUnexpectedSpillProducers)
 {
     ComputationalGraphBuilder graph;
@@ -5899,7 +5911,8 @@ TEST_F(ScheduleOoOTest, LatencyFreeBufferReportsCurrentSizeOutOfRange)
     EXPECT_EQ(estimator.FreeBuffer(op), FAILED);
     std::string errMsg;
     EXPECT_TRUE(ErrorManager::Instance().GetFirstErrorMessage(errMsg));
-    EXPECT_NE(errMsg.find("Free tensor [1] failed: currentSize=1100 B, valid range=[0, 1000] B."), std::string::npos);
+    EXPECT_NE(errMsg.find("Free tensor [1] failed: currentSize=1100 bytes, valid range=[0, 1000] bytes."),
+              std::string::npos);
     ErrorManager::Instance().OutputErrorMessage(true);
 }
 
@@ -5930,7 +5943,7 @@ TEST_F(ScheduleOoOTest, LatencyExecuteAllocIssueReportsCurrentSizeOutOfRange)
     std::string errMsg;
     EXPECT_TRUE(ErrorManager::Instance().GetFirstErrorMessage(errMsg));
     EXPECT_NE(errMsg.find("Allocate Tensor["), std::string::npos);
-    EXPECT_NE(errMsg.find("valid range=[0, 1000] B."), std::string::npos);
+    EXPECT_NE(errMsg.find("valid range=[0, 1000] bytes."), std::string::npos);
     ErrorManager::Instance().OutputErrorMessage(true);
 }
 

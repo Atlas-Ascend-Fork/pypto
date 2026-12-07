@@ -96,7 +96,8 @@ void InsertOpForViewAssemble::InsertCopyForSharedInput(Function& function, Opera
     auto ubLimit = Platform::Instance().GetDie().GetMemoryLimit(MemoryType::MEM_UB);
     if (input->GetDataSize() > static_cast<int64_t>(ubLimit)) {
         APASS_LOG_INFO_F(Elements::Tensor,
-                         "Skip isolating shared assemble input [%d]: tensor size [%ld] exceeds UB size [%lu].",
+                         "Skip isolating shared assemble input [%d]: tensor size [%ld] bytes exceeds UB size [%lu] "
+                         "bytes.",
                          input->GetMagic(), input->GetDataSize(), ubLimit);
         return;
     }
