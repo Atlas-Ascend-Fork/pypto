@@ -1,0 +1,46 @@
+#if defined(__DAV_VEC__)
+#ifndef PYPTO_SYNCED_TILE_DEFINED
+#define PYPTO_SYNCED_TILE_DEFINED
+#include <stdint.h>
+template<class Tile, uint32_t N> struct SyncedTile {
+    using PtoTile = Tile;
+    PtoTile tile;
+    int64_t mutex_ids[N];
+};
+#endif
+
+struct CceRecArray {
+    int64_t tag;
+    float ratio;
+};
+#include <pypto_dump.h>
+__aicore__ inline void cce_struct_array_kernel_impl_vector(__gm__ int64_t* out_0_ptr, int64_t idx_0)
+{
+
+    CceRecArray _array_0_0_storage[4];
+    CceRecArray (*_array_0_0)[4] = &_array_0_0_storage;
+    (*_array_0_0)[1].tag = 7;
+    auto idx_1 = (idx_0 + 1);
+    (*_array_0_0)[idx_0].tag = 5;
+    (*_array_0_0)[2].ratio = 1.5f;
+    (*_array_0_0)[1].ratio = 2.5f;
+    auto __pypto_load_0 = (*_array_0_0)[1].tag;
+    auto _expr_tmp_3_0 = __pypto_load_0;
+    *((__gm__ int64_t*)out_0_ptr + 0) = _expr_tmp_3_0;
+    auto __pypto_load_1 = (*_array_0_0)[idx_0].tag;
+    auto _expr_tmp_4_0 = __pypto_load_1;
+    *((__gm__ int64_t*)out_0_ptr + 1) = _expr_tmp_4_0;
+    auto __pypto_load_2 = (*_array_0_0)[2].tag;
+    auto _expr_tmp_6_0 = __pypto_load_2;
+    *((__gm__ int64_t*)out_0_ptr + 2) = _expr_tmp_6_0;
+    return;
+}
+#endif
+
+
+__aicore__ inline void cce_struct_array_kernel_impl(__gm__ int64_t* out_0, int64_t idx_0)
+{
+#if defined(__DAV_VEC__)
+    ::cce_struct_array_kernel_impl_vector(out_0, idx_0);
+#endif
+}

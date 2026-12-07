@@ -1506,13 +1506,35 @@ static std::string MakeBlockOutUbCopyCodegenCCE(const ir::CallPtr& op, codegen::
     return MakeBlockOutMoveCodegenCCE(op, codegenBase, "block.ub_copy");
 }
 
+static std::string EmitSsbufRecordChecks(const ir::ExprPtr& structArg, codegen::CCECodegen& codegen)
+{
+    std::string recordType = codegen.MarkStructVolatile(structArg->GetType());
+    codegen.Emit(
+        "static_assert(sizeof(" + recordType +
+        ") % sizeof(uint32_t) == 0, \"SSBUF transfer requires a record size that is a multiple of 4 bytes\");");
+    codegen.Emit("static_assert(alignof(" + recordType +
+                 ") >= alignof(uint32_t), \"SSBUF transfer requires a 4-byte-aligned record\");");
+    return recordType;
+}
+
+static std::string ResolveSsbufRecord(const ir::ExprPtr& structArg, codegen::CCECodegen& codegen, const char* opName)
+{
+    if (ir::As<ir::PtrType>(structArg->GetType()) != nullptr) {
+        return codegen.RenderPointee(structArg);
+    }
+    std::string name = cce::GetOperandAsCode(codegen, structArg);
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_VAL, !name.empty())
+        << opName << ": the record operand is not an addressable struct";
+    return name;
+}
+
 static std::string MakeBlockOutSsbufStoreCodegenCCE(const ir::CallPtr& op, codegen::CodegenBase& codegenBase)
 {
     auto& codegen = dynamic_cast<codegen::CCECodegen&>(codegenBase);
     PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() == 2)
         << "block.ssbuf_store: expected 2 args (struct_var, offset)";
-    codegen.MarkStructVolatile(op->args_[0]->GetType());
-    std::string structName = cce::GetOperandAsCode(codegen, op->args_[0]);
+    std::string recordType = EmitSsbufRecordChecks(op->args_[0], codegen);
+    std::string structName = ResolveSsbufRecord(op->args_[0], codegen, "block.ssbuf_store");
     std::string offset = cce::GetOperandAsCode(codegen, op->args_[1]);
     PRO_CODEGEN_CHECK(ExternalError::INVALID_VAL, !structName.empty()) << "block.ssbuf_store: empty struct name";
     static size_t ssbufStoreCounter = 0;
@@ -1522,7 +1544,7 @@ static std::string MakeBlockOutSsbufStoreCodegenCCE(const ir::CallPtr& op, codeg
     codegen.Emit("auto* " + dstName + " = reinterpret_cast<__ssbuf__ uint32_t*>((uint64_t)(" + offset + "));");
     codegen.Emit("const auto* " + srcName + " = reinterpret_cast<const uint32_t*>(&" + structName + ");");
     codegen.Emit("#pragma unroll");
-    codegen.Emit("for (uint32_t __ssbuf_i = 0; __ssbuf_i < sizeof(" + structName +
+    codegen.Emit("for (uint32_t __ssbuf_i = 0; __ssbuf_i < sizeof(" + recordType +
                  ") / sizeof(uint32_t); ++__ssbuf_i) {");
     codegen.Emit("    " + dstName + "[__ssbuf_i] = " + srcName + "[__ssbuf_i];");
     codegen.Emit("}");
@@ -1534,8 +1556,8 @@ static std::string MakeBlockOutSsbufLoadCodegenCCE(const ir::CallPtr& op, codege
     auto& codegen = dynamic_cast<codegen::CCECodegen&>(codegenBase);
     PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() == 2)
         << "block.ssbuf_load: expected 2 args (struct_var, offset)";
-    codegen.MarkStructVolatile(op->args_[0]->GetType());
-    std::string structName = cce::GetOperandAsCode(codegen, op->args_[0]);
+    std::string recordType = EmitSsbufRecordChecks(op->args_[0], codegen);
+    std::string structName = ResolveSsbufRecord(op->args_[0], codegen, "block.ssbuf_load");
     std::string offset = cce::GetOperandAsCode(codegen, op->args_[1]);
     PRO_CODEGEN_CHECK(ExternalError::INVALID_VAL, !structName.empty()) << "block.ssbuf_load: empty struct name";
     static size_t ssbufLoadCounter = 0;
@@ -1545,7 +1567,7 @@ static std::string MakeBlockOutSsbufLoadCodegenCCE(const ir::CallPtr& op, codege
     codegen.Emit("const auto* " + srcName + " = reinterpret_cast<__ssbuf__ uint32_t*>((uint64_t)(" + offset + "));");
     codegen.Emit("auto* " + dstName + " = reinterpret_cast<uint32_t*>(&" + structName + ");");
     codegen.Emit("#pragma unroll");
-    codegen.Emit("for (uint32_t __ssbuf_i = 0; __ssbuf_i < sizeof(" + structName +
+    codegen.Emit("for (uint32_t __ssbuf_i = 0; __ssbuf_i < sizeof(" + recordType +
                  ") / sizeof(uint32_t); ++__ssbuf_i) {");
     codegen.Emit("    " + dstName + "[__ssbuf_i] = " + srcName + "[__ssbuf_i];");
     codegen.Emit("}");

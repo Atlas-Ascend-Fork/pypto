@@ -102,7 +102,7 @@ py::dict ReadAttributes(const std::vector<std::pair<std::string, std::any>>& att
     py::dict result;
     for (const auto& [key, value] : attrs) {
         result[py::str(key)] = AnyToPyObject<int, int64_t, uint64_t, bool, float, double, std::string, DataType,
-                                             MemorySpace, TilePad, Layout, PipeType, ExprPtr, std::vector<int>,
+                                             MemorySpace, TilePad, Layout, PipeType, ExprPtr, TypePtr, std::vector<int>,
                                              std::vector<int64_t>, std::vector<std::string>, std::vector<ExprPtr>>(
             value, key);
     }
@@ -122,8 +122,8 @@ std::vector<T> ConvertSequenceToVector(py::handle obj)
 }
 
 // Helper to bind a single field using reflection
-template <typename ClassType, typename PyClassType, typename FieldDesc>
-void BindField(PyClassType& pyClass, const FieldDesc& desc)
+template <typename ClassType, typename PyClassType, typename Descriptor>
+void BindField(PyClassType& pyClass, const Descriptor& desc)
 {
     pyClass.def_readonly(desc.name, desc.fieldPtr);
 }
@@ -153,7 +153,9 @@ std::vector<std::pair<std::string, std::any>> ConvertKwargsDict(const py::dict& 
 
         // Try to cast to common types.
         // NOTE: Check enum-like values BEFORE plain int, and bool BEFORE int.
-        if (py::isinstance<DataType>(item.second)) {
+        if (py::isinstance<Type>(item.second)) {
+            kwargs.emplace_back(key, py::cast<TypePtr>(item.second));
+        } else if (py::isinstance<DataType>(item.second)) {
             kwargs.emplace_back(key, py::cast<DataType>(item.second).ToCTypeString());
         } else if (py::isinstance<MemorySpace>(item.second)) {
             kwargs.emplace_back(key, MemorySpaceToString(py::cast<MemorySpace>(item.second)));
@@ -503,6 +505,22 @@ void BindTypeClass(py::module_& ir)
     arrayTypeClass.def(py::init<TypePtr, int64_t>(), py::arg("type"), py::arg("length"),
                        "Create a fixed-length array type");
     BindFields<ArrayType>(arrayTypeClass);
+
+    // StructField - plain value class used by StructType
+    auto structFieldClass = py::class_<StructField>(ir, "StructField", "Named field of a StructType");
+    structFieldClass.def(py::init<std::string, TypePtr>(), py::arg("name"), py::arg("type"));
+    BindFields<StructField>(structFieldClass);
+
+    // StructType - const shared_ptr
+    auto structTypeClass = py::class_<StructType, Type, std::shared_ptr<StructType>>(
+        ir, "StructType", "Nominal struct type with ordered named fields");
+    structTypeClass.def(py::init<std::string, std::vector<StructField>, Span>(), py::arg("name"), py::arg("fields"),
+                        py::arg("span") = Span::Unknown(), "Create a nominal struct type");
+    structTypeClass.def(
+        "get_field", [](const StructType& self, const std::string& name) { return self.GetFieldType(name); },
+        py::arg("name"), "Return the field type, or None if the field is absent");
+    structTypeClass.def("has_field", &StructType::HasField, py::arg("name"), "Return whether the named field exists");
+    BindFields<StructType>(structTypeClass);
 
     py::enum_<TokenKind>(ir, "TokenKind", "Token semantic kind")
         .value("NORMAL", TokenKind::NORMAL, "Ordinary dependency token")
@@ -1198,7 +1216,9 @@ void BindExpr(py::module_& ir)
         [](const CallPtr& self) {
             py::dict result;
             for (const auto& [key, value] : self->kwargs_) {
-                if (value.type() == typeid(int)) {
+                if (value.type() == typeid(TypePtr)) {
+                    result[key.c_str()] = AnyCast<TypePtr>(value, "converting to Python: " + key);
+                } else if (value.type() == typeid(int)) {
                     result[key.c_str()] = AnyCast<int>(value, "converting to Python: " + key);
                 } else if (value.type() == typeid(int64_t)) {
                     result[key.c_str()] = AnyCast<int64_t>(value, "converting to Python: " + key);

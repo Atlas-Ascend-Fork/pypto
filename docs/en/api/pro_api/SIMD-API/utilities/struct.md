@@ -14,7 +14,7 @@
 
 ## Description
 
-Creates a named struct variable whose field layout is determined at compile time. The field declaration order is consistent with the keyword argument order, and can be used to organize a small amount of metadata such as batch numbers, block numbers, and address offsets.
+Declares a named struct type and creates a kernel-local instance of it. The field layout is determined at compile time. The field declaration order is consistent with the keyword argument order, and can be used to organize a small amount of metadata such as batch numbers, block numbers, and address offsets. Structs are also the recommended way to pass a set of scalars between pipeline stages or through SSBUF.
 
 ## Prototype
 
@@ -34,13 +34,15 @@ pypto_pro.language.struct(
 
 ## Constraints
 
-- When assigning a struct, ensure that the struct type name, and the names, order, scalar types, and array lengths of the member variables on both sides of the equation are exactly the same. For example, if the same variable is assigned a struct in the if and else branches respectively, the two structs must meet the above conditions.
-- In control flow (if/else/for/while), if a struct is created by value copy, the result is an independent copy, and modifying it does not affect the original struct.
+- A scalar field must be written before it is read. After an if/else, only a field written on every path counts as initialized; around a loop, only a field written before the loop (or written on every iteration of a constant non-empty loop) is readable. Reading an uninitialized field is diagnosed at compile time; the check follows direct fields of a local struct, including references merged across branches, loops, and helper returns. Reads of nested struct fields are not diagnosed, and array elements do not participate in the field-level check (see the array documentation).
+- A struct cannot be initialized from a tuple or another struct. Assigning one struct variable to another aliases the same storage; use pypto_pro.language.copy when an independent copy is required.
+- Re-binding a struct variable across if/else, loops, or helper returns is supported only when both sides reference the same storage root. Constructing a new struct on each path (fresh-storage merge) is rejected at compile time.
+- Structs must not contain pointer fields; a struct containing a pointer field cannot be copied.
 - When accessing elements of a one-dimensional array field by subscript, the subscript must be within the valid index range of that field.
 
 ## Return Value
 
-Returns a named struct variable.
+Returns the storage reference of the named struct instance.
 
 ## Examples
 

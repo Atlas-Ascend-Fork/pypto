@@ -1,0 +1,13 @@
+program #entry() {
+    struct<CtorRecU32> {
+        uint32_t size;
+    }
+
+    function kernel_literal_dtype incast(int64_t %_jit_entry_0) outcast() #entry(false) #type(pro) {
+        ptr<struct<CtorRecU32>> %_struct_0_0 = local.alloc(type=struct<CtorRecU32>);
+        ptr.store(ptr.field(%_struct_0_0, field=size), 1);
+        ptr<struct<CtorRecU32>> %rec_0 = %_struct_0_0;
+        uint32_t %_test_result_0 = ptr.load(ptr.field(%rec_0, field=size));
+        return;
+    }
+}

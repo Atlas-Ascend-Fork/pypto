@@ -39,6 +39,7 @@
 #include "ir/transforms/io_text.h"
 #include "ir/transforms/structural_comparison.h"
 #include "interface/configs/config_manager_ng.h"
+#include "interface/ir/transforms/struct_type.h"
 #include "interface/operation/operation.h"
 #include "interface/tensor/logical_tensor.h"
 #include "ir/type.h"
@@ -416,6 +417,119 @@ TEST_F(IoTextDumpRoundTripTest, TestForLoopRoundTrip)
     auto loaded = TextLoadStmt(dumped, error);
     EXPECT_TRUE(error.empty());
     EXPECT_EQ(TextDump(loaded), dumped);
+}
+
+// ---- Struct declarations are dumped once per function in program dumps ----
+TEST_F(IoTextDumpRoundTripTest, TestProgramDumpsStructDeclarationsOnce)
+{
+    auto alpha = std::make_shared<StructType>("Alpha",
+                                              std::vector<StructField>{StructField{"x", Scalar(DataType::INT32)}});
+    auto zeta = std::make_shared<StructType>("Zeta",
+                                             std::vector<StructField>{StructField{"y", Scalar(DataType::INT64)}});
+    auto middle = std::make_shared<StructType>(
+        "Middle", std::vector<StructField>{StructField{"a", alpha}, StructField{"z", zeta}});
+    auto alphaVar = std::make_shared<Var>("alpha", std::make_shared<PtrType>(alpha), Sp());
+    auto zetaVar = std::make_shared<Var>("zeta", std::make_shared<PtrType>(zeta), Sp());
+    auto middleVar = std::make_shared<Var>("middle", std::make_shared<PtrType>(middle), Sp());
+    auto middleAgain = std::make_shared<Var>("middle2", std::make_shared<PtrType>(middle), Sp());
+    auto zero = std::make_shared<ConstInt>(0, DataType::INT64, Sp());
+    auto body = std::make_shared<AssignStmt>(std::vector<VarPtr>{alphaVar, zetaVar, middleVar, middleAgain}, zero,
+                                             Sp());
+    auto func = std::make_shared<Function>("dump", std::vector<VarPtr>{}, std::vector<TypePtr>{}, body, Sp(),
+                                           FunctionType::OPAQUE, true);
+    auto program = std::make_shared<Program>(std::vector<FunctionPtr>{func}, "program", Sp());
+    // The constructor derives the struct table from the function types.
+    EXPECT_EQ(program->structTypes_.size(), 3u);
+    EXPECT_EQ(StructDeclarationOrder(program->structTypes_), (std::vector<std::string>{"Alpha", "Zeta", "Middle"}));
+
+    // Dependencies first, independent structs by name, each schema exactly once,
+    // one blank line before the function.
+    const std::string text = TextDump(program);
+    EXPECT_EQ(text, "program #entry(dump) {\n"
+                    "    struct<Alpha> {\n"
+                    "        int32_t x;\n"
+                    "    }\n"
+                    "\n"
+                    "    struct<Zeta> {\n"
+                    "        int64_t y;\n"
+                    "    }\n"
+                    "\n"
+                    "    struct<Middle> {\n"
+                    "        struct<Alpha> a;\n"
+                    "        struct<Zeta> z;\n"
+                    "    }\n"
+                    "\n"
+                    "    function dump incast() outcast() #entry(true) #type(Opaque) {\n"
+                    "        ptr<struct<Alpha>> %alpha, ptr<struct<Zeta>> %zeta, ptr<struct<Middle>> %middle, "
+                    "ptr<struct<Middle>> %middle2 = 0;\n"
+                    "    }\n"
+                    "}");
+
+    std::string error;
+    auto loaded = TextLoadProgram(text, error);
+    ASSERT_NE(loaded, nullptr) << error;
+    EXPECT_TRUE(error.empty()) << error;
+    EXPECT_EQ(TextDump(loaded), text);
+    // The loaded Program derives the same table from its function types.
+    EXPECT_EQ(loaded->structTypes_.size(), 3u);
+    EXPECT_EQ(StructDeclarationOrder(loaded->structTypes_), (std::vector<std::string>{"Alpha", "Zeta", "Middle"}));
+}
+
+// ---- Function dumps keep references only ----
+TEST_F(IoTextDumpRoundTripTest, TestFunctionDumpUsesStructReferences)
+{
+    auto alpha = std::make_shared<StructType>("Alpha",
+                                              std::vector<StructField>{StructField{"x", Scalar(DataType::INT32)}});
+    auto alphaVar = std::make_shared<Var>("alpha", std::make_shared<PtrType>(alpha), Sp());
+    auto zero = std::make_shared<ConstInt>(0, DataType::INT64, Sp());
+    auto body = std::make_shared<AssignStmt>(std::vector<VarPtr>{alphaVar}, zero, Sp());
+    auto func = std::make_shared<Function>("dump", std::vector<VarPtr>{}, std::vector<TypePtr>{}, body, Sp());
+
+    EXPECT_EQ(TextDump(func), "function dump incast() outcast() #entry(false) #type(Opaque) {\n"
+                              "    ptr<struct<Alpha>> %alpha = 0;\n"
+                              "}");
+}
+
+// ---- Standalone type dumps reference the struct by name ----
+TEST_F(IoTextDumpRoundTripTest, TestTypeDumpUsesStructReference)
+{
+    auto segment = std::make_shared<StructType>(
+        "Segment",
+        std::vector<StructField>{StructField{"src", Scalar(DataType::INT64)},
+                                 StructField{"flags", std::make_shared<ArrayType>(Scalar(DataType::UINT32), 8)}});
+    EXPECT_EQ(TextDumpType(segment), "struct<Segment>");
+    EXPECT_EQ(TextDumpType(std::make_shared<PtrType>(segment)), "ptr<struct<Segment>>");
+}
+
+// ---- A string attribute equal to a struct name stays a string ----
+TEST_F(IoTextDumpRoundTripTest, TestStringAttrMatchingStructNameStaysString)
+{
+    auto alpha = std::make_shared<StructType>("Alpha",
+                                              std::vector<StructField>{StructField{"x", Scalar(DataType::INT32)}});
+    auto param = std::make_shared<Var>("p", std::make_shared<PtrType>(alpha), Sp());
+    auto op = std::make_shared<TensorOpStmt>(
+        std::vector<VarPtr>{}, std::vector<VarPtr>{}, "OP", std::vector<ExprPtr>{}, std::vector<VarPtr>{},
+        std::vector<std::pair<std::string, std::any>>{{"label", std::string("Alpha")}}, Sp());
+    auto func = std::make_shared<Function>("f", std::vector<VarPtr>{param}, std::vector<TypePtr>{}, op, Sp(),
+                                           FunctionType::OPAQUE, true);
+    auto program = std::make_shared<Program>(std::vector<FunctionPtr>{func}, "program", Sp());
+
+    const std::string text = TextDump(program);
+    EXPECT_EQ(text, "program #entry(f) {\n"
+                    "    struct<Alpha> {\n"
+                    "        int32_t x;\n"
+                    "    }\n"
+                    "\n"
+                    "    function f incast(ptr<struct<Alpha>> %p) outcast() #entry(true) #type(Opaque) {\n"
+                    "        OP() token() #label(Alpha);\n"
+                    "    }\n"
+                    "}");
+
+    std::string error;
+    auto loaded = TextLoadProgram(text, error);
+    ASSERT_NE(loaded, nullptr) << error;
+    EXPECT_TRUE(error.empty()) << error;
+    EXPECT_EQ(TextDump(loaded), text);
 }
 
 namespace {

@@ -1,0 +1,28 @@
+program #entry() {
+    struct<NestedChild> {
+        int64_t x;
+        int64_t y;
+    }
+
+    struct<NestedOuter> {
+        struct<NestedChild> child;
+        array<array<uint32_t, 3>, 2> flags;
+        array<struct<NestedChild>, 2> children;
+    }
+
+    function kernel_nested_empty incast(int64_t %_jit_entry_0) outcast() #entry(false) #type(pro) {
+        ptr<struct<NestedOuter>> %_struct_0_0 = local.alloc(type=struct<NestedOuter>);
+        ptr<struct<NestedOuter>> %outer_0 = %_struct_0_0;
+        ptr<struct<NestedChild>> %_expr_tmp_0_0 = ptr.field(%outer_0, field=child);
+        ptr.store(ptr.field(%_expr_tmp_0_0, field="x"), 1);
+        ptr<array<array<uint32_t, 3>, 2>> %_expr_tmp_1_0 = ptr.field(%outer_0, field=flags);
+        ptr<array<uint32_t, 3>> %_expr_tmp_2_0 = ptr.index(%_expr_tmp_1_0, 0);
+        ptr.store(ptr.index(%_expr_tmp_2_0, 0), 2);
+        ptr<array<struct<NestedChild>, 2>> %_expr_tmp_3_0 = ptr.field(%outer_0, field=children);
+        ptr<struct<NestedChild>> %_expr_tmp_4_0 = ptr.index(%_expr_tmp_3_0, 1);
+        ptr.store(ptr.field(%_expr_tmp_4_0, field=y), 3);
+        ptr<struct<NestedChild>> %_expr_tmp_5_0 = ptr.field(%outer_0, field=child);
+        int64_t %_test_result_0 = ptr.load(ptr.field(%_expr_tmp_5_0, field="x"));
+        return;
+    }
+}

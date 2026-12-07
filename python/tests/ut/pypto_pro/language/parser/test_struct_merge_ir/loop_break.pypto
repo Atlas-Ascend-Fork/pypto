@@ -1,0 +1,30 @@
+program #entry() {
+    struct<MergeRec> {
+        int64_t tag;
+    }
+
+    function kernel_loop_break incast() outcast() #entry(false) #type(pro) {
+        ptr<array<struct<MergeRec>, 4>> %_array_0_0 = local.alloc(type=array<struct<MergeRec>, 4>);
+        ptr<array<struct<MergeRec>, 4>> %arr_0 = %_array_0_0;
+        ptr<struct<MergeRec>> %_expr_tmp_0_0 = ptr.index(%arr_0, 0);
+        ptr.store(ptr.field(%_expr_tmp_0_0, field=tag), 0);
+        ptr<struct<MergeRec>> %ref_0 = ptr.index(%arr_0, 0);
+        ptr<struct<MergeRec>> %ref_3 = for %i__iterator_0 inrange 0, 4, 1 iter { ptr<struct<MergeRec>> %ref_1 = %ref_0; } {
+            int64_t %i_0 = %i__iterator_0;
+            int64_t %_expr_tmp_1_0 = ptr.load(ptr.field(%ref_1, field=tag));
+            int64_t %_expr_tmp_2_0 = (%_expr_tmp_1_0 add 1);
+            ptr.store(ptr.field(%ref_1, field=tag), %_expr_tmp_2_0);
+            bool %_expr_tmp_3_0 = (%i_0 eq 2);
+            if %_expr_tmp_3_0 then {
+                break %ref_1;
+            } else {
+                yield;
+            }
+            ptr<struct<MergeRec>> %ref_2 = ptr.index(%arr_0, %i_0);
+            continue %ref_2;
+        }
+        ptr.store(ptr.field(%ref_3, field=tag), 9);
+        int64_t %_test_result_0 = ptr.load(ptr.field(%ref_3, field=tag));
+        return;
+    }
+}

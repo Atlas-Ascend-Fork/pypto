@@ -118,8 +118,8 @@ def test_static_subscript_of_let_bound_tuple_is_folded():
     assert isinstance(selected.value, ir.ConstInt)
 
 
-def test_struct_array_static_subscript_remains_getitem():
-    """Struct arrays must share CCE's backing array for static and dynamic access."""
+def test_struct_array_static_subscript_remains_storage_index():
+    """Struct arrays use one allocation for static and dynamic access."""
 
     @pl.jit(auto_mutex=False)
     def func(_jit_entry: pl.DT_INT64):
@@ -134,9 +134,9 @@ def test_struct_array_static_subscript_remains_getitem():
         for stmt in func.body.stmts
         if (isinstance(stmt, ir.AssignStmt) and bool(stmt.targets)) and stmt.targets[0].name == "slot_0"
     )
-    assert isinstance(slot.value, ir.GetItemExpr)
-    assert isinstance(slot.value.value, ir.Var)
-    assert slot.value.value.name == "slots_0"
+    assert isinstance(slot.value, ir.Call)
+    assert slot.value.name == "ptr.index"
+    assert slot.value.args[0].name == "slots_0"
 
 
 def test_named_tuple_static_field_is_folded_with_runtime_fields():

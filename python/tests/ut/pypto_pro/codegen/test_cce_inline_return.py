@@ -315,24 +315,6 @@ def _ret_named_tuple(value):
     return pl.make_tuple(lo=0, hi=value)
 
 
-def _ret_struct(value):
-    if value > 4:
-        return pl.struct("RetS", v=value, w=value + 1)
-    return pl.struct("RetS", v=0, w=value)
-
-
-def _ret_struct_in_tuple(value):
-    if value > 4:
-        return pl.struct("NestedS", v=value, w=value + 1), True
-    return pl.struct("NestedS", v=0, w=value), False
-
-
-def _ret_struct_array(value):
-    if value > 4:
-        return pl.struct("ArrS", v=value, w=value + 1), pl.struct("ArrS", v=value + 2, w=value + 3)
-    return pl.struct("ArrS", v=0, w=value), pl.struct("ArrS", v=1, w=value)
-
-
 def _ret_tile(value, tile_a, tile_b):
     if value > 4:
         return tile_a
@@ -357,31 +339,6 @@ def _named_tuple_return_kernel(a: pl.Tensor[[pl.DYNAMIC, pl.DYNAMIC], pl.DT_FP16
     bounds = _ret_named_tuple(a.shape[0])
     total = bounds.lo + bounds.hi
     for _i in pl.range(bounds.lo, total, 1):
-        pl.system.bar_all()
-
-
-@pl.jit
-def _struct_return_kernel(a: pl.Tensor[[pl.DYNAMIC, pl.DYNAMIC], pl.DT_FP16]):
-    bounds = _ret_struct(a.shape[0])
-    total = bounds.v + bounds.w
-    for _i in pl.range(bounds.v, total, 1):
-        pl.system.bar_all()
-
-
-@pl.jit
-def _struct_in_tuple_return_kernel(a: pl.Tensor[[pl.DYNAMIC, pl.DYNAMIC], pl.DT_FP16]):
-    bundle = _ret_struct_in_tuple(a.shape[0])
-    bounds = bundle[0]
-    total = bounds.v + bounds.w
-    for _i in pl.range(bounds.v, total, 1):
-        pl.system.bar_all()
-
-
-@pl.jit
-def _struct_array_return_kernel(a: pl.Tensor[[pl.DYNAMIC, pl.DYNAMIC], pl.DT_FP16]):
-    first, second = _ret_struct_array(a.shape[0])
-    total = first.v + second.w
-    for _i in pl.range(first.w, total, 1):
         pl.system.bar_all()
 
 
@@ -417,53 +374,6 @@ def test_cce_named_tuple_return_uses_aggregate_slots():
     assert body.count("__inline_0_return_val_4__item_0 = ") == 2
     assert body.count("__inline_0_return_val_4__item_1 = ") == 2
     assert "__inline_0_return_val_4__item_0 + __inline_0_return_val_4__item_1" in body
-
-
-def test_cce_struct_return_merges_as_a_single_object():
-    body = _cube_body(_compile_to_cce(_struct_return_kernel))
-
-    # A struct has a C++ type name of its own, so the merge slot is one object assigned
-    # whole — not an array, and not flattened into per-field leaf slots.
-    assert "class RetS {" in body
-    assert re.search(r"^\s*RetS __inline_0_return_val_4;$", body, re.MULTILINE)
-    assert not re.search(r"__inline_0_return_val_4_\d", body)
-    assert not re.search(r"__inline_0_return_val_4\[", body)
-
-    writes = re.findall(r"__inline_0_return_val_4 = (\S+);", body)
-    assert len(writes) == 2, f"expected one whole-object write per branch, got {writes}"
-    for source in writes:
-        assert re.fullmatch(r"__inline_0_return_val_\d+(?:__next)?", source), source
-    # Field reads go through the merged object, not through a copy of the branch value.
-    assert "__inline_0_return_val_4.v" in body
-    assert "__inline_0_return_val_4.w" in body
-
-
-def test_cce_struct_inside_a_returned_tuple_stays_one_object():
-    body = _cube_body(_compile_to_cce(_struct_in_tuple_return_kernel))
-
-    # The tuple is heterogeneous, so it flattens into one leaf slot per element -- but a struct
-    # element is a leaf, not something to take apart further: it has a C++ type name of its own.
-    assert "class NestedS {" in body
-    assert re.search(r"^\s*NestedS __inline_0_return_val_4__item_0;$", body, re.MULTILINE)
-    assert re.search(r"^\s*bool __inline_0_return_val_4__item_1;$", body, re.MULTILINE)
-    assert not re.search(r"__inline_0_return_val_4__item_0__item_\d", body)
-    assert "__inline_0_return_val_4__item_0.v" in body
-
-
-def test_cce_struct_array_return_uses_one_backing_array():
-    body = _cube_body(_compile_to_cce(_struct_array_return_kernel))
-
-    # Both elements are the same struct, so the tuple is homogeneous and merges through one
-    # backing array of that struct type -- copied element by element, not flattened into a
-    # leaf slot per element the way a heterogeneous tuple is.
-    assert "class ArrS {" in body
-    assert re.search(r"^\s*ArrS __inline_0_return_val_4\[2\];$", body, re.MULTILINE)
-    assert not re.search(r"__inline_0_return_val_4_\d", body)
-    assert body.count("__inline_0_return_val_4[0] = ") == 2
-    assert body.count("__inline_0_return_val_4[1] = ") == 2
-    # Field reads go through the merged array, not through a copy of either branch value.
-    assert "__inline_0_return_val_4[0].v" in body
-    assert "__inline_0_return_val_4[1].w" in body
 
 
 def test_cce_tile_return_merges_through_a_typed_slot():
@@ -628,17 +538,11 @@ def test_cce_else_only_return_resolves_the_slot_type():
     "kernel",
     [
         _named_tuple_return_kernel,
-        _struct_return_kernel,
-        _struct_in_tuple_return_kernel,
-        _struct_array_return_kernel,
         _then_only_return_kernel,
         _else_only_return_kernel,
         _both_branches_return_kernel,
     ],
-    ids=[
-        "named_tuple", "struct", "struct_in_tuple", "struct_array",
-        "then_only", "else_only", "both_branches",
-    ],
+    ids=["named_tuple", "then_only", "else_only", "both_branches"],
 )
 def test_cce_merge_slots_keep_their_declaration_invariants(kernel):
     _assert_merge_slot_declaration_invariants(_cube_body(_compile_to_cce(kernel)))

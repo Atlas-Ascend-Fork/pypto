@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import logging
+import re
 
 import pypto_pro.language as pl
 from pypto_pro.runtime.platform import NpuArch
@@ -85,26 +86,51 @@ def struct_scalar_initializer_kernel(x: pl.Tensor[[1], pl.DT_INT32]):
             pl.printf("workId=%d, offset=%d", run_info.workId, run_info.offset)
 
 
+@pl.struct
+class ShortRecord:
+    n: pl.DT_UINT8
+
+
+@pl.jit()
+def ssbuf_short_record_kernel(x: pl.Tensor[[1], pl.DT_INT32]):
+    record = ShortRecord()
+    with pl.section_vector():
+        record.n = 1
+        pl.ssbuf_store(record, 0)
+        loaded = ShortRecord()
+        pl.ssbuf_load(loaded, 0)
+        x[0] = loaded.n
+
+
+def test_ssbuf_short_record_is_guarded():
+    cpp = _compile_to_cce(ssbuf_short_record_kernel)
+    assert "sizeof(ShortRecord) / sizeof(uint32_t)" in cpp
+    assert "static_assert(sizeof(ShortRecord) % sizeof(uint32_t) == 0" in cpp
+    assert "static_assert(alignof(ShortRecord) >= alignof(uint32_t)" in cpp
+
+
 def test_ssbuf_store_and_load_codegen():
     cpp = _compile_to_cce(ssbuf_copy_kernel)
     logging.info("%s", cpp)
-    assert "class Message" in cpp
+    assert "struct Message {" in cpp
     for field in ("batch", "block", "offset"):
         assert f"volatile int64_t {field};" in cpp
-    assert "class PlainMessage {\npublic:\n    int64_t value;" in cpp
+    assert "struct PlainMessage {\n    int64_t value;" in cpp
     assert "volatile int64_t value;" not in cpp
     assert "reinterpret_cast<__ssbuf__ uint32_t*>((uint64_t)(0))" in cpp
-    assert "reinterpret_cast<const uint32_t*>(&message_0)" in cpp
-    assert "reinterpret_cast<uint32_t*>(&message_0)" in cpp
-    assert "sizeof(message_0) / sizeof(uint32_t)" in cpp
+    assert "reinterpret_cast<const uint32_t*>(&(*(_struct_0_0)))" in cpp
+    assert "reinterpret_cast<uint32_t*>(&(*(_struct_0_0)))" in cpp
+    assert "sizeof(Message) / sizeof(uint32_t)" in cpp
+    assert "static_assert(sizeof(Message) % sizeof(uint32_t) == 0" in cpp
+    assert "static_assert(alignof(Message) >= alignof(uint32_t)" in cpp
     assert cpp.count("wait_intra_block(PIPE_S, 15);") == 1
     assert "wait_intra_block(PIPE_S, 31);" not in cpp
 
 
 def test_ssbuf_load_and_store_each_mark_struct_volatile():
     cpp = _compile_to_cce(ssbuf_single_direction_kernel)
-    assert "class StoreOnly {\npublic:\n    volatile int64_t value;" in cpp
-    assert "class LoadOnly {\npublic:\n    volatile int64_t value;" in cpp
+    assert "struct StoreOnly {\n    volatile int64_t value;" in cpp
+    assert "struct LoadOnly {\n    volatile int64_t value;" in cpp
 
 
 def test_ssbuf_tiling_header_uses_volatile_fields():
@@ -116,8 +142,76 @@ def test_ssbuf_tiling_header_uses_volatile_fields():
     assert "class SsbufTiling" not in result.content
 
 
-def test_struct_scalar_initializers_are_cast_to_member_type():
+def test_struct_scalar_initializers_store_into_local_storage():
     cpp = _compile_to_cce(struct_scalar_initializer_kernel)
     assert "for (int64_t work_id__iterator_0 = 0;" in cpp
-    assert ".workId=static_cast<int64_t>(work_id__iterator_0)" in cpp
-    assert ".offset=static_cast<int64_t>(" in cpp
+    assert "_struct_0_0->workId = work_id__iterator_0;" in cpp
+    assert "_struct_0_0->offset = " in cpp
+
+
+@pl.struct
+class SsbufNestedChild:
+    x: pl.DT_INT64
+
+
+@pl.struct
+class SsbufNestedOuter:
+    child: SsbufNestedChild
+
+
+@pl.struct
+class SsbufNestedArrayOuter:
+    kids: pl.Array[2, SsbufNestedChild]
+
+
+@pl.jit(auto_mutex=False)
+def ssbuf_nested_store_copy_kernel(out: pl.Tensor[[1], pl.DT_INT64]):
+    with pl.section_vector():
+        a = SsbufNestedOuter()
+        a.child.x = 5
+        pl.ssbuf_store(a, 0)
+        b = pl.copy(a)
+        out[0] = b.child.x
+
+
+@pl.jit(auto_mutex=False)
+def ssbuf_nested_load_copy_kernel(out: pl.Tensor[[1], pl.DT_INT64]):
+    with pl.section_vector():
+        a = SsbufNestedOuter()
+        pl.ssbuf_load(a, 0)
+        b = pl.copy(a)
+        out[0] = b.child.x
+
+
+@pl.jit(auto_mutex=False)
+def ssbuf_nested_array_store_kernel(out: pl.Tensor[[1], pl.DT_INT64]):
+    with pl.section_vector():
+        a = SsbufNestedArrayOuter()
+        a.kids[0].x = 5
+        pl.ssbuf_store(a, 0)
+        out[0] = a.kids[0].x
+
+
+def _assert_nested_definitions(cpp):
+    assert "struct SsbufNestedChild {\n    volatile int64_t x;\n};" in cpp
+    assert "struct SsbufNestedOuter {\n    SsbufNestedChild child;\n};" in cpp
+    assert "volatile SsbufNestedChild" not in cpp
+
+
+def test_ssbuf_nested_store_keeps_class_member_non_volatile():
+    cpp = _compile_to_cce(ssbuf_nested_store_copy_kernel)
+    _assert_nested_definitions(cpp)
+    assert re.search(r"\(\*\(_copy_\d+_0\)\) = \(\*\(_struct_\d+_0\)\);", cpp)
+
+
+def test_ssbuf_nested_load_keeps_class_member_non_volatile():
+    cpp = _compile_to_cce(ssbuf_nested_load_copy_kernel)
+    _assert_nested_definitions(cpp)
+    assert re.search(r"\(\*\(_copy_\d+_0\)\) = \(\*\(_struct_\d+_0\)\);", cpp)
+
+
+def test_ssbuf_nested_array_keeps_class_member_non_volatile():
+    cpp = _compile_to_cce(ssbuf_nested_array_store_kernel)
+    assert "struct SsbufNestedArrayOuter {\n    SsbufNestedChild kids[2];\n};" in cpp
+    assert "volatile SsbufNestedChild" not in cpp
+    assert "volatile int64_t x;" in cpp

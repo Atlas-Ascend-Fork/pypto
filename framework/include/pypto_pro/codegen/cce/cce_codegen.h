@@ -18,7 +18,6 @@
 #include <sstream>
 #include <string>
 #include <unordered_map>
-#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -264,13 +263,22 @@ public:
     void RegisterStructDefinition(const ir::TupleTypePtr& tupleType, const std::string& typeName,
                                   const std::vector<std::string>& fields, bool isTiling);
 
+    /// Render *expr* as the C++ lvalue of the object its pointer points at.
+    [[nodiscard]] std::string RenderPointee(const ir::ExprPtr& expr);
+
+    /// Allocate a unique C++ temporary name with *prefix*.
+    std::string AllocTempName(const std::string& prefix);
+
     /** \brief Get the emitted C++ member type for a struct field. */
     [[nodiscard]] std::string GetStructFieldTypeString(const ir::TypePtr& type) const;
 
     /**
-     * \brief Mark a registered TupleType as requiring volatile member declarations.
+     * \brief Mark a struct as requiring volatile member declarations.
+     *
+     * Accepts a `ptr<Struct>` storage handle or a struct TupleType; returns the
+     * C++ struct name used by the ssbuf transfer.
      */
-    void MarkStructVolatile(const ir::TypePtr& type);
+    std::string MarkStructVolatile(const ir::TypePtr& type);
 
     /**
      * \brief Generate GlobalTensor type declaration and instance for a TensorDef.
@@ -446,6 +454,9 @@ private:
      */
     void EmitStructTypes();
 
+    /// Emit the first-class StructType definitions collected for this C++ source unit.
+    void EmitNewStructTypes();
+
     /**
      * \brief Emit the kernel-entry copy from the `<name>_ptr` GM pointer into the local
      *        struct `<name>` (cube: copy_data_align64 GM→struct; vector: copy GM→UB scratch,
@@ -568,6 +579,10 @@ private:
     const ir::IRDebugInfo* debugInfo_ = nullptr; ///< Program tuple metadata, required at codegen entry
     std::map<std::string, std::string> tilingHeaders_;          ///< Tiling struct headers (filename -> content)
     std::map<std::string, StructDefinition> structDefinitions_; ///< Struct type name ->definition
+    /// Program struct schemas; valid during one generation entry.
+    const std::map<std::string, ir::StructTypePtr>* structTypes_ = nullptr;
+    std::set<std::string> volatileStructNames_; ///< Structs marked volatile for SSBUF exchange
+    int64_t tempCounter_ = 0;                   ///< Unique C++ temporaries emitted per generation
 
     CodeEmitter emitter_;                                               ///< Code emitter for structured output
     CodeContext context_;                                               ///< Context for variable tracking

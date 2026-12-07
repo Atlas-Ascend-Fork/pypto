@@ -14,7 +14,6 @@ from __future__ import annotations
 
 from pypto_pro import ir
 from pypto_pro._errors import (
-    CommonExternal,
     InvalidOperation,
     InvalidShape,
     InvalidType,
@@ -33,7 +32,7 @@ import pytest
 def test_err_arr_field_index_out_of_bounds():
     """s.arr[4] on a 4-element array field should fail at compile time."""
 
-    with pytest.raises(CommonExternal):
+    with pytest.raises(OutOfRange, match="out of bounds"):
         @pl.jit(auto_mutex=False)
         def kernel(_jit_entry: pl.DT_INT64):
             s = pl.struct("S", arr=[0, 0, 0, 0])
@@ -46,7 +45,7 @@ def test_err_arr_field_index_out_of_bounds():
 def test_err_arr_field_negative_index():
     """s.arr[-1] should fail — negative indices are not supported."""
 
-    with pytest.raises(CommonExternal):
+    with pytest.raises(OutOfRange, match="out of bounds"):
         @pl.jit(auto_mutex=False)
         def kernel(_jit_entry: pl.DT_INT64):
             s = pl.struct("S", arr=[0, 0, 0, 0])
@@ -59,7 +58,7 @@ def test_err_arr_field_negative_index():
 def test_err_struct_array_arr_field_oob():
     """arr[5].data[0] on a size=3 struct_array should fail at compile time."""
 
-    with pytest.raises(CommonExternal):
+    with pytest.raises(OutOfRange, match="out of bounds"):
         @pl.jit(auto_mutex=False)
         def kernel(_jit_entry: pl.DT_INT64):
             arr = pl.struct_array(3, "S", x=0, data=[0, 0, 0])
@@ -159,7 +158,7 @@ def test_err_nonexistent_field_read():
 def test_err_nonexistent_field_write():
     """s.nonexistent[0] = 1 should raise PyptoProError for a missing field."""
 
-    with pytest.raises(InvalidVal, match="Struct has no field"):
+    with pytest.raises(InvalidVal, match="has no field 'nonexistent'"):
         @pl.jit(auto_mutex=False)
         def kernel(_jit_entry: pl.DT_INT64):
             s = pl.struct("S", x=0)
@@ -174,7 +173,7 @@ def test_err_nonexistent_field_write():
 # =============================================================================
 
 def test_arr_field_whole_assign_expands():
-    """s.arr = [1, 2, 3, 4] is expanded to 4 element-wise struct.set calls."""
+    """s.arr = [1, 2, 3, 4] is expanded to 4 element-wise ptr.store calls."""
 
     @pl.jit(auto_mutex=False)
     def kernel(_jit_entry: pl.DT_INT64):
@@ -188,8 +187,11 @@ def test_arr_field_whole_assign_expands():
 
     assert isinstance(kernel, ir.Function)
     eval_stmts = [stmt for stmt in kernel.body.stmts if (isinstance(stmt, ir.AssignStmt) and not stmt.targets)]
-    struct_set_stmts = [stmt for stmt in eval_stmts if "struct.set" in str(stmt)]
-    assert len(struct_set_stmts) == 4
+    field_stores = [
+        stmt for stmt in eval_stmts if "%s_0" in str(stmt) and "field=arr" in str(stmt)
+    ]
+    assert len(field_stores) == 4
+    assert not any("struct.set" in str(stmt) for stmt in eval_stmts)
 
 
 

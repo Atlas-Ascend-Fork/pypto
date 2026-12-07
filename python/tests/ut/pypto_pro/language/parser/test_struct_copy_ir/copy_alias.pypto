@@ -1,0 +1,22 @@
+program #entry() {
+    struct<CopyRec> {
+        int64_t tag;
+        float ratio;
+    }
+
+    function kernel_copy_alias incast(int64_t %_jit_entry_0) outcast() #entry(false) #type(pro) {
+        ptr<struct<CopyRec>> %_struct_0_0 = local.alloc(type=struct<CopyRec>);
+        ptr.store(ptr.field(%_struct_0_0, field=tag), 1);
+        ptr.store(ptr.field(%_struct_0_0, field=ratio), 2.0);
+        ptr<struct<CopyRec>> %source_0 = %_struct_0_0;
+        ptr<struct<CopyRec>> %_copy_1_0 = local.alloc(type=struct<CopyRec>);
+        ptr.copy(%_copy_1_0, %source_0);
+        ptr<struct<CopyRec>> %copied_0 = %_copy_1_0;
+        ptr.store(ptr.field(%source_0, field=tag), 9);
+        ptr.store(ptr.field(%copied_0, field=tag), 5);
+        int64_t %_expr_tmp_0_0 = ptr.load(ptr.field(%source_0, field=tag));
+        int64_t %_expr_tmp_1_0 = ptr.load(ptr.field(%copied_0, field=tag));
+        int64_t %_test_result_0 = (%_expr_tmp_0_0 add %_expr_tmp_1_0);
+        return;
+    }
+}

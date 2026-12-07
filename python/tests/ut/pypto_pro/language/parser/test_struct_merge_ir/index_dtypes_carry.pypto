@@ -1,0 +1,23 @@
+program #entry() {
+    struct<MergeRec> {
+        int64_t tag;
+    }
+
+    function kernel incast(tensor<1, int32_t, tensor_view<-2, ND, %out_ptr>> %out_0, int8_t %i8_0) outcast() #entry(false) #type(pro) {
+        ptr<array<struct<MergeRec>, 300>> %_array_0_0 = local.alloc(type=array<struct<MergeRec>, 300>);
+        ptr<array<struct<MergeRec>, 300>> %arr_0 = %_array_0_0;
+        ptr<struct<MergeRec>> %_expr_tmp_0_0 = ptr.index(%arr_0, 0);
+        ptr.store(ptr.field(%_expr_tmp_0_0, field=tag), 0);
+        ptr<struct<MergeRec>> %ref_0 = ptr.index(%arr_0, %i8_0);
+        ptr<struct<MergeRec>> %ref_3 = for %_i__iterator_0 inrange 0, 2, 1 iter { ptr<struct<MergeRec>> %ref_1 = %ref_0; } {
+            int64_t %_i_0 = %_i__iterator_0;
+            ptr<struct<MergeRec>> %ref_2 = ptr.index(%arr_0, 256);
+            continue %ref_2;
+        }
+        ptr.store(ptr.field(%ref_3, field=tag), 9);
+        ptr<struct<MergeRec>> %_expr_tmp_1_0 = ptr.index(%arr_0, 256);
+        int64_t %_expr_tmp_2_0 = ptr.load(ptr.field(%_expr_tmp_1_0, field=tag));
+        block.setval(%out_0, tuple(0), %_expr_tmp_2_0);
+        return;
+    }
+}

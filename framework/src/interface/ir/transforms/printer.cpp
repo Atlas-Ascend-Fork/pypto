@@ -293,6 +293,8 @@ static void PrintKwargValue(std::ostream& stream, const std::string& prefix, con
         stream << std::quoted(AnyCast<std::string>(value, key));
     } else if (value.type() == typeid(DataType)) {
         stream << prefix << "." << DTypeToString(AnyCastFromIR<DataType>(value, key));
+    } else if (value.type() == typeid(TypePtr)) {
+        stream << PythonPrint(AnyCast<TypePtr>(value, key), prefix);
     } else if (value.type() == typeid(MemorySpace)) {
         stream << prefix << ".MemorySpace." << MemorySpaceToString(AnyCastFromIR<MemorySpace>(value, key));
     } else if (value.type() == typeid(SymbolicScalar)) {
@@ -582,6 +584,20 @@ std::string IRPrinter::Print(const TypePtr& type)
 
     if (auto arrayType = As<ArrayType>(type)) {
         return prefix_ + ".Array[" + Print(arrayType->type_) + ", " + std::to_string(arrayType->length_) + "]";
+    }
+
+    if (auto structType = As<StructType>(type)) {
+        std::ostringstream oss;
+        oss << prefix_ << ".StructType(\"" << structType->name_ << "\", [";
+        for (size_t i = 0; i < structType->fields_.size(); ++i) {
+            if (i > 0) {
+                oss << ", ";
+            }
+            oss << prefix_ << ".StructField(\"" << structType->fields_[i].name << "\", "
+                << Print(structType->fields_[i].type) << ")";
+        }
+        oss << "])";
+        return oss.str();
     }
 
     if (auto memrefType = As<MemRefType>(type)) {

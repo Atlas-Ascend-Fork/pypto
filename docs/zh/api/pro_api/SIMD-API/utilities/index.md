@@ -6,6 +6,8 @@
 
 make_tuple
 struct
+struct_decl
 struct_array
 array
+copy
 ```

@@ -1972,6 +1972,16 @@ TEST(CCECodegenTest, RejectsInvalidInputsForSimdVfFunction)
     EXPECT_THROW((void)codegen.GenerateSimdVFFunction(tuple_function, npu::tile_fwk::NPUArch::DAV_3510,
                                                       ir::FunctionType::SIMD_VF),
                  npu::tile_fwk::Error);
+
+    // A VF parameter must be an ordinary pointer; pointer-to-array is not supported by bisheng.
+    auto array_type = std::make_shared<const ir::ArrayType>(scalar_type, 4);
+    auto array_ptr_param = MakeVar("array_ptr", std::make_shared<const ir::PtrType>(array_type));
+    auto array_ptr_function = std::make_shared<const ir::Function>(
+        "vf_array_ptr", std::vector<ir::VarPtr>{array_ptr_param}, std::vector<ir::TypePtr>{}, MakeEmptyBody(),
+        ir::Span::Unknown(), ir::FunctionType::SIMD_VF, false);
+    EXPECT_THROW((void)codegen.GenerateSimdVFFunction(array_ptr_function, npu::tile_fwk::NPUArch::DAV_3510,
+                                                      ir::FunctionType::SIMD_VF),
+                 npu::tile_fwk::Error);
 }
 
 TEST(CCECodegenTest, EmitsTargetGuardForStandaloneSimdVfFunction)

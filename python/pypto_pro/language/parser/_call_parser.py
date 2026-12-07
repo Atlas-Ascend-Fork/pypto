@@ -37,6 +37,7 @@ from ..._errors import (
 from .. import _api as _language_api
 from .. import distribute as _distribute_api
 from .._vf_api import Vf
+from ..typing.struct import _struct_type_of
 from . import _argument_checker
 from ._control_flow_parser import _is_bare_return
 from ._span_tracker import SpanTracker
@@ -653,6 +654,11 @@ class CallParserMixin:
                     return self._dispatch_op(op_name, call, op_func)
 
             resolved = self.expr_evaluator.closure_vars.get(func_name)
+            struct_type = _struct_type_of(resolved)
+            if struct_type is not None:
+                return self.parse_struct_constructor(
+                    call, struct_type, self.span_tracker.get_span(call)
+                )
             if callable(resolved) and not isinstance(resolved, type):
                 return self._implicit_func_call(func_name, resolved, call)
 
@@ -1386,6 +1392,7 @@ class CallParserMixin:
                     if param.arg in reassigned_params:
                         value = self.builder.let(renamed_name, expr, span=span)
                         self._transfer_tile_group_metadata(value, expr)
+                        self._register_ref_binding(value, expr, span)
                     else:
                         value = expr
                     self.scope_manager.define_var(renamed_name, value, allow_redef=True)

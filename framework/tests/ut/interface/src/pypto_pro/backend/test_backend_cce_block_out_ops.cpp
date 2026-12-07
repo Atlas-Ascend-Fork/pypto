@@ -2248,7 +2248,7 @@ TEST(BackendCCEBlockOutOps, SsbufStore)
     EXPECT_CONTAINS(code, "class SsbufStruct {\npublic:\n    volatile int32_t value;");
     EXPECT_CONTAINS(code, "reinterpret_cast<__ssbuf__ uint32_t*>((uint64_t)(0))");
     EXPECT_CONTAINS(code, "reinterpret_cast<const uint32_t*>(&struct_var)");
-    EXPECT_CONTAINS(code, "sizeof(struct_var) / sizeof(uint32_t)");
+    EXPECT_CONTAINS(code, "sizeof(SsbufStruct) / sizeof(uint32_t)");
 }
 
 TEST(BackendCCEBlockOutOps, SsbufLoad)
@@ -2257,7 +2257,7 @@ TEST(BackendCCEBlockOutOps, SsbufLoad)
     EXPECT_CONTAINS(code, "class SsbufStruct {\npublic:\n    volatile int32_t value;");
     EXPECT_CONTAINS(code, "reinterpret_cast<__ssbuf__ uint32_t*>((uint64_t)(0))");
     EXPECT_CONTAINS(code, "reinterpret_cast<uint32_t*>(&struct_var)");
-    EXPECT_CONTAINS(code, "sizeof(struct_var) / sizeof(uint32_t)");
+    EXPECT_CONTAINS(code, "sizeof(SsbufStruct) / sizeof(uint32_t)");
 }
 
 TEST(BackendCCEBlockOutOps, Fillpad)

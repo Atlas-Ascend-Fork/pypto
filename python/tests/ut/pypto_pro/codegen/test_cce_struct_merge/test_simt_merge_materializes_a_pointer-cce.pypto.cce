@@ -1,0 +1,49 @@
+#if defined(__DAV_VEC__)
+#ifndef PYPTO_SYNCED_TILE_DEFINED
+#define PYPTO_SYNCED_TILE_DEFINED
+#include <stdint.h>
+template<class Tile, uint32_t N> struct SyncedTile {
+    using PtoTile = Tile;
+    PtoTile tile;
+    int64_t mutex_ids[N];
+};
+#endif
+
+struct CceMergeRec {
+    int64_t tag;
+};
+#include <pypto_dump.h>
+__simt_vf__ __launch_bounds__(256) inline void cce_simt_merge_callee(__gm__ int64_t* dst_0, int64_t sel_0)
+{
+    auto tid_0 = (threadIdx.x + threadIdx.y * blockDim.x + threadIdx.z * blockDim.x * blockDim.y);
+    CceMergeRec _struct_0_0_storage;
+    CceMergeRec *_struct_0_0 = &_struct_0_0_storage;
+    auto _expr_tmp_0_0 = (sel_0 > 0);
+    CceMergeRec *ref_2;
+    if (_expr_tmp_0_0) {
+        ref_2 = _struct_0_0;
+    } else {
+        ref_2 = _struct_0_0;
+    }
+    ref_2->tag = 7;
+    auto __pypto_load_0 = ref_2->tag;
+    auto _expr_tmp_1_0 = __pypto_load_0;
+    *((__gm__ int64_t*)dst_0 + ((0 * 32) + ((int64_t)tid_0))) = _expr_tmp_1_0;
+    return;
+}
+
+__aicore__ inline void cce_simt_merge_kernel_impl_vector(__gm__ int64_t* out_0_ptr, int64_t sel_0)
+{
+
+    cce::async_invoke<cce_simt_merge_callee>(cce::dim3{256, 1, 1}, (__gm__ int64_t*)out_0_ptr, sel_0);
+    return;
+}
+#endif
+
+
+__aicore__ inline void cce_simt_merge_kernel_impl(__gm__ int64_t* out_0, int64_t sel_0)
+{
+#if defined(__DAV_VEC__)
+    ::cce_simt_merge_kernel_impl_vector(out_0, sel_0);
+#endif
+}

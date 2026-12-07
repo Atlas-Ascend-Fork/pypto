@@ -283,6 +283,16 @@ class ASTParser(
         self._auto_mutex_placeholder_counter: int = 0
         self._expr_tmp_counter: int = 0
         self._ifexpr_tmp_counter: int = 0
+        # Declared @pl.struct: SSA name -> (allocation root, path shape) and
+        # allocation root identity -> source scope (for reference lifetime).
+        self._ref_path_of_var: dict[str, tuple[ir.Var, tuple]] = {}
+        self._alloc_scope: dict[int, Any] = {}
+        # Loop iterators whose carried reference has no initial path (undefined seed).
+        self._pending_ref_iters: set[str] = set()
+        self._struct_tmp_counter: int = 0
+        # Call-form struct schemas declared in this function, by nominal name. Scoped per
+        # function so two kernels may infer different layouts for the same name.
+        self._call_struct_types: dict[str, ir.StructType] = {}
         # Maps group Expr objects -> (depth, mutex_ids, memory).
         self.tile_group_meta: dict[ir.Expr, tuple] = {}
         # AUTO declaration/view types, keyed by identity rather than structural
@@ -302,9 +312,6 @@ class ASTParser(
         # inline-return lowering.  They are valid IR operands, but not semantic
         # inputs to control-flow type or constant inference.
         self._empty_control_flow_values: set[str] = set()
-        # struct_array is the sole mutable tuple container and must retain
-        # GetItemExpr alias semantics; every other MakeTuple is immutable.
-        self._struct_array_tuples: set[ir.MakeTuple] = set()
 
         # MakeTuples that already have an emitted assignment anchor. Keeping the
         # Expr objects themselves alive is required: a Python wrapper's id() can
@@ -521,6 +528,7 @@ class ASTParser(
         self._validate_tiling_params(args_to_process, func_def)
 
         self._anchored_make_tuples.clear()
+        self._call_struct_types.clear()
 
         with self.builder.function(func_name, func_span, func_type=func_type) as f:
             for parameter_index, arg in enumerate(args_to_process):

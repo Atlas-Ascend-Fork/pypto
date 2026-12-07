@@ -17,6 +17,7 @@ from dataclasses import dataclass, field
 from pypto.pypto_impl.ir import SectionKind
 
 from ..._errors import InvalidArgument, InvalidOperation, InvalidType, KeyNotFound, NotSupported, current_span, span_of
+from ...language.typing.struct import _struct_type_of
 from ._astutil import (
     PL_IS_VALID_FIELD,
     PL_STRUCT_ARG,
@@ -637,7 +638,7 @@ def _name_role(name: str, info: PipelineInfo) -> str:
     kind = recorded[0] if isinstance(recorded, tuple) else recorded
     if kind is None:
         return "const"
-    if kind in _HANDLE_TYPES:
+    if kind in _HANDLE_TYPES or kind == "PtrArray":
         return "handle"
     if kind == "TupleType" and name not in info.struct_args:
         return "handle"  # a tile group, or any other tuple: a handle rather than a value
@@ -818,17 +819,26 @@ def _collect_struct_args(func_def: ast.FunctionDef, info: PipelineInfo) -> dict:
         if not isinstance(target, ast.Name) or target.id not in stage_arg_names:
             continue
         call = node.value
-        if not (isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute)):
+        if not isinstance(call, ast.Call):
             continue
-        if call.func.attr == "struct_array":
-            raise NotSupported(
-                f"pipeline: '{target.id}' comes from pl.struct_array() and is passed to a "
-                f"stage. Use pl.struct() instead: the pipeline already gives every stage "
-                f"the values from its own iteration, so a hand-rolled array of contexts is "
-                f"both unnecessary and impossible to keep in step with it.",
-                span=span_of(call),
-            )
-        if call.func.attr != "struct":
+        if isinstance(call.func, ast.Name):
+            struct_type = _struct_type_of(info.closure_vars.get(call.func.id))
+            if struct_type is None:
+                continue
+            field_names = [struct_field.name for struct_field in struct_type.fields]
+        elif isinstance(call.func, ast.Attribute):
+            if call.func.attr == "struct_array":
+                raise NotSupported(
+                    f"pipeline: '{target.id}' comes from pl.struct_array() and is passed to a "
+                    f"stage. Use pl.struct() instead: the pipeline already gives every stage "
+                    f"the values from its own iteration, so a hand-rolled array of contexts is "
+                    f"both unnecessary and impossible to keep in step with it.",
+                    span=span_of(call),
+                )
+            if call.func.attr != "struct":
+                continue
+            field_names = [kw.arg for kw in call.keywords if kw.arg]
+        else:
             continue
         if target.id in loop_bound:
             raise InvalidOperation(
@@ -837,7 +847,7 @@ def _collect_struct_args(func_def: ast.FunctionDef, info: PipelineInfo) -> dict:
                 f"the fields each iteration.",
                 span=span_of(call),
             )
-        result[target.id] = [kw.arg for kw in call.keywords if kw.arg]
+        result[target.id] = field_names
         info.struct_defs[target.id] = call
     return result
 
@@ -1010,6 +1020,33 @@ def _derive_ctx_fields(info: PipelineInfo):
 _SECTION_KINDS = ("cube", "vector")
 
 
+def _dtype_attribute(dtype) -> ast.expr:
+    """The ``pl.DT_*`` node naming *dtype*."""
+    from pypto.pypto_impl import ir
+
+    name = "DT_BF16" if dtype == ir.DataType.BF16 else f"DT_{str(dtype).upper()}"
+    return ast.Attribute(value=ast.Name(id="pl", ctx=ast.Load()), attr=name, ctx=ast.Load())
+
+
+def _typed_zero(dtype, zero) -> ast.expr:
+    """A literal *zero* carrying *dtype*, explicit only when it differs from the default."""
+    from pypto.pypto_impl import ir
+
+    if isinstance(zero, bool):
+        default = ir.DataType.BOOL
+    elif isinstance(zero, float):
+        default = ir.DataType.FP32
+    else:
+        default = ir.DataType.INT64
+    if dtype == default:
+        return ast.Constant(value=zero)
+    return ast.Call(
+        func=ast.Attribute(value=ast.Name(id="pl", ctx=ast.Load()), attr="const", ctx=ast.Load()),
+        args=[ast.Constant(value=zero), _dtype_attribute(dtype)],
+        keywords=[],
+    )
+
+
 def _scalar_field_init(recorded: ArgTypeFacts, node=None) -> ast.expr:
     """The initializer for a scalar ctx field, from the argument's ArgTypeFacts.
 
@@ -1026,10 +1063,10 @@ def _scalar_field_init(recorded: ArgTypeFacts, node=None) -> ast.expr:
             span=span_of(node),
         )
     if dtype == ir.DataType.BOOL:
-        return ast.Constant(value=False)
+        return _typed_zero(dtype, False)
     if dtype.is_float():
-        return ast.Constant(value=0.0)
-    return ast.Constant(value=0)
+        return _typed_zero(dtype, 0.0)
+    return _typed_zero(dtype, 0)
 
 
 def _struct_field_init(var_type, node=None) -> ast.expr:
@@ -1041,6 +1078,9 @@ def _struct_field_init(var_type, node=None) -> ast.expr:
 
     if isinstance(var_type, ir.ScalarType):
         return _scalar_field_init(ArgTypeFacts("ScalarType", var_type.dtype), node)
+    if isinstance(var_type, ir.ArrayType) and isinstance(var_type.type, ir.ScalarType):
+        init = _scalar_field_init(ArgTypeFacts("ScalarType", var_type.type.dtype), node)
+        return ast.List(elts=[init] * var_type.length, ctx=ast.Load())
     if isinstance(var_type, ir.TupleType) and var_type.types:
         init = _scalar_field_init(ArgTypeFacts("ScalarType", var_type.types[0].dtype), node)
         return ast.List(elts=[init] * len(var_type.types), ctx=ast.Load())
@@ -1089,6 +1129,12 @@ def probe_kernel_facts(kernel_def, bound_signature=None) -> KernelFacts:
         if var_type is None:
             return None
         dtype = var_type.dtype if isinstance(var_type, ir.ScalarType) else None
+        if isinstance(var_type, ir.PtrType):
+            pointee = getattr(var_type, "type", None)
+            if isinstance(pointee, ir.StructType):
+                return ("PtrStruct", None)
+            if isinstance(pointee, ir.ArrayType):
+                return ("PtrArray", None)
         return (type(var_type).__name__, dtype)
 
     for target in (ir.SectionKind.Cube, ir.SectionKind.Vector):
@@ -1138,6 +1184,8 @@ def probe_kernel_facts(kernel_def, bound_signature=None) -> KernelFacts:
         def _struct_fields(expr, _parser=parser):
             """{field name: IR type} when ``expr`` is a struct, None when it is not one."""
             var_type = getattr(expr, "type", None)
+            if isinstance(var_type, ir.PtrType) and isinstance(var_type.type, ir.StructType):
+                return {field.name: field.type for field in var_type.type.fields}
             if not isinstance(var_type, ir.TupleType):
                 return None
             info = _parser.debug_info.get_tuple_type_info(var_type)

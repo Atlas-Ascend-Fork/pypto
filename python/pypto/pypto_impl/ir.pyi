@@ -1254,6 +1254,7 @@ class Call(Expr):
     args: Final[Sequence[Expr]]
     """Positional arguments."""
 
+    @overload
     def __init__(self, op: str, args: Sequence[Expr], span: Span) -> None:
         """Create a function call expression.
 
@@ -1264,6 +1265,16 @@ class Call(Expr):
             span: Source location
         """
         ...
+
+    @overload
+    def __init__(self, op: str, args: Sequence[Expr], kwargs: Dict[str, Any], span: Span) -> None: ...
+    @overload
+    def __init__(
+        self, op: str, args: Sequence[Expr], kwargs: Dict[str, Any], type: Type, span: Span
+    ) -> None: ...
+
+    kwargs: Final[Dict[str, Any]]
+    """Keyword arguments (metadata) for this call."""
 
     def __str__(self) -> str:
         """String representation of the call expression."""
@@ -1335,6 +1346,54 @@ class ArrayType(Type):
             type: Element type
             length: Number of elements; must be positive
         """
+
+
+class StructField:
+    """Named field of a StructType."""
+
+    name: Final[str]
+    """Field name."""
+
+    type: Final[Type]
+    """Field type."""
+
+    def __init__(self, name: str, type: Type) -> None:
+        """Create a struct field descriptor.
+
+        Args:
+            name: Field name
+            type: Field type
+        """
+
+
+class StructType(Type):
+    """Nominal struct type with ordered named fields."""
+
+    name: Final[str]
+    """Struct name."""
+
+    fields: Final[Sequence[StructField]]
+    """Ordered struct fields."""
+
+    span: Final[Span]
+    """Declaration location; excluded from structural equality and text IR."""
+
+    def __init__(self, name: str, fields: Sequence[StructField], span: Span = ...) -> None:
+        """Create a nominal struct type.
+
+        Args:
+            name: Struct name
+            fields: Ordered field descriptors
+            span: Declaration location
+        """
+
+    def get_field(self, name: str) -> Optional[Type]:
+        """Return the field type, or None if the field is absent."""
+        ...
+
+    def has_field(self, name: str) -> bool:
+        """Return whether the named field exists."""
+        ...
 
 
 class TupleTypeKind(enum.IntEnum):

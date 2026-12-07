@@ -51,7 +51,6 @@
 #include "interface/operation/operation.h"
 #include "interface/program/tilefwk_program.h"
 #include "interface/function/function.h"
-#include "interface/configs/config_manager_ng.h"
 
 #include "io_text_loader.h"
 
@@ -545,6 +544,20 @@ TypePtr IRTextParser::ParseTypeArray()
     return std::make_shared<ArrayType>(elementType, length);
 }
 
+TypePtr IRTextParser::ParseTypeStruct()
+{
+    MUST_MATCH(ParseToken(IRTextLexerTokenKind::KwStruct));
+    MUST_MATCH(ParseToken(IRTextLexerTokenKind::PunLt));
+    MUST_VALID(name, ParseIdent());
+    MUST_MATCH(ParseToken(IRTextLexerTokenKind::PunGt));
+    // `struct<Name>`: reference to a declaration emitted before the functions.
+    auto it = structTypes_.find(name->data);
+    if (it == structTypes_.end()) {
+        return Error("Unknown struct type: " + name->data);
+    }
+    return it->second;
+}
+
 TypePtr IRTextParser::ParseTypeTensor()
 {
     MUST_MATCH(ParseToken(IRTextLexerTokenKind::KwTensor));
@@ -763,6 +776,7 @@ TypePtr IRTextParser::ParseType()
         {IRTextLexerTokenKind::KwSimtGroup, &IRTextParser::ParseTypeSimtGroup},
         {IRTextLexerTokenKind::KwTuple, &IRTextParser::ParseTypeTuple},
         {IRTextLexerTokenKind::KwArray, &IRTextParser::ParseTypeArray},
+        {IRTextLexerTokenKind::KwStruct, &IRTextParser::ParseTypeStruct},
         {IRTextLexerTokenKind::KwTensor, &IRTextParser::ParseTypeTensor},
         {IRTextLexerTokenKind::KwTile, &IRTextParser::ParseTypeTile},
         {IRTextLexerTokenKind::KwMutexTile, &IRTextParser::ParseTypeMutexTile},
@@ -925,7 +939,7 @@ ExprPtr IRTextParser::ParseExprCall()
     std::vector<std::pair<std::string, std::any>> kwargs;
     if (!CheckToken(IRTextLexerTokenKind::PunRParen)) {
         do {
-            if (Peek().kind == IRTextLexerTokenKind::TokIdent && PeekAt(1).kind == IRTextLexerTokenKind::PunEq) {
+            if (IsIdentOrKw(Peek().kind) && PeekAt(1).kind == IRTextLexerTokenKind::PunEq) {
                 MUST_VALID(key, ParseIdent());
                 MUST_MATCH(ParseToken(IRTextLexerTokenKind::PunEq));
                 MUST_VALID(val, ParseAttrValueRaw());
@@ -1320,35 +1334,21 @@ StmtPtr IRTextParser::ParseStmt()
     }
 
     static const std::unordered_set<IRTextLexerTokenKind> typeKeywords = {
-        IRTextLexerTokenKind::KwTensor,
-        IRTextLexerTokenKind::KwTile,
-        IRTextLexerTokenKind::KwTuple,
-        IRTextLexerTokenKind::KwArray,
-        IRTextLexerTokenKind::KwPtr,
-        IRTextLexerTokenKind::KwToken,
-        IRTextLexerTokenKind::KwNone,
-        IRTextLexerTokenKind::KwMemrefType,
-        IRTextLexerTokenKind::KwV0LogicalTensor,
-        IRTextLexerTokenKind::KwTypeBool,
-        IRTextLexerTokenKind::KwTypeInt8,
-        IRTextLexerTokenKind::KwTypeInt16,
-        IRTextLexerTokenKind::KwTypeInt32,
-        IRTextLexerTokenKind::KwTypeInt64,
-        IRTextLexerTokenKind::KwTypeUint8,
-        IRTextLexerTokenKind::KwTypeUint16,
-        IRTextLexerTokenKind::KwTypeUint32,
-        IRTextLexerTokenKind::KwTypeUint64,
-        IRTextLexerTokenKind::KwTypeFp16,
-        IRTextLexerTokenKind::KwTypeFp32,
-        IRTextLexerTokenKind::KwTypeFp64,
-        IRTextLexerTokenKind::KwTypeBf16,
-        IRTextLexerTokenKind::KwTypeFp8e4m3fn,
-        IRTextLexerTokenKind::KwTypeFp8e5m2,
-        IRTextLexerTokenKind::KwTypeHf4,
-        IRTextLexerTokenKind::KwTypeHf8,
-        IRTextLexerTokenKind::KwTypeUnknown,
-        IRTextLexerTokenKind::KwSimtGroup,
-        IRTextLexerTokenKind::KwMutexTile,
+        IRTextLexerTokenKind::KwTensor,      IRTextLexerTokenKind::KwTile,
+        IRTextLexerTokenKind::KwTuple,       IRTextLexerTokenKind::KwArray,
+        IRTextLexerTokenKind::KwStruct,      IRTextLexerTokenKind::KwPtr,
+        IRTextLexerTokenKind::KwToken,       IRTextLexerTokenKind::KwNone,
+        IRTextLexerTokenKind::KwMemrefType,  IRTextLexerTokenKind::KwV0LogicalTensor,
+        IRTextLexerTokenKind::KwTypeBool,    IRTextLexerTokenKind::KwTypeInt8,
+        IRTextLexerTokenKind::KwTypeInt16,   IRTextLexerTokenKind::KwTypeInt32,
+        IRTextLexerTokenKind::KwTypeInt64,   IRTextLexerTokenKind::KwTypeUint8,
+        IRTextLexerTokenKind::KwTypeUint16,  IRTextLexerTokenKind::KwTypeUint32,
+        IRTextLexerTokenKind::KwTypeUint64,  IRTextLexerTokenKind::KwTypeFp16,
+        IRTextLexerTokenKind::KwTypeFp32,    IRTextLexerTokenKind::KwTypeFp64,
+        IRTextLexerTokenKind::KwTypeBf16,    IRTextLexerTokenKind::KwTypeFp8e4m3fn,
+        IRTextLexerTokenKind::KwTypeFp8e5m2, IRTextLexerTokenKind::KwTypeHf4,
+        IRTextLexerTokenKind::KwTypeHf8,     IRTextLexerTokenKind::KwTypeUnknown,
+        IRTextLexerTokenKind::KwSimtGroup,   IRTextLexerTokenKind::KwMutexTile,
     };
     if (typeKeywords.count(tok.kind)) {
         return ParseStmtVarDef();
@@ -1384,8 +1384,37 @@ bool IRTextParser::IsPro() const
     return false;
 }
 
+IRTextParserSuccessPtr IRTextParser::ParseStructDefinitions()
+{
+    // Struct definitions are dumped once at the top of a program dump, as
+    // `struct<Name> { type field; ... }` in dependency order.
+    while (CheckToken(IRTextLexerTokenKind::KwStruct)) {
+        MUST_MATCH(ParseToken(IRTextLexerTokenKind::KwStruct));
+        MUST_MATCH(ParseToken(IRTextLexerTokenKind::PunLt));
+        MUST_VALID(name, ParseIdent());
+        MUST_MATCH(ParseToken(IRTextLexerTokenKind::PunGt));
+        MUST_MATCH(ParseToken(IRTextLexerTokenKind::PunLBrace));
+        std::vector<StructField> fields;
+        while (!CheckToken(IRTextLexerTokenKind::PunRBrace)) {
+            MUST_VALID(fieldType, ParseType());
+            MUST_VALID(fieldName, ParseIdent());
+            MUST_MATCH(ParseToken(IRTextLexerTokenKind::PunSemi));
+            fields.push_back(StructField{fieldName->data, fieldType});
+        }
+        MUST_MATCH(ParseToken(IRTextLexerTokenKind::PunRBrace));
+        auto candidate = std::make_shared<StructType>(name->data, std::move(fields));
+        auto it = structTypes_.find(name->data);
+        if (it == structTypes_.end()) {
+            structTypes_.emplace(name->data, candidate);
+        } else {
+            return Error("Conflicting schema for struct '" + name->data + "'");
+        }
+    }
+    return success_;
+}
+
 // ---- Function parsing ----
-FunctionPtr IRTextParser::ParseFunction()
+FunctionPtr IRTextParser::ParseFunctionImpl()
 {
     npu::tile_fwk::IRContext::Get().Reset();
     // One name scope per function: a later function must not reuse an earlier name + rawmagic.
@@ -1430,6 +1459,8 @@ FunctionPtr IRTextParser::ParseFunction()
     return func;
 }
 
+FunctionPtr IRTextParser::ParseFunction() { return ParseFunctionImpl(); }
+
 // ---- Program parsing ----
 ProgramPtr IRTextParser::ParseProgram()
 {
@@ -1439,9 +1470,10 @@ ProgramPtr IRTextParser::ParseProgram()
     const bool tileRestored = RestoreProgramTileShape(progAttrs->data, savedTiles);
     auto parseBody = [this]() -> ProgramPtr {
         MUST_MATCH(ParseToken(IRTextLexerTokenKind::PunLBrace));
+        MUST_MATCH(ParseStructDefinitions());
         std::vector<FunctionPtr> funcs;
         while (!CheckToken(IRTextLexerTokenKind::PunRBrace)) {
-            MUST_VALID(func, ParseFunction());
+            MUST_VALID(func, ParseFunctionImpl());
             funcs.push_back(func);
         }
         MUST_MATCH(ParseToken(IRTextLexerTokenKind::PunRBrace));

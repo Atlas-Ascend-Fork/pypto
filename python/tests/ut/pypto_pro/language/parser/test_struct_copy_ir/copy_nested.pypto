@@ -1,0 +1,49 @@
+program #entry() {
+    struct<CopyChild> {
+        int64_t x;
+        int64_t y;
+    }
+
+    struct<CopyOuter> {
+        struct<CopyChild> child;
+        array<array<int64_t, 2>, 2> flags;
+        array<struct<CopyChild>, 2> children;
+    }
+
+    function kernel_copy_nested incast(int64_t %_jit_entry_0) outcast() #entry(false) #type(pro) {
+        ptr<struct<CopyOuter>> %_struct_0_0 = local.alloc(type=struct<CopyOuter>);
+        ptr.store(ptr.field(ptr.field(%_struct_0_0, field=child), field="x"), 1);
+        ptr.store(ptr.field(ptr.field(%_struct_0_0, field=child), field=y), 2);
+        ptr.store(ptr.index(ptr.index(ptr.field(%_struct_0_0, field=flags), 0), 0), 1);
+        ptr.store(ptr.index(ptr.index(ptr.field(%_struct_0_0, field=flags), 0), 1), 2);
+        ptr.store(ptr.index(ptr.index(ptr.field(%_struct_0_0, field=flags), 1), 0), 3);
+        ptr.store(ptr.index(ptr.index(ptr.field(%_struct_0_0, field=flags), 1), 1), 4);
+        ptr.store(ptr.field(ptr.index(ptr.field(%_struct_0_0, field=children), 0), field="x"), 5);
+        ptr.store(ptr.field(ptr.index(ptr.field(%_struct_0_0, field=children), 0), field=y), 6);
+        ptr.store(ptr.field(ptr.index(ptr.field(%_struct_0_0, field=children), 1), field="x"), 7);
+        ptr.store(ptr.field(ptr.index(ptr.field(%_struct_0_0, field=children), 1), field=y), 8);
+        ptr<struct<CopyOuter>> %left_0 = %_struct_0_0;
+        ptr<struct<CopyOuter>> %_copy_1_0 = local.alloc(type=struct<CopyOuter>);
+        ptr.copy(%_copy_1_0, %left_0);
+        ptr<struct<CopyOuter>> %right_0 = %_copy_1_0;
+        ptr<array<array<int64_t, 2>, 2>> %_expr_tmp_0_0 = ptr.field(%right_0, field=flags);
+        ptr<array<int64_t, 2>> %_expr_tmp_1_0 = ptr.index(%_expr_tmp_0_0, 0);
+        ptr.store(ptr.index(%_expr_tmp_1_0, 0), 9);
+        ptr<struct<CopyChild>> %_expr_tmp_2_0 = ptr.field(%left_0, field=child);
+        ptr.store(ptr.field(%_expr_tmp_2_0, field="x"), 8);
+        ptr<struct<CopyChild>> %_copy_2_0 = local.alloc(type=struct<CopyChild>);
+        ptr.copy(%_copy_2_0, ptr.field(%left_0, field=child));
+        ptr<struct<CopyChild>> %child_copy_0 = %_copy_2_0;
+        ptr<array<struct<CopyChild>, 2>> %_expr_tmp_3_0 = ptr.field(%right_0, field=children);
+        ptr<struct<CopyChild>> %_expr_tmp_4_0 = ptr.index(%_expr_tmp_3_0, 0);
+        ptr<array<struct<CopyChild>, 2>> %_expr_tmp_5_0 = ptr.field(%left_0, field=children);
+        ptr.copy(ptr.index(%_expr_tmp_5_0, 1), %_expr_tmp_4_0);
+        ptr<array<array<int64_t, 2>, 2>> %_expr_tmp_6_0 = ptr.field(%right_0, field=flags);
+        ptr.copy(ptr.field(%left_0, field=flags), %_expr_tmp_6_0);
+        int64_t %_expr_tmp_7_0 = ptr.load(ptr.field(%child_copy_0, field="x"));
+        ptr<struct<CopyChild>> %_expr_tmp_8_0 = ptr.field(%right_0, field=child);
+        int64_t %_expr_tmp_9_0 = ptr.load(ptr.field(%_expr_tmp_8_0, field="x"));
+        int64_t %_test_result_0 = (%_expr_tmp_7_0 add %_expr_tmp_9_0);
+        return;
+    }
+}

@@ -984,9 +984,10 @@ def test_legacy_struct_fields_can_use_framework_parameter_names(runtime):
 
     parser = Parser("pl.struct('S', span=1, self=2)")
     parser.named_fields = lambda value: None
-    parser._make_struct_create = lambda values, name, names, span: (name, dict(zip(names, values)))
-    name, fields = parser.run("struct")
-    assert name == "S" and {name: value.value for name, value in fields.items()} == {"span": 1, "self": 2}
+    span = parser.span_tracker.get_span(parser.call)
+    names, values = parser._parse_struct_fields(parser.call.keywords, "pl.struct()", span)
+    assert names == ["span", "self"]
+    assert [value.value for value in values] == [1, 2]
 
 
 @pytest.mark.parametrize("source", [

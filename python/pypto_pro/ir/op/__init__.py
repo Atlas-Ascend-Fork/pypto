@@ -20,6 +20,7 @@ __all__ = [
     "block",
     "debug",
     "dist",
+    "local",
     "system",
     "ptr",
     "scalar",
@@ -32,6 +33,7 @@ from . import atomic_ops as atomic
 from . import block_ops as block
 from . import debug_ops as debug
 from . import dist_ops as dist
+from . import local_ops as local
 from . import ptr_ops as ptr
 from . import scalar_ops as scalar
 from . import simt_ops as simt

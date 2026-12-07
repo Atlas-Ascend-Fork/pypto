@@ -23,7 +23,7 @@ def _compile_to_cce(kernel) -> str:
 
 @pl.jit(auto_mutex=False)
 def _basic_kernel(out: pl.Tensor[[1], pl.DT_INT32]):
-    datas = pl.array(8, dtype=pl.DT_INT32)
+    datas = pl.array(8, type=pl.DT_INT32)
     datas[0] = 7
     with pl.section_vector():
         pl.setval(out, 0, datas[0])
@@ -31,7 +31,7 @@ def _basic_kernel(out: pl.Tensor[[1], pl.DT_INT32]):
 
 @pl.jit(auto_mutex=False)
 def _alias_kernel(out: pl.Tensor[[3], pl.DT_INT32]):
-    datas = pl.array(8, dtype=pl.DT_INT32)
+    datas = pl.array(8, type=pl.DT_INT32)
     datas[0] = 7
     a = datas[0]
     alias = datas
@@ -45,8 +45,8 @@ def _alias_kernel(out: pl.Tensor[[3], pl.DT_INT32]):
 
 @pl.jit(auto_mutex=False)
 def _independent_kernel(out: pl.Tensor[[2], pl.DT_INT32]):
-    first = pl.array(2, dtype=pl.DT_INT32)
-    second = pl.array(2, dtype=pl.DT_INT32)
+    first = pl.array(2, type=pl.DT_INT32)
+    second = pl.array(2, type=pl.DT_INT32)
     first[0] = 1
     second[0] = 2
     with pl.section_vector():
@@ -56,7 +56,7 @@ def _independent_kernel(out: pl.Tensor[[2], pl.DT_INT32]):
 
 @pl.jit(auto_mutex=False)
 def _outside_loop_kernel(out: pl.Tensor[[8], pl.DT_INT32]):
-    datas = pl.array(8, dtype=pl.DT_INT32)
+    datas = pl.array(8, type=pl.DT_INT32)
     for i in pl.range(0, 8):
         datas[i] = i
     with pl.section_vector():
@@ -68,7 +68,7 @@ def _outside_loop_kernel(out: pl.Tensor[[8], pl.DT_INT32]):
 def _inside_loop_kernel(out: pl.Tensor[[8], pl.DT_INT32]):
     with pl.section_vector():
         for i in pl.range(0, 8):
-            datas = pl.array(8, dtype=pl.DT_INT32)
+            datas = pl.array(8, type=pl.DT_INT32)
             datas[0] = i
             pl.setval(out, i, datas[0])
 

@@ -1,0 +1,44 @@
+program #entry() {
+    struct<NestedChild> {
+        int64_t x;
+        int64_t y;
+    }
+
+    struct<NestedOuter> {
+        struct<NestedChild> child;
+        array<array<uint32_t, 3>, 2> flags;
+        array<struct<NestedChild>, 2> children;
+    }
+
+    function kernel_nested_full incast(int64_t %_jit_entry_0) outcast() #entry(false) #type(pro) {
+        ptr<struct<NestedOuter>> %_struct_0_0 = local.alloc(type=struct<NestedOuter>);
+        ptr.store(ptr.field(ptr.field(%_struct_0_0, field=child), field="x"), 1);
+        ptr.store(ptr.field(ptr.field(%_struct_0_0, field=child), field=y), 2);
+        ptr.store(ptr.index(ptr.index(ptr.field(%_struct_0_0, field=flags), 0), 0), 1);
+        ptr.store(ptr.index(ptr.index(ptr.field(%_struct_0_0, field=flags), 0), 1), 2);
+        ptr.store(ptr.index(ptr.index(ptr.field(%_struct_0_0, field=flags), 0), 2), 3);
+        ptr.store(ptr.index(ptr.index(ptr.field(%_struct_0_0, field=flags), 1), 0), 4);
+        ptr.store(ptr.index(ptr.index(ptr.field(%_struct_0_0, field=flags), 1), 1), 5);
+        ptr.store(ptr.index(ptr.index(ptr.field(%_struct_0_0, field=flags), 1), 2), 6);
+        ptr.store(ptr.field(ptr.index(ptr.field(%_struct_0_0, field=children), 0), field="x"), 3);
+        ptr.store(ptr.field(ptr.index(ptr.field(%_struct_0_0, field=children), 0), field=y), 4);
+        ptr.store(ptr.field(ptr.index(ptr.field(%_struct_0_0, field=children), 1), field="x"), 5);
+        ptr.store(ptr.field(ptr.index(ptr.field(%_struct_0_0, field=children), 1), field=y), 6);
+        ptr<struct<NestedOuter>> %outer_0 = %_struct_0_0;
+        ptr<struct<NestedChild>> %_expr_tmp_0_0 = ptr.field(%outer_0, field=child);
+        int64_t %first_0 = ptr.load(ptr.field(%_expr_tmp_0_0, field="x"));
+        ptr<array<array<uint32_t, 3>, 2>> %_expr_tmp_1_0 = ptr.field(%outer_0, field=flags);
+        ptr<array<uint32_t, 3>> %_expr_tmp_2_0 = ptr.index(%_expr_tmp_1_0, 1);
+        ptr.store(ptr.index(%_expr_tmp_2_0, 2), 9);
+        ptr<array<struct<NestedChild>, 2>> %_expr_tmp_3_0 = ptr.field(%outer_0, field=children);
+        ptr<struct<NestedChild>> %_expr_tmp_4_0 = ptr.index(%_expr_tmp_3_0, 1);
+        ptr.store(ptr.field(%_expr_tmp_4_0, field=y), 7);
+        ptr<struct<NestedChild>> %alias_0 = ptr.field(%outer_0, field=child);
+        ptr.store(ptr.field(%alias_0, field="x"), 8);
+        ptr<array<struct<NestedChild>, 2>> %_expr_tmp_5_0 = ptr.field(%outer_0, field=children);
+        ptr<struct<NestedChild>> %_expr_tmp_6_0 = ptr.index(%_expr_tmp_5_0, 1);
+        int64_t %_expr_tmp_7_0 = ptr.load(ptr.field(%_expr_tmp_6_0, field=y));
+        int64_t %_test_result_0 = (%first_0 add %_expr_tmp_7_0);
+        return;
+    }
+}

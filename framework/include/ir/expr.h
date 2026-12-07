@@ -104,7 +104,8 @@ public:
      * This is used for validation when creating Call expressions.
      *
      * Only specific types are allowed: bool, int, std::string, double, DataType, MemorySpace,
-     * std::vector<int>. This is enforced at compile-time via static_assert.
+     * TypePtr, std::vector<int>, std::vector<std::string>. This is enforced at compile-time
+     * via static_assert.
      *
      * \tparam T Expected type of the kwarg value (must be one of the allowed types)
      * \param key Kwarg key (string identifier)
@@ -115,8 +116,9 @@ public:
         // Compile-time check: only allow specific types
         static_assert(std::is_same_v<T, bool> || std::is_same_v<T, int> || std::is_same_v<T, std::string> ||
                           std::is_same_v<T, double> || std::is_same_v<T, DataType> || std::is_same_v<T, MemorySpace> ||
-                          std::is_same_v<T, std::vector<int>> || std::is_same_v<T, std::vector<std::string>>,
-                      "SetAttrType only accepts: bool, int, std::string, double, DataType, MemorySpace, "
+                          std::is_same_v<T, TypePtr> || std::is_same_v<T, std::vector<int>> ||
+                          std::is_same_v<T, std::vector<std::string>>,
+                      "SetAttrType only accepts: bool, int, std::string, double, DataType, MemorySpace, TypePtr, "
                       "std::vector<int>, std::vector<std::string>");
 
         attrs_.emplace(key, std::type_index(typeid(T)));

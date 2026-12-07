@@ -1,0 +1,58 @@
+#if defined(__DAV_VEC__)
+#ifndef PYPTO_SYNCED_TILE_DEFINED
+#define PYPTO_SYNCED_TILE_DEFINED
+#include <stdint.h>
+template<class Tile, uint32_t N> struct SyncedTile {
+    using PtoTile = Tile;
+    PtoTile tile;
+    int64_t mutex_ids[N];
+};
+#endif
+
+struct CceMergeRec {
+    int64_t tag;
+};
+#include <pypto_dump.h>
+__aicore__ inline void cce_loop_post_if_join_kernel_impl_vector(__gm__ int64_t* out_0_ptr, int64_t flag_0, int64_t flag2_0, uint32_t u1_0, uint32_t u2_0)
+{
+
+    CceMergeRec _array_0_0_storage[300];
+    CceMergeRec (*_array_0_0)[300] = &_array_0_0_storage;
+    auto ref_1 = (&(*_array_0_0)[u1_0]);
+
+    for (int64_t _i__iterator_0 = 0; _i__iterator_0 < 2; _i__iterator_0 += 1) {
+        auto _expr_tmp_0_0 = (flag_0 > 0);
+        CceMergeRec *ref_4;
+        if (_expr_tmp_0_0) {
+            ref_4 = (&(*_array_0_0)[u1_0]);
+        } else {
+            ref_4 = (&(*_array_0_0)[u2_0]);
+        }
+        ref_1 = ref_4;
+        continue;
+    }
+    auto _expr_tmp_1_0 = (flag2_0 > 0);
+    CceMergeRec *ref_7;
+    if (_expr_tmp_1_0) {
+        ref_7 = (&(*_array_0_0)[u1_0]);
+    } else {
+        ref_7 = ref_1;
+    }
+    ref_7->tag = 9;
+    auto __pypto_load_0 = (*_array_0_0)[0].tag;
+    auto _expr_tmp_3_0 = __pypto_load_0;
+    *((__gm__ int64_t*)out_0_ptr + 0) = _expr_tmp_3_0;
+    auto __pypto_load_1 = (*_array_0_0)[256].tag;
+    auto _expr_tmp_5_0 = __pypto_load_1;
+    *((__gm__ int64_t*)out_0_ptr + 1) = _expr_tmp_5_0;
+    return;
+}
+#endif
+
+
+__aicore__ inline void cce_loop_post_if_join_kernel_impl(__gm__ int64_t* out_0, int64_t flag_0, int64_t flag2_0, uint32_t u1_0, uint32_t u2_0)
+{
+#if defined(__DAV_VEC__)
+    ::cce_loop_post_if_join_kernel_impl_vector(out_0, flag_0, flag2_0, u1_0, u2_0);
+#endif
+}

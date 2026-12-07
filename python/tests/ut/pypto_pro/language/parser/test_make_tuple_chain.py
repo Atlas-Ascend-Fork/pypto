@@ -145,7 +145,7 @@ def test_chain_subscript_after_attr():
 # =============================================================================
 
 def test_chain_runtime_lowers_to_nested_getitem():
-    """t.s.f folds the const t.s hop to the runtime struct Var, then GetItemExpr."""
+    """t.s.f folds the const t.s hop to the struct storage reference, then ptr.load."""
 
     @pl.jit(auto_mutex=False)
     def kernel(x: pl.DT_INT32):
@@ -158,10 +158,13 @@ def test_chain_runtime_lowers_to_nested_getitem():
     kernel = kernel_program.get_function(kernel.__name__)
 
     stmt = _find_assign(kernel, "val")
-    assert isinstance(stmt.value, ir.GetItemExpr)
-    assert isinstance(stmt.value.value, ir.Var)
-    assert stmt.value.value.name == "s_0"
-    assert stmt.value.slice.value == 0
+    assert isinstance(stmt.value, ir.Call)
+    assert stmt.value.name == "ptr.load"
+    field = stmt.value.args[0]
+    assert isinstance(field, ir.Call)
+    assert field.name == "ptr.field"
+    assert isinstance(field.args[0], ir.Var)
+    assert field.args[0].name == "s_0"
 
 
 def test_make_tuple_chain_with_kernel_arg():
@@ -236,7 +239,7 @@ def test_chain_parallel_branches():
 # =============================================================================
 
 def test_chain_make_tuple_of_struct_array_elem():
-    """make_tuple wrapping a struct_array element: t.s.v lowers via slots[0]."""
+    """make_tuple wrapping a struct_array element: t.s.v loads through slots[0]."""
 
     @pl.jit(auto_mutex=False)
     def kernel(_jit_entry: pl.DT_INT64):
@@ -249,9 +252,17 @@ def test_chain_make_tuple_of_struct_array_elem():
     kernel = kernel_program.get_function(kernel.__name__)
 
     stmt = _find_assign(kernel, "val")
-    assert isinstance(stmt.value, ir.GetItemExpr)
-    assert isinstance(stmt.value.value, ir.Var)
-    assert stmt.value.value.name.startswith("_expr_tmp")
+    assert isinstance(stmt.value, ir.Call)
+    assert stmt.value.name == "ptr.load"
+    field = stmt.value.args[0]
+    assert field.name == "ptr.field"
+    index = next(
+        stmt.value
+        for stmt in kernel.body.stmts
+        if isinstance(stmt, ir.AssignStmt) and stmt.targets and stmt.targets[0].name == field.args[0].name
+    )
+    assert index.name == "ptr.index"
+    assert index.args[0].name == "slots_0"
 
 
 def test_chain_same_level_multi_field_folds():
@@ -495,7 +506,7 @@ def test_err_chain_string_subscript():
 
 def test_err_struct_field_holding_make_tuple():
     """Assigning a make_tuple to a scalar struct field is rejected at the write."""
-    with pytest.raises(InvalidType, match="Struct field 't' expects type"):
+    with pytest.raises(InvalidType, match="Struct 'S' field 't' expects a scalar"):
 
         @pl.jit(auto_mutex=False)
         def kernel(_jit_entry: pl.DT_INT64):

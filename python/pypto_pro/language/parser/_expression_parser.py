@@ -798,7 +798,7 @@ class ExpressionParserMixin:
         if not fields or field_name not in fields:
             return None
         idx = fields.index(field_name)
-        if isinstance(base, ir.MakeTuple) and not self._is_struct_array_tuple(base):
+        if isinstance(base, ir.MakeTuple):
             return base.elements[idx]
         return ir.GetItemExpr(base, ir.ConstInt(idx, DataType.INT64, span), span)
 
@@ -838,6 +838,8 @@ class ExpressionParserMixin:
                 span,
             )
         if isinstance(base_expr, ir.Expr):
+            if self._is_logical_reference_type(base_expr.type):
+                return self._lower_struct_field_read(base_expr, attr.attr, span)
             lowered = self.lower_attr_access(base_expr, attr.attr, span)
             if lowered is not None:
                 return lowered
@@ -906,6 +908,13 @@ class ExpressionParserMixin:
 
         value_type = value_expr.type
 
+        # Declared aggregate arrays: a scalar element is a value snapshot, a
+        # struct/subarray element is a logical reference.
+        if isinstance(value_type, ir.PtrType) and isinstance(value_type.type, ir.ArrayType):
+            return self._lower_storage_subscript(
+                value_expr, value_type.type, subscript.slice, span
+            )
+
         # Tile/Tensor subscript: dispatch by index type
         #   - Integer index (no ':') → getval (scalar access, Tile and Tensor)
         #   - Slice index (has ':')  → sub-view (block.subview, Tile only)
@@ -955,26 +964,38 @@ class ExpressionParserMixin:
             self._check_uniform_tuple_types(value_type, span)
 
         index_expr = self.parse_expression(subscript.slice)
-        if (
-            isinstance(value_expr, ir.MakeTuple)
-            and not self._is_struct_array_tuple(value_expr)
-            and isinstance(index_expr, ir.ConstInt)
-        ):
+        if isinstance(value_expr, ir.MakeTuple) and isinstance(index_expr, ir.ConstInt):
             index = index_expr.value
             if 0 <= index < len(value_expr.elements):
                 return value_expr.elements[index]
 
         # CCE resolves a non-folded GetItem through the underlying MakeTuple's
-        # backing array. struct_array stays as a Var here because it is not a
-        # parser constant; ordinary tuples may remain folded MakeTuple values.
+        # backing array; ordinary tuples may remain folded MakeTuple values.
         item_expr = ir.GetItemExpr(value_expr, index_expr, span)
+        self._reject_tuple_held_reference(item_expr, span)
         # A subscript aliases the base's buffer, so the item inherits the base's
         # buffer origin.
         self._transfer_tile_group_metadata(item_expr, value_expr)
         return item_expr
 
-    def _is_struct_array_tuple(self, tuple_value: ir.MakeTuple) -> bool:
-        return tuple_value in self._struct_array_tuples
+    @staticmethod
+    def _is_tuple_held_reference(expr: ir.Expr) -> bool:
+        """A struct/array reference read out of a value tuple, e.g. ``t[0]`` or ``a, b = ...``."""
+        return (
+            isinstance(expr, ir.GetItemExpr)
+            and isinstance(expr.type, ir.PtrType)
+            and isinstance(expr.type.type, (ir.StructType, ir.ArrayType))
+        )
+
+    def _reject_tuple_held_reference(self, expr: ir.Expr, span: ir.Span) -> None:
+        if not self._is_tuple_held_reference(expr):
+            return
+        raise NotSupported(
+            "A struct or array reference taken out of a value tuple is not supported: a tuple "
+            "cannot carry logical references across control flow",
+            span=span,
+            hint="Pass the aggregate itself, or declare a fixed-size pl.array(...) ring of aggregates.",
+        )
 
     def _update_var_envs(self, target: Any, value: Any) -> None:
         """Record parser-known values under the destination's physical SSA name."""
@@ -982,7 +1003,7 @@ class ExpressionParserMixin:
             return
         if _is_const_expr(value):
             self.const_env[target.name] = value
-        if isinstance(value, ir.MakeTuple) and not self._is_struct_array_tuple(value):
+        if isinstance(value, ir.MakeTuple):
             self.make_tuple_env[target.name] = value
 
     def _fold_const_binop(self, op_name: str, operation: ir.BinaryExpr, span: ir.Span) -> ir.Expr | None:
@@ -1591,6 +1612,7 @@ class ExpressionParserMixin:
         self._expr_tmp_counter += 1
         value = self.builder.let(name, result, span=span)
         self._transfer_tile_group_metadata(value, result)
+        self._register_ref_binding(value, result, span)
         return value
 
     def _get_object_method_op_name(self, obj: ir.Expr, method: str) -> str | None:

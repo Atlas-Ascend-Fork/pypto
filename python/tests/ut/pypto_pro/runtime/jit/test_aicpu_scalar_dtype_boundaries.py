@@ -300,7 +300,7 @@ def test_admitted_kernels_generate_clean_bodies():
     body = _impl_body(_generate(loop_named_half))
     # The names survive verbatim in the C++ (including the struct field declaration
     # `int64_t half;`): a whole-word scan of the body is not a valid dtype check.
-    assert "half__iterator_0" in body and "plan_0.half" in body
+    assert "half__iterator_0" in body and "_struct_0_0->half" in body
     assert any(token.search(body) for token in _HALF_WORD_TYPES)
 
 
