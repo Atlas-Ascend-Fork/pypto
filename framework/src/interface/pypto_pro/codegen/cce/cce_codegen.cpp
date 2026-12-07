@@ -110,7 +110,8 @@ std::string BuildFP32FmodExpression(const std::string& lhs, const std::string& r
     return code.str();
 }
 
-CCECodegen::CCECodegen(ir::SectionKind target) : backend_(backend::GetBackend()), target_(target)
+CCECodegen::CCECodegen(ir::SectionKind target, bool debugLineInfo)
+    : emitter_(debugLineInfo), backend_(backend::GetBackend()), target_(target)
 {
     PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, target_ == ir::SectionKind::Cube ||
                                                            target_ == ir::SectionKind::Vector ||
@@ -576,7 +577,10 @@ void CCECodegen::GenerateVfFunction(const ir::FunctionPtr& func)
     currentFunctionType_ = func->funcType_;
 
     try {
-        emitter_.EmitLine(BuildVfFunctionSignature(func));
+        {
+            const pypto::pro::SpanScope spanScope(func->span_);
+            emitter_.EmitLine(BuildVfFunctionSignature(func));
+        }
         emitter_.EmitLine("{");
         emitter_.IncreaseIndent();
         GenerateBody(func);
@@ -1226,7 +1230,10 @@ void CCECodegen::EmitSingleFunctionSignature(const ir::FunctionPtr& func)
     }
     sig << ")";
 
-    emitter_.EmitLine(sig.str());
+    {
+        const pypto::pro::SpanScope spanScope(func->span_);
+        emitter_.EmitLine(sig.str());
+    }
     emitter_.EmitLine("{");
     emitter_.IncreaseIndent();
 
@@ -1249,6 +1256,7 @@ void CCECodegen::EmitSingleTensorDeclarations(const ir::FunctionPtr& func)
     CollectTensorDefs(func);
 
     for (const auto& param : func->params_) {
+        const pypto::pro::SpanScope spanScope(param->span_);
         for (const TensorDef* def : GetTensorDefs(context_.SanitizeName(param))) {
             GenerateGlobalTensorTypeDeclaration(*def);
             emitter_.EmitLine("");
@@ -1344,9 +1352,12 @@ void CCECodegen::GenerateBody(const ir::FunctionPtr& func)
         emitter_.EmitLine("[&]() __aicore__ {");
         std::istringstream lines(body);
         std::string line;
+        std::string indentedBody;
         while (std::getline(lines, line)) {
-            emitter_.EmitLine(line);
+            // Preserve the body's source comments while adding the lambda indentation.
+            indentedBody += line.empty() ? "\n" : "    " + line + "\n";
         }
+        emitter_.EmitRaw(indentedBody);
         emitter_.EmitLine("}();");
         emitter_.EmitLine("pipe_barrier(PIPE_ALL);");
         emitter_.EmitLine("for (uint32_t __pypto_pmu_pad = 0; __pypto_pmu_pad < 16384; ++__pypto_pmu_pad) {");
@@ -3530,6 +3541,7 @@ std::string CCECodegen::AllocTempName(const std::string& prefix) { return prefix
 void CCECodegen::EmitTilingStructCopy(const ir::FunctionPtr& func)
 {
     for (const auto& param : func->params_) {
+        const pypto::pro::SpanScope spanScope(param->span_);
         auto tupleType = ir::As<ir::TupleType>(param->GetType());
         if (tupleType == nullptr)
             continue;

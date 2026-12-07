@@ -160,6 +160,8 @@ def _load_kernel(op_path: str):
     kernel = kernels[0]
     if kernel._sanitizer:
         raise NotSupported(f"PyPTO binary delivery does not support sanitizer=True on kernel '{kernel.__name__}'")
+    if kernel._debug_line_info is True:
+        raise NotSupported(f"PyPTO binary delivery does not support debug_line_info=True on kernel '{kernel.__name__}'")
     return kernel
 
 

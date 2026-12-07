@@ -42,6 +42,7 @@ from pypto_pro.runtime.aicpu_compile import (
     compile_aicpu_variant as _compile_aicpu_variant_impl,
 )
 from pypto_pro.runtime.compile_config import KernelTarget, get_jit_compile_config
+from pypto_pro.runtime.compiler_diagnostics import append_dsl_source_notes
 from pypto_pro.runtime.entry_params import (
     _pack_tiling_arg as _tiling_pack_args,
 )
@@ -396,7 +397,12 @@ def _process_identity_tag() -> str:
     return f"__{'_'.join(parts)}" if parts else ""
 
 
-def _make_artifact_build_dir(prog, arch: NpuArch, test_prefix: str | None = None, tilingkey_suffix: str = "") -> str:
+def _make_artifact_build_dir(
+    prog,
+    arch: NpuArch,
+    test_prefix: str | None = None,
+    tilingkey_suffix: str = "",
+) -> str:
     """The per-kernel build dir. All tilingkeys of one kernel share this dir; each concrete
     key gets a ``tk_<packed>`` subdir under it (see :func:`_make_tilingkey_dir`)."""
     prog_name = getattr(prog, "name", None) or getattr(prog, "_name", None)
@@ -406,7 +412,11 @@ def _make_artifact_build_dir(prog, arch: NpuArch, test_prefix: str | None = None
     readable_prefix = f"{test_prefix}__{safe_name}" if test_prefix and test_prefix != safe_name else safe_name
     work_path = os.environ.get("ASCEND_WORK_PATH", "").strip()
     root = os.path.join(os.path.expanduser(work_path), "PYPTO_PRO") if work_path else "."
-    return os.path.join(root, "build", f"{readable_prefix}__{arch}{tilingkey_suffix}{_process_identity_tag()}")
+    return os.path.join(
+        root,
+        "build",
+        f"{readable_prefix}__{arch}{tilingkey_suffix}{_process_identity_tag()}",
+    )
 
 
 def _make_tilingkey_dir(build_dir: str, tilingkey_packed: int | None) -> str:
@@ -1649,12 +1659,13 @@ def _codegen_target_cce(
     target: ir.SectionKind,
     declared_directions: dict[int, TensorDirection] | None = None,
     required_dynamic_ub_size: int = 0,
+    debug_line_info: bool = False,
 ) -> CodegenResult:
     """CCE codegen for one target-specific Program.
 
     Key-independent: produces no launcher and does not write final artifacts.
     """
-    cce_codegen = CCECodegen(target)
+    cce_codegen = CCECodegen(target, debug_line_info=debug_line_info)
     try:
         cpp_code = cce_codegen.generate_single(prog, arch)
     except RuntimeError as exc:
@@ -1677,7 +1688,7 @@ def _codegen_target_cce(
     aicpu_kernel = kernel_func.func_type == ir.FunctionType.AicpuKernel
     param_specs = _extract_param_specs(prog, declared_directions)
     entry_params = _entry_params_from_param_specs(param_specs)
-    has_cross_sync = "set_intra_block" in cpp_code
+    has_cross_sync = "set_intra_block(" in cpp_code
 
     return CodegenResult(
         build_dir=build_dir,
@@ -1974,7 +1985,7 @@ def _run_bisheng(
         return True
     logging.error("bisheng compilation failed with return code %s", result.returncode)
     logging.error("stdout: %s", result.stdout.decode())
-    logging.error("stderr: %s", result.stderr.decode())
+    logging.error("stderr: %s", append_dsl_source_notes(result.stderr.decode()))
     return False
 
 
@@ -2052,8 +2063,11 @@ def _compile_shared_library(
             os.remove(tmp_lib_path)
 
 
-def _codegen(prepared: _PreparedTargetPrograms) -> CodegenResult:
-    """Emit CCE for the prepared targets and write the assembled kernel and headers."""
+def _codegen(prepared: _PreparedTargetPrograms, *, debug_line_info: bool = False) -> CodegenResult:
+    """Emit CCE for the prepared targets and write the assembled kernel and headers.
+
+    JIT callers enable ``debug_line_info`` by default; offline compilation leaves it disabled.
+    """
     programs = prepared.programs
     results = {
         target: (
@@ -2064,6 +2078,7 @@ def _codegen(prepared: _PreparedTargetPrograms) -> CodegenResult:
                 target=target,
                 declared_directions=prepared.declared_directions,
                 required_dynamic_ub_size=prepared.required_dynamic_ub_size,
+                debug_line_info=debug_line_info,
             )
             if target in programs
             else None
@@ -2497,10 +2512,11 @@ def _reject_aicpu_kernel_options(
 ):
     """Reject the tile/SIMT-only decorator options on an aicpu kernel.
 
-    ``arch``/``name``/``compile_timeout``/``max_threads`` are accepted: arch and
+    ``arch``/``name``/``compile_timeout``/``max_threads``/``debug_line_info`` are accepted: arch and
     name feed the CCE codegen and symbol naming through the standard decorator
     fields, compile_timeout bounds the bisheng cross-compile, and max_threads is
-    dropped by the non-SIMT func_attrs filter (harmless metadata). The options
+    dropped by the non-SIMT func_attrs filter (harmless metadata). debug_line_info
+    controls source locations in the shared CCE codegen. The options
     below have no meaning on the control CPU and fail fast instead.
     ``auto_mutex`` is handled by the caller (forced off) because its bool default
     cannot be told apart from an explicit pass.
@@ -2532,6 +2548,7 @@ def jit(
     datatype=None,
     compile_timeout: int | None = None,
     sanitizer: bool = False,
+    debug_line_info: bool | None = None,
     mode: str | None = None,
     max_threads: int | None = None,
     sk_cap: SkCap | None = None,
@@ -2542,6 +2559,7 @@ def jit(
 
     When applied to a Tile-programming kernel (pl.Tensor parameters), the decorator
     performs lazy compilation on first call and supports bracket-launch syntax.
+    AICore and AICPU JIT emit source comments by default to supplement C++ errors with DSL locations.
 
     Args:
         arch: Target architecture ("3510" or "9201" -- the __NPU_ARCH__ version;
@@ -2552,6 +2570,9 @@ def jit(
             Names must be non-reserved ASCII C++ identifiers, including the default function name.
         pipeline: PipelineConfig for automatic preload pipeline transformation.
         compile_timeout: Compilation timeout in seconds (default 600).
+        debug_line_info: Emit DSL filenames and line numbers in generated kernel code.
+            None (default) enables this for JIT and disables it for binary delivery.
+            False disables it; explicit True is rejected by binary delivery.
         mode: Programming mode. ``None`` and ``"simd"`` use the existing JIT path;
             ``"simt"`` compiles a host-launched SIMT kernel; ``"aicpu_kernel"`` marks
             a control-CPU (AicpuKernel) kernel. AICPU kernels must pass this mode
@@ -2620,6 +2641,8 @@ def jit(
 
     if not isinstance(auto_mutex, bool):
         raise TypeError(f"auto_mutex must be a bool, got {type(auto_mutex).__name__}")
+    if debug_line_info is not None and not isinstance(debug_line_info, bool):
+        raise TypeError(f"debug_line_info must be a bool or None, got {type(debug_line_info).__name__}")
     sk_cap = _resolve_sk_cap(sk_cap)
     if schedmode is not None and (
         not isinstance(schedmode, int) or isinstance(schedmode, bool) or schedmode not in (0, 1)
@@ -2723,6 +2746,7 @@ def jit(
             compile_timeout=compile_timeout,
             sanitizer=sanitizer,
             func_type=func_type,
+            debug_line_info=debug_line_info,
             max_threads=max_threads,
             sk_cap=sk_cap,
             schedmode=schedmode,
@@ -2773,6 +2797,7 @@ class _TileJitKernel:
         max_threads=None,
         sk_cap=None,
         schedmode=None,
+        debug_line_info=None,
     ):
         self._func = func
         self._arch = arch
@@ -2787,6 +2812,7 @@ class _TileJitKernel:
         self._func_attrs = {"max_threads": max_threads} if func_type == ir.FunctionType.SimtKernel else {}
         self._compile_timeout = compile_timeout
         self._sanitizer = sanitizer
+        self._debug_line_info = debug_line_info
         self._sk_cap = sk_cap
         self._schedmode = schedmode
         from pypto_pro.runtime.shape_policy import KernelSignatureSpec
@@ -3179,7 +3205,7 @@ class _TileJitKernel:
             self, arch, concrete_key, datatype_consts=dtype_consts,
             bound_signature=bound_signature,
         )
-        cg = _codegen(prepared)
+        cg = _codegen(prepared, debug_line_info=self._debug_line_info is not False)
         if cg is None:
             raise RuntimeFailure(f"Failed to generate code for kernel '{self.__name__}'")
 

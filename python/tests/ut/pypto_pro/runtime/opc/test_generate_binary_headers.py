@@ -314,3 +314,44 @@ def test_prepare_binary_headers_rejects_sanitizer(tmp_path):
 
     with pytest.raises(NotSupported, match="binary delivery does not support sanitizer=True"):
         prepare_binary_headers(str(kernel_file))
+
+
+@pytest.mark.parametrize("mode", ["simd", "aicpu_kernel"])
+@pytest.mark.parametrize(
+    "option, expected",
+    [("", None), (", debug_line_info=None", None), (", debug_line_info=False", False)],
+    ids=["default", "auto", "disabled"],
+)
+def test_binary_load_accepts_default_or_disabled_line_info(mode, option, expected, tmp_path):
+    kernel_file = tmp_path / "kernel.py"
+    kernel_file.write_text(
+        "import pypto_pro.language as pl\n"
+        f"@pl.jit(mode={mode!r}{option})\n"
+        "def kernel(x: pl.Ptr[pl.DT_INT32]):\n"
+        "    pass\n",
+        encoding="utf-8",
+    )
+
+    kernel = _load_kernel(str(kernel_file))
+    assert kernel._debug_line_info is expected
+
+
+@pytest.mark.parametrize("mode", ["simd", "aicpu_kernel"])
+def test_binary_entry_rejects_explicit_debug_line_info(mode, tmp_path):
+    from pypto_pro.runtime.opc.aclnn_aicpu_codegen import prepare_aicpu_kernel_sources
+
+    kernel_file = tmp_path / "kernel.py"
+    kernel_file.write_text(
+        "import pypto_pro.language as pl\n"
+        f"@pl.jit(mode={mode!r}, debug_line_info=True)\n"
+        "def kernel(x: pl.Ptr[pl.DT_INT32]):\n"
+        "    pass\n",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(NotSupported, match="binary delivery does not support debug_line_info=True"):
+        if mode == "aicpu_kernel":
+            prepare_aicpu_kernel_sources(str(kernel_file), out_dir=str(tmp_path / "output"))
+        else:
+            prepare_binary_headers(str(kernel_file))
+    assert not (tmp_path / "output").exists()

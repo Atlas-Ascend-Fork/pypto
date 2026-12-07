@@ -121,7 +121,9 @@ def test_cube_and_vector_facts_are_aggregated_for_one_kernel(monkeypatch, cube_h
         target,
         declared_directions=None,
         required_dynamic_ub_size=0,
+        debug_line_info=False,
     ):
+        assert debug_line_info is False
         recorded_dynamic_ub[target] = required_dynamic_ub_size
         return SimpleNamespace(sanitizer=False)
 

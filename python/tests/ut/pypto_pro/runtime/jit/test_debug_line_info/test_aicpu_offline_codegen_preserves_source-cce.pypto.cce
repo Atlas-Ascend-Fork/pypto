@@ -1,0 +1,6 @@
+inline uint32_t aicpu_body_impl_aicpu(int32_t* out_0_ptr)
+{
+
+    *((int32_t*)out_0_ptr + 0) = ((int32_t)1);
+    return 0;
+}

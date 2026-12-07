@@ -53,6 +53,7 @@ from pypto.pypto_impl.codegen import CCECodegen
 from pypto_pro.runtime.platform import NpuArch
 
 from .._errors import InvalidOperation, InvalidVal, RuntimeFailure
+from .compiler_diagnostics import append_dsl_source_notes
 from .entry_params import entry_params_from_param_specs
 
 __all__ = [
@@ -89,15 +90,16 @@ def _validate_bare_body(body: str, op_name: str) -> None:
         )
 
 
-def generate_aicpu_bare_body(program, arch, op_name: str) -> str:
+def generate_aicpu_bare_body(program, arch, op_name: str, *, debug_line_info: bool = False) -> str:
     """Single owner of the bare-body contract, shared by fast-launch and offline delivery.
 
     Asks the shared CCE codegen for an ``aicpu_bare`` TU (bare impl: no device
     qualifiers, no DAV guard/SyncedTile/framework headers; struct type definitions
     and the impl function only), then enforces the contract. The caller wraps the
-    body in its own entry + compatibility header.
+    body in its own entry + compatibility header. JIT passes its line-info option;
+    offline delivery keeps the default without source comments.
     """
-    body = CCECodegen(ir.SectionKind.Aicpu).generate_single(program, arch)
+    body = CCECodegen(ir.SectionKind.Aicpu, debug_line_info=debug_line_info).generate_single(program, arch)
     _validate_bare_body(body, op_name)
     return body
 
@@ -216,10 +218,11 @@ def run_aicpu_build_step(what: str, command: list, kernel_name: str, timeout: in
     except FileNotFoundError as exc:
         raise RuntimeFailure(f"AICPU {what} compiler '{command[0]}' was not found") from exc
     if result.returncode != 0:
+        stderr = append_dsl_source_notes(result.stderr)
         raise RuntimeFailure(
             f"AICPU {what} failed for kernel '{kernel_name}' (rc={result.returncode})\n"
             f"command: {' '.join(command)}\n"
-            f"stdout:\n{result.stdout}\nstderr:\n{result.stderr}"
+            f"stdout:\n{result.stdout}\nstderr:\n{stderr}"
         )
 
 
@@ -369,7 +372,7 @@ def compile_aicpu_variant(kernel, concrete_key, spec, bound_signature, static_si
 
     reject_unsupported_aicpu_params(param_specs, "fast-launch")
     # Kernel body via the shared CCE codegen (all IR→C++ emission), bare mode.
-    cce_body = generate_aicpu_bare_body(program, arch, op_name)
+    cce_body = generate_aicpu_bare_body(program, arch, op_name, debug_line_info=kernel._debug_line_info is not False)
     sources = generate_aicpu_sources(cce_body, param_specs, op_name)
     build_dir = _jit._make_artifact_build_dir(
         kernel_def, arch,

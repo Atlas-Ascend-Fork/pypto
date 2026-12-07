@@ -13,6 +13,7 @@
 #include <cstddef>
 #include <string>
 
+#include "backend/common/backend_utils.h"
 #include "core/logging.h"
 #include "pypto_pro/error.h"
 
@@ -22,6 +23,15 @@ namespace codegen {
 
 void CodeEmitter::EmitLine(const std::string& line)
 {
+    if (debugLineInfo_ && !line.empty()) {
+        const auto& span = pypto::pro::CurrentSpan();
+        if (span.IsValid()) {
+            buffer_ << "// line " << span.BeginLine() << " \""
+                    << backend::debug_printf::EscapeStringLiteral(span.Filename()) << "\"\n";
+        } else {
+            buffer_ << "// line 0\n";
+        }
+    }
     if (!line.empty()) {
         buffer_ << GetIndent() << line;
     }

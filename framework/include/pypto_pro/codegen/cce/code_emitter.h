@@ -25,7 +25,7 @@ namespace codegen {
  */
 class CodeEmitter {
 public:
-    CodeEmitter() = default;
+    explicit CodeEmitter(bool debugLineInfo = false) : debugLineInfo_(debugLineInfo) {}
 
     /**
      * \brief Emit a single line of code with current indentation
@@ -81,6 +81,7 @@ private:
 
     std::stringstream buffer_; ///< Buffer for accumulated code
     int indentLevel_{0};       ///< Current indentation level (0-based)
+    const bool debugLineInfo_;
 
     static constexpr int kIndentSpaces = 4; ///< Number of spaces per indent level
 };

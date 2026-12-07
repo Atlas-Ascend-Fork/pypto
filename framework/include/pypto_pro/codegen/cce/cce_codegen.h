@@ -103,7 +103,7 @@ public:
     std::vector<std::string> BuildTensorStrideExpressions(const ir::TensorTypePtr& tensorType);
 
     /** \brief Construct a CCE code generator for one fixed Cube/Vector target. */
-    explicit CCECodegen(ir::SectionKind target);
+    explicit CCECodegen(ir::SectionKind target, bool debugLineInfo = false);
 
     /**
      * \brief Generate a standalone TilingData header from an ordered field definition.

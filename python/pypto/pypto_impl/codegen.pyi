@@ -20,7 +20,7 @@ class TypeConverter:
 
 
 class CCECodegen:
-    def __init__(self, target: ir.SectionKind) -> None: ...
+    def __init__(self, target: ir.SectionKind, debug_line_info: bool = False) -> None: ...
 
     def generate_single(
         self,

@@ -1,0 +1,33 @@
+// line 0
+#if defined(__DAV_VEC__)
+// line 0
+#ifndef PYPTO_SYNCED_TILE_DEFINED
+// line 0
+#define PYPTO_SYNCED_TILE_DEFINED
+// line 0
+#include <stdint.h>
+// line 0
+template<class Tile, uint32_t N> struct SyncedTile {
+// line 0
+    using PtoTile = Tile;
+// line 0
+    PtoTile tile;
+// line 0
+    int64_t mutex_ids[N];
+// line 0
+};
+// line 0
+#endif
+// line 0
+#include <pypto_dump.h>
+// line 23 "original.py"
+__aicore__ inline void unknown_source_impl_vector()
+// line 0
+{
+
+// line 23 "original.py"
+    return;
+// line 0
+}
+// line 0
+#endif
