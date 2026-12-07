@@ -200,7 +200,6 @@ def _make_fused_qkv_kernel(soc_version, tiles, rope_tiles, index_len):
     @pypto.frontend.jit(
         codegen_options={"soc_version": soc_version},
         runtime_options={"run_mode": pypto.RunMode.SIM},
-        debug_options={"compile_debug_mode": 1},
     )
     def kernel(
         q_input: pypto.Tensor([...], pypto.DT_FP16),
@@ -254,7 +253,6 @@ def _make_fused_qkv_kernel(soc_version, tiles, rope_tiles, index_len):
 
 def create_fused_qkv_kernels(soc_version):
     """Build prefill and decode fused QKV kernels, keyed by name."""
-    pypto.set_pass_options(sg_set_tunevf_mode=1)
     return {
         case.values[0]: _make_fused_qkv_kernel(soc_version, case.values[12], case.values[13], case.values[14])
         for case in TEST_CASES

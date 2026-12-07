@@ -22,7 +22,11 @@ import pypto
 
 
 def make_sigmoid_kernel(soc_version, name, dtype, tile_shapes):
-    @pypto.frontend.jit(codegen_options={"soc_version": soc_version}, runtime_options={"run_mode": pypto.RunMode.SIM})
+    @pypto.frontend.jit(
+        codegen_options={"soc_version": soc_version},
+        runtime_options={"run_mode": pypto.RunMode.SIM},
+        pass_options={"sg_set_tunevf_mode": 0},
+    )
     def kernel(
         a: pypto.Tensor([...], dtype),
         out: pypto.Tensor([...], dtype),

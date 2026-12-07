@@ -16,3 +16,4 @@ logging.getLogger().setLevel(logging.INFO)
 logging.basicConfig(level=logging.INFO)
 
 pypto.set_global_config("simulation.accuracy_level", 2)
+pypto.set_pass_options(sg_set_tunevf_mode=1)
