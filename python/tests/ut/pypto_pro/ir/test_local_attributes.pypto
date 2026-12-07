@@ -1,0 +1,3 @@
+function local_tiles incast(tile<1 x 64, float, tile_view<-1 x -1>, hw_info<>> %tmp, tile<1 x 64, float, tile_view<-1 x -1>, hw_info<>> %src, tile<1 x 64, float, tile_view<-1 x -1>, hw_info<>> %other) outcast() #entry(false) #local([0, 2]) #type(SimdTileVF) {
+    return;
+}

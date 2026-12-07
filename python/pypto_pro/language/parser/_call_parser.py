@@ -1208,6 +1208,7 @@ class CallParserMixin:
             parsed.span,
             func_type,
             parsed.entry,
+            ir.get_attributes(parsed),
         )
         self._register_vf_external(result)
         self.vf_func_cache[cache_key] = result

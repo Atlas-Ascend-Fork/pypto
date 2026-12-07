@@ -230,7 +230,7 @@ std::any ConvertListAttr(const py::list& list)
     } else if (py::isinstance<std::string>(item0)) {
         return ConvertSequenceToVector<std::string>(list);
     } else if (py::isinstance<py::int_>(item0)) {
-        return ConvertSequenceToVector<int>(list);
+        return ConvertSequenceToVector<int64_t>(list);
     } else {
         throw TypeError("Unsupported list attr");
     }

@@ -36,6 +36,7 @@ from ..._errors import (
     current_span,
 )
 from ..typing._tiling import get_tiling_fields, get_tiling_tuple_type, is_tiling_class
+from ..typing.direction import Local
 from ..typing.shape import _ShapePolicy
 from ._assignment_parser import AssignmentParserMixin
 from ._buffer_parser import BufferParserMixin, TileGroupFacts
@@ -530,8 +531,11 @@ class ASTParser(
         self._anchored_make_tuples.clear()
         self._call_struct_types.clear()
 
+        local_indices = []
+        runtime_index = 0
         with self.builder.function(func_name, func_span, func_type=func_type) as f:
             for parameter_index, arg in enumerate(args_to_process):
+                callsite_type = callsite_param_types.get(arg.arg) if callsite_param_types is not None else None
                 const_value = const_param_values.get(arg.arg) if const_param_values is not None else None
                 if const_value is not None:
                     if arg.annotation is not None:
@@ -540,8 +544,9 @@ class ASTParser(
                         arg.arg, const_value, allow_redef=True, span=self.span_tracker.get_span(arg)
                     )
                     continue
-                callsite_type = callsite_param_types.get(arg.arg) if callsite_param_types is not None else None
-                self._parse_function_param(arg, f, parameter_index, callsite_type)
+                if self._parse_function_param(arg, f, parameter_index, callsite_type):
+                    local_indices.append(runtime_index)
+                runtime_index += 1
                 if callsite_param_buffers:
                     # The parameter reaches whatever the caller passed, so an op of this body
                     # is recorded against the caller's buffer rather than against a tile with
@@ -598,6 +603,8 @@ class ASTParser(
 
         attrs = dict(result.attrs)
         attrs.update(func_attrs or {})
+        if local_indices:
+            attrs["local"] = local_indices
         if self._target == ir.SectionKind.Aicpu and inferred:
             # AICPU status ABI: `return <int>` carries a KERNEL_STATUS code for
             # the entry wrappers to propagate, not a data value -- the kernel's
@@ -864,6 +871,11 @@ class ASTParser(
             raise InvalidType(f"{subject} requires a static shape", span=param_span)
 
     def _validate_vf_constant_annotation(self, arg: ast.arg, parameter_index: int, value: Any) -> None:
+        if self.type_resolver._resolve_tensor_direction(arg.annotation) is Local:
+            raise InvalidType(
+                f"Local parameter '{arg.arg}' requires a simd_tile Tile argument, got a compile-time constant",
+                span=self.span_tracker.get_span(arg),
+            )
         annotated_type = self.type_resolver.resolve_param_type(
             arg.annotation, parameter_name=arg.arg, parameter_index=parameter_index
         )
@@ -886,10 +898,19 @@ class ASTParser(
         f: Any,
         parameter_index: int,
         callsite_type: ir.Type | None = None,
-    ) -> None:
-        """Parse a single function parameter and register it in scope or tiling registry."""
+    ) -> bool:
+        """Register a parameter and return whether it is a local temporary Tile."""
         param_name = arg.arg
         param_span = self.span_tracker.get_span(arg)
+        is_local = (
+            arg.annotation is not None
+            and self.type_resolver._resolve_tensor_direction(arg.annotation) is Local
+        )
+        if is_local and (not self._in_simd_tile_body() or not isinstance(callsite_type, ir.TileType)):
+            raise InvalidType(
+                f"Local parameter '{param_name}' requires a simd_tile Tile argument, got {callsite_type}",
+                span=param_span,
+            )
 
         # 1) tiling-class annotation: always expand via the tiling path (even if a
         # call-site type exists for this name).
@@ -909,7 +930,7 @@ class ASTParser(
             # codegen emits `struct <ClassName>` (matching the host-side struct).
             self.register_struct_type(tiling_var, tiling_cls.__name__, list(fields.keys()))
             self.scope_manager.define_var(param_name, tiling_var, allow_redef=True)
-            return
+            return False
 
         # 1b) pld.Window annotation: an opaque WindowType handle. The launch ABI passes
         # the device dist::Window descriptor pointer; field reads lower to scalar GM
@@ -917,11 +938,11 @@ class ASTParser(
         if arg.annotation is not None and self.is_window_annotation(arg.annotation):
             window_var = f.param(param_name, ir.WindowType(), param_span)
             self.scope_manager.define_var(param_name, window_var, allow_redef=True)
-            return
+            return False
 
         # 2) A call-site type is available for delayed VF parsing.
         if callsite_type is not None:
-            if arg.annotation is not None:
+            if arg.annotation is not None and not is_local:
                 annotated_type = self.type_resolver.resolve_param_type(
                     arg.annotation, parameter_name=param_name, parameter_index=parameter_index
                 )
@@ -930,7 +951,7 @@ class ASTParser(
             param_type = self._attach_ptr_to_tensor_type(param_name, callsite_type, param_span)
             param_var = f.param(param_name, param_type, param_span)
             self.scope_manager.define_var(param_name, param_var, allow_redef=True)
-            return
+            return is_local
 
         # 3) Annotation-only path for eagerly parsed functions.
         if arg.annotation is None:
@@ -948,6 +969,7 @@ class ASTParser(
             self._validate_simt_kernel_param(param_name, param_type, param_span)
         param_var = f.param(param_name, param_type, param_span)
         self.scope_manager.define_var(param_name, param_var, allow_redef=True)
+        return False
 
     def _hoist_closure_tuples(self) -> None:
         """Anchor convertible closure tuple/list values at function entry.

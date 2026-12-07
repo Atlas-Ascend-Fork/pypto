@@ -8,6 +8,7 @@
 """SIMD tile parser and public PGO VF plugin integration."""
 
 import ast
+from dataclasses import dataclass
 from importlib import import_module
 import textwrap
 from types import SimpleNamespace
@@ -15,7 +16,9 @@ from types import SimpleNamespace
 from pypto_pro import ir
 from pypto_pro._errors import InvalidArgument, InvalidOperation, InvalidType, PyptoProError
 import pypto_pro.language as pl
+from pypto_pro.language import Local as TileLocal
 from pypto_pro.language import Vf as vf  # noqa: N813
+import pypto_pro.language.distribute as pld
 from pypto_pro.language.parser._ast_parser import ASTParser
 from pypto_pro.runtime.platform import NpuArch
 import pytest
@@ -544,3 +547,149 @@ def test_simd_tile_decorator():
     assert pl.parser.decorator.is_vector_function(helper)
     assert pl.parser.decorator.is_simd_tile_function(helper)
     assert not pl.parser.decorator.is_simt_function(helper)
+
+
+def test_unannotated_tile_has_no_role_attributes():
+    function = _parse_body("pl.neg(dst, src)", tile_params=True)
+    assert not function.has_attr("output")
+    assert not function.has_attr("local")
+
+
+@pytest.mark.parametrize("func_type", [ir.FunctionType.SimdTileVF, ir.FunctionType.SimdTileCallee])
+def test_local_indices_follow_specialized_parameters(func_type):
+    @pl.vector_function(mode="simd_tile")
+    def helper(scale, src, dst, tmp: pl.Local, other: pl.Local):
+        pl.neg(tmp, src)
+        pl.add(dst, tmp, scale)
+        pl.neg(other, dst)
+
+    parser = _parser()
+    span = ir.Span.unknown()
+    tile = ir.Var("tile", ir.TileType([1, 64], pl.DT_FP32), span)
+    args = [ir.ConstInt(2, pl.DT_INT64, span), tile, tile, tile, tile]
+    function = parser._instantiate_simd_function("helper", helper, args, func_type)
+    assert [param.name for param in function.params] == ["src_0", "dst_0", "tmp_0", "other_0"]
+    assert not function.has_attr("output")
+    assert ir.get_attributes(function)["local"] == [2, 3]
+    assert parser._instantiate_simd_function("helper", helper, args, func_type) is function
+
+
+@pytest.mark.parametrize("kind", ["scalar", "constant", "tensor", "ptr"])
+def test_local_rejects_non_tile_arguments(kind):
+    @pl.vector_function(mode="simd_tile")
+    def helper(tmp: pl.Local):
+        return
+
+    span = ir.Span.unknown()
+    args = {
+        "scalar": ir.Var("n", ir.ScalarType(pl.DT_INT64), span),
+        "constant": ir.ConstInt(1, pl.DT_INT64, span),
+        "tensor": ir.Var("tensor", ir.TensorType([1, 64], pl.DT_FP32), span),
+        "ptr": ir.Var("ptr", ir.PtrType(pl.DT_FP32), span),
+    }
+    message = "Local parameter 'tmp' requires a simd_tile Tile" if kind in ("scalar", "constant") else (
+        "simd_tile parameters must be TileType or ScalarType"
+    )
+    parser = _parser()
+    with pytest.raises(InvalidType, match=message):
+        parser._instantiate_simd_function("helper", helper, [args[kind]], ir.FunctionType.SimdTileVF)
+    assert not parser.external_funcs
+    assert not parser.vf_func_cache
+
+
+@pytest.mark.parametrize("func_type", [
+    ir.FunctionType.Opaque, ir.FunctionType.InCore, ir.FunctionType.AicpuKernel,
+    ir.FunctionType.SimdVF, ir.FunctionType.SimdCallee,
+    ir.FunctionType.SimtKernel, ir.FunctionType.SimtVF, ir.FunctionType.SimtCallee,
+])
+def test_local_annotation_rejects_other_function_kinds(func_type):
+    source = "def helper(tmp: pl.Local):\n    return\n"
+    callsite_types = None
+    if func_type in (ir.FunctionType.SimdVF, ir.FunctionType.SimdCallee,
+                     ir.FunctionType.SimtVF, ir.FunctionType.SimtCallee):
+        callsite_types = {"tmp": ir.TileType([1, 64], pl.DT_FP32)}
+    with pytest.raises(InvalidType, match="Local parameter 'tmp' requires a simd_tile Tile") as error:
+        _parser().parse_function(
+            ast.parse(source).body[0], func_type=func_type, callsite_param_types=callsite_types
+        )
+    assert error.value.span["line"] == 1
+
+
+def test_local_alias_and_nested_callee():
+    @pl.vector_function(mode="simd_tile")
+    def inner(dst, tmp: TileLocal, src):
+        pl.neg(tmp, src)
+        pl.abs(dst, tmp)
+
+    @pl.vector_function(mode="simd_tile")
+    def outer(dst, tmp: pl.Local, src):
+        inner(dst, tmp, src)
+
+    parser = _parser()
+    span = ir.Span.unknown()
+    tile = ir.Var("tile", ir.TileType([1, 64], pl.DT_FP32), span)
+    parser._instantiate_simd_function("outer", outer, [tile, tile, tile], ir.FunctionType.SimdTileVF)
+    assert len(parser.external_funcs) == 2
+    for function in parser.external_funcs.values():
+        assert not function.has_attr("output")
+        assert ir.get_attributes(function)["local"] == [1]
+        restored = ir.text_load_function(ir.text_dump(function))
+        assert ir.get_attributes(restored)["local"] == [1]
+        assert restored.func_type == function.func_type
+        assert [p.name for p in restored.params] == [p.name for p in function.params]
+        assert isinstance(restored.params[1].type, ir.TileType)
+
+
+def test_local_metadata_survives_kernel_parsing():
+    @pl.vector_function(mode="simd_tile")
+    def compute(dst, src, tmp: pl.Local):
+        pl.neg(tmp, src)
+        pl.add(dst, tmp, src)
+
+    @pl.jit
+    def kernel():
+        with pl.section_vector():
+            tt = pl.TileType(shape=[1, 64], dtype=pl.DT_FP32, target_memory=pl.MemorySpace.Vec)
+            src = pl.make_tile(tt, addr=0)
+            dst = pl.make_tile(tt, addr=1024)
+            tmp = pl.make_tile(tt, addr=2048)
+            compute(dst, src, tmp)
+
+    program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    functions = [f for f in program.functions.values() if f.func_type == ir.FunctionType.SimdTileVF]
+    assert len(functions) == 1
+    assert ir.get_attributes(functions[0])["local"] == [2]
+    assert all(not f.has_attr("output") for f in program.functions.values())
+
+
+def test_local_function_text_roundtrip():
+    span = ir.Span.unknown()
+    tile = ir.Var("tmp", ir.TileType([1, 64], pl.DT_FP32), span)
+    function = ir.Function(
+        "local_tile", [tile], [], ir.SeqStmts([ir.ReturnStmt([], span)], span),
+        span, ir.FunctionType.SimdTileVF, False, {"local": [0]},
+    )
+    restored = ir.text_load_function(ir.text_dump(function))
+    assert ir.get_attributes(restored)["local"] == [0]
+    assert ir.structural_equal(function, restored)
+    assert ir.structural_hash(function) == ir.structural_hash(restored)
+
+
+def test_tiling_parameter_does_not_become_local():
+    @dataclass
+    class Tiling:
+        count: int
+
+    source = "def helper(tiling: Tiling):\n    return\n"
+    function = _parser({"Tiling": Tiling}).parse_function(ast.parse(source).body[0])
+    assert len(function.params) == 1
+    assert isinstance(function.params[0].type, ir.TupleType)
+    assert not function.has_attr("local")
+
+
+def test_window_parameter_does_not_become_local():
+    source = "def helper(window: pld.Window):\n    return\n"
+    function = _parser({"pld": pld}).parse_function(ast.parse(source).body[0])
+    assert len(function.params) == 1
+    assert isinstance(function.params[0].type, ir.WindowType)
+    assert not function.has_attr("local")

@@ -29,6 +29,8 @@
 namespace pypto {
 namespace ir {
 
+inline constexpr char kLocalAttr[] = "local";
+
 inline constexpr char kMaxThreadsAttr[] = "max_threads";
 
 /**

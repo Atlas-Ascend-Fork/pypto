@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING, Any
 
 from pypto.pypto_impl import ir
 from pypto.pypto_impl.ir import DataType
-from pypto_pro.language.typing.direction import TensorDirection
+from pypto_pro.language.typing.direction import Local, TensorDirection
 
 from ..._errors import (
     InvalidArgument,
@@ -779,9 +779,9 @@ class TypeResolver:
         return layout
 
     def _resolve_tensor_direction(self, node: ast.expr) -> TensorDirection | None:
-        """Resolve a public direction enum used in a Tensor annotation."""
+        """Resolve a public parameter role marker."""
         if isinstance(node, ast.Attribute):
-            if node.attr not in {"Input", "Output"}:
+            if node.attr not in {"Input", "Output", "Local"}:
                 return None
         elif not isinstance(node, ast.Name):
             return None
@@ -860,6 +860,12 @@ class TypeResolver:
         elts: list[ast.expr] = []
         for element in slice_value.elts:
             element_direction = self._resolve_tensor_direction(element)
+            if element_direction is Local:
+                raise InvalidType(
+                    "Local can only annotate simd_tile Tile parameters, not Tensor annotations",
+                    span=self._get_span(element),
+                    parser_retry=True,
+                )
             if element_direction is None:
                 elts.append(element)
             elif direction is not None:
@@ -1013,7 +1019,7 @@ class TypeResolver:
         direction = None
         if len(call_node.args) == 3:
             direction = self._resolve_tensor_direction(call_node.args[2])
-            if direction is None:
+            if direction is None or direction is Local:
                 raise InvalidType(
                     "Tensor direction must be pl.Input or pl.Output",
                     span=self._get_span(call_node.args[2]),

@@ -59,6 +59,47 @@ static VarPtr Var_(const std::string& name, DataType dt = DataType::INT32)
 
 class IoTextDumpRoundTripTest : public testing::Test {};
 
+TEST_F(IoTextDumpRoundTripTest, SimdTileLocalIndicesRoundTrip)
+{
+    auto tileType = std::make_shared<TileType>(std::vector<int64_t>{1, 64}, DataType::FP32, std::nullopt, std::nullopt);
+    std::vector<VarPtr> params{
+        std::make_shared<Var>("tmp", tileType, Sp()),
+        std::make_shared<Var>("src", tileType, Sp()),
+        std::make_shared<Var>("other", tileType, Sp()),
+    };
+    auto body = std::make_shared<ReturnStmt>(std::vector<ExprPtr>{}, Sp());
+    for (auto kind : {FunctionType::SIMD_TILE_VF, FunctionType::SIMD_TILE_CALLEE}) {
+        auto function = std::make_shared<Function>(
+            "locals", params, std::vector<TypePtr>{}, body, Sp(), kind, false,
+            std::vector<std::pair<std::string, std::any>>{{kLocalAttr, std::vector<int64_t>{0, 2}}});
+        std::string error;
+        auto restored = TextLoadFunction(TextDump(function), error);
+        ASSERT_NE(restored, nullptr) << error;
+        ASSERT_TRUE(error.empty()) << error;
+        EXPECT_EQ(restored->GetAttr<std::vector<int64_t>>(kLocalAttr), (std::vector<int64_t>{0, 2}));
+        EXPECT_TRUE(structural_equal(function, restored));
+        EXPECT_EQ(structural_hash(function), structural_hash(restored));
+
+        auto unmarked = std::make_shared<Function>("locals", params, std::vector<TypePtr>{}, body, Sp(), kind);
+        EXPECT_FALSE(structural_equal(function, unmarked));
+        auto loadedUnmarked = TextLoadFunction(TextDump(unmarked), error);
+        ASSERT_NE(loadedUnmarked, nullptr) << error;
+        EXPECT_FALSE(loadedUnmarked->HasAttr(kLocalAttr));
+    }
+}
+
+TEST_F(IoTextDumpRoundTripTest, SimdTileLocalRejectsNonIntegerList)
+{
+    for (const std::string value : {"0", "[0, 1.5]", "[\"tmp\"]", "true"}) {
+        std::string error;
+        auto function = TextLoadFunction("function invalid_local incast() outcast() #entry(false) #local(" + value +
+                                             ") #type(SimdTileVF) { return; }",
+                                         error);
+        EXPECT_EQ(function, nullptr) << value;
+        EXPECT_NE(error.find("local must be an integer list"), std::string::npos) << error;
+    }
+}
+
 TEST_F(IoTextDumpRoundTripTest, TileTypeDynamicValidShapeRoundTrip)
 {
     auto type = std::make_shared<TileType>(std::vector<int64_t>{4, 8}, DataType::FP32, std::nullopt, std::nullopt);

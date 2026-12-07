@@ -49,9 +49,12 @@ def test_language_exports_only_dt_dtype_constants():
 def test_input_and_output_are_public_enum_values():
     assert isinstance(pl.Input, Enum)
     assert isinstance(pl.Output, Enum)
+    assert isinstance(pl.Local, Enum)
     assert pl.Input.value == 0
     assert pl.Output.value == 1
+    assert pl.Local not in (pl.Input, pl.Output)
     assert type(pl.Input) is type(pl.Output)
+    assert type(pl.Local) is type(pl.Output)
     assert not hasattr(pl, "TensorDirection")
 
     for annotation in (
@@ -60,6 +63,26 @@ def test_input_and_output_are_public_enum_values():
     ):
         assert isinstance(annotation, pl.Tensor)
         assert not hasattr(annotation, "direction")
+
+
+@pytest.mark.parametrize("annotation,message", [
+    ("pl.Tensor[[64], pl.DT_FP32, pl.Local]", "Local can only annotate simd_tile Tile parameters"),
+    ("pl.Tensor([64], pl.DT_FP32, pl.Local)", "Tensor direction must be pl.Input or pl.Output"),
+])
+def test_tensor_annotation_rejects_local_in_parser(annotation, message):
+    resolver = _make_resolver({"pl": pl})
+    with pytest.raises(InvalidType, match=message):
+        resolver.resolve_param_type(ast.parse(annotation, mode="eval").body, parameter_name="tensor", parameter_index=0)
+    assert not resolver.param_directions
+
+
+@pytest.mark.parametrize("call_style", [False, True])
+def test_tensor_annotation_rejects_local_during_python_evaluation(call_style):
+    with pytest.raises(InvalidType, match="Local can only annotate simd_tile Tile parameters"):
+        if call_style:
+            pl.Tensor([64], pl.DT_FP32, pl.Local)
+        else:
+            pl.Tensor[[64], pl.DT_FP32, pl.Local]
 
 
 @pytest.mark.parametrize(

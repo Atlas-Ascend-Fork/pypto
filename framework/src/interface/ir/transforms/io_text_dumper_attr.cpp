@@ -457,6 +457,9 @@ std::map<std::string, std::any> IRTextDumper::GetFunctionAttrDict(const Function
         {IR_KW_TYPE, FunctionTypeToString(func->funcType_)},
         {IR_KW_ENTRY, func->entry_},
     };
+    if (func->HasAttr(kLocalAttr)) {
+        attrs.emplace(kLocalAttr, func->GetAttr<std::vector<int64_t>>(kLocalAttr));
+    }
     std::vector<std::pair<std::string, std::any>> tileAttrs;
     AppendScopeTileAttrs(func->GetAttr<npu::tile_fwk::ConfigScopePtr>("_config_scope"), tileAttrs);
     for (auto& attr : tileAttrs) {

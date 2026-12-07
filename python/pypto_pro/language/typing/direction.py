@@ -7,17 +7,19 @@
 # See LICENSE in the root of the software repository for the full text of the License.
 # -----------------------------------------------------------------------------------------------------------
 
-"""Tensor parameter direction used by profiling metadata."""
+"""Parameter role markers."""
 
 from enum import Enum
 
-__all__ = ["Input", "Output"]
+__all__ = ["Input", "Local", "Output"]
 
 
 class TensorDirection(Enum):
     INPUT = 0
     OUTPUT = 1
+    LOCAL = 2
 
 
 Input = TensorDirection.INPUT
 Output = TensorDirection.OUTPUT
+Local = TensorDirection.LOCAL

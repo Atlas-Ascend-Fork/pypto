@@ -50,6 +50,7 @@ __all__ = [
     "FRACTAL_Z",
     "FRACTAL_Z_3D",
     "Input",
+    "Local",
     "Output",
     "ReluPreMode",
     "AtomicType",
@@ -473,7 +474,7 @@ from ._simt_api import Simt as simt  # noqa: N813
 from ._system_api import System as system  # noqa: N813
 from ._vf_api import Vf
 from .parser.decorator import inline, vector_function
-from .typing import DYNAMIC, STATIC, Array, Input, Output, Ptr, Scalar, Tensor
+from .typing import DYNAMIC, STATIC, Array, Input, Local, Output, Ptr, Scalar, Tensor
 from .typing.struct import declare_struct as _declare_struct
 
 # Legacy spelling of the two system mutex ops; the declarations are the same ones,

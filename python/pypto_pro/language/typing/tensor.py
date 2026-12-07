@@ -17,7 +17,7 @@ __all__ = ["Tensor"]
 from collections.abc import Sequence
 
 from pypto.pypto_impl.ir import DataType, Expr, Layout, MemRef
-from pypto_pro.language.typing.direction import TensorDirection
+from pypto_pro.language.typing.direction import Local, TensorDirection
 from pypto_pro.language.typing.shape import _ShapePolicy
 
 from ..._errors import InvalidOperation, InvalidType
@@ -74,6 +74,8 @@ class Tensor:
             _annotation_only: Whether this is annotation-only mode
         """
         if isinstance(expr, TensorDirection):
+            if expr is Local:
+                raise InvalidType("Local can only annotate simd_tile Tile parameters, not Tensor annotations")
             if shape is None or dtype is None:
                 raise ValueError("Tensor direction is only valid for annotation arguments")
             expr = None
@@ -109,6 +111,8 @@ class Tensor:
 
         # Direction is parser metadata. Ignore its enum value during eager Python
         # annotation evaluation; TypeResolver reads and validates it from the AST.
+        if any(value is Local for value in item[2:]):
+            raise InvalidType("Local can only annotate simd_tile Tile parameters, not Tensor annotations")
         item = item[:2] + tuple(value for value in item[2:] if not isinstance(value, TensorDirection))
 
         if len(item) == 4:
