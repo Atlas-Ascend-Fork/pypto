@@ -58,6 +58,9 @@ std::optional<CoreMask> LocalTileCore(const CallPtr& call, size_t localTile)
     auto memory = TileMemory(call->args_[localTile]->GetType());
     if (memory == MemorySpace::Vec)
         return CoreMask::Vector;
+    if (memory == MemorySpace::Mat || memory == MemorySpace::Acc || memory == MemorySpace::Bias ||
+        memory == MemorySpace::Scaling)
+        return CoreMask::Cube;
     return std::nullopt;
 }
 
