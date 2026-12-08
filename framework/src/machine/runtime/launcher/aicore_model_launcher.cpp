@@ -269,12 +269,22 @@ static std::vector<DeviceTensorData> toHostTensorData(const std::vector<DeviceTe
     std::vector<DeviceTensorData> hostDataList;
     for (auto& devData : devDataList) {
         int64_t size = devData.GetDataSize();
-        if (size == 0 || size > 0x500000000) {
+        if (size <= 0 || size > 0x500000000) {
             MACHINE_LOGE(DevCommonErr::PARAM_INVALID,
                          "Invalid tensor size for host copy: %ld bytes, valid range is (0, 0x500000000] bytes", size);
+            for (auto& hostData : hostDataList) {
+                free(hostData.GetAddr());
+            }
             return {};
         }
         void* ptr = malloc(size);
+        if (ptr == nullptr) {
+            MACHINE_LOGE(DevCommonErr::MALLOC_FAILED, "toHostTensorData: malloc %ld bytes failed", size);
+            for (auto& hostData : hostDataList) {
+                free(hostData.GetAddr());
+            }
+            return {};
+        }
         if (isInput) {
             RuntimeMemcpy(ptr, size, devData.GetAddr(), size, RtMemcpyKind::DEVICE_TO_HOST);
         }

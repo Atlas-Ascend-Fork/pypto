@@ -45,7 +45,17 @@ uint8_t* AllocHostAddr(size_t size)
         return nullptr;
     }
     auto hostPtr = (uint8_t*)malloc(size);
-    memset_s(hostPtr, size, 0, size);
+    if (hostPtr == nullptr) {
+        DISTRIBUTED_LOGE(DistributedErrorCode::CONTEXT_CONFIGURE_FAILED, "Failed to malloc %zu bytes for host addr",
+                         size);
+        return nullptr;
+    }
+    if (memset_s(hostPtr, size, 0, size) != EOK) {
+        DISTRIBUTED_LOGE(DistributedErrorCode::CONTEXT_CONFIGURE_FAILED, "Failed to clear %zu bytes of host addr",
+                         size);
+        free(hostPtr);
+        return nullptr;
+    }
     return hostPtr;
 }
 

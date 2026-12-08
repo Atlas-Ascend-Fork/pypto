@@ -40,17 +40,25 @@ inline std::vector<uint8_t> LoadFile(const std::string& filePath)
 {
     std::vector<uint8_t> binary;
     FILE* file = fopen(filePath.c_str(), "rb");
-    if (file != nullptr) {
-        fseek(file, 0, SEEK_END);
-        int size = ftell(file);
-        binary.resize(size);
-        fseek(file, 0, SEEK_SET);
-        size_t readSize = fread(binary.data(), 1, size, file);
-        if (readSize != static_cast<size_t>(size)) {
-            binary.clear();
-        }
-        fclose(file);
+    if (file == nullptr) {
+        return binary;
     }
+    // fopen may succeed on a directory or a non-seekable file (FIFO, device); seek/tell then fails.
+    if (fseek(file, 0, SEEK_END) != 0) {
+        fclose(file);
+        return binary;
+    }
+    long size = ftell(file);
+    if (size <= 0 || fseek(file, 0, SEEK_SET) != 0) {
+        fclose(file);
+        return binary;
+    }
+    binary.resize(static_cast<size_t>(size));
+    size_t readSize = fread(binary.data(), 1, static_cast<size_t>(size), file);
+    if (readSize != static_cast<size_t>(size)) {
+        binary.clear();
+    }
+    fclose(file);
     return binary;
 }
 
