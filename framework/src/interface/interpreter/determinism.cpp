@@ -239,15 +239,30 @@ static std::vector<int64_t> LoadTraceExprList(const std::shared_ptr<SchemaNode>&
     return exprList;
 }
 
+static uint64_t LoadTraceUint(const std::string& text, int base)
+{
+    size_t parsed = 0;
+    uint64_t value = 0;
+    try {
+        value = std::stoull(text, &parsed, base);
+    } catch (const std::exception&) {
+        ASSERT(ControlFlowScene::INVALID_FUNC_IO_SPEC, false);
+    }
+    ASSERT(ControlFlowScene::INVALID_FUNC_IO_SPEC, parsed == text.size());
+    return value;
+}
+
 static std::vector<TraceCoa> LoadTraceCoaList(const std::shared_ptr<SchemaNode>& node)
 {
     std::vector<TraceCoa> coaList;
     for (auto& elt : *node) {
         std::string name = elt->GetName();
+        ASSERT(ControlFlowScene::INVALID_FUNC_IO_SPEC, !name.empty());
         if (name[0] == '?') {
-            coaList.emplace_back(std::stoull(name.substr(1)), true);
+            ASSERT(ControlFlowScene::INVALID_FUNC_IO_SPEC, name.size() > 1);
+            coaList.emplace_back(LoadTraceUint(name.substr(1), 10), true);
         } else {
-            coaList.emplace_back(std::stoull(name));
+            coaList.emplace_back(LoadTraceUint(name, 10));
         }
     }
     return coaList;
@@ -255,12 +270,13 @@ static std::vector<TraceCoa> LoadTraceCoaList(const std::shared_ptr<SchemaNode>&
 
 static TraceMemoryRange LoadTraceMemoryRange(const std::shared_ptr<SchemaNode>& node)
 {
+    ASSERT(ControlFlowScene::INVALID_FUNC_IO_SPEC, node->size() >= 0x2);
     std::string beginStr = node->at(0)->GetName();
     std::string endStr = node->at(1)->GetName();
     ASSERT(ControlFlowScene::INVALID_FUNC_IO_SPEC, beginStr.substr(0, 0x2) == SCHEMA_ADDRESS_PREFIX);
     ASSERT(ControlFlowScene::INVALID_FUNC_IO_SPEC, endStr.substr(0, 0x2) == SCHEMA_ADDRESS_PREFIX);
-    uintptr_t begin = std::stoull(beginStr, nullptr, 16);
-    uintptr_t end = std::stoull(endStr, nullptr, 16);
+    uintptr_t begin = LoadTraceUint(beginStr, 16);
+    uintptr_t end = LoadTraceUint(endStr, 16);
     return TraceMemoryRange(begin, end);
 }
 
@@ -286,6 +302,7 @@ static std::unordered_map<
          }},
         {schema::RActWorkspace::Name(),
          [](std::shared_ptr<TraceRootTask>& rtask, const std::shared_ptr<SchemaNode>& workspace) {
+             ASSERT(ControlFlowScene::INVALID_FUNC_IO_SPEC, workspace->size() >= 0x1);
              rtask->GetWorkspaceMemoryRange() = LoadTraceMemoryRange(workspace->at(0));
          }},
         {schema::RActIncastCount::Name(),
@@ -298,6 +315,7 @@ static std::unordered_map<
          }},
         {schema::RActIncast::Name(),
          [](std::shared_ptr<TraceRootTask>& rtask, const std::shared_ptr<SchemaNode>& incast) {
+             ASSERT(ControlFlowScene::INVALID_FUNC_IO_SPEC, incast->size() >= 0x2);
              auto index = LoadTraceInt(incast->at(0)->at(0));
              auto range = LoadTraceMemoryRange(incast->at(1));
              rtask->GetIncastList()[index]->SetMemoryRange(range);
@@ -312,6 +330,7 @@ static std::unordered_map<
          }},
         {schema::RActOutcast::Name(),
          [](std::shared_ptr<TraceRootTask>& rtask, const std::shared_ptr<SchemaNode>& outcast) {
+             ASSERT(ControlFlowScene::INVALID_FUNC_IO_SPEC, outcast->size() >= 0x2);
              auto index = LoadTraceInt(outcast->at(0)->at(0));
              auto range = LoadTraceMemoryRange(outcast->at(1));
              rtask->GetOutcastList()[index]->SetMemoryRange(range);

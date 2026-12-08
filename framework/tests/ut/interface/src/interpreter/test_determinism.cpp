@@ -158,4 +158,84 @@ TEST_F(DeterminismTest, LoadTrace)
               std::vector<TraceCoa>({TraceCoa(5), TraceCoa(6), TraceCoa(7, true), TraceCoa(8)}));
 }
 
+static void ExpectLoadTraceThrowsIn(TraceExecution& exec, const std::string& trace, const std::string& func)
+{
+    try {
+        exec.LoadTrace(trace);
+        FAIL() << "Expected Error for trace: " << trace;
+    } catch (const Error& e) {
+        EXPECT_NE(e.DiagnosticWithBacktrace().find("func " + func + ", file"), std::string::npos) << trace;
+    }
+}
+
+TEST_F(DeterminismTest, LoadTraceCoaValid)
+{
+    TraceExecution exec;
+    exec.LoadTrace("#trace: #LEvent{LUid{0,7,1,1,2},coa{[1,2,?3,4]}}");
+    auto leafTask = exec.GetLeafTask(TraceLeafTaskUid(0, 0x7, 1, 1, 2));
+    ASSERT_NE(leafTask, nullptr);
+    EXPECT_EQ(leafTask->GetCoaList(),
+              std::vector<TraceCoa>({TraceCoa(1), TraceCoa(2), TraceCoa(3, true), TraceCoa(4)}));
+}
+
+TEST_F(DeterminismTest, LoadTraceCoaEmptyNameThrows)
+{
+    TraceExecution exec;
+    ExpectLoadTraceThrowsIn(exec, "#trace: #LEvent{LUid{0,7,1,1,2},coa{[[1]]}}", "LoadTraceCoaList");
+}
+
+TEST_F(DeterminismTest, LoadTraceCoaBareExprMarkerThrows)
+{
+    TraceExecution exec;
+    ExpectLoadTraceThrowsIn(exec, "#trace: #LEvent{LUid{0,7,1,1,2},coa{[?]}}", "LoadTraceCoaList");
+}
+
+TEST_F(DeterminismTest, LoadTraceCoaInvalidValueThrows)
+{
+    TraceExecution exec;
+    ExpectLoadTraceThrowsIn(exec, "#trace: #LEvent{LUid{0,7,1,1,2},coa{[1,x]}}", "LoadTraceUint");
+    ExpectLoadTraceThrowsIn(exec, "#trace: #LEvent{LUid{0,7,1,1,2},coa{[?x]}}", "LoadTraceUint");
+    ExpectLoadTraceThrowsIn(exec, "#trace: #LEvent{LUid{0,7,1,1,2},coa{[18446744073709551616]}}", "LoadTraceUint");
+}
+
+TEST_F(DeterminismTest, LoadTraceMemoryRangeValid)
+{
+    TraceExecution exec;
+    exec.LoadTrace("#trace: #REvent{RUid{0,7,1},RActWorkspace{range{0x10,0x20,0x10}}}");
+    auto rootTask = exec.GetRootTask(TraceRootTaskUid(0, 0x7, 1));
+    ASSERT_NE(rootTask, nullptr);
+    EXPECT_EQ(rootTask->GetWorkspaceMemoryRange().GetBegin(), 0x10);
+    EXPECT_EQ(rootTask->GetWorkspaceMemoryRange().GetEnd(), 0x20);
+}
+
+TEST_F(DeterminismTest, LoadTraceMemoryRangeMissingEndThrows)
+{
+    TraceExecution exec;
+    ExpectLoadTraceThrowsIn(exec, "#trace: #REvent{RUid{0,7,1},RActWorkspace{range{0x10}}}", "LoadTraceMemoryRange");
+}
+
+TEST_F(DeterminismTest, LoadTraceMemoryRangeInvalidAddressThrows)
+{
+    TraceExecution exec;
+    ExpectLoadTraceThrowsIn(exec, "#trace: #REvent{RUid{0,7,1},RActWorkspace{range{0x1g,0x20,0x10}}}", "LoadTraceUint");
+}
+
+TEST_F(DeterminismTest, LoadTraceWorkspaceWithoutRangeThrows)
+{
+    TraceExecution exec;
+    EXPECT_THROW(exec.LoadTrace("#trace: #REvent{RUid{0,7,1},RActWorkspace}"), Error);
+}
+
+TEST_F(DeterminismTest, LoadTraceIncastWithoutChildThrows)
+{
+    TraceExecution exec;
+    EXPECT_THROW(exec.LoadTrace("#trace: #REvent{RUid{0,7,1},RActIncast}"), Error);
+}
+
+TEST_F(DeterminismTest, LoadTraceOutcastWithoutChildThrows)
+{
+    TraceExecution exec;
+    EXPECT_THROW(exec.LoadTrace("#trace: #REvent{RUid{0,7,1},RActOutcast}"), Error);
+}
+
 } // namespace npu::tile_fwk
