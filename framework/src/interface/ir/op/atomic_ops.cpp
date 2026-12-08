@@ -9,7 +9,7 @@
  */
 
 /**
- * @file atomic.cpp
+ * @file atomic_ops.cpp
  * \brief Scalar atomic read-modify-write operations on GM Tensor elements.
  */
 

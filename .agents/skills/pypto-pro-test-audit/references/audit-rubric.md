@@ -23,7 +23,7 @@
 | `PTA-007` | S0/S1 | 防糊弄与测试压制检测 | Diff 新增行引入 `@pytest.mark.skip` / `pytest.skip(` / `@pytest.mark.xfail` 且无合理说明（如明确 arch/hardware 条件），或注释掉既有 `assert` / `assert_close` / `torch.equal` 语句 |
 | `PTA-008` | S2 | 高风险特性交叉盲区 | 基于改动文件与 Diff 符号命中 `feature-links.json` 的起点特性，沿双向边推导 1 阶高度关联特性；当关键关联特性（如 `tile_alias ↔ auto_mutex`、`aicpu ↔ stride`、`dtype_bitwidth ↔ alignment`、`io_text ↔ codegen`）在测试 diff 中完全未出现相关关键词时给出具体补测提醒 |
 | `PTA-009` | S1 | IR 节点/字段反射与往返闭环 | Diff 改动 `framework/include/ir/{type,expr,stmt,function,program}.h` 结构字段，但未同步触及 `test_io_text_dump_roundtrip`、`test_structural_equal` 或 `test_structural_hash` 等 C++ UT |
-| `PTA-010` | S2 | 执行域与 arch 双向覆盖 | Diff 改动 `validate_target_ops`、`section_cube`/`section_vector`、`vf_ops`/`simt_ops` 或显式 `3510`/`9201` 分支判断，但测试未同时覆盖受支持与应拒绝的作用域/架构 |
+| `PTA-010` | S2 | 执行域与 arch 双向覆盖 | Diff 改动 `validate_target_ops`、`section_cube`/`section_vector`、`reg_ops`/`simt_ops` 或显式 `3510`/`9201` 分支判断，但测试未同时覆盖受支持与应拒绝的作用域/架构 |
 | `PTA-011` | S1 | 分析单与用例表门禁联动 | 用户传入 `--analysis`（及可选 `--tests`）时，调用 `pypto-pro-feature-delivery/scripts/check_analysis.py` 校验结构完整与编号追溯，转发其全部 findings |
 | `PTA-012` | S2 | 报错诊断契约（错误消息校验） | 测试中使用 `pytest.raises(Invalid*)` / `NotSupported` / `OutOfRange` 但未通过 `match=` 或 `exc_info.value` 断言报错消息（含期望值/实际值/可定位信息） |
 

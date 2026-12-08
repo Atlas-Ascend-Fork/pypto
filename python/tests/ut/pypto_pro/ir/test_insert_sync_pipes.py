@@ -2,7 +2,7 @@
 # Licensed under the CANN Open Software License Agreement Version 2.0.
 """Backend pipe registrations and parameter-dependent InsertSync decisions."""
 
-from pypto_pro.ir.op.block_ops import make_mutex_tile_expr
+from pypto_pro.ir.op.tile_ops import make_mutex_tile_expr
 from pypto_pro.runtime.pipeline._cross_core_scanner import (
     _pipe_from_operand_memory,
     get_expands_pipe,

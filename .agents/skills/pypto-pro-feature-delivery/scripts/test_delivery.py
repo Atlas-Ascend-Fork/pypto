@@ -314,7 +314,7 @@ class AnalysisGateTests(unittest.TestCase):
             no_ir,
             "IR影响",
             lambda part: part.rstrip()
-            + "\n| IR-99 | 额外自定义项 | 涉及 | 附加说明 | python/pypto_pro/ir/op/block_ops.py:1 | 功能 |  |\n\n",
+            + "\n| IR-99 | 额外自定义项 | 涉及 | 附加说明 | python/pypto_pro/ir/op/memory_ops.py:1 | 功能 |  |\n\n",
         )
         self.assert_rejects(extra_ir, rule="PRA-013", contains="MOD-03")
 

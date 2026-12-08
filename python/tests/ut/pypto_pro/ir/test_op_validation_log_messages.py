@@ -13,7 +13,8 @@
 import re
 
 from pypto_pro._errors import InvalidArgument, InvalidShape
-from pypto_pro.ir.op.block_ops import _ir_fillpad, make_mutex_tile_expr
+from pypto_pro.ir.op.memory_ops import _ir_fillpad
+from pypto_pro.ir.op.tile_ops import make_mutex_tile_expr
 import pypto_pro.language as pl
 import pytest
 

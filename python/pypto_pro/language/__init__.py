@@ -320,8 +320,9 @@ from pypto.pypto_impl.ir import (
     PipeType,
     TilePad,
 )
-from pypto_pro.ir.op.block_ops import Img2ColConfig, TileType
+from pypto_pro.ir.op.memory_ops import Img2ColConfig
 from pypto_pro.ir.op.ptr_ops import addptr, make_ptr, make_tensor, tensor_view
+from pypto_pro.ir.op.tile_ops import TileType
 from pypto_pro.runtime import SkCap, jit, make_list_tensor_desc, pipeline
 
 from . import parser

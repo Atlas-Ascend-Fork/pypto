@@ -6,67 +6,39 @@ CCE 产码是分开的，在 `src/interface/pypto_pro/backend/` 下。
 ## 目录结构
 
 ```text
-src/ir/op/
-├── README.md                    # 本文件
-├── README_en.md                 # 本文件的英文版
-├── type_inference.cpp           # 下列文件共用的类型推导工具
-├── ptr_ops.cpp                  # ptr.*    - 指针与张量视图算子
-├── simt_ops.cpp                 # simt.*   - SIMT 算子
-├── vf_ops.cpp                   # vf.*     - VF（vector-function）算子
-├── debug_ops.cpp                # debug.*  - 调试算子
-├── sync_ops/
-│   └── sync.cpp                 # system.* - 同步与屏障算子
-└── block_ops/
-    ├── memory.cpp               # block 作用域查询与 SPR 访问（无 block. 前缀）
-    ├── out_memory.cpp           # block.*  - 数据搬运（load、store、move、insert）
-    ├── out_elementwise.cpp      # block.*  - 逐元素与 gather 算子
-    ├── out_matmul.cpp           # block.*  - matmul 系列
-    ├── out_reduction.cpp        # block.*  - 行/列归约与 expand
-    ├── sort.cpp                 # block.*  - 排序、归并排序、直方图
-    └── struct_ops.cpp           # struct.* - 结构体创建 / 字段写入
+src/interface/ir/op/
+├── tile_ops.cpp              # Tile 创建、视图与元数据
+├── ptr_ops.cpp               # 指针、Tensor 视图与动态输入
+├── memory_ops.cpp            # 数据搬运与元素读写
+├── matmul_ops.cpp            # 矩阵计算
+├── elementwise_ops.cpp       # 逐元素、广播、布局与类型转换
+├── reduction_ops.cpp         # 行列归约
+├── vector_ops.cpp            # gather/scatter、排序与直方图
+├── system_ops.cpp            # 同步、屏障、缓存控制与系统查询
+├── atomic_ops.cpp            # 原子操作
+├── struct_ops.cpp            # 结构体操作
+├── debug_ops.cpp             # 调试与 sanitizer 日志
+├── dist_ops.cpp              # 分布式通信
+├── simt_ops.cpp              # SIMT 算子
+├── reg_ops.cpp               # 寄存器级操作（Reg API）
+├── type_inference.cpp        # 共享类型推导工具
+└── op_common.h               # 共享参数校验工具
 ```
 
-`out_` 前缀表示**显式输出**约定：目标 tile 是算子的第一个参数，而不是返回值。
-
-## 组织原则
-
-### 按命名空间
-
-每个文件独占一个算子命名空间，命名空间就是算子名的前缀：
-
-| 命名空间    | 文件                              | 算子数 |
-|-------------|-----------------------------------|-------:|
-| `vf.`       | `vf_ops.cpp`                      |     83 |
-| `simt.`     | `simt_ops.cpp`                    |     30 |
-| `system.`   | `sync_ops/sync.cpp`               |     21 |
-| `block.`    | `block_ops/out_*.cpp`、`sort.cpp` |     66 |
-| （顶层）    | `block_ops/memory.cpp`            |     15 |
-| `debug.`    | `debug_ops.cpp`                   |      5 |
-| `ptr.`      | `ptr_ops.cpp`                     |      3 |
-| `struct.`   | `block_ops/struct_ops.cpp`        |      2 |
-
-### 按类别（在 `block_ops/` 内部）
-
-- `out_memory.cpp` —— 张量与 tile 之间的数据搬运
-- `out_elementwise.cpp` —— 逐元素算术、比较、选择、gather
-- `out_matmul.cpp` —— matmul 及其 accumulate / bias / mx 变体
-- `out_reduction.cpp` —— 行列归约，以及配套的 expand
-- `sort.cpp` —— 排序与直方图
-- `memory.cpp` —— block 作用域查询（`get_block_idx`、`get_block_num`）与 SPR 访问
-- `struct_ops.cpp` —— 结构体算子
+文件按功能分类，文件名不改变 IR 算子的命名空间或显式输出约定。
 
 ## 新增一个算子
 
 ### 1. 选择或新建类别文件
 
-按算子的命名空间和类别挑文件，或在 `block_ops/` 下新建一个。**新建文件不需要改构建脚本**：
+按功能选择已有文件，或在本目录新建同级文件。**新建文件不需要改构建脚本**：
 `framework/src/interface/CMakeLists.txt` 用 `file(GLOB ... ir/op/*.cpp ir/op/*/*.cpp)` 收集源文件，
 重跑 CMake 即可。
 
 ### 2. 用流式 API 注册算子
 
 ```cpp
-// 示例：在 block_ops/out_matmul.cpp 中
+// 示例：在 matmul_ops.cpp 中
 #include "ir/op_registry.h"
 #include "ir/type.h"
 #include "ir/type_inference.h"
@@ -130,15 +102,15 @@ REGISTER_OP("block.matmul_example")
 
 ## 这种结构的好处
 
-1. **模块化**：每个命名空间、每个类别独占一个文件
+1. **模块化**：相关算子集中在同一类别文件
 2. **可维护**：便于定位和修改特定算子
 3. **可扩展**：新增算子不会让已有文件膨胀
 4. **构建性能**：改动一个类别不会触发其他类别重新编译
-5. **组织清晰**：算子该放哪个文件，由它的名字直接决定
+5. **组织清晰**：按算子职责定位文件
 
 ## 现有算子
 
-共 225 个算子。下面按文件列出代表性的一批，完整清单请看对应文件。
+以下列出代表性算子，完整清单请看对应源码。
 
 ### 指针与张量视图（`ptr_ops.cpp`）
 
@@ -146,31 +118,18 @@ REGISTER_OP("block.matmul_example")
 - `ptr.make_tensor` —— 基于指针或已有张量构造张量视图
 - `ptr.addptr` —— 按元素语义偏移裸指针
 
-### Block 算子
+### Block 及相关算子
 
-Block 算子面向硬件优化的 block 级编程，作用于 tile，并遵循**显式输出**约定：目标 tile 是第一个参数。
+- **Tile 管理**（`tile_ops.cpp`）：`block.make_mutex_tile`、`block.subview`、`block.set_validshape`
+- **数据搬运**（`memory_ops.cpp`）：`block.load`、`block.store`、`block.move`、`block.insert`
+- **逐元素与广播**（`elementwise_ops.cpp`）：`block.add`、`block.sel`、`block.row_expand`
+- **矩阵计算**（`matmul_ops.cpp`）：`block.matmul`、`block.matmul_acc`、`block.matmul_mx`
+- **归约**（`reduction_ops.cpp`）：`block.row_sum`、`block.col_max`
+- **向量索引与排序**（`vector_ops.cpp`）：`block.gather`、`block.sort32`、`block.histogram`
+- **原子操作**（`atomic_ops.cpp`）：`block.atomic_rmw`、`block.atomic_cas`
+- **结构体**（`struct_ops.cpp`）：`struct.create`、`struct.set`
 
-- **block 作用域查询与 SPR**（`block_ops/memory.cpp`，无命名空间前缀）：
-  `get_block_idx`、`get_block_num`、`get_subblock_idx`、`get_subblock_num`、`get_spr`、
-  `get_cycle`、`set_saturation_flag`
-- **数据搬运**（`block_ops/out_memory.cpp`）：
-  `block.load`、`block.store`、`block.move`、`block.move_fp`、`block.insert`、`block.ub_copy`
-- **逐元素与 gather**（`block_ops/out_elementwise.cpp`）：
-  `block.add`、`block.sub`、`block.mul`、`block.div`（tile-tile）；
-  `block.adds`、`block.subs`、`block.muls`、`block.divs`（tile-scalar）；
-  `block.cmp`、`block.sel`、`block.gather`、`block.gatherb`、`block.gathermask`
-- **Matmul**（`block_ops/out_matmul.cpp`）：
-  `block.matmul`、`block.matmul_acc`、`block.matmul_mx`、`block.gemv`
-- **归约与 expand**（`block_ops/out_reduction.cpp`）：
-  `block.row_sum`、`block.row_max`、`block.row_min`、`block.col_sum`、`block.col_max`、
-  `block.col_min`、`block.row_reduce`、`block.col_reduce`、`block.row_expand`、
-  `block.col_expand`
-- **排序**（`block_ops/sort.cpp`）：
-  `block.sort32`、`block.mrgsort`、`block.mrgsort2`、`block.histogram`
-- **结构体**（`block_ops/struct_ops.cpp`）：
-  `struct.create`、`struct.set`
-
-### VF 算子（`vf_ops.cpp`）
+### 寄存器级操作（`reg_ops.cpp`）
 
 vector-function 算子，在 VF section 内发射。寄存器由赋值形式（`dst = vf.xxx(...)`）隐式声明。
 
@@ -187,7 +146,10 @@ vector-function 算子，在 VF section 内发射。寄存器由赋值形式（`
 - `simt.atomic_add`、`simt.atomic_cas` —— 原子操作
 - `simt.syncthreads`、`simt.threadfence` —— 同步
 
-### 同步（`sync_ops/sync.cpp`）
+### 系统控制（`system_ops.cpp`）
+
+- `get_block_idx`、`get_block_num`、`get_spr`、`get_cycle` —— 作用域和寄存器查询
+- `system.dcci`、`system.icache_preload` —— 缓存控制
 
 - `system.sync_src_dyn`、`system.sync_dst_dyn` —— pipe 事件的 set / wait
 - `system.bar_m`、`system.bar_mte1`、`system.bar_mte2`、`system.bar_mte3`、`system.bar_all` —— 屏障

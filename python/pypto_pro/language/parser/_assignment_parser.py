@@ -345,7 +345,7 @@ class AssignmentParserMixin:
                 parser_retry=True,
             )
         index_expr = self._parse_scalar_subscript_index(container_expr, target.slice, span)
-        from pypto_pro.ir.op.block_ops import _ir_setval
+        from pypto_pro.ir.op.memory_ops import _ir_setval
         setval_call = _ir_setval(container_expr, index_expr, value_expr, span=span)
         self.builder.emit(ir.AssignStmt([], setval_call, span))
         self._record_op_access("setval", [(0, None, container_expr)], (), span)

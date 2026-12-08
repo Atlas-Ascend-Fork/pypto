@@ -10,7 +10,7 @@
 
 /*!
  * \file test_sync_ops.cpp
- * \brief Coverage tests for sync_ops/sync.cpp type deduction
+ * \brief Coverage tests for system_ops.cpp type deduction
  */
 
 #include "gtest/gtest.h"

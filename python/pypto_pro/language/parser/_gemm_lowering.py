@@ -22,7 +22,8 @@ from pypto.pypto_impl import ir
 
 from ..._errors import current_span
 from ...ir._utils import require_const_bool, require_const_int
-from ...ir.op.block_ops import _check_tile_memory_space, _tile_layout
+from ...ir.op.matmul_ops import _check_tile_memory_space
+from ...ir.op.tile_ops import _tile_layout
 from ._argument_checker import declared_api
 from .diagnostics import InvalidArgument, InvalidType, InvalidVal, NotSupported
 

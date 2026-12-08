@@ -10,7 +10,7 @@
 
 /*!
  * \file test_vf_ops.cpp
- * \brief Coverage tests for vf_ops.cpp type deduction
+ * \brief Coverage tests for reg_ops.cpp type deduction
  */
 
 #include "gtest/gtest.h"

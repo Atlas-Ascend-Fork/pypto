@@ -33,7 +33,7 @@ from pypto_pro._errors import (
     InvalidType,
     OutOfRange,
 )
-from pypto_pro.ir.op.block_ops import make_mutex_tile_expr, tile_slot_size
+from pypto_pro.ir.op.tile_ops import make_mutex_tile_expr, tile_slot_size
 import pypto_pro.language as pl
 import pytest
 

@@ -75,7 +75,8 @@
       "links": ["layout", "alignment", "precision", "datatype", "arch", "stride", "debug_obs"],
       "why": "位宽决定 C0 = 256 / bit 与分形内框，联动 layout、对齐、sub-byte packed 末轴换算（entry_params）以及 dump_data 4-bit 禁用名单",
       "code_entries": [
-        "python/pypto_pro/ir/op/block_ops.py (_validate_transfer_offset_alignment / _check_mx_plane_slots)",
+        "python/pypto_pro/ir/op/memory_ops.py (_validate_transfer_offset_alignment)",
+        "python/pypto_pro/language/parser/_call_parser.py (_check_mx_plane_slots)",
         "python/pypto_pro/runtime/entry_params.py (_pack_factor)",
         "python/pypto_pro/ir/op/debug_ops.py (_UNSUPPORTED_DUMP_DTYPES)"
       ],
@@ -92,7 +93,7 @@
       "links": ["dtype_bitwidth", "memory", "codegen", "alignment", "tile_alias"],
       "why": "dtype 与 MemorySpace 决定布局和分形档位（普通 512B / Acc 1024B / MX scale 32B）。Tile 列数与 order 共同影响 GM 搬运布局。",
       "code_entries": [
-        "python/pypto_pro/ir/op/block_ops.py (_apply_default_layout / _validate_tile_layout_alignments)",
+        "python/pypto_pro/ir/op/tile_ops.py (_apply_default_layout / _validate_tile_layout_alignments)",
         "framework/src/interface/pypto_pro/codegen/cce/type_converter.cpp"
       ],
       "pitfalls": [
@@ -108,7 +109,7 @@
       "links": ["dtype_bitwidth", "layout", "memory", "sanitizer", "index", "dist"],
       "why": "片上空间字节对齐各异（Vec/Mat 32B、Acc/Bias 64B、Scaling 128B、Left/Right 512B、DDR 无限制），传输 offset 与 L1 切片按分形/c0 对齐，dist buffer 需 64B 对齐",
       "code_entries": [
-        "python/pypto_pro/ir/op/block_ops.py (_validate_offset_alignment / _validate_transfer_offset_alignment)",
+        "python/pypto_pro/ir/op/memory_ops.py (_validate_offset_alignment / _validate_transfer_offset_alignment)",
         "python/pypto_pro/ir/op/dist_ops.py",
         "python/pypto_pro/runtime/sanitizer_replay.py"
       ],
@@ -126,7 +127,8 @@
       "why": "Tile 属于固定片上地址原地修改（非 SSA），MemorySpace 决定容量、对齐、合法搬运/后处理路径（如 relu_pre_mode 限 Acc）、同步冲突、别名与 dump_data 特殊缓冲兼容",
       "code_entries": [
         "framework/include/ir/memory_space.h",
-        "python/pypto_pro/ir/op/block_ops.py",
+        "python/pypto_pro/ir/op/tile_ops.py",
+        "python/pypto_pro/ir/op/memory_ops.py",
         "framework/src/interface/ir/transforms/auto_mutex_id_manager.cpp"
       ],
       "pitfalls": [
@@ -142,7 +144,7 @@
       "links": ["memory", "control_flow", "simt_vf", "index", "sanitizer", "pipeline", "tile_alias", "codegen"],
       "why": "核内片上 Tile 的有效窗口元数据（与 Host Launch/控核无直接代码耦合）；直接驱动运行时 GetValidRow()/GetValidCol()、VF 尾 mask、sanitizer 越界校验、pipeline 描述符识别与 reinterpret 隔离",
       "code_entries": [
-        "python/pypto_pro/ir/op/block_ops.py (_validate_validshape_bounds / set_validshape)",
+        "python/pypto_pro/ir/op/tile_ops.py (_validate_validshape_bounds / set_validshape)",
         "framework/src/interface/pypto_pro/codegen/cce/type_converter.cpp",
         "python/pypto_pro/runtime/sanitizer_replay.py",
         "python/pypto_pro/runtime/pipeline/_cross_core_scanner.py (_DESCRIPTOR_ONLY_OPS)"
@@ -179,7 +181,7 @@
       "why": "静态下标越界与单位混用（tile_offsets 按块号 vs offsets 按元素）须在编译期拦截，动态访存/原子下标越界与 offset+valid_shape 联合越界由 sanitizer 检测",
       "code_entries": [
         "python/pypto_pro/language/parser/_expression_parser.py",
-        "python/pypto_pro/ir/op/block_ops.py",
+        "python/pypto_pro/ir/op/memory_ops.py",
         "framework/src/interface/ir/transforms/sanitizer_pass.cpp"
       ],
       "pitfalls": [
@@ -230,7 +232,7 @@
       "links": ["memory", "auto_mutex", "control_flow", "layout", "pipeline", "valid_shape", "sanitizer", "codegen"],
       "why": "reinterpret、地址包含子块与 TileGroup 共享物理片上存储和轮转槽位，直接耦合 auto_mutex、sanitizer 地址配对、pipeline 描述符识别、codegen 同址 TASSIGN 及 valid_shape 不继承规则",
       "code_entries": [
-        "python/pypto_pro/ir/op/block_ops.py (reinterpret / make_tile_group)",
+        "python/pypto_pro/ir/op/tile_ops.py (reinterpret / make_tile_group)",
         "framework/src/interface/ir/transforms/auto_mutex_id_manager.cpp",
         "framework/src/interface/ir/transforms/insert_sync.cpp",
         "framework/src/interface/ir/transforms/sanitizer_pass.cpp"
@@ -385,7 +387,7 @@
       "why": "包含 SIMD Reg VF、SIMD Tile VF（按需经 jit.py 调用 PGOVFRun 插件）、SIMT VF 及各自 Callee；采用 SSA 表达，SIMT 入口须指定 max_threads 而直接调用的 SIMT helper 须省略，并耦合独立后端发射、insert_sync 与 sanitizer 插桩",
       "code_entries": [
         "python/pypto_pro/language/_vf_api.py / _simt_api.py",
-        "python/pypto_pro/ir/op/vf_ops.py / simt_ops.py",
+        "python/pypto_pro/ir/op/reg_ops.py / simt_ops.py",
         "framework/src/interface/pypto_pro/backend/backend_cce_vf_ops.cpp / backend_cce_simt_ops.cpp",
         "python/pypto_pro/runtime/jit.py (PGOVFRun)",
         "python/src/bindings/ir/pass.cpp (GetPGOVFPlugin)",

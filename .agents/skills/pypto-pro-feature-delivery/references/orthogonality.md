@@ -86,7 +86,7 @@
 ### ORTH-17 内存层级、容量与别名
 
 - **判定问题**：涉及哪些 MemorySpace（`Vec`/`Mat`/`Acc`/`Left`/`Right`/`Bias`/`Scaling`/`FB`/`DDR`）？容量、原地写、`reinterpret`、`TileGroup` 轮转与地址包含（`04a88a364`）是否安全？
-- **检查方法**：核对 `framework/include/ir/memory_space.h`、`ir/op/block_ops.py`（`make_tile`/`make_tile_group`/`reinterpret`）与 `auto_mutex_id_manager.cpp`；确认多列 `mutex_ids` 继承、footprint 不越界、后处理参数与源空间绑定（如 `relu_pre_mode` 限 `Acc`，`PR !6651`）。
+- **检查方法**：核对 `framework/include/ir/memory_space.h`、`ir/op/tile_ops.py`（`make_tile`/`make_tile_group`/`reinterpret`）与 `auto_mutex_id_manager.cpp`；确认多列 `mutex_ids` 继承、footprint 不越界、后处理参数与源空间绑定（如 `relu_pre_mode` 限 `Acc`，`PR !6651`）。
 
 ### ORTH-18 layout / 分形 / ND-NZ / DN 推断
 
@@ -106,7 +106,7 @@
 ### ORTH-21 动态 shape、shape policy 与 valid_shape
 
 - **判定问题**：**Tensor 动态 shape**（`shape_policy.py` / `entry_params.py` 走 Host Launch ABI，含 `int64` 全链路与 sub-byte 打包换算）与 **Tile `valid_shape`**（核内片上有效窗口 `set_validshape` / `GetValidRow()/GetValidCol()`，不与 Launch/控核直接耦合，而是耦合 `memory`/`control_flow`/`simt_vf`/`sanitizer`/`pipeline`/`tile_alias`/`codegen`）是否分别处理正确？
-- **检查方法**：核对 `runtime/shape_policy.py`、`runtime/entry_params.py`（Tensor 动态维 Launch ABI）、`ir/op/block_ops.py`（静态 `valid_shape` 不可动态改，`PR !7545`）、单侧分支 `set_validshape` 运行时读取（`PR !5403`）、`pl.reinterpret` 不继承 `valid_shape` 以及 `sanitizer_replay.py` 越界校验。
+- **检查方法**：核对 `runtime/shape_policy.py`、`runtime/entry_params.py`（Tensor 动态维 Launch ABI）、`ir/op/tile_ops.py`（静态 `valid_shape` 不可动态改，`PR !7545`）、单侧分支 `set_validshape` 运行时读取（`PR !5403`）、`pl.reinterpret` 不继承 `valid_shape` 以及 `sanitizer_replay.py` 越界校验。
 
 ### ORTH-22 多核切分与 block_dim（控核）
 

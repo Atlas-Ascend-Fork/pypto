@@ -2149,7 +2149,7 @@ def make_tile_group(*, type: TileType, addrs: int | list,
 #
 # These declarations describe calls the parser intercepts by name. The runtime
 # objects they describe stay where they are -- ``pl.TileType`` is still the class
-# from ``ir/op/block_ops.py`` and ``pl.addptr`` still the builder -- so they are
+# from ``ir/op/tile_ops.py`` and ``pl.addptr`` still the builder -- so they are
 # deliberately absent from the re-exports in ``__init__.py``. What they add is a
 # user-facing signature for the argument gate to bind against, with the
 # framework-internal ``span`` parameter left out.

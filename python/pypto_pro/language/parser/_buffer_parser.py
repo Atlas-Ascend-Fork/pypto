@@ -29,11 +29,11 @@ from pypto_pro.ir._utils import (
     require_list,
 )
 from pypto_pro.ir.op._op_registry import op_impl
-from pypto_pro.ir.op.block_ops import TileType as _TileType
-from pypto_pro.ir.op.block_ops import _ir_reinterpret
-from pypto_pro.ir.op.block_ops import make_mutex_tile_expr as _make_mutex_tile_expr
-from pypto_pro.ir.op.block_ops import tile_slot_size as _tile_slot_size
 from pypto_pro.ir.op.system_ops import MAX_MUTEX_ID
+from pypto_pro.ir.op.tile_ops import TileType as _TileType
+from pypto_pro.ir.op.tile_ops import _ir_reinterpret
+from pypto_pro.ir.op.tile_ops import make_mutex_tile_expr as _make_mutex_tile_expr
+from pypto_pro.ir.op.tile_ops import tile_slot_size as _tile_slot_size
 
 from ..._errors import (
     InvalidArgument,

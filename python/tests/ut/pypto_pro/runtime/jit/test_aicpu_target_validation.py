@@ -507,7 +507,7 @@ def test_validate_target_ops_rejects_foreign_target():
 def test_validate_target_ops_rejects_mat_tile_getval():
     # Mat-memory tile scalar access falls to the unclassified CV default:
     # the AI cores keep it, the Aicpu target rejects it.
-    from pypto_pro.ir.op.block_ops import make_mutex_tile_expr
+    from pypto_pro.ir.op.tile_ops import make_mutex_tile_expr
 
     span = ir.Span.unknown()
     tile_expr = make_mutex_tile_expr([16, 16], ir.DataType.FP32, ir.MemorySpace.Mat, addr=0, mutex_ids=[0])
@@ -524,7 +524,7 @@ def test_validate_target_ops_rejects_mat_tile_getval():
 
 
 def test_validate_target_ops_rejects_tile_backed_getval():
-    from pypto_pro.ir.op.block_ops import make_mutex_tile_expr
+    from pypto_pro.ir.op.tile_ops import make_mutex_tile_expr
 
     span = ir.Span.unknown()
     tile_expr = make_mutex_tile_expr([16, 16], ir.DataType.FP32, ir.MemorySpace.Vec, addr=0, mutex_ids=[0])

@@ -3,7 +3,8 @@
 """Mutex counts belong to tile value types, independently of candidate IDs."""
 
 from pypto_pro import ir
-from pypto_pro.ir.op.block_ops import _ir_matmul_acc, _ir_reinterpret, make_mutex_tile_expr
+from pypto_pro.ir.op.matmul_ops import _ir_matmul_acc
+from pypto_pro.ir.op.tile_ops import _ir_reinterpret, make_mutex_tile_expr
 import pytest
 
 

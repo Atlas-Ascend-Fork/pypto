@@ -45,7 +45,8 @@ def _mat(shape, layout=pl.NZ, dtype=pl.DT_FP16):
 @pytest.mark.parametrize("transposed", [False, True])
 def test_load_records_order_orientation_in_ir(axes, transposed):
     from pypto_pro import ir
-    from pypto_pro.ir.op.block_ops import _ir_load, make_mutex_tile_expr
+    from pypto_pro.ir.op.memory_ops import _ir_load
+    from pypto_pro.ir.op.tile_ops import make_mutex_tile_expr
 
     order = axes[::-1] if transposed else axes
     shape = [D, M] if transposed else [M, D]
@@ -303,7 +304,8 @@ def test_merged_order_rejected_for_load_tile():
 @pytest.mark.parametrize("order", [[], [0], [1], [4], [1, 2, 3, 4]])
 def test_load_rejects_wrong_order_rank(order):
     from pypto_pro import ir
-    from pypto_pro.ir.op.block_ops import _ir_load, make_mutex_tile_expr
+    from pypto_pro.ir.op.memory_ops import _ir_load
+    from pypto_pro.ir.op.tile_ops import make_mutex_tile_expr
 
     tile = make_mutex_tile_expr([M, D], pl.DT_FP16, pl.MemorySpace.Mat, addr=0, layout=pl.NZ)
     tensor = ir.Var("x", ir.TensorType([B, S, N, G, D], pl.DT_FP16), ir.Span.unknown())
@@ -314,7 +316,8 @@ def test_load_rejects_wrong_order_rank(order):
 @pytest.mark.parametrize("order", [[-1, 4], [1, 5]])
 def test_load_rejects_out_of_range_order(order):
     from pypto_pro import ir
-    from pypto_pro.ir.op.block_ops import _ir_load, make_mutex_tile_expr
+    from pypto_pro.ir.op.memory_ops import _ir_load
+    from pypto_pro.ir.op.tile_ops import make_mutex_tile_expr
 
     tile = make_mutex_tile_expr([1, D], pl.DT_FP16, pl.MemorySpace.Vec, addr=0)
     tensor = ir.Var("x", ir.TensorType([B, S, N, G, D], pl.DT_FP16), ir.Span.unknown())
@@ -328,8 +331,8 @@ def test_load_rejects_out_of_range_order(order):
 def test_transfer_rejects_single_axis_order(op_name, shape, order):
     """Rank-1 handling must not bypass explicit-order validation for any transfer API."""
     from pypto_pro import ir
-    from pypto_pro.ir.op import block_ops
-    from pypto_pro.ir.op.block_ops import make_mutex_tile_expr
+    from pypto_pro.ir.op import memory_ops
+    from pypto_pro.ir.op.tile_ops import make_mutex_tile_expr
 
     tile = make_mutex_tile_expr([1, D], pl.DT_FP16, pl.MemorySpace.Vec, addr=0)
     tensor = ir.Var("x", ir.TensorType(shape, pl.DT_FP16), ir.Span.unknown())
@@ -337,25 +340,26 @@ def test_transfer_rejects_single_axis_order(op_name, shape, order):
     error = InvalidArgument if len(shape) == 1 else InvalidShape
     message = "order is not supported for rank-1" if len(shape) == 1 else "order must name 2 axes.*omit order"
     with pytest.raises(error, match=message):
-        getattr(block_ops, "_ir_" + op_name)(*operands, [0] * len(shape), order=order)
+        getattr(memory_ops, "_ir_" + op_name)(*operands, [0] * len(shape), order=order)
 
 
 @pytest.mark.parametrize("op_name", ["store", "store_tile"])
 def test_store_rejects_merged_order(op_name):
     from pypto_pro import ir
-    from pypto_pro.ir.op import block_ops
-    from pypto_pro.ir.op.block_ops import make_mutex_tile_expr
+    from pypto_pro.ir.op import memory_ops
+    from pypto_pro.ir.op.tile_ops import make_mutex_tile_expr
 
     tile = make_mutex_tile_expr([M, D], pl.DT_FP16, pl.MemorySpace.Vec, addr=0)
     tensor = ir.Var("x", ir.TensorType([B, S, N, G, D], pl.DT_FP16), ir.Span.unknown())
     with pytest.raises(InvalidShape, match="order.*axes"):
-        getattr(block_ops, "_ir_" + op_name)(tensor, tile, [0] * 5, order=[1, 3, 4])
+        getattr(memory_ops, "_ir_" + op_name)(tensor, tile, [0] * 5, order=[1, 3, 4])
 
 
 @pytest.mark.parametrize("offset", [1, "dynamic"])
 def test_merged_load_rejects_nonzero_inner_offset(offset):
     from pypto_pro import ir
-    from pypto_pro.ir.op.block_ops import _ir_load, make_mutex_tile_expr
+    from pypto_pro.ir.op.memory_ops import _ir_load
+    from pypto_pro.ir.op.tile_ops import make_mutex_tile_expr
 
     tile = make_mutex_tile_expr([M, D], pl.DT_FP16, pl.MemorySpace.Mat, addr=0, layout=pl.NZ)
     tensor = ir.Var("x", ir.TensorType([B, S, N, G, D], pl.DT_FP16), ir.Span.unknown())
@@ -368,7 +372,8 @@ def test_merged_load_rejects_nonzero_inner_offset(offset):
 @pytest.mark.parametrize("dtype", [pl.DT_INT64, pl.DT_FP4E2M1, pl.DT_FP4E1M2])
 def test_merged_load_rejects_unsupported_element_width(dtype):
     from pypto_pro import ir
-    from pypto_pro.ir.op.block_ops import _ir_load, make_mutex_tile_expr
+    from pypto_pro.ir.op.memory_ops import _ir_load
+    from pypto_pro.ir.op.tile_ops import make_mutex_tile_expr
 
     tile = make_mutex_tile_expr([M, D], dtype, pl.MemorySpace.Mat, addr=0, layout=pl.NZ)
     tensor = ir.Var("x", ir.TensorType([B, S, N, G, D], dtype), ir.Span.unknown())
@@ -378,7 +383,8 @@ def test_merged_load_rejects_unsupported_element_width(dtype):
 
 def test_merged_load_rejects_dtype_mismatch():
     from pypto_pro import ir
-    from pypto_pro.ir.op.block_ops import _ir_load, make_mutex_tile_expr
+    from pypto_pro.ir.op.memory_ops import _ir_load
+    from pypto_pro.ir.op.tile_ops import make_mutex_tile_expr
 
     tile = make_mutex_tile_expr([M, D], pl.DT_BF16, pl.MemorySpace.Mat, addr=0, layout=pl.NZ)
     tensor = ir.Var("x", ir.TensorType([B, S, N, G, D], pl.DT_FP16), ir.Span.unknown())
@@ -388,7 +394,8 @@ def test_merged_load_rejects_dtype_mismatch():
 
 def test_merged_load_rejects_strided_columns():
     from pypto_pro import ir
-    from pypto_pro.ir.op.block_ops import _ir_load, make_mutex_tile_expr
+    from pypto_pro.ir.op.memory_ops import _ir_load
+    from pypto_pro.ir.op.tile_ops import make_mutex_tile_expr
 
     tile = make_mutex_tile_expr([M, D], pl.DT_FP16, pl.MemorySpace.Mat, addr=0, layout=pl.NZ)
     stride = [ir.ConstInt(v, pl.DT_INT64, ir.Span.unknown()) for v in [98304, 1536, 512, 256, 2]]
@@ -402,7 +409,7 @@ def test_merged_load_rejects_strided_columns():
                                                      (32, 1024, "512-byte fractal")])
 def test_merged_load_rejects_unrepresentable_destination(rows, fractal, message):
     from pypto_pro import ir
-    from pypto_pro.ir.op.block_ops import _ir_load
+    from pypto_pro.ir.op.memory_ops import _ir_load
 
     # Build the IR type directly: allocation capacity checks must not mask the DMA limit.
     span = ir.Span.unknown()

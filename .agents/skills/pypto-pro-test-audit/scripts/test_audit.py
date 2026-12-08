@@ -71,11 +71,12 @@ class ScanTestCoverageTests(unittest.TestCase):
     def test_prod_change_without_tests_triggers_pta001_and_pta002(self):
         write_rel(
             self.repo,
-            "python/pypto_pro/ir/op/block_ops.py",
+            "python/pypto_pro/ir/op/memory_ops.py",
             "@op_impl('foo')\ndef _build_foo(x):\n    raise InvalidVal('bad')\n",
         )
         res, data = self.run_scan(["--diff"])
         self.assertEqual(res.returncode, 1)
+        self.assertLessEqual({"memory", "layout", "alignment", "valid_shape"}, set(data["seed_features"]))
         rules = {f["rule_id"] for f in data["findings"]}
         self.assertIn("PTA-001", rules)
         self.assertIn("PTA-002", rules)
@@ -84,7 +85,7 @@ class ScanTestCoverageTests(unittest.TestCase):
     def test_broad_exception_and_missing_match_and_no_positive_pair(self):
         write_rel(
             self.repo,
-            "python/pypto_pro/ir/op/block_ops.py",
+            "python/pypto_pro/ir/op/tile_ops.py",
             "@op_impl('foo')\ndef _build_foo(x):\n    raise InvalidVal('bad')\n",
         )
         write_rel(
@@ -100,6 +101,7 @@ class ScanTestCoverageTests(unittest.TestCase):
         )
         res, data = self.run_scan(["--diff"])
         self.assertEqual(res.returncode, 1)
+        self.assertLessEqual({"memory", "layout", "alignment", "valid_shape"}, set(data["seed_features"]))
         rules = {f["rule_id"] for f in data["findings"]}
         self.assertIn("PTA-002", rules)
         self.assertIn("PTA-003", rules)
@@ -126,7 +128,7 @@ class ScanTestCoverageTests(unittest.TestCase):
     def test_precision_antipatterns_trigger_pta005(self):
         write_rel(
             self.repo,
-            "python/pypto_pro/ir/op/vf_ops.py",
+            "python/pypto_pro/ir/op/reg_ops.py",
             "def _build_vf_cast():\n    pass\n",
         )
         write_rel(
@@ -166,7 +168,7 @@ class ScanTestCoverageTests(unittest.TestCase):
     def test_commented_assert_and_unexplained_skip_trigger_pta007(self):
         write_rel(
             self.repo,
-            "python/pypto_pro/ir/op/block_ops.py",
+            "python/pypto_pro/ir/op/memory_ops.py",
             "def helper():\n    pass\n",
         )
         write_rel(
@@ -208,7 +210,7 @@ class ScanTestCoverageTests(unittest.TestCase):
     def test_clean_well_tested_change_passes_exit_zero(self):
         write_rel(
             self.repo,
-            "python/pypto_pro/ir/op/block_ops.py",
+            "python/pypto_pro/ir/op/tile_ops.py",
             "@op_impl('foo')\ndef _build_foo(x):\n    raise InvalidVal('expected positive, got 0')\n",
         )
         write_rel(

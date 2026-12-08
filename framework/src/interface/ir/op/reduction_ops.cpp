@@ -9,11 +9,10 @@
  */
 
 /**
- * @file block_ops/out_reduction.cpp
- * \brief Block reduction and broadcast operations with explicit output tiles.
+ * @file reduction_ops.cpp
+ * \brief Block reduction operations with explicit output tiles.
  *
  * Reduction ops: row_sum, row_max, row_min  (out, tile, tmp)
- * Broadcast ops: row_expand, col_expand, row_expand_*, col_expand_*
  */
 
 #include <any>
@@ -214,104 +213,6 @@ REGISTER_BLOCK_REDUCE_IDX(col, argmax, "argmax: out[0,j] = argmax_i(tile[i,j])")
 REGISTER_BLOCK_REDUCE_IDX(col, argmin, "argmin: out[0,j] = argmin_i(tile[i,j])");
 
 #undef REGISTER_BLOCK_REDUCE_IDX
-
-// ---------------------------------------------------------------------------
-// Broadcast / expansion operations
-// ---------------------------------------------------------------------------
-
-// row_expand (out, src): unary broadcast.
-REGISTER_OP("block.row_expand")
-    .set_op_category("BlockOp")
-    .set_description("Block explicit-output row broadcast: out[i,j] = src[i,0] for all j")
-    .add_argument("out", "Pre-allocated output tile [M,N] (TileType)")
-    .add_argument("src", "Source tile [M,1] (TileType)")
-    .f_deduce_type([]([[maybe_unused]] const std::vector<ExprPtr>& args,
-                      [[maybe_unused]] const std::vector<std::pair<std::string, std::any>>& kwargs) {
-        return DeduceBlockOutType(args, kwargs, "block.row_expand", 2);
-    });
-
-// col_expand (out, col_vec): unary broadcast.
-REGISTER_OP("block.col_expand")
-    .set_op_category("BlockOp")
-    .set_description("Block explicit-output column broadcast: out[i,j] = col_vec[0,j] for all i")
-    .add_argument("out", "Pre-allocated output tile [M,N] (TileType)")
-    .add_argument("col_vec", "Source column vector [1,N] (TileType)")
-    .f_deduce_type([]([[maybe_unused]] const std::vector<ExprPtr>& args,
-                      [[maybe_unused]] const std::vector<std::pair<std::string, std::any>>& kwargs) {
-        return DeduceBlockOutType(args, kwargs, "block.col_expand", 2);
-    });
-
-// row_expand_* (out, tile, row_vec): binary broadcast-arithmetic.
-#define REGISTER_BLOCK_OUT_ROW_EXPAND(opSuffix, description)                                              \
-    REGISTER_OP("block.row_expand_" #opSuffix)                                                            \
-        .set_op_category("BlockOp")                                                                       \
-        .set_description("Block explicit-output row broadcast " description)                              \
-        .add_argument("out", "Pre-allocated output tile [M,N] (TileType)")                                \
-        .add_argument("tile", "Input tile [M,N] (TileType)")                                              \
-        .add_argument("row_vec", "Row vector [M,1] (TileType)")                                           \
-        .f_deduce_type([]([[maybe_unused]] const std::vector<ExprPtr>& args,                              \
-                          [[maybe_unused]] const std::vector<std::pair<std::string, std::any>>& kwargs) { \
-            return DeduceBlockOutType(args, kwargs, "block.row_expand_" #opSuffix, 3);                    \
-        })
-
-REGISTER_BLOCK_OUT_ROW_EXPAND(add, "add: out = tile + broadcast(row_vec)");
-REGISTER_BLOCK_OUT_ROW_EXPAND(sub, "sub: out = tile - broadcast(row_vec)");
-REGISTER_BLOCK_OUT_ROW_EXPAND(mul, "mul: out = tile * broadcast(row_vec)");
-REGISTER_BLOCK_OUT_ROW_EXPAND(div, "div: out = tile / broadcast(row_vec)");
-REGISTER_BLOCK_OUT_ROW_EXPAND(max, "max: out = max(tile, broadcast(row_vec))");
-REGISTER_BLOCK_OUT_ROW_EXPAND(min, "min: out = min(tile, broadcast(row_vec))");
-REGISTER_BLOCK_OUT_ROW_EXPAND(expdif, "expdif: out = exp(tile - broadcast(row_vec))");
-
-#undef REGISTER_BLOCK_OUT_ROW_EXPAND
-
-// row_expand_binop (out, tile, row_vec) + op_type kwarg: generic binary broadcast.
-REGISTER_OP("block.row_expand_binop")
-    .set_op_category("BlockOp")
-    .set_description("Block explicit-output row broadcast with parameterized binary op")
-    .add_argument("out", "Pre-allocated output tile [M,N] (TileType)")
-    .add_argument("tile", "Input tile [M,N] (TileType)")
-    .add_argument("row_vec", "Row vector [M,1] (TileType)")
-    .f_deduce_type([]([[maybe_unused]] const std::vector<ExprPtr>& args,
-                      [[maybe_unused]] const std::vector<std::pair<std::string, std::any>>& kwargs) {
-        return DeduceBlockOutType(args, kwargs, "block.row_expand_binop", 3);
-    });
-
-// col_expand_* (out, tile, col_vec): binary broadcast-arithmetic.
-#define REGISTER_BLOCK_OUT_COL_EXPAND(opSuffix, description)                                              \
-    REGISTER_OP("block.col_expand_" #opSuffix)                                                            \
-        .set_op_category("BlockOp")                                                                       \
-        .set_description("Block explicit-output column broadcast " description)                           \
-        .add_argument("out", "Pre-allocated output tile [M,N] (TileType)")                                \
-        .add_argument("tile", "Input tile [M,N] (TileType)")                                              \
-        .add_argument("col_vec", "Column vector [1,N] (TileType)")                                        \
-        .f_deduce_type([]([[maybe_unused]] const std::vector<ExprPtr>& args,                              \
-                          [[maybe_unused]] const std::vector<std::pair<std::string, std::any>>& kwargs) { \
-            return DeduceBlockOutType(args, kwargs, "block.col_expand_" #opSuffix, 3);                    \
-        })
-
-REGISTER_BLOCK_OUT_COL_EXPAND(add, "add: out = tile + broadcast(col_vec)");
-REGISTER_BLOCK_OUT_COL_EXPAND(mul, "mul: out = tile * broadcast(col_vec)");
-REGISTER_BLOCK_OUT_COL_EXPAND(div, "div: out = tile / broadcast(col_vec)");
-REGISTER_BLOCK_OUT_COL_EXPAND(sub, "sub: out = tile - broadcast(col_vec)");
-REGISTER_BLOCK_OUT_COL_EXPAND(max, "max: out = max(tile, broadcast(col_vec))");
-REGISTER_BLOCK_OUT_COL_EXPAND(min, "min: out = min(tile, broadcast(col_vec))");
-REGISTER_BLOCK_OUT_COL_EXPAND(expdif, "expdif: out = exp(tile - broadcast(col_vec))");
-
-#undef REGISTER_BLOCK_OUT_COL_EXPAND
-
-// col_expand_binop (out, tile, col_vec) + op_type kwarg: generic binary broadcast.
-REGISTER_OP("block.col_expand_binop")
-    .set_op_category("BlockOp")
-    .set_description("Block explicit-output column broadcast with parameterized binary op")
-    .add_argument("out", "Pre-allocated output tile [M,N] (TileType)")
-    .add_argument("tile", "Input tile [M,N] (TileType)")
-    .add_argument("col_vec", "Column vector [1,N] (TileType)")
-    .f_deduce_type([]([[maybe_unused]] const std::vector<ExprPtr>& args,
-                      [[maybe_unused]] const std::vector<std::pair<std::string, std::any>>& kwargs) {
-        return DeduceBlockOutType(args, kwargs, "block.col_expand_binop", 3);
-    });
-
-#undef REGISTER_BLOCK_OUT_COL_EXPAND
 
 } // namespace ir
 } // namespace pypto

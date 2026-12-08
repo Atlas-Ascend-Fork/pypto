@@ -17,23 +17,31 @@ This module organizes IR operations by category.
 
 __all__ = [
     "atomic",
-    "block",
     "debug",
     "dist",
-    "system",
     "ptr",
     "scalar",
     "simt",
+    "system",
     "vf",
 ]
 
 
 from . import atomic_ops as atomic
-from . import block_ops as block
 from . import debug_ops as debug
 from . import dist_ops as dist
+
+# Load the split implementations so their parser decorators register the builders.
+from . import (  # noqa: F401
+    elementwise_ops,
+    matmul_ops,
+    memory_ops,
+    reduction_ops,
+    tile_ops,
+    vector_ops,
+)
 from . import ptr_ops as ptr
+from . import reg_ops as vf
 from . import scalar_ops as scalar
 from . import simt_ops as simt
 from . import system_ops as system
-from . import vf_ops as vf

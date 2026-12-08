@@ -17,6 +17,8 @@ System operations handle hardware synchronization primitives:
 
 from __future__ import annotations
 
+from typing import Any
+
 from pypto.pypto_impl import ir as _ir_core
 from pypto.pypto_impl.ir import (
     CacheLine,
@@ -36,6 +38,7 @@ from .._utils import (
     _get_span_or_capture,
     _is_int,
     _normalize_expr,
+    _span,
     require_const_bool,
     require_const_int,
     require_enum,
@@ -572,26 +575,6 @@ def mutex_unlock(
     )
 
 
-def set_mm_layout_transform(*, enabled: bool, span: Span | None = None) -> Call:
-    """Set matmul layout transform mode for fixpipe drain direction.
-
-    When enabled, fixpipe drains L0C in N-direction (column-first) instead of
-    M-direction (row-first). This allows cube and fixpipe to access L0C along
-    orthogonal axes within the same slot, eliminating RAW hazards and enabling
-    single-buffer L0C with K-accumulation.
-
-    Args:
-        enabled: True to enable N-direction drain, False to restore M-direction.
-        span: Optional source span (auto-captured when omitted).
-
-    Returns:
-        Call expression for system.set_mm_layout_transform.
-    """
-    actual_span = _get_span_or_capture(span)
-    kwargs = {"enabled": int(enabled)}
-    return _ir_core.create_op_call("system.set_mm_layout_transform", [], kwargs, actual_span)
-
-
 # ---------------------------------------------------------------------------
 # Value-facing implementations
 # ---------------------------------------------------------------------------
@@ -647,12 +630,6 @@ def _build_system_set_next_task_start(self, *, force: Expr | None = None, span: 
     return set_next_task_start(force=force, span=span)
 
 
-@op_impl("system.set_mm_layout_transform")
-def _build_system_set_mm_layout_transform(self, *, enabled, span: Span):
-    enabled = require_const_bool(enabled, subject="enabled")
-    return set_mm_layout_transform(enabled=enabled, span=span)
-
-
 @op_impl("get_block_idx")
 def _build_get_block_idx(self, *, span: Span | None = None):
     return _ir_core.create_op_call("get_block_idx", [], {}, span)
@@ -681,6 +658,62 @@ def _build_get_spr(self, *, span: Span | None = None):
 @op_impl("get_cycle")
 def _build_get_cycle(self, *, span: Span | None = None):
     return _ir_core.create_op_call("get_cycle", [], {}, span)
+
+
+@op_impl("set_ctrl_spr")
+def _ir_set_ctrl_spr(self, start_bit: Expr, end_bit: Expr, value: Expr, *, span: Span | None = None) -> Expr:
+    actual_span = span or Span.unknown()
+    args = [start_bit, end_bit, value]
+    return _ir_core.create_op_call("set_ctrl_spr", args, {}, actual_span)
+
+
+@op_impl("get_ctrl_spr")
+def _ir_get_ctrl_spr(self, start_bit: Expr, end_bit: Expr, *, span: Span | None = None) -> Expr:
+    actual_span = span or Span.unknown()
+    args = [start_bit, end_bit]
+    return _ir_core.create_op_call("get_ctrl_spr", args, {}, actual_span)
+
+
+@op_impl("reset_ctrl_spr")
+def _ir_reset_ctrl_spr(self, start_bit: Expr, end_bit: Expr, *, span: Span | None = None) -> Expr:
+    actual_span = span or Span.unknown()
+    args = [start_bit, end_bit]
+    return _ir_core.create_op_call("reset_ctrl_spr", args, {}, actual_span)
+
+
+@op_impl("set_saturation_flag")
+def _ir_set_saturation_flag(self, mode: Any, enable: Any, *, span: Span | None = None) -> Expr:
+    actual_span = span or _span()
+    enable = require_const_bool(enable, subject="'enable'")
+    kwargs = {"mode": int(mode), "enable": enable}
+    return _ir_core.create_op_call("set_saturation_flag", [], kwargs, actual_span)
+
+
+@op_impl("get_saturation_flag")
+def _ir_get_saturation_flag(self, mode: Any, *, span: Span | None = None) -> Expr:
+    actual_span = span or _span()
+    kwargs = {"mode": int(mode)}
+    return _ir_core.create_op_call("get_saturation_flag", [], kwargs, actual_span)
+
+
+@op_impl("set_mask_count")
+def _ir_set_mask_count(self, *, span: Span | None = None) -> Expr:
+    return _ir_core.create_op_call("system.set_mask_count", [], {}, span or _span())
+
+
+@op_impl("set_mask_norm")
+def _ir_set_mask_norm(self, *, span: Span | None = None) -> Expr:
+    return _ir_core.create_op_call("system.set_mask_norm", [], {}, span or _span())
+
+
+@op_impl("set_vec_mask")
+def _ir_set_vec_mask(self, mask_high: Expr, mask_low: Expr, *, span: Span | None = None) -> Expr:
+    return _ir_core.create_op_call("system.set_vec_mask", [mask_high, mask_low], {}, span or _span())
+
+
+@op_impl("reset_mask")
+def _ir_reset_mask(self, *, span: Span | None = None) -> Expr:
+    return _ir_core.create_op_call("system.reset_mask", [], {}, span or _span())
 
 
 @op_impl("system.bar_m")

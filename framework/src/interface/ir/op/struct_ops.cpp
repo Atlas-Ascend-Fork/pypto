@@ -9,7 +9,7 @@
  */
 
 /**
- * @file block_ops/struct_ops.cpp
+ * @file struct_ops.cpp
  * \brief Struct array operations for clean C++ codegen.
  *
  *  - struct.create: Expression op that returns a struct-classified TupleType. Lowered by

@@ -9,10 +9,10 @@
  */
 
 /**
- * @file block_ops/out_matmul.cpp
+ * @file matmul_ops.cpp
  * \brief Block matrix multiplication operations with explicit output tiles.
  *
- * All operations receive a pre-allocated output tile as the first argument.
+ * Matrix-compute operations receive a pre-allocated output tile as the first argument.
  *   block.matmul       (out, lhs, rhs[, bias])
  *   block.matmul_acc   (out, acc, lhs, rhs)
  *   block.matmul_mx       (out, lhs, rhs, scale_a, scale_b[, bias])
@@ -196,6 +196,23 @@ REGISTER_OP("block.gemv_bias")
         CheckTileArg(args, 3, "block.gemv_bias", {MemorySpace::Bias});
         return DeduceBlockOutType(args, kwargs, "block.gemv_bias", 4);
     });
+
+// ============================================================================
+// Matmul Layout Transform Op — CCE-mode only (A5)
+// ----------------------------------------------------------------------------
+// Controls the fixpipe L0C drain direction. When enabled, fixpipe drains L0C
+// in N-direction (column-first) instead of M-direction (row-first), allowing
+// cube and fixpipe to access L0C along orthogonal axes within the same slot.
+// This eliminates RAW hazards and enables single-buffer L0C with K-accumulation.
+// Maps to AscendC SDK: SetMMLayoutTransform(bool).
+// ============================================================================
+
+REGISTER_OP("system.set_mm_layout_transform")
+    .set_description("Set matmul layout transform for fixpipe N-direction drain (A5)")
+    .set_op_category("SyncOp")
+    .no_argument()
+    .set_attr<int>("enabled")
+    .f_deduce_type(DeduceUnknownType);
 
 } // namespace ir
 } // namespace pypto

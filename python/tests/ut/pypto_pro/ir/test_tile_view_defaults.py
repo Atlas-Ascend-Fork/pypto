@@ -8,7 +8,7 @@
 """Tile views store valid shape only, with dynamic defaults supplied by TileType."""
 
 from pypto_pro import ir
-from pypto_pro.ir.op.block_ops import make_mutex_tile_expr
+from pypto_pro.ir.op.tile_ops import make_mutex_tile_expr
 import pytest
 
 
