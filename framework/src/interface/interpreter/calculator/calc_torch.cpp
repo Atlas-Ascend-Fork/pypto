@@ -2591,7 +2591,7 @@ static void ConvTransL0C(const TensorData& out, const TensorData& l0c, ConvL0CPa
     if (param.reluType == 1) {
         vals = torch::relu(vals);
     }
-    if (param.copyOutMode == 3) {
+    if (param.copyOutMode == 0x3) {
         // write only the valid region of the (possibly offset) dst view
         if (param.isConv3D != 0) {
             tout.second.slice(1, 0, dynN)

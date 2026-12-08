@@ -55,7 +55,7 @@ void GetEnv(const char* const envName, std::string& envValue)
     const size_t envValueMaxLen = 1024UL * 1024UL;
     const char* const envTemp = std::getenv(envName);
     if ((envTemp == nullptr) || (strnlen(envTemp, envValueMaxLen) >= envValueMaxLen)) {
-        FE_LOGI("Env[%s] not found.\n", envName);
+        FE_LOGI("Env[%s] not found.", envName);
         return;
     }
     envValue = envTemp;
@@ -819,7 +819,7 @@ std::shared_ptr<Function> Program::GetFunctionSharedPtr(Function* rawPtr)
             return sharedPtr;
         }
     }
-    FE_LOGW("not find function ptr in function map");
+    FE_LOGW("Function ptr not found in function map");
     return nullptr;
 }
 

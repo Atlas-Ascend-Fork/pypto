@@ -259,7 +259,7 @@ public:
                     return nlohmann::json("Unsupported type");
                 }
             } catch (const std::bad_any_cast&) {
-                std::cout << "Bad any cast" << second.type().name();
+                std::cout << "Bad any cast: " << second.type().name();
             }
         }
         return nlohmann::json();

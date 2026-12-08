@@ -647,7 +647,8 @@ std::shared_ptr<CopyOpAttribute> CopyOpAttribute::DeserializeFrom(const Json& at
     if (attrJson.size() <= VALUE3) {
         std::vector<OpImmediate> vec;
         auto res = std::make_shared<CopyOpAttribute>(MemoryType::MEM_UNKNOWN, vec, vec, vec);
-        FE_LOGE(FeError::INVALID_VAL, "CopyOpAttr json shape is illegal");
+        FE_LOGE(FeError::INVALID_VAL, "CopyOpAttr json shape size %zu is illegal, expected > %d", attrJson.size(),
+                VALUE3);
         return res;
     }
     std::vector<OpImmediate> shape;
