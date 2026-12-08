@@ -2133,6 +2133,40 @@ void CCECodegen::VisitExpr_(const ir::ConstBoolPtr& op)
     currentExprValue_ = op->value_ ? "true" : "false";
 }
 
+void CCECodegen::VisitExpr_(const ir::ConstStringLiteralPtr& op)
+{
+    PRO_CODEGEN_INTERNAL_CHECK(npu::tile_fwk::InternalError::CODEGEN_INNER_ERROR, op != nullptr)
+        << "Internal error: null ConstStringLiteral";
+    std::string out = "\"";
+    for (char c : op->value_) {
+        switch (c) {
+            case '"':
+                out += "\\\"";
+                break;
+            case '\\':
+                out += "\\\\";
+                break;
+            case '\n':
+                out += "\\n";
+                break;
+            case '\r':
+                out += "\\r";
+                break;
+            case '\t':
+                out += "\\t";
+                break;
+            case '\0':
+                out += "\\0";
+                break;
+            default:
+                out += c;
+                break;
+        }
+    }
+    out += '"';
+    currentExprValue_ = out;
+}
+
 std::string CCECodegen::GetOrCreateVFTilePtr(const ir::ExprPtr& expr, bool isPostUpdate)
 {
     auto tileType = ir::As<ir::TileType>(expr->GetType());

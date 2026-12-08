@@ -64,6 +64,19 @@ protected:
     Span sp = Span("test", 1, 1);
 };
 
+TEST_F(IRStructuralTest, TestStringLiteralEqualAndHash)
+{
+    auto a = std::make_shared<ConstStringLiteral>("a=%d\n", sp);
+    auto b = std::make_shared<ConstStringLiteral>("a=%d\n", sp);
+    auto c = std::make_shared<ConstStringLiteral>("a=%f\n", sp);
+    auto na = std::static_pointer_cast<const IRNode>(a);
+    auto nb = std::static_pointer_cast<const IRNode>(b);
+    auto nc = std::static_pointer_cast<const IRNode>(c);
+    ASSERT_TRUE(structural_equal(na, nb));
+    ASSERT_EQ(structural_hash(na), structural_hash(nb));
+    ASSERT_FALSE(structural_equal(na, nc));
+}
+
 TEST_F(IRStructuralTest, TestHashIgnoresSpan)
 {
     auto a = std::make_shared<Var>("x", Scalar(DataType::INT32), Span("file_a", 1, 1));

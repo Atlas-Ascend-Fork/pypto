@@ -55,6 +55,7 @@ protected:
     virtual R VisitExpr_(const ConstIntPtr& op, Args... args) = 0;
     virtual R VisitExpr_(const ConstFloatPtr& op, Args... args) = 0;
     virtual R VisitExpr_(const ConstBoolPtr& op, Args... args) = 0;
+    virtual R VisitExpr_(const ConstStringLiteralPtr& op, Args... args) = 0;
     virtual R VisitExpr_(const CallPtr& op, Args... args) = 0;
     virtual R VisitExpr_(const MakeTuplePtr& op, Args... args) = 0;
     virtual R VisitExpr_(const ScalarExprPtr& op, Args... args) = 0;
@@ -112,6 +113,7 @@ R ExprFunctor<R, Args...>::VisitExpr(const ExprPtr& expr, Args... args)
     EXPR_FUNCTOR_DISPATCH(ConstInt);
     EXPR_FUNCTOR_DISPATCH(ConstFloat);
     EXPR_FUNCTOR_DISPATCH(ConstBool);
+    EXPR_FUNCTOR_DISPATCH(ConstStringLiteral);
     EXPR_FUNCTOR_DISPATCH(Call);
     EXPR_FUNCTOR_DISPATCH(MakeTuple);
     EXPR_FUNCTOR_DISPATCH(ScalarExpr);

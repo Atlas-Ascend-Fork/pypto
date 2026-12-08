@@ -1570,9 +1570,9 @@ TEST(BackendCceOpsTest, DebugPrintfRewritesUnsigned64BitValues)
     auto u64_type = std::make_shared<const ir::ScalarType>(ir::DataType::UINT64);
     auto decimal = MakeVar("decimal", u64_type);
     auto hexadecimal = MakeVar("hexadecimal", u64_type);
-    Kwargs kwargs = {{"format", std::string("decimal=%u hex=%x\n")}};
-    auto call = std::make_shared<const ir::Call>("debug.printf", std::vector<ir::ExprPtr>{decimal, hexadecimal}, kwargs,
-                                                 ir::Span::Unknown());
+    auto format = std::make_shared<const ir::ConstStringLiteral>("decimal=%u hex=%x\n", ir::Span::Unknown());
+    auto call = std::make_shared<const ir::Call>("debug.printf", std::vector<ir::ExprPtr>{format, decimal, hexadecimal},
+                                                 Kwargs{}, ir::Span::Unknown());
 
     auto generated = RunCodegen("debug.printf", call);
     EXPECT_NE(generated.find("decimal=%llu hex=%llx"), std::string::npos);
@@ -1588,9 +1588,10 @@ TEST(BackendCceOpsTest, DebugPrintfRewritesPromotedScalarTypes)
     auto flag = MakeVar("flag", std::make_shared<const ir::ScalarType>(ir::DataType::BOOL));
     auto ptr = MakeVar("ptr", std::make_shared<const ir::PtrType>(ir::DataType::FP32));
     auto fp = MakeVar("fp", std::make_shared<const ir::ScalarType>(ir::DataType::FP32));
-    Kwargs kwargs = {{"format", std::string("signed=%d small=%d unsigned=%u flag=%u ptr=%p float=%f\n")}};
+    auto format = std::make_shared<const ir::ConstStringLiteral>(
+        "signed=%d small=%d unsigned=%u flag=%u ptr=%p float=%f\n", ir::Span::Unknown());
     auto call = std::make_shared<const ir::Call>(
-        "debug.printf", std::vector<ir::ExprPtr>{signed_value, small, unsigned_value, flag, ptr, fp}, kwargs,
+        "debug.printf", std::vector<ir::ExprPtr>{format, signed_value, small, unsigned_value, flag, ptr, fp}, Kwargs{},
         ir::Span::Unknown());
 
     auto generated = RunCodegen("debug.printf", call);
@@ -1604,9 +1605,9 @@ TEST(BackendCceOpsTest, DebugPrintfRewritesPromotedScalarTypes)
 
 TEST(BackendCceOpsTest, DebugPrintf)
 {
-    Kwargs kwargs = {{"format", std::string("value=%d\n")}};
-    auto call = std::make_shared<const ir::Call>("debug.printf", std::vector<ir::ExprPtr>{MakeConstInt(42)}, kwargs,
-                                                 ir::Span::Unknown());
+    auto format = std::make_shared<const ir::ConstStringLiteral>("value=%d\n", ir::Span::Unknown());
+    auto call = std::make_shared<const ir::Call>("debug.printf", std::vector<ir::ExprPtr>{format, MakeConstInt(42)},
+                                                 Kwargs{}, ir::Span::Unknown());
     auto body = std::make_shared<const ir::AssignStmt>(std::vector<ir::VarPtr>{}, call, ir::Span::Unknown());
 
     codegen::CCECodegen codegen(ir::SectionKind::Vector);
@@ -1616,9 +1617,12 @@ TEST(BackendCceOpsTest, DebugPrintf)
 
 TEST(BackendCceOpsTest, DebugAssert)
 {
-    Kwargs kwargs = {{"condition_text", std::string("x > 0")}, {"format", std::string("")}, {"show_location", true}};
-    auto call = std::make_shared<const ir::Call>("debug.assert", std::vector<ir::ExprPtr>{MakeConstInt(1)}, kwargs,
-                                                 ir::Span("kernel.py", 12, 3));
+    Kwargs kwargs = {{"show_location", true}};
+    auto condition_text = std::make_shared<const ir::ConstStringLiteral>("x > 0", ir::Span::Unknown());
+    auto format = std::make_shared<const ir::ConstStringLiteral>("", ir::Span::Unknown());
+    auto call = std::make_shared<const ir::Call>("debug.assert",
+                                                 std::vector<ir::ExprPtr>{MakeConstInt(1), condition_text, format},
+                                                 kwargs, ir::Span("kernel.py", 12, 3));
     auto body = std::make_shared<const ir::AssignStmt>(std::vector<ir::VarPtr>{}, call, ir::Span::Unknown());
 
     codegen::CCECodegen codegen(ir::SectionKind::Vector);
@@ -1630,9 +1634,11 @@ TEST(BackendCceOpsTest, DebugAssert)
 
 TEST(BackendCceOpsTest, DebugAssertWithFormatAndArgs)
 {
-    Kwargs kwargs = {{"condition_text", std::string("x > 0")}, {"format", std::string("x=%d\n")}};
+    auto condition_text = std::make_shared<const ir::ConstStringLiteral>("x > 0", ir::Span::Unknown());
+    auto format = std::make_shared<const ir::ConstStringLiteral>("x=%d\n", ir::Span::Unknown());
     auto call = std::make_shared<const ir::Call>(
-        "debug.assert", std::vector<ir::ExprPtr>{MakeConstInt(1), MakeConstInt(99)}, kwargs, ir::Span::Unknown());
+        "debug.assert", std::vector<ir::ExprPtr>{MakeConstInt(1), condition_text, format, MakeConstInt(99)}, Kwargs{},
+        ir::Span::Unknown());
     auto body = std::make_shared<const ir::AssignStmt>(std::vector<ir::VarPtr>{}, call, ir::Span::Unknown());
 
     codegen::CCECodegen codegen(ir::SectionKind::Vector);
@@ -1643,14 +1649,23 @@ TEST(BackendCceOpsTest, DebugAssertWithFormatAndArgs)
 
 TEST(BackendCceOpsTest, DebugAssertWithTextOnlyFormat)
 {
-    Kwargs kwargs = {{"condition_text", std::string("flag")}, {"format", std::string("flag is false\n")}};
-    auto call = std::make_shared<const ir::Call>("debug.assert", std::vector<ir::ExprPtr>{MakeConstInt(1)}, kwargs,
-                                                 ir::Span::Unknown());
+    auto condition_text = std::make_shared<const ir::ConstStringLiteral>("flag", ir::Span::Unknown());
+    auto format = std::make_shared<const ir::ConstStringLiteral>("flag is false\n", ir::Span::Unknown());
+    auto call = std::make_shared<const ir::Call>("debug.assert",
+                                                 std::vector<ir::ExprPtr>{MakeConstInt(1), condition_text, format},
+                                                 Kwargs{}, ir::Span::Unknown());
     auto body = std::make_shared<const ir::AssignStmt>(std::vector<ir::VarPtr>{}, call, ir::Span::Unknown());
 
     codegen::CCECodegen codegen(ir::SectionKind::Vector);
     auto generated = codegen.GenerateSingle(MakeProgram(body), npu::tile_fwk::NPUArch::DAV_3510);
     EXPECT_NE(generated.find("pypto::aicore::printf(\"flag is false\\n\")"), std::string::npos);
+}
+
+TEST(BackendCceOpsTest, ConstStringLiteralExprCodegen)
+{
+    TestableCCECodegen codegen(ir::SectionKind::Vector);
+    auto literal = std::make_shared<const ir::ConstStringLiteral>("a=%d\n", ir::Span::Unknown());
+    EXPECT_EQ(codegen.GetExprAsCode(literal), "\"a=%d\\n\"");
 }
 
 // ============================================================================

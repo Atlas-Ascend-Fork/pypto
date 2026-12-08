@@ -348,6 +348,7 @@ protected:
     void VisitExpr_(const ir::ConstIntPtr& op) override;
     void VisitExpr_(const ir::ConstFloatPtr& op) override;
     void VisitExpr_(const ir::ConstBoolPtr& op) override;
+    void VisitExpr_(const ir::ConstStringLiteralPtr& op) override;
     void VisitExpr_(const ir::CallPtr& op) override;
     void VisitExpr_(const ir::GetItemExprPtr& op) override;
     void VisitExpr_(const ir::MakeTuplePtr& op) override;

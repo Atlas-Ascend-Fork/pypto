@@ -975,6 +975,7 @@ ExprPtr IRTextParser::ParseExpr()
         {IRTextLexerTokenKind::TokVarName, &IRTextParser::ParseExprVarName},
         {IRTextLexerTokenKind::TokInt, &IRTextParser::ParseExprInt},
         {IRTextLexerTokenKind::TokFloat, &IRTextParser::ParseExprFloat},
+        {IRTextLexerTokenKind::TokString, &IRTextParser::ParseExprString},
         {IRTextLexerTokenKind::PunLParen, &IRTextParser::ParseExprParen},
         {IRTextLexerTokenKind::KwTrue, &IRTextParser::ParseExprTrue},
         {IRTextLexerTokenKind::KwFalse, &IRTextParser::ParseExprFalse},

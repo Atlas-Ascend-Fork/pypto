@@ -211,6 +211,7 @@ public:
     ExprPtr ParseExprOrTensorViewPtrVar();
     ExprPtr ParseExprInt();
     ExprPtr ParseExprFloat();
+    ExprPtr ParseExprString();
     ExprPtr ParseExprTrue();
     ExprPtr ParseExprFalse();
     ExprPtr ParseExprTuple();

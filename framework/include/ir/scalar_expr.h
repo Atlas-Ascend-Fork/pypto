@@ -164,6 +164,35 @@ public:
 using ConstBoolPtr = std::shared_ptr<const ConstBool>;
 
 /**
+ * \brief Constant string literal expression
+ *
+ * Represents a string literal (like a C/C++ StringLiteral AST node). The value is the raw
+ * character bytes (without a trailing NUL); its type is an ArrayType of char (uint8) with
+ * length = byte count + 1, matching C's `char[N]` string array (N includes the NUL terminator).
+ */
+class ConstStringLiteral : public Expr {
+public:
+    const std::string value_; // Raw bytes without the trailing NUL (immutable)
+
+    ConstStringLiteral(std::string value, Span span)
+        : Expr(std::move(span), std::make_shared<ArrayType>(std::make_shared<ScalarType>(DataType::UINT8),
+                                                            static_cast<int64_t>(value.size()) + 1)),
+          value_(std::move(value))
+    {}
+
+    [[nodiscard]] ObjectKind GetKind() const override { return ObjectKind::ConstStringLiteral; }
+    [[nodiscard]] std::string TypeName() const override { return "ConstStringLiteral"; }
+
+    static constexpr auto GetFieldDescriptors()
+    {
+        return std::tuple_cat(Expr::GetFieldDescriptors(),
+                              std::make_tuple(reflection::UsualField(&ConstStringLiteral::value_, "value")));
+    }
+};
+
+using ConstStringLiteralPtr = std::shared_ptr<const ConstStringLiteral>;
+
+/**
  * \brief Base class for binary expressions
  *
  * Abstract base for all operations with two operands.

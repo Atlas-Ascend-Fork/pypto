@@ -130,6 +130,8 @@ void IRVisitor::VisitExpr_(const ConstFloatPtr& op) { (void)op; }
 
 void IRVisitor::VisitExpr_(const ConstBoolPtr& op) { (void)op; }
 
+void IRVisitor::VisitExpr_(const ConstStringLiteralPtr& op) { (void)op; }
+
 void IRVisitor::VisitExpr_(const CallPtr& op)
 {
     for (size_t i = 0; i < op->args_.size(); ++i) {

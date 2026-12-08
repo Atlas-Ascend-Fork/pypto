@@ -239,6 +239,13 @@ bool DecodeTileAttr(const std::string& key, std::any& value, std::string& error)
 
 } // namespace
 
+ExprPtr IRTextParser::ParseExprString()
+{
+    std::string bytes = DecodeString(Peek().text);
+    ++cur_;
+    return std::make_shared<ConstStringLiteral>(std::move(bytes), Span::Unknown());
+}
+
 namespace {
 
 // Restore map type when an empty config map is dumped as [].

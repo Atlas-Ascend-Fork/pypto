@@ -53,6 +53,7 @@ protected:
     void VisitExpr_(const ConstIntPtr& op) override;
     void VisitExpr_(const ConstFloatPtr& op) override;
     void VisitExpr_(const ConstBoolPtr& op) override;
+    void VisitExpr_(const ConstStringLiteralPtr& op) override;
     void VisitExpr_(const CallPtr& op) override;
     void VisitExpr_(const MakeTuplePtr& op) override;
     void VisitExpr_(const ScalarExprPtr& op) override;

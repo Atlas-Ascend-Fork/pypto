@@ -115,15 +115,18 @@ template <typename InputType>
 TypePtr DeduceDebugDumpType(const std::vector<ExprPtr>& args, const std::string& opName,
                             const std::string& inputTypeName)
 {
-    PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, args.size() == 1 || args.size() == NUM_VALUE_3)
-        << opName << " requires 1 argument (input) or 3 arguments (input, offsets, shapes), but got " << args.size();
+    const size_t n = args.size();
+    const bool hasFlag = (n == 2 || n == 4) && As<ConstStringLiteral>(args[n - 1]) != nullptr;
+    const size_t base = hasFlag ? n - 1 : n;
+    PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, base == 1 || base == NUM_VALUE_3)
+        << opName << " requires (input[, offsets, shapes][, dump_flag literal]), but got " << n << " arguments";
 
     auto inputType = As<InputType>(args[0]->GetType());
     PRO_IR_CHECK(ExternalError::INVALID_TYPE, inputType)
         << opName << " requires first argument to be a " << inputTypeName << ", but got "
         << args[0]->GetType()->TypeName();
 
-    if (args.size() == 1) {
+    if (base == 1) {
         return GetUnknownType();
     }
 
@@ -141,36 +144,42 @@ TypePtr DeduceDebugDumpType(const std::vector<ExprPtr>& args, const std::string&
     return GetUnknownType();
 }
 
+std::string StrConstValue(const ExprPtr& expr, const char* what)
+{
+    auto literal = As<ConstStringLiteral>(expr);
+    PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, literal) << what << " must be a string literal (ConstStringLiteral)";
+    return literal->value_;
+}
+
 TypePtr DeduceDebugPrintfType([[maybe_unused]] const std::vector<ExprPtr>& args,
                               [[maybe_unused]] const std::vector<std::pair<std::string, std::any>>& kwargs)
 {
-    bool foundFormat = false;
-    std::string format;
-    for (const auto& [key, value] : kwargs) {
-        if (key == "format") {
-            format = AnyCast<std::string>(value, "kwarg key: format");
-            foundFormat = true;
-            break;
-        }
-    }
-    PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, foundFormat) << "debug.printf requires 'format' kwarg";
+    PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, !args.empty())
+        << "debug.printf requires a format string literal as the first argument";
+
+    auto formatLiteral = As<ConstStringLiteral>(args[0]);
+    PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, formatLiteral)
+        << "debug.printf format must be a string literal (ConstStringLiteral)";
+    std::string format = formatLiteral->value_;
 
     auto conversions = ParsePrintfConversions(format);
-    PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, conversions.size() == args.size())
-        << "debug.printf format expects " << conversions.size() << " scalar arguments, but got " << args.size();
+    const size_t scalarCount = args.size() - 1;
+    PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, conversions.size() == scalarCount)
+        << "debug.printf format expects " << conversions.size() << " scalar arguments, but got " << scalarCount;
 
-    for (size_t i = 0; i < args.size(); ++i) {
+    for (size_t i = 0; i < scalarCount; ++i) {
+        const ExprPtr& arg = args[i + 1];
         char conversion = conversions[i];
         if (conversion == 'p') {
-            auto ptrType = As<PtrType>(args[i]->GetType());
+            auto ptrType = As<PtrType>(arg->GetType());
             PRO_IR_CHECK(ExternalError::INVALID_TYPE, ptrType)
                 << "debug.printf argument " << i << " with '%p' must be PtrType, but got "
-                << args[i]->GetType()->TypeName();
+                << arg->GetType()->TypeName();
             continue;
         }
-        auto scalarType = As<ScalarType>(args[i]->GetType());
+        auto scalarType = As<ScalarType>(arg->GetType());
         PRO_IR_CHECK(ExternalError::INVALID_TYPE, scalarType)
-            << "debug.printf argument " << i << " must be ScalarType, but got " << args[i]->GetType()->TypeName();
+            << "debug.printf argument " << i << " must be ScalarType, but got " << arg->GetType()->TypeName();
 
         const DataType& dtype = scalarType->dtype_;
         if (conversion == 'f') {
@@ -198,26 +207,9 @@ TypePtr DeduceDebugPrintfType([[maybe_unused]] const std::vector<ExprPtr>& args,
 TypePtr DeduceDebugAssertType([[maybe_unused]] const std::vector<ExprPtr>& args,
                               [[maybe_unused]] const std::vector<std::pair<std::string, std::any>>& kwargs)
 {
-    PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, args.size() >= 1)
-        << "debug.assert requires at least 1 argument (condition), but got " << args.size();
-
-    bool foundConditionText = false;
-    bool foundFormat = false;
-    std::string conditionText;
-    std::string format;
-    for (const auto& [key, value] : kwargs) {
-        if (key == "condition_text") {
-            conditionText = AnyCast<std::string>(value, "kwarg key: condition_text");
-            foundConditionText = true;
-        } else if (key == "format") {
-            format = AnyCast<std::string>(value, "kwarg key: format");
-            foundFormat = true;
-        }
-    }
-    PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, foundConditionText) << "debug.assert requires 'condition_text' kwarg";
-    PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, foundFormat) << "debug.assert requires 'format' kwarg";
-    PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, !conditionText.empty())
-        << "debug.assert requires non-empty condition_text";
+    PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, args.size() >= 3)
+        << "debug.assert requires (condition, condition_text address, format address, scalars...), but got "
+        << args.size();
 
     auto scalarType = As<ScalarType>(args[0]->GetType());
     PRO_IR_CHECK(ExternalError::INVALID_TYPE, scalarType)
@@ -225,17 +217,24 @@ TypePtr DeduceDebugAssertType([[maybe_unused]] const std::vector<ExprPtr>& args,
     PRO_IR_CHECK(ExternalError::INVALID_TYPE, scalarType->dtype_ == DataType::BOOL)
         << "debug.assert requires bool scalar condition, but got " << scalarType->dtype_.ToString();
 
-    auto conversions = ParsePrintfConversions(format);
-    PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, conversions.size() == args.size() - 1)
-        << "debug.assert format expects " << conversions.size() << " scalar arguments, but got " << (args.size() - 1);
+    std::string conditionText = StrConstValue(args[1], "debug.assert condition_text");
+    std::string format = StrConstValue(args[2], "debug.assert format");
+    PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, !conditionText.empty())
+        << "debug.assert requires non-empty condition_text";
 
-    for (size_t i = 1; i < args.size(); ++i) {
-        auto printfArg = As<ScalarType>(args[i]->GetType());
+    auto conversions = ParsePrintfConversions(format);
+    const size_t scalarCount = args.size() - 3;
+    PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, conversions.size() == scalarCount)
+        << "debug.assert format expects " << conversions.size() << " scalar arguments, but got " << scalarCount;
+
+    for (size_t i = 0; i < scalarCount; ++i) {
+        const ExprPtr& arg = args[i + 3];
+        auto printfArg = As<ScalarType>(arg->GetType());
         PRO_IR_CHECK(ExternalError::INVALID_TYPE, printfArg)
-            << "debug.assert argument " << (i - 1) << " must be ScalarType, but got " << args[i]->GetType()->TypeName();
+            << "debug.assert argument " << i << " must be ScalarType, but got " << arg->GetType()->TypeName();
 
         const DataType& dtype = printfArg->dtype_;
-        char conversion = conversions[i - 1];
+        char conversion = conversions[i];
         if (conversion == 'f') {
             PRO_IR_CHECK(ExternalError::INVALID_TYPE, dtype == DataType::FP32)
                 << "debug.assert conversion '%f' requires FP32 scalar, but got " << dtype.ToString();
@@ -268,7 +267,6 @@ REGISTER_OP("debug.dump_tensor")
     .add_argument("offsets", "Optional offsets per dimension (MakeTuple of integer scalars)")
     .add_argument("shapes", "Optional shape per dimension (MakeTuple of integer scalars)")
     .set_attr<bool>("show_location")
-    .set_attr<std::string>("dump_flag")
     .set_attr<bool>("logical_order")
     .f_deduce_type([](const std::vector<ExprPtr>& args,
                       [[maybe_unused]] const std::vector<std::pair<std::string, std::any>>& kwargs) {
@@ -283,7 +281,6 @@ REGISTER_OP("debug.dump_tile")
     .add_argument("offsets", "Optional offsets per dimension (MakeTuple of integer scalars)")
     .add_argument("shapes", "Optional shape per dimension (MakeTuple of integer scalars)")
     .set_attr<bool>("show_location")
-    .set_attr<std::string>("dump_flag")
     .set_attr<bool>("logical_order")
     .f_deduce_type([](const std::vector<ExprPtr>& args,
                       [[maybe_unused]] const std::vector<std::pair<std::string, std::any>>& kwargs) {
@@ -292,9 +289,9 @@ REGISTER_OP("debug.dump_tile")
 
 REGISTER_OP("debug.printf")
     .set_op_category("DebugOp")
-    .set_description("Print scalar values using a compile-time format string")
+    .set_description("Print scalar values using a string literal format")
+    .add_argument("format", "Format string literal (ConstStringLiteral)")
     .add_argument("scalars", "Scalar arguments consumed by format conversions (variadic)")
-    .set_attr<std::string>("format")
     .set_attr<bool>("show_location")
     .f_deduce_type([]([[maybe_unused]] const std::vector<ExprPtr>& args,
                       [[maybe_unused]] const std::vector<std::pair<std::string, std::any>>& kwargs) {
@@ -305,9 +302,9 @@ REGISTER_OP("debug.assert")
     .set_op_category("DebugOp")
     .set_description("Print an assertion failure message and abort execution when condition is false")
     .add_argument("condition", "Scalar boolean condition")
+    .add_argument("condition_text", "Condition text string literal (ConstStringLiteral)")
+    .add_argument("format", "Assertion format string literal (ConstStringLiteral)")
     .add_argument("scalars", "Optional scalar arguments consumed by assertion format conversions (variadic)")
-    .set_attr<std::string>("condition_text")
-    .set_attr<std::string>("format")
     .set_attr<bool>("show_location")
     .f_deduce_type([]([[maybe_unused]] const std::vector<ExprPtr>& args,
                       [[maybe_unused]] const std::vector<std::pair<std::string, std::any>>& kwargs) {

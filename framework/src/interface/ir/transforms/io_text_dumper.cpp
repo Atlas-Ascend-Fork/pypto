@@ -423,6 +423,37 @@ void IRTextDumper::VisitExpr_(const ConstFloatPtr& op)
 
 void IRTextDumper::VisitExpr_(const ConstBoolPtr& op) { stream_ << (op->value_ ? IR_KW_TRUE : IR_KW_FALSE); }
 
+void IRTextDumper::VisitExpr_(const ConstStringLiteralPtr& op)
+{
+    stream_ << '"';
+    for (char c : op->value_) {
+        switch (c) {
+            case '"':
+                stream_ << "\\\"";
+                break;
+            case '\\':
+                stream_ << "\\\\";
+                break;
+            case '\n':
+                stream_ << "\\n";
+                break;
+            case '\r':
+                stream_ << "\\r";
+                break;
+            case '\t':
+                stream_ << "\\t";
+                break;
+            case '\0':
+                stream_ << "\\0";
+                break;
+            default:
+                stream_ << c;
+                break;
+        }
+    }
+    stream_ << '"';
+}
+
 void IRTextDumper::VisitExpr_(const CallPtr& op)
 {
     stream_ << op->name_ << IR_PUN_LPAREN;

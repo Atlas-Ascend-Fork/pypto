@@ -225,8 +225,6 @@ def dump_data(
     dump_kwargs: dict[str, Any] = {"show_location": show_location}
     if logical_order:
         dump_kwargs["logical_order"] = True
-    if flag:
-        dump_kwargs["dump_flag"] = flag
 
     if isinstance(data_type, TensorType):
         op_name = "debug.dump_tensor"
@@ -267,6 +265,8 @@ def dump_data(
         shapes_tuple = _to_make_tuple(shapes, actual_span)
         _validate_dump_offsets_shapes(offsets_tuple, shapes_tuple, data_type.shape, "dump_data")
         operands.extend([offsets_tuple, shapes_tuple])
+    if flag:
+        operands.append(_ir_core.ConstStringLiteral(flag, actual_span))
     return _ir_core.create_op_call(op_name, operands, dump_kwargs, actual_span)
 
 
@@ -281,8 +281,9 @@ def printf(format_str: str, *args: Expr, loc: bool = False, span: Span | None = 
 
     _validate_printf_arguments(format_str, args, op_name="printf")
 
-    kwargs: dict[str, Any] = {"format": format_str, "show_location": show_location}
-    return _ir_core.create_op_call("debug.printf", list(args), kwargs, actual_span)
+    format_addr = _ir_core.ConstStringLiteral(format_str, actual_span)
+    kwargs: dict[str, Any] = {"show_location": show_location}
+    return _ir_core.create_op_call("debug.printf", [format_addr, *args], kwargs, actual_span)
 
 
 def pto_assert(
@@ -325,12 +326,12 @@ def pto_assert(
         _validate_printf_arguments(format_str, normalized_args, op_name="pto_assert")
         format_value = format_str
 
-    kwargs: dict[str, Any] = {
-        "condition_text": condition_text,
-        "format": format_value,
-        "show_location": show_location,
-    }
-    return _ir_core.create_op_call("debug.assert", [condition, *normalized_args], kwargs, actual_span)
+    condition_text_addr = _ir_core.ConstStringLiteral(condition_text, actual_span)
+    format_addr = _ir_core.ConstStringLiteral(format_value, actual_span)
+    kwargs: dict[str, Any] = {"show_location": show_location}
+    return _ir_core.create_op_call(
+        "debug.assert", [condition, condition_text_addr, format_addr, *normalized_args], kwargs, actual_span
+    )
 
 
 def trap(*, span: Span | None = None) -> Call:

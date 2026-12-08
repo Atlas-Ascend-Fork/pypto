@@ -193,12 +193,22 @@ static std::vector<std::string> BuildTensorDumpStride(codegen::CCECodegen& codeg
     return codegen.BuildTensorStrideExpressions(tensorType);
 }
 
+static std::string StrConstValue(const ir::ExprPtr& expr)
+{
+    auto literal = ir::As<ir::ConstStringLiteral>(expr);
+    return literal ? literal->value_ : "";
+}
+
 static void EmitDumpMetadataCCE(codegen::CCECodegen& codegen, const ir::CallPtr& op, const std::string& opName)
 {
     if (op->GetKwarg<bool>("show_location", false)) {
         EmitDebugLocationHeaderCCE(codegen, op->span_, opName);
     }
-    std::string dumpFlag = op->HasKwarg("dump_flag") ? op->GetKwarg<std::string>("dump_flag") : "";
+    std::string dumpFlag;
+    const size_t argCount = op->args_.size();
+    if (argCount == 2 || argCount == 4) {
+        dumpFlag = StrConstValue(op->args_[argCount - 1]);
+    }
     if (dumpFlag.empty()) {
         return;
     }
@@ -208,8 +218,8 @@ static void EmitDumpMetadataCCE(codegen::CCECodegen& codegen, const ir::CallPtr&
 static std::string MakeDebugDumpTensorCodegenCCE(const ir::CallPtr& op, codegen::CodegenBase& codegenBase)
 {
     auto& codegen = dynamic_cast<codegen::CCECodegen&>(codegenBase);
-    PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() == 1 || op->args_.size() == 3)
-        << "debug.dump_tensor requires 1 or 3 arguments, but got " << op->args_.size();
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() >= 1 && op->args_.size() <= 4)
+        << "debug.dump_tensor requires (tensor[, offsets, shapes][, dump_flag address]), but got " << op->args_.size();
     auto tensorVar = ir::As<ir::Var>(op->args_[0]);
     PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, tensorVar) << "debug.dump_tensor first argument must be a Var";
     auto tensorType = ir::As<ir::TensorType>(tensorVar->GetType());
@@ -229,7 +239,7 @@ static std::string MakeDebugDumpTensorCodegenCCE(const ir::CallPtr& op, codegen:
     std::vector<std::string> offsets(rank, "0");
     std::vector<ir::ExprPtr> shapeExprs = tensorType->shape_;
     const bool isNz = cce::IsNZTensorType(tensorType);
-    if (op->args_.size() == 3) {
+    if (op->args_.size() >= 3) {
         auto offsetsTuple = ir::As<ir::MakeTuple>(op->args_[1]);
         PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, offsetsTuple)
             << "debug.dump_tensor second argument must be a tuple (offsets)";
@@ -283,7 +293,9 @@ static std::string MakeDebugPrintfCodegenCCE(const ir::CallPtr& op, codegen::Cod
 {
     auto& codegen = dynamic_cast<codegen::CCECodegen&>(codegenBase);
 
-    std::string format = op->GetKwarg<std::string>("format");
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, !op->args_.empty())
+        << "debug.printf requires a format address as the first argument";
+    std::string format = StrConstValue(op->args_[0]);
     if (op->GetKwarg<bool>("show_location", false)) {
         std::string location = debug_printf::FormatDebugLocation(op->span_);
         if (!location.empty()) {
@@ -293,10 +305,10 @@ static std::string MakeDebugPrintfCodegenCCE(const ir::CallPtr& op, codegen::Cod
 
     std::vector<std::string> args;
     std::vector<DataType> argDtypes;
-    args.reserve(op->args_.size());
-    argDtypes.reserve(op->args_.size());
+    args.reserve(op->args_.size() - 1);
+    argDtypes.reserve(op->args_.size() - 1);
 
-    for (size_t i = 0; i < op->args_.size(); ++i) {
+    for (size_t i = 1; i < op->args_.size(); ++i) {
         args.emplace_back(codegen.GetExprAsCode(op->args_[i]));
         if (ir::As<ir::PtrType>(op->args_[i]->GetType())) {
             // Pointer arguments are passed directly to PTO printf.
@@ -319,9 +331,9 @@ static std::string MakeDebugPrintfCodegenCCE(const ir::CallPtr& op, codegen::Cod
 static std::string MakeDebugDumpTileCodegenCCE(const ir::CallPtr& op, codegen::CodegenBase& codegenBase)
 {
     auto& codegen = dynamic_cast<codegen::CCECodegen&>(codegenBase);
-    PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() == 1 || op->args_.size() == 3)
-        << "debug.dump_tile requires 1 argument (tile) or 3 arguments (tile, offsets, shapes), but got "
-        << op->args_.size();
+    const size_t dumpArgCount = op->args_.size();
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, dumpArgCount >= 1 && dumpArgCount <= 4)
+        << "debug.dump_tile requires (tile[, offsets, shapes][, dump_flag address]), but got " << dumpArgCount;
     const std::string src = cce::GetOperandAsCode(codegen, op->args_[0]);
     auto tileType = ir::As<ir::TileType>(op->args_[0]->GetType());
     PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, tileType) << "debug.dump_tile first argument must be TileType";
@@ -337,7 +349,7 @@ static std::string MakeDebugDumpTileCodegenCCE(const ir::CallPtr& op, codegen::C
     std::string colOffset = "0";
     std::string rows = codegen.GetExprAsCode(tileType->shape_[0]);
     std::string cols = codegen.GetExprAsCode(tileType->shape_[1]);
-    if (op->args_.size() == 3) {
+    if (op->args_.size() >= 3) {
         auto offsets = ir::As<ir::MakeTuple>(op->args_[1]);
         auto shapes = ir::As<ir::MakeTuple>(op->args_[2]);
         PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, offsets && shapes)
@@ -1342,12 +1354,12 @@ static std::string MakeDebugAssertCodegenCCE(const ir::CallPtr& op, codegen::Cod
 {
     auto& codegen = dynamic_cast<codegen::CCECodegen&>(codegenBase);
 
-    PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() >= 1)
-        << "debug.assert requires at least 1 argument (condition)";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() >= 3)
+        << "debug.assert requires (condition, condition_text address, format address, scalars...)";
 
     std::string condition = cce::GetOperandAsCode(codegen, op->args_[0]);
-    std::string conditionText = op->GetKwarg<std::string>("condition_text");
-    std::string format = op->GetKwarg<std::string>("format");
+    std::string conditionText = StrConstValue(op->args_[1]);
+    std::string format = StrConstValue(op->args_[2]);
 
     codegen.Emit("if (!(" + condition + ")) {");
 
@@ -1369,7 +1381,7 @@ static std::string MakeDebugAssertCodegenCCE(const ir::CallPtr& op, codegen::Cod
     if (!format.empty()) {
         std::vector<std::string> args;
         std::vector<DataType> argDtypes;
-        for (size_t i = 1; i < op->args_.size(); ++i) {
+        for (size_t i = 3; i < op->args_.size(); ++i) {
             args.emplace_back(cce::GetOperandAsCode(codegen, op->args_[i]));
             auto scalarType = ir::As<ir::ScalarType>(op->args_[i]->GetType());
             PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, scalarType) << "debug.assert argument must be ScalarType";

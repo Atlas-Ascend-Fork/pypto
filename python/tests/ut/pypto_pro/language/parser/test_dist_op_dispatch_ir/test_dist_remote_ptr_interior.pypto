@@ -2,6 +2,6 @@ function kernel incast( %win_0, tensor<1 x 8, int32_t, tensor_view<-2, ND, %buf_
     ptr<int32_t> %_expr_tmp_0_0 = ptr.make_ptr(%buf_0);
     ptr<int32_t> %_expr_tmp_1_0 = ptr.addptr(%_expr_tmp_0_0, 8);
     ptr<int32_t> %ptr_0 = dist.remote_ptr(%win_0, %_expr_tmp_1_0, 1);
-    debug.printf(%ptr_0, format="%p\n", show_location=false);
+    debug.printf("%p\n", %ptr_0, show_location=false);
     return;
 }

@@ -37,6 +37,13 @@ namespace ir {
 
 using namespace test_helpers;
 
+namespace {
+ExprPtr MakeStringLiteral(const std::string& value)
+{
+    return std::make_shared<ConstStringLiteral>(value, Span::Unknown());
+}
+} // namespace
+
 // ============================================================================
 // debug.dump_tensor
 // ============================================================================
@@ -132,32 +139,28 @@ TEST_F(DebugOpsTest, DumpTensorAndTile_EncodedFp4_ReturnUnknown)
 TEST_F(DebugOpsTest, Printf_IntConversion_ReturnsUnknown)
 {
     auto& reg = OpRegistry::GetInstance();
-    std::vector<std::pair<std::string, std::any>> kwargs = {{"format", std::string("val=%d")}};
-    auto call = reg.Create("debug.printf", {MakeScalarVar("x", DataType::INT32)}, kwargs, Sp());
+    auto call = reg.Create("debug.printf", {MakeStringLiteral("val=%d"), MakeScalarVar("x", DataType::INT32)}, Sp());
     EXPECT_NE(As<UnknownType>(call->GetType()), nullptr);
 }
 
 TEST_F(DebugOpsTest, Printf_FloatConversion_ReturnsUnknown)
 {
     auto& reg = OpRegistry::GetInstance();
-    std::vector<std::pair<std::string, std::any>> kwargs = {{"format", std::string("val=%f")}};
-    auto call = reg.Create("debug.printf", {MakeScalarVar("x", DataType::FP32)}, kwargs, Sp());
+    auto call = reg.Create("debug.printf", {MakeStringLiteral("val=%f"), MakeScalarVar("x", DataType::FP32)}, Sp());
     EXPECT_NE(As<UnknownType>(call->GetType()), nullptr);
 }
 
 TEST_F(DebugOpsTest, Printf_UnsignedConversion_ReturnsUnknown)
 {
     auto& reg = OpRegistry::GetInstance();
-    std::vector<std::pair<std::string, std::any>> kwargs = {{"format", std::string("val=%u")}};
-    auto call = reg.Create("debug.printf", {MakeScalarVar("x", DataType::UINT32)}, kwargs, Sp());
+    auto call = reg.Create("debug.printf", {MakeStringLiteral("val=%u"), MakeScalarVar("x", DataType::UINT32)}, Sp());
     EXPECT_NE(As<UnknownType>(call->GetType()), nullptr);
 }
 
 TEST_F(DebugOpsTest, Printf_HexConversion_ReturnsUnknown)
 {
     auto& reg = OpRegistry::GetInstance();
-    std::vector<std::pair<std::string, std::any>> kwargs = {{"format", std::string("val=%x")}};
-    auto call = reg.Create("debug.printf", {MakeScalarVar("x", DataType::UINT32)}, kwargs, Sp());
+    auto call = reg.Create("debug.printf", {MakeStringLiteral("val=%x"), MakeScalarVar("x", DataType::UINT32)}, Sp());
     EXPECT_NE(As<UnknownType>(call->GetType()), nullptr);
 }
 
@@ -170,32 +173,29 @@ TEST_F(DebugOpsTest, Printf_MissingFormat_Throws)
 TEST_F(DebugOpsTest, Printf_ArgCountMismatch_Throws)
 {
     auto& reg = OpRegistry::GetInstance();
-    std::vector<std::pair<std::string, std::any>> kwargs = {{"format", std::string("%d %d")}};
-    EXPECT_THROW((void)reg.Create("debug.printf", {MakeScalarVar("x", DataType::INT32)}, kwargs, Sp()),
-                 npu::tile_fwk::Error);
+    EXPECT_THROW(
+        (void)reg.Create("debug.printf", {MakeStringLiteral("%d %d"), MakeScalarVar("x", DataType::INT32)}, Sp()),
+        npu::tile_fwk::Error);
 }
 
 TEST_F(DebugOpsTest, Printf_FloatConversionWithInt_Throws)
 {
     auto& reg = OpRegistry::GetInstance();
-    std::vector<std::pair<std::string, std::any>> kwargs = {{"format", std::string("%f")}};
-    EXPECT_THROW((void)reg.Create("debug.printf", {MakeScalarVar("x", DataType::INT32)}, kwargs, Sp()),
+    EXPECT_THROW((void)reg.Create("debug.printf", {MakeStringLiteral("%f"), MakeScalarVar("x", DataType::INT32)}, Sp()),
                  npu::tile_fwk::Error);
 }
 
 TEST_F(DebugOpsTest, Printf_UnsignedConversionWithSignedInt_Throws)
 {
     auto& reg = OpRegistry::GetInstance();
-    std::vector<std::pair<std::string, std::any>> kwargs = {{"format", std::string("%u")}};
-    EXPECT_THROW((void)reg.Create("debug.printf", {MakeScalarVar("x", DataType::INT32)}, kwargs, Sp()),
+    EXPECT_THROW((void)reg.Create("debug.printf", {MakeStringLiteral("%u"), MakeScalarVar("x", DataType::INT32)}, Sp()),
                  npu::tile_fwk::Error);
 }
 
 TEST_F(DebugOpsTest, Printf_SignedConversionWithFloat_Throws)
 {
     auto& reg = OpRegistry::GetInstance();
-    std::vector<std::pair<std::string, std::any>> kwargs = {{"format", std::string("%d")}};
-    EXPECT_THROW((void)reg.Create("debug.printf", {MakeScalarVar("x", DataType::FP32)}, kwargs, Sp()),
+    EXPECT_THROW((void)reg.Create("debug.printf", {MakeStringLiteral("%d"), MakeScalarVar("x", DataType::FP32)}, Sp()),
                  npu::tile_fwk::Error);
 }
 
@@ -206,70 +206,64 @@ TEST_F(DebugOpsTest, Printf_SignedConversionWithFloat_Throws)
 TEST_F(DebugOpsTest, Assert_BoolCondition_ReturnsUnknown)
 {
     auto& reg = OpRegistry::GetInstance();
-    std::vector<std::pair<std::string, std::any>> kwargs = {{"condition_text", std::string("x > 0")},
-                                                            {"format", std::string("")}};
-    auto call = reg.Create("debug.assert", {MakeScalarVar("c", DataType::BOOL)}, kwargs, Sp());
+    auto call = reg.Create(
+        "debug.assert", {MakeScalarVar("c", DataType::BOOL), MakeStringLiteral("x > 0"), MakeStringLiteral("")}, Sp());
     EXPECT_NE(As<UnknownType>(call->GetType()), nullptr);
 }
 
 TEST_F(DebugOpsTest, Assert_WithFormatArgs_ReturnsUnknown)
 {
     auto& reg = OpRegistry::GetInstance();
-    std::vector<std::pair<std::string, std::any>> kwargs = {{"condition_text", std::string("x > 0")},
-                                                            {"format", std::string("x=%d")}};
-    auto call = reg.Create("debug.assert", {MakeScalarVar("c", DataType::BOOL), MakeScalarVar("x", DataType::INT32)},
-                           kwargs, Sp());
+    auto call = reg.Create("debug.assert",
+                           {MakeScalarVar("c", DataType::BOOL), MakeStringLiteral("x > 0"), MakeStringLiteral("x=%d"),
+                            MakeScalarVar("x", DataType::INT32)},
+                           Sp());
     EXPECT_NE(As<UnknownType>(call->GetType()), nullptr);
 }
 
 TEST_F(DebugOpsTest, Assert_NonBoolCondition_Throws)
 {
     auto& reg = OpRegistry::GetInstance();
-    std::vector<std::pair<std::string, std::any>> kwargs = {{"condition_text", std::string("x > 0")},
-                                                            {"format", std::string("")}};
-    EXPECT_THROW((void)reg.Create("debug.assert", {MakeScalarVar("c", DataType::INT32)}, kwargs, Sp()),
+    EXPECT_THROW((void)reg.Create(
+                     "debug.assert",
+                     {MakeScalarVar("c", DataType::INT32), MakeStringLiteral("x > 0"), MakeStringLiteral("")}, Sp()),
                  npu::tile_fwk::Error);
 }
 
 TEST_F(DebugOpsTest, Assert_MissingConditionText_Throws)
 {
     auto& reg = OpRegistry::GetInstance();
-    std::vector<std::pair<std::string, std::any>> kwargs = {{"format", std::string("")}};
-    EXPECT_THROW((void)reg.Create("debug.assert", {MakeScalarVar("c", DataType::BOOL)}, kwargs, Sp()),
-                 npu::tile_fwk::Error);
+    EXPECT_THROW((void)reg.Create("debug.assert", {MakeScalarVar("c", DataType::BOOL)}, Sp()), npu::tile_fwk::Error);
 }
 
 TEST_F(DebugOpsTest, Assert_HexConversionWithFloat_Throws)
 {
     auto& reg = OpRegistry::GetInstance();
-    std::vector<std::pair<std::string, std::any>> kwargs = {{"condition_text", std::string("x > 0")},
-                                                            {"format", std::string("%x")}};
-    EXPECT_THROW(
-        (void)reg.Create("debug.assert", {MakeScalarVar("c", DataType::BOOL), MakeScalarVar("x", DataType::FP32)},
-                         kwargs, Sp()),
-        npu::tile_fwk::Error);
+    EXPECT_THROW((void)reg.Create("debug.assert",
+                                  {MakeScalarVar("c", DataType::BOOL), MakeStringLiteral("x > 0"),
+                                   MakeStringLiteral("%x"), MakeScalarVar("x", DataType::FP32)},
+                                  Sp()),
+                 npu::tile_fwk::Error);
 }
 
 TEST_F(DebugOpsTest, Assert_UnsignedConversionWithSignedInt_Throws)
 {
     auto& reg = OpRegistry::GetInstance();
-    std::vector<std::pair<std::string, std::any>> kwargs = {{"condition_text", std::string("x > 0")},
-                                                            {"format", std::string("%u")}};
-    EXPECT_THROW(
-        (void)reg.Create("debug.assert", {MakeScalarVar("c", DataType::BOOL), MakeScalarVar("x", DataType::INT32)},
-                         kwargs, Sp()),
-        npu::tile_fwk::Error);
+    EXPECT_THROW((void)reg.Create("debug.assert",
+                                  {MakeScalarVar("c", DataType::BOOL), MakeStringLiteral("x > 0"),
+                                   MakeStringLiteral("%u"), MakeScalarVar("x", DataType::INT32)},
+                                  Sp()),
+                 npu::tile_fwk::Error);
 }
 
 TEST_F(DebugOpsTest, Assert_SignedConversionWithFloat_Throws)
 {
     auto& reg = OpRegistry::GetInstance();
-    std::vector<std::pair<std::string, std::any>> kwargs = {{"condition_text", std::string("x > 0")},
-                                                            {"format", std::string("%d")}};
-    EXPECT_THROW(
-        (void)reg.Create("debug.assert", {MakeScalarVar("c", DataType::BOOL), MakeScalarVar("x", DataType::FP32)},
-                         kwargs, Sp()),
-        npu::tile_fwk::Error);
+    EXPECT_THROW((void)reg.Create("debug.assert",
+                                  {MakeScalarVar("c", DataType::BOOL), MakeStringLiteral("x > 0"),
+                                   MakeStringLiteral("%d"), MakeScalarVar("x", DataType::FP32)},
+                                  Sp()),
+                 npu::tile_fwk::Error);
 }
 
 // ============================================================================

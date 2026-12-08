@@ -240,6 +240,8 @@ ExprPtr IRMutator::VisitExpr_(const ConstFloatPtr& op) { return op; }
 
 ExprPtr IRMutator::VisitExpr_(const ConstBoolPtr& op) { return op; }
 
+ExprPtr IRMutator::VisitExpr_(const ConstStringLiteralPtr& op) { return op; }
+
 ExprPtr IRMutator::VisitExpr_(const CallPtr& op)
 {
     auto [newArgs, changed] = VisitExprList(op->args_);

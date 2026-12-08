@@ -99,6 +99,19 @@ TEST_F(IoTextDumpRoundTripTest, SimdTileLocalRejectsNonIntegerList)
     }
 }
 
+TEST_F(IoTextDumpRoundTripTest, TestStringLiteralRoundTrip)
+{
+    std::string error;
+    auto lit = std::make_shared<ConstStringLiteral>("a=%d\n", Span::Unknown());
+    EXPECT_EQ(TextDump(lit), "\"a=%d\\n\"");
+    auto loaded = TextLoadExpr(TextDump(lit), error);
+    ASSERT_TRUE(error.empty()) << error;
+    ASSERT_TRUE(loaded != nullptr);
+    EXPECT_EQ(TextDump(loaded), "\"a=%d\\n\"");
+    ASSERT_TRUE(
+        structural_equal(std::static_pointer_cast<const IRNode>(lit), std::static_pointer_cast<const IRNode>(loaded)));
+}
+
 TEST_F(IoTextDumpRoundTripTest, TileTypeDynamicValidShapeRoundTrip)
 {
     auto type = std::make_shared<TileType>(std::vector<int64_t>{4, 8}, DataType::FP32, std::nullopt, std::nullopt);

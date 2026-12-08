@@ -1134,6 +1134,13 @@ void BindExpr(py::module_& ir)
     BindFields<ConstBool>(constboolClass);
     constboolClass.def_property_readonly("dtype", &ConstBool::dtype, "Data type of the expression (always BOOL)");
 
+    // ConstStringLiteral - const shared_ptr
+    auto conststrClass = py::class_<ConstStringLiteral, Expr, std::shared_ptr<ConstStringLiteral>>(
+        ir, "ConstStringLiteral", "Constant string literal expression (char array literal)");
+    conststrClass.def(py::init<std::string, const Span&>(), py::arg("value"), py::arg("span"),
+                      "Create a constant string literal expression");
+    BindFields<ConstStringLiteral>(conststrClass);
+
     // Call - const shared_ptr
     auto callClass = py::class_<Call, Expr, std::shared_ptr<Call>>(ir, "Call", "Function call expression");
 

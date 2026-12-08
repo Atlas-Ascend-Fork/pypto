@@ -45,6 +45,7 @@ enum class ObjectKind {
     ConstInt,
     ConstFloat,
     ConstBool,
+    ConstStringLiteral,
 
     // Binary expression kinds
     Add,
