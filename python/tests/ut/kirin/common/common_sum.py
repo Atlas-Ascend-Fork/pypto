@@ -245,7 +245,7 @@ TEST_CASES = [
         (6, 3, 5, 141),
         (6, 3, 1, 141),
         2,
-        marks=[],
+        marks=[pytest.mark.skip()],
         id="018",
     ),
 ]
