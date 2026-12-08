@@ -54,7 +54,7 @@ pypto_pro.language.dump_data(
 
 ### 编译期调测开关
 
-将Kernel的enable_debug_print参数设为False，可在编译时关闭Tensor和Tile的调测输出。参数说明见[JIT装饰器参数](../../../../guide/programming_guide/pro/development/compilation_and_execution/JIT_compilation.md#jit装饰器参数)。
+将pypto_pro.language.jit装饰器的`enable_debug_print`参数设为False，可在编译时关闭Tensor和Tile的调测输出。参数说明见[JIT装饰器参数](../../../../guide/programming_guide/pro/development/compilation_and_execution/JIT_compilation.md#jit装饰器参数)。
 
 ### 打印缓冲区
 
@@ -74,7 +74,7 @@ import torch_npu
 
 ### 原始数据落盘
 
-JIT和离线二进制运行时均可使用CANN原有的落盘功能。运行前加载CANN环境，通过ASCEND_DUMP_PATH指定保存目录。要保存printf或dump的数据，Kernel中需要有对应的调用，并且未通过enable_debug_print关闭调测输出。CANN将Tensor dump、Tile dump和设备侧printf的调测数据保存为`.bin`文件。
+JIT和离线二进制运行时均可使用CANN原有的落盘功能。运行前加载CANN环境，通过ASCEND_DUMP_PATH指定保存目录。要保存printf或dump_data的输出，Kernel中需要有对应的调用，并将pypto_pro.language.jit装饰器的`enable_debug_print`参数保持为None或设为True。CANN将Tensor dump、Tile dump和设备侧printf的调测数据保存为`.bin`文件。
 
 JIT运行示例：
 

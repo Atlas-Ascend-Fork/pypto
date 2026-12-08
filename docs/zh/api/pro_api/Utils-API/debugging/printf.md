@@ -38,7 +38,7 @@ pypto_pro.language.printf(
 
 ## 约束说明
 
-- 将Kernel的enable_debug_print参数设为False，可在编译时关闭该接口的调测输出。参数说明见[JIT装饰器参数](../../../../guide/programming_guide/pro/development/compilation_and_execution/JIT_compilation.md#jit装饰器参数)。
+- 将pypto_pro.language.jit装饰器的`enable_debug_print`参数设为False，可在编译时关闭该接口的调测输出。参数说明见[JIT装饰器参数](../../../../guide/programming_guide/pro/development/compilation_and_execution/JIT_compilation.md#jit装饰器参数)。
 - 设备侧打印数据可通过CANN保存到文件。配置和查看方法见[原始数据落盘](dump_data.md#原始数据落盘)。
 
 ## 返回值说明
