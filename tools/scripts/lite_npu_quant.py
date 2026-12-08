@@ -5,9 +5,12 @@
 # 供量化用例生成 quant_pre / requant 的 scale（fp19 打包，可选 sign 位）与 golden 用 scale（fp19 解码），
 # 测试用例应调用本工具的接口，不要在用例内联做打包/解码位运算。
 
+from typing import Optional, Tuple
+
 import torch
 
 FP19_LOW_MANTISSA_MASK = 0x1FFF  # 低 13 位尾数
+KIRIN9050_FP16_INT8_ACC_SCALE = 65536.0  # MATMUL TO L1, fixed shift 42
 
 
 def trans_quant_param(scale: torch.Tensor, offset: int = 0, is_signed: bool = False) -> torch.Tensor:
@@ -54,3 +57,24 @@ def decode_quant_param(packed: torch.Tensor) -> torch.Tensor:
         scale_golden = decode_quant_param(packed)  # fp32, shape (1, n)
     """
     return (packed & 0xFFFFFFFF).to(torch.int32).view(torch.float32)
+
+
+def prepare_kirin9050_fp16_int8_quant(
+    scale: torch.Tensor, bias: Optional[torch.Tensor] = None
+) -> Tuple[torch.Tensor, Optional[torch.Tensor]]:
+    """Prepare INT64 scale and optional INT32 bias for fixed shift 42.
+
+    Both inputs are real FP32 values with per-column shape [1, N].
+    """
+    if scale.dtype != torch.float32 or scale.ndim != 2 or scale.shape[0] != 1 or not torch.isfinite(scale).all():
+        raise ValueError("scale must be a finite FP32 tensor of shape [1, N]")
+    scale_hw = trans_quant_param(scale / KIRIN9050_FP16_INT8_ACC_SCALE)
+    if bias is None:
+        return scale_hw, None
+    if bias.dtype != torch.float32 or bias.shape != scale.shape:
+        raise ValueError("bias must be an FP32 tensor with the same shape as scale")
+    bias_hw = (bias.to(torch.float64) * KIRIN9050_FP16_INT8_ACC_SCALE).round()
+    limits = torch.iinfo(torch.int32)
+    if not ((bias_hw >= limits.min) & (bias_hw <= limits.max)).all():
+        raise ValueError("encoded bias must fit in INT32")
+    return scale_hw, bias_hw.to(torch.int32)

@@ -665,18 +665,22 @@ void Check3510And9201BiasParam(const Tensor& operand1, const Tensor& operand2, b
     CheckBiasShapeParam(operand2, transB, param);
 }
 
-void CheckLiteNPUBiasParam(const Tensor& operand2, bool transB, const MatmulExtendParam& param = {})
+void CheckLiteNPUBiasParam(const Tensor& operand2, DataType outType, bool transB, const MatmulExtendParam& param = {})
 {
     if (param.biasTensor.GetStorage() == nullptr) {
         return;
     }
     DataType inDtype = operand2.GetDataType();
-    if (inDtype == DataType::DT_FP16) {
-        const NPUArch npuArch = Platform::Instance().GetSoc().GetNPUArch();
+    const auto& soc = Platform::Instance().GetSoc();
+    const NPUArch npuArch = soc.GetNPUArch();
+    if (npuArch == NPUArch::DAV_5101 && inDtype == DataType::DT_FP16 && outType == DataType::DT_INT8) {
+        CHECK(ExternalError::INVALID_TYPE, param.biasTensor.GetDataType() == DataType::DT_INT32)
+            << "Kirin9050 FP16 to INT8 Matmul requires an encoded DT_INT32 bias tensor.";
+    } else if (inDtype == DataType::DT_FP16) {
         DataType expectedBiasType = (npuArch == NPUArch::DAV_3113 || npuArch == NPUArch::DAV_5101) ? DataType::DT_FP16 :
                                                                                                      DataType::DT_FP32;
         // kirin9050 宏指令：bias 一律 s32（累加域为 s32）
-        const bool kirin9050MacroS32Bias = Platform::Instance().GetSoc().IsSupportCubeEpilogue() &&
+        const bool kirin9050MacroS32Bias = soc.IsSupportCubeEpilogue() &&
                                            param.biasTensor.GetDataType() == DataType::DT_INT32;
         CHECK(ExternalError::INVALID_TYPE, param.biasTensor.GetDataType() == expectedBiasType || kirin9050MacroS32Bias)
             << "When input tensor is DT_FP16, Kirin bias must be DT_FP16 on Kirin9030/Kirin9050 or DT_FP32 on "
@@ -892,7 +896,7 @@ Status CheckMatmulOperands(DataType outType, const Tensor& operand1, const Tenso
         Platform::Instance().GetSoc().GetNPUArch() == NPUArch::DAV_9201) {
         Check3510And9201BiasParam(operand1, operand2, attrParam.transB, param);
     } else if (IsLiteNPU(Platform::Instance().GetSoc().GetNPUArch())) {
-        CheckLiteNPUBiasParam(operand2, attrParam.transB, param);
+        CheckLiteNPUBiasParam(operand2, outType, attrParam.transB, param);
     } else {
         CheckBiasParam(operand2, attrParam.transB, param);
     }

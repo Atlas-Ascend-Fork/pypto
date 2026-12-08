@@ -24,7 +24,11 @@ from kirin.common import check_atol_rtol, check_nan, compare_cos, generated_cpp_
 import pypto
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[5] / "tools" / "scripts"))
-from lite_npu_quant import decode_quant_param, trans_quant_param
+from lite_npu_quant import (
+    decode_quant_param,
+    prepare_kirin9050_fp16_int8_quant,
+    trans_quant_param,
+)
 
 DTYPE_MAP = {
     torch.float16: pypto.DT_FP16,
@@ -40,15 +44,16 @@ def get_matmul_bias_contract(soc_version, in_dtype, has_quant_pre=False):
     in_dtype: pypto 输入 dtype（DT_FP16 / DT_INT8）。
     torch_gold_dtype: gold_bias 生成数值的 dtype（打包前）。
     pypto_bias_dtype: kernel 签名中 bias 的 dtype（打包后）。
-    pack_mode: "pack_low16"（fp16 值打包进 fp32 低 16 位）或 "raw"（按 dtype 原样传入）。
-    规则：fp16 输入 → KirinX90 用 fp16 值打包进 fp32 低 16 位；Kirin9050 宏指令(has_quant_pre) 用真 fp32；其余 fp16。
+    pack_mode: "pack_low16"（fp16 值打包进 fp32 低 16 位）、"scaled_int32"（按指令单位编码）
+               或 "raw"（按 dtype 原样传入）。
+    规则：fp16 输入 → KirinX90 用 fp16 值打包进 fp32 低 16 位；Kirin9050 量化路径准备 INT32 bias；其余 fp16。
          s8 输入 → s32。
     """
     if in_dtype == pypto.DT_FP16:
         if soc_version == "KirinX90":
             return (torch.float16, pypto.DT_FP32, "pack_low16")
         if soc_version == "Kirin9050" and has_quant_pre:
-            return (torch.float32, pypto.DT_INT32, "q16")
+            return (torch.float32, pypto.DT_INT32, "scaled_int32")
         return (torch.float16, pypto.DT_FP16, "raw")
     return (torch.int32, pypto.DT_INT32, "raw")
 
@@ -1509,6 +1514,9 @@ def run_quant_matmul_test(
         打包 sign(bit46)=1（有符号 int8）与 offset(bit[37,46))=0
     """
     has_quant_pre = needs_quant_pre(torch_in_dtype, torch_out_dtype)
+    kirin9050_fp16_to_int8 = (
+        soc_version == "Kirin9050" and torch_in_dtype == torch.float16 and torch_out_dtype == torch.int8
+    )
     device = "cpu"
     if torch_in_dtype == torch.float16:
         a = torch.rand(shape_a, dtype=torch.float16, device=device)
@@ -1521,11 +1529,6 @@ def run_quant_matmul_test(
 
     a_new = a.permute(1, 0) if a_trans else a
     b_new = b.permute(1, 0) if b_trans else b
-    # 硬件契约：f16 输入的 MAC 结果在定点域是 acc*65536（Q16.16）。
-    # f16→s8 输出：int32 bias 由用户预乘 65536 放进 Q16.16、scale 除 65536；
-    # 两个 65536 在实数域恰好抵消，golden 直接用 (acc+bias) * 实数 scale，不再额外乘 65536。
-    f16_fixup = torch_in_dtype == torch.float16
-
     gold_bias = None
     hw_bias = None
     if has_bias:
@@ -1535,10 +1538,6 @@ def run_quant_matmul_test(
         gold_bias = torch.randint(-8, 7, bias_shape, dtype=torch_gold_dtype)
         if pack_mode == "pack_low16":
             hw_bias = pack_fp16_into_fp32_low16(gold_bias)
-        elif pack_mode == "q16":
-            # 9050 宏指令 f16→s8：累加器是 Q16.16，int32 bias 走 BT 表 raw 直传（硬件不转换），
-            # 需用户预乘 65536 把实数 bias 放进 Q16.16，与 scale/65536 在实数域恰好抵消。
-            hw_bias = (gold_bias * 65536.0).round().to(torch.int32)
         else:
             hw_bias = gold_bias
 
@@ -1553,13 +1552,13 @@ def run_quant_matmul_test(
         # 若用单一常量 scale 广播成 (1, n) 全同值，则退化为 per-tensor，覆盖不到 per-channel 路径
         rand_scale = torch.rand((1, n_size), dtype=torch.float32)
         scale_fp32 = torch.maximum(rand_scale, torch.tensor(1e-3, dtype=torch.float32))
-        # f16→s8：9050 宏指令在 Q16.16 域累加（acc*65536），scale 需除 65536 抵消；golden 用实数 scale。
-        # 9030/X90 FIXP 的 fp16 累加器是实数域（无 Q16.16），不应除 65536（除 65536 是 2 的幂，fp19 尾数不变）。
-        scale_hw_fp32 = scale_fp32
-        if f16_fixup and torch_out_dtype == torch.int8 and not is_fixp:
-            scale_hw_fp32 = scale_fp32 / 65536.0
         scale_decode = decode_quant_param(trans_quant_param(scale_fp32))
-        scale_hw = trans_quant_param(scale_hw_fp32, is_signed=needs_requant_sign)
+        if kirin9050_fp16_to_int8:
+            # Kirin9050 FP16→INT8（fixedShift=42）按指令约定准备入参。
+            # scale 除以 65536 后打包成 INT64 中的 FP19，bias 若存在则乘以 65536、取整为 INT32。
+            scale_hw, hw_bias = prepare_kirin9050_fp16_int8_quant(scale_fp32, gold_bias)
+        else:
+            scale_hw = trans_quant_param(scale_fp32, is_signed=needs_requant_sign)
 
     def dispatch():
         if has_bias and has_quant_pre:
@@ -1587,8 +1586,7 @@ def run_quant_matmul_test(
         golden_c = (acc_f * scale_decode).to(torch.float16) if scale_decode is not None else acc_f.to(torch.float16)
     else:
         # requant：s8 输入为 round((acc+bias)*scale)。
-        # f16 输入时硬件在 Q16.16 域累加（bias*65536），scale 也按 /65536 归一化；
-        # 两个 65536 在实数域抵消，golden 直接用原始 (acc+bias) * 实数 scale。
+        # golden 使用实数参数，硬件参数的单位换算在准备阶段完成。
         golden_c = torch.round(acc_f * scale_decode).clamp(-128, 127).to(torch.int8)
 
     check_nan(c, name=kernel_name)

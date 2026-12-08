@@ -28,6 +28,18 @@ def npuarch(arch: str):
         pypto.platform.npuarch = old_arch
 
 
+def test_kirin9050_fp16_int8_matmul_requires_encoded_bias():
+    a = pypto.tensor((32, 64), pypto.DT_FP16, "A")
+    b = pypto.tensor((64, 32), pypto.DT_FP16, "B")
+    scale = pypto.tensor((1, 32), pypto.DT_INT64, "Scale")
+    bias = pypto.tensor((1, 32), pypto.DT_FP16, "Bias")
+
+    with npuarch("DAV_5101"), pytest.raises(PyptoError, match="requires an encoded DT_INT32 bias tensor"):
+        with pypto.function("KIRIN9050_MATMUL_BIAS", a, b, scale, bias):
+            pypto.set_cube_tile_shapes([32, 32], [64, 64], [32, 32])
+            pypto.matmul(a, b, pypto.DT_INT8, extend_params={"scale_tensor": scale, "bias_tensor": bias})
+
+
 def test_matrix_matmul():
     dtype = pypto.DT_FP32
     a = pypto.tensor((32, 64), dtype, "A")

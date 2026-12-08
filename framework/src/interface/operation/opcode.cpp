@@ -1149,9 +1149,12 @@ void OpcodeManager::RegisterCube()
     RegisterInfo(Opcode::OP_L1_TO_FIX, OpCoreType::AIC, "FIX_COPY_IN", {MemoryType::MEM_L1}, {MemoryType::MEM_FIX},
                  {"TileOp::L1CopyFix", PIPE_MTE1, PIPE_MTE1, CoreType::AIC}, OpCalcType::MOVE_LOCAL,
                  {FixpOpAttributeKey::fbAddrSpace});
-    RegisterInfo(Opcode::OP_L1_TO_FIX_QUANT_PRE, OpCoreType::AIC, "FIX_COPY_IN_QUANT_PRE", {MemoryType::MEM_L1},
-                 {MemoryType::MEM_FIX_QUANT_PRE}, {"TileOp::L1ToFB", PIPE_FIX, PIPE_FIX, CoreType::AIC},
-                 OpCalcType::MOVE_LOCAL, {FixpOpAttributeKey::fbAddrSpace});
+    RegisterInfo(
+        Opcode::OP_L1_TO_FIX_QUANT_PRE, OpCoreType::AIC, "FIX_COPY_IN_QUANT_PRE", {MemoryType::MEM_L1},
+        {MemoryType::MEM_FIX_QUANT_PRE},
+        {"TileOp::L1ToFB", Platform::Instance().GetSoc().GetNPUArch() == NPUArch::DAV_5101 ? PIPE_MTE1 : PIPE_FIX,
+         PIPE_FIX, CoreType::AIC},
+        OpCalcType::MOVE_LOCAL, {FixpOpAttributeKey::fbAddrSpace});
     RegisterInfo(Opcode::OP_L1_TO_FIX_RELU_PRE, OpCoreType::AIC, "FIX_COPY_IN_RELU_PRE", {MemoryType::MEM_L1},
                  {MemoryType::MEM_FIX_RELU_PRE}, {"TileOp::L1CopyFix", PIPE_MTE1, PIPE_MTE1, CoreType::AIC},
                  OpCalcType::MOVE_LOCAL, {FixpOpAttributeKey::fbAddrSpace});
