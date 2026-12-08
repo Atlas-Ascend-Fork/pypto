@@ -89,5 +89,29 @@ TEST_F(TestPassDependency, TestStrategySequenceDependency)
 
     EXPECT_EQ(passDependency.CheckStrategyDependency("lessSequenceDependency", lessSequenceDependency), WARNING);
 }
+
+TEST_F(TestPassDependency, TestPgoVfPreDependency)
+{
+    PassDependency& passDependency = PassDependency::Instance();
+    std::vector<PassName> base = {PassName::DUPLICATE_OP,           PassName::SPLIT_LARGE_FANOUT_TENSOR,
+                                  PassName::SPLIT_RESHAPE,          PassName::PROCESS_ATOMIC,
+                                  PassName::BUILD_TREE_FROM_REDUCE, PassName::GRAPH_PARTITION,
+                                  PassName::REDUCE_COPY_MERGE,      PassName::N_BUFFER_MERGE,
+                                  PassName::L1_COPY_IN_REUSE_MERGE, PassName::INTRA_SUBGRAPH_ADAPTER,
+                                  PassName::GENERATE_MOVE_OP,       PassName::PRE_GRAPH_PROCESS,
+                                  PassName::REPLACE_TENSOR,         PassName::INFER_DYN_SHAPE,
+                                  PassName::SUBGRAPH_TO_FUNCTION};
+    // PGO_VF consumes the cluster stamps VFFusionClusterIdentify writes: with the full
+    // pre-dependency chain processed first the strategy stays clean.
+    std::vector<PassName> ordered = base;
+    ordered.insert(ordered.end(), {PassName::VF_FUSION_CLUSTER_IDENTIFY, PassName::INFER_PARAM_INDEX,
+                                   PassName::SRC_DST_BUFFER_MERGE, PassName::PGO_VF});
+    EXPECT_EQ(passDependency.CheckStrategyDependency("pgoVfOrdered", ordered), SUCCESS);
+
+    // PGO_VF scheduled before VFFusionClusterIdentify: the stamps are missing, the check warns.
+    std::vector<PassName> early = base;
+    early.push_back(PassName::PGO_VF);
+    EXPECT_EQ(passDependency.CheckStrategyDependency("pgoVfEarly", early), WARNING);
+}
 } // namespace tile_fwk
 } // namespace npu

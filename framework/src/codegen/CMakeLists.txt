@@ -21,12 +21,25 @@ target_link_libraries(tile_fwk_codegen
             $<BUILD_INTERFACE:json>
         PRIVATE
             tile_fwk_intf_pub
+            tile_fwk_interface
             c_sec
 )
 
 target_compile_definitions(tile_fwk_codegen
         PRIVATE
             $<BUILD_INTERFACE:$<$<BOOL:${BUILD_WITH_CANN}>:BUILD_WITH_CANN>>
+)
+
+# The PGO-VF fused-op emitter reuses the pypto_pro CCE codegen (SIMD VF callees); its headers
+# include each other relative to the pypto_pro include root. The framework build requires the
+# pypto_pro sources: fail with a clear message instead of silently degrading the include path.
+if(NOT EXISTS "${PTO_FWK_SRC_ROOT}/framework/include/pypto_pro")
+    message(FATAL_ERROR "tile_fwk_codegen requires the pypto_pro headers under "
+                        "${PTO_FWK_SRC_ROOT}/framework/include/pypto_pro (is PTO_FWK_SRC_ROOT set?)")
+endif()
+target_include_directories(tile_fwk_codegen
+        PRIVATE
+            ${PTO_FWK_SRC_ROOT}/framework/include/pypto_pro
 )
 
 PTO_Fwk_AnalysisTargetHeaderFiles(TARGET tile_fwk_codegen)

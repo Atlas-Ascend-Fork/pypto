@@ -58,6 +58,7 @@
 #include "passes/block_graph_pass/tune_tileopseq_for_vf.h"
 #include "passes/block_graph_pass/tune_sync_for_vf.h"
 #include "passes/block_graph_pass/vf_fusion_cluster_identify.h"
+#include "passes/block_graph_pass/pgo_vf/pgo_vf.h"
 #include "passes/pass_log/pass_log.h"
 
 #undef MODULE_NAME
@@ -104,6 +105,7 @@ constexpr PassName kPvc2OooPassSequence[] = {
     PassName::VF_FUSION_CLUSTER_IDENTIFY,
     PassName::INFER_PARAM_INDEX,
     PassName::SRC_DST_BUFFER_MERGE,
+    PassName::PGO_VF,
     PassName::ADD_ALLOC,
     PassName::OOO_SCHEDULE,
     PassName::TUNE_TILEOP_SEQ_FOR_VF,
@@ -202,6 +204,7 @@ void RegPass()
     REG_PASS(TuneTileOpSeqForVF);
     REG_PASS(TuneSyncForVF);
     REG_PASS(VFFusionClusterIdentify);
+    REG_PASS(PGOVF);
 }
 
 void PassManager::RegDefaultStrategy()

@@ -218,6 +218,7 @@ public:
             if (value.type() == typeid(int)) {
                 h = HashCombine(h, std::hash<int>{}(AnyCast<int>(value, "hashing kwarg: " + key)));
             } else if (value.type() == typeid(int64_t)) {
+                // OpRegistry::Create normalizes int kwargs to int64_t, so this is the common integer form.
                 h = HashCombine(h, std::hash<int64_t>{}(AnyCast<int64_t>(value, "hashing kwarg: " + key)));
             } else if (value.type() == typeid(bool)) {
                 h = HashCombine(h, std::hash<bool>{}(AnyCast<bool>(value, "hashing kwarg: " + key)));
@@ -235,6 +236,7 @@ public:
                     h = HashCombine(h, std::hash<int>{}(v));
                 }
             } else if (value.type() == typeid(std::vector<int64_t>)) {
+                // OpRegistry::Create normalizes std::vector<int> kwargs to std::vector<int64_t>.
                 const auto& vec = AnyCast<std::vector<int64_t>>(value, "hashing kwarg: " + key);
                 for (int64_t v : vec) {
                     h = HashCombine(h, std::hash<int64_t>{}(v));
@@ -243,6 +245,13 @@ public:
                 const auto& vec = AnyCast<std::vector<std::string>>(value, "hashing kwarg: " + key);
                 for (const auto& s : vec) {
                     h = HashCombine(h, std::hash<std::string>{}(s));
+                }
+            } else if (value.type() == typeid(std::vector<ExprPtr>)) {
+                // Kwarg payload carrying IR nodes (e.g. PGOVF boundary-read tiles): hash structurally.
+                const auto& vec = AnyCast<std::vector<ExprPtr>>(value, "hashing kwarg: " + key);
+                for (size_t i = 0; i < vec.size(); ++i) {
+                    INTERNAL_CHECK(vec[i]) << "structural_hash encountered null Expr kwarg at index " << i;
+                    h = HashCombine(h, HashNode(vec[i]));
                 }
             } else {
                 CHECK(false) << "Invalid kwarg type for key: " << key

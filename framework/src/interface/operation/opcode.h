@@ -395,6 +395,7 @@ enum class Opcode {
     OP_TRANS_FORMAT_L0C,
     OP_TRANS_FORMAT_L1,
     OP_SCATTER_ELEMENT_INPLACE,
+    OP_SIMD_VF, // PGO-VF fused op: one emission of a reg-base SIMD VF function over a vector op group
     OP_UNKNOWN
 };
 
@@ -1120,7 +1121,7 @@ const std::unordered_set<Opcode> LASTUSE_OPS{
     Opcode::OP_MAXIMUM,       Opcode::OP_MINIMUM,       Opcode::OP_BITWISEAND, Opcode::OP_BITWISEOR,
     Opcode::OP_BITWISEANDS,   Opcode::OP_BITWISEORS,    Opcode::OP_RELU,       Opcode::OP_MODS,
     Opcode::OP_MOD,           Opcode::OP_SIGN,          Opcode::OP_PRELU,      Opcode::OP_ROWPROD_SINGLE,
-    Opcode::OP_SIGNBIT};
+    Opcode::OP_SIGNBIT,       Opcode::OP_SIMD_VF};
 
 const std::unordered_set<Opcode> COPY_ATTR_OPS{Opcode::OP_L1_COPY_IN,
                                                Opcode::OP_L1_COPY_OUT,

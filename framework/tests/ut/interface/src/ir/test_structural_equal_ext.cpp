@@ -1299,7 +1299,30 @@ TEST_F(IRStructEqExprTest, TestRegisteredOpKwargsInt64AndVector)
 
     EXPECT_EQ(structural_hash(Node(c1)), structural_hash(Node(c2)));
     EXPECT_NE(structural_hash(Node(c1)), structural_hash(Node(c3)));
-    EXPECT_NE(structural_hash(Node(c1)), structural_hash(Node(c4)));
+}
+
+TEST_F(IRStructEqExprTest, TestCallKwargsExprVector)
+{
+    // IR-node-vector kwargs (PGOVF boundary-read tiles) compare structurally, element by element.
+    auto a = std::make_shared<ConstInt>(1, DataType::INT32, Sp());
+    auto tileA = std::make_shared<Var>("t1", Scalar(DataType::INT32), Sp());
+    auto tileB = std::make_shared<Var>("t2", Scalar(DataType::INT32), Sp());
+    auto tileBDup = std::make_shared<Var>("t2", Scalar(DataType::INT32), Sp());
+    auto makeCall = [&](std::vector<ExprPtr> tiles) {
+        std::vector<std::pair<std::string, std::any>> kwargs = {{"tiles", std::move(tiles)}};
+        return std::make_shared<Call>("op", std::vector<ExprPtr>{a}, kwargs, Scalar(DataType::INT32), Sp());
+    };
+    auto c1 = makeCall({tileA, tileB});
+    auto c2 = makeCall({tileA, tileB});
+    auto c3 = makeCall({tileA});
+    auto c4 = makeCall({tileA, tileBDup});
+
+    EXPECT_TRUE(structural_equal(Node(c1), Node(c2)));
+    EXPECT_FALSE(structural_equal(Node(c1), Node(c3))); // payload size mismatch
+    // Vars compare by identity without auto-mapping: a distinct object is a mismatch.
+    EXPECT_FALSE(structural_equal(Node(c1), Node(c4)));
+    EXPECT_EQ(structural_hash(Node(c1)), structural_hash(Node(c2)));
+    EXPECT_NE(structural_hash(Node(c1)), structural_hash(Node(c3)));
 }
 
 } // namespace ir

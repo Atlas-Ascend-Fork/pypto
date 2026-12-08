@@ -32,6 +32,7 @@
 #include "attribute.h"
 #include "attr_holder.h"
 #include "attribute_key.h"
+#include "vf_op_attribute.h"
 #include "interface/tensor/logical_tensor.h"
 #include "operation_common.h"
 #include "ir/stmt.h"
@@ -385,6 +386,10 @@ public:
             }
             case Opcode::OP_CONVERT: {
                 FE_ASSERT(std::dynamic_pointer_cast<ConvertOpAttribute>(opAttribute_) != nullptr);
+                break;
+            }
+            case Opcode::OP_SIMD_VF: {
+                FE_ASSERT(std::dynamic_pointer_cast<VFOpAttribute>(opAttribute_) != nullptr);
                 break;
             }
             default:

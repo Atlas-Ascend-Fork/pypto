@@ -206,7 +206,7 @@ CceSplitPlan PlanCceSplit(const CceOriginalFunctionBody& body, const std::string
     const auto lastOperationEnd = static_cast<size_t>(std::distance(body.regions.begin(), lastOperation.base()));
     const auto partNumberWidth = std::to_string(operationCount).size();
     size_t start = 0;
-    const std::string prefix = includes + "#include \"" + headerName + "\"\n";
+    const std::string prefix = includes + body.fileScopeDefinitions + "#include \"" + headerName + "\"\n";
     while (start < body.regions.size()) {
         CceGeneratedSegment part;
         const auto partNumber = std::to_string(plan.parts.size());

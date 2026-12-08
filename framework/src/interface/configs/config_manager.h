@@ -90,6 +90,7 @@ const std::string KEY_ENABLE_PIPE_ALL = "enable_pipe_all";
 const std::string KEY_PASS_THREAD_NUM = "pass_thread_num";
 const std::string KEY_VF_OPT_MARK_FOR = "vf_opt_mark_for";
 const std::string KEY_ENABLE_VF = "enable_vf";
+const std::string KEY_ENABLE_PGO_VF = "enable_pgo_vf";
 
 /* CodeGen KEYs */
 const std::string KEY_PARALLEL_COMPILE = "parallel_compile";

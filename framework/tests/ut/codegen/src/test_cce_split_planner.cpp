@@ -597,4 +597,16 @@ TEST(CceSplitPlanner, DuplicatePreambleNameKeepsOriginal)
     const auto plan = Plan(body);
     EXPECT_TRUE(plan.parts.empty());
 }
+
+TEST(CceSplitPlanner, FileScopeDefinitionsCarryIntoEveryPartBeforeWrapper)
+{
+    auto body = Body();
+    body.fileScopeDefinitions = "void __simd_vf__leaf_vf(Tile tile) { consume(tile); }\n";
+    const auto plan = Plan(body);
+    ASSERT_EQ(plan.parts.size(), 2U);
+    for (const auto& part : plan.parts) {
+        EXPECT_NE(part.source.find(body.fileScopeDefinitions), std::string::npos);
+        EXPECT_LT(part.source.find(body.fileScopeDefinitions), part.source.find("void " + part.name + "("));
+    }
+}
 } // namespace npu::tile_fwk

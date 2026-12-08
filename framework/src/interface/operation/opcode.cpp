@@ -1337,6 +1337,8 @@ void OpcodeManager::RegisterCommon()
                  {"TileOp::AicpuCall", PIPE_S, PIPE_S, CoreType::AIV}, OpCalcType::SYS);
     RegisterInfo(Opcode::OP_CONFIG, OpCoreType::ANY, "OP_CONFIG", {}, {}, {}, OpCalcType::OTHER);
     RegisterInfo(Opcode::OP_NOP, OpCoreType::ANY, "NOP", {}, {}, {}, OpCalcType::OTHER);
+    RegisterInfo(Opcode::OP_SIMD_VF, OpCoreType::AIV, "SIMD_VF", {}, {}, {"SIMD_VF", PIPE_V, PIPE_V, CoreType::AIV},
+                 OpCalcType::OTHER, {});
 }
 
 OpcodeManager::OpcodeManager()
@@ -1564,6 +1566,7 @@ std::unordered_map<Opcode, std::string> SUPPORT_TILETENSOR_OPS{
     {Opcode::OP_L1_RESHAPE_COPY_IN, "TReshapeLoad"},
     {Opcode::OP_L0C_RESHAPE_COPY_OUT, "TReshapeStore"},
     {Opcode::OP_LOG1P, "TLog1p"},
+    {Opcode::OP_SIMD_VF, "SIMD_VF"},
 };
 
 std::unordered_set<Opcode> SUPPORT_VF_FUSE_OPS{

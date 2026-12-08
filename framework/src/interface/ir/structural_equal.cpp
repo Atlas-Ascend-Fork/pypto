@@ -312,6 +312,7 @@ public:
                 valuesEqual = (AnyCast<int>(lhsVal, "comparing kwarg: " + lhs[i].first) ==
                                AnyCast<int>(rhsVal, "comparing kwarg: " + lhs[i].first));
             } else if (lhsVal.type() == typeid(int64_t)) {
+                // OpRegistry::Create normalizes int kwargs to int64_t, so this is the common integer form.
                 valuesEqual = (AnyCast<int64_t>(lhsVal, "comparing kwarg: " + lhs[i].first) ==
                                AnyCast<int64_t>(rhsVal, "comparing kwarg: " + lhs[i].first));
             } else if (lhsVal.type() == typeid(bool)) {
@@ -330,8 +331,19 @@ public:
                 valuesEqual = (AnyCast<std::vector<int>>(lhsVal, "comparing kwarg: " + lhs[i].first) ==
                                AnyCast<std::vector<int>>(rhsVal, "comparing kwarg: " + lhs[i].first));
             } else if (lhsVal.type() == typeid(std::vector<int64_t>)) {
+                // OpRegistry::Create normalizes std::vector<int> kwargs to std::vector<int64_t>.
                 valuesEqual = (AnyCast<std::vector<int64_t>>(lhsVal, "comparing kwarg: " + lhs[i].first) ==
                                AnyCast<std::vector<int64_t>>(rhsVal, "comparing kwarg: " + lhs[i].first));
+            } else if (lhsVal.type() == typeid(std::vector<ExprPtr>)) {
+                // Kwarg payload carrying IR nodes (e.g. PGOVF boundary-read tiles): compare structurally.
+                const auto& lhsVec = AnyCast<std::vector<ExprPtr>>(lhsVal, "comparing kwarg: " + lhs[i].first);
+                const auto& rhsVec = AnyCast<std::vector<ExprPtr>>(rhsVal, "comparing kwarg: " + lhs[i].first);
+                valuesEqual = lhsVec.size() == rhsVec.size();
+                for (size_t j = 0; valuesEqual && j < lhsVec.size(); ++j) {
+                    INTERNAL_CHECK(lhsVec[j]) << "structural_equal encountered null lhs Expr kwarg at index " << j;
+                    INTERNAL_CHECK(rhsVec[j]) << "structural_equal encountered null rhs Expr kwarg at index " << j;
+                    valuesEqual = Equal(lhsVec[j], rhsVec[j]);
+                }
             }
             if (!valuesEqual) {
                 return IRAssert({}, "Kwargs value mismatch for key '", lhs[i].first, "'");

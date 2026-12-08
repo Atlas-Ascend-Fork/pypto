@@ -31,6 +31,8 @@ private:
                              CceOriginalFunctionBody& body) override;
     void GenFuncBodyImpl(Function& subFunc, Function& topFunc, std::ostringstream& oss, CceOriginalFunctionBody* body);
 
+    void GenFileScopeDefinitions(Function& subFunc, std::ostringstream& oss) const override;
+
     void BuildIncludes(std::ostringstream& oss) const override;
 
     bool IsEnablePMUTrace() const;

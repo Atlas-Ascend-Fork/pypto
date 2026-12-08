@@ -124,6 +124,7 @@
             "pass_thread_num": 1,
             "vf_opt_mark_for": false,
             "enable_vf": true,
+            "enable_pgo_vf": false,
             "default_pass_configs": {
                 "print_graph": false,
                 "print_program": false,

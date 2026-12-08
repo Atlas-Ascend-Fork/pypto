@@ -35,6 +35,9 @@ struct CceSplitRegion {
 struct CceOriginalFunctionBody {
     PreambleDefinitions preambleDefinitions;
     std::vector<CceSplitRegion> regions;
+    // File-scope helper definitions (SIMD VF callees) every split part must carry: parts are compiled as
+    // standalone translation units and the entry keeps only the part-call sequence.
+    std::string fileScopeDefinitions;
     bool supported{true};
 };
 

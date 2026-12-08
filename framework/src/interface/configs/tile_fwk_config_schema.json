@@ -1083,6 +1083,13 @@
                                 "en": "VF fusion optimization enabler switch, ensuring the execution of the Vector Function fusion process by marking for-loops"
                             }
                         },
+                        "enable_pgo_vf": {
+                            "type": "boolean",
+                            "label": {
+                                "zh": "PGO-VF大算子开关，将叶子内的vector算子组回填为一个SIMD_VF融合算子，由pypto-pro发射寄存器级VF函数。",
+                                "en": "PGO-VF fused-op switch, backfills a leaf vector op group into one SIMD_VF op whose reg-base VF function is emitted via pypto-pro."
+                            }
+                        },
                         "default_pass_configs": {
                             "type": "object",
                             "label": {

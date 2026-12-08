@@ -15,7 +15,67 @@
 
 #include "codegen_op_cloudnpu.h"
 
+#include "interface/operation/vf_op_attribute.h"
+
 namespace npu::tile_fwk {
+
+// OP_SIMD_VF call site: forwards the fused group's boundary tiles as __ubuf__ pointers (+ dynamic valid
+// dims) and the promoted free symbolic scalars by name, matching the standalone callee emitted at file
+// scope. Operand order here is oOperands first, so an INPUT binding's index shifts by the oOperand count.
+std::string CodeGenOpCloudNPU::GenSimdVfCall() const
+{
+    auto attr = std::dynamic_pointer_cast<VFOpAttribute>(originalOp.GetOpAttribute());
+    ASSERT(GenCodeErr::GEN_OP_CODE_FAILED, attr != nullptr)
+        << "OP_SIMD_VF op[" << originalOp.GetOpMagic() << "] carries no VFOpAttribute";
+    const auto& vfFunc = attr->GetVfFunc();
+    const auto& bindings = attr->GetParams();
+    const size_t oOperandCnt = originalOp.GetOOperands().size();
+    ASSERT(GenCodeErr::GEN_OP_CODE_FAILED, bindings.size() <= vfFunc->params_.size())
+        << "callee '" << attr->GetCalleeName() << "' has " << vfFunc->params_.size() << " parameters but only "
+        << bindings.size() << " tile bindings";
+    for (size_t i = 0; i < bindings.size(); ++i) {
+        ASSERT(GenCodeErr::GEN_OP_CODE_FAILED,
+               std::dynamic_pointer_cast<const pypto::ir::TileType>(vfFunc->params_[i]->GetType()) != nullptr)
+            << "callee '" << attr->GetCalleeName() << "' parameter " << i
+            << " is expected to be a tile binding but carries type " << vfFunc->params_[i]->GetType()->TypeName();
+    }
+
+    std::vector<std::string> args;
+    for (size_t i = 0; i < vfFunc->params_.size(); ++i) {
+        if (i < bindings.size()) {
+            const auto& binding = bindings[i];
+            const int flatIdx = binding.kind == VFOpAttribute::ParamKind::INPUT ?
+                                    static_cast<int>(oOperandCnt + binding.operandIndex) :
+                                    binding.operandIndex;
+            ASSERT(GenCodeErr::GEN_OP_CODE_FAILED, binding.operandIndex >= 0 && flatIdx >= 0 &&
+                                                       static_cast<size_t>(flatIdx) < static_cast<size_t>(operandCnt))
+                << "VF binding " << i << " of callee '" << attr->GetCalleeName() << "' resolves to operand " << flatIdx
+                << " outside the " << operandCnt << " live operands of op[" << originalOp.GetOpMagic() << "]";
+            const TileTensor tileTensor = QueryTileTensorByIdx(flatIdx);
+            args.emplace_back("(__ubuf__ " + std::string(DataType2CCEStr(tileTensor.dtype)) + "*)" +
+                              tileTensor.tensorName + ".GetAddr()");
+            for (int axis : binding.dynamicValidAxes) {
+                ASSERT(GenCodeErr::TENSOR_SHAPE_INVALID, static_cast<size_t>(axis) < tileTensor.shape.size())
+                    << "VF binding axis " << axis << " has no valid-shape expression";
+                args.emplace_back("(uint32_t)(" + tileTensor.shape[axis] + ")");
+            }
+            continue;
+        }
+        ASSERT(GenCodeErr::GEN_OP_CODE_FAILED,
+               std::dynamic_pointer_cast<const pypto::ir::ScalarType>(vfFunc->params_[i]->GetType()) != nullptr)
+            << "callee '" << attr->GetCalleeName() << "' trailing parameter " << vfFunc->params_[i]->name_
+            << " is not a promoted scalar";
+        const std::string& name = vfFunc->params_[i]->name_;
+        ASSERT(GenCodeErr::GEN_OP_CODE_FAILED, subFunc_.GetDynParamTable().count(name) > 0)
+            << "promoted scalar param '" << name << "' of callee '" << attr->GetCalleeName()
+            << "' is not a dynamic parameter of function " << subFunc_.GetMagicName();
+        args.emplace_back(name);
+    }
+
+    std::ostringstream oss;
+    oss << attr->GetCalleeName() << WrapParamByParentheses(args) << STMT_END;
+    return oss.str();
+}
 
 CceSplitRegion CodeGenOpCloudNPU::GetSplitRegion()
 {
@@ -70,9 +130,10 @@ CceSplitRegion CodeGenOpCloudNPU::GetSplitRegion()
     return region;
 }
 
-CodeGenOpCloudNPU::CodeGenOpCloudNPU(const CodeGenOpNPUCtx& ctx) : CodeGenOpNPU(ctx)
+CodeGenOpCloudNPU::CodeGenOpCloudNPU(const CodeGenOpNPUCtx& ctx) : CodeGenOpNPU(ctx), subFunc_(ctx.subFunc)
 {
     InitOpsGenMap();
+    opsGenMap_[Opcode::OP_SIMD_VF] = [this]() { return GenSimdVfCall(); };
     forBlkMgr_ = ctx.forBlockManager;
     CodeGenOp::Init(ctx.operation);
     GetGmParamIdx(ctx.operation);

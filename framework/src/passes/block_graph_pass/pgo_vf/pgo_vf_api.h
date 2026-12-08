@@ -23,6 +23,7 @@
 
 namespace npu::tile_fwk {
 enum Status : uint32_t;
+class Function;
 
 constexpr const char* kPGOVFVersion = "1.0.0";
 } // namespace npu::tile_fwk
@@ -37,7 +38,11 @@ extern "C" {
 // ABI version string; the host must verify it after dlopen.
 PGO_VF_API const char* PLUGIN_GET_VERSION_NAME();
 
-// Runs the function pipeline when function is non-null, otherwise runs the program pipeline.
+// Runs the PGO-VF pass chain on the function (or every function of the program when function is
+// null) and returns the chain's selected output. One group view in, one fused form out: the chain
+// verifies whole-group attribution and self-containment, and promotes the free int64 symbols to
+// trailing params. The host PGOVF pass feeds each VF fusion group view through this entry and
+// restores the output into the live leaf.
 // Writes the corresponding output only on success; the other output is unchanged.
 PGO_VF_API npu::tile_fwk::Status PGOVFRun(const pypto::ir::ProgramPtr& program, const pypto::ir::FunctionPtr& function,
                                           pypto::ir::ProgramPtr& outProgram, pypto::ir::FunctionPtr& outFunction);

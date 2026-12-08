@@ -216,6 +216,7 @@ void CodeGenNPU::GenFuncBodyBefore(const std::pair<uint64_t, Function*>& subFunc
 {
     GenInclude(topFunc, oss);
     GenCommentBeforeFuncHeader(*subFuncPair.second, oss);
+    GenFileScopeDefinitions(*subFuncPair.second, oss);
     GenDDRChecker(oss);
     oss << GenFuncHeader(topFunc, compileInfo);
 }
@@ -759,6 +760,13 @@ void CodeGenNPU::BuildIncludes(std::ostringstream& oss) const
         << "-I" << includePath << "/tileop "
         << "-I" << includePath << "/tileop/arch32 "
         << "-I" << includePath << " ";
+
+    // PGO-VF fused ops emit standalone __simd_vf__ callees whose support headers (pypto_vf_support.h,
+    // pypto_dump.h, ...) live next to the pypto_pro package. pypto/lib -> sibling pypto_pro/include.
+    const std::string pyptoProIncludePath = GetPyptoLibPath() + "/../../pypto_pro/include";
+    if (IsPathExist(pyptoProIncludePath)) {
+        oss << "-I" << pyptoProIncludePath << " ";
+    }
 }
 
 void CodeGenNPU::AppendVFOptions(std::ostringstream& oss, NPUArch platform, bool isCube)

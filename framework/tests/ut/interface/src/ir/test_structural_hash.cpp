@@ -160,14 +160,20 @@ TEST_F(IRStructHashTest, TestHashCallKwargsAllTypes)
     };
 
     expect_hash_contract(int(1), int(1), int(2));
+    expect_hash_contract(int64_t(1), int64_t(1), int64_t(2));
     expect_hash_contract(true, true, false);
     expect_hash_contract(std::string("a"), std::string("a"), std::string("b"));
     expect_hash_contract(1.5, 1.5, 2.5);
     expect_hash_contract(1.5f, 1.5f, 2.5f);
     expect_hash_contract(DataType::FP32, DataType::FP32, DataType::FP16);
     expect_hash_contract(std::vector<int>{1, 2, 3}, std::vector<int>{1, 2, 3}, std::vector<int>{1, 2, 4});
+    expect_hash_contract(std::vector<int64_t>{1, 2, 3}, std::vector<int64_t>{1, 2, 3}, std::vector<int64_t>{1, 2, 4});
     expect_hash_contract(std::vector<std::string>{"a", "b"}, std::vector<std::string>{"a", "b"},
                          std::vector<std::string>{"a", "c"});
+    // Kwarg payload carrying IR nodes (PGOVF boundary-read tiles) hashes structurally.
+    auto kwTileA = std::make_shared<Var>("t1", Scalar(DataType::INT32), Sp());
+    auto kwTileB = std::make_shared<Var>("t2", Scalar(DataType::INT32), Sp());
+    expect_hash_contract(std::vector<ExprPtr>{kwTileA}, std::vector<ExprPtr>{kwTileA}, std::vector<ExprPtr>{kwTileB});
 }
 
 TEST_F(IRStructHashTest, TestHashMakeTuple)

@@ -21,6 +21,8 @@ else()
     add_subdirectory(${_pgo_vf_impl_dir})
 endif()
 
+target_sources(tile_fwk_interface PRIVATE pgo_vf.cpp)
+
 target_include_directories(pypto_pass_pgo_vf PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}
     ${PTO_FWK_SRC_ROOT}/framework/include

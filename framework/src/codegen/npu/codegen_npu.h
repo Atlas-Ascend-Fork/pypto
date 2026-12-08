@@ -163,6 +163,9 @@ protected:
     void GenExtraAlloc(const std::shared_ptr<SymbolManager>& sm, const std::shared_ptr<LogicalTensor>& tensor);
     void GenFuncBodyBefore(const std::pair<uint64_t, Function*>& subFuncPair, Function& topFunc,
                            CompileInfo& compileInfo, std::ostringstream& oss) const;
+    // Emits file-scope helper definitions (e.g. the SIMD VF callees of the PGO-VF fused ops) between the
+    // includes and the entry function of one kernel translation unit.
+    virtual void GenFileScopeDefinitions(Function&, std::ostringstream&) const {}
     void GenInclude(const Function& topFunc, std::ostringstream& oss) const;
     void GenCommentBeforeFuncHeader(Function& subFunc, std::ostringstream& oss) const;
     std::string GenFuncHeader(Function& topFunc, CompileInfo& compileInfo) const;

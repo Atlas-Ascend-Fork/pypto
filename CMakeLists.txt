@@ -381,6 +381,7 @@ if (ENABLE_FEATURE_PYTHON_FRONT_END)
                     framework/src/interface/operation/opcode.h
                     framework/src/interface/operation/operation_common.h
                     framework/src/interface/operation/operation.h
+                    framework/src/interface/operation/vf_op_attribute.h
                 DESTINATION ${PyPTO_WhlName}/lib/framework/src/interface/operation
                 COMPONENT pypto
         )

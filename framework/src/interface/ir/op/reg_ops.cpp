@@ -820,6 +820,7 @@ REGISTER_OP(VF_MEM_BAR)
     .set_description("Memory barrier")
     .no_argument()
     .set_attr<int>("mode")
+    .set_attr<int>("op_tag")
     .f_deduce_type(DeduceVFNoneType);
 
 // TopK VF ops

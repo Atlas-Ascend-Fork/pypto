@@ -30,6 +30,9 @@ public:
 
 private:
     void GetGmParamIdx(const Operation& oper);
+    std::string GenSimdVfCall() const;
+
+    Function& subFunc_;
 };
 } // namespace npu::tile_fwk
 

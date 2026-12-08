@@ -18,12 +18,30 @@
 #include "codegen/utils/codegen_utils.h"
 #include "codegen/utils/parallel_execute.h"
 #include "interface/configs/config_manager_ng.h"
+#include "interface/operation/vf_op_attribute.h"
 #include "interface/utils/common.h"
+#include "pypto_pro/codegen/cce/cce_codegen.h"
 #include "utils/file_utils.h"
 
 namespace npu::tile_fwk {
 
 const int PMU_ID_FROM_FUNC_HASH_LEN = 3;
+
+// One standalone __simd_vf__ definition per fused op, emitted at file scope between the includes and the
+// kernel entry (definitions must precede the call sites in the same translation unit).
+void CodeGenCloudNPU::GenFileScopeDefinitions(Function& subFunc, std::ostringstream& oss) const
+{
+    for (const auto& op : subFunc.Operations(false)) {
+        if (op.GetOpcode() != Opcode::OP_SIMD_VF) {
+            continue;
+        }
+        auto attr = std::dynamic_pointer_cast<VFOpAttribute>(op.GetOpAttribute());
+        ASSERT(GenCodeErr::GEN_OP_CODE_FAILED, attr != nullptr)
+            << "OP_SIMD_VF op[" << op.GetOpMagic() << "] carries no VFOpAttribute";
+        pypto::codegen::CCECodegen codegen(pypto::ir::SectionKind::Vector);
+        oss << codegen.GenerateSimdVFFunction(attr->GetVfFunc(), platform_, pypto::ir::FunctionType::SIMD_VF) << "\n";
+    }
+}
 
 void CodeGenCloudNPU::BuildIncludes(std::ostringstream& oss) const
 {
@@ -141,6 +159,14 @@ void CodeGenCloudNPU::GenFuncBodyForSplit(Function& subFunc, Function& topFunc, 
 void CodeGenCloudNPU::GenFuncBodyImpl(Function& subFunc, Function& topFunc, std::ostringstream& oss,
                                       CceOriginalFunctionBody* body)
 {
+    if (body != nullptr) {
+        // The split planner rebuilds each part as a standalone TU from `body`: it needs the file-scope
+        // SIMD VF callees too (GenFuncBodyBefore already streamed them into the unsplit original).
+        std::ostringstream definitions;
+        GenFileScopeDefinitions(subFunc, definitions);
+        body->fileScopeDefinitions = definitions.str();
+    }
+
     PrintPMUTraceAhead(subFunc, oss);
 
     OperationsViewer operationList = subFunc.Operations(false);
