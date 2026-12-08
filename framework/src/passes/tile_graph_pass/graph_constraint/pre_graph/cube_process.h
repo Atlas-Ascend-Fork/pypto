@@ -66,6 +66,20 @@ const std::map<std::pair<DataType, DataType>, DataType> supportDtypeMap = {
     {{DataType::DT_FP4_E1M2, DataType::DT_FP4_E1M2}, DataType::DT_FP32},
 };
 
+/* ARCH_FUSE(9999) Matmul支持的数据类型
+key: L0A 和 L0B 的数据类型
+vaule: L0C 对应的数据类型
+*/
+const std::map<std::pair<DataType, DataType>, DataType> supportDtypeMapArchFuse = {
+    {{DataType::DT_INT8, DataType::DT_INT8}, DataType::DT_INT32},
+    {{DataType::DT_INT8, DataType::DT_INT4}, DataType::DT_INT32},
+    {{DataType::DT_INT4, DataType::DT_INT4}, DataType::DT_INT32},
+    {{DataType::DT_INT16, DataType::DT_INT8}, DataType::DT_INT32},
+    {{DataType::DT_FP16, DataType::DT_INT8}, DataType::DT_INT32},
+    {{DataType::DT_FP16, DataType::DT_FP16}, DataType::DT_INT32},
+    {{DataType::DT_INT16, DataType::DT_INT16}, DataType::DT_INT32},
+};
+
 class CubeProcess {
 public:
     CubeProcess() {}

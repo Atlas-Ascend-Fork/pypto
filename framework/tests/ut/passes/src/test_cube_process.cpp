@@ -29,6 +29,7 @@
 #include "passes/tile_graph_pass/graph_constraint/pre_graph/pre_graph.h"
 #include "tilefwk/error_manager.h"
 #include "computational_graph_builder.h"
+#include "pass_test_utils.h"
 #include "ut_json/ut_json_tool.h"
 
 using namespace npu::tile_fwk;
@@ -2189,6 +2190,27 @@ TEST_F(ProcessAtomicTest, TestAtomicRMWContractSharedInputCloneProducer)
     EXPECT_FALSE(viewContract->HasAttr(RMW_MODE_ATTR_ADD));
     EXPECT_EQ(atomicContract->GetScopeId(), 7);
     EXPECT_EQ(G.GetOp("viewOp")->GetInputOperand(0), inputDdr);
+}
+
+// ARCH_FUSE 下 UpdateL0cDtype 使用 supportDtypeMapArchFuse: FP16×FP16 的 L0C 为 INT32。
+TEST_F(ProcessAtomicTest, TestUpdateL0cDtypeArchFuseUsesArchFuseMap)
+{
+    NpuArchScope archScope(NPUArch::ARCH_FUSE);
+    ComputationalGraphBuilder G;
+    G.AddTensor(DataType::DT_FP16, {16, 16}, "mat_a");
+    auto matA = G.GetTensor("mat_a");
+    matA->SetMemoryTypeBoth(MemoryType::MEM_L0A, true);
+    G.AddTensor(DataType::DT_FP16, {16, 16}, "mat_b");
+    auto matB = G.GetTensor("mat_b");
+    matB->SetMemoryTypeBoth(MemoryType::MEM_L0B, true);
+    G.AddTensor(DataType::DT_FP32, {16, 16}, "mat_c");
+    auto matC = G.GetTensor("mat_c");
+    matC->SetMemoryTypeBoth(MemoryType::MEM_L0C, true);
+    G.AddOp(Opcode::OP_A_MUL_B, {"mat_a", "mat_b"}, {"mat_c"}, "mul_op");
+
+    CubeProcess cubeProcess;
+    EXPECT_EQ(cubeProcess.UpdateL0cDtype(*G.GetOp("mul_op")), SUCCESS);
+    EXPECT_EQ(matC->Datatype(), DataType::DT_INT32);
 }
 
 } // namespace tile_fwk

@@ -204,7 +204,7 @@ void CoreScheduler::SelectEFTTaskCore(TaskNode& task,
     if (pinnedCore != TargetCoreType::UNKNOWN) {
         evalCore = pinnedCore;
         FindEarliestSlot(availTime[evalCore], evalDepTimeStart, task.latency, currentIdx, currentInterval);
-    } else if (Platform::Instance().GetSoc().GetNPUArch() == NPUArch::DAV_9201) {
+    } else if (HasSingleAIVCore(Platform::Instance().GetSoc().GetNPUArch())) {
         evalCore = TargetCoreType::AIV0;
         FindEarliestSlot(availTime[evalCore], evalDepTimeStart, task.latency, currentIdx, currentInterval);
     } else {
@@ -340,7 +340,7 @@ void CoreScheduler::SelectAIVCore(TaskGraph& taskGraph, int taskId,
                                   int evalDepTimeStart, int latency, TargetCoreType& evalCore, int& currentIdx,
                                   std::pair<int, int>& currentInterval)
 {
-    if (Platform::Instance().GetSoc().GetNPUArch() == NPUArch::DAV_9201) {
+    if (HasSingleAIVCore(Platform::Instance().GetSoc().GetNPUArch())) {
         evalCore = TargetCoreType::AIV0;
         FindEarliestSlot(availTime[evalCore], evalDepTimeStart, latency, currentIdx, currentInterval);
         return;
@@ -828,7 +828,7 @@ static constexpr size_t DUAL_DST_PAIR_SIZE = 2;
 void CoreScheduler::AssignDualDstCandidates(TaskGraph& taskGraph, const std::vector<int>& order)
 {
     branchCandidate_.clear();
-    if (Platform::Instance().GetSoc().GetNPUArch() == NPUArch::DAV_9201) {
+    if (HasSingleAIVCore(Platform::Instance().GetSoc().GetNPUArch())) {
         return;
     }
 

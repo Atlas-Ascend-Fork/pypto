@@ -20,6 +20,7 @@
 #include "tilefwk/tilefwk_op.h"
 #include "tilefwk/platform.h"
 #include "interface/function/function.h"
+#include "pass_test_utils.h"
 #define private public
 #include "passes/tile_graph_pass/graph_partition/reduce_copy.h"
 #undef private
@@ -2427,6 +2428,14 @@ TEST_F(ReduceCopyTest, PostCheckSkipsOnNonCVMixPlatform)
     ASSERT_NE(function, nullptr);
     ReduceCopyMerge merger;
     EXPECT_EQ(merger.PostCheck(*function), SUCCESS);
+}
+
+// ARCH_FUSE 下 CheckMergeBenefitByStructuralPattern 无条件返回 true。
+TEST_F(ReduceCopyTest, CheckMergeBenefitArchFuseReturnsTrue)
+{
+    NpuArchScope archScope(NPUArch::ARCH_FUSE);
+    MixGraphMerger merger;
+    EXPECT_TRUE(merger.CheckMergeBenefitByStructuralPattern({}, false));
 }
 
 } // namespace tile_fwk

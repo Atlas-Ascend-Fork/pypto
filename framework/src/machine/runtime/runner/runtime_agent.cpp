@@ -68,8 +68,11 @@ int RuntimeAgent::GetAicoreRegInfo(std::vector<int64_t>& aic, std::vector<int64_
     struct AddrMapOutPara outMapPara;
     inMapPara.devid = deviceId;
     inMapPara.addr_type = addrType;
+    auto npuArch = Platform::Instance().GetSoc().GetNPUArch();
+    size_t param = 1;
+    size_t* value = (npuArch == NPUArch::ARCH_FUSE) ? &param : nullptr;
     auto ret = HalMemCtl(0, reinterpret_cast<void*>(&inMapPara), sizeof(struct AddrMapInPara),
-                         reinterpret_cast<void*>(&outMapPara), nullptr);
+                         reinterpret_cast<void*>(&outMapPara), value);
     if (ret != HAL_ERROR_NONE) {
         MACHINE_LOGE(HostLauncherErr::MAP_REG_ADDR_FAILED,
                      "Map reg addr failed, maybe others are using current device. (ret=%d, DEVICE_ID=%d).", ret,

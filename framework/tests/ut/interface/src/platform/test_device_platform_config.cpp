@@ -61,6 +61,7 @@ TEST_F(TestDevicePlatformConfig, StringToDPlatformAllMappings)
     EXPECT_EQ(StringToDPlatform("Kirin9050"), DPlatform::KIRIN_9050);
     EXPECT_EQ(StringToDPlatform("Ascend350_355e"), DPlatform::ASCEND_350_355E);
     EXPECT_EQ(StringToDPlatform("Ascend350_354f"), DPlatform::ASCEND_350_354F);
+    EXPECT_EQ(StringToDPlatform("ASCEND_ARCH_FUSE"), DPlatform::ASCEND_ARCH_FUSE);
 }
 
 TEST_F(TestDevicePlatformConfig, StringToDPlatformUnknown)
@@ -105,6 +106,7 @@ TEST_F(TestDevicePlatformConfig, DPlatformToNPUArchMapping)
     EXPECT_EQ(DPlatformToNPUArch(DPlatform::KIRIN_9030), NPUArch::DAV_3113);
     EXPECT_EQ(DPlatformToNPUArch(DPlatform::KIRIN_X90), NPUArch::DAV_3003);
     EXPECT_EQ(DPlatformToNPUArch(DPlatform::KIRIN_9050), NPUArch::DAV_5101);
+    EXPECT_EQ(DPlatformToNPUArch(DPlatform::ASCEND_ARCH_FUSE), NPUArch::ARCH_FUSE);
     EXPECT_EQ(DPlatformToNPUArch(DPlatform::UNKNOWN_DEVICE), NPUArch::DAV_UNKNOWN);
 }
 

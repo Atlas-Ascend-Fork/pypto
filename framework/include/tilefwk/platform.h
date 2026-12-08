@@ -48,6 +48,7 @@ enum class DPlatform {
     KIRIN_9050,
     ASCEND_350_355E,
     ASCEND_350_354F,
+    ASCEND_ARCH_FUSE,
 
     UNKNOWN_DEVICE,
 };
@@ -71,6 +72,7 @@ inline DPlatform StringToDPlatform(std::string platform)
         {"Kirin9050", DPlatform::KIRIN_9050},
         {"Ascend350_355e", DPlatform::ASCEND_350_355E},
         {"Ascend350_354f", DPlatform::ASCEND_350_354F},
+        {"ASCEND_ARCH_FUSE", DPlatform::ASCEND_ARCH_FUSE},
         // Deprecated device_platform formats, kept for compatibility. Legacy values whose names did not
         // match the actual chip bin are mapped to the real soc_version of the ini they used to load:
         // ASCEND_950DT_9579 -> Ascend950DT_9572, ASCEND_950PR_9582 -> Ascend950PR_9589.
@@ -402,6 +404,7 @@ enum class NPUArch {
     DAV_3113 = 3113,
     DAV_5101 = 5101,
     DAV_9201 = 9201,
+    ARCH_FUSE = 9999,
     DAV_UNKNOWN
 };
 
@@ -422,6 +425,8 @@ inline std::string NPUArchToString(NPUArch npu_arch)
             return "DAV_5101";
         case NPUArch::DAV_9201:
             return "DAV_9201";
+        case NPUArch::ARCH_FUSE:
+            return "ARCH_FUSE";
         default:
             return "UNKNOWN_NPU_ARCH";
     }
@@ -432,7 +437,12 @@ inline bool IsLiteNPU(NPUArch arch)
     return arch == NPUArch::DAV_3113 || arch == NPUArch::DAV_3003 || arch == NPUArch::DAV_5101;
 }
 
-inline bool IsCVMixArch(NPUArch arch) { return arch == NPUArch::DAV_3510 || arch == NPUArch::DAV_9201; }
+inline bool IsCVMixArch(NPUArch arch)
+{
+    return arch == NPUArch::DAV_3510 || arch == NPUArch::DAV_9201 || arch == NPUArch::ARCH_FUSE;
+}
+
+inline bool HasSingleAIVCore(NPUArch arch) { return arch == NPUArch::DAV_9201 || arch == NPUArch::ARCH_FUSE; }
 
 // NPU_ARCH (core architecture) of each standard soc_version, consistent with the NpuArch key
 // in CANN platform_config ini, e.g. Ascend950PR_9589 -> 3510, Ascend910B2 -> 2201.
@@ -460,6 +470,8 @@ inline NPUArch DPlatformToNPUArch(DPlatform platform)
             return NPUArch::DAV_3003;
         case DPlatform::KIRIN_9050:
             return NPUArch::DAV_5101;
+        case DPlatform::ASCEND_ARCH_FUSE:
+            return NPUArch::ARCH_FUSE;
         default:
             return NPUArch::DAV_UNKNOWN;
     }

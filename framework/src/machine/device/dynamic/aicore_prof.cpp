@@ -447,7 +447,7 @@ void AiCoreProf::FillPmuData(MsprofAicpuPyPtoPmuData& data, int32_t& coreIdx, ui
     data.pmuCnt5 = *(pmuCnt5Plain_[coreIdx]);
     data.pmuCnt6 = *(pmuCnt6Plain_[coreIdx]);
     data.pmuCnt7 = *(pmuCnt7Plain_[coreIdx]);
-    if (archInfo_ == ArchInfo::DAV_3510) {
+    if (archInfo_ == ArchInfo::DAV_3510 || archInfo_ == ArchInfo::ARCH_FUSE) {
         data.pmuCnt8 = *(pmuCnt8Plain_[coreIdx]);
         data.pmuCnt9 = *(pmuCnt9Plain_[coreIdx]);
     }

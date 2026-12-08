@@ -1094,6 +1094,10 @@ void PipeSync::CreateBarAllOp(AIVCore aivCore, uint64_t& insertIdx, Function& fu
 
 void PipeSync::AddCrossCoreForceSyncOps(size_t setIdx, std::vector<IndexOp>& syncedOpLog, Function& function)
 {
+    auto npuArch = Platform::Instance().GetSoc().GetNPUArch();
+    if (npuArch == NPUArch::ARCH_FUSE) {
+        return;
+    }
     PipeType prevAicPipe = PipeType::PIPE_FIX;
     PipeType prevAiv0Pipe = PipeType::PIPE_MTE3;
     PipeType prevAiv1Pipe = PipeType::PIPE_MTE3;

@@ -46,7 +46,7 @@ constexpr size_t kDefaultL0mxSize = 2 * 1024;
 
 const std::unordered_map<std::string, NPUArch> npuArchMap = {
     {"1001", NPUArch::DAV_1001}, {"2201", NPUArch::DAV_2201}, {"3003", NPUArch::DAV_3003}, {"3113", NPUArch::DAV_3113},
-    {"3510", NPUArch::DAV_3510}, {"5101", NPUArch::DAV_5101}, {"9201", NPUArch::DAV_9201},
+    {"3510", NPUArch::DAV_3510}, {"5101", NPUArch::DAV_5101}, {"9201", NPUArch::DAV_9201}, {"9999", NPUArch::ARCH_FUSE},
 };
 
 NPUArch StringToNPUArch(const std::string& npuArch)
@@ -351,6 +351,12 @@ void Platform::ObtainPlatformInfo()
     } else if (CannHostRuntime::Instance().GetSocVersion(socVersion)) {
         PLATFORM_LOGD("Obtain platform through cann package(socVersion:%s), use runtime function.", socVersion.c_str());
         parser = std::make_unique<CmdParser>();
+        // CmdParser relies on rtGetSocSpec; on some boards (e.g. ARCH_FUSE) it cannot provide
+        // the CCEC version column. Probe with non-throwing HasKey and fall back to INIParser (ini).
+        if (!parser->HasKey("version", "CCEC_CUBE_version")) {
+            PLATFORM_LOGW("CmdParser cannot obtain CCEC version, fallback to INIParser() (device_platform ini).");
+            parser = std::make_unique<INIParser>();
+        }
     } else {
         PLATFORM_LOGD("Cannot obtain platform through cann package, use simulation info.");
         parser = std::make_unique<INIParser>();

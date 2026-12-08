@@ -18,6 +18,7 @@
 #include <fstream>
 #include <limits.h>
 #include "tilefwk/pypto_fwk_log.h"
+#include "tilefwk/platform.h"
 #include "utils/file_utils.h"
 #include "interface/utils/op_info_manager.h"
 #include "machine/runtime/runner/runtime_utils.h"
@@ -43,6 +44,21 @@ RtAicpuArgsEx BuildRtAicpuArgs(const AicpuLaunchDesc& desc)
     rt.kernelNameAddrOffset = desc.kernelNameOffset;
     rt.soNameAddrOffset = desc.soNameOffset;
     return rt;
+}
+
+// ARCH_FUSE 板卡内置算子走 AST_DYN_AICPU 动态内核启动通道下发。
+int LaunchArchFuseBuiltInOp(const AicpuLaunchDesc& desc)
+{
+    RtAicpuArgsEx rtArgs{};
+    rtArgs.args = desc.args;
+    rtArgs.argsSize = desc.argsSize;
+    rtArgs.hostInputInfoPtr = desc.hostInputs;
+    rtArgs.hostInputInfoNum = desc.hostInputNum;
+    rtArgs.kernelNameAddrOffset = offsetof(AiCpuArgs, kernelName);
+    rtArgs.soNameAddrOffset = offsetof(AiCpuArgs, soName);
+    return RuntimeAicpuKernelLaunchExWithArgs(static_cast<uint32_t>(RtKernelType::AICPU), "AST_DYN_AICPU",
+                                              AICPU_NUM_ARCH_FUSE, &rtArgs, nullptr, desc.stream,
+                                              RT_KERNEL_USE_SPECIAL_TIMEOUT);
 }
 } // namespace
 
@@ -177,6 +193,10 @@ int LaunchPyptoRunWithHostArgs(const AicpuLaunchDesc& desc)
 
 int LoadAicpuOp::LaunchBuiltInOpWithHostArgs(const AicpuLaunchDesc& desc, const std::string& funcName) const
 {
+    auto npuArch = Platform::Instance().GetSoc().GetNPUArch();
+    if (npuArch == NPUArch::ARCH_FUSE) {
+        return LaunchArchFuseBuiltInOp(desc);
+    }
     RtFuncHandle funcHandle;
     auto it = builtInFuncMap_.find(funcName);
     if (it != builtInFuncMap_.end()) {

@@ -25,6 +25,7 @@ enum class ArchInfo : uint32_t {
     DAV_3113 = 3113,
     DAV_5101 = 5101,
     DAV_9201 = 9201,
+    ARCH_FUSE = 9999,
     DAV_UNKNOWN
 };
 
@@ -88,6 +89,11 @@ struct ArchTraits<ArchInfo::DAV_9201> {
 };
 
 template <>
+struct ArchTraits<ArchInfo::ARCH_FUSE> {
+    static constexpr ArchCfg kCfg{8, 1, 0, 0xD0, 0x5108, 8, 2, false, 0, 1};
+};
+
+template <>
 struct ArchTraits<ArchInfo::DAV_UNKNOWN> {
     static constexpr ArchCfg kCfg{0, 0, 0, 0, 0, 0, 5, false, 0, 2};
 };
@@ -107,6 +113,8 @@ constexpr const ArchCfg& GetArchCfg(ArchInfo arch)
             return GetArchCfg<ArchInfo::DAV_3510>();
         case ArchInfo::DAV_9201:
             return GetArchCfg<ArchInfo::DAV_9201>();
+        case ArchInfo::ARCH_FUSE:
+            return GetArchCfg<ArchInfo::ARCH_FUSE>();
         default:
             return GetArchCfg<ArchInfo::DAV_UNKNOWN>();
     }

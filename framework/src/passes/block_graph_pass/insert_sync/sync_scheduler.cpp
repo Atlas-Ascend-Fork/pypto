@@ -564,17 +564,19 @@ Status PipeSync::GetEventId(const PipePairEx& pp, int& eventId, size_t setIdx, s
 
 void PipeSync::InitCVEventIdQ()
 {
+    const auto npuArch = Platform::Instance().GetSoc().GetNPUArch();
+    const int crossCoreEventNum = npuArch == NPUArch::ARCH_FUSE ? EVENT_NUM : CROSS_CORE_EVENT_NUM;
     for (const auto& pipecore : cvPipeCoreEx) {
-        int base = (pipecore.aivCore == AIVCore::AIV0) ? 0 : CROSS_CORE_EVENT_NUM;
+        int base = (pipecore.aivCore == AIVCore::AIV0) ? 0 : crossCoreEventNum;
         if (pipecore.core == CoreType::AIC) {
-            for (int i = 0; i < CROSS_CORE_EVENT_NUM; i++) {
+            for (int i = 0; i < crossCoreEventNum; i++) {
                 crossCoreFreeEventId_[pipecore][0].push_back(i);
             }
-            for (int i = CROSS_CORE_EVENT_NUM; i < CROSS_CORE_EVENT_NUM * NUM2; i++) {
+            for (int i = crossCoreEventNum; i < crossCoreEventNum * NUM2; i++) {
                 crossCoreFreeEventId_[pipecore][1].push_back(i);
             }
         } else {
-            for (int i = base; i < base + CROSS_CORE_EVENT_NUM; i++) {
+            for (int i = base; i < base + crossCoreEventNum; i++) {
                 crossCoreFreeEventId_[pipecore][0].push_back(i);
             }
         }

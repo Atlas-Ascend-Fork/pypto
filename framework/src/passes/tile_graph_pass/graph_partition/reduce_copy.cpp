@@ -1718,6 +1718,10 @@ bool MixGraphMerger::CheckStructuralHingeBenefit(const std::vector<int>& actualG
 
 bool MixGraphMerger::CheckMergeBenefitByStructuralPattern(const std::vector<int>& actualGroup, bool allowSinkMerge)
 {
+    auto npuArch = Platform::Instance().GetSoc().GetNPUArch();
+    if (npuArch == NPUArch::ARCH_FUSE) {
+        return true;
+    }
     const std::unordered_set<int> mergedRoot(actualGroup.begin(), actualGroup.end());
     StructuralPattern pattern;
     CollectStructuralPattern(actualGroup, mergedRoot, pattern);

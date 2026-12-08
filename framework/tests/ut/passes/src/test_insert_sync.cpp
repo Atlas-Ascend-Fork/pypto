@@ -5903,3 +5903,28 @@ TEST_F(InsertSyncTest, InsertCvSyncOpsKeepAiv1SequenceOnNon9201)
     EXPECT_EQ(newOpList[IS_NUM9]->syncQueue_.pipeId_, PIPE_S);
     EXPECT_EQ(newOpList[IS_NUM10]->syncQueue_.pipeId_, PIPE_MTE3);
 }
+
+// ARCH_FUSE 下 CV event 队列使用 EVENT_NUM(8) 而非 CROSS_CORE_EVENT_NUM(16)。
+TEST_F(InsertSyncTest, InitCVEventIdQArchFuseUsesEventNum)
+{
+    NpuArchScope archScope(NPUArch::ARCH_FUSE);
+    PipeSync ps;
+    ps.InitCVEventIdQ();
+    const PipeSync::PipeCoreRealEx pcAIC(PIPE_S, CoreType::AIC, AIVCore::UNSPECIFIED);
+    const PipeSync::PipeCoreRealEx pcAIV1(PIPE_V, CoreType::AIV, AIVCore::AIV1);
+    EXPECT_EQ(ps.crossCoreFreeEventId_[pcAIC][0].size(), static_cast<size_t>(PipeSync::EVENT_NUM));
+    EXPECT_EQ(ps.crossCoreFreeEventId_[pcAIC][1].size(), static_cast<size_t>(PipeSync::EVENT_NUM));
+    EXPECT_EQ(ps.crossCoreFreeEventId_[pcAIV1][0].size(), static_cast<size_t>(PipeSync::EVENT_NUM));
+}
+
+// ARCH_FUSE 下不生成 force 同步序列, AddCrossCoreForceSyncOps 直接返回。
+TEST_F(InsertSyncTest, CrossCoreForceSyncOpsSkippedOnArchFuse)
+{
+    NpuArchScope archScope(NPUArch::ARCH_FUSE);
+    auto funcs = SetupDebugFunc("CrossCoreForceSyncOpsSkippedOnArchFuse");
+    PipeSync ps;
+    std::vector<IndexOp> syncedOpLog;
+    ps.AddCrossCoreForceSyncOps(0, syncedOpLog, *funcs.second);
+    EXPECT_TRUE(syncedOpLog.empty());
+    EXPECT_TRUE(ps.forceSyncOps_.empty());
+}

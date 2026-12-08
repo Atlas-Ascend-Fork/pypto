@@ -121,7 +121,7 @@ void LocalSearchSolver::SelectBestAIVCore(
     TaskNode& task, std::map<int, TargetCoreType>& pin,
     std::unordered_map<TargetCoreType, std::vector<std::pair<int, int>>>& availTime, int depStart)
 {
-    if (Platform::Instance().GetSoc().GetNPUArch() == NPUArch::DAV_9201) {
+    if (HasSingleAIVCore(Platform::Instance().GetSoc().GetNPUArch())) {
         TargetCoreType core = TargetCoreType::AIV0;
         int idx = -1;
         std::pair<int, int> interval{-1, -1};
@@ -352,8 +352,8 @@ void LocalSearchSolver::InitSearchState(TaskGraph& taskGraph, double baselineCos
 
 bool LocalSearchSolver::RunBranchFlips(TaskGraph& taskGraph, SearchState& ss, Fallback& fb, bool& improved)
 {
-    if (Platform::Instance().GetSoc().GetNPUArch() == NPUArch::DAV_9201) {
-        return false;
+    if (HasSingleAIVCore(Platform::Instance().GetSoc().GetNPUArch())) {
+        return improved;
     }
     for (int b : ss.branches) {
         auto it = ss.curPin.find(b);

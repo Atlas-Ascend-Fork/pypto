@@ -198,15 +198,19 @@ Status CubeProcess::UpdateL0cDtype(Operation& op)
             inputDtypes.second = input->Datatype();
         }
     }
-    if (supportDtypeMap.count(inputDtypes)) {
-        DataType outDtype = supportDtypeMap.at(inputDtypes);
+    auto activeSupportDtypeMap = supportDtypeMap;
+    if (Platform::Instance().GetSoc().GetNPUArch() == NPUArch::ARCH_FUSE) {
+        activeSupportDtypeMap = supportDtypeMapArchFuse;
+    }
+    if (activeSupportDtypeMap.count(inputDtypes)) {
+        DataType outDtype = activeSupportDtypeMap.at(inputDtypes);
         for (auto& output : op.GetOOperands()) {
             output->tensor->datatype = outDtype;
         }
         return SUCCESS;
     } else {
         std::string supportedDtypes;
-        for (const auto& dtypePair : supportDtypeMap) {
+        for (const auto& dtypePair : activeSupportDtypeMap) {
             supportedDtypes += std::string(DataType2String(dtypePair.first.first, true)) + "/" +
                                DataType2String(dtypePair.first.second, true) + ", ";
         }

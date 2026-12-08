@@ -28,6 +28,7 @@
 #include "symbolic_scalar_test_utils.h"
 #include "tilefwk/platform.h"
 #include "tilefwk/tilefwk.h"
+#include "pass_test_utils.h"
 #define private public
 #define protected public
 #include "computational_graph_builder.h"
@@ -5974,6 +5975,86 @@ TEST_F(ScheduleOoOTest, LatencyExecuteAllocIssueReportsCurrentSizeOutOfRange)
     EXPECT_NE(errMsg.find("Allocate Tensor["), std::string::npos);
     EXPECT_NE(errMsg.find("valid range=[0, 1000] bytes."), std::string::npos);
     ErrorManager::Instance().OutputErrorMessage(true);
+}
+
+// ARCH_FUSE 单核向量拓扑: SelectAIVCore 固定选 AIV0, 忽略 AIV1 更早的空闲槽。
+TEST_F(ScheduleOoOTest, SelectAIVCoreArchFusePinsAiv0)
+{
+    NpuArchScope archScope(NPUArch::ARCH_FUSE);
+    CoreScheduler scheduler;
+    TaskGraph taskGraph;
+    std::unordered_map<TargetCoreType, std::vector<std::pair<int, int>>> availTime;
+    availTime[TargetCoreType::AIV0] = {{10, 100}};
+    availTime[TargetCoreType::AIV1] = {{0, 100}};
+    TargetCoreType evalCore = TargetCoreType::UNKNOWN;
+    int currentIdx = -1;
+    std::pair<int, int> currentInterval{-1, -1};
+    scheduler.SelectAIVCore(taskGraph, 0, availTime, 2, 5, evalCore, currentIdx, currentInterval);
+    EXPECT_EQ(evalCore, TargetCoreType::AIV0);
+    EXPECT_EQ(currentIdx, 0);
+    EXPECT_EQ(currentInterval, std::make_pair(10, 15));
+}
+
+// ARCH_FUSE 单核向量拓扑: SelectEFTTaskCore 对 AIV task 固定选 AIV0。
+TEST_F(ScheduleOoOTest, SelectEFTTaskCoreArchFusePinsAiv0)
+{
+    NpuArchScope archScope(NPUArch::ARCH_FUSE);
+    CoreScheduler scheduler;
+    TaskNode task("vec", 0, ScheduleCoreType::AIV, 5);
+    std::unordered_map<TargetCoreType, std::vector<std::pair<int, int>>> availTime;
+    availTime[TargetCoreType::AIV0] = {{10, 100}};
+    availTime[TargetCoreType::AIV1] = {{0, 100}};
+    std::unordered_map<int, TargetCoreType> vecBranchToCore;
+    TargetCoreType evalCore = TargetCoreType::UNKNOWN;
+    int currentIdx = -1;
+    std::pair<int, int> currentInterval{-1, -1};
+    scheduler.SelectEFTTaskCore(task, availTime, vecBranchToCore, 2, evalCore, currentIdx, currentInterval);
+    EXPECT_EQ(evalCore, TargetCoreType::AIV0);
+    EXPECT_EQ(currentIdx, 0);
+    EXPECT_EQ(currentInterval, std::make_pair(10, 15));
+}
+
+// ARCH_FUSE 单核拓扑: AssignDualDstCandidates 直接返回, 不产生任何候选。
+TEST_F(ScheduleOoOTest, AssignDualDstCandidatesArchFuseReturnsEarly)
+{
+    NpuArchScope archScope(NPUArch::ARCH_FUSE);
+    CoreScheduler scheduler;
+    TaskGraph taskGraph;
+    taskGraph.AddTask("vec", ScheduleCoreType::AIV, 5);
+    scheduler.AssignDualDstCandidates(taskGraph, {0});
+    EXPECT_TRUE(scheduler.branchCandidate_.empty());
+}
+
+// ARCH_FUSE 单核拓扑: RunBranchFlips 直接返回 improved（入参恒为 false 时返回 false）。
+TEST_F(ScheduleOoOTest, RunBranchFlipsArchFuseReturnsEarly)
+{
+    NpuArchScope archScope(NPUArch::ARCH_FUSE);
+    LocalSearchSolver solver;
+    TaskGraph taskGraph;
+    LocalSearchSolver::SearchState ss{};
+    LocalSearchSolver::Fallback fb{};
+    bool improved = false;
+    EXPECT_FALSE(solver.RunBranchFlips(taskGraph, ss, fb, improved));
+}
+
+// ARCH_FUSE 下 InitCoreConfig 固定为单核配置 CORE_INIT_CONFIGS_HARDWARE_ONE。
+TEST_F(ScheduleOoOTest, InitCoreConfigArchFuseUsesHardwareOne)
+{
+    NpuArchScope archScope(NPUArch::ARCH_FUSE);
+    ComputationalGraphBuilder graph;
+    OoOScheduler scheduler(*graph.GetFunction());
+    scheduler.InitCoreConfig({});
+    EXPECT_EQ(scheduler.state_.coreInitConfigs, CORE_INIT_CONFIGS_HARDWARE_ONE);
+}
+
+// ARCH_FUSE 下 PrintOpList 分支: 覆盖 arch 判定, 不应崩溃。
+TEST_F(ScheduleOoOTest, PrintOpListArchFuseBranch)
+{
+    NpuArchScope archScope(NPUArch::ARCH_FUSE);
+    ComputationalGraphBuilder graph;
+    OoOScheduler scheduler(*graph.GetFunction());
+    scheduler.PrintOpList({});
+    SUCCEED();
 }
 
 } // namespace tile_fwk

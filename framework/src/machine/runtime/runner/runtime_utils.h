@@ -223,6 +223,9 @@ inline bool GetStreamCaptureInfo(RtStream aicoreStream, AclMdlRI& rtModel, bool&
     return true;
 }
 
+// ARCH_FUSE 板卡 AICPU 核数: 作为 nrAicpu 用于内置算子内核启动与设备参数初始化。
+constexpr uint32_t AICPU_NUM_ARCH_FUSE = 2U;
+
 int GetCfgBlockdim(ArchInfo arch);
 
 uint32_t GetProcessId();

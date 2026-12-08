@@ -256,6 +256,37 @@ TEST(AicoreProfExtraTest, FillPmuData_Dav3510)
     EXPECT_EQ(data.pmuCnt9, 29u);
 }
 
+TEST(AicoreProfExtraTest, FillPmuData_ArchFuse)
+{
+    ProfPmuTestEnv env(0x9000, ArchInfo::ARCH_FUSE);
+    int32_t coreIdx = 0;
+    uint32_t subGraphId = 0;
+    uint32_t taskId = 3;
+
+    for (int i = 0; i < 20; i++)
+        env.pmuCntMem[i] = i + 20;
+    for (int i = 0; i < 4; i++)
+        env.pmuCntTotalMem[i] = i + 200;
+
+    env.prof->pmuCnt0Plain_[0] = &env.pmuCntMem[0];
+    env.prof->pmuCnt1Plain_[0] = &env.pmuCntMem[1];
+    env.prof->pmuCnt2Plain_[0] = &env.pmuCntMem[2];
+    env.prof->pmuCnt3Plain_[0] = &env.pmuCntMem[3];
+    env.prof->pmuCnt4Plain_[0] = &env.pmuCntMem[4];
+    env.prof->pmuCnt5Plain_[0] = &env.pmuCntMem[5];
+    env.prof->pmuCnt6Plain_[0] = &env.pmuCntMem[6];
+    env.prof->pmuCnt7Plain_[0] = &env.pmuCntMem[7];
+    env.prof->pmuCnt8Plain_[0] = &env.pmuCntMem[8];
+    env.prof->pmuCnt9Plain_[0] = &env.pmuCntMem[9];
+    env.prof->pmuCntTotal0Plain_[0] = &env.pmuCntTotalMem[0];
+    env.prof->pmuCntTotal1Plain_[0] = &env.pmuCntTotalMem[1];
+
+    MsprofAicpuPyPtoPmuData data{};
+    env.prof->FillPmuData(data, coreIdx, subGraphId, taskId, 98);
+    EXPECT_EQ(data.pmuCnt8, 28u);
+    EXPECT_EQ(data.pmuCnt9, 29u);
+}
+
 TEST(AicoreProfExtraTest, DebugPmuData)
 {
     ProfPmuTestEnv env;

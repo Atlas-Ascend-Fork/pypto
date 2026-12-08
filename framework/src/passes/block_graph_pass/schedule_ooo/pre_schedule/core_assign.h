@@ -31,6 +31,7 @@
 #include "interface/function/function.h"
 #include "interface/operation/operation.h"
 #include "interface/tensor/logical_tensor.h"
+#include "tilefwk/platform.h"
 
 namespace npu::tile_fwk {
 

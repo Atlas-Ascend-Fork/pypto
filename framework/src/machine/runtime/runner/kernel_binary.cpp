@@ -690,7 +690,7 @@ void KernelBinary::GetAicoreRegs(const ArchInfo archInfo, std::vector<int64_t>& 
         RuntimeAgent::GetAicoreRegInfoForDAVID(regs, regsPmu, archInfo);
         return;
     }
-    if (archInfo == ArchInfo::DAV_2201) {
+    if (archInfo == ArchInfo::DAV_2201 || archInfo == ArchInfo::ARCH_FUSE) {
         std::vector<int64_t> aiv;
         std::vector<int64_t> aic;
         if (RuntimeAgent::GetAgent().GetAicoreRegInfo(aic, aiv, ADDR_MAP_TYPE_REG_AIC_CTRL) != 0) {
@@ -774,6 +774,9 @@ int KernelBinary::InitDeviceArgs(DeviceArgs& args)
     uint32_t maxAicpuNum = static_cast<uint32_t>(Platform::Instance().GetSoc().GetAICPUNum());
     args.nrValidAic = GetCfgBlockdim(args.archInfo);
     args.nrAicpu = std::min(aicpuNum, maxAicpuNum);
+    if (args.archInfo == ArchInfo::ARCH_FUSE) {
+        args.nrAicpu = AICPU_NUM_ARCH_FUSE;
+    }
     args.scheCpuNum = dynamic::CalcSchAicpuNumByBlockDim(args.nrValidAic, args.nrAicpu, args.archInfo);
     MACHINE_LOGD("DevArgs: block dim[%u], aicpu num[%u], max aicpu num[%u], sche cpu num[%u].", args.nrValidAic,
                  args.nrAicpu, maxAicpuNum, args.scheCpuNum);
