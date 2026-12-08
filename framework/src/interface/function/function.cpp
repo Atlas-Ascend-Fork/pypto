@@ -3851,6 +3851,26 @@ std::string Function::DumpSSAAttribute(int indent) const
     return ss.str();
 }
 
+// The body of every OP_CALL_SIMD_VF op's callee: the op line only carries the summary, the fused
+// function itself is listed here. The header carries the op magic (so !<magic> TILE_SIMD_VF in
+// the op list and the callee line match up) and the callee name, nothing from the op summary.
+std::string Function::DumpSSAVFCallees(int indent) const
+{
+    std::string prefix(indent, ' ');
+    std::stringstream ss;
+    size_t calleeIndex = 0;
+    for (const auto& op : operations_) {
+        auto vfAttr = std::dynamic_pointer_cast<CallSimdVfOpAttribute>(op->GetOpAttribute());
+        if (vfAttr == nullptr) {
+            continue;
+        }
+        ss << prefix << "VF_CALLEE[" << std::setw(SPACE_NUM_THREE) << std::setfill(' ') << calleeIndex++ << "] !"
+           << op->GetOpMagic() << " " << vfAttr->GetCalleeName() << "\n";
+        ss << vfAttr->DumpCalleeIR(prefix + "  ");
+    }
+    return ss.str();
+}
+
 constexpr int INDENT_TWO = 2;
 
 std::string Function::DumpSSA() const
@@ -3862,6 +3882,10 @@ std::string Function::DumpSSA() const
     ss << DumpSSAIncast(INDENT_TWO) << "\n";
     ss << DumpSSAOutcast(INDENT_TWO) << "\n";
     ss << DumpSSAAttribute(INDENT_TWO) << "\n";
+    const auto vfCallees = DumpSSAVFCallees(INDENT_TWO);
+    if (!vfCallees.empty()) {
+        ss << vfCallees << "\n";
+    }
     for (size_t i = 0; i < operations_.size(); ++i) {
         auto op = operations_[i];
         ss << op->DumpSSA(PREFIX); // Operation dump

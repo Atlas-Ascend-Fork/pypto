@@ -21,8 +21,6 @@
 
 #include <gtest/gtest.h>
 
-#include <cstdlib>
-#include <filesystem>
 #include <memory>
 #include <string>
 #include <vector>
@@ -31,7 +29,7 @@
 #include "interface/configs/config_manager_ng.h"
 #include "interface/function/function.h"
 #include "interface/operation/opcode.h"
-#include "interface/operation/vf_op_attribute.h"
+#include "interface/operation/call_simd_vf_op_attribute.h"
 #include "interface/plugin/plugin.h"
 #include "interface/program/tilefwk_program.h"
 #include "interface/tensor/irbuilder.h"
@@ -113,7 +111,7 @@ size_t CountSimdVfOps(npu::tile_fwk::Function& leaf)
 {
     size_t count = 0;
     for (auto* op : OpList(leaf)) {
-        if (op->GetOpcode() == npu::tile_fwk::Opcode::OP_SIMD_VF) {
+        if (op->GetOpcode() == npu::tile_fwk::Opcode::OP_CALL_SIMD_VF) {
             count++;
         }
     }
@@ -172,11 +170,11 @@ protected:
         return pass.RunOnFunction(*root_);
     }
 
-    npu::tile_fwk::VFOpAttribute* FindVfAttribute()
+    npu::tile_fwk::CallSimdVfOpAttribute* FindVfAttribute()
     {
         for (auto* op : OpList(*leaf_)) {
-            if (op->GetOpcode() == npu::tile_fwk::Opcode::OP_SIMD_VF) {
-                return dynamic_cast<npu::tile_fwk::VFOpAttribute*>(op->GetOpAttribute().get());
+            if (op->GetOpcode() == npu::tile_fwk::Opcode::OP_CALL_SIMD_VF) {
+                return dynamic_cast<npu::tile_fwk::CallSimdVfOpAttribute*>(op->GetOpAttribute().get());
             }
         }
         return nullptr;
@@ -223,7 +221,7 @@ TEST_F(PgoVfPassTest, FusedGroupBackfillsOneSimdVfOp)
     const auto ops = OpList(*leaf_);
     ASSERT_EQ(ops.size(), 3U);
     EXPECT_EQ(ops[0], moveIn_);
-    EXPECT_EQ(ops[1]->GetOpcode(), npu::tile_fwk::Opcode::OP_SIMD_VF);
+    EXPECT_EQ(ops[1]->GetOpcode(), npu::tile_fwk::Opcode::OP_CALL_SIMD_VF);
     EXPECT_EQ(ops[2], moveOut_);
     EXPECT_EQ(CountSimdVfOps(*leaf_), 1U);
 
@@ -240,9 +238,9 @@ TEST_F(PgoVfPassTest, FusedGroupBackfillsOneSimdVfOp)
                                   npu::tile_fwk::OpcodeManager::Inst().GetOpcodeStr(npu::tile_fwk::Opcode::OP_SQRT)}));
     // Boundary classification: tA is an INPUT (external producer), tC an OUTPUT (external consumer).
     ASSERT_EQ(attr->GetParams().size(), 2U);
-    EXPECT_EQ(attr->GetParams()[0].kind, npu::tile_fwk::VFOpAttribute::ParamKind::INPUT);
+    EXPECT_EQ(attr->GetParams()[0].kind, npu::tile_fwk::CallSimdVfOpAttribute::ParamKind::INPUT);
     EXPECT_EQ(attr->GetParams()[0].operandIndex, 0);
-    EXPECT_EQ(attr->GetParams()[1].kind, npu::tile_fwk::VFOpAttribute::ParamKind::OUTPUT);
+    EXPECT_EQ(attr->GetParams()[1].kind, npu::tile_fwk::CallSimdVfOpAttribute::ParamKind::OUTPUT);
     EXPECT_EQ(attr->GetParams()[1].operandIndex, 0);
     EXPECT_TRUE(attr->GetParams()[0].dynamicValidAxes.empty());
     // The VF op reports the absorbed latency and the operand wiring.
@@ -250,6 +248,14 @@ TEST_F(PgoVfPassTest, FusedGroupBackfillsOneSimdVfOp)
     EXPECT_EQ(ops[1]->GetOOperands(), (npu::tile_fwk::LogicalTensors{tC_}));
     EXPECT_EQ(ops[1]->GetLatency(), latencySum_);
     EXPECT_NE(attr->Dump().find("SIMD_VF(callee="), std::string::npos);
+
+    // The leaf SSA dump lists the backfilled callee under a VF_CALLEE header keyed by the op magic,
+    // with the body indented under it.
+    const auto leafSSA = leaf_->DumpSSA();
+    EXPECT_NE(leafSSA.find(std::string("VF_CALLEE[  0] !") + std::to_string(ops[1]->GetOpMagic()) +
+                           " pgo_vf_leaf_vf\n    function pgo_vf_leaf_vf incast("),
+              std::string::npos);
+    EXPECT_NE(leafSSA.find("        vf.mem_bar("), std::string::npos);
 }
 
 TEST_F(PgoVfPassTest, FailedStatusRevertsGroup)
@@ -298,6 +304,8 @@ TEST_F(PgoVfPassTest, SplitOutputRevertsGroup)
     ASSERT_EQ(Run(), npu::tile_fwk::SUCCESS);
     EXPECT_EQ(CountSimdVfOps(*leaf_), 0U);
     EXPECT_EQ(OpList(*leaf_).size(), 4U);
+    // No VF op was backfilled, so the leaf dump carries no callee section.
+    EXPECT_EQ(leaf_->DumpSSA().find("VF_CALLEE"), std::string::npos);
 }
 
 TEST_F(PgoVfPassTest, UntaggedBarrierRevertsGroup)
@@ -392,15 +400,15 @@ TEST_F(PgoVfPassTest, UngroupedOpsStayAndSecondGroupBackfills)
     const auto ops = OpList(*leaf_);
     ASSERT_EQ(ops.size(), 6U);
     EXPECT_EQ(ops[0], moveIn_);
-    EXPECT_EQ(ops[1]->GetOpcode(), Opcode::OP_SIMD_VF);
+    EXPECT_EQ(ops[1]->GetOpcode(), Opcode::OP_CALL_SIMD_VF);
     EXPECT_EQ(ops[2], moveOut_);
     EXPECT_EQ(ops[3], ungrouped);
-    EXPECT_EQ(ops[4]->GetOpcode(), Opcode::OP_SIMD_VF);
+    EXPECT_EQ(ops[4]->GetOpcode(), Opcode::OP_CALL_SIMD_VF);
     EXPECT_EQ(ops[5], moveOutB);
     std::string secondCallee;
     for (auto* op : ops) {
-        if (op->GetOpcode() == Opcode::OP_SIMD_VF) {
-            auto* attr = dynamic_cast<VFOpAttribute*>(op->GetOpAttribute().get());
+        if (op->GetOpcode() == Opcode::OP_CALL_SIMD_VF) {
+            auto* attr = dynamic_cast<CallSimdVfOpAttribute*>(op->GetOpAttribute().get());
             if (attr->GetCalleeName() != "pgo_vf_leaf_vf") {
                 secondCallee = attr->GetCalleeName();
             }
@@ -428,7 +436,7 @@ TEST_F(PgoVfPassTest, FailingSecondGroupKeepsFirstBackfill)
     ASSERT_EQ(CountSimdVfOps(*leaf_), 1U);
     const auto ops = OpList(*leaf_);
     ASSERT_EQ(ops.size(), 5U);
-    EXPECT_EQ(ops[1]->GetOpcode(), Opcode::OP_SIMD_VF);
+    EXPECT_EQ(ops[1]->GetOpcode(), Opcode::OP_CALL_SIMD_VF);
     EXPECT_EQ(ops[3], recip);
 }
 
@@ -611,18 +619,20 @@ TEST_F(PgoVfPassTest, SymbolicExtentsBecomeDynamicAxes)
     ASSERT_EQ(CountSimdVfOps(*leaf_), 2U);
     // The input tile is a view parameter: every axis except the "dim_z(7)" literal stays dynamic.
     for (auto* op : OpList(*leaf_)) {
-        if (op->GetOpcode() != Opcode::OP_SIMD_VF) {
+        if (op->GetOpcode() != Opcode::OP_CALL_SIMD_VF) {
             continue;
         }
-        auto* attr = dynamic_cast<VFOpAttribute*>(op->GetOpAttribute().get());
+        auto* attr = dynamic_cast<CallSimdVfOpAttribute*>(op->GetOpAttribute().get());
         ASSERT_NE(attr, nullptr);
         if (attr->GetOriginalOpMagics() == std::vector<int>{symbolicMagic}) {
             // Tiles are collected output-first, so look the bindings up by kind.
             ASSERT_EQ(attr->GetParams().size(), 2U);
-            const auto& input = attr->GetParams()[0].kind == VFOpAttribute::ParamKind::INPUT ? attr->GetParams()[0] :
-                                                                                               attr->GetParams()[1];
-            const auto& output = attr->GetParams()[0].kind == VFOpAttribute::ParamKind::OUTPUT ? attr->GetParams()[0] :
-                                                                                                 attr->GetParams()[1];
+            const auto& input = attr->GetParams()[0].kind == CallSimdVfOpAttribute::ParamKind::INPUT ?
+                                    attr->GetParams()[0] :
+                                    attr->GetParams()[1];
+            const auto& output = attr->GetParams()[0].kind == CallSimdVfOpAttribute::ParamKind::OUTPUT ?
+                                     attr->GetParams()[0] :
+                                     attr->GetParams()[1];
             EXPECT_EQ(input.dynamicValidAxes, (std::vector<int>{0, 1, 2, 3, 4, 6}));
             EXPECT_TRUE(output.dynamicValidAxes.empty());
         }
@@ -659,21 +669,6 @@ TEST_F(PgoVfPassTest, ScalarAndAxisAttributesRideTheView)
     ASSERT_EQ(Run(), npu::tile_fwk::SUCCESS);
     EXPECT_EQ(CountSimdVfOps(*leaf_), 4U);
     EXPECT_EQ(OpList(*leaf_).size(), 4U);
-}
-
-TEST_F(PgoVfPassTest, DumpDirWritesChainOutputAndLeaf)
-{
-    BuildStandardGroup();
-    PgoVfMockMode = kMockFused;
-    const std::string dumpDir = ::testing::TempDir();
-    ASSERT_EQ(setenv("PYPTO_PGOVF_DUMP", dumpDir.c_str(), 1), 0);
-    ASSERT_EQ(Run(), npu::tile_fwk::SUCCESS);
-    unsetenv("PYPTO_PGOVF_DUMP");
-    ASSERT_EQ(CountSimdVfOps(*leaf_), 1U);
-    EXPECT_EQ(std::filesystem::exists(dumpDir + "/pgo_vf_leaf_0.pypto"), true);
-    EXPECT_EQ(std::filesystem::exists(dumpDir + "/pgo_vf_leaf_1.ssa"), true);
-    std::filesystem::remove(dumpDir + "/pgo_vf_leaf_0.pypto");
-    std::filesystem::remove(dumpDir + "/pgo_vf_leaf_1.ssa");
 }
 
 TEST_F(PgoVfPassTest, CalleeNameIsSanitized)

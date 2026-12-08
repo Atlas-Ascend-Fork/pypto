@@ -11,7 +11,7 @@
 // PGOVF pass implementation. The leaf lifecycle lives in this module: split each live leaf into the
 // VF fusion groups VFFusionClusterIdentify stamped, adapt each group into its own tensor-form ir
 // view, feed the view through the plugin's full pass chain (PGOVFRun - the chain's own selection
-// decides the output), and restore the output into the live leaf as one OP_SIMD_VF op per group.
+// decides the output), and restore the output into the live leaf as one OP_CALL_SIMD_VF op per group.
 // One group in, one VF op out; an unselected or unfitting output reverts the group.
 
 #include "pgo_vf.h"
@@ -20,7 +20,6 @@
 #include <any>
 #include <cctype>
 #include <cstdlib>
-#include <fstream>
 #include <memory>
 #include <optional>
 #include <set>
@@ -33,7 +32,7 @@
 #include "interface/configs/config_manager.h"
 #include "interface/configs/config_manager_ng.h"
 #include "interface/operation/opcode.h"
-#include "interface/operation/vf_op_attribute.h"
+#include "interface/operation/call_simd_vf_op_attribute.h"
 #include "interface/plugin/plugin.h"
 #include "interface/tensor/logical_tensor.h"
 
@@ -45,7 +44,6 @@
 #include "ir/scalar_expr_ops.h"
 #include "ir/stmt.h"
 #include "ir/transforms/base/visitor.h"
-#include "ir/transforms/io_text.h"
 #include "ir/type.h"
 
 #include "passes/block_graph_pass/pgo_vf/pgo_vf_api.h"
@@ -98,7 +96,7 @@ struct LeafOpGroups {
 struct VFRestorePayload {
     LogicalTensors iOperands;
     LogicalTensors oOperands;
-    std::vector<VFOpAttribute::ParamBinding> bindings;
+    std::vector<CallSimdVfOpAttribute::ParamBinding> bindings;
     pypto::ir::FunctionPtr vfFunc;
 };
 
@@ -116,7 +114,7 @@ struct LeafView {
     // the first restore (BuildGroupPayload reuses this layout verbatim).
     LogicalTensors iOperands;
     LogicalTensors oOperands;
-    std::vector<VFOpAttribute::ParamBinding> bindings;
+    std::vector<CallSimdVfOpAttribute::ParamBinding> bindings;
     std::vector<pypto::ir::VarPtr> paramVars;
 };
 
@@ -515,7 +513,9 @@ pypto::ir::StmtPtr EmitTensorOpStmt(Operation& op, const TileVarCache& tileVars,
     const auto& opAttrs = op.GetAllAttr();
     auto axis = opAttrs.find("op_attr_AXIS");
     if (axis != opAttrs.end() && axis->second.has_value()) {
-        irAttrs.emplace_back("AXIS", std::any_cast<int64_t>(axis->second));
+        if (auto* axisValue = std::any_cast<int64_t>(&axis->second)) {
+            irAttrs.emplace_back("AXIS", *axisValue);
+        }
     }
     return std::make_shared<pypto::ir::TensorOpStmt>(
         std::move(results), std::vector<pypto::ir::VarPtr>{}, OpcodeManager::Inst().GetOpcodeStr(op.GetOpcode()),
@@ -559,16 +559,16 @@ std::vector<pypto::ir::VarPtr> AssembleTileParams(const TileVarCache& tileVars,
 // Classifies one tensor against a single group: external producer -> INPUT, observable product ->
 // OUTPUT, everything else is internal to the group (no operand, no binding, stays a free ir
 // variable).
-std::optional<VFOpAttribute::ParamKind> ClassifyTensor(const LogicalTensorPtr& tensor,
-                                                       const std::set<const Operation*>& group,
-                                                       const std::set<const Operation*>& externalOps,
-                                                       const std::unordered_set<const LogicalTensor*>& outCasts)
+std::optional<CallSimdVfOpAttribute::ParamKind> ClassifyTensor(const LogicalTensorPtr& tensor,
+                                                               const std::set<const Operation*>& group,
+                                                               const std::set<const Operation*>& externalOps,
+                                                               const std::unordered_set<const LogicalTensor*>& outCasts)
 {
     if (!IntersectsOps(tensor->GetProducers(), group)) {
-        return VFOpAttribute::ParamKind::INPUT;
+        return CallSimdVfOpAttribute::ParamKind::INPUT;
     }
     if (outCasts.count(tensor.get()) > 0 || IntersectsOps(tensor->GetConsumers(), externalOps)) {
-        return VFOpAttribute::ParamKind::OUTPUT;
+        return CallSimdVfOpAttribute::ParamKind::OUTPUT;
     }
     return std::nullopt;
 }
@@ -631,10 +631,10 @@ void ClassifyViewTiles(LeafView& view)
         if (!kind.has_value()) {
             continue;
         }
-        VFOpAttribute::ParamBinding binding;
+        CallSimdVfOpAttribute::ParamBinding binding;
         binding.kind = *kind;
         binding.dynamicValidAxes = tile.dynamicValidAxes;
-        if (*kind == VFOpAttribute::ParamKind::INPUT) {
+        if (*kind == CallSimdVfOpAttribute::ParamKind::INPUT) {
             binding.operandIndex = static_cast<int>(view.iOperands.size());
             view.iOperands.push_back(tile.tensor);
         } else {
@@ -701,7 +701,7 @@ void CollectLeafViews(Function& root, std::vector<LeafView>& views)
 }
 
 // ---------------------------------------------------------------------------------------------
-// Restore: one group in, one OP_SIMD_VF out.
+// Restore: one group in, one OP_CALL_SIMD_VF out.
 // ---------------------------------------------------------------------------------------------
 
 // One VF fusion group the chain expanded into a single unit: the absorbed ops plus the top-level
@@ -1013,13 +1013,12 @@ void ReAnchorVFOp(Function& leaf, const std::vector<Operation*>& liveOps, const 
     leaf.ScheduleBy(ordered);
 }
 
-// Backfills one group as exactly one OP_SIMD_VF op into the live leaf and returns 1. The payload
+// Backfills one group as exactly one OP_CALL_SIMD_VF op into the live leaf and returns 1. The payload
 // must come from a successful BuildGroupPayload call; the only failure path is the VF op build
 // itself, which rolls back atomically (0 = the group keeps its original tile ops, nothing else
 // modified). A leaf with several groups calls this once per group in leaf order: the anchor walk
 // follows the leaf's live op list, so earlier restored groups pose no staleness.
-size_t ApplyVFRestore(Function& leaf, const VFFusedGroup& group, const VFRestorePayload& payload, int64_t& dumpSeq,
-                      const char* dumpDir)
+size_t ApplyVFRestore(Function& leaf, const VFFusedGroup& group, const VFRestorePayload& payload)
 {
     // Live op list captured before the destructive phase: the re-anchor below walks it to place the
     // VF op at the group's position (earlier restored groups may already have swapped their VF ops
@@ -1037,10 +1036,10 @@ size_t ApplyVFRestore(Function& leaf, const VFFusedGroup& group, const VFRestore
     Operation& firstOp = *group.ops.front();
     Operation* vfOp = nullptr;
     try {
-        Operation& op = leaf.AddOperation(Opcode::OP_SIMD_VF, payload.iOperands, payload.oOperands);
+        Operation& op = leaf.AddOperation(Opcode::OP_CALL_SIMD_VF, payload.iOperands, payload.oOperands);
         vfOp = &op;
-        op.SetOpAttribute(
-            std::make_shared<VFOpAttribute>(payload.vfFunc, payload.bindings, originalOpMagics, originalOpCodes, 0));
+        op.SetOpAttribute(std::make_shared<CallSimdVfOpAttribute>(payload.vfFunc, payload.bindings, originalOpMagics,
+                                                                  originalOpCodes, 0));
         op.UpdateLatency(static_cast<int>(latencySum));
         op.UpdateSubgraphID(firstOp.GetSubgraphID());
         op.SetScopeInfo(firstOp.GetScopeInfo());
@@ -1070,10 +1069,6 @@ size_t ApplyVFRestore(Function& leaf, const VFFusedGroup& group, const VFRestore
 
     APASS_LOG_INFO_F(Elements::Function, "PGOVF backfilled leaf function[%s]: %zu ops absorbed into 1 SIMD_VF op.",
                      leaf.GetMagicName().c_str(), group.ops.size());
-    if (dumpDir != nullptr) {
-        std::ofstream out(std::string(dumpDir) + "/" + leaf.GetMagicName() + "_" + std::to_string(dumpSeq++) + ".ssa");
-        out << leaf.DumpSSA();
-    }
     return 1;
 }
 
@@ -1101,8 +1096,7 @@ const std::shared_ptr<PluginPassPGOVF>& GetExpandPlugin()
 // Runs one group view through the plugin's chain and restores the selected output into the live
 // leaf. One group in, one VF op out: an output the chain left unselected or unfitting reverts the
 // group - the live leaf keeps its original tile ops. Returns 1 when a VF op was backfilled.
-size_t RestoreLeafView(LeafView& view, const std::shared_ptr<PluginPassPGOVF>& plugin, int64_t& dumpSeq,
-                       const char* dumpDir)
+size_t RestoreLeafView(LeafView& view, const std::shared_ptr<PluginPassPGOVF>& plugin)
 {
     Function& leaf = *view.leaf;
     pypto::ir::ProgramPtr outProgram;
@@ -1140,12 +1134,7 @@ size_t RestoreLeafView(LeafView& view, const std::shared_ptr<PluginPassPGOVF>& p
                          view.clusterId, leaf.GetMagicName().c_str());
         return 0;
     }
-    if (dumpDir != nullptr) {
-        std::ofstream out(std::string(dumpDir) + "/" + leaf.GetMagicName() + "_" + std::to_string(dumpSeq++) +
-                          ".pypto");
-        out << pypto::ir::TextDump(outFunction) << "\n";
-    }
-    return ApplyVFRestore(leaf, *group, *payload, dumpSeq, dumpDir);
+    return ApplyVFRestore(leaf, *group, *payload);
 }
 
 } // namespace
@@ -1173,13 +1162,11 @@ Status PGOVF::RunOnFunction(Function& function)
         APASS_LOG_ERROR_F(Elements::Function, "PGOVF failed for root function is null.");
         return FAILED;
     }
-    const char* dumpDir = std::getenv("PYPTO_PGOVF_DUMP");
     std::vector<LeafView> views; // 1. split the leaves into group views
     CollectLeafViews(function, views);
-    int64_t dumpSeq = 0;
     size_t backfilled = 0;
     for (auto& view : views) { // 2. chain + 3. restore, group by group
-        backfilled += RestoreLeafView(view, plugin, dumpSeq, dumpDir);
+        backfilled += RestoreLeafView(view, plugin);
     }
     APASS_LOG_INFO_F(Elements::Function,
                      "PGOVF backfilled %zu VF fusion group(s) across the leaf functions of "

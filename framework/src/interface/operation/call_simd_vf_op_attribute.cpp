@@ -9,11 +9,11 @@
  */
 
 /*!
- * \file vf_op_attribute.cpp
+ * \file call_simd_vf_op_attribute.cpp
  * \brief Dump/serialize behavior of the PGO-VF fused op attribute.
  */
 
-#include "interface/operation/vf_op_attribute.h"
+#include "interface/operation/call_simd_vf_op_attribute.h"
 
 #include <sstream>
 
@@ -22,23 +22,23 @@
 
 namespace npu::tile_fwk {
 
-VFOpAttribute::VFOpAttribute(pypto::ir::FunctionPtr vfFunc, std::vector<ParamBinding> params,
-                             std::vector<int> originalOpMagics, std::vector<std::string> originalOpCodes,
-                             uint64_t irContentHash)
+CallSimdVfOpAttribute::CallSimdVfOpAttribute(pypto::ir::FunctionPtr vfFunc, std::vector<ParamBinding> params,
+                                             std::vector<int> originalOpMagics,
+                                             std::vector<std::string> originalOpCodes, uint64_t irContentHash)
     : vfFunc_(std::move(vfFunc)),
       params_(std::move(params)),
       originalOpMagics_(std::move(originalOpMagics)),
       originalOpCodes_(std::move(originalOpCodes)),
       irContentHash_(irContentHash)
 {
-    FE_ASSERT(FeError::INVALID_PTR, vfFunc_ != nullptr) << "VFOpAttribute requires a non-null VF function";
+    FE_ASSERT(FeError::INVALID_PTR, vfFunc_ != nullptr) << "CallSimdVfOpAttribute requires a non-null VF function";
     calleeName_ = vfFunc_->name_;
     if (irContentHash_ == 0) {
         irContentHash_ = HashIrText(pypto::ir::TextDump(vfFunc_));
     }
 }
 
-const char* VFOpAttribute::ParamKindStr(ParamKind kind)
+const char* CallSimdVfOpAttribute::ParamKindStr(ParamKind kind)
 {
     switch (kind) {
         case ParamKind::INPUT:
@@ -51,7 +51,7 @@ const char* VFOpAttribute::ParamKindStr(ParamKind kind)
 }
 
 // Stable FNV-1a over the IR text: cross-process identity for dumps and future cache keys.
-uint64_t VFOpAttribute::HashIrText(const std::string& irText)
+uint64_t CallSimdVfOpAttribute::HashIrText(const std::string& irText)
 {
     uint64_t hash = 14695981039346656037ULL;
     for (char c : irText) {
@@ -61,7 +61,7 @@ uint64_t VFOpAttribute::HashIrText(const std::string& irText)
     return hash;
 }
 
-std::string VFOpAttribute::Dump() const
+std::string CallSimdVfOpAttribute::Dump() const
 {
     std::ostringstream oss;
     oss << "SIMD_VF(callee=" << calleeName_ << ", ir=0x" << std::hex << irContentHash_ << std::dec << ", ops=[";
@@ -72,7 +72,18 @@ std::string VFOpAttribute::Dump() const
     return oss.str();
 }
 
-Json VFOpAttribute::DumpDynJson()
+std::string CallSimdVfOpAttribute::DumpCalleeIR(const std::string& indent) const
+{
+    std::ostringstream oss;
+    std::istringstream lines(pypto::ir::TextDump(vfFunc_));
+    std::string line;
+    while (std::getline(lines, line)) {
+        oss << indent << line << "\n";
+    }
+    return oss.str();
+}
+
+Json CallSimdVfOpAttribute::DumpDynJson()
 {
     Json res = Json::object();
     res["callee"] = calleeName_;
@@ -91,16 +102,22 @@ Json VFOpAttribute::DumpDynJson()
     return res;
 }
 
-void VFOpAttribute::LoadJson(const Json& attrJson)
+void CallSimdVfOpAttribute::LoadJson(const Json& attrJson)
 {
     (void)attrJson;
-    // Throw a catchable error: loaders fall back to re-expanding the OP_SIMD_VF function.
-    TILEFWK_ERROR() << "VFOpAttribute LoadJson is not supported: an OP_SIMD_VF function must be re-expanded";
+    // Throw a catchable error: loaders fall back to re-expanding the OP_CALL_SIMD_VF function. Built from
+    // Error/ErrorMessage directly, which every build configuration defines, unlike the host-only
+    // TILEFWK_ERROR macro.
+    npu::tile_fwk::Error(__func__, __FILE__, __LINE__,
+                         npu::tile_fwk::GetBacktrace(0, 64)) = npu::tile_fwk::ErrorMessage()
+                                                               << "CallSimdVfOpAttribute LoadJson is not supported: an "
+                                                                  "OP_CALL_SIMD_VF function must be re-expanded";
 }
 
-std::shared_ptr<OpAttribute> VFOpAttribute::Clone() const
+std::shared_ptr<OpAttribute> CallSimdVfOpAttribute::Clone() const
 {
     // vfFunc_ is immutable once built, so sharing the reference is a correct copy.
-    return std::make_shared<VFOpAttribute>(vfFunc_, params_, originalOpMagics_, originalOpCodes_, irContentHash_);
+    return std::make_shared<CallSimdVfOpAttribute>(vfFunc_, params_, originalOpMagics_, originalOpCodes_,
+                                                   irContentHash_);
 }
 } // namespace npu::tile_fwk

@@ -18,7 +18,7 @@
 #include "codegen/utils/codegen_utils.h"
 #include "codegen/utils/parallel_execute.h"
 #include "interface/configs/config_manager_ng.h"
-#include "interface/operation/vf_op_attribute.h"
+#include "interface/operation/call_simd_vf_op_attribute.h"
 #include "interface/utils/common.h"
 #include "pypto_pro/codegen/cce/cce_codegen.h"
 #include "utils/file_utils.h"
@@ -32,12 +32,12 @@ const int PMU_ID_FROM_FUNC_HASH_LEN = 3;
 void CodeGenCloudNPU::GenFileScopeDefinitions(Function& subFunc, std::ostringstream& oss) const
 {
     for (const auto& op : subFunc.Operations(false)) {
-        if (op.GetOpcode() != Opcode::OP_SIMD_VF) {
+        if (op.GetOpcode() != Opcode::OP_CALL_SIMD_VF) {
             continue;
         }
-        auto attr = std::dynamic_pointer_cast<VFOpAttribute>(op.GetOpAttribute());
+        auto attr = std::dynamic_pointer_cast<CallSimdVfOpAttribute>(op.GetOpAttribute());
         ASSERT(GenCodeErr::GEN_OP_CODE_FAILED, attr != nullptr)
-            << "OP_SIMD_VF op[" << op.GetOpMagic() << "] carries no VFOpAttribute";
+            << "OP_CALL_SIMD_VF op[" << op.GetOpMagic() << "] carries no CallSimdVfOpAttribute";
         pypto::codegen::CCECodegen codegen(pypto::ir::SectionKind::Vector);
         oss << codegen.GenerateSimdVFFunction(attr->GetVfFunc(), platform_, pypto::ir::FunctionType::SIMD_VF) << "\n";
     }

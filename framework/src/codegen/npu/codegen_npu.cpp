@@ -763,9 +763,23 @@ void CodeGenNPU::BuildIncludes(std::ostringstream& oss) const
 
     // PGO-VF fused ops emit standalone __simd_vf__ callees whose support headers (pypto_vf_support.h,
     // pypto_dump.h, ...) live next to the pypto_pro package. pypto/lib -> sibling pypto_pro/include.
-    const std::string pyptoProIncludePath = GetPyptoLibPath() + "/../../pypto_pro/include";
+    std::string pyptoProIncludePath = GetPyptoLibPath() + "/../../pypto_pro/include";
+    if (!IsPathExist(pyptoProIncludePath)) {
+        // Source tree: .../codegen/npu -> .../python/pypto_pro/include
+        std::string srcDir(__FILE__);
+        const auto pos = srcDir.find_last_of('/');
+        if (pos != std::string::npos) {
+            srcDir.resize(pos);
+        }
+        pyptoProIncludePath = srcDir + "/../../../../python/pypto_pro/include";
+    }
     if (IsPathExist(pyptoProIncludePath)) {
         oss << "-I" << pyptoProIncludePath << " ";
+    } else {
+        // A warning, not an error report: LOGE feeds the ErrorManager queue, and the next thrown Error
+        // picks up the queue head as its message (UTs assert on those messages).
+        CODEGEN_LOGW("pypto_pro/include not found next to the pypto lib nor in the source tree: the SIMD VF "
+                     "callees of PGO-VF will not compile.");
     }
 }
 

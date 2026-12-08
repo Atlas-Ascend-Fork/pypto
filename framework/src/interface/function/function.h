@@ -1085,6 +1085,7 @@ private:
     std::string DumpSSAIncast(int indent = 2) const;
     std::string DumpSSAOutcast(int indent = 2) const;
     std::string DumpSSAAttribute(int indent = 2) const;
+    std::string DumpSSAVFCallees(int indent = 2) const;
     friend class FunctionInterpreter;
     friend class RootFunctionBuilder;
 

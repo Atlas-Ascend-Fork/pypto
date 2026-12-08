@@ -9,13 +9,13 @@
  */
 
 /*!
- * \file vf_op_attribute.h
- * \brief Attribute of the PGO-VF fused op (OP_SIMD_VF): the expanded reg-base VF function
+ * \file call_simd_vf_op_attribute.h
+ * \brief Attribute of the PGO-VF fused op (OP_CALL_SIMD_VF): the expanded reg-base VF function
  * plus the tile-parameter bindings the codegen stage uses to emit the call site.
  */
 
-#ifndef VF_OP_ATTRIBUTE_H
-#define VF_OP_ATTRIBUTE_H
+#ifndef CALL_SIMD_VF_OP_ATTRIBUTE_H
+#define CALL_SIMD_VF_OP_ATTRIBUTE_H
 
 #include <cstdint>
 #include <memory>
@@ -27,21 +27,25 @@
 
 namespace npu::tile_fwk {
 
-class VFOpAttribute : public OpAttribute {
+class CallSimdVfOpAttribute : public OpAttribute {
 public:
     enum class ParamKind { INPUT, OUTPUT };
 
     // One entry per VF-function tile parameter, in vfFunc_->params_ order.
     struct ParamBinding {
-        int operandIndex{-1}; // flattened op operand: iOperand indices first, then oOperand
+        int operandIndex{-1}; // INPUT: index into the op's iOperands; OUTPUT: index into its oOperands
         ParamKind kind{ParamKind::INPUT};
         std::vector<int> dynamicValidAxes; // physical view axes whose valid extent is not a constant >= 0
     };
 
-    VFOpAttribute(pypto::ir::FunctionPtr vfFunc, std::vector<ParamBinding> params, std::vector<int> originalOpMagics,
-                  std::vector<std::string> originalOpCodes, uint64_t irContentHash);
+    CallSimdVfOpAttribute(pypto::ir::FunctionPtr vfFunc, std::vector<ParamBinding> params,
+                          std::vector<int> originalOpMagics, std::vector<std::string> originalOpCodes,
+                          uint64_t irContentHash);
 
     std::string Dump() const override;
+    // The VF callee in text-dump form with every line indented by `indent`: the function SSA
+    // dump lists it in its VF_CALLEE section, next to the op summary it belongs to.
+    std::string DumpCalleeIR(const std::string& indent) const;
     Json DumpDynJson() override;
     void LoadJson(const Json& attrJson) override;
     std::shared_ptr<OpAttribute> Clone() const override;
@@ -67,4 +71,4 @@ private:
 };
 } // namespace npu::tile_fwk
 
-#endif // VF_OP_ATTRIBUTE_H
+#endif // CALL_SIMD_VF_OP_ATTRIBUTE_H

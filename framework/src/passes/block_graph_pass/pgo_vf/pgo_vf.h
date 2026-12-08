@@ -19,7 +19,7 @@ namespace npu::tile_fwk {
 // PGOVF pass: the leaf lifecycle lives here - each block-graph leaf is split into the VF fusion
 // groups VFFusionClusterIdentify stamped, each group view is fed through the plugin's full pass
 // chain (PGOVFRun, see pgo_vf_api.h), and the chain's selected output is restored into the live
-// leaf as one OP_SIMD_VF op per group (one group in, one VF op out; a group whose output the chain
+// leaf as one OP_CALL_SIMD_VF op per group (one group in, one VF op out; a group whose output the chain
 // left unselected or unfitting keeps its original tile ops).
 class PGOVF : public Pass {
 public:
