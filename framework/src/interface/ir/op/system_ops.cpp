@@ -406,7 +406,7 @@ REGISTER_OP("set_ctrl_spr")
                       [[maybe_unused]] const std::vector<std::pair<std::string, std::any>>& kwargs) {
         PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, args.size() == 3)
             << "set_ctrl_spr requires 3 arguments (start_bit, end_bit, value), but got " << args.size();
-        return GetUnknownType();
+        return GetNoneType();
     });
 
 REGISTER_OP("get_ctrl_spr")
@@ -430,7 +430,7 @@ REGISTER_OP("reset_ctrl_spr")
                       [[maybe_unused]] const std::vector<std::pair<std::string, std::any>>& kwargs) {
         PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, args.size() == 2)
             << "reset_ctrl_spr requires 2 arguments (start_bit, end_bit), but got " << args.size();
-        return GetUnknownType();
+        return GetNoneType();
     });
 
 REGISTER_OP("set_saturation_flag")

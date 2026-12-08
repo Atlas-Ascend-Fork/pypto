@@ -2154,7 +2154,7 @@ TEST_F(BlockOpsSaturationFlagTest, GetSaturationFlag_ReturnsBoolType)
 
 class BlockOpsCtrlSprTest : public testing::Test {};
 
-TEST_F(BlockOpsCtrlSprTest, SetCtrlSpr_ReturnsUnknownType)
+TEST_F(BlockOpsCtrlSprTest, SetCtrlSpr_ReturnsNoneType)
 {
     auto& reg = OpRegistry::GetInstance();
     auto startBit = std::make_shared<ConstInt>(59, DataType::INT64, Sp());
@@ -2164,7 +2164,7 @@ TEST_F(BlockOpsCtrlSprTest, SetCtrlSpr_ReturnsUnknownType)
     ASSERT_NE(call, nullptr);
     auto rt = call->GetType();
     ASSERT_NE(rt, nullptr);
-    EXPECT_EQ(rt->TypeName(), "UnknownType");
+    EXPECT_NE(As<NoneType>(rt), nullptr);
 }
 
 TEST_F(BlockOpsCtrlSprTest, SetCtrlSpr_WrongArgCount_Throws)
@@ -2192,7 +2192,7 @@ TEST_F(BlockOpsCtrlSprTest, GetCtrlSpr_WrongArgCount_Throws)
     EXPECT_THROW((void)reg.Create("get_ctrl_spr", {}, Sp()), npu::tile_fwk::Error);
 }
 
-TEST_F(BlockOpsCtrlSprTest, ResetCtrlSpr_ReturnsUnknownType)
+TEST_F(BlockOpsCtrlSprTest, ResetCtrlSpr_ReturnsNoneType)
 {
     auto& reg = OpRegistry::GetInstance();
     auto startBit = std::make_shared<ConstInt>(59, DataType::INT64, Sp());
@@ -2201,7 +2201,7 @@ TEST_F(BlockOpsCtrlSprTest, ResetCtrlSpr_ReturnsUnknownType)
     ASSERT_NE(call, nullptr);
     auto rt = call->GetType();
     ASSERT_NE(rt, nullptr);
-    EXPECT_EQ(rt->TypeName(), "UnknownType");
+    EXPECT_NE(As<NoneType>(rt), nullptr);
 }
 
 TEST_F(BlockOpsCtrlSprTest, ResetCtrlSpr_WrongArgCount_Throws)

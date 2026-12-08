@@ -12,6 +12,7 @@ CrossCoreSyncMode
 DataType
 DcciDst
 FillPadMode
+HF32RoundMode
 Img2ColConfig
 Layout
 MemDsb

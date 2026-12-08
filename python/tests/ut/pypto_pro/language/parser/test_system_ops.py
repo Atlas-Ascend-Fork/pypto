@@ -15,11 +15,75 @@ from pypto_pro import ir
 from pypto_pro._errors import InvalidArgument, InvalidOperation, InvalidType, InvalidVal, NotSupported, OutOfRange
 from pypto_pro.ir.op import system_ops
 import pypto_pro.language as pl
+from pypto_pro.runtime.platform import NpuArch
 import pytest
+from test_common import capture_codegen_targets
 
 
 def _const_int(value: int):
     return pypto_pro.ir.ConstInt(value, pypto_pro.ir.DataType.INT64, pypto_pro.ir.Span.unknown())
+
+
+@pytest.mark.parametrize("operation", ["set", "get", "reset"])
+@pytest.mark.parametrize("bit", [302, -210])
+def test_ctrl_spr_invalid_indices_rejected_during_dsl_parse(operation, bit):
+    @pl.jit(auto_mutex=False)
+    def kernel():
+        if operation == "set":
+            pl.set_ctrl_spr(bit, bit, 1)
+        elif operation == "get":
+            pl.get_ctrl_spr(bit, bit)
+        else:
+            pl.reset_ctrl_spr(bit, bit)
+
+    with pytest.raises(InvalidVal, match="start_bit"):
+        kernel.to_kernel_def().parse_target_program(ir.SectionKind.Cube)
+
+
+@pytest.mark.parametrize(
+    ("operation", "arguments", "expected"),
+    [
+        (system_ops.enable_hf32, (), [46, 46, 1]),
+        (system_ops.disable_hf32, (), [46, 46, 0]),
+        (system_ops.set_hf32_round_mode, (pl.HF32RoundMode.NEAREST_AWAY,), [47, 47, 1]),
+        (system_ops.set_hf32_round_mode, (pl.HF32RoundMode.NEAREST_EVEN,), [47, 47, 0]),
+    ],
+)
+def test_hf32_helpers_build_valueless_ctrl_writes(operation, arguments, expected):
+    call = operation(*arguments)
+    assert call.name == "set_ctrl_spr"
+    assert [arg.value for arg in call.args] == expected
+    assert isinstance(call.type, ir.NoneType)
+
+
+def test_hf32_dsl_preserves_configuration_order_through_codegen(tmp_path):
+    @pl.jit(auto_mutex=False)
+    def kernel():
+        with pl.section_cube():
+            pl.system.enable_hf32()
+            pl.system.set_hf32_round_mode(pl.HF32RoundMode.NEAREST_AWAY)
+            pl.system.bar_m()
+            pl.system.disable_hf32()
+            pl.system.enable_hf32()
+            pl.system.set_hf32_round_mode(round_mode=pl.HF32RoundMode.NEAREST_EVEN)
+            pl.system.bar_m()
+            pl.system.disable_hf32()
+
+    cube, vector = capture_codegen_targets(kernel.to_kernel_def(), NpuArch.DAV_3510, str(tmp_path))
+    assert cube is not None and vector is None
+    # Compare the complete control/barrier sequence, without coupling to kernel boilerplate.
+    instructions = [line.strip() for line in cube.content.splitlines()
+                    if "set_ctrl(" in line or "pipe_barrier(" in line]
+    assert instructions == [
+        "set_ctrl(sbitset1(get_ctrl(), 46));",
+        "set_ctrl(sbitset1(get_ctrl(), 47));",
+        "pipe_barrier(PIPE_M);",
+        "set_ctrl(sbitset0(get_ctrl(), 46));",
+        "set_ctrl(sbitset1(get_ctrl(), 46));",
+        "set_ctrl(sbitset0(get_ctrl(), 47));",
+        "pipe_barrier(PIPE_M);",
+        "set_ctrl(sbitset0(get_ctrl(), 46));",
+    ]
 
 
 @pytest.mark.parametrize(

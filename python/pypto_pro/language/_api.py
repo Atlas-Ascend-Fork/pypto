@@ -2024,7 +2024,8 @@ def set_ctrl_spr(start_bit: int, end_bit: int, value: int, /) -> None:
     Args:
         start_bit: Start bit index (0-63), compile-time constant.
         end_bit: End bit index (0-63), compile-time constant.
-            Writable bits on 3510: 6-10, 45, 48, 50, 53, 59, 60.
+            Writable bits on 3510: ranges within 6-10, or single bits
+            45, 46, 47, 48, 50, 53, 59, 60.
         value: Value to write into the bit range.
     """
 
@@ -2056,7 +2057,8 @@ def reset_ctrl_spr(start_bit: int, end_bit: int, /) -> None:
     Args:
         start_bit: Start bit index (0-63), compile-time constant.
         end_bit: End bit index (0-63), compile-time constant.
-            Writable bits on 3510: 6-10, 45, 48, 50, 53, 59, 60.
+            Writable bits on 3510: ranges within 6-10, or single bits
+            45, 46, 47, 48, 50, 53, 59, 60.
     """
 
 
