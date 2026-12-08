@@ -265,6 +265,17 @@ TEST_F(OperationOpsTest, CheckIndexAddParamsInvalid_FP16_Overflow)
     EXPECT_THROW(IndexAdd_(self, src, indices, axis, alpha), std::exception);
 }
 
+TEST_F(OperationOpsTest, CopyOpAttributeDeserializeShortJsonFallsBackToDefault)
+{
+    Json shortJson = Json::array({0, 0, 0});
+
+    auto attr = CopyOpAttribute::DeserializeFrom(shortJson, nullptr);
+
+    ASSERT_NE(attr, nullptr);
+    EXPECT_TRUE(attr->IsCopyOut());
+    EXPECT_EQ(attr->GetCopyOutAttr().first, MemoryType::MEM_UNKNOWN);
+}
+
 TEST_F(OperationOpsTest, ScatterUpdate_InconsistentDataType)
 {
     Tensor dst(DT_FP32, {8, 8});
