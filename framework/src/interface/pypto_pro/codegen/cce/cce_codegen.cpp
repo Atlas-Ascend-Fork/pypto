@@ -595,62 +595,65 @@ public:
     }
 };
 
-// Collects the calls in one loop's own body. A nested loop is a separate VAG
-// loop whose induction variable is checked when that loop is emitted, so it
-// must not be attributed to the enclosing loop.
-class LoopCallCollector : public ir::IRVisitor {
+// True when vf.create_addr_reg binds the loop that owns the scanned body.
+// The intrinsic takes 1-4 strides, one per enclosing hardware-loop axis (axis 0
+// is the innermost loop), so a call with K strides reads the counters of the
+// innermost K loops of its nest. The owning loop must be a single-step VAG loop
+// only when it carries one of those axes; loops outside the K innermost ones
+// keep their own step. VF callees are inlined, so their bodies are scanned at
+// the call site's depth.
+class AddrRegLoopScanner : public ir::IRVisitor {
 public:
     using ir::IRVisitor::VisitExpr_;
     using ir::IRVisitor::VisitStmt_;
 
-    std::vector<std::string> calls_;
+    explicit AddrRegLoopScanner(const std::map<std::string, ir::FunctionPtr>& callees) : callees_(callees) {}
+
+    [[nodiscard]] bool BindsOwnerLoop() const { return bindsOwnerLoop_; }
 
     void VisitExpr_(const ir::CallPtr& op) override
     {
-        calls_.push_back(op->name_);
+        if (op->name_ == VF_CREATE_ADDR_REG) {
+            // args_ are the strides (dtype is a kwarg). This call binds the
+            // owner loop when it has more axes than the loops nested below it.
+            bindsOwnerLoop_ = bindsOwnerLoop_ || op->args_.size() > static_cast<size_t>(depth_);
+            return;
+        }
+        auto callee = callees_.find(op->name_);
+        if (callee != callees_.end() && activeCallees_.insert(op->name_).second) {
+            VisitStmt(callee->second->body_);
+            activeCallees_.erase(op->name_);
+        }
         ir::IRVisitor::VisitExpr_(op);
     }
 
 protected:
-    void VisitStmt_(const ir::ForStmtPtr&) override {}
-    void VisitStmt_(const ir::WhileStmtPtr&) override {}
-};
-
-// True when the loop body itself creates an AddrReg. VF callees are always
-// inlined, so a create_addr_reg at the callee's top level belongs to the
-// caller's loop; a create_addr_reg inside the callee's own loop is checked
-// when that loop is emitted.
-bool LoopCreatesAddrReg(const ir::StmtPtr& body, const std::map<std::string, ir::FunctionPtr>& callees,
-                        std::unordered_set<std::string>& visited)
-{
-    LoopCallCollector collector;
-    collector.VisitStmt(body);
-    for (const auto& name : collector.calls_) {
-        if (name == VF_CREATE_ADDR_REG) {
-            return true;
-        }
-        auto it = callees.find(name);
-        if (it == callees.end() || !visited.insert(name).second) {
-            continue;
-        }
-        if (LoopCreatesAddrReg(it->second->body_, callees, visited)) {
-            return true;
-        }
+    void VisitStmt_(const ir::ForStmtPtr& op) override
+    {
+        ++depth_;
+        VisitStmt(op->body_);
+        --depth_;
     }
-    return false;
-}
+
+private:
+    const std::map<std::string, ir::FunctionPtr>& callees_;
+    std::unordered_set<std::string> activeCallees_;
+    int depth_ = 0;
+    bool bindsOwnerLoop_ = false;
+};
 
 bool CheckAddrRegLoop(const ir::ForStmtPtr& forStmt, const std::map<std::string, ir::FunctionPtr>& callees,
                       const std::string& step)
 {
-    std::unordered_set<std::string> visited;
-    if (!LoopCreatesAddrReg(forStmt->body_, callees, visited)) {
+    AddrRegLoopScanner scanner(callees);
+    scanner.VisitStmt(forStmt->body_);
+    if (!scanner.BindsOwnerLoop()) {
         return false;
     }
     auto stepCi = ir::As<ir::ConstInt>(forStmt->step_);
     PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, stepCi != nullptr && stepCi->value_ == 1)
-        << "ForStmt containing " << VF_CREATE_ADDR_REG
-        << " (AddrReg) only supports a single-step ++ induction variable, got step " << step;
+        << "ForStmt bound by " << VF_CREATE_ADDR_REG
+        << " (AddrReg) loop axes only supports a single-step ++ induction variable, got step " << step;
     return true;
 }
 
