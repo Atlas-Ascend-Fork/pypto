@@ -757,11 +757,16 @@ TEST_F(CostModelTest, TestGetCyclesForPassSo)
     config::SetSimConfig(KEY_ACCURACY_LEVEL, 1);
     std::string soPath = "libtile_fwk_simulation.so";
     void* handle = dlopen(soPath.c_str(), RTLD_LAZY);
-    EXPECT_NO_THROW(if (!handle) { throw std::runtime_error("can not load library: " + std::string(dlerror())); });
+    const char* dlopenErr = dlerror();
+    EXPECT_NO_THROW(if (!handle) {
+        throw std::runtime_error("can not load library: " + std::string(dlopenErr ? dlopenErr : "unknown error"));
+    });
 
     GetCyclesForPassFunc get_cycles_func = (GetCyclesForPassFunc)dlsym(handle, "GetCyclesForPass");
+    const char* dlsymErr = dlerror();
     EXPECT_NO_THROW(if (!get_cycles_func) {
-        throw std::runtime_error("Failed to find symbol GetCyclesForPass: " + std::string(dlerror()));
+        throw std::runtime_error("Failed to find symbol GetCyclesForPass: " +
+                                 std::string(dlsymErr ? dlsymErr : "unknown error"));
     });
     int64_t cycle = get_cycles_func(opCode, shape, dtype);
     EXPECT_GT(cycle, 0);
