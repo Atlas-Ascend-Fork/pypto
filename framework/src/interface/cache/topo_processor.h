@@ -115,11 +115,11 @@ private:
             };
             bool isPure = checkPureBatchDepend();
             if (isPure) {
-                MACHINE_LOGD("[TopoProcessor]gen valid pure batch depend new topo %lu, size %lu, virtualTpopid:%lu",
+                MACHINE_LOGD("[TopoProcessor]gen valid pure batch depend new topo %lu, size %lu, virtualTopoId:%lu",
                              it->first, it->second.size(), virtualTopoId);
                 ConnectVirtualTopo(it->second, virtualTopoId, true);
             } else if (it->second.size() >= mergeNum) {
-                MACHINE_LOGD("[TopoProcessor]gen valid mix batch depend new topo %lu, size %lu, virtualTpopid:%lu",
+                MACHINE_LOGD("[TopoProcessor]gen valid mix batch depend new topo %lu, size %lu, virtualTopoId:%lu",
                              it->first, it->second.size(), virtualTopoId);
                 ConnectVirtualTopo(it->second, virtualTopoId, false);
             } else {

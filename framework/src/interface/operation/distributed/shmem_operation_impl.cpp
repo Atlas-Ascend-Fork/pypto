@@ -41,7 +41,7 @@ void ValidateTiling(const Opcode& opCode, const Tensor& target, const std::strin
     const auto vecTile = TileShape::Current().GetVecTile();
     ASSERT(DistributedErrorCode::INVALID_TILE_SHAPE, vecTile.valid())
         << ToString(opCode)
-        << ": vecTile should not empty, and all value should > 0, but got:" << ToString(vecTile.tile);
+        << ": vecTile should not be empty, and all values should be > 0, but got:" << ToString(vecTile.tile);
     if (isData) {
         ASSERT(DistributedErrorCode::INVALID_TILE_DIM, target.Dim() == vecTile.size())
             << ToString(opCode) << " dim of vectile shape must be equal to " << std::to_string(target.Dim())
@@ -77,7 +77,7 @@ void ValidateShape(const Tensor& tensor, const std::string& desc, const Shape& e
     const auto& shape = tensor.GetShape();
     ASSERT(DistributedErrorCode::INVALID_TENSOR_SHAPE,
            std::all_of(shape.begin(), shape.end(), [](int64_t val) { return val > 0; }))
-        << "Invaild shape value: " << desc << ", all value must be greater than 0, but got " << ToString(shape);
+        << "Invalid shape value: " << desc << ", all value must be greater than 0, but got " << ToString(shape);
     ASSERT(DistributedErrorCode::INVALID_TENSOR_SHAPE, expectShape.empty() || expectShape == shape)
         << "Invalid shape: " << desc << " expect:" << ToString(expectShape) << ", but got: " << ToString(shape);
 }
@@ -96,7 +96,7 @@ void ValidateTensor(const Tensor& tensor, const std::string& desc, const std::se
 void ValidateOpType(OpType cmp, const std::unordered_set<OpType>& allowedOpTypes)
 {
     ASSERT(DistributedErrorCode::INVALID_OP_TYPE, allowedOpTypes.empty() || allowedOpTypes.count(cmp))
-        << "Invaild OP type, only support:" << ToString(allowedOpTypes) << ", but got:" << ToString(cmp);
+        << "Invalid OP type, only support:" << ToString(allowedOpTypes) << ", but got:" << ToString(cmp);
 }
 
 void ValidateShmemTensor(const ShmemTensor& t, bool hasData = false, bool hasSignal = false)
@@ -106,7 +106,7 @@ void ValidateShmemTensor(const ShmemTensor& t, bool hasData = false, bool hasSig
     auto groupWorldSize = groupWorldSizeMap.find(t.group);
     if (groupWorldSize == groupWorldSizeMap.end()) {
         ASSERT(DistributedErrorCode::INVALID_WORLD_SIZE, t.worldSize > 0)
-            << "Invalid world size for group " << t.group << ": world size must be greather than 0"
+            << "Invalid world size for group " << t.group << ": world size must be greater than 0"
             << ", but got " << t.worldSize;
         groupWorldSizeMap.emplace(t.group, t.worldSize);
     } else {
@@ -210,7 +210,7 @@ ShmemTensor ShmemViewImpl(const ShmemTensor& operand, const std::vector<int64_t>
                           const std::vector<OffsetType>& offsets, const std::vector<SymbolicScalar>& validShapes = {})
 {
     ASSERT(DistributedErrorCode::INVALID_SHMEM_VIEW_PARAM, operand.data.GetStorage() != nullptr)
-        << "shmem tensor which has no valid data not support view";
+        << "shmem tensor which has no valid data does not support view";
 
     auto data = [&]() {
         if constexpr (HasValidShape) {

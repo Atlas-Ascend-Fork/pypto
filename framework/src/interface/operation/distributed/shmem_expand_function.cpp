@@ -203,9 +203,9 @@ void TiledShmemPut(Function& function, const TileShape& tileShape,
                    const std::vector<std::shared_ptr<LogicalTensor>>& oOperand, const Operation& op)
 {
     ASSERT(DistributedErrorCode::INVALID_OPERAND_NUM, iOperand.size() == 3UL)
-        << "TiledShmemPut iOperand size is not equal to 3";
+        << "TiledShmemPut iOperand size is not equal to 3, got " << iOperand.size();
     ASSERT(DistributedErrorCode::INVALID_OPERAND_NUM, oOperand.size() == 1UL)
-        << "TiledShmemPut oOperand size is not equal to 1";
+        << "TiledShmemPut oOperand size is not equal to 1, got " << oOperand.size();
     auto predToken = iOperand[0];
     auto in = iOperand[1];
     auto shmemData = iOperand[2];
@@ -246,9 +246,9 @@ void TiledShmemStore(Function& function, const TileShape& tileShape,
                      const std::vector<std::shared_ptr<LogicalTensor>>& oOperand, const Operation& op)
 {
     ASSERT(DistributedErrorCode::INVALID_OPERAND_NUM, iOperand.size() == 3UL)
-        << "TiledShmemPut iOperand size is not equal to 3";
+        << "TiledShmemStore iOperand size is not equal to 3, got " << iOperand.size();
     ASSERT(DistributedErrorCode::INVALID_OPERAND_NUM, oOperand.size() == 1UL)
-        << "TiledShmemPut oOperand size is not equal to 1";
+        << "TiledShmemStore oOperand size is not equal to 1, got " << oOperand.size();
     auto in = iOperand[0];
     auto shmemData = iOperand[1];
     auto barrierDummy = iOperand[2]; // operand 2
@@ -283,9 +283,9 @@ void TiledShmemSignal(Function& function, const TileShape& tileShape,
                       const std::vector<std::shared_ptr<LogicalTensor>>& oOperand, const Operation& op)
 {
     ASSERT(DistributedErrorCode::INVALID_OPERAND_NUM, iOperand.size() == 2UL)
-        << "TiledShmemSignal iOperand size is not equal to 2";
+        << "TiledShmemSignal iOperand size is not equal to 2, got " << iOperand.size();
     ASSERT(DistributedErrorCode::INVALID_OPERAND_NUM, oOperand.size() == 1UL)
-        << "TiledShmemSignal oOperand size is not equal to 1";
+        << "TiledShmemSignal oOperand size is not equal to 1, got " << oOperand.size();
     auto predToken = iOperand[0];
     auto shmemSignal = iOperand[1];
     auto out = oOperand[0];
@@ -318,9 +318,9 @@ void TiledShmemWaitUntil(Function& function, const TileShape& tileShape,
                          const std::vector<std::shared_ptr<LogicalTensor>>& oOperand, const Operation& op)
 {
     ASSERT(DistributedErrorCode::INVALID_OPERAND_NUM, iOperand.size() == 2UL)
-        << "TiledShmemWaitUntil iOperand size is not equal to 2";
+        << "TiledShmemWaitUntil iOperand size is not equal to 2, got " << iOperand.size();
     ASSERT(DistributedErrorCode::INVALID_OPERAND_NUM, oOperand.size() == 1UL)
-        << "TiledShmemWaitUntil oOperand size is not equal to 1";
+        << "TiledShmemWaitUntil oOperand size is not equal to 1, got " << oOperand.size();
     auto predToken = iOperand[0];
     auto shmemSignal = iOperand[1];
     auto out = oOperand[0];
@@ -350,9 +350,9 @@ void TiledShmemGet(Function& function, const TileShape& tileShape,
                    const std::vector<std::shared_ptr<LogicalTensor>>& oOperand, const Operation& op)
 {
     ASSERT(DistributedErrorCode::INVALID_OPERAND_NUM, iOperand.size() == 2UL)
-        << "TiledShmemGet iOperand size is not equal to 2";
+        << "TiledShmemGet iOperand size is not equal to 2, got " << iOperand.size();
     ASSERT(DistributedErrorCode::INVALID_OPERAND_NUM, oOperand.size() == 1UL)
-        << "TiledShmemGet oOperand size is not equal to 1";
+        << "TiledShmemGet oOperand size is not equal to 1, got " << oOperand.size();
     auto predToken = iOperand[0];
     auto shmemData = iOperand[1];
     auto out = oOperand[0];
@@ -388,9 +388,9 @@ void TiledShmemLoad(Function& function, const TileShape& tileShape,
                     const std::vector<std::shared_ptr<LogicalTensor>>& oOperand, const Operation& op)
 {
     ASSERT(DistributedErrorCode::INVALID_OPERAND_NUM, iOperand.size() == 2UL)
-        << "TiledShmemLoad iOperand size is not equal to 2";
+        << "TiledShmemLoad iOperand size is not equal to 2, got " << iOperand.size();
     ASSERT(DistributedErrorCode::INVALID_OPERAND_NUM, oOperand.size() == 1UL)
-        << "TiledShmemLoad oOperand size is not equal to 1";
+        << "TiledShmemLoad oOperand size is not equal to 1, got " << oOperand.size();
     auto dummy = iOperand[0];
     auto shmemData = iOperand[1];
     auto outUb = oOperand[0];
@@ -426,9 +426,9 @@ void TiledShmemSet(Function& function, const TileShape& tileShape,
     (void)tileShape;
 
     ASSERT(DistributedErrorCode::INVALID_OPERAND_NUM, iOperand.size() == 2UL)
-        << "TiledShmemSet iOperand size is not equal to 2";
+        << "TiledShmemSet iOperand size is not equal to 2, got " << iOperand.size();
     ASSERT(DistributedErrorCode::INVALID_OPERAND_NUM, oOperand.size() == 1UL)
-        << "TiledShmemSet oOperand size is not equal to 1";
+        << "TiledShmemSet oOperand size is not equal to 1, got " << oOperand.size();
     auto predToken = iOperand[0];
     auto shmemTensor = iOperand[1];
     auto out = oOperand[0];
