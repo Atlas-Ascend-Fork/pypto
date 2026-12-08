@@ -35,8 +35,8 @@ TILEOP void GetStrideInfo(const TensorType& tensor, uint64_t strides[MAX_DIMS])
     strides[0] = layout.template GetStrideDim<DIM_1ST, MAX_DIMS>();
     strides[1] = layout.template GetStrideDim<DIM_2ND, MAX_DIMS>();
     strides[2] = layout.template GetStrideDim<DIM_3RD, MAX_DIMS>();
-    strides[4] = layout.template GetStrideDim<DIM_4TH, MAX_DIMS>();
-    strides[5] = layout.template GetStrideDim<DIM_5TH, MAX_DIMS>();
+    strides[3] = layout.template GetStrideDim<DIM_4TH, MAX_DIMS>();
+    strides[4] = layout.template GetStrideDim<DIM_5TH, MAX_DIMS>();
 }
 // ---------------------------------------------------------------------------
 // Shmem tensor/tile type aliases
