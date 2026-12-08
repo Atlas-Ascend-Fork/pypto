@@ -562,7 +562,7 @@ private:
 
         body = AppendTerminatorValues(body, bodyTokenValues);
         return std::make_shared<ForStmt>(op->loopVar_, op->start_, op->stop_, op->step_, std::move(iterArgs), body,
-                                         std::move(returnVars), op->span_, op->attrs_);
+                                         std::move(returnVars), op->span_, op->StmtAttrsGet());
     }
 
     StorageClasses storage_;

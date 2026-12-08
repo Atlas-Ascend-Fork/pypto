@@ -453,6 +453,70 @@ TEST_F(IoTextDumpRoundTripTest, TestStmtRoundTrip)
     EXPECT_TRUE(error.empty());
 }
 
+// ---- Statement attrs round-trip ----
+TEST_F(IoTextDumpRoundTripTest, TestStatementAttrsRoundTrip)
+{
+    std::string error;
+    const std::vector<std::pair<std::string, std::any>> attrs = {
+        {"flag", true}, {"label", std::string("x")}, {"level", int64_t{3}}};
+    const std::string attrText = R"( #flag(true) #label("x") #level(3))";
+    // Integer literals are re-loaded as RawSymbolicImmediate, so build them the same way to compare structurally.
+    auto one = npu::tile_fwk::SymbolicScalar(1).AsExpr();
+    auto emptyBody = std::make_shared<SeqStmts>(std::vector<StmtPtr>{}, Sp());
+
+    auto roundTrip = [&](const StmtPtr& stmt) {
+        std::string dumped = TextDump(stmt);
+        SCOPED_TRACE(dumped);
+        auto loaded = TextLoadStmt(dumped, error);
+        ASSERT_TRUE(error.empty()) << error;
+        ASSERT_NE(loaded, nullptr);
+        EXPECT_EQ(TextDump(loaded), dumped);
+        EXPECT_TRUE(structural_equal(stmt, loaded));
+    };
+
+    auto assign = std::make_shared<AssignStmt>(std::vector<VarPtr>{Var_("x")}, one, Sp(), attrs);
+    EXPECT_EQ(TextDump(assign), "int32_t %x = 1" + attrText + ";");
+    roundTrip(assign);
+
+    auto ifStmt = std::make_shared<IfStmt>(one, emptyBody, emptyBody, std::vector<VarPtr>{}, Sp(), attrs);
+    EXPECT_EQ(TextDump(ifStmt), "if" + attrText + " 1 then {} else {}");
+    roundTrip(ifStmt);
+
+    auto yield = std::make_shared<YieldStmt>(std::vector<ExprPtr>{one}, Sp(), attrs);
+    EXPECT_EQ(TextDump(yield), "yield" + attrText + " 1;");
+    roundTrip(yield);
+
+    auto ret = std::make_shared<ReturnStmt>(std::vector<ExprPtr>{one}, Sp(), attrs);
+    EXPECT_EQ(TextDump(ret), "return" + attrText + " 1;");
+    roundTrip(ret);
+
+    auto brk = std::make_shared<BreakStmt>(std::vector<ExprPtr>{}, Sp(), attrs);
+    EXPECT_EQ(TextDump(brk), "break" + attrText + ";");
+    roundTrip(brk);
+
+    auto cont = std::make_shared<ContinueStmt>(std::vector<ExprPtr>{}, Sp(), attrs);
+    EXPECT_EQ(TextDump(cont), "continue" + attrText + ";");
+    roundTrip(cont);
+
+    auto section = std::make_shared<SectionStmt>(SectionKind::Aicpu, emptyBody, Sp(), attrs);
+    EXPECT_EQ(TextDump(section), "section" + attrText + " Aicpu {}");
+    roundTrip(section);
+
+    auto whileStmt = std::make_shared<WhileStmt>(one, std::vector<IterArgPtr>{}, emptyBody, std::vector<VarPtr>{}, Sp(),
+                                                 attrs);
+    EXPECT_EQ(TextDump(whileStmt), "while" + attrText + " 1 iter { } {}");
+    roundTrip(whileStmt);
+
+    auto iter = std::make_shared<IterArgStmt>(Var_("acc"), npu::tile_fwk::SymbolicScalar(0).AsExpr(), attrs);
+    auto forStmt = std::make_shared<ForStmt>(
+        std::make_shared<npu::tile_fwk::RawSymbolicSymbol>("i"), npu::tile_fwk::SymbolicScalar(0).AsExpr(),
+        npu::tile_fwk::SymbolicScalar(4).AsExpr(), one, std::vector<IterArgPtr>{iter}, emptyBody,
+        std::vector<VarPtr>{Var_("acc_out")}, Sp());
+    EXPECT_EQ(TextDump(forStmt),
+              "int32_t %acc_out = for %i inrange 0, 4, 1 iter { int32_t %acc = 0" + attrText + "; } {}");
+    roundTrip(forStmt);
+}
+
 // ---- For loop round-trip ----
 TEST_F(IoTextDumpRoundTripTest, TestForLoopRoundTrip)
 {
@@ -590,7 +654,7 @@ namespace {
 
 const std::any* FindAttr(const TensorOpStmt& op, const std::string& key)
 {
-    for (const auto& item : op.attrs_) {
+    for (const auto& item : op.StmtAttrsGet()) {
         if (item.first == key) {
             return &item.second;
         }
@@ -896,9 +960,9 @@ TEST_F(IoTextDumpRoundTripTest, TestForLoopAttrsKeepDeclaredTypes)
     auto forStmt = std::dynamic_pointer_cast<const ForStmt>(stmt);
     ASSERT_NE(forStmt, nullptr);
     EXPECT_NE(std::dynamic_pointer_cast<const npu::tile_fwk::RawSymbolicSymbol>(forStmt->loopVar_), nullptr);
-    EXPECT_EQ(forStmt->GetAttr<std::vector<npu::tile_fwk::SymbolicScalar>>("_loop_conds").size(), 2u);
-    EXPECT_EQ(forStmt->GetAttr<int>("unroll_times"), 2);
-    EXPECT_NE(forStmt->GetAttr<std::shared_ptr<npu::tile_fwk::ConfigScope>>("_config_scope"), nullptr);
+    EXPECT_EQ(forStmt->StmtAttrGet<std::vector<npu::tile_fwk::SymbolicScalar>>("_loop_conds").size(), 2u);
+    EXPECT_EQ(forStmt->StmtAttrGet<int>("unroll_times"), 2);
+    EXPECT_NE(forStmt->StmtAttrGet<std::shared_ptr<npu::tile_fwk::ConfigScope>>("_config_scope"), nullptr);
 }
 
 // ---- The same name in two functions must not be bound to the same tensor ----

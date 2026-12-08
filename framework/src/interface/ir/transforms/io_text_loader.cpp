@@ -21,6 +21,7 @@
 #include <cctype>
 #include <cstdint>
 #include <cstdlib>
+#include <map>
 #include <optional>
 #include <regex>
 #include <sstream>
@@ -175,6 +176,11 @@ private:
         }
     }
 };
+
+std::vector<std::pair<std::string, std::any>> AttrDictToList(const std::map<std::string, std::any>& attrDict)
+{
+    return {attrDict.begin(), attrDict.end()};
+}
 
 } // namespace
 
@@ -336,8 +342,9 @@ IRTextParserIterArgListPtr IRTextParser::ParseIterArgs()
         MUST_VALID(iterVar, ParseIterArgVar(type, name->data));
         MUST_MATCH(ParseToken(IRTextLexerTokenKind::PunEq));
         MUST_VALID(initVal, ParseExpr());
+        MUST_VALID(attrDict, ParseAttrDict());
         MUST_MATCH(ParseToken(IRTextLexerTokenKind::PunSemi));
-        auto ia = std::make_shared<IterArg>(iterVar, initVal);
+        auto ia = std::make_shared<IterArg>(iterVar, initVal, AttrDictToList(attrDict->data));
         result->data.push_back(ia);
     }
     MUST_MATCH(ParseToken(IRTextLexerTokenKind::PunRBrace));
@@ -1058,28 +1065,32 @@ StmtPtr IRTextParser::ParseStmtSeq(const VarDefList&)
 StmtPtr IRTextParser::ParseStmtYield(const VarDefList&)
 {
     MUST_MATCH(ParseToken(IRTextLexerTokenKind::KwYield));
+    MUST_VALID(attrDict, ParseAttrDict());
     MUST_VALID(values, ParseExprList(IRTextLexerTokenKind::PunComma, IRTextLexerTokenKind::PunSemi));
     MUST_MATCH(ParseToken(IRTextLexerTokenKind::PunSemi));
-    return std::make_shared<YieldStmt>(values->data, Span::Unknown());
+    return std::make_shared<YieldStmt>(values->data, Span::Unknown(), AttrDictToList(attrDict->data));
 }
 
 StmtPtr IRTextParser::ParseStmtReturn(const VarDefList&)
 {
     MUST_MATCH(ParseToken(IRTextLexerTokenKind::KwReturn));
+    MUST_VALID(attrDict, ParseAttrDict());
     MUST_VALID(values, ParseExprList(IRTextLexerTokenKind::PunComma, IRTextLexerTokenKind::PunSemi));
     MUST_MATCH(ParseToken(IRTextLexerTokenKind::PunSemi));
-    return std::make_shared<ReturnStmt>(values->data, Span::Unknown());
+    return std::make_shared<ReturnStmt>(values->data, Span::Unknown(), AttrDictToList(attrDict->data));
 }
 
 StmtPtr IRTextParser::ParseStmtIf(const VarDefList& defVarList)
 {
     MUST_MATCH(ParseToken(IRTextLexerTokenKind::KwIf));
+    MUST_VALID(attrDict, ParseAttrDict());
     MUST_VALID(cond, ParseExpr());
     MUST_MATCH(ParseToken(IRTextLexerTokenKind::KwThen));
     MUST_VALID(thenBody, ParseStmtSeq());
     MUST_MATCH(ParseToken(IRTextLexerTokenKind::KwElse));
     MUST_VALID(elseBody, ParseStmtSeq());
-    return std::make_shared<IfStmt>(cond, thenBody, elseBody, defVarList.GetVarDefList(), Span::Unknown());
+    return std::make_shared<IfStmt>(cond, thenBody, elseBody, defVarList.GetVarDefList(), Span::Unknown(),
+                                    AttrDictToList(attrDict->data));
 }
 
 StmtPtr IRTextParser::ParseStmtFor(const VarDefList& defVarList)
@@ -1119,35 +1130,40 @@ StmtPtr IRTextParser::ParseStmtFor(const VarDefList& defVarList)
 StmtPtr IRTextParser::ParseStmtWhile(const VarDefList& defVarList)
 {
     MUST_MATCH(ParseToken(IRTextLexerTokenKind::KwWhile));
+    MUST_VALID(attrDict, ParseAttrDict());
     MUST_VALID(cond, ParseExpr());
     MUST_VALID(iterArgs, ParseIterArgs());
     MUST_VALID(body, ParseStmtSeq());
-    return std::make_shared<WhileStmt>(cond, iterArgs->data, body, defVarList.GetVarDefList(), Span::Unknown());
+    return std::make_shared<WhileStmt>(cond, iterArgs->data, body, defVarList.GetVarDefList(), Span::Unknown(),
+                                       AttrDictToList(attrDict->data));
 }
 
 StmtPtr IRTextParser::ParseStmtSection(const VarDefList&)
 {
     MUST_MATCH(ParseToken(IRTextLexerTokenKind::KwSection));
+    MUST_VALID(attrDict, ParseAttrDict());
     MUST_VALID(sectionName, ParseIdent());
     SectionKind kind = StringToSectionKind(sectionName->data);
     MUST_VALID(body, ParseStmtSeq());
-    return std::make_shared<SectionStmt>(kind, body, Span::Unknown());
+    return std::make_shared<SectionStmt>(kind, body, Span::Unknown(), AttrDictToList(attrDict->data));
 }
 
 StmtPtr IRTextParser::ParseStmtBreak(const VarDefList&)
 {
     MUST_MATCH(ParseToken(IRTextLexerTokenKind::KwBreak));
+    MUST_VALID(attrDict, ParseAttrDict());
     MUST_VALID(values, ParseExprList(IRTextLexerTokenKind::PunComma, IRTextLexerTokenKind::PunSemi));
     MUST_MATCH(ParseToken(IRTextLexerTokenKind::PunSemi));
-    return std::make_shared<BreakStmt>(values->data, Span::Unknown());
+    return std::make_shared<BreakStmt>(values->data, Span::Unknown(), AttrDictToList(attrDict->data));
 }
 
 StmtPtr IRTextParser::ParseStmtContinue(const VarDefList&)
 {
     MUST_MATCH(ParseToken(IRTextLexerTokenKind::KwContinue));
+    MUST_VALID(attrDict, ParseAttrDict());
     MUST_VALID(values, ParseExprList(IRTextLexerTokenKind::PunComma, IRTextLexerTokenKind::PunSemi));
     MUST_MATCH(ParseToken(IRTextLexerTokenKind::PunSemi));
-    return std::make_shared<ContinueStmt>(values->data, Span::Unknown());
+    return std::make_shared<ContinueStmt>(values->data, Span::Unknown(), AttrDictToList(attrDict->data));
 }
 
 StmtPtr IRTextParser::ParseStmtTensorOrScalarOp(const VarDefList& defVarList)
@@ -1253,8 +1269,9 @@ StmtPtr IRTextParser::ParseStmtAssign(const VarDefList& defVarList)
         cur_ = start;
         return ParseStmtTensorOrScalarOp(defVarList);
     }
+    MUST_VALID(attrDict, ParseAttrDict());
     MUST_MATCH(ParseToken(IRTextLexerTokenKind::PunSemi));
-    return std::make_shared<AssignStmt>(defVarList.valueList, value, Span::Unknown());
+    return std::make_shared<AssignStmt>(defVarList.valueList, value, Span::Unknown(), AttrDictToList(attrDict->data));
 }
 
 StmtPtr IRTextParser::ParseStmtVarDef()

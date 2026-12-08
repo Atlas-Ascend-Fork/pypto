@@ -38,9 +38,9 @@ TEST(ApplyConfigOpsTest, TextConfigListsAndFunctionConfigs)
     auto pending = std::dynamic_pointer_cast<const TensorOpStmt>(result->body_->stmts_[0]);
     ASSERT_NE(pending, nullptr);
     EXPECT_EQ(pending->opcode_, "OP_CONFIG");
-    ASSERT_EQ(pending->attrs_.size(), 1);
-    EXPECT_EQ(pending->attrs_[0].first, "_config_scope");
-    auto config = std::any_cast<npu::tile_fwk::ConfigScopePtr>(pending->attrs_[0].second);
+    ASSERT_EQ(pending->StmtAttrsGet().size(), 1);
+    EXPECT_EQ(pending->StmtAttrsGet()[0].first, "_config_scope");
+    auto config = std::any_cast<npu::tile_fwk::ConfigScopePtr>(pending->StmtAttrsGet()[0].second);
     ASSERT_NE(config, nullptr);
     using IntMap = std::map<int64_t, int64_t>;
     EXPECT_EQ(std::any_cast<IntMap>(config->GetAnyConfig("pass.cube_nbuffer_setting")), (IntMap{{-1, 6}}));
@@ -56,7 +56,7 @@ TEST(ApplyConfigOpsTest, TextConfigListsAndFunctionConfigs)
     ASSERT_NE(op, nullptr);
     EXPECT_EQ(op->opcode_, "ADD");
     bool found = false;
-    for (const auto& [key, value] : op->attrs_) {
+    for (const auto& [key, value] : op->StmtAttrsGet()) {
         if (key == "vec_tile_shapes") {
             EXPECT_EQ(std::any_cast<std::vector<int64_t>>(value), (std::vector<int64_t>{8, 16}));
             found = true;
@@ -88,7 +88,7 @@ npu::tile_fwk::ConfigScopePtr LoadLoopScope(const std::string& attrs, std::strin
     if (forStmt == nullptr) {
         return nullptr;
     }
-    return forStmt->GetAttr<npu::tile_fwk::ConfigScopePtr>("_config_scope");
+    return forStmt->StmtAttrGet<npu::tile_fwk::ConfigScopePtr>("_config_scope");
 }
 
 } // namespace

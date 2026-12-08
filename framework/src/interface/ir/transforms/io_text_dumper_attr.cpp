@@ -404,7 +404,7 @@ std::map<std::string, std::any> GetOperationAttrDict(const TensorOpStmtPtr& top)
     auto op = std::dynamic_pointer_cast<npu::tile_fwk::Operation>(std::const_pointer_cast<TensorOpStmt>(top));
     if (op == nullptr) {
         // Generic tensor op stmt: attrs are stored verbatim on the stmt.
-        for (const auto& [key, value] : top->attrs_) {
+        for (const auto& [key, value] : top->StmtAttrsGet()) {
             attrs[key] = value;
         }
         return attrs;

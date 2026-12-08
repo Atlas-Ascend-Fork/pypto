@@ -78,8 +78,11 @@ public:
      * \brief Create a statement
      *
      * \param span Source location
+     * \param attrs Statement attributes
      */
-    explicit Stmt(Span s) : IRNode(std::move(s)) {}
+    explicit Stmt(Span s, std::vector<std::pair<std::string, std::any>> attrs = {})
+        : IRNode(std::move(s)), attrs_(std::move(attrs))
+    {}
     ~Stmt() override = default;
 
     /**
@@ -90,6 +93,41 @@ public:
     [[nodiscard]] std::string TypeName() const override { return "Stmt"; }
 
     static constexpr auto GetFieldDescriptors() { return IRNode::GetFieldDescriptors(); }
+
+    /// Get a typed attribute value (returns default_value if key not found)
+    template <typename T>
+    [[nodiscard]] T StmtAttrGet(const std::string& key, const T& defaultValue = T{}) const
+    {
+        for (const auto& [k, v] : attrs_) {
+            if (k == key)
+                return AnyCast<T>(v, "statement attr key: " + key);
+        }
+        return defaultValue;
+    }
+
+    /// Check if an attribute exists
+    [[nodiscard]] bool StmtAttrHas(const std::string& key) const
+    {
+        return std::any_of(attrs_.begin(), attrs_.end(), [&key](const auto& pair) { return pair.first == key; });
+    }
+
+    /// Set an attribute value, replacing the existing value if the key is present
+    void StmtAttrSet(const std::string& key, std::any value)
+    {
+        auto it = std::find_if(attrs_.begin(), attrs_.end(), [&key](const auto& pair) { return pair.first == key; });
+        if (it != attrs_.end()) {
+            it->second = std::move(value);
+            return;
+        }
+        attrs_.emplace_back(key, std::move(value));
+    }
+
+    /// Get statement attributes
+    [[nodiscard]] const std::vector<std::pair<std::string, std::any>>& StmtAttrsGet() const { return attrs_; }
+    std::vector<std::pair<std::string, std::any>>& StmtAttrsGet() { return attrs_; }
+
+protected:
+    std::vector<std::pair<std::string, std::any>> attrs_; // Statement attributes
 };
 
 using StmtPtr = std::shared_ptr<const Stmt>;
@@ -112,8 +150,9 @@ public:
      * \param value Expression
      * \param span Source location
      */
-    AssignStmt(std::vector<VarPtr> targets, ExprPtr value, Span span)
-        : Stmt(std::move(span)), targets_(std::move(targets)), value_(std::move(value))
+    AssignStmt(std::vector<VarPtr> targets, ExprPtr value, Span span,
+               std::vector<std::pair<std::string, std::any>> attrs = {})
+        : Stmt(std::move(span), std::move(attrs)), targets_(std::move(targets)), value_(std::move(value))
     {}
 
     [[nodiscard]] ObjectKind GetKind() const override { return ObjectKind::AssignStmt; }
@@ -128,7 +167,8 @@ public:
     {
         return std::tuple_cat(Stmt::GetFieldDescriptors(),
                               std::make_tuple(reflection::DefField(&AssignStmt::targets_, "targets"),
-                                              reflection::UsualField(&AssignStmt::value_, "value")));
+                                              reflection::UsualField(&AssignStmt::value_, "value"),
+                                              reflection::UsualField(&AssignStmt::attrs_, "attrs")));
     }
 };
 
@@ -254,8 +294,8 @@ public:
      * \param span Source location
      */
     IfStmt(ExprPtr condition, StmtPtr thenBody, std::optional<StmtPtr> elseBody, std::vector<VarPtr> returnVars,
-           Span span)
-        : Stmt(std::move(span)),
+           Span span, std::vector<std::pair<std::string, std::any>> attrs = {})
+        : Stmt(std::move(span), std::move(attrs)),
           condition_(std::move(condition)),
           thenBody_(SeqStmts::Wrap(thenBody, span)),
           elseBody_(SeqStmts::Wrap(elseBody, span)),
@@ -276,7 +316,8 @@ public:
                               std::make_tuple(reflection::UsualField(&IfStmt::condition_, "condition"),
                                               reflection::UsualField(&IfStmt::thenBody_, "then_body"),
                                               reflection::UsualField(&IfStmt::elseBody_, "else_body"),
-                                              reflection::DefField(&IfStmt::returnVars_, "return_vars")));
+                                              reflection::DefField(&IfStmt::returnVars_, "return_vars"),
+                                              reflection::UsualField(&IfStmt::attrs_, "attrs")));
     }
 
 public:
@@ -302,14 +343,18 @@ public:
      * \param value List of variables to yield (can be empty)
      * \param span Source location
      */
-    YieldStmt(std::vector<ExprPtr> value, Span span) : Stmt(std::move(span)), value_(std::move(value)) {}
+    YieldStmt(std::vector<ExprPtr> value, Span span, std::vector<std::pair<std::string, std::any>> attrs = {})
+        : Stmt(std::move(span), std::move(attrs)), value_(std::move(value))
+    {}
 
     /**
      * \brief Create a yield statement without values
      *
      * \param span Source location
      */
-    explicit YieldStmt(Span span) : Stmt(std::move(span)), value_() {}
+    explicit YieldStmt(Span span, std::vector<std::pair<std::string, std::any>> attrs = {})
+        : Stmt(std::move(span), std::move(attrs)), value_()
+    {}
 
     [[nodiscard]] ObjectKind GetKind() const override { return ObjectKind::YieldStmt; }
     [[nodiscard]] std::string TypeName() const override { return "YieldStmt"; }
@@ -322,7 +367,8 @@ public:
     static constexpr auto GetFieldDescriptors()
     {
         return std::tuple_cat(Stmt::GetFieldDescriptors(),
-                              std::make_tuple(reflection::UsualField(&YieldStmt::value_, "value")));
+                              std::make_tuple(reflection::UsualField(&YieldStmt::value_, "value"),
+                                              reflection::UsualField(&YieldStmt::attrs_, "attrs")));
     }
 
 public:
@@ -345,14 +391,18 @@ public:
      * \param value List of expressions to return (can be empty)
      * \param span Source location
      */
-    ReturnStmt(std::vector<ExprPtr> value, Span span) : Stmt(std::move(span)), value_(std::move(value)) {}
+    ReturnStmt(std::vector<ExprPtr> value, Span span, std::vector<std::pair<std::string, std::any>> attrs = {})
+        : Stmt(std::move(span), std::move(attrs)), value_(std::move(value))
+    {}
 
     /**
      * \brief Create a return statement without values
      *
      * \param span Source location
      */
-    explicit ReturnStmt(Span span) : Stmt(std::move(span)), value_() {}
+    explicit ReturnStmt(Span span, std::vector<std::pair<std::string, std::any>> attrs = {})
+        : Stmt(std::move(span), std::move(attrs)), value_()
+    {}
 
     [[nodiscard]] ObjectKind GetKind() const override { return ObjectKind::ReturnStmt; }
     [[nodiscard]] std::string TypeName() const override { return "ReturnStmt"; }
@@ -365,7 +415,8 @@ public:
     static constexpr auto GetFieldDescriptors()
     {
         return std::tuple_cat(Stmt::GetFieldDescriptors(),
-                              std::make_tuple(reflection::UsualField(&ReturnStmt::value_, "value")));
+                              std::make_tuple(reflection::UsualField(&ReturnStmt::value_, "value"),
+                                              reflection::UsualField(&ReturnStmt::attrs_, "attrs")));
     }
 
 public:
@@ -408,8 +459,9 @@ using ReturnStmtPtr = std::shared_ptr<const ReturnStmt>;
  */
 class IterArgStmt : public IRNode {
 public:
-    VarPtr iterVar_;    // Variable reference for the iteration argument
-    ExprPtr initValue_; // Initial value expression for first iteration
+    VarPtr iterVar_;                                      // Variable reference for the iteration argument
+    ExprPtr initValue_;                                   // Initial value expression for first iteration
+    std::vector<std::pair<std::string, std::any>> attrs_; // Iteration argument attributes
 
     /**
      * \brief Create an iteration argument
@@ -420,10 +472,12 @@ public:
      * \param initValue Initial value expression for first iteration
      * \param span Source location
      */
-    IterArgStmt(std::string name, TypePtr type, ExprPtr initValue, Span span)
+    IterArgStmt(std::string name, TypePtr type, ExprPtr initValue, Span span,
+                std::vector<std::pair<std::string, std::any>> attrs = {})
         : IRNode(std::move(span)),
           iterVar_(std::make_shared<Var>(name, std::move(type), span_)),
-          initValue_(std::move(initValue))
+          initValue_(std::move(initValue)),
+          attrs_(std::move(attrs))
     {}
 
     /**
@@ -432,10 +486,11 @@ public:
      * \param var Variable reference for the iteration argument
      * \param initValue Initial value expression for first iteration
      */
-    IterArgStmt(VarPtr var, ExprPtr initValue)
+    IterArgStmt(VarPtr var, ExprPtr initValue, std::vector<std::pair<std::string, std::any>> attrs = {})
         : IRNode(var != nullptr ? var->span_ : Span::Unknown()),
           iterVar_(std::move(var)),
-          initValue_(std::move(initValue))
+          initValue_(std::move(initValue)),
+          attrs_(std::move(attrs))
     {}
 
     [[nodiscard]] ObjectKind GetKind() const override { return ObjectKind::IterArgStmt; }
@@ -450,7 +505,8 @@ public:
     {
         return std::tuple_cat(IRNode::GetFieldDescriptors(),
                               std::make_tuple(reflection::UsualField(&IterArgStmt::initValue_, "initValue"),
-                                              reflection::UsualField(&IterArgStmt::iterVar_, "iterVar")));
+                                              reflection::UsualField(&IterArgStmt::iterVar_, "iterVar"),
+                                              reflection::UsualField(&IterArgStmt::attrs_, "attrs")));
     }
 };
 
@@ -493,15 +549,14 @@ public:
      */
     ForStmt(VarPtr loopVar, ExprPtr start, ExprPtr stop, ExprPtr step, std::vector<IterArgPtr> iterArgs, StmtPtr body,
             std::vector<VarPtr> returnVars, Span span, std::vector<std::pair<std::string, std::any>> attrs = {})
-        : Stmt(std::move(span)),
+        : Stmt(std::move(span), std::move(attrs)),
           loopVar_(std::move(loopVar)),
           start_(std::move(start)),
           stop_(std::move(stop)),
           step_(std::move(step)),
           iterArgs_(std::move(iterArgs)),
           body_(SeqStmts::Wrap(body, span)),
-          returnVars_(std::move(returnVars)),
-          attrs_(std::move(attrs))
+          returnVars_(std::move(returnVars))
     {}
 
     [[nodiscard]] ObjectKind GetKind() const override { return ObjectKind::ForStmt; }
@@ -524,23 +579,6 @@ public:
                 reflection::UsualField(&ForStmt::attrs_, "attrs")));
     }
 
-    /// Get a typed attribute value (returns default_value if key not found)
-    template <typename T>
-    [[nodiscard]] T GetAttr(const std::string& key, const T& defaultValue = T{}) const
-    {
-        for (const auto& [k, v] : attrs_) {
-            if (k == key)
-                return AnyCast<T>(v, "for_stmt attr key: " + key);
-        }
-        return defaultValue;
-    }
-
-    /// Check if an attribute exists
-    [[nodiscard]] bool HasAttr(const std::string& key) const
-    {
-        return std::any_of(attrs_.begin(), attrs_.end(), [&key](const auto& pair) { return pair.first == key; });
-    }
-
 public:
     VarPtr loopVar_;                   // Loop variable (e.g., i in "for i in range(...)")
     ExprPtr start_;                    // Start value expression
@@ -549,7 +587,6 @@ public:
     std::vector<IterArgPtr> iterArgs_; // Loop-carried values (scoped to loop body)
     SeqStmtsPtr body_;                 // Loop body statement (must yield if iter_args non-empty)
     std::vector<VarPtr> returnVars_;   // Variables capturing final iteration values (accessible after loop)
-    std::vector<std::pair<std::string, std::any>> attrs_; // Loop attributes
 };
 
 using ForStmtPtr = std::shared_ptr<const ForStmt>;
@@ -586,8 +623,8 @@ public:
      * \param span Source location
      */
     WhileStmt(ExprPtr condition, std::vector<IterArgPtr> iterArgs, StmtPtr body, std::vector<VarPtr> returnVars,
-              Span span)
-        : Stmt(std::move(span)),
+              Span span, std::vector<std::pair<std::string, std::any>> attrs = {})
+        : Stmt(std::move(span), std::move(attrs)),
           condition_(std::move(condition)),
           iterArgs_(std::move(iterArgs)),
           body_(SeqStmts::Wrap(body, span)),
@@ -609,7 +646,8 @@ public:
                               std::make_tuple(reflection::DefField(&WhileStmt::iterArgs_, "iter_args"),
                                               reflection::UsualField(&WhileStmt::condition_, "condition"),
                                               reflection::UsualField(&WhileStmt::body_, "body"),
-                                              reflection::DefField(&WhileStmt::returnVars_, "return_vars")));
+                                              reflection::DefField(&WhileStmt::returnVars_, "return_vars"),
+                                              reflection::UsualField(&WhileStmt::attrs_, "attrs")));
     }
 
 public:
@@ -626,8 +664,9 @@ using WhileStmtPtr = std::shared_ptr<const WhileStmt>;
  */
 class SectionStmt : public Stmt {
 public:
-    SectionStmt(SectionKind sectionKind, StmtPtr body, Span span)
-        : Stmt(std::move(span)), sectionKind_(sectionKind), body_(SeqStmts::Wrap(body, span))
+    SectionStmt(SectionKind sectionKind, StmtPtr body, Span span,
+                std::vector<std::pair<std::string, std::any>> attrs = {})
+        : Stmt(std::move(span), std::move(attrs)), sectionKind_(sectionKind), body_(SeqStmts::Wrap(body, span))
     {}
 
     [[nodiscard]] ObjectKind GetKind() const override { return ObjectKind::SectionStmt; }
@@ -637,7 +676,8 @@ public:
     {
         return std::tuple_cat(Stmt::GetFieldDescriptors(),
                               std::make_tuple(reflection::UsualField(&SectionStmt::sectionKind_, "section_kind"),
-                                              reflection::UsualField(&SectionStmt::body_, "body")));
+                                              reflection::UsualField(&SectionStmt::body_, "body"),
+                                              reflection::UsualField(&SectionStmt::attrs_, "attrs")));
     }
 
 public:
@@ -656,8 +696,12 @@ class BreakStmt : public Stmt {
 public:
     std::vector<ExprPtr> value_;
 
-    BreakStmt(std::vector<ExprPtr> value, Span span) : Stmt(std::move(span)), value_(std::move(value)) {}
-    explicit BreakStmt(Span span) : Stmt(std::move(span)) {}
+    BreakStmt(std::vector<ExprPtr> value, Span span, std::vector<std::pair<std::string, std::any>> attrs = {})
+        : Stmt(std::move(span), std::move(attrs)), value_(std::move(value))
+    {}
+    explicit BreakStmt(Span span, std::vector<std::pair<std::string, std::any>> attrs = {})
+        : Stmt(std::move(span), std::move(attrs))
+    {}
 
     [[nodiscard]] ObjectKind GetKind() const override { return ObjectKind::BreakStmt; }
     [[nodiscard]] std::string TypeName() const override { return "BreakStmt"; }
@@ -665,7 +709,8 @@ public:
     static constexpr auto GetFieldDescriptors()
     {
         return std::tuple_cat(Stmt::GetFieldDescriptors(),
-                              std::make_tuple(reflection::UsualField(&BreakStmt::value_, "value")));
+                              std::make_tuple(reflection::UsualField(&BreakStmt::value_, "value"),
+                                              reflection::UsualField(&BreakStmt::attrs_, "attrs")));
     }
 };
 
@@ -680,8 +725,12 @@ class ContinueStmt : public Stmt {
 public:
     std::vector<ExprPtr> value_;
 
-    ContinueStmt(std::vector<ExprPtr> value, Span span) : Stmt(std::move(span)), value_(std::move(value)) {}
-    explicit ContinueStmt(Span span) : Stmt(std::move(span)) {}
+    ContinueStmt(std::vector<ExprPtr> value, Span span, std::vector<std::pair<std::string, std::any>> attrs = {})
+        : Stmt(std::move(span), std::move(attrs)), value_(std::move(value))
+    {}
+    explicit ContinueStmt(Span span, std::vector<std::pair<std::string, std::any>> attrs = {})
+        : Stmt(std::move(span), std::move(attrs))
+    {}
 
     [[nodiscard]] ObjectKind GetKind() const override { return ObjectKind::ContinueStmt; }
     [[nodiscard]] std::string TypeName() const override { return "ContinueStmt"; }
@@ -689,7 +738,8 @@ public:
     static constexpr auto GetFieldDescriptors()
     {
         return std::tuple_cat(Stmt::GetFieldDescriptors(),
-                              std::make_tuple(reflection::UsualField(&ContinueStmt::value_, "value")));
+                              std::make_tuple(reflection::UsualField(&ContinueStmt::value_, "value"),
+                                              reflection::UsualField(&ContinueStmt::attrs_, "attrs")));
     }
 };
 
@@ -743,18 +793,16 @@ public:
     std::string opcode_;
     std::vector<ExprPtr> args_;
     std::vector<VarPtr> tokens_;
-    std::vector<std::pair<std::string, std::any>> attrs_;
 
     TensorOpStmt(std::vector<VarPtr> result, std::vector<VarPtr> resultToken, std::string opcode,
                  std::vector<ExprPtr> args, std::vector<VarPtr> tokens,
                  std::vector<std::pair<std::string, std::any>> attrs, Span span)
-        : Stmt(std::move(span)),
+        : Stmt(std::move(span), std::move(attrs)),
           result_(std::move(result)),
           result_token_(std::move(resultToken)),
           opcode_(std::move(opcode)),
           args_(std::move(args)),
-          tokens_(std::move(tokens)),
-          attrs_(std::move(attrs))
+          tokens_(std::move(tokens))
     {}
 
     TensorOpStmt(std::vector<VarPtr> result, VarPtr resultToken, std::string opcode, std::vector<ExprPtr> args,

@@ -124,14 +124,14 @@ private:
         }
         auto savedLoopVarName = loopVarName_;
         loopVarName_ = IRContext::Get().GetOriginName(forStmt->loopVar_);
-        int unrollTimes = forStmt->GetAttr<int>("unroll_times", 1);
+        int unrollTimes = forStmt->StmtAttrGet<int>("unroll_times", 1);
         loopVarName_ += "_Unroll" + std::to_string(unrollTimes);
         auto transformedBody = VisitStmt(forStmt->body_);
         loopVarName_ = savedLoopVarName;
         builder_.loopInputs_ = std::move(savedLoopInputs);
         return std::make_shared<ir::ForStmt>(forStmt->loopVar_, forStmt->start_, forStmt->stop_, forStmt->step_,
                                              forStmt->iterArgs_, transformedBody, forStmt->returnVars_, forStmt->span_,
-                                             forStmt->attrs_);
+                                             forStmt->StmtAttrsGet());
     }
 
     ir::StmtPtr VisitStmt_(const ir::ReturnStmtPtr& op) override
@@ -503,9 +503,9 @@ bool RootFunctionBuilder::ProcessConfigOp(Function* hiddenFunc, const ir::StmtPt
         return false;
     }
     FE_ASSERT(dynFunc_->GetAttr<bool>("_config_applied", false)) << "Run ApplyConfigOps before CreateRootFunctions";
-    FE_ASSERT(op->attrs_.size() == 1 && op->attrs_[0].first == "_config_scope")
+    FE_ASSERT(op->StmtAttrsGet().size() == 1 && op->StmtAttrsGet()[0].first == "_config_scope")
         << "Expected a computation segment config marker";
-    const auto* config = std::any_cast<ConfigScopePtr>(&op->attrs_[0].second);
+    const auto* config = std::any_cast<ConfigScopePtr>(&op->StmtAttrsGet()[0].second);
     FE_ASSERT(config != nullptr) << "Computation segment config scope has the wrong type";
     FE_ASSERT(*config) << "Computation segment config scope is null";
     hiddenFunc->attrs_.emplace_back("_config_scope", *config);
@@ -617,7 +617,7 @@ bool RootFunctionBuilder::IsPlaceholderCallStmt(const ir::StmtPtr& stmt)
     if (tensorOp->opcode_ != "CALL") {
         return false;
     }
-    for (auto& attr : tensorOp->attrs_) {
+    for (auto& attr : tensorOp->StmtAttrsGet()) {
         if (attr.first == "placeholder_funcname") {
             return true;
         }
@@ -628,7 +628,7 @@ bool RootFunctionBuilder::IsPlaceholderCallStmt(const ir::StmtPtr& stmt)
 std::string RootFunctionBuilder::GetPlaceholderFuncname(const ir::StmtPtr& stmt)
 {
     auto tensorOp = std::static_pointer_cast<const ir::TensorOpStmt>(stmt);
-    for (auto& [key, value] : tensorOp->attrs_) {
+    for (auto& [key, value] : tensorOp->StmtAttrsGet()) {
         if (key == "placeholder_funcname") {
             return std::any_cast<std::string>(value);
         }
@@ -674,7 +674,7 @@ void RootFunctionBuilder::CreateAndFinalizePathFunc(Function* pathFunc, Function
     auto& callOp = pathFunc->AddRawOperation(Opcode::OP_CALL, hiddenInArgs, hiddenOutArgs, placeholder->span_);
     callOp.SetOpAttribute(hiddenFunc->CreateCallOpAttribute({}, {}));
     pathFunc->AppendCalleeMagicName(hiddenFunc->GetMagicName());
-    callOp.attrs_.emplace_back("callee", hiddenFunc->GetMagicName());
+    callOp.StmtAttrsGet().emplace_back("callee", hiddenFunc->GetMagicName());
 
     // 2. pathFunc 的 incast/outcast
     for (auto& incast : hiddenInArgs)
@@ -832,7 +832,7 @@ ir::StmtPtr RootFunctionBuilder::FinalizePathFunc(const ir::StmtPtr& placeholder
                                                     placeholder->span_);
     callOperation.SetOpAttribute(pathFunc->CreateCallOpAttribute({}, {}));
     dynFunc_->AppendCalleeMagicName(pathFunc->GetMagicName());
-    callOperation.attrs_.emplace_back("callee", pathFunc->GetMagicName());
+    callOperation.StmtAttrsGet().emplace_back("callee", pathFunc->GetMagicName());
     for (auto& input : originalIncasts) {
         input->RemoveConsumer(&callOperation);
     }
@@ -949,7 +949,7 @@ void RootFunctionBuilder::LinkControlFlowSlots(const ir::StmtPtr& stmt)
         }
         case ir::ObjectKind::ForStmt: {
             auto forStmt = std::static_pointer_cast<const ir::ForStmt>(stmt);
-            auto config = forStmt->GetAttr<std::shared_ptr<ConfigScope>>("_config_scope");
+            auto config = forStmt->StmtAttrGet<std::shared_ptr<ConfigScope>>("_config_scope");
             ConfigManagerNg::ScopedRestore scoped(config);
             LinkForStmtSlots(*forStmt);
             LinkControlFlowSlots(forStmt->body_);
@@ -989,7 +989,7 @@ void RootFunctionBuilder::ReplacePlaceholders(ir::StmtPtr stmt)
         }
         case ir::ObjectKind::ForStmt: {
             auto forStmt = std::static_pointer_cast<const ir::ForStmt>(stmt);
-            auto config = forStmt->GetAttr<std::shared_ptr<ConfigScope>>("_config_scope");
+            auto config = forStmt->StmtAttrGet<std::shared_ptr<ConfigScope>>("_config_scope");
             ConfigManagerNg::ScopedRestore scoped(config);
             ReplacePlaceholders(forStmt->body_);
             break;

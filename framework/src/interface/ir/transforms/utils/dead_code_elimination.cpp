@@ -222,9 +222,9 @@ std::vector<StmtPtr> FilterDeadCodeImpl(const std::vector<StmtPtr>& stmts, const
                 continue;
             }
             auto newBody = MakeSeqBody(filtered, forStmt->span_);
-            auto newFor = std::make_shared<const ForStmt>(forStmt->loopVar_, forStmt->start_, forStmt->stop_,
-                                                          forStmt->step_, forStmt->iterArgs_, newBody,
-                                                          forStmt->returnVars_, forStmt->span_, forStmt->attrs_);
+            auto newFor = std::make_shared<const ForStmt>(
+                forStmt->loopVar_, forStmt->start_, forStmt->stop_, forStmt->step_, forStmt->iterArgs_, newBody,
+                forStmt->returnVars_, forStmt->span_, forStmt->StmtAttrsGet());
             result.push_back(newFor);
         } else if (auto ifStmt = std::dynamic_pointer_cast<const IfStmt>(stmt)) {
             auto thenOrig = FlattenBody(ifStmt->thenBody_);

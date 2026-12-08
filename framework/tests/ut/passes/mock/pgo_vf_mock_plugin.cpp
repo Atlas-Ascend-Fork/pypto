@@ -59,7 +59,7 @@ std::vector<int64_t> CollectOpMagics(const FunctionPtr& view)
         if (op == nullptr) {
             continue;
         }
-        for (const auto& [key, value] : op->attrs_) {
+        for (const auto& [key, value] : op->StmtAttrsGet()) {
             if (key == "op_magic") {
                 if (auto* magic = std::any_cast<int64_t>(&value)) {
                     magics.push_back(*magic);

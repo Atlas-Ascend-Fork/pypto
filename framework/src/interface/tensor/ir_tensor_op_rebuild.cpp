@@ -80,7 +80,8 @@ ir::StmtPtr RebuildTensorOpStmt(const ir::TensorOpStmtPtr& src, std::vector<ir::
     auto srcOp = std::dynamic_pointer_cast<const Operation>(src);
     if (srcOp == nullptr) {
         return std::make_shared<const ir::TensorOpStmt>(std::move(results), std::move(resultTokens), src->opcode_,
-                                                        std::move(args), std::move(tokens), src->attrs_, outSpan);
+                                                        std::move(args), std::move(tokens), src->StmtAttrsGet(),
+                                                        outSpan);
     }
 
     FE_ASSERT(srcOp->BelongTo() != nullptr)

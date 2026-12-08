@@ -1543,7 +1543,7 @@ void BindStmt(py::module_& ir)
         "Return vec tile, scope and atomic scope as detached Python values.");
     tensoropStmtClass.def_property_readonly("attrs", [](const TensorOpStmt& stmt) {
         py::dict attrs;
-        for (const auto& [key, value] : stmt.attrs_) {
+        for (const auto& [key, value] : stmt.StmtAttrsGet()) {
             attrs[py::str(key)] = pypto::AnyToPyObject(value);
         }
         return attrs;
@@ -1692,7 +1692,7 @@ void BindHelpers(py::module_& ir)
         "get_attributes", [](const FunctionPtr& node) { return ReadAttributes(node->attrs_); }, py::arg("node"),
         "Return every Function attribute; unsupported types raise TypeError");
     ir.def(
-        "get_attributes", [](const ForStmtPtr& node) { return ReadAttributes(node->attrs_); }, py::arg("node"),
+        "get_attributes", [](const ForStmtPtr& node) { return ReadAttributes(node->StmtAttrsGet()); }, py::arg("node"),
         "Return every ForStmt attribute; unsupported types raise TypeError");
 
     // operator functions for Var (wrapped in Python for span capture and normalization)

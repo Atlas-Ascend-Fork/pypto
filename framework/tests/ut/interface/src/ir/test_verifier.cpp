@@ -214,7 +214,7 @@ TEST_F(VerifierSSATest, TensorOpResultTokens)
     auto read_token = std::make_shared<Var>("read_token", GetReadTokenType(), Sp());
     auto op = std::make_shared<TensorOpStmt>(std::vector<VarPtr>{}, std::vector<VarPtr>{write_token, read_token}, "EXP",
                                              std::vector<ExprPtr>{}, std::vector<VarPtr>{},
-                                             decltype(TensorOpStmt::attrs_){}, Sp());
+                                             std::vector<std::pair<std::string, std::any>>{}, Sp());
 
     EXPECT_TRUE(v.Verify(MakeProgram("f", op)).empty());
 }

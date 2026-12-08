@@ -138,7 +138,7 @@ Function* ResolveCalleeFromOpCall(const ir::StmtPtr& stmt)
     if (tensorOp == nullptr) {
         return nullptr;
     }
-    for (auto& [key, value] : tensorOp->attrs_) {
+    for (auto& [key, value] : tensorOp->StmtAttrsGet()) {
         if (key == "callee") {
             auto calleeName = std::any_cast<std::string>(value);
             return Program::GetInstance().GetFunctionByMagicName(calleeName);
@@ -153,7 +153,7 @@ bool IsOpCallStmt(const ir::StmtPtr& stmt)
     if (tensorOp == nullptr) {
         return false;
     }
-    for (auto& [key, value] : tensorOp->attrs_) {
+    for (auto& [key, value] : tensorOp->StmtAttrsGet()) {
         (void)value;
         if (key == "callee") {
             return true;
@@ -185,8 +185,8 @@ Function* IrBuildVirtualLoopFunc(IrBackendContext& ctx, const ir::ForStmt* forSt
     auto end = ExprPtrToSymbolicScalar(forStmt->stop_);
     auto step = ExprPtrToSymbolicScalar(forStmt->step_);
     LoopRange range(begin, end, step);
-    bool parallel = forStmt->GetAttr<bool>("parallel", false);
-    bool submitBeforeLoop = forStmt->GetAttr<bool>("submit_before_loop", false);
+    bool parallel = forStmt->StmtAttrGet<bool>("parallel", false);
+    bool submitBeforeLoop = forStmt->StmtAttrGet<bool>("submit_before_loop", false);
     auto attr = std::make_shared<DynloopFunctionAttribute>(iterName, range, range, submitBeforeLoop, parallel);
     virtualLoopFunc->SetDynloopAttribute(attr);
 
@@ -380,8 +380,8 @@ void VisitForStmtForControlFlow(IrBackendContext& ctx, FunctionCache& cache, Lin
     auto iterVar = "VAR_" + iterSymbolName;
 
     Function* loopFunc = IrBuildVirtualLoopFunc(ctx, forStmt.get(), dynFunc);
-    bool submitBeforeLoop = forStmt->GetAttr<bool>("submit_before_loop", false);
-    bool parallel = forStmt->GetAttr<bool>("parallel", false);
+    bool submitBeforeLoop = forStmt->StmtAttrGet<bool>("submit_before_loop", false);
+    bool parallel = forStmt->StmtAttrGet<bool>("parallel", false);
     bool supportParallelLoop = (config::GetDeviceSchedParallelism() > 1);
     auto arch = Platform::Instance().GetSoc().GetNPUArch();
     bool isCrossDie = (arch == NPUArch::DAV_3510 || arch == NPUArch::DAV_9201);

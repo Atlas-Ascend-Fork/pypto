@@ -449,7 +449,7 @@ StmtPtr IRMutator::VisitStmt_(const ForStmtPtr& op)
     if (changed) {
         return std::make_shared<const ForStmt>(std::move(newLoopVar), std::move(newStart), std::move(newStop),
                                                std::move(newStep), std::move(newIterArgs), std::move(newBody),
-                                               std::move(newReturns), op->span_, op->attrs_);
+                                               std::move(newReturns), op->span_, op->StmtAttrsGet());
     }
     return op;
 }

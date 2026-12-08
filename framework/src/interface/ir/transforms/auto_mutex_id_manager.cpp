@@ -216,7 +216,7 @@ protected:
         }
         return std::make_shared<const ForStmt>(std::move(loopVar), std::move(start), std::move(stop), std::move(step),
                                                std::move(iterArgs), std::move(body), std::move(returnVars), op->span_,
-                                               op->attrs_);
+                                               op->StmtAttrsGet());
     }
 
     StmtPtr VisitStmt_(const WhileStmtPtr& op) override

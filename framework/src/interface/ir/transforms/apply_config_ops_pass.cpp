@@ -56,10 +56,10 @@ TensorOpStmtPtr ApplyOpConfig(const TensorOpStmtPtr& stmt, const ConfigScopePtr&
             continue;
         }
         const auto& value = scope->GetAnyConfig(key);
-        auto it = std::find_if(result->attrs_.begin(), result->attrs_.end(),
+        auto it = std::find_if(result->StmtAttrsGet().begin(), result->StmtAttrsGet().end(),
                                [&](const auto& attr) { return attr.first == key; });
-        if (it == result->attrs_.end()) {
-            result->attrs_.emplace_back(key, value);
+        if (it == result->StmtAttrsGet().end()) {
+            result->StmtAttrsGet().emplace_back(key, value);
         } else {
             it->second = value;
         }
@@ -93,7 +93,7 @@ private:
     void ApplyConfig(const TensorOpStmt& op)
     {
         auto next = std::make_shared<ConfigScope>(scope_);
-        for (const auto& [key, value] : op.attrs_) {
+        for (const auto& [key, value] : op.StmtAttrsGet()) {
             next->AddValue(key, ConfigValue(value));
         }
         scope_ = std::move(next);

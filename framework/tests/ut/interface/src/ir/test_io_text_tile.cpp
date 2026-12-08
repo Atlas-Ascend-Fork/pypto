@@ -59,7 +59,7 @@ std::vector<int64_t> DumpTileValues(const Tile& tile)
     if (!stmt) {
         return {};
     }
-    const auto& values = std::any_cast<const std::vector<std::any>&>(stmt->attrs_.at(0).second);
+    const auto& values = std::any_cast<const std::vector<std::any>&>(stmt->StmtAttrsGet().at(0).second);
     std::vector<int64_t> result;
     for (const auto& value : values) {
         result.push_back(std::any_cast<int64_t>(value));
@@ -75,7 +75,7 @@ bool LoadTileValues(const std::vector<int64_t>& values, Tile& out, std::string& 
     if (!stmt) {
         return false;
     }
-    out = std::any_cast<Tile>(stmt->attrs_.at(0).second);
+    out = std::any_cast<Tile>(stmt->StmtAttrsGet().at(0).second);
     return true;
 }
 

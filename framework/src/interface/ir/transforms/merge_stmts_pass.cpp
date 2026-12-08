@@ -224,7 +224,7 @@ private:
         auto start = VisitExpr(loop->start_);
         auto stop = VisitExpr(loop->stop_);
         auto step = VisitExpr(loop->step_);
-        auto attrs = loop->attrs_;
+        auto attrs = loop->StmtAttrsGet();
         for (auto& [key, value] : attrs) {
             if (key == kLoopCondsAttr) {
                 for (auto& cond : std::any_cast<std::vector<SymbolicScalar>&>(value)) {
@@ -741,12 +741,12 @@ private:
                 result.insert(result.end(), stmts.begin(), stmts.end());
             } else if (auto forStmt = As<ForStmt>(cur)) {
                 auto conds = condPath;
-                auto loopConds = forStmt->GetAttr<std::vector<SymbolicScalar>>(kLoopCondsAttr);
+                auto loopConds = forStmt->StmtAttrGet<std::vector<SymbolicScalar>>(kLoopCondsAttr);
                 conds.insert(conds.end(), loopConds.begin(), loopConds.end());
                 auto body = Process(forStmt->body_, conds, suffixRefs[i]);
-                result.push_back(std::make_shared<ForStmt>(forStmt->loopVar_, forStmt->start_, forStmt->stop_,
-                                                           forStmt->step_, forStmt->iterArgs_, body,
-                                                           forStmt->returnVars_, forStmt->span_, forStmt->attrs_));
+                result.push_back(std::make_shared<ForStmt>(
+                    forStmt->loopVar_, forStmt->start_, forStmt->stop_, forStmt->step_, forStmt->iterArgs_, body,
+                    forStmt->returnVars_, forStmt->span_, forStmt->StmtAttrsGet()));
             } else if (auto whileStmt = As<WhileStmt>(cur)) {
                 auto body = Process(whileStmt->body_, condPath, suffixRefs[i]);
                 result.push_back(std::make_shared<WhileStmt>(whileStmt->condition_, whileStmt->iterArgs_, body,

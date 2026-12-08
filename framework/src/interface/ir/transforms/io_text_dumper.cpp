@@ -398,6 +398,7 @@ void IRTextDumper::PrintIterArgs(const std::vector<IterArgPtr>& iterArgs)
         stream_ << " ";
         PrintVarDefList({iterArg->iterVar_});
         VisitExpr(iterArg->initValue_);
+        PrintAttrsSorted(iterArg->attrs_);
         stream_ << IR_PUN_SEMI;
     }
     stream_ << " " << IR_PUN_RBRACE;
@@ -543,6 +544,7 @@ void IRTextDumper::VisitStmt_(const AssignStmtPtr& op)
 {
     PrintVarDefList(op->targets_);
     VisitExpr(op->value_);
+    PrintAttrsSorted(op->StmtAttrsGet());
     stream_ << IR_PUN_SEMI;
 }
 
@@ -564,7 +566,9 @@ void IRTextDumper::VisitStmt_(const SeqStmtsPtr& op)
 void IRTextDumper::VisitStmt_(const IfStmtPtr& op)
 {
     PrintVarDefList(op->returnVars_);
-    stream_ << IR_KW_IF << " ";
+    stream_ << IR_KW_IF;
+    PrintAttrsSorted(op->StmtAttrsGet());
+    stream_ << " ";
     VisitExpr(op->condition_);
     stream_ << " " << IR_KW_THEN;
     PrintBody(op->thenBody_);
@@ -579,6 +583,7 @@ void IRTextDumper::VisitStmt_(const IfStmtPtr& op)
 void IRTextDumper::VisitStmt_(const YieldStmtPtr& op)
 {
     stream_ << IR_KW_YIELD;
+    PrintAttrsSorted(op->StmtAttrsGet());
     if (!op->value_.empty()) {
         stream_ << " ";
         PrintExprList(op->value_);
@@ -589,6 +594,7 @@ void IRTextDumper::VisitStmt_(const YieldStmtPtr& op)
 void IRTextDumper::VisitStmt_(const ReturnStmtPtr& op)
 {
     stream_ << IR_KW_RETURN;
+    PrintAttrsSorted(op->StmtAttrsGet());
     if (!op->value_.empty()) {
         stream_ << " ";
         PrintExprList(op->value_);
@@ -608,8 +614,8 @@ void IRTextDumper::VisitStmt_(const ForStmtPtr& op)
     stream_ << IR_PUN_COMMA << " ";
     VisitExpr(op->step_);
     PrintIterArgs(op->iterArgs_);
-    if (!op->attrs_.empty()) {
-        PrintAttrsSorted(op->attrs_);
+    if (!op->StmtAttrsGet().empty()) {
+        PrintAttrsSorted(op->StmtAttrsGet());
     }
     PrintBody(op->body_);
 }
@@ -617,7 +623,9 @@ void IRTextDumper::VisitStmt_(const ForStmtPtr& op)
 void IRTextDumper::VisitStmt_(const WhileStmtPtr& op)
 {
     PrintVarDefList(op->returnVars_);
-    stream_ << IR_KW_WHILE << " ";
+    stream_ << IR_KW_WHILE;
+    PrintAttrsSorted(op->StmtAttrsGet());
+    stream_ << " ";
     VisitExpr(op->condition_);
     PrintIterArgs(op->iterArgs_);
     PrintBody(op->body_);
@@ -625,13 +633,16 @@ void IRTextDumper::VisitStmt_(const WhileStmtPtr& op)
 
 void IRTextDumper::VisitStmt_(const SectionStmtPtr& op)
 {
-    stream_ << IR_KW_SECTION << " " << SectionKindToString(op->sectionKind_);
+    stream_ << IR_KW_SECTION;
+    PrintAttrsSorted(op->StmtAttrsGet());
+    stream_ << " " << SectionKindToString(op->sectionKind_);
     PrintBody(op->body_);
 }
 
 void IRTextDumper::VisitStmt_(const BreakStmtPtr& op)
 {
     stream_ << IR_KW_BREAK;
+    PrintAttrsSorted(op->StmtAttrsGet());
     if (!op->value_.empty()) {
         stream_ << " ";
         PrintExprList(op->value_);
@@ -642,6 +653,7 @@ void IRTextDumper::VisitStmt_(const BreakStmtPtr& op)
 void IRTextDumper::VisitStmt_(const ContinueStmtPtr& op)
 {
     stream_ << IR_KW_CONTINUE;
+    PrintAttrsSorted(op->StmtAttrsGet());
     if (!op->value_.empty()) {
         stream_ << " ";
         PrintExprList(op->value_);

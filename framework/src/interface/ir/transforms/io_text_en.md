@@ -70,7 +70,6 @@ expr_list               ::= expr { ',' expr };
 v0_scalar_expr          ::= v0_scalar_op '(' [ v0_scalar_expr_arg_list ] ')'
 v0_scalar_expr_arg      ::= v0_scalar_expr | ident | int;
 v0_scalar_expr_arg_list ::= v0_scalar_expr_arg { ',' v0_scalar_expr_arg };
-iter_args               ::= 'iter' '{' { var_def '=' expr ';' } '}';
 ```
 
 ## Statements
@@ -80,16 +79,17 @@ stmt                    ::= seq_stmts | yield_stmt | break_stmt | continue_stmt 
                          |  section_stmt | assign_stmt | if_stmt | for_stmt
                          |  while_stmt | scalar_op_stmt | tensor_op_stmt;
 seq_stmts               ::= '{' { stmt } '}';
-yield_stmt              ::= 'yield' [ expr_list ] ';';
-break_stmt              ::= 'break' [ expr_list ] ';';
-continue_stmt           ::= 'continue' [ expr_list ] ';';
-return_stmt             ::= 'return' [ expr_list ] ';';
-section_stmt            ::= 'section' ident body;
-assign_stmt             ::= [ var_def_list '=' ] expr ';';
-if_stmt                 ::= [ var_def_list '=' ] 'if' expr 'then' body 'else' body;
+yield_stmt              ::= 'yield' attr_list [ expr_list ] ';';
+break_stmt              ::= 'break' attr_list [ expr_list ] ';';
+continue_stmt           ::= 'continue' attr_list [ expr_list ] ';';
+return_stmt             ::= 'return' attr_list [ expr_list ] ';';
+section_stmt            ::= 'section' attr_list ident body;
+assign_stmt             ::= [ var_def_list '=' ] expr attr_list ';';
+iter_arg_stmt           ::= var_def '=' expr attr_list ';';
+if_stmt                 ::= [ var_def_list '=' ] 'if' attr_list expr 'then' body 'else' body;
 for_stmt                ::= [ var_def_list '=' ] 'for' var_ref 'inrange' expr ',' expr ',' expr
-                           iter_args attr_list body;
-while_stmt              ::= [ var_def_list '=' ] 'while' expr iter_args body;
+                           'iter' '{' { iter_arg_stmt } '}' attr_list body;
+while_stmt              ::= [ var_def_list '=' ] 'while' attr_list expr 'iter' '{' { iter_arg_stmt } '}' body;
 scalar_op_stmt          ::= [ var_def_list '=' ] ident '(' [ expr_list ] ')' ';';
 tensor_op_stmt          ::= [ var_def_list '=' ] [ v0_tensor_opmagic ] ident '(' [ expr_list ] ')'
                            'token' '(' [ var_ref_list ] ')' attr_list ';';

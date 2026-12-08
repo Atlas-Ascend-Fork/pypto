@@ -637,7 +637,7 @@ bool IRTextParser::SetOperationAttrDict(const TensorOpStmtPtr& op, const std::ma
     if (operation == nullptr) {
         // Generic tensor op stmt: attrs are stored verbatim on the stmt.
         for (const auto& [key, value] : attrDict) {
-            stmt->attrs_.emplace_back(key, value);
+            stmt->StmtAttrsGet().emplace_back(key, value);
         }
         return true;
     }
