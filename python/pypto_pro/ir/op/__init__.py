@@ -19,6 +19,7 @@ __all__ = [
     "atomic",
     "debug",
     "dist",
+    "local",
     "ptr",
     "scalar",
     "simt",
@@ -40,6 +41,7 @@ from . import (  # noqa: F401
     tile_ops,
     vector_ops,
 )
+from . import local_ops as local
 from . import ptr_ops as ptr
 from . import reg_ops as vf
 from . import scalar_ops as scalar

@@ -957,6 +957,14 @@ IRTextParserAttrValuePtr IRTextParser::ParseAttrValueSym()
     return std::make_shared<IRTextParserAttrValuePtr::element_type>(std::any(sym));
 }
 
+IRTextParserAttrValuePtr IRTextParser::ParseAttrValueType()
+{
+    // Type-valued attribute: `type=array<T, N>`, `type=struct<S>`, ...
+    MUST_VALID(type, ParseType());
+    std::any data = std::any(type);
+    return std::make_shared<IRTextParserAttrValuePtr::element_type>(data);
+}
+
 IRTextParserAttrValuePtr IRTextParser::ParseAttrValueRaw()
 {
     // Empty attribute value, e.g. `program #entry()` when there is no entry function.
@@ -990,13 +998,29 @@ IRTextParserAttrValuePtr IRTextParser::ParseAttrValueRaw()
         {IRTextLexerTokenKind::KwTypeHf4, &IRTextParser::ParseAttrValueIdent},
         {IRTextLexerTokenKind::KwTypeHf8, &IRTextParser::ParseAttrValueIdent},
         {IRTextLexerTokenKind::KwTypeUnknown, &IRTextParser::ParseAttrValueIdent},
+        // Type-valued attributes. Bare scalar dtypes stay ident-shaped `DataType`
+        // attributes, so a scalar `TypePtr` attribute has no text spelling.
+        {IRTextLexerTokenKind::KwMemrefType, &IRTextParser::ParseAttrValueType},
+        {IRTextLexerTokenKind::KwToken, &IRTextParser::ParseAttrValueType},
+        {IRTextLexerTokenKind::KwNone, &IRTextParser::ParseAttrValueType},
+        {IRTextLexerTokenKind::KwV0LogicalTensor, &IRTextParser::ParseAttrValueType},
+        {IRTextLexerTokenKind::KwPtr, &IRTextParser::ParseAttrValueType},
+        {IRTextLexerTokenKind::KwSimtGroup, &IRTextParser::ParseAttrValueType},
+        {IRTextLexerTokenKind::KwTuple, &IRTextParser::ParseAttrValueType},
+        {IRTextLexerTokenKind::KwArray, &IRTextParser::ParseAttrValueType},
+        {IRTextLexerTokenKind::KwStruct, &IRTextParser::ParseAttrValueType},
+        {IRTextLexerTokenKind::KwTensor, &IRTextParser::ParseAttrValueType},
+        {IRTextLexerTokenKind::KwTile, &IRTextParser::ParseAttrValueType},
+        {IRTextLexerTokenKind::KwMutexTile, &IRTextParser::ParseAttrValueType},
+        {IRTextLexerTokenKind::KwReg, &IRTextParser::ParseAttrValueType},
         {IRTextLexerTokenKind::KwTrue, &IRTextParser::ParseAttrValueTrue},
         {IRTextLexerTokenKind::KwFalse, &IRTextParser::ParseAttrValueFalse},
         {IRTextLexerTokenKind::PunLBracket, &IRTextParser::ParseAttrValueList},
-        // expr-start tokens -> std::any(ExprPtr)
+        // expr-start tokens -> std::any(ExprPtr). `tuple` is handled above as a
+        // type-valued attribute; type-valued kwargs are the only tuple spelling
+        // the IR produces (an ExprPtr kwarg has no tuple text form).
         {IRTextLexerTokenKind::TokVarName, &IRTextParser::ParseAttrValueExpr},
         {IRTextLexerTokenKind::PunLParen, &IRTextParser::ParseAttrValueExpr},
-        {IRTextLexerTokenKind::KwTuple, &IRTextParser::ParseAttrValueExpr},
         {IRTextLexerTokenKind::KwGetItem, &IRTextParser::ParseAttrValueExpr},
         {IRTextLexerTokenKind::KwMemref, &IRTextParser::ParseAttrValueExpr},
         {IRTextLexerTokenKind::KwV0ScalarUOpPos, &IRTextParser::ParseAttrValueExpr},

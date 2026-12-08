@@ -232,6 +232,8 @@ void IRTextDumper::PrintAttrValue(const std::string& key, const std::any& value)
         stream_ << EncodeString(AnyCast<std::string>(value));
     } else if (value.type() == typeid(DataType)) {
         stream_ << (AnyCastFromIR<DataType>(value, key).ToCTypeString());
+    } else if (value.type() == typeid(TypePtr)) {
+        stream_ << TextDumpType(AnyCast<TypePtr>(value, key));
     } else if (value.type() == typeid(MemorySpace)) {
         stream_ << MemorySpaceToString(AnyCastFromIR<MemorySpace>(value, key));
     } else if (value.type() == typeid(std::vector<int>)) {

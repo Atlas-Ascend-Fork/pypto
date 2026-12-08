@@ -173,6 +173,38 @@ void TypeChecker::CheckTypeEquality(const TypePtr& type1, const TypePtr& type2, 
         return;
     }
 
+    if (auto struct1 = As<StructType>(type1)) {
+        auto struct2 = As<StructType>(type2);
+        if (struct1->name_ != struct2->name_) {
+            std::ostringstream msg;
+            msg << "Struct name mismatch in " << context << ": " << desc1 << " is '" << struct1->name_ << "', but "
+                << desc2 << " is '" << struct2->name_ << "'";
+            RecordError(typecheck::ErrorType::TYPE_KIND_MISMATCH, msg.str(), span);
+            return;
+        }
+        if (struct1->fields_.size() != struct2->fields_.size()) {
+            std::ostringstream msg;
+            msg << "Struct field count mismatch in " << context << ": " << desc1 << " has " << struct1->fields_.size()
+                << " fields, but " << desc2 << " has " << struct2->fields_.size() << " fields";
+            RecordError(typecheck::ErrorType::TYPE_KIND_MISMATCH, msg.str(), span);
+            return;
+        }
+        for (size_t i = 0; i < struct1->fields_.size(); ++i) {
+            const auto& field1 = struct1->fields_[i];
+            const auto& field2 = struct2->fields_[i];
+            if (field1.name != field2.name) {
+                std::ostringstream msg;
+                msg << "Struct field name mismatch in " << context << " at index " << i << ": " << desc1 << " has '"
+                    << field1.name << "', but " << desc2 << " has '" << field2.name << "'";
+                RecordError(typecheck::ErrorType::TYPE_KIND_MISMATCH, msg.str(), span);
+                return;
+            }
+            CheckTypeEquality(field1.type, field2.type, context, desc1 + " field '" + field1.name + "'",
+                              desc2 + " field '" + field2.name + "'", span);
+        }
+        return;
+    }
+
     // For dtype-only types (ScalarType, RegType), check dtype
     auto getDtype = [](const TypePtr& t) -> DataType {
         if (t->GetKind() == ObjectKind::ScalarType)

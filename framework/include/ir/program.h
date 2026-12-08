@@ -13,14 +13,13 @@
 #include <memory>
 #include <string>
 #include <tuple>
-#include <utility>
 #include <vector>
 
 #include "ir/core.h"
 #include "ir/debug_info.h"
-#include "ir/expr.h"
 #include "ir/function.h"
 #include "ir/reflection/field_traits.h"
+#include "ir/type.h"
 
 namespace pypto {
 namespace ir {
@@ -39,12 +38,7 @@ namespace ir {
 class Program : public IRNode {
 public:
     Program(std::map<std::string, FunctionPtr> functions, std::string name, Span span,
-            IRDebugInfoPtr debugInfo = nullptr)
-        : IRNode(std::move(span)),
-          name_(std::move(name)),
-          functions_(std::move(functions)),
-          debugInfo_(std::move(debugInfo))
-    {}
+            IRDebugInfoPtr debugInfo = nullptr);
 
     Program(const std::vector<FunctionPtr>& functions, std::string name, Span span, IRDebugInfoPtr debugInfo = nullptr);
 
@@ -75,6 +69,7 @@ public:
     std::map<std::string, FunctionPtr> functions_;
     /// Codegen-level annotation; excluded from reflection (see GetDebugInfo).
     IRDebugInfoPtr debugInfo_;
+    std::map<std::string, StructTypePtr> structTypes_;
 };
 
 using ProgramPtr = std::shared_ptr<const Program>;

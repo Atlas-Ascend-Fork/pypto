@@ -102,6 +102,10 @@ void ValidateKwargs(const std::vector<std::pair<std::string, std::any>>& kwargs,
                 << "Kwarg '" << key << "' for operator '" << opName
                 << "' expects std::vector<std::string>, but got incompatible type "
                 << DemangleTypeName(value.type().name());
+        } else if (it->second == std::type_index(typeid(TypePtr))) {
+            PRO_IR_CHECK(ExternalError::INVALID_TYPE, std::type_index(value.type()) == std::type_index(typeid(TypePtr)))
+                << "Kwarg '" << key << "' for operator '" << opName
+                << "' expects an IR type, but got incompatible type " << DemangleTypeName(value.type().name());
         } else if (std::type_index(value.type()) != it->second) {
             PRO_IR_CHECK(ExternalError::INVALID_TYPE, false)
                 << "Kwarg '" << key << "' for operator '" << opName << "' has incompatible type, expected "

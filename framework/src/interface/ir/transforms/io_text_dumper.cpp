@@ -35,6 +35,7 @@
 #include "ir/scalar_expr.h"
 #include "ir/span.h"
 #include "ir/stmt.h"
+#include "struct_type.h"
 
 #include "interface/tensor/ir.h"
 #include "interface/operation/operation.h"
@@ -197,6 +198,11 @@ void IRTextDumper::VisitType_(const ArrayTypePtr& op)
     stream_ << IR_KW_ARRAY << IR_PUN_LT;
     VisitType(op->type_);
     stream_ << IR_PUN_COMMA << " " << op->length_ << IR_PUN_GT;
+}
+
+void IRTextDumper::VisitType_(const StructTypePtr& op)
+{
+    stream_ << IR_KW_STRUCT << IR_PUN_LT << op->name_ << IR_PUN_GT;
 }
 
 void IRTextDumper::VisitType_(const MemRefTypePtr&) { stream_ << IR_KW_MEMREF_TYPE; }
@@ -783,6 +789,16 @@ void IRTextDumper::VisitProgram(const ProgramPtr& program)
     }
     stream_ << " " << IR_PUN_LBRACE << "\n";
     indent_++;
+    // Program dumps declare the structs all functions reference; other dumps do not.
+    for (const auto& name : StructDeclarationOrder(program->structTypes_)) {
+        const auto& structType = program->structTypes_.at(name);
+        stream_ << GetIndent() << IR_KW_STRUCT << IR_PUN_LT << structType->name_ << IR_PUN_GT << " " << IR_PUN_LBRACE
+                << "\n";
+        for (const auto& field : structType->fields_) {
+            stream_ << GetIndent() << "    " << TextDumpType(field.type) << " " << field.name << IR_PUN_SEMI << "\n";
+        }
+        stream_ << GetIndent() << IR_PUN_RBRACE << "\n\n";
+    }
     bool first = true;
     for (const auto& [name, func] : program->functions_) {
         (void)name;
