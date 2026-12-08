@@ -26,7 +26,8 @@ bool PluginHandler::OpenHandler(const std::string& libName)
 {
     handler_ = dlopen(libName.c_str(), RTLD_NOW | RTLD_GLOBAL);
     if (handler_ == nullptr) {
-        ADAPTER_LOGW("Failed to load library[%s], error: %s", libName.c_str(), dlerror());
+        const char* error = dlerror();
+        ADAPTER_LOGW("Failed to load library[%s], error: %s", libName.c_str(), error ? error : "unknown error");
     }
     return handler_ != nullptr;
 }
@@ -44,7 +45,8 @@ void* PluginHandler::GetFunction(const std::string& funcName) const
 {
     void* func = dlsym(handler_, funcName.c_str());
     if (func == nullptr) {
-        ADAPTER_LOGI("Symbol[%s] not found in library, error: %s", funcName.c_str(), dlerror());
+        const char* error = dlerror();
+        ADAPTER_LOGI("Symbol[%s] not found in library, error: %s", funcName.c_str(), error ? error : "unknown error");
     }
     return func;
 }

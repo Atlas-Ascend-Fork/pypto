@@ -70,7 +70,9 @@ DLogHandler::DLogHandler()
     std::string dLogLibPath = homePath + "/lib64/libunified_dlog.so";
     handle_ = dlopen(dLogLibPath.c_str(), RTLD_NOW | RTLD_GLOBAL);
     if (handle_ == nullptr) {
-        std::cerr << "Failed to open log library " << dLogLibPath << ": " << dlerror() << std::endl;
+        const char* error = dlerror();
+        std::cerr << "Failed to open log library " << dLogLibPath << ": " << (error ? error : "unknown error")
+                  << std::endl;
         return;
     }
     checkLevelFunc_ = reinterpret_cast<int32_t (*)(int32_t, int32_t)>(dlsym(handle_, "CheckLogLevel"));
@@ -107,7 +109,8 @@ void DLogHandler::CloseHandle()
         return;
     }
     if (dlclose(handle_) != 0) {
-        std::cerr << "Failed to close log library: " << dlerror() << std::endl;
+        const char* error = dlerror();
+        std::cerr << "Failed to close log library: " << (error ? error : "unknown error") << std::endl;
     }
     handle_ = nullptr;
     checkLevelFunc_ = nullptr;

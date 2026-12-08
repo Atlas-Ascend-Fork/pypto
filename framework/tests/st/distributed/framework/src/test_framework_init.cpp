@@ -198,8 +198,9 @@ auto GetFunction(const std::string& funcName) -> FuncType
 
     auto func = dlsym(handle, funcName.c_str());
     if (!func) {
+        const char* error = dlerror();
         DISTRIBUTED_LOGE(DistributedErrorCode::UNKNOW_ERROR, "Failed to find function %s: %s", funcName.c_str(),
-                         dlerror());
+                         error ? error : "unknown error");
         return nullptr;
     }
     return FunctionConverter<FuncType>::Convert(func);
