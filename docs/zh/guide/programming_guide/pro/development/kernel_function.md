@@ -144,7 +144,7 @@ Kernel使用方括号指定启动配置，使用圆括号传入函数实参：
 
 | 调用形式                                                   | 含义                                  |
 | ---------------------------------------------------------- | ------------------------------------- |
-| kernel(args...)                                            | 使用当前Stream，block_dim=1。         |
+| kernel(args...)                                            | 使用当前Stream，`block_dim`取该Kernel在此流上可用的最大逻辑Block数。 |
 | kernel\[block_dim\](args...)                               | 使用当前Stream，并指定逻辑核数。      |
 | kernel\[stream, block_dim\](args...)                       | 指定Stream和逻辑核数。                |
 | kernel\[stream, block_dim, tiling_key\](args...)           | 选择TilingKey对应的编译实例。         |
