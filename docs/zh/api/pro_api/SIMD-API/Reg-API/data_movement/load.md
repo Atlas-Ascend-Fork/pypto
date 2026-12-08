@@ -31,7 +31,7 @@ load(tile, stride=None, /) -> dst
 
 ## 约束说明
 
-- 此接口有调用次数约束，接口内部定义了一个vf.unalign_reg_for_store，该寄存器数量上限为4。
+- 此接口有调用次数约束，接口内部定义了一个未对齐寄存器（vf.load_unalign_init），该寄存器数量上限为4。
 
 ## 返回值说明
 

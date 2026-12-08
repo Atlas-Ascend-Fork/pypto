@@ -31,7 +31,7 @@ load(tile, stride=None, /) -> dst
 
 ## Constraints
 
-- The number of times this API can be called is limited. The API internally defines a vf.unalign_reg_for_store, and the maximum number of such register is 4.
+- The number of times this API can be called is limited. The API internally defines an unaligned register (vf.load_unalign_init), and the maximum number of such registers is 4.
 
 ## Return Value
 

@@ -71,7 +71,7 @@ load_unalign(align_reg, tile, stride=None, /) -> dst
 |---|---|---|
 | align_reg | Input/Output| Unaligned register of type UnalignRegForLoad, which is used to store non-32-byte data. The register size is 32 bytes (created by vf.load_unalign_init()).|
 | tile | Input| Source operand, Tile address. The start address must be 32-byte aligned. The destination operand and the source operand must have the same data type. The supported data types are DT_INT8, DT_UINT8, DT_INT16, DT_UINT16, DT_FP16, DT_BF16, DT_INT32, DT_UINT32, DT_FP32, DT_INT64, DT_UINT64, DT_FP8E4M3FN, DT_FP8E5M2, DT_FP8E8M0, DT_HF8, DT_FP4E2M1, and DT_FP4E1M2.|
-| stride | Input| Optional. When this parameter is passed, the post-update mode is automatically enabled. After the movement, the source address is automatically incremented by the step size specified by stride. If this parameter is not passed, the common load mode is used.|
+| stride | Input| Optional. The unit is the number of elements. When this parameter is passed, the post-update mode is automatically enabled. After the movement, the source address is automatically incremented by the step size specified by stride. If this parameter is not passed, the common load mode is used.|
 
 ## Constraints
 
