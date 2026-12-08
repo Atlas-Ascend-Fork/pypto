@@ -214,17 +214,7 @@ static std::string MakeDebugDumpTensorCodegenCCE(const ir::CallPtr& op, codegen:
     PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, tensorVar) << "debug.dump_tensor first argument must be a Var";
     auto tensorType = ir::As<ir::TensorType>(tensorVar->GetType());
     PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, tensorType) << "debug.dump_tensor first argument must be TensorType";
-    const int debugId = NextDebugDumpId();
-    const std::string tensorName = codegen.GetVarName(tensorVar);
-    std::string basePtr = codegen.GetPointer(tensorName);
-    if (basePtr.empty()) {
-        basePtr = tensorName + ".data()";
-    }
-    const std::string metadataPrefix = "__debug_dump_tensor_" + std::to_string(debugId);
-    const std::string sourceShapeName = metadataPrefix + "_source_shape";
-    const std::string offsetsName = metadataPrefix + "_offsets";
-    const std::string shapeName = metadataPrefix + "_shape";
-    const std::string strideName = metadataPrefix + "_stride";
+    const std::string basePtr = codegen.GetPointer(codegen.GetVarName(tensorVar));
     const size_t rank = tensorType->shape_.size();
     PRO_CODEGEN_CHECK(ExternalError::INVALID_SHAPE, rank >= 1 && rank <= 5)
         << "debug.dump_tensor currently supports tensor rank 1..5, but got " << rank;
@@ -257,13 +247,20 @@ static std::string MakeDebugDumpTensorCodegenCCE(const ir::CallPtr& op, codegen:
                 << "debug.dump_tensor: NZ column offset must be divisible by C0";
         }
     }
+    // Validate the stride layout even when dump output is disabled.
+    const auto stride = BuildTensorDumpStride(codegen, tensorType);
+    if (!codegen.IsDebugPrintEnabled()) {
+        return "";
+    }
     const auto sourceShape = getExprCodes(tensorType->shape_);
     const auto shape = getExprCodes(shapeExprs);
-    const auto stride = BuildTensorDumpStride(codegen, tensorType);
-
-    const std::string layoutName = isNz ? "NZ" : "ND";
-    const std::string layout = "pypto::aicore::DumpLayout::" + layoutName;
-
+    const std::string layout = isNz ? "pypto::aicore::DumpLayout::NZ" : "pypto::aicore::DumpLayout::ND";
+    const int debugId = NextDebugDumpId();
+    const std::string metadataPrefix = "__debug_dump_tensor_" + std::to_string(debugId);
+    const std::string sourceShapeName = metadataPrefix + "_source_shape";
+    const std::string offsetsName = metadataPrefix + "_offsets";
+    const std::string shapeName = metadataPrefix + "_shape";
+    const std::string strideName = metadataPrefix + "_stride";
     EmitDumpMetadataCCE(codegen, op, "dump_tensor");
     const std::string rankStr = std::to_string(rank);
     codegen.Emit("int64_t " + sourceShapeName + "[" + rankStr + "] = {" + JoinExpressions(sourceShape, ", ") + "};");
@@ -313,7 +310,7 @@ static std::string MakeDebugPrintfCodegenCCE(const ir::CallPtr& op, codegen::Cod
     }
 
     std::string call = BuildPtoPrintfCall(format, args, argDtypes);
-    if (!call.empty()) {
+    if (codegen.IsDebugPrintEnabled() && !call.empty()) {
         codegen.Emit(call);
     }
     return "";
@@ -351,14 +348,17 @@ static std::string MakeDebugDumpTileCodegenCCE(const ir::CallPtr& op, codegen::C
         cols = codegen.GetExprAsCode(shapes->elements_[1]);
     }
 
-    const int debugId = NextDebugDumpId();
     const auto tileLayout = cce::GetTileTensorLayout(tileType->hardwareInfo_.value_or(ir::HardwareInfo{}));
     PRO_CODEGEN_CHECK(ExternalError::INVALID_FORMAT, tileLayout.has_value())
         << "debug.dump_tile has an unsupported Tile layout";
-    const std::string layoutName = ir::EnumToString(tileLayout.value());
-    const std::string layout = "pypto::aicore::DumpLayout::" + layoutName.substr(layoutName.find("::") + 2);
     const bool logicalOrder = op->GetKwarg<bool>("logical_order", false);
 
+    if (!codegen.IsDebugPrintEnabled()) {
+        return "";
+    }
+    const std::string layoutName = ir::EnumToString(tileLayout.value());
+    const std::string layout = "pypto::aicore::DumpLayout::" + layoutName.substr(layoutName.find("::") + 2);
+    const int debugId = NextDebugDumpId();
     EmitDumpMetadataCCE(codegen, op, "dump_tile");
     std::vector<std::string> dumpArgs = {src, std::to_string(debugId), rowOffset, colOffset, rows, cols};
     dumpArgs.emplace_back(logicalOrder ? "false" : "true");

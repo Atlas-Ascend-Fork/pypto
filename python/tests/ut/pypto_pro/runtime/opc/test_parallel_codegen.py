@@ -67,8 +67,17 @@ def kernel_file(tmp_path):
     return source
 
 
-@pytest.mark.parametrize("dtype", [DataType.FP16, DataType.BF16])
-def test_spawn_matches_serial_sources_headers_and_abi(kernel_file, tmp_path, monkeypatch, dtype, capsys):
+@pytest.mark.parametrize("dtype,enable_debug_print", [(DataType.FP16, True), (DataType.BF16, False)])
+def test_spawn_matches_serial_sources_headers_and_abi(
+    kernel_file, tmp_path, monkeypatch, dtype, enable_debug_print, capsys,
+):
+    source = kernel_file.read_text(encoding="utf-8").replace(
+        "@pl.jit(auto_mutex=False,", f"@pl.jit(auto_mutex=False, enable_debug_print={enable_debug_print},",
+    ).replace(
+        "with pl.section_vector():",
+        'with pl.section_vector():\n        pl.printf("OPC compile debug checkpoint\\n")',
+    )
+    kernel_file.write_text(source, encoding="utf-8")
     kernel = _load_kernel(str(kernel_file))
     kernel_name = f"probe_{dtype}"
     outputs = []

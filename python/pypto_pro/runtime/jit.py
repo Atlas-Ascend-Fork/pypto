@@ -1660,12 +1660,13 @@ def _codegen_target_cce(
     declared_directions: dict[int, TensorDirection] | None = None,
     required_dynamic_ub_size: int = 0,
     debug_line_info: bool = False,
+    enable_debug_print: bool = True,
 ) -> CodegenResult:
     """CCE codegen for one target-specific Program.
 
     Key-independent: produces no launcher and does not write final artifacts.
     """
-    cce_codegen = CCECodegen(target, debug_line_info=debug_line_info)
+    cce_codegen = CCECodegen(target, debug_line_info=debug_line_info, enable_debug_print=enable_debug_print)
     try:
         cpp_code = cce_codegen.generate_single(prog, arch)
     except RuntimeError as exc:
@@ -1793,6 +1794,7 @@ class _PreparedTargetPrograms:
     arch: NpuArch
     source_file: str
     sanitizer: bool
+    enable_debug_print: bool = True
 
 
 def _parse_target_programs(
@@ -1886,6 +1888,7 @@ def _parse_ir(
         arch=arch,
         source_file=kernel_def._source_file,
         sanitizer=kernel._sanitizer,
+        enable_debug_print=kernel_def.enable_debug_print,
     )
 
 
@@ -1907,7 +1910,6 @@ def _add_kernel_header(result: CodegenResult) -> CodegenResult:
     resets). Explicit interface includes also support ordinary kernels without that
     SK prelude, including AIV/MIX sync_all through the block-sync interface.
     """
-    header = KERNEL_HEADER_SINGLE
     header = KERNEL_HEADER_SIMT if result.simt_kernel else KERNEL_HEADER_SINGLE
     if result.needs_print_debug:
         header += "\n#define __ENABLE_PTO_PRINTF__ 1\n"
@@ -1919,13 +1921,22 @@ def _add_kernel_header(result: CodegenResult) -> CodegenResult:
         header += "#include <basic_api/kernel_operator_common_intf.h>\n"
     if "AscendC::ICachePreLoad" in result.content:
         header += "#include <basic_api/kernel_operator_cache_intf.h>\n"
-    if any(spec.kind == ParamKind.WINDOW for spec in result.param_specs):
-        header += "#if defined(__DAV_VEC__)\n#include <pypto_distribute.h>\n#endif\n"
+    has_window = any(spec.kind == ParamKind.WINDOW for spec in result.param_specs)
+    if has_window:
+        header += "#if defined(__DAV_VEC__)\n"
+        if not result.needs_print_debug:
+            # Window helpers report device errors even when user prints and dumps are disabled.
+            header += "#define __ENABLE_PTO_PRINTF__ 1\n"
+        header += "#include <pypto_distribute.h>\n#endif\n"
     if not result.simt_kernel:
         # PTO headers contain namespace directives of their own, so all AscendC
         # interfaces must be parsed before pto-inst.hpp introduces PTO names.
         header += "#include <pto/pto-inst.hpp>\n\nusing namespace pto;\n"
-    return dataclasses.replace(result, content=f"{header}\n{result.content.lstrip()}")
+    return dataclasses.replace(
+        result,
+        content=f"{header}\n{result.content.lstrip()}",
+        needs_print_debug=result.needs_print_debug or has_window,
+    )
 
 
 def _dump_pipeline_generated_source(
@@ -2079,6 +2090,7 @@ def _codegen(prepared: _PreparedTargetPrograms, *, debug_line_info: bool = False
                 declared_directions=prepared.declared_directions,
                 required_dynamic_ub_size=prepared.required_dynamic_ub_size,
                 debug_line_info=debug_line_info,
+                enable_debug_print=prepared.enable_debug_print,
             )
             if target in programs
             else None
@@ -2505,6 +2517,7 @@ def _reject_aicpu_kernel_options(
     tiling_key,
     datatype,
     sanitizer,
+    enable_debug_print,
     compile_timeout,
     max_threads,
     sk_cap=None,
@@ -2528,6 +2541,7 @@ def _reject_aicpu_kernel_options(
             ("tiling_key", tiling_key),
             ("datatype", datatype),
             ("sanitizer", sanitizer if sanitizer else None),
+            ("enable_debug_print", enable_debug_print),
             ("sk_cap", sk_cap),
             ("schedmode", schedmode if schedmode else None),
         )
@@ -2542,6 +2556,7 @@ def jit(
     *,
     arch: str | None = None,
     auto_mutex: bool = True,
+    enable_debug_print: bool | None = None,
     name: str | None = None,
     pipeline=None,
     tiling_key=None,
@@ -2565,6 +2580,8 @@ def jit(
         arch: Target architecture ("3510" or "9201" -- the __NPU_ARCH__ version;
             "a5" is a deprecated alias; or None for auto-detect).
         auto_mutex: Boolean flag to enable automatic mutex lock/unlock insertion.
+        enable_debug_print: For AI Core, None (default) and True keep printf and Tensor/Tile dump calls.
+            False removes these calls during JIT and offline code generation. AICPU accepts only None.
         name: Custom kernel name used for build artifacts, IR, device entry,
             launch/SK binding and profiling. Defaults to the Python function name.
             Names must be non-reserved ASCII C++ identifiers, including the default function name.
@@ -2643,6 +2660,8 @@ def jit(
         raise TypeError(f"auto_mutex must be a bool, got {type(auto_mutex).__name__}")
     if debug_line_info is not None and not isinstance(debug_line_info, bool):
         raise TypeError(f"debug_line_info must be a bool or None, got {type(debug_line_info).__name__}")
+    if enable_debug_print is not None and not isinstance(enable_debug_print, bool):
+        raise InvalidType("enable_debug_print must be a bool or None")
     sk_cap = _resolve_sk_cap(sk_cap)
     if schedmode is not None and (
         not isinstance(schedmode, int) or isinstance(schedmode, bool) or schedmode not in (0, 1)
@@ -2692,6 +2711,7 @@ def jit(
             tiling_key=tiling_key,
             datatype=datatype,
             sanitizer=sanitizer,
+            enable_debug_print=enable_debug_print,
             compile_timeout=compile_timeout,
             max_threads=max_threads,
             sk_cap=sk_cap,
@@ -2707,6 +2727,8 @@ def jit(
             raise NotSupported("max_threads is only supported when mode='simt'")
     else:
         raise InvalidArgument("mode must be 'simd', 'simt' or 'aicpu_kernel'")
+
+    enable_debug_print = True if enable_debug_print is None else enable_debug_print
 
     # Build the tilingkey schema eagerly so malformed schemas fail at decoration time.
     tilingkey_schema = None
@@ -2738,6 +2760,7 @@ def jit(
             func=f,
             arch=arch,
             auto_mutex=auto_mutex,
+            enable_debug_print=enable_debug_print,
             name=name,
             closure_vars=caller_closure_vars,
             pipeline=pipeline,
@@ -2798,11 +2821,13 @@ class _TileJitKernel:
         sk_cap=None,
         schedmode=None,
         debug_line_info=None,
+        enable_debug_print=True,
     ):
         self._func = func
         self._arch = arch
 
         self._auto_mutex = auto_mutex
+        self._enable_debug_print = enable_debug_print
         self._name = name
         self._closure_vars = closure_vars
         self._pipeline = pipeline
@@ -3033,6 +3058,7 @@ class _TileJitKernel:
             strict_ssa=False,
             meta_data=None,
             auto_mutex=self._auto_mutex,
+            enable_debug_print=self._enable_debug_print,
             pipeline=self._pipeline,
             tilingkey_consts=concrete_key,
             datatype_consts=datatype_consts,

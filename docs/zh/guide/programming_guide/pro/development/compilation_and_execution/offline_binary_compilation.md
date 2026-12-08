@@ -247,6 +247,8 @@ BlockDim的含义和计算方式参考[blockDim的含义与设置](../kernel_fun
 bash build.sh --pkg --soc=${soc_version} --ops=add_example
 ```
 
+二进制编译场景下，如需关闭Kernel的printf和dump调测输出，将该Kernel的pypto_pro.language.jit装饰器参数enable_debug_print设为False，然后重新编译算子包。参数说明见[JIT装饰器参数](JIT_compilation.md#jit装饰器参数)。
+
 编译多个算子时，使用英文逗号分隔名称：
 
 ```bash

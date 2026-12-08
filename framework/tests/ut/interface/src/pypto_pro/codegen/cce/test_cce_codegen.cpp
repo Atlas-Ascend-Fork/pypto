@@ -371,6 +371,19 @@ TEST(CCECodegenTest, AicpuTargetEmitsBareBodyAndRejectsMismatchedEntryType)
                  npu::tile_fwk::Error);
 }
 
+TEST(CCECodegenTest, DisabledDumpStillRejectsInvalidTensorRank)
+{
+    auto tensor = MakeTensorVar("data", {1, 1, 1, 1, 1, 1}, ir::DataType::INT32);
+    auto dump = std::make_shared<const ir::Call>("debug.dump_tensor", std::vector<ir::ExprPtr>{tensor},
+                                                 std::vector<std::pair<std::string, std::any>>{}, ir::Span::Unknown());
+    auto body = std::make_shared<const ir::AssignStmt>(std::vector<ir::VarPtr>{}, dump, ir::Span::Unknown());
+    for (bool enabled : {false, true}) {
+        CCECodegen codegen(ir::SectionKind::Vector, /*debugLineInfo=*/false, enabled);
+        EXPECT_THROW((void)codegen.GenerateSingle(MakeProgram(body, {tensor}), npu::tile_fwk::NPUArch::DAV_3510),
+                     npu::tile_fwk::Error);
+    }
+}
+
 TEST(CCECodegenTest, EmitsInt64DynamicTensorDimensions)
 {
     auto m = MakeVar("__pypto_dyn_x_0", std::make_shared<const ir::ScalarType>(ir::DataType::INT64));

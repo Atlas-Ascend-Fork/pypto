@@ -21,7 +21,7 @@
 
 Tile通过[pypto_pro.language.make_tile](../../SIMD-API/resource_management/make_tile.md)或[pypto_pro.language.make_tile_group](../../SIMD-API/resource_management/make_tile_group.md)创建。
 
-打印结果直接输出到终端。全量和窗口均只输出请求范围内的数据。默认按物理顺序输出；指定逻辑顺序时，按逻辑坐标顺序输出。
+打印结果可在终端查看。如需保存到文件，参见[原始数据落盘](#原始数据落盘)。全量和窗口均只输出请求范围内的数据。默认按物理顺序输出；指定逻辑顺序时，按逻辑坐标顺序输出。
 
 ## 函数原型
 
@@ -52,6 +52,12 @@ pypto_pro.language.dump_data(
 
 ## 约束说明
 
+### 编译期调测开关
+
+将Kernel的enable_debug_print参数设为False，可在编译时关闭Tensor和Tile的调测输出。参数说明见[JIT装饰器参数](../../../../guide/programming_guide/pro/development/compilation_and_execution/JIT_compilation.md#jit装饰器参数)。
+
+### 打印缓冲区
+
 Runtime默认按每个AIC/AIV核分配32 KB打印FIFO，dump_data和设备侧printf共享该空间。可在首次使用NPU前将每核容量配置为1 KB～64 MB，且须为8字节的整数倍；JIT和二进制Kernel的配置方式相同：
 
 ```python
@@ -65,6 +71,30 @@ import torch_npu
 ```
 
 该配置不改变Kernel参数或二进制内容。
+
+### 原始数据落盘
+
+JIT和离线二进制运行时均可使用CANN原有的落盘功能。运行前加载CANN环境，通过ASCEND_DUMP_PATH指定保存目录。要保存printf或dump的数据，Kernel中需要有对应的调用，并且未通过enable_debug_print关闭调测输出。CANN将Tensor dump、Tile dump和设备侧printf的调测数据保存为`.bin`文件。
+
+JIT运行示例：
+
+```bash
+ASCEND_DUMP_PATH=/tmp/my_dump python test.py
+```
+
+离线二进制运行示例，`${aclnn_example_path}`为调用待调测算子的可执行文件路径：
+
+```bash
+ASCEND_DUMP_PATH=/tmp/add_dump "${aclnn_example_path}"
+```
+
+程序退出前，先等待算子在NPU上执行完成。
+
+运行结束后，使用CANN的show_kernel_debug_data工具解析文件。将`${bin_file_path}`替换为实际生成的`.bin`文件路径，解析结果保存在`/tmp/my_parsed`。
+
+```bash
+show_kernel_debug_data "${bin_file_path}" /tmp/my_parsed
+```
 
 ## 返回值说明
 

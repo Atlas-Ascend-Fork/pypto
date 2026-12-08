@@ -101,6 +101,7 @@ def test_auto_ids_are_planned_and_resolved_into_first_parse_ir():
 
 def test_jit_parses_each_target_once_when_auto_is_present(monkeypatch):
     class FakeKernelDef:
+        enable_debug_print = True
         _auto_mutex = True
         func_def = None
         func_type = ir.FunctionType.Opaque

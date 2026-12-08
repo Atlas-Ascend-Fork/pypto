@@ -104,7 +104,9 @@ public:
     std::vector<std::string> BuildTensorStrideExpressions(const ir::TensorTypePtr& tensorType);
 
     /** \brief Construct a CCE code generator for one fixed Cube/Vector target. */
-    explicit CCECodegen(ir::SectionKind target, bool debugLineInfo = false);
+    explicit CCECodegen(ir::SectionKind target, bool debugLineInfo = false, bool enableDebugPrint = true);
+
+    bool IsDebugPrintEnabled() const { return enableDebugPrint_; }
 
     /**
      * \brief Generate a standalone TilingData header from an ordered field definition.
@@ -574,8 +576,9 @@ private:
     TypeConverter typeConverter_;                                       ///< Type converter
     const backend::Backend* backend_;                                   ///< CCE backend for op info and core type
     npu::tile_fwk::NPUArch arch_ = npu::tile_fwk::NPUArch::DAV_UNKNOWN; ///< Target architecture
-    const ir::SectionKind target_;                                      ///< Fixed Cube/Vector target for this generator
-    bool inVfSection_ = false;                                          ///< True inside a nested VF section
+    const bool enableDebugPrint_;
+    const ir::SectionKind target_; ///< Fixed Cube/Vector target for this generator
+    bool inVfSection_ = false;     ///< True inside a nested VF section
     bool needsScalarHelpers_ = false;
     bool needsPmuTail_ = false; ///< Set by successfully emitted stamps; reset for each function.
     /// True when this GenerateSingle call emits the AICPU bare body.

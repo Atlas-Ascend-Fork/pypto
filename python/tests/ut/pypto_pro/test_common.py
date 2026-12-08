@@ -55,6 +55,7 @@ def capture_codegen_targets(kernel_def, arch, build_dir):
         arch=arch,
         source_file=getattr(kernel_def, "_source_file", ""),
         sanitizer=False,
+        enable_debug_print=getattr(kernel_def, "enable_debug_print", True),
     )
     with patch.multiple(
         jit, _assemble_cv_source=DEFAULT, _add_kernel_header=DEFAULT, _write_codegen_artifacts=DEFAULT,

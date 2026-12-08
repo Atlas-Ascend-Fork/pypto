@@ -29,7 +29,7 @@ def _compile_to_cce(kernel, arch: str = "3510") -> str:
     return _add_kernel_header(_assemble_cv_source(cube, vector)).content
 
 
-@pl.jit(arch="3510", auto_mutex=False)
+@pl.jit(arch="3510", auto_mutex=False, enable_debug_print=False)
 def _dist_pointer_codegen_kernel(
     win: pld.Window,
     ws: pl.Tensor[[4096], pl.DT_UINT8],
@@ -41,6 +41,7 @@ def _dist_pointer_codegen_kernel(
     out2f: pl.Tensor[[1, 8], pl.DT_FP32],
 ):
     with pl.section_vector():
+        pl.printf("Window kernel debug checkpoint\n")
         me = win.rank()
         nr = win.nrank()
         peer = (me + 1) % nr

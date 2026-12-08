@@ -94,6 +94,7 @@ def test_parser_marks_only_the_kernel_that_launches_simt():
 )
 def test_cube_and_vector_facts_are_aggregated_for_one_kernel(monkeypatch, cube_high_water, expected_dynamic_ub):
     class FakeKernelDef:
+        enable_debug_print = True
         _auto_mutex = False
         func_type = ir.FunctionType.Opaque
         has_tile_function = False
@@ -122,8 +123,10 @@ def test_cube_and_vector_facts_are_aggregated_for_one_kernel(monkeypatch, cube_h
         declared_directions=None,
         required_dynamic_ub_size=0,
         debug_line_info=False,
+        enable_debug_print=True,
     ):
         assert debug_line_info is False
+        assert enable_debug_print is True
         recorded_dynamic_ub[target] = required_dynamic_ub_size
         return SimpleNamespace(sanitizer=False)
 

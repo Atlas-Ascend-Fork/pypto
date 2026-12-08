@@ -226,6 +226,7 @@ class KernelDef:
         strict_ssa: Whether to enforce SSA.
         meta_data: Optional metadata.
         auto_mutex: Whether to enable automatic mutex lock/unlock insertion.
+        enable_debug_print: Whether to emit printf and Tensor/Tile dump calls.
     """
 
     def __init__(
@@ -247,6 +248,7 @@ class KernelDef:
         tilingkey_consts: dict[str, int] | None = None,
         datatype_consts: dict[str, Any] | None = None,
         func_attrs: dict[str, Any] | None = None,
+        enable_debug_print: bool = True,
     ) -> None:
         self._func = func
         self._source_file = source_file
@@ -260,6 +262,7 @@ class KernelDef:
         self._func_type = func_type
         self._strict_ssa = strict_ssa
         self._auto_mutex = auto_mutex
+        self.enable_debug_print = enable_debug_print
         self._pipeline = pipeline
         self._meta_data = meta_data
         self._tilingkey_consts = tilingkey_consts

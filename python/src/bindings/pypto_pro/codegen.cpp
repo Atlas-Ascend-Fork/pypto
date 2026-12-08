@@ -59,9 +59,11 @@ void BindCodegen(py::module_& m)
     // CCECodegen - CCE/pto-isa C++ code generator (unified in codegen module)
     py::class_<CCECodegen>(codegenModule, "CCECodegen",
                            "CCE code generator for converting PyPTO IR to pto-isa C++ code")
-        .def(py::init<SectionKind, bool>(), py::arg("target"), py::arg("debug_line_info") = false,
+        .def(py::init<SectionKind, bool, bool>(), py::arg("target"), py::arg("debug_line_info") = false,
+             py::arg("enable_debug_print") = true,
              "Create a CCE code generator for one fixed Cube or Vector target. "
-             "debug_line_info emits source comments using each IR node's source span.")
+             "debug_line_info emits source comments using each IR node's source span. "
+             "enable_debug_print controls printf and Tensor/Tile dump emission.")
         .def(
             "generate_single",
             [](CCECodegen& self, const ProgramPtr& program, npu::tile_fwk::NPUArch arch) {

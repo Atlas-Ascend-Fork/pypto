@@ -109,8 +109,8 @@ std::string BuildFP32FmodExpression(const std::string& lhs, const std::string& r
     return code.str();
 }
 
-CCECodegen::CCECodegen(ir::SectionKind target, bool debugLineInfo)
-    : emitter_(debugLineInfo), backend_(backend::GetBackend()), target_(target)
+CCECodegen::CCECodegen(ir::SectionKind target, bool debugLineInfo, bool enableDebugPrint)
+    : emitter_(debugLineInfo), backend_(backend::GetBackend()), enableDebugPrint_(enableDebugPrint), target_(target)
 {
     PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, target_ == ir::SectionKind::Cube ||
                                                            target_ == ir::SectionKind::Vector ||
