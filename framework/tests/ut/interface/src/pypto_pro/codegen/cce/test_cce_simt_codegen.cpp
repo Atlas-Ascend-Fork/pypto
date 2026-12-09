@@ -363,6 +363,9 @@ ir::ProgramPtr MakeSimtScalarOpsProgram()
         append_cast(fp32_value, ir::DataType::FP16, mode);
     }
     append_cast(fp32_value, ir::DataType::BF16, ir::RoundMode::CAST_ROUND);
+    append_cast(u64_value, ir::DataType::BF16, ir::RoundMode::CAST_CEIL);
+    append_cast(u64_value, ir::DataType::BF16, ir::RoundMode::CAST_RINT);
+    append_cast(u64_value, ir::DataType::BF16, ir::RoundMode::CAST_ROUND);
     append_cast(fp16_value, ir::DataType::FP32, ir::RoundMode::CAST_NONE);
     append_cast(bf16_value, ir::DataType::FP32, ir::RoundMode::CAST_NONE);
     append_cast(fp32_value, ir::DataType::INT32, ir::RoundMode::CAST_RINT);
@@ -705,6 +708,9 @@ TEST(CCESimtCodegenTest, GeneratesRegisteredSynchronizationScalarCastAndMathOper
         "__cvt_half<ROUND::Z, RoundingSaturation::RS_DISABLE_VALUE>(",
         "__cvt_half<ROUND::O, RoundingSaturation::RS_DISABLE_VALUE>(",
         "__cvt_bfloat16_t<ROUND::A, RoundingSaturation::RS_DISABLE_VALUE>(",
+        "__cvt_bfloat16_t<ROUND::C, RoundingSaturation::RS_DISABLE_VALUE>(__cvt_float<ROUND::C,",
+        "__tail == 0x8000u && (__ceil_value != __trunc_value || (bf16_bits & 1u))",
+        "bf16_bits += __tail >= 0x8000u;",
         "__cvt_float<ROUND::R, RoundingSaturation::RS_DISABLE_VALUE>(",
         "__cvt_float<ROUND::Z, RoundingSaturation::RS_DISABLE_VALUE>(",
         "__cvt_int32_t<ROUND::R, RoundingSaturation::RS_ENABLE_VALUE>(",

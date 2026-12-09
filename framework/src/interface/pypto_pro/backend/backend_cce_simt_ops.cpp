@@ -259,15 +259,40 @@ std::string MakeSimtCastFromInt32OrUint32CCE(ir::DataType targetDtype, ir::Round
     return MakeSimtCastPlainCCE(targetDtype, operand);
 }
 
+std::string MakeSimtCastUint64ToBf16NearestCCE(ir::RoundMode mode, const std::string& operand)
+{
+    const char* saturation = "RoundingSaturation::RS_DISABLE_VALUE";
+    const std::string truncated = MakeSimtCastIntrinsicCallCCE(ir::DataType::FP32, ir::RoundMode::CAST_TRUNC,
+                                                               saturation, "__cast_input");
+    std::ostringstream s;
+    s << "({uint64_t __cast_input = (" << operand << ");"
+      << "float __trunc_value = " << truncated << ";"
+      << "uint32_t __bits = __builtin_bit_cast(uint32_t, __trunc_value);"
+      << "uint32_t __tail = __bits & 0xffffu;"
+      << "uint16_t bf16_bits = __bits >> 16;";
+    if (mode == ir::RoundMode::CAST_RINT) {
+        // A truncated FP32 midpoint is an exact tie only if the integer was representable in FP32.
+        const std::string ceiling = MakeSimtCastIntrinsicCallCCE(ir::DataType::FP32, ir::RoundMode::CAST_CEIL,
+                                                                 saturation, "__cast_input");
+        s << "float __ceil_value = " << ceiling << ";"
+          << "bf16_bits += __tail > 0x8000u || "
+          << "(__tail == 0x8000u && (__ceil_value != __trunc_value || (bf16_bits & 1u)));";
+    } else {
+        s << "bf16_bits += __tail >= 0x8000u;";
+    }
+    s << "__builtin_bit_cast(bfloat16_t, bf16_bits);})";
+    return s.str();
+}
+
 std::string MakeSimtCastFromInt64OrUint64CCE(ir::DataType sourceDtype, ir::DataType targetDtype, ir::RoundMode mode,
                                              const std::string& operand)
 {
+    if (sourceDtype == ir::DataType::UINT64 && targetDtype == ir::DataType::BF16 &&
+        (mode == ir::RoundMode::CAST_RINT || mode == ir::RoundMode::CAST_ROUND)) {
+        return MakeSimtCastUint64ToBf16NearestCCE(mode, operand);
+    }
     if (mode != ir::RoundMode::CAST_NONE && (targetDtype == ir::DataType::FP16 || targetDtype == ir::DataType::BF16)) {
-        // The 3510 uint64-to-BF16 reference path always uses nearest-even for the uint64-to-FP32 carrier conversion.
-        const auto fp32Mode = sourceDtype == ir::DataType::UINT64 && targetDtype == ir::DataType::BF16 ?
-                                  ir::RoundMode::CAST_RINT :
-                                  mode;
-        const std::string fp32 = MakeSimtCastIntrinsicCallCCE(ir::DataType::FP32, fp32Mode,
+        const std::string fp32 = MakeSimtCastIntrinsicCallCCE(ir::DataType::FP32, mode,
                                                               "RoundingSaturation::RS_DISABLE_VALUE", operand);
         return MakeSimtCastIntrinsicCallCCE(targetDtype, mode, "RoundingSaturation::RS_DISABLE_VALUE", fp32);
     }

@@ -985,16 +985,21 @@ def cast_from_uint64(
     out_bf16,
 ):
     tid = pl.simt.linear_thread_idx()
-    out_uint64[0, tid] = pl.simt.cast(src_tile[0, tid], pl.DT_UINT64)
-    out_fp32[0, tid] = pl.simt.cast(src_tile[0, tid], pl.DT_FP32, mode=pl.RoundMode.CAST_RINT)
-    out_bf16[0, tid] = pl.simt.cast(src_tile[0, tid], pl.DT_BF16, mode=pl.RoundMode.CAST_RINT)
+    value = src_tile[0, tid]
+    out_uint64[0, tid] = pl.simt.cast(value, pl.DT_UINT64)
+    out_fp32[0, tid] = pl.simt.cast(value, pl.DT_FP32, mode=pl.RoundMode.CAST_RINT)
+    out_bf16[0, tid] = pl.simt.cast(value, pl.DT_BF16, mode=pl.RoundMode.CAST_RINT)
+    out_bf16[1, tid] = pl.simt.cast(value, pl.DT_BF16, mode=pl.RoundMode.CAST_ROUND)
+    out_bf16[2, tid] = pl.simt.cast(value, pl.DT_BF16, mode=pl.RoundMode.CAST_FLOOR)
+    out_bf16[3, tid] = pl.simt.cast(value, pl.DT_BF16, mode=pl.RoundMode.CAST_CEIL)
+    out_bf16[4, tid] = pl.simt.cast(value, pl.DT_BF16, mode=pl.RoundMode.CAST_TRUNC)
 
 @pl.jit(auto_mutex=True)
 def simt_cast_from_uint64(
     source: pl.Tensor[[1, ELEMENTS], pl.DT_UINT64],
     out_uint64: pl.Tensor[[1, ELEMENTS], pl.DT_UINT64],
     out_fp32: pl.Tensor[[1, ELEMENTS], pl.DT_FP32],
-    out_bf16: pl.Tensor[[1, ELEMENTS], pl.DT_BF16],
+    out_bf16: pl.Tensor[[5, ELEMENTS], pl.DT_BF16],
 ):
     source_tile_group = pl.make_tile_group(
         type=pl.TileType(shape=[1, ELEMENTS], dtype=pl.DT_UINT64, target_memory=pl.MemorySpace.Vec),
@@ -1018,7 +1023,7 @@ def simt_cast_from_uint64(
     )
     out_fp32_tile = out_fp32_tile_group.current()
     out_bf16_tile_group = pl.make_tile_group(
-        type=pl.TileType(shape=[1, ELEMENTS], dtype=pl.DT_BF16, target_memory=pl.MemorySpace.Vec),
+        type=pl.TileType(shape=[5, ELEMENTS], dtype=pl.DT_BF16, target_memory=pl.MemorySpace.Vec),
         addrs=0x1400,
         mutex_ids="auto",
         depth=1,
@@ -1036,18 +1041,74 @@ def simt_cast_from_uint64(
         pl.store(out_fp32, out_fp32_tile, [0, 0])
         pl.store(out_bf16, out_bf16_tile, [0, 0])
 
+def _uint64_to_bf16_expected(value):
+    # A BF16 significand has eight bits. Compare the original integer to the exact midpoint.
+    step = 1 << max(0, value.bit_length() - 8)
+    significand, remainder = divmod(value, step)
+    lower = float(significand * step)
+    upper = float((significand + 1) * step) if remainder else lower
+    above_midpoint = 2 * remainder > step
+    at_midpoint = 2 * remainder == step
+    nearest_even = upper if above_midpoint or (at_midpoint and significand % 2) else lower
+    nearest_away = upper if above_midpoint or at_midpoint else lower
+    return nearest_even, nearest_away, lower, upper, lower
+
 @pytest.mark.soc("950")
 def test_cast_from_uint64():
     torch.npu.set_device(ST_DEVICE)
-    source = torch.tensor([0, 1, 2**32 + 1, 2**40 + 1, torch.iinfo(torch.uint64).max], dtype=torch.uint64)
-    source = source.repeat((ELEMENTS + source.numel() - 1) // source.numel())[:ELEMENTS].reshape(1, ELEMENTS)
+    samples = [0, 1, 2**24 + 1, 2**25 - 1, 2**32 + 1, 2**40 + 1, 2**64 - 1]
+    for exponent in (25, 63):
+        half_step = 1 << (exponent - 8)
+        for midpoint in (2**exponent + half_step, 2**exponent + 3 * half_step):
+            samples.extend([midpoint - 1, midpoint, midpoint + 1])
+    values = (samples * ((ELEMENTS + len(samples) - 1) // len(samples)))[:ELEMENTS]
+    source = torch.tensor(values, dtype=torch.uint64).reshape(1, ELEMENTS)
     expected = [
         source,
         source.to(torch.float32),
-        source.to(torch.float32).to(torch.bfloat16),
+        torch.tensor([_uint64_to_bf16_expected(value) for value in values], dtype=torch.bfloat16).T.contiguous(),
     ]
     outputs = [torch.empty_like(golden, device=ST_DEVICE) for golden in expected]
     simt_cast_from_uint64(source.to(ST_DEVICE), *outputs)
     torch.npu.synchronize()
     for output, golden in zip(outputs, expected):
         torch.testing.assert_close(output.cpu(), golden, rtol=0, atol=0)
+
+
+def _bf16_directed_inputs(max_value):
+    values = [(1 << k) + offset for k in range(24, 41) for offset in (-1, 0, 1, 3)]
+    values.extend([123456789, 123456791, 999999999999])
+    return [value for value in values if value <= max_value]
+
+
+@pytest.mark.soc("950")
+@pytest.mark.parametrize(
+    ("src_dtype", "torch_dtype", "count"),
+    [(pl.DT_UINT64, torch.uint64, 71), (pl.DT_UINT32, torch.uint32, 35)],
+    ids=["uint64", "uint32-control"],
+)
+@pytest.mark.parametrize(
+    ("mode", "expected_index"),
+    [(pl.RoundMode.CAST_RINT, 0), (pl.RoundMode.CAST_ROUND, 1), (pl.RoundMode.CAST_FLOOR, 2),
+     (pl.RoundMode.CAST_CEIL, 3), (pl.RoundMode.CAST_TRUNC, 4)],
+    ids=["rint", "round", "floor", "ceil", "trunc"],
+)
+def test_simt_cast_u64_bf16_directed(src_dtype, torch_dtype, count, mode, expected_index):
+    @pl.vector_function(mode="simt", max_threads=count)
+    def cast_vf(src, dst):
+        tid = pl.simt.linear_thread_idx()
+        dst[0, tid] = pl.simt.cast(src[0, tid], pl.DT_BF16, mode=mode)
+
+    @pl.jit(arch="3510", name=f"cast_to_bf16_{count}_{mode.name}")
+    def kernel(src: pl.Tensor[[1, count], src_dtype], dst: pl.Tensor[[1, count], pl.DT_BF16]):
+        with pl.section_vector():
+            cast_vf[count](src, dst)
+
+    torch.npu.set_device(ST_DEVICE)
+    values = _bf16_directed_inputs(torch.iinfo(torch_dtype).max)
+    assert len(values) == count
+    src = torch.tensor([values], dtype=torch_dtype).to(ST_DEVICE)
+    dst = torch.full((1, count), float("nan"), dtype=torch.bfloat16, device=ST_DEVICE)
+    kernel(src, dst)
+    expected = torch.tensor([_uint64_to_bf16_expected(v)[expected_index] for v in values], dtype=torch.float32)
+    torch.testing.assert_close(dst.cpu().flatten().float(), expected, rtol=0, atol=0)

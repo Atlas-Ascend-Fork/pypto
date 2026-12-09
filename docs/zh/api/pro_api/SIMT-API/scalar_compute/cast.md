@@ -77,7 +77,14 @@ pypto_pro.language.simt.cast(
 
 ## 返回值说明
 
-返回转换后的Scalar，数据类型由dtype指定。
+- 返回转换后的Scalar，数据类型由 `dtype` 指定。
+- `DT_FP32` 转换为 `DT_INT32`，且舍入模式为 `CAST_RINT`、`CAST_ROUND`、`CAST_FLOOR`、`CAST_CEIL` 或 `CAST_TRUNC` 时，有限值先按所选模式舍入，超出 `DT_INT32` 取值范围的结果钳位到对应端点。
+  - `value` 为 `+Inf` 或舍入后超出 `DT_INT32` 上界时，返回 `2147483647`。
+  - `value` 为 `-Inf` 或舍入后低于 `DT_INT32` 下界时，返回 `-2147483648`。
+  - `value` 为 `NaN` 时，返回 `0`。
+- `DT_INT32` 转换为 `DT_FP16`，且舍入模式为 `CAST_RINT` 时，采用非饱和转换，就近舍入，中点取偶。舍入后溢出时返回同号无穷。
+  - `value` ≥ `65520` 时，返回 `+Inf`。
+  - `value` ≤ `-65520` 时，返回 `-Inf`。
 
 ## 调用示例
 
