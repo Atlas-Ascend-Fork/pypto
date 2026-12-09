@@ -109,6 +109,8 @@ class JitCompileConfig:
             "npu_arch": target.npu_arch,
         }
         common = self._format_values(self.common_flags, variables)
+        if arch == NpuArch.DAV_3510 and (target.aic_per_block, target.aiv_per_block) == (1, 2):
+            common.append("-D__ENABLE_VEC_TAIL_TILING_COPY__")
         if enable_print_debug:
             common.extend(self._format_values(self.print_debug_flags, variables))
         if enable_simt:

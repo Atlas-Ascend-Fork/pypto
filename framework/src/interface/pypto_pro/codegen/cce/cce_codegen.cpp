@@ -858,6 +858,9 @@ std::string CCECodegen::GenerateSingle(const ir::ProgramPtr& inputProgram, npu::
     emitter_.EmitLine("};");
     emitter_.EmitLine("#endif");
     EmitStructTypes();
+    if (!tilingHeaders_.empty()) {
+        emitter_.EmitLine("#include <pypto_tiling_copy.h>");
+    }
     emitter_.EmitLine("#include <pypto_dump.h>");
     if (HasWindowParam(kernelFunc)) {
         emitter_.EmitLine("#include <pypto_distribute.h>");
@@ -3455,36 +3458,10 @@ void CCECodegen::EmitTilingStructCopy(const ir::FunctionPtr& func)
         emitter_.EmitLine("PYPTO_ACLNN_CHECK_TILING_SIZE(" + structName + ", " + name + "_constant);");
         emitter_.EmitLine(structName + " " + name + " = " + name + "_constant;");
         emitter_.EmitLine("#else");
-        emitter_.EmitLine("constexpr uint32_t " + name + "_all_bytes = sizeof(" + structName + ");");
         emitter_.EmitLine(structName + " " + name + ";");
-        auto emitCubeCopy = [&]() {
-            emitter_.EmitLine("copy_data_align64((uint8_t*)&" + name + ", (__gm__ uint8_t *)" + name + "_ptr, " + name +
-                              "_all_bytes);");
-        };
-        auto emitVectorCopy = [&]() {
-            emitter_.EmitLine("__ubuf__ uint8_t *" + name + "_in_ub = (__ubuf__ uint8_t *)get_imm(0);");
-            emitter_.EmitLine("constexpr uint32_t " + name + "_len_burst = (" + name + "_all_bytes + 31) / 32;");
-            if (GetArch() == npu::tile_fwk::NPUArch::DAV_9201) {
-                emitter_.EmitLine("copy_gm_to_ubuf_align_v2((__ubuf__ uint8_t *)" + name +
-                                  "_in_ub, (__gm__ uint8_t *)" + name + "_ptr, 0, 1, " + name +
-                                  "_len_burst * 32, 0, 0, false, false, 0, 0, 0, false);");
-            } else {
-                emitter_.EmitLine("copy_gm_to_ubuf_align_v2((__ubuf__ uint8_t *)" + name +
-                                  "_in_ub, (__gm__ uint8_t *)" + name + "_ptr, 0, 1, " + name +
-                                  "_len_burst * 32, 0, 0, false, 0, 0, 0);");
-            }
-            emitter_.EmitLine("set_flag(PIPE_MTE2, PIPE_S, EVENT_ID0);");
-            emitter_.EmitLine("wait_flag(PIPE_MTE2, PIPE_S, EVENT_ID0);");
-            emitter_.EmitLine("copy_data_align64((uint8_t*)&" + name + ", (__ubuf__ uint8_t *)" + name + "_in_ub, " +
-                              name + "_all_bytes);");
-            // Finish reading the tiling scratch before the next copy or tile reuses UB0.
-            emitter_.EmitLine("pipe_barrier(PIPE_ALL);");
-        };
-        if (target_ == ir::SectionKind::Cube) {
-            emitCubeCopy();
-        } else {
-            emitVectorCopy();
-        }
+        const std::string loadTiling = target_ == ir::SectionKind::Cube ? "pypto::tiling::LoadCube" :
+                                                                          "pypto::tiling::LoadVector";
+        emitter_.EmitLine(loadTiling + "(" + name + ", " + name + "_ptr);");
         emitter_.EmitLine("#endif");
         emitter_.EmitLine("");
     }

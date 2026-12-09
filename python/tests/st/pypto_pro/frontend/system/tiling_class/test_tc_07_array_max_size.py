@@ -38,8 +38,25 @@ class TilingSize1024:
 
 
 @dataclass
+class TilingSize1025:
+    arr: int[1025]
+
+
+@dataclass
 class TilingSize2048:
     arr: int[2048]
+
+
+@pl.jit(arch="3510")
+def kernel_mix_tail_copy(out: pl.Tensor[[24], pl.DT_INT64], tiling: TilingSize1025):
+    with pl.section_cube():
+        out[0] = tiling.arr[1024]
+    with pl.section_vector():
+        # Each AIV writes its own cache line.
+        base = (pl.get_subblock_idx() + 1) * 8
+        out[base] = tiling.arr[0]
+        out[base + 1] = tiling.arr[1023]
+        out[base + 2] = tiling.arr[1024]
 
 
 @pl.jit()
@@ -133,6 +150,17 @@ def kernel_size2048(
                 pl.system.sync_src(set_pipe=pl.PipeType.V, wait_pipe=pl.PipeType.MTE3, event_id=1)
                 pl.system.sync_dst(set_pipe=pl.PipeType.V, wait_pipe=pl.PipeType.MTE3, event_id=1)
                 pl.store(z, tile_c, [i, j])
+
+
+@pytest.mark.soc("950")
+def test_mix_tiling_copy_across_8k_boundary():
+    torch.npu.set_device(ST_DEVICE)
+    out = torch.zeros(24, dtype=torch.int64, device=ST_DEVICE)
+    values = list(range(1, 1026))
+    kernel_mix_tail_copy[None, 1](out, TilingSize1025(arr=values))
+    result = out.cpu().tolist()
+    assert result[0] == values[1024]
+    assert result[8:11] == result[16:19] == [values[0], values[1023], values[1024]]
 
 
 class TestArrayMaxSizePositive:
