@@ -4225,52 +4225,141 @@ static std::string EmitVFShift(const ir::CallPtr& op, codegen::CodegenBase& code
         std::string hiDst = p + "_hid_";
         EmitRtWrapDecl(codegen, ir::DataType::UINT32, loDst);
         EmitRtWrapDecl(codegen, ir::DataType::UINT32, hiDst);
-        if (opName == VF_SHIFT_LEFT) {
-            // Left shift: lo_dst = lo << N, carry = lo >> (32-N), hi_dst = (hi << N) | carry
-            std::string carry = p + "_carry_";
-            EmitRtWrapDecl(codegen, ir::DataType::UINT32, carry);
-            codegen.Emit("vshls(" + loDst + ", " + loS + ", (int16_t)(" + shift + "), " + allM + ", MODE_ZEROING);");
-            codegen.Emit("vshrs(" + carry + ", " + loS + ", (int16_t)(32 - (" + shift + ")), " + allM +
-                         ", MODE_ZEROING);");
-            codegen.Emit("vshls(" + hiDst + ", " + hiS + ", (int16_t)(" + shift + "), " + allM + ", MODE_ZEROING);");
-            codegen.Emit("vor(" + hiDst + ", " + hiDst + ", " + carry + ", " + allM + ", MODE_ZEROING);");
+        // A6 (dav-9201) vshls/vshrs only accept an UNSIGNED shift amount and
+        // never reverse direction, so the previous "shift by (32 - N)" trick
+        // silently passed a negative amount for N > 32 and zeroed the borrow,
+        // yielding 0xFFFFFFFF00000000 instead of -1 for negative int64 inputs.
+        const std::string sI = "(RegTensor<int32_t>&)";
+        const std::string sU = "(RegTensor<uint32_t>&)";
+
+        auto constShift = std::dynamic_pointer_cast<const ir::ConstInt>(op->args_[2]);
+        if (constShift != nullptr) {
+            // Compile-time constant shift: emit only the half selected by
+            // norm = N & 63, with non-negative scalar shift amounts (A6 rejects
+            // negative amounts). Avoids the runtime broadcast/compare/vsel path.
+            const int64_t norm = constShift->value_ & 63;
+            if (opName == VF_SHIFT_LEFT) {
+                if (norm < 32) {
+                    // loDst = lo << norm; hiDst = (hi << norm) | (lo >> (32-norm))
+                    std::string carry = p + "_carry_";
+                    EmitRtWrapDecl(codegen, ir::DataType::UINT32, carry);
+                    codegen.Emit("vshls(" + loDst + ", " + loS + ", (int16_t)(" + std::to_string(norm) + "), " + allM +
+                                 ", MODE_ZEROING);");
+                    codegen.Emit("vshls(" + hiDst + ", " + hiS + ", (int16_t)(" + std::to_string(norm) + "), " + allM +
+                                 ", MODE_ZEROING);");
+                    codegen.Emit("vshrs(" + carry + ", " + loS + ", (int16_t)(" + std::to_string(32 - norm) + "), " +
+                                 allM + ", MODE_ZEROING);");
+                    codegen.Emit("vor(" + hiDst + ", " + hiDst + ", " + carry + ", " + allM + ", MODE_ZEROING);");
+                } else {
+                    // loDst = 0; hiDst = lo << (norm - 32)
+                    codegen.Emit("vdup(" + loDst + ", 0, " + allM + ", MODE_ZEROING);");
+                    codegen.Emit("vshls(" + hiDst + ", " + loS + ", (int16_t)(" + std::to_string(norm - 32) + "), " +
+                                 allM + ", MODE_ZEROING);");
+                }
+            } else {
+                if (norm < 32) {
+                    // hiDst = arith/logical(hi) >> norm; loDst = (lo >> norm) | (hi << (32-norm))
+                    std::string carry = p + "_carry_";
+                    EmitRtWrapDecl(codegen, ir::DataType::UINT32, carry);
+                    if (srcDt == DataType::INT64) {
+                        codegen.Emit("vshrs((RegTensor<int32_t>&)" + hiDst + ", (RegTensor<int32_t>&)" + hiS +
+                                     ", (int16_t)(" + std::to_string(norm) + "), " + allM + ", MODE_ZEROING);");
+                    } else {
+                        codegen.Emit("vshrs(" + hiDst + ", " + hiS + ", (int16_t)(" + std::to_string(norm) + "), " +
+                                     allM + ", MODE_ZEROING);");
+                    }
+                    codegen.Emit("vshls(" + carry + ", " + hiS + ", (int16_t)(" + std::to_string(32 - norm) + "), " +
+                                 allM + ", MODE_ZEROING);");
+                    codegen.Emit("vshrs(" + loDst + ", " + loS + ", (int16_t)(" + std::to_string(norm) + "), " + allM +
+                                 ", MODE_ZEROING);");
+                    codegen.Emit("vor(" + loDst + ", " + loDst + ", " + carry + ", " + allM + ", MODE_ZEROING);");
+                } else {
+                    // loDst = arith/logical(hi) >> (norm - 32); hiDst = sign(hi) / 0
+                    if (srcDt == DataType::INT64) {
+                        codegen.Emit("vshrs((RegTensor<int32_t>&)" + loDst + ", (RegTensor<int32_t>&)" + hiS +
+                                     ", (int16_t)(" + std::to_string(norm - 32) + "), " + allM + ", MODE_ZEROING);");
+                        codegen.Emit("vshrs((RegTensor<int32_t>&)" + hiDst + ", (RegTensor<int32_t>&)" + hiS +
+                                     ", (int16_t)31, " + allM + ", MODE_ZEROING);");
+                    } else {
+                        codegen.Emit("vshrs(" + loDst + ", " + hiS + ", (int16_t)(" + std::to_string(norm - 32) +
+                                     "), " + allM + ", MODE_ZEROING);");
+                        codegen.Emit("vdup(" + hiDst + ", 0, " + allM + ", MODE_ZEROING);");
+                    }
+                }
+            }
         } else {
-            // Right shift: for INT64 (arithmetic), for UINT64 (logical)
-            std::string carry = p + "_carry_";
-            std::string hiCarry = p + "_hi_carry_";
-            EmitRtWrapDecl(codegen, ir::DataType::UINT32, carry);
-            EmitRtWrapDecl(codegen, ir::DataType::UINT32, hiCarry);
-            if (srcDt == DataType::INT64) {
-                // Arithmetic right shift: sign-extend hi. The vshrs overload
-                // requires dst and src to have the same signedness, so the hi
-                // half is shifted in the int32 domain on both sides (mirrors
-                // AscendC ShiftRightsB64Impl<int64_t>).
-                codegen.Emit("vshrs((RegTensor<int32_t>&)" + hiDst + ", (RegTensor<int32_t>&)" + hiS + ", (int16_t)(" +
-                             shift + "), " + allM + ", MODE_ZEROING);");
-            } else {
-                codegen.Emit("vshrs(" + hiDst + ", " + hiS + ", (int16_t)(" + shift + "), " + allM +
+            // Runtime scalar: broadcast the count once, split it into
+            // norm = N & 63, cm = 32 - norm, c32 = norm - 32, compute both the
+            // norm<32 and norm>=32 results with per-lane vector shifts (every
+            // amount is non-negative on the lanes that are actually selected)
+            // and merge with a vsel on the norm<32 predicate.
+            //
+            // The count-register view must match the arch: 9201 (dav-9201) takes
+            // an unsigned same-width shift amount, 3510 the signed form (see the
+            // register-shift path below). Hard-coding the unsigned view would
+            // break the 3510 overload set.
+            const bool is9201 = codegen.GetArch() == npu::tile_fwk::NPUArch::DAV_9201;
+            const std::string sCnt = is9201 ? sU : sI;
+            std::string cnt = p + "_cnt_", bias = p + "_bias_", s63 = p + "_s63_";
+            std::string norm = p + "_norm_", cm = p + "_cm_", c32 = p + "_c32_";
+            std::string lo0 = p + "_lo0_", hi0 = p + "_hi0_", lo1 = p + "_lo1_", hi1 = p + "_hi1_", tc = p + "_tc_";
+            std::string lt32 = p + "_lt32_";
+            EmitRtWrapDecl(codegen, ir::DataType::INT32, cnt);
+            EmitRtWrapDecl(codegen, ir::DataType::INT32, bias);
+            EmitRtWrapDecl(codegen, ir::DataType::INT32, s63);
+            EmitRtWrapDecl(codegen, ir::DataType::INT32, norm);
+            EmitRtWrapDecl(codegen, ir::DataType::INT32, cm);
+            EmitRtWrapDecl(codegen, ir::DataType::INT32, c32);
+            EmitRtWrapDecl(codegen, ir::DataType::INT32, lo0);
+            EmitRtWrapDecl(codegen, ir::DataType::INT32, hi0);
+            EmitRtWrapDecl(codegen, ir::DataType::INT32, lo1);
+            EmitRtWrapDecl(codegen, ir::DataType::INT32, hi1);
+            EmitRtWrapDecl(codegen, ir::DataType::INT32, tc);
+            codegen.Emit("MaskReg " + lt32 + ";");
+            codegen.Emit("vbr(" + sI + cnt + ", (int32_t)(" + shift + "));");
+            codegen.Emit("vbr(" + sI + bias + ", (int32_t)32);");
+            codegen.Emit("vbr(" + sI + s63 + ", (int32_t)63);");
+            codegen.Emit("vand(" + sU + norm + ", " + sU + cnt + ", " + sU + s63 + ", " + allM + ", MODE_ZEROING);");
+            codegen.Emit("vsub(" + sI + cm + ", " + sI + bias + ", " + sI + norm + ", " + allM + ", MODE_ZEROING);");
+            codegen.Emit("vsub(" + sI + c32 + ", " + sI + norm + ", " + sI + bias + ", " + allM + ", MODE_ZEROING);");
+            codegen.Emit("vcmp_lt(" + lt32 + ", " + sI + norm + ", " + sI + bias + ", " + allM + ");");
+            if (opName == VF_SHIFT_LEFT) {
+                // Left shift: low = lo << norm; high = (hi << norm) | (lo >> (32-norm));
+                // for norm >= 32: low = 0, high = lo << (norm - 32).
+                codegen.Emit("vshl(" + sI + lo0 + ", " + sI + loS + ", " + sCnt + norm + ", " + allM +
                              ", MODE_ZEROING);");
-            }
-            // The low half takes the low bits of the high half. For INT64 a
-            // shift > 32 makes (32 - shift) negative and vshls then performs a
-            // right shift; only the int32_t view makes it arithmetic (sign
-            // fill). With the unsigned view the fill is logical (0x7FFF...),
-            // which is the repro's wrong result. Mirrors AscendC
-            // ShiftRightsB64Impl<int64_t>, which casts the hi half to int32_t.
-            if (srcDt == DataType::INT64) {
-                codegen.Emit("vshls((RegTensor<int32_t>&)" + carry + ", (RegTensor<int32_t>&)" + hiS +
-                             ", (int16_t)(32 - (" + shift + ")), " + allM + ", MODE_ZEROING);");
-            } else {
-                codegen.Emit("vshls(" + carry + ", " + hiS + ", (int16_t)(32 - (" + shift + ")), " + allM +
+                codegen.Emit("vshl(" + sI + hi0 + ", " + sI + hiS + ", " + sCnt + norm + ", " + allM +
                              ", MODE_ZEROING);");
+                codegen.Emit("vshr(" + sU + tc + ", " + sU + loS + ", " + sCnt + cm + ", " + allM + ", MODE_ZEROING);");
+                codegen.Emit("vor(" + sI + hi0 + ", " + sI + hi0 + ", " + sI + tc + ", " + allM + ", MODE_ZEROING);");
+                codegen.Emit("vshl(" + sI + hi1 + ", " + sI + loS + ", " + sCnt + c32 + ", " + allM +
+                             ", MODE_ZEROING);");
+                codegen.Emit("vbr(" + sI + lo1 + ", (int32_t)0);");
+            } else {
+                // Right shift: arithmetic for INT64, logical for UINT64.
+                if (srcDt == DataType::INT64) {
+                    codegen.Emit("vshr(" + sI + hi0 + ", " + sI + hiS + ", " + sCnt + norm + ", " + allM +
+                                 ", MODE_ZEROING);");
+                } else {
+                    codegen.Emit("vshr(" + sU + hi0 + ", " + sU + hiS + ", " + sCnt + norm + ", " + allM +
+                                 ", MODE_ZEROING);");
+                }
+                codegen.Emit("vshr(" + sU + lo0 + ", " + sU + loS + ", " + sCnt + norm + ", " + allM +
+                             ", MODE_ZEROING);");
+                codegen.Emit("vshl(" + sI + tc + ", " + sI + hiS + ", " + sCnt + cm + ", " + allM + ", MODE_ZEROING);");
+                codegen.Emit("vor(" + sI + lo0 + ", " + sI + lo0 + ", " + sI + tc + ", " + allM + ", MODE_ZEROING);");
+                if (srcDt == DataType::INT64) {
+                    codegen.Emit("vshr(" + sI + lo1 + ", " + sI + hiS + ", " + sCnt + c32 + ", " + allM +
+                                 ", MODE_ZEROING);");
+                    codegen.Emit("vshrs(" + sI + hi1 + ", " + sI + hiS + ", (int16_t)31, " + allM + ", MODE_ZEROING);");
+                } else {
+                    codegen.Emit("vshr(" + sU + lo1 + ", " + sU + hiS + ", " + sCnt + c32 + ", " + allM +
+                                 ", MODE_ZEROING);");
+                    codegen.Emit("vbr(" + sI + hi1 + ", (int32_t)0);");
+                }
             }
-            codegen.Emit("vshrs(" + loDst + ", " + loS + ", (int16_t)(" + shift + "), " + allM + ", MODE_ZEROING);");
-            codegen.Emit("vor(" + loDst + ", " + loDst + ", " + carry + ", " + allM + ", MODE_ZEROING);");
-            // The high half also takes the low half's bits shifted by 32 + shift
-            // (0 for a 32-bit shift; mirrors AscendC ShiftRightsB64Impl).
-            codegen.Emit("vshrs(" + hiCarry + ", " + loS + ", (int16_t)(32 + (" + shift + ")), " + allM +
-                         ", MODE_ZEROING);");
-            codegen.Emit("vor(" + hiDst + ", " + hiDst + ", " + hiCarry + ", " + allM + ", MODE_ZEROING);");
+            codegen.Emit("vsel(" + sI + loDst + ", " + sI + lo0 + ", " + sI + lo1 + ", " + lt32 + ");");
+            codegen.Emit("vsel(" + sI + hiDst + ", " + sI + hi0 + ", " + sI + hi1 + ", " + lt32 + ");");
         }
         EmitB64Interleave(codegen, dst, loDst, hiDst, p + "_ilv");
         EmitB64Zeroing(codegen, dst, dst, mask, p + "_zero");

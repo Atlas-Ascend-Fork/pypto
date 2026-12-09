@@ -1494,57 +1494,54 @@ TEST(BackendCCEVFOpsTest, EmitsB64ArithmeticShiftAndArangeSequences)
     ExpectInvoke(codegen, VF_MAXS, {"vdup(dst64_maxs__losc_", "vcmp", "vsel(", "vintlv((RegTensor<uint32_t>&)dst64"},
                  {src64a, Int(5), mask64}, zeroing, "dst64");
 
-    // Shift right (INT64): the arithmetic hi-half shift must use int32 views on
-    // BOTH dst and src — the vshrs overloads require matching signedness.
+    // Shift right (INT64), constant amount 2 (< 32): the arithmetic hi-half shift
+    // must use int32 views; the low half takes the cross-half carry.
     ExpectInvoke(codegen, VF_SHIFT_RIGHT,
-                 {"vdintlv(dst64_shift_s_lo_", "vshrs((RegTensor<int32_t>&)dst64_shift__hid_", "vshls(",
-                  "vintlv((RegTensor<uint32_t>&)dst64"},
+                 {"vdintlv(dst64_shift_s_lo_", "vshrs((RegTensor<int32_t>&)dst64_shift__hid_",
+                  "vshls(dst64_shift__carry_", "vor(dst64_shift__lod_", "vintlv((RegTensor<uint32_t>&)dst64"},
                  {src64a, Int(2), mask64}, zeroing, "dst64");
-    // Shift left (INT64): logical u32 halves + vor cross-half carry.
-    ExpectInvoke(codegen, VF_SHIFT_LEFT, {"vshls(", "vshrs(", "vor(", "vintlv((RegTensor<uint32_t>&)dst64"},
+    // Shift left (INT64), constant amount 2 (< 32): logical u32 halves + vor carry.
+    ExpectInvoke(codegen, VF_SHIFT_LEFT,
+                 {"vshls(dst64_shift__lod_", "vshls(dst64_shift__hid_", "vshrs(dst64_shift__carry_",
+                  "vor(dst64_shift__hid_", "vintlv((RegTensor<uint32_t>&)dst64"},
                  {src64a, Int(2), mask64}, zeroing, "dst64");
-    // Shift right (UINT64): logical u32 hi-half shift (no int32 cast).
-    ExpectInvoke(codegen, VF_SHIFT_RIGHT, {"vshrs(dstu64_shift__hid_", "vintlv((RegTensor<uint32_t>&)dstu64"},
+    // Shift right (UINT64), constant amount 2 (< 32): logical u32 hi-half shift.
+    ExpectInvoke(codegen, VF_SHIFT_RIGHT,
+                 {"vshrs(dstu64_shift__hid_", "vshls(dstu64_shift__carry_", "vor(dstu64_shift__lod_",
+                  "vintlv((RegTensor<uint32_t>&)dstu64"},
                  {srcu64, Int(2), mask64}, zeroing, "dstu64");
-    // Shift right > 32 (INT64): (32 - shift) is negative and vshls only
-    // sign-extends through the int32 view, so the carry must be int32; the hi
-    // half also ORs the lo half's 32 + shift bits (mirrors AscendC
-    // ShiftRightsB64Impl<int64_t>). Regression: 0xFFFFFFFF00000000 instead of -1.
-    ExpectInvoke(
-        codegen, VF_SHIFT_RIGHT,
-        {"vshls((RegTensor<int32_t>&)dst64_shift__carry_, (RegTensor<int32_t>&)dst64_shift_s_hi_",
-         "vshrs(dst64_shift__hi_carry_, dst64_shift_s_lo_, (int16_t)(32 + (33))", "vintlv((RegTensor<uint32_t>&)dst64"},
-        {src64a, Int(33), mask64}, zeroing, "dst64");
-    // Shift right > 32 (UINT64): the carry stays logical u32; the same 32 + shift
-    // term lands in the hi half.
+    // Shift right > 32 (INT64), constant amount 33: single branch, lo = arith(hi) >> 1,
+    // hi = arithmetic sign fill. Regression for the old 0xFFFFFFFF00000000 bug.
     ExpectInvoke(codegen, VF_SHIFT_RIGHT,
-                 {"vshls(dstu64_shift__carry_, dstu64_shift_s_hi_",
-                  "vshrs(dstu64_shift__hi_carry_, dstu64_shift_s_lo_, (int16_t)(32 + (33))",
+                 {"vshrs((RegTensor<int32_t>&)dst64_shift__lod_, (RegTensor<int32_t>&)dst64_shift_s_hi_, (int16_t)(1)",
+                  "vshrs((RegTensor<int32_t>&)dst64_shift__hid_, (RegTensor<int32_t>&)dst64_shift_s_hi_, (int16_t)31",
+                  "vintlv((RegTensor<uint32_t>&)dst64"},
+                 {src64a, Int(33), mask64}, zeroing, "dst64");
+    // Shift right > 32 (UINT64), constant amount 33: lo = logical(hi) >> 1, hi = 0.
+    ExpectInvoke(codegen, VF_SHIFT_RIGHT,
+                 {"vshrs(dstu64_shift__lod_, dstu64_shift_s_hi_, (int16_t)(1)", "vdup(dstu64_shift__hid_, 0",
                   "vintlv((RegTensor<uint32_t>&)dstu64"},
                  {srcu64, Int(33), mask64}, zeroing, "dstu64");
-    // Shift right 32 (INT64): boundary case; the carry shift becomes 0 and the
-    // hi half is the sign fill.
-    ExpectInvoke(
-        codegen, VF_SHIFT_RIGHT,
-        {"vshls((RegTensor<int32_t>&)dst64_shift__carry_, (RegTensor<int32_t>&)dst64_shift_s_hi_",
-         "vshrs(dst64_shift__hi_carry_, dst64_shift_s_lo_, (int16_t)(32 + (32))", "vintlv((RegTensor<uint32_t>&)dst64"},
-        {src64a, Int(32), mask64}, zeroing, "dst64");
-    // Shift right 63 (INT64): maximum shift; both halves are sign fill.
-    ExpectInvoke(
-        codegen, VF_SHIFT_RIGHT,
-        {"vshls((RegTensor<int32_t>&)dst64_shift__carry_, (RegTensor<int32_t>&)dst64_shift_s_hi_",
-         "vshrs(dst64_shift__hi_carry_, dst64_shift_s_lo_, (int16_t)(32 + (63))", "vintlv((RegTensor<uint32_t>&)dst64"},
-        {src64a, Int(63), mask64}, zeroing, "dst64");
-    // Shift right 32 (UINT64): boundary case on the logical path.
+    // Shift right 32 (INT64): boundary; lo = hi >> 0, hi = sign fill.
     ExpectInvoke(codegen, VF_SHIFT_RIGHT,
-                 {"vshls(dstu64_shift__carry_, dstu64_shift_s_hi_",
-                  "vshrs(dstu64_shift__hi_carry_, dstu64_shift_s_lo_, (int16_t)(32 + (32))",
+                 {"vshrs((RegTensor<int32_t>&)dst64_shift__lod_, (RegTensor<int32_t>&)dst64_shift_s_hi_, (int16_t)(0)",
+                  "vshrs((RegTensor<int32_t>&)dst64_shift__hid_, (RegTensor<int32_t>&)dst64_shift_s_hi_, (int16_t)31",
+                  "vintlv((RegTensor<uint32_t>&)dst64"},
+                 {src64a, Int(32), mask64}, zeroing, "dst64");
+    // Shift right 63 (INT64): maximum; lo = hi >> 31 (sign), hi = sign fill.
+    ExpectInvoke(codegen, VF_SHIFT_RIGHT,
+                 {"vshrs((RegTensor<int32_t>&)dst64_shift__lod_, (RegTensor<int32_t>&)dst64_shift_s_hi_, (int16_t)(31)",
+                  "vshrs((RegTensor<int32_t>&)dst64_shift__hid_, (RegTensor<int32_t>&)dst64_shift_s_hi_, (int16_t)31",
+                  "vintlv((RegTensor<uint32_t>&)dst64"},
+                 {src64a, Int(63), mask64}, zeroing, "dst64");
+    // Shift right 32 (UINT64): boundary; lo = hi >> 0, hi = 0.
+    ExpectInvoke(codegen, VF_SHIFT_RIGHT,
+                 {"vshrs(dstu64_shift__lod_, dstu64_shift_s_hi_, (int16_t)(0)", "vdup(dstu64_shift__hid_, 0",
                   "vintlv((RegTensor<uint32_t>&)dstu64"},
                  {srcu64, Int(32), mask64}, zeroing, "dstu64");
-    // Shift right 63 (UINT64): maximum shift on the logical path.
+    // Shift right 63 (UINT64): maximum; lo = hi >> 31 (logical), hi = 0.
     ExpectInvoke(codegen, VF_SHIFT_RIGHT,
-                 {"vshls(dstu64_shift__carry_, dstu64_shift_s_hi_",
-                  "vshrs(dstu64_shift__hi_carry_, dstu64_shift_s_lo_, (int16_t)(32 + (63))",
+                 {"vshrs(dstu64_shift__lod_, dstu64_shift_s_hi_, (int16_t)(31)", "vdup(dstu64_shift__hid_, 0",
                   "vintlv((RegTensor<uint32_t>&)dstu64"},
                  {srcu64, Int(63), mask64}, zeroing, "dstu64");
 
@@ -3089,6 +3086,50 @@ TEST(BackendCCEVFOpsTest, ValidatesVfOperandKinds)
     EXPECT_ANY_THROW(Invoke(codegen, VF_CREATE_MASK, {},
                             {{"pattern", EnumValue(ir::MaskPattern::ALL)}, {"dtype", ir::DataType::INT4}}));
     EXPECT_ANY_THROW(Invoke(codegen, VF_CREATE_ADDR_REG, {}));
+}
+
+// Coverage for the 64-bit shift paths not reached by the compile-time-constant
+// cases above: (1) the compile-time left shift with norm >= 32 (lo = 0, hi =
+// lo << (norm - 32)) and (2) the runtime scalar shift amount, which emits the
+// broadcast / norm-cm-c32 split / vcmp_lt / vsel branch instead of the single
+// const-selected branch. Both INT64 and UINT64, left and right, are exercised so
+// the new lines in EmitVFShift are covered.
+TEST(BackendCCEVFOpsTest, EmitsInt64ShiftRuntimeScalarAndWideConstLeft)
+{
+    CapturingCCECodegen codegen(ir::SectionKind::Vector);
+    const Kwargs zeroing = {{"mode", EnumValue(ir::MergeMode::ZEROING)}};
+    auto mask64 = MakeMaskVar("mask64", ir::DataType::UINT64);
+    auto src64 = MakeRegVar("src64", ir::DataType::INT64);
+    auto srcu64 = MakeRegVar("srcu64", ir::DataType::UINT64);
+    // A non-ConstInt scalar Var makes EmitVFShift take the runtime-scalar path.
+    auto shift_amt = std::make_shared<const ir::Var>("samt", ScalarType(ir::DataType::INT32), ir::Span::Unknown());
+
+    // Compile-time left shift, norm >= 32: lo = 0, hi = lo << (norm - 32).
+    ExpectInvoke(codegen, VF_SHIFT_LEFT,
+                 {"vdup(dst64_shift__lod_, 0", "vshls(dst64_shift__hid_, dst64_shift_s_lo_, (int16_t)(1)",
+                  "vintlv((RegTensor<uint32_t>&)dst64"},
+                 {src64, Int(33), mask64}, zeroing, "dst64");
+    ExpectInvoke(codegen, VF_SHIFT_LEFT,
+                 {"vdup(dst64_shift__lod_, 0", "vshls(dst64_shift__hid_, dst64_shift_s_lo_, (int16_t)(31)",
+                  "vintlv((RegTensor<uint32_t>&)dst64"},
+                 {src64, Int(63), mask64}, zeroing, "dst64");
+
+    // Runtime scalar amount, right shift: INT64 arithmetic and UINT64 logical
+    // both go through broadcast + vand/vsub/vcmp_lt + dual vsel.
+    ExpectInvoke(codegen, VF_SHIFT_RIGHT,
+                 {"vdintlv(", "vbr(", "vand(", "vsub(", "vcmp_lt(", "vshr((RegTensor<int32_t>&)", "vsel(",
+                  "vintlv((RegTensor<uint32_t>&)dst64"},
+                 {src64, shift_amt, mask64}, zeroing, "dst64");
+    ExpectInvoke(
+        codegen, VF_SHIFT_RIGHT,
+        {"vbr(", "vand(", "vsub(", "vcmp_lt(", "vshl(", "vor(", "vsel(", "vintlv((RegTensor<uint32_t>&)dstu64"},
+        {srcu64, shift_amt, mask64}, zeroing, "dstu64");
+    // Runtime scalar amount, left shift: INT64 and UINT64 share the bit path.
+    ExpectInvoke(codegen, VF_SHIFT_LEFT,
+                 {"vbr(", "vshl(", "vshr(", "vcmp_lt(", "vsel(", "vintlv((RegTensor<uint32_t>&)dst64"},
+                 {src64, shift_amt, mask64}, zeroing, "dst64");
+    ExpectInvoke(codegen, VF_SHIFT_LEFT, {"vbr(", "vshl(", "vsel(", "vintlv((RegTensor<uint32_t>&)dstu64"},
+                 {srcu64, shift_amt, mask64}, zeroing, "dstu64");
 }
 
 } // namespace
