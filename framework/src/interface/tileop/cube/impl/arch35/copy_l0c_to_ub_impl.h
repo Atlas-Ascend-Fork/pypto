@@ -27,7 +27,7 @@ TILEOP void TExtractL0CToUB(ubTileData& ubTile, l0cTileData& l0cTile, FbTileTens
     constexpr bool supportedQuantMode = IsSupportedQuantMode<typename l0cTileData::DType, typename ubTileData::DType>();
     constexpr bool supportedBasicMode = IsSupportedBasicMode<typename l0cTileData::DType, typename ubTileData::DType>();
     if constexpr (supportedQuantMode) {
-        if (scaleValue != 0) {
+        if constexpr (FbTileTensor::FORMAT != Hardware::FIXBUF) {
             constexpr pto::ReluPreMode relu_mode = (config::kReluMode == 0) ? pto::ReluPreMode::NoRelu :
                                                                               pto::ReluPreMode::NormalRelu;
             constexpr bool isUBDtypeInt8 = std::is_same<typename ubTileData::DType, int8_t>::value;
@@ -91,7 +91,7 @@ TILEOP void TInsertL0CToUB(ubTileData& ubTile, l0cTileData& l0cTile, FbTileTenso
     constexpr bool supportedQuantMode = IsSupportedQuantMode<typename l0cTileData::DType, typename ubTileData::DType>();
     constexpr bool supportedBasicMode = IsSupportedBasicMode<typename l0cTileData::DType, typename ubTileData::DType>();
     if constexpr (supportedQuantMode) {
-        if (scaleValue != 0) {
+        if constexpr (FbTileTensor::FORMAT != Hardware::FIXBUF) {
             constexpr pto::ReluPreMode relu_mode = (config::kReluMode == 0) ? pto::ReluPreMode::NoRelu :
                                                                               pto::ReluPreMode::NormalRelu;
             constexpr bool sign = std::is_same<typename ubTileData::DType, int8_t>::value;

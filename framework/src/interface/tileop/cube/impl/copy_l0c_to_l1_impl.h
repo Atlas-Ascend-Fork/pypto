@@ -32,7 +32,7 @@ TILEOP void TExtractL0CToL1(l1Data& dstL1, l0cData& srcL0C, FpTileData& fixbuf, 
                                          std::is_same<typename l1Data::DType, bfloat16_t>::value);
     if constexpr (supportedQuantMode) {
         // L0C->L1大搬小反量化场景
-        if (scaleValue != 0) {
+        if constexpr (FpTileData::FORMAT != Hardware::FIXBUF) {
             constexpr pto::ReluPreMode relu_mode = (config::kReluMode == 0) ? pto::ReluPreMode::NoRelu :
                                                                               pto::ReluPreMode::NormalRelu;
             pto::TEXTRACT<l1Data, l0cData, relu_mode>(dstL1, srcL0C, scaleValue, l0cOffset0, l0cOffset1);
@@ -67,7 +67,7 @@ TILEOP void TInsertL0CToL1(l1Data& dstL1, l0cData& srcL0C, FpTileData& fixbuf, u
                                         std::is_same<typename l1Data::DType, half>::value;
     if constexpr (supportedQuantMode) {
         // L0C->L1小搬大反量化场景
-        if (scaleValue != 0) {
+        if constexpr (FpTileData::FORMAT != Hardware::FIXBUF) {
             constexpr pto::ReluPreMode relu_mode = (config::kReluMode == 0) ? pto::ReluPreMode::NoRelu :
                                                                               pto::ReluPreMode::NormalRelu;
             pto::TINSERT<l1Data, l0cData, relu_mode>(dstL1, srcL0C, scaleValue, l1Offset0, l1Offset1);

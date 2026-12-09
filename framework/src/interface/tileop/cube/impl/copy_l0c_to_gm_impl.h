@@ -40,8 +40,8 @@ INLINE void TStoreExecute(globalData dstGlobal, tileData srcL0C, FpTileData& fix
                                          std::is_same<typename globalData::DType, __gm__ float>::value);
 #endif
     if constexpr (supportedQuantMode) {
-        // L0C->GM反量化场景
-        if (scaleValue != 0) {
+        // Scalar quantization passes the L0C source tile as a placeholder for fixbuf.
+        if constexpr (FpTileData::FORMAT != Hardware::FIXBUF) {
             constexpr bool isUBDtypeInt8 = (std::is_same<typename globalData::DType, __gm__ int8_t>::value) ? true :
                                                                                                               false;
             uint64_t preQuantScalar = (scaleValue & ~(static_cast<uint64_t>(1) << DEQ_SCALAR_INT8OUT_SIGN_BIT)) |
