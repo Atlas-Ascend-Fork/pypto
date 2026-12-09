@@ -43,9 +43,9 @@ std::string CodeGenOpNPU::GenCastOp() const
     std::string dstDtypeStr = DataType2CCEStr(operandDtype[ID0]);
 
     AppendLocalBufVarOffsetInOrder(dVar, s0Var);
-    std::vector<int64_t> os = NormalizeShape(shape[0], SHAPE_DIM4);
+    std::vector<int64_t> os = NormalizeShape(shape[ID0], SHAPE_DIM4);
     std::vector<int64_t> ss = NormalizeShape(rawShape[srcIdx], SHAPE_DIM4);
-    std::vector<int64_t> ds = NormalizeShape(rawShape[0], SHAPE_DIM4);
+    std::vector<int64_t> ds = NormalizeShape(rawShape[ID0], SHAPE_DIM4);
 
     char buffer[BUFFER_SIZE_1024] = "CG_ERROR";
     int ret = 0;
@@ -57,8 +57,9 @@ std::string CodeGenOpNPU::GenCastOp() const
     ret = sprintf_s(
         buffer, sizeof(buffer),
         "%s_<%s, %s, %u, %u, %u, %u, %u, %u, %u, %u, %u, %u, %lld>((__ubuf__ %s *)%s,  (__ubuf__ %s *)%s);\n",
-        tileOpName.c_str(), dstDtypeStr.c_str(), srcDtypeStr.c_str(), os[0], os[1], os[2], os[3], ds[1], ds[2], ds[3],
-        ss[1], ss[2], ss[3], modeEnum, dstDtypeStr.c_str(), dVar.c_str(), srcDtypeStr.c_str(), s0Var.c_str());
+        tileOpName.c_str(), dstDtypeStr.c_str(), srcDtypeStr.c_str(), os[ID0], os[ID1], os[ID2], os[ID3], ds[ID1],
+        ds[ID2], ds[ID3], ss[ID1], ss[ID2], ss[ID3], modeEnum, dstDtypeStr.c_str(), dVar.c_str(), srcDtypeStr.c_str(),
+        s0Var.c_str());
     ASSERT(GenCodeErr::PRINT_FAILED, ret >= 0) << "GenCastOp sprintf_s failed " << ret;
     std::string ostring(buffer);
     return ostring;
