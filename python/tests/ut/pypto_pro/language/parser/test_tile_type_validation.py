@@ -21,6 +21,7 @@ import re
 
 from pypto_pro._errors import (
     InvalidArgument,
+    InvalidFormat,
     InvalidOperation,
     InvalidShape,
     InvalidType,
@@ -242,8 +243,7 @@ def test_tile_type_valid_shape_bad_value_rejected():
 
 
 def test_tile_type_bad_fractal_rejected():
-    # fractal is a pass-through field on every memory space (any int is accepted,
-    # e.g. fractal=256 spreads into make_tile IR); only non-int values are invalid.
+    # Reject non-integer fractal values before memory-specific validation.
     @pl.jit
     def k(x: pl.Tensor[[64], pl.DT_FP16]):
         tt = pl.TileType(
@@ -252,24 +252,19 @@ def test_tile_type_bad_fractal_rejected():
         g = pl.make_tile_group(type=tt, addrs=0, mutex_ids=[0])
         pl.load(g.next(), x, [0])
 
-    # Python counts True as an int, so the gate lets it by and the builder judges it
     with pytest.raises(InvalidType, match="fractal must be a compile-time integer"):
         _parse(k)
 
 
-def test_tile_type_fractal_arbitrary_int_allowed():
-    # Any valid integer fractal (512/1024/32) is legal and must spread into make_tile
-    # unchanged; see test_make_tile.py::test_layout_and_fractal_are_spread_from_the_tile_type.
-    @pl.jit
-    def k(x: pl.Tensor[[128, 128], pl.DT_FP16]):
-        tt = pl.TileType(
-            shape=[128, 128], dtype=pl.DT_FP16, target_memory=pl.MemorySpace.Vec, fractal=512
-        )
-        g = pl.make_tile_group(type=tt, addrs=0, mutex_ids=[0])
-        pl.load(g.next(), x, [0, 0])
+@pytest.mark.parametrize("fractal", [None, 32, 512, 1024])
+def test_tile_type_accepts_supported_fractal(fractal):
+    tile_type = pl.TileType(shape=[32, 32], dtype=pl.DT_FP16, target_memory=pl.MemorySpace.Vec, fractal=fractal)
+    assert tile_type.fractal == fractal
 
-    ir_str = str(_parse(k))
-    assert "fractal=512" in ir_str
+
+def test_tile_type_rejects_unsupported_fractal():
+    with pytest.raises(InvalidFormat, match=r"TileType fractal must be 32, 512 or 1024, got 256"):
+        pl.TileType(shape=[32, 32], dtype=pl.DT_FP16, target_memory=pl.MemorySpace.Vec, layout=pl.ND, fractal=256)
 
 
 def test_tile_type_compact_out_of_range_rejected():
@@ -458,6 +453,24 @@ def test_valid_contiguous_addrs_expansion():
 
     ir_str = str(_parse(k))
     assert "32768" in ir_str  # second slot at base + 128*128*2
+
+
+@pytest.mark.parametrize("arch", ["3510", "9201"])
+@pytest.mark.parametrize("dtype", [pl.DT_FP32, pl.DT_INT32])
+@pytest.mark.parametrize("fractal", [32, 512])
+def test_acc_rejects_non_1024_fractal(monkeypatch, arch, dtype, fractal):
+    monkeypatch.setenv("PYPTOPRO_JIT_ARCH", arch)
+    with pytest.raises(InvalidFormat, match=r"Acc tiles .*require fractal=1024"):
+        pl.TileType(shape=[32, 32], dtype=dtype, target_memory=pl.MemorySpace.Acc, fractal=fractal)
+
+
+@pytest.mark.parametrize("arch", ["3510", "9201"])
+@pytest.mark.parametrize("dtype", [pl.DT_FP32, pl.DT_INT32])
+@pytest.mark.parametrize("fractal", [None, 1024])
+def test_acc_uses_fractal_1024(monkeypatch, arch, dtype, fractal):
+    monkeypatch.setenv("PYPTOPRO_JIT_ARCH", arch)
+    tile_type = pl.TileType(shape=[32, 32], dtype=dtype, target_memory=pl.MemorySpace.Acc, fractal=fractal)
+    assert tile_type.fractal == 1024
 
 
 def test_valid_acc_default_fractal():

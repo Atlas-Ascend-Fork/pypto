@@ -69,13 +69,13 @@ pypto_pro.language.move(
   | L1 Buffer → Fixpipe Buffer | 不校验分形；源、目的Tile的物理shape必须相同。 | 目的必须为DT_INT64或DT_UINT64，源数据类型不做限制。 |
   | L1 Buffer → L0A_MX Buffer | 源与目的分形均为ZZ。 | 源与目的必须相同，仅支持DT_FP8E8M0。 |
   | L1 Buffer → L0B_MX Buffer | 源与目的分形均为NN。 | 源与目的必须相同，仅支持DT_FP8E8M0。 |
-  | L0C Buffer → UB（不配置offset，不配置scale） | NZ → ND，NZ → DN，NZ → NZ。 | 支持DT_FP32 → DT_FP32/DT_FP16/DT_BF16，以及DT_INT32 → DT_INT32。 |
-  | L0C Buffer → UB（配置offset，不配置scale） | NZ → ND，NZ → NZ。 | 支持DT_FP32 → DT_FP32/DT_FP16/DT_BF16，以及DT_INT32 → DT_INT32。 |
+  | L0C Buffer → UB（不配置offset，不配置scale） | NZ → ND，NZ → DN，NZ → NZ。<br>目的Tile为NZ时：数据类型为DT_FP32时支持fractal=512或1024，双目标搬运（DualModeSplitM或DualModeSplitN）须显式设置fractal=1024；数据类型为DT_INT32时须显式设置fractal=1024。 | 支持DT_FP32 → DT_FP32/DT_FP16/DT_BF16，以及DT_INT32 → DT_INT32。 |
+  | L0C Buffer → UB（配置offset，不配置scale） | NZ → ND，NZ → NZ。<br>目的Tile为NZ时：数据类型为DT_FP32时支持fractal=512或1024；数据类型为DT_INT32时须显式设置fractal=1024；数据类型为DT_FP16/DT_BF16且shape大于源Tile时仅支持fractal=512。 | 支持DT_FP32 → DT_FP32/DT_FP16/DT_BF16，以及DT_INT32 → DT_INT32。 |
   | L0C Buffer → UB（不配置offset，配置scale） | NZ → ND，NZ → DN，NZ → NZ。 | 支持DT_FP32 → DT_INT8/DT_UINT8/DT_HF8/DT_FP16/DT_BF16/DT_FP8E4M3FN，以及DT_INT32 → DT_INT8/DT_UINT8/DT_FP16/DT_BF16。 |
-  | L0C Buffer → L1 Buffer（不配置offset，不配置scale） | NZ → NZ、NZ → ND、NZ → DN。 | 支持DT_FP32 → DT_FP32/DT_FP16/DT_BF16，以及DT_INT32 → DT_INT32。 |
+  | L0C Buffer → L1 Buffer（不配置offset，不配置scale） | NZ → NZ、NZ → ND、NZ → DN。<br>目的Tile为NZ时：数据类型为DT_FP32时支持fractal=512或1024；数据类型为DT_INT32时须显式设置fractal=1024。 | 支持DT_FP32 → DT_FP32/DT_FP16/DT_BF16，以及DT_INT32 → DT_INT32。 |
   | L0C Buffer → L1 Buffer（不配置offset，配置scale） | NZ → NZ、NZ → ND、NZ → DN。 | 支持DT_FP32 → DT_INT8/DT_UINT8/DT_FP16/DT_BF16/DT_HF8/DT_FP8E4M3FN，以及DT_INT32 → DT_INT8/DT_UINT8/DT_FP16/DT_BF16。 |
-  | L0C Buffer → L1 Buffer（配置offset，不配置scale） | NZ → NZ。 | 支持DT_FP32 → DT_FP32/DT_FP16/DT_BF16，以及DT_INT32 → DT_INT32。 |
-  | L0C Buffer → L1 Buffer（配置offset，配置scale） | NZ → NZ。 | 支持DT_FP32 → DT_INT8/DT_UINT8/DT_FP16/DT_BF16/DT_HF8/DT_FP8E4M3FN，以及DT_INT32 → DT_INT8/DT_UINT8/DT_FP16/DT_BF16。 |
+  | L0C Buffer → L1 Buffer（配置offset，不配置scale） | NZ → NZ。<br>目的Tile：数据类型为DT_FP32时支持fractal=512或1024；数据类型为DT_INT32时须显式设置fractal=1024，shape不大于源Tile且不开启ReLU时也可用fractal=512；数据类型为DT_FP16/DT_BF16且shape大于源Tile时仅支持fractal=512。 | 支持DT_FP32 → DT_FP32/DT_FP16/DT_BF16，以及DT_INT32 → DT_INT32。 |
+  | L0C Buffer → L1 Buffer（配置offset，配置scale） | NZ → NZ。<br>数据类型为DT_FP16/DT_BF16时，仅支持fractal=512。 | 支持DT_FP32 → DT_INT8/DT_UINT8/DT_FP16/DT_BF16/DT_HF8/DT_FP8E4M3FN，以及DT_INT32 → DT_INT8/DT_UINT8/DT_FP16/DT_BF16。 |
 
   UB → L1 Buffer 仅执行按字节物理拷贝，不做layout转换。源UB Tile为ND时，禁止直接用layout=NZ/ZN的L1 Buffer Tile承接，会产生错误分形数据。必须先通过pypto_pro.language.move在UB内将ND转换为NZ（UB → UB），再写入L1 Buffer的NZ/ZN Tile，正确用法参见[UB数据转置写入L1 Buffer](#ub数据转置写入l1-buffer)。<br><br>
 

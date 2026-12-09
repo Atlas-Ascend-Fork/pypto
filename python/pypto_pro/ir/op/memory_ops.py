@@ -69,6 +69,8 @@ from ..._errors import (
 )
 from ._op_registry import op_impl, op_impl_ast
 from .tile_ops import (
+    _ACC_FRACTAL,
+    _DEFAULT_FRACTAL,
     _MX_SCALE_FRACTAL,
     _PAD_VALUES,
     _descriptor_integer,
@@ -827,6 +829,67 @@ def _is_fractal_transpose(a: Layout, b: Layout) -> bool:
     return _FRACTAL_TRANSPOSE.get(a) == b
 
 
+def _require_fractal(
+    op_name: str,
+    *,
+    src: tuple[_IRTileType, tuple[int, ...]] | None = None,
+    dst: tuple[_IRTileType, tuple[int, ...]] | None = None,
+) -> None:
+    """Check each supplied Tile against its own allowed fractal sizes."""
+    for operand, label in ((src, "source Tile"), (dst, "destination Tile")):
+        if operand is None:
+            continue
+        tile_type, allowed = operand
+        fractal = _hw_attr(getattr(tile_type, "hardware_info", None), "fractal")
+        if fractal is None:
+            fractal = _DEFAULT_FRACTAL
+        if fractal not in allowed:
+            expected = " or ".join(map(str, allowed))
+            raise InvalidFormat(f"{op_name}: {label} requires fractal={expected}, got {fractal}")
+
+
+def _validate_move_insert_fractal(
+    op_name: str, src: Expr, dst: Expr, *, dual_mode: bool = False,
+    relu_pre_mode: ReluPreMode | None = None, quant: bool = False,
+) -> None:
+    """Validate TMOV, TEXTRACT, and TINSERT fractal limits after layout and dtype checks."""
+    display_op = "move" if op_name == "extract" else op_name
+    src_type, dst_type = src.type, dst.type
+    src_memory = _loc_name(src_type)
+    dst_memory = _loc_name(dst_type)
+
+    # Reinterpret can change layout or dtype while preserving the original fractal.
+    if src_memory == "Mat" and dst_memory in ("ScaleLeft", "ScaleRight"):
+        _require_fractal(
+            display_op,
+            src=(src_type, (_MX_SCALE_FRACTAL,)),
+            dst=(dst_type, (_MX_SCALE_FRACTAL,)),
+        )
+        return
+    if src_memory != "Acc" or _tile_layout(dst_type) != Layout.NZ:
+        return
+
+    dst_dtype = dst_type.dtype
+
+    # INT32 NZ512 is limited to unchanged L1 extraction.
+    # FP32 NZ512 channel split cannot be combined with dual destinations.
+    if (
+        dst_dtype == DataType.INT32
+        and not (op_name == "extract" and dst_memory == "Mat" and relu_pre_mode is None)
+    ) or (dst_dtype == DataType.FP32 and dual_mode):
+        dst_fractals = (_ACC_FRACTAL,)
+    elif dst_dtype in (DataType.FP16, DataType.BF16) and (
+        op_name == "insert" or (op_name == "extract" and quant)
+    ):
+        # Half NZ1024 TINSERT calculates offsets in 32-column groups. Tile uses 16 columns.
+        # NZ1024 TEXTRACT only supports unscaled FP32 conversions to FP16/BF16.
+        dst_fractals = (_DEFAULT_FRACTAL,)
+    else:
+        dst_fractals = (_DEFAULT_FRACTAL, _ACC_FRACTAL)
+
+    _require_fractal(display_op, dst=(dst_type, dst_fractals))
+
+
 def _maybe_dispatch_to_insert(
     out: Expr,
     src: Expr,
@@ -992,8 +1055,8 @@ def _ir_move(
 
     from pypto_pro.runtime.jit import get_current_arch
 
-    _dual_modes = {AccToVecMode.DualModeSplitM, AccToVecMode.DualModeSplitN}
-    if acc_to_vec_mode in _dual_modes:
+    dual_mode = acc_to_vec_mode in (AccToVecMode.DualModeSplitM, AccToVecMode.DualModeSplitN)
+    if dual_mode:
         if get_current_arch() == NpuArch.DAV_9201:
             raise NotSupported(
                 "move: acc_to_vec_mode DualModeSplitM/DualModeSplitN is not yet supported on "
@@ -1046,10 +1109,13 @@ def _ir_move(
     # not perform ND -> NZ conversion), so validate it with the extract table.
     transfer_kind = "extract" if offset_tuple is not None else "move"
     _check_layout_dtype(transfer_kind, src_tile, dst_tile, quant=is_quant)
+    _validate_move_insert_fractal(
+        transfer_kind, src_tile, dst_tile, dual_mode=dual_mode, relu_pre_mode=relu_pre_mode, quant=is_quant,
+    )
     if offset_tuple is not None:
         _validate_transfer_offset_alignment("move", "extract", src_tile, dst_tile, offset_tuple.elements)
 
-    if is_quant and acc_to_vec_mode in _dual_modes:
+    if is_quant and dual_mode:
         raise NotSupported(
             "scale cannot be combined with dual-mode acc_to_vec_mode — the fixpipe dual-destination "
             "control word does not support quantization (hardware limit); use a single-vec mode "
@@ -1326,6 +1392,7 @@ def _ir_insert(
     _validate_offsets("insert", [row, col], dst_shape)
     pre_quant_scalar, fp_tile = _resolve_scale_param(scale)
     _check_layout_dtype("insert", src_tile, dst_tile, quant=pre_quant_scalar is not None or fp_tile is not None)
+    _validate_move_insert_fractal("insert", src_tile, dst_tile)
     _validate_transfer_offset_alignment("insert", "insert", src_tile, dst_tile, (row, col))
 
     kwargs: dict[str, Any] = {}

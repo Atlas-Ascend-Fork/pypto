@@ -50,9 +50,9 @@ pypto_pro.language.insert(
   |---|---|---|
   | UB → UB | ND → ND and NZ → NZ.| The source and destination must be the same. DT_INT8, DT_INT32, DT_FP16, DT_BF16, DT_FP32, DT_FP8E4M3FN, DT_FP8E5M2, DT_FP8E8M0, DT_HF8, DT_FP4E2M1, and DT_FP4E1M2 are supported.|
   | UB → L1 Buffer | The source supports ND and NZ. The fractal of the destination is not checked.| The source and destination must be the same. DT_INT8, DT_INT32, DT_FP16, DT_BF16, DT_FP32, DT_FP8E4M3FN, DT_FP8E5M2, DT_FP8E8M0, DT_HF8, DT_FP4E2M1, and DT_FP4E1M2 are supported.|
-  | L0C Buffer → UB | NZ → ND, NZ → DN, and NZ → NZ.| DT_FP32 → DT_FP32/DT_FP16/DT_BF16 and DT_INT32 → DT_INT32 are supported.|
-  | L0C Buffer → L1 Buffer (scale not configured)| NZ → NZ.| DT_FP32 → DT_FP32/DT_FP16/DT_BF16 and DT_INT32 → DT_INT32 are supported.|
-  | L0C Buffer → L1 Buffer (scale configured)| NZ → NZ.| DT_FP32 → DT_INT8/DT_UINT8/DT_FP16/DT_BF16/DT_HF8/DT_FP8E4M3FN and DT_INT32 → DT_INT8/DT_UINT8/DT_FP16/DT_BF16 are supported.|
+  | L0C Buffer → UB | NZ → ND, NZ → DN, and NZ → NZ.<br>When the destination Tile is in NZ layout: when the data type is DT_FP32, fractal=512 or 1024 is supported; when the data type is DT_INT32, specify fractal=1024 explicitly; when the data type is DT_FP16/DT_BF16, only fractal=512 is supported.| DT_FP32 → DT_FP32/DT_FP16/DT_BF16 and DT_INT32 → DT_INT32 are supported.|
+  | L0C Buffer → L1 Buffer (scale not configured)| NZ → NZ.<br>Destination Tile: when the data type is DT_FP32, fractal=512 or 1024 is supported; when the data type is DT_INT32, specify fractal=1024 explicitly; when the data type is DT_FP16/DT_BF16, only fractal=512 is supported.| DT_FP32 → DT_FP32/DT_FP16/DT_BF16 and DT_INT32 → DT_INT32 are supported.|
+  | L0C Buffer → L1 Buffer (scale configured)| NZ → NZ.<br>When the data type is DT_FP16/DT_BF16, only fractal=512 is supported.| DT_FP32 → DT_INT8/DT_UINT8/DT_FP16/DT_BF16/DT_HF8/DT_FP8E4M3FN and DT_INT32 → DT_INT8/DT_UINT8/DT_FP16/DT_BF16 are supported.|
 
   When the source operand is in the UB and is in ND format and the destination operand is in the L1 Buffer and is in NZ or ZN format, do not transfer data directly. The source operand must be transferred to another UB in NZ format by using pypto_pro.language.move, and then transferred to the destination operand. For the correct usage, see [Concatenating the Computation Results in the UB to the L1 Buffer](#concatenating-the-computation-results-in-the-ub-to-the-l1-buffer).
 

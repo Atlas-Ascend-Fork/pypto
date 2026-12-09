@@ -385,9 +385,13 @@ def _apply_default_layout(tt: "TileType") -> None:
             f"Default for '{arch}' is {default_layout.name}."
         )
 
-    if tt.target_memory == MemorySpace.Acc and tt.fractal is None:
-        if tt.dtype in (DataType.FP32, DataType.INT32):
-            tt.fractal = _ACC_FRACTAL
+    if tt.target_memory == MemorySpace.Acc and tt.dtype in (DataType.FP32, DataType.INT32):
+        if tt.fractal not in (None, _ACC_FRACTAL):
+            raise InvalidFormat(
+                f"Acc tiles with {_frontend_dtype_name(tt.dtype)} require fractal={_ACC_FRACTAL}, "
+                f"got {tt.fractal}"
+            )
+        tt.fractal = _ACC_FRACTAL
 
 
 # CompactMode enum (pto/type.hpp): Null=0, Normal=1, RowPlusOne=2,
@@ -445,6 +449,11 @@ class TileType:
             return
         _validate_subbyte_tile_shape(self)
         _apply_default_layout(self)
+        if self.fractal not in (None, _MX_SCALE_FRACTAL, _DEFAULT_FRACTAL, _ACC_FRACTAL):
+            raise InvalidFormat(
+                f"TileType fractal must be {_MX_SCALE_FRACTAL}, {_DEFAULT_FRACTAL} or {_ACC_FRACTAL}, "
+                f"got {self.fractal}."
+            )
         _validate_tile_layout_alignments(self)
 
 
