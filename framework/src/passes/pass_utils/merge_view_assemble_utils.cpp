@@ -1363,6 +1363,10 @@ Status MergeViewAssembleUtils::AppendMergedViewOperations(Function& function)
         if (viewOp.hasIsGemv) {
             mergedViewOp.SetAttr(OpAttributeKey::isGemv, viewOp.isGemvValue);
         }
+        // 继承smallChannel属性（smallC0 权重拷入排布标记）
+        if (viewOp.hasSmallChannel) {
+            mergedViewOp.SetAttr(OpAttributeKey::smallChannel, viewOp.smallChannelValue);
+        }
         ApplyLinearTokenDependency(function, mergedViewOp, viewOp.tokenDependency, replacementTokens_);
         viewOp.output->UpdateDynValidShape(viewOp.dynValidShape);
     }
@@ -1662,13 +1666,33 @@ void MergeViewAssembleUtils::RecordMergedViewOperation(
     // 获取特定的 op_attr_is_gemv 属性
     int64_t isGemv = 0;
     bool hasIsGemv = lastViewOp->GetAttr<int64_t>(OpAttributeKey::isGemv, isGemv);
+    // 获取特定的 SMALL_CHANNEL 属性：smallC0 权重 L1 拷入排布标记，VIEW 链折叠后须跟随合并 op
+    // 存活到 codegen（BuildL1StaticTemplateParams 生成 L1CopyInNZ2NZ 第 15 个模板参数）
+    int64_t smallChannel = 0;
+    bool hasSmallChannel = lastViewOp->GetAttr<int64_t>(OpAttributeKey::smallChannel, smallChannel);
     // 清理消费者关系
     endTensor->GetProducers().clear();
     // 记录合并op
-    viewOpToAppend_.emplace_back(ViewOp{startTensor, endTensor, newOffset, newDynOffset, newDynValidShape,
-                                        lastViewAttr->GetTo(), hasCopyInMode, std::move(copyInModeValue),
-                                        hasL1PaddingMode, std::move(l1PaddingMode), hasKIndex, kIndex, hasIsGemv,
-                                        std::move(isGemv), span, scopeInfo, opcode, tokenDependency});
+    viewOpToAppend_.emplace_back(ViewOp{startTensor,
+                                        endTensor,
+                                        newOffset,
+                                        newDynOffset,
+                                        newDynValidShape,
+                                        lastViewAttr->GetTo(),
+                                        hasCopyInMode,
+                                        std::move(copyInModeValue),
+                                        hasL1PaddingMode,
+                                        std::move(l1PaddingMode),
+                                        hasKIndex,
+                                        kIndex,
+                                        hasIsGemv,
+                                        std::move(isGemv),
+                                        hasSmallChannel,
+                                        std::move(smallChannel),
+                                        span,
+                                        scopeInfo,
+                                        opcode,
+                                        tokenDependency});
     if (startTensor != nullptr) {
         recordedMergeInputMagics_.insert(startTensor->GetMagic());
     }

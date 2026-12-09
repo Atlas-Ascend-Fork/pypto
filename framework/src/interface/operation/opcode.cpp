@@ -1156,7 +1156,7 @@ void OpcodeManager::RegisterCube()
          PIPE_FIX, CoreType::AIC},
         OpCalcType::MOVE_LOCAL, {FixpOpAttributeKey::fbAddrSpace});
     RegisterInfo(Opcode::OP_L1_TO_FIX_RELU_PRE, OpCoreType::AIC, "FIX_COPY_IN_RELU_PRE", {MemoryType::MEM_L1},
-                 {MemoryType::MEM_FIX_RELU_PRE}, {"TileOp::L1CopyFix", PIPE_MTE1, PIPE_MTE1, CoreType::AIC},
+                 {MemoryType::MEM_FIX_RELU_PRE}, {"TileOp::L1ToFB", PIPE_FIX, PIPE_FIX, CoreType::AIC},
                  OpCalcType::MOVE_LOCAL, {FixpOpAttributeKey::fbAddrSpace});
     RegisterInfo(Opcode::OP_L1_TO_FIX_RELU_POST, OpCoreType::AIC, "FIX_COPY_IN_RELU_POST", {MemoryType::MEM_L1},
                  {MemoryType::MEM_FIX_RELU_POST}, {"TileOp::L1CopyFix", PIPE_MTE1, PIPE_MTE1, CoreType::AIC},

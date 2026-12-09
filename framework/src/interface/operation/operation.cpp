@@ -160,6 +160,7 @@ const std::string OpAttributeKey::kL0TileSize = "ConvBP_KL0TileSize";
 const std::string OpAttributeKey::writeConflict = "write_conflict";
 const std::string OpAttributeKey::parallel = "parallel";
 const std::string OpAttributeKey::unrollBranchId = "UNROLL_BRANCH_ID";
+const std::string OpAttributeKey::smallChannel = "SMALL_CHANNEL";
 
 namespace {
 int64_t& UnrollBranchIdTLS()

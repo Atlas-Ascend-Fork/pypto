@@ -574,11 +574,12 @@ public:
     {
         return opCode == Opcode::OP_COPY_IN || opCode == Opcode::OP_UB_COPY_IN || opCode == Opcode::OP_L1_COPY_IN ||
                opCode == Opcode::OP_TRANSPOSE_MOVEIN || opCode == Opcode::OP_RESHAPE_COPY_IN ||
-               opCode == Opcode::OP_L1_TO_FIX_QUANT_PRE || opCode == Opcode::OP_L1_TO_BT ||
-               opCode == Opcode::OP_SHMEM_LOAD || opCode == Opcode::OP_L1_COPY_IN_A_SCALE ||
-               opCode == Opcode::OP_L1_COPY_IN_B_SCALE || opCode == Opcode::OP_L1_COPY_IN_CONV ||
-               opCode == Opcode::OP_L1_COPY_IN_CONV_BP_DX_DY || opCode == Opcode::OP_L1_COPY_IN_CONV_BP_DW_DY ||
-               opCode == Opcode::OP_L1_COPY_IN_CONV_BP || opCode == Opcode::OP_L1_RESHAPE_COPY_IN;
+               opCode == Opcode::OP_L1_TO_FIX_QUANT_PRE || opCode == Opcode::OP_L1_TO_FIX_RELU_PRE ||
+               opCode == Opcode::OP_L1_TO_BT || opCode == Opcode::OP_SHMEM_LOAD ||
+               opCode == Opcode::OP_L1_COPY_IN_A_SCALE || opCode == Opcode::OP_L1_COPY_IN_B_SCALE ||
+               opCode == Opcode::OP_L1_COPY_IN_CONV || opCode == Opcode::OP_L1_COPY_IN_CONV_BP_DX_DY ||
+               opCode == Opcode::OP_L1_COPY_IN_CONV_BP_DW_DY || opCode == Opcode::OP_L1_COPY_IN_CONV_BP ||
+               opCode == Opcode::OP_L1_RESHAPE_COPY_IN;
     }
 
     inline bool IsCopyOut(Opcode opCode) const
@@ -596,8 +597,8 @@ public:
     {
         return opcode == Opcode::OP_L1_TO_L0A || opcode == Opcode::OP_L1_TO_L0B || opcode == Opcode::OP_L1_TO_L0_AT ||
                opcode == Opcode::OP_L1_TO_L0_BT || opcode == Opcode::OP_L1_TO_FIX_QUANT_PRE ||
-               opcode == Opcode::OP_L1_TO_L0A_SCALE || opcode == Opcode::OP_L1_TO_L0B_SCALE ||
-               opcode == Opcode::OP_L1_TO_BT;
+               opcode == Opcode::OP_L1_TO_FIX_RELU_PRE || opcode == Opcode::OP_L1_TO_L0A_SCALE ||
+               opcode == Opcode::OP_L1_TO_L0B_SCALE || opcode == Opcode::OP_L1_TO_BT;
     }
 
     inline bool IsTransData(Opcode opCode) const
@@ -1133,6 +1134,7 @@ const std::unordered_set<Opcode> COPY_ATTR_OPS{Opcode::OP_L1_COPY_IN,
                                                Opcode::OP_L0C_COPY_UB_CONV,
                                                Opcode::OP_L1_TO_BT,
                                                Opcode::OP_L1_TO_FIX_QUANT_PRE,
+                                               Opcode::OP_L1_TO_FIX_RELU_PRE,
                                                Opcode::OP_L1_TO_L0A,
                                                Opcode::OP_L1_TO_L0B,
                                                Opcode::OP_L1_TO_L0_AT,

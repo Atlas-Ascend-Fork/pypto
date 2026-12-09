@@ -39,6 +39,7 @@ CodeGenOpNPU::CodeGenOpNPU(const CodeGenOpNPUCtx& ctx)
           {Opcode::OP_RESHAPE_COPY_IN, [this]() { return GenReshapeCopyIn(); }},
           {Opcode::OP_RESHAPE_COPY_OUT, [this]() { return GenReshapeCopyOut(); }},
           {Opcode::OP_L1_TO_FIX_QUANT_PRE, [this]() { return GenMemL1ToFB(); }},
+          {Opcode::OP_L1_TO_FIX_RELU_PRE, [this]() { return GenMemL1ToFB(); }},
           {Opcode::OP_GATHER_IN_UB, [this]() { return GenGatherInUB(); }},
           {Opcode::OP_GATHER, [this]() { return GenGatherOp(); }},
           {Opcode::OP_PERMUTE, [this]() { return GenPermuteOp(); }},

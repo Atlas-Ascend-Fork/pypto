@@ -953,6 +953,7 @@ void LoadBTFBInferFunc(Operation* op, std::vector<std::vector<SymbolicScalar>>& 
 
 REGISTER_INFER_SHAPE_FUNC(OP_L1_TO_BT, Opcode::OP_L1_TO_BT, LoadBTFBInferFunc);
 REGISTER_INFER_SHAPE_FUNC(OP_L1_TO_FIX_QUANT_PRE, Opcode::OP_L1_TO_FIX_QUANT_PRE, LoadBTFBInferFunc);
+REGISTER_INFER_SHAPE_FUNC(OP_L1_TO_FIX_RELU_PRE, Opcode::OP_L1_TO_FIX_RELU_PRE, LoadBTFBInferFunc);
 
 void MatmulACCInferFunc(Operation* op, std::vector<std::vector<SymbolicScalar>>& outValidShapes)
 {

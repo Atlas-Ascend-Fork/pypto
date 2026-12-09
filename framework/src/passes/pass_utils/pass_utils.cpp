@@ -218,6 +218,7 @@ std::unordered_map<MemoryType, int64_t> CommonUtils::GetLocalMemorySize()
     localMemorySize[MemoryType::MEM_BT] = die.GetMemoryLimit(MemoryType::MEM_BT);
     localMemorySize[MemoryType::MEM_FIX] = die.GetMemoryLimit(MemoryType::MEM_FIX);
     localMemorySize[MemoryType::MEM_FIX_QUANT_PRE] = die.GetMemoryLimit(MemoryType::MEM_FIX_QUANT_PRE);
+    localMemorySize[MemoryType::MEM_FIX_RELU_PRE] = die.GetMemoryLimit(MemoryType::MEM_FIX_RELU_PRE);
 
     return localMemorySize;
 }

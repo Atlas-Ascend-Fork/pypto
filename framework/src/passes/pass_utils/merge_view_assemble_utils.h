@@ -63,15 +63,17 @@ public:
         std::vector<SymbolicScalar> dynOffset;
         std::vector<SymbolicScalar> dynValidShape;
         MemoryType toType = MemoryType::MEM_UNKNOWN;
-        bool hasCopyInMode;       // 是否有copy_in_mode属性
-        std::any copyInModeValue; // copy_in_mode属性值
-        bool hasL1PaddingMode;    // 是否有copy_in_l1_padding_mode属性
-        std::any l1PaddingMode;   // copy_in_l1_padding_mode属性值
-        bool hasKIndex;           // 是否有copy_in_l1_k_index属性
-        std::any kIndex;          // copy_in_l1_k_index属性值（K维度在dynValidShape中的索引，0或1）
-        bool hasIsGemv;           // 是否有 isGemv 属性
-        std::any isGemvValue;     // isGemv 属性值（0=false，非0=true）
-        ir::Span span;            // 链路最早操作的span
+        bool hasCopyInMode;         // 是否有copy_in_mode属性
+        std::any copyInModeValue;   // copy_in_mode属性值
+        bool hasL1PaddingMode;      // 是否有copy_in_l1_padding_mode属性
+        std::any l1PaddingMode;     // copy_in_l1_padding_mode属性值
+        bool hasKIndex;             // 是否有copy_in_l1_k_index属性
+        std::any kIndex;            // copy_in_l1_k_index属性值（K维度在dynValidShape中的索引，0或1）
+        bool hasIsGemv;             // 是否有 isGemv 属性
+        std::any isGemvValue;       // isGemv 属性值（0=false，非0=true）
+        bool hasSmallChannel;       // 是否有 smallChannel 属性（smallC0 权重 L1 拷入排布标记）
+        std::any smallChannelValue; // smallChannel 属性值（真实 Cin，如 3/4/8/16 挡位判定用）
+        ir::Span span;              // 链路最早操作的span
         Operation::ScopeInfo scopeInfo;
         Opcode opcode = Opcode::OP_VIEW;
         TokenDependency tokenDependency;

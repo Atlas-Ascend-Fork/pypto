@@ -41,6 +41,7 @@ const std::map<std::pair<MemoryType, MemoryType>, Opcode> platformPathMap = {
     {{MEM_L0C, MEM_L1}, Opcode::OP_L0C_TO_L1},
     {{MEM_L1, MEM_BT}, Opcode::OP_L1_TO_BT},
     {{MEM_L1, MEM_FIX_QUANT_PRE}, Opcode::OP_L1_TO_FIX_QUANT_PRE},
+    {{MEM_L1, MEM_FIX_RELU_PRE}, Opcode::OP_L1_TO_FIX_RELU_PRE},
     {{MEM_L0C, MEM_UB}, Opcode::OP_L0C_COPY_UB},
     {{MEM_L1, MEM_UB}, Opcode::OP_L1_COPY_UB},
     {{MEM_UB, MEM_L1}, Opcode::OP_UB_COPY_L1},

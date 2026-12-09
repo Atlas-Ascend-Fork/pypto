@@ -40,6 +40,7 @@ const std::string l1Size = "l1_size";
 const std::string ubSize = "ub_size";
 const std::string btSize = "bt_size";
 const std::string fixQuantPreSize = "fb0_size";
+const std::string fixReluPreSize = "fb1_size";
 
 constexpr size_t kDefaultFixSize = 1 * 1024;
 constexpr size_t kDefaultL0mxSize = 2 * 1024;
@@ -263,6 +264,9 @@ void Platform::SetMemoryLimit(const PlatformParser& parser)
     }
     if (parser.GetSizeVal(aiCoreSpec, fixQuantPreSize, memoryLimit)) {
         GetAIVCore().AddMemory(MemoryInfo(MemoryType::MEM_FIX_QUANT_PRE, memoryLimit));
+    }
+    if (parser.GetSizeVal(aiCoreSpec, fixReluPreSize, memoryLimit)) {
+        GetAIVCore().AddMemory(MemoryInfo(MemoryType::MEM_FIX_RELU_PRE, memoryLimit));
     }
     // 插桩
     GetAIVCore().AddMemory(MemoryInfo(MemoryType::MEM_FIX, kDefaultFixSize));

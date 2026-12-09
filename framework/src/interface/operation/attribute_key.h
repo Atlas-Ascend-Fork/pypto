@@ -149,6 +149,7 @@ public:
     static const std::string writeConflict;
     static const std::string parallel;
     static const std::string unrollBranchId;
+    static const std::string smallChannel;
 };
 
 const std::string CONV_GROUPS_ATTR = "op_attr_groups";
