@@ -179,9 +179,16 @@ DevControlFlowCache* EmulationLauncher::CreateHostCtrlFlowCache(DevAscendProgram
     // stichNode在保持controlFlow 64B 对齐。
     // cacheData 是容量上限（默认 100MB），录制只写 used 部分。只清 cacheData 之前的元数据前缀；
     // payload 在 AllocateCache 按块清零，避免整块 memset。
-    uint8_t* rawCache = memUtils.AllocDev(ctrlCacheAllocSize, nullptr,
-                                          static_cast<size_t>(npu::tile_fwk::DUPPED_STITCH_NODE_ALIGN));
+    uint8_t* rawCache = nullptr;
+    try {
+        rawCache = memUtils.AllocDev(ctrlCacheAllocSize, nullptr,
+                                     static_cast<size_t>(npu::tile_fwk::DUPPED_STITCH_NODE_ALIGN));
+    } catch (const npu::tile_fwk::Error&) {
+        // AllocDev 失败已在抛出点打印完整诊断（ErrCode/字节数/文件行号/回溯），此处仅软失败不外抛
+    }
     if (rawCache == nullptr) {
+        MACHINE_LOGW("Alloc host ctrl flow cache failed (%u bytes), fallback to run without ctrl flow cache",
+                     ctrlCacheAllocSize);
         return nullptr;
     }
     const uint64_t headerBytes = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(encodeCtrlCache.cacheData.Data()) -
@@ -265,18 +272,36 @@ int EmulationLauncher::BuildControlFlowCacheWithEmulationTensorData(
     }
     DevControlFlowCache* hostCtrlFlowCache = CreateHostCtrlFlowCache(devProg, function, memUtils);
     if (hostCtrlFlowCache == nullptr) {
-        MACHINE_LOGE(CtrlErr::CTRL_SIM_FAILED, "Failed to allocate control flow cache");
+        if (outCtrlFlowCache != nullptr) {
+            *outCtrlFlowCache = nullptr;
+        }
         return -1;
     }
     hostCtrlFlowCache->isRecording = true;
     hostCtrlFlowCache->isCacheOriginShape = config.isCacheOriginShape;
-    DeviceKernelArgs kArgs;
-    DeviceLauncher::DeviceInitDistributedContext(memUtils, dynAttr->commGroupNames, kArgs);
-    DeviceLauncher::DeviceInitTilingData(memUtils, kArgs, dynAttr->devProgBinary, hostCtrlFlowCache, config, nullptr);
-    DeviceLauncher::DeviceInitKernelInOuts(memUtils, kArgs, inputList, outputList, dynAttr->disableL2List);
-    int rc = EmulationBuildControlFlowCache(kArgs);
-
+    int rc = 0;
+    try {
+        DeviceKernelArgs kArgs;
+        DeviceLauncher::DeviceInitDistributedContext(memUtils, dynAttr->commGroupNames, kArgs);
+        DeviceLauncher::DeviceInitTilingData(memUtils, kArgs, dynAttr->devProgBinary, hostCtrlFlowCache, config,
+                                             nullptr);
+        DeviceLauncher::DeviceInitKernelInOuts(memUtils, kArgs, inputList, outputList, dynAttr->disableL2List);
+        rc = EmulationBuildControlFlowCache(kArgs);
+    } catch (const std::exception&) {
+        rc = -1;
+    }
     hostCtrlFlowCache->isRecording = false;
+    if (rc != 0) {
+        MACHINE_LOGW("Build control flow cache failed %d, fallback to run without ctrl flow cache", rc);
+        // 回滚录制运行对 devProg 的副作用（重定位的程序/已初始化的 ring buffer/悬垂 anchor）。
+        if (devProg->controlFlowBinaryAddr != nullptr) {
+            devProg->ResetFromLaunch();
+        }
+        if (outCtrlFlowCache != nullptr) {
+            *outCtrlFlowCache = nullptr;
+        }
+        return rc;
+    }
     hostCtrlFlowCache->isActivated = true;
     TryResetBlockDimForPreLaunch(hostCtrlFlowCache, devProg, config);
     uint64_t contextWorkspaceAddr = hostCtrlFlowCache->contextWorkspaceAddr;

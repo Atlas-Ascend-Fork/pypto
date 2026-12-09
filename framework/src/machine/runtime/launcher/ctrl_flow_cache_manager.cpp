@@ -53,6 +53,18 @@ uint64_t ComputeValueDependHash(const std::vector<npu::tile_fwk::dynamic::Device
     return h;
 }
 
+// 单 KernelBinary 的 ctrl cache 设备内存预算（字节）。
+// JIT 装饰器配置 runtime_options={"ctrl_flow_cache_budget": <bytes>}：-1 无上限，
+// >= 0 即为预算；config.json 注册默认值 512MB。
+bool IsCtrlFlowCacheOverBudget(uint64_t cacheBytes)
+{
+    const int64_t budget = npu::tile_fwk::config::GetRuntimeOption<int64_t>(npu::tile_fwk::CTRL_FLOW_CACHE_BUDGET);
+    if (budget < 0) {
+        return false;
+    }
+    return cacheBytes >= static_cast<uint64_t>(budget);
+}
+
 } // namespace
 
 namespace npu::tile_fwk::dynamic {
@@ -78,6 +90,14 @@ uint8_t* CtrlFlowCacheManager::FindOrBuildDevCache(KernelBinary* kernel, std::ve
         // No value-depend: original shape-based cache reuse logic (unchanged).
         auto devCache = kernel->FindCtrlFlowCache(tensors, true);
         if (devCache == nullptr) {
+            // 动态 shape 准入：设备 cache 字节达到预算后不再新建，防无界增长（软失败，仅失去加速）
+            const uint64_t cacheBytes = kernel->GetCtrlFlowCacheDeviceBytes();
+            if (IsCtrlFlowCacheOverBudget(cacheBytes)) {
+                COMPILER_LOGI("Skip ctrl flow cache build: cache bytes %lu, run without cache.",
+                              static_cast<unsigned long>(cacheBytes));
+                kernel->SetCtrlFlowCacheReplay(false);
+                return nullptr;
+            }
             AclModeGuard guard(AclMdlRICaptureMode::RELAXED);
             devCache = kernel->BuildControlFlowCache(tensors, true);
         }

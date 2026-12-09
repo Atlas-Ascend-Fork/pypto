@@ -30,6 +30,7 @@
 ```python
 set_runtime_options(
     *,
+    ctrl_flow_cache_budget: Optional[int] = None,
     stitch_function_num_per_pool: Optional[list[int]] = None,
 )
 ```
@@ -38,6 +39,7 @@ set_runtime_options(
 
 | 参数名 | 输入/输出 | 说明 |
 |--------|-----------|------|
+| ctrl_flow_cache_budget | 输入 | 含义：控制流缓存（ctrl flow cache）的单kernel设备内存预算，单位为字节。动态shape场景下，每个不同shape会创建一份设备侧缓存；达到预算后不再新建，新shape将以无缓存模式执行。<br> 配置方法：`-1`表示无上限；`>= 0`的值即为预算字节数；设为`0`则拒绝所有缓存创建。<br> 类型：int<br> 取值范围：-1 或 >= 0<br> 默认值：536870912（512MB）<br> 影响Pass范围：NA |
 | stitch_function_num_per_pool | 输入 | 含义：用于分别控制Workspace中三个子内存池的容量大小，格式为`[root_inner, assemble_outcast, exclusive_outcast]`。配置的大小决定每个内存池可容纳的最大stitch构建loop迭代的数量。<br> 说明：根据算子运行时各个子内存池实际使用情况分别精细控制预留的容量大小，可通过该配置达到在满足目标性能时降低内存，或者在优先内存使用时提升性能的目的。<br> 配置方法：`[0, 0, 0]`表示关闭；任一元素非0即开启，算子无内存需求时，无需开启。开启后，某一维为0表示不为该子内存池预留容量。若算子存在该内存池对应类型的中间Tensor，编译会因容量不足失败，须将该维至少配为1；仅当算子没有该类型Tensor时才可配0。三个子内存池含义及对应的Tensor类型见[示例1](#stitch_function_num_per_pool_detail)。<br> 使用场景：<br> （1）并行度已满足预期，需要进行精细化内存控制，以达到保证性能的同时又降低内存的目的：先用`stitch_function_max_num`将并行度调至目标性能，再按推荐值分别下调三个子内存池，降低内存使用量。<br> （2）优先内存场景下，期望通过精细化内存控制，提升性能：先用`max_workspace_kb`控制内存总量，再精细化控制真正限制stitch构建loop迭代数量的子内存池大小，提升性能。<br> 具体调参步骤见[调优方法](#workspace_tuning_method)。<br> 类型：list of int，固定3个元素<br> 取值范围：每个元素 0～1024<br> 默认值：`[0, 0, 0]`<br> 影响Pass范围：NA |
 
 ## 返回值说明
@@ -46,7 +48,7 @@ void：Set方法无返回值。设置成功即生效。
 
 ## 约束说明
 
-- 类型安全：须为长度为3的list或tuple，元素为`[0, 1024]`内的整数，不能使用bool。
+- 类型安全：`ctrl_flow_cache_budget`须为int（不能使用bool），取值-1或>=0；`stitch_function_num_per_pool`须为长度为3的list或tuple，元素为`[0, 1024]`内的整数，不能使用bool。
 - 作用范围：不要在`pypto.loop`内或kernel内设置。
 - 生效范围：该配置写在当前进程的全局配置中，不是某个kernel的局部配置。它只在kernel编译时读取一次，并写入该次编译得到的Workspace预算。一次设置后会一直保留，后续发生编译的kernel都会读到同一组值。多轮连跑、或按不同入参分别配置时，用完须调用[pypto.reset_options()](./pypto-reset_options.md)恢复默认值`[0, 0, 0]`，否则下一次编译仍会读到上一轮的值。`pypto.reset_options()`会把全部配置恢复为默认值，不只是本项。
 - 编译缓存：同一kernel再次调用时，若JIT入参没有变化、命中编译缓存，则不会重新编译，也不会重新读取本配置。此时无论调用前是否改了`stitch_function_num_per_pool`，也无论调用后是否执行了`pypto.reset_options()`，实际使用的都是首次编译时写入的池大小。只有入参或shape变化并触发重编译时，新的配置值才会生效。
@@ -55,6 +57,13 @@ void：Set方法无返回值。设置成功即生效。
 ## 调用示例
 
 ```python
+# 设置控制流缓存预算为256MB
+pypto.experimental.set_runtime_options(ctrl_flow_cache_budget=256 * 1024 * 1024)
+
+# 关闭控制流缓存预算（无上限）
+pypto.experimental.set_runtime_options(ctrl_flow_cache_budget=-1)
+
+# 设置Workspace子内存池
 pypto.experimental.set_runtime_options(stitch_function_num_per_pool=[64, 1, 1])
 ```
 
@@ -74,7 +83,7 @@ kernel2(...)
 pypto.reset_options()
 ```
 
-调用[pypto.reset_options()](./pypto-reset_options.md)之后，[pypto.experimental.get_runtime_options()](./pypto-experimental-get_runtime_options.md)返回的`stitch_function_num_per_pool`回到`[0, 0, 0]`。
+调用[pypto.reset_options()](./pypto-reset_options.md)之后，[pypto.experimental.get_runtime_options()](./pypto-experimental-get_runtime_options.md)返回的`ctrl_flow_cache_budget`回到536870912、`stitch_function_num_per_pool`回到`[0, 0, 0]`。
 
 ### 示例1: 精细Workspace模式 <a id="stitch_function_num_per_pool_detail"></a>
 

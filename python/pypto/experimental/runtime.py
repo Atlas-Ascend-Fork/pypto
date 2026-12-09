@@ -23,8 +23,21 @@ from ..error import PyptoRtError
 # stitch_function_max_num stay on @jit(runtime_options=...) and are not returned here.
 # Register a new experimental option here when it is added to set_runtime_options.
 _EXPERIMENTAL_RUNTIME_OPTIONS = (
+    "ctrl_flow_cache_budget",
     "stitch_function_num_per_pool",
 )
+
+
+def _validate_ctrl_flow_cache_budget(value) -> int:
+    """Validate the runtime option ctrl_flow_cache_budget.
+
+    Expects an int: -1 for no limit, or a non-negative byte count.
+    """
+    if isinstance(value, bool) or not isinstance(value, int) or value < -1:
+        raise PyptoRtError(ValueError(
+            f"Invalid ctrl_flow_cache_budget: '{value}'. Expected an int (bytes), -1 for no limit, >= 0 for budget."
+        ))
+    return value
 
 
 def _validate_stitch_function_num_per_pool(value) -> List[int]:
@@ -47,6 +60,7 @@ def _validate_stitch_function_num_per_pool(value) -> List[int]:
 
 def set_runtime_options(
     *,
+    ctrl_flow_cache_budget: Optional[int] = None,
     stitch_function_num_per_pool: Optional[List[int]] = None,
 ):
     """
@@ -54,6 +68,10 @@ def set_runtime_options(
 
     Parameters
     ---------
+    ctrl_flow_cache_budget : int
+        Experimental. Per-kernel device memory budget (in bytes) for ctrl flow cache.
+        -1 disables the budget (unlimited cache growth); any value >= 0 is the limit.
+        Default 512MB. This is an experimental feature that may change or be removed.
     stitch_function_num_per_pool : list of int
         Experimental. Controls the stitch depth of the three Workspace memory pools,
         format [root_inner_depth, assemble_outcast_depth, exclusive_outcast_depth].
@@ -62,6 +80,8 @@ def set_runtime_options(
         feature that may change or be removed in future releases.
     """
 
+    if ctrl_flow_cache_budget is not None:
+        ctrl_flow_cache_budget = _validate_ctrl_flow_cache_budget(ctrl_flow_cache_budget)
     if stitch_function_num_per_pool is not None:
         stitch_function_num_per_pool = _validate_stitch_function_num_per_pool(stitch_function_num_per_pool)
     options_dict = {k: v for k, v in locals().items() if v is not None}
@@ -75,7 +95,7 @@ def get_runtime_options() -> Dict[str, Union[str, int, List[int], Dict[int, int]
     Returns
     -------
     Dict[str, Union[str, int, List[int], Dict[int, int]]]
-        Registered experimental runtime options. Currently only stitch_function_num_per_pool.
+        Registered experimental runtime options.
         Stable @jit runtime options are not included.
     """
 

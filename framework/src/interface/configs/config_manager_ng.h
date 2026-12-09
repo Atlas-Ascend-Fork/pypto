@@ -65,6 +65,7 @@ constexpr int64_t CFG_RUN_MODE_SIM = 1;
 constexpr const char* READY_ON_HOST_TENSORS = "ready_on_host_tensors";
 constexpr const char* DEVICE_SCHED_PARALLELISM = "device_sched_parallelism";
 constexpr const char* LAUNCH_SCHED_AICPU_NUM = "launch_sched_aicpu_num";
+constexpr const char* CTRL_FLOW_CACHE_BUDGET = "ctrl_flow_cache_budget";
 
 // generic
 constexpr const char* GENERIC_PREFIX = "generic.";

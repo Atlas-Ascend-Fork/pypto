@@ -265,6 +265,9 @@ uint8_t* KernelBinary::BuildControlFlowCache(std::vector<DeviceTensorData>& inpu
     }
 
     uint8_t* devCache = DeviceLauncher::CopyControlFlowCache(ctrlCache);
+    if (devCache == nullptr) {
+        return nullptr; // 部署失败：不发布表项，调用方按无 cache 语义继续
+    }
     COMPILER_LOGD("control flow cache: %p", devCache);
     // Host mirror paired with device cache; Find binds it to activeHostCtrlFlowCache_.
     CtrlFlowCacheBlob* hostSlot = nullptr;
@@ -488,6 +491,28 @@ void KernelBinary::FreeAndClearValueDependCache()
     }
     valueDependCache_.hostCache.clear();
     valueDependCache_.hash = 0;
+}
+
+uint64_t KernelBinary::GetCtrlFlowCacheDeviceBytes() const
+{
+    // devCache 分配 = usedCacheSize × ring 槽数（见 DeviceLauncher::CopyControlFlowCache），
+    // host mirror 大小即 usedCacheSize；按容器现值派生，无需额外记账。
+    // 只计入 devCache 非空的条目（完成设备分配），与 value-depend 槽判空口径一致。
+    uint64_t bytes = 0;
+    for (auto& cache : originShapeCaches) {
+        if (cache.devCache != nullptr) {
+            bytes += static_cast<uint64_t>(cache.hostCache.size()) * DEFAULT_RUNTIME_DATA_RING_BUFFER_COUNT;
+        }
+    }
+    for (auto& cache : inferShapeCaches) {
+        if (cache.devCache != nullptr) {
+            bytes += static_cast<uint64_t>(cache.hostCache.size()) * DEFAULT_RUNTIME_DATA_RING_BUFFER_COUNT;
+        }
+    }
+    if (valueDependCache_.devCache != nullptr) {
+        bytes += static_cast<uint64_t>(valueDependCache_.hostCache.size()) * DEFAULT_RUNTIME_DATA_RING_BUFFER_COUNT;
+    }
+    return bytes;
 }
 
 void KernelBinary::BindValueDependActiveHost()

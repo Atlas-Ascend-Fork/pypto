@@ -30,6 +30,7 @@ Sets the **experimental runtime configuration**. It converts the parameters that
 ```python
 set_runtime_options(
     *,
+    ctrl_flow_cache_budget: Optional[int] = None,
     stitch_function_num_per_pool: Optional[list[int]] = None,
 )
 ```
@@ -38,6 +39,7 @@ set_runtime_options(
 
 | Parameter| Input/Output| Description|
 |--------|-----------|------|
+| ctrl_flow_cache_budget | Input| Meaning: The per-kernel device memory budget (in bytes) for the ctrl flow cache. In dynamic-shape scenarios, each distinct shape creates a device-side cache entry. Once the budget is reached, no new caches are created, and new shapes run in cache-less mode.<br> Configuration method: `-1` means no limit; any value `>= 0` is the budget in bytes; `0` rejects all cache creation.<br> Type: int<br> Value range: -1 or >= 0<br> Default: 536870912 (512MB)<br> Affected pass scope: NA|
 | stitch_function_num_per_pool | Input| Meaning: Controls the capacity of the three sub-memory pools in the workspace, in the format `[root_inner, assemble_outcast, exclusive_outcast]`. The configured size determines the maximum number of loop iterations that can be built by Stitch in each memory pool.<br> Description: The reserved capacity is finely controlled based on the actual usage of each sub-memory pool during operator execution. This configuration can be used to reduce the memory usage while meeting the target performance, or improve the performance when the memory is preferentially used.<br> Configuration method: `[0, 0, 0]` indicates that this option is disabled. If any element is not 0, this option is enabled. Once enabled, if the value of a dimension is 0, it indicates that no capacity is reserved for the sub-memory pool. If the operator has an intermediate tensor of the type corresponding to the memory pool, the compilation will fail due to insufficient capacity. In this case, you need to set the dimension to at least 1. The value 0 can be set only when the operator does not have a tensor of this type. For details about the meanings of the three sub-memory pools and the corresponding tensor types, see [Example 1](#stitch_function_num_per_pool_detail).<br> Scenarios:<br> (1) When parallelism already meets expectations and fine-grained memory control is required to reduce memory usage while maintaining performance: You can use `stitch_function_max_num` to tune parallelism to the target performance, and then reduce the size of the three sub-memory pools separately based on the recommended values to reduce the memory usage.<br> (2) In the scenario where the memory is preferentially used, fine-grained memory control is required to improve the performance: You can use `max_workspace_kb` to control the total memory, and then finely control the size of the sub-memory pool that limits the number of loop iterations built by Stitch to improve the performance.<br> For detailed tuning steps, see [Tuning Method](#workspace_tuning_method).<br> Type: list of int. Three elements are fixed.<br> Value range: 0 to 1024 for each element<br> Default value: `[0, 0, 0]`<br> Affected Pass scope: N/A|
 
 ## Return Value
@@ -46,13 +48,20 @@ void: The Set method does not return any value. The setting takes effect immedia
 
 ## Constraints
 
-- Type safety: The value must be a list or tuple with three elements, and the elements must be integers in `[0, 1024]`. Boolean values are not allowed.
+- Type safety: `ctrl_flow_cache_budget` must be an int (bool not allowed), with a value of -1 or >= 0; `stitch_function_num_per_pool` must be a list or tuple with three elements, and the elements must be integers in `[0, 1024]`. Boolean values are not allowed.
 - Scope: Do not set this parameter in `pypto.loop` or kernel.
 - Relative relationship between configuration items: `stitch_function_max_num` is used when the memory usage is not considered and only the tuning performance is considered. `max_workspace_kb` is used when the memory is compressed based on the total memory size when the memory is limited, which may reduce parallelism. Fine-grained configuration is used after the preceding two items. It is configured separately for the three sub-memory pools. Once enabled, both `stitch_function_max_num` and `max_workspace_kb` become invalid.
 
 ## Examples
 
 ```python
+# Set the ctrl flow cache budget to 256MB
+pypto.experimental.set_runtime_options(ctrl_flow_cache_budget=256 * 1024 * 1024)
+
+# Disable the ctrl flow cache budget (no limit)
+pypto.experimental.set_runtime_options(ctrl_flow_cache_budget=-1)
+
+# Set the workspace sub-memory pools
 pypto.experimental.set_runtime_options(stitch_function_num_per_pool=[64, 1, 1])
 ```
 

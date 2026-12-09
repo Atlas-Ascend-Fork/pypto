@@ -404,7 +404,7 @@ uint8_t* DeviceLauncher::CopyControlFlowCache(DevControlFlowCache* ctrlCache)
 
     int ret = RuntimeMalloc((void**)&devCache, cacheSize * bufNum, RT_MEMORY_HBM, PYPTO);
     if (devCache == nullptr) {
-        MACHINE_LOGE(RtErr::RT_MALLOC_FAILED, "control flow cache malloc failed");
+        MACHINE_LOGW("control flow cache malloc failed, fallback to run without cache");
         return nullptr;
     }
     // 维测：device 侧 blob 基址对齐。RuntimeMalloc(HBM) 实测 512B 对齐，但无文档契约；
@@ -422,7 +422,7 @@ uint8_t* DeviceLauncher::CopyControlFlowCache(DevControlFlowCache* ctrlCache)
         ret = static_cast<int>(RuntimeMemcpyDirect(devCache + i * cacheSize, cacheSize, ctrlCache, cacheSize,
                                                    RtMemcpyKind::HOST_TO_DEVICE));
         if (ret != 0) {
-            MACHINE_LOGE(RtErr::RT_MEMCPY_FAILED, "control flow cache memcpy failed, ret: %d", ret);
+            MACHINE_LOGW("control flow cache memcpy failed, ret: %d, fallback to run without cache", ret);
             RuntimeFree(devCache);
             return nullptr;
         }

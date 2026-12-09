@@ -35,7 +35,8 @@
         "valid_shape_optimize": 0,
         "ready_on_host_tensors": [],
         "device_sched_parallelism": 1,
-        "launch_sched_aicpu_num": 7
+        "launch_sched_aicpu_num": 7,
+        "ctrl_flow_cache_budget": 536870912
     },
     "host": {
         "compile_stage": 0,

@@ -76,6 +76,8 @@ public:
     uint8_t* GetValueDependDevCache() const { return valueDependCache_.devCache; }
     void FreeAndClearValueDependCache();
     void BindValueDependActiveHost();
+    /* 设备侧 ctrl cache 总字节（shape 桶 + value-depend 槽），从 host mirror 派生，供预算准入查询 */
+    uint64_t GetCtrlFlowCacheDeviceBytes() const;
     uint64_t GetMaxDynamicAssembleOutcastMem() const;
     uint64_t GetMaxDynamicCellMatchTableMem() const;
     uint64_t GetRuntimeDynamicCellMatchAddr() const;
