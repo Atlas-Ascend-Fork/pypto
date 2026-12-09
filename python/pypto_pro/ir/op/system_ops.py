@@ -62,8 +62,15 @@ MAX_MUTEX_ID = 31  # tile mutex ids
 MAX_AIC_ICACHE_PRELOAD_LEN = 15
 MAX_AIV_ICACHE_PRELOAD_LEN = 7
 
-# 3510/9201 intra-core flag paths are execution-side specific. The maps are
-# directional: each key is set_pipe and its value contains valid wait_pipe values.
+# A5 (3510) / A6 (9201) intra-core flag paths are execution-side specific. The
+# maps are directional: each key is set_pipe and its value contains valid
+# wait_pipe values.
+#
+# A6 (9201) shares the CVMix intra-core pipe topology with A5 (3510); the only
+# architecture difference is the AIV core count (1 on 9201 vs 2 on 3510), which
+# does not change the legal set->wait pipe pairs. The tables are therefore kept
+# arch-keyed (and currently identical) so any future per-arch divergence stays
+# explicit instead of silently reusing the A5 table.
 _3510_AIC_SYNC_WAIT_PIPES = {
     PipeType.MTE1: (PipeType.MTE2, PipeType.M, PipeType.MTE3, PipeType.FIX),
     PipeType.MTE2: (
@@ -91,6 +98,28 @@ _3510_AIV_SYNC_WAIT_PIPES = {
     PipeType.V: (PipeType.MTE2, PipeType.MTE3, PipeType.S),
     PipeType.S: (PipeType.V, PipeType.MTE2, PipeType.MTE3),
 }
+
+# A6 (9201) sync pipe tables. Same CVMix topology as A5 today, so the A6 names
+# alias the A5 table objects instead of duplicating the literals: this keeps the
+# arch-keyed extension point for a future A6 divergence, while making an
+# accidental one-sided edit impossible until the alias is deliberately split.
+_9201_AIC_SYNC_WAIT_PIPES = _3510_AIC_SYNC_WAIT_PIPES
+_9201_AIV_SYNC_WAIT_PIPES = _3510_AIV_SYNC_WAIT_PIPES
+
+
+def _sync_wait_pipes(is_cube: bool) -> dict[PipeType, tuple[PipeType, ...]]:
+    """Return the arch-specific ``set_pipe -> valid wait_pipe`` table.
+
+    The target arch is taken from ``PYPTOPRO_JIT_ARCH`` (exported by ``pl.jit``
+    before kernel parsing) via ``get_current_arch``; when unset that helper
+    defaults to A5 (3510). A6 (9201) selects the ``_9201_*`` tables.
+    """
+    from pypto_pro.runtime.jit import get_current_arch
+    from pypto_pro.runtime.platform import NpuArch
+
+    if get_current_arch() == NpuArch.DAV_9201:
+        return _9201_AIC_SYNC_WAIT_PIPES if is_cube else _9201_AIV_SYNC_WAIT_PIPES
+    return _3510_AIC_SYNC_WAIT_PIPES if is_cube else _3510_AIV_SYNC_WAIT_PIPES
 
 
 def _validate_integer_id(value: Expr, span: Span, *, name: str, max_id: int) -> int | None:
@@ -133,7 +162,7 @@ def _validate_sync_pipes(
         raise InvalidOperation(f"set_pipe and wait_pipe must differ, got {set_pipe}")
 
     is_cube = target == _ir_core.SectionKind.Cube
-    sync_wait_pipes = _3510_AIC_SYNC_WAIT_PIPES if is_cube else _3510_AIV_SYNC_WAIT_PIPES
+    sync_wait_pipes = _sync_wait_pipes(is_cube)
     supported_wait_pipes = sync_wait_pipes.get(set_pipe, ())
     side = " on AIC" if is_cube else " on AIV"
 

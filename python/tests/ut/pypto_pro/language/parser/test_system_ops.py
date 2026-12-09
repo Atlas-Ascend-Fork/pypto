@@ -312,7 +312,9 @@ def test_sync_rejects_all_wait_pipe_in_parser():
 
 
 @pytest.mark.parametrize("arch", ["3510", "9201"])
-def test_sync_rejects_aic_only_path_in_vector_section(arch):
+def test_sync_rejects_aic_only_path_in_vector_section(monkeypatch, arch):
+    monkeypatch.setenv("PYPTOPRO_JIT_ARCH", arch)
+
     @pl.jit(arch=arch, auto_mutex=False)
     def func(_jit_entry: pl.DT_INT64):
         with pl.section_vector():
@@ -346,7 +348,9 @@ def test_icache_preload_rejects_non_integer_length():
 
 
 @pytest.mark.parametrize("arch", ["3510", "9201"])
-def test_sync_rejects_aiv_only_path_in_cube_section(arch):
+def test_sync_rejects_aiv_only_path_in_cube_section(monkeypatch, arch):
+    monkeypatch.setenv("PYPTOPRO_JIT_ARCH", arch)
+
     @pl.jit(arch=arch, auto_mutex=False)
     def func(_jit_entry: pl.DT_INT64):
         with pl.section_cube():
@@ -361,7 +365,9 @@ def test_sync_rejects_aiv_only_path_in_cube_section(arch):
 
 
 @pytest.mark.parametrize("arch", ["3510", "9201"])
-def test_sync_rejects_unsupported_aic_pipe_path(arch):
+def test_sync_rejects_unsupported_aic_pipe_path(monkeypatch, arch):
+    monkeypatch.setenv("PYPTOPRO_JIT_ARCH", arch)
+
     @pl.jit(arch=arch, auto_mutex=False)
     def func(_jit_entry: pl.DT_INT64):
         with pl.section_cube():
@@ -373,6 +379,104 @@ def test_sync_rejects_unsupported_aic_pipe_path(arch):
 
     with pytest.raises(NotSupported, match="unsupported synchronization path on AIC"):
         func.to_kernel_def().parse_target_program(ir.SectionKind.Cube)
+
+
+# ---------------------------------------------------------------------------
+# A6 (9201) sync pipe tables
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("arch", ["9201"])
+def test_sync_accepts_valid_a6_pipe_paths(monkeypatch, arch):
+    """A6 (9201) accepts its valid AIC / AIV set->wait pipe pairs."""
+    monkeypatch.setenv("PYPTOPRO_JIT_ARCH", arch)
+
+    @pl.jit(arch=arch, auto_mutex=False)
+    def aic_func(_jit_entry: pl.DT_INT64):
+        with pl.section_cube():
+            pl.system.sync_src(
+                set_pipe=pl.PipeType.MTE1,
+                wait_pipe=pl.PipeType.M,
+                event_id=0,
+            )
+            pl.system.sync_dst(
+                set_pipe=pl.PipeType.MTE3,
+                wait_pipe=pl.PipeType.S,
+                event_id=1,
+            )
+
+    aic_func.to_kernel_def().parse_target_program(ir.SectionKind.Cube)
+
+    @pl.jit(arch=arch, auto_mutex=False)
+    def aiv_func(_jit_entry: pl.DT_INT64):
+        with pl.section_vector():
+            pl.system.sync_src(
+                set_pipe=pl.PipeType.MTE2,
+                wait_pipe=pl.PipeType.V,
+                event_id=0,
+            )
+            pl.system.sync_dst(
+                set_pipe=pl.PipeType.V,
+                wait_pipe=pl.PipeType.S,
+                event_id=1,
+            )
+
+    aiv_func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+
+
+def test_a6_sync_pipe_tables_alias_a5():
+    """A6 shares the A5 topology by aliasing the same table objects until a
+    deliberate A5/A6 divergence splits them; a silent one-sided edit is impossible."""
+    assert system_ops._9201_AIC_SYNC_WAIT_PIPES is system_ops._3510_AIC_SYNC_WAIT_PIPES
+    assert system_ops._9201_AIV_SYNC_WAIT_PIPES is system_ops._3510_AIV_SYNC_WAIT_PIPES
+
+
+@pytest.mark.parametrize("arch,accepted", [("3510", True), ("9201", False)])
+def test_sync_selects_arch_specific_aic_table(monkeypatch, arch, accepted):
+    """The AIC validator selects the sync table keyed by the current arch."""
+    monkeypatch.setenv("PYPTOPRO_JIT_ARCH", arch)
+    monkeypatch.setattr(system_ops, "_3510_AIC_SYNC_WAIT_PIPES", {pl.PipeType.MTE1: (pl.PipeType.M,)})
+    monkeypatch.setattr(system_ops, "_9201_AIC_SYNC_WAIT_PIPES", {pl.PipeType.MTE1: ()})
+
+    @pl.jit(arch=arch, auto_mutex=False)
+    def func(_jit_entry: pl.DT_INT64):
+        with pl.section_cube():
+            pl.system.sync_src(
+                set_pipe=pl.PipeType.MTE1,
+                wait_pipe=pl.PipeType.M,
+                event_id=0,
+            )
+
+    kernel_def = func.to_kernel_def()
+    if accepted:
+        kernel_def.parse_target_program(ir.SectionKind.Cube)
+    else:
+        with pytest.raises(NotSupported, match="unsupported synchronization path on AIC"):
+            kernel_def.parse_target_program(ir.SectionKind.Cube)
+
+
+@pytest.mark.parametrize("arch,accepted", [("3510", True), ("9201", False)])
+def test_sync_selects_arch_specific_aiv_table(monkeypatch, arch, accepted):
+    """The AIV validator selects the sync table keyed by the current arch."""
+    monkeypatch.setenv("PYPTOPRO_JIT_ARCH", arch)
+    monkeypatch.setattr(system_ops, "_3510_AIV_SYNC_WAIT_PIPES", {pl.PipeType.MTE2: (pl.PipeType.V,)})
+    monkeypatch.setattr(system_ops, "_9201_AIV_SYNC_WAIT_PIPES", {pl.PipeType.MTE2: ()})
+
+    @pl.jit(arch=arch, auto_mutex=False)
+    def func(_jit_entry: pl.DT_INT64):
+        with pl.section_vector():
+            pl.system.sync_src(
+                set_pipe=pl.PipeType.MTE2,
+                wait_pipe=pl.PipeType.V,
+                event_id=0,
+            )
+
+    kernel_def = func.to_kernel_def()
+    if accepted:
+        kernel_def.parse_target_program(ir.SectionKind.Vector)
+    else:
+        with pytest.raises(NotSupported, match="unsupported synchronization path on AIV"):
+            kernel_def.parse_target_program(ir.SectionKind.Vector)
 
 
 @pytest.mark.parametrize("builder", [system_ops.mutex_lock, system_ops.mutex_unlock])
