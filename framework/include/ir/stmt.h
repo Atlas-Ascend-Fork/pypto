@@ -188,14 +188,18 @@ public:
      * \param stmts List of statements
      * \param span Source location
      */
-    SeqStmts(std::vector<StmtPtr> stmts, Span span) : Stmt(std::move(span)), stmts_(std::move(stmts)) {}
+    SeqStmts(std::vector<StmtPtr> stmts, Span span, std::vector<std::pair<std::string, std::any>> attrs = {})
+        : Stmt(std::move(span), std::move(attrs)), stmts_(std::move(stmts))
+    {}
 
     /**
      * \brief Create a sequence of statements with no statements
      *
      * \param span Source location
      */
-    SeqStmts(Span span) : Stmt(std::move(span)) {}
+    SeqStmts(Span span, std::vector<std::pair<std::string, std::any>> attrs = {})
+        : Stmt(std::move(span), std::move(attrs))
+    {}
 
     [[nodiscard]] ObjectKind GetKind() const override { return ObjectKind::SeqStmts; }
     [[nodiscard]] std::string TypeName() const override { return "SeqStmts"; }
@@ -755,8 +759,9 @@ public:
     std::string opcode_;
     std::vector<ExprPtr> args_;
 
-    ScalarOpStmt(VarPtr result, VarPtr resultToken, std::string opcode, std::vector<ExprPtr> args, Span span)
-        : Stmt(std::move(span)),
+    ScalarOpStmt(VarPtr result, VarPtr resultToken, std::string opcode, std::vector<ExprPtr> args, Span span,
+                 std::vector<std::pair<std::string, std::any>> attrs = {})
+        : Stmt(std::move(span), std::move(attrs)),
           result_(std::move(result)),
           result_token_(std::move(resultToken)),
           opcode_(std::move(opcode)),

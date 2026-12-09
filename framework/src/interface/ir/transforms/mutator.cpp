@@ -208,7 +208,8 @@ std::pair<std::vector<IterArgPtr>, bool> IRMutator::VisitIterArgList(const std::
     for (size_t i = 0; i < iterArgs.size(); ++i) {
         auto newInit = ExprFunctor<ExprPtr>::VisitExpr(iterArgs[i]->initValue_);
         if (newInit.get() != iterArgs[i]->initValue_.get()) {
-            out.push_back(std::make_shared<const IterArg>(iterArgs[i]->iterVar_, std::move(newInit)));
+            out.push_back(
+                std::make_shared<const IterArg>(iterArgs[i]->iterVar_, std::move(newInit), iterArgs[i]->attrs_));
             changed = true;
         } else {
             out.push_back(iterArgs[i]);
@@ -353,7 +354,8 @@ StmtPtr IRMutator::VisitStmt_(const AssignStmtPtr& op)
     auto [newTargets, targetsChanged] = VisitVarList(op->targets_);
     auto newValue = ExprFunctor<ExprPtr>::VisitExpr(op->value_);
     if (targetsChanged || newValue.get() != op->value_.get()) {
-        return std::make_shared<const AssignStmt>(std::move(newTargets), std::move(newValue), op->span_);
+        return std::make_shared<const AssignStmt>(std::move(newTargets), std::move(newValue), op->span_,
+                                                  op->StmtAttrsGet());
     }
     return op;
 }
@@ -389,10 +391,10 @@ StmtPtr IRMutator::VisitStmt_(const IfStmtPtr& op)
     if (changed) {
         if (newElseBody.has_value()) {
             return std::make_shared<const IfStmt>(std::move(newCondition), std::move(newThenBody), *newElseBody,
-                                                  std::move(newReturnVars), op->span_);
+                                                  std::move(newReturnVars), op->span_, op->StmtAttrsGet());
         } else {
             return std::make_shared<const IfStmt>(std::move(newCondition), std::move(newThenBody), std::nullopt,
-                                                  std::move(newReturnVars), op->span_);
+                                                  std::move(newReturnVars), op->span_, op->StmtAttrsGet());
         }
     }
     return op;
@@ -402,7 +404,7 @@ StmtPtr IRMutator::VisitStmt_(const YieldStmtPtr& op)
 {
     auto [newValue, changed] = VisitExprList(op->value_);
     if (changed) {
-        return std::make_shared<const YieldStmt>(std::move(newValue), op->span_);
+        return std::make_shared<const YieldStmt>(std::move(newValue), op->span_, op->StmtAttrsGet());
     }
     return op;
 }
@@ -411,7 +413,7 @@ StmtPtr IRMutator::VisitStmt_(const ReturnStmtPtr& op)
 {
     auto [newValue, changed] = VisitExprList(op->value_);
     if (changed) {
-        return std::make_shared<const ReturnStmt>(std::move(newValue), op->span_);
+        return std::make_shared<const ReturnStmt>(std::move(newValue), op->span_, op->StmtAttrsGet());
     }
     return op;
 }
@@ -476,7 +478,7 @@ StmtPtr IRMutator::VisitStmt_(const WhileStmtPtr& op)
     changed = changed || returnChanged;
     if (changed) {
         return std::make_shared<const WhileStmt>(std::move(newCondition), std::move(newIterArgs), std::move(newBody),
-                                                 std::move(newReturns), op->span_);
+                                                 std::move(newReturns), op->span_, op->StmtAttrsGet());
     }
     return op;
 }
@@ -494,6 +496,9 @@ StmtPtr IRMutator::VisitStmt_(const SeqStmtsPtr& op)
     }
 
     if (changed) {
+        if (!op->StmtAttrsGet().empty()) {
+            return std::make_shared<const SeqStmts>(std::move(newStmts), op->span_, op->StmtAttrsGet());
+        }
         return SeqStmts::Flatten(std::move(newStmts), op->span_);
     }
     return op;
@@ -504,7 +509,7 @@ StmtPtr IRMutator::VisitStmt_(const SectionStmtPtr& op)
     INTERNAL_CHECK_SPAN(op->body_, op->span_) << "SectionStmt has null body";
     auto newBody = StmtFunctor<StmtPtr>::VisitStmt(op->body_);
     if (newBody.get() != op->body_.get()) {
-        return std::make_shared<const SectionStmt>(op->sectionKind_, std::move(newBody), op->span_);
+        return std::make_shared<const SectionStmt>(op->sectionKind_, std::move(newBody), op->span_, op->StmtAttrsGet());
     }
     return op;
 }
@@ -513,7 +518,7 @@ StmtPtr IRMutator::VisitStmt_(const BreakStmtPtr& op)
 {
     auto [newValues, changed] = VisitExprList(op->value_);
     if (changed) {
-        return std::make_shared<const BreakStmt>(std::move(newValues), op->span_);
+        return std::make_shared<const BreakStmt>(std::move(newValues), op->span_, op->StmtAttrsGet());
     }
     return op;
 }
@@ -522,7 +527,7 @@ StmtPtr IRMutator::VisitStmt_(const ContinueStmtPtr& op)
 {
     auto [newValues, changed] = VisitExprList(op->value_);
     if (changed) {
-        return std::make_shared<const ContinueStmt>(std::move(newValues), op->span_);
+        return std::make_shared<const ContinueStmt>(std::move(newValues), op->span_, op->StmtAttrsGet());
     }
     return op;
 }
@@ -541,7 +546,7 @@ StmtPtr IRMutator::VisitStmt_(const ScalarOpStmtPtr& op)
     changed = changed || argsChanged;
     if (changed) {
         return std::make_shared<const ScalarOpStmt>(std::move(newResult), std::move(newToken), std::move(op->opcode_),
-                                                    std::move(newArgs), op->span_);
+                                                    std::move(newArgs), op->span_, op->StmtAttrsGet());
     }
     return op;
 }
