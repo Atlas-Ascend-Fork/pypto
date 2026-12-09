@@ -3756,3 +3756,159 @@ def test_row_sum_rejects_col_only_dtypes(dtype):
 
     with pytest.raises(InvalidType, match="row_sum: unsupported dtype"):
         reduction_ops._ir_row_sum(None, out, src, tmp, span=span)
+
+
+# ---------------------------------------------------------------------------
+# A6 (9201) layout x dtype combo tables
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("arch", ["9201"])
+@pytest.mark.parametrize(
+    ("src_dtype", "dst_dtype", "with_scale"),
+    [
+        pytest.param(pl.DT_FP32, pl.DT_FP32, False, id="fp32_to_fp32"),
+        pytest.param(pl.DT_FP32, pl.DT_FP16, False, id="fp32_to_fp16"),
+        pytest.param(pl.DT_FP32, pl.DT_BF16, False, id="fp32_to_bf16"),
+        pytest.param(pl.DT_INT32, pl.DT_INT32, False, id="int32_to_int32"),
+        pytest.param(pl.DT_FP32, pl.DT_INT8, True, id="fp32_to_int8_quant"),
+        pytest.param(pl.DT_INT32, pl.DT_INT8, True, id="int32_to_int8_quant"),
+    ],
+)
+def test_acc_to_mat_move_accepts_supported_dtype_matrix_a6(monkeypatch, arch, src_dtype, dst_dtype, with_scale):
+    """A6 (9201) accepts the same Acc->Mat dtype matrix as A5."""
+    monkeypatch.setenv("PYPTOPRO_JIT_ARCH", arch)
+
+    @pl.jit(auto_mutex=False)
+    def main(_jit_entry: pl.DT_INT64):
+        src_type = pl.TileType(shape=[32, 32], dtype=src_dtype, target_memory=pl.MemorySpace.Acc, layout=pl.NZ)
+        dst_type = pl.TileType(shape=[32, 32], dtype=dst_dtype, target_memory=pl.MemorySpace.Mat, layout=pl.NZ)
+        src = pl.make_tile(src_type, addr=0x0000)
+        dst = pl.make_tile(dst_type, addr=0x4000)
+        if with_scale:
+            pl.move(dst, src, scale=0.5)
+        else:
+            pl.move(dst, src)
+
+    program, _ = main.to_kernel_def().parse_target_program(ir.SectionKind.Cube)
+    assert "block.move" in _program_ir(program.get_function(main.__name__))
+
+
+@pytest.mark.parametrize("arch", ["9201"])
+@pytest.mark.parametrize(
+    "src_layout,dst_layout",
+    [
+        (pl.NZ, pl.ND),
+        (pl.ND, pl.DN),
+        (pl.DN, pl.ND),
+        (pl.DN, pl.DN),
+        (pl.DN, pl.NZ),
+    ],
+)
+def test_vec_to_vec_move_rejects_unsupported_layout_conversion_a6(monkeypatch, arch, src_layout, dst_layout):
+    """A6 (9201) rejects the same unsupported Vec->Vec layout conversions as A5."""
+    monkeypatch.setenv("PYPTOPRO_JIT_ARCH", arch)
+    with pytest.raises(InvalidType, match="move: unsupported layout/dtype combination"):
+
+        @pl.jit(auto_mutex=False)
+        def main(_jit_entry: pl.DT_INT64):
+            src_type = pl.TileType(
+                shape=[32, 32], dtype=pl.DT_FP32, target_memory=pl.MemorySpace.Vec, layout=src_layout
+            )
+            dst_type = pl.TileType(
+                shape=[32, 32], dtype=pl.DT_FP32, target_memory=pl.MemorySpace.Vec, layout=dst_layout
+            )
+            src = pl.make_tile(src_type, addr=0x0000)
+            dst = pl.make_tile(dst_type, addr=0x2000)
+            pl.move(dst, src)
+
+        main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+
+
+@pytest.mark.parametrize("arch,accepted", [("3510", True), ("9201", False)])
+def test_layout_dtype_selects_arch_specific_move_table(monkeypatch, arch, accepted):
+    """The move validator selects the layout/dtype table keyed by the current arch."""
+    monkeypatch.setenv("PYPTOPRO_JIT_ARCH", arch)
+    allow = (
+        ("Acc", "Mat", memory_ops.Layout.NZ, memory_ops.Layout.NZ, memory_ops.DataType.FP32, memory_ops.DataType.FP16),
+    )
+    monkeypatch.setitem(
+        memory_ops._LAYOUT_DTYPE_COMBOS,
+        "move",
+        {
+            memory_ops.NpuArch.DAV_3510: (allow, None),
+            memory_ops.NpuArch.DAV_9201: ((), None),
+        },
+    )
+
+    @pl.jit(auto_mutex=False)
+    def main(_jit_entry: pl.DT_INT64):
+        src_type = pl.TileType(shape=[32, 32], dtype=pl.DT_FP32, target_memory=pl.MemorySpace.Acc, layout=pl.NZ)
+        dst_type = pl.TileType(shape=[32, 32], dtype=pl.DT_FP16, target_memory=pl.MemorySpace.Mat, layout=pl.NZ)
+        src = pl.make_tile(src_type, addr=0x0000)
+        dst = pl.make_tile(dst_type, addr=0x4000)
+        pl.move(dst, src)
+
+    kernel_def = main.to_kernel_def()
+    if accepted:
+        kernel_def.parse_target_program(ir.SectionKind.Cube)
+    else:
+        with pytest.raises(InvalidType, match="move: unsupported layout/dtype combination"):
+            kernel_def.parse_target_program(ir.SectionKind.Cube)
+
+
+@pytest.mark.parametrize("arch,accepted", [("3510", True), ("9201", False)])
+def test_layout_dtype_selects_arch_specific_load_table(monkeypatch, arch, accepted):
+    """The load validator selects the layout/dtype table keyed by the current arch."""
+    monkeypatch.setenv("PYPTOPRO_JIT_ARCH", arch)
+    allow = (
+        ("GM", "Vec", memory_ops.Layout.ND, memory_ops.Layout.ND, memory_ops.DataType.FP32, memory_ops.DataType.FP32),
+    )
+    monkeypatch.setitem(
+        memory_ops._LAYOUT_DTYPE_COMBOS,
+        "load",
+        {
+            memory_ops.NpuArch.DAV_3510: (allow, None),
+            memory_ops.NpuArch.DAV_9201: ((), None),
+        },
+    )
+
+    @pl.jit(auto_mutex=False)
+    def main(x: pl.Tensor[[64, 64], pl.DT_FP32]):
+        tile_type = pl.TileType(shape=[32, 32], dtype=pl.DT_FP32, target_memory=pl.MemorySpace.Vec, layout=pl.ND)
+        tile = pl.make_tile(tile_type, addr=0)
+        pl.load(tile, x, [0, 0])
+
+    kernel_def = main.to_kernel_def()
+    if accepted:
+        kernel_def.parse_target_program(ir.SectionKind.Vector)
+    else:
+        with pytest.raises(InvalidType, match="load: unsupported layout/dtype combination"):
+            kernel_def.parse_target_program(ir.SectionKind.Vector)
+
+
+@pytest.mark.parametrize(
+    ("op", "main_table", "quant_table"),
+    [
+        ("load", "_9201_LOAD_COMBOS", None),
+        ("load_tile", "_9201_LOAD_COMBOS", None),
+        ("store", "_9201_STORE_COMBOS", "_9201_STORE_QUANT_COMBOS"),
+        ("store_tile", "_9201_STORE_COMBOS", "_9201_STORE_QUANT_COMBOS"),
+        ("move", "_9201_MOVE_COMBOS", "_9201_MOVE_QUANT_COMBOS"),
+        ("extract", "_9201_EXTRACT_COMBOS", "_9201_EXTRACT_QUANT_COMBOS"),
+        ("insert", "_9201_INSERT_COMBOS", "_9201_INSERT_QUANT_COMBOS"),
+    ],
+)
+def test_layout_dtype_wiring_has_arch_keyed_tables(op, main_table, quant_table):
+    """Pin the production wiring: every op is keyed by both archs and the A6 entry
+    points at its dedicated ``_9201_*`` table (guards against a dropped key, which
+    ``_check_layout_dtype`` would silently treat as 'no table, allow')."""
+    entry = memory_ops._LAYOUT_DTYPE_COMBOS[op]
+    assert memory_ops.NpuArch.DAV_3510 in entry
+    assert memory_ops.NpuArch.DAV_9201 in entry
+    assert entry[memory_ops.NpuArch.DAV_9201][0] is getattr(memory_ops, main_table)
+    if quant_table is None:
+        assert entry[memory_ops.NpuArch.DAV_9201][1] is None
+    else:
+        assert entry[memory_ops.NpuArch.DAV_9201][1] is getattr(memory_ops, quant_table)
+        assert entry[memory_ops.NpuArch.DAV_3510][1] is not None

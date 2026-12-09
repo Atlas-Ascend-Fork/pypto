@@ -2678,20 +2678,51 @@ _3510_INSERT_QUANT_COMBOS = (
     ("Acc", "Mat", Layout.NZ, Layout.NZ, DataType.INT32, DataType.BF16),
 )
 
+# A6 (9201) layout/dtype combo tables.
+#
+# A6 shares the A5 data-movement layout/dtype support today, so the tables
+# currently alias the ``_3510_*`` tuples. They are kept as separate arch-keyed
+# names so a future per-arch divergence only needs to redefine the relevant
+# ``_9201_*`` table instead of reworking ``_LAYOUT_DTYPE_COMBOS``.
+_9201_LOAD_COMBOS = _3510_LOAD_COMBOS
+_9201_STORE_COMBOS = _3510_STORE_COMBOS
+_9201_STORE_QUANT_COMBOS = _3510_STORE_QUANT_COMBOS
+_9201_MOVE_COMBOS = _3510_MOVE_COMBOS
+_9201_MOVE_QUANT_COMBOS = _3510_MOVE_QUANT_COMBOS
+_9201_EXTRACT_COMBOS = _3510_EXTRACT_COMBOS
+_9201_INSERT_COMBOS = _3510_INSERT_COMBOS
+_9201_INSERT_QUANT_COMBOS = _3510_INSERT_QUANT_COMBOS
+_9201_EXTRACT_QUANT_COMBOS = _3510_INSERT_QUANT_COMBOS
+
 _LAYOUT_DTYPE_COMBOS = {
-    "load": {arch: (_3510_LOAD_COMBOS, None) for arch in (NpuArch.DAV_3510, NpuArch.DAV_9201)},
-    "load_tile": {arch: (_3510_LOAD_COMBOS, None) for arch in (NpuArch.DAV_3510, NpuArch.DAV_9201)},
-    "store": {arch: (_3510_STORE_COMBOS, _3510_STORE_QUANT_COMBOS) for arch in (NpuArch.DAV_3510, NpuArch.DAV_9201)},
+    "load": {
+        NpuArch.DAV_3510: (_3510_LOAD_COMBOS, None),
+        NpuArch.DAV_9201: (_9201_LOAD_COMBOS, None),
+    },
+    "load_tile": {
+        NpuArch.DAV_3510: (_3510_LOAD_COMBOS, None),
+        NpuArch.DAV_9201: (_9201_LOAD_COMBOS, None),
+    },
+    "store": {
+        NpuArch.DAV_3510: (_3510_STORE_COMBOS, _3510_STORE_QUANT_COMBOS),
+        NpuArch.DAV_9201: (_9201_STORE_COMBOS, _9201_STORE_QUANT_COMBOS),
+    },
     "store_tile": {
-        arch: (_3510_STORE_COMBOS, _3510_STORE_QUANT_COMBOS)
-        for arch in (NpuArch.DAV_3510, NpuArch.DAV_9201)
+        NpuArch.DAV_3510: (_3510_STORE_COMBOS, _3510_STORE_QUANT_COMBOS),
+        NpuArch.DAV_9201: (_9201_STORE_COMBOS, _9201_STORE_QUANT_COMBOS),
     },
-    "move": {arch: (_3510_MOVE_COMBOS, _3510_MOVE_QUANT_COMBOS) for arch in (NpuArch.DAV_3510, NpuArch.DAV_9201)},
+    "move": {
+        NpuArch.DAV_3510: (_3510_MOVE_COMBOS, _3510_MOVE_QUANT_COMBOS),
+        NpuArch.DAV_9201: (_9201_MOVE_COMBOS, _9201_MOVE_QUANT_COMBOS),
+    },
     "extract": {
-        arch: (_3510_EXTRACT_COMBOS, _3510_INSERT_QUANT_COMBOS)
-        for arch in (NpuArch.DAV_3510, NpuArch.DAV_9201)
+        NpuArch.DAV_3510: (_3510_EXTRACT_COMBOS, _3510_INSERT_QUANT_COMBOS),
+        NpuArch.DAV_9201: (_9201_EXTRACT_COMBOS, _9201_EXTRACT_QUANT_COMBOS),
     },
-    "insert": {arch: (_3510_INSERT_COMBOS, _3510_INSERT_QUANT_COMBOS) for arch in (NpuArch.DAV_3510, NpuArch.DAV_9201)},
+    "insert": {
+        NpuArch.DAV_3510: (_3510_INSERT_COMBOS, _3510_INSERT_QUANT_COMBOS),
+        NpuArch.DAV_9201: (_9201_INSERT_COMBOS, _9201_INSERT_QUANT_COMBOS),
+    },
 }
 
 
