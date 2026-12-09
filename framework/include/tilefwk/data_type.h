@@ -74,6 +74,8 @@ enum class TileOpFormat {
     TILEOP_NDC1HWC0 = 3,
     TILEOP_FRACTAL_Z = 4,
     TILEOP_FRACTAL_Z_3D = 5,
+    TILEOP_NCHW = 6,
+    TILEOP_NHWC = 7,
     TILEOP_FORMAT_NUM [[maybe_unused]],
 };
 
@@ -397,6 +399,10 @@ inline std::string to_string(npu::tile_fwk::TileOpFormat format)
             return "TILEOP_FRACTAL_Z";
         case npu::tile_fwk::TileOpFormat::TILEOP_FRACTAL_Z_3D:
             return "TILEOP_FRACTAL_Z_3D";
+        case npu::tile_fwk::TileOpFormat::TILEOP_NCHW:
+            return "TILEOP_NCHW";
+        case npu::tile_fwk::TileOpFormat::TILEOP_NHWC:
+            return "TILEOP_NHWC";
         default:
             return "UNKNOWN";
     }

@@ -40,8 +40,32 @@ def test_dtype():
 
 
 def test_tile_op_format():
-    assert str(pypto.TileOpFormat.TILEOP_ND) == "TileOpFormat.TILEOP_ND"
-    assert str(pypto.TileOpFormat.TILEOP_NZ) == "TileOpFormat.TILEOP_NZ"
+    expected_formats = [
+        "TILEOP_ND",
+        "TILEOP_NZ",
+        "TILEOP_NC1HWC0",
+        "TILEOP_NDC1HWC0",
+        "TILEOP_FRACTAL_Z",
+        "TILEOP_FRACTAL_Z_3D",
+        "TILEOP_NCHW",
+        "TILEOP_NHWC",
+        "TILEOP_FORMAT_NUM",
+    ]
+    for format_name in expected_formats:
+        tile_op_format = getattr(pypto.TileOpFormat, format_name)
+        assert str(tile_op_format) == f"TileOpFormat.{format_name}"
+
+
+def test_quant_enums():
+    assert pypto.QuantMode.SCALAR.name == "SCALAR"
+    assert pypto.QuantMode.VECTOR.name == "VECTOR"
+    assert pypto.QuantMode.QUANT_MODE_NONE.name == "QUANT_MODE_NONE"
+    assert pypto.QuantType.REQ8_SFT.name == "REQ8_SFT"
+    assert pypto.QuantType.REQ8_INT.name == "REQ8_INT"
+    assert pypto.QuantType.DEQS16_SFT.name == "DEQS16_SFT"
+    assert pypto.QuantType.DEQF16.name == "DEQF16"
+    assert pypto.QuantType.QF322B8_PRE.name == "QF322B8_PRE"
+    assert pypto.QuantType.QUANT_TYPE_NONE.name == "QUANT_TYPE_NONE"
 
 
 def test_cache_policy():

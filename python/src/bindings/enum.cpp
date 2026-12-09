@@ -70,6 +70,13 @@ void BindEnum(py::module_& m)
     py::enum_<TileOpFormat>(m, "TileOpFormat")
         .value("TILEOP_ND", TileOpFormat::TILEOP_ND)
         .value("TILEOP_NZ", TileOpFormat::TILEOP_NZ)
+        .value("TILEOP_NC1HWC0", TileOpFormat::TILEOP_NC1HWC0)
+        .value("TILEOP_NDC1HWC0", TileOpFormat::TILEOP_NDC1HWC0)
+        .value("TILEOP_FRACTAL_Z", TileOpFormat::TILEOP_FRACTAL_Z)
+        .value("TILEOP_FRACTAL_Z_3D", TileOpFormat::TILEOP_FRACTAL_Z_3D)
+        .value("TILEOP_NCHW", TileOpFormat::TILEOP_NCHW)
+        .value("TILEOP_NHWC", TileOpFormat::TILEOP_NHWC)
+        .value("TILEOP_FORMAT_NUM", TileOpFormat::TILEOP_FORMAT_NUM)
         .export_values();
 
     py::enum_<CachePolicy>(m, "CachePolicy").value("NONE_CACHEABLE", CachePolicy::NONE_CACHEABLE).export_values();
@@ -169,6 +176,21 @@ void BindEnum(py::module_& m)
     py::enum_<Distributed::AtomicType>(m, "AtomicType")
         .value("SET", Distributed::AtomicType::SET)
         .value("ADD", Distributed::AtomicType::ADD)
+        .export_values();
+
+    py::enum_<Matrix::QuantMode>(m, "QuantMode")
+        .value("SCALAR", Matrix::QuantMode::SCALAR)
+        .value("VECTOR", Matrix::QuantMode::VECTOR)
+        .value("QUANT_MODE_NONE", Matrix::QuantMode::QUANT_MODE_NONE)
+        .export_values();
+
+    py::enum_<Matrix::QuantType>(m, "QuantType")
+        .value("REQ8_SFT", Matrix::QuantType::REQ8_SFT)
+        .value("REQ8_INT", Matrix::QuantType::REQ8_INT)
+        .value("DEQS16_SFT", Matrix::QuantType::DEQS16_SFT)
+        .value("DEQF16", Matrix::QuantType::DEQF16)
+        .value("QF322B8_PRE", Matrix::QuantType::QF322B8_PRE)
+        .value("QUANT_TYPE_NONE", Matrix::QuantType::QUANT_TYPE_NONE)
         .export_values();
 }
 } // namespace pypto

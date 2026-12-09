@@ -437,6 +437,10 @@ enum class ReLuType : int64_t { NoReLu = 0, ReLu = 1 };
 
 enum class TransMode : int64_t { CAST_NONE = 0, CAST_RINT = 1, CAST_ROUND = 2 };
 
+enum class QuantMode : int64_t { SCALAR = 0, VECTOR = 1, QUANT_MODE_NONE = 2 };
+
+enum class QuantType : int64_t { REQ8_SFT = 0, REQ8_INT = 1, DEQS16_SFT, DEQF16, QF322B8_PRE, QUANT_TYPE_NONE };
+
 struct MatmulExtendParam {
     Tensor biasTensor{Tensor()};
     Tensor scaleTensor{Tensor()};

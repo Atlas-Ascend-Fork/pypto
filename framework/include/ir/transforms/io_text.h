@@ -695,6 +695,8 @@ static inline const npu::tile_fwk::BiMap<npu::tile_fwk::TileOpFormat>& GetTileOp
         {TileOpFormat::TILEOP_NDC1HWC0, "TILEOP_NDC1HWC0"},
         {TileOpFormat::TILEOP_FRACTAL_Z, "TILEOP_FRACTAL_Z"},
         {TileOpFormat::TILEOP_FRACTAL_Z_3D, "TILEOP_FRACTAL_Z_3D"},
+        {TileOpFormat::TILEOP_NCHW, "TILEOP_NCHW"},
+        {TileOpFormat::TILEOP_NHWC, "TILEOP_NHWC"},
     }};
     return dict;
 }

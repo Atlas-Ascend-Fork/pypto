@@ -35,6 +35,10 @@ PrecisionType = pypto_impl.PrecisionType
 ConvReLuType = pypto_impl.ConvReLuType
 TileL1Info = pypto_impl.TileL1Info
 TileL0Info = pypto_impl.TileL0Info
+ScatterMode = pypto_impl.ScatterMode
+QuantMode = pypto_impl.QuantMode
+QuantType = pypto_impl.QuantType
+
 
 _ENUM_CLASSES = [
     DataType,
