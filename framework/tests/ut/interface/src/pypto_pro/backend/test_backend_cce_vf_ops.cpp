@@ -535,6 +535,7 @@ TEST(BackendCCEVFOpsTest, EmitsPackAndCastIntrinsics)
     auto hf8 = MakeRegVar("hf8", ir::DataType::HF8);
     auto f4e2m1 = MakeRegVar("f4e2m1", ir::DataType::FP4E2M1);
     auto f4e1m2 = MakeRegVar("f4e1m2", ir::DataType::FP4E1M2);
+    auto f8e8m0 = MakeRegVar("f8e8m0", ir::DataType::FP8E8M0);
     auto mask = MakeMaskVar("mask");
 
     ExpectInvoke(codegen, VF_PACK, {"vpack(", "HIGHER"}, {u32},
@@ -568,12 +569,42 @@ TEST(BackendCCEVFOpsTest, EmitsPackAndCastIntrinsics)
                   {"saturate", EnumValue(ir::SaturateMode::ON)},
                   {"dtype", ir::DataType::INT32}},
                  "i32");
-    // FP16→INT32 (wider int): uses ROUND + PART
+    // FP16→INT32 (wider int): uses ROUND + PART (no saturation argument)
     ExpectInvoke(codegen, VF_ASTYPE, {"vcvt(i32, fp16, mask, ROUND_F, PART_ODD, MODE_ZEROING);"}, {fp16, mask},
-                 with_dtype(cast_options, ir::DataType::INT32), "i32");
-    // INT32→FP16 (cross-width): uses ROUND + PART
-    ExpectInvoke(codegen, VF_ASTYPE, {"vcvt(fp16, i32, mask, ROUND_F, PART_ODD, MODE_ZEROING);"}, {i32, mask},
-                 with_dtype(cast_options, ir::DataType::FP16), "fp16");
+                 {{"layout", EnumValue(ir::CastLayout::ONE)},
+                  {"round_mode", EnumValue(ir::VFRoundMode::CAST_FLOOR)},
+                  {"dtype", ir::DataType::INT32}},
+                 "i32");
+    // BF16→INT32 (wider int with saturation): ROUND + SAT + PART + MODE
+    ExpectInvoke(codegen, VF_ASTYPE, {"vcvt(i32, bf16, mask, ROUND_F, RS_ENABLE, PART_ODD, MODE_ZEROING);"},
+                 {bf16, mask}, with_dtype(cast_options, ir::DataType::INT32), "i32");
+    // INT32→FP16 has no vcvt/Cast overload (AscendC rejects the pair) → reject
+    EXPECT_ANY_THROW(Invoke(codegen, VF_ASTYPE, {i32, mask}, with_dtype(cast_options, ir::DataType::FP16), "fp16"));
+    // FP16/BF16→UINT32 has no vcvt/Cast overload (only INT32 dst) → reject
+    EXPECT_ANY_THROW(Invoke(codegen, VF_ASTYPE, {fp16, mask}, {{"dtype", ir::DataType::UINT32}}, "u32"));
+    EXPECT_ANY_THROW(Invoke(codegen, VF_ASTYPE, {bf16, mask}, {{"dtype", ir::DataType::UINT32}}, "u32"));
+    // FP32→INT8/UINT8 has no vcvt/Cast overload (only FP16 sources) → reject
+    EXPECT_ANY_THROW(Invoke(codegen, VF_ASTYPE, {fp32, mask}, {{"dtype", ir::DataType::INT8}}, "i8"));
+    // UINT16/UINT32↔float and FP16→UINT16 have no vcvt/Cast overload → reject
+    EXPECT_ANY_THROW(Invoke(codegen, VF_ASTYPE, {u16, mask}, {{"dtype", ir::DataType::FP16}}, "fp16"));
+    EXPECT_ANY_THROW(Invoke(codegen, VF_ASTYPE, {u16, mask}, {{"dtype", ir::DataType::FP32}}, "fp32"));
+    EXPECT_ANY_THROW(Invoke(codegen, VF_ASTYPE, {u32, mask}, {{"dtype", ir::DataType::FP32}}, "fp32"));
+    EXPECT_ANY_THROW(Invoke(codegen, VF_ASTYPE, {fp32, mask}, {{"dtype", ir::DataType::UINT32}}, "u32"));
+    EXPECT_ANY_THROW(Invoke(codegen, VF_ASTYPE, {fp16, mask}, {{"dtype", ir::DataType::UINT16}}, "u16"));
+    EXPECT_ANY_THROW(Invoke(codegen, VF_ASTYPE, {i8, mask}, {{"dtype", ir::DataType::UINT16}}, "u16"));
+    EXPECT_ANY_THROW(Invoke(codegen, VF_ASTYPE, {i64, mask}, {{"dtype", ir::DataType::UINT32}}, "u32"));
+    // INT64→INT16/INT8 has no two-step sequence → reject instead of no-op
+    EXPECT_ANY_THROW(Invoke(codegen, VF_ASTYPE, {i64, mask}, {{"dtype", ir::DataType::INT16}}, "i16"));
+    EXPECT_ANY_THROW(Invoke(codegen, VF_ASTYPE, {i64, mask}, {{"dtype", ir::DataType::INT8}}, "i8"));
+    // Only S32→S64 may widen to int64; other int sources have no f16→s64 overload
+    EXPECT_ANY_THROW(Invoke(codegen, VF_ASTYPE, {i16, mask}, {{"dtype", ir::DataType::INT64}}, "i64"));
+    EXPECT_ANY_THROW(Invoke(codegen, VF_ASTYPE, {u32, mask}, {{"dtype", ir::DataType::INT64}}, "i64"));
+    // FP16→INT32 does not take a saturation argument (doc: UNKNOWN) → reject
+    EXPECT_ANY_THROW(Invoke(codegen, VF_ASTYPE, {fp16, mask},
+                            {{"layout", EnumValue(ir::CastLayout::ZERO)},
+                             {"saturate", EnumValue(ir::SaturateMode::ON)},
+                             {"dtype", ir::DataType::INT32}},
+                            "i32"));
     // INT32→INT16 (int narrowing): no round_mode, uses RS + PART
     ExpectInvoke(codegen, VF_ASTYPE, {"vcvt(i16, i32, mask, RS_ENABLE, PART_ODD, MODE_ZEROING);"}, {i32, mask},
                  {{"layout", EnumValue(ir::CastLayout::ONE)},
@@ -585,25 +616,27 @@ TEST(BackendCCEVFOpsTest, EmitsPackAndCastIntrinsics)
                  {{"layout", EnumValue(ir::CastLayout::ONE)}, {"dtype", ir::DataType::FP16}}, "fp16");
     ExpectInvoke(codegen, VF_ASTYPE, {"vcvt_f162s4(s4, fp16, mask, ROUND_F, RS_ENABLE, PART_P1, MODE_ZEROING);"},
                  {fp16, mask}, with_dtype(cast_options, ir::DataType::INT4), "s4");
-    // INT16→INT4 (two-step: s16→f16→s4, mirroring AscendC Cast)
+    // INT16→INT4: direct vcvt_s162s4 (AscendC Reg::Cast s162s4x2 path)
     // Default layout=ZERO → PART_P0, default saturate=OFF → RS_DISABLE
-    ExpectInvoke(codegen, VF_ASTYPE,
-                 {"vcvt(s4_f16_tmp, i16, mask, ROUND_R, MODE_ZEROING);",
-                  "vcvt_f162s4(s4, s4_f16_tmp, mask, ROUND_R, RS_DISABLE, PART_P0, MODE_ZEROING);"},
-                 {i16, mask}, {{"dtype", ir::DataType::INT4}}, "s4");
-    // int→int two-step through f16 (cross-sign widening, int→INT8 narrowing)
-    // UINT8→INT16: u8→f16 (widening, 5 args) → f16→s16 (same-int, 5 args)
+    ExpectInvoke(codegen, VF_ASTYPE, {"vcvt_s162s4(s4, i16, mask, RS_DISABLE, PART_P0, MODE_ZEROING);"}, {i16, mask},
+                 {{"dtype", ir::DataType::INT4}}, "s4");
+    // UINT8→INT16: two-step u8→f16→s16
     ExpectInvoke(codegen, VF_ASTYPE,
                  {"vcvt(i16_f16_tmp, u8, mask, PART_EVEN, MODE_ZEROING);",
                   "vcvt(i16, i16_f16_tmp, mask, ROUND_R, RS_DISABLE, MODE_ZEROING);"},
                  {u8, mask}, {{"dtype", ir::DataType::INT16}}, "i16");
+    // UINT8→INT32: two-step u8→f16→s32
+    ExpectInvoke(codegen, VF_ASTYPE,
+                 {"vcvt(i32_f16_tmp, u8, mask, PART_EVEN, MODE_ZEROING);",
+                  "vcvt(i32, i32_f16_tmp, mask, ROUND_R, PART_EVEN, MODE_ZEROING);"},
+                 {u8, mask}, {{"dtype", ir::DataType::INT32}}, "i32");
     // INT32→INT8: three-step s32→f32→f16→s8
     ExpectInvoke(codegen, VF_ASTYPE,
                  {"vcvt(i8_f32_tmp, i32, mask, ROUND_R, MODE_ZEROING);",
                   "vcvt(i8_f16_tmp, i8_f32_tmp, mask, ROUND_R, RS_DISABLE, PART_EVEN, MODE_ZEROING);",
                   "vcvt(i8, i8_f16_tmp, mask, ROUND_R, RS_DISABLE, PART_EVEN, MODE_ZEROING);"},
                  {i32, mask}, {{"dtype", ir::DataType::INT8}}, "i8");
-    // UINT16→INT32: u16→u32 widening with dst cast (zero-extend, semantically correct)
+    // UINT16→INT32: u16→u32 widening with dst cast (zero-extend)
     ExpectInvoke(codegen, VF_ASTYPE, {"vcvt((RegTensor<uint32_t> &)i32, u16, mask, PART_EVEN, MODE_ZEROING);"},
                  {u16, mask}, {{"dtype", ir::DataType::INT32}}, "i32");
     // FP8/FP4 low-precision conversions
@@ -627,6 +660,21 @@ TEST(BackendCCEVFOpsTest, EmitsPackAndCastIntrinsics)
                   {"saturate", EnumValue(ir::SaturateMode::ON)},
                   {"dtype", ir::DataType::FP8E4M3FN}},
                  "f8e4m3");
+    // FP32→FP8E4M3FN with saturate=OFF (both OFF/ON are supported by vcvt)
+    ExpectInvoke(codegen, VF_ASTYPE, {"vcvt(f8e4m3_off, fp32, mask, ROUND_R, RS_DISABLE, PART_P1, MODE_ZEROING);"},
+                 {fp32, mask},
+                 {{"layout", EnumValue(ir::CastLayout::ONE)},
+                  {"round_mode", EnumValue(ir::VFRoundMode::CAST_RINT)},
+                  {"saturate", EnumValue(ir::SaturateMode::OFF)},
+                  {"dtype", ir::DataType::FP8E4M3FN}},
+                 "f8e4m3_off");
+    // FP32→FP8E4M3FN without explicit saturate: doc default is OFF (RS_DISABLE)
+    ExpectInvoke(codegen, VF_ASTYPE, {"vcvt(f8e4m3_def, fp32, mask, ROUND_R, RS_DISABLE, PART_P1, MODE_ZEROING);"},
+                 {fp32, mask},
+                 {{"layout", EnumValue(ir::CastLayout::ONE)},
+                  {"round_mode", EnumValue(ir::VFRoundMode::CAST_RINT)},
+                  {"dtype", ir::DataType::FP8E4M3FN}},
+                 "f8e4m3_def");
     // 4x narrowing RND_PP (6-arg): BF16→FP4 → vcvt(dst,src,mask,ROUND,PART_PP,MODE)
     // BF16→FP4: saturate not applicable
     ExpectInvoke(codegen, VF_ASTYPE, {"vcvt(f4e2m1, bf16, mask, ROUND_F, PART_P1, MODE_ZEROING);"}, {bf16, mask},
@@ -643,6 +691,24 @@ TEST(BackendCCEVFOpsTest, EmitsPackAndCastIntrinsics)
                   {"saturate", EnumValue(ir::SaturateMode::ON)},
                   {"dtype", ir::DataType::HF8}},
                  "hf8");
+    // FP16→HF8 with CAST_HYBRID is supported (doc: CAST_ROUND/CAST_HYBRID)
+    ExpectInvoke(codegen, VF_ASTYPE, {"vcvt(hf8, fp16, mask, ROUND_H, RS_ENABLE, PART_ODD, MODE_ZEROING);"},
+                 {fp16, mask},
+                 {{"layout", EnumValue(ir::CastLayout::ONE)},
+                  {"round_mode", EnumValue(ir::VFRoundMode::CAST_HYBRID)},
+                  {"saturate", EnumValue(ir::SaturateMode::ON)},
+                  {"dtype", ir::DataType::HF8}},
+                 "hf8");
+    // FP16→HF8 with CAST_TRUNC is rejected (only CAST_ROUND/CAST_HYBRID)
+    EXPECT_ANY_THROW(Invoke(codegen, VF_ASTYPE, {fp16, mask},
+                            {{"layout", EnumValue(ir::CastLayout::ONE)},
+                             {"round_mode", EnumValue(ir::VFRoundMode::CAST_TRUNC)},
+                             {"dtype", ir::DataType::HF8}},
+                            "hf8"));
+    // FP16→HF8 without explicit round_mode: CAST_RINT is not supported, so the
+    // implementation falls back to CAST_ROUND (ROUND_A)
+    ExpectInvoke(codegen, VF_ASTYPE, {"vcvt(hf8_def, fp16, mask, ROUND_A, RS_DISABLE, PART_EVEN, MODE_ZEROING);"},
+                 {fp16, mask}, {{"dtype", ir::DataType::HF8}}, "hf8_def");
     // FP8E5M2 / FP4E1M2 narrowing casts with dtype
     // FP32→FP8E5M2: round_mode must be CAST_RINT
     ExpectInvoke(codegen, VF_ASTYPE, {"vcvt(f8e5m2, fp32, mask, ROUND_R, RS_ENABLE, PART_P1, MODE_ZEROING);"},
@@ -658,6 +724,27 @@ TEST(BackendCCEVFOpsTest, EmitsPackAndCastIntrinsics)
                   {"round_mode", EnumValue(ir::VFRoundMode::CAST_FLOOR)},
                   {"dtype", ir::DataType::FP4E1M2}},
                  "f4e1m2");
+    // FP8E8M0→BF16: u8→u16 widen + shift + inf/nan fixup (AscendC CastOperator)
+    ExpectInvoke(
+        codegen, VF_ASTYPE,
+        {"RtWrap<uint16_t> bf16_e8m0_tmp;",
+         "vcvt((RegTensor<uint16_t>&)bf16_e8m0_tmp, (RegTensor<uint8_t>&)f8e8m0, mask, PART_EVEN, "
+         "MODE_ZEROING);",
+         "vshls((RegTensor<uint16_t>&)bf16, (RegTensor<uint16_t>&)bf16_e8m0_tmp, (int16_t)7, mask, "
+         "MODE_ZEROING);",
+         "MaskReg bf16_e8m0_nan;", "vcmps_eq(bf16_e8m0_nan, (RegTensor<uint16_t>&)bf16, (uint16_t)0x7f80, mask);",
+         "vdup((RegTensor<uint16_t>&)bf16, (uint16_t)0x7fc0, bf16_e8m0_nan, MODE_MERGING);"},
+        {f8e8m0, mask}, {{"dtype", ir::DataType::BF16}}, "bf16");
+    // BF16→FP8E8M0: shift then saturating u16→u8 vcvt
+    ExpectInvoke(codegen, VF_ASTYPE,
+                 {"RegTensor<uint16_t> f8e8m0_e8m0_tmp = (RegTensor<uint16_t>&)bf16;",
+                  "vshls((RegTensor<uint16_t>&)f8e8m0_e8m0_tmp, (RegTensor<uint16_t>&)f8e8m0_e8m0_tmp, (int16_t)1, "
+                  "mask, MODE_ZEROING);",
+                  "vshrs((RegTensor<uint16_t>&)f8e8m0_e8m0_tmp, (RegTensor<uint16_t>&)f8e8m0_e8m0_tmp, (int16_t)8, "
+                  "mask, MODE_ZEROING);",
+                  "vcvt((RegTensor<uint8_t>&)f8e8m0, (RegTensor<uint16_t>&)f8e8m0_e8m0_tmp, mask, RS_ENABLE, "
+                  "PART_EVEN, MODE_ZEROING);"},
+                 {bf16, mask}, {{"dtype", ir::DataType::FP8E8M0}}, "f8e8m0");
     // layout TWO/THREE → PART_P2/PART_P3 (only for 4x narrowing: FP32→FP8)
     const Kwargs layout_two = {{"layout", EnumValue(ir::CastLayout::TWO)},
                                {"round_mode", EnumValue(ir::VFRoundMode::CAST_RINT)},
@@ -669,6 +756,34 @@ TEST(BackendCCEVFOpsTest, EmitsPackAndCastIntrinsics)
                                  {"saturate", EnumValue(ir::SaturateMode::ON)},
                                  {"dtype", ir::DataType::FP8E4M3FN}};
     ExpectInvoke(codegen, VF_ASTYPE, {"PART_P3"}, {fp32, mask}, layout_three, "f8e4m3");
+
+    // FP32→FP16 (2x float narrowing, 7-arg)
+    ExpectInvoke(codegen, VF_ASTYPE, {"vcvt(f16_out, fp32, mask, ROUND_F, RS_DISABLE, PART_ODD, MODE_ZEROING);"},
+                 {fp32, mask},
+                 {{"layout", EnumValue(ir::CastLayout::ONE)},
+                  {"round_mode", EnumValue(ir::VFRoundMode::CAST_FLOOR)},
+                  {"dtype", ir::DataType::FP16}},
+                 "f16_out");
+    // FP32→BF16 (2x float narrowing, 7-arg): default round RINT, sat OFF
+    ExpectInvoke(codegen, VF_ASTYPE, {"vcvt(bf16_out, fp32, mask, ROUND_R, RS_DISABLE, PART_EVEN, MODE_ZEROING);"},
+                 {fp32, mask}, {{"dtype", ir::DataType::BF16}}, "bf16_out");
+    // FP32→HF8 (4x narrowing, 7-arg): omitted round_mode falls back to CAST_ROUND, sat OFF
+    ExpectInvoke(codegen, VF_ASTYPE, {"vcvt(hf8_out, fp32, mask, ROUND_A, RS_DISABLE, PART_P0, MODE_ZEROING);"},
+                 {fp32, mask}, {{"dtype", ir::DataType::HF8}}, "hf8_out");
+    // FP32→INT64 (cross-width, 7-arg)
+    ExpectInvoke(codegen, VF_ASTYPE, {"vcvt(i64_out, fp32, mask, ROUND_Z, RS_ENABLE, PART_ODD, MODE_ZEROING);"},
+                 {fp32, mask},
+                 {{"layout", EnumValue(ir::CastLayout::ONE)},
+                  {"round_mode", EnumValue(ir::VFRoundMode::CAST_TRUNC)},
+                  {"saturate", EnumValue(ir::SaturateMode::ON)},
+                  {"dtype", ir::DataType::INT64}},
+                 "i64_out");
+    // INT64→FP32 (cross-width, 6-arg)
+    ExpectInvoke(codegen, VF_ASTYPE, {"vcvt(fp32_out, i64, mask, ROUND_R, PART_EVEN, MODE_ZEROING);"}, {i64, mask},
+                 {{"dtype", ir::DataType::FP32}}, "fp32_out");
+    // INT32→INT64 (2x int widening, 5-arg)
+    ExpectInvoke(codegen, VF_ASTYPE, {"vcvt(i64_out, i32, mask, PART_EVEN, MODE_ZEROING);"}, {i32, mask},
+                 {{"dtype", ir::DataType::INT64}}, "i64_out");
 }
 
 // ============================================================================
@@ -803,9 +918,7 @@ TEST(BackendCCEVFOpsTest, RejectsInvalidAstypeSaturateAndLayout)
     auto bf16 = MakeRegVar("bf16", ir::DataType::BF16);
     auto mask = MakeMaskVar("mask", ir::DataType::UINT32);
 
-    // FP32→FP8 widening path with saturate=ON → should reject (not applicable for narrowing)
-    // Actually FP32→FP8 is narrowing RND_SAT_PP, saturate must be ON.
-    // Test the reverse: FP8→FP32 widening with saturate=ON → should reject
+    // FP8→FP32 widening with saturate=ON → should reject (saturate not applicable)
     auto f8_src = MakeRegVar("f8_src", ir::DataType::FP8E4M3FN);
     EXPECT_ANY_THROW(Invoke(codegen, VF_ASTYPE, {f8_src, mask},
                             {{"layout", EnumValue(ir::CastLayout::ZERO)},
@@ -1301,12 +1414,12 @@ TEST(BackendCCEVFOpsTest, EmitsB64LoadStoreAndNewCastPaths)
     ExpectInvoke(codegen, VF_STORE_ALIGN, {"RegTensor<uint32_t>&", "POST_UPDATE"}, {tile64, i64, mask, Int(2)},
                  {{"post_update", true}});
 
-    // INT32→UINT8 (4x int narrowing): vcvt(dst, src, mask, RS, PART_PP, MODE) — 6 args
-    ExpectInvoke(codegen, VF_ASTYPE, {"vcvt(u8, i32, mask, RS_ENABLE, PART_P0, MODE_ZEROING);"}, {i32, mask},
+    // INT32→UINT8 (4x int narrowing); default saturate is OFF
+    ExpectInvoke(codegen, VF_ASTYPE, {"vcvt(u8, i32, mask, RS_DISABLE, PART_P0, MODE_ZEROING);"}, {i32, mask},
                  {{"layout", EnumValue(ir::CastLayout::ZERO)}, {"dtype", ir::DataType::UINT8}}, "u8");
 
     // UINT32→UINT8 (4x int narrowing)
-    ExpectInvoke(codegen, VF_ASTYPE, {"vcvt(u8, u32, mask, RS_ENABLE, PART_P0, MODE_ZEROING);"}, {u32, mask},
+    ExpectInvoke(codegen, VF_ASTYPE, {"vcvt(u8, u32, mask, RS_DISABLE, PART_P0, MODE_ZEROING);"}, {u32, mask},
                  {{"layout", EnumValue(ir::CastLayout::ZERO)}, {"dtype", ir::DataType::UINT8}}, "u8");
 
     // INT8→INT32 (4x int widening): vcvt(dst, src, mask, PART_PP, MODE_ZEROING) — 5 args
@@ -1322,16 +1435,15 @@ TEST(BackendCCEVFOpsTest, EmitsB64LoadStoreAndNewCastPaths)
                   {"dtype", ir::DataType::INT8}},
                  "i8");
 
-    // BF16→INT8 (float_to_narrower_int)
-    ExpectInvoke(codegen, VF_ASTYPE, {"vcvt(i8, bf16, mask, ROUND_F, RS_ENABLE, PART_EVEN, MODE_ZEROING);"},
-                 {bf16, mask},
-                 {{"layout", EnumValue(ir::CastLayout::ZERO)},
-                  {"round_mode", EnumValue(ir::VFRoundMode::CAST_FLOOR)},
-                  {"saturate", EnumValue(ir::SaturateMode::ON)},
-                  {"dtype", ir::DataType::INT8}},
-                 "i8");
+    // BF16→INT8/UINT8 has no vcvt/Cast overload (only FP16 sources) → reject
+    EXPECT_ANY_THROW(Invoke(codegen, VF_ASTYPE, {bf16, mask},
+                            {{"layout", EnumValue(ir::CastLayout::ZERO)},
+                             {"round_mode", EnumValue(ir::VFRoundMode::CAST_FLOOR)},
+                             {"saturate", EnumValue(ir::SaturateMode::ON)},
+                             {"dtype", ir::DataType::INT8}},
+                            "i8"));
 
-    // INT16→UINT8 (2x int narrowing): vcvt(dst, src, mask, RS, PART, MODE) — 6 args
+    // INT16→UINT8 (2x int narrowing)
     ExpectInvoke(codegen, VF_ASTYPE, {"vcvt(u8, i16, mask, RS_DISABLE, PART_EVEN, MODE_ZEROING);"}, {i16, mask},
                  {{"layout", EnumValue(ir::CastLayout::ZERO)}, {"dtype", ir::DataType::UINT8}}, "u8");
 
@@ -1343,35 +1455,39 @@ TEST(BackendCCEVFOpsTest, EmitsB64LoadStoreAndNewCastPaths)
     ExpectInvoke(codegen, VF_ASTYPE, {"vcvt(i32, i64, mask, RS_DISABLE, PART_EVEN, MODE_ZEROING);"}, {i64, mask},
                  {{"layout", EnumValue(ir::CastLayout::ZERO)}, {"dtype", ir::DataType::INT32}}, "i32");
 
-    // INT16→INT4 (s16_to_s4 two-step)
+    // INT16→INT4: direct vcvt_s162s4 (AscendC Reg::Cast s162s4x2 path)
     auto s4 = MakeRegVar("s4", ir::DataType::INT4);
-    ExpectInvoke(codegen, VF_ASTYPE,
-                 {"vcvt(s4_f16_tmp, i16, mask, ROUND_R, MODE_ZEROING);",
-                  "vcvt_f162s4(s4, s4_f16_tmp, mask, ROUND_R, RS_DISABLE, PART_P0, MODE_ZEROING);"},
-                 {i16, mask}, {{"layout", EnumValue(ir::CastLayout::ZERO)}, {"dtype", ir::DataType::INT4}}, "s4");
+    ExpectInvoke(codegen, VF_ASTYPE, {"vcvt_s162s4(s4, i16, mask, RS_DISABLE, PART_P0, MODE_ZEROING);"}, {i16, mask},
+                 {{"layout", EnumValue(ir::CastLayout::ZERO)}, {"dtype", ir::DataType::INT4}}, "s4");
 
-    // UINT32→INT8 (int_int_two_step: u32→s32 reinterpret → s32→f32→f16→s8)
+    // UINT32→INT8: three-step u32→(s32)→f32→f16→s8
     ExpectInvoke(codegen, VF_ASTYPE,
                  {"vcvt(i8_f32_tmp, (RegTensor<int32_t> &)u32, mask, ROUND_R, MODE_ZEROING);",
                   "vcvt(i8_f16_tmp, i8_f32_tmp, mask, ROUND_R, RS_DISABLE, PART_EVEN, MODE_ZEROING);",
                   "vcvt(i8, i8_f16_tmp, mask, ROUND_R, RS_DISABLE, PART_EVEN, MODE_ZEROING);"},
                  {u32, mask}, {{"dtype", ir::DataType::INT8}}, "i8");
-
-    // UINT16→INT8 (int_int_two_step: u16→u32→f32→f16→s8, 4-step)
+    // UINT16→INT8: four-step u16→u32→f32→f16→s8
     ExpectInvoke(codegen, VF_ASTYPE,
                  {"vcvt(i8_u32_tmp, u16, mask, PART_EVEN, MODE_ZEROING);",
                   "vcvt(i8_f32_tmp, (RegTensor<int32_t> &)i8_u32_tmp, mask, ROUND_R, MODE_ZEROING);",
                   "vcvt(i8_f16_tmp, i8_f32_tmp, mask, ROUND_R, RS_DISABLE, PART_EVEN, MODE_ZEROING);",
                   "vcvt(i8, i8_f16_tmp, mask, ROUND_R, RS_DISABLE, PART_EVEN, MODE_ZEROING);"},
                  {u16, mask}, {{"dtype", ir::DataType::INT8}}, "i8");
+    // INT16→INT8: two-step s16→f16→s8
+    ExpectInvoke(codegen, VF_ASTYPE,
+                 {"vcvt(i8_f16_tmp, i16, mask, ROUND_R, MODE_ZEROING);",
+                  "vcvt(i8, i8_f16_tmp, mask, ROUND_R, RS_DISABLE, PART_EVEN, MODE_ZEROING);"},
+                 {i16, mask}, {{"dtype", ir::DataType::INT8}}, "i8");
 
-    // UINT16→INT16 (int_int_two_step: same-width cross-sign reinterpret cast)
-    ExpectInvoke(codegen, VF_ASTYPE, {"i16 = (RegTensor<int16_t> &)u16;"}, {u16, mask},
-                 {{"dtype", ir::DataType::INT16}}, "i16");
-
-    // UINT32→INT32 (int_int_two_step: same-width cross-sign reinterpret cast)
-    ExpectInvoke(codegen, VF_ASTYPE, {"i32 = (RegTensor<int32_t> &)u32;"}, {u32, mask},
-                 {{"dtype", ir::DataType::INT32}}, "i32");
+    // Same-width cross-sign int conversion has no vcvt/Cast overload in AscendC
+    // (absent from the Cast data-type tables) → reject; vf.bit_cast is the
+    // supported reinterpretation path.
+    EXPECT_ANY_THROW(Invoke(codegen, VF_ASTYPE, {u16, mask}, {{"dtype", ir::DataType::INT16}}, "i16"));
+    EXPECT_ANY_THROW(Invoke(codegen, VF_ASTYPE, {i16, mask}, {{"dtype", ir::DataType::UINT16}}, "u16"));
+    EXPECT_ANY_THROW(Invoke(codegen, VF_ASTYPE, {i8, mask}, {{"dtype", ir::DataType::UINT8}}, "u8"));
+    EXPECT_ANY_THROW(Invoke(codegen, VF_ASTYPE, {u8, mask}, {{"dtype", ir::DataType::INT8}}, "i8"));
+    EXPECT_ANY_THROW(Invoke(codegen, VF_ASTYPE, {u32, mask}, {{"dtype", ir::DataType::INT32}}, "i32"));
+    EXPECT_ANY_THROW(Invoke(codegen, VF_ASTYPE, {i32, mask}, {{"dtype", ir::DataType::UINT32}}, "u32"));
 
     // FP16→INT8 with saturate=OFF (float_to_narrower_int, no saturation)
     ExpectInvoke(codegen, VF_ASTYPE, {"vcvt(i8, fp16, mask, ROUND_F, RS_DISABLE, PART_EVEN, MODE_ZEROING);"},
@@ -1382,9 +1498,15 @@ TEST(BackendCCEVFOpsTest, EmitsB64LoadStoreAndNewCastPaths)
                   {"dtype", ir::DataType::INT8}},
                  "i8");
 
-    // INT32→UINT8 (4x int narrowing) without explicit saturate → implicit RS_ENABLE
-    ExpectInvoke(codegen, VF_ASTYPE, {"vcvt(u8, i32, mask, RS_ENABLE, PART_P1, MODE_ZEROING);"}, {i32, mask},
+    // INT32→UINT8 (4x int narrowing) without explicit saturate → default OFF (RS_DISABLE)
+    ExpectInvoke(codegen, VF_ASTYPE, {"vcvt(u8, i32, mask, RS_DISABLE, PART_P1, MODE_ZEROING);"}, {i32, mask},
                  {{"layout", EnumValue(ir::CastLayout::ONE)}, {"dtype", ir::DataType::UINT8}}, "u8");
+    // INT32→UINT8 with explicit saturate=ON → RS_ENABLE
+    ExpectInvoke(codegen, VF_ASTYPE, {"vcvt(u8, i32, mask, RS_ENABLE, PART_P1, MODE_ZEROING);"}, {i32, mask},
+                 {{"layout", EnumValue(ir::CastLayout::ONE)},
+                  {"saturate", EnumValue(ir::SaturateMode::ON)},
+                  {"dtype", ir::DataType::UINT8}},
+                 "u8");
 
     // INT8→INT32 (4x int widening) with layout TWO
     ExpectInvoke(codegen, VF_ASTYPE, {"vcvt(i32, i8, mask, PART_P2, MODE_ZEROING);"}, {i8, mask},
@@ -1411,20 +1533,14 @@ TEST(BackendCCEVFOpsTest, EmitsB64LoadStoreAndNewCastPaths)
                   {"dtype", ir::DataType::INT32}},
                  "i32");
 
-    // INT32→UINT8 (4x int narrowing) with explicit saturate=OFF → should reject
-    EXPECT_ANY_THROW(Invoke(codegen, VF_ASTYPE, {i32, mask},
-                            {{"layout", EnumValue(ir::CastLayout::ZERO)},
-                             {"saturate", EnumValue(ir::SaturateMode::OFF)},
-                             {"dtype", ir::DataType::UINT8}},
-                            "u8"));
+    // INT32→UINT8 (4x int narrowing) with explicit saturate=OFF is supported
+    ExpectInvoke(codegen, VF_ASTYPE, {"vcvt(u8, i32, mask, RS_DISABLE, PART_P0, MODE_ZEROING);"}, {i32, mask},
+                 {{"layout", EnumValue(ir::CastLayout::ZERO)},
+                  {"saturate", EnumValue(ir::SaturateMode::OFF)},
+                  {"dtype", ir::DataType::UINT8}},
+                 "u8");
 
-    // INT16→INT8 (int_int_two_step src_to_f16_ok: s16→f16→s8)
-    ExpectInvoke(codegen, VF_ASTYPE,
-                 {"vcvt(i8_f16_tmp, i16, mask, ROUND_R, MODE_ZEROING);",
-                  "vcvt(i8, i8_f16_tmp, mask, ROUND_R, RS_DISABLE, PART_EVEN, MODE_ZEROING);"},
-                 {i16, mask}, {{"dtype", ir::DataType::INT8}}, "i8");
-
-    // INT32→INT8 with saturate=ON (int_int_two_step src_is_b32 && dst_is_b8: s32→f32→f16→s8)
+    // INT32→INT8 with saturate=ON: three-step s32→f32→f16→s8
     ExpectInvoke(codegen, VF_ASTYPE,
                  {"vcvt(i8_f32_tmp, i32, mask, ROUND_R, MODE_ZEROING);",
                   "vcvt(i8_f16_tmp, i8_f32_tmp, mask, ROUND_R, RS_ENABLE, PART_EVEN, MODE_ZEROING);",
@@ -1548,9 +1664,12 @@ TEST(BackendCCEVFOpsTest, EmitsB64ArithmeticShiftAndArangeSequences)
     // Cast: FP32->INT64 cross-width uses the 7-arg vcvt (ROUND, RS, PART, MODE).
     ExpectInvoke(codegen, VF_ASTYPE, {"vcvt(i64, fp32, mask64, ROUND_R, RS_DISABLE, PART_EVEN, MODE_ZEROING);"},
                  {fp32, mask64}, {{"dtype", ir::DataType::INT64}}, "i64");
-    // Cast: INT64->FP32 keeps the 6-arg (ROUND, PART, MODE) form.
+    // Cast: INT64->FP32 keeps the 6-arg (ROUND, PART, MODE) form
     ExpectInvoke(codegen, VF_ASTYPE, {"vcvt(fp32, i64, mask64, ROUND_R, PART_EVEN, MODE_ZEROING);"}, {i64, mask64},
                  {{"dtype", ir::DataType::FP32}}, "fp32");
+    // INT64->FP32 supports layout ONE as well (PART_ODD half).
+    ExpectInvoke(codegen, VF_ASTYPE, {"vcvt(fp32, i64, mask64, ROUND_R, PART_ODD, MODE_ZEROING);"}, {i64, mask64},
+                 {{"layout", EnumValue(ir::CastLayout::ONE)}, {"dtype", ir::DataType::FP32}}, "fp32");
 
     // Arange (INT64): vci index + vdup hi + 64-bit start fold via vaddc/vaddcs
     // carry chain + vintlv.

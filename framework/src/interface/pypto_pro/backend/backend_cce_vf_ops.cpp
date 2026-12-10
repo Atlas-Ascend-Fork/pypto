@@ -4533,7 +4533,7 @@ static std::string EmitVFSubc(const ir::CallPtr& op, codegen::CodegenBase& codeg
 // ExpSub — vexpdif
 // ============================================================================
 
-// Helpers for multi-step int→int conversion via float intermediate.
+// Helpers for multi-step int→int conversion via a float intermediate.
 // Available int→float vcvt overloads (bisheng intrinsics):
 //   b8→f16 (widening), s16→f16 (same-width), s16→f32 (widening), s32→f32 (same-width)
 // NOT available: u16→f16, u16→f32, u32→f32, s32→f16
@@ -4545,12 +4545,12 @@ static DataType EmitIntToFloatVcvt(codegen::CCECodegen& codegen, const std::stri
                                    const std::string& mode, DataType srcDt)
 {
     if (srcDt.GetBit() == 8) {
-        // b8→f16: widening → vcvt(dst, src, mask, PART, MODE) — 5 args
+        // b8→f16: widening → vcvt(dst, src, mask, PART, MODE) → 5 args
         codegen.Emit("vcvt(" + dstReg + ", " + srcReg + ", " + mask + ", " + part + ", " + mode + ");");
         return DataType::FP16;
     }
     if (srcDt == DataType::INT16) {
-        // s16→f16: same-width → vcvt(dst, src, mask, ROUND, MODE) — 5 args
+        // s16→f16: same-width → vcvt(dst, src, mask, ROUND, MODE) → 5 args
         codegen.Emit("vcvt(" + dstReg + ", " + srcReg + ", " + mask + ", " + round + ", " + mode + ");");
         return DataType::FP16;
     }
@@ -4558,7 +4558,7 @@ static DataType EmitIntToFloatVcvt(codegen::CCECodegen& codegen, const std::stri
     std::string effectiveSrc = srcReg;
     if (srcDt == DataType::UINT32)
         effectiveSrc = "(RegTensor<int32_t> &)" + srcReg;
-    // s32→f32: same-width → vcvt(dst, src, mask, ROUND, MODE) — 5 args
+    // s32→f32: same-width → vcvt(dst, src, mask, ROUND, MODE) → 5 args
     codegen.Emit("vcvt(" + dstReg + ", " + effectiveSrc + ", " + mask + ", " + round + ", " + mode + ");");
     return DataType::FP32;
 }
@@ -4569,14 +4569,14 @@ static void EmitFloatToIntVcvt(codegen::CCECodegen& codegen, const std::string& 
                                const std::string& sat, const std::string& mode, DataType dstDt)
 {
     if (dstDt.GetBit() == 8) {
-        // float→b8: narrower-int → vcvt(dst, src, mask, ROUND, SAT, PART, MODE) — 7 args
+        // float→b8: narrower-int → vcvt(dst, src, mask, ROUND, SAT, PART, MODE) → 7 args
         codegen.Emit("vcvt(" + dstReg + ", " + srcReg + ", " + mask + ", " + round + ", " + sat + ", " + part + ", " +
                      mode + ");");
     } else if (dstDt.GetBit() == 16) {
-        // f16→b16: same-width → vcvt(dst, src, mask, ROUND, RS, MODE) — 5 args
+        // f16→b16: same-width → vcvt(dst, src, mask, ROUND, RS, MODE) → 6 args
         codegen.Emit("vcvt(" + dstReg + ", " + srcReg + ", " + mask + ", " + round + ", " + sat + ", " + mode + ");");
     } else {
-        // f16→b32: wider-int → vcvt(dst, src, mask, ROUND, PART, MODE) — 6 args
+        // f16→b32: wider-int → vcvt(dst, src, mask, ROUND, PART, MODE) → 6 args
         codegen.Emit("vcvt(" + dstReg + ", " + srcReg + ", " + mask + ", " + round + ", " + part + ", " + mode + ");");
     }
 }
@@ -4660,6 +4660,37 @@ static std::string EmitVFCast(const ir::CallPtr& op, codegen::CodegenBase& codeg
                       srcDtype != DataType::UINT64 && dstDtype != DataType::UINT64)
         << "vf.astype does not support DT_UINT64 (no vcvt overload), got src=" << DTypeStr(srcDtype)
         << " dst=" << DTypeStr(dstDtype);
+    // vcvt has no int32/uint32→f16 (b32→b16 int→float) overload, and AscendC
+    // Cast does not list this pair either (float→int16 uses the f32 source).
+    PRO_CODEGEN_CHECK(ExternalError::NOT_IMPLEMENTED_ERROR,
+                      !((srcDtype == DataType::INT32 || srcDtype == DataType::UINT32) && dstDtype == DataType::FP16))
+        << "vf.astype does not support INT32/UINT32 -> FP16 (no vcvt overload), got src=" << DTypeStr(srcDtype)
+        << " dst=" << DTypeStr(dstDtype);
+    // Only INT32 is a valid wider-int destination for FP16/BF16 sources; there
+    // is no f16/bf16→uint32 vcvt overload in the Cast contract.
+    PRO_CODEGEN_CHECK(ExternalError::NOT_IMPLEMENTED_ERROR,
+                      !((srcDtype == DataType::FP16 || srcDtype == DataType::BF16) && dstDtype == DataType::UINT32))
+        << "vf.astype does not support FP16/BF16 -> UINT32 (no vcvt overload), got src=" << DTypeStr(srcDtype)
+        << " dst=" << DTypeStr(dstDtype);
+    // INT8→UINT16/UINT32 would have to end in f16→u16/u32, which have no vcvt
+    // overload in the Cast contract.
+    PRO_CODEGEN_CHECK(ExternalError::NOT_IMPLEMENTED_ERROR,
+                      !(srcDtype == DataType::INT8 && (dstDtype == DataType::UINT16 || dstDtype == DataType::UINT32)))
+        << "vf.astype does not support INT8 -> UINT16/UINT32 (no f16->uint16/uint32 vcvt overload), got src="
+        << DTypeStr(srcDtype) << " dst=" << DTypeStr(dstDtype);
+    // INT64→UINT32 has no s64→u32 vcvt overload (only s64→s32).
+    PRO_CODEGEN_CHECK(ExternalError::NOT_IMPLEMENTED_ERROR,
+                      !(srcDtype == DataType::INT64 && dstDtype == DataType::UINT32))
+        << "vf.astype does not support INT64 -> UINT32 (no vcvt overload), got src=" << DTypeStr(srcDtype)
+        << " dst=" << DTypeStr(dstDtype);
+    // Same-width cross-sign int conversion (s8↔u8, s16↔u16, s32↔u32) has no
+    // vcvt/Cast overload in AscendC (the pair is absent from the Cast tables);
+    // a pure bit reinterpretation is available via vf.bit_cast.
+    PRO_CODEGEN_CHECK(ExternalError::NOT_IMPLEMENTED_ERROR,
+                      !(srcDtype.IsInt() && dstDtype.IsInt() && srcDtype.GetBit() == dstDtype.GetBit()))
+        << "vf.astype does not support same-width cross-sign int conversion (no vcvt/Cast overload; "
+        << "use vf.bit_cast for a bit reinterpretation), got src=" << DTypeStr(srcDtype)
+        << " dst=" << DTypeStr(dstDtype);
     std::string dst = codegen.GetExprAsCode(op->args_[0]);
     std::string src = codegen.GetExprAsCode(op->args_[1]);
     std::string mask = codegen.GetExprAsCode(op->args_[2]);
@@ -4741,11 +4772,11 @@ static std::string EmitVFCast(const ir::CallPtr& op, codegen::CodegenBase& codeg
     // INT→FLOAT same-width (S32→FP32): ROUND + MODE (no RS, no PART)
     // FLOAT→FLOAT same-width (FP16→BF16): ROUND + MODE (no RS, no PART)
     // INT→INT narrowing: RS + PART + MODE (no ROUND)
-    // Cross-width INT↔FLOAT (S16→FP32, S32→FP16, FP32→S64, S64→FP32): ROUND + PART + MODE
+    // Cross-width INT↔FLOAT (FP32→S64, S64→FP32): ROUND + PART + MODE
     bool isWidening = false;
     bool isIntToFloat = false;
     bool isFloatToSameInt = false;     // FP32→S32, FP16→S16 (same-width float→int)
-    bool isFloatToNarrowerInt = false; // FP16→INT8/UINT8, BF16→INT8/UINT8 (2x narrowing float→int)
+    bool isFloatToNarrowerInt = false; // FP16→INT8/UINT8 (2x narrowing float→int)
     bool isFloatToWiderInt = false;    // FP16→S32, BF16→S32 (widening float→int)
     bool isInt2xNarrowing = false;     // 2x narrowing with RS: b32→b16, b16→u8, b64→b32
     bool isInt4xNarrowing = false;     // 4x narrowing with RS: b32→u8
@@ -4753,12 +4784,14 @@ static std::string EmitVFCast(const ir::CallPtr& op, codegen::CodegenBase& codeg
     bool isCrossWidth = false;         // cross-width INT↔FLOAT with ROUND + PART + MODE
     bool isS4Widening = false;         // INT4→FP16/BF16/INT16 (vcvt_s42f16/bf16/s16)
     bool isS4Narrowing = false;        // FP16→INT4 (vcvt_f162s4)
-    bool isS16ToS4 = false;            // INT16→INT4 (two-step: s16→f16→s4, mirroring AscendC Cast)
-    bool isIntIntTwoStep = false;      // int→int via f16 intermediate (cross-sign widening, int→INT8 narrowing)
+    bool isS16ToS4 = false;            // INT16→INT4 (direct vcvt_s162s4, like AscendC Cast)
+    bool isIntIntTwoStep = false;      // int→int via f16/f32 intermediate (cross-sign widening, INT→INT8)
     // FP8/FP4 low-precision conversions
     bool isFpWidenPp = false;        // 4x widening PP: FP8→FP32, FP4→BF16 → vcvt(dst,src,mask,PART_PP,MODE)
-    bool isFpNarrowRndSatPp = false; // 4x narrowing RND_SAT_PP: FP32→FP8 → vcvt(dst,src,mask,ROUND,SAT)
+    bool isFpNarrowRndSatPp = false; // 4x narrowing RND_SAT_PP: FP32→FP8 → vcvt(dst,src,mask,ROUND,SAT,PART_PP,MODE)
     bool isFpNarrowRndPp = false;    // 4x narrowing RND_PP: BF16→FP4 → vcvt(dst,src,mask,ROUND,PART_PP,MODE)
+    bool isE8M0ToBf16 = false;       // FP8E8M0→BF16 (u8→u16 vcvt + shift + inf/nan fixup)
+    bool isBf16ToE8M0 = false;       // BF16→FP8E8M0 (shift + saturating u16→u8 vcvt)
     // S4 (INT4) special instructions: vcvt_s42f16, vcvt_s42bf16, vcvt_s42s16, vcvt_f162s4
     if (srcDtype == DataType::INT4 &&
         (dstDtype == DataType::FP16 || dstDtype == DataType::BF16 || dstDtype == DataType::INT16)) {
@@ -4770,7 +4803,7 @@ static std::string EmitVFCast(const ir::CallPtr& op, codegen::CodegenBase& codeg
     }
     // Widening cases: vcvt(dst, src, mask, PART, MODE) — no ROUND/RS
     // FP16→FP32, BF16→FP32, INT16→INT32, UINT16→UINT32, INT8→INT16, UINT8→UINT16,
-    // INT8/UINT8→FP16, S32→S64, INT16/UINT16→FP32 (__VF_VCVTIF_PART)
+    // INT8/UINT8→FP16, S32→S64, INT16→FP32 (__VF_VCVTIF_PART)
     // Cross-sign s→u 2x widening: INT16→UINT32 (AscendC layoutMerge partCondition supports this)
     // NOTE: Cross-sign u→s widening (u8→s16, u16→s32) and s8→u16 are NOT supported by hardware.
     // NOTE: u32→s64 is NOT supported (only s32→s64 is).
@@ -4785,41 +4818,39 @@ static std::string EmitVFCast(const ir::CallPtr& op, codegen::CodegenBase& codeg
              (srcDtype == DataType::UINT8 && dstDtype == DataType::FP16) ||
              (srcDtype == DataType::INT32 && dstDtype == DataType::INT64) ||
              (srcDtype == DataType::INT16 && dstDtype == DataType::FP32) ||
-             (srcDtype == DataType::UINT16 && dstDtype == DataType::FP32) ||
              (srcDtype == DataType::HF8 && dstDtype == DataType::FP16)) {
         isWidening = true;
     }
     // INT→FLOAT same-width or FLOAT→FLOAT same-width: vcvt(dst, src, mask, ROUND, MODE_ZEROING)
-    // S32/U32→FP32, S16/U16→FP16, FP16→BF16, BF16→FP16
-    else if (((srcDtype == DataType::INT32 || srcDtype == DataType::UINT32) && dstDtype == DataType::FP32) ||
-             ((srcDtype == DataType::INT16 || srcDtype == DataType::UINT16) && dstDtype == DataType::FP16) ||
+    // S32→FP32, S16→FP16, FP16→BF16, BF16→FP16
+    // (UINT16/UINT32 have no vcvt conversion to float in the Cast contract.)
+    else if ((srcDtype == DataType::INT32 && dstDtype == DataType::FP32) ||
+             (srcDtype == DataType::INT16 && dstDtype == DataType::FP16) ||
              (srcDtype == DataType::FP16 && dstDtype == DataType::BF16) ||
              (srcDtype == DataType::BF16 && dstDtype == DataType::FP16)) {
         isIntToFloat = true;
     }
     // FLOAT→same-width-INT: vcvt(dst, src, mask, ROUND, RS, MODE_ZEROING) — no PART
-    // FP32→S32/U32, FP16→S16/U16 (same element width)
-    else if ((srcDtype == DataType::FP32 && (dstDtype == DataType::INT32 || dstDtype == DataType::UINT32)) ||
-             (srcDtype == DataType::FP16 && (dstDtype == DataType::INT16 || dstDtype == DataType::UINT16))) {
+    // FP32→S32, FP16→S16 (same element width; unsigned dst has no Cast overload)
+    else if ((srcDtype == DataType::FP32 && dstDtype == DataType::INT32) ||
+             (srcDtype == DataType::FP16 && dstDtype == DataType::INT16)) {
         isFloatToSameInt = true;
     }
     // FLOAT→narrower-INT (2x narrowing): vcvt(dst, src, mask, ROUND, RS, PART, MODE_ZEROING)
-    // FP16→INT8/UINT8, BF16→INT8/UINT8 (b16→b8, uses __VF_VCVTFI_SAT_PART with PART_EVEN/ODD)
-    else if ((srcDtype == DataType::FP16 || srcDtype == DataType::BF16) &&
-             (dstDtype == DataType::INT8 || dstDtype == DataType::UINT8)) {
+    // FP16→INT8/UINT8 (b16→b8, uses __VF_VCVTFI_SAT_PART with PART_EVEN/ODD).
+    // BF16 has no bf16→b8 vcvt/Cast overload, so only FP16 is accepted here.
+    else if (srcDtype == DataType::FP16 && (dstDtype == DataType::INT8 || dstDtype == DataType::UINT8)) {
         isFloatToNarrowerInt = true;
     }
     // FLOAT→wider-INT: vcvt(dst, src, mask, ROUND, PART, MODE_ZEROING) — no RS
-    // FP16→S32/U32, BF16→S32/U32 (half-width float to full-width int)
-    else if ((srcDtype == DataType::FP16 && (dstDtype == DataType::INT32 || dstDtype == DataType::UINT32)) ||
-             (srcDtype == DataType::BF16 && (dstDtype == DataType::INT32 || dstDtype == DataType::UINT32))) {
+    // FP16→S32, BF16→S32 (half-width float to full-width int; only signed dst)
+    else if ((srcDtype == DataType::FP16 || srcDtype == DataType::BF16) && dstDtype == DataType::INT32) {
         isFloatToWiderInt = true;
     }
     // Cross-width INT↔FLOAT: vcvt(dst, src, mask, ROUND, PART, MODE_ZEROING)
-    // S32/U32→FP16, FP32→S64, S64→FP32
+    // FP32→S64, S64→FP32 (INT32/UINT32→FP16 is rejected above: no vcvt overload)
     // (S16/U16→FP32 moved to is_widening — uses __VF_VCVTIF_PART with PART+MODE only)
-    else if (((srcDtype == DataType::INT32 || srcDtype == DataType::UINT32) && dstDtype == DataType::FP16) ||
-             (srcDtype == DataType::FP32 && dstDtype == DataType::INT64) ||
+    else if ((srcDtype == DataType::FP32 && dstDtype == DataType::INT64) ||
              (srcDtype == DataType::INT64 && dstDtype == DataType::FP32)) {
         isCrossWidth = true;
     }
@@ -4834,7 +4865,7 @@ static std::string EmitVFCast(const ir::CallPtr& op, codegen::CodegenBase& codeg
     else if (((srcDtype == DataType::INT32 || srcDtype == DataType::UINT32) &&
               (dstDtype == DataType::INT16 || dstDtype == DataType::UINT16)) ||
              ((srcDtype == DataType::INT16 || srcDtype == DataType::UINT16) && dstDtype == DataType::UINT8) ||
-             (srcDtype == DataType::INT64 && (dstDtype == DataType::INT32 || dstDtype == DataType::UINT32))) {
+             (srcDtype == DataType::INT64 && dstDtype == DataType::INT32)) {
         isInt2xNarrowing = true;
     }
     // INT→INT 4x widening (b8→b32): vcvt(dst, src, mask, PART_PP, MODE_ZEROING)
@@ -4862,12 +4893,26 @@ static std::string EmitVFCast(const ir::CallPtr& op, codegen::CodegenBase& codeg
     else if (srcDtype == DataType::BF16 && (dstDtype == DataType::FP4E2M1 || dstDtype == DataType::FP4E1M2)) {
         isFpNarrowRndPp = true;
     }
-    // Remaining int→int paths not directly supported by hardware vcvt overloads:
-    // cross-sign widening (u→s, s→u) and int→INT8 narrowing.
-    // Route through f16 intermediate (two-step), mirroring AscendC's s16→f16→s4 approach.
+    // FP8E8M0 <-> BF16: no direct vcvt; AscendC CastOperator composes them from
+    // a u8<->u16 vcvt plus exponent shifts (and an inf/nan fixup for →BF16).
+    else if (srcDtype == DataType::FP8E8M0 && dstDtype == DataType::BF16) {
+        isE8M0ToBf16 = true;
+    } else if (srcDtype == DataType::BF16 && dstDtype == DataType::FP8E8M0) {
+        isBf16ToE8M0 = true;
+    }
+    // Remaining int→int paths not covered by a direct vcvt overload: cross-sign
+    // widening and INT→INT8 narrowing. Only enable the forms the multi-step
+    // emitter below can lower; everything else stays rejected instead of
+    // silently emitting nothing.
     if (srcDtype.IsInt() && dstDtype.IsInt() && !isS4Widening && !isS4Narrowing && !isS16ToS4 && !isWidening &&
         !isInt4xWidening && !isInt4xNarrowing && !isInt2xNarrowing) {
-        isIntIntTwoStep = true;
+        const bool srcToF16Ok = (srcDtype.GetBit() == 8) || (srcDtype == DataType::INT16);
+        const bool srcIsB32 = (srcDtype == DataType::INT32 || srcDtype == DataType::UINT32);
+        const bool dstIsB8 = (dstDtype.GetBit() == 8);
+        if ((srcToF16Ok && (dstIsB8 || dstDtype == DataType::INT16 || dstDtype == DataType::INT32)) ||
+            (srcIsB32 && dstIsB8) || (srcDtype == DataType::UINT16 && (dstIsB8 || dstDtype == DataType::INT32))) {
+            isIntIntTwoStep = true;
+        }
     }
 
     // Validate round_mode against the specific vcvt overload constraints:
@@ -4881,7 +4926,7 @@ static std::string EmitVFCast(const ir::CallPtr& op, codegen::CodegenBase& codeg
     // - is_s4_widening (INT4→FP16/BF16/INT16): no round_mode (UNKNOWN)
     // - is_int_2x_narrowing / is_int_4x_narrowing / is_int_4x_widening / is_s16_to_s4: no round_mode
     if (isWidening || isFpWidenPp || isS4Widening || isS16ToS4 || isInt2xNarrowing || isInt4xNarrowing ||
-        isInt4xWidening) {
+        isInt4xWidening || isE8M0ToBf16 || isBf16ToE8M0) {
         PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, !op->HasKwarg("round_mode") || roundMode == "CAST_RINT")
             << "vf.astype: round_mode is not applicable for this widening/no-precision-loss "
             << "conversion path (src=" << DTypeStr(srcDtype) << ", dst=" << DTypeStr(dstDtype)
@@ -4896,8 +4941,9 @@ static std::string EmitVFCast(const ir::CallPtr& op, codegen::CodegenBase& codeg
     }
     if (isFpNarrowRndSatPp) {
         if (dstDtype == DataType::HF8) {
-            // FP32→HF8: only CAST_ROUND/CAST_HYBRID. Default CAST_RINT is invalid,
-            // so if user didn't specify, silently use CAST_ROUND (the hardware default).
+            // FP32→HF8: only CAST_ROUND/CAST_HYBRID. The documented default
+            // CAST_RINT is not supported here, so an omitted round_mode falls
+            // back to CAST_ROUND.
             if (!op->HasKwarg("round_mode")) {
                 round = "ROUND_A";
             } else {
@@ -4914,8 +4960,9 @@ static std::string EmitVFCast(const ir::CallPtr& op, codegen::CodegenBase& codeg
         }
     }
     if (srcDtype == DataType::FP16 && dstDtype == DataType::HF8) {
-        // FP16→HF8: only CAST_ROUND/CAST_HYBRID. Default CAST_RINT is invalid,
-        // so if user didn't specify, silently use CAST_ROUND.
+        // FP16→HF8: only CAST_ROUND/CAST_HYBRID. The documented default
+        // CAST_RINT is not supported here, so an omitted round_mode falls
+        // back to CAST_ROUND.
         if (!op->HasKwarg("round_mode")) {
             round = "ROUND_A";
         } else {
@@ -4932,72 +4979,54 @@ static std::string EmitVFCast(const ir::CallPtr& op, codegen::CodegenBase& codeg
     // Validate saturate against conversion path:
     // - Widening / is_fp_widen_pp / is_s4_widening / is_int_4x_widening: saturate not applicable
     // - is_int_to_float (INT→FLOAT): saturate not applicable (default saturated, no choice)
-    // - is_int_4x_narrowing (b32→u8): saturate is mandatory (always RS_ENABLE)
+    // - is_int_4x_narrowing (b32→u8): saturate OFF/ON both supported, default OFF
     // - is_int_2x_narrowing (b32→b16, b16→u8, b64→b32): saturate OFF/ON both supported
     // - is_s16_to_s4 (INT16→INT4): saturate OFF/ON both supported (like is_s4_narrowing)
     // - is_float_to_narrower_int (FP16→INT8/UINT8): saturate OFF/ON both supported
     // - is_float_to_same_int (FP32→S32): saturate OFF/ON both supported
     // - BF16→FP16 (float→float same-width): saturate OFF/ON both supported
-    // - is_fp_narrow_rnd_sat_pp: saturate is mandatory (always RS_ENABLE)
+    // - is_fp_narrow_rnd_sat_pp (FP32→FP8/HF8): saturate OFF/ON both supported, default OFF
     // - is_fp_narrow_rnd_pp (BF16→FP4): saturate not applicable (UNKNOWN)
+    // - INT64→FP32 (is_cross_width, narrowing): saturate not applicable (UNKNOWN)
     // - FP→FP32 (widening float): only OFF (non-saturated)
-    if (isWidening || isFpWidenPp || isS4Widening || isInt4xWidening || isFpNarrowRndPp ||
+    if (isWidening || isFpWidenPp || isS4Widening || isInt4xWidening || isFpNarrowRndPp || isE8M0ToBf16 ||
+        isBf16ToE8M0 || (isCrossWidth && srcDtype == DataType::INT64) ||
         (isIntToFloat && !(srcDtype == DataType::BF16 && dstDtype == DataType::FP16))) {
         PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, !op->HasKwarg("saturate") || sat == "RS_DISABLE")
             << "vf.astype: saturate is not applicable for this conversion path " << "(src=" << DTypeStr(srcDtype)
             << ", dst=" << DTypeStr(dstDtype) << ")";
-    }
-    if (isInt4xNarrowing) {
-        // b32→b8 (4x narrowing): saturate is always enabled (RS_ENABLE). Default is RS_DISABLE,
-        // so if user didn't specify, silently enable it.
-        if (!op->HasKwarg("saturate")) {
-            sat = "RS_ENABLE";
-        } else {
-            PRO_CODEGEN_CHECK(ExternalError::NOT_IMPLEMENTED_ERROR, sat == "RS_ENABLE")
-                << "vf.astype: 4x int narrowing (b32→b8) requires saturate=ON (RS_ENABLE), "
-                << "OFF is not supported for this path";
-        }
-    }
-    if (isFpNarrowRndSatPp) {
-        // FP32→FP8: saturate is always enabled (RS_ENABLE). Default is RS_DISABLE,
-        // so if user didn't specify, silently enable it.
-        if (!op->HasKwarg("saturate")) {
-            sat = "RS_ENABLE";
-        } else {
-            PRO_CODEGEN_CHECK(ExternalError::NOT_IMPLEMENTED_ERROR, sat == "RS_ENABLE")
-                << "vf.astype: FP32→FP8 conversion requires saturate=ON (RS_ENABLE), "
-                << "OFF is not supported for this path";
-        }
     }
     if (dstDtype == DataType::FP32 && srcDtype.GetBit() < 32 && (srcDtype.IsFloat() || srcDtype == DataType::HF8)) {
         // FP→FP32 widening: only non-saturated mode
         PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, sat == "RS_DISABLE")
             << "vf.astype: conversion to FP32 only supports saturate=OFF (non-saturated mode)";
     }
+    if (srcDtype == DataType::FP16 && (dstDtype == DataType::INT32 || dstDtype == DataType::UINT32)) {
+        // AscendC's f16→s32 overload has no saturation parameter (doc: UNKNOWN).
+        PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, !op->HasKwarg("saturate") || sat == "RS_DISABLE")
+            << "vf.astype: FP16→INT32/UINT32 does not support saturate mode, got src=" << DTypeStr(srcDtype)
+            << " dst=" << DTypeStr(dstDtype);
+    }
+
     // Validate layout against conversion path:
     // - Same-width conversions (is_int_to_float, is_float_to_same_int): layout not applicable
     // - FP16→BF16 and BF16→FP16 (same-width float→float): layout not applicable
-    // - FP32→INT64 and INT64→FP32: same 64-bit width, layout not applicable
     if (isIntToFloat || isFloatToSameInt || (srcDtype == DataType::FP16 && dstDtype == DataType::BF16) ||
-        (srcDtype == DataType::BF16 && dstDtype == DataType::FP16) ||
-        (srcDtype == DataType::FP32 && dstDtype == DataType::INT64) ||
-        (srcDtype == DataType::INT64 && dstDtype == DataType::FP32)) {
+        (srcDtype == DataType::BF16 && dstDtype == DataType::FP16)) {
         PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, !op->HasKwarg("layout") || layout == "ZERO")
             << "vf.astype: layout is not applicable for this same-width conversion path "
             << "(src=" << DTypeStr(srcDtype) << ", dst=" << DTypeStr(dstDtype) << ")";
     }
-    // FP8/FP4 widening: layout supports ZERO/ONE/TWO/THREE (4x expansion)
-    // FP8/FP4 2x widening (HF8→FP16): layout supports ZERO/ONE only
-    if (isFpWidenPp) {
-        if (srcDtype == DataType::HF8 && dstDtype == DataType::FP16) {
-            PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, layout == "ZERO" || layout == "ONE")
-                << "vf.astype: HF8→FP16 only supports layout ZERO/ONE, got " << layout;
-        } else if (srcDtype == DataType::FP8E8M0 && dstDtype == DataType::BF16) {
-            PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, layout == "ZERO" || layout == "ONE")
-                << "vf.astype: FP8E8M0→BF16 only supports layout ZERO/ONE, got " << layout;
-        }
-        // FP8E4M3FN/FP8E5M2→FP32 and FP4→BF16 support all four layouts
+    // These paths use the 2-way PART form (axis 0/1 only): layout must be
+    // ZERO/ONE. The E8M0<->BF16 composites also use the 2-way PART vcvt.
+    if (isInt2xNarrowing || isFloatToNarrowerInt || isFloatToWiderInt || isCrossWidth || isIntIntTwoStep ||
+        isE8M0ToBf16 || isBf16ToE8M0) {
+        PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, layout == "ZERO" || layout == "ONE")
+            << "vf.astype: this conversion path only supports layout ZERO/ONE, got " << layout
+            << " (src=" << DTypeStr(srcDtype) << ", dst=" << DTypeStr(dstDtype) << ")";
     }
+    // FP8/FP4 4x widening (FP8→FP32, FP4→BF16) supports all four layouts,
+    // and HF8→FP16 is covered by the 2x widening check below.
     // 2x widening (is_widening): layout supports ZERO/ONE only
     if (isWidening) {
         PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, layout == "ZERO" || layout == "ONE")
@@ -5038,6 +5067,8 @@ static std::string EmitVFCast(const ir::CallPtr& op, codegen::CodegenBase& codeg
             PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, round != "ROUND_H")
                 << "vf.astype: FP32→FP16 does not support round_mode CAST_HYBRID, "
                 << "supported values are CAST_RINT/CAST_ROUND/CAST_FLOOR/CAST_CEIL/CAST_TRUNC/CAST_ODD";
+        } else if (srcDtype == DataType::FP16 && dstDtype == DataType::HF8) {
+            // FP16→HF8 (CAST_ROUND/CAST_HYBRID) validated above; CAST_HYBRID must not be rejected here.
         } else {
             // All other fallback paths (FP32→BF16, FP16→INT8, FP16→UINT8, BF16→FP16, FP32→INT16, etc.):
             // support CAST_RINT/CAST_ROUND/CAST_FLOOR/CAST_CEIL/CAST_TRUNC only (no CAST_ODD/CAST_HYBRID)
@@ -5084,10 +5115,18 @@ static std::string EmitVFCast(const ir::CallPtr& op, codegen::CodegenBase& codeg
         codegen.Emit("vcvt(" + dst + ", " + src + ", " + mask + ", " + round + ", " + sat + ", " + part + ", " +
                      modeValue + ");");
     } else if (isFloatToWiderInt || isCrossWidth) {
-        // vcvt(dst, src, mask, ROUND, PART, MODE_ZEROING) — no RS
-        codegen.Emit("vcvt(" + dst + ", " + src + ", " + mask + ", " + round + ", " + part + ", " + modeValue + ");");
+        if (srcDtype == DataType::BF16) {
+            // BF16→INT32/UINT32 uses the saturated float→int form
+            // (AscendC bf162s32): vcvt(dst, src, mask, ROUND, SAT, PART, MODE).
+            codegen.Emit("vcvt(" + dst + ", " + src + ", " + mask + ", " + round + ", " + sat + ", " + part + ", " +
+                         modeValue + ");");
+        } else {
+            // FP16→INT32 and INT64→FP32: ROUND + PART + MODE only.
+            codegen.Emit("vcvt(" + dst + ", " + src + ", " + mask + ", " + round + ", " + part + ", " + modeValue +
+                         ");");
+        }
     } else if (isFloatToNarrowerInt) {
-        // FLOAT→narrower-INT (2x narrowing): FP16→INT8/UINT8, BF16→INT8/UINT8
+        // FLOAT→narrower-INT (2x narrowing): FP16→INT8/UINT8
         // AscendC CastOperator<T,U,RoundMode,SatMode,RegLayout,MaskMergeMode> emits:
         //   vcvt(dstReg, srcReg, mask, roundModeValue, satModeValue, partModeValue, modeValue)
         // satMode is passed through directly (NO_SAT → RS_DISABLE, SAT → RS_ENABLE).
@@ -5103,73 +5142,57 @@ static std::string EmitVFCast(const ir::CallPtr& op, codegen::CodegenBase& codeg
         // 2x int narrowing with RS (b32→b16, b16→u8, b64→b32): vcvt(dst, src, mask, RS, PART, MODE) — 6 args
         codegen.Emit("vcvt(" + dst + ", " + src + ", " + mask + ", " + sat + ", " + part + ", " + modeValue + ");");
     } else if (isS16ToS4) {
-        // INT16→INT4: two-step conversion mirroring AscendC CastOperator (s16→f16→s4).
-        // AscendC hardcodes RoundMode::CAST_RINT for both steps (round_mode not in trait).
-        // Step 1: vcvt(tmp_f16, src_s16, mask, ROUND_R, MODE) — s16→f16 (5 args, rndMergeCast)
-        // Step 2: vcvt_f162s4(dst_s4, tmp_f16, mask, ROUND_R, SAT, PART_PP, MODE) — f16→s4 (7 args)
-        std::string tmp = dst + "_f16_tmp";
-        codegen.Emit("RtWrap<half> " + tmp + ";");
-        codegen.Emit("vcvt(" + tmp + ", " + src + ", " + mask + ", ROUND_R, " + modeValue + ");");
-        codegen.Emit("vcvt_f162s4(" + dst + ", " + tmp + ", " + mask + ", ROUND_R, " + sat + ", " + partPp + ", " +
-                     modeValue + ");");
+        // INT16→INT4: direct vcvt_s162s4, mirroring AscendC CastOperator's
+        // s162s4x2 path (vcvt_s162s4(dst, src, mask, SAT, PART_PP, MODE)).
+        // The old s16→f16→s4 two-step lost precision for values beyond the
+        // f16 exact-integer range and diverged from Reg::Cast.
+        codegen.Emit("vcvt_s162s4(" + dst + ", " + src + ", " + mask + ", " + sat + ", " + partPp + ", " + modeValue +
+                     ");");
     } else if (isIntIntTwoStep) {
-        // Multi-step int→int for paths not directly supported by hardware vcvt overloads.
-        // Available int→float overloads: b8→f16, s16→f16, s16→f32, s32→f32
-        // NOT available: u16→f16, u16→f32, u32→f32, s32→f16
-        //
-        // Strategy by src/dst type combination:
-        // 1. src→f16 available (b8, s16): two-step src→f16→dst
-        // 2. s32/u32 src + b8 dst: three-step src→f32→f16→dst (f32→f16 narrowing needed)
-        // 3. u16 src + b8 dst: four-step u16→u32→f32→f16→dst (u16→f16 not available)
-        // 4. u16 src + b32 dst: u16→u32 widening + dst cast (zero-extend, semantically correct)
-        // 5. same-width cross-sign (u16→s16, s32→u32, u32→s32): reinterpret cast, no instruction
-        std::string dstCType = dstDtype.ToCTypeString();
-        bool srcToF16Ok = (srcDtype.GetBit() == 8) || (srcDtype == DataType::INT16);
-        bool srcIsB32 = (srcDtype == DataType::INT32 || srcDtype == DataType::UINT32);
-        bool dstIsB8 = (dstDtype.GetBit() == 8);
-        bool dstIsB32 = (dstDtype.GetBit() == 32);
-        bool sameWidth = (srcDtype.GetBit() == dstDtype.GetBit());
-
+        // Multi-step int→int paths without a direct vcvt overload. All steps use
+        // the vcvt 2-way PART form (layout ZERO/ONE):
+        //   1. src→f16 available (b8, s16): two-step src→f16→dst
+        //   2. s32/u32→b8: three-step src→f32→f16→dst
+        //   3. u16→b8: four-step u16→u32→f32→f16→dst
+        //   4. u16→s32: u16→u32 widening with a signed dst cast (zero-extend)
+        const bool srcToF16Ok = (srcDtype.GetBit() == 8) || (srcDtype == DataType::INT16);
+        const bool srcIsB32 = (srcDtype == DataType::INT32 || srcDtype == DataType::UINT32);
+        const bool dstIsB8 = (dstDtype.GetBit() == 8);
+        const bool dstIsB32 = (dstDtype.GetBit() == 32);
         if (srcToF16Ok) {
-            // Two-step: src→f16→dst
-            std::string tmp = dst + "_f16_tmp";
-            codegen.Emit("RtWrap<half> " + tmp + ";");
-            EmitIntToFloatVcvt(codegen, tmp, src, mask, part, round, modeValue, srcDtype);
-            EmitFloatToIntVcvt(codegen, dst, tmp, mask, part, round, sat, modeValue, dstDtype);
+            std::string tmpF16 = dst + "_f16_tmp";
+            codegen.Emit("RtWrap<half> " + tmpF16 + ";");
+            EmitIntToFloatVcvt(codegen, tmpF16, src, mask, part, round, modeValue, srcDtype);
+            EmitFloatToIntVcvt(codegen, dst, tmpF16, mask, part, round, sat, modeValue, dstDtype);
         } else if (srcIsB32 && dstIsB8) {
-            // Three-step: src→f32→f16→dst (s32→f32→f16→s8, u32 reinterpreted as s32 first)
             std::string tmpF32 = dst + "_f32_tmp";
             std::string tmpF16 = dst + "_f16_tmp";
             codegen.Emit("RtWrap<float> " + tmpF32 + ";");
             codegen.Emit("RtWrap<half> " + tmpF16 + ";");
             EmitIntToFloatVcvt(codegen, tmpF32, src, mask, part, round, modeValue, srcDtype);
-            // f32→f16: float narrowing → vcvt(tmp_f16, tmp_f32, mask, ROUND, SAT, PART, MODE) — 7 args
             codegen.Emit("vcvt(" + tmpF16 + ", " + tmpF32 + ", " + mask + ", " + round + ", " + sat + ", " + part +
                          ", " + modeValue + ");");
             EmitFloatToIntVcvt(codegen, dst, tmpF16, mask, part, round, sat, modeValue, dstDtype);
         } else if (srcDtype == DataType::UINT16 && dstIsB8) {
-            // Four-step: u16→u32→f32→f16→dst (u16→f16 not available, so widen to u32 first)
             std::string tmpU32 = dst + "_u32_tmp";
             std::string tmpF32 = dst + "_f32_tmp";
             std::string tmpF16 = dst + "_f16_tmp";
             codegen.Emit("RtWrap<uint32_t> " + tmpU32 + ";");
             codegen.Emit("RtWrap<float> " + tmpF32 + ";");
             codegen.Emit("RtWrap<half> " + tmpF16 + ";");
-            // u16→u32: widening → vcvt(tmp_u32, src, mask, PART, MODE) — 5 args
             codegen.Emit("vcvt(" + tmpU32 + ", " + src + ", " + mask + ", " + part + ", " + modeValue + ");");
             EmitIntToFloatVcvt(codegen, tmpF32, tmpU32, mask, part, round, modeValue, DataType::UINT32);
-            // f32→f16: float narrowing → vcvt(tmp_f16, tmp_f32, mask, ROUND, SAT, PART, MODE) — 7 args
             codegen.Emit("vcvt(" + tmpF16 + ", " + tmpF32 + ", " + mask + ", " + round + ", " + sat + ", " + part +
                          ", " + modeValue + ");");
             EmitFloatToIntVcvt(codegen, dst, tmpF16, mask, part, round, sat, modeValue, dstDtype);
         } else if (srcDtype == DataType::UINT16 && dstIsB32) {
-            // u16→s32: u16→u32 widening with dst cast (zero-extend preserves value)
             std::string u32CType = DataType::UINT32.ToCTypeString();
             codegen.Emit("vcvt((RegTensor<" + u32CType + "> &)" + dst + ", " + src + ", " + mask + ", " + part + ", " +
                          modeValue + ");");
-        } else if (sameWidth && srcDtype != dstDtype) {
-            // Same-width cross-sign (u16→s16, s32→u32, u32→s32): reinterpret cast
-            codegen.Emit(dst + " = (RegTensor<" + dstCType + "> &)" + src + ";");
+        } else {
+            PRO_CODEGEN_CHECK(ExternalError::NOT_IMPLEMENTED_ERROR, false)
+                << "vf.astype: unsupported multi-step int conversion src=" << DTypeStr(srcDtype)
+                << " dst=" << DTypeStr(dstDtype);
         }
     } else if (isFpWidenPp) {
         // FP8/FP4 4x widening PP: vcvt(dst, src, mask, PART_PP, MODE_ZEROING)
@@ -5181,11 +5204,44 @@ static std::string EmitVFCast(const ir::CallPtr& op, codegen::CodegenBase& codeg
     } else if (isFpNarrowRndPp) {
         // BF16→FP4 4x narrowing RND_PP: vcvt(dst, src, mask, ROUND, PART_PP, MODE_ZEROING)
         codegen.Emit("vcvt(" + dst + ", " + src + ", " + mask + ", " + round + ", " + partPp + ", " + modeValue + ");");
-    } else {
-        // Float narrowing (FP32→FP16, FP32→BF16, FP16→INT8, etc.)
+    } else if (isE8M0ToBf16) {
+        // FP8E8M0→BF16: widen the exponent byte to u16, shift it into the BF16
+        // exponent field, then map inf to the E8M0 max and NaN to BF16 NaN.
+        // Mirrors AscendC CastOperator's bf16<-e8m0 composite path.
+        std::string p = dst + "_e8m0_";
+        codegen.Emit("RtWrap<uint16_t> " + p + "tmp;");
+        codegen.Emit("vcvt((RegTensor<uint16_t>&)" + p + "tmp, (RegTensor<uint8_t>&)" + src + ", " + mask + ", " +
+                     part + ", " + modeValue + ");");
+        codegen.Emit("vshls((RegTensor<uint16_t>&)" + dst + ", (RegTensor<uint16_t>&)" + p + "tmp, (int16_t)7, " +
+                     mask + ", " + modeValue + ");");
+        codegen.Emit("MaskReg " + p + "nan;");
+        codegen.Emit("vcmps_eq(" + p + "nan, (RegTensor<uint16_t>&)" + dst + ", (uint16_t)0x7f80, " + mask + ");");
+        codegen.Emit("vdup((RegTensor<uint16_t>&)" + dst + ", (uint16_t)0x7fc0, " + p + "nan, MODE_MERGING);");
+    } else if (isBf16ToE8M0) {
+        // BF16→FP8E8M0: shift the BF16 bits, then convert with forced
+        // saturation (AscendC CastOperator uses SatMode::SAT for this path).
+        std::string p = dst + "_e8m0_";
+        codegen.Emit("RegTensor<uint16_t> " + p + "tmp = (RegTensor<uint16_t>&)" + src + ";");
+        codegen.Emit("vshls((RegTensor<uint16_t>&)" + p + "tmp, (RegTensor<uint16_t>&)" + p + "tmp, (int16_t)1, " +
+                     mask + ", " + modeValue + ");");
+        codegen.Emit("vshrs((RegTensor<uint16_t>&)" + p + "tmp, (RegTensor<uint16_t>&)" + p + "tmp, (int16_t)8, " +
+                     mask + ", " + modeValue + ");");
+        codegen.Emit("vcvt((RegTensor<uint8_t>&)" + dst + ", (RegTensor<uint16_t>&)" + p + "tmp, " + mask +
+                     ", RS_ENABLE, " + part + ", " + modeValue + ");");
+    } else if ((srcDtype == DataType::FP32 &&
+                (dstDtype == DataType::FP16 || dstDtype == DataType::BF16 || dstDtype == DataType::INT16)) ||
+               (srcDtype == DataType::FP16 && dstDtype == DataType::HF8)) {
+        // Float narrowing with a 2-way PART: FP32→FP16/BF16/INT16, FP16→HF8.
         // vcvt(dst, src, mask, ROUND, RS, PART, MODE_ZEROING)
         codegen.Emit("vcvt(" + dst + ", " + src + ", " + mask + ", " + round + ", " + sat + ", " + part + ", " +
                      modeValue + ");");
+    } else {
+        // No vcvt/Cast overload covers this pair (also catches int→int pairs that
+        // are absent from the Cast data-type tables); reject instead of emitting
+        // an instruction bisheng cannot resolve.
+        PRO_CODEGEN_CHECK(ExternalError::NOT_IMPLEMENTED_ERROR, false)
+            << "vf.astype: unsupported conversion src=" << DTypeStr(srcDtype) << " dst=" << DTypeStr(dstDtype)
+            << " (no matching vcvt/Cast overload)";
     }
     return "";
 }
