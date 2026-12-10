@@ -65,6 +65,7 @@ def test_asc_targets_keep_entry_profiling_and_launch_geometry_consistent(
     assert (target.aic_per_block, target.aiv_per_block) == cores
     assert "-xasc" in flags
     assert f"--npu-arch={npu_arch}" in flags
+    assert ("-D__ENABLE_VEC_TAIL_TILING_COPY__" in flags) == (cube and vector)
     assert "-xcce" not in flags
     assert "--cce-fatobj-link" not in flags
     assert f"__global__ {qualifier} void probe(" in caller
