@@ -54,6 +54,7 @@ keepdim为True时，对应dim的shape归约为1，其他轴的shape不变；keep
 - input.shape的dim轴不可切，viewshape的维度与input维度相同，要求viewshape\[dim\] \== input.shape\[dim\]，其余维度的Shape大小不做限制
 - dim中不支持重复值，且len(dim) <= input.dim
 - Tensor类型输入不支持`TileOpFormat.TILEOP_NZ`格式。
+- 受bisheng编译器限制，暂不支持将TileShape设置为\[8, 2, 1, 16\]。
 
 ## 调用示例
 
