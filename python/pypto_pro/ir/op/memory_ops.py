@@ -307,6 +307,9 @@ _CONV_LOAD_TENSOR_RANKS: dict = {
     Layout.FRACTAL_Z_3D: 5,  # tensor [N, C, D, H, W] -> tile [C1DHW, N/16, 16, C0]
 }
 
+_CONV_LOAD_DTYPES: tuple[DataType, ...] = (DataType.FP16, DataType.BF16)
+_CONV_STORE_OUT_DTYPES: tuple[DataType, ...] = (DataType.FP16, DataType.BF16)
+
 
 def _ir_load_conv(
     dst_tile: Expr,
@@ -335,6 +338,8 @@ def _ir_load_conv(
         )
     if src_tensor.type.dtype != dst_tile.type.dtype:
         raise InvalidType(f"{op_name}: dtype mismatch between src tensor and dst tile", span=span)
+    require_dtype_in(src_tensor.type.dtype, _CONV_LOAD_DTYPES, subject=f"{op_name}: src tensor")
+    require_dtype_in(dst_tile.type.dtype, _CONV_LOAD_DTYPES, subject=f"{op_name}: dst tile")
     _validate_offsets(op_name, offsets_tuple.elements, src_tensor.type.shape)
     kwargs: dict[str, Any] = _l2_cache_mode_attr(l2_cache_mode, TLoadL2Hint, op_name)
     return _ir_core.create_op_call("block.load", [dst_tile, src_tensor, offsets_tuple], kwargs, span)
@@ -478,6 +483,66 @@ def _resolve_scale_param(scale: Expr | None) -> tuple[Expr | None, Expr | None]:
     return scale, None
 
 
+def _ir_store_conv(
+    dst_tensor: Expr,
+    src_tile: Expr,
+    offsets_tuple: _ir_core.MakeTuple,
+    *,
+    op_name: str,
+    span: Span,
+    order: list[int] | None,
+    scale: Any,
+    relu_pre_mode: ReluPreMode | None,
+    phase: STPhase | None,
+    atomic: AtomicType,
+    l2_cache_mode: TStoreL2Hint | None,
+) -> Expr:
+    """Store a rank-2 Acc (L0C) tile into an NCHW/NCDHW annotated GM Tensor.
+
+    Lowers to pto-isa's fixpipe TStoreAccNCHW / TStoreAccNCDHW: the tile is the
+    per-store fractal block and the offsets name the window start per GM axis.
+    """
+    _dst_declared = getattr(getattr(dst_tensor.type, "tensor_view", None), "layout", None)
+    src_mem = getattr(getattr(src_tile.type, "memref", None), "memory_space", None)
+    if src_mem != MemorySpace.Acc or len(src_tile.type.shape) != 2:
+        raise NotSupported(
+            f"{op_name}: storing into a {_dst_declared.name} Tensor requires a rank-2 Acc tile "
+            "(the fixpipe TStoreAccNCHW/NCDHW path)",
+            span=span,
+        )
+    dst_dtype = dst_tensor.type.dtype
+    require_dtype_in(dst_dtype, _CONV_STORE_OUT_DTYPES, subject=f"{op_name}: dst tensor")
+    src_dtype = src_tile.type.dtype
+    if src_dtype is not None and src_dtype not in (DataType.FP32, ):
+        raise InvalidType(
+            f"{op_name}: the Acc tile dtype must be FP32 for the fixpipe "
+            f"({_dst_declared.name} tensor), got {src_dtype}",
+            span=span,
+        )
+    src_fractal = _hw_attr(getattr(src_tile.type, "hardware_info", None), "fractal")
+    if src_fractal not in (None, _ACC_FRACTAL):
+        raise InvalidFormat(
+            f"{op_name}: the Acc tile for a {_dst_declared.name} Tensor requires the Acc fractal "
+            f"({_ACC_FRACTAL}), got {src_fractal}",
+            span=span,
+        )
+    if order is not None or scale is not None or relu_pre_mode is not None or phase is not None:
+        raise NotSupported(
+            f"{op_name}: order/scale/relu_pre_mode/phase are not supported for a {_dst_declared.name} Tensor",
+            span=span,
+        )
+    if atomic != AtomicType.AtomicNone:
+        raise NotSupported(
+            f"{op_name}: atomic is not supported for a {_dst_declared.name} Tensor", span=span
+        )
+    if l2_cache_mode is not None:
+        raise NotSupported(
+            f"{op_name}: l2_cache_mode is not supported for a {_dst_declared.name} Tensor", span=span
+        )
+    _validate_offsets(op_name, offsets_tuple.elements, dst_tensor.type.shape)
+    return _ir_core.create_op_call(f"block.{op_name}", [dst_tensor, src_tile, offsets_tuple], {}, span)
+
+
 def _ir_store(
     dst_tensor: Expr,
     src_tile: Expr,
@@ -514,28 +579,18 @@ def _ir_store(
 
     _dst_declared = getattr(getattr(dst_tensor.type, "tensor_view", None), "layout", None)
     if _dst_declared in (Layout.NCHW, Layout.NCDHW):
-        if _src_mem != _ir_core.MemorySpace.Acc or len(src_tile.type.shape) != 2:
-            raise NotSupported(
-                f"store: storing into a {_dst_declared.name} Tensor requires a rank-2 Acc tile "
-                "(the fixpipe TStoreAccNCHW/NCDHW path)",
-                span=actual_span,
-            )
-        if order is not None or scale is not None or relu_pre_mode is not None or phase is not None:
-            raise NotSupported(
-                f"store: order/scale/relu_pre_mode/phase are not supported for a {_dst_declared.name} Tensor",
-                span=actual_span,
-            )
-        if atomic != AtomicType.AtomicNone:
-            raise NotSupported(
-                f"store: atomic is not supported for a {_dst_declared.name} Tensor", span=actual_span
-            )
-        if l2_cache_mode is not None:
-            raise NotSupported(
-                f"store: l2_cache_mode is not supported for a {_dst_declared.name} Tensor", span=actual_span
-            )
-        _validate_offsets(op_name, offsets_tuple.elements, dst_tensor.type.shape)
-        return _ir_core.create_op_call(
-            f"block.{op_name}", [dst_tensor, src_tile, offsets_tuple], {}, actual_span
+        return _ir_store_conv(
+            dst_tensor,
+            src_tile,
+            offsets_tuple,
+            op_name=op_name,
+            span=actual_span,
+            order=order,
+            scale=scale,
+            relu_pre_mode=relu_pre_mode,
+            phase=phase,
+            atomic=atomic,
+            l2_cache_mode=l2_cache_mode,
         )
 
     tensor_ndim = len(dst_tensor.type.shape)
