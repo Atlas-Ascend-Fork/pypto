@@ -190,12 +190,12 @@ def test_tiled_partition_log_reports_actual_size():
 @pytest.mark.parametrize(
     ("op_name", "kwargs", "expected"),
     [
-        ("block.make_mutex_tile", {"dtype": 1}, "expects a dtype string, but got incompatible type long"),
+        ("block.make_mutex_tile", {"dtype": 1}, "expects a DataType or dtype string, but got incompatible type long"),
         ("block.make_mutex_tile", {"pad": 1.5}, "expects int64, but got incompatible type double"),
         (
             "block.make_mutex_tile",
             {"target_memory": 1},
-            "expects a memory-space string, but got incompatible type long",
+            "expects a MemorySpace or memory-space string, but got incompatible type long",
         ),
         ("block.load", {"tile_dims": 1.5}, "expects std::vector<int64_t>, but got incompatible type double"),
         (

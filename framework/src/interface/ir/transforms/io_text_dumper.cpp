@@ -20,6 +20,7 @@
 #include <cmath>
 #include <iomanip>
 #include <map>
+#include <set>
 #include <typeindex>
 
 #include "core/dtype.h"
@@ -430,35 +431,33 @@ void IRTextDumper::VisitExpr_(const ConstFloatPtr& op)
 
 void IRTextDumper::VisitExpr_(const ConstBoolPtr& op) { stream_ << (op->value_ ? IR_KW_TRUE : IR_KW_FALSE); }
 
-void IRTextDumper::VisitExpr_(const ConstStringLiteralPtr& op)
+void IRTextDumper::VisitExpr_(const ConstStringLiteralPtr& op) { stream_ << EncodeString(op->value_, true); }
+
+void IRTextDumper::PrintValue(const std::string& key, const std::any& value)
 {
-    stream_ << '"';
-    for (char c : op->value_) {
-        switch (c) {
-            case '"':
-                stream_ << "\\\"";
-                break;
-            case '\\':
-                stream_ << "\\\\";
-                break;
-            case '\n':
-                stream_ << "\\n";
-                break;
-            case '\r':
-                stream_ << "\\r";
-                break;
-            case '\t':
-                stream_ << "\\t";
-                break;
-            case '\0':
-                stream_ << "\\0";
-                break;
-            default:
-                stream_ << c;
-                break;
-        }
+    if (value.type() == typeid(std::string) || value.type() == typeid(std::vector<std::string>)) {
+        PrintKwargValue(key, value);
+    } else {
+        PrintAttrValue(key, value);
     }
-    stream_ << '"';
+}
+
+void IRTextDumper::PrintKwargValue(const std::string& key, const std::any& value)
+{
+    const bool quoted = !IsIdentifierKwarg(key);
+    if (value.type() == typeid(std::string)) {
+        stream_ << EncodeString(AnyCast<std::string>(value, key), quoted);
+        return;
+    }
+    const auto& vals = AnyCast<std::vector<std::string>>(value, key);
+    stream_ << IR_PUN_LBRACKET;
+    for (size_t i = 0; i < vals.size(); ++i) {
+        if (i > 0) {
+            stream_ << IR_PUN_COMMA << " ";
+        }
+        stream_ << EncodeString(vals[i], quoted);
+    }
+    stream_ << IR_PUN_RBRACKET;
 }
 
 void IRTextDumper::VisitExpr_(const CallPtr& op)
@@ -475,7 +474,7 @@ void IRTextDumper::VisitExpr_(const CallPtr& op)
             stream_ << IR_PUN_COMMA << " ";
         }
         stream_ << key << IR_PUN_EQ;
-        PrintAttrValue(key, value);
+        PrintValue(key, value);
     }
     stream_ << IR_PUN_RPAREN;
 }

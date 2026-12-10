@@ -456,7 +456,7 @@ def test_basic_stmt():
 def test_call_kwargs_conversion():
     """
     Test ConvertKwargsDict via ir.Call kwargs parameter.
-    Covers: DataType (canonical string), bool, int, string, float, error case.
+    Covers: DataType (enum), bool, int, string, float, error case.
     """
     span = ir.Span("test", 1, 1)
     a = ir.ConstInt(1, ir.INT32, span)
@@ -470,7 +470,7 @@ def test_call_kwargs_conversion():
         "scale": 0.5,  # float
     }
     call = ir.Call("test_op", [a], kwargs, span)
-    assert call.kwargs["dtype"] == "half"
+    assert call.kwargs["dtype"] == ir.FP16
     assert call.kwargs["flag"] is True
     assert call.kwargs["axis"] == 0
     assert call.kwargs["mode"] == "fast"
@@ -479,6 +479,32 @@ def test_call_kwargs_conversion():
     # Error case: unsupported type
     with pytest.raises(TypeError):
         ir.Call("test_op", [a], {"bad": object()}, span)
+
+
+def test_registered_op_normalizes_enum_kwargs():
+    from pypto import pypto_impl
+
+    span = ir.Span("test", 1, 1)
+    value = ir.ConstInt(1, ir.INT32, span)
+
+    call = pypto_impl.ir.create_op_call("simt.bitcast", [value], {"target_type": "float"}, span)
+
+    assert call.kwargs["target_type"] == ir.DataType.FP32
+
+
+def test_registered_op_normalizes_memory_space_kwargs():
+    from pypto import pypto_impl
+
+    span = ir.Span.unknown()
+    shape = ir.MakeTuple([ir.ConstInt(1, ir.DataType.INT64, span), ir.ConstInt(64, ir.DataType.INT64, span)], span)
+    mutex_ids = ir.MakeTuple([ir.ConstInt(0, ir.DataType.INT64, span)], span)
+
+    call = pypto_impl.ir.create_op_call(
+        "block.make_mutex_tile", [shape, shape, mutex_ids], {"dtype": "float", "target_memory": "Vec"}, span
+    )
+
+    assert call.kwargs["dtype"] == ir.DataType.FP32
+    assert call.kwargs["target_memory"] == ir.MemorySpace.Vec
 
 
 @pytest.mark.parametrize("jump_type", [ir.YieldStmt, ir.BreakStmt, ir.ContinueStmt])

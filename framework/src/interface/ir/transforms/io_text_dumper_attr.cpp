@@ -20,7 +20,6 @@
 #include <limits>
 #include <map>
 #include <memory>
-#include <regex>
 #include <sstream>
 #include <string>
 #include <type_traits>
@@ -108,46 +107,6 @@ void AppendScopeTileAttrs(const npu::tile_fwk::ConfigScopePtr& scope,
     if (ts.GetDistTile().valid()) {
         attrs.emplace_back("_scope_dist_tile", EncodeTile(ts.GetDistTile()));
     }
-}
-
-std::string EncodeString(const std::string& value, bool quoted = false)
-{
-    static const std::regex ident("[A-Za-z_][A-Za-z0-9_]*");
-    const auto kind = IRTextGetLexerTokenDict().Find(value, IRTextLexerTokenKind::TokIdent);
-    if (!quoted && std::regex_match(value, ident) &&
-        (kind == IRTextLexerTokenKind::TokIdent ||
-         (kind >= IRTextLexerTokenKind::KwTypeBegin && kind <= IRTextLexerTokenKind::KwTypeEnd))) {
-        return value;
-    }
-    std::ostringstream stream;
-    stream << '"';
-    for (char c : value) {
-        switch (c) {
-            case '"':
-                stream << "\\\"";
-                break;
-            case '\\':
-                stream << "\\\\";
-                break;
-            case '\n':
-                stream << "\\n";
-                break;
-            case '\r':
-                stream << "\\r";
-                break;
-            case '\t':
-                stream << "\\t";
-                break;
-            case '\0':
-                stream << "\\0";
-                break;
-            default:
-                stream << c;
-                break;
-        }
-    }
-    stream << '"';
-    return stream.str();
 }
 
 template <typename T>

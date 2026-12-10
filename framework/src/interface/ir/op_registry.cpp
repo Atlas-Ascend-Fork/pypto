@@ -34,13 +34,21 @@ using npu::tile_fwk::ExternalError;
 
 namespace {
 
-std::any NormalizeKwargValue(const std::any& value)
+std::any NormalizeKwargValue(const std::string& key, const std::any& value,
+                             const std::unordered_map<std::string, std::type_index>& allowedKwargs)
 {
-    if (value.type() == typeid(DataType)) {
-        return std::any(AnyCast<DataType>(value, "kwarg").ToCTypeString());
-    }
-    if (value.type() == typeid(MemorySpace)) {
-        return std::any(MemorySpaceToString(AnyCast<MemorySpace>(value, "kwarg")));
+    auto it = allowedKwargs.find(key);
+    if (it != allowedKwargs.end() && value.type() == typeid(std::string)) {
+        const auto& text = AnyCast<std::string>(value, "kwarg: " + key);
+        if (it->second == std::type_index(typeid(DataType))) {
+            const auto& dtypeDict = DataType::GetDataTypeCTypeStringDict();
+            PRO_IR_CHECK(ExternalError::INVALID_VAL, dtypeDict.Count(text))
+                << "Unknown dtype string '" << text << "' for kwarg '" << key << "'";
+            return std::any(DataType(dtypeDict.Find(text, static_cast<uint8_t>(0))));
+        }
+        if (it->second == std::type_index(typeid(MemorySpace))) {
+            return std::any(StringToMemorySpace(text));
+        }
     }
     if (value.type() == typeid(int)) {
         return std::any(static_cast<int64_t>(AnyCast<int>(value, "kwarg")));
@@ -53,12 +61,13 @@ std::any NormalizeKwargValue(const std::any& value)
 }
 
 std::vector<std::pair<std::string, std::any>> NormalizeKwargs(
-    const std::vector<std::pair<std::string, std::any>>& kwargs)
+    const std::vector<std::pair<std::string, std::any>>& kwargs,
+    const std::unordered_map<std::string, std::type_index>& allowedKwargs)
 {
     std::vector<std::pair<std::string, std::any>> normalized;
     normalized.reserve(kwargs.size());
     for (const auto& [key, value] : kwargs) {
-        normalized.emplace_back(key, NormalizeKwargValue(value));
+        normalized.emplace_back(key, NormalizeKwargValue(key, value, allowedKwargs));
     }
     return normalized;
 }
@@ -77,18 +86,21 @@ void ValidateKwargs(const std::vector<std::pair<std::string, std::any>>& kwargs,
 
         if (it->second == std::type_index(typeid(DataType))) {
             PRO_IR_CHECK(ExternalError::INVALID_TYPE,
-                         std::type_index(value.type()) == std::type_index(typeid(std::string)))
+                         std::type_index(value.type()) == std::type_index(typeid(DataType)) ||
+                             std::type_index(value.type()) == std::type_index(typeid(std::string)))
                 << "Kwarg '" << key << "' for operator '" << opName
-                << "' expects a dtype string, but got incompatible type " << DemangleTypeName(value.type().name());
+                << "' expects a DataType or dtype string, but got incompatible type "
+                << DemangleTypeName(value.type().name());
         } else if (it->second == std::type_index(typeid(int))) {
             PRO_IR_CHECK(ExternalError::INVALID_TYPE, std::type_index(value.type()) == std::type_index(typeid(int64_t)))
                 << "Kwarg '" << key << "' for operator '" << opName << "' expects int64, but got incompatible type "
                 << DemangleTypeName(value.type().name());
         } else if (it->second == std::type_index(typeid(MemorySpace))) {
             PRO_IR_CHECK(ExternalError::INVALID_VAL,
-                         std::type_index(value.type()) == std::type_index(typeid(std::string)))
+                         std::type_index(value.type()) == std::type_index(typeid(MemorySpace)) ||
+                             std::type_index(value.type()) == std::type_index(typeid(std::string)))
                 << "Kwarg '" << key << "' for operator '" << opName
-                << "' expects a memory-space string, but got incompatible type "
+                << "' expects a MemorySpace or memory-space string, but got incompatible type "
                 << DemangleTypeName(value.type().name());
         } else if (it->second == std::type_index(typeid(std::vector<int>))) {
             PRO_IR_CHECK(ExternalError::INVALID_TYPE,
@@ -161,10 +173,10 @@ CallPtr OpRegistry::Create(const std::string& opName, const std::vector<ExprPtr>
     const auto& entry = it->second;
 
     // Validate kwargs against allowed attributes (stored in Op)
-    const auto normalized = NormalizeKwargs(kwargs);
+    OpPtr op = entry.GetOp();
+    const auto& allowedKwargs = op->GetAttrs();
+    const auto normalized = NormalizeKwargs(kwargs, allowedKwargs);
     if (!normalized.empty()) {
-        OpPtr op = entry.GetOp();
-        const auto& allowedKwargs = op->GetAttrs();
         if (!allowedKwargs.empty()) {
             ValidateKwargs(normalized, allowedKwargs, opName);
         }

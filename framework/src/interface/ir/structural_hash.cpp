@@ -248,6 +248,9 @@ public:
                 for (const auto& s : vec) {
                     h = HashCombine(h, std::hash<std::string>{}(s));
                 }
+            } else if (value.type() == typeid(MemorySpace)) {
+                h = HashCombine(
+                    h, std::hash<int>{}(static_cast<int>(AnyCast<MemorySpace>(value, "hashing kwarg: " + key))));
             } else if (value.type() == typeid(std::vector<ExprPtr>)) {
                 // Kwarg payload carrying IR nodes (e.g. PGOVF boundary-read tiles): hash structurally.
                 const auto& vec = AnyCast<std::vector<ExprPtr>>(value, "hashing kwarg: " + key);

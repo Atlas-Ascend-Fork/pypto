@@ -24,6 +24,7 @@
 #include <map>
 #include <optional>
 #include <regex>
+#include <set>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -934,6 +935,58 @@ ExprPtr IRTextParser::ParseExprScalarExpr()
     return std::dynamic_pointer_cast<const Expr>(expr);
 }
 
+namespace {
+
+std::any ConvertListToTypedVector(const std::any& value)
+{
+    if (value.type() != typeid(std::vector<std::any>)) {
+        return value;
+    }
+    const auto& list = std::any_cast<const std::vector<std::any>&>(value);
+    std::vector<int64_t> ints;
+    std::vector<std::string> strings;
+    for (const auto& element : list) {
+        if (element.type() == typeid(int64_t)) {
+            ints.push_back(std::any_cast<int64_t>(element));
+        }
+        if (element.type() == typeid(std::string)) {
+            strings.push_back(std::any_cast<std::string>(element));
+        }
+    }
+    if (list.empty() || ints.size() == list.size()) {
+        return std::any(std::move(ints));
+    }
+    if (strings.size() == list.size()) {
+        return std::any(std::move(strings));
+    }
+    return value;
+}
+
+std::any ConvertKwargValue(const std::string& key, IRTextLexerTokenKind kind, const std::any& value)
+{
+    if (value.type() == typeid(std::vector<std::any>)) {
+        return ConvertListToTypedVector(value);
+    }
+    if (kind == IRTextLexerTokenKind::TokString || IsIdentifierKwarg(key)) {
+        return value;
+    }
+    if (value.type() == typeid(std::string)) {
+        const auto& text = std::any_cast<const std::string&>(value);
+        const auto& dtypeDict = DataType::GetDataTypeCTypeStringDict();
+        if (dtypeDict.Count(text)) {
+            return std::any(DataType(dtypeDict.Find(text, static_cast<uint8_t>(0))));
+        }
+        static const std::set<std::string> kMemorySpaces = {"DDR",     "Vec", "Mat",  "Left",      "Right",
+                                                            "Scaling", "Acc", "Bias", "ScaleLeft", "ScaleRight"};
+        if (kMemorySpaces.count(text) != 0) {
+            return std::any(StringToMemorySpace(text));
+        }
+    }
+    return value;
+}
+
+} // namespace
+
 ExprPtr IRTextParser::ParseExprCall()
 {
     std::string name = Peek().text;
@@ -949,8 +1002,9 @@ ExprPtr IRTextParser::ParseExprCall()
             if (IsIdentOrKw(Peek().kind) && PeekAt(1).kind == IRTextLexerTokenKind::PunEq) {
                 MUST_VALID(key, ParseIdent());
                 MUST_MATCH(ParseToken(IRTextLexerTokenKind::PunEq));
+                auto valKind = Peek().kind;
                 MUST_VALID(val, ParseAttrValueRaw());
-                kwargs.emplace_back(key->data, val->data);
+                kwargs.emplace_back(key->data, ConvertKwargValue(key->data, valKind, val->data));
             } else {
                 MUST_VALID(arg, ParseExpr());
                 args.push_back(arg);

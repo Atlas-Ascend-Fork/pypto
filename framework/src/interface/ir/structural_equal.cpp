@@ -337,6 +337,12 @@ public:
                 // OpRegistry::Create normalizes std::vector<int> kwargs to std::vector<int64_t>.
                 valuesEqual = (AnyCast<std::vector<int64_t>>(lhsVal, "comparing kwarg: " + lhs[i].first) ==
                                AnyCast<std::vector<int64_t>>(rhsVal, "comparing kwarg: " + lhs[i].first));
+            } else if (lhsVal.type() == typeid(std::vector<std::string>)) {
+                valuesEqual = (AnyCast<std::vector<std::string>>(lhsVal, "comparing kwarg: " + lhs[i].first) ==
+                               AnyCast<std::vector<std::string>>(rhsVal, "comparing kwarg: " + lhs[i].first));
+            } else if (lhsVal.type() == typeid(MemorySpace)) {
+                valuesEqual = (AnyCast<MemorySpace>(lhsVal, "comparing kwarg: " + lhs[i].first) ==
+                               AnyCast<MemorySpace>(rhsVal, "comparing kwarg: " + lhs[i].first));
             } else if (lhsVal.type() == typeid(std::vector<ExprPtr>)) {
                 // Kwarg payload carrying IR nodes (e.g. PGOVF boundary-read tiles): compare structurally.
                 const auto& lhsVec = AnyCast<std::vector<ExprPtr>>(lhsVal, "comparing kwarg: " + lhs[i].first);

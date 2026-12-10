@@ -155,9 +155,9 @@ std::vector<std::pair<std::string, std::any>> ConvertKwargsDict(const py::dict& 
         if (py::isinstance<Type>(item.second)) {
             kwargs.emplace_back(key, py::cast<TypePtr>(item.second));
         } else if (py::isinstance<DataType>(item.second)) {
-            kwargs.emplace_back(key, py::cast<DataType>(item.second).ToCTypeString());
+            kwargs.emplace_back(key, py::cast<DataType>(item.second));
         } else if (py::isinstance<MemorySpace>(item.second)) {
-            kwargs.emplace_back(key, MemorySpaceToString(py::cast<MemorySpace>(item.second)));
+            kwargs.emplace_back(key, py::cast<MemorySpace>(item.second));
         } else if (py::hasattr(item.second, "value")) {
             // Generic pybind11 enum: extract underlying int value
             kwargs.emplace_back(key, py::cast<int64_t>(item.second.attr("value")));
@@ -1238,10 +1238,14 @@ void BindExpr(py::module_& ir)
                     result[key.c_str()] = AnyCast<float>(value, "converting to Python: " + key);
                 } else if (value.type() == typeid(DataType)) {
                     result[key.c_str()] = AnyCast<DataType>(value, "converting to Python: " + key);
+                } else if (value.type() == typeid(MemorySpace)) {
+                    result[key.c_str()] = AnyCast<MemorySpace>(value, "converting to Python: " + key);
                 } else if (value.type() == typeid(TilePad)) {
                     result[key.c_str()] = AnyCast<TilePad>(value, "converting to Python: " + key);
                 } else if (value.type() == typeid(std::vector<int64_t>)) {
                     result[key.c_str()] = AnyCast<std::vector<int64_t>>(value, "converting to Python: " + key);
+                } else if (value.type() == typeid(std::vector<std::string>)) {
+                    result[key.c_str()] = AnyCast<std::vector<std::string>>(value, "converting to Python: " + key);
                 }
             }
             return result;

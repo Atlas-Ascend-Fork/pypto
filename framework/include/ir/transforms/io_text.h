@@ -18,6 +18,7 @@
 #define PYPTO_IR_TRANSFORMS_IO_TEXT_H_
 
 #include <map>
+#include <regex>
 #include <set>
 #include <sstream>
 #include <string>
@@ -477,6 +478,53 @@ static inline const npu::tile_fwk::BiMap<IRTextLexerTokenKind>& IRTextGetLexerTo
     return dict;
 }
 
+inline std::string EncodeString(const std::string& value, bool quoted = false)
+{
+    static const std::regex ident("[A-Za-z_][A-Za-z0-9_]*");
+    const auto kind = IRTextGetLexerTokenDict().Find(value, IRTextLexerTokenKind::TokIdent);
+    if (!quoted && std::regex_match(value, ident) &&
+        (kind == IRTextLexerTokenKind::TokIdent ||
+         (kind >= IRTextLexerTokenKind::KwTypeBegin && kind <= IRTextLexerTokenKind::KwTypeEnd))) {
+        return value;
+    }
+    std::ostringstream stream;
+    stream << '"';
+    for (char c : value) {
+        switch (c) {
+            case '"':
+                stream << "\\\"";
+                break;
+            case '\\':
+                stream << "\\\\";
+                break;
+            case '\n':
+                stream << "\\n";
+                break;
+            case '\r':
+                stream << "\\r";
+                break;
+            case '\t':
+                stream << "\\t";
+                break;
+            case '\0':
+                stream << "\\0";
+                break;
+            default:
+                stream << c;
+                break;
+        }
+    }
+    stream << '"';
+    return stream.str();
+}
+
+// Kwargs whose value is an identifier (function/struct/field name), not a free-form string.
+inline bool IsIdentifierKwarg(const std::string& key)
+{
+    static const std::set<std::string> kIdentifierKwargs = {"callee", "field", "fields", "name"};
+    return kIdentifierKwargs.count(key) != 0;
+}
+
 // ===========================================================================
 // Dumper
 // ===========================================================================
@@ -556,7 +604,9 @@ private:
     void PrintShape(const std::vector<ExprPtr>& shape);
     void PrintExprList(const std::vector<ExprPtr>& exprs);
     void PrintTokenList(const std::vector<VarPtr>& tokenList);
+    void PrintValue(const std::string& key, const std::any& value);
     void PrintAttrValue(const std::string& key, const std::any& value);
+    void PrintKwargValue(const std::string& key, const std::any& value);
     void PrintAttr(const std::string& key, const std::any& value);
     void PrintScopeTileAttrs(const std::string& key, const std::any& scopeValue);
     void PrintDataArray(const std::vector<int64_t>& vals);
