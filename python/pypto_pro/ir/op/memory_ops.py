@@ -1750,8 +1750,8 @@ def _effective_gm_layout(type_: "_IRTileType | _ir_core.TensorType", is_transpos
 # Data movement dtype and layout combinations.
 _ANY_LAYOUT = object()
 
-# Layout/dtype combinations shared by TMOV and TEXTRACT on 3510.
-_3510_MOVE_EXTRACT_COMMON_COMBOS = (
+# Layout/dtype combinations shared by TMOV and TEXTRACT (3510/9201).
+_MOVE_EXTRACT_COMMON_COMBOS = (
     # Mat -> Left.
     ("Mat", "Left", Layout.NZ, Layout.NZ, DataType.INT8, DataType.INT8),
     ("Mat", "Left", Layout.NZ, Layout.NZ, DataType.FP8E4M3FN, DataType.FP8E4M3FN),
@@ -1886,10 +1886,10 @@ _3510_MOVE_EXTRACT_COMMON_COMBOS = (
     ("Acc", "Mat", Layout.NZ, Layout.NZ, DataType.INT32, DataType.INT32),
 )
 
-_3510_MOVE_COMBOS = (
-    *_3510_MOVE_EXTRACT_COMMON_COMBOS,
+_MOVE_COMBOS = (
+    *_MOVE_EXTRACT_COMMON_COMBOS,
 
-    # Additional layout/dtype combinations supported only by TMOV on 3510.
+    # Additional layout/dtype combinations supported only by TMOV.
     # Mat -> Left/Right layouts rejected by TEXTRACT.
     ("Mat", "Left", Layout.ZZ, Layout.NZ, DataType.INT8, DataType.INT8),
     ("Mat", "Left", Layout.ZZ, Layout.NZ, DataType.FP8E4M3FN, DataType.FP8E4M3FN),
@@ -2000,7 +2000,7 @@ _3510_MOVE_COMBOS = (
 )
 
 
-_3510_MOVE_QUANT_COMBOS = (
+_MOVE_QUANT_COMBOS = (
     # Acc -> Vec, scalar/vector quantized.
     # Supported quantized dtype conversions:
     # FP32 -> INT8 / UINT8 / HF8 / FP16 / BF16 / FP8E4M3FN
@@ -2076,7 +2076,7 @@ _3510_MOVE_QUANT_COMBOS = (
 )
 
 
-_3510_INSERT_COMBOS = (
+_INSERT_COMBOS = (
     # Vec -> Vec; ND -> ND, NZ -> NZ
     ("Vec", "Vec", Layout.ND, Layout.ND, DataType.INT8, DataType.INT8),
     ("Vec", "Vec", Layout.ND, Layout.ND, DataType.INT32, DataType.INT32),
@@ -2147,8 +2147,8 @@ _3510_INSERT_COMBOS = (
 )
 
 # A move carrying an offset is emitted as TEXTRACT, not TMOV. TEXTRACT is a
-# strict subset of TMOV on 3510, so reuse only the explicitly shared combinations.
-_3510_EXTRACT_COMBOS = _3510_MOVE_EXTRACT_COMMON_COMBOS
+# strict subset of TMOV, so reuse only the explicitly shared combinations.
+_EXTRACT_COMBOS = _MOVE_EXTRACT_COMMON_COMBOS
 
 
 def _layout_matches(
@@ -2182,8 +2182,8 @@ def _layout_dtype_combo_matches(
     )
 
 
-# 3510 load 合法组合表（load / load_tile 共用）
-_3510_LOAD_COMBOS = (
+# load 合法组合表（3510/9201 共用；load / load_tile 共用）
+_LOAD_COMBOS = (
     # ND → ND（同位宽组合）
     ("GM", "Vec", Layout.ND, Layout.ND, DataType.FP4E2M1, DataType.FP4E2M1),
     ("GM", "Vec", Layout.ND, Layout.ND, DataType.FP4E2M1, DataType.FP4E1M2),
@@ -2473,8 +2473,8 @@ _3510_LOAD_COMBOS = (
     ("GM", "Mat", Layout.NZ, Layout.NZ, DataType.UINT64, DataType.UINT64),
 )
 
-# 3510 store 合法组合表（store / store_tile 共用，非量化路径）
-_3510_STORE_COMBOS = (
+# store 合法组合表（3510/9201 共用；store / store_tile 共用，非量化路径）
+_STORE_COMBOS = (
     # ND → ND（17 种 × 同位宽组合）
     ("Vec", "GM", Layout.ND, Layout.ND, DataType.FP4E2M1, DataType.FP4E2M1),
     ("Vec", "GM", Layout.ND, Layout.ND, DataType.FP4E2M1, DataType.FP4E1M2),
@@ -2703,8 +2703,8 @@ _3510_STORE_COMBOS = (
     ("Acc", "GM", Layout.NZ, Layout.NZ, DataType.INT32, DataType.BF16),
 )
 
-# 3510 store 量化合法组合表（store / store_tile 带 scale）
-_3510_STORE_QUANT_COMBOS = (
+# store 量化合法组合表（3510/9201 共用；store / store_tile 带 scale）
+_STORE_QUANT_COMBOS = (
     # FP32 累加量化：NZ → ND / NZ → NZ
     ("Acc", "GM", Layout.NZ, Layout.ND, DataType.FP32, DataType.INT8),
     ("Acc", "GM", Layout.NZ, Layout.NZ, DataType.FP32, DataType.INT8),
@@ -2732,7 +2732,7 @@ _3510_STORE_QUANT_COMBOS = (
 )
 
 
-_3510_INSERT_QUANT_COMBOS = (
+_INSERT_QUANT_COMBOS = (
     ("Acc", "Mat", Layout.NZ, Layout.NZ, DataType.FP32, DataType.INT8),
     ("Acc", "Mat", Layout.NZ, Layout.NZ, DataType.FP32, DataType.UINT8),
     ("Acc", "Mat", Layout.NZ, Layout.NZ, DataType.FP32, DataType.FP16),
@@ -2745,51 +2745,20 @@ _3510_INSERT_QUANT_COMBOS = (
     ("Acc", "Mat", Layout.NZ, Layout.NZ, DataType.INT32, DataType.BF16),
 )
 
-# A6 (9201) layout/dtype combo tables.
-#
-# A6 shares the A5 data-movement layout/dtype support today, so the tables
-# currently alias the ``_3510_*`` tuples. They are kept as separate arch-keyed
-# names so a future per-arch divergence only needs to redefine the relevant
-# ``_9201_*`` table instead of reworking ``_LAYOUT_DTYPE_COMBOS``.
-_9201_LOAD_COMBOS = _3510_LOAD_COMBOS
-_9201_STORE_COMBOS = _3510_STORE_COMBOS
-_9201_STORE_QUANT_COMBOS = _3510_STORE_QUANT_COMBOS
-_9201_MOVE_COMBOS = _3510_MOVE_COMBOS
-_9201_MOVE_QUANT_COMBOS = _3510_MOVE_QUANT_COMBOS
-_9201_EXTRACT_COMBOS = _3510_EXTRACT_COMBOS
-_9201_INSERT_COMBOS = _3510_INSERT_COMBOS
-_9201_INSERT_QUANT_COMBOS = _3510_INSERT_QUANT_COMBOS
-_9201_EXTRACT_QUANT_COMBOS = _3510_INSERT_QUANT_COMBOS
-
 _LAYOUT_DTYPE_COMBOS = {
-    "load": {
-        NpuArch.DAV_3510: (_3510_LOAD_COMBOS, None),
-        NpuArch.DAV_9201: (_9201_LOAD_COMBOS, None),
-    },
-    "load_tile": {
-        NpuArch.DAV_3510: (_3510_LOAD_COMBOS, None),
-        NpuArch.DAV_9201: (_9201_LOAD_COMBOS, None),
-    },
-    "store": {
-        NpuArch.DAV_3510: (_3510_STORE_COMBOS, _3510_STORE_QUANT_COMBOS),
-        NpuArch.DAV_9201: (_9201_STORE_COMBOS, _9201_STORE_QUANT_COMBOS),
-    },
+    "load": {arch: (_LOAD_COMBOS, None) for arch in (NpuArch.DAV_3510, NpuArch.DAV_9201)},
+    "load_tile": {arch: (_LOAD_COMBOS, None) for arch in (NpuArch.DAV_3510, NpuArch.DAV_9201)},
+    "store": {arch: (_STORE_COMBOS, _STORE_QUANT_COMBOS) for arch in (NpuArch.DAV_3510, NpuArch.DAV_9201)},
     "store_tile": {
-        NpuArch.DAV_3510: (_3510_STORE_COMBOS, _3510_STORE_QUANT_COMBOS),
-        NpuArch.DAV_9201: (_9201_STORE_COMBOS, _9201_STORE_QUANT_COMBOS),
+        arch: (_STORE_COMBOS, _STORE_QUANT_COMBOS)
+        for arch in (NpuArch.DAV_3510, NpuArch.DAV_9201)
     },
-    "move": {
-        NpuArch.DAV_3510: (_3510_MOVE_COMBOS, _3510_MOVE_QUANT_COMBOS),
-        NpuArch.DAV_9201: (_9201_MOVE_COMBOS, _9201_MOVE_QUANT_COMBOS),
-    },
+    "move": {arch: (_MOVE_COMBOS, _MOVE_QUANT_COMBOS) for arch in (NpuArch.DAV_3510, NpuArch.DAV_9201)},
     "extract": {
-        NpuArch.DAV_3510: (_3510_EXTRACT_COMBOS, _3510_INSERT_QUANT_COMBOS),
-        NpuArch.DAV_9201: (_9201_EXTRACT_COMBOS, _9201_EXTRACT_QUANT_COMBOS),
+        arch: (_EXTRACT_COMBOS, _INSERT_QUANT_COMBOS)
+        for arch in (NpuArch.DAV_3510, NpuArch.DAV_9201)
     },
-    "insert": {
-        NpuArch.DAV_3510: (_3510_INSERT_COMBOS, _3510_INSERT_QUANT_COMBOS),
-        NpuArch.DAV_9201: (_9201_INSERT_COMBOS, _9201_INSERT_QUANT_COMBOS),
-    },
+    "insert": {arch: (_INSERT_COMBOS, _INSERT_QUANT_COMBOS) for arch in (NpuArch.DAV_3510, NpuArch.DAV_9201)},
 }
 
 

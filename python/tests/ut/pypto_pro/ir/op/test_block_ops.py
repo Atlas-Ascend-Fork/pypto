@@ -3933,7 +3933,7 @@ def test_row_sum_rejects_col_only_dtypes(dtype):
 
 
 # ---------------------------------------------------------------------------
-# A6 (9201) layout x dtype combo tables
+# 9201 layout x dtype combo tables
 # ---------------------------------------------------------------------------
 
 
@@ -3949,8 +3949,8 @@ def test_row_sum_rejects_col_only_dtypes(dtype):
         pytest.param(pl.DT_INT32, pl.DT_INT8, True, id="int32_to_int8_quant"),
     ],
 )
-def test_acc_to_mat_move_accepts_supported_dtype_matrix_a6(monkeypatch, arch, src_dtype, dst_dtype, with_scale):
-    """A6 (9201) accepts the same Acc->Mat dtype matrix as A5."""
+def test_acc_to_mat_move_accepts_supported_dtype_matrix_9201(monkeypatch, arch, src_dtype, dst_dtype, with_scale):
+    """9201 accepts the same Acc->Mat dtype matrix as 3510."""
     dst_fractal = 1024 if dst_dtype == pl.DT_INT32 else None
     monkeypatch.setenv("PYPTOPRO_JIT_ARCH", arch)
 
@@ -3982,8 +3982,8 @@ def test_acc_to_mat_move_accepts_supported_dtype_matrix_a6(monkeypatch, arch, sr
         (pl.DN, pl.NZ),
     ],
 )
-def test_vec_to_vec_move_rejects_unsupported_layout_conversion_a6(monkeypatch, arch, src_layout, dst_layout):
-    """A6 (9201) rejects the same unsupported Vec->Vec layout conversions as A5."""
+def test_vec_to_vec_move_rejects_unsupported_layout_conversion_9201(monkeypatch, arch, src_layout, dst_layout):
+    """9201 rejects the same unsupported Vec->Vec layout conversions as 3510."""
     monkeypatch.setenv("PYPTOPRO_JIT_ARCH", arch)
     with pytest.raises(InvalidType, match="move: unsupported layout/dtype combination"):
 
@@ -4067,18 +4067,18 @@ def test_layout_dtype_selects_arch_specific_load_table(monkeypatch, arch, accept
 @pytest.mark.parametrize(
     ("op", "main_table", "quant_table"),
     [
-        ("load", "_9201_LOAD_COMBOS", None),
-        ("load_tile", "_9201_LOAD_COMBOS", None),
-        ("store", "_9201_STORE_COMBOS", "_9201_STORE_QUANT_COMBOS"),
-        ("store_tile", "_9201_STORE_COMBOS", "_9201_STORE_QUANT_COMBOS"),
-        ("move", "_9201_MOVE_COMBOS", "_9201_MOVE_QUANT_COMBOS"),
-        ("extract", "_9201_EXTRACT_COMBOS", "_9201_EXTRACT_QUANT_COMBOS"),
-        ("insert", "_9201_INSERT_COMBOS", "_9201_INSERT_QUANT_COMBOS"),
+        ("load", "_LOAD_COMBOS", None),
+        ("load_tile", "_LOAD_COMBOS", None),
+        ("store", "_STORE_COMBOS", "_STORE_QUANT_COMBOS"),
+        ("store_tile", "_STORE_COMBOS", "_STORE_QUANT_COMBOS"),
+        ("move", "_MOVE_COMBOS", "_MOVE_QUANT_COMBOS"),
+        ("extract", "_EXTRACT_COMBOS", "_INSERT_QUANT_COMBOS"),
+        ("insert", "_INSERT_COMBOS", "_INSERT_QUANT_COMBOS"),
     ],
 )
 def test_layout_dtype_wiring_has_arch_keyed_tables(op, main_table, quant_table):
-    """Pin the production wiring: every op is keyed by both archs and the A6 entry
-    points at its dedicated ``_9201_*`` table (guards against a dropped key, which
+    """Pin the production wiring: every op is keyed by both archs and the 9201 entry
+    points at its neutral ``_*_COMBOS`` table (guards against a dropped key, which
     ``_check_layout_dtype`` would silently treat as 'no table, allow')."""
     entry = memory_ops._LAYOUT_DTYPE_COMBOS[op]
     assert memory_ops.NpuArch.DAV_3510 in entry
