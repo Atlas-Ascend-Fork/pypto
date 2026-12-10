@@ -332,9 +332,6 @@ def _gen_infer_cpp(cg, tilingkey_header: str, kernel_cpp: str, kernel_type: Kern
         )
         inner[ws_idx] = "usrWorkspace"
     return (
-        # Mirror _gen_key_src / JIT: parse distribute interfaces before
-        # kernel_operator.h introduces the PTO namespace (int4b_t ambiguity).
-        '#if defined(__DAV_VEC__)\n#include <pypto_distribute.h>\n#endif\n'
         '#include "kernel_operator.h"\n'
         f'#include "{tilingkey_header}"\n'
         f"{kernel_cpp}\n"
@@ -647,11 +644,6 @@ def _gen_key_src(kernel_cpp_path, origin_func, impl_name, entry_params, kernel_n
     inner = list(names)
     kernel_type = compile_info.tiling_key_kernel_type[str(packed)]
     return (
-        # Parse the comm/jetty interfaces before kernel_operator.h introduces the PTO
-        # namespace: CANN's vector_datamove headers use an unqualified int4b_t, which
-        # becomes ambiguous once `using namespace pto` is active. This mirrors the JIT
-        # header order. Guarded by the core macro so non-AIV builds stay untouched.
-        '#if defined(__DAV_VEC__)\n#include <pypto_distribute.h>\n#endif\n'
         '#include "kernel_operator.h"\n'
         f'#include "{kernel_cpp_path}"\n'
         f"__aicore__ inline __attribute__((always_inline)) void ascendc_auto_gen_{origin_func}_kernel({sig})\n"
