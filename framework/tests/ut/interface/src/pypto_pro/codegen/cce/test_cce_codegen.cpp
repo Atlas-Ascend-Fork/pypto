@@ -406,19 +406,15 @@ TEST(CCECodegenTest, EmitsTargetSpecificTilingStructCopy)
 
     CCECodegen cube_codegen(ir::SectionKind::Cube);
     auto cube = cube_codegen.GenerateSingle(program, npu::tile_fwk::NPUArch::DAV_3510);
-    EXPECT_NE(cube.find("copy_data_align64((uint8_t*)&tiling, (__gm__ uint8_t *)tiling_ptr"), std::string::npos);
-    EXPECT_EQ(cube.find("copy_gm_to_ubuf_align_v2"), std::string::npos);
-    EXPECT_EQ(cube.find("pipe_barrier(PIPE_ALL);"), std::string::npos);
+    EXPECT_NE(cube.find("#include <pypto_tiling_copy.h>"), std::string::npos);
+    EXPECT_NE(cube.find("pypto::tiling::LoadCube(tiling, tiling_ptr);"), std::string::npos);
+    EXPECT_EQ(cube.find("pypto::tiling::LoadVector"), std::string::npos);
 
     CCECodegen vector_codegen(ir::SectionKind::Vector);
     auto vector = vector_codegen.GenerateSingle(program, npu::tile_fwk::NPUArch::DAV_3510);
-    EXPECT_NE(vector.find("tiling_in_ub"), std::string::npos);
-    EXPECT_NE(vector.find("copy_gm_to_ubuf_align_v2"), std::string::npos);
-    const auto scratch_read = vector.find("copy_data_align64((uint8_t*)&tiling, (__ubuf__ uint8_t *)tiling_in_ub");
-    const auto scratch_barrier = vector.find("pipe_barrier(PIPE_ALL);");
-    ASSERT_NE(scratch_read, std::string::npos);
-    ASSERT_NE(scratch_barrier, std::string::npos);
-    EXPECT_LT(scratch_read, scratch_barrier);
+    EXPECT_NE(vector.find("#include <pypto_tiling_copy.h>"), std::string::npos);
+    EXPECT_NE(vector.find("pypto::tiling::LoadVector(tiling, tiling_ptr);"), std::string::npos);
+    EXPECT_EQ(vector.find("pypto::tiling::LoadCube"), std::string::npos);
 }
 
 TEST(CCECodegenTest, StaticTilingBlockIsSharedByEveryCompilationMode)
@@ -443,10 +439,8 @@ TEST(CCECodegenTest, StaticTilingBlockIsSharedByEveryCompilationMode)
                   std::string::npos);
         EXPECT_NE(static_body.find("TestTiling tiling = tiling_constant;"), std::string::npos);
         EXPECT_NE(static_body.find("PYPTO_ACLNN_CHECK_TILING_SIZE(TestTiling, tiling_constant);"), std::string::npos);
-        EXPECT_EQ(static_body.find("copy_data"), std::string::npos);
-        EXPECT_EQ(static_body.find("wait_flag"), std::string::npos);
-        EXPECT_EQ(static_body.find("pipe_barrier(PIPE_ALL);"), std::string::npos);
-        EXPECT_NE(binary.find("copy_data_align64"), std::string::npos);
+        EXPECT_EQ(static_body.find("pypto::tiling::Load"), std::string::npos);
+        EXPECT_NE(binary.find("pypto::tiling::Load", dynamic_start), std::string::npos);
         EXPECT_EQ(codegen.GenerateSingle(program, npu::tile_fwk::NPUArch::DAV_3510), binary);
     }
 }

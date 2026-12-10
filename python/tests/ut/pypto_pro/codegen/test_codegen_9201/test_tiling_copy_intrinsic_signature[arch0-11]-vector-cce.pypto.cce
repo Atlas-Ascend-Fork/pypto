@@ -9,6 +9,7 @@ template<class Tile, uint32_t N> struct SyncedTile {
 };
 #endif
 #include "CopyTiling_tiling.h"
+#include <pypto_tiling_copy.h>
 #include <pypto_dump.h>
 __aicore__ inline void _tiling_copy_impl_vector(__gm__ int32_t* x_0, __gm__ uint8_t* tiling_0_ptr)
 {
@@ -18,15 +19,8 @@ __aicore__ inline void _tiling_copy_impl_vector(__gm__ int32_t* x_0, __gm__ uint
     PYPTO_ACLNN_CHECK_TILING_SIZE(CopyTiling, tiling_0_constant);
     CopyTiling tiling_0 = tiling_0_constant;
     #else
-    constexpr uint32_t tiling_0_all_bytes = sizeof(CopyTiling);
     CopyTiling tiling_0;
-    __ubuf__ uint8_t *tiling_0_in_ub = (__ubuf__ uint8_t *)get_imm(0);
-    constexpr uint32_t tiling_0_len_burst = (tiling_0_all_bytes + 31) / 32;
-    copy_gm_to_ubuf_align_v2((__ubuf__ uint8_t *)tiling_0_in_ub, (__gm__ uint8_t *)tiling_0_ptr, 0, 1, tiling_0_len_burst * 32, 0, 0, false, 0, 0, 0);
-    set_flag(PIPE_MTE2, PIPE_S, EVENT_ID0);
-    wait_flag(PIPE_MTE2, PIPE_S, EVENT_ID0);
-    copy_data_align64((uint8_t*)&tiling_0, (__ubuf__ uint8_t *)tiling_0_in_ub, tiling_0_all_bytes);
-    pipe_barrier(PIPE_ALL);
+    pypto::tiling::LoadVector(tiling_0, tiling_0_ptr);
     #endif
 
     auto _expr_tmp_0_0 = tiling_0.total;

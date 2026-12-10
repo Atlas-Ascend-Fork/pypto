@@ -203,11 +203,11 @@ def test_compile_target_name_uses_mix_suffix_only_for_mixed_kernel():
         ),
         (
             KernelMetaType.KERNEL_TYPE_MIX_AIC_1_2,
-            ["-D__MIX_CORE_MACRO__=1", "-D__ASCENDC_ENABLE_VEC_TAIL_TILING_COPY__"],
+            ["-D__MIX_CORE_MACRO__=1", "-D__ENABLE_VEC_TAIL_TILING_COPY__"],
         ),
     ],
 )
-def test_compile_target_options_match_c310_compile_op(kernel_type, expected):
+def test_compile_target_options_for_c310(kernel_type, expected):
     assert _compile_target_options(kernel_type, enable_c310_rules=True) == expected
 
 

@@ -16,6 +16,7 @@ import inspect
 from pathlib import Path
 
 from asc_op_compile_base.asc_op_compiler.ascendc_common_utility import CommonUtility
+from asc_op_compile_base.asc_op_compiler.ascendc_constants import KernelMetaType
 from asc_op_compile_base.asc_op_compiler.global_storage import global_var_storage
 from asc_op_compile_base.common.buildcfg import get_current_build_config
 from asc_op_compile_base.common.context import op_context
@@ -163,6 +164,8 @@ def compile_aclnn_kernel(kernel, op_info, options, op_compile_option, extend_opt
     source_path = root / f"{kernel_name}_pypto_aclnn.cpp"
     source_path.write_text("".join(source), encoding="utf-8")
     native_options = [*options, "-D__PYPTO_ACLNN__"]
+    if expected_type == KernelMetaType.KERNEL_TYPE_MIX_AIC_1_2:
+        native_options.append("-D__ENABLE_VEC_TAIL_TILING_COPY__")
     _sync_host_tiling_platform()
     compile_op(
         str(source_path), kernel.__name__, _normalize_dfx_op_info(op_info), native_options,

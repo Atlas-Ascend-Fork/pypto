@@ -11,8 +11,11 @@
 """Architecture-specific lowering retained when merging 9201 support into master."""
 
 from dataclasses import dataclass
+from pathlib import Path
 import re
+import subprocess
 
+import pypto_pro
 from pypto_pro import ir
 from pypto_pro._errors import NotSupported
 import pypto_pro.language as pl
@@ -38,13 +41,36 @@ def _tiling_copy(x: pl.Ptr[pl.DT_INT32], tiling: CopyTiling):
 def test_tiling_copy_intrinsic_signature(arch, argc, monkeypatch, codegen_9201):
     monkeypatch.setenv("PYPTOPRO_JIT_ARCH", str(arch))
     _, vector = codegen_9201(_tiling_copy.to_kernel_def(), arch)
-    call = re.search(r"copy_gm_to_ubuf_align_v2\(([^\n]+)\);", vector.content)
-    assert call is not None
-    args = [arg.strip() for arg in call.group(1).split(",")]
-    assert len(args) == argc
-    if arch == NpuArch.DAV_9201:
-        assert args[8] == "false"
-        assert args[12] == "false"
+    assert "#include <pypto_tiling_copy.h>" in vector.content
+    assert "pypto::tiling::LoadVector(tiling_0, tiling_0_ptr);" in vector.content
+
+    include_dir = Path(pypto_pro.__file__).parent / "include"
+    for enable_tail in (False, True):
+        flags = ["-D__DAV_VEC__", f"-D__NPU_ARCH__={arch}"]
+        if enable_tail:
+            flags.append("-D__ENABLE_VEC_TAIL_TILING_COPY__")
+        body = subprocess.run(
+            ["g++", "-E", "-P", "-x", "c++", *flags, f"-I{include_dir}", "-"],
+            input="#include <pypto_tiling_copy.h>\n",
+            capture_output=True, text=True, check=True, timeout=30,
+        ).stdout
+        (call,) = re.findall(r"copy_gm_to_ubuf_align_v2\(([^;]+)\);", body)
+        args = [arg.strip() for arg in call.split(",")]
+        assert len(args) == argc
+        if arch == NpuArch.DAV_9201:
+            assert args[8] == args[12] == "false"
+        uses_tail = enable_tail and arch == NpuArch.DAV_3510
+        assert ("get_imm(248 * 1024)" if uses_tail else "get_imm(0)") in body
+        copy_in = body.index("copy_gm_to_ubuf_align_v2(")
+        set_in = body.index("set_flag(PIPE_MTE2, PIPE_S, EVENT_ID0);")
+        wait_in = body.index("wait_flag(PIPE_MTE2, PIPE_S, EVENT_ID0);")
+        read = body.index("copy_data_align64(")
+        barrier = body.index("pipe_barrier(PIPE_ALL);")
+        assert copy_in < set_in < wait_in < read < barrier
+        if uses_tail:
+            set_out = body.index("set_flag(PIPE_S, PIPE_MTE2, EVENT_ID0);")
+            wait_out = body.index("wait_flag(PIPE_S, PIPE_MTE2, EVENT_ID0);")
+            assert read < set_out < wait_out < barrier
 
 
 @pytest.mark.parametrize("arch", [NpuArch.DAV_3510, NpuArch.DAV_9201])

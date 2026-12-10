@@ -312,7 +312,7 @@ def _compile_target_options(kernel_type: KernelMetaType, enable_c310_rules: bool
     if kernel_type == KernelMetaType.KERNEL_TYPE_MIX_AIC_1_1:
         options.append("-D__MIX_CORE_AIC_RATION__=1")
     if enable_c310_rules and kernel_type == KernelMetaType.KERNEL_TYPE_MIX_AIC_1_2:
-        options.append("-D__ASCENDC_ENABLE_VEC_TAIL_TILING_COPY__")
+        options.append("-D__ENABLE_VEC_TAIL_TILING_COPY__")
     if enable_c310_rules and kernel_type == KernelMetaType.KERNEL_TYPE_AIC_ONLY:
         options.append("-DRAW_AIC_ONLY_DUMP_TENSOR")
     return options
