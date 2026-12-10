@@ -1,0 +1,3 @@
+reset_ctrl_spr(59, 59);
+reset_ctrl_spr(60, 60);
+reset_ctrl_spr(6, 10);

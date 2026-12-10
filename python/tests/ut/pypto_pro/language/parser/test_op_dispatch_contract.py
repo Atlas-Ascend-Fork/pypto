@@ -690,6 +690,151 @@ def test_layout_transform_extracts_boolean_instead_of_testing_ir_object_truthine
     assert runtime.Parser(f"pl.example(enabled={enabled})").run("example") is enabled
 
 
+@pytest.fixture
+def ctrl_spr_helpers(runtime):
+    names = ("set_ctrl_spr", "get_ctrl_spr", "reset_ctrl_spr")
+    declarations = runtime.load_functions("language/_api.py", names)
+    builders = runtime.load_functions(
+        "ir/op/system_ops.py", ("_validate_ctrl_bit_range", *(f"_ir_{name}" for name in names)),
+    )
+    runtime.ir.create_op_call = lambda name, args, attrs, span: (name, args, attrs, span)
+    for name in names:
+        runtime.declare(name, getattr(declarations, name))
+        runtime.registry.op_impl(name)(getattr(builders, f"_ir_{name}"))
+    return runtime
+
+
+@pytest.mark.parametrize("operation", ["set_ctrl_spr", "get_ctrl_spr", "reset_ctrl_spr"])
+@pytest.mark.parametrize("bits", ["-1, 46", "46, 64", "302, 302", "303, 303",
+                                 "-210, -210", "-209, -209", "302, 46", "47, 303", "47, 46"])
+def test_ctrl_spr_rejects_invalid_bit_ranges_before_ir(ctrl_spr_helpers, operation, bits):
+    runtime = ctrl_spr_helpers
+    tail = ", 1" if operation == "set_ctrl_spr" else ""
+    with pytest.raises(runtime.errors.InvalidVal, match="start_bit|end_bit"):
+        runtime.Parser(f"pl.{operation}({bits}{tail})").run(operation)
+
+
+@pytest.mark.parametrize("operation", ["set_ctrl_spr", "get_ctrl_spr", "reset_ctrl_spr"])
+@pytest.mark.parametrize("bits,subject", [("bad, 46", "start_bit"), ("46, bad", "end_bit")])
+@pytest.mark.parametrize("bad", [_ConstBool(False), _Expr(_ScalarType(_DType.INT32))], ids=["bool", "runtime"])
+def test_ctrl_spr_requires_constant_integer_indices(ctrl_spr_helpers, operation, bits, subject, bad):
+    runtime = ctrl_spr_helpers
+    tail = ", 1" if operation == "set_ctrl_spr" else ""
+    with pytest.raises(runtime.errors.InvalidType, match=f"{subject} must be a compile-time integer constant"):
+        runtime.Parser(f"pl.{operation}({bits}{tail})", {"bad": bad}).run(operation)
+
+
+@pytest.mark.parametrize("operation,bits", [
+    ("get_ctrl_spr", (0, 63)), ("get_ctrl_spr", (46, 47)),
+    ("set_ctrl_spr", (46, 46)), ("reset_ctrl_spr", (47, 47)),
+])
+def test_ctrl_spr_preserves_valid_operands(ctrl_spr_helpers, operation, bits):
+    runtime = ctrl_spr_helpers
+    value = _Expr(_ScalarType(_DType.INT64))
+    tail = ", value" if operation == "set_ctrl_spr" else ""
+    name, args, _, _ = runtime.Parser(
+        f"pl.{operation}({bits[0]}, {bits[1]}{tail})", {"value": value},
+    ).run(operation)
+    assert name == operation and [arg.value for arg in args[:2]] == list(bits)
+    if operation == "set_ctrl_spr":
+        assert args[2] is value  # Only indices must be constant; the written value may be dynamic.
+
+
+@pytest.fixture
+def hf32_helpers(runtime):
+    tree = ast.parse((_SOURCE / "ir/op/system_ops.py").read_text(encoding="utf-8"))
+    mode_class = next(node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == "HF32RoundMode")
+    namespace = {"__name__": "pypto_pro.ir.op.system_ops", "IntEnum": enum.IntEnum}
+    exec(compile(ast.Module(body=[mode_class], type_ignores=[]), "ir/op/system_ops.py", "exec"), namespace)
+    mode_type = namespace["HF32RoundMode"]
+    runtime.ir.create_op_call = lambda name, args, attrs, span: (name, args, attrs, span)
+    declarations = runtime.load_functions(
+        "language/_system_api.py", ("enable_hf32", "disable_hf32", "set_hf32_round_mode"), HF32RoundMode=mode_type,
+    )
+    for name, declaration in vars(declarations).items():
+        declared = functools.wraps(declaration)(lambda *args, **kwargs: None)
+        declared.bind_declared = inspect.signature(declaration).bind
+        setattr(sys.modules["pypto_pro.language._system_api"].System, name, declared)
+    return runtime.load_functions(
+        "ir/op/system_ops.py",
+        ("enable_hf32", "disable_hf32", "set_hf32_round_mode",
+         "_build_system_enable_hf32", "_build_system_disable_hf32", "_build_system_set_hf32_round_mode"),
+        HF32RoundMode=mode_type,
+        _get_span_or_capture=lambda span: span or _Span.unknown(),
+    ), mode_type
+
+
+@pytest.mark.parametrize("operation", ["enable_hf32", "disable_hf32"])
+def test_hf32_switch_dispatch_keeps_call_and_span(runtime, hf32_helpers, operation):
+    helpers, _ = hf32_helpers
+    name = f"system.{operation}"
+    runtime.registry.op_impl(name)(getattr(helpers, f"_build_system_{operation}"))
+    op, args, attrs, span = runtime.Parser(f"pl.system.{operation}()").run(name)
+    assert (op, [arg.value for arg in args], attrs) == ("set_ctrl_spr", [46, 46, int(operation == "enable_hf32")], {})
+    assert span.begin_line == 1 and span.begin_column == 1
+    assert all(arg.span is span for arg in args)
+
+
+@pytest.mark.parametrize(
+    ("mode_name", "enum_value", "bit", "arguments"),
+    [("NEAREST_AWAY", 0, 1, "mode"), ("NEAREST_EVEN", 1, 0, "round_mode=mode")],
+)
+def test_hf32_rounding_dispatches_enum_to_ctrl_bit(runtime, hf32_helpers, mode_name, enum_value, bit, arguments):
+    helpers, mode_type = hf32_helpers
+    name = "system.set_hf32_round_mode"
+    runtime.registry.op_impl(name)(helpers._build_system_set_hf32_round_mode)
+    mode = getattr(mode_type, mode_name)
+    assert isinstance(mode, enum.IntEnum) and int(mode) == enum_value
+    op, args, attrs, span = runtime.Parser(f"pl.system.set_hf32_round_mode({arguments})", {"mode": mode}).run(name)
+    assert (op, [arg.value for arg in args], attrs) == ("set_ctrl_spr", [47, 47, bit], {})
+    assert span.begin_line == 1 and span.begin_column == 1
+    assert all(arg.span is span for arg in args)
+
+
+@pytest.mark.parametrize(
+    ("operation", "arguments"), [("enable_hf32", "1"), ("disable_hf32", "enabled=True")],
+)
+def test_hf32_switches_reject_arguments(runtime, hf32_helpers, operation, arguments):
+    helpers, _ = hf32_helpers
+    name = f"system.{operation}"
+    runtime.registry.op_impl(name)(getattr(helpers, f"_build_system_{operation}"))
+    with pytest.raises(runtime.errors.InvalidArgument):
+        runtime.Parser(f"pl.system.{operation}({arguments})").run(name)
+
+
+@pytest.mark.parametrize("mode", [0, True, 0.5, _ConstInt(0), _Expr(_ScalarType(_DType.INT32)),
+                                  enum.IntEnum("OtherIntMode", {"VALUE": 0}).VALUE])
+def test_hf32_rounding_rejects_nonenum_operand(runtime, hf32_helpers, mode):
+    helpers, _ = hf32_helpers
+    with pytest.raises(runtime.errors.InvalidType, match="round_mode must be a HF32RoundMode"):
+        helpers.set_hf32_round_mode(mode)
+
+
+@pytest.mark.parametrize(
+    ("arguments", "reason"),
+    [
+        ("", "missing a required argument: 'round_mode'"),
+        ("mode=mode", "unexpected keyword argument 'mode'"),
+    ],
+)
+def test_hf32_rounding_rejects_invalid_arguments_in_frontend(runtime, hf32_helpers, arguments, reason):
+    helpers, mode_type = hf32_helpers
+    name = "system.set_hf32_round_mode"
+    runtime.registry.op_impl(name)(helpers._build_system_set_hf32_round_mode)
+    with pytest.raises(runtime.errors.InvalidArgument, match=reason) as error:
+        runtime.Parser(f"pl.system.set_hf32_round_mode({arguments})", {"mode": mode_type.NEAREST_EVEN}).run(name)
+    if not arguments:
+        assert error.value.hint == "pl.system.set_hf32_round_mode(round_mode)"
+
+
+def test_hf32_rounding_type_error_names_round_mode(runtime, hf32_helpers):
+    helpers, _ = hf32_helpers
+    name = "system.set_hf32_round_mode"
+    runtime.registry.op_impl(name)(helpers._build_system_set_hf32_round_mode)
+    with pytest.raises(runtime.errors.InvalidType, match="round_mode expects HF32RoundMode"):
+        runtime.Parser("pl.system.set_hf32_round_mode(round_mode=0)").run(name)
+
+
 @pytest.mark.parametrize("scale", [0, 1, 0.5])
 def test_literal_scale_keeps_float_bit_encoding_and_runtime_bits_stay_ir(runtime, scale):
     helpers = runtime.load_functions(

@@ -1,0 +1,6 @@
+set_ctrl_spr(59, 59, -2);
+set_ctrl_spr(59, 59, -1);
+set_ctrl_spr(59, 59, 0);
+set_ctrl_spr(59, 59, 1);
+set_ctrl_spr(59, 59, 2);
+set_ctrl_spr(59, 59, 3);

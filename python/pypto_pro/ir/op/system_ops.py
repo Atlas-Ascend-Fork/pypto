@@ -17,6 +17,7 @@ System operations handle hardware synchronization primitives:
 
 from __future__ import annotations
 
+from enum import IntEnum
 from typing import Any
 
 from pypto.pypto_impl import ir as _ir_core
@@ -32,7 +33,7 @@ from pypto.pypto_impl.ir import (
     SyncCoreType,
 )
 
-from ..._errors import InvalidArgument, InvalidOperation, InvalidType, NotSupported
+from ..._errors import InvalidArgument, InvalidOperation, InvalidType, InvalidVal, NotSupported
 from .._limits import INT32_MAX
 from .._utils import (
     _get_span_or_capture,
@@ -45,6 +46,13 @@ from .._utils import (
     require_int,
 )
 from ._op_registry import op_impl
+
+
+class HF32RoundMode(IntEnum):
+    """FP32-to-HF32 rounding mode for matrix multiplication."""
+
+    NEAREST_AWAY = 0
+    NEAREST_EVEN = 1
 
 # Hardware resource ranges, inclusive on both ends. These are the single definition of each limit;
 # the pipeline scanner and the make_tile_group parser import them rather than restating them.
@@ -575,6 +583,35 @@ def mutex_unlock(
     )
 
 
+def enable_hf32(*, span: Span | None = None) -> Call:
+    """Enable FP32-to-HF32 input rounding for subsequent Cube matrix operations."""
+    actual_span = _get_span_or_capture(span)
+    args = [_normalize_expr(value, actual_span) for value in (46, 46, 1)]
+    return _ir_core.create_op_call("set_ctrl_spr", args, {}, actual_span)
+
+
+def disable_hf32(*, span: Span | None = None) -> Call:
+    """Disable HF32 without changing the retained rounding mode."""
+    actual_span = _get_span_or_capture(span)
+    args = [_normalize_expr(value, actual_span) for value in (46, 46, 0)]
+    return _ir_core.create_op_call("set_ctrl_spr", args, {}, actual_span)
+
+
+def set_hf32_round_mode(round_mode: HF32RoundMode, *, span: Span | None = None) -> Call:
+    """Set HF32 rounding using an HF32RoundMode member."""
+    actual_span = _get_span_or_capture(span)
+    require_enum(round_mode, HF32RoundMode, subject="round_mode")
+    if round_mode not in (HF32RoundMode.NEAREST_AWAY, HF32RoundMode.NEAREST_EVEN):
+        raise InvalidVal(
+            "round_mode must be HF32RoundMode.NEAREST_AWAY or HF32RoundMode.NEAREST_EVEN",
+            span=actual_span,
+        )
+    # HF32RoundMode encodings have the opposite polarity to CTRL[47].
+    bit = 1 if round_mode == HF32RoundMode.NEAREST_AWAY else 0
+    args = [_normalize_expr(value, actual_span) for value in (47, 47, bit)]
+    return _ir_core.create_op_call("set_ctrl_spr", args, {}, actual_span)
+
+
 # ---------------------------------------------------------------------------
 # Value-facing implementations
 # ---------------------------------------------------------------------------
@@ -630,6 +667,21 @@ def _build_system_set_next_task_start(self, *, force: Expr | None = None, span: 
     return set_next_task_start(force=force, span=span)
 
 
+@op_impl("system.enable_hf32")
+def _build_system_enable_hf32(self, *, span: Span):
+    return enable_hf32(span=span)
+
+
+@op_impl("system.disable_hf32")
+def _build_system_disable_hf32(self, *, span: Span):
+    return disable_hf32(span=span)
+
+
+@op_impl("system.set_hf32_round_mode")
+def _build_system_set_hf32_round_mode(self, round_mode: HF32RoundMode, *, span: Span):
+    return set_hf32_round_mode(round_mode, span=span)
+
+
 @op_impl("get_block_idx")
 def _build_get_block_idx(self, *, span: Span | None = None):
     return _ir_core.create_op_call("get_block_idx", [], {}, span)
@@ -660,9 +712,17 @@ def _build_get_cycle(self, *, span: Span | None = None):
     return _ir_core.create_op_call("get_cycle", [], {}, span)
 
 
+def _validate_ctrl_bit_range(start_bit: Expr, end_bit: Expr) -> None:
+    start = require_const_int(start_bit, subject="start_bit", lower_bound=0, upper_bound=63)
+    end = require_const_int(end_bit, subject="end_bit", lower_bound=0, upper_bound=63)
+    if start > end:
+        raise InvalidVal(f"start_bit must not exceed end_bit, got [{start}, {end}]")
+
+
 @op_impl("set_ctrl_spr")
 def _ir_set_ctrl_spr(self, start_bit: Expr, end_bit: Expr, value: Expr, *, span: Span | None = None) -> Expr:
     actual_span = span or Span.unknown()
+    _validate_ctrl_bit_range(start_bit, end_bit)
     args = [start_bit, end_bit, value]
     return _ir_core.create_op_call("set_ctrl_spr", args, {}, actual_span)
 
@@ -670,6 +730,7 @@ def _ir_set_ctrl_spr(self, start_bit: Expr, end_bit: Expr, value: Expr, *, span:
 @op_impl("get_ctrl_spr")
 def _ir_get_ctrl_spr(self, start_bit: Expr, end_bit: Expr, *, span: Span | None = None) -> Expr:
     actual_span = span or Span.unknown()
+    _validate_ctrl_bit_range(start_bit, end_bit)
     args = [start_bit, end_bit]
     return _ir_core.create_op_call("get_ctrl_spr", args, {}, actual_span)
 
@@ -677,6 +738,7 @@ def _ir_get_ctrl_spr(self, start_bit: Expr, end_bit: Expr, *, span: Span | None 
 @op_impl("reset_ctrl_spr")
 def _ir_reset_ctrl_spr(self, start_bit: Expr, end_bit: Expr, *, span: Span | None = None) -> Expr:
     actual_span = span or Span.unknown()
+    _validate_ctrl_bit_range(start_bit, end_bit)
     args = [start_bit, end_bit]
     return _ir_core.create_op_call("reset_ctrl_spr", args, {}, actual_span)
 

@@ -32,6 +32,7 @@ from typing import Optional, Sequence, Union
 
 from pypto.ir import CacheLine, CrossCoreSyncMode, DcciDst, MemDsb, PipeType, SyncCoreType
 
+from ..ir.op.system_ops import HF32RoundMode
 from ._api import Tensor, Tile, _api_decl
 
 
@@ -282,4 +283,47 @@ class System:
 
         Args:
             enabled: True to enable N-direction drain, False to restore M-direction
+        """
+
+    @staticmethod
+    @_api_decl
+    def enable_hf32() -> None:
+        """Enable HF32 for FP32 matrix inputs on the Ascend 950 Cube core.
+
+        Takes no arguments and returns no value. Unavailable inside
+        ``@pl.vector_function``. Wait for preceding matrix instructions with
+        ``bar_m`` before switching modes; no barrier is inserted automatically.
+
+        The mode persists until ``disable_hf32`` is called. The previous rounding
+        mode is retained; its initial value is ``HF32RoundMode.NEAREST_EVEN``.
+        """
+
+    @staticmethod
+    @_api_decl
+    def disable_hf32() -> None:
+        """Disable HF32 on the Ascend 950 Cube core without changing rounding.
+
+        Takes no arguments and returns no value. Unavailable inside
+        ``@pl.vector_function``.
+
+        Wait for preceding matrix instructions with ``bar_m`` before switching
+        modes; no barrier is inserted automatically. Subsequent FP32 matrix
+        instructions use full FP32 inputs.
+        """
+
+    @staticmethod
+    @_api_decl
+    def set_hf32_round_mode(round_mode: HF32RoundMode) -> None:
+        """Select FP32-to-HF32 rounding on the Ascend 950 Cube core.
+
+        Args:
+            round_mode: ``HF32RoundMode.NEAREST_AWAY`` or ``HF32RoundMode.NEAREST_EVEN``.
+                Must be a compile-time enum member; plain integers, bools,
+                other enum types and runtime expressions are not accepted.
+
+        Returns no value. Unavailable inside ``@pl.vector_function``.
+        Enable HF32 before configuring rounding. The selection persists across
+        disable/enable calls. Wait with ``bar_m`` before changing the mode while
+        preceding matrix instructions are still running. Enable state and pending
+        matrix instructions are not checked; no barrier is inserted automatically.
         """

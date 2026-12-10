@@ -1,0 +1,3 @@
+set_ctrl(sbitset0(get_ctrl(), 59));
+set_ctrl(sbitset1(get_ctrl(), 60));
+set_ctrl((get_ctrl() & ~(((uint64_t(1) << 5) - 1) << 6)) | ((0 & ((uint64_t(1) << 5) - 1)) << 6));

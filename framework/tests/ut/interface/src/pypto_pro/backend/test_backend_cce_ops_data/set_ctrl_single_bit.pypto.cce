@@ -1,0 +1,6 @@
+set_ctrl(sbitset0(get_ctrl(), 59));
+set_ctrl(sbitset1(get_ctrl(), 59));
+set_ctrl(sbitset0(get_ctrl(), 59));
+set_ctrl(sbitset1(get_ctrl(), 59));
+set_ctrl(sbitset0(get_ctrl(), 59));
+set_ctrl(sbitset1(get_ctrl(), 59));

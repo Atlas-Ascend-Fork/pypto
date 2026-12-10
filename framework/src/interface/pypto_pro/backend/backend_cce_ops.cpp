@@ -708,6 +708,23 @@ static bool IsInvertedPolarity(ir::SaturationFlagMode mode)
            mode == ir::SaturationFlagMode::CAST;
 }
 
+static void EmitSetCtrlSpr(codegen::CCECodegen& codegen, int8_t bit, int64_t value)
+{
+    const char* setFn = (value & 1) ? "sbitset1" : "sbitset0";
+    codegen.Emit(std::string("set_ctrl(") + setFn + "(get_ctrl(), " + std::to_string(bit) + "));");
+}
+
+static void EmitSetCtrlSpr(codegen::CCECodegen& codegen, int8_t startBit, int8_t endBit, const std::string& value)
+{
+    if (endBit - startBit == 63) {
+        codegen.Emit("set_ctrl(" + value + ");");
+    } else {
+        codegen.Emit("set_ctrl((get_ctrl() & ~(((uint64_t(1) << " + std::to_string(endBit - startBit + 1) +
+                     ") - 1) << " + std::to_string(startBit) + ")) | ((" + value + " & ((uint64_t(1) << " +
+                     std::to_string(endBit - startBit + 1) + ") - 1)) << " + std::to_string(startBit) + "));");
+    }
+}
+
 static std::string MakeSetSaturationFlagCodegenCCE(const ir::CallPtr& op, codegen::CodegenBase& codegenBase)
 {
     auto& codegen = dynamic_cast<codegen::CCECodegen&>(codegenBase);
@@ -723,13 +740,7 @@ static std::string MakeSetSaturationFlagCodegenCCE(const ir::CallPtr& op, codege
 
     // For inverted polarity: enable=true → set bit to 0 (sbitset0), enable=false → set bit to 1 (sbitset1)
     // For normal polarity (INT): enable=true → set bit to 1 (sbitset1), enable=false → set bit to 0 (sbitset0)
-    std::string setFn;
-    if (inverted) {
-        setFn = enable ? "sbitset0" : "sbitset1";
-    } else {
-        setFn = enable ? "sbitset1" : "sbitset0";
-    }
-    codegen.Emit("set_ctrl(" + setFn + "(get_ctrl(), " + std::to_string(bit) + "));");
+    EmitSetCtrlSpr(codegen, bit, inverted ? !enable : enable);
     return "";
 }
 
@@ -766,32 +777,27 @@ REGISTER_BACKEND_OP(BackendCCE, "get_saturation_flag")
 // CTRL SPR direct access (SetCtrlSpr / GetCtrlSpr / ResetCtrlSpr)
 // ============================================================================
 
-// 3510 writable CTRL bits: 6-10 (range), 45, 48, 50, 53, 59, 60 (single bits)
-static void CheckCtrlBitRange(int8_t startBit, int8_t endBit, const std::string& opName)
+// Frontend builders validate arity and constant indices with 0 <= start <= end < 64.
+// HF32 helpers construct fixed valid indices. Codegen checks device write support and value encodings.
+// 3510 writable CTRL bits: 6-10 (range), 45-48, 50, 53, 59, 60 (single bits).
+static void CheckCtrlWritableRange(int64_t startBit, int64_t endBit, const std::string& opName)
 {
-    PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, startBit >= 0 && endBit < 64 && startBit <= endBit)
-        << opName << ": invalid bit range [" << static_cast<int>(startBit) << ", " << static_cast<int>(endBit)
-        << "], must be 0 <= startBit <= endBit < 64";
     bool valid = (6 <= startBit && startBit <= 10 && 6 <= endBit && endBit <= 10) ||
-                 (startBit == endBit && (startBit == 45 || startBit == 48 || startBit == 50 || startBit == 53 ||
-                                         startBit == 59 || startBit == 60));
+                 (startBit == endBit && (startBit == 45 || startBit == 46 || startBit == 47 || startBit == 48 ||
+                                         startBit == 50 || startBit == 53 || startBit == 59 || startBit == 60));
     PRO_CODEGEN_CHECK(ExternalError::NOT_IMPLEMENTED_ERROR, valid)
-        << opName << ": bits [" << static_cast<int>(startBit) << ", " << static_cast<int>(endBit)
-        << "] are not writable on current device. Writable: bits 6-10, 45, 48, 50, 53, 59, 60";
+        << opName << ": bits [" << startBit << ", " << endBit
+        << "] are not writable on current device. Writable: bits 6-10, 45, 46, 47, 48, 50, 53, 59, 60";
 }
 
 static std::string MakeSetCtrlSprCodegenCCE(const ir::CallPtr& op, codegen::CodegenBase& codegenBase)
 {
     auto& codegen = dynamic_cast<codegen::CCECodegen&>(codegenBase);
-    PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() == 3)
-        << "set_ctrl_spr requires 3 args (start_bit, end_bit, value)";
     auto startVal = ir::As<ir::ConstInt>(op->args_[0]);
     auto endVal = ir::As<ir::ConstInt>(op->args_[1]);
-    PRO_CODEGEN_CHECK(ExternalError::INVALID_VAL, startVal != nullptr && endVal != nullptr)
-        << "set_ctrl_spr: start_bit and end_bit must be compile-time constants";
     int8_t startBit = static_cast<int8_t>(startVal->value_);
     int8_t endBit = static_cast<int8_t>(endVal->value_);
-    CheckCtrlBitRange(startBit, endBit, "set_ctrl_spr");
+    CheckCtrlWritableRange(startBit, endBit, "set_ctrl_spr");
     auto valueConst = ir::As<ir::ConstInt>(op->args_[2]);
     if (valueConst != nullptr && startBit >= 6 && endBit <= 10) {
         // CTRL[8:6]=3'b111 (atomic operand dtype) and CTRL[10:9]=2'b11 (atomic op
@@ -810,13 +816,10 @@ static std::string MakeSetCtrlSprCodegenCCE(const ir::CallPtr& op, codegen::Code
                 << "(supported: 0-2 = ADD/MAX/MIN)";
         }
     }
-    std::string value = cce::GetOperandAsCode(codegen, op->args_[2]);
-    if (endBit - startBit == 63) {
-        codegen.Emit("set_ctrl(" + value + ");");
+    if (valueConst != nullptr && startBit == endBit) {
+        EmitSetCtrlSpr(codegen, startBit, valueConst->value_);
     } else {
-        codegen.Emit("set_ctrl((get_ctrl() & ~(((uint64_t(1) << " + std::to_string(endBit - startBit + 1) +
-                     ") - 1) << " + std::to_string(startBit) + ")) | ((" + value + " & ((uint64_t(1) << " +
-                     std::to_string(endBit - startBit + 1) + ") - 1)) << " + std::to_string(startBit) + "));");
+        EmitSetCtrlSpr(codegen, startBit, endBit, cce::GetOperandAsCode(codegen, op->args_[2]));
     }
     return "";
 }
@@ -830,16 +833,10 @@ REGISTER_BACKEND_OP(BackendCCE, "set_ctrl_spr")
 static std::string MakeGetCtrlSprCodegenCCE(const ir::CallPtr& op, codegen::CodegenBase& codegenBase)
 {
     (void)codegenBase;
-    PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() == 2)
-        << "get_ctrl_spr requires 2 args (start_bit, end_bit)";
     auto startVal = ir::As<ir::ConstInt>(op->args_[0]);
     auto endVal = ir::As<ir::ConstInt>(op->args_[1]);
-    PRO_CODEGEN_CHECK(ExternalError::INVALID_VAL, startVal != nullptr && endVal != nullptr)
-        << "get_ctrl_spr: start_bit and end_bit must be compile-time constants";
     int8_t startBit = static_cast<int8_t>(startVal->value_);
     int8_t endBit = static_cast<int8_t>(endVal->value_);
-    PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, startBit >= 0 && endBit < 64 && startBit <= endBit)
-        << "get_ctrl_spr: invalid bit range [" << static_cast<int>(startBit) << ", " << static_cast<int>(endBit) << "]";
     if (endBit - startBit == 63) {
         return "get_ctrl()";
     }
@@ -856,23 +853,20 @@ REGISTER_BACKEND_OP(BackendCCE, "get_ctrl_spr")
 static std::string MakeResetCtrlSprCodegenCCE(const ir::CallPtr& op, codegen::CodegenBase& codegenBase)
 {
     auto& codegen = dynamic_cast<codegen::CCECodegen&>(codegenBase);
-    PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() == 2)
-        << "reset_ctrl_spr requires 2 args (start_bit, end_bit)";
     auto startVal = ir::As<ir::ConstInt>(op->args_[0]);
     auto endVal = ir::As<ir::ConstInt>(op->args_[1]);
-    PRO_CODEGEN_CHECK(ExternalError::INVALID_VAL, startVal != nullptr && endVal != nullptr)
-        << "reset_ctrl_spr: start_bit and end_bit must be compile-time constants";
     int8_t startBit = static_cast<int8_t>(startVal->value_);
     int8_t endBit = static_cast<int8_t>(endVal->value_);
-    CheckCtrlBitRange(startBit, endBit, "reset_ctrl_spr");
+    CheckCtrlWritableRange(startBit, endBit, "reset_ctrl_spr");
     constexpr int64_t defaultCtrl = 0x1000000000000008LL;
-    if (endBit - startBit == 63) {
-        codegen.Emit("set_ctrl(" + std::to_string(defaultCtrl) + "LL);");
+    if (startBit == endBit) {
+        EmitSetCtrlSpr(codegen, startBit, (defaultCtrl >> startBit) & 1);
+    } else if (endBit - startBit == 63) {
+        EmitSetCtrlSpr(codegen, startBit, endBit, std::to_string(defaultCtrl) + "LL");
     } else {
         uint64_t mask = ((uint64_t(1) << (endBit - startBit + 1)) - 1) << startBit;
-        int64_t defaultBits = defaultCtrl & static_cast<int64_t>(mask);
-        codegen.Emit("set_ctrl((get_ctrl() & ~(((uint64_t(1) << " + std::to_string(endBit - startBit + 1) +
-                     ") - 1) << " + std::to_string(startBit) + ")) | " + std::to_string(defaultBits) + "LL);");
+        int64_t defaultBits = (defaultCtrl & static_cast<int64_t>(mask)) >> startBit;
+        EmitSetCtrlSpr(codegen, startBit, endBit, std::to_string(defaultBits));
     }
     return "";
 }
@@ -2772,11 +2766,7 @@ REGISTER_BACKEND_OP(BackendCCE, "system.set_mm_layout_transform")
         auto& codegen = dynamic_cast<codegen::CCECodegen&>(codegenBase);
         auto enabled = op->GetKwarg<int>("enabled");
         // Direct register manipulation: MM_LAYOUT_MODE_BIT = 51
-        if (enabled) {
-            codegen.Emit("set_ctrl(sbitset1(get_ctrl(), 51));");
-        } else {
-            codegen.Emit("set_ctrl(sbitset0(get_ctrl(), 51));");
-        }
+        EmitSetCtrlSpr(codegen, 51, enabled ? 1 : 0);
         return "";
     });
 

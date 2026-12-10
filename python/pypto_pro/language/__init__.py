@@ -58,6 +58,7 @@ __all__ = [
     "AccToVecMode",
     "RoundMode",
     "QuantMode",
+    "HF32RoundMode",
     "CrossCoreSyncMode",
     "SyncCoreType",
     "SkCap",
@@ -321,6 +322,7 @@ from pypto.pypto_impl.ir import (
 )
 from pypto_pro.ir.op.memory_ops import Img2ColConfig
 from pypto_pro.ir.op.ptr_ops import addptr, make_ptr, make_tensor, tensor_view
+from pypto_pro.ir.op.system_ops import HF32RoundMode
 from pypto_pro.ir.op.tile_ops import TileType
 from pypto_pro.runtime import SkCap, jit, make_list_tensor_desc, pipeline
 
