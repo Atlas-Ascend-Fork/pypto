@@ -11,7 +11,6 @@
 #include <pybind11/pybind11.h>
 #include <pybind11/stl.h>
 
-#include "backend/common/backend.h"
 #include "codegen/cce/cce_codegen.h"
 
 namespace py = pybind11;
@@ -19,7 +18,6 @@ namespace py = pybind11;
 namespace pypto {
 namespace ir {
 
-using namespace pypto::backend; // NOLINT(build/namespaces)
 using namespace pypto::codegen; // NOLINT(build/namespaces)
 using namespace pypto::ir;      // NOLINT(build/namespaces)
 
@@ -27,6 +25,9 @@ void BindCodegen(py::module_& m)
 {
     // Create a new 'codegen' submodule
     py::module_ codegenModule = m.def_submodule("codegen", "Code generation module for converting IR to pto-isa C++");
+
+    codegenModule.def("device_tensor_access", &CCECodegen::AnalyzeDeviceTensorAccess, py::arg("function"),
+                      "Conservative tensor access in function parameter order.");
 
     // TypeConverter class for type conversions
     py::class_<TypeConverter>(codegenModule, "TypeConverter", "Utility for converting IR types to pto-isa C++ types")

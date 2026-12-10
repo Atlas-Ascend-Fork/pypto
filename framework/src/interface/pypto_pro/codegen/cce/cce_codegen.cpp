@@ -22,6 +22,7 @@
 #include <set>
 #include <sstream>
 #include <string>
+#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -3108,6 +3109,62 @@ int64_t CCECodegen::ExtractConstInt(const ir::ExprPtr& expr) const
 
 namespace {
 
+// Only a direct GM operand of a known memory op can narrow its access. Passing
+// a tensor to another function, taking its address or creating a view makes
+// its parameter read/write unless a later analysis proves the alias safe.
+class DeviceTensorAccess final : public ir::IRVisitor {
+public:
+    explicit DeviceTensorAccess(const ir::FunctionPtr& func) : masks_(func->params_.size(), 0)
+    {
+        for (size_t i = 0; i < func->params_.size(); ++i) {
+            if (ir::As<ir::TensorType>(func->params_[i]->GetType())) {
+                indices_.emplace(func->params_[i].get(), i);
+            }
+        }
+        VisitStmt(func->body_);
+    }
+
+    std::vector<std::string> Result() const
+    {
+        std::vector<std::string> result;
+        for (auto mask : masks_) {
+            static constexpr const char* accessNames[] = {"none", "read", "write", "read_write"};
+            result.emplace_back(accessNames[mask]);
+        }
+        return result;
+    }
+
+private:
+    using ir::IRVisitor::VisitExpr_;
+    void VisitExpr_(const ir::VarPtr& var) override
+    {
+        const auto it = indices_.find(var.get());
+        if (it != indices_.end()) {
+            masks_[it->second] |= 3;
+        }
+        ir::IRVisitor::VisitExpr_(var);
+    }
+
+    void VisitExpr_(const ir::CallPtr& call) override
+    {
+        const auto& name = call->name_;
+        const bool isRead = name == "block.load" || name == "block.getval";
+        const bool isScalarAccess = name == "block.getval" || name == "block.setval";
+        const int tensorArgIdx = isScalarAccess ? 0 : backend::cce::ResolveAccessArgIndices(name).tensorArgIdx;
+        for (size_t i = 0; i < call->args_.size(); ++i) {
+            const auto var = ir::As<ir::Var>(call->args_[i]);
+            const auto it = indices_.find(var.get());
+            if (static_cast<int>(i) == tensorArgIdx && it != indices_.end()) {
+                masks_[it->second] |= isRead ? 1 : 2;
+            } else {
+                VisitExpr(call->args_[i]);
+            }
+        }
+    }
+    std::unordered_map<const ir::Var*, size_t> indices_;
+    std::vector<unsigned> masks_;
+};
+
 // Access window shape: the tile operand's shape, which is what the access transfers.
 std::optional<std::vector<ir::ExprPtr>> ResolveAccessShape(const ir::CallPtr& op,
                                                            const backend::cce::AccessArgIndices& indices)
@@ -3225,6 +3282,11 @@ private:
 };
 
 } // namespace
+
+std::vector<std::string> CCECodegen::AnalyzeDeviceTensorAccess(const ir::FunctionPtr& func)
+{
+    return DeviceTensorAccess(func).Result();
+}
 
 std::string TensorLayoutVariantKey(const ir::CallPtr& op)
 {

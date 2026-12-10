@@ -61,7 +61,7 @@ def test_block_meta_header_carries_both_implementations():
     header = pathlib.Path(pypto_pro.__file__).parent / "include" / "pypto_block_meta.h"
     text = header.read_text()
     assert "#elif defined(__PYPTO_SK_BLOCK__)" in text
-    aclnn_start = text.index("#if defined(__PYPTO_ACLNN__)")
+    aclnn_start = text.index("#elif defined(__PYPTO_ACLNN__)")
     sk_start = text.index("#elif defined(__PYPTO_SK_BLOCK__)")
     else_start = text.index("#else // __PYPTO_SK_BLOCK__")
     aclnn_branch = text[aclnn_start:sk_start]

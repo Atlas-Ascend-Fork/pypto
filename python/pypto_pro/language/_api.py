@@ -31,7 +31,7 @@ import functools
 import inspect
 from typing import Any, List, Optional, Sequence, Union
 
-from pypto.ir import (
+from pypto.pypto_impl.ir import (
     AccPhase,
     AccToVecMode,
     AtomicType,

@@ -36,7 +36,29 @@
 #pragma once
 #include <cstdint>
 
-#if defined(__PYPTO_ACLNN__)
+#if defined(PYPTO_DEVICE_CALLABLE_AIV_LANES)
+
+// A caller owns one logical block. A mixed block has two vector lanes.
+static __aicore__ inline int64_t __pypto_block_num_value() { return 1; }
+static __aicore__ inline int64_t __pypto_subblock_num_value()
+{
+#if defined(__DAV_VEC__)
+    return PYPTO_DEVICE_CALLABLE_AIV_LANES;
+#else
+    return 1;
+#endif
+}
+static __aicore__ inline int64_t __pypto_subblock_idx_value()
+{
+#if defined(__DAV_VEC__) && PYPTO_DEVICE_CALLABLE_AIV_LANES == 2
+    return get_subblockid();
+#else
+    return 0;
+#endif
+}
+static __aicore__ inline int64_t __pypto_block_idx_value() { return __pypto_subblock_idx_value(); }
+
+#elif defined(__PYPTO_ACLNN__)
 
 #include "kernel_operator.h"
 

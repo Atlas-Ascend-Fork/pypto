@@ -812,6 +812,8 @@
       - [pypto_pro.language.printf](pro_api/Utils-API/debugging/printf.md)
       - [pypto_pro.language.pto_assert](pro_api/Utils-API/debugging/pto_assert.md)
       - [pypto_pro.language.trap](pro_api/Utils-API/debugging/trap.md)
+    - [编译与执行API](pro_api/Utils-API/compilation_and_execution/index.md)
+      - [pypto_pro.interop.export_device](pro_api/Utils-API/compilation_and_execution/export_device.md)
   - [AI CPU API](pro_api/AICPU-API/index.md)
     - [pypto_pro.language.numel](pro_api/AICPU-API/numel.md)
     - [pypto_pro.language.getval](pro_api/SIMD-API/transpose_and_element_access/getval.md)（AI CPU约束见该页）

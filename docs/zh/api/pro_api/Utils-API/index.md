@@ -6,4 +6,5 @@
 
 python_syntax_sugar/index
 debugging/index
+compilation_and_execution/index
 ```

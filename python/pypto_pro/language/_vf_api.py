@@ -24,7 +24,7 @@ from __future__ import annotations
 
 from typing import Optional
 
-from pypto.ir import (
+from pypto.pypto_impl.ir import (
     BinType,
     CastLayout,
     DataCopyMode,

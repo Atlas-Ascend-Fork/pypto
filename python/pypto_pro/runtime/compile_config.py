@@ -18,7 +18,7 @@ from dataclasses import dataclass
 import os
 from typing import TYPE_CHECKING
 
-import pypto
+from pypto import _loader
 
 from .._errors import InvalidArgument, InvalidVal, NotSupported, RuntimeFailure
 from .platform import NpuArch
@@ -28,7 +28,7 @@ if TYPE_CHECKING:
     from .jit import SkCap
 
 CCE_BACKEND = "cce"
-PTO_DEBUG_ROOT = os.path.join(os.path.dirname(pypto.__file__), "lib", "include", "tilefwk", "pto_debug")
+PTO_DEBUG_ROOT = os.path.join(os.path.dirname(_loader.__file__), "lib", "include", "tilefwk", "pto_debug")
 
 
 def _ascend_home_path() -> str:
@@ -190,9 +190,7 @@ class JitCompileConfig:
 def device_framework_include_dir() -> str | None:
     """Staged framework include root that device kernel compiles can reach.
     """
-    import pypto
-
-    fwk_include = os.path.join(os.path.dirname(pypto.__file__), "lib", "framework", "include")
+    fwk_include = os.path.join(os.path.dirname(_loader.__file__), "lib", "framework", "include")
     return fwk_include if os.path.isdir(fwk_include) else None
 
 

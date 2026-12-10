@@ -142,13 +142,18 @@ class _BuildOnlineManager:
         from importlib import metadata
 
         cur_dir: Path = Path(__file__).parent
-        pkg_dir: Path = Path(str(metadata.distribution("pypto").locate_file("pypto"))).resolve()
+        # The CANN and orchestration frontends can both have distribution name
+        # "pypto". Use this loader's distribution for the native cache identity.
+        distribution = next(metadata.distributions(name="pypto", path=[str(cur_dir.parent)]), None)
+        if distribution is None:  # Source checkout
+            distribution = metadata.distribution("pypto")
+        pkg_dir: Path = Path(str(distribution.locate_file("pypto"))).resolve()
         pkg_dir = pkg_dir if pkg_dir == cur_dir else cur_dir  # 适配 edit 模式
         # 变量赋值
         self.pkg_dir: Path = pkg_dir
         self.pkg_lib_dir: Path = Path(pkg_dir, "lib")
-        self.pypto_version: str = metadata.version("pypto")
-        _meta = metadata.metadata("pypto")
+        self.pypto_version: str = distribution.version
+        _meta = distribution.metadata
         self.run_version: str = _meta["X-Run-Version"] or ""
         self.build_timestamp: str = _meta["X-Build-Timestamp"] or ""
         if pkg_dir != cur_dir:

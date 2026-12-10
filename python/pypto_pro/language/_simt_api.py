@@ -26,7 +26,7 @@ from __future__ import annotations
 
 from typing import Any, Union
 
-from pypto.ir import RoundMode
+from pypto.pypto_impl.ir import RoundMode
 
 from ._api import DType, Offset, Scalar, Tensor, Tile, _api_decl
 

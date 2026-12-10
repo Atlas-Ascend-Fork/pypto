@@ -276,7 +276,7 @@ __all__ = [
 from types import SimpleNamespace
 from typing import Any
 
-from pypto.ir import (
+from pypto.pypto_impl.ir import (
     AccPhase,
     AccToVecMode,
     AtomicType,
@@ -286,18 +286,24 @@ from pypto.ir import (
     CompareMode,
     CrossCoreSyncMode,
     DataCopyMode,
+    DataType,
     DcciDst,
     DuplicatePos,
     FillPadMode,
+    FunctionType,
     HistType,
     IndexOrder,
+    Layout,
     LoadDist,
     MaskPattern,
     MaskWidth,
     MemBarMode,
     MemDsb,
+    MemorySpace,
+    MemRef,
     MergeMode,
     PackPart,
+    PipeType,
     QuantMode,
     ReduceMode,
     ReluPreMode,
@@ -308,18 +314,10 @@ from pypto.ir import (
     StoreDist,
     STPhase,
     SyncCoreType,
+    TilePad,
     TLoadL2Hint,
     TStoreL2Hint,
     VFRoundMode,
-)
-from pypto.pypto_impl.ir import (
-    DataType,
-    FunctionType,
-    Layout,
-    MemorySpace,
-    MemRef,
-    PipeType,
-    TilePad,
 )
 from pypto_pro.ir.op.memory_ops import Img2ColConfig
 from pypto_pro.ir.op.ptr_ops import addptr, make_ptr, make_tensor, tensor_view

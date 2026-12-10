@@ -30,7 +30,7 @@ from __future__ import annotations
 
 from typing import Optional, Sequence, Union
 
-from pypto.ir import CacheLine, CrossCoreSyncMode, DcciDst, MemDsb, PipeType, SyncCoreType
+from pypto.pypto_impl.ir import CacheLine, CrossCoreSyncMode, DcciDst, MemDsb, PipeType, SyncCoreType
 
 from ..ir.op.system_ops import HF32RoundMode
 from ._api import Tensor, Tile, _api_decl

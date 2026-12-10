@@ -108,6 +108,9 @@ public:
 
     bool IsDebugPrintEnabled() const { return enableDebugPrint_; }
 
+    /// Returns conservative tensor access in function parameter order.
+    [[nodiscard]] static std::vector<std::string> AnalyzeDeviceTensorAccess(const ir::FunctionPtr& func);
+
     /**
      * \brief Generate a standalone TilingData header from an ordered field definition.
      *

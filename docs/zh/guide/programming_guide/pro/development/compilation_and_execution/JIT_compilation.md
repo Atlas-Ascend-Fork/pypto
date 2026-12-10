@@ -169,3 +169,16 @@ AI CPU Kernel（mode="aicpu_kernel"）的产物集合不同：
 | lib{op}_aicpu_{hash}.so | 编译并链接后的共享库                           |
 
 编译失败时，优先结合错误日志和`kernel.cpp`定位解析、代码生成或工具链问题。编译成功后，中间源码默认保留在产物目录中，可用于核对生成代码。
+
+## 导出单个block的设备函数
+
+已有调度器的运行时可直接调用Pro生成的设备函数。`inspect_kernel(kernel)`返回未经启动配置的Pro kernel的Python签名。`export_device`运行Pro的解析、优化和CCE代码生成，导出时无需启动设备或构建Host侧Launcher。
+
+```python
+from pypto_pro.interop import export_device
+artifact = export_device(add_kernel, arch="3510", shapes={"x": (1, 64), "out": (1, 64)})
+```
+
+`artifact.source`定义了`artifact.symbol`。调用方使用CANN提供的毕昇编译器将每份`artifact.source`单独作为一个设备侧C++翻译单元编译。编译时须能找到PTO虚拟指令集头文件和`artifact.headers`返回的PyPTO Pro头文件。实参按声明顺序排列，连续ND Tensor传view首元素的指针，标量按值传递。导出结果包含参数类型、具体shape、读写方向和执行引擎。使用方调度一个逻辑block，等所有参与核执行完毕、排空其设备流水线，并确保写入对后继可见后，再发布完成信号。裸指针、跨block同步、tiling特化和Host诊断需要各自的启动协议。
+
+参数和返回值说明见[pypto_pro.interop.export_device](../../../../../api/pro_api/Utils-API/compilation_and_execution/export_device.md)。

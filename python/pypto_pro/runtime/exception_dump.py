@@ -147,9 +147,9 @@ def _ensure_lib() -> ctypes.CDLL:
     if _lib is not None:
         return _lib
 
-    import pypto
+    from pypto import _loader
 
-    lib_dir = Path(pypto.__file__).parent.resolve() / "lib"
+    lib_dir = Path(_loader.__file__).parent.resolve() / "lib"
     so_path = lib_dir / "libtile_fwk_interface.so"
     if not so_path.exists():
         raise BadFd(f"libtile_fwk_interface.so not found at {so_path}")
