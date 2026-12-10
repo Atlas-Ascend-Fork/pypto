@@ -680,14 +680,30 @@ def test_dim_builder_selects_instruction_from_an_ir_constant(runtime, dim, op):
             runtime.Parser(f"pl.example(dim={value})").run("example")
 
 
-@pytest.mark.parametrize("enabled", [False, True])
-def test_layout_transform_extracts_boolean_instead_of_testing_ir_object_truthiness(runtime, enabled):
+@pytest.fixture
+def layout_transform_helpers(runtime):
+    runtime.ir.create_op_call = lambda name, args, attrs, span: (name, args, attrs, span)
     helpers = runtime.load_functions(
-        "ir/op/matmul_ops.py", ("_build_system_set_mm_layout_transform",),
-        set_mm_layout_transform=lambda *, enabled, span: enabled,
+        "ir/op/matmul_ops.py", ("set_mm_layout_transform", "_build_system_set_mm_layout_transform"),
+        _get_span_or_capture=lambda span: span or _Span.unknown(),
     )
     runtime.registry.op_impl("example")(helpers._build_system_set_mm_layout_transform)
-    assert runtime.Parser(f"pl.example(enabled={enabled})").run("example") is enabled
+    return runtime
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_layout_transform_routes_boolean_to_ctrl_bit(layout_transform_helpers, enabled):
+    runtime = layout_transform_helpers
+    op, args, attrs, span = runtime.Parser(f"pl.example(enabled={enabled})").run("example")
+    assert (op, [arg.value for arg in args], attrs) == ("set_ctrl_spr", [51, 51, int(enabled)], {})
+    assert all(arg.span is span for arg in args)
+
+
+@pytest.mark.parametrize("value", [0, 1, 0.5, _Expr(_ScalarType(_DType.BOOL))])
+def test_layout_transform_rejects_nonconstant_bool(layout_transform_helpers, value):
+    runtime = layout_transform_helpers
+    with pytest.raises(runtime.errors.InvalidType, match="enabled"):
+        runtime.Parser("pl.example(enabled=value)", {"value": value}).run("example")
 
 
 @pytest.fixture

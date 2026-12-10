@@ -279,7 +279,8 @@ class System:
 
         When enabled, fixpipe drains L0C in the N direction (column-first) instead of
         the M direction (row-first), so cube and fixpipe access L0C along orthogonal
-        axes within one slot.
+        axes within one slot. The configuration takes effect only on the Cube side;
+        configuring it on the Vector side does not change the Cube core state.
 
         Args:
             enabled: True to enable N-direction drain, False to restore M-direction

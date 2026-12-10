@@ -28,6 +28,7 @@ from pypto.pypto_impl.ir import TileType as _IRTileType  # IR-level TileType (C+
 from pypto_pro.ir._utils import (
     _const_int_values,
     _get_span_or_capture,
+    _normalize_expr,
     _span,
     require_const_bool,
     require_enum,
@@ -376,11 +377,11 @@ def set_mm_layout_transform(*, enabled: bool, span: Span | None = None) -> Call:
         span: Optional source span (auto-captured when omitted).
 
     Returns:
-        Call expression for system.set_mm_layout_transform.
+        Call expression for set_ctrl_spr.
     """
     actual_span = _get_span_or_capture(span)
-    kwargs = {"enabled": int(enabled)}
-    return _ir_core.create_op_call("system.set_mm_layout_transform", [], kwargs, actual_span)
+    args = [_normalize_expr(value, actual_span) for value in (51, 51, int(enabled))]
+    return _ir_core.create_op_call("set_ctrl_spr", args, {}, actual_span)
 
 
 @op_impl("system.set_mm_layout_transform")

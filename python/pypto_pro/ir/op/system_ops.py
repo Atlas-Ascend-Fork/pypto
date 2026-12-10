@@ -601,11 +601,6 @@ def set_hf32_round_mode(round_mode: HF32RoundMode, *, span: Span | None = None) 
     """Set HF32 rounding using an HF32RoundMode member."""
     actual_span = _get_span_or_capture(span)
     require_enum(round_mode, HF32RoundMode, subject="round_mode")
-    if round_mode not in (HF32RoundMode.NEAREST_AWAY, HF32RoundMode.NEAREST_EVEN):
-        raise InvalidVal(
-            "round_mode must be HF32RoundMode.NEAREST_AWAY or HF32RoundMode.NEAREST_EVEN",
-            span=actual_span,
-        )
     # HF32RoundMode encodings have the opposite polarity to CTRL[47].
     bit = 1 if round_mode == HF32RoundMode.NEAREST_AWAY else 0
     args = [_normalize_expr(value, actual_span) for value in (47, 47, bit)]

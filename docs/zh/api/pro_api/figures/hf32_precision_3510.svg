@@ -1,0 +1,150 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="350" viewBox="0 0 1400 350" content="&lt;?xml version=&#x27;1.0&#x27; encoding=&#x27;utf-8&#x27;?&gt;
+&lt;mxfile host=&quot;app.diagrams.net&quot; type=&quot;device&quot;&gt;
+  &lt;diagram id=&quot;hf32-precision&quot; name=&quot;FP32 and HF32&quot;&gt;
+    &lt;mxGraphModel dx=&quot;1400&quot; dy=&quot;350&quot; grid=&quot;1&quot; gridSize=&quot;10&quot; guides=&quot;1&quot; tooltips=&quot;1&quot; connect=&quot;1&quot; arrows=&quot;1&quot; fold=&quot;1&quot; page=&quot;1&quot; pageScale=&quot;1&quot; pageWidth=&quot;1400&quot; pageHeight=&quot;350&quot; background=&quot;#ffffff&quot; math=&quot;0&quot; shadow=&quot;0&quot;&gt;
+      &lt;root&gt;
+        &lt;mxCell id=&quot;0&quot; /&gt;
+        &lt;mxCell id=&quot;1&quot; parent=&quot;0&quot; /&gt;
+        &lt;mxCell id=&quot;element-1&quot; value=&quot;&quot; style=&quot;rounded=0;whiteSpace=wrap;html=0;fillColor=#dc7953;strokeColor=none;&quot; vertex=&quot;1&quot; parent=&quot;1&quot;&gt;
+          &lt;mxGeometry x=&quot;210&quot; y=&quot;26&quot; width=&quot;18&quot; height=&quot;18&quot; as=&quot;geometry&quot; /&gt;
+        &lt;/mxCell&gt;
+        &lt;mxCell id=&quot;element-2&quot; value=&quot;Sign&quot; style=&quot;text;html=0;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;whiteSpace=wrap;rounded=0;fontFamily=Microsoft YaHei;fontSize=20;fontColor=#354457;spacing=0;&quot; vertex=&quot;1&quot; parent=&quot;1&quot;&gt;
+          &lt;mxGeometry x=&quot;240&quot; y=&quot;16.6&quot; width=&quot;52&quot; height=&quot;28&quot; as=&quot;geometry&quot; /&gt;
+        &lt;/mxCell&gt;
+        &lt;mxCell id=&quot;element-3&quot; value=&quot;&quot; style=&quot;rounded=0;whiteSpace=wrap;html=0;fillColor=#5190c7;strokeColor=none;&quot; vertex=&quot;1&quot; parent=&quot;1&quot;&gt;
+          &lt;mxGeometry x=&quot;410&quot; y=&quot;26&quot; width=&quot;18&quot; height=&quot;18&quot; as=&quot;geometry&quot; /&gt;
+        &lt;/mxCell&gt;
+        &lt;mxCell id=&quot;element-4&quot; value=&quot;Exponent&quot; style=&quot;text;html=0;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;whiteSpace=wrap;rounded=0;fontFamily=Microsoft YaHei;fontSize=20;fontColor=#354457;spacing=0;&quot; vertex=&quot;1&quot; parent=&quot;1&quot;&gt;
+          &lt;mxGeometry x=&quot;440&quot; y=&quot;16.6&quot; width=&quot;99&quot; height=&quot;28&quot; as=&quot;geometry&quot; /&gt;
+        &lt;/mxCell&gt;
+        &lt;mxCell id=&quot;element-5&quot; value=&quot;&quot; style=&quot;rounded=0;whiteSpace=wrap;html=0;fillColor=#63ac91;strokeColor=none;&quot; vertex=&quot;1&quot; parent=&quot;1&quot;&gt;
+          &lt;mxGeometry x=&quot;610&quot; y=&quot;26&quot; width=&quot;18&quot; height=&quot;18&quot; as=&quot;geometry&quot; /&gt;
+        &lt;/mxCell&gt;
+        &lt;mxCell id=&quot;element-6&quot; value=&quot;Mantissa&quot; style=&quot;text;html=0;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;whiteSpace=wrap;rounded=0;fontFamily=Microsoft YaHei;fontSize=20;fontColor=#354457;spacing=0;&quot; vertex=&quot;1&quot; parent=&quot;1&quot;&gt;
+          &lt;mxGeometry x=&quot;640&quot; y=&quot;16.6&quot; width=&quot;94&quot; height=&quot;28&quot; as=&quot;geometry&quot; /&gt;
+        &lt;/mxCell&gt;
+        &lt;mxCell id=&quot;element-7&quot; value=&quot;FP32&quot; style=&quot;text;html=0;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;whiteSpace=wrap;rounded=0;fontFamily=Microsoft YaHei;fontSize=28;fontColor=#354457;spacing=0;&quot; vertex=&quot;1&quot; parent=&quot;1&quot;&gt;
+          &lt;mxGeometry x=&quot;56&quot; y=&quot;118.64&quot; width=&quot;74&quot; height=&quot;39.2&quot; as=&quot;geometry&quot; /&gt;
+        &lt;/mxCell&gt;
+        &lt;mxCell id=&quot;element-8&quot; value=&quot;&quot; style=&quot;rounded=0;whiteSpace=wrap;html=0;fillColor=#dc7953;strokeColor=none;&quot; vertex=&quot;1&quot; parent=&quot;1&quot;&gt;
+          &lt;mxGeometry x=&quot;210&quot; y=&quot;109&quot; width=&quot;34&quot; height=&quot;60&quot; as=&quot;geometry&quot; /&gt;
+        &lt;/mxCell&gt;
+        &lt;mxCell id=&quot;element-9&quot; value=&quot;&quot; style=&quot;rounded=0;whiteSpace=wrap;html=0;fillColor=#5190c7;strokeColor=none;&quot; vertex=&quot;1&quot; parent=&quot;1&quot;&gt;
+          &lt;mxGeometry x=&quot;244&quot; y=&quot;109&quot; width=&quot;272&quot; height=&quot;60&quot; as=&quot;geometry&quot; /&gt;
+        &lt;/mxCell&gt;
+        &lt;mxCell id=&quot;element-10&quot; value=&quot;&quot; style=&quot;rounded=0;whiteSpace=wrap;html=0;fillColor=#63ac91;strokeColor=none;&quot; vertex=&quot;1&quot; parent=&quot;1&quot;&gt;
+          &lt;mxGeometry x=&quot;516&quot; y=&quot;109&quot; width=&quot;782&quot; height=&quot;60&quot; as=&quot;geometry&quot; /&gt;
+        &lt;/mxCell&gt;
+        &lt;mxCell id=&quot;element-11&quot; value=&quot;1&quot; style=&quot;text;html=0;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=wrap;rounded=0;fontFamily=Microsoft YaHei;fontSize=21;fontColor=white;spacing=0;&quot; vertex=&quot;1&quot; parent=&quot;1&quot;&gt;
+          &lt;mxGeometry x=&quot;214&quot; y=&quot;123.48&quot; width=&quot;26&quot; height=&quot;29.4&quot; as=&quot;geometry&quot; /&gt;
+        &lt;/mxCell&gt;
+        &lt;mxCell id=&quot;element-12&quot; value=&quot;8 bits&quot; style=&quot;text;html=0;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=wrap;rounded=0;fontFamily=Microsoft YaHei;fontSize=24;fontColor=white;spacing=0;&quot; vertex=&quot;1&quot; parent=&quot;1&quot;&gt;
+          &lt;mxGeometry x=&quot;344&quot; y=&quot;121.12&quot; width=&quot;72&quot; height=&quot;33.6&quot; as=&quot;geometry&quot; /&gt;
+        &lt;/mxCell&gt;
+        &lt;mxCell id=&quot;element-13&quot; value=&quot;23 bits&quot; style=&quot;text;html=0;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=wrap;rounded=0;fontFamily=Microsoft YaHei;fontSize=24;fontColor=white;spacing=0;&quot; vertex=&quot;1&quot; parent=&quot;1&quot;&gt;
+          &lt;mxGeometry x=&quot;864&quot; y=&quot;121.12&quot; width=&quot;86&quot; height=&quot;33.6&quot; as=&quot;geometry&quot; /&gt;
+        &lt;/mxCell&gt;
+        &lt;mxCell id=&quot;element-14&quot; value=&quot;31&quot; style=&quot;text;html=0;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=wrap;rounded=0;fontFamily=Microsoft YaHei;fontSize=17;fontColor=#5b6b7d;spacing=0;&quot; vertex=&quot;1&quot; parent=&quot;1&quot;&gt;
+          &lt;mxGeometry x=&quot;212&quot; y=&quot;73.96&quot; width=&quot;30&quot; height=&quot;23.8&quot; as=&quot;geometry&quot; /&gt;
+        &lt;/mxCell&gt;
+        &lt;mxCell id=&quot;element-15&quot; value=&quot;30&quot; style=&quot;text;html=0;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=wrap;rounded=0;fontFamily=Microsoft YaHei;fontSize=17;fontColor=#5b6b7d;spacing=0;&quot; vertex=&quot;1&quot; parent=&quot;1&quot;&gt;
+          &lt;mxGeometry x=&quot;246&quot; y=&quot;73.96&quot; width=&quot;30&quot; height=&quot;23.8&quot; as=&quot;geometry&quot; /&gt;
+        &lt;/mxCell&gt;
+        &lt;mxCell id=&quot;element-16&quot; value=&quot;23&quot; style=&quot;text;html=0;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=wrap;rounded=0;fontFamily=Microsoft YaHei;fontSize=17;fontColor=#5b6b7d;spacing=0;&quot; vertex=&quot;1&quot; parent=&quot;1&quot;&gt;
+          &lt;mxGeometry x=&quot;484&quot; y=&quot;73.96&quot; width=&quot;30&quot; height=&quot;23.8&quot; as=&quot;geometry&quot; /&gt;
+        &lt;/mxCell&gt;
+        &lt;mxCell id=&quot;element-17&quot; value=&quot;22&quot; style=&quot;text;html=0;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=wrap;rounded=0;fontFamily=Microsoft YaHei;fontSize=17;fontColor=#5b6b7d;spacing=0;&quot; vertex=&quot;1&quot; parent=&quot;1&quot;&gt;
+          &lt;mxGeometry x=&quot;518&quot; y=&quot;73.96&quot; width=&quot;30&quot; height=&quot;23.8&quot; as=&quot;geometry&quot; /&gt;
+        &lt;/mxCell&gt;
+        &lt;mxCell id=&quot;element-18&quot; value=&quot;0&quot; style=&quot;text;html=0;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=wrap;rounded=0;fontFamily=Microsoft YaHei;fontSize=17;fontColor=#5b6b7d;spacing=0;&quot; vertex=&quot;1&quot; parent=&quot;1&quot;&gt;
+          &lt;mxGeometry x=&quot;1268&quot; y=&quot;73.96&quot; width=&quot;26&quot; height=&quot;23.8&quot; as=&quot;geometry&quot; /&gt;
+        &lt;/mxCell&gt;
+        &lt;mxCell id=&quot;element-19&quot; value=&quot;HF32&quot; style=&quot;text;html=0;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;whiteSpace=wrap;rounded=0;fontFamily=Microsoft YaHei;fontSize=28;fontColor=#354457;spacing=0;&quot; vertex=&quot;1&quot; parent=&quot;1&quot;&gt;
+          &lt;mxGeometry x=&quot;56&quot; y=&quot;258.64&quot; width=&quot;79&quot; height=&quot;39.2&quot; as=&quot;geometry&quot; /&gt;
+        &lt;/mxCell&gt;
+        &lt;mxCell id=&quot;element-20&quot; value=&quot;&quot; style=&quot;rounded=0;whiteSpace=wrap;html=0;fillColor=#dc7953;strokeColor=none;&quot; vertex=&quot;1&quot; parent=&quot;1&quot;&gt;
+          &lt;mxGeometry x=&quot;210&quot; y=&quot;249&quot; width=&quot;34&quot; height=&quot;60&quot; as=&quot;geometry&quot; /&gt;
+        &lt;/mxCell&gt;
+        &lt;mxCell id=&quot;element-21&quot; value=&quot;&quot; style=&quot;rounded=0;whiteSpace=wrap;html=0;fillColor=#5190c7;strokeColor=none;&quot; vertex=&quot;1&quot; parent=&quot;1&quot;&gt;
+          &lt;mxGeometry x=&quot;244&quot; y=&quot;249&quot; width=&quot;272&quot; height=&quot;60&quot; as=&quot;geometry&quot; /&gt;
+        &lt;/mxCell&gt;
+        &lt;mxCell id=&quot;element-22&quot; value=&quot;&quot; style=&quot;rounded=0;whiteSpace=wrap;html=0;fillColor=#63ac91;strokeColor=none;&quot; vertex=&quot;1&quot; parent=&quot;1&quot;&gt;
+          &lt;mxGeometry x=&quot;516&quot; y=&quot;249&quot; width=&quot;340&quot; height=&quot;60&quot; as=&quot;geometry&quot; /&gt;
+        &lt;/mxCell&gt;
+        &lt;mxCell id=&quot;element-23&quot; value=&quot;&quot; style=&quot;rounded=0;whiteSpace=wrap;html=0;fillColor=#edf0f4;strokeColor=#bdc7d2;&quot; vertex=&quot;1&quot; parent=&quot;1&quot;&gt;
+          &lt;mxGeometry x=&quot;856&quot; y=&quot;249&quot; width=&quot;442&quot; height=&quot;60&quot; as=&quot;geometry&quot; /&gt;
+        &lt;/mxCell&gt;
+        &lt;mxCell id=&quot;element-24&quot; value=&quot;1&quot; style=&quot;text;html=0;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=wrap;rounded=0;fontFamily=Microsoft YaHei;fontSize=21;fontColor=white;spacing=0;&quot; vertex=&quot;1&quot; parent=&quot;1&quot;&gt;
+          &lt;mxGeometry x=&quot;214&quot; y=&quot;263.48&quot; width=&quot;26&quot; height=&quot;29.4&quot; as=&quot;geometry&quot; /&gt;
+        &lt;/mxCell&gt;
+        &lt;mxCell id=&quot;element-25&quot; value=&quot;8 bits&quot; style=&quot;text;html=0;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=wrap;rounded=0;fontFamily=Microsoft YaHei;fontSize=24;fontColor=white;spacing=0;&quot; vertex=&quot;1&quot; parent=&quot;1&quot;&gt;
+          &lt;mxGeometry x=&quot;344&quot; y=&quot;261.12&quot; width=&quot;72&quot; height=&quot;33.6&quot; as=&quot;geometry&quot; /&gt;
+        &lt;/mxCell&gt;
+        &lt;mxCell id=&quot;element-26&quot; value=&quot;10 bits&quot; style=&quot;text;html=0;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=wrap;rounded=0;fontFamily=Microsoft YaHei;fontSize=24;fontColor=white;spacing=0;&quot; vertex=&quot;1&quot; parent=&quot;1&quot;&gt;
+          &lt;mxGeometry x=&quot;643&quot; y=&quot;261.12&quot; width=&quot;86&quot; height=&quot;33.6&quot; as=&quot;geometry&quot; /&gt;
+        &lt;/mxCell&gt;
+        &lt;mxCell id=&quot;element-27&quot; value=&quot;Not retained&quot; style=&quot;text;html=0;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=wrap;rounded=0;fontFamily=Microsoft YaHei;fontSize=23;fontColor=#6b7787;spacing=0;&quot; vertex=&quot;1&quot; parent=&quot;1&quot;&gt;
+          &lt;mxGeometry x=&quot;1001&quot; y=&quot;262.24&quot; width=&quot;152&quot; height=&quot;32.2&quot; as=&quot;geometry&quot; /&gt;
+        &lt;/mxCell&gt;
+        &lt;mxCell id=&quot;element-28&quot; value=&quot;31&quot; style=&quot;text;html=0;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=wrap;rounded=0;fontFamily=Microsoft YaHei;fontSize=17;fontColor=#5b6b7d;spacing=0;&quot; vertex=&quot;1&quot; parent=&quot;1&quot;&gt;
+          &lt;mxGeometry x=&quot;212&quot; y=&quot;213.96&quot; width=&quot;30&quot; height=&quot;23.8&quot; as=&quot;geometry&quot; /&gt;
+        &lt;/mxCell&gt;
+        &lt;mxCell id=&quot;element-29&quot; value=&quot;30&quot; style=&quot;text;html=0;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=wrap;rounded=0;fontFamily=Microsoft YaHei;fontSize=17;fontColor=#5b6b7d;spacing=0;&quot; vertex=&quot;1&quot; parent=&quot;1&quot;&gt;
+          &lt;mxGeometry x=&quot;246&quot; y=&quot;213.96&quot; width=&quot;30&quot; height=&quot;23.8&quot; as=&quot;geometry&quot; /&gt;
+        &lt;/mxCell&gt;
+        &lt;mxCell id=&quot;element-30&quot; value=&quot;23&quot; style=&quot;text;html=0;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=wrap;rounded=0;fontFamily=Microsoft YaHei;fontSize=17;fontColor=#5b6b7d;spacing=0;&quot; vertex=&quot;1&quot; parent=&quot;1&quot;&gt;
+          &lt;mxGeometry x=&quot;484&quot; y=&quot;213.96&quot; width=&quot;30&quot; height=&quot;23.8&quot; as=&quot;geometry&quot; /&gt;
+        &lt;/mxCell&gt;
+        &lt;mxCell id=&quot;element-31&quot; value=&quot;22&quot; style=&quot;text;html=0;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=wrap;rounded=0;fontFamily=Microsoft YaHei;fontSize=17;fontColor=#5b6b7d;spacing=0;&quot; vertex=&quot;1&quot; parent=&quot;1&quot;&gt;
+          &lt;mxGeometry x=&quot;518&quot; y=&quot;213.96&quot; width=&quot;30&quot; height=&quot;23.8&quot; as=&quot;geometry&quot; /&gt;
+        &lt;/mxCell&gt;
+        &lt;mxCell id=&quot;element-32&quot; value=&quot;13&quot; style=&quot;text;html=0;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=wrap;rounded=0;fontFamily=Microsoft YaHei;fontSize=17;fontColor=#5b6b7d;spacing=0;&quot; vertex=&quot;1&quot; parent=&quot;1&quot;&gt;
+          &lt;mxGeometry x=&quot;824&quot; y=&quot;213.96&quot; width=&quot;30&quot; height=&quot;23.8&quot; as=&quot;geometry&quot; /&gt;
+        &lt;/mxCell&gt;
+        &lt;mxCell id=&quot;element-33&quot; value=&quot;12&quot; style=&quot;text;html=0;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=wrap;rounded=0;fontFamily=Microsoft YaHei;fontSize=17;fontColor=#5b6b7d;spacing=0;&quot; vertex=&quot;1&quot; parent=&quot;1&quot;&gt;
+          &lt;mxGeometry x=&quot;858&quot; y=&quot;213.96&quot; width=&quot;30&quot; height=&quot;23.8&quot; as=&quot;geometry&quot; /&gt;
+        &lt;/mxCell&gt;
+        &lt;mxCell id=&quot;element-34&quot; value=&quot;0&quot; style=&quot;text;html=0;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=wrap;rounded=0;fontFamily=Microsoft YaHei;fontSize=17;fontColor=#5b6b7d;spacing=0;&quot; vertex=&quot;1&quot; parent=&quot;1&quot;&gt;
+          &lt;mxGeometry x=&quot;1268&quot; y=&quot;213.96&quot; width=&quot;26&quot; height=&quot;23.8&quot; as=&quot;geometry&quot; /&gt;
+        &lt;/mxCell&gt;
+      &lt;/root&gt;
+    &lt;/mxGraphModel&gt;
+  &lt;/diagram&gt;
+&lt;/mxfile&gt;">
+<title>FP32 and HF32 Precision Layout</title>
+<rect width="1400" height="350" fill="white"/>
+<rect x="210" y="26" width="18" height="18" fill="#dc7953"/>
+<text x="240" y="39" text-anchor="start" font-family="Microsoft YaHei, Noto Sans CJK SC, sans-serif" font-size="20" fill="#354457">Sign</text>
+<rect x="410" y="26" width="18" height="18" fill="#5190c7"/>
+<text x="440" y="39" text-anchor="start" font-family="Microsoft YaHei, Noto Sans CJK SC, sans-serif" font-size="20" fill="#354457">Exponent</text>
+<rect x="610" y="26" width="18" height="18" fill="#63ac91"/>
+<text x="640" y="39" text-anchor="start" font-family="Microsoft YaHei, Noto Sans CJK SC, sans-serif" font-size="20" fill="#354457">Mantissa</text>
+<text x="56" y="150" text-anchor="start" font-family="Microsoft YaHei, Noto Sans CJK SC, sans-serif" font-size="28" fill="#354457">FP32</text>
+<rect x="210" y="109" width="34" height="60" fill="#dc7953"/>
+<rect x="244" y="109" width="272" height="60" fill="#5190c7"/>
+<rect x="516" y="109" width="782" height="60" fill="#63ac91"/>
+<text x="227.0" y="147" text-anchor="middle" font-family="Microsoft YaHei, Noto Sans CJK SC, sans-serif" font-size="21" fill="white">1</text>
+<text x="380" y="148" text-anchor="middle" font-family="Microsoft YaHei, Noto Sans CJK SC, sans-serif" font-size="24" fill="white">8 bits</text>
+<text x="907.0" y="148" text-anchor="middle" font-family="Microsoft YaHei, Noto Sans CJK SC, sans-serif" font-size="24" fill="white">23 bits</text>
+<text x="227.0" y="93" text-anchor="middle" font-family="Microsoft YaHei, Noto Sans CJK SC, sans-serif" font-size="17" fill="#5b6b7d">31</text>
+<text x="261.0" y="93" text-anchor="middle" font-family="Microsoft YaHei, Noto Sans CJK SC, sans-serif" font-size="17" fill="#5b6b7d">30</text>
+<text x="499.0" y="93" text-anchor="middle" font-family="Microsoft YaHei, Noto Sans CJK SC, sans-serif" font-size="17" fill="#5b6b7d">23</text>
+<text x="533.0" y="93" text-anchor="middle" font-family="Microsoft YaHei, Noto Sans CJK SC, sans-serif" font-size="17" fill="#5b6b7d">22</text>
+<text x="1281.0" y="93" text-anchor="middle" font-family="Microsoft YaHei, Noto Sans CJK SC, sans-serif" font-size="17" fill="#5b6b7d">0</text>
+<text x="56" y="290" text-anchor="start" font-family="Microsoft YaHei, Noto Sans CJK SC, sans-serif" font-size="28" fill="#354457">HF32</text>
+<rect x="210" y="249" width="34" height="60" fill="#dc7953"/>
+<rect x="244" y="249" width="272" height="60" fill="#5190c7"/>
+<rect x="516" y="249" width="340" height="60" fill="#63ac91"/>
+<rect x="856" y="249" width="442" height="60" fill="#edf0f4" stroke="#bdc7d2"/>
+<text x="227.0" y="287" text-anchor="middle" font-family="Microsoft YaHei, Noto Sans CJK SC, sans-serif" font-size="21" fill="white">1</text>
+<text x="380" y="288" text-anchor="middle" font-family="Microsoft YaHei, Noto Sans CJK SC, sans-serif" font-size="24" fill="white">8 bits</text>
+<text x="686" y="288" text-anchor="middle" font-family="Microsoft YaHei, Noto Sans CJK SC, sans-serif" font-size="24" fill="white">10 bits</text>
+<text x="1077.0" y="288" text-anchor="middle" font-family="Microsoft YaHei, Noto Sans CJK SC, sans-serif" font-size="23" fill="#6b7787">Not retained</text>
+<text x="227.0" y="233" text-anchor="middle" font-family="Microsoft YaHei, Noto Sans CJK SC, sans-serif" font-size="17" fill="#5b6b7d">31</text>
+<text x="261.0" y="233" text-anchor="middle" font-family="Microsoft YaHei, Noto Sans CJK SC, sans-serif" font-size="17" fill="#5b6b7d">30</text>
+<text x="499.0" y="233" text-anchor="middle" font-family="Microsoft YaHei, Noto Sans CJK SC, sans-serif" font-size="17" fill="#5b6b7d">23</text>
+<text x="533.0" y="233" text-anchor="middle" font-family="Microsoft YaHei, Noto Sans CJK SC, sans-serif" font-size="17" fill="#5b6b7d">22</text>
+<text x="839.0" y="233" text-anchor="middle" font-family="Microsoft YaHei, Noto Sans CJK SC, sans-serif" font-size="17" fill="#5b6b7d">13</text>
+<text x="873.0" y="233" text-anchor="middle" font-family="Microsoft YaHei, Noto Sans CJK SC, sans-serif" font-size="17" fill="#5b6b7d">12</text>
+<text x="1281.0" y="233" text-anchor="middle" font-family="Microsoft YaHei, Noto Sans CJK SC, sans-serif" font-size="17" fill="#5b6b7d">0</text>
+</svg>

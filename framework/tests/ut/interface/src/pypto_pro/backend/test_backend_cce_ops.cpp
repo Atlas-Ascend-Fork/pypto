@@ -31,6 +31,7 @@
 #include "ir/program.h"
 #include "ir/scalar_expr.h"
 #include "ir/stmt.h"
+#include "ir/transforms/io_text.h"
 #include "ir/type.h"
 
 namespace pypto {
@@ -791,31 +792,26 @@ TEST(BackendCceOpsTest, DynamicVMutexIsAlwaysEmitted)
 }
 
 // ============================================================================
-// 3510-specific: set_mm_layout_transform
+// Matmul layout configuration through CTRL[51]
 // ============================================================================
 
-TEST(BackendCceOpsTest, SetMmLayoutTransformEnabled)
+TEST(BackendCceOpsTest, SetCtrlSpr_MmLayoutTransform)
 {
-    Kwargs kwargs = {{"enabled", 1}};
-    auto call = std::make_shared<const ir::Call>("system.set_mm_layout_transform", std::vector<ir::ExprPtr>{}, kwargs,
-                                                 ir::Span::Unknown());
-    auto body = std::make_shared<const ir::AssignStmt>(std::vector<ir::VarPtr>{}, call, ir::Span::Unknown());
-
-    codegen::CCECodegen codegen(ir::SectionKind::Vector);
-    auto generated = codegen.GenerateSingle(MakeProgram(body), npu::tile_fwk::NPUArch::DAV_3510);
-    EXPECT_NE(generated.find("set_ctrl(sbitset1(get_ctrl(), 51));"), std::string::npos);
-}
-
-TEST(BackendCceOpsTest, SetMmLayoutTransformDisabled)
-{
-    Kwargs kwargs = {{"enabled", 0}};
-    auto call = std::make_shared<const ir::Call>("system.set_mm_layout_transform", std::vector<ir::ExprPtr>{}, kwargs,
-                                                 ir::Span::Unknown());
-    auto body = std::make_shared<const ir::AssignStmt>(std::vector<ir::VarPtr>{}, call, ir::Span::Unknown());
-
-    codegen::CCECodegen codegen(ir::SectionKind::Vector);
-    auto generated = codegen.GenerateSingle(MakeProgram(body), npu::tile_fwk::NPUArch::DAV_3510);
-    EXPECT_NE(generated.find("set_ctrl(sbitset0(get_ctrl(), 51));"), std::string::npos);
+    for (auto target : {ir::SectionKind::Cube, ir::SectionKind::Vector}) {
+        for (int64_t value : {0, 1}) {
+            auto call = std::make_shared<const ir::Call>(
+                "set_ctrl_spr", std::vector<ir::ExprPtr>{MakeConstInt(51), MakeConstInt(51), MakeConstInt(value)},
+                Kwargs{}, ir::Span::Unknown());
+            TestableCCECodegen codegen(target);
+            EXPECT_EQ(RunCodegen("set_ctrl_spr", call, codegen),
+                      std::string("set_ctrl(sbitset") + std::to_string(value) + "(get_ctrl(), 51));\n");
+        }
+        auto reset = std::make_shared<const ir::Call>("reset_ctrl_spr",
+                                                      std::vector<ir::ExprPtr>{MakeConstInt(51), MakeConstInt(51)},
+                                                      Kwargs{}, ir::Span::Unknown());
+        TestableCCECodegen codegen(target);
+        EXPECT_EQ(RunCodegen("reset_ctrl_spr", reset, codegen), "set_ctrl(sbitset0(get_ctrl(), 51));\n");
+    }
 }
 
 // ============================================================================
@@ -1838,12 +1834,15 @@ TEST(BackendCceOpsTest, SetCtrlSpr_BitRange_6_10)
 TEST(BackendCceOpsTest, SetCtrlSpr_SingleBitConstantsUseLowBit)
 {
     TestableCCECodegen codegen(ir::SectionKind::Vector);
+    std::string irText;
     for (int64_t value : {-2, -1, 0, 1, 2, 3}) {
         auto call = std::make_shared<const ir::Call>(
             "set_ctrl_spr", std::vector<ir::ExprPtr>{MakeConstInt(59), MakeConstInt(59), MakeConstInt(value)}, Kwargs{},
             ir::Span::Unknown());
+        irText += ir::TextDump(call) + ";\n";
         (void)RunCodegen("set_ctrl_spr", call, codegen);
     }
+    EXPECT_EQ(irText, ReadBackendCodegenGolden("test_backend_cce_ops_data/set_ctrl_single_bit.pypto"));
     EXPECT_EQ(codegen.GetEmittedCode(),
               ReadBackendCodegenGolden("test_backend_cce_ops_data/set_ctrl_single_bit.pypto.cce"));
 }
@@ -1856,6 +1855,8 @@ TEST(BackendCceOpsTest, SetCtrlSpr_RuntimeSingleBitUsesMask)
                                                  Kwargs{}, ir::Span::Unknown());
     TestableCCECodegen codegen(ir::SectionKind::Vector);
     codegen.RegisterVarName(value, "value");
+    EXPECT_EQ(ir::TextDump(call) + ";\n",
+              ReadBackendCodegenGolden("test_backend_cce_ops_data/set_ctrl_runtime_bit.pypto"));
     EXPECT_EQ(RunCodegen("set_ctrl_spr", call, codegen),
               ReadBackendCodegenGolden("test_backend_cce_ops_data/set_ctrl_runtime_bit.pypto.cce"));
 }
@@ -1900,13 +1901,16 @@ TEST(BackendCceOpsTest, GetCtrlSpr_FullRange)
 TEST(BackendCceOpsTest, ResetCtrlSpr_DefaultValues)
 {
     TestableCCECodegen codegen(ir::SectionKind::Vector);
+    std::string irText;
     const std::vector<std::pair<int, int>> ranges = {{59, 59}, {60, 60}, {6, 10}};
     for (const auto& [startBit, endBit] : ranges) {
         auto call = std::make_shared<const ir::Call>(
             "reset_ctrl_spr", std::vector<ir::ExprPtr>{MakeConstInt(startBit), MakeConstInt(endBit)}, Kwargs{},
             ir::Span::Unknown());
+        irText += ir::TextDump(call) + ";\n";
         (void)RunCodegen("reset_ctrl_spr", call, codegen);
     }
+    EXPECT_EQ(irText, ReadBackendCodegenGolden("test_backend_cce_ops_data/reset_ctrl_defaults.pypto"));
     EXPECT_EQ(codegen.GetEmittedCode(),
               ReadBackendCodegenGolden("test_backend_cce_ops_data/reset_ctrl_defaults.pypto.cce"));
 }

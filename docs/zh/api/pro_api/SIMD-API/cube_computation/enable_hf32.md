@@ -14,9 +14,15 @@
 
 ## 功能说明
 
-开启矩阵乘计算的HF32模式。开启后，DT_FP32输入会按所配置的舍入规则转换为HF32精度参与计算，可提升计算性能，但可能造成精度损失。适用于允许降低输入精度的矩阵计算场景，可与 [pypto_pro.language.matmul](matmul.md) 和 [pypto_pro.language.matmul_acc](matmul_acc.md) 配合使用。
+用于开启矩阵乘计算的HF32模式，可与[pypto_pro.language.matmul](matmul.md)和[pypto_pro.language.matmul_acc](matmul_acc.md)配合使用。
 
-可调用 [pypto_pro.language.system.set_hf32_round_mode](set_hf32_round_mode.md)配置舍入规则。完成相关计算后，可通过 [pypto_pro.language.system.disable_hf32](disable_hf32.md)关闭HF32模式。
+开启HF32模式后，L0A Buffer和L0B Buffer中的DT_FP32输入在参与矩阵计算前，按配置的舍入规则转换为HF32精度，舍入规则可调用[pypto_pro.language.system.set_hf32_round_mode](set_hf32_round_mode.md)配置。中间计算使用HF32格式，最终的运算结果仍以DT_FP32格式输出。该模式可提升DT_FP32矩阵计算的性能，但会带来一定的精度损失。
+
+FP32与HF32格式的精度结构如下图所示。
+
+**图1** FP32与HF32格式精度示意图
+
+![FP32与HF32格式精度示意图](../../figures/hf32_precision_3510.svg)
 
 ## 函数原型
 
@@ -30,17 +36,16 @@ pypto_pro.language.system.enable_hf32() -> None
 
 ## 约束说明
 
-- 只有在Cube核配置，功能才能生效。
+- HF32配置仅在Cube侧生效，应在执行矩阵计算的Cube区段内调用。
+- HF32模式开启后持续生效，直到调用[pypto_pro.language.system.disable_hf32](disable_hf32.md)关闭。
+- 本接口不重置已有的舍入规则。如需指定舍入规则，应在开启后、矩阵计算前调用[pypto_pro.language.system.set_hf32_round_mode](set_hf32_round_mode.md)；未显式配置时，沿用已有配置，默认初始值为pypto_pro.language.HF32RoundMode.NEAREST_EVEN。
+- HF32模式仅对输入矩阵数据类型为DT_FP32的矩阵计算生效，不影响其他输入数据类型的矩阵计算。
 
 ## 返回值说明
 
 无。
 
 ## 调用示例
-
-以下示例可在已安装 PyPTO、PyTorch 和 torch_npu，并完成 CANN 环境配置的 Ascend 950PR&950DT 系列设备上直接运行，默认使用第 0 张卡。
-
-示例在 Cube 区段内开启 HF32，分别使用两种舍入模式完成矩阵乘法，等待计算完成后关闭 HF32。代码包含输入构造、内核调用和结果校验。
 
 ```python
 import pypto_pro.language as pl
@@ -54,7 +59,7 @@ DIM = 16
 def hf32_rounding_kernel(
     a: pl.Tensor[[DIM, DIM], pl.DT_FP32],
     b: pl.Tensor[[DIM, DIM], pl.DT_FP32],
-    out: pl.Tensor[[2 * DIM, DIM], pl.DT_FP32],
+    out: pl.Tensor[[DIM, DIM], pl.DT_FP32],
 ):
     a_l1 = pl.make_tile_group(
         type=pl.TileType(shape=[DIM, DIM], dtype=pl.DT_FP32,
@@ -88,42 +93,28 @@ def hf32_rounding_kernel(
         pl.move(lhs, a_mat)
         pl.move(rhs, b_mat)
         pl.system.enable_hf32()
-
-        # 距离相等时远离零舍入，结果写入 out 的前 DIM 行。
         pl.system.set_hf32_round_mode(pl.HF32RoundMode.NEAREST_AWAY)
         pl.matmul(acc, lhs, rhs)
-        # 等待矩阵操作完成后再切换舍入模式。
-        pl.system.bar_m()
         pl.store(out, acc, [0, 0])
-        pl.system.bar_fix()
-
-        # 距离相等时向偶数舍入，结果写入 out 的后 DIM 行。
-        pl.system.set_hf32_round_mode(round_mode=pl.HF32RoundMode.NEAREST_EVEN)
-        pl.matmul(acc, lhs, rhs)
-        pl.system.bar_m()
-        pl.store(out, acc, [DIM, 0])
-        pl.system.bar_fix()
         pl.system.disable_hf32()
 
 
 if __name__ == "__main__":
     torch.npu.set_device(0)
-    # 1 + 2**-11 正好位于两个相邻 HF32 可表示值之间。
-    # NEAREST_AWAY 将它舍入为 1 + 2**-10，NEAREST_EVEN 将它舍入为 1。
     identity = torch.eye(DIM, dtype=torch.float32)
-    a = (identity * (1 + 2**-11)).to("npu:0")
+    # 输入位于两个相邻HF32可表示值的中间，NEAREST_AWAY将其舍入为1 + 2**-10。
+    input_value = 1 + 2**-11
+    a = (identity * input_value).to("npu:0")
     b = identity.to("npu:0")
-    out = torch.empty((2 * DIM, DIM), device="npu:0", dtype=torch.float32)
+    out = torch.empty((DIM, DIM), device="npu:0", dtype=torch.float32)
 
     hf32_rounding_kernel[None, 1](a, b, out)
     torch.npu.synchronize()
 
     result = out.cpu()
-    expected_away = identity * (1 + 2**-10)
-    expected_even = identity
-    torch.testing.assert_close(result[:DIM], expected_away, rtol=0, atol=0)
-    torch.testing.assert_close(result[DIM:], expected_even, rtol=0, atol=0)
-    print("NEAREST_AWAY 计算结果：", result[0, 0].item())
-    print("NEAREST_EVEN 计算结果：", result[DIM, 0].item())
+    expected = identity * (1 + 2**-10)
+    torch.testing.assert_close(result, expected, rtol=0, atol=0)
+    print("输入对角元素：", input_value)
+    print("NEAREST_AWAY输出对角元素：", result[0, 0].item())
     print("结果校验通过。")
 ```

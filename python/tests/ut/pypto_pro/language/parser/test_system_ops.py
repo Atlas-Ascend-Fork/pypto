@@ -56,6 +56,26 @@ def test_hf32_helpers_build_valueless_ctrl_writes(operation, arguments, expected
     assert isinstance(call.type, ir.NoneType)
 
 
+def test_mm_layout_transform_dsl_routes_ctrl_on_both_targets(tmp_path):
+    @pl.jit(auto_mutex=False)
+    def kernel():
+        with pl.section_cube():
+            pl.system.set_mm_layout_transform(enabled=True)
+            pl.system.set_mm_layout_transform(enabled=False)
+        with pl.section_vector():
+            pl.system.set_mm_layout_transform(enabled=True)
+            pl.system.set_mm_layout_transform(enabled=False)
+
+    cube, vector = capture_codegen_targets(kernel.to_kernel_def(), NpuArch.DAV_3510, str(tmp_path))
+    for target in (cube, vector):
+        assert target is not None
+        instructions = [line.strip() for line in target.content.splitlines() if "set_ctrl(" in line]
+        assert instructions == [
+            "set_ctrl(sbitset1(get_ctrl(), 51));",
+            "set_ctrl(sbitset0(get_ctrl(), 51));",
+        ]
+
+
 def test_hf32_dsl_preserves_configuration_order_through_codegen(tmp_path):
     @pl.jit(auto_mutex=False)
     def kernel():

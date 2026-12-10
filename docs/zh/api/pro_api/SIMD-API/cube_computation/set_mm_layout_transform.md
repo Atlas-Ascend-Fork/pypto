@@ -26,10 +26,11 @@ pypto_pro.language.system.set_mm_layout_transform(*, enabled: bool) -> None
 
 | 参数名 | 输入/输出 | 说明 |
 |---|---|---|
-| enabled | 输入 | Fixpipe结果读出方向切换开关，bool类型，必须在编译期确定。True表示沿N方向读取，False表示沿M方向读取。仅在matmul计算与Fixpipe需要并行访问同一块L0C Buffer时使用。 |
+| enabled | 输入 | Fixpipe结果读出方向切换开关，bool类型，必须在编译期确定。True表示沿N方向读取，False表示沿M方向读取。 |
 
 ## 约束说明
 
+- 本接口的配置仅在Cube侧生效，应在执行矩阵计算的Cube区段内调用。
 - 仅当matmul计算与Fixpipe并行访问同一块L0C Buffer时使用；完成结果搬出后将enabled设为False。两者串行执行或使用不同L0C Buffer时无需调用。
 
 ## 返回值说明
@@ -38,10 +39,10 @@ pypto_pro.language.system.set_mm_layout_transform(*, enabled: bool) -> None
 
 ## 调用示例
 
-### K维分块累加时切换Fixpipe结果读出方向
-
 ```python
 import pypto_pro.language as pl
+import torch
+import torch_npu
 
 TILE_ACC = 128
 K_SIZE_ACC = 256
@@ -90,4 +91,22 @@ def mm_layout_kernel(
                 pl.matmul_acc(ac, ac, al, br, phase=pl.AccPhase.Final)
         pl.store(c, ac, [0, 0], phase=pl.STPhase.Final)
         pl.system.set_mm_layout_transform(enabled=False)
+
+
+if __name__ == "__main__":
+    torch.npu.set_device(0)
+    torch.manual_seed(0)
+    # 在Host侧构造输入，使用FP32矩阵乘法计算参考结果。
+    a_host = torch.randn(TILE_ACC, K_SIZE_ACC, dtype=torch.float16)
+    b_host = torch.randn(K_SIZE_ACC, TILE_ACC, dtype=torch.float16)
+    expected = torch.matmul(a_host.float(), b_host.float())
+
+    a = a_host.to("npu:0")
+    b = b_host.to("npu:0")
+    c = torch.empty((TILE_ACC, TILE_ACC), device="npu:0", dtype=torch.float32)
+    mm_layout_kernel[None, 1](a, b, c)
+    torch.npu.synchronize()
+
+    torch.testing.assert_close(c.cpu(), expected, rtol=1e-2, atol=1e-2)
+    print("结果校验通过。")
 ```

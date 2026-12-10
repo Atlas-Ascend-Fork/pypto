@@ -791,16 +791,17 @@ REGISTER_BACKEND_OP(BackendCCE, "get_saturation_flag")
 // ============================================================================
 
 // Frontend builders validate arity and constant indices with 0 <= start <= end < 64.
-// HF32 helpers construct fixed valid indices. Codegen checks device write support and value encodings.
-// 3510 writable CTRL bits: 6-10 (range), 45-48, 50, 53, 59, 60 (single bits).
+// Register configuration helpers construct fixed valid indices. Codegen checks device write support and value
+// encodings. 3510 writable CTRL bits: 6-10 (range), 45-48, 50, 51, 53, 59, 60 (single bits).
 static void CheckCtrlWritableRange(int64_t startBit, int64_t endBit, const std::string& opName)
 {
     bool valid = (6 <= startBit && startBit <= 10 && 6 <= endBit && endBit <= 10) ||
-                 (startBit == endBit && (startBit == 45 || startBit == 46 || startBit == 47 || startBit == 48 ||
-                                         startBit == 50 || startBit == 53 || startBit == 59 || startBit == 60));
+                 (startBit == endBit &&
+                  (startBit == 45 || startBit == 46 || startBit == 47 || startBit == 48 || startBit == 50 ||
+                   startBit == 51 || startBit == 53 || startBit == 59 || startBit == 60));
     PRO_CODEGEN_CHECK(ExternalError::NOT_IMPLEMENTED_ERROR, valid)
         << opName << ": bits [" << startBit << ", " << endBit
-        << "] are not writable on current device. Writable: bits 6-10, 45, 46, 47, 48, 50, 53, 59, 60";
+        << "] are not writable on current device. Writable: bits 6-10, 45, 46, 47, 48, 50, 51, 53, 59, 60";
 }
 
 static std::string MakeSetCtrlSprCodegenCCE(const ir::CallPtr& op, codegen::CodegenBase& codegenBase)
@@ -2870,16 +2871,6 @@ REGISTER_BACKEND_OP(BackendCCE, "system.set_next_task_start")
                                 "AscendC::SetNextTaskStart();");
         cceCodegen.Emit("#endif");
         cceCodegen.Emit("#endif");
-        return "";
-    });
-
-REGISTER_BACKEND_OP(BackendCCE, "system.set_mm_layout_transform")
-    .set_pipe(ir::PipeType::S)
-    .f_codegen([](const ir::CallPtr& op, codegen::CodegenBase& codegenBase) {
-        auto& codegen = dynamic_cast<codegen::CCECodegen&>(codegenBase);
-        auto enabled = op->GetKwarg<int>("enabled");
-        // Direct register manipulation: MM_LAYOUT_MODE_BIT = 51
-        EmitSetCtrlSpr(codegen, 51, enabled ? 1 : 0);
         return "";
     });
 
