@@ -139,10 +139,10 @@ Ctrl AI CPU control flow execution fails (devTask construction or stitch process
    @pypto.frontend.jit(debug_options={"runtime_debug_mode": 3})
    ```
 
-   After executing the use case, run the following command in the output directory:
+   After executing the use case, run [verify_dep_correctness.py](../../../../../tools/runtime_verifier/verify_dep_correctness.py) in the output directory:
 
    ```bash
-   python tools/verify_dep_correctness.py <dump_dir>
+   python tools/runtime_verifier/verify_dep_correctness.py <dump_dir>
    ```
 
    Validation rules:
@@ -208,9 +208,9 @@ The operator precision is abnormal, and workspace memory reuse overlap or corrup
 1. **Check input initialization**: Ensure that the inputs and outputs are correctly initialized.
 2. **Check tensor continuity**: MACHINE-related operators require contiguous input/output (`tensor.is_contiguous()`). Non-contiguous tensors may cause exceptions.
 3. **Expand workspace**: In `python/pypto/frontend/parser/entry.py`, expand `workspace_tensor` by 10 times. If the issue disappears, it indicates that the workspace size is underestimated.
-4. **Internal self-management of workspace**: Modify `PrepareDevProgArgs` in `framework/src/machine/runtime/device_launcher.cpp` to disable external workspace passing and use internal `AllocDev` instead.
-5. **Leaf-level memory overlap detection**: Enable `ENABLE_DUMP_OPERATION=1` + `runtime_debug_mode=1`, and after running, execute:
+4. **Internal self-management of workspace**: Modify `PrepareDevProgArgs` in [device_launcher.h](../../../../../framework/src/machine/runtime/launcher/device_launcher.h) to disable external workspace passing and use internal `AllocDev` instead.
+5. **Leaf-level memory overlap detection**: Enable `ENABLE_DUMP_OPERATION=1` + `runtime_debug_mode=1`, and after running, execute [schema_memory_check.py](../../../../../tools/runtime_verifier/schema_memory_check.py):
 
    ```bash
-    python3 tools/schema/schema_memory_check.py -d <device_log_dir> -t <dyn_topo.txt_path>
+    python3 tools/runtime_verifier/schema_memory_check.py -d <device_log_dir> -t <dyn_topo.txt_path>
     ```

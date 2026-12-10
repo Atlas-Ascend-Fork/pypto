@@ -137,10 +137,10 @@ Ctrl AICPU控制流执行失败（devTask构建、stitch处理异常）。
    @pypto.frontend.jit(debug_options={"runtime_debug_mode": 3})
    ```
 
-   执行用例后在输出目录运行：
+   执行用例后在输出目录运行[verify_dep_correctness.py](../../../../../tools/runtime_verifier/verify_dep_correctness.py)：
 
    ```bash
-   python tools/verify_dep_correctness.py <dump_dir>
+   python tools/runtime_verifier/verify_dep_correctness.py <dump_dir>
    ```
 
    校验规则：
@@ -206,9 +206,9 @@ Ctrl AICPU运行超时或整网环境中AICPU执行超时。
 1. **检查输入初始化**：保证输入/输出已正确初始化。
 2. **检查Tensor连续性**：MACHINE相关算子要求输入/输出连续（`tensor.is_contiguous()`），非连续tensor可能导致异常。
 3. **扩大workspace**：在`python/pypto/frontend/parser/entry.py`中将`workspace_tensor`扩大10倍，若问题消失则说明workspace容量估算偏小。
-4. **workspace内部自管理**：修改`framework/src/machine/runtime/device_launcher.cpp`的`PrepareDevProgArgs`，禁用外部workspace传入，改为内部`AllocDev`。
-5. **Leaf粒度内存重叠检测**：开启`ENABLE_DUMP_OPERATION=1` + `runtime_debug_mode=1`，运行后执行：
+4. **workspace内部自管理**：修改[device_launcher.h](../../../../../framework/src/machine/runtime/launcher/device_launcher.h)的`PrepareDevProgArgs`，禁用外部workspace传入，改为内部`AllocDev`。
+5. **Leaf粒度内存重叠检测**：开启`ENABLE_DUMP_OPERATION=1` + `runtime_debug_mode=1`，运行后执行[schema_memory_check.py](../../../../../tools/runtime_verifier/schema_memory_check.py)：
 
    ```bash
-    python3 tools/schema/schema_memory_check.py -d <device_log_dir> -t <dyn_topo.txt_path>
+    python3 tools/runtime_verifier/schema_memory_check.py -d <device_log_dir> -t <dyn_topo.txt_path>
     ```
