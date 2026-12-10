@@ -8,18 +8,21 @@
 # INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY, OR FITNESS FOR A PARTICULAR PURPOSE.
 # See LICENSE in the root of the software repository for the full text of the License.
 # -----------------------------------------------------------------------------------------------------------
-"""Case-conversion for the C++ codegen: map an op_type to the snake_case stem of its generated files.
+"""Deprecated import path for operator filename conversion.
 
-The generated C++ derives its file stems from an op_type like ``PyptoCustomOpAdd``. The conversion is a
-codegen concern, so it lives in ``exported_custom_op_litenpu.deploy`` with the C++ codegen it serves.
+Internal callers should use common.build_support instead.
+This module exposes the same function object.
 """
-import re
+
+import warnings
+
+from ..common.build_support import _camel_case_to_snake_case as camel_case_to_snake_case
 
 __all__ = ("camel_case_to_snake_case",)
 
-
-def camel_case_to_snake_case(name: str) -> str:
-    """Convert PascalCase or camelCase (e.g. ``Add``, ``PyptoCustomOpAdd``) to snake_case for paths."""
-    step1 = re.sub(r"(.)([A-Z][a-z]+)", r"\1_\2", name)
-    step2 = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", step1)
-    return step2.lower()
+warnings.warn(
+    "exported_custom_op_litenpu.deploy.cpp_naming is deprecated; use build_so_from_model"
+    " from exported_custom_op_litenpu.deploy.build instead.",
+    DeprecationWarning,
+    stacklevel=2,
+)
