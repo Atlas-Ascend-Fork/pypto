@@ -10,6 +10,7 @@
 
 if (ENABLE_UTEST)
     add_subdirectory(utils)
+    PTO_Fwk_UTest_AddModuleDir(DIR comm)
     PTO_Fwk_UTest_AddModuleDir(DIR interface)
     PTO_Fwk_UTest_AddModuleDir(DIR passes)
     if (NOT ENABLE_ASAN)

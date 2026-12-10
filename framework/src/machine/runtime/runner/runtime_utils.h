@@ -70,7 +70,7 @@ inline void CheckCaptureRelaxedBeforeMemcpy(const char* api, const char* func, c
                      "%s requires RELAXED capture mode on this thread, "
                      "func=%s, file=%s:%d, currentMode=%d, required=RELAXED(%d), "
                      "fix: switch to RELAXED before %s "
-                     "(AclMdlRICaptureThreadExchangeMode or AclModeGuard)",
+                     "(AclMdlRICaptureThreadExchangeMode or adapter/api/acl_mode_guard.h AclModeGuard)",
                      api, func, file, line, static_cast<int>(currentMode),
                      static_cast<int>(AclMdlRICaptureMode::RELAXED), api);
         MACHINE_ASSERT(false) << api << " requires RELAXED capture mode";

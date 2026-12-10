@@ -39,6 +39,7 @@
 #include "machine/runtime/runner/load_aicpu_op.h"
 #include "machine/runtime/launcher/device_launcher_types.h"
 #include "machine/runtime/launcher/launcher_router.h"
+#include "adapter/api/acl_mode_guard.h"
 
 namespace npu::tile_fwk::dynamic {
 
@@ -61,14 +62,9 @@ inline void ValidateRuntimeDevice(int32_t targetDevId)
         << "Current device ID: " << currentDevId << ", input tensor device ID: " << targetDevId << ".";
 }
 
-class AclModeGuard {
-public:
-    AclModeGuard(AclMdlRICaptureMode tmode) : mode(tmode) { AclMdlRICaptureThreadExchangeMode(&mode); }
-    ~AclModeGuard() { AclMdlRICaptureThreadExchangeMode(&mode); }
-
-private:
-    AclMdlRICaptureMode mode;
-};
+// Canonical capture-mode RAII lives in adapter/api/acl_mode_guard.h; keep the
+// historical dynamic:: name so existing launcher / memory-pool call sites compile.
+using AclModeGuard = npu::tile_fwk::AclModeGuard;
 
 class DeviceLauncher {
 public:

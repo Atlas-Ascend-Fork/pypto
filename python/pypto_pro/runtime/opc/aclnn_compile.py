@@ -62,8 +62,14 @@ def _validate_entry(cg, op_info):
             f"ACLNN expects {expected} parameters (inputs, outputs, workspace, tiling); "
             f"kernel '{cg.kernel_name}' has {len(cg.entry_params)} physical parameters"
         )
-    if any(spec.kind not in {ParamKind.PTR, ParamKind.TENSOR} for spec in cg.param_specs[:-1]):
-        raise NotSupported("ACLNN data and workspace parameters must be pointers or tensors without dynamic ABI fields")
+    if any(
+        spec.kind not in {ParamKind.PTR, ParamKind.TENSOR, ParamKind.WINDOW}
+        for spec in cg.param_specs[:-1]
+    ):
+        raise NotSupported(
+            "ACLNN data and workspace parameters must be pointers, tensors, or window handles "
+            "without dynamic ABI fields"
+        )
     if cg.param_specs[-1].kind != ParamKind.TILING:
         raise InvalidArgument("ACLNN kernel must end with its declared Tiling parameter")
     if not all(is_pointer for _, _, is_pointer in cg.entry_params):

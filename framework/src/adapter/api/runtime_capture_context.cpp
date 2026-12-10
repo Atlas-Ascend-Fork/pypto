@@ -51,7 +51,7 @@ bool RuntimeCaptureContext::QueryThreadCaptureMode(AclMdlRICaptureMode& mode)
     const AclMdlRICaptureMode currentMode = previousMode;
 
     // Second exchange: swap back to currentMode so the probe leaves no lasting side effect
-    // (same two-call pattern as AclModeGuard in device_launcher.h).
+    // (same two-call pattern as AclModeGuard in adapter/api/acl_mode_guard.h).
     AclMdlRICaptureMode restoreMode = currentMode;
     const AclError restoreRet = AclMdlRICaptureThreadExchangeMode(&restoreMode);
     if (restoreRet != ACLRT_SUCCESS) {

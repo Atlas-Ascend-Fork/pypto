@@ -142,6 +142,15 @@ if (ENABLE_FEATURE_PYTHON_FRONT_END)
     )
     install(TARGETS pypto_impl LIBRARY DESTINATION "${PyPTO_WhlName}" COMPONENT pypto)
     install(TARGETS pypto_pass_pgo_vf LIBRARY DESTINATION "${PyPTO_WhlName}/lib" COMPONENT pypto)
+    if (TARGET pypto_comm)
+        install(TARGETS pypto_comm
+                LIBRARY DESTINATION "${PyPTO_WhlName}/lib"
+                COMPONENT pypto)
+        # Public ABI header only (no C++ helper headers for gym/external).
+        install(FILES framework/include/pypto/comm/pld_window.h
+                DESTINATION "${PyPTO_WhlName}/lib/include/pypto/comm"
+                COMPONENT pypto)
+    endif ()
 
     # 安装 配置文件
     install(FILES
@@ -290,6 +299,7 @@ if (ENABLE_FEATURE_PYTHON_FRONT_END)
         install(FILES
                     framework/src/adapter/api/acl_api.h
                     framework/src/adapter/api/acl_define.h
+                    framework/src/adapter/api/acl_mode_guard.h
                     framework/src/adapter/api/msprof_define.h
                     framework/src/adapter/api/runtime_api.h
                     framework/src/adapter/api/runtime_capture_context.h

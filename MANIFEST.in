@@ -19,6 +19,7 @@ recursive-include cmake *.txt
 include framework/CMakeLists.txt
 include framework/src/CMakeLists.txt
 recursive-include framework/include *.h
+recursive-include framework/include *.hpp
 recursive-include framework/src/utils *
 recursive-include framework/src/adapter *
 recursive-include framework/src/codegen *
@@ -30,6 +31,7 @@ recursive-include framework/src/machine *
 recursive-include framework/src/passes *
 recursive-include framework/src/cann_host_runtime *
 recursive-include framework/src/platform *
+recursive-include framework/src/pld_window *
 
 # python
 recursive-include python/pypto *.py

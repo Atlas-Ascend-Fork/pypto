@@ -22,6 +22,7 @@
 #include <utility>
 
 #include "adapter/api/acl_api.h"
+#include "adapter/api/acl_mode_guard.h"
 #include "adapter/api/hcomm_api.h"
 #include "tilefwk/distribute_context.h"
 #include "tilefwk/pypto_fwk_log.h"
@@ -336,6 +337,8 @@ WindowContext::Impl::Impl(int32_t rank, int32_t nrank, void* stream, const std::
                           const std::string& name, int32_t layer)
     : rank_(rank), nrank_(nrank), stream_(stream), hcclGroupName_(hcclGroupName), name_(name), netLayer_(layer)
 {
+    // The barrier zeroing below is a synchronous device call; keep it legal under capture.
+    AclModeGuard captureGuard(AclMdlRICaptureMode::RELAXED);
     DIST_CHECK(nrank > 1 && rank >= 0 && rank < nrank)
         << "invalid rank/nrank: rank=" << rank << ", nrank=" << nrank << "; expected nrank > 1 and 0 <= rank < nrank";
     DIST_CHECK(nrank <= pypto::dist::kNumMaxRanks)
@@ -618,6 +621,7 @@ size_t WindowContext::Impl::NumJetties() const
 
 void WindowContext::Impl::Connect()
 {
+    AclModeGuard captureGuard(AclMdlRICaptureMode::RELAXED);
     DIST_CHECK(state_ == State::Created) << "connect() called on an already-connected or closed window";
     DIST_CHECK(!regions_.empty()) << "no memory registered; register the control region before connect()";
 
@@ -816,6 +820,8 @@ void WindowContext::Impl::Close()
     if (state_ == State::Closed) {
         return;
     }
+    // Same reason as the constructor: AclRtFree is synchronous and GLOBAL capture rejects it.
+    AclModeGuard captureGuard(AclMdlRICaptureMode::RELAXED);
     const auto windowName = name_.empty() ? hcclGroupName_ : name_;
     state_ = State::Closed;
     if (windowDevPtr_ != nullptr) {
