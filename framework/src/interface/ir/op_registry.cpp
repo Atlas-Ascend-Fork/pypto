@@ -41,10 +41,10 @@ std::any NormalizeKwargValue(const std::string& key, const std::any& value,
     if (it != allowedKwargs.end() && value.type() == typeid(std::string)) {
         const auto& text = AnyCast<std::string>(value, "kwarg: " + key);
         if (it->second == std::type_index(typeid(DataType))) {
-            const auto& dtypeDict = DataType::GetDataTypeCTypeStringDict();
-            PRO_IR_CHECK(ExternalError::INVALID_VAL, dtypeDict.Count(text))
+            DataType dtype;
+            PRO_IR_CHECK(ExternalError::INVALID_VAL, DataType::TryFromCTypeString(text, dtype))
                 << "Unknown dtype string '" << text << "' for kwarg '" << key << "'";
-            return std::any(DataType(dtypeDict.Find(text, static_cast<uint8_t>(0))));
+            return std::any(dtype);
         }
         if (it->second == std::type_index(typeid(MemorySpace))) {
             return std::any(StringToMemorySpace(text));

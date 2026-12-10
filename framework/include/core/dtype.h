@@ -291,6 +291,26 @@ public:
     }
 
     /**
+     * \brief Reverse lookup of ToCTypeString()
+     *
+     * "unknown" is shared by every code without a C type string (INT4, UINT4, FP4, HF4),
+     * so it is never inverted: doing so would silently turn one of them into another.
+     *
+     * \param text C style type string
+     * \param out Receives the matched DataType when this returns true
+     * \return true if text maps to exactly one DataType
+     */
+    [[nodiscard]] static bool TryFromCTypeString(const std::string& text, DataType& out)
+    {
+        const auto& dict = GetDataTypeCTypeStringDict();
+        if (text == IR_KW_TYPE_UNKNOWN || !dict.Count(text)) {
+            return false;
+        }
+        out = DataType(dict.Find(text, static_cast<uint8_t>(0)));
+        return true;
+    }
+
+    /**
      * \brief Check if this data type is a floating point type
      *
      * \return true if this is FP4, FP4E2M1, FP4E1M2, FP8, FP8E4M3FN, FP8E5M2, FP8E8M0, FP16, FP32, BF16, HF4, or HF8

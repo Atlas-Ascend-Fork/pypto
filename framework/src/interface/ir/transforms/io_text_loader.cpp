@@ -298,13 +298,11 @@ IRTextParserDataPtr<DataType> IRTextParser::ParseDType()
     if (!IsIdentOrKw(Peek().kind)) {
         return Error("expected dtype, got '" + Peek().text + "'");
     }
-    const auto& dict = DataType::GetDataTypeCTypeStringDict();
     const std::string& s = Peek().text;
-    if (!dict.Count(s)) {
+    auto result = std::make_shared<IRTextParserData<DataType>>();
+    if (!DataType::TryFromCTypeString(s, result->data)) {
         return Error("unknown C-type string: " + s);
     }
-    auto result = std::make_shared<IRTextParserData<DataType>>();
-    result->data = DataType(dict.Find(s, static_cast<uint8_t>(0)));
     ++cur_;
     return result;
 }
@@ -972,9 +970,9 @@ std::any ConvertKwargValue(const std::string& key, IRTextLexerTokenKind kind, co
     }
     if (value.type() == typeid(std::string)) {
         const auto& text = std::any_cast<const std::string&>(value);
-        const auto& dtypeDict = DataType::GetDataTypeCTypeStringDict();
-        if (dtypeDict.Count(text)) {
-            return std::any(DataType(dtypeDict.Find(text, static_cast<uint8_t>(0))));
+        DataType dtype;
+        if (DataType::TryFromCTypeString(text, dtype)) {
+            return std::any(dtype);
         }
         static const std::set<std::string> kMemorySpaces = {"DDR",     "Vec", "Mat",  "Left",      "Right",
                                                             "Scaling", "Acc", "Bias", "ScaleLeft", "ScaleRight"};

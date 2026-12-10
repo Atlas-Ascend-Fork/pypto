@@ -280,7 +280,12 @@ inline ir::DataType AnyCastFromIR<ir::DataType>(const std::any& value, const std
 {
     if (value.type() == typeid(std::string)) {
         const auto& text = std::any_cast<const std::string&>(value);
-        return ir::DataType(ir::DataType::GetDataTypeCTypeStringDict().Find(text, static_cast<uint8_t>(0)));
+        ir::DataType dtype;
+        if (!ir::DataType::TryFromCTypeString(text, dtype)) {
+            throw TypeError("Invalid dtype string '" + text + "'" +
+                            (context.empty() ? std::string() : " in " + context));
+        }
+        return dtype;
     }
     return AnyCast<ir::DataType>(value, context);
 }

@@ -59,6 +59,20 @@ static VarPtr Var_(const std::string& name, DataType dt = DataType::INT32)
 
 class IoTextDumpRoundTripTest : public testing::Test {};
 
+TEST_F(IoTextDumpRoundTripTest, DtypeKwargTextDoesNotTurnUnknownIntoHf4)
+{
+    DataType dtype = DataType::FP32;
+    EXPECT_TRUE(DataType::TryFromCTypeString("int16_t", dtype));
+    EXPECT_EQ(dtype, DataType::INT16);
+
+    // INT4/UINT4/FP4/HF4 all dump as "unknown"; none of them can be restored from it.
+    EXPECT_EQ(DataType::INT4.ToCTypeString(), "unknown");
+    EXPECT_FALSE(DataType::TryFromCTypeString("unknown", dtype));
+    EXPECT_EQ(dtype, DataType::INT16);
+    EXPECT_THROW(AnyCastFromIR<DataType>(std::any(std::string("unknown")), "kwarg"), TypeError);
+    EXPECT_EQ(AnyCastFromIR<DataType>(std::any(std::string("int16_t")), "kwarg"), DataType::INT16);
+}
+
 TEST_F(IoTextDumpRoundTripTest, SimdTileLocalIndicesRoundTrip)
 {
     auto tileType = std::make_shared<TileType>(std::vector<int64_t>{1, 64}, DataType::FP32, std::nullopt, std::nullopt);
