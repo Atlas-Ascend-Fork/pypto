@@ -27,16 +27,71 @@ import sys
 CHECKS_PATH = Path(__file__).resolve().parent.parent / "references" / "checks.json"
 ID_RE = re.compile(r"[A-Z]{2,6}-\d{2,4}\Z")
 CASE_ID_RE = re.compile(r"TC-\d{2,4}\Z")
-PLACEHOLDER_RE = re.compile(r"\b(?:TODO|FIXME|TBD|XXX)\b|待填写|待补充|<[^>]*待填[^>]*>", re.I)
+PLACEHOLDER_RE = re.compile(
+    r"(?<![A-Za-z0-9_])(?:TODO|FIXME|TBD|XXX)(?![A-Za-z0-9_])|待填写|待补充"
+    r"|<(?:原因|具体原因|[^<>\n]*待填[^<>\n]*)>"
+    r"|<[\w.+-]+:(?://)?[ \t]*>",
+    re.I,
+)
+AUTOLINK_RE = re.compile(r"<([A-Za-z][A-Za-z0-9+.-]{1,31}://|(?i:mailto:)(?!//))[^\s<>\x00-\x20]+>")
+ANGLE_PLACEHOLDER_RE = re.compile(r"<[^>\n]*[\u4e00-\u9fff][^>\n]*>\Z")
 EMPTY_VALUES = {"", "-", "--", "...", "…", "待定", "无", "n/a", "na", "none"}
+EXPECTED_CODE_LITERALS = {"`None`"}
+INTERFACE_NAME_RE = re.compile(
+    r"(?:"
+    r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+"
+    r"|env:[A-Z][A-Z0-9_]*"
+    r"|[A-Z][A-Z0-9]*_[A-Z0-9_]+"
+    r"|cli:[A-Za-z0-9_][A-Za-z0-9_.-]*(?:/[A-Za-z0-9_][A-Za-z0-9_.-]*)*"
+    r")\Z"
+)
+
+
+def mask_autolinks(value):
+    """Mask only the link target so placeholder checks still see its scheme and the surrounding text."""
+    return AUTOLINK_RE.sub(r"<\1link>", value)
 
 
 def meaningful(value):
-    return value.strip().strip("`").lower() not in EMPTY_VALUES and not PLACEHOLDER_RE.search(value)
+    norm = normalize_label(mask_autolinks(value))
+    return (
+        norm.lower() not in EMPTY_VALUES
+        and not ANGLE_PLACEHOLDER_RE.fullmatch(norm)
+        and not PLACEHOLDER_RE.search(norm)
+    )
+
+
+def meaningful_reason(value):
+    return meaningful(value) and normalize_label(value) not in {"原因", "具体原因"}
+
+
+def meaningful_expected(value):
+    """Allow explicit code literal `` `None` `` in expected-result cells without relaxing placeholders."""
+    if value.strip() in EXPECTED_CODE_LITERALS:
+        return True
+    return meaningful(value)
+
+
+def normalize_label(value):
+    return value.strip().strip("`").strip()
 
 
 def split_values(value):
     return [part.strip().strip("`") for part in re.split(r"[,，、/\s]+", value.strip()) if part.strip()]
+
+
+def split_interfaces(value):
+    """Split interface names without breaking slash-separated CLI paths like ``cli:tools/pypto-compile``."""
+    names = []
+    for group in re.split(r"[,，、;；]", value):
+        # A slash inside a CLI path belongs to that name. Every other slash needs two operands.
+        tokens = re.findall(r"`?cli:[^`\s]*`?(?=[/\s]|$)|/|[^/\s]+", group)
+        for index, token in enumerate(tokens):
+            if token != "/":
+                names.append(token.strip("`"))
+            elif index == 0 or index + 1 == len(tokens) or tokens[index + 1] == "/":
+                return []
+    return names
 
 
 def columns(spec):
@@ -155,13 +210,15 @@ def check_contract(sheet, findings):
             "基线版本字段需填写纯 7-40 位小写 commit SHA（不要附带日期或分支）", sheet, line, value)
     line, value = sheet.field("需求契约", "受影响接口")
     exempt = re.match(r"不涉及公开接口[:：]\s*(.*)", value)
-    if exempt and meaningful(exempt[1]):
+    if exempt and meaningful_reason(exempt[1]):
         return
-    names = split_values(value)
-    if not names or any(not meaningful(name) or not re.fullmatch(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+", name)
+    names = split_interfaces(value)
+    if not names or any(not meaningful(name) or not INTERFACE_NAME_RE.fullmatch(name)
                         for name in names):
         add(findings, "PRA-009",
-            "受影响接口需填全名（不带括号）；无公开接口影响时写「不涉及公开接口：原因」", sheet, line, value)
+            "受影响接口需填接口全名（如 pl.load_tile）、公开环境变量（如 PYPTO_SMOKE_STAGE 或 env:VAR）或 CLI"
+            "（如 cli:build_ci.py），多个接口可用顿号分隔；纯内部改动需在「不涉及公开接口：」后说明原因",
+            sheet, line, value)
 
 
 def test_requirements(row, spec, checks, sheet, line, raw, findings):
@@ -170,14 +227,14 @@ def test_requirements(row, spec, checks, sheet, line, raw, findings):
     kinds = set() if no_tests else set(split_values(value))
     if (not kinds and not no_tests) or not kinds.issubset(checks["test_kinds"]):
         add(findings, "PRA-012", "用例要求需列明确类型，或写「不需要」开头并解释", sheet, line, raw)
-    if no_tests and not meaningful(row["豁免说明"]):
+    if no_tests and not meaningful_reason(row["豁免说明"]):
         add(findings, "PRA-012", "不需要用例时必须说明理由", sheet, line, raw)
     for kind in set(spec.get("minimum_tests", [])) - kinds:
         pattern = r"(?:^|[;；])\s*" + re.escape(kind) + r"[:：]\s*([^;；]+)"
         exemption = re.search(pattern, row["豁免说明"])
-        if exemption is None or not meaningful(exemption[1]):
+        if exemption is None or not meaningful_reason(exemption[1]):
             add(findings, "PRA-012",
-                f"{row['ID']} 缺少 {kind} 要求，或在豁免说明中写「{kind}：原因」（多个理由之间用分号分隔）",
+                f"{row['ID']} 缺少 {kind} 要求，请补上该类型或在豁免说明的「{kind}：」后写明依据（多类用分号分隔）",
                 sheet, line, raw)
     return kinds
 
@@ -189,9 +246,15 @@ def check_analysis(sheet, checks, findings):
         found = {row["ID"] for _, row, _ in rows}
         if not rows:
             add(findings, "PRA-001", f"「{spec['title']}」为空；无适用项也需一行不涉及及原因", sheet)
-        for required in checks.get(spec.get("items"), []):
-            if required["id"] not in found:
-                add(findings, "PRA-001", f"「{spec['title']}」缺少固定项 {required['id']}", sheet)
+        fixed_entries = checks.get(spec.get("items"), [])
+        expected_names = {item["id"]: item["name"] for item in fixed_entries}
+        allowed_names = {
+            item["id"]: {normalize_label(item["name"]), *(normalize_label(alias) for alias in item.get("aliases", []))}
+            for item in fixed_entries
+        }
+        for required_id in expected_names:
+            if required_id not in found:
+                add(findings, "PRA-001", f"「{spec['title']}」缺少固定项 {required_id}", sheet)
         for line, row, raw in rows:
             item_id = row["ID"]
             if not ID_RE.fullmatch(item_id) or not item_id.startswith(spec["prefix"] + "-"):
@@ -209,12 +272,29 @@ def check_analysis(sheet, checks, findings):
                 if not meaningful(row[field]):
                     add(findings, "PRA-003",
                         f"{item_id} 缺少 {field}；不涉及也需说明原因（不能只写「无」）", sheet, line, raw)
+            expected_name = expected_names.get(item_id)
+            if (expected_name is not None and meaningful(row[spec["label"]])
+                    and normalize_label(row[spec["label"]]) not in allowed_names[item_id]):
+                msg = (
+                    f"固定项 {item_id} 的{spec['label']}须为「{expected_name}」，"
+                    f"实际为「{row[spec['label']]}」（补充说明请写入说明列）"
+                )
+                add(findings, "PRA-003", msg, sheet, line, raw)
             if verdict == "涉及":
                 for field in [*spec["details"], "证据"]:
                     if not meaningful(row[field]):
                         rule = "PRA-004" if field == "证据" else "PRA-003"
                         add(findings, rule, f"{item_id} 涉及但缺少 {field}", sheet, line, raw)
                 item["required_tests"] = test_requirements(row, spec, checks, sheet, line, raw, findings)
+            elif verdict in ("不涉及", "待确认") and row["用例要求"].strip():
+                add(
+                    findings,
+                    "PRA-003",
+                    f"{item_id} 已标{verdict}，用例要求须留空（当前为「{row['用例要求']}」）",
+                    sheet,
+                    line,
+                    raw,
+                )
     for item_id, item in items.items():
         row = item["row"]
         if item_id.startswith("CROSS-") and row["是否涉及"] == "涉及":
@@ -245,16 +325,36 @@ def check_cross_table_consistency(sheet, checks, items, findings):
             add(findings, "PRA-013", msg, sheet, items[src_id]["line"], items[src_id]["raw"])
 
     one_to_any = [
-        ("MOD-03", "ir_impacts", "MOD-03（IRBuilder 与 IR）标为涉及，但「IR影响」子表所有固定 IR-* 行均为不涉及"),
-        ("ORTH-04", "scopes", "ORTH-04（作用域）标为涉及，但「作用域」子表所有固定 SCOPE-* 行均为不涉及"),
-        ("ORTH-05", "control_flow", "ORTH-05（控制流）标为涉及，但「控制流」子表所有固定 CF-* 行均为不涉及"),
-        ("ORTH-29", "precision", "ORTH-29（数值精度）标为涉及，但「精度表态」子表所有固定 PREC-* 行均为不涉及"),
+        ("MOD-03", "ir_impacts", None,
+         "MOD-03（IRBuilder 与 IR）标为涉及，但「IR影响」子表所有固定 IR-* 行均为不涉及", False),
+        ("ORTH-04", "scopes", "SCOPE", "ORTH-04（作用域）标为涉及，但「作用域」子表所有 SCOPE-* 行均为不涉及", True),
+        ("ORTH-05", "control_flow", "CF", "ORTH-05（控制流）标为涉及，但「控制流」子表所有 CF-* 行均为不涉及", True),
+        ("ORTH-29", "precision", "PREC",
+         "ORTH-29（数值精度）标为涉及，但「精度表态」子表所有 PREC-* 行均为不涉及", True),
     ]
-    for src_id, check_key, msg in one_to_any:
+    for src_id, check_key, family_prefix, msg, check_reverse in one_to_any:
+        if family_prefix is not None:
+            child_ids = [item_id for item_id in items if item_id.startswith(family_prefix + "-")]
+        else:
+            child_ids = [entry["id"] for entry in checks[check_key]]
         if src_id in items and items[src_id]["row"]["是否涉及"] == "涉及":
-            fixed_ids = [entry["id"] for entry in checks[check_key]]
-            if not any(_active_verdict(items, item_id) for item_id in fixed_ids):
+            if not any(_active_verdict(items, item_id) for item_id in child_ids):
                 add(findings, "PRA-013", msg, sheet, items[src_id]["line"], items[src_id]["raw"])
+        if check_reverse and src_id in items and not _active_verdict(items, src_id):
+            active_children = [
+                item_id for item_id in child_ids
+                if item_id in items and items[item_id]["row"]["是否涉及"] == "涉及"
+            ]
+            if active_children:
+                child_id = active_children[0]
+                add(
+                    findings,
+                    "PRA-013",
+                    f"{child_id} 标为涉及，但对应总表项 {src_id} 未标涉及或待确认",
+                    sheet,
+                    items[child_id]["line"],
+                    items[child_id]["raw"],
+                )
 
 
 def check_pending(sheet, checks, items, findings):
@@ -279,7 +379,7 @@ def check_pending(sheet, checks, items, findings):
 def check_placeholders(sheet, findings):
     for section in (sheet.preamble, *sheet.sections.values()):
         for line, text in section:
-            if PLACEHOLDER_RE.search(text):
+            if PLACEHOLDER_RE.search(mask_autolinks(text)):
                 add(findings, "PRA-011", "发现占位标记，请填写内容或登记未决项", sheet, line, text)
 
 
@@ -297,8 +397,20 @@ def check_tests(analysis, tests, checks, items, findings):
         for field in checks["test_columns"]:
             if field == "说明" and row["状态"] == "通过":
                 continue
-            if not meaningful(row[field]):
-                add(findings, "PRA-003", f"{case_id} 缺少 {field}", tests, line, raw)
+            ok = meaningful_expected(row[field]) if field == "预期结果" else meaningful(row[field])
+            if not ok:
+                if field == "预期结果" and row[field].strip().lower() == "none":
+                    add(
+                        findings,
+                        "PRA-003",
+                        f"{case_id} 预期结果不能仅填裸词 None；若预期返回 Python None，"
+                        "请写明观察对象（如「返回 None」）或使用代码标记 `None`",
+                        tests,
+                        line,
+                        raw,
+                    )
+                else:
+                    add(findings, "PRA-003", f"{case_id} 缺少 {field}", tests, line, raw)
         tier = row["UT/ST"]
         if tier == "UT":
             stats["ut"] += 1
@@ -331,8 +443,8 @@ def check_tests(analysis, tests, checks, items, findings):
                 add(findings, "PRA-006", f"{case_id} 引用了不存在或不涉及的分析项 {ref}", tests, line, raw)
             covered.setdefault(ref, set()).add(kind)
     needs_tests = any(item["required_tests"] or item["row"]["是否涉及"] == "待确认" for item in items.values())
-    if not seen and (needs_tests or rows or not meaningful(tests.field("用例", "无需用例")[1])):
-        add(findings, "PRA-006", "无有效用例；仅在全部涉及项均豁免时可填写「无需用例：原因」", tests)
+    if not seen and (needs_tests or rows or not meaningful_reason(tests.field("用例", "无需用例")[1])):
+        add(findings, "PRA-006", "无有效用例；全部涉及项均豁免且无待确认项时，在「无需用例：」后说明依据", tests)
     for item_id, item in items.items():
         missing = item["required_tests"] - covered.get(item_id, set())
         if missing:

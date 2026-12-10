@@ -31,7 +31,7 @@
    - 编排层只调用负责功能的入口并传递特性元数据，不拆解下层策略再零散传参。
 2. **保持基础 IR 通用性与类型一致（`PRO-IR-001` / `PRO-IR-002` / `PRO-IR-003` / `PRO-TUPLE-001`）**：
    - 特定功能优先用现有 IR 与 `ir.Call` op 表达，非必要不新增基础 `Stmt`/`Expr`/`Type`。
-   - 新增 IR 字段必须登记到 `GetFieldDescriptors`，并确保 `structural_equal` 与 `structural_hash` 对子类字段与基类字段口径一致；比较 `tuple`/`struct`/`array`/`namedtuple` 必须同时比对 `debugInfo` 类别，不能仅用 `structural_equal`。
+   - 新增 IR 字段必须登记到 `GetFieldDescriptors`（驱动常规 `IRNode` 相等/哈希与 Python binding），并同步核对 `Type` 子类、`Var`（`EqualVar`）/`MemRef`（`EqualMemRef`/`SameAllocation` 及 `hashVarIdentity`）在 `structural_equal`/`structural_hash` 的专用手写分支以及 `io_text`（`TextDump`/`TextLoad`，原 `printer.cpp` 已于 `PR !8163` 移除）显式遍历；具名 `StructType` 在核心 IR 按 `name_` + 有序 `fields_` 名义比较且与 `TupleType` 严格隔离；值 `TupleType` 在 C++ 层仅按有序元素类型比较，前端语义判等须经 `TupleTypeRegistry.types_equal()` 叠加 `debugInfo` 类别检查。
    - kernel 整数标量默认使用 `INT64`（仅值域超出时用 `UINT64`），不因硬件 ID 数值小随意改用 `UINT32`。
 3. **跨语言枚举单一定义与设施复用（`PRO-ENUM-001`）**：
    - 跨 Python/C++ 使用的业务枚举在 C++ 公共属性层（`framework/include/ir/op_attr_types.h`）定义一次，Python 绑定并导入，禁止两侧独立维护成员或用裸整数重建含义。
@@ -40,13 +40,13 @@
    - 通用分析与 IR 变换必须接入 `framework/src/interface/ir/transforms/` 的 Pass 体系（`CreateProgramPass` / `CreateFunctionPass` / `PassImpl`），并由 Python 编译流程统一编排，禁止隐式藏入 `CCECodegen` 入口执行。
    - 分析结果表须在分析阶段完成跨分支/循环回边传播；查询接口读取稳定结果，不得在查询缺项时暗中递归补算或消费改写后的过期分析结果。
 5. **后端 op 完整注册、pipe 准确与统一解包（`PRO-CODEGEN-001` / `PRO-CODEGEN-002` / `PRO-CODEGEN-003`）**：
-   - 新增 op（含纯内部 op）必须完成公共 `OpRegistry` 注册、`f_deduce_type`（无返回值显式推导为 `NoneType`）和 `REGISTER_BACKEND_OP` 三环节；Pass/backend 构造节点一律走 `OpRegistry::GetInstance().Create(...)`，禁止手工 `std::make_shared<Call>` 绕过。
+   - 新增 op 按实际消费者分层履行注册义务：所有 op 均须完成公共 `OpRegistry` 注册（带属性者显式 `.set_attr<T>(name)`）与 `f_deduce_type`（无返回值显式推导为 `NoneType`），且 Pass/backend 构造节点一律走 `OpRegistry::GetInstance().Create(...)`、禁手工 `std::make_shared<Call>`；**直接进入 CCE codegen 的 op（含内部 op）必须同步补齐 `REGISTER_BACKEND_OP`**；会被前序 Pass 消除的内部 op 或当前仅限源级 IR 的 op（如 `PR !8209` 的 `local.alloc`、`ptr.field`/`index`/`load`/`store`/`copy`）不提前写无消费者的 backend 降级。
    - 注册 pipe 元数据须对照生成代码实际执行的硬件指令与访存，区分执行域（Cube/Vector）与指令流水线（S/V/MTE），不得凭所在域或相邻 op 复制猜测。
    - 消费原生 PTO Tile 或链式取 `.data()` 统一经 `cce::GetOperandAsCode(codegen, expr)` 解包，不得对 `GetExprAsCode` 直接拼 `.data()` 或在消费点手写 `.tile`；完整对象赋值与跨控制流传递保持完整包装值语义。
 6. **编译、运行与交付路径对齐（`PRO-RUNTIME-001` / `PRO-RUNTIME-002` / `PRO-TARGET-001` / `PRO-API-001`）**：
    - JIT 与 AOT/opc 共享的编译逻辑统一落入公共流程（如 `_codegen`）；`kernel.cpp` 逻辑归 codegen，`call_kernel.cpp` 归 caller 生成，include/宏/cflag 由编译配置层按元数据统一决定。
    - 严格区分编译期身份（`arch`、`tiling_key`、`datatype`、影响生成代码的选项——变化必须隔离缓存键）与运行期资源（`device`、`stream`、实际启动核数、普通 block 编号 vs super-kernel 逻辑编号）。
-   - 公开 op 逐层对齐正式文档及目录入口、API 原型、parser、IR、backend；向 Python 暴露的原生接口同步对齐 C++、binding 与 `.pyi` 类型桩；架构相关常量（分形、对齐、容量）保持单一来源，Cube 与 Vector 两个 target 均需有实现或显式拒绝。
+   - 公开 op 逐层对齐正式文档及目录入口、API 原型、parser、IR、backend；向 Python 暴露的原生接口同步对齐 C++、binding 与 `.pyi` 类型桩；面向 C++ 符号生成的新名称（如 `@pl.jit(name=...)`、`pl.struct` 类型名/字段名）须经 `language/parser/_struct_parser.py` 的 `_CPP_KEYWORDS` 拦 C++ 关键字；架构相关常量保持单一来源，Cube/Vector/Aicpu 目标均需有实现或显式拒绝。
 
 ---
 
@@ -102,7 +102,7 @@
 - 分析单里每个「涉及」项都有实现位置或经核验可直接复用的既有实现；纯分析任务记录计划位置。
 - 每个新增/修改的校验都有对应用例行，含至少一条异常用例；新增校验均不重复上游已保证谓词。
 - 新增 IR 字段已登记在 `GetFieldDescriptors`，Pass 重建节点完整透传 `attrs_` / `funcType_` / `span_`。
-- 跨语言枚举保持单一定义；后端 op 注册链完整（`OpRegistry` + `f_deduce_type` + `REGISTER_BACKEND_OP`）且统一经 `OpRegistry::Create` / `cce::GetOperandAsCode`。
+- 跨语言枚举保持单一定义；公共 op 注册完整（`OpRegistry` + `f_deduce_type`），直接进入 CCE codegen 的 op 补齐 `REGISTER_BACKEND_OP`（前序 Pass 消除的内部 op 或当前仅限源级 IR 的 op 如 `local.alloc`/`ptr.*` 除外，按第 1.5 条执行），且统一经 `OpRegistry::Create` / `cce::GetOperandAsCode`。
 - `@op_impl` 显式声明固定参数；Cube 与 Vector 两个 target 都有实现或显式拒绝；JIT 与 AOT 共享逻辑已同步。
 - 错误类选择与 `_errors.py` 的类表一致，消息含期望值与实际值、带 `Span`。
 - golden 已更新且人工看过 diff；验证缺口（未跑的用例、未验证的 arch）已列明。

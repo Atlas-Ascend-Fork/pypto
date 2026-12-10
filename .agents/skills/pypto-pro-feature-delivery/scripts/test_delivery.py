@@ -11,15 +11,23 @@
 
 """Regression tests for observable gate behavior; no PyPTO backend or device needed."""
 
+from __future__ import annotations
+
+import ast
+from functools import lru_cache
+from html.parser import HTMLParser
+import importlib.util
 import json
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
 
 SKILL = Path(__file__).resolve().parent.parent
+REPO = SKILL.parents[2]
 GATE = SKILL / "scripts/check_analysis.py"
 LINKS = SKILL / "scripts/feature_links.py"
 
@@ -31,6 +39,7 @@ ACTIVE = {
     "COMP-01": ["功能"],
     "IR-01": ["功能"],
     "ORTH-06": ["功能"],
+    "ORTH-29": ["功能"],
     "PLAT-01": ["功能"],
     "PREC-01": ["精度"],
     "CROSS-01": ["交叉"],
@@ -191,10 +200,13 @@ class AnalysisGateTests(unittest.TestCase):
         self.assert_rejects(edit_row(self.analysis, "IR-01", {"证据": ""}), rule="PRA-004")
 
     def test_pending_requires_complete_registration(self):
-        pending = edit_row(self.analysis, "PD-01", {"是否涉及": "待确认"})
+        pending = edit_row(self.analysis, "PD-01", {"是否涉及": "待确认", "用例要求": ""})
         self.assert_rejects(pending, rule="PRA-005")
-        pending += "| PD-01 | 缺少运行期边界契约 | 接口负责人 | 暂停依赖边界的实现，继续其他分析 |\n"
+        stale = edit_row(pending, "PD-01", {"用例要求": "正向、异常"})
+        registration = "| PD-01 | 缺少运行期边界契约 | 接口负责人 | 暂停依赖边界的实现，继续其他分析 |\n"
+        pending += registration
         self.assert_accepts(pending, self.tests)
+        self.assert_rejects(stale + registration, self.tests, rule="PRA-003", contains="PD-01")
         self.assert_rejects(without_column(pending, "未决清单", "找谁确认"), rule="PRA-003")
         self.assert_rejects(pending.replace("接口负责人", ""), rule="PRA-010")
 
@@ -280,7 +292,7 @@ class AnalysisGateTests(unittest.TestCase):
     def test_no_tests_requires_explicit_exemption_and_no_pending_items(self):
         analysis = self.analysis
         for item_id in ACTIVE:
-            analysis = edit_row(analysis, item_id, {"是否涉及": "不涉及"})
+            analysis = edit_row(analysis, item_id, {"是否涉及": "不涉及", "用例要求": ""})
         analysis = edit_row(analysis, "MOD-11", {"是否涉及": "涉及", "用例要求": "不需要",
                                                 "豁免说明": "仅修改文档措辞，通过人工核对来源验证"})
         analysis = edit_row(analysis, "ORTH-30", {"是否涉及": "涉及", "用例要求": "不需要",
@@ -288,14 +300,60 @@ class AnalysisGateTests(unittest.TestCase):
         headers = self.tests.splitlines()[4:6]
         no_tests = "## 用例\n\n无需用例：纯文档措辞，人工核对来源。\n\n" + "\n".join(headers) + "\n"
         self.assert_accepts(analysis, no_tests)
+        self.assert_rejects(analysis, no_tests.replace("纯文档措辞，人工核对来源。", "具体原因"), rule="PRA-006")
         self.assert_rejects(edit_row(analysis, "MOD-11", {"豁免说明": ""}), no_tests, rule="PRA-012")
         pending = edit_row(analysis, "PD-01", {"是否涉及": "待确认"})
         pending += "| PD-01 | 需确认是否改参数 | 接口负责人 | 暂停相关测试设计 |\n"
         self.assert_rejects(pending, no_tests, rule="PRA-006")
 
+    def test_excluded_row_with_test_requirement_is_rejected(self):
+        for req in ("正向、异常", "功能", "不需要"):
+            with self.subTest(req=req):
+                bad = edit_row(self.analysis, "SCOPE-01", {"用例要求": req})
+                self.assert_rejects(bad, rule="PRA-003", contains="SCOPE-01")
+                self.assert_rejects(bad, self.tests, rule="PRA-003", contains="SCOPE-01")
+
+    def test_chinese_adjacent_todo_and_template_angle_placeholders_fail(self):
+        # Chinese-adjacent TODO/FIXME must fail PRA-011, while ASCII identifiers like MY_TODO_HELPER pass.
+        self.assert_rejects(edit_row(self.analysis, "PC-01", {"证据": "证据TODO补齐"}), rule="PRA-011")
+        self.assert_rejects(edit_row(self.analysis, "PC-01", {"说明": "这里FIXME待改"}), rule="PRA-011")
+        self.assert_accepts(edit_row(self.analysis, "PC-01", {"说明": "核对 MY_TODO_HELPER 与 ptr<StructType> 字段"}))
+        # Template <原因>/<具体原因> and generic Chinese angle-bracket placeholders must be rejected.
+        for bad_iface in ("不涉及公开接口：<原因>", "不涉及公开接口：<具体原因>", "不涉及公开接口：<待补充说明>",
+                          "不涉及公开接口：具体原因", "不涉及公开接口：原因"):
+            with self.subTest(bad_iface=bad_iface):
+                doc = self.analysis.replace("**受影响接口**：`pl.load_tile`", f"**受影响接口**：{bad_iface}")
+                self.assert_rejects(doc, self.tests, rule="PRA-009")
+        self.assert_rejects(edit_row(self.analysis, "MOD-01", {"说明": "<原因>"}), rule="PRA-011")
+
+    def test_autolink_evidence_and_unfilled_placeholders(self):
+        url = "<https://gitcode.com/cann/pypto/blob/master/docs/TileType.md#约束说明>"
+        for evidence in (url, "参见 " + url, url.replace("约束说明", "TODO列表"),
+                         "<file:///tmp/约束说明.md>", "<mailto:docs@example.org>", "<MAILTO:docs@example.org>"):
+            with self.subTest(evidence=evidence):
+                self.assert_accepts(edit_row(self.analysis, "PC-01", {"证据": evidence}), self.tests)
+        for evidence in ("对应实现见<函数名待填>", url + "，对照<函数名待填>"):
+            with self.subTest(evidence=evidence):
+                self.assert_rejects(edit_row(self.analysis, "PC-01", {"证据": evidence}), self.tests, rule="PRA-011")
+
+    def test_colon_placeholders_and_empty_autolinks_are_reported(self):
+        examples = ("<TODO:补齐>", "<FIXME:待填>", "<TBD:后续补齐>", "<TODO://补齐>",
+                    "<ab:>", "<a:>", "<https://>", "<mailto:>", "<mailto://>")
+        cases = [(value, edit_row(self.analysis, "PC-01", {"证据": value}), "PRA-004") for value in examples]
+        reason = "不涉及公开接口：<TODO:原因>"
+        cases.extend([
+            ("MOD-01", edit_row(self.analysis, "MOD-01", {"说明": "<FIXME:待填>"}), "PRA-003"),
+            (reason, self.analysis.replace("`pl.load_tile`", reason), "PRA-009"),
+        ])
+        for label, document, rule in cases:
+            with self.subTest(label=label):
+                result, findings = self.run_gate(document, self.tests)
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertEqual({item["rule_id"] for item in findings}, {rule, "PRA-011"})
+
     def test_cross_table_consistency_pra013(self):
         # MOD-03 involved when all IR-* are not involved -> PRA-013
-        no_ir = edit_row(self.analysis, "IR-01", {"是否涉及": "不涉及"})
+        no_ir = edit_row(self.analysis, "IR-01", {"是否涉及": "不涉及", "用例要求": ""})
         no_ir = edit_row(no_ir, "MOD-03", {"是否涉及": "涉及", "用例要求": "功能"})
         self.assert_rejects(no_ir, rule="PRA-013", contains="MOD-03")
         # MOD-04 involved without IR-06 -> PRA-013
@@ -309,6 +367,29 @@ class AnalysisGateTests(unittest.TestCase):
         # ORTH-05 involved without any CF-* -> PRA-013
         bad_cf = edit_row(self.analysis, "ORTH-05", {"是否涉及": "涉及", "用例要求": "功能"})
         self.assert_rejects(bad_cf, rule="PRA-013", contains="CF-")
+        # Reverse parent-child consistency: CF-01 / SCOPE-01 / PREC-01 involved require ORTH-05 / 04 / 29 active
+        rev_cf = edit_row(self.analysis, "CF-01", {"是否涉及": "涉及", "用例要求": "功能"})
+        self.assert_rejects(rev_cf, rule="PRA-013", contains="ORTH-05")
+        rev_scope = edit_row(self.analysis, "SCOPE-01", {"是否涉及": "涉及", "用例要求": "正向、异常"})
+        self.assert_rejects(rev_scope, rule="PRA-013", contains="ORTH-04")
+        rev_prec = edit_row(self.analysis, "ORTH-29", {"是否涉及": "不涉及", "用例要求": ""})
+        self.assert_rejects(rev_prec, rule="PRA-013", contains="ORTH-29")
+        # Extended child rows (e.g. CF-13) participate in both forward and reverse PRA-013 checks.
+        ext_cf_parent_off = section_edit(
+            self.analysis,
+            "控制流",
+            lambda part: part.rstrip()
+            + ("\n| CF-13 | 扩展控制流场景 | 涉及 | 需适配 | 扩展场景说明 | "
+               "python/pypto_pro/language/parser/_control_flow_parser.py:1 | 功能 |  |\n\n"),
+        )
+        self.assert_rejects(ext_cf_parent_off, rule="PRA-013", contains="ORTH-05")
+        ext_cf_parent_on = edit_row(ext_cf_parent_off, "ORTH-05", {"是否涉及": "涉及", "用例要求": "功能"})
+        self.assert_accepts(ext_cf_parent_on)
+        # Struct dump ordering only: MOD-03 + IR-07 involved without MOD-04 / IR-06 -> accepted
+        dump_only = edit_row(self.analysis, "MOD-03", {"是否涉及": "涉及", "用例要求": "功能"})
+        dump_only = edit_row(dump_only, "IR-01", {"是否涉及": "不涉及", "用例要求": ""})
+        dump_only = edit_row(dump_only, "IR-07", {"是否涉及": "涉及", "用例要求": "功能"})
+        self.assert_accepts(dump_only)
         # Out-of-range IR-99 cannot satisfy MOD-03 -> IR-01..IR-09 fixed-set check
         extra_ir = section_edit(
             no_ir,
@@ -352,10 +433,59 @@ class AnalysisGateTests(unittest.TestCase):
         self.assert_rejects(tests=edit_row(self.tests, "TC-001", {"UT/ST": "ST-未知"}), rule="PRA-003")
 
     def test_scope_requires_positive_and_negative_or_reasoned_exemption(self):
-        analysis = edit_row(self.analysis, "SCOPE-01", {"是否涉及": "涉及", "用例要求": "正向"})
+        analysis = edit_row(self.analysis, "ORTH-04", {"是否涉及": "涉及", "用例要求": "功能"})
+        analysis = edit_row(analysis, "SCOPE-01", {"是否涉及": "涉及", "用例要求": "正向"})
         self.assert_rejects(analysis, rule="PRA-012")
         analysis = edit_row(analysis, "SCOPE-01", {"豁免说明": "异常：当前接口在所有可达作用域都合法"})
         self.assert_accepts(analysis)
+
+    def test_interface_field_accepts_env_vars_and_cli(self):
+        for iface in (
+            "`PYPTO_SMOKE_STAGE`",
+            "`env:VAR`",
+            "`env:PATH`",
+            "`env:PYPTOPRO_JIT_ARCH`",
+            "`cli:pypto-compile`",
+            "`cli:tools/pypto-compile`",
+            "pl.load_tile/pl.store_tile",
+            "`pl.load_tile` / `pl.store_tile`",
+            "pl.load_tile/cli:tools/pypto-compile",
+            "`cli:tools/pypto-compile`/`pl.store_tile`",
+            "cli:tools/pypto-compile / pl.store_tile",
+            "`pl.load_tile`、`PYPTO_SMOKE_STAGE`、`cli:tools/pypto-compile`",
+        ):
+            with self.subTest(iface=iface):
+                doc = self.analysis.replace("**受影响接口**：`pl.load_tile`", f"**受影响接口**：{iface}")
+                self.assert_accepts(doc, self.tests)
+        for bad in ("`smoke`", "`pl.load_tile()`", "`cli:--`", "`cli:/bad`", "`env:lower`",
+                    "`cli:build_ci.py``pl.load_tile`"):
+            with self.subTest(bad=bad):
+                doc = self.analysis.replace("**受影响接口**：`pl.load_tile`", f"**受影响接口**：{bad}")
+                self.assert_rejects(doc, self.tests, rule="PRA-009")
+
+    def test_interface_field_rejects_empty_slash_operands(self):
+        for value in ("/pl.load_tile", "pl.load_tile/", "pl.load_tile///pl.store_tile",
+                      "pl.load_tile / / pl.store_tile", "pl.load_tile、/pl.store_tile",
+                      "`pl.load_tile` /", "cli:tools//build.py", "cli:tools/build.py/"):
+            with self.subTest(value=value):
+                doc = self.analysis.replace("**受影响接口**：`pl.load_tile`", f"**受影响接口**：{value}")
+                self.assert_rejects(doc, self.tests, rule="PRA-009")
+
+    def test_expected_result_allows_backticked_none_but_rejects_bare_none_and_placeholders(self):
+        ok_code = edit_row(self.tests, "TC-001", {"预期结果": "`None`"})
+        self.assert_accepts(self.analysis, ok_code)
+        ok_phrase = edit_row(self.tests, "TC-001", {"预期结果": "返回的选项值为 None"})
+        self.assert_accepts(self.analysis, ok_phrase)
+        bad_bare = edit_row(self.tests, "TC-001", {"预期结果": "None"})
+        self.assert_rejects(self.analysis, bad_bare, rule="PRA-003", contains="代码标记")
+        for placeholder in ("`N/A`", "`无`", "`-`", "`...`", "`none`", "`待定`", "` `", "` N/A `"):
+            with self.subTest(placeholder=placeholder):
+                bad_ph = edit_row(self.tests, "TC-001", {"预期结果": placeholder})
+                self.assert_rejects(self.analysis, bad_ph, rule="PRA-003")
+        # Rationale/explanation columns must still reject backticked None.
+        self.assert_rejects(edit_row(self.analysis, "MOD-01", {"说明": "`None`"}), rule="PRA-003")
+        for placeholder in ("` `", "` N/A `"):
+            self.assert_rejects(edit_row(self.analysis, "PC-01", {"证据": placeholder}), rule="PRA-004")
 
     def test_execution_status_is_reported_without_claiming_runtime_success(self):
         tests = edit_row(self.tests, "TC-001", {"状态": "失败", "说明": "预期的运行期失败尚待修复"})
@@ -366,6 +496,64 @@ class AnalysisGateTests(unittest.TestCase):
         for word in ("无", "N/A", "none"):
             with self.subTest(word=word):
                 self.assert_rejects(edit_row(self.analysis, "MOD-01", {"说明": word}), rule="PRA-003")
+
+    def test_swapped_or_modified_fixed_row_names_fail(self):
+        checks_data = json.loads((SKILL / "references/checks.json").read_text(encoding="utf-8"))
+        mod_names = {item["id"]: item["name"] for item in checks_data["module_impacts"]}
+        swapped = edit_row(self.analysis, "MOD-08", {"模块": mod_names["MOD-09"]})
+        swapped = edit_row(swapped, "MOD-09", {"模块": mod_names["MOD-08"]})
+        result, findings = self.run_gate(swapped, self.tests)
+        self.assertEqual(result.returncode, 1, result.stderr or result.stdout)
+        self.assertIn("PRA-003", {item["rule_id"] for item in findings})
+        messages = "\n".join(item["message"] for item in findings)
+        self.assertIn("MOD-08", messages)
+        self.assertIn("MOD-09", messages)
+        renamed = edit_row(self.analysis, "ORTH-03", {"特性": "自定义改名"})
+        self.assert_rejects(renamed, self.tests, rule="PRA-003", contains="ORTH-03")
+        # Backtick-wrapped fixed row name is normalized consistently with meaningful()/split_values().
+        wrapped = edit_row(self.analysis, "SCOPE-01", {"作用域": "`Cube（section_cube）`"})
+        self.assert_accepts(wrapped, self.tests)
+        # Registered aliases (short/legacy labels) remain accepted, while cross-ID swaps still fail.
+        for item_id, col, alias in (
+            ("CF-09", "控制流场景", "分支内赋值并在分支后使用"),
+            ("CF-10", "控制流场景", "控制流中的返回值"),
+            ("CF-10", "控制流场景", "控制流中的返回值（kernel 为 void ABI）"),
+        ):
+            with self.subTest(item_id=item_id, alias=alias):
+                self.assert_accepts(edit_row(self.analysis, item_id, {col: alias}), self.tests)
+
+    def test_checks_template_and_orthogonality_labels_match(self):
+        checks_data = json.loads((SKILL / "references/checks.json").read_text(encoding="utf-8"))
+        tmpl = (SKILL / "templates/requirement-analysis.md").read_text(encoding="utf-8")
+        orth = (SKILL / "references/orthogonality.md").read_text(encoding="utf-8")
+        tmpl_map = {}
+        for line in tmpl.splitlines():
+            m = re.match(r"^\|\s*([A-Z]+-\d+)\s*\|\s*([^|]+?)\s*\|", line)
+            if m:
+                tmpl_map[m.group(1)] = m.group(2).strip()
+        for spec in checks_data["analysis_tables"]:
+            key = spec.get("items")
+            if not key:
+                continue
+            for item in checks_data[key]:
+                self.assertEqual(tmpl_map.get(item["id"]), item["name"], f"template mismatch for {item['id']}")
+        cf_map = {}
+        for line in orth.splitlines():
+            m = re.match(r"^\|\s*(CF-\d+)\s*\|\s*([^|]+?)\s*\|", line)
+            if m:
+                cf_map[m.group(1)] = m.group(2).strip()
+        for item in checks_data["control_flow"]:
+            self.assertEqual(cf_map.get(item["id"]), item["name"], f"orthogonality.md CF mismatch for {item['id']}")
+        scope_names = []
+        in_scope = False
+        for line in orth.splitlines():
+            if line.startswith("## 作用域子表"):
+                in_scope = True
+            elif line.startswith("## ") and in_scope:
+                break
+            elif in_scope and line.startswith("|") and not line.startswith(("| 作用域", "|---")):
+                scope_names.append(line.strip("|").split("|")[0].strip().strip("`"))
+        self.assertEqual(scope_names, [item["name"] for item in checks_data["scopes"]])
 
     def test_summary_flag_prints_handoff_overview(self):
         path = self.folder / "analysis.md"
@@ -383,6 +571,12 @@ class AnalysisGateTests(unittest.TestCase):
 
 
 class FeatureLinksTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        spec = importlib.util.spec_from_file_location("feature_links_mod", str(LINKS))
+        cls.links = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.links)
+
     def test_documented_feature_inputs(self):
         for text in ("dtype", "tile layout", "pl.move", "TILE LAYOUT"):
             with self.subTest(text=text):
@@ -440,17 +634,928 @@ class FeatureLinksTests(unittest.TestCase):
 
     def test_detail_flag_and_new_nodes_work(self):
         for query, expect in (("pl.mark_stamp", "debug_obs"), ("pl.struct", "aggregate_types"),
+                              ("StructType", "aggregate_types"), ("local.alloc", "aggregate_types"),
+                              ("ptr.load", "aggregate_types"), ("pl.array", "aggregate_types"),
+                              ("为pl.array增加边界检查", "aggregate_types"),
+                              ("pl.array增加边界检查", "aggregate_types"), ("pl.jit", "jit"),
+                              ("pl.make_tile_group", "tile_alias"), ("pl.vector_function", "simt_vf"),
+                              ("pl.TileType", "layout"),
+                              ("pl.img2col", "layout"), ("pl.Img2ColConfig", "layout"),
+                              ("pl.system.set_hf32_round_mode", "precision"),
+                              ("pl.set_ctrl_spr", "validate_target_ops"),
+                              ("pl.ssbuf_load", "aggregate_types"), ("pl.ssbuf_store", "aggregate_types"),
+                              ("pl.ssbuf_load", "alignment"), ("debug_line_info", "diagnostics"),
                               ("npugraph", "graph_capture"), ("pl.atomic_add", "atomics"),
                               ("PGOVFRun", "simt_vf")):
-            with self.subTest(query=query):
+            with self.subTest(query=query, expect=expect):
                 result = subprocess.run(
                     [sys.executable, "-B", str(LINKS), "--feature", query, "--depth", "1", "--detail"],
                     capture_output=True, text=True, check=False,
                 )
                 self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertIn(expect, result.stdout)
+                seed_line = next(
+                    (line for line in result.stdout.splitlines() if line.startswith("起点：")),
+                    "",
+                )
+                self.assertIn(expect, seed_line, result.stdout)
                 self.assertIn("源码入口：", result.stdout)
                 self.assertIn("测试重点：", result.stdout)
+
+    def test_ascii_alias_boundary_avoids_prefix_or_dotted_false_hits(self):
+        for bad in ("为foo.pl.array增加检查", "为pl.array_extra增加检查", "为pl.array.unknown增加检查",
+                    "pl.ARRAY", "pl.img2colconfig", "pl.ARRAY增加边界检查"):
+            with self.subTest(bad=bad):
+                result = subprocess.run(
+                    [sys.executable, "-B", str(LINKS), "--feature", bad, "--depth", "1"],
+                    capture_output=True, text=True, check=False,
+                )
+                self.assertEqual(result.returncode, 2, result.stdout)
+
+    def test_mixed_language_alias_keeps_api_spelling_in_prose(self):
+        features = {"fixture": {"aliases": ["pl.TileType 校验", "pl.Tensor Shape检查"]}}
+        for query in ("pl.TileType 校验", "为pl.TileType 校验设计用例", "为pl.Tensor SHAPE检查增加用例"):
+            with self.subTest(query=query):
+                self.assertEqual(self.links.resolve(features, query), ["fixture"])
+        for query in ("为pl.tiletype 校验设计用例", "为foo.pl.TileType 校验设计用例", "pl.TileType.extra 校验"):
+            with self.subTest(query=query):
+                self.assertEqual(self.links.resolve(features, query), [])
+
+    def test_sync_html_helper_updates_embedded_features_from_json(self):
+        with tempfile.TemporaryDirectory(prefix="sync-html-") as tmp:
+            html_copy = Path(tmp) / "guide.html"
+            html_copy.write_text("<script>const FEATURES = {\"stale\": {}}; const X = 1;</script>\n", encoding="utf-8")
+            features = self.links.load_links()
+            self.links.sync_html(features, html_path=html_copy)
+            updated = html_copy.read_text(encoding="utf-8")
+            pos = updated.find("const FEATURES = ") + len("const FEATURES = ")
+            parsed, _ = json.JSONDecoder().raw_decode(updated[pos:])
+            self.assertEqual(parsed, features)
+            self.assertIn("; const X = 1;</script>", updated)
+
+    def test_sync_html_rejects_invalid_band_or_render_fields_without_modifying_html(self):
+        sample_html = self.links.HTML_PATH.read_text(encoding="utf-8")
+        base = self.links.load_links()
+        cases = (
+            ("missing_band", lambda d: d["arch"].pop("band"), "band"),
+            ("bool_band", lambda d: d["arch"].__setitem__("band", True), "band"),
+            ("oob_band", lambda d: d["arch"].__setitem__("band", 5), "band"),
+            ("neg_band", lambda d: d["arch"].__setitem__("band", -1), "band"),
+            ("empty_label", lambda d: d["arch"].__setitem__("label", "  "), "label"),
+            ("missing_why", lambda d: d["arch"].pop("why"), "why"),
+            ("path_string", lambda d: d["arch"].update(code_entries="runtime/jit.py"), "code_entries"),
+            ("path_number", lambda d: d["arch"].update(code_entries=[42]), "code_entries"),
+            ("pitfall_string", lambda d: d["arch"].update(pitfalls="check the target"), "pitfalls"),
+            ("pitfall_number", lambda d: d["arch"].update(pitfalls=[42]), "pitfalls"),
+        )
+        with tempfile.TemporaryDirectory(prefix="sync-html-invalid-") as tmp:
+            html_copy = Path(tmp) / "guide.html"
+            for name, mutate, expected_field in cases:
+                with self.subTest(case=name):
+                    html_copy.write_text(sample_html, encoding="utf-8")
+                    broken = json.loads(json.dumps(base))
+                    mutate(broken)
+                    with self.assertRaises(ValueError) as ctx:
+                        self.links.sync_html(broken, html_path=html_copy)
+                    self.assertIn(expected_field, str(ctx.exception))
+                    self.assertEqual(html_copy.read_text(encoding="utf-8"), sample_html)
+
+    def test_html_embedded_features_match_feature_links_json(self):
+        json_features = json.loads((SKILL / "references/feature-links.json").read_text(encoding="utf-8"))["features"]
+        html = (SKILL / "references/pypto_pro_development_guide.html").read_text(encoding="utf-8")
+        marker = "const FEATURES = "
+        pos = html.find(marker)
+        self.assertNotEqual(pos, -1, "Embedded FEATURES JSON block not found in HTML guide")
+        html_features, _ = json.JSONDecoder().raw_decode(html[pos + len(marker):])
+        self.assertEqual(html_features, json_features)
+
+    def run_html_graph(self, html, queries):
+        driver = r"""
+const fs = require("fs");
+const html = fs.readFileSync(0, "utf8");
+const scriptSrc = html.match(/<script>([\s\S]*?)<\/script>/)[1];
+
+function makeClassList(el) {
+  const set = new Set();
+  return {
+    add(...xs) { xs.forEach((x) => set.add(x)); },
+    remove(...xs) { xs.forEach((x) => set.delete(x)); },
+    toggle(x, force) {
+      if (force === undefined) {
+        if (set.has(x)) { set.delete(x); return false; }
+        set.add(x); return true;
+      }
+      if (force) set.add(x); else set.delete(x);
+      return Boolean(force);
+    },
+    contains(x) { return set.has(x); },
+  };
+}
+
+function makeEl(tag, id) {
+  const styleProps = {};
+  let textVal = "";
+  const el = {
+    tagName: tag.toUpperCase(),
+    id: id || "",
+    className: "",
+    get textContent() { return textVal; },
+    set textContent(v) { textVal = String(v); this.children = []; },
+    innerHTML: "",
+    value: "",
+    style: {
+      setProperty(k, v) { styleProps[k] = String(v); },
+      getPropertyValue(k) { return styleProps[k] || ""; },
+    },
+    children: [],
+    attrs: {},
+    listeners: {},
+    get firstChild() { return this.children[0] || null; },
+    appendChild(child) { this.children.push(child); return child; },
+    removeChild(child) {
+      const idx = this.children.indexOf(child);
+      if (idx >= 0) this.children.splice(idx, 1);
+      return child;
+    },
+    setAttribute(k, v) {
+      this.attrs[k] = String(v);
+      if (k === "class") this.className = String(v);
+      if (k === "id") this.id = String(v);
+    },
+    getAttribute(k) { return this.attrs[k] ?? null; },
+    addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); },
+    dispatch(type, ev) { (this.listeners[type] || []).forEach((fn) => fn(ev || {})); },
+    querySelectorAll() { return []; },
+    querySelector() { return null; },
+  };
+  el.classList = makeClassList(el);
+  return el;
+}
+
+const byId = {};
+for (const id of [
+  "themeToggle", "tocSearch", "expandAllCases", "collapseAllCases",
+  "fgSvg", "fgDetail", "fgPresets", "fgSearch", "fgTitle",
+  "fgToggleHop2", "fgToggleMulti", "fgReset", "navToggle", "sidebar",
+]) {
+  byId[id] = makeEl("div", id);
+}
+byId.fgBands = makeEl("script", "fgBands");
+byId.fgBands.textContent = html.match(/<script id="fgBands"[^>]*>([\s\S]*?)<\/script>/)[1];
+
+const store = {};
+global.localStorage = {
+  getItem(k) { return Object.prototype.hasOwnProperty.call(store, k) ? store[k] : null; },
+  setItem(k, v) { store[k] = String(v); },
+};
+global.IntersectionObserver = class {
+  observe() {}
+  disconnect() {}
+};
+let lastCopied = "";
+global.window = {
+  scrollY: 0,
+  addEventListener() {},
+  matchMedia() { return { matches: false }; },
+};
+Object.defineProperty(global, "navigator", {
+  configurable: true,
+  value: {
+    clipboard: {
+      writeText(text) {
+        lastCopied = text;
+        return Promise.resolve();
+      },
+    },
+  },
+});
+global.document = {
+  documentElement: makeEl("html"),
+  body: makeEl("body"),
+  getElementById(id) { return byId[id] || null; },
+  createElement(tag) { return makeEl(tag); },
+  createElementNS(_ns, tag) { return makeEl(tag); },
+  querySelectorAll() { return []; },
+  querySelector() { return null; },
+};
+
+eval(scriptSrc);
+
+function collectNodes(el, out, className, expected) {
+  if (el.attrs && el.attrs["data-key"] && el.classList.contains(className) === expected) {
+    out.push(el.attrs["data-key"]);
+  }
+  for (const child of el.children || []) collectNodes(child, out, className, expected);
+}
+
+function findCmdBar(el) {
+  if (el.className === "fg-cmd-bar" && el.children.length >= 2) {
+    return el;
+  }
+  for (const child of el.children || []) {
+    const found = findCmdBar(child);
+    if (found) return found;
+  }
+  return null;
+}
+
+const out = {};
+for (const query of JSON.parse(process.argv[1])) {
+  lastCopied = "";
+  byId.fgSearch.value = query;
+  byId.fgSearch.dispatch("input", {});
+  const visible = [];
+  collectNodes(byId.fgSvg, visible, "is-search-miss", false);
+  byId.fgSearch.dispatch("keydown", { key: "Enter" });
+  const selected = [];
+  collectNodes(byId.fgSvg, selected, "is-selected", true);
+  const bar = findCmdBar(byId.fgDetail);
+  if (bar) bar.children[1].dispatch("click", {});
+  out[query] = { visible, selected, cmd: bar ? bar.children[0].textContent : "", copied: lastCopied };
+}
+process.stdout.write(JSON.stringify({queries: out, viewBox: byId.fgSvg.getAttribute("viewBox")}));
+"""
+        result = subprocess.run(
+            ["node", "-e", driver, json.dumps(queries)], input=html, capture_output=True, text=True, check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return json.loads(result.stdout)
+
+    @unittest.skipUnless(shutil.which("node"), "node is required to test HTML graph script")
+    def test_sync_and_renderer_share_graph_bands(self):
+        html = self.links.HTML_PATH.read_text(encoding="utf-8")
+        layout = re.search(r'<script id="fgBands"[^>]*>(.*?)</script>', html, re.S)
+        bands = json.loads(layout[1])
+        bands[0] = {"color": bands[0]["color"], "title": bands[0]["title"]}
+        features = self.links.load_links()
+        with tempfile.TemporaryDirectory(prefix="sync-graph-bands-") as tmp:
+            page = Path(tmp) / "guide.html"
+            for add_band in (False, True):
+                if add_band:
+                    features["jit"]["band"] = len(bands)
+                    bands.append({"title": "New column", "color": "#789abc"})
+                page.write_text(html.replace(layout[1], json.dumps(bands)), encoding="utf-8")
+                self.links.sync_html(features, html_path=page)
+                result = self.run_html_graph(page.read_text(encoding="utf-8"), ["jit"])
+                self.assertEqual(result["queries"]["jit"]["selected"], ["jit"])
+                self.assertEqual(result["viewBox"], f"0 0 {len(bands) * 192} 612")
+
+    @unittest.skipUnless(shutil.which("node"), "node is required to test HTML graph script")
+    def test_html_search_previews_and_selects_features_and_source_files(self):
+        html = self.links.HTML_PATH.read_text(encoding="utf-8")
+        features = self.links.load_links()
+        expected = {
+            "pl.ssbuf_load": {"alignment", "aggregate_types"},
+            "pl.ssbuf_store": {"alignment", "aggregate_types"},
+            "aicpu": {"aicpu"},
+            "jit": {"jit"},
+            "pl.array增加边界检查": {"aggregate_types"},
+            "pl.array 和 fp8": {"aggregate_types", "dtype_bitwidth"},
+            "为pl.unknown和dtype增加检查": {"datatype"},
+            "pl.ARRAY 和 FP8": {"dtype_bitwidth"},
+            "pl.array.unknown 和 fp8": {"dtype_bitwidth"},
+            "@pl.jit": {"jit"},
+            "v1.0 和 FP8": {"dtype_bitwidth"},
+            "v1.0": set(),
+            "pl.ARRAY": set(),
+            "pl.array.unknown": set(),
+            "为foo.pl.array增加检查": set(),
+        }
+        for query, keys in expected.items():
+            with self.subTest(cli_query=query):
+                self.assertEqual(set(self.links.resolve(features, query)), keys)
+        jit_files = {key for key, info in features.items() if any("/jit.py" in path for path in info["code_entries"])}
+        self.assertGreater(len(jit_files), 1)
+        expected.update({
+            "jit.py": jit_files,
+            "runtime/jit.py": jit_files,
+            "io_text_dumper.cpp": {"io_text"},
+            "io_text_loader.cpp 和 fp8": {"io_text", "dtype_bitwidth"},
+            "wrong_dir/jit.py": set(),
+            "jit.py.unknown": set(),
+        })
+        data = self.run_html_graph(html, list(expected))["queries"]
+        for query, keys in expected.items():
+            with self.subTest(html_query=query):
+                self.assertEqual(set(data[query]["selected"]), keys)
+                visible = set(keys)
+                if query in ("jit", "aicpu"):
+                    visible.update(key for key, info in features.items() if any(
+                        query in field.lower() for field in
+                        (key, info["label"], info["why"], *info["aliases"], *info["code_entries"])
+                    ))
+                self.assertEqual(set(data[query]["visible"]), visible)
+        for query in ("pl.ssbuf_load", "pl.ssbuf_store"):
+            self.assertEqual(data[query]["copied"], data[query]["cmd"])
+            self.assertIn("--feature alignment", data[query]["copied"])
+            self.assertIn("--feature aggregate_types", data[query]["copied"])
+        self.assertEqual(data["aicpu"]["copied"], data["aicpu"]["cmd"])
+        self.assertIn("--feature aicpu", data["aicpu"]["copied"])
+        self.assertNotIn("--feature scope", data["aicpu"]["copied"])
+
+    @staticmethod
+    def _find_conflict_markers(text: str) -> list[tuple[int, str]]:
+        hits = []
+        in_conflict = False
+        for line_no, line in enumerate(text.splitlines(), 1):
+            if re.match(r"^<{7} ", line):
+                in_conflict = True
+                hits.append((line_no, line[:40]))
+            elif re.match(r"^\|{7} ", line):
+                hits.append((line_no, line[:40]))
+            elif re.match(r"^={7}$", line) and in_conflict:
+                hits.append((line_no, line))
+            elif re.match(r"^>{7} ", line):
+                in_conflict = False
+                hits.append((line_no, line[:40]))
+        return hits
+
+    def test_no_git_conflict_markers(self):
+        # Markdown 7-equals setext heading underline must not false-positive.
+        self.assertEqual(self._find_conflict_markers("Title\n=======\nBody\n"), [])
+        self.assertEqual(
+            len(self._find_conflict_markers("<<<<<<< HEAD\na\n=======\nb\n>>>>>>> branch\n")),
+            3,
+        )
+        hits = []
+        for path in sorted(SKILL.rglob("*")):
+            if not path.is_file() or "__pycache__" in path.parts or path.suffix == ".pyc":
+                continue
+            text = path.read_text(encoding="utf-8", errors="ignore")
+            for line_no, snippet in self._find_conflict_markers(text):
+                hits.append(f"{path.relative_to(SKILL)}:{line_no}: {snippet.strip()}")
+        self.assertEqual(hits, [], "Git conflict markers found:\n" + "\n".join(hits))
+
+    def test_referenced_repo_paths_and_html_hrefs_exist(self):
+        if not (REPO / "python").is_dir() or not (REPO / "framework").is_dir():
+            self.skipTest("Skill is not located inside the PyPTO repository")
+
+        def expand_braces(raw_path: str) -> list[str]:
+            bm = re.search(r"\{([^}]+)\}", raw_path)
+            if not bm:
+                return [raw_path]
+            prefix, suffix = raw_path[:bm.start()], raw_path[bm.end():]
+            return [prefix + part + suffix for part in bm.group(1).split(",")]
+
+        def path_exists_in_bases(candidate: str, bases: tuple[Path, ...]) -> bool:
+            for base in bases:
+                if "*" in candidate:
+                    if any(base.glob(candidate)):
+                        return True
+                elif (base / candidate).exists():
+                    return True
+            return False
+
+        doc_files = [SKILL / "SKILL.md"]
+        doc_files.extend(sorted((SKILL / "references").glob("*.md")))
+        doc_files.extend(sorted((SKILL / "references").glob("*.json")))
+        doc_files.extend(sorted((SKILL / "references").glob("*.html")))
+        doc_files.extend(sorted((SKILL / "templates").glob("*.md")))
+
+        search_bases = (
+            REPO,
+            REPO / "python",
+            REPO / "python/pypto_pro",
+            REPO / "python/pypto_pro/language",
+            REPO / "python/pypto_pro/runtime",
+            REPO / "python/src",
+            REPO / "python/tests",
+            REPO / "framework/include",
+            REPO / "framework/include/ir",
+            REPO / "framework/include/pypto_pro",
+            REPO / "framework/src",
+            REPO / "framework/src/interface",
+            REPO / "framework/src/interface/ir",
+            REPO / "framework/src/interface/pypto_pro",
+            REPO / "docs",
+            SKILL,
+            SKILL / "references",
+        )
+        missing = []
+        full_path_re = re.compile(r"(?<![A-Za-z0-9_/-])(?:python|framework|docs|tools)/[A-Za-z0-9_./{},*<>-]+")
+        ext_path_re = re.compile(
+            r"(?<![A-Za-z0-9_/.:-])([A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.{},*<>-]+)+\.(?:py|cpp|h|hpp|md|json|pyi|html))\b"
+        )
+        bare_backend_re = re.compile(r"(?<![A-Za-z0-9_/.-])(backend_cce[A-Za-z0-9_{}*.-]+\.cpp)\b")
+        url_re = re.compile(r"https?://[^\s)\"'<>]+")
+        href_re = re.compile(r'href="([^"]+)"')
+        for doc in doc_files:
+            text = doc.read_text(encoding="utf-8")
+            rel_doc = str(doc.relative_to(SKILL))
+            for match in full_path_re.finditer(text):
+                raw = match.group(0).rstrip(".,;:)`\"'")
+                if "<" in raw or ">" in raw or "$" in raw:
+                    continue
+                for candidate in expand_braces(raw):
+                    if not path_exists_in_bases(candidate, (REPO,)):
+                        missing.append(f"{rel_doc}: {candidate}")
+
+            sanitized = url_re.sub(" ", text)
+            if doc.suffix == ".html":
+                missing.extend(self._check_html_hrefs(doc, text, rel_doc))
+                sanitized = href_re.sub(" ", sanitized)
+
+            doc_bases = (doc.parent, *search_bases)
+            for match in ext_path_re.finditer(sanitized):
+                raw = match.group(1).rstrip(".,;:)`\"'")
+                if "<" in raw or ">" in raw or "$" in raw:
+                    continue
+                for candidate in expand_braces(raw):
+                    if candidate.startswith(("./", "../")):
+                        if not (doc.parent / candidate).resolve().exists():
+                            missing.append(f"{rel_doc} (rel): {candidate}")
+                    elif not path_exists_in_bases(candidate, doc_bases):
+                        missing.append(f"{rel_doc} (rel): {candidate}")
+
+            backend_dir = (REPO / "framework/src/interface/pypto_pro/backend",)
+            for match in bare_backend_re.finditer(sanitized):
+                raw = match.group(1)
+                for candidate in expand_braces(raw):
+                    if not path_exists_in_bases(candidate, backend_dir):
+                        missing.append(f"{rel_doc} (backend): {candidate}")
+
+        links_data = json.loads((SKILL / "references/feature-links.json").read_text(encoding="utf-8"))["features"]
+        for key, feat in links_data.items():
+            for entry in feat.get("code_entries", []):
+                m = re.match(r"^([^\s(]+(?:\s*/\s*[^\s(]+)*)(?:\s*\((.+)\))?$", entry.strip())
+                if not m:
+                    continue
+                raw_paths, syms_str = m.group(1), m.group(2)
+                base_dir = ""
+                resolved_files = []
+                for part in [p.strip() for p in raw_paths.split(" / ")]:
+                    full_part = part if "/" in part or not base_dir else f"{base_dir}/{part}"
+                    if "/" in part:
+                        base_dir = str(Path(part).parent)
+                    for cand in expand_braces(full_part):
+                        p = REPO / cand
+                        if not p.exists():
+                            missing.append(f"feature-links.json[{key}]: {cand}")
+                        else:
+                            resolved_files.append(p)
+                if syms_str and resolved_files:
+                    code_files = [
+                        f
+                        for rp in resolved_files
+                        for f in ([rp] if rp.is_file() else [x for x in rp.rglob("*") if x.is_file()])
+                    ]
+                    for tok in re.split(r"[/,、]", syms_str):
+                        tok = tok.strip()
+                        if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_:.]*", tok):
+                            if not self._symbol_exists_in_files(tok, code_files):
+                                missing.append(f"feature-links.json[{key}] missing symbol: {tok}")
+
+        self.assertEqual(sorted(set(missing)), [], "Missing paths/symbols:\n" + "\n".join(sorted(set(missing))))
+
+    @staticmethod
+    def _parse_html_links_and_anchors(text: str) -> tuple[set[str], list[str]]:
+        class _LinkParser(HTMLParser):
+            def __init__(self):
+                super().__init__(convert_charrefs=True)
+                self.anchors: set[str] = set()
+                self.hrefs: list[str] = []
+
+            def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+                for key, val in attrs:
+                    if not val:
+                        continue
+                    if key == "id" or (tag == "a" and key == "name"):
+                        self.anchors.add(val)
+                    elif key == "href":
+                        self.hrefs.append(val)
+
+            handle_startendtag = handle_starttag
+
+        parser = _LinkParser()
+        parser.feed(text)
+        parser.close()
+        return parser.anchors, parser.hrefs
+
+    @classmethod
+    def _check_html_hrefs(cls, doc: Path, text: str, rel_doc: str) -> list[str]:
+        problems = []
+        own_anchors, hrefs = cls._parse_html_links_and_anchors(text)
+        target_anchor_cache: dict[Path, set[str]] = {}
+        for href in hrefs:
+            if href.startswith(("http://", "https://", "mailto:", "javascript:")):
+                continue
+            if href.startswith("#"):
+                anchor = href[1:]
+                if anchor and anchor not in own_anchors:
+                    problems.append(f"{rel_doc} anchor: {href}")
+                continue
+            path_part, _, frag = href.partition("#")
+            target = (doc.parent / path_part).resolve()
+            if not target.exists():
+                problems.append(f"{rel_doc} href: {href}")
+                continue
+            if frag and target.suffix == ".html":
+                anchors = target_anchor_cache.get(target)
+                if anchors is None:
+                    anchors, _ = cls._parse_html_links_and_anchors(
+                        target.read_text(encoding="utf-8", errors="ignore")
+                    )
+                    target_anchor_cache[target] = anchors
+                if frag not in anchors:
+                    problems.append(f"{rel_doc} href anchor: {href}")
+        return problems
+
+    @staticmethod
+    def _symbol_exists_in_py_source(symbol: str, src: str) -> bool:
+        try:
+            tree = ast.parse(src)
+        except SyntaxError:
+            return False
+        def declarations(node, scope=""):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                yield node.name
+                scope += node.name
+                yield scope
+                scope += "."
+                for dec in node.decorator_list:
+                    if isinstance(dec, ast.Call) and dec.args:
+                        decorator = getattr(dec.func, "id", None) or getattr(dec.func, "attr", None)
+                        if decorator in ("op_impl", "op_impl_ast") and isinstance(dec.args[0], ast.Constant):
+                            yield dec.args[0].value
+            elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
+                yield scope + node.id
+            elif isinstance(node, ast.alias):
+                yield scope + (node.asname or node.name.split(".")[0])
+            for child in ast.iter_child_nodes(node):
+                yield from declarations(child, scope)
+
+        return symbol in declarations(tree)
+
+    @staticmethod
+    def _symbol_exists_in_cpp_source(symbol: str, src: str) -> bool:
+        # A quoted op name is a declaration only in a registration macro.
+        ignore = r'/\*[\s\S]*?\*/|//[^\n]*|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\''
+        registration = r'\b(?:REGISTER_OP\s*\(|REGISTER_BACKEND_OP\s*\(\s*\w+\s*,)\s*"([\w.]+)"'
+        registered = set()
+
+        def strip_token(match):
+            if match[1]:
+                registered.add(match[1])
+            return " "
+
+        stripped = re.sub(ignore + "|" + registration, strip_token, src)
+        if "." in symbol:
+            return symbol in registered
+        name = r"\s*::\s*".join(re.escape(part) for part in symbol.split("::"))
+        return symbol in registered or bool(re.search(rf"\b{name}\b", stripped))
+
+    @classmethod
+    def _symbol_exists_in_files(cls, symbol: str, files: list[Path]) -> bool:
+        for path in files:
+            src = path.read_text(encoding="utf-8", errors="ignore")
+            if path.suffix in (".py", ".pyi"):
+                if cls._symbol_exists_in_py_source(symbol, src):
+                    return True
+            elif path.suffix in (".c", ".cc", ".cpp", ".cxx", ".h", ".hpp", ".hh", ".inl"):
+                if cls._symbol_exists_in_cpp_source(symbol, src):
+                    return True
+            else:
+                if re.search(rf"(?<![A-Za-z0-9_]){re.escape(symbol)}(?![A-Za-z0-9_])", src):
+                    return True
+        return False
+
+    def test_html_anchor_and_symbol_guards_catch_false_positives(self):
+        with tempfile.TemporaryDirectory(prefix="anchor-sym-") as tmp:
+            tmp_dir = Path(tmp)
+            html_file = tmp_dir / "guide.html"
+            html_text = (
+                '<h2 id="intro">Intro</h2>'
+                '<!-- <div id="commented-id"></div> -->'
+                '<div data-id="fake-data-id"></div>'
+                '<input name="field"><a name="legacy"></a><a href="#legacy"></a>'
+                '<a href="#field">field</a>'
+                '<a href="#intro">ok</a>'
+                "<a href='#single-quote-missing'>bad1</a>"
+                '<a href="#commented-id">bad2</a>'
+                '<a href="#fake-data-id">bad3</a>'
+            )
+            html_file.write_text(html_text, encoding="utf-8")
+            errs = self._check_html_hrefs(html_file, html_text, "guide.html")
+            self.assertEqual(
+                errs,
+                [
+                    "guide.html anchor: #field",
+                    "guide.html anchor: #single-quote-missing",
+                    "guide.html anchor: #commented-id",
+                    "guide.html anchor: #fake-data-id",
+                ],
+            )
+            # Python: docstrings, comments, and longer names must NOT match; real defs and @op_impl must match.
+            py_doc = tmp_dir / "sample.py"
+            py_doc.write_text(
+                '"""removed_symbol_name in docstring"""\n'
+                "# removed_symbol_name in comment\n"
+                "def removed_symbol_name_old():\n"
+                "    return 'removed_symbol_name'\n",
+                encoding="utf-8",
+            )
+            self.assertFalse(self._symbol_exists_in_files("removed_symbol_name", [py_doc]))
+            py_real = tmp_dir / "real.py"
+            py_real.write_text('@op_impl("real_op")\ndef _build_real_op():\n    pass\n', encoding="utf-8")
+            self.assertTrue(self._symbol_exists_in_files("real_op", [py_real]))
+            self.assertTrue(self._symbol_exists_in_files("_build_real_op", [py_real]))
+            py_real.write_text("class Real:\n    def visit(self): pass\ndef run():\n    dropped()\n")
+            self.assertTrue(self._symbol_exists_in_files("Real.visit", [py_real]))
+            self.assertFalse(self._symbol_exists_in_files("MissingClass.visit", [py_real]))
+            self.assertFalse(self._symbol_exists_in_files("dropped", [py_real]))
+            # C++: block comments & strings must NOT match; #define macros MUST match.
+            cpp_file = tmp_dir / "sample.h"
+            cpp_file.write_text(
+                "/* ghost_sym in block comment */\n"
+                'const char* s = "ghost_sym";\n'
+                "#define RealMacroFlag 1\n",
+                encoding="utf-8",
+            )
+            self.assertFalse(self._symbol_exists_in_files("ghost_sym", [cpp_file]))
+            self.assertTrue(self._symbol_exists_in_files("RealMacroFlag", [cpp_file]))
+            cpp_file.write_text('REGISTER_OP("local.alloc")\nREGISTER_BACKEND_OP(BackendCCE, "ptr.copy")\n'
+                                '/* REGISTER_OP("ghost.alloc") */\nconst char* msg = "other.alloc";\n')
+            for name in ("local.alloc", "ptr.copy"):
+                self.assertTrue(self._symbol_exists_in_files(name, [cpp_file]))
+            for name in ("ghost.alloc", "other.alloc", "missing.copy"):
+                self.assertFalse(self._symbol_exists_in_files(name, [cpp_file]))
+
+    @staticmethod
+    def _validate_cited_commits_in_texts(repo: Path, texts: list[tuple[str, str]]) -> list[str]:
+        def parse_git_records(stdout: str) -> list[tuple[str, str, str]]:
+            recs = []
+            for rec in stdout.split("\x1e"):
+                if not rec.strip():
+                    continue
+                parts = rec.strip().split("\x00", 2)
+                recs.append((parts[0], parts[1] if len(parts) > 1 else "", parts[2] if len(parts) > 2 else ""))
+            return recs
+
+        mr_log = subprocess.run(
+            ["git", "-C", str(repo), "log", "HEAD", "--grep=See merge request:", "--format=%H%x00%s%x00%b%x1e"],
+            capture_output=True, text=True, check=True,
+        ).stdout
+        mr_to_commits: dict[str, list[tuple[str, str, str]]] = {}
+        for full_sha, subj, body in parse_git_records(mr_log):
+            for mr_m in re.finditer(r"See merge request:\s*\S+!(\d+)", body):
+                mr_to_commits.setdefault(mr_m.group(1), []).append((full_sha, subj, body))
+
+        revert_log = subprocess.run(
+            ["git", "-C", str(repo), "log", "HEAD", "--grep=Revert", "-i", "--format=%H%x00%s%x00%b%x1e"],
+            capture_output=True, text=True, check=True,
+        ).stdout
+        revert_commits = parse_git_records(revert_log)
+        anc_cache: dict[tuple[str, str], bool] = {}
+
+        def is_ancestor(older: str, newer: str) -> bool:
+            if older == newer:
+                return False
+            key = (older, newer)
+            if key not in anc_cache:
+                res = subprocess.run(
+                    ["git", "-C", str(repo), "merge-base", "--is-ancestor", older, newer],
+                    capture_output=True, text=True, check=False,
+                )
+                anc_cache[key] = res.returncode == 0
+            return anc_cache[key]
+
+        explicit_revert_sha_re = re.compile(r"^This reverts commit ([0-9a-f]{7,40})\b", re.I | re.M)
+        explicit_revert_mr_re = re.compile(r"^!\d+ merge revert-mr-(\d+)\b\S* into \S+", re.I | re.M)
+
+        @lru_cache(maxsize=None)
+        def find_active_reverter(
+            full_sha: str,
+            subj: str,
+            mr_num: str,
+        ) -> tuple[str, str] | None:
+            subj_norm = subj.strip().lower()
+            exact_revert_title = f'revert "{subj_norm}"' if subj_norm else ""
+            for r_sha, r_subj, r_body in revert_commits:
+                explicit_shas = [s.lower() for s in explicit_revert_sha_re.findall(r_body)]
+                explicit_mrs = explicit_revert_mr_re.findall(r_body)
+                if explicit_shas:
+                    matched = any(full_sha.startswith(s) for s in explicit_shas)
+                elif explicit_mrs:
+                    matched = bool(mr_num and mr_num in explicit_mrs)
+                else:
+                    r_subj_l = r_subj.strip().lower()
+                    matched = bool(exact_revert_title) and r_subj_l == exact_revert_title
+                if not matched or not is_ancestor(full_sha, r_sha):
+                    continue
+                # If the reverter itself was later reverted (re-applied), ignore this pair.
+                r_mr_m = re.search(r"See merge request:\s*\S+!(\d+)", r_body)
+                r_mr = r_mr_m.group(1) if r_mr_m else ""
+                if find_active_reverter(r_sha, r_subj, r_mr) is not None:
+                    continue
+                return r_sha[:9], r_subj
+            return None
+
+        contextual_shas: dict[str, set[str]] = {}
+        loose_shas: dict[str, set[str]] = {}
+        cited_mrs: dict[str, set[str]] = {}
+        paired_pr_shas: dict[tuple[str, str], set[str]] = {}
+        # Match PR/SHA pairs even when Markdown or HTML wraps their components.
+        inline_wrap_re = re.compile(r"</?(?:a\b[^>]*|code)>|`")
+        markdown_link_re = re.compile(r"\[([^\]\n]+)\]\((?:[^()\n]|\([^()\n]*\))*\)")
+        explicit_commit_re = re.compile(r"\bcommit\s+(?P<sha>[0-9a-f]{7,40})\b")
+        pair_pr_first_re = re.compile(r"\bPR\s*!(?P<mr>\d+)\s*/\s*(?P<sha>[0-9a-f]{7,40})\b")
+        pair_sha_first_re = re.compile(
+            r"\b(?P<sha>[0-9a-f]{7,40})\s*[（(]\s*(?:PR\s*)?!(?P<mr>\d+)(?:\s*[,，][^）)]*)?[）)]"
+        )
+        code_sha_re = re.compile(r"(?:`|<code>)(?P<sha>[0-9a-f]{9}|[0-9a-f]{40})(?:`|</code>)")
+        loose_sha_re = re.compile(r"(?:`|\b)([0-9a-f]{7,10})(?:`|\b)")
+        mr_re = re.compile(r"!(\d{4,5})\b")
+
+        for rel, text in texts:
+            text = markdown_link_re.sub(r"\1", text)
+            norm = inline_wrap_re.sub("", text)
+            for m in explicit_commit_re.finditer(norm):
+                sha = m.group("sha")
+                contextual_shas.setdefault(sha, set()).add(rel)
+            for pat in (pair_pr_first_re, pair_sha_first_re):
+                for m in pat.finditer(norm):
+                    mr_num, sha = m.group("mr"), m.group("sha")
+                    contextual_shas.setdefault(sha, set()).add(rel)
+                    paired_pr_shas.setdefault((mr_num, sha), set()).add(rel)
+            for m in code_sha_re.finditer(text):
+                sha = m.group("sha")
+                if re.fullmatch(r"[0-9]+", sha) or re.fullmatch(r"[a-f]+", sha):
+                    continue
+                contextual_shas.setdefault(sha, set()).add(rel)
+            for m in loose_sha_re.finditer(text):
+                sha = m.group(1)
+                if re.fullmatch(r"[0-9]+", sha) or re.fullmatch(r"[a-f]+", sha):
+                    continue
+                if sha not in contextual_shas:
+                    loose_shas.setdefault(sha, set()).add(rel)
+            for m in mr_re.finditer(norm):
+                cited_mrs.setdefault(m.group(1), set()).add(rel)
+
+        bad_commits = []
+        resolved_meta: dict[str, tuple[str, str, str]] = {}
+
+        def resolve_commit(sha: str) -> tuple[str, str, str] | None:
+            if sha in resolved_meta:
+                return resolved_meta[sha]
+            obj_type = subprocess.run(
+                ["git", "-C", str(repo), "cat-file", "-t", sha],
+                capture_output=True, text=True, check=False,
+            )
+            if obj_type.returncode != 0 or obj_type.stdout.strip() != "commit":
+                return None
+            meta = subprocess.run(
+                ["git", "-C", str(repo), "show", "-s", "--format=%H%x00%s%x00%b", sha],
+                capture_output=True, text=True, check=True,
+            ).stdout
+            full_sha, subj, body = meta.split("\x00", 2)
+            resolved_meta[sha] = (full_sha, subj, body)
+            return resolved_meta[sha]
+
+        head_sha = subprocess.run(
+            ["git", "-C", str(repo), "rev-parse", "HEAD"], capture_output=True, text=True, check=True
+        ).stdout.strip()
+
+        for sha, files in sorted(contextual_shas.items()):
+            info = resolve_commit(sha)
+            if info is None:
+                bad_commits.append(f"{sha} (unknown/typo commit SHA) in {sorted(files)}")
+                continue
+            full_sha, subj, body = info
+            if full_sha != head_sha and not is_ancestor(full_sha, "HEAD"):
+                bad_commits.append(f"{sha} (not an ancestor of HEAD) in {sorted(files)}")
+                continue
+            mr_match = re.search(r"See merge request:\s*\S+!(\d+)", body)
+            mr_num = mr_match.group(1) if mr_match else ""
+            reverter = find_active_reverter(full_sha, subj, mr_num)
+            if reverter:
+                bad_commits.append(f"{sha} ({subj}) reverted by {reverter[0]} ({reverter[1]}) in {sorted(files)}")
+
+        for sha, files in sorted(loose_shas.items()):
+            info = resolve_commit(sha)
+            if info is None:
+                continue
+            full_sha, subj, body = info
+            if full_sha != head_sha and not is_ancestor(full_sha, "HEAD"):
+                bad_commits.append(f"{sha} (not an ancestor of HEAD) in {sorted(files)}")
+                continue
+            mr_match = re.search(r"See merge request:\s*\S+!(\d+)", body)
+            mr_num = mr_match.group(1) if mr_match else ""
+            reverter = find_active_reverter(full_sha, subj, mr_num)
+            if reverter:
+                bad_commits.append(f"{sha} ({subj}) reverted by {reverter[0]} ({reverter[1]}) in {sorted(files)}")
+
+        for mr_num, files in sorted(cited_mrs.items()):
+            commits = mr_to_commits.get(mr_num)
+            if not commits:
+                bad_commits.append(f"PR !{mr_num} (not found in HEAD history) in {sorted(files)}")
+                continue
+            reverted_info = [
+                find_active_reverter(full_sha, subj, mr_num)
+                for full_sha, subj, _ in commits
+            ]
+            if all(info is not None for info in reverted_info):
+                r_sha, r_subj = reverted_info[0]
+                bad_commits.append(
+                    f"PR !{mr_num} ({commits[0][1]}) reverted by {r_sha} ({r_subj}) in {sorted(files)}"
+                )
+
+        for (mr_num, sha), files in sorted(paired_pr_shas.items()):
+            info = resolve_commit(sha)
+            commits = mr_to_commits.get(mr_num)
+            if info is None or not commits:
+                continue
+            full_sha, _, body = info
+            mr_shas = {c[0] for c in commits}
+            if full_sha not in mr_shas and not re.search(rf"See merge request:\s*\S+!{re.escape(mr_num)}\b", body):
+                bad_commits.append(
+                    f"PR !{mr_num} / {sha} mismatch (SHA does not belong to !{mr_num}) in {sorted(files)}"
+                )
+
+        return bad_commits
+
+    def test_cited_commits_are_merged_and_not_reverted(self):
+        git_check = subprocess.run(
+            ["git", "-C", str(REPO), "rev-parse", "--is-inside-work-tree"],
+            capture_output=True, text=True, check=False,
+        )
+        if git_check.returncode != 0:
+            self.skipTest("Git repository metadata unavailable")
+        shallow = subprocess.run(
+            ["git", "-C", str(REPO), "rev-parse", "--is-shallow-repository"],
+            capture_output=True, text=True, check=False,
+        )
+        if shallow.stdout.strip() == "true":
+            self.skipTest("Shallow git clone cannot verify full revert history")
+        texts = [
+            (str(path.relative_to(SKILL)), path.read_text(encoding="utf-8"))
+            for path in [
+                SKILL / "SKILL.md",
+                *sorted((SKILL / "references").glob("*.md")),
+                *sorted((SKILL / "references").glob("*.json")),
+                *sorted((SKILL / "references").glob("*.html")),
+            ]
+        ]
+        bad_commits = self._validate_cited_commits_in_texts(REPO, texts)
+        self.assertEqual(bad_commits, [], "Invalid/reverted commits or MRs cited:\n" + "\n".join(bad_commits))
+
+    def test_commit_guard_catches_mismatch_fake_40_sha_and_allows_reapplied_revert(self):
+        with tempfile.TemporaryDirectory(prefix="git-guard-") as tmp:
+            repo = Path(tmp)
+            subprocess.run(["git", "init", "-q"], cwd=str(repo), check=True)
+            subprocess.run(["git", "config", "user.email", "t@example.com"], cwd=str(repo), check=True)
+            subprocess.run(["git", "config", "user.name", "Tester"], cwd=str(repo), check=True)
+
+            def commit_file(name: str, content: str, msg: str) -> str:
+                (repo / name).write_text(content, encoding="utf-8")
+                subprocess.run(["git", "add", name], cwd=str(repo), check=True)
+                subprocess.run(["git", "commit", "-q", "-m", msg], cwd=str(repo), check=True)
+                return subprocess.run(
+                    ["git", "rev-parse", "HEAD"], cwd=str(repo), capture_output=True, text=True, check=True
+                ).stdout.strip()
+
+            sha1 = commit_file(
+                "cube.txt",
+                "v1\n",
+                "feat(pypto_pro): Add runtime validation for Cube\n\nSee merge request: org/repo!1001",
+            )
+            sha2 = commit_file(
+                "vec.txt",
+                "v1\n",
+                "feat(pypto_pro): Add runtime validation for Vector\n\nSee merge request: org/repo!1002",
+            )
+            # Mismatched PR/SHA pair must fail in plain AND backticked Markdown styles.
+            for cite in (f"PR !1002 / `{sha1[:9]}`", f"`PR !1002` / `{sha1[:9]}`", f"`{sha1[:9]}`（`!1002`）",
+                         f"[PR !1002](https://example.org/pr/1002) / [`{sha1[:9]}`](https://example.org/commit)"):
+                with self.subTest(cite=cite):
+                    errs = self._validate_cited_commits_in_texts(repo, [("doc.md", cite)])
+                    self.assertTrue(any("mismatch" in e for e in errs), errs)
+            # Reversed fake 8-char SHA and explicit all-letter hex SHA must fail; real 40-char SHA must pass.
+            for bad_cite in (
+                "`deadbeef`（`!1001`）",
+                "commit `abcdefab`",
+                "PR !1001 / `0000000000000000000000000000000000000000`",
+                f"commit `{'deadbeef12' * 4}`",
+            ):
+                with self.subTest(bad_cite=bad_cite):
+                    errs = self._validate_cited_commits_in_texts(repo, [("doc.md", bad_cite)])
+                    self.assertTrue(any("unknown/typo" in e for e in errs), errs)
+            self.assertEqual(self._validate_cited_commits_in_texts(repo, [("doc.md", f"commit `{sha2}`")]), [])
+            commit_file("test.txt", "regression", f"test: cover an attempted revert\n\nKeep the behavior of {sha1}.")
+            self.assertEqual(self._validate_cited_commits_in_texts(repo, [("doc.md", f"PR !1001 / {sha1}")]), [])
+            # Revert Vector only: Cube shares the first 28-char title prefix and must NOT be flagged reverted!
+            subprocess.run(["git", "revert", "--no-edit", sha2], cwd=str(repo), capture_output=True, check=True)
+            rev_vec = subprocess.run(
+                ["git", "rev-parse", "HEAD"], cwd=str(repo), capture_output=True, text=True, check=True
+            ).stdout.strip()
+            self.assertEqual(
+                self._validate_cited_commits_in_texts(repo, [("doc.md", f"`PR !1001` / `{sha1[:9]}`")]), []
+            )
+            errs = self._validate_cited_commits_in_texts(repo, [("doc.md", f"`PR !1002` / `{sha2[:9]}`")])
+            self.assertTrue(any("reverted" in e for e in errs), errs)
+            # Revert the revert (re-apply Vector) -> must pass again!
+            subprocess.run(["git", "revert", "--no-edit", rev_vec], cwd=str(repo), capture_output=True, check=True)
+            self.assertEqual(
+                self._validate_cited_commits_in_texts(repo, [("doc.md", f"`PR !1002` / `{sha2[:9]}`")]), []
+            )
 
 
 if __name__ == "__main__":

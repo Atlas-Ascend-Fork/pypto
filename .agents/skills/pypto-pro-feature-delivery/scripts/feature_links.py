@@ -30,7 +30,17 @@ import re
 import sys
 
 LINKS_PATH = Path(__file__).resolve().parent.parent / "references" / "feature-links.json"
+HTML_PATH = Path(__file__).resolve().parent.parent / "references" / "pypto_pro_development_guide.html"
 ORTH_RE = re.compile(r"ORTH-\d{2,4}\Z")
+DOTTED_NAME_RE = re.compile(r"([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+)", re.ASCII)
+
+
+def _validate_feature_lists(key, entry):
+    for field in ("aliases", "links", "code_entries", "pitfalls"):
+        default = [] if field in ("code_entries", "pitfalls") else None
+        values = entry.get(field, default)
+        if not isinstance(values, list) or any(not isinstance(value, str) for value in values):
+            raise ValueError(f"{key}.{field} must be a list of strings")
 
 
 def load_links():
@@ -41,10 +51,7 @@ def load_links():
     for key, entry in features.items():
         if not isinstance(entry, dict):
             raise ValueError(f"invalid feature: {key}")
-        for field in ("aliases", "links"):
-            values = entry.get(field)
-            if not isinstance(values, list) or any(not isinstance(value, str) for value in values):
-                raise ValueError(f"{key}.{field} must be a list of strings")
+        _validate_feature_lists(key, entry)
         if any(link not in features for link in entry["links"]):
             raise ValueError(f"{key}: unknown linked feature")
         orth_ids = entry.get("orth", [])
@@ -65,9 +72,18 @@ def build_bidirectional_adj(features):
     return adj
 
 
+def _search_name(name):
+    """Fold ordinary search text while preserving the spelling of dotted identifiers."""
+    parts = DOTTED_NAME_RE.split(name)
+    if len(parts) == 1:
+        return name.lower()
+    return "".join(part if i % 2 else part.lower() for i, part in enumerate(parts)).lstrip("@")
+
+
 def resolve(features, text):
     """Resolve registered interfaces exactly; match feature phrases by word boundaries."""
-    needle = text.strip().lower()
+    text = text.strip()
+    needle = _search_name(text)
     if not needle:
         return []
     if needle in features:
@@ -75,23 +91,24 @@ def resolve(features, text):
     by_alias = [
         key
         for key, entry in features.items()
-        if needle in (alias.lower() for alias in entry.get("aliases", []))
+        if needle in (_search_name(alias) for alias in entry.get("aliases", []))
     ]
     if by_alias:
         return by_alias
-    if re.fullmatch(r"[a-z_]\w*(?:\.[a-z_]\w*)+", needle):
+    if DOTTED_NAME_RE.fullmatch(needle):
         return []  # Unknown APIs need an explicit mapping, not a guess from a suffix.
     matched = []
     for key, entry in features.items():
         candidates = [key, entry.get("label", ""), *entry.get("aliases", [])]
         for alias in candidates:
-            alias = alias.lower().strip()
+            alias = _search_name(alias.strip())
             if not alias:
                 continue
-            if alias.isascii():
-                hit = re.search(r"(?<!\w)" + re.escape(alias) + r"(?!\w)", needle)
-            else:
-                hit = alias in needle
+            hit = alias in needle
+            if hit and (alias.isascii() or DOTTED_NAME_RE.search(alias)):
+                left = r"(?<![A-Za-z0-9_.])" if alias[0].isascii() else ""
+                right = r"(?![A-Za-z0-9_]|\.[A-Za-z_])" if alias[-1].isascii() else ""
+                hit = re.search(left + re.escape(alias) + right, needle)
             if hit:
                 matched.append(key)
                 break
@@ -125,6 +142,54 @@ def _format_orth(entry):
     return f" ({', '.join(orth_ids)})" if orth_ids else ""
 
 
+def _validate_html_render_fields(features, html):
+    """Ensure every feature has valid fields required to render the interactive HTML graph."""
+    # A standalone FEATURES fragment uses the same layout as the bundled guide.
+    if "fgBands" not in html and "fgSvg" not in html:
+        html = HTML_PATH.read_text(encoding="utf-8")
+    layout = re.search(r"""<script\b[^>]*\sid\s*=\s*["']fgBands["'][^>]*>(.*?)</script>""", html, re.S)
+    if not layout:
+        raise ValueError("missing fgBands layout")
+    bands = json.loads(layout[1])
+    if not isinstance(bands, list) or not bands:
+        raise ValueError("fgBands must be a non-empty list")
+    for band in bands:
+        if not isinstance(band, dict) or not all(
+            isinstance(band.get(field), str) and band[field].strip() for field in ("title", "color")
+        ):
+            raise ValueError("each fgBands entry must have a title and color")
+    band_count = len(bands)
+    for key, entry in features.items():
+        band = entry.get("band")
+        if not isinstance(band, int) or isinstance(band, bool) or not (0 <= band < band_count):
+            raise ValueError(f"{key}.band must be an integer in [0, {band_count - 1}], got {band!r}")
+        for field in ("label", "why"):
+            val = entry.get(field)
+            if not isinstance(val, str) or not val.strip():
+                raise ValueError(f"{key}.{field} must be a non-empty string")
+        _validate_feature_lists(key, entry)
+
+
+def sync_html(features, html_path=HTML_PATH):
+    """Sync the embedded `const FEATURES = {...}` JSON block in the HTML guide from feature-links.json."""
+    html = Path(html_path).read_text(encoding="utf-8")
+    _validate_html_render_fields(features, html)
+    marker = "const FEATURES = "
+    pos = html.find(marker)
+    if pos == -1:
+        raise ValueError(f"Embedded `{marker}` block not found in {html_path}")
+    start = pos + len(marker)
+    _, end_offset = json.JSONDecoder().raw_decode(html[start:])
+    formatted = json.dumps(features, ensure_ascii=False, indent=6)
+    indented = "\n".join(
+        line if idx == 0 else ("    " + line)
+        for idx, line in enumerate(formatted.splitlines())
+    )
+    updated = html[:start] + indented + html[start + end_offset:]
+    Path(html_path).write_text(updated, encoding="utf-8")
+    return Path(html_path)
+
+
 def main():
     parser = argparse.ArgumentParser(description="Suggest related features and ORTH IDs for a requirement.")
     parser.add_argument(
@@ -141,6 +206,11 @@ def main():
     parser.add_argument("--aliases", action="store_true", help="also print alias list for grep")
     parser.add_argument("--detail", action="store_true", help="also print source entries, pitfalls and test focus")
     parser.add_argument("--list", action="store_true", help="list every known feature and exit")
+    parser.add_argument(
+        "--sync-html",
+        action="store_true",
+        help="sync embedded FEATURES JSON in references/pypto_pro_development_guide.html from feature-links.json",
+    )
     args = parser.parse_args()
 
     if args.depth is not None and args.depth < 1:
@@ -150,6 +220,14 @@ def main():
     except (OSError, UnicodeError, ValueError, KeyError, TypeError) as error:
         print(f"error: cannot load feature links: {error}", file=sys.stderr)
         return 2
+    if args.sync_html:
+        try:
+            target = sync_html(features)
+        except (OSError, UnicodeError, ValueError) as error:
+            print(f"error: cannot sync HTML guide: {error}", file=sys.stderr)
+            return 2
+        print(f"Synced {len(features)} features to {target}")
+        return 0
     if args.list:
         for key in sorted(features):
             orth = ", ".join(features[key].get("orth", []))
@@ -158,7 +236,7 @@ def main():
         return 0
 
     if not args.feature:
-        parser.error("--feature is required unless --list is given")
+        parser.error("--feature is required unless --list or --sync-html is given")
 
     seeds = []
     for query in args.feature:

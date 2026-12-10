@@ -268,6 +268,22 @@ class ScanTestCoverageTests(unittest.TestCase):
         self.assertEqual(res.returncode, 0, data)
         self.assertEqual(data["verdict"], "PASS")
 
+    def test_struct_type_and_io_text_map_to_mod03_not_mod04(self):
+        write_rel(
+            self.repo,
+            "framework/src/interface/ir/transforms/struct_type.cpp",
+            "// adjust StructDeclarationOrder\n",
+        )
+        write_rel(
+            self.repo,
+            "framework/tests/ut/interface/src/ir/test_io_text_dump_roundtrip.cpp",
+            "TEST(IoText, StructOrder) { EXPECT_TRUE(true); }\n",
+        )
+        res, data = self.run_scan(["--diff"])
+        self.assertEqual(res.returncode, 0, data)
+        self.assertIn("MOD-03", data["modules"])
+        self.assertNotIn("MOD-04", data["modules"])
+
 
 if __name__ == "__main__":
     unittest.main()

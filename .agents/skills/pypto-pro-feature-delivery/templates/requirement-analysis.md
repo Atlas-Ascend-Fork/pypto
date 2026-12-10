@@ -20,7 +20,7 @@
 
 **受影响接口**：
 
-<!-- 填真实接口全名且不带括号，如 pl.load_tile；纯内部改动可写「不涉及公开接口：具体原因」。 -->
+<!-- 填真实接口全名（不带括号，如 pl.load_tile）、公开环境变量（如 PYPTO_SMOKE_STAGE 或 env:VAR）或 CLI（如 cli:tools/scripts/debug_aicore_error_pro_repro.py）。多个接口用顿号分隔；纯内部改动应说明原因，例如「不涉及公开接口：仅重排 IR 打印器内部辅助函数」。 -->
 
 ## 模块影响
 
@@ -28,8 +28,8 @@
 |---|---|---|---|---|---|---|---|---|
 | MOD-01 | 对外接口与 jit/aot（含 tilingkey、datatype） |  |  |  |  |  |  |  |
 | MOD-02 | AstParser（含参数声明门 check_declared_params/types） |  |  |  |  |  |  |  |
-| MOD-03 | IRBuilder 与 IR（含类型、Attr、op 注册） |  |  |  |  |  |  |  |
-| MOD-04 | Pass（含 allocate_mutex_ids / validate_target_ops / PGOVFRun / insert_sync / sanitizer 及 transforms 基础设施） |  |  |  |  |  |  |  |
+| MOD-03 | IRBuilder 与 IR（含类型、Attr、op 注册、io_text 与 struct_type 基础设施） |  |  |  |  |  |  |  |
+| MOD-04 | Pass（含 allocate_mutex_ids / validate_target_ops / PGOVFRun / insert_sync / sanitizer 与 visitor/mutator） |  |  |  |  |  |  |  |
 | MOD-05 | Codegen（CCE，Cube/Vector 双 target） |  |  |  |  |  |  |  |
 | MOD-06 | 编译（bisheng、opc、aclnn） |  |  |  |  |  |  |  |
 | MOD-07 | Launch（call_kernel、控核、SK、exception-dump） |  |  |  |  |  |  |  |
@@ -112,7 +112,7 @@
 | ORTH-14 | 运行时 launch（控核 / block_dim / schedmode / launch B 接口） |  |  |  |  |  |  |
 | ORTH-15 | exception-dump |  |  |  |  |  |  |
 | ORTH-16 | 性能 |  |  |  |  |  |  |
-| ORTH-17 | 内存层级与容量（L1/L0A/L0B/L0C/UB/Bias/Scaling/FB） |  |  |  |  |  |  |
+| ORTH-17 | 内存层级与容量（L1/L0A/L0B/L0C/UB/Bias/Scaling/ScaleLeft/ScaleRight/FB） |  |  |  |  |  |  |
 | ORTH-18 | layout / 分形 / ND-NZ / DN 推断 |  |  |  |  |  |  |
 | ORTH-19 | dtype 位宽与对齐（C0、分形对齐、低比特） |  |  |  |  |  |  |
 | ORTH-20 | stride 与非连续输入 |  |  |  |  |  |  |
@@ -150,7 +150,7 @@
 | CF-07 | 动态 for（运行期边界） |  |  |  |  |  |  |
 | CF-08 | 循环携带变量（carry / yield） |  |  |  |  |  |  |
 | CF-09 | 分支内赋值并在分支后使用（phi 合流 / 单侧 NoneType 占位） |  |  |  |  |  |  |
-| CF-10 | 控制流中的返回值（kernel 为 void ABI） |  |  |  |  |  |  |
+| CF-10 | 控制流中的返回值（各执行模式返回契约） |  |  |  |  |  |  |
 | CF-11 | 控制流中通过出参写回（Tensor / Tile） |  |  |  |  |  |  |
 | CF-12 | 条件为编译期常量时的静态折叠分支 |  |  |  |  |  |  |
 
