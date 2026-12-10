@@ -780,6 +780,12 @@ Tensor Var(const Tensor& input, const std::vector<int>& dim, float correction, b
 {
     CheckVectorOperand(input.GetStorage(), "Var");
 
+    auto vecTile = TileShape::Current().GetVecTile().tile;
+    const std::vector<int64_t> blockedTile = {NUM_VALUE_8, NUM_VALUE_2, NUM1, NUM_VALUE_16};
+    CHECK(VectorErrorCode::ERR_CONFIG_TILE, vecTile != blockedTile)
+        << "Var: the tile shape [8, 2, 1, 16] is temporarily not supported due to a known limitation of the "
+           "bisheng compiler.";
+
     std::vector<int> innerDim(dim.begin(), dim.end());
     VarParamVaildCheck(input, innerDim);
 

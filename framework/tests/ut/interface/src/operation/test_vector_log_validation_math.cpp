@@ -283,6 +283,17 @@ TEST_F(VectorLogValidationTest, ReduceVarReportsAxisAndLegalRange)
                      {"The value in dim is out of range", "dim[0]: 2, expected range: [-2, 1]"});
 }
 
+TEST_F(VectorLogValidationTest, ReduceVarRejectsBlockedTileShape)
+{
+    Function function(Program::GetInstance(), "VarTileDiagnostic", "VarTileDiagnostic", nullptr);
+    Tensor input(MakeMathTensor(function, {8, 2, 1, 16}));
+    TileShape::Current().SetVecTile(8, 2, 1, 16);
+    ExpectDiagnostic(
+        [&] { (void)Var(input, {1}, 0.0f, true); },
+        {"Var: the tile shape [8, 2, 1, 16] is temporarily not supported", "known limitation of the bisheng compiler"});
+    TileShape::Current().Reset();
+}
+
 TEST_F(VectorLogValidationTest, ReduceExpandTilingReportsUnsupportedOperation)
 {
     Function function(Program::GetInstance(), "ReduceExpandOpDiagnostic", "ReduceExpandOpDiagnostic", nullptr);
