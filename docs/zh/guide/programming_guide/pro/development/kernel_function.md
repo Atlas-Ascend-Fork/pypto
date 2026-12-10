@@ -144,9 +144,9 @@ Kernel使用方括号指定启动配置，使用圆括号传入函数实参：
 
 | 调用形式                                                   | 含义                                  |
 | ---------------------------------------------------------- | ------------------------------------- |
-| kernel(args...)                                            | 使用当前Stream，block_dim=1。         |
-| kernel\[block_dim\](args...)                               | 使用当前Stream，并指定逻辑核数。      |
-| kernel\[stream, block_dim\](args...)                       | 指定Stream和逻辑核数。                |
+| kernel(args...)                                            | 使用当前Stream，`block_dim`取该Kernel在此流上可用的最大逻辑Block数。 |
+| kernel\[block_dim\](args...)                               | 使用当前Stream，并指定逻辑Block数。 |
+| kernel\[stream, block_dim\](args...)                       | 指定Stream和逻辑Block数。 |
 | kernel\[stream, block_dim, tiling_key\](args...)           | 选择TilingKey对应的编译实例。         |
 | kernel\[stream, block_dim, tiling_key, datatype\](args...) | 同时选择TilingKey和datatype特化实例。 |
 
@@ -192,15 +192,19 @@ stream.synchronize()
 
 ### blockDim的含义与设置
 
-block_dim表示请求启动的逻辑核数，取值必须是正整数，且不得超过当前设备和Kernel类型下实际可用的上限。运行时实际生效的逻辑Block数可能小于请求值；Kernel内应通过[pypto_pro.language.get_block_num()](../../../../api/pro_api/SIMD-API/system_variables/get_block_num.md)读取实际生效值。
+直接调用`kernel(args...)`时，运行时根据当前Stream的核资源限制和该Kernel每个Block所需的核数，自动使用可启动的最大逻辑Block数。混合Kernel的每个Block都需要满足Cube和Vector两侧的核数要求。
 
-以下示例假设所述核数均在当前可用范围内。
+普通JIT独立启动时，通过方括号显式指定的`block_dim`必须为正整数。请求值在所用Stream的可用上限内时，按指定的逻辑Block数启动。超过上限时，启动报错。
+
+Kernel参与SuperKernel融合并通过`CAP_16_BLOCKDIM_SCALE_UP`扩核时，实际启动的逻辑Block数可能大于子Kernel原先配置的值，详见[核数按容器扩展](advanced_programming/superkernel.md#核数按容器扩展)。Kernel内应使用[pypto_pro.language.get_block_num()](../../../../api/pro_api/SIMD-API/system_variables/get_block_num.md)获取实际启动的逻辑Block数，并据此划分任务。
+
+以下示例以普通JIT独立启动为例，假设所述核数均在当前可用范围内。
 
 | Kernel类型             | block_dim的含义                                                                                                                                                                                                                                                                                                                                                                                                  |
 | ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Vector Kernel          | 用于设置逻辑Vector（AIV）核数。比如某款AI处理器上有40个Vector核，设置`block_dim=40`表示请求启动40个逻辑Vector核。                                                                                                                                                                                                                                                                                              |
 | Cube Kernel            | 用于设置逻辑Cube（AIC）核数。比如某款AI处理器上有20个Cube核，设置`block_dim=20`表示请求启动20个逻辑Cube核。                                                                                                                                                                                                                                                                                                    |
-| Cube与Vector混合Kernel | 按照AIV和AIC组合启动，用于设置逻辑执行组数。比如某款AI处理器上有40个Vector核和20个Cube核，一个执行组包含2个Vector核和1个Cube核，设置`block_dim=20`表示请求启动20个执行组；若20组均实际生效，对应40个Vector核和20个Cube核。实际生效的执行组数由`get_block_num()`获取，Vector侧逻辑核数还需乘以[pypto_pro.language.get_subblock_num()](../../../../api/pro_api/SIMD-API/system_variables/get_subblock_num.md)。 |
+| Cube与Vector混合Kernel | 按照AIV和AIC组合启动，用于设置逻辑执行组数。比如某款AI处理器上有40个Vector核和20个Cube核，一个执行组包含2个Vector核和1个Cube核，设置`block_dim=20`并成功启动时，20个执行组对应40个Vector核和20个Cube核。Vector侧逻辑核数等于执行组数乘以[pypto_pro.language.get_subblock_num()](../../../../api/pro_api/SIMD-API/system_variables/get_subblock_num.md)的返回值。 |
 
 ## 使用TilingKey和datatype
 

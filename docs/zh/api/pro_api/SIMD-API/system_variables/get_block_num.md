@@ -32,19 +32,19 @@ pypto_pro.language.get_block_num() -> int
 
 ## 返回值说明
 
-返回DT_INT64类型的标量值，表示限核后实际启动的Block数，可用于Kernel内的整数计算和数据索引。
-JIT每次启动通过C++启动器查询实际Stream的有效资源限制，按Kernel执行域和配对比例限制Host请求的`block_dim`。
-因此返回值可能小于Host请求值；数据切分应使用本接口返回值作为循环步长，避免遗漏任务。
+返回DT_INT64类型的标量值，表示实际启动的逻辑Block数，可用于Kernel内的整数计算和数据索引。
+Kernel启动配置和核数限制参见[blockDim的含义与设置](../../../../guide/programming_guide/pro/development/kernel_function.md#blockdim的含义与设置)。
+按逻辑Block切分数据时，以本接口返回值作为循环步长。
 
 仅启动Cube（AIC）或仅启动Vector（AIV）时，该值等于执行域逻辑核数。
 在AIC:AIV为1:2的混合Kernel中，该值表示逻辑Block数；AIC逻辑核数为`get_block_num()`，
-AIV逻辑核数为`get_block_num() * get_subblock_num()`。
+AIV逻辑核数为`get_block_num() * get_subblock_num()`。按AIV逻辑核切分数据时，以该核数作为循环步长。
 
 ## 调用示例
 
 ### 按实际Block数循环切分
 
-用Kernel[None, NUM_CORES]请求最多2个逻辑Block，每个AIV以get_block_num()返回值为步长跨步处理64行Tile。用[pypto_pro.language.printf](../../Utils-API/debugging/printf.md)打印实际启动的Block数：
+在当前Stream可用的逻辑Block数至少为2时，下例显式指定2个逻辑Block。每个AIV以本接口返回值为步长，跨步处理64行Tile。通过[pypto_pro.language.printf](../../Utils-API/debugging/printf.md)打印实际启动的Block数。
 
 ```python
 import os
@@ -105,9 +105,9 @@ block_idx = 0, block_num = 2
 block_idx = 1, block_num = 2
 ```
 
-### 限核启动下的返回值
+### 显式指定1个Block时的返回值
 
-启动Block数是请求的上界，实际启动数可能更小。复用上例Kernel与`__main__`中的x/y，仅把启动Block数改为1：
+复用上例的Kernel和输入x、y，将`block_dim`设为1。启动成功后，本接口返回1，单个AIV依次处理两个Tile。
 
 ```python
     z = torch.zeros([128, 128], device=device, dtype=torch.float16)
