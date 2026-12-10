@@ -1016,6 +1016,176 @@ def test_insert_rejects_invalid_offset_element(offset, error, match):
         main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
 
 
+@pytest.fixture
+def acc_local_tiles(monkeypatch, request):
+    monkeypatch.setenv("PYPTOPRO_JIT_ARCH", getattr(request, "param", "3510"))
+
+    def make(dtype, memory, fractal, *, dst_shape=(32, 32), dst_dtype=None, layout=pl.NZ):
+        src = tile_ops.make_mutex_tile_expr(
+            [32, 32], dtype, pl.MemorySpace.Acc, addr=0, layout=pl.NZ, fractal=1024,
+        )
+        dst = tile_ops.make_mutex_tile_expr(
+            dst_shape, dtype if dst_dtype is None else dst_dtype, memory, addr=0,
+            layout=layout, fractal=fractal,
+        )
+        return dst, src
+
+    return make
+
+
+@pytest.mark.parametrize("acc_local_tiles", ["3510", "9201"], indirect=True)
+@pytest.mark.parametrize("fractal", [None, 512])
+@pytest.mark.parametrize("memory", [pl.MemorySpace.Vec, pl.MemorySpace.Mat])
+@pytest.mark.parametrize("operation", ["move", "insert", "move_insert"])
+def test_acc_local_nz_rejects_int32_fractal_512(acc_local_tiles, fractal, memory, operation):
+    dst_shape = [32, 32] if operation == "move" else [64, 64]
+    dst, src = acc_local_tiles(pl.DT_INT32, memory, fractal, dst_shape=dst_shape)
+    with pytest.raises(InvalidFormat, match=r"destination Tile requires fractal=1024, got 512"):
+        if operation == "insert":
+            memory_ops._ir_insert(dst, src, [16, 16])
+        else:
+            memory_ops._ir_move(dst, src, [16, 16] if operation == "move_insert" else None)
+
+
+@pytest.mark.parametrize("acc_local_tiles", ["3510", "9201"], indirect=True)
+@pytest.mark.parametrize("dtype", [pl.DT_FP32, pl.DT_INT32])
+@pytest.mark.parametrize("memory", [pl.MemorySpace.Vec, pl.MemorySpace.Mat])
+@pytest.mark.parametrize("operation", ["move", "insert"])
+def test_acc_local_nz_accepts_32bit_fractal_1024(acc_local_tiles, dtype, memory, operation):
+    dst, src = acc_local_tiles(dtype, memory, 1024)
+    if operation == "insert":
+        memory_ops._ir_insert(dst, src, [0, 0])
+    else:
+        memory_ops._ir_move(dst, src)
+
+
+@pytest.mark.parametrize("fractal", [None, 512])
+@pytest.mark.parametrize("mode", [pl.AccToVecMode.DualModeSplitM, pl.AccToVecMode.DualModeSplitN])
+def test_acc_to_vec_dual_move_rejects_nz_fractal_512(acc_local_tiles, fractal, mode):
+    dst, src = acc_local_tiles(pl.DT_FP32, pl.MemorySpace.Vec, fractal)
+    with pytest.raises(InvalidFormat, match=r"move: .*requires fractal=1024, got 512"):
+        memory_ops._ir_move(dst, src, acc_to_vec_mode=mode)
+
+
+@pytest.mark.parametrize("mode", [pl.AccToVecMode.DualModeSplitM, pl.AccToVecMode.DualModeSplitN])
+def test_acc_to_vec_dual_move_accepts_nz_fractal_1024(acc_local_tiles, mode):
+    dst, src = acc_local_tiles(pl.DT_FP32, pl.MemorySpace.Vec, 1024)
+    memory_ops._ir_move(dst, src, acc_to_vec_mode=mode)
+
+
+@pytest.mark.parametrize("fractal", [None, 512])
+@pytest.mark.parametrize("memory", [pl.MemorySpace.Vec, pl.MemorySpace.Mat])
+@pytest.mark.parametrize("operation", ["move", "insert", "move_insert"])
+def test_acc_local_nz_accepts_fp32_fractal_512(acc_local_tiles, fractal, memory, operation):
+    dst_shape = [32, 32] if operation == "move" else [64, 64]
+    dst, src = acc_local_tiles(pl.DT_FP32, memory, fractal, dst_shape=dst_shape)
+    if operation == "insert":
+        memory_ops._ir_insert(dst, src, [16, 16])
+    else:
+        memory_ops._ir_move(dst, src, [16, 16] if operation == "move_insert" else None)
+
+
+@pytest.mark.parametrize("fractal", [None, 512])
+@pytest.mark.parametrize("mode", [pl.AccToVecMode.SingleModeVec0, pl.AccToVecMode.SingleModeVec1])
+def test_acc_to_vec_single_move_accepts_nz_fractal_512(acc_local_tiles, fractal, mode):
+    dst, src = acc_local_tiles(pl.DT_FP32, pl.MemorySpace.Vec, fractal)
+    memory_ops._ir_move(dst, src, acc_to_vec_mode=mode)
+
+
+@pytest.mark.parametrize("memory", [pl.MemorySpace.Vec, pl.MemorySpace.Mat])
+@pytest.mark.parametrize("dtype", [pl.DT_FP32, pl.DT_FP16])
+def test_acc_local_nz_rejects_fractal_32(acc_local_tiles, memory, dtype):
+    dst, src = acc_local_tiles(pl.DT_FP32, memory, 32, dst_dtype=dtype)
+    with pytest.raises(InvalidFormat, match=r"requires fractal=512 or 1024, got 32"):
+        memory_ops._ir_move(dst, src)
+
+
+@pytest.mark.parametrize("dtype,fractal,allowed", [
+    (pl.DT_FP32, 32, "512 or 1024"),
+    (pl.DT_INT32, 512, "1024"),
+])
+def test_acc_to_vec_extract_checks_nz_fractal(acc_local_tiles, dtype, fractal, allowed):
+    dst, src = acc_local_tiles(dtype, pl.MemorySpace.Vec, fractal, dst_shape=[16, 16])
+    with pytest.raises(InvalidFormat, match=rf"move: destination Tile requires fractal={allowed}, got {fractal}"):
+        memory_ops._ir_move(dst, src, [16, 16])
+
+
+@pytest.mark.parametrize("fractal", [None, 512])
+@pytest.mark.parametrize("relu", [None, pl.ReluPreMode.NormalRelu])
+def test_acc_to_mat_fp32_extract_accepts_nz_fractal_512(acc_local_tiles, fractal, relu):
+    dst, src = acc_local_tiles(pl.DT_FP32, pl.MemorySpace.Mat, fractal, dst_shape=[16, 16])
+    memory_ops._ir_move(dst, src, [16, 16], relu_pre_mode=relu, phase=pl.STPhase.Final)
+
+
+@pytest.mark.parametrize("dtype", [pl.DT_FP16, pl.DT_BF16])
+def test_acc_to_mat_scaled_extract_rejects_half_nz1024(acc_local_tiles, dtype):
+    scale = ir.ConstFloat(0.5, pl.DT_FP32, ir.Span.unknown())
+    dst, src = acc_local_tiles(pl.DT_FP32, pl.MemorySpace.Mat, 1024, dst_shape=[16, 32], dst_dtype=dtype)
+    with pytest.raises(InvalidFormat, match=r"requires fractal=512, got 1024"):
+        memory_ops._ir_move(dst, src, [16, 0], scale=scale)
+
+    dst, src = acc_local_tiles(pl.DT_FP32, pl.MemorySpace.Mat, 512, dst_shape=[16, 32], dst_dtype=dtype)
+    memory_ops._ir_move(dst, src, [16, 0], scale=scale)
+
+
+@pytest.mark.parametrize("acc_local_tiles", ["3510", "9201"], indirect=True)
+@pytest.mark.parametrize("dtype", [pl.DT_FP16, pl.DT_BF16])
+@pytest.mark.parametrize("memory", [pl.MemorySpace.Vec, pl.MemorySpace.Mat])
+@pytest.mark.parametrize("operation", [
+    pytest.param(memory_ops._ir_insert, id="insert"),
+    pytest.param(memory_ops._ir_move, id="move_insert"),
+])
+def test_acc_local_nz_insert_requires_half_fractal_512(acc_local_tiles, dtype, memory, operation):
+    dst, src = acc_local_tiles(pl.DT_FP32, memory, 1024, dst_shape=[64, 64], dst_dtype=dtype)
+    with pytest.raises(InvalidFormat, match=r"insert: destination Tile requires fractal=512, got 1024"):
+        operation(dst, src, [16, 32])
+
+    dst, src = acc_local_tiles(pl.DT_FP32, memory, 512, dst_shape=[64, 64], dst_dtype=dtype)
+    operation(dst, src, [16, 32])
+
+
+@pytest.mark.parametrize("acc_local_tiles", ["3510", "9201"], indirect=True)
+@pytest.mark.parametrize("fractal", [None, 512, 1024])
+def test_acc_to_mat_int32_extract_preserves_nz512_support(acc_local_tiles, fractal):
+    dst, src = acc_local_tiles(pl.DT_INT32, pl.MemorySpace.Mat, fractal, dst_shape=[16, 16])
+    memory_ops._ir_move(dst, src, [16, 16], phase=pl.STPhase.Final)
+
+
+def test_acc_to_mat_int32_extract_with_relu_requires_nz1024(acc_local_tiles):
+    dst, src = acc_local_tiles(pl.DT_INT32, pl.MemorySpace.Mat, 512, dst_shape=[16, 16])
+    with pytest.raises(InvalidFormat, match=r"move: .*requires fractal=1024, got 512"):
+        memory_ops._ir_move(dst, src, [16, 16], relu_pre_mode=pl.ReluPreMode.NormalRelu)
+
+    dst, src = acc_local_tiles(pl.DT_INT32, pl.MemorySpace.Mat, 1024, dst_shape=[16, 16])
+    memory_ops._ir_move(dst, src, [16, 16], relu_pre_mode=pl.ReluPreMode.NormalRelu)
+
+
+@pytest.mark.parametrize("dtype", [pl.DT_FP16, pl.DT_BF16, pl.DT_INT8])
+@pytest.mark.parametrize("operation", ["move", "insert"])
+def test_acc_local_nz_preserves_narrow_fractal_512(acc_local_tiles, dtype, operation):
+    dst, src = acc_local_tiles(pl.DT_FP32, pl.MemorySpace.Mat, 512, dst_dtype=dtype)
+    scale = ir.ConstFloat(0.5, pl.DT_FP32, ir.Span.unknown()) if dtype == pl.DT_INT8 else None
+    if operation == "insert":
+        memory_ops._ir_insert(dst, src, [0, 0], scale=scale)
+    else:
+        memory_ops._ir_move(dst, src, scale=scale)
+
+
+@pytest.mark.parametrize("layout", [pl.ND, pl.DN])
+def test_acc_local_32bit_linear_layouts_do_not_require_fractal_1024(acc_local_tiles, layout):
+    dst, src = acc_local_tiles(pl.DT_FP32, pl.MemorySpace.Vec, None, layout=layout)
+    memory_ops._ir_move(dst, src)
+
+
+@pytest.mark.parametrize("acc_local_tiles", ["9201"], indirect=True)
+@pytest.mark.parametrize("fractal", [512, 1024])
+@pytest.mark.parametrize("mode", [pl.AccToVecMode.DualModeSplitM, pl.AccToVecMode.DualModeSplitN])
+def test_acc_to_vec_dual_move_rejects_9201(acc_local_tiles, fractal, mode):
+    dst, src = acc_local_tiles(pl.DT_FP32, pl.MemorySpace.Vec, fractal)
+    with pytest.raises(NotSupported, match="not yet supported on arch '9201'"):
+        memory_ops._ir_move(dst, src, acc_to_vec_mode=mode)
+
+
 def test_acc_to_mat_insert_preserves_scale_relu_and_phase():
     @pl.jit(auto_mutex=False)
     def main(_jit_entry: pl.DT_INT64):
@@ -1127,10 +1297,14 @@ def test_modern_acc_to_mat_move_accepts_supported_destination_layouts(monkeypatc
     ],
 )
 def test_acc_to_mat_move_accepts_supported_dtype_matrix(src_dtype, dst_dtype, with_scale):
+    dst_fractal = 1024 if dst_dtype == pl.DT_INT32 else None
+
     @pl.jit(auto_mutex=False)
     def main(_jit_entry: pl.DT_INT64):
         src_type = pl.TileType(shape=[32, 32], dtype=src_dtype, target_memory=pl.MemorySpace.Acc, layout=pl.NZ)
-        dst_type = pl.TileType(shape=[32, 32], dtype=dst_dtype, target_memory=pl.MemorySpace.Mat, layout=pl.NZ)
+        dst_type = pl.TileType(
+            shape=[32, 32], dtype=dst_dtype, target_memory=pl.MemorySpace.Mat, layout=pl.NZ, fractal=dst_fractal
+        )
         src = pl.make_tile(src_type, addr=0x0000)
         dst = pl.make_tile(dst_type, addr=0x4000)
         if with_scale:

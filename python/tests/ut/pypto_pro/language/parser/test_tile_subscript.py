@@ -380,7 +380,6 @@ def test_nz_tile_slice_accepts_fractal_aligned_start():
 
 
 @pytest.mark.parametrize("memory,layout,fractal,row,col,alignment", [
-    (pl.MemorySpace.Acc, pl.NZ, 512, 16, 8, None),
     (pl.MemorySpace.Acc, pl.NZ, 1024, 16, 8, (16, 16)),
     (pl.MemorySpace.Mat, pl.ZN, 512, 8, 16, None),
     (pl.MemorySpace.Mat, pl.ZN, 1024, 8, 16, (16, 16)),

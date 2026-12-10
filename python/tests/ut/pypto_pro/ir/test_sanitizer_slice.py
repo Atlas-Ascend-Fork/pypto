@@ -161,7 +161,6 @@ def test_nested_group_slice_uses_selected_parent_descriptor(memory, layout, dtyp
     (pl.MemorySpace.Vec, pl.NZ, pl.DT_FP4E2M1, None, ir.SectionKind.Vector, (16, 64)),
     (pl.MemorySpace.Acc, pl.NZ, pl.DT_FP32, None, ir.SectionKind.Cube, (16, 16)),
     (pl.MemorySpace.Acc, pl.NZ, pl.DT_INT32, None, ir.SectionKind.Cube, (16, 16)),
-    (pl.MemorySpace.Acc, pl.NZ, pl.DT_FP32, 512, ir.SectionKind.Cube, (16, 8)),
 ])
 def test_ub_l0c_slice_records_runtime_bounds_and_alignment(memory, layout, dtype, fractal, section, inner):
     @pl.jit(arch="3510", auto_mutex=False)
