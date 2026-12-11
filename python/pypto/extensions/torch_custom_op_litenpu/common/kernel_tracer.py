@@ -350,6 +350,11 @@ class _RefResolution(Enum):
     UNRESOLVED = "unresolved"    # payload None            - nothing resolves at all
 
 
+def _is_build_module(name: str) -> bool:
+    """Modules available when the deployed compile snippet runs."""
+    return name in {"pypto_pro.language", "pypto_pro.runtime.device_compile"} or _stdlib_top_module(name) is not None
+
+
 def _resolve_reference(
     parts: list[str], globals_ns: dict, real_modules: tuple
 ) -> tuple[_RefResolution, int, Any]:
@@ -365,8 +370,7 @@ def _resolve_reference(
     # is not short-circuited; it still resolves to its packable helper in the loop.
     if inspect.ismodule(root):
         root_name = getattr(root, "__name__", "") or ""
-        top = _stdlib_top_module(root_name)
-        if top is not None:
+        if _is_build_module(root_name):
             # The header import statements that make the chain resolve at deploy. The walk descends only
             # through real submodules, so ``os.path`` (module ``posixpath``) stops at its parent, never renaming it.
             deep_name, cur = root_name, root
@@ -594,8 +598,7 @@ def _hoist_local_imports(
                 if any(target is m for m in real_modules):
                     local_bindings[local_name] = target
                     continue
-                top = _stdlib_top_module(getattr(target, "__name__", "") or "")
-                if top is not None:
+                if _is_build_module(getattr(target, "__name__", "") or ""):
                     # Record the header statement reproducing this binding. The body's chain stays
                     # verbatim, so the name must NOT be bound into the resolution namespace.
                     if isinstance(node, ast.Import) and alias.asname is None:
