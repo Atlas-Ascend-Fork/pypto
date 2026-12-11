@@ -41,6 +41,8 @@ private:
     void NotFindReplacedProcess(const Operation& ops,
                                 const std::unordered_map<int, std::shared_ptr<LogicalTensor>>& replacedTensors);
     bool CheckAssembleReuse(const LogicalTensorPtr& outOperand);
+    bool IsBrcbProducedTensor(const LogicalTensorPtr& tensor) const;
+    bool IsScatterElementInput(const Operation& ops, const LogicalTensorPtr& input) const;
     bool CanSrcDstReuse(const Operation& ops, std::shared_ptr<LogicalTensor> iOperand,
                         std::shared_ptr<LogicalTensor> oOperand);
     bool IsL1ToL0Transfer(const Operation& op);
