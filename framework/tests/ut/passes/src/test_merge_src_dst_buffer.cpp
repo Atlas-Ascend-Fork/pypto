@@ -153,6 +153,53 @@ TEST_F(MergeSrcDstBufferTest, AddReplaced)
     }
 }
 
+TEST_F(MergeSrcDstBufferTest, MinimumSkipsBrcbOutputWhenReusingInput)
+{
+    ComputationalGraphBuilder graph;
+    ASSERT_TRUE(graph.AddTensor(DataType::DT_FP16, {16, 1}, MEM_UB, "scalar"));
+    ASSERT_TRUE(graph.AddTensors(DataType::DT_FP16, {16, 16}, {MEM_DEVICE_DDR, MEM_UB, MEM_UB, MEM_UB, MEM_DEVICE_DDR},
+                                 {"rhsGm", "broadcast", "rhs", "result", "resultGm"}));
+    ASSERT_TRUE(graph.AddOp(Opcode::OP_BRCB, {"scalar"}, {"broadcast"}, "BRCB"));
+    ASSERT_TRUE(graph.AddOp(Opcode::OP_COPY_IN, {"rhsGm"}, {"rhs"}, "COPYIN"));
+    ASSERT_TRUE(graph.AddOp(Opcode::OP_MINIMUM, {"broadcast", "rhs"}, {"result"}, "MINIMUM"));
+    ASSERT_TRUE(graph.AddOp(Opcode::OP_COPY_OUT, {"result"}, {"resultGm"}, "COPYOUT"));
+    ASSERT_TRUE(graph.SetInCast({"scalar", "rhsGm"}));
+    ASSERT_TRUE(graph.SetOutCast({"resultGm"}));
+
+    auto* function = graph.GetFunction();
+    StubInputOutput(function);
+    SrcDstBufferMergeImpl merge;
+    ASSERT_EQ(merge.Run(*function), SUCCESS);
+
+    const auto resultMemId = graph.GetTensor("result")->memoryrange.memId;
+    EXPECT_NE(resultMemId, graph.GetTensor("broadcast")->memoryrange.memId);
+    EXPECT_EQ(resultMemId, graph.GetTensor("rhs")->memoryrange.memId);
+}
+
+TEST_F(MergeSrcDstBufferTest, InplaceInfoSkipsBrcbOutputAndReusesOtherInput)
+{
+    ComputationalGraphBuilder graph;
+    ASSERT_TRUE(graph.AddTensor(DataType::DT_FP16, {16, 1}, MEM_UB, "scalar"));
+    ASSERT_TRUE(graph.AddTensors(DataType::DT_FP16, {16, 16}, {MEM_DEVICE_DDR, MEM_UB, MEM_UB, MEM_UB, MEM_DEVICE_DDR},
+                                 {"rhsGm", "broadcast", "rhs", "result", "resultGm"}));
+    ASSERT_TRUE(graph.AddOp(Opcode::OP_BRCB, {"scalar"}, {"broadcast"}, "BRCB"));
+    ASSERT_TRUE(graph.AddOp(Opcode::OP_COPY_IN, {"rhsGm"}, {"rhs"}, "COPYIN"));
+    ASSERT_TRUE(graph.AddOp(Opcode::OP_AXPY, {"broadcast", "rhs"}, {"result"}, "AXPY"));
+    graph.GetOp("AXPY")->SetAttr(OpAttributeKey::inplaceInfo, OpAttrInplaceDict{{0, 0}});
+    ASSERT_TRUE(graph.AddOp(Opcode::OP_COPY_OUT, {"result"}, {"resultGm"}, "COPYOUT"));
+    ASSERT_TRUE(graph.SetInCast({"scalar", "rhsGm"}));
+    ASSERT_TRUE(graph.SetOutCast({"resultGm"}));
+
+    auto* function = graph.GetFunction();
+    StubInputOutput(function);
+    SrcDstBufferMergeImpl merge;
+    ASSERT_EQ(merge.Run(*function), SUCCESS);
+
+    const auto resultMemId = graph.GetTensor("result")->memoryrange.memId;
+    EXPECT_NE(resultMemId, graph.GetTensor("broadcast")->memoryrange.memId);
+    EXPECT_EQ(resultMemId, graph.GetTensor("rhs")->memoryrange.memId);
+}
+
 TEST_F(MergeSrcDstBufferTest, AddHasInReplaced)
 {
     ComputationalGraphBuilder G;

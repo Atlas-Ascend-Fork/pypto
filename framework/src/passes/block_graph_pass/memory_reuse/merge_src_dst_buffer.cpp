@@ -14,6 +14,7 @@
  */
 
 #include "merge_src_dst_buffer.h"
+#include <algorithm>
 #include "passes/pass_log/pass_log.h"
 #include "tilefwk/error_code.h"
 
@@ -149,12 +150,17 @@ Status SrcDstBufferMergeImpl::CheckHasInplaced(const Operation& oriOps, const Op
             }
             auto in = ops.GetIOperands()[iIdx];
             auto out = ops.GetOOperands()[oIdx];
+            if (IsBrcbProducedTensor(in)) {
+                APASS_LOG_DEBUG_F(Elements::Tensor, "Input tensor %d is produced by BRCB. Skipping in-place reuse.",
+                                  in->GetMagic());
+                continue;
+            }
             out->memoryrange.memId = in->memoryrange.memId;
             tensorConsumers_[in->memoryrange.memId].insert(tensorConsumers_[out->memoryrange.memId].begin(),
                                                            tensorConsumers_[out->memoryrange.memId].end());
             replacedTensors[out->memoryrange.memId] = in;
+            hasInplaced = true;
         }
-        hasInplaced = true;
         return SUCCESS;
     }
     return SUCCESS;
@@ -245,14 +251,32 @@ bool SrcDstBufferMergeImpl::CheckAssembleReuse(const LogicalTensorPtr& outOperan
     return true;
 }
 
+bool SrcDstBufferMergeImpl::IsBrcbProducedTensor(const LogicalTensorPtr& tensor) const
+{
+    if (tensor == nullptr) {
+        return false;
+    }
+    const auto& producers = tensor->GetProducers();
+    return std::any_of(producers.begin(), producers.end(), [](const Operation* producer) {
+        return producer != nullptr && producer->GetOpcode() == Opcode::OP_BRCB;
+    });
+}
+
+bool SrcDstBufferMergeImpl::IsScatterElementInput(const Operation& ops, const LogicalTensorPtr& input) const
+{
+    return std::find(SCATTER_ELEMENT_OPS.begin(), SCATTER_ELEMENT_OPS.end(), ops.GetOpcode()) !=
+               SCATTER_ELEMENT_OPS.end() &&
+           input == ops.GetIOperands()[0];
+}
+
 bool SrcDstBufferMergeImpl::CanSrcDstReuse(const Operation& ops, std::shared_ptr<LogicalTensor> iOperand,
                                            std::shared_ptr<LogicalTensor> oOperand)
 {
-    if (std::find(SCATTER_ELEMENT_OPS.begin(), SCATTER_ELEMENT_OPS.end(), ops.GetOpcode()) !=
-        SCATTER_ELEMENT_OPS.end()) {
-        if (iOperand == ops.GetIOperands()[0]) {
-            return true;
-        }
+    if (IsBrcbProducedTensor(iOperand)) {
+        return false;
+    }
+    if (IsScatterElementInput(ops, iOperand)) {
+        return true;
     }
     APASS_LOG_DEBUG_F(Elements::Operation, "Try to reuse memory, iOperand %d -> oOperand %d", iOperand->GetMagic(),
                       oOperand->GetMagic());
