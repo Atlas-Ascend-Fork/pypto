@@ -139,13 +139,21 @@ class Sheet:
     def section(self, title):
         return self.sections.get(re.sub(r"\s+", "", title))
 
-    def field(self, title, name):
+    def field(self, title, name, *, allow_paragraph=False):
         found = []
-        for number, line in self.section(title) or []:
+        section = self.section(title) or []
+        for index, (number, line) in enumerate(section):
             plain = re.sub(r"^\s*[-*+]\s+", "", line).replace("**", "").strip()
             match = re.fullmatch(re.escape(name) + r"\s*[:：]\s*(.*)", plain)
-            if match:
-                found.append((number, match[1].strip()))
+            if not match and not (allow_paragraph and plain == name):
+                continue
+            value = match[1].strip() if match else ""
+            if allow_paragraph and not value:
+                # Older sheets put the decision in a paragraph below the bold label.
+                paragraph = next((s.strip() for _, s in section[index + 1:] if s.strip()), "")
+                if not paragraph.startswith(("|", "#", ">")):
+                    value = re.sub(r"^[-*+]\s+", "", paragraph)
+            found.append((number, value))
         if len(found) > 1:
             raise ValueError(f"{self.path}: duplicate field {name}")
         return found[0] if found else (1, "")
@@ -197,6 +205,11 @@ class Sheet:
         return rows
 
 
+def internal_change(value):
+    match = re.fullmatch(r"不涉及公开接口[:：]\s*(.*)", value)
+    return bool(match and meaningful_reason(match[1]))
+
+
 def check_contract(sheet, findings):
     if sheet.section("需求契约") is None:
         add(findings, "PRA-007", "缺少需求契约章节", sheet)
@@ -209,8 +222,7 @@ def check_contract(sheet, findings):
         add(findings, "PRA-008",
             "基线版本字段需填写纯 7-40 位小写 commit SHA（不要附带日期或分支）", sheet, line, value)
     line, value = sheet.field("需求契约", "受影响接口")
-    exempt = re.match(r"不涉及公开接口[:：]\s*(.*)", value)
-    if exempt and meaningful_reason(exempt[1]):
+    if internal_change(value):
         return
     names = split_interfaces(value)
     if not names or any(not meaningful(name) or not INTERFACE_NAME_RE.fullmatch(name)
@@ -219,6 +231,40 @@ def check_contract(sheet, findings):
             "受影响接口需填接口全名（如 pl.load_tile）、公开环境变量（如 PYPTO_SMOKE_STAGE 或 env:VAR）或 CLI"
             "（如 cli:build_ci.py），多个接口可用顿号分隔；纯内部改动需在「不涉及公开接口：」后说明原因",
             sheet, line, value)
+
+
+def check_competitor_research(sheet, spec, findings):
+    title = "竞品实现调研"
+    rows = sheet.table(title, spec["columns"], findings)
+    if sheet.section(title) is None:
+        return
+    line, decision = sheet.field(title, "PyPTO Pro 取舍", allow_paragraph=True)
+    waiver = re.fullmatch(r"免调研[:：]\s*(.*)", decision)
+    if waiver:
+        if not internal_change(sheet.field("需求契约", "受影响接口")[1]) or not meaningful_reason(waiver[1]):
+            add(findings, "PRA-014", "免调研须说明具体依据，且受影响接口须声明「不涉及公开接口：原因」",
+                sheet, line, decision)
+    elif not meaningful_reason(decision):
+        add(findings, "PRA-014", "缺少 PyPTO Pro 取舍或取舍依据", sheet, line, decision)
+
+    seen = set()
+    for line, row, raw in rows:
+        name = row["竞品"]
+        if not meaningful(name):
+            add(findings, "PRA-014", "调研行缺少竞品名", sheet, line, raw)
+        elif name in seen:
+            add(findings, "PRA-014", f"竞品行重复：{name}", sheet, line, raw)
+        seen.add(name)
+        if waiver and all(not row[field] for field in spec["columns"][1:]):
+            continue
+        if row["结论"] not in spec["verdicts"]:
+            add(findings, "PRA-014", f"{name} 的结论须选自{'、'.join(spec['verdicts'])}", sheet, line, raw)
+        for field in spec["columns"][2:]:
+            if not meaningful(row[field]):
+                add(findings, "PRA-014", f"{name} 缺少{field}", sheet, line, raw)
+    missing = set(spec["competitors"]) - seen
+    if missing:
+        add(findings, "PRA-014", f"竞品调研缺少固定行：{'、'.join(sorted(missing))}", sheet)
 
 
 def test_requirements(row, spec, checks, sheet, line, raw, findings):
@@ -496,6 +542,7 @@ def main(argv=None):
             raise ValueError("unsupported checks schema; expected version 2")
         sheet = Sheet(args.file)
         check_contract(sheet, findings)
+        check_competitor_research(sheet, checks["competitor_research"], findings)
         check_placeholders(sheet, findings)
         items = check_analysis(sheet, checks, findings)
         check_pending(sheet, checks, items, findings)

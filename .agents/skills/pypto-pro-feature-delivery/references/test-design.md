@@ -78,7 +78,7 @@ UT / ST 公共前置与执行硬规约（遗漏会导致用例静默未跑或测
 
 ## 特性交叉用例
 
-使用 `scripts/feature_links.py --feature <特性> --depth 1 --detail` 沿 `feature-links.json`（37 项特性、139 条双向边）检索 1 阶高度关联特性（需间接传导时再单独执行 `--depth 2` 并注明扩展理由），并围绕真实共享状态（片上内存/别名、`auto_mutex` 同步、缓存身份 A→B→A、控核/SK/图捕获、`auto-pipeline` AST 重写、`pl.struct`/`pl.array` 聚合类型、AICPU Launch、Sanitizer）设计针对性组合，在分析单以 `CROSS-*` 登记并由用例表「交叉」类型引用。
+使用 `scripts/feature_links.py --feature <特性> --depth 1 --detail` 沿 `feature-links.json` 检索 1 阶高度关联特性（需间接传导时再单独执行 `--depth 2` 并注明扩展理由），并围绕真实共享状态（片上内存/别名、`auto_mutex` 同步、缓存身份 A→B→A、控核/SK/图捕获、`auto-pipeline` AST 重写、`pl.struct`/`pl.array` 聚合类型、AICPU Launch、Sanitizer）设计针对性组合，在分析单以 `CROSS-*` 登记并由用例表「交叉」类型引用。
 
 ## Golden 与提交前自动扫描
 

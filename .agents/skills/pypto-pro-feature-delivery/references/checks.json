@@ -1,5 +1,10 @@
 {
   "version": 2,
+  "competitor_research": {
+    "competitors": ["CuTe DSL", "cuTile", "Triton", "CANNBot-DSL"],
+    "columns": ["竞品", "结论", "版本与证据位置（或检索范围）", "对应行为、实现方式与限制"],
+    "verdicts": ["已找到实现", "仅文档或样例", "未找到", "无法核实", "明确不支持"]
+  },
   "analysis_tables": [
     {"title": "模块影响", "items": "module_impacts", "prefix": "MOD", "label": "模块", "details": ["修改点", "风险"]},
     {"title": "参数-常量", "prefix": "PC", "label": "参数名/校验点", "details": ["是否必选", "类型校验", "取值范围", "对齐", "精度一致性", "校验方式"], "minimum_tests": ["正向", "边界", "异常"]},

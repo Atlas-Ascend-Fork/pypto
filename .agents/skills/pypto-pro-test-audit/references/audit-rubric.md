@@ -21,7 +21,7 @@
 | `PTA-005` | S1 | 精度测试高危反模式 | 测试文件中出现以下任一模式：① 使用 `equal_nan=True` 但同函数未做 `isnan` 掩码独立断言；② 使用 `torch.rand`/`randn`/`np.random` 未见固定 seed（`manual_seed` / `seed` / `default_rng`）；③ 使用明显过松容差（`atol >= 0.1` 或 `rtol >= 0.1`）且同行无说明注释 |
 | `PTA-006` | S1 | ST 上板真实性与 UT/ST 边界 | `tests/st/pypto_pro/` 下改动测试缺少设备同步（`synchronize`）或缺少任何结果断言（`assert` / `assert_close` / `testing.`）；或 `tests/ut/pypto_pro/` 中直接调用 `.npu()` / `torch.npu.synchronize()` 混淆 UT 与 ST 边界 |
 | `PTA-007` | S0/S1 | 防糊弄与测试压制检测 | Diff 新增行引入 `@pytest.mark.skip` / `pytest.skip(` / `@pytest.mark.xfail` 且无合理说明（如明确 arch/hardware 条件），或注释掉既有 `assert` / `assert_close` / `torch.equal` 语句 |
-| `PTA-008` | S2 | 高风险特性交叉盲区 | 基于改动文件与 Diff 符号命中 `feature-links.json` 的起点特性，沿双向边推导 1 阶高度关联特性；当关键关联特性（如 `tile_alias ↔ auto_mutex`、`aicpu ↔ stride`、`dtype_bitwidth ↔ alignment`、`io_text ↔ codegen`）在测试 diff 中完全未出现相关关键词时给出具体补测提醒 |
+| `PTA-008` | S2 | 高风险特性交叉盲区 | 基于改动文件与 Diff 符号命中 `feature-links.json` 的起点特性，沿双向边推导 1 阶高度关联特性；当关键关联特性（如 `tile_alias ↔ auto_mutex`、`aicpu ↔ stride`、`dtype_bitwidth ↔ alignment`、`io_text ↔ codegen`）在变更测试中未出现节点名或该节点独有的别名时给出补测提醒。多个特性共用的别名（如 `debug_ops`、`enable_debug_print`）不能单独证明覆盖 |
 | `PTA-009` | S1 | IR 节点/字段反射与往返闭环 | Diff 改动 `framework/include/ir/{type,expr,stmt,function,program}.h` 结构字段，但未同步触及 `test_io_text_dump_roundtrip`、`test_structural_equal` 或 `test_structural_hash` 等 C++ UT |
 | `PTA-010` | S2 | 执行域与 arch 双向覆盖 | Diff 改动 `validate_target_ops`、`section_cube`/`section_vector`、`reg_ops`/`simt_ops` 或显式 `3510`/`9201` 分支判断，但测试未同时覆盖受支持与应拒绝的作用域/架构 |
 | `PTA-011` | S1 | 分析单与用例表门禁联动 | 用户传入 `--analysis`（及可选 `--tests`）时，调用 `pypto-pro-feature-delivery/scripts/check_analysis.py` 校验结构完整与编号追溯，转发其全部 findings |
@@ -34,7 +34,7 @@
 3. **精度定向输入**：核对 `±0` 符号位（`signbit`）、双侧 NaN/Inf、饱和 vs 回绕、`.5` 半值舍入模式与饱和分离、算术/逻辑移位、arange 精度台阶、常量折叠双路对照、四象限整除取模、大数吃小数/FMA、唯一坐标编码 + 输出保护区哨兵、VF/SIMT 各自独立对照 CPU 基准。
 4. **控制流与聚合类型**：核对 0/1/多轮循环、`a, b = b, a` 同时赋值交换、内层 `for` 重绑外层同名变量、单侧分支赋值（`NoneType` 占位）、`break`/`continue`/提前 `return`、三元条件单次求值，以及 `tuple`/`struct`/`array` 跨控制流传递与 `debugInfo` 类别保留。
 5. **执行域与双核分离**：核对普通 `def` 内联展开（不切域）与 `@pl.vector_function`（`simd`/`simd_tile`/`simt` 顶层 VF 与嵌套 `Callee`）边界；Cube 与 Vector 双 target 均已实现或显式拒绝。
-6. **特性交叉耦合**：结合 `feature-links.json` 37 项特性的 1 阶高度关联，重点覆盖共享存储/别名、自动同步、缓存键隔离（A→B→A）、控核/图捕获重放、auto-pipeline AST 重写、AICPU 独立链路、sanitizer 插桩。
+6. **特性交叉耦合**：结合 `feature-links.json` 中的 1 阶高度关联，重点覆盖共享存储/别名、自动同步、缓存键隔离（A→B→A）、控核/图捕获重放、auto-pipeline AST 重写、AICPU 独立链路、sanitizer 插桩。
 7. **UT / ST 与前/后冒烟分层**：
    - **UT 优先**：优先使用 UT 校验 IR 和 codegen 使用正确，做到分支全覆盖（参数门、builder、IR、Pass、Codegen、Host mock launch）。
    - **ST 前冒烟**：上板验证核心端到端路径、代表性 dtype/shape 与关键高风险组合，严格控制执行时长。

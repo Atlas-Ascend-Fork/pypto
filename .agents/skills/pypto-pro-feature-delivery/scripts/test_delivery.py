@@ -98,6 +98,14 @@ def complete_fixture():
     document = document.replace("- 成功判据：", "- 成功判据：合法引用通过，删除字段与漏测被发现。")
     document = document.replace("**基线版本**：", "**基线版本**：`c01cbeb6543329abb6f9f3c9e4a2b3161e2cd8c3`")
     document = document.replace("**受影响接口**：", "**受影响接口**：`pl.load_tile`")
+    document = document.replace("**PyPTO Pro 取舍**：", "**PyPTO Pro 取舍**：沿用本仓对齐约束，补齐边界用例。")
+    for name, verdict in (("CuTe DSL", "已找到实现"), ("cuTile", "仅文档或样例"),
+                          ("Triton", "未找到"), ("CANNBot-DSL", "无法核实")):
+        document = edit_row(document, name, {
+            "结论": verdict,
+            "版本与证据位置（或检索范围）": f"合成夹具 v1 的 {name} 对齐样例",
+            "对应行为、实现方式与限制": "合成场景限定在地址对齐的输入",
+        })
     headers = None
     lines = []
     for line in document.splitlines():
@@ -169,7 +177,7 @@ class AnalysisGateTests(unittest.TestCase):
         self.assert_accepts(tests=self.tests)
 
     def test_missing_sections_are_rejected(self):
-        for title in ("参数-常量", "参数-动态", "返回值与类型影响", "接口兼容性", "IR影响",
+        for title in ("竞品实现调研", "参数-常量", "参数-动态", "返回值与类型影响", "接口兼容性", "IR影响",
                       "平台与缓存", "精度表态", "特性交叉"):
             with self.subTest(title=title):
                 self.assert_rejects(section_edit(self.analysis, title, lambda _: ""), rule="PRA-001")
@@ -178,6 +186,43 @@ class AnalysisGateTests(unittest.TestCase):
         for item in ("MOD-01", "ORTH-01", "SCOPE-01", "CF-01", "RET-02", "COMP-02", "IR-02", "PREC-02", "PLAT-02"):
             with self.subTest(item=item):
                 self.assert_rejects(re.sub(r"^\| " + item + r" .+\n", "", self.analysis, flags=re.M), rule="PRA-001")
+
+    def test_research_requires_distinct_competitors_and_complete_rows(self):
+        row = next(line for line in self.analysis.splitlines() if line.startswith("| Triton |"))
+        for replacement in ("", row + "\n" + row, row.replace("Triton", "cuTile"), "| Triton |  |  |  |"):
+            with self.subTest(replacement=replacement):
+                self.assert_rejects(self.analysis.replace(row, replacement), rule="PRA-014")
+        for field, value in (("结论", "可能支持"), ("版本与证据位置（或检索范围）", "N/A"),
+                             ("对应行为、实现方式与限制", "")):
+            with self.subTest(field=field):
+                self.assert_rejects(edit_row(self.analysis, "Triton", {field: value}), rule="PRA-014")
+        self.assert_accepts(edit_row(self.analysis, "Triton", {"结论": "明确不支持"}))
+
+    def test_research_requires_decision_including_for_original_template(self):
+        label = "**PyPTO Pro 取舍**"
+        self.assert_accepts(self.analysis.replace(label + "：", label + "\n\n"))
+        self.assert_accepts(self.analysis.replace(label + "：", label + "：\n\n"))
+        for blank in ("", label, label + "：无", label + "\n<!-- 取舍另议 -->"):
+            with self.subTest(blank=blank):
+                self.assert_rejects(re.sub(r"^\*\*PyPTO Pro 取舍\*\*：.*$", blank, self.analysis, flags=re.M),
+                                    rule="PRA-014", contains="取舍")
+
+    def test_research_waiver_requires_internal_contract_and_specific_reason(self):
+        blank = re.sub(r"^\| (CuTe DSL|cuTile|Triton|CANNBot-DSL) \|.*$", r"| \1 |  |  |  |",
+                       self.analysis, flags=re.M)
+        internal = blank.replace("`pl.load_tile`", "不涉及公开接口：仅补测现有加载边界")
+        self.assert_rejects(internal, rule="PRA-014")
+        waiver = "**PyPTO Pro 取舍**：免调研：按现有加载对齐约束验证边界"
+
+        def set_waiver(doc):
+            return re.sub(r"^\*\*PyPTO Pro 取舍\*\*：.*$", waiver, doc, flags=re.M)
+
+        self.assert_rejects(set_waiver(blank), rule="PRA-014", contains="不涉及公开接口")
+        valid = set_waiver(internal)
+        self.assert_accepts(valid, self.tests)
+        self.assert_rejects(valid.replace("按现有加载对齐约束验证边界", "具体原因"), rule="PRA-014")
+        self.assert_rejects(valid.replace("| Triton |  |  |  |", ""), rule="PRA-014", contains="Triton")
+        self.assert_rejects(edit_row(valid, "cuTile", {"结论": "未找到"}), rule="PRA-014", contains="cuTile")
 
     def test_contract_fields_cannot_be_replaced_by_comments(self):
         for field in ("一句话契约", "明确不做", "成功判据"):
@@ -632,8 +677,12 @@ class FeatureLinksTests(unittest.TestCase):
             for dst in entry["links"]:
                 self.assertIn(src, links_data[dst]["links"], f"Asymmetric edge: {src} -> {dst}")
 
+        dump_links = set(links_data["data_dump"]["links"])
+        self.assertTrue({"datatype", "dtype_bitwidth", "layout", "memory", "precision"} <= dump_links)
+        self.assertTrue({"arch", "launch", "graph_capture"} <= set(links_data["profiling"]["links"]))
+
     def test_detail_flag_and_new_nodes_work(self):
-        for query, expect in (("pl.mark_stamp", "debug_obs"), ("pl.struct", "aggregate_types"),
+        for query, expect in (("pl.mark_stamp", "profiling"), ("pl.struct", "aggregate_types"),
                               ("StructType", "aggregate_types"), ("local.alloc", "aggregate_types"),
                               ("ptr.load", "aggregate_types"), ("pl.array", "aggregate_types"),
                               ("为pl.array增加边界检查", "aggregate_types"),
@@ -727,6 +776,7 @@ class FeatureLinksTests(unittest.TestCase):
         self.assertNotEqual(pos, -1, "Embedded FEATURES JSON block not found in HTML guide")
         html_features, _ = json.JSONDecoder().raw_decode(html[pos + len(marker):])
         self.assertEqual(html_features, json_features)
+        self.assertCountEqual(re.findall(r'<tr data-feature="([^"]+)">', html), json_features.keys())
 
     def run_html_graph(self, html, queries):
         driver = r"""
@@ -904,6 +954,15 @@ process.stdout.write(JSON.stringify({queries: out, viewBox: byId.fgSvg.getAttrib
         html = self.links.HTML_PATH.read_text(encoding="utf-8")
         features = self.links.load_links()
         expected = {
+            "pl.dump_data": {"data_dump"},
+            "pl.mark_stamp": {"profiling"},
+            "pl.pto_assert": {"device_debug"},
+            "debug_obs": {"data_dump", "profiling", "device_debug"},
+            "pl.system.sync_src": {"explicit_sync"},
+            "pl.system.bar_all": {"explicit_sync"},
+            "pl.system.bar_fix": {"explicit_sync"},
+            "pl.system.wait_pre_task_end": {"explicit_sync"},
+            "pl.system.set_next_task_start": {"explicit_sync"},
             "pl.ssbuf_load": {"alignment", "aggregate_types"},
             "pl.ssbuf_store": {"alignment", "aggregate_types"},
             "aicpu": {"aicpu"},

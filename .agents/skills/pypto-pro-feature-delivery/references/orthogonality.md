@@ -4,7 +4,7 @@
 
 本文件是 PyPTO Pro 的**正交基线清单（`ORTH-01`~`ORTH-30`）**。分析单「特性正交」表必须逐行表态
 （`涉及` / `不涉及` / `待确认`），并按当前源码补充新机制。`scripts/feature_links.py` 沿双向图谱
-（`references/feature-links.json`，37 项特性，100% 覆盖 `ORTH-01`~`ORTH-30`）给出候选关联提醒，
+（`references/feature-links.json`，100% 覆盖 `ORTH-01`~`ORTH-30`）给出候选关联提醒，
 但不能替代回源码逐项核实。
 
 每行填法：直接回答**判定问题**，按**检查方法**核对仓内真实代码，把源码文件/函数、文档、commit 或实测填入「证据」列。
@@ -76,10 +76,12 @@
 - **判定问题**：编译期常量路径与运行期动态路径结果是否一致？静态分支裁剪是否合法？
 - **检查方法**：核对 `_expr_evaluator.py`、`_expression_parser.py` 与 `ir/_operators.py`；重点检查 `2^24` / `2^53` 附近整数是否提前转浮点、负数整除/取模方向（`PR !6100`）与常量除零拦截。
 
-### ORTH-07 auto-mutex
+### ORTH-07 auto-mutex 与手动同步
 
 - **判定问题**：`auto_mutex=True`（默认）时是否为新增访存、别名或地址包含子块正确分配 mutex ID 并插入同步？
 - **检查方法**：核对 `auto_mutex_id_manager.cpp`（`pass::AllocateMutexIds`，`kernel.py` 调用）与 `insert_sync.cpp`（`pass::InsertSync`，`jit.py` 调用），确认新增访存的读写集合、真实硬件 pipe（`PRO-CODEGEN-002`）、`auto_mutex=False` 禁传 `mutex_ids`（`PR !7178`）以及 `PipeType.S` 同步模式组合（`PR !6905`）。
+- **手动同步**。逐条对照 `pl.system.sync_src` 和 `sync_dst` 的有向 `(set_pipe, wait_pipe)` 与 `event_id`，沿分支、循环和提前退出核对配对。复用同一事件前，上一次等待应已消费对应信号。
+- **原子可见性**。普通标量访存与绕过 DCache 的 GM 原子操作访问同一地址时，检查 `dcci` 的位置。对 posted `atomic_store`，检查后续本核访存所需的 `dsb` 和跨核交接所需的同步。[原子操作约束](../../../../docs/zh/api/pro_api/SIMD-API/atomic/atomic_overview.md)
 
 ## 3. 数据、内存与聚合类型
 
@@ -148,7 +150,10 @@
 ### ORTH-25 调试与观测
 
 - **判定问题**：新接口或缓冲形态在 `printf` / `dump_data` / `mark_stamp` / `profiler` / `pmu_trace` / `debug_line_info`（`// line` 注释，JIT 默认开、离线二进制交付禁 `True`，`PR !8003`）下是否可观测且不破坏正常计算？
-- **证据源**：`ir/op/debug_ops.py`、`include/pypto_{dump,profiler,assert}.h`、`runtime/compiler_diagnostics.py`、`codegen/cce/code_emitter.cpp`。
+- **Data Dump**（`data_dump`）核对 GM Tensor 的 stride、NZ 的 C0、Tile 内存空间和运行时有效区。用独立参考解码 packed FP4 窗口，比较物理序和逻辑序的实际元素。
+- **Profiling**（`profiling`）核对设备打点的架构、执行域和 pipe。Host 侧用两个不同 shape 的启动先捕获再采集重放，逐任务检查算子名、核型、dtype 与 shape。
+- **设备打印与断言**（`device_debug`）核对标量格式串、布尔条件、源码位置，以及 printf 与 Data Dump 共用的打印 FIFO。
+- **证据源**：`ir/op/debug_ops.py`、`include/pypto_{dump,profiler,assert}.h`、`runtime/jit.py`、`runtime/compiler_diagnostics.py`、`codegen/cce/code_emitter.cpp`。
 
 ### ORTH-26 诊断契约
 

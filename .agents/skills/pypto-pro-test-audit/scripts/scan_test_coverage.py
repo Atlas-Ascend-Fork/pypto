@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+from collections import Counter
 import json
 from pathlib import Path
 import re
@@ -60,7 +61,7 @@ PATH_SIGNALS = [
     ("python/pypto_pro/language/_api.py", "MOD-01", ["diagnostics", "scope"]),
     ("python/pypto_pro/language/_vf_api.py", "MOD-10", ["simt_vf", "scope", "precision"]),
     ("python/pypto_pro/language/_simt_api.py", "MOD-10", ["simt_vf", "scope", "arch"]),
-    ("python/pypto_pro/language/_system_api.py", "MOD-01", ["auto_mutex", "scope"]),
+    ("python/pypto_pro/language/_system_api.py", "MOD-01", ["explicit_sync", "auto_mutex", "scope"]),
     ("python/pypto_pro/language/distribute.py", "MOD-01", ["dist", "alignment"]),
     ("python/pypto_pro/language/parser/_control_flow_parser.py", "MOD-02", ["control_flow", "cv_split"]),
     ("python/pypto_pro/language/parser/_struct_parser.py", "MOD-02", ["aggregate_types", "control_flow"]),
@@ -75,7 +76,8 @@ PATH_SIGNALS = [
     ("python/pypto_pro/ir/op/reg_ops.py", "MOD-10", ["simt_vf", "precision"]),
     ("python/pypto_pro/ir/op/simt_ops.py", "MOD-10", ["simt_vf", "arch", "atomics"]),
     ("python/pypto_pro/ir/op/atomic_ops.py", "MOD-02", ["atomics", "memory"]),
-    ("python/pypto_pro/ir/op/debug_ops.py", "MOD-02", ["debug_obs", "scope"]),
+    ("python/pypto_pro/ir/op/system_ops.py", "MOD-02", ["explicit_sync", "diagnostics"]),
+    ("python/pypto_pro/ir/op/debug_ops.py", "MOD-02", ["data_dump", "profiling", "device_debug", "scope"]),
     ("python/pypto_pro/ir/op/dist_ops.py", "MOD-02", ["dist", "alignment"]),
     ("python/pypto_pro/ir/op/", "MOD-02", ["diagnostics"]),
     ("python/pypto_pro/ir/_utils.py", "MOD-03", ["diagnostics", "datatype"]),
@@ -94,6 +96,9 @@ PATH_SIGNALS = [
     ("python/pypto_pro/runtime/compile_config.py", "MOD-06", ["arch", "aot"]),
     ("python/pypto_pro/runtime/kernel.py", "MOD-01", ["jit", "auto_mutex"]),
     ("python/pypto_pro/runtime/jit.py", "MOD-07", ["jit", "launch", "cv_split"]),
+    ("python/pypto_pro/include/pypto_dump.h", "MOD-06", ["data_dump", "codegen"]),
+    ("python/pypto_pro/include/pypto_profiler.h", "MOD-06", ["profiling", "launch"]),
+    ("python/pypto_pro/include/pypto_assert.h", "MOD-06", ["device_debug", "codegen", "launch"]),
     ("python/pypto_pro/include/", "MOD-06", ["codegen", "launch"]),
     ("python/pypto_pro/_errors.py", "MOD-01", ["diagnostics"]),
     ("python/src/bindings/", "MOD-03", ["io_text", "codegen"]),
@@ -129,7 +134,11 @@ DIFF_SYMBOL_FEATURES = [
     (r"\btiling_key\b|\bTilingKeyField\b", "tilingkey"),
     (r"\bGetFieldDescriptors\b|\bAnyCastFromIR\b|\bTextLoadProgram\b", "io_text"),
     (r"\bpl\.array\b|\bpl\.struct\b|\bmake_tuple\b|\bdebugInfo_\b", "aggregate_types"),
-    (r"\bmark_stamp\b|\bdump_data\b|\bprofiler\b", "debug_obs"),
+    (r"\b(?:mark_stamp|pmu_trace|profiler|msprof)\b", "profiling"),
+    (r"\b(?:dump_data|dump_tensor|dump_tile|logical_order|enable_debug_print)\b", "data_dump"),
+    (r"\b(?:pl\.(?:printf|trap)|pto_assert|debug\.(?:printf|assert|trap)|enable_debug_print)\b", "device_debug"),
+    (r"\b(?:sync_src|sync_dst|sync_all|set_cross_core|wait_cross_core|mutex_lock|mutex_unlock|"
+     r"bar_(?:all|fix|m|mte[123])|wait_pre_task_end|set_next_task_start|dsb|dcci)\b", "explicit_sync"),
     (r"\batomic_add\b|\batomic_cas\b|\bblock\.atomic_", "atomics"),
     (r"\bsanitizer\b|\bsanitizer_layout\b", "sanitizer"),
     (r"\bauto_pipeline\b|\bPipelineConfig\b|\btransform_pipeline\b", "pipeline"),
@@ -823,6 +832,12 @@ def run_audit(repo_root, args):
     )
     hop1_blind_spots = []
     if buckets["prod"] and seed_features:
+        # Count features, not spellings within one feature (e.g. profiling and Profiling).
+        aliases = {
+            key: {alias.lower() for alias in meta.get("aliases", []) if len(alias) >= 3}
+            for key, meta in features_meta.items()
+        }
+        owners = Counter(alias for key, names in aliases.items() for alias in names | {key.lower()})
         hop1 = set()
         for seed in seed_features:
             for nb in adj.get(seed, set()):
@@ -830,7 +845,7 @@ def run_audit(repo_root, args):
                     hop1.add(nb)
         for nb in sorted(hop1):
             meta = features_meta[nb]
-            tokens = [nb.lower()] + [a.lower() for a in meta.get("aliases", []) if len(a) >= 3]
+            tokens = {nb.lower()} | {alias for alias in aliases[nb] if owners[alias] == 1}
             mentioned = any(tok in all_test_corpus for tok in tokens)
             hop1_blind_spots.append({
                 "feature": nb,

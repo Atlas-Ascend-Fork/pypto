@@ -15,7 +15,7 @@ description: 扫描并审计 PyPTO Pro 改动对应的 UT/ST 与 C++ 测试是�
 | [references/audit-rubric.md](references/audit-rubric.md) | 8 大审计维度、12 条规则（`PTA-001`~`PTA-012`）判据及 UT / ST 前冒烟 / 后冒烟分层标准 | 第 2 阶段语义补审前读取 |
 | [references/anti-patterns.md](references/anti-patterns.md) | PyPTO Pro 测试伪通过与反模式正反例对照（子串断言、`equal_nan` 遮蔽、无合法对照等） | 第 2 阶段检出反模式或编写整改建议时读取 |
 | [templates/audit-report.md](templates/audit-report.md) | 结构化审计报告模板 | 第 3 阶段产出报告前读取 |
-| [../pypto-pro-feature-delivery/references/feature-links.json](../pypto-pro-feature-delivery/references/feature-links.json) | 37 项 PyPTO Pro 特性双向耦合图谱与交叉测试重点 | 第 1 阶段由扫描脚本自动读取，第 2 阶段按需复核 |
+| [../pypto-pro-feature-delivery/references/feature-links.json](../pypto-pro-feature-delivery/references/feature-links.json) | PyPTO Pro 特性双向耦合图谱与交叉测试重点 | 第 1 阶段由扫描脚本自动读取，第 2 阶段按需复核 |
 
 ## 审计输入与默认模式
 

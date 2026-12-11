@@ -68,6 +68,62 @@ class ScanTestCoverageTests(unittest.TestCase):
         self.assertEqual(res.returncode, 2)
         self.assertIn("未检测到", res.stderr)
 
+    def test_debug_and_sync_paths_seed_distinct_features(self):
+        tracked = {"explicit_sync", "data_dump", "profiling", "device_debug"}
+        paths = {
+            "language/_system_api.py": {"explicit_sync"},
+            "ir/op/system_ops.py": {"explicit_sync"},
+            "ir/op/debug_ops.py": {"data_dump", "profiling", "device_debug"},
+            "include/pypto_assert.h": {"device_debug"},
+            "include/pypto_dump.h": {"data_dump"},
+            "include/pypto_profiler.h": {"profiling"},
+        }
+        for path, expected in paths.items():
+            with self.subTest(path=path):
+                path = "python/pypto_pro/" + path
+                write_rel(self.repo, path, "\n")
+                _, report = self.run_scan(["--files", path])
+                self.assertEqual(tracked.intersection(report["seed_features"]), expected)
+
+    def test_debug_and_sync_symbols_seed_features_outside_specialized_paths(self):
+        signals = {
+            "explicit_sync": ("sync_src", "sync_dst", "set_cross_core", "wait_cross_core", "dsb", "dcci",
+                              "sync_all", "mutex_lock", "mutex_unlock", "wait_pre_task_end", "set_next_task_start",
+                              "bar_all", "bar_fix", "bar_m", "bar_mte1", "bar_mte2", "bar_mte3"),
+            "device_debug": ("pl.printf", "debug.printf", "pto_assert", "debug.assert", "pl.trap", "debug.trap"),
+            "profiling": ("pl.mark_stamp",),
+            "data_dump": ("pl.dump_data",),
+        }
+        path = "python/pypto_pro/runtime/jit.py"
+        cases = [(symbol, {feature}) for feature, symbols in signals.items() for symbol in symbols]
+        cases.extend([("enable_debug_print", {"device_debug", "data_dump"}), ("bar_missing", set())])
+        for symbol, expected in cases:
+            with self.subTest(symbol=symbol):
+                write_rel(self.repo, path, f'op = "{symbol}"\n')
+                _, report = self.run_scan()
+                self.assertEqual(signals.keys() & set(report["seed_features"]), expected)
+
+    def test_shared_aliases_do_not_establish_cross_feature_coverage(self):
+        prod = "framework/src/interface/pypto_pro/backend/backend_cce_ops.cpp"
+        ut = "python/tests/ut/pypto_pro/ir/test_observe.py"
+        write_rel(self.repo, prod, "// adjust lowering\n")
+        tracked = {"data_dump", "profiling", "device_debug"}
+        for operation, covered in (
+            ("", set()),
+            ("pl.printf('ok')", {"device_debug"}),
+            ("emit('debug.trap')", {"device_debug"}),
+            ("pl.dump_data(t)", {"data_dump"}),
+            ("pl.mark_stamp(1)", {"profiling"}),
+        ):
+            with self.subTest(operation=operation):
+                write_rel(self.repo, ut, "from pypto_pro.ir.op import debug_ops\n"
+                          "def test_observe():\n    enable_debug_print = True\n"
+                          f"    {operation}\n    assert enable_debug_print\n")
+                _, report = self.run_scan()
+                hop1 = {row["feature"]: row["covered_in_diff_tests"] for row in report["hop1_cross_features"]}
+                self.assertEqual({key: hop1[key] for key in tracked}, {key: key in covered for key in tracked})
+                self.assertIn("PTA-008", {f["rule_id"] for f in report["findings"]})
+
     def test_prod_change_without_tests_triggers_pta001_and_pta002(self):
         write_rel(
             self.repo,
