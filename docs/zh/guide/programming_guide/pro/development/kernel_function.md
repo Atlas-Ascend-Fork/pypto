@@ -194,9 +194,11 @@ stream.synchronize()
 
 直接调用`kernel(args...)`时，运行时根据当前Stream的核资源限制和该Kernel每个Block所需的核数，自动使用可启动的最大逻辑Block数。混合Kernel的每个Block都需要满足Cube和Vector两侧的核数要求。
 
-通过方括号显式指定`block_dim`时，必须传入正整数。请求值在所用Stream的可用上限内时，按指定的逻辑Block数启动。超过上限时，启动报错。Kernel内可通过[pypto_pro.language.get_block_num()](../../../../api/pro_api/SIMD-API/system_variables/get_block_num.md)获取实际启动的逻辑Block数，并据此划分任务。
+通过方括号显式指定的`block_dim`必须为正整数。未参与SuperKernel融合的Kernel通过JIT独立启动时，请求值在所用Stream的可用上限内则按指定的逻辑Block数启动，超过上限则报错。
 
-以下示例假设所述核数均在当前可用范围内。
+Kernel参与SuperKernel融合并通过`CAP_16_BLOCKDIM_SCALE_UP`扩核时，实际启动的逻辑Block数可能大于子核函数原先配置的`block_dim`，详见[核数按容器扩展](advanced_programming/superkernel.md#核数按容器扩展)。Kernel内应使用[pypto_pro.language.get_block_num()](../../../../api/pro_api/SIMD-API/system_variables/get_block_num.md)获取实际启动的逻辑Block数，并据此划分任务。
+
+以下示例假设Kernel未参与SuperKernel融合，且请求的核数均在当前可用范围内。
 
 | Kernel类型             | block_dim的含义                                                                                                                                                                                                                                                                                                                                                                                                  |
 | ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

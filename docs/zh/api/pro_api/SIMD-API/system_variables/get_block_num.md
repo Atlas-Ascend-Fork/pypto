@@ -33,7 +33,7 @@ pypto_pro.language.get_block_num() -> int
 ## 返回值说明
 
 返回DT_INT64类型的标量值，表示实际启动的逻辑Block数，可用于Kernel内的整数计算和数据索引。
-直接调用`kernel(...)`时，运行时按当前Stream可用的最大逻辑Block数启动。显式指定`block_dim`时，启动成功后本接口返回指定值。请求值超过所用Stream的可用上限时，启动报错。
+Kernel启动配置和核数限制参见[blockDim的含义与设置](../../../../guide/programming_guide/pro/development/kernel_function.md#blockdim的含义与设置)。
 按逻辑Block切分数据时，以本接口返回值作为循环步长。
 
 仅启动Cube（AIC）或仅启动Vector（AIV）时，该值等于执行域逻辑核数。
