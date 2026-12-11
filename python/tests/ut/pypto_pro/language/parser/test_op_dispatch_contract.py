@@ -256,7 +256,7 @@ def runtime(monkeypatch):
             raise AssertionError("DSL declaration must not be executed")
         declaration.bind_declared = inspect.signature(function).bind
         owner, _, short = name.rpartition(".")
-        setattr({"simt": simt, "vf": vf}.get(owner, api), short, declaration)
+        setattr({"dist": distribute, "simt": simt, "vf": vf}.get(owner, api), short, declaration)
 
     # Reuse the real frontend helpers without importing the native runtime.
     helper_names = {
@@ -363,6 +363,9 @@ def runtime(monkeypatch):
                 raise AssertionError("atomic reference must not emit a scalar load")
             raise AssertionError(ast.dump(node))
 
+        def _transfer_tile_group_metadata(self, target, *sources):
+            pass
+
         def _make_scalar_constant(self, value, dtype, span):
             return _make_constant(value, dtype, span)
 
@@ -393,22 +396,24 @@ def runtime(monkeypatch):
         # A cached module may still refer to the native IR classes from earlier tests.
         return load(name, "ir/op/simt_ops.py")
 
-    def load_functions(relative, names, **extra):
+    def load_functions(relative, names, *, keep_decorators=False, **extra):
         """Run production helpers whose containing module requires the native IR."""
         tree = ast.parse((_SOURCE / relative).read_text(encoding="utf-8"))
         functions = [node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef) and node.name in names]
         assert {node.name for node in functions} == set(names)
-        for node in functions:
-            node.decorator_list = []
-        module_tree = ast.Module(body=[
-            ast.ImportFrom(module="__future__", names=[ast.alias(name="annotations")], level=0), *functions,
-        ], type_ignores=[])
+        if not keep_decorators:
+            for node in functions:
+                node.decorator_list = []
+        future_imports = [
+            node for node in tree.body if isinstance(node, ast.ImportFrom) and node.module == "__future__"
+        ]
+        module_tree = ast.Module(body=[*future_imports, *functions], type_ignores=[])
         function_globals = {
             "ast": ast, "ir": ir, "_ir_core": ir,
             **{name: value for name, value in vars(utils).items() if not name.startswith("__")},
             **errors.__dict__, **extra,
         }
-        exec(compile(ast.fix_missing_locations(module_tree), relative, "exec"), function_globals)
+        exec(compile(ast.fix_missing_locations(module_tree), relative, "exec", dont_inherit=True), function_globals)
         return types.SimpleNamespace(**{name: function_globals[name] for name in names})
 
     tuple_helpers = load_functions(
@@ -421,6 +426,120 @@ def runtime(monkeypatch):
         registry=registry, Parser=Parser, errors=errors, ir=ir, utils=utils,
         declare=declare, ambient=ambient, load=load, simt_module=simt_module, load_functions=load_functions,
     )
+
+
+@pytest.fixture
+def channel_parser(runtime, monkeypatch):
+    api = runtime.load_functions("language/distribute.py", ("channel",), Window=runtime.ir.WindowType, Channel=object)
+    runtime.declare("dist.channel", api.channel)
+    monkeypatch.setattr(sys.modules["pypto_pro.language.distribute"], "CHANNEL_UB_BYTES", 256, raising=False)
+    monkeypatch.setattr(runtime.ir, "Var", type("Var", (_Expr,), {}), raising=False)
+    monkeypatch.setattr(
+        runtime.ir, "create_op_call", lambda name, operands, attrs, span: (name, operands, attrs), raising=False,
+    )
+    runtime.load_functions(
+        "ir/op/dist_ops.py", ("_build_channel", "_window_param"),
+        keep_decorators=True, op_impl=runtime.registry.op_impl,
+        __package__="pypto_pro.ir.op",
+        _ChannelCreate=lambda window, addr, call: (window, addr, call),
+        _normalize_expr=lambda value, span: _ConstInt(value, span=span),
+    )
+
+    def make_parser(arguments):
+        window = runtime.ir.Var(runtime.ir.WindowType())
+        scalar = runtime.ir.Var(_ScalarType(_DType.INT64))
+        parser = runtime.Parser(f"pld.channel({arguments})", {"win": window, "rank": scalar})
+        parser._current_func_type = "block"
+        parser.max_vec_tile_end = 0
+        return parser
+
+    return make_parser
+
+
+@pytest.mark.parametrize("arguments,expected_peer", [
+    ("win, 64", -1),
+    ("win, 64, peer=0", 0),
+    ("win, 64, peer=1", 1),
+    ("win, 64, peer=rank", "rank"),
+])
+def test_channel_builder_uses_parsed_operands(channel_parser, arguments, expected_peer):
+    parser = channel_parser(arguments)
+    window, addr, (name, operands, attrs) = parser.parse_op_call(parser.call)
+    assert window is operands[0] is parser.values["win"]
+    assert name == "dist.channel" and addr == 64 and attrs == {"ub_addr": 64}
+    assert parser.max_vec_tile_end == 320
+    if expected_peer == "rank":
+        assert operands[1] is parser.values["rank"]
+    else:
+        assert operands[1].value == expected_peer
+
+
+@pytest.mark.parametrize("arguments,error,diagnostic", [
+    ("win, rank", "InvalidType", "buffer must be a compile-time integer"),
+    ("win, -64", "InvalidVal", "buffer must be at least 0"),
+    ("win, 65", "InvalidVal", "64-byte aligned"),
+    ("win, 64, peer=-1", "InvalidVal", "peer must be at least 0, got -1"),
+    ("win, 64, peer=None", "InvalidType", "peer must be an integer"),
+    ("win, 64, 1", "InvalidArgument", "too many positional arguments"),
+])
+def test_channel_builder_rejects_invalid_operands(runtime, channel_parser, arguments, error, diagnostic):
+    parser = channel_parser(arguments)
+    with pytest.raises(getattr(runtime.errors, error), match=diagnostic):
+        parser.parse_op_call(parser.call)
+    assert parser.max_vec_tile_end == 0
+
+
+@pytest.fixture
+def buffer_channel_parser(runtime, monkeypatch):
+    class Channel:
+        def __init__(self, token):
+            self.token = token
+
+    api = runtime.load_functions("language/distribute.py", ("buffer_channel",), Channel=Channel, BufferChannel=object)
+    runtime.declare("dist.buffer_channel", api.buffer_channel)
+    monkeypatch.setattr(
+        runtime.ir, "create_op_call", lambda name, operands, attrs, span: (name, operands, attrs), raising=False,
+    )
+    runtime.load_functions(
+        "ir/op/dist_ops.py", ("_build_buffer_channel",), keep_decorators=True,
+        op_impl=runtime.registry.op_impl, _BufferChannelCreate=lambda *parts: parts,
+    )
+
+    def make_parser(arguments):
+        parser = runtime.Parser(f"pld.buffer_channel({arguments})", {
+            "ch": Channel(_ConstInt(1)), "win": _Expr(runtime.ir.WindowType()),
+            "n": _Expr(_ScalarType(_DType.INT64)),
+        })
+        parser._current_func_type = "block"
+        parser.max_vec_tile_end = 256
+        return parser
+
+    return make_parser
+
+
+def test_buffer_channel_builder_uses_the_existing_channel_token(buffer_channel_parser):
+    parser = buffer_channel_parser("ch, 512, 128")
+    ch, addr, size, call = parser.parse_op_call(parser.call)
+    assert ch is parser.values["ch"]
+    assert (addr, size) == (512, 128)
+    assert call == ("dist.buffer_channel", [ch.token], {"buf_addr": 512, "buf_bytes": 128})
+    assert parser.max_vec_tile_end == 640
+
+
+@pytest.mark.parametrize("arguments,error,diagnostic", [
+    ("win, 512, 128", "InvalidType", "ch expects Channel"),
+    ("ch, n, 128", "InvalidType", "buf_addr must be a compile-time integer"),
+    ("ch, 512, n", "InvalidType", "buf_bytes must be a compile-time integer"),
+    ("ch, -64, 128", "InvalidVal", "buf_addr must be at least 0"),
+    ("ch, 544, 128", "InvalidVal", "buf_addr must be a 64-byte aligned address"),
+    ("ch, 512, 64", "InvalidVal", "buf_bytes must be at least 128"),
+    ("ch, 512, 129", "InvalidVal", "buf_bytes must be a 64-byte multiple"),
+])
+def test_buffer_channel_dispatch_rejects_invalid_inputs(runtime, buffer_channel_parser, arguments, error, diagnostic):
+    parser = buffer_channel_parser(arguments)
+    with pytest.raises(getattr(runtime.errors, error), match=diagnostic):
+        parser.parse_op_call(parser.call)
+    assert parser.max_vec_tile_end == 256
 
 
 @pytest.mark.parametrize("namespace,method", [
@@ -1397,34 +1516,97 @@ def test_production_simt_scalar_diagnostic_uses_the_declaration(runtime, source,
     assert error.value.span.begin_column == 1
 
 
-@pytest.mark.parametrize("shape", ["[1, 32]", "(1, 32)"])
-def test_tile_type_legacy_parser_parses_dimensions_without_a_tuple_anchor(runtime, shape):
-    helpers = runtime.load_functions(
-        "ir/op/tile_ops.py", ("_parse_tile_type", "_descriptor_integer"),
-        TileType=lambda **kwargs: kwargs,
+@pytest.fixture
+def descriptor_registrations(runtime):
+    api = runtime.load_functions(
+        "language/_api.py", ("TileType", "Img2ColConfig"), MemorySpace=runtime.ir.MemorySpace,
     )
-    runtime.registry.op_impl_ast("TileType")(helpers._parse_tile_type)
+    runtime.declare("TileType", api.TileType)
+    runtime.declare("Img2ColConfig", api.Img2ColConfig)
+    runtime.load_functions(
+        "ir/op/tile_ops.py", ("_build_tile_type",),
+        keep_decorators=True, op_impl=runtime.registry.op_impl, MemorySpace=runtime.ir.MemorySpace,
+        TileType=dict, TilePad=enum.Enum("TilePad", ["Null"]),
+    )
+    runtime.load_functions(
+        "ir/op/memory_ops.py", ("_build_img2col_config",),
+        keep_decorators=True, op_impl=runtime.registry.op_impl, Img2ColConfig=dict,
+    )
+
+
+@pytest.mark.parametrize("shape", ["[1, 32]", "(1, 32)", "dims"])
+def test_tile_type_reads_constant_dimensions(runtime, descriptor_registrations, shape):
     source = f"pl.TileType(shape={shape}, valid_shape=[1, 16], dtype=dtype)"
-    parser = runtime.Parser(source, {"dtype": _DType.INT32})
+    dims = _MakeTuple([_ConstInt(1), _ConstInt(32)], _Span())
+    parser = runtime.Parser(source, {"dtype": _DType.INT32, "dims": dims})
     result = parser.run("TileType")
     assert result["shape"] == [1, 32] and result["valid_shape"] == [1, 16]
     assert result["dtype"] == _DType.INT32
-    assert parser.evaluated == ["1", "32", "1", "16", "dtype"]
+    assert [entry[0] for entry in parser.recorded] == ["TileType"]
 
 
-def test_tile_type_runtime_shape_dimension_keeps_its_diagnostic(runtime):
-    helpers = runtime.load_functions(
-        "ir/op/tile_ops.py", ("_parse_tile_type", "_descriptor_integer"),
-        TileType=lambda **kwargs: kwargs,
-    )
-    runtime.registry.op_impl_ast("TileType")(helpers._parse_tile_type)
-    source = "pl.TileType(shape=[1, n], dtype=dtype)"
-    column = source.index("n]") + 1
-    value = _Expr(_ScalarType(_DType.INT64), _Span(begin_column=column, end_column=column))
-    parser = runtime.Parser(source, {"n": value, "dtype": _DType.INT32})
-    with pytest.raises(runtime.errors.InvalidType, match="must be a compile-time integer") as error:
+@pytest.mark.parametrize(("arguments", "expected"), [
+    ("", {}),
+    (", pad=None, compact=None", {"compact": None}),
+    (", pad=0", {"pad": 0}),
+    (", compact=0", {"compact": 0}),
+])
+def test_tile_type_forwards_pad_and_compact(runtime, descriptor_registrations, arguments, expected):
+    parser = runtime.Parser(f"pl.TileType(shape=[1, 32], dtype=dtype{arguments})", {"dtype": _DType.INT32})
+    result = parser.run("TileType")
+    assert {key: result[key] for key in ("pad", "compact") if key in result} == expected
+
+
+@pytest.mark.parametrize("parameter", ["shape", "valid_shape"])
+def test_tile_type_runtime_shape_dimension_keeps_its_diagnostic(runtime, descriptor_registrations, parameter):
+    shape = "[1, n]" if parameter == "shape" else "[1, 32]"
+    valid_shape = "[1, n]" if parameter == "valid_shape" else "None"
+    source = f"pl.TileType(shape={shape}, valid_shape={valid_shape}, dtype=dtype)"
+    parser = runtime.Parser(source, {"n": _Expr(_ScalarType(_DType.INT64)), "dtype": _DType.INT32})
+    with pytest.raises(runtime.errors.InvalidType, match=rf"{parameter}\[1\].*compile-time integer") as error:
         parser.run("TileType")
     assert error.value.span.begin_column == 1
+    assert "pl.set_validshape()" in error.value.hint
+
+
+@pytest.mark.parametrize(("argument", "expected_pad_value"), [("", None), (", pad_value=2", 2)])
+def test_img2col_config_preserves_runtime_padding(runtime, descriptor_registrations, argument, expected_pad_value):
+    source = f"pl.Img2ColConfig(kernel=[3, 2], stride=(1, 2), dilation=[1, 1], padding=[0, n, 0, 1]{argument})"
+    n = _Expr(_ScalarType(_DType.INT64))
+    parser = runtime.Parser(source, {"n": n})
+    result = parser.run("Img2ColConfig")
+    assert result["kernel"] == [3, 2] and result["stride"] == [1, 2] and result["dilation"] == [1, 1]
+    assert result["padding"][1] is n
+    if expected_pad_value is None:
+        assert "pad_value" not in result
+    else:
+        assert result["pad_value"] == expected_pad_value
+    assert [entry[0] for entry in parser.recorded] == ["Img2ColConfig"]
+
+
+def test_img2col_config_rejects_runtime_geometry(runtime, descriptor_registrations):
+    source = "pl.Img2ColConfig(kernel=[n, 3], stride=[1, 1], dilation=[1, 1], padding=[0, 0, 0, 0])"
+    parser = runtime.Parser(source, {"n": _Expr(_ScalarType(_DType.INT64))})
+    with pytest.raises(runtime.errors.InvalidType, match=r"kernel\[0\].*compile-time integer") as error:
+        parser.run("Img2ColConfig")
+    assert "padding accepts compile-time constants or runtime integer scalars" in error.value.hint
+
+
+def test_img2col_config_runs_declaration_checks(runtime, descriptor_registrations):
+    parser = runtime.Parser("pl.Img2ColConfig(kernel=[undefined, 2], stride=[1, 1], dilation=[1, 1])")
+    with pytest.raises(runtime.errors.InvalidArgument, match="padding"):
+        parser.run("Img2ColConfig")
+    assert parser.evaluated == []
+
+    parser = runtime.Parser("pl.Img2ColConfig(kernel=3, stride=[1, 1], dilation=[1, 1], padding=[0, 0, 0, 0])")
+    with pytest.raises(runtime.errors.InvalidType, match="kernel expects Shape"):
+        parser.run("Img2ColConfig")
+
+    parser = runtime.Parser(
+        "pl.Img2ColConfig(kernel=[3, 2], stride=[1, 1], dilation=[1, 1], padding=[0, 0, 0, 0], pad_value=None)"
+    )
+    with pytest.raises(runtime.errors.InvalidType, match="pad_value expects int"):
+        parser.run("Img2ColConfig")
 
 
 def test_legacy_adds_still_reaches_native_ir_validation(runtime):

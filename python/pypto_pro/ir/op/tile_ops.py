@@ -11,7 +11,6 @@
 
 from __future__ import annotations
 
-import ast
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any, Optional
@@ -30,7 +29,6 @@ from pypto.pypto_impl.ir import (
 from pypto.pypto_impl.ir import TileType as _IRTileType  # IR-level TileType (C++ binding);
 from pypto_pro.ir._utils import (
     _const_int_value,
-    _const_scalar_value,
     _is_int,
     _is_none,
     _span,
@@ -59,7 +57,7 @@ from ..._errors import (
 
 # NOTE: a DSL-descriptor dataclass named ``TileType`` is defined later in this
 # module and shadows this import, so use ``_IRTileType`` for isinstance checks.
-from ._op_registry import op_impl, op_impl_ast
+from ._op_registry import op_impl
 
 
 def _validate_validshape_bounds(tile: Expr, valid_shape: Sequence[Expr]) -> None:
@@ -870,8 +868,10 @@ def make_mutex_tile_expr(
                 "Use a static positive shape in pl.TileType.",
                 span=span,
             ) from exc
-    addr = _descriptor_integer(addr, "make_mutex_tile_expr addr")
-    size = _descriptor_integer(size, "make_mutex_tile_expr size")
+    if not _is_int(addr):
+        addr = require_const_int(addr, subject="make_mutex_tile_expr addr")
+    if not _is_int(size):
+        size = require_const_int(size, subject="make_mutex_tile_expr size")
     _validate_tile_addr_alignment(addr, target_memory, span)
     _validate_tile_addr_capacity(addr, size, target_memory, span)
     global mem_id
@@ -887,48 +887,34 @@ def make_mutex_tile_expr(
 # ---------------------------------------------------------------------------
 
 
-# Keep AST registration: parse shape dimensions without materializing the outer
-# list/tuple as runtime IR, which would introduce unnecessary tuple anchors.
-def _descriptor_integer(value, subject: str) -> int:
-    """Decode a constant in the legacy descriptor parser, which owns Python values."""
-    constant = _const_scalar_value(value)
-    if not _is_int(constant):
-        raise InvalidType(f"{subject} must be a compile-time integer constant")
-    return constant
+@op_impl("TileType")
+def _build_tile_type(
+    self, *, shape: Expr, dtype: DataType, target_memory: MemorySpace = MemorySpace.Vec,
+    valid_shape: Expr | None = None, layout: Layout | None = None, fractal: Expr | None = None,
+    pad: TilePad | Expr | None = None, compact: Expr | None = None, span: Span,
+) -> TileType:
+    try:
+        shape = require_const_int_list(shape, subject="shape")
+        valid_shape = None if _is_none(valid_shape) else require_const_int_list(valid_shape, subject="valid_shape")
+    except InvalidType as error:
+        error.hint = (
+            "TileType shape/valid_shape must contain compile-time constants; "
+            "use pl.set_validshape() for a runtime valid shape."
+        )
+        raise
 
-
-@op_impl_ast("TileType")
-def _parse_tile_type(self, call: ast.Call):
     kwargs = {}
-    for keyword in call.keywords:
-        node = keyword.value
-        if keyword.arg in ("shape", "valid_shape") and isinstance(node, (ast.List, ast.Tuple)):
-            kwargs[keyword.arg] = [self.parse_expression(element) for element in node.elts]
-        else:
-            kwargs[keyword.arg] = self.parse_expression(node)
-    self._check_declared_types("TileType", [], kwargs)
-    for key, value in kwargs.items():
-        if _is_none(value):
-            kwargs[key] = None
-        elif key in ("shape", "valid_shape"):
-            elements = getattr(value, "elements", value)
-            try:
-                if not isinstance(elements, (list, tuple)):
-                    raise InvalidType(f"{key} must be a list or tuple")
-                dimensions = []
-                for index, element in enumerate(elements):
-                    dimensions.append(_descriptor_integer(element, f"{key}[{index}]"))
-                kwargs[key] = dimensions
-            except InvalidType as error:
-                error.hint = (
-                    "TileType shape/valid_shape must contain compile-time constants; "
-                    "use pl.set_validshape() for a runtime valid shape."
-                )
-                raise
-        elif key in ("fractal", "compact", "pad"):
-            if key != "pad" or not isinstance(value, TilePad):
-                kwargs[key] = _descriptor_integer(value, key)
-    return TileType(**kwargs)
+    if not _is_none(pad):
+        kwargs["pad"] = pad if isinstance(pad, TilePad) else require_const_int(pad, subject="pad")
+    # An omitted compact uses TileType's default; an explicit DSL None is an IR expression.
+    if compact is not None:
+        kwargs["compact"] = None if _is_none(compact) else require_const_int(compact, subject="compact")
+    return TileType(
+        shape=shape, dtype=dtype, target_memory=target_memory, valid_shape=valid_shape,
+        layout=None if _is_none(layout) else layout,
+        fractal=None if _is_none(fractal) else require_const_int(fractal, subject="fractal"),
+        **kwargs,
+    )
 
 
 @op_impl("make_tile")

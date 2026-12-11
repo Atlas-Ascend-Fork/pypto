@@ -59,6 +59,8 @@ __aicore__ inline void vf_kernel_impl_vector()
 // line 0
 {
 
+// line 49 "<tests>/test_debug_line_info.py"
+    int64_t _tuple_anchor_0_0[] = {static_cast<int64_t>(1), static_cast<int64_t>(64)};
 // line 50 "<tests>/test_debug_line_info.py"
     using src_0_Type = SyncedTile<Tile<TileType::Vec, float, 1, 64, BLayout::RowMajor, -1, -1, SLayout::NoneBox, 512, PadValue::Null, CompactMode::Normal>, 0>;
 // line 50 "<tests>/test_debug_line_info.py"

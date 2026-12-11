@@ -107,7 +107,13 @@ def test_compact_propagated_by_parser(compact, expected):
         func_program, _ = func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
         func = func_program.get_function(func.__name__)
 
-    stmt = func.body.stmts[0] if hasattr(func.body, "stmts") else func.body
-    tile_type = stmt.targets[0].type
+    body = func.body
+    (tile_type,) = (
+        target.type
+        for stmt in getattr(body, "stmts", (body,))
+        if isinstance(stmt, _ir.AssignStmt)
+        for target in stmt.targets
+        if target.name.removesuffix("_0") == "tile_a"
+    )
     assert isinstance(tile_type.hardware_info, _ir.HardwareInfo)
     assert tile_type.hardware_info.compact == expected

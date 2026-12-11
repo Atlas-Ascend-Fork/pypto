@@ -537,7 +537,7 @@ def channel(win: Window, buffer: int, /, *, peer: int | None = None) -> Channel:
 
 
 @_api_decl
-def buffer_channel(ch: Channel, buf_addr: int, buf_bytes: int, /) -> BufferChannel:
+def buffer_channel(ch: "Channel", buf_addr: int, buf_bytes: int, /) -> BufferChannel:
     """Bind a caller-reserved UB staging buffer to an opened channel (device-only).
 
     Must be the RHS of a simple assignment, outside control flow — the C++ object

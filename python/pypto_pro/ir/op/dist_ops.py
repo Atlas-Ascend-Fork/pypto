@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import ast
+from typing import TYPE_CHECKING
 
 from pypto.pypto_impl import ir as _ir_core
 from pypto.pypto_impl.ir import Call, Expr, Span
@@ -25,8 +26,12 @@ from .._utils import (
     require_const_bool,
     require_const_int,
     require_enum,
+    require_int,
 )
-from ._op_registry import op_impl, op_impl_ast
+from ._op_registry import op_impl
+
+if TYPE_CHECKING:
+    from ...language.distribute import Channel
 
 # kwargs cross the binding as C++ int (32-bit); timeouts are device cycles.
 _MAX_TIMEOUT_CYCLES = (1 << 31) - 1
@@ -360,94 +365,54 @@ def _urma_append_option(value, api):
     return _urma_option_bits(value, api) & ~_URMA_OPTION_CQE
 
 
-@op_impl_ast("dist.channel")
-def _parse_channel(parser, call):
-    """``ch = pld.channel(win, buffer[, peer])`` -> assignment-time handle.
-
-    Without ``peer`` the device constructor receives ``-1`` (the calling AIV's own jetty,
-    legal only on a shared window)."""
+@op_impl("dist.channel")
+def _build_channel(
+    self, win: Expr, buffer: Expr, /, *, peer: Expr | None = None, span: Span,
+) -> _ChannelCreate:
+    """Build a channel handle for the assignment parser to bind."""
     from ...language.distribute import CHANNEL_UB_BYTES
 
-    span = parser.span_tracker.get_span(call)
-    if len(call.args) != 2:
-        raise InvalidArgument(
-            f"pld.channel requires (win, buffer), got {len(call.args)} arguments",
-        )
+    window = _window_param(win, "pld.channel", "win")
+    ub_addr = require_const_int(buffer, subject="pld.channel buffer", lower_bound=0)
+    if ub_addr % 64:
+        raise InvalidVal(f"pld.channel buffer must be a 64-byte aligned address, got {ub_addr}")
 
-    window = _window_param(parser.parse_expression(call.args[0]), "pld.channel", "win")
-    ub_addr = _require_const_int(parser, call.args[1], "pld.channel", "buffer")
-    if ub_addr < 0 or ub_addr % 64:
-        raise InvalidVal(
-            f"pld.channel buffer must be a non-negative 64-byte aligned address of at least "
-            f"{CHANNEL_UB_BYTES} bytes, got {ub_addr}",
-        )
+    if peer is None:
+        # An omitted peer selects the shared window's per-AIV jetty.
+        peer = _normalize_expr(-1, span)
+    else:
+        try:
+            require_int(peer, subject="pld.channel peer", lower_bound=0)
+        except InvalidVal as error:
+            error.hint = "Omit 'peer' for the shared (per-AIV jetty) form."
+            raise
 
-    peer = None
-    for kw in call.keywords:  # at most one entry: the declared-param gate rejected the rest
-        peer = _parse_int_operand(parser, kw.value, "pld.channel", "peer")
-        if isinstance(peer, _ir_core.ConstInt) and peer.value < 0:
-            raise InvalidVal(
-                f"pld.channel peer must be a destination rank, got {peer.value}; "
-                "omit 'peer' for the shared (per-AIV jetty) form",
-            )
+    self.max_vec_tile_end = max(self.max_vec_tile_end, ub_addr + CHANNEL_UB_BYTES)
 
-    # ubbuf may be use by simt code, update the max_vec_tile_end
-    parser.max_vec_tile_end = max(parser.max_vec_tile_end, ub_addr + CHANNEL_UB_BYTES)
-
-    peer_ir = peer if peer is not None else _normalize_expr(-1, span)
-    create = _ir_core.create_op_call("dist.channel", [window, peer_ir], {"ub_addr": ub_addr}, span)
+    create = _ir_core.create_op_call("dist.channel", [window, peer], {"ub_addr": ub_addr}, span)
     return _ChannelCreate(window, ub_addr, create)
 
 
-@op_impl_ast("dist.buffer_channel")
-def _parse_buffer_channel(parser, call):
-    """``bch = pld.buffer_channel(ch, buf_addr, buf_bytes)`` -> assignment-time handle.
-
-    The buffer is a compile-time UB address + byte size (the parser reserves the range
-    like ``pld.channel``'s scratch); the handle keeps the base channel so method
-    dispatch can select the staged-append lowering."""
-    from ...language.distribute import Channel
-
-    span = parser.span_tracker.get_span(call)
-    if len(call.args) != 3:
-        raise InvalidArgument(
-            f"pld.buffer_channel requires (ch, buf_addr, buf_bytes), got {len(call.args)} arguments",
-        )
-    if call.keywords:
-        raise InvalidArgument("pld.buffer_channel does not accept keyword arguments")
-
-    base_node = call.args[0]
-    if not isinstance(base_node, ast.Name):
-        raise InvalidType(
-            "pld.buffer_channel first argument must be a pld.channel handle, got "
-            f"{ast.unparse(base_node)}",
-        )
-    binding = parser.local_binding(base_node.id)
-    base = binding[1] if binding is not None and binding[0] == "parse_time" else None
-    if not isinstance(base, Channel):
-        raise InvalidType(
-            f"pld.buffer_channel first argument must be a pld.channel handle, got '{base_node.id}'",
-        )
-
-    buf_addr = _require_const_int(parser, call.args[1], "pld.buffer_channel", "buf_addr")
-    buf_bytes = _require_const_int(parser, call.args[2], "pld.buffer_channel", "buf_bytes")
-    if buf_addr < 0 or buf_addr % 64:
-        raise InvalidVal(
-            f"pld.buffer_channel buf_addr must be a non-negative 64-byte aligned address, got {buf_addr}",
-        )
-    if buf_bytes < 2 * 64 or buf_bytes % 64:
-        raise InvalidVal(
-            f"pld.buffer_channel buf_bytes must be a 64-byte multiple of at least 128, got {buf_bytes}",
-        )
+@op_impl("dist.buffer_channel")
+def _build_buffer_channel(
+    self, ch: Channel, buf_addr: Expr, buf_bytes: Expr, /, *, span: Span,
+) -> _BufferChannelCreate:
+    """Build a staging handle from the opened channel's token."""
+    buf_addr = require_const_int(buf_addr, subject="pld.buffer_channel buf_addr", lower_bound=0)
+    buf_bytes = require_const_int(buf_bytes, subject="pld.buffer_channel buf_bytes", lower_bound=128)
+    if buf_addr % 64:
+        raise InvalidVal(f"pld.buffer_channel buf_addr must be a 64-byte aligned address, got {buf_addr}")
+    if buf_bytes % 64:
+        raise InvalidVal(f"pld.buffer_channel buf_bytes must be a 64-byte multiple, got {buf_bytes}")
 
     # The buffer may be used by SIMT code; update the max_vec_tile_end for the whole
     # reservation, like pld.channel does for its scratch.
-    parser.max_vec_tile_end = max(parser.max_vec_tile_end, buf_addr + buf_bytes)
+    self.max_vec_tile_end = max(self.max_vec_tile_end, buf_addr + buf_bytes)
 
     create = _ir_core.create_op_call(
-        "dist.buffer_channel", [base.token], {"buf_addr": buf_addr, "buf_bytes": buf_bytes}, span
+        "dist.buffer_channel", [ch.token], {"buf_addr": buf_addr, "buf_bytes": buf_bytes}, span
     )
-    return _BufferChannelCreate(base, buf_addr, buf_bytes, create)
+    return _BufferChannelCreate(ch, buf_addr, buf_bytes, create)
 
 
 def _channel_dst_ptr(parser, api, node, span):

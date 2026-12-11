@@ -11,7 +11,6 @@
 
 from __future__ import annotations
 
-import ast
 from collections.abc import Sequence
 from dataclasses import dataclass
 import struct
@@ -52,6 +51,7 @@ from pypto_pro.ir._utils import (
     require_dtypes_match,
     require_enum,
     require_int,
+    require_list,
     require_scalar_dtype,
     unwrap_type,
 )
@@ -67,13 +67,12 @@ from ..._errors import (
     NotSupported,
     OutOfRange,
 )
-from ._op_registry import op_impl, op_impl_ast
+from ._op_registry import op_impl
 from .tile_ops import (
     _ACC_FRACTAL,
     _DEFAULT_FRACTAL,
     _MX_SCALE_FRACTAL,
     _PAD_VALUES,
-    _descriptor_integer,
     _frontend_dtype_name,
     _is_conv_layout,
     _operand_layout,
@@ -3095,46 +3094,27 @@ def _build_img2col(self, *args, span: Span, **kwargs):
     return _ir_img2col(*args, span=span, **kwargs)
 
 
-@op_impl_ast("Img2ColConfig")
-def _parse_img2col_config(self, call: ast.Call):
-    geometry = ("kernel", "stride", "dilation")
-    lists = ("kernel", "stride", "dilation", "padding")
+@op_impl("Img2ColConfig")
+def _build_img2col_config(
+    self, *, kernel: Expr, stride: Expr, dilation: Expr, padding: Expr, pad_value: Expr | None = None, span: Span,
+) -> Img2ColConfig:
     kwargs = {}
-    for keyword in call.keywords:
-        node = keyword.value
-        if keyword.arg in lists and isinstance(node, (ast.List, ast.Tuple)):
-            kwargs[keyword.arg] = [self.parse_expression(element) for element in node.elts]
-        else:
-            kwargs[keyword.arg] = self.parse_expression(node)
-    self._check_declared_types("Img2ColConfig", [], kwargs)
     try:
-        for key in list(kwargs):
-            value = kwargs[key]
-            # A geometry field may arrive as a list of parsed elements or fold to a
-            # MakeTuple (e.g. a list bound to a name); both spell per-element consts.
-            elements = getattr(value, "elements", value)
-            if key in geometry and isinstance(elements, (list, tuple)):
-                kwargs[key] = [
-                    _descriptor_integer(element, f"{key}[{index}]")
-                    for index, element in enumerate(elements)
-                ]
-            elif key == "padding":
-                # padding accepts runtime integer scalars: keep the parsed
-                # expressions and let Img2ColConfig fold what is constant.
-                if not isinstance(elements, (list, tuple)):
-                    raise InvalidType(
-                        f"Img2ColConfig padding must be a list of 4 integers, got {value!r}."
-                    )
-                kwargs[key] = list(elements)
-            else:
-                kwargs[key] = _descriptor_integer(value, key)
+        kernel = require_const_int_list(kernel, subject="kernel")
+        stride = require_const_int_list(stride, subject="stride")
+        dilation = require_const_int_list(dilation, subject="dilation")
+        padding = require_list(padding, subject="padding")
+        if pad_value is not None:
+            kwargs["pad_value"] = require_const_int(pad_value, subject="pad_value")
     except InvalidType as error:
         error.hint = (
             "Img2ColConfig kernel/stride/dilation must contain compile-time integer "
             "constants; padding accepts compile-time constants or runtime integer scalars."
         )
         raise
-    return Img2ColConfig(**kwargs)
+    return Img2ColConfig(
+        kernel=kernel, stride=stride, dilation=dilation, padding=padding, **kwargs,
+    )
 
 
 @op_impl("insert")

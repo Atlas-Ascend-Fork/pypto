@@ -891,6 +891,5 @@ def test_buffer_channel_requires_channel_handle():
         with pl.section_vector():
             pld.buffer_channel(win, 512, 256)
 
-    with pytest.raises(InvalidType) as caught:
+    with pytest.raises(InvalidType, match="ch expects Channel"):
         _parse(kernel)
-    assert "pld.channel handle" in str(caught.value)
