@@ -16,6 +16,8 @@
 #ifndef TILEOP_UTILS_COMMON_TYPE_H
 #define TILEOP_UTILS_COMMON_TYPE_H
 
+#include <cstdint>
+
 enum class Hardware : uint8_t { GM = 0, UB, L1, L0A, L0B, L0C, BIAS, FIXBUF, MAX, L0A_MX, L0B_MX };
 
 enum class UnaryOp : uint8_t {

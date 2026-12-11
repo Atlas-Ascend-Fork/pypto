@@ -10,7 +10,7 @@
 
 /*!
  * \file mmad_mx_impl.h
- * \brief MX Matmul Interface Implementation (Ascend 950PR/Ascend 950DT)
+ * \brief MX Matmul Interface Implementation (Ascend 950PR/Ascend 950DT and 9201)
  */
 
 #ifndef TILEOP_TILE_OPERATOR_ARCH35_MMAD_MX_IMPL__H
@@ -37,10 +37,16 @@ template <bool initMatrixC, typename TileRes, typename TileLeft, typename TileLe
           typename TileRightScale>
 INLINE void MatmulMXImpl(TileRes& c, TileLeft& a, TileLeftScale& aScale, TileRight& b, TileRightScale& bScale)
 {
+    constexpr int64_t kLeftBytes = IsHif4ScaleTile<TileLeftScale>() ? HIF4_SCALE_BYTES_PER_GROUP :
+                                                                      MX_SCALE_BYTES_PER_GROUP;
+    constexpr int64_t kRightBytes = IsHif4ScaleTile<TileRightScale>() ? HIF4_SCALE_BYTES_PER_GROUP :
+                                                                        MX_SCALE_BYTES_PER_GROUP;
+    using LeftElem = Std::conditional_t<IsHif4ScaleTile<TileLeftScale>(), uint8_t, typename TileLeft::Type>;
+    using RightElem = Std::conditional_t<IsHif4ScaleTile<TileRightScale>(), uint8_t, typename TileRight::Type>;
     int64_t validM = GetTailShape<1>(a);
     int64_t validK = GetTailShape<0>(a);
     int64_t validN = GetTailShape<0>(b);
-    int64_t validScaleK = GetTailShape<1>(aScale) * SHAPE_DIM2;
+    int64_t validScaleK = GetTailShape<1>(aScale) * kLeftBytes;
     // validK=0场景特殊处理：
     // AMULB需要做MAD产生全0矩阵，AMULACCB跳过MAD
     if (validM == 0 || validN == 0 || (validK == 0 && !initMatrixC)) {
@@ -64,15 +70,13 @@ INLINE void MatmulMXImpl(TileRes& c, TileLeft& a, TileLeftScale& aScale, TileRig
     // validK=0或者validScaleK=0且A_MUL_B模式：使用静态K大小，配合全零L1数据产生正确输出
     if (validK == 0 && initMatrixC) {
         validK = staticL0AW;
-        validScaleK = staticL0AScaleW * SHAPE_DIM2;
+        validScaleK = staticL0AScaleW * kLeftBytes;
     }
     using tileL0CTensor = pto::TileAcc<typename TileRes::Type, staticL0CH, staticL0CW, -1, -1>;
     using tileL0ATensor = pto::TileLeft<typename TileLeft::Type, staticL0AH, staticL0AW, -1, -1>;
-    using tileL0AScaleTensor = pto::TileLeftScale<typename TileLeft::Type, staticL0AH, staticL0AScaleW * SHAPE_DIM2, -1,
-                                                  -1>;
+    using tileL0AScaleTensor = pto::TileLeftScale<LeftElem, staticL0AH, staticL0AScaleW * kLeftBytes, -1, -1>;
     using tileL0BTensor = pto::TileRight<typename TileRight::Type, staticL0BH, staticL0BW, -1, -1>;
-    using tileL0BScaleTensor = pto::TileRightScale<typename TileRight::Type, staticL0BScaleH * SHAPE_DIM2, staticL0BW,
-                                                   -1, -1>;
+    using tileL0BScaleTensor = pto::TileRightScale<RightElem, staticL0BScaleH * kRightBytes, staticL0BW, -1, -1>;
     validM = (validM + BLOCK_CUBE_M_N - 1) / BLOCK_CUBE_M_N * BLOCK_CUBE_M_N;
     validK = (validK + MX_BLOCK_ALIGN_BYTE - 1) / MX_BLOCK_ALIGN_BYTE * MX_BLOCK_ALIGN_BYTE;
     tileL0ATensor l0a(validM, validK);
@@ -95,9 +99,15 @@ template <typename TileRes, typename TileLeft, typename TileLeftScale, typename 
 INLINE void MatmulMXImpl(TileRes& c, TileLeft& a, TileLeftScale& aScale, TileRight& b, TileRightScale& bScale,
                          TileBias& bias)
 {
+    constexpr int64_t kLeftBytes = IsHif4ScaleTile<TileLeftScale>() ? HIF4_SCALE_BYTES_PER_GROUP :
+                                                                      MX_SCALE_BYTES_PER_GROUP;
+    constexpr int64_t kRightBytes = IsHif4ScaleTile<TileRightScale>() ? HIF4_SCALE_BYTES_PER_GROUP :
+                                                                        MX_SCALE_BYTES_PER_GROUP;
+    using LeftElem = Std::conditional_t<IsHif4ScaleTile<TileLeftScale>(), uint8_t, typename TileLeft::Type>;
+    using RightElem = Std::conditional_t<IsHif4ScaleTile<TileRightScale>(), uint8_t, typename TileRight::Type>;
     int64_t validM = GetTailShape<1>(a);
     int64_t validK = GetTailShape<0>(a);
-    int64_t validScaleK = GetTailShape<1>(aScale) * SHAPE_DIM2;
+    int64_t validScaleK = GetTailShape<1>(aScale) * kLeftBytes;
     int64_t validN = GetTailShape<0>(b);
     if (validM == 0 || validN == 0 || validK == 0) {
         return;
@@ -119,11 +129,9 @@ INLINE void MatmulMXImpl(TileRes& c, TileLeft& a, TileLeftScale& aScale, TileRig
                                                         typename TileRightScale::TileShape>::type::value;
     using tileL0CTensor = pto::TileAcc<typename TileRes::Type, staticL0CH, staticL0CW, -1, -1>;
     using tileL0ATensor = pto::TileLeft<typename TileLeft::Type, staticL0AH, staticL0AW, -1, -1>;
-    using tileL0AScaleTensor = pto::TileLeftScale<typename TileLeft::Type, staticL0AH, staticL0AScaleW * SHAPE_DIM2, -1,
-                                                  -1>;
+    using tileL0AScaleTensor = pto::TileLeftScale<LeftElem, staticL0AH, staticL0AScaleW * kLeftBytes, -1, -1>;
     using tileL0BTensor = pto::TileRight<typename TileRight::Type, staticL0BH, staticL0BW, -1, -1>;
-    using tileL0BScaleTensor = pto::TileRightScale<typename TileRight::Type, staticL0BScaleH * SHAPE_DIM2, staticL0BW,
-                                                   -1, -1>;
+    using tileL0BScaleTensor = pto::TileRightScale<RightElem, staticL0BScaleH * kRightBytes, staticL0BW, -1, -1>;
     using tileBiasTensor = pto::Tile<pto::TileType::Bias, typename TileBias::Type, 1, staticL0BW,
                                      pto::BLayout::RowMajor, -1, -1>;
     validM = (validM + BLOCK_CUBE_M_N - 1) / BLOCK_CUBE_M_N * BLOCK_CUBE_M_N;
@@ -133,7 +141,7 @@ INLINE void MatmulMXImpl(TileRes& c, TileLeft& a, TileLeftScale& aScale, TileRig
     tileL0BTensor l0b(validK, validN);
     tileL0BScaleTensor l0bScale(validScaleK, validN);
     tileL0CTensor l0c(validM, validN);
-    tileBiasTensor biasT(1, validM);
+    tileBiasTensor biasT(1, validN);
     AssignTensorAddresses(l0c, l0a, l0aScale, l0b, l0bScale, c, a, aScale, b, bScale);
     pto::TASSIGN(biasT, static_cast<uint64_t>(bias.GetAddr()));
 #ifndef __LITE_NPU

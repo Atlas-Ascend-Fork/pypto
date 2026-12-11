@@ -64,6 +64,15 @@ const std::map<std::pair<DataType, DataType>, DataType> supportDtypeMap = {
     {{DataType::DT_FP4_E1M2X2, DataType::DT_FP4_E1M2X2}, DataType::DT_FP32},
     {{DataType::DT_FP4_E2M1, DataType::DT_FP4_E2M1}, DataType::DT_FP32},
     {{DataType::DT_FP4_E1M2, DataType::DT_FP4_E1M2}, DataType::DT_FP32},
+    {{DataType::DT_HF4, DataType::DT_HF4}, DataType::DT_FP32},
+    {{DataType::DT_FP8E4M3, DataType::DT_FP4_E2M1}, DataType::DT_FP32},
+    // MXA8W4 with HIF4 weights: fp8 on the A side, 4-bit HIF4 on the B side; L0C still accumulates in FP32.
+    {{DataType::DT_FP8E4M3, DataType::DT_HF4}, DataType::DT_FP32},
+    // MXA16W4: 16bit activations x 4bit weights (9201)
+    {{DataType::DT_FP16, DataType::DT_FP4_E2M1}, DataType::DT_FP32},
+    {{DataType::DT_FP16, DataType::DT_HF4}, DataType::DT_FP32},
+    {{DataType::DT_BF16, DataType::DT_FP4_E2M1}, DataType::DT_FP32},
+    {{DataType::DT_BF16, DataType::DT_HF4}, DataType::DT_FP32},
 };
 
 /* ARCH_FUSE(9999) Matmul支持的数据类型

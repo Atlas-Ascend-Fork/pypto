@@ -36,7 +36,7 @@ const std::unordered_map<size_t, size_t> BLOCK_PADDING_DIM = {{1, 32}, {2, 16}, 
     DTYPE_DESC(DT_FP16, 2, 16, true, half, 1)                    \
     DTYPE_DESC(DT_FP32, 4, 32, true, float, 0)                   \
     DTYPE_DESC(DT_BF16, 2, 16, true, bfloat16_t, 27)             \
-    DTYPE_DESC(DT_HF4, 1, 4, true, hfloat4, 28)                  \
+    DTYPE_DESC(DT_HF4, 1, 4, true, hifloat4x2_t, 42)             \
     DTYPE_DESC(DT_HF8, 1, 8, true, hifloat8_t, 34)               \
     DTYPE_DESC(DT_UINT8, 1, 8, false, uint8_t, 4)                \
     DTYPE_DESC(DT_UINT16, 2, 16, false, uint16_t, 7)             \
@@ -52,7 +52,8 @@ const std::unordered_map<size_t, size_t> BLOCK_PADDING_DIM = {{1, 32}, {2, 16}, 
     DTYPE_DESC(DT_FP4_E1M2X2, 1, 8, true, float4_e1m2x2_t, 41)   \
     DTYPE_DESC(DT_FP4_E2M1, 1, 4, true, float4_e2m1x2_t, 40)     \
     DTYPE_DESC(DT_FP4_E1M2, 1, 4, true, float4_e1m2x2_t, 41)     \
-    DTYPE_DESC(DT_FP8E6M2, 1, 8, true, float8_e6m2_t, 28)
+    DTYPE_DESC(DT_FP8E6M2, 1, 8, true, float8_e6m2_t, 28)        \
+    DTYPE_DESC(DT_HF4_SCALE, 4, 32, true, hif4_scale, 43)
 
 enum DataType {
 #define DTYPE_DESC(name, byte, bit, is_float, type, cann_type) name,
@@ -254,7 +255,8 @@ const std::unordered_map<std::string, DataType> STR_DATA_TYPE_MAP = {{"int4", DT
                                                                      {"fp4_e2m1", DT_FP4_E2M1},
                                                                      {"fp4_e2m1x2", DT_FP4_E2M1X2},
                                                                      {"fp4_e1m2", DT_FP4_E1M2},
-                                                                     {"fp4_e1m2x2", DT_FP4_E1M2X2}};
+                                                                     {"fp4_e1m2x2", DT_FP4_E1M2X2},
+                                                                     {"hf4_scale", DT_HF4_SCALE}};
 
 inline size_t DataType2CannType(DataType t)
 {

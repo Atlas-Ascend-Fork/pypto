@@ -159,7 +159,7 @@ def from_torch(
     dyn_shape = list(tensor.shape)
     if tensor_format == TileOpFormat.TILEOP_NZ:
         dyn_shape = _set_shape_nz_aligned(tensor, dyn_shape)
-    if dtype == DataType.DT_FP4_E1M2 or dtype == DataType.DT_FP4_E2M1:
+    if dtype == DataType.DT_FP4_E1M2 or dtype == DataType.DT_FP4_E2M1 or dtype == DataType.DT_HF4:
         dyn_shape[-1] *= 2
     if dynamic_axis is not None:
         for axis in dynamic_axis:
@@ -241,6 +241,9 @@ def _torch_dtype_from(dtype: DataType) -> "torch.dtype":
         DataType.DT_INT64: torch.int64,
         DataType.DT_UINT64: torch.uint64,
         DataType.DT_BOOL: torch.bool,
+        DataType.DT_HF4: torch.uint8,
+        # HIF4 scale：4 字节 b32 word（[M/N, Ks, 1]），torch 载体为 uint32
+        DataType.DT_HF4_SCALE: torch.uint32,
         DataType.DT_HF8: torch.uint8,
     }
 

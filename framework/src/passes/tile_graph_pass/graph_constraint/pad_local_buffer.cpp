@@ -142,12 +142,16 @@ bool PadLocalBuffer::IsInputDataType(const Operation& op, const LogicalTensorPtr
     if (op.GetIOperands().size() > 0 && op.GetIOperands()[0] != nullptr && op.GetIOperands()[0]->tensor != nullptr) {
         opsInputDtype = targetTypes.find(op.GetIOperands()[0]->tensor->GetDataType()) != targetTypes.end();
     }
+    // A/B 两侧 dtype 可能不同（如 FP8 x FP4）：属于 b8/b4 集合的张量只按自身 dtype 对齐，不继承另一侧的规则
+    const bool isInB8OrB4 = b8DataSupport.count(in->tensor->GetDataType()) > 0 ||
+                            b4DataSupport.count(in->tensor->GetDataType()) > 0;
 
     if (ShouldDefaultPadKirin9050Cube(op, in, matmulOp, targetTypes)) {
         return false;
     }
 
-    if (targetTypes.find(in->tensor->GetDataType()) != targetTypes.end() || (matmulOp && opsInputDtype)) {
+    if (targetTypes.find(in->tensor->GetDataType()) != targetTypes.end() ||
+        (matmulOp && opsInputDtype && !isInB8OrB4)) {
         // 检查op的输入数据类型是不是int8类型或者in的数据类型是否为int8
         // 包括matmul系列和GM->L1->L0系列
         return true;
@@ -390,6 +394,7 @@ void PadLocalBuffer::PadMatmul(Operation& op, LogicalTensorPtr& in)
     再者，存在两种情况
     第一种：in (dtype:fp16/int32) -> iOperands (dtype:int8) -> Matmul系列(A_MUL_B, AT_MUL_B, A_MUL_BT, AT_MUL_BT)
     这种情况需要通过op.GetIOperands来判断输入是否为int8。
+    注意：in 自身属于 b8/b4 集合（如 FP8 x FP4 中的 4bit 一侧）时只按自身 dtype 对齐，不走这条继承规则。
     第二种：iOperands (dtype:int8) -> Matmul系列(A_MUL_B, AT_MUL_B, A_MUL_BT, AT_MUL_BT, A_MULACC_B) -> in
     (dtype:fp16/int32) -> iOperands (dtype:fp16/int32) -> COPY_OUT
     这种情况是COPY_OUT需要根据in的producer的iOperands来进行判断，所以会需要获取到in的producer的iOperands的数据类型。

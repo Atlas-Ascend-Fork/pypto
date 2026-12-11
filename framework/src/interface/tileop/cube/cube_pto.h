@@ -41,6 +41,9 @@
 #include "impl/arch35/copy_ub_to_ub_impl.h"
 #include "impl/arch35/mmad_mx_impl.h"
 #endif
+#if defined(PTO_NPU_ARCH_9201)
+#include "impl/arch92/copy_gm_to_l1_mx_impl.h"
+#endif
 
 #ifdef __LITE_NPU
 template <bool initMatrixC, TransMode transMode, bool kAlignFlag, typename TileAcc, typename TileLeft,
@@ -87,7 +90,15 @@ TILEOP void TLoadAMX(TileData& dst, GlobalData& src, const Coord& coord)
                   "[TLoadAMX Error]: MXMatmul A Scale shape size should be 3, 4 or 5 Dim and match Coord size");
     static_assert(TileData::FORMAT == Hardware::L1 && GlobalData::FORMAT == Hardware::GM,
                   "[TLoadAMX Error]: Dst format should be L1 and Src format should be GM");
+#if defined(PTO_NPU_ARCH_9201)
+    if constexpr (IsHif4ScaleTile<TileData>()) {
+        Hif4LoadAMXImpl<mode, Coord, TileData, GlobalData>(dst, src, coord);
+    } else {
+        TLoadAMXImpl<mode, Coord, TileData, GlobalData>(dst, src, coord);
+    }
+#else
     TLoadAMXImpl<mode, Coord, TileData, GlobalData>(dst, src, coord);
+#endif
 }
 
 // Copy Scale B data from DDR to L1 for MX matmul
@@ -103,7 +114,15 @@ TILEOP void TLoadBMX(TileData& dst, GlobalData& src, const Coord& coord)
                   "[TLoadBMX Error]: MXMatmul B Scale shape size should be 3, 4 or 5 Dim and match Coord size");
     static_assert(TileData::FORMAT == Hardware::L1 && GlobalData::FORMAT == Hardware::GM,
                   "[TLoadBMX Error]: Dst format should be L1 and Src format should be GM");
+#if defined(PTO_NPU_ARCH_9201)
+    if constexpr (IsHif4ScaleTile<TileData>()) {
+        Hif4LoadBMXImpl<mode, Coord, TileData, GlobalData>(dst, src, coord);
+    } else {
+        TLoadBMXImpl<mode, Coord, TileData, GlobalData>(dst, src, coord);
+    }
+#else
     TLoadBMXImpl<mode, Coord, TileData, GlobalData>(dst, src, coord);
+#endif
 }
 
 // Copy data from UB to UB with ND -> NZ format

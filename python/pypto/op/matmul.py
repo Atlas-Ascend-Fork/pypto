@@ -172,6 +172,12 @@ def scaled_mm(
     - 4-D matrices use 5-D scales: (batchA0, batchA1, m, kScale, 2) and
       (batchB0, batchB1, kScale, n, 2).
 
+    HIF4 (DT_HF4) inputs are 9201-only: mat_a is ND only, mat_b supports ND/NZ, with fixed
+    transposes (a_trans=False, b_trans=True, scale_a_trans=False, scale_b_trans=True). Scales are
+    DT_HF4_SCALE, one 4-byte b32 word per 64-element K group, shaped like the MX scales with inner axis 1
+    (e.g. (m, kScale, 1) and (n, kScale, 1) for 2-D matrices). Fixpipe is not supported; out_dtype is
+    DT_FP16/DT_BF16/DT_FP32. Bias (DT_FP32) and 2-D K-split (FP32 output) are supported.
+
     Parameters
     ----------
     mat_a : Tensor
@@ -260,11 +266,40 @@ def scaled_mm(
     bias = pypto.tensor((1, 64), pypto.DT_FP16, "tensor_bias")
     extend_params = {'bias_tensor': bias}
     pypto.scaled_mm(a, b, pypto.DT_FP16, a_scale, b_scale, extend_params=extend_params)
+
+    # HIF4 batch (9201 only): fixed transposes a_trans=False, b_trans=True,
+    # scale_a_trans=False, scale_b_trans=True; scale is DT_HF4_SCALE [batch, m/n, kScale, 1]
+    a = pypto.tensor((3, 32, 128), pypto.DT_HF4, "tensor_a")
+    b = pypto.tensor((3, 32, 128), pypto.DT_HF4, "tensor_b")
+    a_scale = pypto.tensor((3, 32, 2, 1), pypto.DT_HF4_SCALE, "scale_a")
+    b_scale = pypto.tensor((3, 32, 2, 1), pypto.DT_HF4_SCALE, "scale_b")
+    pypto.scaled_mm(a, b, pypto.DT_BF16, a_scale, b_scale, b_trans=True)
+
+    # HIF4 4-D batch: scales carry both batch axes
+    a = pypto.tensor((2, 2, 32, 128), pypto.DT_HF4, "tensor_a")
+    b = pypto.tensor((2, 2, 32, 128), pypto.DT_HF4, "tensor_b")
+    a_scale = pypto.tensor((2, 2, 32, 2, 1), pypto.DT_HF4_SCALE, "scale_a")
+    b_scale = pypto.tensor((2, 2, 32, 2, 1), pypto.DT_HF4_SCALE, "scale_b")
+    pypto.scaled_mm(a, b, pypto.DT_FP16, a_scale, b_scale, b_trans=True)
     """
-    __validate_inputs(mat_a, mat_b, out_dtype, [a_trans, b_trans, c_matrix_nz, extend_params], MX_INPUT_COMBOS)
-    __validate_scaled_inputs(mat_a, mat_b, scale_a, scale_b, extend_params)
-    __validate_scaled_shape(mat_a, mat_b, scale_a, scale_b, [a_trans, b_trans, scale_a_trans, scale_b_trans])
-    __validate_out_dtype(mat_a.GetDataType(), out_dtype, extend_params, MX_BASIC_OUT_DTYPES)
+    optional_param = [a_trans, b_trans, scale_a_trans, scale_b_trans]
+    if __is_9201_arch():
+        # 9201 platform: the original MX rules extended with the 9201-only combinations, followed by the
+        # constraints of the 9201-only features (the feature validators return early for other combinations).
+        __validate_inputs(mat_a, mat_b, out_dtype, [a_trans, b_trans, c_matrix_nz, extend_params], MX_9201_INPUT_COMBOS)
+        __validate_scaled_inputs(mat_a, mat_b, scale_a, scale_b, extend_params)
+        __validate_hif4_param(mat_a, mat_b, scale_a, scale_b, extend_params, optional_param)
+        __validate_a8w4_param(mat_a, mat_b, scale_a, scale_b, extend_params, optional_param)
+        __validate_a16w4_param(mat_a, mat_b, scale_a, scale_b, extend_params, optional_param)
+        __validate_4bit_nd_inner_axis(mat_a, mat_b)
+        __validate_scaled_shape(mat_a, mat_b, scale_a, scale_b, optional_param, __mx_9201_scale_inner(scale_a, scale_b))
+        __validate_out_dtype(mat_a.GetDataType(), out_dtype, extend_params, MX_9201_OUT_DTYPES)
+    else:
+        # Other platforms: original constraints.
+        __validate_inputs(mat_a, mat_b, out_dtype, [a_trans, b_trans, c_matrix_nz, extend_params], MX_INPUT_COMBOS)
+        __validate_scaled_inputs(mat_a, mat_b, scale_a, scale_b, extend_params)
+        __validate_scaled_shape(mat_a, mat_b, scale_a, scale_b, optional_param)
+        __validate_out_dtype(mat_a.GetDataType(), out_dtype, extend_params, MX_BASIC_OUT_DTYPES)
 
     if mat_a.Dim() == 2:
         if extend_params is not None:
@@ -310,6 +345,8 @@ def scaled_mm(
 
 A2A3_ARCHS = ("DAV_1001", "DAV_2201")
 
+ARCH_9201 = ("DAV_9201",)
+
 A16W8_A16S8_COMBOS = {
     (pypto_impl.DataType.DT_FP16, pypto_impl.DataType.DT_FP8E4M3),
     (pypto_impl.DataType.DT_BF16, pypto_impl.DataType.DT_FP8E4M3),
@@ -337,6 +374,35 @@ MX_INPUT_COMBOS = {
     (pypto_impl.DataType.DT_FP4_E2M1, pypto_impl.DataType.DT_FP4_E2M1),
 }
 
+# Input dtype combinations accepted on the 9201 platform: the original MX combinations plus the 9201-only
+# HIF4 x HIF4, MXA8W4 and MXA16W4 pairings.
+MX_9201_INPUT_COMBOS = MX_INPUT_COMBOS | {
+    (pypto_impl.DataType.DT_HF4, pypto_impl.DataType.DT_HF4),
+    (pypto_impl.DataType.DT_FP8E4M3, pypto_impl.DataType.DT_FP4_E2M1),
+    (pypto_impl.DataType.DT_FP8E4M3, pypto_impl.DataType.DT_HF4),
+    (pypto_impl.DataType.DT_FP16, pypto_impl.DataType.DT_FP4_E2M1),
+    (pypto_impl.DataType.DT_FP16, pypto_impl.DataType.DT_HF4),
+    (pypto_impl.DataType.DT_BF16, pypto_impl.DataType.DT_FP4_E2M1),
+    (pypto_impl.DataType.DT_BF16, pypto_impl.DataType.DT_HF4),
+}
+
+# MXA16W4 (16bit activations x 4bit weights) input dtype whitelists.
+A16W4_MAT_A_DTYPES = (
+    pypto_impl.DataType.DT_FP16,
+    pypto_impl.DataType.DT_BF16,
+)
+
+A16W4_MAT_B_DTYPES = (
+    pypto_impl.DataType.DT_FP4_E2M1,
+    pypto_impl.DataType.DT_HF4,
+)
+
+# MXA8W4 (fp8 activations x 4bit weights) input dtype whitelist: 4bit 权重支持 FP4 与 HIF4。
+A8W4_MAT_B_DTYPES = (
+    pypto_impl.DataType.DT_FP4_E2M1,
+    pypto_impl.DataType.DT_HF4,
+)
+
 _FLOAT_OUT_DTYPES = (
     pypto_impl.DataType.DT_FP16,
     pypto_impl.DataType.DT_BF16,
@@ -357,6 +423,14 @@ MX_BASIC_OUT_DTYPES = {
     pypto_impl.DataType.DT_FP8E5M2: _FLOAT_OUT_DTYPES,
     pypto_impl.DataType.DT_FP8E4M3: _FLOAT_OUT_DTYPES,
     pypto_impl.DataType.DT_FP4_E2M1: _FLOAT_OUT_DTYPES,
+}
+
+# Output dtypes accepted on the 9201 platform: the original MX table plus the 9201-only input dtypes.
+MX_9201_OUT_DTYPES = {
+    **MX_BASIC_OUT_DTYPES,
+    pypto_impl.DataType.DT_HF4: _FLOAT_OUT_DTYPES,
+    pypto_impl.DataType.DT_FP16: (pypto_impl.DataType.DT_FP16, pypto_impl.DataType.DT_FP32),
+    pypto_impl.DataType.DT_BF16: (pypto_impl.DataType.DT_BF16, pypto_impl.DataType.DT_FP32),
 }
 
 NZ_UNSUPPORTED_INPUT_DTYPES = {
@@ -390,7 +464,31 @@ def __is_kirin9050_arch() -> bool:
 
 
 def __is_9201_arch() -> bool:
-    return pypto_impl.GetNPUArch() == "DAV_9201"
+    return pypto_impl.GetNPUArch() in ARCH_9201
+
+
+def __is_a8w4(input_tensor1, input_tensor2) -> bool:
+    return (
+        input_tensor1.GetDataType() == pypto_impl.DataType.DT_FP8E4M3
+        and input_tensor2.GetDataType() in A8W4_MAT_B_DTYPES
+    )
+
+
+def __is_a16w4(input_tensor1, input_tensor2) -> bool:
+    return (
+        input_tensor1.GetDataType() in A16W4_MAT_A_DTYPES
+        and input_tensor2.GetDataType() in A16W4_MAT_B_DTYPES
+    )
+
+
+def __mx_9201_scale_inner(input_scale1, input_scale2):
+    """Scale inner axis on 9201: one b32 word per group for DT_HF4_SCALE, 2 for e8m0."""
+    mx_inner = 2
+    hif4_inner = 1
+    return (
+        hif4_inner if input_scale1.GetDataType() == pypto_impl.DataType.DT_HF4_SCALE else mx_inner,
+        hif4_inner if input_scale2.GetDataType() == pypto_impl.DataType.DT_HF4_SCALE else mx_inner,
+    )
 
 
 def __validate_type(value: Any, expect_type: Type, arg_name: str = "input") -> None:
@@ -438,6 +536,26 @@ def __validate_shape(input_tensor1: Tensor, input_tensor2: Tensor, a_trans: bool
                 f"a_trans: {a_trans}, b_trans: {b_trans}."
             ),
         )
+
+def __validate_4bit_nd_inner_axis(input_tensor1, input_tensor2) -> None:
+    """9201-only path constraint: a packed 4bit ND operand needs an even inner axis."""
+    dtypes_4bit = (
+        pypto_impl.DataType.DT_FP4_E2M1,
+        pypto_impl.DataType.DT_FP4_E1M2,
+        pypto_impl.DataType.DT_HF4,
+    )
+    for tensor, tensor_name in ((input_tensor1, "input"), (input_tensor2, "mat2")):
+        if tensor.GetDataType() not in dtypes_4bit or tensor.Format() != pypto_impl.TileOpFormat.TILEOP_ND:
+            continue
+        # GetShape() returns int dims; a dynamic (dynamic_axis) inner axis is reported as -1 and cannot be checked.
+        inner_axis = tensor.GetShape()[-1]
+        if inner_axis > 0 and (inner_axis & 1) == 1:
+            raise PyptoError(
+                0xF00003,
+                RuntimeError(
+                    f"4bit {tensor_name} inner axis must be even number when format is ND, got: {inner_axis}."
+                ),
+            )
 
 
 def __validate_bias(input_tensor, extend_params) -> None:
@@ -594,6 +712,69 @@ def __validate_scale_dimension(input_dim, scale_tensor):
         )
 
 
+def __validate_mx_operand_format(input_tensor1, input_tensor2, op_name) -> None:
+    """MX 类特性共用的操作数格式约束：A 仅 ND，B 支持 ND/NZ。"""
+    if input_tensor1.Format() != pypto_impl.TileOpFormat.TILEOP_ND:
+        raise PyptoError(
+            0xF00002,
+            ValueError(f"{op_name} mat_a must use ND format, got {input_tensor1.Format()}."),
+        )
+    if input_tensor2.Format() not in (pypto_impl.TileOpFormat.TILEOP_ND, pypto_impl.TileOpFormat.TILEOP_NZ):
+        raise PyptoError(
+            0xF00002,
+            ValueError(f"{op_name} mat_b only supports ND or NZ format, got {input_tensor2.Format()}."),
+        )
+
+
+def __validate_mx_no_fixpipe(extend_params, op_name) -> None:
+    """MX 类特性共用的 fixpipe 约束：量化 scale/scale_tensor 与 relu 均不允许。"""
+    if not isinstance(extend_params, dict):
+        return
+    if extend_params.get('scale_tensor') is not None:
+        raise PyptoError(
+            0xF00002,
+            ValueError(f"{op_name} does not support fixpipe quantization (scale_tensor)."),
+        )
+    if extend_params.get('scale', 0.0) != 0.0:
+        raise PyptoError(
+            0xF00002,
+            ValueError(f"{op_name} does not support fixpipe quantization (scale)."),
+        )
+    if extend_params.get('relu_type', pypto_impl.ReLuType.NO_RELU) != pypto_impl.ReLuType.NO_RELU:
+        raise PyptoError(
+            0xF00002,
+            ValueError(f"{op_name} does not support fixpipe relu."),
+        )
+
+
+def __validate_hif4_param(
+    input_tensor1, input_tensor2, input_scale1, input_scale2, extend_params, optional_param
+) -> None:
+    """HIF4 输入专属约束（仅在 scaled_mm 的 9201 平台分支调用）；支持 2D/3D/4D（Batch 维广播，维数
+    通用校验保证）；A 仅 ND、B 支持 ND/NZ；scale 为 DT_HF4_SCALE（scale 固定 ND 由通用校验保证）；转置固定
+    a_trans=False / b_trans=True 且 scale 转置与矩阵一致；不支持 fixpipe（量化 scale/scale_tensor 与 relu），
+    输出仅 DT_FP16/DT_BF16/DT_FP32。"""
+    if input_tensor1.GetDataType() != pypto_impl.DataType.DT_HF4:
+        return
+    __validate_mx_operand_format(input_tensor1, input_tensor2, "HIF4")
+    for scale_tensor, scale_name in ((input_scale1, "scale_a"), (input_scale2, "scale_b")):
+        if scale_tensor.GetDataType() != pypto_impl.DataType.DT_HF4_SCALE:
+            raise PyptoError(
+                0xF00002,
+                ValueError(f"HIF4 {scale_name} dataType must be DT_HF4_SCALE, got {scale_tensor.GetDataType().name}."),
+            )
+    a_trans, b_trans, a_scale_trans, b_scale_trans = optional_param
+    if a_trans or not b_trans or a_scale_trans or not b_scale_trans:
+        raise PyptoError(
+            0xF00003,
+            RuntimeError(
+                "HIF4 scaled_mm only supports transpose combination [a_trans=False, b_trans=True] with scale "
+                "transposes consistent with A/B ([scale_a_trans=False, scale_b_trans=True])."
+            ),
+        )
+    __validate_mx_no_fixpipe(extend_params, "HIF4")
+
+
 def __validate_scaled_inputs(input_tensor1, input_tensor2, input_scale1, input_scale2, extend_params) -> None:
     input_dim = input_tensor1.Dim()
     other_dim = input_tensor2.Dim()
@@ -643,10 +824,110 @@ def __validate_scaled_inputs(input_tensor1, input_tensor2, input_scale1, input_s
         __validate_scale_dimension(input_dim, extend_params.get('scale_tensor'))
 
 
-def __validate_scaled_shape(input_tensor1, input_tensor2, input_scale1, input_scale2, optional_param) -> None:
+def __validate_a16w4_param(
+    input_tensor1, input_tensor2, input_scale1, input_scale2, extend_params, optional_param
+) -> None:
+    """MXA16W4（16bit 激活 x 4bit 权重）参数约束（仅在 scaled_mm 的 9201 平台分支调用）；A 侧没有 scale。"""
+    if not __is_a16w4(input_tensor1, input_tensor2):
+        return
+    __validate_mx_operand_format(input_tensor1, input_tensor2, "MXA16W4")
+    # A16W4 的 A 侧 scale 数值被硬件忽略，但 dtype 必须与 scale_b 同档（硬件按 mat_b 分档解析）
+    expected_scale_dtype = (
+        pypto_impl.DataType.DT_HF4_SCALE
+        if input_tensor2.GetDataType() == pypto_impl.DataType.DT_HF4
+        else pypto_impl.DataType.DT_FP8E8M0
+    )
+    for scale_tensor, scale_name in ((input_scale1, "scale_a"), (input_scale2, "scale_b")):
+        if scale_tensor.GetDataType() != expected_scale_dtype:
+            raise PyptoError(
+                0xF00002,
+                ValueError(
+                    f"MXA16W4 {scale_name} dataType must be {expected_scale_dtype.name} for mat_b "
+                    f"{input_tensor2.GetDataType().name}, got {scale_tensor.GetDataType().name}."
+                ),
+            )
+    a_trans, b_trans, _, b_scale_trans = optional_param
+    if a_trans or not b_trans:
+        raise PyptoError(
+            0xF00002,
+            ValueError(
+                "MXA16W4 only supports a_trans=False and b_trans=True, "
+                f"got a_trans: {a_trans}, b_trans: {b_trans}."
+            ),
+        )
+    if b_scale_trans != b_trans:
+        raise PyptoError(
+            0xF00002,
+            ValueError(
+                "MXA16W4 scale_b trans must match matrix trans (scale_b_trans == b_trans), "
+                f"got b_trans: {b_trans}, scale_b_trans: {b_scale_trans}."
+            ),
+        )
+    __validate_mx_no_fixpipe(extend_params, "MXA16W4")
+
+
+def __validate_a8w4_param(
+    input_tensor1, input_tensor2, input_scale1, input_scale2, extend_params, optional_param
+) -> None:
+    """MXA8W4（fp8 激活 x 4bit 权重）参数约束（仅在 scaled_mm 的 9201 平台分支调用）；权重为 HIF4 时
+    两侧 scale 分档不同。"""
+    if not __is_a8w4(input_tensor1, input_tensor2):
+        return
+    __validate_mx_operand_format(input_tensor1, input_tensor2, "MXA8W4")
+    if input_tensor2.GetDataType() == pypto_impl.DataType.DT_HF4:
+        # A8W4 走 HIF4 权重时两侧 scale 格式不同：A 侧仍是 FP8 的 e8m0，B 侧随 4bit 权重用 HIF4 词。
+        if input_scale1.GetDataType() != pypto_impl.DataType.DT_FP8E8M0:
+            raise PyptoError(
+                0xF00002,
+                ValueError(
+                    "MXA8W4 with mat_b DT_HF4 requires scale_a dataType DT_FP8E8M0, got "
+                    f"{input_scale1.GetDataType().name}."
+                ),
+            )
+        if input_scale2.GetDataType() != pypto_impl.DataType.DT_HF4_SCALE:
+            raise PyptoError(
+                0xF00002,
+                ValueError(
+                    "MXA8W4 with mat_b DT_HF4 requires scale_b dataType DT_HF4_SCALE, got "
+                    f"{input_scale2.GetDataType().name}."
+                ),
+            )
+    else:
+        # FP4 权重按 e8m0 分档，两侧 scale 均为 DT_FP8E8M0
+        for scale_tensor, scale_name in ((input_scale1, "scale_a"), (input_scale2, "scale_b")):
+            if scale_tensor.GetDataType() != pypto_impl.DataType.DT_FP8E8M0:
+                raise PyptoError(
+                    0xF00002,
+                    ValueError(
+                        f"MXA8W4 with mat_b DT_FP4_E2M1 requires {scale_name} dataType DT_FP8E8M0, got "
+                        f"{scale_tensor.GetDataType().name}."
+                    ),
+                )
+    a_trans, b_trans, a_scale_trans, b_scale_trans = optional_param
+    if a_trans or not b_trans:
+        raise PyptoError(
+            0xF00002,
+            ValueError(
+                "MXA8W4 only supports a_trans=False and b_trans=True, "
+                f"got a_trans: {a_trans}, b_trans: {b_trans}."
+            ),
+        )
+    if a_scale_trans != a_trans or b_scale_trans != b_trans:
+        raise PyptoError(
+            0xF00002,
+            ValueError(
+                "MXA8W4 scale trans must match matrix trans, expect scale_a_trans == a_trans and "
+                "scale_b_trans == b_trans, got a_trans: "
+                f"{a_trans}, scale_a_trans: {a_scale_trans}, b_trans: {b_trans}, scale_b_trans: {b_scale_trans}."
+            ),
+        )
+    __validate_mx_no_fixpipe(extend_params, "MXA8W4")
+
+
+def __validate_scaled_shape(input_tensor1, input_tensor2, input_scale1, input_scale2, optional_param,
+                            scale_inner=(2, 2)) -> None:
     a_trans, b_trans, a_scale_trans, b_scale_trans = optional_param
     align_64 = 64
-    shape_dim_2 = 2
     input_valid_shape = __get_valid_shape(input_tensor1)
     other_valid_shape = __get_valid_shape(input_tensor2)
     m_dim, ka_dim = (
@@ -691,7 +972,8 @@ def __validate_scaled_shape(input_tensor1, input_tensor2, input_scale1, input_sc
     )
 
     __validate_scale_k0_dimensions(k_a_scale0_dim, k_b_scale0_dim)
-    __validate_scale_k1_dimensions(k_a_scale1_dim, k_b_scale1_dim, shape_dim_2)
+    # The original MX path keeps scale_inner=(2, 2); the 9201-only path passes the per-scale-dtype inner axis.
+    __validate_scale_k1_dimensions(k_a_scale1_dim, k_b_scale1_dim, *scale_inner)
     __validate_scale_m_dimensions(m_dim, m_scale_dim)
     __validate_scale_n_dimensions(n_dim, n_scale_dim)
     __validate_scale_k_alignment(ka_dim, k_a_scale0_dim, align_64)
@@ -708,16 +990,17 @@ def __validate_scale_k0_dimensions(k_a_scale0_dim, k_b_scale0_dim):
         )
 
 
-def __validate_scale_k1_dimensions(k_a_scale1_dim, k_b_scale1_dim, shape_dim_2):
+def __validate_scale_k1_dimensions(k_a_scale1_dim, k_b_scale1_dim, expected_a_inner, expected_b_inner):
     is_value_concrete = k_a_scale1_dim.is_concrete() and k_b_scale1_dim.is_concrete()
     if is_value_concrete and (
-        k_a_scale1_dim != k_b_scale1_dim or k_a_scale1_dim != shape_dim_2 or k_b_scale1_dim != shape_dim_2
+        k_a_scale1_dim != expected_a_inner or k_b_scale1_dim != expected_b_inner
     ):
         raise PyptoError(
             0xF00003,
             RuntimeError(
-                "Scale Matrix Kscale1 dimension mismatch. Expect the last dimensions of scale_a and scale_b "
-                f"to both equal 2, got scale_a: {k_a_scale1_dim}, scale_b: {k_b_scale1_dim}."
+                "Scale Matrix Kscale1 dimension mismatch. Expect the last dimension of scale_a to equal "
+                f"{expected_a_inner} and scale_b to equal {expected_b_inner}, "
+                f"got scale_a: {k_a_scale1_dim}, scale_b: {k_b_scale1_dim}."
             ),
         )
 

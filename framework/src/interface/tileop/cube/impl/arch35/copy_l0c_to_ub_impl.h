@@ -147,6 +147,7 @@ TILEOP void TInsertL0CToUB(ubTileData& ubTile, l0cTileData& l0cTile, FbTileTenso
     }
 }
 
+#if !defined(PTO_NPU_ARCH_9201)
 // Copy data from L0C to UB dualdst
 template <DualDstMode dualDstMode, typename ubTileData, typename l0cTileData>
 INLINE void TExtractL0CToUBDualDst(ubTileData& ubTile, l0cTileData& l0cTile, uint16_t l0cOffset0, uint16_t l0cOffset1)
@@ -164,6 +165,7 @@ INLINE void TExtractL0CToUBDualDst(ubTileData& ubTile, l0cTileData& l0cTile, uin
                                                                                   l0cOffset1);
     }
 }
+#endif
 
 // Copy data from L0C to UB
 template <typename config, CopyMode mode, DualDstMode dualDstMode, typename Coord, typename DstTileTensor,
@@ -215,7 +217,12 @@ INLINE void TCopyL0C2UBImpl(DstTileTensor& dst, SrcTileTensor& src, FbTileTensor
                                                                           dstOffset1, subblockId, scaleValue);
         }
     } else {
+#if defined(PTO_NPU_ARCH_9201)
+        static_assert(dualDstMode == DualDstMode::DUAL_DST_DISABLE,
+                      "[TCopyL0C2UB Error]: DualDst mode in L0C2UB is not supported on 9201.");
+#else
         TExtractL0CToUBDualDst<dualDstMode>(ubTile, l0cTile, srcOffset0, srcOffset1);
+#endif
     }
 }
 #endif // TILEOP_TILE_OPERATOR_ARCH35_COPY_L0C_TO_UB_IMPL__H

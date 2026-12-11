@@ -25,6 +25,7 @@ def test_dtype():
     assert pypto.bytes_of(pypto.DT_FP32) == 4
     assert pypto.bytes_of(pypto.DT_BF16) == 2
     assert pypto.bytes_of(pypto.DT_HF4) == 1
+    assert pypto.bytes_of(pypto.DT_HF4_SCALE) == 4
     assert pypto.bytes_of(pypto.DT_HF8) == 1
     assert pypto.bytes_of(pypto.DT_FP8E4M3) == 1
     assert pypto.bytes_of(pypto.DT_FP8E5M2) == 1

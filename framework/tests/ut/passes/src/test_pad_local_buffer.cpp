@@ -1242,6 +1242,34 @@ TEST_F(TestPadLocalBuffer, UB2L1)
     EXPECT_EQ(t3a->tensor->GetRawShape(), expectShape);
 }
 
+TEST_F(TestPadLocalBuffer, MixedDtypeMatmulPads4BitSideAsB4)
+{
+    ComputationalGraphBuilder graph;
+    // a: fp8 activation, GM -> L1 -> L0A
+    EXPECT_EQ(graph.AddTensor(DataType::DT_FP8E4M3, {15, 64}, MemoryType::MEM_DEVICE_DDR, "t1a"), true);
+    EXPECT_EQ(graph.AddTensor(DataType::DT_FP8E4M3, {15, 64}, MemoryType::MEM_L1, "t2a"), true);
+    EXPECT_EQ(graph.AddOp(Opcode::OP_COPY_IN, {"t1a"}, {"t2a"}, "COPYA", true), true);
+    EXPECT_EQ(graph.AddTensor(DataType::DT_FP8E4M3, {15, 64}, MemoryType::MEM_L0A, "t3a"), true);
+    EXPECT_EQ(graph.AddOp(Opcode::OP_L1_TO_L0A, {"t2a"}, {"t3a"}, "L1TOL0A", true), true);
+    // b: fp4 weight, GM -> L1 -> L0B
+    EXPECT_EQ(graph.AddTensor(DataType::DT_FP4_E2M1, {64, 32}, MemoryType::MEM_DEVICE_DDR, "t1b"), true);
+    EXPECT_EQ(graph.AddTensor(DataType::DT_FP4_E2M1, {64, 32}, MemoryType::MEM_L1, "t2b"), true);
+    EXPECT_EQ(graph.AddOp(Opcode::OP_COPY_IN, {"t1b"}, {"t2b"}, "COPYB", true), true);
+    EXPECT_EQ(graph.AddTensor(DataType::DT_FP4_E2M1, {64, 32}, MemoryType::MEM_L0B, "t3b"), true);
+    EXPECT_EQ(graph.AddOp(Opcode::OP_L1_TO_L0B, {"t2b"}, {"t3b"}, "L1TOL0B", true), true);
+    // amulb: fp8 x fp4. The 4bit side is padded by its own dtype (b4, 64) instead of inheriting the b8 rule of A.
+    EXPECT_EQ(graph.AddTensor(DataType::DT_FP32, {15, 32}, MemoryType::MEM_L0C, "out"), true);
+    EXPECT_EQ(graph.AddOp(Opcode::OP_A_MUL_B, {"t3a", "t3b"}, {"out"}, "AMULB", true), true);
+
+    auto* currFunctionPtr = graph.GetFunction();
+    PadLocalBuffer padLocalBufferTest;
+    padLocalBufferTest.RunOnFunction(*currFunctionPtr);
+    auto t3b = graph.GetTensor("t3b");
+    EXPECT_EQ(t3b->tensor->GetRawShape(), (std::vector<int64_t>{64, 64}));
+    auto t3a = graph.GetTensor("t3a");
+    EXPECT_EQ(t3a->tensor->GetRawShape(), (std::vector<int64_t>{32, 64}));
+}
+
 TEST_F(TestPadLocalBuffer, axiscombineAssemblePadSecondLast)
 {
     ComputationalGraphBuilder graph;

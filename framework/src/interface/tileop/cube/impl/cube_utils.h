@@ -36,6 +36,21 @@ constexpr uint16_t BLOCK_CUBE_M_N = 16;
 constexpr uint16_t BLOCK_ALIGN_BYTE = 32;
 constexpr int64_t FP4_BLOCK_ALIGN_BYTE = 64;
 constexpr int64_t MX_BLOCK_ALIGN_BYTE = 64;
+// HIF4 scale occupies 4 bytes per group (one 64-element K group per row), while MX e8m0 occupies 2 bytes.
+constexpr int64_t HIF4_SCALE_BYTES_PER_GROUP = 4;
+// MX (e8m0) scale occupies 2 bytes per group.
+constexpr int64_t MX_SCALE_BYTES_PER_GROUP = 2;
+
+template <typename Tile>
+constexpr INLINE bool IsHif4ScaleTile()
+{
+#if defined PTO_NPU_ARCH_9201
+    return Std::is_same_v<typename Tile::Type, hif4_scale>;
+#else
+    return false;
+#endif
+}
+
 // Bit 46 of the fixpipe deqScalar register selects signed (vs unsigned) int8 requantization.
 constexpr uint64_t DEQ_SCALAR_INT8OUT_SIGN_BIT = 46;
 
@@ -146,6 +161,12 @@ constexpr INLINE bool CheckIsB4()
 #if defined PTO_NPU_ARCH_3510
     return std::is_same<typename T::Type, float4_e2m1x2_t>::value ||
            std::is_same<typename T::Type, float4_e1m2x2_t>::value;
+#elif defined PTO_NPU_ARCH_9201
+    // 9201 HIF4 (DT_HF4, CCE type hifloat4x2_t, consistent with the pto-isa 9201 contract): nibbles are moved as b8,
+    // and the address/block size follows the same rule as fp4.
+    return std::is_same<typename T::Type, float4_e2m1x2_t>::value ||
+           std::is_same<typename T::Type, float4_e1m2x2_t>::value ||
+           std::is_same<typename T::Type, hifloat4x2_t>::value;
 #else
     return false;
 #endif

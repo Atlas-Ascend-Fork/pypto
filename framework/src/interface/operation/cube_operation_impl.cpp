@@ -77,7 +77,9 @@ static void CheckDynValidShapeDim(const Tensor& tensor, const std::string& tenso
 
 inline size_t GetAlignSize(DataType dataType)
 {
-    bool isB4 = std::find(FP4_TYPES.begin(), FP4_TYPES.end(), dataType) != FP4_TYPES.end();
+    // HIF4 is packed like the FP4 dtypes and needs the same 64-element alignment.
+    bool isB4 = std::find(FP4_TYPES.begin(), FP4_TYPES.end(), dataType) != FP4_TYPES.end() ||
+                dataType == DataType::DT_HF4;
     return isB4 ? ALIGN_SIZE_64 : ALIGN_SIZE_32;
 }
 
@@ -638,6 +640,7 @@ void Check3510And9201BiasParam(const Tensor& operand1, const Tensor& operand2, b
         {DataType::DT_FP4_E2M1, {DataType::DT_FP16, DataType::DT_BF16, DataType::DT_FP32}},
         {DataType::DT_FP4_E1M2, {DataType::DT_FP16, DataType::DT_BF16, DataType::DT_FP32}},
         {DataType::DT_HF8, {DataType::DT_FP16, DataType::DT_BF16, DataType::DT_FP32}},
+        {DataType::DT_HF4, {DataType::DT_FP16, DataType::DT_BF16, DataType::DT_FP32}},
         {DataType::DT_INT8, {DataType::DT_INT32}},
         {DataType::DT_FP32, {DataType::DT_FP32}},
     };
@@ -691,6 +694,60 @@ void CheckLiteNPUBiasParam(const Tensor& operand2, DataType outType, bool transB
             << "When input tensor is DT_INT8, bias must be DT_INT32.";
     }
     CheckBiasShapeParam(operand2, transB, param);
+}
+
+// MXA8W4: asymmetric MX combination of fp8 activations and 4bit weights (fp4 or hif4), 9201 only.
+static bool IsA8W4Combination(DataType aDtype, DataType bDtype)
+{
+    const bool is4BitB = (bDtype == DataType::DT_FP4_E2M1 || bDtype == DataType::DT_HF4);
+    return aDtype == DataType::DT_FP8E4M3 && is4BitB;
+}
+
+// MXA16W4: asymmetric MX combination of 16bit activations and 4bit weights, 9201 only.
+static bool IsA16W4Combination(DataType aDtype, DataType bDtype)
+{
+    const bool is16BitA = (aDtype == DataType::DT_FP16 || aDtype == DataType::DT_BF16);
+    const bool is4BitB = (bDtype == DataType::DT_FP4_E2M1 || bDtype == DataType::DT_HF4);
+    return is16BitA && is4BitB;
+}
+
+// MX combinations introduced on 9201: HIF4 x HIF4, MXA8W4 and MXA16W4.
+static bool Is9201OnlyCombination(DataType aDtype, DataType bDtype)
+{
+    return aDtype == DataType::DT_HF4 || bDtype == DataType::DT_HF4 || IsA8W4Combination(aDtype, bDtype) ||
+           IsA16W4Combination(aDtype, bDtype);
+}
+
+// 9201-only MX pairings. The caller has already verified that the platform is DAV_9201.
+static void Check9201MXOperandDtype(DataType operand1Dtype, DataType operand2Dtype)
+{
+    const bool isHif4 = (operand1Dtype == DataType::DT_HF4 && operand2Dtype == DataType::DT_HF4);
+    CHECK(ExternalError::INVALID_TYPE,
+          isHif4 || IsA8W4Combination(operand1Dtype, operand2Dtype) || IsA16W4Combination(operand1Dtype, operand2Dtype))
+        << "Unsupported 9201 MX dtype pairing. Supported pairings: DT_HF4 x DT_HF4, DT_FP8E4M3 x 4bit weights and "
+           "DT_FP16/DT_BF16 x 4bit weights. operand1 dataType: "
+        << DataType2String(operand1Dtype) << ", operand2 dataType: " << DataType2String(operand2Dtype);
+}
+
+// 9201-only MX scale dtypes: DT_HF4 is paired with DT_HF4_SCALE words and every other MX dtype with DT_FP8E8M0.
+// MXA16W4 has no activation scale, so its a-side scale is a placeholder that must follow the weight side.
+static void Check9201OnlyMXScaleDtype(const Tensor& aTensor, const Tensor& aScaleTensor, const Tensor& bTensor,
+                                      const Tensor& bScaleTensor)
+{
+    const DataType inDType = aTensor.GetDataType();
+    const DataType bDType = bTensor.GetDataType();
+    auto expectedScaleDtype = [](DataType matDtype) {
+        return matDtype == DataType::DT_HF4 ? DataType::DT_HF4_SCALE : DataType::DT_FP8E8M0;
+    };
+    const DataType expectedAScale = IsA16W4Combination(inDType, bDType) ? expectedScaleDtype(bDType) :
+                                                                          expectedScaleDtype(inDType);
+    CHECK(ExternalError::INVALID_TYPE, aScaleTensor.GetDataType() == expectedAScale)
+        << "aScale dataType must be " << DataType2String(expectedAScale) << " for input dataType "
+        << DataType2String(inDType) << " and weight dataType " << DataType2String(bDType) << ", but got "
+        << DataType2String(aScaleTensor.GetDataType());
+    CHECK(ExternalError::INVALID_TYPE, bScaleTensor.GetDataType() == expectedScaleDtype(bDType))
+        << "bScale dataType must be " << DataType2String(expectedScaleDtype(bDType)) << " for weight dataType "
+        << DataType2String(bDType) << ", but got " << DataType2String(bScaleTensor.GetDataType());
 }
 
 void CheckFixpipeParam(const Tensor& operand1, const Tensor& operand2, DataType outDtype, bool transB,
@@ -796,10 +853,18 @@ void CheckOperandDtype(DataType outType, const Tensor& operand1, const Tensor& o
         << "Unsupported output data type. Only DT_FP32, DT_FP16, DT_BF16, DT_INT32, DT_INT8 are supported.";
     const DataType operand1Dtype = operand1.GetDataType();
     const DataType operand2Dtype = operand2.GetDataType();
+    // The combinations introduced on 9201 take their own constraints on that platform; everything else keeps the
+    // original rules.
+    const bool is9201 = Platform::Instance().GetSoc().GetNPUArch() == NPUArch::DAV_9201;
+    if (is9201 && Is9201OnlyCombination(operand1Dtype, operand2Dtype)) {
+        Check9201MXOperandDtype(operand1Dtype, operand2Dtype);
+        return;
+    }
     const bool isOperand1Fp8 = (operand1Dtype == DataType::DT_FP8E5M2 || operand1Dtype == DataType::DT_FP8E4M3);
     const bool isOperand1Fp4 = std::find(FP4_TYPES.begin(), FP4_TYPES.end(), operand1Dtype) != FP4_TYPES.end();
     const bool isA16W8Input = (operand1Dtype == DataType::DT_FP16 || operand1Dtype == DataType::DT_BF16) &&
                               (operand2Dtype == DataType::DT_FP8E4M3 || operand2Dtype == DataType::DT_INT8);
+
     CHECK(ExternalError::INVALID_TYPE,
           !isOperand1Fp8 || (operand2Dtype == DataType::DT_FP8E5M2 || operand2Dtype == DataType::DT_FP8E4M3))
         << "When operand1 is of type DT_FP8E4M3 or DT_FP8E5M2, operand2 must be DT_FP8E4M3 or DT_FP8E5M2. operand1 "
@@ -962,18 +1027,22 @@ void CheckMXMatmulShape(const Tensor& aTensor, const Tensor& aScaleTensor, const
                                                  aScaleTensor.GetShape()[scaleDimIndex];
     int64_t kAScaleSize0 = attrParam.transAScale ? aScaleTensor.GetShape()[scaleDimIndex] :
                                                    aScaleTensor.GetShape()[scaleDimIndex + 1];
-    int64_t kAScaleSize1 = aScaleTensor.GetShape()[scaleDimIndex + SHAPE_DIM2];
     int64_t kBScaleSize0 = attrParam.transBScale ? bScaleTensor.GetShape()[scaleDimIndex + 1] :
                                                    bScaleTensor.GetShape()[scaleDimIndex];
-    int64_t kBScaleSize1 = bScaleTensor.GetShape()[scaleDimIndex + SHAPE_DIM2];
     int64_t nScaleSize = attrParam.transBScale ? bScaleTensor.GetShape()[scaleDimIndex] :
                                                  bScaleTensor.GetShape()[scaleDimIndex + 1];
+    int64_t kAScaleSize1 = aScaleTensor.GetShape()[scaleDimIndex + SHAPE_DIM2];
+    int64_t kBScaleSize1 = bScaleTensor.GetShape()[scaleDimIndex + SHAPE_DIM2];
 
     CHECK(ExternalError::INVALID_SHAPE, kAScaleSize0 == kBScaleSize0)
         << "Scale Matrix K dimension mismatch, kAScaleSize: " << kAScaleSize0 << ", kBScaleSize: " << kBScaleSize0;
 
-    CHECK(ExternalError::INVALID_SHAPE, kAScaleSize1 == NUM2 && kBScaleSize1 == NUM2)
-        << "Scale Matrix Inner axis must be equal to 2, AScale Inner axis: " << kAScaleSize1
+    // DT_HF4_SCALE carries one b32 word per group (inner axis 1); every other MX scale uses 2.
+    const int64_t expectedAScaleInner = aScaleTensor.GetDataType() == DataType::DT_HF4_SCALE ? 1 : NUM2;
+    const int64_t expectedBScaleInner = bScaleTensor.GetDataType() == DataType::DT_HF4_SCALE ? 1 : NUM2;
+    CHECK(ExternalError::INVALID_SHAPE, kAScaleSize1 == expectedAScaleInner && kBScaleSize1 == expectedBScaleInner)
+        << "Scale Matrix Inner axis mismatch. Expected AScale Inner axis: " << expectedAScaleInner
+        << ", BScale Inner axis: " << expectedBScaleInner << ", got AScale Inner axis: " << kAScaleSize1
         << ", BScale Inner axis: " << kBScaleSize1;
 
     CHECK(ExternalError::INVALID_SHAPE, mSize == mScaleSize)
@@ -996,18 +1065,25 @@ Status CheckMXMatmulOperands(const Tensor& aTensor, const Tensor& aScaleTensor, 
 
     CHECK(MatmulErrorCode::ERR_RUNTIME_NULLPTR, aScaleTensor.GetStorage() != nullptr) << "aScale cannot be nullptr";
     CHECK(MatmulErrorCode::ERR_RUNTIME_NULLPTR, bScaleTensor.GetStorage() != nullptr) << "bScale cannot be nullptr";
-    CHECK(ExternalError::INVALID_TYPE,
-          aScaleTensor.GetDataType() == DataType::DT_FP8E8M0 && bScaleTensor.GetDataType() == DataType::DT_FP8E8M0)
-        << "input scale dataType must be DT_FP8E8M0. aScaleTensor dataType: "
-        << DataType2String(aScaleTensor.GetDataType())
-        << ", bScaleTensor dataType: " << DataType2String(bScaleTensor.GetDataType());
     DataType inDType = aTensor.GetDataType();
-    static const std::unordered_set<DataType> supportedTypes = {DataType::DT_FP8E4M3,    DataType::DT_FP8E5M2,
-                                                                DataType::DT_FP4_E2M1X2, DataType::DT_FP4_E1M2X2,
-                                                                DataType::DT_FP4_E2M1,   DataType::DT_FP4_E1M2};
-    CHECK(ExternalError::INVALID_TYPE, supportedTypes.find(inDType) != supportedTypes.end())
-        << "Unsupported input data type. Only support DT_FP8E4M3, DT_FP8E5M2, DT_FP4_E2M1X2, DT_FP4_E1M2X2, "
-           "DT_FP4_E2M1, DT_FP4_E1M2";
+    // The combinations introduced on 9201 take their own constraints on that platform; everything else keeps the
+    // original rules.
+    const bool is9201 = Platform::Instance().GetSoc().GetNPUArch() == NPUArch::DAV_9201;
+    if (is9201 && Is9201OnlyCombination(inDType, bTensor.GetDataType())) {
+        Check9201OnlyMXScaleDtype(aTensor, aScaleTensor, bTensor, bScaleTensor);
+    } else {
+        static const std::unordered_set<DataType> supportedTypes = {DataType::DT_FP8E4M3,    DataType::DT_FP8E5M2,
+                                                                    DataType::DT_FP4_E2M1X2, DataType::DT_FP4_E1M2X2,
+                                                                    DataType::DT_FP4_E2M1,   DataType::DT_FP4_E1M2};
+        CHECK(ExternalError::INVALID_TYPE, supportedTypes.find(inDType) != supportedTypes.end())
+            << "Unsupported input data type. Only support DT_FP8E4M3, DT_FP8E5M2, DT_FP4_E2M1X2, DT_FP4_E1M2X2, "
+               "DT_FP4_E2M1, DT_FP4_E1M2.";
+        CHECK(ExternalError::INVALID_TYPE,
+              aScaleTensor.GetDataType() == DataType::DT_FP8E8M0 && bScaleTensor.GetDataType() == DataType::DT_FP8E8M0)
+            << "input scale dataType must be DT_FP8E8M0. aScaleTensor dataType: "
+            << DataType2String(aScaleTensor.GetDataType())
+            << ", bScaleTensor dataType: " << DataType2String(bScaleTensor.GetDataType());
+    }
     auto cubeTile = TileShape::Current().GetCubeTile();
     const int64_t kL0 = cubeTile.k[0];
     CHECK(ExternalError::INVALID_TILE, kL0 % ALIGN_SIZE_64 == 0)
@@ -1286,6 +1362,9 @@ LogicalTensorPtr LinkTensorAScale(Function& function, const MatmulGraphNodes& te
                                   const MatmulIterInfo& iterInfo, LogicalTensorPtr& aScaleL1TensorPtr)
 {
     int64_t ALIGN_64 = 64;
+    // HIF4 scale is DT_HF4_SCALE ([M, Ks, 1], one b32 word (4B) per element, i.e. pto-isa hif4_scale);
+    // MX is e8m0 ([M, Ks, 2]).
+    int64_t scaleInnerDim = (tensorGraphNodes.aScaleTensorPtr->Datatype() == DataType::DT_HF4_SCALE) ? 1 : NUM2;
     int64_t tileKAScaleL1Size = CeilAlign(iterInfo.kAL1Size, ALIGN_64) / ALIGN_64;
     int64_t tileKAScaleL0Size = CeilAlign(iterInfo.kL0Size, ALIGN_64) / ALIGN_64;
     int64_t kAScaleOffset = iterInfo.kOffset / ALIGN_64;
@@ -1294,8 +1373,10 @@ LogicalTensorPtr LinkTensorAScale(Function& function, const MatmulGraphNodes& te
     const int64_t scaleBatchDims = GetScaleBatchDimNum(tensorGraphNodes.aScaleTensorPtr);
     if (iterInfo.kOffset % tileInfo.tileKAL1 == 0) {
         std::vector<int64_t> aScaleL1Shape = attrParam.transAScale ?
-                                                 std::vector<int64_t>{tileKAScaleL1Size, iterInfo.mL0Size, NUM2} :
-                                                 std::vector<int64_t>{iterInfo.mL0Size, tileKAScaleL1Size, NUM2};
+                                                 std::vector<int64_t>{tileKAScaleL1Size, iterInfo.mL0Size,
+                                                                      scaleInnerDim} :
+                                                 std::vector<int64_t>{iterInfo.mL0Size, tileKAScaleL1Size,
+                                                                      scaleInnerDim};
         std::vector<int64_t> aScaleL1Offset = attrParam.transAScale ?
                                                   std::vector<int64_t>{kAScaleOffset, iterInfo.mOffset, 0} :
                                                   std::vector<int64_t>{iterInfo.mOffset, kAScaleOffset, 0};
@@ -1312,7 +1393,7 @@ LogicalTensorPtr LinkTensorAScale(Function& function, const MatmulGraphNodes& te
         aScaleL1TensorPtr = AddOpView<int64_t>(function, tensorGraphNodes.aScaleTensorPtr, aScaleL1TensorInfo,
                                                {{A_MUL_B_COPY_IN_MODE, copyInMode}});
     }
-    std::vector<int64_t> aScaleL0Shape = std::vector<int64_t>{iterInfo.mL0Size, tileKAScaleL0Size, NUM2};
+    std::vector<int64_t> aScaleL0Shape = std::vector<int64_t>{iterInfo.mL0Size, tileKAScaleL0Size, scaleInnerDim};
     std::vector<int64_t> aScaleL0Offset = std::vector<int64_t>{0, iterInfo.kOffset % tileInfo.tileKAL1 / ALIGN_SIZE_64,
                                                                0};
     PrependBatchDims(aScaleL0Shape, aScaleL0Offset, scaleBatchDims);
@@ -1332,6 +1413,9 @@ LogicalTensorPtr LinkTensorBScale(Function& function, const MatmulGraphNodes& te
                                   const MatmulIterInfo& iterInfo, LogicalTensorPtr& bScaleL1TensorPtr)
 {
     int64_t ALIGN_64 = 64;
+    // HIF4 scale is DT_HF4_SCALE ([N, Ks, 1], one b32 word (4B) per element);
+    // MX is e8m0 ([Ks, N, 2]).
+    int64_t scaleInnerDim = (tensorGraphNodes.bScaleTensorPtr->Datatype() == DataType::DT_HF4_SCALE) ? 1 : NUM2;
     int64_t tileKBScaleL1Size = CeilAlign(iterInfo.kBL1Size, ALIGN_64) / ALIGN_64;
     int64_t tileKBScaleL0Size = CeilAlign(iterInfo.kL0Size, ALIGN_64) / ALIGN_64;
     int64_t kBScaleOffset = iterInfo.kOffset / ALIGN_64;
@@ -1340,8 +1424,10 @@ LogicalTensorPtr LinkTensorBScale(Function& function, const MatmulGraphNodes& te
     const int64_t scaleBatchDims = GetScaleBatchDimNum(tensorGraphNodes.bScaleTensorPtr);
     if (iterInfo.kOffset % tileInfo.tileKBL1 == 0) {
         std::vector<int64_t> bScaleL1Shape = attrParam.transBScale ?
-                                                 std::vector<int64_t>{iterInfo.nL0Size, tileKBScaleL1Size, NUM2} :
-                                                 std::vector<int64_t>{tileKBScaleL1Size, iterInfo.nL0Size, NUM2};
+                                                 std::vector<int64_t>{iterInfo.nL0Size, tileKBScaleL1Size,
+                                                                      scaleInnerDim} :
+                                                 std::vector<int64_t>{tileKBScaleL1Size, iterInfo.nL0Size,
+                                                                      scaleInnerDim};
         std::vector<int64_t> bScaleL1Offset = attrParam.transBScale ?
                                                   std::vector<int64_t>{iterInfo.nOffset, kBScaleOffset, 0} :
                                                   std::vector<int64_t>{kBScaleOffset, iterInfo.nOffset, 0};
@@ -1358,7 +1444,7 @@ LogicalTensorPtr LinkTensorBScale(Function& function, const MatmulGraphNodes& te
         bScaleL1TensorPtr = AddOpView<int64_t>(function, tensorGraphNodes.bScaleTensorPtr, bScaleL1TensorInfo,
                                                {{A_MUL_B_COPY_IN_MODE, copyInMode}});
     }
-    std::vector<int64_t> bScaleL0Shape = std::vector<int64_t>{tileKBScaleL0Size, iterInfo.nL0Size, NUM2};
+    std::vector<int64_t> bScaleL0Shape = std::vector<int64_t>{tileKBScaleL0Size, iterInfo.nL0Size, scaleInnerDim};
     std::vector<int64_t> bScaleL0Offset = std::vector<int64_t>{iterInfo.kOffset % tileInfo.tileKBL1 / ALIGN_SIZE_64, 0,
                                                                0};
     PrependBatchDims(bScaleL0Shape, bScaleL0Offset, scaleBatchDims);
@@ -1805,6 +1891,10 @@ static Tensor ConstructMXGmAccumulationTensorGraph(DataType outType, const Tenso
     int64_t nSize = attrParam.transB ? bMatrix.GetShape()[0] : bMatrix.GetShape()[1];
     auto oriVecTile = TileShape::Current().GetVecTile();
     SetVecTileBasedOnUbSize(outType, cubeTile);
+    // HIF4 scale is DT_HF4_SCALE ([M/N, Ks, 1], one b32 word (4B) per element); MX is e8m0 (inner axis 2).
+    // The two sides may use different scale dtypes, so the inner axis is derived from each scale dtype separately.
+    const int64_t aScaleInnerDim = (aScale.GetDataType() == DataType::DT_HF4_SCALE) ? 1 : SHAPE_DIM2;
+    const int64_t bScaleInnerDim = (bScale.GetDataType() == DataType::DT_HF4_SCALE) ? 1 : SHAPE_DIM2;
     std::vector<Tensor> gmPartialSums;
     ASSERT(MatmulErrorCode::ERR_PARAM_INVALID, kL1TileShape != 0) << "kL1TileShape can not be 0";
     const int64_t kLoop = (kSize + kL1TileShape - 1) / kL1TileShape;
@@ -1825,11 +1915,11 @@ static Tensor ConstructMXGmAccumulationTensorGraph(DataType outType, const Tenso
         MarkBatchMatmulView(tensorA);
         Tensor scaleA;
         if (attrParam.transAScale) {
-            scaleA = View(aScale, {kScaleViewShape, mSize, SHAPE_DIM2},
-                          {partialkScaleValidShape, mValidShape, SHAPE_DIM2}, {kScaleL1Size * kIdx, 0, 0});
+            scaleA = View(aScale, {kScaleViewShape, mSize, aScaleInnerDim},
+                          {partialkScaleValidShape, mValidShape, aScaleInnerDim}, {kScaleL1Size * kIdx, 0, 0});
         } else {
-            scaleA = View(aScale, {mSize, kScaleViewShape, SHAPE_DIM2},
-                          {mValidShape, partialkScaleValidShape, SHAPE_DIM2}, {0, kScaleL1Size * kIdx, 0});
+            scaleA = View(aScale, {mSize, kScaleViewShape, aScaleInnerDim},
+                          {mValidShape, partialkScaleValidShape, aScaleInnerDim}, {0, kScaleL1Size * kIdx, 0});
         }
         MarkBatchMatmulView(scaleA);
         Tensor tensorB;
@@ -1841,11 +1931,11 @@ static Tensor ConstructMXGmAccumulationTensorGraph(DataType outType, const Tenso
         MarkBatchMatmulView(tensorB);
         Tensor scaleB;
         if (attrParam.transBScale) {
-            scaleB = View(bScale, {nSize, kScaleViewShape, SHAPE_DIM2},
-                          {nValidShape, partialkScaleValidShape, SHAPE_DIM2}, {0, kScaleL1Size * kIdx, 0});
+            scaleB = View(bScale, {nSize, kScaleViewShape, bScaleInnerDim},
+                          {nValidShape, partialkScaleValidShape, bScaleInnerDim}, {0, kScaleL1Size * kIdx, 0});
         } else {
-            scaleB = View(bScale, {kScaleViewShape, nSize, SHAPE_DIM2},
-                          {partialkScaleValidShape, nValidShape, SHAPE_DIM2}, {kScaleL1Size * kIdx, 0, 0});
+            scaleB = View(bScale, {kScaleViewShape, nSize, bScaleInnerDim},
+                          {partialkScaleValidShape, nValidShape, bScaleInnerDim}, {kScaleL1Size * kIdx, 0, 0});
         }
         MarkBatchMatmulView(scaleB);
         MatmulGraphNodes tensorGraphNodes(tensorA.GetStorage(), scaleA.GetStorage(), tensorB.GetStorage(),

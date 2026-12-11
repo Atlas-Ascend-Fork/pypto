@@ -222,11 +222,16 @@ class JitCallableWrapper:
     _special_dtype_dict = {
         "torch.uint8": [
             pypto.DataType.DT_HF8,
+            pypto.DataType.DT_HF4,
             pypto.DataType.DT_FP4_E2M1X2,
             pypto.DataType.DT_FP4_E1M2X2,
             pypto.DataType.DT_FP4_E2M1,
             pypto.DataType.DT_FP4_E1M2,
-        ]
+        ],
+        # HIF4 scale：torch uint32 word 张量（[M/N, Ks, 1]，每 word 打包 4 字节 [Ea, Eb, Ec_lo, Ec_hi]）
+        "torch.uint32": [
+            pypto.DataType.DT_HF4_SCALE,
+        ],
     }
 
     _format_dict = {
@@ -795,9 +800,9 @@ class JitCallableWrapper:
 
                 in_tensor_shape = list(in_tensor.shape)
 
-                # 检查是否是FP4格式
-                is_fp4 = input_tensor_def.dtype in (pypto.DT_FP4_E2M1, pypto.DT_FP4_E1M2)
-                if is_fp4:
+                # 检查是否是4bit打包格式（shape 按元素计数，存储按两元素一字节）
+                is_packed_b4 = input_tensor_def.dtype in (pypto.DT_FP4_E2M1, pypto.DT_FP4_E1M2, pypto.DT_HF4)
+                if is_packed_b4:
                     in_tensor_shape[-1] *= 2
 
                 for i, dim in enumerate(input_tensor_def.shape):

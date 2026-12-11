@@ -74,7 +74,7 @@ std::vector<int64_t> ReadTensorShape(const py::object& torchTensor, DataType dty
     if (format == TileOpFormat::TILEOP_NZ) {
         SetNZTensorShapeAlign(shape, dtype);
     }
-    if (dtype == DataType::DT_FP4_E1M2 || dtype == DataType::DT_FP4_E2M1) {
+    if (dtype == DataType::DT_FP4_E1M2 || dtype == DataType::DT_FP4_E2M1 || dtype == DataType::DT_HF4) {
         shape.back() *= 0x2;
     }
     return shape;
