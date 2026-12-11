@@ -8,50 +8,22 @@
 # INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY, OR FITNESS FOR A PARTICULAR PURPOSE.
 # See LICENSE in the root of the software repository for the full text of the License.
 # -----------------------------------------------------------------------------------------------------------
-"""Tests for ``exported_custom_op_litenpu.common.discovery.find_pypto_nodes``."""
+"""Test PyPTO-node discovery and loading saved models."""
 
 from __future__ import annotations
 
-from exported_custom_op_litenpu.common.discovery import find_pypto_nodes
+from discovery_test_helpers import _build_onnx_model, _onnx_pypto_node  # sibling fixture module
+from exported_custom_op_litenpu.common.discovery import find_pypto_nodes, load_model
 import onnx
 from onnx import TensorProto, helper
 import pytest
 
 from pypto.extensions.torch_custom_op_litenpu import extract_op_type as extract_op_type_attr
-from pypto.extensions.torch_custom_op_litenpu.common.node_meta import (
-    _LOCAL_NODE_LAYOUT_VERSION,
-    _LOCAL_PYPTO_VERSION,
-    _META_KEY__PYPTO_NODE_LAYOUT_VERSION,
-    _META_KEY__PYPTO_PACKAGE_VERSION,
-)
+from pypto.extensions.torch_custom_op_litenpu.common.node_meta import _LOCAL_NODE_LAYOUT_VERSION
 
 # ---------------------------------------------------------------------------
 # ONNX fixture helpers
 # ---------------------------------------------------------------------------
-
-
-def _onnx_pypto_node(
-    op_type: str,
-    *,
-    name: str,
-    fmt: str = _LOCAL_NODE_LAYOUT_VERSION,
-    pkg: str = _LOCAL_PYPTO_VERSION,
-) -> onnx.NodeProto:
-    """Build a minimal ONNX node with the pypto marker attributes (+ op_type for dedup).
-
-    *pkg* stays a parameter: attributes stack and the reader takes the FIRST, so a hardcoded stamp wins.
-    """
-    node = helper.make_node(
-        op_type=op_type,
-        inputs=["x"],
-        outputs=[f"{name}_out"],
-        domain="ai.onnx.contrib",
-        name=name,
-    )
-    node.attribute.append(helper.make_attribute(_META_KEY__PYPTO_NODE_LAYOUT_VERSION, fmt))
-    node.attribute.append(helper.make_attribute(_META_KEY__PYPTO_PACKAGE_VERSION, pkg))
-    node.attribute.append(helper.make_attribute("op_type", op_type))
-    return node
 
 
 def _onnx_builtin_node(name: str) -> onnx.NodeProto:
@@ -74,27 +46,16 @@ def _onnx_foreign_op_type_node(name: str) -> onnx.NodeProto:
     return node
 
 
-def _build_onnx_model(*nodes: onnx.NodeProto) -> onnx.ModelProto:
-    graph = helper.make_graph(
-        nodes=list(nodes),
-        name="g",
-        inputs=[helper.make_tensor_value_info("x", TensorProto.FLOAT, [1])],
-        outputs=[helper.make_tensor_value_info("y", TensorProto.FLOAT, [1])],
-    )
-    # opset_imports kept minimal — these cases put every node in the root graph.
-    return helper.make_model(graph, opset_imports=[helper.make_opsetid("", 12)])
-
-
 # ---------------------------------------------------------------------------
 # ONNX tests
 # ---------------------------------------------------------------------------
 
 
-def test_find_pypto_nodes_onnx_dedupes_and_orders():
+def test_find_pypto_nodes_onnx_returns_first_occurrence_per_type_in_walk_order():
     model = _build_onnx_model(
         _onnx_pypto_node("OpA", name="a1"),
         _onnx_builtin_node("relu"),
-        _onnx_pypto_node("OpA", name="a2"),  # duplicate op_type
+        _onnx_pypto_node("OpA", name="a2"),  # repeated op_type
         _onnx_pypto_node("OpB", name="b1"),
     )
     nodes = find_pypto_nodes(model)
@@ -131,11 +92,15 @@ def test_find_pypto_nodes_onnx_ignores_foreign_op_type_attr():
     assert [n.name for n in find_pypto_nodes(model)] == ["a1"]
 
 
-def test_find_pypto_nodes_onnx_rejects_newer_node_layout_version():
+@pytest.mark.parametrize("op_types", [None, ["OpB"]])
+def test_find_pypto_nodes_onnx_rejects_newer_node_layout_version(op_types):
     newer = str(int(_LOCAL_NODE_LAYOUT_VERSION) + 1)
-    model = _build_onnx_model(_onnx_pypto_node("OpA", name="a1", fmt=newer))
+    model = _build_onnx_model(
+        _onnx_pypto_node("OpA", name="a1"),
+        _onnx_pypto_node("OpA", name="a2", fmt=newer),
+    )
     with pytest.raises(RuntimeError, match="pypto_node_layout_version"):
-        find_pypto_nodes(model)
+        find_pypto_nodes(model, op_types=op_types)
 
 
 def test_find_pypto_nodes_onnx_does_not_gate_the_package_version():
@@ -146,7 +111,6 @@ def test_find_pypto_nodes_onnx_does_not_gate_the_package_version():
     assert [n.name for n in find_pypto_nodes(model)] == ["a1"]
 
 
-# ---------------------------------------------------------------------------
 # Nested-graph discovery: a pypto node in an ``If`` branch must reach deploy.
 # ---------------------------------------------------------------------------
 
@@ -201,9 +165,8 @@ def test_find_pypto_nodes_reaches_a_node_in_an_if_branch():
             for n in find_pypto_nodes(_if_nested_model("OpInIfBranch"))] == ["OpInIfBranch"]
 
 
-def test_find_pypto_nodes_dedupes_a_root_and_a_nested_occurrence_keeping_the_root():
+def test_find_pypto_nodes_keeps_root_occurrence_before_nested_duplicate():
     # One op_type at both depths, the shape a model calling it in a branch and again at the root gives.
-    # Deploy needs one entry per op_type, and the depth-first walk makes the kept one the root node.
     branch = helper.make_graph(
         [_nested_pypto_node("OpA", name="in_then", inputs=("t0",), outputs=["b_out"])],
         "then_g", [], [_vi("b_out")])
@@ -243,3 +206,13 @@ def test_find_pypto_nodes_still_ignores_an_unmarked_nested_node():
             [_vi("x"), helper.make_tensor_value_info("cond", TensorProto.BOOL, [])], [_vi("y")]),
         extra_opsets=[("other.framework", 1)])
     assert not find_pypto_nodes(model)
+
+
+def test_saved_model_and_bad_suffix_direct(tmp_path):
+    model = _build_onnx_model(_onnx_pypto_node("OpA", name="one"))
+    path = tmp_path / "m.onnx"
+    onnx.save(model, path)
+    loaded = load_model(path)
+    assert [n.op_type for n in loaded.graph.node] == ["OpA"]
+    with pytest.raises(ValueError, match="Unsupported model format: '.json'"):
+        load_model(tmp_path / "x.json")

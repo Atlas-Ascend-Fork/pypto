@@ -120,6 +120,15 @@ GOLDEN_CASES = {
 }
 
 
+SEMANTIC_CHECKS = {
+    "factory_full": (("def __pypto_compile(in_shapes, in_dtypes, attrs, soc_version):",), ()),
+    "factory_body_omitted": (("_SAMPLE_TILE = (1, 4, 1, 64)",), ("def add_kernel_body(",)),
+    "factory_discovered_helpers": (("def add_infer_tileshape(",), ()),
+    "jit_pinned_annotations": (("declared_annotations=[{'shape': [1, 1, 8, 64], 'dtype': 'DT_FP16'}",), ()),
+    "jit_erased_annotations": ((), ("declared_annotations=", "= pypto.DT_")),
+}
+
+
 # Parametrized from the case table rather than from the directory, so every declared case is always
 # compared and a missing golden fails instead of shrinking the parameter set.
 @pytest.mark.parametrize("case", sorted(GOLDEN_CASES))
@@ -129,79 +138,15 @@ def test_snippet_matches_golden(case):
     with open(path, encoding="utf-8") as fh:
         golden = fh.read()
     compile(golden, case + GOLDEN_SUFFIX, "exec")
-    assert GOLDEN_CASES[case]() == golden, (
+    snippet = GOLDEN_CASES[case]()
+    assert snippet == golden, (
         f"{case}{GOLDEN_SUFFIX} is out of sync with the emitter; run render.py"
     )
-
-
-def test_compile_snippet_assembles():
-    """The factory snippet is valid Python exposing the deploy entry point; ``factory_full`` pins its
-    whole text."""
-    snippet = _snippet()
-    compile(snippet, "<compile_snippet>", "exec")
-    assert "def __pypto_compile(in_shapes, in_dtypes, attrs, soc_version):" in snippet
-
-
-def test_compile_snippet_omits_optional_body():
-    """kernel_body / infer_tileshape are optional (reference-style inlined kernel).
-
-    Uses the genuinely inlined factory (``create_add_kernel_inlined``): it does not call a
-    separate body, so omitting ``kernel_body_func`` yields a self-contained snippet.
-    """
-    snippet = kernel_snippet.build_kernel_compile_snippet(
-        create_kernel_func=samples.create_add_kernel_inlined,
-        infer_shape_func=samples.add_infer_shape,
-        infer_dtype_func=samples.add_infer_dtype,
-        n_inputs=2,
-    )
-    compile(snippet, "<compile_snippet>", "exec")
-    assert "def add_kernel_body(" not in snippet
-
-
-def test_compile_snippet_captures_referenced_module_constant():
-    """A module-level constant the kernel closes over (``_SAMPLE_TILE``) is re-emitted as a
-    literal in the snippet, so it resolves inside the embedded module (no NameError)."""
-    snippet = kernel_snippet.build_kernel_compile_snippet(
-        create_kernel_func=samples.create_add_kernel_inlined,
-        infer_shape_func=samples.add_infer_shape,
-        infer_dtype_func=samples.add_infer_dtype,
-        n_inputs=2,
-    )
-    compile(snippet, "<compile_snippet>", "exec")
-    assert "_SAMPLE_TILE = (1, 4, 1, 64)" in snippet
-
-
-def test_compile_snippet_packs_referenced_helper_without_threading():
-    """A referenced helper function is traced and packed, even when it is not explicitly threaded
-    via ``kernel_body_func``.
-
-    ``create_add_kernel`` calls ``add_kernel_body`` (which in turn calls ``add_infer_tileshape``).
-    With ``kernel_body_func`` omitted, the recursive tracer discovers and emits both by source.
-    """
-    snippet = kernel_snippet.build_kernel_compile_snippet(
-        create_kernel_func=samples.create_add_kernel,
-        infer_shape_func=samples.add_infer_shape,
-        infer_dtype_func=samples.add_infer_dtype,
-        n_inputs=2,
-    )
-    compile(snippet, "<compile_snippet>", "exec")
-    # Transitively referenced by add_kernel_body, and a same-module helper keeps its original name.
-    assert "def add_infer_tileshape(" in snippet
-
-
-def test_direct_pinned_snippet_emits_declared_annotations():
-    """A pinned direct kernel's snippet carries ``declared_annotations=`` on ``CompileEntry(jit_kernel=...)``."""
-    snippet = _direct_snippet(samples.direct_add_kernel_pinned, declared_annotations=_PINNED_ANNOTATIONS)
-    compile(snippet, "<compile_snippet>", "exec")
-    assert "declared_annotations=[{'shape': [1, 1, 8, 64], 'dtype': 'DT_FP16'}" in snippet
-
-
-def test_direct_erased_snippet_omits_declared_annotations():
-    """An erased direct kernel (no pinned literals) emits no ``declared_annotations=``, so it stays
-    byte-identical."""
-    snippet = _direct_snippet(samples.direct_add_kernel_erased)
-    compile(snippet, "<compile_snippet>", "exec")
-    assert "declared_annotations=" not in snippet
+    present, absent = SEMANTIC_CHECKS.get(case, ((), ()))
+    for text in present:
+        assert text in snippet, (case, text)
+    for text in absent:
+        assert text not in snippet, (case, text)
 
 
 def test_direct_annotation_const_snippet_imports_without_nameerror(tmp_path):
@@ -225,15 +170,6 @@ def test_direct_annotation_const_snippet_imports_without_nameerror(tmp_path):
     finally:
         sys.path.remove(str(tmp_path))
         sys.modules.pop("annconst_kmod", None)
-
-
-def test_direct_erased_snippet_has_no_annotation_consts():
-    """An erased direct kernel (no pinned annotation names) emits no annotation-const lines: the
-    annotation-const channel only activates when the kernel pins named constants, so erased snippets
-    are unaffected."""
-    snippet = _direct_snippet(samples.direct_add_kernel_erased)
-    compile(snippet, "<compile_snippet>", "exec")
-    assert "= pypto.DT_" not in snippet
 
 
 def test_direct_dotted_helper_snippet_packs_flattened_helpers(tmp_path):

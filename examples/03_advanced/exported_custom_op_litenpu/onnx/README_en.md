@@ -68,17 +68,18 @@ flowchart TB
 <details>
 <summary><strong>Custom-op library build and setup</strong> — click to expand diagram</summary>
 
-The build and setup tools process exported custom-op nodes and install the native library together with its kernel Python files.
+Build accepts a file path or an already loaded model; only file paths require loading. Build prepares the library and kernel Python files; setup installs them.
 
 ```mermaid
-%%{init: {"flowchart": {"wrappingWidth": 320}}}%%
+%%{init: {"flowchart": {"wrappingWidth": 320, "nodeSpacing": 70, "rankSpacing": 75}}}%%
 flowchart TB
     subgraph TOOLS["Repository tools"]
         CMD["<b>deploy/build_so_and_setup.py</b><br/>Build, then set up"]
         S["<b>deploy/setup.py</b><br/>setup_onnx_custom_op_so()<br/>Install library and kernel Python files"]
         E["<b>export/onnx_export.py</b><br/>Export postprocessing"]
         B["<b>deploy/build.py</b><br/>build_so_from_model()<br/>CMake compile and link"]
-        Q["<b>common/discovery.py</b><br/>find_pypto_nodes()"]
+        Q["<b>common/discovery.py</b><br/>load_model()<br/>find_pypto_nodes() (deprecated)"]
+        L["<b>onnx/discovery.py</b><br/>ONNX file loader"]
         G["<b>deploy/codegen.py</b><br/>Per-operator C++ generation"]
     end
 
@@ -93,6 +94,7 @@ flowchart TB
     CMD -->|"Set up"| S
     B -.->|"Library and kernel Python files"| S
     B -->|"Discover custom-op nodes"| Q
+    Q -->|"Load ONNX model from<br/>path"| L
     B -->|"Generate C++"| G
     N -->|"Read ONNX nodes and metadata"| W
     Q -->|"Find and check custom nodes"| N
@@ -104,6 +106,7 @@ flowchart TB
     %% Invisible layout constraints only; these are not dependencies.
     G ~~~ E
     Q ~~~ E
+    L ~~~ EH
     E ~~~ EH
     S ~~~ EH
     EH ~~~ N

@@ -13,3 +13,8 @@ Holds the non-runnable module folders: ``common`` (pypto custom-op node discover
 and ``deploy`` (build + place the ``.so``). Not part of the ``pypto`` package — it lives under
 ``tools`` so the demos own the export call while reusing this glue.
 """
+
+from .onnx.discovery import _register_builtin_onnx_loader
+
+# Install the built-in path without importing the external onnx wheel.
+_register_builtin_onnx_loader()
