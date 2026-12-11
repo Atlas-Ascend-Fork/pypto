@@ -19,14 +19,19 @@
 ## 函数原型
 
 ```python
-pypto_pro.language.distribute.BufferChannel.drain(timeout: int | None = None) -> None
+pypto_pro.language.distribute.BufferChannel.drain(
+    *,
+    timeout: int | None = None,
+    target: int | None = None,
+) -> None
 ```
 
 ## 参数说明
 
 | 参数名 | 输入/输出 | 说明 |
 |---|---|---|
-| timeout | 输入 | 编译期设备cycle上限，取值范围为[0, 2^31-1]；None表示永久等待；0表示批次已完成时立即返回，否则触发错误。 |
+| timeout | 输入 | 编译期设备cycle上限，取值范围为[0, 2^31-1]；None表示永久等待；0表示批次已完成时立即返回，否则触发错误。仅支持关键字传参。 |
+| target | 输入 | 可选。要等待到的绝对CQE索引，默认基础通道当前的[Channel.cq_pi](Channel-cq_pi.md)，通常应不超过该值。仅支持关键字传参。 |
 
 ## 返回值说明
 
@@ -35,7 +40,9 @@ pypto_pro.language.distribute.BufferChannel.drain(timeout: int | None = None) ->
 ## 约束说明
 
 - 如果存在已追加但未提交的WQE，该接口触发错误。
-- timeout语义与[Channel.drain](Channel-drain.md)一致；超时会触发错误。
+- `timeout`与`target`均为关键字参数，不接受位置参数。
+- `target`通常应不超过基础通道当前的[Channel.cq_pi](Channel-cq_pi.md)；共享对端队列且其他调用者会继续提交时，可等待其后续发布产生的CQE；其余场景传入大于`cq_pi`的值会等待不存在的完成直至超时。
+- `timeout`语义与[Channel.drain](Channel-drain.md)一致；超时会触发错误。
 
 ## 调用示例
 

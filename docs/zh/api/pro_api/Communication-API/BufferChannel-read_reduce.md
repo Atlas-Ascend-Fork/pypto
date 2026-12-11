@@ -40,7 +40,7 @@ pypto_pro.language.distribute.BufferChannel.read_reduce(
 ## 约束说明
 
 - 读取结果由引擎异步写入，需在[BufferChannel.drain](BufferChannel-drain.md)之后使用。
-- 多个rank同时归约到同一目标地址时，硬件会串行执行，但相互之间没有顺序保证；若需要按固定顺序累加，对每个对端的首尾SQE同时使用强放置顺序，中间保持松弛顺序。
+- 多个rank同时归约到同一目标地址时，对目的地址的归约操作由硬件串行化，但不同对端工作队列的提交与到达顺序不保证。强放置顺序只能约束同一对端（同一工作队列）内的SQE顺序；跨对端的累加顺序不保证。若需要确定性的浮点累加顺序，应逐对端提交并[BufferChannel.drain](BufferChannel-drain.md)等待。
 
 ## 调用示例
 

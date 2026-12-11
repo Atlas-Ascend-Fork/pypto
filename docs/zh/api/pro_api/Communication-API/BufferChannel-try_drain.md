@@ -36,7 +36,7 @@ pypto_pro.language.distribute.BufferChannel.try_drain() -> bool
 
 - 不等待、不阻塞，调用后立即返回。
 - 先刷出暂存的WQE（未提交时自动执行一次flush），再检查基础通道的完成状态。
-- 仅比较硬件维护的SQ完成tail与SQ head，不回收CQE、不触发错误；CQE由[BufferChannel.drain](BufferChannel-drain.md)回收。
+- 依据基础通道完成队列中最新期望完成记录的owner位判断：已消费的完成计数达到或超过期望计数时直接返回True（可能由其他调用者已完成回收）；依赖按序完成（默认及缓冲选项），不回收CQE、不触发错误；CQE由[BufferChannel.drain](BufferChannel-drain.md)回收。
 
 ## 调用示例
 

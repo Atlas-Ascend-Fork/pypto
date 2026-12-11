@@ -193,6 +193,25 @@ def _parse_int_operand(parser, node, api, arg_name):
     return _int_operand(parser.parse_expression(node), api, arg_name)
 
 
+def _optional_int_operand(parser, node, api, arg_name):
+    """Parse an int operand; an explicit None means the argument was not given."""
+    parsed = parser.parse_expression(node)
+    if _none_value(parsed) is None:
+        return None
+    return _int_operand(parsed, api, arg_name)
+
+
+def _timeout_operand(parser, node, api):
+    """Compile-time ``timeout`` keyword; an explicit None waits forever."""
+    parsed = parser.parse_expression(node)
+    if _none_value(parsed) is None:
+        return _timeout_value(None, api)
+    constant = _const_int_value(parsed)
+    if constant is None:
+        raise InvalidType(f"{api} timeout must be a compile-time integer, got {ast.unparse(node)}")
+    return _timeout_value(constant, api)
+
+
 def _signal_ptr_operand(value, api, arg_name, span):
     """Signal-word operand: a pointer to a remote 64-bit integer slot.
 
@@ -858,12 +877,61 @@ def _build_channel_write_notify(parser, call, channel):
     )
 
 
-def _build_channel_submit(parser, call, channel):
-    """``ch.submit()`` -> channel.submit."""
+_CHANNEL_CURSOR_OPS = {
+    "sq_pi": "channel.sq_pi",
+    "sq_ci": "channel.sq_ci",
+    "sq_depth": "channel.sq_depth",
+    "cq_pi": "channel.cq_pi",
+    "cq_ci": "channel.cq_ci",
+    "cq_depth": "channel.cq_depth",
+}
+
+
+def _build_channel_cursor(parser, call, channel, method):
+    """``ch.<cursor>()`` -> channel.<cursor> (runtime uint32)."""
     span = parser.span_tracker.get_span(call)
     if call.args or call.keywords:
-        raise InvalidArgument("ch.submit takes no arguments")
-    return _ir_core.create_op_call("channel.submit", [channel.token], {}, span)
+        raise InvalidArgument(f"ch.{method} takes no arguments")
+    return _ir_core.create_op_call(_CHANNEL_CURSOR_OPS[method], [channel.token], {}, span)
+
+
+def _build_channel_submit(parser, call, channel):
+    """``ch.submit()`` / ``ch.submit(num_wqebb=, num_cqe=)`` -> channel.submit[_positioned]."""
+    span = parser.span_tracker.get_span(call)
+    if call.args:
+        raise InvalidArgument("ch.submit accepts keyword arguments only [num_wqebb=, num_cqe=]")
+    kwargs = {kw.arg: kw.value for kw in call.keywords}
+    for name in kwargs:
+        if name not in ("num_wqebb", "num_cqe"):
+            raise InvalidArgument(f"ch.submit does not accept keyword argument '{name}'")
+    operands = {}
+    constants = {}
+
+    def take(name, node):
+        operand = _optional_int_operand(parser, node, "ch.submit", name)
+        if operand is None:
+            return
+        operands[name] = operand
+        const = _const_int_value(operand)
+        if const is not None:
+            if const < 0:
+                raise InvalidVal(f"ch.submit {name} must be non-negative, got {const}")
+            if const > 0xFFFFFFFF:
+                raise InvalidVal(f"ch.submit {name} must fit in uint32, got {const}")
+            constants[name] = const
+
+    for name, node in kwargs.items():
+        take(name, node)
+    if not operands:
+        return _ir_core.create_op_call("channel.submit", [channel.token], {}, span)
+    if len(constants) == len(operands):
+        wqebb = constants.get("num_wqebb", 0)
+        cqe = constants.get("num_cqe", 0)
+        if cqe > wqebb:
+            raise InvalidVal(f"ch.submit num_cqe ({cqe}) must not exceed num_wqebb ({wqebb})")
+    zero = parser.parse_expression(ast.Constant(value=0))
+    args = [channel.token, operands.get("num_wqebb", zero), operands.get("num_cqe", zero)]
+    return _ir_core.create_op_call("channel.submit_positioned", args, {}, span)
 
 
 def _build_channel_lock(parser, call, channel):
@@ -883,22 +951,22 @@ def _build_channel_unlock(parser, call, channel):
 
 
 def _build_channel_drain(parser, call, channel):
-    """``ch.drain(timeout=)`` / ``ch.drain(timeout)`` -> channel.drain."""
+    """``ch.drain(timeout=, target=)`` -> channel.drain (keyword-only)."""
     span = parser.span_tracker.get_span(call)
-    kwargs_parsed = _parse_op_kwargs(parser, call)
-    for name in kwargs_parsed:
-        if name != "timeout":
-            raise InvalidArgument(f"ch.drain does not accept keyword argument '{name}'")
-    if len(call.args) > 1:
-        raise InvalidArgument("ch.drain accepts at most one positional timeout")
     if call.args:
-        if "timeout" in kwargs_parsed:
-            raise InvalidArgument("ch.drain timeout given both positionally and by keyword")
-        kwargs_parsed = {"timeout": _require_const_int(parser, call.args[0], "ch.drain", "timeout")}
-    timeout = _timeout_value(kwargs_parsed.get("timeout", None), "ch.drain")
-    return _ir_core.create_op_call(
-        "channel.drain", [channel.token], {"timeout_cycles": timeout}, span
-    )
+        raise InvalidArgument("ch.drain accepts keyword arguments only [timeout=, target=]")
+    kwargs = {kw.arg: kw.value for kw in call.keywords}
+    for name in kwargs:
+        if name not in ("timeout", "target"):
+            raise InvalidArgument(f"ch.drain does not accept keyword argument '{name}'")
+    timeout = _timeout_operand(parser, kwargs["timeout"], "ch.drain") if "timeout" in kwargs else _timeout_value(
+        None, "ch.drain")
+    args = [channel.token]
+    if "target" in kwargs:
+        target = _optional_int_operand(parser, kwargs["target"], "ch.drain", "target")
+        if target is not None:
+            args.append(target)
+    return _ir_core.create_op_call("channel.drain", args, {"timeout_cycles": timeout}, span)
 
 
 def _build_channel_try_drain(parser, call, channel):
@@ -947,6 +1015,8 @@ def parse_channel_method(parser, channel, method, call):
         return _build_channel_unlock(parser, call, channel)
     if method == "is_shared":
         return _build_channel_is_shared(parser, call, channel)
+    if method in _CHANNEL_CURSOR_OPS:
+        return _build_channel_cursor(parser, call, channel, method)
     raise InvalidOperation(
         f"pld.Channel has no method '{method}'"
     )
@@ -1022,22 +1092,17 @@ def _build_buffer_channel_write(parser, call, bchannel):
 
 
 def _build_buffer_channel_submit(parser, call, bchannel):
-    """``bch.submit(timeout=)`` / ``bch.submit(timeout)`` -> buffer_channel.submit."""
+    """``bch.submit(timeout=)`` -> buffer_channel.submit (keyword-only)."""
     span = parser.span_tracker.get_span(call)
-    kwargs_parsed = _parse_op_kwargs(parser, call)
-    for name in kwargs_parsed:
+    if call.args:
+        raise InvalidArgument("bch.submit accepts keyword arguments only [timeout=]")
+    kwargs = {kw.arg: kw.value for kw in call.keywords}
+    for name in kwargs:
         if name != "timeout":
             raise InvalidArgument(f"bch.submit does not accept keyword argument '{name}'")
-    if len(call.args) > 1:
-        raise InvalidArgument("bch.submit accepts at most one positional timeout")
-    if call.args:
-        if "timeout" in kwargs_parsed:
-            raise InvalidArgument("bch.submit timeout given both positionally and by keyword")
-        kwargs_parsed = {"timeout": _require_const_int(parser, call.args[0], "bch.submit", "timeout")}
-    timeout = _timeout_value(kwargs_parsed.get("timeout", None), "bch.submit")
-    return _ir_core.create_op_call(
-        "buffer_channel.submit", [bchannel.token], {"timeout_cycles": timeout}, span
-    )
+    timeout = _timeout_operand(parser, kwargs["timeout"], "bch.submit") if "timeout" in kwargs else _timeout_value(
+        None, "bch.submit")
+    return _ir_core.create_op_call("buffer_channel.submit", [bchannel.token], {"timeout_cycles": timeout}, span)
 
 
 def _build_buffer_channel_read(parser, call, bchannel):

@@ -2372,21 +2372,61 @@ static std::string MakeDistChannelSubmitCodegenCCE(const ir::CallPtr& op, codege
     PRO_CODEGEN_CHECK(ExternalError::INVALID_OPERATION, codegen.GetTarget() == ir::SectionKind::Vector)
         << "channel.submit requires the Vector target";
 
-    codegen.Emit(codegen.GetExprAsCode(op->args_[0]) + ".Submit();");
-    return "";
+    const std::string channel = codegen.GetExprAsCode(op->args_[0]);
+    // A bare ch.submit() is a statement; an assigned one returns the CQ PI.
+    if (codegen.GetCurrentResultTarget().empty()) {
+        codegen.Emit(channel + ".Submit();");
+        return "";
+    }
+    return channel + ".Submit()";
+}
+
+static std::string MakeDistChannelSubmitPositionedCodegenCCE(const ir::CallPtr& op, codegen::CodegenBase& codegenBase)
+{
+    auto& codegen = dynamic_cast<codegen::CCECodegen&>(codegenBase);
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() == 3)
+        << "channel.submit_positioned requires 3 arguments, but got " << op->args_.size();
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_OPERATION, codegen.GetTarget() == ir::SectionKind::Vector)
+        << "channel.submit_positioned requires the Vector target";
+
+    const std::string call = codegen.GetExprAsCode(op->args_[0]) + ".SubmitPositioned(" +
+                             codegen.GetExprAsCode(op->args_[1]) + ", " + codegen.GetExprAsCode(op->args_[2]) + ")";
+    // A bare ch.submit(...) is a statement; an assigned one returns the CQ PI.
+    if (codegen.GetCurrentResultTarget().empty()) {
+        codegen.Emit(call + ";");
+        return "";
+    }
+    return call;
 }
 
 static std::string MakeDistChannelDrainCodegenCCE(const ir::CallPtr& op, codegen::CodegenBase& codegenBase)
 {
     auto& codegen = dynamic_cast<codegen::CCECodegen&>(codegenBase);
-    PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() == 1)
-        << "channel.drain requires 1 argument, but got " << op->args_.size();
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() == 1 || op->args_.size() == 2)
+        << "channel.drain requires 1 or 2 arguments, but got " << op->args_.size();
     PRO_CODEGEN_CHECK(ExternalError::INVALID_OPERATION, codegen.GetTarget() == ir::SectionKind::Vector)
         << "channel.drain requires the Vector target";
 
     const int timeoutCycles = op->HasKwarg("timeout_cycles") ? op->GetKwarg<int>("timeout_cycles") : -1;
-    codegen.Emit(codegen.GetExprAsCode(op->args_[0]) + ".Drain<" + DistTimeoutLiteral(timeoutCycles) + ">();");
+    std::string call = codegen.GetExprAsCode(op->args_[0]) + ".Drain<" + DistTimeoutLiteral(timeoutCycles) + ">";
+    if (op->args_.size() == 2) {
+        call += "(" + codegen.GetExprAsCode(op->args_[1]) + ")";
+    } else {
+        call += "()";
+    }
+    codegen.Emit(call + ";");
     return "";
+}
+
+static std::string MakeDistChannelCursorCodegenCCE(const ir::CallPtr& op, codegen::CodegenBase& codegenBase,
+                                                   const char* method)
+{
+    auto& codegen = dynamic_cast<codegen::CCECodegen&>(codegenBase);
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() == 1)
+        << "channel cursor requires 1 argument, but got " << op->args_.size();
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_OPERATION, codegen.GetTarget() == ir::SectionKind::Vector)
+        << "channel cursor requires the Vector target";
+    return codegen.GetExprAsCode(op->args_[0]) + method;
 }
 
 static std::string MakeDistChannelLockCodegenCCE(const ir::CallPtr& op, codegen::CodegenBase& codegenBase)
@@ -2551,6 +2591,12 @@ REGISTER_BACKEND_OP(BackendCCE, "channel.submit")
         return MakeDistChannelSubmitCodegenCCE(op, codegen);
     });
 
+REGISTER_BACKEND_OP(BackendCCE, "channel.submit_positioned")
+    .set_pipe(ir::PipeType::S)
+    .f_codegen([](const ir::CallPtr& op, codegen::CodegenBase& codegen) {
+        return MakeDistChannelSubmitPositionedCodegenCCE(op, codegen);
+    });
+
 REGISTER_BACKEND_OP(BackendCCE, "channel.drain")
     .set_pipe(ir::PipeType::S)
     .f_codegen([](const ir::CallPtr& op, codegen::CodegenBase& codegen) {
@@ -2573,6 +2619,42 @@ REGISTER_BACKEND_OP(BackendCCE, "channel.try_drain")
     .set_pipe(ir::PipeType::S)
     .f_codegen([](const ir::CallPtr& op, codegen::CodegenBase& codegen) {
         return MakeDistChannelTryDrainCodegenCCE(op, codegen);
+    });
+
+REGISTER_BACKEND_OP(BackendCCE, "channel.sq_pi")
+    .set_pipe(ir::PipeType::S)
+    .f_codegen([](const ir::CallPtr& op, codegen::CodegenBase& codegen) {
+        return MakeDistChannelCursorCodegenCCE(op, codegen, ".SqPi()");
+    });
+
+REGISTER_BACKEND_OP(BackendCCE, "channel.sq_ci")
+    .set_pipe(ir::PipeType::S)
+    .f_codegen([](const ir::CallPtr& op, codegen::CodegenBase& codegen) {
+        return MakeDistChannelCursorCodegenCCE(op, codegen, ".SqCi()");
+    });
+
+REGISTER_BACKEND_OP(BackendCCE, "channel.sq_depth")
+    .set_pipe(ir::PipeType::S)
+    .f_codegen([](const ir::CallPtr& op, codegen::CodegenBase& codegen) {
+        return MakeDistChannelCursorCodegenCCE(op, codegen, ".SqDepth()");
+    });
+
+REGISTER_BACKEND_OP(BackendCCE, "channel.cq_pi")
+    .set_pipe(ir::PipeType::S)
+    .f_codegen([](const ir::CallPtr& op, codegen::CodegenBase& codegen) {
+        return MakeDistChannelCursorCodegenCCE(op, codegen, ".CqPi()");
+    });
+
+REGISTER_BACKEND_OP(BackendCCE, "channel.cq_ci")
+    .set_pipe(ir::PipeType::S)
+    .f_codegen([](const ir::CallPtr& op, codegen::CodegenBase& codegen) {
+        return MakeDistChannelCursorCodegenCCE(op, codegen, ".CqCi()");
+    });
+
+REGISTER_BACKEND_OP(BackendCCE, "channel.cq_depth")
+    .set_pipe(ir::PipeType::S)
+    .f_codegen([](const ir::CallPtr& op, codegen::CodegenBase& codegen) {
+        return MakeDistChannelCursorCodegenCCE(op, codegen, ".CqDepth()");
     });
 
 REGISTER_BACKEND_OP(BackendCCE, "channel.is_shared")

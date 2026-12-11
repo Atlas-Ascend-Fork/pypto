@@ -105,6 +105,11 @@ def _dist_pointer_codegen_kernel(
         ch2 = pld.channel(win, 0x3000, peer=peer)
         ch2.write(pl.addptr(ch2.remote_ptr(ws), 256), src, option=pld.UrmaOption.CQE)
         ch2.drain()
+        # Queue cursors, statement-form positioned submit and targeted drains.
+        if ch.sq_pi() + ch.sq_depth() == 0:
+            ch.submit(num_wqebb=0, num_cqe=0)
+        ch.drain(target=ch.cq_pi())
+        bch.drain(target=ch.cq_pi())
         pld.barrier(win)
         pl.store(out, t, [0, 0])
 

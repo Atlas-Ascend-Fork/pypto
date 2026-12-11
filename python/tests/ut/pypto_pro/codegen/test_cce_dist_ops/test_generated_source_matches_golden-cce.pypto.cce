@@ -165,8 +165,20 @@ __aicore__ inline void _dist_pointer_codegen_kernel_impl_vector(__gm__ uint8_t* 
     auto _expr_tmp_48_0 = (_expr_tmp_47_0 + 256);
     ch2_0.Write<INT64_MAX, true, 32>(reinterpret_cast<GM_ADDR>(_expr_tmp_48_0), reinterpret_cast<__gm__ uint8_t*>(src_0_ptr), static_cast<int64_t>(({int64_t __pypto_lhs = (((16 * 8) * 16)), __pypto_rhs = (8);int64_t __pypto_quot = __pypto_lhs / __pypto_rhs;__pypto_quot - (((__pypto_lhs < 0) != (__pypto_rhs < 0)) && (__pypto_lhs % __pypto_rhs != 0));})));
     ch2_0.Drain<INT64_MAX>();
+    auto _expr_tmp_49_0 = ch_0.SqPi();
+    auto _expr_tmp_50_0 = ch_0.SqDepth();
+    auto _expr_tmp_51_0 = (_expr_tmp_49_0 + _expr_tmp_50_0);
+    auto _expr_tmp_52_0 = (((int64_t)_expr_tmp_51_0) == 0);
+    if (_expr_tmp_52_0) {
+        ch_0.SubmitPositioned(0, 0);
+    } else {
+    }
+    auto _expr_tmp_53_0 = ch_0.CqPi();
+    ch_0.Drain<INT64_MAX>(_expr_tmp_53_0);
+    auto _expr_tmp_54_0 = ch_0.CqPi();
+    bch_0.Drain<INT64_MAX>(_expr_tmp_54_0);
     pypto::dist::BarrierSync<INT64_MAX, true, true>(reinterpret_cast<__gm__ pypto::dist::Window*>(win_0_ptr));
-    int64_t _tuple_anchor_49_0[] = {static_cast<int64_t>(0), static_cast<int64_t>(0)};
+    int64_t _tuple_anchor_55_0[] = {static_cast<int64_t>(0), static_cast<int64_t>(0)};
     out_0.SetShape<pto::GlobalTensorDim::DIM_3, pto::GlobalTensorDim::DIM_4>(static_cast<int64_t>(t_0.tile.GetValidRow()), static_cast<int64_t>(t_0.tile.GetValidCol()));
     TASSIGN(out_0, out_0_ptr + (0 * (16) + 0));
     TSTORE(out_0, t_0.tile);

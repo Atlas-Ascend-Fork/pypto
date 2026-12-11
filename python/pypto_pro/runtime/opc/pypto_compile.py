@@ -486,7 +486,7 @@ def _setup_options(op_info, compile_options, op_compile_option, extend_options):
     fwk_include = device_framework_include_dir()
     if fwk_include is not None:
         opt.compile_options.append(f"-I{fwk_include}")
-    # asc-comm jetty API (hcomm_jetty.h), used by pypto_distribute.h's write-engine helpers.
+    # asc-comm work-queue API (asccomm_work_queue.h), used by pypto_distribute.h's write-engine helpers.
     toolkit_home = os.environ.get("ASCEND_TOOLKIT_HOME") or os.environ.get("ASCEND_HOME_PATH")
     if toolkit_home:
         opt.compile_options.append(f"-I{toolkit_home}/asc/include/comm_api/aicore")

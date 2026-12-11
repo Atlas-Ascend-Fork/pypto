@@ -3,9 +3,9 @@
 # Copyright (c) 2026 Huawei Technologies Co., Ltd.
 # This program is free software, you can redistribute it and/or modify it under the terms and conditions of
 # CANN Open Software License Agreement Version 2.0 (the "License").
-# Please refer to the License for details. You should not use this file except in compliance with the License.
+# Please refer to the License for details. You may not use this file except in compliance with the License.
 # THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY KIND, EITHER EXPRESS OR IMPLIED,
-# INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY OR FITNESS FOR A PARTICULAR PURPOSE.
+# INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY, OR FITNESS FOR A PARTICULAR PURPOSE.
 # See LICENSE in the root of the software repository for the full text of the License.
 # -----------------------------------------------------------------------------------------------------------
 
@@ -75,821 +75,466 @@ def test_urma_option_enum_members():
 
 
 # =============================================================================
-# barrier — the uniform-path reference op
+# Lowering — one kernel covering the whole pld surface, one golden
 # =============================================================================
 
 
-def test_dist_barrier_defaults():
-    """Default barrier attributes and the explicit knob spellings."""
+def test_dist_ir():
+    """Barrier, remote_ptr, channel and buffer-channel forms lower to one IR shape."""
 
     @pl.jit(arch="3510", auto_mutex=False)
-    def kernel(win: pld.Window):
+    def kernel(win: pld.Window, buf: pl.Tensor[[1, 8], pl.DT_INT32],
+               wide: pl.Tensor[[8, 16], pl.DT_BF16], acc: pl.Tensor[[1, 8], pl.DT_BF16],
+               dst64: pl.Tensor[[1, 8], pl.DT_INT64], fetch: pl.Tensor[[1], pl.DT_INT64],
+               sig: pl.Tensor[[16], pl.DT_INT64], workspace: pl.Ptr[pl.DT_INT32]):
         with pl.section_vector():
+            # barrier: defaults, knob spelling, positional/keyword/None/zero timeouts.
             pld.barrier(win)
             pld.barrier(win, sync_local=False, flush_store=False)
-    _assert_ir(kernel, "test_dist_barrier_defaults")
-
-def test_dist_barrier_timeout_forms():
-    """Timeout given positionally and by keyword, with knob attributes."""
-
-    @pl.jit(arch="3510", auto_mutex=False)
-    def kernel(win: pld.Window):
-        with pl.section_vector():
             pld.barrier(win, 1000)
             pld.barrier(win, timeout=2000, sync_local=False, flush_store=True)
-    _assert_ir(kernel, "test_dist_barrier_timeout_forms")
-
-def test_dist_barrier_timeout_none():
-    """``timeout=None`` parses like omission (forever)."""
-
-    @pl.jit(arch="3510", auto_mutex=False)
-    def kernel(win: pld.Window):
-        with pl.section_vector():
             pld.barrier(win, timeout=None)
-    _assert_ir(kernel, "test_dist_barrier_timeout_none")
-
-def test_barrier_timeout_must_be_compile_time():
-    @pl.jit(arch="3510", auto_mutex=False)
-    def kernel(win: pld.Window, i: pl.Tensor[[1], pl.DT_INT64]):
-        with pl.section_vector():
-            pld.barrier(win, i[0])
-
-    with pytest.raises(InvalidType) as caught:
-        _parse(kernel)
-    assert "timeout" in str(caught.value)
-    assert "compile-time" in str(caught.value)
-
-
-def test_dist_barrier_timeout_zero_is_no_wait():
-    """``timeout=0`` is an explicit no-wait bound, distinct from ``None`` (forever)."""
-
-    @pl.jit(arch="3510", auto_mutex=False)
-    def kernel(win: pld.Window):
-        with pl.section_vector():
             pld.barrier(win, timeout=0)
-    _assert_ir(kernel, "test_dist_barrier_timeout_zero_is_no_wait")
 
-
-def test_barrier_timeout_rejects_negative_sentinel():
-    """The forever sentinel -1 is internal and cannot be spelled from the frontend."""
-
-    @pl.jit(arch="3510", auto_mutex=False)
-    def kernel(win: pld.Window):
-        with pl.section_vector():
-            pld.barrier(win, timeout=-1)
-
-    with pytest.raises(InvalidVal) as caught:
-        _parse(kernel)
-    assert "timeout" in str(caught.value)
-    assert "no wait" in str(caught.value)
-
-
-# =============================================================================
-# remote_ptr — typed device-side pointer over a registered region
-# =============================================================================
-
-
-def test_dist_remote_ptr_dtype():
-    """A registered tensor argument becomes a typed pointer; the region dtype is kept."""
-
-    @pl.jit(arch="3510", auto_mutex=False)
-    def kernel(win: pld.Window, buf: pl.Tensor[[1, 8], pl.DT_INT32]):
-        with pl.section_vector():
+            # remote_ptr: tensor, pointer parameter, arithmetic, interior pointer.
+            tile = pl.make_tile(
+                pl.TileType(shape=[1, 8], dtype=pl.DT_INT32, target_memory=pl.MemorySpace.Vec), addr=0)
             ptr = pld.remote_ptr(win, buf, 1)
-            view = pl.make_tensor(pl.addptr(ptr, 8), [1, 8], dtype=pl.DT_INT32)
-            tile = pl.make_tile(
-                pl.TileType(shape=[1, 8], dtype=pl.DT_INT32, target_memory=pl.MemorySpace.Vec), addr=0)
-            pl.load(tile, view, [0, 0])
-    _assert_ir(kernel, "test_dist_remote_ptr_dtype")
-
-def test_dist_remote_ptr_pointer_parameter():
-    """A pointer kernel parameter passes through with its dtype."""
-
-    @pl.jit(arch="3510", auto_mutex=False)
-    def kernel(win: pld.Window, workspace: pl.Ptr[pl.DT_INT32]):
-        with pl.section_vector():
-            ptr = pld.remote_ptr(win, workspace, 1)
-            pl.printf("%p\n", ptr)
-    _assert_ir(kernel, "test_dist_remote_ptr_pointer_parameter")
-
-def test_dist_remote_ptr_arithmetic():
-    """Direct pointer arithmetic on the returned typed pointer."""
-
-    @pl.jit(arch="3510", auto_mutex=False)
-    def kernel(win: pld.Window, buf: pl.Tensor[[1, 8], pl.DT_INT32]):
-        with pl.section_vector():
+            pl.load(tile, pl.make_tensor(pl.addptr(ptr, 8), [1, 8], dtype=pl.DT_INT32), [0, 0])
+            pl.printf("%p\n", pld.remote_ptr(win, workspace, 1))
             off = pld.remote_ptr(win, buf, 1) + 4
-            view = pl.make_tensor(off, [1, 8], dtype=pl.DT_INT32)
-            tile = pl.make_tile(
-                pl.TileType(shape=[1, 8], dtype=pl.DT_INT32, target_memory=pl.MemorySpace.Vec), addr=0)
-            pl.load(tile, view, [0, 0])
-    _assert_ir(kernel, "test_dist_remote_ptr_arithmetic")
+            pl.load(tile, pl.make_tensor(off, [1, 8], dtype=pl.DT_INT32), [0, 0])
+            pl.printf("%p\n", pld.remote_ptr(win, pl.addptr(pl.make_ptr(buf), 8), 1))
 
-def test_dist_remote_ptr_interior():
-    """An interior pointer (addptr(make_ptr(buf), 8)) is accepted."""
-
-    @pl.jit(arch="3510", auto_mutex=False)
-    def kernel(win: pld.Window, buf: pl.Tensor[[1, 8], pl.DT_INT32]):
-        with pl.section_vector():
-            ptr = pld.remote_ptr(win, pl.addptr(pl.make_ptr(buf), 8), 1)
-            pl.printf("%p\n", ptr)
-    _assert_ir(kernel, "test_dist_remote_ptr_interior")
-
-def test_remote_ptr_rejects_a_non_region_operand():
-    @pl.jit(arch="3510", auto_mutex=False)
-    def kernel(win: pld.Window, buf: pl.Tensor[[1, 8], pl.DT_INT32]):
-        with pl.section_vector():
-            pld.remote_ptr(win, 7, 1)
-
-    with pytest.raises(InvalidType) as caught:
-        _parse(kernel)
-    assert "must be a kernel tensor parameter" in str(caught.value)
-
-
-# =============================================================================
-# notify / wait — pointer targets, enum and timeout kwargs
-# =============================================================================
-
-
-def test_dist_channel_lifecycle():
-    """Open, remote address, write, submit, drain on one channel."""
-
-    @pl.jit(arch="3510", auto_mutex=False)
-    def kernel(win: pld.Window, dst: pl.Tensor[[1, 8], pl.DT_INT32],
-               src: pl.Tensor[[1, 8], pl.DT_INT32], sig: pl.Tensor[[16], pl.DT_INT64]):
-        with pl.section_vector():
+            # channel: transfers, reduces, atomics, notify, options, lock, cursors,
+            # positioned submit and targeted drains.
             ch = pld.channel(win, 64, peer=1)
-            rptr = ch.remote_ptr(dst)
-            ch.write(rptr, src, submit=False)
+            rptr = ch.remote_ptr(buf)
+            ch.write(rptr, buf, submit=False)
             ch.submit()
             ch.drain()
-    _assert_ir(kernel, "test_dist_channel_lifecycle")
-
-def test_dist_channel_write_value():
-    """A scalar write takes its dtype from the destination pointer."""
-
-    @pl.jit(arch="3510", auto_mutex=False)
-    def kernel(win: pld.Window, dst: pl.Tensor[[1, 8], pl.DT_INT64]):
-        with pl.section_vector():
-            ch = pld.channel(win, 64, peer=1)
-            rptr = ch.remote_ptr(dst)
             ch.write(rptr, 7)
-    _assert_ir(kernel, "test_dist_channel_write_value")
-
-def test_dist_channel_read():
-    """An engine read takes a local GM destination and a remote source pointer."""
-
-    @pl.jit(arch="3510", auto_mutex=False)
-    def kernel(win: pld.Window, dst: pl.Tensor[[1, 8], pl.DT_INT32],
-               src: pl.Tensor[[1, 8], pl.DT_INT32]):
-        with pl.section_vector():
-            ch = pld.channel(win, 64, peer=1)
-            src_rptr = ch.remote_ptr(src)
-            ch.read(dst, src_rptr, submit=False, timeout=101)
-    _assert_ir(kernel, "test_dist_channel_read")
-
-def test_channel_read_requires_a_tensor_destination():
-    """The fetched bytes land in a local GM tensor, not in another remote pointer."""
-
-    @pl.jit(arch="3510", auto_mutex=False)
-    def kernel(win: pld.Window, dst: pl.Tensor[[1, 8], pl.DT_INT32],
-               src: pl.Tensor[[1, 8], pl.DT_INT32]):
-        with pl.section_vector():
-            ch = pld.channel(win, 64, peer=1)
-            dst_rptr = ch.remote_ptr(dst)
-            src_rptr = ch.remote_ptr(src)
-            ch.read(dst_rptr, src_rptr)
-
-    with pytest.raises(InvalidType) as caught:
-        _parse(kernel)
-    assert "must be a kernel GM tensor" in str(caught.value)
-
-def test_channel_read_rejects_strided_destination():
-    """The engine writes num_bytes contiguously, so a strided view must not be accepted."""
-
-    @pl.jit(arch="3510", auto_mutex=False)
-    def kernel(win: pld.Window, dst: pl.Tensor[[1, 16], pl.DT_INT32],
-               src: pl.Tensor[[1, 8], pl.DT_INT32]):
-        with pl.section_vector():
-            ch = pld.channel(win, 64, peer=1)
-            src_rptr = ch.remote_ptr(src)
-            view = pl.make_tensor(dst, [1, 8], [16, 1])
-            ch.read(view, src_rptr)
-
-    with pytest.raises(InvalidShape) as caught:
-        _parse(kernel)
-    assert "ch.read destination must be dense row-major" in str(caught.value)
-
-def test_channel_write_rejects_strided_source():
-    """The engine reads num_bytes contiguously, so a strided view must not be accepted."""
-
-    @pl.jit(arch="3510", auto_mutex=False)
-    def kernel(win: pld.Window, dst: pl.Tensor[[1, 8], pl.DT_INT32],
-               src: pl.Tensor[[1, 16], pl.DT_INT32]):
-        with pl.section_vector():
-            ch = pld.channel(win, 64, peer=1)
-            view = pl.make_tensor(src, [1, 8], [16, 1])
-            ch.write(ch.remote_ptr(dst), view)
-
-    with pytest.raises(InvalidShape) as caught:
-        _parse(kernel)
-    assert "ch.write source must be dense row-major" in str(caught.value)
-
-def test_dist_channel_write_reduce():
-    """Engine reduction carries the wire reduce_op from a supported source dtype."""
-
-    @pl.jit(arch="3510", auto_mutex=False)
-    def kernel(win: pld.Window, dst: pl.Tensor[[1, 8], pl.DT_BF16],
-               src: pl.Tensor[[1, 8], pl.DT_BF16]):
-        with pl.section_vector():
-            ch = pld.channel(win, 64, peer=1)
-            dst_rptr = ch.remote_ptr(dst)
-            ch.write_reduce(dst_rptr, src, op=pld.ReduceOp.MAX)
-    _assert_ir(kernel, "test_dist_channel_write_reduce")
-
-def test_channel_write_reduce_rejects_unsupported_dtype():
-    @pl.jit(arch="3510", auto_mutex=False)
-    def kernel(win: pld.Window, dst: pl.Tensor[[1, 8], pl.DT_INT64],
-               src: pl.Tensor[[1, 8], pl.DT_INT64]):
-        with pl.section_vector():
-            ch = pld.channel(win, 64, peer=1)
-            dst_rptr = ch.remote_ptr(dst)
-            ch.write_reduce(dst_rptr, src, op=pld.ReduceOp.SUM)
-
-    with pytest.raises(InvalidType) as caught:
-        _parse(kernel)
-    assert "does not support dtype" in str(caught.value)
-
-def test_channel_write_reduce_requires_op():
-    """The reduction mode is explicit: a lossy MAX/MIN is never a silent default."""
-
-    @pl.jit(arch="3510", auto_mutex=False)
-    def kernel(win: pld.Window, dst: pl.Tensor[[1, 8], pl.DT_INT32],
-               src: pl.Tensor[[1, 8], pl.DT_INT32]):
-        with pl.section_vector():
-            ch = pld.channel(win, 64, peer=1)
-            dst_rptr = ch.remote_ptr(dst)
-            ch.write_reduce(dst_rptr, src)
-
-    with pytest.raises(InvalidArgument) as caught:
-        _parse(kernel)
-    assert "requires op=pld.ReduceOp.SUM/MAX/MIN" in str(caught.value)
-
-def test_channel_write_reduce_rejects_bad_op():
-    @pl.jit(arch="3510", auto_mutex=False)
-    def kernel(win: pld.Window, dst: pl.Tensor[[1, 8], pl.DT_INT32],
-               src: pl.Tensor[[1, 8], pl.DT_INT32]):
-        with pl.section_vector():
-            ch = pld.channel(win, 64, peer=1)
-            dst_rptr = ch.remote_ptr(dst)
-            ch.write_reduce(dst_rptr, src, op=1)
-
-    with pytest.raises(InvalidType) as caught:
-        _parse(kernel)
-    assert "must be a ReduceOp" in str(caught.value)
-
-def test_dist_channel_read_reduce():
-    """Reduce-on-read takes a local accumulator and a remote source pointer (read order)."""
-
-    @pl.jit(arch="3510", auto_mutex=False)
-    def kernel(win: pld.Window, dst: pl.Tensor[[1, 8], pl.DT_BF16],
-               src: pl.Tensor[[1, 8], pl.DT_BF16]):
-        with pl.section_vector():
-            ch = pld.channel(win, 64, peer=1)
-            src_rptr = ch.remote_ptr(src)
-            ch.read_reduce(dst, src_rptr, op=pld.ReduceOp.SUM, submit=False, timeout=101)
-    _assert_ir(kernel, "test_dist_channel_read_reduce")
-
-def test_channel_read_reduce_rejects_unsupported_dtype():
-    """uint8 is not a reduce dtype even though it is a valid read destination."""
-
-    @pl.jit(arch="3510", auto_mutex=False)
-    def kernel(win: pld.Window, dst: pl.Tensor[[1, 8], pl.DT_UINT8],
-               src: pl.Tensor[[1, 8], pl.DT_UINT8]):
-        with pl.section_vector():
-            ch = pld.channel(win, 64, peer=1)
-            src_rptr = ch.remote_ptr(src)
-            ch.read_reduce(dst, src_rptr, op=pld.ReduceOp.SUM)
-
-    with pytest.raises(InvalidType) as caught:
-        _parse(kernel)
-    assert "does not support dtype" in str(caught.value)
-
-def test_channel_read_reduce_requires_a_tensor_accumulator():
-    @pl.jit(arch="3510", auto_mutex=False)
-    def kernel(win: pld.Window, dst: pl.Tensor[[1, 8], pl.DT_FP32],
-               src: pl.Tensor[[1, 8], pl.DT_FP32]):
-        with pl.section_vector():
-            ch = pld.channel(win, 64, peer=1)
-            dst_rptr = ch.remote_ptr(dst)
-            src_rptr = ch.remote_ptr(src)
-            ch.read_reduce(dst_rptr, src_rptr, op=pld.ReduceOp.SUM)
-
-    with pytest.raises(InvalidType) as caught:
-        _parse(kernel)
-    assert "must be a kernel GM tensor" in str(caught.value)
-
-def test_channel_read_reduce_dtype_must_match_the_pointer():
-    @pl.jit(arch="3510", auto_mutex=False)
-    def kernel(win: pld.Window, dst: pl.Tensor[[1, 8], pl.DT_BF16],
-               src: pl.Tensor[[1, 8], pl.DT_INT32]):
-        with pl.section_vector():
-            ch = pld.channel(win, 64, peer=1)
-            src_rptr = ch.remote_ptr(src)
-            ch.read_reduce(dst, src_rptr, op=pld.ReduceOp.SUM)
-
-    with pytest.raises(InvalidType) as caught:
-        _parse(kernel)
-    assert "destination dtype must match the source pointer" in str(caught.value)
-
-def test_channel_read_reduce_requires_op():
-    @pl.jit(arch="3510", auto_mutex=False)
-    def kernel(win: pld.Window, dst: pl.Tensor[[1, 8], pl.DT_INT32],
-               src: pl.Tensor[[1, 8], pl.DT_INT32]):
-        with pl.section_vector():
-            ch = pld.channel(win, 64, peer=1)
-            src_rptr = ch.remote_ptr(src)
-            ch.read_reduce(dst, src_rptr)
-
-    with pytest.raises(InvalidArgument) as caught:
-        _parse(kernel)
-    assert "requires op=pld.ReduceOp.SUM/MAX/MIN" in str(caught.value)
-
-def test_dist_channel_atomic_fetch_add():
-    """Fetch-and-add takes the previous remote value into a local one-element tensor."""
-
-    @pl.jit(arch="3510", auto_mutex=False)
-    def kernel(win: pld.Window, dst: pl.Tensor[[1, 8], pl.DT_INT64],
-               fetch: pl.Tensor[[1], pl.DT_INT64]):
-        with pl.section_vector():
-            ch = pld.channel(win, 64, peer=1)
-            dst_rptr = ch.remote_ptr(dst)
-            ch.atomic_fetch_add(dst_rptr, fetch, 5, submit=False, timeout=101)
-    _assert_ir(kernel, "test_dist_channel_atomic_fetch_add")
-
-def test_dist_channel_atomic_cas():
-    """Compare-and-swap carries expected and desired with the fetch destination."""
-
-    @pl.jit(arch="3510", auto_mutex=False)
-    def kernel(win: pld.Window, dst: pl.Tensor[[1, 8], pl.DT_INT64],
-               fetch: pl.Tensor[[1], pl.DT_INT64]):
-        with pl.section_vector():
-            ch = pld.channel(win, 64, peer=1)
-            dst_rptr = ch.remote_ptr(dst)
-            ch.atomic_cas(dst_rptr, fetch, 3, 4)
-    _assert_ir(kernel, "test_dist_channel_atomic_cas")
-
-def test_channel_atomic_rejects_a_float_pointer():
-    @pl.jit(arch="3510", auto_mutex=False)
-    def kernel(win: pld.Window, dst: pl.Tensor[[1, 8], pl.DT_FP32],
-               fetch: pl.Tensor[[1], pl.DT_FP32]):
-        with pl.section_vector():
-            ch = pld.channel(win, 64, peer=1)
-            dst_rptr = ch.remote_ptr(dst)
-            ch.atomic_fetch_add(dst_rptr, fetch, 1)
-
-    with pytest.raises(InvalidType) as caught:
-        _parse(kernel)
-    assert "32/64-bit integer word" in str(caught.value)
-
-def test_channel_atomic_fetch_dtype_must_match():
-    @pl.jit(arch="3510", auto_mutex=False)
-    def kernel(win: pld.Window, dst: pl.Tensor[[1, 8], pl.DT_INT64],
-               fetch: pl.Tensor[[1], pl.DT_INT32]):
-        with pl.section_vector():
-            ch = pld.channel(win, 64, peer=1)
-            dst_rptr = ch.remote_ptr(dst)
-            ch.atomic_fetch_add(dst_rptr, fetch, 1)
-
-    with pytest.raises(InvalidType) as caught:
-        _parse(kernel)
-    assert "fetch tensor dtype must match" in str(caught.value)
-
-def test_channel_atomic_fetch_must_be_single_element():
-    @pl.jit(arch="3510", auto_mutex=False)
-    def kernel(win: pld.Window, dst: pl.Tensor[[1, 8], pl.DT_INT64],
-               fetch: pl.Tensor[[2], pl.DT_INT64]):
-        with pl.section_vector():
-            ch = pld.channel(win, 64, peer=1)
-            dst_rptr = ch.remote_ptr(dst)
-            ch.atomic_fetch_add(dst_rptr, fetch, 1)
-
-    with pytest.raises(InvalidVal) as caught:
-        _parse(kernel)
-    assert "exactly one" in str(caught.value)
-
-def test_channel_transfers_reject_per_call_peer():
-    """The channel binds its destination at creation; transfers take no peer argument."""
-
-    @pl.jit(arch="3510", auto_mutex=False)
-    def write_kernel(win: pld.Window, dst: pl.Tensor[[1, 8], pl.DT_INT32], src: pl.Tensor[[1, 8], pl.DT_INT32]):
-        with pl.section_vector():
-            ch = pld.channel(win, 64, peer=1)
-            rptr = ch.remote_ptr(dst)
-            ch.write(1, rptr, src)
-
-    with pytest.raises(InvalidArgument) as caught:
-        _parse(write_kernel)
-    assert "ch.write requires (dst_ptr, tensor or scalar)" in str(caught.value)
-
-    @pl.jit(arch="3510", auto_mutex=False)
-    def write_notify_kernel(win: pld.Window, dst: pl.Tensor[[1, 8], pl.DT_INT32],
-                            src: pl.Tensor[[1, 8], pl.DT_INT32], sig: pl.Ptr[pl.DT_INT64]):
-        with pl.section_vector():
-            ch = pld.channel(win, 64, peer=1)
-            rptr = ch.remote_ptr(dst)
-            ch.write_notify(1, rptr, src, sig, 1)
-
-    with pytest.raises(InvalidArgument) as caught:
-        _parse(write_notify_kernel)
-    assert "ch.write_notify requires (dst_ptr, tensor, signal_ptr, val)" in str(caught.value)
-
-def test_dist_channel_write_notify():
-    """A write fused with a hardware notify takes a remote signal pointer."""
-
-    @pl.jit(arch="3510", auto_mutex=False)
-    def kernel(win: pld.Window, dst: pl.Tensor[[1, 8], pl.DT_INT32],
-               src: pl.Tensor[[1, 8], pl.DT_INT32], sig: pl.Tensor[[16], pl.DT_INT64]):
-        with pl.section_vector():
-            ch = pld.channel(win, 64, peer=1)
-            dst_rptr = ch.remote_ptr(dst)
-            sig_rptr = ch.remote_ptr(sig)
-            ch.write_notify(dst_rptr, src, pl.addptr(sig_rptr, 2), 5)
-    _assert_ir(kernel, "test_dist_channel_write_notify")
-
-
-def test_dist_channel_write_notify_submit_false():
-    """The fused notify WQE can be staged and published by a later submit."""
-
-    @pl.jit(arch="3510", auto_mutex=False)
-    def kernel(win: pld.Window, dst: pl.Tensor[[1, 8], pl.DT_INT32],
-               src: pl.Tensor[[1, 8], pl.DT_INT32], sig: pl.Tensor[[16], pl.DT_INT64]):
-        with pl.section_vector():
-            ch = pld.channel(win, 64, peer=1)
-            dst_rptr = ch.remote_ptr(dst)
-            sig_rptr = ch.remote_ptr(sig)
-            ch.write_notify(dst_rptr, src, pl.addptr(sig_rptr, 2), 5, submit=False)
-    _assert_ir(kernel, "test_dist_channel_write_notify_submit_false")
-
-
-def test_channel_write_notify_rejects_a_32bit_signal_pointer():
-    @pl.jit(arch="3510", auto_mutex=False)
-    def kernel(win: pld.Window, dst: pl.Tensor[[1, 8], pl.DT_INT32],
-               src: pl.Tensor[[1, 8], pl.DT_INT32], sig: pl.Tensor[[16], pl.DT_INT32]):
-        with pl.section_vector():
-            ch = pld.channel(win, 64, peer=1)
-            dst_rptr = ch.remote_ptr(dst)
-            sig_rptr = ch.remote_ptr(sig)
-            ch.write_notify(dst_rptr, src, pl.addptr(sig_rptr, 2), 5)
-
-    with pytest.raises(InvalidType) as caught:
-        _parse(kernel)
-    # The hardware notify value is an aligned uint64 word.
-    assert "64-bit integer signal words" in str(caught.value)
-
-def test_channel_write_notify_rejects_a_local_tensor_signal():
-    @pl.jit(arch="3510", auto_mutex=False)
-    def kernel(win: pld.Window, dst: pl.Tensor[[1, 8], pl.DT_INT32],
-               src: pl.Tensor[[1, 8], pl.DT_INT32], sig: pl.Tensor[[16], pl.DT_INT64]):
-        with pl.section_vector():
-            ch = pld.channel(win, 64, peer=1)
-            rptr = ch.remote_ptr(dst)
-            ch.write_notify(rptr, src, sig, 1)
-
-    with pytest.raises(InvalidType) as caught:
-        _parse(kernel)
-    assert "remote pointer resolved by ch.remote_ptr" in str(caught.value)
-
-def test_channel_requires_assignment():
-    """A channel must be the RHS of a simple assignment — the let-bound variable name is
-    part of its lowering. The peer= spelling here keeps the negative example separate from
-    the shared form: ``pld.channel(win, buffer)`` without ``peer`` is itself legal
-    (clos meshes), only the missing assignment is rejected."""
-
-    @pl.jit(arch="3510", auto_mutex=False)
-    def kernel(win: pld.Window):
-        with pl.section_vector():
-            pld.channel(win, 64, peer=1)
-
-    with pytest.raises(InvalidOperation) as caught:
-        _parse(kernel)
-    assert "must be assigned to a variable" in str(caught.value)
-
-def test_dist_channel_per_aiv():
-    """Omitting ``peer`` is the shared spelling (peer == -1, the calling AIV's jetty)."""
-
-    @pl.jit(arch="3510", auto_mutex=False)
-    def kernel(win: pld.Window):
-        with pl.section_vector():
-            ch = pld.channel(win, 64)
-            ch.is_shared()
-    _assert_ir(kernel, "test_dist_channel_per_aiv")
-
-def test_channel_buffer_alignment_is_checked():
-    @pl.jit(arch="3510", auto_mutex=False)
-    def kernel(win: pld.Window):
-        with pl.section_vector():
-            _ = pld.channel(win, 65)
-
-    with pytest.raises(InvalidVal) as caught:
-        _parse(kernel)
-    assert "64-byte aligned" in str(caught.value)
-
-
-def test_dist_channel_urma_option():
-    """A per-call WQE option rides the write op as a compile-time flag byte."""
-
-    @pl.jit(arch="3510", auto_mutex=False)
-    def kernel(win: pld.Window, src: pl.Tensor[[8, 16], pl.DT_BF16], dst: pl.Tensor[[8, 16], pl.DT_BF16],
-               sig: pl.Tensor[[16], pl.DT_INT64]):
-        with pl.section_vector():
-            ch = pld.channel(win, 0x2000, peer=1)
-            ch.write(ch.remote_ptr(dst), src, option=pld.UrmaOption.CQE)
-            ch.write_notify(ch.remote_ptr(dst), src, ch.remote_ptr(sig), 1, option=pld.UrmaOption.CQE)
-    _assert_ir(kernel, "test_dist_channel_urma_option")
-
-
-def test_channel_option_requires_cqe():
-    @pl.jit(arch="3510", auto_mutex=False)
-    def kernel(win: pld.Window, src: pl.Tensor[[8, 16], pl.DT_BF16], dst: pl.Tensor[[8, 16], pl.DT_BF16]):
-        with pl.section_vector():
-            ch = pld.channel(win, 64, peer=1)
-            ch.write(ch.remote_ptr(dst), src, option=pld.UrmaOption.ODR_STRONG)
-
-    with pytest.raises(InvalidVal) as caught:
-        _parse(kernel)
-    assert "CQE" in str(caught.value)
-
-
-def test_channel_option_rejects_conflicting_order_bits():
-    @pl.jit(arch="3510", auto_mutex=False)
-    def kernel(win: pld.Window, src: pl.Tensor[[8, 16], pl.DT_BF16], dst: pl.Tensor[[8, 16], pl.DT_BF16]):
-        with pl.section_vector():
-            # 0x2F = DEFAULT | ODR_STRONG: both execution-order bits set.
-            ch = pld.channel(win, 64, peer=1)
-            ch.write(ch.remote_ptr(dst), src, option=0x2F)
-
-    with pytest.raises(InvalidVal) as caught:
-        _parse(kernel)
-    assert "ODR_RELAX" in str(caught.value)
-
-
-def test_channel_option_rejects_unsupported_bits():
-    @pl.jit(arch="3510", auto_mutex=False)
-    def kernel(win: pld.Window, src: pl.Tensor[[8, 16], pl.DT_BF16], dst: pl.Tensor[[8, 16], pl.DT_BF16]):
-        with pl.section_vector():
-            ch = pld.channel(win, 64, peer=1)
-            ch.write(ch.remote_ptr(dst), src, option=0x10)
-
-    with pytest.raises(InvalidVal) as caught:
-        _parse(kernel)
-    assert "unsupported WQE flag bits" in str(caught.value)
-
-
-def test_channel_remote_ptr_needs_one_operand():
-    @pl.jit(arch="3510", auto_mutex=False)
-    def kernel(win: pld.Window, dst: pl.Tensor[[1, 8], pl.DT_INT32]):
-        with pl.section_vector():
-            ch = pld.channel(win, 64, peer=1)
-            ch.remote_ptr(dst, dst)
-
-    with pytest.raises(InvalidArgument) as caught:
-        _parse(kernel)
-    assert "exactly one tensor or pointer" in str(caught.value)
-
-
-# =============================================================================
-# buffer_channel — batch staging composed on an opened channel
-# =============================================================================
-
-
-def test_dist_channel_lock():
-    """lock/unlock wrap a post sequence on the base channel."""
-
-    @pl.jit(arch="3510", auto_mutex=False)
-    def kernel(win: pld.Window, dst: pl.Tensor[[1, 8], pl.DT_INT32],
-               src: pl.Tensor[[1, 8], pl.DT_INT32]):
-        with pl.section_vector():
-            ch = pld.channel(win, 64, peer=1)
-            rptr = ch.remote_ptr(dst)
+            ch.write(ch.remote_ptr(dst64), 7)
+            ch.read(buf, rptr, submit=False, timeout=101)
+            ch.write_reduce(ch.remote_ptr(acc), acc, op=pld.ReduceOp.MAX)
+            ch.read_reduce(acc, ch.remote_ptr(acc), op=pld.ReduceOp.SUM, submit=False, timeout=101)
+            ch.atomic_fetch_add(ch.remote_ptr(dst64), fetch, 5, submit=False, timeout=101)
+            ch.atomic_cas(ch.remote_ptr(dst64), fetch, 3, 4)
+            ch.write_notify(rptr, buf, pl.addptr(ch.remote_ptr(sig), 2), 5)
+            ch.write_notify(rptr, buf, pl.addptr(ch.remote_ptr(sig), 2), 5, submit=False)
             ch.lock()
-            ch.write(rptr, src, submit=False)
+            ch.write(rptr, buf, submit=False)
             ch.submit()
             ch.drain()
             ch.unlock()
-    _assert_ir(kernel, "test_dist_channel_lock")
-
-
-def test_dist_channel_try_drain():
-    """try_drain is a value-returning, non-blocking completion test."""
-
-    @pl.jit(arch="3510", auto_mutex=False)
-    def kernel(win: pld.Window, dst: pl.Tensor[[1, 8], pl.DT_INT32],
-               src: pl.Tensor[[1, 8], pl.DT_INT32]):
-        with pl.section_vector():
-            ch = pld.channel(win, 64, peer=1)
-            ch.write(ch.remote_ptr(dst), src, submit=False)
-            ch.submit()
             while True:
                 if ch.try_drain():
                     break
-    _assert_ir(kernel, "test_dist_channel_try_drain")
+            pi = ch.sq_pi()
+            ci = ch.sq_ci()
+            sd = ch.sq_depth()
+            cpi = ch.cq_pi()
+            cci = ch.cq_ci()
+            cd = ch.cq_depth()
+            p0 = ch.submit()
+            p1 = ch.submit(num_wqebb=1, num_cqe=0)
+            p2 = ch.submit(num_wqebb=2, num_cqe=1)
+            ch.submit(num_wqebb=None, num_cqe=None)
+            ch.drain()
+            ch.drain(timeout=None)
+            ch.drain(timeout=1000)
+            ch.drain(target=None, timeout=None)
+            ch.drain(target=pi + ci + sd + cpi + cci + cd + p0 + p1 + p2)
+            ch.write(ch.remote_ptr(wide), wide, option=pld.UrmaOption.CQE)
+            ch.write_notify(ch.remote_ptr(wide), wide, ch.remote_ptr(sig), 1, option=pld.UrmaOption.CQE)
+            shared = pld.channel(win, 0x2000)
+            shared.is_shared()
 
-
-def test_channel_try_drain_takes_no_arguments():
-    @pl.jit(arch="3510", auto_mutex=False)
-    def kernel(win: pld.Window):
-        with pl.section_vector():
-            ch = pld.channel(win, 64, peer=1)
-            ch.try_drain(1)
-
-    with pytest.raises(InvalidArgument) as caught:
-        _parse(kernel)
-    assert "takes no arguments" in str(caught.value)
-
-
-def test_dist_buffer_channel_try_drain():
-    """The staged form delegates to the base channel and takes no arguments."""
-
-    @pl.jit(arch="3510", auto_mutex=False)
-    def kernel(win: pld.Window, dst: pl.Tensor[[1, 8], pl.DT_INT32],
-               src: pl.Tensor[[1, 8], pl.DT_INT32]):
-        with pl.section_vector():
-            ch = pld.channel(win, 64, peer=1)
-            bch = pld.buffer_channel(ch, 512, 256)
-            bch.write(ch.remote_ptr(dst), src)
+            # buffer channel: every append form, batch publish and both drain forms.
+            bch = pld.buffer_channel(ch, 512, 512)
+            bch.write(rptr, buf)
+            bch.write(rptr, 7)
+            bch.read(buf, rptr)
+            bch.write_reduce(ch.remote_ptr(acc), acc, op=pld.ReduceOp.SUM)
+            bch.read_reduce(acc, ch.remote_ptr(acc), op=pld.ReduceOp.SUM)
+            bch.atomic_fetch_add(ch.remote_ptr(dst64), fetch, 3)
+            bch.atomic_cas(ch.remote_ptr(dst64), fetch, 0, 3)
+            bch.write_notify(rptr, buf, pl.addptr(pl.make_ptr(sig), 1), 5)
+            bch.write(rptr, buf, option=pld.UrmaOption.DEFAULT)
             bch.submit()
+            bch.submit(timeout=1000)
+            bch.submit(timeout=None)
+            bch.drain()
+            bch.drain(target=None, timeout=None)
+            bch.drain(target=ch.cq_pi())
             while True:
                 if bch.try_drain():
                     break
-    _assert_ir(kernel, "test_dist_buffer_channel_try_drain")
+
+    _assert_ir(kernel, "test_dist_ir")
 
 
-def test_dist_buffer_channel_lifecycle():
-    """Bind a staging buffer, append two writes, publish once, drain."""
-
-    @pl.jit(arch="3510", auto_mutex=False)
-    def kernel(win: pld.Window, dst: pl.Tensor[[1, 8], pl.DT_INT32],
-               src: pl.Tensor[[1, 8], pl.DT_INT32]):
-        with pl.section_vector():
-            ch = pld.channel(win, 64, peer=1)
-            rptr = ch.remote_ptr(dst)
-            bch = pld.buffer_channel(ch, 512, 256)
-            bch.write(rptr, src)
-            bch.write(rptr, src)
-            bch.submit()
-            bch.drain()
-    _assert_ir(kernel, "test_dist_buffer_channel_lifecycle")
+# =============================================================================
+# Parse-time errors — table driven
+# =============================================================================
 
 
-def test_dist_buffer_channel_value_write():
-    """A scalar append takes its dtype from the destination pointer, like ch.write."""
-
-    @pl.jit(arch="3510", auto_mutex=False)
-    def kernel(win: pld.Window, dst: pl.Tensor[[1, 8], pl.DT_INT64]):
-        with pl.section_vector():
-            ch = pld.channel(win, 64, peer=1)
-            rptr = ch.remote_ptr(dst)
-            bch = pld.buffer_channel(ch, 512, 256)
-            bch.write(rptr, 7)
-    _assert_ir(kernel, "test_dist_buffer_channel_value_write")
+@pl.jit(arch="3510", auto_mutex=False)
+def barrier_timeout_not_const(win: pld.Window, i: pl.Tensor[[1], pl.DT_INT64]):
+    with pl.section_vector():
+        pld.barrier(win, i[0])
 
 
-def test_dist_buffer_channel_engine_ops_stage_too():
-    """read/atomics stage into the ring like writes; one submit publishes the batch."""
-
-    @pl.jit(arch="3510", auto_mutex=False)
-    def kernel(win: pld.Window, dst: pl.Tensor[[1, 8], pl.DT_INT32],
-               src: pl.Tensor[[1, 8], pl.DT_INT32], fetch: pl.Tensor[[1], pl.DT_INT32]):
-        with pl.section_vector():
-            ch = pld.channel(win, 64, peer=1)
-            src_rptr = ch.remote_ptr(src)
-            dst_rptr = ch.remote_ptr(dst)
-            bch = pld.buffer_channel(ch, 512, 512)
-            bch.write(dst_rptr, src)
-            bch.read(dst, src_rptr)
-            bch.write_reduce(dst_rptr, src, op=pld.ReduceOp.SUM)
-            bch.atomic_fetch_add(dst_rptr, fetch, 3)
-            bch.atomic_cas(dst_rptr, fetch, 0, 3)
-            bch.submit()
-            bch.drain()
-    _assert_ir(kernel, "test_dist_buffer_channel_engine_ops_stage_too")
+@pl.jit(arch="3510", auto_mutex=False)
+def barrier_timeout_negative(win: pld.Window):
+    with pl.section_vector():
+        pld.barrier(win, timeout=-1)
 
 
-def test_dist_buffer_channel_read_reduce():
-    """read_reduce stages into the ring like the other engine ops."""
-
-    @pl.jit(arch="3510", auto_mutex=False)
-    def kernel(win: pld.Window, dst: pl.Tensor[[1, 8], pl.DT_BF16],
-               src: pl.Tensor[[1, 8], pl.DT_BF16]):
-        with pl.section_vector():
-            ch = pld.channel(win, 64, peer=1)
-            src_rptr = ch.remote_ptr(src)
-            bch = pld.buffer_channel(ch, 512, 512)
-            bch.read_reduce(dst, src_rptr, op=pld.ReduceOp.SUM)
-            bch.submit()
-            bch.drain()
-    _assert_ir(kernel, "test_dist_buffer_channel_read_reduce")
+@pl.jit(arch="3510", auto_mutex=False)
+def remote_ptr_non_region(win: pld.Window, buf: pl.Tensor[[1, 8], pl.DT_INT32]):
+    with pl.section_vector():
+        pld.remote_ptr(win, 7, 1)
 
 
-def test_buffer_channel_write_rejects_submit():
-    """Appends only stage; submit/timeout do not exist on bch.write."""
-
-    @pl.jit(arch="3510", auto_mutex=False)
-    def kernel(win: pld.Window, dst: pl.Tensor[[1, 8], pl.DT_INT32],
-               src: pl.Tensor[[1, 8], pl.DT_INT32]):
-        with pl.section_vector():
-            ch = pld.channel(win, 64, peer=1)
-            rptr = ch.remote_ptr(dst)
-            bch = pld.buffer_channel(ch, 512, 256)
-            bch.write(rptr, src, submit=True)
-
-    with pytest.raises(InvalidArgument) as caught:
-        _parse(kernel)
-    assert "only stages" in str(caught.value)
+@pl.jit(arch="3510", auto_mutex=False)
+def channel_read_remote_dst(win: pld.Window, dst: pl.Tensor[[1, 8], pl.DT_INT32],
+                                 src: pl.Tensor[[1, 8], pl.DT_INT32]):
+    with pl.section_vector():
+        ch = pld.channel(win, 64, peer=1)
+        ch.read(ch.remote_ptr(dst), ch.remote_ptr(src))
 
 
-def test_dist_buffer_channel_option():
-    """option= selects the staged body flag byte; DEFAULT's CQE bit is stripped.
-
-    DEFAULT (0x2D) lands as the fence-only body 0x0D: bch.submit adds fence+cqe to
-    the last WQEBB when it publishes, so one completion covers the batch."""
-
-    @pl.jit(arch="3510", auto_mutex=False)
-    def kernel(win: pld.Window, dst: pl.Tensor[[1, 8], pl.DT_INT32],
-               src: pl.Tensor[[1, 8], pl.DT_INT32]):
-        with pl.section_vector():
-            ch = pld.channel(win, 64, peer=1)
-            rptr = ch.remote_ptr(dst)
-            bch = pld.buffer_channel(ch, 512, 256)
-            bch.write(rptr, src, option=pld.UrmaOption.DEFAULT)
-            bch.write(rptr, 7)
-            bch.submit()
-            bch.drain()
-    _assert_ir(kernel, "test_dist_buffer_channel_option")
+@pl.jit(arch="3510", auto_mutex=False)
+def channel_read_strided_dst(win: pld.Window, dst: pl.Tensor[[1, 16], pl.DT_INT32],
+                                  src: pl.Tensor[[1, 8], pl.DT_INT32]):
+    with pl.section_vector():
+        ch = pld.channel(win, 64, peer=1)
+        ch.read(pl.make_tensor(dst, [1, 8], [16, 1]), ch.remote_ptr(src))
 
 
-def test_dist_buffer_channel_write_notify():
-    """write_notify stages a two-WQEBB append; the signal fires when the batch publishes."""
-
-    @pl.jit(arch="3510", auto_mutex=False)
-    def kernel(win: pld.Window, dst: pl.Tensor[[1, 8], pl.DT_INT32],
-               src: pl.Tensor[[1, 8], pl.DT_INT32], sig: pl.Tensor[[16], pl.DT_INT64]):
-        with pl.section_vector():
-            ch = pld.channel(win, 64, peer=1)
-            rptr = ch.remote_ptr(dst)
-            bch = pld.buffer_channel(ch, 512, 256)
-            bch.write(rptr, src)
-            bch.write_notify(rptr, src, pl.addptr(pl.make_ptr(sig), 1), 5)
-            bch.submit()
-            bch.drain()
-    _assert_ir(kernel, "test_dist_buffer_channel_write_notify")
+@pl.jit(arch="3510", auto_mutex=False)
+def channel_write_strided_src(win: pld.Window, dst: pl.Tensor[[1, 8], pl.DT_INT32],
+                                   src: pl.Tensor[[1, 16], pl.DT_INT32]):
+    with pl.section_vector():
+        ch = pld.channel(win, 64, peer=1)
+        ch.write(ch.remote_ptr(dst), pl.make_tensor(src, [1, 8], [16, 1]))
 
 
-def test_buffer_channel_rejects_remote_ptr_and_is_shared():
-    @pl.jit(arch="3510", auto_mutex=False)
-    def kernel(win: pld.Window, dst: pl.Tensor[[1, 8], pl.DT_INT32]):
-        with pl.section_vector():
-            ch = pld.channel(win, 64, peer=1)
-            bch = pld.buffer_channel(ch, 512, 256)
-            bch.remote_ptr(dst)
-
-    with pytest.raises(InvalidOperation) as caught:
-        _parse(kernel)
-    assert "no method 'remote_ptr'" in str(caught.value)
+@pl.jit(arch="3510", auto_mutex=False)
+def channel_write_reduce_dtype(win: pld.Window, dst: pl.Tensor[[1, 8], pl.DT_INT64],
+                                    src: pl.Tensor[[1, 8], pl.DT_INT64]):
+    with pl.section_vector():
+        ch = pld.channel(win, 64, peer=1)
+        ch.write_reduce(ch.remote_ptr(dst), src, op=pld.ReduceOp.SUM)
 
 
-def test_buffer_channel_validates_buffer_args():
-    """buf_addr must be 64-B aligned; buf_bytes a 64-B multiple of >= 128."""
-
-    @pl.jit(arch="3510", auto_mutex=False)
-    def kernel_misaligned(win: pld.Window):
-        with pl.section_vector():
-            ch = pld.channel(win, 64, peer=1)
-            pld.buffer_channel(ch, 544, 256)
-
-    with pytest.raises(InvalidVal) as caught:
-        _parse(kernel_misaligned)
-    assert "64-byte aligned" in str(caught.value)
-
-    @pl.jit(arch="3510", auto_mutex=False)
-    def kernel_too_small(win: pld.Window):
-        with pl.section_vector():
-            ch = pld.channel(win, 64, peer=1)
-            pld.buffer_channel(ch, 512, 64)
-
-    with pytest.raises(InvalidVal) as caught:
-        _parse(kernel_too_small)
-    assert "at least 128" in str(caught.value)
+@pl.jit(arch="3510", auto_mutex=False)
+def channel_write_reduce_no_op(win: pld.Window, dst: pl.Tensor[[1, 8], pl.DT_INT32],
+                                    src: pl.Tensor[[1, 8], pl.DT_INT32]):
+    with pl.section_vector():
+        ch = pld.channel(win, 64, peer=1)
+        ch.write_reduce(ch.remote_ptr(dst), src)
 
 
-def test_buffer_channel_requires_channel_handle():
-    """The first argument must be a pld.channel handle, not a window."""
+@pl.jit(arch="3510", auto_mutex=False)
+def channel_write_reduce_bad_op(win: pld.Window, dst: pl.Tensor[[1, 8], pl.DT_INT32],
+                                     src: pl.Tensor[[1, 8], pl.DT_INT32]):
+    with pl.section_vector():
+        ch = pld.channel(win, 64, peer=1)
+        ch.write_reduce(ch.remote_ptr(dst), src, op=1)
 
-    @pl.jit(arch="3510", auto_mutex=False)
-    def kernel(win: pld.Window):
-        with pl.section_vector():
-            pld.buffer_channel(win, 512, 256)
 
-    with pytest.raises(InvalidType, match="ch expects Channel"):
-        _parse(kernel)
+@pl.jit(arch="3510", auto_mutex=False)
+def channel_read_reduce_dtype(win: pld.Window, dst: pl.Tensor[[1, 8], pl.DT_UINT8],
+                                   src: pl.Tensor[[1, 8], pl.DT_UINT8]):
+    with pl.section_vector():
+        ch = pld.channel(win, 64, peer=1)
+        ch.read_reduce(dst, ch.remote_ptr(src), op=pld.ReduceOp.SUM)
+
+
+@pl.jit(arch="3510", auto_mutex=False)
+def channel_read_reduce_remote_acc(win: pld.Window, dst: pl.Tensor[[1, 8], pl.DT_FP32],
+                                        src: pl.Tensor[[1, 8], pl.DT_FP32]):
+    with pl.section_vector():
+        ch = pld.channel(win, 64, peer=1)
+        ch.read_reduce(ch.remote_ptr(dst), ch.remote_ptr(src), op=pld.ReduceOp.SUM)
+
+
+@pl.jit(arch="3510", auto_mutex=False)
+def channel_read_reduce_mismatch(win: pld.Window, dst: pl.Tensor[[1, 8], pl.DT_BF16],
+                                      src: pl.Tensor[[1, 8], pl.DT_INT32]):
+    with pl.section_vector():
+        ch = pld.channel(win, 64, peer=1)
+        ch.read_reduce(dst, ch.remote_ptr(src), op=pld.ReduceOp.SUM)
+
+
+@pl.jit(arch="3510", auto_mutex=False)
+def channel_read_reduce_no_op(win: pld.Window, dst: pl.Tensor[[1, 8], pl.DT_INT32],
+                                   src: pl.Tensor[[1, 8], pl.DT_INT32]):
+    with pl.section_vector():
+        ch = pld.channel(win, 64, peer=1)
+        ch.read_reduce(dst, ch.remote_ptr(src))
+
+
+@pl.jit(arch="3510", auto_mutex=False)
+def channel_atomic_float(win: pld.Window, dst: pl.Tensor[[1, 8], pl.DT_FP32],
+                              fetch: pl.Tensor[[1], pl.DT_FP32]):
+    with pl.section_vector():
+        ch = pld.channel(win, 64, peer=1)
+        ch.atomic_fetch_add(ch.remote_ptr(dst), fetch, 1)
+
+
+@pl.jit(arch="3510", auto_mutex=False)
+def channel_atomic_mismatch(win: pld.Window, dst: pl.Tensor[[1, 8], pl.DT_INT64],
+                                 fetch: pl.Tensor[[1], pl.DT_INT32]):
+    with pl.section_vector():
+        ch = pld.channel(win, 64, peer=1)
+        ch.atomic_fetch_add(ch.remote_ptr(dst), fetch, 1)
+
+
+@pl.jit(arch="3510", auto_mutex=False)
+def channel_atomic_multi_element(win: pld.Window, dst: pl.Tensor[[1, 8], pl.DT_INT64],
+                                      fetch: pl.Tensor[[2], pl.DT_INT64]):
+    with pl.section_vector():
+        ch = pld.channel(win, 64, peer=1)
+        ch.atomic_fetch_add(ch.remote_ptr(dst), fetch, 1)
+
+
+@pl.jit(arch="3510", auto_mutex=False)
+def channel_write_per_call_peer(win: pld.Window, dst: pl.Tensor[[1, 8], pl.DT_INT32],
+                                     src: pl.Tensor[[1, 8], pl.DT_INT32]):
+    with pl.section_vector():
+        ch = pld.channel(win, 64, peer=1)
+        ch.write(1, ch.remote_ptr(dst), src)
+
+
+@pl.jit(arch="3510", auto_mutex=False)
+def channel_write_notify_per_call_peer(win: pld.Window, dst: pl.Tensor[[1, 8], pl.DT_INT32],
+                                            src: pl.Tensor[[1, 8], pl.DT_INT32],
+                                            sig: pl.Ptr[pl.DT_INT64]):
+    with pl.section_vector():
+        ch = pld.channel(win, 64, peer=1)
+        ch.write_notify(1, ch.remote_ptr(dst), src, sig, 1)
+
+
+@pl.jit(arch="3510", auto_mutex=False)
+def channel_write_notify_32bit_signal(win: pld.Window, dst: pl.Tensor[[1, 8], pl.DT_INT32],
+                                           src: pl.Tensor[[1, 8], pl.DT_INT32],
+                                           sig: pl.Tensor[[16], pl.DT_INT32]):
+    with pl.section_vector():
+        ch = pld.channel(win, 64, peer=1)
+        ch.write_notify(ch.remote_ptr(dst), src, pl.addptr(ch.remote_ptr(sig), 2), 5)
+
+
+@pl.jit(arch="3510", auto_mutex=False)
+def channel_write_notify_local_signal(win: pld.Window, dst: pl.Tensor[[1, 8], pl.DT_INT32],
+                                           src: pl.Tensor[[1, 8], pl.DT_INT32],
+                                           sig: pl.Tensor[[16], pl.DT_INT64]):
+    with pl.section_vector():
+        ch = pld.channel(win, 64, peer=1)
+        ch.write_notify(ch.remote_ptr(dst), src, sig, 1)
+
+
+@pl.jit(arch="3510", auto_mutex=False)
+def channel_unassigned(win: pld.Window):
+    with pl.section_vector():
+        pld.channel(win, 64, peer=1)
+
+
+@pl.jit(arch="3510", auto_mutex=False)
+def channel_misaligned_buffer(win: pld.Window):
+    with pl.section_vector():
+        _ = pld.channel(win, 65)
+
+
+@pl.jit(arch="3510", auto_mutex=False)
+def channel_option_no_cqe(win: pld.Window, src: pl.Tensor[[8, 16], pl.DT_BF16],
+                               dst: pl.Tensor[[8, 16], pl.DT_BF16]):
+    with pl.section_vector():
+        ch = pld.channel(win, 64, peer=1)
+        ch.write(ch.remote_ptr(dst), src, option=pld.UrmaOption.ODR_STRONG)
+
+
+@pl.jit(arch="3510", auto_mutex=False)
+def channel_option_conflict(win: pld.Window, src: pl.Tensor[[8, 16], pl.DT_BF16],
+                                 dst: pl.Tensor[[8, 16], pl.DT_BF16]):
+    with pl.section_vector():
+        ch = pld.channel(win, 64, peer=1)
+        ch.write(ch.remote_ptr(dst), src, option=0x2F)
+
+
+@pl.jit(arch="3510", auto_mutex=False)
+def channel_option_unsupported(win: pld.Window, src: pl.Tensor[[8, 16], pl.DT_BF16],
+                                    dst: pl.Tensor[[8, 16], pl.DT_BF16]):
+    with pl.section_vector():
+        ch = pld.channel(win, 64, peer=1)
+        ch.write(ch.remote_ptr(dst), src, option=0x10)
+
+
+@pl.jit(arch="3510", auto_mutex=False)
+def channel_remote_ptr_two_operands(win: pld.Window, dst: pl.Tensor[[1, 8], pl.DT_INT32]):
+    with pl.section_vector():
+        ch = pld.channel(win, 64, peer=1)
+        ch.remote_ptr(dst, dst)
+
+
+@pl.jit(arch="3510", auto_mutex=False)
+def channel_try_drain_args(win: pld.Window):
+    with pl.section_vector():
+        ch = pld.channel(win, 64, peer=1)
+        ch.try_drain(1)
+
+
+@pl.jit(arch="3510", auto_mutex=False)
+def channel_drain_positional(win: pld.Window):
+    with pl.section_vector():
+        ch = pld.channel(win, 64, peer=1)
+        ch.drain(1)
+
+
+@pl.jit(arch="3510", auto_mutex=False)
+def channel_cursor_args(win: pld.Window):
+    with pl.section_vector():
+        ch = pld.channel(win, 64, peer=1)
+        ch.sq_pi(1)
+
+
+@pl.jit(arch="3510", auto_mutex=False)
+def channel_submit_positional(win: pld.Window):
+    with pl.section_vector():
+        ch = pld.channel(win, 64, peer=1)
+        ch.submit(1, 0)
+
+
+@pl.jit(arch="3510", auto_mutex=False)
+def channel_submit_negative(win: pld.Window):
+    with pl.section_vector():
+        ch = pld.channel(win, 64, peer=1)
+        ch.submit(num_wqebb=-1)
+
+
+@pl.jit(arch="3510", auto_mutex=False)
+def channel_submit_cqe_gt_wqebb(win: pld.Window):
+    with pl.section_vector():
+        ch = pld.channel(win, 64, peer=1)
+        ch.submit(num_wqebb=1, num_cqe=2)
+
+
+@pl.jit(arch="3510", auto_mutex=False)
+def channel_submit_defaulted_cqe(win: pld.Window):
+    with pl.section_vector():
+        ch = pld.channel(win, 64, peer=1)
+        ch.submit(num_cqe=1)
+
+
+@pl.jit(arch="3510", auto_mutex=False)
+def channel_submit_huge(win: pld.Window):
+    with pl.section_vector():
+        ch = pld.channel(win, 64, peer=1)
+        ch.submit(num_wqebb=1 << 32)
+
+
+@pl.jit(arch="3510", auto_mutex=False)
+def buffer_channel_submit_positional(win: pld.Window):
+    with pl.section_vector():
+        ch = pld.channel(win, 64, peer=1)
+        bch = pld.buffer_channel(ch, 512, 256)
+        bch.submit(1000)
+
+
+@pl.jit(arch="3510", auto_mutex=False)
+def buffer_channel_write_submit(win: pld.Window, dst: pl.Tensor[[1, 8], pl.DT_INT32],
+                                     src: pl.Tensor[[1, 8], pl.DT_INT32]):
+    with pl.section_vector():
+        ch = pld.channel(win, 64, peer=1)
+        bch = pld.buffer_channel(ch, 512, 256)
+        bch.write(ch.remote_ptr(dst), src, submit=True)
+
+
+@pl.jit(arch="3510", auto_mutex=False)
+def buffer_channel_remote_ptr(win: pld.Window, dst: pl.Tensor[[1, 8], pl.DT_INT32]):
+    with pl.section_vector():
+        ch = pld.channel(win, 64, peer=1)
+        bch = pld.buffer_channel(ch, 512, 256)
+        bch.remote_ptr(dst)
+
+
+@pl.jit(arch="3510", auto_mutex=False)
+def buffer_channel_misaligned(win: pld.Window):
+    with pl.section_vector():
+        ch = pld.channel(win, 64, peer=1)
+        pld.buffer_channel(ch, 544, 256)
+
+
+@pl.jit(arch="3510", auto_mutex=False)
+def buffer_channel_too_small(win: pld.Window):
+    with pl.section_vector():
+        ch = pld.channel(win, 64, peer=1)
+        pld.buffer_channel(ch, 512, 64)
+
+
+@pl.jit(arch="3510", auto_mutex=False)
+def buffer_channel_not_channel(win: pld.Window):
+    with pl.section_vector():
+        pld.buffer_channel(win, 512, 256)
+
+
+def test_dist_parse_errors():
+    cases = [
+        ("barrier-timeout-not-const", barrier_timeout_not_const, InvalidType, "compile-time"),
+        ("barrier-timeout-negative", barrier_timeout_negative, InvalidVal, "no wait"),
+        ("remote-ptr-non-region", remote_ptr_non_region, InvalidType, "must be a kernel tensor parameter"),
+        ("read-remote-dst", channel_read_remote_dst, InvalidType, "must be a kernel GM tensor"),
+        ("read-strided-dst", channel_read_strided_dst, InvalidShape,
+         "ch.read destination must be dense row-major"),
+        ("write-strided-src", channel_write_strided_src, InvalidShape,
+         "ch.write source must be dense row-major"),
+        ("write-reduce-dtype", channel_write_reduce_dtype, InvalidType, "does not support dtype"),
+        ("write-reduce-no-op", channel_write_reduce_no_op, InvalidArgument,
+         "requires op=pld.ReduceOp.SUM/MAX/MIN"),
+        ("write-reduce-bad-op", channel_write_reduce_bad_op, InvalidType, "must be a ReduceOp"),
+        ("read-reduce-dtype", channel_read_reduce_dtype, InvalidType, "does not support dtype"),
+        ("read-reduce-remote-acc", channel_read_reduce_remote_acc, InvalidType, "must be a kernel GM tensor"),
+        ("read-reduce-mismatch", channel_read_reduce_mismatch, InvalidType,
+         "destination dtype must match the source pointer"),
+        ("read-reduce-no-op", channel_read_reduce_no_op, InvalidArgument,
+         "requires op=pld.ReduceOp.SUM/MAX/MIN"),
+        ("atomic-float", channel_atomic_float, InvalidType, "32/64-bit integer word"),
+        ("atomic-mismatch", channel_atomic_mismatch, InvalidType, "fetch tensor dtype must match"),
+        ("atomic-multi-element", channel_atomic_multi_element, InvalidVal, "exactly one"),
+        ("write-per-call-peer", channel_write_per_call_peer, InvalidArgument,
+         "ch.write requires (dst_ptr, tensor or scalar)"),
+        ("notify-per-call-peer", channel_write_notify_per_call_peer, InvalidArgument,
+         "ch.write_notify requires (dst_ptr, tensor, signal_ptr, val)"),
+        ("notify-32bit-signal", channel_write_notify_32bit_signal, InvalidType,
+         "64-bit integer signal words"),
+        ("notify-local-signal", channel_write_notify_local_signal, InvalidType,
+         "remote pointer resolved by ch.remote_ptr"),
+        ("channel-unassigned", channel_unassigned, InvalidOperation, "must be assigned to a variable"),
+        ("channel-misaligned-buffer", channel_misaligned_buffer, InvalidVal, "64-byte aligned"),
+        ("option-no-cqe", channel_option_no_cqe, InvalidVal, "CQE"),
+        ("option-conflict", channel_option_conflict, InvalidVal, "ODR_RELAX"),
+        ("option-unsupported", channel_option_unsupported, InvalidVal, "unsupported WQE flag bits"),
+        ("remote-ptr-two-operands", channel_remote_ptr_two_operands, InvalidArgument,
+         "exactly one tensor or pointer"),
+        ("try-drain-args", channel_try_drain_args, InvalidArgument, "takes no arguments"),
+        ("drain-positional", channel_drain_positional, InvalidArgument, "keyword arguments only"),
+        ("cursor-args", channel_cursor_args, InvalidArgument, "takes no arguments"),
+        ("submit-positional", channel_submit_positional, InvalidArgument, "keyword arguments only"),
+        ("submit-negative", channel_submit_negative, InvalidVal, "non-negative"),
+        ("submit-cqe-gt-wqebb", channel_submit_cqe_gt_wqebb, InvalidVal, "must not exceed"),
+        ("submit-defaulted-cqe", channel_submit_defaulted_cqe, InvalidVal, "must not exceed"),
+        ("submit-huge", channel_submit_huge, InvalidVal, "uint32"),
+        ("bch-submit-positional", buffer_channel_submit_positional, InvalidArgument,
+         "keyword arguments only"),
+        ("bch-write-submit", buffer_channel_write_submit, InvalidArgument, "only stages"),
+        ("bch-remote-ptr", buffer_channel_remote_ptr, InvalidOperation, "no method 'remote_ptr'"),
+        ("bch-misaligned", buffer_channel_misaligned, InvalidVal, "64-byte aligned"),
+        ("bch-too-small", buffer_channel_too_small, InvalidVal, "at least 128"),
+        ("bch-not-channel", buffer_channel_not_channel, InvalidType, "ch expects Channel"),
+    ]
+    for case_id, kernel, exc_type, message in cases:
+        with pytest.raises(exc_type) as caught:
+            _parse(kernel)
+        assert message in str(caught.value), f"{case_id}: expected {message!r} in {caught.value}"

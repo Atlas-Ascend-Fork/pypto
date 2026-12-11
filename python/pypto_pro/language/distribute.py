@@ -211,10 +211,9 @@ class Channel(NamedTuple):
         At most 256 MiB per call; split larger transfers. Read ``dst`` only after
         :meth:`drain`.
 
-        Accumulations into one target are serialized but unordered. For a fixed
-        multi-peer order, mark each peer range's first and last SQE strong
-        (``UrmaOption.ODR_STRONG | UrmaOption.ODR_IN_ORDER_COMPLETION |
-        UrmaOption.CQE``); keep the middle relaxed.
+        Accumulations into one target are serialized but unordered across peers:
+        strong placement only orders one peer's work-queue chain, so drain one
+        peer at a time for a fixed order.
         ``submit=False`` stages the WQE for :meth:`submit`. ``option`` sets the WQE
         flags; the reduce UDF flag is added automatically.
         """
@@ -271,32 +270,70 @@ class Channel(NamedTuple):
         """
 
     @_api_decl
-    def submit(self) -> None:
-        """Publish the staged WQEs (doorbell). Scope follows :meth:`is_shared`.
+    def sq_pi(self) -> int:
+        """SQ producer index in WQEBBs (includes ``submit=False`` posts)."""
 
-        ``submit=False`` defers publication only while the SQ and CQ have room: a post
-        that would overflow either ring first publishes the WQEs staged so far.
+    @_api_decl
+    def sq_ci(self) -> int:
+        """Reclaimed SQ index in WQEBBs; advances when :meth:`drain` consumes CQEs."""
+
+    @_api_decl
+    def sq_depth(self) -> int:
+        """SQ capacity in WQEBBs."""
+
+    @_api_decl
+    def cq_pi(self) -> int:
+        """Expected CQE count."""
+
+    @_api_decl
+    def cq_ci(self) -> int:
+        """Consumed CQE count; advances with :meth:`drain`."""
+
+    @_api_decl
+    def cq_depth(self) -> int:
+        """CQ capacity in CQEs."""
+
+    @_api_decl
+    def submit(self, *, num_wqebb: int | None = None, num_cqe: int | None = None) -> int:
+        """Publish WQEs (doorbell) and return the new CQ PI (device-only).
+
+        The return value is the expected CQE count after publication, suitable as the
+        ``target`` of :meth:`drain`. Without arguments, publish the current head and
+        return the current :meth:`cq_pi`. With ``num_wqebb``/``num_cqe``, positioned
+        publish: the caller produced ``num_wqebb`` WQEBBs at the current
+        :meth:`sq_pi` without advancing the head, and the interval requests
+        ``num_cqe`` completions. The interval must fit the free SQ space
+        (``sq_depth - (sq_pi - sq_ci)``) before the caller writes it. Advances the
+        head by ``num_wqebb``, adds ``num_cqe`` expected completions, rings, and
+        returns the new :meth:`cq_pi`. ``num_cqe`` must not exceed ``num_wqebb``
+        (checked at parse time for constants and on device otherwise); a zero-WQEBB
+        call is a plain doorbell.
+
+        ``submit=False`` posts defer publication only while the SQ and CQ have room:
+        a post that would overflow either ring first publishes the WQEs staged so far.
         """
 
     @_api_decl
-    def drain(self, timeout: int | None = None) -> None:
+    def drain(self, *, timeout: int | None = None, target: int | None = None) -> None:
         """Wait for engine completion of this channel's writes (device-only).
 
-        Same scope as :meth:`submit`. ``timeout`` is a compile-time device-cycle
-        bound in [0, 2^31-1]; expiry traps the AIV. ``None`` waits forever, ``0``
-        traps unless the channel is already complete. :meth:`drain` never publishes
-        WQEs staged with ``submit=False``: they need :meth:`submit`, or a later post
-        that runs out of queue capacity.
+        Same scope as :meth:`submit`. ``target`` is an absolute CQE index to wait for
+        (default :meth:`cq_pi`). ``timeout`` is a compile-time device-cycle bound in
+        [0, 2^31-1]; expiry traps the AIV. ``None`` waits forever, ``0`` traps unless
+        the channel is already complete. :meth:`drain` never publishes WQEs staged
+        with ``submit=False``: they need :meth:`submit`, or a later post that runs out
+        of queue capacity.
         """
 
     @_api_decl
     def try_drain(self) -> bool:
         """Non-blocking test: true iff nothing is outstanding on this channel (device-only).
 
-        Compares the hardware-published SQ completion tail with the SQ head and returns
-        immediately. It never waits, never reclaims CQEs, never publishes staged WQEs and
-        never traps; :meth:`drain` consumes the completions. Use it to overlap compute with
-        engine work: ``while not ch.try_drain():``.
+        Peeks the newest expected CQE's owner bit and returns immediately. It relies on
+        in-order completion (the default and buffered options); it never waits, never
+        reclaims CQEs, never publishes staged WQEs and never traps. :meth:`drain` consumes
+        the completions and reports errors. Use it to overlap compute with engine work:
+        ``while not ch.try_drain():``.
         """
 
     @_api_decl
@@ -363,7 +400,7 @@ class BufferChannel(NamedTuple):
         """
 
     @_api_decl
-    def submit(self, timeout: int | None = None) -> None:
+    def submit(self, *, timeout: int | None = None) -> None:
         """Publish the staged batch: one bulk DMA, one head advance, one doorbell.
 
         One CQE per published batch (the last staged WQEBB carries the final flags).
@@ -373,11 +410,12 @@ class BufferChannel(NamedTuple):
         """
 
     @_api_decl
-    def drain(self, timeout: int | None = None) -> None:
+    def drain(self, *, timeout: int | None = None, target: int | None = None) -> None:
         """Wait for engine completion of every published batch (device-only).
 
-        Traps if WQEs were staged and never submitted. Same ``timeout`` semantics as
-        :meth:`Channel.drain`.
+        Traps if WQEs were staged and never submitted. ``target`` is an absolute CQE
+        index to wait for (default :meth:`Channel.cq_pi`); ``timeout`` semantics are
+        the same as :meth:`Channel.drain`.
         """
 
     @_api_decl
@@ -418,9 +456,9 @@ class BufferChannel(NamedTuple):
 
         Accumulates remote ``src`` into local ``dst`` per ``op``. Source and
         destination dtypes must match. At most 256 MiB per call; split larger
-        transfers. Read ``dst`` only after :meth:`drain`. For a fixed multi-peer
-        order, mark each peer range's first and last SQE strong and keep the middle
-        relaxed. ``option`` semantics match :meth:`write`.
+        transfers. Read ``dst`` only after :meth:`drain`. Strong placement only
+        orders one peer's work-queue chain; drain one peer at a time for a fixed
+        order. ``option`` semantics match :meth:`write`.
         """
 
     @_api_decl

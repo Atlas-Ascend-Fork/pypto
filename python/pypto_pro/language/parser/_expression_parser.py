@@ -1629,7 +1629,8 @@ class ExpressionParserMixin:
 
     _CHANNEL_METHODS = frozenset(
         {"remote_ptr", "write", "read", "write_reduce", "read_reduce", "atomic_fetch_add", "atomic_cas",
-         "write_notify", "submit", "drain", "try_drain", "lock", "unlock", "is_shared"}
+         "write_notify", "submit", "drain", "try_drain", "lock", "unlock", "is_shared",
+         "sq_pi", "sq_ci", "sq_depth", "cq_pi", "cq_ci", "cq_depth"}
     )
 
     def _route_channel_method(self, node: ast.Call):

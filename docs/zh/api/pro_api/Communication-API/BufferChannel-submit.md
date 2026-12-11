@@ -19,14 +19,14 @@
 ## 函数原型
 
 ```python
-pypto_pro.language.distribute.BufferChannel.submit(timeout: int | None = None) -> None
+pypto_pro.language.distribute.BufferChannel.submit(*, timeout: int | None = None) -> None
 ```
 
 ## 参数说明
 
 | 参数名 | 输入/输出 | 说明 |
 |---|---|---|
-| timeout | 输入 | 编译期设备cycle上限，取值范围为[0, 2^31-1]；None表示永久等待；0表示不等待。该上限约束等待SQ/CQ空间的时间。 |
+| timeout | 输入 | 编译期设备cycle上限，取值范围为[0, 2^31-1]；None表示永久等待；0表示不等待。该上限约束等待SQ/CQ空间的时间。仅支持关键字传参。 |
 
 ## 返回值说明
 
@@ -35,6 +35,7 @@ pypto_pro.language.distribute.BufferChannel.submit(timeout: int | None = None) -
 ## 约束说明
 
 - 发布过程执行一次批量DMA、一次头部推进和一次doorbell，最后一个WQEBB携带FENCE和CQE，整个批次只产生一个完成记录。
+- `timeout`为关键字参数，不接受位置参数。
 - doorbell总会触发，因此此前通过基础通道submit=False提交的操作也会被发布。
 - submit只发布请求，不等待通信完成；需要等待完成时调用[BufferChannel.drain](BufferChannel-drain.md)。
 

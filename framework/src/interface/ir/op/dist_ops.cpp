@@ -471,15 +471,47 @@ TypePtr DeduceDistChannelSubmitType(const std::vector<ExprPtr>& args,
         << "channel.submit requires 1 argument (the channel), but got " << args.size();
     CheckChannelOperand(args, "channel.submit");
     PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, kwargs.empty()) << "channel.submit accepts no keyword arguments";
-    return GetNoneType();
+    return std::make_shared<ScalarType>(DataType(DataType::UINT32));
+}
+
+TypePtr DeduceDistChannelSubmitPositionedType(const std::vector<ExprPtr>& args,
+                                              const std::vector<std::pair<std::string, std::any>>& kwargs)
+{
+    PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, args.size() == 0x3)
+        << "channel.submit_positioned requires 3 arguments [channel, num_wqebb, num_cqe], but got " << args.size();
+    CheckChannelOperand(args, "channel.submit_positioned");
+    PRO_IR_CHECK(ExternalError::INVALID_TYPE, IsIntScalar(args[1]) && IsIntScalar(args[2]))
+        << "channel.submit_positioned num_wqebb/num_cqe must be integer scalars, but got "
+        << args[1]->GetType()->TypeName() << " / " << args[2]->GetType()->TypeName();
+    PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, kwargs.empty())
+        << "channel.submit_positioned accepts no keyword arguments";
+    return std::make_shared<ScalarType>(DataType(DataType::UINT32));
+}
+
+TypePtr DeduceDistChannelCursorType(const std::vector<ExprPtr>& args,
+                                    const std::vector<std::pair<std::string, std::any>>& kwargs, const char* opName)
+{
+    PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, args.size() == 0x1)
+        << opName << " requires 1 argument (the channel), but got " << args.size();
+    CheckChannelOperand(args, opName);
+    PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, kwargs.empty()) << opName << " accepts no keyword arguments";
+    return std::make_shared<ScalarType>(DataType(DataType::UINT32));
 }
 
 TypePtr DeduceDistChannelDrainType(const std::vector<ExprPtr>& args,
                                    const std::vector<std::pair<std::string, std::any>>& kwargs)
 {
-    PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, args.size() == 0x1)
-        << "channel.drain requires 1 argument (the channel), but got " << args.size();
+    PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, args.size() == 0x1 || args.size() == 0x2)
+        << "channel.drain requires 1 or 2 arguments [channel, target], but got " << args.size();
     CheckChannelOperand(args, "channel.drain");
+    if (args.size() == 0x2) {
+        PRO_IR_CHECK(ExternalError::INVALID_TYPE, IsIntScalar(args[1]))
+            << "channel.drain target must be an integer scalar, but got " << args[1]->GetType()->TypeName();
+        if (auto target = As<ConstInt>(args[1])) {
+            PRO_IR_CHECK(ExternalError::OUT_OF_RANGE, target->value_ >= 0 && target->value_ <= 0xFFFFFFFFLL)
+                << "channel.drain target must be in [0, 4294967295], but got " << target->value_;
+        }
+    }
     int timeoutCycles = 0;
     for (const auto& [name, value] : kwargs) {
         if (name == "timeout_cycles") {
@@ -700,11 +732,24 @@ REGISTER_OP("channel.write")
 
 REGISTER_OP("channel.submit")
     .set_op_category("DistOp")
-    .set_description("Publish the channel's deferred write-engine WQEs (doorbell); ordering, not completion")
+    .set_description("Publish the channel's deferred write-engine WQEs (doorbell); returns the "
+                     "current CQ PI (expected CQE count) as the drain target")
     .add_argument("channel", "Channel handle (opaque integer token)")
     .f_deduce_type([]([[maybe_unused]] const std::vector<ExprPtr>& args,
                       [[maybe_unused]] const std::vector<std::pair<std::string, std::any>>& kwargs) {
         return DeduceDistChannelSubmitType(args, kwargs);
+    });
+
+REGISTER_OP("channel.submit_positioned")
+    .set_op_category("DistOp")
+    .set_description("Positioned publish: advance the SQ head by num_wqebb, add num_cqe expected "
+                     "completions for that interval, ring the doorbell; returns the new CQ PI")
+    .add_argument("channel", "Channel handle (opaque integer token)")
+    .add_argument("num_wqebb", "WQEBBs produced at the current SQ PI (caller-written, not yet advanced)")
+    .add_argument("num_cqe", "CQE completions requested by the published interval (must not exceed num_wqebb)")
+    .f_deduce_type([]([[maybe_unused]] const std::vector<ExprPtr>& args,
+                      [[maybe_unused]] const std::vector<std::pair<std::string, std::any>>& kwargs) {
+        return DeduceDistChannelSubmitPositionedType(args, kwargs);
     });
 
 REGISTER_OP("buffer_channel.submit")
@@ -877,6 +922,60 @@ REGISTER_OP("channel.try_drain")
     .f_deduce_type([]([[maybe_unused]] const std::vector<ExprPtr>& args,
                       [[maybe_unused]] const std::vector<std::pair<std::string, std::any>>& kwargs) {
         return DeduceDistChannelTryDrainType(args, kwargs);
+    });
+
+REGISTER_OP("channel.sq_pi")
+    .set_op_category("DistOp")
+    .set_description("SQ producer index in WQEBBs (includes deferred posts)")
+    .add_argument("channel", "Channel handle (opaque integer token)")
+    .f_deduce_type([]([[maybe_unused]] const std::vector<ExprPtr>& args,
+                      [[maybe_unused]] const std::vector<std::pair<std::string, std::any>>& kwargs) {
+        return DeduceDistChannelCursorType(args, kwargs, "channel.sq_pi");
+    });
+
+REGISTER_OP("channel.sq_ci")
+    .set_op_category("DistOp")
+    .set_description("Reclaimed SQ index in WQEBBs; advances when drain consumes CQEs")
+    .add_argument("channel", "Channel handle (opaque integer token)")
+    .f_deduce_type([]([[maybe_unused]] const std::vector<ExprPtr>& args,
+                      [[maybe_unused]] const std::vector<std::pair<std::string, std::any>>& kwargs) {
+        return DeduceDistChannelCursorType(args, kwargs, "channel.sq_ci");
+    });
+
+REGISTER_OP("channel.sq_depth")
+    .set_op_category("DistOp")
+    .set_description("SQ capacity in WQEBBs")
+    .add_argument("channel", "Channel handle (opaque integer token)")
+    .f_deduce_type([]([[maybe_unused]] const std::vector<ExprPtr>& args,
+                      [[maybe_unused]] const std::vector<std::pair<std::string, std::any>>& kwargs) {
+        return DeduceDistChannelCursorType(args, kwargs, "channel.sq_depth");
+    });
+
+REGISTER_OP("channel.cq_pi")
+    .set_op_category("DistOp")
+    .set_description("Expected CQE count")
+    .add_argument("channel", "Channel handle (opaque integer token)")
+    .f_deduce_type([]([[maybe_unused]] const std::vector<ExprPtr>& args,
+                      [[maybe_unused]] const std::vector<std::pair<std::string, std::any>>& kwargs) {
+        return DeduceDistChannelCursorType(args, kwargs, "channel.cq_pi");
+    });
+
+REGISTER_OP("channel.cq_ci")
+    .set_op_category("DistOp")
+    .set_description("Consumed CQE count; advances with drain")
+    .add_argument("channel", "Channel handle (opaque integer token)")
+    .f_deduce_type([]([[maybe_unused]] const std::vector<ExprPtr>& args,
+                      [[maybe_unused]] const std::vector<std::pair<std::string, std::any>>& kwargs) {
+        return DeduceDistChannelCursorType(args, kwargs, "channel.cq_ci");
+    });
+
+REGISTER_OP("channel.cq_depth")
+    .set_op_category("DistOp")
+    .set_description("CQ capacity in CQEs")
+    .add_argument("channel", "Channel handle (opaque integer token)")
+    .f_deduce_type([]([[maybe_unused]] const std::vector<ExprPtr>& args,
+                      [[maybe_unused]] const std::vector<std::pair<std::string, std::any>>& kwargs) {
+        return DeduceDistChannelCursorType(args, kwargs, "channel.cq_depth");
     });
 
 REGISTER_OP("dist.remote_ptr")

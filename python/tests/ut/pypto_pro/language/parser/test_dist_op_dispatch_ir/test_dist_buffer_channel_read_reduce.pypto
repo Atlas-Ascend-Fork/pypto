@@ -1,9 +1,0 @@
-function kernel incast( %win_0, tensor<1 x 8, bfloat16_t, tensor_view<-2, ND, %dst_ptr>> %dst_0, tensor<1 x 8, bfloat16_t, tensor_view<-2, ND, %src_ptr>> %src_0) outcast() #entry(false) #type(pro) {
-    int64_t %ch_0 = dist.channel(%win_0, 1, ub_addr=64);
-    ptr<bfloat16_t> %src_rptr_0 = channel.remote_ptr(%ch_0, ptr.make_ptr(%src_0));
-    int64_t %bch_0 = dist.buffer_channel(%ch_0, buf_addr=512, buf_bytes=512);
-    buffer_channel.read_reduce(%bch_0, %src_rptr_0, (((16 mul 1) mul 8) div 8), %dst_0, reduce_op=10, option=13);
-    buffer_channel.submit(%bch_0, timeout_cycles=-1);
-    channel.drain(%bch_0, timeout_cycles=-1);
-    return;
-}

@@ -26,6 +26,12 @@ Channel-try_drain
 Channel-lock
 Channel-unlock
 Channel-is_shared
+Channel-sq_pi
+Channel-sq_ci
+Channel-sq_depth
+Channel-cq_pi
+Channel-cq_ci
+Channel-cq_depth
 buffer_channel
 BufferChannel-write
 BufferChannel-write_notify

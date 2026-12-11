@@ -43,7 +43,7 @@ pypto_pro.language.distribute.Channel.read_reduce(
 ## 约束说明
 
 - 读取结果由引擎异步写入，需在[Channel.drain](Channel-drain.md)之后使用。
-- 多个rank同时归约到同一目标地址时，硬件会串行执行，但相互之间没有顺序保证。若需要按固定顺序累加多个对端的贡献，必须对**每个对端**的首尾SQE同时使用强放置顺序（UrmaOption.ODR_STRONG | UrmaOption.ODR_IN_ORDER_COMPLETION | UrmaOption.CQE），中间保持松弛顺序；仅在首端或尾端使用强放置顺序无法保证累加顺序。
+- 多个rank同时归约到同一目标地址时，对目的地址的归约操作由硬件串行化，但不同对端工作队列的提交与到达顺序不保证。强放置顺序（UrmaOption.ODR_STRONG | UrmaOption.ODR_IN_ORDER_COMPLETION | UrmaOption.CQE）只能约束**同一对端（同一工作队列）**内SQE的执行顺序；跨对端的累加顺序不保证。若需要确定性的浮点累加顺序，应逐对端提交并[Channel.drain](Channel-drain.md)等待，或改用确定性归约方案。
 
 ## 调用示例
 

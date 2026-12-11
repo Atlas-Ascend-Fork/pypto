@@ -18,8 +18,8 @@
 // to the CANN include guards, so CANN has to be seen first.
 #if defined(__DAV_VEC__) && defined(__NPU_ARCH__) && (__NPU_ARCH__ == 3510)
 #include "kernel_operator_sys_var_intf.h"
-#include "jetty/hcomm_jetty.h"
-#define PYPTO_DIST_HAVE_JETTY 1
+#include "asccomm_work_queue/asccomm_work_queue.h"
+#define PYPTO_DIST_HAVE_ASCCOMM_WQ 1
 #endif
 
 #include <pypto_assert.h>
@@ -30,6 +30,15 @@
 #if defined(__DAV_VEC__)
 
 namespace pypto::dist {
+#if defined(PYPTO_DIST_HAVE_ASCCOMM_WQ)
+// The URMA transport rides asc-comm's public work queue. The protocol alias is the seam a
+// later ROCE path would extend; the queue descriptor and peer metadata are caller-owned UB.
+using PeerEntity = asc::asccomm_peer_entity<asc::COMM_PROTOCOL_UB_CTP>;
+using WorkQueueInfo = asc::asccomm_work_queue_info<asc::COMM_PROTOCOL_UB_CTP>;
+using Peer = asc::asccomm_peer<asc::COMM_PROTOCOL_UB_CTP>;
+using WorkQueue = asc::asccomm_work_queue<asc::COMM_PROTOCOL_UB_CTP>;
+#endif
+
 constexpr int32_t kControlRegion = 0;
 
 __aicore__ inline __gm__ RegionEntry* GetRegionEntry(__gm__ Window* win, int32_t region)
@@ -94,6 +103,23 @@ __simt_vf__ __launch_bounds__(kNumMaxRanks) inline void BarrierSignal(__gm__ Win
 __aicore__ inline void CpuRelax()
 {
     constexpr int32_t kRelaxNopCount = 300;
+#pragma unroll 1
+    for (int32_t i = 0; i < kRelaxNopCount; ++i) {
+        asm volatile("nop");
+    }
+}
+
+__aicore__ inline bool CounterBefore(uint32_t current, uint32_t target)
+{
+    const uint32_t distance = target - current;
+    return distance != 0U && distance < 0x80000000U;
+}
+
+// Lightweight CQ poll backoff. Inline nops only: AscendC::Nop<N>() wraps the nops
+// in PipeBarrier<PIPE_ALL>, which is not a lightweight poll relaxation.
+__aicore__ inline void CqRelax()
+{
+    constexpr int32_t kRelaxNopCount = 16;
 #pragma unroll 1
     for (int32_t i = 0; i < kRelaxNopCount; ++i) {
         asm volatile("nop");
@@ -177,7 +203,7 @@ __aicore__ inline void BarrierSync(__gm__ Window* win)
     }
 }
 
-#if defined(PYPTO_DIST_HAVE_JETTY)
+#if defined(PYPTO_DIST_HAVE_ASCCOMM_WQ)
 // SQE wire layout: one 64B WQEBB holds a 48B HcommUrmaSqeCtx header (words 0-5)
 // followed by one 16B HcommUrmaSgeCtx (words 6-7). Every indexed row is one such
 // single-SGE WQEBB.
@@ -376,32 +402,35 @@ __aicore__ inline void FillSqeWords(__ubuf__ uint64_t* w, uint32_t seq, const Pe
 
 struct Channel {
     __gm__ Window* win_;
-    uint32_t jettyIdx_;
-    __ubuf__ AscendC::HcommJettyInfo* info_;
+    uint32_t channelIdx_;
+    __ubuf__ PeerEntity* peerEntity_;
+    __ubuf__ WorkQueueInfo* info_;
     __ubuf__ uint8_t* stage_;
-    AscendC::HcommJetty jetty_;
-    AscendC::HcommPeer peer_;
+    Peer peer_;
+    WorkQueue wq_;
     PeerInfo peerInfo_;
 
     __aicore__ inline Channel(__gm__ Window* w, __ubuf__ uint8_t* ubuf, int32_t peer)
         : win_(w),
-          jettyIdx_(JettyOf(w, peer)),
-          info_(JettyInfo(ubuf)),
+          channelIdx_(JettyOf(w, peer)),
+          peerEntity_(PeerEntityOf(ubuf)),
+          info_(WorkQueueInfoOf(ubuf)),
           stage_(UbufSqe(ubuf)),
-          jetty_(info_, stage_, reinterpret_cast<GM_ADDR>(w->jetty_ptrs), jettyIdx_),
-          peer_(JettyPeerInfo(ubuf), reinterpret_cast<GM_ADDR>(win_->jetty_ptrs), jettyIdx_)
+          peer_(peerEntity_, reinterpret_cast<GM_ADDR>(w->jetty_ptrs), channelIdx_),
+          wq_(info_, reinterpret_cast<GM_ADDR>(w->jetty_ptrs), channelIdx_)
     {
-        if (info_->numWqebbBytes != kDistWqebbBytes || info_->numCqeBytes == 0U || info_->sqDepth == 0U ||
-            (info_->sqDepth & (info_->sqDepth - 1U)) != 0U || info_->cqDepth <= kDistNearFullThreshold) {
-            pypto_panic("dist.channel: unsupported jetty (wqebb %u, cqe %u, sqDepth %u, cqDepth %u)\n",
-                        info_->numWqebbBytes, info_->numCqeBytes, info_->sqDepth, info_->cqDepth);
+        if (info_->num_wqebb_bytes != kDistWqebbBytes || info_->num_cqe_bytes == 0U || info_->sq_depth == 0U ||
+            (info_->sq_depth & (info_->sq_depth - 1U)) != 0U || info_->cq_depth == 0U ||
+            (info_->cq_depth & (info_->cq_depth - 1U)) != 0U || info_->cq_depth <= kDistNearFullThreshold) {
+            pypto_panic("dist.channel: unsupported work queue (wqebb %u, cqe %u, sqDepth %u, cqDepth %u)\n",
+                        info_->num_wqebb_bytes, info_->num_cqe_bytes, info_->sq_depth, info_->cq_depth);
         }
-        auto* peer_info = peer_.peerInfo;
-        peerInfo_.sqDepth = info_->sqDepth;
-        peerInfo_.peerWord1 = peer_info->tpIdNumSgesRemoteTokenId;
-        peerInfo_.peerEid0 = peer_info->remoteEid[0];
-        peerInfo_.peerEid1 = peer_info->remoteEid[1];
-        peerInfo_.peerWord4 = peer_info->remoteTokenValueUdf;
+        auto* peer_info = peer_.entity;
+        peerInfo_.sqDepth = info_->sq_depth;
+        peerInfo_.peerWord1 = peer_info->tp_id_num_sges_remote_token_id;
+        peerInfo_.peerEid0 = peer_info->remote_eid[0];
+        peerInfo_.peerEid1 = peer_info->remote_eid[1];
+        peerInfo_.peerWord4 = peer_info->remote_token_value_udf;
     }
 
     // URMA-plane byte pointer to the peer's copy of the byte at `local_ptr` (anywhere inside
@@ -424,7 +453,7 @@ private:
     __aicore__ inline void FillSqeHeader(GM_ADDR remote)
     {
         FillSqeWords<kOpCode, kFinalFlags, 0U, true>(reinterpret_cast<__ubuf__ uint64_t*>(stage_),
-                                                     static_cast<uint32_t>(info_->packedHead), peerInfo_, 1U, remote);
+                                                     static_cast<uint32_t>(info_->packed_head), peerInfo_, 1U, remote);
     }
 
     // Wrap-aware two-segment UB->SQ copy (the vendor CopyWqeToSq shape). The caller
@@ -434,16 +463,16 @@ private:
     template <uint32_t kWqebbBytes>
     __aicore__ inline void CopyWqesToSq(uint32_t head, uint32_t num_wqebbs, __ubuf__ uint8_t* src)
     {
-        const uint32_t wqebb_bytes = kWqebbBytes != 0U ? kWqebbBytes : info_->numWqebbBytes;
-        const uint32_t sq_idx = head & (info_->sqDepth - 1U);
-        const uint32_t first = num_wqebbs < info_->sqDepth - sq_idx ? num_wqebbs : info_->sqDepth - sq_idx;
+        const uint32_t wqebb_bytes = kWqebbBytes != 0U ? kWqebbBytes : info_->num_wqebb_bytes;
+        const uint32_t sq_idx = head & (info_->sq_depth - 1U);
+        const uint32_t first = num_wqebbs < info_->sq_depth - sq_idx ? num_wqebbs : info_->sq_depth - sq_idx;
         set_flag(PIPE_S, PIPE_MTE3, 0);
         wait_flag(PIPE_S, PIPE_MTE3, 0);
         asc_copy_ub2gm_align(
-            reinterpret_cast<__gm__ uint8_t*>(info_->sqBaseAddr + static_cast<uint64_t>(wqebb_bytes) * sq_idx), src, 1,
-            wqebb_bytes * first, asc_store_l2_cache_mode::NOTALLOC_CLEAN, 0, 0);
+            reinterpret_cast<__gm__ uint8_t*>(info_->sq_base_addr + static_cast<uint64_t>(wqebb_bytes) * sq_idx), src,
+            1, wqebb_bytes * first, asc_store_l2_cache_mode::NOTALLOC_CLEAN, 0, 0);
         if (first < num_wqebbs) {
-            asc_copy_ub2gm_align(reinterpret_cast<__gm__ uint8_t*>(info_->sqBaseAddr),
+            asc_copy_ub2gm_align(reinterpret_cast<__gm__ uint8_t*>(info_->sq_base_addr),
                                  src + static_cast<uint64_t>(wqebb_bytes) * first, 1,
                                  wqebb_bytes * (num_wqebbs - first), asc_store_l2_cache_mode::NOTALLOC_CLEAN, 0, 0);
         }
@@ -457,13 +486,13 @@ private:
     // stale lock address before the lock is even acquired.
     __aicore__ inline __gm__ uint32_t* LockWord() const
     {
-        const uint64_t entry = reinterpret_cast<__gm__ uint64_t*>(win_->jetty_ptrs)[jettyIdx_];
-        pypto_assert(entry != 0U, "dist.channel: jetty table entry %u is null\n", jettyIdx_);
-        auto* entity = reinterpret_cast<__gm__ AscendC::ChannelEntity*>(entry);
+        const uint64_t entry = reinterpret_cast<__gm__ uint64_t*>(win_->jetty_ptrs)[channelIdx_];
+        pypto_assert(entry != 0U, "dist.channel: channel table entry %u is null\n", channelIdx_);
+        auto* entity = reinterpret_cast<__gm__ asc::ChannelEntity*>(entry);
         __gm__ uint64_t* cqContextsAddrField = reinterpret_cast<__gm__ uint64_t*>(
-            reinterpret_cast<__gm__ uint8_t*>(entity) + offsetof(AscendC::ChannelEntity, cqContextAddr));
+            reinterpret_cast<__gm__ uint8_t*>(entity) + offsetof(asc::ChannelEntity, cqContextAddr));
         const uint64_t cqContextsAddr = AscendC::ReadGmBypassDCache<uint64_t>(cqContextsAddrField);
-        auto* cqContext = reinterpret_cast<__gm__ AscendC::CqContext*>(cqContextsAddr);
+        auto* cqContext = reinterpret_cast<__gm__ asc::CqContext*>(cqContextsAddr);
         return reinterpret_cast<__gm__ uint32_t*>(cqContext->contextInfo.ubJfc.headAddr);
     }
 
@@ -476,11 +505,11 @@ private:
     __aicore__ inline void PostSqe(uint32_t numWqebbs)
     {
         ReserveOrWait<kTimeoutCycles>(numWqebbs, 1U);
-        const uint32_t head = static_cast<uint32_t>(info_->packedHead);
+        const uint32_t head = static_cast<uint32_t>(info_->packed_head);
         CopySqeToSq(head, numWqebbs, stage_);
-        jetty_.AdvanceSq(numWqebbs);
+        AdvanceSq(numWqebbs);
         if constexpr (kSubmit) {
-            jetty_.RingDoorbell();
+            wq_.ring_doorbell();
         }
     }
 
@@ -538,9 +567,10 @@ public:
 
     // Reduce-on-read: fetch remote `src` and accumulate it into local `dst` in T
     // (<= 256 MiB; split larger transfers). Read `dst` only after Drain().
-    // Accumulations into one target are serialized but unordered: for a fixed
-    // multi-peer order, mark each peer range's first and last SQE strong
-    // (ODR_STRONG | ODR_IN_ORDER_COMPLETION | CQE), the middle relaxed.
+    // Accumulations into one target are serialized but unordered across peers.
+    // Strong placement orders only one peer's work-queue chain
+    // (ODR_STRONG | ODR_IN_ORDER_COMPLETION | CQE); different peer queues run
+    // concurrently, so submit and drain one peer at a time for a fixed order.
     template <int64_t kTimeoutCycles, typename T, uint32_t kReduceOp, bool kSubmit, uint32_t kSqeOption>
     __aicore__ inline void ReadReduce(GM_ADDR src, __gm__ uint8_t* dst, int64_t num_bytes)
     {
@@ -615,30 +645,88 @@ public:
         PostSqe<kTimeoutCycles, kSubmit>(2U);
     }
 
-    // Publish staged WQEs (doorbell). Scope follows IsShared().
-    __aicore__ inline void Submit() { jetty_.RingDoorbell(); }
+    // Publish the current head (doorbell) and return the current CQ PI — the expected
+    // CQE count, suitable as a Drain(target). Scope follows IsShared().
+    __aicore__ inline uint32_t Submit()
+    {
+        wq_.ring_doorbell();
+        return CqPi();
+    }
+
+    // Queue cursors. sq_ci/cq_ci are software cursors advanced by CQ polling; read
+    // them under lock() when the per-peer queue is shared by the AIVs.
+    __aicore__ inline uint32_t SqPi() const { return static_cast<uint32_t>(info_->packed_head); }
+    __aicore__ inline uint32_t SqCi() const { return LoadDev<uint32_t>(info_->sq_tail_addr); }
+    __aicore__ inline uint32_t SqDepth() const { return info_->sq_depth; }
+    __aicore__ inline uint32_t CqPi() const { return static_cast<uint32_t>(info_->packed_head >> 32U); }
+    __aicore__ inline uint32_t CqCi() const { return LoadDev<uint32_t>(info_->cq_tail_addr); }
+    __aicore__ inline uint32_t CqDepth() const { return info_->cq_depth; }
+
+    // Positioned publish: the caller produced num_wqebb WQEBBs at
+    // [SqPi(), SqPi()+num_wqebb) without advancing the head and requests num_cqe
+    // completions for that interval. Advances and persists the head, rings, and
+    // returns the new CQ PI (expected CQE count) — the Drain(target) for this
+    // interval. A zero-WQEBB call is a plain doorbell.
+    __aicore__ inline uint32_t SubmitPositioned(uint32_t num_wqebb, uint32_t num_cqe)
+    {
+        // Unconditional (release too): an over-count would make a later drain wait
+        // forever on a completion the engine never posts.
+        if (num_cqe > num_wqebb) {
+            pypto_panic("dist.channel: num_cqe %u exceeds num_wqebb %u\n", num_cqe, num_wqebb);
+        }
+        uint32_t target = CqPi();
+        if (num_wqebb != 0U) {
+            const uint32_t sqDepth = info_->sq_depth;
+            const uint32_t usedSq = SqPi() - SqCi();
+            pypto_assert(usedSq <= sqDepth && num_wqebb <= sqDepth - usedSq,
+                         "dist.channel: num_wqebb %u exceeds free SQ space (sq_depth %u, used %u)\n", num_wqebb,
+                         sqDepth, usedSq);
+            target += num_cqe;
+            const uint32_t end = SqPi() + num_wqebb;
+            info_->packed_head = static_cast<uint64_t>(end) | (static_cast<uint64_t>(target) << 32U);
+            AscendC::WriteGmBypassDCache(reinterpret_cast<__gm__ uint64_t*>(info_->sq_head_addr), info_->packed_head);
+            dsb(DSB_DDR);
+        }
+        wq_.ring_doorbell();
+        return target;
+    }
 
     template <int64_t kTimeoutCycles>
     __aicore__ inline void Drain()
     {
-        PollCqUntil<kTimeoutCycles>(static_cast<uint32_t>(info_->packedHead >> 32U));
+        PollCqUntil<kTimeoutCycles>(CqPi());
     }
 
-    // Non-blocking test: true iff the hardware-published SQ completion tail has caught
-    // up with the SQ head, i.e. every posted WQE has completed. Pure counter check — it
-    // reclaims no CQEs and never traps; Drain() does the reclaiming.
+    template <int64_t kTimeoutCycles>
+    __aicore__ inline void Drain(uint32_t target)
+    {
+        PollCqUntil<kTimeoutCycles>(target);
+    }
+
+    // Non-blocking: true iff every posted completion has its CQE.
+    // With in-order completion (the default), the newest expected CQE's owner bit decides.
+    // One load; no wait, no reclaim, no trap.
     __aicore__ inline bool TryDrain()
     {
-        const uint32_t target = static_cast<uint32_t>(info_->packedHead);
-        return LoadDev<uint32_t>(info_->completionTailAddr) == target;
+        const uint32_t expected = static_cast<uint32_t>(info_->packed_head >> 32U);
+        const uint32_t tail = LoadDev<uint32_t>(info_->cq_tail_addr);
+        // A consumed tail at or past the expected count means another issuer already
+        // drained these completions; nothing is outstanding for this channel.
+        if (expected == 0U || !CounterBefore(tail, expected)) {
+            return true;
+        }
+        const uint32_t index = expected - 1U;
+        auto* cqe = reinterpret_cast<__gm__ uint32_t*>(
+            info_->cq_base_addr + static_cast<uint64_t>(index & (info_->cq_depth - 1U)) * info_->num_cqe_bytes);
+        const uint32_t phase = (index / info_->cq_depth) & 1U;
+        // The hardware toggles the owner bit when it publishes the CQE; a slot still owned
+        // by the previous phase has not completed.
+        return ((LoadDev(cqe) >> 2U) & 1U) != phase;
     }
 
-    // Cross-AIV exclusion over the channel's shared queue state. On a shared window the
-    // channel rides the calling AIV's own jetty, so there is nothing to exclude and both
-    // calls are free. Otherwise the per-peer jetty is shared by the AIVs: the GM counters
-    // are authoritative while info_->packedHead is only a per-AIV cache: Lock refreshes it
-    // after acquiring, Unlock publishes it before releasing (the vendor ChannelEntity
-    // Lock/Unlock protocol).
+    // Cross-AIV lock over a shared per-peer queue. A shared window gives each AIV its own
+    // queue, so both calls are no-ops. Otherwise Lock acquires the lock and reloads the
+    // producer head from GM; Unlock publishes it and releases the lock.
     __aicore__ inline void Lock()
     {
         if (IsShared()) {
@@ -649,7 +737,7 @@ public:
             AscendC::Nop<kDistLockBackoff>(); // vendor backoff: reduce atomic contention
         }
         // from GM rather than from this AIV's stale copy (the vendor does the same).
-        info_->packedHead = AscendC::ReadGmBypassDCache(reinterpret_cast<__gm__ uint64_t*>(info_->sqHeadAddr));
+        info_->packed_head = AscendC::ReadGmBypassDCache(reinterpret_cast<__gm__ uint64_t*>(info_->sq_head_addr));
     }
 
     __aicore__ inline void Unlock()
@@ -660,7 +748,7 @@ public:
         // Hand the cached producer state (head + expected CQEs) over before the next AIV
         // can read it. The store bypasses the DCache, which is what the vendor's
         // CacheWriteThrough flush achieves for its cached counters; no extra fence.
-        AscendC::WriteGmBypassDCache(reinterpret_cast<__gm__ uint64_t*>(info_->sqHeadAddr), info_->packedHead);
+        AscendC::WriteGmBypassDCache(reinterpret_cast<__gm__ uint64_t*>(info_->sq_head_addr), info_->packed_head);
         (void)atomicCAS(LockWord(), kDistLockHeld, kDistLockFree);
     }
 
@@ -668,8 +756,16 @@ public:
 
     // Narrow view for BufferChannel, which composes on this channel: it needs the head,
     // the SQ depth, the peer metadata and the head advance, not the transport objects.
-    __aicore__ inline uint32_t PackedHead() const { return static_cast<uint32_t>(info_->packedHead); }
-    __aicore__ inline void AdvanceSq(uint32_t num_wqebbs) { jetty_.AdvanceSq(num_wqebbs); }
+    __aicore__ inline uint32_t PackedHead() const { return static_cast<uint32_t>(info_->packed_head); }
+
+    __aicore__ inline void AdvanceSq(uint32_t num_wqebbs)
+    {
+        const uint32_t head = static_cast<uint32_t>(info_->packed_head) + num_wqebbs;
+        const uint32_t expected = static_cast<uint32_t>(info_->packed_head >> 32U) + 1U;
+        info_->packed_head = static_cast<uint64_t>(head) | (static_cast<uint64_t>(expected) << 32U);
+        AscendC::WriteGmBypassDCache(reinterpret_cast<__gm__ uint64_t*>(info_->sq_head_addr), info_->packed_head);
+        dsb(DSB_DDR);
+    }
 
 private:
     // Stage the inline-value WQE (one WQEBB) with the caller's flag byte; inlineEn is
@@ -680,7 +776,7 @@ private:
         CheckSqeOption<kSqeOption>();
         auto* words = reinterpret_cast<__ubuf__ uint64_t*>(stage_);
         FillSqeWords<UrmaOpCode::WRITE, kSqeFlags<kSqeOption>, kInlineValueBits<T>, false>(
-            words, static_cast<uint32_t>(info_->packedHead), peerInfo_, 0U, dst);
+            words, static_cast<uint32_t>(info_->packed_head), peerInfo_, 0U, dst);
         *reinterpret_cast<__ubuf__ T*>(words + 6U) = value;
     }
 
@@ -695,7 +791,7 @@ private:
 
         __ubuf__ uint64_t* words = reinterpret_cast<__ubuf__ uint64_t*>(stage_);
         // SQE header: flag byte, fixed bits 28/29, owner, opcode; inlineMsgLen stays 0.
-        FillSqeWords<kOpCode, kSqeFlags<kSqeOption>, 0U, false>(words, static_cast<uint32_t>(info_->packedHead),
+        FillSqeWords<kOpCode, kSqeFlags<kSqeOption>, 0U, false>(words, static_cast<uint32_t>(info_->packed_head),
                                                                 peerInfo_, 1U, dst);
         __ubuf__ uint64_t* sge = words + 6U;
         if constexpr (kWithNotify) {
@@ -723,44 +819,55 @@ public:
     template <int64_t kTimeoutCycles>
     __aicore__ inline void PollCqUntil(uint32_t target)
     {
-        uint32_t tail = LoadDev<uint32_t>(info_->cqTailAddr);
-        uint32_t released = LoadDev<uint32_t>(info_->completionTailAddr);
+        uint32_t tail = LoadDev<uint32_t>(info_->cq_tail_addr);
+        // A target already behind the consumed tail is satisfied; nothing to reclaim
+        // and nothing to publish.
+        if (!CounterBefore(tail, target)) {
+            return;
+        }
 
-        while (tail != target) {
-            auto* cqe = reinterpret_cast<__gm__ uint32_t*>(
-                info_->cqBaseAddr + static_cast<uint64_t>(tail & (info_->cqDepth - 1U)) * info_->numCqeBytes);
+        const uint32_t cqDepth = info_->cq_depth;
+        const uint32_t cqMask = cqDepth - 1U;
+        const uint32_t sqMask = info_->sq_depth - 1U;
+        const uint32_t cqeBytes = info_->num_cqe_bytes;
+        uint32_t released = LoadDev<uint32_t>(info_->sq_tail_addr);
 
-            uint32_t phase = (tail / info_->cqDepth) & 1U;
-            int64_t start = get_sys_cnt();
-            uint32_t header;
+        __gm__ uint32_t* cqe = nullptr;
+        do {
+            cqe = reinterpret_cast<__gm__ uint32_t*>(info_->cq_base_addr +
+                                                     static_cast<uint64_t>(tail & cqMask) * cqeBytes);
 
-            do {
-                header = LoadDev(cqe);
-                if (((header >> 2U) & 1U) != phase) {
-                    break;
-                }
-                if (get_sys_cnt() - start >= kTimeoutCycles) {
-                    pypto_panic("dist.channel PollCq timeout, tail %u, target %u\n", tail, target);
-                }
-                CpuRelax();
-            } while (true);
+            const uint32_t phase = (tail / cqDepth) & 1U;
+            uint32_t header = LoadDev(cqe);
+            if (((header >> 2U) & 1U) == phase) {
+                // Not published yet: only this slow path pays for the cycle timer.
+                const int64_t start = get_sys_cnt();
+                do {
+                    if (get_sys_cnt() - start >= kTimeoutCycles) {
+                        pypto_panic("dist.channel PollCq timeout, tail %u, target %u\n", tail, target);
+                    }
+                    CqRelax();
+                    header = LoadDev(cqe);
+                } while (((header >> 2U) & 1U) == phase);
+            }
 
             if ((header >> 16U) != 0U) {
                 pypto_panic("dist.channel CQE failed, status %u, substatus %u\n", header >> 24U,
                             (header >> 16U) & 0xFFU);
             }
 
-            // CQE word 1 carries the completed SQ WQEBB index; rebuild the free-running
-            // release count from it, mirroring Hcomm SIMT PollCqEntry.
-            uint32_t completed = LoadDev(cqe + 1) & (info_->sqDepth - 1U);
-            released += (completed + info_->sqDepth - (released & (info_->sqDepth - 1U))) & (info_->sqDepth - 1U);
-            ++released;
+            // CQE word 1 is the last completed SQ WQEBB index; CQEs report ordered,
+            // cumulative completion, so reclamation matches the SIMT poll_cq_entry
+            // release accounting. An unreclaimed occupancy above sq_depth would make
+            // the modulo ambiguous.
+            const uint32_t completed = LoadDev(cqe + 1) & sqMask;
+            released += ((completed - released) & sqMask) + 1U;
             ++tail;
-        }
+        } while (tail != target);
 
-        StoreDev<uint32_t>(info_->cqTailAddr, tail);
-        StoreDev<uint32_t>(info_->cqDoorbellAddr, tail & 0xFFFFFFU);
-        StoreDev<uint32_t>(info_->completionTailAddr, released);
+        StoreDev<uint32_t>(info_->cq_tail_addr, tail);
+        StoreDev<uint32_t>(info_->cq_doorbell_addr, tail & 0xFFFFFFU);
+        StoreDev<uint32_t>(info_->sq_tail_addr, released);
         dsb(DSB_DDR);
     }
 
@@ -768,17 +875,17 @@ public:
     template <int64_t kTimeoutCycles>
     __aicore__ inline void ReserveOrWait(uint32_t wqebbs, uint32_t completions)
     {
-        uint32_t sqDepth = info_->sqDepth;
-        uint32_t cqLimit = info_->cqDepth - kDistNearFullThreshold - completions;
+        uint32_t sqDepth = info_->sq_depth;
+        uint32_t cqLimit = info_->cq_depth - kDistNearFullThreshold - completions;
 
-        uint32_t head = static_cast<uint32_t>(info_->packedHead);
-        uint32_t expected = static_cast<uint32_t>(info_->packedHead >> 32U);
+        uint32_t head = static_cast<uint32_t>(info_->packed_head);
+        uint32_t expected = static_cast<uint32_t>(info_->packed_head >> 32U);
         int64_t start = get_sys_cnt();
         bool published = false;
 
         while (true) {
-            uint32_t sqTail = LoadDev<uint32_t>(info_->completionTailAddr);
-            uint32_t cqTail = LoadDev<uint32_t>(info_->cqTailAddr);
+            uint32_t sqTail = LoadDev<uint32_t>(info_->sq_tail_addr);
+            uint32_t cqTail = LoadDev<uint32_t>(info_->cq_tail_addr);
             uint32_t usedSq = head - sqTail;
             uint32_t usedCq = expected - cqTail;
 
@@ -788,12 +895,12 @@ public:
 
             // Capacity pressure: publish earlier pending writes.
             if (!published) {
-                jetty_.RingDoorbell();
+                wq_.ring_doorbell();
                 published = true;
             }
             // No completion left to reclaim (equality), or the CQ counters disagree.
-            pypto_assert(cqTail < expected,
-                         "dist.channel: SQ/CQ accounting inconsistent, cqTail %u must be below expected %u\n", cqTail,
+            pypto_assert(CounterBefore(cqTail, expected),
+                         "dist.channel: SQ/CQ accounting inconsistent, cqTail %u must be before expected %u\n", cqTail,
                          expected);
 
             if (get_sys_cnt() - start >= kTimeoutCycles) {
@@ -818,7 +925,7 @@ private:
             }
             idx = static_cast<uint32_t>(peer < win->rank ? peer : peer - 1);
         }
-        pypto_assert(idx < static_cast<uint32_t>(win->num_jetties), "dist.channel: jetty %u out of range [0, %d)\n",
+        pypto_assert(idx < static_cast<uint32_t>(win->num_jetties), "dist.channel: channel %u out of range [0, %d)\n",
                      idx, win->num_jetties);
         return idx;
     }
@@ -827,11 +934,11 @@ private:
     // local address, then apply the same offset to its exchanged remote address.
     __aicore__ inline GM_ADDR RemoteAddrOf(int64_t local_ptr) const
     {
-        uint64_t entry = reinterpret_cast<__gm__ uint64_t*>(win_->jetty_ptrs)[jettyIdx_];
+        uint64_t entry = reinterpret_cast<__gm__ uint64_t*>(win_->jetty_ptrs)[channelIdx_];
         if (entry == 0) {
-            pypto_panic("dist.channel: jetty table entry %u is null\n", jettyIdx_);
+            pypto_panic("dist.channel: channel table entry %u is null\n", channelIdx_);
         }
-        auto* channel = reinterpret_cast<__gm__ AscendC::ChannelEntity*>(entry);
+        auto* channel = reinterpret_cast<__gm__ asc::ChannelEntity*>(entry);
         if (channel->localBufferAddr == nullptr || channel->remoteBufferAddr == nullptr) {
             pypto_panic("dist.channel.remote_ptr: channel has no buffer descriptors\n");
         }
@@ -851,19 +958,19 @@ private:
     }
 
 private:
-    __aicore__ inline static __ubuf__ AscendC::HcommJettyPeerInfo* JettyPeerInfo(__ubuf__ uint8_t* base)
+    __aicore__ inline static __ubuf__ PeerEntity* PeerEntityOf(__ubuf__ uint8_t* base)
     {
-        return reinterpret_cast<__ubuf__ AscendC::HcommJettyPeerInfo*>(base);
+        return reinterpret_cast<__ubuf__ PeerEntity*>(base);
     }
 
-    __aicore__ inline static __ubuf__ AscendC::HcommJettyInfo* JettyInfo(__ubuf__ uint8_t* base)
+    __aicore__ inline static __ubuf__ WorkQueueInfo* WorkQueueInfoOf(__ubuf__ uint8_t* base)
     {
-        return reinterpret_cast<__ubuf__ AscendC::HcommJettyInfo*>(JettyPeerInfo(base) + 1);
+        return reinterpret_cast<__ubuf__ WorkQueueInfo*>(PeerEntityOf(base) + 1);
     }
 
     __aicore__ inline static __ubuf__ uint8_t* UbufSqe(__ubuf__ uint8_t* base)
     {
-        return reinterpret_cast<__ubuf__ uint8_t*>(JettyInfo(base) + 1);
+        return reinterpret_cast<__ubuf__ uint8_t*>(WorkQueueInfoOf(base) + 1);
     }
 };
 
@@ -883,9 +990,9 @@ struct BufferChannel {
             (buf_bytes % kDistWqebbBytes) != 0U) {
             pypto_panic("dist.buffer_channel: buf_bytes %u must be a 64-byte multiple of at least 128\n", buf_bytes);
         }
-        if (slots_ > ch->info_->sqDepth) {
-            pypto_panic("dist.buffer_channel: buf_bytes %u needs %u WQEBBs but the jetty SQ holds only %u\n", buf_bytes,
-                        slots_, ch->info_->sqDepth);
+        if (slots_ > ch->info_->sq_depth) {
+            pypto_panic("dist.buffer_channel: buf_bytes %u needs %u WQEBBs but the work queue SQ holds only %u\n",
+                        buf_bytes, slots_, ch->info_->sq_depth);
         }
     }
 
@@ -986,6 +1093,16 @@ public:
             pypto_panic("dist.buffer_channel: %u staged WQEBBs were never submitted before drain\n", pending_);
         }
         ch_->template Drain<kTimeoutCycles>();
+    }
+
+    // Same as Drain(), but waits for the base channel's absolute CQE target.
+    template <int64_t kTimeoutCycles>
+    __aicore__ inline void Drain(uint32_t target)
+    {
+        if (pending_ != 0U) {
+            pypto_panic("dist.buffer_channel: %u staged WQEBBs were never submitted before drain\n", pending_);
+        }
+        ch_->template Drain<kTimeoutCycles>(target);
     }
 
     // Publish any staged batch first (flush to the SQ, then ring the doorbell so the
@@ -1126,7 +1243,7 @@ public:
         AtomicCasSqe<kSqeOption, T>(dst, fetch, expected, desired);
     }
 };
-#endif // defined(PYPTO_DIST_HAVE_JETTY)
+#endif // defined(PYPTO_DIST_HAVE_ASCCOMM_WQ)
 
 } // namespace pypto::dist
 
