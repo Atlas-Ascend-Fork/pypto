@@ -171,6 +171,8 @@ astype(src, preg, /, *, dtype: DType, layout: Optional[CastLayout] = None, round
 
 - Description of the saturation and non-saturation modes:
 
+  The saturation/non-saturation mode must be used together with the saturation/non-saturation mode of [pypto_pro.language.set_saturation_flag](../special_reg_access/set_saturation_flag.md)/[pypto_pro.language.set_ctrl_spr](../special_reg_access/set_ctrl_spr.md); see the corresponding interface descriptions for details.
+
   **Table 6** Non-saturation mode and saturation mode in different type conversion scenarios
 
   | Scenario| Non-saturation Mode| Saturation Mode|

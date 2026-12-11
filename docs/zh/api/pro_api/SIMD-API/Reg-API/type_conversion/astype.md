@@ -171,6 +171,8 @@ astype(src, preg, /, *, dtype: DType, layout: Optional[CastLayout] = None, round
 
 - 饱和和不饱和模式说明：
 
+  饱和/不饱和模式需要配合[pypto_pro.language.set_saturation_flag](../special_reg_access/set_saturation_flag.md)/[pypto_pro.language.set_ctrl_spr](../special_reg_access/set_ctrl_spr.md)的饱和/不饱和模式使用，具体请参考对应接口功能说明。
+
   **表6** 不同类型转换场景下的不饱和模式和饱和模式
 
   | 场景 | 不饱和模式 | 饱和模式 |

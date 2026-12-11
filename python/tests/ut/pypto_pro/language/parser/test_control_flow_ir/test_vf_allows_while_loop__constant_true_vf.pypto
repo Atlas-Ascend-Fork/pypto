@@ -3,7 +3,7 @@ program #entry() {
         tuple<int64_t, int64_t> %closure_allowed_0 = tuple(5, 6);
         int64_t %offset_0 = 0;
         int64_t %offset_3 = while true iter { int64_t %offset_1 = 0; } {
-            reg<pred_reg,uint16_t> %mask_0 = vf.update_mask(64, dtype=float);
+            reg<pred_reg,float> %mask_0 = vf.update_mask(64, dtype=float);
             reg<vec_reg,float> %reg_0 = vf.load_align(%src_0, %offset_1);
             reg<vec_reg,float> %reg_1 = vf.adds(%reg_0, 2.0, %mask_0);
             vf.store_align(%dst_0, %reg_1, %mask_0, %offset_1);

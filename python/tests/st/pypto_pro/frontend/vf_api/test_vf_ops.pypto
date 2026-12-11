@@ -1355,7 +1355,7 @@ program #entry() {
     }
     function vf_update_mask_api incast(mutex_tile<tile<1 x 64, uint32_t, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 0> %counter_0, mutex_tile<tile<1 x 64, uint32_t, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 0> %preg_out_0) outcast() #entry(false) #type(SimdVF) {
         vf_counter_inc(%counter_0);
-        reg<pred_reg,uint16_t> %result_0 = vf.update_mask(1.0, dtype=float);
+        reg<pred_reg,float> %result_0 = vf.update_mask(1.0, dtype=float);
         vf.store_align(%preg_out_0, %result_0);
         return;
     }

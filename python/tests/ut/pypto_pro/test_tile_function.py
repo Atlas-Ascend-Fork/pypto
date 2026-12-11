@@ -93,6 +93,19 @@ def test_simd_tile_preserves_register_operation_scope_validation(func_type):
         _parse_body("mask = vf.create_mask()", func_type=func_type)
 
 
+@pytest.mark.parametrize("scalar", ["n", "n + 1", "1"])
+def test_vf_update_mask_post_update_accepts_scalar_expression(scalar):
+    """post_update=True accepts variable, expression, and constant scalar inputs."""
+    function = _parse_body(
+        f"mask, next_n = vf.update_mask({scalar}, dtype=pl.DT_FP32, post_update=True)",
+        func_type=ir.FunctionType.SimdVF,
+    )
+    text = str(ir.Program([function], "test", function.span))
+    assert "vf.update_mask" in text
+    assert "tuple<" in text
+    assert "next_n" in text
+
+
 @pytest.mark.parametrize(
     "body,op",
     [

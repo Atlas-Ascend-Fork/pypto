@@ -288,5 +288,50 @@ TEST_F(VFOpsTest, LoadAlign_DintlvDist_IgnoresIsReg)
     }
 }
 
+TEST_F(VFOpsTest, UpdateMask_Default_ReturnsPredRegOfDtypeKwarg)
+{
+    auto& reg = OpRegistry::GetInstance();
+    auto scalar = MakeScalarVar("scalar", DataType::FP16);
+    auto call = reg.Create(VF_UPDATE_MASK, {scalar}, {{"dtype", DataType::FP32}}, Sp());
+    auto rt = As<RegType>(call->GetType());
+    ASSERT_NE(rt, nullptr);
+    EXPECT_EQ(rt->regtype_, RegKind::PredReg);
+    EXPECT_EQ(rt->dtype_, DataType::FP32);
+}
+
+TEST_F(VFOpsTest, UpdateMask_PostUpdate_ReturnsMaskAndScalarTuple)
+{
+    auto& reg = OpRegistry::GetInstance();
+    auto scalar = MakeScalarVar("scalar", DataType::INT32);
+    auto call = reg.Create(VF_UPDATE_MASK, {scalar}, {{"dtype", DataType::FP32}, {"post_update", true}}, Sp());
+    auto tuple = As<TupleType>(call->GetType());
+    ASSERT_NE(tuple, nullptr);
+    ASSERT_EQ(tuple->types_.size(), 2);
+    auto mask = As<RegType>(tuple->types_[0]);
+    ASSERT_NE(mask, nullptr);
+    EXPECT_EQ(mask->regtype_, RegKind::PredReg);
+    EXPECT_EQ(mask->dtype_, DataType::FP32);
+    auto postScalar = As<ScalarType>(tuple->types_[1]);
+    ASSERT_NE(postScalar, nullptr);
+    EXPECT_EQ(postScalar->dtype_, DataType::INT32);
+}
+
+TEST_F(VFOpsTest, UpdateMask_PostUpdate_AcceptsConstantScalar)
+{
+    auto& reg = OpRegistry::GetInstance();
+    auto scalar = std::make_shared<ConstInt>(512, DataType::INT32, Sp());
+    auto call = reg.Create(VF_UPDATE_MASK, {scalar}, {{"dtype", DataType::FP32}, {"post_update", true}}, Sp());
+    auto tuple = As<TupleType>(call->GetType());
+    ASSERT_NE(tuple, nullptr);
+    ASSERT_EQ(tuple->types_.size(), 2);
+    auto mask = As<RegType>(tuple->types_[0]);
+    ASSERT_NE(mask, nullptr);
+    EXPECT_EQ(mask->regtype_, RegKind::PredReg);
+    EXPECT_EQ(mask->dtype_, DataType::FP32);
+    auto postScalar = As<ScalarType>(tuple->types_[1]);
+    ASSERT_NE(postScalar, nullptr);
+    EXPECT_EQ(postScalar->dtype_, DataType::INT32);
+}
+
 } // namespace ir
 } // namespace pypto

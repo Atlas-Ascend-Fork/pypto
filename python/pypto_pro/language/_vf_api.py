@@ -85,20 +85,37 @@ class Vf:
 
     @staticmethod
     @_api_decl
-    def update_mask(scalar, /, *, dtype: Optional[DType] = None):
+    def update_mask(scalar, /, *, dtype: Optional[DType] = None,
+                    post_update: bool = False):
         """Update a VF mask register from a scalar value.
 
         Sets the mask register bits according to the scalar value.  The scalar
         value's bits define the new mask pattern.
+
+        The instruction consumes elements from ``scalar`` (POST_UPDATE) so a
+        single call is only one mask chunk. Pass ``post_update=True`` and use a
+        tuple assignment to get the updated value back::
+
+            preg, scalar = vf.update_mask(scalar, dtype=pl.DT_FP32,
+                                          post_update=True)
+
+        With ``post_update=True`` the second tuple element receives the
+        post-update value, so it can feed the next call. The default form
+        ``preg = vf.update_mask(scalar)`` keeps the historical mask-only
+        result.
 
         Args:
             scalar: Scalar value whose bits define the new mask pattern
 
         Kwargs:
             dtype: Data type for mask width selection (default FP32 -> b32)
+            post_update: Return the post-update scalar as the second tuple
+                element.
 
         Returns:
-            Updated mask register (``MaskReg``).
+            Updated mask register (``MaskReg``), or ``(mask_reg, scalar)``
+            when ``post_update=True`` is used with a two-target tuple
+            assignment.
         """
 
     @staticmethod

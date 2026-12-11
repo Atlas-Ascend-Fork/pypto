@@ -55,6 +55,31 @@ TypePtr DeduceVFMaskType([[maybe_unused]] const std::vector<ExprPtr>& args,
     return std::make_shared<RegType>(RegKind::PredReg, DataType::UINT16);
 }
 
+// update_mask: default form returns only the mask. With post_update=True the
+// post-update scalar is exposed as a second result, mirroring AscendC's
+// UpdateMask(uint32_t&); the input may be any scalar expression.
+TypePtr DeduceVFUpdateMaskType(const std::vector<ExprPtr>& args,
+                               const std::vector<std::pair<std::string, std::any>>& kwargs)
+{
+    bool postUpdate = false;
+    for (const auto& [key, value] : kwargs) {
+        if (key == "post_update") {
+            postUpdate = AnyCastFromIR<bool>(value, "kwarg: post_update");
+            break;
+        }
+    }
+    auto scalarType = args.empty() ? nullptr : As<ScalarType>(args[0]->GetType());
+    if (postUpdate) {
+        PRO_IR_CHECK(ExternalError::INVALID_TYPE, scalarType != nullptr)
+            << "vf.update_mask post_update form requires the scalar input to be a scalar";
+    }
+    auto mask = std::make_shared<RegType>(RegKind::PredReg, VfDeduceDataDtype(args, kwargs));
+    if (!postUpdate) {
+        return mask;
+    }
+    return std::make_shared<TupleType>(std::vector<TypePtr>{mask, std::make_shared<ScalarType>(scalarType->dtype_)});
+}
+
 // Compare ops carry the compared register's dtype as a passive placeholder
 // (instruction variants are selected from the call's kwargs, never from this
 // type).
@@ -812,8 +837,9 @@ REGISTER_OP(VF_UPDATE_MASK)
     .set_op_category("VFOp")
     .set_description("Update mask with scalar value")
     .add_argument("scalar", "Scalar value for mask")
+    .set_attr<bool>("post_update")
     .set_attr<DataType>("dtype")
-    .f_deduce_type(DeduceVFMaskType);
+    .f_deduce_type(DeduceVFUpdateMaskType);
 
 REGISTER_OP(VF_MEM_BAR)
     .set_op_category("VFOp")

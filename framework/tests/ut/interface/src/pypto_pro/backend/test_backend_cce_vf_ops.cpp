@@ -185,7 +185,8 @@ bool IsDstFirstVfOp(const std::string& name)
 }
 
 std::string Invoke(CapturingCCECodegen& codegen, const std::string& name, std::vector<ir::ExprPtr> args = {},
-                   Kwargs kwargs = {}, const std::string& target = "result", ir::TypePtr targetType = nullptr)
+                   Kwargs kwargs = {}, const std::string& target = "result", ir::TypePtr targetType = nullptr,
+                   bool exactResultType = false)
 {
     const std::size_t emitted_size = codegen.Emitted().size();
     const auto* info = BackendCCE::Instance().GetOpInfo(name);
@@ -197,8 +198,11 @@ std::string Invoke(CapturingCCECodegen& codegen, const std::string& name, std::v
     codegen.SetTarget(target);
     ir::TypePtr callType = nullptr;
     if (IsDstFirstVfOp(name)) {
-        callType = targetType != nullptr ? ValueFormResultType(targetType) :
-                                           std::make_shared<const ir::RegType>(ir::RegKind::VecReg, ir::DataType::FP32);
+        if (targetType != nullptr) {
+            callType = exactResultType ? targetType : ValueFormResultType(targetType);
+        } else {
+            callType = std::make_shared<const ir::RegType>(ir::RegKind::VecReg, ir::DataType::FP32);
+        }
     }
     EXPECT_TRUE(info->codegenFunc(MakeCall(name, std::move(args), std::move(kwargs), callType), codegen).empty());
     return codegen.Emitted().substr(emitted_size);
@@ -213,10 +217,11 @@ void ExpectContains(const std::string& generated, const std::vector<std::string>
 
 void ExpectInvoke(CapturingCCECodegen& codegen, const std::string& name, const std::vector<std::string>& expected,
                   std::vector<ir::ExprPtr> args = {}, Kwargs kwargs = {}, const std::string& target = "result",
-                  ir::TypePtr targetType = nullptr)
+                  ir::TypePtr targetType = nullptr, bool exactResultType = false)
 {
     SCOPED_TRACE(name);
-    ExpectContains(Invoke(codegen, name, std::move(args), std::move(kwargs), target, targetType), expected);
+    ExpectContains(Invoke(codegen, name, std::move(args), std::move(kwargs), target, targetType, exactResultType),
+                   expected);
 }
 
 TEST(BackendCCEVFOpsTest, RegistersExpectedVectorFunctionOperations)
@@ -618,8 +623,9 @@ TEST(BackendCCEVFOpsTest, EmitsPackAndCastIntrinsics)
                  {fp16, mask}, with_dtype(cast_options, ir::DataType::INT4), "s4");
     // INT16→INT4: direct vcvt_s162s4 (AscendC Reg::Cast s162s4x2 path)
     // Default layout=ZERO → PART_P0, default saturate=OFF → RS_DISABLE
-    ExpectInvoke(codegen, VF_ASTYPE, {"vcvt_s162s4(s4, i16, mask, RS_DISABLE, PART_P0, MODE_ZEROING);"}, {i16, mask},
-                 {{"dtype", ir::DataType::INT4}}, "s4");
+    ExpectInvoke(codegen, VF_ASTYPE,
+                 {"vcvt_s162s4(s4, i16, mask, RS_DISABLE, PART_P0, MODE_ZEROING);", "#pragma clang diagnostic ignored"},
+                 {i16, mask}, {{"dtype", ir::DataType::INT4}}, "s4");
     // UINT8→INT16: two-step u8→f16→s16
     ExpectInvoke(codegen, VF_ASTYPE,
                  {"vcvt(i16_f16_tmp, u8, mask, PART_EVEN, MODE_ZEROING);",
@@ -958,6 +964,28 @@ TEST(BackendCCEVFOpsTest, EmitsCompareHistogramAndMaskConversions)
     // b64 update_mask: plt_b32 + punpack(LOWER)
     ExpectInvoke(codegen, VF_UPDATE_MASK, {"plt_b32(", "punpack(", "LOWER"}, {Int(17)},
                  {{"dtype", ir::DataType::INT64}}, "mask64");
+    // post_update=True: the result is (mask, post-update scalar). The updated
+    // value is written to the second tuple element for the next call.
+    auto maskDstType = std::make_shared<const ir::RegType>(ir::RegKind::PredReg, ir::DataType::UINT16);
+    auto countVar = std::make_shared<const ir::Var>("count", ScalarType(ir::DataType::INT32), ir::Span::Unknown());
+    auto maskScalarType = std::make_shared<const ir::TupleType>(
+        std::vector<ir::TypePtr>{maskDstType, ScalarType(ir::DataType::INT32)});
+    ExpectInvoke(codegen, VF_UPDATE_MASK, {"upd_mask__item_0 = plt_b32(", "count", "upd_mask__item_1 = (int32_t)"},
+                 {countVar}, {{"post_update", true}}, "upd_mask", maskScalarType, true);
+    ExpectInvoke(codegen, VF_UPDATE_MASK, {"upd_mask__item_0 = plt_b8(", "count", "upd_mask__item_1 = (int32_t)"},
+                 {countVar}, {{"dtype", ir::DataType::UINT8}, {"post_update", true}}, "upd_mask", maskScalarType, true);
+    ExpectInvoke(codegen, VF_UPDATE_MASK, {"upd_mask__item_0 = plt_b16(", "count", "upd_mask__item_1 = (int32_t)"},
+                 {countVar}, {{"dtype", ir::DataType::FP16}, {"post_update", true}}, "upd_mask", maskScalarType, true);
+    auto maskScalar64Type = std::make_shared<const ir::TupleType>(
+        std::vector<ir::TypePtr>{maskDstType, ScalarType(ir::DataType::INT64)});
+    ExpectInvoke(codegen, VF_UPDATE_MASK,
+                 {"upd_mask__item_0 = plt_b32(", "punpack(", "LOWER", "> 32", "upd_mask__item_1 = (int64_t)"},
+                 {countVar}, {{"dtype", ir::DataType::INT64}, {"post_update", true}}, "upd_mask", maskScalar64Type,
+                 true);
+    // Constant scalar input is supported by the post_update form.
+    ExpectInvoke(codegen, VF_UPDATE_MASK,
+                 {"upd_mask__item_0 = plt_b32(", "(uint32_t)17", "upd_mask__item_1 = (int32_t)"}, {Int(17)},
+                 {{"post_update", true}}, "upd_mask", maskScalarType, true);
     ExpectInvoke(codegen, VF_HISTOGRAMS, {"dhistv2("}, {u8, mask},
                  {{"bin_type", EnumValue(ir::BinType::BIN1)}, {"hist_type", EnumValue(ir::HistType::FREQUENCY)}},
                  "u16");
@@ -1457,8 +1485,9 @@ TEST(BackendCCEVFOpsTest, EmitsB64LoadStoreAndNewCastPaths)
 
     // INT16→INT4: direct vcvt_s162s4 (AscendC Reg::Cast s162s4x2 path)
     auto s4 = MakeRegVar("s4", ir::DataType::INT4);
-    ExpectInvoke(codegen, VF_ASTYPE, {"vcvt_s162s4(s4, i16, mask, RS_DISABLE, PART_P0, MODE_ZEROING);"}, {i16, mask},
-                 {{"layout", EnumValue(ir::CastLayout::ZERO)}, {"dtype", ir::DataType::INT4}}, "s4");
+    ExpectInvoke(codegen, VF_ASTYPE,
+                 {"vcvt_s162s4(s4, i16, mask, RS_DISABLE, PART_P0, MODE_ZEROING);", "#pragma clang diagnostic ignored"},
+                 {i16, mask}, {{"layout", EnumValue(ir::CastLayout::ZERO)}, {"dtype", ir::DataType::INT4}}, "s4");
 
     // UINT32→INT8: three-step u32→(s32)→f32→f16→s8
     ExpectInvoke(codegen, VF_ASTYPE,

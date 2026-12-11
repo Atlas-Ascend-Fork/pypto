@@ -29,7 +29,7 @@ program #entry() {
             } else {
                 yield;
             }
-            reg<pred_reg,uint16_t> %mask_0 = vf.update_mask(64, dtype=float);
+            reg<pred_reg,float> %mask_0 = vf.update_mask(64, dtype=float);
             reg<vec_reg,float> %reg_0 = vf.load_align(%src_0, %offset_1);
             reg<vec_reg,float> %reg_1 = vf.adds(%reg_0, 2.0, %mask_0);
             vf.store_align(%dst_0, %reg_1, %mask_0, %offset_1);

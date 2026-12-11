@@ -80,9 +80,12 @@ static std::string VFDstItemName(const std::string& target, size_t index)
 
 static std::string VFDstCType(const ir::TypePtr& type)
 {
+    if (auto scalar = ir::As<ir::ScalarType>(type)) {
+        return scalar->dtype_.ToCTypeString();
+    }
     auto reg = ir::As<ir::RegType>(type);
     PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, reg != nullptr)
-        << "vf value-form dst type must be a register, got " << type->TypeName();
+        << "vf value-form dst type must be a register or scalar, got " << type->TypeName();
     switch (reg->regtype_) {
         case ir::RegKind::VecReg:
             if (reg->dtype_ == DataType::INT4)
@@ -5146,8 +5149,11 @@ static std::string EmitVFCast(const ir::CallPtr& op, codegen::CodegenBase& codeg
         // s162s4x2 path (vcvt_s162s4(dst, src, mask, SAT, PART_PP, MODE)).
         // The old s16→f16→s4 two-step lost precision for values beyond the
         // f16 exact-integer range and diverged from Reg::Cast.
+        codegen.Emit("#pragma clang diagnostic push");
+        codegen.Emit("#pragma clang diagnostic ignored \"-Wdeprecated-declarations\"");
         codegen.Emit("vcvt_s162s4(" + dst + ", " + src + ", " + mask + ", " + sat + ", " + partPp + ", " + modeValue +
                      ");");
+        codegen.Emit("#pragma clang diagnostic pop");
     } else if (isIntIntTwoStep) {
         // Multi-step int→int paths without a direct vcvt overload. All steps use
         // the vcvt 2-way PART form (layout ZERO/ONE):
@@ -5432,13 +5438,26 @@ static std::string EmitVFSelect(const ir::CallPtr& op, codegen::CodegenBase& cod
 static std::string EmitVFUpdateMask(const ir::CallPtr& op, codegen::CodegenBase& codegenBase)
 {
     auto& codegen = dynamic_cast<codegen::CCECodegen&>(codegenBase);
-    PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() == 2)
-        << "vf.update_mask requires 2 args (dst, scalar)";
-    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, IsNoneOrUnknown(op->args_[1]->GetType()) ||
-                                                       ir::As<ir::ScalarType>(op->args_[1]->GetType()) != nullptr)
-        << op->name_ << " argument 2 must be a scalar expression";
-    std::string scalar = codegen.GetExprAsCode(op->args_[1]);
+    // Value form: [mask_dst, scalar] or, with post_update=True,
+    // [mask_dst, scalar_dst, scalar]. The post_update form mirrors AscendC's
+    // UpdateMask(uint32_t&): the post-update scalar is written into the
+    // synthesized scalar destination so it can feed the next call.
+    const bool postUpdate = op->HasKwarg("post_update") && op->GetKwarg<bool>("post_update");
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() == (postUpdate ? 3 : 2))
+        << "vf.update_mask requires 2 args (dst, scalar) or 3 (dst, scalar_dst, scalar) with post_update";
+    const size_t scalarInIdx = postUpdate ? 2 : 1;
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                      IsNoneOrUnknown(op->args_[scalarInIdx]->GetType()) ||
+                          ir::As<ir::ScalarType>(op->args_[scalarInIdx]->GetType()) != nullptr)
+        << op->name_ << " argument " << (scalarInIdx + 1) << " must be a scalar expression";
+    if (postUpdate) {
+        PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, IsNoneOrUnknown(op->args_[1]->GetType()) ||
+                                                           ir::As<ir::ScalarType>(op->args_[1]->GetType()) != nullptr)
+            << op->name_ << " scalar output must be a scalar";
+    }
+    std::string scalar = codegen.GetExprAsCode(op->args_[scalarInIdx]);
     std::string regName = codegen.GetExprAsCode(op->args_[0]);
+    std::string scalarOut = postUpdate ? codegen.GetExprAsCode(op->args_[1]) : "";
     // Default to b32 (float), use dtype kwarg to select b16 or b8
     bool useB8 = false;
     bool useB16 = false;
@@ -5452,9 +5471,12 @@ static std::string EmitVFUpdateMask(const ir::CallPtr& op, codegen::CodegenBase&
         useB16 = (dtype.GetBit() == 16);
         useB64 = (dtype.GetBit() == 64);
     }
-    // plt_b32/plt_b16 requires uint32_t& reference, so declare a variable first
+    // plt_* requires a uint32_t& reference, so declare a variable first.
     std::string scalarVar = "_vf_mask_scalar_" + std::to_string(codegen.GetTileOffsetCounter());
     codegen.Emit("uint32_t " + scalarVar + " = (uint32_t)" + scalar + ";");
+    if (postUpdate && useB64) {
+        codegen.Emit("uint32_t " + scalarVar + "_old = " + scalarVar + ";");
+    }
     if (useB8) {
         codegen.Emit(regName + " = plt_b8(" + scalarVar + ", POST_UPDATE);");
     } else if (useB16) {
@@ -5466,6 +5488,16 @@ static std::string EmitVFUpdateMask(const ir::CallPtr& op, codegen::CodegenBase&
         if (useB64) {
             codegen.Emit("punpack(" + regName + ", " + regName + ", LOWER);");
         }
+    }
+    if (postUpdate) {
+        if (useB64) {
+            // AscendC corrects the b64 post-update count by hand: plt_b32
+            // consumes one b32 repeat, but a b64 register covers
+            // VECTOR_REG_WIDTH / 8 = 32 elements per mask update.
+            codegen.Emit(scalarVar + " = (" + scalarVar + "_old > 32) ? (" + scalarVar + "_old - 32) : 0;");
+        }
+        DataType outDt = GetExprDtype(op->args_[1]);
+        codegen.Emit(scalarOut + " = (" + outDt.ToCTypeString() + ")" + scalarVar + ";");
     }
     return "";
 }

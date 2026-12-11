@@ -24,7 +24,7 @@ program #entry() {
             int64_t %_expr_tmp_0_0 = (%count_0 sub (cast int64_t %offset_0));
             int64_t %_expr_tmp_1_0 = (%_expr_tmp_0_0 min 64);
             int64_t %active_0 = (0 max %_expr_tmp_1_0);
-            reg<pred_reg,uint16_t> %mask_0 = vf.update_mask(%active_0, dtype=float);
+            reg<pred_reg,float> %mask_0 = vf.update_mask(%active_0, dtype=float);
             reg<vec_reg,float> %reg_0 = vf.load_align(%src_0, %offset_0);
             reg<vec_reg,float> %reg_1 = vf.adds(%reg_0, 1.0, %mask_0);
             vf.store_align(%dst_0, %reg_1, %mask_0, %offset_0);
