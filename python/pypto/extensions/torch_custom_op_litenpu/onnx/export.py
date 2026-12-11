@@ -16,7 +16,6 @@ at finalize, recording the op's base ai.onnx opset in ``_ONNX_OPSET_FLOORS`` (re
 ``_onnx_encode_attrs`` encodes declared ``AttrSpec``s from traced operands.
 """
 from dataclasses import dataclass
-import inspect
 import logging
 from typing import Optional
 
@@ -29,10 +28,9 @@ __all__ = ("recorded_onnx_opset_floor",)
 logger = logging.getLogger(__name__)
 
 
-# Base ai.onnx opset each ONNX symbolic registered at, keyed by the torch op qualified name (the
-# "floor"; the max drives the export opset). Recorded at torch.onnx registration, read back through
-# recorded_onnx_opset_floor. Process-global: floors accumulate across every op authored in the process,
-# so any test asserting an absolute floor MUST clear it first (_reset_onnx_opset_floors, a test hook).
+# Base ai.onnx opset each ONNX symbolic registered at, keyed by the torch op qualified name; the max
+# drives the export opset and recorded_onnx_opset_floor reads it back. Process-global, so a test
+# asserting an absolute floor MUST clear it first through _reset_onnx_opset_floors.
 _ONNX_OPSET_FLOORS: "dict[str, int]" = {}
 
 
@@ -50,10 +48,9 @@ def _reset_onnx_opset_floors() -> None:
     _ONNX_OPSET_FLOORS.clear()
 
 
-# Namespace prefix stamped onto every op identifier. The qualified value is the EFFECTIVE op_type: the
-# ONNX/GE graph node type, the C++ REG_OP / executor-class name, and the generated cpp_sources folder are
-# all derived from it. The prefix keeps custom ops from colliding with GE's built-in op protos (e.g. a bare
-# ``Add`` / ``Softmax`` would clash), so authors declare only the short semantic name (``Add``) on the spec.
+# Prefix each operator identifier to avoid collisions with GE built-ins such as Add.
+# The qualified name is used as the ONNX node's op_type and the GE operator type.
+# File naming also derives from this qualified name.
 _OP_TYPE_QUALIFIER = "PyptoCustomOp"
 
 
@@ -65,10 +62,9 @@ def _qualify_op_type(op_type: str) -> str:
     return op_type if op_type.startswith(_OP_TYPE_QUALIFIER) else f"{_OP_TYPE_QUALIFIER}{op_type}"
 
 
-# ONNX attribute kind -> (torch ``g.op`` kwarg-name suffix, ``_parse_arg`` descriptor). The single
-# statement of the encoding: both encoders and the traced-operand reader resolve through it, so a kind is
-# described once. INTS shares the INT suffix -- torch widens it from the value -- and differs only in how
-# _parse_arg must read the operand.
+# Map ONNX attribute kinds to g.op keyword suffixes and _parse_arg descriptors.
+# Both writing attributes and reading traced operands use this table.
+# INTS and INT share the g.op suffix but use different _parse_arg descriptors.
 @dataclass(frozen=True)
 class _OnnxAttrEncoding:
     """How one ONNX attribute kind is written and read back."""
@@ -139,10 +135,9 @@ def _onnx_encode_attrs(attr_specs, attr_values):
     so ``torch.onnx`` serializes it as the right ONNX ``AttributeProto`` type. The raw typed value is
     passed (not JSON), so a ListInt goes out as native INTS.
     """
-    # torch.onnx.symbolic_helper._parse_arg is a private API that can drift across torch versions;
-    # it is the pinned-toolchain path to read a traced operand's constant, mirroring the existing
-    # @parse_args("v","v","i") precedent the mixed-op demos use. pypto declares no torch dependency, so
-    # the caller's torch decides: on a bump, re-check this import and _ONNX_ATTR_ENCODING's descriptors.
+    # torch.onnx.symbolic_helper._parse_arg is a private API that can drift across torch versions. It is
+    # the pinned-toolchain way to read a traced operand's constant. pypto declares no torch dependency,
+    # so on a bump re-check this import and _ONNX_ATTR_ENCODING's descriptors.
     from torch.onnx.symbolic_helper import _parse_arg  # noqa: PLC0415,PLC2701
     out = {}
     for spec, value in zip(attr_specs, attr_values):
@@ -161,9 +156,8 @@ def _resolve_infer_shape_args(op, in_types, attr_values):
     """
     import torch  # noqa: PLC0415 - optional dependency: only the symbolic path needs torch
     from torch.onnx.symbolic_helper import _parse_arg  # noqa: PLC0415,PLC2701 - see _onnx_encode_attrs
-    attr_specs = getattr(op, "_attr_specs", ())
     parsed = [_parse_arg(value, _ONNX_ATTR_ENCODING[_ATTR_ONNX_KIND[spec.type]].descriptor)
-              for spec, value in zip(attr_specs, attr_values)]
+              for spec, value in zip(op.declaration.attrs, attr_values)]
     shapes = [torch.Size(t.sizes()) for t in in_types]
     return torch_op._infer_shape_call_args(op, shapes, parsed)
 
@@ -177,28 +171,30 @@ def _set_symbolic_output_type(op, inputs, attr_values, node_outputs, n_out) -> N
     """
     if not inputs:
         return
+    declaration = op.declaration
+    qualname = declaration.torch_op_qualname
     try:
         in_types = [value.type() for value in inputs]
         # Which operand feeds which output is not knowable here, so every output would take input 0's
         # device. Operands that disagree on it make that a guess, and such an op cannot run either.
         if len({str(t.device()) for t in in_types}) > 1:
             raise ValueError(
-                f"pypto custom-op {op._torch_op_qualname!r}: operands are on more than one device, so an "
+                f"pypto custom-op {qualname!r}: operands are on more than one device, so an "
                 "ONNX output type cannot declare one. Put every operand on the same device."
             )
-        dtypes = _as_tuple_of(op._infer_dtype_fn(*[t.dtype() for t in in_types]), n_out)
+        dtypes = _as_tuple_of(declaration.infer_dtype(*[t.dtype() for t in in_types]), n_out)
         # An element type with no shape still satisfies an ``If`` branch whose sibling carries one.
         if any(t.sizes() is None for t in in_types):
             logger.warning(
                 "pypto: %s has an operand dimension the trace left unknown, so its ONNX output "
                 "declares an element type and no shape. Only a dynamic_axes export causes this: "
                 "infer_shape takes concrete shapes and has no value for an unknown dimension. "
-                "Export without dynamic_axes.", op._torch_op_qualname,
+                "Export without dynamic_axes.", qualname,
             )
             sizes = (None,) * n_out
         else:
             sizes = _as_tuple_of(
-                op._infer_shape_fn(*_resolve_infer_shape_args(op, in_types, attr_values)), n_out)
+                declaration.infer_shape(*_resolve_infer_shape_args(op, in_types, attr_values)), n_out)
         # Above one output g.op hands back a tuple of values; at one output it hands back the value.
         outs = (node_outputs,) if n_out == 1 else tuple(node_outputs)
         for value, dtype, size in zip(outs, dtypes, sizes):
@@ -212,7 +208,7 @@ def _set_symbolic_output_type(op, inputs, attr_values, node_outputs, n_out) -> N
         logger.warning(
             "pypto: could not annotate the ONNX output type of %s (%s: %s); nesting this op inside an "
             "If/Loop subgraph will fail onnx.checker, which requires the model output to declare both "
-            "an element type and a shape.", op._torch_op_qualname, type(exc).__name__, exc,
+            "an element type and a shape.", qualname, type(exc).__name__, exc,
         )
 
 
@@ -226,11 +222,11 @@ def _synthesize_onnx(op, spec) -> None:
     op_type = _qualify_op_type(spec.op_type)
     domain, domain_opset_version = spec.domain, spec.domain_opset_version
     # The op's trailing scalar operands are the declared attrs; the leading n_in are the tensor inputs.
-    # Split so only the tensors feed the kernel-export dtype extraction and the g.op node inputs, and
-    # the attrs become typed g.op kwargs. n_in is the TENSOR count = infer_dtype's param count, which is
-    # drift-free because infer_dtype never takes attrs (unlike infer_shape, once an attr is shape-affecting).
-    n_in = len(inspect.signature(op._infer_dtype_fn).parameters)
-    attr_specs = getattr(op, "_attr_specs", ())
+    # Split so only the tensors feed the kernel-export dtype extraction and the g.op node inputs, and the
+    # attrs become typed g.op kwargs. n_in is the TENSOR count from the resolved declaration.
+    declaration = op.declaration
+    n_in = declaration.n_inputs
+    attr_specs = declaration.attrs
     # Built once per op here rather than per symbolic invocation. "onnx" is the framework_kind recorded
     # in the node's export record, naming which flow authored the node.
     complete_node_meta = _build_node_meta_completer(

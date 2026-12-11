@@ -8,26 +8,20 @@
 # INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY, OR FITNESS FOR A PARTICULAR PURPOSE.
 # See LICENSE in the root of the software repository for the full text of the License.
 # -----------------------------------------------------------------------------------------------------------
-"""Unit tests for the declared-annotations extraction (``_direct_declared_annotations``).
+"""Test constant annotations extracted from directly supplied JIT kernels.
 
-Extracts author-pinned literal shapes/dtypes from a DIRECT ``@pypto.frontend.jit`` kernel's annotations
-(reads the cached parsed signature). Building a real ``JitCallableWrapper`` needs the native ``pypto_impl``
-on the import path; unlike ``test_from_jit_kernel.py`` there is no skip guard, so collection fails without
-it. The helper reads only ``op._bare_kernel_fn``, so a plain namespace stands in for the ``ExportedCustomOp``.
+Create real JitCallableWrapper instances and read their parsed signatures.
+These tests require the PyPTO frontend and its pypto_impl extension.
+They pass the kernel directly to _direct_declared_annotations.
+No kernel is compiled or launched.
 """
-import types
-
 import kernel_compile_samples as samples  # sibling fixture module (pytest puts this dir on sys.path)
 
 from pypto.extensions.torch_custom_op_litenpu.common.authoring import _direct_declared_annotations
 
 
-def _op(kernel):
-    return types.SimpleNamespace(_bare_kernel_fn=kernel)
-
-
 def test_extract_pinned_returns_full_entry_list():
-    ann = _direct_declared_annotations(_op(samples.direct_add_kernel_pinned))
+    ann = _direct_declared_annotations(samples.direct_add_kernel_pinned)
     # 3 params (input0, input1, output), each pinning shape [1,1,8,64] + DT_FP16
     assert ann == [
         {"shape": [1, 1, 8, 64], "dtype": "DT_FP16"},
@@ -38,8 +32,8 @@ def test_extract_pinned_returns_full_entry_list():
 
 def test_extract_erased_returns_none():
     # Fully-erased kernel (every param [...] with no dtype) -> None so erased demos stay byte-identical.
-    assert _direct_declared_annotations(_op(samples.direct_add_kernel_erased)) is None
+    assert _direct_declared_annotations(samples.direct_add_kernel_erased) is None
 
 
 def test_extract_no_bare_kernel_returns_none():
-    assert _direct_declared_annotations(_op(None)) is None
+    assert _direct_declared_annotations(None) is None

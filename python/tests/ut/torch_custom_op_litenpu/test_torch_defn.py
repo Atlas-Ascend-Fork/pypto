@@ -110,6 +110,28 @@ def test_impl_torch_defn_runs_real_compute():
     assert torch.equal(out, x + y)
 
 
+def test_torch_defn_wins_over_the_export_stub_while_exporting():
+    # An eager torch_defn is used during export when one is supplied.
+    # The inferred-output stub is used only when torch_defn is absent.
+    # This operator has torch_defn and is called inside exporting_scope,
+    # so the test checks that the eager callback runs in that scope.
+    name = _uniq()
+    ns, short = _ns_name(name)
+    ran = []
+
+    def defn(a, b):
+        ran.append(_is_exporting())  # records BOTH that it ran and that the scope was really active
+        return a + b
+
+    _make_op(name, defn=defn)
+    x = torch.rand((1, 8, 1, 64), dtype=torch.float16)
+    y = torch.rand((1, 8, 1, 64), dtype=torch.float16)
+    with exporting_scope():
+        out = getattr(getattr(torch.ops, ns), short)(x, y)
+    assert ran == [True], "the eager torch_defn must run, and must run with the export scope active"
+    assert torch.equal(out, x + y), "the result is the defn's own compute, not a shaped-empty stub"
+
+
 def test_impl_no_torch_defn_exporting_returns_shaped_empty():
     name = _uniq()
     ns, short = _ns_name(name)
@@ -191,4 +213,19 @@ def test_exporting_scope_resolves_from_public_package():
     assert hasattr(custom_op_pkg, "exporting_scope")
     with custom_op_pkg.exporting_scope():
         assert _is_exporting()
+    assert not _is_exporting()
+
+
+def test_nested_exporting_scope_restores_the_outer_scope():
+    """Restore the outer exporting_scope when an inner scope exits.
+
+    Record the export flag before entering, inside both nested scopes and after exit.
+    It must remain set after the inner scope exits and return to its original value
+    after the outer scope exits. Clearing it on every exit would fail this test.
+    """
+    assert not _is_exporting()
+    with exporting_scope():
+        with exporting_scope():
+            assert _is_exporting()
+        assert _is_exporting(), "the inner scope's exit must not clear the still-active outer scope"
     assert not _is_exporting()

@@ -25,6 +25,7 @@ import sys
 import pytest
 
 import pypto
+from pypto.extensions.torch_custom_op_litenpu.common import _op_definition as _declaration
 from pypto.extensions.torch_custom_op_litenpu.common import run as _run
 from pypto.extensions.torch_custom_op_litenpu.common.compile import CompileEntry
 
@@ -151,6 +152,25 @@ def test_run_op_rejects_invalid_run_mode():
         _run.run_op(op, [torch.zeros(4)], run_mode="npu")  # run_mode must be a pypto.RunMode, not a string
 
 
+# _build_compile_entry reads derived declaration properties on each launch.
+# If deriving one raises, the declaration must not cache a partial or default value.
+# Call the path twice and require the same error on both attempts.
+# This checks that a failed derivation remains retryable.
+
+
+def _malformed_infer_shape(a) -> int:
+    """An ``infer_shape`` whose return annotation is neither ``torch.Size`` nor a tuple of them."""
+    return 0
+
+
+def test_a_raising_declaration_derivation_is_not_memoized():
+    decl = _declaration._resolve(infer_shape=_malformed_infer_shape, infer_dtype=lambda a: a)
+    for attempt in ("first", "second"):
+        with pytest.raises(TypeError, match="expected torch.Size"):
+            _ = decl.n_outputs
+        assert "n_outputs" not in decl._memo, f"the {attempt} access memoized a derivation that raised"
+
+
 # factory build_jit must not pin a default soc onto a None soc on the run path.
 
 def _add_factory_entry():
@@ -196,12 +216,18 @@ def test_build_jit_explicit_soc_pinned():
 def _current_device_scenario():
     """The check body, executed by the ``__main__`` block below in the child interpreter."""
     import torch
+    import torch_npu  # noqa: F401,PLC0415  # Registers torch.npu before this fresh child first touches it.
     target = 1 if torch.npu.device_count() > 1 else 0
     torch.npu.set_device(target)
     op = _FakeOp(create_kernel_fn=samples.create_add_kernel)
     op._infer_shape_fn = samples.add_infer_shape
     op._infer_dtype_fn = samples.add_infer_dtype
     op._bare_kernel_fn = None
+    # ``run_op`` consumes the same normalized declaration as public operations.
+    op.declaration = _declaration._resolve(
+        infer_shape=op._infer_shape_fn, infer_dtype=op._infer_dtype_fn,
+        factory=op._create_kernel_fn,
+    )
     out = _run.run_op(
         op, [torch.zeros(4), torch.zeros(4)], run_mode=pypto.RunMode.NPU, soc_version=None,
     )

@@ -8,28 +8,24 @@
 # INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY, OR FITNESS FOR A PARTICULAR PURPOSE.
 # See LICENSE in the root of the software repository for the full text of the License.
 # -----------------------------------------------------------------------------------------------------------
-"""The framework-agnostic pypto op authoring surface: the ``ExportedCustomOp`` class and its export machinery.
+"""Define ExportedCustomOp and the metadata attached during export.
 
-Holds the op handle (``ExportedCustomOp``, whose ``__init__`` takes the kernel + inference fns by
-reference) and ``_build_node_meta_completer``, the shared export closure every framework symbolic calls.
-The declare-then-finalize registry lives in the sibling ``common.finalize``, whose ``finalize_pending_ops``
-this module re-exports. The onnx symbolic and its node-meta encoding live in the ``onnx`` subpackage and
-consume the config declared here (``onnx.spec.OnnxSymbolicSpec``). This module never imports a subpackage
-at module scope.
+The class stores the kernel and callbacks in a shared _OpDefinition.
+Registration, export and execution read that declaration's properties.
+_build_node_meta_completer supplies the compile snippet and export record.
+finalize_pending_ops is re-exported from common.finalize.
 """
-import ast
 import inspect
 import json
 import logging
-import textwrap
 
-from . import finalize, kernel_snippet, return_annotations, torch_op
+from . import finalize, kernel_snippet, torch_op
+from ._op_definition import _resolve
 from .attr_spec import AttrSpec
 from .authoring import (
     _DEFAULT_DOMAIN,
     _DEFAULT_DOMAIN_OPSET_VERSION,
-    _detect_factory_signature,
-    _direct_declared_annotations,
+    _factory_inner_kernel_param_count,
     _is_jit_kernel,
     _validate_direct_decorator_no_soc,
     _validate_factory_returns_jit_kernel,
@@ -59,35 +55,6 @@ __all__ = (
 logger = logging.getLogger(__name__)
 
 
-def _factory_inner_kernel_param_count(factory):
-    """Tensor-parameter count of the inner jit kernel *factory* defines, or ``None`` when uncountable.
-
-    Mirrors the inner-def scan rule of ``authoring._validate_factory_returns_jit_kernel`` (the first
-    nested def whose decorator list carries a ``.jit`` attribute) but counts its tensor parameters;
-    it is kept local so the arity guard does not widen this module's authoring import surface.
-    ``None`` means "do not check": unreadable source, no inner jit def, or a ``*args``/``**kwargs``
-    signature whose tensor count is not knowable from the source alone.
-    """
-    try:
-        tree = ast.parse(textwrap.dedent(inspect.getsource(factory)))
-    except (OSError, TypeError, SyntaxError):
-        return None
-    top = tree.body[0] if tree.body else None
-    if not isinstance(top, (ast.FunctionDef, ast.AsyncFunctionDef)):
-        return None
-    for node in ast.walk(top):
-        if node is top or not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            continue
-        for dec in node.decorator_list:
-            call = dec.func if isinstance(dec, ast.Call) else dec
-            if isinstance(call, ast.Attribute) and call.attr == "jit":
-                args = node.args
-                if args.vararg is not None or args.kwarg is not None:
-                    return None
-                return len(args.posonlyargs) + len(args.args) + len(args.kwonlyargs)
-    return None
-
-
 def _build_node_meta_completer(
     *,
     op,
@@ -108,12 +75,10 @@ def _build_node_meta_completer(
     ):
         """Populate the node meta (compile snippet, export record) and return them as ONNX kwargs.
 
-        op_type
-            The effective, already-qualified op identifier; for the onnx flow, also the node's type string.
-        domain, domain_opset_version
-            Must match the prefix the symbolic passes to ``g.op(...)``: the CANN parser keys dispatch on
-            ``<domain>::<domain_opset_version>::<op_type>`` with no bare-name fallback. The version is the
-            pypto custom *domain*'s opset, not the base ai.onnx opset.
+        *op_type* is the effective, already-qualified identifier. *domain* and *domain_opset_version*
+        must match the prefix the symbolic passes to ``g.op``: the CANN parser keys dispatch on
+        ``<domain>::<domain_opset_version>::<op_type>`` with no bare-name fallback, and the version is
+        the pypto custom *domain*'s opset, not the base ai.onnx opset.
         """
         validate_op_type_identifier(op_type)
         node_meta = op._node_meta
@@ -126,11 +91,10 @@ def _build_node_meta_completer(
             return fn.__name__ if fn is not None else None
 
         n_inputs = len(dtypes)
+        declaration = op.declaration
 
-        # Kernel-source-of-truth embedded on the node: the self-contained compile snippet (import it
-        # to reconstruct the live capture-set funcs) + the per-op export record (decided here by which
-        # framework flow authored the node). Downstream consumers import the snippet to reconstruct the
-        # live funcs; nothing downstream runs at export time.
+        # Store the self-contained compile snippet and per-operator export record on the node.
+        # Build tools later load the snippet; creating this metadata does not execute it.
         if op._bare_kernel_fn is not None:
             # DIRECT: an already-built @pypto.frontend.jit kernel, no factory and no synthesis. The
             # kernel source is emitted verbatim (with its @pypto.frontend.jit decorator); at op-compile
@@ -139,7 +103,7 @@ def _build_node_meta_completer(
             # Author-pinned literal shapes/dtypes from the DIRECT kernel's annotations (None if fully
             # erased). Fed to BOTH the embedded snippet and the op_export_record field so the
             # build-time regeneration reproduces the same mismatch guard; the two must agree.
-            declared_annotations = _direct_declared_annotations(op)
+            declared_annotations = declaration.declared_annotations
             node_meta[_META_KEY__KERNEL_COMPILE_SNIPPET] = kernel_snippet.build_kernel_compile_snippet(
                 mode="jit_kernel",
                 jit_kernel_func=op._bare_kernel_fn,
@@ -150,17 +114,16 @@ def _build_node_meta_completer(
             )
             mode = "jit_kernel"
             factory_signature = None  # a factory call shape does not apply to jit_kernel mode
-            # The top-level jit-kernel name the stripped source emits (the build step's _fn("kernel_name")
-            # resolves it). MUST equal the emitted `def` name, so keep it in sync with kernel_snippet's
-            # create_name. Held under a distinct "kernel_name" key so the "create_kernel_name" field is
-            # never abused to carry a non-factory name (create_kernel_name is None in jit_kernel mode).
+            # The top-level jit-kernel name the stripped source emits. It MUST equal the emitted `def`
+            # name, so keep it in sync with kernel_snippet's create_name. A distinct key keeps
+            # create_kernel_name free to stay None in jit_kernel mode.
             kernel_name_direct = op._bare_kernel_fn._original_func.__name__
             create_kernel_name = None
         else:
             # FROM_FACTORY: a hand-written create_*_kernel factory returning a jit kernel. The factory's
             # calling convention (single / lists / full) is read from its signature so multi-input
             # factories with different per-input shapes/dtypes work (factory_signature="lists").
-            factory_signature = _detect_factory_signature(op._create_kernel_fn)
+            factory_signature = declaration.factory_signature
             node_meta[_META_KEY__KERNEL_COMPILE_SNIPPET] = kernel_snippet.build_kernel_compile_snippet(
                 create_kernel_func=op._create_kernel_fn,
                 infer_shape_func=op._infer_shape_fn,
@@ -202,14 +165,12 @@ def _build_node_meta_completer(
 
 
 class ExportedCustomOp:
-    """A pypto custom op: kernel, shape/dtype helpers, optional torch defn, and framework symbolics.
+    """Declare a PyPTO kernel, inference callbacks and an optional Torch implementation.
 
-    Construct with the framework-export config (``torch_op_qualname`` + an ``*_spec``) plus the kernel and
-    inference functions -- all plain undecorated module functions passed by reference.
-    ``attrs=[AttrSpec(...)]`` declares ordered typed compute attributes, each riding the exported node as
-    a trailing scalar operand read at GE runtime. Helpers a kernel body calls are traced from its source,
-    never passed here. The framework symbolic is always synthesized from this config; a FOREIGN op's
-    manual ONNX override goes through ``torch.onnx.register_custom_op_symbolic``.
+    Supply a JIT kernel or a factory, plus infer_shape and infer_dtype functions.
+    torch_op_qualname enables Torch registration; onnx_spec configures ONNX export.
+    AttrSpec entries define ordered attributes. Torch calls pass their values after
+    the tensors; ONNX export stores them as typed node attributes.
     """
 
     def __init__(
@@ -241,10 +202,9 @@ class ExportedCustomOp:
                 "name is the key of an exported ONNX attribute and must be unique"
             )
 
-        # A declared attr name matching a node-meta key collides on the exported node: the attr surfaces
-        # as the same ``<name>_<type-suffix>`` attribute (a same-suffix clash dies at ``g.op``, a
-        # different-suffix clash serializes duplicate ONNX attribute names readers misread). Declared
-        # attrs and the node meta share one node namespace, so reject the collision here.
+        # A declared attr name matching a node-meta key collides on the exported node: both surface as
+        # the same ``<name>_<type-suffix>`` attribute. Declared attrs and the node meta share one node
+        # namespace, so the collision is refused here rather than at ``g.op`` or in a reader.
         _clashes = sorted(s.name for s in self._attr_specs if s.name in _RESERVED_META_KEYS)
         if _clashes:
             raise ValueError(
@@ -277,7 +237,14 @@ class ExportedCustomOp:
         # Attach the kernel + inference fns. Order matters: infer_shape/infer_dtype before torch_defn
         # (its arity check reads _infer_dtype_fn), and torch-op auto-registration runs last (once every
         # fn is attached) so it sees the complete op.
-        self._attach_kernel(kernel)
+        inner_kernel = self._attach_kernel(kernel)
+        # Store the shared declaration; derived properties are evaluated on first access.
+        # Keep the author's AttrSpec objects, including mutable ListInt defaults,
+        # so reading _attr_specs returns the same objects the author supplied.
+        self._op_definition = _resolve(infer_shape=infer_shape, infer_dtype=infer_dtype,
+                                    attrs=self._attr_specs, factory=self._create_kernel_fn,
+                                    jit_kernel=self._bare_kernel_fn, torch_defn=torch_defn,
+                                    torch_op_qualname=torch_op_qualname)
 
         # Attrs reach the kernel ONLY through a factory_signature="full" factory: the DIRECT form and the
         # narrower factory signatures have no attrs parameter, so a declared attr would ride the ONNX
@@ -290,7 +257,7 @@ class ExportedCustomOp:
                     "silently ignored by the deployed kernel. Pass a create_*_kernel factory taking "
                     "(shapes, dtypes, attrs, soc_version)."
                 )
-            _takes = _detect_factory_signature(self._create_kernel_fn)
+            _takes = self._op_definition.factory_signature
             if _takes != "full":
                 raise ValueError(
                     f"ExportedCustomOp(attrs=...) requires a factory taking "
@@ -306,21 +273,19 @@ class ExportedCustomOp:
         # is looked up BY NAME in the declared attrs at dispatch, so a name matching no attr would
         # otherwise surface as a bare KeyError deep inside torch fake-tensor tracing.
         if self._infer_shape_fn is not None and self._infer_dtype_fn is not None:
-            _n_tensors = len(inspect.signature(self._infer_dtype_fn).parameters)
-            _trailing = list(inspect.signature(self._infer_shape_fn).parameters)[_n_tensors:]
-            _unknown = sorted(set(_trailing) - {s.name for s in self._attr_specs})
+            _n_tensors = self._op_definition.n_inputs
+            _unknown = list(self._op_definition.undeclared_shape_attr_names)
             if _unknown:
                 raise ValueError(
                     f"infer_shape declares trailing (attr) parameter(s) {_unknown} that match no "
                     "declared attr name; trailing infer_shape params are resolved by attr name at "
                     "dispatch, so each must name an AttrSpec."
                 )
-            # A DIRECT kernel is called as kernel(*inputs, *outputs); nothing else checks its arity
-            # against infer_dtype/infer_shape (_check_declared_mismatches zips, so it truncates
-            # silently). Skipping this check lets a mismatch surface only at runtime compile, possibly
-            # on-device, as a raw-tensor-count FeError.
+            # A DIRECT kernel is called as kernel(*inputs, *outputs) and nothing else checks its arity
+            # against infer_dtype/infer_shape, because _check_declared_mismatches zips and truncates
+            # silently. Skipping this check would surface the mismatch only at runtime compile.
             if self._bare_kernel_fn is not None:
-                _n_outputs = return_annotations.infer_shape_output_arity(self._infer_shape_fn)
+                _n_outputs = self._op_definition.n_outputs
                 _defs = self._bare_kernel_fn._cached_signature[0]
                 if len(_defs) != _n_tensors + _n_outputs:
                     raise ValueError(
@@ -333,9 +298,9 @@ class ExportedCustomOp:
             # so its tensor parameters must also number inputs + outputs. Best-effort -- the count is
             # read from the factory's source, and an unreadable or *args signature just skips the check.
             elif self._create_kernel_fn is not None:
-                _inner_count = _factory_inner_kernel_param_count(self._create_kernel_fn)
+                _inner_count = _factory_inner_kernel_param_count(inner_kernel)
                 if _inner_count is not None:
-                    _n_outputs = return_annotations.infer_shape_output_arity(self._infer_shape_fn)
+                    _n_outputs = self._op_definition.n_outputs
                     if _inner_count != _n_tensors + _n_outputs:
                         raise ValueError(
                             f"factory {self._create_kernel_fn.__name__!r}'s inner jit kernel declares "
@@ -352,35 +317,41 @@ class ExportedCustomOp:
             _bind_to_torch_dispatcher(self)
             finalize._register_pending_op(self, export_options=export_options)
 
-    def _attach_kernel(self, fn):
-        """Store the op's kernel, distinguishing the DIRECT (jit) and FROM_FACTORY forms.
+    @property
+    def declaration(self):
+        """Return this operator's read-only _OpDefinition reference.
 
-        - DIRECT: ``fn`` is a ``@pypto.frontend.jit`` object. Use erased annotations
-          (``pypto.Tensor([...])``) so the dummies drive shape+dtype, and set ONLY ``run_mode``
-          (validated here). Pin ``run_mode`` to SIM: the packer forces SIM anyway, but the frontend
-          defaults it per-box at import, so pinning avoids an "NPU is not available" surprise.
-        - FROM_FACTORY: ``fn`` is a plain function that defines and returns an inner
-          ``@pypto.frontend.jit`` kernel, binding ``soc_version`` as a closure param.
+        It provides the kernel, callbacks and attribute specifications, plus derived
+        input/output counts, factory signature and shape-attribute names.
+        Derived values are computed lazily; the declaration object is not replaced.
+        """
+        return self._op_definition
+
+    def _attach_kernel(self, fn):
+        """Store a direct JIT kernel or a kernel factory without building it.
+
+        Keep direct kernels in _bare_kernel_fn; reject a pinned soc_version and return None.
+        Keep factories in _create_kernel_fn and return the parsed inner JIT function node.
         """
         if _is_jit_kernel(fn):
             _validate_direct_decorator_no_soc(fn)
             self._bare_kernel_fn = fn
+            return None
         else:
-            _validate_factory_returns_jit_kernel(fn)
+            inner_kernel = _validate_factory_returns_jit_kernel(fn)
             self._create_kernel_fn = fn
+            return inner_kernel
 
     def _attach_torch_defn(self, fn):
-        """Store the op's eager-torch defn: the run-path (CPU) compute and reference.
+        """Store the optional eager Torch implementation.
 
-        *fn* takes the op's input tensors and returns the output tensor(s) matching the synthesized
-        schema. The run path dispatches ``torch.ops.<ns>.<op>`` to it, and it also runs during onnx
-        export-trace with its return discarded (the symbolic drives the artifact). Optional: without
-        it a real run raises a clear error while export still works. Arity is checked against
-        ``infer_dtype``'s param count -- the drift-free tensor arity, since a shape-affecting attr
-        adds a trailing ``infer_shape`` param -- plus the declared attrs.
+        The callback takes tensor inputs followed by attribute values and returns
+        outputs matching the Torch schema. It runs when no PyPTO run context is set,
+        including during ONNX tracing. Without it, export uses inferred empty outputs;
+        ordinary calls outside a run context raise. Check arity against inputs plus attrs.
         """
         if self._infer_dtype_fn is not None:
-            n_inputs = len(inspect.signature(self._infer_dtype_fn).parameters)
+            n_inputs = self._op_definition.n_inputs
             n_expected = n_inputs + len(self._attr_specs)
             n_got = len(inspect.signature(fn).parameters)
             if n_got != n_expected:
@@ -406,7 +377,7 @@ class ExportedCustomOp:
             return
         exp_shape = infer_shape(*torch_op._infer_shape_call_args(self, [t.shape for t in inputs], attr_values))
         exp_dtype = infer_dtype(*[t.dtype for t in inputs])
-        n_out = return_annotations.infer_shape_output_arity(infer_shape)
+        n_out = self._op_definition.n_outputs
         outs = (out,) if n_out == 1 else tuple(out)
         exp_shapes = (exp_shape,) if n_out == 1 else tuple(exp_shape)
         exp_dtypes = (exp_dtype,) if n_out == 1 else tuple(exp_dtype)

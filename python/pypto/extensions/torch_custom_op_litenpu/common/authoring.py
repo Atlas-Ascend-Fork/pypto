@@ -46,13 +46,11 @@ def _is_jit_kernel(fn) -> bool:
 
 
 def _validate_direct_decorator_no_soc(jit_kernel) -> None:
-    """Raise if the DIRECT jit decorator pins ``soc_version`` (via ``codegen_options``).
+    """Reject a JIT decorator that specifies soc_version in codegen_options.
 
-    DIRECT mode reaches the build's soc only through the process-global
-    ``set_codegen_options(soc_version=...)`` the op_compile entry sets. pypto's per-wrapper setter
-    (``entry.py`` ``_set_config_option``) runs ``set_codegen_options(**self._codegen_options)`` only
-    when ``_codegen_options`` is truthy, so an empty one leaves the global intact, but a decorator
-    that specifies soc would clobber it at build time. Turn that silent misconfig into a hard error.
+    Compilation selects the target through global code-generation options.
+    A directly supplied kernel's decorator options override those globals.
+    Allowing another target here could compile the kernel for the wrong SoC.
     """
     codegen_options = getattr(jit_kernel, "_codegen_options", None)
     if codegen_options and "soc_version" in codegen_options:
@@ -64,50 +62,68 @@ def _validate_direct_decorator_no_soc(jit_kernel) -> None:
         )
 
 
-def _validate_factory_returns_jit_kernel(factory) -> None:
-    """Raise unless *factory* defines and returns an inner ``@pypto.frontend.jit`` kernel.
-
-    The ``kernel=`` form gate for everything that is not already a jit kernel: the factory's source
-    must hold a nested def whose decorators include a ``.jit`` attribute-call, and some ``return``
-    must carry a value (a factory may bind then return, branch, or return more than once). Source
-    that does not parse as a plain function fails the same way.
-    """
-    inner_jit_def = False
-    has_value_return = False
+def _factory_source_nodes(factory):
     try:
         tree = ast.parse(textwrap.dedent(inspect.getsource(factory)))
     except (OSError, TypeError, SyntaxError):
-        tree = None
-    top = tree.body[0] if tree is not None and tree.body else None
-    if isinstance(top, (ast.FunctionDef, ast.AsyncFunctionDef)):
-        for node in ast.walk(top):
-            if node is top:
-                continue
-            if isinstance(node, ast.Return) and node.value is not None:
-                has_value_return = True
-            if not inner_jit_def and isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                for dec in node.decorator_list:
-                    call = dec.func if isinstance(dec, ast.Call) else dec
-                    if isinstance(call, ast.Attribute) and call.attr == "jit":
-                        inner_jit_def = True
-                        break
-    if not inner_jit_def or not has_value_return:
+        return []
+    top = tree.body[0] if tree.body else None
+    return list(ast.walk(top))[1:] if isinstance(top, (ast.FunctionDef, ast.AsyncFunctionDef)) else []
+
+
+def _first_inner_jit(nodes):
+    for node in nodes:
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        for decorator in node.decorator_list:
+            call = decorator.func if isinstance(decorator, ast.Call) else decorator
+            if isinstance(call, ast.Attribute) and call.attr == 'jit':
+                return node
+    return None
+
+
+def _factory_inner_kernel_param_count(node):
+    """Count tensor parameters in a parsed inner JIT function.
+
+    Return None if no function is available or its signature uses *args or **kwargs.
+    The caller skips its arity check when the count is unknown.
+    """
+    if node is None or node.args.vararg is not None or node.args.kwarg is not None:
+        return None
+    args = node.args
+    return len(args.posonlyargs) + len(args.args) + len(args.kwonlyargs)
+
+
+def _validate_factory_returns_jit_kernel(factory):
+    """Check the factory's source and return its inner JIT function node.
+
+    Require an inner function decorated with a .jit decorator.
+    Require a return statement with a value somewhere in the factory.
+    Reject source that cannot be read as a function.
+    Reuse the returned AST node for the later parameter-count check.
+    """
+    nodes = _factory_source_nodes(factory)
+    has_value_return = any(isinstance(node, ast.Return) and node.value is not None
+                           for node in nodes)
+    inner_kernel = _first_inner_jit(nodes)
+    if inner_kernel is None or not has_value_return:
         raise ValueError(
             f"kernel= {getattr(factory, '__name__', '?')!r} is neither a @pypto.frontend.jit "
             "kernel nor a factory that defines and returns one; decorate the kernel itself with "
             "@pypto.frontend.jit, or return the inner jit kernel the factory defines."
         )
 
+    return inner_kernel
 
-def _direct_declared_annotations(op):
+
+def _direct_declared_annotations(kernel):
     """Extract author-pinned literal shapes/dtypes from a DIRECT jit kernel's annotations, or ``None``.
 
-    Reads the cached tensor-defs (``op._bare_kernel_fn._cached_signature[0]``, the inputs-then-output
-    param list in the order ``CompileEntry._check_declared_mismatches`` zips against) and returns one
+    Reads the cached tensor-defs (``kernel._cached_signature[0]``, the inputs-then-output param list in
+    the order ``CompileEntry._check_declared_mismatches`` zips against) and returns one
     ``{"shape": [int]|None, "dtype": "DT_*"|None}`` per param: ``shape`` only when every dim is a
     concrete int, ``dtype`` only when one was pinned. ``None`` when no param pins anything.
     """
-    kernel = op._bare_kernel_fn
     if kernel is None:
         return None
     defs = kernel._cached_signature[0]

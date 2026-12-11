@@ -90,7 +90,7 @@ def _build_compile_entry(op):
             num_inputs=n_inputs,
             num_outputs=n_outputs,
             jit_kernel=op._bare_kernel_fn,
-            declared_annotations=_direct_declared_annotations(op),
+            declared_annotations=_direct_declared_annotations(op._bare_kernel_fn),
         )
     else:
         entry = CompileEntry(

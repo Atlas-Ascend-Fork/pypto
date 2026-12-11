@@ -474,16 +474,19 @@ class _UntypedInput:
 
 
 class _UnannotatableOp:
-    _torch_op_qualname = "pypto::unannotatable"
-    _attr_specs = ()
+    """Provide only the declaration fields used by output-type annotation."""
 
-    @staticmethod
-    def _infer_dtype_fn(dtype):
-        raise AssertionError("must not be reached: the input type fails first")
+    class declaration:  # noqa: N801 - a namespace standing in for _OpDefinition
+        torch_op_qualname = "pypto::unannotatable"
+        attrs = ()
 
-    @staticmethod
-    def _infer_shape_fn(shape) -> torch.Size:
-        raise AssertionError("must not be reached: the input type fails first")
+        @staticmethod
+        def infer_dtype(dtype):
+            raise AssertionError("must not be reached: the input type fails first")
+
+        @staticmethod
+        def infer_shape(shape) -> torch.Size:
+            raise AssertionError("must not be reached: the input type fails first")
 
 
 def test_annotation_warns_instead_of_raising_when_the_operand_has_no_tensor_type(caplog):
@@ -492,7 +495,7 @@ def test_annotation_warns_instead_of_raising_when_the_operand_has_no_tensor_type
     out = _RecordingOutput()
     with caplog.at_level("WARNING"):
         _set_symbolic_output_type(_UnannotatableOp(), [_UntypedInput()], (), out, 1)
-    assert out.set_types == [], "no type may be set when the infer funcs could not be called"
+    assert not out.set_types, "no type may be set when the infer funcs could not be called"
     assert len(caplog.records) == 1
     assert "pypto::unannotatable" in caplog.records[0].getMessage()
     assert "AttributeError" in caplog.records[0].getMessage()
@@ -503,8 +506,57 @@ def test_annotation_is_a_no_op_for_an_op_with_no_tensor_inputs(caplog):
     out = _RecordingOutput()
     with caplog.at_level("WARNING"):
         _set_symbolic_output_type(_UnannotatableOp(), [], (), out, 1)
-    assert out.set_types == []
-    assert caplog.records == []
+    assert not out.set_types
+    assert not caplog.records
+
+
+# ── operands that disagree on a device ─────────────────────────────────────────────────────────────────
+
+
+class _DeviceOnlyType:
+    """A traced tensor type answering only ``device()``: all the multi-device guard reads."""
+
+    def __init__(self, device):
+        self._device = device
+
+    def device(self):
+        return self._device
+
+
+class _DeviceInput:
+    """An operand whose traced type reports *device*, and carries no dtype or sizes."""
+
+    def __init__(self, device):
+        self._type = _DeviceOnlyType(device)
+
+    def type(self):
+        return self._type
+
+
+@pytest.mark.parametrize("devices,refused", [
+    (("cpu", "npu:0"), True),
+    (("npu:0", "npu:1"), True),
+    (("cpu", "cpu"), False),
+], ids=["cpu-and-npu", "two-npu-ordinals", "one-device-control"])
+def test_operands_on_more_than_one_device_refuse_an_onnx_output_type(devices, refused, caplog):
+    # Output annotation uses the first input's device, so all traced input devices must agree.
+    # Reject different devices, including different NPU indices.
+    # For matching devices, continue to dtype and size extraction.
+    # These test doubles lack dtype(), so that case reaches the warning path.
+    # Check both results to distinguish device rejection from missing trace information.
+    out = _RecordingOutput()
+    inputs = [_DeviceInput(device) for device in devices]
+    with caplog.at_level("WARNING"):
+        if refused:
+            with pytest.raises(ValueError, match="more than one device"):
+                _set_symbolic_output_type(_UnannotatableOp(), inputs, (), out, 1)
+        else:
+            _set_symbolic_output_type(_UnannotatableOp(), inputs, (), out, 1)
+    assert not out.set_types, "no output type may be declared from operands that disagree on a device"
+    if refused:
+        assert not caplog.records, "the refusal is a raise, not a warning"
+    else:
+        assert len(caplog.records) == 1, "one device gets past the guard, and warns on the absent dtype"
 
 
 # ── the topology that decides whether the output SHAPE is load-bearing ─────────────────────────────────

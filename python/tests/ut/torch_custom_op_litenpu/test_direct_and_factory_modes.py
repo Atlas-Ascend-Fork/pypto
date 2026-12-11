@@ -127,21 +127,6 @@ def test_op_kernel_rejects_plain_non_factory():
             ExportedCustomOp(kernel=bad, infer_shape=direct_infer_shape, infer_dtype=direct_infer_dtype)
 
 
-def test_direct_decorator_with_soc_is_rejected_at_export():
-    # A DIRECT kernel whose jit decorator pins soc_version would clobber the global at build time.
-    from pypto.extensions.torch_custom_op_litenpu.common.authoring import _validate_direct_decorator_no_soc
-
-    @pypto.frontend.jit(
-        codegen_options={"soc_version": "Kirin9030"},
-        runtime_options={"run_mode": pypto.RunMode.SIM},
-    )
-    def bad_kernel(a: pypto.Tensor([...]), b: pypto.Tensor([...]), out: pypto.Tensor([...])):
-        out.move(a + b)
-
-    with pytest.raises(ValueError, match="soc_version"):
-        _validate_direct_decorator_no_soc(bad_kernel)
-
-
 def test_direct_soc_pinned_kernel_is_rejected_at_construction():
     # ExportedCustomOp.__init__ validates the kernel: a DIRECT jit kernel that pins soc_version
     # must RAISE at construction, not later at export.

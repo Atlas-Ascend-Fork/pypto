@@ -37,6 +37,7 @@ flowchart TB
     subgraph EXT[" "]
         EH["Installed extension"]:::heading
         A["<b>common/exported_custom_op.py</b><br/>ExportedCustomOp"]
+        DEC["<b>common/_op_definition.py</b><br/>_OpDefinition<br/>Shared operator declaration"]
         AS["<b>common/attr_spec.py</b><br/>AttrSpec<br/>Typed attribute declarations"]
         KS["<b>common/kernel_snippet.py</b><br/>build_kernel_compile_snippet()"]
         OS["<b>onnx/spec.py</b><br/>OnnxSymbolicSpec"]
@@ -53,6 +54,8 @@ flowchart TB
     D["<b>User-defined operator modules</b><br/>op.py / kernel.py / helper modules<br/>Reference · inference · JIT kernel or factory"]
 
     A -->|"Use kernel<br/>and callbacks"| D
+    A -->|"Store operator<br/>declaration"| DEC
+    O -->|"Read input and<br/>attribute declarations"| DEC
     A -->|"Generate snippet"| KS
     A -->|"Use attributes"| AS
     O -->|"Read export<br/>configuration"| OS
@@ -68,6 +71,7 @@ flowchart TB
 
     %% Invisible layout constraints only; these are not dependencies.
     E ~~~ A
+    A ~~~ O
 
     OS ~~~ KS
     KS ~~~ D
