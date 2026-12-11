@@ -17,27 +17,36 @@ The four diagrams below show how the framework supports these ONNX examples. The
 
 “Repository tools” refers to `tools/exported_custom_op_litenpu`; “Installed extension” refers to `pypto.extensions.torch_custom_op_litenpu`.
 
-**Framework diagram notation:** solid arrows point from a consumer to a module it uses; dashed arrows follow artifact handoffs.
+**Framework diagram notation:** solid arrows point from a consumer to a module it uses; dashed arrows follow artifact handoffs. Colored edges register callbacks.
 
 <details>
 <summary><strong>Operator declaration and ONNX export</strong> — click to expand diagram</summary>
 
-`ExportedCustomOp` combines the kernel, inference callbacks, optional typed attributes, and optional CPU reference (`torch_defn`); `torch_op_qualname` configures Torch registration and `onnx_spec=OnnxSymbolicSpec(...)` configures ONNX export. In these examples, importing the operator modules registers their Torch operators; export finalization generates and registers their ONNX symbolics.
+`ExportedCustomOp` combines the kernel, inference callbacks, optional typed attributes, and optional CPU reference (`torch_defn`); `torch_op_qualname` configures Torch registration and `onnx_spec=OnnxSymbolicSpec(...)` configures ONNX export. When an example module declares an operator with `onnx_spec`, PyPTO checks its Torch name before Torch registration. The `onnx::` namespace and overload suffixes such as `.special` are rejected. Export finalization later registers the ONNX symbolic.
 
 ```mermaid
-%%{init: {"flowchart": {"wrappingWidth": 320}}}%%
+%%{init: {"flowchart": {"wrappingWidth": 320, "nodeSpacing": 80, "rankSpacing": 90}}}%%
 flowchart TB
+    OA -->|"Register ONNX callbacks"| FA
+    linkStyle 0 stroke:#8e44ad,stroke-width:2px
+
     subgraph TOOLS["Repository tools"]
         E["<b>export/onnx_export.py</b><br/>onnx_export_session()<br/>resolve_pypto_export_opset()"]
     end
 
-    subgraph EXT["Installed extension"]
+    subgraph EXT[" "]
+        EH["Installed extension"]:::heading
         A["<b>common/exported_custom_op.py</b><br/>ExportedCustomOp"]
         AS["<b>common/attr_spec.py</b><br/>AttrSpec<br/>Typed attribute declarations"]
         KS["<b>common/kernel_snippet.py</b><br/>build_kernel_compile_snippet()"]
         OS["<b>onnx/spec.py</b><br/>OnnxSymbolicSpec"]
         T["<b>common/torch_op.py</b><br/>Torch registration and dispatch"]
-        F["<b>common/finalize.py</b><br/>finalize_pending_ops()<br/>Finalize ONNX export registration"]
+        F["<b>common/finalize.py</b><br/>Export registration queue<br/>finalize_pending_ops()"]
+        subgraph REG[" "]
+            direction LR
+            FA["<b>common/_format_adapter.py</b><br/>Registered format callbacks"]
+            OA["<b>onnx/_adapter.py</b><br/>ONNX format handler"]
+        end
         O["<b>onnx/export.py</b><br/>ONNX symbolics"]
     end
 
@@ -46,10 +55,13 @@ flowchart TB
     A -->|"Use kernel<br/>and callbacks"| D
     A -->|"Generate snippet"| KS
     A -->|"Use attributes"| AS
-    A -->|"Use export<br/>configuration"| OS
+    O -->|"Read export<br/>configuration"| OS
     A -->|"Register<br/>Torch operator"| T
-    A -->|"Queue for<br/>export registration"| F
-    O -->|"Register<br/>ONNX synthesizer"| F
+    A -->|"Check Torch name<br/>and queue export"| F
+    F -->|"Look up export handler"| FA
+    F -->|"Check Torch name<br/>via callback"| OA
+    F -->|"Call registered export<br/>callback"| O
+    OA -->|"Import ONNX<br/>registration function"| O
     E -->|"Finalize<br/>declarations"| F
     E -->|"Read opset floor"| O
     E -->|"Enter export scope"| T
@@ -57,10 +69,15 @@ flowchart TB
     %% Invisible layout constraints only; these are not dependencies.
     E ~~~ A
 
-    AS ~~~ OS
     OS ~~~ KS
     KS ~~~ D
     T ~~~ F
+    AS ~~~ T
+    style REG fill:transparent,stroke:none
+    E ~~~ EH
+    EH ~~~ A
+    EH ~~~ OA
+    classDef heading fill:transparent,stroke:none,font-weight:bold
 ```
 
 </details>
@@ -73,6 +90,9 @@ Build accepts a file path or an already loaded model; only file paths require lo
 ```mermaid
 %%{init: {"flowchart": {"wrappingWidth": 320, "nodeSpacing": 70, "rankSpacing": 75}}}%%
 flowchart TB
+    OA -->|"Register ONNX readers"| FA
+    linkStyle 0 stroke:#8e44ad,stroke-width:2px
+
     subgraph TOOLS["Repository tools"]
         CMD["<b>deploy/build_so_and_setup.py</b><br/>Build, then set up"]
         S["<b>deploy/setup.py</b><br/>setup_onnx_custom_op_so()<br/>Install library and kernel Python files"]
@@ -88,6 +108,11 @@ flowchart TB
         N["<b>common/node_reader.py</b><br/>iter_pypto_nodes() · metadata readers"]
         W["<b>onnx/node_reader.py</b><br/>Graph traversal and attribute readers"]
         AS["<b>common/attr_spec.py</b><br/>AttrSpec<br/>Typed attribute declarations"]
+        subgraph REG[" "]
+            direction LR
+            FA["<b>common/_format_adapter.py</b><br/>Registered format callbacks"]
+            OA["<b>onnx/_adapter.py</b><br/>ONNX callback registration"]
+        end
     end
 
     CMD -->|"Build"| B
@@ -96,7 +121,9 @@ flowchart TB
     B -->|"Discover custom-op nodes"| Q
     Q -->|"Load ONNX model from<br/>path"| L
     B -->|"Generate C++"| G
-    N -->|"Read ONNX nodes and metadata"| W
+    N -->|"Select node readers"| FA
+    N -->|"Call registered readers"| W
+    OA -->|"Import node-reading<br/>functions"| W
     Q -->|"Find and check custom nodes"| N
     B -->|"Read operator metadata"| N
     E -->|"Validate custom nodes"| N
@@ -113,6 +140,10 @@ flowchart TB
     EH ~~~ AS
 
     classDef heading fill:transparent,stroke:none,font-weight:bold
+    style REG fill:transparent,stroke:none
+    G ~~~ EH
+    EH ~~~ OA
+    AS ~~~ N
 ```
 
 </details>

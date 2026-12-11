@@ -109,7 +109,7 @@ def _op_ns_name(torch_op_qualname: str):
     return ns, name
 
 
-def _synthesize_torch_op_qualname(op) -> None:
+def _bind_to_torch_dispatcher(op) -> None:
     """Register a ``torch.library`` custom op + fake for *op* from its infer_shape/infer_dtype.
 
     Uses an explicit ``schema`` string built from the derived input/output arity, since the generic

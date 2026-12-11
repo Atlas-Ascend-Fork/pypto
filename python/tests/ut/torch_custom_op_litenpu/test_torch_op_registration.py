@@ -12,7 +12,7 @@
 
 ``torch_op`` declares its caller as a duck-typed protocol -- ``_torch_op_qualname``, ``_infer_shape_fn``,
 ``_infer_dtype_fn``, ``_torch_defn_fn``, ``_attr_specs``, ``_assert_torch_defn_output`` -- so these tests
-drive :func:`_synthesize_torch_op_qualname` with a stub satisfying it, exercising registration, the
+drive :func:`_bind_to_torch_dispatcher` with a stub satisfying it, exercising registration, the
 synthesized schema and the call-time impl/fake dispatch through the real ``torch.library``.
 
 A declared attr is a local duck carrying only ``.name``/``.type``: those are the two fields ``torch_op`` reads.
@@ -27,8 +27,8 @@ import torch
 
 from pypto.extensions.torch_custom_op_litenpu.common.torch_op import (
     _QUALNAME_TO_OP,
+    _bind_to_torch_dispatcher,
     _op_ns_name,
-    _synthesize_torch_op_qualname,
     exporting_scope,
 )
 
@@ -115,7 +115,7 @@ def test_registers_and_dispatches_through_torch_ops():
         return a + b
 
     stub = _StubOp(name, _infer_shape, _infer_dtype, torch_defn=defn)
-    _synthesize_torch_op_qualname(stub)
+    _bind_to_torch_dispatcher(stub)
 
     assert _QUALNAME_TO_OP[name] is stub
     x = torch.rand(2, 3)
@@ -132,7 +132,7 @@ def test_registers_and_dispatches_through_torch_ops():
 def test_no_torch_defn_returns_a_shaped_stub_while_exporting():
     name = _uniq()
     stub = _StubOp(name, _infer_shape, _infer_dtype)  # no torch_defn
-    _synthesize_torch_op_qualname(stub)
+    _bind_to_torch_dispatcher(stub)
 
     x = torch.rand(2, 3, dtype=torch.float16)
     y = torch.rand(4, 5, dtype=torch.float32)  # infer_shape/infer_dtype report a's, never b's
@@ -145,7 +145,7 @@ def test_no_torch_defn_returns_a_shaped_stub_while_exporting():
 
 def test_no_torch_defn_raises_off_the_export_path():
     name = _uniq()
-    _synthesize_torch_op_qualname(_StubOp(name, _infer_shape, _infer_dtype))
+    _bind_to_torch_dispatcher(_StubOp(name, _infer_shape, _infer_dtype))
 
     x = torch.rand(2, 3)
     y = torch.rand(2, 3)
@@ -158,7 +158,7 @@ def test_fake_tensor_mode_uses_the_registered_fake():
 
     name = _uniq()
     # No torch_defn: the impl would raise on a real call, so a shaped result proves the FAKE ran.
-    _synthesize_torch_op_qualname(_StubOp(name, _infer_shape, _infer_dtype))
+    _bind_to_torch_dispatcher(_StubOp(name, _infer_shape, _infer_dtype))
 
     with FakeTensorMode() as fm:
         x = fm.from_tensor(torch.empty(2, 3, dtype=torch.float16))
@@ -183,7 +183,7 @@ def test_declared_attr_becomes_a_trailing_scalar_operand(attr_type, schema_token
         return a * 2
 
     stub = _StubOp(name, _infer_shape1, _infer_dtype1, torch_defn=defn, attrs=[_Attr("bias", attr_type)])
-    _synthesize_torch_op_qualname(stub)
+    _bind_to_torch_dispatcher(stub)
 
     # A declared attr is a TRAILING operand of the synthesized schema, after the tensor inputs, typed per
     # _ATTR_SCHEMA_TYPE -- infer_shape/infer_dtype still take only the tensors.
@@ -203,7 +203,7 @@ def test_shape_affecting_attr_is_routed_into_infer_shape_by_name():
     # would feed infer_shape `bias`; the by-name lookup feeds it `crop`.
     stub = _StubOp(name, _crop_infer_shape, _crop_infer_dtype,
                    attrs=[_Attr("bias", "Int"), _Attr("crop", "Int")])
-    _synthesize_torch_op_qualname(stub)
+    _bind_to_torch_dispatcher(stub)
 
     x = torch.rand(4, 9)
     with exporting_scope():
@@ -218,7 +218,7 @@ def test_multi_output_schema_returns_a_tuple():
     def defn(a, b):
         return (b.clone(), a.clone())
 
-    _synthesize_torch_op_qualname(_StubOp(name, _swap_infer_shape, _swap_infer_dtype, torch_defn=defn))
+    _bind_to_torch_dispatcher(_StubOp(name, _swap_infer_shape, _swap_infer_dtype, torch_defn=defn))
 
     assert "-> (Tensor, Tensor)" in str(_torch_op(name).default._schema)
     x = torch.rand(2, 3, dtype=torch.float32)
@@ -233,7 +233,7 @@ def test_multi_output_schema_returns_a_tuple():
 def test_qualname_reuse_warns_and_the_last_declaration_wins(caplog):
     name = _uniq()
     first = _StubOp(name, _infer_shape, _infer_dtype, torch_defn=lambda a, b: a + b)
-    _synthesize_torch_op_qualname(first)
+    _bind_to_torch_dispatcher(first)
 
     x = torch.rand(2, 3)
     y = torch.rand(2, 3)
@@ -242,7 +242,7 @@ def test_qualname_reuse_warns_and_the_last_declaration_wins(caplog):
 
     second = _StubOp(name, _infer_shape, _infer_dtype, torch_defn=lambda a, b: a - b)
     with caplog.at_level("WARNING"):
-        _synthesize_torch_op_qualname(second)
+        _bind_to_torch_dispatcher(second)
 
     # Match the stable prefix of the warning, not its full text.
     assert "re-declared by a different op" in caplog.text
@@ -261,7 +261,7 @@ def test_an_escape_hatch_qualname_is_left_alone():
     def _manual_fake(a, b):
         return torch.empty_like(a)
 
-    _synthesize_torch_op_qualname(_StubOp(name, _infer_shape, _infer_dtype, torch_defn=lambda a, b: a + b))
+    _bind_to_torch_dispatcher(_StubOp(name, _infer_shape, _infer_dtype, torch_defn=lambda a, b: a + b))
 
     assert name not in _QUALNAME_TO_OP
     x = torch.rand(2, 3)
@@ -276,7 +276,7 @@ def test_op_ns_name_rejects_a_bad_qualname(bad):
         _op_ns_name(bad)
     # The same guard runs at registration, ahead of any bookkeeping.
     with pytest.raises(ValueError, match="namespace"):
-        _synthesize_torch_op_qualname(_StubOp(bad, _infer_shape, _infer_dtype))
+        _bind_to_torch_dispatcher(_StubOp(bad, _infer_shape, _infer_dtype))
     assert bad not in _QUALNAME_TO_OP
 
 
@@ -293,5 +293,5 @@ def test_infer_dtype_must_declare_at_least_one_input():
     # infer_dtype's parameter count IS the synthesized op's tensor-input arity, so a zero-param one would
     # register an op with no inputs and leave _shape_stub indexing inputs[0].
     with pytest.raises(ValueError, match=">=1 input"):
-        _synthesize_torch_op_qualname(_StubOp(name, _no_inputs_infer_shape, _no_inputs_infer_dtype))
+        _bind_to_torch_dispatcher(_StubOp(name, _no_inputs_infer_shape, _no_inputs_infer_dtype))
     assert not hasattr(getattr(torch.ops, ns, None), short)  # nothing was registered

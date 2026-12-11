@@ -23,7 +23,6 @@ from typing import Optional
 from ..common import return_annotations, torch_op
 from ..common.compile import _as_tuple_of
 from ..common.exported_custom_op import _build_node_meta_completer
-from ..common.finalize import _register_reset_hook, _register_synthesizer
 
 __all__ = ("recorded_onnx_opset_floor",)
 
@@ -218,9 +217,11 @@ def _set_symbolic_output_type(op, inputs, attr_values, node_outputs, n_out) -> N
 
 
 def _synthesize_onnx(op, spec) -> None:
-    """Synthesize + register the ONNX symbolic for *op* from *spec* (skipped if manually attached)."""
-    if op._onnx_symbolic_attached:
-        return  # already synthesized (idempotency guard)
+    """Register the Torch-to-ONNX export callback for op using spec.
+
+    common.finalize tracks successful registrations and retries failures.
+    Record the required ONNX opset only after Torch registration succeeds.
+    """
     n_out = return_annotations.infer_shape_output_arity(op._infer_shape_fn)
     op_type = _qualify_op_type(spec.op_type)
     domain, domain_opset_version = spec.domain, spec.domain_opset_version
@@ -250,12 +251,6 @@ def _synthesize_onnx(op, spec) -> None:
         _set_symbolic_output_type(op, inputs, attr_values, out, n_out)
         return out
 
-    op._onnx_symbolic_attached = True
     import torch.onnx  # noqa: PLC0415 - optional dependency: only the synthesis path needs torch.onnx
     torch.onnx.register_custom_op_symbolic(op._torch_op_qualname, _symbolic, spec.opset_version)
     _ONNX_OPSET_FLOORS[op._torch_op_qualname] = spec.opset_version
-
-
-# Bind this layer's wiring into the finalize registry; the import edge runs onnx -> common.
-_register_synthesizer("onnx", _synthesize_onnx)
-_register_reset_hook(_reset_onnx_opset_floors)

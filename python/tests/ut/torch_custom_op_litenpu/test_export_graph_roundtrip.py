@@ -73,27 +73,29 @@ class _ScaleBiasModel(nn.Module):
         return torch.ops.pypto.scale_bias(a, b, bias=_BIAS_VALUE, scale=_SCALE_VALUE)
 
 
+def _declare_scale_bias(qualname, spec, torch_defn=_scale_bias_torch):
+    return ExportedCustomOp(
+        kernel=_scale_bias_factory,
+        infer_shape=_scale_bias_infer_shape,
+        infer_dtype=_scale_bias_infer_dtype,
+        torch_defn=torch_defn,
+        torch_op_qualname=qualname,
+        onnx_spec=spec,
+        attrs=list(_ATTRS),
+    )
+
+
 @pytest.fixture()
 def declared_op():
     """Declare the op, finalize its synthesized ONNX symbolic, and clear the export state around it."""
     _reset_export_state()
-    op = ExportedCustomOp(
-        kernel=_scale_bias_factory,
-        infer_shape=_scale_bias_infer_shape,
-        infer_dtype=_scale_bias_infer_dtype,
-        torch_defn=_scale_bias_torch,
-        torch_op_qualname=_QUALNAME,
-        onnx_spec=_SPEC,
-        attrs=list(_ATTRS),
-    )
+    op = _declare_scale_bias(_QUALNAME, _SPEC)
     finalize_pending_ops()
     yield op
     _reset_export_state()
 
 
-@pytest.fixture()
-def exported_model(declared_op, tmp_path):
-    """The reloaded ``onnx.ModelProto`` produced by a real ``torch.onnx.export`` of the declared op."""
+def _export_scale_bias(tmp_path):
     a = torch.rand(_SHAPE, dtype=_DTYPE)
     b = torch.rand(_SHAPE, dtype=_DTYPE)
     path = str(tmp_path / "scale_bias.onnx")
@@ -105,6 +107,11 @@ def exported_model(declared_op, tmp_path):
             custom_opsets={_SPEC.domain: _SPEC.domain_opset_version},
         )
     return onnx.load(path)
+
+
+@pytest.fixture()
+def exported_model(declared_op, tmp_path):
+    return _export_scale_bias(tmp_path)
 
 
 def _pypto_node(model):
@@ -127,6 +134,25 @@ def test_node_op_type_and_domain(exported_model):
     opset = {o.domain: o.version for o in exported_model.opset_import}
     assert opset["pypto"] == 1
     assert opset[_SPEC.domain] == _SPEC.domain_opset_version
+
+
+@pytest.mark.parametrize("qualname, error, resolve_op", (
+    ("onnx::test_scale_bias", "reserves the 'onnx::' namespace", lambda: torch.ops.onnx.test_scale_bias),
+    ("pypto::test_scale_bias.special", "overload suffixes", lambda: torch.ops.pypto.test_scale_bias.special),
+))
+def test_invalid_onnx_name_allows_torch_only_calls_and_unrelated_exports(
+        qualname, error, resolve_op, declared_op, tmp_path):
+    _declare_scale_bias(qualname, None)
+    with pytest.raises(ValueError, match=error):
+        _declare_scale_bias(qualname, _SPEC, torch_defn=lambda a, b, bias, scale: a - b)
+
+    x = torch.ones(_SHAPE, dtype=_DTYPE)
+    op = resolve_op()
+    torch.testing.assert_close(op(x, x, bias=0, scale=1.0), x + x)
+
+    finalize_pending_ops()
+    node = _pypto_node(_export_scale_bias(tmp_path))
+    assert (node.domain, node.op_type) == ("pypto", "PyptoCustomOpScaleBias")
 
 
 def test_node_and_graph_arity(exported_model):

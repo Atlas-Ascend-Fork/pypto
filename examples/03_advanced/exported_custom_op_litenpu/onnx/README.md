@@ -1,43 +1,52 @@
-# ONNX 导出样例
+# ONNX导出样例
 
-本目录展示如何声明 PyPTO 自定义算子、导出 ONNX 模型并执行模型。
+本目录展示如何声明PyPTO自定义算子、导出ONNX模型并执行模型。
 
 ## 样例列表
 
 | 样例 | 用途 | 样例特定用法 |
 |---|---|---|
 | [add/](add/) | 声明、导出并执行逐元素加法自定义算子。 | — |
-| [nested_control_flow/](nested_control_flow/) | 展示如何发现嵌套 ONNX `If` 子图中的加法、减法和乘法算子。根图中不包含 PyPTO 算子。 | `run_demo.py` 的 `--branch` 参数可选 `add`、`sub` 或 `mul`，用于选择执行分支。参见[导出实现说明](nested_control_flow/export_demo.py)。 |
+| [nested_control_flow/](nested_control_flow/) | 展示如何发现嵌套ONNX `If`子图中的加法、减法和乘法算子。根图中不包含PyPTO算子。 | `run_demo.py`的`--branch`参数可选`add`、`sub`或`mul`，用于选择执行分支。参见[导出实现说明](nested_control_flow/export_demo.py)。 |
 
 “—” 表示除通用运行说明外，没有额外的选项或限制。
 
 ## 自定义算子框架概览
 
-以下四张图展示框架如何支持这些 ONNX 样例，分别介绍算子声明与 ONNX 导出、算子库构建与安装、Python 执行，以及 ATC/GE 编译与启动准备。
+以下四张图展示框架如何支持这些ONNX样例，分别介绍算子声明与ONNX导出、算子库构建与安装、Python执行，以及ATC/GE编译与启动准备。
 
-“Repository tools” 指 `tools/exported_custom_op_litenpu`；“Installed extension” 指 `pypto.extensions.torch_custom_op_litenpu`。
+“Repository tools” 指`tools/exported_custom_op_litenpu`；“Installed extension” 指`pypto.extensions.torch_custom_op_litenpu`。
 
-**框架图示说明：** 实线箭头从使用方指向其使用的模块；虚线箭头表示制品传递方向。
+**框架图示说明：** 实线箭头从使用方指向其使用的模块；虚线箭头表示制品传递方向。有色实线表示回调注册。
 
 <details>
-<summary><strong>算子声明与 ONNX 导出</strong> — 点击展开图示</summary>
+<summary><strong>算子声明与ONNX导出</strong> — 点击展开图示</summary>
 
-`ExportedCustomOp` 将 kernel、推导回调、可选的类型化属性和可选的 CPU 参考实现（`torch_defn`）关联起来；`torch_op_qualname` 配置 Torch 注册，`onnx_spec=OnnxSymbolicSpec(...)` 配置 ONNX 导出。在这些样例中，导入算子模块时会注册对应的 Torch 算子；导出定型阶段会生成并注册对应的 ONNX symbolic。
+`ExportedCustomOp`将kernel、推导回调、可选的类型化属性和可选的CPU参考实现（`torch_defn`）关联起来；`torch_op_qualname`配置Torch注册，`onnx_spec=OnnxSymbolicSpec(...)`配置ONNX导出。样例模块声明带有`onnx_spec`的算子时，PyPTO会在注册Torch算子前检查其Torch名称。名称不能使用`onnx::`命名空间，也不能带有`.special`等重载后缀。ONNX symbolic会在导出定型阶段注册。
 
 ```mermaid
-%%{init: {"flowchart": {"wrappingWidth": 320}}}%%
+%%{init: {"flowchart": {"wrappingWidth": 320, "nodeSpacing": 80, "rankSpacing": 90}}}%%
 flowchart TB
+    OA -->|"Register ONNX callbacks"| FA
+    linkStyle 0 stroke:#8e44ad,stroke-width:2px
+
     subgraph TOOLS["Repository tools"]
         E["<b>export/onnx_export.py</b><br/>onnx_export_session()<br/>resolve_pypto_export_opset()"]
     end
 
-    subgraph EXT["Installed extension"]
+    subgraph EXT[" "]
+        EH["Installed extension"]:::heading
         A["<b>common/exported_custom_op.py</b><br/>ExportedCustomOp"]
         AS["<b>common/attr_spec.py</b><br/>AttrSpec<br/>Typed attribute declarations"]
         KS["<b>common/kernel_snippet.py</b><br/>build_kernel_compile_snippet()"]
         OS["<b>onnx/spec.py</b><br/>OnnxSymbolicSpec"]
         T["<b>common/torch_op.py</b><br/>Torch registration and dispatch"]
-        F["<b>common/finalize.py</b><br/>finalize_pending_ops()<br/>Finalize ONNX export registration"]
+        F["<b>common/finalize.py</b><br/>Export registration queue<br/>finalize_pending_ops()"]
+        subgraph REG[" "]
+            direction LR
+            FA["<b>common/_format_adapter.py</b><br/>Registered format callbacks"]
+            OA["<b>onnx/_adapter.py</b><br/>ONNX format handler"]
+        end
         O["<b>onnx/export.py</b><br/>ONNX symbolics"]
     end
 
@@ -46,10 +55,13 @@ flowchart TB
     A -->|"Use kernel<br/>and callbacks"| D
     A -->|"Generate snippet"| KS
     A -->|"Use attributes"| AS
-    A -->|"Use export<br/>configuration"| OS
+    O -->|"Read export<br/>configuration"| OS
     A -->|"Register<br/>Torch operator"| T
-    A -->|"Queue for<br/>export registration"| F
-    O -->|"Register<br/>ONNX synthesizer"| F
+    A -->|"Check Torch name<br/>and queue export"| F
+    F -->|"Look up export handler"| FA
+    F -->|"Check Torch name<br/>via callback"| OA
+    F -->|"Call registered export<br/>callback"| O
+    OA -->|"Import ONNX<br/>registration function"| O
     E -->|"Finalize<br/>declarations"| F
     E -->|"Read opset floor"| O
     E -->|"Enter export scope"| T
@@ -57,10 +69,15 @@ flowchart TB
     %% Invisible layout constraints only; these are not dependencies.
     E ~~~ A
 
-    AS ~~~ OS
     OS ~~~ KS
     KS ~~~ D
     T ~~~ F
+    AS ~~~ T
+    style REG fill:transparent,stroke:none
+    E ~~~ EH
+    EH ~~~ A
+    EH ~~~ OA
+    classDef heading fill:transparent,stroke:none,font-weight:bold
 ```
 
 </details>
@@ -73,6 +90,9 @@ flowchart TB
 ```mermaid
 %%{init: {"flowchart": {"wrappingWidth": 320, "nodeSpacing": 70, "rankSpacing": 75}}}%%
 flowchart TB
+    OA -->|"Register ONNX readers"| FA
+    linkStyle 0 stroke:#8e44ad,stroke-width:2px
+
     subgraph TOOLS["Repository tools"]
         CMD["<b>deploy/build_so_and_setup.py</b><br/>Build, then set up"]
         S["<b>deploy/setup.py</b><br/>setup_onnx_custom_op_so()<br/>Install library and kernel Python files"]
@@ -88,6 +108,11 @@ flowchart TB
         N["<b>common/node_reader.py</b><br/>iter_pypto_nodes() · metadata readers"]
         W["<b>onnx/node_reader.py</b><br/>Graph traversal and attribute readers"]
         AS["<b>common/attr_spec.py</b><br/>AttrSpec<br/>Typed attribute declarations"]
+        subgraph REG[" "]
+            direction LR
+            FA["<b>common/_format_adapter.py</b><br/>Registered format callbacks"]
+            OA["<b>onnx/_adapter.py</b><br/>ONNX callback registration"]
+        end
     end
 
     CMD -->|"Build"| B
@@ -96,7 +121,9 @@ flowchart TB
     B -->|"Discover custom-op nodes"| Q
     Q -->|"Load ONNX model from<br/>path"| L
     B -->|"Generate C++"| G
-    N -->|"Read ONNX nodes and metadata"| W
+    N -->|"Select node readers"| FA
+    N -->|"Call registered readers"| W
+    OA -->|"Import node-reading<br/>functions"| W
     Q -->|"Find and check custom nodes"| N
     B -->|"Read operator metadata"| N
     E -->|"Validate custom nodes"| N
@@ -113,14 +140,18 @@ flowchart TB
     EH ~~~ AS
 
     classDef heading fill:transparent,stroke:none,font-weight:bold
+    style REG fill:transparent,stroke:none
+    G ~~~ EH
+    EH ~~~ OA
+    AS ~~~ N
 ```
 
 </details>
 
 <details>
-<summary><strong>Python 执行：参考实现、模拟器与 NPU</strong> — 点击展开图示</summary>
+<summary><strong>Python执行：参考实现、模拟器与NPU</strong> — 点击展开图示</summary>
 
-Torch 分发选择用户提供的参考实现，或在模拟器/NPU 上下文中执行 PyPTO kernel。Python 执行无需导出 ONNX，也无需构建 ONNX 自定义算子库。
+Torch分发选择用户提供的参考实现，或在模拟器/NPU上下文中执行PyPTO kernel。Python执行无需导出ONNX，也无需构建ONNX自定义算子库。
 
 ```mermaid
 %%{init: {"flowchart": {"wrappingWidth": 320}}}%%
@@ -153,9 +184,9 @@ flowchart TB
 </details>
 
 <details>
-<summary><strong>ATC/GE 编译与启动准备</strong> — 点击展开图示</summary>
+<summary><strong>ATC/GE编译与启动准备</strong> — 点击展开图示</summary>
 
-ATC/GE 调用已安装算子库的推导与编译回调，获取 kernel 制品和启动信息。
+ATC/GE调用已安装算子库的推导与编译回调，获取kernel制品和启动信息。
 
 ```mermaid
 %%{init: {"flowchart": {"wrappingWidth": 320}}}%%
@@ -194,42 +225,42 @@ flowchart TB
 ### 环境准备
 
 请先完成[上级指南中的公共前置条件](../README.md#前置条件)。
-ONNX 所需的额外条件如下。
+ONNX所需的额外条件如下。
 
 #### 依赖说明
 
-`export_demo.py` 的导出链路依赖 `onnx`，它是**可选依赖**：ONNX 导出时需要，PyPTO 核心与
-`run_demo.py` 的 CPU/设备运行路径都不依赖它（`pypto.extensions.torch_custom_op_litenpu` 对 `onnx`
+`export_demo.py`的导出链路依赖`onnx`，它是**可选依赖**：ONNX导出时需要，PyPTO核心与
+`run_demo.py`的CPU/设备运行路径都不依赖它（`pypto.extensions.torch_custom_op_litenpu`对`onnx`
 采用函数内懒加载）。首次导出前请先安装：
 
 ```bash
 pip install onnx
 ```
 
-未安装时 `export_demo.py` 会报 `ModuleNotFoundError: No module named 'onnx'`。
+未安装时`export_demo.py`会报`ModuleNotFoundError: No module named 'onnx'`。
 
-#### ATC/GE 要求
+#### ATC/GE要求
 
-构建与加载供 ATC/GE 使用的 ONNX 自定义算子库，需要 CANN 提供兼容的 GE 开发头文件与运行时库。
+构建与加载供ATC/GE使用的ONNX自定义算子库，需要CANN提供兼容的GE开发头文件与运行时库。
 
 ### 执行样例
 
-每个样例应在独立的 Python 进程中运行，以避免 Python 模块缓存与 Torch 算子注册表中的冲突。
+每个样例应在独立的Python进程中运行，以避免Python模块缓存与Torch算子注册表中的冲突。
 
-请在本目录（`examples/03_advanced/exported_custom_op_litenpu/onnx/`）下运行。以下命令使用 `add/`。运行其他样例时，将脚本路径中的 `add/` 替换为该样例的目录，并遵循样例列表中的相应用法说明。
+请在本目录（`examples/03_advanced/exported_custom_op_litenpu/onnx/`）下运行。以下命令使用`add/`。运行其他样例时，将脚本路径中的`add/`替换为该样例的目录，并遵循样例列表中的相应用法说明。
 
-**ONNX 导出与算子库安装**
+**ONNX导出与算子库安装**
 
-`export_demo.py` 导出 ONNX 模型。`tools/exported_custom_op_litenpu/deploy/build_so_and_setup.py` 从该制品构建自定义算子库 `libcust_opapi.so`，并放置到 `framework/onnx/` 下供 ATC/GE 发现，同时将所需的 kernel Python 文件安装到 `op_kernel/` 下。
+`export_demo.py`导出ONNX模型。`tools/exported_custom_op_litenpu/deploy/build_so_and_setup.py`从该制品构建自定义算子库`libcust_opapi.so`，并放置到`framework/onnx/`下供ATC/GE发现，同时将所需的kernel Python文件安装到`op_kernel/`下。
 
 ```bash
 python3 add/export_demo.py /tmp/add.onnx        # 导出 ONNX 模型
 python3 ../../../../tools/exported_custom_op_litenpu/deploy/build_so_and_setup.py /tmp/add.onnx
 ```
 
-**Python 执行**
+**Python执行**
 
-`run_demo.py` 按以下模式之一执行模型：
+`run_demo.py`按以下模式之一执行模型：
 
 ```bash
 python3 add/run_demo.py                         # 在 cpu 上运行（各算子的 torch_defn），从不导出
@@ -237,15 +268,15 @@ python3 add/run_demo.py --device=npu            # 在设备上运行真实 kerne
 python3 add/run_demo.py --soc_version=Kirin9030 # 在环境级 NPU 模拟器上运行
 ```
 
-在支持这些参数的入口中，`run_demo.py` 接受 `--device={cpu,npu}` 与 `--soc_version=<soc>`。后者选择环境级 NPU 模拟器，要求使用 `--device=cpu` 或省略 `--device`，不能与 `--device=npu` 同时使用。
+在支持这些参数的入口中，`run_demo.py`接受`--device={cpu,npu}`与`--soc_version=<soc>`。后者选择环境级NPU模拟器，要求使用`--device=cpu`或省略`--device`，不能与`--device=npu`同时使用。
 
 ## 算子命名
 
-算子声明分别配置 Torch 名称与 ONNX 类型：
+算子声明分别配置Torch名称与ONNX类型：
 
 | 配置 | 使用位置 |
 |---|---|
-| `torch_op_qualname="pypto::add"` | 模型通过 `torch.ops.pypto.add(...)` 调用算子。 |
-| `OnnxSymbolicSpec(op_type="Add", ...)` | 导出的 ONNX 节点类型为 `PyptoCustomOpAdd`。 |
+| `torch_op_qualname="pypto::add"` | 模型通过`torch.ops.pypto.add(...)`调用算子。 |
+| `OnnxSymbolicSpec(op_type="Add", ...)` | 导出的ONNX节点类型为`PyptoCustomOpAdd`。 |
 
-请显式设置这两个字段。框架为 ONNX 类型添加 `PyptoCustomOp` 前缀，而不是根据 Torch 名称推导该类型。
+请显式设置这两个字段。框架为ONNX类型添加`PyptoCustomOp`前缀，而不是根据Torch名称推导该类型。

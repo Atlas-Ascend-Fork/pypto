@@ -46,7 +46,7 @@ from .node_meta import (
     _META_KEY__PYPTO_PACKAGE_VERSION,
     _RESERVED_META_KEYS,
 )
-from .torch_op import _is_exporting, exporting_scope
+from .torch_op import _bind_to_torch_dispatcher, _is_exporting, exporting_scope
 
 __all__ = (
     "ExportedCustomOp",
@@ -264,15 +264,11 @@ class ExportedCustomOp:
         self._torch_defn_fn = None  # optional eager-torch reference (the run-path compute)
         self._torch_defn_output_checked = False  # first-call shape/dtype assert guard (see _assert_torch_defn_output)
         self._create_kernel_fn = None  # FROM_FACTORY: a plain create_*_kernel factory returning a jit kernel
-        self._onnx_symbolic_attached = False
 
-        # Config-driven finalization (declare then finalize). When ``torch_op_qualname`` / a framework
-        # spec is given, pypto synthesizes the torch op + symbolic at export time (finalize_pending_ops)
-        # instead of the demo hand-writing them. An ``*_spec`` requires ``torch_op_qualname``; a bare
-        # ``torch_op_qualname`` is fine.
+        # torch_op_qualname enables Torch registration during construction.
+        # An export specification also requires that name; its format handler registers
+        # the export callback when finalize_pending_ops runs.
         self._torch_op_qualname = torch_op_qualname
-        self._onnx_spec = onnx_spec
-        self._finalized = False
         if onnx_spec is not None and torch_op_qualname is None:
             raise ValueError(
                 "ExportedCustomOp(onnx_spec=...) requires torch_op_qualname=... (the torch op qualified name)"
@@ -351,11 +347,10 @@ class ExportedCustomOp:
         if torch_defn is not None:
             self._attach_torch_defn(torch_defn)
         if torch_op_qualname is not None:
-            # Auto-registers once qualname + both infer fns are attached (checked above). This is the
-            # only torch-op registration path -- a registration error (e.g. an unresolvable infer_shape
-            # return annotation) surfaces here, not at export time.
-            torch_op._synthesize_torch_op_qualname(self)
-            finalize._register_pending_op(self)
+            export_options = {"onnx_spec": onnx_spec}
+            finalize._validate_torch_qualname_for_export(torch_op_qualname, export_options)
+            _bind_to_torch_dispatcher(self)
+            finalize._register_pending_op(self, export_options=export_options)
 
     def _attach_kernel(self, fn):
         """Store the op's kernel, distinguishing the DIRECT (jit) and FROM_FACTORY forms.

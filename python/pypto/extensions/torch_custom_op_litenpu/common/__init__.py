@@ -6,12 +6,10 @@
 # INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY, OR FITNESS FOR A PARTICULAR PURPOSE.
 # See LICENSE in the root of the software repository for the full text of the License.
 # -----------------------------------------------------------------------------------------------------------
-"""Framework-agnostic kernel-source machinery.
+"""Shared operator declarations, export metadata and Torch execution helpers.
 
-Holds the op authoring surface (``exported_custom_op``: the ``ExportedCustomOp`` class and the shared
-export closures), the declare-then-finalize registry (``finalize``), the node-meta schema (``node_meta``), the
-self-contained kernel compile-snippet packing (``kernel_snippet``), authoring constants (``authoring``),
-source-manipulation utils (``source_utils``), the schema-driven node readers (``node_reader``), and the
-runtime compile contract (``compile``).
-Nothing here depends on a specific export framework.
+Authoring and declaration modules store kernels, callbacks and attributes.
+Finalization registers export callbacks through format handlers.
+Snippet helpers capture Python source; node readers use the registered handlers.
+Torch registration and run helpers select and execute the operator implementation.
 """

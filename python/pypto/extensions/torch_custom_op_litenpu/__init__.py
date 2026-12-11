@@ -11,9 +11,6 @@
 The ``_litenpu`` suffix names the deploy path, not a soc check: nothing here inspects ``soc_version``,
 which is forwarded verbatim to ``pypto.set_codegen_options``. pypto core's ``frontend/parser/entry.py``
 requires exactly one compiled kernel object, which LiteNPU guarantees and a partitioned kernel violates.
-
-Held here is ONLY what concerns the pypto kernel SOURCE -- ``common`` maps the modules. Whole-graph
-orchestration and the build tooling that makes a deployable op library live with the consuming application.
 """
 # Load order matters: common.compile and common.exported_custom_op carry no subpackage dependency, so they
 # load fully first.
@@ -21,5 +18,10 @@ from .common.compile import *  # noqa: F403, I001 - keep the load order describe
 from .common.exported_custom_op import *  # noqa: F403
 from .common.attr_spec import AttrSpec  # noqa: F401 - re-export
 from .common.node_reader import *  # noqa: F403
+from .onnx import _adapter as _onnx_adapter
 from .onnx.export import recorded_onnx_opset_floor  # noqa: F401 - re-export
 from .onnx.spec import OnnxSymbolicSpec  # noqa: F401 - re-export
+
+# Install the built-in handler as part of the ordinary package import. _adapter.py itself has no
+# module-scope dependency on the external onnx wheel.
+_onnx_adapter._register_builtin_onnx_handler()
