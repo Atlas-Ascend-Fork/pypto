@@ -2150,6 +2150,8 @@ def test_store_and_store_tile_with_scaling_tile_use_store_op(monkeypatch):
         (pl.ND, pl.NZ, [1, 0]),
         (pl.ND, pl.ZN, [1, 0]),
         (pl.NZ, pl.NZ, [0, 1]),
+        (pl.ND, pl.ND, [0, 1]),
+        (pl.ND, pl.DN, [1, 0]),
     ],
 )
 def test_mat_load_rejects_dtype_mismatch(
@@ -2168,6 +2170,42 @@ def test_mat_load_rejects_dtype_mismatch(
 
     with pytest.raises(InvalidType, match=rf"{operation_name}: unsupported layout/dtype combination"):
         main.to_kernel_def().parse_target_program(ir.SectionKind.Cube)
+
+
+@pytest.mark.parametrize("arch", ["3510", "9201"])
+@pytest.mark.parametrize("operation_name", ["load", "load_tile"])
+@pytest.mark.parametrize("layout,order", [(pl.ND, [0, 1]), (pl.DN, [1, 0])])
+@pytest.mark.parametrize(
+    "dtype",
+    [
+        pl.DT_INT8,
+        pl.DT_UINT8,
+        pl.DT_FP16,
+        pl.DT_BF16,
+        pl.DT_INT16,
+        pl.DT_UINT16,
+        pl.DT_FP32,
+        pl.DT_INT32,
+        pl.DT_UINT32,
+        pl.DT_INT64,
+        pl.DT_UINT64,
+    ],
+)
+def test_mat_load_accepts_same_layout_and_dtype(monkeypatch, arch, operation_name, layout, order, dtype):
+    monkeypatch.setenv("PYPTOPRO_JIT_ARCH", arch)
+    operation = getattr(pl, operation_name)
+
+    @pl.jit(auto_mutex=False)
+    def main(x: pl.Tensor[[64, 64], dtype]):
+        tile_type = pl.TileType(shape=[32, 32], dtype=dtype, target_memory=pl.MemorySpace.Mat, layout=layout)
+        tile = pl.make_tile(tile_type, addr=0)
+        operation(tile, x, [0, 0], order=order)
+
+    program, _ = main.to_kernel_def().parse_target_program(ir.SectionKind.Cube)
+    call = _find_call(program.get_function(main.__name__), "block.load")
+    assert call.args[0].type.dtype == dtype
+    assert call.args[1].type.dtype == dtype
+    assert bool(ir.get_attributes(call).get("is_transpose", False)) == (layout == pl.DN)
 
 
 @pytest.mark.parametrize("arch", ["3510", "9201"])

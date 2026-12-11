@@ -2357,9 +2357,30 @@ _3510_LOAD_COMBOS = (
     ("GM", "Mat", Layout.DN, Layout.NZ, DataType.FP32, DataType.FP32),
     ("GM", "Mat", Layout.DN, Layout.NZ, DataType.INT32, DataType.INT32),
     ("GM", "Mat", Layout.DN, Layout.NZ, DataType.UINT32, DataType.UINT32),
-    # ND → ND（仅 INT64 / UINT64）
+    # ND → ND（源、目的同类型）
+    ("GM", "Mat", Layout.ND, Layout.ND, DataType.INT8, DataType.INT8),
+    ("GM", "Mat", Layout.ND, Layout.ND, DataType.UINT8, DataType.UINT8),
+    ("GM", "Mat", Layout.ND, Layout.ND, DataType.FP16, DataType.FP16),
+    ("GM", "Mat", Layout.ND, Layout.ND, DataType.BF16, DataType.BF16),
+    ("GM", "Mat", Layout.ND, Layout.ND, DataType.INT16, DataType.INT16),
+    ("GM", "Mat", Layout.ND, Layout.ND, DataType.UINT16, DataType.UINT16),
+    ("GM", "Mat", Layout.ND, Layout.ND, DataType.FP32, DataType.FP32),
+    ("GM", "Mat", Layout.ND, Layout.ND, DataType.INT32, DataType.INT32),
+    ("GM", "Mat", Layout.ND, Layout.ND, DataType.UINT32, DataType.UINT32),
     ("GM", "Mat", Layout.ND, Layout.ND, DataType.INT64, DataType.INT64),
     ("GM", "Mat", Layout.ND, Layout.ND, DataType.UINT64, DataType.UINT64),
+    # DN → DN（源、目的同类型）
+    ("GM", "Mat", Layout.DN, Layout.DN, DataType.INT8, DataType.INT8),
+    ("GM", "Mat", Layout.DN, Layout.DN, DataType.UINT8, DataType.UINT8),
+    ("GM", "Mat", Layout.DN, Layout.DN, DataType.FP16, DataType.FP16),
+    ("GM", "Mat", Layout.DN, Layout.DN, DataType.BF16, DataType.BF16),
+    ("GM", "Mat", Layout.DN, Layout.DN, DataType.INT16, DataType.INT16),
+    ("GM", "Mat", Layout.DN, Layout.DN, DataType.UINT16, DataType.UINT16),
+    ("GM", "Mat", Layout.DN, Layout.DN, DataType.FP32, DataType.FP32),
+    ("GM", "Mat", Layout.DN, Layout.DN, DataType.INT32, DataType.INT32),
+    ("GM", "Mat", Layout.DN, Layout.DN, DataType.UINT32, DataType.UINT32),
+    ("GM", "Mat", Layout.DN, Layout.DN, DataType.INT64, DataType.INT64),
+    ("GM", "Mat", Layout.DN, Layout.DN, DataType.UINT64, DataType.UINT64),
     # ND → ZZ（仅 FP8E8M0；MX_A ND→ZZ 通路）
     ("GM", "Mat", Layout.ND, Layout.ZZ, DataType.FP8E8M0, DataType.FP8E8M0),
     # DN → ZZ（仅 FP8E8M0；MX_A DN→ZZ 通路）
