@@ -144,8 +144,9 @@ void LogPassRuntime(const std::string& identifier, Program& program, Function& f
 {
     auto end = std::chrono::high_resolution_clock::now();
     auto duration = std::chrono::duration_cast<std::chrono::microseconds>(end - start);
-    APASS_LOG_INFO_F(Elements::Function, "The Runtime of pass %s for program %s function %s is %ld us.",
-                     identifier.c_str(), program.Name().c_str(), function.GetMagicName().c_str(), duration.count());
+    APASS_LOG_INFO_F(Elements::Function, "The Runtime of pass %s for program %s function %s is %lld us.",
+                     identifier.c_str(), program.Name().c_str(), function.GetMagicName().c_str(),
+                     static_cast<long long>(duration.count()));
 }
 
 void ExtractPassLogByFunction(const Function& function, const std::string& strategy)

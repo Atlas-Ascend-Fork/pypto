@@ -17,6 +17,7 @@
 #define TILE_FWK_PASS_PASS_COMMON_DEFS_H_
 #include <vector>
 #include "interface/tensor/logical_tensor.h"
+#include "interface/operation/opcode.h"
 
 namespace npu {
 namespace tile_fwk {
@@ -36,7 +37,7 @@ struct AssembleOp {
     LogicalTensorPtr input;
     LogicalTensorPtr output;
     const Operation* originOp = nullptr;
-    Opcode opcode;
+    Opcode opcode = Opcode::OP_ASSEMBLE;
 };
 
 struct ViewOp {

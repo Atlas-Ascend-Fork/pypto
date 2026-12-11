@@ -24,7 +24,7 @@
 
 namespace npu {
 namespace tile_fwk {
-class AutoCastChecker : Checker {
+class AutoCastChecker : public Checker {
 public:
     Status DoDefaultEnabledPreCheck(Function& function) override;
     Status DoPostCheck(Function& function) override;
