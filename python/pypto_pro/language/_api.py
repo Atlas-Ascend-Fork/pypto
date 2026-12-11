@@ -105,7 +105,12 @@ def load(
     """Load data from GM Tensor into on-chip Tile by absolute element coordinates.
 
     Args:
-        dst_tile: Destination Tile (L1 or UB only)
+        dst_tile: Destination Tile (L1 or UB only). A conv-layout destination
+            (``pl.NC1HWC0`` / ``pl.NDC1HWC0``) is packed by its runtime valid shape:
+            the GM window is bounded by the valid shape and the C1 blocks are stored
+            one after another at validH * validW * C0, the layout ``pl.img2col``
+            addresses. Set the valid shape with ``pl.set_validshape`` before the load;
+            without it the valid shape equals the declared shape.
         src_tensor: Source Tensor (global memory, from kernel parameter)
         offsets: Element-level offset per axis, e.g. ``[row, col]`` or ``[b, n, sq, sk]``
         order: Optional, mapping of Tile dimensions to Tensor axes.
@@ -404,7 +409,10 @@ def img2col(
     Args:
         dst_tile: Destination Tile in ``Left`` (L0A) memory, dtype matching src (fp16/bf16)
         src_tile: Source conv-layout TileType in ``Mat`` (L1) memory — ``pl.NC1HWC0``
-            shape ``[1, C1, H, W, C0]`` or ``pl.NDC1HWC0`` shape ``[1, 1, C1, H, W, C0]``
+            shape ``[1, C1, H, W, C0]`` or ``pl.NDC1HWC0`` shape ``[1, 1, C1, H, W, C0]``.
+            Its runtime valid shape is the window geometry: the padding boundary and
+            the C1 block pitch follow the valid H, W and C1, so the tile must have been
+            loaded (``pl.load``) with the same valid shape.
         config: ``pl.Img2ColConfig`` window geometry — kernel/stride/dilation/pad_value
             are compile-time constants; padding entries are constants or runtime
             integer scalars
@@ -2181,7 +2189,9 @@ def TileType(  # noqa: N802 -- the user writes pl.TileType(...), a class constru
         shape: Tile shape per axis
         dtype: Element data type, e.g. ``pl.DT_FP16``
         target_memory: On-chip memory space the tile occupies
-        valid_shape: Optional smaller shape actually holding data (not supported by conv-layout tiles)
+        valid_shape: Optional smaller shape actually holding data. A conv-layout tile takes one
+            value per shape dimension: all ``-1`` (the default) for a runtime valid shape set
+            with ``pl.set_validshape``, or compile-time constants
         layout: Optional tensor layout (ND/DN/NZ/ZN/NN/ZZ), or a conv layout
             (NC1HWC0/NDC1HWC0/FRACTAL_Z/FRACTAL_Z_3D) for a multi-dim L1 ConvTile
         fractal: Optional fractal size (not supported by conv-layout tiles)

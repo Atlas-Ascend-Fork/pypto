@@ -828,7 +828,14 @@ TEST(BackendCCEBlockOutOps, ConvLoadNchwInputEmitsConvGlobalTensorAndTload)
     // A per-call conv GlobalTensor with the NCHW layout tag spelled over the window.
     EXPECT_CONTAINS(code, "pto::Layout::NCHW");
     EXPECT_CONTAINS(code, "TASSIGN(");
-    EXPECT_CONTAINS(code, "TLOAD(tile.tile, ");
+    // The feature-map window is loaded through a descriptor declared with the tile's
+    // runtime valid shape, which is how TIMG2COL addresses its source.
+    EXPECT_CONTAINS(code, "pto::ConvTileShape<-1, -1, -1, -1, -1>>");
+    EXPECT_CONTAINS(code, "__conv_gt0PackedType __conv_gt0_packed(tile.tile.GetValidShape(0), "
+                          "tile.tile.GetValidShape(1), tile.tile.GetValidShape(2), "
+                          "tile.tile.GetValidShape(3), tile.tile.GetValidShape(4));");
+    EXPECT_CONTAINS(code, "TASSIGN(__conv_gt0_packed, (uint64_t)(tile.tile.data()));");
+    EXPECT_CONTAINS(code, "TLOAD(__conv_gt0_packed, __conv_gt0);");
     // The conv path has no 2-D SetShape/ValidRow logic.
     EXPECT_NOT_CONTAINS(code, "SetShape");
 }
@@ -846,7 +853,8 @@ TEST(BackendCCEBlockOutOps, ConvLoadNcdhwInputEmitsNcdhwGlobalTensor)
     info->codegenFunc(call, codegen);
     auto code = codegen.GetEmittedCode();
     EXPECT_CONTAINS(code, "pto::Layout::NCDHW");
-    EXPECT_CONTAINS(code, "TLOAD(tile.tile, ");
+    EXPECT_CONTAINS(code, "pto::ConvTileShape<-1, -1, -1, -1, -1, -1>>");
+    EXPECT_CONTAINS(code, "TLOAD(__conv_gt0_packed, __conv_gt0);");
     EXPECT_NOT_CONTAINS(code, "SetShape");
 }
 
@@ -891,7 +899,8 @@ TEST(BackendCCEBlockOutOps, ConvLoadClampsWindowCWithRuntimeChannelOffset)
     TestableCCECodegen codegen(ir::SectionKind::Cube);
     // C_in=3 fmap loaded into a 16-channel NC1HWC0 block with a runtime channel
     // offset: the GM view's C extent is min(16, 3 - offset), evaluated per load,
-    // so the read never passes the tensor end. setValidShape is untouched.
+    // so the read never passes the tensor end, and then bounded by the window's
+    // runtime valid C1 * C0 like every feature-map extent. setValidShape is untouched.
     auto tensor = MakeTensorVar("x", {1, 3, 8, 8}, ir::DataType::FP16, ir::Layout::ND);
     auto tile = MakeConvTileVar("tile", {1, 1, 8, 8, 16}, ir::Layout::NC1HWC0);
     codegen.RegisterPointer("x", "x_ptr");
@@ -903,9 +912,13 @@ TEST(BackendCCEBlockOutOps, ConvLoadClampsWindowCWithRuntimeChannelOffset)
     ASSERT_NE(info, nullptr);
     info->codegenFunc(call, codegen);
     auto code = codegen.GetEmittedCode();
-    EXPECT_CONTAINS(code, "__conv_gt0Shape(1, (16 < (3 - c_off) ? 16 : (3 - c_off)), 8, 8)");
+    EXPECT_CONTAINS(code, "__conv_gt0Shape(1, ((16 < (3 - c_off) ? 16 : (3 - c_off)) < (static_cast<int64_t>("
+                          "tile.tile.GetValidShape(1)) * static_cast<int64_t>(tile.tile.GetValidShape(4))) ? "
+                          "(16 < (3 - c_off) ? 16 : (3 - c_off))");
+    EXPECT_CONTAINS(code, "(8 < static_cast<int64_t>(tile.tile.GetValidShape(2)) ? 8 : "
+                          "static_cast<int64_t>(tile.tile.GetValidShape(2)))");
     EXPECT_NOT_CONTAINS(code, "SetValidShape");
-    EXPECT_CONTAINS(code, "TLOAD(tile.tile, ");
+    EXPECT_CONTAINS(code, "TLOAD(__conv_gt0_packed, __conv_gt0);");
 }
 
 TEST(BackendCCEBlockOutOps, ConvLoadNchwWeightClampsWindowCWhenCinTails)
@@ -970,9 +983,31 @@ TEST(BackendCCEBlockOutOps, ConvLoadClampsWindowCWithDynamicTensorCin)
     ASSERT_NE(info, nullptr);
     info->codegenFunc(call, codegen);
     auto code = codegen.GetEmittedCode();
-    EXPECT_CONTAINS(code, "__conv_gt0Shape(1, (16 < (cin - c_off) ? 16 : (cin - c_off)), 8, 8)");
+    EXPECT_CONTAINS(code, "__conv_gt0Shape(1, ((16 < (cin - c_off) ? 16 : (cin - c_off)) < (static_cast<int64_t>("
+                          "tile.tile.GetValidShape(1)) * static_cast<int64_t>(tile.tile.GetValidShape(4))) ? "
+                          "(16 < (cin - c_off) ? 16 : (cin - c_off))");
     EXPECT_NOT_CONTAINS(code, "SetValidShape");
-    EXPECT_CONTAINS(code, "TLOAD(tile.tile, ");
+    EXPECT_CONTAINS(code, "TLOAD(__conv_gt0_packed, __conv_gt0);");
+}
+
+TEST(BackendCCEBlockOutOps, ConvLoadRejectsNonConstantDimBeyondLayoutRank)
+{
+    TestableCCECodegen codegen(ir::SectionKind::Cube);
+    // An NC1HWC0 tile carrying a sixth, runtime-valued dim: the window helper only visits
+    // the five dims of the layout, so the capacity loop of the load descriptor has to
+    // reject the extra dim itself instead of dereferencing a missing constant.
+    std::vector<ir::ExprPtr> shape{MakeConstInt(1), MakeConstInt(1),  MakeConstInt(8),
+                                   MakeConstInt(8), MakeConstInt(16), MakeVar("extra", MakeScalarType())};
+    ir::HardwareInfo hw;
+    hw.convLayout = static_cast<int>(ir::Layout::NC1HWC0);
+    auto tile = MakeVar("tile", std::make_shared<const ir::MutexTileType>(
+                                    ir::TileType(shape, ir::DataType::FP16, std::nullopt, std::nullopt, hw), 0));
+    auto tensor = MakeTensorVar("x", {1, 16, 8, 8}, ir::DataType::FP16, ir::Layout::ND);
+    codegen.RegisterPointer("x", "x_ptr");
+    auto call = MakeCall("block.load", {tile, tensor, MakeOffsetsList({0, 0, 0, 0})});
+    auto* info = BackendCCE::Instance().GetOpInfo("block.load");
+    ASSERT_NE(info, nullptr);
+    EXPECT_ANY_THROW(info->codegenFunc(call, codegen));
 }
 
 TEST(BackendCCEBlockOutOps, ConvMoveEmitsTextract)
@@ -1018,7 +1053,16 @@ TEST(BackendCCEBlockOutOps, ConvImg2ColEmitsTimg2col)
     EXPECT_CONTAINS(code, "TIMG2COL<");
     EXPECT_CONTAINS(code, "FMATRIX_A_AUTO");
     EXPECT_CONTAINS(code, "SetFilterH(3)");
-    EXPECT_CONTAINS(code, "SetChannelSize(16)");
+    // The source is declared and configured with the tile's runtime valid shape, the
+    // layout block.load packs the window in.
+    EXPECT_CONTAINS(code, "pto::ConvTileShape<-1, -1, -1, -1, -1>>");
+    // The variable names carry a per-process counter, so match the argument list only.
+    EXPECT_CONTAINS(code, "(src.tile.GetValidShape(0), src.tile.GetValidShape(1), src.tile.GetValidShape(2), "
+                          "src.tile.GetValidShape(3), src.tile.GetValidShape(4));");
+    EXPECT_CONTAINS(code, "SetFmapH(static_cast<uint16_t>(src.tile.GetValidShape(2)));");
+    EXPECT_CONTAINS(code, "SetFmapW(static_cast<uint16_t>(src.tile.GetValidShape(3)));");
+    EXPECT_CONTAINS(code, "SetChannelSize(static_cast<uint16_t>(src.tile.GetValidShape(1) * "
+                          "src.tile.GetValidShape(4)));");
     // pto pads are packed {left, right, top, bottom} regardless of the user order.
     EXPECT_CONTAINS(code, "{static_cast<uint8_t>(1), static_cast<uint8_t>(1), static_cast<uint8_t>(1), "
                           "static_cast<uint8_t>(1)}");

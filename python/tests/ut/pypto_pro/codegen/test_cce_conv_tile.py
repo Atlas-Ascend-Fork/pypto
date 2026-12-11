@@ -254,9 +254,10 @@ def test_conv_set_validshape_emits_one_value_per_dim():
 
 
 def test_conv_load_clamps_window_c_when_cin_tails():
-    # C_in=3 fmap loaded into a 16-channel NC1HWC0 window: the GM view's C extent
-    # becomes min(16, 3 - 0) as an all-constant ternary the compiler folds, so
-    # the read never passes the tensor end. Only the view is clamped --
+    # C_in=3 fmap loaded into a 16-channel NC1HWC0 window: the GM view's C extent is
+    # first clamped to min(16, 3 - 0) as an all-constant ternary the compiler folds, so
+    # the read never passes the tensor end, and then bounded by the window's runtime
+    # valid C1 * C0 like every feature-map extent. Only the view is clamped --
     # setValidShape stays the caller's own decision.
     @pl.jit(auto_mutex=True)
     def k(x: pl.Tensor[[1, 3, 8, 8], pl.DT_FP16]):
@@ -269,8 +270,55 @@ def test_conv_load_clamps_window_c_when_cin_tails():
             pl.load(window, x, [0, 0, 0, 0])
 
     src = _compile_to_cce(k)
-    assert re.search(r"__conv_gt0Shape\(1, \(16 < \(3 - 0\) \? 16 : \(3 - 0\)\), 8, 8\)", src) is not None
+    assert re.search(r"__conv_gt0Shape\(1, \(\(16 < \(3 - 0\) \? 16 : \(3 - 0\)\) < \(static_cast<int64_t>\(", src)
+    assert re.search(
+        r"GetValidShape\(1\)\) \* static_cast<int64_t>\([^)]*\.GetValidShape\(4\)\)\)"
+        r" \? \(16 < \(3 - 0\) \? 16 : \(3 - 0\)\)",
+        src,
+    )
+    assert re.search(
+        r", \(8 < static_cast<int64_t>\([^)]*\.GetValidShape\(2\)\)"
+        r" \? 8 : static_cast<int64_t>\([^)]*\.GetValidShape\(2\)\)\)",
+        src,
+    )
     assert "SetValidShape" not in src
+
+
+def test_conv_fmap_load_and_img2col_follow_valid_shape():
+    # A feature-map window is packed in L1 by its runtime valid shape: the load goes
+    # through a descriptor declared with it and reads a GM window bounded by it, and
+    # img2col takes FmapH / FmapW / ChannelSize from the same valid shape. The physical
+    # tile keeps its capacity (BufferSize) and address.
+    @pl.jit(auto_mutex=True)
+    def k(x: pl.Tensor[[1, 16, 8, 8], pl.DT_FP16]):
+        fmap_type = pl.TileType(
+            shape=[1, 1, 2, 8, 16], dtype=pl.DT_FP16, target_memory=pl.MemorySpace.Mat, layout=pl.Layout.NC1HWC0,
+            valid_shape=[-1, -1, -1, -1, -1],
+        )
+        a_type = pl.TileType(shape=[16, 32], dtype=pl.DT_FP16, target_memory=pl.MemorySpace.Left, layout=pl.NZ)
+        fmap = pl.make_tile_group(type=fmap_type, addrs=0, depth=1, mutex_ids=[0])
+        a = pl.make_tile_group(type=a_type, addrs=0, depth=1, mutex_ids=[1])
+        cfg = pl.Img2ColConfig(kernel=[2, 1], stride=[1, 1], dilation=[1, 1], padding=[0, 1, 0, 0])
+        with pl.section_cube():
+            window = fmap.next()
+            dst = a.next()
+            pl.set_validshape(window, [1, 1, 1, 8, 16])
+            pl.load(window, x, [0, 0, 2, 0])
+            pl.img2col(dst, window, config=cfg, pos_m=0, pos_k=0)
+
+    src = _compile_to_cce(k)
+    assert re.search(r"__conv_gt0Shape\(1, .*, \(2 < static_cast<int64_t>\([^)]*\.GetValidShape\(2\)\) \? 2", src)
+    assert (
+        "ConvTile<pto::TileType::Mat, half, 256, pto::Layout::NC1HWC0, pto::ConvTileShape<-1, -1, -1, -1, -1>>" in src
+    )
+    assert re.search(r"TASSIGN\(__conv_gt0_packed, \(uint64_t\)\([^)]*\.data\(\)\)\);", src)
+    assert "TLOAD(__conv_gt0_packed, __conv_gt0);" in src
+    assert re.search(r"\.SetFmapH\(static_cast<uint16_t>\([^)]*\.GetValidShape\(2\)\)\);", src)
+    assert re.search(r"\.SetFmapW\(static_cast<uint16_t>\([^)]*\.GetValidShape\(3\)\)\);", src)
+    assert re.search(
+        r"\.SetChannelSize\(static_cast<uint16_t>\([^)]*\.GetValidShape\(1\) \* [^)]*\.GetValidShape\(4\)\)\);",
+        src,
+    )
 
 
 def test_sanitizer_skips_conv_load_bounds_and_keeps_matrix_load_bounds(tmp_path):
