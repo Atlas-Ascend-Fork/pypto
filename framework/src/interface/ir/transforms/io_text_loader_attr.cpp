@@ -1000,7 +1000,6 @@ IRTextParserAttrValuePtr IRTextParser::ParseAttrValueRaw()
         {IRTextLexerTokenKind::KwTypeUnknown, &IRTextParser::ParseAttrValueIdent},
         // Type-valued attributes. Bare scalar dtypes stay ident-shaped `DataType`
         // attributes, so a scalar `TypePtr` attribute has no text spelling.
-        {IRTextLexerTokenKind::KwMemrefType, &IRTextParser::ParseAttrValueType},
         {IRTextLexerTokenKind::KwToken, &IRTextParser::ParseAttrValueType},
         {IRTextLexerTokenKind::KwNone, &IRTextParser::ParseAttrValueType},
         {IRTextLexerTokenKind::KwV0LogicalTensor, &IRTextParser::ParseAttrValueType},

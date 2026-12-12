@@ -746,9 +746,9 @@ bool StructuralEqualImpl<AssertMode>::EqualType(const TypePtr& lhs, const TypePt
         if (lhsHasMemref != rhsHasMemref) {
             return IRAssert({}, "TileType memory reference presence mismatch");
         }
-        if (lhsHasMemref && (*lhsMemref)->memorySpace_ != (*rhsMemref)->memorySpace_) {
-            return IRAssert({}, "TileType memory space mismatch (", MemorySpaceToString((*lhsMemref)->memorySpace_),
-                            " != ", MemorySpaceToString((*rhsMemref)->memorySpace_), ")");
+        if (lhsHasMemref && (*lhsMemref)->GetMemorySpace() != (*rhsMemref)->GetMemorySpace()) {
+            return IRAssert({}, "TileType memory space mismatch (", MemorySpaceToString((*lhsMemref)->GetMemorySpace()),
+                            " != ", MemorySpaceToString((*rhsMemref)->GetMemorySpace()), ")");
         }
         // Compare tile_view
         if (lhsTile->tileView_.has_value() != rhsTile->tileView_.has_value()) {
@@ -798,6 +798,10 @@ bool StructuralEqualImpl<AssertMode>::EqualType(const TypePtr& lhs, const TypePt
         auto rhsPtr = As<PtrType>(rhs);
         if (!rhsPtr) {
             return IRAssert({}, "Type cast failed for PtrType");
+        }
+        if (lhsPtr->memorySpace_ != rhsPtr->memorySpace_) {
+            return IRAssert({}, "PtrType memory space mismatch (", MemorySpaceToString(lhsPtr->memorySpace_),
+                            " != ", MemorySpaceToString(rhsPtr->memorySpace_), ")");
         }
         return EqualType(lhsPtr->type_, rhsPtr->type_);
     } else if (auto lhsTuple = As<TupleType>(lhs)) {

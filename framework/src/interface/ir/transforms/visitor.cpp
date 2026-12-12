@@ -101,10 +101,6 @@ void IRVisitor::VisitType(const TypePtr& type)
         VisitType_(op);
         return;
     }
-    if (auto op = As<MemRefType>(type)) {
-        VisitType_(op);
-        return;
-    }
     if (auto op = As<UnknownType>(type)) {
         VisitType_(op);
         return;
@@ -370,7 +366,6 @@ void IRVisitor::VisitType_(const MutexTileTypePtr& op) { VisitType_(std::static_
 void IRVisitor::VisitType_(const TupleTypePtr&) {}
 void IRVisitor::VisitType_(const ArrayTypePtr&) {}
 void IRVisitor::VisitType_(const StructTypePtr&) {}
-void IRVisitor::VisitType_(const MemRefTypePtr&) {}
 void IRVisitor::VisitType_(const PtrTypePtr&) {}
 void IRVisitor::VisitType_(const TokenTypePtr&) {}
 void IRVisitor::VisitType_(const NoneTypePtr&) {}

@@ -255,7 +255,7 @@ class Channel(NamedTuple):
         ``dst`` is a remote pointer from :meth:`remote_ptr`. ``signal`` is the
         peer's URMA address of a 64-bit signal word — resolve it with
         ``ch.remote_ptr(signal_tensor)`` (use an int64/uint64 tensor) and offset it
-        with ``pl.addptr`` for a slot. The hardware notify value is a ``uint64_t``
+        with ``ptr + offset`` for a slot. The hardware notify value is a ``uint64_t``
         written as an 8-byte word, so the target must provide an aligned 64-bit
         word; a 32-bit pointer is rejected. The framework cannot verify that
         ``signal`` came from :meth:`remote_ptr`. Hardware writes ``val`` to that
@@ -530,7 +530,7 @@ def remote_ptr(win: Window, tensor, peer: int) -> Ptr:
         pl.load(tile, view, [0, 0])
         pl.store(view, tile, [0, 0])               # or atomic=... for an accumulate
 
-        ptr = pl.addptr(pl.make_ptr(buf), 4096)    # 4096 elements into buf
+        ptr = pl.make_ptr(buf) + 4096              # 4096 elements into buf
         off = pld.remote_ptr(win, ptr, peer)       # same element offset on the peer
 
     The region must be registered on the UB_MEM plane; a URMA-only region traps at

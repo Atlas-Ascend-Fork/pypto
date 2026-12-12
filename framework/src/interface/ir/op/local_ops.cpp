@@ -98,7 +98,7 @@ TypePtr DeduceLocalAllocType(const std::vector<ExprPtr>& args,
     PRO_IR_CHECK(ExternalError::INVALID_TYPE, IsAllocatableAggregate(type))
         << "local.alloc type must be a storable struct or array type, got "
         << (type != nullptr ? type->TypeName() : "null");
-    return std::make_shared<PtrType>(type);
+    return std::make_shared<PtrType>(type, MemorySpace::Local);
 }
 
 REGISTER_OP("local.alloc")
@@ -117,6 +117,7 @@ TypePtr DeducePtrFieldType(const std::vector<ExprPtr>& args,
     PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, args.size() == 1)
         << "ptr.field requires exactly 1 argument (base), but got " << args.size();
     const TypePtr baseType = RequirePtr(args[0], "ptr.field", "base");
+    auto basePtr = As<PtrType>(args[0]->GetType());
     auto structType = As<StructType>(baseType);
     PRO_IR_CHECK(ExternalError::INVALID_TYPE, structType != nullptr)
         << "ptr.field requires base to point at a StructType, got " << baseType->TypeName();
@@ -124,7 +125,7 @@ TypePtr DeducePtrFieldType(const std::vector<ExprPtr>& args,
     auto fieldType = structType->GetFieldType(field);
     PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, fieldType.has_value())
         << "ptr.field: struct '" << structType->name_ << "' has no field '" << field << "'";
-    return std::make_shared<PtrType>(*fieldType);
+    return std::make_shared<PtrType>(*fieldType, basePtr->memorySpace_);
 }
 
 REGISTER_OP("ptr.field")
@@ -144,6 +145,7 @@ TypePtr DeducePtrIndexType(const std::vector<ExprPtr>& args,
     PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, args.size() == 2)
         << "ptr.index requires exactly 2 arguments (base, index), but got " << args.size();
     const TypePtr baseType = RequirePtr(args[0], "ptr.index", "base");
+    auto basePtr = As<PtrType>(args[0]->GetType());
     auto arrayType = As<ArrayType>(baseType);
     PRO_IR_CHECK(ExternalError::INVALID_TYPE, arrayType != nullptr)
         << "ptr.index requires base to point at an ArrayType, got " << baseType->TypeName();
@@ -156,7 +158,7 @@ TypePtr DeducePtrIndexType(const std::vector<ExprPtr>& args,
             << "ptr.index constant index " << index->value_ << " is out of bounds for " << arrayType->length_
             << " elements";
     }
-    return std::make_shared<PtrType>(arrayType->type_);
+    return std::make_shared<PtrType>(arrayType->type_, basePtr->memorySpace_);
 }
 
 REGISTER_OP("ptr.index")

@@ -489,7 +489,7 @@ TypePtr DeduceSimtLaunchType(const std::vector<ExprPtr>& args,
                 << "simt.launch Tile argument has a sub-byte element dtype";
             PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, tileType->memref_.has_value())
                 << "simt.launch Tile argument has no memory reference";
-            PRO_IR_CHECK(ExternalError::INVALID_TYPE, (*tileType->memref_)->memorySpace_ == MemorySpace::Vec)
+            PRO_IR_CHECK(ExternalError::INVALID_TYPE, (*tileType->memref_)->GetMemorySpace() == MemorySpace::Vec)
                 << "simt.launch Tile argument must be a Vec-memory Tile";
             PRO_IR_CHECK(ExternalError::INVALID_FORMAT, tileType->hardwareInfo_.has_value() &&
                                                             tileType->hardwareInfo_->blayout == TileLayout::row_major &&

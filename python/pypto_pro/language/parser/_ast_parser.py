@@ -365,7 +365,8 @@ class ASTParser(
     def _attach_ptr_to_tensor_type(name: str, param_type: ir.Type, span: ir.Span) -> ir.Type:
         if not isinstance(param_type, ir.TensorType):
             return param_type
-        ptr_var = ir.Var(name + "_ptr", ir.PtrType(param_type.dtype), span)
+        # The raw pointer behind a tensor parameter always addresses global memory.
+        ptr_var = ir.Var(name + "_ptr", ir.PtrType(param_type.dtype, ir.MemorySpace.DDR), span)
         tv = (
             ir.TensorView()
             if param_type.tensor_view is None

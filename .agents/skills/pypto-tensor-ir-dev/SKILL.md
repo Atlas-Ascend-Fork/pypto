@@ -101,7 +101,7 @@ dispatch(stub, ctx, *args)  # table lookup + call; unregistered -> call stub its
 | `core.h` | `ObjectKind` enum (all node kinds, RTTI-free type checks), `IRNode` base |
 | `expr.h` | `Expr`/`Var`/`MemRef`/`Call`/`MakeTuple`/`GetItemExpr`/`ConstInt/Float/Bool`/`IterArg{iterVar_, initValue_}`, all binary (Add..BitShiftRight, incl. Min/Max/Eq..Ge) and unary (Abs/Neg/Not/BitNot/Cast) expressions |
 | `stmt.h` | `AssignStmt`, `IfStmt`, `YieldStmt`, `ReturnStmt`, `ForStmt`, `WhileStmt`, `SeqStmts`, `BreakStmt`, `ContinueStmt`, `TensorOpStmt` |
-| `type.h` | `Type`/`ScalarType`/`TokenType`/`NoneType`/`UnknownType`/`ShapedType`/`LogicalTensorType`/`TupleType`/`MemRefType` |
+| `type.h` | `Type`/`ScalarType`/`TokenType`/`NoneType`/`UnknownType`/`ShapedType`/`LogicalTensorType`/`TupleType`/`PtrType` |
 | `function.h`/`program.h` | `Function(params, body, returnTypes)`; `Program(functions)` indexed by name |
 | `reflection/field_traits.h` | `UsualField`/`DefField`/`IgnoreField` field descriptors |
 

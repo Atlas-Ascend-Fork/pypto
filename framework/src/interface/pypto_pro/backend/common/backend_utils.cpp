@@ -177,7 +177,7 @@ bool IsMXLoad(const ir::TensorTypePtr& tensorType, const ir::TileTypePtr& tileTy
 {
     if (!tensorType || !tileType || tensorType->dtype_ != ir::DataType::FP8E8M0 ||
         tileType->dtype_ != ir::DataType::FP8E8M0 || !tileType->memref_.has_value() ||
-        tileType->memref_.value()->memorySpace_ != ir::MemorySpace::Mat || !tileType->hardwareInfo_.has_value()) {
+        tileType->memref_.value()->GetMemorySpace() != ir::MemorySpace::Mat || !tileType->hardwareInfo_.has_value()) {
         return false;
     }
 
@@ -242,7 +242,7 @@ void ValidateNZTransfer(const std::string& opName, const ir::CallPtr& op, const 
 
     // In a GM transfer, an Acc tile can only appear as the source of store.
     // Enforce the extra direct-store window restriction for that path.
-    if (!tileType->memref_.has_value() || tileType->memref_.value()->memorySpace_ != ir::MemorySpace::Acc) {
+    if (!tileType->memref_.has_value() || tileType->memref_.value()->GetMemorySpace() != ir::MemorySpace::Acc) {
         return;
     }
 

@@ -33,7 +33,7 @@ pypto_pro.language.distribute.Channel.write_notify(
 |---|---|---|
 | dst | 输出 | 远端目的地址，由Channel.remote_ptr返回或在其基础上偏移得到，必须保持在同一URMA区域内。 |
 | src | 输入 | 本地GM Tensor，必须是连续的ND行主序布局。数据量不能超过256 MiB，字节数必须为32的整数倍；该接口没有标量形式。 |
-| signal | 输出 | 对端64位信号字的URMA地址。必须通过Channel.remote_ptr解析一个DT_INT64或DT_UINT64 Tensor得到，并与dst保持在同一URMA区域内；可以用[pypto_pro.language.addptr](../SIMD-API/resource_management/addptr.md)偏移到具体槽位。32位指针会被拒绝。 |
+| signal | 输出 | 对端64位信号字的URMA地址。必须通过Channel.remote_ptr解析一个DT_INT64或DT_UINT64 Tensor得到，并与dst保持在同一URMA区域内；可以用`ptr + offset`偏移到具体槽位（等价于[pypto_pro.language.addptr](../SIMD-API/resource_management/addptr.md)）。32位指针会被拒绝。 |
 | val | 输入 | 硬件在数据写完成后写入信号字的通知值，整型标量或整型标量表达式。 |
 | submit | 输入 | 编译期布尔值。False只暂存WQE，True（默认）立即发布。 |
 | timeout | 输入 | 编译期设备cycle上限，取值范围为[0, 2^31-1]；None表示永久等待；0表示不等待。 |
@@ -64,6 +64,6 @@ def channel_write_notify_kernel(win: pld.Window, ws: pl.Tensor[[1024], pl.DT_UIN
 
         ch = pld.channel(win, 0x2000, peer=(me + 1) % nr)
         ch.write_notify(ch.remote_ptr(ws), src,
-                        pl.addptr(ch.remote_ptr(sig), me), 1)
+                        ch.remote_ptr(sig) + me, 1)
         ch.drain()
 ```

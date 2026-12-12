@@ -31,22 +31,22 @@ namespace ir {
  * declared and referenced like other variables.
  *
  * Memory references have auto-generated names based on their ID (e.g., "mem_ddr_0")
- * and MemRefType as their type.
+ * and a byte-pointer PtrType (INT8) as their type.
  *
  * Aliasing analysis: use MayAlias() and SameAllocation() static methods to
  * determine if two MemRefs may reference overlapping memory regions.
  */
 class MemRef : public Var {
 public:
-    MemorySpace memorySpace_; ///< Memory space (DDR, Vec, Mat, etc.)
-    ExprPtr addr_;            ///< Starting address expression
-    uint64_t size_;           ///< Size in bytes (64-bit unsigned)
+    ExprPtr addr_;  ///< Starting address expression
+    uint64_t size_; ///< Size in bytes (64-bit unsigned)
 
     /**
      * \brief Constructor with all parameters including explicit ID
      *
      * Generates a variable name from the ID (e.g., "mem_ddr_0") and creates
-     * a MemRefType for the type. Calls Var constructor with these values.
+     * a byte-pointer PtrType (INT8) for the type. Calls Var constructor with
+     * these values.
      *
      * \param memorySpace Memory space (DDR, Vec, Mat, etc.)
      * \param addr Starting address expression
@@ -67,6 +67,9 @@ public:
     [[nodiscard]] ObjectKind GetKind() const override { return ObjectKind::MemRef; }
     [[nodiscard]] std::string TypeName() const override { return "MemRef"; }
 
+    /// Memory space, carried by the MemRef's PtrType.
+    [[nodiscard]] MemorySpace GetMemorySpace() const;
+
     /// Are two MemRefs from the same allocation? (same space, size, and address)
     static bool SameAllocation(const MemRefPtr& a, const MemRefPtr& b);
 
@@ -76,17 +79,16 @@ public:
     /**
      * \brief Get field descriptors for reflection-based visitation
      *
-     * Note: id_ is an IgnoreField because it is used only for name generation
-     * and should not affect structural equality/hashing between two MemRefs
-     * that share identical memory space, address, and size.
+     * Note: addr_ and size_ are the allocation's remaining metadata; memory
+     * space now lives in the MemRef's PtrType so the PtrType is the single
+     * description of the address space.
      *
      * \return Tuple of field descriptors
      */
     static constexpr auto GetFieldDescriptors()
     {
         return std::tuple_cat(Var::GetFieldDescriptors(),
-                              std::make_tuple(reflection::UsualField(&MemRef::memorySpace_, "memory_space"),
-                                              reflection::UsualField(&MemRef::addr_, "addr"),
+                              std::make_tuple(reflection::UsualField(&MemRef::addr_, "addr"),
                                               reflection::UsualField(&MemRef::size_, "size")));
     }
 };

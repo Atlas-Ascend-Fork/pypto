@@ -52,7 +52,7 @@ inline std::optional<MemorySpace> GetTileMemSpace(const TileTypePtr& tileType)
     if (tileType->memref_ == std::nullopt) {
         return std::nullopt;
     }
-    return (*tileType->memref_)->memorySpace_;
+    return (*tileType->memref_)->GetMemorySpace();
 }
 
 // Format the allowed memory spaces of CheckTileArg for diagnostics, e.g. "Vec or Mat".

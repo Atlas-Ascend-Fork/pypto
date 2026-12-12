@@ -61,7 +61,7 @@ def buffer_channel_write_notify_kernel(win: pld.Window, ws: pl.Tensor[[1024], pl
         ch = pld.channel(win, 0x2000, peer=(me + 1) % nr)
         bch = pld.buffer_channel(ch, 0x4000, 4096)
         bch.write_notify(ch.remote_ptr(ws), src,
-                         pl.addptr(ch.remote_ptr(sig), me), 1)
+                         ch.remote_ptr(sig) + me, 1)
         bch.submit()
         bch.drain()
 ```

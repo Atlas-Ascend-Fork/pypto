@@ -107,6 +107,7 @@ class TypeResolver:
         "Bias": ir.MemorySpace.Bias,
         "ScaleLeft": ir.MemorySpace.ScaleLeft,
         "ScaleRight": ir.MemorySpace.ScaleRight,
+        "Local": ir.MemorySpace.Local,
     }
 
     def __init__(
@@ -823,7 +824,8 @@ class TypeResolver:
 
         if type_name == "Ptr":
             dtype = self.resolve_dtype(slice_value)
-            return ir.PtrType(dtype)
+            # A kernel pointer parameter always addresses global memory.
+            return ir.PtrType(dtype, ir.MemorySpace.DDR)
 
         # Tensor: [shape, dtype], [shape, dtype, layout_or_memref], [shape, dtype, layout, memref]
         valid_counts = (2, 3, 4, 5) if type_name == "Tensor" else (2, 3)

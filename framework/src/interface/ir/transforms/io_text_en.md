@@ -28,9 +28,9 @@ attr_list               ::= { attr }
 ## Types
 
 ```ebnf
-type                    ::= 'unknown' | dtype | 'memref_type' | 'none'
+type                    ::= 'unknown' | dtype | 'none'
                          |  'token' [ '<' token_kind '>' ]
-                         |  'ptr' '<' dtype '>'
+                         |  'ptr' '<' type [ ',' ident ] '>'
                          |  'reg' '<' reg_kind ',' dtype '>'
                          |  'simt_group' '<' group_kind '>'
                          |  'tuple' '<' [ type_list ] '>'

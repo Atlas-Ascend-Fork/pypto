@@ -347,7 +347,7 @@ REGISTER_OP("block.sanitizer_log_region")
         auto capacity = As<ScalarType>(args[1]->GetType());
         PRO_IR_CHECK(ExternalError::INVALID_TYPE, capacity && capacity->dtype_.IsInt())
             << "block.sanitizer_log_region capacity must be an integer scalar";
-        return std::make_shared<PtrType>(ptr->type_);
+        return std::make_shared<PtrType>(ptr->type_, ptr->memorySpace_);
     });
 
 // The variadic record payload is checked against the shared wire contract.

@@ -65,13 +65,15 @@ TEST_F(IRStructHashTest, TestHashVarNoAutoMappingByName)
 
 TEST_F(IRStructHashTest, TestHashPtrType)
 {
-    // PtrType must be hashable; dtype contributes.
+    // PtrType must be hashable; dtype and memory space contribute.
     auto f16 = std::make_shared<PtrType>(DataType::FP16);
     auto f16_dup = std::make_shared<PtrType>(DataType::FP16);
     auto f32 = std::make_shared<PtrType>(DataType::FP32);
+    auto f16_local = std::make_shared<PtrType>(DataType::FP16, MemorySpace::Local);
 
     EXPECT_EQ(structural_hash(f16), structural_hash(f16_dup));
     EXPECT_NE(structural_hash(f16), structural_hash(f32));
+    EXPECT_NE(structural_hash(f16), structural_hash(f16_local));
 }
 
 TEST_F(IRStructHashTest, TestHashArrayType)
@@ -480,15 +482,11 @@ TEST_F(IRStructHashTest, TestHashTupleType)
     EXPECT_NE(structural_hash(t1), structural_hash(t3));
 }
 
-TEST_F(IRStructHashTest, TestHashMemRefAndUnknownType)
+TEST_F(IRStructHashTest, TestHashUnknownType)
 {
-    auto memref1 = GetMemRefType();
-    auto memref2 = GetMemRefType();
     auto unknown1 = std::make_shared<UnknownType>();
     auto unknown2 = std::make_shared<UnknownType>();
-    EXPECT_EQ(structural_hash(memref1), structural_hash(memref2));
     EXPECT_EQ(structural_hash(unknown1), structural_hash(unknown2));
-    EXPECT_NE(structural_hash(memref1), structural_hash(unknown1));
 }
 
 // ============================================================================

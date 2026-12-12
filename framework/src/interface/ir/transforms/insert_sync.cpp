@@ -31,7 +31,7 @@ using npu::tile_fwk::ExternalError;
 MemorySpace Memory(const ExprPtr& value)
 {
     auto type = As<TileType>(value->GetType());
-    return type && type->memref_ ? (*type->memref_)->memorySpace_ : MemorySpace::DDR;
+    return type && type->memref_ ? (*type->memref_)->GetMemorySpace() : MemorySpace::DDR;
 }
 
 bool DescriptorOnly(const std::string& name)

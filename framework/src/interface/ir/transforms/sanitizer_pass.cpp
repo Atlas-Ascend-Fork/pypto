@@ -637,7 +637,7 @@ StmtPtr SanitizerInstrumenter::RecordSubview(const CallPtr& call)
     auto tileType = As<TileType>(call->args_[0]->GetType());
     if (tileType == nullptr || !tileType->memref_.has_value() || *tileType->memref_ == nullptr)
         return nullptr;
-    const auto space = (*tileType->memref_)->memorySpace_;
+    const auto space = (*tileType->memref_)->GetMemorySpace();
     if (space != MemorySpace::Vec && space != MemorySpace::Mat && space != MemorySpace::Acc)
         return nullptr;
     auto offTuple = As<MakeTuple>(call->args_[1]);
@@ -705,7 +705,7 @@ StmtPtr SanitizerInstrumenter::RecordPhase(const CallPtr& call, PhaseOpKind kind
     auto memref = tileType->memref_.has_value() ? *tileType->memref_ : nullptr;
     if (memref == nullptr)
         return nullptr;
-    if (memref->memorySpace_ != MemorySpace::Acc)
+    if (memref->GetMemorySpace() != MemorySpace::Acc)
         return nullptr;
     int phase = 0; // AccPhase/STPhase: Unspecified = 0, Partial = 1, Final = 2
     if (call->HasKwarg("phase")) {
@@ -729,7 +729,7 @@ StmtPtr SanitizerInstrumenter::RecordPhase(const CallPtr& call, PhaseOpKind kind
         PRO_PASS_INTERNAL_CHECK(npu::tile_fwk::InternalError::PASS_INNER_ERROR, accMemref != nullptr)
             << "sanitizer: " << call->name_ << " accumulator source has no memref";
         PRO_PASS_INTERNAL_CHECK(npu::tile_fwk::InternalError::PASS_INNER_ERROR,
-                                accMemref->memorySpace_ == MemorySpace::Acc)
+                                accMemref->GetMemorySpace() == MemorySpace::Acc)
             << "sanitizer: " << call->name_ << " accumulator source is not in Acc memory";
         accSrcAddr = RuntimeTileAddr(call->args_[srcIdx]);
         PRO_PASS_INTERNAL_CHECK(npu::tile_fwk::InternalError::PASS_INNER_ERROR, accSrcAddr != nullptr)
@@ -808,7 +808,7 @@ StmtPtr SanitizerInstrumenter::CollectMakeTile(const CallPtr& call)
     std::vector<ExprPtr> fields;
     fields.push_back(Int64Const(addrConst->value_));
     fields.push_back(Int64Const(static_cast<int64_t>(memref->size_)));
-    fields.push_back(Int64Const(static_cast<int64_t>(memref->memorySpace_)));
+    fields.push_back(Int64Const(static_cast<int64_t>(memref->GetMemorySpace())));
     fields.push_back(Int64Const(sz));                 // element count (report display)
     fields.push_back(Int64Const(++tileDeclCounter_)); // call-site discriminator
     return MakeLogStmt(static_cast<uint32_t>(SanitizerDetection::TileDecl), std::move(fields), call->span_);

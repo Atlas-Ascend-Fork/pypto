@@ -676,7 +676,8 @@ TypePtr DeduceDistRemotePtrType(const std::vector<ExprPtr>& args,
     PRO_IR_CHECK(ExternalError::INVALID_TYPE, IsIntScalar(args[2]))
         << "dist.remote_ptr peer must be an integer scalar, but got " << args[2]->GetType()->TypeName();
     PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, kwargs.empty()) << "dist.remote_ptr accepts no keyword arguments";
-    return std::make_shared<PtrType>(As<PtrType>(args[1]->GetType())->type_);
+    auto sourcePtr = As<PtrType>(args[1]->GetType());
+    return std::make_shared<PtrType>(sourcePtr->type_, sourcePtr->memorySpace_);
 }
 
 TypePtr DeduceDistChannelRemotePtrType(const std::vector<ExprPtr>& args,

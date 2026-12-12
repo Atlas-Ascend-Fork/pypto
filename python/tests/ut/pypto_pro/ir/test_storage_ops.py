@@ -45,13 +45,13 @@ def test_storage_ops_function_roundtrip():
         ib.assign([], local.copy(scratch, slot))
 
     expected_function = """function storage incast() outcast() #entry(false) #type(pro) {
-    ptr<array<struct<Segment>, 4>> %arena_0 = local.alloc(type=array<struct<Segment>, 4>);
-    ptr<struct<Segment>> %slot_0 = ptr.index(%arena_0, 2);
-    ptr<array<uint32_t, 8>> %flags_0 = ptr.field(%slot_0, field=flags);
-    ptr<uint32_t> %elem_0 = ptr.index(%flags_0, 0);
+    ptr<array<struct<Segment>, 4>, Local> %arena_0 = local.alloc(type=array<struct<Segment>, 4>);
+    ptr<struct<Segment>, Local> %slot_0 = ptr.index(%arena_0, 2);
+    ptr<array<uint32_t, 8>, Local> %flags_0 = ptr.field(%slot_0, field=flags);
+    ptr<uint32_t, Local> %elem_0 = ptr.index(%flags_0, 0);
     uint32_t %value_0 = ptr.load(%elem_0);
     ptr.store(%elem_0, 7);
-    ptr<struct<Segment>> %scratch_0 = local.alloc(type=struct<Segment>);
+    ptr<struct<Segment>, Local> %scratch_0 = local.alloc(type=struct<Segment>);
     ptr.copy(%scratch_0, %slot_0);
 }"""
     text = ir.text_dump(f.get_result())

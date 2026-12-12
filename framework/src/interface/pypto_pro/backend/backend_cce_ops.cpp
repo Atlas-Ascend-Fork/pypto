@@ -1019,7 +1019,7 @@ static std::string MakeDcciCodegenCCE(const ir::CallPtr& op, codegen::CodegenBas
         << "system.dcci: target must be TensorType or TileType";
     PRO_CODEGEN_CHECK(ExternalError::INVALID_VAL, tileType->memref_.has_value())
         << "system.dcci: tile target must have an allocated memory space";
-    if (tileType->memref_.value()->memorySpace_ != ir::MemorySpace::Vec) {
+    if (tileType->memref_.value()->GetMemorySpace() != ir::MemorySpace::Vec) {
         PRO_CODEGEN_THROW(::pypto::ir::ValueError, ExternalError::INVALID_OPERATION)
             << "system.dcci: tile target must be allocated in Vec memory";
     }

@@ -28,18 +28,20 @@ namespace ir {
  * - Bias: Bias buffer
  * - ScaleLeft: MX scale-specific address domain paired with L0A
  * - ScaleRight: MX scale-specific address domain paired with L0B
+ * - Local: Kernel-local storage (stack/aggregate locals), not a hardware space
  */
 enum class MemorySpace {
-    DDR,       ///< DDR memory (off-chip)
-    Vec,       ///< Vector/unified buffer (on-chip)
-    Mat,       ///< Matrix/L1 buffer
-    Left,      ///< Left matrix operand buffer
-    Right,     ///< Right matrix operand buffer
-    Scaling,   ///< Scaling/FBuffer buffer
-    Acc,       ///< Accumulator buffer
-    Bias,      ///< Bias buffer
-    ScaleLeft, ///< MX scale-specific address domain paired with L0A
-    ScaleRight ///< MX scale-specific address domain paired with L0B
+    DDR,        ///< DDR memory (off-chip)
+    Vec,        ///< Vector/unified buffer (on-chip)
+    Mat,        ///< Matrix/L1 buffer
+    Left,       ///< Left matrix operand buffer
+    Right,      ///< Right matrix operand buffer
+    Scaling,    ///< Scaling/FBuffer buffer
+    Acc,        ///< Accumulator buffer
+    Bias,       ///< Bias buffer
+    ScaleLeft,  ///< MX scale-specific address domain paired with L0A
+    ScaleRight, ///< MX scale-specific address domain paired with L0B
+    Local       ///< Kernel-local storage (stack/aggregate locals)
 };
 
 /**

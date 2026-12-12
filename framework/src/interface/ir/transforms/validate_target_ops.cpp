@@ -53,7 +53,7 @@ std::optional<MemorySpace> TileMemory(const TypePtr& type)
     auto tile = As<TileType>(type);
     if (!tile || !tile->memref_)
         return std::nullopt;
-    return (*tile->memref_)->memorySpace_;
+    return (*tile->memref_)->GetMemorySpace();
 }
 
 std::optional<CoreMask> LocalTileCore(const CallPtr& call, size_t localTile)

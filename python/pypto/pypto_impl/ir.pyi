@@ -960,6 +960,9 @@ class MemorySpace(enum.IntEnum):
     ScaleRight = ...
     """MX scale buffer in L0B."""
 
+    Local = ...
+    """Kernel-local storage (stack/aggregate locals)."""
+
 
 class Layout(enum.IntEnum):
     """Tensor layout type enumeration."""
@@ -1050,7 +1053,12 @@ class PtrType(Type):
     type: Final[Type]
     """Element type pointed to."""
 
-    def __init__(self, dtype: DataType | Type = DataType.INT8) -> None: ...
+    memory_space: Final[MemorySpace]
+    """Memory space the pointer addresses."""
+
+    def __init__(
+        self, dtype: DataType | Type = DataType.INT8, memory_space: MemorySpace = MemorySpace.DDR
+    ) -> None: ...
 
 
 class TokenKind(enum.IntEnum):

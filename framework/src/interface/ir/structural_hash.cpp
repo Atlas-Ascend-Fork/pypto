@@ -371,6 +371,7 @@ StructuralHasher::ResultType StructuralHasher::HashType(const TypePtr& type)
         }
     } else if (auto ptrType = As<PtrType>(type)) {
         INTERNAL_CHECK(ptrType->type_) << "structural_hash encountered null PtrType element type";
+        h = HashCombine(h, static_cast<ResultType>(ptrType->memorySpace_));
         h = HashCombine(h, HashType(ptrType->type_));
     } else if (auto tupleType = As<TupleType>(type)) {
         h = HashCombine(h, static_cast<ResultType>(tupleType->types_.size()));

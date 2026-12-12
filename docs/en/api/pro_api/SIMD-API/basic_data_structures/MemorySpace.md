@@ -18,6 +18,8 @@ Enumerates the memory space. It is used to describe the hardware storage area co
 
 Different enumerated values correspond to the global storage of the AI processor or the on-chip storage area within the AI Core. For on-chip tiles, the memory space determines the types of computations that can be performed and the supported data movement paths.
 
+Local is an exception: it represents kernel-local storage (stack space or aggregate objects), does not correspond to any hardware storage area, and only describes the address space of local storage objects inside a kernel. It is not used as the on-chip tile allocation target of make_tile/make_tile_group.
+
 ## Prototype
 
 ```python
@@ -32,6 +34,7 @@ class MemorySpace(enum.IntEnum):
     Bias = ...
     ScaleLeft = ...
     ScaleRight = ...
+    Local = ...
 ```
 
 ## Parameters
@@ -48,3 +51,4 @@ class MemorySpace(enum.IntEnum):
 | pypto_pro.language.MemorySpace.Bias | BiasTable Buffer | Stores the bias data for matrix computations. The bias data cannot be directly loaded from the GM and must be transferred through the L1 Buffer. When the data is moved in from the L1 Buffer, the source tile must have one row, the destination address and data volume must be 64-byte aligned, and the volume of data moved at a time cannot exceed 4096 bytes.|
 | pypto_pro.language.MemorySpace.ScaleLeft | L0A_MX Buffer | Stores only the left quantization coefficient matrix in MX matrix multiplication. The start address of the tile must be 32-byte aligned. The address must be equal to the address of the left matrix in the L0A Buffer right-shifted by four bits.|
 | pypto_pro.language.MemorySpace.ScaleRight | L0B_MX Buffer | Stores only the right quantization coefficient matrix in MX matrix multiplication. The start address of the tile must be 32-byte aligned. The address must be equal to the address of the right matrix in the L0B Buffer right-shifted by four bits.|
+| pypto_pro.language.MemorySpace.Local | N/A (kernel-local storage) | Indicates kernel-local storage (stack space or aggregate objects) and does not correspond to a hardware storage area of the AI processor. This enumerated value only describes the address space of local storage objects inside a kernel and is not used as the on-chip tile allocation target of make_tile/make_tile_group.|

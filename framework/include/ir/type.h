@@ -21,6 +21,7 @@
 
 #include "core/dtype.h"
 #include "ir/core.h"
+#include "ir/memory_space.h"
 #include "ir/op_attr_types.h"
 #include "ir/reflection/field_traits.h"
 
@@ -669,38 +670,6 @@ public:
 using StructTypePtr = std::shared_ptr<const StructType>;
 
 /**
- * \brief Memory reference type representation
- *
- * Represents a memory reference type for shaped data (tensors and tiles).
- * Used as the type for MemRef variables.
- */
-class MemRefType : public Type {
-public:
-    /**
-     * \brief Create a memory reference type
-     */
-    MemRefType() = default;
-
-    [[nodiscard]] ObjectKind GetKind() const override { return ObjectKind::MemRefType; }
-    [[nodiscard]] std::string TypeName() const override { return "MemRefType"; }
-
-    static constexpr auto GetFieldDescriptors() { return Type::GetFieldDescriptors(); }
-};
-
-using MemRefTypePtr = std::shared_ptr<const MemRefType>;
-
-/**
- * \brief Get a shared pointer to the singleton MemRefType instance
- *
- * \return Shared pointer to MemRefType
- */
-inline MemRefTypePtr GetMemRefType()
-{
-    static const auto memrefType = std::make_shared<MemRefType>();
-    return memrefType;
-}
-
-/**
  * \brief Distributed window type representation
  */
 class WindowType : public Type {
@@ -738,21 +707,28 @@ inline WindowTypePtr GetWindowType()
  */
 class PtrType : public Type {
 public:
-    TypePtr type_; ///< Element type pointed to
+    TypePtr type_;            ///< Element type pointed to
+    MemorySpace memorySpace_; ///< Memory space the pointer addresses
 
     /**
      * \brief Create a pointer type
      *
      * \param type Element type
+     * \param memorySpace Memory space (defaults to DDR, a global-memory pointer)
      */
-    explicit PtrType(TypePtr type) : type_(std::move(type)) {}
+    explicit PtrType(TypePtr type, MemorySpace memorySpace = MemorySpace::DDR)
+        : type_(std::move(type)), memorySpace_(memorySpace)
+    {}
 
     /**
      * \brief Create a pointer type from an element data type
      *
      * \param dtype Element data type
+     * \param memorySpace Memory space (defaults to DDR, a global-memory pointer)
      */
-    explicit PtrType(DataType dtype) : type_(std::make_shared<ScalarType>(dtype)) {}
+    explicit PtrType(DataType dtype, MemorySpace memorySpace = MemorySpace::DDR)
+        : PtrType(std::make_shared<ScalarType>(dtype), memorySpace)
+    {}
 
     [[nodiscard]] ObjectKind GetKind() const override { return ObjectKind::PtrType; }
     [[nodiscard]] std::string TypeName() const override { return "PtrType"; }
@@ -760,7 +736,8 @@ public:
     static constexpr auto GetFieldDescriptors()
     {
         return std::tuple_cat(Type::GetFieldDescriptors(),
-                              std::make_tuple(reflection::UsualField(&PtrType::type_, "type")));
+                              std::make_tuple(reflection::UsualField(&PtrType::type_, "type"),
+                                              reflection::UsualField(&PtrType::memorySpace_, "memory_space")));
     }
 };
 

@@ -156,7 +156,7 @@ TEST(IRTypeTest, TestShapedTypeWithMemRef)
     auto shapedType = std::make_shared<ShapedType>(DataType::INT32, shape, memref);
     ASSERT_NE(shapedType, nullptr);
     ASSERT_TRUE(shapedType->memref_.has_value());
-    ASSERT_EQ((*shapedType->memref_)->memorySpace_, MemorySpace::Vec);
+    ASSERT_EQ((*shapedType->memref_)->GetMemorySpace(), MemorySpace::Vec);
     ASSERT_EQ((*shapedType->memref_)->size_, 1024);
 }
 
@@ -171,7 +171,7 @@ TEST(IRTypeTest, TestShapedTypeWithVecInt)
     auto shapedType = std::make_shared<ShapedType>(DataType::INT32, shape, memref);
     ASSERT_NE(shapedType, nullptr);
     ASSERT_TRUE(shapedType->memref_.has_value());
-    ASSERT_EQ((*shapedType->memref_)->memorySpace_, MemorySpace::Vec);
+    ASSERT_EQ((*shapedType->memref_)->GetMemorySpace(), MemorySpace::Vec);
     ASSERT_EQ((*shapedType->memref_)->size_, 1024);
 }
 
@@ -230,7 +230,7 @@ TEST(IRTypeTest, TestTensorTypeWithMemRef)
     auto tensorType = std::make_shared<TensorType>(shape, DataType::INT32, memref);
     ASSERT_NE(tensorType, nullptr);
     ASSERT_TRUE(tensorType->memref_.has_value());
-    ASSERT_EQ((*tensorType->memref_)->memorySpace_, MemorySpace::DDR);
+    ASSERT_EQ((*tensorType->memref_)->GetMemorySpace(), MemorySpace::DDR);
 }
 
 // ============================================================================
@@ -277,7 +277,7 @@ TEST(IRTypeTest, TestTileTypeWithMemRef)
     auto tileType = std::make_shared<TileType>(shape, DataType::FP32, memref);
     ASSERT_NE(tileType, nullptr);
     ASSERT_TRUE(tileType->memref_.has_value());
-    ASSERT_EQ((*tileType->memref_)->memorySpace_, MemorySpace::Left);
+    ASSERT_EQ((*tileType->memref_)->GetMemorySpace(), MemorySpace::Left);
 }
 
 TEST(IRTypeTest, TestTileTypeWithTileView)

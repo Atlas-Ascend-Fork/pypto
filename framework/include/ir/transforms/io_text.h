@@ -77,7 +77,6 @@
 #define IR_KW_TENSOR_VIEW "tensor_view"
 #define IR_KW_TILE_VIEW "tile_view"
 #define IR_KW_MEMREF "memref"
-#define IR_KW_MEMREF_TYPE "memref_type"
 #define IR_KW_VECREG "vec_reg"
 #define IR_KW_PREDREG "pred_reg"
 #define IR_KW_ADDRREG "addr_reg"
@@ -207,7 +206,6 @@ enum class IRTextLexerTokenKind {
     KwTensorView,
     KwTileView,
     KwMemref,
-    KwMemrefType,
     KwReg,
     KwVecReg,
     KwPredReg,
@@ -365,7 +363,6 @@ static inline const npu::tile_fwk::BiMap<IRTextLexerTokenKind>& IRTextGetLexerTo
         {IRTextLexerTokenKind::KwTensorView, IR_KW_TENSOR_VIEW},
         {IRTextLexerTokenKind::KwTileView, IR_KW_TILE_VIEW},
         {IRTextLexerTokenKind::KwMemref, IR_KW_MEMREF},
-        {IRTextLexerTokenKind::KwMemrefType, IR_KW_MEMREF_TYPE},
         {IRTextLexerTokenKind::KwReg, IR_KW_REG},
         {IRTextLexerTokenKind::KwVecReg, IR_KW_VECREG},
         {IRTextLexerTokenKind::KwPredReg, IR_KW_PREDREG},
@@ -563,7 +560,6 @@ protected:
     void VisitType_(const TupleTypePtr& op) override;
     void VisitType_(const ArrayTypePtr& op) override;
     void VisitType_(const StructTypePtr& op) override;
-    void VisitType_(const MemRefTypePtr& op) override;
     void VisitType_(const PtrTypePtr& op) override;
     void VisitType_(const TokenTypePtr& op) override;
     void VisitType_(const NoneTypePtr& op) override;

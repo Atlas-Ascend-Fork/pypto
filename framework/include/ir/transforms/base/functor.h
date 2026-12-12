@@ -264,7 +264,6 @@ protected:
     virtual R VisitType_(const TupleTypePtr& op, Args... args) = 0;
     virtual R VisitType_(const ArrayTypePtr& op, Args... args) = 0;
     virtual R VisitType_(const StructTypePtr& op, Args... args) = 0;
-    virtual R VisitType_(const MemRefTypePtr& op, Args... args) = 0;
     virtual R VisitType_(const PtrTypePtr& op, Args... args) = 0;
     virtual R VisitType_(const TokenTypePtr& op, Args... args) = 0;
     virtual R VisitType_(const NoneTypePtr& op, Args... args) = 0;
@@ -294,7 +293,6 @@ R TypeFunctor<R, Args...>::VisitType(const TypePtr& type, Args... args)
     TYPE_FUNCTOR_DISPATCH(SimtGroupType);
     TYPE_FUNCTOR_DISPATCH(LogicalTensorType);
     TYPE_FUNCTOR_DISPATCH(RegType);
-    TYPE_FUNCTOR_DISPATCH(MemRefType);
     TYPE_FUNCTOR_DISPATCH(UnknownType);
 
     throw TypeError("Unknown type in TypeFunctor::VisitType");

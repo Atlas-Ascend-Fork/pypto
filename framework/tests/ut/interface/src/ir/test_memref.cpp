@@ -34,7 +34,7 @@ TEST(IRMemRefTest, TestMemRefBasicConstructor)
     auto addr = std::make_shared<ConstInt>(0, DataType::INT64, Span::Unknown());
     MemRef memref(MemorySpace::DDR, addr, 1024);
 
-    ASSERT_EQ(memref.memorySpace_, MemorySpace::DDR);
+    ASSERT_EQ(memref.GetMemorySpace(), MemorySpace::DDR);
     ASSERT_EQ(memref.addr_, addr);
     ASSERT_EQ(memref.size_, 1024);
 }
@@ -49,10 +49,10 @@ TEST(IRMemRefTest, TestMemRefWithDifferentSpaces)
     MemRef l1Ref(MemorySpace::Mat, addr, 512);
     MemRef l0aRef(MemorySpace::Left, addr, 256);
 
-    ASSERT_EQ(ddrRef.memorySpace_, MemorySpace::DDR);
-    ASSERT_EQ(ubRef.memorySpace_, MemorySpace::Vec);
-    ASSERT_EQ(l1Ref.memorySpace_, MemorySpace::Mat);
-    ASSERT_EQ(l0aRef.memorySpace_, MemorySpace::Left);
+    ASSERT_EQ(ddrRef.GetMemorySpace(), MemorySpace::DDR);
+    ASSERT_EQ(ubRef.GetMemorySpace(), MemorySpace::Vec);
+    ASSERT_EQ(l1Ref.GetMemorySpace(), MemorySpace::Mat);
+    ASSERT_EQ(l0aRef.GetMemorySpace(), MemorySpace::Left);
 }
 
 TEST(IRMemRefTest, TestMemRefWithL0Spaces)
@@ -64,9 +64,9 @@ TEST(IRMemRefTest, TestMemRefWithL0Spaces)
     MemRef l0bRef(MemorySpace::Right, addr, 128);
     MemRef l0cRef(MemorySpace::Acc, addr, 128);
 
-    ASSERT_EQ(l0aRef.memorySpace_, MemorySpace::Left);
-    ASSERT_EQ(l0bRef.memorySpace_, MemorySpace::Right);
-    ASSERT_EQ(l0cRef.memorySpace_, MemorySpace::Acc);
+    ASSERT_EQ(l0aRef.GetMemorySpace(), MemorySpace::Left);
+    ASSERT_EQ(l0bRef.GetMemorySpace(), MemorySpace::Right);
+    ASSERT_EQ(l0cRef.GetMemorySpace(), MemorySpace::Acc);
 }
 
 TEST(IRMemRefTest, TestMemRefWithDDRSpace)
@@ -75,7 +75,7 @@ TEST(IRMemRefTest, TestMemRefWithDDRSpace)
     auto addr = std::make_shared<ConstInt>(0, DataType::INT64, Span::Unknown());
     MemRef memref(MemorySpace::DDR, addr, 1024);
 
-    ASSERT_EQ(memref.memorySpace_, MemorySpace::DDR);
+    ASSERT_EQ(memref.GetMemorySpace(), MemorySpace::DDR);
 }
 
 // ============================================================================
@@ -177,13 +177,13 @@ TEST(IRMemRefTest, TestMemRefCopyConstructor)
     auto original = std::make_shared<MemRef>(MemorySpace::DDR, addr, 1024);
 
     // Verify fields via shared_ptr
-    ASSERT_EQ(original->memorySpace_, MemorySpace::DDR);
+    ASSERT_EQ(original->GetMemorySpace(), MemorySpace::DDR);
     ASSERT_EQ(original->addr_, addr);
     ASSERT_EQ(original->size_, 1024);
 
     // Test that another MemRef with same params has same field values
     auto another = std::make_shared<MemRef>(MemorySpace::DDR, addr, 1024);
-    ASSERT_EQ(another->memorySpace_, original->memorySpace_);
+    ASSERT_EQ(another->GetMemorySpace(), original->GetMemorySpace());
     ASSERT_EQ(another->addr_, original->addr_);
     ASSERT_EQ(another->size_, original->size_);
 }
@@ -198,7 +198,7 @@ TEST(IRMemRefTest, TestMemRefAssignment)
     auto ref2 = std::make_shared<MemRef>(MemorySpace::Vec, addr2, 2048);
 
     // Verify they have different values
-    ASSERT_NE(ref1->memorySpace_, ref2->memorySpace_);
+    ASSERT_NE(ref1->GetMemorySpace(), ref2->GetMemorySpace());
     ASSERT_NE(ref1->addr_, ref2->addr_);
     ASSERT_NE(ref1->size_, ref2->size_);
 }
@@ -215,7 +215,7 @@ TEST(IRMemRefTest, TestMemRefForTensorAllocation)
     size_t tensorSize = 10 * 20 * sizeof(float); // 800 bytes
     MemRef memref(MemorySpace::DDR, addr, tensorSize);
 
-    ASSERT_EQ(memref.memorySpace_, MemorySpace::DDR);
+    ASSERT_EQ(memref.GetMemorySpace(), MemorySpace::DDR);
     ASSERT_EQ(memref.size_, tensorSize);
 }
 
@@ -226,7 +226,7 @@ TEST(IRMemRefTest, TestMemRefForTileAllocation)
     size_t tileSize = 16 * 16 * sizeof(float); // 1024 bytes
     MemRef memref(MemorySpace::Left, addr, tileSize);
 
-    ASSERT_EQ(memref.memorySpace_, MemorySpace::Left);
+    ASSERT_EQ(memref.GetMemorySpace(), MemorySpace::Left);
     ASSERT_EQ(memref.size_, tileSize);
 }
 
@@ -237,7 +237,7 @@ TEST(IRMemRefTest, TestMemRefForBufferAllocation)
     size_t bufferSize = 4096; // 4KB buffer
     MemRef memref(MemorySpace::Vec, addr, bufferSize);
 
-    ASSERT_EQ(memref.memorySpace_, MemorySpace::Vec);
+    ASSERT_EQ(memref.GetMemorySpace(), MemorySpace::Vec);
     ASSERT_EQ(memref.size_, bufferSize);
 }
 
@@ -250,7 +250,7 @@ TEST(IRMemRefTest, TestMemRefWithOffsetAddress)
 
     MemRef memref(MemorySpace::Mat, addr, 512);
 
-    ASSERT_EQ(memref.memorySpace_, MemorySpace::Mat);
+    ASSERT_EQ(memref.GetMemorySpace(), MemorySpace::Mat);
     ASSERT_EQ(memref.size_, 512);
     ASSERT_EQ(memref.addr_->TypeName(), "Add");
 }
@@ -268,7 +268,7 @@ TEST(IRMemRefTest, TestMemRefEquality)
     MemRef ref2(MemorySpace::DDR, addr, 1024);
 
     // Note: This tests structural equality, not pointer equality
-    ASSERT_EQ(ref1.memorySpace_, ref2.memorySpace_);
+    ASSERT_EQ(ref1.GetMemorySpace(), ref2.GetMemorySpace());
     ASSERT_EQ(ref1.addr_, ref2.addr_);
     ASSERT_EQ(ref1.size_, ref2.size_);
 }
@@ -282,7 +282,7 @@ TEST(IRMemRefTest, TestMemRefInequality)
     MemRef ref1(MemorySpace::DDR, addr1, 1024);
     MemRef ref2(MemorySpace::Vec, addr2, 2048);
 
-    ASSERT_NE(ref1.memorySpace_, ref2.memorySpace_);
+    ASSERT_NE(ref1.GetMemorySpace(), ref2.GetMemorySpace());
     ASSERT_NE(ref1.addr_, ref2.addr_);
     ASSERT_NE(ref1.size_, ref2.size_);
 }

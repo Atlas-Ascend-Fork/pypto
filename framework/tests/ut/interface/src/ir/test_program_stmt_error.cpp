@@ -230,7 +230,7 @@ TEST(MemRefTest, Construction)
     auto memref = std::make_shared<MemRef>(MemorySpace::Vec, addr, 1024, span);
 
     ASSERT_NE(memref, nullptr);
-    ASSERT_EQ(memref->memorySpace_, MemorySpace::Vec);
+    ASSERT_EQ(memref->GetMemorySpace(), MemorySpace::Vec);
     ASSERT_EQ(memref->size_, 1024u);
     ASSERT_EQ(memref->GetKind(), ObjectKind::MemRef);
 }

@@ -68,7 +68,7 @@ def channel_submit_kernel(win: pld.Window, ws: pl.Tensor[[1024], pl.DT_UINT8],
         dst = ch.remote_ptr(ws)
         # 暂存两条写请求，由一次submit统一发布；返回值可直接作为drain目标。
         ch.write(dst, src_a, submit=False)
-        ch.write(pl.addptr(dst, 64), src_b, submit=False)
+        ch.write(dst + 64, src_b, submit=False)
         target = ch.submit()
         ch.drain(target=target)
 ```

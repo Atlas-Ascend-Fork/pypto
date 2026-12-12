@@ -302,67 +302,8 @@ void BindDType(py::module_& ir)
         .def("__str__", &DataType::ToString);
 }
 
-void BindSpan(py::module_& ir)
+void BindEnum(py::module_& ir)
 {
-    // Span - value type, copy semantics
-    py::class_<Span>(ir, "Span", "Source location information tracking file, line, and column positions")
-        .def(py::init<std::string, int, int, int, int>(), py::arg("filename"), py::arg("begin_line"),
-             py::arg("begin_column"), py::arg("end_line") = -1, py::arg("end_column") = -1, "Create a source span")
-        .def("to_string", &Span::ToString, "Convert span to string representation")
-        .def("is_valid", &Span::IsValid, "Check if the span has valid coordinates")
-        .def_static("unknown", &Span::Unknown,
-                    "Create an unknown/invalid span for cases where source location is unavailable",
-                    py::return_value_policy::reference)
-        .def(
-            "is_unknown", [](const Span& self) { return self.IsUnknown(); }, "Check if the span is unknown")
-        .def("__repr__", &Span::ToString)
-        .def("__str__", &Span::ToString)
-        .def_property_readonly("filename", &Span::Filename, "Source filename")
-        .def_property_readonly("begin_line", &Span::BeginLine, "Beginning line (1-indexed)")
-        .def_property_readonly("begin_column", &Span::BeginColumn, "Beginning column (1-indexed)")
-        .def_property_readonly("end_line", &Span::EndLine, "Ending line (1-indexed)")
-        .def_property_readonly("end_column", &Span::EndColumn, "Ending column (1-indexed)");
-}
-
-void BindOp(py::module_& ir)
-{
-    // Op - operation/function
-    py::class_<Op, std::shared_ptr<Op>>(
-        ir, "Op",
-        "Represents callable operations in the IR. Stores the schema of allowed kwargs (key -> type "
-        "mapping). Actual kwarg values are stored per-Call instance in Call.kwargs")
-        .def(py::init<std::string>(), py::arg("name"), "Create an operation with the given name")
-        .def_readonly("name", &Op::name_, "Operation name")
-        .def("has_attr", &Op::HasAttr, py::arg("key"), "Check if a kwarg is registered in the schema")
-        .def("get_attr_keys", &Op::GetAttrKeys, "Get all registered kwarg keys from the schema")
-        .def_property_readonly(
-            "pipe", [](const Op& self) -> std::optional<PipeType> { return self.GetPipe(); },
-            "Pipeline type (optional)");
-}
-
-void BindTypeClass(py::module_& ir)
-{
-    // Type - abstract base, const shared_ptr
-    auto typeClass = py::class_<Type, std::shared_ptr<Type>>(ir, "Type", "Base class for type representations");
-    BindFields<Type>(typeClass);
-    typeClass.def("__str__", [](const TypePtr& self) { return TextDumpType(self); }, "IR text representation");
-    typeClass.def(
-        "__eq__", [](const TypePtr& self, const TypePtr& other) { return structural_equal(self, other); },
-        "Equality comparison");
-
-    // UnknownType - const shared_ptr
-    auto unknownTypeClass = py::class_<UnknownType, Type, std::shared_ptr<UnknownType>>(
-        ir, "UnknownType", "Unknown or unspecified type representation");
-    unknownTypeClass.def(py::init<>(), "Create an unknown type");
-    unknownTypeClass.def_static("get", []() { return GetUnknownType(); }, "Get the singleton UnknownType instance");
-    BindFields<UnknownType>(unknownTypeClass);
-
-    // ScalarType - const shared_ptr
-    auto scalarTypeClass = py::class_<ScalarType, Type, std::shared_ptr<ScalarType>>(ir, "ScalarType",
-                                                                                     "Scalar type representation");
-    scalarTypeClass.def(py::init<DataType>(), py::arg("dtype"), "Create a scalar type");
-    BindFields<ScalarType>(scalarTypeClass);
-
     // RegKind - VF register category carried by RegType
     py::enum_<RegKind>(ir, "RegKind", "VF register category")
         .value("VecReg", RegKind::VecReg)
@@ -371,62 +312,21 @@ void BindTypeClass(py::module_& ir)
         .value("UnalignReg", RegKind::UnalignReg)
         .export_values();
 
-    // RegType - const shared_ptr
-    auto regTypeClass = py::class_<RegType, Type, std::shared_ptr<RegType>>(ir, "RegType",
-                                                                            "VF register type representation");
-    regTypeClass.def(py::init<RegKind, DataType>(), py::arg("regtype"), py::arg("dtype"), "Create a VF register type");
-    BindFields<RegType>(regTypeClass);
+    py::enum_<MemorySpace>(ir, "MemorySpace", "Memory space enumeration")
+        .value("DDR", MemorySpace::DDR, "DDR memory (off-chip)")
+        .value("Vec", MemorySpace::Vec, "Vector/unified buffer (on-chip)")
+        .value("Mat", MemorySpace::Mat, "Matrix/L1 buffer")
+        .value("Left", MemorySpace::Left, "Left matrix operand buffer")
+        .value("Right", MemorySpace::Right, "Right matrix operand buffer")
+        .value("Scaling", MemorySpace::Scaling, "Scaling/FBuffer buffer")
+        .value("Acc", MemorySpace::Acc, "Accumulator buffer")
+        .value("Bias", MemorySpace::Bias, "Bias buffer")
+        .value("ScaleLeft", MemorySpace::ScaleLeft, "MX scale buffer in L0A")
+        .value("ScaleRight", MemorySpace::ScaleRight, "MX scale buffer in L0B")
+        .value("Local", MemorySpace::Local, "Kernel-local storage (stack/aggregate locals)")
+        .export_values();
 
-    // PtrType - const shared_ptr
-    auto ptrTypeClass = py::class_<PtrType, Type, std::shared_ptr<PtrType>>(
-        ir, "PtrType", "Pointer type representation (!pto.ptr<dtype>)");
-    ptrTypeClass.def(py::init<DataType>(), py::arg("dtype"), "Create a pointer type from an element data type");
-    ptrTypeClass.def(py::init<TypePtr>(), py::arg("dtype"), "Create a pointer type from an element type");
-    ptrTypeClass.def(py::init([]() { return GetOuterCompatPtrType(); }),
-                     "Create the outer-IR compatibility pointer type (INT8-based)");
-    ptrTypeClass.def_static("get", &GetOuterCompatPtrType, "Get the outer-IR compatibility pointer type singleton");
-    BindFields<PtrType>(ptrTypeClass);
-
-    // WindowType - const shared_ptr; opaque handle to a distributed window
-    auto windowTypeClass = py::class_<WindowType, Type, std::shared_ptr<WindowType>>(
-        ir, "WindowType", "Opaque distributed-window handle type");
-    windowTypeClass.def(py::init<>(), "Create a window type");
-    windowTypeClass.def_static("get", &GetWindowType, "Get the singleton WindowType instance");
-    BindFields<WindowType>(windowTypeClass);
-
-    // IRNode - abstract base, const shared_ptr
-    auto irnodeClass = py::class_<IRNode, std::shared_ptr<IRNode>>(ir, "IRNode", "Base class for all IR nodes");
-    BindFields<IRNode>(irnodeClass);
-    irnodeClass
-        .def(
-            "same_as", [](const IRNodePtr& self, const IRNodePtr& other) { return self == other; }, py::arg("other"),
-            "Check if this IR node is the same as another IR node.")
-        .def(
-            "__str__", [](const IRNodePtr& self) { return TextDump(self); }, "IR text representation")
-        .def(
-            "as_python", [](const IRNodePtr& self, const std::string& /*prefix*/) { return TextDump(self); },
-            py::arg("prefix") = "ir",
-            "Return the io_text IR text representation.\n\n"
-            "Args:\n"
-            "    prefix: Deprecated and ignored; kept for API compatibility.");
-
-    // Expr - abstract base, const shared_ptr
-    auto exprClass = py::class_<Expr, IRNode, std::shared_ptr<Expr>>(ir, "Expr", "Base class for all expressions");
-    BindFields<Expr>(exprClass);
-
-    // ShapedType - abstract base for types with shape and optional memref
-    auto shapedTypeClass = py::class_<ShapedType, Type, std::shared_ptr<ShapedType>>(
-        ir, "ShapedType", "Base class for shaped types (tensors and tiles)");
-    BindFields<ShapedType>(shapedTypeClass);
-    shapedTypeClass.def(
-        "shares_memref_with",
-        [](const ShapedTypePtr& self, const ShapedTypePtr& other) {
-            if (!self->memref_.has_value() || !other->memref_.has_value()) {
-                return false;
-            }
-            return self->memref_.value().get() == other->memref_.value().get();
-        },
-        py::arg("other"), "Check if this ShapedType shares the same MemRef object with another ShapedType");
+    ir.attr("Mem") = ir.attr("MemorySpace");
 
     // Layout enum - must be before TensorView and TensorType
     py::enum_<Layout>(ir, "Layout", "Tensor layout enumeration")
@@ -444,83 +344,6 @@ void BindTypeClass(py::module_& ir)
         .value("NCDHW", Layout::NCDHW, "Contiguous conv Tensor [N, C, D, H, W]")
         .export_values();
 
-    // TensorView - struct for tensor view information - must be before TensorType
-    py::class_<TensorView>(ir, "TensorView", "Tensor view representation with stride and layout")
-        .def(py::init<>(), "Create an empty tensor view")
-        .def(py::init<const std::vector<ExprPtr>&, Layout>(), py::arg("stride"), py::arg("layout"),
-             "Create a tensor view with stride and layout")
-        .def_readwrite("stride", &TensorView::stride, "Stride for each dimension")
-        .def_readwrite("layout", &TensorView::layout, "Tensor layout type")
-        .def_readwrite("ptr", &TensorView::ptr,
-                       "Source pointer ExprPtr (set for ptr.make_tensor-created views; None otherwise).");
-
-    // TensorType - const shared_ptr
-    auto tensorTypeClass = py::class_<TensorType, ShapedType, std::shared_ptr<TensorType>>(
-        ir, "TensorType", "Tensor type representation");
-    tensorTypeClass.def(py::init<const std::vector<ExprPtr>&, DataType, std::optional<MemRefPtr>>(), py::arg("shape"),
-                        py::arg("dtype"), py::arg("memref") = py::none(), "Create a tensor type");
-    tensorTypeClass.def(py::init<const std::vector<int64_t>&, DataType, std::optional<MemRefPtr>>(), py::arg("shape"),
-                        py::arg("dtype"), py::arg("memref") = py::none(), "Create a tensor type");
-    tensorTypeClass.def(
-        py::init<const std::vector<ExprPtr>&, DataType, std::optional<MemRefPtr>, std::optional<TensorView>>(),
-        py::arg("shape"), py::arg("dtype"), py::arg("memref") = py::none(), py::arg("tensor_view") = py::none(),
-        "Create a tensor type with optional memory reference and tensor view");
-    tensorTypeClass.def(
-        py::init<const std::vector<int64_t>&, DataType, std::optional<MemRefPtr>, std::optional<TensorView>>(),
-        py::arg("shape"), py::arg("dtype"), py::arg("memref") = py::none(), py::arg("tensor_view") = py::none(),
-        "Create a tensor type with constant shape, optional memory reference and tensor view");
-    BindFields<TensorType>(tensorTypeClass);
-
-    // TileType - const shared_ptr
-    auto tileTypeClass = py::class_<TileType, ShapedType, std::shared_ptr<TileType>>(
-        ir, "TileType", "Tile type representation (multi-dimensional tensor)");
-    tileTypeClass.def(py::init<const std::vector<ExprPtr>&, DataType, std::optional<MemRefPtr>, std::optional<TileView>,
-                               std::optional<HardwareInfo>>(),
-                      py::arg("shape"), py::arg("dtype"), py::arg("memref") = py::none(),
-                      py::arg("tile_view") = py::none(), py::arg("hardware_info") = py::none(),
-                      "Create a tile type (supports multi-dimensional tensors; code generation has constraints)");
-    tileTypeClass.def(py::init<const std::vector<int64_t>&, DataType, std::optional<MemRefPtr>, std::optional<TileView>,
-                               std::optional<HardwareInfo>>(),
-                      py::arg("shape"), py::arg("dtype"), py::arg("memref") = py::none(),
-                      py::arg("tile_view") = py::none(), py::arg("hardware_info") = py::none(),
-                      "Create a tile type (supports multi-dimensional tensors; code generation has constraints)");
-    BindFields<TileType>(tileTypeClass);
-
-    auto mutexTileTypeClass = py::class_<MutexTileType, TileType, std::shared_ptr<MutexTileType>>(
-        ir, "MutexTileType", "Tile type with a fixed runtime mutex ID count");
-    mutexTileTypeClass.def(py::init<const TileType&, uint32_t>(), py::arg("tile_type"), py::arg("mutex_count"));
-    BindFields<MutexTileType>(mutexTileTypeClass);
-
-    // TupleType - const shared_ptr
-    auto tupleTypeClass = py::class_<TupleType, Type, std::shared_ptr<TupleType>>(
-        ir, "TupleType", "Tuple type representation (contains multiple types)");
-    tupleTypeClass.def(py::init<const std::vector<TypePtr>&>(), py::arg("types"),
-                       "Create a tuple type from a list of types");
-    BindFields<TupleType>(tupleTypeClass);
-
-    // ArrayType - const shared_ptr
-    auto arrayTypeClass = py::class_<ArrayType, Type, std::shared_ptr<ArrayType>>(
-        ir, "ArrayType", "Fixed-length mutable array type (element type and length)");
-    arrayTypeClass.def(py::init<TypePtr, int64_t>(), py::arg("type"), py::arg("length"),
-                       "Create a fixed-length array type");
-    BindFields<ArrayType>(arrayTypeClass);
-
-    // StructField - plain value class used by StructType
-    auto structFieldClass = py::class_<StructField>(ir, "StructField", "Named field of a StructType");
-    structFieldClass.def(py::init<std::string, TypePtr>(), py::arg("name"), py::arg("type"));
-    BindFields<StructField>(structFieldClass);
-
-    // StructType - const shared_ptr
-    auto structTypeClass = py::class_<StructType, Type, std::shared_ptr<StructType>>(
-        ir, "StructType", "Nominal struct type with ordered named fields");
-    structTypeClass.def(py::init<std::string, std::vector<StructField>, Span>(), py::arg("name"), py::arg("fields"),
-                        py::arg("span") = Span::Unknown(), "Create a nominal struct type");
-    structTypeClass.def(
-        "get_field", [](const StructType& self, const std::string& name) { return self.GetFieldType(name); },
-        py::arg("name"), "Return the field type, or None if the field is absent");
-    structTypeClass.def("has_field", &StructType::HasField, py::arg("name"), "Return whether the named field exists");
-    BindFields<StructType>(structTypeClass);
-
     py::enum_<TokenKind>(ir, "TokenKind", "Token semantic kind")
         .value("NORMAL", TokenKind::NORMAL, "Ordinary dependency token")
         .value("READ", TokenKind::READ, "Tensor graph read token")
@@ -531,41 +354,6 @@ void BindTypeClass(py::module_& ir)
         .value("ThreadBlockTile", SimtGroupKind::ThreadBlockTile)
         .value("CoalescedGroup", SimtGroupKind::CoalescedGroup)
         .value("GridGroup", SimtGroupKind::GridGroup);
-    auto group_type_class = py::class_<SimtGroupType, Type, std::shared_ptr<SimtGroupType>>(ir, "SimtGroupType");
-    group_type_class.def(py::init<SimtGroupKind>(), py::arg("kind"));
-    BindFields<SimtGroupType>(group_type_class);
-
-    // TokenType - const shared_ptr
-    auto tokenTypeClass = py::class_<TokenType, Type, std::shared_ptr<TokenType>>(ir, "TokenType", "Opaque token type");
-    tokenTypeClass.def(py::init<TokenKind>(), py::arg("kind") = TokenKind::NORMAL, "Create a token type")
-        .def_static("get", &GetTokenType, py::arg("kind") = TokenKind::NORMAL, "Get the token type");
-    BindFields<TokenType>(tokenTypeClass);
-
-    // NoneType - const shared_ptr
-    py::class_<NoneType, Type, std::shared_ptr<NoneType>>(ir, "NoneType", "None (void-like) type")
-        .def(py::init<>(), "Create a none type")
-        .def_static("get", GetNoneType, "Get the none type");
-
-    // LogicalTensorType - const shared_ptr
-    py::class_<LogicalTensorType, Type, std::shared_ptr<LogicalTensorType>>(ir, "LogicalTensorType",
-                                                                            "Logical tensor type")
-        .def(py::init<>(), "Create a logical tensor type");
-
-    // MemorySpace enum
-    py::enum_<MemorySpace>(ir, "MemorySpace", "Memory space enumeration")
-        .value("DDR", MemorySpace::DDR, "DDR memory (off-chip)")
-        .value("Vec", MemorySpace::Vec, "Vector/unified buffer (on-chip)")
-        .value("Mat", MemorySpace::Mat, "Matrix/L1 buffer")
-        .value("Left", MemorySpace::Left, "Left matrix operand buffer")
-        .value("Right", MemorySpace::Right, "Right matrix operand buffer")
-        .value("Scaling", MemorySpace::Scaling, "Scaling/FBuffer buffer")
-        .value("Acc", MemorySpace::Acc, "Accumulator buffer")
-        .value("Bias", MemorySpace::Bias, "Bias buffer")
-        .value("ScaleLeft", MemorySpace::ScaleLeft, "MX scale buffer in L0A")
-        .value("ScaleRight", MemorySpace::ScaleRight, "MX scale buffer in L0B")
-        .export_values();
-
-    ir.attr("Mem") = ir.attr("MemorySpace");
 
     // PipeType enum
     py::enum_<PipeType>(ir, "PipeType", py::arithmetic(), "Pipeline type enumeration")
@@ -606,10 +394,6 @@ void BindTypeClass(py::module_& ir)
         .value("normal", CompactMode::normal, "Normal compact mode")
         .value("row_plus_one", CompactMode::row_plus_one, "Row plus one compact mode")
         .export_values();
-
-    // -----------------------------------------------------------------------
-    // Block-level API parameter enums
-    // -----------------------------------------------------------------------
 
     py::enum_<ir::ReluPreMode>(ir, "ReluPreMode", "ReLU pre-processing mode for store/move")
         .value("NormalRelu", ir::ReluPreMode::NormalRelu, "Normal ReLU fusion");
@@ -1029,6 +813,224 @@ Members:
         .value("VV_ALL", ir::MemBarMode::VV_ALL)
         .value("VS_ALL", ir::MemBarMode::VS_ALL)
         .value("SV_ALL", ir::MemBarMode::SV_ALL);
+}
+
+void BindSpan(py::module_& ir)
+{
+    // Span - value type, copy semantics
+    py::class_<Span>(ir, "Span", "Source location information tracking file, line, and column positions")
+        .def(py::init<std::string, int, int, int, int>(), py::arg("filename"), py::arg("begin_line"),
+             py::arg("begin_column"), py::arg("end_line") = -1, py::arg("end_column") = -1, "Create a source span")
+        .def("to_string", &Span::ToString, "Convert span to string representation")
+        .def("is_valid", &Span::IsValid, "Check if the span has valid coordinates")
+        .def_static("unknown", &Span::Unknown,
+                    "Create an unknown/invalid span for cases where source location is unavailable",
+                    py::return_value_policy::reference)
+        .def(
+            "is_unknown", [](const Span& self) { return self.IsUnknown(); }, "Check if the span is unknown")
+        .def("__repr__", &Span::ToString)
+        .def("__str__", &Span::ToString)
+        .def_property_readonly("filename", &Span::Filename, "Source filename")
+        .def_property_readonly("begin_line", &Span::BeginLine, "Beginning line (1-indexed)")
+        .def_property_readonly("begin_column", &Span::BeginColumn, "Beginning column (1-indexed)")
+        .def_property_readonly("end_line", &Span::EndLine, "Ending line (1-indexed)")
+        .def_property_readonly("end_column", &Span::EndColumn, "Ending column (1-indexed)");
+}
+
+void BindOp(py::module_& ir)
+{
+    // Op - operation/function
+    py::class_<Op, std::shared_ptr<Op>>(
+        ir, "Op",
+        "Represents callable operations in the IR. Stores the schema of allowed kwargs (key -> type "
+        "mapping). Actual kwarg values are stored per-Call instance in Call.kwargs")
+        .def(py::init<std::string>(), py::arg("name"), "Create an operation with the given name")
+        .def_readonly("name", &Op::name_, "Operation name")
+        .def("has_attr", &Op::HasAttr, py::arg("key"), "Check if a kwarg is registered in the schema")
+        .def("get_attr_keys", &Op::GetAttrKeys, "Get all registered kwarg keys from the schema")
+        .def_property_readonly(
+            "pipe", [](const Op& self) -> std::optional<PipeType> { return self.GetPipe(); },
+            "Pipeline type (optional)");
+}
+
+void BindTypeClass(py::module_& ir)
+{
+    // Type - abstract base, const shared_ptr
+    auto typeClass = py::class_<Type, std::shared_ptr<Type>>(ir, "Type", "Base class for type representations");
+    BindFields<Type>(typeClass);
+    typeClass.def("__str__", [](const TypePtr& self) { return TextDumpType(self); }, "IR text representation");
+    typeClass.def(
+        "__eq__", [](const TypePtr& self, const TypePtr& other) { return structural_equal(self, other); },
+        "Equality comparison");
+
+    // UnknownType - const shared_ptr
+    auto unknownTypeClass = py::class_<UnknownType, Type, std::shared_ptr<UnknownType>>(
+        ir, "UnknownType", "Unknown or unspecified type representation");
+    unknownTypeClass.def(py::init<>(), "Create an unknown type");
+    unknownTypeClass.def_static("get", []() { return GetUnknownType(); }, "Get the singleton UnknownType instance");
+    BindFields<UnknownType>(unknownTypeClass);
+
+    // ScalarType - const shared_ptr
+    auto scalarTypeClass = py::class_<ScalarType, Type, std::shared_ptr<ScalarType>>(ir, "ScalarType",
+                                                                                     "Scalar type representation");
+    scalarTypeClass.def(py::init<DataType>(), py::arg("dtype"), "Create a scalar type");
+    BindFields<ScalarType>(scalarTypeClass);
+
+    // RegType - const shared_ptr
+    auto regTypeClass = py::class_<RegType, Type, std::shared_ptr<RegType>>(ir, "RegType",
+                                                                            "VF register type representation");
+    regTypeClass.def(py::init<RegKind, DataType>(), py::arg("regtype"), py::arg("dtype"), "Create a VF register type");
+    BindFields<RegType>(regTypeClass);
+
+    // PtrType - const shared_ptr
+    auto ptrTypeClass = py::class_<PtrType, Type, std::shared_ptr<PtrType>>(
+        ir, "PtrType", "Pointer type representation (!pto.ptr<dtype>)");
+    ptrTypeClass.def(py::init<DataType, MemorySpace>(), py::arg("dtype"), py::arg("memory_space") = MemorySpace::DDR,
+                     "Create a pointer type from an element data type");
+    ptrTypeClass.def(py::init<TypePtr, MemorySpace>(), py::arg("dtype"), py::arg("memory_space") = MemorySpace::DDR,
+                     "Create a pointer type from an element type");
+    ptrTypeClass.def(py::init([]() { return GetOuterCompatPtrType(); }),
+                     "Create the outer-IR compatibility pointer type (INT8-based)");
+    ptrTypeClass.def_static("get", &GetOuterCompatPtrType, "Get the outer-IR compatibility pointer type singleton");
+    BindFields<PtrType>(ptrTypeClass);
+
+    // WindowType - const shared_ptr; opaque handle to a distributed window
+    auto windowTypeClass = py::class_<WindowType, Type, std::shared_ptr<WindowType>>(
+        ir, "WindowType", "Opaque distributed-window handle type");
+    windowTypeClass.def(py::init<>(), "Create a window type");
+    windowTypeClass.def_static("get", &GetWindowType, "Get the singleton WindowType instance");
+    BindFields<WindowType>(windowTypeClass);
+
+    // IRNode - abstract base, const shared_ptr
+    auto irnodeClass = py::class_<IRNode, std::shared_ptr<IRNode>>(ir, "IRNode", "Base class for all IR nodes");
+    BindFields<IRNode>(irnodeClass);
+    irnodeClass
+        .def(
+            "same_as", [](const IRNodePtr& self, const IRNodePtr& other) { return self == other; }, py::arg("other"),
+            "Check if this IR node is the same as another IR node.")
+        .def(
+            "__str__", [](const IRNodePtr& self) { return TextDump(self); }, "IR text representation")
+        .def(
+            "as_python", [](const IRNodePtr& self, const std::string& /*prefix*/) { return TextDump(self); },
+            py::arg("prefix") = "ir",
+            "Return the io_text IR text representation.\n\n"
+            "Args:\n"
+            "    prefix: Deprecated and ignored; kept for API compatibility.");
+
+    // Expr - abstract base, const shared_ptr
+    auto exprClass = py::class_<Expr, IRNode, std::shared_ptr<Expr>>(ir, "Expr", "Base class for all expressions");
+    BindFields<Expr>(exprClass);
+
+    // ShapedType - abstract base for types with shape and optional memref
+    auto shapedTypeClass = py::class_<ShapedType, Type, std::shared_ptr<ShapedType>>(
+        ir, "ShapedType", "Base class for shaped types (tensors and tiles)");
+    BindFields<ShapedType>(shapedTypeClass);
+    shapedTypeClass.def(
+        "shares_memref_with",
+        [](const ShapedTypePtr& self, const ShapedTypePtr& other) {
+            if (!self->memref_.has_value() || !other->memref_.has_value()) {
+                return false;
+            }
+            return self->memref_.value().get() == other->memref_.value().get();
+        },
+        py::arg("other"), "Check if this ShapedType shares the same MemRef object with another ShapedType");
+
+    // TensorView - struct for tensor view information - must be before TensorType
+    py::class_<TensorView>(ir, "TensorView", "Tensor view representation with stride and layout")
+        .def(py::init<>(), "Create an empty tensor view")
+        .def(py::init<const std::vector<ExprPtr>&, Layout>(), py::arg("stride"), py::arg("layout"),
+             "Create a tensor view with stride and layout")
+        .def_readwrite("stride", &TensorView::stride, "Stride for each dimension")
+        .def_readwrite("layout", &TensorView::layout, "Tensor layout type")
+        .def_readwrite("ptr", &TensorView::ptr,
+                       "Source pointer ExprPtr (set for ptr.make_tensor-created views; None otherwise).");
+
+    // TensorType - const shared_ptr
+    auto tensorTypeClass = py::class_<TensorType, ShapedType, std::shared_ptr<TensorType>>(
+        ir, "TensorType", "Tensor type representation");
+    tensorTypeClass.def(py::init<const std::vector<ExprPtr>&, DataType, std::optional<MemRefPtr>>(), py::arg("shape"),
+                        py::arg("dtype"), py::arg("memref") = py::none(), "Create a tensor type");
+    tensorTypeClass.def(py::init<const std::vector<int64_t>&, DataType, std::optional<MemRefPtr>>(), py::arg("shape"),
+                        py::arg("dtype"), py::arg("memref") = py::none(), "Create a tensor type");
+    tensorTypeClass.def(
+        py::init<const std::vector<ExprPtr>&, DataType, std::optional<MemRefPtr>, std::optional<TensorView>>(),
+        py::arg("shape"), py::arg("dtype"), py::arg("memref") = py::none(), py::arg("tensor_view") = py::none(),
+        "Create a tensor type with optional memory reference and tensor view");
+    tensorTypeClass.def(
+        py::init<const std::vector<int64_t>&, DataType, std::optional<MemRefPtr>, std::optional<TensorView>>(),
+        py::arg("shape"), py::arg("dtype"), py::arg("memref") = py::none(), py::arg("tensor_view") = py::none(),
+        "Create a tensor type with constant shape, optional memory reference and tensor view");
+    BindFields<TensorType>(tensorTypeClass);
+
+    // TileType - const shared_ptr
+    auto tileTypeClass = py::class_<TileType, ShapedType, std::shared_ptr<TileType>>(
+        ir, "TileType", "Tile type representation (multi-dimensional tensor)");
+    tileTypeClass.def(py::init<const std::vector<ExprPtr>&, DataType, std::optional<MemRefPtr>, std::optional<TileView>,
+                               std::optional<HardwareInfo>>(),
+                      py::arg("shape"), py::arg("dtype"), py::arg("memref") = py::none(),
+                      py::arg("tile_view") = py::none(), py::arg("hardware_info") = py::none(),
+                      "Create a tile type (supports multi-dimensional tensors; code generation has constraints)");
+    tileTypeClass.def(py::init<const std::vector<int64_t>&, DataType, std::optional<MemRefPtr>, std::optional<TileView>,
+                               std::optional<HardwareInfo>>(),
+                      py::arg("shape"), py::arg("dtype"), py::arg("memref") = py::none(),
+                      py::arg("tile_view") = py::none(), py::arg("hardware_info") = py::none(),
+                      "Create a tile type (supports multi-dimensional tensors; code generation has constraints)");
+    BindFields<TileType>(tileTypeClass);
+
+    auto mutexTileTypeClass = py::class_<MutexTileType, TileType, std::shared_ptr<MutexTileType>>(
+        ir, "MutexTileType", "Tile type with a fixed runtime mutex ID count");
+    mutexTileTypeClass.def(py::init<const TileType&, uint32_t>(), py::arg("tile_type"), py::arg("mutex_count"));
+    BindFields<MutexTileType>(mutexTileTypeClass);
+
+    // TupleType - const shared_ptr
+    auto tupleTypeClass = py::class_<TupleType, Type, std::shared_ptr<TupleType>>(
+        ir, "TupleType", "Tuple type representation (contains multiple types)");
+    tupleTypeClass.def(py::init<const std::vector<TypePtr>&>(), py::arg("types"),
+                       "Create a tuple type from a list of types");
+    BindFields<TupleType>(tupleTypeClass);
+
+    // ArrayType - const shared_ptr
+    auto arrayTypeClass = py::class_<ArrayType, Type, std::shared_ptr<ArrayType>>(
+        ir, "ArrayType", "Fixed-length mutable array type (element type and length)");
+    arrayTypeClass.def(py::init<TypePtr, int64_t>(), py::arg("type"), py::arg("length"),
+                       "Create a fixed-length array type");
+    BindFields<ArrayType>(arrayTypeClass);
+
+    // StructField - plain value class used by StructType
+    auto structFieldClass = py::class_<StructField>(ir, "StructField", "Named field of a StructType");
+    structFieldClass.def(py::init<std::string, TypePtr>(), py::arg("name"), py::arg("type"));
+    BindFields<StructField>(structFieldClass);
+
+    // StructType - const shared_ptr
+    auto structTypeClass = py::class_<StructType, Type, std::shared_ptr<StructType>>(
+        ir, "StructType", "Nominal struct type with ordered named fields");
+    structTypeClass.def(py::init<std::string, std::vector<StructField>, Span>(), py::arg("name"), py::arg("fields"),
+                        py::arg("span") = Span::Unknown(), "Create a nominal struct type");
+    structTypeClass.def(
+        "get_field", [](const StructType& self, const std::string& name) { return self.GetFieldType(name); },
+        py::arg("name"), "Return the field type, or None if the field is absent");
+    structTypeClass.def("has_field", &StructType::HasField, py::arg("name"), "Return whether the named field exists");
+    BindFields<StructType>(structTypeClass);
+
+    auto group_type_class = py::class_<SimtGroupType, Type, std::shared_ptr<SimtGroupType>>(ir, "SimtGroupType");
+    group_type_class.def(py::init<SimtGroupKind>(), py::arg("kind"));
+    BindFields<SimtGroupType>(group_type_class);
+
+    // TokenType - const shared_ptr
+    auto tokenTypeClass = py::class_<TokenType, Type, std::shared_ptr<TokenType>>(ir, "TokenType", "Opaque token type");
+    tokenTypeClass.def(py::init<TokenKind>(), py::arg("kind") = TokenKind::NORMAL, "Create a token type")
+        .def_static("get", &GetTokenType, py::arg("kind") = TokenKind::NORMAL, "Get the token type");
+    BindFields<TokenType>(tokenTypeClass);
+
+    // NoneType - const shared_ptr
+    py::class_<NoneType, Type, std::shared_ptr<NoneType>>(ir, "NoneType", "None (void-like) type")
+        .def(py::init<>(), "Create a none type")
+        .def_static("get", GetNoneType, "Get the none type");
+
+    // LogicalTensorType - const shared_ptr
+    py::class_<LogicalTensorType, Type, std::shared_ptr<LogicalTensorType>>(ir, "LogicalTensorType",
+                                                                            "Logical tensor type")
+        .def(py::init<>(), "Create a logical tensor type");
 
     // HardwareInfo - struct for hardware-specific tile information
     py::class_<HardwareInfo>(ir, "HardwareInfo", "Hardware-specific tile information (layout, fractal, pad, compact)")
@@ -1116,11 +1118,10 @@ void BindExpr(py::module_& ir)
         .def(py::init<MemorySpace, ExprPtr, uint64_t, uint64_t, Span>(), py::arg("memory_space"), py::arg("addr"),
              py::arg("size"), py::arg("id"), py::arg("span") = Span::Unknown(),
              "Create a memory reference with memory_space, addr, size, id, and span")
-        .def_readonly("memory_space", &MemRef::memorySpace_, "Memory space (DDR, Vec, Mat, Left, Right, Scaling, Acc)")
+        .def_property_readonly("memory_space", &MemRef::GetMemorySpace, "Memory space carried by the MemRef's PtrType")
         .def_readonly("addr", &MemRef::addr_, "Starting address expression")
         .def_readonly("size", &MemRef::size_, "Size in bytes (64-bit unsigned)")
-        .def_readwrite("memory_space_", &MemRef::memorySpace_,
-                       "Memory space (DDR, Vec, Mat, Left, Right, Scaling, Acc)")
+        .def_property_readonly("memory_space_", &MemRef::GetMemorySpace, "Memory space carried by the MemRef's PtrType")
         .def_readwrite("addr_", &MemRef::addr_, "Starting address expression")
         .def_readwrite("size_", &MemRef::size_, "Size in bytes (64-bit unsigned)")
         .def_static("same_allocation", &MemRef::SameAllocation, py::arg("a"), py::arg("b"),
@@ -1865,6 +1866,7 @@ void BindIR(py::module_& m)
     py::module_ irModule = m.def_submodule("ir", "PyPTO IR (Intermediate Representation) module");
 
     ir::BindDType(irModule);
+    ir::BindEnum(irModule);
     ir::BindSpan(irModule);
     ir::BindOp(irModule);
     ir::BindTypeClass(irModule);

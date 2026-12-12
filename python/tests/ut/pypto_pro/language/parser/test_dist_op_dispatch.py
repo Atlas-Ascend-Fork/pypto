@@ -100,11 +100,11 @@ def test_dist_ir():
             tile = pl.make_tile(
                 pl.TileType(shape=[1, 8], dtype=pl.DT_INT32, target_memory=pl.MemorySpace.Vec), addr=0)
             ptr = pld.remote_ptr(win, buf, 1)
-            pl.load(tile, pl.make_tensor(pl.addptr(ptr, 8), [1, 8], dtype=pl.DT_INT32), [0, 0])
+            pl.load(tile, pl.make_tensor(ptr + 8, [1, 8], dtype=pl.DT_INT32), [0, 0])
             pl.printf("%p\n", pld.remote_ptr(win, workspace, 1))
             off = pld.remote_ptr(win, buf, 1) + 4
             pl.load(tile, pl.make_tensor(off, [1, 8], dtype=pl.DT_INT32), [0, 0])
-            pl.printf("%p\n", pld.remote_ptr(win, pl.addptr(pl.make_ptr(buf), 8), 1))
+            pl.printf("%p\n", pld.remote_ptr(win, pl.make_ptr(buf) + 8, 1))
 
             # channel: transfers, reduces, atomics, notify, options, lock, cursors,
             # positioned submit and targeted drains.
@@ -120,8 +120,8 @@ def test_dist_ir():
             ch.read_reduce(acc, ch.remote_ptr(acc), op=pld.ReduceOp.SUM, submit=False, timeout=101)
             ch.atomic_fetch_add(ch.remote_ptr(dst64), fetch, 5, submit=False, timeout=101)
             ch.atomic_cas(ch.remote_ptr(dst64), fetch, 3, 4)
-            ch.write_notify(rptr, buf, pl.addptr(ch.remote_ptr(sig), 2), 5)
-            ch.write_notify(rptr, buf, pl.addptr(ch.remote_ptr(sig), 2), 5, submit=False)
+            ch.write_notify(rptr, buf, ch.remote_ptr(sig) + 2, 5)
+            ch.write_notify(rptr, buf, ch.remote_ptr(sig) + 2, 5, submit=False)
             ch.lock()
             ch.write(rptr, buf, submit=False)
             ch.submit()
@@ -159,7 +159,7 @@ def test_dist_ir():
             bch.read_reduce(acc, ch.remote_ptr(acc), op=pld.ReduceOp.SUM)
             bch.atomic_fetch_add(ch.remote_ptr(dst64), fetch, 3)
             bch.atomic_cas(ch.remote_ptr(dst64), fetch, 0, 3)
-            bch.write_notify(rptr, buf, pl.addptr(pl.make_ptr(sig), 1), 5)
+            bch.write_notify(rptr, buf, pl.make_ptr(sig) + 1, 5)
             bch.write(rptr, buf, option=pld.UrmaOption.DEFAULT)
             bch.submit()
             bch.submit(timeout=1000)
@@ -330,7 +330,7 @@ def channel_write_notify_32bit_signal(win: pld.Window, dst: pl.Tensor[[1, 8], pl
                                            sig: pl.Tensor[[16], pl.DT_INT32]):
     with pl.section_vector():
         ch = pld.channel(win, 64, peer=1)
-        ch.write_notify(ch.remote_ptr(dst), src, pl.addptr(ch.remote_ptr(sig), 2), 5)
+        ch.write_notify(ch.remote_ptr(dst), src, ch.remote_ptr(sig) + 2, 5)
 
 
 @pl.jit(arch="3510", auto_mutex=False)

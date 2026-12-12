@@ -317,7 +317,7 @@ def notify_wait_pattern(win: pld.Window,
         ch = pld.channel(win, 0x2000, peer=peer)
 
         ch.write_notify(ch.remote_ptr(data), src,
-                        pl.addptr(ch.remote_ptr(sig), me), epoch)
+                        ch.remote_ptr(sig) + me, epoch)
 
         while pl.atomic_load(sig, prev) < epoch:
             pl.system.nop(200)
@@ -360,7 +360,7 @@ import pypto_pro.language.distribute as pld
 # data: Tensor[[2, 1024], DT_BF16]
 dst = ch.remote_ptr(data)
 ch.write(dst, src_a, submit=False)
-ch.write(pl.addptr(dst, 1024), src_b, submit=True,
+ch.write(dst + 1024, src_b, submit=True,
          option=pld.UrmaOption.ODR_STRONG | pld.UrmaOption.FENCE | pld.UrmaOption.CQE)
 ch.drain()
 ```
@@ -394,7 +394,7 @@ import pypto_pro.language.distribute as pld
 
 epoch = 1  # 单轮；多轮时每轮递增
 ch.write(ch.remote_ptr(data), src, submit=False)
-ch.write(pl.addptr(ch.remote_ptr(sig), me), epoch,
+ch.write(ch.remote_ptr(sig) + me, epoch,
          option=pld.UrmaOption.ODR_STRONG | pld.UrmaOption.FENCE | pld.UrmaOption.CQE)
 ch.drain()
 

@@ -44,7 +44,7 @@ public:
 protected:
     /// Override to handle Var with a single method.
     /// Called by default VisitExpr_(VarPtr).
-    /// Note: MemRef has its own VisitExpr_ handler (MemRefType is not TensorType).
+    /// Note: MemRef has its own VisitExpr_ handler (a MemRef is not a TensorType).
     virtual void VisitVarLike_(const VarPtr& op);
 
     // Leaf nodes - no children to visit
@@ -118,7 +118,6 @@ protected:
     void VisitType_(const TupleTypePtr& op) override;
     void VisitType_(const ArrayTypePtr& op) override;
     void VisitType_(const StructTypePtr& op) override;
-    void VisitType_(const MemRefTypePtr& op) override;
     void VisitType_(const PtrTypePtr& op) override;
     void VisitType_(const TokenTypePtr& op) override;
     void VisitType_(const NoneTypePtr& op) override;

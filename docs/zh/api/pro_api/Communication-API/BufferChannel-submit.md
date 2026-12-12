@@ -57,7 +57,7 @@ def buffer_channel_submit_kernel(win: pld.Window, ws: pl.Tensor[[1024], pl.DT_UI
         bch = pld.buffer_channel(ch, 0x4000, 4096)
         dst = ch.remote_ptr(ws)
         bch.write(dst, src)
-        bch.write(pl.addptr(dst, 64), src)
+        bch.write(dst + 64, src)
         # 一次submit发布整个批次。
         bch.submit(timeout=1000)
         bch.drain()

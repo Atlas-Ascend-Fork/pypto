@@ -78,7 +78,7 @@ def batch_write_kernel(win: pld.Window, ws: pl.Tensor[[1024], pl.DT_UINT8],
         dst = ch.remote_ptr(ws)
         for i in pl.range(16):
             # 追加到暂存缓冲区，不立即提交。
-            bch.write(pl.addptr(dst, i * 64), src)
+            bch.write(dst + i * 64, src)
 
         # 发布整批WQE并等待完成。
         bch.submit()

@@ -163,7 +163,7 @@ std::string TypeConverter::ConvertPtoTileType(const ir::TileTypePtr& tileType, i
         typeAlias << ">";
         return typeAlias.str();
     }
-    ir::MemorySpace space = (*tileType->memref_)->memorySpace_; // NOLINT(bugprone-unchecked-optional-access)
+    ir::MemorySpace space = (*tileType->memref_)->GetMemorySpace(); // NOLINT(bugprone-unchecked-optional-access)
     std::string tileTypeStr = ConvertMemorySpaceToTileType(space);
 
     // TODO(YunjiQin): BLayout and SLayout should be determined by the tile format

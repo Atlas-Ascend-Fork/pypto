@@ -38,7 +38,7 @@ pypto_pro.language.distribute.remote_ptr(
 
 ## 返回值说明
 
-返回与源对象元素类型相同的对端指针（Ptr）。该指针可以直接构造Tensor视图，也可以继续用[pypto_pro.language.addptr](../SIMD-API/resource_management/addptr.md)偏移。
+返回与源对象元素类型相同的对端指针（Ptr）。该指针可以直接构造Tensor视图，也可以继续用`ptr + offset`偏移（等价于[pypto_pro.language.addptr](../SIMD-API/resource_management/addptr.md)）。
 
 ## 约束说明
 

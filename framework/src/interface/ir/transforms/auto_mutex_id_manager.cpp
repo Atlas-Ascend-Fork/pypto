@@ -861,7 +861,7 @@ private:
                 << "AUTO mutex placeholder was reused by multiple Tiles";
         }
 
-        tiles_.push_back(TileRecord{tile, memref->memorySpace_, address->value_,
+        tiles_.push_back(TileRecord{tile, memref->GetMemorySpace(), address->value_,
                                     address->value_ + static_cast<int64_t>(memref->size_), tileMutexId.manualIds,
                                     tileMutexId.placeholder, std::move(membership), tile->span_});
         collectedTiles_.insert(tile.get());

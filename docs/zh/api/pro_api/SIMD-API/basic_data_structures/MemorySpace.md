@@ -18,6 +18,8 @@
 
 不同的枚举值对应AI处理器的全局存储或AI Core内的片上存储区域。对于片上Tile，内存空间决定其可参与的计算类型和支持的数据搬运路径。
 
+Local为例外：它表示内核内部的局部存储（栈空间或聚合对象），不对应任何硬件存储区域，仅用于描述内核内局部存储对象的地址空间，不作为make_tile/make_tile_group的片上Tile分配目标。
+
 ## 原型定义
 
 ```python
@@ -32,6 +34,7 @@ class MemorySpace(enum.IntEnum):
     Bias = ...
     ScaleLeft = ...
     ScaleRight = ...
+    Local = ...
 ```
 
 ## 参数说明
@@ -48,3 +51,4 @@ class MemorySpace(enum.IntEnum):
 | pypto_pro.language.MemorySpace.Bias | BiasTable Buffer | 用于存放矩阵计算的偏置数据。偏置数据不能从GM直接加载，需经L1 Buffer中转。经L1 Buffer搬入时，源Tile须为1行，目的地址和数据量均须按64字节对齐，单次搬运数据量不得超过4096字节。 |
 | pypto_pro.language.MemorySpace.ScaleLeft | L0A_MX Buffer | 仅用于存放MX矩阵乘中左量化系数矩阵。Tile起始地址须按32字节对齐；其地址必须等于配套左矩阵在L0A Buffer中的地址右移4位。 |
 | pypto_pro.language.MemorySpace.ScaleRight | L0B_MX Buffer | 仅用于存放MX矩阵乘中右量化系数矩阵。Tile起始地址须按32字节对齐；其地址必须等于配套右矩阵在L0B Buffer中的地址右移4位。 |
+| pypto_pro.language.MemorySpace.Local | 无（内核局部存储） | 表示内核内部的局部存储（栈空间或聚合对象），不对应AI处理器的硬件存储区域。该枚举值仅用于描述内核内局部存储对象的地址空间，不用作make_tile/make_tile_group的片上Tile分配目标。 |

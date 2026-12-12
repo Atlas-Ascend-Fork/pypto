@@ -187,7 +187,6 @@ public:
 
     // ---- Type parsing (per-branch, dispatched by token) ----
     TypePtr ParseTypeUnknown();
-    TypePtr ParseTypeMemRefType();
     TypePtr ParseTypeToken();
     TypePtr ParseTypeNone();
     TypePtr ParseTypeLogicalTensor();

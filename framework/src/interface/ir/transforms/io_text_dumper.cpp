@@ -206,12 +206,13 @@ void IRTextDumper::VisitType_(const StructTypePtr& op)
     stream_ << IR_KW_STRUCT << IR_PUN_LT << op->name_ << IR_PUN_GT;
 }
 
-void IRTextDumper::VisitType_(const MemRefTypePtr&) { stream_ << IR_KW_MEMREF_TYPE; }
-
 void IRTextDumper::VisitType_(const PtrTypePtr& op)
 {
     stream_ << IR_KW_PTR << IR_PUN_LT;
     VisitType(op->type_);
+    if (op->memorySpace_ != MemorySpace::DDR) {
+        stream_ << IR_PUN_COMMA << " " << MemorySpaceToString(op->memorySpace_);
+    }
     stream_ << IR_PUN_GT;
 }
 
@@ -412,7 +413,7 @@ void IRTextDumper::VisitExpr_(const VarPtr& op) { PrintVarRef(op); }
 
 void IRTextDumper::VisitExpr_(const MemRefPtr& op)
 {
-    stream_ << IR_KW_MEMREF << IR_PUN_LPAREN << MemorySpaceToString(op->memorySpace_) << ", ";
+    stream_ << IR_KW_MEMREF << IR_PUN_LPAREN << MemorySpaceToString(op->GetMemorySpace()) << ", ";
     VisitExpr(op->addr_);
     stream_ << IR_PUN_COMMA << " " << op->size_ << IR_PUN_RPAREN;
 }

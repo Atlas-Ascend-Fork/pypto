@@ -238,13 +238,15 @@ TEST_F(IRStructEqTypeTest, TestTensorAndTileTypeEqual)
 
 TEST_F(IRStructEqTypeTest, TestPtrTypeEqual)
 {
-    // PtrType must participate in structural equality by dtype.
+    // PtrType must participate in structural equality by dtype and memory space.
     auto f16 = std::make_shared<PtrType>(DataType::FP16);
     auto f16_dup = std::make_shared<PtrType>(DataType::FP16);
     auto f32 = std::make_shared<PtrType>(DataType::FP32);
+    auto f16_local = std::make_shared<PtrType>(DataType::FP16, MemorySpace::Local);
 
     EXPECT_TRUE(structural_equal(f16, f16_dup));
     EXPECT_FALSE(structural_equal(f16, f32));
+    EXPECT_FALSE(structural_equal(f16, f16_local));
 }
 
 TEST_F(IRStructEqTypeTest, TestArrayTypeEqual)
@@ -310,9 +312,6 @@ TEST_F(IRStructEqTypeTest, TestTupleAndOtherTypes)
     EXPECT_FALSE(structural_equal(
         s32, std::make_shared<TensorType>(std::vector<ExprPtr>{std::make_shared<ConstInt>(16, DataType::INT64, Sp())},
                                           DataType::FP32)));
-
-    // MemRefType singleton
-    EXPECT_TRUE(structural_equal(GetMemRefType(), GetMemRefType()));
 
     // TokenType kind match / mismatch
     EXPECT_TRUE(structural_equal(GetReadTokenType(), GetReadTokenType()));

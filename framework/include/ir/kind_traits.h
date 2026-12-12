@@ -104,7 +104,6 @@ DEFINE_KIND_TRAIT(MutexTileType, ObjectKind::MutexTileType);
 DEFINE_KIND_TRAIT(TupleType, ObjectKind::TupleType);
 DEFINE_KIND_TRAIT(ArrayType, ObjectKind::ArrayType);
 DEFINE_KIND_TRAIT(StructType, ObjectKind::StructType);
-DEFINE_KIND_TRAIT(MemRefType, ObjectKind::MemRefType);
 DEFINE_KIND_TRAIT(PtrType, ObjectKind::PtrType);
 DEFINE_KIND_TRAIT(TokenType, ObjectKind::TokenType);
 DEFINE_KIND_TRAIT(NoneType, ObjectKind::NoneType);
@@ -272,10 +271,7 @@ bool IsA(const std::shared_ptr<const Base>& base)
 /**
  * \brief True for field-less singleton Types
  */
-inline bool IsFieldLessType(const TypePtr& type)
-{
-    return IsA<MemRefType>(type) || IsA<NoneType>(type) || IsA<UnknownType>(type);
-}
+inline bool IsFieldLessType(const TypePtr& type) { return IsA<NoneType>(type) || IsA<UnknownType>(type); }
 
 /**
  * \brief Safely cast an IR node to a specific type (supports inheritance)

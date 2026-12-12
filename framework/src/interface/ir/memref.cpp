@@ -17,6 +17,7 @@
 #include <utility>
 
 #include "core/ir_error.h"
+#include "core/logging.h"
 #include "ir/expr.h"
 #include "ir/kind_traits.h"
 #include "ir/scalar_expr.h"
@@ -49,6 +50,8 @@ std::string MemorySpaceToString(MemorySpace space)
             return "ScaleLeft";
         case MemorySpace::ScaleRight:
             return "ScaleRight";
+        case MemorySpace::Local:
+            return "Local";
         default:
             return "Unknown";
     }
@@ -76,6 +79,8 @@ MemorySpace StringToMemorySpace(const std::string& str)
         return MemorySpace::ScaleLeft;
     if (str == "ScaleRight")
         return MemorySpace::ScaleRight;
+    if (str == "Local")
+        return MemorySpace::Local;
     throw ValueError("Unknown MemorySpace: " + str);
 }
 
@@ -87,11 +92,11 @@ static std::string ToLowerCase(const std::string& str)
     return result;
 }
 
-// 5-arg constructor (block semantics, with explicit id)
+// The Var type is a byte-pointer PtrType; the memory space travels in that
+// type so a MemRef has exactly one description of its address space.
 MemRef::MemRef(MemorySpace memorySpace, ExprPtr addr, uint64_t size, uint64_t id, Span span)
-    : Var("mem_" + ToLowerCase(MemorySpaceToString(memorySpace)) + "_" + std::to_string(id), GetMemRefType(),
-          std::move(span)),
-      memorySpace_(memorySpace),
+    : Var("mem_" + ToLowerCase(MemorySpaceToString(memorySpace)) + "_" + std::to_string(id),
+          std::make_shared<PtrType>(DataType::INT8, memorySpace), std::move(span)),
       addr_(std::move(addr)),
       size_(size)
 {}
@@ -101,10 +106,17 @@ MemRef::MemRef(MemorySpace memorySpace, ExprPtr addr, uint64_t size, Span span)
     : MemRef(memorySpace, std::move(addr), size, 0, std::move(span))
 {}
 
+MemorySpace MemRef::GetMemorySpace() const
+{
+    auto ptrType = As<PtrType>(GetType());
+    INTERNAL_CHECK(ptrType != nullptr) << "MemRef type must be PtrType";
+    return ptrType->memorySpace_;
+}
+
 // Aliasing analysis (merged from outer version)
 bool MemRef::MayAlias(const MemRefPtr& a, const MemRefPtr& b)
 {
-    if (a->memorySpace_ != b->memorySpace_)
+    if (a->GetMemorySpace() != b->GetMemorySpace())
         return false;
 
     auto offA = As<ConstInt>(a->addr_);
@@ -119,7 +131,7 @@ bool MemRef::MayAlias(const MemRefPtr& a, const MemRefPtr& b)
 
 bool MemRef::SameAllocation(const MemRefPtr& a, const MemRefPtr& b)
 {
-    if (a->memorySpace_ != b->memorySpace_ || a->size_ != b->size_)
+    if (a->GetMemorySpace() != b->GetMemorySpace() || a->size_ != b->size_)
         return false;
     auto offA = As<ConstInt>(a->addr_);
     auto offB = As<ConstInt>(b->addr_);

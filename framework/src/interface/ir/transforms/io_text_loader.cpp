@@ -467,12 +467,6 @@ TypePtr IRTextParser::ParseTypeUnknown()
     return GetUnknownType();
 }
 
-TypePtr IRTextParser::ParseTypeMemRefType()
-{
-    MUST_MATCH(ParseToken(IRTextLexerTokenKind::KwMemrefType));
-    return GetMemRefType();
-}
-
 TypePtr IRTextParser::ParseTypeToken()
 {
     MUST_MATCH(ParseToken(IRTextLexerTokenKind::KwToken));
@@ -502,8 +496,14 @@ TypePtr IRTextParser::ParseTypePtr()
     MUST_MATCH(ParseToken(IRTextLexerTokenKind::KwPtr));
     MUST_MATCH(ParseToken(IRTextLexerTokenKind::PunLt));
     MUST_VALID(elemType, ParseType());
+    MemorySpace space = MemorySpace::DDR;
+    if (Peek().kind == IRTextLexerTokenKind::PunComma) {
+        MUST_MATCH(ParseToken(IRTextLexerTokenKind::PunComma));
+        MUST_VALID(spaceStr, ParseIdent());
+        space = StringToMemorySpace(spaceStr->data);
+    }
     MUST_MATCH(ParseToken(IRTextLexerTokenKind::PunGt));
-    return std::make_shared<PtrType>(elemType);
+    return std::make_shared<PtrType>(elemType, space);
 }
 
 TypePtr IRTextParser::ParseTypeSimtGroup()
@@ -774,7 +774,6 @@ TypePtr IRTextParser::ParseType()
     }
     static const std::unordered_map<IRTextLexerTokenKind, ParseTypeFn> dispatch = {
         {IRTextLexerTokenKind::KwUnknown, &IRTextParser::ParseTypeUnknown},
-        {IRTextLexerTokenKind::KwMemrefType, &IRTextParser::ParseTypeMemRefType},
         {IRTextLexerTokenKind::KwToken, &IRTextParser::ParseTypeToken},
         {IRTextLexerTokenKind::KwNone, &IRTextParser::ParseTypeNone},
         {IRTextLexerTokenKind::KwV0LogicalTensor, &IRTextParser::ParseTypeLogicalTensor},
@@ -974,8 +973,8 @@ std::any ConvertKwargValue(const std::string& key, IRTextLexerTokenKind kind, co
         if (DataType::TryFromCTypeString(text, dtype)) {
             return std::any(dtype);
         }
-        static const std::set<std::string> kMemorySpaces = {"DDR",     "Vec", "Mat",  "Left",      "Right",
-                                                            "Scaling", "Acc", "Bias", "ScaleLeft", "ScaleRight"};
+        static const std::set<std::string> kMemorySpaces = {
+            "DDR", "Vec", "Mat", "Left", "Right", "Scaling", "Acc", "Bias", "ScaleLeft", "ScaleRight", "Local"};
         if (kMemorySpaces.count(text) != 0) {
             return std::any(StringToMemorySpace(text));
         }
@@ -1404,21 +1403,21 @@ StmtPtr IRTextParser::ParseStmt()
     }
 
     static const std::unordered_set<IRTextLexerTokenKind> typeKeywords = {
-        IRTextLexerTokenKind::KwTensor,      IRTextLexerTokenKind::KwTile,
-        IRTextLexerTokenKind::KwTuple,       IRTextLexerTokenKind::KwArray,
-        IRTextLexerTokenKind::KwStruct,      IRTextLexerTokenKind::KwPtr,
-        IRTextLexerTokenKind::KwToken,       IRTextLexerTokenKind::KwNone,
-        IRTextLexerTokenKind::KwMemrefType,  IRTextLexerTokenKind::KwV0LogicalTensor,
-        IRTextLexerTokenKind::KwTypeBool,    IRTextLexerTokenKind::KwTypeInt8,
-        IRTextLexerTokenKind::KwTypeInt16,   IRTextLexerTokenKind::KwTypeInt32,
-        IRTextLexerTokenKind::KwTypeInt64,   IRTextLexerTokenKind::KwTypeUint8,
-        IRTextLexerTokenKind::KwTypeUint16,  IRTextLexerTokenKind::KwTypeUint32,
-        IRTextLexerTokenKind::KwTypeUint64,  IRTextLexerTokenKind::KwTypeFp16,
-        IRTextLexerTokenKind::KwTypeFp32,    IRTextLexerTokenKind::KwTypeFp64,
-        IRTextLexerTokenKind::KwTypeBf16,    IRTextLexerTokenKind::KwTypeFp8e4m3fn,
-        IRTextLexerTokenKind::KwTypeFp8e5m2, IRTextLexerTokenKind::KwTypeHf4,
-        IRTextLexerTokenKind::KwTypeHf8,     IRTextLexerTokenKind::KwTypeUnknown,
-        IRTextLexerTokenKind::KwSimtGroup,   IRTextLexerTokenKind::KwMutexTile,
+        IRTextLexerTokenKind::KwTensor,          IRTextLexerTokenKind::KwTile,
+        IRTextLexerTokenKind::KwTuple,           IRTextLexerTokenKind::KwArray,
+        IRTextLexerTokenKind::KwStruct,          IRTextLexerTokenKind::KwPtr,
+        IRTextLexerTokenKind::KwToken,           IRTextLexerTokenKind::KwNone,
+        IRTextLexerTokenKind::KwV0LogicalTensor, IRTextLexerTokenKind::KwTypeBool,
+        IRTextLexerTokenKind::KwTypeInt8,        IRTextLexerTokenKind::KwTypeInt16,
+        IRTextLexerTokenKind::KwTypeInt32,       IRTextLexerTokenKind::KwTypeInt64,
+        IRTextLexerTokenKind::KwTypeUint8,       IRTextLexerTokenKind::KwTypeUint16,
+        IRTextLexerTokenKind::KwTypeUint32,      IRTextLexerTokenKind::KwTypeUint64,
+        IRTextLexerTokenKind::KwTypeFp16,        IRTextLexerTokenKind::KwTypeFp32,
+        IRTextLexerTokenKind::KwTypeFp64,        IRTextLexerTokenKind::KwTypeBf16,
+        IRTextLexerTokenKind::KwTypeFp8e4m3fn,   IRTextLexerTokenKind::KwTypeFp8e5m2,
+        IRTextLexerTokenKind::KwTypeHf4,         IRTextLexerTokenKind::KwTypeHf8,
+        IRTextLexerTokenKind::KwTypeUnknown,     IRTextLexerTokenKind::KwSimtGroup,
+        IRTextLexerTokenKind::KwMutexTile,
     };
     if (typeKeywords.count(tok.kind)) {
         return ParseStmtVarDef();

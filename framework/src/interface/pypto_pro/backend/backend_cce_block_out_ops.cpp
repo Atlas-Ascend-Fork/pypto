@@ -803,9 +803,9 @@ static std::string MakeBlockOutStoreCodegenCCE(const ir::CallPtr& op, codegen::C
 
     auto fpTileType = op->args_.size() == 4 ? ir::As<ir::TileType>(op->args_[3]->GetType()) : nullptr;
     if (fpTileType != nullptr) {
-        PRO_CODEGEN_CHECK(
-            ExternalError::INVALID_OPERATION,
-            fpTileType->memref_.has_value() && fpTileType->memref_.value()->memorySpace_ == ir::MemorySpace::Scaling)
+        PRO_CODEGEN_CHECK(ExternalError::INVALID_OPERATION,
+                          fpTileType->memref_.has_value() &&
+                              fpTileType->memref_.value()->GetMemorySpace() == ir::MemorySpace::Scaling)
             << "block.store scale Tile must be allocated in Scaling memory";
         std::string fpTile = cce::GetOperandAsCode(codegen, op->args_[3]);
         // TSTORE<[TStoreL2Hint,] [STPhase,] TileData, GlobalData, FpTileData[, AtomicType, ReluPreMode]>(dst, src,

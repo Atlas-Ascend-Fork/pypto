@@ -27,6 +27,7 @@
 #include "core/logging.h"
 #include "ir/expr.h"
 #include "ir/kind_traits.h"
+#include "ir/memref.h"
 #include "ir/op_registry.h"
 #include "ir/scalar_expr.h"
 #include "ir/type.h"
@@ -60,8 +61,8 @@ TypePtr DeduceAddPtrType([[maybe_unused]] const std::vector<ExprPtr>& args,
     PRO_IR_CHECK(ExternalError::INVALID_TYPE, offsetType->dtype_.IsInt())
         << "ptr.addptr offset must have an integer dtype, but got " << offsetType->dtype_.ToString();
 
-    // Return the same PtrType (pointer is advanced but still points to same element type).
-    return std::make_shared<PtrType>(ptrType->type_);
+    // Return the same PtrType (pointer is advanced but still points to same element type and space).
+    return std::make_shared<PtrType>(ptrType->type_, ptrType->memorySpace_);
 }
 
 REGISTER_OP("ptr.addptr")
@@ -91,11 +92,15 @@ TypePtr DeduceMakePtrType([[maybe_unused]] const std::vector<ExprPtr>& args,
         << ". Use pl.Ptr[dtype] for pointer params or pl.Tensor[[shape], dtype] for tensor params.";
 
     // The new element dtype: explicit 'dtype' kwarg if given, otherwise keep the source dtype
-    // (an identity reinterpret / address extraction).
+    // (an identity reinterpret / address extraction). The source's memory space is preserved.
     DataType sourceDtype = ptrType ? ExtractPtrElemDataType(ptrType) : tensorType->dtype_;
     DataType resultDtype = GetOpKwarg<DataType>(kwargs, "dtype", std::optional<DataType>(sourceDtype));
+    MemorySpace sourceSpace = ptrType ? ptrType->memorySpace_ : MemorySpace::DDR;
+    if (!ptrType && tensorType->memref_.has_value() && *tensorType->memref_ != nullptr) {
+        sourceSpace = (*tensorType->memref_)->GetMemorySpace();
+    }
 
-    return std::make_shared<PtrType>(resultDtype);
+    return std::make_shared<PtrType>(resultDtype, sourceSpace);
 }
 
 REGISTER_OP("ptr.make_ptr")
@@ -198,7 +203,7 @@ TypePtr DeduceBlockDynamicInputPtrType(const std::vector<ExprPtr>& args, const s
     PRO_IR_CHECK(ExternalError::INVALID_TYPE, descType != nullptr)
         << "The operator " << opName << " requires a PtrType as its first argument, got "
         << (args[0] ? args[0]->GetType()->TypeName() : std::string("null"));
-    return std::make_shared<PtrType>(descType->type_);
+    return std::make_shared<PtrType>(descType->type_, descType->memorySpace_);
 }
 
 REGISTER_OP("dynamic_input_ptr")
