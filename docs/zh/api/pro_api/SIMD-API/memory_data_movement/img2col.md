@@ -65,7 +65,8 @@ pypto_pro.language.img2col(
   ```
 
   其中H、W、C1、C0为源Tile的窗口高宽与通道维度，Kh、Kw、stride、dilation、padding为config中的窗口几何参数；align16表示按16行向上对齐（L0A分形要求），补齐的行不参与后续计算。
-- 分多次调用生成不同行段/列段时，须保证pos_m + dst_tile有效行数 ≤ Ho × Wo、pos_k + dst_tile有效列数 ≤ C1 × Kh × Kw × C0，否则超出的输出位置无效，生成数据无定义。其中dst_tile有效行数/列数指经[pypto_pro.language.set_validshape](../transpose_and_element_access/set_validshape.md)设置的有效shape对应维度（未设置时有效行数=M、有效列数=K），每次调用从pos_m/pos_k开始生成dst_tile有效行数/列数的行段/列段。
+- 源Tile的H、W、C1取其运行时有效shape（经[pypto_pro.language.set_validshape](../transpose_and_element_access/set_validshape.md)设置，未设置时等于声明shape）。[pypto_pro.language.load](load.md)按同一有效shape将窗口紧凑排布在L1 Buffer中（通道块依次存放），img2col据此寻址并判定越界补pad_value的范围，因此卷积尾块中超出有效范围的部分按padding处理，不参与计算。对卷积布局的Tile，必须在[pypto_pro.language.load](load.md)之前调用[pypto_pro.language.set_validshape](../transpose_and_element_access/set_validshape.md)设置有效shape；框架不校验该调用顺序，顺序错误时搬运结果不符合预期。此时上式中的Ho、Wo按有效H、W计算，K方向的实际生成列数为有效C1 × Kh × Kw × C0；目的Tile的静态shape仍须按声明shape满足上述推导，运行时还须保证pos_m + dst_tile有效行数 ≤ 有效shape下的Ho × Wo、pos_k + dst_tile有效列数 ≤ 有效C1 × Kh × Kw × C0。
+- 分多次调用生成不同行段/列段时，须保证pos_m + dst_tile有效行数 ≤ Ho × Wo、pos_k + dst_tile有效列数 ≤ 有效C1 × Kh × Kw × C0，否则超出的输出位置无效，生成数据无定义。其中dst_tile有效行数/列数指经[pypto_pro.language.set_validshape](../transpose_and_element_access/set_validshape.md)设置的有效shape对应维度（未设置时有效行数=M、有效列数=K），每次调用从pos_m/pos_k开始生成dst_tile有效行数/列数的行段/列段。
 
 ## 返回值说明
 

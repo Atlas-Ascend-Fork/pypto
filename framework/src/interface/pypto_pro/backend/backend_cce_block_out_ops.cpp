@@ -449,7 +449,7 @@ static void EmitMergedTLoad(codegen::CCECodegen& codegen, const std::string& out
 static std::vector<std::string> GetConvLoadWindowShapeArgs(codegen::CCECodegen& codegen,
                                                            const ir::TileTypePtr& dstTileType,
                                                            const ir::TensorTypePtr& srcTensorType,
-                                                           const ir::MakeTuplePtr& offsets)
+                                                           const ir::MakeTuplePtr& offsets, const std::string& dstExpr)
 {
     const auto layout = static_cast<ir::Layout>(dstTileType->hardwareInfo_->convLayout);
     auto tileDim = [&dstTileType, &layout](size_t idx) {
@@ -484,17 +484,34 @@ static std::vector<std::string> GetConvLoadWindowShapeArgs(codegen::CCECodegen& 
         return "(" + tileStr + " < " + remaining + " ? " + tileStr + " : " + remaining + ")";
     };
 
+    // A feature-map window is packed in L1 by the tile's runtime valid shape (the load
+    // goes through a descriptor declared with it, see MakeConvLoadCodegenCCE), so every
+    // window extent is bounded by the valid extent of the tile dimension it fills.
+    auto validDim = [&dstExpr](size_t tileIdx) {
+        return "static_cast<int64_t>(" + dstExpr + ".GetValidShape(" + std::to_string(tileIdx) + "))";
+    };
+    auto withinValid = [](const std::string& extent, const std::string& valid) {
+        return "(" + extent + " < " + valid + " ? " + extent + " : " + valid + ")";
+    };
+
     std::vector<std::string> windowShape;
     switch (layout) {
         case ir::Layout::NC1HWC0:
-            // [N, C1, H, W, C0] -> NCHW [N, C1*C0, H, W]: fmap window, cin clamped
-            windowShape = {std::to_string(tileDim(0)), clampExtent(tileDim(1) * tileDim(4), 1),
-                           std::to_string(tileDim(2)), std::to_string(tileDim(3))};
+            // [N, C1, H, W, C0] -> NCHW [N, C1*C0, H, W]: fmap window, cin clamped, bounded by valid shape
+            windowShape = {
+                std::to_string(tileDim(0)),
+                withinValid(clampExtent(tileDim(1) * tileDim(4), 1), "(" + validDim(1) + " * " + validDim(4) + ")"),
+                withinValid(std::to_string(tileDim(2)), validDim(2)),
+                withinValid(std::to_string(tileDim(3)), validDim(3))};
             break;
         case ir::Layout::NDC1HWC0:
-            // [N, D, C1, H, W, C0] -> NCDHW [N, C1*C0, D, H, W]: fmap window, cin clamped
-            windowShape = {std::to_string(tileDim(0)), clampExtent(tileDim(2) * tileDim(5), 1),
-                           std::to_string(tileDim(1)), std::to_string(tileDim(3)), std::to_string(tileDim(4))};
+            // [N, D, C1, H, W, C0] -> NCDHW [N, C1*C0, D, H, W]: fmap window, cin clamped, bounded by valid shape
+            windowShape = {
+                std::to_string(tileDim(0)),
+                withinValid(clampExtent(tileDim(2) * tileDim(5), 1), "(" + validDim(2) + " * " + validDim(5) + ")"),
+                withinValid(std::to_string(tileDim(1)), validDim(1)),
+                withinValid(std::to_string(tileDim(3)), validDim(3)),
+                withinValid(std::to_string(tileDim(4)), validDim(4))};
             break;
         case ir::Layout::FRACTAL_Z: {
             // [C1HW, N/16, 16, C0] over NCHW weight [Cout, Cin, Kh, Kw]: cin and cout clamped
@@ -555,7 +572,7 @@ static std::string MakeConvLoadCodegenCCE(codegen::CCECodegen& codegen, const ir
     const std::string shapeType = isConv3d ? "pto::Shape<-1, -1, -1, -1, -1>" : "pto::Shape<1, -1, -1, -1, -1>";
     const std::string strideType = isConv3d ? "pto::Stride<-1, -1, -1, -1, -1>" : "pto::Stride<1, -1, -1, -1, -1>";
     const std::vector<std::string> windowShape = GetConvLoadWindowShapeArgs(codegen, dstTileType, srcTensorType,
-                                                                            offsets);
+                                                                            offsets, outName);
     std::string shapeArgs = windowShape[0];
     std::string strideArgs = strides[0];
     for (size_t i = 1; i < srcShapeSize; ++i) {
@@ -569,7 +586,39 @@ static std::string MakeConvLoadCodegenCCE(codegen::CCECodegen& codegen, const ir
     codegen.Emit(gt + "Type " + gt + "(nullptr, " + gt + "Shape(" + shapeArgs + "), " + gt + "Stride(" + strideArgs +
                  "));");
     codegen.Emit("TASSIGN(" + gt + ", " + pointer.str() + ");");
-    EmitTemplated(codegen, "TLOAD", {l2HintTemplate}, {outName, gt});
+
+    // A feature-map window is packed in L1 by the tile's runtime valid shape: one C1 block
+    // after another at validH * validW * C0. TIMG2COL addresses its source with exactly
+    // that pitch (FmapH * FmapW), so the load goes through a descriptor declared with the
+    // valid shape; the tile keeps its physical capacity and address. Without this, the
+    // DMA would place the blocks at the physical pitch while a tail window's rows beyond
+    // the valid height would join the multiply-add.
+    std::string loadDst = outName;
+    const bool isFmap = layout == ir::Layout::NC1HWC0 || layout == ir::Layout::NDC1HWC0;
+    if (isFmap) {
+        int64_t bufferElements = 1;
+        std::string validDims;
+        std::string dynamicShape;
+        for (size_t i = 0; i < dstTileType->shape_.size(); ++i) {
+            // The window helper above only visits the dims its layout names, so a tile with
+            // extra dims still reaches this loop: reject a non-constant one the same way.
+            auto dim = ir::As<ir::ConstInt>(dstTileType->shape_[i]);
+            PRO_CODEGEN_CHECK(ExternalError::INVALID_SHAPE, dim != nullptr)
+                << "block.load: a conv-layout tile requires compile-time constant shape dimensions";
+            bufferElements *= dim->value_;
+            validDims += (i ? ", " : "") + outName + ".GetValidShape(" + std::to_string(i) + ")";
+            dynamicShape += (i ? ", " : "") + std::string("-1");
+        }
+        const std::string descType = gt + "PackedType";
+        const std::string desc = gt + "_packed";
+        codegen.Emit("using " + descType + " = pto::ConvTile<pto::TileType::Mat, " +
+                     srcTensorType->dtype_.ToCTypeString() + ", " + std::to_string(bufferElements) +
+                     ", pto::" + ir::EnumToString(layout) + ", pto::ConvTileShape<" + dynamicShape + ">>;");
+        codegen.Emit(descType + " " + desc + "(" + validDims + ");");
+        codegen.Emit("TASSIGN(" + desc + ", (uint64_t)(" + outName + ".data()));");
+        loadDst = desc;
+    }
+    EmitTemplated(codegen, "TLOAD", {l2HintTemplate}, {loadDst, gt});
     return "";
 }
 
@@ -1169,10 +1218,16 @@ static std::string MakeBlockOutImg2ColCodegenCCE(const ir::CallPtr& op, codegen:
 
     const std::string ctype = src_tile_type->dtype_.ToCTypeString();
     int64_t buffer_elements = 1;
-    std::string shape_params;
+    // The source is addressed by its runtime valid shape: block.load packs the feature-map
+    // window that way, and TIMG2COL derives both the padding boundary and the C1 pitch
+    // (FmapH * FmapW * C0) from the fmap extents set below. The static kwargs above only
+    // bound that valid shape.
+    std::string valid_dims;
+    std::string dynamic_shape;
     for (size_t i = 0; i < src_dims.size(); ++i) {
         buffer_elements *= src_dims[i];
-        shape_params += (i ? ", " : "") + std::to_string(src_dims[i]);
+        valid_dims += (i ? ", " : "") + src + ".GetValidShape(" + std::to_string(i) + ")";
+        dynamic_shape += (i ? ", " : "") + std::string("-1");
     }
 
     static size_t img2col_counter = 0;
@@ -1185,8 +1240,8 @@ static std::string MakeBlockOutImg2ColCodegenCCE(const ir::CallPtr& op, codegen:
 
     codegen.Emit("using " + src_type_name + " = pto::ConvTile<pto::TileType::Mat, " + ctype + ", " +
                  std::to_string(buffer_elements) + ", pto::" + ir::EnumToString(src_layout) + ", pto::ConvTileShape<" +
-                 shape_params + ">>;");
-    codegen.Emit(src_type_name + " " + src_var + ";");
+                 dynamic_shape + ">>;");
+    codegen.Emit(src_type_name + " " + src_var + "(" + valid_dims + ");");
     codegen.Emit("using " + dst_type_name + " = pto::TileLeft<" + ctype + ", " + std::to_string(dst_rows->value_) +
                  ", " + std::to_string(dst_cols->value_) + ", -1, -1>;");
     codegen.Emit(dst_type_name + " " + dst_var + "(" + ValidRows(dst) + ", " + ValidCols(dst) + ");");
@@ -1204,9 +1259,12 @@ static std::string MakeBlockOutImg2ColCodegenCCE(const ir::CallPtr& op, codegen:
     codegen.Emit(src_var + ".SetStrideH(" + std::to_string(stride_h) + ");");
     codegen.Emit(src_var + ".SetStrideW(" + std::to_string(stride_w) + ");");
     codegen.Emit(src_var + ".SetPadValue(" + std::to_string(pad_value) + ");");
-    codegen.Emit(src_var + ".SetFmapH(" + std::to_string(fmap_h) + ");");
-    codegen.Emit(src_var + ".SetFmapW(" + std::to_string(fmap_w) + ");");
-    codegen.Emit(src_var + ".SetChannelSize(" + std::to_string(channel_size) + ");");
+    codegen.Emit(src_var + ".SetFmapH(static_cast<uint16_t>(" + src + ".GetValidShape(" + std::to_string(h_idx) +
+                 ")));");
+    codegen.Emit(src_var + ".SetFmapW(static_cast<uint16_t>(" + src + ".GetValidShape(" + std::to_string(w_idx) +
+                 ")));");
+    codegen.Emit(src_var + ".SetChannelSize(static_cast<uint16_t>(" + src + ".GetValidShape(" + std::to_string(c1_idx) +
+                 ") * " + src + ".GetValidShape(" + std::to_string(c0_idx) + ")));");
     codegen.Emit(src_var + ".SetRepeatMode(0);");
     codegen.Emit(src_var + ".SetRepeatTime(1);");
     codegen.Emit(src_var + ".SetRepeatStride(0);");
