@@ -40,7 +40,7 @@ pypto_pro.language.Tensor.__init__(
 
 | 参数名 | 输入/输出 | 说明 |
 |---|---|---|
-| shape | 输入 | 各维大小序列（列表或元组）。<br>- 表现形式如下：<br>&nbsp;&nbsp;- 固定维度：正整数表示，如[64, 128]，调用时对应维度须等于该整数。<br>&nbsp;&nbsp;- 动态维度：pypto_pro.language.DYNAMIC表示，调用时读取实际维度，维度值不参与编译缓存键，不同取值复用同一编译变体。<br>&nbsp;&nbsp;- 编译期特化维度：pypto_pro.language.STATIC表示，调用时读取实际维度，维度值固化到当前编译变体，取值变化时生成新的编译变体。<br>&nbsp;&nbsp;- 末尾...：展开剩余维度，各维均按pypto_pro.language.STATIC处理。<br>&nbsp;&nbsp;- 不同策略可混用，如[64, pl.DYNAMIC, pl.STATIC]。<br>- Kernel内可通过tensor.shape[i]读取对应维度，返回值类型为DT_INT64。 |
+| shape | 输入 | 各维大小序列（列表或元组）。<br>- 表现形式如下：<br>&nbsp;&nbsp;- 固定维度：正整数表示，如[64, 128]，调用时对应维度须等于该整数。<br>&nbsp;&nbsp;- 动态维度：pypto_pro.language.DYNAMIC表示，调用时读取实际维度，维度值不参与编译缓存键，不同取值复用同一编译变体。<br>&nbsp;&nbsp;- 编译期特化维度：pypto_pro.language.STATIC表示，调用时读取实际维度，维度值固化到当前编译变体，取值变化时生成新的编译变体。<br>&nbsp;&nbsp;- 末尾...：展开剩余维度，各维均按pypto_pro.language.STATIC处理。<br>&nbsp;&nbsp;- 不同策略可混用，如[64, pypto_pro.language.DYNAMIC, pypto_pro.language.STATIC]。<br>- Kernel内可通过tensor.shape[i]读取对应维度，返回值类型为DT_INT64。 |
 | dtype | 输入 | 元素数据类型，[pypto_pro.language.DataType](DataType.md)枚举值。 |
 | expr | 输入 | 可选，框架内部使用的IR表达式，用于构造与底层Expr关联的运行时Tensor对象。不能与shape或dtype同时配置，用户无需设置。 |
 | layout | 输入 | 可选，内存布局，[pypto_pro.language.Layout](Layout.md)枚举值。<br>- 支持ND和NZ，不指定时按ND处理。<br>- 配置为NZ时只声明布局，不执行ND→NZ转换。<br>- 卷积数据支持NCHW和NCDHW：NCHW要求shape为rank-4 [N, C, H, W]，NCDHW要求shape为rank-5 [N, C, D, H, W]，且数据必须已按该布局物理排布（标记不重排数据）。标记后[pypto_pro.language.load](../memory_data_movement/load.md)与[pypto_pro.language.store](../memory_data_movement/store.md)按卷积路径处理该参数。 |
@@ -50,7 +50,7 @@ pypto_pro.language.Tensor.__init__(
 
 ## 约束说明
 
-- 每个Tensor类型标注最多声明一个direction，取值只能为`pl.Input`或`pl.Output`。
+- 每个Tensor类型标注最多声明一个direction，取值只能为`pypto_pro.language.Input`或`pypto_pro.language.Output`。
 - 搬运约束详见[pypto_pro.language.load](../memory_data_movement/load.md)和[pypto_pro.language.store](../memory_data_movement/store.md)。
 - Kernel函数内支持下列四种shape与stride的读法，均只读取类型信息，不产生数据搬运：
 
@@ -111,7 +111,7 @@ nz_output: pl.Tensor[[64, 128], pl.DT_FP16, pl.NZ, pl.Output]
 call_style_output: pl.Tensor([64, 128], pl.DT_FP16, pl.Output)
 ```
 
-`pl.Input`表示输入，`pl.Output`表示输出。direction可省略，未标注时默认使用`pl.Input`。该标注用于设置Profiling结果中的Tensor输入、输出信息，不改变Kernel的读写语义。
+`pypto_pro.language.Input`表示输入，`pypto_pro.language.Output`表示输出。direction可省略，未标注时默认使用`pypto_pro.language.Input`。该标注用于设置Profiling结果中的Tensor输入、输出信息，不改变Kernel的读写语义。
 
 ### Tensor别名
 
