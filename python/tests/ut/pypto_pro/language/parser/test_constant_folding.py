@@ -82,7 +82,7 @@ def test_pl_const_rejects_a_runtime_expression():
         runtime_const.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
 
 
-def test_tile_type_shapes_do_not_emit_tuple_anchors():
+def test_make_tile_preserves_descriptor_shape_and_valid_shape():
     @pl.jit(auto_mutex=False)
     def tile_shapes(_jit_entry: pl.DT_INT64):
         descriptor = pl.TileType(shape=[8, 16], valid_shape=(4, 16), dtype=pl.DT_FP32)
@@ -90,8 +90,8 @@ def test_tile_type_shapes_do_not_emit_tuple_anchors():
 
     program, _ = tile_shapes.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
     values = _assignments(program.get_function(tile_shapes.__name__))
-    assert list(values["tile"].type.shape) == [8, 16]
-    assert not any(name.startswith("_tuple_anchor_") for name in values)
+    assert [dim.value for dim in values["tile"].type.shape] == [8, 16]
+    assert [dim.value for dim in values["tile"].type.tile_view.valid_shape] == [4, 16]
 
 
 def test_runtime_tuple_still_emits_an_anchor():

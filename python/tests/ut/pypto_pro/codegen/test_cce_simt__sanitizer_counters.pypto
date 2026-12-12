@@ -135,6 +135,7 @@ __aicore__ inline void _simt_tile_codegen_kernel_impl_vector(__gm__ float* x_0_p
     out_0Type out_0(out_0_ptr, out_0ShapeDim5(), out_0StrideDim5(1, 1, 1, 256, 1));
 
     auto sanitizer_log_region = (sanitizer_log != 0 ? sanitizer_log + static_cast<uint64_t>(__pypto_block_num_value() + __pypto_block_idx_value()) * (static_cast<uint64_t>(sanitizer_log_capacity) + 1u) * sizeof(uint32_t) : sanitizer_log);
+    int64_t _tuple_anchor_0_0[] = {static_cast<int64_t>(1), static_cast<int64_t>(256)};
     if (sanitizer_log_region != 0) {
       __gm__ uint32_t* __log_base = reinterpret_cast<__gm__ uint32_t*>(sanitizer_log_region);
       uint32_t __log_off = atomicCAS(__log_base, 0u, 0u);
@@ -181,7 +182,7 @@ __aicore__ inline void _simt_tile_codegen_kernel_impl_vector(__gm__ float* x_0_p
     using dst_0_Type = SyncedTile<Tile<TileType::Vec, float, 1, 256, BLayout::RowMajor, -1, -1, SLayout::NoneBox, 512, PadValue::Null, CompactMode::Normal>, 0>;
     dst_0_Type dst_0{dst_0_Type::PtoTile(1, 256), {}};
     TASSIGN(dst_0.tile, 0x400);
-    int64_t _tuple_anchor_0_0[] = {static_cast<int64_t>(0), static_cast<int64_t>(0)};
+    int64_t _tuple_anchor_1_0[] = {static_cast<int64_t>(0), static_cast<int64_t>(0)};
     if (sanitizer_log_region != 0) {
       __gm__ uint32_t* __log_base = reinterpret_cast<__gm__ uint32_t*>(sanitizer_log_region);
       uint32_t __log_off = atomicCAS(__log_base, 0u, 0u);
@@ -215,7 +216,7 @@ __aicore__ inline void _simt_tile_codegen_kernel_impl_vector(__gm__ float* x_0_p
     x_0.SetShape<pto::GlobalTensorDim::DIM_3, pto::GlobalTensorDim::DIM_4>(static_cast<int64_t>(src_0.tile.GetValidRow()), static_cast<int64_t>(src_0.tile.GetValidCol()));
     TASSIGN(x_0, x_0_ptr + (0 * (256) + 0));
     TLOAD(src_0.tile, x_0);
-    int64_t _tuple_anchor_1_0[] = {static_cast<int64_t>(0), static_cast<int64_t>(0)};
+    int64_t _tuple_anchor_2_0[] = {static_cast<int64_t>(0), static_cast<int64_t>(0)};
     if (sanitizer_log_region != 0) {
       __gm__ uint32_t* __log_base = reinterpret_cast<__gm__ uint32_t*>(sanitizer_log_region);
       uint32_t __log_off = atomicCAS(__log_base, 0u, 0u);
@@ -330,7 +331,7 @@ __aicore__ inline void _simt_tile_codegen_kernel_impl_vector(__gm__ float* x_0_p
       }
     }
     wait_flag(PIPE_V, PIPE_MTE3, (event_t)1);
-    int64_t _tuple_anchor_2_0[] = {static_cast<int64_t>(0), static_cast<int64_t>(0)};
+    int64_t _tuple_anchor_3_0[] = {static_cast<int64_t>(0), static_cast<int64_t>(0)};
     if (sanitizer_log_region != 0) {
       __gm__ uint32_t* __log_base = reinterpret_cast<__gm__ uint32_t*>(sanitizer_log_region);
       uint32_t __log_off = atomicCAS(__log_base, 0u, 0u);

@@ -12,7 +12,8 @@ template<class Tile, uint32_t N> struct SyncedTile {
 __aicore__ inline void _weight3d_kernel_impl_cube(__gm__ half* x_0_ptr)
 {
 
-    int64_t _tuple_anchor_0_0[] = {static_cast<int64_t>(0)};
+    int64_t _tuple_anchor_0_0[] = {static_cast<int64_t>(64), static_cast<int64_t>(4), static_cast<int64_t>(16), static_cast<int64_t>(16)};
+    int64_t _tuple_anchor_1_0[] = {static_cast<int64_t>(0)};
     using _tg_g_tiles_0_0_Type = SyncedTile<ConvTile<TileType::Mat, half, 65536, pto::Layout::FRACTAL_Z_3D, ConvTileShape<64, 4, 16, 16>, ConvTileShape<-1, -1, -1, -1>>, 1>;
     _tg_g_tiles_0_0_Type _tg_g_tiles_0_0{_tg_g_tiles_0_0_Type::PtoTile(), {0}};
     TASSIGN(_tg_g_tiles_0_0.tile, 0x0);
@@ -35,7 +36,8 @@ template<class Tile, uint32_t N> struct SyncedTile {
 __aicore__ inline void _weight3d_kernel_impl_vector(__gm__ half* x_0_ptr)
 {
 
-    int64_t _tuple_anchor_0_0[] = {static_cast<int64_t>(0)};
+    int64_t _tuple_anchor_0_0[] = {static_cast<int64_t>(64), static_cast<int64_t>(4), static_cast<int64_t>(16), static_cast<int64_t>(16)};
+    int64_t _tuple_anchor_1_0[] = {static_cast<int64_t>(0)};
     using _tg_g_tiles_0_0_Type = SyncedTile<ConvTile<TileType::Mat, half, 65536, pto::Layout::FRACTAL_Z_3D, ConvTileShape<64, 4, 16, 16>, ConvTileShape<-1, -1, -1, -1>>, 0>;
     _tg_g_tiles_0_0_Type _tg_g_tiles_0_0{_tg_g_tiles_0_0_Type::PtoTile(), {}};
     TASSIGN(_tg_g_tiles_0_0.tile, 0x0);

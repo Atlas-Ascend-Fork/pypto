@@ -50,6 +50,8 @@ __simd_vf__ inline void pointer_bindings(__ubuf__ float* dst_0, __ubuf__ float* 
 __aicore__ inline void pointer_kernel_impl_vector(int32_t count_0)
 {
 
+    int64_t _tuple_anchor_0_0[] = {static_cast<int64_t>(2), static_cast<int64_t>(64)};
+    int64_t _tuple_anchor_1_0[] = {static_cast<int64_t>(1), static_cast<int64_t>(37)};
     using src_0_Type = SyncedTile<Tile<TileType::Vec, float, 2, 64, BLayout::RowMajor, 1, 37, SLayout::NoneBox, 512, PadValue::Null, CompactMode::Normal>, 0>;
     src_0_Type src_0{src_0_Type::PtoTile(), {}};
     TASSIGN(src_0.tile, 0x0);

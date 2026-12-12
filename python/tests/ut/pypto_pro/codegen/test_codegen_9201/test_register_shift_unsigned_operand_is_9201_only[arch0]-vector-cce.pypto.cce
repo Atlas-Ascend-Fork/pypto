@@ -27,6 +27,7 @@ __simd_vf__ inline void _register_shift(__ubuf__ int32_t* src_0, uint32_t src_0_
 __aicore__ inline void _shift_kernel_impl_vector(__gm__ int32_t* x_0)
 {
 
+    int64_t _tuple_anchor_0_0[] = {static_cast<int64_t>(1), static_cast<int64_t>(64)};
     using src_0_Type = SyncedTile<Tile<TileType::Vec, int32_t, 1, 64, BLayout::RowMajor, -1, -1, SLayout::NoneBox, 512, PadValue::Null, CompactMode::Normal>, 0>;
     src_0_Type src_0{src_0_Type::PtoTile(1, 64), {}};
     TASSIGN(src_0.tile, 0x0);

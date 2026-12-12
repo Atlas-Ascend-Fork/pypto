@@ -2233,8 +2233,15 @@ def test_modern_allows_regular_cube_buffer_layouts(monkeypatch, arch, assert_gol
     create_tile = create_tile_program.get_function(create_tile.__name__)
     assert_golden(create_tile)
 
-    stmt = create_tile.body.stmts[0] if hasattr(create_tile.body, "stmts") else create_tile.body
-    assert isinstance(stmt.targets[0].type.hardware_info, _ir.HardwareInfo)
+    body = create_tile.body
+    (tile_type,) = (
+        target.type
+        for stmt in getattr(body, "stmts", (body,))
+        if isinstance(stmt, _ir.AssignStmt)
+        for target in stmt.targets
+        if target.name.removesuffix("_0") == "tile"
+    )
+    assert isinstance(tile_type.hardware_info, _ir.HardwareInfo)
 
 
 @pytest.mark.parametrize(
