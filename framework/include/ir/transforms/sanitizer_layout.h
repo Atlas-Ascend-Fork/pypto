@@ -55,6 +55,24 @@ struct SanitizerFieldLayout {
 
 constexpr uint32_t kSanitizerRecordMagic = 0x5A5AU;
 
+// A region contains an eight-word header followed by reservation-ordered records.
+constexpr uint32_t kSanitizerRegionMagic = 0x5A5A0002U;
+constexpr uint32_t kSanitizerRegionHeaderWords = 8U;
+constexpr uint32_t kSanitizerCommitMarkerWords = 3U;
+// Sticky overflow flag: it stays set when the dropped counter wraps, and other bits are reserved.
+constexpr uint32_t kSanitizerRegionOverflow = 1U;
+
+enum class SanitizerRegionHeaderField : uint32_t {
+    Magic = 0,
+    CapacityWords = 1,
+    AttemptedRecords = 2,
+    CommittedRecords = 3,
+    CommittedWords = 4,
+    DroppedRecords = 5,
+    State = 6,
+    ReservedWords = 7,
+};
+
 /// Pack the record-head word from a det id.
 constexpr uint32_t SanitizerRecordHead(uint32_t detId) { return (kSanitizerRecordMagic << 16U) | detId; }
 

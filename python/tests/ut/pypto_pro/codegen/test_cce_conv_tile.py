@@ -337,8 +337,10 @@ def test_sanitizer_skips_conv_load_bounds_and_keeps_matrix_load_bounds(tmp_path)
             pl.load(matrix, y, [0, 0])
 
     src = _codegen(_parse_ir(kernel, arch=NpuArch.DAV_3510, build_dir=str(tmp_path))).content
-    fmap, matrix = re.findall(r"^\s*TLOAD\(([^,]+),", src, re.MULTILINE)
-    log_writes = [line for line in src.splitlines() if "atomicExch(__log_rec" in line]
+    # The conv load goes through a packed window, so name the tiles by their address assignment.
+    fmap, matrix = re.findall(r"^\s*TASSIGN\((\w+\.tile), 0x[0-9A-Fa-f]+\);", src, re.MULTILINE)
+    # Each record word is staged in __log_word before its atomic exchange.
+    log_writes = [line for line in src.splitlines() if "__log_word = static_cast<uint32_t>(" in line]
     for getter in (".GetValidRow()", ".GetValidCol()"):
-        assert fmap + getter not in src
+        assert not any(fmap + getter in line for line in log_writes)
         assert any(matrix + getter in line for line in log_writes)

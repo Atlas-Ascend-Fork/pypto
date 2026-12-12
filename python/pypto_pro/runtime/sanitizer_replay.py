@@ -47,9 +47,32 @@ import collections
 from dataclasses import dataclass, field, replace
 import struct
 from typing import Callable
+import warnings
 
 from pypto.pypto_impl.ir import SANITIZER_RECORD_MAGIC as RECORD_MAGIC
 from pypto.pypto_impl.ir import Layout, sanitizer_record_layouts
+from pypto_pro._errors import RuntimeFailure
+
+try:
+    from pypto.pypto_impl.ir import (
+        SANITIZER_COMMIT_MARKER_WORDS,
+        SANITIZER_HEADER_ATTEMPTED_RECORDS,
+        SANITIZER_HEADER_CAPACITY_WORDS,
+        SANITIZER_HEADER_COMMITTED_RECORDS,
+        SANITIZER_HEADER_COMMITTED_WORDS,
+        SANITIZER_HEADER_DROPPED_RECORDS,
+        SANITIZER_HEADER_MAGIC,
+        SANITIZER_HEADER_RESERVED_WORDS,
+        SANITIZER_HEADER_STATE,
+        SANITIZER_REGION_HEADER_WORDS,
+        SANITIZER_REGION_MAGIC,
+        SANITIZER_REGION_OVERFLOW,
+    )
+except ImportError as exc:
+    raise RuntimeFailure(
+        "Sanitizer requires matching PyPTO Python and native builds with committed trace support. "
+        "Rebuild or reinstall both from the same PyPTO package."
+    ) from exc
 
 # ---------------------------------------------------------------------------
 # Shared vocabulary (mirrors the C++ enums for readable reports)
@@ -104,6 +127,7 @@ class SanitizerReplayError(RuntimeError):
 
     def __init__(self, findings: list[Finding]):
         self.findings = findings
+        self.sanitizer_findings = findings
         lines = [f"\nPyPTO Sanitizer Replay: {len(findings)} issue(s) detected\n"]
         for i, f in enumerate(findings, 1):
             lines.append(f"  [{i}/{len(findings)}] {f}")
@@ -116,8 +140,12 @@ class ReplayContext:
     """What the checks need beyond the records: the kernel's source file,
     so findings can name the offending line."""
 
-    def __init__(self, source_file: str):
+    def __init__(self, source_file: str, *, complete_regions: frozenset[int] | None = None):
         self.source_file = source_file
+        self.complete_regions = complete_regions
+
+    def region_complete(self, region: int) -> bool:
+        return self.complete_regions is None or region in self.complete_regions
 
     def location(self, line: int) -> str:
         return f"{self.source_file}:{line}" if line > 0 else "<unknown>"
@@ -161,8 +189,6 @@ RECORD_TYPES: dict[int, type] = {
     det_id: _record_type(det_id, f"{name}Record", [f for f, _ in fields], "".join(k for _, k in fields))
     for det_id, (name, fields) in _LAYOUTS.items()
 }
-# Used by the launcher to warn conservatively without changing the legacy wire format.
-MAX_RECORD_WORDS = max(cls.STRUCT.size // 4 for cls in RECORD_TYPES.values())
 
 GmAccessRecord = RECORD_TYPES[1]
 TileAccessRecord = RECORD_TYPES[2]
@@ -433,6 +459,8 @@ def check_mutex_pairing(records: list[MutexAccessRecord], ctx: ReplayContext) ->
             ))
     for key, lock_line in pending.items():
         region, mutex_id, pipe = key
+        if not ctx.region_complete(region):
+            continue
         findings.append(Finding(
             "UNPAIRED_MUTEX_LOCK",
             f"mutex_lock(mutex_id={mutex_id}, pipe={pipe_name(pipe)}, region={region}) "
@@ -671,7 +699,9 @@ def check_phase_state_machine(records: list[PhaseAccessRecord], ctx: ReplayConte
             acc_state.blocked = True
             continue
 
-    for region_state in regions.values():
+    for region, region_state in regions.items():
+        if not ctx.region_complete(region):
+            continue
         for acc_state in region_state.acc_states.values():
             # A non-fatal mode boundary does not close the phased timeline.
             # Only an address-local fatal finding makes its EOF state
@@ -997,7 +1027,7 @@ def check_sync_pairing(records: list[SyncAccessRecord], ctx: ReplayContext) -> l
             else:
                 st[0] = True
     for key, (expecting_src, pending_src_line) in state.items():
-        if not expecting_src:
+        if not expecting_src and ctx.region_complete(key[0]):
             findings.append(Finding(
                 "SYNC_UNPAIRED_SRC",
                 f"sync_src on {_sync_key_description(key)} sets a flag no sync_dst waits for "
@@ -1042,6 +1072,140 @@ DETECTIONS: list[Detection] = [
 # ---------------------------------------------------------------------------
 # Record decode
 # ---------------------------------------------------------------------------
+
+
+REGION_HEADER_WORDS = int(SANITIZER_REGION_HEADER_WORDS)
+COMMIT_MARKER_WORDS = int(SANITIZER_COMMIT_MARKER_WORDS)
+REGION_HEADER_BYTES = REGION_HEADER_WORDS * 4
+_REGION_HEADER = struct.Struct(f"<{REGION_HEADER_WORDS}I")
+_COMMIT_MARKER = struct.Struct(f"<{COMMIT_MARKER_WORDS}I")
+_REGION_MAGIC = int(SANITIZER_REGION_MAGIC)
+
+
+def initial_region_header(capacity: int) -> tuple[int, ...]:
+    """Set the version and payload budget before writers reserve any slots."""
+    header = [0] * REGION_HEADER_WORDS
+    header[SANITIZER_HEADER_MAGIC] = _REGION_MAGIC
+    header[SANITIZER_HEADER_CAPACITY_WORDS] = capacity
+    return tuple(header)
+
+
+@dataclass(frozen=True)
+class RegionHeader:
+    attempted: int
+    committed: int
+    committed_words: int
+    dropped: int
+    state: int
+    reserved_words: int
+
+    @classmethod
+    def read(cls, chunk: bytes, expected_capacity: int | None = None) -> RegionHeader:
+        if len(chunk) < REGION_HEADER_BYTES:
+            raise SanitizerReportError("region header is unavailable or truncated")
+        fields = _REGION_HEADER.unpack_from(chunk)
+        if fields[SANITIZER_HEADER_MAGIC] != _REGION_MAGIC:
+            raise SanitizerReportError("invalid sanitizer region version or magic")
+        capacity = fields[SANITIZER_HEADER_CAPACITY_WORDS]
+        committed_words = fields[SANITIZER_HEADER_COMMITTED_WORDS]
+        if not capacity or (expected_capacity is not None and capacity != expected_capacity):
+            raise SanitizerReportError(f"invalid region capacity {capacity}")
+        if committed_words > capacity:
+            raise SanitizerReportError(f"committed_words={committed_words} exceeds capacity {capacity}")
+        reserved_words = fields[SANITIZER_HEADER_RESERVED_WORDS]
+        if not committed_words <= reserved_words <= capacity:
+            raise SanitizerReportError(f"invalid reserved_words={reserved_words} for committed prefix")
+        return cls(fields[SANITIZER_HEADER_ATTEMPTED_RECORDS],
+                   fields[SANITIZER_HEADER_COMMITTED_RECORDS], committed_words,
+                   fields[SANITIZER_HEADER_DROPPED_RECORDS],
+                   fields[SANITIZER_HEADER_STATE], reserved_words)
+
+
+@dataclass(frozen=True)
+class RegionEvidence:
+    region: int
+    status: str
+    valid_records: int
+    attempted_records: int = 0
+    dropped_records: int = 0
+    reason: str = ""
+    valid_words: int = 0
+
+
+def _decode_region_prefix(
+    chunk: bytes, committed_words: int, region: int, max_records: int | None = None
+) -> tuple[list, int, str]:
+    payload = memoryview(chunk)[REGION_HEADER_BYTES:]
+    end = committed_words * 4
+    available = min(end, len(payload))
+    pos = 0
+    records = []
+    while pos < available:
+        if max_records is not None and len(records) >= max_records:
+            return records, pos // 4, ""
+        body_pos = pos + _COMMIT_MARKER.size
+        if body_pos + 4 > available:
+            return records, pos // 4, "truncated commit marker or record head"
+        sequence, body_words, checksum = _COMMIT_MARKER.unpack_from(payload, pos)
+        if sequence != pos // 4 + 1:
+            return records, pos // 4, f"invalid commit sequence {sequence} at payload word {pos // 4}"
+        (head,) = struct.unpack_from("<I", payload, body_pos)
+        record_cls = RECORD_TYPES.get(head & 0xFFFF)
+        if head >> 16 != RECORD_MAGIC or record_cls is None:
+            return records, pos // 4, f"invalid sanitizer record head 0x{head:08x}"
+        if body_words * 4 != record_cls.STRUCT.size:
+            return records, pos // 4, f"invalid record length {body_words} at sequence {sequence}"
+        record_end = body_pos + body_words * 4
+        if record_end > available:
+            return records, pos // 4, f"truncated record at sequence {sequence}"
+        body = payload[body_pos:record_end]
+        actual = sum(word for (word,) in struct.iter_unpack("<I", body)) & 0xFFFFFFFF
+        if actual != checksum:
+            return records, pos // 4, f"checksum mismatch at sequence {sequence}"
+        record = record_cls(*record_cls.STRUCT.unpack(body)[1:])
+        records.append(record._replace(region=region))
+        pos = record_end
+    capped = max_records is not None and len(records) >= max_records
+    return records, pos // 4, "" if capped or pos == end else "committed payload is truncated"
+
+
+def _decode_committed_region(
+    chunk: bytes, region: int, max_records: int | None = None
+) -> tuple[list, RegionEvidence]:
+    try:
+        header = RegionHeader.read(chunk)
+    except SanitizerReportError as exc:
+        return [], RegionEvidence(region, "UNAVAILABLE", 0, reason=str(exc))
+    records, valid_words, reason = _decode_region_prefix(chunk, header.committed_words, region, max_records)
+    # A region cut at ``max_records`` was inspected on purpose: its counters are not expected to balance.
+    capped = max_records is not None and len(records) == max_records
+    if not reason and not capped and header.committed != len(records):
+        reason = f"committed_records={header.committed}, validated={len(records)}"
+    accounted = (header.committed + header.dropped) & 0xFFFFFFFF
+    if not reason and not capped and (header.reserved_words != header.committed_words or header.attempted != accounted):
+        reason = "uncommitted reservation or incomplete counters"
+    if header.state & ~SANITIZER_REGION_OVERFLOW:
+        reason = f"unknown sanitizer region state 0x{header.state:x}"
+    overflow = bool(header.state & SANITIZER_REGION_OVERFLOW or header.dropped)
+    status = "INVALID_TAIL" if reason else "OVERFLOW" if overflow else "VALID"
+    return records, RegionEvidence(region, status, len(records), header.attempted, header.dropped, reason, valid_words)
+
+
+def replay_committed_regions(
+    region_chunks: list[bytes], source_file: str, *, execution_complete: bool, max_records: int | None = None
+):
+    """Replay verified prefixes and suppress hypotheses that require end of execution.
+
+    ``max_records`` bounds the analysis of every region while a kernel is still pending; the
+    final replay after the kernel ended always decodes the whole log.
+    """
+    records, evidence = [], []
+    for index, chunk in enumerate(region_chunks):
+        region_records, region = _decode_committed_region(chunk, index, max_records)
+        records.extend(region_records)
+        evidence.append(region)
+    complete = frozenset(region.region for region in evidence if execution_complete and region.status == "VALID")
+    return run_replay(records, ReplayContext(source_file, complete_regions=complete)), evidence
 
 
 def decode_regions(region_chunks: list[bytes]) -> list:
@@ -1118,18 +1282,17 @@ def run_replay(records: list, ctx: ReplayContext) -> list[Finding]:
 # ---------------------------------------------------------------------------
 # Report file (sanitizer_report.<launch_id>.bin)
 #
-#   u32 region_count | per region: u32 chunk_bytes + chunk
-#
-# Each chunk is one device region trimmed to its written part. An
-# immediate write-then-scan round trip inside one launch call, not a
-# persistence contract -- no magic or version guard. Every check value
-# travels in the records.
+# Committed report tag + execution status | region count | length-delimited regions
 # ---------------------------------------------------------------------------
 
 
-def build_report_file(region_chunks: list[bytes], path: str) -> None:
-    """Write the report file: per-region written chunks."""
+_COMMITTED_REPORT_MAGIC = 0x535A5231
+
+
+def build_report_file(region_chunks: list[bytes], path: str, *, execution_complete: bool) -> None:
+    """Persist committed regions and whether the launch completed."""
     with open(path, "wb") as f:
+        f.write(struct.pack("<II", _COMMITTED_REPORT_MAGIC, int(execution_complete)))
         f.write(struct.pack("<I", len(region_chunks)))
         for chunk in region_chunks:
             f.write(struct.pack("<I", len(chunk)))
@@ -1137,13 +1300,20 @@ def build_report_file(region_chunks: list[bytes], path: str) -> None:
 
 
 def scan_report_file(path: str, source_file: str) -> list[Finding]:
-    """Scan one report file and reject any truncated or trailing bytes."""
+    """Read committed reports or archived counter-prefixed reports from older writers."""
     with open(path, "rb") as f:
         data = f.read()
-    if len(data) < 4:
+    execution_complete = None
+    pos = 0
+    if len(data) >= 4 and struct.unpack_from("<I", data)[0] == _COMMITTED_REPORT_MAGIC:
+        if len(data) < 8 or struct.unpack_from("<I", data, 4)[0] not in (0, 1):
+            raise SanitizerReportError("invalid committed report execution status")
+        execution_complete = bool(struct.unpack_from("<I", data, 4)[0])
+        pos = 8
+    if len(data) - pos < 4:
         raise SanitizerReportError("report is missing the region count")
-    (region_count,) = struct.unpack_from("<I", data, 0)
-    pos = 4
+    (region_count,) = struct.unpack_from("<I", data, pos)
+    pos += 4
     region_chunks = []
     for region_idx in range(region_count):
         if pos + 4 > len(data):
@@ -1160,4 +1330,15 @@ def scan_report_file(path: str, source_file: str) -> list[Finding]:
     if pos != len(data):
         raise SanitizerReportError(
             f"report has {len(data) - pos} trailing bytes after {region_count} regions")
-    return run_replay(decode_regions(region_chunks), ReplayContext(source_file))
+    if execution_complete is None:
+        return run_replay(decode_regions(region_chunks), ReplayContext(source_file))
+    findings, evidence = replay_committed_regions(
+        region_chunks, source_file, execution_complete=execution_complete)
+    if not execution_complete or any(region.status in ("UNAVAILABLE", "INVALID_TAIL") for region in evidence):
+        error = SanitizerReportError("committed report is incomplete; verified findings are available on the error")
+        error.sanitizer_findings = findings
+        raise error
+    if any(region.status == "OVERFLOW" for region in evidence):
+        warnings.warn(f"Sanitizer log overflow; findings cover only the recorded operations. See {path}",
+                      RuntimeWarning, stacklevel=2)
+    return findings

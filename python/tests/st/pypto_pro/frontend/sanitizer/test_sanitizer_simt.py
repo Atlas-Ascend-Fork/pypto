@@ -132,6 +132,25 @@ def test_simt_tile_bounds_with_scalar_logging(device, offset):
         _tile_kernel[None, 1](src, offset)
 
 
+def test_simt_committed_prefix_can_be_read_with_raw_acl(device, monkeypatch):
+    from pypto_pro._errors import RuntimeFailure
+    from pypto_pro.runtime.sanitizer_recovery import WaitResult, get_acl_recovery
+
+    recovery = get_acl_recovery()
+    wait = recovery.wait_for_stream
+
+    def inject_error(stream, *, deadline_ms):
+        completed = wait(stream, deadline_ms=deadline_ms)
+        assert completed.kind == "COMPLETED"
+        return WaitResult("FAILED", 507015, completed.elapsed_ms)
+
+    monkeypatch.setattr(recovery, "wait_for_stream", inject_error)
+    src = torch.zeros((1, 32), dtype=torch.int32, device=device)
+    with pytest.raises(RuntimeFailure, match="507015.*RECOVERED_PREFIX") as error:
+        _tile_kernel[None, 1](src, 0)
+    assert error.value.sanitizer_findings == []
+
+
 @pl.vector_function(mode="simt", max_threads=256)
 def _many_records(dst):
     tid = pl.simt.linear_thread_idx()
@@ -151,7 +170,7 @@ def test_simt_log_capacity_exhaustion_keeps_complete_records(device, monkeypatch
     jit_module = importlib.import_module("pypto_pro.runtime.jit")
     monkeypatch.setattr(jit_module, "KSANITIZER_LOG_BUDGET_BYTES", 1024**2)
     dst = torch.zeros((1, 256), dtype=torch.int32, device=device)
-    with pytest.warns(RuntimeWarning, match="records may have been dropped"):
+    with pytest.warns(RuntimeWarning, match="log overflow"):
         _full_log_kernel[None, 1](dst)
     torch.testing.assert_close(dst, torch.full_like(dst, 127))
 
@@ -444,39 +463,46 @@ def _shared_log_kernel(data: pl.Tensor[[64], pl.DT_INT32]):
 
 
 @pytest.mark.parametrize("blocks", (1, 2))
-@pytest.mark.parametrize("record_words", (9 * 2112, 9 * 7, 9 * 7 + 8))
-def test_scalar_and_simt_share_complete_records_per_vcore(device, monkeypatch, blocks, record_words):
+@pytest.mark.parametrize("record_count,tail_words", ((2112, 0), (7, 0), (7, 8)))
+def test_scalar_and_simt_share_complete_records_per_vcore(device, monkeypatch, blocks, record_count, tail_words):
     from collections import Counter
     import importlib
 
-    from pypto_pro.runtime.sanitizer_replay import ScalarAxisRecord, decode_regions
+    from pypto_pro.runtime import sanitizer_runtime
+    from pypto_pro.runtime.sanitizer_replay import (
+        COMMIT_MARKER_WORDS,
+        REGION_HEADER_WORDS,
+        RegionHeader,
+        ScalarAxisRecord,
+        _decode_committed_region,
+    )
 
     jit_module = importlib.import_module("pypto_pro.runtime.jit")
-    replay = jit_module._replay_sanitizer
+    report_trace = sanitizer_runtime._report_trace
     observed = {}
-    # A pure Vector launch runs one AIV per block, inside the 950 mixed layout.
     regions = 3 * blocks
     active_regions = range(blocks, 2 * blocks)
-    monkeypatch.setattr(jit_module, "KSANITIZER_LOG_BUDGET_BYTES", regions * (record_words + 1) * 4)
+    record_width = ScalarAxisRecord.STRUCT.size // 4 + COMMIT_MARKER_WORDS
+    capacity = record_width * record_count + tail_words
+    monkeypatch.setattr(jit_module, "KSANITIZER_LOG_BUDGET_BYTES", regions * (capacity + REGION_HEADER_WORDS) * 4)
 
-    def inspect(log, capacity, block_dim, *args):
-        torch.npu.synchronize()
-        words = log.view(torch.int32).cpu()
-        counters = words[::capacity + 1].tolist()
-        assert len(counters) == regions
-        assert capacity == record_words
-        chunks = []
-        for region, count in enumerate(counters):
-            assert 0 <= count <= capacity
-            start = region * (capacity + 1)
-            chunks.append(words[start:start + 1 + count].numpy().tobytes())
-        observed.update(counters=counters, records=decode_regions(chunks))
-        return replay(log, capacity, block_dim, *args)
+    def inspect(chunks, *args, **kwargs):
+        assert len(chunks) == regions
+        headers, records = [], []
+        for region, chunk in enumerate(chunks):
+            headers.append(RegionHeader.read(chunk, capacity))
+            region_records, evidence = _decode_committed_region(chunk, region)
+            assert evidence.status in ("VALID", "OVERFLOW")
+            records.extend(region_records)
+        observed.update(headers=headers, records=records)
+        return report_trace(chunks, *args, **kwargs)
 
-    monkeypatch.setattr(jit_module, "_replay_sanitizer", inspect)
+    monkeypatch.setattr(sanitizer_runtime, "_report_trace", inspect)
     data = torch.arange(64, dtype=torch.int32, device=device)
-    # Exact fit and short tails must leave only complete records; a full log is warned about.
-    with pytest.warns(RuntimeWarning, match="capacity"):
+    if record_count < 2112:
+        with pytest.warns(RuntimeWarning, match="log overflow"):
+            _shared_log_kernel[None, blocks](data)
+    else:
         _shared_log_kernel[None, blocks](data)
 
     expected = Counter({(index, 1): 64 for index in range(32)})
@@ -488,12 +514,12 @@ def test_scalar_and_simt_share_complete_records_per_vcore(device, monkeypatch, b
         assert (record.is_tile, record.axis, record.index_hi, record.bound_lo, record.bound_hi) == (0, 0, 0, 64, 0)
         assert record.line > 0
         per_region[record.region][record.index_lo, record.is_unsigned] += 1
-    record_count = min(2112, record_words // 9)
-    assert observed["counters"] == [
-        9 * record_count if region in active_regions else 0 for region in range(regions)
-    ]
+    for index, header in enumerate(observed["headers"]):
+        active = index in active_regions
+        assert header.committed_words == (record_width * record_count if active else 0)
+        assert header.dropped == (2112 - record_count if active else 0)
     for actual in per_region.values():
         assert sum(actual.values()) == record_count
-        assert not actual - expected  # Reject corrupted fields, duplicates and unknown writers.
+        assert not actual - expected
         if record_count == 2112:
             assert actual == expected

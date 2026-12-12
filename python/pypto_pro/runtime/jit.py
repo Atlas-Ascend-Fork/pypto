@@ -26,7 +26,6 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
-import threading
 import uuid
 
 import torch
@@ -137,7 +136,6 @@ def _sanitizer_sub_blocks(compiled: "CompiledKernel") -> int:
     return slots
 
 
-_SANITIZER_REPORT_LOCK = threading.Lock()
 
 
 def _register_pl_dtype(pl_dtype: DataType, torch_name: str) -> None:
@@ -2293,113 +2291,6 @@ def _launch(
     entry(args, launch_config, stream)
 
 
-def _format_findings(findings) -> str:
-    """One block of human-readable findings (or the clean-run marker).
-
-    Multi-line findings (message + Hint) are indented to the kind column so
-    the Hint lines up with the leading G of GM_OUT_OF_BOUNDS et al.
-    """
-    if not findings:
-        return "PyPTO Sanitizer: no issues detected\n"
-    lines = [f"PyPTO Sanitizer: {len(findings)} issue(s) detected\n"]
-    for i, finding in enumerate(findings, 1):
-        prefix = f"[{i}/{len(findings)}] "
-        pad = " " * len(prefix)
-        for j, line in enumerate(str(finding).split("\n")):
-            lines.append(f"{prefix}{line}\n" if j == 0 else f"{pad}{line}\n")
-    return "".join(lines)
-
-
-def _summarize_regions(region_indices, limit=8):
-    """Render region indices compactly: the first few plus a total count."""
-    if not region_indices:
-        return ""
-    shown = ", ".join(str(idx) for idx in region_indices[:limit])
-    if len(region_indices) > limit:
-        shown += f", ... ({len(region_indices)} total)"
-    return shown
-
-
-def _replay_sanitizer(log_buffer, capacity_u32, block_dim, build_dir, kernel_name, source_file):
-    """Wait for the launch, read the written part of the device log buffer
-    back, merge it with the compile-time metadata into one
-    ``sanitizer_report.<launch_id>.bin``, scan that file with the registered detections
-    and raise an aggregated report when findings exist.
-
-    Results go to pypto_sanitizer_report.txt next to sanitizer_report.<launch_id>.bin in
-    the kernel's build dir (one file per compile instance), appended per
-    launch (kernel-tagged). No terminal output; an uncaught
-    SanitizerReplayError is the only on-screen signal.
-
-    Replay failures are never swallowed: when the sanitizer is enabled the
-    developer expects the detection result to be trustworthy, so a broken
-    decode or check must surface instead of silently producing a "clean"
-    result.
-    """
-    from pypto_pro.runtime.sanitizer_replay import (
-        MAX_RECORD_WORDS,
-        SanitizerReplayError,
-        build_report_file,
-        scan_report_file,
-    )
-
-    torch.npu.synchronize(log_buffer.device)
-    words_per_region = capacity_u32 + 1
-    flat = log_buffer.view(torch.int32)
-    # Lazy copy-back stage 1: the per-region write counters only.
-    ctrs = flat[::words_per_region].cpu().tolist()
-    # Stage 2: for each region copy back just the ctr word and the records
-    # actually written (a region that never executed copies one word).
-    region_chunks = []
-    capacity_limited_regions = []
-    for region_idx, ctr in enumerate(ctrs):
-        ctr = int(ctr) & 0xFFFFFFFF  # torch.int32 carries the device's unsigned counter.
-        if ctr > capacity_u32:
-            from pypto_pro.runtime.sanitizer_replay import SanitizerReportError
-
-            raise SanitizerReportError(f"region {region_idx}: counter {ctr} exceeds capacity {capacity_u32}")
-        written = ctr
-        # The counter has no drop count; warn when one more record might not fit.
-        if capacity_u32 - written < MAX_RECORD_WORDS:
-            capacity_limited_regions.append(region_idx)
-        start = region_idx * words_per_region
-        region_chunks.append(flat[start:start + 1 + written].cpu().numpy().tobytes())
-    launch_id = uuid.uuid4().hex
-    report_path = os.path.join(build_dir, f"sanitizer_report.{launch_id}.bin")
-    build_report_file(region_chunks, report_path)
-    findings = scan_report_file(report_path, source_file)
-    # Each launch owns a unique binary report.  Serialize only the human-readable
-    # aggregate so concurrent launches cannot interleave their text blocks.
-    report_file = os.path.join(build_dir, "pypto_sanitizer_report.txt")
-    limited_summary = _summarize_regions(capacity_limited_regions)
-    with _SANITIZER_REPORT_LOCK:
-        with open(report_file, "a", encoding="utf-8") as f:
-            f.write(f"===== kernel '{kernel_name}' launch {launch_id} ({build_dir}) =====\n")
-            if capacity_limited_regions:
-                f.write(
-                    "WARNING: sanitizer log capacity is nearly exhausted in regions "
-                    f"{limited_summary}; records may have been dropped. "
-                    "Full coverage is not guaranteed, especially for SIMT loops.\n"
-                )
-            if capacity_limited_regions and not findings:
-                f.write("no issues detected in captured records; full coverage is not guaranteed\n")
-            else:
-                f.write(_format_findings(findings))
-            f.write("\n")
-    if findings:
-        raise SanitizerReplayError(findings)
-    if capacity_limited_regions:
-        import warnings
-
-        warnings.warn(
-            "Sanitizer log capacity is nearly exhausted in regions "
-            f"{limited_summary}; records may have been dropped. "
-            f"Full coverage is not guaranteed. See {report_file}",
-            RuntimeWarning,
-            stacklevel=2,
-        )
-
-
 def _validate_block_dim(block_dim):
     """Validate that block_dim is a positive integer.
 
@@ -2446,46 +2337,41 @@ def _auto_block_upper_bound(compiled: "CompiledKernel") -> int:
 
 
 def _build_sanitizer_entry(compiled: "CompiledKernel", build_dir: str):
-    """Wrap the launch entry of an instrumented kernel with the sanitizer glue.
+    """Wrap the normal entry with launch-local trace allocation and replay."""
+    from pypto_pro.runtime.sanitizer_recovery import get_acl_recovery, stream_handle
+    from pypto_pro.runtime.sanitizer_replay import REGION_HEADER_WORDS, initial_region_header
+    from pypto_pro.runtime.sanitizer_runtime import replay_sanitizer
 
-    Keeps the upstream entry mechanism (``_build_launch_entry``) untouched:
-    the base entry performs the ABI packing / validation / call, and this
-    wrapper only (a) allocates the GM log buffer and appends the two hidden
-    ``sanitizer_log``/``sanitizer_log_capacity`` arguments, then (b) reads the
-    buffer back, merges it with the compile-time metadata into a single
-    ``sanitizer_report.<launch_id>.bin`` and scans that file with the registered
-    detections.
-
-    Loaded lazily on the first launch via ``compiled.entry``, exactly like the
-    non-sanitizer path.
-    """
     base_entry = _build_launch_entry(compiled)
 
     def entry(args: tuple, block_dim: int, stream):
-        # The sentinel cannot size the buffer (the actual count is resolved
-        # natively at launch); size by the device-level upper bound instead,
-        # while the launch itself still carries the sentinel.
         sized_dim = _auto_block_upper_bound(compiled) if block_dim == _AUTO_BLOCK_DIM else block_dim
         sub_blocks = _sanitizer_sub_blocks(compiled)
-        # One region per core: AIC i uses i; AIV i uses N+i for both Scalar and SIMT.
-        # Vector launches retain the leading AIC range in the existing mixed envelope.
+        # AIV regions follow the leading AIC region envelope.
         regions = sized_dim if compiled.target.aiv_per_block == 0 else sub_blocks * sized_dim
         words_per_region = KSANITIZER_LOG_BUDGET_BYTES // (4 * regions)
-        if words_per_region <= 1:
+        capacity = words_per_region - REGION_HEADER_WORDS
+        if capacity <= 0:
             raise RuntimeFailure("Sanitizer log budget is too small for the launch region count")
-        nbytes = words_per_region * 4 * regions
+        recovery = get_acl_recovery()
+        if not recovery.available:
+            raise RuntimeFailure(f"Sanitizer requires ACL recovery support: {recovery.reason}")
         if stream is None:
             stream = torch.npu.current_stream()
-        log_buffer = torch.empty(nbytes, dtype=torch.uint8, device=stream.device)
-        # Only the per-region ctr word must start at zero; the record area is
-        # write-before-read on the device, so zeroing it would be wasted cost.
-        # Record the clear on the exact stream used by the kernel.
         with torch.npu.stream(stream):
-            log_buffer.view(torch.int32)[::words_per_region] = 0
-        capacity_u32 = words_per_region - 1
-        full_args = (*args, log_buffer, capacity_u32)
-        base_entry(full_args, block_dim, stream)
-        _replay_sanitizer(log_buffer, capacity_u32, sized_dim, build_dir, compiled.kernel_name, compiled.source_file)
+            # A zero ready marker distinguishes a reserved slot whose writer has not published its body.
+            log_buffer = torch.zeros(words_per_region * 4 * regions, dtype=torch.uint8, device=stream.device)
+            log_words = log_buffer.view(torch.int32)
+            for field, word in enumerate(initial_region_header(capacity)):
+                if word:
+                    log_words[field::words_per_region].fill_(word)
+            initialized = stream.record_event()
+            # Reading the handle drains host submissions before the direct native launch.
+            if not stream_handle(stream):
+                raise RuntimeFailure("Sanitizer failed to obtain the ACL launch stream handle")
+            base_entry((*args, log_buffer, capacity), block_dim, stream)
+            replay_sanitizer(log_buffer, capacity, regions, build_dir, compiled.kernel_name, compiled.source_file,
+                             stream, initialized, recovery)
 
     return entry
 

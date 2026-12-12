@@ -505,9 +505,9 @@ def test_sanitizer_simt_checks_atomic_addresses_even_when_result_is_discarded(ke
         assert [call.name for call in accesses] == ["simt.atomic_add", "block.setval"]
 
 
-def test_sanitizer_simt_and_scalar_share_atomic_log_regions():
+def test_sanitizer_simt_and_scalar_share_atomic_log_regions(assert_golden):
     cpp = _compile_to_cce(_simt_tile_codegen_kernel, sanitizer=True)
-    _assert_cpp_golden(cpp, "sanitizer_counters")
+    assert_golden(cpp, "cce")
     function = _simt_function_source(cpp, "_tile_add")
     # The entry selects the AIV region once and passes it to the SIMT function.
     region_index = "__pypto_block_num_value() + __pypto_block_idx_value()"

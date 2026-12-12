@@ -41,6 +41,7 @@
 #include "ir/kind_traits.h"
 #include "ir/memref.h"
 #include "ir/pipe.h"
+#include "ir/transforms/sanitizer_layout.h"
 #include "ir/type.h"
 #include "ir/type_inference.h"
 #include "pypto_pro/error.h"
@@ -1408,21 +1409,7 @@ REGISTER_BACKEND_OP(BackendCCE, "debug.trap")
         return MakeDebugTrapCodegenCCE(op, codegen);
     });
 
-// ============================================================================
-// Sanitizer log record - device-side write of one per-detection variable-size
-// record into the GM log buffer passed as the trailing `sanitizer_log`
-// parameter. One op covers every detection type: the leading det_id argument
-// selects the record layout on the host side (pypto_pro.runtime.
-// sanitizer_replay decodes by det_id); the trailing three arguments are the
-// hidden log-buffer pointer / capacity and the span id.
-//   args = [det_id, field..., log_ptr, capacity, span_id]
-//   record = [det_id, field..., span_id] (rec_u32 = args.size() - 2)
-// The buffer region per sub-block is [ctr u32, records...], where ctr is the
-// region's u32-word offset past itself and the capacity
-// (`sanitizer_log_capacity` scalar) is the per-region u32 word budget for
-// records.
-// ============================================================================
-
+// The scalar and SIMT writers use the same committed-prefix protocol per core.
 REGISTER_BACKEND_OP(BackendCCE, "block.sanitizer_log_region")
     .set_pipe(ir::PipeType::S)
     .f_codegen([](const ir::CallPtr& op, codegen::CodegenBase& codegenBase) {
@@ -1435,7 +1422,8 @@ REGISTER_BACKEND_OP(BackendCCE, "block.sanitizer_log_region")
             region = "__pypto_block_num_value() + " + region;
         }
         return "(" + log + " != 0 ? " + log + " + static_cast<uint64_t>(" + region + ") * (static_cast<uint64_t>(" +
-               capacity + ") + 1u) * sizeof(uint32_t) : " + log + ")";
+               capacity + ") + " + std::to_string(ir::kSanitizerRegionHeaderWords) + "u) * sizeof(uint32_t) : " + log +
+               ")";
     });
 
 static std::string MakeSanitizerLogCodegenCCE(const ir::CallPtr& op, codegen::CodegenBase& codegenBase)
@@ -1446,41 +1434,77 @@ static std::string MakeSanitizerLogCodegenCCE(const ir::CallPtr& op, codegen::Co
     PRO_CODEGEN_CHECK(ExternalError::INVALID_OPERATION, op->args_.size() >= 4)
         << "block.sanitizer_log requires (det_id, field..., log_ptr, capacity, span_id)";
 
+    using Header = ir::SanitizerRegionHeaderField;
     const size_t n = op->args_.size();
-    std::string detId = cce::GetOperandAsCode(codegen, op->args_[0]);
-    // Hidden log-buffer parameters: resolve their final (SSA-suffixed) names.
-    std::string log = cce::GetOperandAsCode(codegen, op->args_[n - 3]);
-    std::string capacity = cce::GetOperandAsCode(codegen, op->args_[n - 2]);
-    std::string spanId = cce::GetOperandAsCode(codegen, op->args_[n - 1]);
-    // Record size in u32 words: det_id + fields + span_id (fields exclude the
-    // hidden log/capacity parameters).
-    const uint32_t recU32 = static_cast<uint32_t>(n) - 2u;
+    const auto log = cce::GetOperandAsCode(codegen, op->args_[n - 3]);
+    const auto capacity = cce::GetOperandAsCode(codegen, op->args_[n - 2]);
+    const auto bodyWords = static_cast<uint32_t>(n) - 2U;
+    const auto markerWords = std::to_string(ir::kSanitizerCommitMarkerWords) + "u";
+    const auto recordWords = std::to_string(bodyWords + ir::kSanitizerCommitMarkerWords) + "u";
+    const std::string fence = codegen.IsInSimtContext() ? "__threadfence();" : "dsb(DSB_DDR);";
+    const auto headerPointer = [](Header field) {
+        return "__log_base + " + std::to_string(static_cast<uint32_t>(field));
+    };
 
     codegen.Emit("if (" + log + " != 0) {");
     codegen.Emit("  __gm__ uint32_t* __log_base = reinterpret_cast<__gm__ uint32_t*>(" + log + ");");
-    // All writers CAS-reserve whole records; rejected records advance nothing.
-    codegen.Emit("  uint32_t __log_off = atomicCAS(__log_base, 0u, 0u);");
-    codegen.Emit("  while (__log_off <= static_cast<uint32_t>(" + capacity + ") && " + std::to_string(recU32) +
-                 "u <= static_cast<uint32_t>(" + capacity + ") - __log_off) {");
-    codegen.Emit("    uint32_t __log_seen = atomicCAS(__log_base, __log_off, __log_off + " + std::to_string(recU32) +
-                 "u);");
+    codegen.Emit("  __gm__ uint32_t* __log_payload = __log_base + " + std::to_string(ir::kSanitizerRegionHeaderWords) +
+                 "u;");
+    codegen.Emit("  const uint32_t __log_cap = static_cast<uint32_t>(" + capacity + ");");
+    codegen.Emit("  atomicAdd(" + headerPointer(Header::AttemptedRecords) + ", 1u);");
+    const auto reserved = headerPointer(Header::ReservedWords);
+    codegen.Emit("  uint32_t __log_off = atomicCAS(" + reserved + ", 0u, 0u);");
+    const auto fits = "__log_off <= __log_cap && " + recordWords + " <= __log_cap - __log_off";
+    codegen.Emit("  while (" + fits + ") {");
+    codegen.Emit("    const uint32_t __log_seen = atomicCAS(" + reserved + ", __log_off, __log_off + " + recordWords +
+                 ");");
     codegen.Emit("    if (__log_seen == __log_off) break;");
     codegen.Emit("    __log_off = __log_seen;");
     codegen.Emit("  }");
-    codegen.Emit("  if (__log_off <= static_cast<uint32_t>(" + capacity + ") && " + std::to_string(recU32) +
-                 "u <= static_cast<uint32_t>(" + capacity + ") - __log_off) {");
-    codegen.Emit("    __gm__ uint32_t* __log_rec = __log_base + 1u + __log_off;");
-    // Word atomics bypass Scalar DCache: adjacent records may share a cache line.
-    codegen.Emit("    atomicExch(__log_rec + 0, static_cast<uint32_t>(" + detId + "));  // det_id");
-    for (size_t i = 1; i + 3 < n; ++i) {
-        codegen.Emit("    atomicExch(__log_rec + " + std::to_string(i) + ", static_cast<uint32_t>(" +
-                     cce::GetOperandAsCode(codegen, op->args_[i]) + "));");
+    codegen.Emit("  if (" + fits + ") {");
+    codegen.Emit("    __gm__ uint32_t* __log_marker = __log_payload + __log_off;");
+    codegen.Emit("    __gm__ uint32_t* __log_rec = __log_marker + " + markerWords + ";");
+    codegen.Emit("    uint32_t __log_sum = 0u;");
+    codegen.Emit("    uint32_t __log_word;");
+    const auto emitWord = [&](size_t index, const ir::ExprPtr& arg) {
+        codegen.Emit("    __log_word = static_cast<uint32_t>(" + cce::GetOperandAsCode(codegen, arg) + ");");
+        codegen.Emit("    atomicExch(__log_rec + " + std::to_string(index) + ", __log_word);");
+        codegen.Emit("    __log_sum += __log_word;");
+    };
+    for (size_t i = 0; i + 3 < n; ++i) {
+        emitWord(i, op->args_[i]);
     }
-    codegen.Emit("    atomicExch(__log_rec + " + std::to_string(recU32 - 1u) + ", static_cast<uint32_t>(" + spanId +
-                 "));");
-    // Preserve the GM ordering primitive for this execution context.
-    codegen.Emit(codegen.IsInSimtContext() ? "    __threadfence();" : "    dsb(DSB_DDR);");
+    emitWord(bodyWords - 1U, op->args_[n - 1]);
+    codegen.Emit("    atomicExch(__log_marker + 1, " + std::to_string(bodyWords) + "u);");
+    codegen.Emit("    atomicExch(__log_marker + 2, __log_sum);");
+    // Cache-bypassing atomics and a fence make the body visible before the ready word.
+    codegen.Emit("    " + fence);
+    codegen.Emit("    atomicExch(__log_marker, __log_off + 1u);");
+    codegen.Emit("    " + fence);
+
+    // Each writer helps advance the frontier and stops at the first unpublished reservation.
+    const auto committed = headerPointer(Header::CommittedWords);
+    codegen.Emit("    uint32_t __log_front = atomicCAS(" + committed + ", 0u, 0u);");
+    codegen.Emit("    while (__log_front <= __log_cap && " + markerWords + " <= __log_cap - __log_front) {");
+    codegen.Emit("      __gm__ uint32_t* __log_next = __log_payload + __log_front;");
+    codegen.Emit("      if (atomicCAS(__log_next, 0u, 0u) != __log_front + 1u) break;");
+    codegen.Emit("      const uint32_t __log_len = atomicCAS(__log_next + 1, 0u, 0u);");
+    codegen.Emit("      if (__log_len < 2u || __log_len > __log_cap - __log_front - " + markerWords + ") break;");
+    codegen.Emit("      const uint32_t __log_end = __log_front + " + markerWords + " + __log_len;");
+    codegen.Emit("      const uint32_t __log_prev = atomicCAS(" + committed + ", __log_front, __log_end);");
+    codegen.Emit("      if (__log_prev == __log_front) {");
+    codegen.Emit("        atomicAdd(" + headerPointer(Header::CommittedRecords) + ", 1u);");
+    codegen.Emit("        __log_front = __log_end;");
+    codegen.Emit("      } else {");
+    codegen.Emit("        __log_front = __log_prev;");
+    codegen.Emit("      }");
+    codegen.Emit("    }");
+    codegen.Emit("  } else {");
+    codegen.Emit("    atomicAdd(" + headerPointer(Header::DroppedRecords) + ", 1u);");
+    codegen.Emit("    atomicExch(" + headerPointer(Header::State) + ", " +
+                 std::to_string(ir::kSanitizerRegionOverflow) + "u);");
     codegen.Emit("  }");
+    codegen.Emit("  " + fence);
     codegen.Emit("}");
     return "";
 }

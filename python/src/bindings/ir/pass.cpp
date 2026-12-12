@@ -165,6 +165,18 @@ void BindPasses(py::module_& m)
         .value("SyncAccess", SanitizerDetection::SyncAccess, "sync_src/sync_dst alternation");
 
     m.attr("SANITIZER_RECORD_MAGIC") = kSanitizerRecordMagic;
+    m.attr("SANITIZER_REGION_MAGIC") = kSanitizerRegionMagic;
+    m.attr("SANITIZER_REGION_HEADER_WORDS") = kSanitizerRegionHeaderWords;
+    m.attr("SANITIZER_COMMIT_MARKER_WORDS") = kSanitizerCommitMarkerWords;
+    m.attr("SANITIZER_REGION_OVERFLOW") = kSanitizerRegionOverflow;
+    m.attr("SANITIZER_HEADER_MAGIC") = static_cast<uint32_t>(SanitizerRegionHeaderField::Magic);
+    m.attr("SANITIZER_HEADER_CAPACITY_WORDS") = static_cast<uint32_t>(SanitizerRegionHeaderField::CapacityWords);
+    m.attr("SANITIZER_HEADER_ATTEMPTED_RECORDS") = static_cast<uint32_t>(SanitizerRegionHeaderField::AttemptedRecords);
+    m.attr("SANITIZER_HEADER_COMMITTED_RECORDS") = static_cast<uint32_t>(SanitizerRegionHeaderField::CommittedRecords);
+    m.attr("SANITIZER_HEADER_COMMITTED_WORDS") = static_cast<uint32_t>(SanitizerRegionHeaderField::CommittedWords);
+    m.attr("SANITIZER_HEADER_DROPPED_RECORDS") = static_cast<uint32_t>(SanitizerRegionHeaderField::DroppedRecords);
+    m.attr("SANITIZER_HEADER_STATE") = static_cast<uint32_t>(SanitizerRegionHeaderField::State);
+    m.attr("SANITIZER_HEADER_RESERVED_WORDS") = static_cast<uint32_t>(SanitizerRegionHeaderField::ReservedWords);
 
     m.def(
         "sanitizer_record_layouts",

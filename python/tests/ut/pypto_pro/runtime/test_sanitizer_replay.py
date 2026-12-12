@@ -11,8 +11,10 @@
 
 """CPU replay regressions do not require an NPU or a SoC marker."""
 
+from importlib.util import module_from_spec, spec_from_file_location
 import struct
 
+from pypto_pro._errors import RuntimeFailure
 import pypto_pro.runtime.sanitizer_replay as replay_module
 from pypto_pro.runtime.sanitizer_replay import (
     Detection,
@@ -35,7 +37,26 @@ from pypto_pro.runtime.sanitizer_replay import (
 )
 import pytest
 
+from pypto.pypto_impl import ir
+
 _CTX = ReplayContext("ut.py")
+
+
+def test_replay_error_exposes_sanitizer_findings_alias():
+    from pypto_pro.runtime.sanitizer_replay import SanitizerReplayError
+
+    error = SanitizerReplayError([])
+    assert error.findings == error.sanitizer_findings == []
+
+
+@pytest.mark.parametrize("name", ["SANITIZER_REGION_HEADER_WORDS", "SANITIZER_HEADER_RESERVED_WORDS"])
+def test_missing_native_trace_symbol_explains_version_mismatch(monkeypatch, name):
+    monkeypatch.delattr(ir, name)
+    spec = spec_from_file_location("_sanitizer_replay_compat", replay_module.__file__)
+    module = module_from_spec(spec)
+    with pytest.raises(RuntimeFailure, match="matching PyPTO Python and native builds") as err:
+        spec.loader.exec_module(module)
+    assert name in str(err.value.__cause__)
 
 
 def test_phase_insert_final_read_records():
@@ -560,7 +581,7 @@ def test_phase_identity_wire_round_trip(tmp_path):
     decoded = replay_module.decode_regions([struct.pack("<I", 0), chunk])
     assert decoded == [_acc_record(acc_src_valid_cols=32, region=1)]
     path = tmp_path / "same_tile.bin"
-    replay_module.build_report_file([chunk], str(path))
+    path.write_bytes(struct.pack("<II", 1, len(chunk)) + chunk)  # Archived counter-prefixed report.
     findings = replay_module.scan_report_file(str(path), "ut.py")
     assert len(findings) == 1
     assert findings[0].kind == "PHASE_MISMATCH"
