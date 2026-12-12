@@ -88,11 +88,11 @@ def test_dist_ir():
                dst64: pl.Tensor[[1, 8], pl.DT_INT64], fetch: pl.Tensor[[1], pl.DT_INT64],
                sig: pl.Tensor[[16], pl.DT_INT64], workspace: pl.Ptr[pl.DT_INT32]):
         with pl.section_vector():
-            # barrier: defaults, knob spelling, positional/keyword/None/zero timeouts.
+            # barrier: defaults, flush_store spelling, positional/keyword/None/zero timeouts.
             pld.barrier(win)
-            pld.barrier(win, sync_local=False, flush_store=False)
+            pld.barrier(win, flush_store=False)
             pld.barrier(win, 1000)
-            pld.barrier(win, timeout=2000, sync_local=False, flush_store=True)
+            pld.barrier(win, timeout=2000, flush_store=True)
             pld.barrier(win, timeout=None)
             pld.barrier(win, timeout=0)
 
@@ -189,6 +189,12 @@ def barrier_timeout_not_const(win: pld.Window, i: pl.Tensor[[1], pl.DT_INT64]):
 def barrier_timeout_negative(win: pld.Window):
     with pl.section_vector():
         pld.barrier(win, timeout=-1)
+
+
+@pl.jit(arch="3510", auto_mutex=False)
+def barrier_sync_local_removed(win: pld.Window):
+    with pl.section_vector():
+        pld.barrier(win, sync_local=False)
 
 
 @pl.jit(arch="3510", auto_mutex=False)
@@ -484,6 +490,8 @@ def test_dist_parse_errors():
     cases = [
         ("barrier-timeout-not-const", barrier_timeout_not_const, InvalidType, "compile-time"),
         ("barrier-timeout-negative", barrier_timeout_negative, InvalidVal, "no wait"),
+        ("barrier-sync-local-removed", barrier_sync_local_removed, InvalidArgument,
+         "unexpected keyword argument 'sync_local'"),
         ("remote-ptr-non-region", remote_ptr_non_region, InvalidType, "must be a kernel tensor parameter"),
         ("read-remote-dst", channel_read_remote_dst, InvalidType, "must be a kernel GM tensor"),
         ("read-strided-dst", channel_read_strided_dst, InvalidShape,

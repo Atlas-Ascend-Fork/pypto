@@ -177,7 +177,7 @@ __aicore__ inline void _dist_pointer_codegen_kernel_impl_vector(__gm__ uint8_t* 
     ch_0.Drain<INT64_MAX>(_expr_tmp_53_0);
     auto _expr_tmp_54_0 = ch_0.CqPi();
     bch_0.Drain<INT64_MAX>(_expr_tmp_54_0);
-    pypto::dist::BarrierSync<INT64_MAX, true, true>(reinterpret_cast<__gm__ pypto::dist::Window*>(win_0_ptr));
+    pypto::dist::BarrierSync<INT64_MAX, true>(reinterpret_cast<__gm__ pypto::dist::Window*>(win_0_ptr));
     int64_t _tuple_anchor_55_0[] = {static_cast<int64_t>(0), static_cast<int64_t>(0)};
     out_0.SetShape<pto::GlobalTensorDim::DIM_3, pto::GlobalTensorDim::DIM_4>(static_cast<int64_t>(t_0.tile.GetValidRow()), static_cast<int64_t>(t_0.tile.GetValidCol()));
     TASSIGN(out_0, out_0_ptr + (0 * (16) + 0));

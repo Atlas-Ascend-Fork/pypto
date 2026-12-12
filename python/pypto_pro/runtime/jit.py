@@ -1491,8 +1491,9 @@ _EARLY_START_CALL_TOKENS = (
 )
 
 # Global core synchronization emitted by system.sync_all (see backend_cce_ops.cpp):
-# MIX/AIV use AscendC::SyncAll, AIC-only keeps the PTO SYNCALL spelling.
-_GLOBAL_SYNC_TOKENS = ("AscendC::SyncAll", "SYNCALL<")
+# MIX/AIV use AscendC::SyncAll, AIC-only keeps the PTO SYNCALL spelling. dist.barrier
+# calls AscendC::SyncAll from pypto_distribute.h, so match its emitted call too.
+_GLOBAL_SYNC_TOKENS = ("AscendC::SyncAll", "SYNCALL<", "BarrierSync<")
 
 
 def _uses_global_sync(content: str) -> bool:

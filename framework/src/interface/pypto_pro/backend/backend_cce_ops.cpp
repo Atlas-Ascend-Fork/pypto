@@ -1778,7 +1778,7 @@ static std::string MakeDistBarrierCodegenCCE(const ir::CallPtr& op, codegen::Cod
     PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() == 1)
         << "dist.barrier requires 1 argument, but got " << op->args_.size();
     PRO_CODEGEN_CHECK(ExternalError::INVALID_OPERATION, codegen.GetTarget() == ir::SectionKind::Vector)
-        << "dist.barrier requires the Vector target (the barrier helper launches a SIMT VF)";
+        << "dist.barrier requires the Vector target (the barrier helper runs on the AIVs)";
 
     auto windowVar = ir::As<ir::Var>(op->args_[0]);
     PRO_CODEGEN_INTERNAL_CHECK(npu::tile_fwk::InternalError::CODEGEN_INNER_ERROR, windowVar)
@@ -1788,13 +1788,12 @@ static std::string MakeDistBarrierCodegenCCE(const ir::CallPtr& op, codegen::Cod
         << "dist.barrier requires window to have WindowType";
 
     const int64_t timeoutCycles = op->HasKwarg("timeout_cycles") ? op->GetKwarg<int>("timeout_cycles") : -1;
-    const bool syncLocal = !op->HasKwarg("sync_local") || op->GetKwarg<bool>("sync_local");
     const bool flushStore = !op->HasKwarg("flush_store") || op->GetKwarg<bool>("flush_store");
 
     const std::string windowPtr = codegen.GetPointer(codegen.GetVarName(windowVar));
     codegen.Emit("pypto::dist::BarrierSync<" + DistTimeoutLiteral(timeoutCycles) + ", " +
-                 (syncLocal ? "true" : "false") + ", " + (flushStore ? "true" : "false") +
-                 ">(reinterpret_cast<__gm__ pypto::dist::Window*>(" + windowPtr + "));");
+                 (flushStore ? "true" : "false") + ">(reinterpret_cast<__gm__ pypto::dist::Window*>(" + windowPtr +
+                 "));");
     return "";
 }
 

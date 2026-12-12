@@ -74,7 +74,7 @@ TypePtr DeduceBarrierType(const std::vector<ExprPtr>& args, const std::vector<st
             timeoutCycles = AnyCastFromIR<int>(value, name);
             continue;
         }
-        if (name == "sync_local" || name == "flush_store") {
+        if (name == "flush_store") {
             // Static instruction attributes lowered to codegen template parameters.
             PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, value.type() == typeid(bool))
                 << "dist.barrier '" << name << "' must be a compile-time constant bool";

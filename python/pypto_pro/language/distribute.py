@@ -480,24 +480,21 @@ def barrier(
     win: Window,
     timeout: int | None = None,
     *,
-    sync_local: bool = True,
     flush_store: bool = True,
 ) -> None:
     """All-rank, all-AIV software barrier over ``win``'s group (device-only).
 
-    Every rank must launch a kernel that reaches the barrier and every AIV must execute
-    it (SPMD). Returns after the barrier completes on all ranks. The barrier does **not**
-    drain the write engine — ``ch.drain()`` first for engine writes that must be visible
-    to peers.
+    Every rank must launch a kernel that reaches the barrier and every AIV of the launch
+    must execute it (SPMD): the AIVs share the cross-rank arrival signals (one sender
+    per peer) and the leader AIV waits for all ranks. Returns after the barrier completes
+    on all ranks. The barrier does **not** drain the write engine — ``ch.drain()`` first
+    for engine writes that must be visible to peers.
 
     Args:
         win: the window (carries the group and the barrier region).
         timeout: compile-time device-cycle bound in [0, 2^31-1]; expiry traps the AIV.
             ``None`` waits forever; ``0`` does not wait (traps immediately unless the
             wait is already satisfied).
-        sync_local: include the local AIV-core exchange (default ``True``) — between
-            this rank's AIV cores only, never between ranks. ``False`` leaves the
-            arrival exchange to the leader AIV alone (single-AIV launches).
         flush_store: flush this AIV's outstanding MTE3 stores before the arrival
             exchange (default ``True``). The flush uses hardcoded event id 0 — do not
             keep MTE3->V event 0 in flight across the call. ``False`` skips the flush.

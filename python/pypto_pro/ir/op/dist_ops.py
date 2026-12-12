@@ -52,11 +52,10 @@ def barrier(
     window: Expr,
     timeout: int | None = None,
     *,
-    sync_local: bool = True,
     flush_store: bool = True,
     span: Span | None = None,
 ) -> Call:
-    """``pld.barrier(win[, timeout][, sync_local][, flush_store])`` -> dist.barrier.
+    """``pld.barrier(win[, timeout][, flush_store])`` -> dist.barrier.
 
     Semantics are documented on :func:`pypto_pro.language.distribute.barrier`.
     """
@@ -65,7 +64,6 @@ def barrier(
         "dist.barrier", [window],
         {
             "timeout_cycles": _timeout_value(timeout, "pld.barrier"),
-            "sync_local": sync_local,
             "flush_store": flush_store,
         },
         actual_span,
@@ -73,7 +71,7 @@ def barrier(
 
 
 @op_impl("dist.barrier")
-def _build_barrier(self, window, timeout=None, *, sync_local=None, flush_store=None, span: Span | None = None):
+def _build_barrier(self, window, timeout=None, *, flush_store=None, span: Span | None = None):
     timeout = _none_value(timeout)
     timeout_cycles = None
     if timeout is not None:
@@ -86,13 +84,11 @@ def _build_barrier(self, window, timeout=None, *, sync_local=None, flush_store=N
             )
             raise
     flags = {}
-    for name, value in (("sync_local", sync_local), ("flush_store", flush_store)):
-        if value is None:
-            continue
+    if flush_store is not None:
         try:
-            flags[name] = require_const_bool(value, subject=name)
+            flags["flush_store"] = require_const_bool(flush_store, subject="flush_store")
         except InvalidType as error:
-            error.hint = f"{name} is a compile-time flag; pass a True/False literal or a variable bound to one."
+            error.hint = "flush_store is a compile-time flag; pass a True/False literal or a variable bound to one."
             raise
     return barrier(window, timeout_cycles, span=span, **flags)
 

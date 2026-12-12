@@ -132,7 +132,7 @@ def barrier_kernel(win: pld.Window, out: pl.Tensor[[3], pl.DT_INT64]):
         pld.barrier(win)
         if pl.get_block_idx() == 0:
             out[1] = 2
-        pld.barrier(win, sync_local=False, flush_store=False)  # knob path: leader-only exchange, no store flush
+        pld.barrier(win, flush_store=False)  # no store flush before the arrivals
         if pl.get_block_idx() == 0:
             out[2] = 3
 
@@ -162,6 +162,69 @@ def barrier_worker(rank, nrank):
 def test_window_barrier(world_size: int = 4):
     nprocs = min(world_size, torch.npu.device_count())
     torch.multiprocessing.spawn(barrier_worker, args=(nprocs,), nprocs=nprocs)
+
+
+_BARRIER_ROUNDS = 16
+
+
+@pl.jit
+def barrier_rounds_kernel(
+    win: pld.Window,
+    counter: pl.Tensor[[8], pl.DT_INT32],  # 32B minimum region; only element 0 is used
+    out: pl.Tensor[[_BARRIER_ROUNDS], pl.DT_INT32],
+):
+    with pl.section_vector():
+        nrank = win.nrank()
+        num_aivs = pl.get_block_num()
+
+        for r in pl.range(_BARRIER_ROUNDS):
+            pld.barrier(win)
+            for peer in pl.range(nrank):
+                remote = pld.remote_tensor(win, counter, peer)
+                pl.atomic_add(remote, 0, 1)
+
+            pld.barrier(win)
+            if pl.get_block_idx() == 0:
+                actual = pl.atomic_load(counter, 0)
+                expected = (r + 1) * nrank * num_aivs
+                out[r] = actual - expected
+
+
+def barrier_rounds_worker(rank, nrank, block_dim=None):
+    torch.npu.set_device(rank)
+    group = init_dist(rank, nrank)
+    counter = torch.zeros(8, dtype=torch.int32, device='npu')
+    # UB_MEM only: the barrier atomics need a direct peer mapping, not a URMA jetty.
+    win = pld.create_window(group, memories=[(counter, pld.Protocol.UB_MEM)])
+    out = torch.full((_BARRIER_ROUNDS,), -1, dtype=torch.int32).npu()
+
+    if block_dim is None:
+        barrier_rounds_kernel(win, counter, out)
+    else:
+        barrier_rounds_kernel[None, block_dim](win, counter, out)
+    torch.npu.synchronize()
+
+    got = out.cpu()
+    bad = torch.nonzero(got != 0, as_tuple=False).view(-1).tolist()
+    assert not bad, f"[rank {rank}] barrier arrival deltas not zero at rounds {bad}: {got.tolist()}"
+    print(f"[rank {rank}] barrier rounds ok ({_BARRIER_ROUNDS} rounds x {nrank} ranks)", flush=True)
+
+    win.close()
+    dist.destroy_process_group()
+
+
+@pytest.mark.skip(reason="distributed python case")
+@pytest.mark.world_size(4)
+def test_window_barrier_rounds(world_size: int = 4):
+    nprocs = min(world_size, torch.npu.device_count())
+    torch.multiprocessing.spawn(barrier_rounds_worker, args=(nprocs,), nprocs=nprocs)
+
+
+@pytest.mark.skip(reason="distributed python case")
+@pytest.mark.world_size(4)
+def test_window_barrier_rounds_single_aiv(world_size: int = 4):
+    nprocs = min(world_size, torch.npu.device_count())
+    torch.multiprocessing.spawn(barrier_rounds_worker, args=(nprocs, 1), nprocs=nprocs)
 
 
 _SHIFT_N = 1024
@@ -2215,6 +2278,8 @@ if __name__ == '__main__':
     test_window_probe()
     test_create_window_layer()
     test_window_barrier()
+    test_window_barrier_rounds()
+    test_window_barrier_rounds_single_aiv()
     test_local_roundtrip()
     test_shift_load_right()
     test_shift_load_left()

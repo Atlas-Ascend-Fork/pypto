@@ -1,10 +1,10 @@
 function kernel incast( %win_0, tensor<1 x 8, int32_t, tensor_view<-2, ND, %buf_ptr>> %buf_0, tensor<8 x 16, bfloat16_t, tensor_view<-2, ND, %wide_ptr>> %wide_0, tensor<1 x 8, bfloat16_t, tensor_view<-2, ND, %acc_ptr>> %acc_0, tensor<1 x 8, int64_t, tensor_view<-2, ND, %dst64_ptr>> %dst64_0, tensor<1, int64_t, tensor_view<-2, ND, %fetch_ptr>> %fetch_0, tensor<16, int64_t, tensor_view<-2, ND, %sig_ptr>> %sig_0, ptr<int32_t> %workspace_0) outcast() #entry(false) #type(pro) {
-    dist.barrier(%win_0, timeout_cycles=-1, sync_local=true, flush_store=true);
-    dist.barrier(%win_0, timeout_cycles=-1, sync_local=false, flush_store=false);
-    dist.barrier(%win_0, timeout_cycles=1000, sync_local=true, flush_store=true);
-    dist.barrier(%win_0, timeout_cycles=2000, sync_local=false, flush_store=true);
-    dist.barrier(%win_0, timeout_cycles=-1, sync_local=true, flush_store=true);
-    dist.barrier(%win_0, timeout_cycles=0, sync_local=true, flush_store=true);
+    dist.barrier(%win_0, timeout_cycles=-1, flush_store=true);
+    dist.barrier(%win_0, timeout_cycles=-1, flush_store=false);
+    dist.barrier(%win_0, timeout_cycles=1000, flush_store=true);
+    dist.barrier(%win_0, timeout_cycles=2000, flush_store=true);
+    dist.barrier(%win_0, timeout_cycles=-1, flush_store=true);
+    dist.barrier(%win_0, timeout_cycles=0, flush_store=true);
     tuple<int64_t, int64_t> %_tuple_anchor_0_0 = tuple(1, 8);
     mutex_tile<tile<1 x 8, int32_t, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 0> %tile_0 = block.make_mutex_tile(tuple(1, 8), tuple(), tuple(), dtype=int32_t, target_memory=Vec, compact=1, memref_addr=0, memref_size=32, memref_id=<id>);
     ptr<int32_t> %ptr_0 = dist.remote_ptr(%win_0, ptr.make_ptr(%buf_0), 1);

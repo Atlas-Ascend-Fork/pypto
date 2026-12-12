@@ -9,6 +9,7 @@
  */
 
 #pragma once
+#include <cstddef>
 #include <cstdint>
 #include <type_traits>
 
@@ -89,16 +90,6 @@ __aicore__ inline __gm__ uint8_t* RemoteControlPtr(__gm__ Window* win, int32_t p
     return RemotePtr(win, localBase, peer);
 }
 
-__simt_vf__ __launch_bounds__(kNumMaxRanks) inline void BarrierSignal(__gm__ Window* win, int64_t slot_off,
-                                                                      int32_t delta)
-{
-    int32_t peer = static_cast<int32_t>(threadIdx.x);
-    if (peer < win->nrank) {
-        __gm__ RegionEntry* entry = reinterpret_cast<__gm__ RegionEntry*>(win->region_table) + kControlRegion;
-        atomicAdd(reinterpret_cast<__gm__ int32_t*>(entry->remote_ptrs[peer] + slot_off), delta);
-    }
-}
-
 __aicore__ inline void CpuRelax()
 {
     constexpr int32_t kRelaxNopCount = 300;
@@ -151,7 +142,7 @@ __aicore__ inline void StoreDev(__gm__ T* addr, T value)
     st_dev(value, addr, 0);
 }
 
-template <int64_t kTimeoutCycles, bool kSyncLocal = true, bool kFlushStore = true>
+template <int64_t kTimeoutCycles, bool kFlushStore = true>
 __aicore__ inline void BarrierSync(__gm__ Window* win)
 {
     if constexpr (kFlushStore) {
@@ -163,26 +154,44 @@ __aicore__ inline void BarrierSync(__gm__ Window* win)
         wait_flag(PIPE_MTE3, PIPE_V, 0);
     }
 
-    if constexpr (kSyncLocal) {
-        // Local AIV-core exchange only — never between ranks; the cross-rank ordering
-        // comes solely from the software signal exchange in the leader section below.
-        AscendC::SyncAll();
+#if defined(__PYPTO_SK_BLOCK__)
+    // A fused sub-kernel's raw grid is the container's; use the seeded sub-kernel
+    // values so the peer stride covers exactly this launch's AIVs.
+    int32_t aiv_idx = static_cast<int32_t>(__pypto_block_idx_value());
+    int32_t num_aivs = static_cast<int32_t>(__pypto_block_num_value() * __pypto_subblock_num_value());
+#else
+    int32_t aiv_idx = get_block_idx() * get_subblockdim() + get_subblockid();
+    int32_t num_aivs = static_cast<int32_t>(get_block_num() * get_subblockdim());
+#endif
+
+    int32_t nrank = win->nrank;
+    __gm__ Barrier* bar = reinterpret_cast<__gm__ Barrier*>(RemoteControlPtr(win, win->rank));
+    __gm__ uint64_t* counter = reinterpret_cast<__gm__ uint64_t*>(&bar->barrier_counter);
+
+    uint64_t epoch = LoadDev(counter);
+    int32_t slot = epoch & 1U;
+    int32_t delta = (epoch & 2U) != 0U ? -1 : 1;
+    int32_t target = (epoch & 2U) != 0U ? 0 : nrank;
+    int64_t slot_off = offsetof(Barrier, barrier_signals) + slot * sizeof(int32_t);
+
+    AscendC::SyncAll();
+
+    if (aiv_idx == 0) {
+        StoreDev(counter, epoch + 1U);
+        // st_dev is a posted write; publish the epoch before the arrival sends so
+        // every AIV observes it when it reads the counter on the next round.
+        dsb(DSB_DDR);
     }
 
-    if (get_block_idx() * get_subblockdim() + get_subblockid() == 0) {
-        __gm__ Barrier* bar = reinterpret_cast<__gm__ Barrier*>(RemoteControlPtr(win, win->rank));
-        __gm__ uint64_t* counter = reinterpret_cast<__gm__ uint64_t*>(&bar->barrier_counter);
-        const int64_t cnt = static_cast<int64_t>(LoadDev(counter));
-        int32_t phase = static_cast<int32_t>(cnt & 1);
-        int32_t sign = static_cast<int32_t>((cnt >> 1) & 1);
-        int32_t delta = sign ? -1 : 1;
-        int32_t target = sign ? 0 : win->nrank;
-        StoreDev(counter, static_cast<uint64_t>(cnt + 1));
+    __gm__ RegionEntry* entry = reinterpret_cast<__gm__ RegionEntry*>(win->region_table) + kControlRegion;
+    for (int32_t peer = aiv_idx; peer < nrank; peer += num_aivs) {
+        auto* remote_signal = reinterpret_cast<__gm__ int32_t*>(entry->remote_ptrs[peer] + slot_off);
+        atomicAdd(remote_signal, delta);
+    }
 
-        __gm__ uint32_t* sig_addr = reinterpret_cast<__gm__ uint32_t*>(&bar->barrier_signals[phase]);
-        const int64_t slot_off = reinterpret_cast<int64_t>(sig_addr) - reinterpret_cast<int64_t>(bar);
-        cce::async_invoke<BarrierSignal>(cce::dim3{kNumMaxRanks, 1, 1}, win, slot_off, delta);
-
+    if (aiv_idx == 0) {
+        // The leader waits for every rank's arrival in this rank's own signal slot.
+        __gm__ int32_t* sig_addr = reinterpret_cast<__gm__ int32_t*>(&bar->barrier_signals[slot]);
         const int64_t t0 = get_sys_cnt();
         while (true) {
             int32_t sig = static_cast<int32_t>(LoadDev(sig_addr));
@@ -190,16 +199,14 @@ __aicore__ inline void BarrierSync(__gm__ Window* win)
                 break;
             }
             if (get_sys_cnt() - t0 >= kTimeoutCycles) {
-                pypto_panic("dist.barrier timeout: nrank %d, Signal %d, target %d, phase %d, counter %lld\n",
-                            win->nrank, sig, target, phase, static_cast<long long>(cnt));
+                pypto_panic("dist.barrier timeout: nrank %d, signal %d, target %d, epoch %lld\n", nrank, sig, target,
+                            static_cast<long long>(epoch));
             }
             CpuRelax();
         }
     }
 
-    if constexpr (kSyncLocal) {
-        AscendC::SyncAll();
-    }
+    AscendC::SyncAll();
 }
 
 #if defined(PYPTO_DIST_HAVE_ASCCOMM_WQ)
