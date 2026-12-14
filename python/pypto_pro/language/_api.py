@@ -717,21 +717,53 @@ def cast(
 
 @_api_decl
 def add_relu_cast(
-    out: Tile, lhs: Tile, rhs: Tile, *, target_type: DType, mode: RoundMode = RoundMode.CAST_ROUND
+    out: Tile,
+    lhs: Tile,
+    rhs: Tile,
+    *,
+    target_type: DType,
+    mode: RoundMode = RoundMode.CAST_ROUND,
+    satmode: Optional[SaturateMode] = None,
 ) -> None:
-    """Fused add + ReLU + cast: ``out = cast(relu(lhs + rhs), target_type)``"""
+    """Fused add + ReLU + cast: ``out = cast(relu(lhs + rhs), target_type)``
+
+    ``satmode`` controls the final conversion only and follows the same contract as
+    :func:`cast`: omitted keeps the underlying TCVT path's default saturation.
+    """
 
 
 @_api_decl
 def sub_relu_cast(
-    out: Tile, lhs: Tile, rhs: Tile, *, target_type: DType, mode: RoundMode = RoundMode.CAST_ROUND
+    out: Tile,
+    lhs: Tile,
+    rhs: Tile,
+    *,
+    target_type: DType,
+    mode: RoundMode = RoundMode.CAST_ROUND,
+    satmode: Optional[SaturateMode] = None,
 ) -> None:
-    """Fused sub + ReLU + cast: ``out = cast(relu(lhs - rhs), target_type)``"""
+    """Fused sub + ReLU + cast: ``out = cast(relu(lhs - rhs), target_type)``
+
+    ``satmode`` controls the final conversion only and follows the same contract as
+    :func:`cast`: omitted keeps the underlying TCVT path's default saturation.
+    """
 
 
 @_api_decl
-def mul_cast(out: Tile, lhs: Tile, rhs: Tile, *, target_type: DType, mode: RoundMode = RoundMode.CAST_ROUND) -> None:
-    """Fused mul + cast: ``out = cast(lhs * rhs, target_type)``"""
+def mul_cast(
+    out: Tile,
+    lhs: Tile,
+    rhs: Tile,
+    *,
+    target_type: DType,
+    mode: RoundMode = RoundMode.CAST_ROUND,
+    satmode: Optional[SaturateMode] = None,
+) -> None:
+    """Fused mul + cast: ``out = cast(lhs * rhs, target_type)``
+
+    ``satmode`` controls the final conversion only and follows the same contract as
+    :func:`cast`: omitted keeps the underlying TCVT path's default saturation.
+    """
 
 
 # --- B5. Compare / select ---

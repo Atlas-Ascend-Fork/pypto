@@ -508,6 +508,23 @@ TEST(BackendCCEBlockOutOps, BinaryReluCast)
     auto code2 = RunCodegen("block.sub_relu_cast", call2);
     EXPECT_CONTAINS(code2, "TSUB(lhs.tile, lhs.tile, rhs.tile);");
     EXPECT_CONTAINS(code2, "RoundMode::CAST_ROUND");
+
+    // An explicit satmode extends the final TCVT to its 4-argument form.
+    auto call3 = MakeCallWithKwargs("block.add_relu_cast",
+                                    {MakeVar("dst", tile), MakeVar("lhs", tile), MakeVar("rhs", tile)},
+                                    {{"mode", 1}, {"satmode", 1}});
+    auto code3 = RunCodegen("block.add_relu_cast", call3);
+    EXPECT_CONTAINS(code3, "TRELU(lhs.tile, lhs.tile);");
+    EXPECT_CONTAINS(code3, "TCVT(dst.tile, lhs.tile, RoundMode::CAST_RINT, SaturationMode::ON);");
+
+    auto call4 = MakeCallWithKwargs("block.sub_relu_cast",
+                                    {MakeVar("dst", tile), MakeVar("lhs", tile), MakeVar("rhs", tile)},
+                                    {{"mode", 2}, {"satmode", 0}});
+    auto code4 = RunCodegen("block.sub_relu_cast", call4);
+    EXPECT_CONTAINS(code4, "TCVT(dst.tile, lhs.tile, RoundMode::CAST_ROUND, SaturationMode::OFF);");
+
+    // Without satmode the 3-argument TCVT keeps pto-isa's per-path default saturation.
+    EXPECT_CONTAINS(code2, "TCVT(dst.tile, lhs.tile, RoundMode::CAST_ROUND);");
 }
 
 TEST(BackendCCEBlockOutOps, BinaryCast)
@@ -518,6 +535,17 @@ TEST(BackendCCEBlockOutOps, BinaryCast)
     auto code = RunCodegen("block.mul_cast", call);
     EXPECT_CONTAINS(code, "TMUL(lhs.tile, lhs.tile, rhs.tile);");
     EXPECT_CONTAINS(code, "TCVT(dst.tile, lhs.tile, RoundMode::CAST_NONE);");
+
+    auto call2 = MakeCallWithKwargs("block.mul_cast",
+                                    {MakeVar("dst", tile), MakeVar("lhs", tile), MakeVar("rhs", tile)},
+                                    {{"mode", 0}, {"satmode", 1}});
+    auto code2 = RunCodegen("block.mul_cast", call2);
+    EXPECT_CONTAINS(code2, "TCVT(dst.tile, lhs.tile, RoundMode::CAST_NONE, SaturationMode::ON);");
+
+    auto callBadSat = MakeCallWithKwargs("block.mul_cast",
+                                         {MakeVar("dst", tile), MakeVar("lhs", tile), MakeVar("rhs", tile)},
+                                         {{"mode", 0}, {"satmode", 2}});
+    EXPECT_THROW(RunCodegen("block.mul_cast", callBadSat), ir::ValueError);
 }
 
 TEST(BackendCCEBlockOutOps, FusedOps)

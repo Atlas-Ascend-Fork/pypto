@@ -3914,6 +3914,132 @@ def test_cast_satmode_on_is_forwarded_for_int_widening():
     call = _find_call(main_fn, "block.cast")
     assert int(call.kwargs["satmode"]) == int(pl.SaturateMode.ON)
 
+
+def test_add_relu_cast_without_satmode_keeps_path_default():
+    """Omitting satmode leaves the kwarg out, so codegen keeps the 3-arg TCVT."""
+
+    @pl.jit(auto_mutex=False)
+    def main(a: pl.Tensor[[64, 128], pl.DT_FP32], b: pl.Tensor[[64, 128], pl.DT_FP32],
+             output: pl.Tensor[[64, 128], pl.DT_INT32]):
+        lhs_type = pl.TileType(shape=[64, 128], dtype=pl.DT_FP32, target_memory=pl.MemorySpace.Vec)
+        lhs = pl.make_tile(lhs_type, addr=0x0000)
+        rhs = pl.make_tile(lhs_type, addr=0x2000)
+        dst_type = pl.TileType(shape=[64, 128], dtype=pl.DT_INT32, target_memory=pl.MemorySpace.Vec)
+        dst = pl.make_tile(dst_type, addr=0x4000)
+        pl.load(lhs, a, [0, 0])
+        pl.load(rhs, b, [0, 0])
+        pl.add_relu_cast(dst, lhs, rhs, target_type=pl.DT_INT32)
+        _test_result = pl.store(output, dst, [0, 0])
+
+    main_program, _ = main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    call = _find_call(main_program.get_function(main.__name__), "block.add_relu_cast")
+    assert "satmode" not in call.kwargs
+
+
+def test_add_relu_cast_satmode_on_lowers_to_one():
+    """pl.add_relu_cast(satmode=ON) forwards satmode=ON (1) on a narrowing path."""
+
+    @pl.jit(auto_mutex=False)
+    def main(a: pl.Tensor[[64, 128], pl.DT_FP32], b: pl.Tensor[[64, 128], pl.DT_FP32],
+             output: pl.Tensor[[64, 128], pl.DT_INT8]):
+        lhs_type = pl.TileType(shape=[64, 128], dtype=pl.DT_FP32, target_memory=pl.MemorySpace.Vec)
+        lhs = pl.make_tile(lhs_type, addr=0x0000)
+        rhs = pl.make_tile(lhs_type, addr=0x2000)
+        dst_type = pl.TileType(shape=[64, 128], dtype=pl.DT_INT8, target_memory=pl.MemorySpace.Vec)
+        dst = pl.make_tile(dst_type, addr=0x4000)
+        pl.load(lhs, a, [0, 0])
+        pl.load(rhs, b, [0, 0])
+        pl.add_relu_cast(dst, lhs, rhs, target_type=pl.DT_INT8, satmode=pl.SaturateMode.ON)
+        _test_result = pl.store(output, dst, [0, 0])
+
+    main_program, _ = main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    call = _find_call(main_program.get_function(main.__name__), "block.add_relu_cast")
+    assert int(call.kwargs["satmode"]) == int(pl.SaturateMode.ON)
+
+
+def test_sub_relu_cast_satmode_on_lowers_to_one():
+    """pl.sub_relu_cast(satmode=ON) forwards satmode=ON (1) on a narrowing path."""
+
+    @pl.jit(auto_mutex=False)
+    def main(a: pl.Tensor[[64, 128], pl.DT_FP32], b: pl.Tensor[[64, 128], pl.DT_FP32],
+             output: pl.Tensor[[64, 128], pl.DT_INT8]):
+        lhs_type = pl.TileType(shape=[64, 128], dtype=pl.DT_FP32, target_memory=pl.MemorySpace.Vec)
+        lhs = pl.make_tile(lhs_type, addr=0x0000)
+        rhs = pl.make_tile(lhs_type, addr=0x2000)
+        dst_type = pl.TileType(shape=[64, 128], dtype=pl.DT_INT8, target_memory=pl.MemorySpace.Vec)
+        dst = pl.make_tile(dst_type, addr=0x4000)
+        pl.load(lhs, a, [0, 0])
+        pl.load(rhs, b, [0, 0])
+        pl.sub_relu_cast(dst, lhs, rhs, target_type=pl.DT_INT8, satmode=pl.SaturateMode.ON)
+        _test_result = pl.store(output, dst, [0, 0])
+
+    main_program, _ = main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    call = _find_call(main_program.get_function(main.__name__), "block.sub_relu_cast")
+    assert int(call.kwargs["satmode"]) == int(pl.SaturateMode.ON)
+
+
+def test_mul_cast_satmode_on_lowers_to_one():
+    """pl.mul_cast(satmode=ON) forwards satmode=ON (1) on a narrowing path."""
+
+    @pl.jit(auto_mutex=False)
+    def main(a: pl.Tensor[[64, 128], pl.DT_FP32], b: pl.Tensor[[64, 128], pl.DT_FP32],
+             output: pl.Tensor[[64, 128], pl.DT_INT16]):
+        lhs_type = pl.TileType(shape=[64, 128], dtype=pl.DT_FP32, target_memory=pl.MemorySpace.Vec)
+        lhs = pl.make_tile(lhs_type, addr=0x0000)
+        rhs = pl.make_tile(lhs_type, addr=0x2000)
+        dst_type = pl.TileType(shape=[64, 128], dtype=pl.DT_INT16, target_memory=pl.MemorySpace.Vec)
+        dst = pl.make_tile(dst_type, addr=0x4000)
+        pl.load(lhs, a, [0, 0])
+        pl.load(rhs, b, [0, 0])
+        pl.mul_cast(dst, lhs, rhs, target_type=pl.DT_INT16, satmode=pl.SaturateMode.ON)
+        _test_result = pl.store(output, dst, [0, 0])
+
+    main_program, _ = main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    call = _find_call(main_program.get_function(main.__name__), "block.mul_cast")
+    assert int(call.kwargs["satmode"]) == int(pl.SaturateMode.ON)
+
+
+def test_fused_cast_satmode_on_is_forwarded_for_type_extension():
+    """satmode=ON on a type-extension path stays in the IR, the same as pl.cast."""
+
+    @pl.jit(auto_mutex=False)
+    def main(a: pl.Tensor[[64, 128], pl.DT_FP16], b: pl.Tensor[[64, 128], pl.DT_FP16],
+             output: pl.Tensor[[64, 128], pl.DT_FP32]):
+        lhs_type = pl.TileType(shape=[64, 128], dtype=pl.DT_FP16, target_memory=pl.MemorySpace.Vec)
+        lhs = pl.make_tile(lhs_type, addr=0x0000)
+        rhs = pl.make_tile(lhs_type, addr=0x2000)
+        dst_type = pl.TileType(shape=[64, 128], dtype=pl.DT_FP32, target_memory=pl.MemorySpace.Vec)
+        dst = pl.make_tile(dst_type, addr=0x4000)
+        pl.load(lhs, a, [0, 0])
+        pl.load(rhs, b, [0, 0])
+        pl.add_relu_cast(dst, lhs, rhs, target_type=pl.DT_FP32, satmode=pl.SaturateMode.ON)
+        _test_result = pl.store(output, dst, [0, 0])
+
+    main_program, _ = main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    call = _find_call(main_program.get_function(main.__name__), "block.add_relu_cast")
+    assert int(call.kwargs["satmode"]) == int(pl.SaturateMode.ON)
+
+
+def test_mul_cast_satmode_off_forwarded_on_widening_path():
+    """An explicit satmode=OFF is accepted on a widening path and stays in the IR."""
+
+    @pl.jit(auto_mutex=False)
+    def main(a: pl.Tensor[[64, 128], pl.DT_FP16], b: pl.Tensor[[64, 128], pl.DT_FP16],
+             output: pl.Tensor[[64, 128], pl.DT_FP32]):
+        lhs_type = pl.TileType(shape=[64, 128], dtype=pl.DT_FP16, target_memory=pl.MemorySpace.Vec)
+        lhs = pl.make_tile(lhs_type, addr=0x0000)
+        rhs = pl.make_tile(lhs_type, addr=0x2000)
+        dst_type = pl.TileType(shape=[64, 128], dtype=pl.DT_FP32, target_memory=pl.MemorySpace.Vec)
+        dst = pl.make_tile(dst_type, addr=0x4000)
+        pl.load(lhs, a, [0, 0])
+        pl.load(rhs, b, [0, 0])
+        pl.mul_cast(dst, lhs, rhs, target_type=pl.DT_FP32, satmode=pl.SaturateMode.OFF)
+        _test_result = pl.store(output, dst, [0, 0])
+
+    main_program, _ = main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    call = _find_call(main_program.get_function(main.__name__), "block.mul_cast")
+    assert int(call.kwargs["satmode"]) == 0
+
 _COL_ONLY_SUM_DTYPES = (
     ir.DataType.INT8,
     ir.DataType.UINT8,

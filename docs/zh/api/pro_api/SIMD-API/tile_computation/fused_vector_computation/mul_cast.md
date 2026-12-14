@@ -32,6 +32,7 @@ pypto_pro.language.mul_cast(
     *,
     target_type: DType,
     mode: RoundMode=RoundMode.CAST_ROUND,
+    satmode: Optional[SaturateMode] = None,
 ) -> None
 ```
 
@@ -44,6 +45,7 @@ pypto_pro.language.mul_cast(
 | rhs | 输入 | UB、RowMajor Tile；dtype、物理shape、valid_shape和layout须与lhs一致。 |
 | target_type | 输入 | 编译期[pypto_pro.language.DataType](../../basic_data_structures/DataType.md)枚举值，必须等于out.dtype。该参数不会重新分配或改变out的类型；二者不一致属于不支持的用法。 |
 | mode | 输入 | 可选，编译期[pypto_pro.language.RoundMode](../../basic_data_structures/RoundMode.md)枚举值，默认pypto_pro.language.RoundMode.CAST_ROUND。具体转换路径和舍入模式支持情况与[pypto_pro.language.cast](../type_conversion/cast.md)一致。 |
+| satmode | 输入 | 可选，饱和模式枚举类型（`pypto_pro.language.SaturateMode`），必须是编译期可确定的值，仅作用于最后一次数据类型转换。取 `SaturateMode.ON` 时超出目标类型可表示范围的数值被截断到目标类型的最大值或最小值；取 `SaturateMode.OFF` 时关闭饱和，超出目标范围的结果按转换路径溢出。缺省（不传或显式传None）时沿用底层转换指令的路径默认值。支持的路径、默认值和约束与[pypto_pro.language.cast](../type_conversion/cast.md#饱和模式)一致。 |
 
 ### 支持的数据类型转换
 
@@ -61,6 +63,8 @@ pypto_pro.language.mul_cast(
 
 舍入模式按中间类型到目标类型的转换路径解释。整数窄化和无损扩展路径中mode不影响结果；DT_FP32 -> DT_FP16支持CAST_ODD；DT_FP16/DT_FP32 -> DT_HF8固定使用CAST_ROUND。完整规则参见[cast的约束说明](../type_conversion/cast.md#约束说明)。
 
+饱和模式的生效范围与[cast](../type_conversion/cast.md#饱和模式)一致，只作用于从中间类型到target_type的最后一次转换。对可以溢出目标类型的路径，`satmode=ON` 与 `satmode=OFF` 会得到不同结果；对无损扩展、整型转浮点等无法溢出的路径，无需传入 `satmode`。
+
 ## 返回值说明
 
 无返回值。计算结果写入out。
@@ -69,7 +73,7 @@ pypto_pro.language.mul_cast(
 
 - lhs会被覆盖，后续不能再依赖其调用前的值。rhs和out应使用与lhs互不重叠的UB区域；本接口不保证任意地址重叠时的结果。
 - 接口只定义valid_shape有效区域内的结果，不应依赖有效区域外的内容。
-- target_type和mode必须在编译期确定，不能使用运行时Scalar或Tensor动态选择。
+- target_type、mode和satmode必须在编译期确定，不能使用运行时Scalar或Tensor动态选择。
 
 ## 调用示例
 

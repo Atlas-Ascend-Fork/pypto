@@ -712,6 +712,28 @@ TEST_F(BlockOpsOutElemwiseTest, BlockMulCast_ReturnsNone)
     EXPECT_NE(As<NoneType>(call->GetType()), nullptr);
 }
 
+// The fused binary+cast ops carry the same optional satmode attr as block.cast.
+TEST_F(BlockOpsOutElemwiseTest, BlockMulCast_AcceptsSatmode)
+{
+    auto& reg = OpRegistry::GetInstance();
+    auto out = MakeTileVar("out", {16, 32}, DataType::FP16);
+    auto lhs = MakeTileVar("lhs", {16, 32}, DataType::FP32);
+    auto rhs = MakeTileVar("rhs", {16, 32}, DataType::FP32);
+    std::vector<std::pair<std::string, std::any>> kwargs = {{"target_type", DataType::FP16},
+                                                            {"mode", static_cast<int>(RoundMode::CAST_ROUND)},
+                                                            {"satmode", static_cast<int>(SaturateMode::ON)}};
+    auto call = reg.Create("block.add_relu_cast", {out, lhs, rhs}, kwargs, Sp());
+    EXPECT_NE(As<NoneType>(call->GetType()), nullptr);
+    ASSERT_TRUE(call->HasKwarg("satmode"));
+    EXPECT_EQ(call->GetKwarg<int>("satmode"), static_cast<int>(SaturateMode::ON));
+
+    auto sub_call = reg.Create("block.sub_relu_cast", {out, lhs, rhs}, kwargs, Sp());
+    ASSERT_TRUE(sub_call->HasKwarg("satmode"));
+
+    auto mul_call = reg.Create("block.mul_cast", {out, lhs, rhs}, kwargs, Sp());
+    ASSERT_TRUE(mul_call->HasKwarg("satmode"));
+}
+
 // ============================================================================
 // elementwise_ops.cpp: Tile x Scalar binary ops
 // ============================================================================

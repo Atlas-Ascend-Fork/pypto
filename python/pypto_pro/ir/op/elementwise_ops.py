@@ -59,6 +59,7 @@ def _ir_binary_cast(
     *,
     span: Span | None = None,
     mode: RoundMode = RoundMode.CAST_ROUND,
+    satmode: SaturateMode | None = None,
 ) -> Expr:
     # The fused multiply is computed in the source domain: both sources must
     # share one dtype (the out dtype differs by design -- it is target_type).
@@ -71,10 +72,18 @@ def _ir_binary_cast(
             f"{op_name}: out dtype {out_dt} does not match target_type {target_type}; "
             f"declare the out tile with the target dtype"
         )
+    # Omitted satmode keeps the underlying TCVT path's own default saturation, the same
+    # contract as pl.cast: the kwarg is only written when the caller asks for a mode.
+    # The argument checker guarantees a SaturateMode member (ON/OFF) otherwise.
+    if isinstance(getattr(satmode, "type", None), _ir_core.NoneType):
+        satmode = None
+    kwargs = {"target_type": target_type, "mode": mode}
+    if satmode is not None:
+        kwargs["satmode"] = satmode
     return _ir_core.create_op_call(
         f"block.{op_name}",
         [out, lhs, rhs],
-        {"target_type": target_type, "mode": mode},
+        kwargs,
         span or _span(),
     )
 
@@ -536,8 +545,9 @@ def _ir_add_relu_cast(self,
     *,
     span: Span | None = None,
     mode: RoundMode = RoundMode.CAST_ROUND,
+    satmode: SaturateMode | None = None,
 ) -> Expr:
-    return _ir_binary_cast("add_relu_cast", out, lhs, rhs, target_type, span=span, mode=mode)
+    return _ir_binary_cast("add_relu_cast", out, lhs, rhs, target_type, span=span, mode=mode, satmode=satmode)
 
 
 @op_impl("sub_relu_cast")
@@ -549,8 +559,9 @@ def _ir_sub_relu_cast(self,
     *,
     span: Span | None = None,
     mode: RoundMode = RoundMode.CAST_ROUND,
+    satmode: SaturateMode | None = None,
 ) -> Expr:
-    return _ir_binary_cast("sub_relu_cast", out, lhs, rhs, target_type, span=span, mode=mode)
+    return _ir_binary_cast("sub_relu_cast", out, lhs, rhs, target_type, span=span, mode=mode, satmode=satmode)
 
 
 @op_impl("mul_cast")
@@ -562,8 +573,9 @@ def _ir_mul_cast(self,
     *,
     span: Span | None = None,
     mode: RoundMode = RoundMode.CAST_ROUND,
+    satmode: SaturateMode | None = None,
 ) -> Expr:
-    return _ir_binary_cast("mul_cast", out, lhs, rhs, target_type, span=span, mode=mode)
+    return _ir_binary_cast("mul_cast", out, lhs, rhs, target_type, span=span, mode=mode, satmode=satmode)
 
 
 def _ir_cmp(out: Expr, lhs: Expr, rhs: Expr, *, span: Span | None = None, cmp_mode: int | Expr = 0) -> Expr:

@@ -127,43 +127,49 @@ REGISTER_BLOCK_OUT_BINARY_TILE(partmul);
 
 #undef REGISTER_BLOCK_OUT_BINARY_TILE
 
-// block.add_relu_cast: (out, lhs_tile, rhs_tile) -> NoneType; carries target_type and mode attrs.
+// block.add_relu_cast: (out, lhs_tile, rhs_tile) -> NoneType; carries target_type, mode and satmode attrs.
 REGISTER_OP("block.add_relu_cast")
     .set_op_category("BlockOp")
-    .set_description("Block explicit-output add-relu-cast: out = cast(max(0, lhs + rhs), target_dtype, rounding_mode)")
+    .set_description("Block explicit-output add-relu-cast: out = cast(max(0, lhs + rhs), target_dtype, rounding_mode[, "
+                     "saturation_mode])")
     .add_argument("out", "Pre-allocated output tile with target dtype (TileType)")
     .add_argument("lhs", "Left tile (TileType)")
     .add_argument("rhs", "Right tile (TileType)")
     .set_attr<DataType>("target_type")
     .set_attr<int>("mode")
+    .set_attr<int>("satmode")
     .f_deduce_type([]([[maybe_unused]] const std::vector<ExprPtr>& args,
                       [[maybe_unused]] const std::vector<std::pair<std::string, std::any>>& kwargs) {
         return DeduceBlockOutBinaryTile(args, kwargs, "block.add_relu_cast");
     });
 
-// block.sub_relu_cast: (out, lhs_tile, rhs_tile) -> NoneType; carries target_type and mode attrs.
+// block.sub_relu_cast: (out, lhs_tile, rhs_tile) -> NoneType; carries target_type, mode and satmode attrs.
 REGISTER_OP("block.sub_relu_cast")
     .set_op_category("BlockOp")
-    .set_description("Block explicit-output sub-relu-cast: out = cast(max(0, lhs - rhs), target_dtype, rounding_mode)")
+    .set_description("Block explicit-output sub-relu-cast: out = cast(max(0, lhs - rhs), target_dtype, rounding_mode[, "
+                     "saturation_mode])")
     .add_argument("out", "Pre-allocated output tile with target dtype (TileType)")
     .add_argument("lhs", "Left tile (TileType)")
     .add_argument("rhs", "Right tile (TileType)")
     .set_attr<DataType>("target_type")
     .set_attr<int>("mode")
+    .set_attr<int>("satmode")
     .f_deduce_type([]([[maybe_unused]] const std::vector<ExprPtr>& args,
                       [[maybe_unused]] const std::vector<std::pair<std::string, std::any>>& kwargs) {
         return DeduceBlockOutBinaryTile(args, kwargs, "block.sub_relu_cast");
     });
 
-// block.mul_cast: (out, lhs_tile, rhs_tile) -> NoneType; carries target_type and mode attrs.
+// block.mul_cast: (out, lhs_tile, rhs_tile) -> NoneType; carries target_type, mode and satmode attrs.
 REGISTER_OP("block.mul_cast")
     .set_op_category("BlockOp")
-    .set_description("Block explicit-output mul-cast: out = cast(lhs * rhs, target_dtype_dtype, rounding_mode)")
+    .set_description(
+        "Block explicit-output mul-cast: out = cast(lhs * rhs, target_dtype_dtype, rounding_mode[, saturation_mode])")
     .add_argument("out", "Pre-allocated output tile with target dtype (TileType)")
     .add_argument("lhs", "Left tile (TileType)")
     .add_argument("rhs", "Right tile (TileType)")
     .set_attr<DataType>("target_type")
     .set_attr<int>("mode")
+    .set_attr<int>("satmode")
     .f_deduce_type([]([[maybe_unused]] const std::vector<ExprPtr>& args,
                       [[maybe_unused]] const std::vector<std::pair<std::string, std::any>>& kwargs) {
         return DeduceBlockOutBinaryTile(args, kwargs, "block.mul_cast");
