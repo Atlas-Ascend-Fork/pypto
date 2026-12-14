@@ -34,9 +34,9 @@ __aicore__ inline void _tensor_group_view_addresses_impl_vector(__gm__ int32_t* 
     _TensorGroupCursor _tsg_contiguous_cursor_0 = {.cursor=static_cast<int64_t>(1)};
     *((__gm__ int32_t*)_tsg_contiguous_tensor_ptrs_0[index_0] + 0) = ((int32_t)2);
     int64_t _tuple_anchor_9_0[] = {static_cast<int64_t>(4)};
-    auto _tsg__fp4_ptr_0_0 = ((__gm__ float4_e1m2x2_t*)((((__gm__ int32_t*)(src_0_ptr)) + 4)));
-    auto _tsg__fp4_ptr_1_0 = ((__gm__ float4_e1m2x2_t*)((((__gm__ uint8_t*)(_tsg__fp4_ptr_0_0)) + 2)));
-    __gm__ float4_e1m2x2_t* _tsg__fp4_tensor_ptrs_0[] = {static_cast<__gm__ float4_e1m2x2_t*>(_tsg__fp4_ptr_0_0), static_cast<__gm__ float4_e1m2x2_t*>(_tsg__fp4_ptr_1_0)};
+    auto _tsg__fp4_ptr_0_0 = ((__gm__ uint8_t*)((((__gm__ int32_t*)(src_0_ptr)) + 4)));
+    auto _tsg__fp4_ptr_1_0 = (_tsg__fp4_ptr_0_0 + 2);
+    __gm__ uint8_t* _tsg__fp4_tensor_ptrs_0[] = {static_cast<__gm__ uint8_t*>(_tsg__fp4_ptr_0_0), static_cast<__gm__ uint8_t*>(_tsg__fp4_ptr_1_0)};
     _TensorGroupCursor _tsg__fp4_cursor_0 = {.cursor=static_cast<int64_t>(1)};
     int64_t _tuple_anchor_10_0[] = {static_cast<int64_t>(4)};
     auto _tsg__int4_ptr_0_0 = ((__gm__ uint8_t*)((((__gm__ int32_t*)(src_0_ptr)) + 4)));

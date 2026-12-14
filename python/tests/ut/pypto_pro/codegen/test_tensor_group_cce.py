@@ -24,8 +24,8 @@ def _tensor_group_view_addresses(src: pl.Tensor[[3, 4], pl.DT_INT32], index: pl.
         group[index][0] = 1
         contiguous = pl.make_tensor_group(first, [4], depth=2)
         contiguous[index][0] = 2
+        # Both packed types use byte pointers with a two-byte distance between starts.
         _fp4 = pl.make_tensor_group(first, [4], dtype=pl.DT_FP4E1M2, depth=2)
-        # INT4 has no C++ pointer type and uses byte addresses.
         _int4 = pl.make_tensor_group(first, [4], dtype=pl.DT_INT4, depth=2)
 
 

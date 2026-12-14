@@ -206,28 +206,27 @@ def tensor_view(
     else:
         linear_offset = _normalize_expr(offset, actual_span)
 
-    ptr = _add_tensor_offset(tensor, linear_offset, tensor_type.dtype, actual_span)
+    dtype = tensor_type.dtype
+    packed = 0 < dtype.get_bit() < 8
+    ptr = make_ptr(tensor, dtype=DataType.UINT8 if packed else None, span=actual_span)
+    ptr = _add_tensor_offset(ptr, linear_offset, dtype, actual_span)
+    if packed:
+        ptr = make_ptr(ptr, dtype=dtype, span=actual_span)
     return make_tensor(ptr, shape_tuple, strides, span=actual_span)
 
 
-def _add_tensor_offset(source: Expr, offset: int | Expr, dtype: DataType, span: Span) -> Call:
-    """Advance a tensor or pointer in logical elements, preserving its pointer dtype."""
+def _add_tensor_offset(ptr: Expr, offset: int | Expr, dtype: DataType, span: Span) -> Call:
+    """Advance by logical elements of the view dtype. Packed views use a byte pointer."""
     offset = _normalize_expr(offset, span)
     bits = dtype.get_bit()
-    if not 0 < bits < 8:
-        ptr = make_ptr(source, span=span) if isinstance(source.type, _ir_core.TensorType) else source
-        return addptr(ptr, offset, span=span)
-
-    elements_per_byte = 8 // bits
-    constant = _const_int_value(offset)
-    if constant is None:
-        byte_offset = make_binary("floordiv", offset, _normalize_expr(elements_per_byte, span), span)
-    else:
-        byte_offset = _normalize_expr(constant // elements_per_byte, span)
-    if isinstance(source.type, _ir_core.PtrType) and source.type.type.dtype == DataType.UINT8:
-        return addptr(source, byte_offset, span=span)
-    byte_ptr = make_ptr(source, dtype=DataType.UINT8, span=span)
-    return make_ptr(addptr(byte_ptr, byte_offset, span=span), dtype=dtype, span=span)
+    if 0 < bits < 8:
+        elements_per_byte = 8 // bits
+        constant = _const_int_value(offset)
+        if constant is None:
+            offset = make_binary("floordiv", offset, _normalize_expr(elements_per_byte, span), span)
+        else:
+            offset = _normalize_expr(constant // elements_per_byte, span)
+    return addptr(ptr, offset, span=span)
 
 
 def _check_addptr_dtype(ptr: Expr) -> None:

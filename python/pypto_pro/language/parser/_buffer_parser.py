@@ -224,10 +224,7 @@ class BufferParserMixin:
         tensor_sequence = isinstance(sources[0].type, ir.TensorType)
         source_dtype = self._tensor_source_dtype(sources[0], "make_tensor_group ptr[0]")
         view_dtype = dtype if dtype is not None else source_dtype
-        # INT4, UINT4, generic FP4 and HF4 lack a C++ pointer type.
-        ptr_dtype = view_dtype
-        if 0 < view_dtype.get_bit() < 8 and view_dtype.to_c_type_string() == "unknown":
-            ptr_dtype = DataType.UINT8
+        ptr_dtype = DataType.UINT8 if 0 < view_dtype.get_bit() < 8 else view_dtype
         for i, source in enumerate(sources):
             if isinstance(source.type, ir.TensorType) != tensor_sequence:
                 raise InvalidType(f"make_tensor_group ptr[{i}]: cannot mix Ptr and Tensor in one sequence")

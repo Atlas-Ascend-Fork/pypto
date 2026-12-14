@@ -29,7 +29,7 @@ __simd_vf__ inline void _e6m2_control_flow(__ubuf__ bfloat16_t* out_0, uint32_t 
         x_1 = x_2;
         continue;
     }
-    auto _expr_tmp_0_0 = (((int64_t)n_0) > 0);
+    auto _expr_tmp_0_0 = static_cast<bool>((((int64_t)n_0) > 0));
     vector_f8e6m2 x_6;
     if (_expr_tmp_0_0) {
         RtWrap<uint8_t> raw_0;
