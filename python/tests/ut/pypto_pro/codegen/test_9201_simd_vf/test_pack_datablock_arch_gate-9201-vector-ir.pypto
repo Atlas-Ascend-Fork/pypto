@@ -1,0 +1,15 @@
+program #entry() {
+    function kernel incast(ptr<int16_t> %out_0) outcast() #entry(false) #type(pro) {
+        tuple<int64_t, int64_t> %_tuple_anchor_0_0 = tuple(1, 256);
+        mutex_tile<tile<1 x 256, int16_t, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 0> %dst_0 = block.make_mutex_tile(tuple(1, 256), tuple(), tuple(), dtype=int16_t, target_memory=Vec, compact=1, memref_addr=0, memref_size=512, memref_id=<id>);
+        simd.call(%dst_0, callee=pack_data);
+        return;
+    }
+    function pack_data incast(mutex_tile<tile<1 x 256, int16_t, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 0> %out_0) outcast() #entry(false) #type(SimdVF) {
+        reg<vec_reg,int16_t> %src_0 = vf.full(9, dtype=int16_t);
+        reg<vec_reg,int16_t> %packed_0 = vf.pack_datablock(%src_0);
+        reg<pred_reg,uint16_t> %_expr_tmp_0_0 = vf.create_mask(dtype=int16_t);
+        vf.store_align(%out_0, %packed_0, %_expr_tmp_0_0);
+        return;
+    }
+}

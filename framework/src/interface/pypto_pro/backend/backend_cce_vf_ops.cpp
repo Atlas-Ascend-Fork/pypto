@@ -28,6 +28,7 @@
 #include "ir/expr.h"
 #include "ir/kind_traits.h"
 #include "ir/pipe.h"
+#include "ir/op_registry.h"
 #include "ir/op_attr_types.h"
 #include "ir/type.h"
 #include "ir/reg_op.h"
@@ -88,10 +89,8 @@ static std::string VFDstCType(const ir::TypePtr& type)
         << "vf value-form dst type must be a register or scalar, got " << type->TypeName();
     switch (reg->regtype_) {
         case ir::RegKind::VecReg:
-            if (reg->dtype_ == DataType::INT4)
-                return "vector_s4x2";
-            if (reg->dtype_ == DataType::UINT4)
-                return "vector_u4x2";
+            if (auto carrier = cce::GetVFNativeCarrier(reg->dtype_))
+                return *carrier;
             return "RtWrap<" + reg->dtype_.ToCTypeString() + ">";
         case ir::RegKind::PredReg:
             return "MaskReg";
@@ -148,6 +147,17 @@ template <typename Fn>
 static std::string EmitVFValueForm(const ir::CallPtr& op, codegen::CodegenBase& codegenBase, Fn emit)
 {
     auto& codegen = dynamic_cast<codegen::CCECodegen&>(codegenBase);
+    const bool supportsE6M2 = codegen.GetArch() == npu::tile_fwk::NPUArch::DAV_9201;
+    auto checkA6Dtype = [](const ir::TypePtr& type) {
+        auto reg = ir::As<ir::RegType>(type);
+        PRO_CODEGEN_CHECK(ExternalError::NOT_IMPLEMENTED_ERROR, !reg || reg->dtype_ != DataType::FP8E6M2)
+            << "FP8E6M2 VF registers require A6 (DAV_9201)";
+    };
+    if (!supportsE6M2) {
+        for (const auto& arg : op->args_) {
+            checkA6Dtype(arg->GetType());
+        }
+    }
     size_t dstCount = VFDstCount(op);
     std::string target = codegen.GetCurrentResultTarget();
     PRO_CODEGEN_CHECK(ExternalError::INVALID_OPERATION, dstCount == 0 || !target.empty())
@@ -157,6 +167,9 @@ static std::string EmitVFValueForm(const ir::CallPtr& op, codegen::CodegenBase& 
     std::vector<ir::ExprPtr> dstVars;
     for (size_t i = 0; i < dstCount; ++i) {
         ir::TypePtr elem = (dstCount == 1) ? op->GetType() : ir::As<ir::TupleType>(op->GetType())->types_[i];
+        if (!supportsE6M2) {
+            checkA6Dtype(elem);
+        }
         std::string name = (dstCount == 1) ? target : VFDstItemName(target, i);
         auto var = std::make_shared<ir::Var>(name, elem, op->span_);
         codegen.RegisterVar(var, name);
@@ -217,6 +230,47 @@ static std::string VFZeroingOnly(const ir::CallPtr& op, const std::string& opNam
     return "MODE_ZEROING";
 }
 
+static void CheckVFSourceRegisters(const ir::CallPtr& op, size_t maskIndex, bool allowUnknown)
+{
+    for (size_t i = 1; i < maskIndex; ++i) {
+        const auto& type = op->args_[i]->GetType();
+        PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, ir::IsRegTensor(type) || (allowUnknown && IsNoneOrUnknown(type)))
+            << op->name_ << " argument " << i + 1 << " must be a reg_tensor";
+    }
+    const auto& maskType = op->args_[maskIndex]->GetType();
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                      ir::IsMaskReg(maskType) || (allowUnknown && IsNoneOrUnknown(maskType)))
+        << op->name_ << " argument " << maskIndex + 1 << " must be a mask_reg";
+}
+
+// Value-form merge ops append the old destination after the usual source operands.
+static std::string PrepareVFMerge(const ir::CallPtr& op, codegen::CCECodegen& codegen, size_t baseArgCount)
+{
+    const auto mode = op->HasKwarg("mode") ? static_cast<ir::MergeMode>(op->GetKwarg<int>("mode")) :
+                                             ir::MergeMode::ZEROING;
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, mode == ir::MergeMode::ZEROING || mode == ir::MergeMode::MERGING)
+        << op->name_ << " has invalid merge mode";
+    if (mode == ir::MergeMode::ZEROING) {
+        PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() == baseArgCount)
+            << op->name_ << " dst is only supported with MERGING mode; ZEROING expects " << baseArgCount
+            << " operands including the result";
+        return "MODE_ZEROING";
+    }
+
+    PRO_CODEGEN_CHECK(ExternalError::NOT_IMPLEMENTED_ERROR, codegen.GetArch() == npu::tile_fwk::NPUArch::DAV_9201)
+        << op->name_ << " MERGING requires 9201 (DAV_9201)";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() == baseArgCount + 1)
+        << op->name_ << " MERGING requires an explicit dst";
+    CheckVFSourceRegisters(op, baseArgCount - 1, false);
+    const auto& oldDst = op->args_.back();
+    const auto& result = op->args_.front();
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                      ir::IsRegTensor(oldDst->GetType()) && GetExprDtype(oldDst) == GetExprDtype(result))
+        << op->name_ << " dst must be a data register of the result dtype";
+    codegen.Emit(codegen.GetExprAsCode(result) + " = " + codegen.GetExprAsCode(oldDst) + ";");
+    return "MODE_MERGING";
+}
+
 // Check if a DataType is a b8-width type (8-bit storage).
 // Includes INT8, UINT8, BOOL, and all FP8 types (FP8E4M3FN, FP8E5M2, HF8).
 // FP4 types (FP4E2M1, FP4E1M2, FP4) are b4 but stored as b8 (packed 2-per-byte),
@@ -274,6 +328,45 @@ static void EmitB64Interleave(codegen::CCECodegen& codegen, const std::string& b
     EmitRtWrapDecl(codegen, ir::DataType::UINT32, dump);
     codegen.Emit("vintlv((RegTensor<uint32_t>&)" + b64Dst + ", " + dump + ", (RegTensor<uint32_t>&)" + lo +
                  ", (RegTensor<uint32_t>&)" + hi + ");");
+}
+
+// A Pro b64 register contains packed low/high b32 words. Reordering its b32
+// view directly mixes halves of different b64 elements. Keep both halves on
+// the same element permutation, then restore the packed b64 representation.
+static void EmitA6B64DualPermutation(codegen::CCECodegen& codegen, const std::string& dst0, const std::string& dst1,
+                                     const std::string& src0, const std::string& src1, bool deinterleave)
+{
+    const std::string prefix = dst0 + "_b64_perm_";
+    const std::string lo0 = prefix + "lo0";
+    const std::string hi0 = prefix + "hi0";
+    const std::string lo1 = prefix + "lo1";
+    const std::string hi1 = prefix + "hi1";
+    const std::string mixedLo = prefix + "mixed_lo";
+    const std::string mixedHi = prefix + "mixed_hi";
+    const std::string dump = prefix + "dump";
+    const std::string zero = prefix + "zero";
+    for (const auto& name : {lo0, hi0, lo1, hi1, mixedLo, mixedHi, dump, zero}) {
+        EmitRtWrapDecl(codegen, DataType::UINT32, name);
+    }
+    codegen.Emit("vdup(" + zero + ", 0, pset_b32(PAT_ALL), MODE_ZEROING);");
+    const std::string view = "(RegTensor<uint32_t>&)";
+    if (deinterleave) {
+        // First collect the low/high words of both inputs. Splitting each
+        // word stream again gives the even/odd b64 elements, respectively.
+        codegen.Emit("vdintlv(" + lo0 + ", " + hi0 + ", " + view + src0 + ", " + view + src1 + ");");
+        codegen.Emit("vdintlv(" + lo1 + ", " + hi1 + ", " + lo0 + ", " + zero + ");");
+        codegen.Emit("vdintlv(" + mixedLo + ", " + mixedHi + ", " + hi0 + ", " + zero + ");");
+        codegen.Emit("vintlv(" + view + dst0 + ", " + dump + ", " + lo1 + ", " + mixedLo + ");");
+        codegen.Emit("vintlv(" + view + dst1 + ", " + dump + ", " + hi1 + ", " + mixedHi + ");");
+    } else {
+        // Each split has 32 meaningful words. Interleave those words from
+        // the two inputs, then pair each low word with its original high.
+        codegen.Emit("vdintlv(" + lo0 + ", " + hi0 + ", " + view + src0 + ", " + zero + ");");
+        codegen.Emit("vdintlv(" + lo1 + ", " + hi1 + ", " + view + src1 + ", " + zero + ");");
+        codegen.Emit("vintlv(" + mixedLo + ", " + dump + ", " + lo0 + ", " + lo1 + ");");
+        codegen.Emit("vintlv(" + mixedHi + ", " + dump + ", " + hi0 + ", " + hi1 + ");");
+        codegen.Emit("vintlv(" + view + dst0 + ", " + view + dst1 + ", " + mixedLo + ", " + mixedHi + ");");
+    }
 }
 
 // ============================================================================
@@ -785,7 +878,7 @@ static void EmitB64Div(codegen::CCECodegen& codegen, const std::string& dst, con
 static bool NeedsB8Reinterpret(DataType dt)
 {
     return dt == DataType::FP4 || dt == DataType::FP4E2M1 || dt == DataType::FP4E1M2 || dt == DataType::HF4 ||
-           dt == DataType::HF8 || dt == DataType::INT4 || dt == DataType::UINT4;
+           dt == DataType::HF8 || dt == DataType::INT4 || dt == DataType::UINT4 || dt == DataType::FP8E6M2;
 }
 
 // Map a DataType to the correct C pointer type for __ubuf__ load/store.
@@ -1819,26 +1912,16 @@ static std::string EmitVFMemBar(const ir::CallPtr& op, codegen::CodegenBase& cod
 static std::string EmitVFMax(const ir::CallPtr& op, codegen::CodegenBase& codegenBase)
 {
     auto& codegen = dynamic_cast<codegen::CCECodegen&>(codegenBase);
-    // Args order (dst prepended by codegen): [dst, src0, src1, mask].
-    PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() == 4)
-        << "vf.max requires 4 args (dst, src0, src1, mask)";
-    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
-                      IsNoneOrUnknown(op->args_[1]->GetType()) || ir::IsRegTensor(op->args_[1]->GetType()))
-        << op->name_ << " argument 2 must be a reg_tensor";
-    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
-                      IsNoneOrUnknown(op->args_[2]->GetType()) || ir::IsRegTensor(op->args_[2]->GetType()))
-        << op->name_ << " argument 3 must be a reg_tensor";
-    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
-                      IsNoneOrUnknown(op->args_[3]->GetType()) || ir::IsMaskReg(op->args_[3]->GetType()))
-        << op->name_ << " argument 4 must be a mask_reg";
+    // Args order (dst prepended by codegen): [dst, src0, src1, mask], followed by the old destination in MERGING mode.
+    const std::string mode = PrepareVFMerge(op, codegen, 4);
+    if (mode == "MODE_ZEROING") {
+        CheckVFSourceRegisters(op, 3, true);
+    }
     DataType s0Dt = GetExprDtype(op->args_[1]);
     PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, (IsArithIntType(s0Dt) || s0Dt == DataType::FP16 ||
                                                     s0Dt == DataType::FP32 || s0Dt == DataType::BF16))
         << "vf.max src only supports supported types, got " << DTypeStr(s0Dt);
     DataType s1Dt = GetExprDtype(op->args_[2]);
-    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, (IsArithIntType(s1Dt) || s1Dt == DataType::FP16 ||
-                                                    s1Dt == DataType::FP32 || s1Dt == DataType::BF16))
-        << "vf.max src only supports supported types, got " << DTypeStr(s1Dt);
     PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, s0Dt == s1Dt)
         << "vf.max requires src0 and src1 to have the same type, got src0=" << DTypeStr(s0Dt)
         << " src1=" << DTypeStr(s1Dt);
@@ -1846,9 +1929,9 @@ static std::string EmitVFMax(const ir::CallPtr& op, codegen::CodegenBase& codege
     std::string src0 = codegen.GetExprAsCode(op->args_[1]);
     std::string src1 = codegen.GetExprAsCode(op->args_[2]);
     std::string mask = codegen.GetExprAsCode(op->args_[3]);
-    // MERGING is not supported by the underlying vmax instruction on current device.
-    std::string mode = VFZeroingOnly(op, VF_MAX);
     if (s0Dt.GetBit() == 64) {
+        PRO_CODEGEN_CHECK(ExternalError::NOT_IMPLEMENTED_ERROR, mode == "MODE_ZEROING")
+            << op->name_ << " MERGING does not support b64 software lowering";
         // B64 max via deinterleave + b32 compare + vsel + interleave.
         // For INT64: compare high halves (signed), then low halves (unsigned) on tie.
         // For UINT64: compare high halves (unsigned), then low halves (unsigned) on tie.
@@ -1907,18 +1990,11 @@ static std::string EmitVFMax(const ir::CallPtr& op, codegen::CodegenBase& codege
 static std::string EmitVFAdd(const ir::CallPtr& op, codegen::CodegenBase& codegenBase)
 {
     auto& codegen = dynamic_cast<codegen::CCECodegen&>(codegenBase);
-    // Args order (dst prepended by codegen): [dst, src0, src1, mask].
-    PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() == 4)
-        << "vf.add requires 4 args (dst, src0, src1, mask)";
-    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
-                      IsNoneOrUnknown(op->args_[1]->GetType()) || ir::IsRegTensor(op->args_[1]->GetType()))
-        << op->name_ << " argument 2 must be a reg_tensor";
-    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
-                      IsNoneOrUnknown(op->args_[2]->GetType()) || ir::IsRegTensor(op->args_[2]->GetType()))
-        << op->name_ << " argument 3 must be a reg_tensor";
-    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
-                      IsNoneOrUnknown(op->args_[3]->GetType()) || ir::IsMaskReg(op->args_[3]->GetType()))
-        << op->name_ << " argument 4 must be a mask_reg";
+    // Args order (dst prepended by codegen): [dst, src0, src1, mask], followed by the old destination in MERGING mode.
+    const std::string mode = PrepareVFMerge(op, codegen, 4);
+    if (mode == "MODE_ZEROING") {
+        CheckVFSourceRegisters(op, 3, true);
+    }
     DataType s0Dt = GetExprDtype(op->args_[1]);
     PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, (IsArithIntType(s0Dt) || s0Dt == DataType::FP16 ||
                                                     s0Dt == DataType::FP32 || s0Dt == DataType::BF16))
@@ -1931,9 +2007,9 @@ static std::string EmitVFAdd(const ir::CallPtr& op, codegen::CodegenBase& codege
     std::string src0 = codegen.GetExprAsCode(op->args_[1]);
     std::string src1 = codegen.GetExprAsCode(op->args_[2]);
     std::string mask = codegen.GetExprAsCode(op->args_[3]);
-    // MERGING is not supported by the underlying vadd instruction on current device.
-    std::string mode = VFZeroingOnly(op, VF_ADD);
     if (s0Dt.GetBit() == 64) {
+        PRO_CODEGEN_CHECK(ExternalError::NOT_IMPLEMENTED_ERROR, mode == "MODE_ZEROING")
+            << op->name_ << " MERGING does not support b64 software lowering";
         // B64 add: Mirrors AscendC AddB64Impl (vaddc + vaddcs carry-chain).
         // Uses CalTraitOneByTransToTraitTwo pattern: ppack mask, deinterleave both sources,
         // AddB64 (vaddc + vaddcs), interleave back.
@@ -2408,7 +2484,10 @@ static std::string EmitVFMulAddDst(const ir::CallPtr& op, codegen::CodegenBase& 
         codegen.Emit(dst + " = " + codegen.GetExprAsCode(op->args_[1]) + ";");
     }
     std::string mode = VFZeroingOnly(op, op->name_);
-    codegen.Emit("vmula(" + dst + ", " + src0 + ", " + src1 + ", " + mask + ", " + mode + ");");
+    const bool useFma = codegen.GetArch() == npu::tile_fwk::NPUArch::DAV_9201 &&
+                        (s0Dt == DataType::FP16 || s0Dt == DataType::FP32 || s0Dt == DataType::BF16);
+    codegen.Emit(std::string(useFma ? "vfma(" : "vmula(") + dst + ", " + src0 + ", " + src1 + ", " + mask + ", " +
+                 mode + ");");
     return "";
 }
 
@@ -2917,17 +2996,13 @@ static std::string EmitVFLog(const ir::CallPtr& op, codegen::CodegenBase& codege
 static std::string EmitVFMin(const ir::CallPtr& op, codegen::CodegenBase& codegenBase)
 {
     auto& codegen = dynamic_cast<codegen::CCECodegen&>(codegenBase);
-    // Args order (dst prepended by codegen): [dst, src0, src1, mask].
-    PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() == 4)
-        << "vf.min requires 4 args (dst, src0, src1, mask)";
+    // Args order (dst prepended by codegen): [dst, src0, src1, mask], followed by the old destination in MERGING mode.
+    const std::string mode = PrepareVFMerge(op, codegen, 4);
     DataType s0Dt = GetExprDtype(op->args_[1]);
     PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, (IsArithIntType(s0Dt) || s0Dt == DataType::FP16 ||
                                                     s0Dt == DataType::FP32 || s0Dt == DataType::BF16))
         << "vf.min src only supports supported types, got " << DTypeStr(s0Dt);
     DataType s1Dt = GetExprDtype(op->args_[2]);
-    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, (IsArithIntType(s1Dt) || s1Dt == DataType::FP16 ||
-                                                    s1Dt == DataType::FP32 || s1Dt == DataType::BF16))
-        << "vf.min src only supports supported types, got " << DTypeStr(s1Dt);
     PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, s0Dt == s1Dt)
         << "vf.min requires src0 and src1 to have the same type, got src0=" << DTypeStr(s0Dt)
         << " src1=" << DTypeStr(s1Dt);
@@ -2935,8 +3010,9 @@ static std::string EmitVFMin(const ir::CallPtr& op, codegen::CodegenBase& codege
     std::string src0 = codegen.GetExprAsCode(op->args_[1]);
     std::string src1 = codegen.GetExprAsCode(op->args_[2]);
     std::string mask = codegen.GetExprAsCode(op->args_[3]);
-    std::string mode = VFZeroingOnly(op, VF_MIN);
     if (s0Dt.GetBit() == 64) {
+        PRO_CODEGEN_CHECK(ExternalError::NOT_IMPLEMENTED_ERROR, mode == "MODE_ZEROING")
+            << op->name_ << " MERGING does not support b64 software lowering";
         // B64 min via deinterleave + b32 compare + vsel + interleave.
         // min = src1 when src0 > src1, else src0 (i.e., pick the smaller).
         std::string p = dst + "_min_";
@@ -3602,25 +3678,79 @@ static std::string EmitVFLeakyRelu(const ir::CallPtr& op, codegen::CodegenBase& 
 // Interleave — vintlv
 // ============================================================================
 
-static std::string EmitVFInterleave(const ir::CallPtr& op, codegen::CodegenBase& codegenBase)
+static ir::PackPart GetVFPermutationPart(const ir::CallPtr& op)
+{
+    using ir::PackPart;
+    const auto part = static_cast<PackPart>(op->GetKwarg<int>("part", static_cast<int>(PackPart::UPPER_AND_LOWER)));
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT,
+                      part == PackPart::LOWER || part == PackPart::UPPER || part == PackPart::UPPER_AND_LOWER)
+        << op->name_ << " part must be PackPart.LOWER, UPPER or UPPER_AND_LOWER";
+    const size_t dstCount = part == PackPart::UPPER_AND_LOWER ? 2 : 1;
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, VFDstCount(op) == dstCount && op->args_.size() == dstCount + 2)
+        << op->name_ << " requires two source registers and result count matching part";
+    return part;
+}
+
+static bool CheckVFPermutationSources(const ir::CallPtr& op, size_t first)
+{
+    const auto& src0 = op->args_[first]->GetType();
+    const auto& src1 = op->args_[first + 1]->GetType();
+    const bool mask = ir::IsMaskReg(src0) && ir::IsMaskReg(src1);
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, mask || (ir::IsRegTensor(src0) && ir::IsRegTensor(src1)))
+        << op->name_ << " requires two registers of the same kind";
+    return mask;
+}
+
+// 9201 single-output overloads of interleave/de_interleave.
+static std::string EmitVFA6Permutation(const ir::CallPtr& op, codegen::CodegenBase& codegenBase, ir::PackPart part,
+                                       bool deinterleave)
 {
     auto& codegen = dynamic_cast<codegen::CCECodegen&>(codegenBase);
-    // Args order (dst pair prepended by codegen): [dst0, dst1, src0, src1].
-    PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() == 4)
-        << "vf.interleave requires 4 args (dst0, dst1, src0, src1)";
-    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, IsNoneOrUnknown(op->args_[2]->GetType()) ||
-                                                       ir::IsRegTensor(op->args_[2]->GetType()) ||
-                                                       ir::IsMaskReg(op->args_[2]->GetType()))
-        << op->name_ << " argument 3 must be a reg_tensor or a mask_reg";
-    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, IsNoneOrUnknown(op->args_[3]->GetType()) ||
-                                                       ir::IsRegTensor(op->args_[3]->GetType()) ||
-                                                       ir::IsMaskReg(op->args_[3]->GetType()))
-        << op->name_ << " argument 4 must be a reg_tensor or a mask_reg";
+    PRO_CODEGEN_CHECK(ExternalError::NOT_IMPLEMENTED_ERROR, codegen.GetArch() == npu::tile_fwk::NPUArch::DAV_9201)
+        << op->name_ << " requires A6";
+    const bool mask = CheckVFPermutationSources(op, 1);
+    DataType dtype = GetExprDtype(op->args_[1]);
+    std::string cast;
+    std::string instruction;
+    if (mask) {
+        PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->HasKwarg("dtype"))
+            << op->name_ << " MaskReg inputs require explicit dtype";
+        dtype = op->GetKwarg<DataType>("dtype");
+        PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                          dtype.GetBit() == 8 || dtype.GetBit() == 16 || dtype.GetBit() == 32)
+            << op->name_ << " mask dtype must select b8/b16/b32";
+        instruction = std::string(deinterleave ? "pdintlvv2_b" : "pintlvv2_b") + std::to_string(dtype.GetBit());
+    } else {
+        PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, (IsArithIntType(dtype) && dtype.GetBit() < 64) ||
+                                                           dtype == DataType::FP16 || dtype == DataType::FP32 ||
+                                                           dtype == DataType::BF16)
+            << op->name_ << " supports 8/16/32-bit integers and FP16/FP32/BF16";
+        PRO_CODEGEN_CHECK(
+            ExternalError::INVALID_TYPE,
+            dtype == GetExprDtype(op->args_[2]) && (!op->HasKwarg("dtype") || dtype == op->GetKwarg<DataType>("dtype")))
+            << op->name_ << " data dtypes must match";
+        cast = "(RegTensor<int" + std::to_string(dtype.GetBit()) + "_t>&)";
+        instruction = deinterleave ? "vdintlvv2" : "vintlvv2";
+    }
+    codegen.Emit(instruction + "(" + cast + codegen.GetExprAsCode(op->args_[0]) + ", " + cast +
+                 codegen.GetExprAsCode(op->args_[1]) + ", " + cast + codegen.GetExprAsCode(op->args_[2]) + ", " +
+                 (part == ir::PackPart::LOWER ? "LOWER" : "HIGHER") + ");");
+    return "";
+}
+
+static std::string EmitVFInterleave(const ir::CallPtr& op, codegen::CodegenBase& codegenBase)
+{
+    const auto part = GetVFPermutationPart(op);
+    if (part != ir::PackPart::UPPER_AND_LOWER) {
+        return EmitVFA6Permutation(op, codegenBase, part, false);
+    }
+    auto& codegen = dynamic_cast<codegen::CCECodegen&>(codegenBase);
+    const bool mask = CheckVFPermutationSources(op, 2);
     std::string dst0 = codegen.GetExprAsCode(op->args_[0]);
     std::string dst1 = codegen.GetExprAsCode(op->args_[1]);
     std::string src0 = codegen.GetExprAsCode(op->args_[2]);
     std::string src1 = codegen.GetExprAsCode(op->args_[3]);
-    if (IsSrcMaskReg(op, 2)) {
+    if (mask) {
         DataType dtype = DataType::FP32;
         if (op->HasKwarg("dtype")) {
             dtype = op->GetKwarg<DataType>("dtype");
@@ -3649,7 +3779,9 @@ static std::string EmitVFInterleave(const ir::CallPtr& op, codegen::CodegenBase&
     PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, (src0Dt == src1Dt))
         << "vf.interleave requires src0 and src1 to have the same type, got src0=" << DTypeStr(src0Dt)
         << " src1=" << DTypeStr(src1Dt);
-    if (src0Dt.GetBit() == 64) {
+    if (src0Dt.GetBit() == 64 && codegen.GetArch() == npu::tile_fwk::NPUArch::DAV_9201) {
+        EmitA6B64DualPermutation(codegen, dst0, dst1, src0, src1, false);
+    } else if (src0Dt.GetBit() == 64) {
         std::string p = dst0 + "_ilv";
         EmitB64Deinterleave(codegen, p + "_s0", src0);
         EmitB64Deinterleave(codegen, p + "_s1", src1);
@@ -4394,8 +4526,9 @@ static std::string EmitVFShift(const ir::CallPtr& op, codegen::CodegenBase& code
         codegen.Emit(vectorInstruction + "(" + dst + ", " + src + ", " + shiftOperand + ", " + mask + ", " + mode +
                      ");");
     } else {
-        codegen.Emit(scalarInstruction + "(" + dst + ", " + src + ", (int16_t)(" + shift + "), " + mask + ", " + mode +
-                     ");");
+        const std::string countType = codegen.GetArch() == npu::tile_fwk::NPUArch::DAV_9201 ? "uint16_t" : "int16_t";
+        codegen.Emit(scalarInstruction + "(" + dst + ", " + src + ", (" + countType + ")(" + shift + "), " + mask +
+                     ", " + mode + ");");
     }
     return "";
 }
@@ -4599,13 +4732,15 @@ static std::string EmitVFExpSub(const ir::CallPtr& op, codegen::CodegenBase& cod
     PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
                       IsNoneOrUnknown(op->args_[3]->GetType()) || ir::IsMaskReg(op->args_[3]->GetType()))
         << op->name_ << " argument 4 must be a mask_reg";
-    // vexpdiff: dst must be FP32, src can be FP32 or FP16
+    // 9201 also supports same-width FP16 output; A5 retains FP32 output only.
     DataType srcDt = GetExprDtype(op->args_[1]);
     PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, srcDt == DataType::FP32 || srcDt == DataType::FP16)
         << "vf.exp_sub only supports FP32/FP16 src, got " << DTypeStr(srcDt);
     DataType dstDt = op->HasKwarg("dtype") ? op->GetKwarg<DataType>("dtype") : GetExprDtype(op->args_[0], srcDt);
-    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, dstDt == DataType::FP32)
-        << "vf.exp_sub result only supports DT_FP32 (pass dtype=DT_FP32 for FP16 src), got " << DTypeStr(dstDt);
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                      dstDt == DataType::FP32 || (srcDt == DataType::FP16 && dstDt == DataType::FP16 &&
+                                                  codegen.GetArch() == npu::tile_fwk::NPUArch::DAV_9201))
+        << "vf.exp_sub supports FP32 output, or FP16-to-FP16 on A6 (DAV_9201), got " << DTypeStr(dstDt);
     DataType maxDt = GetExprDtype(op->args_[2]);
     // vexpdiff: src0 and src1 must be the same type (both float or both half)
     PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, srcDt == maxDt)
@@ -4615,7 +4750,7 @@ static std::string EmitVFExpSub(const ir::CallPtr& op, codegen::CodegenBase& cod
     std::string src = codegen.GetExprAsCode(op->args_[1]);
     std::string maxReg = codegen.GetExprAsCode(op->args_[2]);
     std::string mask = codegen.GetExprAsCode(op->args_[3]);
-    // layout kwarg selects the result half: ZERO -> PART_EVEN (default), ONE -> PART_ODD.
+    // ZERO/ONE selects a half only for FP16-to-FP32; same-width output ignores part.
     // vexpdiff: only supports RegLayout ZERO/ONE
     std::string part = "PART_EVEN";
     if (op->HasKwarg("layout")) {
@@ -4636,16 +4771,8 @@ static std::string EmitVFExpSub(const ir::CallPtr& op, codegen::CodegenBase& cod
 static std::string EmitVFCast(const ir::CallPtr& op, codegen::CodegenBase& codegenBase)
 {
     auto& codegen = dynamic_cast<codegen::CCECodegen&>(codegenBase);
-    // Args order (dst prepended by codegen): [dst, src, mask], its dtype
-    // carried by the mandatory dtype kwarg.
-    PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() == 3)
-        << "vf.astype requires 3 args (dst, src, mask)";
-    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
-                      IsNoneOrUnknown(op->args_[1]->GetType()) || ir::IsRegTensor(op->args_[1]->GetType()))
-        << op->name_ << " argument 2 must be a reg_tensor";
-    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
-                      IsNoneOrUnknown(op->args_[2]->GetType()) || ir::IsMaskReg(op->args_[2]->GetType()))
-        << op->name_ << " argument 3 must be a mask_reg";
+    // Codegen prepends the result to [src, mask] or [src, mask, oldDst].
+    const std::string modeValue = PrepareVFMerge(op, codegen, 3);
     DataType srcDtype = GetExprDtype(op->args_[1], DataType::FP32);
     // vf.astype is a type-changing op: the frontend deduce requires the dtype
     // kwarg (and rejects astype without it), so the destination dtype is
@@ -4653,6 +4780,15 @@ static std::string EmitVFCast(const ir::CallPtr& op, codegen::CodegenBase& codeg
     PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->HasKwarg("dtype"))
         << "vf.astype requires the dtype kwarg (the frontend deduce enforces it)";
     DataType dstDtype = op->GetKwarg<DataType>("dtype");
+    const bool is9201 = codegen.GetArch() == npu::tile_fwk::NPUArch::DAV_9201;
+    const bool useNativeFp8Source = srcDtype == DataType::FP8E6M2 || (is9201 && srcDtype == DataType::FP8E8M0);
+    const bool useNativeFp8Target = dstDtype == DataType::FP8E6M2 || (is9201 && dstDtype == DataType::FP8E8M0);
+    const bool useNativeFp8 = useNativeFp8Source || useNativeFp8Target;
+    if (modeValue == "MODE_ZEROING") {
+        CheckVFSourceRegisters(op, 2, !useNativeFp8);
+    }
+    PRO_CODEGEN_CHECK(ExternalError::NOT_IMPLEMENTED_ERROR, srcDtype != DataType::UINT4 && dstDtype != DataType::UINT4)
+        << "vf.astype does not support UINT4 numerical conversion; use vf.bit_cast for raw packed bits";
     // vcvt: src and dst must have different types
     PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, srcDtype != dstDtype)
         << "vf.astype: src and dst must have different types (both are " << DTypeStr(srcDtype) << ")";
@@ -4701,17 +4837,11 @@ static std::string EmitVFCast(const ir::CallPtr& op, codegen::CodegenBase& codeg
     std::string layout = "ZERO";
     if (op->HasKwarg("layout")) {
         layout = VFEnumValueName(ir::EnumToString(static_cast<ir::CastLayout>(op->GetKwarg<int>("layout"))));
-        // vcvt: layout must be ZERO/ONE/TWO/THREE
-        PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT,
-                          layout == "ZERO" || layout == "ONE" || layout == "TWO" || layout == "THREE")
-            << "vf.astype only supports layout ZERO/ONE/TWO/THREE, got " << layout;
     }
     std::string roundMode = "CAST_RINT";
     if (op->HasKwarg("round_mode")) {
         roundMode = VFEnumValueName(ir::EnumToString(static_cast<ir::VFRoundMode>(op->GetKwarg<int>("round_mode"))));
     }
-    // 3510 vcvt only supports MODE_ZEROING at the instruction level.
-    std::string modeValue = VFZeroingOnly(op, VF_ASTYPE);
     std::string part;
     if (layout == "ZERO")
         part = "PART_EVEN";
@@ -4768,6 +4898,41 @@ static std::string EmitVFCast(const ir::CallPtr& op, codegen::CodegenBase& codeg
         if (satVal == "ON" || satVal == "ENABLE")
             sat = "RS_ENABLE";
     }
+    // 9201 low-precision formats have dedicated intrinsics with distinct arities.
+    if (useNativeFp8) {
+        PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, layout == "ZERO" || layout == "ONE")
+            << "vf.astype E8M0/E6M2 conversions only support layout ZERO/ONE, got " << layout;
+        PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, (useNativeFp8Source && dstDtype == DataType::BF16) ||
+                                                           (useNativeFp8Target && srcDtype == DataType::BF16))
+            << "vf.astype E8M0/E6M2 conversions only support BF16 as the other dtype";
+        PRO_CODEGEN_CHECK(ExternalError::NOT_IMPLEMENTED_ERROR, modeValue == "MODE_ZEROING")
+            << "vf.astype E8M0/E6M2 conversions only support ZEROING";
+        // EmitVFValueForm covers E6M2 register carriers. A low-level Call may
+        // also request E6M2 through dtype without an E6M2 result type.
+        PRO_CODEGEN_CHECK(ExternalError::NOT_IMPLEMENTED_ERROR,
+                          is9201 || !useNativeFp8Target || GetExprDtype(op->args_[0]) == dstDtype)
+            << "vf.astype E6M2 conversions require A6 (DAV_9201)";
+        if (useNativeFp8Source) {
+            PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, roundMode == "CAST_RINT" && sat == "RS_DISABLE")
+                << "vf.astype E8M0/E6M2-to-BF16 has no round or saturation controls";
+            const std::string intrinsic = srcDtype == DataType::FP8E8M0 ? "vcvt_e8m02bf16" : "vcvt_e6m22bf16";
+            codegen.Emit(intrinsic + "(" + dst + ", " + src + ", " + mask + ", " + part + ");");
+        } else if (dstDtype == DataType::FP8E8M0) {
+            PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, roundMode == "CAST_CEIL" || roundMode == "CAST_TRUNC")
+                << "vf.astype BF16-to-E8M0 requires explicit CAST_CEIL or CAST_TRUNC";
+            // Hardware always saturates this conversion, regardless of RS.
+            codegen.Emit("vcvt_bf162e8m0(" + dst + ", " + src + ", " + mask + ", " + round + ", " + sat + ", " + part +
+                         ", " + modeValue + ");");
+        } else {
+            PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, roundMode == "CAST_RINT")
+                << "vf.astype BF16-to-E6M2 only supports CAST_RINT";
+            PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, sat == "RS_DISABLE")
+                << "vf.astype BF16-to-E6M2 has no saturation control";
+            codegen.Emit("vcvt_bf162e6m2(" + dst + ", " + src + ", " + mask + ", " + round + ", " + part + ", " +
+                         modeValue + ");");
+        }
+        return "";
+    }
     // Determine if narrowing or widening conversion based on src/dst dtype.
     // Widening: dst wider than src — no ROUND/RS needed, just PART + MODE
     // Narrowing: dst narrower — needs ROUND + RS + PART + MODE
@@ -4787,7 +4952,7 @@ static std::string EmitVFCast(const ir::CallPtr& op, codegen::CodegenBase& codeg
     bool isCrossWidth = false;         // cross-width INT↔FLOAT with ROUND + PART + MODE
     bool isS4Widening = false;         // INT4→FP16/BF16/INT16 (vcvt_s42f16/bf16/s16)
     bool isS4Narrowing = false;        // FP16→INT4 (vcvt_f162s4)
-    bool isS16ToS4 = false;            // INT16→INT4 (direct vcvt_s162s4, like AscendC Cast)
+    bool isS16ToS4 = false;            // INT16→INT4 (direct native conversion)
     bool isIntIntTwoStep = false;      // int→int via f16/f32 intermediate (cross-sign widening, INT→INT8)
     // FP8/FP4 low-precision conversions
     bool isFpWidenPp = false;        // 4x widening PP: FP8→FP32, FP4→BF16 → vcvt(dst,src,mask,PART_PP,MODE)
@@ -5010,6 +5175,14 @@ static std::string EmitVFCast(const ir::CallPtr& op, codegen::CodegenBase& codeg
             << "vf.astype: FP16→INT32/UINT32 does not support saturate mode, got src=" << DTypeStr(srcDtype)
             << " dst=" << DTypeStr(dstDtype);
     }
+    if ((isInt4xNarrowing || isFpNarrowRndSatPp) && is9201) {
+        if (!op->HasKwarg("saturate")) {
+            sat = "RS_ENABLE";
+        } else {
+            PRO_CODEGEN_CHECK(ExternalError::NOT_IMPLEMENTED_ERROR, sat == "RS_ENABLE")
+                << "vf.astype: this 9201 conversion requires saturate=ON (RS_ENABLE), got " << sat;
+        }
+    }
 
     // Validate layout against conversion path:
     // - Same-width conversions (is_int_to_float, is_float_to_same_int): layout not applicable
@@ -5054,21 +5227,19 @@ static std::string EmitVFCast(const ir::CallPtr& op, codegen::CodegenBase& codeg
     // This covers FP32→FP16, FP32→BF16, FP16→HF8, FP16→UINT8, FP16→INT8, BF16→INT32, FP32→INT16,
     // FP32→INT64 (all use vcvt(dst,src,mask,ROUND,SAT,PART,MODE) — 7 args).
     // AscendC: static_assert(SupportEnum<layoutMode, RegLayout::ZERO, RegLayout::ONE>());
-    if (!isS4Widening && !isS4Narrowing && !isS16ToS4 && !isWidening && !isFpWidenPp && !isIntToFloat &&
-        !isFloatToSameInt && !isFloatToNarrowerInt && !isFloatToWiderInt && !isCrossWidth && !isInt2xNarrowing &&
-        !isIntIntTwoStep && !isInt4xNarrowing && !isInt4xWidening && !isFpNarrowRndSatPp && !isFpNarrowRndPp &&
-        !(srcDtype == DataType::FP16 && dstDtype == DataType::BF16) &&
-        !(srcDtype == DataType::BF16 && dstDtype == DataType::FP16) &&
-        !(srcDtype == DataType::FP32 && dstDtype == DataType::INT64) &&
-        !(srcDtype == DataType::INT64 && dstDtype == DataType::FP32)) {
+    const bool isFloatNarrowing = !isS4Widening && !isS4Narrowing && !isS16ToS4 && !isWidening && !isFpWidenPp &&
+                                  !isIntToFloat && !isFloatToSameInt && !isFloatToNarrowerInt && !isFloatToWiderInt &&
+                                  !isCrossWidth && !isInt2xNarrowing && !isIntIntTwoStep && !isInt4xNarrowing &&
+                                  !isInt4xWidening && !isFpNarrowRndSatPp && !isFpNarrowRndPp;
+    if (isFloatNarrowing) {
         PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, layout == "ZERO" || layout == "ONE")
             << "vf.astype: layout only supports ZERO/ONE for this conversion path " << "(src=" << DTypeStr(srcDtype)
             << ", dst=" << DTypeStr(dstDtype) << "), got " << layout;
         // Round mode validation for fallback (partCondition) paths:
         // FP32→FP16: supports CAST_ODD but NOT CAST_HYBRID
-        if (srcDtype == DataType::FP32 && dstDtype == DataType::FP16) {
+        if (srcDtype == DataType::FP32 && (dstDtype == DataType::FP16 || (dstDtype == DataType::BF16 && is9201))) {
             PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, round != "ROUND_H")
-                << "vf.astype: FP32→FP16 does not support round_mode CAST_HYBRID, "
+                << "vf.astype: FP32 float narrowing does not support round_mode CAST_HYBRID, "
                 << "supported values are CAST_RINT/CAST_ROUND/CAST_FLOOR/CAST_CEIL/CAST_TRUNC/CAST_ODD";
         } else if (srcDtype == DataType::FP16 && dstDtype == DataType::HF8) {
             // FP16→HF8 (CAST_ROUND/CAST_HYBRID) validated above; CAST_HYBRID must not be rejected here.
@@ -5080,6 +5251,24 @@ static std::string EmitVFCast(const ir::CallPtr& op, codegen::CodegenBase& codeg
                 << "(src=" << DTypeStr(srcDtype) << ", dst=" << DTypeStr(dstDtype) << "), "
                 << "supported values are CAST_RINT/CAST_ROUND/CAST_FLOOR/CAST_CEIL/CAST_TRUNC";
         }
+    }
+    if (modeValue == "MODE_MERGING") {
+        // Match ASC dav_9201 CastTrait::isSupportMergingMode. A direct
+        // conversion is not sufficient: other pairs use software merging in ASC.
+        const bool nativeMerging = (srcDtype == DataType::FP16 &&
+                                    (dstDtype == DataType::INT8 || dstDtype == DataType::INT4 ||
+                                     dstDtype == DataType::FP8E4M3FN || dstDtype == DataType::FP8E5M2)) ||
+                                   (srcDtype == DataType::FP32 &&
+                                    (dstDtype == DataType::FP16 || dstDtype == DataType::BF16 ||
+                                     dstDtype == DataType::HF8 || dstDtype == DataType::FP8E4M3FN ||
+                                     dstDtype == DataType::FP8E5M2)) ||
+                                   (srcDtype == DataType::BF16 &&
+                                    (dstDtype == DataType::FP8E4M3FN || dstDtype == DataType::FP8E5M2 ||
+                                     dstDtype == DataType::FP4E2M1 || dstDtype == DataType::FP4E1M2)) ||
+                                   isS16ToS4;
+        PRO_CODEGEN_CHECK(ExternalError::NOT_IMPLEMENTED_ERROR, nativeMerging)
+            << "vf.astype MERGING requires an ASC native 9201 merging conversion; other pairs need software "
+               "merging";
     }
     if (isS4Widening) {
         // INT4→FP16/BF16/INT16: specialized vcvt_s42*
@@ -5113,8 +5302,6 @@ static std::string EmitVFCast(const ir::CallPtr& op, codegen::CodegenBase& codeg
         // (dst, src, mask, ROUND, RS, PART, MODE): the 5th arg is the
         // rounding-saturation flag and the 6th is PART_EVEN/PART_ODD (mirrors
         // AscendC CastImpl: vcvt(..., round, sat, part, mode), 7 args).
-        PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, layout == "ZERO" || layout == "ONE")
-            << "vf.astype FP32->INT64 only supports layout ZERO/ONE, got " << layout;
         codegen.Emit("vcvt(" + dst + ", " + src + ", " + mask + ", " + round + ", " + sat + ", " + part + ", " +
                      modeValue + ");");
     } else if (isFloatToWiderInt || isCrossWidth) {
@@ -5145,15 +5332,8 @@ static std::string EmitVFCast(const ir::CallPtr& op, codegen::CodegenBase& codeg
         // 2x int narrowing with RS (b32→b16, b16→u8, b64→b32): vcvt(dst, src, mask, RS, PART, MODE) — 6 args
         codegen.Emit("vcvt(" + dst + ", " + src + ", " + mask + ", " + sat + ", " + part + ", " + modeValue + ");");
     } else if (isS16ToS4) {
-        // INT16→INT4: direct vcvt_s162s4, mirroring AscendC CastOperator's
-        // s162s4x2 path (vcvt_s162s4(dst, src, mask, SAT, PART_PP, MODE)).
-        // The old s16→f16→s4 two-step lost precision for values beyond the
-        // f16 exact-integer range and diverged from Reg::Cast.
-        codegen.Emit("#pragma clang diagnostic push");
-        codegen.Emit("#pragma clang diagnostic ignored \"-Wdeprecated-declarations\"");
-        codegen.Emit("vcvt_s162s4(" + dst + ", " + src + ", " + mask + ", " + sat + ", " + partPp + ", " + modeValue +
-                     ");");
-        codegen.Emit("#pragma clang diagnostic pop");
+        // Use the typed INT16-to-INT4 overload because Bisheng deprecates vcvt_s162s4.
+        codegen.Emit("vcvt(" + dst + ", " + src + ", " + mask + ", " + sat + ", " + partPp + ", " + modeValue + ");");
     } else if (isIntIntTwoStep) {
         // Multi-step int→int paths without a direct vcvt overload. All steps use
         // the vcvt 2-way PART form (layout ZERO/ONE):
@@ -5234,10 +5414,12 @@ static std::string EmitVFCast(const ir::CallPtr& op, codegen::CodegenBase& codeg
                      mask + ", " + modeValue + ");");
         codegen.Emit("vcvt((RegTensor<uint8_t>&)" + dst + ", (RegTensor<uint16_t>&)" + p + "tmp, " + mask +
                      ", RS_ENABLE, " + part + ", " + modeValue + ");");
-    } else if ((srcDtype == DataType::FP32 &&
+    } else if ((is9201 && (srcDtype == DataType::FP16 || srcDtype == DataType::BF16) &&
+                (dstDtype == DataType::FP8E4M3FN || dstDtype == DataType::FP8E5M2)) ||
+               (srcDtype == DataType::FP32 &&
                 (dstDtype == DataType::FP16 || dstDtype == DataType::BF16 || dstDtype == DataType::INT16)) ||
                (srcDtype == DataType::FP16 && dstDtype == DataType::HF8)) {
-        // Float narrowing with a 2-way PART: FP32→FP16/BF16/INT16, FP16→HF8.
+        // Float narrowing with a 2-way PART, including 9201 FP16/BF16→FP8.
         // vcvt(dst, src, mask, ROUND, RS, PART, MODE_ZEROING)
         codegen.Emit("vcvt(" + dst + ", " + src + ", " + mask + ", " + round + ", " + sat + ", " + part + ", " +
                      modeValue + ");");
@@ -5258,23 +5440,17 @@ static std::string EmitVFCast(const ir::CallPtr& op, codegen::CodegenBase& codeg
 
 static std::string EmitVFDeInterleave(const ir::CallPtr& op, codegen::CodegenBase& codegenBase)
 {
+    const auto part = GetVFPermutationPart(op);
+    if (part != ir::PackPart::UPPER_AND_LOWER) {
+        return EmitVFA6Permutation(op, codegenBase, part, true);
+    }
     auto& codegen = dynamic_cast<codegen::CCECodegen&>(codegenBase);
-    // Args order (dst pair prepended by codegen): [dst0, dst1, src0, src1].
-    PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() == 4)
-        << "vf.de_interleave requires 4 args (dst0, dst1, src0, src1)";
-    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, IsNoneOrUnknown(op->args_[2]->GetType()) ||
-                                                       ir::IsRegTensor(op->args_[2]->GetType()) ||
-                                                       ir::IsMaskReg(op->args_[2]->GetType()))
-        << op->name_ << " argument 3 must be a reg_tensor or a mask_reg";
-    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, IsNoneOrUnknown(op->args_[3]->GetType()) ||
-                                                       ir::IsRegTensor(op->args_[3]->GetType()) ||
-                                                       ir::IsMaskReg(op->args_[3]->GetType()))
-        << op->name_ << " argument 4 must be a reg_tensor or a mask_reg";
+    const bool mask = CheckVFPermutationSources(op, 2);
     std::string dst0 = codegen.GetExprAsCode(op->args_[0]);
     std::string dst1 = codegen.GetExprAsCode(op->args_[1]);
     std::string src0 = codegen.GetExprAsCode(op->args_[2]);
     std::string src1 = codegen.GetExprAsCode(op->args_[3]);
-    if (IsSrcMaskReg(op, 2)) {
+    if (mask) {
         DataType dtype = DataType::FP32;
         if (op->HasKwarg("dtype")) {
             dtype = op->GetKwarg<DataType>("dtype");
@@ -5307,7 +5483,9 @@ static std::string EmitVFDeInterleave(const ir::CallPtr& op, codegen::CodegenBas
     PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, s0Dt == s1Dt)
         << "vf.de_interleave requires src0 and src1 to have the same type, got src0=" << DTypeStr(s0Dt)
         << " src1=" << DTypeStr(s1Dt);
-    if (s0Dt.GetBit() == 64) {
+    if (s0Dt.GetBit() == 64 && codegen.GetArch() == npu::tile_fwk::NPUArch::DAV_9201) {
+        EmitA6B64DualPermutation(codegen, dst0, dst1, src0, src1, true);
+    } else if (s0Dt.GetBit() == 64) {
         std::string p = dst0 + "_dilv";
         EmitB64Deinterleave(codegen, p + "_s0", src0);
         EmitB64Deinterleave(codegen, p + "_s1", src1);
@@ -5897,6 +6075,20 @@ static std::string EmitVFGather(const ir::CallPtr& op, codegen::CodegenBase& cod
         // SupportBytes<1,2,4> and the gather.md reg→reg type table).
         DataType srcDt = GetExprDtype(op->args_[1]);
         DataType idxDt = GetExprDtype(op->args_[2]);
+        if (idxDt == DataType::INT4) {
+            PRO_CODEGEN_CHECK(ExternalError::NOT_IMPLEMENTED_ERROR,
+                              codegen.GetArch() == npu::tile_fwk::NPUArch::DAV_9201)
+                << "vf.gather packed INT4 indices require A6";
+            PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, srcDt == DataType::INT8 || srcDt == DataType::UINT8 ||
+                                                               srcDt == DataType::INT16 || srcDt == DataType::UINT16)
+                << "vf.gather packed indices support INT8/UINT8/INT16/UINT16 data";
+            const std::string width = srcDt.GetBit() == 8 ? "uint8_t" : "uint16_t";
+            const std::string indexView = srcDt.GetBit() == 8 ? "vector_u8" : "vector_u16";
+            codegen.Emit("vselrv2((RegTensor<" + width + ">&)" + codegen.GetExprAsCode(op->args_[0]) + ", (RegTensor<" +
+                         width + ">&)" + codegen.GetExprAsCode(op->args_[1]) + ", (" + indexView + "&)" +
+                         codegen.GetExprAsCode(op->args_[2]) + ");");
+            return "";
+        }
         PRO_CODEGEN_CHECK(ExternalError::NOT_IMPLEMENTED_ERROR, srcDt.GetBit() != 64)
             << "vf.gather (reg→reg) does not support b64 types (vselr limitation), got " << DTypeStr(srcDt);
         PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, (srcDt.GetBit() == idxDt.GetBit()))
@@ -7011,6 +7203,32 @@ REGISTER_BACKEND_OP(BackendCCE, VF_EXP_SUB)
         return EmitVFValueForm(op, codegen, EmitVFExpSub);
     });
 
+static std::string EmitVFAstypeReciprocal(const ir::CallPtr& op, codegen::CodegenBase& codegenBase)
+{
+    auto& codegen = dynamic_cast<codegen::CCECodegen&>(codegenBase);
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() == 3)
+        << "vf.astype_reciprocal requires src and mask";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, ir::IsRegTensor(op->args_[1]->GetType()) &&
+                                                       ir::IsMaskReg(op->args_[2]->GetType()) &&
+                                                       GetExprDtype(op->args_[1]) == DataType::FP8E6M2 &&
+                                                       GetExprDtype(op->args_[0]) == DataType::BF16)
+        << "vf.astype_reciprocal requires FP8E6M2 source, BF16 result and a mask register";
+    const int layout = op->HasKwarg("layout") ? op->GetKwarg<int>("layout") : static_cast<int>(ir::CastLayout::ZERO);
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, layout == static_cast<int>(ir::CastLayout::ZERO) ||
+                                                           layout == static_cast<int>(ir::CastLayout::ONE))
+        << "vf.astype_reciprocal only supports layout ZERO/ONE";
+    codegen.Emit("vcvt_rcpe6m22bf16(" + codegen.GetExprAsCode(op->args_[0]) + ", " +
+                 codegen.GetExprAsCode(op->args_[1]) + ", " + codegen.GetExprAsCode(op->args_[2]) + ", " +
+                 (layout == static_cast<int>(ir::CastLayout::ZERO) ? "PART_EVEN" : "PART_ODD") + ");");
+    return "";
+}
+
+REGISTER_BACKEND_OP(BackendCCE, "vf.astype_reciprocal")
+    .set_pipe(ir::PipeType::V)
+    .f_codegen([](const ir::CallPtr& op, codegen::CodegenBase& codegen) {
+        return EmitVFValueForm(op, codegen, EmitVFAstypeReciprocal);
+    });
+
 REGISTER_BACKEND_OP(BackendCCE, VF_ASTYPE)
     .set_pipe(ir::PipeType::V)
     .f_codegen([](const ir::CallPtr& op, codegen::CodegenBase& codegen) {
@@ -7816,7 +8034,9 @@ static std::string EmitVFBitCast(const ir::CallPtr& op, codegen::CodegenBase& co
     DataType targetDt = op->GetKwarg<DataType>("dtype");
     std::string dst = codegen.GetExprAsCode(op->args_[0]);
     std::string src = codegen.GetExprAsCode(op->args_[1]);
-    codegen.Emit(dst + " = (RegTensor<" + targetDt.ToCTypeString() + ">&)" + src + ";");
+    // Packed nibble registers have native carriers, not scalar C++ element types.
+    std::string carrier = cce::GetVFNativeCarrier(targetDt).value_or("RegTensor<" + targetDt.ToCTypeString() + ">");
+    codegen.Emit(dst + " = (" + carrier + "&)" + src + ";");
     return "";
 }
 
@@ -7858,6 +8078,93 @@ static std::string EmitSimdCall(const ir::CallPtr& op, codegen::CodegenBase& cod
 REGISTER_BACKEND_OP(BackendCCE, "simd.call")
     .set_pipe(ir::PipeType::V)
     .f_codegen([](const ir::CallPtr& op, codegen::CodegenBase& codegen) { return EmitSimdCall(op, codegen); });
+
+static std::string EmitVFA6PackDataBlock(const ir::CallPtr& op, codegen::CodegenBase& codegenBase)
+{
+    auto& codegen = dynamic_cast<codegen::CCECodegen&>(codegenBase);
+    PRO_CODEGEN_CHECK(ExternalError::NOT_IMPLEMENTED_ERROR, codegen.GetArch() == npu::tile_fwk::NPUArch::DAV_9201)
+        << op->name_ << " requires A6";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() == 2) << op->name_ << " requires one source";
+    const DataType dtype = GetExprDtype(op->args_[1]);
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                      ir::IsRegTensor(op->args_[1]->GetType()) && ((IsArithIntType(dtype) && dtype.GetBit() >= 16) ||
+                                                                   dtype == DataType::FP16 || dtype == DataType::FP32))
+        << op->name_ << " supports UINT16/INT16/FP16/UINT32/INT32/FP32/UINT64/INT64";
+    codegen.Emit("vpackv2(" + codegen.GetExprAsCode(op->args_[0]) + ", " + codegen.GetExprAsCode(op->args_[1]) + ");");
+    return "";
+}
+
+static std::string EmitVFA6Ternary(const ir::CallPtr& op, codegen::CodegenBase& codegenBase,
+                                   const std::string& instruction)
+{
+    auto& codegen = dynamic_cast<codegen::CCECodegen&>(codegenBase);
+    PRO_CODEGEN_CHECK(ExternalError::NOT_IMPLEMENTED_ERROR, codegen.GetArch() == npu::tile_fwk::NPUArch::DAV_9201)
+        << op->name_ << " requires A6";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() == 5)
+        << op->name_ << " requires an initialized old destination, two sources and mask";
+    CheckVFSourceRegisters(op, 4, false);
+    const DataType dtype = GetExprDtype(op->args_[1]);
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                      dtype == DataType::FP16 || dtype == DataType::FP32 || dtype == DataType::BF16)
+        << op->name_ << " supports FP16/FP32/BF16";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                      GetExprDtype(op->args_[2]) == dtype && GetExprDtype(op->args_[3]) == dtype)
+        << op->name_ << " old and source data registers must have the same dtype";
+    const std::string mode = VFZeroingOnly(op, op->name_);
+    const std::string dst = codegen.GetExprAsCode(op->args_[0]);
+    codegen.Emit(dst + " = " + codegen.GetExprAsCode(op->args_[1]) + ";");
+    codegen.Emit(instruction + "(" + dst + ", " + codegen.GetExprAsCode(op->args_[2]) + ", " +
+                 codegen.GetExprAsCode(op->args_[3]) + ", " + codegen.GetExprAsCode(op->args_[4]) + ", " + mode + ");");
+    return "";
+}
+
+REGISTER_BACKEND_OP(BackendCCE, "vf.fused_mul_sub_dst")
+    .set_pipe(ir::PipeType::V)
+    .f_codegen([](const ir::CallPtr& op, codegen::CodegenBase& codegen) {
+        return EmitVFValueForm(
+            op, codegen, [](const ir::CallPtr& o, codegen::CodegenBase& c) { return EmitVFA6Ternary(o, c, "vfms"); });
+    });
+
+REGISTER_BACKEND_OP(BackendCCE, "vf.fused_neg_mul_add_dst")
+    .set_pipe(ir::PipeType::V)
+    .f_codegen([](const ir::CallPtr& op, codegen::CodegenBase& codegen) {
+        return EmitVFValueForm(
+            op, codegen, [](const ir::CallPtr& o, codegen::CodegenBase& c) { return EmitVFA6Ternary(o, c, "vfnma"); });
+    });
+
+REGISTER_BACKEND_OP(BackendCCE, "vf.fused_neg_mul_sub_dst")
+    .set_pipe(ir::PipeType::V)
+    .f_codegen([](const ir::CallPtr& op, codegen::CodegenBase& codegen) {
+        return EmitVFValueForm(
+            op, codegen, [](const ir::CallPtr& o, codegen::CodegenBase& c) { return EmitVFA6Ternary(o, c, "vfnms"); });
+    });
+
+REGISTER_BACKEND_OP(BackendCCE, "vf.mul_dst_sub")
+    .set_pipe(ir::PipeType::V)
+    .f_codegen([](const ir::CallPtr& op, codegen::CodegenBase& codegen) {
+        return EmitVFValueForm(
+            op, codegen, [](const ir::CallPtr& o, codegen::CodegenBase& c) { return EmitVFA6Ternary(o, c, "vmsub"); });
+    });
+
+REGISTER_BACKEND_OP(BackendCCE, "vf.neg_mul_dst_add")
+    .set_pipe(ir::PipeType::V)
+    .f_codegen([](const ir::CallPtr& op, codegen::CodegenBase& codegen) {
+        return EmitVFValueForm(
+            op, codegen, [](const ir::CallPtr& o, codegen::CodegenBase& c) { return EmitVFA6Ternary(o, c, "vnmadd"); });
+    });
+
+REGISTER_BACKEND_OP(BackendCCE, "vf.neg_mul_dst_sub")
+    .set_pipe(ir::PipeType::V)
+    .f_codegen([](const ir::CallPtr& op, codegen::CodegenBase& codegen) {
+        return EmitVFValueForm(
+            op, codegen, [](const ir::CallPtr& o, codegen::CodegenBase& c) { return EmitVFA6Ternary(o, c, "vnmsub"); });
+    });
+
+REGISTER_BACKEND_OP(BackendCCE, "vf.pack_datablock")
+    .set_pipe(ir::PipeType::V)
+    .f_codegen([](const ir::CallPtr& op, codegen::CodegenBase& codegen) {
+        return EmitVFValueForm(op, codegen, EmitVFA6PackDataBlock);
+    });
 
 } // namespace backend
 } // namespace pypto

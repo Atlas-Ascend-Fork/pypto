@@ -271,6 +271,7 @@ void BindDType(py::module_& ir)
         .def_readonly_static("FP4", &DataType::FP4, "4-bit floating point")
         .def_readonly_static("FP8E4M3FN", &DataType::FP8E4M3FN, "8-bit floating point (E4M3FN format)")
         .def_readonly_static("FP8E5M2", &DataType::FP8E5M2, "8-bit floating point (E5M2 format)")
+        .def_readonly_static("FP8E6M2", &DataType::FP8E6M2, "A6 conversion-only 8-bit floating point (E6M2 format)")
         .def_readonly_static("FP8E8M0", &DataType::FP8E8M0, "8-bit floating point (E8M0 format)")
         .def_readonly_static("FP4E2M1", &DataType::FP4E2M1, "4-bit floating point (E2M1 format)")
         .def_readonly_static("FP4E1M2", &DataType::FP4E1M2, "4-bit floating point (E1M2 format)")
@@ -654,13 +655,15 @@ Members:
         .value("NO_STORE_REG", ir::SqueezeMode::NO_STORE_REG);
 
     py::enum_<ir::PackPart>(ir, "PackPart", R"pbdoc(
-Half selector for vf.pack / vf.unpack.
+Part selector for vf.pack / vf.unpack and vf.interleave / vf.de_interleave.
 
 Members:
     LOWER         lower half (default)
-    UPPER         upper half (RegTraitNumTwo supports LOWER only))pbdoc")
+    UPPER         upper half (RegTraitNumTwo supports LOWER only)
+    UPPER_AND_LOWER  both outputs, only for interleave / de_interleave (their default))pbdoc")
         .value("LOWER", ir::PackPart::LOWER)
-        .value("UPPER", ir::PackPart::UPPER);
+        .value("UPPER", ir::PackPart::UPPER)
+        .value("UPPER_AND_LOWER", ir::PackPart::UPPER_AND_LOWER);
 
     py::enum_<ir::MaskWidth>(ir, "MaskWidth", R"pbdoc(
 SPR mask bit-width for vf.get_mask_spr.

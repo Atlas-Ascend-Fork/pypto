@@ -25,6 +25,8 @@ from pypto_pro.language import Vf
 import pytest
 import torch
 
+from pypto import pypto_impl
+
 vf = Vf
 
 ST_DEVICE_ID = int(os.environ.get("TILE_FWK_DEVICE_ID", 0))
@@ -224,9 +226,8 @@ def test_with_section_cube():
     checks = []
     device = ST_DEVICE
     torch.npu.set_device(device)
-    device_name = torch.npu.get_device_name()
-    if not any(soc in device_name for soc in ("Ascend950", "Ascend960")):
-        logging.info("Current device is not Ascend950/Ascend960, skip.")
+    if pypto_impl.GetNPUArch() not in ("DAV_3510", "DAV_9201"):
+        logging.info("Current device is not 3510/9201, skip.")
         return
     torch.manual_seed(0)
     for _pl_dt, tdt, label, atol, rtol in DTYPES_FLOAT:
@@ -324,9 +325,8 @@ def with_section_cube_shape_generalization_kernel(
 def test_with_section_cube_shape_generalization():
     device = ST_DEVICE
     torch.npu.set_device(device)
-    device_name = torch.npu.get_device_name()
-    if not any(soc in device_name for soc in ("Ascend950", "Ascend960")):
-        logging.info("Current device is not Ascend950/Ascend960, skip.")
+    if pypto_impl.GetNPUArch() not in ("DAV_3510", "DAV_9201"):
+        logging.info("Current device is not 3510/9201, skip.")
         return
     torch.manual_seed(0)
     x_shapes = [(128, 128)]
@@ -556,9 +556,8 @@ def with_cube_then_vector_kernel(
 def test_with_cube_then_vector():
     device = ST_DEVICE
     torch.npu.set_device(device)
-    device_name = torch.npu.get_device_name()
-    if not any(soc in device_name for soc in ("Ascend950", "Ascend960")):
-        logging.info("Current device is not Ascend950/Ascend960, skip.")
+    if pypto_impl.GetNPUArch() not in ("DAV_3510", "DAV_9201"):
+        logging.info("Current device is not 3510/9201, skip.")
         return
     torch.manual_seed(0)
     a = torch.randn(64, 32, device=device, dtype=torch.float16)
@@ -673,9 +672,8 @@ def with_cube_then_vf_kernel(
 def test_with_cube_then_vf():
     device = ST_DEVICE
     torch.npu.set_device(device)
-    device_name = torch.npu.get_device_name()
-    if not any(soc in device_name for soc in ("Ascend950", "Ascend960")):
-        logging.info("Current device is not Ascend950/Ascend960, skip.")
+    if pypto_impl.GetNPUArch() not in ("DAV_3510", "DAV_9201"):
+        logging.info("Current device is not 3510/9201, skip.")
         return
     torch.manual_seed(0)
     a = torch.randn(64, 32, device=device, dtype=torch.float16)

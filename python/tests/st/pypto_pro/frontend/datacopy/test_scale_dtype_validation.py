@@ -27,6 +27,8 @@ import pytest
 import torch
 import torch_npu
 
+from pypto import pypto_impl
+
 ST_DEVICE_ID = int(os.environ.get("TILE_FWK_DEVICE_ID", 0))
 ST_DEVICE = f"npu:{ST_DEVICE_ID}"
 
@@ -100,7 +102,7 @@ def test_err_scale_tile_fp32():
     torch.npu.set_device(device)
 
     device_name = torch.npu.get_device_name()
-    if not any(soc in device_name for soc in ("Ascend950", "Ascend960")):
+    if pypto_impl.GetNPUArch() not in ("DAV_3510", "DAV_9201"):
         logging.info("Current device is %s, skip.", device_name)
         return
 
@@ -170,7 +172,7 @@ def test_err_scale_tile_fp16():
     torch.npu.set_device(device)
 
     device_name = torch.npu.get_device_name()
-    if not any(soc in device_name for soc in ("Ascend950", "Ascend960")):
+    if pypto_impl.GetNPUArch() not in ("DAV_3510", "DAV_9201"):
         logging.info("Current device is %s, skip.", device_name)
         return
 
@@ -240,7 +242,7 @@ def test_err_scale_tile_int32():
     torch.npu.set_device(device)
 
     device_name = torch.npu.get_device_name()
-    if not any(soc in device_name for soc in ("Ascend950", "Ascend960")):
+    if pypto_impl.GetNPUArch() not in ("DAV_3510", "DAV_9201"):
         logging.info("Current device is %s, skip.", device_name)
         return
 
@@ -320,7 +322,7 @@ def test_per_channel_fp32_manual_conversion():
     torch.npu.set_device(device)
 
     device_name = torch.npu.get_device_name()
-    if not any(soc in device_name for soc in ("Ascend950", "Ascend960")):
+    if pypto_impl.GetNPUArch() not in ("DAV_3510", "DAV_9201"):
         logging.info("Current device is %s, skip.", device_name)
         return
 

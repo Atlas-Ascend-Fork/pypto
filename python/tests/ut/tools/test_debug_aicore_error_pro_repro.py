@@ -157,7 +157,7 @@ def test_not_reproduced_advice_with_no_launch_metadata_only_references_script(re
 @pytest.mark.parametrize(("soc_log", "expected"), [
     ("get short_soc_version:Ascend950", "Ascend950"),
     ("", "未确认"),
-    ("get short_soc_version:Ascend950\nget short_soc_version:Ascend960", "未确认"),
+    ("get short_soc_version:Ascend950\nget short_soc_version:Ascend910B", "未确认"),
 ])
 def test_replay_report_uses_only_a_confirmed_cann_soc(repro, soc_log, expected):
     output = f"Reproduction device: Ascend950DT_9582\n{soc_log}\nerrcode:(95)"
@@ -200,7 +200,7 @@ def test_replay_compares_only_concrete_error_evidence(repro, original, replay, e
 
 
 
-@pytest.mark.parametrize("device", ["Ascend960", "Ascend910B", "unknown"])
+@pytest.mark.parametrize("device", ["Ascend310P", "Ascend910B", "unknown"])
 def test_other_architectures_do_not_use_a5_mapping(repro, device):
     report = _advice(repro, "errcode:(95,161)", device=device)
     assert "当前型号暂无错误码原因说明" in report

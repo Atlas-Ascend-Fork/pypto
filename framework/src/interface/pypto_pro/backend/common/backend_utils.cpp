@@ -67,6 +67,17 @@ CompareAttrs GetCompareAttrs(const ir::CallPtr& op)
 
 namespace cce {
 
+std::optional<std::string> GetVFNativeCarrier(const ir::DataType& dtype)
+{
+    if (dtype == ir::DataType::INT4 || dtype == ir::DataType::UINT4) {
+        return "vector_s4x2";
+    }
+    if (dtype == ir::DataType::FP8E6M2) {
+        return "vector_f8e6m2";
+    }
+    return std::nullopt;
+}
+
 std::string GetOperandAsCode(codegen::CCECodegen& codegen, const ir::ExprPtr& expr)
 {
     auto value = codegen.GetExprAsCode(expr);

@@ -49,6 +49,10 @@ CompareAttrs GetCompareAttrs(const ir::CallPtr& op);
 
 namespace cce {
 
+/// Native VF carriers for dtypes not covered by PTO's RegTensor traits.
+/// UINT4 shares INT4's packed carrier for raw bits only; it is not a signed numerical conversion.
+std::optional<std::string> GetVFNativeCarrier(const ir::DataType& dtype);
+
 /// Adapt an IR value to a data-instruction operand, extracting a tile's PTO descriptor.
 /// Tile expressions must denote wrappers; SIMD/SIMT pointer operands use GetExprAsCode instead.
 std::string GetOperandAsCode(codegen::CCECodegen& codegen, const ir::ExprPtr& expr);

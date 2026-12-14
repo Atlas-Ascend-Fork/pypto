@@ -29,6 +29,8 @@ import pypto_pro.language as pl
 import pytest
 import torch
 
+from pypto import pypto_impl
+
 ST_DEVICE_ID = int(os.environ.get("TILE_FWK_DEVICE_ID", 0))
 ST_DEVICE = f"npu:{ST_DEVICE_ID}"
 
@@ -108,7 +110,7 @@ def test_store_tile_basic():
     torch.npu.set_device(device)
 
     device_name = torch.npu.get_device_name()
-    if not any(soc in device_name for soc in ("Ascend950", "Ascend960")):
+    if pypto_impl.GetNPUArch() not in ("DAV_3510", "DAV_9201"):
         logging.info("Current device is %s, skip.", device_name)
         return
 
@@ -186,7 +188,7 @@ def test_store_tile_offset(tile_row, tile_col):
     torch.npu.set_device(device)
 
     device_name = torch.npu.get_device_name()
-    if not any(soc in device_name for soc in ("Ascend950", "Ascend960")):
+    if pypto_impl.GetNPUArch() not in ("DAV_3510", "DAV_9201"):
         logging.info("Current device is %s, skip.", device_name)
         return
 
@@ -261,7 +263,7 @@ def test_store_tile_relu():
     torch.npu.set_device(device)
 
     device_name = torch.npu.get_device_name()
-    if not any(soc in device_name for soc in ("Ascend950", "Ascend960")):
+    if pypto_impl.GetNPUArch() not in ("DAV_3510", "DAV_9201"):
         logging.info("Current device is %s, skip.", device_name)
         return
 
@@ -364,7 +366,7 @@ def test_per_channel_scale_pattern(pattern):
     torch.npu.set_device(device)
 
     device_name = torch.npu.get_device_name()
-    if not any(soc in device_name for soc in ("Ascend950", "Ascend960")):
+    if pypto_impl.GetNPUArch() not in ("DAV_3510", "DAV_9201"):
         logging.info("Current device is %s, skip.", device_name)
         return
 
@@ -458,7 +460,7 @@ def test_per_channel_move_varying_scale():
     torch.npu.set_device(device)
 
     device_name = torch.npu.get_device_name()
-    if not any(soc in device_name for soc in ("Ascend950", "Ascend960")):
+    if pypto_impl.GetNPUArch() not in ("DAV_3510", "DAV_9201"):
         logging.info("Current device is %s, skip.", device_name)
         return
 
@@ -548,7 +550,7 @@ def test_per_channel_store_tile():
     torch.npu.set_device(device)
 
     device_name = torch.npu.get_device_name()
-    if not any(soc in device_name for soc in ("Ascend950", "Ascend960")):
+    if pypto_impl.GetNPUArch() not in ("DAV_3510", "DAV_9201"):
         logging.info("Current device is %s, skip.", device_name)
         return
 

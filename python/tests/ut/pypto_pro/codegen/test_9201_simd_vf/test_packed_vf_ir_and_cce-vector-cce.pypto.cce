@@ -1,0 +1,31 @@
+#if defined(__DAV_VEC__)
+#ifndef PYPTO_SYNCED_TILE_DEFINED
+#define PYPTO_SYNCED_TILE_DEFINED
+#include <stdint.h>
+template<class Tile, uint32_t N> struct SyncedTile {
+    using PtoTile = Tile;
+    PtoTile tile;
+    int64_t mutex_ids[N];
+};
+#endif
+#include <pypto_dump.h>
+#include <pypto_vf_support.h>
+__simd_vf__ inline void packed_vf(RtWrap<int16_t>& pairs, RtWrap<uint8_t>& raw, MaskReg& mask)
+{
+    vector_s4x2 index;
+    vcvt(index, pairs, mask, RS_ENABLE, PART_P2, MODE_ZEROING);
+    vector_s4x2 packed;
+    packed = (vector_s4x2&)raw;
+    RtWrap<uint8_t> data;
+    data = (RegTensor<uint8_t>&)packed;
+    RtWrap<uint8_t> gathered;
+    vselrv2((RegTensor<uint8_t>&)gathered, (RegTensor<uint8_t>&)data, (vector_u8&)index);
+    return;
+}
+
+__aicore__ inline void kernel_impl_vector()
+{
+
+    return;
+}
+#endif

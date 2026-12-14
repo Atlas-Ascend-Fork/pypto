@@ -108,6 +108,8 @@ from pypto_pro.language import Vf as vf  # noqa: N813
 import pytest
 import torch
 
+from pypto import pypto_impl
+
 N = 128
 BLOCK = 64
 SENTINEL = -10.0
@@ -345,9 +347,9 @@ def _device():
 def _check_npu():
     try:
         torch.npu.set_device(_device())
-        name = torch.npu.get_device_name()
-        if not any(soc in name for soc in ("Ascend950", "Ascend960")):
-            pytest.skip(f"Device {name} is not 3510/9201 (Ascend950/Ascend960). Skip.")
+        arch = pypto_impl.GetNPUArch()
+        if arch not in ("DAV_3510", "DAV_9201"):
+            pytest.skip(f"VF control-flow tests require 3510 or 9201, got {arch}.")
         return True
     except RuntimeError as exc:
         pytest.skip(f"NPU unavailable: {exc}")

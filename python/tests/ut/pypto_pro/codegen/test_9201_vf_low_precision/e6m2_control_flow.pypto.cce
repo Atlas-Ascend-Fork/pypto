@@ -1,0 +1,61 @@
+#if defined(__DAV_VEC__)
+#ifndef PYPTO_SYNCED_TILE_DEFINED
+#define PYPTO_SYNCED_TILE_DEFINED
+#include <stdint.h>
+template<class Tile, uint32_t N> struct SyncedTile {
+    using PtoTile = Tile;
+    PtoTile tile;
+    int64_t mutex_ids[N];
+};
+#endif
+#include <pypto_dump.h>
+#include <pypto_vf_support.h>
+__simd_vf__ inline void _e6m2_control_flow(__ubuf__ bfloat16_t* out_0, uint32_t out_0__valid_row, uint32_t out_0__valid_col, int32_t n_0)
+{
+    MaskReg p_0;
+    p_0 = pset_b16(PAT_ALL);
+    RtWrap<bfloat16_t> src_0;
+    vlds(src_0, out_0, 0, NORM);
+    vector_f8e6m2 x_0;
+    vcvt_bf162e6m2(x_0, src_0, p_0, ROUND_R, PART_EVEN, MODE_ZEROING);
+    const uint16_t i__iterator_0_ub = (uint16_t)(n_0);
+    vector_f8e6m2 x_1 = x_0;
+
+    for (uint16_t i__iterator_0 = 0; i__iterator_0 < i__iterator_0_ub; i__iterator_0 += 1) {
+        RtWrap<bfloat16_t> b_0;
+        vcvt_rcpe6m22bf16(b_0, x_1, p_0, PART_EVEN);
+        vector_f8e6m2 x_2;
+        vcvt_bf162e6m2(x_2, b_0, p_0, ROUND_R, PART_EVEN, MODE_ZEROING);
+        x_1 = x_2;
+        continue;
+    }
+    auto _expr_tmp_0_0 = (((int64_t)n_0) > 0);
+    vector_f8e6m2 x_6;
+    if (_expr_tmp_0_0) {
+        RtWrap<uint8_t> raw_0;
+        raw_0 = (RegTensor<uint8_t>&)x_1;
+        vector_f8e6m2 x_4;
+        x_4 = (vector_f8e6m2&)raw_0;
+        x_6 = x_4;
+    } else {
+        vector_f8e6m2 x_5;
+        vcvt_bf162e6m2(x_5, src_0, p_0, ROUND_R, PART_EVEN, MODE_ZEROING);
+        x_6 = x_5;
+    }
+    RtWrap<bfloat16_t> result_0;
+    vcvt_e6m22bf16(result_0, x_6, p_0, PART_EVEN);
+    vsts(result_0, out_0, 0, NORM_B16, p_0);
+    return;
+}
+
+__aicore__ inline void kernel_impl_vector(__gm__ bfloat16_t* out_0, int32_t n_0)
+{
+
+    int64_t _tuple_anchor_0_0[] = {static_cast<int64_t>(1), static_cast<int64_t>(128)};
+    using dst_0_Type = SyncedTile<Tile<TileType::Vec, bfloat16_t, 1, 128, BLayout::RowMajor, -1, -1, SLayout::NoneBox, 512, PadValue::Null, CompactMode::Normal>, 0>;
+    dst_0_Type dst_0{dst_0_Type::PtoTile(1, 128), {}};
+    TASSIGN(dst_0.tile, 0x0);
+    _e6m2_control_flow((__ubuf__ bfloat16_t *)dst_0.tile.data(), (uint32_t)dst_0.tile.GetValidRow(), (uint32_t)dst_0.tile.GetValidCol(), n_0);
+    return;
+}
+#endif

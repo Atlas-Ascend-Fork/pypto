@@ -28,6 +28,8 @@ from pypto_pro.language import Vf as vf  # noqa: N813
 import pytest
 import torch
 
+from pypto import pypto_impl
+
 ST_DEVICE_ID = int(os.environ.get("TILE_FWK_DEVICE_ID", 0))
 ST_DEVICE = f"npu:{ST_DEVICE_ID}"
 
@@ -44,7 +46,7 @@ def _require_3510_or_9201(device):
     except RuntimeError as exc:
         pytest.skip(f"NPU unavailable: {exc}")
     name = torch.npu.get_device_name()
-    if not any(arch in name for arch in ("Ascend950", "Ascend960")):
+    if pypto_impl.GetNPUArch() not in ("DAV_3510", "DAV_9201"):
         pytest.skip(f"Current device is {name}, not 3510 or 9201. Skip.")
 
 

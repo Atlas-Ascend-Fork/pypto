@@ -29,6 +29,8 @@ import pypto_pro.language as pl
 import pytest
 import torch
 
+from pypto import pypto_impl
+
 ST_DEVICE_ID = int(os.environ.get("TILE_FWK_DEVICE_ID", 0))
 ST_DEVICE = f"npu:{ST_DEVICE_ID}"
 
@@ -169,8 +171,8 @@ def _quant_golden(x: torch.Tensor, scale: float, dst_dtype) -> torch.Tensor:
 def test_fp32_acc_to_uint8_scalar(m, n):
     device = ST_DEVICE
     torch.npu.set_device(device)
-    if not any(soc in torch.npu.get_device_name() for soc in ("Ascend950", "Ascend960")):
-        logging.info("skip: not Ascend950/Ascend960")
+    if pypto_impl.GetNPUArch() not in ("DAV_3510", "DAV_9201"):
+        logging.info("skip: not 3510/9201")
         return
     vm, vn = min(m, 64), min(n, 64)
     q = torch.randn(m, n, device=device, dtype=torch.float32)
@@ -187,8 +189,8 @@ def test_fp32_acc_to_uint8_scalar(m, n):
 def test_fp32_acc_to_bf16_scalar(m, n):
     device = ST_DEVICE
     torch.npu.set_device(device)
-    if not any(soc in torch.npu.get_device_name() for soc in ("Ascend950", "Ascend960")):
-        logging.info("skip: not Ascend950/Ascend960")
+    if pypto_impl.GetNPUArch() not in ("DAV_3510", "DAV_9201"):
+        logging.info("skip: not 3510/9201")
         return
     vm, vn = min(m, 64), min(n, 64)
     q = torch.randn(m, n, device=device, dtype=torch.float32)
@@ -205,8 +207,8 @@ def test_fp32_acc_to_bf16_scalar(m, n):
 def test_int32_acc_to_uint8_scalar(m, n):
     device = ST_DEVICE
     torch.npu.set_device(device)
-    if not any(soc in torch.npu.get_device_name() for soc in ("Ascend950", "Ascend960")):
-        logging.info("skip: not Ascend950/Ascend960")
+    if pypto_impl.GetNPUArch() not in ("DAV_3510", "DAV_9201"):
+        logging.info("skip: not 3510/9201")
         return
     vm, vn = min(m, 64), min(n, 64)
     q = torch.randint(-8, 9, (m, n), device=device, dtype=torch.int8)
@@ -223,8 +225,8 @@ def test_int32_acc_to_uint8_scalar(m, n):
 def test_int32_acc_to_bf16_scalar(m, n):
     device = ST_DEVICE
     torch.npu.set_device(device)
-    if not any(soc in torch.npu.get_device_name() for soc in ("Ascend950", "Ascend960")):
-        logging.info("skip: not Ascend950/Ascend960")
+    if pypto_impl.GetNPUArch() not in ("DAV_3510", "DAV_9201"):
+        logging.info("skip: not 3510/9201")
         return
     vm, vn = min(m, 64), min(n, 64)
     q = torch.randint(-8, 9, (m, n), device=device, dtype=torch.int8)
@@ -246,8 +248,8 @@ def test_int32_acc_to_uint8_per_channel():
     m, n = 64, 64
     device = ST_DEVICE
     torch.npu.set_device(device)
-    if not any(soc in torch.npu.get_device_name() for soc in ("Ascend950", "Ascend960")):
-        logging.info("skip: not Ascend950/Ascend960")
+    if pypto_impl.GetNPUArch() not in ("DAV_3510", "DAV_9201"):
+        logging.info("skip: not 3510/9201")
         return
     vm, vn = min(m, 64), min(n, 64)
     # Cover negative clamping and scaled values above the signed INT8 upper bound.
@@ -266,8 +268,8 @@ def test_int32_acc_to_bf16_per_channel():
     m, n = 64, 64
     device = ST_DEVICE
     torch.npu.set_device(device)
-    if not any(soc in torch.npu.get_device_name() for soc in ("Ascend950", "Ascend960")):
-        logging.info("skip: not Ascend950/Ascend960")
+    if pypto_impl.GetNPUArch() not in ("DAV_3510", "DAV_9201"):
+        logging.info("skip: not 3510/9201")
         return
     vm, vn = min(m, 64), min(n, 64)
     q = torch.randint(-8, 9, (m, n), device=device, dtype=torch.int8)

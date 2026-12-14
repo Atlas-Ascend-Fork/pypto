@@ -34,6 +34,8 @@ import pytest
 import torch
 import torch_npu  # noqa: F401 — registers npu backend
 
+from pypto import pypto_impl
+
 ST_DEVICE_ID = int(os.environ.get("TILE_FWK_DEVICE_ID", 0))
 ST_DEVICE = f"npu:{ST_DEVICE_ID}"
 
@@ -53,8 +55,8 @@ def _check_npu():
     try:
         torch.npu.set_device(ST_DEVICE)
         name = torch.npu.get_device_name()
-        if not any(soc in name for soc in ("Ascend950", "Ascend960")):
-            pytest.skip(f"Device {name} is not 3510/9201 (Ascend950/Ascend960). Skip.")
+        if pypto_impl.GetNPUArch() not in ("DAV_3510", "DAV_9201"):
+            pytest.skip(f"Device {name} is not 3510/9201. Skip.")
         return True
     except RuntimeError as exc:
         pytest.skip(f"NPU unavailable: {exc}")

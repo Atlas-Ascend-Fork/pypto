@@ -45,6 +45,8 @@ from pypto_pro.runtime.sanitizer_replay import (
 import pytest
 import torch
 
+from pypto import pypto_impl
+
 logging.basicConfig(level=logging.INFO)
 
 ST_DEVICE_ID = int(os.environ.get("TILE_FWK_DEVICE_ID", 0))
@@ -72,8 +74,8 @@ def _require_3510_or_9201(device):
     except RuntimeError as exc:
         pytest.skip(f"NPU unavailable: {exc}")
     name = torch.npu.get_device_name()
-    if not any(soc in name for soc in ("Ascend950", "Ascend960")):
-        pytest.skip(f"Current device is {name}, not 3510/9201 (Ascend950/Ascend960). Skip.")
+    if pypto_impl.GetNPUArch() not in ("DAV_3510", "DAV_9201"):
+        pytest.skip(f"Current device is {name}, not 3510/9201. Skip.")
 
 
 def _inputs(device, shape, dtype=torch.float16):

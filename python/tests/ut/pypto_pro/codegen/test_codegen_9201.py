@@ -17,7 +17,7 @@ import subprocess
 
 import pypto_pro
 from pypto_pro import ir
-from pypto_pro._errors import NotSupported
+from pypto_pro._errors import NotSupported, PyptoProError
 import pypto_pro.language as pl
 from pypto_pro.language import Vf as vf  # noqa: N813
 import pytest
@@ -170,6 +170,101 @@ def test_register_shift_unsigned_operand_is_9201_only(arch, monkeypatch, assert_
         ])
     assert f"__simd_vf__ inline void _register_shift({', '.join(params)})" in source
     assert f"_register_shift({', '.join(args)});" in source
+
+
+@pytest.mark.parametrize("arch", [NpuArch.DAV_3510, NpuArch.DAV_9201], ids=["3510", "9201"])
+def test_vf_shift_runtime_scalar_count_abi(arch, monkeypatch, assert_golden):
+    @pl.vector_function
+    def shift(dst, count):
+        preg = vf.create_mask(dtype=pl.DT_INT32)
+        src = vf.full(-19, dtype=pl.DT_INT32)
+        vf.store_align(dst, vf.shift_left(src, count, preg), preg, 0)
+        vf.store_align(dst, vf.shift_right(src, count, preg), preg, 64)
+
+    @pl.jit(auto_mutex=False)
+    def kernel(out: pl.Ptr[pl.DT_INT32], count: pl.DT_INT32):
+        tile_type = pl.TileType(shape=[2, 64], dtype=pl.DT_INT32, target_memory=pl.MemorySpace.Vec)
+        dst = pl.make_tile(tile_type, addr=0)
+        with pl.section_vector():
+            shift(dst, count)
+
+    monkeypatch.setenv("PYPTOPRO_JIT_ARCH", str(arch))
+    program, matched = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    assert matched
+    assert_golden(program, "vector-ir")
+    cpp = CCECodegen(ir.SectionKind.Vector).generate_single(program, arch)
+    assert_golden(cpp, "vector-cce")
+
+
+@pytest.mark.parametrize("arch", [NpuArch.DAV_3510, NpuArch.DAV_9201], ids=["3510", "9201"])
+def test_vf_shift_right_b64_runtime_count(arch, monkeypatch):
+    @pl.vector_function
+    def shift(src, dst, count):
+        preg = vf.create_mask(dtype=pl.DT_INT64)
+        output_p = vf.create_mask(dtype=pl.DT_INT32)
+        value = vf.load_align(src)
+        unsigned = vf.bit_cast(value, dtype=pl.DT_UINT64)
+        signed_result = vf.shift_right(value, count, preg)
+        unsigned_result = vf.shift_right(unsigned, count, preg)
+        vf.store_align(dst, vf.bit_cast(signed_result, dtype=pl.DT_INT32), output_p, 0)
+        vf.store_align(dst, vf.bit_cast(unsigned_result, dtype=pl.DT_INT32), output_p, 64)
+
+    @pl.jit(auto_mutex=False)
+    def kernel(src: pl.Ptr[pl.DT_INT64], dst: pl.Ptr[pl.DT_INT32], count: pl.DT_INT32):
+        src_type = pl.TileType(shape=[1, 32], dtype=pl.DT_INT64, target_memory=pl.MemorySpace.Vec)
+        dst_type = pl.TileType(shape=[2, 64], dtype=pl.DT_INT32, target_memory=pl.MemorySpace.Vec)
+        src_tile = pl.make_tile(src_type, addr=0)
+        dst_tile = pl.make_tile(dst_type, addr=256)
+        with pl.section_vector():
+            shift(src_tile, dst_tile, count)
+
+    monkeypatch.setenv("PYPTOPRO_JIT_ARCH", str(arch))
+    program, matched = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    assert matched
+    cpp = CCECodegen(ir.SectionKind.Vector).generate_single(program, arch)
+    signed = "signed_result_0_shift_"
+    unsigned = "unsigned_result_0_shift_"
+    int32_view = "(RegTensor<int32_t>&)"
+    uint32_view = "(RegTensor<uint32_t>&)"
+    count_view = uint32_view if arch == NpuArch.DAV_9201 else int32_view
+    for prefix, data_view in ((signed, int32_view), (unsigned, uint32_view)):
+        assert f"vcmp_lt({prefix}_lt32_, {int32_view}{prefix}_norm_, {int32_view}{prefix}_bias_," in cpp
+        assert f"vshr({data_view}{prefix}_lo1_, {data_view}{prefix}s_hi_, {count_view}{prefix}_c32_," in cpp
+        assert f"vsel({int32_view}{prefix}_lod_, {int32_view}{prefix}_lo0_, {int32_view}{prefix}_lo1_," in cpp
+    assert f"vshrs({int32_view}{signed}_hi1_, {int32_view}{signed}s_hi_, (int16_t)31," in cpp
+    assert f"vbr({int32_view}{unsigned}_hi1_, (int32_t)0);" in cpp
+
+
+@pytest.mark.parametrize("arch,count_dtype", [
+    (NpuArch.DAV_3510, pl.DT_UINT32),
+    (NpuArch.DAV_9201, pl.DT_UINT16),
+    (NpuArch.DAV_9201, pl.DT_UINT32),
+], ids=["3510-u32", "9201-u16", "9201-u32"])
+def test_vf_shift_unsigned_register_count(arch, count_dtype, monkeypatch, assert_golden):
+    @pl.vector_function
+    def shift(dst):
+        preg = vf.create_mask(dtype=pl.DT_INT32)
+        src = vf.full(-19, dtype=pl.DT_INT32)
+        count = vf.full(1, dtype=count_dtype)
+        vf.store_align(dst, vf.shift_right(src, count, preg), preg)
+
+    @pl.jit(auto_mutex=False)
+    def kernel(out: pl.Ptr[pl.DT_INT32]):
+        tile_type = pl.TileType(shape=[1, 64], dtype=pl.DT_INT32, target_memory=pl.MemorySpace.Vec)
+        dst = pl.make_tile(tile_type, addr=0)
+        with pl.section_vector():
+            shift(dst)
+
+    monkeypatch.setenv("PYPTOPRO_JIT_ARCH", str(arch))
+    program, matched = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    assert matched
+    codegen = CCECodegen(ir.SectionKind.Vector)
+    if arch == NpuArch.DAV_9201 and count_dtype == pl.DT_UINT32:
+        assert_golden(program, "vector-ir")
+        assert_golden(codegen.generate_single(program, arch), "vector-cce")
+    else:
+        with pytest.raises((RuntimeError, PyptoProError), match=r"vf\.shift_right .*shift register must be"):
+            codegen.generate_single(program, arch)
 
 
 @pytest.mark.parametrize("arch", [NpuArch.DAV_3510, NpuArch.DAV_9201])

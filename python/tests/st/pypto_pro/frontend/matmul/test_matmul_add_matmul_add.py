@@ -18,6 +18,8 @@ import pypto_pro.language as pl
 import pytest
 import torch
 
+from pypto import pypto_impl
+
 
 @pl.jit()
 def matmul_add_matmul_add_9201(
@@ -162,8 +164,8 @@ def test_matmul_add_matmul_add_9201():
     device = f"npu:{device_id}"
 
     device_name = torch.npu.get_device_name()
-    if "Ascend960" not in device_name:
-        pytest.skip(f"Device {device_name} is not 9201 (Ascend960). Skip.")
+    if pypto_impl.GetNPUArch() != "DAV_9201":
+        pytest.skip(f"Device {device_name} is not 9201. Skip.")
     shape = [64, 64]
     torch.manual_seed(0)
     dtype = torch.float32

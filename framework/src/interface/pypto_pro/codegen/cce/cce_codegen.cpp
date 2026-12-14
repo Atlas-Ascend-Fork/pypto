@@ -1544,11 +1544,8 @@ std::string CCECodegen::GetGeneratedType(const ir::TypePtr& type) const
     if (auto regType = ir::As<ir::RegType>(type)) {
         switch (regType->regtype_) {
             case ir::RegKind::VecReg:
-                if (regType->dtype_ == DataType::INT4) {
-                    return "vector_s4x2";
-                }
-                if (regType->dtype_ == DataType::UINT4) {
-                    return "vector_u4x2";
+                if (auto carrier = backend::cce::GetVFNativeCarrier(regType->dtype_)) {
+                    return *carrier;
                 }
                 return "RtWrap<" + regType->dtype_.ToCTypeString() + ">";
             case ir::RegKind::PredReg:
@@ -3365,9 +3362,11 @@ namespace {
 std::string CppTypeForField(const ir::TypePtr& t)
 {
     if (auto scalar = ir::As<ir::ScalarType>(t)) {
-        std::string ctype = scalar->dtype_.ToCTypeString();
-        PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, ctype != "unknown")
-            << "Struct field uses unsupported scalar dtype: " << scalar->dtype_.ToString();
+        const auto dtype = scalar->dtype_;
+        const auto ctype = dtype.ToCTypeString();
+        PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                          ctype != IR_KW_TYPE_UNKNOWN && dtype != DataType::INT4 && dtype != DataType::UINT4)
+            << "Struct field uses unsupported scalar dtype: " << dtype.ToString();
         return ctype;
     }
     if (ir::As<ir::TileType>(t)) {

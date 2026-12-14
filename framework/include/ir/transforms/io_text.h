@@ -724,6 +724,8 @@ static inline const npu::tile_fwk::BiMap<npu::tile_fwk::DataType>& GetTileFwkDat
         {DataType::DT_FP8E4M3, IR_KW_TYPE_FP8E4M3FN},
         {DataType::DT_FP8E5M2, IR_KW_TYPE_FP8E5M2},
         {DataType::DT_FP8E8M0, IR_KW_TYPE_FP8E8M0},
+        {DataType::DT_FP8E6M2, IR_KW_TYPE_FP8E6M2},
+
         {DataType::DT_FP4_E2M1X2, IR_KW_TYPE_FP4E2M1},
         {DataType::DT_FP4_E1M2X2, IR_KW_TYPE_FP4E1M2},
         {DataType::DT_HF8, IR_KW_TYPE_HF8},

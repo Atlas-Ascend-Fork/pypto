@@ -2533,19 +2533,18 @@ def jit(
 
         simt_kernel[stream, grid, thread_block](x)
 
-    Usage (AICPU kernel -- explicit mode, CpuKernelContext flattened)::
+    Usage (AICPU kernel on 9201)::
 
-        @pl.jit(mode="aicpu_kernel")
+        @pl.jit(mode="aicpu_kernel", arch="9201")
         def metadata_kernel(
-            seq_lens: pl.Tensor[[pl.DYNAMIC], pl.DT_INT64, pl.Input],
-            metadata: pl.Tensor[[pl.DYNAMIC], pl.DT_UINT32, pl.Output],
-            num_heads: pl.DT_INT32,
-            soc_version: str,
+            seq_lens: pl.Tensor[[pl.DYNAMIC], pl.DT_INT32, pl.Input],
+            metadata: pl.Tensor[[2], pl.DT_INT32, pl.Output],
         ):
-            n = pl.numel(seq_lens)
-            head = pl.getval(seq_lens, 0)
+            pl.setval(metadata, 0, pl.numel(seq_lens))
+            pl.setval(metadata, 1, pl.getval(seq_lens, 0))
 
-        metadata_kernel(seq_lens, metadata, 8, "Ascend960")  # or metadata_kernel[stream](...)
+        # Both arguments are int32 NPU tensors. seq_lens is nonempty.
+        metadata_kernel(seq_lens, metadata)
     """
 
     if not isinstance(auto_mutex, bool):

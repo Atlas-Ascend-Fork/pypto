@@ -621,11 +621,10 @@ TEST(BackendCCEVFOpsTest, EmitsPackAndCastIntrinsics)
                  {{"layout", EnumValue(ir::CastLayout::ONE)}, {"dtype", ir::DataType::FP16}}, "fp16");
     ExpectInvoke(codegen, VF_ASTYPE, {"vcvt_f162s4(s4, fp16, mask, ROUND_F, RS_ENABLE, PART_P1, MODE_ZEROING);"},
                  {fp16, mask}, with_dtype(cast_options, ir::DataType::INT4), "s4");
-    // INT16→INT4: direct vcvt_s162s4 (AscendC Reg::Cast s162s4x2 path)
+    // INT16→INT4: typed vcvt (AscendC Reg::Cast s162s4x2 path)
     // Default layout=ZERO → PART_P0, default saturate=OFF → RS_DISABLE
-    ExpectInvoke(codegen, VF_ASTYPE,
-                 {"vcvt_s162s4(s4, i16, mask, RS_DISABLE, PART_P0, MODE_ZEROING);", "#pragma clang diagnostic ignored"},
-                 {i16, mask}, {{"dtype", ir::DataType::INT4}}, "s4");
+    ExpectInvoke(codegen, VF_ASTYPE, {"vcvt(s4, i16, mask, RS_DISABLE, PART_P0, MODE_ZEROING);"}, {i16, mask},
+                 {{"dtype", ir::DataType::INT4}}, "s4");
     // UINT8→INT16: two-step u8→f16→s16
     ExpectInvoke(codegen, VF_ASTYPE,
                  {"vcvt(i16_f16_tmp, u8, mask, PART_EVEN, MODE_ZEROING);",
@@ -1483,11 +1482,10 @@ TEST(BackendCCEVFOpsTest, EmitsB64LoadStoreAndNewCastPaths)
     ExpectInvoke(codegen, VF_ASTYPE, {"vcvt(i32, i64, mask, RS_DISABLE, PART_EVEN, MODE_ZEROING);"}, {i64, mask},
                  {{"layout", EnumValue(ir::CastLayout::ZERO)}, {"dtype", ir::DataType::INT32}}, "i32");
 
-    // INT16→INT4: direct vcvt_s162s4 (AscendC Reg::Cast s162s4x2 path)
+    // INT16→INT4: typed vcvt (AscendC Reg::Cast s162s4x2 path)
     auto s4 = MakeRegVar("s4", ir::DataType::INT4);
-    ExpectInvoke(codegen, VF_ASTYPE,
-                 {"vcvt_s162s4(s4, i16, mask, RS_DISABLE, PART_P0, MODE_ZEROING);", "#pragma clang diagnostic ignored"},
-                 {i16, mask}, {{"layout", EnumValue(ir::CastLayout::ZERO)}, {"dtype", ir::DataType::INT4}}, "s4");
+    ExpectInvoke(codegen, VF_ASTYPE, {"vcvt(s4, i16, mask, RS_DISABLE, PART_P0, MODE_ZEROING);"}, {i16, mask},
+                 {{"layout", EnumValue(ir::CastLayout::ZERO)}, {"dtype", ir::DataType::INT4}}, "s4");
 
     // UINT32→INT8: three-step u32→(s32)→f32→f16→s8
     ExpectInvoke(codegen, VF_ASTYPE,

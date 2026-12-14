@@ -25,6 +25,8 @@ import pypto_pro.language as pl
 import pytest
 import torch
 
+from pypto import pypto_impl
+
 ST_DEVICE_ID = int(os.environ.get("TILE_FWK_DEVICE_ID", 0))
 ST_DEVICE = f"npu:{ST_DEVICE_ID}"
 
@@ -92,7 +94,7 @@ def test_move_fp32_to_fp16():
     torch.npu.set_device(device)
 
     device_name = torch.npu.get_device_name()
-    if not any(soc in device_name for soc in ("Ascend950", "Ascend960")):
+    if pypto_impl.GetNPUArch() not in ("DAV_3510", "DAV_9201"):
         logging.info("Current device is %s, skip.", device_name)
         return
 
@@ -166,7 +168,7 @@ def test_move_int32_to_int8():
     torch.npu.set_device(device)
 
     device_name = torch.npu.get_device_name()
-    if not any(soc in device_name for soc in ("Ascend950", "Ascend960")):
+    if pypto_impl.GetNPUArch() not in ("DAV_3510", "DAV_9201"):
         logging.info("Current device is %s, skip.", device_name)
         return
 
@@ -252,7 +254,7 @@ def test_move_scale_value(scale_value):
     torch.npu.set_device(device)
 
     device_name = torch.npu.get_device_name()
-    if not any(soc in device_name for soc in ("Ascend950", "Ascend960")):
+    if pypto_impl.GetNPUArch() not in ("DAV_3510", "DAV_9201"):
         logging.info("Current device is %s, skip.", device_name)
         return
 
@@ -332,7 +334,7 @@ def test_move_relu():
     torch.npu.set_device(device)
 
     device_name = torch.npu.get_device_name()
-    if not any(soc in device_name for soc in ("Ascend950", "Ascend960")):
+    if pypto_impl.GetNPUArch() not in ("DAV_3510", "DAV_9201"):
         logging.info("Current device is %s, skip.", device_name)
         return
 
@@ -407,7 +409,7 @@ def test_move_dynamic_scale():
     torch.npu.set_device(device)
 
     device_name = torch.npu.get_device_name()
-    if not any(soc in device_name for soc in ("Ascend950", "Ascend960")):
+    if pypto_impl.GetNPUArch() not in ("DAV_3510", "DAV_9201"):
         logging.info("Current device is %s, skip.", device_name)
         return
 
@@ -477,7 +479,7 @@ def test_store_bf16_to_fp16():
     torch.npu.set_device(device)
 
     device_name = torch.npu.get_device_name()
-    if not any(soc in device_name for soc in ("Ascend950", "Ascend960")):
+    if pypto_impl.GetNPUArch() not in ("DAV_3510", "DAV_9201"):
         logging.info("Current device is %s, skip.", device_name)
         return
 
@@ -539,7 +541,7 @@ def test_store_fp16_to_bf16():
     torch.npu.set_device(device)
 
     device_name = torch.npu.get_device_name()
-    if not any(soc in device_name for soc in ("Ascend950", "Ascend960")):
+    if pypto_impl.GetNPUArch() not in ("DAV_3510", "DAV_9201"):
         logging.info("Current device is %s, skip.", device_name)
         return
 
@@ -602,7 +604,7 @@ def test_store_scale_boundary():
     torch.npu.set_device(device)
 
     device_name = torch.npu.get_device_name()
-    if not any(soc in device_name for soc in ("Ascend950", "Ascend960")):
+    if pypto_impl.GetNPUArch() not in ("DAV_3510", "DAV_9201"):
         logging.info("Current device is %s, skip.", device_name)
         return
 
@@ -667,7 +669,7 @@ def test_store_data_sparse():
     torch.npu.set_device(device)
 
     device_name = torch.npu.get_device_name()
-    if not any(soc in device_name for soc in ("Ascend950", "Ascend960")):
+    if pypto_impl.GetNPUArch() not in ("DAV_3510", "DAV_9201"):
         logging.info("Current device is %s, skip.", device_name)
         return
 
@@ -746,7 +748,7 @@ def test_store_data_periodic():
     torch.npu.set_device(device)
 
     device_name = torch.npu.get_device_name()
-    if not any(soc in device_name for soc in ("Ascend950", "Ascend960")):
+    if pypto_impl.GetNPUArch() not in ("DAV_3510", "DAV_9201"):
         logging.info("Current device is %s, skip.", device_name)
         return
 
@@ -813,7 +815,7 @@ def test_store_dynamic_scale_int64():
     torch.npu.set_device(device)
 
     device_name = torch.npu.get_device_name()
-    if not any(soc in device_name for soc in ("Ascend950", "Ascend960")):
+    if pypto_impl.GetNPUArch() not in ("DAV_3510", "DAV_9201"):
         logging.info("Current device is %s, skip.", device_name)
         return
 
@@ -887,7 +889,7 @@ def test_store_multiple_calls():
     torch.npu.set_device(device)
 
     device_name = torch.npu.get_device_name()
-    if not any(soc in device_name for soc in ("Ascend950", "Ascend960")):
+    if pypto_impl.GetNPUArch() not in ("DAV_3510", "DAV_9201"):
         logging.info("Current device is %s, skip.", device_name)
         return
 
@@ -980,7 +982,7 @@ def test_per_channel_int32_to_fp16():
     torch.npu.set_device(device)
 
     device_name = torch.npu.get_device_name()
-    if not any(soc in device_name for soc in ("Ascend950", "Ascend960")):
+    if pypto_impl.GetNPUArch() not in ("DAV_3510", "DAV_9201"):
         logging.info("Current device is %s, skip.", device_name)
         return
 
@@ -1076,7 +1078,7 @@ def test_per_channel_move_int32_to_fp16():
     torch.npu.set_device(device)
 
     device_name = torch.npu.get_device_name()
-    if not any(soc in device_name for soc in ("Ascend950", "Ascend960")):
+    if pypto_impl.GetNPUArch() not in ("DAV_3510", "DAV_9201"):
         logging.info("Current device is %s, skip.", device_name)
         return
 
@@ -1166,7 +1168,7 @@ def test_per_channel_store_tile_offset():
     torch.npu.set_device(device)
 
     device_name = torch.npu.get_device_name()
-    if not any(soc in device_name for soc in ("Ascend950", "Ascend960")):
+    if pypto_impl.GetNPUArch() not in ("DAV_3510", "DAV_9201"):
         logging.info("Current device is %s, skip.", device_name)
         return
 
@@ -1258,7 +1260,7 @@ def test_per_channel_store_tile_dynamic_scale():
     torch.npu.set_device(device)
 
     device_name = torch.npu.get_device_name()
-    if not any(soc in device_name for soc in ("Ascend950", "Ascend960")):
+    if pypto_impl.GetNPUArch() not in ("DAV_3510", "DAV_9201"):
         logging.info("Current device is %s, skip.", device_name)
         return
 
@@ -1330,7 +1332,7 @@ def test_no_quant_store_fp32():
     torch.npu.set_device(device)
 
     device_name = torch.npu.get_device_name()
-    if not any(soc in device_name for soc in ("Ascend950", "Ascend960")):
+    if pypto_impl.GetNPUArch() not in ("DAV_3510", "DAV_9201"):
         logging.info("Current device is %s, skip.", device_name)
         return
 
@@ -1392,7 +1394,7 @@ def test_no_quant_store_int32():
     torch.npu.set_device(device)
 
     device_name = torch.npu.get_device_name()
-    if not any(soc in device_name for soc in ("Ascend950", "Ascend960")):
+    if pypto_impl.GetNPUArch() not in ("DAV_3510", "DAV_9201"):
         logging.info("Current device is %s, skip.", device_name)
         return
 
@@ -1464,7 +1466,7 @@ def test_no_quant_move_fp32():
     torch.npu.set_device(device)
 
     device_name = torch.npu.get_device_name()
-    if not any(soc in device_name for soc in ("Ascend950", "Ascend960")):
+    if pypto_impl.GetNPUArch() not in ("DAV_3510", "DAV_9201"):
         logging.info("Current device is %s, skip.", device_name)
         return
 
@@ -1526,7 +1528,7 @@ def test_no_quant_store_tile_fp32():
     torch.npu.set_device(device)
 
     device_name = torch.npu.get_device_name()
-    if not any(soc in device_name for soc in ("Ascend950", "Ascend960")):
+    if pypto_impl.GetNPUArch() not in ("DAV_3510", "DAV_9201"):
         logging.info("Current device is %s, skip.", device_name)
         return
 

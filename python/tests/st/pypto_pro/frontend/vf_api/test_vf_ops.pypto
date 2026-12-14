@@ -707,7 +707,7 @@ program #entry() {
         vf_counter_inc(%counter_0);
         reg<pred_reg,uint16_t> %preg_0 = vf.create_mask(pattern=0, dtype=float);
         reg<vec_reg,float> %reg_src_0 = vf.load_align(%src_0, 0, dtype=float);
-        reg<vec_reg,int32_t> %result_s32_0 = vf.astype(%reg_src_0, %preg_0, round_mode=4, dtype=int32_t);
+        reg<vec_reg,int32_t> %result_s32_0 = vf.astype(%reg_src_0, %preg_0, dtype=int32_t, round_mode=4);
         reg<vec_reg,uint32_t> %result_0 = vf.bit_cast(%result_s32_0, dtype=uint32_t);
         vf.store_align(%dst_0, %result_0, %preg_0);
         return;

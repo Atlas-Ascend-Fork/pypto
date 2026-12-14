@@ -1,0 +1,31 @@
+program #entry() {
+    function _e6m2_control_flow incast(mutex_tile<tile<1 x 128, bfloat16_t, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 0> %out_0, int32_t %n_0) outcast() #entry(false) #type(SimdVF) {
+        reg<pred_reg,uint16_t> %p_0 = vf.create_mask(dtype=bfloat16_t);
+        reg<vec_reg,bfloat16_t> %src_0 = vf.load_align(%out_0, dtype=bfloat16_t);
+        reg<vec_reg,float8_e6m2_t> %x_0 = vf.astype(%src_0, %p_0, dtype=float8_e6m2_t);
+        reg<vec_reg,float8_e6m2_t> %x_3 = for %i__iterator_0 inrange 0, %n_0, 1 iter { reg<vec_reg,float8_e6m2_t> %x_1 = %x_0; } {
+            uint16_t %i_0 = %i__iterator_0;
+            reg<vec_reg,bfloat16_t> %b_0 = vf.astype_reciprocal(%x_1, %p_0, dtype=bfloat16_t);
+            reg<vec_reg,float8_e6m2_t> %x_2 = vf.astype(%b_0, %p_0, dtype=float8_e6m2_t);
+            continue %x_2;
+        }
+        bool %_expr_tmp_0_0 = ((cast int64_t %n_0) gt 0);
+        none %raw_2, reg<vec_reg,float8_e6m2_t> %x_6 = if %_expr_tmp_0_0 then {
+            reg<vec_reg,uint8_t> %raw_0 = vf.bit_cast(%x_3, dtype=uint8_t);
+            reg<vec_reg,float8_e6m2_t> %x_4 = vf.bit_cast(%raw_0, dtype=float8_e6m2_t);
+            yield %raw_0, %x_4;
+        } else {
+            reg<vec_reg,float8_e6m2_t> %x_5 = vf.astype(%src_0, %p_0, dtype=float8_e6m2_t);
+            yield %raw_1, %x_5;
+        }
+        reg<vec_reg,bfloat16_t> %result_0 = vf.astype(%x_6, %p_0, dtype=bfloat16_t);
+        vf.store_align(%out_0, %result_0, %p_0);
+        return;
+    }
+    function kernel incast(ptr<bfloat16_t> %out_0, int32_t %n_0) outcast() #entry(false) #type(pro) {
+        tuple<int64_t, int64_t> %_tuple_anchor_0_0 = tuple(1, 128);
+        mutex_tile<tile<1 x 128, bfloat16_t, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 0> %dst_0 = block.make_mutex_tile(tuple(1, 128), tuple(), tuple(), dtype=bfloat16_t, target_memory=Vec, compact=1, memref_addr=0, memref_size=256, memref_id=<id>);
+        simd.call(%dst_0, %n_0, callee=_e6m2_control_flow);
+        return;
+    }
+}

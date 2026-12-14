@@ -408,12 +408,13 @@ static std::string MakeBlockDynamicInputPtrCodegenCCE(const ir::CallPtr& op, cod
     std::string i = cg.GetExprAsCode(op->args_[1]);
     auto ptrType = ir::As<ir::PtrType>(op->GetType());
     PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, ptrType != nullptr) << "dynamic_input_ptr result must be a PtrType";
-    std::string ctype = ir::ExtractPtrElemDataType(ptrType).ToCTypeString();
-    // Unmapped dtypes (DT_INT4/DT_UINT4/DT_FP4) would fall back to "unknown"; fail loudly
-    // instead of emitting a broken `__gm__ unknown*`.
-    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, ctype != "unknown")
-        << "dynamic_input_ptr: descriptor dtype " << ir::ExtractPtrElemDataType(ptrType).ToString()
-        << " has no C type mapping (DT_INT4/DT_UINT4/DT_FP4 are not usable here)";
+    const auto dtype = ir::ExtractPtrElemDataType(ptrType);
+    const auto ctype = dtype.ToCTypeString();
+    // INT4 and UINT4 have IR spellings but no addressable C element type.
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                      ctype != IR_KW_TYPE_UNKNOWN && dtype != ir::DataType::INT4 && dtype != ir::DataType::UINT4)
+        << "dynamic_input_ptr: descriptor dtype " << dtype.ToString()
+        << " requires an addressable C element type (DT_INT4/DT_UINT4/DT_FP4 are not supported)";
     std::string word0 = "*reinterpret_cast<__gm__ uint64_t*>(" + x + ")";
     return "(reinterpret_cast<__gm__ " + ctype + "*>(*(reinterpret_cast<__gm__ uint64_t*>(" +
            "reinterpret_cast<__gm__ uint8_t*>(" + x + ") + " + word0 + ") + (" + i + "))))";

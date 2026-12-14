@@ -284,10 +284,10 @@ TypePtr DeduceVFRegPairOfFirstSrc(const std::vector<ExprPtr>& args,
     return std::make_shared<TupleType>(std::vector<TypePtr>{elem, elem});
 }
 
-// interleave/de_interleave: the dst kind follows the first source
-// (MaskReg src keeps the mask pair dialect).
-TypePtr DeduceVFPairLikeFirstSrc(const std::vector<ExprPtr>& args,
-                                 const std::vector<std::pair<std::string, std::any>>& kwargs)
+// interleave/de_interleave: part selects one register or the legacy pair;
+// the destination kind follows the first source.
+TypePtr DeduceVFPermutationType(const std::vector<ExprPtr>& args,
+                                const std::vector<std::pair<std::string, std::any>>& kwargs)
 {
     bool maskKind = !args.empty() && IsMaskReg(args[0]->GetType());
     const DataType dt = VfDeduceDataDtype(args, kwargs);
@@ -297,7 +297,16 @@ TypePtr DeduceVFPairLikeFirstSrc(const std::vector<ExprPtr>& args,
     } else {
         elem = std::make_shared<RegType>(RegKind::VecReg, dt);
     }
-    return std::make_shared<TupleType>(std::vector<TypePtr>{elem, elem});
+    int part = static_cast<int>(PackPart::UPPER_AND_LOWER);
+    for (const auto& [key, value] : kwargs) {
+        if (key == "part") {
+            part = AnyCastFromIR<int>(value, "kwarg: part");
+        }
+    }
+    if (part == static_cast<int>(PackPart::UPPER_AND_LOWER)) {
+        return std::make_shared<TupleType>(std::vector<TypePtr>{elem, elem});
+    }
+    return elem;
 }
 
 // addc/subc: (carry-out MaskReg, dst RegTensor).
@@ -372,6 +381,7 @@ REGISTER_OP(VF_MAX)
     .add_argument("src0", "Source register 0")
     .add_argument("src1", "Source register 1")
     .add_argument("mask", "Mask register")
+    .add_argument("dst", "Old destination register, required only for MERGING")
     .set_attr<int>("mode")
     .f_deduce_type(DeduceVFRegType);
 
@@ -382,6 +392,7 @@ REGISTER_OP(VF_ADD)
     .add_argument("src0", "Source register 0")
     .add_argument("src1", "Source register 1")
     .add_argument("mask", "Mask register")
+    .add_argument("dst", "Old destination register, required only for MERGING")
     .set_attr<int>("mode")
     .f_deduce_type(DeduceVFRegType);
 
@@ -534,6 +545,7 @@ REGISTER_OP(VF_MIN)
     .add_argument("src0", "Source register 0")
     .add_argument("src1", "Source register 1")
     .add_argument("mask", "Mask register")
+    .add_argument("dst", "Old destination register, required only for MERGING")
     .set_attr<int>("mode")
     .f_deduce_type(DeduceVFRegType);
 
@@ -641,7 +653,8 @@ REGISTER_OP(VF_INTERLEAVE)
     .add_argument("src0", "Source register 0")
     .add_argument("src1", "Source register 1")
     .set_attr<DataType>("dtype")
-    .f_deduce_type(DeduceVFPairLikeFirstSrc);
+    .set_attr<int>("part")
+    .f_deduce_type(DeduceVFPermutationType);
 
 REGISTER_OP(VF_PAIR_REDUCE_SUM)
     .set_op_category("VFOp")
@@ -801,12 +814,23 @@ REGISTER_OP(VF_EXP_SUB)
     .set_attr<DataType>("dtype")
     .f_deduce_type(DeduceVFRegType);
 
+REGISTER_OP("vf.astype_reciprocal")
+    .set_op_category("VFOp")
+    .set_description("A6 reciprocal conversion from FP8E6M2 to BF16")
+    .add_argument("dst", "Destination register")
+    .add_argument("src", "FP8E6M2 source register")
+    .add_argument("mask", "Mask register")
+    .set_attr<DataType>("dtype")
+    .set_attr<int>("layout")
+    .f_deduce_type(DeduceVFTypeChangingRegType);
+
 REGISTER_OP(VF_ASTYPE)
     .set_op_category("VFOp")
     .set_description("Type conversion")
     .add_argument("dst", "Destination register")
     .add_argument("src", "Source register")
     .add_argument("mask", "Mask register")
+    .add_argument("dst", "Old destination register, required only for MERGING")
     .set_attr<DataType>("dtype")
     .set_attr<int>("layout")
     .set_attr<int>("round_mode")
@@ -822,7 +846,8 @@ REGISTER_OP(VF_DE_INTERLEAVE)
     .add_argument("src0", "Source register 0")
     .add_argument("src1", "Source register 1")
     .set_attr<DataType>("dtype")
-    .f_deduce_type(DeduceVFPairLikeFirstSrc);
+    .set_attr<int>("part")
+    .f_deduce_type(DeduceVFPermutationType);
 
 REGISTER_OP(VF_SELECT)
     .set_op_category("VFOp")
@@ -1175,6 +1200,73 @@ REGISTER_OP("simd.call")
     .add_argument("args", "Runtime arguments passed to the callee (variadic)")
     .set_attr<std::string>("callee")
     .f_deduce_type(DeduceSimdCallType);
+
+// 9201 SIMD register operations. All calls use source-only value form.
+REGISTER_OP("vf.fused_mul_sub_dst")
+    .set_op_category("VFOp")
+    .set_description("A6 vfms with explicit old destination")
+    .add_argument("dst", "Old destination register value read by the operation")
+    .add_argument("src0", "First source register")
+    .add_argument("src1", "Second source register")
+    .add_argument("mask", "Predicate register")
+    .set_attr<int>("mode")
+    .f_deduce_type(DeduceVFRegType);
+
+REGISTER_OP("vf.fused_neg_mul_add_dst")
+    .set_op_category("VFOp")
+    .set_description("A6 vfnma with explicit old destination")
+    .add_argument("dst", "Old destination register value read by the operation")
+    .add_argument("src0", "First source register")
+    .add_argument("src1", "Second source register")
+    .add_argument("mask", "Predicate register")
+    .set_attr<int>("mode")
+    .f_deduce_type(DeduceVFRegType);
+
+REGISTER_OP("vf.fused_neg_mul_sub_dst")
+    .set_op_category("VFOp")
+    .set_description("A6 vfnms with explicit old destination")
+    .add_argument("dst", "Old destination register value read by the operation")
+    .add_argument("src0", "First source register")
+    .add_argument("src1", "Second source register")
+    .add_argument("mask", "Predicate register")
+    .set_attr<int>("mode")
+    .f_deduce_type(DeduceVFRegType);
+
+REGISTER_OP("vf.mul_dst_sub")
+    .set_op_category("VFOp")
+    .set_description("A6 vmsub with explicit old destination")
+    .add_argument("dst", "Old destination register value read by the operation")
+    .add_argument("src0", "First source register")
+    .add_argument("src1", "Second source register")
+    .add_argument("mask", "Predicate register")
+    .set_attr<int>("mode")
+    .f_deduce_type(DeduceVFRegType);
+
+REGISTER_OP("vf.neg_mul_dst_add")
+    .set_op_category("VFOp")
+    .set_description("A6 vnmadd with explicit old destination")
+    .add_argument("dst", "Old destination register value read by the operation")
+    .add_argument("src0", "First source register")
+    .add_argument("src1", "Second source register")
+    .add_argument("mask", "Predicate register")
+    .set_attr<int>("mode")
+    .f_deduce_type(DeduceVFRegType);
+
+REGISTER_OP("vf.neg_mul_dst_sub")
+    .set_op_category("VFOp")
+    .set_description("A6 vnmsub with explicit old destination")
+    .add_argument("dst", "Old destination register value read by the operation")
+    .add_argument("src0", "First source register")
+    .add_argument("src1", "Second source register")
+    .add_argument("mask", "Predicate register")
+    .set_attr<int>("mode")
+    .f_deduce_type(DeduceVFRegType);
+
+REGISTER_OP("vf.pack_datablock")
+    .set_op_category("VFOp")
+    .set_description("A6 same-dtype datablock packing")
+    .add_argument("src", "Source data register")
+    .f_deduce_type(DeduceVFRegType);
 
 } // namespace ir
 } // namespace pypto

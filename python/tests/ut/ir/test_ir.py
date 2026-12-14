@@ -57,12 +57,12 @@ def test_dtypes():
     dtypes = [
         # bits, is_signed, is_unsigned, is_float, name, c_type_string
         (ir.BOOL, 8, False, False, False, "bool", "bool"),
-        (ir.INT4, 4, True, False, False, "int4", "unknown"),
+        (ir.INT4, 4, True, False, False, "int4", "int4"),
         (ir.INT8, 8, True, False, False, "int8", "int8_t"),
         (ir.INT16, 16, True, False, False, "int16", "int16_t"),
         (ir.INT32, 32, True, False, False, "int32", "int32_t"),
         (ir.INT64, 64, True, False, False, "int64", "int64_t"),
-        (ir.UINT4, 4, False, True, False, "uint4", "unknown"),
+        (ir.UINT4, 4, False, True, False, "uint4", "uint4"),
         (ir.UINT8, 8, False, True, False, "uint8", "uint8_t"),
         (ir.UINT16, 16, False, True, False, "uint16", "uint16_t"),
         (ir.UINT32, 32, False, True, False, "uint32", "uint32_t"),

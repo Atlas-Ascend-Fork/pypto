@@ -282,9 +282,9 @@ def test_subbyte_weight_tile_last_dim_must_be_even(dtype, monkeypatch):
 @pytest.mark.parametrize(
     "dtype, expected",
     [
-        (DataType.INT4, "unknown"),
+        (DataType.INT4, "int4"),
         (DataType.HF4, "hifloat4x2_t"),
-        (DataType.UINT4, "unknown"),
+        (DataType.UINT4, "uint4"),
         (DataType.HF4_SCALE, "hif4_scale"),
     ],
 )

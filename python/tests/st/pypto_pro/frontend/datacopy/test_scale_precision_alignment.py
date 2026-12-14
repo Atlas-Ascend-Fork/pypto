@@ -27,6 +27,8 @@ import pypto_pro.language as pl
 import pytest
 import torch
 
+from pypto import pypto_impl
+
 ST_DEVICE_ID = int(os.environ.get("TILE_FWK_DEVICE_ID", 0))
 ST_DEVICE = f"npu:{ST_DEVICE_ID}"
 
@@ -307,7 +309,7 @@ def test_golden_per_tensor_int8(scale_value):
     """FP32->INT8 编译期 float scale，与 Torch golden 精确对比"""
     device = ST_DEVICE
     torch.npu.set_device(device)
-    if not any(soc in torch.npu.get_device_name() for soc in ("Ascend950", "Ascend960")):
+    if pypto_impl.GetNPUArch() not in ("DAV_3510", "DAV_9201"):
         pytest.skip(f"Current device is {torch.npu.get_device_name()}")
 
     kernel = _make_per_tensor_store_kernel(scale_value)
@@ -329,7 +331,7 @@ def test_golden_per_tensor_int8_saturation():
     """FP32->INT8 大 scale 饱和路径"""
     device = ST_DEVICE
     torch.npu.set_device(device)
-    if not any(soc in torch.npu.get_device_name() for soc in ("Ascend950", "Ascend960")):
+    if pypto_impl.GetNPUArch() not in ("DAV_3510", "DAV_9201"):
         pytest.skip(f"Current device is {torch.npu.get_device_name()}")
 
     kernel = _make_per_tensor_store_kernel(1e6)
@@ -351,7 +353,7 @@ def test_golden_per_tensor_relu():
     """FP32->INT8 编译期 float scale + ReLU 融合，与 Torch golden 对比"""
     device = ST_DEVICE
     torch.npu.set_device(device)
-    if not any(soc in torch.npu.get_device_name() for soc in ("Ascend950", "Ascend960")):
+    if pypto_impl.GetNPUArch() not in ("DAV_3510", "DAV_9201"):
         pytest.skip(f"Current device is {torch.npu.get_device_name()}")
 
     kernel = _make_per_tensor_relu_kernel(2.0)
@@ -379,7 +381,7 @@ def test_golden_dynamic_scale(scale_value):
     """动态 scale（运行时 INT32 位编码），与 Torch golden 对比"""
     device = ST_DEVICE
     torch.npu.set_device(device)
-    if not any(soc in torch.npu.get_device_name() for soc in ("Ascend950", "Ascend960")):
+    if pypto_impl.GetNPUArch() not in ("DAV_3510", "DAV_9201"):
         pytest.skip(f"Current device is {torch.npu.get_device_name()}")
 
     q = _make_q(device)
@@ -406,7 +408,7 @@ def test_golden_per_channel_int8():
     """per-channel 量化（uniform scale tensor），与 Torch golden 对比"""
     device = ST_DEVICE
     torch.npu.set_device(device)
-    if not any(soc in torch.npu.get_device_name() for soc in ("Ascend950", "Ascend960")):
+    if pypto_impl.GetNPUArch() not in ("DAV_3510", "DAV_9201"):
         pytest.skip(f"Current device is {torch.npu.get_device_name()}")
 
     q = _make_q(device)
@@ -429,7 +431,7 @@ def test_golden_per_channel_varying():
     """per-channel 量化（逐列不同 scale），与 Torch golden 对比"""
     device = ST_DEVICE
     torch.npu.set_device(device)
-    if not any(soc in torch.npu.get_device_name() for soc in ("Ascend950", "Ascend960")):
+    if pypto_impl.GetNPUArch() not in ("DAV_3510", "DAV_9201"):
         pytest.skip(f"Current device is {torch.npu.get_device_name()}")
 
     q = _make_q(device)
@@ -453,7 +455,7 @@ def test_golden_per_channel_dequant_fp16():
     """per-channel 反量化（INT32 Acc -> FP16），与 Torch golden 对比"""
     device = ST_DEVICE
     torch.npu.set_device(device)
-    if not any(soc in torch.npu.get_device_name() for soc in ("Ascend950", "Ascend960")):
+    if pypto_impl.GetNPUArch() not in ("DAV_3510", "DAV_9201"):
         pytest.skip(f"Current device is {torch.npu.get_device_name()}")
 
     q = torch.randint(-4, 4, (64, 64), dtype=torch.int8, device=device)

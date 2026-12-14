@@ -190,3 +190,32 @@ def test_to_storage_int_folds_above_int64_max(value, storage):
 )
 def test_from_storage_int_recovers_the_logical_value(storage, dtype, expected):
     assert _limits.from_storage_int(storage, dtype) == expected
+
+
+def test_fp8e6m2_storage_dtype_exports_and_abi():
+    dtype = DataType.FP8E6M2
+    assert pypto_pro.DT_FP8E6M2 == pl.DT_FP8E6M2 == dtype
+    assert dtype.code() == 0x39
+    assert dtype.get_bit() == 8
+    assert dtype.is_float()
+    assert dtype.is_storage_only()
+    assert dtype.to_string() == "fp8e6m2"
+    assert dtype.to_c_type_string() == "float8_e6m2_t"
+    # Existing serialized dtype codes must remain stable.
+    assert DataType.FP8E8M0.code() == 0x36
+    assert DataType.FP4E1M2.code() == 0x38
+
+
+@pytest.mark.parametrize("dtype, spelling", [
+    (DataType.FP8E6M2, "float8_e6m2_t"),
+    (DataType.INT4, "int4"),
+    (DataType.UINT4, "uint4"),
+])
+def test_register_type_text_roundtrip(dtype, spelling):
+    reg_type = ir.RegType(ir.RegKind.VecReg, dtype)
+    text = ir.text_dump_type(reg_type)
+    assert text == f"reg<vec_reg,{spelling}>"
+    restored = ir.text_load_type(text)
+    assert restored.dtype == dtype
+    assert restored.regtype == ir.RegKind.VecReg
+    assert ir.text_dump_type(restored) == text

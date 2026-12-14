@@ -1,0 +1,38 @@
+#if defined(__DAV_VEC__)
+#ifndef PYPTO_SYNCED_TILE_DEFINED
+#define PYPTO_SYNCED_TILE_DEFINED
+#include <stdint.h>
+template<class Tile, uint32_t N> struct SyncedTile {
+    using PtoTile = Tile;
+    PtoTile tile;
+    int64_t mutex_ids[N];
+};
+#endif
+#include <pypto_dump.h>
+#include <pypto_vf_support.h>
+__simd_vf__ inline void shift(__ubuf__ int32_t* dst_0, uint32_t dst_0__valid_row, uint32_t dst_0__valid_col, int32_t count_0)
+{
+    MaskReg preg_0;
+    preg_0 = pset_b32(PAT_ALL);
+    RtWrap<int32_t> src_0;
+    vbr(src_0, -19);
+    RtWrap<int32_t> _expr_tmp_0_0;
+    vshls(_expr_tmp_0_0, src_0, (int16_t)(count_0), preg_0, MODE_ZEROING);
+    vsts(_expr_tmp_0_0, dst_0, 0, NORM_B32, preg_0);
+    RtWrap<int32_t> _expr_tmp_1_0;
+    vshrs(_expr_tmp_1_0, src_0, (int16_t)(count_0), preg_0, MODE_ZEROING);
+    vsts(_expr_tmp_1_0, dst_0, 64, NORM_B32, preg_0);
+    return;
+}
+
+__aicore__ inline void kernel_impl_vector(__gm__ int32_t* out_0, int32_t count_0)
+{
+
+    int64_t _tuple_anchor_0_0[] = {static_cast<int64_t>(2), static_cast<int64_t>(64)};
+    using dst_0_Type = SyncedTile<Tile<TileType::Vec, int32_t, 2, 64, BLayout::RowMajor, -1, -1, SLayout::NoneBox, 512, PadValue::Null, CompactMode::Normal>, 0>;
+    dst_0_Type dst_0{dst_0_Type::PtoTile(2, 64), {}};
+    TASSIGN(dst_0.tile, 0x0);
+    shift((__ubuf__ int32_t *)dst_0.tile.data(), (uint32_t)dst_0.tile.GetValidRow(), (uint32_t)dst_0.tile.GetValidCol(), count_0);
+    return;
+}
+#endif

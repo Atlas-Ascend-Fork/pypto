@@ -51,7 +51,7 @@ from ._api import DType, _api_decl
 
 
 class Vf:
-    """Vector Function unit operations (3510 architecture).
+    """Vector Function unit operations (3510 and 9201 architectures).
 
     Used inside ``@pl.vector_function`` decorated functions.  Compute ops
     produce a result and must use the assignment form ``dst = vf.xxx(...)``;
@@ -386,7 +386,7 @@ class Vf:
 
     @staticmethod
     @_api_decl
-    def max(src0, src1, preg, /, *, mode: Optional[MergeMode] = None):
+    def max(src0, src1, preg, /, *, mode: Optional[MergeMode] = None, dst=None):
         r"""Element-wise maximum of two source registers.
 
         For each lane ``i`` where ``mask[i]`` is active, compares the
@@ -401,7 +401,11 @@ class Vf:
             preg: Predicate mask register
 
         Kwargs:
-            mode: ``pl.MergeMode.ZEROING`` (default). MERGING mode is not supported on current device.
+            mode: ``pl.MergeMode.ZEROING`` (default) zeros inactive lanes.
+                MERGING preserves inactive lanes on 9201 for FP16/FP32/BF16
+                and 8/16/32-bit integers.
+            dst: Old destination register, with the same dtype as the sources.
+                Required for MERGING.
 
         Returns:
             Destination register (``RegTensor``) holding the element-wise
@@ -410,7 +414,7 @@ class Vf:
 
     @staticmethod
     @_api_decl
-    def add(src0, src1, preg, /, *, mode: Optional[MergeMode] = None):
+    def add(src0, src1, preg, /, *, mode: Optional[MergeMode] = None, dst=None):
         r"""Element-wise addition of two source registers.
 
         For each lane ``i`` where ``mask[i]`` is active, computes the sum of
@@ -429,7 +433,11 @@ class Vf:
             preg: Predicate mask register
 
         Kwargs:
-            mode: ``pl.MergeMode.ZEROING`` (default). MERGING mode is not supported on current device.
+            mode: ``pl.MergeMode.ZEROING`` (default) zeros inactive lanes.
+                MERGING preserves inactive lanes on 9201 for FP16/FP32/BF16
+                and 8/16/32-bit integers.
+            dst: Old destination register, with the same dtype as the sources.
+                Required for MERGING.
 
         Returns:
             Destination register (``RegTensor``) holding the element-wise
@@ -543,8 +551,8 @@ class Vf:
         For each lane ``i`` where ``mask[i]`` is active, multiplies ``src0[i]``
         by ``src1[i]``, adds the product to the current value of ``dst[i]``,
         and writes the sum back to ``dst[i]``.  The destination register is
-        both read (as addend) and written.  Maps to hardware ``vmula``
-        instruction.
+        both read (as addend) and written.  Maps to ``vfma`` for 9201 floating-point data and ``vmula``
+        for ordinary integer data; 64-bit data uses software lowering.
 
         .. math:: dstReg_i = srcReg0_i \times srcReg1_i + dstReg_i
 
@@ -566,7 +574,7 @@ class Vf:
         r"""Fused multiply-add into destination, with an explicit accumulate source.
 
         ``dst`` is a plain SSA argument supplying the addend; the backend
-        copies it into the fresh SSA dst before the ``vmula`` accumulate.
+        copies it into the fresh SSA dst before the accumulate instruction.
 
         .. math:: dstReg_i = srcReg0_i \times srcReg1_i + dstReg_i
 
@@ -776,8 +784,10 @@ class Vf:
         Kwargs:
             layout: ``pl.CastLayout.ZERO`` (even half, default) or
                 ``pl.CastLayout.ONE`` (odd half) --- for half-width results
-            dtype: Destination register data type. Required when it differs from
-                the source; inferred from the first typed source otherwise.
+            dtype: Destination register data type. 9201 supports FP16-to-FP16
+                (inferred by default), FP16-to-FP32, and FP32-to-FP32. A5
+                requires FP32 output. For FP16-to-FP16, layout does not
+                select a half. Inactive lanes are zero; no mode is exposed.
 
         Returns:
             Destination register (``RegTensor``) holding ``e^(src - max_val)``
@@ -786,11 +796,29 @@ class Vf:
 
     @staticmethod
     @_api_decl
+    def astype_reciprocal(src, preg, /, *, dtype: DType, layout: Optional[CastLayout] = None):
+        """9201 reciprocal conversion from FP8E6M2 to BF16.
+
+        ``src`` is an E6M2 data register and ``preg`` a predicate register.
+        ``dtype`` must be ``DT_BF16``. ``layout`` is ZERO (default) or ONE,
+        selecting the even or odd source part for the wider BF16 result.
+        Active lanes hold the reciprocal conversion; inactive lanes are zero.
+        No rounding, saturation, merging or old-destination argument is exposed.
+        Device-specific approximation and special-value accuracy require 9201 validation.
+
+        Example::
+
+            scale = vf.astype(bf16_reg, mask, dtype=pl.DT_FP8E6M2)
+            inv_scale = vf.astype_reciprocal(scale, mask, dtype=pl.DT_BF16)
+        """
+
+    @staticmethod
+    @_api_decl
     def astype(src, preg, /, *, dtype: DType,
                layout: Optional[CastLayout] = None,
                round_mode: Optional[VFRoundMode] = None,
                saturate: Optional[SaturateMode] = None,
-               mode: Optional[MergeMode] = None):
+               mode: Optional[MergeMode] = None, dst=None):
         r"""Type conversion between register types (vcvt instruction).
 
         Converts each element of ``src`` to the destination data type.  For
@@ -822,10 +850,13 @@ class Vf:
             layout: ``pl.CastLayout.ZERO`` (default) / ``ONE`` / ``TWO`` / ``THREE``
             round_mode: ``pl.VFRoundMode.CAST_RINT`` (default) / ``CAST_ROUND`` /
                 ``CAST_FLOOR`` / ``CAST_CEIL`` / ``CAST_TRUNC`` /
-                ``CAST_ODD`` / ``CAST_HYBRID``
+                ``CAST_ODD`` / ``CAST_HYBRID``. 9201 BF16-to-FP8E6M2 only
+                accepts the default or ``CAST_RINT``.
             saturate: ``pl.SaturateMode.OFF`` (default) or ``pl.SaturateMode.ON``
-            mode: ``pl.MergeMode.ZEROING`` (default). Current device only supports
-                ZEROING mode. Non-active lanes are zeroed.
+            mode: ``pl.MergeMode.ZEROING`` (default) zeros inactive positions.
+                MERGING is supported on 9201 for native merging conversion pairs.
+            dst: Old destination register of the target dtype. Required for
+                MERGING, which preserves unwritten destination positions.
 
         Returns:
             Destination register (``RegTensor``) with the converted type.
@@ -833,7 +864,8 @@ class Vf:
 
     @staticmethod
     @_api_decl
-    def de_interleave(src0, src1, /, *, dtype: Optional[DType] = None):
+    def de_interleave(src0, src1, /, *, dtype: Optional[DType] = None,
+                       part: Optional[PackPart] = None):
         r"""De-interleave: split even/odd elements into two registers.
 
         Given two interleaved source registers, extracts the even-indexed
@@ -856,9 +888,15 @@ class Vf:
             dtype: When src operands are MaskReg, specifies the interleave bit-width
                 (selects ``pdintlv_b8``/``b16``/``b32``). Inferred from src0 if omitted.
 
+            part: ``pl.PackPart.UPPER_AND_LOWER`` (default) returns both outputs.
+                ``LOWER`` or ``UPPER`` selects one full register (9201 only).
+                Must be a compile-time constant.
+
         Returns:
-            Tuple of ``(dst0, dst1)``: two ``RegTensor`` registers containing
+            For the default part, a tuple of ``(dst0, dst1)``: two ``RegTensor`` registers containing
             even and odd elements respectively.
+            For LOWER/UPPER, one register of the input kind and dtype.
+            MaskReg single-output calls require an explicit dtype.
         """
 
     @staticmethod
@@ -1145,6 +1183,9 @@ class Vf:
                data_copy_mode: Optional[DataCopyMode] = None):
         r"""Gather elements by index.
 
+        9201 Reg-to-Reg gather also accepts DT_INT4 packed indices for
+        INT8/UINT8/INT16/UINT16 data, using vselrv2.
+
         Two forms, dispatched by src argument type:
 
         - **Tile→Reg**: ``src`` is a UB tile, ``preg`` required.
@@ -1207,7 +1248,7 @@ class Vf:
 
     @staticmethod
     @_api_decl
-    def min(src0, src1, preg, /, *, mode: Optional[MergeMode] = None):
+    def min(src0, src1, preg, /, *, mode: Optional[MergeMode] = None, dst=None):
         r"""Element-wise minimum of two source registers.
 
         For each lane ``i`` where ``mask[i]`` is active, compares the
@@ -1222,7 +1263,11 @@ class Vf:
             preg: Predicate mask register
 
         Kwargs:
-            mode: ``pl.MergeMode.ZEROING`` (default). MERGING mode is not supported on current device.
+            mode: ``pl.MergeMode.ZEROING`` (default) zeros inactive lanes.
+                MERGING preserves inactive lanes on 9201 for FP16/FP32/BF16
+                and 8/16/32-bit integers.
+            dst: Old destination register, with the same dtype as the sources.
+                Required for MERGING.
 
         Returns:
             Destination register (``RegTensor``) holding the element-wise
@@ -1471,7 +1516,8 @@ class Vf:
 
     @staticmethod
     @_api_decl
-    def interleave(src0, src1, /, *, dtype: Optional[DType] = None):
+    def interleave(src0, src1, /, *, dtype: Optional[DType] = None,
+                       part: Optional[PackPart] = None):
         r"""Interleave two registers: combine even/odd elements.
 
         Interleaves elements from ``src0`` and ``src1`` so that ``src0``
@@ -1495,9 +1541,15 @@ class Vf:
             dtype: When src operands are MaskReg, specifies the interleave bit-width
                 (selects ``pintlv_b8``/``b16``/``b32``). Inferred from src0 if omitted.
 
+            part: ``pl.PackPart.UPPER_AND_LOWER`` (default) returns both outputs.
+                ``LOWER`` or ``UPPER`` selects one full register (9201 only).
+                Must be a compile-time constant.
+
         Returns:
-            Tuple of ``(dst0, dst1)``: two ``RegTensor`` registers containing
+            For the default part, a tuple of ``(dst0, dst1)``: two ``RegTensor`` registers containing
             interleaved elements.
+            For LOWER/UPPER, one register of the input kind and dtype.
+            MaskReg single-output calls require an explicit dtype.
         """
 
     @staticmethod
@@ -2166,4 +2218,79 @@ class Vf:
         Returns:
             Destination register (``RegTensor`` or ``MaskReg``, matching the
             source type).
+        """
+
+    @staticmethod
+    @_api_decl
+    def fused_mul_sub_dst(dst, src0, src1, preg, /, *, mode: Optional[MergeMode] = None):
+        """9201 vfms operation on FP16/FP32/BF16 registers.
+
+        ``dst`` supplies the old destination value for the computation.
+        Returns the result of ``vfms(dst, src0, src1, preg, MODE_ZEROING)``.
+        Only ZEROING is supported. Inactive lanes are zero.
+        """
+
+
+    @staticmethod
+    @_api_decl
+    def fused_neg_mul_add_dst(dst, src0, src1, preg, /, *, mode: Optional[MergeMode] = None):
+        """9201 vfnma operation on FP16/FP32/BF16 registers.
+
+        ``dst`` supplies the old destination value for the computation.
+        Returns the result of ``vfnma(dst, src0, src1, preg, MODE_ZEROING)``.
+        Only ZEROING is supported. Inactive lanes are zero.
+        """
+
+
+    @staticmethod
+    @_api_decl
+    def fused_neg_mul_sub_dst(dst, src0, src1, preg, /, *, mode: Optional[MergeMode] = None):
+        """9201 vfnms operation on FP16/FP32/BF16 registers.
+
+        ``dst`` supplies the old destination value for the computation.
+        Returns the result of ``vfnms(dst, src0, src1, preg, MODE_ZEROING)``.
+        Only ZEROING is supported. Inactive lanes are zero.
+        """
+
+
+    @staticmethod
+    @_api_decl
+    def mul_dst_sub(dst, src0, src1, preg, /, *, mode: Optional[MergeMode] = None):
+        """9201 vmsub operation on FP16/FP32/BF16 registers.
+
+        ``dst`` supplies the old destination value for the computation.
+        Returns the result of ``vmsub(dst, src0, src1, preg, MODE_ZEROING)``.
+        Only ZEROING is supported. Inactive lanes are zero.
+        """
+
+
+    @staticmethod
+    @_api_decl
+    def neg_mul_dst_add(dst, src0, src1, preg, /, *, mode: Optional[MergeMode] = None):
+        """9201 vnmadd operation on FP16/FP32/BF16 registers.
+
+        ``dst`` supplies the old destination value for the computation.
+        Returns the result of ``vnmadd(dst, src0, src1, preg, MODE_ZEROING)``.
+        Only ZEROING is supported. Inactive lanes are zero.
+        """
+
+
+    @staticmethod
+    @_api_decl
+    def neg_mul_dst_sub(dst, src0, src1, preg, /, *, mode: Optional[MergeMode] = None):
+        """9201 vnmsub operation on FP16/FP32/BF16 registers.
+
+        ``dst`` supplies the old destination value for the computation.
+        Returns the result of ``vnmsub(dst, src0, src1, preg, MODE_ZEROING)``.
+        Only ZEROING is supported. Inactive lanes are zero.
+        """
+
+
+    @staticmethod
+    @_api_decl
+    def pack_datablock(src, /):
+        """9201 datablock packing via vpackv2, retaining the source dtype.
+
+        Supports UINT16/INT16/FP16/UINT32/INT32/FP32/UINT64/INT64. There is
+        no mask or part argument. This differs from vf.pack's dtype narrowing.
         """

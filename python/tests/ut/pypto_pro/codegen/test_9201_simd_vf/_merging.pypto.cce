@@ -1,0 +1,56 @@
+#if defined(__DAV_VEC__)
+#ifndef PYPTO_SYNCED_TILE_DEFINED
+#define PYPTO_SYNCED_TILE_DEFINED
+#include <stdint.h>
+template<class Tile, uint32_t N> struct SyncedTile {
+    using PtoTile = Tile;
+    PtoTile tile;
+    int64_t mutex_ids[N];
+};
+#endif
+#include <pypto_dump.h>
+#include <pypto_vf_support.h>
+__simd_vf__ inline void _merging(__ubuf__ float* out_0, uint32_t out_0__valid_row, uint32_t out_0__valid_col)
+{
+    MaskReg m_0;
+    m_0 = pset_b32(PAT_VL8);
+    RtWrap<float> a_0;
+    vbr(a_0, 2.0f);
+    RtWrap<float> b_0;
+    vbr(b_0, 3.0f);
+    RtWrap<float> old_0;
+    vbr(old_0, 7.0f);
+    RtWrap<float> x_0;
+    x_0 = old_0;
+    vadd(x_0, a_0, b_0, m_0, MODE_MERGING);
+    vsts(x_0, out_0, 0, NORM_B32, m_0);
+    RtWrap<float> x_1;
+    x_1 = old_0;
+    vmax(x_1, a_0, b_0, m_0, MODE_MERGING);
+    vsts(x_1, out_0, 0, NORM_B32, m_0);
+    RtWrap<float> x_2;
+    x_2 = old_0;
+    vmin(x_2, a_0, b_0, m_0, MODE_MERGING);
+    vsts(x_2, out_0, 0, NORM_B32, m_0);
+    RtWrap<half> old_half_0;
+    vcvt(old_half_0, old_0, m_0, ROUND_R, RS_DISABLE, PART_EVEN, MODE_ZEROING);
+    RtWrap<half> h_0;
+    h_0 = old_half_0;
+    vcvt(h_0, a_0, m_0, ROUND_R, RS_DISABLE, PART_EVEN, MODE_MERGING);
+    RtWrap<float> f_0;
+    vcvt(f_0, h_0, m_0, PART_EVEN, MODE_ZEROING);
+    vsts(f_0, out_0, 0, NORM_B32, m_0);
+    return;
+}
+
+__aicore__ inline void kernel_impl_vector(__gm__ float* out_0)
+{
+
+    int64_t _tuple_anchor_0_0[] = {static_cast<int64_t>(1), static_cast<int64_t>(256)};
+    using dst_0_Type = SyncedTile<Tile<TileType::Vec, float, 1, 256, BLayout::RowMajor, -1, -1, SLayout::NoneBox, 512, PadValue::Null, CompactMode::Normal>, 0>;
+    dst_0_Type dst_0{dst_0_Type::PtoTile(1, 256), {}};
+    TASSIGN(dst_0.tile, 0x0);
+    _merging((__ubuf__ float *)dst_0.tile.data(), (uint32_t)dst_0.tile.GetValidRow(), (uint32_t)dst_0.tile.GetValidCol());
+    return;
+}
+#endif

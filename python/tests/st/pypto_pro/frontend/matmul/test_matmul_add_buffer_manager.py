@@ -33,6 +33,8 @@ import pypto_pro.language as pl
 import pytest
 import torch
 
+from pypto import pypto_impl
+
 M_SIZE = 256
 K_SIZE = 64
 N_SIZE = 256
@@ -154,8 +156,8 @@ def test_tiled_matmul_add_db_9201_npu():
     torch.npu.set_device(device_id)
     device = f"npu:{device_id}"
     device_name = torch.npu.get_device_name()
-    if "Ascend960" not in device_name:
-        pytest.skip(f"Device {device_name} is not 9201 (Ascend960). Skip.")
+    if pypto_impl.GetNPUArch() != "DAV_9201":
+        pytest.skip(f"Device {device_name} is not 9201. Skip.")
 
     torch.manual_seed(42)
     a = torch.randn(M_SIZE, K_SIZE, device=device, dtype=torch.float16)

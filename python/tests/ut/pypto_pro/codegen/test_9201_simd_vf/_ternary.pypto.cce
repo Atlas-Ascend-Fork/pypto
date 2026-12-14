@@ -1,0 +1,64 @@
+#if defined(__DAV_VEC__)
+#ifndef PYPTO_SYNCED_TILE_DEFINED
+#define PYPTO_SYNCED_TILE_DEFINED
+#include <stdint.h>
+template<class Tile, uint32_t N> struct SyncedTile {
+    using PtoTile = Tile;
+    PtoTile tile;
+    int64_t mutex_ids[N];
+};
+#endif
+#include <pypto_dump.h>
+#include <pypto_vf_support.h>
+__simd_vf__ inline void _ternary(__ubuf__ float* out_0, uint32_t out_0__valid_row, uint32_t out_0__valid_col)
+{
+    MaskReg m_0;
+    m_0 = pset_b32(PAT_ALL);
+    RtWrap<float> a_0;
+    vdup(a_0, 2.0f, m_0, MODE_ZEROING);
+    RtWrap<float> b_0;
+    vdup(b_0, 3.0f, m_0, MODE_ZEROING);
+    RtWrap<float> old_0;
+    vdup(old_0, 7.0f, m_0, MODE_ZEROING);
+    RtWrap<float> x_0;
+    x_0 = old_0;
+    vfma(x_0, a_0, b_0, m_0, MODE_ZEROING);
+    vsts(x_0, out_0, 0, NORM_B32, m_0);
+    RtWrap<float> first_0;
+    first_0 = old_0;
+    vfms(first_0, a_0, b_0, m_0, MODE_ZEROING);
+    vsts(first_0, out_0, 0, NORM_B32, m_0);
+    RtWrap<float> x_1;
+    x_1 = old_0;
+    vfnma(x_1, a_0, b_0, m_0, MODE_ZEROING);
+    vsts(x_1, out_0, 0, NORM_B32, m_0);
+    RtWrap<float> x_2;
+    x_2 = old_0;
+    vfnms(x_2, a_0, b_0, m_0, MODE_ZEROING);
+    vsts(x_2, out_0, 0, NORM_B32, m_0);
+    RtWrap<float> x_3;
+    x_3 = old_0;
+    vmsub(x_3, a_0, b_0, m_0, MODE_ZEROING);
+    vsts(x_3, out_0, 0, NORM_B32, m_0);
+    RtWrap<float> x_4;
+    x_4 = old_0;
+    vnmadd(x_4, a_0, b_0, m_0, MODE_ZEROING);
+    vsts(x_4, out_0, 0, NORM_B32, m_0);
+    RtWrap<float> x_5;
+    x_5 = old_0;
+    vnmsub(x_5, a_0, b_0, m_0, MODE_ZEROING);
+    vsts(x_5, out_0, 0, NORM_B32, m_0);
+    return;
+}
+
+__aicore__ inline void kernel_impl_vector(__gm__ float* out_0)
+{
+
+    int64_t _tuple_anchor_0_0[] = {static_cast<int64_t>(1), static_cast<int64_t>(256)};
+    using dst_0_Type = SyncedTile<Tile<TileType::Vec, float, 1, 256, BLayout::RowMajor, -1, -1, SLayout::NoneBox, 512, PadValue::Null, CompactMode::Normal>, 0>;
+    dst_0_Type dst_0{dst_0_Type::PtoTile(1, 256), {}};
+    TASSIGN(dst_0.tile, 0x0);
+    _ternary((__ubuf__ float *)dst_0.tile.data(), (uint32_t)dst_0.tile.GetValidRow(), (uint32_t)dst_0.tile.GetValidCol());
+    return;
+}
+#endif

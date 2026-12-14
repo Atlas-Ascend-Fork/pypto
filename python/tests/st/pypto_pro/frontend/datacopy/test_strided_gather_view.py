@@ -29,6 +29,8 @@ import pypto_pro.language as pl
 import pytest
 import torch
 
+from pypto import pypto_impl
+
 ST_DEVICE_ID = int(os.environ.get("TILE_FWK_DEVICE_ID", 0))
 ST_DEVICE = f"npu:{ST_DEVICE_ID}"
 
@@ -46,8 +48,8 @@ def _is_3510() -> bool:
         logging.info("NPU unavailable: %s", exc)
         return False
     name = torch.npu.get_device_name()
-    if not any(soc in name for soc in ("Ascend950", "Ascend960")):
-        logging.info("Current device is %s, not 3510/9201 (Ascend950/Ascend960). Skip.", name)
+    if pypto_impl.GetNPUArch() not in ("DAV_3510", "DAV_9201"):
+        logging.info("Current device is %s, not 3510/9201. Skip.", name)
         return False
     return True
 

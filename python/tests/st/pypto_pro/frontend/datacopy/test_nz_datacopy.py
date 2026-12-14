@@ -24,6 +24,8 @@ import pytest
 import torch
 import torch_npu
 
+from pypto import pypto_impl
+
 ST_DEVICE_ID = int(os.environ.get("TILE_FWK_DEVICE_ID", 0))
 ST_DEVICE = f"npu:{ST_DEVICE_ID}"
 SENTINEL = -9.0
@@ -34,7 +36,7 @@ def _require_3510_or_9201(device: str) -> None:
         torch.npu.set_device(device)
     except RuntimeError as exc:
         pytest.skip(f"NPU unavailable: {exc}")
-    if not any(soc in torch.npu.get_device_name() for soc in ("Ascend950", "Ascend960")):
+    if pypto_impl.GetNPUArch() not in ("DAV_3510", "DAV_9201"):
         pytest.skip("NZ GM transfer ST requires Ascend950")
 
 

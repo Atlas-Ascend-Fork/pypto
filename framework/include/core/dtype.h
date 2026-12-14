@@ -23,12 +23,14 @@
 
 #include "core/bimap.h"
 
-// C-style type strings returned by DataType::ToCTypeString()
+// Type strings returned by DataType::ToCTypeString()
 #define IR_KW_TYPE_BOOL "bool"
+#define IR_KW_TYPE_INT4 "int4"
 #define IR_KW_TYPE_INT8 "int8_t"
 #define IR_KW_TYPE_INT16 "int16_t"
 #define IR_KW_TYPE_INT32 "int32_t"
 #define IR_KW_TYPE_INT64 "int64_t"
+#define IR_KW_TYPE_UINT4 "uint4"
 #define IR_KW_TYPE_UINT8 "uint8_t"
 #define IR_KW_TYPE_UINT16 "uint16_t"
 #define IR_KW_TYPE_UINT32 "uint32_t"
@@ -40,6 +42,7 @@
 #define IR_KW_TYPE_FP8E4M3FN "float8_e4m3_t"
 #define IR_KW_TYPE_FP8E5M2 "float8_e5m2_t"
 #define IR_KW_TYPE_FP8E8M0 "float8_e8m0_t"
+#define IR_KW_TYPE_FP8E6M2 "float8_e6m2_t"
 #define IR_KW_TYPE_FP4E2M1 "float4_e2m1x2_t"
 #define IR_KW_TYPE_FP4E1M2 "float4_e1m2x2_t"
 #define IR_KW_TYPE_HF4 "hifloat4_t"
@@ -104,7 +107,8 @@ public:
     static constexpr uint8_t kFp32Code = 0x34;
     static constexpr uint8_t kFp64Code = 0x35; // Reserved for future FP64 support
     static constexpr uint8_t kIeeeFloatRangeEnd = 0x3F;
-    // 0x39-0x3F reserved for future IEEE float types
+    static constexpr uint8_t kFp8e6m2Code = 0x39;
+    // 0x3A-0x3F reserved for future IEEE float types
 
     // Brain/Hisilicon float types: 0x40-0x4F (16 slots reserved)
     static constexpr uint8_t kBrainFloatRangeStart = 0x40;
@@ -131,6 +135,7 @@ public:
     static const DataType FP8E4M3FN; // 8-bit floating point (IEEE 754 e4m3fn format)
     static const DataType FP8E5M2;   // 8-bit floating point (IEEE 754 e5m2 format)
     static const DataType FP8;       // 8-bit floating point (backward compatibility alias)
+    static const DataType FP8E6M2;   // 9201 conversion-only 8-bit floating point
     static const DataType FP8E8M0;   // 8-bit floating point (8-bit exponent, 0-bit mantissa)
     static const DataType FP4E2M1;   // 4-bit floating point (2-bit exponent, 1-bit mantissa)
     static const DataType FP4E1M2;   // 4-bit floating point (1-bit exponent, 2-bit mantissa)
@@ -177,6 +182,7 @@ public:
             case kFp8e4m3fnCode:
             case kFp8e5m2Code:
             case kFp8e8m0Code:
+            case kFp8e6m2Code:
             case kUInt8Code:
             case kInt8Code:
                 return 8; // These dtypes occupy 8 bits.
@@ -236,6 +242,8 @@ public:
                 return "fp8e5m2";
             case kFp8e8m0Code:
                 return "fp8e8m0";
+            case kFp8e6m2Code:
+                return "fp8e6m2";
             case kFp4e2m1Code:
                 return "fp4e2m1";
             case kFp4e1m2Code:
@@ -270,27 +278,40 @@ public:
     static inline const npu::tile_fwk::BiMap<uint8_t>& GetDataTypeCTypeStringDict()
     {
         static npu::tile_fwk::BiMap<uint8_t> dict{{
-            {kBoolCode, IR_KW_TYPE_BOOL},           {kInt8Code, IR_KW_TYPE_INT8},
-            {kInt16Code, IR_KW_TYPE_INT16},         {kInt32Code, IR_KW_TYPE_INT32},
-            {kInt64Code, IR_KW_TYPE_INT64},         {kUInt8Code, IR_KW_TYPE_UINT8},
-            {kUInt16Code, IR_KW_TYPE_UINT16},       {kUInt32Code, IR_KW_TYPE_UINT32},
-            {kUInt64Code, IR_KW_TYPE_UINT64},       {kFp16Code, IR_KW_TYPE_FP16},
-            {kFp32Code, IR_KW_TYPE_FP32},           {kFp64Code, IR_KW_TYPE_FP64},
-            {kBf16Code, IR_KW_TYPE_BF16},           {kFp8e4m3fnCode, IR_KW_TYPE_FP8E4M3FN},
-            {kFp8e5m2Code, IR_KW_TYPE_FP8E5M2},     {kFp8e8m0Code, IR_KW_TYPE_FP8E8M0},
-            {kFp4e2m1Code, IR_KW_TYPE_FP4E2M1},     {kFp4e1m2Code, IR_KW_TYPE_FP4E1M2},
-            {kHf4Code, IR_KW_TYPE_HF4X2},           {kHf8Code, IR_KW_TYPE_HF8},
+            {kBoolCode, IR_KW_TYPE_BOOL},
+            {kInt4Code, IR_KW_TYPE_INT4},
+            {kInt8Code, IR_KW_TYPE_INT8},
+            {kInt16Code, IR_KW_TYPE_INT16},
+            {kInt32Code, IR_KW_TYPE_INT32},
+            {kInt64Code, IR_KW_TYPE_INT64},
+            {kUInt4Code, IR_KW_TYPE_UINT4},
+            {kUInt8Code, IR_KW_TYPE_UINT8},
+            {kUInt16Code, IR_KW_TYPE_UINT16},
+            {kUInt32Code, IR_KW_TYPE_UINT32},
+            {kUInt64Code, IR_KW_TYPE_UINT64},
+            {kFp16Code, IR_KW_TYPE_FP16},
+            {kFp32Code, IR_KW_TYPE_FP32},
+            {kFp64Code, IR_KW_TYPE_FP64},
+            {kBf16Code, IR_KW_TYPE_BF16},
+            {kFp8e4m3fnCode, IR_KW_TYPE_FP8E4M3FN},
+            {kFp8e5m2Code, IR_KW_TYPE_FP8E5M2},
+            {kFp8e8m0Code, IR_KW_TYPE_FP8E8M0},
+            {kFp8e6m2Code, IR_KW_TYPE_FP8E6M2},
+            {kFp4e2m1Code, IR_KW_TYPE_FP4E2M1},
+            {kFp4e1m2Code, IR_KW_TYPE_FP4E1M2},
+            {kHf4Code, IR_KW_TYPE_HF4X2},
+            {kHf8Code, IR_KW_TYPE_HF8},
+
             {kHif4ScaleCode, IR_KW_TYPE_HF4_SCALE},
         }};
         return dict;
     }
 
     /**
-     * \brief Get C style type string for code generation
+     * \brief Get the type spelling used by IR text and code generation.
      *
-     * Returns the C/C++ type string representation used in code generation.
-     * Covers all DataType variants: signed/unsigned integers (incl. INT4/UINT4),
-     * IEEE float (FP16, FP32, FP64), FP4/FP8, BF16, HF4/HF8, and BOOL.
+     * INT4 and UINT4 have distinct IR spellings. Their packed VF register carrier is selected by the backend.
+     * Returns "unknown" for dtypes without a type spelling.
      *
      * \return C style type string (e.g. "float", "int32_t", "half", "bfloat16")
      */
@@ -302,7 +323,7 @@ public:
     /**
      * \brief Reverse lookup of ToCTypeString()
      *
-     * "unknown" is shared by every code without a C type string (INT4, UINT4, FP4, HF4),
+     * "unknown" is shared by every code without a type spelling (such as FP4),
      * so it is never inverted: doing so would silently turn one of them into another.
      *
      * \param text C style type string
@@ -335,7 +356,7 @@ public:
     [[nodiscard]] bool IsStorageOnly() const
     {
         return code_ == kInt4Code || code_ == kUInt4Code || (code_ >= kFp4Code && code_ <= kFp8e5m2Code) ||
-               (code_ >= kFp8e8m0Code && code_ <= kFp4e1m2Code) || (code_ >= kHf4Code && code_ <= kHf8Code);
+               (code_ >= kFp8e8m0Code && code_ <= kFp8e6m2Code) || (code_ >= kHf4Code && code_ <= kHf8Code);
     }
 
     /**
@@ -405,6 +426,7 @@ inline constexpr DataType DataType::FP4 = DataType(kFp4Code);
 inline constexpr DataType DataType::FP8E4M3FN = DataType(kFp8e4m3fnCode);
 inline constexpr DataType DataType::FP8E5M2 = DataType(kFp8e5m2Code);
 inline constexpr DataType DataType::FP8 = DataType(kFp8Code);
+inline constexpr DataType DataType::FP8E6M2 = DataType(kFp8e6m2Code);
 inline constexpr DataType DataType::FP8E8M0 = DataType(kFp8e8m0Code);
 inline constexpr DataType DataType::FP4E2M1 = DataType(kFp4e2m1Code);
 inline constexpr DataType DataType::FP4E1M2 = DataType(kFp4e1m2Code);
@@ -459,6 +481,8 @@ inline std::string DTypeToString(const DataType& dtype)
         return "FP8E4M3FN";
     if (dtype == DataType::FP8E5M2)
         return "FP8E5M2";
+    if (dtype == DataType::FP8E6M2)
+        return "FP8E6M2";
     if (dtype == DataType::FP8E8M0)
         return "FP8E8M0";
     if (dtype == DataType::FP4E2M1)

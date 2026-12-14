@@ -1,0 +1,12 @@
+program #entry() {
+    function kernel incast() outcast() #entry(false) #type(Opaque) {
+        return;
+    }
+    function packed_vf incast(reg<vec_reg,int16_t> %pairs, reg<vec_reg,uint8_t> %raw, reg<pred_reg,uint16_t> %mask) outcast() #entry(false) #type(SimdVF) {
+        reg<vec_reg,int4> %index = vf.astype(%pairs, %mask, dtype=int4, layout=2, saturate=1);
+        reg<vec_reg,uint4> %packed = vf.bit_cast(%raw, dtype=uint4);
+        reg<vec_reg,uint8_t> %data = vf.bit_cast(%packed, dtype=uint8_t);
+        reg<vec_reg,uint8_t> %gathered = vf.gather(%data, %index);
+        return;
+    }
+}

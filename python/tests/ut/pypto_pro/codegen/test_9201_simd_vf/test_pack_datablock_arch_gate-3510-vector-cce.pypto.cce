@@ -1,0 +1,35 @@
+#if defined(__DAV_VEC__)
+#ifndef PYPTO_SYNCED_TILE_DEFINED
+#define PYPTO_SYNCED_TILE_DEFINED
+#include <stdint.h>
+template<class Tile, uint32_t N> struct SyncedTile {
+    using PtoTile = Tile;
+    PtoTile tile;
+    int64_t mutex_ids[N];
+};
+#endif
+#include <pypto_dump.h>
+#include <pypto_vf_support.h>
+__simd_vf__ inline void pack_narrow(__ubuf__ uint8_t* out_0, uint32_t out_0__valid_row, uint32_t out_0__valid_col)
+{
+    RtWrap<int16_t> src_0;
+    vbr(src_0, 9);
+    RtWrap<uint8_t> packed_0;
+    vpack(packed_0, src_0, LOWER, MODE_UNKNOWN);
+    MaskReg _expr_tmp_0_0;
+    _expr_tmp_0_0 = pset_b8(PAT_ALL);
+    vsts(packed_0, out_0, 0, NORM_B8, _expr_tmp_0_0);
+    return;
+}
+
+__aicore__ inline void kernel_impl_vector(__gm__ uint8_t* out_0)
+{
+
+    int64_t _tuple_anchor_0_0[] = {static_cast<int64_t>(1), static_cast<int64_t>(256)};
+    using dst_0_Type = SyncedTile<Tile<TileType::Vec, uint8_t, 1, 256, BLayout::RowMajor, -1, -1, SLayout::NoneBox, 512, PadValue::Null, CompactMode::Normal>, 0>;
+    dst_0_Type dst_0{dst_0_Type::PtoTile(1, 256), {}};
+    TASSIGN(dst_0.tile, 0x0);
+    pack_narrow((__ubuf__ uint8_t *)dst_0.tile.data(), (uint32_t)dst_0.tile.GetValidRow(), (uint32_t)dst_0.tile.GetValidCol());
+    return;
+}
+#endif

@@ -113,9 +113,13 @@ def _unwrap_const_kwargs(kwargs: dict[str, Any]) -> None:
             kwargs[key] = python_value
 
 
-def _make_vf_call(full_name: str, args: tuple, kwargs: dict[str, Any], span: _ir_core.Span) -> _ir_core.Expr:
+def _make_vf_call(
+    full_name: str, args: tuple, kwargs: dict[str, Any], span: _ir_core.Span, *, omit_none: bool = False
+) -> _ir_core.Expr:
     """Build one vf op call: fold const kwargs, then wrap the registry TypeError."""
     _unwrap_const_kwargs(kwargs)
+    if omit_none:
+        kwargs = {key: value for key, value in kwargs.items() if value is not None}
     try:
         return _ir_core.create_op_call(full_name, list(args), kwargs, span)
     except TypeError as exc:
@@ -201,14 +205,14 @@ _SCALAR_VALUE_OPS: frozenset[str] = frozenset(
 
 _PLAIN_VF_OPS: frozenset[str] = frozenset(
     {
-        "add", "sub", "mul", "div", "max", "min", "and_", "or_", "xor", "abs_sub",
+        "sub", "mul", "div", "and_", "or_", "xor", "abs_sub",
         "select", "shift_left", "shift_right", "prelu", "ln", "log", "exp", "abs",
         "not_", "sqrt", "relu", "neg", "pair_reduce_sum", "squeeze", "truncate",
-        "astype", "log2", "log10", "reduce_sum", "reduce_max", "reduce_min",
+        "log2", "log10", "reduce_sum", "reduce_max", "reduce_min",
         "exp_sub", "mul_dst_add_acc", "mul_add_dst_acc", "histogram_acc", "pack", "unpack",
         "unsqueeze", "load_align", "load", "load_unalign", "gather",
         "move_merg", "bit_cast",
-        "interleave", "de_interleave", "mull", "addc", "subc",
+        "mull", "addc", "subc",
         "store_align", "store_unalign", "store_unalign_post", "squeeze_store_unalign",
         "squeeze_store_unalign_post", "scatter", "store",
         "mem_bar", "clear_spr", "load_unalign_pre", "load_unalign_init",
@@ -223,3 +227,215 @@ for _vf_name in _SCALAR_VALUE_OPS:
     op_impl(f"vf.{_vf_name}")(_make_vf_scalar_builder(f"vf.{_vf_name}"))
 for _implicit_name in _IMPLICIT_DST_ACC:
     op_impl(f"vf.{_implicit_name}")(_make_implicit_acc_builder(f"vf.{_implicit_name}"))
+
+
+def _with_vf_dst(args, dst):
+    """Keep the optional old destination as the final IR operand."""
+    if dst is None or isinstance(getattr(dst, "type", None), _ir_core.NoneType):
+        return args
+    return (*args, dst)
+
+
+@op_impl("vf.fused_mul_sub_dst")
+def _build_fused_mul_sub_dst(
+    self,
+    dst: _ir_core.Expr,
+    src0: _ir_core.Expr,
+    src1: _ir_core.Expr,
+    preg: _ir_core.Expr,
+    /,
+    *,
+    mode: _ir_core.MergeMode | _ir_core.Expr | int | None = None,
+    span: _ir_core.Span,
+) -> _ir_core.Expr:
+    return _make_vf_call("vf.fused_mul_sub_dst", (dst, src0, src1, preg), dict(mode=mode), span, omit_none=True)
+
+
+@op_impl("vf.fused_neg_mul_add_dst")
+def _build_fused_neg_mul_add_dst(
+    self,
+    dst: _ir_core.Expr,
+    src0: _ir_core.Expr,
+    src1: _ir_core.Expr,
+    preg: _ir_core.Expr,
+    /,
+    *,
+    mode: _ir_core.MergeMode | _ir_core.Expr | int | None = None,
+    span: _ir_core.Span,
+) -> _ir_core.Expr:
+    return _make_vf_call("vf.fused_neg_mul_add_dst", (dst, src0, src1, preg), dict(mode=mode), span, omit_none=True)
+
+
+@op_impl("vf.fused_neg_mul_sub_dst")
+def _build_fused_neg_mul_sub_dst(
+    self,
+    dst: _ir_core.Expr,
+    src0: _ir_core.Expr,
+    src1: _ir_core.Expr,
+    preg: _ir_core.Expr,
+    /,
+    *,
+    mode: _ir_core.MergeMode | _ir_core.Expr | int | None = None,
+    span: _ir_core.Span,
+) -> _ir_core.Expr:
+    return _make_vf_call("vf.fused_neg_mul_sub_dst", (dst, src0, src1, preg), dict(mode=mode), span, omit_none=True)
+
+
+@op_impl("vf.mul_dst_sub")
+def _build_mul_dst_sub(
+    self,
+    dst: _ir_core.Expr,
+    src0: _ir_core.Expr,
+    src1: _ir_core.Expr,
+    preg: _ir_core.Expr,
+    /,
+    *,
+    mode: _ir_core.MergeMode | _ir_core.Expr | int | None = None,
+    span: _ir_core.Span,
+) -> _ir_core.Expr:
+    return _make_vf_call("vf.mul_dst_sub", (dst, src0, src1, preg), dict(mode=mode), span, omit_none=True)
+
+
+@op_impl("vf.neg_mul_dst_add")
+def _build_neg_mul_dst_add(
+    self,
+    dst: _ir_core.Expr,
+    src0: _ir_core.Expr,
+    src1: _ir_core.Expr,
+    preg: _ir_core.Expr,
+    /,
+    *,
+    mode: _ir_core.MergeMode | _ir_core.Expr | int | None = None,
+    span: _ir_core.Span,
+) -> _ir_core.Expr:
+    return _make_vf_call("vf.neg_mul_dst_add", (dst, src0, src1, preg), dict(mode=mode), span, omit_none=True)
+
+
+@op_impl("vf.neg_mul_dst_sub")
+def _build_neg_mul_dst_sub(
+    self,
+    dst: _ir_core.Expr,
+    src0: _ir_core.Expr,
+    src1: _ir_core.Expr,
+    preg: _ir_core.Expr,
+    /,
+    *,
+    mode: _ir_core.MergeMode | _ir_core.Expr | int | None = None,
+    span: _ir_core.Span,
+) -> _ir_core.Expr:
+    return _make_vf_call("vf.neg_mul_dst_sub", (dst, src0, src1, preg), dict(mode=mode), span, omit_none=True)
+
+
+@op_impl("vf.add")
+def _build_add(
+    self,
+    src0: _ir_core.Expr,
+    src1: _ir_core.Expr,
+    preg: _ir_core.Expr,
+    /,
+    *,
+    mode: _ir_core.MergeMode | _ir_core.Expr | int | None = None,
+    dst: _ir_core.Expr | None = None,
+    span: _ir_core.Span,
+) -> _ir_core.Expr:
+    args = _with_vf_dst((src0, src1, preg), dst)
+    return _make_vf_call("vf.add", args, dict(mode=mode), span, omit_none=True)
+
+
+@op_impl("vf.max")
+def _build_max(
+    self,
+    src0: _ir_core.Expr,
+    src1: _ir_core.Expr,
+    preg: _ir_core.Expr,
+    /,
+    *,
+    mode: _ir_core.MergeMode | _ir_core.Expr | int | None = None,
+    dst: _ir_core.Expr | None = None,
+    span: _ir_core.Span,
+) -> _ir_core.Expr:
+    args = _with_vf_dst((src0, src1, preg), dst)
+    return _make_vf_call("vf.max", args, dict(mode=mode), span, omit_none=True)
+
+
+@op_impl("vf.min")
+def _build_min(
+    self,
+    src0: _ir_core.Expr,
+    src1: _ir_core.Expr,
+    preg: _ir_core.Expr,
+    /,
+    *,
+    mode: _ir_core.MergeMode | _ir_core.Expr | int | None = None,
+    dst: _ir_core.Expr | None = None,
+    span: _ir_core.Span,
+) -> _ir_core.Expr:
+    args = _with_vf_dst((src0, src1, preg), dst)
+    return _make_vf_call("vf.min", args, dict(mode=mode), span, omit_none=True)
+
+
+@op_impl("vf.astype_reciprocal")
+def _build_astype_reciprocal(
+    self,
+    src: _ir_core.Expr,
+    preg: _ir_core.Expr,
+    /,
+    *,
+    dtype: _ir_core.DataType,
+    layout: _ir_core.CastLayout | _ir_core.Expr | int | None = None,
+    span: _ir_core.Span,
+) -> _ir_core.Expr:
+    return _make_vf_call("vf.astype_reciprocal", (src, preg), dict(dtype=dtype, layout=layout), span, omit_none=True)
+
+
+@op_impl("vf.astype")
+def _build_astype(
+    self,
+    src: _ir_core.Expr,
+    preg: _ir_core.Expr,
+    /,
+    *,
+    dtype: _ir_core.DataType,
+    layout: _ir_core.CastLayout | _ir_core.Expr | int | None = None,
+    round_mode: _ir_core.VFRoundMode | _ir_core.Expr | int | None = None,
+    saturate: _ir_core.SaturateMode | _ir_core.Expr | int | None = None,
+    mode: _ir_core.MergeMode | _ir_core.Expr | int | None = None,
+    dst: _ir_core.Expr | None = None,
+    span: _ir_core.Span,
+) -> _ir_core.Expr:
+    args = _with_vf_dst((src, preg), dst)
+    attrs = dict(dtype=dtype, layout=layout, round_mode=round_mode, saturate=saturate, mode=mode)
+    return _make_vf_call("vf.astype", args, attrs, span, omit_none=True)
+
+
+@op_impl("vf.interleave")
+def _build_interleave(
+    self,
+    src0: _ir_core.Expr,
+    src1: _ir_core.Expr,
+    /,
+    *,
+    dtype: _ir_core.DataType | None = None,
+    part: _ir_core.PackPart | _ir_core.Expr | int | None = None,
+    span: _ir_core.Span,
+) -> _ir_core.Expr:
+    return _make_vf_call("vf.interleave", (src0, src1), dict(dtype=dtype, part=part), span, omit_none=True)
+
+
+@op_impl("vf.de_interleave")
+def _build_de_interleave(
+    self,
+    src0: _ir_core.Expr,
+    src1: _ir_core.Expr,
+    /,
+    *,
+    dtype: _ir_core.DataType | None = None,
+    part: _ir_core.PackPart | _ir_core.Expr | int | None = None,
+    span: _ir_core.Span,
+) -> _ir_core.Expr:
+    return _make_vf_call("vf.de_interleave", (src0, src1), dict(dtype=dtype, part=part), span, omit_none=True)
+
+
+@op_impl("vf.pack_datablock")
+def _build_pack_datablock(self, src: _ir_core.Expr, /, *, span: _ir_core.Span) -> _ir_core.Expr:
+    return _make_vf_call("vf.pack_datablock", (src,), {}, span)
