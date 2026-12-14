@@ -176,6 +176,15 @@ RtError StubStreamDestroy(RtStream stm)
     return RT_SUCCESS;
 }
 
+RtError StubCtxGetCurrent(RtContext* ctx)
+{
+    ADAPTER_LOGD("Enter stub function of CtxGetCurrent.");
+    if (ctx != nullptr) {
+        *ctx = nullptr;
+    }
+    return RT_SUCCESS;
+}
+
 RtError StubStreamAddToModel(RtStream stm, RtModel captureMdl)
 {
     ADAPTER_LOGD("Enter stub function of StreamAddToModel.");

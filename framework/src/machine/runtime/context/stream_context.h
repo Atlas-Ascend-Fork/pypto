@@ -22,16 +22,31 @@ class StreamContext {
 public:
     StreamContext()
     {
-        RuntimeStreamCreate(&aicoreStream_, RT_STREAM_PRIORITY_DEFAULT);
-        RuntimeStreamCreate(&scheStream_, RT_STREAM_PRIORITY_DEFAULT);
-        RuntimeStreamCreate(&ctrlStream_, RT_STREAM_PRIORITY_DEFAULT);
+        (void)RuntimeStreamCreate(&aicoreStream_, RT_STREAM_PRIORITY_DEFAULT);
+        (void)RuntimeStreamCreate(&scheStream_, RT_STREAM_PRIORITY_DEFAULT);
+        (void)RuntimeStreamCreate(&ctrlStream_, RT_STREAM_PRIORITY_DEFAULT);
+        RtContext curCtx = nullptr;
+        if (RuntimeCtxGetCurrent(&curCtx) == RT_SUCCESS) {
+            ownerCtx_ = curCtx;
+        }
     }
 
     ~StreamContext()
     {
-        RuntimeStreamDestroy(aicoreStream_);
-        RuntimeStreamDestroy(scheStream_);
-        RuntimeStreamDestroy(ctrlStream_);
+        RtContext curCtx = nullptr;
+        if (RuntimeCtxGetCurrent(&curCtx) != RT_SUCCESS || curCtx == nullptr || ownerCtx_ == nullptr ||
+            curCtx != ownerCtx_) {
+            return;
+        }
+        if (aicoreStream_ != nullptr) {
+            (void)RuntimeStreamDestroy(aicoreStream_);
+        }
+        if (scheStream_ != nullptr) {
+            (void)RuntimeStreamDestroy(scheStream_);
+        }
+        if (ctrlStream_ != nullptr) {
+            (void)RuntimeStreamDestroy(ctrlStream_);
+        }
     }
 
     RtStream& GetAiCoreStream() { return aicoreStream_; }
@@ -49,6 +64,7 @@ private:
     RtStream ctrlStream_{nullptr};
     RtStream scheStream_{nullptr};
     RtStream currentStream_{nullptr};
+    RtContext ownerCtx_{nullptr};
 };
 StreamContext& GetStreamContext();
 RtStream GetContextAiCoreStream();

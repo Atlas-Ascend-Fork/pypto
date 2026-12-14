@@ -42,6 +42,7 @@ RtError RuntimeBinaryLoadFromFile(const char_t* const binPath, const RtLoadBinar
 
 RtError RuntimeStreamCreate(RtStream* stm, int32_t priority);
 RtError RuntimeStreamDestroy(RtStream stm);
+RtError RuntimeCtxGetCurrent(RtContext* ctx);
 RtError RuntimeStreamAddToModel(RtStream stm, RtModel captureMdl);
 RtError RuntimeStreamSynchronize(RtStream stm);
 
