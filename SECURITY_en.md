@@ -25,7 +25,7 @@ The public network addresses included in the source code of this project are dec
 
 | Type | Open Source Code Address | File Name | Public IP Address/Public URL Address/Domain Name/Email Address/Compressed File Address | Purpose Description |
 | :------------: |:------------------------------------------------------------------------------------------:|:----------------------------------------------------------| :---------------------------------------------------------- |:-----------------------------------------|
-| Dependency | Not applicable | cmake/third_party/json.cmake | https://gitcode.com/cann-src-third-party/json/releases/download/v3.11.3/json-3.11.3.tar.gz | Download JSON source code from GitCode as a build dependency |
+| Dependency | Not applicable | cmake/third_party/json.cmake | https://gitcode.com/cann-src-third-party/json/releases/download/v3.12.0/json-3.12.0.tar.gz | Download JSON source code from GitCode as a build dependency |
 | Dependency | Not applicable | cmake/third_party/gtest.cmake | https://gitcode.com/cann-src-third-party/googletest/releases/download/v1.14.0/googletest-1.14.0.tar.gz | Download Google Test source code from GitCode as a build dependency |
 | Dependency | Not applicable | cmake/third_party/secure_c.cmake | https://gitcode.com/cann-src-third-party/libboundscheck/releases/download/v1.1.16/libboundscheck-v1.1.16.tar.gz | Download libboundscheck source code from GitCode as a build dependency |
 

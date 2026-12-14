@@ -14,5 +14,5 @@ libboundscheck:
   version: v1.1.16
   type: build
 json:
-  version: v3.11.3
+  version: v3.12.0
   type: run

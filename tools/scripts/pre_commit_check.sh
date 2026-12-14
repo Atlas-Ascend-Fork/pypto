@@ -27,9 +27,13 @@
 # 环境变量(自动探测失败时手动指定):
 #   ASCEND_HOME_PATH         CANN 安装路径
 #   PTO_TILE_LIB_CODE_PATH   pto-isa 路径: 源码目录或 CANN 安装后的 ${ASCEND_HOME_PATH}/<arch>-linux
-#   PYPTO_THIRD_PARTY_PATH   三方库路径 (json/libboundscheck/makeself/cann-cmake)
+#   PYPTO_THIRD_PARTY_PATH   三方库路径 (json/libboundscheck 源码目录或 tar.gz)
 #   PYPTO_UPSTREAM_URL       canonical 仓库 URL (默认 https://gitcode.com/cann/pypto.git)
 #   TIME_BUDGET              总预算秒数, 默认 900
+#   JOB_NUM                  并行编译任务数, 默认 16 (--full 默认 32)
+#   PY_JOB_NUM               Python UT 并行度, 默认 16
+#   CASE_TIMEOUT             单用例超时秒数, 默认 300
+#   PY3                      Python 解释器, 需装 torch/torch_npu/pytest 等依赖, 默认 python3
 # ============================================================================
 
 set -u
@@ -40,8 +44,11 @@ TMP_DIR="$(mktemp -d /tmp/opencode/pre_commit_check.XXXXXX)"
 PR_FILELIST="${TMP_DIR}/pr_filelist.txt"
 
 PY3="${PY3:-python3}"
-JOB_NUM=16
-CASE_TIMEOUT=300  # 单用例超时(秒)
+JOB_NUM_EXPLICIT=0
+[[ -n "${JOB_NUM:-}" ]] && JOB_NUM_EXPLICIT=1
+JOB_NUM="${JOB_NUM:-16}"
+PY_JOB_NUM="${PY_JOB_NUM:-16}"  # Python UT 并行度(与 CI Py3_ninja 对齐)
+CASE_TIMEOUT="${CASE_TIMEOUT:-300}"  # 单用例超时(秒)
 PY_DEFAULT_MODULES="ds_v32:interface:ir:operation:operator:pypto_pro:simulator"
 
 FULL=0
@@ -62,7 +69,7 @@ log_warn() { printf '\033[33m[WARN]\033[0m %s\n' "$*"; }
 log_error() { printf '\033[31m[ERROR]\033[0m %s\n' "$*"; }
 
 show_help() {
-    sed -n '23,32p' "${BASH_SOURCE[0]}"
+    sed -n '23,36p' "${BASH_SOURCE[0]}"
     exit 0
 }
 
@@ -79,9 +86,38 @@ budget_allow() {
     return 0
 }
 
+# quick 模式给单阶段加硬超时: 预算守卫只能在阶段开始前跳过, 无法打断阶段内的卡死
+# (例如 pytest 用例挂起)。--full 保持不限时。
+run_with_stage_timeout() {
+    local desc="$1"; shift
+    if [[ "${FULL}" == "1" ]]; then
+        "$@"
+        return $?
+    fi
+    local remain=$(( TIME_BUDGET - $(elapsed) ))
+    (( remain < 1 )) && remain=1
+    timeout --signal=INT --kill-after=30 "${remain}" "$@"
+    local rc=$?
+    if (( rc == 124 || rc == 137 )); then
+        log_error "${desc} 超出剩余预算 (${remain}s) 被终止, 请提高 TIME_BUDGET、拆分验证或使用 --full。"
+    fi
+    return "${rc}"
+}
+
 # ---------------------------------------------------------------------------
 # 环境探测与检查
 # ---------------------------------------------------------------------------
+# 三方库目录判定: 支持已解压的 json/ 或 lib_cache/, 也支持 prepare_env.sh
+# 只下载 tar.gz 的场景 (cann-cmake 可直接消费目录下的源码包)。
+third_party_dir_ok() {
+    local d="$1" has_json=0 has_bounds=0
+    [[ -d "$d/json" || -d "$d/lib_cache/json" ]] && has_json=1
+    compgen -G "$d/json-*.tar.gz" >/dev/null 2>&1 && has_json=1
+    [[ -d "$d/libboundscheck" || -d "$d/libc_sec" || -d "$d/securec" || -d "$d/lib_cache/csec" || -d "$d/lib_cache/libc_sec" ]] && has_bounds=1
+    compgen -G "$d/libboundscheck-*.tar.gz" >/dev/null 2>&1 && has_bounds=1
+    (( has_json == 1 && has_bounds == 1 ))
+}
+
 auto_detect_env() {
     [[ -z "${CANN_HOME}" ]] && for d in /usr/local/Ascend/cann-*; do
         [[ -d "$d/bin" ]] && CANN_HOME="$d" && break
@@ -91,7 +127,7 @@ auto_detect_env() {
         [[ -d "${d}/include/pto" ]] && PTO_ISA_PATH="${d}" && break
     done
     [[ -z "${THIRD_PARTY_PATH}" ]] && for d in "${WORKSPACE}"/../pypto_3rd_lib_path "${WORKSPACE}"/../pypto_download/third_party_packages; do
-        [[ -d "$d/json" || -d "$d/lib_cache" ]] && THIRD_PARTY_PATH="$d" && break
+        third_party_dir_ok "$d" && THIRD_PARTY_PATH="$d" && break
     done
 }
 
@@ -106,11 +142,16 @@ check_env() {
         || { log_error "gcc/g++ 未安装。"; ok=0; }
     command -v ninja >/dev/null 2>&1 || log_warn "ninja 未安装 (Python UT 需要)。"
     command -v "${PY3}" >/dev/null 2>&1 || { log_error "${PY3} 未找到。"; ok=0; }
-    local entry
+    local entry py_deps_ok=1
     for entry in torch torch_npu pytest xdist pytest_forked; do
         "${PY3}" -c "import ${entry}" >/dev/null 2>&1 \
-            || { log_error "Python 依赖缺失: ${entry}"; ok=0; }
+            || { log_error "Python 依赖缺失: ${entry} (可用 PY3=/path/to/python 指定已装依赖的解释器)"; ok=0; py_deps_ok=0; }
     done
+    if (( py_deps_ok )); then
+        # 仿真 UT 依赖 torch_npu 的确定性等级接口, 版本过旧会失败, 提前给出明确提示
+        "${PY3}" -c "import torch_npu.npu as n; getattr(n, '_get_deterministic_level')" >/dev/null 2>&1 \
+            || log_warn "当前 torch_npu 缺少 npu._get_deterministic_level, 仿真 UT 可能失败, 请使用与仓库/CANN 匹配的 torch_npu。"
+    fi
     if [[ "${FULL}" == "1" ]]; then
         command -v clang >/dev/null 2>&1 && command -v clang++ >/dev/null 2>&1 \
             || { log_error "clang 未安装 (--full 需要)。"; ok=0; }
@@ -183,15 +224,25 @@ analyze_changes() {
 
     # 只取本 PR 真正引入的 commit 所改动的文件, 避免过期基线或 cherry-pick 导致误判
     unique_commits="$(git -C "${WORKSPACE}" log --cherry-pick --right-only --no-merges --pretty=format:%H "${base}...HEAD" 2>/dev/null)"
-    {
-        if [[ -n "${unique_commits}" ]]; then
-            echo "${unique_commits}" | git -C "${WORKSPACE}" diff-tree --stdin --no-commit-id --name-only -r 2>/dev/null
+    local raw_filelist="${TMP_DIR}/pr_filelist.raw"
+    : > "${raw_filelist}"
+    if [[ -n "${unique_commits}" ]]; then
+        if ! echo "${unique_commits}" | git -C "${WORKSPACE}" diff-tree --stdin --no-commit-id --name-only -r >> "${raw_filelist}" 2>/dev/null; then
+            log_error "git diff-tree 失败, 无法识别变更文件。"
+            return 1
         fi
-        # 未提交改动 (已暂存 + 未暂存)
-        git -C "${WORKSPACE}" diff --name-only HEAD 2>/dev/null
-        # 未跟踪文件
-        git -C "${WORKSPACE}" ls-files --others --exclude-standard 2>/dev/null
-    } | sort -u > "${PR_FILELIST}"
+    fi
+    # 未提交改动 (已暂存 + 未暂存)
+    if ! git -C "${WORKSPACE}" diff --name-only HEAD >> "${raw_filelist}" 2>/dev/null; then
+        log_error "git diff 失败, 无法识别变更文件。"
+        return 1
+    fi
+    # 未跟踪文件
+    if ! git -C "${WORKSPACE}" ls-files --others --exclude-standard >> "${raw_filelist}" 2>/dev/null; then
+        log_error "git ls-files 失败, 无法识别变更文件。"
+        return 1
+    fi
+    sort -u "${raw_filelist}" > "${PR_FILELIST}" || { log_error "变更文件列表生成失败。"; return 1; }
 
     log_info "变更基线: ${base} | 本 PR commit 数: ${unique_cnt} (原始 ${raw_cnt}) | 未提交: $([[ -n "${uncommitted}" ]] && echo 是 || echo 否)"
     if (( raw_cnt > unique_cnt + 5 )); then
@@ -241,14 +292,49 @@ analyze_changes() {
 # ---------------------------------------------------------------------------
 # UT 任务
 # ---------------------------------------------------------------------------
+# 嵌入 Python 的用例 (如 online calculator) 依赖与 PY3 一致的 python3-config 和
+# CONDA_PREFIX; 未激活 conda 环境时会链到其它 Python 导致 runner 异常。按 PY3 的
+# base_prefix 自动对齐 PATH/CONDA_PREFIX (venv 会回溯到其基础环境)。
+align_python_env() {
+    local base rest
+    base="$("${PY3}" -c 'import sys; print(sys.base_prefix)' 2>/dev/null)" || return 0
+    [[ -n "${base}" && -d "${base}/bin" ]] || return 0
+    # 必须放到 PATH 最前 (环境里可能已有该路径但不在首位), 否则 python3-config 仍会解析到其它 Python
+    rest=":${PATH}:"
+    rest="${rest//":${base}/bin:"/:}"
+    rest="${rest#:}"
+    rest="${rest%:}"
+    export PATH="${base}/bin${rest:+:${rest}}"
+    [[ -d "${base}/conda-meta" ]] && export CONDA_PREFIX="${base}"
+    return 0
+}
+
+# source setenv.bash 会把 ${CANN_HOME}/python/site-packages 加入 PYTHONPATH;
+# 若 CANN 自带已安装的 pypto, 会遮蔽本次 --editable 构建的仓库源码, 导致 UT
+# 实际测的是旧包。这里把仓库 python/ 前置, 保证测试当前代码。
+use_repo_pypto() {
+    # 与 align_python_env 同理: 仓库路径可能已存在但不在首位, 必须移到最前才能覆盖 CANN 自带 pypto
+    local rest=":${PYTHONPATH:-}:"
+    rest="${rest//":${WORKSPACE}/python:"/:}"
+    rest="${rest#:}"
+    rest="${rest%:}"
+    export PYTHONPATH="${WORKSPACE}/python${rest:+:${rest}}"
+}
+
 need_cpp_clean() {
     # 返回 0 表示需要 --clean 重配置
-    # 情况: 缓存是 Ninja(与 C++ Makefiles 冲突)、遗留 Python 前端开关、gcc<->clang 切换
-    local cache="${WORKSPACE}/build/CMakeCache.txt" cxx=""
+    # 情况: 缓存是 Ninja(与 C++ Makefiles 冲突)、遗留 Python 前端开关、gcc<->clang 切换、
+    #       UT 模块列表变化(旧模块的 Link 库会残留在 CMake 缓存中, 导致链接失败)
+    local cache="${WORKSPACE}/build/CMakeCache.txt" cxx="" cached_modules=""
     [[ -f "${cache}" ]] || return 1
     grep -qE '^(CMAKE_GENERATOR:INTERNAL=Ninja|ENABLE_FEATURE_PYTHON_FRONT_END:BOOL=ON)' "${cache}" && return 0
     cxx="$(grep -aE '^CMAKE_CXX_COMPILER:[A-Z]*=' "${cache}" | head -1 | cut -d= -f2)"
     [[ -n "${cxx}" && "${cxx}" == *clang* ]] && return 0
+    cached_modules="$(grep -aE '^ENABLE_UTEST_MODULE:[A-Z]*=' "${cache}" | head -1 | cut -d= -f2)"
+    [[ -n "${cached_modules}" && "${cached_modules}" != "${UT_MODULES}" ]] && return 0
+    # 首次启用编译依赖检查时必须重编译: 该检查是库目标的 POST_BUILD 钩子,
+    # 库未重建就不会触发分析。
+    grep -qE '^ENABLE_COMPILE_DEPENDENCY_CHECK:BOOL=ON' "${cache}" || return 0
     return 1
 }
 
@@ -258,8 +344,9 @@ run_gnu() {
         clean_flag="--clean"
         [[ "${FULL}" == "0" ]] && log_warn "构建缓存不兼容需重编译 (有 ccache 较快), 首次全量编译可能超出 ${TIME_BUDGET}s 预算。"
     fi
-    log_info ">>> gnu UT (Release/gcc, 模块: ${UT_MODULES})"
+    log_info ">>> gnu UT (Release/gcc, 模块: ${UT_MODULES}, 编译依赖检查)"
     "${PY3}" build_ci.py ${clean_flag} --frontend=cpp --build_type=Release --utest \
+        --compile_dependency_check \
         --case_execute_timeout=${CASE_TIMEOUT} --utest_module="${UT_MODULES}" \
         --changed_files="${PR_FILELIST}" --cann_3rd_lib_path="${THIRD_PARTY_PATH}" \
         --job_num="${JOB_NUM}" --target=tile_fwk_utest
@@ -288,13 +375,18 @@ run_clang() {
 
 run_py() {
     # py3 用 Ninja 生成器, 与 gnu/clang 的 Makefiles 共用 build/ 会冲突, 必须 --clean 重配置
-    log_info ">>> Python UT (模块: ${PY_MODULES:-${PY_DEFAULT_MODULES}})"
-    "${PY3}" build_ci.py --clean --generator=Ninja \
-        '--utest=python/tests/ut --ignore=python/tests/ut/kirin' \
+    local modules="${PY_MODULES:-${PY_DEFAULT_MODULES}}"
+    log_info ">>> Python UT (模块: ${modules})"
+    # 与 CI Py3_ninja 对齐: --utest=ON + --utest_module 只跑指定模块;
+    # 不能把路径直接传给 --utest, 否则会覆盖模块过滤并重复拼接同一路径。
+    use_repo_pypto
+    rm -rf "${WORKSPACE}/output"
+    run_with_stage_timeout "Python UT" "${PY3}" build_ci.py --clean --generator=Ninja \
+        --utest=ON \
         --py_abi=37 --case_execute_timeout=${CASE_TIMEOUT} \
         --changed_files="${PR_FILELIST}" --cann_3rd_lib_path="${THIRD_PARTY_PATH}" \
-        --job_num="${JOB_NUM}" --verbose --editable --no_isolation \
-        --utest_module="${PY_MODULES:-${PY_DEFAULT_MODULES}}"
+        --job_num="${PY_JOB_NUM}" --verbose --editable --no_isolation \
+        --utest_module="${modules}"
 }
 
 run_sim() {
@@ -303,8 +395,9 @@ run_sim() {
     # 导致测试 assert 失败。因此临时取消该变量，仿真结束后再恢复。
     local saved_ascend_work_path="${ASCEND_WORK_PATH:-}"
     unset ASCEND_WORK_PATH
+    use_repo_pypto
     rm -rf "${WORKSPACE}/output"
-    "${PY3}" python/tests/ut/simulator/costmodel_cpu_swimlane.py
+    run_with_stage_timeout "仿真 UT" "${PY3}" python/tests/ut/simulator/costmodel_cpu_swimlane.py
     local rc=$?
     if [[ -n "${saved_ascend_work_path}" ]]; then
         export ASCEND_WORK_PATH="${saved_ascend_work_path}"
@@ -352,8 +445,14 @@ main() {
     auto_detect_env
     check_env || { log_error "环境自检未通过, 请先修复。"; exit 1; }
     source "${CANN_HOME}/bin/setenv.bash"
+    # 所有阶段（含 C++ 内嵌 Python 用例）都使用与 PY3 一致的解释器环境
+    align_python_env
 
     analyze_changes || exit 1
+    if [[ "${FULL}" != "1" && ! -s "${PR_FILELIST}" ]]; then
+        log_info "未检测到变更, 跳过全部 UT。耗时 $(elapsed)s。"
+        exit 0
+    fi
     if [[ "${FULL}" != "1" && "${HAS_CPP}" == "0" && "${HAS_PY}" == "0" ]]; then
         log_info "仅文档/配置变更, 跳过全部 UT。耗时 $(elapsed)s。"
         exit 0
@@ -364,8 +463,10 @@ main() {
         HAS_CPP=1
         HAS_PY=1
         UT_MODULES="machine:simulation:passes:interface:codegen:operator"
-        PY_MODULES="ds_v32:interface:ir:kirin:operation:operator:pypto_pro:simulator"
-        JOB_NUM=32
+        PY_MODULES="ds_v32:interface:ir:operation:operator:pypto_pro:simulator"
+        if [[ "${JOB_NUM_EXPLICIT}" == "0" ]]; then
+            JOB_NUM=32
+        fi
     fi
 
     local rc

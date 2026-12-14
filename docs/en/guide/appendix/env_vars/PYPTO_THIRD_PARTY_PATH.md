@@ -19,7 +19,7 @@ After the setting is complete, perform compilation and installation.
 
 ## Constraints
 
-- The path must contain the source packages of `json-3.11.3` and `libboundscheck-v1.1.16`.
+- The path must contain the source packages of `json-3.12.0` and `libboundscheck-v1.1.16`.
 - Can take effect only during compilation and installation based on source code. It is not required for PyPI installation.
 
 ## Applicable Products
