@@ -1692,9 +1692,11 @@ static std::string MakeBlockOutBinaryReluCodegenCCE(const std::string& cceOpName
 }
 
 // ============================================================================
-// Helper: Binary + ReLU + Cast  - args = [dst, lhs, rhs] + mode kwarg
-// Semantics: dst = cast(max(0, OP(lhs, rhs)), mode)
-// Emits: OP(lhs, lhs, rhs); TRELU(lhs, lhs); TCVT(dst, lhs, mode);
+// Helper: Binary + ReLU + Cast  - args = [dst, lhs, rhs] + mode[, satmode] kwargs
+// Semantics: dst = cast(max(0, OP(lhs, rhs)), mode[, satmode])
+// Emits: OP(lhs, lhs, rhs); TRELU(lhs, lhs); TCVT(dst, lhs, mode[, satmode]);
+//        satmode is only emitted when the caller asked for it, so an omitted satmode keeps
+//        the underlying TCVT path's own default saturation (same contract as block.cast).
 // ============================================================================
 static std::string MakeBlockOutBinaryReluCastCodegenCCE(const std::string& cceOpName, const ir::CallPtr& op,
                                                         codegen::CodegenBase& codegenBase)
@@ -1706,16 +1708,21 @@ static std::string MakeBlockOutBinaryReluCastCodegenCCE(const std::string& cceOp
     std::string lhs = cce::GetOperandAsCode(codegen, op->args_[1]);
     std::string rhs = cce::GetOperandAsCode(codegen, op->args_[2]);
     int modeIdx = op->GetKwarg<int>("mode");
+    const std::string round_mode = codegen.GetTypeConverter().ConvertCastRoundMode(modeIdx);
+    std::string sat_mode;
+    if (op->HasKwarg("satmode")) {
+        sat_mode = ", " + codegen.GetTypeConverter().ConvertSaturationMode(op->GetKwarg<int>("satmode"));
+    }
     codegen.Emit(cceOpName + "(" + lhs + ", " + lhs + ", " + rhs + ");");
     codegen.Emit("TRELU(" + lhs + ", " + lhs + ");");
-    codegen.Emit("TCVT(" + dst + ", " + lhs + ", " + codegen.GetTypeConverter().ConvertCastRoundMode(modeIdx) + ");");
+    codegen.Emit("TCVT(" + dst + ", " + lhs + ", " + round_mode + sat_mode + ");");
     return "";
 }
 
 // ============================================================================
-// Helper: Binary + Cast  - args = [dst, lhs, rhs] + mode kwarg
-// Semantics: dst = cast(OP(lhs, rhs), mode)
-// Emits: OP(lhs, lhs, rhs); TCVT(dst, lhs, mode);
+// Helper: Binary + Cast  - args = [dst, lhs, rhs] + mode[, satmode] kwargs
+// Semantics: dst = cast(OP(lhs, rhs), mode[, satmode])
+// Emits: OP(lhs, lhs, rhs); TCVT(dst, lhs, mode[, satmode]);
 // ============================================================================
 static std::string MakeBlockOutBinaryCastCodegenCCE(const std::string& cceOpName, const ir::CallPtr& op,
                                                     codegen::CodegenBase& codegenBase)
@@ -1727,8 +1734,13 @@ static std::string MakeBlockOutBinaryCastCodegenCCE(const std::string& cceOpName
     std::string lhs = cce::GetOperandAsCode(codegen, op->args_[1]);
     std::string rhs = cce::GetOperandAsCode(codegen, op->args_[2]);
     int modeIdx = op->GetKwarg<int>("mode");
+    const std::string round_mode = codegen.GetTypeConverter().ConvertCastRoundMode(modeIdx);
+    std::string sat_mode;
+    if (op->HasKwarg("satmode")) {
+        sat_mode = ", " + codegen.GetTypeConverter().ConvertSaturationMode(op->GetKwarg<int>("satmode"));
+    }
     codegen.Emit(cceOpName + "(" + lhs + ", " + lhs + ", " + rhs + ");");
-    codegen.Emit("TCVT(" + dst + ", " + lhs + ", " + codegen.GetTypeConverter().ConvertCastRoundMode(modeIdx) + ");");
+    codegen.Emit("TCVT(" + dst + ", " + lhs + ", " + round_mode + sat_mode + ");");
     return "";
 }
 
