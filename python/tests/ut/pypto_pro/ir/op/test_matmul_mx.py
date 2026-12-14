@@ -350,7 +350,8 @@ def test_matmul_mx_acc_rejects_non_fp32_acc():
         (DataType.FP8E4M3FN, DataType.FP8E5M2, DataType.FP16),
     ],
 )
-def test_matmul_mx_rejects_invalid_dtype_combinations(lhs_dtype, rhs_dtype, dst_dtype):
+def test_matmul_mx_rejects_invalid_dtype_combinations(lhs_dtype, rhs_dtype, dst_dtype, monkeypatch):
+    monkeypatch.setenv("PYPTOPRO_JIT_ARCH", "3510")
     t = _mx_tiles(lhs_dtype=lhs_dtype, rhs_dtype=rhs_dtype, dst_dtype=dst_dtype)
     with pytest.raises(InvalidType, match="must be FP8/FP4 combo and dst FP32"):
         _ir_matmul_mx(t["dst"], t["lhs"], t["rhs"], t["scale_a"], t["scale_b"])

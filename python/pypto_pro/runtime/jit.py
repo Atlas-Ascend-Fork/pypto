@@ -177,6 +177,7 @@ for _pl_dtype, _torch_name in (
     (DataType.FP8E8M0, "float8_e8m0fnu"),
     (DataType.HF4, "uint8"),
     (DataType.HF8, "uint8"),
+    (DataType.HF4_SCALE, "int32"),
 ):
     _register_pl_dtype(_pl_dtype, _torch_name)
 
@@ -1821,6 +1822,10 @@ def _parse_target_programs(
         has_tile_function[target] = kernel_def.has_tile_function
         requires_simt = requires_simt or kernel_def.requires_simt
         max_vec_tile_end = max(max_vec_tile_end, kernel_def.max_vec_tile_end)
+    from ..ir.op.hif4_ops import reject_unsupported_types
+
+    reject_unsupported_types(programs, get_current_arch())
+
     # Tensor directions are keyed by stable source parameter index; unspecified
     # tensor parameters default to TensorDirection.INPUT.
     declared_directions = kernel_def.last_param_directions

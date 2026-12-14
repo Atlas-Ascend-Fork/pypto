@@ -79,6 +79,7 @@ __all__ = [
     "DT_BF16",
     "DT_HF4",
     "DT_HF8",
+    "DT_HF4_SCALE",
     "DT_INT4",
     "DT_INT8",
     "DT_INT16",
@@ -490,6 +491,7 @@ DT_FP32 = DataType.FP32
 DT_BF16 = DataType.BF16
 DT_HF4 = DataType.HF4
 DT_HF8 = DataType.HF8
+DT_HF4_SCALE = DataType.HF4_SCALE
 DT_INT4 = DataType.INT4
 DT_INT8 = DataType.INT8
 DT_INT16 = DataType.INT16

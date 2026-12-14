@@ -362,7 +362,7 @@ def _apply_default_layout(tt: "TileType") -> None:
     allowed_layouts = {default_layout}
     if tt.target_memory == MemorySpace.Mat:
         allowed_layouts.update({Layout.ZN, Layout.ND, Layout.DN})
-        if tt.dtype == DataType.FP8E8M0:
+        if tt.dtype == DataType.FP8E8M0 or (tt.fractal == _MX_SCALE_FRACTAL and arch == NpuArch.DAV_9201):
             allowed_layouts.update({Layout.ZZ, Layout.NN})
 
     if (

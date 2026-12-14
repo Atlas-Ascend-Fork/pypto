@@ -1910,9 +1910,9 @@ def dynamic_input_ptr(x: Ptr, i: int, /) -> Ptr:
     reinterprets the element type when a different ``dtype`` is given.
 
     Element widths: 8/16/32/64-bit elements use the matching C type. 4-bit elements are
-    *packed two-per-byte*, so ``DT_FP4E2M1``/``DT_FP4E1M2`` map to ``float4_e2m1x2_t``/
-    ``float4_e1m2x2_t`` (one element spans two values); ``DT_INT4``/``DT_UINT4``/``DT_FP4``/
-    ``DT_HF4`` have no packed C type and are rejected when the op is lowered.
+    *packed two-per-byte*, so ``DT_FP4E2M1``/``DT_FP4E1M2``/``DT_HF4`` map to
+    ``float4_e2m1x2_t``/``float4_e1m2x2_t``/``hifloat4x2_t`` (one element spans two values);
+    ``DT_INT4``/``DT_UINT4``/``DT_FP4`` have no packed C type and are rejected when the op is lowered.
     """
 
 

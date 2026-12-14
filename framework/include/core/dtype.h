@@ -43,7 +43,9 @@
 #define IR_KW_TYPE_FP4E2M1 "float4_e2m1x2_t"
 #define IR_KW_TYPE_FP4E1M2 "float4_e1m2x2_t"
 #define IR_KW_TYPE_HF4 "hifloat4_t"
+#define IR_KW_TYPE_HF4X2 "hifloat4x2_t"
 #define IR_KW_TYPE_HF8 "hifloat8_t"
+#define IR_KW_TYPE_HF4_SCALE "hif4_scale"
 #define IR_KW_TYPE_UNKNOWN "unknown"
 
 namespace pypto {
@@ -109,6 +111,7 @@ public:
     static constexpr uint8_t kBf16Code = 0x40;
     static constexpr uint8_t kHf4Code = 0x41;
     static constexpr uint8_t kHf8Code = 0x42;
+    static constexpr uint8_t kHif4ScaleCode = 0x50;
     static constexpr uint8_t kBrainFloatRangeEnd = 0x4F;
     // 0x43-0x4F reserved for future brain/Hisilicon float types
 
@@ -137,6 +140,7 @@ public:
     static const DataType BF16;      // 16-bit brain floating point
     static const DataType HF4;       // 4-bit Hisilicon float
     static const DataType HF8;       // 8-bit Hisilicon float
+    static const DataType HF4_SCALE; // 4-byte HF4 quantization scale
 
     /**
      * \brief Default constructor, initializes to BOOL type
@@ -189,6 +193,8 @@ public:
             case kInt64Code:
             case kFp64Code:
                 return 64; // These dtypes occupy 64 bits.
+            case kHif4ScaleCode:
+                return 32; // 4-byte HF4 scale
             default:
                 return 0;
         }
@@ -246,6 +252,8 @@ public:
                 return "hf4";
             case kHf8Code:
                 return "hf8";
+            case kHif4ScaleCode:
+                return "hf4_scale";
             case kBoolCode:
                 return "bool";
             default:
@@ -262,16 +270,17 @@ public:
     static inline const npu::tile_fwk::BiMap<uint8_t>& GetDataTypeCTypeStringDict()
     {
         static npu::tile_fwk::BiMap<uint8_t> dict{{
-            {kBoolCode, IR_KW_TYPE_BOOL},       {kInt8Code, IR_KW_TYPE_INT8},
-            {kInt16Code, IR_KW_TYPE_INT16},     {kInt32Code, IR_KW_TYPE_INT32},
-            {kInt64Code, IR_KW_TYPE_INT64},     {kUInt8Code, IR_KW_TYPE_UINT8},
-            {kUInt16Code, IR_KW_TYPE_UINT16},   {kUInt32Code, IR_KW_TYPE_UINT32},
-            {kUInt64Code, IR_KW_TYPE_UINT64},   {kFp16Code, IR_KW_TYPE_FP16},
-            {kFp32Code, IR_KW_TYPE_FP32},       {kFp64Code, IR_KW_TYPE_FP64},
-            {kBf16Code, IR_KW_TYPE_BF16},       {kFp8e4m3fnCode, IR_KW_TYPE_FP8E4M3FN},
-            {kFp8e5m2Code, IR_KW_TYPE_FP8E5M2}, {kFp8e8m0Code, IR_KW_TYPE_FP8E8M0},
-            {kFp4e2m1Code, IR_KW_TYPE_FP4E2M1}, {kFp4e1m2Code, IR_KW_TYPE_FP4E1M2},
-            {kHf4Code, IR_KW_TYPE_UNKNOWN},     {kHf8Code, IR_KW_TYPE_HF8},
+            {kBoolCode, IR_KW_TYPE_BOOL},           {kInt8Code, IR_KW_TYPE_INT8},
+            {kInt16Code, IR_KW_TYPE_INT16},         {kInt32Code, IR_KW_TYPE_INT32},
+            {kInt64Code, IR_KW_TYPE_INT64},         {kUInt8Code, IR_KW_TYPE_UINT8},
+            {kUInt16Code, IR_KW_TYPE_UINT16},       {kUInt32Code, IR_KW_TYPE_UINT32},
+            {kUInt64Code, IR_KW_TYPE_UINT64},       {kFp16Code, IR_KW_TYPE_FP16},
+            {kFp32Code, IR_KW_TYPE_FP32},           {kFp64Code, IR_KW_TYPE_FP64},
+            {kBf16Code, IR_KW_TYPE_BF16},           {kFp8e4m3fnCode, IR_KW_TYPE_FP8E4M3FN},
+            {kFp8e5m2Code, IR_KW_TYPE_FP8E5M2},     {kFp8e8m0Code, IR_KW_TYPE_FP8E8M0},
+            {kFp4e2m1Code, IR_KW_TYPE_FP4E2M1},     {kFp4e1m2Code, IR_KW_TYPE_FP4E1M2},
+            {kHf4Code, IR_KW_TYPE_HF4X2},           {kHf8Code, IR_KW_TYPE_HF8},
+            {kHif4ScaleCode, IR_KW_TYPE_HF4_SCALE},
         }};
         return dict;
     }
@@ -405,6 +414,7 @@ inline constexpr DataType DataType::FP64 = DataType(kFp64Code);
 inline constexpr DataType DataType::BF16 = DataType(kBf16Code);
 inline constexpr DataType DataType::HF4 = DataType(kHf4Code);
 inline constexpr DataType DataType::HF8 = DataType(kHf8Code);
+inline constexpr DataType DataType::HF4_SCALE = DataType(kHif4ScaleCode);
 
 /**
  * \brief Convert DataType to its canonical enum name string

@@ -48,6 +48,13 @@ def test_dump_codes_differ_from_acl_codes():
     assert dump._PL_DTYPE_TO_DUMP_DTYPE[str(DataType.FP16)] == 2
 
 
+def test_hf4_scale_uses_dedicated_dump_and_acl_codes():
+    # HF4 scale is a 4-byte word: ACL code 3 (INT32-sized scalar) and DT_HIFLOAT4_SCALE=42
+    # for tensor dumps. It must not reuse UINT8(4)/INT32(7) dump codes.
+    assert dump._PL_DTYPE_TO_ACL_DTYPE[str(DataType.HF4_SCALE)] == 3
+    assert dump._PL_DTYPE_TO_DUMP_DTYPE[str(DataType.HF4_SCALE)] == 42
+
+
 def test_dump_codes_are_unique_and_cover_every_acl_entry():
     codes = list(dump._PL_DTYPE_TO_DUMP_DTYPE.values())
     assert len(codes) == len(set(codes)), "two dtypes must not share one dump code"

@@ -623,6 +623,91 @@ static std::string MakeConvLoadCodegenCCE(codegen::CCECodegen& codegen, const ir
 }
 
 // ============================================================================
+// HiF4 scale loads. The four HIF4_* GM layouts do not use the generic GlobalTensor
+// binding; each one gets its own GlobalTensor type and TLOAD.
+//   HIF4_A_ZZ / HIF4_B_NN: uint8 fractal patch read through a TileShape2D GlobalTensor.
+//   HIF4_SCALE_ND / HIF4_SCALE_DN: packed hif4_scale words read through Shape<1, 1, 1, -1, -1>.
+// Returns true when the load was emitted here.
+// ============================================================================
+static bool TryMakeHif4ScaleLoadCodegenCCE(codegen::CCECodegen& codegen, const std::string& outName,
+                                           const std::string& srcPtr, const ir::TensorTypePtr& srcTensorType,
+                                           const ir::MakeTuplePtr& offsetsTuple, const std::string& l2HintTemplate)
+{
+    if (!srcTensorType->tensor_view_.has_value()) {
+        return false;
+    }
+
+    const auto tvLayout = srcTensorType->tensor_view_->layout;
+    const bool isScaleNd = tvLayout == ir::Layout::HIF4_SCALE_ND;
+    const bool isScaleDn = tvLayout == ir::Layout::HIF4_SCALE_DN;
+    const bool isHif4AZZ = tvLayout == ir::Layout::HIF4_A_ZZ;
+    const bool isHif4BNN = tvLayout == ir::Layout::HIF4_B_NN;
+    if (isHif4AZZ || isHif4BNN) {
+        const std::string zzLayoutArg = isHif4AZZ ? "Layout::HIF4_A_ZZ" : "Layout::HIF4_B_NN";
+        const std::string zzGt = "__hif4zz_gt" + std::to_string(codegen.GetTileOffsetCounter());
+        // The transfer extent comes from the destination Tile, but the GM strides must
+        // come from the FULL source tensor; otherwise a sub-block / K-tiled read walks
+        // the fractal patch with the tile extent and reads the wrong scale from the
+        // second group on (same class of bug as the HIF4_SCALE_ND/DN branch).
+        const std::string zzGr = ValidRows(outName);
+        const std::string zzGc = ValidCols(outName);
+        const std::string fullRows = codegen.GetExprAsCode(srcTensorType->shape_[0]);
+        const std::string fullCols = codegen.GetExprAsCode(srcTensorType->shape_[1]);
+        // scaleK runs along axis 1 for A_ZZ (declared [M, skc]) and axis 0 for B_NN
+        // (declared [skc, N]); that full extent is the fractal batch stride.
+        const std::string skcFull = isHif4AZZ ? fullCols : fullRows;
+        codegen.Emit("using " + zzGt + "Shape = pto::TileShape2D<uint8_t, pto::DYNAMIC, pto::DYNAMIC, " + zzLayoutArg +
+                     ">;");
+        codegen.Emit("using " + zzGt + "Stride = pto::BaseShape2D<uint8_t, pto::DYNAMIC, pto::DYNAMIC, " + zzLayoutArg +
+                     ">;");
+        codegen.Emit("using " + zzGt + "Type = pto::GlobalTensor<uint8_t, " + zzGt + "Shape, " + zzGt + "Stride, " +
+                     zzLayoutArg + ">;");
+        codegen.Emit(zzGt + "Type " + zzGt + "(nullptr, " + zzGt + "Shape(" + zzGr + ", " + zzGc + "), " + zzGt +
+                     "Stride(" + fullRows + ", " + fullCols + "));");
+        // Start address follows the uint8 patch layout (not row-major): the non-scaleK
+        // axis is scaled by the full scaleK, the scaleK axis by the 16-byte fractal row
+        // (a 64-K group packs four uint8 over 64 bytes). A_ZZ: non-K = rows, K = cols.
+        // B_NN: non-K = cols, K = rows.
+        const std::string o0 = codegen.GetExprAsCode(offsetsTuple->elements_[0]);
+        const std::string o1 = codegen.GetExprAsCode(offsetsTuple->elements_[1]);
+        const std::string nonK = isHif4AZZ ? o0 : o1;
+        const std::string kOff = isHif4AZZ ? o1 : o0;
+        const std::string byteStart = "(" + nonK + ") * (" + skcFull + ") + (" + kOff + ") * 16";
+        codegen.Emit("TASSIGN(" + zzGt + ", " + srcPtr + " + " + byteStart + ");");
+        EmitTemplated(codegen, "TLOAD", {l2HintTemplate}, {outName, zzGt});
+        return true;
+    }
+    if (isScaleNd || isScaleDn) {
+        const std::string layoutArg = isScaleNd ? "Layout::HIF4_SCALE_ND" : "Layout::HIF4_SCALE_DN";
+        const std::string gt = "__hif4s_gt" + std::to_string(codegen.GetTileOffsetCounter());
+        const std::string rows = ValidRows(outName);
+        const std::string cols = ValidCols(outName);
+        const std::string gr = isScaleNd ? rows : ("(" + rows + " / 4)");
+        const std::string gc = isScaleNd ? ("(" + cols + " / 4)") : cols;
+        codegen.Emit("using " + gt + "Shape = pto::Shape<1, 1, 1, -1, -1>;");
+        codegen.Emit("using " + gt + "Stride = pto::Stride<1, 1, 1, -1, -1>;");
+        codegen.Emit("using " + gt + "Type = pto::GlobalTensor<hif4_scale, " + gt + "Shape, " + gt + "Stride, " +
+                     layoutArg + ">;");
+        // GM strides must come from the FULL source tensor (scaleK groups), not the
+        // transmission tile extent; otherwise sub-K-block / multi-group reads are wrong.
+        const std::string fullK = codegen.GetExprAsCode(srcTensorType->shape_[0]);
+        const std::string strideTail = isScaleNd ? (fullK + ", 1") : ("1, " + fullK);
+        codegen.Emit(gt + "Type " + gt + "(nullptr, " + gt + "Shape(1, 1, 1, " + gr + ", " + gc + "), " + gt +
+                     "Stride(1, 1, 1, " + strideTail + "));");
+        // Start address must follow the source HF4-scale layout (word units):
+        //   DN: word = off_k + off_x * fullK ;  ND: word = off_x * fullK + off_k
+        const std::string o0 = codegen.GetExprAsCode(offsetsTuple->elements_[0]);
+        const std::string o1 = codegen.GetExprAsCode(offsetsTuple->elements_[1]);
+        const std::string wordStart = isScaleNd ? ("(" + o1 + ") * (" + fullK + ") + (" + o0 + ")") :
+                                                  ("(" + o0 + ") + (" + o1 + ") * (" + fullK + ")");
+        codegen.Emit("TASSIGN(" + gt + ", " + srcPtr + " + " + wordStart + ");");
+        EmitTemplated(codegen, "TLOAD", {l2HintTemplate}, {outName, gt});
+        return true;
+    }
+    return false;
+}
+
+// ============================================================================
 // block.load  -  args = [out_tile, tensor, offsets]
 // Emits: SetShape(...); TASSIGN(tensor_global, ptr + offset); TLOAD(out_tile, tensor_global);
 // The transfer shape is always read from the tile's runtime valid region.
@@ -705,6 +790,10 @@ static std::string MakeBlockOutLoadCodegenCCE(const ir::CallPtr& op, codegen::Co
 
         EmitMergedTLoad(codegen, outName, srcPtr, nValueExpr, op, offsetsTuple.get(), isTranspose, rows,
                         l2HintTemplate);
+        return "";
+    }
+
+    if (TryMakeHif4ScaleLoadCodegenCCE(codegen, outName, srcPtr, srcTensorType, offsetsTuple, l2HintTemplate)) {
         return "";
     }
 

@@ -68,6 +68,13 @@ from ..._errors import (
     OutOfRange,
 )
 from ._op_registry import op_impl
+from .hif4_ops import (
+    HF4_SCALE_LAYOUTS,
+    HF4_SCALE_WORD_LAYOUTS,
+    compute_hf4_scale_tile_offsets,
+    extra_combos,
+    reject_transposed_order,
+)
 from .tile_ops import (
     _ACC_FRACTAL,
     _DEFAULT_FRACTAL,
@@ -371,6 +378,7 @@ def _ir_load(
     tile_dims, is_transpose = _resolve_order(order, tensor_ndim, tile_ndim, op_name)
 
     _, tile_dims, _ = _validate_load_operands(dst_tile, src_tensor, tile_dims, op_name)
+    reject_transposed_order(op_name, _operand_layout(src_tensor.type), is_transpose, tile_dims)
     _validate_offsets(op_name, offsets_tuple.elements, src_tensor.type.shape)
     resolved_tile_dims = _resolve_mx_scale_load_dims(
         dst_tile, src_tensor, offsets_tuple.elements, tile_dims, order, op_name
@@ -406,6 +414,7 @@ def _ir_load_tile(
 ) -> Expr:
     op_name = "load_tile"
     actual_span = span or _span()
+    src_layout = _operand_layout(src_tensor.type)
     offsets_tuple = _to_make_tuple(tile_offsets, actual_span)
 
     tensor_ndim = len(src_tensor.type.shape)
@@ -433,13 +442,17 @@ def _ir_load_tile(
 
     # Block strides follow Tile-axis order; IR tile_dims remain ascending.
     offset_tile_dims = resolved_tile_dims[::-1] if is_transpose else resolved_tile_dims
-    abs_offsets = _compute_absolute_offsets(
-        offsets_tuple,
-        tile_shape,
-        offset_tile_dims,
-        actual_span,
-        access_size=access_size,
-    )
+    reject_transposed_order(op_name, src_layout, is_transpose, tile_dims)
+    if src_layout in HF4_SCALE_WORD_LAYOUTS:
+        abs_offsets = compute_hf4_scale_tile_offsets(offsets_tuple, tile_shape, src_layout, actual_span)
+    else:
+        abs_offsets = _compute_absolute_offsets(
+            offsets_tuple,
+            tile_shape,
+            offset_tile_dims,
+            actual_span,
+            access_size=access_size,
+        )
     _validate_offsets(op_name, abs_offsets.elements, src_tensor.type.shape)
     _check_layout_dtype("load_tile", src_tensor, dst_tile, is_transpose=is_transpose)
     kwargs: dict[str, Any] = _l2_cache_mode_attr(
@@ -1796,8 +1809,8 @@ def _ir_setval(container: Expr, offset: Expr, value: Expr, *, span: Span | None 
 def _effective_gm_layout(type_: "_IRTileType | _ir_core.TensorType", is_transpose: bool) -> "Layout":
     """Effective GM layout for load: NZ declaration wins, else order decides (降序→DN, 否则 ND)."""
     declared = _operand_layout(type_)
-    if declared == Layout.NZ:
-        return Layout.NZ
+    if declared == Layout.NZ or declared in HF4_SCALE_LAYOUTS:
+        return declared
     return Layout.DN if is_transpose else Layout.ND
 
 
@@ -2203,7 +2216,6 @@ _INSERT_COMBOS = (
 # A move carrying an offset is emitted as TEXTRACT, not TMOV. TEXTRACT is a
 # strict subset of TMOV, so reuse only the explicitly shared combinations.
 _EXTRACT_COMBOS = _MOVE_EXTRACT_COMMON_COMBOS
-
 
 def _layout_matches(
     actual: Layout | None,
@@ -2879,6 +2891,9 @@ def _check_layout_dtype(
     combos = combos_entry[1] if quant else combos_entry[0]
     if combos is None:
         return
+    extra = extra_combos(op, arch, quant)
+    if extra:
+        combos = (*combos, *extra)
 
     src_loc = _loc_name(src.type)
     dst_loc = _loc_name(dst.type)

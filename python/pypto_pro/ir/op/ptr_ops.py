@@ -209,9 +209,8 @@ def _check_addptr_dtype(ptr: Expr) -> None:
 
     ``pl.addptr`` (and ``ptr + offset``) advance a pointer by a whole number of
     *elements*. For the 4-bit dtypes (``DT_INT4``/``DT_UINT4``/``DT_FP4``/``DT_HF4``)
-    two elements share a byte, so an element offset cannot address a half-byte and
-    there is no valid C element type to lower the arithmetic to (``ToCTypeString``
-    yields ``"unknown"``). Forbid it with a clear error instead of miscompiling.
+    two elements share a byte, so an element offset cannot address a half-byte.
+    Forbid it with a clear error instead of miscompiling.
     """
     ptr_type = ptr.type
     if not isinstance(ptr_type, _ir_core.PtrType):

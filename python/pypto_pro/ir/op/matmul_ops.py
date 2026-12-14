@@ -65,9 +65,19 @@ _3510_MATMUL_DTYPE_COMBOS = (
 )
 
 
+_9201_MATMUL_DTYPE_COMBOS = (
+    *_3510_MATMUL_DTYPE_COMBOS,
+
+    (DataType.FP16, DataType.INT8, DataType.FP32),
+    (DataType.BF16, DataType.INT8, DataType.FP32),
+    (DataType.FP16, DataType.FP8E4M3FN, DataType.FP32),
+    (DataType.BF16, DataType.FP8E4M3FN, DataType.FP32),
+)
+
+
 _MATMUL_DTYPE_COMBOS = {
     NpuArch.DAV_3510: _3510_MATMUL_DTYPE_COMBOS,
-    NpuArch.DAV_9201: _3510_MATMUL_DTYPE_COMBOS,
+    NpuArch.DAV_9201: _9201_MATMUL_DTYPE_COMBOS,
 }
 
 
@@ -192,10 +202,37 @@ def _build_matmul(
     return _ir_matmul(dst_tile, lhs_tile, rhs_tile, bias_tile, phase=phase, span=span)
 
 
-_MX_FP8_DTYPES = (DataType.FP8E4M3FN, DataType.FP8E5M2)
-_MX_FP4_DTYPES = (DataType.FP4E2M1, DataType.FP4E1M2)
 _MX_GROUP_SIZE = 32
 _MX_SCALE_ADDR_SHIFT = 4
+_HIF4_SCALE_GROUP_SIZE = 64
+_HIF4_SCALE_BYTES = 4
+
+_3510_MX_INPUT_COMBOS = (
+    (DataType.FP8E4M3FN, DataType.FP8E4M3FN),
+    (DataType.FP8E4M3FN, DataType.FP8E5M2),
+    (DataType.FP8E5M2, DataType.FP8E4M3FN),
+    (DataType.FP8E5M2, DataType.FP8E5M2),
+    (DataType.FP4E2M1, DataType.FP4E2M1),
+    (DataType.FP4E2M1, DataType.FP4E1M2),
+    (DataType.FP4E1M2, DataType.FP4E2M1),
+    (DataType.FP4E1M2, DataType.FP4E1M2),
+)
+
+_9201_MX_INPUT_COMBOS = (
+    *_3510_MX_INPUT_COMBOS,
+    (DataType.FP16, DataType.FP4E2M1),
+    (DataType.BF16, DataType.FP4E2M1),
+    (DataType.FP8E4M3FN, DataType.FP4E2M1),
+    (DataType.FP8E4M3FN, DataType.HF4),
+    (DataType.FP16, DataType.HF4),
+    (DataType.BF16, DataType.HF4),
+    (DataType.HF4, DataType.HF4),
+)
+
+_MX_INPUT_COMBOS = {
+    NpuArch.DAV_3510: _3510_MX_INPUT_COMBOS,
+    NpuArch.DAV_9201: _9201_MX_INPUT_COMBOS,
+}
 
 
 def _check_mx_scale_tile(
@@ -218,19 +255,28 @@ def _check_mx_scale_tile(
     scale_type = getattr(scale, "type", None)
     if not isinstance(scale_type, _IRTileType):
         raise InvalidType(f"{op_name}: {scale_name} must be a Tile")
-    if scale_type.dtype != DataType.FP8E8M0:
-        raise InvalidType(f"{op_name}: {scale_name} must use FP8E8M0 dtype, got {scale_type.dtype}")
+    _is_hif4 = getattr(getattr(data, "type", None), "dtype", None) == DataType.HF4
+    _expected_scale_dtype = DataType.UINT8 if _is_hif4 else DataType.FP8E8M0
+    _expected_scale_name = "UINT8" if _is_hif4 else "FP8E8M0"
+    if scale_type.dtype != _expected_scale_dtype:
+        raise InvalidType(f"{op_name}: {scale_name} must use {_expected_scale_name} dtype, got {scale_type.dtype}")
     _check_tile_memory_space(op_name, scale_name, scale, expected_space, expected_desc)
 
     data_type = data.type
     data_shape = _const_int_values(data_type.shape)
     scale_shape = _const_int_values(scale_type.shape)
     if data_shape is not None and scale_shape is not None:
+        is_hif4 = data_type.dtype == DataType.HF4
         expected_shape = data_shape.copy()
-        expected_shape[group_axis] //= _MX_GROUP_SIZE
+        if is_hif4:
+            expected_shape[group_axis] //= _HIF4_SCALE_GROUP_SIZE
+            expected_shape[group_axis] *= _HIF4_SCALE_BYTES
+        else:
+            expected_shape[group_axis] //= _MX_GROUP_SIZE
         if scale_shape != expected_shape:
+            groups = "HiF4 scale groups" if is_hif4 else "MX groups"
             raise InvalidType(
-                f"{op_name}: {scale_name} shape must match {data_name} MX groups, "
+                f"{op_name}: {scale_name} shape must match {data_name} {groups}, "
                 f"expected {expected_shape} for {data_name} shape {data_shape}, got {scale_shape}."
             )
 
@@ -275,10 +321,10 @@ def _check_mx_operands(
     if bias is not None:
         _check_tile_memory_space(op_name, "bias_tile", bias, MemorySpace.Bias, "BiasTable (Bias)")
 
+    from pypto_pro.runtime.jit import get_current_arch
+
     a_dtype, b_dtype, dst_dtype = lhs.type.dtype, rhs.type.dtype, dst.type.dtype
-    valid_input_dtypes = (a_dtype in _MX_FP8_DTYPES and b_dtype in _MX_FP8_DTYPES) or (
-        a_dtype in _MX_FP4_DTYPES and b_dtype in _MX_FP4_DTYPES
-    )
+    valid_input_dtypes = (a_dtype, b_dtype) in _MX_INPUT_COMBOS.get(get_current_arch(), _3510_MX_INPUT_COMBOS)
     if not valid_input_dtypes or dst_dtype != DataType.FP32:
         raise InvalidType(
             f"{op_name}: (lhs,rhs) must be FP8/FP4 combo and dst FP32, "

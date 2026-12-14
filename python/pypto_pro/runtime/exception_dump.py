@@ -70,6 +70,7 @@ _PL_DTYPE_TO_ACL_DTYPE: dict[str, int] = {
     str(DataType.FP8E8M0): 37,    # ACL_FLOAT8_E8M0
     str(DataType.FP4E2M1): 40,  # ACL_FLOAT4_E2M1
     str(DataType.FP4E1M2): 41,  # ACL_FLOAT4_E1M2
+    str(DataType.HF4_SCALE): 3,  # ACL_INT32 (4-byte HF4 scale storage)
 }
 
 # Tensor payloads handed to the CANN exception dump (libascend_dump) carry the
@@ -102,6 +103,7 @@ _PL_DTYPE_TO_DUMP_DTYPE: dict[str, int] = {
     str(DataType.FP4E2M1): 39,  # DT_FLOAT4_E2M1
     str(DataType.FP4E1M2): 40,  # DT_FLOAT4_E1M2  (on-board)
     str(DataType.HF4): 41,      # DT_HIFLOAT4     (on-board)
+    str(DataType.HF4_SCALE): 42,  # DT_HIFLOAT4_SCALE (4-byte HF4 scale)
 }
 
 _MAX_DIMS = 8

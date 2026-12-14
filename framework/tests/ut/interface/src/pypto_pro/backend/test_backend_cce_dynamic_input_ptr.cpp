@@ -97,6 +97,7 @@ TEST(BackendCceDynamicInputPtrTest, EmitsElementTypePerWidth)
         {ir::DataType::INT8, "reinterpret_cast<__gm__ int8_t*>("},
         {ir::DataType::UINT8, "reinterpret_cast<__gm__ uint8_t*>("},
         {ir::DataType::FP4E2M1, "reinterpret_cast<__gm__ float4_e2m1x2_t*>("},
+        {ir::DataType::HF4, "reinterpret_cast<__gm__ hifloat4x2_t*>("},
     };
     const auto* info = BackendCCE::Instance().GetOpInfo("dynamic_input_ptr");
     ASSERT_NE(info, nullptr);
@@ -121,7 +122,7 @@ TEST(BackendCceDynamicInputPtrTest, UnmappableDescriptorDtypeThrows)
     const auto* info = BackendCCE::Instance().GetOpInfo("dynamic_input_ptr");
     ASSERT_NE(info, nullptr);
 
-    for (const auto dt : {ir::DataType::INT4, ir::DataType::UINT4, ir::DataType::FP4, ir::DataType::HF4}) {
+    for (const auto dt : {ir::DataType::INT4, ir::DataType::UINT4, ir::DataType::FP4}) {
         auto x = MakeVar("x", std::make_shared<const ir::PtrType>(ir::DataType::UINT8));
         auto i = MakeVar("i", std::make_shared<const ir::ScalarType>(ir::DataType::INT64));
         auto call = std::make_shared<const ir::Call>("dynamic_input_ptr", std::vector<ir::ExprPtr>{x, i},

@@ -1,0 +1,37 @@
+#if defined(__DAV_CUBE__)
+#ifndef PYPTO_SYNCED_TILE_DEFINED
+#define PYPTO_SYNCED_TILE_DEFINED
+#include <stdint.h>
+template<class Tile, uint32_t N> struct SyncedTile {
+    using PtoTile = Tile;
+    PtoTile tile;
+    int64_t mutex_ids[N];
+};
+#endif
+#include <pypto_dump.h>
+__aicore__ inline void _hif4_scale_kernel_impl_cube(__gm__ hif4_scale* scale_b_0_ptr)
+{
+
+    using scale_b_0ShapeDim5 = pto::TileShape2D<hif4_scale, pto::DYNAMIC, pto::DYNAMIC, Layout::ND>;
+    using scale_b_0StrideDim5 = pto::Stride<-1, -1, -1, -1, -1>;
+    using scale_b_0Type = GlobalTensor<hif4_scale, scale_b_0ShapeDim5, scale_b_0StrideDim5, Layout::ND>;
+    scale_b_0Type scale_b_0(scale_b_0_ptr, scale_b_0ShapeDim5(), scale_b_0StrideDim5(1, 1, 1, 64, 1));
+
+    int64_t _tuple_anchor_0_0[] = {static_cast<int64_t>(8), static_cast<int64_t>(64)};
+    int64_t _tuple_anchor_1_0[] = {static_cast<int64_t>(0)};
+    using _tg_scale_l1_tiles_0_0_Type = SyncedTile<Tile<TileType::Mat, uint8_t, 8, 64, BLayout::ColMajor, -1, -1, SLayout::ColMajor, 32, PadValue::Null, CompactMode::Normal>, 1>;
+    _tg_scale_l1_tiles_0_0_Type _tg_scale_l1_tiles_0_0{_tg_scale_l1_tiles_0_0_Type::PtoTile(8, 64), {0}};
+    TASSIGN(_tg_scale_l1_tiles_0_0.tile, 0x0);
+    SyncedTile<Tile<TileType::Mat, uint8_t, 8, 64, BLayout::ColMajor, -1, -1, SLayout::ColMajor, 32, PadValue::Null, CompactMode::Normal>, 1> _tg_scale_l1_tiles_0[] = {static_cast<SyncedTile<Tile<TileType::Mat, uint8_t, 8, 64, BLayout::ColMajor, -1, -1, SLayout::ColMajor, 32, PadValue::Null, CompactMode::Normal>, 1>>(_tg_scale_l1_tiles_0_0)};
+    int64_t _tuple_anchor_3_0[] = {static_cast<int64_t>(0), static_cast<int64_t>(0)};
+    get_buf(PIPE_MTE2, 0, 0);
+    using __hif4s_gt0Shape = pto::Shape<1, 1, 1, -1, -1>;
+    using __hif4s_gt0Stride = pto::Stride<1, 1, 1, -1, -1>;
+    using __hif4s_gt0Type = pto::GlobalTensor<hif4_scale, __hif4s_gt0Shape, __hif4s_gt0Stride, Layout::HIF4_SCALE_DN>;
+    __hif4s_gt0Type __hif4s_gt0(nullptr, __hif4s_gt0Shape(1, 1, 1, (static_cast<int64_t>(_tg_scale_l1_tiles_0[0].tile.GetValidRow()) / 4), static_cast<int64_t>(_tg_scale_l1_tiles_0[0].tile.GetValidCol())), __hif4s_gt0Stride(1, 1, 1, 1, 2));
+    TASSIGN(__hif4s_gt0, scale_b_0_ptr + (0) + (0) * (2));
+    TLOAD(_tg_scale_l1_tiles_0[0].tile, __hif4s_gt0);
+    rls_buf(PIPE_MTE2, 0, 0);
+    return;
+}
+#endif

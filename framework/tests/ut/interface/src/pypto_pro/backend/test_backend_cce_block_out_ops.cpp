@@ -1782,6 +1782,34 @@ TEST(BackendCCEBlockOutOps, InfersMxScaleLoadWithMiddleGroupAxis)
     EXPECT_CONTAINS(generated, "1 * (3 * 3 * 64 * 2) + 1 * (3 * 64 * 2) + 1 * (64 * 2) + 4 * (2) + 0");
 }
 
+// An HIF4_A_ZZ / HIF4_B_NN scale sub-block: the GlobalTensor stride must come from the
+// FULL source (not the destination tile), and the start address must use the uint8 patch
+// formula nonK*skcFull + kOff*16 -- otherwise a sub-block / K-tiled read gets the wrong
+// scale from the second fractal block on.
+TEST(BackendCCEBlockOutOps, Hif4FractalScaleSubBlockUsesFullSourceStrideAndPatchStart)
+{
+    auto zz_hw = ir::HardwareInfo(ir::TileLayout::row_major, ir::TileLayout::row_major, 32);
+    auto nn_hw = ir::HardwareInfo(ir::TileLayout::col_major, ir::TileLayout::col_major, 32);
+
+    // A_ZZ: declared [M=128, skc=16]; read 2 groups at K offset 8 -> batch stride = cols(16).
+    auto a_tile = MakeTileType({128, 8}, ir::DataType::UINT8, MakeMemRef(ir::MemorySpace::Mat), zz_hw);
+    const auto a_code = GenerateMxLoadKernel(
+        MakeTensorVar("scale_a", {128, 16}, ir::DataType::UINT8, ir::Layout::HIF4_A_ZZ), MakeVar("out_a", a_tile),
+        {0, 8});
+    EXPECT_CONTAINS(a_code, "Layout::HIF4_A_ZZ");
+    EXPECT_CONTAINS(a_code, "Stride(128, 16)");
+    EXPECT_CONTAINS(a_code, "scale_a_ptr + (0) * (16) + (8) * 16");
+
+    // B_NN: declared [skc=16, N=128]; read at K(rows) offset 8 -> batch stride = rows(16).
+    auto b_tile = MakeTileType({8, 128}, ir::DataType::UINT8, MakeMemRef(ir::MemorySpace::Mat), nn_hw);
+    const auto b_code = GenerateMxLoadKernel(
+        MakeTensorVar("scale_b", {16, 128}, ir::DataType::UINT8, ir::Layout::HIF4_B_NN), MakeVar("out_b", b_tile),
+        {8, 0});
+    EXPECT_CONTAINS(b_code, "Layout::HIF4_B_NN");
+    EXPECT_CONTAINS(b_code, "Stride(16, 128)");
+    EXPECT_CONTAINS(b_code, "scale_b_ptr + (0) * (16) + (8) * 16");
+}
+
 // One tensor read with two layouts gets one declaration per layout -- the second one named
 // "__v1" -- and each load binds the one matching its own layout.
 TEST(BackendCCEBlockOutOps, InfersMxLayoutPerLoadForSameTensor)

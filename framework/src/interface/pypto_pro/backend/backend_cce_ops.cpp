@@ -409,11 +409,11 @@ static std::string MakeBlockDynamicInputPtrCodegenCCE(const ir::CallPtr& op, cod
     auto ptrType = ir::As<ir::PtrType>(op->GetType());
     PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, ptrType != nullptr) << "dynamic_input_ptr result must be a PtrType";
     std::string ctype = ir::ExtractPtrElemDataType(ptrType).ToCTypeString();
-    // Unmapped dtypes (DT_INT4/DT_UINT4/DT_FP4/DT_HF4) would fall back to "unknown"; fail loudly
+    // Unmapped dtypes (DT_INT4/DT_UINT4/DT_FP4) would fall back to "unknown"; fail loudly
     // instead of emitting a broken `__gm__ unknown*`.
     PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, ctype != "unknown")
         << "dynamic_input_ptr: descriptor dtype " << ir::ExtractPtrElemDataType(ptrType).ToString()
-        << " has no C type mapping (DT_INT4/DT_UINT4/DT_FP4/DT_HF4 are not usable here)";
+        << " has no C type mapping (DT_INT4/DT_UINT4/DT_FP4 are not usable here)";
     std::string word0 = "*reinterpret_cast<__gm__ uint64_t*>(" + x + ")";
     return "(reinterpret_cast<__gm__ " + ctype + "*>(*(reinterpret_cast<__gm__ uint64_t*>(" +
            "reinterpret_cast<__gm__ uint8_t*>(" + x + ") + " + word0 + ") + (" + i + "))))";

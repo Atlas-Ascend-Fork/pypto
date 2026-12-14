@@ -61,6 +61,7 @@ class TypeResolver:
         "DT_BF16": DataType.BF16,
         "DT_HF4": DataType.HF4,
         "DT_HF8": DataType.HF8,
+        "DT_HF4_SCALE": DataType.HF4_SCALE,
         "DT_INT4": DataType.INT4,
         "DT_INT8": DataType.INT8,
         "DT_INT16": DataType.INT16,
@@ -94,6 +95,10 @@ class TypeResolver:
         "NZ": ir.Layout.NZ,
         "NCHW": ir.Layout.NCHW,
         "NCDHW": ir.Layout.NCDHW,
+        "HIF4_A_ZZ": ir.Layout.HIF4_A_ZZ,
+        "HIF4_B_NN": ir.Layout.HIF4_B_NN,
+        "HIF4_SCALE_ND": ir.Layout.HIF4_SCALE_ND,
+        "HIF4_SCALE_DN": ir.Layout.HIF4_SCALE_DN,
     }
 
     _MEMORY_SPACE_MAP: dict[str, "ir.MemorySpace"] = {
