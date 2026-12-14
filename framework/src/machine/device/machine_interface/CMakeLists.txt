@@ -56,7 +56,7 @@ target_link_options(tile_fwk_server_interface
             -Wl,-z,now
             -s
 )
-set_target_properties(tile_fwk_server_interface PROPERTIES OUTPUT_NAME pypto_aicpu)
+set_target_properties(tile_fwk_server_interface PROPERTIES OUTPUT_NAME pypto_aicpu SKIP_BUILD_RPATH TRUE)
 
 if (ENABLE_SIGN)
     # 仅签名(CANN 工程)构建产出并打包 aicpu kernel tar; 开源构建不带该 tar,
