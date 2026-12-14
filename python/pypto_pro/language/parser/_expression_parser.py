@@ -63,7 +63,6 @@ class ExpressionParserMixin:
         ir.SimtGroupKind.ThreadBlockTile: "simt.ThreadBlockTile",
         ir.SimtGroupKind.CoalescedGroup: "simt.CoalescedGroup",
         ir.SimtGroupKind.GridGroup: "simt.GridGroup",
-        ir.TupleType: "TileGroup",
         ir.WindowType: "dist.Window",
     }
 
@@ -193,6 +192,11 @@ class ExpressionParserMixin:
         # Void inline functions or python_var method calls (e.g. nbuf.advance())
         # return None or a non-IR sentinel — nothing to emit.
         if expr is None or not isinstance(expr, ir.Expr):
+            return
+
+        # A discarded view needs no descriptor. Any group cursor update was
+        # already emitted while parsing the expression.
+        if isinstance(expr, ir.Call) and expr.name == "ptr.make_tensor":
             return
 
         # Emit an assignment that discards the expression result
@@ -423,7 +427,7 @@ class ExpressionParserMixin:
                 {},
                 span,
             )
-            self._transfer_tile_group_metadata(result, left)
+            self._transfer_group_metadata(result, left)
             return result
 
         # Raw pointer arithmetic: only `ptr + offset` is meaningful (→ pl.addptr).
@@ -875,7 +879,7 @@ class ExpressionParserMixin:
         span = self.span_tracker.get_span(tuple_node)
         elements = [self.parse_expression(elt) for elt in tuple_node.elts]
         result = _to_make_tuple(elements, span)
-        self._transfer_tile_group_metadata(result, *elements)
+        self._transfer_group_metadata(result, *elements)
         return result
 
     def parse_subscript(self, subscript: ast.Subscript) -> ir.Expr:
@@ -898,9 +902,9 @@ class ExpressionParserMixin:
 
         value_expr = self.parse_expression(subscript.value)
 
-        # A tile-group handle is a named tuple, so this must precede the TupleType
+        # A group handle is a named tuple, so this must precede the TupleType
         # dispatch below: g[0] means "slot 0 of the group", not "field 0 of the handle".
-        if self.is_tile_group(value_expr):
+        if isinstance(value_expr, ir.Expr) and self._group_op_prefix(value_expr.type) is not None:
             return self.lower_group_subscript(value_expr, subscript.slice, span)
 
         value_type = value_expr.type
@@ -969,7 +973,7 @@ class ExpressionParserMixin:
         item_expr = ir.GetItemExpr(value_expr, index_expr, span)
         # A subscript aliases the base's buffer, so the item inherits the base's
         # buffer origin.
-        self._transfer_tile_group_metadata(item_expr, value_expr)
+        self._transfer_group_metadata(item_expr, value_expr)
         return item_expr
 
     def _is_struct_array_tuple(self, tuple_value: ir.MakeTuple) -> bool:
@@ -1543,7 +1547,7 @@ class ExpressionParserMixin:
         )
         self._transfer_auto_mutex_type(view_expr, container_expr)
         # A window onto a slot is that slot: an access to it is an access to its buffer.
-        self._transfer_tile_group_metadata(view_expr, container_expr)
+        self._transfer_group_metadata(view_expr, container_expr)
 
         return view_expr
 
@@ -1589,14 +1593,15 @@ class ExpressionParserMixin:
         name = f"_expr_tmp_{self._expr_tmp_counter}"
         self._expr_tmp_counter += 1
         value = self.builder.let(name, result, span=span)
-        self._transfer_tile_group_metadata(value, result)
+        self._transfer_group_metadata(value, result)
         return value
 
     def _get_object_method_op_name(self, obj: ir.Expr, method: str) -> str | None:
         """Resolve an object's method to its registered operation name."""
         obj_type = obj.type
-        if isinstance(obj_type, ir.TupleType) and not self.is_tile_group(obj):
-            return None
+        if isinstance(obj_type, ir.TupleType):
+            prefix = self._group_op_prefix(obj_type)
+            return f"{prefix}.{method}" if prefix is not None else None
 
         key = obj_type.kind if isinstance(obj_type, ir.SimtGroupType) else type(obj_type)
         prefix = self._OBJECT_OP_PREFIXES.get(key)

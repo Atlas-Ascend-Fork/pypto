@@ -561,6 +561,7 @@
       - [pypto_pro.language.make_list_tensor_desc](pro_api/SIMD-API/resource_management/make_list_tensor_desc.md)
       - [pypto_pro.language.make_ptr](pro_api/SIMD-API/resource_management/make_ptr.md)
       - [pypto_pro.language.make_tensor](pro_api/SIMD-API/resource_management/make_tensor.md)
+      - [pypto_pro.language.make_tensor_group](pro_api/SIMD-API/resource_management/make_tensor_group.md)
       - [pypto_pro.language.make_tile](pro_api/SIMD-API/resource_management/make_tile.md)
       - [pypto_pro.language.make_tile_group](pro_api/SIMD-API/resource_management/make_tile_group.md)
       - [pypto_pro.language.reinterpret](pro_api/SIMD-API/resource_management/reinterpret.md)

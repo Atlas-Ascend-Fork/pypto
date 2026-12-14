@@ -10,6 +10,7 @@ dynamic_input_ptr
 make_list_tensor_desc
 make_ptr
 make_tensor
+make_tensor_group
 make_tile
 make_tile_group
 reinterpret

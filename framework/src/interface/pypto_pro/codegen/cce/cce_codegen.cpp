@@ -1513,12 +1513,16 @@ std::vector<std::string> CCECodegen::CollectTupleElemNames(const ir::ExprPtr& tu
     if (!mt)
         return {};
 
-    // Step 2: name each element. For dynamic-GetItem the elements are tile/scalar Var or const
-    // literals, so each one has a C++ name of its own; anything else cannot back an array.
+    // Step 2: collect the C++ initializers for the backing array.
     std::vector<std::string> names;
     names.reserve(mt->elements_.size());
     for (const auto& elem : mt->elements_) {
         std::string name = GetExprAsCode(elem);
+        // Tensor arrays store GM pointers. A view used only for its address may
+        // have a registered pointer without a corresponding GlobalTensor object.
+        if (ir::As<ir::TensorType>(elem->GetType()) && HasPointer(name)) {
+            name = GetPointer(name);
+        }
         if (name.empty())
             return {};
         names.push_back(std::move(name));
@@ -3385,15 +3389,16 @@ std::string CppTypeForField(const ir::TypePtr& t)
 std::string BuildStructTypeDef(const std::string& name, const std::vector<std::string>& fields,
                                const std::vector<ir::TypePtr>& types, bool requiresVolatile)
 {
-    std::string def = "class " + name + " {\npublic:\n    ";
+    std::string def = "class " + name + " {\npublic:\n";
     const std::string qualifier = requiresVolatile ? "volatile " : "";
     for (size_t i = 0; i < fields.size(); ++i) {
+        def += (i == 0 ? "    " : " ");
         const auto& ft = types[i];
         if (auto arr = ir::As<ir::TupleType>(ft)) {
             def += qualifier + CppTypeForField(arr->types_[0]) + " " + fields[i] + "[" +
-                   std::to_string(arr->types_.size()) + "]; ";
+                   std::to_string(arr->types_.size()) + "];";
         } else {
-            def += qualifier + CppTypeForField(ft) + " " + fields[i] + "; ";
+            def += qualifier + CppTypeForField(ft) + " " + fields[i] + ";";
         }
     }
     def += "\n};";

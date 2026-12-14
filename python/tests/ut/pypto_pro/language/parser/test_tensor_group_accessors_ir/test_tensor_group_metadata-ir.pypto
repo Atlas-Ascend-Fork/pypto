@@ -1,0 +1,45 @@
+program #entry() {
+    function _metadata incast(ptr<uint8_t> %p_0, int32_t %n_0) outcast() #entry(false) #type(pro) {
+        tuple<int64_t> %_tuple_anchor_0_0 = tuple(4);
+        ptr<uint8_t> %_tsg_a_ptr_1_0 = ptr.addptr(%p_0, 4);
+        tuple<ptr<uint8_t>, ptr<uint8_t>> %_tsg_a_tensor_ptrs_0 = tuple(%p_0, %_tsg_a_ptr_1_0);
+        tensor<4, uint8_t, tensor_view<-2, ND, %p_0>> %_tsg_a_tensor_base_0 = ptr.make_tensor(%p_0, tuple(4), tuple());
+        tuple<int64_t> %_tsg_a_cursor_0 = struct.create(1, name=_TensorGroupCursor, fields=[cursor]);
+        tuple<tensor<4, uint8_t, tensor_view<-2, ND, %p_0>>, tuple<ptr<uint8_t>, ptr<uint8_t>>, tuple<int64_t>> %a_0 = tuple(%_tsg_a_tensor_base_0, %_tsg_a_tensor_ptrs_0, %_tsg_a_cursor_0);
+        ptr<uint8_t> %_expr_tmp_1_0 = ptr.addptr(%p_0, 8);
+        ptr<uint8_t> %_expr_tmp_2_0 = ptr.addptr(%p_0, 16);
+        ptr<uint8_t> %_expr_tmp_3_0 = ptr.addptr(%p_0, 32);
+        tuple<ptr<uint8_t>, ptr<uint8_t>, ptr<uint8_t>> %_tuple_anchor_4_0 = tuple(%_expr_tmp_1_0, %_expr_tmp_2_0, %_expr_tmp_3_0);
+        tuple<int64_t> %_tuple_anchor_5_0 = tuple(4);
+        tuple<ptr<uint8_t>, ptr<uint8_t>, ptr<uint8_t>> %_tsg_b_tensor_ptrs_0 = tuple(%_expr_tmp_1_0, %_expr_tmp_2_0, %_expr_tmp_3_0);
+        tensor<4, uint8_t, tensor_view<-2, ND, %_expr_tmp_1_0>> %_tsg_b_tensor_base_0 = ptr.make_tensor(%_expr_tmp_1_0, tuple(4), tuple());
+        tuple<int64_t> %_tsg_b_cursor_0 = struct.create(2, name=_TensorGroupCursor, fields=[cursor]);
+        tuple<tensor<4, uint8_t, tensor_view<-2, ND, %_expr_tmp_1_0>>, tuple<ptr<uint8_t>, ptr<uint8_t>, ptr<uint8_t>>, tuple<int64_t>> %b_0 = tuple(%_tsg_b_tensor_base_0, %_tsg_b_tensor_ptrs_0, %_tsg_b_cursor_0);
+        tuple<tensor<4, uint8_t, tensor_view<-2, ND, %p_0>>, tuple<ptr<uint8_t>, ptr<uint8_t>>, tuple<int64_t>> %alias_0 = tuple(%_tsg_a_tensor_base_0, %_tsg_a_tensor_ptrs_0, %_tsg_a_cursor_0);
+        tuple<tuple<tensor<4, uint8_t, tensor_view<-2, ND, %p_0>>, tuple<ptr<uint8_t>, ptr<uint8_t>>, tuple<int64_t>>, tuple<tensor<4, uint8_t, tensor_view<-2, ND, %_expr_tmp_1_0>>, tuple<ptr<uint8_t>, ptr<uint8_t>, ptr<uint8_t>>, tuple<int64_t>>> %_tuple_tmp_0_0 = tuple(tuple(%_tsg_a_tensor_base_0, %_tsg_a_tensor_ptrs_0, %_tsg_a_cursor_0), tuple(%_tsg_b_tensor_base_0, %_tsg_b_tensor_ptrs_0, %_tsg_b_cursor_0));
+        tuple<tensor<4, uint8_t, tensor_view<-2, ND, %p_0>>, tuple<ptr<uint8_t>, ptr<uint8_t>>, tuple<int64_t>> %left_0 = getitem(%_tuple_tmp_0_0, 0);
+        tuple<tensor<4, uint8_t, tensor_view<-2, ND, %_expr_tmp_1_0>>, tuple<ptr<uint8_t>, ptr<uint8_t>, ptr<uint8_t>>, tuple<int64_t>> %right_0 = getitem(%_tuple_tmp_0_0, 1);
+        tuple<tensor<4, uint8_t, tensor_view<-2, ND, %p_0>>, tuple<ptr<uint8_t>, ptr<uint8_t>>, tuple<int64_t>> %__inline_0_group_0 = tuple(%_tsg_a_tensor_base_0, %_tsg_a_tensor_ptrs_0, %_tsg_a_cursor_0);
+        bool %__inline_0_returned_0 = false;
+        struct.set(%_tsg_a_cursor_0, (getitem(%_tsg_a_cursor_0, 0) add 1), field=cursor);
+        int64_t %_bufidx_1_0 = (getitem(%_tsg_a_cursor_0, 0) mod 2);
+        tuple<tensor<4, uint8_t, tensor_view<-2, ND, %_expr_tmp_1_0>>, tuple<ptr<uint8_t>, ptr<uint8_t>, ptr<uint8_t>>, tuple<int64_t>> %__inline_0_group_1 = tuple(%_tsg_b_tensor_base_0, %_tsg_b_tensor_ptrs_0, %_tsg_b_cursor_0);
+        tuple<tensor<4, uint8_t, tensor_view<-2, ND, %_expr_tmp_1_0>>, tuple<ptr<uint8_t>, ptr<uint8_t>, ptr<uint8_t>>, tuple<int64_t>> %__inline_0_return_val_1 = tuple(%_tsg_b_tensor_base_0, %_tsg_b_tensor_ptrs_0, %_tsg_b_cursor_0);
+        bool %__inline_0_returned_1 = true;
+        tuple<tensor<4, uint8_t, tensor_view<-2, ND, %_expr_tmp_1_0>>, tuple<ptr<uint8_t>, ptr<uint8_t>, ptr<uint8_t>>, tuple<int64_t>> %returned_0 = tuple(%_tsg_b_tensor_base_0, %_tsg_b_tensor_ptrs_0, %_tsg_b_cursor_0);
+        struct.set(%_tsg_b_cursor_0, (getitem(%_tsg_b_cursor_0, 0) add 1), field=cursor);
+        int64_t %_bufidx_2_0 = (getitem(%_tsg_b_cursor_0, 0) mod 3);
+        tensor<4, uint8_t, tensor_view<-2, ND, getitem(%_tsg_b_tensor_ptrs_0, %_bufidx_2_0)>> %_result_0 = ptr.make_tensor(getitem(%_tsg_b_tensor_ptrs_0, %_bufidx_2_0), tuple(4), tuple());
+        tuple<int64_t, int64_t> %_tuple_anchor_6_0 = tuple(65536, 65536);
+        ptr<float4_e2m1x2_t> %_tsg_packed_ptr_0_0 = ptr.make_ptr(%p_0, dtype=float4_e2m1x2_t);
+        ptr<float4_e2m1x2_t> %_tsg_packed_ptr_1_0 = ptr.make_ptr(ptr.addptr(ptr.make_ptr(%_tsg_packed_ptr_0_0, dtype=uint8_t), 2147483648), dtype=float4_e2m1x2_t);
+        ptr<float4_e2m1x2_t> %_tsg_packed_ptr_2_0 = ptr.make_ptr(ptr.addptr(ptr.make_ptr(%_tsg_packed_ptr_0_0, dtype=uint8_t), 4294967296), dtype=float4_e2m1x2_t);
+        tuple<ptr<float4_e2m1x2_t>, ptr<float4_e2m1x2_t>, ptr<float4_e2m1x2_t>> %_tsg_packed_tensor_ptrs_0 = tuple(%_tsg_packed_ptr_0_0, %_tsg_packed_ptr_1_0, %_tsg_packed_ptr_2_0);
+        tensor<65536 x 65536, float4_e2m1x2_t, tensor_view<-2, ND, %_tsg_packed_ptr_0_0>> %_tsg_packed_tensor_base_0 = ptr.make_tensor(%_tsg_packed_ptr_0_0, tuple(65536, 65536), tuple());
+        tuple<int64_t> %_tsg_packed_cursor_0 = struct.create(2, name=_TensorGroupCursor, fields=[cursor]);
+        tuple<tensor<65536 x 65536, float4_e2m1x2_t, tensor_view<-2, ND, %_tsg_packed_ptr_0_0>>, tuple<ptr<float4_e2m1x2_t>, ptr<float4_e2m1x2_t>, ptr<float4_e2m1x2_t>>, tuple<int64_t>> %packed_0 = tuple(%_tsg_packed_tensor_base_0, %_tsg_packed_tensor_ptrs_0, %_tsg_packed_cursor_0);
+        int32_t %_bufidx_3_0 = %n_0;
+        tensor<65536 x 65536, float4_e2m1x2_t, tensor_view<-2, ND, getitem(%_tsg_packed_tensor_ptrs_0, %_bufidx_3_0)>> %_wide_0 = ptr.make_tensor(getitem(%_tsg_packed_tensor_ptrs_0, %_bufidx_3_0), tuple(65536, 65536), tuple());
+        return;
+    }
+}

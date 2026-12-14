@@ -363,7 +363,7 @@ def runtime(monkeypatch):
                 raise AssertionError("atomic reference must not emit a scalar load")
             raise AssertionError(ast.dump(node))
 
-        def _transfer_tile_group_metadata(self, target, *sources):
+        def _transfer_group_metadata(self, target, *sources):
             pass
 
         def _make_scalar_constant(self, value, dtype, span):
@@ -385,8 +385,8 @@ def runtime(monkeypatch):
         def local_binding(self, name):
             return ("var", self.values[name]) if name in self.values else None
 
-        def is_tile_group(self, expr):
-            return isinstance(expr.type, _TupleType) and getattr(expr.type, "name", None) == "tile_group"
+        def _group_op_prefix(self, value_type):
+            return "TileGroup" if getattr(value_type, "name", None) == "tile_group" else None
 
         def _route_channel_method(self, call):
             return None
@@ -622,7 +622,7 @@ def test_tile_group_expression_receivers_remain_supported(runtime, monkeypatch, 
 
 @pytest.mark.parametrize("module,function,op_name,source", [
     ("ir/op/dist_ops.py", "_build_window_rank", "dist.Window.rank", "obj.rank(1)"),
-    ("language/parser/_buffer_parser.py", "_build_tile_group_next", "TileGroup.next", "obj.next(value=1)"),
+    ("language/parser/_buffer_parser.py", "_build_group_next", "TileGroup.next", "obj.next(value=1)"),
 ])
 def test_accessor_builder_rejects_explicit_arguments(runtime, module, function, op_name, source):
     helpers = runtime.load_functions(module, (function,))

@@ -18,6 +18,8 @@
 
 常与[pypto_pro.language.addptr](addptr.md)配合：用addptr切出workspace的某一段地址，再用make_tensor把它包装成可读写的Tensor。
 
+需要在多个同规格的GM Tensor视图之间轮转时，可使用[pypto_pro.language.make_tensor_group](make_tensor_group.md)。
+
 下图展示make_tensor的核心语义：它使用shape和stride为已有地址创建Tensor视图，不申请新内存，也不搬运数据。
 
 ![make_tensor从裸指针创建Tensor视图](../../figures/make_tensor_view.svg "make_tensor从裸指针创建Tensor视图")

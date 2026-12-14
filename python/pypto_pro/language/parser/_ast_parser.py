@@ -286,6 +286,7 @@ class ASTParser(
         self._ifexpr_tmp_counter: int = 0
         # Maps group Expr objects -> (depth, mutex_ids, memory).
         self.tile_group_meta: dict[ir.Expr, tuple] = {}
+        self.tensor_group_meta: dict[ir.Expr, int] = {}
         # AUTO declaration/view types, keyed by identity rather than structural
         # equality. Retain the wrappers to prevent id reuse during parsing.
         self._auto_mutex_types: dict[int, ir.MutexTileType] = {}
@@ -719,16 +720,17 @@ class ASTParser(
     def _parse_pass_statement(self, stmt: ast.Pass) -> None:
         pass  # No-op: pass statements are valid in DSL functions
 
-    def _transfer_tile_group_metadata(self, target: ir.Expr, *sources: ir.Expr | None) -> None:
-        """Transfer tile-group metadata from ``sources`` to ``target``.
+    def _transfer_group_metadata(self, target: ir.Expr, *sources: ir.Expr | None) -> None:
+        """Transfer group metadata from ``sources`` to ``target``.
 
-        Tile-group accessor metadata is copied only from a single source; the
+        Group accessor metadata is copied only from a single source; the
         buffer slots referred to are merged from all sources.
         """
         if len(sources) == 1 and sources[0] is not None:
-            gm = self.tile_group_meta.get(sources[0])
-            if gm is not None:
-                self.tile_group_meta[target] = gm
+            for table in (self.tile_group_meta, self.tensor_group_meta):
+                meta = table.get(sources[0])
+                if meta is not None:
+                    table[target] = meta
         refs = {(id(ref.buffer), ref.slot): ref for source in sources for ref in self.buffer_refs_of(source)}
         if refs:
             self.parse_facts.buffer_refs[target] = tuple(refs.values())

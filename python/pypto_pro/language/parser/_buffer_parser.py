@@ -7,7 +7,7 @@
 # See LICENSE in the root of the software repository for the full text of the License.
 # -----------------------------------------------------------------------------------------------------------
 
-"""Tile groups contain bound tiles and an optional rotating cursor.
+"""Tensor groups describe GM slots; tile groups contain bound tiles and an optional rotating cursor.
 
 Mutex IDs are operands of each internal make_mutex_tile call. Runtime selection selects
 the tile descriptor and its IDs together.
@@ -18,10 +18,12 @@ from __future__ import annotations
 
 import ast
 from dataclasses import dataclass
+from math import prod
 
 from pypto.pypto_impl import ir
 from pypto.pypto_impl.ir import DataType
 from pypto_pro.ir._utils import (
+    _const_int_value,
     _is_none,
     _to_make_tuple,
     require_const_int,
@@ -29,6 +31,7 @@ from pypto_pro.ir._utils import (
     require_list,
 )
 from pypto_pro.ir.op._op_registry import op_impl
+from pypto_pro.ir.op.ptr_ops import _add_tensor_offset, make_ptr, make_tensor
 from pypto_pro.ir.op.system_ops import MAX_MUTEX_ID
 from pypto_pro.ir.op.tile_ops import TileType as _TileType
 from pypto_pro.ir.op.tile_ops import _ir_reinterpret
@@ -48,6 +51,7 @@ from ..._errors import (
 from ._tuple_type_registry import TupleTypeKind
 
 _TILE_GROUP_TYPE_NAME = "tile_group"
+_TENSOR_GROUP_TYPE_NAME = "tensor_group"
 
 
 @dataclass(frozen=True)
@@ -65,7 +69,7 @@ class TileGroupFacts:
 
 
 class BufferParserMixin:
-    """make_tile_group DSL composite: parse pl.make_tile_group(...) into an IR named tuple."""
+    """Lower tile and tensor group declarations to named IR tuples."""
 
     # --- helpers --------------------------------------------------------------
 
@@ -177,23 +181,117 @@ class BufferParserMixin:
         except PyptoProError as exc:
             raise InvalidVal(f"make_tile_group() {message_of(exc)}", parser_retry=True) from exc
 
-    def is_tile_group_type(self, value_type: ir.Type) -> bool:
+    def _group_op_prefix(self, value_type: ir.Type) -> str | None:
         if not isinstance(value_type, ir.TupleType):
-            return False
+            return None
         info = self.classify_tuple_type(value_type)
-        return info.kind == TupleTypeKind.NAMED_TUPLE and info.name == _TILE_GROUP_TYPE_NAME
+        if info.kind == TupleTypeKind.NAMED_TUPLE:
+            if info.name == _TILE_GROUP_TYPE_NAME:
+                return "TileGroup"
+            if info.name == _TENSOR_GROUP_TYPE_NAME:
+                return "TensorGroup"
+        return None
+
+    def is_tile_group_type(self, value_type: ir.Type) -> bool:
+        return self._group_op_prefix(value_type) == "TileGroup"
 
     def is_tile_group(self, expr) -> bool:
         return isinstance(expr, ir.Expr) and self.is_tile_group_type(expr.type)
 
-    def _contains_tile_group_type(self, value_type: ir.Type) -> bool:
-        if self.is_tile_group_type(value_type):
+    def _contains_group_type(self, value_type: ir.Type) -> bool:
+        if self._group_op_prefix(value_type) is not None:
             return True
         return isinstance(value_type, ir.TupleType) and any(
-            self._contains_tile_group_type(element_type) for element_type in value_type.types
+            self._contains_group_type(element_type) for element_type in value_type.types
         )
 
     # --- factory --------------------------------------------------------------
+    @staticmethod
+    def _tensor_source_dtype(source: ir.Expr, subject: str) -> DataType:
+        ty = source.type
+        if isinstance(ty, ir.PtrType):
+            return ty.type.dtype
+        if isinstance(ty, ir.TensorType):
+            view = ty.tensor_view
+            if view is not None and view.layout != ir.Layout.ND:
+                raise InvalidType(f"{subject} must have ND layout, got {view.layout}")
+            return ty.dtype
+        raise InvalidType(f"{subject} must be a GM pointer or ND tensor, got {type(ty).__name__}")
+
+    def _tensor_group_pointers(self, sources, dtype, prefix: str, span: ir.Span) -> tuple[list[ir.Expr], DataType]:
+        """Normalize all sources to the pointer type used by the group."""
+        pointers = []
+        tensor_sequence = isinstance(sources[0].type, ir.TensorType)
+        source_dtype = self._tensor_source_dtype(sources[0], "make_tensor_group ptr[0]")
+        view_dtype = dtype if dtype is not None else source_dtype
+        # INT4, UINT4, generic FP4 and HF4 lack a C++ pointer type.
+        ptr_dtype = view_dtype
+        if 0 < view_dtype.get_bit() < 8 and view_dtype.to_c_type_string() == "unknown":
+            ptr_dtype = DataType.UINT8
+        for i, source in enumerate(sources):
+            if isinstance(source.type, ir.TensorType) != tensor_sequence:
+                raise InvalidType(f"make_tensor_group ptr[{i}]: cannot mix Ptr and Tensor in one sequence")
+            element_dtype = self._tensor_source_dtype(source, f"make_tensor_group ptr[{i}]")
+            if element_dtype != source_dtype:
+                raise InvalidType(f"make_tensor_group ptr[{i}] has dtype {element_dtype}, expected {source_dtype}")
+            if tensor_sequence or ptr_dtype != source_dtype:
+                ptr = make_ptr(source, dtype=ptr_dtype, span=span)
+                source = self.builder.let(f"{prefix}_ptr_{i}", ptr, span=span)
+            pointers.append(source)
+        return pointers, view_dtype
+
+    @staticmethod
+    def _tensor_group_view(ptr: ir.Expr, shape, stride, view_dtype: DataType, span: ir.Span) -> ir.Expr:
+        """Infer the view dtype from the pointer unless the table uses byte storage."""
+        dtype = None if ptr.type.type.dtype == view_dtype else view_dtype
+        return make_tensor(ptr, shape, stride, dtype=dtype, span=span)
+
+    @op_impl("make_tensor_group")
+    def _build_make_tensor_group(self, ptr, shape, stride=None, dtype=None, *, depth=None, span: ir.Span) -> ir.Expr:
+        is_ptr_sequence = isinstance(ptr.type, ir.TupleType)
+        if _is_none(depth):
+            if not is_ptr_sequence:
+                raise InvalidArgument("make_tensor_group requires depth for a single base")
+            depth = len(ptr.type.types)
+        else:
+            depth = require_const_int(depth, subject="depth", lower_bound=1)
+        dtype = None if _is_none(dtype) else dtype
+        stride = None if _is_none(stride) else stride
+
+        prefix = f"_tsg_{self.current_target_name}"
+        if is_ptr_sequence:
+            if self.classify_tuple_type(ptr.type).kind != TupleTypeKind.TUPLE:
+                raise InvalidType("make_tensor_group ptr must be a pointer, ND tensor, list or tuple")
+            sources = require_list(ptr, subject="make_tensor_group ptr", min_length=1)
+            if depth != len(sources):
+                raise InvalidShape(f"make_tensor_group ptr length {len(sources)} must equal depth {depth}")
+        else:
+            sources = [ptr]
+
+        pointers, view_dtype = self._tensor_group_pointers(sources, dtype, prefix, span)
+        tensor_base = self._tensor_group_view(pointers[0], shape, stride, view_dtype, span)
+        if not is_ptr_sequence and depth > 1:
+            ty = tensor_base.type
+            extent = self._tensor_group_extent(ty.shape, ty.tensor_view.stride)
+            if isinstance(extent, ir.Expr):
+                extent = self.builder.let(f"{prefix}_extent", extent, span=span)
+            base = pointers[0]
+            for i in range(1, depth):
+                address = _add_tensor_offset(base, i * extent, ty.dtype, span)
+                pointers.append(self.builder.let(f"{prefix}_ptr_{i}", address, span=span))
+
+        tensor_ptrs = self.builder.let(f"{prefix}_tensor_ptrs", ir.MakeTuple(pointers, span), span=span)
+        elements = [self.builder.let(f"{prefix}_tensor_base", tensor_base, span=span), tensor_ptrs]
+        fields = ["tensor_base", "tensor_ptrs"]
+        if depth > 1:
+            initial = ir.ConstInt(depth - 1, DataType.INT64, span)
+            cursor = self._make_struct_create([initial], "_TensorGroupCursor", ["cursor"], span)
+            elements.append(self.builder.let(f"{prefix}_cursor", cursor, span=span))
+            fields.append("cursor")
+        result = self.make_named_tuple(elements, fields, span, name=_TENSOR_GROUP_TYPE_NAME)
+        self.tensor_group_meta[result] = depth
+        return result
+
     @op_impl("make_tile_group")
     def _build_make_tile_group(
         self,
@@ -354,7 +452,7 @@ class BufferParserMixin:
 
     def _build_reinterpreted_group(self, group, kwargs: dict, span: ir.Span) -> ir.Expr:
         """Create independent descriptors while retaining the source cursor."""
-        depth, mutex_ids, memory = self._group_meta(group)
+        depth, mutex_ids, memory = self._tile_group_meta(group)
         tiles = self.lower_attr_access(group, "tiles", span)
         values = []
         for i in range(depth):
@@ -381,7 +479,7 @@ class BufferParserMixin:
             )
         )
 
-    def _group_meta(self, group_var) -> tuple:
+    def _tile_group_meta(self, group_var) -> tuple:
         meta = self.tile_group_meta.get(group_var)
         if meta is None:
             raise InvalidType(
@@ -390,90 +488,106 @@ class BufferParserMixin:
             )
         return meta
 
-    def _select_static_slot(self, tiles, slot: int, span: ir.Span) -> ir.Expr:
-        return ir.GetItemExpr(tiles, ir.ConstInt(slot, DataType.INT64, span), span)
+    def _group_depth(self, group_var: ir.Expr, *, is_tile_group: bool, span: ir.Span) -> int:
+        if is_tile_group:
+            return self._tile_group_meta(group_var)[0]
+        depth = self.tensor_group_meta.get(group_var)
+        if depth is None:
+            raise InvalidType("Tensor group handle has no declaration metadata", span=span)
+        return depth
 
-    def _select_dynamic_slot(self, tiles, raw_index, span: ir.Span) -> ir.Expr:
-        """Capture the index before a later cursor update."""
-        idx = self.builder.let(f"_bufidx_{self._tuple_idx_counter}", raw_index, span=span)
-        self._tuple_idx_counter += 1
-        return ir.GetItemExpr(tiles, idx, span)
-
+    @op_impl("TensorGroup.next")
     @op_impl("TileGroup.next")
-    def _build_tile_group_next(self, group: ir.Expr, /, *, span: ir.Span) -> ir.Expr:
+    def _build_group_next(self, group: ir.Expr, /, *, span: ir.Span) -> ir.Expr:
         return self._lower_group_accessor(group, "next", span)
 
+    @op_impl("TensorGroup.current")
     @op_impl("TileGroup.current")
-    def _build_tile_group_current(self, group: ir.Expr, /, *, span: ir.Span) -> ir.Expr:
+    def _build_group_current(self, group: ir.Expr, /, *, span: ir.Span) -> ir.Expr:
         return self._lower_group_accessor(group, "current", span)
 
+    @op_impl("TensorGroup.previous")
     @op_impl("TileGroup.previous")
-    def _build_tile_group_previous(self, group: ir.Expr, /, *, span: ir.Span) -> ir.Expr:
+    def _build_group_previous(self, group: ir.Expr, /, *, span: ir.Span) -> ir.Expr:
         return self._lower_group_accessor(group, "previous", span)
 
     def _lower_group_accessor(self, group_var, method_name: str, span: ir.Span):
-        """Select a complete bound tile using the rotating cursor."""
-        depth, _mutex_ids, _memory = self._group_meta(group_var)
         tiles = self.lower_attr_access(group_var, "tiles", span)
+        depth = self._group_depth(group_var, is_tile_group=tiles is not None, span=span)
         if depth == 1:
-            # Single tile: no cursor or modulo; optional mutex metadata stays static.
-            tile = self._select_static_slot(tiles, 0, span)
-            self._bind_buffer_ref(tile, group_var, 0)
-            return tile
-        cursor_struct = self.lower_attr_access(group_var, "cursor", span)
-        cur_read = self.lower_attr_access(cursor_struct, "cursor", span)
-        if method_name == "next":
-            new_val = cur_read + ir.ConstInt(1, DataType.INT64, span)
-            self._emit_cursor_advance(cursor_struct, new_val, span)
-            raw = self.lower_attr_access(cursor_struct, "cursor", span)
-        elif method_name == "current":
-            raw = cur_read
-        else:  # previous
-            raw = cur_read + ir.ConstInt(depth - 1, DataType.INT64, span)
-        wrapped = raw % ir.ConstInt(depth, DataType.INT64, span)
-        tile = self._select_dynamic_slot(
-            tiles,
-            wrapped,
-            span,
-        )
-        self._bind_buffer_ref(tile, group_var, None)
-        return tile
+            index = ir.ConstInt(0, DataType.INT64, span)
+        else:
+            cursor_struct = self.lower_attr_access(group_var, "cursor", span)
+            cursor = self.lower_attr_access(cursor_struct, "cursor", span)
+            if method_name == "next":
+                self._emit_cursor_advance(cursor_struct, cursor + ir.ConstInt(1, DataType.INT64, span), span)
+                cursor = self.lower_attr_access(cursor_struct, "cursor", span)
+            elif method_name == "previous":
+                cursor = cursor + ir.ConstInt(depth - 1, DataType.INT64, span)
+            index = cursor % ir.ConstInt(depth, DataType.INT64, span)
+        return self._select_group_slot(group_var, tiles, index, span)
 
     def lower_group_subscript(self, group_var, slice_node: ast.expr, span: ir.Span) -> ir.Expr:
-        """Select a complete tile without advancing or wrapping the index."""
-        depth, _mutex_ids, _memory = self._group_meta(group_var)
+        """Select by the explicit index without advancing or wrapping it."""
         tiles = self.lower_attr_access(group_var, "tiles", span)
-        index_expr = self._reject_non_index_subscript(slice_node)
-
-        if isinstance(index_expr, ir.ConstInt):
-            slot = int(index_expr.value)
-            if not 0 <= slot < depth:
+        index = self._reject_non_index_subscript(slice_node, "tile" if tiles is not None else "tensor")
+        if tiles is not None:
+            depth = self._group_depth(group_var, is_tile_group=True, span=span)
+            if isinstance(index, ir.ConstInt) and not 0 <= index.value < depth:
                 raise OutOfRange(
-                    f"tile group index {index_expr.value} is out of range for a "
+                    f"tile group index {index.value} is out of range for a "
                     f"{depth}-tile group",
                     hint=f"Valid indices are in [0, {depth})",
                     parser_retry=True,
                 )
-            tile = self._select_static_slot(tiles, slot, span)
-            self._bind_buffer_ref(tile, group_var, slot)
+        return self._select_group_slot(group_var, tiles, index, span)
+
+    def _select_group_slot(self, group, tiles, index: ir.Expr, span: ir.Span) -> ir.Expr:
+        const_index = _const_int_value(index)
+        if const_index is None:
+            # Capture the index before another access can change the cursor.
+            index = self.builder.let(f"_bufidx_{self._tuple_idx_counter}", index, span=span)
+            self._tuple_idx_counter += 1
+        else:
+            index = ir.ConstInt(const_index, DataType.INT64, span)
+
+        if tiles is not None:
+            tile = ir.GetItemExpr(tiles, index, span)
+            self._bind_buffer_ref(tile, group, const_index)
             return tile
 
-        tile = self._select_dynamic_slot(
-            tiles,
-            index_expr,
-            span,
-        )
-        self._bind_buffer_ref(tile, group_var, None)
-        return tile
+        tensor_base = self.lower_attr_access(group, "tensor_base", span)
+        if const_index == 0:
+            return tensor_base
+        tensor_ptrs = self.lower_attr_access(group, "tensor_ptrs", span)
+        ty = tensor_base.type
+        strides = list(ty.tensor_view.stride)
+        shape = list(ty.shape)
+        ptr = ir.GetItemExpr(tensor_ptrs, index, span)
+        return self._tensor_group_view(ptr, shape, strides, ty.dtype, span)
 
-    def _reject_non_index_subscript(self, slice_node: ast.expr) -> ir.Expr:
-        """Parse and validate one integer tile-group index."""
+    @staticmethod
+    def _tensor_group_extent(shape, strides) -> int | ir.Expr:
+        """Distance in logical elements between consecutive tensor starts."""
+        def offset_operand(value: ir.Expr) -> int | ir.Expr:
+            """Use Python integers for constants so static offsets fold during parsing."""
+            constant = _const_int_value(value)
+            return value if constant is None else constant
+
+        dims = [offset_operand(dim) for dim in shape]
+        if strides:
+            axis_offsets = ((dim - 1) * offset_operand(step) for dim, step in zip(dims, strides, strict=True))
+            return sum(axis_offsets, 1)
+        return prod(dims)
+
+    def _reject_non_index_subscript(self, slice_node: ast.expr, group_kind: str) -> ir.Expr:
+        """Parse and validate one integer group index."""
         index_expr = self.parse_expression(slice_node)
         index_type = getattr(index_expr, "type", None)
         if not (isinstance(index_type, ir.ScalarType) and index_type.dtype.is_int()):
             actual_type = index_type if index_type is not None else type(index_expr).__name__
             raise InvalidType(
-                f"tile group index must be an integer scalar, but got {actual_type}",
+                f"{group_kind} group index must be an integer scalar, but got {actual_type}",
                 hint="Use an integer scalar expression, for example g[0] or g[i]",
                 parser_retry=True,
             )

@@ -1009,7 +1009,7 @@ def _build_reinterpret(
 
     # The reinterpreted tile aliases the same buffer, so it inherits the source's
     # group origin (same propagation pattern as GetItemExpr in _expression_parser).
-    self._transfer_tile_group_metadata(new_tile, tile)
+    self._transfer_group_metadata(new_tile, tile)
     return new_tile
 
 

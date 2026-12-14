@@ -1386,7 +1386,7 @@ class CallParserMixin:
                     # assignment is nested in an if/while.
                     if param.arg in reassigned_params:
                         value = self.builder.let(renamed_name, expr, span=span)
-                        self._transfer_tile_group_metadata(value, expr)
+                        self._transfer_group_metadata(value, expr)
                     else:
                         value = expr
                     self.scope_manager.define_var(renamed_name, value, allow_redef=True)

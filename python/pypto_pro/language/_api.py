@@ -56,6 +56,7 @@ from .typing import Ptr
 # ---------------------------------------------------------------------------
 Tile = Any
 TileGroup = Any
+TensorGroup = Any
 Tensor = Any
 Scalar = Any
 DType = Any
@@ -2286,14 +2287,13 @@ def tensor_view(
     offset: Offset | int,
     shape: Shape,
 ) -> Tensor:
-    """Create a no-copy sub-view of an existing GM tensor.
+    """Create a no-copy sub-view of an ND GM tensor.
 
     The view shares the source tensor's storage: it starts at element
     coordinates ``offset`` and covers ``shape`` elements, keeping the source's
-    dtype and strides. Nothing is copied — codegen rebases the tensor's data
-    pointer and re-declares the access shape, exactly as
-    ``pl.make_tensor(pl.addptr(pl.make_ptr(tensor), offset), shape, stride)``
-    would.
+    dtype and strides. For a packed sub-byte dtype, supply a byte-aligned
+    starting offset in logical elements (even for FP4);
+    the view advances the source pointer in bytes.
 
     Args:
         tensor: Existing GM tensor — a kernel parameter or another view
@@ -2317,4 +2317,24 @@ def make_tensor(
         shape: Shape of the view per axis
         stride: Optional stride per axis; contiguous when omitted
         dtype: Optional element type for the view
+    """
+
+
+@_api_decl
+def make_tensor_group(
+    ptr: Ptr | Tensor | list[Ptr] | list[Tensor] | tuple[Ptr, ...] | tuple[Tensor, ...],
+    shape: Shape,
+    stride: Optional[Shape] = None,
+    dtype: Optional[DType] = None,
+    *,
+    depth: int | None = None,
+) -> TensorGroup:
+    """Declare rotating ND tensor views over existing GM storage.
+
+    A single Ptr or ND Tensor supplies the base of contiguous slots and requires
+    a positive compile-time depth. A nonempty sequence supplies each slot's
+    address in order. Its length determines depth unless a matching depth is given.
+    A sequence must contain only pointers or only ND tensors, all with the same
+    element dtype before any dtype reinterpretation.
+    Shape and stride describe each slot; omitted stride means contiguous row-major.
     """

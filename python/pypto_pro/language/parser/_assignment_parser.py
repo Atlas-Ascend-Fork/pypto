@@ -60,7 +60,7 @@ class AssignmentParserMixin:
         annotation_type = self.type_resolver.resolve_type_if_memref(stmt.annotation)
         var = self.builder.let(var_name, value_expr, var_type=annotation_type, span=span)
         self._mark_make_tuple_anchor(value_expr)
-        self._transfer_tile_group_metadata(var, value_expr)
+        self._transfer_group_metadata(var, value_expr)
 
         # Register in scope
         self.scope_manager.define_var(var_name, var, span=span)
@@ -119,7 +119,7 @@ class AssignmentParserMixin:
                 parser_retry=True,
             )
         tuple_var = self.builder.let(f"_tuple_tmp_{self._tuple_idx_counter}", value_expr, span=span)
-        self._transfer_tile_group_metadata(tuple_var, value_expr)
+        self._transfer_group_metadata(tuple_var, value_expr)
         self._mark_make_tuple_anchor(value_expr)
         self._tuple_idx_counter += 1
         for i, elt in enumerate(target.elts):
@@ -135,10 +135,10 @@ class AssignmentParserMixin:
                 ir.ConstInt(i, DataType.INT64, ir.Span.unknown()),
                 span,
             )
-            self._transfer_tile_group_metadata(item_expr, tuple_var)
+            self._transfer_group_metadata(item_expr, tuple_var)
             var = self.builder.let(elt.id, item_expr, span=span)
             const_item = value_expr.elements[i] if isinstance(value_expr, ir.MakeTuple) else item_expr
-            self._transfer_tile_group_metadata(var, const_item)
+            self._transfer_group_metadata(var, const_item)
             self._update_var_envs(var, const_item)
             self.scope_manager.define_var(elt.id, var, span=span)
 
@@ -178,7 +178,7 @@ class AssignmentParserMixin:
         if isinstance(value_expr, ir.Expr):
             var = self.builder.let(var_name, value_expr, span=span)
             self._mark_make_tuple_anchor(value_expr)
-            self._transfer_tile_group_metadata(var, value_expr)
+            self._transfer_group_metadata(var, value_expr)
             self.scope_manager.define_var(var_name, var, span=span)
             self._update_var_envs(var, value_expr)
         else:

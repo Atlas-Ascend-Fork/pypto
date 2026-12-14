@@ -22,7 +22,7 @@ from typing import Any
 from pypto.pypto_impl import ir as _ir_core
 from pypto.pypto_impl.ir import Call, DataType, Expr, Span
 
-from ..._errors import InvalidShape, InvalidType
+from ..._errors import InvalidShape, InvalidType, NotSupported
 from .._operators import make_binary
 from .._utils import (
     _const_int_value,
@@ -152,13 +152,15 @@ def tensor_view(
     shape: Sequence[int | Expr] | _ir_core.MakeTuple,
     span: Span | None = None,
 ) -> Call:
-    """Create a no-copy sub-view of an existing GM tensor.
+    """Create a no-copy sub-view of an ND GM tensor.
 
     Emits ``ptr.make_tensor`` over the tensor's data pointer advanced by ``offset``,
     so the ptoas codegen lowers it to ``pto.make_tensor_view`` and the CCE codegen
     materializes the view as a ``GlobalTensor`` exactly like ``pl.make_tensor``.
     The view keeps the source tensor's element dtype and per-axis strides, so it
-    addresses a window of the source's layout without a copy.
+    addresses a window of the source's layout without a copy. For a packed
+    sub-byte dtype the linear element offset must
+    land on a byte boundary.
 
     Args:
         tensor: Source tensor (TensorType) to view into
@@ -178,6 +180,10 @@ def tensor_view(
             f"pl.tensor_view source must be a GM tensor (pl.Tensor), but got {source_kind}",
             span=actual_span,
         )
+    view = tensor_type.tensor_view
+    if view is not None and view.layout != _ir_core.Layout.ND:
+        raise NotSupported(f"pl.tensor_view requires an ND source, got {view.layout}", span=actual_span)
+
     source_rank = len(tensor_type.shape)
     shape_tuple = _to_make_tuple(shape, actual_span)
     if len(shape_tuple.elements) != source_rank:
@@ -200,8 +206,28 @@ def tensor_view(
     else:
         linear_offset = _normalize_expr(offset, actual_span)
 
-    ptr = addptr(make_ptr(tensor, span=actual_span), linear_offset, span=actual_span)
+    ptr = _add_tensor_offset(tensor, linear_offset, tensor_type.dtype, actual_span)
     return make_tensor(ptr, shape_tuple, strides, span=actual_span)
+
+
+def _add_tensor_offset(source: Expr, offset: int | Expr, dtype: DataType, span: Span) -> Call:
+    """Advance a tensor or pointer in logical elements, preserving its pointer dtype."""
+    offset = _normalize_expr(offset, span)
+    bits = dtype.get_bit()
+    if not 0 < bits < 8:
+        ptr = make_ptr(source, span=span) if isinstance(source.type, _ir_core.TensorType) else source
+        return addptr(ptr, offset, span=span)
+
+    elements_per_byte = 8 // bits
+    constant = _const_int_value(offset)
+    if constant is None:
+        byte_offset = make_binary("floordiv", offset, _normalize_expr(elements_per_byte, span), span)
+    else:
+        byte_offset = _normalize_expr(constant // elements_per_byte, span)
+    if isinstance(source.type, _ir_core.PtrType) and source.type.type.dtype == DataType.UINT8:
+        return addptr(source, byte_offset, span=span)
+    byte_ptr = make_ptr(source, dtype=DataType.UINT8, span=span)
+    return make_ptr(addptr(byte_ptr, byte_offset, span=span), dtype=dtype, span=span)
 
 
 def _check_addptr_dtype(ptr: Expr) -> None:
