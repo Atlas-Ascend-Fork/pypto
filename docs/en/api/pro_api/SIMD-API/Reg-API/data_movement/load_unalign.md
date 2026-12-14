@@ -16,13 +16,12 @@
 
 To improve the ability to handle irregular memory addresses, reg_tensor supports accessing addresses that are not 32-byte aligned during data movement, thereby reducing the performance overhead caused by unaligned access. vf.load_unalign enables contiguous data movement from unaligned addresses to a reg_tensor. It uses the unaligned register UnalignRegForLoad as a temporary buffer to hold data that crosses alignment boundaries, achieving efficient contiguous unaligned data movement.
 
-There are three types of APIs for unaligned movement: the ordinary movement API, the PostUpdate-extended movement API, and the API that stores the offset in the AddrReg register.
+There are two types of APIs for unaligned movement: the ordinary movement API and the PostUpdate-extended movement API.
 
 | API Type| Trigger Condition| Description|
 |---|---|---|
 | Ordinary movement API| stride not passed| After a movement is complete, the Tile address is not automatically updated. You need to manually update the address in each iteration.|
 | PostUpdate-extended movement API| stride passed| After a movement is complete, the Tile address is automatically updated. You do not need to manually update the address in each iteration.|
-| API that stores the offset in the AddrReg register| offset is an AddrReg created by vf.create_addr_reg.| In each iteration, vf.create_addr_reg must be called first to manually set the address offset, and then the movement instruction is called.|
 
 Before reading unaligned addresses, you should first initialize via vf.load_unalign_pre to save the non-32-byte-aligned data, and then call vf.load_unalign to load the data in.
 

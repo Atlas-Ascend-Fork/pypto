@@ -16,13 +16,12 @@
 
 为提升对不规则内存地址的处理能力，reg_tensor支持在数据搬运过程中对非32字节对齐的地址进行访问，降低非对齐访问带来的性能开销。vf.load_unalign能够实现数据从非对齐的地址连续搬运至reg_tensor，利用非对齐寄存器UnalignRegForLoad作为临时缓存区，暂存跨对齐边界的数据，从而实现高效的连续非对齐数据传输。
 
-非对齐搬入有三类接口：普通搬运接口、PostUpdate扩展搬运接口、使用AddrReg寄存器存储偏移量接口。
+非对齐搬入有两类接口：普通搬运接口、PostUpdate扩展搬运接口。
 
 | 接口类型 | 触发条件 | 说明 |
 |---|---|---|
 | 普通搬运接口 | 不传stride | 完成一次搬运后，Tile地址不会自动更新，每次迭代需要手动更新地址。 |
 | PostUpdate扩展搬运接口 | 传入stride | 完成一次搬运后，Tile地址会自动更新，每次迭代不需要手动更新地址。 |
-| AddrReg存储偏移量接口 | offset为vf.create_addr_reg创建的AddrReg | 在每次迭代中，需要先调用vf.create_addr_reg手动设定地址偏移量，再调用搬运指令。 |
 
 在读非对齐地址前，应该先通过vf.load_unalign_pre进行初始化，保存非32字节对齐的数据，然后再调用vf.load_unalign进行数据搬入。
 

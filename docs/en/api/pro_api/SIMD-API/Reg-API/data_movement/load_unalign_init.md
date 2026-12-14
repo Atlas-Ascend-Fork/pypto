@@ -34,7 +34,7 @@ None
 
 ## Return Value
 
-Returns the destination reg_tensor of ureg.
+Returns ureg, an unaligned register (UnalignRegForLoad).
 
 ## Examples
 

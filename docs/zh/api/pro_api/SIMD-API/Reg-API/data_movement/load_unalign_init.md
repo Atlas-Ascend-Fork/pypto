@@ -34,7 +34,7 @@ load_unalign_init() -> ureg
 
 ## 返回值说明
 
-返回ureg目标reg_tensor。
+返回ureg，即非对齐寄存器（UnalignRegForLoad）。
 
 ## 调用示例
 

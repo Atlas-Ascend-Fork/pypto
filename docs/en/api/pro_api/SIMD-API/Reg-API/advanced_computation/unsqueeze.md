@@ -16,9 +16,9 @@
 
 dst is used as the operation object and is decompressed based on the preg.
 
-The following figure shows the specific algorithm. The first element of dst is set to 0. For each subsequent position i, if the corresponding mask[i] value is 1, dst[i] = dst[i – 1] + 1; if the corresponding mask[i] value is 0, dst[i] = dst[i – 1]. The most significant bit of the mask is ignored and not counted.
+The following figure shows the specific algorithm. The first element of dst is set to 0. For each subsequent position i, the effective mask bit corresponding to dst[i − 1] is mask[i − 1]: if it is 1, dst[i] = dst[i − 1] + 1; if it is 0, dst[i] = dst[i − 1]. Equivalently, dst[i] equals the number of 1s in mask from mask[0] to mask[i − 1]. The most significant bit of the mask is ignored and not counted.
 
-$$dstReg_i = \begin{cases} 1 & \text{if } mask_i = 1 \\ 0 & \text{if } mask_i = 0 \end{cases}$$
+$$dstReg_i = \sum_{j=0}^{i-1} f(mask_j), \quad f(mask_j) = \begin{cases} 1 & \text{if } mask_j = 1 \\ 0 & \text{if } mask_j = 0 \end{cases}$$
 
 **Figure 1** Unsqueezing
 
