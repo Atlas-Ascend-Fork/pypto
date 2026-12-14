@@ -21,6 +21,16 @@
 #include "../device_trace.h"
 
 namespace npu::tile_fwk::dynamic {
+
+// TCM predCount：单 func 段按 64B 对齐后的字节数（定义在 .cpp）。
+uint64_t DrcoTcmFuncBytes(uint64_t opSize);
+
+// TCM predCount 可用性：仅 DAV_9201 且 stitchedList 所有 func 的 predCount 段总字节数 <= capacity 时返回 true
+bool ComputeDrcoTcmUsable(ArchInfo arch, DevAscendFunctionDupped* stitchedList, uint32_t funcCount, uint64_t capacity);
+
+// TCM predCount PA 无效哨兵：tcmPaOffset 取此值表示该 func 不启用 TCM（PA 写 0 走 GM）。
+inline constexpr uint64_t DRCO_TCM_PA_INVALID = ~0ULL;
+
 struct DeviceTaskContext {
     void InitAllocator(DevAscendProgram* devProg, DeviceWorkspaceAllocator& workspace,
                        npu::tile_fwk::DevStartArgsBase* startArgs);
@@ -75,7 +85,7 @@ private:
     void DrcoRefreshSpecialTaskId(DynDeviceTask* dyntask);
     bool TryHeadReleaseFastPath(DynDeviceTask* dyntask, DevAscendProgram* devProg);
     void BuildDrcoRootFuncData(DynFuncData* dyndata, DrcoRootFuncData* rootFuncData,
-                               DevAscendFunctionDupped& stitchedFunc);
+                               DevAscendFunctionDupped& stitchedFunc, uint64_t tcmPaOffset);
 
     // mix subgraph schedule
     WrapInfoQueue* AllocWrapQueue(DynDeviceTask* dyntask);

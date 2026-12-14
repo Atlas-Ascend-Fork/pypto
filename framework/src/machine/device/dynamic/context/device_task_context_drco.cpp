@@ -26,6 +26,22 @@ namespace {
 constexpr uint32_t MIDDLE_QUEUE_MIN_SUCC = 16;
 constexpr uint32_t MIDDLE_QUEUE_MAX_SUCC = 2048;
 
+// 写入 DrcoRootFuncData 的 TCM predCount 字段：DRCO_TCM_ENABLE 关闭时整体省略，调用点无需再守卫。
+inline void SetDrcoRootFuncTcmFields(DrcoRootFuncData* rootFuncData, uint32_t opSize, uint64_t tcmPaOffset)
+{
+#if DRCO_TCM_ENABLE
+    // tcmPaOffset == DRCO_TCM_PA_INVALID：本 func 不启用 TCM，PA 写 0 走 GM；否则 PA = 基址 + 64B 对齐前缀偏移。
+    rootFuncData->predCountTcmPaToAicore = (tcmPaOffset == DRCO_TCM_PA_INVALID) ?
+                                               0 :
+                                               (npu::tile_fwk::DRCO_TCM_BASE_PA + tcmPaOffset);
+    rootFuncData->predCountOpSize = opSize;
+#else
+    (void)rootFuncData;
+    (void)opSize;
+    (void)tcmPaOffset;
+#endif
+}
+
 // per-func predCount 数组基址缓存：双基址解码（与设备侧 DrcoGetCurrentRootFuncData 同
 // 编码），按目标函数单项缓存——同头成员通常集中在同一目标函数，命中率极高
 struct PredArrCache {
@@ -615,7 +631,7 @@ void DeviceTaskContext::DrcoRefreshSpecialTaskId(DynDeviceTask* dyntask)
 }
 
 void DeviceTaskContext::BuildDrcoRootFuncData(DynFuncData* dyndata, DrcoRootFuncData* rootFuncData,
-                                              DevAscendFunctionDupped& stitchedFunc)
+                                              DevAscendFunctionDupped& stitchedFunc, uint64_t tcmPaOffset)
 {
     DevAscendFunction* source = stitchedFunc.GetSource();
     uint32_t opSize = stitchedFunc.GetOperationSize();
@@ -689,6 +705,8 @@ void DeviceTaskContext::BuildDrcoRootFuncData(DynFuncData* dyndata, DrcoRootFunc
     uint32_t predCountOffset = static_cast<uint32_t>(predCountRawOffset) | (predCountInCache ? 0u : 0x80000000u);
     uint32_t succStitchListOffset = static_cast<uint32_t>(succStitchListRawOffset) |
                                     (succStitchListInCache ? 0u : 0x80000000u);
+
+    SetDrcoRootFuncTcmFields(rootFuncData, opSize, tcmPaOffset);
     rootFuncData->funcDynamicDataOffset = (static_cast<uint64_t>(succStitchListOffset) << 32) | predCountOffset;
 
     rootFuncData->skippableHubRef = BuildSkippableHub(source, stitchedFunc, opSize,

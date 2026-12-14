@@ -487,6 +487,7 @@ INLINE __gm__ npu::tile_fwk::DrcoRootFuncData* DrcoGetCurrentRootFuncData(DrcoEn
 {
     return &state->ctx.cachedDevTaskCurr->drcoRootFuncDataList[funcIdx];
 }
+#include "tilefwk/aicore_tcm.h"
 // taskId 的 predCount GM 地址（middleQueue 门协议）
 // special 位在 FuncID/TaskID 实际位宽之上，解码天然屏蔽
 INLINE __gm__ int32_t* DrcoTaskPredCountAddr(DrcoEntryState* state, uint32_t taskId)
@@ -496,6 +497,18 @@ INLINE __gm__ int32_t* DrcoTaskPredCountAddr(DrcoEntryState* state, uint32_t tas
     return DrcoGetCurrentRootFuncPredCount(state->controlFlowCacheBase, state->metadataBase,
                                            static_cast<uint32_t>(rootFuncData->funcDynamicDataOffset)) +
            npu::tile_fwk::TaskID(taskId);
+}
+
+// predCount 门哨兵交换（middleQueue 开门）：TCM 命中走 HSCB，否则 GM。旧值不使用，直接丢弃。
+INLINE void DrcoTcmExchPredCountGate(DrcoEntryState* state, uint32_t taskId, uint32_t value)
+{
+#if defined(__DAV_920R1__) && DRCO_TCM_ENABLE
+    if (DrcoRootFuncInTcm(DrcoGetCurrentRootFuncData(state, npu::tile_fwk::FuncID(taskId)))) {
+        DrcoAtomicExchToU32Hscb(reinterpret_cast<uint64_t>(DrcoTaskPredCountAddrTcm(state, taskId)), value);
+        return;
+    }
+#endif
+    DrcoAtomicExchToU32(reinterpret_cast<__gm__ uint32_t*>(DrcoTaskPredCountAddr(state, taskId)), value);
 }
 
 // 区域头开门：按 flatId（func+op，bits0-25）比对核本地注册表副本（一解多直通头恒满覆盖，
@@ -519,9 +532,8 @@ INLINE bool DrcoMqRegionHeadTryOpen(DrcoEntryState* state, __gm__ npu::tile_fwk:
             // 过期的整行 predCount（头与邻居 op 共享 cacheline）回写 GM，抹掉其他核对同行
             // 邻居的原子减计数（头 op 与开门成员可能同 cacheline
             // 回写使 op393 的前序减计数回退 → 永不点火 → 下游 8 任务不就绪 → fetch 挂死）。
-            // 原子交换走 L2 字粒度，不回写 cacheline。
-            DrcoAtomicExchToU32(reinterpret_cast<__gm__ uint32_t*>(DrcoTaskPredCountAddr(state, taskId)),
-                                npu::tile_fwk::DRCO_MIDDLE_QUEUE_GATE_OPEN);
+            // 原子交换走 L2 字粒度，不回写 cacheline。TCM 侧用 __atom_exch_hscb，同样字粒度。
+            DrcoTcmExchPredCountGate(state, taskId, npu::tile_fwk::DRCO_MIDDLE_QUEUE_GATE_OPEN);
             // 开门核本地已知门开：按 flat 匹配直置 verifiedSlot，consume 跳过门复读
             // （head predCount 行是 16 核轮询热线，开门核未走 probe 无缓存，复读最贵）
             for (uint32_t s = 0; s < npu::tile_fwk::DRCO_MIDDLE_QUEUE_SLOT_NUM; s++) {
@@ -603,6 +615,35 @@ INLINE T DrcoAtomicResolveDependOnce(__gm__ T* ptr)
     return static_cast<T>(atomicAdd(ptr, DEC));
 }
 
+// 单条/多字 predCount 解依赖：按 rootFunc 是否 TCM 选择 HSCB / GM 原子。
+template <typename T, T SENTINEL, T DEC>
+INLINE T DrcoResolveDependOnceRootFunc(__gm__ void* controlFlowCacheBase, __gm__ void* metadataBase,
+                                       __gm__ npu::tile_fwk::DrcoRootFuncData* rootFuncData, uint32_t opIdx)
+{
+#if defined(__DAV_920R1__) && DRCO_TCM_ENABLE
+    if (DrcoRootFuncInTcm(rootFuncData)) {
+        return DrcoAtomicResolveDependOnceHscb<T, SENTINEL, DEC>(
+            reinterpret_cast<T*>(&DrcoGetCurrentRootFuncPredCountTcm(rootFuncData)[opIdx]));
+    }
+#endif
+    __gm__ int32_t* predCount = DrcoGetCurrentRootFuncPredCount(
+        controlFlowCacheBase, metadataBase, static_cast<uint32_t>(rootFuncData->funcDynamicDataOffset));
+    return DrcoAtomicResolveDependOnce<T, SENTINEL, DEC>(reinterpret_cast<__gm__ T*>(&predCount[opIdx]));
+}
+
+// 已解出 predCountTcm / predCount 指针时的解依赖：同样按 TCM 命中与否选择原子。
+template <typename T, T SENTINEL, T DEC>
+INLINE T DrcoResolveDependOnceAuto(int32_t* predCountTcm, __gm__ int32_t* predCount, uint32_t opIdx)
+{
+    (void)predCountTcm;
+#if defined(__DAV_920R1__) && DRCO_TCM_ENABLE
+    if (predCountTcm != nullptr) {
+        return DrcoAtomicResolveDependOnceHscb<T, SENTINEL, DEC>(reinterpret_cast<T*>(&predCountTcm[opIdx]));
+    }
+#endif
+    return DrcoAtomicResolveDependOnce<T, SENTINEL, DEC>(reinterpret_cast<__gm__ T*>(&predCount[opIdx]));
+}
+
 // ==================== LocalReadyMatrix 原语：push 逐槽 u32 CAS 写 / pop 整字 u64 exch 读清 ====================
 
 // 类型内本地编号：blockIdx < nrValidAic（AIC 核）为 blockIdx，否则（AIV 核）为 blockIdx - nrValidAic。
@@ -643,9 +684,8 @@ INLINE uint32_t DrcoLocalReadyMatrixPushBatch(DrcoEntryState* state,
     uint32_t colNum = matrix->colNum;
     uint32_t rowCnt = matrix->validCoreNum;
     TraceEvent(state, succTaskIdList[0], EVENT_ROWCURSOR());
-    __gm__ uint32_t* rowCursor = &rootFuncList->readyMatrixPushCol[queueType];
     // succTaskIdListSize <=6 不会溢出；即便回绕，% coreCount 仍给合法核
-    uint32_t base = DrcoAtomicAddToU32(rowCursor, succTaskIdListSize) % rowCnt;
+    uint32_t base = DrcoAtomicAddToU32(&rootFuncList->readyMatrixPushCol[queueType], succTaskIdListSize) % rowCnt;
     // 起始深度列 = 推送核身份散列；该槽被占则沿深度环换下一列重试
     uint32_t matrixColStart = typedBlockIdx % colNum;
     uint32_t pushed = 0;
@@ -1196,10 +1236,8 @@ INLINE void DrcoResolveStitchNodeTasks(DrcoEntryState* state, __gm__ npu::tile_f
         uint32_t succFuncId = npu::tile_fwk::FuncID(succTaskId);
         uint32_t succOpIdx = npu::tile_fwk::TaskID(succTaskId);
         __gm__ npu::tile_fwk::DrcoRootFuncData* succRootFuncData = DrcoGetCurrentRootFuncData(state, succFuncId);
-        uint64_t funcDynamicDataOffset = succRootFuncData->funcDynamicDataOffset;
-        __gm__ int32_t* succPredCount = DrcoGetCurrentRootFuncPredCount(controlFlowCacheBase, metadataBase,
-                                                                        static_cast<uint32_t>(funcDynamicDataOffset));
-        int32_t old = DrcoAtomicResolveDependOnce<int32_t, 1, -1>(&succPredCount[succOpIdx]);
+        int32_t old = DrcoResolveDependOnceRootFunc<int32_t, 1, -1>(controlFlowCacheBase, metadataBase,
+                                                                    succRootFuncData, succOpIdx);
         if (old == 1) {
             DrcoResolveDependOnce(state, rootFuncList, succTaskId, hubStack, hubStackTop, succTaskIdListCoreList,
                                   succTaskIdListSizeCoreList);
@@ -1268,13 +1306,13 @@ INLINE bool DrcoEncodedSuccIsSkippableHub(__gm__ uint64_t* skippableHub, uint32_
 // 单条边解依赖：只递减它自己的 predCount，减到 0 即最后一条边，fire。pair 拆半路径与
 // 非 pair 路径共用。
 INLINE void DrcoResolveOneEncodedSucc(DrcoEntryState* state, __gm__ npu::tile_fwk::DrcoRootFuncList* rootFuncList,
-                                      uint32_t funcIdx, __gm__ int32_t* predCount, uint32_t succEncoded,
-                                      uint32_t hubStack[], int32_t& hubStackTop,
-                                      uint32_t succTaskIdListCoreList[][BATCH_PUSH_BUF_SIZE],
+                                      uint32_t funcIdx, __gm__ int32_t* predCount,
+                                      [[maybe_unused]] int32_t* predCountTcm, uint32_t succEncoded, uint32_t hubStack[],
+                                      int32_t& hubStackTop, uint32_t succTaskIdListCoreList[][BATCH_PUSH_BUF_SIZE],
                                       uint32_t succTaskIdListSizeCoreList[])
 {
     const uint32_t opIdx = succEncoded & TASKID_TASK_MASK;
-    const int32_t old = DrcoAtomicResolveDependOnce<int32_t, 1, -1>(&predCount[opIdx]);
+    int32_t old = DrcoResolveDependOnceAuto<int32_t, 1, -1>(predCountTcm, predCount, opIdx);
     if (old == 1) {
         DrcoFireEncodedSucc(state, rootFuncList, funcIdx, succEncoded, hubStack, hubStackTop, succTaskIdListCoreList,
                             succTaskIdListSizeCoreList);
@@ -1284,7 +1322,8 @@ INLINE void DrcoResolveOneEncodedSucc(DrcoEntryState* state, __gm__ npu::tile_fw
 // 解一对 pair 编码后继：正常走一次 u64 pair 原子；任一半是 skippable HUB 时退化为逐条 i32，
 // 避免把 skippable HUB 的 predCount 也减掉。
 INLINE void DrcoResolveEncodedSuccPair(DrcoEntryState* state, __gm__ npu::tile_fwk::DrcoRootFuncList* rootFuncList,
-                                       uint32_t funcIdx, __gm__ int32_t* predCount, __gm__ uint64_t* skippableHub,
+                                       uint32_t funcIdx, __gm__ int32_t* predCount,
+                                       [[maybe_unused]] int32_t* predCountTcm, __gm__ uint64_t* skippableHub,
                                        uint32_t succEncoded, uint32_t nextEncoded, uint32_t hubStack[],
                                        int32_t& hubStackTop, uint32_t succTaskIdListCoreList[][BATCH_PUSH_BUF_SIZE],
                                        uint32_t succTaskIdListSizeCoreList[])
@@ -1293,19 +1332,18 @@ INLINE void DrcoResolveEncodedSuccPair(DrcoEntryState* state, __gm__ npu::tile_f
     const bool nextSkippable = DrcoEncodedSuccIsSkippableHub(skippableHub, nextEncoded);
     if (firstSkippable || nextSkippable) {
         if (!firstSkippable) {
-            DrcoResolveOneEncodedSucc(state, rootFuncList, funcIdx, predCount, succEncoded, hubStack, hubStackTop,
-                                      succTaskIdListCoreList, succTaskIdListSizeCoreList);
+            DrcoResolveOneEncodedSucc(state, rootFuncList, funcIdx, predCount, predCountTcm, succEncoded, hubStack,
+                                      hubStackTop, succTaskIdListCoreList, succTaskIdListSizeCoreList);
         }
         if (!nextSkippable) {
-            DrcoResolveOneEncodedSucc(state, rootFuncList, funcIdx, predCount, nextEncoded, hubStack, hubStackTop,
-                                      succTaskIdListCoreList, succTaskIdListSizeCoreList);
+            DrcoResolveOneEncodedSucc(state, rootFuncList, funcIdx, predCount, predCountTcm, nextEncoded, hubStack,
+                                      hubStackTop, succTaskIdListCoreList, succTaskIdListSizeCoreList);
         }
         return;
     }
     const uint32_t succOpIdx = succEncoded & TASKID_TASK_MASK;
-    __gm__ uint64_t* slot = reinterpret_cast<__gm__ uint64_t*>(&predCount[succOpIdx]);
-    const uint64_t old = DrcoAtomicResolveDependOnce<uint64_t, npu::tile_fwk::DRCO_SUCC_PAIR_BOTH_ONE,
-                                                     npu::tile_fwk::DRCO_SUCC_PAIR_DEC>(slot);
+    uint64_t old = DrcoResolveDependOnceAuto<uint64_t, npu::tile_fwk::DRCO_SUCC_PAIR_BOTH_ONE,
+                                             npu::tile_fwk::DRCO_SUCC_PAIR_DEC>(predCountTcm, predCount, succOpIdx);
     if (static_cast<uint32_t>(old) == 1u) {
         DrcoFireEncodedSucc(state, rootFuncList, funcIdx, succEncoded, hubStack, hubStackTop, succTaskIdListCoreList,
                             succTaskIdListSizeCoreList);
@@ -1328,16 +1366,29 @@ INLINE static void DrcoResolveEncodedSuccList(DrcoEntryState* state,
                                               uint32_t succTaskIdListSizeCoreList[])
 {
     __gm__ npu::tile_fwk::DrcoRootFuncData* rootFuncData = DrcoGetCurrentRootFuncData(state, funcIdx);
-    __gm__ int32_t* predCount = DrcoGetCurrentRootFuncPredCount(
-        state->controlFlowCacheBase, state->metadataBase, static_cast<uint32_t>(rootFuncData->funcDynamicDataOffset));
+    // TCM 命中时 predCountTcm 只是 HSCB 地址句柄（禁止解引用）；否则 predCount 走 GM 双基址解码。
+    int32_t* predCountTcm = nullptr;
+    __gm__ int32_t* predCount = nullptr;
+#if defined(__DAV_920R1__) && DRCO_TCM_ENABLE
+    if (DrcoRootFuncInTcm(rootFuncData)) {
+        predCountTcm = DrcoGetCurrentRootFuncPredCountTcm(rootFuncData);
+    } else {
+        predCount = DrcoGetCurrentRootFuncPredCount(state->controlFlowCacheBase, state->metadataBase,
+                                                    static_cast<uint32_t>(rootFuncData->funcDynamicDataOffset));
+    }
+#else
+    predCount = DrcoGetCurrentRootFuncPredCount(state->controlFlowCacheBase, state->metadataBase,
+                                                static_cast<uint32_t>(rootFuncData->funcDynamicDataOffset));
+#endif
     bool memReuseStitched = DrcoResolveDependMemoryReuseStitched(rootFuncData->funcInfoAndStaticDataOffset);
     __gm__ uint64_t* skippableHub = DrcoGetSkippableHub(state, rootFuncData);
     for (uint32_t i = begin; i < end;) {
         uint32_t succEncoded = succEncodedList[i];
         if ((succEncoded & npu::tile_fwk::DRCO_SUCC_PAIR_BIT) != 0) {
             uint32_t nextEncoded = succEncodedList[i + 1];
-            DrcoResolveEncodedSuccPair(state, rootFuncList, funcIdx, predCount, skippableHub, succEncoded, nextEncoded,
-                                       hubStack, hubStackTop, succTaskIdListCoreList, succTaskIdListSizeCoreList);
+            DrcoResolveEncodedSuccPair(state, rootFuncList, funcIdx, predCount, predCountTcm, skippableHub, succEncoded,
+                                       nextEncoded, hubStack, hubStackTop, succTaskIdListCoreList,
+                                       succTaskIdListSizeCoreList);
             i += 2;
         } else {
             if (DrcoResolveDependDummyEnding(succEncoded) && !memReuseStitched) {
@@ -1346,8 +1397,8 @@ INLINE static void DrcoResolveEncodedSuccList(DrcoEntryState* state,
             } else if (DrcoEncodedSuccIsSkippableHub(skippableHub, succEncoded)) {
                 // skippable HUB：后继全 dummy 且 stitch 链为空，跳过 predCount 原子减/fire
             } else {
-                DrcoResolveOneEncodedSucc(state, rootFuncList, funcIdx, predCount, succEncoded, hubStack, hubStackTop,
-                                          succTaskIdListCoreList, succTaskIdListSizeCoreList);
+                DrcoResolveOneEncodedSucc(state, rootFuncList, funcIdx, predCount, predCountTcm, succEncoded, hubStack,
+                                          hubStackTop, succTaskIdListCoreList, succTaskIdListSizeCoreList);
             }
             i += 1;
         }
@@ -1459,7 +1510,8 @@ INLINE static bool DrcoStaticSuccNodeMatrixTryPush(DrcoEntryState* state, __gm__
 // readyMatrixPushCol 原子占位后域内绕接——与矩阵 push 共用同一串行序列，直通项固定落在这些行上，
 // 两通道行账统一、互不踩行。起点/行域写回 succStarts[]/succRanges[]；供 DrcoResolveStaticSuccNodes
 // 在函数开头一次性取用，避免循环内反复扫描 nodeSize
-INLINE static void DrcoStaticSuccNodeClaimRows(__gm__ npu::tile_fwk::DrcoRootFuncList* rootFuncList,
+INLINE static void DrcoStaticSuccNodeClaimRows(DrcoEntryState* state,
+                                               __gm__ npu::tile_fwk::DrcoRootFuncList* rootFuncList,
                                                __gm__ npu::tile_fwk::DevAscendFunctionStaticSuccNode* nodes,
                                                uint16_t staticSuccNodeSize, uint32_t aicCoreNum,
                                                uint32_t succStarts[npu::tile_fwk::DRCO_QUEUE_MAX],
@@ -1499,10 +1551,8 @@ INLINE void DrcoStitchNodeTasksResolveCore(DrcoEntryState* state, __gm__ npu::ti
         uint32_t succFuncId = npu::tile_fwk::FuncID(succTaskId);
         uint32_t succOpIdx = npu::tile_fwk::TaskID(succTaskId);
         __gm__ npu::tile_fwk::DrcoRootFuncData* succRootFuncData = DrcoGetCurrentRootFuncData(state, succFuncId);
-        uint64_t funcDynamicDataOffset = succRootFuncData->funcDynamicDataOffset;
-        __gm__ int32_t* succPredCount = DrcoGetCurrentRootFuncPredCount(controlFlowCacheBase, metadataBase,
-                                                                        static_cast<uint32_t>(funcDynamicDataOffset));
-        int32_t old = DrcoAtomicResolveDependOnce<int32_t, 1, -1>(&succPredCount[succOpIdx]);
+        int32_t old = DrcoResolveDependOnceRootFunc<int32_t, 1, -1>(controlFlowCacheBase, metadataBase,
+                                                                    succRootFuncData, succOpIdx);
         if (old == 1) {
             DrcoResolveDependOnceCore(state, rootFuncList, succTaskId, succTaskIdListCoreList,
                                       succTaskIdListSizeCoreList);
@@ -1572,7 +1622,7 @@ INLINE static void DrcoResolveStaticSuccNodes(
     uint32_t succNodeStarts[npu::tile_fwk::DRCO_QUEUE_MAX] = {0};
     uint32_t succNodeRanges[npu::tile_fwk::DRCO_QUEUE_MAX] = {0};
     // 函数开头一次性算好各类型散射行起点（1 节点 1 行），避免循环内反复扫描 nodeSize
-    DrcoStaticSuccNodeClaimRows(rootFuncList, nodes, staticSuccNodeSize, state->ctx.aicCoreNum, succNodeStarts,
+    DrcoStaticSuccNodeClaimRows(state, rootFuncList, nodes, staticSuccNodeSize, state->ctx.aicCoreNum, succNodeStarts,
                                 succNodeRanges);
     for (uint32_t n = 0; n < staticSuccNodeSize; n++) {
         if (nodes[n].coreType == static_cast<uint32_t>(npu::tile_fwk::CoreType::HUB)) {
@@ -2303,8 +2353,15 @@ INLINE bool DrcoPerCoreTaskSkipResolve(uint32_t taskId)
 // 哨兵（倒计时值域外，见 aikernel_data.h）决定
 INLINE bool DrcoMiddleQueueGateOpen(DrcoEntryState* state, uint32_t s)
 {
-    return DrcoGmLoad(DrcoTaskPredCountAddr(state, state->mq->middleQueueHeadId[s])) ==
-           npu::tile_fwk::DRCO_MIDDLE_QUEUE_GATE_OPEN;
+    const uint32_t headTaskId = state->mq->middleQueueHeadId[s];
+#if defined(__DAV_920R1__) && DRCO_TCM_ENABLE
+    // TCM：PA 不可解引用，也不可走 DrcoGmLoad（其内部 dcci 对 PA 非法），只能走 HSCB 读写。
+    if (DrcoRootFuncInTcm(DrcoGetCurrentRootFuncData(state, npu::tile_fwk::FuncID(headTaskId)))) {
+        return static_cast<int32_t>(DrcoLoadHscbU32(reinterpret_cast<uint64_t>(
+                   DrcoTaskPredCountAddrTcm(state, headTaskId)))) == npu::tile_fwk::DRCO_MIDDLE_QUEUE_GATE_OPEN;
+    }
+#endif
+    return DrcoGmLoad(DrcoTaskPredCountAddr(state, headTaskId)) == npu::tile_fwk::DRCO_MIDDLE_QUEUE_GATE_OPEN;
 }
 
 // middleQueue 消费
@@ -2487,7 +2544,11 @@ INLINE bool DrcoPerCoreForceFetchConsume(DrcoEntryState* state, __gm__ npu::tile
     if (DrcoPerCoreTryFetchConsume(state, rootFuncList, perCoreQueue)) {
         return true;
     }
+#if defined(__DAV_920R1__)
+    return false;
+#else
     return DrcoPerCoreWaitFetchConsume(state, rootFuncList, perCoreQueue, DRCO_PERCORE_FORCE_FETCH_TIMEOUT_CYC);
+#endif
 }
 #endif // DRCO_PERCORE_EAGER_CONSUME
 
@@ -3187,6 +3248,7 @@ INLINE void KernelEntryDrco(int64_t ffts_addr, int64_t inputs, int64_t outputs, 
         state.controlFlowCacheBase = rootFuncList->controlFlowCacheBase;
         state.metadataBase = rootFuncList->metadataBase;
         state.programBase = rootFuncList->programBase;
+        DrcoTcmEntryInit(&state, deviceTask, devTaskIdx, (DeviceArgs*)cfgdata);
         DrcoMiddleQueueInit(&state, rootFuncList);
         // finishFlag 暂存复位：flag 跨 devTask 重置（构建期 placement new + precount），
         // 暂存须同步复位，详见 DrcoEntryState::percoreFinishFlagCached

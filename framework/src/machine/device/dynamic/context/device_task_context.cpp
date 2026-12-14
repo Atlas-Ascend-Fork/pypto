@@ -14,6 +14,7 @@
  */
 
 #include "machine/device/dynamic/context/device_task_context.h"
+#include "machine/utils/dynamic/dev_encode_program.h"
 #include "machine/device/dynamic/eslmodel_aicore_hal.h"
 #include "machine/device/dump/dump_device_memory.h"
 #ifndef __DEVICE__
@@ -74,6 +75,28 @@ inline void FillOneDynFuncData(DynFuncData* dyndata, DevAscendFunctionDupped& du
     dupFunc.SetFuncData(dyndata);
 }
 } // namespace
+
+uint64_t DrcoTcmFuncBytes(uint64_t opSize) { return (opSize * sizeof(int32_t) + 63ULL) & ~63ULL; }
+
+bool ComputeDrcoTcmUsable(ArchInfo arch, DevAscendFunctionDupped* stitchedList, uint32_t funcCount, uint64_t capacity)
+{
+#if DRCO_TCM_ENABLE
+    if (arch != ArchInfo::DAV_9201) {
+        return false;
+    }
+    uint64_t total = 0;
+    for (uint32_t f = 0; f < funcCount; ++f) {
+        total += DrcoTcmFuncBytes(stitchedList[f].GetOperationSize());
+    }
+    return total <= capacity;
+#else
+    (void)arch;
+    (void)stitchedList;
+    (void)funcCount;
+    (void)capacity;
+    return false;
+#endif
+}
 
 void DeviceTaskContext::InitAllocator(DevAscendProgram* devProg, DeviceWorkspaceAllocator& workspace,
                                       npu::tile_fwk::DevStartArgsBase* startArgs)
@@ -333,9 +356,19 @@ int DeviceTaskContext::BuildDynFuncData(DynDeviceTask* dyntask, uint32_t taskId,
         dyndata++;
     }
     if (enableAicoreResolve_) {
+        // TCM predCount 布局在构建期一次算好：可用性(arch 门 + 容量) -> 起始 offset（不可用用哨兵 DRCO_TCM_PA_INVALID
+        // 表示）； per-func PA = TCM 基址 + 64B 对齐前缀和，哨兵表示该 func 不启用 TCM（PA 写 0 走 GM）。
+        uint64_t predTcmOffset = ComputeDrcoTcmUsable(devProg_->devArgs.archInfo, stitchedList,
+                                                      static_cast<uint32_t>(stitchedSize),
+                                                      npu::tile_fwk::DRCO_TCM_CAPACITY) ?
+                                     0ULL :
+                                     DRCO_TCM_PA_INVALID;
         for (size_t funcIdx = 0; funcIdx < stitchedSize; ++funcIdx) {
             BuildDrcoRootFuncData(&funcHeader->At(funcIdx), &funcHeader->GetDrcoRootFuncData(funcIdx),
-                                  stitchedList[funcIdx]);
+                                  stitchedList[funcIdx], predTcmOffset);
+            if (predTcmOffset != DRCO_TCM_PA_INVALID) {
+                predTcmOffset += DrcoTcmFuncBytes(stitchedList[funcIdx].GetOperationSize());
+            }
         }
     }
     dynFuncDataSize += headerSize * sizeof(int64_t);

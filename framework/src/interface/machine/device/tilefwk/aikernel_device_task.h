@@ -30,6 +30,9 @@ constexpr uint64_t DRCO_ROOT_FUNC_MEMORY_REUSE_STITCHED_BIT = ((uint64_t)1) << (
  * (device stitch, or a no-arena launch after the embedded table is refreshed). */
 constexpr uint32_t kIoAddressArenaOffsetInvalid = 0xFFFFFFFFu;
 
+// TCM(HSCB) predCount 总开关：host 与 AICore 共用（1 = 启用；0 = 关闭，DrcoRootFuncData 不再携带 TCM 字段）。
+#define DRCO_TCM_ENABLE 0
+
 struct DrcoRootFuncData {
     // funcDynamicDataOffset 打包一个 u64（偏移本身平移不变）：
     /*
@@ -56,6 +59,12 @@ struct DrcoRootFuncData {
         集合 bit i = op i 的 raw 后继全为 dummyEnding、stitch 链为空（设备只在 HUB 后继上查询）
     */
     uint64_t skippableHubRef;
+#if DRCO_TCM_ENABLE
+    // TCM（HSCB）predCount 物理地址：0 = 回退 GM 双基址解码；非 0 = AICore 经 HSCB 原子指令直接访问。
+    // 由 host 在 device task 构建期按 predCountOpSize 算好布局写入（容量不足则写 0 回退 GM）。
+    uint64_t predCountTcmPaToAicore;
+    uint32_t predCountOpSize;
+#endif
 };
 
 struct DynFuncData {
@@ -211,6 +220,10 @@ struct DrcoDevTaskFinishFlagList {
 
 // 动态 leaf 分片计数：每 coreType 一组分片（各占独立 cacheline）
 constexpr uint32_t DRCO_COUNT_SHARD_NUM = 2;
+
+// 9201 TCM(HSCB) predCount 区物理基址/容量：host 构建期据此算每 func PA，设备 InitDrcoEntry 同名使用。
+constexpr uint64_t DRCO_TCM_BASE_PA = 0x10C000000ULL;
+constexpr uint64_t DRCO_TCM_CAPACITY = 1ULL << 20; // 1MB
 
 // leaf task 完成计数表：承接原 DrcoGlobalReadyQueue 的 staticExecCount/size 计数职责，
 // 内嵌 DrcoRootFuncList（不再独立分配）；每 coreType 一项、独占 cacheline。

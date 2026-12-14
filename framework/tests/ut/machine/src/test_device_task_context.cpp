@@ -1455,3 +1455,38 @@ TEST_F(TestDeviceTaskContext, DumpDepend_CoversStitchExprIncastOutcastLogging)
     DeviceTaskContext::DumpDepend(dyntask.get(), &devProg, &startArgs, "ut_sections");
     SUCCEED();
 }
+
+TEST_F(TestDeviceTaskContext, DrcoTcm_ComputeUsable)
+{
+    // 单 func 段 64B 对齐：10*4=40->64, 16*4=64, 100*4=400->448
+    EXPECT_EQ(DrcoTcmFuncBytes(10), 64ULL);
+    EXPECT_EQ(DrcoTcmFuncBytes(16), 64ULL);
+    EXPECT_EQ(DrcoTcmFuncBytes(100), 448ULL);
+
+    // 3 个 mock func，opSize = {16, 100, 1} -> 64 + 448 + 64 = 576B
+    DevAscendFunctionDuppedData duppedData[3]{};
+    const size_t opCounts[3] = {16, 100, 1};
+    DevAscendFunctionDupped funcs[3];
+    for (size_t i = 0; i < 3; ++i) {
+        duppedData[i].operationList_.size = opCounts[i];
+        WsAllocation tiny;
+        tiny.ptr = reinterpret_cast<uint64_t>(&duppedData[i]);
+        funcs[i] = DevAscendFunctionDupped(tiny);
+    }
+
+#if DRCO_TCM_ENABLE
+    // arch 门：非 9201 -> 不可用
+    EXPECT_FALSE(ComputeDrcoTcmUsable(ArchInfo::DAV_3510, funcs, 3, DRCO_TCM_CAPACITY));
+    // 9201 + 容量内 / 恰好够（576）-> 可用
+    EXPECT_TRUE(ComputeDrcoTcmUsable(ArchInfo::DAV_9201, funcs, 3, DRCO_TCM_CAPACITY));
+    EXPECT_TRUE(ComputeDrcoTcmUsable(ArchInfo::DAV_9201, funcs, 3, 576));
+    // 9201 + 容量不足（576 > 64）-> 不可用
+    EXPECT_FALSE(ComputeDrcoTcmUsable(ArchInfo::DAV_9201, funcs, 3, 64));
+#else
+    // TCM 关闭：任何 arch / 容量一律不可用（走 GM）
+    EXPECT_FALSE(ComputeDrcoTcmUsable(ArchInfo::DAV_3510, funcs, 3, DRCO_TCM_CAPACITY));
+    EXPECT_FALSE(ComputeDrcoTcmUsable(ArchInfo::DAV_9201, funcs, 3, DRCO_TCM_CAPACITY));
+    EXPECT_FALSE(ComputeDrcoTcmUsable(ArchInfo::DAV_9201, funcs, 3, 576));
+    EXPECT_FALSE(ComputeDrcoTcmUsable(ArchInfo::DAV_9201, funcs, 3, 64));
+#endif
+}
