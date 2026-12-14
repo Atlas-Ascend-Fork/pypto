@@ -11,15 +11,6 @@
 <!-- npu="910b" id3 -->
 - Atlas A2 products: Supported
 <!-- end id3 -->
-<!-- npu="9030" id12 -->
-- Kirin 9030 processors: Supported
-<!-- end id12 -->
-<!-- npu="x90" id13 -->
-- Kirin X90 processors: Supported
-<!-- end id13 -->
-<!-- npu="9050" id21 -->
-- Kirin 9050 processors: Supported
-<!-- end id21 -->
 
 ## Description
 
@@ -42,8 +33,8 @@ cast(input: Tensor, dtype: DataType, mode: CastMode = CastMode.CAST_NONE,
 
 | Parameter    | Input/Output| Description                                                                |
 |------------|-----------|----------------------------------------------------------------------|
-| input      | Input     | Source operand.<br>Supported type: Tensor.<br>A tensor supports the following data types: DT_FP32, DT_FP16, DT_BF16, DT_INT8, DT_UINT8, DT_INT16, DT_INT32, DT_INT64, DT_INT4, DT_FP8E4M3, DT_FP8E5M2, DT_HF8, DT_FP4_E2M1, and DT_FP4_E1M2. <!-- npu="x90,9030,9050" id19 -->Kirin supports the following data types: DT_FP32, DT_FP16, DT_INT32, DT_INT16, DT_UINT8, and DT_INT8.<!-- end id19 --><br>Empty tensors are not supported. The shape supports only 1 to 4 dimensions. The shape size must not exceed 2147483647 (INT32_MAX).|
-| dtype      | Input     | Data type after precision conversion.<br>The supported data types are DT_FP32, DT_FP16, DT_BF16, DT_INT8, DT_UINT8, DT_INT16, DT_INT32, DT_INT64, DT_INT4, DT_FP8E4M3, DT_FP8E5M2, DT_HF8, DT_FP4_E2M1, and DT_FP4_E1M2. <!-- npu="x90,9030,9050" id20 -->Kirin supports the following data types: DT_FP16, DT_INT32, DT_INT16, DT_FP32, DT_INT8, and DT_UINT8.<!-- end id20 --> |
+| input      | Input     | Source operand.<br>Supported type: Tensor.<br>A tensor supports the following data types: DT_FP32, DT_FP16, DT_BF16, DT_INT8, DT_UINT8, DT_INT16, DT_INT32, DT_INT64, DT_INT4, DT_FP8E4M3, DT_FP8E5M2, DT_HF8, DT_FP4_E2M1, and DT_FP4_E1M2. <br>Empty tensors are not supported. The shape supports only 1 to 4 dimensions. The shape size must not exceed 2147483647 (INT32_MAX).|
+| dtype      | Input     | Data type after precision conversion.<br>The supported data types are DT_FP32, DT_FP16, DT_BF16, DT_INT8, DT_UINT8, DT_INT16, DT_INT32, DT_INT64, DT_INT4, DT_FP8E4M3, DT_FP8E5M2, DT_HF8, DT_FP4_E2M1, and DT_FP4_E1M2.  |
 | CastMode   | Input     | Source operand enumeration type, which is used to control the precision conversion mode. For details, see [CastMode](../datatype/CastMode.md).<br>The default value is CAST_NONE. The framework automatically converts between common types, aligned with torch. For details, see the "Constraints" section.|
 | SaturationMode    | Input     | Saturation mode enumeration type, which is used to control the overflow processing mode during conversion from floating-point numbers to integers. For details, see [SaturationMode](../datatype/SaturationMode.md).<br>The default value is OFF (truncation mode). When it is set to ON, values exceeding the target type range will be truncated to the maximum or minimum value (saturated truncation). For details, see the "Constraints" section.|
 
@@ -146,28 +137,6 @@ The Ascend 950PR&950DT products use a different CastMode system. The internal im
 | DT_FP4_E1M2 | DT_BF16 | Rounding modes are not supported.| - | - |
 <!-- end id5 -->
 
-<!-- npu="x90,9030,9050" id14 -->
-### Supported Conversions for Kirin 9030/Kirin X90/Kirin 9050 Processors
-
-Kirin 9030/Kirin X90/Kirin 9050 processors use a different CastMode system. The internal implementation is based on template parameters such as `RoundRType`/`RoundAType`/`RoundFType`/`RoundCType`/`RoundZType`/`RoundOType`, while the user-facing API still uses the unified CastMode enum.
-
-| Source Type| Target Type| Supported CastMode| Default CastMode| Remarks|
-|--------|----------|----------------|--------------|----------|
-| DT_FP32 | DT_FP16 | RINT, ROUND, FLOOR, CEIL, TRUNC, ODD | CAST_RINT | - |
-| DT_FP32 | DT_INT32 | RINT, ROUND, FLOOR, CEIL, TRUNC | CAST_TRUNC | - |
-| DT_FP32 | DT_INT16 | RINT, ROUND, FLOOR, CEIL, TRUNC | CAST_TRUNC | Edge cases such as inf/-inf are supported.|
-| DT_FP16 | DT_FP32 | Rounding modes are not supported.| - | Type extension (PART_EVEN).|
-| DT_FP16 | DT_INT32 | RINT, ROUND, FLOOR, CEIL, TRUNC | CAST_TRUNC | ROUND_PART mode.|
-| DT_FP16 | DT_INT16 | RINT, ROUND, FLOOR, CEIL, TRUNC | CAST_TRUNC | Edge cases such as inf/-inf are supported (ROUND_SAT mode).|
-| DT_FP16 | DT_INT8 | RINT, ROUND, FLOOR, CEIL, TRUNC | CAST_TRUNC | Edge cases such as inf/-inf are supported (ROUND_SAT_PART mode).|
-| DT_FP16 | DT_UINT8 | RINT, ROUND, FLOOR, CEIL, TRUNC | CAST_TRUNC | ROUND_SAT_PART mode.|
-| DT_INT32 | DT_FP32 | RINT, ROUND, FLOOR, CEIL, TRUNC | CAST_RINT | ROUND mode.|
-| DT_INT16 | DT_FP32 | Rounding modes are not supported.| - | Type extension.|
-| DT_INT16 | DT_FP16 | RINT, ROUND, FLOOR, CEIL, TRUNC | CAST_RINT | ROUND mode.|
-| DT_UINT8 | DT_FP16 | Rounding modes are not supported.| - | Type extension.|
-| DT_INT8 | DT_FP16 | Rounding modes are not supported.| - | Type extension.|
-<!-- end id14 -->
-
 ### Setting the Saturation Mode
 
 The saturation mode (SaturationMode) controls how overflow is handled during floating-point to integer conversion:
@@ -195,15 +164,6 @@ For scenarios such as quantization, set **`satmode=SaturationMode.ON`** to avoid
     <!-- npu="910b" id8 -->
     - Atlas A2 products: Not supported
     <!-- end id8 -->
-    <!-- npu="9030" id15 -->
-    - Kirin 9030 processors: Not supported
-    <!-- end id15 -->
-    <!-- npu="x90" id16 -->
-    - Kirin X90 processors: Not supported
-    <!-- end id16 -->
-    <!-- npu="9050" id22 -->
-    - Kirin 9050 processors: Not supported
-    <!-- end id22 -->
     - The logic 4-bit type is used, which is consistent with that of scaled_mm. The input parameter annotation and cast target type use the enumeration without the X2 suffix.
     - The logical shape remains unchanged before and after conversion. Two FP4 elements are stored per byte, and the length of the logical last axis must be an even number.
     - When interacting with Torch, torch.uint8 is used to carry the packed data, and the storage shape is [m, n/2]. After the parameter is annotated as `pypto.Tensor([], pypto.DT_FP4_E1M2)` or `pypto.Tensor([], pypto.DT_FP4_E2M1)`, the logical shape seen in the kernel is [m, n].
@@ -219,15 +179,6 @@ For scenarios such as quantization, set **`satmode=SaturationMode.ON`** to avoid
     <!-- npu="910b" id11 -->
     - Atlas A2 products: Not supported
     <!-- end id11 -->
-    <!-- npu="9030" id17 -->
-    - Kirin 9030 processors: Not supported
-    <!-- end id17 -->
-    <!-- npu="x90" id18 -->
-    - Kirin X90 processors: Not supported
-    <!-- end id18 -->
-    <!-- npu="9050" id23 -->
-    - Kirin 9050 processors: Not supported
-    <!-- end id23 -->
     - The CAST_ROUND rounding mode (ROUND_A of the hardware) must be used.
     - If another CastMode is specified, the implementation automatically falls back to CAST_ROUND.
 

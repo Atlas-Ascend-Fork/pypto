@@ -11,15 +11,6 @@
 <!-- npu="910b" id3 -->
 - Atlas A2 products: Supported
 <!-- end id3 -->
-<!-- npu="9030" id24 -->
-- Kirin 9030 processors: Supported
-<!-- end id24 -->
-<!-- npu="x90" id25 -->
-- Kirin X90 processors: Supported
-<!-- end id25 -->
-<!-- npu="9050" id26 -->
-- Kirin 9050 processors: Supported
-<!-- end id26 -->
 
 ## Description
 
@@ -74,15 +65,6 @@ None
    <!-- npu="910b" id103 -->
    - Atlas A2 products: vec_nbuffer_setting, cube_l1_reuse_setting and cube_nbuffer_setting are supported. sg_set_scope supports the scope configuration of pure Vector or Cube, but does not support the scope configuration in the hybrid CV scenario. sg_set_ooo_scope, ooo_sched_mode and sg_set_tunevf_mode are not supported (because CV Mix graph merging is not supported).
    <!-- end id103 -->
-   <!-- npu="9030" id104 -->
-   - Kirin 9030 processors: sg_set_ooo_scope, ooo_sched_mode, and sg_set_tunevf_mode are supported. vec_nbuffer_setting, cube_l1_reuse_setting, cube_nbuffer_setting, and sg_set_scope are not supported (Kirin processors do not support graph sharding).
-   <!-- end id104 -->
-   <!-- npu="x90" id105 -->
-   - Kirin X90 processors: sg_set_ooo_scope, ooo_sched_mode, and sg_set_tunevf_mode are supported. vec_nbuffer_setting, cube_l1_reuse_setting, cube_nbuffer_setting, and sg_set_scope are not supported (Kirin processors do not support graph sharding).
-   <!-- end id105 -->
-   <!-- npu="9050" id106 -->
-   - Kirin 9050 processors: sg_set_ooo_scope, ooo_sched_mode, and sg_set_tunevf_mode are supported. vec_nbuffer_setting, cube_l1_reuse_setting, cube_nbuffer_setting, and sg_set_scope are not supported (Kirin processors do not support graph sharding).
-   <!-- end id106 -->
 
 ## Examples
 

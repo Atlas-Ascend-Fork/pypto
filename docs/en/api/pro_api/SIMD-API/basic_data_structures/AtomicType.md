@@ -25,4 +25,4 @@ PYPTO_DECLARE_ENUM(AtomicType,
 )
 ```
 
-For details about the supported data types and usage restrictions, see [pypto_pro.language.store](../memory_data_movement/store.md#Constraints).
+For details about the supported data types and usage restrictions, see [pypto_pro.language.store](../memory_data_movement/store.md#constraints).

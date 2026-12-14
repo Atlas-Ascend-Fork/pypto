@@ -11,15 +11,6 @@
 <!-- npu="910b" id3 -->
 - Atlas A2 products: Supported
 <!-- end id3 -->
-<!-- npu="9030" id7 -->
-- Kirin 9030 processors: Not supported
-<!-- end id7 -->
-<!-- npu="x90" id8 -->
-- Kirin X90 processors: Not supported
-<!-- end id8 -->
-<!-- npu="9050" id11 -->
-- Kirin 9050 processors: Not supported
-<!-- end id11 -->
 
 ## Description
 
@@ -55,15 +46,6 @@ class PrecisionType(enum.Enum):
    <!-- npu="910b" id6 -->
    - Atlas A2 products: Not supported
    <!-- end id6 -->
-   <!-- npu="9030" id9 -->
-   - Kirin 9030 processors: Not supported
-   <!-- end id9 -->
-   <!-- npu="x90" id10 -->
-   - Kirin X90 processors: Not supported
-   <!-- end id10 -->
-   <!-- npu="9050" id12 -->
-   - Kirin 9050 processors: Not supported
-   <!-- end id12 -->
 
 ## Supported Operators
 

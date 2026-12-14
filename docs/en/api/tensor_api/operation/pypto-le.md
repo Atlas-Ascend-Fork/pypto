@@ -11,15 +11,6 @@
 <!-- npu="910b" id3 -->
 - Atlas A2 products: Supported
 <!-- end id3 -->
-<!-- npu="9030" id7 -->
-- Kirin 9030 processors: Supported
-<!-- end id7 -->
-<!-- npu="x90" id8 -->
-- Kirin X90 processors: Supported
-<!-- end id8 -->
-<!-- npu="9050" id11 -->
-- Kirin 9050 processors: Supported
-<!-- end id11 -->
 
 ## Description
 
@@ -56,15 +47,6 @@ Returns a tensor. Its shape is the same as that of the input tensor and its data
    <!-- npu="910b" id6 -->
    - Atlas A2 products: DT_FP16 and DT_FP32
    <!-- end id6 -->
-   <!-- npu="9030" id9 -->
-   - Kirin 9030 processors: DT_FP16 and DT_FP32
-   <!-- end id9 -->
-   <!-- npu="x90" id10 -->
-   - Kirin X90 processors: DT_FP16 and DT_FP32
-   <!-- end id10 -->
-   <!-- npu="9050" id12 -->
-   - Kirin 9050 processors: DT_FP16 and DT_FP32
-   <!-- end id12 -->
 4. Tensor inputs do not support the `TileOpFormat.TILEOP_NZ` format.
 5. UB space usage of the input tensor: When other is a tensor, the last dimension of both the input and other tensors is 32-byte aligned and padded, and then the second-to-last dimension is row-padded when they are copied to the UB. When other is a scalar (float or Element), only the input tensor is padded as described above, and the scalar other is not padded into a tensor. Assume that TileShape is \[a,b,c,d\], and let $A=32/sizeof(input), d_{align}=CeilAlign(d, A), k=d_{align}/A, p=\lceil8/k\rceil, and c_{pad}=c+p-1$. Then the actual UB space usage of each input tensor is $a*b*c_{pad}*d_{align}*sizeof(input)$. For the output tensor (data type: DT\_BOOL), only the last dimension is 32-byte aligned. The UB space occupied by the output tensor is $a*b*c*CeilAlign(d, 32)*sizeof(DT\_BOOL)$. In addition, after TileShape is set, a fixed temporary space irrelevant to the TileShape size is required for tiled execution. The size of the temporary space cannot exceed 12,608 bytes. To sum up, when other is a tensor, the total UB space usage must meet the following requirements:
 

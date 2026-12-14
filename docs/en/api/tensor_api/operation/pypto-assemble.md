@@ -11,15 +11,6 @@
 <!-- npu="910b" id3 -->
 - Atlas A2 products: Supported
 <!-- end id3 -->
-<!-- npu="9030" id4 -->
-- Kirin 9030 processors: Supported
-<!-- end id4 -->
-<!-- npu="x90" id5 -->
-- Kirin X90 processors: Supported
-<!-- end id5 -->
-<!-- npu="9050" id12 -->
-- Kirin 9050 processors: Supported
-<!-- end id12 -->
 
 ## Description
 
@@ -37,10 +28,10 @@ assemble(inputs: List[Tuple[Tensor, List[Union[int, SymbolicScalar]]]], out: Ten
 
 | Parameter | Input/Output| Description                                                                |
 |---------|-----------|----------------------------------------------------------------------|
-| input   | Input     | Source operand.<br>The supported data types are those supported by PyPTO. <!-- npu="x90,9030,9050" id9 -->For details about the supported data types of Kirin, see [Tensor Data Types](#constraints).<!-- end id9 --><br>Empty tensors are not supported. The shape size must not exceed 2147483647 (INT32_MAX).|
-| inputs   | Input     | Tuple list consisting of the source operands and output offsets.<br>Supported data types for each element are those supported by PyPTO. <!-- npu="x90,9030,9050" id10 -->For details about the supported data types of Kirin, see [Tensor Data Types](#constraints).<!-- end id10 --><br>Empty tensors are not supported. The shape size must not exceed 2147483647 (INT32_MAX).|
+| input   | Input     | Source operand.<br>The supported data types are those supported by PyPTO. <br>Empty tensors are not supported. The shape size must not exceed 2147483647 (INT32_MAX).|
+| inputs   | Input     | Tuple list consisting of the source operands and output offsets.<br>Supported data types for each element are those supported by PyPTO. <br>Empty tensors are not supported. The shape size must not exceed 2147483647 (INT32_MAX).|
 | offsets | Input     | Offset relative to the target output.<br>Ensure that the offsets are smaller than the shape of out.         |
-| out     | Output     | Destination operand. It must have the same number of dimensions as input.<br>The supported data types are those supported by PyPTO. <!-- npu="x90,9030,9050" id11 -->For details about the supported data types of Kirin, see [Tensor Data Types](#constraints).<!-- end id11 --><br>Empty tensors are not supported. The shape size must not exceed 2147483647 (INT32_MAX).|
+| out     | Output     | Destination operand. It must have the same number of dimensions as input.<br>The supported data types are those supported by PyPTO. <br>Empty tensors are not supported. The shape size must not exceed 2147483647 (INT32_MAX).|
 | parallel | Input     | Whether to allow parallel writeback. The default value is False. When the writeback regions do not overlap and can be processed safely in parallel, `parallel=True` must be explicitly passed.|
 
 ## Return Value
@@ -52,18 +43,6 @@ No value is returned. out is directly modified.
 1. Ensure that the valid shape of the output tensor out is correct before calling the assemble operation, as this API does not perform automatic shape inference.
 2. The input tensor input and the output tensor out must have the same number of dimensions.
 3. When multiple assemble operations have write-after-write dependencies on overlapping regions of the same output tensor, and these writeback operations are distributed across different loop iterations or different functions, `parallel=False` ensures that the write-back operations are executed serially in dependency order. The framework marks `NORMAL` on the corresponding outcast for subsequent scheduling to process as serial writes. If the writeback regions do not overlap and can be safely processed in parallel, `parallel=True` must be explicitly passed.
-<!-- npu="x90,9030,9050" id6 -->
-4. A tensor supports the following data types:
-   <!-- npu="9030" id7 -->
-   - Kirin 9030 processors: DT_FP16, DT_FP32, DT_INT32, DT_INT16, and DT_INT8
-   <!-- end id7 -->
-   <!-- npu="x90" id8 -->
-   - Kirin X90 processors: DT_FP16, DT_FP32, DT_INT32, DT_INT16, and DT_INT8
-   <!-- end id8 -->
-   <!-- npu="9050" id13 -->
-   - Kirin 9050 processors: DT_FP16, DT_FP32, DT_INT32, DT_INT16, and DT_INT8
-   <!-- end id13 -->
-<!-- end id6 -->
 
 ## Examples
 

@@ -135,14 +135,6 @@ Output shape: torch.Size([32, 32, 1, 256])
 
 Meanwhile, compilation and execution result files are generated in the $\{work\_path\}/output/output\_\*/ (* represents the timestamp).
 
-<!-- npu="x90,9030,9050" id4 -->
-**Restrictions**:
-
-The Kirin processor family products do not support direct on-device inference via pypto. The following two running modes are supported:
-- [CPU CAModel simulation](../../programming_guide/tensor/debug/debug.md#kirin9030kirinx90kirin9050)
-- [NPU inference, custom operator deployment](../../programming_guide/tensor/pytorch_integration.md)
-<!-- end id4 -->
-
 ## Viewing Compute Graphs
 
 During compilation, a PyPTO program automatically generates a graph structure composed of tensors and Operations, known as the compute graph. This compute graph goes through the PyPTO compilation optimization process, completing the compilation from the original compute graph to an executable graph, and ultimately producing executable code that can run on the Ascend hardware environment to perform actual computation tasks. You can use the PyPTO Toolkit visualization tool to view key information in the compute graph.
@@ -195,17 +187,3 @@ The swimlane diagram visually displays the actual scheduling and execution proce
     ![](../../figures/tensor/swimlane_graph.png "Swimlane diagram UI")
 
     The colored blocks in the figure above are swimlanes, showing the task execution status on each AIC/AIV. The length of a swimlane entry corresponds to the task duration, providing an intuitive view of computation intensity. You can analyze potential performance bottlenecks by observing idle gaps between adjacent swimlanes (the black areas in the figure, also known as bubbles) and swimlane entries with long durations.
-
-<!-- npu="x90,9030,9050" id1 -->
-**Restrictions**:
-- Applicable Products:
-  <!-- npu="9030" id2 -->
-  - Kirin 9030 processor products: Not supported
-  <!-- end id2 -->
-  <!-- npu="x90" id3 -->
-  - Kirin X90 processor products: Not supported
-  <!-- end id3 -->
-  <!-- npu="9050" id5 -->
-  - Kirin 9050 processor products: Not supported
-  <!-- end id5 -->
-<!-- end id1 -->

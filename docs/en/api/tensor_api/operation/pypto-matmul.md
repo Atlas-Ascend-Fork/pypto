@@ -11,15 +11,6 @@
 <!-- npu="910b" id3 -->
 - Atlas A2 products: Supported
 <!-- end id3 -->
-<!-- npu="9030" id7 -->
-- Kirin 9030 processors: Supported
-<!-- end id7 -->
-<!-- npu="x90" id8 -->
-- Kirin X90 processors: Supported
-<!-- end id8 -->
-<!-- npu="9050" id17 -->
-- Kirin 9050 processors: Supported
-<!-- end id17 -->
 
 ## Description
 
@@ -107,46 +98,10 @@ Returns the out matrix, which is a tensor.
 <!-- npu="A3" id5 -->
 - Atlas A3 products: DT_HF8, DT_FP8E5M2, and DT_FP8E4M3 are not supported, and the trans_mode parameter in extend_params is not supported. When the data type of the input matrix is DT_BF16, the data type of bias_tensor cannot be DT_BF16.
 <!-- end id5 -->
-<!-- npu="9030" id11 -->
-- Kirin 9030 processors: For details about the supported data types, see [Data Types Supported by Kirin 9030 Processors](#data-types-supported-by-kirin-9030-processors). The TILEOP_NZ format inputs (input and mat2) are not supported. c_matrix_nz is not supported. scale, scale_tensor, relu_type, and trans_mode in extend_params are not supported.
-<!-- end id11 -->
-<!-- npu="x90" id12 -->
-- Kirin X90 processors: For details about the supported data types, see [Data Types Supported by Kirin X90 Processors](#data-types-supported-by-kirin-x90-processors). The TILEOP_NZ format inputs (input and mat2) are not supported. c_matrix_nz is not supported. scale, scale_tensor, relu_type, and trans_mode in extend_params are not supported.
-<!-- end id12 -->
-<!-- npu="9050" id13 -->
-- Kirin 9050 processors: For details about the supported data types, see [Data Types Supported by Kirin 9050 Processors](#data-types-supported-by-kirin-9050-processors). The TILEOP_NZ format inputs (input and mat2) are not supported. c_matrix_nz is not supported. `a_trans` (on-the-fly transpose of matrix A for Kirin 9030 processors/Kirin X90 processors) is not supported. scale, scale_tensor, relu_type, and trans_mode in extend_params are not supported. To transpose matrix A, call `pypto.transpose` to manually transpose `input`, and then call `matmul` with `a_trans=False`, for example, `a_t = pypto.transpose(a, -1, -2)`, `pypto.matmul(a_t, b, out_dtype, a_trans=False)`.
-<!-- end id13 -->
 - Before calling the matmul API, you need to set the tile size along the M, K, and N axes via pypto.set\_cube\_tile\_shapes.
 - When the matrix dimension is 3D or 4D, you need to call the pypto.set\_vec\_tile\_shapes API to set the vector tile shape. If not set, the API will internally use a default 2D vector tile shape of [128, 128].
 - When the input to the matmul API is in NZ format after a pypto.reshape call, you need to call the pypto.set\_matrix\_size API to set the m, k, and n values of the original shape input to the matmul API before pypto.reshape is called.
 - When the input matrices to the matmul API are 3D or 4D and in NZ format, you need to call the pypto.set\_matrix\_size API to set the m, k, and n values of the original shape input to the matmul API.
-
-<!-- npu="9030" id9 -->
-### Data Types Supported by Kirin 9030 Processors
-| input | mat2 | out_dtype | bias_tensor |
-|:------|:-----|:----------|:------------|
-| DT_FP16 | DT_FP16 | DT_FP16 | DT_FP16 |
-| DT_INT8 | DT_INT8 | DT_INT32 | DT_INT32 |
-<!-- end id9 -->
-
-<!-- npu="x90" id10 -->
-### Data Types Supported by Kirin X90 Processors
-| input | mat2 | out_dtype | bias_tensor |
-|:------|:-----|:----------|:------------|
-| DT_FP16 | DT_FP16 | DT_FP16 | DT_FP32 |
-| DT_INT8 | DT_INT8 | DT_INT32 | DT_INT32 |
-- Kirin X90 requires that in the fp16@fp16->fp16 scenario, bias is stored as fp32 (the significant digits are actually stored as fp16), the upper 16 bits are padded with zeros (invalid), and the lower 16 bits are valid.
-<!-- end id10 -->
-
-<!-- npu="9050" id14 -->
-### Data Types Supported by Kirin 9050 Processors
-
-| input | mat2 | out_dtype | bias_tensor |
-|:------|:-----|:----------|:------------|
-| DT_FP16 | DT_FP16 | DT_FP16 | DT_FP16|
-| DT_INT8 | DT_INT8 | DT_INT32 | DT_INT32 |
-
-<!-- end id14 -->
 
 ## Examples
 

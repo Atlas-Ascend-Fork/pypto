@@ -35,12 +35,3 @@ export PTO_TILE_LIB_CODE_PATH="$PWD/pto-isa"
 <!-- npu="910b" id3 -->
 - Atlas A2 products: Supported
 <!-- end id3 -->
-<!-- npu="9030" id4 -->
-- Kirin 9030 processor products: Supported
-<!-- end id4 -->
-<!-- npu="x90" id5 -->
-- Kirin X90 processor products: Supported
-<!-- end id5 -->
-<!-- npu="9050" id6 -->
-- Kirin 9050 processor products: Supported
-<!-- end id6 -->

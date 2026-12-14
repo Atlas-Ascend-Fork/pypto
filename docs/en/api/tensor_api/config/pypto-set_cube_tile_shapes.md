@@ -11,15 +11,6 @@
 <!-- npu="910b" id3 -->
 - Atlas A2 products: Supported
 <!-- end id3 -->
-<!-- npu="9030" id4 -->
-- Kirin 9030 processors: Supported
-<!-- end id4 -->
-<!-- npu="x90" id5 -->
-- Kirin X90 processors: Supported
-<!-- end id5 -->
-<!-- npu="9050" id7 -->
-- Kirin 9050 processors: Supported
-<!-- end id7 -->
 
 ## Description
 
@@ -115,9 +106,6 @@ void
 
 - Constraints on multi-core K-tiling
 
-    <!-- npu="x90,9030,9050" id6 -->
-    - Kirin 9030, Kirin X90, and Kirin 9050 processors do not support multi-core K-tiling (`enable_split_k`).
-    <!-- end id6 -->
     - `pypto.matmul` supports multi-core K-tiling for 2D, 3D, and 4D matrices.
     - `pypto.scaled_mm` supports multi-core K-tiling only for 2D matrices, and does not support multi-core K-tiling for 3D or 4D matrices.
     - In the multi-core K-tiling scenario, out\_dtype can only be DT\_FP32 or DT\_INT32.

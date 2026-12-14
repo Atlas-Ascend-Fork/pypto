@@ -11,15 +11,6 @@
 <!-- npu="910b" id3 -->
 - Atlas A2系列产品：支持
 <!-- end id3 -->
-<!-- npu="9030" id7 -->
-- Kirin9030处理器系列产品：支持
-<!-- end id7 -->
-<!-- npu="x90" id8 -->
-- KirinX90处理器系列产品：支持
-<!-- end id8 -->
-<!-- npu="9050" id11 -->
-- Kirin9050处理器系列产品：支持
-<!-- end id11 -->
 
 ## 功能说明
 
@@ -85,15 +76,6 @@ result：Tensor，Shape由输入的广播得到，详细广播场景可看上文
    <!-- npu="910b" id6 -->
    - Atlas A2系列产品：DT_INT32，DT_INT16，DT_FP16，DT_FP32，DT_BF16
    <!-- end id6 -->
-   <!-- npu="9030" id9 -->
-   - Kirin9030处理器系列产品：DT_INT16，DT_INT32，DT_FP16，DT_FP32
-   <!-- end id9 -->
-   <!-- npu="x90" id10 -->
-   - KirinX90处理器系列产品：DT_INT16，DT_INT32，DT_FP16，DT_FP32
-   <!-- end id10 -->
-   <!-- npu="9050" id12 -->
-   - Kirin9050处理器系列产品：DT_INT16，DT_INT32，DT_FP16，DT_FP32
-   <!-- end id12 -->
 - Tensor类型输入不支持`TileOpFormat.TILEOP_NZ`格式。
 - 由于存在临时内存使用，设置TileShape时需保证输入Tile、输出Tile及临时空间的总占用小于可用UB。使用临时空间大小为固定值：当input数据类型为DT_FP32或DT_BF16时，为12448字节；其余情况为8352字节。
 

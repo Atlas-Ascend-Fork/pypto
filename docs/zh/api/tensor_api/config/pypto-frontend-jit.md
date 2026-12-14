@@ -11,15 +11,6 @@
 <!-- npu="910b" id3 -->
 - Atlas A2系列产品：支持
 <!-- end id3 -->
-<!-- npu="9030" id7 -->
-- Kirin9030处理器系列产品：支持
-<!-- end id7 -->
-<!-- npu="x90" id8 -->
-- KirinX90处理器系列产品：支持
-<!-- end id8 -->
-<!-- npu="9050" id35 -->
-- Kirin9050处理器系列产品：支持
-<!-- end id35 -->
 
 ## 功能说明
 
@@ -95,15 +86,6 @@ def kernel_function(...):
    <!-- npu="910b" id6 -->
    - Atlas A2系列产品：最大可用aicpu数量为5；支持全部运行时配置项；run_mode支持0（NPU执行）和1（模拟器执行）。
    <!-- end id6 -->
-   <!-- npu="9030" id9 -->
-   - Kirin9030处理器系列产品：最大可用aicpu数量为0（无aicpu）；不支持device_sched_mode、stitch_function_max_num、max_workspace_kb、ready_on_host_tensors、launch_sched_aicpu_num、device_sched_parallelism参数；run_mode仅支持1（模拟器执行）；支持valid_shape_optimize（Kirin场景动态shape会默认转换为静态）。
-   <!-- end id9 -->
-   <!-- npu="x90" id10 -->
-   - KirinX90处理器系列产品：最大可用aicpu数量为0（无aicpu）；不支持device_sched_mode、stitch_function_max_num、max_workspace_kb、ready_on_host_tensors、launch_sched_aicpu_num、device_sched_parallelism参数；run_mode仅支持1（模拟器执行）；支持valid_shape_optimize（Kirin场景动态shape会默认转换为静态）。
-   <!-- end id10 -->
-   <!-- npu="9050" id11 -->
-   - Kirin9050处理器系列产品：最大可用aicpu数量为0（无aicpu）；不支持device_sched_mode、stitch_function_max_num、max_workspace_kb、ready_on_host_tensors、launch_sched_aicpu_num、device_sched_parallelism参数；run_mode仅支持1（模拟器执行）；支持valid_shape_optimize（Kirin场景动态shape会默认转换为静态）。
-   <!-- end id11 -->
 
 **pypto.Tensor[...]说明**：
 

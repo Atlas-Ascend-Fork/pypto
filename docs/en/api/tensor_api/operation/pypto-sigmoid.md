@@ -11,15 +11,6 @@
 <!-- npu="910b" id3 -->
 - Atlas A2 products: Supported
 <!-- end id3 -->
-<!-- npu="9030" id4 -->
-- Kirin 9030 processors: Supported
-<!-- end id4 -->
-<!-- npu="x90" id5 -->
-- Kirin X90 processors: Supported
-<!-- end id5 -->
-<!-- npu="9050" id6 -->
-- Kirin 9050 processors: Supported
-<!-- end id6 -->
 
 ## Description
 
@@ -39,7 +30,7 @@ sigmoid(input: Tensor) -> Tensor
 
 | Parameter | Input/Output| Description                                                                |
 |---------|-----------|----------------------------------------------------------------------|
-| input   | Input     | Source operand.<br>Supported data type: DT_FP32. <!-- npu="x90,9030,9050" id7 -->Kirin processors: DT_FP16 and DT_FP32.<!-- end id7 --><br>Empty tensors are not supported. The shape size must not exceed 2147483647 (INT32_MAX).|
+| input   | Input     | Source operand.<br>Supported data type: DT_FP32. <br>Empty tensors are not supported. The shape size must not exceed 2147483647 (INT32_MAX).|
 
 ## Return Value
 
