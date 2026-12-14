@@ -34,6 +34,7 @@ typedef char char_t;
 typedef int32_t RtError;
 typedef uint32_t RtMemType;
 typedef void* RtStream;
+typedef void* RtContext;
 typedef void* RtModel;
 typedef void* RtFuncHandle;
 typedef void* RtBinHandle;

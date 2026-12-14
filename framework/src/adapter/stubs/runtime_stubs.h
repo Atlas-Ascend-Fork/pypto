@@ -39,6 +39,7 @@ RtError StubBinaryLoadFromFile(const char_t* const binPath, const RtLoadBinaryCo
 
 RtError StubStreamCreate(RtStream* stm, int32_t priority);
 RtError StubStreamDestroy(RtStream stm);
+RtError StubCtxGetCurrent(RtContext* ctx);
 RtError StubStreamAddToModel(RtStream stm, RtModel captureMdl);
 RtError StubStreamSynchronize(RtStream stm);
 

@@ -21,6 +21,7 @@
 #include "adapter/manager/adapter_manager.h"
 #include <type_traits>
 #include "runtime/base.h"
+#include "runtime/context.h"
 #include "runtime/mem.h"
 #include "runtime/kernel.h"
 #include "runtime/rts/rts_kernel.h"
@@ -228,6 +229,18 @@ RtError RuntimeStreamDestroy(RtStream stm)
     return StubStreamDestroy(stm);
 }
 
+RtError RuntimeCtxGetCurrent(RtContext* ctx)
+{
+#ifdef BUILD_WITH_CANN
+    void* func = AdapterManager::Instance().GetRuntimeAdapter().GetFunction(RuntimeFunc::CtxGetCurrent);
+    if (func != nullptr) {
+        rtError_t (*runtimeFunc)(rtContext_t*) = reinterpret_cast<rtError_t (*)(rtContext_t*)>(func);
+        return runtimeFunc(ctx);
+    }
+#endif
+    return StubCtxGetCurrent(ctx);
+}
+
 RtError RuntimeStreamAddToModel(RtStream stm, RtModel captureMdl)
 {
 #ifdef BUILD_WITH_CANN
@@ -420,6 +433,7 @@ RtError RuntimeGeExceptionRegInfo(RtExceptionInfo* exceptionInfo, RtExceptionReg
 static_assert(std::is_same<RtError, rtError_t>::value);
 static_assert(std::is_same<RtMemType, rtMemType_t>::value);
 static_assert(std::is_same<RtStream, rtStream_t>::value);
+static_assert(std::is_same<RtContext, rtContext_t>::value);
 static_assert(std::is_same<RtModel, rtModel_t>::value);
 static_assert(std::is_same<RtFuncHandle, rtFuncHandle>::value);
 static_assert(std::is_same<RtBinHandle, rtBinHandle>::value);
