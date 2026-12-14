@@ -18,8 +18,9 @@
 // to the CANN include guards, so CANN has to be seen first.
 #if defined(__DAV_VEC__) && defined(__NPU_ARCH__) && (__NPU_ARCH__ == 3510)
 #include "kernel_operator_sys_var_intf.h"
-#include "asccomm_work_queue/asccomm_work_queue.h"
-#define PYPTO_DIST_HAVE_ASCCOMM_WQ 1
+#include "hcomm/hcomm.h"
+#include "c_api/vector_datamove/vector_datamove.h"
+#define PYPTO_DIST_HAVE_URMA_WQ 1
 #endif
 
 #include <pypto_assert.h>
@@ -30,13 +31,104 @@
 #if defined(__DAV_VEC__)
 
 namespace pypto::dist {
-#if defined(PYPTO_DIST_HAVE_ASCCOMM_WQ)
-// The URMA transport rides asc-comm's public work queue. The protocol alias is the seam a
-// later ROCE path would extend; the queue descriptor and peer metadata are caller-owned UB.
-using PeerEntity = asc::asccomm_peer_entity<asc::COMM_PROTOCOL_UB_CTP>;
-using WorkQueueInfo = asc::asccomm_work_queue_info<asc::COMM_PROTOCOL_UB_CTP>;
-using Peer = asc::asccomm_peer<asc::COMM_PROTOCOL_UB_CTP>;
-using WorkQueue = asc::asccomm_work_queue<asc::COMM_PROTOCOL_UB_CTP>;
+#if defined(PYPTO_DIST_HAVE_URMA_WQ)
+struct alignas(8) PeerEntity {
+    uint64_t tp_id_num_sges_remote_token_id; // tpId [23:0] | numSges [31:24] | remoteTokenId [51:32]
+    uint64_t remote_eid[2];
+    uint64_t remote_token_value_udf;
+    uint64_t remote_base_addr;
+    uint64_t remote_buffer_size;
+};
+
+struct alignas(8) WorkQueueInfo {
+    uint64_t sq_base_addr;
+    uint64_t sq_head_addr;
+    uint64_t sq_tail_addr;
+    uint64_t sq_doorbell_addr;
+    uint64_t cq_base_addr;
+    uint64_t cq_tail_addr;
+    uint64_t cq_doorbell_addr;
+    uint64_t packed_head; // SQ head in the low 32 bits, expected CQ head in the high 32
+    uint32_t num_wqebb_bytes;
+    uint32_t num_cqe_bytes;
+    uint32_t sq_depth;
+    uint32_t cq_depth;
+};
+
+static_assert(sizeof(PeerEntity) == 48U, "UB_CTP peer entity must be 48 bytes");
+static_assert(sizeof(WorkQueueInfo) == 80U, "UB_CTP work-queue info must be 80 bytes");
+static_assert(offsetof(WorkQueueInfo, packed_head) == 56U, "packed head must sit at the hcomm ABI offset");
+static_assert(offsetof(WorkQueueInfo, num_wqebb_bytes) == 64U, "queue scalars must sit at the hcomm ABI offset");
+// Entity offsets relied on below; they are the hcomm device ABI.
+static_assert(offsetof(AscendC::ChannelEntity, remoteBufferNum) == 36U &&
+                  offsetof(AscendC::ChannelEntity, localBufferAddr) == 64U &&
+                  offsetof(AscendC::ChannelEntity, remoteBufferAddr) == 72U &&
+                  offsetof(AscendC::ChannelEntity, sqContextAddr) == 80U &&
+                  offsetof(AscendC::ChannelEntity, cqContextAddr) == 88U,
+              "hcomm ChannelEntity layout drift");
+
+__aicore__ inline __gm__ AscendC::ChannelEntity* ResolveChannelEntity(GM_ADDR channels, uint32_t channel_idx)
+{
+    const uint64_t entry = AscendC::ReadGmBypassDCache(reinterpret_cast<__gm__ uint64_t*>(channels) + channel_idx);
+    pypto_assert(entry != 0U, "dist.channel: channel table entry %u is null\n", channel_idx);
+    return reinterpret_cast<__gm__ AscendC::ChannelEntity*>(entry);
+}
+
+// Resolve the remote SQE words the way asc-comm does: the last registered remote
+// buffer carries the token metadata and the default SQ context carries the IDs.
+struct Peer {
+    __ubuf__ PeerEntity* entity;
+
+    __aicore__ inline Peer(__ubuf__ PeerEntity* entity_, GM_ADDR channels, uint32_t channel_idx) : entity(entity_)
+    {
+        auto* channel = ResolveChannelEntity(channels, channel_idx);
+        pypto_assert(channel->remoteBufferNum != 0U && channel->remoteBufferAddr != nullptr,
+                     "dist.channel: channel has no remote buffer registered\n");
+        auto* remote_buffer = channel->remoteBufferAddr + (channel->remoteBufferNum - 1U);
+        auto* sq_context = channel->sqContextAddr;
+        entity->remote_base_addr = remote_buffer->bufferInfo.rma.addr;
+        entity->remote_buffer_size = remote_buffer->bufferInfo.rma.size;
+        entity->remote_token_value_udf = remote_buffer->bufferInfo.rma.protectionInfo.memInfo.ub.tokenValue;
+        entity->tp_id_num_sges_remote_token_id = static_cast<uint64_t>(sq_context->contextInfo.ubJfs.tpID) |
+                                                 (static_cast<uint64_t>(
+                                                      remote_buffer->bufferInfo.rma.protectionInfo.memInfo.ub.tokenId)
+                                                  << 32U);
+        auto* remote_eid = reinterpret_cast<const uint32_t*>(sq_context->contextInfo.ubJfs.remoteEID);
+        entity->remote_eid[0] = static_cast<uint64_t>(remote_eid[0]) | (static_cast<uint64_t>(remote_eid[1]) << 32U);
+        entity->remote_eid[1] = static_cast<uint64_t>(remote_eid[2]) | (static_cast<uint64_t>(remote_eid[3]) << 32U);
+    }
+};
+
+// Bind the UB descriptor to the channel's SQ/CQ contexts, reload the persisted producer
+// head, and publish the head through the SQ doorbell like asc-comm's work queue.
+struct WorkQueue {
+    __ubuf__ WorkQueueInfo* info_;
+
+    __aicore__ inline WorkQueue(__ubuf__ WorkQueueInfo* info, GM_ADDR channels, uint32_t channel_idx) : info_(info)
+    {
+        auto* channel = ResolveChannelEntity(channels, channel_idx);
+        auto* sq_context = channel->sqContextAddr;
+        auto* cq_context = channel->cqContextAddr;
+        info_->sq_base_addr = sq_context->contextInfo.ubJfs.sqVa;
+        info_->sq_head_addr = sq_context->contextInfo.ubJfs.headAddr;
+        info_->sq_tail_addr = sq_context->contextInfo.ubJfs.tailAddr;
+        info_->sq_doorbell_addr = sq_context->contextInfo.ubJfs.dbVa;
+        info_->cq_base_addr = cq_context->contextInfo.ubJfc.scqVa;
+        info_->cq_tail_addr = cq_context->contextInfo.ubJfc.tailAddr;
+        info_->cq_doorbell_addr = cq_context->contextInfo.ubJfc.dbVa;
+        info_->packed_head = AscendC::ReadGmBypassDCache(reinterpret_cast<__gm__ uint64_t*>(info_->sq_head_addr));
+        info_->num_wqebb_bytes = sq_context->contextInfo.ubJfs.wqeSize;
+        info_->num_cqe_bytes = cq_context->contextInfo.ubJfc.cqeSize;
+        info_->sq_depth = sq_context->contextInfo.ubJfs.sqDepth;
+        info_->cq_depth = cq_context->contextInfo.ubJfc.cqDepth;
+    }
+
+    __aicore__ inline void ring_doorbell()
+    {
+        AscendC::WriteGmBypassDCache(reinterpret_cast<__gm__ uint32_t*>(info_->sq_doorbell_addr),
+                                     static_cast<uint32_t>(info_->packed_head));
+    }
+};
 #endif
 
 constexpr int32_t kControlRegion = 0;
@@ -116,32 +208,6 @@ __aicore__ inline void CqRelax()
     }
 }
 
-// Typed bypass-cache load/store of a device cell, addressed either by its GM byte
-// address or by a typed __gm__ pointer.
-template <typename T>
-__aicore__ inline T LoadDev(uint64_t addr)
-{
-    return static_cast<T>(ld_dev(reinterpret_cast<__gm__ T*>(addr), 0));
-}
-
-template <typename T>
-__aicore__ inline T LoadDev(__gm__ T* addr)
-{
-    return static_cast<T>(ld_dev(addr, 0));
-}
-
-template <typename T>
-__aicore__ inline void StoreDev(uint64_t addr, T value)
-{
-    st_dev(value, reinterpret_cast<__gm__ T*>(addr), 0);
-}
-
-template <typename T>
-__aicore__ inline void StoreDev(__gm__ T* addr, T value)
-{
-    st_dev(value, addr, 0);
-}
-
 template <int64_t kTimeoutCycles, bool kFlushStore = true>
 __aicore__ inline void BarrierSync(__gm__ Window* win)
 {
@@ -168,7 +234,7 @@ __aicore__ inline void BarrierSync(__gm__ Window* win)
     __gm__ Barrier* bar = reinterpret_cast<__gm__ Barrier*>(RemoteControlPtr(win, win->rank));
     __gm__ uint64_t* counter = reinterpret_cast<__gm__ uint64_t*>(&bar->barrier_counter);
 
-    uint64_t epoch = LoadDev(counter);
+    uint64_t epoch = AscendC::ReadGmBypassDCache(counter);
     int32_t slot = epoch & 1U;
     int32_t delta = (epoch & 2U) != 0U ? -1 : 1;
     int32_t target = (epoch & 2U) != 0U ? 0 : nrank;
@@ -177,7 +243,7 @@ __aicore__ inline void BarrierSync(__gm__ Window* win)
     AscendC::SyncAll();
 
     if (aiv_idx == 0) {
-        StoreDev(counter, epoch + 1U);
+        AscendC::WriteGmBypassDCache(counter, epoch + 1U);
         // st_dev is a posted write; publish the epoch before the arrival sends so
         // every AIV observes it when it reads the counter on the next round.
         dsb(DSB_DDR);
@@ -194,7 +260,7 @@ __aicore__ inline void BarrierSync(__gm__ Window* win)
         __gm__ int32_t* sig_addr = reinterpret_cast<__gm__ int32_t*>(&bar->barrier_signals[slot]);
         const int64_t t0 = get_sys_cnt();
         while (true) {
-            int32_t sig = static_cast<int32_t>(LoadDev(sig_addr));
+            int32_t sig = static_cast<int32_t>(AscendC::ReadGmBypassDCache(sig_addr));
             if (sig == target) {
                 break;
             }
@@ -209,7 +275,7 @@ __aicore__ inline void BarrierSync(__gm__ Window* win)
     AscendC::SyncAll();
 }
 
-#if defined(PYPTO_DIST_HAVE_ASCCOMM_WQ)
+#if defined(PYPTO_DIST_HAVE_URMA_WQ)
 // SQE wire layout: one 64B WQEBB holds a 48B HcommUrmaSqeCtx header (words 0-5)
 // followed by one 16B HcommUrmaSgeCtx (words 6-7). Every indexed row is one such
 // single-SGE WQEBB.
@@ -494,11 +560,11 @@ private:
     {
         const uint64_t entry = reinterpret_cast<__gm__ uint64_t*>(win_->jetty_ptrs)[channelIdx_];
         pypto_assert(entry != 0U, "dist.channel: channel table entry %u is null\n", channelIdx_);
-        auto* entity = reinterpret_cast<__gm__ asc::ChannelEntity*>(entry);
+        auto* entity = reinterpret_cast<__gm__ AscendC::ChannelEntity*>(entry);
         __gm__ uint64_t* cqContextsAddrField = reinterpret_cast<__gm__ uint64_t*>(
-            reinterpret_cast<__gm__ uint8_t*>(entity) + offsetof(asc::ChannelEntity, cqContextAddr));
+            reinterpret_cast<__gm__ uint8_t*>(entity) + offsetof(AscendC::ChannelEntity, cqContextAddr));
         const uint64_t cqContextsAddr = AscendC::ReadGmBypassDCache<uint64_t>(cqContextsAddrField);
-        auto* cqContext = reinterpret_cast<__gm__ asc::CqContext*>(cqContextsAddr);
+        auto* cqContext = reinterpret_cast<__gm__ AscendC::CqContext*>(cqContextsAddr);
         return reinterpret_cast<__gm__ uint32_t*>(cqContext->contextInfo.ubJfc.headAddr);
     }
 
@@ -662,10 +728,16 @@ public:
     // Queue cursors. sq_ci/cq_ci are software cursors advanced by CQ polling; read
     // them under lock() when the per-peer queue is shared by the AIVs.
     __aicore__ inline uint32_t SqPi() const { return static_cast<uint32_t>(info_->packed_head); }
-    __aicore__ inline uint32_t SqCi() const { return LoadDev<uint32_t>(info_->sq_tail_addr); }
+    __aicore__ inline uint32_t SqCi() const
+    {
+        return AscendC::ReadGmBypassDCache(reinterpret_cast<__gm__ uint32_t*>(info_->sq_tail_addr));
+    }
     __aicore__ inline uint32_t SqDepth() const { return info_->sq_depth; }
     __aicore__ inline uint32_t CqPi() const { return static_cast<uint32_t>(info_->packed_head >> 32U); }
-    __aicore__ inline uint32_t CqCi() const { return LoadDev<uint32_t>(info_->cq_tail_addr); }
+    __aicore__ inline uint32_t CqCi() const
+    {
+        return AscendC::ReadGmBypassDCache(reinterpret_cast<__gm__ uint32_t*>(info_->cq_tail_addr));
+    }
     __aicore__ inline uint32_t CqDepth() const { return info_->cq_depth; }
 
     // Positioned publish: the caller produced num_wqebb WQEBBs at
@@ -715,7 +787,7 @@ public:
     __aicore__ inline bool TryDrain()
     {
         const uint32_t expected = static_cast<uint32_t>(info_->packed_head >> 32U);
-        const uint32_t tail = LoadDev<uint32_t>(info_->cq_tail_addr);
+        const uint32_t tail = AscendC::ReadGmBypassDCache(reinterpret_cast<__gm__ uint32_t*>(info_->cq_tail_addr));
         // A consumed tail at or past the expected count means another issuer already
         // drained these completions; nothing is outstanding for this channel.
         if (expected == 0U || !CounterBefore(tail, expected)) {
@@ -727,7 +799,7 @@ public:
         const uint32_t phase = (index / info_->cq_depth) & 1U;
         // The hardware toggles the owner bit when it publishes the CQE; a slot still owned
         // by the previous phase has not completed.
-        return ((LoadDev(cqe) >> 2U) & 1U) != phase;
+        return ((AscendC::ReadGmBypassDCache(cqe) >> 2U) & 1U) != phase;
     }
 
     // Cross-AIV lock over a shared per-peer queue. A shared window gives each AIV its own
@@ -825,7 +897,7 @@ public:
     template <int64_t kTimeoutCycles>
     __aicore__ inline void PollCqUntil(uint32_t target)
     {
-        uint32_t tail = LoadDev<uint32_t>(info_->cq_tail_addr);
+        uint32_t tail = AscendC::ReadGmBypassDCache(reinterpret_cast<__gm__ uint32_t*>(info_->cq_tail_addr));
         // A target already behind the consumed tail is satisfied; nothing to reclaim
         // and nothing to publish.
         if (!CounterBefore(tail, target)) {
@@ -836,7 +908,7 @@ public:
         const uint32_t cqMask = cqDepth - 1U;
         const uint32_t sqMask = info_->sq_depth - 1U;
         const uint32_t cqeBytes = info_->num_cqe_bytes;
-        uint32_t released = LoadDev<uint32_t>(info_->sq_tail_addr);
+        uint32_t released = AscendC::ReadGmBypassDCache(reinterpret_cast<__gm__ uint32_t*>(info_->sq_tail_addr));
 
         __gm__ uint32_t* cqe = nullptr;
         do {
@@ -844,7 +916,7 @@ public:
                                                      static_cast<uint64_t>(tail & cqMask) * cqeBytes);
 
             const uint32_t phase = (tail / cqDepth) & 1U;
-            uint32_t header = LoadDev(cqe);
+            uint32_t header = AscendC::ReadGmBypassDCache(cqe);
             if (((header >> 2U) & 1U) == phase) {
                 // Not published yet: only this slow path pays for the cycle timer.
                 const int64_t start = get_sys_cnt();
@@ -853,7 +925,7 @@ public:
                         pypto_panic("dist.channel PollCq timeout, tail %u, target %u\n", tail, target);
                     }
                     CqRelax();
-                    header = LoadDev(cqe);
+                    header = AscendC::ReadGmBypassDCache(cqe);
                 } while (((header >> 2U) & 1U) == phase);
             }
 
@@ -866,14 +938,14 @@ public:
             // cumulative completion, so reclamation matches the SIMT poll_cq_entry
             // release accounting. An unreclaimed occupancy above sq_depth would make
             // the modulo ambiguous.
-            const uint32_t completed = LoadDev(cqe + 1) & sqMask;
+            const uint32_t completed = AscendC::ReadGmBypassDCache(cqe + 1) & sqMask;
             released += ((completed - released) & sqMask) + 1U;
             ++tail;
         } while (tail != target);
 
-        StoreDev<uint32_t>(info_->cq_tail_addr, tail);
-        StoreDev<uint32_t>(info_->cq_doorbell_addr, tail & 0xFFFFFFU);
-        StoreDev<uint32_t>(info_->sq_tail_addr, released);
+        AscendC::WriteGmBypassDCache(reinterpret_cast<__gm__ uint32_t*>(info_->cq_tail_addr), tail);
+        AscendC::WriteGmBypassDCache(reinterpret_cast<__gm__ uint32_t*>(info_->cq_doorbell_addr), tail & 0xFFFFFFU);
+        AscendC::WriteGmBypassDCache(reinterpret_cast<__gm__ uint32_t*>(info_->sq_tail_addr), released);
         dsb(DSB_DDR);
     }
 
@@ -890,8 +962,8 @@ public:
         bool published = false;
 
         while (true) {
-            uint32_t sqTail = LoadDev<uint32_t>(info_->sq_tail_addr);
-            uint32_t cqTail = LoadDev<uint32_t>(info_->cq_tail_addr);
+            uint32_t sqTail = AscendC::ReadGmBypassDCache(reinterpret_cast<__gm__ uint32_t*>(info_->sq_tail_addr));
+            uint32_t cqTail = AscendC::ReadGmBypassDCache(reinterpret_cast<__gm__ uint32_t*>(info_->cq_tail_addr));
             uint32_t usedSq = head - sqTail;
             uint32_t usedCq = expected - cqTail;
 
@@ -944,7 +1016,7 @@ private:
         if (entry == 0) {
             pypto_panic("dist.channel: channel table entry %u is null\n", channelIdx_);
         }
-        auto* channel = reinterpret_cast<__gm__ asc::ChannelEntity*>(entry);
+        auto* channel = reinterpret_cast<__gm__ AscendC::ChannelEntity*>(entry);
         if (channel->localBufferAddr == nullptr || channel->remoteBufferAddr == nullptr) {
             pypto_panic("dist.channel.remote_ptr: channel has no buffer descriptors\n");
         }
@@ -1249,7 +1321,7 @@ public:
         AtomicCasSqe<kSqeOption, T>(dst, fetch, expected, desired);
     }
 };
-#endif // defined(PYPTO_DIST_HAVE_ASCCOMM_WQ)
+#endif // defined(PYPTO_DIST_HAVE_URMA_WQ)
 
 } // namespace pypto::dist
 

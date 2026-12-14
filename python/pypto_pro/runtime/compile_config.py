@@ -241,8 +241,7 @@ _DEFAULT_CCE_JIT_COMPILE_CONFIG = JitCompileConfig(
         "-O3",
         "-std=c++17",
         "-I{toolkit_home}/include",
-        # asc-comm work-queue API (asccomm_work_queue.h)
-        "-I{toolkit_home}/asc/include/comm_api/aicore",
+        "-I{toolkit_home}/asc/include/adv_api",
     ),
     print_debug_flags=(
         f"-I{PTO_DEBUG_ROOT}",
