@@ -55,6 +55,11 @@ using npu::tile_fwk::ExternalError;
 
 namespace {
 
+std::string CastScalarResult(const std::string& expression, const DataType& dtype)
+{
+    return "static_cast<" + dtype.ToCTypeString() + ">(" + expression + ")";
+}
+
 std::string TupleItemName(const std::string& tupleName, size_t index)
 {
     return tupleName + "__item_" + std::to_string(index);
@@ -2832,14 +2837,14 @@ std::string CCECodegen::BuildHalfCeilExpression(const std::string& operand, cons
     return ScalarCast(BuildFP32CeilExpression(floatOperand), DataType::FP32, dtype);
 }
 
-#define IMPLEMENT_BINARY_OP(OpType, OpName, CppOp)                                                   \
-    void CCECodegen::VisitExpr_(const ir::OpType##Ptr& op)                                           \
-    {                                                                                                \
-        PRO_CODEGEN_INTERNAL_CHECK(npu::tile_fwk::InternalError::CODEGEN_INNER_ERROR, op != nullptr) \
-            << "Internal error: null " << (OpName);                                                  \
-        std::string left = GetExprAsCode(op->left_);                                                 \
-        std::string right = GetExprAsCode(op->right_);                                               \
-        currentExprValue_ = "(" + left + " " + (CppOp) + " " + right + ")";                          \
+#define IMPLEMENT_BINARY_OP(OpType, OpName, CppOp)                                                                    \
+    void CCECodegen::VisitExpr_(const ir::OpType##Ptr& op)                                                            \
+    {                                                                                                                 \
+        PRO_CODEGEN_INTERNAL_CHECK(npu::tile_fwk::InternalError::CODEGEN_INNER_ERROR, op != nullptr)                  \
+            << "Internal error: null " << (OpName);                                                                   \
+        std::string left = GetExprAsCode(op->left_);                                                                  \
+        std::string right = GetExprAsCode(op->right_);                                                                \
+        currentExprValue_ = CastScalarResult("(" + left + " " + (CppOp) + " " + right + ")", ir::GetScalarDtype(op)); \
     }
 
 // Arithmetic operators
@@ -2889,7 +2894,8 @@ void CCECodegen::VisitExpr_(const ir::FloorDivPtr& op)
         << "Internal error: FloorDiv result must be a scalar";
     const std::string left = GetExprAsCode(op->left_);
     const std::string right = GetExprAsCode(op->right_);
-    currentExprValue_ = BuildPythonDivModExpression(left, right, scalarType->dtype_, false);
+    const auto dtype = scalarType->dtype_;
+    currentExprValue_ = CastScalarResult(BuildPythonDivModExpression(left, right, dtype, false), dtype);
 }
 
 // CeilDiv mirrors FloorDiv's lowering split: floats use the FP32 truncating-quotient form with a
@@ -2905,7 +2911,7 @@ void CCECodegen::VisitExpr_(const ir::CeilDivPtr& op)
     const std::string right = GetExprAsCode(op->right_);
     const DataType dtype = scalarType->dtype_;
     if (!dtype.IsFloat()) {
-        currentExprValue_ = BuildPythonIntegerCeilDivExpression(left, right, dtype);
+        currentExprValue_ = CastScalarResult(BuildPythonIntegerCeilDivExpression(left, right, dtype), dtype);
         return;
     }
     // Widen and narrow through ScalarCast so BF16 stays on the pypto_scalar helpers outside SIMT.
@@ -2923,7 +2929,8 @@ void CCECodegen::VisitExpr_(const ir::FloorModPtr& op)
         << "Internal error: FloorMod result must be a scalar";
     const std::string left = GetExprAsCode(op->left_);
     const std::string right = GetExprAsCode(op->right_);
-    currentExprValue_ = BuildPythonDivModExpression(left, right, scalarType->dtype_, true);
+    const auto dtype = scalarType->dtype_;
+    currentExprValue_ = CastScalarResult(BuildPythonDivModExpression(left, right, dtype, true), dtype);
 }
 
 // Special binary operators (function calls)
@@ -2982,7 +2989,8 @@ void CCECodegen::VisitExpr_(const ir::PowPtr& op)
         PRO_CODEGEN_INTERNAL_CHECK(npu::tile_fwk::InternalError::CODEGEN_INNER_ERROR, op != nullptr) \
             << "Internal error: null " << (OpName);                                                  \
         const std::string operand = GetExprAsCode(op->operand_);                                     \
-        currentExprValue_ = std::string("(") + (CppOp) + operand + ")";                              \
+        const std::string expression = std::string("(") + (CppOp) + operand + ")";                   \
+        currentExprValue_ = CastScalarResult(expression, ir::GetScalarDtype(op));                    \
     }
 
 IMPLEMENT_UNARY_OP(Not, "Not", "!")
@@ -2999,7 +3007,7 @@ void CCECodegen::VisitExpr_(const ir::NegPtr& op)
         needsScalarHelpers_ = true;
         currentExprValue_ = "pypto_scalar::ChangeSign<false>(" + currentExprValue_ + ")";
     } else {
-        currentExprValue_ = "(-" + currentExprValue_ + ")";
+        currentExprValue_ = CastScalarResult("(-" + currentExprValue_ + ")", ir::GetScalarDtype(op));
     }
 }
 

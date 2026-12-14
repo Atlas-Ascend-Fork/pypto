@@ -22,19 +22,19 @@ template<class Tile, uint32_t N> struct SyncedTile {
 #include <pypto_dump.h>
 __simt_callee__ inline int32_t _callee_add(int32_t value_0, int32_t delta_0)
 {
-    auto _expr_tmp_0_0 = (value_0 + delta_0);
+    auto _expr_tmp_0_0 = static_cast<int32_t>((value_0 + delta_0));
     return _expr_tmp_0_0;
 }
 
 __simt_callee__ inline int32_t _callee_load(__gm__ int32_t* src_0, uint32_t index_0)
 {
-    auto _expr_tmp_0_0 = *((__gm__ int32_t*)src_0 + ((0 * 32) + ((int64_t)index_0)));
+    auto _expr_tmp_0_0 = *((__gm__ int32_t*)src_0 + static_cast<int64_t>((static_cast<int64_t>((0 * 32)) + ((int64_t)index_0))));
     return _expr_tmp_0_0;
 }
 
 __simt_callee__ inline void _callee_store(__ubuf__ int32_t* dst_0, uint32_t dst_0__valid_row, uint32_t dst_0__valid_col, uint32_t index_0, int32_t value_0)
 {
-    dst_0[((0 * 32) + ((int64_t)index_0))] = value_0;
+    dst_0[static_cast<int64_t>((static_cast<int64_t>((0 * 32)) + ((int64_t)index_0)))] = value_0;
     return;
 }
 

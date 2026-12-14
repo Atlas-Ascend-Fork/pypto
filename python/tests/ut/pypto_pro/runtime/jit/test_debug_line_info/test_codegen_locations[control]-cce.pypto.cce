@@ -79,7 +79,7 @@ __aicore__ inline void control_kernel_impl_vector(int32_t count_0)
 // line 32 "<tests>/test_debug_line_info.py"
     for (int64_t i__iterator_0 = 0; i__iterator_0 < count_0; i__iterator_0 += 1) {
 // line 33 "<tests>/test_debug_line_info.py"
-        auto _expr_tmp_0_0 = (i__iterator_0 > 0);
+        auto _expr_tmp_0_0 = static_cast<bool>((i__iterator_0 > 0));
 // line 33 "<tests>/test_debug_line_info.py"
         if (_expr_tmp_0_0) {
 // line 23 "<tests>/test_debug_line_info.py"

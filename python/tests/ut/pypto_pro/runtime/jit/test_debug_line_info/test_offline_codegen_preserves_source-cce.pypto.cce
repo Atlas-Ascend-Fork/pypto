@@ -45,7 +45,7 @@ __aicore__ inline void control_kernel_impl_vector(int32_t count_0)
 {
 
     for (int64_t i__iterator_0 = 0; i__iterator_0 < count_0; i__iterator_0 += 1) {
-        auto _expr_tmp_0_0 = (i__iterator_0 > 0);
+        auto _expr_tmp_0_0 = static_cast<bool>((i__iterator_0 > 0));
         if (_expr_tmp_0_0) {
             auto __inline_0_returned_0 = false;
             pipe_barrier(PIPE_ALL);

@@ -35,8 +35,8 @@ __aicore__ inline void _dist_pointer_codegen_kernel_impl_vector(__gm__ uint8_t* 
 
     auto me_0 = ((__gm__ pypto::dist::Window*)win_0_ptr)->rank;
     auto nr_0 = ((__gm__ pypto::dist::Window*)win_0_ptr)->nrank;
-    auto _expr_tmp_0_0 = (((int64_t)me_0) + 1);
-    auto peer_0 = ({int64_t __pypto_lhs = (_expr_tmp_0_0), __pypto_rhs = (((int64_t)nr_0));int64_t __pypto_rem = __pypto_lhs % __pypto_rhs;__pypto_rem + ((__pypto_rem != 0 && ((__pypto_rem < 0) != (__pypto_rhs < 0))) ? __pypto_rhs : 0);});
+    auto _expr_tmp_0_0 = static_cast<int64_t>((((int64_t)me_0) + 1));
+    auto peer_0 = static_cast<int64_t>(({int64_t __pypto_lhs = (_expr_tmp_0_0), __pypto_rhs = (((int64_t)nr_0));int64_t __pypto_rem = __pypto_lhs % __pypto_rhs;__pypto_rem + ((__pypto_rem != 0 && ((__pypto_rem < 0) != (__pypto_rhs < 0))) ? __pypto_rhs : 0);}));
     auto rptr_0 = reinterpret_cast<__gm__ uint8_t*>(pypto::dist::RemotePtr(reinterpret_cast<__gm__ pypto::dist::Window*>(win_0_ptr), reinterpret_cast<int64_t>(((__gm__ uint8_t*)(ws_0_ptr))), static_cast<int32_t>(peer_0)));
     int64_t _tuple_anchor_1_0[] = {static_cast<int64_t>(8), static_cast<int64_t>(16)};
     using view_0ShapeDim5 = pto::TileShape2D<bfloat16_t, pto::DYNAMIC, pto::DYNAMIC, Layout::ND>;
@@ -69,7 +69,7 @@ __aicore__ inline void _dist_pointer_codegen_kernel_impl_vector(__gm__ uint8_t* 
     auto __atomic_old_1 = atomicExch((__gm__ int64_t*)_expr_tmp_9_0 + (0), 1);
     while (true) {
         auto _expr_tmp_11_0 = *((__gm__ int64_t*)_expr_tmp_9_0 + 0);
-        auto _expr_tmp_12_0 = (_expr_tmp_11_0 >= 1);
+        auto _expr_tmp_12_0 = static_cast<bool>((_expr_tmp_11_0 >= 1));
         if (_expr_tmp_12_0) {
             break;
         } else {
@@ -81,7 +81,7 @@ __aicore__ inline void _dist_pointer_codegen_kernel_impl_vector(__gm__ uint8_t* 
     auto __atomic_old_2 = atomicExch((__gm__ int32_t*)_expr_tmp_13_0 + (0), 1);
     while (true) {
         auto _expr_tmp_15_0 = ((int64_t)*((__gm__ int32_t*)_expr_tmp_13_0 + 0));
-        auto _expr_tmp_16_0 = (_expr_tmp_15_0 >= 1);
+        auto _expr_tmp_16_0 = static_cast<bool>((_expr_tmp_15_0 >= 1));
         if (_expr_tmp_16_0) {
             break;
         } else {
@@ -95,23 +95,23 @@ __aicore__ inline void _dist_pointer_codegen_kernel_impl_vector(__gm__ uint8_t* 
     int64_t _tuple_anchor_18_0[] = {static_cast<int64_t>(1)};
     auto __atomic_old_3 = atomicAdd((__gm__ int64_t*)_expr_tmp_17_0 + (0), 1);
     ch_0.Lock();
-    ch_0.Write<INT64_MAX, false, 45>(reinterpret_cast<GM_ADDR>(wptr_0), reinterpret_cast<__gm__ uint8_t*>(src_0_ptr), static_cast<int64_t>(({int64_t __pypto_lhs = (((16 * 8) * 16)), __pypto_rhs = (8);int64_t __pypto_quot = __pypto_lhs / __pypto_rhs;__pypto_quot - (((__pypto_lhs < 0) != (__pypto_rhs < 0)) && (__pypto_lhs % __pypto_rhs != 0));})));
+    ch_0.Write<INT64_MAX, false, 45>(reinterpret_cast<GM_ADDR>(wptr_0), reinterpret_cast<__gm__ uint8_t*>(src_0_ptr), static_cast<int64_t>(static_cast<int64_t>(({int64_t __pypto_lhs = (static_cast<int64_t>((static_cast<int64_t>((16 * 8)) * 16))), __pypto_rhs = (8);int64_t __pypto_quot = __pypto_lhs / __pypto_rhs;__pypto_quot - (((__pypto_lhs < 0) != (__pypto_rhs < 0)) && (__pypto_lhs % __pypto_rhs != 0));}))));
     ch_0.Submit();
     auto _expr_tmp_19_0 = (wptr_0 + 64);
     auto _expr_tmp_20_0 = ((__gm__ int64_t*)(_expr_tmp_19_0));
     ch_0.WriteValue<INT64_MAX, int64_t, true, 45>(reinterpret_cast<GM_ADDR>(_expr_tmp_20_0), static_cast<int64_t>(7));
     auto _expr_tmp_21_0 = (sig_rptr_0 + me_0);
-    auto _expr_tmp_22_0 = (((int64_t)me_0) + 1);
-    ch_0.WriteNotify<INT64_MAX, 45, true>(reinterpret_cast<GM_ADDR>(wptr_0), reinterpret_cast<__gm__ uint8_t*>(src_0_ptr), static_cast<int64_t>(({int64_t __pypto_lhs = (((16 * 8) * 16)), __pypto_rhs = (8);int64_t __pypto_quot = __pypto_lhs / __pypto_rhs;__pypto_quot - (((__pypto_lhs < 0) != (__pypto_rhs < 0)) && (__pypto_lhs % __pypto_rhs != 0));})), reinterpret_cast<__gm__ uint8_t*>(_expr_tmp_21_0), static_cast<uint64_t>(_expr_tmp_22_0));
+    auto _expr_tmp_22_0 = static_cast<int64_t>((((int64_t)me_0) + 1));
+    ch_0.WriteNotify<INT64_MAX, 45, true>(reinterpret_cast<GM_ADDR>(wptr_0), reinterpret_cast<__gm__ uint8_t*>(src_0_ptr), static_cast<int64_t>(static_cast<int64_t>(({int64_t __pypto_lhs = (static_cast<int64_t>((static_cast<int64_t>((16 * 8)) * 16))), __pypto_rhs = (8);int64_t __pypto_quot = __pypto_lhs / __pypto_rhs;__pypto_quot - (((__pypto_lhs < 0) != (__pypto_rhs < 0)) && (__pypto_lhs % __pypto_rhs != 0));}))), reinterpret_cast<__gm__ uint8_t*>(_expr_tmp_21_0), static_cast<uint64_t>(_expr_tmp_22_0));
     ch_0.Unlock();
     auto _expr_tmp_23_0 = (wptr_0 + 512);
-    ch_0.Read<INT64_MAX, true, 45>(reinterpret_cast<GM_ADDR>(_expr_tmp_23_0), reinterpret_cast<__gm__ uint8_t*>(out_0_ptr), static_cast<int64_t>(({int64_t __pypto_lhs = (((16 * 8) * 16)), __pypto_rhs = (8);int64_t __pypto_quot = __pypto_lhs / __pypto_rhs;__pypto_quot - (((__pypto_lhs < 0) != (__pypto_rhs < 0)) && (__pypto_lhs % __pypto_rhs != 0));})));
+    ch_0.Read<INT64_MAX, true, 45>(reinterpret_cast<GM_ADDR>(_expr_tmp_23_0), reinterpret_cast<__gm__ uint8_t*>(out_0_ptr), static_cast<int64_t>(static_cast<int64_t>(({int64_t __pypto_lhs = (static_cast<int64_t>((static_cast<int64_t>((16 * 8)) * 16))), __pypto_rhs = (8);int64_t __pypto_quot = __pypto_lhs / __pypto_rhs;__pypto_quot - (((__pypto_lhs < 0) != (__pypto_rhs < 0)) && (__pypto_lhs % __pypto_rhs != 0));}))));
     auto _expr_tmp_24_0 = (wptr_0 + 768);
     auto _expr_tmp_25_0 = ((__gm__ float*)(_expr_tmp_24_0));
-    ch_0.WriteReduce<INT64_MAX, float, 10U, true, 45>(reinterpret_cast<GM_ADDR>(_expr_tmp_25_0), reinterpret_cast<__gm__ uint8_t*>(out2f_0_ptr), static_cast<int64_t>(({int64_t __pypto_lhs = (((32 * 1) * 8)), __pypto_rhs = (8);int64_t __pypto_quot = __pypto_lhs / __pypto_rhs;__pypto_quot - (((__pypto_lhs < 0) != (__pypto_rhs < 0)) && (__pypto_lhs % __pypto_rhs != 0));})));
+    ch_0.WriteReduce<INT64_MAX, float, 10U, true, 45>(reinterpret_cast<GM_ADDR>(_expr_tmp_25_0), reinterpret_cast<__gm__ uint8_t*>(out2f_0_ptr), static_cast<int64_t>(static_cast<int64_t>(({int64_t __pypto_lhs = (static_cast<int64_t>((static_cast<int64_t>((32 * 1)) * 8))), __pypto_rhs = (8);int64_t __pypto_quot = __pypto_lhs / __pypto_rhs;__pypto_quot - (((__pypto_lhs < 0) != (__pypto_rhs < 0)) && (__pypto_lhs % __pypto_rhs != 0));}))));
     auto _expr_tmp_26_0 = (wptr_0 + 896);
     auto _expr_tmp_27_0 = ((__gm__ float*)(_expr_tmp_26_0));
-    ch_0.ReadReduce<INT64_MAX, float, 10U, true, 45>(reinterpret_cast<GM_ADDR>(_expr_tmp_27_0), reinterpret_cast<__gm__ uint8_t*>(out2f_0_ptr), static_cast<int64_t>(({int64_t __pypto_lhs = (((32 * 1) * 8)), __pypto_rhs = (8);int64_t __pypto_quot = __pypto_lhs / __pypto_rhs;__pypto_quot - (((__pypto_lhs < 0) != (__pypto_rhs < 0)) && (__pypto_lhs % __pypto_rhs != 0));})));
+    ch_0.ReadReduce<INT64_MAX, float, 10U, true, 45>(reinterpret_cast<GM_ADDR>(_expr_tmp_27_0), reinterpret_cast<__gm__ uint8_t*>(out2f_0_ptr), static_cast<int64_t>(static_cast<int64_t>(({int64_t __pypto_lhs = (static_cast<int64_t>((static_cast<int64_t>((32 * 1)) * 8))), __pypto_rhs = (8);int64_t __pypto_quot = __pypto_lhs / __pypto_rhs;__pypto_quot - (((__pypto_lhs < 0) != (__pypto_rhs < 0)) && (__pypto_lhs % __pypto_rhs != 0));}))));
     auto _expr_tmp_28_0 = (wptr_0 + 1024);
     auto _expr_tmp_29_0 = ((__gm__ int64_t*)(_expr_tmp_28_0));
     ch_0.AtomicFetchAdd<INT64_MAX, int64_t, true, 45>(reinterpret_cast<GM_ADDR>(_expr_tmp_29_0), reinterpret_cast<__gm__ uint8_t*>(out2_0_ptr), static_cast<int64_t>(1));
@@ -128,25 +128,25 @@ __aicore__ inline void _dist_pointer_codegen_kernel_impl_vector(__gm__ uint8_t* 
         continue;
     }
     auto bch_0 = pypto::dist::BufferChannel(&(ch_0), reinterpret_cast<__ubuf__ uint8_t*>(static_cast<uint64_t>(16384ULL)), static_cast<uint32_t>(256U));
-    bch_0.Write<13>(reinterpret_cast<GM_ADDR>(wptr_0), reinterpret_cast<__gm__ uint8_t*>(src_0_ptr), static_cast<int64_t>(({int64_t __pypto_lhs = (((16 * 8) * 16)), __pypto_rhs = (8);int64_t __pypto_quot = __pypto_lhs / __pypto_rhs;__pypto_quot - (((__pypto_lhs < 0) != (__pypto_rhs < 0)) && (__pypto_lhs % __pypto_rhs != 0));})));
+    bch_0.Write<13>(reinterpret_cast<GM_ADDR>(wptr_0), reinterpret_cast<__gm__ uint8_t*>(src_0_ptr), static_cast<int64_t>(static_cast<int64_t>(({int64_t __pypto_lhs = (static_cast<int64_t>((static_cast<int64_t>((16 * 8)) * 16))), __pypto_rhs = (8);int64_t __pypto_quot = __pypto_lhs / __pypto_rhs;__pypto_quot - (((__pypto_lhs < 0) != (__pypto_rhs < 0)) && (__pypto_lhs % __pypto_rhs != 0));}))));
     auto _expr_tmp_33_0 = (wptr_0 + 64);
     auto _expr_tmp_34_0 = ((__gm__ int64_t*)(_expr_tmp_33_0));
     bch_0.WriteValue<13, int64_t>(reinterpret_cast<GM_ADDR>(_expr_tmp_34_0), static_cast<int64_t>(7));
     auto _expr_tmp_35_0 = (sig_rptr_0 + me_0);
-    auto _expr_tmp_36_0 = (((int64_t)me_0) + 1);
-    bch_0.WriteNotify<13>(reinterpret_cast<GM_ADDR>(wptr_0), reinterpret_cast<__gm__ uint8_t*>(src_0_ptr), static_cast<int64_t>(({int64_t __pypto_lhs = (((16 * 8) * 16)), __pypto_rhs = (8);int64_t __pypto_quot = __pypto_lhs / __pypto_rhs;__pypto_quot - (((__pypto_lhs < 0) != (__pypto_rhs < 0)) && (__pypto_lhs % __pypto_rhs != 0));})), reinterpret_cast<__gm__ uint8_t*>(_expr_tmp_35_0), static_cast<uint64_t>(_expr_tmp_36_0));
+    auto _expr_tmp_36_0 = static_cast<int64_t>((((int64_t)me_0) + 1));
+    bch_0.WriteNotify<13>(reinterpret_cast<GM_ADDR>(wptr_0), reinterpret_cast<__gm__ uint8_t*>(src_0_ptr), static_cast<int64_t>(static_cast<int64_t>(({int64_t __pypto_lhs = (static_cast<int64_t>((static_cast<int64_t>((16 * 8)) * 16))), __pypto_rhs = (8);int64_t __pypto_quot = __pypto_lhs / __pypto_rhs;__pypto_quot - (((__pypto_lhs < 0) != (__pypto_rhs < 0)) && (__pypto_lhs % __pypto_rhs != 0));}))), reinterpret_cast<__gm__ uint8_t*>(_expr_tmp_35_0), static_cast<uint64_t>(_expr_tmp_36_0));
     bch_0.Submit<INT64_MAX>();
     auto _expr_tmp_37_0 = (wptr_0 + 512);
-    bch_0.Read<13>(reinterpret_cast<GM_ADDR>(_expr_tmp_37_0), reinterpret_cast<__gm__ uint8_t*>(out_0_ptr), static_cast<int64_t>(({int64_t __pypto_lhs = (((16 * 8) * 16)), __pypto_rhs = (8);int64_t __pypto_quot = __pypto_lhs / __pypto_rhs;__pypto_quot - (((__pypto_lhs < 0) != (__pypto_rhs < 0)) && (__pypto_lhs % __pypto_rhs != 0));})));
+    bch_0.Read<13>(reinterpret_cast<GM_ADDR>(_expr_tmp_37_0), reinterpret_cast<__gm__ uint8_t*>(out_0_ptr), static_cast<int64_t>(static_cast<int64_t>(({int64_t __pypto_lhs = (static_cast<int64_t>((static_cast<int64_t>((16 * 8)) * 16))), __pypto_rhs = (8);int64_t __pypto_quot = __pypto_lhs / __pypto_rhs;__pypto_quot - (((__pypto_lhs < 0) != (__pypto_rhs < 0)) && (__pypto_lhs % __pypto_rhs != 0));}))));
     auto _expr_tmp_38_0 = (wptr_0 + 1024);
     auto _expr_tmp_39_0 = ((__gm__ int64_t*)(_expr_tmp_38_0));
     bch_0.AtomicFetchAdd<13, int64_t>(reinterpret_cast<GM_ADDR>(_expr_tmp_39_0), reinterpret_cast<__gm__ uint8_t*>(out2_0_ptr), static_cast<int64_t>(1));
     auto _expr_tmp_40_0 = (wptr_0 + 768);
     auto _expr_tmp_41_0 = ((__gm__ float*)(_expr_tmp_40_0));
-    bch_0.WriteReduce<13, float, 10U>(reinterpret_cast<GM_ADDR>(_expr_tmp_41_0), reinterpret_cast<__gm__ uint8_t*>(out2f_0_ptr), static_cast<int64_t>(({int64_t __pypto_lhs = (((32 * 1) * 8)), __pypto_rhs = (8);int64_t __pypto_quot = __pypto_lhs / __pypto_rhs;__pypto_quot - (((__pypto_lhs < 0) != (__pypto_rhs < 0)) && (__pypto_lhs % __pypto_rhs != 0));})));
+    bch_0.WriteReduce<13, float, 10U>(reinterpret_cast<GM_ADDR>(_expr_tmp_41_0), reinterpret_cast<__gm__ uint8_t*>(out2f_0_ptr), static_cast<int64_t>(static_cast<int64_t>(({int64_t __pypto_lhs = (static_cast<int64_t>((static_cast<int64_t>((32 * 1)) * 8))), __pypto_rhs = (8);int64_t __pypto_quot = __pypto_lhs / __pypto_rhs;__pypto_quot - (((__pypto_lhs < 0) != (__pypto_rhs < 0)) && (__pypto_lhs % __pypto_rhs != 0));}))));
     auto _expr_tmp_42_0 = (wptr_0 + 896);
     auto _expr_tmp_43_0 = ((__gm__ float*)(_expr_tmp_42_0));
-    bch_0.ReadReduce<13, float, 10U>(reinterpret_cast<GM_ADDR>(_expr_tmp_43_0), reinterpret_cast<__gm__ uint8_t*>(out2f_0_ptr), static_cast<int64_t>(({int64_t __pypto_lhs = (((32 * 1) * 8)), __pypto_rhs = (8);int64_t __pypto_quot = __pypto_lhs / __pypto_rhs;__pypto_quot - (((__pypto_lhs < 0) != (__pypto_rhs < 0)) && (__pypto_lhs % __pypto_rhs != 0));})));
+    bch_0.ReadReduce<13, float, 10U>(reinterpret_cast<GM_ADDR>(_expr_tmp_43_0), reinterpret_cast<__gm__ uint8_t*>(out2f_0_ptr), static_cast<int64_t>(static_cast<int64_t>(({int64_t __pypto_lhs = (static_cast<int64_t>((static_cast<int64_t>((32 * 1)) * 8))), __pypto_rhs = (8);int64_t __pypto_quot = __pypto_lhs / __pypto_rhs;__pypto_quot - (((__pypto_lhs < 0) != (__pypto_rhs < 0)) && (__pypto_lhs % __pypto_rhs != 0));}))));
     auto _expr_tmp_44_0 = (wptr_0 + 1032);
     auto _expr_tmp_45_0 = ((__gm__ int64_t*)(_expr_tmp_44_0));
     bch_0.AtomicCas<13, int64_t>(reinterpret_cast<GM_ADDR>(_expr_tmp_45_0), reinterpret_cast<__gm__ uint8_t*>(out2_0_ptr), static_cast<int64_t>(0), static_cast<int64_t>(1));
@@ -163,12 +163,12 @@ __aicore__ inline void _dist_pointer_codegen_kernel_impl_vector(__gm__ uint8_t* 
     auto ch2_0 = pypto::dist::Channel(reinterpret_cast<__gm__ pypto::dist::Window*>(win_0_ptr), reinterpret_cast<__ubuf__ uint8_t*>(static_cast<uint64_t>(12288ULL)), static_cast<int32_t>(peer_0));
     auto _expr_tmp_47_0 = ch2_0.RemoteAddr<uint8_t>(reinterpret_cast<int64_t>(((__gm__ uint8_t*)(ws_0_ptr))));
     auto _expr_tmp_48_0 = (_expr_tmp_47_0 + 256);
-    ch2_0.Write<INT64_MAX, true, 32>(reinterpret_cast<GM_ADDR>(_expr_tmp_48_0), reinterpret_cast<__gm__ uint8_t*>(src_0_ptr), static_cast<int64_t>(({int64_t __pypto_lhs = (((16 * 8) * 16)), __pypto_rhs = (8);int64_t __pypto_quot = __pypto_lhs / __pypto_rhs;__pypto_quot - (((__pypto_lhs < 0) != (__pypto_rhs < 0)) && (__pypto_lhs % __pypto_rhs != 0));})));
+    ch2_0.Write<INT64_MAX, true, 32>(reinterpret_cast<GM_ADDR>(_expr_tmp_48_0), reinterpret_cast<__gm__ uint8_t*>(src_0_ptr), static_cast<int64_t>(static_cast<int64_t>(({int64_t __pypto_lhs = (static_cast<int64_t>((static_cast<int64_t>((16 * 8)) * 16))), __pypto_rhs = (8);int64_t __pypto_quot = __pypto_lhs / __pypto_rhs;__pypto_quot - (((__pypto_lhs < 0) != (__pypto_rhs < 0)) && (__pypto_lhs % __pypto_rhs != 0));}))));
     ch2_0.Drain<INT64_MAX>();
     auto _expr_tmp_49_0 = ch_0.SqPi();
     auto _expr_tmp_50_0 = ch_0.SqDepth();
-    auto _expr_tmp_51_0 = (_expr_tmp_49_0 + _expr_tmp_50_0);
-    auto _expr_tmp_52_0 = (((int64_t)_expr_tmp_51_0) == 0);
+    auto _expr_tmp_51_0 = static_cast<uint32_t>((_expr_tmp_49_0 + _expr_tmp_50_0));
+    auto _expr_tmp_52_0 = static_cast<bool>((((int64_t)_expr_tmp_51_0) == 0));
     if (_expr_tmp_52_0) {
         ch_0.SubmitPositioned(0, 0);
     } else {

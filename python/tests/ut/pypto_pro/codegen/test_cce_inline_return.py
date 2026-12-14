@@ -139,8 +139,8 @@ def test_cce_single_dynamic_tuple_return_reads_the_loop_result():
 
             while (true) {
                 auto __inline_0_returned_0 = false;
-                auto _expr_tmp_0_0 = (value_0 + 0);
-                auto _expr_tmp_1_0 = (value_0 + 1);
+                auto _expr_tmp_0_0 = static_cast<int64_t>((value_0 + 0));
+                auto _expr_tmp_1_0 = static_cast<int64_t>((value_0 + 1));
                 int64_t __inline_0_return_val_2[] = {static_cast<int64_t>(_expr_tmp_0_0), static_cast<int64_t>(_expr_tmp_1_0)};
                 auto __inline_0_returned_1 = true;
                 int64_t __inline_0_return_val_3__next[2];
@@ -152,7 +152,7 @@ def test_cce_single_dynamic_tuple_return_reads_the_loop_result():
             }
             auto first_0 = __inline_0_return_val_3[0];
             auto second_0 = __inline_0_return_val_3[1];
-            auto total_0 = (first_0 + second_0);
+            auto total_0 = static_cast<int64_t>((first_0 + second_0));
             return;
         }
         #endif
@@ -581,7 +581,7 @@ def test_cce_for_nested_if_return_ignores_empty_retval_init():
 
     assert re.search(r"^\s*int64_t __inline_0_return_val_6;$", body, re.MULTILINE)
     assert "Unknown" not in body
-    assert "auto doubled_0 = (__inline_0_return_val_6 + __inline_0_return_val_6);" in body
+    assert "auto doubled_0 = static_cast<int64_t>((__inline_0_return_val_6 + __inline_0_return_val_6));" in body
 
 
 def test_cce_if_nested_for_return_ignores_empty_retval_init():
@@ -589,7 +589,7 @@ def test_cce_if_nested_for_return_ignores_empty_retval_init():
 
     assert re.search(r"^\s*int64_t __inline_0_return_val_7;$", body, re.MULTILINE)
     assert "Unknown" not in body
-    assert "auto doubled_0 = (__inline_0_return_val_7 + __inline_0_return_val_7);" in body
+    assert "auto doubled_0 = static_cast<int64_t>((__inline_0_return_val_7 + __inline_0_return_val_7));" in body
 
 
 def test_cce_then_only_return_leaves_the_other_edge_alone():

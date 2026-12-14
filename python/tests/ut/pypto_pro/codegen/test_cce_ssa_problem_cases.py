@@ -108,16 +108,16 @@ def test_sibling_if_does_not_reference_a_previous_branch_local():
         {
 
             auto live_0 = 0;
-            auto _expr_tmp_0_0 = (rows_0 > 0);
+            auto _expr_tmp_0_0 = static_cast<bool>((rows_0 > 0));
             if (_expr_tmp_0_0) {
-                auto _expr_tmp_1_0 = (cols_0 > 0);
+                auto _expr_tmp_1_0 = static_cast<bool>((cols_0 > 0));
                 if (_expr_tmp_1_0) {
                     auto dead_0 = 1;
                 } else {
                 }
             } else {
             }
-            auto _expr_tmp_2_0 = (rows_0 > 1);
+            auto _expr_tmp_2_0 = static_cast<bool>((rows_0 > 1));
             int64_t live_2;
             if (_expr_tmp_2_0) {
                 auto dead_5 = 2;
@@ -160,7 +160,7 @@ def test_then_termination_uses_the_only_reachable_continuation_value():
 
             while (true) {
                 auto __inline_0_returned_0 = false;
-                auto _expr_tmp_0_0 = (flag_0 > 0);
+                auto _expr_tmp_0_0 = static_cast<bool>((flag_0 > 0));
                 if (_expr_tmp_0_0) {
                     auto __inline_0_return_val_2 = 0;
                     auto __inline_0_returned_1 = true;
@@ -174,7 +174,7 @@ def test_then_termination_uses_the_only_reachable_continuation_value():
                 __inline_0_return_val_4 = 1;
                 break;
             }
-            auto observed_0 = (__inline_0_return_val_4 + 1);
+            auto observed_0 = static_cast<int64_t>((__inline_0_return_val_4 + 1));
             return;
         }
         #endif
@@ -205,7 +205,7 @@ def test_else_termination_uses_the_only_reachable_continuation_value():
 
             while (true) {
                 auto __inline_0_returned_0 = false;
-                auto _expr_tmp_0_0 = (flag_0 > 0);
+                auto _expr_tmp_0_0 = static_cast<bool>((flag_0 > 0));
                 bool __inline_0_returned_2;
                 int64_t __inline_0_value_1;
                 if (_expr_tmp_0_0) {
@@ -223,7 +223,7 @@ def test_else_termination_uses_the_only_reachable_continuation_value():
                 __inline_0_return_val_5 = 1;
                 break;
             }
-            auto observed_0 = (__inline_0_return_val_5 + 1);
+            auto observed_0 = static_cast<int64_t>((__inline_0_return_val_5 + 1));
             return;
         }
         #endif
@@ -255,11 +255,11 @@ def test_nested_if_yield_is_not_consumed_by_the_outer_loop():
 
             while (true) {
                 auto __inline_0_returned_0 = false;
-                auto __inline_0_carried_2 = (__inline_0_carried_1 - 1);
-                auto _expr_tmp_0_0 = (value_0 > 0);
+                auto __inline_0_carried_2 = static_cast<int64_t>((__inline_0_carried_1 - 1));
+                auto _expr_tmp_0_0 = static_cast<bool>((value_0 > 0));
                 bool __inline_0_returned_2;
                 if (_expr_tmp_0_0) {
-                    auto _expr_tmp_1_0 = (value_0 > 1);
+                    auto _expr_tmp_1_0 = static_cast<bool>((value_0 > 1));
                     if (_expr_tmp_1_0) {
                         auto __inline_0_returned_1 = true;
                         int64_t __inline_0_carried_3__next = __inline_0_carried_2;
@@ -310,7 +310,7 @@ def test_loop_induction_variable_does_not_reuse_shadowed_constant():
             int64_t i_1 = 5;
 
             for (int64_t i__iterator_0 = 0; i__iterator_0 < limit_0; i__iterator_0 += 1) {
-                auto nested_limit_0 = (i__iterator_0 + 1);
+                auto nested_limit_0 = static_cast<int64_t>((i__iterator_0 + 1));
                 for (int64_t j__iterator_0 = 0; j__iterator_0 < nested_limit_0; j__iterator_0 += 1) {
                     pipe_barrier(PIPE_ALL);
                     continue;

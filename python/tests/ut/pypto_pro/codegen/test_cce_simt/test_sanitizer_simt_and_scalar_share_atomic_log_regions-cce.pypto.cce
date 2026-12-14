@@ -23,7 +23,7 @@ template<class Tile, uint32_t N> struct SyncedTile {
 __simt_vf__ __launch_bounds__(256) inline void _tile_add(__ubuf__ float* dst_0, uint32_t dst_0__valid_row, uint32_t dst_0__valid_col, __ubuf__ float* src_0, uint32_t src_0__valid_row, uint32_t src_0__valid_col, uint32_t n_0, float delta_0, __gm__ int8_t* sanitizer_log, int64_t sanitizer_log_capacity)
 {
     auto tid_0 = (threadIdx.x + threadIdx.y * blockDim.x + threadIdx.z * blockDim.x * blockDim.y);
-    auto _expr_tmp_0_0 = (tid_0 < n_0);
+    auto _expr_tmp_0_0 = static_cast<bool>((tid_0 < n_0));
     if (_expr_tmp_0_0) {
         if (sanitizer_log != 0) {
           __gm__ uint32_t* __log_base = reinterpret_cast<__gm__ uint32_t*>(sanitizer_log);
@@ -53,16 +53,16 @@ __simt_vf__ __launch_bounds__(256) inline void _tile_add(__ubuf__ float* dst_0, 
             __log_word = static_cast<uint32_t>(0);
             atomicExch(__log_rec + 3, __log_word);
             __log_sum += __log_word;
-            __log_word = static_cast<uint32_t>((((uint64_t)0) & 4294967295));
+            __log_word = static_cast<uint32_t>(static_cast<uint64_t>((((uint64_t)0) & 4294967295)));
             atomicExch(__log_rec + 4, __log_word);
             __log_sum += __log_word;
-            __log_word = static_cast<uint32_t>((((uint64_t)0) >> 32));
+            __log_word = static_cast<uint32_t>(static_cast<uint64_t>((((uint64_t)0) >> 32)));
             atomicExch(__log_rec + 5, __log_word);
             __log_sum += __log_word;
-            __log_word = static_cast<uint32_t>((((uint64_t)(int64_t)(src_0__valid_row)) & 4294967295));
+            __log_word = static_cast<uint32_t>(static_cast<uint64_t>((((uint64_t)(int64_t)(src_0__valid_row)) & 4294967295)));
             atomicExch(__log_rec + 6, __log_word);
             __log_sum += __log_word;
-            __log_word = static_cast<uint32_t>((((uint64_t)(int64_t)(src_0__valid_row)) >> 32));
+            __log_word = static_cast<uint32_t>(static_cast<uint64_t>((((uint64_t)(int64_t)(src_0__valid_row)) >> 32)));
             atomicExch(__log_rec + 7, __log_word);
             __log_sum += __log_word;
             __log_word = static_cast<uint32_t>(107);
@@ -122,16 +122,16 @@ __simt_vf__ __launch_bounds__(256) inline void _tile_add(__ubuf__ float* dst_0, 
             __log_word = static_cast<uint32_t>(1);
             atomicExch(__log_rec + 3, __log_word);
             __log_sum += __log_word;
-            __log_word = static_cast<uint32_t>((((uint64_t)tid_0) & 4294967295));
+            __log_word = static_cast<uint32_t>(static_cast<uint64_t>((((uint64_t)tid_0) & 4294967295)));
             atomicExch(__log_rec + 4, __log_word);
             __log_sum += __log_word;
-            __log_word = static_cast<uint32_t>((((uint64_t)tid_0) >> 32));
+            __log_word = static_cast<uint32_t>(static_cast<uint64_t>((((uint64_t)tid_0) >> 32)));
             atomicExch(__log_rec + 5, __log_word);
             __log_sum += __log_word;
-            __log_word = static_cast<uint32_t>((((uint64_t)(int64_t)(src_0__valid_col)) & 4294967295));
+            __log_word = static_cast<uint32_t>(static_cast<uint64_t>((((uint64_t)(int64_t)(src_0__valid_col)) & 4294967295)));
             atomicExch(__log_rec + 6, __log_word);
             __log_sum += __log_word;
-            __log_word = static_cast<uint32_t>((((uint64_t)(int64_t)(src_0__valid_col)) >> 32));
+            __log_word = static_cast<uint32_t>(static_cast<uint64_t>((((uint64_t)(int64_t)(src_0__valid_col)) >> 32)));
             atomicExch(__log_rec + 7, __log_word);
             __log_sum += __log_word;
             __log_word = static_cast<uint32_t>(107);
@@ -163,8 +163,8 @@ __simt_vf__ __launch_bounds__(256) inline void _tile_add(__ubuf__ float* dst_0, 
           }
           __threadfence();
         }
-        auto _expr_tmp_1_0 = src_0[((0 * 256) + ((int64_t)tid_0))];
-        auto _expr_tmp_2_0 = (_expr_tmp_1_0 + delta_0);
+        auto _expr_tmp_1_0 = src_0[static_cast<int64_t>((static_cast<int64_t>((0 * 256)) + ((int64_t)tid_0)))];
+        auto _expr_tmp_2_0 = static_cast<float>((_expr_tmp_1_0 + delta_0));
         if (sanitizer_log != 0) {
           __gm__ uint32_t* __log_base = reinterpret_cast<__gm__ uint32_t*>(sanitizer_log);
           __gm__ uint32_t* __log_payload = __log_base + 8u;
@@ -193,16 +193,16 @@ __simt_vf__ __launch_bounds__(256) inline void _tile_add(__ubuf__ float* dst_0, 
             __log_word = static_cast<uint32_t>(0);
             atomicExch(__log_rec + 3, __log_word);
             __log_sum += __log_word;
-            __log_word = static_cast<uint32_t>((((uint64_t)0) & 4294967295));
+            __log_word = static_cast<uint32_t>(static_cast<uint64_t>((((uint64_t)0) & 4294967295)));
             atomicExch(__log_rec + 4, __log_word);
             __log_sum += __log_word;
-            __log_word = static_cast<uint32_t>((((uint64_t)0) >> 32));
+            __log_word = static_cast<uint32_t>(static_cast<uint64_t>((((uint64_t)0) >> 32)));
             atomicExch(__log_rec + 5, __log_word);
             __log_sum += __log_word;
-            __log_word = static_cast<uint32_t>((((uint64_t)(int64_t)(dst_0__valid_row)) & 4294967295));
+            __log_word = static_cast<uint32_t>(static_cast<uint64_t>((((uint64_t)(int64_t)(dst_0__valid_row)) & 4294967295)));
             atomicExch(__log_rec + 6, __log_word);
             __log_sum += __log_word;
-            __log_word = static_cast<uint32_t>((((uint64_t)(int64_t)(dst_0__valid_row)) >> 32));
+            __log_word = static_cast<uint32_t>(static_cast<uint64_t>((((uint64_t)(int64_t)(dst_0__valid_row)) >> 32)));
             atomicExch(__log_rec + 7, __log_word);
             __log_sum += __log_word;
             __log_word = static_cast<uint32_t>(107);
@@ -262,16 +262,16 @@ __simt_vf__ __launch_bounds__(256) inline void _tile_add(__ubuf__ float* dst_0, 
             __log_word = static_cast<uint32_t>(1);
             atomicExch(__log_rec + 3, __log_word);
             __log_sum += __log_word;
-            __log_word = static_cast<uint32_t>((((uint64_t)tid_0) & 4294967295));
+            __log_word = static_cast<uint32_t>(static_cast<uint64_t>((((uint64_t)tid_0) & 4294967295)));
             atomicExch(__log_rec + 4, __log_word);
             __log_sum += __log_word;
-            __log_word = static_cast<uint32_t>((((uint64_t)tid_0) >> 32));
+            __log_word = static_cast<uint32_t>(static_cast<uint64_t>((((uint64_t)tid_0) >> 32)));
             atomicExch(__log_rec + 5, __log_word);
             __log_sum += __log_word;
-            __log_word = static_cast<uint32_t>((((uint64_t)(int64_t)(dst_0__valid_col)) & 4294967295));
+            __log_word = static_cast<uint32_t>(static_cast<uint64_t>((((uint64_t)(int64_t)(dst_0__valid_col)) & 4294967295)));
             atomicExch(__log_rec + 6, __log_word);
             __log_sum += __log_word;
-            __log_word = static_cast<uint32_t>((((uint64_t)(int64_t)(dst_0__valid_col)) >> 32));
+            __log_word = static_cast<uint32_t>(static_cast<uint64_t>((((uint64_t)(int64_t)(dst_0__valid_col)) >> 32)));
             atomicExch(__log_rec + 7, __log_word);
             __log_sum += __log_word;
             __log_word = static_cast<uint32_t>(107);
@@ -303,7 +303,7 @@ __simt_vf__ __launch_bounds__(256) inline void _tile_add(__ubuf__ float* dst_0, 
           }
           __threadfence();
         }
-        dst_0[((0 * 256) + ((int64_t)tid_0))] = _expr_tmp_2_0;
+        dst_0[static_cast<int64_t>((static_cast<int64_t>((0 * 256)) + ((int64_t)tid_0)))] = _expr_tmp_2_0;
     } else {
     }
     return;

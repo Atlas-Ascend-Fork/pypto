@@ -646,7 +646,7 @@ TEST(CCECodegenTest, SnapshotsWhileCarriedExpressionsBeforeWritingSlots)
 
     CCECodegen codegen(ir::SectionKind::Vector);
     auto generated = codegen.GenerateSingle(MakeProgram(loop), npu::tile_fwk::NPUArch::DAV_3510);
-    auto save = generated.find("int64_t right__next = (left + right);");
+    auto save = generated.find("int64_t right__next = static_cast<int64_t>((left + right));");
     auto write = generated.find("left = left__next;");
     ASSERT_NE(save, std::string::npos);
     ASSERT_NE(write, std::string::npos);
@@ -1318,7 +1318,8 @@ TEST(CCECodegenTest, EmitsBFloat16ScalarHelpersInVFSection)
     EXPECT_NE(generated.find("#include <pypto_scalar.h>"), std::string::npos);
     EXPECT_NE(generated.find("__simd_vf__ inline void vf_body"), std::string::npos);
     EXPECT_NE(generated.find("converted = pypto_scalar::Cast<float>(lhs);"), std::string::npos);
-    EXPECT_NE(generated.find("equal = (pypto_scalar::Cast<float>(lhs) == pypto_scalar::Cast<float>(rhs));"),
+    EXPECT_NE(generated.find("equal = static_cast<bool>((pypto_scalar::Cast<float>(lhs) == "
+                             "pypto_scalar::Cast<float>(rhs)));"),
               std::string::npos);
     EXPECT_NE(generated.find("negative = pypto_scalar::ChangeSign<false>(rhs);"), std::string::npos);
 }
@@ -1632,8 +1633,26 @@ TEST(CCECodegenTest, KeepsNativeFloorDivAndModForUnsignedIntegers)
     auto floor_mod = std::make_shared<const ir::FloorMod>(dividend, divisor, ir::DataType::UINT64, ir::Span::Unknown());
     CCECodegen codegen(ir::SectionKind::Vector);
 
-    EXPECT_EQ(codegen.GetExprAsCode(floor_div), "(dividend / divisor)");
-    EXPECT_EQ(codegen.GetExprAsCode(floor_mod), "(dividend % divisor)");
+    EXPECT_EQ(codegen.GetExprAsCode(floor_div), "static_cast<uint64_t>((dividend / divisor))");
+    EXPECT_EQ(codegen.GetExprAsCode(floor_mod), "static_cast<uint64_t>((dividend % divisor))");
+}
+
+TEST(CCECodegenTest, PreservesNarrowIntegerResultsInScalarExpressions)
+{
+    const auto span = ir::Span::Unknown();
+    const auto u8 = MakeVar("u8", std::make_shared<const ir::ScalarType>(ir::DataType::UINT8));
+    const auto u16 = MakeVar("u16", std::make_shared<const ir::ScalarType>(ir::DataType::UINT16));
+    const auto ten = std::make_shared<const ir::ConstInt>(10, ir::DataType::UINT8, span);
+    const auto four = std::make_shared<const ir::ConstInt>(4, ir::DataType::UINT8, span);
+    const auto sum = std::make_shared<const ir::Add>(u8, ten, ir::DataType::UINT8, span);
+    const auto comparison = std::make_shared<const ir::Eq>(sum, four, ir::DataType::BOOL, span);
+    const auto product = std::make_shared<const ir::Mul>(u16, u16, ir::DataType::UINT16, span);
+    const auto complement = std::make_shared<const ir::BitNot>(u8, ir::DataType::UINT8, span);
+    CCECodegen codegen(ir::SectionKind::Vector);
+
+    EXPECT_EQ(codegen.GetExprAsCode(comparison), "static_cast<bool>((static_cast<uint8_t>((u8 + 10)) == 4))");
+    EXPECT_EQ(codegen.GetExprAsCode(product), "static_cast<uint16_t>((u16 * u16))");
+    EXPECT_EQ(codegen.GetExprAsCode(complement), "static_cast<uint8_t>((~u8))");
 }
 
 TEST(CCECodegenTest, EmitsArrayAccessForUnmaterializedTupleVar)

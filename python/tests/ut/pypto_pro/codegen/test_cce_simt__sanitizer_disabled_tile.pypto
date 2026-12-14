@@ -23,11 +23,11 @@ template<class Tile, uint32_t N> struct SyncedTile {
 __simt_vf__ __launch_bounds__(256) inline void _tile_add(__ubuf__ float* dst_0, uint32_t dst_0__valid_row, uint32_t dst_0__valid_col, __ubuf__ float* src_0, uint32_t src_0__valid_row, uint32_t src_0__valid_col, uint32_t n_0, float delta_0)
 {
     auto tid_0 = (threadIdx.x + threadIdx.y * blockDim.x + threadIdx.z * blockDim.x * blockDim.y);
-    auto _expr_tmp_0_0 = (tid_0 < n_0);
+    auto _expr_tmp_0_0 = static_cast<bool>((tid_0 < n_0));
     if (_expr_tmp_0_0) {
-        auto _expr_tmp_1_0 = src_0[((0 * 256) + ((int64_t)tid_0))];
-        auto _expr_tmp_2_0 = (_expr_tmp_1_0 + delta_0);
-        dst_0[((0 * 256) + ((int64_t)tid_0))] = _expr_tmp_2_0;
+        auto _expr_tmp_1_0 = src_0[static_cast<int64_t>((static_cast<int64_t>((0 * 256)) + ((int64_t)tid_0)))];
+        auto _expr_tmp_2_0 = static_cast<float>((_expr_tmp_1_0 + delta_0));
+        dst_0[static_cast<int64_t>((static_cast<int64_t>((0 * 256)) + ((int64_t)tid_0)))] = _expr_tmp_2_0;
     } else {
     }
     return;

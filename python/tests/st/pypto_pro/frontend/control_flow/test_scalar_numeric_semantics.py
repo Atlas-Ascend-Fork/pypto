@@ -46,6 +46,32 @@ def scalar_numeric_semantics_kernel(
 
 
 @pl.jit()
+def narrow_integer_kernel(
+    u8: pl.DT_UINT8,
+    s8: pl.DT_INT8,
+    u16: pl.DT_UINT16,
+    s16: pl.DT_INT16,
+    out: pl.Tensor[[7], pl.DT_INT32],
+):
+    with pl.section_vector():
+        u8_rhs = pl.const(10, pl.DT_UINT8)
+        u8_sum = u8 + u8_rhs
+        out[0] = u8_sum
+        out[1] = (u8 + u8_rhs) == pl.const(4, pl.DT_UINT8)
+        out[2] = s8 + pl.const(20, pl.DT_INT8)
+        out[3] = u16 + pl.const(65535, pl.DT_UINT16)
+        out[4] = s16 + pl.const(20, pl.DT_INT16)
+        out[5] = u16 * u16
+        out[6] = ~u8
+
+
+@pl.jit()
+def uint32_add_then_floordiv_kernel(value: pl.DT_UINT32, out: pl.Tensor[[1], pl.DT_INT64]):
+    with pl.section_vector():
+        out[0] = (value + pl.const(4294967295, pl.DT_UINT32)) // pl.const(2, pl.DT_UINT32)
+
+
+@pl.jit()
 def scalar_float_divmod_kernel(
     lhs: pl.DT_FP32,
     rhs: pl.DT_FP32,
@@ -107,6 +133,29 @@ def test_runtime_int_truediv_and_bool_numeric_semantics():
 
 
 @pytest.mark.soc("950", "960")
+def test_narrow_integer_result_boundaries():
+    torch.npu.set_device(ST_DEVICE)
+    # An INT32 output exposes widened results that a narrow store could hide.
+    out = torch.full((7,), -1, device=ST_DEVICE, dtype=torch.int32)
+
+    narrow_integer_kernel[1](250, 120, 256, 32760, out)
+    torch.npu.synchronize()
+
+    assert out.cpu().tolist() == [4, 1, -116, 255, -32756, 0, 5]
+
+
+@pytest.mark.soc("950", "960")
+def test_uint32_add_wraps_before_floordiv():
+    torch.npu.set_device(ST_DEVICE)
+    out = torch.full((1,), -1, device=ST_DEVICE, dtype=torch.int64)
+
+    uint32_add_then_floordiv_kernel[1](1, out)
+    torch.npu.synchronize()
+
+    assert out.cpu().item() == 0
+
+
+@pytest.mark.soc("950", "960")
 def test_runtime_float_floordiv_and_mod_semantics():
     for lhs, rhs, expected_quotient in [
         (7.0, 2.0, 3.0),
@@ -145,6 +194,8 @@ def test_float_divmod_defines_static_tile_shape():
 
 if __name__ == "__main__":
     test_runtime_int_truediv_and_bool_numeric_semantics()
+    test_narrow_integer_result_boundaries()
+    test_uint32_add_wraps_before_floordiv()
     test_runtime_float_floordiv_and_mod_semantics()
     for overflow_case in FLOAT_FLOORDIV_OVERFLOW_CASES:
         test_runtime_float_floordiv_preserves_overflow(*overflow_case)

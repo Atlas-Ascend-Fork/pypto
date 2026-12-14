@@ -50,7 +50,7 @@ __aicore__ inline void pipeline_kernel_impl_cube()
 // line 68 "<tests>/test_debug_line_info.py"
         auto __inline_0_returned_1 = true;
 // line 85 "<build>/pipeline_generated.py"
-        auto _pl_sync_id_2 = (_pl_sync_id_1 + 1);
+        auto _pl_sync_id_2 = static_cast<int64_t>((_pl_sync_id_1 + 1));
 // line 85 "<build>/pipeline_generated.py"
         _pl_sync_id_1 = _pl_sync_id_2;
 // line 85 "<build>/pipeline_generated.py"
@@ -105,7 +105,7 @@ __aicore__ inline void pipeline_kernel_impl_vector()
 // line 73 "<tests>/test_debug_line_info.py"
         auto __inline_0_returned_1 = true;
 // line 85 "<build>/pipeline_generated.py"
-        auto _pl_sync_id_2 = (_pl_sync_id_1 + 1);
+        auto _pl_sync_id_2 = static_cast<int64_t>((_pl_sync_id_1 + 1));
 // line 85 "<build>/pipeline_generated.py"
         _pl_sync_id_1 = _pl_sync_id_2;
 // line 85 "<build>/pipeline_generated.py"

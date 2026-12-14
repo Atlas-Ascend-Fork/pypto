@@ -22,7 +22,7 @@ template<class Tile, uint32_t N> struct SyncedTile {
 #include <pypto_dump.h>
 __simt_vf__ __launch_bounds__(1) inline void simt_read(__gm__ int32_t* data_0, __gm__ int32_t* out_0, uint64_t row_0, uint64_t col_0)
 {
-    auto _expr_tmp_0_0 = *((__gm__ int32_t*)data_0 + ((row_0 * ((uint64_t)2)) + col_0));
+    auto _expr_tmp_0_0 = *((__gm__ int32_t*)data_0 + static_cast<uint64_t>((static_cast<uint64_t>((row_0 * ((uint64_t)2))) + col_0)));
     *((__gm__ int32_t*)out_0 + 1) = _expr_tmp_0_0;
     return;
 }
@@ -30,7 +30,7 @@ __simt_vf__ __launch_bounds__(1) inline void simt_read(__gm__ int32_t* data_0, _
 __aicore__ inline void kernel_impl_vector(__gm__ int32_t* data_0_ptr, __gm__ int32_t* out_0_ptr, uint64_t row_0, uint64_t col_0)
 {
 
-    auto _expr_tmp_0_0 = ((int64_t)*((__gm__ int32_t*)data_0_ptr + ((row_0 * ((uint64_t)2)) + col_0)));
+    auto _expr_tmp_0_0 = ((int64_t)*((__gm__ int32_t*)data_0_ptr + static_cast<uint64_t>((static_cast<uint64_t>((row_0 * ((uint64_t)2))) + col_0))));
     *((__gm__ int32_t*)out_0_ptr + 0) = ((int32_t)_expr_tmp_0_0);
     cce::async_invoke<simt_read>(cce::dim3{1, 1, 1}, (__gm__ int32_t*)data_0_ptr, (__gm__ int32_t*)out_0_ptr, row_0, col_0);
     return;

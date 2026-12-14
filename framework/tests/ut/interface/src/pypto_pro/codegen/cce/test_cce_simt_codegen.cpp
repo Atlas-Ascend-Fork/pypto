@@ -565,7 +565,7 @@ TEST(CCESimtCodegenTest, BFloat16ScalarExpressionsKeepNativeSimtOperations)
                                                            std::make_shared<ir::IRDebugInfo>());
         CCECodegen codegen(ir::SectionKind::Vector);
         auto generated = codegen.GenerateSingle(program, npu::tile_fwk::NPUArch::DAV_3510);
-        EXPECT_NE(generated.find("result = (left + right);"), std::string::npos);
+        EXPECT_NE(generated.find("result = static_cast<bfloat16_t>((left + right));"), std::string::npos);
         EXPECT_EQ(generated.find("pypto_scalar::"), std::string::npos);
     }
 }

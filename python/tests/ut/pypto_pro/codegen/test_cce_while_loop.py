@@ -357,7 +357,7 @@ def test_cce_while_body_and_result_use_independent_slots():
 
             while (true) {
                 if (flag_0) {
-                    auto value_2 = (result_value_0 + 0);
+                    auto value_2 = static_cast<int64_t>((result_value_0 + 0));
                     value_4 = value_2;
                     break;
                 } else {
@@ -366,7 +366,7 @@ def test_cce_while_body_and_result_use_independent_slots():
                 value_1 = 2;
                 continue;
             }
-            auto _test_result_0 = (value_4 + 1);
+            auto _test_result_0 = static_cast<int64_t>((value_4 + 1));
             return;
         }
         #endif

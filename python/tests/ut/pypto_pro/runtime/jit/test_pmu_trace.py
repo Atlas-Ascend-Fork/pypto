@@ -234,7 +234,7 @@ def test_explicit_nonzero_block_filter_is_preserved(tmp_path, target):
     result = generate(tmp_path, filtered)
     block = re.search(r'auto (\w+) = \(int64_t\)\(__pypto_block_idx_value\(\)\);', result.content)
     assert block is not None
-    condition = re.search(rf'auto (\w+) = \({block.group(1)} == 1\);', result.content)
+    condition = re.search(rf'auto (\w+) = static_cast<bool>\(\({block.group(1)} == 1\)\);', result.content)
     assert condition is not None
     assert re.search(
         rf'if \({condition.group(1)}\) {{\s*bisheng::cce::mark_stamp<PIPE_S, 7>\(\);\s*}}', result.content,
