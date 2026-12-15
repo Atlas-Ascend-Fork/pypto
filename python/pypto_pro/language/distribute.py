@@ -6,6 +6,9 @@
 # INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY, OR FITNESS FOR A PARTICULAR PURPOSE.
 # See LICENSE in the root of the software repository for the full text of the License.
 # -----------------------------------------------------------------------------------------------------------
+
+from __future__ import annotations
+
 import enum
 from typing import TYPE_CHECKING, NamedTuple
 
@@ -571,7 +574,7 @@ def channel(win: Window, buffer: int, /, *, peer: int | None = None) -> Channel:
 
 
 @_api_decl
-def buffer_channel(ch: "Channel", buf_addr: int, buf_bytes: int, /) -> BufferChannel:
+def buffer_channel(ch: Channel, buf_addr: int, buf_bytes: int, /) -> BufferChannel:
     """Bind a caller-reserved UB staging buffer to an opened channel (device-only).
 
     Must be the RHS of a simple assignment, outside control flow — the C++ object
@@ -604,7 +607,7 @@ def buffer_channel(ch: "Channel", buf_addr: int, buf_bytes: int, /) -> BufferCha
     """
 
 
-def _get_hccl_name(group: "dist.ProcessGroup") -> str:
+def _get_hccl_name(group: dist.ProcessGroup) -> str:
     import torch
     import torch.distributed as dist
 
@@ -612,7 +615,7 @@ def _get_hccl_name(group: "dist.ProcessGroup") -> str:
     return group._get_backend(torch.device("npu")).get_hccl_comm_name(dist.get_rank())
 
 
-def create_window(group: "dist.ProcessGroup", name=None, memories=None, layer: int = -1):
+def create_window(group: dist.ProcessGroup, name=None, memories=None, layer: int = -1):
     """Create and connect a communication window over ``group`` (all-rank collective).
 
     The window allocates only its framework-owned barrier region (one zeroed L2 line,
@@ -670,7 +673,7 @@ def create_window(group: "dist.ProcessGroup", name=None, memories=None, layer: i
     return win
 
 
-def get_topology(group: "dist.ProcessGroup", layer: int = -1) -> Topology:
+def get_topology(group: dist.ProcessGroup, layer: int = -1) -> Topology:
     """Query the rank-graph topology of ``group`` (host-side; not a collective).
 
     Args:

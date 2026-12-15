@@ -32,7 +32,7 @@ def _log_fields(stmt):
     assert log.args[0].value & 0xFFFF == 2
     names = [name for name, _ in ir.sanitizer_record_layouts()[2][1]]
     assert len(log.args) == len(names) + 3
-    return dict(zip(names[:-1], log.args[1:-3], strict=True))
+    return dict(zip(names[:-1], log.args[1:-3]))
 
 
 def _slice_records(statements):
@@ -207,6 +207,6 @@ def test_existing_validshape_and_transfer_records_omit_slice_metadata():
     assert len(logs) == 3  # set_validshape plus source/destination transfer windows
     for log in logs:
         assert len(log.args) == len(names) + 3
-        fields = dict(zip(names[:-1], log.args[1:-3], strict=True))
+        fields = dict(zip(names[:-1], log.args[1:-3]))
         assert fields["layout_kind"].value == -1
         assert all(fields[name].value == -1 for name in ("base_addr", "shape_row", "shape_col", "dtype_bits"))

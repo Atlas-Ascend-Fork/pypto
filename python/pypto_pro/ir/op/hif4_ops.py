@@ -123,10 +123,11 @@ def compute_hf4_scale_tile_offsets(
             f"load_tile: an HF4 scale Tile's non-group-axis extent must be static, got {x_extent}"
         )
 
+    group_offset, x_offset = tile_offsets.elements
     group_scale = ConstInt(group_pitch // 4, DataType.INT64, span)
     x_scale = ConstInt(x_pitch, DataType.INT64, span)
     offsets = []
-    for block, scale in zip(tile_offsets.elements, (group_scale, x_scale), strict=True):
+    for block, scale in ((group_offset, group_scale), (x_offset, x_scale)):
         if isinstance(block, ConstInt):
             offsets.append(ConstInt(block.value * scale.value, DataType.INT64, span))
         else:

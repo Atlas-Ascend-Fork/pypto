@@ -11,6 +11,8 @@
 """Unit tests for TypeResolver."""
 # DSL function bodies are parsed as AST, not executed -suppress pyright errors
 # from type-checking the annotations and kwargs inside kernel bodies.
+from __future__ import annotations
+
 import ast
 from typing import TYPE_CHECKING, Any
 
@@ -26,7 +28,7 @@ if TYPE_CHECKING:
 
 
 def _make_resolver(
-    closure_vars: dict | None = None, scope_lookup: "Callable[[str], Any | None] | None" = None
+    closure_vars: dict | None = None, scope_lookup: Callable[[str], Any | None] | None = None
 ) -> TypeResolver:
     """Create a TypeResolver with ExprEvaluator from closure_vars."""
     namespace = {"pl": pl, "ND": pl.ND, "NZ": pl.NZ}

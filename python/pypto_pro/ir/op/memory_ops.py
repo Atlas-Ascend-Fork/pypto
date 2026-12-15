@@ -166,7 +166,7 @@ def _validate_offsets(
             f"{op_name}: Tensor rank {len(shape)} requires exactly {len(shape)} offsets, got {len(offsets)}"
         )
 
-    for i, (off, limit) in enumerate(zip(offsets, shape, strict=True)):
+    for i, (off, limit) in enumerate(zip(offsets, shape)):
         limit_val = _const_int_value(limit) if check_bounds else None
         upper_bound = limit_val - 1 if limit_val is not None else None
         require_int(
@@ -183,7 +183,7 @@ def _validate_offset_alignment(
     alignments: Sequence[int],
 ) -> None:
     """Validate statically known offsets against per-axis element alignments."""
-    for i, (off, alignment) in enumerate(zip(offsets, alignments, strict=True)):
+    for i, (off, alignment) in enumerate(zip(offsets, alignments)):
         if alignment <= 1:
             continue
         off_val = _const_int_value(off)

@@ -573,7 +573,7 @@ class BufferParserMixin:
 
         dims = [offset_operand(dim) for dim in shape]
         if strides:
-            axis_offsets = ((dim - 1) * offset_operand(step) for dim, step in zip(dims, strides, strict=True))
+            axis_offsets = ((dim - 1) * offset_operand(step) for dim, step in zip(dims, strides))
             return sum(axis_offsets, 1)
         return prod(dims)
 

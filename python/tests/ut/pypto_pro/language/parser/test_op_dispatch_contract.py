@@ -480,6 +480,7 @@ def test_channel_builder_uses_parsed_operands(channel_parser, arguments, expecte
     ("win, 65", "InvalidVal", "64-byte aligned"),
     ("win, 64, peer=-1", "InvalidVal", "peer must be at least 0, got -1"),
     ("win, 64, peer=None", "InvalidType", "peer must be an integer"),
+    ("win, 64, peer=win", "InvalidType", r"peer expects int \| None"),
     ("win, 64, 1", "InvalidArgument", "too many positional arguments"),
 ])
 def test_channel_builder_rejects_invalid_operands(runtime, channel_parser, arguments, error, diagnostic):

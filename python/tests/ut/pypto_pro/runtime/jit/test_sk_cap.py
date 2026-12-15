@@ -15,6 +15,8 @@ means anything once the kernel is bound, so ``None`` means "no superkernel entry
 ``pl.SkCap`` member (conventionally ``CAP_4_DISABLE_DCCI_ALL``) both enables and
 configures it.
 """
+from __future__ import annotations
+
 from pypto_pro._errors import InvalidArgument, NotSupported
 import pypto_pro.language as pl
 from pypto_pro.runtime.compile_config import get_jit_compile_config
