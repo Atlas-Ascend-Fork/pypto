@@ -17,8 +17,6 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstring>
-#include <cmath>
-#include <iomanip>
 #include <map>
 #include <set>
 #include <typeindex>
@@ -423,11 +421,7 @@ void IRTextDumper::VisitExpr_(const ConstIntPtr& op) { stream_ << op->value_; }
 void IRTextDumper::VisitExpr_(const ConstFloatPtr& op)
 {
     double value = op->value_;
-    if (std::fabs(value) - std::floor(value) < 1e-10) {
-        stream_ << std::fixed << std::setprecision(1) << value;
-    } else {
-        stream_ << value;
-    }
+    stream_ << FormatFloatLiteral(value);
 }
 
 void IRTextDumper::VisitExpr_(const ConstBoolPtr& op) { stream_ << (op->value_ ? IR_KW_TRUE : IR_KW_FALSE); }

@@ -75,7 +75,7 @@ program #entry() {
                 yield;
             }
             int64_t %s_0 = (%i_0 add 1);
-            float %r_0 = ((cast float %i_0) mul 0.5);
+            float %r_0 = ((cast float %i_0) mul 5e-1);
             ptr.store(ptr.field(%_pl_ctx_0_0, field=i), %i_0);
             ptr.store(ptr.field(%_pl_ctx_0_0, field=_pl_task_id), %_pl_task_id_1);
             int64_t %_expr_tmp_13_0 = ptr.load(ptr.field(%_struct_0_0, field=f));

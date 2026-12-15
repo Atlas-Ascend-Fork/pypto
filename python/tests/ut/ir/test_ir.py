@@ -236,7 +236,7 @@ def test_basic_expr():
 
     # ConstFloat
     cf = ir.ConstFloat(3.14, ir.FP32, span)
-    assert str(cf) == "3.14"
+    assert float(str(cf)) == 3.14
 
     # ConstBool
     cb = ir.ConstBool(True, span)
@@ -522,3 +522,23 @@ def test_update_jump_values_preserves_statement_identity(jump_type):
     assert isinstance(jump.value[0], ir.ConstInt)
     assert jump.value[0].value == 7
     assert jump.value[0].type.dtype == ir.INT32
+
+
+@pytest.mark.parametrize(
+    "value",
+    [0.1, 9.9, 123456.789, 1000.0, 0.001234567890123456, 1e-8, 1e20, 1e-20, 5e-324, 1.0000000000000002, -0.0,
+     float("inf"), float("-inf")],
+)
+def test_float_literal_dump_load_is_lossless(value):
+    import pypto.pypto_impl as impl
+
+    span = ir.Span.unknown()
+    var = ir.Var("c_0", ir.ScalarType(ir.FP64), span)
+    const = ir.ConstFloat(value, ir.FP32, span)
+    body = ir.AssignStmt([var], const, span)
+    function = ir.IRBuilder().create_function("f", [], [], body, span)
+    text = impl.ir.text_dump(ir.IRBuilder().create_program([function], "main", span))
+
+    loaded = impl.ir.text_load_program(text).functions["f"].body.stmts[0].value
+    assert isinstance(loaded, ir.ConstFloat)
+    assert repr(loaded.value) == repr(value)

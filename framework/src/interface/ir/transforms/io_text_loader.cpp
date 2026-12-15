@@ -168,7 +168,7 @@ private:
                 return IRTextLexerToken{kind, lexeme, val, 0.0, begin, end};
             }
             case IRTextLexerTokenKind::TokFloat:
-                return IRTextLexerToken{kind, lexeme, 0, std::stod(lexeme), begin, end};
+                return IRTextLexerToken{kind, lexeme, 0, std::strtod(lexeme.c_str(), nullptr), begin, end};
             case IRTextLexerTokenKind::TokVarName:
             case IRTextLexerTokenKind::TokAttrName:
                 return IRTextLexerToken{kind, lexeme.substr(1), 0, 0.0, begin, end};
@@ -843,7 +843,8 @@ ExprPtr IRTextParser::ParseExprFloat()
 {
     auto val = Peek().floatVal;
     ++cur_;
-    return std::make_shared<ConstFloat>(val, DataType::FP64, Span::Unknown());
+    auto dtype = IsPro() ? DataType::FP32 : DataType::FP64;
+    return std::make_shared<ConstFloat>(val, dtype, Span::Unknown());
 }
 
 ExprPtr IRTextParser::ParseExprTrue()

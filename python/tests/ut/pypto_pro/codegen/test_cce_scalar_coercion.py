@@ -96,7 +96,7 @@ def test_float_scalar_is_emitted_as_a_truncated_integer_literal(dtype, elem_byte
     ir_text = _parse_to_ir(kernel)
     assert "vf.adds(" in ir_text
     # The IR carries the scalar as written -- nothing has been truncated yet.
-    assert _vf_adds_scalar(ir_text) == str(scalar)
+    assert float(_vf_adds_scalar(ir_text)) == scalar
 
     cpp = _compile_to_cce(kernel)
 

@@ -3,8 +3,8 @@ program #entry() {
         tuple<int64_t, int64_t> %_tuple_anchor_0_0 = tuple(1, 64);
         mutex_tile<tile<1 x 64, float, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 0> %a_0 = block.make_mutex_tile(tuple(1, 64), tuple(), tuple(), dtype=float, target_memory=Vec, compact=1, memref_addr=0, memref_size=256, memref_id=<id>);
         mutex_tile<tile<1 x 64, float, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 0> %b_0 = block.make_mutex_tile(tuple(1, 64), tuple(), tuple(), dtype=float, target_memory=Vec, compact=1, memref_addr=256, memref_size=256, memref_id=<id>);
-        block.adds(%b_0, %a_0, 0.5);
-        block.subs(%b_0, %b_0, 0.25);
+        block.adds(%b_0, %a_0, 5e-1);
+        block.subs(%b_0, %b_0, 2.5e-1);
         block.muls(%b_0, %b_0, 2.0);
         return;
     }

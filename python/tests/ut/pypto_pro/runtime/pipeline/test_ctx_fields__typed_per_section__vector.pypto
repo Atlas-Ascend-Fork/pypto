@@ -44,7 +44,7 @@ program #entry() {
         tuple<int64_t> %_tg___inline_2_return_val_cursor_0 = struct.create(1, name=_TileGroupCursor, fields=[cursor]);
         tuple<tuple<mutex_tile<tile<64 x 128, half, tile_view<-1 x -1>, hw_info<col_major, row_major, 512, null, normal>>, 0>, mutex_tile<tile<64 x 128, half, tile_view<-1 x -1>, hw_info<col_major, row_major, 512, null, normal>>, 0>>, tuple<int64_t>> %__inline_2_return_val_1 = tuple(%_tg___inline_2_return_val_tiles_0, %_tg___inline_2_return_val_cursor_0);
         tuple<tuple<mutex_tile<tile<64 x 128, half, tile_view<-1 x -1>, hw_info<col_major, row_major, 512, null, normal>>, 0>, mutex_tile<tile<64 x 128, half, tile_view<-1 x -1>, hw_info<col_major, row_major, 512, null, normal>>, 0>>, tuple<int64_t>> %left_0 = tuple(%_tg___inline_2_return_val_tiles_0, %_tg___inline_2_return_val_cursor_0);
-        ptr.store(ptr.field(%_struct_0_0, field=f), 0.5);
+        ptr.store(ptr.field(%_struct_0_0, field=f), 5e-1);
         ptr.store(ptr.field(ptr.index(%_array_1_0, 0), field=_pl_is_valid), 0);
         ptr.store(ptr.field(ptr.index(%_array_1_0, 0), field=f), 0.0);
         ptr.store(ptr.field(ptr.index(%_array_1_0, 0), field=i), 0);
@@ -72,7 +72,7 @@ program #entry() {
                 ptr.store(ptr.field(%_pl_ctx_0_0, field=_pl_is_valid), 0);
                 yield;
             }
-            float %s_0 = ((cast float %i_0) mul 0.5);
+            float %s_0 = ((cast float %i_0) mul 5e-1);
             int64_t %r_0 = (%i_0 add 1);
             ptr.store(ptr.field(%_pl_ctx_0_0, field=i), %i_0);
             ptr.store(ptr.field(%_pl_ctx_0_0, field=_pl_task_id), %_pl_task_id_1);

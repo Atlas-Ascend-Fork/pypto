@@ -40,3 +40,12 @@ def test_pro_value_types_are_restored():
     assert kwargs["name"] == "Baz"
     assert kwargs["field"] == "cursor"
     assert kwargs["fields"] == ["a", "b"]
+
+
+def test_pro_float_constant_loads_as_fp32():
+    func, text = _load("test_io_text_pro_values.pypto")
+    consts = [stmt.value for stmt in func.body.stmts[1:]]
+    assert all(isinstance(const, ir.ConstFloat) and const.dtype == ir.DataType.FP32 for const in consts)
+    expected = [1.5, 0.1, 123456.789, 0.001234567890123456, 1.0000000000000002, 1e-08, 1000.0]
+    assert [const.value for const in consts] == expected
+    assert str(func).rstrip("\n") == text.rstrip("\n")

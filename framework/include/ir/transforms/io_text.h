@@ -525,6 +525,9 @@ inline bool IsIdentifierKwarg(const std::string& key)
 // ===========================================================================
 // Dumper
 // ===========================================================================
+// Text of a float value in scientific notation that reads back as the same double, without redundant zeros.
+std::string FormatFloatLiteral(double value);
+
 class IRTextDumper : public IRVisitor {
     using IRVisitor::VisitExpr_;
     using IRVisitor::VisitStmt_;

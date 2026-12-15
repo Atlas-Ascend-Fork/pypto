@@ -153,25 +153,46 @@ void PrintMap(std::ostream& stream, const std::map<Key, int64_t>& values)
     stream << IR_PUN_RBRACKET;
 }
 
-// Full precision for the value, written through a local stream so the setting cannot leak into later attributes.
-std::string FormatFloat(double value)
-{
-    std::ostringstream os;
-    os << std::setprecision(std::numeric_limits<double>::max_digits10) << value;
-    return os.str();
-}
+} // namespace
 
-// Keep a float marker, or the loader reads it back as int64_t (Element data is exempt: dtype disambiguates).
+// Scientific notation with full precision always reads back as the same double.
 std::string FormatFloatLiteral(double value)
 {
-    std::string text = FormatFloat(value);
-    if (std::isfinite(value) && text.find_first_of(".eE") == std::string::npos) {
-        text += ".0";
+    std::ostringstream os;
+    if (!std::isfinite(value)) {
+        os << value;
+        return os.str();
+    }
+    os << std::scientific << std::setprecision(std::numeric_limits<double>::max_digits10 - 1) << value;
+    std::string text = os.str();
+    const size_t exponent = text.find('e');
+    // Drop the trailing zeros of the mantissa, and its point once nothing follows it.
+    size_t end = exponent;
+    while (text[end - 1] == '0') {
+        --end;
+    }
+    if (text[end - 1] == '.') {
+        --end;
+    }
+    text.erase(end, exponent - end);
+    // Drop the leading zeros of the exponent, and the whole suffix when it is zero.
+    const size_t marker = text.find('e');
+    const bool negative = text[marker + 1] == '-';
+    size_t first = marker + 2;
+    while (first + 1 < text.size() && text[first] == '0') {
+        ++first;
+    }
+    if (text[first] == '0') {
+        text.erase(marker);
+        // Keep a float marker, or the loader reads it back as int64_t.
+        if (text.find('.') == std::string::npos) {
+            text += ".0";
+        }
+    } else {
+        text = text.substr(0, marker + 1) + (negative ? "-" : "") + text.substr(first);
     }
     return text;
 }
-
-} // namespace
 
 void IRTextDumper::PrintAttrValue(const std::string& key, const std::any& value)
 {
@@ -256,7 +277,7 @@ void IRTextDumper::PrintAttrValue(const std::string& key, const std::any& value)
         } else if (elem.IsUnsigned()) {
             stream_ << elem.GetUnsignedData();
         } else if (elem.IsFloat()) {
-            stream_ << FormatFloat(static_cast<double>(elem.GetFloatData()));
+            stream_ << FormatFloatLiteral(static_cast<double>(elem.GetFloatData()));
         } else {
             stream_ << static_cast<int64_t>(0);
         }

@@ -1,3 +1,10 @@
 function f incast() outcast() #entry(false) #type(pro) {
     int64_t %v_0 = foo(dtype=int64_t, target_memory=Vec, dims=[1, 2, 3], callee=bar, name=Baz, field=cursor, fields=[a, b]);
+    float %c_0 = 1.5;
+    float %c_1 = 1.0000000000000001e-1;
+    double %c_2 = 1.23456789e5;
+    double %c_3 = 1.2345678901234561e-3;
+    double %c_4 = 1.0000000000000002;
+    float %c_5 = 1e-8;
+    double %c_6 = 1e3;
 }
