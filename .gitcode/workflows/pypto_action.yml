@@ -125,7 +125,7 @@ stages:
           image_version: ${{ jobs.JOB_image.outputs.staticcheck }}
     pre:
     - type: auto
-    fail-fast: false
+    fail-fast: true
   stage3:
     name: UT
     jobs:
@@ -254,7 +254,7 @@ stages:
           runner_spec: 'xlarge'
     pre:
     - type: auto
-    fail-fast: false
+    fail-fast: true
   stage4:
     name: UT_report
     jobs:

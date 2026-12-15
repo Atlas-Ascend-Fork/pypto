@@ -139,6 +139,7 @@ class DistributedSTestAccelerate(STestAccelerate):
             str(rank_size),
             str(self.exe.file),
             f"--gtest_filter={case_name}",
+            "--gtest_brief=1",
         ]
         device_info = f"DeviceGroup{device_group}"
         logging.info(f"Executing {case_name} on {device_info} with rank_size {rank_size}.")

@@ -1041,7 +1041,7 @@ class TestsAccelerate(ABC):
         self, ctx: CaseContext, param: ExecParam, case_name: str
     ) -> Tuple[subprocess.CompletedProcess, str, timedelta]:
         """Unified case execution entry point - subclasses override this method to implement different modes"""
-        return self.exe.run(params=[f"--gtest_filter={case_name}"], envs=param.get_envs())
+        return self.exe.run(params=[f"--gtest_filter={case_name}", "--gtest_brief=1"], envs=param.get_envs())
 
     def _cntr_set_cpu_affinity(self, cntr_id: int):
         """Set CPU affinity at Cntr startup
@@ -1090,15 +1090,15 @@ class TestsAccelerate(ABC):
                     cntr_id=cntr_id, cmd=cmd, ret_code=ret.returncode, out=ret.stdout, err=ret.stderr
                 )
             else:
-                msg = f"{ret.stdout}\n{ret.stderr}"
+                # Passing case output is suppressed to avoid gtest template lines flooding the CI
+                # log and burying real failures; failing case output is kept in the exception path.
                 logging.info(
-                    "%s[%s] [END] %s %s Output Below:",
+                    "%s[%s] [END] %s %s",
                     self.cntr_name,
                     cntr_id,
                     run_desc,
                     self._case_progress(update=True),
                 )
-                log_lines(logging.INFO, msg, f"{self.cntr_name}[{cntr_id}] Case({case_name}) ")
                 self._put_case_execution_info(info=ctx.brief)
         except subprocess.TimeoutExpired as e:
             self._put_case_terminate_info(info=ctx.brief)  # On timeout, proactively exit and report elapsed duration

@@ -168,7 +168,7 @@ function(PTO_Fwk_STest_RunExe)
                 foreach (Filter ${ARG_GTEST_FILTER_LIST})
                     add_custom_command(
                             TARGET ${ARG_TARGET} POST_BUILD
-                            COMMAND ${BashCmdSetup} ./${ARG_TARGET} ARGS '--gtest_filter=${Filter}'
+                            COMMAND ${BashCmdSetup} ./${ARG_TARGET} ARGS '--gtest_filter=${Filter}' '--gtest_brief=1'
                             COMMENT "${Comment} [${GtestFilterListIdx}/${GtestFilterListLen}] With --gtest_filter=${Filter}"
                             WORKING_DIRECTORY ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}
                     )
@@ -416,7 +416,7 @@ function(PTO_Fwk_STest_Distributed_RunExe)
                     )
                     add_custom_command(
                             TARGET ${ARG_TARGET} POST_BUILD
-                            COMMAND ${BashCmdSetup} mpirun -n ${RankSize} ./${ARG_TARGET} ARGS '--gtest_filter=${Filter}'
+                            COMMAND ${BashCmdSetup} mpirun -n ${RankSize} ./${ARG_TARGET} ARGS '--gtest_filter=${Filter}' '--gtest_brief=1'
                             COMMENT "${Comment} [${GtestFilterListIdx}/${GtestFilterListLen}] With --gtest_filter=${Filter}"
                             WORKING_DIRECTORY ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}
                     )

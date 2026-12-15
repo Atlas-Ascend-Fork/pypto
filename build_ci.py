@@ -49,6 +49,7 @@ Examples:
 
 import abc
 import argparse
+from collections import deque
 import dataclasses
 from datetime import datetime, timedelta, timezone
 from importlib import metadata
@@ -59,11 +60,13 @@ import multiprocessing
 import os
 from pathlib import Path
 import platform
+import re
 import shlex
 import shutil
 import signal
 import subprocess
 import sys
+import threading
 from typing import Any, Dict, List, Optional, Tuple
 
 from packaging import requirements
@@ -73,6 +76,54 @@ try:
 except ImportError:
     _find_system_cmake = None
     get_job_num = None
+
+# 并行构建输出错误摘要相关配置
+BUILD_OUTPUT_BUFFER_LINES = 20000  # 构建输出滚动缓冲区行数上限
+BUILD_EXIT_WAIT_SECS = 10  # 子进程退出后等待输出转发线程排空剩余输出的时限
+BUILD_ERROR_PATTERN = re.compile(
+    r"error:|Error\s+\d+|FAILED:|ninja: build stopped|CMake Error|undefined reference"
+)
+DIAG_CONTEXT_PATTERN = re.compile(r"^\s*\d*\s*\||^\s*\^|^\s*~")
+
+
+def extract_build_failure_digest(output_lines, max_items: int = 60) -> List[str]:
+    """从并行构建输出中提取编译/链接错误摘要
+
+    匹配 gcc/clang/ninja/make/CMake 的错误行, 并附带紧随其后的诊断上下文行
+    (源码行与 caret 指示), 用于在构建失败时直接定位出错的文件与原因,
+    避免错误信息淹没在海量并行构建输出中。
+
+    :param output_lines: 构建输出行列表(通常来自滚动缓冲区)
+    :param max_items: 最多提取的错误条目数
+    :return: 错误摘要行列表
+    """
+    matched_idx = [idx for idx, ln in enumerate(output_lines) if BUILD_ERROR_PATTERN.search(ln)]
+    if not matched_idx:
+        return []
+    digest: List[str] = []
+    shown = set()
+    shown_items = 0
+    for idx in matched_idx:
+        if idx in shown:
+            continue
+        if shown_items >= max_items:
+            break
+        digest.append(output_lines[idx])
+        shown.add(idx)
+        shown_items += 1
+        extra = 0
+        cursor = idx + 1
+        while cursor < len(output_lines) and extra < 3:
+            ln = output_lines[cursor]
+            if not DIAG_CONTEXT_PATTERN.match(ln):
+                break
+            digest.append(ln)
+            shown.add(cursor)
+            extra += 1
+            cursor += 1
+    if len(matched_idx) > shown_items:
+        digest.append(f"... (matched {len(matched_idx)} error lines, only first {shown_items} shown)")
+    return digest
 
 
 class CMakeParam(abc.ABC):
@@ -1329,7 +1380,10 @@ class BuildCtrl(CMakeParam):
                    -> process3(Python) -> process4(exe)
                If process1 times out, it needs to notify all child/grandchild processes to terminate
 
-        This function supports timeout recalculation, which only occurs on successful execution.
+        Output is streamed to the console in real time (preserving live progress in the CI log),
+        while a bounded rolling buffer is kept. When the build fails, an error digest is extracted
+        from the buffer and printed, so that compiler errors buried in massive parallel build
+        output can be located directly.
 
         :param cmd: Build command
         :param update_env: Environment variables (additional updates)
@@ -1345,33 +1399,60 @@ class BuildCtrl(CMakeParam):
             os.killpg(_pgid, signal.SIGINT)
 
         ts = datetime.now(tz=timezone.utc)
-        stdout = None
-        stderr = None
         env = os.environ.copy()
         env.update(update_env if update_env else {})
+
+        output_lines = deque(maxlen=BUILD_OUTPUT_BUFFER_LINES)
+
+        def _pump_output(stream):
+            """Forward child output to the console line by line and keep a rolling buffer.
+
+            Runs in a daemon thread so that the main thread can wait on the process with an
+            independent timeout; a silent hung child must still be timed out even though it
+            never produces output for readline() to return.
+            """
+            for line in iter(stream.readline, ""):
+                sys.stdout.write(line)
+                sys.stdout.flush()
+                output_lines.append(line.rstrip("\r\n"))
+
         with subprocess.Popen(
-            shlex.split(cmd), env=env, text=True, encoding='utf-8', start_new_session=True
+            shlex.split(cmd), env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            text=True, encoding='utf-8', errors='replace', start_new_session=True,
         ) as process:
+            reader = threading.Thread(target=_pump_output, args=(process.stdout,), daemon=True)
+            reader.start()
             try:
-                stdout, stderr = process.communicate(timeout=self.remain_timeout)
-            except subprocess.TimeoutExpired as e:
+                # The timeout is enforced by the parent independently of child output,
+                # matching the semantics of subprocess.communicate(timeout=...).
+                ret_code = process.wait(timeout=self.remain_timeout)
+            except subprocess.TimeoutExpired:
                 _stop_pg(_msg=f"Timeout({self.remain_timeout})", _p=process)
-                raise e
-            except KeyboardInterrupt as e:
+                raise
+            except KeyboardInterrupt:
                 _stop_pg(_msg="KeyboardInterrupt", _p=process)
-                raise e
-            except Exception as e:
+                raise
+            except Exception:
                 process.kill()
-                raise e
-            finally:
-                stdout = stdout or ""
-                stderr = stderr or ""
-            ret_code = process.poll()
-            if check and ret_code:
-                raise subprocess.CalledProcessError(ret_code, process.args, output=stdout, stderr=stderr)
-        # Update remaining timeout
+                raise
+            # Drain output already written by the child before returning.
+            reader.join(timeout=BUILD_EXIT_WAIT_SECS)
         duration = self._duration(ts=ts)
-        return subprocess.CompletedProcess(process.args, ret_code, stdout, stderr), duration
+        if check and ret_code:
+            digest = extract_build_failure_digest(output_lines)
+            if digest:
+                logging.error(
+                    "%s Build Failure Digest(%s lines), full output is in the log above:", pg_desc, len(digest)
+                )
+                for item in digest:
+                    logging.error("%s", item)
+            else:
+                logging.error(
+                    "%s build failed, no known error pattern found in buffered output(%s lines)",
+                    pg_desc, len(output_lines),
+                )
+            raise subprocess.CalledProcessError(ret_code, process.args, output="\n".join(digest))
+        return subprocess.CompletedProcess(process.args, ret_code, "\n".join(output_lines), ""), duration
 
     def get_cfg_cmd(self, ext: Optional[Any] = None) -> str:
         """Generate CMake Configure command

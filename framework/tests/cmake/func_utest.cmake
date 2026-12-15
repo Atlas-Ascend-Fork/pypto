@@ -106,7 +106,7 @@ function(PTO_Fwk_UTest_RunExe)
         else ()
             add_custom_command(
                     TARGET ${ARG_TARGET} POST_BUILD
-                    COMMAND ${BashCmdSetup} ./${ARG_TARGET}
+                    COMMAND ${BashCmdSetup} ./${ARG_TARGET} ARGS '--gtest_brief=1'
                     COMMENT "${Comment}"
                     WORKING_DIRECTORY ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}
             )
