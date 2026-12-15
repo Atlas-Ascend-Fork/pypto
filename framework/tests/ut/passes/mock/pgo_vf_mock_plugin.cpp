@@ -107,7 +107,7 @@ FunctionPtr MakeOutput(const FunctionPtr& view, int unitCount, bool tagBarriers,
     stmts.push_back(std::make_shared<ReturnStmt>(span));
     auto body = std::make_shared<SeqStmts>(std::move(stmts), span);
     return std::make_shared<const Function>(view->name_, params.empty() ? view->params_ : params, view->returnTypes_,
-                                            body, span, FunctionType::SIMD_VF);
+                                            body, span, FunctionType::SIMD_VF, false, view->attrs_);
 }
 
 ExprPtr MakeFreeSymbol(const Span& span, const std::string& name = "sym_a")
@@ -245,6 +245,39 @@ extern "C" npu::tile_fwk::Status PGOVFRun(const pypto::ir::ProgramPtr&, const py
                 std::make_shared<SeqStmts>(std::vector<StmtPtr>{}, function->span_), function->span_,
                 FunctionType::SIMD_VF);
             return npu::tile_fwk::SUCCESS;
+        case 19: { // multiple loops, an untagged barrier and an explicit scalar parameter
+            const auto& span = function->span_;
+            auto params = function->params_;
+            params.push_back(std::static_pointer_cast<const Var>(MakeFreeSymbol(span)));
+            std::vector<StmtPtr> stmts{MakeLoopUnit(function, span), MakeBareBarrier(span),
+                                       MakeLoopUnit(function, span), std::make_shared<ReturnStmt>(span)};
+            outFunction = std::make_shared<const Function>(function->name_, std::move(params), function->returnTypes_,
+                                                           std::make_shared<SeqStmts>(std::move(stmts), span), span,
+                                                           FunctionType::SIMD_VF);
+            return npu::tile_fwk::SUCCESS;
+        }
+        case 20: { // The same intermediate survives in two statements.
+            auto body = std::static_pointer_cast<const SeqStmts>(function->body_);
+            auto op = std::static_pointer_cast<const TensorOpStmt>(body->stmts_.front());
+            // Symbol unification rebuilds the tile Var while preserving its name.
+            const auto& tile = op->result_.front();
+            auto rebuilt = std::make_shared<Var>(tile->name_, tile->GetType(), tile->span_);
+            outFunction = MakeOutput(function, 2, false, 0, rebuilt, {});
+            return npu::tile_fwk::SUCCESS;
+        }
+        case 21: { // The optimizer eliminates both the intermediate and its dynamic extent.
+            const auto& params = function->params_;
+            if (params.size() != 4 || !std::dynamic_pointer_cast<const TileType>(params[2]->GetType()) ||
+                !std::dynamic_pointer_cast<const ScalarType>(params[3]->GetType())) {
+                return npu::tile_fwk::FAILED;
+            }
+            const auto tile = std::static_pointer_cast<const TileType>(params[2]->GetType());
+            if (!tile->tileView_ || tile->tileView_->validShape.at(0) != params[3]) {
+                return npu::tile_fwk::FAILED;
+            }
+            outFunction = MakeOutput(function, 1, true, 0, params.front(), {});
+            return npu::tile_fwk::SUCCESS;
+        }
         case 0:
         default:
             return npu::tile_fwk::FAILED;

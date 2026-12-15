@@ -37,6 +37,7 @@
 #include "passes/block_graph_pass/pgo_vf/pgo_vf.h"
 #include "passes/block_graph_pass/pgo_vf/pgo_vf_api.h"
 
+#include "ir/type.h"
 #include "symbolic_scalar_test_utils.h"
 #include "tilefwk/error_manager.h"
 
@@ -66,6 +67,9 @@ constexpr int kMockLoopUnit = 15;
 constexpr int kMockIfBarriers = 16;
 constexpr int kMockTwoFreeScalars = 17;
 constexpr int kMockParamUnit = 18;
+constexpr int kMockTwoLoops = 19;
+constexpr int kMockInternalTile = 20;
+constexpr int kMockEliminateIntermediate = 21;
 
 constexpr int kClusterA = 200000001;
 constexpr int kClusterB = 200000002;
@@ -270,13 +274,18 @@ TEST_F(PgoVfPassTest, FailedStatusRevertsGroup)
     EXPECT_EQ(ops[2], sqrtOp_);
 }
 
-TEST_F(PgoVfPassTest, UnselectedOutputRevertsGroup)
+TEST_F(PgoVfPassTest, EchoedBodyBackfills)
 {
     BuildStandardGroup();
     PgoVfMockMode = kMockEcho;
     ASSERT_EQ(Run(), npu::tile_fwk::SUCCESS);
-    EXPECT_EQ(CountSimdVfOps(*leaf_), 0U);
-    EXPECT_EQ(OpList(*leaf_).size(), 4U);
+    ASSERT_EQ(CountSimdVfOps(*leaf_), 1U);
+    auto* attr = FindVfAttribute();
+    ASSERT_NE(attr, nullptr);
+    EXPECT_EQ(attr->GetVfFunc()->funcType_, pypto::ir::FunctionType::SIMD_VF);
+    ASSERT_EQ(attr->GetParams().size(), 3U);
+    EXPECT_EQ(attr->GetParams().back().operandIndex, 0);
+    EXPECT_EQ(attr->GetParams().back().kind, npu::tile_fwk::CallSimdVfOpAttribute::ParamKind::INPUT);
 }
 
 TEST_F(PgoVfPassTest, NoOutputRevertsGroup)
@@ -297,51 +306,64 @@ TEST_F(PgoVfPassTest, ChainExceptionRevertsGroup)
     EXPECT_EQ(OpList(*leaf_).size(), 4U);
 }
 
-TEST_F(PgoVfPassTest, SplitOutputRevertsGroup)
+TEST_F(PgoVfPassTest, SplitOutputBackfills)
 {
     BuildStandardGroup();
     PgoVfMockMode = kMockSplit;
     ASSERT_EQ(Run(), npu::tile_fwk::SUCCESS);
-    EXPECT_EQ(CountSimdVfOps(*leaf_), 0U);
-    EXPECT_EQ(OpList(*leaf_).size(), 4U);
-    // No VF op was backfilled, so the leaf dump carries no callee section.
-    EXPECT_EQ(leaf_->DumpSSA().find("VF_CALLEE"), std::string::npos);
+    ASSERT_EQ(CountSimdVfOps(*leaf_), 1U);
+    auto* attr = FindVfAttribute();
+    ASSERT_NE(attr, nullptr);
+    EXPECT_EQ(attr->GetVfFunc()->funcType_, pypto::ir::FunctionType::SIMD_VF);
+    EXPECT_EQ(attr->GetParams().size(), 2U);
 }
 
-TEST_F(PgoVfPassTest, UntaggedBarrierRevertsGroup)
+TEST_F(PgoVfPassTest, UntaggedBarrierBackfills)
 {
     BuildStandardGroup();
     PgoVfMockMode = kMockUntagged;
     ASSERT_EQ(Run(), npu::tile_fwk::SUCCESS);
-    EXPECT_EQ(CountSimdVfOps(*leaf_), 0U);
-    EXPECT_EQ(OpList(*leaf_).size(), 4U);
+    ASSERT_EQ(CountSimdVfOps(*leaf_), 1U);
+    auto* attr = FindVfAttribute();
+    ASSERT_NE(attr, nullptr);
+    EXPECT_EQ(attr->GetVfFunc()->funcType_, pypto::ir::FunctionType::SIMD_VF);
+    EXPECT_EQ(attr->GetParams().size(), 2U);
 }
 
-TEST_F(PgoVfPassTest, WrongTagRevertsGroup)
+TEST_F(PgoVfPassTest, WrongTagBackfills)
 {
     BuildStandardGroup();
     PgoVfMockMode = kMockWrongTag;
     ASSERT_EQ(Run(), npu::tile_fwk::SUCCESS);
-    EXPECT_EQ(CountSimdVfOps(*leaf_), 0U);
-    EXPECT_EQ(OpList(*leaf_).size(), 4U);
+    ASSERT_EQ(CountSimdVfOps(*leaf_), 1U);
+    auto* attr = FindVfAttribute();
+    ASSERT_NE(attr, nullptr);
+    EXPECT_EQ(attr->GetVfFunc()->funcType_, pypto::ir::FunctionType::SIMD_VF);
+    EXPECT_EQ(attr->GetParams().size(), 2U);
 }
 
-TEST_F(PgoVfPassTest, BarriersOnlyRevertsGroup)
+TEST_F(PgoVfPassTest, BarriersOnlyBackfills)
 {
     BuildStandardGroup();
     PgoVfMockMode = kMockBarriersOnly;
     ASSERT_EQ(Run(), npu::tile_fwk::SUCCESS);
-    EXPECT_EQ(CountSimdVfOps(*leaf_), 0U);
-    EXPECT_EQ(OpList(*leaf_).size(), 4U);
+    ASSERT_EQ(CountSimdVfOps(*leaf_), 1U);
+    auto* attr = FindVfAttribute();
+    ASSERT_NE(attr, nullptr);
+    EXPECT_EQ(attr->GetVfFunc()->funcType_, pypto::ir::FunctionType::SIMD_VF);
+    EXPECT_EQ(attr->GetParams().size(), 2U);
 }
 
-TEST_F(PgoVfPassTest, EmptyBodyRevertsGroup)
+TEST_F(PgoVfPassTest, EmptyBodyBackfills)
 {
     BuildStandardGroup();
     PgoVfMockMode = kMockEmptyBody;
     ASSERT_EQ(Run(), npu::tile_fwk::SUCCESS);
-    EXPECT_EQ(CountSimdVfOps(*leaf_), 0U);
-    EXPECT_EQ(OpList(*leaf_).size(), 4U);
+    ASSERT_EQ(CountSimdVfOps(*leaf_), 1U);
+    auto* attr = FindVfAttribute();
+    ASSERT_NE(attr, nullptr);
+    EXPECT_EQ(attr->GetVfFunc()->funcType_, pypto::ir::FunctionType::SIMD_VF);
+    EXPECT_EQ(attr->GetParams().size(), 2U);
 }
 
 TEST_F(PgoVfPassTest, FreeScalarIsPromotedToTrailingParam)
@@ -356,13 +378,62 @@ TEST_F(PgoVfPassTest, FreeScalarIsPromotedToTrailingParam)
     EXPECT_EQ(attr->GetVfFunc()->params_.back()->name_, "sym_a");
 }
 
-TEST_F(PgoVfPassTest, FreeTileVariableRejectsOutput)
+TEST_F(PgoVfPassTest, FreeTileVariableKeepsBoundaryBindings)
 {
     BuildStandardGroup();
     PgoVfMockMode = kMockFreeTile;
     ASSERT_EQ(Run(), npu::tile_fwk::SUCCESS);
-    EXPECT_EQ(CountSimdVfOps(*leaf_), 0U);
-    EXPECT_EQ(OpList(*leaf_).size(), 4U);
+    ASSERT_EQ(CountSimdVfOps(*leaf_), 1U);
+    auto* attr = FindVfAttribute();
+    ASSERT_NE(attr, nullptr);
+    EXPECT_EQ(attr->GetVfFunc()->funcType_, pypto::ir::FunctionType::SIMD_VF);
+    EXPECT_EQ(attr->GetParams().size(), 2U);
+}
+
+TEST_F(PgoVfPassTest, ProfilingReceivesScratchAndExtentButUnusedParamsAreDroppedOnReturn)
+{
+    using namespace npu::tile_fwk;
+    BuildStandardGroup();
+    tB_->UpdateDynValidShape({SymbolicScalar("rows"), SymbolicScalar(16)});
+    PgoVfMockMode = kMockEliminateIntermediate;
+    ASSERT_EQ(Run(), npu::tile_fwk::SUCCESS);
+    auto* attr = FindVfAttribute();
+    ASSERT_NE(attr, nullptr);
+    EXPECT_EQ(attr->GetParams().size(), 2U);
+    EXPECT_EQ(attr->GetVfFunc()->params_.size(), 2U);
+}
+
+TEST_F(PgoVfPassTest, RetainedIntermediateBindsOneScratchTileWithItsValidAxes)
+{
+    using namespace npu::tile_fwk;
+    BuildStandardGroup();
+    tB_->memoryrange.memId = 2;
+    tB_->UpdateDynValidShape({SymbolicScalar("rows"), SymbolicScalar(16)});
+    PgoVfMockMode = kMockInternalTile;
+    ASSERT_EQ(Run(), npu::tile_fwk::SUCCESS);
+    auto* attr = FindVfAttribute();
+    ASSERT_NE(attr, nullptr);
+    ASSERT_EQ(attr->GetParams().size(), 3U);
+    ASSERT_EQ(attr->GetVfFunc()->params_.size(), 3U);
+    const auto& scratch = attr->GetParams().back();
+    EXPECT_EQ(scratch.kind, CallSimdVfOpAttribute::ParamKind::OUTPUT);
+    EXPECT_EQ(scratch.operandIndex, 1);
+    EXPECT_EQ(scratch.dynamicValidAxes, (std::vector<int>{0}));
+    EXPECT_EQ(OpList(*leaf_)[1]->GetOOperands(), (LogicalTensors{tC_, tB_}));
+}
+
+TEST_F(PgoVfPassTest, RetainedIntermediateReusesInputSlice)
+{
+    BuildStandardGroup();
+    PgoVfMockMode = kMockInternalTile;
+    ASSERT_EQ(Run(), npu::tile_fwk::SUCCESS);
+    auto* attr = FindVfAttribute();
+    ASSERT_NE(attr, nullptr);
+    ASSERT_EQ(attr->GetParams().size(), 3U);
+    const auto& scratch = attr->GetParams().back();
+    EXPECT_EQ(scratch.kind, npu::tile_fwk::CallSimdVfOpAttribute::ParamKind::INPUT);
+    EXPECT_EQ(scratch.operandIndex, 0);
+    EXPECT_EQ(OpList(*leaf_)[1]->GetOOperands().size(), 1U);
 }
 
 TEST_F(PgoVfPassTest, ReversedParamsRebuildCallee)
@@ -535,13 +606,35 @@ TEST_F(PgoVfPassTest, RootlessFunctionFails)
     ASSERT_EQ(pass.RunOnFunction(*loose), FAILED);
 }
 
-TEST_F(PgoVfPassTest, NonSequenceBodyRevertsGroup)
+TEST_F(PgoVfPassTest, NonSequenceBodyBackfills)
 {
     BuildStandardGroup();
     PgoVfMockMode = kMockNotSequence;
     ASSERT_EQ(Run(), npu::tile_fwk::SUCCESS);
-    EXPECT_EQ(CountSimdVfOps(*leaf_), 0U);
-    EXPECT_EQ(OpList(*leaf_).size(), 4U);
+    ASSERT_EQ(CountSimdVfOps(*leaf_), 1U);
+    auto* attr = FindVfAttribute();
+    ASSERT_NE(attr, nullptr);
+    EXPECT_EQ(attr->GetVfFunc()->funcType_, pypto::ir::FunctionType::SIMD_VF);
+    EXPECT_EQ(attr->GetParams().size(), 2U);
+}
+
+TEST_F(PgoVfPassTest, TwoLoopsAndUntaggedBarrierShareOneVfCall)
+{
+    BuildStandardGroup();
+    PgoVfMockMode = kMockTwoLoops;
+    ASSERT_EQ(Run(), npu::tile_fwk::SUCCESS);
+    ASSERT_EQ(CountSimdVfOps(*leaf_), 1U);
+    auto* attr = FindVfAttribute();
+    ASSERT_NE(attr, nullptr);
+    const auto& func = attr->GetVfFunc();
+    auto body = std::dynamic_pointer_cast<const pypto::ir::SeqStmts>(func->body_);
+    ASSERT_NE(body, nullptr);
+    ASSERT_EQ(body->stmts_.size(), 4U);
+    EXPECT_NE(std::dynamic_pointer_cast<const pypto::ir::ForStmt>(body->stmts_[0]), nullptr);
+    EXPECT_NE(std::dynamic_pointer_cast<const pypto::ir::AssignStmt>(body->stmts_[1]), nullptr);
+    EXPECT_NE(std::dynamic_pointer_cast<const pypto::ir::ForStmt>(body->stmts_[2]), nullptr);
+    EXPECT_NE(std::dynamic_pointer_cast<const pypto::ir::ReturnStmt>(body->stmts_[3]), nullptr);
+    EXPECT_EQ(func->params_.size(), 2U);
 }
 
 TEST_F(PgoVfPassTest, LoopWrappedUnitBackfills)
@@ -550,7 +643,6 @@ TEST_F(PgoVfPassTest, LoopWrappedUnitBackfills)
     PgoVfMockMode = kMockLoopUnit;
     ASSERT_EQ(Run(), npu::tile_fwk::SUCCESS);
     ASSERT_EQ(CountSimdVfOps(*leaf_), 1U);
-    // The barriers live inside the loop body: the tags are collected recursively.
     auto* attr = FindVfAttribute();
     ASSERT_NE(attr, nullptr);
     EXPECT_EQ(attr->GetOriginalOpMagics(), (std::vector<int>{expMagic_, sqrtMagic_}));
@@ -591,6 +683,85 @@ TEST_F(PgoVfPassTest, ParameterReferenceIsNotPromoted)
     auto* attr = FindVfAttribute();
     ASSERT_NE(attr, nullptr);
     EXPECT_EQ(attr->GetVfFunc()->params_.size(), 2U);
+}
+
+TEST_F(PgoVfPassTest, EqualExpressionsShareViewVarsAndUnknownExtentsStayDistinct)
+{
+    using namespace npu::tile_fwk;
+    BuildStandardGroup();
+    leaf_->GetMutableDynParam("unused").dim = SymbolicScalar("width");
+    leaf_->GetMutableDynParam("cols").dim = SymbolicScalar("width");
+    leaf_->GetMutableDynParam("outCols").dim = SymbolicScalar("width");
+    tA_->UpdateDynValidShape({SymbolicScalar("rows"), SymbolicScalar("cols")});
+    tC_->UpdateDynValidShape({SymbolicScalar("outRows"), SymbolicScalar("outCols")});
+    PgoVfMockMode = kMockEcho;
+    ASSERT_EQ(Run(), npu::tile_fwk::SUCCESS);
+    auto* attr = FindVfAttribute();
+    ASSERT_NE(attr, nullptr);
+    const auto& params = attr->GetVfFunc()->params_;
+    ASSERT_GE(params.size(), 2U);
+    auto input = std::dynamic_pointer_cast<const pypto::ir::TileType>(params[0]->GetType());
+    auto output = std::dynamic_pointer_cast<const pypto::ir::TileType>(params[1]->GetType());
+    ASSERT_TRUE(input && input->tileView_ && output && output->tileView_);
+    const auto& lhs = input->tileView_->validShape;
+    const auto& rhs = output->tileView_->validShape;
+    ASSERT_EQ(lhs.size(), 2U);
+    ASSERT_EQ(rhs.size(), 2U);
+    EXPECT_NE(lhs[0], rhs[0]);
+    EXPECT_EQ(lhs[1], rhs[1]);
+}
+
+TEST_F(PgoVfPassTest, ShareOnlySlotsThatAgreeAtEveryCall)
+{
+    using namespace npu::tile_fwk;
+    BuildStandardGroup();
+    int base = 0;
+    for (const auto* name : {"rows", "cols", "outRows", "outCols"}) {
+        DynParamInfo info{1, 0, base, DynParamInfoType::VALID_SHAPE, 0, SymbolicScalar(), false, ""};
+        leaf_->InsertDynParam(name, info);
+        ++base;
+    }
+    for (int rows : {4, 8}) {
+        auto& call = root_->AddOperation(Opcode::OP_CALL, {}, {});
+        auto callAttr = std::make_shared<CallOpAttribute>();
+        callAttr->SetCalleeMagicName(leaf_->GetMagicName());
+        callAttr->GetLinearArgList() = {0, 0, 0, 0, rows, rows, rows, 4};
+        call.SetOpAttribute(callAttr);
+    }
+    tA_->UpdateDynValidShape({SymbolicScalar("rows"), SymbolicScalar("cols")});
+    tC_->UpdateDynValidShape({SymbolicScalar("outRows"), SymbolicScalar("outCols")});
+    PgoVfMockMode = kMockEcho;
+    ASSERT_EQ(Run(), npu::tile_fwk::SUCCESS);
+    auto* attr = FindVfAttribute();
+    ASSERT_NE(attr, nullptr);
+    const auto& params = attr->GetVfFunc()->params_;
+    ASSERT_GE(params.size(), 2U);
+    auto input = std::dynamic_pointer_cast<const pypto::ir::TileType>(params[0]->GetType());
+    auto output = std::dynamic_pointer_cast<const pypto::ir::TileType>(params[1]->GetType());
+    ASSERT_TRUE(input && input->tileView_ && output && output->tileView_);
+    const auto& lhs = input->tileView_->validShape;
+    const auto& rhs = output->tileView_->validShape;
+    ASSERT_EQ(lhs.size(), 2U);
+    ASSERT_EQ(rhs.size(), 2U);
+    EXPECT_EQ(lhs[0], rhs[0]);
+    EXPECT_NE(lhs[1], rhs[1]);
+    EXPECT_EQ(attr->GetParams()[1].dynamicValidAxes, (std::vector<int>{0}));
+}
+
+TEST_F(PgoVfPassTest, ZeroExtentPropagatesThroughAliasesAndPartialLiteralsStayDynamic)
+{
+    using namespace npu::tile_fwk;
+    BuildStandardGroup();
+    leaf_->GetMutableDynParam("a").replacedSymbol = "b";
+    leaf_->GetMutableDynParam("b").replacedSymbol = "z";
+    leaf_->GetMutableDynParam("z").dim = SymbolicScalar(0);
+    tA_->UpdateDynValidShape({SymbolicScalar("a"), SymbolicScalar("cols(8+1)")});
+    PgoVfMockMode = kMockEcho;
+    ASSERT_EQ(Run(), npu::tile_fwk::SUCCESS);
+    auto* attr = FindVfAttribute();
+    ASSERT_NE(attr, nullptr);
+    ASSERT_FALSE(attr->GetParams().empty());
+    EXPECT_EQ(attr->GetParams().front().dynamicValidAxes, (std::vector<int>{1}));
 }
 
 TEST_F(PgoVfPassTest, SymbolicExtentsBecomeDynamicAxes)

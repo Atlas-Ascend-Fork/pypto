@@ -39,10 +39,8 @@ extern "C" {
 PGO_VF_API const char* PLUGIN_GET_VERSION_NAME();
 
 // Runs the PGO-VF pass chain on the function (or every function of the program when function is
-// null) and returns the chain's selected output. One group view in, one fused form out: the chain
-// verifies whole-group attribution and self-containment, and promotes the free int64 symbols to
-// trailing params. The host PGOVF pass feeds each VF fusion group view through this entry and
-// restores the output into the live leaf.
+// null) and returns the selected IR. The host wraps each returned group body in a SIMD VF
+// and binds boundary tiles, referenced scratch tiles and runtime scalars.
 // Writes the corresponding output only on success; the other output is unchanged.
 PGO_VF_API npu::tile_fwk::Status PGOVFRun(const pypto::ir::ProgramPtr& program, const pypto::ir::FunctionPtr& function,
                                           pypto::ir::ProgramPtr& outProgram, pypto::ir::FunctionPtr& outFunction);

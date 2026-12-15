@@ -16,6 +16,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <any>
 #include <memory>
 #include <string>
 #include <vector>
@@ -1006,6 +1007,28 @@ TEST_F(VFFusionClusterIdentifyTest, DoesNothingWhenSchedModeNotHlf)
 
     EXPECT_EQ(exp->GetAtomicScopeId(), -1);
     EXPECT_EQ(sqrt->GetAtomicScopeId(), -1);
+}
+
+TEST_F(VFFusionClusterIdentifyTest, IdentifiesClustersWhenSchedModeNotHlfAndPgoVfEnabled)
+{
+    ConfigManagerNg::CurrentScope()->AddValue("global.pass.enable_pgo_vf", std::any(true));
+    auto rootFunc = CreateRootFunction("TestVFFusionPgoVfRoot");
+    rootFunc->paramConfigs_.oooSchedMode = "";
+    auto leafFunc = CreateLeafFunction(*rootFunc, "TestVFFusionPgoVfLeaf");
+    ComputationalGraphBuilder graph(leafFunc.get());
+    ASSERT_TRUE(graph.AddTensors(DataType::DT_FP32, {16, 16}, {"t0", "t1", "t2"}));
+    ASSERT_TRUE(graph.AddOp(Opcode::OP_EXP, {"t0"}, {"t1"}, "Exp"));
+    ASSERT_TRUE(graph.AddOp(Opcode::OP_SQRT, {"t1"}, {"t2"}, "Sqrt"));
+    auto* exp = graph.GetOp("Exp");
+    auto* sqrt = graph.GetOp("Sqrt");
+    ASSERT_NE(exp, nullptr);
+    ASSERT_NE(sqrt, nullptr);
+
+    VFFusionClusterIdentify pass;
+    EXPECT_EQ(pass.RunOnFunction(*rootFunc), SUCCESS);
+
+    EXPECT_EQ(exp->GetAtomicScopeId(), VF_CLUSTER_ID_START_FOR_TEST);
+    EXPECT_EQ(sqrt->GetAtomicScopeId(), VF_CLUSTER_ID_START_FOR_TEST);
 }
 
 TEST_F(VFFusionClusterIdentifyTest, DoesNothingOnNonA5Arch)

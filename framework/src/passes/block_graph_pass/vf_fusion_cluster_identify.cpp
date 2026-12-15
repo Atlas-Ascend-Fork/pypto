@@ -25,6 +25,7 @@
 #include "interface/configs/config_manager.h"
 #include "interface/operation/opcode.h"
 #include "interface/operation/operation.h"
+#include "passes/block_graph_pass/pgo_vf/pgo_vf.h"
 #include "passes/pass_log/pass_log.h"
 #include "passes/pass_utils/pass_utils.h"
 
@@ -1776,9 +1777,10 @@ Status VFFusionClusterIdentify::RunOnFunction(Function& function)
         APASS_LOG_DEBUG_F(Elements::Function, "VFFusionClusterIdentify is skipped because ENABLE_VF is false.");
         return SUCCESS;
     }
-    if (function.paramConfigs_.oooSchedMode != "HLF") {
+    if (function.paramConfigs_.oooSchedMode != "HLF" && !IsPgoVfEnabled()) {
         APASS_LOG_DEBUG_F(Elements::Function,
-                          "VFFusionClusterIdentify is skipped because ooo_sched_mode[%s] is not HLF.",
+                          "VFFusionClusterIdentify is skipped because ooo_sched_mode[%s] is not HLF and "
+                          "enable_pgo_vf is false.",
                           function.paramConfigs_.oooSchedMode.c_str());
         return SUCCESS;
     }

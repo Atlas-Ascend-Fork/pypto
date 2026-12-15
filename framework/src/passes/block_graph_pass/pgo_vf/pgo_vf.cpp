@@ -19,7 +19,7 @@
 #include <algorithm>
 #include <any>
 #include <cctype>
-#include <cstdlib>
+#include <map>
 #include <memory>
 #include <optional>
 #include <set>
@@ -34,18 +34,20 @@
 #include "interface/operation/opcode.h"
 #include "interface/operation/call_simd_vf_op_attribute.h"
 #include "interface/plugin/plugin.h"
+#include "interface/program/tilefwk_program.h"
 #include "interface/tensor/logical_tensor.h"
+#include "interface/tensor/raw_symbolic_scalar.h"
 
 #include "ir/expr.h"
 #include "ir/function.h"
 #include "ir/memref.h"
-#include "ir/reg_op.h"
 #include "ir/scalar_expr.h"
 #include "ir/scalar_expr_ops.h"
 #include "ir/stmt.h"
 #include "ir/transforms/base/visitor.h"
 #include "ir/type.h"
 
+#include "passes/block_graph_pass/dyn_attr_to_static.h"
 #include "passes/block_graph_pass/pgo_vf/pgo_vf_api.h"
 #include "passes/pass_log/pass_log.h"
 #include "passes/pass_utils/pass_common_defs.h"
@@ -57,8 +59,6 @@ namespace npu::tile_fwk {
 namespace {
 
 constexpr char kBoundaryReadTilesAttr[] = "pgo_boundary_read_tiles";
-constexpr const char* OP_TAG_KWARG = "op_tag";
-
 // ---------------------------------------------------------------------------------------------
 // Leaf splitting: VF fusion groups and tensor-form views.
 // ---------------------------------------------------------------------------------------------
@@ -90,16 +90,6 @@ struct LeafOpGroups {
     std::vector<Operation*> computeOps;  // non-boundary ops, original order (cluster candidates)
 };
 
-// One group's restore payload: operand lists, per-tile parameter bindings and the self-contained VF
-// callee (group-internal intermediates must stay in registers, so the callee references no tile
-// free variable).
-struct VFRestorePayload {
-    LogicalTensors iOperands;
-    LogicalTensors oOperands;
-    std::vector<CallSimdVfOpAttribute::ParamBinding> bindings;
-    pypto::ir::FunctionPtr vfFunc;
-};
-
 // One adapted VF fusion group of a leaf: the live function to write back, the whole-leaf restore
 // context, the cluster identify stamp of the group, its ops and its tensor-form ir view.
 struct LeafView {
@@ -111,7 +101,7 @@ struct LeafView {
     pypto::ir::FunctionPtr view;
     // Operand layout and tile bindings are precomputed while every leaf op is still alive: later
     // restores erase the ops of earlier groups, so op-pointer classification is only safe before
-    // the first restore (BuildGroupPayload reuses this layout verbatim).
+    // the first restore.
     LogicalTensors iOperands;
     LogicalTensors oOperands;
     std::vector<CallSimdVfOpAttribute::ParamBinding> bindings;
@@ -163,27 +153,212 @@ std::string SanitizeCIdentifier(const std::string& name)
     return sanitized;
 }
 
+using CallOpArguments = std::vector<std::vector<SymbolicScalar>>;
+using ShapeValues = std::vector<RawSymbolicScalarPtr>;
+
+// Resolves valid-shape symbols for one leaf from its declaration and all of its call sites.
+class DynamicShapeResolver {
+public:
+    explicit DynamicShapeResolver(const Function& leaf, const CallOpArguments& callers);
+
+    static std::unordered_map<std::string, CallOpArguments> CollectCallOpArguments(const Function& root);
+
+    void BeginGroup() { vars_.clear(); }
+
+    void AppendShapeParams(std::vector<pypto::ir::VarPtr>& params) const
+    {
+        const auto first = params.size();
+        for (const auto& entry : vars_) {
+            params.push_back(entry.second);
+        }
+        std::sort(params.begin() + first, params.end(),
+                  [](const auto& a, const auto& b) { return a->name_ < b->name_; });
+    }
+
+    pypto::ir::ExprPtr ResolveSymbol(const std::string& name, const pypto::ir::Span& span);
+    pypto::ir::ExprPtr Convert(const RawSymbolicScalarPtr& raw, const pypto::ir::Span& span);
+    pypto::ir::ExprPtr ValidExtent(const SymbolicScalar& scalar, const pypto::ir::Span& span);
+
+private:
+    static std::optional<size_t> ValidShapeSlot(const DynParamInfo& info);
+    static ShapeValues CallerValues(const DynParamInfo& info, const CallOpArguments& callers);
+    void Analyze(const Function& leaf, const CallOpArguments& callers);
+
+    std::unordered_map<std::string, int64_t> constants_;
+    std::unordered_map<std::string, std::string> representatives_;
+    std::unordered_map<std::string, pypto::ir::VarPtr> vars_;
+};
+
+std::optional<int64_t> IntegerLiteral(const std::string& text)
+{
+    const auto begin = text.find_first_not_of(" \t");
+    if (begin == std::string::npos) {
+        return std::nullopt;
+    }
+    const auto end = text.find_last_not_of(" \t");
+    const std::string body = text.substr(begin, end - begin + 1);
+    int64_t value = 0;
+    size_t used = 0;
+    try {
+        value = std::stoll(body, &used);
+    } catch (const std::exception&) {
+        return std::nullopt;
+    }
+    return used == body.size() ? std::optional<int64_t>(value) : std::nullopt;
+}
+
+// Only direct valid-shape reads can be replaced with their caller arguments.
+std::optional<size_t> DynamicShapeResolver::ValidShapeSlot(const DynParamInfo& info)
+{
+    if (info.dim.IsImmediate() || info.type != DynParamInfoType::VALID_SHAPE || info.tensorBaseAddrCoaIndex < 0 ||
+        info.dimIndex < 0 || info.dimIndex >= info.dimSize) {
+        return std::nullopt;
+    }
+    const size_t slot = static_cast<size_t>(info.tensorBaseAddrCoaIndex) + 1 +
+                        VALID_SHAPE_INDEX_ORDER * static_cast<size_t>(info.dimSize) + info.dimIndex;
+    // A derived expression can depend on a caller slot without having its value.
+    if (info.dim.IsValid()) {
+        auto raw = info.dim.Raw();
+        if (raw->IsExpressionCall("RUNTIME_COA_GET_PARAM")) {
+            const auto& args = raw->GetExpressionOperandList();
+            if (args.size() != 2 || !args[1]->IsImmediate() ||
+                args[1]->GetImmediateValue() != static_cast<int64_t>(slot)) {
+                return std::nullopt;
+            }
+        } else if (raw->IsExpressionCall("RUNTIME_COA_GET_PARAM_VALID_SHAPE")) {
+            const auto& args = raw->GetExpressionOperandList();
+            if (args.size() != 4 || !args[1]->IsImmediate() || !args[2]->IsImmediate() || !args[3]->IsImmediate() ||
+                args[1]->GetImmediateValue() != info.dimSize ||
+                args[2]->GetImmediateValue() != info.tensorBaseAddrCoaIndex ||
+                args[3]->GetImmediateValue() != info.dimIndex) {
+                return std::nullopt;
+            }
+        } else {
+            return std::nullopt;
+        }
+    }
+    return slot;
+}
+
+bool ShapeValuesLess(const ShapeValues& lhs, const ShapeValues& rhs)
+{
+    return std::lexicographical_compare(
+        lhs.begin(), lhs.end(), rhs.begin(), rhs.end(),
+        [](const auto& a, const auto& b) { return SymbolicExpressionTable::CompareRaw(a, b) < 0; });
+}
+
+// Keep caller order: two slots may vary between calls but agree at every call site.
+ShapeValues DynamicShapeResolver::CallerValues(const DynParamInfo& info, const CallOpArguments& callers)
+{
+    ShapeValues values;
+    auto slot = ValidShapeSlot(info);
+    if (!slot) {
+        return values;
+    }
+    for (const auto& args : callers) {
+        if (*slot >= args.size() || !args[*slot].IsValid()) {
+            return {};
+        }
+        values.push_back(args[*slot].Raw());
+    }
+    return values;
+}
+
+DynamicShapeResolver::DynamicShapeResolver(const Function& leaf, const CallOpArguments& callers)
+{
+    Analyze(leaf, callers);
+}
+
+std::unordered_map<std::string, CallOpArguments> DynamicShapeResolver::CollectCallOpArguments(const Function& root)
+{
+    std::unordered_map<std::string, CallOpArguments> callerArguments;
+    const Function& callerRoot = root.GetGraphType() == GraphType::EXECUTE_GRAPH ? root : *root.GetRootFunction();
+    for (auto* callop : callerRoot.GetCallopList()) {
+        auto attr = std::dynamic_pointer_cast<CallOpAttribute>(callop->GetOpAttribute());
+        if (attr != nullptr) {
+            callerArguments[attr->GetCalleeMagicName()].push_back(attr->GetLinearArgList());
+        }
+    }
+    return callerArguments;
+}
+
+void DynamicShapeResolver::Analyze(const Function& leaf, const CallOpArguments& callers)
+{
+    // A caller expression and a leaf expression belong to different scopes.
+    std::map<ShapeValues, std::string, decltype(&ShapeValuesLess)> byCaller(ShapeValuesLess);
+    std::map<ShapeValues, std::string, decltype(&ShapeValuesLess)> byLeaf(ShapeValuesLess);
+    const auto& table = leaf.GetDynParamTable();
+    for (const auto& [name, info] : table) {
+        if (!info.replacedSymbol.empty()) {
+            continue;
+        }
+        auto values = CallerValues(info, callers);
+        auto& classes = values.empty() ? byLeaf : byCaller;
+        if (values.empty()) {
+            if (!info.dim.IsValid()) {
+                continue;
+            }
+            values.push_back(info.dim.Raw());
+        }
+        const auto& first = values.front();
+        if (first->IsImmediate() && first->GetImmediateValue() >= 0 &&
+            std::all_of(values.begin(), values.end(), [&](const auto& value) {
+                return value->IsImmediate() && value->GetImmediateValue() == first->GetImmediateValue();
+            })) {
+            constants_.emplace(name, first->GetImmediateValue());
+            continue;
+        }
+        auto repr = classes.try_emplace(std::move(values), name).first;
+        representatives_.emplace(name, repr->second);
+    }
+    for (const auto& [name, info] : table) {
+        if (info.replacedSymbol.empty()) {
+            continue;
+        }
+        auto base = table.find(info.replacedSymbol);
+        for (size_t depth = 0; base != table.end() && depth < table.size(); ++depth) {
+            if (base->second.replacedSymbol.empty()) {
+                auto value = constants_.find(base->first);
+                if (value != constants_.end()) {
+                    constants_.emplace(name, value->second);
+                } else {
+                    auto repr = representatives_.find(base->first);
+                    representatives_.emplace(name, repr == representatives_.end() ? base->first : repr->second);
+                }
+                break;
+            }
+            base = table.find(base->second.replacedSymbol);
+        }
+    }
+}
+
 // Resolves one symbol name: symbols bound in the symbol dict fold to their value, "name(value)"
-// forms fold to the literal, anything else becomes the shared Var of this leaf (structural mask
-// comparison relies on the symbol identity).
-pypto::ir::ExprPtr ResolveShapeSymbol(const std::string& name, const pypto::ir::Span& span,
-                                      std::unordered_map<std::string, pypto::ir::VarPtr>& shapeSymbolVars)
+// forms fold to the literal, a symbol the host resolved to a constant folds to that constant, and
+// anything else becomes the shared Var of this leaf (structural mask comparison relies on the
+// symbol identity).
+pypto::ir::ExprPtr DynamicShapeResolver::ResolveSymbol(const std::string& name, const pypto::ir::Span& span)
 {
     const auto& dict = SymbolicScalarTracker::GetSymbolDict();
     auto bound = dict.find(name);
     if (bound != dict.end()) {
         return ConstInt64(bound->second, span);
     }
+    auto resolved = constants_.find(name);
+    if (resolved != constants_.end()) {
+        return ConstInt64(resolved->second, span);
+    }
     auto open = name.rfind('(');
     auto close = name.rfind(')');
     if (open != std::string::npos && close == name.size() - 1 && close > open) {
-        try {
-            return ConstInt64(std::stoll(name.substr(open + 1, close - open - 1)), span);
-        } catch (const std::exception&) {
+        auto literal = IntegerLiteral(name.substr(open + 1, close - open - 1));
+        if (literal) {
+            return ConstInt64(*literal, span);
         }
     }
-    // Share the Var within this leaf so structural mask comparison sees the same symbol identity.
-    auto [symbol, inserted] = shapeSymbolVars.try_emplace(name);
+    // Use the first name actually referenced in this group for the shared Var.
+    auto repr = representatives_.find(name);
+    const auto& key = repr == representatives_.end() ? name : repr->second;
+    auto [symbol, inserted] = vars_.try_emplace(key);
     if (inserted) {
         symbol->second = std::make_shared<pypto::ir::Var>(
             name, std::make_shared<pypto::ir::ScalarType>(pypto::ir::DataType::INT64), span);
@@ -223,8 +398,7 @@ pypto::ir::ExprPtr FoldSymbolicExpr(const RawSymbolicExpression& expr, std::vect
 }
 
 // Converts one symbolic operand into IR: immediates fold, symbols resolve or stay symbolic, trees recurse.
-pypto::ir::ExprPtr SymbolicOperandToIrExpr(const RawSymbolicScalarPtr& raw, const pypto::ir::Span& span,
-                                           std::unordered_map<std::string, pypto::ir::VarPtr>& shapeSymbolVars)
+pypto::ir::ExprPtr DynamicShapeResolver::Convert(const RawSymbolicScalarPtr& raw, const pypto::ir::Span& span)
 {
     if (raw == nullptr) {
         return nullptr;
@@ -233,7 +407,7 @@ pypto::ir::ExprPtr SymbolicOperandToIrExpr(const RawSymbolicScalarPtr& raw, cons
         return ConstInt64(std::static_pointer_cast<RawSymbolicImmediate>(raw)->Immediate(), span);
     }
     if (raw->IsSymbol()) {
-        return ResolveShapeSymbol(std::static_pointer_cast<RawSymbolicSymbol>(raw)->Name(), span, shapeSymbolVars);
+        return ResolveSymbol(std::static_pointer_cast<RawSymbolicSymbol>(raw)->Name(), span);
     }
     if (!raw->IsExpression()) {
         return nullptr;
@@ -242,7 +416,7 @@ pypto::ir::ExprPtr SymbolicOperandToIrExpr(const RawSymbolicScalarPtr& raw, cons
     std::vector<pypto::ir::ExprPtr> operands;
     operands.reserve(expr->OperandList().size());
     for (const auto& operand : expr->OperandList()) {
-        auto converted = SymbolicOperandToIrExpr(operand, span, shapeSymbolVars);
+        auto converted = Convert(operand, span);
         if (converted == nullptr) {
             return nullptr;
         }
@@ -252,8 +426,7 @@ pypto::ir::ExprPtr SymbolicOperandToIrExpr(const RawSymbolicScalarPtr& raw, cons
 }
 
 // Builds the valid-extent IR expr in post-INFER forms (concrete, symbolic, or min/max tree).
-pypto::ir::ExprPtr ValidExtentExpr(const SymbolicScalar& scalar, const pypto::ir::Span& span,
-                                   std::unordered_map<std::string, pypto::ir::VarPtr>& shapeSymbolVars)
+pypto::ir::ExprPtr DynamicShapeResolver::ValidExtent(const SymbolicScalar& scalar, const pypto::ir::Span& span)
 {
     if (!scalar.IsValid()) {
         return ConstInt64(-1, span);
@@ -261,7 +434,7 @@ pypto::ir::ExprPtr ValidExtentExpr(const SymbolicScalar& scalar, const pypto::ir
     if (scalar.ConcreteValid()) {
         return ConstInt64(scalar.Concrete(), span);
     }
-    auto converted = SymbolicOperandToIrExpr(scalar.Raw(), span, shapeSymbolVars);
+    auto converted = Convert(scalar.Raw(), span);
     return converted != nullptr ? converted : ConstInt64(-1, span);
 }
 
@@ -335,31 +508,37 @@ void IdentifyVFGroups(const std::vector<Operation*>& computeOps, std::vector<std
     }
 }
 
-// The memref of a full UB tile. PGOVF runs before address assignment, but SrcDstBufferMerge has
+// The memref of a UB tile. PGOVF runs before address assignment, but SrcDstBufferMerge has
 // assigned buffer IDs: each ID maps to a synthetic 4 GiB slot for alias analysis (equal IDs share
 // a base, buffers smaller than the slot cannot overlap across different IDs).
+// A full UB tile is addressed from its allocation base by the VF loads and stores. A view of a
+// buffer (sub-shape or offset) keeps the alias slot of its buffer, sized to the view: dependence
+// analysis must tell views of one buffer from tiles of another, and a tile reusing that buffer
+// from an unrelated one.
 std::optional<pypto::ir::MemRefPtr> BuildTileMemRef(const LogicalTensorPtr& tensor, const pypto::ir::Span& span)
 {
     constexpr int64_t kAllocationStride = int64_t{1} << 32;
     const auto& range = tensor->memoryrange;
-    const auto bytes = tensor->GetRawTensor()->GetRawDataSize();
-    // A full UB tile is addressed from its allocation base by the VF loads and stores.
-    if (tensor->GetMemoryTypeOriginal() == MEM_UB && range.memId >= 0 && range.IsEmpty() && bytes > 0 &&
-        bytes < kAllocationStride && tensor->GetShape() == tensor->GetRawTensor()->GetRawShape() &&
-        tensor->IsOffsetAllZero()) {
-        auto offset = std::make_shared<pypto::ir::ConstInt>(range.memId * kAllocationStride, pypto::ir::DataType::INT64,
-                                                            span);
-        return std::make_optional<pypto::ir::MemRefPtr>(
-            std::make_shared<pypto::ir::MemRef>(pypto::ir::MemorySpace::Vec, offset, bytes, span));
+    const auto& bytes = tensor->GetRawTensor()->GetRawDataSize();
+    if (tensor->GetMemoryTypeOriginal() != MEM_UB || range.memId < 0 || bytes <= 0 || bytes >= kAllocationStride) {
+        return std::nullopt;
     }
-    return std::nullopt;
+    const bool full = range.IsEmpty() && tensor->GetShape() == tensor->GetRawTensor()->GetRawShape() &&
+                      tensor->IsOffsetAllZero();
+    const int64_t size = full ? bytes : tensor->GetDataSize();
+    if (size <= 0 || size >= kAllocationStride) {
+        return std::nullopt;
+    }
+    auto offset = std::make_shared<pypto::ir::ConstInt>(range.memId * kAllocationStride, pypto::ir::DataType::INT64,
+                                                        span);
+    return std::make_optional<pypto::ir::MemRefPtr>(
+        std::make_shared<pypto::ir::MemRef>(pypto::ir::MemorySpace::Vec, offset, size, span));
 }
 
 // Adapts one tile into its view Var: N-D stays N-D (one loop per dim, innermost = vector lanes),
 // the valid extents keep their dynamic symbolic form and the dynamic axes are recorded.
 pypto::ir::VarPtr MakeTileVar(const LogicalTensorPtr& tensor, const pypto::ir::Span& span,
-                              std::unordered_map<std::string, pypto::ir::VarPtr>& shapeSymbolVars,
-                              std::vector<int>& dynamicAxes)
+                              DynamicShapeResolver& shapeResolver, std::vector<int>& dynamicAxes)
 {
     const auto& rawShape = tensor->GetShape();
     const auto& dynValid = tensor->GetDynValidShape();
@@ -369,7 +548,7 @@ pypto::ir::VarPtr MakeTileVar(const LogicalTensorPtr& tensor, const pypto::ir::S
     for (size_t axis = 0; axis < rawShape.size(); axis++) {
         pypto::ir::ExprPtr dim = ConstInt64(-1, span);
         if (axis < dynValid.size()) {
-            dim = ValidExtentExpr(dynValid[axis], span, shapeSymbolVars);
+            dim = shapeResolver.ValidExtent(dynValid[axis], span);
         }
         auto constant = std::dynamic_pointer_cast<const pypto::ir::ConstInt>(dim);
         if (constant == nullptr || constant->value_ < 0) {
@@ -384,7 +563,7 @@ pypto::ir::VarPtr MakeTileVar(const LogicalTensorPtr& tensor, const pypto::ir::S
     }
     auto tileType = std::make_shared<pypto::ir::TileType>(shape, dtype, BuildTileMemRef(tensor, span),
                                                           std::make_optional<pypto::ir::TileView>(std::move(viewDims)));
-    return std::make_shared<pypto::ir::Var>(tensor->name_, tileType, span);
+    return std::make_shared<pypto::ir::Var>("tile_" + std::to_string(tensor->GetMagic()), tileType, span);
 }
 
 using TileVarCache = std::unordered_map<const LogicalTensor*, std::pair<pypto::ir::VarPtr, std::vector<int>>>;
@@ -392,8 +571,7 @@ using TileVarCache = std::unordered_map<const LogicalTensor*, std::pair<pypto::i
 // First pass over the compute group: build the tile Vars in first-appearance order. Returns false
 // (with a debug log naming the op) when an operand cannot be adapted.
 bool AdaptGroupTileVars(const LeafOpGroups& groups, const pypto::ir::Span& span, TileVarCache& tileVars,
-                        std::unordered_map<std::string, pypto::ir::VarPtr>& shapeSymbolVars,
-                        std::vector<LogicalTensorPtr>& appearanceOrder)
+                        DynamicShapeResolver& shapeResolver, std::vector<LogicalTensorPtr>& appearanceOrder)
 {
     for (auto* op : groups.computeOps) {
         for (const auto& operandList : {op->GetOOperands(), op->GetIOperands()}) {
@@ -403,7 +581,7 @@ bool AdaptGroupTileVars(const LeafOpGroups& groups, const pypto::ir::Span& span,
                     continue;
                 }
                 std::vector<int> dynamicAxes;
-                auto var = MakeTileVar(tensor, span, shapeSymbolVars, dynamicAxes);
+                auto var = MakeTileVar(tensor, span, shapeResolver, dynamicAxes);
                 if (var == nullptr) {
                     APASS_LOG_DEBUG_F(Elements::Function, "PGOVF skips op[%s] with an unsupported operand.",
                                       OpcodeManager::Inst().GetOpcodeStr(op->GetOpcode()).c_str());
@@ -417,40 +595,11 @@ bool AdaptGroupTileVars(const LeafOpGroups& groups, const pypto::ir::Span& span,
     return true;
 }
 
-// Boundary moves remain outside the VF body, but still read the stored tile. Only tiles the group
-// itself touches count: with per-group views a boundary-out op may read a tile produced by another
-// group, which must not leak into this view.
-std::vector<pypto::ir::ExprPtr> CollectBoundaryReadTiles(const LeafOpGroups& groups, const TileVarCache& tileVars)
-{
-    std::vector<pypto::ir::ExprPtr> boundaryReadTiles;
-    for (auto* op : groups.boundaryOps) {
-        if (!OpcodeManager::Inst().IsBoundaryOut(op->GetOpcode())) {
-            continue;
-        }
-        for (const auto& operand : op->GetIOperands()) {
-            auto cached = tileVars.find(operand.get());
-            if (cached != tileVars.end()) {
-                boundaryReadTiles.push_back(cached->second.first);
-            }
-        }
-    }
-    return boundaryReadTiles;
-}
-
-// Leaf-level tile classification context: boundary tiles become view parameters, internal tiles
-// stay free variables. `nonCompute` covers the boundary ops plus the ops of the leaf's other groups.
+// Classify external reads independently of the temporary UB parameters used for profiling.
 struct TileBoundaryClassifier {
     std::set<const Operation*> compute;
     std::set<const Operation*> nonCompute;
     std::unordered_set<const LogicalTensor*> outCasts;
-
-    bool IsBoundaryTile(const LogicalTensorPtr& tensor) const
-    {
-        if (!IntersectsOps(tensor->GetProducers(), compute)) {
-            return true;
-        }
-        return outCasts.count(tensor.get()) > 0 || IntersectsOps(tensor->GetConsumers(), nonCompute);
-    }
 };
 
 TileBoundaryClassifier MakeBoundaryClassifier(Function& leaf, const LeafOpGroups& groups)
@@ -534,31 +683,8 @@ std::vector<pypto::ir::StmtPtr> EmitGroupStatements(const LeafOpGroups& groups, 
     return stmts;
 }
 
-// Collects the view's tile params in appearance order; boundary tiles additionally become params.
-std::vector<pypto::ir::VarPtr> AssembleTileParams(const TileVarCache& tileVars,
-                                                  const std::vector<LogicalTensorPtr>& appearanceOrder,
-                                                  const TileBoundaryClassifier& classifier,
-                                                  std::vector<TileParam>& tiles)
-{
-    std::vector<pypto::ir::VarPtr> paramVars;
-    paramVars.reserve(appearanceOrder.size());
-    for (const auto& tensor : appearanceOrder) {
-        const auto& adapted = tileVars.at(tensor.get());
-        TileParam tile;
-        tile.tensor = tensor;
-        tile.var = adapted.first;
-        tile.dynamicValidAxes = adapted.second;
-        if (classifier.IsBoundaryTile(tensor)) {
-            paramVars.push_back(adapted.first);
-        }
-        tiles.push_back(std::move(tile));
-    }
-    return paramVars;
-}
-
 // Classifies one tensor against a single group: external producer -> INPUT, observable product ->
-// OUTPUT, everything else is internal to the group (no operand, no binding, stays a free ir
-// variable).
+// OUTPUT. Internal tiles are bound later if referenced by the selected VF body.
 std::optional<CallSimdVfOpAttribute::ParamKind> ClassifyTensor(const LogicalTensorPtr& tensor,
                                                                const std::set<const Operation*>& group,
                                                                const std::set<const Operation*>& externalOps,
@@ -589,61 +715,56 @@ std::string UniqueCalleeName(const Function& leaf, std::set<std::string>& usedCa
     return candidate;
 }
 
-// Adapts one VF fusion group of a leaf into its tensor-form IR view: tiles produced or observed
-// outside the group become params, group-internal tiles stay free variables. `groups` carries the
-// group's compute ops (computeOps) plus the whole-leaf op lists for the boundary classification.
-pypto::ir::FunctionPtr MakeTensorFormView(Function& leaf, const LeafOpGroups& groups, std::vector<TileParam>& tiles,
-                                          std::set<std::string>& usedCallees)
+// All candidates share the complete group signature, including scratch UB and dynamic extents.
+pypto::ir::FunctionPtr MakeTensorFormView(LeafView& view, std::set<std::string>& usedCallees,
+                                          DynamicShapeResolver& shapeResolver)
 {
+    auto& leaf = *view.leaf;
+    const auto& groups = view.groups;
     const auto& span = leaf.span_;
-    tiles.clear();
+    auto& tiles = view.tiles;
     TileVarCache tileVars;
-    std::unordered_map<std::string, pypto::ir::VarPtr> shapeSymbolVars;
     std::vector<LogicalTensorPtr> appearanceOrder;
-    if (!AdaptGroupTileVars(groups, span, tileVars, shapeSymbolVars, appearanceOrder)) {
+    if (!AdaptGroupTileVars(groups, span, tileVars, shapeResolver, appearanceOrder)) {
         return nullptr;
     }
-    auto boundaryReadTiles = CollectBoundaryReadTiles(groups, tileVars);
     auto classifier = MakeBoundaryClassifier(leaf, groups);
-    auto stmts = EmitGroupStatements(groups, tileVars, span);
-    auto paramVars = AssembleTileParams(tileVars, appearanceOrder, classifier, tiles);
-    if (paramVars.empty()) {
-        return nullptr;
-    }
-    auto body = std::make_shared<pypto::ir::SeqStmts>(std::move(stmts), span);
-    std::vector<std::pair<std::string, std::any>> attrs;
-    if (!boundaryReadTiles.empty()) {
-        attrs.emplace_back(kBoundaryReadTilesAttr, std::move(boundaryReadTiles));
-    }
-    return std::make_shared<const pypto::ir::Function>(UniqueCalleeName(leaf, usedCallees), std::move(paramVars),
-                                                       leaf.returnTypes_, body, span,
-                                                       pypto::ir::FunctionType::SIMD_TILE_VF, false, std::move(attrs));
-}
-
-// Precomputes the operand layout of one group view while every leaf op is alive: external producer
-// -> INPUT, observable product -> OUTPUT, internal tiles get no operand or binding (the layout
-// feeds both the view's param list and the later restore payload).
-void ClassifyViewTiles(LeafView& view)
-{
-    auto classifier = MakeBoundaryClassifier(*view.leaf, view.groups);
-    for (const auto& tile : view.tiles) {
-        auto kind = ClassifyTensor(tile.tensor, classifier.compute, classifier.nonCompute, classifier.outCasts);
-        if (!kind.has_value()) {
+    std::vector<pypto::ir::VarPtr> internal;
+    std::vector<pypto::ir::ExprPtr> boundaryReadTiles;
+    for (const auto& tensor : appearanceOrder) {
+        const auto& [var, axes] = tileVars.at(tensor.get());
+        tiles.push_back({tensor, var, axes});
+        auto kind = ClassifyTensor(tensor, classifier.compute, classifier.nonCompute, classifier.outCasts);
+        if (!kind) {
+            internal.push_back(var);
             continue;
         }
         CallSimdVfOpAttribute::ParamBinding binding;
         binding.kind = *kind;
-        binding.dynamicValidAxes = tile.dynamicValidAxes;
+        binding.dynamicValidAxes = axes;
         if (*kind == CallSimdVfOpAttribute::ParamKind::INPUT) {
             binding.operandIndex = static_cast<int>(view.iOperands.size());
-            view.iOperands.push_back(tile.tensor);
+            view.iOperands.push_back(tensor);
         } else {
             binding.operandIndex = static_cast<int>(view.oOperands.size());
-            view.oOperands.push_back(tile.tensor);
+            view.oOperands.push_back(tensor);
+            boundaryReadTiles.push_back(var);
         }
         view.bindings.push_back(std::move(binding));
-        view.paramVars.push_back(tile.var);
+        view.paramVars.push_back(var);
     }
+    auto paramVars = view.paramVars;
+    if (paramVars.empty()) {
+        return nullptr;
+    }
+    paramVars.insert(paramVars.end(), internal.begin(), internal.end());
+    shapeResolver.AppendShapeParams(paramVars);
+    auto body = std::make_shared<pypto::ir::SeqStmts>(EmitGroupStatements(groups, tileVars, span), span);
+    std::vector<std::pair<std::string, std::any>> attrs;
+    attrs.emplace_back(kBoundaryReadTilesAttr, std::move(boundaryReadTiles));
+    return std::make_shared<const pypto::ir::Function>(UniqueCalleeName(leaf, usedCallees), std::move(paramVars),
+                                                       leaf.returnTypes_, body, span,
+                                                       pypto::ir::FunctionType::SIMD_TILE_VF, false, std::move(attrs));
 }
 
 // Part 1: collect the root's leaves, read the VF fusion groups of each leaf and adapt each group
@@ -651,6 +772,7 @@ void ClassifyViewTiles(LeafView& view)
 void CollectLeafViews(Function& root, std::vector<LeafView>& views)
 {
     std::set<std::string> usedCallees;
+    const auto callerArgs = DynamicShapeResolver::CollectCallOpArguments(root);
     for (auto& programEntry : root.rootFunc_->programs_) {
         Function* leaf = programEntry.second; // GCC 7 warns about unused structured-binding elements.
         if (leaf == nullptr) {
@@ -674,7 +796,11 @@ void CollectLeafViews(Function& root, std::vector<LeafView>& views)
                          "PGOVF identified %zu VF fusion group(s) in leaf function[%s]: "
                          "%zu ops clustered, %zu ops ungrouped (%zu boundary ops skipped).",
                          vfGroups.size(), leaf->GetMagicName().c_str(), clusteredOps, ungroupedOps, boundaryOps);
+        auto callers = callerArgs.find(leaf->GetMagicName());
+        static const CallOpArguments kNoCallers;
+        DynamicShapeResolver shapeResolver(*leaf, callers == callerArgs.end() ? kNoCallers : callers->second);
         for (auto& groupOps : vfGroups) {
+            shapeResolver.BeginGroup();
             LeafView view;
             view.leaf = leaf;
             view.groups = groups;
@@ -682,7 +808,7 @@ void CollectLeafViews(Function& root, std::vector<LeafView>& views)
             view.groups.computeOps = groupOps;
             view.clusterId = groupOps.front()->GetAtomicScopeId();
             view.groupOps = std::move(groupOps);
-            view.view = MakeTensorFormView(*leaf, view.groups, view.tiles, usedCallees);
+            view.view = MakeTensorFormView(view, usedCallees, shapeResolver);
             if (view.view == nullptr) {
                 APASS_LOG_WARN_F(Elements::Function,
                                  "PGOVF skips VF fusion group %d of leaf function[%s]: the "
@@ -690,7 +816,6 @@ void CollectLeafViews(Function& root, std::vector<LeafView>& views)
                                  view.clusterId, leaf->GetMagicName().c_str(), view.groupOps.size());
                 continue;
             }
-            ClassifyViewTiles(view);
             APASS_LOG_DEBUG_F(Elements::Function,
                               "PGOVF feeds VF fusion group %d of leaf function[%s] with %zu "
                               "vector ops.",
@@ -703,86 +828,6 @@ void CollectLeafViews(Function& root, std::vector<LeafView>& views)
 // ---------------------------------------------------------------------------------------------
 // Restore: one group in, one OP_CALL_SIMD_VF out.
 // ---------------------------------------------------------------------------------------------
-
-// One VF fusion group the chain expanded into a single unit: the absorbed ops plus the top-level
-// statements of that unit (the VF callee body is sliced from them).
-struct VFFusedGroup {
-    std::vector<Operation*> ops;
-    std::vector<pypto::ir::StmtPtr> units;
-};
-
-// Collects the op-tag set (source op magics carried on the per-op vf.mem_bar barriers) of one
-// subtree.
-std::set<int64_t> CollectOpTags(const pypto::ir::StmtPtr& stmt)
-{
-    std::set<int64_t> tags;
-    if (auto seq = std::dynamic_pointer_cast<const pypto::ir::SeqStmts>(stmt)) {
-        for (const auto& child : seq->stmts_) {
-            auto childTags = CollectOpTags(child);
-            tags.insert(childTags.begin(), childTags.end());
-        }
-        return tags;
-    }
-    if (auto loop = std::dynamic_pointer_cast<const pypto::ir::ForStmt>(stmt)) {
-        auto bodyTags = CollectOpTags(loop->body_);
-        tags.insert(bodyTags.begin(), bodyTags.end());
-        return tags;
-    }
-    if (auto branch = std::dynamic_pointer_cast<const pypto::ir::IfStmt>(stmt)) {
-        auto thenTags = CollectOpTags(branch->thenBody_);
-        tags.insert(thenTags.begin(), thenTags.end());
-        if (branch->elseBody_.has_value()) {
-            auto elseTags = CollectOpTags(branch->elseBody_.value());
-            tags.insert(elseTags.begin(), elseTags.end());
-        }
-        return tags;
-    }
-    auto assign = std::dynamic_pointer_cast<const pypto::ir::AssignStmt>(stmt);
-    if (assign == nullptr) {
-        return tags;
-    }
-    auto call = std::dynamic_pointer_cast<const pypto::ir::Call>(assign->value_);
-    if (call == nullptr || call->name_ != VF_MEM_BAR) {
-        return tags;
-    }
-    for (const auto& [key, value] : call->kwargs_) {
-        if (key == OP_TAG_KWARG) {
-            if (auto* magic = std::any_cast<int64_t>(&value)) {
-                tags.insert(*magic);
-            }
-        }
-    }
-    return tags;
-}
-
-// Non-return top-level children of the expanded body: one unit per op after plain expand.
-std::vector<pypto::ir::StmtPtr> TopLevelUnits(const pypto::ir::FunctionPtr& function)
-{
-    std::vector<pypto::ir::StmtPtr> units;
-    auto body = std::dynamic_pointer_cast<const pypto::ir::SeqStmts>(function->body_);
-    if (body == nullptr) {
-        return units;
-    }
-    for (const auto& child : body->stmts_) {
-        if (std::dynamic_pointer_cast<const pypto::ir::ReturnStmt>(child) != nullptr) {
-            continue;
-        }
-        units.push_back(child);
-    }
-    return units;
-}
-
-// A bare vf.mem_bar at the top level: the flattened remnant of one op's wrapper (Seq([loop,
-// barrier])).
-bool IsBareBarrierStmt(const pypto::ir::StmtPtr& stmt)
-{
-    auto assign = std::dynamic_pointer_cast<const pypto::ir::AssignStmt>(stmt);
-    if (assign == nullptr || !assign->targets_.empty()) {
-        return false;
-    }
-    auto call = std::dynamic_pointer_cast<const pypto::ir::Call>(assign->value_);
-    return call != nullptr && call->name_ == VF_MEM_BAR;
-}
 
 // Collects every Var referenced in the body, mapped to its shared handle.
 class ReferencedVars : public pypto::ir::IRVisitor {
@@ -829,166 +874,105 @@ private:
     }
 };
 
-// The emitted callee is self-contained: free int64 symbolic scalars (the leaf's runtime valid dims
-// referenced by the body masks) are promoted to trailing params. The kernel call site passes the
-// matching dynParam locals by name, so the promoted order only needs to be deterministic. Any other
-// free variable cannot be forwarded at the call site: returning null skips this output instead of
-// failing late in bisheng with an undeclared identifier.
-pypto::ir::FunctionPtr PromoteFreeScalars(const pypto::ir::FunctionPtr& func)
+// Reuse an operand only when it denotes the same UB slice. The operand also supplies
+// runtime valid extents, so a different dynamic view needs its own descriptor.
+std::optional<int> FindTileOperand(const LogicalTensors& operands, const TileParam& tile)
 {
-    ReferencedVars referenced;
-    referenced.VisitStmt(func->body_);
-    DefinedVars defs;
-    defs.VisitStmt(func->body_);
-    std::set<const pypto::ir::Var*> params;
-    for (const auto& param : func->params_) {
-        params.insert(param.get());
+    const auto& range = tile.tensor->memoryrange;
+    for (size_t i = 0; i < operands.size(); ++i) {
+        const auto& other = operands[i]->memoryrange;
+        if (range.memId < 0 || range.memId != other.memId || range.start != other.start || range.end != other.end) {
+            continue;
+        }
+        const auto& lhs = operands[i]->GetDynValidShape();
+        const auto& rhs = tile.tensor->GetDynValidShape();
+        if (std::all_of(tile.dynamicValidAxes.begin(), tile.dynamicValidAxes.end(), [&](size_t axis) {
+                return axis < lhs.size() && axis < rhs.size() && lhs[axis].Dump() == rhs[axis].Dump();
+            })) {
+            return static_cast<int>(i);
+        }
     }
-    std::vector<pypto::ir::VarPtr> freeScalars;
-    for (const auto& entry : referenced.handles) {
-        const pypto::ir::Var* var = entry.first;
-        if (defs.defined.count(var) > 0 || params.count(var) > 0) {
+    return std::nullopt;
+}
+
+// Scratch tiles still used by the selected body need UB storage for the lifetime of the call.
+void BindInternalTile(LeafView& view, const TileParam& tile)
+{
+    using Kind = CallSimdVfOpAttribute::ParamKind;
+    CallSimdVfOpAttribute::ParamBinding binding;
+    binding.dynamicValidAxes = tile.dynamicValidAxes;
+    if (auto input = FindTileOperand(view.iOperands, tile)) {
+        binding.kind = Kind::INPUT;
+        binding.operandIndex = *input;
+    } else if (auto output = FindTileOperand(view.oOperands, tile)) {
+        binding.kind = Kind::OUTPUT;
+        binding.operandIndex = *output;
+    } else {
+        binding.kind = Kind::OUTPUT;
+        binding.operandIndex = static_cast<int>(view.oOperands.size());
+        view.oOperands.push_back(tile.tensor);
+    }
+    view.bindings.push_back(std::move(binding));
+    view.paramVars.push_back(tile.var);
+}
+
+void BindSelectedTiles(LeafView& view, const ReferencedVars& referenced, const DefinedVars& defs)
+{
+    // Unifying dynamic dimensions can rebuild a tile Var while retaining its unique name.
+    std::unordered_map<std::string, pypto::ir::VarPtr> tiles;
+    for (const auto& [var, handle] : referenced.handles) {
+        if (!defs.defined.count(var) && std::dynamic_pointer_cast<const pypto::ir::TileType>(var->GetType())) {
+            tiles.emplace(var->name_, handle);
+        }
+    }
+    for (auto& param : view.paramVars) {
+        auto it = tiles.find(param->name_);
+        if (it != tiles.end()) {
+            param = it->second;
+            tiles.erase(it);
+        }
+    }
+    for (auto& tile : view.tiles) {
+        auto it = tiles.find(tile.var->name_);
+        if (it != tiles.end()) {
+            tile.var = it->second;
+            BindInternalTile(view, tile);
+        }
+    }
+}
+
+// Keep the selected body intact and bind the free tiles before the scalar arguments.
+pypto::ir::FunctionPtr BuildSimdVf(LeafView& view, const pypto::ir::FunctionPtr& output)
+{
+    DefinedVars defs;
+    defs.VisitStmt(output->body_);
+    ReferencedVars referenced;
+    referenced.VisitStmt(output->body_);
+    BindSelectedTiles(view, referenced, defs);
+    auto params = view.paramVars;
+    for (const auto& param : output->params_) {
+        if (referenced.handles.count(param.get()) &&
+            std::dynamic_pointer_cast<const pypto::ir::ScalarType>(param->GetType())) {
+            params.push_back(param);
+            defs.defined.insert(param.get());
+        }
+    }
+
+    const auto scalarStart = params.size();
+    for (const auto& [var, handle] : referenced.handles) {
+        if (defs.defined.count(var) > 0) {
             continue;
         }
         auto scalar = std::dynamic_pointer_cast<const pypto::ir::ScalarType>(var->GetType());
-        if (scalar == nullptr || scalar->dtype_ != pypto::ir::DataType::INT64) {
-            APASS_LOG_DEBUG_F(Elements::Function,
-                              "PGOVF cannot use the chain output: free variable[%s] of "
-                              "callee[%s] is not an int64 scalar symbol.",
-                              var->name_.c_str(), func->name_.c_str());
-            return nullptr;
+        if (scalar && scalar->dtype_ == pypto::ir::DataType::INT64) {
+            params.push_back(handle);
         }
-        freeScalars.push_back(entry.second);
     }
-    if (freeScalars.empty()) {
-        return func;
-    }
-    std::sort(freeScalars.begin(), freeScalars.end(),
-              [](const pypto::ir::VarPtr& a, const pypto::ir::VarPtr& b) { return a->name_ < b->name_; });
-    std::vector<pypto::ir::VarPtr> promoted = func->params_;
-    promoted.insert(promoted.end(), freeScalars.begin(), freeScalars.end());
-    APASS_LOG_INFO_F(Elements::Function, "PGOVF promoted %zu free scalar symbol(s) to params of VF callee[%s].",
-                     freeScalars.size(), func->name_.c_str());
-    return std::make_shared<const pypto::ir::Function>(func->name_, std::move(promoted), func->returnTypes_,
-                                                       func->body_, func->span_, func->funcType_, func->entry_,
-                                                       func->attrs_);
-}
-
-// Slices the group's VF callee from the chain's selected output; the whole-view case reuses it
-// unchanged.
-pypto::ir::FunctionPtr BuildGroupFunction(const pypto::ir::FunctionPtr& out, const VFFusedGroup& group,
-                                          const std::vector<pypto::ir::VarPtr>& paramVars)
-{
-    auto allUnits = TopLevelUnits(out);
-    bool sameUnits = allUnits.size() == group.units.size();
-    for (size_t i = 0; sameUnits && i < allUnits.size(); i++) {
-        sameUnits = allUnits[i].get() == group.units[i].get();
-    }
-    bool sameParams = paramVars.size() == out->params_.size();
-    for (size_t i = 0; sameParams && i < paramVars.size(); i++) {
-        sameParams = paramVars[i].get() == out->params_[i].get();
-    }
-    if (sameUnits && sameParams) {
-        return out;
-    }
-    std::vector<pypto::ir::StmtPtr> stmts = group.units;
-    stmts.push_back(std::make_shared<pypto::ir::ReturnStmt>(out->span_));
-    auto body = std::make_shared<pypto::ir::SeqStmts>(std::move(stmts), out->span_);
-    return std::make_shared<const pypto::ir::Function>(out->name_, paramVars, out->returnTypes_, body, out->span_,
-                                                       out->funcType_);
-}
-
-// Completes the precomputed restore payload with the group's VF callee; internal tiles stay in
-// registers, so the callee references no tile free variable (group-internal intermediates must not
-// leak as call-site operands). Null when the callee cannot be made self-contained.
-std::optional<VFRestorePayload> BuildGroupPayload(const LeafView& view, const VFFusedGroup& group,
-                                                  const pypto::ir::FunctionPtr& outFunction)
-{
-    VFRestorePayload payload;
-    payload.iOperands = view.iOperands;
-    payload.oOperands = view.oOperands;
-    payload.bindings = view.bindings;
-    payload.vfFunc = PromoteFreeScalars(BuildGroupFunction(outFunction, group, view.paramVars));
-    if (payload.vfFunc == nullptr) {
-        return std::nullopt;
-    }
-    return payload;
-}
-
-// A wrapper-flattened bare barrier attaches to the unit right before it: later passes may flatten
-// the per-op wrapper, leaving the op's tagged barrier as a separate top-level statement.
-bool AttachBareBarrier(const pypto::ir::StmtPtr& child, VFFusedGroup& group, std::set<int64_t>& tags, bool hasUnit)
-{
-    auto childTags = CollectOpTags(child);
-    if (!hasUnit || childTags.empty()) {
-        APASS_LOG_DEBUG_F(Elements::Function, "PGOVF found an unattributable top-level barrier; the output is "
-                                              "skipped.");
-        return false;
-    }
-    group.units.push_back(child);
-    tags.insert(childTags.begin(), childTags.end());
-    return true;
-}
-
-std::set<int64_t> GroupOpMagics(const std::vector<Operation*>& groupOps)
-{
-    std::set<int64_t> expected;
-    for (auto* op : groupOps) {
-        expected.insert(static_cast<int64_t>(op->GetOpMagic()));
-    }
-    return expected;
-}
-
-// One group in, one VF op out: verifies the chain output fused the whole group into exactly one
-// top-level unit. Every top-level statement must attribute to the group's ops through the op_tag
-// magics carried on the per-op vf.mem_bar barriers (a wrapper-flattened bare barrier attaches to
-// the unit before it), and the tag union must equal the group's op magics. Returns the fused group;
-// nullopt means the chain left the output split (unmerged loops, hoisted or untagged statements).
-std::optional<VFFusedGroup> PlanVFRestore(const pypto::ir::FunctionPtr& outFunction,
-                                          const std::vector<Operation*>& groupOps)
-{
-    auto body = std::dynamic_pointer_cast<const pypto::ir::SeqStmts>(outFunction->body_);
-    if (body == nullptr) {
-        return std::nullopt;
-    }
-    VFFusedGroup group;
-    group.ops = groupOps;
-    std::set<int64_t> tags;
-    bool hasUnit = false;
-    for (const auto& child : body->stmts_) {
-        if (std::dynamic_pointer_cast<const pypto::ir::ReturnStmt>(child) != nullptr) {
-            continue;
-        }
-        if (IsBareBarrierStmt(child)) {
-            if (!AttachBareBarrier(child, group, tags, hasUnit)) {
-                return std::nullopt;
-            }
-            continue;
-        }
-        // One group in, one VF op out: a second top-level unit means the chain left the group split
-        // (unmerged loops or hoisted statements). The unit itself may carry no tags: fully flattened
-        // candidates keep every barrier at the top level, so its tags arrive with the bare barriers.
-        if (hasUnit) {
-            APASS_LOG_DEBUG_F(Elements::Function, "PGOVF found a second top-level unit; the output is skipped.");
-            return std::nullopt;
-        }
-        hasUnit = true;
-        group.units.push_back(child);
-        auto childTags = CollectOpTags(child);
-        tags.insert(childTags.begin(), childTags.end());
-    }
-    if (!hasUnit || tags.empty()) {
-        APASS_LOG_DEBUG_F(Elements::Function, "PGOVF found no attributable top-level unit; the output is skipped.");
-        return std::nullopt;
-    }
-    if (tags != GroupOpMagics(groupOps)) {
-        APASS_LOG_DEBUG_F(Elements::Function,
-                          "PGOVF cannot attribute the expanded unit to the whole group (%zu "
-                          "tags for %zu ops).",
-                          tags.size(), groupOps.size());
-        return std::nullopt;
-    }
-    return group;
+    std::sort(params.begin() + scalarStart, params.end(),
+              [](const auto& a, const auto& b) { return a->name_ < b->name_; });
+    return std::make_shared<const pypto::ir::Function>(output->name_, std::move(params), output->returnTypes_,
+                                                       output->body_, output->span_, pypto::ir::FunctionType::SIMD_VF,
+                                                       output->entry_, output->attrs_);
 }
 
 // Re-anchors the VF op at the group's first absorbed op in the live op list; survivors (ops of
@@ -1013,13 +997,11 @@ void ReAnchorVFOp(Function& leaf, const std::vector<Operation*>& liveOps, const 
     leaf.ScheduleBy(ordered);
 }
 
-// Backfills one group as exactly one OP_CALL_SIMD_VF op into the live leaf and returns 1. The payload
-// must come from a successful BuildGroupPayload call; the only failure path is the VF op build
-// itself, which rolls back atomically (0 = the group keeps its original tile ops, nothing else
-// modified). A leaf with several groups calls this once per group in leaf order: the anchor walk
-// follows the leaf's live op list, so earlier restored groups pose no staleness.
-size_t ApplyVFRestore(Function& leaf, const VFFusedGroup& group, const VFRestorePayload& payload)
+// Replace the original group only after its SIMD VF call has been built successfully.
+size_t ApplyVFRestore(const LeafView& view, const pypto::ir::FunctionPtr& vfFunc)
 {
+    Function& leaf = *view.leaf;
+    const auto& groupOps = view.groupOps;
     // Live op list captured before the destructive phase: the re-anchor below walks it to place the
     // VF op at the group's position (earlier restored groups may already have swapped their VF ops
     // in).
@@ -1028,21 +1010,25 @@ size_t ApplyVFRestore(Function& leaf, const VFFusedGroup& group, const VFRestore
     std::vector<int> originalOpMagics;
     std::vector<std::string> originalOpCodes;
     int64_t latencySum = 0;
-    for (auto* op : group.ops) {
+    for (auto* op : groupOps) {
         originalOpMagics.push_back(op->GetOpMagic());
         originalOpCodes.push_back(OpcodeManager::Inst().GetOpcodeStr(op->GetOpcode()));
         latencySum += op->GetLatency();
     }
-    Operation& firstOp = *group.ops.front();
+    Operation& firstOp = *groupOps.front();
     Operation* vfOp = nullptr;
+    // The VF op is the cluster: it keeps the cluster's atomic scope so the scheduler gates it like
+    // the cluster it replaces (inputs resident before launch, one scope active per core).
+    const int clusterId = firstOp.GetAtomicScopeId();
     try {
-        Operation& op = leaf.AddOperation(Opcode::OP_CALL_SIMD_VF, payload.iOperands, payload.oOperands);
+        Operation& op = leaf.AddOperation(Opcode::OP_CALL_SIMD_VF, view.iOperands, view.oOperands);
         vfOp = &op;
-        op.SetOpAttribute(std::make_shared<CallSimdVfOpAttribute>(payload.vfFunc, payload.bindings, originalOpMagics,
-                                                                  originalOpCodes, 0));
+        op.SetOpAttribute(
+            std::make_shared<CallSimdVfOpAttribute>(vfFunc, view.bindings, originalOpMagics, originalOpCodes, 0));
         op.UpdateLatency(static_cast<int>(latencySum));
         op.UpdateSubgraphID(firstOp.GetSubgraphID());
         op.SetScopeInfo(firstOp.GetScopeInfo());
+        op.SetAtomicScopeId(clusterId);
         if (firstOp.GetAIVCoreStr() != "UNKNOWN") {
             op.SetAIVCore(firstOp.GetAIVCore());
         }
@@ -1061,14 +1047,14 @@ size_t ApplyVFRestore(Function& leaf, const VFFusedGroup& group, const VFRestore
     }
 
     // The VF op is built and validated: the destructive phase comes last.
-    for (auto* op : group.ops) {
+    for (auto* op : groupOps) {
         op->SetAsDeleted();
     }
     leaf.EraseOperations();
-    ReAnchorVFOp(leaf, liveOps, group.ops, vfOp);
+    ReAnchorVFOp(leaf, liveOps, groupOps, vfOp);
 
     APASS_LOG_INFO_F(Elements::Function, "PGOVF backfilled leaf function[%s]: %zu ops absorbed into 1 SIMD_VF op.",
-                     leaf.GetMagicName().c_str(), group.ops.size());
+                     leaf.GetMagicName().c_str(), groupOps.size());
     return 1;
 }
 
@@ -1093,9 +1079,7 @@ const std::shared_ptr<PluginPassPGOVF>& GetExpandPlugin()
     return plugin;
 }
 
-// Runs one group view through the plugin's chain and restores the selected output into the live
-// leaf. One group in, one VF op out: an output the chain left unselected or unfitting reverts the
-// group - the live leaf keeps its original tile ops. Returns 1 when a VF op was backfilled.
+// Each successful plugin invocation supplies the complete body for one SIMD VF call.
 size_t RestoreLeafView(LeafView& view, const std::shared_ptr<PluginPassPGOVF>& plugin)
 {
     Function& leaf = *view.leaf;
@@ -1111,44 +1095,28 @@ size_t RestoreLeafView(LeafView& view, const std::shared_ptr<PluginPassPGOVF>& p
                          leaf.GetMagicName().c_str(), e.what());
         return 0;
     }
-    if (status != SUCCESS || outFunction == nullptr || outFunction->funcType_ == view.view->funcType_) {
-        APASS_LOG_WARN_F(Elements::Function,
-                         "PGOVF restored VF fusion group %d of leaf function[%s] to the "
-                         "original tile ops: the chain selected no fused form.",
+    if (status != SUCCESS || outFunction == nullptr) {
+        APASS_LOG_WARN_F(Elements::Function, "PGOVF returned no usable result for group %d of leaf[%s].",
                          view.clusterId, leaf.GetMagicName().c_str());
         return 0;
     }
-    auto group = PlanVFRestore(outFunction, view.groupOps);
-    if (!group.has_value()) {
-        APASS_LOG_WARN_F(Elements::Function,
-                         "PGOVF restored VF fusion group %d of leaf function[%s] to the "
-                         "original tile ops: the output does not fuse the whole group.",
-                         view.clusterId, leaf.GetMagicName().c_str());
-        return 0;
-    }
-    auto payload = BuildGroupPayload(view, *group, outFunction);
-    if (!payload.has_value()) {
-        APASS_LOG_WARN_F(Elements::Function,
-                         "PGOVF restored VF fusion group %d of leaf function[%s] to the "
-                         "original tile ops: the callee is not self-contained.",
-                         view.clusterId, leaf.GetMagicName().c_str());
-        return 0;
-    }
-    return ApplyVFRestore(leaf, *group, *payload);
+    return ApplyVFRestore(view, BuildSimdVf(view, outFunction));
 }
 
 } // namespace
 
-Status PGOVF::RunOnFunction(Function& function)
+bool IsPgoVfEnabled()
 {
     const std::string ngKey = "global.pass." + KEY_ENABLE_PGO_VF;
-    bool enabled = false;
     if (ConfigManagerNg::CurrentScope()->HasConfig(ngKey)) {
-        enabled = ConfigManagerNg::CurrentScope()->GetConfigAllType<bool>(ngKey);
-    } else {
-        enabled = config::GetPassGlobalConfig(KEY_ENABLE_PGO_VF, false);
+        return ConfigManagerNg::CurrentScope()->GetConfigAllType<bool>(ngKey);
     }
-    if (!enabled) {
+    return config::GetPassGlobalConfig(KEY_ENABLE_PGO_VF, false);
+}
+
+Status PGOVF::RunOnFunction(Function& function)
+{
+    if (!IsPgoVfEnabled()) {
         APASS_LOG_DEBUG_F(Elements::Function, "PGOVF is skipped for enable_pgo_vf is false.");
         return SUCCESS;
     }
