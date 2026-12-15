@@ -201,7 +201,7 @@ def main():
         "--depth",
         type=int,
         default=None,
-        help="link depth (default: 2 for single feature, 1 for multiple features)",
+        help="link depth (default: 2 for one distinct resolved seed, 1 for multiple seeds)",
     )
     parser.add_argument("--aliases", action="store_true", help="also print alias list for grep")
     parser.add_argument("--detail", action="store_true", help="also print source entries, pitfalls and test focus")
@@ -239,22 +239,32 @@ def main():
         parser.error("--feature is required unless --list or --sync-html is given")
 
     seeds = []
+    resolved = []
+    unresolved = []
     for query in args.feature:
         matched = resolve(features, query)
         if not matched:
-            print(f"未找到与 '{query}' 匹配的特性。", file=sys.stderr)
-            print("用 --list 查看全部特性名；或在 references/feature-links.json 中新增该特性。", file=sys.stderr)
-            return 2
+            unresolved.append(query)
+        elif query not in resolved:
+            resolved.append(query)
         for item in matched:
             if item not in seeds:
                 seeds.append(item)
+    if unresolved:
+        for query in unresolved:
+            print(f"未找到与 '{query}' 匹配的特性。", file=sys.stderr)
+        print("用 --list 核对词表，并按源码补查未命中项。", file=sys.stderr)
+        if not seeds:
+            return 2
 
-    depth = args.depth if args.depth is not None else (1 if len(args.feature) > 1 else 2)
+    depth = args.depth if args.depth is not None else (1 if len(seeds) > 1 else 2)
     reached = walk(features, seeds, depth)
     ordered = sorted(reached.items(), key=lambda item: (item[1][0], item[0]))
 
     seed_display = ", ".join(f"{seed}{_format_orth(features[seed])}" for seed in seeds)
-    print(f"# 特性联想：{', '.join(args.feature)}（depth={depth}）\n")
+    print(f"# 特性联想：{', '.join(resolved)}（depth={depth}）\n")
+    if unresolved:
+        print(f"未命中：{'、'.join(unresolved)}（未参与联想）\n")
     print(f"起点：{seed_display}\n")
     if args.detail:
         for seed in seeds:
@@ -292,7 +302,7 @@ def main():
                 print(f"- {key}: {', '.join(aliases)}")
         print()
     print("提示：输出是候选关联；仍需核对正交基线清单，并按当前源码补充未列出的特性。")
-    return 0
+    return 2 if unresolved else 0
 
 
 if __name__ == "__main__":

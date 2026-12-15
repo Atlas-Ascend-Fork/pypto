@@ -20,6 +20,7 @@ import unittest
 
 SCRIPT = Path(__file__).resolve().parent / "scan_test_coverage.py"
 FEATURE_LINKS = Path(__file__).resolve().parents[2] / "pypto-pro-feature-delivery/references/feature-links.json"
+TEST_GIT = ["git", "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgSign=false"]
 
 
 def init_git_repo(root):
@@ -28,7 +29,7 @@ def init_git_repo(root):
     subprocess.run(["git", "config", "user.name", "Tester"], cwd=str(root), check=True)
     (root / "README.md").write_text("init\n", encoding="utf-8")
     subprocess.run(["git", "add", "README.md"], cwd=str(root), check=True)
-    subprocess.run(["git", "commit", "-q", "-m", "init"], cwd=str(root), check=True)
+    subprocess.run([*TEST_GIT, "commit", "-q", "-m", "init"], cwd=str(root), check=True)
 
 
 def write_rel(root, rel_path, content):
@@ -67,6 +68,65 @@ class ScanTestCoverageTests(unittest.TestCase):
         res, _ = self.run_scan(["--diff"])
         self.assertEqual(res.returncode, 2)
         self.assertIn("未检测到", res.stderr)
+
+    def test_incremental_delivery_paths_seed_direct_features(self):
+        cases = {"interop.py": ("MOD-01", "device_export", "sanitizer"),
+                 "runtime/device_compile.py": ("MOD-06", "device_export", "jit")}
+        for kind in ("elementwise", "reduction", "matmul", "vector"):
+            cases[f"ir/op/{kind}_ops.py"] = ("MOD-02", "tile_compute", "dtype_bitwidth")
+        for suffix, (module, seed, adjacent) in cases.items():
+            with self.subTest(path=suffix):
+                path = "python/pypto_pro/" + suffix
+                write_rel(self.repo, path, "lanes = 1 if len(cores) == 2 else 0\n")
+                _, report = self.run_scan()
+                (self.repo / path).unlink()
+                self.assertEqual(report["modules"], [module])
+                self.assertIn(seed, report["seed_features"])
+                self.assertIn(adjacent, {row["feature"] for row in report["hop1_cross_features"]})
+                self.assertIn("PTA-008", {f["rule_id"] for f in report["findings"]})
+
+    def test_feature_symbols_in_shared_code(self):
+        path = "python/pypto_pro/language/_api.py"
+        cases = (
+            ("interop.export_device(kernel)", "device_export"),
+            ("@_api_decl\ndef add(x, y): pass", "tile_compute"),
+            ("pl.gather(x)", "tile_compute"),
+            ("pl.add(x, y)", "tile_compute"),
+        )
+        for text, feature in cases:
+            with self.subTest(text=text):
+                write_rel(self.repo, path, text)
+                _, report = self.run_scan()
+                self.assertIn(feature, report["seed_features"])
+
+    def test_analysis_scope_forwarding(self):
+        delivery = SCRIPT.parents[2] / "pypto-pro-feature-delivery/scripts"
+        sys.path.insert(0, str(delivery))
+        self.addCleanup(sys.path.remove, str(delivery))
+        from test_delivery import complete_fixture, edit_row
+        analysis, tests = complete_fixture()
+        write_rel(self.repo, "analysis.md", analysis)
+        path = "python/tests/ut/pypto_pro/test_example.py"
+        write_rel(self.repo, path, "def test_value():\n    assert value == 1\n")
+        args = ["--files", path, "--analysis", str(self.repo / "analysis.md"),
+                "--tests", str(self.repo / "tests.md"), "--design-only", "--ut-only"]
+        for change in ({}, {"状态": "通过"}, {"UT/ST": "ST"}):
+            write_rel(self.repo, "tests.md", edit_row(tests, "TC-001", change))
+            result, report = self.run_scan(args)
+            self.assertEqual(result.returncode, int(bool(change)), result.stderr)
+            self.assertEqual(report["delivery_flags"], ["--analysis", "--tests", "--design-only", "--ut-only"])
+            self.assertEqual(bool(change), any(f["rule_id"] == "PTA-011" for f in report["findings"]))
+        for missing in (["--design-only"], ["--ut-only"], ["--tests", "tests.md"]):
+            self.assertEqual(self.run_scan(missing)[0].returncode, 2)
+        sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=self.repo, text=True).strip()
+        sheet = analysis.replace("c01cbeb6543329abb6f9f3c9e4a2b3161e2cd8c3", sha)
+        write_rel(self.repo, "tests.md", tests)
+        for line, expected in ((1, 0), (2, 1)):
+            write_rel(self.repo, "analysis.md", sheet.replace("scripts/test_delivery.py", f"README.md:{line}"))
+            result, report = self.run_scan([*args, "--verify-source"])
+            self.assertEqual(result.returncode, expected, report)
+            if expected:
+                self.assertIn("PRA-004", report["findings"][0]["message"])
 
     def test_debug_and_sync_paths_seed_distinct_features(self):
         tracked = {"explicit_sync", "data_dump", "profiling", "device_debug"}
@@ -123,6 +183,16 @@ class ScanTestCoverageTests(unittest.TestCase):
                 hop1 = {row["feature"]: row["covered_in_diff_tests"] for row in report["hop1_cross_features"]}
                 self.assertEqual({key: hop1[key] for key in tracked}, {key: key in covered for key in tracked})
                 self.assertIn("PTA-008", {f["rule_id"] for f in report["findings"]})
+
+    def test_tile_signal_requires_a_distinct_identifier(self):
+        write_rel(self.repo, "python/pypto_pro/ir/op/tile_ops.py", "x = 1\n")
+        for name in ("pl.add_unknown", "mypl.add", "torch.matmul", "pl.matmul_mx", "pl.add", "pl.matmul"):
+            with self.subTest(name=name):
+                write_rel(self.repo, "python/tests/ut/pypto_pro/test_signal.py",
+                          f"def test_check():\n    assert {name}(x)\n")
+                _, report = self.run_scan()
+                covered = {v["feature"]: v["covered_in_diff_tests"] for v in report["hop1_cross_features"]}
+                self.assertEqual(covered["tile_compute"], name in ("pl.add", "pl.matmul"))
 
     def test_prod_change_without_tests_triggers_pta001_and_pta002(self):
         write_rel(
@@ -294,7 +364,7 @@ class ScanTestCoverageTests(unittest.TestCase):
             "    assert x.shape == (4,)\n",
         )
         subprocess.run(["git", "add", "."], cwd=str(self.repo), check=True)
-        subprocess.run(["git", "commit", "-q", "-m", "add legacy"], cwd=str(self.repo), check=True)
+        subprocess.run([*TEST_GIT, "commit", "-q", "-m", "add legacy"], cwd=str(self.repo), check=True)
         write_rel(
             self.repo,
             "python/pypto_pro/ir/op/debug_ops.py",

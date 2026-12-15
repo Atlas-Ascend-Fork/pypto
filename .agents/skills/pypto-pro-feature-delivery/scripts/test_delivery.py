@@ -30,6 +30,7 @@ SKILL = Path(__file__).resolve().parent.parent
 REPO = SKILL.parents[2]
 GATE = SKILL / "scripts/check_analysis.py"
 LINKS = SKILL / "scripts/feature_links.py"
+TEST_GIT = ["git", "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgSign=false"]
 
 # Explicit expectations independent of the gate's schema/coverage implementation.
 ACTIVE = {
@@ -66,7 +67,12 @@ def edit_row(document, item_id, changes):
             cells = [cell.strip() for cell in line.strip("|").split("|")]
             if headers is None:
                 headers = cells
-            elif cells[0] == item_id:
+            elif cells[0] == item_id and headers[0] != "关联分析项":
+                # When changing the verdict, start from a consistent fixture for the new state.
+                if "是否涉及" in changes:
+                    for index, name in enumerate(headers[3:], 3):
+                        if name not in ("说明", "用例要求", "豁免说明"):
+                            cells[index] = "合成验证" if changes["是否涉及"] == "涉及" else ""
                 for name, value in changes.items():
                     cells[headers.index(name)] = value
                 line = "| " + " | ".join(cells) + " |"
@@ -117,13 +123,15 @@ def complete_fixture():
                 headers = cells
             elif re.fullmatch(r"[A-Z]+-\d+", cells[0]):
                 row = dict(zip(headers, cells))
-                for key in headers:
-                    if not row[key]:
-                        row[key] = "本合成场景不适用"
                 item_id = cells[0]
+                if not cells[1]:
+                    row[headers[1]] = "合成校验点"
+                if item_id in ACTIVE:
+                    for key in headers[3:]:
+                        row[key] = "合成验证"
+                    row["证据"] = "scripts/test_delivery.py"
                 row["是否涉及"] = "涉及" if item_id in ACTIVE else "不涉及"
                 row["说明"] = "门禁测试夹具：该项只用于验证结构和引用机制。"
-                row["证据"] = "scripts/test_delivery.py"
                 row["用例要求"] = "、".join(ACTIVE.get(item_id, []))
                 row["豁免说明"] = ""
                 if item_id == "CROSS-01":
@@ -147,7 +155,7 @@ class AnalysisGateTests(unittest.TestCase):
         self.folder = Path(self.temp.name)
         self.analysis, self.tests = complete_fixture()
 
-    def run_gate(self, analysis=None, tests=None):
+    def run_gate(self, analysis=None, tests=None, flags=()):
         path = self.folder / "analysis.md"
         path.write_text(self.analysis if analysis is None else analysis, encoding="utf-8")
         command = [sys.executable, "-B", str(GATE), "--file", str(path), "--json"]
@@ -155,7 +163,7 @@ class AnalysisGateTests(unittest.TestCase):
             test_path = self.folder / "tests.md"
             test_path.write_text(tests, encoding="utf-8")
             command += ["--tests", str(test_path)]
-        result = subprocess.run(command, text=True, capture_output=True, cwd=self.folder, check=False)
+        result = subprocess.run([*command, *flags], text=True, capture_output=True, cwd=self.folder, check=False)
         findings = json.loads(result.stdout) if result.stdout else []
         return result, findings
 
@@ -175,6 +183,185 @@ class AnalysisGateTests(unittest.TestCase):
     def test_complete_analysis_and_test_plan(self):
         self.assert_accepts()
         self.assert_accepts(tests=self.tests)
+
+    def test_inconsistent_verdicts_and_waiver(self):
+        for item, field, value in (("SCOPE-01", "允许/禁止", "允许"), ("CF-01", "是否需适配", "是")):
+            with self.subTest(item=item):
+                self.assert_rejects(edit_row(self.analysis, item, {field: value}), rule="PRA-003", contains=item)
+        waived = edit_row(self.analysis, "IR-01", {"用例要求": "不需要", "豁免说明": "仅文档核验"})
+        self.assert_accepts(waived)
+        self.assert_rejects(edit_row(waived, "IR-01", {"用例要求": "不需要、异常"}), rule="PRA-012")
+
+    def test_pending_child_requires_non_excluded_parent(self):
+        analysis = edit_row(self.analysis, "CF-01", {"是否涉及": "待确认", "是否需适配": ""})
+        analysis += "| CF-01 | 条件是否动态 | 接口负责人 | 暂停依赖条件的开发 |\n"
+        self.assert_rejects(analysis, rule="PRA-013", contains="ORTH-05")
+        analysis = edit_row(analysis, "ORTH-05", {"是否涉及": "待确认"})
+        analysis += "| ORTH-05 | 缺少控制流约束 | 接口负责人 | 等待控制流契约 |\n"
+        self.assert_accepts(analysis)
+
+    def test_unresolved_case_is_design_only(self):
+        analysis = edit_row(self.analysis, "PD-01", {"是否涉及": "待确认", "用例要求": ""})
+        analysis += "| PD-01 | 缺少值域 | 接口负责人 | 暂停开发 |\n"
+        self.assert_accepts(analysis, self.tests)
+        for state in ("失败", "通过"):
+            tests = edit_row(self.tests, "TC-004", {"状态": state})
+            self.assert_rejects(analysis, tests, rule="PRA-006", contains="PD-01")
+
+    def test_plan_scope_flags(self):
+        flags = ("--design-only", "--ut-only")
+        result, findings = self.run_gate(tests=self.tests, flags=flags)
+        self.assertEqual(result.returncode, 0, result.stderr or findings)
+        for field, value in (("状态", "通过"), ("状态", "失败"), ("UT/ST", "ST-前冒烟"), ("UT/ST", "ST")):
+            with self.subTest(field=field, value=value):
+                tests = edit_row(self.tests, "TC-001", {field: value})
+                self.assert_accepts(tests=tests)
+                result, findings = self.run_gate(tests=tests, flags=flags)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn("PRA-003", {item["rule_id"] for item in findings})
+
+    def test_plan_scope_flags_require_tests(self):
+        for flags in (("--design-only",), ("--ut-only",), ("--design-only", "--ut-only")):
+            with self.subTest(flags=flags):
+                result, _ = self.run_gate(flags=flags)
+                self.assertEqual(result.returncode, 2)
+                self.assertIn("require --tests", result.stderr)
+                self.assertEqual(result.stdout, "")
+
+    def test_scope_reports_each_invalid_cell_once(self):
+        for field in ("UT/ST", "状态"):
+            for value in ("", "FOO", "N/A"):
+                with self.subTest(field=field, value=value):
+                    tests = edit_row(self.tests, "TC-001", {field: value})
+                    result, issues = self.run_gate(tests=tests, flags=("--design-only", "--ut-only"))
+                    self.assertEqual(result.returncode, 1)
+                    self.assertEqual([issue["rule_id"] for issue in issues], ["PRA-003"])
+                    self.assertIn(field, issues[0]["message"])
+
+    def test_inactive_rows_clear_all_details_and_evidence(self):
+        for verdict in ("不涉及", "待确认"):
+            document = self.analysis
+            if verdict == "待确认":
+                document = edit_row(document, "MOD-01", {"是否涉及": verdict})
+                document += "| MOD-01 | 契约范围 | 负责人 | 暂停实现 |\n"
+            self.assert_accepts(document)
+            for field in ("修改点", "风险", "证据"):
+                self.assert_rejects(edit_row(document, "MOD-01", {field: "残留内容"}),
+                                    rule="PRA-003", contains=field)
+
+    def test_waivers_and_summary(self):
+        waived = edit_row(self.analysis, "RET-01", {"用例要求": "`不需要`", "豁免说明": "只核对已有契约"})
+        self.assert_accepts(waived)
+        self.assert_rejects(edit_row(waived, "RET-01", {"用例要求": "`不需要`、异常"}), rule="PRA-012")
+        for requirement in ("", "不需要"):
+            bad = edit_row(self.analysis, "RET-01", {"用例要求": requirement})
+            path = self.folder / "analysis.md"
+            path.write_text(bad, encoding="utf-8")
+            result = subprocess.run([sys.executable, "-B", str(GATE), "--file", str(path), "--summary"],
+                                    text=True, capture_output=True, check=False)
+            self.assertEqual(result.returncode, 1)
+            self.assertNotIn("已豁免", result.stdout)
+            self.assertIn("RET-01 [待修正]", result.stdout)
+
+    def make_source_sheet(self):
+        subprocess.run(["git", "init", "-q"], cwd=self.folder, check=True)
+        src = self.folder / "src.py"
+        src.write_text("first\nsecond\n", encoding="utf-8")
+        (self.folder / "LICENSE").write_text("first\n\nthird\n", encoding="utf-8")
+        (self.folder / "npu").write_text("device file\n", encoding="utf-8")
+        for name in ("Makefile", "build", "test[__mix__(1, 1)]-entry.pypto.cce", "space name.cc"):
+            (self.folder / name).write_text("first\nsecond\n", encoding="utf-8")
+        subprocess.run(["git", "add", "."], cwd=self.folder, check=True)
+        subprocess.run([*TEST_GIT, "-c", "user.email=test@example.com", "-c", "user.name=test",
+                        "commit", "-qm", "base"], cwd=self.folder, check=True)
+        sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=self.folder, text=True).strip()
+        src.write_text("modified\n", encoding="utf-8")
+        sheet = self.analysis.replace("c01cbeb6543329abb6f9f3c9e4a2b3161e2cd8c3", sha[:12])
+        return sheet.replace("scripts/test_delivery.py", "src.py:1-2，npu:0"), sha[:12]
+
+    def test_check_source_against_sheet_commit(self):
+        flags = ("--verify-source",)
+        sheet, sha = self.make_source_sheet()
+        result, findings = self.run_gate(sheet, flags=flags)
+        self.assertEqual(result.returncode, 0, result.stderr or findings)
+        for ref in ("src.py:3", "missing.py:1", "src.py:2-1", "src.py:1、src.py:0", "无定位"):
+            with self.subTest(ref=ref):
+                result, findings = self.run_gate(edit_row(sheet, "PC-01", {"证据": ref}), flags=flags)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn("PRA-004", {item["rule_id"] for item in findings})
+        result, findings = self.run_gate(sheet.replace(sha, "0" * 40), flags=flags)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual({item["rule_id"] for item in findings}, {"PRA-008"})
+
+    def test_source_reference_boundaries(self):
+        sheet, _ = self.make_source_sheet()
+        for evidence in (
+            "test[__mix__(1, 1)]-entry.pypto.cce:1-2", "`space name.cc:2`", "Makefile:1、build:1",
+            "src.py:1（1:2，18:45:24，rank:0，world_size:2，block_dim:16，davinci:0）",
+            "`src.py:1` <https://ci.example.com:8443/job/1> [日志](https://ci:443/a.py:90)",
+            "src.py:1 https://ci.example.com:8443/foo.py:99", "[src.py:1](./src.py)",
+            "`src.py:1`、LICENSE:1、`src.py:2`", "`space name.cc`:1", "`示例`，src.py:1",
+        ):
+            with self.subTest(evidence=evidence):
+                result, issues = self.run_gate(edit_row(sheet, "PC-01", {"证据": evidence}),
+                                               flags=("--verify-source",))
+                self.assertEqual(result.returncode, 0, issues)
+        for bad in ("src.py:1-2-3", "src.py:1-", "src.py:1abc", "src.py:1.9", "src.py:1–99",
+                    "src.py:1:99", "src.py:1～99", "build:3", "./missing:1", "`space name.cc:3`",
+                    "wrong#LICENSE:1", "src.py:abc"):
+            with self.subTest(bad=bad):
+                row = edit_row(sheet, "PC-01", {"证据": "LICENSE:1、" + bad})
+                result, issues = self.run_gate(row, flags=("--verify-source",))
+                self.assertEqual(result.returncode, 1)
+                self.assertEqual([x["rule_id"] for x in issues], ["PRA-004"])
+        for note in ("rank:0", "1:2", "18:45:24", "https://ci.example.com:8443/job/1"):
+            result, _ = self.run_gate(edit_row(sheet, "PC-01", {"证据": note}), flags=("--verify-source",))
+            self.assertEqual(result.returncode, 1)
+
+    def test_source_reference_code_notes(self):
+        sheet, _ = self.make_source_sheet()
+        flags = ("--verify-source",)
+        notes = ("PipeType::MTE2", "DataType::FP16 / NpuArch::DAV_3510", "tests/foo.py::Test::test_op",
+                 "`tests/foo.py::test_op`", "`PipeType::MTE2`", "`dst[64:96]`", "`dst[64:96:2]`")
+        for note in notes:
+            with self.subTest(note=note):
+                evidence = f"`src.py:1-2`（{note}），`space name.cc`:1"
+                result, issues = self.run_gate(edit_row(sheet, "PC-01", {"证据": evidence}), flags=flags)
+                self.assertEqual(result.returncode, 0, issues)
+                result, issues = self.run_gate(edit_row(sheet, "PC-01", {"证据": note}), flags=flags)
+                self.assertEqual(result.returncode, 1)
+                self.assertEqual([x["rule_id"] for x in issues], ["PRA-004"])
+                self.assertIn("需引用基线仓根相对路径及行号", issues[0]["message"])
+        for bad in ("`src.py:1:99`", "src.py:1-2-3", "`src.py:1-`", "`space name.cc`:3"):
+            with self.subTest(bad=bad):
+                evidence = f"LICENSE:1，`dst[64:96]`，{bad}"
+                result, issues = self.run_gate(edit_row(sheet, "PC-01", {"证据": evidence}), flags=flags)
+                self.assertEqual(result.returncode, 1)
+                self.assertEqual([x["rule_id"] for x in issues], ["PRA-004"])
+                self.assertIn(bad.replace("`", ""), issues[0]["message"])
+
+    def test_implementation_location_does_not_replace_baseline_evidence(self):
+        sheet, _ = self.make_source_sheet()
+        row = edit_row(sheet, "PC-01", {"说明": "实现（工作区）src.py:99", "证据": "src.py:2"})
+        result, issues = self.run_gate(row, flags=("--verify-source",))
+        self.assertEqual(result.returncode, 0, issues)
+
+    def test_source_paths_are_root_relative_and_distinct_from_devices(self):
+        sheet, _ = self.make_source_sheet()
+        self.folder = self.folder / "subdir"
+        self.folder.mkdir()
+        flags = ("--verify-source",)
+        for ref in ("LICENSE:1", "build:1", "./LICENSE:3", "./src.py:2", "./npu:1",
+                    "src.py:1、LICENSE:1-3，cuda:0、NPU:1"):
+            with self.subTest(ref=ref):
+                result, findings = self.run_gate(edit_row(sheet, "PC-01", {"证据": ref}), flags=flags)
+                self.assertEqual(result.returncode, 0, result.stderr or findings)
+        for ref in ("npu:1、cuda:1", "src.py:1、LICENSE:4", "src.py:1、LICENSE:2", "src.py:1、MISSING:1",
+                    "src.py:1、../src.py:1", "src.py:1、subdir/../LICENSE:1", "src.py:1、/LICENSE:1"):
+            with self.subTest(ref=ref):
+                result, findings = self.run_gate(edit_row(sheet, "PC-01", {"证据": ref}), flags=flags)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertTrue(any(f["rule_id"] == "PRA-004" and "PC-01" in f["message"] for f in findings))
 
     def test_missing_sections_are_rejected(self):
         for title in ("竞品实现调研", "参数-常量", "参数-动态", "返回值与类型影响", "接口兼容性", "IR影响",
@@ -335,6 +522,7 @@ class AnalysisGateTests(unittest.TestCase):
         self.assert_rejects(tests=(SKILL / "templates/test-plan.md").read_text(encoding="utf-8"))
 
     def test_no_tests_requires_explicit_exemption_and_no_pending_items(self):
+        self.assert_rejects(self.analysis, self.tests + "\n无需用例：均已豁免\n", rule="PRA-006")
         analysis = self.analysis
         for item_id in ACTIVE:
             analysis = edit_row(analysis, item_id, {"是否涉及": "不涉及", "用例要求": ""})
@@ -413,9 +601,11 @@ class AnalysisGateTests(unittest.TestCase):
         bad_cf = edit_row(self.analysis, "ORTH-05", {"是否涉及": "涉及", "用例要求": "功能"})
         self.assert_rejects(bad_cf, rule="PRA-013", contains="CF-")
         # Reverse parent-child consistency: CF-01 / SCOPE-01 / PREC-01 involved require ORTH-05 / 04 / 29 active
-        rev_cf = edit_row(self.analysis, "CF-01", {"是否涉及": "涉及", "用例要求": "功能"})
+        rev_cf = edit_row(self.analysis, "CF-01", {"是否涉及": "涉及", "是否需适配": "是", "用例要求": "功能"})
         self.assert_rejects(rev_cf, rule="PRA-013", contains="ORTH-05")
-        rev_scope = edit_row(self.analysis, "SCOPE-01", {"是否涉及": "涉及", "用例要求": "正向、异常"})
+        rev_scope = edit_row(
+            self.analysis, "SCOPE-01", {"是否涉及": "涉及", "允许/禁止": "允许", "用例要求": "正向、异常"}
+        )
         self.assert_rejects(rev_scope, rule="PRA-013", contains="ORTH-04")
         rev_prec = edit_row(self.analysis, "ORTH-29", {"是否涉及": "不涉及", "用例要求": ""})
         self.assert_rejects(rev_prec, rule="PRA-013", contains="ORTH-29")
@@ -479,7 +669,7 @@ class AnalysisGateTests(unittest.TestCase):
 
     def test_scope_requires_positive_and_negative_or_reasoned_exemption(self):
         analysis = edit_row(self.analysis, "ORTH-04", {"是否涉及": "涉及", "用例要求": "功能"})
-        analysis = edit_row(analysis, "SCOPE-01", {"是否涉及": "涉及", "用例要求": "正向"})
+        analysis = edit_row(analysis, "SCOPE-01", {"是否涉及": "涉及", "允许/禁止": "允许", "用例要求": "正向"})
         self.assert_rejects(analysis, rule="PRA-012")
         analysis = edit_row(analysis, "SCOPE-01", {"豁免说明": "异常：当前接口在所有可达作用域都合法"})
         self.assert_accepts(analysis)
@@ -560,12 +750,25 @@ class AnalysisGateTests(unittest.TestCase):
         self.assert_accepts(wrapped, self.tests)
         # Registered aliases (short/legacy labels) remain accepted, while cross-ID swaps still fail.
         for item_id, col, alias in (
+            ("ORTH-17", "特性", "内存层级与容量（L1/L0A/L0B/L0C/UB/Bias/Scaling/ScaleLeft/ScaleRight/FB）"),
+            ("ORTH-17", "特性", "内存层级与容量（L1/L0A/L0B/L0C/UB/Bias/Scaling/FB）"),
             ("CF-09", "控制流场景", "分支内赋值并在分支后使用"),
             ("CF-10", "控制流场景", "控制流中的返回值"),
             ("CF-10", "控制流场景", "控制流中的返回值（kernel 为 void ABI）"),
         ):
             with self.subTest(item_id=item_id, alias=alias):
                 self.assert_accepts(edit_row(self.analysis, item_id, {col: alias}), self.tests)
+
+    def test_orth17_lists_each_on_chip_space_once(self):
+        checks = json.loads((SKILL / "references/checks.json").read_text(encoding="utf-8"))
+        name = next(item["name"] for item in checks["orthogonality"] if item["id"] == "ORTH-17")
+        labels = name.removeprefix("内存层级与容量（").removesuffix("）").split("/")
+        header = (REPO / "framework/include/ir/memory_space.h").read_text(encoding="utf-8")
+        enum = re.search(r"enum class MemorySpace\s*\{([^}]+)\}", header)
+        self.assertIsNotNone(enum)
+        spaces = re.findall(r"^\s*(\w+)", enum[1], re.M)
+        display = {"Mat": "L1", "Left": "L0A", "Right": "L0B", "Acc": "L0C", "Vec": "UB", "Scaling": "Scaling（FB）"}
+        self.assertCountEqual(labels, [display.get(s, s) for s in spaces if s not in ("DDR", "Local")])
 
     def test_checks_template_and_orthogonality_labels_match(self):
         checks_data = json.loads((SKILL / "references/checks.json").read_text(encoding="utf-8"))
@@ -599,6 +802,20 @@ class AnalysisGateTests(unittest.TestCase):
             elif in_scope and line.startswith("|") and not line.startswith(("| 作用域", "|---")):
                 scope_names.append(line.strip("|").split("|")[0].strip().strip("`"))
         self.assertEqual(scope_names, [item["name"] for item in checks_data["scopes"]])
+
+    def test_documented_joint_gates_forward_source_and_scope_flags(self):
+        seen = set()
+        for doc in SKILL.rglob("*.md"):
+            for line in doc.read_text(encoding="utf-8").splitlines():
+                match = re.match(r"\s*python3\s+\S+/(check_analysis|scan_test_coverage)\.py\s", line)
+                if not match or (match[1] == "check_analysis" and "--tests" not in line):
+                    continue
+                with self.subTest(doc=doc.name, command=line):
+                    self.assertIn("--tests ", line)
+                    self.assertIn('"${source_flags[@]}"', line)
+                    self.assertIn('"${scope_flags[@]}"', line)
+                seen.add(match[1])
+        self.assertEqual(seen, {"check_analysis", "scan_test_coverage"})
 
     def test_summary_flag_prints_handoff_overview(self):
         path = self.folder / "analysis.md"
@@ -666,6 +883,37 @@ class FeatureLinksTests(unittest.TestCase):
                 result = subprocess.run([sys.executable, "-B", str(LINKS), *args],
                                         capture_output=True, text=True, check=False)
                 self.assertEqual(result.returncode, 2, result.stdout)
+
+    def test_keep_matches_and_report_each_unknown_query(self):
+        cmd = [sys.executable, "-B", str(LINKS), "--feature", "pl.unknown", "--feature", "pl.TileType",
+               "--feature", "vf.unknown", "--feature", "vf.update_mask", "--detail"]
+        result = subprocess.run(cmd, capture_output=True, text=True, check=False)
+        self.assertEqual(result.returncode, 2)
+        for name in ("pl.unknown", "vf.unknown"):
+            self.assertIn(name, result.stderr)
+        for name in ("**layout**", "**simt_vf**"):
+            self.assertIn(name, result.stdout)
+
+    def test_partial_and_repeated_queries_keep_single_seed_depth(self):
+        for extra, code in (("pl.unknown", 2), ("pl.TileType", 0)):
+            result = subprocess.run([sys.executable, "-B", str(LINKS), "--feature", extra,
+                                     "--feature", "pl.TileType"], capture_output=True, text=True, check=False)
+            self.assertEqual(result.returncode, code)
+            self.assertEqual(result.stdout.splitlines()[0], "# 特性联想：pl.TileType（depth=2）")
+            if code:
+                self.assertIn("未命中", result.stdout)
+                self.assertIn(extra, result.stderr)
+
+    def test_delivery_feature_contracts(self):
+        features = self.links.load_links()
+        for name in ("matmul", "elementwise", "pl.gather", "pl.matmul_mx"):
+            self.assertIn("tile_compute", self.links.resolve(features, name))
+        for name in ("pld.Channel.write", "pld.Channel.atomic_cas", "pld.BufferChannel.read"):
+            self.assertIn("dist", self.links.resolve(features, name))
+        self.assertLessEqual({"index", "alignment", "dtype_bitwidth", "tile_alias", "pipeline", "sanitizer"},
+                             set(features["tile_compute"]["links"]))
+        self.assertLessEqual({"jit", "memory", "sanitizer", "super_kernel", "tilingkey", "datatype",
+                              "explicit_sync", "layout"}, set(features["device_export"]["links"]))
 
     def test_feature_links_json_covers_all_orth_and_is_symmetric(self):
         links_data = json.loads((SKILL / "references/feature-links.json").read_text(encoding="utf-8"))["features"]
@@ -954,6 +1202,25 @@ process.stdout.write(JSON.stringify({queries: out, viewBox: byId.fgSvg.getAttrib
         html = self.links.HTML_PATH.read_text(encoding="utf-8")
         features = self.links.load_links()
         expected = {
+            "matmul": {"tile_compute"},
+            "elementwise": {"tile_compute"},
+            "pld.BufferChannel.write": {"dist"},
+            "vf.update_mask": {"simt_vf", "dtype_bitwidth"},
+            "vf.astype": {"simt_vf", "precision"},
+            "vf.store_unalign_post": {"simt_vf", "alignment"},
+            "vf.store_unalign_flush": set(),
+            "pl.simt.atomic_add": {"simt_vf", "atomics"},
+            "pld.barrier": {"dist"},
+            "MemorySpace.Local": {"aggregate_types"},
+            "FB": {"memory"},
+            "Scaling": {"memory"},
+            "Fixpipe Buffer": {"memory"},
+            "MemorySpace.Scaling": {"memory"},
+            "pl.MemorySpace.Scaling": {"memory"},
+            "MemorySpace.FB": set(),
+            "PtrType": {"aggregate_types"},
+            "pl.make_tile": {"memory"},
+            "pypto_pro.interop.export_device": {"device_export"},
             "pl.dump_data": {"data_dump"},
             "pl.mark_stamp": {"profiling"},
             "pl.pto_assert": {"device_debug"},
@@ -993,13 +1260,16 @@ process.stdout.write(JSON.stringify({queries: out, viewBox: byId.fgSvg.getAttrib
             "jit.py.unknown": set(),
         })
         data = self.run_html_graph(html, list(expected))["queries"]
+        paths = [f"python/pypto_pro/ir/op/{kind}_ops.py" for kind in ("elementwise", "reduction", "matmul", "vector")]
+        for name, result in self.run_html_graph(html, paths)["queries"].items():
+            self.assertIn("tile_compute", result["selected"], name)
         for query, keys in expected.items():
             with self.subTest(html_query=query):
                 self.assertEqual(set(data[query]["selected"]), keys)
                 visible = set(keys)
-                if query in ("jit", "aicpu"):
+                if query in ("jit", "aicpu", "Scaling", "matmul"):
                     visible.update(key for key, info in features.items() if any(
-                        query in field.lower() for field in
+                        query.lower() in field.lower() for field in
                         (key, info["label"], info["why"], *info["aliases"], *info["code_entries"])
                     ))
                 self.assertEqual(set(data[query]["visible"]), visible)
@@ -1566,7 +1836,7 @@ process.stdout.write(JSON.stringify({queries: out, viewBox: byId.fgSvg.getAttrib
             def commit_file(name: str, content: str, msg: str) -> str:
                 (repo / name).write_text(content, encoding="utf-8")
                 subprocess.run(["git", "add", name], cwd=str(repo), check=True)
-                subprocess.run(["git", "commit", "-q", "-m", msg], cwd=str(repo), check=True)
+                subprocess.run([*TEST_GIT, "commit", "-q", "-m", msg], cwd=str(repo), check=True)
                 return subprocess.run(
                     ["git", "rev-parse", "HEAD"], cwd=str(repo), capture_output=True, text=True, check=True
                 ).stdout.strip()
@@ -1601,7 +1871,7 @@ process.stdout.write(JSON.stringify({queries: out, viewBox: byId.fgSvg.getAttrib
             commit_file("test.txt", "regression", f"test: cover an attempted revert\n\nKeep the behavior of {sha1}.")
             self.assertEqual(self._validate_cited_commits_in_texts(repo, [("doc.md", f"PR !1001 / {sha1}")]), [])
             # Revert Vector only: Cube shares the first 28-char title prefix and must NOT be flagged reverted!
-            subprocess.run(["git", "revert", "--no-edit", sha2], cwd=str(repo), capture_output=True, check=True)
+            subprocess.run([*TEST_GIT, "revert", "--no-edit", sha2], cwd=str(repo), capture_output=True, check=True)
             rev_vec = subprocess.run(
                 ["git", "rev-parse", "HEAD"], cwd=str(repo), capture_output=True, text=True, check=True
             ).stdout.strip()
@@ -1611,7 +1881,7 @@ process.stdout.write(JSON.stringify({queries: out, viewBox: byId.fgSvg.getAttrib
             errs = self._validate_cited_commits_in_texts(repo, [("doc.md", f"`PR !1002` / `{sha2[:9]}`")])
             self.assertTrue(any("reverted" in e for e in errs), errs)
             # Revert the revert (re-apply Vector) -> must pass again!
-            subprocess.run(["git", "revert", "--no-edit", rev_vec], cwd=str(repo), capture_output=True, check=True)
+            subprocess.run([*TEST_GIT, "revert", "--no-edit", rev_vec], cwd=str(repo), capture_output=True, check=True)
             self.assertEqual(
                 self._validate_cited_commits_in_texts(repo, [("doc.md", f"`PR !1002` / `{sha2[:9]}`")]), []
             )

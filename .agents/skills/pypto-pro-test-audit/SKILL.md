@@ -25,7 +25,7 @@ description: 扫描并审计 PyPTO Pro 改动对应的 UT/ST 与 C++ 测试是�
 - **暂存区提交前扫描**：`--staged`（仅扫描 `git diff --cached`，适合提交前 2 分钟门禁）
 - **历史提交或 PR 分支**：`--commit <sha>` 或 `--base <ref>`（如 `--base origin/master`）
 - **显式文件集合**：`--files <路径1> <路径2> ...`（离线扫描指定源码与测试文件）
-- **可选分析单联动**：附加 `--analysis <分析单.md> --tests <用例表.md>`，自动联动 `pypto-pro-feature-delivery` 的编号追溯门禁
+- **可选分析单联动**　传入 `--analysis <分析单.md>`，有用例表时同时加 `--tests <用例表.md>`。沿用阶段 7 的范围选项，按任务选择 `--design-only`（仅设计）、`--ut-only`（仅 UT）或两者组合。需要校验基线证据时带上 `--verify-source`。这些选项只对本次调用生效。检查报告的「联动门禁选项」或 JSON 的 `delivery_flags`，确认范围与阶段 7 一致。
 
 ## 工作流程
 
@@ -79,7 +79,7 @@ python3 .agents/skills/pypto-pro-test-audit/scripts/scan_test_coverage.py --base
 - **工作区无改动（`--diff` / `--staged` 为空）**：脚本返回退出码 `2` 并提示空 diff；立即向用户确认改用 `--commit <sha>`、`--base <ref>` 或 `--files <paths>`。
 - **`feature-links.json` 不可读或格式异常**：脚本返回退出码 `2` 并打印错误路径到 stderr；修复或显式传入 `--feature-links <path>` 后重跑，不得忽略图谱失败假装通过。
 - **测试文件存在 Python 语法错误**：脚本在对应文件记录 `PTA-001` 语法解析警告并继续扫描其余文件，在报告中明确标注该文件未完成 AST 审查。
-- **需要同时检查分析单与用例表追溯**：当用户提供分析单与用例表时，传入 `--analysis` 与 `--tests`，或联动运行 `pypto-pro-feature-delivery/scripts/check_analysis.py`。
+- **联动参数错误**　`--tests` 和 `--verify-source` 依赖 `--analysis`，`--design-only` 和 `--ut-only` 依赖 `--tests`。缺少依赖时退出 2，按 stderr 补齐参数。分析单或用例表检查失败见 `PTA-011`。
 
 ## 维护与回归
 

@@ -11,7 +11,6 @@
 
 """Validate analysis structure and test traceability, not the truth of conclusions.
 
-Usage: check_analysis.py --file analysis.md [--tests tests.md] [--json] [--summary]
 Exit codes: 0 = no findings; 1 = incomplete/inconsistent content; 2 = input error.
 The v2 Markdown schema and fixed IDs live in references/checks.json.
 """
@@ -20,13 +19,25 @@ from __future__ import annotations
 
 import argparse
 import json
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import re
+import subprocess
 import sys
 
 CHECKS_PATH = Path(__file__).resolve().parent.parent / "references" / "checks.json"
 ID_RE = re.compile(r"[A-Z]{2,6}-\d{2,4}\Z")
 CASE_ID_RE = re.compile(r"TC-\d{2,4}\Z")
+# Capture the whole range candidate before validating it. A bad second citation
+# must not disappear or be accepted as a shorter, valid prefix.
+# Only `path:line` needs a closing backtick after the range. Other code
+# spans are consumed whole. C++ names and pytest node IDs use ::, not a line separator.
+SOURCE_REF_RE = re.compile(
+    r"(?:`(?P<quoted>[^`:\n]+)`|`(?P<inline>[^`:\n]+)|"
+    r"(?<![\w/+.~#\\-])(?P<path>(?:[\w/+.~#\\-]|\[[^\[\]:\n]+\])+))"
+    r":(?!:)(?P<lines>(?:[\w:~+–—～-]|\.(?=\w))+)(?(inline)`)|`[^`\n]*`", re.ASCII,
+)
+URL_RE = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://[^\s<>`，、；。（）)]+")
+DEVICE_NAMES = {"npu", "cuda", "cpu", "gpu"}
 PLACEHOLDER_RE = re.compile(
     r"(?<![A-Za-z0-9_])(?:TODO|FIXME|TBD|XXX)(?![A-Za-z0-9_])|待填写|待补充"
     r"|<(?:原因|具体原因|[^<>\n]*待填[^<>\n]*)>"
@@ -233,6 +244,77 @@ def check_contract(sheet, findings):
             sheet, line, value)
 
 
+class BaselineSources:
+    """Resolve evidence against a single Git tree, also used by the benchmark."""
+
+    def __init__(self, commit, cwd=None):
+        self.commit = commit
+        self.cwd = cwd
+        self.sources = {}
+        root = subprocess.run(["git", "ls-tree", "--full-tree", "-z", "--name-only", commit],
+                              cwd=cwd, capture_output=True)
+        if root.returncode:
+            raise ValueError(f"cannot read Git tree {commit}")
+        self.root_names = set(root.stdout.split(b"\0"))
+
+    def citations(self, evidence):
+        refs, errors = [], []
+        text = URL_RE.sub(" ", AUTOLINK_RE.sub(" ", evidence))
+        for ref in SOURCE_REF_RE.finditer(text):
+            name = ref["path"] or ref["quoted"] or ref["inline"]
+            if not name:  # Skip unrelated inline code, including its closing backtick.
+                continue
+            # Lowercase key:value notes are common. An explicit ./ always denotes a file.
+            if name.lower() in DEVICE_NAMES or name.isdigit():
+                continue
+            if not any(c.isdigit() for c in ref["lines"]) and "." not in name and "/" not in name:
+                continue
+            if re.fullmatch(r"[a-z][a-z0-9_]*", name) and name.encode() not in self.root_names:
+                continue
+            path = PurePosixPath(name)
+            label = f"{name}:{ref['lines']}"
+            if path.is_absolute() or ".." in path.parts:
+                errors.append(f"须使用仓根相对路径且不能含 ..：{label}")
+                continue
+            span = re.fullmatch(r"([0-9]+)(?:-([0-9]+))?", ref["lines"])
+            if span is None:
+                errors.append(f"行号格式无效：{label}")
+                continue
+            if path not in self.sources:
+                blob = subprocess.run(["git", "cat-file", "blob", f"{self.commit}:{path}"],
+                                      cwd=self.cwd, capture_output=True)
+                self.sources[path] = blob.stdout.splitlines() if not blob.returncode else []
+            lines = self.sources[path]
+            lo, hi = int(span[1]), int(span[2] or span[1])
+            if 1 <= lo <= hi <= len(lines) and any(s.strip() for s in lines[lo - 1:hi]):
+                refs.append((str(path), lo, hi))
+            else:
+                errors.append(f"引用无效：{label}")
+        if not refs and not errors:
+            errors.append("需引用基线仓根相对路径及行号")
+        return refs, errors
+
+
+def check_sources(sheet, items, findings):
+    """Validate path:line[-end] citations against the baseline, independent of worktree edits."""
+    line, value = sheet.field("需求契约", "基线版本")
+    sha = value.strip("`")
+    if not re.fullmatch(r"[0-9a-f]{7,40}", sha):
+        return  # check_contract already reported PRA-008.
+    commit = subprocess.run(["git", "rev-parse", "--verify", f"{sha}^{{commit}}"], capture_output=True, text=True)
+    if commit.returncode or not commit.stdout.startswith(sha):
+        add(findings, "PRA-008", f"无法在当前仓库解析基线提交 {sha}", sheet, line, value)
+        return
+    baseline = BaselineSources(commit.stdout.strip())
+    for item_id, item in items.items():
+        row = item["row"]
+        if row["是否涉及"] != "涉及":
+            continue
+        _, errors = baseline.citations(row["证据"])
+        for error in errors:
+            add(findings, "PRA-004", f"{item_id} 基线 {sha} {error}", sheet, item["line"], item["raw"])
+
+
 def check_competitor_research(sheet, spec, findings):
     title = "竞品实现调研"
     rows = sheet.table(title, spec["columns"], findings)
@@ -269,10 +351,10 @@ def check_competitor_research(sheet, spec, findings):
 
 def test_requirements(row, spec, checks, sheet, line, raw, findings):
     value = row["用例要求"]
-    no_tests = value.startswith("不需要")
+    no_tests = normalize_label(value) == "不需要"
     kinds = set() if no_tests else set(split_values(value))
     if (not kinds and not no_tests) or not kinds.issubset(checks["test_kinds"]):
-        add(findings, "PRA-012", "用例要求需列明确类型，或写「不需要」开头并解释", sheet, line, raw)
+        add(findings, "PRA-012", "用例要求需列明确类型，或单独填写「不需要」并在豁免说明中解释", sheet, line, raw)
     if no_tests and not meaningful_reason(row["豁免说明"]):
         add(findings, "PRA-012", "不需要用例时必须说明理由", sheet, line, raw)
     for kind in set(spec.get("minimum_tests", [])) - kinds:
@@ -331,16 +413,13 @@ def check_analysis(sheet, checks, findings):
                     if not meaningful(row[field]):
                         rule = "PRA-004" if field == "证据" else "PRA-003"
                         add(findings, rule, f"{item_id} 涉及但缺少 {field}", sheet, line, raw)
+                before = len(findings)
                 item["required_tests"] = test_requirements(row, spec, checks, sheet, line, raw, findings)
-            elif verdict in ("不涉及", "待确认") and row["用例要求"].strip():
-                add(
-                    findings,
-                    "PRA-003",
-                    f"{item_id} 已标{verdict}，用例要求须留空（当前为「{row['用例要求']}」）",
-                    sheet,
-                    line,
-                    raw,
-                )
+                item["requirements_valid"] = len(findings) == before
+            elif verdict in ("不涉及", "待确认"):
+                for field in (*spec["details"], "证据", "用例要求", "豁免说明"):
+                    if row.get(field):
+                        add(findings, "PRA-003", f"{item_id} 已标{verdict}，{field}须留空", sheet, line, raw)
     for item_id, item in items.items():
         row = item["row"]
         if item_id.startswith("CROSS-") and row["是否涉及"] == "涉及":
@@ -389,14 +468,14 @@ def check_cross_table_consistency(sheet, checks, items, findings):
         if check_reverse and src_id in items and not _active_verdict(items, src_id):
             active_children = [
                 item_id for item_id in child_ids
-                if item_id in items and items[item_id]["row"]["是否涉及"] == "涉及"
+                if _active_verdict(items, item_id)
             ]
             if active_children:
                 child_id = active_children[0]
                 add(
                     findings,
                     "PRA-013",
-                    f"{child_id} 标为涉及，但对应总表项 {src_id} 未标涉及或待确认",
+                    f"{child_id} 标为{items[child_id]['row']['是否涉及']}，但对应总表项 {src_id} 未标涉及或待确认",
                     sheet,
                     items[child_id]["line"],
                     items[child_id]["raw"],
@@ -429,7 +508,7 @@ def check_placeholders(sheet, findings):
                 add(findings, "PRA-011", "发现占位标记，请填写内容或登记未决项", sheet, line, text)
 
 
-def check_tests(analysis, tests, checks, items, findings):
+def check_tests(analysis, tests, checks, items, findings, *, design_only=False, ut_only=False):
     rows = tests.table("用例", checks["test_columns"], findings)
     seen, covered = set(), {}
     stats = dict(total=0, passed=0, failed=0, unrun=0, ut=0, st=0, st_pre=0, st_post=0)
@@ -441,6 +520,8 @@ def check_tests(analysis, tests, checks, items, findings):
         seen.add(case_id)
         stats["total"] += 1
         for field in checks["test_columns"]:
+            if field in ("UT/ST", "状态"):
+                continue  # Validated once below, before applying the task constraints.
             if field == "说明" and row["状态"] == "通过":
                 continue
             ok = meaningful_expected(row[field]) if field == "预期结果" else meaningful(row[field])
@@ -458,6 +539,10 @@ def check_tests(analysis, tests, checks, items, findings):
                 else:
                     add(findings, "PRA-003", f"{case_id} 缺少 {field}", tests, line, raw)
         tier = row["UT/ST"]
+        if ut_only and tier in ("ST", "ST-前冒烟", "ST-后冒烟"):
+            add(findings, "PRA-003", f"{case_id} 仅限 UT，不能安排 {tier}", tests, line, raw)
+        if design_only and row["状态"] in ("通过", "失败"):
+            add(findings, "PRA-003", f"{case_id} 仅设计用例时状态须为未执行", tests, line, raw)
         if tier == "UT":
             stats["ut"] += 1
         elif tier == "ST":
@@ -487,9 +572,14 @@ def check_tests(analysis, tests, checks, items, findings):
         for ref in refs:
             if ref not in items or items[ref]["row"]["是否涉及"] == "不涉及":
                 add(findings, "PRA-006", f"{case_id} 引用了不存在或不涉及的分析项 {ref}", tests, line, raw)
+            elif items[ref]["row"]["是否涉及"] == "待确认" and row["状态"] != "未执行":
+                add(findings, "PRA-006", f"{case_id} 关联待确认项 {ref}，状态须为未执行", tests, line, raw)
             covered.setdefault(ref, set()).add(kind)
     needs_tests = any(item["required_tests"] or item["row"]["是否涉及"] == "待确认" for item in items.values())
-    if not seen and (needs_tests or rows or not meaningful_reason(tests.field("用例", "无需用例")[1])):
+    waiver = tests.field("用例", "无需用例")[1]
+    if seen and waiver:
+        add(findings, "PRA-006", "已有用例时不能同时声明「无需用例」", tests)
+    if not seen and (needs_tests or rows or not meaningful_reason(waiver)):
         add(findings, "PRA-006", "无有效用例；全部涉及项均豁免且无待确认项时，在「无需用例：」后说明依据", tests)
     for item_id, item in items.items():
         missing = item["required_tests"] - covered.get(item_id, set())
@@ -508,7 +598,9 @@ def print_summary(items, test_stats=None):
     if involved:
         print("涉及项与用例要求：")
         for item_id, item in involved:
-            req = "、".join(sorted(item["required_tests"])) if item["required_tests"] else "不需要（已豁免）"
+            req = "、".join(sorted(item["required_tests"])) or "不需要（已豁免）"
+            if not item["requirements_valid"]:
+                req = "待修正"
             name = item["row"].get(item["label"], "")
             print(f"  - {item_id} [{req}] {name}")
     if pending:
@@ -531,9 +623,14 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--file", required=True, help="v2 analysis sheet path")
     parser.add_argument("--tests", help="v2 test plan; enable per-item traceability")
+    parser.add_argument("--verify-source", action="store_true", help="validate baseline commit and path:line evidence")
+    parser.add_argument("--design-only", action="store_true", help="require all cases to be unexecuted")
+    parser.add_argument("--ut-only", action="store_true", help="require all cases to be UT")
     parser.add_argument("--json", action="store_true", help="emit findings as JSON")
     parser.add_argument("--summary", action="store_true", help="print compact coverage summary for handoff")
     args = parser.parse_args(argv)
+    if (args.design_only or args.ut_only) and not args.tests:
+        parser.error("--design-only and --ut-only require --tests")
     findings = []
     test_stats = None
     try:
@@ -545,11 +642,14 @@ def main(argv=None):
         check_competitor_research(sheet, checks["competitor_research"], findings)
         check_placeholders(sheet, findings)
         items = check_analysis(sheet, checks, findings)
+        if args.verify_source:
+            check_sources(sheet, items, findings)
         check_pending(sheet, checks, items, findings)
         if args.tests:
             tests = Sheet(args.tests)
             check_placeholders(tests, findings)
-            test_stats = check_tests(sheet, tests, checks, items, findings)
+            test_stats = check_tests(sheet, tests, checks, items, findings,
+                                     design_only=args.design_only, ut_only=args.ut_only)
     except (OSError, UnicodeError, ValueError, KeyError, TypeError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 2

@@ -58,6 +58,8 @@ BROAD_EXCEPTIONS = {"Exception", "BaseException"}
 
 # Map repo path patterns -> (MOD ID, feature keys)
 PATH_SIGNALS = [
+    ("python/pypto_pro/interop.py", "MOD-01", ["device_export"]),
+    ("python/pypto_pro/runtime/device_compile.py", "MOD-06", ["device_export"]),
     ("python/pypto_pro/language/_api.py", "MOD-01", ["diagnostics", "scope"]),
     ("python/pypto_pro/language/_vf_api.py", "MOD-10", ["simt_vf", "scope", "precision"]),
     ("python/pypto_pro/language/_simt_api.py", "MOD-10", ["simt_vf", "scope", "arch"]),
@@ -79,6 +81,10 @@ PATH_SIGNALS = [
     ("python/pypto_pro/ir/op/system_ops.py", "MOD-02", ["explicit_sync", "diagnostics"]),
     ("python/pypto_pro/ir/op/debug_ops.py", "MOD-02", ["data_dump", "profiling", "device_debug", "scope"]),
     ("python/pypto_pro/ir/op/dist_ops.py", "MOD-02", ["dist", "alignment"]),
+    ("python/pypto_pro/ir/op/elementwise_ops.py", "MOD-02", ["tile_compute", "diagnostics"]),
+    ("python/pypto_pro/ir/op/reduction_ops.py", "MOD-02", ["tile_compute", "diagnostics"]),
+    ("python/pypto_pro/ir/op/matmul_ops.py", "MOD-02", ["tile_compute", "diagnostics"]),
+    ("python/pypto_pro/ir/op/vector_ops.py", "MOD-02", ["tile_compute", "diagnostics"]),
     ("python/pypto_pro/ir/op/", "MOD-02", ["diagnostics"]),
     ("python/pypto_pro/ir/_utils.py", "MOD-03", ["diagnostics", "datatype"]),
     ("python/pypto_pro/ir/_limits.py", "MOD-03", ["precision", "dtype_bitwidth"]),
@@ -123,6 +129,11 @@ PATH_SIGNALS = [
 ]
 
 DIFF_SYMBOL_FEATURES = [
+    (r"\b(?:export_device|DeviceCallable|DeviceKernel|DeviceParameter|device_compile|interop\.inspect_kernel)\b",
+     "device_export"),
+    (r"(?<![\w.])(?:block\.)?(?:matmul(?:_mx)?(?:_acc)?|gemm(?:_mx)?|elementwise_ops|reduction_ops|"
+     r"matmul_ops|vector_ops)\b",
+     "tile_compute"),
     (r"\breinterpret\b|\bTileGroup\b|\bmake_tile_group\b|\bmutex_ids\b", "tile_alias"),
     (r"\baicpu_entry\b|\baicpu_kernel\b|\bis_contiguous\b", "aicpu"),
     (r"\bset_validshape\b|\bvalid_shape\b|\bGetValidRow\b", "valid_shape"),
@@ -323,9 +334,16 @@ def collect_changes(repo_root, args):
     return changed, commit_ref
 
 
-def map_modules_and_features(prod_files, diff_map):
+def map_modules_and_features(prod_files, diff_map, features_meta=None):
     modules = {}
     features = set()
+    # Use the graph's exact API spellings, including APIs that seed more than one node.
+    api_owners = {}
+    for key, entry in (features_meta or {}).items():
+        for alias in entry.get("aliases", []):
+            name = alias.lstrip("@")
+            if name.startswith(("pl.", "pld.", "vf.")):
+                api_owners.setdefault(name, set()).add(key)
     for rel in prod_files:
         matched_mod = False
         for prefix, mod, feats in PATH_SIGNALS:
@@ -337,6 +355,11 @@ def map_modules_and_features(prod_files, diff_map):
         if not matched_mod:
             modules.setdefault("MOD-OTHER", []).append(rel)
         added_text = "\n".join(line for _, line in diff_map.get(rel, {}).get("added", []))
+        for name in re.findall(r"(?<![\w.])(?:pl|pld|vf)(?:\.[A-Za-z_]\w*)+", added_text, re.ASCII):
+            features.update(api_owners.get(name, ()))
+        if rel == "python/pypto_pro/language/_api.py":
+            for name in re.findall(r"^def ([A-Za-z_]\w*)\s*\(", added_text, re.M):
+                features.update(api_owners.get("pl." + name, ()))
         for pattern, feat in DIFF_SYMBOL_FEATURES:
             if re.search(pattern, added_text):
                 features.add(feat)
@@ -619,8 +642,9 @@ def check_diff_suppression(test_files, diff_map, findings):
                 )
 
 
-def run_delivery_gate(analysis_path, tests_path, findings):
+def run_delivery_gate(repo_root, args, flags, findings):
     """PTA-011: optional integration with pypto-pro-feature-delivery check_analysis.py."""
+    analysis_path = Path(args.analysis).resolve()
     if not DELIVERY_GATE.exists():
         add_finding(
             findings,
@@ -632,35 +656,45 @@ def run_delivery_gate(analysis_path, tests_path, findings):
         )
         return
     cmd = [sys.executable, "-B", str(DELIVERY_GATE), "--file", str(analysis_path), "--json"]
-    if tests_path:
-        cmd += ["--tests", str(tests_path)]
-    result = subprocess.run(cmd, text=True, capture_output=True, check=False)
-    if result.returncode == 2:
+    if args.tests:
+        cmd += ["--tests", str(Path(args.tests).resolve())]
+    cmd.extend(flags)
+    result = subprocess.run(cmd, cwd=repo_root, text=True, capture_output=True, check=False)
+    try:
+        gate_findings = json.loads(result.stdout)
+    except json.JSONDecodeError:
+        gate_findings = None
+    if (not isinstance(gate_findings, list) or result.returncode != int(bool(gate_findings))
+            or not all(isinstance(item, dict) and "rule_id" in item and "message" in item for item in gate_findings)):
         add_finding(
             findings,
             "PTA-011",
             "S1",
-            f"分析单门禁读取失败：{result.stderr.strip()}",
+            f"分析单门禁运行失败或结果无效（退出码 {result.returncode}）：{result.stderr.strip()}",
             str(analysis_path),
             1,
         )
         return
-    if result.stdout.strip():
-        try:
-            gate_findings = json.loads(result.stdout)
-        except json.JSONDecodeError:
-            gate_findings = []
-        for gf in gate_findings:
-            add_finding(
-                findings,
-                "PTA-011",
-                "S1",
-                f"[联动门禁 {gf.get('rule_id', '')}] {gf.get('message', '')}",
-                gf.get("file", str(analysis_path)),
-                gf.get("line", 1),
-                gf.get("snippet", ""),
-                "按 pypto-pro-feature-delivery 门禁规则补齐分析单与用例表追溯",
-            )
+    for gf in gate_findings:
+        add_finding(
+            findings,
+            "PTA-011",
+            "S1",
+            f"[联动门禁 {gf['rule_id']}] {gf['message']}",
+            gf.get("file", str(analysis_path)),
+            gf.get("line", 1),
+            gf.get("snippet", ""),
+            "按 pypto-pro-feature-delivery 门禁规则补齐分析单与用例表追溯",
+        )
+
+
+def mentions_feature(text, token):
+    """Keep identifier boundaries so pl.add_extra and torch.matmul cannot cover pl.add or matmul."""
+    if token not in text:
+        return False
+    if not re.fullmatch(r"[\w.]+", token, re.ASCII):
+        return True
+    return bool(re.search(r"(?<![\w.])" + re.escape(token) + r"(?!\w|\.[a-z_])", text, re.ASCII))
 
 
 def run_audit(repo_root, args):
@@ -671,7 +705,7 @@ def run_audit(repo_root, args):
     for rel in sorted(diff_map):
         buckets[classify_file(rel)].append(rel)
 
-    modules, seed_features = map_modules_and_features(buckets["prod"], diff_map)
+    modules, seed_features = map_modules_and_features(buckets["prod"], diff_map, features_meta)
     findings = []
 
     # Parse changed Python test files (scope per-function anti-pattern alerts to touched lines in diff modes)
@@ -846,7 +880,7 @@ def run_audit(repo_root, args):
         for nb in sorted(hop1):
             meta = features_meta[nb]
             tokens = {nb.lower()} | {alias for alias in aliases[nb] if owners[alias] == 1}
-            mentioned = any(tok in all_test_corpus for tok in tokens)
+            mentioned = any(mentions_feature(all_test_corpus, tok) for tok in tokens)
             hop1_blind_spots.append({
                 "feature": nb,
                 "label": meta.get("label", nb),
@@ -869,8 +903,12 @@ def run_audit(repo_root, args):
             )
 
     # PTA-011: optional analysis/test-plan gate
+    delivery_flags = []
     if args.analysis:
-        run_delivery_gate(args.analysis, args.tests, findings)
+        scope = ["--" + name.replace("_", "-") for name in ("design_only", "ut_only", "verify_source")
+                 if getattr(args, name)]
+        delivery_flags = ["--analysis"] + (["--tests"] if args.tests else []) + scope
+        run_delivery_gate(repo_root, args, scope, findings)
 
     # Summary & verdict
     counts = {"S0": 0, "S1": 0, "S2": 0}
@@ -891,6 +929,7 @@ def run_audit(repo_root, args):
         "modules": sorted(modules.keys()),
         "module_files": modules,
         "seed_features": sorted(seed_features),
+        "delivery_flags": delivery_flags,
         "hop1_cross_features": hop1_blind_spots,
         "findings": findings,
     }
@@ -910,6 +949,8 @@ def format_markdown(report):
     )
     lines.append(f"- **涉及模块**：{', '.join(report['modules']) or '无'}")
     lines.append(f"- **命中的起点特性**：{', '.join(report['seed_features']) or '无'}")
+    if report["delivery_flags"]:
+        lines.append(f"- **联动门禁选项** {', '.join(report['delivery_flags'])}")
     lines.append("")
     lines.append("## 扫描发现（PTA-*）")
     lines.append("")
@@ -950,9 +991,16 @@ def main(argv=None):
     parser.add_argument("--feature-links", default=str(DEFAULT_FEATURE_LINKS), help="path to feature-links.json")
     parser.add_argument("--analysis", help="optional requirement analysis sheet to cross-check via check_analysis.py")
     parser.add_argument("--tests", help="optional test plan sheet (used with --analysis)")
+    parser.add_argument("--design-only", action="store_true", help="require unexecuted cases in --tests")
+    parser.add_argument("--ut-only", action="store_true", help="require UT cases in --tests")
+    parser.add_argument("--verify-source", action="store_true", help="verify baseline citations in --analysis")
     parser.add_argument("--json", action="store_true", help="emit machine-readable JSON report")
     parser.add_argument("--markdown", action="store_true", help="emit Markdown summary report (default)")
     args = parser.parse_args(argv)
+    if (args.design_only or args.ut_only) and not args.tests:
+        parser.error("--design-only and --ut-only require --tests")
+    if (args.tests or args.verify_source) and not args.analysis:
+        parser.error("--tests and --verify-source require --analysis")
 
     try:
         repo_root = find_repo_root(args.repo)
