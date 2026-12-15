@@ -17,15 +17,13 @@ program #entry() {
         tuple<tensor<4, uint8_t, tensor_view<-2, ND, %_expr_tmp_1_0>>, tuple<ptr<uint8_t>, ptr<uint8_t>, ptr<uint8_t>>, tuple<int64_t>> %b_0 = tuple(%_tsg_b_tensor_base_0, %_tsg_b_tensor_ptrs_0, %_tsg_b_cursor_0);
         tuple<tensor<4, uint8_t, tensor_view<-2, ND, %p_0>>, tuple<ptr<uint8_t>, ptr<uint8_t>>, tuple<int64_t>> %alias_0 = tuple(%_tsg_a_tensor_base_0, %_tsg_a_tensor_ptrs_0, %_tsg_a_cursor_0);
         tuple<tuple<tensor<4, uint8_t, tensor_view<-2, ND, %p_0>>, tuple<ptr<uint8_t>, ptr<uint8_t>>, tuple<int64_t>>, tuple<tensor<4, uint8_t, tensor_view<-2, ND, %_expr_tmp_1_0>>, tuple<ptr<uint8_t>, ptr<uint8_t>, ptr<uint8_t>>, tuple<int64_t>>> %_tuple_tmp_0_0 = tuple(tuple(%_tsg_a_tensor_base_0, %_tsg_a_tensor_ptrs_0, %_tsg_a_cursor_0), tuple(%_tsg_b_tensor_base_0, %_tsg_b_tensor_ptrs_0, %_tsg_b_cursor_0));
-        tuple<tensor<4, uint8_t, tensor_view<-2, ND, %p_0>>, tuple<ptr<uint8_t>, ptr<uint8_t>>, tuple<int64_t>> %left_0 = getitem(%_tuple_tmp_0_0, 0);
-        tuple<tensor<4, uint8_t, tensor_view<-2, ND, %_expr_tmp_1_0>>, tuple<ptr<uint8_t>, ptr<uint8_t>, ptr<uint8_t>>, tuple<int64_t>> %right_0 = getitem(%_tuple_tmp_0_0, 1);
+        tuple<tensor<4, uint8_t, tensor_view<-2, ND, %p_0>>, tuple<ptr<uint8_t>, ptr<uint8_t>>, tuple<int64_t>> %left_0 = tuple(%_tsg_a_tensor_base_0, %_tsg_a_tensor_ptrs_0, %_tsg_a_cursor_0);
+        tuple<tensor<4, uint8_t, tensor_view<-2, ND, %_expr_tmp_1_0>>, tuple<ptr<uint8_t>, ptr<uint8_t>, ptr<uint8_t>>, tuple<int64_t>> %right_0 = tuple(%_tsg_b_tensor_base_0, %_tsg_b_tensor_ptrs_0, %_tsg_b_cursor_0);
         tuple<tensor<4, uint8_t, tensor_view<-2, ND, %p_0>>, tuple<ptr<uint8_t>, ptr<uint8_t>>, tuple<int64_t>> %__inline_0_group_0 = tuple(%_tsg_a_tensor_base_0, %_tsg_a_tensor_ptrs_0, %_tsg_a_cursor_0);
-        bool %__inline_0_returned_0 = false;
         struct.set(%_tsg_a_cursor_0, (getitem(%_tsg_a_cursor_0, 0) add 1), field=cursor);
         int64_t %_bufidx_1_0 = (getitem(%_tsg_a_cursor_0, 0) mod 2);
         tuple<tensor<4, uint8_t, tensor_view<-2, ND, %_expr_tmp_1_0>>, tuple<ptr<uint8_t>, ptr<uint8_t>, ptr<uint8_t>>, tuple<int64_t>> %__inline_0_group_1 = tuple(%_tsg_b_tensor_base_0, %_tsg_b_tensor_ptrs_0, %_tsg_b_cursor_0);
         tuple<tensor<4, uint8_t, tensor_view<-2, ND, %_expr_tmp_1_0>>, tuple<ptr<uint8_t>, ptr<uint8_t>, ptr<uint8_t>>, tuple<int64_t>> %__inline_0_return_val_1 = tuple(%_tsg_b_tensor_base_0, %_tsg_b_tensor_ptrs_0, %_tsg_b_cursor_0);
-        bool %__inline_0_returned_1 = true;
         tuple<tensor<4, uint8_t, tensor_view<-2, ND, %_expr_tmp_1_0>>, tuple<ptr<uint8_t>, ptr<uint8_t>, ptr<uint8_t>>, tuple<int64_t>> %returned_0 = tuple(%_tsg_b_tensor_base_0, %_tsg_b_tensor_ptrs_0, %_tsg_b_cursor_0);
         struct.set(%_tsg_b_cursor_0, (getitem(%_tsg_b_cursor_0, 0) add 1), field=cursor);
         int64_t %_bufidx_2_0 = (getitem(%_tsg_b_cursor_0, 0) mod 3);

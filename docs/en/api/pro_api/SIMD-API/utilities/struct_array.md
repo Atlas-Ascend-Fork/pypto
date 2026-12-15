@@ -14,7 +14,15 @@
 
 ## Description
 
-A struct array, which stores N identical structs accessed by index.
+Declares kernel-local storage for N identical structs accessed by index. The slot layout is inferred from the keyword argument order. The whole array is one allocation: declaration creates no per-slot temporary objects and performs no copies.
+
+## Semantics
+
+- **A slot is a storage reference**: ref = arr[i] references that slot's storage; ref.field = v writes the slot and is visible through arr[i]. The index is captured when the reference is formed: changing the index variable later does not retarget ref.
+- **Named element type**: all elements share one named struct type determined by the name and field layout. Calls to pypto_pro.language.struct_array with the same name in one function must infer the same layout; conflicting layouts are rejected.
+- **Scalar snapshot**: reading a scalar field takes its value at the read point.
+- **Initialization**: every slot is initialized with the keyword values; its fields can then be read and written inside branches and loops.
+- **Lifetime**: the array lives for the whole kernel. An array created inside a loop lives for one iteration of that loop, so a slot reference to it must not be carried into a later iteration or used after the loop.
 
 ## Prototype
 
@@ -32,17 +40,19 @@ pypto_pro.language.struct_array(
 |---|---|---|
 | size | Input| Array length.<br>- The value must be a compile-time constant positive integer.|
 | \*args | Input| Struct type name. Only one string constant can and must be passed. The name can contain only letters, digits, and underscores, cannot start with a digit, and cannot be a C++ keyword.|
-| \*\*kwargs | Input| Struct member variables, passed in the form field=value. At least one member variable must be specified. Expanding parameters through a dictionary is not supported, for example, struct_array(2, "run_info", \*\*fields).<br>- Member variable names must not be duplicated.<br>- Member variable names can contain only letters, digits, and underscores, cannot start with a digit, and cannot be a C++ keyword.<br>- Member variables support only the following types:<br>&nbsp;&nbsp;- **Scalar**: The initial value supports integers, floating-point numbers, booleans, or Scalar expressions.<br>&nbsp;&nbsp;- **One-dimensional scalar array**: A one-dimensional non-empty scalar array. The array length and element type must be determined at compile time, and the elements should be of the same data type. Nested named structs (created through make_tuple or struct) are not supported as member variables.<br>- The value of a scalar member variable can be modified through arr[i].field = value, and an array member variable can be read from or written to through arr[i].field[index]. Only assignments of the same type are supported.|
+| \*\*kwargs | Input| Struct member variables, passed in the form field=value. At least one member variable must be specified. Expanding parameters through a dictionary is not supported, for example, struct_array(2, "run_info", \*\*fields).<br>- Member variable names must not be duplicated.<br>- Member variable names can contain only letters, digits, and underscores, cannot start with a digit, and cannot be a C++ keyword.<br>- Member variables support only the following types:<br>&nbsp;&nbsp;- **Scalar**: The initial value supports integers, floating-point numbers, booleans, or Scalar expressions. Non-literal values must match the field dtype exactly; literals adopt the field dtype (out-of-range literals are rejected).<br>&nbsp;&nbsp;- **One-dimensional scalar array**: A one-dimensional non-empty scalar array. The array length and element type must be determined at compile time, and the elements should be of the same data type. Nested named structs (created through make_tuple or struct) are not supported as member variables.<br>- The value of a scalar member variable can be modified through arr[i].field = value, and an array member variable can be read from or written to through arr[i].field[index]. A matching list literal may also assign a whole array field of a slot.|
 
 ## Constraints
 
-- When assigning a struct, ensure that the struct type name, and the names, order, scalar types, and array lengths of the member variables on both sides of the equation are exactly the same. For example, if the same variable is assigned a struct in the if and else branches respectively, the two structs must meet the above conditions.
-- In control flow (if/else/for/while), if a struct is created by value copy, the result is an independent copy, and modifying it does not affect the original struct.
+- Assigning one slot reference to another aliases the same storage; use pypto_pro.language.copy when an independent copy of the aggregate is required.
+- An inline helper returning a struct array returns a reference to that array, so the caller shares its storage instead of getting an independent copy; use pypto_pro.language.copy for an independent copy. A struct array that appears directly in a value tuple returned from an inline helper, or nested at any depth inside one, is returned by reference as well. Re-binding a slot reference across if/else or loops to storage created on each path is supported.
+- A value tuple can be unpacked (elements bind at parse time), and a constant subscript can be folded at compile time; extracting a slot reference from a value tuple through a dynamic subscript such as t[i] is rejected. To build a simple ring buffer of aggregates, use pypto_pro.language.array instead.
+- Arrays must not contain pointer fields; an array containing a pointer field cannot be copied.
 - When accessing an element of a struct array or a one-dimensional array field through a subscript, the subscript must be within the valid index range of the corresponding array.
 
 ## Return Value
 
-Returns a struct array object. For each element, the scalar field can be accessed through arr[i].field, and the array field element can be accessed through arr[i].field[j].
+Returns the storage reference of the struct array. For each slot, the scalar field can be accessed through arr[i].field, and the array field element can be accessed through arr[i].field[j].
 
 ## Examples
 

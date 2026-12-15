@@ -1,0 +1,245 @@
+program #entry() {
+    struct<MergeRec> {
+        int64_t tag;
+    }
+
+    function kernel_if_merge_uint64_int64_indices incast(tensor<1, int64_t, tensor_view<-2, ND, %out_ptr>> %out_0, int64_t %flag_0, uint64_t %wide_0, int64_t %a_0) outcast() #entry(false) #type(pro) {
+        ptr<array<struct<MergeRec>, 300>, Local> %_array_0_0 = local.alloc(type=array<struct<MergeRec>, 300>);
+        ptr<struct<MergeRec>, Local> %ref_0 = ptr.index(%_array_0_0, %wide_0);
+        bool %_expr_tmp_0_0 = (%flag_0 gt 0);
+        ptr<struct<MergeRec>, Local> %ref_2 = if %_expr_tmp_0_0 then {
+            ptr<struct<MergeRec>, Local> %ref_1 = ptr.index(%_array_0_0, %a_0);
+            yield %ref_1;
+        } else {
+            yield %ref_0;
+        }
+        ptr.store(ptr.field(%ref_2, field=tag), 9);
+        ptr<struct<MergeRec>, Local> %_expr_tmp_1_0 = ptr.index(%_array_0_0, %wide_0);
+        int64_t %_expr_tmp_2_0 = ptr.load(ptr.field(%_expr_tmp_1_0, field=tag));
+        block.setval(%out_0, tuple(0), %_expr_tmp_2_0);
+        return;
+    }
+    function kernel_index_dtypes_carry incast(tensor<1, int32_t, tensor_view<-2, ND, %out_ptr>> %out_0, int8_t %i8_0) outcast() #entry(false) #type(pro) {
+        ptr<array<struct<MergeRec>, 300>, Local> %_array_0_0 = local.alloc(type=array<struct<MergeRec>, 300>);
+        ptr<struct<MergeRec>, Local> %_expr_tmp_0_0 = ptr.index(%_array_0_0, 0);
+        ptr.store(ptr.field(%_expr_tmp_0_0, field=tag), 0);
+        ptr<struct<MergeRec>, Local> %ref_0 = ptr.index(%_array_0_0, %i8_0);
+        ptr<struct<MergeRec>, Local> %ref_3 = for %_i__iterator_0 inrange 0, 2, 1 iter { ptr<struct<MergeRec>, Local> %ref_1 = %ref_0; } {
+            int64_t %_i_0 = %_i__iterator_0;
+            ptr<struct<MergeRec>, Local> %ref_2 = ptr.index(%_array_0_0, 256);
+            continue %ref_2;
+        }
+        ptr.store(ptr.field(%ref_3, field=tag), 9);
+        ptr<struct<MergeRec>, Local> %_expr_tmp_1_0 = ptr.index(%_array_0_0, 256);
+        int64_t %_expr_tmp_2_0 = ptr.load(ptr.field(%_expr_tmp_1_0, field=tag));
+        block.setval(%out_0, tuple(0), %_expr_tmp_2_0);
+        return;
+    }
+    function kernel_loop_carried_nested_if incast(tensor<1, int64_t, tensor_view<-2, ND, %out_ptr>> %out_0, int64_t %flag_0, int8_t %seed_0) outcast() #entry(false) #type(pro) {
+        ptr<array<struct<MergeRec>, 300>, Local> %_array_0_0 = local.alloc(type=array<struct<MergeRec>, 300>);
+        ptr<struct<MergeRec>, Local> %ref_0 = ptr.index(%_array_0_0, %seed_0);
+        ptr<struct<MergeRec>, Local> %ref_7 = for %i__iterator_0 inrange 0, 2, 1 iter { ptr<struct<MergeRec>, Local> %ref_1 = %ref_0; } {
+            int64_t %i_0 = %i__iterator_0;
+            bool %_expr_tmp_0_0 = (%flag_0 gt 0);
+            ptr<struct<MergeRec>, Local> %ref_6 = if %_expr_tmp_0_0 then {
+                bool %_expr_tmp_1_0 = (%i_0 gt 0);
+                ptr<struct<MergeRec>, Local> %ref_4 = if %_expr_tmp_1_0 then {
+                    ptr<struct<MergeRec>, Local> %ref_2 = ptr.index(%_array_0_0, 256);
+                    yield %ref_2;
+                } else {
+                    ptr<struct<MergeRec>, Local> %ref_3 = ptr.index(%_array_0_0, 257);
+                    yield %ref_3;
+                }
+                yield %ref_4;
+            } else {
+                ptr<struct<MergeRec>, Local> %ref_5 = ptr.index(%_array_0_0, 258);
+                yield %ref_5;
+            }
+            continue %ref_6;
+        }
+        ptr.store(ptr.field(%ref_7, field=tag), 9);
+        ptr<struct<MergeRec>, Local> %_expr_tmp_2_0 = ptr.index(%_array_0_0, 256);
+        int64_t %_expr_tmp_3_0 = ptr.load(ptr.field(%_expr_tmp_2_0, field=tag));
+        block.setval(%out_0, tuple(0), %_expr_tmp_3_0);
+        return;
+    }
+    function kernel_loop_carry_helper_post_if incast(tensor<1, int64_t, tensor_view<-2, ND, %out_ptr>> %out_0, int64_t %flag_0, int64_t %flag2_0, uint32_t %u1_0, uint32_t %u2_0) outcast() #entry(false) #type(pro) {
+        ptr<array<struct<MergeRec>, 300>, Local> %_array_0_0 = local.alloc(type=array<struct<MergeRec>, 300>);
+        ptr<struct<MergeRec>, Local> %ref_0 = ptr.index(%_array_0_0, %u1_0);
+        ptr<struct<MergeRec>, Local> %ref_2 = for %_i__iterator_0 inrange 0, 2, 1 iter { ptr<struct<MergeRec>, Local> %ref_1 = %ref_0; } {
+            int64_t %_i_0 = %_i__iterator_0;
+            ptr<struct<MergeRec>, Local> %__inline_0_return_val_4 = while true iter { none %__inline_0_return_val_1 = %__inline_0_return_val_0; } {
+                bool %__inline_0_returned_0 = false;
+                bool %_expr_tmp_0_0 = (%flag_0 gt 0);
+                if %_expr_tmp_0_0 then {
+                    ptr<struct<MergeRec>, Local> %__inline_0_return_val_2 = ptr.index(%_array_0_0, 256);
+                    bool %__inline_0_returned_1 = true;
+                    break %__inline_0_return_val_2;
+                } else {
+                    yield;
+                }
+                ptr<struct<MergeRec>, Local> %__inline_0_return_val_3 = ptr.index(%_array_0_0, %u2_0);
+                bool %__inline_0_returned_2 = true;
+                break %__inline_0_return_val_3;
+            }
+            continue %__inline_0_return_val_4;
+        }
+        bool %_expr_tmp_1_0 = (%flag2_0 gt 0);
+        ptr<struct<MergeRec>, Local> %ref_4 = if %_expr_tmp_1_0 then {
+            ptr<struct<MergeRec>, Local> %ref_3 = ptr.index(%_array_0_0, %u1_0);
+            yield %ref_3;
+        } else {
+            yield %ref_2;
+        }
+        ptr.store(ptr.field(%ref_4, field=tag), 9);
+        ptr<struct<MergeRec>, Local> %_expr_tmp_2_0 = ptr.index(%_array_0_0, %u1_0);
+        int64_t %_expr_tmp_3_0 = ptr.load(ptr.field(%_expr_tmp_2_0, field=tag));
+        block.setval(%out_0, tuple(0), %_expr_tmp_3_0);
+        return;
+    }
+    function kernel_loop_carry_if_merge incast(tensor<2, int64_t, tensor_view<-2, ND, %out_ptr>> %out_0, int64_t %flag_0, int8_t %seed_0) outcast() #entry(false) #type(pro) {
+        ptr<array<struct<MergeRec>, 300>, Local> %_array_0_0 = local.alloc(type=array<struct<MergeRec>, 300>);
+        ptr<struct<MergeRec>, Local> %ref_0 = ptr.index(%_array_0_0, %seed_0);
+        ptr<struct<MergeRec>, Local> %ref_5 = for %_i__iterator_0 inrange 0, 2, 1 iter { ptr<struct<MergeRec>, Local> %ref_1 = %ref_0; } {
+            int64_t %_i_0 = %_i__iterator_0;
+            bool %_expr_tmp_0_0 = (%flag_0 gt 0);
+            ptr<struct<MergeRec>, Local> %ref_4 = if %_expr_tmp_0_0 then {
+                ptr<struct<MergeRec>, Local> %ref_2 = ptr.index(%_array_0_0, 256);
+                yield %ref_2;
+            } else {
+                ptr<struct<MergeRec>, Local> %ref_3 = ptr.index(%_array_0_0, 257);
+                yield %ref_3;
+            }
+            continue %ref_4;
+        }
+        ptr.store(ptr.field(%ref_5, field=tag), 9);
+        ptr<struct<MergeRec>, Local> %_expr_tmp_1_0 = ptr.index(%_array_0_0, 0);
+        int64_t %_expr_tmp_2_0 = ptr.load(ptr.field(%_expr_tmp_1_0, field=tag));
+        block.setval(%out_0, tuple(0), %_expr_tmp_2_0);
+        ptr<struct<MergeRec>, Local> %_expr_tmp_3_0 = ptr.index(%_array_0_0, 256);
+        int64_t %_expr_tmp_4_0 = ptr.load(ptr.field(%_expr_tmp_3_0, field=tag));
+        block.setval(%out_0, tuple(1), %_expr_tmp_4_0);
+        return;
+    }
+    function kernel_loop_carry_nested_loop_post_if incast(tensor<1, int64_t, tensor_view<-2, ND, %out_ptr>> %out_0, int64_t %flag_0, int64_t %flag2_0, uint32_t %u1_0, uint32_t %u2_0) outcast() #entry(false) #type(pro) {
+        ptr<array<struct<MergeRec>, 300>, Local> %_array_0_0 = local.alloc(type=array<struct<MergeRec>, 300>);
+        ptr<struct<MergeRec>, Local> %ref_0 = ptr.index(%_array_0_0, %u1_0);
+        ptr<struct<MergeRec>, Local> %ref_9 = for %_i__iterator_0 inrange 0, 2, 1 iter { ptr<struct<MergeRec>, Local> %ref_1 = %ref_0; } {
+            int64_t %_i_0 = %_i__iterator_0;
+            ptr<struct<MergeRec>, Local> %ref_6 = for %_j__iterator_0 inrange 0, 2, 1 iter { ptr<struct<MergeRec>, Local> %ref_2 = %ref_1; } {
+                int64_t %_j_0 = %_j__iterator_0;
+                bool %_expr_tmp_0_0 = (%flag_0 gt 0);
+                ptr<struct<MergeRec>, Local> %ref_5 = if %_expr_tmp_0_0 then {
+                    ptr<struct<MergeRec>, Local> %ref_3 = ptr.index(%_array_0_0, %u1_0);
+                    yield %ref_3;
+                } else {
+                    ptr<struct<MergeRec>, Local> %ref_4 = ptr.index(%_array_0_0, %u2_0);
+                    yield %ref_4;
+                }
+                continue %ref_5;
+            }
+            bool %_expr_tmp_1_0 = (%flag2_0 gt 0);
+            ptr<struct<MergeRec>, Local> %ref_8 = if %_expr_tmp_1_0 then {
+                ptr<struct<MergeRec>, Local> %ref_7 = ptr.index(%_array_0_0, %u1_0);
+                yield %ref_7;
+            } else {
+                yield %ref_6;
+            }
+            continue %ref_8;
+        }
+        ptr.store(ptr.field(%ref_9, field=tag), 9);
+        ptr<struct<MergeRec>, Local> %_expr_tmp_2_0 = ptr.index(%_array_0_0, %u1_0);
+        int64_t %_expr_tmp_3_0 = ptr.load(ptr.field(%_expr_tmp_2_0, field=tag));
+        block.setval(%out_0, tuple(0), %_expr_tmp_3_0);
+        return;
+    }
+    function kernel_loop_carry_post_if_merge incast(tensor<2, int64_t, tensor_view<-2, ND, %out_ptr>> %out_0, int64_t %flag_0, int64_t %flag2_0, uint32_t %u1_0, uint32_t %u2_0) outcast() #entry(false) #type(pro) {
+        ptr<array<struct<MergeRec>, 300>, Local> %_array_0_0 = local.alloc(type=array<struct<MergeRec>, 300>);
+        ptr<struct<MergeRec>, Local> %ref_0 = ptr.index(%_array_0_0, %u1_0);
+        ptr<struct<MergeRec>, Local> %ref_5 = for %i__iterator_0 inrange 0, 2, 1 iter { ptr<struct<MergeRec>, Local> %ref_1 = %ref_0; } {
+            int64_t %i_0 = %i__iterator_0;
+            bool %_expr_tmp_0_0 = (%flag_0 gt 0);
+            ptr<struct<MergeRec>, Local> %ref_4 = if %_expr_tmp_0_0 then {
+                ptr<struct<MergeRec>, Local> %ref_2 = ptr.index(%_array_0_0, %u1_0);
+                yield %ref_2;
+            } else {
+                ptr<struct<MergeRec>, Local> %ref_3 = ptr.index(%_array_0_0, %u2_0);
+                yield %ref_3;
+            }
+            continue %ref_4;
+        }
+        bool %_expr_tmp_1_0 = (%flag2_0 gt 0);
+        ptr<struct<MergeRec>, Local> %ref_7 = if %_expr_tmp_1_0 then {
+            ptr<struct<MergeRec>, Local> %ref_6 = ptr.index(%_array_0_0, %u1_0);
+            yield %ref_6;
+        } else {
+            yield %ref_5;
+        }
+        ptr.store(ptr.field(%ref_7, field=tag), 9);
+        ptr<struct<MergeRec>, Local> %_expr_tmp_2_0 = ptr.index(%_array_0_0, 0);
+        int64_t %_expr_tmp_3_0 = ptr.load(ptr.field(%_expr_tmp_2_0, field=tag));
+        block.setval(%out_0, tuple(0), %_expr_tmp_3_0);
+        ptr<struct<MergeRec>, Local> %_expr_tmp_4_0 = ptr.index(%_array_0_0, 256);
+        int64_t %_expr_tmp_5_0 = ptr.load(ptr.field(%_expr_tmp_4_0, field=tag));
+        block.setval(%out_0, tuple(1), %_expr_tmp_5_0);
+        return;
+    }
+    function kernel_loop_carry_uint64_if_merge incast(tensor<1, int64_t, tensor_view<-2, ND, %out_ptr>> %out_0, int64_t %flag_0, uint64_t %wide_0) outcast() #entry(false) #type(pro) {
+        ptr<array<struct<MergeRec>, 300>, Local> %_array_0_0 = local.alloc(type=array<struct<MergeRec>, 300>);
+        ptr<struct<MergeRec>, Local> %ref_0 = ptr.index(%_array_0_0, %wide_0);
+        ptr<struct<MergeRec>, Local> %ref_5 = for %_i__iterator_0 inrange 0, 2, 1 iter { ptr<struct<MergeRec>, Local> %ref_1 = %ref_0; } {
+            int64_t %_i_0 = %_i__iterator_0;
+            bool %_expr_tmp_0_0 = (%flag_0 gt 0);
+            ptr<struct<MergeRec>, Local> %ref_4 = if %_expr_tmp_0_0 then {
+                ptr<struct<MergeRec>, Local> %ref_2 = ptr.index(%_array_0_0, 256);
+                yield %ref_2;
+            } else {
+                ptr<struct<MergeRec>, Local> %ref_3 = ptr.index(%_array_0_0, 257);
+                yield %ref_3;
+            }
+            continue %ref_4;
+        }
+        ptr.store(ptr.field(%ref_5, field=tag), 9);
+        ptr<struct<MergeRec>, Local> %_expr_tmp_1_0 = ptr.index(%_array_0_0, 256);
+        int64_t %_expr_tmp_2_0 = ptr.load(ptr.field(%_expr_tmp_1_0, field=tag));
+        block.setval(%out_0, tuple(0), %_expr_tmp_2_0);
+        return;
+    }
+    function kernel_loop_local_helper_storage incast(tensor<8, int64_t, tensor_view<-2, ND, %out_ptr>> %out_0, int64_t %n_0) outcast() #entry(false) #type(pro) {
+        for %i__iterator_0 inrange 0, %n_0, 1 iter { } {
+            ptr<struct<MergeRec>, Local> %_struct_0_0 = local.alloc(type=struct<MergeRec>);
+            int64_t %i_0 = %i__iterator_0;
+            int64_t %_expr_tmp_0_0 = (%i_0 add 1);
+            ptr.store(ptr.field(%_struct_0_0, field=tag), %_expr_tmp_0_0);
+            int64_t %_expr_tmp_1_0 = ptr.load(ptr.field(%_struct_0_0, field=tag));
+            block.setval(%out_0, tuple(%i_0), %_expr_tmp_1_0);
+            continue;
+        }
+        return;
+    }
+    function kernel_loop_local_storage incast(tensor<8, int64_t, tensor_view<-2, ND, %out_ptr>> %out_0, int64_t %n_0) outcast() #entry(false) #type(pro) {
+        for %i__iterator_0 inrange 0, %n_0, 1 iter { } {
+            ptr<struct<MergeRec>, Local> %_struct_0_0 = local.alloc(type=struct<MergeRec>);
+            int64_t %i_0 = %i__iterator_0;
+            ptr.store(ptr.field(%_struct_0_0, field=tag), %i_0);
+            int64_t %_expr_tmp_0_0 = ptr.load(ptr.field(%_struct_0_0, field=tag));
+            block.setval(%out_0, tuple(%i_0), %_expr_tmp_0_0);
+            continue;
+        }
+        return;
+    }
+    function kernel_uint64_int64_index_branches incast(tensor<1, int64_t, tensor_view<-2, ND, %out_ptr>> %out_0, uint64_t %wide_0, int64_t %a_0) outcast() #entry(false) #type(pro) {
+        ptr<array<struct<MergeRec>, 300>, Local> %_array_0_0 = local.alloc(type=array<struct<MergeRec>, 300>);
+        ptr<struct<MergeRec>, Local> %ref_0 = ptr.index(%_array_0_0, %wide_0);
+        ptr<struct<MergeRec>, Local> %ref_3 = for %_i__iterator_0 inrange 0, 2, 1 iter { ptr<struct<MergeRec>, Local> %ref_1 = %ref_0; } {
+            int64_t %_i_0 = %_i__iterator_0;
+            ptr<struct<MergeRec>, Local> %ref_2 = ptr.index(%_array_0_0, %a_0);
+            continue %ref_2;
+        }
+        ptr.store(ptr.field(%ref_3, field=tag), 9);
+        ptr<struct<MergeRec>, Local> %_expr_tmp_0_0 = ptr.index(%_array_0_0, %a_0);
+        int64_t %_expr_tmp_1_0 = ptr.load(ptr.field(%_expr_tmp_0_0, field=tag));
+        block.setval(%out_0, tuple(0), %_expr_tmp_1_0);
+        return;
+    }
+}

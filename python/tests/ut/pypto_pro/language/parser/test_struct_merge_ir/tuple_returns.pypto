@@ -1,0 +1,134 @@
+program #entry() {
+    struct<Cursor> {
+        int64_t batch;
+    }
+
+    struct<MergeRec> {
+        int64_t tag;
+    }
+
+    struct<MergeTupleCursor> {
+        int64_t batch;
+    }
+
+    struct<NestedTupleCursor> {
+        int64_t batch;
+    }
+
+    struct<TupleFirst> {
+        int64_t tag;
+    }
+
+    struct<TupleSecond> {
+        int64_t tag;
+    }
+
+    struct<TupleSlot> {
+        int64_t v;
+    }
+
+    struct<TwoExitTupleCursor> {
+        int64_t batch;
+    }
+
+    function kernel_helper_tuple_returns incast(tensor<6, int64_t, tensor_view<-2, ND, %out_ptr>> %out_0, int64_t %seed_0, int64_t %idx_0, int64_t %sel_0) outcast() #entry(false) #type(pro) {
+        ptr<struct<Cursor>, Local> %_struct_0_0 = local.alloc(type=struct<Cursor>);
+        ptr<struct<TupleFirst>, Local> %_struct_1_0 = local.alloc(type=struct<TupleFirst>);
+        ptr<struct<TupleSecond>, Local> %_struct_2_0 = local.alloc(type=struct<TupleSecond>);
+        ptr<struct<NestedTupleCursor>, Local> %_struct_3_0 = local.alloc(type=struct<NestedTupleCursor>);
+        ptr<array<struct<TupleSlot>, 2>, Local> %_array_4_0 = local.alloc(type=array<struct<TupleSlot>, 2>);
+        ptr<struct<MergeRec>, Local> %_struct_5_0 = local.alloc(type=struct<MergeRec>);
+        ptr<struct<Cursor>, Local> %_struct_6_0 = local.alloc(type=struct<Cursor>);
+        ptr.store(ptr.field(%_struct_0_0, field=batch), 0);
+        tuple<ptr<struct<Cursor>, Local>, int64_t> %__inline_0_return_val_1 = tuple(%_struct_0_0, %seed_0);
+        tuple<ptr<struct<Cursor>, Local>, int64_t> %state_0 = tuple(%_struct_0_0, %seed_0);
+        int64_t %_expr_tmp_0_0 = ptr.load(ptr.field(%_struct_0_0, field=batch));
+        block.setval(%out_0, tuple(0), %_expr_tmp_0_0);
+        ptr.store(ptr.field(%_struct_1_0, field=tag), %seed_0);
+        int64_t %_expr_tmp_1_0 = (%seed_0 add 1);
+        ptr.store(ptr.field(%_struct_2_0, field=tag), %_expr_tmp_1_0);
+        tuple<ptr<struct<TupleFirst>, Local>, ptr<struct<TupleSecond>, Local>> %__inline_1_return_val_1 = tuple(%_struct_1_0, %_struct_2_0);
+        tuple<ptr<struct<TupleFirst>, Local>, ptr<struct<TupleSecond>, Local>> %pair_0 = tuple(%_struct_1_0, %_struct_2_0);
+        int64_t %_expr_tmp_2_0 = ptr.load(ptr.field(%_struct_1_0, field=tag));
+        int64_t %_expr_tmp_3_0 = ptr.load(ptr.field(%_struct_2_0, field=tag));
+        int64_t %_expr_tmp_4_0 = (%_expr_tmp_2_0 add %_expr_tmp_3_0);
+        block.setval(%out_0, tuple(1), %_expr_tmp_4_0);
+        ptr.store(ptr.field(%_struct_3_0, field=batch), %seed_0);
+        tuple<ptr<struct<NestedTupleCursor>, Local>> %_tuple_anchor_5_0 = tuple(%_struct_3_0);
+        tuple<tuple<ptr<struct<NestedTupleCursor>, Local>>> %__inline_2_return_val_1 = tuple(tuple(%_struct_3_0));
+        tuple<tuple<ptr<struct<NestedTupleCursor>, Local>>> %nested_0 = tuple(tuple(%_struct_3_0));
+        int64_t %_expr_tmp_6_0 = ptr.load(ptr.field(%_struct_3_0, field=batch));
+        block.setval(%out_0, tuple(2), %_expr_tmp_6_0);
+        ptr.store(ptr.field(ptr.index(%_array_4_0, 0), field=v), 0);
+        ptr.store(ptr.field(ptr.index(%_array_4_0, 1), field=v), 0);
+        ptr<struct<TupleSlot>, Local> %_expr_tmp_7_0 = ptr.index(%_array_4_0, 0);
+        ptr.store(ptr.field(%_expr_tmp_7_0, field=v), %seed_0);
+        ptr<struct<TupleSlot>, Local> %_expr_tmp_8_0 = ptr.index(%_array_4_0, %idx_0);
+        tuple<ptr<struct<TupleSlot>, Local>, int64_t> %__inline_3_return_val_1 = tuple(%_expr_tmp_8_0, %seed_0);
+        tuple<ptr<struct<TupleSlot>, Local>, int64_t> %slot_state_0 = tuple(%_expr_tmp_8_0, %seed_0);
+        int64_t %_expr_tmp_9_0 = ptr.load(ptr.field(%_expr_tmp_8_0, field=v));
+        block.setval(%out_0, tuple(3), %_expr_tmp_9_0);
+        ptr.store(ptr.field(%_struct_5_0, field=tag), 1);
+        bool %_expr_tmp_10_0 = (%sel_0 gt 0);
+        tuple<ptr<struct<MergeRec>, Local>, bool> %__inline_4_return_val_1 = tuple(%_struct_5_0, %_expr_tmp_10_0);
+        tuple<ptr<struct<MergeRec>, Local>, bool> %_tuple_tmp_0_0 = tuple(%_struct_5_0, %_expr_tmp_10_0);
+        bool %_taken_0 = %_expr_tmp_10_0;
+        int64_t %_expr_tmp_11_0 = ptr.load(ptr.field(%_struct_5_0, field=tag));
+        block.setval(%out_0, tuple(4), %_expr_tmp_11_0);
+        bool %_expr_tmp_12_0 = (%sel_0 gt 0);
+        none %dead_2 = if %_expr_tmp_12_0 then {
+            ptr.store(ptr.field(%_struct_6_0, field=batch), 0);
+            tuple<ptr<struct<Cursor>, Local>, int64_t> %__inline_5_return_val_1 = tuple(%_struct_6_0, %seed_0);
+            tuple<ptr<struct<Cursor>, Local>, int64_t> %dead_0 = tuple(%_struct_6_0, %seed_0);
+            int64_t %_expr_tmp_13_0 = ptr.load(ptr.field(%_struct_6_0, field=batch));
+            block.setval(%out_0, tuple(5), %_expr_tmp_13_0);
+            yield tuple(%_struct_6_0, %seed_0);
+        } else {
+            yield %dead_1;
+        }
+        return;
+    }
+    function kernel_tuple_reference_live_merge incast(tensor<1, int64_t, tensor_view<-2, ND, %out_ptr>> %out_0, int64_t %sel_0, int64_t %seed_0) outcast() #entry(false) #type(pro) {
+        ptr<struct<MergeTupleCursor>, Local> %_struct_0_0 = local.alloc(type=struct<MergeTupleCursor>);
+        ptr<struct<MergeTupleCursor>, Local> %_struct_1_0 = local.alloc(type=struct<MergeTupleCursor>);
+        ptr.store(ptr.field(%_struct_0_0, field=batch), %seed_0);
+        tuple<ptr<struct<MergeTupleCursor>, Local>, int64_t> %__inline_0_return_val_1 = tuple(%_struct_0_0, %seed_0);
+        tuple<ptr<struct<MergeTupleCursor>, Local>, int64_t> %state_0 = tuple(%_struct_0_0, %seed_0);
+        bool %_expr_tmp_0_0 = (%sel_0 gt 0);
+        tuple<ptr<struct<MergeTupleCursor>, Local>, int64_t> %state_2 = if %_expr_tmp_0_0 then {
+            ptr.store(ptr.field(%_struct_1_0, field=batch), %seed_0);
+            tuple<ptr<struct<MergeTupleCursor>, Local>, int64_t> %__inline_1_return_val_1 = tuple(%_struct_1_0, %seed_0);
+            tuple<ptr<struct<MergeTupleCursor>, Local>, int64_t> %state_1 = tuple(%_struct_1_0, %seed_0);
+            yield tuple(%_struct_1_0, %seed_0);
+        } else {
+            yield tuple(%_struct_0_0, %seed_0);
+        }
+        ptr<struct<MergeTupleCursor>, Local> %_expr_tmp_1_0 = getitem(%state_2, 0);
+        int64_t %_expr_tmp_2_0 = ptr.load(ptr.field(%_expr_tmp_1_0, field=batch));
+        block.setval(%out_0, tuple(0), %_expr_tmp_2_0);
+        return;
+    }
+    function kernel_tuple_reference_two_exits incast(tensor<1, int64_t, tensor_view<-2, ND, %out_ptr>> %out_0, int64_t %sel_0, int64_t %seed_0) outcast() #entry(false) #type(pro) {
+        ptr<struct<TwoExitTupleCursor>, Local> %_struct_0_0 = local.alloc(type=struct<TwoExitTupleCursor>);
+        tuple<ptr<struct<TwoExitTupleCursor>, Local>> %__inline_0_return_val_4 = while true iter { none %__inline_0_return_val_1 = %__inline_0_return_val_0; } {
+            bool %__inline_0_returned_0 = false;
+            ptr.store(ptr.field(%_struct_0_0, field=batch), %seed_0);
+            bool %_expr_tmp_0_0 = (%sel_0 gt 0);
+            if %_expr_tmp_0_0 then {
+                tuple<ptr<struct<TwoExitTupleCursor>, Local>> %__inline_0_return_val_2 = tuple(%_struct_0_0);
+                bool %__inline_0_returned_1 = true;
+                break tuple(%_struct_0_0);
+            } else {
+                yield;
+            }
+            tuple<ptr<struct<TwoExitTupleCursor>, Local>> %__inline_0_return_val_3 = tuple(%_struct_0_0);
+            bool %__inline_0_returned_2 = true;
+            break tuple(%_struct_0_0);
+        }
+        tuple<ptr<struct<TwoExitTupleCursor>, Local>> %state_0 = %__inline_0_return_val_4;
+        ptr<struct<TwoExitTupleCursor>, Local> %_expr_tmp_1_0 = getitem(%state_0, 0);
+        int64_t %_expr_tmp_2_0 = ptr.load(ptr.field(%_expr_tmp_1_0, field=batch));
+        block.setval(%out_0, tuple(0), %_expr_tmp_2_0);
+        return;
+    }
+}

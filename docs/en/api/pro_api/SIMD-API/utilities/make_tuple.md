@@ -14,8 +14,9 @@
 
 ## Description
 
-Creates a compile-time named tuple that aggregates multiple IR variables by field name. Field access is resolved to the corresponding original value at compile time, without generating a C++ struct or incurring runtime overhead.
-[pypto_pro.language.struct](./struct.md) generates a C++ struct and can be used to pass data across Pipelines. The two differ.
+Creates a compile-time named tuple that aggregates multiple IR variables by field name. Field access is resolved to the corresponding original value at compile time, without allocating storage or incurring runtime overhead.
+
+The named tuple is a **value tuple**: immutable, with no named type; its fields are the expressions written when it is constructed. In contrast, [pypto_pro.language.struct](./struct.md) creates a kernel-local **storage reference**: named, mutable, and addressable through field writes, and can be used to pass data across Pipelines.
 
 ## Prototype
 
@@ -31,7 +32,7 @@ pypto_pro.language.make_tuple(**kwargs: Any) -> Any
 
 ## Constraints
 
-The returned named tuple object supports accessing the packed variables by field name. Field access is constant-folded back to the original value at compile time, incurring no runtime overhead.
+A value tuple returned from an inline helper keeps the references it contains: every struct or array reference in it, directly or at any nesting depth, still refers to the same storage as inside the helper, and the returned tuple is an alias of that storage. A tuple constructed in the caller also merely aliases the storage of its elements. A value tuple carrying such references can be live across a control-flow merge, and its references still point to the selected storage; a value tuple can be unpacked (elements bind at parse time), and a constant subscript such as t[0] can be folded at compile time, while extracting a struct or array reference through a dynamic subscript such as t[i] is rejected. A helper with multiple or conditional exits may return a value tuple directly. To build a ring buffer of aggregates, use pypto_pro.language.array instead.
 
 ### Use Cases
 
@@ -41,8 +42,9 @@ The returned named tuple object supports accessing the packed variables by field
 
 ### Differences from pypto_pro.language.struct
 
-- Use pypto_pro.language.struct when data needs to be passed across pipelines, for example, when communicating through SSBUF.
-- Use pypto_pro.language.make_tuple when variables only need to be aggregated within the same pipeline.
+- Use pypto_pro.language.struct when data needs to be passed across pipelines, for example, when communicating through SSBUF, or when fields must be modified after construction.
+- Use pypto_pro.language.make_tuple when only immutable variables need to be aggregated within the same pipeline.
+- t = (s,) packs a struct reference into a value tuple; t only aliases the storage of s, and a constant subscript such as t[0].field remains readable through constant folding.
 
 ## Return Value
 

@@ -1,0 +1,70 @@
+#if defined(__DAV_VEC__)
+#ifndef PYPTO_SYNCED_TILE_DEFINED
+#define PYPTO_SYNCED_TILE_DEFINED
+#include <stdint.h>
+template<class Tile, uint32_t N> struct SyncedTile {
+    using PtoTile = Tile;
+    PtoTile tile;
+    int64_t mutex_ids[N];
+};
+#endif
+
+struct CceRec {
+    int64_t tag;
+    float ratio;
+};
+
+struct CceRecPair {
+    int64_t x;
+    int64_t y;
+};
+#include <pypto_dump.h>
+__aicore__ inline void cce_struct_type_kernel_impl_vector(__gm__ float* out_0_ptr, __gm__ int64_t* ints_0_ptr, int64_t select_0)
+{
+
+    CceRec _struct_0_0_storage;
+    CceRecPair _struct_1_0_storage;
+    CceRecPair _struct_2_0_storage;
+    _struct_0_0_storage.tag = 7;
+    _struct_0_0_storage.ratio = 2.0f;
+    auto __pypto_load_0 = _struct_0_0_storage.ratio;
+    auto snapshot_0 = __pypto_load_0;
+    _struct_0_0_storage.ratio = 1.5f;
+    _struct_0_0_storage.tag = 9;
+    _struct_1_0_storage.x = 2;
+    _struct_1_0_storage.y = 1;
+    _struct_2_0_storage.x = 3;
+    _struct_2_0_storage.y = 4;
+    auto _expr_tmp_0_0 = static_cast<bool>((select_0 > 0));
+    if (_expr_tmp_0_0) {
+        _struct_1_0_storage.x = 5;
+    } else {
+    }
+    for (int64_t i__iterator_0 = 0; i__iterator_0 < 2; i__iterator_0 += 1) {
+        auto __pypto_load_1 = _struct_1_0_storage.x;
+        auto _expr_tmp_1_0 = __pypto_load_1;
+        auto _expr_tmp_2_0 = static_cast<int64_t>((_expr_tmp_1_0 + i__iterator_0));
+        _struct_1_0_storage.x = _expr_tmp_2_0;
+        continue;
+    }
+    *((__gm__ float*)out_0_ptr + 0) = snapshot_0;
+    auto __pypto_load_2 = _struct_0_0_storage.ratio;
+    auto _expr_tmp_3_0 = __pypto_load_2;
+    *((__gm__ float*)out_0_ptr + 1) = _expr_tmp_3_0;
+    auto __pypto_load_3 = _struct_1_0_storage.x;
+    auto _expr_tmp_4_0 = __pypto_load_3;
+    *((__gm__ int64_t*)ints_0_ptr + 0) = _expr_tmp_4_0;
+    auto __pypto_load_4 = _struct_2_0_storage.y;
+    auto _expr_tmp_5_0 = __pypto_load_4;
+    *((__gm__ int64_t*)ints_0_ptr + 1) = _expr_tmp_5_0;
+    return;
+}
+#endif
+
+
+__aicore__ inline void cce_struct_type_kernel_impl(__gm__ float* out_0, __gm__ int64_t* ints_0, int64_t select_0)
+{
+#if defined(__DAV_VEC__)
+    ::cce_struct_type_kernel_impl_vector(out_0, ints_0, select_0);
+#endif
+}

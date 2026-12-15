@@ -1,0 +1,68 @@
+#if defined(__DAV_VEC__)
+#ifndef PYPTO_SYNCED_TILE_DEFINED
+#define PYPTO_SYNCED_TILE_DEFINED
+#include <stdint.h>
+template<class Tile, uint32_t N> struct SyncedTile {
+    using PtoTile = Tile;
+    PtoTile tile;
+    int64_t mutex_ids[N];
+};
+#endif
+
+struct CceCopyChild {
+    int64_t x;
+    int64_t y;
+};
+
+struct CceCopyOuter {
+    CceCopyChild child;
+    int64_t flags[2][2];
+    CceCopyChild children[2];
+};
+#include <pypto_dump.h>
+__aicore__ inline void cce_struct_copy_kernel_impl_vector(__gm__ int64_t* out_0_ptr)
+{
+
+    CceCopyOuter _struct_0_0_storage;
+    CceCopyOuter _copy_1_0_storage;
+    CceCopyChild _array_2_0_storage[2];
+    CceCopyChild _array_3_0_storage[2];
+    _struct_0_0_storage.child.x = 1;
+    _struct_0_0_storage.child.y = 2;
+    _struct_0_0_storage.flags[0][0] = 1;
+    _struct_0_0_storage.flags[0][1] = 2;
+    _struct_0_0_storage.flags[1][0] = 3;
+    _struct_0_0_storage.flags[1][1] = 4;
+    _struct_0_0_storage.children[0].x = 5;
+    _struct_0_0_storage.children[0].y = 6;
+    _struct_0_0_storage.children[1].x = 7;
+    _struct_0_0_storage.children[1].y = 8;
+    _copy_1_0_storage = _struct_0_0_storage;
+    _copy_1_0_storage.flags[0][0] = 9;
+    _struct_0_0_storage.children[1] = _copy_1_0_storage.children[0];
+    for (int64_t __pypto_copy_i_0 = 0; __pypto_copy_i_0 < 2; ++__pypto_copy_i_0) { for (int64_t __pypto_copy_i_1 = 0; __pypto_copy_i_1 < 2; ++__pypto_copy_i_1) { _struct_0_0_storage.flags[__pypto_copy_i_0][__pypto_copy_i_1] = _copy_1_0_storage.flags[__pypto_copy_i_0][__pypto_copy_i_1]; } };
+    _array_3_0_storage[1].x = 3;
+    _array_2_0_storage[0] = _array_3_0_storage[1];
+    auto __pypto_load_2 = _copy_1_0_storage.child.x;
+    auto _expr_tmp_9_0 = __pypto_load_2;
+    *((__gm__ int64_t*)out_0_ptr + 0) = _expr_tmp_9_0;
+    auto __pypto_load_3 = _struct_0_0_storage.children[1].x;
+    auto _expr_tmp_12_0 = __pypto_load_3;
+    *((__gm__ int64_t*)out_0_ptr + 1) = _expr_tmp_12_0;
+    auto __pypto_load_4 = _struct_0_0_storage.flags[0][0];
+    auto _expr_tmp_15_0 = __pypto_load_4;
+    *((__gm__ int64_t*)out_0_ptr + 2) = _expr_tmp_15_0;
+    auto __pypto_load_5 = _array_2_0_storage[0].x;
+    auto _expr_tmp_17_0 = __pypto_load_5;
+    *((__gm__ int64_t*)out_0_ptr + 3) = _expr_tmp_17_0;
+    return;
+}
+#endif
+
+
+__aicore__ inline void cce_struct_copy_kernel_impl(__gm__ int64_t* out_0)
+{
+#if defined(__DAV_VEC__)
+    ::cce_struct_copy_kernel_impl_vector(out_0);
+#endif
+}

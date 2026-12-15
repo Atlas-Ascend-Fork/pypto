@@ -1,0 +1,69 @@
+#if defined(__DAV_VEC__)
+#ifndef PYPTO_SYNCED_TILE_DEFINED
+#define PYPTO_SYNCED_TILE_DEFINED
+#include <stdint.h>
+template<class Tile, uint32_t N> struct SyncedTile {
+    using PtoTile = Tile;
+    PtoTile tile;
+    int64_t mutex_ids[N];
+};
+#endif
+
+struct CceChildN {
+    int64_t x;
+    int64_t y;
+};
+
+struct CceOuterN {
+    CceChildN child;
+    uint32_t flags[2][3];
+    CceChildN children[2];
+};
+#include <pypto_dump.h>
+__aicore__ inline void cce_struct_nested_kernel_impl_vector(__gm__ int64_t* out_0_ptr)
+{
+
+    CceOuterN _struct_0_0_storage;
+    CceChildN _array_1_0_storage[2][3];
+    _struct_0_0_storage.child.x = 1;
+    _struct_0_0_storage.child.y = 2;
+    _struct_0_0_storage.flags[0][0] = 1;
+    _struct_0_0_storage.flags[0][1] = 2;
+    _struct_0_0_storage.flags[0][2] = 3;
+    _struct_0_0_storage.flags[1][0] = 4;
+    _struct_0_0_storage.flags[1][1] = 5;
+    _struct_0_0_storage.flags[1][2] = 6;
+    _struct_0_0_storage.children[0].x = 3;
+    _struct_0_0_storage.children[0].y = 4;
+    _struct_0_0_storage.children[1].x = 5;
+    _struct_0_0_storage.children[1].y = 6;
+    _struct_0_0_storage.flags[1][2] = 9;
+    _struct_0_0_storage.children[1].y = 7;
+    _struct_0_0_storage.child.x = 8;
+    _array_1_0_storage[1][2].x = 5;
+    auto __pypto_load_0 = _struct_0_0_storage.child.x;
+    auto _expr_tmp_7_0 = __pypto_load_0;
+    *((__gm__ int64_t*)out_0_ptr + 0) = _expr_tmp_7_0;
+    auto __pypto_load_1 = _struct_0_0_storage.children[1].y;
+    auto _expr_tmp_10_0 = __pypto_load_1;
+    *((__gm__ int64_t*)out_0_ptr + 1) = _expr_tmp_10_0;
+    auto __pypto_load_2 = _struct_0_0_storage.flags[1][2];
+    auto _expr_tmp_13_0 = __pypto_load_2;
+    *((__gm__ int64_t*)out_0_ptr + 2) = ((int64_t)_expr_tmp_13_0);
+    auto __pypto_load_3 = _struct_0_0_storage.child.x;
+    auto _expr_tmp_14_0 = __pypto_load_3;
+    *((__gm__ int64_t*)out_0_ptr + 3) = _expr_tmp_14_0;
+    auto __pypto_load_4 = _array_1_0_storage[1][2].x;
+    auto _expr_tmp_17_0 = __pypto_load_4;
+    *((__gm__ int64_t*)out_0_ptr + 4) = _expr_tmp_17_0;
+    return;
+}
+#endif
+
+
+__aicore__ inline void cce_struct_nested_kernel_impl(__gm__ int64_t* out_0)
+{
+#if defined(__DAV_VEC__)
+    ::cce_struct_nested_kernel_impl_vector(out_0);
+#endif
+}

@@ -1,0 +1,92 @@
+program #entry() {
+    struct<CtorRecAgg> {
+        int64_t tag;
+        array<uint32_t, 8> flags;
+    }
+
+    struct<CtorRecBasic> {
+        int64_t tag;
+        float ratio;
+    }
+
+    struct<CtorRecU32> {
+        uint32_t size;
+    }
+
+    function kernel_aggregate_empty incast(int64_t %_jit_entry_0) outcast() #entry(false) #type(pro) {
+        ptr<struct<CtorRecAgg>, Local> %_struct_0_0 = local.alloc(type=struct<CtorRecAgg>);
+        ptr.store(ptr.field(%_struct_0_0, field=tag), 1);
+        int64_t %_test_result_0 = ptr.load(ptr.field(%_struct_0_0, field=tag));
+        return;
+    }
+    function kernel_branch_local incast(int64_t %_jit_entry_0) outcast() #entry(false) #type(pro) {
+        ptr<struct<CtorRecBasic>, Local> %_struct_0_0 = local.alloc(type=struct<CtorRecBasic>);
+        bool %_expr_tmp_0_0 = (%_jit_entry_0 gt 0);
+        none %_test_result_2, none %alias_1, none %rec_1 = if %_expr_tmp_0_0 then {
+            ptr.store(ptr.field(%_struct_0_0, field=tag), 1);
+            ptr.store(ptr.field(%_struct_0_0, field=ratio), 2.0);
+            int64_t %_test_result_0 = ptr.load(ptr.field(%_struct_0_0, field=tag));
+            yield %_test_result_0, %_struct_0_0, %_struct_0_0;
+        } else {
+            yield %_test_result_1, %alias_0, %rec_0;
+        }
+        return;
+    }
+    function kernel_branch_unknown incast(int64_t %_jit_entry_0) outcast() #entry(false) #type(pro) {
+        ptr<struct<CtorRecBasic>, Local> %_struct_0_0 = local.alloc(type=struct<CtorRecBasic>);
+        bool %_expr_tmp_0_0 = (%_jit_entry_0 gt 0);
+        if %_expr_tmp_0_0 then {
+            ptr.store(ptr.field(%_struct_0_0, field=tag), 1);
+            yield;
+        } else {
+            yield;
+        }
+        int64_t %_test_result_0 = ptr.load(ptr.field(%_struct_0_0, field=tag));
+        return;
+    }
+    function kernel_declaration_order incast(int64_t %_jit_entry_0) outcast() #entry(false) #type(pro) {
+        ptr<struct<CtorRecBasic>, Local> %_struct_0_0 = local.alloc(type=struct<CtorRecBasic>);
+        ptr<struct<CtorRecBasic>, Local> %_struct_1_0 = local.alloc(type=struct<CtorRecBasic>);
+        ptr.store(ptr.field(%_struct_0_0, field=tag), 5);
+        ptr.store(ptr.field(%_struct_0_0, field=ratio), 1.0);
+        float %_expr_tmp_0_0 = ptr.load(ptr.field(%_struct_0_0, field=ratio));
+        int64_t %_expr_tmp_1_0 = ptr.load(ptr.field(%_struct_0_0, field=tag));
+        ptr.store(ptr.field(%_struct_1_0, field=tag), %_expr_tmp_1_0);
+        ptr.store(ptr.field(%_struct_1_0, field=ratio), %_expr_tmp_0_0);
+        int64_t %_test_result_0 = ptr.load(ptr.field(%_struct_1_0, field=tag));
+        return;
+    }
+    function kernel_empty_alias incast(int64_t %_jit_entry_0) outcast() #entry(false) #type(pro) {
+        ptr<struct<CtorRecBasic>, Local> %_struct_0_0 = local.alloc(type=struct<CtorRecBasic>);
+        ptr.store(ptr.field(%_struct_0_0, field=tag), 7);
+        ptr.store(ptr.field(%_struct_0_0, field=tag), 9);
+        int64_t %_test_result_0 = ptr.load(ptr.field(%_struct_0_0, field=tag));
+        return;
+    }
+    function kernel_full incast(int64_t %_jit_entry_0) outcast() #entry(false) #type(pro) {
+        ptr<struct<CtorRecBasic>, Local> %_struct_0_0 = local.alloc(type=struct<CtorRecBasic>);
+        ptr.store(ptr.field(%_struct_0_0, field=tag), 1);
+        ptr.store(ptr.field(%_struct_0_0, field=ratio), 2.0);
+        int64_t %first_0 = ptr.load(ptr.field(%_struct_0_0, field=tag));
+        ptr.store(ptr.field(%_struct_0_0, field=ratio), 3.0);
+        float %second_0 = ptr.load(ptr.field(%_struct_0_0, field=ratio));
+        float %_test_result_0 = ((cast float %first_0) add %second_0);
+        return;
+    }
+    function kernel_literal_dtype incast(int64_t %_jit_entry_0) outcast() #entry(false) #type(pro) {
+        ptr<struct<CtorRecU32>, Local> %_struct_0_0 = local.alloc(type=struct<CtorRecU32>);
+        ptr.store(ptr.field(%_struct_0_0, field=size), 1);
+        uint32_t %_test_result_0 = ptr.load(ptr.field(%_struct_0_0, field=size));
+        return;
+    }
+    function kernel_loop_mutation incast(int64_t %_jit_entry_0) outcast() #entry(false) #type(pro) {
+        ptr<struct<CtorRecBasic>, Local> %_struct_0_0 = local.alloc(type=struct<CtorRecBasic>);
+        for %i__iterator_0 inrange 0, 2, 1 iter { } {
+            int64_t %i_0 = %i__iterator_0;
+            ptr.store(ptr.field(%_struct_0_0, field=tag), %i_0);
+            continue;
+        }
+        int64_t %_test_result_0 = ptr.load(ptr.field(%_struct_0_0, field=tag));
+        return;
+    }
+}

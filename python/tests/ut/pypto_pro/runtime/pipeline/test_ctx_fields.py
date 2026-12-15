@@ -18,10 +18,13 @@ differently in each.
 
 import ast
 import inspect
+import re
 import textwrap
 
 from pipeline_test_common import assert_targets_match_dumps, transform
+from pypto_pro._errors import InvalidOperation, NotSupported
 import pypto_pro.language as pl
+import pytest
 
 from pypto.pypto_impl import ir
 
@@ -46,10 +49,18 @@ def _ctx_declarations(result) -> list:
     return found
 
 
+def _pipe_ctx(fields: list[str]) -> str:
+    """The multi-line `struct<PipeCtx>` declaration as it appears in a program dump."""
+    body = "".join(f"        {field}\n" for field in fields)
+    return "struct<PipeCtx> {\n" + body + "    }"
+
+
 def _ctx_struct_type(result, target) -> str:
-    """The type the target's IR gives the first ctx slot."""
+    """The ctx slot's struct schema in the target's IR."""
     text = str(result.parse_target(target)[0])
-    return next(line for line in text.splitlines() if "_pl_ctx_arr_0_0 = struct.create" in line).split("%")[0].strip()
+    match = re.search(r"struct<PipeCtx> \{[^}]*\}", text)
+    assert match is not None, text
+    return match.group(0)
 
 
 def _left():
@@ -140,8 +151,12 @@ def test_fields_typed_differently_per_section_are_declared_per_section():
     assert {name: repr(by_section["section_vector"][name]) for name in ("s", "r", "f")} == {
         "s": "0.0", "r": "0", "f": "0.0"}
     # PipeCtx is (_pl_is_valid, f, i, r, s, _pl_task_id).
-    assert _ctx_struct_type(result, ir.SectionKind.Cube) == "tuple<int64_t, int64_t, int64_t, float, int64_t, int64_t>"
-    assert _ctx_struct_type(result, ir.SectionKind.Vector) == "tuple<int64_t, float, int64_t, int64_t, float, int64_t>"
+    assert _ctx_struct_type(result, ir.SectionKind.Cube) == _pipe_ctx([
+        "int64_t _pl_is_valid;", "int64_t f;", "int64_t i;",
+        "float r;", "int64_t s;", "int64_t _pl_task_id;"])
+    assert _ctx_struct_type(result, ir.SectionKind.Vector) == _pipe_ctx([
+        "int64_t _pl_is_valid;", "float f;", "int64_t i;",
+        "int64_t r;", "float s;", "int64_t _pl_task_id;"])
     assert_targets_match_dumps(result, __file__, "typed_per_section")
 
 
@@ -172,7 +187,9 @@ def test_one_declaration_serves_both_sections_when_their_types_agree():
     assert repr(declarations[0][1]["s"]) == "0.0"
     assert repr(declarations[0][1]["r"]) == "0.0"
     for target in (ir.SectionKind.Cube, ir.SectionKind.Vector):
-        assert _ctx_struct_type(result, target) == "tuple<int64_t, int64_t, float, float, int64_t>"
+        assert _ctx_struct_type(result, target) == _pipe_ctx([
+            "int64_t _pl_is_valid;", "int64_t i;", "float r;",
+            "float s;", "int64_t _pl_task_id;"])
 
 
 def _ident(v):
@@ -227,3 +244,287 @@ def test_an_argument_inside_a_helper_does_not_type_a_stage_argument_at_the_same_
     assert repr(declarations[0][1]["s"]) == "0"
     for target in (ir.SectionKind.Cube, ir.SectionKind.Vector):
         result.parse_target(target)
+
+
+@pl.struct
+class DeclaredCfg:
+    f: pl.DT_FP32
+
+
+@pl.pipeline.stage
+def scale_declared(i, s, cfg, src, sh, ub):
+    t = ub.next()
+    pl.load(t, src, [i * TM, 0])
+    pl.muls(t, t, s)
+    pl.muls(t, t, cfg.f)
+    pl.move(sh.next(), t)
+
+
+@pl.pipeline.stage
+def take_declared(i, s, cfg, sh, left):
+    pl.move(left.next(), sh.next())
+
+
+@pl.pipeline.stage
+def scale_past_array(i, s, arr, src, sh, ub):
+    """A vector stage that ignores the aggregate array handed to it."""
+    t = ub.next()
+    pl.load(t, src, [i * TM, 0])
+    pl.muls(t, t, s)
+    pl.move(sh.next(), t)
+
+
+@pl.jit(arch="3510", auto_mutex=True, pipeline=_CONFIG, name="ctx_declared_struct")
+def declared_struct(src: pl.Tensor[[NT * TM, K], pl.DT_FP16]):
+    sh = _shared()
+    ub = _ub()
+    left = _left()
+    with pl.section_vector():
+        cfg = DeclaredCfg(f=0.5)
+    with pl.section_cube():
+        cfg = DeclaredCfg(f=1.0)
+    for i in pl.range(0, NT):
+        with pl.section_vector():
+            s = i * 0.5
+        with pl.section_cube():
+            s = i + 1
+        with pl.section_vector():
+            scale_declared(i, s, cfg, src, sh, ub)
+        with pl.section_cube():
+            take_declared(i, s, cfg, sh, left)
+
+
+def test_declared_struct_stage_arg_is_snapshotted_by_field():
+    result = transform(declared_struct)
+    by_section = dict(_ctx_declarations(result))
+    assert "f" in by_section["section_vector"]
+    assert "f" in by_section["section_cube"]
+    # A field read in a stage body resolves through the slot the transform passes in.
+    for target in (ir.SectionKind.Cube, ir.SectionKind.Vector):
+        assert result.parse_target(target)[0] is not None
+
+
+@pl.jit(arch="3510", auto_mutex=True, pipeline=_CONFIG, name="ctx_declared_alias_both_sections")
+def declared_alias_both_sections(src: pl.Tensor[[NT * TM, K], pl.DT_FP16]):
+    sh = _shared()
+    ub = _ub()
+    left = _left()
+    with pl.section_vector():
+        cfg = DeclaredCfg(f=0.5)
+        alias = cfg
+    with pl.section_cube():
+        cfg = DeclaredCfg(f=1.0)
+        alias = cfg
+    for i in pl.range(0, NT):
+        with pl.section_vector():
+            s = i * 0.5
+        with pl.section_cube():
+            s = i + 1
+        with pl.section_vector():
+            scale_declared(i, s, alias, src, sh, ub)
+        with pl.section_cube():
+            take_declared(i, s, alias, sh, left)
+
+
+@pl.jit(arch="3510", auto_mutex=True, pipeline=_CONFIG, name="ctx_declared_alias")
+def declared_alias(src: pl.Tensor[[NT * TM, K], pl.DT_FP16]):
+    sh = _shared()
+    ub = _ub()
+    left = _left()
+    # The struct is visible to both sections; the alias naming it exists only in the
+    # vector section. Both names read the same storage, and both sections must fill f.
+    cfg = DeclaredCfg(f=1.0)
+    for i in pl.range(0, NT):
+        with pl.section_cube():
+            s = i + 1
+        with pl.section_vector():
+            s = i * 0.5
+            alias = cfg
+        with pl.section_cube():
+            take_declared(i, s, cfg, sh, left)
+        with pl.section_vector():
+            scale_declared(i, s, alias, src, sh, ub)
+
+
+def test_declared_struct_alias_is_snapshotted_by_field():
+    result = transform(declared_alias)
+    by_section = dict(_ctx_declarations(result))
+    assert "f" in by_section["section_vector"]
+    assert "f" in by_section["section_cube"]
+    # One storage, one fill: registering the alias must not replace the cube fill (which
+    # would leave the cube stage reading f's zero initializer).
+    assert "_pl_ctx_0.f = cfg.f" in result.source
+    assert "_pl_ctx_0.f = alias.f" not in result.source
+    for target in (ir.SectionKind.Cube, ir.SectionKind.Vector):
+        assert "float f;" in _ctx_struct_type(result, target)
+        assert result.parse_target(target)[0] is not None
+    # Control: each section binding the struct itself still declares and fills f in both.
+    control = transform(declared_alias_both_sections)
+    control_by_section = dict(_ctx_declarations(control))
+    assert "f" in control_by_section["section_vector"]
+    assert "f" in control_by_section["section_cube"]
+    for target in (ir.SectionKind.Cube, ir.SectionKind.Vector):
+        assert "float f;" in _ctx_struct_type(control, target)
+        assert control.parse_target(target)[0] is not None
+
+
+@pl.jit(arch="3510", auto_mutex=True, pipeline=_CONFIG, name="ctx_saved_alias")
+def saved_alias(src: pl.Tensor[[NT * TM, K], pl.DT_FP16]):
+    sh = _shared()
+    ub = _ub()
+    left = _left()
+    cfg = DeclaredCfg(f=0.5)
+    saved = cfg
+    cfg = DeclaredCfg(f=1.0)
+    for i in pl.range(0, NT):
+        with pl.section_cube():
+            s = i + 1
+        with pl.section_vector():
+            s = i * 0.5
+        with pl.section_cube():
+            take_declared(i, s, saved, sh, left)
+        with pl.section_vector():
+            scale_declared(i, s, saved, src, sh, ub)
+
+
+def test_rebinding_source_preserves_saved_struct():
+    result = transform(saved_alias)
+    assert "_pl_ctx_0.f = saved.f" in result.source
+    assert "_pl_ctx_0.f = cfg.f" not in result.source
+    for target in (ir.SectionKind.Cube, ir.SectionKind.Vector):
+        assert result.parse_target(target)[0] is not None
+
+
+def _make_declared_cfg():
+    return DeclaredCfg(f=0.5)
+
+
+@pl.jit(arch="3510", auto_mutex=True, pipeline=_CONFIG, name="ctx_helper_struct")
+def helper_struct(src: pl.Tensor[[NT * TM, K], pl.DT_FP16]):
+    sh = _shared()
+    ub = _ub()
+    left = _left()
+    with pl.section_vector():
+        cfg = _make_declared_cfg()
+    with pl.section_cube():
+        cfg = _make_declared_cfg()
+    for i in pl.range(0, NT):
+        with pl.section_vector():
+            s = i * 0.5
+        with pl.section_cube():
+            s = i + 1
+        with pl.section_vector():
+            scale_declared(i, s, cfg, src, sh, ub)
+        with pl.section_cube():
+            take_declared(i, s, cfg, sh, left)
+
+
+def test_helper_returned_struct_stage_arg_is_snapshotted_by_field():
+    result = transform(helper_struct)
+    by_section = dict(_ctx_declarations(result))
+    assert "f" in by_section["section_vector"]
+    assert "f" in by_section["section_cube"]
+    # Each section fills the slot from the struct its own helper call returned.
+    assert result.source.count("_pl_ctx_0.f = cfg.f") == 2
+    for target in (ir.SectionKind.Cube, ir.SectionKind.Vector):
+        assert "float f;" in _ctx_struct_type(result, target)
+        assert result.parse_target(target)[0] is not None
+
+
+@pl.struct
+class DeclaredFp16Cfg:
+    f: pl.DT_FP16
+
+
+@pl.jit(arch="3510", auto_mutex=True, pipeline=_CONFIG, name="ctx_declared_fp16_struct")
+def declared_fp16_struct(src: pl.Tensor[[NT * TM, K], pl.DT_FP16]):
+    sh = _shared()
+    ub = _ub()
+    left = _left()
+    with pl.section_vector():
+        cfg = DeclaredFp16Cfg(f=0.5)
+    with pl.section_cube():
+        cfg = DeclaredFp16Cfg(f=1.0)
+    for i in pl.range(0, NT):
+        with pl.section_vector():
+            s = i * 0.5
+        with pl.section_cube():
+            s = i + 1
+        with pl.section_vector():
+            scale_declared(i, s, cfg, src, sh, ub)
+        with pl.section_cube():
+            take_declared(i, s, cfg, sh, left)
+
+
+def test_declared_field_keeps_its_exact_dtype():
+    result = transform(declared_fp16_struct)
+    for target in (ir.SectionKind.Cube, ir.SectionKind.Vector):
+        assert "half f;" in _ctx_struct_type(result, target)
+        assert result.parse_target(target)[0] is not None
+
+
+@pl.jit(arch="3510", auto_mutex=True, pipeline=_CONFIG, name="ctx_conflicting_struct_fields")
+def conflicting_struct_fields(src: pl.Tensor[[NT * TM, K], pl.DT_FP16]):
+    sh = _shared()
+    ub = _ub()
+    left = _left()
+    cfg = DeclaredCfg(f=0.5)
+    other = DeclaredFp16Cfg(f=0.5)
+    for i in pl.range(0, NT):
+        with pl.section_vector():
+            s = i * 0.5
+        with pl.section_cube():
+            s = i + 1
+        with pl.section_vector():
+            scale_past_array(i, s, other, src, sh, ub)
+        with pl.section_cube():
+            take_declared(i, s, cfg, sh, left)
+
+
+def test_two_structs_sharing_a_field_name_are_rejected():
+    with pytest.raises(InvalidOperation, match="is filled from both"):
+        transform(conflicting_struct_fields)
+
+
+@pl.jit(arch="3510", auto_mutex=True, pipeline=_CONFIG, name="ctx_struct_array_stage_arg")
+def struct_array_stage_arg(src: pl.Tensor[[NT * TM, K], pl.DT_FP16]):
+    sh = _shared()
+    ub = _ub()
+    left = _left()
+    cfgs = pl.struct_array(2, "DeclaredCfg", f=0.5)
+    for i in pl.range(0, NT):
+        with pl.section_vector():
+            s = i * 0.5
+        with pl.section_cube():
+            s = i + 1
+        with pl.section_vector():
+            scale_past_array(i, s, cfgs, src, sh, ub)
+        with pl.section_cube():
+            take_declared(i, s, cfgs, sh, left)
+
+
+def test_struct_array_stage_arg_is_rejected():
+    with pytest.raises(NotSupported, match=r"pl\.struct_array"):
+        transform(struct_array_stage_arg)
+
+
+@pl.jit(arch="3510", auto_mutex=True, pipeline=_CONFIG, name="ctx_ptr_array_stage_arg")
+def ptr_array_stage_arg(src: pl.Tensor[[NT * TM, K], pl.DT_FP16]):
+    sh = _shared()
+    ub = _ub()
+    left = _left()
+    cfgs = pl.array(2, type=DeclaredCfg)
+    for i in pl.range(0, NT):
+        with pl.section_vector():
+            s = i * 0.5
+        with pl.section_cube():
+            s = i + 1
+        with pl.section_vector():
+            scale_past_array(i, s, cfgs, src, sh, ub)
+        with pl.section_cube():
+            take_declared(i, s, cfgs, sh, left)
+
+
+def test_aggregate_array_stage_arg_is_rejected():
+    with pytest.raises(NotSupported, match="aggregate array"):
+        transform(ptr_array_stage_arg)

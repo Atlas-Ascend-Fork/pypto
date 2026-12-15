@@ -31,3 +31,8 @@
 | **SQE** | 提交队列元素（Submission Queue Entry），软件写入提交队列的一次请求；引擎以其为单位执行，并在完成队列中上报对应的CQE。 |
 | **CQE** | 完成队列元素（Completion Queue Element），通信引擎上报请求完成的记录。Channel中每个WQE产生一个CQE；BufferChannel的整个批次只产生一个CQE，供drain等待完成。 |
 | **协作组（Cooperative Groups）** | 用于组织SIMT线程协作的线程组。线程可以通过组对象查询组信息，并执行该组支持的同步、数据交换等操作。 |
+| **值元组（Value Tuple）** | 由pypto_pro.language.make_tuple或普通元组构造的按值聚合：不可变、无具名类型，字段为构造时写入的表达式。 |
+| **存储引用（Storage Reference）** | 指向Kernel局部存储的对象引用；pypto_pro.language.struct变量是存储引用，赋值与传参共享同一存储。 |
+| **fresh-storage合流（Fresh-storage Merge）** | 入径引用不同存储的控制流合流；合流后的变量指向被选中的那一份存储，不产生副本。 |
+| **inline helper（内联辅助函数）** | 可被内联展开的普通辅助函数；其返回的聚合按引用返回，调用方共享其存储。 |
+| **SSBUF** | SuperScalar Buffer，用于在Cube与Vector的Pipeline之间传递少量标量数据的缓冲区。pypto_pro.language.ssbuf_store将结构体写入SSBUF，pypto_pro.language.ssbuf_load将数据从SSBUF读入结构体，传输以32位字为单位。 |

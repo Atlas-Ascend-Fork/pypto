@@ -15,7 +15,8 @@
 ## 功能说明
 
 创建编译期命名元组，将多个IR变量按字段名聚合。字段访问在编译期解析为对应的原始值，不生成C++结构体，也不产生运行时开销。
-[pypto_pro.language.struct](./struct.md)会生成C++结构体，可用于跨Pipeline传递数据，两者有区别。
+
+命名元组是**值元组**：不可变、没有具名类型，字段就是构造时写入的表达式。与之相对，[pypto_pro.language.struct](./struct.md)创建Kernel局部的**存储引用**：具名、可变，并可通过字段写入寻址，可用于跨Pipeline传递数据。
 
 ## 函数原型
 
@@ -31,7 +32,7 @@ pypto_pro.language.make_tuple(**kwargs: Any) -> Any
 
 ## 约束说明
 
-返回的命名元组对象支持通过字段名访问打包的变量。字段访问在编译期被常量折叠回原值，不产生运行时开销。
+inline helper返回的值元组保留其中的引用：元组中直接或嵌套出现的结构体或数组引用，仍指向helper内的同一份存储，返回的元组是这些存储的别名；调用方自己构造的元组也只是对元素存储的引用别名。携带这类引用的值元组可以跨分支/循环合流，合流后其中的引用仍指向被选中的存储；值元组可以解包（元素在解析期绑定），常量下标（如t[0]）可在编译期折叠后读取，只有通过运行期下标（如t[i]）取出结构体或数组引用会被拒绝。helper有多个或条件出口时，可以直接返回值元组。需要一组聚合构成的环形缓冲时，改用pypto_pro.language.array声明结构体数组。
 
 ### 使用场景
 
@@ -41,8 +42,9 @@ pypto_pro.language.make_tuple(**kwargs: Any) -> Any
 
 ### 与pypto_pro.language.struct的区别
 
-- 需要跨Pipeline传递数据，例如通过SSBUF通信时，使用pypto_pro.language.struct。
-- 仅需在同一Pipeline内聚合变量时，使用pypto_pro.language.make_tuple。
+- 需要跨Pipeline传递数据，例如通过SSBUF通信，或需要在构造后修改字段时，使用pypto_pro.language.struct。
+- 仅需在同一Pipeline内聚合不可变变量时，使用pypto_pro.language.make_tuple。
+- t = (s,)会把结构体引用包进值元组；t只是对s存储的引用别名，常量下标（如t[0].field）可在编译期折叠后读取。
 
 ## 返回值说明
 

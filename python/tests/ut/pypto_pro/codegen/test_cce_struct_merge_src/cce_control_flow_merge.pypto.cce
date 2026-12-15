@@ -1,0 +1,162 @@
+#if defined(__DAV_VEC__)
+#ifndef PYPTO_SYNCED_TILE_DEFINED
+#define PYPTO_SYNCED_TILE_DEFINED
+#include <stdint.h>
+template<class Tile, uint32_t N> struct SyncedTile {
+    using PtoTile = Tile;
+    PtoTile tile;
+    int64_t mutex_ids[N];
+};
+#endif
+
+struct CceMergeRec {
+    int64_t tag;
+};
+#include <pypto_dump.h>
+__simt_vf__ __launch_bounds__(256) inline void cce_simt_merge_callee(__gm__ int64_t* dst_0, int64_t sel_0)
+{
+    CceMergeRec _struct_0_0_storage;
+    auto tid_0 = (threadIdx.x + threadIdx.y * blockDim.x + threadIdx.z * blockDim.x * blockDim.y);
+    auto _expr_tmp_0_0 = static_cast<bool>((sel_0 > 0));
+    if (_expr_tmp_0_0) {
+    } else {
+    }
+    _struct_0_0_storage.tag = 7;
+    auto __pypto_load_0 = _struct_0_0_storage.tag;
+    auto _expr_tmp_1_0 = __pypto_load_0;
+    *((__gm__ int64_t*)dst_0 + static_cast<int64_t>((static_cast<int64_t>((0 * 32)) + ((int64_t)tid_0)))) = _expr_tmp_1_0;
+    return;
+}
+
+__aicore__ inline void cce_control_flow_merge_kernel_impl_vector(__gm__ int64_t* out_0_ptr, __gm__ int64_t* simt_out_0_ptr, int64_t sel_0, int64_t flag_0, int64_t flag2_0, uint32_t u1_0, uint32_t u2_0, uint64_t wide_0, int64_t a_0, int8_t i8_0)
+{
+
+    CceMergeRec _array_0_0_storage[4];
+    CceMergeRec _array_1_0_storage[4];
+    CceMergeRec _array_2_0_storage[300];
+    _array_0_0_storage[0].tag = 10;
+    _array_0_0_storage[1].tag = 20;
+    auto _expr_tmp_2_0 = static_cast<bool>((sel_0 > 0));
+    CceMergeRec *ref_if_2;
+    if (_expr_tmp_2_0) {
+        ref_if_2 = (&_array_0_0_storage[1]);
+    } else {
+        ref_if_2 = (&_array_0_0_storage[0]);
+    }
+    ref_if_2->tag = 99;
+    auto __pypto_load_0 = _array_0_0_storage[0].tag;
+    auto _expr_tmp_4_0 = __pypto_load_0;
+    *((__gm__ int64_t*)out_0_ptr + 0) = _expr_tmp_4_0;
+    auto __pypto_load_1 = _array_0_0_storage[1].tag;
+    auto _expr_tmp_6_0 = __pypto_load_1;
+    *((__gm__ int64_t*)out_0_ptr + 1) = _expr_tmp_6_0;
+    _array_1_0_storage[0].tag = 0;
+    auto ref_loop_1 = (&_array_1_0_storage[0]);
+
+    for (int64_t i__iterator_0 = 0; i__iterator_0 < 2; i__iterator_0 += 1) {
+        auto __pypto_load_2 = ref_loop_1->tag;
+        auto _expr_tmp_8_0 = __pypto_load_2;
+        auto _expr_tmp_9_0 = static_cast<int64_t>((_expr_tmp_8_0 + 1));
+        ref_loop_1->tag = _expr_tmp_9_0;
+        ref_loop_1 = (&_array_1_0_storage[i__iterator_0]);
+        continue;
+    }
+    ref_loop_1->tag = 9;
+    auto __pypto_load_3 = _array_1_0_storage[0].tag;
+    auto _expr_tmp_11_0 = __pypto_load_3;
+    *((__gm__ int64_t*)out_0_ptr + 2) = _expr_tmp_11_0;
+    auto __pypto_load_4 = ref_loop_1->tag;
+    auto _expr_tmp_12_0 = __pypto_load_4;
+    *((__gm__ int64_t*)out_0_ptr + 3) = _expr_tmp_12_0;
+    _array_2_0_storage[0].tag = 0;
+    auto ref_narrow_1 = (&_array_2_0_storage[i8_0]);
+
+    for (int64_t i__iterator_1 = 0; i__iterator_1 < 2; i__iterator_1 += 1) {
+        ref_narrow_1 = (&_array_2_0_storage[256]);
+        continue;
+    }
+    ref_narrow_1->tag = 9;
+    auto __pypto_load_5 = _array_2_0_storage[256].tag;
+    auto _expr_tmp_15_0 = __pypto_load_5;
+    *((__gm__ int64_t*)out_0_ptr + 4) = _expr_tmp_15_0;
+    auto ref_narrow_if_1 = (&_array_2_0_storage[i8_0]);
+
+    for (int64_t i__iterator_2 = 0; i__iterator_2 < 2; i__iterator_2 += 1) {
+        auto _expr_tmp_16_0 = static_cast<bool>((flag_0 > 0));
+        CceMergeRec *ref_narrow_if_4;
+        if (_expr_tmp_16_0) {
+            ref_narrow_if_4 = (&_array_2_0_storage[256]);
+        } else {
+            ref_narrow_if_4 = (&_array_2_0_storage[257]);
+        }
+        ref_narrow_if_1 = ref_narrow_if_4;
+        continue;
+    }
+    ref_narrow_if_1->tag = 9;
+    auto __pypto_load_6 = _array_2_0_storage[0].tag;
+    auto _expr_tmp_18_0 = __pypto_load_6;
+    *((__gm__ int64_t*)out_0_ptr + 5) = _expr_tmp_18_0;
+    auto ref_join_1 = (&_array_2_0_storage[u1_0]);
+
+    for (int64_t i__iterator_3 = 0; i__iterator_3 < 2; i__iterator_3 += 1) {
+        auto _expr_tmp_19_0 = static_cast<bool>((flag_0 > 0));
+        CceMergeRec *ref_join_4;
+        if (_expr_tmp_19_0) {
+            ref_join_4 = (&_array_2_0_storage[u1_0]);
+        } else {
+            ref_join_4 = (&_array_2_0_storage[u2_0]);
+        }
+        ref_join_1 = ref_join_4;
+        continue;
+    }
+    auto _expr_tmp_20_0 = static_cast<bool>((flag2_0 > 0));
+    CceMergeRec *ref_join_7;
+    if (_expr_tmp_20_0) {
+        ref_join_7 = (&_array_2_0_storage[u1_0]);
+    } else {
+        ref_join_7 = ref_join_1;
+    }
+    ref_join_7->tag = 9;
+    auto __pypto_load_7 = _array_2_0_storage[257].tag;
+    auto _expr_tmp_22_0 = __pypto_load_7;
+    *((__gm__ int64_t*)out_0_ptr + 6) = _expr_tmp_22_0;
+    auto ref_wide_1 = (&_array_2_0_storage[wide_0]);
+
+    for (int64_t i__iterator_4 = 0; i__iterator_4 < 2; i__iterator_4 += 1) {
+        auto _expr_tmp_23_0 = static_cast<bool>((flag_0 > 0));
+        CceMergeRec *ref_wide_4;
+        if (_expr_tmp_23_0) {
+            ref_wide_4 = (&_array_2_0_storage[256]);
+        } else {
+            ref_wide_4 = (&_array_2_0_storage[257]);
+        }
+        ref_wide_1 = ref_wide_4;
+        continue;
+    }
+    ref_wide_1->tag = 9;
+    auto __pypto_load_8 = _array_2_0_storage[256].tag;
+    auto _expr_tmp_25_0 = __pypto_load_8;
+    *((__gm__ int64_t*)out_0_ptr + 7) = _expr_tmp_25_0;
+    auto _expr_tmp_26_0 = static_cast<bool>((flag_0 > 0));
+    CceMergeRec *ref_wide_if_2;
+    if (_expr_tmp_26_0) {
+        ref_wide_if_2 = (&_array_2_0_storage[a_0]);
+    } else {
+        ref_wide_if_2 = (&_array_2_0_storage[wide_0]);
+    }
+    ref_wide_if_2->tag = 9;
+    auto __pypto_load_9 = _array_2_0_storage[wide_0].tag;
+    auto _expr_tmp_28_0 = __pypto_load_9;
+    *((__gm__ int64_t*)out_0_ptr + 8) = _expr_tmp_28_0;
+    cce::async_invoke<cce_simt_merge_callee>(cce::dim3{256, 1, 1}, (__gm__ int64_t*)simt_out_0_ptr, sel_0);
+    return;
+}
+#endif
+
+
+__aicore__ inline void cce_control_flow_merge_kernel_impl(__gm__ int64_t* out_0, __gm__ int64_t* simt_out_0, int64_t sel_0, int64_t flag_0, int64_t flag2_0, uint32_t u1_0, uint32_t u2_0, uint64_t wide_0, int64_t a_0, int8_t i8_0)
+{
+#if defined(__DAV_VEC__)
+    ::cce_control_flow_merge_kernel_impl_vector(out_0, simt_out_0, sel_0, flag_0, flag2_0, u1_0, u2_0, wide_0, a_0, i8_0);
+#endif
+}

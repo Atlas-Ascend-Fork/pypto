@@ -1,0 +1,153 @@
+program #entry() {
+    struct<MergeChild> {
+        int64_t x;
+    }
+
+    struct<MergeOuter> {
+        struct<MergeChild> left;
+        struct<MergeChild> right;
+        array<struct<MergeChild>, 2> children;
+    }
+
+    struct<MergeRec> {
+        int64_t tag;
+    }
+
+    function kernel_helper_arg_return incast(int64_t %sel_0) outcast() #entry(false) #type(pro) {
+        ptr<struct<MergeRec>, Local> %_struct_0_0 = local.alloc(type=struct<MergeRec>);
+        ptr.store(ptr.field(%_struct_0_0, field=tag), %sel_0);
+        ptr.store(ptr.field(%_struct_0_0, field=tag), 5);
+        int64_t %_test_result_0 = ptr.load(ptr.field(%_struct_0_0, field=tag));
+        return;
+    }
+    function kernel_helper_call_in_if incast(int64_t %sel_0) outcast() #entry(false) #type(pro) {
+        ptr<struct<MergeRec>, Local> %_struct_0_0 = local.alloc(type=struct<MergeRec>);
+        bool %_expr_tmp_0_0 = (%sel_0 gt 0);
+        none %_test_result_2, none %record_1 = if %_expr_tmp_0_0 then {
+            ptr.store(ptr.field(%_struct_0_0, field=tag), %sel_0);
+            int64_t %_test_result_0 = ptr.load(ptr.field(%_struct_0_0, field=tag));
+            yield %_test_result_0, %_struct_0_0;
+        } else {
+            yield %_test_result_1, %record_0;
+        }
+        return;
+    }
+    function kernel_helper_call_in_loop incast(int64_t %sel_0) outcast() #entry(false) #type(pro) {
+        for %_i__iterator_0 inrange 0, 2, 1 iter { } {
+            ptr<struct<MergeRec>, Local> %_struct_0_0 = local.alloc(type=struct<MergeRec>);
+            int64_t %_i_0 = %_i__iterator_0;
+            ptr.store(ptr.field(%_struct_0_0, field=tag), %sel_0);
+            int64_t %_test_result_0 = ptr.load(ptr.field(%_struct_0_0, field=tag));
+            continue;
+        }
+        return;
+    }
+    function kernel_helper_ctor_return incast(int64_t %sel_0) outcast() #entry(false) #type(pro) {
+        ptr<struct<MergeRec>, Local> %_struct_0_0 = local.alloc(type=struct<MergeRec>);
+        ptr.store(ptr.field(%_struct_0_0, field=tag), %sel_0);
+        int64_t %_test_result_0 = ptr.load(ptr.field(%_struct_0_0, field=tag));
+        return;
+    }
+    function kernel_helper_element_return incast(int64_t %sel_0) outcast() #entry(false) #type(pro) {
+        ptr<array<struct<MergeRec>, 4>, Local> %_array_0_0 = local.alloc(type=array<struct<MergeRec>, 4>);
+        ptr<struct<MergeRec>, Local> %_expr_tmp_0_0 = ptr.index(%_array_0_0, 0);
+        ptr.store(ptr.field(%_expr_tmp_0_0, field=tag), 1);
+        ptr<struct<MergeRec>, Local> %__inline_0_return_val_1 = ptr.index(%_array_0_0, %sel_0);
+        ptr.store(ptr.field(%__inline_0_return_val_1, field=tag), 5);
+        int64_t %_test_result_0 = ptr.load(ptr.field(%__inline_0_return_val_1, field=tag));
+        return;
+    }
+    function kernel_helper_field_return incast(int64_t %sel_0) outcast() #entry(false) #type(pro) {
+        ptr<struct<MergeOuter>, Local> %_struct_0_0 = local.alloc(type=struct<MergeOuter>);
+        ptr.store(ptr.field(ptr.field(%_struct_0_0, field=left), field="x"), 1);
+        ptr.store(ptr.field(ptr.field(%_struct_0_0, field=right), field="x"), 2);
+        ptr.store(ptr.field(ptr.index(ptr.field(%_struct_0_0, field=children), 0), field="x"), 3);
+        ptr.store(ptr.field(ptr.index(ptr.field(%_struct_0_0, field=children), 1), field="x"), 4);
+        ptr<struct<MergeChild>, Local> %__inline_0_return_val_1 = ptr.field(%_struct_0_0, field=left);
+        ptr.store(ptr.field(%__inline_0_return_val_1, field="x"), 5);
+        int64_t %_test_result_0 = ptr.load(ptr.field(%__inline_0_return_val_1, field="x"));
+        return;
+    }
+    function kernel_helper_fresh_return incast(int64_t %sel_0) outcast() #entry(false) #type(pro) {
+        ptr<struct<MergeRec>, Local> %_struct_0_0 = local.alloc(type=struct<MergeRec>);
+        ptr<struct<MergeRec>, Local> %_struct_1_0 = local.alloc(type=struct<MergeRec>);
+        ptr<struct<MergeRec>, Local> %__inline_0_return_val_2 = while true iter { none %__inline_0_return_val_1 = %__inline_0_return_val_0; } {
+            bool %__inline_0_returned_0 = false;
+            bool %_expr_tmp_0_0 = (%sel_0 gt 0);
+            if %_expr_tmp_0_0 then {
+                ptr.store(ptr.field(%_struct_0_0, field=tag), 1);
+                bool %__inline_0_returned_1 = true;
+                break %_struct_0_0;
+            } else {
+                yield;
+            }
+            ptr.store(ptr.field(%_struct_1_0, field=tag), 2);
+            bool %__inline_0_returned_2 = true;
+            break %_struct_1_0;
+        }
+        int64_t %_test_result_0 = ptr.load(ptr.field(%__inline_0_return_val_2, field=tag));
+        return;
+    }
+    function kernel_helper_local_array incast(int64_t %sel_0) outcast() #entry(false) #type(pro) {
+        ptr<array<struct<MergeRec>, 4>, Local> %_array_0_0 = local.alloc(type=array<struct<MergeRec>, 4>);
+        ptr<struct<MergeRec>, Local> %_expr_tmp_0_0 = ptr.index(%_array_0_0, 0);
+        ptr.store(ptr.field(%_expr_tmp_0_0, field=tag), 1);
+        ptr<struct<MergeRec>, Local> %_expr_tmp_1_0 = ptr.index(%_array_0_0, 0);
+        int64_t %_test_result_0 = ptr.load(ptr.field(%_expr_tmp_1_0, field=tag));
+        return;
+    }
+    function kernel_helper_local_array_element incast(int64_t %sel_0) outcast() #entry(false) #type(pro) {
+        ptr<array<struct<MergeRec>, 4>, Local> %_array_0_0 = local.alloc(type=array<struct<MergeRec>, 4>);
+        ptr<struct<MergeRec>, Local> %_expr_tmp_0_0 = ptr.index(%_array_0_0, 0);
+        ptr.store(ptr.field(%_expr_tmp_0_0, field=tag), 1);
+        ptr<struct<MergeRec>, Local> %__inline_0_return_val_1 = ptr.index(%_array_0_0, 0);
+        ptr.store(ptr.field(%__inline_0_return_val_1, field=tag), 5);
+        int64_t %_test_result_0 = ptr.load(ptr.field(%__inline_0_return_val_1, field=tag));
+        return;
+    }
+    function kernel_helper_local_return incast(int64_t %sel_0) outcast() #entry(false) #type(pro) {
+        ptr<struct<MergeRec>, Local> %_struct_0_0 = local.alloc(type=struct<MergeRec>);
+        ptr<struct<MergeRec>, Local> %__inline_0_return_val_2 = while true iter { none %__inline_0_return_val_1 = %__inline_0_return_val_0; } {
+            bool %__inline_0_returned_0 = false;
+            ptr.store(ptr.field(%_struct_0_0, field=tag), 1);
+            bool %_expr_tmp_0_0 = (%sel_0 gt 0);
+            if %_expr_tmp_0_0 then {
+                bool %__inline_0_returned_1 = true;
+                break %_struct_0_0;
+            } else {
+                yield;
+            }
+            bool %__inline_0_returned_2 = true;
+            break %_struct_0_0;
+        }
+        int64_t %_test_result_0 = ptr.load(ptr.field(%__inline_0_return_val_2, field=tag));
+        return;
+    }
+    function kernel_helper_nested_helper incast(int64_t %sel_0) outcast() #entry(false) #type(pro) {
+        ptr<struct<MergeRec>, Local> %_struct_0_0 = local.alloc(type=struct<MergeRec>);
+        ptr.store(ptr.field(%_struct_0_0, field=tag), %sel_0);
+        int64_t %_test_result_0 = ptr.load(ptr.field(%_struct_0_0, field=tag));
+        return;
+    }
+    function kernel_helper_return_argument_or_fresh incast(tensor<1, int64_t, tensor_view<-2, ND, %out_ptr>> %out_0, int64_t %sel_0) outcast() #entry(false) #type(pro) {
+        ptr<struct<MergeRec>, Local> %_struct_0_0 = local.alloc(type=struct<MergeRec>);
+        ptr<struct<MergeRec>, Local> %_struct_1_0 = local.alloc(type=struct<MergeRec>);
+        ptr.store(ptr.field(%_struct_0_0, field=tag), 0);
+        ptr<struct<MergeRec>, Local> %__inline_0_return_val_2 = while true iter { none %__inline_0_return_val_1 = %__inline_0_return_val_0; } {
+            bool %__inline_0_returned_0 = false;
+            bool %_expr_tmp_0_0 = (%sel_0 gt 0);
+            if %_expr_tmp_0_0 then {
+                bool %__inline_0_returned_1 = true;
+                break %_struct_0_0;
+            } else {
+                yield;
+            }
+            ptr.store(ptr.field(%_struct_1_0, field=tag), 9);
+            bool %__inline_0_returned_2 = true;
+            break %_struct_1_0;
+        }
+        int64_t %_expr_tmp_1_0 = ptr.load(ptr.field(%__inline_0_return_val_2, field=tag));
+        block.setval(%out_0, tuple(0), %_expr_tmp_1_0);
+        return;
+    }
+}

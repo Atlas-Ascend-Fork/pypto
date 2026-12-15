@@ -6,6 +6,8 @@
 
 make_tuple
 struct
+pypto_pro.language.struct（装饰器形式） <struct_decl>
 struct_array
 array
+copy
 ```

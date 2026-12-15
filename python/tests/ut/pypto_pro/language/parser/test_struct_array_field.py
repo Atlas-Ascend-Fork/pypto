@@ -18,8 +18,47 @@ import pypto_pro.language as pl
 from pypto.pypto_impl.ir import DataType
 
 
+def _parse(kernel):
+    kernel_program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    return kernel_program.get_function(kernel.__name__)
+
+
+def _struct_alloc(func):
+    return next(
+        stmt
+        for stmt in func.body.stmts
+        if isinstance(stmt, ir.AssignStmt) and stmt.targets and stmt.targets[0].name.startswith("_struct_")
+    )
+
+
+def _struct_schema(func):
+    allocated = _struct_alloc(func)
+    assert isinstance(allocated.targets[0].type, ir.PtrType)
+    struct_type = allocated.targets[0].type.type
+    assert isinstance(struct_type, ir.StructType)
+    return struct_type
+
+
+def _op_name(expr):
+    return expr.name if isinstance(expr, ir.Call) else None
+
+
+def _assign_stmt(func, name):
+    return next(
+        stmt
+        for stmt in func.body.stmts
+        if isinstance(stmt, ir.AssignStmt) and stmt.targets and stmt.targets[0].name.startswith(name)
+    )
+
+
+def _resolve(func, expr):
+    if isinstance(expr, ir.Var):
+        return _assign_stmt(func, expr.name).value
+    return expr
+
+
 def test_struct_array_field_lowers_to_nested_tuple():
-    """A list-valued field in pl.struct becomes a nested TupleType."""
+    """A list-valued field in pl.struct becomes an ArrayType field of a StructType."""
 
     @pl.jit(auto_mutex=False)
     def kernel(_jit_entry: pl.DT_INT64):
@@ -27,22 +66,15 @@ def test_struct_array_field_lowers_to_nested_tuple():
         val: pl.DT_INT64 = s.arr[0]
         _test_result = val
 
-    kernel_program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
-    kernel = kernel_program.get_function(kernel.__name__)
-
-    assert isinstance(kernel, ir.Function)
-    assignments = [stmt for stmt in kernel.body.stmts if (isinstance(stmt, ir.AssignStmt) and bool(stmt.targets))]
-    struct_assign = next(stmt for stmt in assignments if stmt.targets[0].name == "s_0")
-    struct_type = struct_assign.targets[0].type
-    assert isinstance(struct_type, ir.TupleType)
-    assert len(struct_type.types) == 2
-    assert isinstance(struct_type.types[0], ir.ScalarType)
-    assert isinstance(struct_type.types[1], ir.TupleType)
-    assert len(struct_type.types[1].types) == 4
+    struct_type = _struct_schema(_parse(kernel))
+    assert [field.name for field in struct_type.fields] == ["x", "arr"]
+    assert isinstance(struct_type.fields[0].type, ir.ScalarType)
+    assert isinstance(struct_type.fields[1].type, ir.ArrayType)
+    assert struct_type.fields[1].type.length == 4
 
 
-def test_struct_array_field_read_produces_nested_getitem():
-    """s.arr[idx] lowers to GetItemExpr(GetItemExpr(s, field_idx), elem_idx)."""
+def test_struct_array_field_read_produces_ptr_chain():
+    """s.arr[idx] lowers to ptr.load(ptr.index(ptr.field(s, ...), idx))."""
 
     @pl.jit(auto_mutex=False)
     def kernel(_jit_entry: pl.DT_INT64):
@@ -50,13 +82,14 @@ def test_struct_array_field_read_produces_nested_getitem():
         val: pl.DT_INT64 = s.arr[2]
         _test_result = val
 
-    kernel_program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
-    kernel = kernel_program.get_function(kernel.__name__)
-
-    assert isinstance(kernel, ir.Function)
-    assignments = [stmt for stmt in kernel.body.stmts if (isinstance(stmt, ir.AssignStmt) and bool(stmt.targets))]
-    result = next(stmt for stmt in assignments if stmt.targets[0].name == "val_0")
-    assert isinstance(result.value, ir.GetItemExpr)
+    func = _parse(kernel)
+    result = _assign_stmt(func, "val_0")
+    assert _op_name(result.value) == "ptr.load"
+    index = result.value.args[0]
+    assert _op_name(index) == "ptr.index"
+    field = _resolve(func, index.args[0])
+    assert _op_name(field) == "ptr.field"
+    assert field.kwargs["field"] == "arr"
 
 
 def test_struct_mixed_scalar_and_array_fields():
@@ -68,18 +101,12 @@ def test_struct_mixed_scalar_and_array_fields():
         val: pl.DT_INT64 = s.offsets[1]
         _test_result = val
 
-    kernel_program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
-    kernel = kernel_program.get_function(kernel.__name__)
-
-    assert isinstance(kernel, ir.Function)
-    assignments = [stmt for stmt in kernel.body.stmts if (isinstance(stmt, ir.AssignStmt) and bool(stmt.targets))]
-    struct_assign = next(stmt for stmt in assignments if stmt.targets[0].name == "s_0")
-    struct_type = struct_assign.targets[0].type
-    assert len(struct_type.types) == 3
-    assert isinstance(struct_type.types[0], ir.ScalarType)
-    assert isinstance(struct_type.types[1], ir.TupleType)
-    assert len(struct_type.types[1].types) == 3
-    assert isinstance(struct_type.types[2], ir.ScalarType)
+    struct_type = _struct_schema(_parse(kernel))
+    assert [field.name for field in struct_type.fields] == ["n", "offsets", "scale"]
+    assert isinstance(struct_type.fields[0].type, ir.ScalarType)
+    assert isinstance(struct_type.fields[1].type, ir.ArrayType)
+    assert struct_type.fields[1].type.length == 3
+    assert isinstance(struct_type.fields[2].type, ir.ScalarType)
 
 
 def test_struct_multiple_array_fields():
@@ -91,22 +118,16 @@ def test_struct_multiple_array_fields():
         val: pl.DT_INT64 = s.b[3]
         _test_result = val
 
-    kernel_program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
-    kernel = kernel_program.get_function(kernel.__name__)
-
-    assert isinstance(kernel, ir.Function)
-    assignments = [stmt for stmt in kernel.body.stmts if (isinstance(stmt, ir.AssignStmt) and bool(stmt.targets))]
-    struct_assign = next(stmt for stmt in assignments if stmt.targets[0].name == "s_0")
-    struct_type = struct_assign.targets[0].type
-    assert len(struct_type.types) == 3
-    assert isinstance(struct_type.types[0], ir.TupleType)
-    assert len(struct_type.types[0].types) == 2
-    assert isinstance(struct_type.types[1], ir.TupleType)
-    assert len(struct_type.types[1].types) == 4
+    struct_type = _struct_schema(_parse(kernel))
+    assert [field.name for field in struct_type.fields] == ["a", "b", "c"]
+    assert isinstance(struct_type.fields[0].type, ir.ArrayType)
+    assert struct_type.fields[0].type.length == 2
+    assert isinstance(struct_type.fields[1].type, ir.ArrayType)
+    assert struct_type.fields[1].type.length == 4
 
 
 def test_struct_array_with_array_field():
-    """pl.struct_array with array fields creates N struct.create slots."""
+    """pl.struct_array lowers to one allocation of an array of the inferred struct."""
 
     @pl.jit(auto_mutex=False)
     def kernel(_jit_entry: pl.DT_INT64):
@@ -114,14 +135,18 @@ def test_struct_array_with_array_field():
         val: pl.DT_INT64 = arr[0].vals[1]
         _test_result = val
 
-    kernel_program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
-    kernel = kernel_program.get_function(kernel.__name__)
-
-    assert isinstance(kernel, ir.Function)
-    assignments = [stmt for stmt in kernel.body.stmts if (isinstance(stmt, ir.AssignStmt) and bool(stmt.targets))]
-    slot0 = next(stmt for stmt in assignments if stmt.targets[0].name == "arr_0_0")
-    assert isinstance(slot0.value, ir.Call)
-    assert slot0.value.name == "struct.create"
+    func = _parse(kernel)
+    allocated = _assign_stmt(func, "_array_0_0")
+    array_type = allocated.targets[0].type
+    assert isinstance(array_type, ir.PtrType)
+    assert isinstance(array_type.type, ir.ArrayType)
+    assert array_type.type.length == 2
+    struct_type = array_type.type.type
+    assert isinstance(struct_type, ir.StructType)
+    assert struct_type.name == "Slot"
+    assert [field.name for field in struct_type.fields] == ["x", "vals"]
+    assert isinstance(struct_type.fields[1].type, ir.ArrayType)
+    assert struct_type.fields[1].type.length == 4
 
 
 def test_struct_array_array_field_read():
@@ -133,13 +158,13 @@ def test_struct_array_array_field_read():
         val: pl.DT_INT64 = arr[1].data[2]
         _test_result = val
 
-    kernel_program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
-    kernel = kernel_program.get_function(kernel.__name__)
-
-    assert isinstance(kernel, ir.Function)
-    assignments = [stmt for stmt in kernel.body.stmts if (isinstance(stmt, ir.AssignStmt) and bool(stmt.targets))]
-    result = next(stmt for stmt in assignments if stmt.targets[0].name == "val_0")
-    assert isinstance(result.value, ir.GetItemExpr)
+    func = _parse(kernel)
+    result = _assign_stmt(func, "val_0")
+    assert _op_name(result.value) == "ptr.load"
+    index = result.value.args[0]
+    assert _op_name(index) == "ptr.index"
+    field = _resolve(func, index.args[0])
+    assert _op_name(field) == "ptr.field"
 
 
 def test_struct_array_attribute_on_subscript_read():
@@ -151,13 +176,13 @@ def test_struct_array_attribute_on_subscript_read():
         val: pl.DT_INT64 = arr[0].x
         _test_result = val
 
-    kernel_program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
-    kernel = kernel_program.get_function(kernel.__name__)
-
-    assert isinstance(kernel, ir.Function)
-    assignments = [stmt for stmt in kernel.body.stmts if (isinstance(stmt, ir.AssignStmt) and bool(stmt.targets))]
-    result = next(stmt for stmt in assignments if stmt.targets[0].name == "val_0")
-    assert isinstance(result.value, ir.GetItemExpr)
+    func = _parse(kernel)
+    result = _assign_stmt(func, "val_0")
+    assert _op_name(result.value) == "ptr.load"
+    field = _resolve(func, result.value.args[0])
+    assert _op_name(field) == "ptr.field"
+    index = _resolve(func, field.args[0])
+    assert _op_name(index) == "ptr.index"
 
 
 def test_struct_array_field_dynamic_index_read():
@@ -203,15 +228,10 @@ def test_struct_float_array_field():
         val: pl.DT_FP32 = s.farr[1]
         _test_result = val
 
-    kernel_program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
-    kernel = kernel_program.get_function(kernel.__name__)
-
-    assert isinstance(kernel, ir.Function)
-    assignments = [stmt for stmt in kernel.body.stmts if (isinstance(stmt, ir.AssignStmt) and bool(stmt.targets))]
-    struct_assign = next(stmt for stmt in assignments if stmt.targets[0].name == "s_0")
-    arr_type = struct_assign.targets[0].type.types[1]
-    assert isinstance(arr_type, ir.TupleType)
-    assert all(t.dtype == DataType.FP32 for t in arr_type.types)
+    arr_type = _struct_schema(_parse(kernel)).fields[1].type
+    assert isinstance(arr_type, ir.ArrayType)
+    assert arr_type.type.dtype == DataType.FP32
+    assert arr_type.length == 3
 
 
 def test_struct_bool_array_field():
@@ -223,15 +243,10 @@ def test_struct_bool_array_field():
         val: pl.DT_INT64 = s.barr[0]
         _test_result = val
 
-    kernel_program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
-    kernel = kernel_program.get_function(kernel.__name__)
-
-    assert isinstance(kernel, ir.Function)
-    assignments = [stmt for stmt in kernel.body.stmts if (isinstance(stmt, ir.AssignStmt) and bool(stmt.targets))]
-    struct_assign = next(stmt for stmt in assignments if stmt.targets[0].name == "s_0")
-    arr_type = struct_assign.targets[0].type.types[1]
-    assert isinstance(arr_type, ir.TupleType)
-    assert all(t.dtype == DataType.BOOL for t in arr_type.types)
+    arr_type = _struct_schema(_parse(kernel)).fields[1].type
+    assert isinstance(arr_type, ir.ArrayType)
+    assert arr_type.type.dtype == DataType.BOOL
+    assert arr_type.length == 3
 
 
 def test_struct_mixed_dtype_array_fields():
@@ -245,16 +260,10 @@ def test_struct_mixed_dtype_array_fields():
         bv: pl.DT_INT64 = s.bools[0]
         _test_result = pl.astype(iv, pl.DT_FP32) + fv + pl.astype(bv, pl.DT_FP32)
 
-    kernel_program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
-    kernel = kernel_program.get_function(kernel.__name__)
-
-    assert isinstance(kernel, ir.Function)
-    assignments = [stmt for stmt in kernel.body.stmts if (isinstance(stmt, ir.AssignStmt) and bool(stmt.targets))]
-    struct_assign = next(stmt for stmt in assignments if stmt.targets[0].name == "s_0")
-    types = struct_assign.targets[0].type.types
-    assert all(t.dtype == DataType.INT64 for t in types[0].types)
-    assert all(t.dtype == DataType.FP32 for t in types[1].types)
-    assert all(t.dtype == DataType.BOOL for t in types[2].types)
+    types = [field.type for field in _struct_schema(_parse(kernel)).fields]
+    assert all(isinstance(t, ir.ArrayType) for t in types)
+    assert [t.type.dtype for t in types] == [DataType.INT64, DataType.FP32, DataType.BOOL]
+    assert [t.length for t in types] == [2, 2, 2]
 
 
 def test_struct_array_field_length_1():
@@ -266,15 +275,9 @@ def test_struct_array_field_length_1():
         val: pl.DT_INT64 = s.arr[0]
         _test_result = val
 
-    kernel_program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
-    kernel = kernel_program.get_function(kernel.__name__)
-
-    assert isinstance(kernel, ir.Function)
-    assignments = [stmt for stmt in kernel.body.stmts if (isinstance(stmt, ir.AssignStmt) and bool(stmt.targets))]
-    struct_assign = next(stmt for stmt in assignments if stmt.targets[0].name == "s_0")
-    arr_type = struct_assign.targets[0].type.types[1]
-    assert isinstance(arr_type, ir.TupleType)
-    assert len(arr_type.types) == 1
+    arr_type = _struct_schema(_parse(kernel)).fields[1].type
+    assert isinstance(arr_type, ir.ArrayType)
+    assert arr_type.length == 1
 
 
 def test_struct_array_field_length_8():
@@ -286,15 +289,9 @@ def test_struct_array_field_length_8():
         val: pl.DT_INT64 = s.arr[7]
         _test_result = val
 
-    kernel_program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
-    kernel = kernel_program.get_function(kernel.__name__)
-
-    assert isinstance(kernel, ir.Function)
-    assignments = [stmt for stmt in kernel.body.stmts if (isinstance(stmt, ir.AssignStmt) and bool(stmt.targets))]
-    struct_assign = next(stmt for stmt in assignments if stmt.targets[0].name == "s_0")
-    arr_type = struct_assign.targets[0].type.types[0]
-    assert isinstance(arr_type, ir.TupleType)
-    assert len(arr_type.types) == 8
+    arr_type = _struct_schema(_parse(kernel)).fields[0].type
+    assert isinstance(arr_type, ir.ArrayType)
+    assert arr_type.length == 8
 
 
 def test_struct_array_field_read_last_index():
@@ -306,10 +303,26 @@ def test_struct_array_field_read_last_index():
         val: pl.DT_INT64 = s.arr[3]
         _test_result = val
 
-    kernel_program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
-    kernel = kernel_program.get_function(kernel.__name__)
+    result = _assign_stmt(_parse(kernel), "val_0")
+    assert _op_name(result.value) == "ptr.load"
+    assert result.value.args[0].args[1].value == 3
 
-    assert isinstance(kernel, ir.Function)
-    assignments = [stmt for stmt in kernel.body.stmts if (isinstance(stmt, ir.AssignStmt) and bool(stmt.targets))]
-    result = next(stmt for stmt in assignments if stmt.targets[0].name == "val_0")
-    assert isinstance(result.value, ir.GetItemExpr)
+
+def test_struct_array_declared_inside_section_stays_visible_after_it():
+    """Sections inline without a new parser scope, so the allocation lives for the function."""
+
+    @pl.jit(auto_mutex=False)
+    def kernel(_jit_entry: pl.DT_INT64):
+        with pl.section_vector():
+            arr = pl.struct_array(2, "S", v=0)
+        with pl.section_vector():
+            arr[1].v = 7
+            val: pl.DT_INT64 = arr[1].v
+        _test_result = val
+
+    func = _parse(kernel)
+    array_type = _assign_stmt(func, "_array_0_0").targets[0].type
+    assert isinstance(array_type.type, ir.ArrayType)
+    assert array_type.type.type.name == "S"
+    result = _assign_stmt(func, "val_0")
+    assert _op_name(result.value) == "ptr.load"

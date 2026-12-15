@@ -2265,6 +2265,27 @@ TEST(CCECodegenTest, RejectsInvalidInputsForSimdVfFunction)
     EXPECT_THROW((void)codegen.GenerateSimdVFFunction(tuple_function, npu::tile_fwk::NPUArch::DAV_3510,
                                                       ir::FunctionType::SIMD_VF),
                  npu::tile_fwk::Error);
+
+    // A VF parameter must be an ordinary pointer; pointer-to-array is not supported by bisheng.
+    auto array_type = std::make_shared<const ir::ArrayType>(scalar_type, 4);
+    auto array_ptr_param = MakeVar("array_ptr", std::make_shared<const ir::PtrType>(array_type));
+    auto array_ptr_function = std::make_shared<const ir::Function>(
+        "vf_array_ptr", std::vector<ir::VarPtr>{array_ptr_param}, std::vector<ir::TypePtr>{}, MakeEmptyBody(),
+        ir::Span::Unknown(), ir::FunctionType::SIMD_VF, false);
+    EXPECT_THROW((void)codegen.GenerateSimdVFFunction(array_ptr_function, npu::tile_fwk::NPUArch::DAV_3510,
+                                                      ir::FunctionType::SIMD_VF),
+                 npu::tile_fwk::Error);
+
+    // Aggregate references are not supported as SIMD VF parameters.
+    auto struct_type = std::make_shared<const ir::StructType>(
+        "VfParamStruct", std::vector<ir::StructField>{ir::StructField{"x", scalar_type}});
+    auto struct_ptr_param = MakeVar("struct_ptr", std::make_shared<const ir::PtrType>(struct_type));
+    auto struct_ptr_function = std::make_shared<const ir::Function>(
+        "vf_struct_ptr", std::vector<ir::VarPtr>{struct_ptr_param}, std::vector<ir::TypePtr>{}, MakeEmptyBody(),
+        ir::Span::Unknown(), ir::FunctionType::SIMD_VF, false);
+    EXPECT_THROW((void)codegen.GenerateSimdVFFunction(struct_ptr_function, npu::tile_fwk::NPUArch::DAV_3510,
+                                                      ir::FunctionType::SIMD_VF),
+                 npu::tile_fwk::Error);
 }
 
 TEST(CCECodegenTest, EmitsTargetGuardForStandaloneSimdVfFunction)
@@ -2424,6 +2445,32 @@ TEST(CCECodegenTest, DeclaresStoreSiblingForUnalignRegister)
     std::string generated = codegen.GenerateSingle(MakeProgram(for_loop), npu::tile_fwk::NPUArch::DAV_3510);
     EXPECT_NE(generated.find("UnalignReg acc"), std::string::npos);
     EXPECT_NE(generated.find("UnalignReg acc__st;"), std::string::npos);
+}
+
+TEST(CCECodegenTest, CppDeclarator)
+{
+    const auto scalar = std::make_shared<const ir::ScalarType>(ir::DataType::INT32);
+    EXPECT_EQ(CppDeclarator(scalar, "x"), "int32_t x");
+
+    const auto structType = std::make_shared<const ir::StructType>(
+        "Point", std::vector<ir::StructField>{ir::StructField{"x", scalar}});
+    EXPECT_EQ(CppDeclarator(structType, "point"), "Point point");
+
+    const auto row = std::make_shared<const ir::ArrayType>(scalar, 4);
+    EXPECT_EQ(CppDeclarator(row, "v"), "int32_t v[4]");
+    const auto matrix = std::make_shared<const ir::ArrayType>(row, 3);
+    EXPECT_EQ(CppDeclarator(matrix, "m"), "int32_t m[3][4]");
+
+    const auto floatScalar = std::make_shared<const ir::ScalarType>(ir::DataType::FP32);
+    EXPECT_EQ(CppDeclarator(std::make_shared<const ir::PtrType>(floatScalar), "p"), "float *p");
+    EXPECT_EQ(CppDeclarator(std::make_shared<const ir::PtrType>(row), "rows"), "int32_t (*rows)[4]");
+
+    // A dtype with no C++ spelling, a non-positive array length, and a value type that is
+    // not a scalar/struct/array/pointer cannot be declared.
+    EXPECT_THROW((void)CppDeclarator(std::make_shared<const ir::ScalarType>(ir::DataType::FP4), "x"), ir::ValueError);
+    EXPECT_THROW((void)CppDeclarator(std::make_shared<const ir::ArrayType>(scalar, 0), "x"), ir::ValueError);
+    EXPECT_THROW((void)CppDeclarator(std::make_shared<const ir::TupleType>(std::vector<ir::TypePtr>{scalar}), "x"),
+                 ir::ValueError);
 }
 
 } // namespace codegen

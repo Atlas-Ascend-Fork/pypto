@@ -197,8 +197,6 @@ TypePtr DeduceBlockDynamicInputPtrType(const std::vector<ExprPtr>& args, const s
 {
     PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, args.size() == NUM_VALUE_2)
         << "The operator " << opName << " requires 2 arguments (x, i), but got " << args.size();
-    // Whether i is an integer index is settled by the frontend; reading x's dtype only
-    // needs it to be a pointer.
     auto descType = As<PtrType>(args[0] ? args[0]->GetType() : nullptr);
     PRO_IR_CHECK(ExternalError::INVALID_TYPE, descType != nullptr)
         << "The operator " << opName << " requires a PtrType as its first argument, got "

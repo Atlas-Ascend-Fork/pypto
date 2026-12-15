@@ -33,6 +33,7 @@ import re
 from typing import Any, Callable
 
 from pypto.pypto_impl import ir
+from pypto_pro.ir._utils import _is_array_type, _is_reference_type, _is_struct_type
 
 from ..._errors import InvalidArgument, InvalidType
 from .. import _api as _language_api
@@ -204,6 +205,14 @@ class _BoolScalar:
     """An IR scalar whose dtype is BOOL, which is neither integer nor float."""
 
 
+class _StructStorage:
+    """A logical reference to a struct: ``ptr<StructType>``."""
+
+
+class _ArrayStorage:
+    """A logical reference to array storage: ``ptr<ArrayType>``."""
+
+
 # What each name written in a declaration accepts, as classes to match a value's
 # kind against. Explicit scalar and sequence arguments arrive as IR expressions,
 # regardless of whether they were written positionally or by keyword. Python
@@ -214,7 +223,7 @@ _LEAF_TYPES: dict[str, tuple[type, ...]] = {
     # A group handle lowers to a MakeTuple, so a group is a TupleType here; that
     # it is a group of tiles rather than a struct is the builder's to tell apart.
     "TileGroup": (ir.TileType, ir.TensorType, ir.TupleType),
-    "Struct": (ir.TupleType,),
+    "Struct": (ir.TupleType, _StructStorage),
     "Ptr": (ir.PtrType,),
     "Window": (ir.WindowType,),
     # Every scalar, written as a literal or lowered to an IR value. A bool is one
@@ -365,6 +374,10 @@ def value_kind(value: Any) -> type:
             return _scalar_family(value_type)
         if isinstance(value_type, ir.TileType):
             return ir.TileType
+        if _is_struct_type(value_type):
+            return _StructStorage
+        if _is_array_type(value_type):
+            return _ArrayStorage
         return type(value_type)
     return type(value)
 
@@ -381,6 +394,8 @@ def describe_value(value: Any) -> str:
             return f"a {value_type.dtype} scalar"
         if isinstance(value_type, ir.TileType):
             return "TileType"
+        if _is_reference_type(value_type):
+            return f"a reference to {value_type.type}"
         return type(value_type).__name__ if value_type is not None else "an expression"
     return type(value).__name__
 

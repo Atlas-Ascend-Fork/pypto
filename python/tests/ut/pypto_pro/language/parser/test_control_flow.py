@@ -807,7 +807,13 @@ def test_if_rejects_named_tuples_with_different_fields():
         func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
 
 
-def test_if_merges_structs_with_the_same_name_and_fields():
+def test_if_merges_fresh_struct_references():
+    """Two freshly constructed structs across branches merge as two pointers.
+
+    Each constructor's storage is declared at the function top, before the ``if``,
+    so the merged reference is valid after it.
+    """
+
     @pl.jit(auto_mutex=False)
     def func(flag: pl.DT_BOOL, value: pl.DT_INT64):
         if flag:
@@ -819,9 +825,16 @@ def test_if_merges_structs_with_the_same_name_and_fields():
 
     program, _ = func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
     func_ir = program.get_function(func.__name__)
-    if_stmt = next(stmt for stmt in func_ir.body.stmts if isinstance(stmt, ir.IfStmt))
+    stmts = func_ir.body.stmts
+    allocs = [
+        stmt for stmt in stmts
+        if isinstance(stmt, ir.AssignStmt) and isinstance(stmt.value, ir.Call) and stmt.value.name == "local.alloc"
+    ]
+    if_stmt = next(stmt for stmt in stmts if isinstance(stmt, ir.IfStmt))
 
-    assert isinstance(if_stmt.return_vars[0].type, ir.TupleType)
+    assert len(allocs) == 2
+    assert stmts.index(allocs[1]) < stmts.index(if_stmt)
+    assert isinstance(if_stmt.return_vars[0].type, ir.PtrType)
 
 
 def test_if_rejects_structs_with_different_names():

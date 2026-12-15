@@ -17,10 +17,14 @@ __all__ = [
     "_const_int_value",
     "_const_int_values",
     "_const_scalar_value",
+    "_contains_reference_type",
     "_get_span_or_capture",
+    "_is_array_type",
     "_is_int",
     "_is_int_type",
     "_is_none",
+    "_is_reference_type",
+    "_is_struct_type",
     "_normalize_expr",
     "_normalize_shape",
     "_span",
@@ -308,6 +312,27 @@ def _get_span_or_capture(span: _ir.Span | None = None, frame_offset: int = 1) ->
 def _is_int(value: object) -> bool:
     """Whether *value* is a plain integer (bool is not, despite subclassing int)."""
     return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _is_struct_type(ty: _ir.Type | None) -> bool:
+    """A kernel-local struct storage reference: ``ptr<StructType>``."""
+    return isinstance(ty, _ir.PtrType) and isinstance(ty.type, _ir.StructType)
+
+
+def _is_array_type(ty: _ir.Type | None) -> bool:
+    """A kernel-local aggregate array storage reference: ``ptr<ArrayType>``."""
+    return isinstance(ty, _ir.PtrType) and isinstance(ty.type, _ir.ArrayType)
+
+
+def _is_reference_type(ty: _ir.Type | None) -> bool:
+    """A kernel-local struct or aggregate array address."""
+    return _is_struct_type(ty) or _is_array_type(ty)
+
+
+def _contains_reference_type(ty: _ir.Type | None) -> bool:
+    if isinstance(ty, _ir.TupleType):
+        return any(_contains_reference_type(element) for element in ty.types)
+    return _is_reference_type(ty)
 
 
 def _is_int_type(value_type: object) -> bool:

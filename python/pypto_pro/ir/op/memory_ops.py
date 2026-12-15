@@ -1813,6 +1813,20 @@ def _effective_gm_layout(type_: "_IRTileType | _ir_core.TensorType", is_transpos
         return declared
     return Layout.DN if is_transpose else Layout.ND
 
+def _build_array(self, size: Expr, *, type: DataType, span: Span) -> Expr:
+    """Declare the legacy scalar ``pl.array(size, type=...)`` as ``array.create``."""
+    element_count = require_const_int(size, subject="pl.array() size", lower_bound=1)
+    if not isinstance(type, DataType):
+        raise InvalidType(
+            f"pl.array() type must be a scalar dtype such as pl.DT_INT32, got {type.__class__.__name__}",
+            span=span,
+            parser_retry=True,
+        )
+    require_scalar_dtype(type, subject="pl.array() element")
+    return _ir_core.create_op_call(
+        "array.create", [], {"size": element_count, "dtype": type}, span,
+    )
+
 
 # Data movement dtype and layout combinations.
 _ANY_LAYOUT = object()
@@ -3150,22 +3164,6 @@ def _build_getval(self, container: Expr, offset: Expr, *, span: Span) -> Expr:
 @op_impl("setval")
 def _build_setval(self, container: Expr, offset: Expr, value: Expr, *, span: Span) -> Expr:
     return _ir_setval(container, offset, value, span=span)
-
-
-@op_impl("array")
-def _build_array(self, size: Expr, *, dtype: DataType, span: Span) -> Expr:
-    """Declare ``pl.array(size, dtype=...)`` as an ``array.create`` IR call."""
-    element_count = require_const_int(size, subject="pl.array() size", lower_bound=1)
-    if not isinstance(dtype, DataType):
-        raise InvalidType(
-            f"pl.array() dtype must be a scalar dtype such as pl.DT_INT32, got {type(dtype).__name__}",
-            span=span,
-            parser_retry=True,
-        )
-    require_scalar_dtype(dtype, subject="pl.array() element")
-    return _ir_core.create_op_call(
-        "array.create", [], {"size": element_count, "dtype": dtype}, span,
-    )
 
 
 @op_impl("ssbuf_store")

@@ -93,6 +93,7 @@ __all__ = [
     "DT_UINT32",
     "DT_UINT64",
     "DT_BOOL",
+    "Array",
     # --- DSL stubs ---
     # Data-movement block ops
     "load",
@@ -237,6 +238,7 @@ __all__ = [
     "floor",
     "ceildiv",
     "const",
+    "copy",
     "astype",
     # Control flow
     "range",
@@ -358,6 +360,7 @@ from ._api import (
     ceil,
     ceildiv,
     const,
+    copy,
     dequant,
     div,
     dump_data,
@@ -476,7 +479,8 @@ from ._simt_api import Simt as simt  # noqa: N813
 from ._system_api import System as system  # noqa: N813
 from ._vf_api import Vf
 from .parser.decorator import inline, vector_function
-from .typing import DYNAMIC, STATIC, Input, Local, Output, Ptr, Scalar, Tensor
+from .typing import DYNAMIC, STATIC, Array, Input, Local, Output, Ptr, Scalar, Tensor
+from .typing.struct import struct, struct_array
 
 # Legacy spelling of the two system mutex ops; the declarations are the same ones,
 # so neither spelling exposes the framework-internal span parameter.
@@ -507,32 +511,6 @@ DT_UINT16 = DataType.UINT16
 DT_UINT32 = DataType.UINT32
 DT_UINT64 = DataType.UINT64
 DT_BOOL = DataType.BOOL
-
-
-def struct(*args: Any, **kwargs: Any) -> Any:
-    """Create a compile-time struct grouping IR expressions for attribute access.
-
-    Inside a kernel, ``pl.struct("StructName", field=val, ...)`` requires exactly
-    one string-literal name. The parser lowers it to ``struct.create``.
-    This runtime helper also accepts fields without a name, but that form cannot
-    be parsed as a kernel struct.
-    """
-    if args:
-        # Discard the leading name positionally at runtime; the parser uses the AST
-        # to extract it during IR generation.
-        _name = args[0]  # kept for clarity; not used at runtime
-        return SimpleNamespace(**kwargs)
-    return SimpleNamespace(**kwargs)
-
-
-def struct_array(size: int, *args: Any, **kwargs: Any) -> Any:
-    """Create a struct array.
-
-    Two forms are accepted:
-      - Legacy: ``pl.struct_array(N, field=val, ...)``
-      - With name: ``pl.struct_array(N, "StructName", field=val, ...)``
-    """
-    return [SimpleNamespace(**kwargs) for _ in range(size)]
 
 
 def make_tuple(**kwargs: Any) -> Any:

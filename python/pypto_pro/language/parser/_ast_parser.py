@@ -143,6 +143,8 @@ class ParseFacts:
     here rather than as another field on the parser.
     """
 
+    # {loop argument or result: the address it always forwards}, for the pipeline probe.
+    invariant_refs: dict[ir.Var, ir.Var] = field(default_factory=dict)
     # Maps any Expr -> the buffers it may refer to. Buffers are always
     # declaration handles, never an alias, so one lookup is final.
     buffer_refs: dict[ir.Expr, tuple[BufferRef, ...]] = field(default_factory=dict)
@@ -284,6 +286,14 @@ class ASTParser(
         self._auto_mutex_placeholder_counter: int = 0
         self._expr_tmp_counter: int = 0
         self._ifexpr_tmp_counter: int = 0
+        # Generated aggregate storage names: _struct_N, _array_N, _copy_N.
+        self._struct_tmp_counter: int = 0
+        # `local.alloc` statements by extent: function body first, one list per loop body.
+        self._storage_scopes: list[list[ir.AssignStmt]] = [[]]
+        # {aggregate reference: the storage extents it may point into}, for extent checks.
+        self._storage_origins: dict[ir.Expr, tuple[list[ir.AssignStmt], ...]] = {}
+        # Call-form struct layouts declared in this function, by nominal name.
+        self._call_struct_types: dict[str, ir.StructType] = {}
         # Maps group Expr objects -> (depth, mutex_ids, memory).
         self.tile_group_meta: dict[ir.Expr, tuple] = {}
         self.tensor_group_meta: dict[ir.Expr, int] = {}
@@ -304,9 +314,6 @@ class ASTParser(
         # inline-return lowering.  They are valid IR operands, but not semantic
         # inputs to control-flow type or constant inference.
         self._empty_control_flow_values: set[str] = set()
-        # struct_array is the sole mutable tuple container and must retain
-        # GetItemExpr alias semantics; every other MakeTuple is immutable.
-        self._struct_array_tuples: set[ir.MakeTuple] = set()
 
         # MakeTuples that already have an emitted assignment anchor. Keeping the
         # Expr objects themselves alive is required: a Python wrapper's id() can
@@ -524,6 +531,7 @@ class ASTParser(
         self._validate_tiling_params(args_to_process, func_def)
 
         self._anchored_make_tuples.clear()
+        self._call_struct_types.clear()
 
         local_indices = []
         runtime_index = 0
@@ -604,11 +612,14 @@ class ASTParser(
             # the entry wrappers to propagate, not a data value -- the kernel's
             # IR signature stays void.
             inferred = []
+        body = result.body
+        if body is not None and self._storage_scopes[0]:
+            body = ir.SeqStmts([*self._storage_scopes[0], *body.stmts], body.span)
         result = ir.Function(
             result.name,
             list(result.params),
             inferred,
-            result.body,
+            body,
             result.span,
             result.func_type,
             result.entry,

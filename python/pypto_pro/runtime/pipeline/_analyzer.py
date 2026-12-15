@@ -68,6 +68,8 @@ class ArgTypeFacts:
     dtype: object | None = None
     # {field name: IR type} when the argument is a struct, None when it is not one.
     fields: dict | None = None
+    # Visible names for this exact SSA address, outermost first.
+    aliases: tuple[str, ...] = ()
 
 
 @dataclass
@@ -143,8 +145,9 @@ class PipelineInfo:
     A kernel may hold several pipeline loops; analyze_pipeline returns one of these per loop.
     Which group a field is in decides whether a second loop gets its own copy:
 
-      per-loop   stages, pipeline_loop*, struct_args, outer_slots, ctx_fields, ctx_sources,
-                 scalar_ctx_names, stage_arg_mapping — everything derived FROM the stages.
+      per-loop   stages, pipeline_loop*, struct_args, struct_roots, outer_slots, ctx_fields,
+                 ctx_sources, scalar_ctx_names, stage_arg_mapping — everything derived FROM
+                 the stages.
       kernel     sync, group_names, var_sections, closure_vars, var_types — declarations and
                  scope, SHARED BY REFERENCE with every other loop's info. The event-id
                  bookkeeping in sync has to be one object.
@@ -164,6 +167,9 @@ class PipelineInfo:
     # {struct variable: [field names]} per pl.struct passed to a stage. Its fields become ctx
     # fields under their own names, so a stage body reading `ri.ki` needs no rewriting.
     struct_args: dict = field(default_factory=dict)
+    # {struct variable: the variable that the aliases of one storage are filled from}.
+    # Aliases read the same storage, so fields are registered once from the root.
+    struct_roots: dict = field(default_factory=dict)
     # {variable: ctx field name} for scalars. Identical unless the name collides with a
     # struct field, whose name is fixed by the stage body, so the scalar yields.
     scalar_ctx_names: dict = field(default_factory=dict)
@@ -179,9 +185,6 @@ class PipelineInfo:
     var_types: dict = field(default_factory=dict)
     # {(lineno, col_offset) of a call argument: ArgTypeFacts}.
     arg_types: dict = field(default_factory=dict)
-    # {struct variable: the pl.struct() call declaring it}, so a field an error rejects can be
-    # pointed at.
-    struct_defs: dict = field(default_factory=dict)
     # {name: {section kinds it is bound in}}. A name bound in a section is invisible to the
     # other target, so its ctx fill has to sit in that same section — one per section.
     var_sections: dict = field(default_factory=dict)
@@ -272,7 +275,7 @@ def analyze_pipeline(
         for stage in stages:
             stage.func_def = get_funcdef(closure_vars.get(stage.func_name))
         # Structs passed to stages: their fields become ctx fields (see _collect_struct_args).
-        info.struct_args = _collect_struct_args(func_def, info)
+        info.struct_args = _collect_struct_args(info)
         infos.append(info)
 
     group_names = set(facts.buffer_facts)
@@ -624,7 +627,7 @@ def _get_section_kind(with_stmt: ast.With) -> str | None:
 _HANDLE_TYPES = frozenset({"TensorType", "TileType"})
 
 
-def _name_role(name: str, info: PipelineInfo) -> str:
+def _name_role(name: str, info: PipelineInfo, node: ast.AST | None = None) -> str:
     """Classify a name for the ctx slot, by its type from the parser probe (info.var_types).
 
     handle  a tensor, tile or tile group: a reference, fixed for the whole task stream.
@@ -637,6 +640,12 @@ def _name_role(name: str, info: PipelineInfo) -> str:
     kind = recorded[0] if isinstance(recorded, tuple) else recorded
     if kind is None:
         return "const"
+    if kind == "PtrArray":
+        raise NotSupported(
+            f"pipeline: '{name}' is mutable aggregate array storage; a delayed stage would "
+            f"read another beat's contents. Use its elements inside the stage instead.",
+            span=span_of(node),
+        )
     if kind in _HANDLE_TYPES:
         return "handle"
     if kind == "TupleType" and name not in info.struct_args:
@@ -676,7 +685,7 @@ def _travels_in_ctx(node: ast.expr, info: PipelineInfo) -> bool:
     False for an argument that reads the same on every beat and can stay where it was
     written: one mentioning a handle, or none of whose names is live (``3``, ``BASE * 2``).
     """
-    roles = {_name_role(n.id, info) for n in ast.walk(node) if isinstance(n, ast.Name)}
+    roles = {_name_role(n.id, info, n) for n in ast.walk(node) if isinstance(n, ast.Name)}
     if "handle" in roles:
         return False
     return "live" in roles
@@ -783,62 +792,42 @@ def _reject_buried_slot_pick(node: ast.Assign, groups: set) -> None:
             )
 
 
-def _collect_struct_args(func_def: ast.FunctionDef, info: PipelineInfo) -> dict:
-    """{name: [field names]} for every ``pl.struct`` a stage is called with.
+def _call_type(node: ast.expr, info: PipelineInfo) -> ArgTypeFacts:
+    """The probe's record for the stage argument ``node``, keyed by its position."""
+    recorded = info.arg_types.get((node.lineno, node.col_offset))
+    if recorded is None:
+        raise KeyNotFound(
+            f"pipeline (internal): the stage argument `{ast.unparse(node)}` has no type "
+            f"recorded by the probe, so its ctx field's type cannot be decided. Please report."
+        )
+    return recorded
 
-    A struct's fields are carried in the ctx slot under their own names, and the slot is
-    passed to the stage in place of the struct. Nothing about the stage body changes: the
-    slot is itself a struct, so ``ri.ki`` resolves against the delayed slot's ``ki``. This
-    is what lets the framework stay ignorant of HOW the user updates the struct — in a
-    branch, in a helper, over several statements — since only the field values are read,
-    at a point where all of that has already run.
 
-    ``pl.struct_array`` is rejected: an array of contexts is exactly what this transform
-    generates, and a user-managed second one cannot be kept in step with it.
-    """
-    stage_arg_names = {
-        arg.id for stage in info.stages for arg in stage.args if isinstance(arg, ast.Name)
-    }
-    if not stage_arg_names:
-        return {}
-
-    # Names bound inside the pipeline loop cannot be a stable struct: they would be
-    # rebound every beat, which is the user-managed ring buffer case above.
-    loop_bound: set = set()
-    for stmt in info.pipeline_loop.body if info.pipeline_loop else []:
-        for node in ast.walk(stmt):
-            if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
-                loop_bound.add(node.id)
-
-    result: dict = {}
-    for node in ast.walk(func_def):
-        if not (isinstance(node, ast.Assign) and len(node.targets) == 1):
-            continue
-        target = node.targets[0]
-        if not isinstance(target, ast.Name) or target.id not in stage_arg_names:
-            continue
-        call = node.value
-        if not (isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute)):
-            continue
-        if call.func.attr == "struct_array":
-            raise NotSupported(
-                f"pipeline: '{target.id}' comes from pl.struct_array() and is passed to a "
-                f"stage. Use pl.struct() instead: the pipeline already gives every stage "
-                f"the values from its own iteration, so a hand-rolled array of contexts is "
-                f"both unnecessary and impossible to keep in step with it.",
-                span=span_of(call),
-            )
-        if call.func.attr != "struct":
-            continue
-        if target.id in loop_bound:
-            raise InvalidOperation(
-                f"pipeline: struct '{target.id}' is bound inside the pipeline loop. Declare "
-                f"it outside the loop and update its fields inside — the pipeline snapshots "
-                f"the fields each iteration.",
-                span=span_of(call),
-            )
-        result[target.id] = [kw.arg for kw in call.keywords if kw.arg]
-        info.struct_defs[target.id] = call
+def _collect_struct_args(info: PipelineInfo) -> dict:
+    """Use the probe's call-site bindings to snapshot each struct's fields once."""
+    result = {}
+    sources = {}
+    for stage in info.stages:
+        for arg in stage.args:
+            if not isinstance(arg, ast.Name):
+                continue
+            recorded = info.arg_types.get((arg.lineno, arg.col_offset))
+            if recorded is None:
+                continue
+            if recorded.kind == "PtrArray":
+                raise NotSupported(
+                    f"pipeline: '{arg.id}' is mutable aggregate array storage. A delayed stage "
+                    "cannot use an array or pl.struct_array() as its context. Pass a struct instead.",
+                    span=span_of(arg),
+                )
+            if recorded.kind != "PtrStruct":
+                continue
+            result[arg.id] = list(recorded.fields)
+            # A source can be rebound in just one section. A shared fill must
+            # still name the argument at every call that uses it.
+            names = sources.get(arg.id, recorded.aliases)
+            sources[arg.id] = tuple(name for name in names if name in recorded.aliases)
+    info.struct_roots = {name: aliases[0] if aliases else name for name, aliases in sources.items()}
     return result
 
 
@@ -882,44 +871,52 @@ def _derive_ctx_fields(info: PipelineInfo):
             if isinstance(arg, ast.Name):
                 arg_sites.setdefault(arg.id, []).append((arg, stage.section_kind))
 
-    def register(field_name: str, fill: ast.expr, sections: set, inits: dict) -> None:
-        """Record a ctx field: what fills it, where, and the initializer it is declared with
-        in each section."""
-        info.ctx_sources[field_name] = (fill, sections, inits)
+    def register(field_name: str, fill: ast.expr, sections: set, inits: dict, node=None) -> None:
+        """Record a ctx field's fill, the sections it runs in, and its per-section initializers."""
+        previous = info.ctx_sources.get(field_name)
+        if previous is None:
+            info.ctx_sources[field_name] = (fill, sections, inits)
+            return
+        old_fill, old_sections, old_inits = previous
+        if ast.dump(old_fill) != ast.dump(fill):
+            # Two structs share a field name but not one storage: a ctx slot holds one value.
+            raise InvalidOperation(
+                f"pipeline: ctx field '{field_name}' is filled from both "
+                f"'{ast.unparse(old_fill)}' and '{ast.unparse(fill)}'. Rename the field in "
+                f"one struct, or pass only one of them.",
+                span=span_of(node),
+            )
+        # Same source. A plain fill (no sections) runs for both targets, so it absorbs the
+        # other registration; two section-scoped fills run in the union of their sections.
+        merged_sections = old_sections | sections if old_sections and sections else set()
+        info.ctx_sources[field_name] = (old_fill, merged_sections, {**inits, **old_inits})
 
     def both_sections(init: ast.expr) -> dict:
         return {kind: init for kind in _SECTION_KINDS}
 
-    def per_section(name: str, init_of) -> dict:
-        """{section kind: initializer} for a field fed from ``name``, from ``init_of(argument)``
-        at each stage call handing it over. A section none of whose stages takes ``name``
-        declares the field, unread, with the other section's initializer."""
+    def per_section(names, init_of) -> dict:
+        """{section kind: initializer} for a field fed from ``names``, from ``init_of(argument)``
+        at each stage call handing one of them over. A section none of whose stages takes
+        one declares the field, unread, with the other section's initializer."""
+        if isinstance(names, str):
+            names = [names]
         inits: dict = {}
-        for node, kind in arg_sites[name]:
-            init = init_of(node)
-            if ast.dump(inits.setdefault(kind, init)) != ast.dump(init):
-                raise InvalidOperation(
-                    f"pipeline: '{name}' is handed to two {kind} stages with different types, "
-                    f"but travels between them in one ctx field.\n"
-                    f"Pass a value of the same type to both, or a differently named one.",
-                    span=span_of(node),
-                )
+        for name in names:
+            for node, kind in arg_sites.get(name, ()):
+                init = init_of(node)
+                if ast.dump(inits.setdefault(kind, init)) != ast.dump(init):
+                    raise InvalidOperation(
+                        f"pipeline: '{name}' is handed to two {kind} stages with different types, "
+                        f"but travels between them in one ctx field.\n"
+                        f"Pass a value of the same type to both, or a differently named one.",
+                        span=span_of(node),
+                    )
         fallback = next(iter(inits.values()))
         return {kind: inits.get(kind, fallback) for kind in _SECTION_KINDS}
 
-    def call_type(node: ast.expr) -> ArgTypeFacts:
-        """The probe's record for the stage argument ``node``, keyed by its position."""
-        recorded = info.arg_types.get((node.lineno, node.col_offset))
-        if recorded is None:
-            raise KeyNotFound(
-                f"pipeline (internal): the stage argument `{ast.unparse(node)}` has no type "
-                f"recorded by the probe, so its ctx field's type cannot be decided. Please report."
-            )
-        return recorded
-
     def fields_of_struct(struct_name: str, node: ast.expr) -> dict:
         """The fields of the struct handed over at ``node``."""
-        fields = call_type(node).fields
+        fields = _call_type(node, info).fields
         if fields is None:
             raise NotSupported(
                 f"pipeline: '{struct_name}' is handed to a stage as a struct whose fields travel "
@@ -929,17 +926,24 @@ def _derive_ctx_fields(info: PipelineInfo):
             )
         return fields
 
-    def register_struct(struct_name: str) -> None:
-        """Register a struct's fields under their own names, read as `<struct>.<field>`."""
-        sections = info.var_sections.get(struct_name, set())
-        struct_def = info.struct_defs.get(struct_name)
-        for fname in info.struct_args[struct_name]:
+    def register_struct(arg: ast.Name) -> None:
+        """Register a struct's fields from a visible name for the same storage."""
+        root = info.struct_roots[arg.id]
+        # All names sharing this storage, so each section's stage call can type the field.
+        names = [name for name, source in info.struct_roots.items() if source == root]
+        sections = info.var_sections.get(root, set())
+        if sections:
+            # Rebinding a shared name in one section does not remove the
+            # original binding seen by a stage in the other section.
+            sections = sections.union(kind for name in names for _, kind in arg_sites[name])
+        for fname in info.struct_args[arg.id]:
             register(
                 fname,
-                ast.Attribute(value=ast.Name(id=struct_name, ctx=ast.Load()), attr=fname, ctx=ast.Load()),
+                ast.Attribute(value=ast.Name(id=root, ctx=ast.Load()), attr=fname, ctx=ast.Load()),
                 sections,
-                per_section(struct_name, lambda node: _struct_field_init(
-                    fields_of_struct(struct_name, node).get(fname), struct_def)),
+                per_section(names, lambda node: _struct_field_init(
+                    fields_of_struct(root, node).get(fname), node)),
+                node=arg,
             )
 
     def register_slot_index(slot_name: str) -> str:
@@ -962,7 +966,7 @@ def _derive_ctx_fields(info: PipelineInfo):
             fname,
             ast.Name(id=var_name, ctx=ast.Load()),
             info.var_sections.get(var_name, set()),
-            per_section(var_name, lambda node: _scalar_field_init(call_type(node), node)),
+            per_section(var_name, lambda node: _scalar_field_init(_call_type(node, info), node)),
         )
         return fname
 
@@ -973,7 +977,7 @@ def _derive_ctx_fields(info: PipelineInfo):
                 if arg.id in info.struct_args:
                     # The whole ctx slot stands in for the struct: same field names, so the
                     # stage body needs no rewriting. Fields are snapshotted individually.
-                    register_struct(arg.id)
+                    register_struct(arg)
                     arg_map.append(PL_STRUCT_ARG)
                     continue
                 if arg.id in info.outer_slots:
@@ -992,7 +996,7 @@ def _derive_ctx_fields(info: PipelineInfo):
                 # Unique because a stage function appears once per loop
                 # (_validate._check_unique_stage_names).
                 field_name = f"_pl_arg_{stage.func_name}_{argpos}"
-                init = _scalar_field_init(call_type(arg), arg)
+                init = _scalar_field_init(_call_type(arg, info), arg)
                 register(field_name, arg, {stage.section_kind}, both_sections(init))
                 arg_map.append(field_name)
             else:
@@ -1008,6 +1012,33 @@ def _derive_ctx_fields(info: PipelineInfo):
 
 # The two targets a ctx field is declared for, as section kinds name them.
 _SECTION_KINDS = ("cube", "vector")
+
+
+def _dtype_attribute(dtype) -> ast.expr:
+    """The ``pl.DT_*`` node naming *dtype*."""
+    from pypto.pypto_impl import ir
+
+    name = "DT_BF16" if dtype == ir.DataType.BF16 else f"DT_{str(dtype).upper()}"
+    return ast.Attribute(value=ast.Name(id="pl", ctx=ast.Load()), attr=name, ctx=ast.Load())
+
+
+def _typed_zero(dtype, zero) -> ast.expr:
+    """A literal *zero* carrying *dtype*, explicit only when it differs from the default."""
+    from pypto.pypto_impl import ir
+
+    if isinstance(zero, bool):
+        default = ir.DataType.BOOL
+    elif isinstance(zero, float):
+        default = ir.DataType.FP32
+    else:
+        default = ir.DataType.INT64
+    if dtype == default:
+        return ast.Constant(value=zero)
+    return ast.Call(
+        func=ast.Attribute(value=ast.Name(id="pl", ctx=ast.Load()), attr="const", ctx=ast.Load()),
+        args=[ast.Constant(value=zero), _dtype_attribute(dtype)],
+        keywords=[],
+    )
 
 
 def _scalar_field_init(recorded: ArgTypeFacts, node=None) -> ast.expr:
@@ -1026,10 +1057,10 @@ def _scalar_field_init(recorded: ArgTypeFacts, node=None) -> ast.expr:
             span=span_of(node),
         )
     if dtype == ir.DataType.BOOL:
-        return ast.Constant(value=False)
+        return _typed_zero(dtype, False)
     if dtype.is_float():
-        return ast.Constant(value=0.0)
-    return ast.Constant(value=0)
+        return _typed_zero(dtype, 0.0)
+    return _typed_zero(dtype, 0)
 
 
 def _struct_field_init(var_type, node=None) -> ast.expr:
@@ -1041,6 +1072,9 @@ def _struct_field_init(var_type, node=None) -> ast.expr:
 
     if isinstance(var_type, ir.ScalarType):
         return _scalar_field_init(ArgTypeFacts("ScalarType", var_type.dtype), node)
+    if isinstance(var_type, ir.ArrayType) and isinstance(var_type.type, ir.ScalarType):
+        init = _scalar_field_init(ArgTypeFacts("ScalarType", var_type.type.dtype), node)
+        return ast.List(elts=[init] * var_type.length, ctx=ast.Load())
     if isinstance(var_type, ir.TupleType) and var_type.types:
         init = _scalar_field_init(ArgTypeFacts("ScalarType", var_type.types[0].dtype), node)
         return ast.List(elts=[init] * len(var_type.types), ctx=ast.Load())
@@ -1073,6 +1107,7 @@ def probe_kernel_facts(kernel_def, bound_signature=None) -> KernelFacts:
     The parsed IR is discarded; what the parse learns is collected into a KernelFacts.
     """
     from pypto.pypto_impl import ir
+    from pypto_pro.ir._utils import _is_struct_type
     from pypto_pro.language.parser._ast_parser import ASTParser
 
     facts = KernelFacts()
@@ -1089,6 +1124,12 @@ def probe_kernel_facts(kernel_def, bound_signature=None) -> KernelFacts:
         if var_type is None:
             return None
         dtype = var_type.dtype if isinstance(var_type, ir.ScalarType) else None
+        if isinstance(var_type, ir.PtrType):
+            pointee = getattr(var_type, "type", None)
+            if isinstance(pointee, ir.StructType):
+                return ("PtrStruct", None)
+            if isinstance(pointee, ir.ArrayType):
+                return ("PtrArray", None)
         return (type(var_type).__name__, dtype)
 
     for target in (ir.SectionKind.Cube, ir.SectionKind.Vector):
@@ -1138,6 +1179,8 @@ def probe_kernel_facts(kernel_def, bound_signature=None) -> KernelFacts:
         def _struct_fields(expr, _parser=parser):
             """{field name: IR type} when ``expr`` is a struct, None when it is not one."""
             var_type = getattr(expr, "type", None)
+            if _is_struct_type(var_type):
+                return {field.name: field.type for field in var_type.type.fields}
             if not isinstance(var_type, ir.TupleType):
                 return None
             info = _parser.debug_info.get_tuple_type_info(var_type)
@@ -1150,6 +1193,7 @@ def probe_kernel_facts(kernel_def, bound_signature=None) -> KernelFacts:
         # another function's AST, whose positions count from its own first line and so can
         # repeat a kernel position.
         original_bind = parser._bind_inline_arguments
+        struct_bindings = {}
 
         def _bind(func_name, func_def, call, _orig=original_bind, _parser=parser, _fields=_struct_fields):
             bound = _orig(func_name, func_def, call)
@@ -1163,14 +1207,36 @@ def probe_kernel_facts(kernel_def, bound_signature=None) -> KernelFacts:
                 if recorded is None:
                     continue
                 kind, dtype = recorded
-                arg_types.setdefault(
-                    (arg_node.lineno, arg_node.col_offset),
-                    ArgTypeFacts(kind, dtype, _fields(expr)),
-                )
+                site = (arg_node.lineno, arg_node.col_offset)
+                if kind == "PtrStruct" and isinstance(arg_node, ast.Name):
+                    # Snapshot visible references now. Loop arguments are resolved only
+                    # after all back edges have been parsed.
+                    scope = _parser.scope_manager
+                    visible = {
+                        name: value for frame in scope.scopes for name, value in frame.items()
+                        if isinstance(value, ir.Expr) and isinstance(value.type, ir.PtrType)
+                        and scope.lookup_var_bounded(name) is value
+                    }
+                    struct_bindings[site] = expr, visible
+                    continue
+                arg_types.setdefault(site, ArgTypeFacts(kind, dtype, _fields(expr)))
             return bound
 
         parser._bind_inline_arguments = _bind
         parser.parse_function(kernel_def._func_def, func_type=kernel_def._func_type)
+
+        def resolved(value):
+            # An inner loop may forward an enclosing loop's argument.
+            while value in parser.parse_facts.invariant_refs:
+                value = parser.parse_facts.invariant_refs[value]
+            return value
+
+        for site, (expr, visible) in struct_bindings.items():
+            ref = resolved(expr)
+            aliases = tuple(name for name, value in visible.items() if resolved(value) is ref)
+            arg_types.setdefault(site, ArgTypeFacts(
+                "PtrStruct", fields=_struct_fields(expr), aliases=aliases,
+            ))
         # Each declaration this parse saw, under the name it is known by. The first target to
         # see one wins; the same declaration parsed twice yields equal facts.
         for handle, decl in parser.parse_facts.buffer_decls.items():

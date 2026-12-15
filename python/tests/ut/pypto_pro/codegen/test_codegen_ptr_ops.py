@@ -119,3 +119,21 @@ def test_optional_pointer_null_checks_codegen(dtype):
     assert "== 0" in cpp
     assert "!= 0" in cpp
     assert "pypto_scalar::Cast" not in cpp
+
+
+@pl.jit
+def _ptr_phi_cce_kernel(p: pl.Ptr[pl.DT_INT32], q: pl.Ptr[pl.DT_INT32], out: pl.Tensor[[1], pl.DT_INT32],
+                        sel: pl.DT_INT64):
+    with pl.section_vector():
+        ref = p  # noqa: F841 - only the merge slot is under test
+        if sel > 0:
+            ref = q  # noqa: F841
+        out[0] = sel
+
+
+def test_ptr_phi_slot_keeps_gm_address_space():
+    cpp = _compile_to_cce(_ptr_phi_cce_kernel)
+    # The uninitialized merge slot must keep the GM qualifier, otherwise
+    # assigning a __gm__ parameter pointer changes the address space.
+    assert "__gm__ int32_t* ref_" in cpp
+    assert "\n    int32_t *ref_" not in cpp

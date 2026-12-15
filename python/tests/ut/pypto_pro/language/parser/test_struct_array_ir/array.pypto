@@ -1,0 +1,62 @@
+program #entry() {
+    struct<ArrayRec> {
+        int64_t tag;
+        float ratio;
+    }
+
+    function kernel_array_access incast(int64_t %_jit_entry_0) outcast() #entry(false) #type(pro) {
+        ptr<array<struct<ArrayRec>, 4>, Local> %_array_0_0 = local.alloc(type=array<struct<ArrayRec>, 4>);
+        ptr<struct<ArrayRec>, Local> %_expr_tmp_0_0 = ptr.index(%_array_0_0, 1);
+        ptr.store(ptr.field(%_expr_tmp_0_0, field=tag), 7);
+        ptr<struct<ArrayRec>, Local> %ref_0 = ptr.index(%_array_0_0, 1);
+        ptr.store(ptr.field(%ref_0, field=ratio), 1.5);
+        ptr<struct<ArrayRec>, Local> %_expr_tmp_1_0 = ptr.index(%_array_0_0, 1);
+        int64_t %_test_result_0 = ptr.load(ptr.field(%_expr_tmp_1_0, field=tag));
+        return;
+    }
+    function kernel_dynamic_capture incast(int64_t %idx_0) outcast() #entry(false) #type(pro) {
+        ptr<array<struct<ArrayRec>, 4>, Local> %_array_0_0 = local.alloc(type=array<struct<ArrayRec>, 4>);
+        ptr<struct<ArrayRec>, Local> %ref_0 = ptr.index(%_array_0_0, %idx_0);
+        int64_t %idx_1 = (%idx_0 add 1);
+        ptr.store(ptr.field(%ref_0, field=tag), 5);
+        ptr<struct<ArrayRec>, Local> %_expr_tmp_0_0 = ptr.index(%_array_0_0, %idx_1);
+        ptr.store(ptr.field(%_expr_tmp_0_0, field=ratio), 2.0);
+        ptr<struct<ArrayRec>, Local> %_expr_tmp_1_0 = ptr.index(%_array_0_0, 0);
+        int64_t %_test_result_0 = ptr.load(ptr.field(%_expr_tmp_1_0, field=tag));
+        return;
+    }
+    function kernel_element_copy incast(int64_t %_jit_entry_0) outcast() #entry(false) #type(pro) {
+        ptr<array<struct<ArrayRec>, 4>, Local> %_array_0_0 = local.alloc(type=array<struct<ArrayRec>, 4>);
+        ptr<array<struct<ArrayRec>, 4>, Local> %_array_1_0 = local.alloc(type=array<struct<ArrayRec>, 4>);
+        ptr<struct<ArrayRec>, Local> %_expr_tmp_0_0 = ptr.index(%_array_1_0, 1);
+        ptr.store(ptr.field(%_expr_tmp_0_0, field=tag), 1);
+        ptr<struct<ArrayRec>, Local> %_expr_tmp_1_0 = ptr.index(%_array_1_0, 1);
+        ptr.copy(ptr.index(%_array_0_0, 0), %_expr_tmp_1_0);
+        ptr<struct<ArrayRec>, Local> %_expr_tmp_2_0 = ptr.index(%_array_0_0, 0);
+        int64_t %_test_result_0 = ptr.load(ptr.field(%_expr_tmp_2_0, field=tag));
+        return;
+    }
+    function kernel_inline_subscript incast(int64_t %_jit_entry_0) outcast() #entry(false) #type(pro) {
+        ptr<array<struct<ArrayRec>, 2>, Local> %_array_0_0 = local.alloc(type=array<struct<ArrayRec>, 2>);
+        ptr<array<struct<ArrayRec>, 2>, Local> %_array_1_0 = local.alloc(type=array<struct<ArrayRec>, 2>);
+        ptr<struct<ArrayRec>, Local> %_expr_tmp_0_0 = ptr.index(%_array_1_0, 0);
+        ptr.store(ptr.field(%_expr_tmp_0_0, field=tag), 1);
+        ptr<struct<ArrayRec>, Local> %_expr_tmp_1_0 = ptr.index(%_array_0_0, 0);
+        ptr.store(ptr.field(%_expr_tmp_1_0, field=tag), 2);
+        ptr<struct<ArrayRec>, Local> %_expr_tmp_2_0 = ptr.index(%_array_0_0, 0);
+        int64_t %_test_result_0 = ptr.load(ptr.field(%_expr_tmp_2_0, field=tag));
+        return;
+    }
+    function kernel_loop_index incast(int64_t %_jit_entry_0) outcast() #entry(false) #type(pro) {
+        ptr<array<struct<ArrayRec>, 4>, Local> %_array_0_0 = local.alloc(type=array<struct<ArrayRec>, 4>);
+        for %i__iterator_0 inrange 0, 4, 1 iter { } {
+            int64_t %i_0 = %i__iterator_0;
+            ptr<struct<ArrayRec>, Local> %_expr_tmp_0_0 = ptr.index(%_array_0_0, %i_0);
+            ptr.store(ptr.field(%_expr_tmp_0_0, field=tag), %i_0);
+            continue;
+        }
+        ptr<struct<ArrayRec>, Local> %_expr_tmp_1_0 = ptr.index(%_array_0_0, 3);
+        int64_t %_test_result_0 = ptr.load(ptr.field(%_expr_tmp_1_0, field=tag));
+        return;
+    }
+}

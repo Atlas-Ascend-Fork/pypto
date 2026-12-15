@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import ast
+from contextlib import contextmanager
 import copy
 from dataclasses import dataclass
 import inspect
@@ -21,7 +22,7 @@ import sys
 from typing import Any, Callable
 
 from pypto.pypto_impl import ir
-from pypto_pro.ir._utils import _is_int
+from pypto_pro.ir._utils import _contains_reference_type, _is_int, _is_reference_type
 from pypto_pro.ir.op._op_registry import _AST_OP_REGISTRY, _OP_REGISTRY
 
 from ..._errors import (
@@ -37,6 +38,7 @@ from ..._errors import (
 from .. import _api as _language_api
 from .. import distribute as _distribute_api
 from .._vf_api import Vf
+from ..typing.struct import _struct_type_of
 from . import _argument_checker
 from ._control_flow_parser import _is_bare_return
 from ._span_tracker import SpanTracker
@@ -281,6 +283,8 @@ class _InlineReturnLowerer(ast.NodeTransformer):
     def __init__(self, return_val_name: str, returned_name: str):
         self._return_val_name = return_val_name
         self._returned_name = returned_name
+        self.returns: list[ast.expr] = []
+        self.fallback = ast.Constant(value=None)
 
     @staticmethod
     def _assignment(name: str, value: ast.expr, location: ast.AST) -> ast.Assign:
@@ -292,22 +296,23 @@ class _InlineReturnLowerer(ast.NodeTransformer):
         break_stmt = ast.copy_location(ast.Break(), location)
         return ast.copy_location(ast.If(test=condition, body=[break_stmt], orelse=[]), location)
 
+    def _return_statements(self, value: ast.expr, location: ast.AST) -> list[ast.stmt]:
+        returned = ast.copy_location(ast.Constant(value=True), location)
+        return [
+            self._assignment(self._return_val_name, value, location),
+            self._assignment(self._returned_name, returned, location),
+            ast.copy_location(ast.Break(), location),
+        ]
+
     def visit_Return(self, node: ast.Return):
-        value = (
-            ast.copy_location(ast.Constant(value=None), node)
-            if _is_bare_return(node)
-            else node.value
-        )
-        lowered: list[ast.stmt] = [self._assignment(self._return_val_name, value, node)]
-        returned = ast.copy_location(ast.Constant(value=True), node)
-        lowered.append(self._assignment(self._returned_name, returned, node))
-        lowered.append(ast.copy_location(ast.Break(), node))
-        return lowered
+        value = ast.copy_location(ast.Constant(value=None), node) if _is_bare_return(node) else node.value
+        self.returns.append(value)
+        return self._return_statements(value, node)
 
     def _lower_loop(self, node: ast.For | ast.While) -> ast.stmt | list[ast.stmt]:
-        has_return = any(isinstance(child, ast.Return) for child in ast.walk(node))
+        previous = len(self.returns)
         lowered_loop = self.generic_visit(node)
-        if not has_return:
+        if len(self.returns) == previous:
             return lowered_loop
         return [lowered_loop, self._return_checkpoint(node)]
 
@@ -318,14 +323,21 @@ class _InlineReturnLowerer(ast.NodeTransformer):
         return self._lower_loop(node)
 
     def lower(self, body: list[ast.stmt], location: ast.AST) -> list[ast.stmt]:
-        module = ast.Module(body=body, type_ignores=[])
+        tail = body[-1] if body and isinstance(body[-1], ast.Return) else None
+        module = ast.Module(body=body[:-1] if tail else body, type_ignores=[])
         self.visit(module)
+        if tail is not None:
+            if not self.returns:
+                # No early exit can bypass this assignment.
+                value = tail.value if tail.value is not None else ast.copy_location(ast.Constant(value=None), tail)
+                return [*module.body, self._assignment(self._return_val_name, value, tail)]
+            module.body.extend(self.visit_Return(tail))
         returned_init = self._assignment(
             self._returned_name,
             ast.copy_location(ast.Constant(value=False), location),
             location,
         )
-        fallback_return = self.visit_Return(ast.copy_location(ast.Return(value=None), location))
+        fallback_return = self._return_statements(ast.copy_location(self.fallback, location), location)
         wrapper = ast.copy_location(
             ast.While(
                 test=ast.copy_location(ast.Constant(value=True), location),
@@ -653,6 +665,11 @@ class CallParserMixin:
                     return self._dispatch_op(op_name, call, op_func)
 
             resolved = self.expr_evaluator.closure_vars.get(func_name)
+            struct_type = _struct_type_of(resolved)
+            if struct_type is not None:
+                return self.parse_struct_constructor(
+                    call, struct_type, self.span_tracker.get_span(call)
+                )
             if callable(resolved) and not isinstance(resolved, type):
                 return self._implicit_func_call(func_name, resolved, call)
 
@@ -1268,6 +1285,65 @@ class CallParserMixin:
                 )
         return bound
 
+    def _validate_inline_returns(self, func_name: str, lowerer: _InlineReturnLowerer) -> None:
+        """Check only exits visited by the parser for this target and specialization."""
+        # Each lowered return has a distinct RHS node. The expression cache contains
+        # exactly the ones we reached, including the synthetic fall-through if live.
+        parsed = self._parsed_expr_cache
+        types = [(node, getattr(parsed[node], "type", None)) for node in lowerer.returns if node in parsed]
+        first = next((ty for _, ty in types if _contains_reference_type(ty)), None)
+        if first is None:
+            return
+        for node, ty in types:
+            if not _contains_reference_type(ty):
+                raise InvalidType(
+                    "Cannot mix aggregate and non-aggregate returns in one inline helper",
+                    span=self.span_tracker.get_span(node),
+                )
+            if _is_reference_type(first) != _is_reference_type(ty):
+                raise InvalidType(
+                    "Cannot mix aggregate and tuple returns in one inline helper",
+                    span=self.span_tracker.get_span(node),
+                )
+            if not self._ssa_types_equal(first, ty):
+                raise InvalidType(
+                    f"Aggregate-returning helper returned {ty}, but an earlier return expects type {first}",
+                    span=self.span_tracker.get_span(node),
+                )
+        if lowerer.fallback in parsed:
+            raise InvalidOperation(
+                f"Aggregate-returning helper '{func_name}' may fall through without returning a value",
+                span=self.span_tracker.get_span(lowerer.fallback),
+                hint="Make every exit of the helper return an aggregate or a value tuple that carries one.",
+            )
+
+    @contextmanager
+    def _inline_expansion(
+        self, fn: Callable, call: ast.Call, template: _InlineFunctionTemplate, span: ir.Span
+    ):
+        """Enter one inline expansion and yield its detached body."""
+        captured_body = ir.SeqStmts(span)
+
+        # The ops this expansion emits are recorded under the call, which is also
+        # registered here as expanded.
+        old_access_site = self._access_site
+        if not self.inline_call_stack:
+            self._access_site = (call.lineno, call.col_offset)
+            self.parse_facts.op_accesses.setdefault(self._access_site, [])
+        self.inline_call_stack.append(id(fn))
+        self.scope_manager.enter_scope("inline")
+        old_span_tracker = self.span_tracker
+        self.span_tracker = template.span_tracker
+        self._enter_region(captured_body)
+        try:
+            yield captured_body
+        finally:
+            self._leave_region()
+            self.span_tracker = old_span_tracker
+            self.scope_manager.exit_scope(leak_vars=False)
+            self.inline_call_stack.pop()
+            self._access_site = old_access_site
+
     def _implicit_func_call(self, func_name: str, fn: Callable, call: ast.Call) -> ir.Expr | None:
         """Expand a Python helper body directly into the caller's IR builder.
 
@@ -1355,28 +1431,14 @@ class CallParserMixin:
                 return_val_name += "_"
             while returned_name in used_names:
                 returned_name += "_"
-            # A parameter the helper rebinds must first become a real local IR
-            # value; binding it directly to the caller expression leaves no
-            # version for SSA to merge when the assignment is nested in control flow.
             reassigned_params = param_names & assigned_names
             func_def = copy.deepcopy(template.func_def)
             renamer = _InlineLocalRenamer(local_names, prefix)
             body = [renamer.visit(stmt) for stmt in func_def.body if not self._is_docstring(stmt)]
-            body = _InlineReturnLowerer(return_val_name, returned_name).lower(body, func_def)
+            lowerer = _InlineReturnLowerer(return_val_name, returned_name)
+            body = lowerer.lower(body, func_def)
 
-            # The ops this expansion emits are recorded under the call, which is also
-            # registered here as expanded.
-            old_access_site = self._access_site
-            if not self.inline_call_stack:
-                self._access_site = (call.lineno, call.col_offset)
-                self.parse_facts.op_accesses.setdefault(self._access_site, [])
-            self.inline_call_stack.append(id(fn))
-            self.scope_manager.enter_scope("inline")
-
-            old_span_tracker = self.span_tracker
-            self.span_tracker = template.span_tracker
-
-            try:
+            with self._inline_expansion(fn, call, template, span) as captured_body:
                 for param in params:
                     expr, _arg_node = bound[param.arg]
                     renamed_name = f"{prefix}{param.arg}"
@@ -1385,7 +1447,7 @@ class CallParserMixin:
                     # expression leaves no version for SSA to merge when the
                     # assignment is nested in an if/while.
                     if param.arg in reassigned_params:
-                        value = self.builder.let(renamed_name, expr, span=span)
+                        value = self._bind_value(renamed_name, expr, span)
                         self._transfer_group_metadata(value, expr)
                     else:
                         value = expr
@@ -1399,11 +1461,11 @@ class CallParserMixin:
                 )
 
                 self._parse_statement_list(body)
-                return self.lookup_expr_by_name(return_val_name)
-            finally:
-                self.span_tracker = old_span_tracker
-                self.scope_manager.exit_scope(leak_vars=False)
-                self.inline_call_stack.pop()
-                self._access_site = old_access_site
+                self._validate_inline_returns(func_name, lowerer)
+                result = self.lookup_expr_by_name(return_val_name)
+
+            for stmt in captured_body:
+                self.builder.emit(stmt)
+            return result
         finally:
             self.expr_evaluator.closure_vars = old_closure

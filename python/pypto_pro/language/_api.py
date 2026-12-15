@@ -451,6 +451,9 @@ def insert(
 def ssbuf_load(struct_var: Struct, offset: int, /) -> None:
     """Load data from SuperScalar Buffer (SSBUF) into a struct variable.
 
+    The record size must be a multiple of 4 bytes and the struct must be
+    4-byte aligned; SSBUF transfers whole 32-bit words.
+
     Args:
         struct_var: Struct variable (created via ``pl.struct``)
         offset: SSBUF offset
@@ -460,6 +463,9 @@ def ssbuf_load(struct_var: Struct, offset: int, /) -> None:
 @_api_decl
 def ssbuf_store(struct_var: Struct, offset: int, /) -> None:
     """Write a struct variable to SuperScalar Buffer (SSBUF).
+
+    The record size must be a multiple of 4 bytes and the struct must be
+    4-byte aligned; SSBUF transfers whole 32-bit words.
 
     Args:
         struct_var: Struct variable (created via ``pl.struct``)
@@ -1873,6 +1879,21 @@ def const(value: Union[int, float], dtype: DType, /) -> Scalar:
 
 
 @_api_decl
+def copy(obj: Any, /) -> Any:
+    """Copy one logical aggregate's contents into independent new storage.
+
+    ``obj`` must be a struct or fixed-size aggregate array reference. The
+    destination is a fresh local allocation whose contents equal ``obj`` at the
+    call site; rebinding a name with ``b = a`` still aliases instead of copying.
+
+    Example::
+
+        c = pl.copy(segment)   # independent storage
+        segment.size = 16      # c keeps the original size
+    """
+
+
+@_api_decl
 def astype(x: Union[int, float], dtype: DType, /) -> Scalar:
     """Convert a runtime scalar expression to ``dtype``.
 
@@ -2104,8 +2125,8 @@ def reset_ctrl_spr(start_bit: int, end_bit: int, /) -> None:
 
 
 @_api_decl
-def array(size: int, /, *, dtype: DType) -> Array:
-    """Declare a fixed-length, mutable kernel-local array of scalars.
+def array(size: int, /, *, type: DType | type) -> Array:
+    """Declare a fixed-length, mutable kernel-local array.
 
     The storage is uninitialized: write every element before reading it. The
     element dtype and length are part of the IR type, so they are fixed at
@@ -2114,11 +2135,12 @@ def array(size: int, /, *, dtype: DType) -> Array:
 
     Args:
         size: Positive compile-time element count
-        dtype: Explicit supported scalar element dtype, e.g. ``pl.DT_INT32``
+        type: A supported scalar dtype (e.g. ``pl.DT_INT32``) or a declared
+            ``@pl.struct`` class for an aggregate array
 
     Example::
 
-        datas = pl.array(8, dtype=pl.DT_INT32)
+        datas = pl.array(8, type=pl.DT_INT32)
         datas[0] = 7
         a = datas[0]          # captures the int32 value 7
         alias = datas         # same storage

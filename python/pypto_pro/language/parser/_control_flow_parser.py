@@ -18,6 +18,7 @@ from typing import Any
 from pypto.pypto_impl import ir
 from pypto.pypto_impl.ir import DataType
 from pypto_pro.ir._limits import INT64_MAX, INT64_MIN, from_storage_int, limits_of
+from pypto_pro.ir._utils import _is_reference_type
 
 from ..._errors import (
     InvalidArgument,
@@ -125,6 +126,32 @@ class _LoopMergeSlot:
     state: LoopVarState
 
 
+def _invariant_loop_refs(slots: list[_LoopMergeSlot], info: ControlFlowInfo) -> dict[ir.Var, ir.Var]:
+    """Find arguments that always name their initial SSA address.
+
+    Two arguments may forward each other. Start with their initial bindings
+    and discard any assumption contradicted by a back edge or exit, including
+    those that depend on a discarded binding.
+    """
+    refs = {
+        slot.iter_var: slot.init_value
+        for slot in slots
+        if isinstance(slot.init_value, ir.Var) and _is_reference_type(slot.init_value.type)
+    }
+    while refs:
+        previous_count = len(refs)
+        for index, slot in enumerate(slots):
+            seed = refs.get(slot.iter_var)
+            if seed is None:
+                continue
+            values = (jump.outputs[index] for jump in info.jumps)
+            if any(not isinstance(value, ir.Var) or refs.get(value, value) is not seed for value in values):
+                del refs[slot.iter_var]
+        if len(refs) == previous_count:
+            break
+    return refs
+
+
 def validate_single_tail_return(func_def: ast.FunctionDef, context: str) -> tuple[ast.Return, str, str] | None:
     """Require at most one return, and only as the top-level final statement."""
     returns = [node for node in ast.walk(func_def) if isinstance(node, ast.Return)]
@@ -148,6 +175,15 @@ def validate_single_tail_return(func_def: ast.FunctionDef, context: str) -> tupl
         )
 
     return None
+
+
+def _has_current_loop_jump(node: ast.AST) -> bool:
+    """True when *node* breaks or continues the enclosing loop."""
+    if isinstance(node, (ast.For, ast.While, ast.AsyncFor)):
+        return False
+    if isinstance(node, (ast.Break, ast.Continue)):
+        return True
+    return any(_has_current_loop_jump(child) for child in ast.iter_child_nodes(node))
 
 
 class ControlFlowParserMixin:
@@ -372,14 +408,7 @@ class ControlFlowParserMixin:
         if break_index is None:
             return False
 
-        def has_current_loop_jump(node: ast.AST) -> bool:
-            if isinstance(node, (ast.For, ast.While, ast.AsyncFor)):
-                return False
-            if isinstance(node, (ast.Break, ast.Continue)):
-                return True
-            return any(has_current_loop_jump(child) for child in ast.iter_child_nodes(node))
-
-        return not any(has_current_loop_jump(statement) for statement in statements[:break_index])
+        return not any(_has_current_loop_jump(statement) for statement in statements[:break_index])
 
     def _validate_loop_orelse(self, stmt: ast.For | ast.While) -> None:
         if stmt.orelse:
@@ -462,10 +491,13 @@ class ControlFlowParserMixin:
         span: ir.Span,
         slots: list[_LoopMergeSlot],
         loop_binding: tuple[str, ir.Var] | None = None,
-    ) -> ir.SeqStmts:
+    ) -> tuple[ir.SeqStmts, list[ir.IterArg], list[ir.Var], list[tuple[str, ir.Var, PhiState]]]:
+        info = ControlFlowInfo(tuple(slot.name for slot in slots))
+        storage: list[ir.AssignStmt] = []
         body = ir.SeqStmts(span)
         self._enter_region(body)
         self.scope_manager.enter_scope(scope_type)
+        self._storage_scopes.append(storage)
         previous_for = self.in_for_loop
         previous_while = self.in_while_loop
         self.in_for_loop = scope_type == "for" or previous_for
@@ -475,27 +507,32 @@ class ControlFlowParserMixin:
                 self.scope_manager.define_var(loop_binding[0], loop_binding[1], allow_redef=True, span=span)
             for slot in slots:
                 self.scope_manager.define_var(slot.name, slot.iter_var, allow_redef=True, span=span)
-            self._parse_control_flow_region(statements, scope_type)
+            with self.scope_manager.change_loop_info(info):
+                self._parse_control_flow_region(statements, scope_type)
         finally:
+            self._storage_scopes.pop()
             self.scope_manager.exit_scope(leak_vars=False)
             self.in_for_loop = previous_for
             self.in_while_loop = previous_while
             self._leave_region()
-        return body
+        return self._finalize_loop_slots(body, storage, slots, info, is_for_loop=scope_type == "for")
 
     def _finalize_loop_slots(
         self,
+        body: ir.SeqStmts,
+        storage: list[ir.AssignStmt],
         slots: list[_LoopMergeSlot],
         info: ControlFlowInfo,
-        span: ir.Span,
         *,
         is_for_loop: bool,
     ) -> tuple[
+        ir.SeqStmts,
         list[ir.IterArg],
         list[ir.Var],
         list[tuple[str, ir.Var, PhiState]],
     ]:
-        finalized: list[tuple[_LoopMergeSlot, ir.Var, ir.Var]] = []
+        span = body.span
+        iterating = self._loop_iterates(info)
         for jump in info.jumps:
             if len(jump.outputs) != len(slots):
                 raise InvalidVal("loop jump output count must match the collected merge slots")
@@ -511,31 +548,34 @@ class ControlFlowParserMixin:
                 if is_for_loop or is_break:
                     slot.state.result_phi.propagate(value)
 
-        for slot in slots:
+        invariant = _invariant_loop_refs(slots, info)
+        iter_args: list[ir.IterArg] = []
+        return_vars: list[ir.Var] = []
+        merged_bindings: list[tuple[str, ir.Var, PhiState]] = []
+        for index, slot in enumerate(slots):
             state = slot.state
+            self._validate_ref_merge(state.result_phi.ty, span)
             merged_type = state.body_phi.ty or slot.iter_var.type
             final_iter_var = slot.iter_var
             if not ir.structural_equal(slot.iter_var.type, merged_type, enable_auto_mapping=False):
                 final_iter_var = ir.Var(slot.iter_var.name, merged_type, slot.iter_var.span)
-                slot.iter_var = final_iter_var
             if state.result_phi.ty is None:
                 return_var = self.builder.var(slot.name, ir.NoneType.get(), span)
                 self._mark_empty_control_flow_value(return_var)
             else:
                 return_var = self.builder.var(slot.name, state.result_phi.ty, span)
-            finalized.append((slot, final_iter_var, return_var))
-
-        iter_args: list[ir.IterArg] = []
-        return_vars: list[ir.Var] = []
-        merged_bindings: list[tuple[str, ir.Var, PhiState]] = []
-        for slot, iter_var, return_var in finalized:
-            iter_args.append(self.builder.builder.create_iter_arg(iter_var, slot.init_value))
+            iter_args.append(self.builder.builder.create_iter_arg(final_iter_var, slot.init_value))
             return_vars.append(return_var)
-            merged_bindings.append((slot.name, return_var, slot.state.result_phi))
+            merged_bindings.append((slot.name, return_var, state.result_phi))
+            if slot.iter_var in invariant:
+                invariant[return_var] = invariant[slot.iter_var]
 
-        for index, (slot, iter_var, return_var) in enumerate(finalized):
             carried = [slot.init_value, *(jump.outputs[index] for jump in info.jumps)]
-            self._transfer_group_metadata(iter_var, *carried)
+            if iterating:
+                self._reject_storage_escape(slot.name, carried, storage, span)
+            self._inherit_storage_origins(return_var, *carried)
+            self._inherit_storage_origins(final_iter_var, *carried)
+            self._transfer_group_metadata(final_iter_var, *carried)
             self._transfer_group_metadata(return_var, *carried)
 
         for jump in info.jumps:
@@ -543,7 +583,32 @@ class ControlFlowParserMixin:
                 raise InvalidVal("loop jump is missing its terminator")
             self.builder.builder.update_jump_values(jump.jump_op, list(jump.outputs))
 
-        return iter_args, return_vars, merged_bindings
+        if storage:
+            if iterating:
+                body = ir.SeqStmts([*storage, *body.stmts], span)
+            else:
+                # A loop that runs at most once declares its storage before the loop, so
+                # any reference to it outlives the loop: re-home the extent accordingly.
+                parent = self._storage_scopes[-1]
+                parent.extend(storage)
+                for target, origins in list(self._storage_origins.items()):
+                    if storage in origins:
+                        self._storage_origins[target] = tuple(
+                            parent if extent is storage else extent for extent in origins
+                        )
+        if invariant and self.auto_pipeline_enabled:
+            self.parse_facts.invariant_refs.update(invariant)
+        return body, iter_args, return_vars, merged_bindings
+
+    @staticmethod
+    def _loop_iterates(info: ControlFlowInfo) -> bool:
+        """Whether a loop has a back edge.
+
+        Every path through a body without a ``continue`` terminator ends in break or return, so
+        such a loop runs at most once. The loop an inline helper's returns are lowered into is the
+        common case.
+        """
+        return any(isinstance(jump.jump_op, ir.ContinueStmt) for jump in info.jumps)
 
     def parse_for_loop(self, stmt: ast.For) -> None:
         """Parse a natural ``for`` directly into an SSA ForStmt."""
@@ -555,19 +620,17 @@ class ControlFlowParserMixin:
         span = self.span_tracker.get_span(stmt)
         writes = self.collect_written_vars(stmt.body)
         merge_inputs = self._select_loop_merge_inputs(writes, span)
-        merge_names = tuple(name for name, _ in merge_inputs)
         slots = self._create_loop_slots(merge_inputs, span)
         for slot in slots:
             if not self._is_empty_control_flow_value(slot.init_value):
                 slot.state.result_phi.propagate(slot.init_value)
-        info = ControlFlowInfo(merge_names)
         # The backend emits VF loop counters as uint16_t, so the IR loop variable
         # carries that dtype too; SIMT loops stay int64_t.
         loop_dtype = DataType.UINT16 if self._in_simd_vf_body() else DataType.INT64
         loop_var = self.builder.var(loop_var_name, ir.ScalarType(loop_dtype), span)
-        with self.scope_manager.change_loop_info(info):
-            body = self._parse_loop_region(stmt.body, "for", span, slots, (loop_var_name, loop_var))
-        iter_args, return_vars, merged_bindings = self._finalize_loop_slots(slots, info, span, is_for_loop=True)
+        body, iter_args, return_vars, merged_bindings = self._parse_loop_region(
+            stmt.body, "for", span, slots, (loop_var_name, loop_var)
+        )
         for_stmt = self.builder.builder.create_for_stmt(
             loop_var,
             self._as_index_expr(range_args["start"], span),
@@ -601,12 +664,8 @@ class ControlFlowParserMixin:
 
         writes = self.collect_written_vars(stmt.body)
         merge_inputs = self._select_loop_merge_inputs(writes, span)
-        merge_names = tuple(name for name, _ in merge_inputs)
         slots = self._create_loop_slots(merge_inputs, span)
-        info = ControlFlowInfo(merge_names)
-        with self.scope_manager.change_loop_info(info):
-            body = self._parse_loop_region(loop_body, "while", span, slots)
-        iter_args, return_vars, merged_bindings = self._finalize_loop_slots(slots, info, span, is_for_loop=False)
+        body, iter_args, return_vars, merged_bindings = self._parse_loop_region(loop_body, "while", span, slots)
         while_stmt = self.builder.builder.create_while_stmt(
             ir.ConstBool(True, span), iter_args, body, return_vars, span
         )
@@ -657,7 +716,17 @@ class ControlFlowParserMixin:
 
         merged_bindings: list[tuple[str, ir.Var, PhiState]] = []
         return_vars: list[ir.Var] = []
-        for name, state in zip(writes, phi_states, strict=True):
+        kept_indices = []
+        for index, (name, state) in enumerate(zip(writes, phi_states, strict=True)):
+            values = [jump.outputs[index] for jump in info.jumps]
+            # Two independent predecessors can share only a dominating SSA definition.
+            # Different fields or indices of one allocation still need a pointer phi.
+            if (len(values) > 1 and _is_reference_type(state.ty)
+                    and all(value is values[0] for value in values[1:])):
+                self.scope_manager.define_var(name, values[0], allow_redef=True, span=span)
+                continue
+            self._validate_ref_merge(state.ty, span)
+            kept_indices.append(index)
             if state.ty is None:
                 merged_var = self.builder.var(name, ir.NoneType.get(), span)
                 self._mark_empty_control_flow_value(merged_var)
@@ -666,13 +735,15 @@ class ControlFlowParserMixin:
             return_vars.append(merged_var)
             merged_bindings.append((name, merged_var, state))
 
-        for index, (_name, merged_var, _state) in enumerate(merged_bindings):
-            self._transfer_group_metadata(merged_var, *[jump.outputs[index] for jump in info.jumps])
+            # ``values`` indexes the jump outputs of this merge name, which
+            # differs from the position in ``merged_bindings`` when a merge was skipped.
+            self._transfer_group_metadata(merged_var, *values)
+            self._inherit_storage_origins(merged_var, *values)
 
         for jump in info.jumps:
             if jump.jump_op is None:
                 raise InvalidVal("materialized If yield is missing its terminator")
-            self.builder.builder.update_jump_values(jump.jump_op, list(jump.outputs))
+            self.builder.builder.update_jump_values(jump.jump_op, [jump.outputs[i] for i in kept_indices])
 
         self.builder.emit(self.builder.builder.create_if_stmt(condition, then_body, else_body, return_vars, span))
         for name, merged_var, state in merged_bindings:

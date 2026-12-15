@@ -19,7 +19,14 @@ from pypto.pypto_impl import ir
 from pypto.pypto_impl.ir import DataType
 from pypto_pro.ir import op as ir_op
 from pypto_pro.ir._operators import make_binary as _make_binary
-from pypto_pro.ir._utils import _const_int_value, _normalize_expr, _to_make_tuple
+from pypto_pro.ir._utils import (
+    _const_int_value,
+    _contains_reference_type,
+    _is_array_type,
+    _is_reference_type,
+    _normalize_expr,
+    _to_make_tuple,
+)
 from pypto_pro.ir.op._op_registry import _OP_REGISTRY
 
 from ..._errors import (
@@ -432,6 +439,8 @@ class ExpressionParserMixin:
 
         # Raw pointer arithmetic: only `ptr + offset` is meaningful (→ pl.addptr).
         # Every other operator on a pointer (-, *, /, //, %) is forbidden.
+        if _is_reference_type(left.type):
+            raise InvalidType("Pointer arithmetic requires a raw pl.Ptr, got an aggregate reference", span=span)
         if isinstance(left.type, ir.PtrType):
             if isinstance(binop.op, ast.Add):
                 # Sub-byte element types (INT4/UINT4/FP4/FP4E2M1/FP4E1M2/HF4) pack two elements per
@@ -801,7 +810,7 @@ class ExpressionParserMixin:
         if not fields or field_name not in fields:
             return None
         idx = fields.index(field_name)
-        if isinstance(base, ir.MakeTuple) and not self._is_struct_array_tuple(base):
+        if isinstance(base, ir.MakeTuple):
             return base.elements[idx]
         return ir.GetItemExpr(base, ir.ConstInt(idx, DataType.INT64, span), span)
 
@@ -841,6 +850,8 @@ class ExpressionParserMixin:
                 span,
             )
         if isinstance(base_expr, ir.Expr):
+            if _is_reference_type(base_expr.type):
+                return self._lower_struct_field_read(base_expr, attr.attr, span)
             lowered = self.lower_attr_access(base_expr, attr.attr, span)
             if lowered is not None:
                 return lowered
@@ -909,6 +920,13 @@ class ExpressionParserMixin:
 
         value_type = value_expr.type
 
+        # Declared aggregate arrays: a scalar element is a value snapshot, a
+        # struct/subarray element is a logical reference.
+        if _is_array_type(value_type):
+            return self._lower_storage_subscript(
+                value_expr, value_type.type, subscript.slice, span
+            )
+
         # Tile/Tensor subscript: dispatch by index type
         #   - Integer index (no ':') → getval (scalar access, Tile and Tensor)
         #   - Slice index (has ':')  → sub-view (block.subview, Tile only)
@@ -958,26 +976,42 @@ class ExpressionParserMixin:
             self._check_uniform_tuple_types(value_type, span)
 
         index_expr = self.parse_expression(subscript.slice)
-        if (
-            isinstance(value_expr, ir.MakeTuple)
-            and not self._is_struct_array_tuple(value_expr)
-            and isinstance(index_expr, ir.ConstInt)
-        ):
+        if isinstance(value_expr, ir.MakeTuple) and isinstance(index_expr, ir.ConstInt):
             index = index_expr.value
             if 0 <= index < len(value_expr.elements):
                 return value_expr.elements[index]
 
         # CCE resolves a non-folded GetItem through the underlying MakeTuple's
-        # backing array. struct_array stays as a Var here because it is not a
-        # parser constant; ordinary tuples may remain folded MakeTuple values.
+        # backing array; ordinary tuples may remain folded MakeTuple values.
         item_expr = ir.GetItemExpr(value_expr, index_expr, span)
+        self._reject_runtime_indexed_reference(item_expr, span)
         # A subscript aliases the base's buffer, so the item inherits the base's
         # buffer origin.
         self._transfer_group_metadata(item_expr, value_expr)
         return item_expr
 
-    def _is_struct_array_tuple(self, tuple_value: ir.MakeTuple) -> bool:
-        return tuple_value in self._struct_array_tuples
+    def _reject_runtime_indexed_reference(self, expr: ir.Expr, span: ir.Span) -> None:
+        """Reject a struct/array reference read out of a value tuple through a runtime index.
+
+        A constant index, such as ``t[0]``, ``a, b = ...`` or the attribute of a named
+        tuple, resolves to one element at compile time. A runtime index has no single
+        element to resolve to when the elements are of different types, so it stays
+        rejected.
+        """
+        if not (
+            isinstance(expr, ir.GetItemExpr)
+            and _contains_reference_type(expr.type)
+            and not isinstance(expr.slice, ir.ConstInt)
+        ):
+            return
+        raise NotSupported(
+            "A struct or array reference cannot be taken out of a value tuple through a runtime "
+            "index: the tuple's elements may have different types, so there is no single C++ "
+            "element it selects",
+            span=span,
+            hint="Select the element with a constant index, pass the aggregate itself, or declare a "
+            "fixed-size pl.array(...) ring of aggregates.",
+        )
 
     def _update_var_envs(self, target: Any, value: Any) -> None:
         """Record parser-known values under the destination's physical SSA name."""
@@ -985,7 +1019,7 @@ class ExpressionParserMixin:
             return
         if _is_const_expr(value):
             self.const_env[target.name] = value
-        if isinstance(value, ir.MakeTuple) and not self._is_struct_array_tuple(value):
+        if isinstance(value, ir.MakeTuple):
             self.make_tuple_env[target.name] = value
 
     def _fold_const_binop(self, op_name: str, operation: ir.BinaryExpr, span: ir.Span) -> ir.Expr | None:

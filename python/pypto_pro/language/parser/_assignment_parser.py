@@ -15,6 +15,7 @@ import ast
 
 from pypto.pypto_impl import ir
 from pypto.pypto_impl.ir import DataType
+from pypto_pro.ir._utils import _is_array_type, _is_reference_type, _is_struct_type
 
 from ..._errors import (
     InvalidArgument,
@@ -58,7 +59,7 @@ class AssignmentParserMixin:
 
         # Use annotation type as override when it carries memref info
         annotation_type = self.type_resolver.resolve_type_if_memref(stmt.annotation)
-        var = self.builder.let(var_name, value_expr, var_type=annotation_type, span=span)
+        var = self._bind_value(var_name, value_expr, span, annotation_type)
         self._mark_make_tuple_anchor(value_expr)
         self._transfer_group_metadata(var, value_expr)
 
@@ -130,16 +131,18 @@ class AssignmentParserMixin:
                 )
             if elt.id == "_":
                 continue
-            item_expr = ir.GetItemExpr(
-                tuple_var,
-                ir.ConstInt(i, DataType.INT64, ir.Span.unknown()),
-                span,
-            )
-            self._transfer_group_metadata(item_expr, tuple_var)
-            var = self.builder.let(elt.id, item_expr, span=span)
-            const_item = value_expr.elements[i] if isinstance(value_expr, ir.MakeTuple) else item_expr
-            self._transfer_group_metadata(var, const_item)
-            self._update_var_envs(var, const_item)
+            if isinstance(value_expr, ir.MakeTuple):
+                item_expr = value_expr.elements[i]
+            else:
+                item_expr = ir.GetItemExpr(
+                    tuple_var,
+                    ir.ConstInt(i, DataType.INT64, ir.Span.unknown()),
+                    span,
+                )
+                self._transfer_group_metadata(item_expr, tuple_var)
+            var = self._bind_value(elt.id, item_expr, span)
+            self._transfer_group_metadata(var, item_expr)
+            self._update_var_envs(var, item_expr)
             self.scope_manager.define_var(elt.id, var, span=span)
 
     def _parse_name_assignment(self, var_name: str, stmt: ast.Assign) -> None:
@@ -176,7 +179,7 @@ class AssignmentParserMixin:
             )
             return
         if isinstance(value_expr, ir.Expr):
-            var = self.builder.let(var_name, value_expr, span=span)
+            var = self._bind_value(var_name, value_expr, span)
             self._mark_make_tuple_anchor(value_expr)
             self._transfer_group_metadata(var, value_expr)
             self.scope_manager.define_var(var_name, var, span=span)
@@ -199,14 +202,13 @@ class AssignmentParserMixin:
         )
 
     def _parse_struct_field_assignment(self, target: ast.Attribute, stmt: ast.Assign, span: ir.Span) -> None:
-        """Lower ``base.field = rhs`` to ``AssignStmt([], struct.set(base, rhs, field=...))``.
-
-        The field name (not an index) is carried on the call, mirroring struct.create's
-        ``fields``; codegen emits ``base.field = rhs;``. This keeps the write off the
-        AssignStmt left-value, which is restricted to plain Vars.
-        """
+        """Evaluate the RHS before resolving a possibly mutable destination."""
+        value_expr = self.parse_expression(stmt.value)
         base = self.parse_expression(target.value)
         field_name = target.attr
+        if _is_reference_type(getattr(base, "type", None)):
+            self._store_struct_field(base, field_name, value_expr, span)
+            return
         if not self._is_struct_value(base):
             raise InvalidOperation(
                 f"Cannot assign field '{field_name}': the target is not a struct",
@@ -220,7 +222,6 @@ class AssignmentParserMixin:
                 f"Struct has no field '{field_name}'",
                 parser_retry=True,
             )
-        value_expr = self.parse_expression(stmt.value)
         if not isinstance(value_expr, ir.Expr):
             raise InvalidVal(
                 f"Right-hand side of '{ast.unparse(target)}' must be an IR expression",
@@ -257,6 +258,15 @@ class AssignmentParserMixin:
         # base.field[idx] = val, e.g. s.arr[i] = v or a[i].b[j] = v.
         if isinstance(target.value, ast.Attribute):
             base = self.parse_expression(target.value.value)
+            if _is_struct_type(base.type):
+                field_name = target.value.attr
+                field_type = self._resolve_struct_field(base.type.type, field_name, span)
+                if not isinstance(field_type, ir.ArrayType):
+                    raise InvalidOperation(
+                        f"Cannot subscript struct field '{field_name}': field is not an array",
+                        hint="Only array fields (e.g. field=[0, 0, 0, 0]) support element assignment",
+                        parser_retry=True,
+                    )
             field_name = target.value.attr
             fields = self.named_fields(base)
             if fields:
@@ -309,6 +319,14 @@ class AssignmentParserMixin:
 
         container_expr = self.parse_expression(target.value)
         container_type = container_expr.type
+
+        # Declared aggregate array storage: scalar elements use ptr.store; a
+        # struct/aggregate element assignment is a copy (handled later).
+        if _is_array_type(container_type):
+            self._store_array_element(
+                container_expr, container_type.type, target.slice, value_expr, span
+            )
+            return
 
         # Fixed-length array write: datas[i] = value lowers to array.store. The
         # store is C-like: a literal is converted to the element dtype, and any
