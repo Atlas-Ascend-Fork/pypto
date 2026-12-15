@@ -2315,14 +2315,6 @@ static std::string EmitVFReduceImpl(const ir::CallPtr& op, codegen::CodegenBase&
     std::string dst = codegen.GetExprAsCode(op->args_[0]);
     std::string src = codegen.GetExprAsCode(op->args_[1]);
     std::string mask = codegen.GetExprAsCode(op->args_[2]);
-    // vcadd for 16-bit int requires 32-bit accumulator: s16→s32, u16→u32
-    if (!datablock && reduceMode == "SUM") {
-        if (srcDt == DataType::INT16) {
-            dst = "(RegTensor<int32_t>&)" + dst;
-        } else if (srcDt == DataType::UINT16) {
-            dst = "(RegTensor<uint32_t>&)" + dst;
-        }
-    }
     std::string intrinsic;
     if (reduceMode == "SUM")
         intrinsic = datablock ? "vcgadd" : "vcadd";

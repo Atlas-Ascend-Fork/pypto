@@ -353,5 +353,62 @@ TEST_F(VFOpsTest, UnalignRegForStore_ReturnsUnalignReg)
     EXPECT_EQ(rt->dtype_, DataType::UINT32);
 }
 
+// ============================================================================
+// DeduceVFReduceSumType: vf.reduce_sum widens b16 integer sources to b32
+// (AscendC has no (int16_t,int16_t) / (uint16_t,uint16_t) SUM overload)
+// ============================================================================
+
+TEST_F(VFOpsTest, ReduceSum_Int16Src_ReturnsInt32RegTensor)
+{
+    auto& reg = OpRegistry::GetInstance();
+    auto src = MakeScalarVar("src", DataType::INT16);
+    auto call = reg.Create(VF_REDUCE_SUM, {src}, Sp());
+    auto rt = As<RegType>(call->GetType());
+    ASSERT_NE(rt, nullptr);
+    EXPECT_EQ(rt->regtype_, RegKind::VecReg);
+    EXPECT_EQ(rt->dtype_, DataType::INT32);
+}
+
+TEST_F(VFOpsTest, ReduceSum_Uint16Src_ReturnsUint32RegTensor)
+{
+    auto& reg = OpRegistry::GetInstance();
+    auto src = MakeScalarVar("src", DataType::UINT16);
+    auto call = reg.Create(VF_REDUCE_SUM, {src}, Sp());
+    auto rt = As<RegType>(call->GetType());
+    ASSERT_NE(rt, nullptr);
+    EXPECT_EQ(rt->regtype_, RegKind::VecReg);
+    EXPECT_EQ(rt->dtype_, DataType::UINT32);
+}
+
+TEST_F(VFOpsTest, ReduceSum_DatablockInt16Src_ReturnsInt32RegTensor)
+{
+    auto& reg = OpRegistry::GetInstance();
+    auto src = MakeScalarVar("src", DataType::INT16);
+    auto call = reg.Create(VF_REDUCE_SUM, {src}, {{"datablock", true}}, Sp());
+    auto rt = As<RegType>(call->GetType());
+    ASSERT_NE(rt, nullptr);
+    EXPECT_EQ(rt->dtype_, DataType::INT32);
+}
+
+TEST_F(VFOpsTest, ReduceSum_Fp16Src_KeepsFp16RegTensor)
+{
+    auto& reg = OpRegistry::GetInstance();
+    auto src = MakeScalarVar("src", DataType::FP16);
+    auto call = reg.Create(VF_REDUCE_SUM, {src}, Sp());
+    auto rt = As<RegType>(call->GetType());
+    ASSERT_NE(rt, nullptr);
+    EXPECT_EQ(rt->dtype_, DataType::FP16);
+}
+
+TEST_F(VFOpsTest, ReduceMax_Int16Src_KeepsInt16RegTensor)
+{
+    auto& reg = OpRegistry::GetInstance();
+    auto src = MakeScalarVar("src", DataType::INT16);
+    auto call = reg.Create(VF_REDUCE_MAX, {src}, Sp());
+    auto rt = As<RegType>(call->GetType());
+    ASSERT_NE(rt, nullptr);
+    EXPECT_EQ(rt->dtype_, DataType::INT16);
+}
+
 } // namespace ir
 } // namespace pypto

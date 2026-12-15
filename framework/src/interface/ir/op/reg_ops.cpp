@@ -129,6 +129,23 @@ TypePtr DeduceVFRegType(const std::vector<ExprPtr>& args, const std::vector<std:
     return std::make_shared<RegType>(RegKind::VecReg, VfDeduceDataDtype(args, kwargs));
 }
 
+// reduce_sum: the SUM reduction widens b16 integer sources into a 32-bit
+// accumulator. AscendC ReduceSum only accepts (int32_t,int16_t) and
+// (uint32_t,uint16_t) for b16 integer sources (there is no (int16_t,int16_t)
+// overload), so the dst element type is b32 even though the src is b16. FP16,
+// FP32 and b64 sources keep their own width.
+TypePtr DeduceVFReduceSumType(const std::vector<ExprPtr>& args,
+                              const std::vector<std::pair<std::string, std::any>>& kwargs)
+{
+    DataType dtype = VfDeduceDataDtype(args, kwargs);
+    if (dtype == DataType::INT16) {
+        dtype = DataType::INT32;
+    } else if (dtype == DataType::UINT16) {
+        dtype = DataType::UINT32;
+    }
+    return std::make_shared<RegType>(RegKind::VecReg, dtype);
+}
+
 // Unified ops: the dst register kind follows the first source (MaskReg src →
 // MaskReg dst).
 TypePtr DeduceVFRegLikeType(const std::vector<ExprPtr>& args,
@@ -445,7 +462,7 @@ REGISTER_OP(VF_REDUCE_SUM)
     .add_argument("mask", "Mask register")
     .set_attr<bool>("datablock")
     .set_attr<int>("merge_mode")
-    .f_deduce_type(DeduceVFRegType);
+    .f_deduce_type(DeduceVFReduceSumType);
 
 REGISTER_OP(VF_REDUCE_MAX)
     .set_op_category("VFOp")

@@ -2416,29 +2416,31 @@ TEST(BackendCCEVFOpsTest, StoreAlignAddrRegRejectsNonMaskArg2)
 }
 
 // ============================================================================
-// ReduceSum: INT16/UINT16 32-bit accumulator cast, INT64/UINT64 rejection
+// ReduceSum: INT16/UINT16 32-bit accumulator, INT64/UINT64 lowering
 // ============================================================================
 
-TEST(BackendCCEVFOpsTest, ReduceSumInt16EmitsInt32AccumulatorCast)
+TEST(BackendCCEVFOpsTest, ReduceSumInt16UsesInt32Accumulator)
 {
     CapturingCCECodegen codegen(ir::SectionKind::Vector);
-    auto i16_dst = MakeRegVar("i16_dst", ir::DataType::INT16);
     auto i16_src = MakeRegVar("i16_src", ir::DataType::INT16);
     auto mask = MakeMaskVar("mask", ir::DataType::UINT32);
 
-    // INT16 src: vcadd requires 32-bit accumulator, dst cast to RegTensor<int32_t>&
-    ExpectInvoke(codegen, VF_REDUCE_SUM, {"vcadd(", "RegTensor<int32_t>&"}, {i16_src, mask}, {}, "i16_dst");
+    // vcadd has no (int16,int16) form: the dst is a b32 accumulator, so the IR
+    // declares it as int32 (DeduceVFReduceSumType) and no cast is emitted.
+    auto emitted = Invoke(codegen, VF_REDUCE_SUM, {i16_src, mask}, {}, "sum_dst", ScalarType(ir::DataType::INT32));
+    ExpectContains(emitted, {"RtWrap<int32_t> sum_dst;", "vcadd(sum_dst, i16_src"});
+    EXPECT_EQ(emitted.find("RegTensor<int32_t>&"), std::string::npos) << "unexpected dst cast: " << emitted;
 }
 
-TEST(BackendCCEVFOpsTest, ReduceSumUint16EmitsUint32AccumulatorCast)
+TEST(BackendCCEVFOpsTest, ReduceSumUint16UsesUint32Accumulator)
 {
     CapturingCCECodegen codegen(ir::SectionKind::Vector);
-    auto u16_dst = MakeRegVar("u16_dst", ir::DataType::UINT16);
     auto u16_src = MakeRegVar("u16_src", ir::DataType::UINT16);
     auto mask = MakeMaskVar("mask", ir::DataType::UINT32);
 
-    // UINT16 src: dst cast to RegTensor<uint32_t>&
-    ExpectInvoke(codegen, VF_REDUCE_SUM, {"vcadd(", "RegTensor<uint32_t>&"}, {u16_src, mask}, {}, "u16_dst");
+    auto emitted = Invoke(codegen, VF_REDUCE_SUM, {u16_src, mask}, {}, "sum_dst", ScalarType(ir::DataType::UINT32));
+    ExpectContains(emitted, {"RtWrap<uint32_t> sum_dst;", "vcadd(sum_dst, u16_src"});
+    EXPECT_EQ(emitted.find("RegTensor<uint32_t>&"), std::string::npos) << "unexpected dst cast: " << emitted;
 }
 
 TEST(BackendCCEVFOpsTest, ReduceSumInt32NoCast)
@@ -2466,18 +2468,18 @@ TEST(BackendCCEVFOpsTest, ReduceSumFp32NoCast)
     EXPECT_EQ(emitted.find("RegTensor<"), std::string::npos) << "FP32 should not need cast: " << emitted;
 }
 
-TEST(BackendCCEVFOpsTest, ReduceSumDatablockInt16NoCast)
+TEST(BackendCCEVFOpsTest, ReduceSumDatablockInt16UsesInt32Accumulator)
 {
     CapturingCCECodegen codegen(ir::SectionKind::Vector);
-    auto i16_dst = MakeRegVar("i16_dst", ir::DataType::INT16);
     auto i16_src = MakeRegVar("i16_src", ir::DataType::INT16);
     auto mask = MakeMaskVar("mask", ir::DataType::UINT32);
 
-    // Datablock mode uses vcgadd which supports INT16 same-type, no cast needed
-    auto emitted = Invoke(codegen, VF_REDUCE_SUM, {i16_src, mask}, {{"datablock", true}}, "i16_dst");
-    ExpectContains(emitted, {"vcgadd("});
-    EXPECT_EQ(emitted.find("RegTensor<int32_t>&"), std::string::npos)
-        << "Datablock INT16 should not need cast: " << emitted;
+    // Datablock SUM widens too: vcgadd supports the (int32,int16) pair, and the
+    // documented datablock contract is a 32-bit accumulator.
+    auto emitted = Invoke(codegen, VF_REDUCE_SUM, {i16_src, mask}, {{"datablock", true}}, "sum_dst",
+                          ScalarType(ir::DataType::INT32));
+    ExpectContains(emitted, {"RtWrap<int32_t> sum_dst;", "vcgadd(sum_dst, i16_src"});
+    EXPECT_EQ(emitted.find("RegTensor<int32_t>&"), std::string::npos) << "unexpected dst cast: " << emitted;
 }
 
 TEST(BackendCCEVFOpsTest, ReduceSumAcceptsInt64)
