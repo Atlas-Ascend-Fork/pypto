@@ -4360,7 +4360,7 @@ static std::string EmitVFShift(const ir::CallPtr& op, codegen::CodegenBase& code
         std::string hiDst = p + "_hid_";
         EmitRtWrapDecl(codegen, ir::DataType::UINT32, loDst);
         EmitRtWrapDecl(codegen, ir::DataType::UINT32, hiDst);
-        // A6 (dav-9201) vshls/vshrs only accept an UNSIGNED shift amount and
+        // 9201 (dav-9201) vshls/vshrs only accept an UNSIGNED shift amount and
         // never reverse direction, so the previous "shift by (32 - N)" trick
         // silently passed a negative amount for N > 32 and zeroed the borrow,
         // yielding 0xFFFFFFFF00000000 instead of -1 for negative int64 inputs.
@@ -4370,10 +4370,24 @@ static std::string EmitVFShift(const ir::CallPtr& op, codegen::CodegenBase& code
         auto constShift = std::dynamic_pointer_cast<const ir::ConstInt>(op->args_[2]);
         if (constShift != nullptr) {
             // Compile-time constant shift: emit only the half selected by
-            // norm = N & 63, with non-negative scalar shift amounts (A6 rejects
+            // norm = N & 63, with non-negative scalar shift amounts (9201 rejects
             // negative amounts). Avoids the runtime broadcast/compare/vsel path.
-            const int64_t norm = constShift->value_ & 63;
-            if (opName == VF_SHIFT_LEFT) {
+            // Shift amounts >= the 64-bit width saturate: left shift and
+            // unsigned right shift yield 0, signed right shift replicates the
+            // sign bit. Masking with 63 alone would wrap 64 back to a shift by 0.
+            const int64_t rawShift = constShift->value_;
+            const int64_t norm = rawShift & 63;
+            if (rawShift >= 64) {
+                if (opName == VF_SHIFT_LEFT || srcDt != DataType::INT64) {
+                    codegen.Emit("vdup(" + loDst + ", 0, " + allM + ", MODE_ZEROING);");
+                    codegen.Emit("vdup(" + hiDst + ", 0, " + allM + ", MODE_ZEROING);");
+                } else {
+                    codegen.Emit("vshrs((RegTensor<int32_t>&)" + loDst + ", (RegTensor<int32_t>&)" + hiS +
+                                 ", (int16_t)31, " + allM + ", MODE_ZEROING);");
+                    codegen.Emit("vshrs((RegTensor<int32_t>&)" + hiDst + ", (RegTensor<int32_t>&)" + hiS +
+                                 ", (int16_t)31, " + allM + ", MODE_ZEROING);");
+                }
+            } else if (opName == VF_SHIFT_LEFT) {
                 if (norm < 32) {
                     // loDst = lo << norm; hiDst = (hi << norm) | (lo >> (32-norm))
                     std::string carry = p + "_carry_";
@@ -4495,6 +4509,28 @@ static std::string EmitVFShift(const ir::CallPtr& op, codegen::CodegenBase& code
             }
             codegen.Emit("vsel(" + sI + loDst + ", " + sI + lo0 + ", " + sI + lo1 + ", " + lt32 + ");");
             codegen.Emit("vsel(" + sI + hiDst + ", " + sI + hi0 + ", " + sI + hi1 + ", " + lt32 + ");");
+            // Runtime counts >= 64 must saturate like the constant path: left
+            // shift and unsigned right shift yield 0, signed right shift fills
+            // the sign bit. Override the wrapped (count & 63) result.
+            std::string bias64 = p + "_bias64_", lt64 = p + "_lt64_";
+            std::string satLo = p + "_satlo_", satHi = p + "_sathi_";
+            EmitRtWrapDecl(codegen, ir::DataType::INT32, bias64);
+            EmitRtWrapDecl(codegen, ir::DataType::INT32, satLo);
+            EmitRtWrapDecl(codegen, ir::DataType::INT32, satHi);
+            codegen.Emit("MaskReg " + lt64 + ";");
+            codegen.Emit("vbr(" + sI + bias64 + ", (int32_t)64);");
+            codegen.Emit("vcmp_lt(" + lt64 + ", " + sI + cnt + ", " + sI + bias64 + ", " + allM + ");");
+            if (opName == VF_SHIFT_LEFT || srcDt != DataType::INT64) {
+                codegen.Emit("vdup(" + satLo + ", 0, " + allM + ", MODE_ZEROING);");
+                codegen.Emit("vdup(" + satHi + ", 0, " + allM + ", MODE_ZEROING);");
+            } else {
+                codegen.Emit("vshrs((RegTensor<int32_t>&)" + satLo + ", (RegTensor<int32_t>&)" + hiS +
+                             ", (int16_t)31, " + allM + ", MODE_ZEROING);");
+                codegen.Emit("vshrs((RegTensor<int32_t>&)" + satHi + ", (RegTensor<int32_t>&)" + hiS +
+                             ", (int16_t)31, " + allM + ", MODE_ZEROING);");
+            }
+            codegen.Emit("vsel(" + sI + loDst + ", " + sI + loDst + ", " + sI + satLo + ", " + lt64 + ");");
+            codegen.Emit("vsel(" + sI + hiDst + ", " + sI + hiDst + ", " + sI + satHi + ", " + lt64 + ");");
         }
         EmitB64Interleave(codegen, dst, loDst, hiDst, p + "_ilv");
         EmitB64Zeroing(codegen, dst, dst, mask, p + "_zero");
@@ -4732,7 +4768,7 @@ static std::string EmitVFExpSub(const ir::CallPtr& op, codegen::CodegenBase& cod
     PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
                       IsNoneOrUnknown(op->args_[3]->GetType()) || ir::IsMaskReg(op->args_[3]->GetType()))
         << op->name_ << " argument 4 must be a mask_reg";
-    // 9201 also supports same-width FP16 output; A5 retains FP32 output only.
+    // 9201 also supports same-width FP16 output; 3510 retains FP32 output only.
     DataType srcDt = GetExprDtype(op->args_[1]);
     PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, srcDt == DataType::FP32 || srcDt == DataType::FP16)
         << "vf.exp_sub only supports FP32/FP16 src, got " << DTypeStr(srcDt);

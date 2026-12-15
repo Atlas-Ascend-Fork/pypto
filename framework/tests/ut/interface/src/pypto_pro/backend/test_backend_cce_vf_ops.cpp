@@ -1687,6 +1687,38 @@ TEST(BackendCCEVFOpsTest, EmitsB64ArithmeticShiftAndArangeSequences)
                  {"vshrs(dstu64_shift__lod_, dstu64_shift_s_hi_, (int16_t)(31)", "vdup(dstu64_shift__hid_, 0",
                   "vintlv((RegTensor<uint32_t>&)dstu64"},
                  {srcu64, Int(63), mask64}, zeroing, "dstu64");
+    // Shift left 64/65 (INT64): amount >= width saturates to 0 in both halves.
+    ExpectInvoke(codegen, VF_SHIFT_LEFT,
+                 {"vdup(dst64_shift__lod_, 0", "vdup(dst64_shift__hid_, 0", "vintlv((RegTensor<uint32_t>&)dst64"},
+                 {src64a, Int(64), mask64}, zeroing, "dst64");
+    ExpectInvoke(codegen, VF_SHIFT_LEFT,
+                 {"vdup(dst64_shift__lod_, 0", "vdup(dst64_shift__hid_, 0", "vintlv((RegTensor<uint32_t>&)dst64"},
+                 {src64a, Int(65), mask64}, zeroing, "dst64");
+    // Shift left 64/65 (UINT64): amount >= width saturates to 0 in both halves.
+    ExpectInvoke(codegen, VF_SHIFT_LEFT,
+                 {"vdup(dstu64_shift__lod_, 0", "vdup(dstu64_shift__hid_, 0", "vintlv((RegTensor<uint32_t>&)dstu64"},
+                 {srcu64, Int(64), mask64}, zeroing, "dstu64");
+    ExpectInvoke(codegen, VF_SHIFT_LEFT,
+                 {"vdup(dstu64_shift__lod_, 0", "vdup(dstu64_shift__hid_, 0", "vintlv((RegTensor<uint32_t>&)dstu64"},
+                 {srcu64, Int(65), mask64}, zeroing, "dstu64");
+    // Shift right 64/65 (INT64): amount >= width saturates to the sign bit.
+    ExpectInvoke(codegen, VF_SHIFT_RIGHT,
+                 {"vshrs((RegTensor<int32_t>&)dst64_shift__lod_, (RegTensor<int32_t>&)dst64_shift_s_hi_, (int16_t)31",
+                  "vshrs((RegTensor<int32_t>&)dst64_shift__hid_, (RegTensor<int32_t>&)dst64_shift_s_hi_, (int16_t)31",
+                  "vintlv((RegTensor<uint32_t>&)dst64"},
+                 {src64a, Int(64), mask64}, zeroing, "dst64");
+    ExpectInvoke(codegen, VF_SHIFT_RIGHT,
+                 {"vshrs((RegTensor<int32_t>&)dst64_shift__lod_, (RegTensor<int32_t>&)dst64_shift_s_hi_, (int16_t)31",
+                  "vshrs((RegTensor<int32_t>&)dst64_shift__hid_, (RegTensor<int32_t>&)dst64_shift_s_hi_, (int16_t)31",
+                  "vintlv((RegTensor<uint32_t>&)dst64"},
+                 {src64a, Int(65), mask64}, zeroing, "dst64");
+    // Shift right 64/65 (UINT64): amount >= width saturates to 0 in both halves.
+    ExpectInvoke(codegen, VF_SHIFT_RIGHT,
+                 {"vdup(dstu64_shift__lod_, 0", "vdup(dstu64_shift__hid_, 0", "vintlv((RegTensor<uint32_t>&)dstu64"},
+                 {srcu64, Int(64), mask64}, zeroing, "dstu64");
+    ExpectInvoke(codegen, VF_SHIFT_RIGHT,
+                 {"vdup(dstu64_shift__lod_, 0", "vdup(dstu64_shift__hid_, 0", "vintlv((RegTensor<uint32_t>&)dstu64"},
+                 {srcu64, Int(65), mask64}, zeroing, "dstu64");
 
     // Cast: FP32->INT64 cross-width uses the 7-arg vcvt (ROUND, RS, PART, MODE).
     ExpectInvoke(codegen, VF_ASTYPE, {"vcvt(i64, fp32, mask64, ROUND_R, RS_DISABLE, PART_EVEN, MODE_ZEROING);"},
@@ -3261,20 +3293,36 @@ TEST(BackendCCEVFOpsTest, EmitsInt64ShiftRuntimeScalarAndWideConstLeft)
                  {src64, Int(63), mask64}, zeroing, "dst64");
 
     // Runtime scalar amount, right shift: INT64 arithmetic and UINT64 logical
-    // both go through broadcast + vand/vsub/vcmp_lt + dual vsel.
+    // both go through broadcast + vand/vsub/vcmp_lt + dual vsel. The count
+    // saturation (count >= 64) must emit its own mask and override vsel.
     ExpectInvoke(codegen, VF_SHIFT_RIGHT,
                  {"vdintlv(", "vbr(", "vand(", "vsub(", "vcmp_lt(", "vshr((RegTensor<int32_t>&)", "vsel(",
+                  "vcmp_lt(dst64_shift__lt64_, (RegTensor<int32_t>&)dst64_shift__cnt_,",
+                  "vshrs((RegTensor<int32_t>&)dst64_shift__satlo_, (RegTensor<int32_t>&)dst64_shift_s_hi_,",
+                  "vshrs((RegTensor<int32_t>&)dst64_shift__sathi_, (RegTensor<int32_t>&)dst64_shift_s_hi_,",
+                  "vsel((RegTensor<int32_t>&)dst64_shift__lod_, (RegTensor<int32_t>&)dst64_shift__lod_,",
                   "vintlv((RegTensor<uint32_t>&)dst64"},
                  {src64, shift_amt, mask64}, zeroing, "dst64");
-    ExpectInvoke(
-        codegen, VF_SHIFT_RIGHT,
-        {"vbr(", "vand(", "vsub(", "vcmp_lt(", "vshl(", "vor(", "vsel(", "vintlv((RegTensor<uint32_t>&)dstu64"},
-        {srcu64, shift_amt, mask64}, zeroing, "dstu64");
+    ExpectInvoke(codegen, VF_SHIFT_RIGHT,
+                 {"vbr(", "vand(", "vsub(", "vcmp_lt(", "vshl(", "vor(", "vsel(",
+                  "vcmp_lt(dstu64_shift__lt64_, (RegTensor<int32_t>&)dstu64_shift__cnt_,",
+                  "vdup(dstu64_shift__satlo_, 0", "vdup(dstu64_shift__sathi_, 0",
+                  "vsel((RegTensor<int32_t>&)dstu64_shift__lod_, (RegTensor<int32_t>&)dstu64_shift__lod_,",
+                  "vintlv((RegTensor<uint32_t>&)dstu64"},
+                 {srcu64, shift_amt, mask64}, zeroing, "dstu64");
     // Runtime scalar amount, left shift: INT64 and UINT64 share the bit path.
     ExpectInvoke(codegen, VF_SHIFT_LEFT,
-                 {"vbr(", "vshl(", "vshr(", "vcmp_lt(", "vsel(", "vintlv((RegTensor<uint32_t>&)dst64"},
+                 {"vbr(", "vshl(", "vshr(", "vcmp_lt(", "vsel(",
+                  "vcmp_lt(dst64_shift__lt64_, (RegTensor<int32_t>&)dst64_shift__cnt_,", "vdup(dst64_shift__satlo_, 0",
+                  "vdup(dst64_shift__sathi_, 0",
+                  "vsel((RegTensor<int32_t>&)dst64_shift__lod_, (RegTensor<int32_t>&)dst64_shift__lod_,",
+                  "vintlv((RegTensor<uint32_t>&)dst64"},
                  {src64, shift_amt, mask64}, zeroing, "dst64");
-    ExpectInvoke(codegen, VF_SHIFT_LEFT, {"vbr(", "vshl(", "vsel(", "vintlv((RegTensor<uint32_t>&)dstu64"},
+    ExpectInvoke(codegen, VF_SHIFT_LEFT,
+                 {"vbr(", "vshl(", "vsel(", "vcmp_lt(dstu64_shift__lt64_, (RegTensor<int32_t>&)dstu64_shift__cnt_,",
+                  "vdup(dstu64_shift__satlo_, 0", "vdup(dstu64_shift__sathi_, 0",
+                  "vsel((RegTensor<int32_t>&)dstu64_shift__lod_, (RegTensor<int32_t>&)dstu64_shift__lod_,",
+                  "vintlv((RegTensor<uint32_t>&)dstu64"},
                  {srcu64, shift_amt, mask64}, zeroing, "dstu64");
 }
 

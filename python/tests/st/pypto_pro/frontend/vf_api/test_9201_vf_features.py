@@ -208,7 +208,7 @@ def test_a6_merging_alternating_mask_preserves_dst(device):
 def _shift_kernel(width):
     dtype, unsigned_dtype = (pl.DT_INT32, pl.DT_UINT32) if width == 32 else (pl.DT_INT64, pl.DT_UINT64)
     lanes = 2048 // width
-    rows = 6 if width == 32 else 5
+    rows = 6
 
     @pl.vector_function
     def body(src, dst, count):
@@ -236,6 +236,8 @@ def _shift_kernel(width):
             const_right = vf.shift_right(value, 31, all_p)
             vf.store_align(dst, vf.bit_cast(const_left, dtype=pl.DT_INT32), output_p, [3, 0])
             vf.store_align(dst, vf.bit_cast(const_right, dtype=pl.DT_INT32), output_p, [4, 0])
+            unsigned_left = vf.shift_left(unsigned_value, count, all_p)
+            vf.store_align(dst, vf.bit_cast(unsigned_left, dtype=pl.DT_INT32), output_p, [5, 0])
 
     @pl.jit(auto_mutex=True, name=f"shift_b{width}")
     def kernel(x: pl.Tensor[[2, lanes], dtype], y: pl.Tensor[[rows, 64], pl.DT_INT32], count: pl.DT_INT32):
@@ -259,7 +261,7 @@ def _signed_word(value, width):
 
 def test_a6_vf_shift_runtime_counts(device):
     for width, torch_dtype, scalar_counts in (
-        (32, torch.int32, (0, 1, 31)), (64, torch.int64, (0, 31, 32, 33, 63))
+        (32, torch.int32, (0, 1, 31)), (64, torch.int64, (0, 31, 32, 33, 63, 64, 65))
     ):
         lanes = 2048 // width
         sign_bit = 1 << (width - 1)
@@ -282,7 +284,8 @@ def test_a6_vf_shift_runtime_counts(device):
                 ])
             else:
                 expected.extend([[_signed_word(word << 33, width) for word in unsigned],
-                                 [word >> 31 for word in signed]])
+                                 [word >> 31 for word in signed],
+                                 [_signed_word(word << count, width) for word in unsigned]])
             golden = torch.tensor(expected, dtype=torch_dtype).view(torch.int32)
             out = torch.full(golden.shape, -77, dtype=torch.int32, device=device)
             _shift_kernel(width)[None, 1](source, out, count)
