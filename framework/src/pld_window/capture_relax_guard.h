@@ -20,10 +20,17 @@
 #ifndef PYPTO_COMM_CAPTURE_RELAX_GUARD_H
 #define PYPTO_COMM_CAPTURE_RELAX_GUARD_H
 
+// Must stay outside any namespace: acl/acl.h pulls in <stddef.h>, and including
+// it inside pypto::pld would declare pypto::pld::size_t instead of ::size_t,
+// breaking every later standard header in the same translation unit.
+#ifdef BUILD_WITH_CANN
 #include "acl/acl.h"
+#endif // BUILD_WITH_CANN
 
 namespace pypto {
 namespace pld {
+
+#ifdef BUILD_WITH_CANN
 
 // Window build/release may run under ACL graph capture. GLOBAL mode rejects the
 // synchronous device calls these paths need; switch this thread to RELAXED for the
@@ -54,6 +61,18 @@ private:
     aclmdlRICaptureMode previous_{ACL_MODEL_RI_CAPTURE_MODE_GLOBAL};
     bool active_{false};
 };
+
+#else // !BUILD_WITH_CANN
+// No-op stub: without CANN SDK there is no ACL capture mode to relax.
+class [[maybe_unused]] CaptureModeRelaxGuard {
+public:
+    CaptureModeRelaxGuard() = default;
+    ~CaptureModeRelaxGuard() = default;
+    CaptureModeRelaxGuard(const CaptureModeRelaxGuard&) = delete;
+    CaptureModeRelaxGuard& operator=(const CaptureModeRelaxGuard&) = delete;
+};
+
+#endif // BUILD_WITH_CANN
 
 } // namespace pld
 } // namespace pypto

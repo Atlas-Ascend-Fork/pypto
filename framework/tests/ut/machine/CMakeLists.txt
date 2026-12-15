@@ -14,9 +14,13 @@ file(GLOB_RECURSE _Sources src/*.cpp)
 list(APPEND _Sources ${PTO_FWK_SRC_ROOT}/framework/src/machine/device/dynamic/aicore_prof.cpp)
 list(APPEND _Sources ${PTO_FWK_SRC_ROOT}/framework/src/machine/device/distributed/shmem_wait_until.cpp)
 list(APPEND _Sources ${PTO_FWK_SRC_ROOT}/framework/src/machine/device/machine_interface/pypto_aicpu_interface.cpp)
+list(APPEND _Sources ${PTO_FWK_SRC_ROOT}/framework/src/pld_window/pld_window.cpp)
+list(APPEND _Sources ${PTO_FWK_SRC_ROOT}/framework/src/pld_window/pld_window_manager.cpp)
+list(APPEND _Sources ${PTO_FWK_SRC_ROOT}/framework/src/pld_window/pld_backend.cpp)
 set(_Include
         ${CMAKE_CURRENT_SOURCE_DIR}/include
         ${PTO_FWK_SRC_ROOT}/python/pypto_pro/include
+        ${PTO_FWK_SRC_ROOT}/framework/src/pld_window
 )
 
 PTO_Fwk_UTest_AddCaseLib(

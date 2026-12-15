@@ -20,16 +20,16 @@
  * pld helper expects identical region tables and jetty tables from JIT and AOT.
  */
 
-#include "pld_window_internal.h"
-#include "capture_relax_guard.h"
-#include "pld_log.h"
-#include "pld_window_host.h"
-
+// Standard headers must come before the project headers below: pld_log.h pulls in
+// CANN's dlog_pub.h, which leaves <features.h> in a state that breaks later
+// libstdc++/glibc includes (size_t / locale_t undeclared).
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdarg>
 #include <cstddef>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <limits>
 #include <memory>
@@ -40,8 +40,12 @@
 #include <utility>
 #include <vector>
 
-#include <dlfcn.h>
+#include "pld_window_internal.h"
+#include "capture_relax_guard.h"
+#include "pld_log.h"
+#include "pld_window_host.h"
 
+#ifdef BUILD_WITH_CANN
 #include "acl/acl.h"
 #include "hccl/hccl_channel.h"
 #include "hccl/hccl_comm.h"
@@ -50,7 +54,9 @@
 #include "hccl/hccl_types.h"
 #include "hcomm_channel.h"
 #include "hcomm_res.h"
+#endif // BUILD_WITH_CANN
 
+// 纯 POD 定义，无 CANN 依赖，BUILD_WITH_CANN=OFF 时也能编译
 #include "tilefwk/distribute_context.h"
 
 // The AOT path writes the descriptor with pypto::dist types, so the layout the
@@ -78,12 +84,20 @@ constexpr int32_t kCpuTimeoutSecs = 300; // channel-connect deadline
 constexpr int32_t kChannelReady = 0;
 constexpr int32_t kChannelConnecting = 1;
 constexpr int32_t kChannelPollIntervalMs = 2;
-constexpr int32_t kTriangleRankCount = 3; // last three ranks form a triangle when nrank is odd
+constexpr int32_t kAcquirePollIntervalMs = 100;     // UB_MEM acquire retry interval
+constexpr int32_t kDefaultConnectTimeoutSecs = 120; // HCCL_CONNECT_TIMEOUT default
+constexpr int32_t kTriangleRankCount = 3;           // last three ranks form a triangle when nrank is odd
 constexpr int32_t kSharedQueueEnabled = 1;
 constexpr uint32_t kOneChannel = 1;
-constexpr uint8_t kRankBarrierToken = 1;
 constexpr size_t kFailMessageBytes = 1024;
 constexpr int64_t kMinRegionBytes = PYPTO_COMM_REGION_ALIGN; // engine write granularity
+
+#ifdef BUILD_WITH_CANN
+// ===========================================================================
+// All real CANN-dependent implementations live under this guard. Without the
+// CANN SDK the translation unit still compiles and uses the stub implementation
+// at the file tail.
+// ===========================================================================
 
 [[noreturn]] void Fail(const char* file, int line, const char* fmt, ...)
 {
@@ -102,11 +116,30 @@ constexpr int64_t kMinRegionBytes = PYPTO_COMM_REGION_ALIGN; // engine write gra
         }                                          \
     } while (0)
 
+// ---- PldWindow implementation (real CANN path) ----
+
 bool IsSameEndpoint(const EndpointDesc& lhs, const EndpointDesc& rhs)
 {
     return lhs.protocol == rhs.protocol && lhs.commAddr.type == rhs.commAddr.type &&
            std::memcmp(lhs.commAddr.raws, rhs.commAddr.raws, sizeof(lhs.commAddr.raws)) == 0 &&
            lhs.loc.locType == rhs.loc.locType && std::memcmp(lhs.loc.raws, rhs.loc.raws, sizeof(lhs.loc.raws)) == 0;
+}
+
+// HCCL_CONNECT_TIMEOUT = seconds; unset / invalid => kDefaultConnectTimeoutSecs.
+int32_t ResolveConnectTimeoutSecs()
+{
+    const char* env = std::getenv("HCCL_CONNECT_TIMEOUT");
+    if (env == nullptr || env[0] == '\0') {
+        return kDefaultConnectTimeoutSecs;
+    }
+    char* end = nullptr;
+    const long value = std::strtol(env, &end, 10);
+    if (end == env || *end != '\0' || value <= 0 || value > std::numeric_limits<int32_t>::max()) {
+        pypto::pld::LogWarn("ignore invalid HCCL_CONNECT_TIMEOUT=%s; fall back to %d s", env,
+                            kDefaultConnectTimeoutSecs);
+        return kDefaultConnectTimeoutSecs;
+    }
+    return static_cast<int32_t>(value);
 }
 
 // The vendor returns a library-managed list that repeated calls on the same comm may
@@ -244,64 +277,6 @@ std::vector<ChannelPlan> PlanMultiIssuerChannels(int32_t rank, int32_t nrank, in
     }
 
     return plans;
-}
-
-using AllGatherFn = HcclResult (*)(void*, void*, uint64_t, HcclDataType, HcclComm, aclrtStream);
-
-// HcclAllGather lives in libhccl.so, which is a CANN platform library. Resolve it
-// lazily so the operator package itself does not need a link-time dependency on a
-// specific hccl packaging layout (CANN 9.2 splits the collective entry points).
-AllGatherFn ResolveAllGather()
-{
-    static AllGatherFn fn = []() -> AllGatherFn {
-        void* sym = dlsym(RTLD_DEFAULT, "HcclAllGather");
-        if (sym == nullptr) {
-            void* lib = dlopen("libhccl.so", RTLD_NOW | RTLD_GLOBAL);
-            if (lib != nullptr) {
-                sym = dlsym(lib, "HcclAllGather");
-            }
-        }
-        return reinterpret_cast<AllGatherFn>(sym);
-    }();
-    return fn;
-}
-
-std::vector<uint8_t> AllGatherLocal(const void* local, uint64_t count, size_t elemBytes, HcclDataType type,
-                                    int32_t nrank, HcclComm comm, aclrtStream stream)
-{
-    const auto allGather = ResolveAllGather();
-    PLD_CHECK(allGather != nullptr, "HcclAllGather is unavailable (libhccl.so not loaded)");
-    PLD_CHECK(elemBytes > 0 && count > 0 && nrank > 0, "invalid allgather element/count/rank arguments");
-    PLD_CHECK(count <= std::numeric_limits<size_t>::max() / elemBytes, "allgather payload size overflow");
-    const auto numBytes = elemBytes * static_cast<size_t>(count);
-    PLD_CHECK(static_cast<size_t>(nrank) + 1 <= std::numeric_limits<size_t>::max() / numBytes,
-              "allgather total size overflow");
-    const auto totalBytes = numBytes * (static_cast<size_t>(nrank) + 1);
-
-    void* devBuf = nullptr;
-    PLD_CHECK(aclrtMalloc(&devBuf, totalBytes, ACL_MEM_MALLOC_HUGE_FIRST) == ACL_SUCCESS,
-              "alloc allgather buffer of %zu bytes failed", totalBytes);
-    // Free on every exit path: PLD_CHECK below throws on failure.
-    const std::unique_ptr<void, decltype(&aclrtFree)> devBufGuard(devBuf, &aclrtFree);
-    auto* sendSlot = static_cast<uint8_t*>(devBuf) + numBytes * static_cast<size_t>(nrank);
-    PLD_CHECK(aclrtMemcpy(sendSlot, numBytes, local, numBytes, ACL_MEMCPY_HOST_TO_DEVICE) == ACL_SUCCESS,
-              "copy allgather payload failed");
-    auto ret = allGather(sendSlot, devBuf, count, type, comm, stream);
-    PLD_CHECK(ret == HCCL_SUCCESS, "HcclAllGather failed, ret %d", ret);
-    PLD_CHECK(aclrtSynchronizeStream(stream) == ACL_SUCCESS, "sync ranks failed");
-    std::vector<uint8_t> out(numBytes * static_cast<size_t>(nrank));
-    PLD_CHECK(aclrtMemcpy(out.data(), out.size(), devBuf, out.size(), ACL_MEMCPY_DEVICE_TO_HOST) == ACL_SUCCESS,
-              "gather allgather result failed");
-    return out;
-}
-
-// Host-side rank alignment before the window channel setup. This is not the
-// device-side pld.barrier; it only makes sure every rank has entered Connect
-// before the collective channel acquisition.
-void SynchronizeRanks(int32_t nrank, HcclComm comm, aclrtStream stream)
-{
-    uint8_t local = kRankBarrierToken;
-    (void)AllGatherLocal(&local, 1, sizeof(local), HCCL_DATA_TYPE_INT8, nrank, comm, stream);
 }
 
 std::vector<uint32_t> GetNetLayers(HcclComm comm)
@@ -460,6 +435,8 @@ PldWindow::PldWindow(int32_t rank, int32_t nrank, std::string hcclGroupName, std
         barrierBuf_ = nullptr;
         throw;
     }
+    pypto::pld::LogDebug("create name=%s rank=%d/%d layer=%d barrier=%p",
+                         (name_.empty() ? hcclGroupName_ : name_).c_str(), rank_, nrank_, netLayer_, barrierBuf_);
 }
 
 PldWindow::~PldWindow()
@@ -543,6 +520,9 @@ void PldWindow::AddRegion(int64_t tensorPtr, int64_t size, const std::string& re
     reg.size = size;
     reg.protocol = protocol;
     regions_.push_back(std::move(reg));
+    pypto::pld::LogDebug("region add name=%s rank=%d id=%zu ptr=%#llx size=%lld protocol=%d", regionName.c_str(), rank_,
+                         regions_.size() - 1, static_cast<unsigned long long>(tensorPtr), static_cast<long long>(size),
+                         protocol);
 }
 
 void PldWindow::ResolveAndValidateComm()
@@ -564,6 +544,8 @@ void PldWindow::ResolveAndValidateComm()
               "rank %d/%d does not match HCCL comm %s (%u/%u)", rank_, nrank_, hcclGroupName_.c_str(), commRank,
               commRankSize);
     netLayer_ = static_cast<int32_t>(SelectNetLayer(comm_, netLayer_));
+    pypto::pld::LogDebug("comm resolved group=%s rank=%d/%d layer=%d", hcclGroupName_.c_str(), rank_, nrank_,
+                         netLayer_);
 }
 
 void PldWindow::InitLocalRegionBases()
@@ -622,39 +604,29 @@ void PldWindow::Connect()
 {
     CaptureModeRelaxGuard captureGuard;
     PLD_CHECK(state_ == State::Created, "connect() called on an already-connected or closed window");
+    pypto::pld::LogInfo("connect begin name=%s rank=%d/%d regions=%zu layer=%d",
+                        (name_.empty() ? hcclGroupName_ : name_).c_str(), rank_, nrank_, regions_.size(), netLayer_);
 
     ResolveAndValidateComm();
     InitLocalRegionBases();
     RegisterAllRegionsOnComm();
     ApplyAdoptedPeers();
 
-    // Window setup is context-agnostic: aclnn GetWorkspaceSize has no stream, and the
-    // caller's current stream is unrelated to the all-rank handshake. Own a temporary
-    // stream for the rank barrier and destroy it before returning.
-    aclrtStream connectStream = nullptr;
-    PLD_CHECK(aclrtCreateStream(&connectStream) == ACL_SUCCESS, "create connect stream failed");
     // Mirror the JIT path: a window without a URMA-plane region never resolves a channel on
     // device, so its jetty setup is skipped rather than consuming channel/notify quota.
     const bool hasUrmaRegion = HasUrmaRegion();
     try {
-        SynchronizeRanks(nrank_, comm_, connectStream);
         AcquireUlbmemChannels();
         if (hasUrmaRegion) {
             AcquireJettyChannels();
             WaitChannelsReady(channelHandles_);
         }
         WriteDeviceWindow();
-        PLD_CHECK(aclrtSynchronizeStream(connectStream) == ACL_SUCCESS, "sync connect stream failed");
     } catch (...) {
-        (void)aclrtDestroyStream(connectStream);
         // Every Acquire* step may have created channels/endpoints before failing; release
         // them so a retry of Connect() starts from a clean state instead of leaking.
         ReleaseConnection();
         throw;
-    }
-    if (aclrtDestroyStream(connectStream) != ACL_SUCCESS) {
-        ReleaseConnection();
-        PLD_CHECK(false, "destroy connect stream failed");
     }
     state_ = State::Connected;
     LogConnected();
@@ -704,9 +676,60 @@ void PldWindow::AcquireUlbmemChannels()
     }
     auto descs = BuildPeerDescs(comm_, static_cast<uint32_t>(netLayer_), rank_, nrank_, COMM_PROTOCOL_UB_MEM, handles);
     std::vector<ChannelHandle> channels(descs.size(), 0);
-    const auto ret = HcclChannelAcquire(comm_, COMM_ENGINE_AIV, descs.data(), static_cast<uint32_t>(descs.size()),
-                                        channels.data());
+    const auto acquireStart = std::chrono::steady_clock::now();
+    const int32_t timeoutSecs = ResolveConnectTimeoutSecs();
+    pypto::pld::LogDebug("acquire UB_MEM begin name=%s rank=%d peers=%zu mem_handles=%zu timeout=%d s",
+                         (name_.empty() ? hcclGroupName_ : name_).c_str(), rank_, descs.size(), handles.size(),
+                         timeoutSecs);
+    // Ranks may enter Connect hundreds of milliseconds apart (pool setup, process start), and
+    // the channel handshake reports E_PARA until every peer is in it. The rendezvous cannot be
+    // done with a classic HCCL op here: HcclAllGather would collide with the AICPU-expansion
+    // context torch already registered on this comm, and torch's NPUQueue turns that into a
+    // CAN_EXIT that kills its task-queue thread. Retry the acquire instead of failing the window.
+    HcclResult ret = HCCL_SUCCESS;
+    auto discardFailedChannels = [this, &channels, &descs, &ret]() {
+        // A failed acquire may still write partial handles. Compact only those handles for
+        // teardown, then restore the zeroed output slots before the next attempt.
+        const auto nonZeroEnd = std::remove(channels.begin(), channels.end(), ChannelHandle{0});
+        const auto count = static_cast<uint32_t>(std::distance(channels.begin(), nonZeroEnd));
+        if (count == 0) {
+            return;
+        }
+        pypto::pld::LogDebug("acquire UB_MEM partial cleanup name=%s rank=%d channels=%u acquire_ret=%d",
+                             (name_.empty() ? hcclGroupName_ : name_).c_str(), rank_, count, static_cast<int32_t>(ret));
+        const auto destroyRet = HcommChannelDestroy(channels.data(), count);
+        PLD_CHECK(destroyRet == HCCL_SUCCESS, "HcommChannelDestroy(UB_MEM partial) failed, ret %d", destroyRet);
+        channels.assign(descs.size(), 0);
+    };
+    const auto deadline = acquireStart + std::chrono::seconds(timeoutSecs);
+    int32_t attempt = 0;
+    for (;;) {
+        discardFailedChannels();
+        ret = HcclChannelAcquire(comm_, COMM_ENGINE_AIV, descs.data(), static_cast<uint32_t>(descs.size()),
+                                 channels.data());
+        if (ret == HCCL_SUCCESS) {
+            break;
+        }
+        if (ret != HCCL_E_PARA || std::chrono::steady_clock::now() >= deadline) {
+            break;
+        }
+        if (attempt % 20 == 0) {
+            pypto::pld::LogWarn("HcclChannelAcquire(UB_MEM) ret %d, retrying (attempt %d)", static_cast<int32_t>(ret),
+                                attempt + 1);
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(kAcquirePollIntervalMs));
+        ++attempt;
+    }
+    if (ret != HCCL_SUCCESS) {
+        discardFailedChannels();
+    }
     PLD_CHECK(ret == HCCL_SUCCESS, "HcclChannelAcquire(UB_MEM) failed, ret %d", ret);
+    const auto elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() -
+                                                                                 acquireStart)
+                               .count();
+    pypto::pld::LogInfo("acquire UB_MEM ready name=%s rank=%d channels=%zu attempts=%d elapsed_ms=%lld",
+                        (name_.empty() ? hcclGroupName_ : name_).c_str(), rank_, channels.size(), attempt + 1,
+                        static_cast<long long>(elapsedMs));
 
     ubmemChannels_ = std::move(channels); // retained for teardown in Close()
     for (size_t i = 0; i < ubmemChannels_.size(); ++i) {
@@ -770,6 +793,9 @@ void PldWindow::AcquireSharedQueueChannels(const std::vector<HcclChannelDesc>& u
     ret = HcclChannelConfigDestroy(config);
     config = nullptr; // destroy consumes the config; do not let the guard destroy it again
     PLD_CHECK(ret == HCCL_SUCCESS, "HcclChannelConfigDestroy failed, ret %d", ret);
+    pypto::pld::LogDebug("shared queue channels ready name=%s rank=%d mode=%s channels=%d jetties=%d",
+                         windowName.c_str(), rank_, multiIssuer_ ? "multi-issuer" : "per-endpoint", numChannels,
+                         numJetties_);
 }
 
 void PldWindow::AcquireJettyChannels()
@@ -858,6 +884,9 @@ void PldWindow::WriteDeviceWindow()
     UploadRegionTable(&window);
     UploadJettyTable(&window);
     UploadWindowDescriptor(window);
+    pypto::pld::LogDebug("device window ready name=%s rank=%d desc=%p region_table=%p jetty_table=%p regions=%zu",
+                         (name_.empty() ? hcclGroupName_ : name_).c_str(), rank_, windowDevPtr_, regionTableDevPtr_,
+                         jettyTableDevPtr_, regions_.size());
 }
 
 void PldWindow::ReleaseConnection()
@@ -866,6 +895,9 @@ void PldWindow::ReleaseConnection()
     // Close() and a direct teardown still need one of their own.
     CaptureModeRelaxGuard captureGuard;
     const auto windowName = name_.empty() ? hcclGroupName_ : name_;
+    pypto::pld::LogDebug("release name=%s rank=%d desc=%p region_table=%p jetty_table=%p channels=%zu ubmem=%zu",
+                         windowName.c_str(), rank_, windowDevPtr_, regionTableDevPtr_, jettyTableDevPtr_,
+                         channelHandles_.size(), ubmemChannels_.size());
     if (windowDevPtr_ != nullptr) {
         (void)aclrtFree(windowDevPtr_);
         windowDevPtr_ = nullptr;
@@ -1051,3 +1083,103 @@ PYPTO_COMM_HIDDEN void PyptoCommWindowDestroy(void* handle)
 }
 
 } // extern "C"
+
+#else // !BUILD_WITH_CANN
+// ===========================================================================
+// Mock internal C ABI: BUILD_WITH_CANN=OFF. The manager layer must still link
+// these symbols so unit tests can exercise Registry + window lifecycle end to
+// end. Each function returns a plausible success value that keeps the manager
+// code path alive; only real CANN device calls (inside PldWindow::Open) do
+// anything useful and they are compiled out in this branch.
+// ===========================================================================
+
+} // anonymous namespace
+} // namespace pypto::pld
+
+// Counter for generating unique pseudo-handles in stub builds. Placed at
+// global scope so the extern "C" block below sees it (anonymous namespace
+// symbols are invisible across namespace boundaries).
+static std::atomic<int64_t> gMockWindowCounter{0};
+
+extern "C" {
+
+PYPTO_COMM_HIDDEN void* PyptoCommWindowCreate(int32_t rank, int32_t nrank, const char* hcclGroupName, const char* name,
+                                              int32_t layer)
+{
+    (void)rank;
+    (void)nrank;
+    (void)hcclGroupName;
+    (void)name;
+    (void)layer;
+    // Return a non-null pseudo-handle so the manager can proceed with its
+    // Register / Connect flow. The manager never dereferences this pointer.
+    return reinterpret_cast<void*>(gMockWindowCounter.fetch_add(1) + 1);
+}
+
+PYPTO_COMM_HIDDEN int32_t PyptoCommWindowSetJetties(void* handle, int32_t jetties)
+{
+    (void)handle;
+    (void)jetties;
+    return 0; // success
+}
+
+PYPTO_COMM_HIDDEN int32_t PyptoCommWindowRegister(void* handle, int64_t tensorPtr, int64_t size, int32_t protocol)
+{
+    (void)handle;
+    (void)tensorPtr;
+    (void)size;
+    (void)protocol;
+    return 0; // success — manager validates sizes on its own
+}
+
+PYPTO_COMM_HIDDEN int32_t PyptoCommWindowConnect(void* handle)
+{
+    (void)handle;
+    return 0; // success — manager never inspects channel results in stub mode
+}
+
+PYPTO_COMM_HIDDEN int64_t PyptoCommWindowDataPtr(void* handle)
+{
+    (void)handle;
+    // The manager only stores this; consumers dereference it only on real builds.
+    return 0;
+}
+
+PYPTO_COMM_HIDDEN int32_t PyptoCommWindowGetJettyInfo(void* handle, int32_t* jettyMode, int32_t* numJetties)
+{
+    (void)handle;
+    if (jettyMode != nullptr) {
+        *jettyMode = PYPTO_COMM_JETTY_MODE_PER_PEER;
+    }
+    if (numJetties != nullptr) {
+        *numJetties = 1;
+    }
+    return 0; // success
+}
+
+PYPTO_COMM_HIDDEN int32_t PyptoCommWindowAdoptPayload(void* handle, int64_t ptr, const int64_t* peerBases,
+                                                      void* memHandle)
+{
+    (void)handle;
+    (void)ptr;
+    (void)peerBases;
+    (void)memHandle;
+    return 0; // success
+}
+
+PYPTO_COMM_HIDDEN int32_t PyptoCommWindowExportPayload(void* handle, int64_t ptr, int64_t* peerBases, void** memHandle)
+{
+    (void)handle;
+    (void)ptr;
+    (void)peerBases;
+    if (memHandle != nullptr) {
+        *memHandle = nullptr;
+    }
+    return 0; // success
+}
+
+PYPTO_COMM_HIDDEN void PyptoCommWindowDestroy(void* handle) { (void)handle; }
+
+} // extern "C"
+
+#endif // BUILD_WITH_CANN

@@ -24,11 +24,9 @@
  * the pool and are never freed here. C++ Spec{} uses member defaults.
  */
 
-#include "pld_window_internal.h"
-#include "capture_relax_guard.h"
-#include "pld_log.h"
-#include "pld_window_host.h"
-
+// Standard headers must come before the project headers below: pld_log.h pulls in
+// CANN's dlog_pub.h, which leaves <features.h> in a state that breaks later
+// libstdc++/glibc includes (size_t / locale_t undeclared).
 #include <algorithm>
 #include <cctype>
 #include <cstdarg>
@@ -43,7 +41,11 @@
 #include <unordered_map>
 #include <vector>
 
-#include "acl/acl.h"
+#include "pld_backend.h"
+#include "pld_window_internal.h"
+#include "capture_relax_guard.h"
+#include "pld_log.h"
+#include "pld_window_host.h"
 
 namespace pypto {
 namespace pld {
@@ -73,7 +75,7 @@ void MixHash(size_t& seed, size_t value)
 
 void ClearError() { lastError[0] = '\0'; }
 
-void SetErrorQuiet(const char* fmt, ...)
+void __attribute__((format(printf, 1, 2))) SetErrorQuiet(const char* fmt, ...)
 {
     va_list args;
     va_start(args, fmt);
@@ -81,7 +83,7 @@ void SetErrorQuiet(const char* fmt, ...)
     va_end(args);
 }
 
-void SetError(const char* fmt, ...)
+void __attribute__((format(printf, 1, 2))) SetError(const char* fmt, ...)
 {
     va_list args;
     va_start(args, fmt);
@@ -230,8 +232,8 @@ bool ResolveDevice(int32_t requested, int32_t* device)
         return true;
     }
     int32_t current = -1;
-    if (aclrtGetDevice(&current) != ACL_SUCCESS || current < 0) {
-        SetError("aclrtGetDevice failed");
+    if (PldBackendGetDevice(&current) != PLD_BACKEND_OK || current < 0) {
+        SetError("backendGetDevice failed");
         return false;
     }
     *device = current;
@@ -411,7 +413,8 @@ struct Registry {
         } else if (!pools.empty()) {
             device = pools.begin()->first.device;
         }
-        if (device >= 0 && aclrtSetDevice(device) != ACL_SUCCESS) {
+        LogDebug("registry teardown begin device=%d windows=%zu pools=%zu", device, windows.size(), pools.size());
+        if (device >= 0 && PldBackendSetDevice(device) != PLD_BACKEND_OK) {
             windows.clear();
             pools.clear();
             return;
@@ -423,11 +426,12 @@ struct Registry {
         windows.clear();
         for (auto& item : pools) {
             if (item.second.payload != nullptr) {
-                (void)aclrtFree(item.second.payload);
+                (void)PldBackendFree(item.second.payload);
                 item.second.payload = nullptr;
             }
         }
         pools.clear();
+        LogInfo("registry teardown complete device=%d", device);
     }
 
     void DestroyEntryLocked(Entry& entry);
@@ -442,7 +446,7 @@ Registry& GetRegistry()
 void Registry::DestroyEntryLocked(Entry& entry)
 {
     if (entry.ownsSignal && entry.signal != nullptr) {
-        (void)aclrtFree(entry.signal);
+        (void)PldBackendFree(entry.signal);
     }
     entry.signal = nullptr;
     // Domain-pool payload is owned by the registry and freed once in ~Registry.
@@ -488,8 +492,8 @@ int32_t EnsureDomainPool(Registry& registry, const PoolKey& poolKey, uint64_t ne
 
     PayloadPool pool;
     pool.capacityBytes = capacity;
-    if (aclrtMalloc(&pool.payload, capacity, ACL_MEM_MALLOC_HUGE_FIRST) != ACL_SUCCESS) {
-        SetError("aclrtMalloc(domain payload pool) failed bytes=%llu", static_cast<unsigned long long>(capacity));
+    if (PldBackendMalloc(&pool.payload, capacity, 0) != PLD_BACKEND_OK) {
+        SetError("backendMalloc(domain payload pool) failed bytes=%llu", static_cast<unsigned long long>(capacity));
         return PYPTO_COMM_EALLOC;
     }
     auto inserted = registry.pools.emplace(poolKey, pool);
@@ -529,13 +533,12 @@ int32_t AllocateEntrySignal(const Options& options, uint64_t signalBytes, Entry*
         entry->ownsSignal = false;
         return PYPTO_COMM_OK;
     }
-    if (aclrtMalloc(&entry->signal, signalBytes, ACL_MEM_MALLOC_HUGE_FIRST) != ACL_SUCCESS) {
-        SetError("aclrtMalloc(signal) failed bytes=%llu", static_cast<unsigned long long>(signalBytes));
+    if (PldBackendMalloc(&entry->signal, signalBytes, 0) != PLD_BACKEND_OK) {
+        SetError("backendMalloc(signal) failed bytes=%llu", static_cast<unsigned long long>(signalBytes));
         return PYPTO_COMM_EALLOC;
     }
-    if (aclrtMemset(entry->signal, static_cast<size_t>(signalBytes), 0, static_cast<size_t>(signalBytes)) !=
-        ACL_SUCCESS) {
-        SetError("aclrtMemset(signal) failed");
+    if (PldBackendMemset(entry->signal, signalBytes, 0, signalBytes) != PLD_BACKEND_OK) {
+        SetError("backendMemset(signal) failed");
         return PYPTO_COMM_EALLOC;
     }
     entry->signalWords = signalBytes / sizeof(int64_t);
@@ -626,6 +629,11 @@ int32_t BuildEntry(Registry& registry, const Key& key, const Options& options, c
         return PYPTO_COMM_EINVAL;
     }
     const uint64_t signalBytes = AlignUp(signalWords * sizeof(int64_t), kRegionAlign);
+    LogDebug("window build group=%s rank=%d/%d device=%d layer=%d op=%s payload=%llu signal_bytes=%llu "
+             "external_payload=%d external_signal=%d requested_jetties=%d",
+             key.group.c_str(), key.rank, key.rankSize, key.device, key.layer, key.opName.c_str(),
+             static_cast<unsigned long long>(needPayload), static_cast<unsigned long long>(signalBytes),
+             options.payloadAddr != 0 ? 1 : 0, options.signalAddr != 0 ? 1 : 0, options.jetties);
 
     int32_t status = AllocateEntryPayload(registry, key, options, needPayload, entry);
     if (status != PYPTO_COMM_OK) {
@@ -775,12 +783,14 @@ int32_t CreateNewWindow(pypto::pld::Registry& registry, const pypto::pld::Key& k
         return status;
     }
     auto inserted = registry.windows.emplace(key, entry);
-    pypto::pld::LogInfo("window ready group=%s rank=%d/%d protocol=%d op=%s pool=%d external_payload=%d "
-                        "jetties=%d payload=%llu signal=%llu",
-                        key.group.c_str(), key.rank, key.rankSize, key.protocol, options.opName.c_str(),
-                        entry.useDomainPool ? 1 : 0, options.payloadAddr != 0 ? 1 : 0, options.jetties,
-                        static_cast<unsigned long long>(entry.payloadBytes),
-                        static_cast<unsigned long long>(entry.signalWords));
+    pypto::pld::LogInfo(
+        "window ready group=%s rank=%d/%d device=%d layer=%d protocol=%d op=%s pool=%d "
+        "external_payload=%d external_signal=%d jetty_mode=%d jetties=%d desc=%#llx payload=%llu "
+        "signal=%llu",
+        key.group.c_str(), key.rank, key.rankSize, key.device, key.layer, key.protocol, options.opName.c_str(),
+        entry.useDomainPool ? 1 : 0, options.payloadAddr != 0 ? 1 : 0, options.signalAddr != 0 ? 1 : 0, entry.jettyMode,
+        entry.numJetties, static_cast<unsigned long long>(entry.descAddr),
+        static_cast<unsigned long long>(entry.payloadBytes), static_cast<unsigned long long>(entry.signalWords));
     pypto::pld::FillResources(inserted.first->second, out);
     pypto::pld::ClearError();
     return PYPTO_COMM_OK;
@@ -853,6 +863,8 @@ PYPTO_COMM_API int32_t PyptoCommWindowQueryByOp(const char* group, const char* o
         pypto::pld::LogDebug("query_by_op miss group=%s op=%s", group, sanitized.c_str());
         return PYPTO_COMM_ENOTREADY;
     }
+    pypto::pld::LogDebug("query_by_op hit group=%s op=%s desc=%#llx", group, sanitized.c_str(),
+                         static_cast<unsigned long long>(matched->descAddr));
     pypto::pld::FillResources(*matched, out);
     pypto::pld::ClearError();
     return PYPTO_COMM_OK;
