@@ -1,0 +1,5 @@
+function kernel incast(bool %c) outcast() #entry(true) #type(InCore) {
+    int64_t %out = while %c iter { int64_t %acc = 0; } {
+        break 7;
+    }
+}

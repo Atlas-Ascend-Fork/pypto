@@ -1,0 +1,9 @@
+void kernel(int32_t x) {
+    float f;
+    PYPTO_ASSIGN(f, 1.5f);
+    bool b;
+    PYPTO_ASSIGN(b, true);
+    PYPTO_ALIAS(s, "x");
+    int32_t z;
+    PYPTO_ASSIGN(z, PYPTO_SCALAR_ADD(foo(x), 1));
+}

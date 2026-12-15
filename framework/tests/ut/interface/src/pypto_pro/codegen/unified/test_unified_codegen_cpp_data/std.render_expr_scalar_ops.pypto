@@ -1,0 +1,33 @@
+function kernel incast(int32_t %i, int32_t %j, float %f, float %g, bool %b) outcast() #entry(true) #type(InCore) {
+    int32_t %r_add = (%i add %j);
+    int32_t %r_sub = (%i sub %j);
+    int32_t %r_mul = (%i mul %j);
+    float %r_fdiv = (%f fdiv %g);
+    int32_t %r_div = (%i div %j);
+    int32_t %r_mod = (%i mod %j);
+    int32_t %r_ceildiv = (%i ceildiv %j);
+    int32_t %r_min = (%i min %j);
+    int32_t %r_max = (%i max %j);
+    float %r_pow = (%f pow %g);
+    bool %r_eq = (%i eq %j);
+    bool %r_ne = (%i ne %j);
+    bool %r_lt = (%i lt %j);
+    bool %r_le = (%i le %j);
+    bool %r_gt = (%i gt %j);
+    bool %r_ge = (%i ge %j);
+    bool %r_land = (%b land %b);
+    bool %r_lor = (%b lor %b);
+    bool %r_lxor = (%b lxor %b);
+    int32_t %r_and = (%i and %j);
+    int32_t %r_or = (%i or %j);
+    int32_t %r_xor = (%i xor %j);
+    int32_t %r_shl = (%i shl %j);
+    int32_t %r_shr = (%i shr %j);
+    int32_t %r_abs = (abs %i);
+    int32_t %r_neg = (neg %i);
+    bool %r_not = (not %b);
+    int32_t %r_inv = (inv %i);
+    float %r_cast = (cast float %i);
+    float %r_ceil = (ceil %f);
+    float %r_floor = (floor %f);
+}

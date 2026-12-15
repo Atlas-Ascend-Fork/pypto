@@ -1,0 +1,6 @@
+program #entry(kernel) {
+    function kernel incast(tile<64 x 64, float, tile_view<(32 add 1) x (16 add 1)>, hw_info<>> %t, reg<vec_reg,float> %r) outcast() #entry(true) #type(InCore) {
+        simd.call(%t, %r, callee=vf);
+    }
+    function vf incast(tile<64 x 64, float, tile_view<(32 add 1) x (16 add 1)>, hw_info<>> %t, reg<vec_reg,float> %r) outcast() #entry(true) #type(SimdVF) {}
+}

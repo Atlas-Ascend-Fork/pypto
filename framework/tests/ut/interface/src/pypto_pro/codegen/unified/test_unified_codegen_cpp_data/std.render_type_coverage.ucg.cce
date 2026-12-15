@@ -1,0 +1,2 @@
+void kernel(__gm__ float* tensor, __gm__ float* ptr, __gm__ uint8_t* window, Tile<TileType::Vec, float, 64, 64, BLayout::RowMajor, -1, -1, SLayout::NoneBox, 512> tile, SyncedTile<Tile<TileType::Vec, float, 64, 64, BLayout::RowMajor, -1, -1, SLayout::NoneBox, 512>, 0> mutex, std::tuple<int32_t, float> tuple, int32_t array[4], S struct, RtWrap<float> vec, vector_s4x2 vec4, vector_u4x2 vecu4, MaskReg pred, AddrReg addr, UnalignReg unalign, pypto::simt::ThreadBlock tb, pypto::simt::ThreadBlockTile tbt, pypto::simt::CoalescedGroup cg, pypto::simt::GridGroup gg) {
+}

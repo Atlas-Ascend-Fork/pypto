@@ -1,0 +1,1 @@
+function kernel incast(tile<64, float, tile_view<-1>, hw_info<>> %t) outcast() #entry(true) #type(InCore) {}

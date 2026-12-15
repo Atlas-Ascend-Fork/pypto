@@ -165,6 +165,18 @@ std::vector<uint8_t> ReadFile(const std::string& path, bool* isSuccess)
     return binary;
 }
 
+std::string LoadTextFile(const std::string& path)
+{
+    bool isSuccess = false;
+    const auto data = ReadFile(path, &isSuccess);
+    if (!isSuccess) {
+        return {};
+    }
+    return std::string(data.begin(), data.end());
+}
+
+void SaveTextFile(const std::string& path, const std::string& content) { SaveFile(path, content); }
+
 void Rename(const char* oldPath, const char* newPath)
 {
     if (rename(oldPath, newPath) != 0) {

@@ -1,0 +1,8 @@
+__simt_vf__ __launch_bounds__(256) inline void simt_Uvf(float* x, __ubuf__ float* t, uint32_t t__valid_row, uint32_t t__valid_col, float s) {
+    uint32_t idx;
+    PYPTO_OP_SIMT_THREAD_IDX(idx, 0);
+    float a;
+    PYPTO_OP_SIMT_EXP(a, s);
+    float b;
+    PYPTO_OP_SIMT_FMA(b, a, s, a);
+}

@@ -1,0 +1,7 @@
+function kernel incast() outcast() #entry(true) #type(InCore) {
+    int64_t %out = for %i inrange 0, 10, 1 iter { int64_t %acc = 0; } {
+        int64_t %next = (%acc add %i);
+        continue %next;
+    }
+    return %out;
+}

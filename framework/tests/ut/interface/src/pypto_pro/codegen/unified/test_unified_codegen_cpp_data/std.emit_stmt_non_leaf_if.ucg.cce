@@ -1,0 +1,4 @@
+void kernel(int32_t c) {
+    if (PYPTO_SCALAR_EQ(c, 0)) {
+    }
+}

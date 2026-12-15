@@ -1,0 +1,4 @@
+function simd_vf incast(tile<64 x 64, float, tile_view<-1 x -1>, hw_info<>> %t, reg<vec_reg,float> %r, reg<pred_reg,uint32_t> %mask) outcast() #entry(true) #type(SimdVF) {
+    reg<vec_reg,float> %a = vf.exp(%r, %mask);
+    reg<vec_reg,float> %b = vf.add(%a, %a, %mask);
+}

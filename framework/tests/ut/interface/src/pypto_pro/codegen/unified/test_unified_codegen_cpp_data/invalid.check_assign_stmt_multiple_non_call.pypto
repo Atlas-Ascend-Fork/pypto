@@ -1,0 +1,3 @@
+function kernel incast(int32_t %x, int32_t %y) outcast() #entry(true) #type(InCore) {
+    int32_t %a, int32_t %b = (%x add %y);
+}

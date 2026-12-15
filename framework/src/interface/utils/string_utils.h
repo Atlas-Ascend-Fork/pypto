@@ -17,6 +17,7 @@
 
 #include <cstddef>
 #include <cstring>
+#include <sstream>
 #include <string>
 #include <vector>
 #include "securec.h"
@@ -53,6 +54,14 @@ public:
             return;
         }
         str = str.substr(startPos, endPos - startPos + 1);
+    }
+
+    static std::string TrimTrailing(std::string content)
+    {
+        while (!content.empty() && (content.back() == '\n' || content.back() == '\r' || content.back() == ' ')) {
+            content.pop_back();
+        }
+        return content;
     }
 
     static std::vector<std::string> Split(const std::string& str, const std::string& pattern)
@@ -148,6 +157,18 @@ public:
             ASSERT(err == 0) << "errCode: " << err;
             offset += copyLen;
         }
+    }
+
+    static std::string Join(const std::vector<std::string>& values, const std::string& delimiter)
+    {
+        std::ostringstream out;
+        for (size_t i = 0; i < values.size(); ++i) {
+            if (i != 0) {
+                out << delimiter;
+            }
+            out << values[i];
+        }
+        return out.str();
     }
 
     template <typename T>

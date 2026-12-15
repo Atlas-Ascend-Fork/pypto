@@ -1,0 +1,3 @@
+function kernel incast() outcast() #entry(true) #type(InCore) {
+    block.foo(shape=[2, 3], name="x", flag=true);
+}

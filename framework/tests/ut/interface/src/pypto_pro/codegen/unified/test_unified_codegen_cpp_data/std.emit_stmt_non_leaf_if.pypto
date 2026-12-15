@@ -1,0 +1,3 @@
+function kernel incast(int32_t %c) outcast() #entry(true) #type(InCore) {
+    if (%c eq 0) then {} else {}
+}

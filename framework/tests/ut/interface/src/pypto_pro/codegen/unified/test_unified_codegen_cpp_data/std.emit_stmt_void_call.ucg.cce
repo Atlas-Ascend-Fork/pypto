@@ -1,0 +1,3 @@
+void kernel() {
+    PYPTO_OP_SYSTEM_BAR_ALL();
+}

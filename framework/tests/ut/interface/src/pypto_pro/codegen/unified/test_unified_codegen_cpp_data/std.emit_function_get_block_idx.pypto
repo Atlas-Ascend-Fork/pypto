@@ -1,0 +1,3 @@
+function kernel incast() outcast() #entry(true) #type(InCore) {
+    int64_t %idx = get_block_idx();
+}

@@ -1,0 +1,4 @@
+void kernel() {
+    int64_t idx;
+    PYPTO_OP_GET_BLOCK_IDX(idx);
+}

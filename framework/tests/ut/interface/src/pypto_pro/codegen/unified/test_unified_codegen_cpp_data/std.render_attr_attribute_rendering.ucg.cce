@@ -1,0 +1,3 @@
+void kernel() {
+    PYPTO_BUILTIN_BLOCK_FOO(true, "x", {2, 3});
+}

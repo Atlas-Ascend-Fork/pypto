@@ -1,0 +1,8 @@
+program #entry(foo) {
+    function foo incast(int32_t %x) outcast(int32_t) #entry(true) #type(InCore) {
+        return %x;
+    }
+    function kernel incast(int32_t %x) outcast() #entry(true) #type(InCore) {
+        int32_t %v = foo(%x);
+    }
+}

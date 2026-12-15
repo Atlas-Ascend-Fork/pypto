@@ -1,0 +1,4 @@
+program #entry(bar) {
+    function bar incast() outcast() #entry(true) #type(InCore) {}
+    function foo incast() outcast() #entry(true) #type(InCore) {}
+}

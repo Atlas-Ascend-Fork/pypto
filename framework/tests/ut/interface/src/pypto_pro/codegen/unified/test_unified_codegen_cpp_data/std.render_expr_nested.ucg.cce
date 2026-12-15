@@ -1,0 +1,4 @@
+void kernel(int32_t a, int32_t b, int32_t c) {
+    int32_t z;
+    PYPTO_ASSIGN(z, PYPTO_SCALAR_ADD(PYPTO_SCALAR_MUL(a, b), c));
+}

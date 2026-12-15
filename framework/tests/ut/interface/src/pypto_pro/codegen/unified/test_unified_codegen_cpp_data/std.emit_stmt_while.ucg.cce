@@ -1,0 +1,9 @@
+void kernel(bool c) {
+    int64_t acc;
+    acc = 0;
+    int64_t out;
+    while (c) {
+        out = 7;
+        break;
+    }
+}

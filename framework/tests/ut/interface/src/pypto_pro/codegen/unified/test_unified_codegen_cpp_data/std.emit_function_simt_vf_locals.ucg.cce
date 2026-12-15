@@ -1,0 +1,22 @@
+__simt_vf__ __launch_bounds__(256) inline void simt_Uvf(bool cond, __ubuf__ float* t, uint32_t t__valid_row, uint32_t t__valid_col, float* tensor, __ubuf__ float* mutex, uint32_t mutex__valid_row, uint32_t mutex__valid_col, int32_t array[4]) {
+    __ubuf__ float* rt;
+    uint32_t rt__valid_row;
+    uint32_t rt__valid_col;
+    float* rtensor;
+    __ubuf__ float* rmutex;
+    uint32_t rmutex__valid_row;
+    uint32_t rmutex__valid_col;
+    int32_t rarray[4];
+    if (cond) {
+        PYPTO_BUILTIN_COVERAGE_OP(t, t__valid_row, t__valid_col);
+        rt = t;
+        rtensor = tensor;
+        rmutex = mutex;
+        rarray = array;
+    } else {
+        rt = t;
+        rtensor = tensor;
+        rmutex = mutex;
+        rarray = array;
+    }
+}

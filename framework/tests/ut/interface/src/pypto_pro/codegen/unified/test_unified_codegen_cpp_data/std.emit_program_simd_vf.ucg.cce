@@ -1,0 +1,10 @@
+#include <pypto_vf_support.h>
+
+__simd_vf__ inline void vf(__ubuf__ float* t, uint32_t t__valid_row, uint32_t t__valid_col, RtWrap<float>& r);
+
+void kernel(Tile<TileType::Vec, float, 64, 64, BLayout::RowMajor, -1, -1, SLayout::NoneBox, 512> t, RtWrap<float> r) {
+    PYPTO_CALL(vf, (__ubuf__ float*)t.data(), t.GetValidRow(), t.GetValidCol(), r);
+}
+
+__simd_vf__ inline void vf(__ubuf__ float* t, uint32_t t__valid_row, uint32_t t__valid_col, RtWrap<float>& r) {
+}

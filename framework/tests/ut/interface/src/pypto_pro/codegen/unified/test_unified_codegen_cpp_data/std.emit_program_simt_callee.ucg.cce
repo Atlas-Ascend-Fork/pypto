@@ -1,0 +1,11 @@
+__aicore__ inline int32_t foo(int32_t x);
+__aicore__ inline void kernel_impl(int32_t x);
+
+__aicore__ inline int32_t foo(int32_t x) {
+    PYPTO_RETURN(x);
+}
+
+__aicore__ inline void kernel_impl(int32_t x) {
+    int32_t v;
+    PYPTO_CALL(foo, v, x);
+}

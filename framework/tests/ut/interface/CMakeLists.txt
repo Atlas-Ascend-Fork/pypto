@@ -13,6 +13,8 @@ set(_Target ${PTO_Fwk_UTestNamePrefix}_interface)
 file(GLOB_RECURSE _Sources
         src/*.cpp
 )
+# Golden codegen outputs are data, not test translation units.
+list(FILTER _Sources EXCLUDE REGEX "pypto_pro/codegen/unified/test_unified_codegen_cpp_data/")
 if (NOT ENABLE_TORCH_VERIFIER)
     list(FILTER _Sources EXCLUDE REGEX "interpreter/")
 endif ()
@@ -27,11 +29,13 @@ PTO_Fwk_UTest_AddCaseLib(
         SOURCES ${_Sources}
         PRIVATE_INCLUDE_DIRECTORIES ${PTO_FWK_SRC_ROOT}/framework/include/pypto_pro
                                     ${PTO_FWK_SRC_ROOT}/python/pypto_pro/include
+                                    ${CMAKE_CURRENT_SOURCE_DIR}/src
         LINK_LIBRARIES ${LinkLibraries}
 )
 
 target_compile_definitions(${_Target} PRIVATE
         IO_TEXT_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/src/ir/test_io_text_dump_data"
+        UCG_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/src/pypto_pro/codegen/unified"
 )
 
 set_source_files_properties(src/pypto_pro/backend/test_backend_cce_ops.cpp PROPERTIES

@@ -1,0 +1,4 @@
+function kernel incast() outcast() #entry(true) #type(InCore) {
+    tuple<int64_t, int64_t> %tt = tuple(1, 2);
+    int64_t %v = getitem(%tt, 0);
+}

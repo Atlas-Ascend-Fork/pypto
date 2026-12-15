@@ -1,0 +1,5 @@
+function kernel incast(bool %c) outcast() #entry(true) #type(InCore) {
+    int32_t %y = if %c then {
+        yield 1;
+    } else {}
+}

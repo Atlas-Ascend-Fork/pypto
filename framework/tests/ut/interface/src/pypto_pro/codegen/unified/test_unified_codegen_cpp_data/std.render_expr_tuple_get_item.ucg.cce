@@ -1,0 +1,5 @@
+void kernel() {
+    PYPTO_ALIAS(tt, PYPTO_MAKE_TUPLE(1, 2));
+    int64_t v;
+    PYPTO_ASSIGN(v, PYPTO_GET_ITEM(tt, 0));
+}

@@ -1,0 +1,13 @@
+void kernel() {
+    int64_t acc;
+    acc = 0;
+    for (int64_t i = 0; i < 10; i += 1) {
+        int64_t next;
+        PYPTO_ASSIGN(next, PYPTO_SCALAR_ADD(acc, i));
+        acc = next;
+        continue;
+    }
+    int64_t out;
+    out = acc;
+    PYPTO_RETURN(out);
+}

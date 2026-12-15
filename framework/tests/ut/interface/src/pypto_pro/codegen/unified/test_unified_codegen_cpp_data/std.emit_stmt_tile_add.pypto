@@ -1,0 +1,3 @@
+function kernel incast(tile<64 x 64, float, tile_view<-1 x -1>, hw_info<>> %dst, tile<64 x 64, float, tile_view<-1 x -1>, hw_info<>> %lhs, tile<64 x 64, float, tile_view<-1 x -1>, hw_info<>> %rhs) outcast() #entry(true) #type(InCore) {
+    block.add(%dst, %lhs, %rhs);
+}

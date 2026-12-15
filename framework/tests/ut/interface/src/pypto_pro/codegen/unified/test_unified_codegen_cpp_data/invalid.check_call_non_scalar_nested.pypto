@@ -1,0 +1,3 @@
+function kernel incast(tile<64 x 64, float, tile_view<-1 x -1>, hw_info<>> %t) outcast() #entry(true) #type(InCore) {
+    int32_t %r = consume(block.add(%t, %t, %t));
+}

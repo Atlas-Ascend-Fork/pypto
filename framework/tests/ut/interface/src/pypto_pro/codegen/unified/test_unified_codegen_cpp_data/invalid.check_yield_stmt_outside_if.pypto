@@ -1,0 +1,3 @@
+function kernel incast() outcast() #entry(true) #type(InCore) {
+    yield 1;
+}

@@ -1,0 +1,3 @@
+function simd_vf incast(bool %c) outcast() #entry(true) #type(SimdVF) {
+    tile<64 x 64, float, tile_view<-1 x -1>, hw_info<>> %t = if %c then {} else {}
+}

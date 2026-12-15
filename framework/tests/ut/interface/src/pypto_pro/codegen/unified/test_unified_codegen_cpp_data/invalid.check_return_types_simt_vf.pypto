@@ -1,0 +1,1 @@
+function simt_vf incast() outcast(int32_t) #entry(true) #type(SimtVF) {}

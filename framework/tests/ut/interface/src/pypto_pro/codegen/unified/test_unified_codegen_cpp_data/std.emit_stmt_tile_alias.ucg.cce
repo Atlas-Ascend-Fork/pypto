@@ -1,0 +1,3 @@
+void kernel(Tile<TileType::Vec, float, 64, 64, BLayout::RowMajor, -1, -1, SLayout::NoneBox, 512> src) {
+    PYPTO_ALIAS(alias, src);
+}

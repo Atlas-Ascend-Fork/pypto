@@ -1,0 +1,5 @@
+function simt_vf incast(tensor<64 x 64, float, tensor_view<-2, ND, %base>> %x, tile<64 x 64, float, tile_view<-1 x -1>, hw_info<>> %t, float %s) outcast() #entry(true) #type(SimtVF) {
+    uint32_t %idx = simt.thread_idx(axis=0);
+    float %a = simt.exp(%s);
+    float %b = simt.fma(%a, %s, %a);
+}

@@ -1,0 +1,6 @@
+__simd_vf__ inline void simd_Uvf(__ubuf__ float* t, uint32_t t__valid_row, uint32_t t__valid_col, RtWrap<float>& r, MaskReg& mask) {
+    RtWrap<float> a;
+    PYPTO_OP_VF_EXP(a, r, mask);
+    RtWrap<float> b;
+    PYPTO_OP_VF_ADD(b, a, a, mask);
+}

@@ -1,0 +1,3 @@
+void kernel(Tile<TileType::Vec, float, 64, 64, BLayout::RowMajor, -1, -1, SLayout::NoneBox, 512> dst, Tile<TileType::Vec, float, 64, 64, BLayout::RowMajor, -1, -1, SLayout::NoneBox, 512> lhs, Tile<TileType::Vec, float, 64, 64, BLayout::RowMajor, -1, -1, SLayout::NoneBox, 512> rhs) {
+    PYPTO_OP_BLOCK_ADD(dst, lhs, rhs);
+}

@@ -1,0 +1,6 @@
+function kernel incast(int32_t %x) outcast() #entry(true) #type(InCore) {
+    float %f = 1.5;
+    bool %b = true;
+    array<uint8_t, 2> %s = "x";
+    int32_t %z = (foo(%x) add 1);
+}

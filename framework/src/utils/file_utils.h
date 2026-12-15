@@ -64,6 +64,8 @@ void Rename(const std::string& src, const std::string& dst);
 bool SaveFile(const std::string& path, const uint8_t* data, size_t size);
 void SaveFileSafe(const std::string& path, const uint8_t* data, size_t size);
 std::vector<uint8_t> ReadFile(const std::string& path, bool* isSuccess = nullptr);
+std::string LoadTextFile(const std::string& path);
+void SaveTextFile(const std::string& path, const std::string& content);
 bool CopyFile(const std::string& src, const std::string& dst);
 
 void RemoveOldDirectories(const std::string& path, const std::string& prefix, size_t kept);

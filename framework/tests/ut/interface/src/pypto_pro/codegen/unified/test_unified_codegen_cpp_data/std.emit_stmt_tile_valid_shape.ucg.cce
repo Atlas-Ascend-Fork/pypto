@@ -1,0 +1,6 @@
+void kernel(Tile<TileType::Vec, float, 64, 64, BLayout::RowMajor, -1, -1, SLayout::NoneBox, 512> t) {
+    uint32_t rows;
+    PYPTO_OP_BLOCK_TILE_VALID_SHAPE(rows, t, 0);
+    uint32_t cols;
+    PYPTO_OP_BLOCK_TILE_VALID_SHAPE(cols, t, 1);
+}

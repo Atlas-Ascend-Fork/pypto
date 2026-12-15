@@ -1,0 +1,9 @@
+void kernel(bool c) {
+    int32_t y;
+    if (c) {
+        y = 1;
+    } else {
+        y = 2;
+    }
+    PYPTO_RETURN(y);
+}

@@ -1,0 +1,1 @@
+function foo incast() outcast(int32_t, float) #entry(true) #type(SimtCallee) {}
