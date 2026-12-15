@@ -9,6 +9,7 @@
 >    | 8.5.0 | 0.1.2 |
 >    | 9.0.0 | 0.2.0 |
 >    | 9.2.0 | 0.3.0 |
+>    | 9.3.0 | 1.0.0 |
 >
 > 2. If you are using **CANN 9.1.0 or later**, PyPTO is integrated into the CANN package. You can use PyPTO after the CANN installation is complete and can skip this section.
 > 3. If you want to experience the capabilities of the latest PyPTO master version or develop the PyPTO framework based on the source code, refer to this document to compile and install PyPTO from source.
