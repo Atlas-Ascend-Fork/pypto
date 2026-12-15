@@ -61,6 +61,17 @@ static std::string VFCheckedDistName(int distVal, bool isLoad, const std::string
 // Format a DataType for log messages in the frontend DT_XXX style.
 static std::string DTypeStr(const DataType& dt) { return "DT_" + ir::DTypeToString(dt); }
 
+// Store-side unaligned registers use a sibling CCE variable (<name>__st) so the
+// load and store chains never share an alignment register. Require a plain
+// variable so the suffix always forms a valid identifier.
+static std::string VFStoreUnalignRegName(codegen::CCECodegen& codegen, const ir::ExprPtr& expr,
+                                         const std::string& opName)
+{
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, ir::As<ir::Var>(expr) != nullptr)
+        << opName << " store-side unaligned-register operand must be a variable";
+    return codegen.GetExprAsCode(expr) + "__st";
+}
+
 // True when a source operand is a MaskReg (v* vs p* intrinsic dispatch).
 static bool IsSrcMaskReg(const ir::CallPtr& op, size_t idx = 0)
 {
@@ -6330,7 +6341,7 @@ static std::string EmitVFStoreUnAlign(const ir::CallPtr& op, codegen::CodegenBas
         // The & in the cast is required so pstu advances the cursor, otherwise
         // vstar in store_unalign_post would overwrite pstu's output at the same address.
         std::string tilePtr = codegen.GetOrCreateVFTilePtr(op->args_[0], /*is_post_update=*/true);
-        std::string ureg = codegen.GetExprAsCode(op->args_[2]);
+        std::string ureg = VFStoreUnalignRegName(codegen, op->args_[2], op->name_);
         codegen.Emit("pstu(" + ureg + ", " + vreg + ", (__ubuf__ " + ptrType + " *&)" + tilePtr + ");");
         return "";
     }
@@ -6368,7 +6379,7 @@ static std::string EmitVFStoreUnAlign(const ir::CallPtr& op, codegen::CodegenBas
     std::string baseCType = castDt.ToCTypeString();
     std::string tilePtrVar = codegen.GetOrCreateVFTilePtr(op->args_[0], /*is_post_update=*/true);
     std::string vreg = codegen.GetExprAsCode(op->args_[1]);
-    std::string ureg = codegen.GetExprAsCode(op->args_[2]);
+    std::string ureg = VFStoreUnalignRegName(codegen, op->args_[2], op->name_);
     std::string vregExpr = (castDt == srcDt) ? vreg : ("(RegTensor<" + baseCType + "> &)" + vreg);
     std::string fourthArg = codegen.GetExprAsCode(op->args_[3]);
     std::string ptrCast = "(__ubuf__ " + baseCType + " *&)";
@@ -6433,7 +6444,7 @@ static std::string EmitVFStoreUnAlignPost(const ir::CallPtr& op, codegen::Codege
     }
     std::string baseCType = castDt.ToCTypeString();
     std::string tilePtrVar = codegen.GetOrCreateVFTilePtr(op->args_[0], /*is_post_update=*/true);
-    std::string ureg = codegen.GetExprAsCode(op->args_[1]);
+    std::string ureg = VFStoreUnalignRegName(codegen, op->args_[1], op->name_);
     std::string thirdArg = codegen.GetExprAsCode(op->args_[2]);
     bool postUpdate = op->HasKwarg("post_update") && op->GetKwarg<bool>("post_update");
     std::string ptrCast = "(__ubuf__ " + baseCType + " *&)";
@@ -6511,7 +6522,7 @@ static std::string EmitVFSqueezeStoreUnAlign(const ir::CallPtr& op, codegen::Cod
     std::string baseCType = castDt.ToCTypeString();
     std::string tilePtrVar = codegen.GetOrCreateVFTilePtr(op->args_[0], /*is_post_update=*/true);
     std::string vreg = codegen.GetExprAsCode(op->args_[1]);
-    std::string ureg = codegen.GetExprAsCode(op->args_[2]);
+    std::string ureg = VFStoreUnalignRegName(codegen, op->args_[2], op->name_);
     std::string vregExpr = (castDt == srcDt) ? vreg : ("(RegTensor<" + baseCType + "> &)" + vreg);
     // vstur takes __ubuf__ T* (not *&)
     std::string ptrCast = "(__ubuf__ " + baseCType + " *)";
@@ -6561,7 +6572,7 @@ static std::string EmitVFSqueezeStoreUnAlignPost(const ir::CallPtr& op, codegen:
     }
     std::string baseCType = castDt.ToCTypeString();
     std::string tilePtrVar = codegen.GetOrCreateVFTilePtr(op->args_[0], /*is_post_update=*/true);
-    std::string ureg = codegen.GetExprAsCode(op->args_[1]);
+    std::string ureg = VFStoreUnalignRegName(codegen, op->args_[1], op->name_);
     // vstar takes __ubuf__ T* (not *&)
     std::string ptrCast = "(__ubuf__ " + baseCType + " *)";
     codegen.Emit("vstar(" + ureg + ", " + ptrCast + tilePtrVar + ");");
@@ -6572,7 +6583,12 @@ static std::string EmitVFUnalignRegForStore(const ir::CallPtr& /*op*/, codegen::
 {
     auto& codegen = dynamic_cast<codegen::CCECodegen&>(codegenBase);
     std::string regName = codegen.GetCurrentResultTarget();
-    codegen.Emit("UnalignReg " + regName + ";");
+    // One IR handle maps to two independent CCE unaligned registers: the base
+    // name owns the load-side state (vldas/vldus) and "<name>__st" owns the
+    // store-side state (vstus/vstas). AscendC requires the two chains not to
+    // share an alignment register; sharing faults on 9201 (aivec 331).
+    codegen.Emit("[[maybe_unused]] UnalignReg " + regName + ";");
+    codegen.Emit("[[maybe_unused]] UnalignReg " + regName + "__st;");
     return "";
 }
 
@@ -6591,7 +6607,12 @@ static std::string EmitVFUnalignRegForLoad(const ir::CallPtr& /*op*/, codegen::C
 {
     auto& codegen = dynamic_cast<codegen::CCECodegen&>(codegenBase);
     std::string regName = codegen.GetCurrentResultTarget();
-    codegen.Emit("UnalignReg " + regName + ";");
+    // One IR handle maps to two independent CCE unaligned registers: the base
+    // name owns the load-side state (vldas/vldus) and "<name>__st" owns the
+    // store-side state (vstus/vstas). AscendC requires the two chains not to
+    // share an alignment register; sharing faults on 9201 (aivec 331).
+    codegen.Emit("[[maybe_unused]] UnalignReg " + regName + ";");
+    codegen.Emit("[[maybe_unused]] UnalignReg " + regName + "__st;");
     return "";
 }
 

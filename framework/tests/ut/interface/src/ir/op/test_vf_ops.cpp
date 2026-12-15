@@ -333,5 +333,25 @@ TEST_F(VFOpsTest, UpdateMask_PostUpdate_AcceptsConstantScalar)
     EXPECT_EQ(postScalar->dtype_, DataType::INT32);
 }
 
+TEST_F(VFOpsTest, LoadUnalignInit_ReturnsUnalignReg)
+{
+    auto& reg = OpRegistry::GetInstance();
+    auto call = reg.Create(VF_LOAD_UNALIGN_INIT, {}, Sp());
+    auto rt = As<RegType>(call->GetType());
+    ASSERT_NE(rt, nullptr);
+    EXPECT_EQ(rt->regtype_, RegKind::UnalignReg);
+    EXPECT_EQ(rt->dtype_, DataType::UINT32);
+}
+
+TEST_F(VFOpsTest, UnalignRegForStore_ReturnsUnalignReg)
+{
+    auto& reg = OpRegistry::GetInstance();
+    auto call = reg.Create(VF_UNALIGN_REG_FOR_STORE, {}, Sp());
+    auto rt = As<RegType>(call->GetType());
+    ASSERT_NE(rt, nullptr);
+    EXPECT_EQ(rt->regtype_, RegKind::UnalignReg);
+    EXPECT_EQ(rt->dtype_, DataType::UINT32);
+}
+
 } // namespace ir
 } // namespace pypto

@@ -1735,6 +1735,13 @@ void CCECodegen::EmitVariable(const ir::VarPtr& target, ir::ExprPtr value, bool 
     std::string source = value ? GetExprAsCode(value) : "";
     if (initialize) {
         emitter_.EmitLine(GetGeneratedType(type) + " " + name + (value ? " = " + source : "") + ";");
+        // Phi slots, loop iter args and plain declarations of an unaligned register
+        // must also materialize its store-side sibling, otherwise a later store op
+        // would reference an undeclared <name>__st.
+        if (auto regType = ir::As<ir::RegType>(type);
+            regType != nullptr && regType->regtype_ == ir::RegKind::UnalignReg) {
+            emitter_.EmitLine("[[maybe_unused]] UnalignReg " + name + "__st;");
+        }
     } else {
         emitter_.EmitLine(name + " = " + source + ";");
     }

@@ -1181,11 +1181,13 @@ TEST(BackendCCEVFOpsTest, EmitsGatherAndUnalignedDataMovement)
     ExpectInvoke(codegen, VF_STORE, {"UnalignReg __ureg_st_", "vstus(", "vstas("}, {tile, fp16});
     ExpectInvoke(codegen, VF_STORE, {"UnalignReg __ureg_st_", "vstus(", "vstas("}, {tile64, i64, Int(7)});
 
-    ExpectInvoke(codegen, VF_UNALIGN_REG_FOR_STORE, {"UnalignReg store_ureg;"}, {}, {}, "store_ureg");
-    ExpectInvoke(codegen, VF_LOAD_UNALIGN_INIT, {"UnalignReg load_ureg;"}, {}, {}, "load_ureg");
-    ExpectInvoke(codegen, VF_LOAD_UNALIGN_PRE, {"vldas("}, {ureg, tile});
-    ExpectInvoke(codegen, VF_LOAD_UNALIGN, {"vldus("}, {ureg, tile}, {}, "fp16");
-    ExpectInvoke(codegen, VF_LOAD_UNALIGN, {"vldus(", "4, POST_UPDATE"}, {ureg, tile64, Int(4)}, {}, "i64");
+    ExpectInvoke(codegen, VF_UNALIGN_REG_FOR_STORE, {"UnalignReg store_ureg;", "UnalignReg store_ureg__st;"}, {}, {},
+                 "store_ureg");
+    ExpectInvoke(codegen, VF_LOAD_UNALIGN_INIT, {"UnalignReg load_ureg;", "UnalignReg load_ureg__st;"}, {}, {},
+                 "load_ureg");
+    ExpectInvoke(codegen, VF_LOAD_UNALIGN_PRE, {"vldas(ureg,"}, {ureg, tile});
+    ExpectInvoke(codegen, VF_LOAD_UNALIGN, {"vldus(", ", ureg,"}, {ureg, tile}, {}, "fp16");
+    ExpectInvoke(codegen, VF_LOAD_UNALIGN, {"vldus(", ", ureg,", "4, POST_UPDATE"}, {ureg, tile64, Int(4)}, {}, "i64");
     // b64 load_unalign (AscendC DataCopyUnAlignImpl): b32 vldas, b32 pairs with
     // a doubled stride, or an int64_t reinterpretation for the stride-less form.
     ExpectInvoke(codegen, VF_LOAD_UNALIGN_PRE, {"vldas(", "(__ubuf__ uint32_t *)tile_u64"}, {ureg, tile_u64});
@@ -1194,11 +1196,11 @@ TEST(BackendCCEVFOpsTest, EmitsGatherAndUnalignedDataMovement)
                  {ureg, tile_u64, Int(4)}, {}, "u64", u64->GetType());
     ExpectInvoke(codegen, VF_LOAD_UNALIGN, {"vldus(", "(RegTensor<int64_t>&)", "(__ubuf__ int64_t *)"},
                  {ureg, tile_u64}, {}, "u64", u64->GetType());
-    ExpectInvoke(codegen, VF_SQUEEZE_STORE_UNALIGN, {"vstur("}, {tile8, u8, ureg});
-    ExpectInvoke(codegen, VF_STORE_UNALIGN, {"vstus(", "POST_UPDATE"}, {tile8, u8, ureg, Int(2)},
+    ExpectInvoke(codegen, VF_SQUEEZE_STORE_UNALIGN, {"vstur(", "ureg__st"}, {tile8, u8, ureg});
+    ExpectInvoke(codegen, VF_STORE_UNALIGN, {"vstus(", "POST_UPDATE", "ureg__st"}, {tile8, u8, ureg, Int(2)},
                  {{"post_update", true}});
-    ExpectInvoke(codegen, VF_SQUEEZE_STORE_UNALIGN_POST, {"vstar("}, {tile8, ureg});
-    ExpectInvoke(codegen, VF_STORE_UNALIGN_POST, {"vstas(", "POST_UPDATE"}, {tile8, ureg, Int(2)},
+    ExpectInvoke(codegen, VF_SQUEEZE_STORE_UNALIGN_POST, {"vstar(", "ureg__st"}, {tile8, ureg});
+    ExpectInvoke(codegen, VF_STORE_UNALIGN_POST, {"vstas(", "POST_UPDATE", "ureg__st"}, {tile8, ureg, Int(2)},
                  {{"post_update", true}});
     ExpectInvoke(codegen, VF_CLEAR_SPR, {"sprclr(SPR_AR)"});
 }
@@ -1395,7 +1397,7 @@ TEST(BackendCCEVFOpsTest, EmitsMaskMemoryAndSpecialRegisterOperations)
     ExpectInvoke(codegen, VF_STORE_ALIGN, {"psts(mask0", ", 32, NORM"}, {tile, mask0, Int(32)},
                  {{"dist", EnumValue(ir::StoreDist::NORM)}});
     ExpectInvoke(codegen, VF_STORE_ALIGN, {"pst(mask0"}, {tile, mask0, addr});
-    ExpectInvoke(codegen, VF_STORE_UNALIGN, {"pstu("}, {tile, mask0, ureg});
+    ExpectInvoke(codegen, VF_STORE_UNALIGN, {"pstu(", "ureg__st"}, {tile, mask0, ureg});
     ExpectInvoke(codegen, VF_MASK_GEN_WITH_REG_TENSOR, {"movvp(generated_mask, (RegTensor<uint16_t> &)reg, 4)"}, {reg},
                  {{"offset", 4}}, "generated_mask");
     ExpectInvoke(codegen, VF_GET_MASK_SPR, {"spr_mask16 = movp_b16()"}, {}, {{"width", EnumValue(ir::MaskWidth::B16)}},

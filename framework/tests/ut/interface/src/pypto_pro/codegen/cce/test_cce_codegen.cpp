@@ -2404,5 +2404,27 @@ TEST(CCECodegenTest, EmitsTargetGuardForStandaloneSimdTileFunction)
               std::string::npos);
 }
 
+TEST(CCECodegenTest, DeclaresStoreSiblingForUnalignRegister)
+{
+    auto unalign_type = std::make_shared<const ir::RegType>(ir::RegKind::UnalignReg, ir::DataType::UINT32);
+    auto loop_var = MakeVar("i", std::make_shared<const ir::ScalarType>(ir::DataType::INT64));
+    auto iter_arg = std::make_shared<const ir::IterArg>("acc", unalign_type, MakeConstInt(0), ir::Span::Unknown());
+    auto return_var = MakeVar("acc_out", unalign_type);
+    auto updated = MakeVar("acc_updated", unalign_type);
+    auto update = std::make_shared<const ir::AssignStmt>(std::vector<ir::VarPtr>{updated}, MakeConstInt(7),
+                                                         ir::Span::Unknown());
+    auto loop_body = std::make_shared<const ir::SeqStmts>(
+        std::vector<ir::StmtPtr>{
+            update, std::make_shared<const ir::ContinueStmt>(std::vector<ir::ExprPtr>{updated}, ir::Span::Unknown())},
+        ir::Span::Unknown());
+    auto for_loop = std::make_shared<const ir::ForStmt>(loop_var, MakeConstInt(0), MakeConstInt(2), MakeConstInt(1),
+                                                        std::vector<ir::IterArgPtr>{iter_arg}, loop_body,
+                                                        std::vector<ir::VarPtr>{return_var}, ir::Span::Unknown());
+    CCECodegen codegen(ir::SectionKind::Vector);
+    std::string generated = codegen.GenerateSingle(MakeProgram(for_loop), npu::tile_fwk::NPUArch::DAV_3510);
+    EXPECT_NE(generated.find("UnalignReg acc"), std::string::npos);
+    EXPECT_NE(generated.find("UnalignReg acc__st;"), std::string::npos);
+}
+
 } // namespace codegen
 } // namespace pypto
