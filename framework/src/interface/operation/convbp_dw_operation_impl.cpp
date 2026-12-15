@@ -17,6 +17,7 @@
 #include "interface/inner/pre_def.h"
 #include "interface/operation/operation.h"
 #include "interface/operation/operation_common.h"
+#include "interface/operation/conv/conv_utils.h"
 #include "interface/program/tilefwk_program.h"
 #include "interface/tensor/logical_tensor.h"
 #include "interface/utils/common.h"
@@ -31,13 +32,10 @@ namespace npu {
 namespace tile_fwk {
 namespace ConvBp {
 
-void CheckDimensionRange(const std::vector<int64_t>& vec, const std::string& name, int minVal, int maxVal);
-
-void CheckValueRange(int64_t value, const std::string& name, int64_t min, int64_t max, const std::string& formula = "");
-
-void CheckAlignment(int64_t value, int64_t alignment, const std::string& valueName);
-
-int64_t ConvAlignB(int64_t a, int64_t b);
+using Conv::CheckAlignment;
+using Conv::CheckDimensionRange;
+using Conv::CheckValueRange;
+using Conv::ConvAlignB;
 
 void ConstructDwInputL1Tile(Function& function, const ConvBpGraphNodes& tensorGraphNodes,
                             const ConvBpTileInfo& convBpTileInfo, ConvBpIterInfo& convBpIterInfo,
@@ -533,9 +531,9 @@ void ConstructDwTileGraph(Function& function, const TileShape& tileShape,
 void FilterCheckOriginShape(const Tensor& gradOutputTensor, const Tensor& inputTensor,
                             const std::vector<int64_t>& filterSize)
 {
-    ConvBp::CheckDimensionRange(gradOutputTensor.GetShape(), "grad_output", NUM1, MAX_SIZE);
-    ConvBp::CheckDimensionRange(inputTensor.GetShape(), "input", NUM1, MAX_SIZE);
-    ConvBp::CheckDimensionRange(filterSize, "filter_size", NUM1, MAX_SIZE);
+    CheckDimensionRange(gradOutputTensor.GetShape(), "grad_output", NUM1, MAX_SIZE);
+    CheckDimensionRange(inputTensor.GetShape(), "input", NUM1, MAX_SIZE);
+    CheckDimensionRange(filterSize, "filter_size", NUM1, MAX_SIZE);
 }
 
 void FilterCheckOutputShape(const Tensor& gradOutputTensor, const Tensor& inputTensor,
@@ -571,9 +569,9 @@ void FilterCheckOutputShape(const Tensor& gradOutputTensor, const Tensor& inputT
 
 void FilterCheckLoad3dShape(DataType outType, const std::vector<int64_t>& filterSize, const ConvBpAttrParam& attrParam)
 {
-    ConvBp::CheckDimensionRange(attrParam.paddings, "paddings", 0, MAX_PAD_KERNEL);
-    ConvBp::CheckDimensionRange(attrParam.dilations, "dilations", NUM1, MAX_DILATION_STRIDE);
-    ConvBp::CheckDimensionRange(attrParam.strides, "strides", NUM1, MAX_DILATION_STRIDE);
+    CheckDimensionRange(attrParam.paddings, "paddings", 0, MAX_PAD_KERNEL);
+    CheckDimensionRange(attrParam.dilations, "dilations", NUM1, MAX_DILATION_STRIDE);
+    CheckDimensionRange(attrParam.strides, "strides", NUM1, MAX_DILATION_STRIDE);
 
     int64_t kh = filterSize[2];
     int64_t kw = filterSize[3];
@@ -607,7 +605,7 @@ void FilterCheckAttrShape(DataType outType, const Tensor& gradOutputTensor, cons
             << ", padding value: " << paddingLeft << " and " << paddingRight << ".";
     }
 
-    ConvBp::CheckValueRange(groups, "groups", NUM1, SHAPE_INNER_AXIS_MAX_SIZE);
+    CheckValueRange(groups, "groups", NUM1, SHAPE_INNER_AXIS_MAX_SIZE);
     CHECK(ExternalError::INVALID_VAL, coutGradOutput == coutFilter)
         << "Cout of gradOutput (" << coutGradOutput << ") is not equal to Cout of filter (" << coutFilter << ").";
     CHECK(ExternalError::INVALID_VAL, coutGradOutput % groups == 0)
@@ -632,19 +630,19 @@ void FilterCheckTileTiling(DataType outType, const Tensor& gradOutputTensor, con
     int64_t cin0 = ALIGN_SIZE_32 / BytesOf(outType); // N 轴(Cin*Kh*Kw)内块 = 32B/dtype
     int64_t wout = gradOutputTensor.GetShape(NCHW_W_IDX);
 
-    ConvBp::CheckAlignment(tileML1, Conv::MKN_M_VALUE, "tileML1");
-    ConvBp::CheckAlignment(tileNL1, cin0 * kh * kw, "tileNL1");
-    // ConvBp::CheckAlignment(tileKL1, k0, "tileKL1");
+    CheckAlignment(tileML1, Conv::MKN_M_VALUE, "tileML1");
+    CheckAlignment(tileNL1, cin0 * kh * kw, "tileNL1");
+    // CheckAlignment(tileKL1, k0, "tileKL1");
     // K 轴按 Hout*Wout 切分，tileKL1 需为 wout 整数倍或小于 wout，保证 input 的 Load3D(im2col) 展开不跨 W 行
     CHECK(ExternalError::INVALID_VAL, (tileKL1 < wout) || (tileKL1 % wout == 0))
         << "tileKL1(" << tileKL1 << ") should be less than wout(" << wout << ") or be divisible by wout";
 
-    ConvBp::CheckValueRange(tileML0, "tileML0", NUM1, ConvAlignB(tileML1, Conv::MKN_N_VALUE));
-    ConvBp::CheckValueRange(tileKL0, "tileKL0", NUM1, ConvAlignB(tileKL1, k0));
-    ConvBp::CheckValueRange(tileNL0, "tileNL0", NUM1, ConvAlignB(tileNL1, Conv::MKN_N_VALUE));
-    ConvBp::CheckAlignment(tileML0, Conv::MKN_M_VALUE, "tileML0");
-    ConvBp::CheckAlignment(tileKL0, k0, "tileKL0");
-    ConvBp::CheckAlignment(tileNL0, Conv::MKN_N_VALUE, "tileNL0");
+    CheckValueRange(tileML0, "tileML0", NUM1, ConvAlignB(tileML1, Conv::MKN_N_VALUE));
+    CheckValueRange(tileKL0, "tileKL0", NUM1, ConvAlignB(tileKL1, k0));
+    CheckValueRange(tileNL0, "tileNL0", NUM1, ConvAlignB(tileNL1, Conv::MKN_N_VALUE));
+    CheckAlignment(tileML0, Conv::MKN_M_VALUE, "tileML0");
+    CheckAlignment(tileKL0, k0, "tileKL0");
+    CheckAlignment(tileNL0, Conv::MKN_N_VALUE, "tileNL0");
 
     // 循环块数上限校验（对齐 BpCheckL0TileTiling）
     int64_t cout = filterSize[0];

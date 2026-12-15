@@ -43,24 +43,6 @@ const std::string LoadStoreConvOpAttributeKey::reluType = "RELU_TYPE";
 
 bool IsArch32Platform() { return Platform::Instance().GetSoc().GetNPUArch() == NPUArch::DAV_2201; }
 
-void CheckValueRange(int64_t value, const std::string& name, int64_t min, int64_t max, const std::string& formula = "")
-{
-    std::ostringstream oss;
-    oss << "Invalid " << name << ":" << value << ", expected range [" << min << "," << max << "].";
-    if (!formula.empty()) {
-        oss << "Formula: " << formula;
-    }
-    CHECK(ExternalError::OUT_OF_RANGE, value >= min && value <= max) << oss.str();
-}
-
-int64_t ConvAlignB(int64_t a, int64_t b)
-{
-    if (b == 0) {
-        return 0;
-    }
-    return ((a + b - 1) / b) * b;
-}
-
 void SetTensorOpAttr(Operation& op, const LogicalTensorPtr& inputTensor, const LogicalTensorPtr& weightTensor,
                      const LogicalTensorPtr& resTensor, const ConvAttrParam& convAttrParam)
 {

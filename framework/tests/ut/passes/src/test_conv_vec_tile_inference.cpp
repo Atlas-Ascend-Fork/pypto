@@ -381,4 +381,103 @@ TEST_F(TestConvVecTileInference, InferConv2d_FP16_VecTileBytesWithinUbLimit)
     checkUbLimit(result.outVecTile);
 }
 
+// Conv3D weight FZ transdata 路径: C 维按 transdata 字节上限增长满至 cinMax,
+// N 维增长一步即超 UB 被 break 钳住, 覆盖 Fz3dWeightTransdataBytes/GrowDimByTransdataBytes/ClampFzVecTileC
+TEST_F(TestConvVecTileInference, InferConv3dWeightVecTileGrowsAndCapsByTransdataUb)
+{
+    // 固定平台 UB=1MB 与非 3510 架构, 保证 transdata 字节判定确定性
+    Platform::Instance().GetSoc().SetNPUArch(NPUArch::DAV_2201);
+    Platform::Instance().GetAIVCore().AddMemory(MemoryInfo(MemoryType::MEM_UB, 1024 * 1024));
+
+    ConvTile convTile;
+    // tileCinWeight=128 允许 C 维扩张, tileN=64 允许 N 维扩张
+    convTile.tileL1Info = Conv::TileL1Info(2, 2, 64, 64, 16, 128, 64, 1);
+    convTile.tileL0Info = Conv::TileL0Info(2, 64, 16, 16);
+    convTile.setL0Tile = true;
+
+    std::vector<int64_t> oriFmapShape = {1, 128, 2, 2, 64};
+    std::vector<int64_t> oriWeightShape = {64, 128, 2, 3, 3};
+    auto result = Conv::InferConvVecTileShapes(convTile, DT_FP16, oriFmapShape, oriWeightShape, true, false, 1);
+
+    // 3D weight 初值 {n0=16, c0=16, kd, kh, kw}: C 维逐级增至 128 (每步 transdata 字节 540672 <= 1MB);
+    // N 维增至 32 时 transdata 字节 1081344 > 1MB 被 break, 保持 16
+    EXPECT_EQ(result.weightVecTile.tile.size(), 5u);
+    EXPECT_EQ(result.weightVecTile.tile[0], 16);
+    EXPECT_EQ(result.weightVecTile.tile[1], 128);
+    EXPECT_EQ(result.weightVecTile.tile[2], 2);
+    EXPECT_EQ(result.weightVecTile.tile[3], 3);
+    EXPECT_EQ(result.weightVecTile.tile[4], 3);
+}
+
+// 2D 大卷积核 (kh*kw > FZ_MERGE_LAST_AXES_LIMIT=169) 回退 legacy 路径: tile 不再携带 kh/kw
+TEST_F(TestConvVecTileInference, InferConv2dWeightVecTileFallsBackToLegacyForLargeKernel)
+{
+    Platform::Instance().GetSoc().SetNPUArch(NPUArch::DAV_2201);
+    Platform::Instance().GetAIVCore().AddMemory(MemoryInfo(MemoryType::MEM_UB, 1024 * 1024));
+
+    ConvTile convTile;
+    convTile.tileL1Info = Conv::TileL1Info(2, 2, 64, 64, 16, 16, 32, 1);
+    convTile.tileL0Info = Conv::TileL0Info(2, 64, 16, 16);
+    convTile.setL0Tile = true;
+
+    std::vector<int64_t> oriFmapShape = {1, 16, 64, 64};
+    std::vector<int64_t> oriWeightShape = {64, 16, 14, 14};
+    auto result = Conv::InferConvVecTileShapes(convTile, DT_FP16, oriFmapShape, oriWeightShape, false, false, 1);
+
+    // legacy 2D 形态 {n0, c0, 1, c0}: H 维为 1, W 维为 c0 (非 legacy 应为 kh=14/kw=14)
+    EXPECT_EQ(result.weightVecTile.tile.size(), 4u);
+    EXPECT_EQ(result.weightVecTile.tile[0], 32);
+    EXPECT_EQ(result.weightVecTile.tile[1], 16);
+    EXPECT_EQ(result.weightVecTile.tile[2], 1);
+    EXPECT_EQ(result.weightVecTile.tile[3], 16);
+}
+
+// 3D 大卷积核 (kd*kh*kw > 169) 回退 legacy 路径的 3D 分支
+TEST_F(TestConvVecTileInference, InferConv3dWeightVecTileFallsBackToLegacyForLargeKernel)
+{
+    Platform::Instance().GetSoc().SetNPUArch(NPUArch::DAV_2201);
+    Platform::Instance().GetAIVCore().AddMemory(MemoryInfo(MemoryType::MEM_UB, 1024 * 1024));
+
+    ConvTile convTile;
+    convTile.tileL1Info = Conv::TileL1Info(2, 2, 64, 64, 16, 16, 32, 1);
+    convTile.tileL0Info = Conv::TileL0Info(2, 64, 16, 16);
+    convTile.setL0Tile = true;
+
+    std::vector<int64_t> oriFmapShape = {1, 128, 6, 6, 6};
+    std::vector<int64_t> oriWeightShape = {64, 128, 6, 6, 6};
+    auto result = Conv::InferConvVecTileShapes(convTile, DT_FP16, oriFmapShape, oriWeightShape, true, false, 1);
+
+    // legacy 3D 形态 {n0, c0, 1, 1, c0}: D/H 维为 1, W 维为 c0 (kw=6 < c0 不再增长)
+    EXPECT_EQ(result.weightVecTile.tile.size(), 5u);
+    EXPECT_EQ(result.weightVecTile.tile[0], 32);
+    EXPECT_EQ(result.weightVecTile.tile[1], 16);
+    EXPECT_EQ(result.weightVecTile.tile[2], 1);
+    EXPECT_EQ(result.weightVecTile.tile[3], 1);
+    EXPECT_EQ(result.weightVecTile.tile[4], 16);
+}
+
+// 2D 未对齐 Cin (非 c0 整数倍): C 维先按字节增长到 32, 再被 ClampFzVecTileC 逐级回退到 16
+TEST_F(TestConvVecTileInference, InferConv2dWeightVecTileClampsUnalignedCin)
+{
+    Platform::Instance().GetSoc().SetNPUArch(NPUArch::DAV_2201);
+    Platform::Instance().GetAIVCore().AddMemory(MemoryInfo(MemoryType::MEM_UB, 1024 * 1024));
+
+    ConvTile convTile;
+    convTile.tileL1Info = Conv::TileL1Info(2, 2, 64, 64, 64, 64, 32, 1);
+    convTile.tileL0Info = Conv::TileL0Info(2, 64, 16, 16);
+    convTile.setL0Tile = true;
+
+    std::vector<int64_t> oriFmapShape = {1, 40, 8, 64};
+    std::vector<int64_t> oriWeightShape = {64, 40, 3, 3};
+    auto result = Conv::InferConvVecTileShapes(convTile, DT_FP16, oriFmapShape, oriWeightShape, false, false, 1);
+
+    // Cin=40 (c1Total=3): 增长到 32 时 lastOffset 判定失败, 回退到 16
+    EXPECT_EQ(result.weightVecTile.tile.size(), 4u);
+    EXPECT_EQ(result.weightVecTile.tile[0], 32);
+    EXPECT_EQ(result.weightVecTile.tile[1], 16);
+    EXPECT_EQ(result.weightVecTile.tile[2], 3);
+    EXPECT_EQ(result.weightVecTile.tile[3], 3);
+    EXPECT_EQ(result.fmapVecTile.tile[1], 16);
+}
+
 } // namespace npu::tile_fwk

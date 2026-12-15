@@ -14,6 +14,7 @@
  */
 
 #include "convbp_vec_tile_inference.h"
+#include "interface/operation/conv/conv_vec_tile_inference.h"
 #include "interface/operation/operation.h"
 #include "interface/operation/operation_impl.h"
 #include "interface/utils/common.h"
@@ -24,36 +25,12 @@ namespace npu {
 namespace tile_fwk {
 namespace ConvBp {
 
+using Conv::GetUbLimit;
+using Conv::GrowDim;
+using Conv::VecTileBytes;
+
 namespace {
 constexpr int64_t MKN_N_VAL = 16;
-
-inline size_t GetUbLimit()
-{
-    size_t ubSize = Platform::Instance().GetAIVCore().GetMemorySize(MemoryType::MEM_UB);
-    return ubSize / 4;
-}
-
-inline int64_t VecTileBytes(const std::vector<int64_t>& tile, int64_t dtypeSize)
-{
-    int64_t total = dtypeSize;
-    for (int64_t v : tile) {
-        total *= v;
-    }
-    return total;
-}
-
-inline void GrowDim(std::vector<int64_t>& tile, size_t dimIdx, int64_t step, int64_t maxVal, int64_t dtypeSize,
-                    size_t ubLimit)
-{
-    while (tile[dimIdx] + step <= maxVal) {
-        std::vector<int64_t> tmp = tile;
-        tmp[dimIdx] += step;
-        if (VecTileBytes(tmp, dtypeSize) > static_cast<int64_t>(ubLimit)) {
-            break;
-        }
-        tile = tmp;
-    }
-}
 
 VecTile InferBpNchwToNzVecTile(const std::vector<int64_t>& nchwShape, int64_t c0, int64_t dtypeSize, size_t ubLimit)
 {

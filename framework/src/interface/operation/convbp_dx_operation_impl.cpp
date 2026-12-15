@@ -17,6 +17,7 @@
 #include "interface/inner/pre_def.h"
 #include "interface/operation/operation.h"
 #include "interface/operation/operation_common.h"
+#include "interface/operation/conv/conv_utils.h"
 #include "interface/program/tilefwk_program.h"
 #include "interface/tensor/logical_tensor.h"
 #include "interface/utils/common.h"
@@ -31,6 +32,11 @@ namespace npu {
 namespace tile_fwk {
 namespace ConvBp {
 
+using Conv::CheckAlignment;
+using Conv::CheckDimensionRange;
+using Conv::CheckValueRange;
+using Conv::ConvAlignB;
+
 const std::string LoadStoreConvBpOpAttributeKey::copyInMode = "COPY_IN_MODE";
 const std::string LoadStoreConvBpOpAttributeKey::copyOutMode = "COPY_OUT_MODE";
 const std::string LoadStoreConvBpOpAttributeKey::isGradOutput = "IS_GRAD_OUTPUT";
@@ -39,40 +45,6 @@ SymbolicScalar BpGetValidInputChannels(const Tensor& weightTensor, const int64_t
 {
     SymbolicScalar cinPerGroup = weightTensor.GetValidShape()[NCHW_C_IDX];
     return cinPerGroup * groups;
-}
-
-void CheckDimensionRange(const std::vector<int64_t>& vec, const std::string& name, int minVal, int maxVal)
-{
-    for (size_t i = 0; i < vec.size(); ++i) {
-        CHECK(ExternalError::OUT_OF_RANGE, vec[i] >= minVal && vec[i] <= maxVal)
-            << "The value of the " << i << "-th dimension of " << name << " must be in the range [" << minVal << ","
-            << maxVal << "]. Current value: " << vec[i] << ".";
-    }
-}
-
-void CheckValueRange(int64_t value, const std::string& name, int64_t min, int64_t max, const std::string& formula = "")
-{
-    std::ostringstream oss;
-    oss << "Invalid " << name << ":" << value << ", expected range [" << min << "," << max << "].";
-    if (!formula.empty()) {
-        oss << "Formula: " << formula;
-    }
-    CHECK(ExternalError::OUT_OF_RANGE, value >= min && value <= max) << oss.str();
-}
-
-void CheckAlignment(int64_t value, int64_t alignment, const std::string& valueName)
-{
-    CHECK(ExternalError::INVALID_VAL, alignment != 0) << "Error in alignment check for " << valueName << ".";
-    CHECK(ExternalError::INVALID_VAL, value % alignment == 0)
-        << "Invalid " << valueName << ":" << value << ", requires " << alignment << "-element alignment.";
-}
-
-int64_t ConvAlignB(int64_t a, int64_t b)
-{
-    if (b == 0) {
-        return 0;
-    }
-    return ((a + b - 1) / b) * b;
 }
 
 void CheckLoad3dShape(const Tensor& weightTensor, const ConvBpAttrParam& attrParam)

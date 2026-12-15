@@ -14,6 +14,7 @@
  */
 
 #include "conv_vec_tile_inference.h"
+#include "interface/operation/conv/conv_utils.h"
 #include "interface/operation/operation.h"
 #include "interface/utils/common.h"
 #include "tilefwk/platform.h"
@@ -22,8 +23,6 @@
 namespace npu {
 namespace tile_fwk {
 namespace Conv {
-
-int64_t ConvAlignB(int64_t a, int64_t b);
 
 namespace {
 constexpr int64_t NCHW_C_IDX = 1;
@@ -44,34 +43,6 @@ constexpr int64_t FZ_MERGE_LAST_AXES_LIMIT = 169;
 constexpr int64_t OUT_MERGE_MIN_LATTICE_PIXELS = 80;
 constexpr size_t VEC_TILE_C_DIM = 1;
 constexpr int64_t MIN_VEC_TILE_C_BLOCKS = 1;
-
-inline size_t GetUbLimit()
-{
-    size_t ubSize = Platform::Instance().GetAIVCore().GetMemorySize(MemoryType::MEM_UB);
-    return ubSize / 4;
-}
-
-inline int64_t VecTileBytes(const std::vector<int64_t>& tile, int64_t dtypeSize)
-{
-    int64_t total = dtypeSize;
-    for (int64_t v : tile) {
-        total *= v;
-    }
-    return total;
-}
-
-inline void GrowDim(std::vector<int64_t>& tile, size_t dimIdx, int64_t step, int64_t maxVal, int64_t dtypeSize,
-                    size_t ubLimit)
-{
-    while (tile[dimIdx] + step <= maxVal) {
-        std::vector<int64_t> tmp = tile;
-        tmp[dimIdx] += step;
-        if (VecTileBytes(tmp, dtypeSize) > static_cast<int64_t>(ubLimit)) {
-            break;
-        }
-        tile = tmp;
-    }
-}
 
 inline int64_t Fz3dWeightTransdataBytes(const std::vector<int64_t>& tile, int64_t dtypeSize)
 {

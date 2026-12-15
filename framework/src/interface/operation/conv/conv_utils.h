@@ -11,8 +11,14 @@
 #ifndef FRAMEWORK_SRC_INTERFACE_OPERATION_CONV_CONV_UTILS_H
 #define FRAMEWORK_SRC_INTERFACE_OPERATION_CONV_CONV_UTILS_H
 
+#include <cstdint>
+#include <sstream>
+#include <string>
+#include <vector>
+
 #include "tilefwk/tensor.h"
 #include "interface/operation/operation_impl.h"
+#include "tilefwk/tilefwk_error.h"
 
 namespace npu {
 namespace tile_fwk {
@@ -37,6 +43,43 @@ void CheckTileTiling(DataType outType, const Tensor& inputTensor, const Tensor& 
 
 void CheckL1SizeTiling(DataType outType, const Tensor& inputTensor, const Tensor& weightTensor,
                        const Tensor& biasTensor, const ConvAttrParam& attrParam);
+
+// ==== conv 校验公共工具 (conv/convbp 共用) ====
+inline int64_t ConvAlignB(int64_t a, int64_t b)
+{
+    if (b == 0) {
+        return 0;
+    }
+    return ((a + b - 1) / b) * b;
+}
+
+inline void CheckValueRange(int64_t value, const std::string& name, int64_t min, int64_t max,
+                            const std::string& formula = "")
+{
+    std::ostringstream oss;
+    oss << "Invalid " << name << ":" << value << ", expected range [" << min << "," << max << "].";
+    if (!formula.empty()) {
+        oss << "Formula: " << formula;
+    }
+    CHECK(ExternalError::OUT_OF_RANGE, value >= min && value <= max) << oss.str();
+}
+
+inline void CheckAlignment(int64_t value, int64_t alignment, const std::string& valueName)
+{
+    CHECK(ExternalError::INVALID_VAL, alignment != 0)
+        << "Invalid alignment for " << valueName << ": alignment=" << alignment << ", expected non-zero.";
+    CHECK(ExternalError::INVALID_VAL, value % alignment == 0)
+        << "Invalid " << valueName << ":" << value << ", requires " << alignment << "-element alignment.";
+}
+
+inline void CheckDimensionRange(const std::vector<int64_t>& vec, const std::string& name, int minVal, int maxVal)
+{
+    for (size_t i = 0; i < vec.size(); ++i) {
+        CHECK(ExternalError::OUT_OF_RANGE, vec[i] >= minVal && vec[i] <= maxVal)
+            << "The value of the " << i << "-th dimension of " << name << " must be in the range [" << minVal << ","
+            << maxVal << "]. Current value:" << vec[i] << ".";
+    }
+}
 
 } // namespace Conv
 } // namespace tile_fwk

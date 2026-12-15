@@ -85,6 +85,10 @@ operation_conv@pypto:
     release:
       - framework/src/interface/operation/conv_operation_impl.cpp
       - framework/src/interface/operation/conv/
+      - framework/src/interface/operation/convbp/
+      - framework/src/interface/operation/convbp_dx_operation_impl.cpp
+      - framework/src/interface/operation/convbp_dw_operation_impl.cpp
+      - framework/src/interface/operation/convbp_operation_impl.h
     unrelease:
       - framework/src/interface/tileop/conv/
 

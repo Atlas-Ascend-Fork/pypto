@@ -148,32 +148,6 @@ SymbolicScalar ConvComputeValidDo(const Tensor& inputTensor, const Tensor& weigh
 
 namespace {
 
-void CheckValueRange(int64_t value, const std::string& name, int64_t min, int64_t max, const std::string& formula = "")
-{
-    std::ostringstream oss;
-    oss << "Invalid " << name << ":" << value << ", expected range [" << min << "," << max << "].";
-    if (!formula.empty()) {
-        oss << "Formula: " << formula;
-    }
-    CHECK(ExternalError::OUT_OF_RANGE, value >= min && value <= max) << oss.str();
-}
-
-void CheckAlignment(int64_t value, int64_t alignment, const std::string& valueName)
-{
-    CHECK(ExternalError::INVALID_VAL, alignment != 0)
-        << "Invalid alignment for " << valueName << ": alignment=" << alignment << ", expected non-zero.";
-    CHECK(ExternalError::INVALID_VAL, value % alignment == 0)
-        << "Invalid " << valueName << ":" << value << ", requires " << alignment << "-element alignment.";
-}
-
-int64_t ConvAlignB(int64_t a, int64_t b)
-{
-    if (b == 0) {
-        return 0;
-    }
-    return ((a + b - 1) / b) * b;
-}
-
 void CheckOutputShape(const Tensor& inputTensor, const Tensor& weightTensor, const ConvAttrParam& attrParam)
 {
     int64_t hOut = ConvComputeHo(inputTensor, weightTensor, attrParam);
@@ -319,15 +293,6 @@ void CheckDimParam(const std::vector<int64_t>& vec, const std::string& name, int
 {
     CHECK(ExternalError::INVALID_VAL, vec.size() == static_cast<size_t>(expectedDim))
         << "Input attr " << name << " dim: " << vec.size() << " != " << expectedDim << ".";
-}
-
-void CheckDimensionRange(const std::vector<int64_t>& vec, const std::string& name, int minVal, int maxVal)
-{
-    for (size_t i = 0; i < vec.size(); ++i) {
-        CHECK(ExternalError::OUT_OF_RANGE, vec[i] >= minVal && vec[i] <= maxVal)
-            << "The value of the " << i << "-th dimension of " << name << " must be in the range [" << minVal << ","
-            << maxVal << "]. Current value:" << vec[i] << ".";
-    }
 }
 
 void CheckLoad3dShape(DataType outType, const Tensor& weightTensor, const ConvAttrParam& attrParam)
