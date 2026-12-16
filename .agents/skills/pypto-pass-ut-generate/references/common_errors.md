@@ -325,23 +325,23 @@ config::SetHostOption(COMPILE_STAGE, CS_TENSOR_GRAPH);
 
 ## 内存管理类
 
-### 错误 14：智能指针使用不当
+### 错误 14：创建 Tensor 时缺少有效形状
 
 **错误代码：**
 ```cpp
-auto tensor = new LogicalTensor(...);  // 未使用智能指针
+auto tensor = IRBuilder().CreateTensorVar(DT_FP32, shape);
 ```
 
 **正确代码：**
 ```cpp
-auto tensor = std::make_shared<LogicalTensor>(...);  // 使用智能指针
+auto tensor = IRBuilder().CreateTensorVar(DT_FP32, shape, CreateTestConstIntVector(shape));
 ```
 
-**原因：** 未使用智能指针可能导致内存泄漏
+**原因：** 需要参与形状推导的手工构图用例应为 Tensor 提供符合场景的 `validShape`。
 
-**解决方案：** 使用 `std::make_shared` 创建对象
+**解决方案：** 用 `CreateTensorVar` 的 `validShape` 重载。有效形状与静态 shape 一致时，用 `CreateTestConstIntVector(shape)`。
 
-**相关章节：** [SKILL.md - 步骤 4](../SKILL.md#步骤-4构建function)
+**相关章节：** [SKILL.md - 步骤 5](../SKILL.md#步骤-5创建tensor)
 
 ---
 
@@ -349,17 +349,17 @@ auto tensor = std::make_shared<LogicalTensor>(...);  // 使用智能指针
 
 **错误代码：**
 ```cpp
-Operation *op = function.AddOperation(...);  // 返回的是引用
+Operation* op = PassOperationUtils::AddOperation(function, Opcode::OP_EXP, {input}, {output});
 ```
 
 **正确代码：**
 ```cpp
-Operation &op = function.AddOperation(...);  // 使用引用
+auto& op = PassOperationUtils::AddOperation(function, Opcode::OP_EXP, {input}, {output});
 ```
 
-**原因：** `AddOperation` 返回的是引用，不是指针
+**原因：** `PassOperationUtils::AddOperation` 的返回类型是 `Operation&`。
 
-**解决方案：** 使用引用接收 `AddOperation` 的返回值
+**解决方案：** 用 `auto&` 接收返回值。
 
 **相关章节：** [SKILL.md - 步骤 6](../SKILL.md#步骤-6创建operation及绑定function输入输出)
 
@@ -369,19 +369,17 @@ Operation &op = function.AddOperation(...);  // 使用引用
 
 **错误代码：**
 ```cpp
-LogicalTensor *tensor = new LogicalTensor(...);
-// 忘记 delete tensor
+auto* tensor = new LogicalTensor(function, DT_FP32, shape);
 ```
 
 **正确代码：**
 ```cpp
-auto tensor = std::make_shared<LogicalTensor>(...);
-// 自动管理内存
+auto tensor = IRBuilder().CreateTensorVar(function, DT_FP32, shape, CreateTestConstIntVector(shape));
 ```
 
 **原因：** 手动管理内存容易导致内存泄漏
 
-**解决方案：** 优先使用智能指针管理所有动态分配的资源
+**解决方案：** 用 `IRBuilder::CreateTensorVar` 创建 Tensor 并接收返回的 `LogicalTensorPtr`。
 
 ---
 
@@ -407,21 +405,17 @@ if (tensor1->GetShape() == tensor2->GetShape()) { ... }  // 使用 getter 方法
 
 ---
 
-### 错误 18：DataType 比较错误
+### 错误 18：混用 Tensor 和 LogicalTensor 的数据类型接口
 
-**错误代码：**
-```cpp
-if (tensor->Datatype() == DataType::DT_FP32) { ... }  // 方法名错误
-```
+前端 `Tensor` 使用 `GetDataType()`。Pass UT 中 `Operation::GetInputOperand()` 返回 `LogicalTensorPtr`，通过 `LogicalTensor::Datatype()` 获取数据类型。
 
 **正确代码：**
 ```cpp
-if (tensor->GetDatatype() == DataType::DT_FP32) { ... }  // 使用 GetDatatype()
+ASSERT_GT(op.GetInputOperandSize(), 0U);
+const LogicalTensorPtr tensor = op.GetInputOperand(0);
+ASSERT_NE(tensor, nullptr);
+EXPECT_EQ(tensor->Datatype(), DT_FP32);
 ```
-
-**原因：** DataType 的 getter 方法名是 `GetDatatype()`
-
-**解决方案：** 使用 `GetDatatype()` 方法
 
 **相关章节：** [SKILL.md - 步骤 5](../SKILL.md#步骤-5创建tensor)
 
@@ -593,13 +587,14 @@ EXPECT_EQ(tensor->GetConsumers().size(), 1);  // 未验证具体消费者
 
 **正确代码：**
 ```cpp
-EXPECT_EQ(tensor->GetConsumers().size(), 1);
-EXPECT_EQ(tensor->GetConsumers()[0]->GetOpcode(), Opcode::OP_ADD);  // 验证具体消费者
+const auto& consumers = tensor->GetConsumers();
+ASSERT_EQ(consumers.size(), 1U);
+EXPECT_EQ((*consumers.begin())->GetOpcode(), Opcode::OP_ADD);
 ```
 
-**原因：** 需要验证连接关系的正确性
+**原因：** 消费者数量相同的图可能连接到不同的 Op。`GetConsumers()` 返回 `std::set`。
 
-**解决方案：** 验证消费者/生产者的具体操作类型
+**解决方案：** 先断言数量，再通过迭代器检查消费者的操作类型。已持有预期 Op 时，可用 `HasConsumer` 验证具体连接。
 
 ---
 
@@ -607,15 +602,16 @@ EXPECT_EQ(tensor->GetConsumers()[0]->GetOpcode(), Opcode::OP_ADD);  // 验证具
 
 **错误代码：**
 ```cpp
-auto tensor = function->GetInputTensor(0);
-EXPECT_NE(tensor, nullptr);  // 只验证存在性
+auto tensor = op.GetInputOperand(0);
+EXPECT_NE(tensor, nullptr);
 ```
 
 **正确代码：**
 ```cpp
-auto tensor = function->GetInputTensor(0);
-EXPECT_NE(tensor, nullptr);
-EXPECT_EQ(tensor->GetDatatype(), DataType::DT_FP32);  // 验证数据类型
+ASSERT_GT(op.GetInputOperandSize(), 0U);
+auto tensor = op.GetInputOperand(0);
+ASSERT_NE(tensor, nullptr);
+EXPECT_EQ(tensor->Datatype(), DT_FP32);
 ```
 
 **原因：** 需要确保 Tensor 的数据类型正确
@@ -806,9 +802,10 @@ EXPECT_NE(tensor, nullptr);  // 只验证 Tensor 存在
 
 **正确代码：**
 ```cpp
-EXPECT_NE(tensor, nullptr);
-EXPECT_EQ(tensor->GetConsumers().size(), 1);  // 验证消费者数量
-EXPECT_EQ(tensor->GetConsumers()[0]->GetOpcode(), Opcode::OP_ADD);  // 验证消费者类型
+ASSERT_NE(tensor, nullptr);
+const auto& consumers = tensor->GetConsumers();
+ASSERT_EQ(consumers.size(), 1U);
+EXPECT_EQ((*consumers.begin())->GetOpcode(), Opcode::OP_ADD);
 ```
 
 **原因：** 需要验证 Tensor 的连接关系
@@ -863,7 +860,7 @@ Operation op;  // 在正确的命名空间中
 **udi 正确代码：**
 ```cpp
 #include "gtest/gtest.h"
-#include "framework/tests/ut/passes/src/computational_graph_builder.h"
+#include "computational_graph_builder.h"
 // 其他必要的头文件
 ```
 
@@ -930,8 +927,8 @@ ASSERT_NE(tensor, nullptr);  // 使用断言宏
 5. **使用英文输入法编写代码**：避免中文字符混入
 6. **在 SetUp() 中重置环境**：确保每个测试用例开始前环境是干净的
 7. **恢复 NPU 架构**：测试用例结束前恢复默认架构
-8. **使用智能指针**：避免内存泄漏
-9. **使用引用接收 AddOperation 的返回值**
+8. **用 `IRBuilder::CreateTensorVar` 创建 Tensor**
+9. **用引用接收 `PassOperationUtils::AddOperation` 的返回值**
 10. **先复制操作列表再修改**：避免遍历时修改容器
 
 ### 调试技巧

@@ -60,8 +60,8 @@ pypto-pass-ut-generate/
 
 **执行步骤**：
 1. 分析 Pass 业务逻辑（参考 pypto-pass-module-analyzer/SKILL.md）
-2. 在 `pypto/framework/tests/ut/passes/src/test_xxx.cpp` 创建测试文件
-3. 按照 UT 生成流程一或流程二编写测试用例
+2. 在 `framework/tests/ut/passes/src/` 中查找对应 Pass 的测试文件，缺少时创建
+3. 优先沿用同一测试文件的建图方式。新用例的静态图可用流程二按名称批量建图。需要显式构造动态形状、共享存储或控制 Op 创建时的形状推导时，参考流程一
 4. 执行 `python3 build_ci.py -c -u=TestPassName.* -j=24 -f=cpp` 验证
 5. 运行 `python3 build_ci.py -c -u=TestPassName.* --gcov -j=24 -f=cpp` 检查覆盖率
 
@@ -198,69 +198,66 @@ python3 scripts/ut_coverage.py --diff pr.diff --report ut_cov.tar.gz --json
 
 ### 步骤 4：构建function
 
-    构建整张计算图function，利用智能指针进行创建，并在创建后判断是否为空。若用户未明确指定参数，则belongTo为新建Program实例，funcMagicName和funcRawName均为TestXXX，XXX为pass名字，parentFunc为空指针。
+在现有 `TEST_F` 中直接创建目标 `Function`，使用 `Program::GetInstance()`。步骤 4–7 取自 `test_removeredundantop.cpp` 中的 `RemoveRedundantOpUTest1`，连用可构建并检查同一张图。
 
-    详细的信息如下：
-        Function类常用构造函数：
 ```cpp
-        Function(const Program &belongTo, const std::string &funcMagicName, const std::string &funcRawName,
-            Function *parentFunc);
+auto function = std::make_shared<Function>(Program::GetInstance(), "TestRemoveRedundantOp",
+                                           "TestRemoveRedundantOp", nullptr);
 ```
-        Program常用获取实例：
-```cpp
-        Program &Program::GetInstance() {
-            static Program sProgram;
-            return sProgram;
-        }
-```
-
-        详细代码可以参考：pypto/framework/src/interface/program/program.cpp和pypto/framework/src/interface/function/function.h
 
 ### 步骤 5：创建Tensor
 
-    构建计算图中的Tensor，利用智能指针，根据业务需求，创建所需要的Tensor。
+用 `IRBuilder::CreateTensorVar` 创建 `LogicalTensorPtr`。以下用 `CreateTestConstIntVector(shape)` 显式设置与静态 shape 一致的 `validShape`。根据用例需要，可用 `IRBuilder::CreateConstInt` 和 `IRBuilder::CreateScalarVar` 构造动态有效形状表达式。需要反复引用同名测试符号时，复用同一个符号对象或使用 `CreateTestScalarVar`。
 
-    LogicalTensor类常用构造函数：
-        LogicalTensor(Function &function, DataType t, Shape tshape, TileOpFormat tformat = TileOpFormat::TILEOP_ND, std::string tname = "",
-        NodeType tnodetype = NodeType::LOCAL);
+```cpp
+IRBuilder builder;
+const Shape shape{8, 16};
+const auto validShape = CreateTestConstIntVector(shape);
+auto inCast = builder.CreateTensorVar(DT_FP32, shape, validShape);
+auto expanded = builder.CreateTensorVar(DT_FP32, shape, validShape);
+auto expOutput = builder.CreateTensorVar(DT_FP32, shape, validShape);
+auto sqrtOutput = builder.CreateTensorVar(DT_FP32, shape, validShape);
+auto reciprocalOutput = builder.CreateTensorVar(DT_FP32, shape, validShape);
+```
 
-    详细LogicalTensor类信息，请参考：pypto/framework/src/interface/tensor/logical_tensor.h
+接口和测试辅助函数分别定义在 `interface/tensor/irbuilder.h` 和 `symbolic_scalar_test_utils.h`。
 
 ### 步骤 6：创建Operation及绑定function输入输出
 
-    构建计算图中的Operation，利用智能指针，根据业务需求，创建所需要的Operation。
+使用 `PassOperationUtils::AddOperation` 并显式传入目标 `Function`。该接口默认执行形状推导。若 Op 属性参与推导，用 `beforeInferShapeHandler` 在推导前设置属性。需要直接构造 Op 并由用例控制图状态时，可用 `IRBuilder::CreateTensorOpStmt`。通过 `inCasts_` 和 `outCasts_` 绑定图输入输出。
 
-    常用的创建Operation及绑定function函数：
 ```cpp
-            Operation &Program::AddOperation(const Opcode opCode,
-        const std::vector<std::shared_ptr<LogicalTensor>> &iOperand,
-        const std::vector<std::shared_ptr<LogicalTensor>> &oOperand) {
-        // Add the operation to the current function
-        if (currentFunctionMagicName_ == PROGRAM_ENTRY_FUNCTION_NAME) {
-            FE_LOGE("Error: No active function to add operation.");
-            ASSERT(false) << "No active function to add operation.";
-        }
-        return currentFunctionPtr_->AddOperation(opCode, iOperand, oOperand);
-    }
+PassOperationUtils::AddOperation(*function, Opcode::OP_EXPAND, {inCast}, {expanded});
+PassOperationUtils::AddOperation(*function, Opcode::OP_EXP, {expanded}, {expOutput});
+PassOperationUtils::AddOperation(*function, Opcode::OP_SQRT, {expanded}, {sqrtOutput});
+PassOperationUtils::AddOperation(*function, Opcode::OP_RECIPROCAL, {expanded}, {reciprocalOutput});
+function->inCasts_ = {inCast};
+function->outCasts_ = {expOutput, sqrtOutput, reciprocalOutput};
 ```
 
-    详细创建Operation及绑定function函数信息，请参考：pypto/framework/src/interface/program/program.cpp
-
-    Opcode信息，请参考：pypto/framework/src/interface/operation/opcode.h和pypto/framework/src/interface/operation/opcode.cpp
+`PassOperationUtils` 定义在 `passes/pass_utils/pass_operation_utils.h`。
 
 ### 步骤 7：对业务功能进行校验
 
-    根据业务功能，校验pass运行后的处理结果是否符合预期。
+按对应 Pass 的现有 UT 选择执行入口，先断言返回值，再验证图结构。本例沿用 `test_removeredundantop.cpp` 中对私有方法的测试访问设置，直接调用 `RunOnFunction` 和 `PostCheck`，验证冗余 `EXPAND` 被移除且原来的消费者改为直接读取 `inCast`。通过公开接口测试时，可按对应测试套件的策略配置调用 `Pass::Run`。
 
-    例如校验function经过pass后，assemble数量是否符合预期，可以通过遍历function，查找assemble的数量进行比对，具体代码如下：
 ```cpp
-        uint32_t assemble_num = kNumZero;
-        for (auto &op : currFunctionPtr->Operations()) {
-            if (op.GetOpcode() == Opcode::OP_ASSEMBLE) {
-                ++assemble_num;
-            }
-        }
-        EXPECT_EQ(assemble_num, kNumZero);
+RemoveRedundantOp pass;
+ASSERT_EQ(pass.RunOnFunction(*function), SUCCESS);
+ASSERT_EQ(pass.PostCheck(*function), SUCCESS);
+
+const size_t expectedConsumerCount = 3;
+size_t checkedConsumers = 0;
+for (auto& op : function->Operations()) {
+    const auto opcode = op.GetOpcode();
+    EXPECT_NE(opcode, Opcode::OP_EXPAND);
+    if (opcode == Opcode::OP_EXP || opcode == Opcode::OP_SQRT || opcode == Opcode::OP_RECIPROCAL) {
+        ASSERT_EQ(op.GetInputOperandSize(), 1U);
+        EXPECT_EQ(op.GetInputOperand(0), inCast);
+        ++checkedConsumers;
+    }
+}
+EXPECT_EQ(checkedConsumers, expectedConsumerCount);
 ```
 
 ### 步骤 8：利用现有的环境，执行生成的UT，并对错误进行修改(若当前环境正常，需在当前环境中验证)
@@ -296,14 +293,9 @@ python3 scripts/ut_coverage.py --diff pr.diff --report ut_cov.tar.gz --json
 
 ### 步骤 4：构建function
 
-    利用ComputationalGraphBuilder类来构建function，通过调用AddTensor()和AddTensors()来实现function中Tensor的构建，调用AddOp()和AddOps()来实现function中Op的构建。
-    通过调用SetInCast()和SetOutCast()来实现对function的输入输出构建。
+用 `ComputationalGraphBuilder` 按名称建图。通过 `AddTensor` 添加单个 Tensor，或用 `AddTensors` 批量添加同 dtype、同 shape 的 Tensor。用 `AddOp` 或 `AddOps` 引用这些名称构建 Op，再用 `SetInCast` 和 `SetOutCast` 绑定图输入输出。断言各步骤返回 `true` 后，通过 `GetFunction()` 获取测试图。
 
-    ComputationalGraphBuilder类信息，请参考：pypto/framework/tests/ut/passes/src/computational_graph_builder.h
-    Opcode信息，请参考：pypto/framework/src/interface/operation/opcode.h和pypto/framework/src/interface/operation/opcode.cpp
-    Operation信息，请参考: pypto/framework/src/interface/operation/operation.cpp
-    详细LogicalTensor类信息，请参考: pypto/framework/src/interface/tensor/logical_tensor.h
-    Tensor创建过程中DataType信息，请参考：pypto/framework/include/tilefwk/data_type.h
+从 `test_removeredundantreshape.cpp` 的 `RemoveRedundantReshapeUTest1` 了解批量建图的完整写法。该 Builder 底层用 `IRBuilder::CreateTensorVar` 和 `IRBuilder::CreateTensorOpStmt`，构图时不会经过 `PassOperationUtils::AddOperation` 的形状推导流程。
 
 ### 步骤 5：对业务功能进行校验
 
@@ -368,22 +360,25 @@ python3 scripts/ut_coverage.py --diff pr.diff --report ut_cov.tar.gz --json
 
 ## 故障排查
 
-详见 [references/trouble_shooting.md](references/trouble_shooting.md)
+快速定位构图和运行问题见 [trouble_shooting.md](references/trouble_shooting.md)，具体断言与代码示例见 [common_errors.md](references/common_errors.md)。
 
 ## 参考资料
 
 | 类别 | 文件路径 |
 |------|----------|
-| 生成流程一示例 | `pypto/framework/tests/ut/passes/src/test_removeredundantop.cpp` |
-| 生成流程二示例 | `pypto/framework/tests/ut/passes/src/test_cube_process.cpp` |
-| ComputationalGraphBuilder | `pypto/framework/tests/ut/passes/src/computational_graph_builder.h` |
-| function 信息 | `pypto/framework/src/interface/program/program.cpp和pypto/framework/src/interface/function/function.h`|
-| Opcode 定义 | `pypto/framework/src/interface/operation/opcode.h` |
+| 生成流程一示例 | `framework/tests/ut/passes/src/test_removeredundantop.cpp` |
+| 生成流程二示例 | `framework/tests/ut/passes/src/test_removeredundantreshape.cpp` |
+| ComputationalGraphBuilder | `framework/tests/ut/passes/src/computational_graph_builder.h` |
+| IRBuilder | `framework/src/interface/tensor/irbuilder.h` |
+| PassOperationUtils | `framework/src/passes/pass_utils/pass_operation_utils.h` |
+| UT 符号辅助函数 | `framework/tests/ut/passes/src/symbolic_scalar_test_utils.h` |
+| Function 定义 | `framework/src/interface/function/function.h` |
+| Opcode 定义 | `framework/src/interface/operation/opcode.h` |
 | op 属性定义 | `framework/src/interface/operation/attribute.h` |
-| DataType 定义 | `pypto/framework/include/tilefwk/data_type.h` |
-| LogicalTensor 定义 | `pypto/framework/src/interface/tensor/logical_tensor.h` |
-| Operation 信息 | `pypto/framework/src/interface/operation/operation.cpp`  |
-| COMPILE_STAGE 策略 | `pypto/framework/src/interface/configs/config_manager_ng.h` |
+| DataType 定义 | `framework/include/tilefwk/data_type.h` |
+| LogicalTensor 定义 | `framework/src/interface/tensor/logical_tensor.h` |
+| Operation 信息 | `framework/src/interface/operation/operation.cpp` |
+| COMPILE_STAGE 策略 | `framework/src/interface/configs/config_manager_ng.h` |
 
 ---
 

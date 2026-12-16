@@ -39,14 +39,14 @@
 | 编译阶段配置错误 | 根据 Pass 目录选择：`CS_TENSOR_GRAPH` / `CS_TILE_GRAPH` / `CS_EXECUTE_GRAPH` |
 | 期望操作数错误 | 先运行 Pass 打印实际操作数，再调整期望值 |
 | 未验证数据类型转换 | 验证 Cast 操作后的数据类型 |
-| 未验证 Tensor 连接关系 | 验证消费者和生产者数量 |
+| 未验证 Tensor 连接关系 | 断言消费者和生产者数量，再验证实际连接的 Op |
 
 ### 内存管理
 
 | 错误 | 快速修复 |
 |-------|---------|
-| 未使用智能指针 | 使用 `std::make_shared` 创建对象 |
-| Operation 引用错误 | `AddOperation` 返回引用，用引用接收 |
+| 直接构造 `LogicalTensor` | 用 `IRBuilder::CreateTensorVar` 创建 Tensor，按场景设置 `validShape` |
+| Operation 引用错误 | 用引用接收 `PassOperationUtils::AddOperation` 的返回值 |
 | 内存泄漏 | 使用智能指针管理所有动态资源 |
 
 ### 数据结构
@@ -54,7 +54,7 @@
 | 错误 | 快速修复 |
 |-------|---------|
 | Shape 比较错误 | 使用 `GetShape()` 方法 |
-| DataType 比较错误 | 使用 `GetDatatype()` 方法 |
+| DataType 比较错误 | 用 `LogicalTensor::Datatype()` 获取实际类型 |
 | 直接访问成员变量 | 使用 getter 方法访问 |
 
 ### Pass 执行
@@ -120,7 +120,7 @@ Platform::Instance().GetSoc().SetNPUArch(NPUArch::DAV_UNKNOWN);
 1. **仔细检查代码语法**：特别是函数调用和括号匹配
 2. **使用不同的变量名**：避免重复定义变量
 3. **使用智能指针**：避免内存泄漏
-4. **使用 getter 方法**：访问成员变量时使用 `GetShape()`、`GetDatatype()` 等
+4. **使用 getter 方法**：访问 Tensor 属性时使用 `GetShape()`、`Datatype()` 等
 5. **先复制再修改**：遍历时先复制容器：`DuplicatedOpList()`
 6. **验证 Pass 返回值**：使用 `EXPECT_EQ` 验证
 7. **验证图结构**：验证操作和 Tensor 的连接关系
