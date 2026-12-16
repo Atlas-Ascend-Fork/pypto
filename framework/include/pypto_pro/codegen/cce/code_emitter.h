@@ -28,9 +28,9 @@ public:
     explicit CodeEmitter(bool debugLineInfo = false) : debugLineInfo_(debugLineInfo) {}
 
     /**
-     * \brief Emit a single line of code with current indentation
+     * \brief Emit code with current indentation on each nonempty line
      *
-     * \param line The line of code to emit (without indentation or newline)
+     * \param line Code with any relative indentation and no trailing newline
      */
     void EmitLine(const std::string& line);
 

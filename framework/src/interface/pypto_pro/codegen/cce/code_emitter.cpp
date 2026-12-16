@@ -12,6 +12,7 @@
 
 #include <cstddef>
 #include <string>
+#include <string_view>
 
 #include "backend/common/backend_utils.h"
 #include "core/logging.h"
@@ -32,8 +33,18 @@ void CodeEmitter::EmitLine(const std::string& line)
             buffer_ << "// line 0\n";
         }
     }
-    if (!line.empty()) {
-        buffer_ << GetIndent() << line;
+    const auto indent = GetIndent();
+    std::string_view text(line);
+    while (!text.empty()) {
+        const size_t newline = text.find('\n');
+        if (newline != 0) {
+            buffer_ << indent << text.substr(0, newline);
+        }
+        if (newline == std::string_view::npos) {
+            break;
+        }
+        buffer_ << '\n';
+        text.remove_prefix(newline + 1);
     }
     buffer_ << "\n";
 }

@@ -1252,6 +1252,8 @@ def test_fp32_scalar_math_codegen_maps_native_cce_intrinsics():
 
     for intrinsic in ("__fminf(", "__sqrtf(", "__isnan(", "__fma("):
         assert intrinsic in function
+    assert re.search(r";\n +constexpr float __exp2_ln2 = ", function)
+    assert re.search(r";\n +const float __log2_reciprocal = ", function)
     assert "simt_api/math_functions.h" not in cpp
 
 
@@ -1477,6 +1479,9 @@ def test_bessel_rounding_and_saturate_codegen_is_self_contained():
     assert "__cvt_int64_t<ROUND::A, RoundingSaturation::RS_ENABLE_VALUE>(" in function
     assert "__saturatef(" not in function
     assert "__isnan(__sat_value) ? 0.0f : __fmaxf(0.0f, __fminf(1.0f, __sat_value))" in function
+    assert "({int32_t __n = (int32_t)(" in function
+    assert "{\n            float __j0_input = __x;\n            __r = ({float __x = " in function
+    assert "for (int32_t __k = 1; __k < __n; ++__k) {\n" in function
     for wrapper in ("j0f(", "j1f(", "y0f(", "y1f(", "jnf(", "ynf("):
         assert wrapper not in function
 
