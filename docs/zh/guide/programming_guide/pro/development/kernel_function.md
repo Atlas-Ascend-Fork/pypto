@@ -32,6 +32,7 @@ Kernel参数需要通过类型标注明确数据类型和传递方式：
 | [pypto_pro.language.Tensor](../../../../api/pro_api/SIMD-API/basic_data_structures/Tensor.md) | 接收GM中的多维数据；在类型中声明shape、dtype和可选layout。                                                                               |
 | [pypto_pro.language.Ptr](../../../../api/pro_api/SIMD-API/basic_data_structures/Ptr.md)       | 接收裸指针；通常使用[pypto_pro.language.make_tensor](../../../../api/pro_api/SIMD-API/resource_management/make_tensor.md)构造Tensor视图。 |
 | [pypto_pro.language.DT_*](../../../../api/pro_api/SIMD-API/basic_data_structures/DataType.md) | 接收整型、浮点型等运行时标量。                                                                                                           |
+| [pypto_pro.language.struct](../../../../api/pro_api/SIMD-API/utilities/struct_decl.md) | 接收按GM结构体指针传递的已声明结构体；仅支持eager AICore SIMD Kernel入口。                                                              |
 | [TilingData类](tiling/tiling_parameter_definition.md#tilingdata)                              | 接收shape、stride、循环边界等结构化运行时参数。                                                                                          |
 
 Tensor参数适合直接使用调用侧Tensor的shape；Ptr参数适合由TilingData提供shape和stride：
@@ -61,6 +62,8 @@ def dynamic_kernel(
 ```
 
 TilingData必须位于Kernel形参列表和启动实参列表的末尾。完整字段和传输规则参考[Tiling参数定义与传递](tiling/tiling_parameter_definition.md#tilingdata)。
+
+通过`pypto_pro.language.struct`声明的结构体也可以作为Kernel形参，按GM结构体指针传递。该用法仅支持eager AICore SIMD Kernel入口，启动实参必须是连续张量，字节数不少于`pypto_pro.language.sizeof`、地址按`pypto_pro.language.alignof`对齐。详见[pypto_pro.language.struct](../../../../api/pro_api/SIMD-API/utilities/struct_decl.md)。
 
 Kernel不返回Python值。计算结果通过Tensor或Ptr对应的GM区域写回。
 

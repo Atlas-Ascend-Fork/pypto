@@ -17,9 +17,13 @@
 #include <vector>
 
 #include "ir/kind_traits.h"
+#include "pypto_pro/error.h"
 
 namespace pypto {
 namespace ir {
+
+using npu::tile_fwk::ExternalError;
+
 namespace {
 
 // Collect every struct name reachable from *type* through fields, array elements,
@@ -46,6 +50,37 @@ void CollectStructNames(const TypePtr& type, std::set<std::string>& names)
 }
 
 } // namespace
+
+StructLayout GetStructLayout(const StructTypePtr& type)
+{
+    StructLayout result;
+    size_t offset = 0;
+    size_t align = 1;
+
+    for (const auto& field : type->fields_) {
+        auto layout = GetTypeLayout(field.type);
+        offset = (offset + layout.align - 1) / layout.align * layout.align;
+        result.fieldOffsets.push_back(offset);
+        offset += layout.size;
+        align = std::max(align, layout.align);
+    }
+
+    result.layout.size = (offset + align - 1) / align * align;
+    result.layout.align = align;
+    return result;
+}
+
+size_t OffsetOf(const StructTypePtr& type, std::string_view field)
+{
+    const StructLayout layout = GetStructLayout(type);
+    for (size_t i = 0; i < type->fields_.size(); ++i) {
+        if (type->fields_[i].name == field) {
+            return layout.fieldOffsets[i];
+        }
+    }
+    PRO_IR_IRCHECK(ExternalError::INVALID_ARGUMENT, false)
+        << "offsetof: struct '" << type->name_ << "' has no field '" << field << "'";
+}
 
 std::vector<std::string> StructDeclarationOrder(const std::map<std::string, StructTypePtr>& types)
 {

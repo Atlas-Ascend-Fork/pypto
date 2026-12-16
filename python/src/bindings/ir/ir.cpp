@@ -44,6 +44,7 @@
 #include "ir/transforms/op_conversion_registry.h"
 #include "ir/transforms/structural_comparison.h"
 #include "ir/type.h"
+#include "ir/transforms/struct_type.h"
 #include "tilefwk/symbolic_scalar.h"
 #include "interface/configs//config_manager_ng.h"
 
@@ -300,6 +301,7 @@ void BindDType(py::module_& ir)
         .def("__int__", &DataType::Code, "Get the underlying type code as int.")
         .def("__eq__", &DataType::operator==, py::arg("other"))
         .def("__ne__", &DataType::operator!=, py::arg("other"))
+        .def("__hash__", [](const DataType& self) { return static_cast<int>(self.Code()); })
         .def("__repr__", &DataType::ToString)
         .def("__str__", &DataType::ToString);
 }
@@ -1867,6 +1869,17 @@ void BindHelpers(py::module_& ir)
             return type;
         },
         py::arg("text"), "Load an ir.Type from IR text.");
+
+    // Storage layout queries
+    ir.def(
+        "sizeof", [](const TypePtr& type) { return SizeOf(type); }, py::arg("type"),
+        "Return the storage byte size of an IR type.");
+    ir.def(
+        "alignof", [](const TypePtr& type) { return AlignOf(type); }, py::arg("type"),
+        "Return the natural alignment of an IR type in bytes.");
+    ir.def(
+        "offsetof", [](const StructTypePtr& type, const std::string& field) { return OffsetOf(type, field); },
+        py::arg("type"), py::arg("field"), "Return the byte offset of a simple field name in a struct type.");
 }
 
 } // namespace ir

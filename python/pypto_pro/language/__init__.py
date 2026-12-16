@@ -33,6 +33,11 @@ __all__ = [
     "struct",
     "make_tuple",
     "struct_array",
+    "sizeof",
+    "alignof",
+    "offsetof",
+    "to_torch",
+    "from_torch",
     "array",
     "FunctionType",
     "MemRef",
@@ -480,7 +485,8 @@ from ._system_api import System as system  # noqa: N813
 from ._vf_api import Vf
 from .parser.decorator import inline, vector_function
 from .typing import DYNAMIC, STATIC, Array, Input, Local, Output, Ptr, Scalar, Tensor
-from .typing.struct import struct, struct_array
+from .typing._struct import from_torch, to_torch
+from .typing.struct import alignof, offsetof, sizeof, struct, struct_array
 
 # Legacy spelling of the two system mutex ops; the declarations are the same ones,
 # so neither spelling exposes the framework-internal span parameter.

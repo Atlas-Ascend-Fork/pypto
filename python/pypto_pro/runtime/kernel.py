@@ -365,6 +365,7 @@ class KernelDef:
                 void_return_only=True,
                 void_return_context="@pl.jit",
                 allow_early_return=True,
+                kernel_entry=True,
             )
 
             self._func_def.name = kernel_name

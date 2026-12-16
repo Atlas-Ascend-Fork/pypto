@@ -77,7 +77,7 @@ public:
 
 ## 约束说明
 
-- DataType承载共享中间表示（IR）定义的类型集合，保留了包括FP64在内的完整的IR类型常量或兼容名称，Pro当前不支持FP64，因此不提供DT_FP64别名。
+- DataType承载共享中间表示（IR）定义的类型集合，保留了包括FP64在内的完整的IR类型常量或兼容名称，Pro当前不支持FP64，因此不提供DT_FP64别名。例外：Host侧结构体序列化（[pypto_pro.language.to_torch](../utilities/to_torch.md)与[pypto_pro.language.from_torch](../utilities/from_torch.md)）支持`DataType.FP64`字段；Kernel/设备侧仍不支持FP64。
 
 - 裸整数常量（如42）使用DT_INT64。只有数值超过DT_INT64的上限时，才使用DT_UINT64。裸浮点常量（如3.14）使用DT_FP32。
 

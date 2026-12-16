@@ -11,6 +11,7 @@
 #ifndef PYPTO_IR_TYPE_H_
 #define PYPTO_IR_TYPE_H_
 
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -851,6 +852,26 @@ inline LogicalTensorTypePtr GetLogicalTensorType()
     static const auto type = std::make_shared<LogicalTensorType>();
     return type;
 }
+
+struct TypeLayout {
+    size_t size;
+    size_t align;
+};
+
+/**
+ * \brief Get the layout of a type
+ */
+TypeLayout GetTypeLayout(const TypePtr& type);
+
+/**
+ * \brief Get the size of a type
+ */
+size_t SizeOf(const TypePtr& type);
+
+/**
+ * \brief Get the alignment of a type
+ */
+size_t AlignOf(const TypePtr& type);
 
 } // namespace ir
 } // namespace pypto

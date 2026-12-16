@@ -14,12 +14,28 @@
 
 #include <map>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "ir/type.h"
 
 namespace pypto {
 namespace ir {
+
+struct StructLayout {
+    TypeLayout layout;
+    std::vector<size_t> fieldOffsets;
+};
+
+/**
+ * \brief Get the layout of a struct type
+ */
+StructLayout GetStructLayout(const StructTypePtr& type);
+
+/**
+ * \brief Get the offset of a field in a struct layout
+ */
+size_t OffsetOf(const StructTypePtr& type, std::string_view field);
 
 /**
  * \brief Order struct declarations so every field dependency precedes its user

@@ -1611,9 +1611,14 @@ std::string CCECodegen::GetGeneratedType(const ir::TypePtr& type) const
         return structType->name_;
     }
     if (auto ptrType = ir::As<ir::PtrType>(type)) {
-        // Every Ptr<Struct> value is a C++ pointer to the struct.
+        const auto qualifier = ptrType->memorySpace_ == ir::MemorySpace::Local ? "" : GlobalMemoryQualifier();
         if (auto structType = ir::As<ir::StructType>(ptrType->type_)) {
-            return structType->name_ + "*";
+            return qualifier + structType->name_ + "*";
+        }
+        if (ir::As<ir::ArrayType>(ptrType->type_) != nullptr) {
+            // Bisheng rejects an explicit __gm__ T (*p)[N] declaration. Preserve the address
+            // space through a type expression, including when the pointer is a phi slot.
+            return "decltype(static_cast<" + qualifier + CppDeclarator(type, "") + ">(nullptr))";
         }
         return GlobalMemoryQualifier() + ir::ExtractPtrElemDataType(ptrType).ToCTypeString() + "*";
     }
@@ -1796,23 +1801,18 @@ void CCECodegen::EmitVariable(const ir::VarPtr& target, ir::ExprPtr value, bool 
     // cv-qualifiers are preserved. An uninitialized aggregate handle keeps its
     // declarator shape; an uninitialized physical pointer needs the type's
     // address-space qualifier (e.g. `__gm__ T*`), which CppDeclarator omits.
-    const bool isPointer = ir::As<ir::PtrType>(type) != nullptr;
+    const auto ptrType = ir::As<ir::PtrType>(type);
     std::string source;
     if (value) {
         source = GetExprAsCode(value);
     }
     if (initialize) {
         std::string declaration;
-        if (isPointer) {
-            auto ptrType = ir::As<ir::PtrType>(type);
-            if (value) {
-                declaration = "auto " + name;
-            } else if (ir::As<ir::StructType>(ptrType->type_) != nullptr ||
-                       ir::As<ir::ArrayType>(ptrType->type_) != nullptr) {
-                declaration = CppDeclarator(type, name);
-            } else {
-                declaration = GetGeneratedType(type) + " " + name;
-            }
+        if (ptrType && value) {
+            declaration = "auto " + name;
+        } else if (ptrType && ptrType->memorySpace_ == ir::MemorySpace::Local &&
+                   (ir::As<ir::StructType>(ptrType->type_) || ir::As<ir::ArrayType>(ptrType->type_))) {
+            declaration = CppDeclarator(type, name);
         } else {
             declaration = GetGeneratedType(type) + " " + name;
         }

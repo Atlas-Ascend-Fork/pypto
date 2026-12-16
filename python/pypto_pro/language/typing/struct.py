@@ -21,7 +21,7 @@ is a valid C++ definition order.
 
 from __future__ import annotations
 
-__all__ = ["Array", "declare_struct", "struct", "struct_array"]
+__all__ = ["Array", "alignof", "declare_struct", "offsetof", "sizeof", "struct", "struct_array"]
 
 
 import inspect
@@ -86,8 +86,15 @@ def _check_cpp_identifier(name: str, what: str) -> None:
 
 def _struct_type_of(value: Any) -> ir.StructType | None:
     """Return the registered struct type attached to a ``@pl.struct`` class."""
-    struct_type = getattr(value, _STRUCT_TYPE_ATTR, None)
-    return struct_type if isinstance(struct_type, ir.StructType) else None
+    if not isinstance(value, type):
+        return None
+    struct_type = vars(value).get(_STRUCT_TYPE_ATTR)
+    if not isinstance(struct_type, ir.StructType):
+        return None
+    registered = _struct_types.get(struct_type.name)
+    if registered is None or not ir.structural_equal(registered, struct_type, enable_auto_mapping=False):
+        return None
+    return struct_type
 
 
 def _is_storable(type_: ir.Type) -> bool:
@@ -120,6 +127,20 @@ def _to_ir_type(value: Any, context: str) -> ir.Type:
     )
 
 
+class _StructArrayType(ir.ArrayType):
+    """Keep the Python leaf class on the annotation for host deserialization."""
+
+    def __init__(self, element: ir.Type, length: int, struct_class: type):
+        super().__init__(element, length)
+        self.struct_class = struct_class
+
+
+def _host_class(annotation: Any) -> type | None:
+    if isinstance(annotation, _StructArrayType):
+        return annotation.struct_class
+    return annotation if isinstance(annotation, type) else None
+
+
 def _array_type(size: Any, element: Any) -> ir.ArrayType:
     element_type = _to_ir_type(element, "pl.Array element type")
     if not _is_storable(element_type):
@@ -138,9 +159,12 @@ def _array_type(size: Any, element: Any) -> ir.ArrayType:
         if dim <= 0:
             raise InvalidArgument(f"pl.Array dimension must be positive, got {dim}")
     result = element_type
-    for dim in reversed(dims):
+    for dim in reversed(dims[1:]):
         result = ir.ArrayType(result, dim)
-    return result
+    child = _host_class(element)
+    if child is not None:
+        return _StructArrayType(result, dims[0], child)
+    return ir.ArrayType(result, dims[0])
 
 
 class Array:
@@ -207,12 +231,23 @@ def _check_dependencies(type_: ir.Type, owner: str, field: str) -> None:
         _check_dependencies(type_.type, owner, field)
 
 
+def _host_init(__self: Any, **kwargs: Any) -> None:
+    """Set only explicitly supplied fields. Omitted fields remain uninitialized."""
+    fields = type(__self).__pypto_host_fields__
+    unknown = kwargs.keys() - fields.keys()
+    if unknown:
+        raise InvalidArgument(f"Struct '{type(__self).__name__}' has no field(s): {', '.join(sorted(unknown))}")
+    for name, value in kwargs.items():
+        setattr(__self, name, value)
+
+
 def declare_struct(cls: type) -> type:
     """Register *cls* as a nominal struct type and return the class itself."""
     if not isinstance(cls, type):
         raise InvalidType(f"@pl.struct requires a class, got {cls!r}")
     _check_cpp_identifier(cls.__name__, "struct type name")
 
+    host_fields = {}
     fields: list[ir.StructField] = []
     for field_name, annotation in _annotations_of(cls).items():
         _check_cpp_identifier(field_name, "struct field name")
@@ -225,10 +260,49 @@ def declare_struct(cls: type) -> type:
         _check_scalar_dtypes(field_type, f"Struct '{cls.__name__}' field '{field_name}'")
         _check_dependencies(field_type, cls.__name__, field_name)
         fields.append(ir.StructField(field_name, field_type))
+        host_fields[field_name] = (field_type, _host_class(annotation))
 
     struct_type = _register_struct(ir.StructType(cls.__name__, fields, _declaration_span(cls)))
     setattr(cls, _STRUCT_TYPE_ATTR, struct_type)
+    cls.__pypto_host_fields__ = host_fields
+    if cls.__init__ is object.__init__:
+        cls.__init__ = _host_init
     return cls
+
+
+def _resolve_layout_type(value: Any) -> ir.Type:
+    """Resolve a Python value to the IR type used by native layout queries."""
+    struct_type = _struct_type_of(value if isinstance(value, type) else type(value))
+    if struct_type is not None:
+        return struct_type
+    return _to_ir_type(value, "layout type")
+
+
+def sizeof(type: Any) -> int:
+    """Return the padded storage byte size of an IR type or declared struct.
+
+    Supported types are byte-aligned scalar types, fixed-size arrays and declared
+    struct types. Decorated ``@pl.struct`` classes and their instances, ``pl.DT_*``
+    values, and existing IR types are accepted.
+    """
+    return ir.sizeof(_resolve_layout_type(type))
+
+
+def alignof(type: Any) -> int:
+    """Return the natural alignment in bytes of an IR type or declared struct."""
+    return ir.alignof(_resolve_layout_type(type))
+
+
+def offsetof(type: Any, field: str) -> int:
+    """Return the byte offset of a simple field name in a declared struct."""
+    resolved = _resolve_layout_type(type)
+    if not isinstance(resolved, ir.StructType):
+        raise InvalidType(
+            f"pl.offsetof() requires a declared @pl.struct class, instance, or ir.StructType; got {resolved!r}",
+        )
+    if not isinstance(field, str):
+        raise InvalidType(f"pl.offsetof() field must be a string, got {field!r}")
+    return ir.offsetof(resolved, field)
 
 
 def struct(*args: Any, **kwargs: Any) -> Any:

@@ -207,6 +207,8 @@ class ParamSpec:
     shape: list[int | str] | None
     # Data direction of tensor params; non-tensor params leave it unset.
     direction: TensorDirection | None = None
+    # GM struct reference type; set only for PTR parameters carrying a @pl.struct type.
+    struct_type: ir.StructType | None = None
 
 
 @dataclasses.dataclass
@@ -618,9 +620,19 @@ def _extract_param_specs(
             direction = declared_directions.get(parameter_index, TensorDirection.INPUT)
             specs.append(ParamSpec(var.name, ParamKind.TENSOR, t.dtype, shape, direction))
         elif isinstance(t, PtrType):
-            if not isinstance(t.type, ScalarType):
-                raise InvalidType(f"Pointer parameter '{var.name}' must point at a scalar type, got {t.type}")
-            specs.append(ParamSpec(var.name, ParamKind.PTR, t.type.dtype, None))
+            if isinstance(t.type, ScalarType):
+                specs.append(ParamSpec(var.name, ParamKind.PTR, t.type.dtype, None))
+            elif isinstance(t.type, ir.StructType):
+                if t.memory_space != ir.MemorySpace.DDR:
+                    raise InvalidType(
+                        f"Struct parameter '{var.name}' must be a GM (DDR) reference, got "
+                        f"pointer memory space {t.memory_space}"
+                    )
+                specs.append(ParamSpec(var.name, ParamKind.PTR, DataType.UINT8, None, struct_type=t.type))
+            else:
+                raise InvalidType(
+                    f"Pointer parameter '{var.name}' must point at a scalar type or a struct, got {t.type}"
+                )
         elif isinstance(t, TupleType):
             # Tiling struct param: passed as a single uint8 device buffer pointer.
             specs.append(ParamSpec(var.name, ParamKind.TILING, None, None))
@@ -633,13 +645,25 @@ def _extract_param_specs(
     return specs
 
 
-class _LaunchPlan:
-    """Everything about a launch that depends only on the kernel's ParamSpecs.
+@dataclasses.dataclass(frozen=True)
+class _ParamSlot:
+    """One precomputed ABI argument. Only scalars use a non-pointer ctype."""
 
-    Which parameter is a tensor, what torch dtypes it may carry, which dimensions are
-    compile-time constants, which are dynamic ABI variables, and the order those variables
-    are appended in: none of that can change once the kernel is compiled, so it is resolved
-    here exactly once and the hot path just walks flat tuples.
+    index: int
+    name: str
+    ctype: type = ctypes.c_void_p
+    scalar_spec: ParamSpec | None = None
+    is_window: bool = False
+    expected_dtypes: tuple[torch.dtype, ...] | None = None
+    rank: int = -1  # Negative skips tensor shape checks.
+    const_dims: tuple[tuple[int, int], ...] = ()
+    dyn_dims: tuple[int, ...] = ()
+    pack: int = 1  # Elements per storage byte on the packed axis.
+    struct_layout: tuple[int, int] | None = None  # Size and alignment in bytes.
+
+
+class _LaunchPlan:
+    """Resolve the kernel's parameter metadata once for repeated launches.
 
     Attributes:
         n_params: Expected argument count.
@@ -648,13 +672,7 @@ class _LaunchPlan:
         window_indices: Parameter indices of pld.Window params; their argument is the
             host Window object and the ABI value is ``win.data_ptr()`` (the device
             descriptor address) — resolved per launch, no packing.
-        slots: Per-parameter descriptors in ABI order. Tensor slots are
-            ``(True, index, name, torch_dtypes | None, rank, const_dims, dyn_dims, pack)``
-            where ``rank`` is -1 for parameters whose shape is not checked (PTR, or no
-            declared shape), ``dyn_dims`` lists the dimensions this parameter contributes
-            to the dynamic ABI tail, and ``pack`` is the sub-byte packing factor from
-            :func:`_pack_factor` (1 for every whole-byte dtype). Scalar slots are
-            ``(False, index, spec, ctype)``.
+        slots: Per-parameter descriptors in ABI order (``_ParamSlot``).
         dyn_checks: ``(name, ((param_index, dim_index, pack_mult), ...))`` for dynamic
             variables that appear more than once and therefore must agree across
             arguments. ``pack_mult`` is the slot's ``pack`` on the packed axis and 1
@@ -674,7 +692,7 @@ class _LaunchPlan:
         self.window_indices = frozenset(
             index for index, spec in enumerate(param_specs) if spec.kind == ParamKind.WINDOW
         )
-        slots: list[tuple] = []
+        slots: list[_ParamSlot] = []
         occurrences: dict[str, list[tuple[int, int, int]]] = {}
         sources: dict[str, tuple[int, int]] = {}
         for index, spec in enumerate(param_specs):
@@ -689,7 +707,7 @@ class _LaunchPlan:
                         f"No ctypes mapping for scalar dtype {spec.dtype} "
                         f"(param '{spec.name}'). FP16/BF16 scalars are not supported."
                     )
-                slots.append((False, index, spec, ctype))
+                slots.append(_ParamSlot(index, spec.name, ctype=ctype, scalar_spec=spec))
                 continue
             # PTR params and shapeless specs stay unchecked.
             checked = spec.kind != ParamKind.PTR and spec.shape is not None
@@ -711,8 +729,20 @@ class _LaunchPlan:
                     if isinstance(value, str) and value not in sources:
                         sources[value] = (index, dim)
                         own_dyn.append(dim)
-            dtype = _pl_dtype_to_torch(spec.dtype) if checked else None
-            slots.append((True, index, spec.name, dtype, rank, consts, tuple(own_dyn), pack))
+            ty = spec.struct_type
+            slots.append(
+                _ParamSlot(
+                    index,
+                    spec.name,
+                    is_window=spec.kind == ParamKind.WINDOW,
+                    expected_dtypes=_pl_dtype_to_torch(spec.dtype) if checked else None,
+                    rank=rank,
+                    const_dims=consts,
+                    dyn_dims=tuple(own_dyn),
+                    pack=pack,
+                    struct_layout=(ir.sizeof(ty), ir.alignof(ty)) if ty is not None else None,
+                )
+            )
         self.has_tiling = self.tiling_index is not None
         self.slots = tuple(slots)
         # A name seen once can never disagree with itself; only repeats need checking.
@@ -753,7 +783,7 @@ def _build_launch_entry(compiled: "CompiledKernel"):
     if compiled.aicpu:
         run = getattr(lib, f"{compiled.kernel_name}Run")
         run.argtypes = (
-            [ctypes.c_void_p if slot[0] else slot[3] for slot in plan.slots]
+            [slot.ctype for slot in plan.slots]
             + [ctypes.c_int64] * plan.dyn_count
             + [ctypes.c_void_p]
         )
@@ -766,9 +796,9 @@ def _build_launch_entry(compiled: "CompiledKernel"):
                 stream = torch.npu.current_stream()
             stream_device = stream.device
             for slot in plan.slots:
-                if not slot[0]:
+                if slot.scalar_spec is not None:
                     continue
-                index, name = slot[1], slot[2]
+                index, name = slot.index, slot.name
                 tensor = args[index]
                 if tensor is None:
                     continue
@@ -792,9 +822,8 @@ def _build_launch_entry(compiled: "CompiledKernel"):
         aicpu_entry.lib = lib
         return aicpu_entry
     call_kernel = lib.call_kernel
-    window_indices = plan.window_indices
     window_cls = None
-    if window_indices:
+    if any(slot.is_window for slot in plan.slots):
         # Resolve the pybind Window class once (absent on non-CANN builds, where no
         # kernel could have compiled a window param in the first place).
         from pypto import pypto_impl
@@ -809,7 +838,7 @@ def _build_launch_entry(compiled: "CompiledKernel"):
     call_kernel.argtypes = (
         launch_argtypes
         + [ctypes.c_void_p]
-        + [ctypes.c_void_p if slot[0] else slot[3] for slot in slots]
+        + [slot.ctype for slot in slots]
         + [ctypes.c_int64] * plan.dyn_count
     )
     # Positive results are the actual block count; negative results carry native
@@ -827,10 +856,11 @@ def _build_launch_entry(compiled: "CompiledKernel"):
     )
 
     try:
-        dump_size_indices = prepare_dump_schema(compiled) if not simt_kernel else None
+        indices = prepare_dump_schema(compiled) if not simt_kernel else None
+        dump_slots = tuple((i, slots[i].struct_layout) for i in indices) if indices is not None else None
     except Exception:
         logger.exception("Failed to register exception-dump schema for %s", compiled.kernel_name)
-        dump_size_indices = None
+        dump_slots = None
 
     from torch_npu import _C
 
@@ -839,7 +869,7 @@ def _build_launch_entry(compiled: "CompiledKernel"):
     npu_devices = {}
 
     def entry(args: tuple, launch_config, stream):
-        nonlocal dump_size_indices
+        nonlocal dump_slots
         if stream is None:
             device_index = torch.npu.current_device()
             stream_handle = get_raw_stream(device_index)
@@ -867,30 +897,32 @@ def _build_launch_entry(compiled: "CompiledKernel"):
         # native auto sentinel) and is rejected by the native limit check instead.
         if block_dim > 0xFFFFFFFF:
             block_dim = 0xFFFFFFFF
-        if dump_size_indices is None:
+        if dump_slots is None:
             discard_dump_schema(compiled)
         else:
             try:
                 dump_sizes = tuple(
-                    arg.numel() * arg.element_size() if isinstance(arg, torch.Tensor) else 0
-                    for index in dump_size_indices
+                    layout[0]
+                    if layout is not None
+                    else (arg.numel() * arg.element_size() if isinstance(arg, torch.Tensor) else 0)
+                    for index, layout in dump_slots
                     for arg in (args[index],)
                 )
                 # Key by the stream's own device: a stream may belong to another device
                 # than the current one when the caller passes it explicitly.
                 device_id = _stream_device_id(stream)
                 if not sync_dump_runtime_info(compiled, device_id, stream_handle, block_dim, dump_sizes):
-                    dump_size_indices = None
+                    dump_slots = None
             except Exception:
                 logger.exception("Failed to prepare exception dump for %s at kernel launch", compiled.kernel_name)
                 discard_dump_schema(compiled)
-                dump_size_indices = None
+                dump_slots = None
         # Resolve limits and launch in one C call, avoiding two torch_npu C-extension
         # calls and Python dict/loop work. Errors return before any device launch.
         actual_block_dim = call_kernel(block_dim, stream_handle, *abi_args)
         if actual_block_dim < 0:
             raise RuntimeFailure(_launch_error_message(actual_block_dim, block_dim, compiled))
-        if dump_size_indices is not None and actual_block_dim != block_dim:
+        if dump_slots is not None and actual_block_dim != block_dim:
             # An "auto" launch (block_dim == 0) resolves the real core count inside
             # call_kernel; record it so an exception dump replays the true geometry.
             try:
@@ -1664,6 +1696,9 @@ def _codegen_target_cce(
 
     The target's IR already reflects this specialization's TilingKey.
     """
+    # Extract ABI metadata first so unsupported struct parameters fail before CCE generation.
+    kernel_func = _get_kernel_ir_function(prog)
+    param_specs = _extract_param_specs(prog, declared_directions)
     cce_codegen = CCECodegen(
         target,
         debug_line_info=debug_line_info,
@@ -1686,11 +1721,9 @@ def _codegen_target_cce(
     # CCE emits the body as `__aicore__ inline void <name>_impl(...)`; derive the launcher ABI
     # from IR metadata instead of parsing generated C++ text, so C++ formatting/decorators can
     # change without breaking JIT launch parameter discovery.
-    kernel_func = _get_kernel_ir_function(prog)
     kernel_name = kernel_func.name
     simt_kernel = kernel_func.func_type == ir.FunctionType.SimtKernel
     aicpu_kernel = kernel_func.func_type == ir.FunctionType.AicpuKernel
-    param_specs = _extract_param_specs(prog, declared_directions)
     entry_params = _entry_params_from_param_specs(param_specs)
     has_cross_sync = "set_intra_block(" in cpp_code
 
@@ -1717,7 +1750,14 @@ def _entry_param_declarations(entry_params: list[tuple[str, str, bool]]) -> str:
 
 
 def _target_call_args(result: CodegenResult) -> str:
-    return ", ".join(name for _, name, _ in result.entry_params)
+    args = []
+    specs = result.param_specs
+    for index, (_, name, is_ptr) in enumerate(result.entry_params):
+        if index < len(specs) and is_ptr and specs[index].struct_type is not None:
+            args.append(f"reinterpret_cast<__gm__ {specs[index].struct_type.name}*>({name})")
+            continue
+        args.append(name)
+    return ", ".join(args)
 
 
 def _assemble_cv_source(

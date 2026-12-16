@@ -20,9 +20,11 @@
 #include "core/common.h"
 #include "core/dtype.h"
 #include "ir/identifier.h"
+#include "ir/kind_traits.h"
 #include "ir/scalar_expr.h"
 #include "ir/span.h"
 #include "pypto_pro/error.h"
+#include "transforms/struct_type.h"
 
 namespace pypto {
 namespace ir {
@@ -101,6 +103,38 @@ SimtGroupType::SimtGroupType(SimtGroupKind kind) : kind_(kind)
                  kind >= SimtGroupKind::ThreadBlock && kind <= SimtGroupKind::GridGroup)
         << "Invalid SIMT group kind, got " << static_cast<int>(kind) << ", expected in [ThreadBlock, GridGroup]";
 }
+
+using npu::tile_fwk::ExternalError;
+
+TypeLayout GetTypeLayout(const TypePtr& type)
+{
+    if (auto scalarType = As<ScalarType>(type)) {
+        PRO_IR_IRCHECK(ExternalError::INVALID_ARGUMENT, scalarType->dtype_.GetBit() % 8 == 0)
+            << "scalar dtype " << scalarType->dtype_.ToString() << " is not supported in a GM struct";
+        const size_t size = scalarType->dtype_.GetBit() / 8;
+        return TypeLayout{size, size};
+    }
+
+    if (auto arrayType = As<ArrayType>(type)) {
+        auto layout = GetTypeLayout(arrayType->type_);
+        return TypeLayout{layout.size * static_cast<size_t>(arrayType->length_), layout.align};
+    }
+
+    if (auto structType = As<StructType>(type)) {
+        return GetStructLayout(structType).layout;
+    }
+
+    if (As<PtrType>(type)) {
+        return TypeLayout{0x8, 0x8};
+    }
+
+    PRO_IR_IRCHECK(ExternalError::NOT_IMPLEMENTED_ERROR, false)
+        << "field type " << type->TypeName() << " is not supported in a GM struct parameter";
+}
+
+size_t SizeOf(const TypePtr& type) { return GetTypeLayout(type).size; }
+
+size_t AlignOf(const TypePtr& type) { return GetTypeLayout(type).align; }
 
 } // namespace ir
 } // namespace pypto

@@ -1,0 +1,36 @@
+#if defined(__DAV_CUBE__)
+#ifndef PYPTO_SYNCED_TILE_DEFINED
+#define PYPTO_SYNCED_TILE_DEFINED
+#include <stdint.h>
+template<class Tile, uint32_t N> struct SyncedTile {
+    using PtoTile = Tile;
+    PtoTile tile;
+    int64_t mutex_ids[N];
+};
+#endif
+
+struct CceParamFoo {
+    uint32_t a;
+    uint64_t b;
+};
+#include <pypto_datamove.h>
+#include <pypto_dump.h>
+__aicore__ inline void cce_struct_param_kernel_impl_cube(__gm__ CceParamFoo* state_0)
+{
+
+    auto __pypto_load_0 = state_0->a;
+    auto _expr_tmp_0_0 = __pypto_load_0;
+    auto _expr_tmp_1_0 = ((uint64_t)_expr_tmp_0_0);
+    state_0->b = _expr_tmp_1_0;
+    state_0->a = 1;
+    return;
+}
+#endif
+
+
+__aicore__ inline void cce_struct_param_kernel_impl(__gm__ uint8_t* state_0)
+{
+#if defined(__DAV_CUBE__)
+    ::cce_struct_param_kernel_impl_cube(reinterpret_cast<__gm__ CceParamFoo*>(state_0));
+#endif
+}

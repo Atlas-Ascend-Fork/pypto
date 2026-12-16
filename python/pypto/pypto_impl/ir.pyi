@@ -115,6 +115,9 @@ class DataType:
     def __ne__(self, other: DataType) -> bool:
         """Inequality comparison operator"""
 
+    def __hash__(self) -> int:
+        """Hash based on the underlying type code"""
+
     def __repr__(self) -> str:
         """String representation for debugging"""
 
@@ -2707,6 +2710,21 @@ class InsertPoint:
 
 
 attributes_api_version: Final[int]
+
+
+def sizeof(type: Type) -> int:
+    """Return the storage byte size of an IR type."""
+    ...
+
+
+def alignof(type: Type) -> int:
+    """Return the natural alignment of an IR type in bytes."""
+    ...
+
+
+def offsetof(type: StructType, field: str) -> int:
+    """Return the byte offset of a simple field name in a struct type."""
+    ...
 
 @overload
 def get_attributes(node: Call) -> dict[str, Any]: ...

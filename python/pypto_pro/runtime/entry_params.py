@@ -148,33 +148,35 @@ def pack_launch_args(plan: "_LaunchPlan", args: tuple, window_cls=None, *, strea
     append = abi_args.append
     dyn_values: list = []
     for slot in plan.slots:
-        index = slot[1]
+        index = slot.index
         arg = args[index]
-        if not slot[0]:
-            _validate_scalar_arg(index, arg, slot[2])
+        if slot.scalar_spec is not None:
+            _validate_scalar_arg(index, arg, slot.scalar_spec)
             append(arg)
             continue
-        if index in plan.window_indices:
+        if slot.is_window:
             # pld.Window: the ABI value is the device descriptor address itself.
             if window_cls is None or not isinstance(arg, window_cls):
                 raise InvalidType(
-                    f"arg[{index}] '{slot[2]}': expected a pld.Window, got {type(arg).__name__}"
+                    f"arg[{index}] '{slot.name}': expected a pld.Window, got {type(arg).__name__}"
                 )
             append(arg.data_ptr())
             continue
-        _, _, name, expected_dtypes, rank, consts, dyn_dims, pack = slot
-        if arg is None:
+        layout = slot.struct_layout
+        if arg is None and layout is None:
             append(None)  # ctypes maps None to a null void*
-            if dyn_dims:
-                dyn_values.extend([0] * len(dyn_dims))
+            if slot.dyn_dims:
+                dyn_values.extend([0] * len(slot.dyn_dims))
             continue
         if not isinstance(arg, torch.Tensor):
-            raise InvalidType(f"arg[{index}] '{name}': expected torch.Tensor, got {type(arg).__name__}")
+            raise InvalidType(f"arg[{index}] '{slot.name}': expected torch.Tensor, got {type(arg).__name__}")
+        rank = slot.rank
         if rank >= 0:
+            expected_dtypes = slot.expected_dtypes
             if expected_dtypes is not None and arg.dtype not in expected_dtypes:
                 expected = " or ".join(str(dtype) for dtype in expected_dtypes)
                 raise InvalidType(
-                    f"arg[{index}] '{name}': dtype mismatch — expected {expected}, got {arg.dtype}"
+                    f"arg[{index}] '{slot.name}': dtype mismatch — expected {expected}, got {arg.dtype}"
                 )
             # One .shape per tensor: reused for the positivity check, the rank check,
             # the constant-dimension checks and this parameter's slice of the dynamic
@@ -182,13 +184,13 @@ def pack_launch_args(plan: "_LaunchPlan", args: tuple, window_cls=None, *, strea
             shape = arg.shape
             if len(shape) != rank:
                 raise InvalidType(
-                    f"arg[{index}] '{name}': rank mismatch — expected {rank}D, got {len(shape)}D"
+                    f"arg[{index}] '{slot.name}': rank mismatch — expected {rank}D, got {len(shape)}D"
                 )
             # Sub-byte dtype: torch reported the packed uint8 storage, so scale the
             # innermost axis back to elements (see _pack_factor). Packing does not
             # change the rank, so the check above reads either shape the same way.
-            if pack != 1 and rank:
-                shape = tuple(shape[:-1]) + (shape[-1] * pack,)
+            if slot.pack != 1 and rank:
+                shape = tuple(shape[:-1]) + (shape[-1] * slot.pack,)
             # The compile path rejects a non-positive runtime dimension inside the
             # shape-policy bind (_validate_positive_int). A cache hit skips that bind
             # entirely, so without this a zero-sized tensor would raise on the launch
@@ -197,24 +199,36 @@ def pack_launch_args(plan: "_LaunchPlan", args: tuple, window_cls=None, *, strea
             # 0-d case, where min() would see an empty sequence.
             if rank and min(shape) <= 0:
                 raise InvalidShape(
-                    f"arg[{index}] '{name}': runtime dimensions must be positive, got {tuple(shape)}"
+                    f"arg[{index}] '{slot.name}': runtime dimensions must be positive, got {tuple(shape)}"
                 )
-            for dim, expected in consts:
+            for dim, expected in slot.const_dims:
                 if shape[dim] != expected:
                     raise InvalidType(
-                        f"arg[{index}] '{name}': dim[{dim}] mismatch — "
+                        f"arg[{index}] '{slot.name}': dim[{dim}] mismatch — "
                         f"expected {expected}, got {shape[dim]}"
                     )
-            for dim in dyn_dims:
+            for dim in slot.dyn_dims:
                 dyn_values.append(shape[dim])
         if stream_device is not None:
             device = arg.device
             if device != stream_device:
                 raise InvalidArgument(
-                    f"arg[{index}] '{name}': AICore launch requires tensors on stream device "
+                    f"arg[{index}] '{slot.name}': AICore launch requires tensors on stream device "
                     f"'{stream_device}', got '{device}'"
                 )
-        append(arg.data_ptr())
+        if layout is None:
+            append(arg.data_ptr())
+            continue
+        # Struct references use raw storage regardless of tensor rank or dtype.
+        size, alignment = layout
+        if not arg.is_contiguous() or arg.nbytes < size:
+            raise InvalidArgument(f"arg[{index}] '{slot.name}': expected a contiguous buffer of at least {size} bytes")
+        address = arg.data_ptr()
+        if not address or address % alignment:
+            raise InvalidArgument(
+                f"arg[{index}] '{slot.name}': expected a non-null address aligned to {alignment} bytes"
+            )
+        append(address)
 
     for var_name, where in plan.dyn_checks:
         first = -1
@@ -228,7 +242,7 @@ def pack_launch_args(plan: "_LaunchPlan", args: tuple, window_cls=None, *, strea
                 first = actual
             elif actual != first:
                 raise InvalidShape(
-                    f"arg[{param_index}] '{plan.slots[param_index][2]}': dynamic shape variable "
+                    f"arg[{param_index}] '{plan.slots[param_index].name}': dynamic shape variable "
                     f"'{var_name}' mismatch — previously {first}, got {actual} at dim[{dim}]"
                 )
     abi_args.extend(dyn_values)

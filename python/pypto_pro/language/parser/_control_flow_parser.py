@@ -335,7 +335,7 @@ class ControlFlowParserMixin:
                 )
         return False
 
-    def _infer_phi_states(self, info: ControlFlowInfo) -> list[PhiState]:
+    def _infer_phi_states(self, info: ControlFlowInfo, span: ir.Span) -> list[PhiState]:
         if not info.jumps:
             return []
         output_count = len(info.jumps[0].outputs)
@@ -349,7 +349,10 @@ class ControlFlowParserMixin:
                 for jump in info.jumps
                 if not self._is_empty_control_flow_value(jump.outputs[index])
             ]
-            merged_type = self._try_promote_if_merge_type([value.type for value in values])
+            types = [value.type for value in values]
+            for incoming in types[1:]:
+                self._check_reference_spaces(types[0], incoming, span)
+            merged_type = self._try_promote_if_merge_type(types)
             state = PhiState(type_equal=self._ssa_types_match)
             if merged_type is not None:
                 state.ty = merged_type
@@ -357,6 +360,20 @@ class ControlFlowParserMixin:
                 state.propagate(value)
             states.append(state)
         return states
+
+    def _check_reference_spaces(self, lhs: ir.Type, rhs: ir.Type, span: ir.Span) -> None:
+        """Only corresponding tuple elements share a pointer slot at a merge."""
+        if isinstance(lhs, ir.TupleType) and isinstance(rhs, ir.TupleType):
+            if len(lhs.types) == len(rhs.types):
+                for left, right in zip(lhs.types, rhs.types, strict=True):
+                    self._check_reference_spaces(left, right, span)
+        elif _is_reference_type(lhs) and _is_reference_type(rhs) and lhs.memory_space != rhs.memory_space:
+            raise InvalidVal(
+                f"Cannot merge aggregate references from different memory spaces "
+                f"({lhs.memory_space}, {rhs.memory_space})",
+                span=span,
+                hint="Keep GM and local references in separate variables across branches and loops.",
+            )
 
     def _update_phi_constant(self, result: ir.Var, state: PhiState) -> None:
         """Record PhiState's complete constant value under the result SSA name."""
@@ -543,6 +560,7 @@ class ControlFlowParserMixin:
             for slot, value in zip(slots, jump.outputs):
                 if self._is_empty_control_flow_value(value):
                     continue
+                self._check_reference_spaces(slot.init_value.type, value.type, span)
                 if is_for_loop or is_continue:
                     slot.state.body_phi.propagate(value, fail_eagerly=True)
                 if is_for_loop or is_break:
@@ -710,7 +728,7 @@ class ControlFlowParserMixin:
         with self.scope_manager.change_if_info(info):
             else_body, _ = self._parse_if_region(stmt.orelse, span)
 
-        phi_states = self._infer_phi_states(info)
+        phi_states = self._infer_phi_states(info, span)
         if len(phi_states) != len(writes):
             raise InvalidVal("If jump output count must match the collected merge names")
 

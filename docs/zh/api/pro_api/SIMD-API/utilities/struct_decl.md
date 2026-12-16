@@ -18,6 +18,8 @@
 
 装饰器形式支持调用形式不具备的能力：嵌套结构体字段、多维数组字段，以及通过pypto_pro.language.array(size, type=Segment)声明结构体数组。
 
+基于装饰器声明的结构体，本页还涉及三类用法：通过[pypto_pro.language.sizeof](./sizeof.md)、[pypto_pro.language.alignof](./alignof.md)、[pypto_pro.language.offsetof](./offsetof.md)在Host侧查询布局；通过[pypto_pro.language.to_torch](./to_torch.md)、[pypto_pro.language.from_torch](./from_torch.md)在Host侧与连续张量互相转换；以及把结构体直接作为Kernel形参，按GM结构体指针传递。
+
 ## 函数原型
 
 ```python
@@ -30,7 +32,7 @@ pypto_pro.language.struct(cls: type) -> type
 
 | 参数名 | 输入/输出 | 说明 |
 |---|---|---|
-| cls | 输入 | 被装饰的普通类。类名即结构体类型名，带注解的字段按声明顺序构成布局。字段注解支持：<br>- 数据类型枚举（例如pypto_pro.language.DT_UINT32）：该数据类型的标量。<br>- pypto_pro.language.Array[N, T]、pypto_pro.language.Array[(M, N), T]：定长数组；T可以是标量、另一个已声明结构体或嵌套的pypto_pro.language.Array。<br>- 另一个pypto_pro.language.struct类：嵌套结构体；被嵌套的类必须先声明。<br>- pypto_pro.language.Ptr[T]：指针字段（仅注解；构造或拷贝含指针字段的结构体暂不支持）。<br>pypto_pro.language.Array[size, type]是注解辅助类型：size是正编译期整数或维度元组，type是上述字段类型之一。 |
+| cls | 输入 | 被装饰的普通类。类名即结构体类型名，带注解的字段按声明顺序构成布局。字段注解支持：<br>- 数据类型枚举（例如pypto_pro.language.DT_UINT32）：该数据类型的标量。<br>- pypto_pro.language.Array[N, T]、pypto_pro.language.Array[(M, N), T]：定长数组；T可以是标量、另一个已声明结构体或嵌套的pypto_pro.language.Array。<br>- 另一个pypto_pro.language.struct类：嵌套结构体；被嵌套的类必须先声明。<br>- pypto_pro.language.Ptr[T]：指针字段（仅注解；Kernel局部构造或拷贝含指针字段的结构体暂不支持）。<br>pypto_pro.language.Array[size, type]是注解辅助类型：size是正编译期整数或维度元组，type是上述字段类型之一。 |
 
 ## 约束说明
 
@@ -41,6 +43,8 @@ pypto_pro.language.struct(cls: type) -> type
 - 同名重复注册且布局不同会被拒绝。
 - 实例字段可读写（rec.tag = 7、rec.flags[0] = 1）。实例是存储引用：alias = rec引用同一份存储；需要独立副本时使用[pypto_pro.language.copy](./copy.md)。
 - 存储在整个Kernel内存活；在循环内创建的存储只在该循环的一次迭代内存活，对它的引用不得离开该迭代。inline helper返回实例时返回的是该实例的引用，而不是副本；需要独立副本时使用[pypto_pro.language.copy](./copy.md)。实例直接或嵌套出现在inline helper返回的值元组中时，同样按引用返回。
+- 作为Kernel形参时，仅支持通过`pypto_pro.language.jit`装饰的eager AICore SIMD Kernel入口（Cube/Vector执行域）；Vector Function、inline helper的形参以及AICPU、SIMT Kernel不支持结构体参数。形参类型必须是显式通过`pypto_pro.language.struct`声明的类，继承该类的子类会被拒绝。
+- 作为Kernel形参的启动实参必须是连续张量，字节数不少于`pypto_pro.language.sizeof`，地址按`pypto_pro.language.alignof`对齐，并与启动流位于同一设备。
 
 ## 返回值说明
 

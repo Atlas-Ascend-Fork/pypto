@@ -21,7 +21,7 @@ from typing import Any
 
 from pypto.pypto_impl import ir
 from pypto_pro.ir import IRBuilder
-from pypto_pro.ir._utils import require_scalar_with_dtype
+from pypto_pro.ir._utils import _is_reference_type, require_scalar_with_dtype
 
 from ..._errors import (
     CommonInner,
@@ -38,6 +38,7 @@ from ..._errors import (
 from ..typing._tiling import get_tiling_fields, get_tiling_tuple_type, is_tiling_class
 from ..typing.direction import Local
 from ..typing.shape import _ShapePolicy
+from ..typing.struct import _struct_type_of
 from ._assignment_parser import AssignmentParserMixin
 from ._buffer_parser import BufferParserMixin, TileGroupFacts
 from ._call_parser import CallParserMixin, _check_type_compatible, _validate_simt_tensor_type
@@ -192,6 +193,7 @@ class ASTParser(
         void_return_only: bool = False,
         void_return_context: str = "this function",
         allow_early_return: bool = False,
+        kernel_entry: bool = False,
     ):
         """Initialize AST parser.
 
@@ -214,6 +216,9 @@ class ASTParser(
                 This is intentionally separate from void_return_only: @pl.jit
                 are void-only but allow early/multiple returns, while @pl.vector_function
                 and @pl.pipeline.stage are void-only and still require a single tail return.
+            kernel_entry: True only on the two kernel-entry parse paths (KernelDef and the
+                pipeline probe), enabling GM struct parameter annotations. Nested VF/helper
+                parsers leave it off.
             target: Required Cube/Vector/Aicpu target for target-specific parsing.
         """
         if target not in (ir.SectionKind.Cube, ir.SectionKind.Vector, ir.SectionKind.Aicpu):
@@ -346,6 +351,7 @@ class ASTParser(
         self._void_return_only = void_return_only
         self._void_return_context = void_return_context
         self._allow_early_return = allow_early_return
+        self._kernel_entry = kernel_entry
         # Current assignment LHS name; set before parse_expression so helpers
         # (_build_tile_group_ir, _parse_struct_array_expr) can name intermediate vars.
         self.current_target_name: str = ""
@@ -984,36 +990,85 @@ class ASTParser(
             self.scope_manager.define_var(param_name, window_var, allow_redef=True)
             return False
 
-        # 2) A call-site type is available for delayed VF parsing.
-        if callsite_type is not None:
-            if arg.annotation is not None and not is_local:
-                annotated_type = self.type_resolver.resolve_param_type(
-                    arg.annotation, parameter_name=param_name, parameter_index=parameter_index
-                )
-                with current_span(param_span):
-                    _check_type_compatible(annotated_type, callsite_type, what="VF parameter", name=param_name)
-            param_type = self._attach_ptr_to_tensor_type(param_name, callsite_type, param_span)
-            param_var = f.param(param_name, param_type, param_span)
-            self.scope_manager.define_var(param_name, param_var, allow_redef=True)
-            return is_local
+        struct_ptr = self._resolve_struct_param_type(arg, param_span)
+        if struct_ptr is not None:
+            param_type = struct_ptr
+        elif callsite_type is not None:
+            param_type = self._resolve_callsite_param_type(arg, parameter_index, param_span, callsite_type, is_local)
+        else:
+            param_type = self._resolve_annotated_param_type(arg, parameter_index, param_span)
 
-        # 3) Annotation-only path for eagerly parsed functions.
+        param_var = f.param(param_name, param_type, param_span)
+        self.scope_manager.define_var(param_name, param_var, allow_redef=True)
+        return is_local
+
+    def _resolve_struct_param_type(self, arg: ast.arg, span: ir.Span) -> ir.PtrType | None:
+        """Lower an explicit @pl.struct entry annotation to a GM reference."""
+        annotation = arg.annotation
+        if not isinstance(annotation, (ast.Name, ast.Attribute)):
+            return None
+        success, value = self.expr_evaluator.try_eval_expr(annotation)
+        if not success or not isinstance(value, type):
+            return None
+        struct_type = _struct_type_of(value)
+        if struct_type is None:
+            if hasattr(value, "__pypto_struct_type__"):
+                raise InvalidType(
+                    f"Annotation '{ast.unparse(annotation)}' must be explicitly declared with @pl.struct",
+                    span=self.span_tracker.get_span(annotation),
+                )
+            return None
+
+        if (
+            not self._kernel_entry
+            or self._current_func_type != ir.FunctionType.Opaque
+            or self._target not in (ir.SectionKind.Cube, ir.SectionKind.Vector)
+        ):
+            raise NotSupported(
+                f"Struct parameter '{arg.arg}' of type '{struct_type.name}' is only "
+                "supported on eager AICore SIMD @pl.jit kernel entries",
+                span=span,
+                hint="Pass the struct fields explicitly or move the access into the kernel body.",
+            )
+        try:
+            ir.sizeof(struct_type)
+        except ValueError as error:
+            raise NotSupported(
+                f"Struct parameter '{arg.arg}' of type '{struct_type.name}' cannot cross the GM ABI: {error}",
+                span=span,
+            ) from None
+        return ir.PtrType(struct_type, ir.MemorySpace.DDR)
+
+    def _resolve_callsite_param_type(
+        self, arg: ast.arg, parameter_index: int, span: ir.Span, callsite_type: ir.Type, is_local: bool
+    ) -> ir.Type:
+        """Check the inferred VF argument type against its optional annotation."""
+        if _is_reference_type(callsite_type):
+            raise NotSupported(f"VF parameter '{arg.arg}' cannot accept an aggregate reference", span=span)
+        if arg.annotation is not None and not is_local:
+            annotated_type = self.type_resolver.resolve_param_type(
+                arg.annotation, parameter_name=arg.arg, parameter_index=parameter_index
+            )
+            with current_span(span):
+                _check_type_compatible(annotated_type, callsite_type, what="VF parameter", name=arg.arg)
+        return self._attach_ptr_to_tensor_type(arg.arg, callsite_type, span)
+
+    def _resolve_annotated_param_type(self, arg: ast.arg, parameter_index: int, span: ir.Span) -> ir.Type:
+        """Resolve a parameter of an eagerly parsed function."""
         if arg.annotation is None:
             raise InvalidType(
-                f"Parameter '{param_name}' missing type annotation",
-                span=param_span,
+                f"Parameter '{arg.arg}' missing type annotation",
+                span=span,
                 hint="Add a type annotation like: x: pl.Tensor[[64], pl.DT_FP32]",
                 parser_retry=True,
             )
         param_type = self.type_resolver.resolve_param_type(
-            arg.annotation, parameter_name=param_name, parameter_index=parameter_index
+            arg.annotation, parameter_name=arg.arg, parameter_index=parameter_index
         )
-        param_type = self._attach_ptr_to_tensor_type(param_name, param_type, param_span)
+        param_type = self._attach_ptr_to_tensor_type(arg.arg, param_type, span)
         if self._current_func_type == ir.FunctionType.SimtKernel:
-            self._validate_simt_kernel_param(param_name, param_type, param_span)
-        param_var = f.param(param_name, param_type, param_span)
-        self.scope_manager.define_var(param_name, param_var, allow_redef=True)
-        return False
+            self._validate_simt_kernel_param(arg.arg, param_type, span)
+        return param_type
 
     def _hoist_closure_tuples(self) -> None:
         """Anchor convertible closure tuple/list values at function entry.

@@ -1,0 +1,20 @@
+program #entry() {
+    struct<ParamChild> {
+        int64_t x;
+        uint32_t y;
+    }
+
+    struct<ParamFoo> {
+        uint32_t a;
+        uint64_t b;
+        struct<ParamChild> child;
+    }
+
+    function struct_param_kernel incast(ptr<struct<ParamFoo>> %state_0) outcast() #entry(false) #type(pro) {
+        uint32_t %_expr_tmp_0_0 = ptr.load(ptr.field(%state_0, field=a));
+        uint64_t %_expr_tmp_1_0 = (cast uint64_t %_expr_tmp_0_0);
+        ptr.store(ptr.field(%state_0, field=b), %_expr_tmp_1_0);
+        ptr.store(ptr.field(%state_0, field=a), 1);
+        return;
+    }
+}
