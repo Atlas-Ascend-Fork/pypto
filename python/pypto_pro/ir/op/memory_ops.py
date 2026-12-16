@@ -78,6 +78,7 @@ from .hif4_ops import (
 from .tile_ops import (
     _ACC_FRACTAL,
     _DEFAULT_FRACTAL,
+    _DEFAULT_LAYOUTS_3510,
     _MX_SCALE_FRACTAL,
     _PAD_VALUES,
     _frontend_dtype_name,
@@ -1207,6 +1208,409 @@ def _ir_move(
     if pre_quant_scalar is not None:
         args.append(pre_quant_scalar)
     return _ir_core.create_op_call("block.move", args, kwargs, actual_span)
+
+
+_MOVE_MANY_FRACTAL_BYTES = 512
+_MOVE_MANY_MAX_REPEAT = 255
+# Dtypes the L1->L0 MTE1 move accepts as a whole number of 32B c0 blocks, limited to
+# the combinations the single-Tile pl.move gate carries (fp32 yes, int32/uint32 no).
+# 4-bit types need the packed `_s4` instruction; int16/uint16/64-bit have no overload.
+_MOVE_MANY_DTYPES = (
+    DataType.FP16,
+    DataType.BF16,
+    DataType.FP32,
+    DataType.INT8,
+    DataType.FP8E4M3FN,
+    DataType.FP8E5M2,
+    DataType.HF8,
+)
+
+
+def _is_move_sequence(value: Any) -> bool:
+    """Whether a pl.move operand carries a tuple IR type (written as list/tuple).
+
+    Only the form is judged here; element legality (every element is a Tile) is
+    checked by ``_ir_move_many``.
+    """
+    return isinstance(getattr(value, "type", None), _ir_core.TupleType)
+
+
+_MOVE_ADDR_STATIC = "static"
+_MOVE_ADDR_DYNAMIC = "dynamic"
+
+
+def _subview_byte_offset(call: Expr) -> "int | None":
+    """Constant byte offset of a ``block.subview`` window inside its container.
+
+    Mirrors ``pto::GetTileOffset`` so the batch-move proof can treat the view as
+    ``base + constant``: ND/DN use row/column strides, NZ/ZN use the fractal grid
+    of the container's *physical* shape. Returns None when a slice start is runtime.
+    """
+    if not isinstance(call, _ir_core.Call) or len(call.args) != 3:
+        return None
+    container, offsets = call.args[0], call.args[1]
+    container_type = getattr(container, "type", None)
+    if not isinstance(container_type, _IRTileType):
+        return None
+    if not isinstance(offsets, _ir_core.MakeTuple) or len(offsets.elements) != 2:
+        return None
+    offsets_values = _const_int_values(list(offsets.elements))
+    shape = _const_int_values(list(container_type.shape))
+    if offsets_values is None or shape is None or len(shape) != 2:
+        return None
+    layout = _tile_layout(container_type)
+    hardware_info = getattr(container_type, "hardware_info", None)
+    if layout is None or hardware_info is None:
+        return None
+    row_start, col_start = offsets_values
+    rows_static, cols_static = shape
+    dtype_bits = int(container_type.dtype.get_bit())
+    if layout == Layout.ND:
+        element_offset = row_start * cols_static + col_start
+    elif layout == Layout.DN:
+        element_offset = col_start * rows_static + row_start
+    elif layout in (Layout.NZ, Layout.ZN):
+        c0 = 256 // dtype_bits
+        fractal = hardware_info.fractal
+        if fractal == 1024:
+            inner_rows, inner_cols = 16, 16
+        elif layout == Layout.NZ:
+            inner_rows, inner_cols = 16, c0
+        else:
+            inner_rows, inner_cols = c0, 16
+        inner_numel = inner_rows * inner_cols
+        block_row, block_col = row_start // inner_rows, col_start // inner_cols
+        inner_row, inner_col = row_start % inner_rows, col_start % inner_cols
+        if layout == Layout.NZ:
+            element_offset = ((rows_static // inner_rows) * block_col + block_row) * inner_numel + \
+                inner_row * inner_cols + inner_col
+        else:
+            element_offset = ((cols_static // inner_cols) * block_row + block_col) * inner_numel + \
+                inner_col * inner_rows + inner_row
+    else:
+        return None
+    return element_offset * dtype_bits // 8
+
+
+def _resolve_move_address(tile: Expr, parser: Any = None) -> "tuple | None":
+    """Resolve a Tile to ``(kind, base, constant byte offset)``.
+
+    ``static`` means the offset is an absolute compile-time address; ``dynamic`` means
+    the tile is a view of a runtime-selected base (``base`` is that base Expr). One
+    level of sub-view is supported: its constant byte offset is added on top of its
+    container's address. A view whose container is itself a view is not merged.
+    A value merged from several views (recorded as None) has no known window, so
+    it is not resolved either.
+    """
+    subview_meta = getattr(parser, "subview_meta", None) if parser is not None else None
+    if subview_meta is not None and tile in subview_meta:
+        call = subview_meta[tile]
+        if call is None:
+            return None
+        container = call.args[0]
+        if container in subview_meta:
+            return None
+        byte_offset = _subview_byte_offset(call)
+        if byte_offset is None:
+            return None
+        parent = _resolve_move_address(container, parser)
+        if parent is None:
+            return None
+        kind, base, parent_offset = parent
+        return (kind, base, parent_offset + byte_offset)
+    # Every spelling of one tile (the tile itself and its aliases) must give the
+    # same base, so an operand is first reduced to the tile it names.
+    root = parser.alias_root_of(tile) if hasattr(parser, "alias_root_of") else tile
+    if parser is not None and parser.is_runtime_slot(root):
+        # A tile selected from a rotating TileGroup slot carries a static memref addr
+        # (that of one slot) but its runtime address is chosen by the cursor.
+        return (_MOVE_ADDR_DYNAMIC, root, 0)
+    memref = getattr(getattr(root, "type", None), "memref", None)
+    addr = getattr(memref, "addr", None)
+    if isinstance(addr, ConstInt):
+        return (_MOVE_ADDR_STATIC, None, int(addr.value))
+    return (_MOVE_ADDR_DYNAMIC, root, 0)
+
+
+def _move_many_k0(dtype) -> "int | None":
+    """Elements in one 32B c0 block for a supported dtype, or None."""
+    if dtype not in _MOVE_MANY_DTYPES:
+        return None
+    return (32 * 8) // int(dtype.get_bit())
+
+
+def _const_int_or_folded(expr: Expr) -> "int | None":
+    """Constant int of a scalar expression, folding simple arithmetic."""
+    value = _const_int_value(expr)
+    if value is not None:
+        return value
+    for op_type, fold in ((_ir_core.Sub, lambda a, b: a - b),
+                          (_ir_core.Add, lambda a, b: a + b),
+                          (_ir_core.Mul, lambda a, b: a * b)):
+        if isinstance(expr, op_type):
+            left, right = _const_int_or_folded(expr.left), _const_int_or_folded(expr.right)
+            return None if left is None or right is None else fold(left, right)
+    return None
+
+
+def _valid_shape_touched(tile: Expr, parser: Any = None) -> bool:
+    """Whether ``tile`` (or a parent view / group slot) got a runtime valid shape."""
+    modified = getattr(parser, "valid_shape_modified", None) if parser is not None else None
+    if not modified:
+        return False
+    buffer_refs_of = getattr(parser, "buffer_refs_of", None)
+    if buffer_refs_of is not None:
+        for ref in buffer_refs_of(tile):
+            group = id(ref.buffer)
+            # A runtime-selected slot may be any slot of its group, and a fixed slot
+            # may be the one a runtime selection picked.
+            if ref.slot is None:
+                if any(key[0] == group for key in modified):
+                    return True
+            elif (group, ref.slot) in modified or (group, None) in modified:
+                return True
+    # A view already resolves to its parent tile, so the alias root suffices.
+    expr = parser.alias_root_of(tile) if hasattr(parser, "alias_root_of") else tile
+    return expr is not None and expr in modified
+
+
+def _move_many_block_fractals(tile: Expr, parser: Any = None) -> "int | None":
+    """M fractals per block: rows 16*m, cols one k0, address resolvable."""
+    tile_type = getattr(tile, "type", None)
+    if not isinstance(tile_type, _IRTileType):
+        return None
+    k0 = _move_many_k0(tile_type.dtype)
+    if k0 is None:
+        return None
+    subview_meta = getattr(parser, "subview_meta", None) if parser is not None else None
+    call = subview_meta.get(tile) if subview_meta else None
+    if subview_meta is not None and tile in subview_meta and call is None:
+        return None
+    if call is not None:
+        valid = call.args[2]
+        shape = None
+        if isinstance(valid, _ir_core.MakeTuple):
+            values = [_const_int_or_folded(element) for element in valid.elements]
+            shape = None if any(value is None for value in values) else values
+    else:
+        dims = list(tile_type.shape)
+        shape = _const_int_values(dims) if len(dims) == 2 else None
+        view = getattr(tile_type, "tile_view", None)
+        valid = getattr(view, "valid_shape", None) if view is not None else None
+        if shape is not None and valid is not None:
+            values = [_const_int_value(dim) for dim in valid]
+            static_values = [value for value in values if value is not None and value != -1]
+            if all(value is not None and value != -1 for value in values):
+                # A statically declared tail block moves only its valid extent.
+                shape = values
+            elif static_values:
+                # Partially dynamic valid shape: the extent is not provable.
+                return None
+    if shape is None or len(shape) != 2:
+        return None
+    rows_value, cols_value = shape
+    if cols_value != k0 or rows_value < 16 or rows_value % 16:
+        return None
+    if _resolve_move_address(tile, parser) is None:
+        return None
+    return rows_value // 16
+
+
+def _is_move_many_block(tile: Expr, parser: Any = None) -> bool:
+    """One block of m whole fractals (16*m rows x k0 columns)."""
+    return _move_many_block_fractals(tile, parser) is not None
+
+
+def _move_many_effective_layout(tile_type) -> "Layout | None":
+    """Tile layout, or the 3510 default of its memory space when the type carries none."""
+    layout = _tile_layout(tile_type)
+    if layout is not None:
+        return layout
+    memref = getattr(tile_type, "memref", None)
+    space = getattr(memref, "memory_space_", None)
+    return _DEFAULT_LAYOUTS_3510.get(space) if space is not None else None
+
+
+def _is_move_many_pair(dst: Expr, src: Expr, parser: Any = None) -> bool:
+    """Whether one pair may take part in a merged instruction.
+
+    This is a merge-eligibility test, not an input-validity test: a pair that fails
+    it still lowers to a single ``block.move`` (see ``_ir_move_many``).
+
+    The layout check keeps the merged instruction on the non-transpose load path
+    (Mat NZ -> Left NZ, Mat ZN -> Right ZN). Any other source/destination layout
+    pair needs the separate transposed load (img2colv2 / *_transpose), which a
+    plain ``load_cbuf_to_ca/cb`` batch cannot reproduce.
+    """
+    if not isinstance(dst.type, _IRTileType) or not isinstance(src.type, _IRTileType):
+        return False
+    dst_mem = getattr(getattr(dst.type, "memref", None), "memory_space_", None)
+    src_mem = getattr(getattr(src.type, "memref", None), "memory_space_", None)
+    if (src_mem, dst_mem) not in ((MemorySpace.Mat, MemorySpace.Left),
+                                  (MemorySpace.Mat, MemorySpace.Right)):
+        return False
+    if _move_many_effective_layout(dst.type) != _move_many_effective_layout(src.type):
+        return False
+    if _valid_shape_touched(dst, parser) or _valid_shape_touched(src, parser):
+        # The single move follows the runtime valid shape; a merged instruction
+        # uses the static block shape, so the two would differ.
+        return False
+    return _is_move_many_block(dst, parser) and _is_move_many_block(src, parser)
+
+
+def _side_stride(resolved: "list") -> "int | None":
+    """Constant byte stride of one side, or None when it cannot be proven.
+
+    All-static addresses give absolute offsets. All-dynamic ones must share one base
+    Expr (the same ``current()`` result); their offsets are view offsets from that base.
+    """
+    kinds = {item[0] for item in resolved}
+    if kinds == {_MOVE_ADDR_STATIC}:
+        offsets = [item[2] for item in resolved]
+    elif kinds == {_MOVE_ADDR_DYNAMIC}:
+        if len({id(item[1]) for item in resolved}) != 1:
+            return None
+        offsets = [item[2] for item in resolved]
+    else:
+        return None
+    deltas = {later - earlier for earlier, later in zip(offsets, offsets[1:])}
+    return deltas.pop() if len(deltas) == 1 else None
+
+
+def _move_many_run_attrs(run: "list", parser: Any = None) -> "dict[str, int] | None":
+    """Attrs for one equidistant run, or None when it cannot become one instruction."""
+    if len(run) < 2 or len(run) > _MOVE_MANY_MAX_REPEAT:
+        return None
+    first_dst, first_src = run[0]
+    path = (first_src.type.memref.memory_space_, first_dst.type.memref.memory_space_)
+    dtype = first_src.type.dtype
+    m_step = _move_many_block_fractals(first_dst, parser)
+    for dst, src in run:
+        if not _is_move_many_pair(dst, src, parser):
+            return None
+        if (src.type.memref.memory_space_, dst.type.memref.memory_space_) != path or src.type.dtype != dtype:
+            return None
+        if (_move_many_block_fractals(dst, parser) != m_step
+                or _move_many_block_fractals(src, parser) != m_step):
+            return None
+    src_resolved = [_resolve_move_address(src, parser) for _dst, src in run]
+    dst_resolved = [_resolve_move_address(dst, parser) for dst, _src in run]
+    if any(item is None for item in src_resolved) or any(item is None for item in dst_resolved):
+        return None
+    src_delta = _side_stride(src_resolved)
+    dst_delta = _side_stride(dst_resolved)
+    if src_delta is None or dst_delta is None:
+        return None
+    # Merge exactly as written: overlapping destinations are allowed (the hardware
+    # iterates k in order, so "later write wins" still holds; verified on 950).
+    for delta in (src_delta, dst_delta):
+        if delta < 0 or delta % _MOVE_MANY_FRACTAL_BYTES:
+            return None
+        if delta // _MOVE_MANY_FRACTAL_BYTES > 0xFFFF:
+            return None
+    return {"count": len(run), "src_stride": src_delta, "dst_stride": dst_delta, "m_step": m_step}
+
+
+def _split_move_runs(pairs: "list", parser: Any = None) -> "list[list]":
+    """Greedily split written-order pairs into equidistant runs.
+
+    A run keeps growing while appending the next pair still yields mergeable attrs;
+    otherwise the next pair starts a new run. Runs of length 1 lower to single moves.
+    """
+    runs = [[pairs[0]]]
+    for pair in pairs[1:]:
+        if _move_many_run_attrs(runs[-1] + [pair], parser) is not None:
+            runs[-1].append(pair)
+        else:
+            runs.append([pair])
+    return runs
+
+
+def _move_many_offset_fallback(dst: Expr, src: Expr, parser: Any = None) -> "list | None":
+    """Offset form for a source sub-view paired with an independent destination.
+
+    A Mat sub-view keeps the parent shape in its IR type, so the plain per-pair
+    move would reject the shape mismatch. ``pl.move(dst, parent, [row, col])`` is
+    the documented single-Tile way to extract that window, so the fallback stays
+    equivalent to what the user could write without the tuple form.
+    """
+    subview_meta = getattr(parser, "subview_meta", None) if parser is not None else None
+    src_view = subview_meta.get(src) if subview_meta else None
+    if src_view is None or (subview_meta is not None and dst in subview_meta):
+        return None
+    src_mem = getattr(getattr(src.type, "memref", None), "memory_space_", None)
+    dst_mem = getattr(getattr(dst.type, "memref", None), "memory_space_", None)
+    if (src_mem, dst_mem) not in ((MemorySpace.Mat, MemorySpace.Left), (MemorySpace.Mat, MemorySpace.Right)):
+        return None
+    src_shape = _const_int_values(src.type.shape)
+    dst_shape = _const_int_values(dst.type.shape)
+    if src_shape is None or dst_shape is None or src_shape == dst_shape:
+        return None
+    offsets = src_view.args[1]
+    if not isinstance(offsets, _ir_core.MakeTuple):
+        return None
+    return src_view.args[0], list(offsets.elements)
+
+
+def _ir_move_many(
+    self, dst_tile: Expr, src_tile: Expr, offset, acc_to_vec_mode, relu_pre_mode, scale, phase, *,
+    span: Span,
+) -> Expr:
+    """pl.move(tuple, tuple): group equidistant runs, keep the rest as single moves.
+
+    A run of >=2 consecutive pairs that share one memory path and dtype, are each a
+    16x16 fp16/bf16 block with a compile-time address, and have constant source/target
+    byte deltas becomes one ``block.move_many`` (one native instruction). Every other
+    pair — other shapes, other paths, unprovable addresses — falls back to the existing
+    single ``block.move`` path, so the pair form stays equivalent to one ``pl.move``
+    per pair and order is preserved.
+    """
+    if (offset is not None or acc_to_vec_mode is not None or relu_pre_mode is not None
+            or scale is not None or phase is not None):
+        raise NotSupported(
+            "move: the tuple form does not support offset/acc_to_vec_mode/relu_pre_mode/scale/phase; "
+            "use a single-Tile pl.move for those",
+            span=span,
+        )
+    dsts = list(_to_make_tuple(dst_tile, span).elements)
+    srcs = list(_to_make_tuple(src_tile, span).elements)
+    if len(dsts) != len(srcs):
+        raise InvalidArgument(
+            f"move: dst/src sequence lengths differ ({len(dsts)} vs {len(srcs)})", span=span)
+    if not dsts:
+        raise InvalidArgument("move: the dst/src sequences must not be empty", span=span)
+
+    pairs = list(zip(dsts, srcs))
+    for dst, src in pairs:
+        if not isinstance(dst.type, _IRTileType) or not isinstance(src.type, _IRTileType):
+            raise InvalidType("move: every dst/src sequence element must be a Tile", span=span)
+
+    runs = _split_move_runs(pairs, self)
+
+    calls = []
+    for run in runs:
+        attrs = _move_many_run_attrs(run, self)
+        if attrs is None:
+            for dst, src in run:
+                fallback = _move_many_offset_fallback(dst, src, self)
+                if fallback is None:
+                    calls.append(_ir_move(dst, src, span=span))
+                    continue
+                container, offsets = fallback
+                calls.append(_ir_move(dst, container, offset=offsets, span=span))
+            continue
+        # The batch op must never accept a layout/dtype pair the single-Tile path
+        # rejects (e.g. fp16 -> bf16 used to merge because the block shape only
+        # pins the c0 width). Fallback pairs keep _ir_move's own gate.
+        for dst, src in run:
+            _check_layout_dtype("move", src, dst)
+        dst_tuple = _ir_core.MakeTuple([dst for dst, _ in run], span)
+        src_tuple = _ir_core.MakeTuple([src for _, src in run], span)
+        calls.append(_ir_core.create_op_call("block.move_many", [dst_tuple, src_tuple], attrs, span))
+
+    for call in calls[:-1]:
+        self.builder.emit(_ir_core.AssignStmt([], call, span))
+    return calls[-1]
 
 
 _IMG2COL_DTYPES: tuple[DataType, ...] = (DataType.FP16, DataType.BF16)
@@ -3111,6 +3515,23 @@ def _build_move(
     acc_to_vec_mode: AccToVecMode | None = None, relu_pre_mode: ReluPreMode | None = None,
     scale: Expr | None = None, phase: STPhase | None = None, span: Span,
 ) -> Expr:
+    # Both operands must use the same form: a tuple/list of Tiles, or a single
+    # Tile. Validating here keeps a mixed call from falling into the single-Tile
+    # shape checks and names the correct form in the error.
+    dst_is_seq = _is_move_sequence(dst_tile)
+    src_is_seq = _is_move_sequence(src_tile)
+    if dst_is_seq != src_is_seq:
+        single = "src_tile" if dst_is_seq else "dst_tile"
+        raise InvalidArgument(
+            f"move: dst_tile and src_tile must both be sequences, or both be a single Tile; "
+            f"got a sequence on one side and a single Tile for {single}. Wrap the single Tile "
+            f"in a tuple/list, or use one pl.move per pair",
+            span=span,
+        )
+    if dst_is_seq:
+        return _ir_move_many(
+            self, dst_tile, src_tile, offset, acc_to_vec_mode, relu_pre_mode, scale, phase, span=span,
+        )
     scale = _prepare_scale(scale)
     return _ir_move(
         dst_tile, src_tile, offset, acc_to_vec_mode=acc_to_vec_mode, relu_pre_mode=relu_pre_mode,

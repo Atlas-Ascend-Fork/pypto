@@ -1,0 +1,12 @@
+function _kernel_fallback incast(int64_t %_e_0) outcast() #entry(false) #type(pro) {
+    tuple<int64_t, int64_t> %_tuple_anchor_0_0 = tuple(16, 16);
+    mutex_tile<tile<16 x 16, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 0> %d0_0 = block.make_mutex_tile(tuple(16, 16), tuple(), tuple(), dtype=half, target_memory=Vec, compact=1, memref_addr=0, memref_size=512, memref_id=<id>);
+    mutex_tile<tile<16 x 16, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 0> %d1_0 = block.make_mutex_tile(tuple(16, 16), tuple(), tuple(), dtype=half, target_memory=Vec, compact=1, memref_addr=1024, memref_size=512, memref_id=<id>);
+    mutex_tile<tile<16 x 16, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 0> %s0_0 = block.make_mutex_tile(tuple(16, 16), tuple(), tuple(), dtype=half, target_memory=Vec, compact=1, memref_addr=4096, memref_size=512, memref_id=<id>);
+    mutex_tile<tile<16 x 16, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 0> %s1_0 = block.make_mutex_tile(tuple(16, 16), tuple(), tuple(), dtype=half, target_memory=Vec, compact=1, memref_addr=5120, memref_size=512, memref_id=<id>);
+    tuple<mutex_tile<tile<16 x 16, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 0>, mutex_tile<tile<16 x 16, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 0>> %_tuple_anchor_1_0 = tuple(%d0_0, %d1_0);
+    tuple<mutex_tile<tile<16 x 16, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 0>, mutex_tile<tile<16 x 16, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 0>> %_tuple_anchor_2_0 = tuple(%s0_0, %s1_0);
+    block.move(%d0_0, %s0_0);
+    block.move(%d1_0, %s1_0);
+    return;
+}

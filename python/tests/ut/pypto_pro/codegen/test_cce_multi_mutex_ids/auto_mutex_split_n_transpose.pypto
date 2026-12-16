@@ -12,6 +12,7 @@ class _TileGroupCursor {
 public:
     int64_t cursor;
 };
+#include <pypto_datamove.h>
 #include <pypto_dump.h>
 __aicore__ inline void _auto_mutex_split_n_transpose_kernel_impl_cube(__gm__ half* a_0_ptr, __gm__ half* b_0_ptr, __gm__ float* out_0_ptr)
 {

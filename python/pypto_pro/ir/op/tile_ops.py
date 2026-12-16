@@ -1007,15 +1007,44 @@ def _build_reinterpret(
     new_tile = _ir_reinterpret(tile, shape=new_shape, dtype=kwargs.get("dtype"), layout=kwargs.get("layout"), span=span)
     self._transfer_auto_mutex_type(new_tile, tile)
 
-    # The reinterpreted tile aliases the same buffer, so it inherits the source's
-    # group origin (same propagation pattern as GetItemExpr in _expression_parser).
-    self._transfer_group_metadata(new_tile, tile)
+    # The reinterpreted tile shares the source's buffer, so it inherits the group
+    # origin. It is a new tile with its own extent, not another name for the source.
+    self._transfer_group_metadata(new_tile, tile, alias=False)
     return new_tile
 
 
 def _static_shape_ints(shape: Sequence[Expr], what: str) -> list[int]:
     """Read the compile-time integer dimensions of a tile/tensor type."""
     return [require_const_int(dim, subject=f"{what} shape dimension") for dim in shape]
+
+
+def _mark_valid_shape_modified(parser, tile: Expr) -> None:
+    """Record that ``tile`` gets a runtime valid shape.
+
+    Batch moves derive their extent from the shape known at parse time, so an
+    operand whose valid shape may change at runtime must stay on the per-pair
+    single-move path. A tile of a group is recorded by its group and slot, so
+    another spelling of the same slot is recognised while the other slots of the
+    group keep merging. A tile without a group is recorded by its alias root.
+    """
+    modified = getattr(parser, "valid_shape_modified", None)
+    if modified is None:
+        return
+    keys = _slot_keys(parser, tile)
+    modified.update(keys)
+    if keys:
+        return
+    root = parser.alias_root_of(tile) if hasattr(parser, "alias_root_of") else tile
+    if root is not None:
+        modified.add(root)
+
+
+def _slot_keys(parser, tile) -> tuple:
+    """``(group identity, slot)`` for each group slot ``tile`` refers to."""
+    buffer_refs_of = getattr(parser, "buffer_refs_of", None)
+    if buffer_refs_of is None:
+        return ()
+    return tuple((id(ref.buffer), ref.slot) for ref in buffer_refs_of(tile))
 
 
 @op_impl("set_validshape")
@@ -1029,6 +1058,7 @@ def _build_set_validshape(self, tile: Expr, shape: Expr, *, span: Span) -> Expr:
         n_tiles = meta[0]
         tiles = self.lower_attr_access(group_var, "tiles", span)
 
+        _mark_valid_shape_modified(self, group_var)
         for i in range(n_tiles):
             tile_ir = _ir_core.GetItemExpr(tiles, ConstInt(i, DataType.INT64, span), span)
             vs_call = _ir_set_validshape(tile_ir, shape, span=span)
@@ -1036,4 +1066,5 @@ def _build_set_validshape(self, tile: Expr, shape: Expr, *, span: Span) -> Expr:
 
         return ConstInt(0, DataType.INT64, span)
 
+    _mark_valid_shape_modified(self, tile)
     return _ir_set_validshape(tile, shape, span=span)

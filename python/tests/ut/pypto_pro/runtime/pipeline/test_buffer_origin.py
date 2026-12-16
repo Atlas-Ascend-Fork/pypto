@@ -77,6 +77,30 @@ def a_tile_of_its_own(src: pl.Tensor[[TM, K], pl.DT_FP16]):
         pl.muls(t, t, 2.0)
 
 
+@pl.jit(arch="3510", auto_mutex=True, name="origin_tuple_move")
+def tuple_move(src: pl.Tensor[[TM, K], pl.DT_FP16]):
+    mt = pl.TileType(shape=[16, 16], dtype=pl.DT_FP16, target_memory=pl.MemorySpace.Mat, layout=pl.NZ)
+    lt = pl.TileType(shape=[16, 16], dtype=pl.DT_FP16, target_memory=pl.MemorySpace.Left, layout=pl.NZ)
+    d0 = pl.make_tile_group(type=lt, addrs=[0x0], mutex_ids=[0])
+    d1 = pl.make_tile_group(type=lt, addrs=[0x800], mutex_ids=[1])
+    s0 = pl.make_tile_group(type=mt, addrs=[0x0], mutex_ids=[2])
+    s1 = pl.make_tile_group(type=mt, addrs=[0x800], mutex_ids=[3])
+    with pl.section_cube():
+        a0, a1 = d0.current(), d1.current()
+        b0, b1 = s0.current(), s1.current()
+        pl.move((a0, a1), (b0, b1))
+
+
+def test_tuple_move_records_every_pair_under_the_move_entry():
+    # The pipeline facts name the frontend op, so a tuple move reaches the existing
+    # ``move`` roles as one operand per side with every pair's buffer name in it.
+    assert _operands(tuple_move, "move") == [[("d0", "d1"), ("s0", "s1")]]
+    assert _operands(tuple_move, "move_many") == []
+    from pypto_pro.runtime.pipeline._cross_core_scanner import _block_op_roles
+
+    assert _block_op_roles("move", set()) == ["W", "R", None, None, None, "R", None]
+
+
 def test_every_spelling_of_a_slot_reaches_its_group():
     # A window onto a slot is that slot, and a slot keeps its group across a return value:
     # the name an op is recorded under never depends on how the tile was spelled.

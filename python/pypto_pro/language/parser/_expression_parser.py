@@ -434,7 +434,7 @@ class ExpressionParserMixin:
                 {},
                 span,
             )
-            self._transfer_group_metadata(result, left)
+            self._transfer_group_metadata(result, left, alias=False)
             return result
 
         # Raw pointer arithmetic: only `ptr + offset` is meaningful (→ pl.addptr).
@@ -1442,11 +1442,13 @@ class ExpressionParserMixin:
                 ir.Layout.NZ,
                 ir.Layout.ZN,
             },
+            ir.MemorySpace.Left: {ir.Layout.NZ},
+            ir.MemorySpace.Right: {ir.Layout.ZN},
             ir.MemorySpace.Acc: {ir.Layout.NZ},
         }
         if layout not in allowed_layouts.get(mem_space, set()):
             raise InvalidFormat(
-                "Tile slice supports Vec ND/DN/NZ, Mat ND/DN/NZ/ZN, and Acc NZ tiles",
+                "Tile slice supports Vec ND/DN/NZ, Mat ND/DN/NZ/ZN, Left NZ, Right ZN, and Acc NZ tiles",
                 span=span,
                 hint="Use pl.load with offset or pl.move with offset for unsupported tiles",
             )
@@ -1580,8 +1582,11 @@ class ExpressionParserMixin:
             span,
         )
         self._transfer_auto_mutex_type(view_expr, container_expr)
+        # Record the window before alias propagation so a view of a view keeps
+        # its own parent/offset/extent.
+        self.subview_meta[view_expr] = view_expr
         # A window onto a slot is that slot: an access to it is an access to its buffer.
-        self._transfer_group_metadata(view_expr, container_expr)
+        self._transfer_group_metadata(view_expr, container_expr, alias=False)
 
         return view_expr
 

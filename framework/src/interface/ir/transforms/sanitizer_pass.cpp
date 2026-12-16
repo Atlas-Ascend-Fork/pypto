@@ -168,6 +168,27 @@ public:
             auto dst = RecordTileAccess(c, 0, c->args_[2], c->args_[3], winRow, winCol);
             return SeqStmts::Flatten({src, dst}, c->span_);
         };
+        // move_many: the tuple form has no per-pair offset, and every pair
+        // copies the destination element's runtime window (the batch
+        // instruction repeats one m_step x k0 transfer per element).
+        auto tileManyBounds = [this](const CallPtr& c) {
+            auto dstTuple = As<MakeTuple>(c->args_[0]);
+            auto srcTuple = As<MakeTuple>(c->args_[1]);
+            PRO_PASS_INTERNAL_CHECK(
+                npu::tile_fwk::InternalError::PASS_INNER_ERROR,
+                dstTuple != nullptr && srcTuple != nullptr && dstTuple->elements_.size() == srcTuple->elements_.size())
+                << "sanitizer: block.move_many expects two equal-length tuples";
+            std::vector<StmtPtr> records;
+            for (size_t i = 0; i < dstTuple->elements_.size(); ++i) {
+                const auto& dst = dstTuple->elements_[i];
+                const auto& src = srcTuple->elements_[i];
+                ExprPtr winRow = TileDim(dst, 0);
+                ExprPtr winCol = TileDim(dst, 1);
+                records.push_back(RecordTileAccessFor(src, Int64Const(0), Int64Const(0), winRow, winCol, c->span_));
+                records.push_back(RecordTileAccessFor(dst, Int64Const(0), Int64Const(0), winRow, winCol, c->span_));
+            }
+            return SeqStmts::Flatten(std::move(records), c->span_);
+        };
         auto scalarBounds = [this](const CallPtr& c) { return RecordScalarAccess(c); };
         auto tileSlice = [this](const CallPtr& c) { return RecordSubview(c); };
         auto validshapeBounds = [this](const CallPtr& c) { return RecordValidShape(c); };
@@ -218,6 +239,7 @@ public:
             {"block.load", tensorBounds},
             {"block.store", gmAndPhaseStore},
             {"block.move", tileAndPhaseMove},
+            {"block.move_many", tileManyBounds},
             {"block.insert", tileAndPhaseInsert},
             {"block.subview", tileSlice},
             {"block.getval", scalarBounds},
@@ -265,6 +287,10 @@ private:
     StmtPtr RecordGmAccess(const CallPtr& call);
     StmtPtr RecordTileAccess(const CallPtr& call, uint32_t tileArgIdx, const ExprPtr& offRow, const ExprPtr& offCol,
                              const ExprPtr& winRow, const ExprPtr& winCol);
+    // Same record for a tile expression that is not a direct call argument (the
+    // block.move_many tuple elements).
+    StmtPtr RecordTileAccessFor(const ExprPtr& tile, const ExprPtr& offRow, const ExprPtr& offCol,
+                                const ExprPtr& winRow, const ExprPtr& winCol, const Span& span);
     // Tile slice records: one per block.subview call, judged by the replay.
     StmtPtr RecordSubview(const CallPtr& call);
     StmtPtr RecordMutex(const CallPtr& call);
@@ -613,11 +639,17 @@ StmtPtr SanitizerInstrumenter::RecordTileAccess(const CallPtr& call, uint32_t ti
 {
     PRO_PASS_INTERNAL_CHECK(npu::tile_fwk::InternalError::PASS_INNER_ERROR, tileArgIdx < call->args_.size())
         << "sanitizer: missing tile operand at " << tileArgIdx;
+    return RecordTileAccessFor(call->args_[tileArgIdx], offRow, offCol, winRow, winCol, call->span_);
+}
+
+StmtPtr SanitizerInstrumenter::RecordTileAccessFor(const ExprPtr& tile, const ExprPtr& offRow, const ExprPtr& offCol,
+                                                   const ExprPtr& winRow, const ExprPtr& winCol, const Span& span)
+{
     // Dims come from the access-site tile type -- what the codegen
     // instantiates the transfer with, i.e. the runtime truth of the access.
     // This keeps the bound check independent of the tile table (overlap-scan
     // only) and lets group cursors record: unresolvable name, known type.
-    auto [dim0, dim1] = TileDims(call->args_[tileArgIdx]);
+    auto [dim0, dim1] = TileDims(tile);
     PRO_PASS_INTERNAL_CHECK(npu::tile_fwk::InternalError::PASS_INNER_ERROR, dim0 >= 0)
         << "sanitizer: tile operand must be a Tile";
     std::vector<ExprPtr> fields;
@@ -628,7 +660,7 @@ StmtPtr SanitizerInstrumenter::RecordTileAccess(const CallPtr& call, uint32_t ti
     fields.push_back(winRow);
     fields.push_back(winCol);
     fields.insert(fields.end(), kTileSliceMetadataFieldCount, Int64Const(-1));
-    return MakeLogStmt(static_cast<uint32_t>(SanitizerDetection::TileAccess), std::move(fields), call->span_);
+    return MakeLogStmt(static_cast<uint32_t>(SanitizerDetection::TileAccess), std::move(fields), span);
 }
 
 // block.subview slice record: UB/L1/L0C; the scalar-offset VF form has no window and is skipped.

@@ -23,14 +23,16 @@ from pypto_pro.runtime.compile_config import get_jit_compile_config
 from pypto_pro.runtime.jit import (
     CodegenResult,
     _build_jit_so,
+    _codegen,
     _effective_sk_cap,
     _make_global_entry,
     _make_sk_bind_block,
     _make_sk_caller_parts,
+    _parse_ir,
     _resolve_sk_cap,
     _uses_global_sync,
 )
-from pypto_pro.runtime.platform import NpuArch
+from pypto_pro.runtime.platform import NpuArch, normalize_arch
 import pytest
 
 
@@ -47,6 +49,61 @@ def _target_variant(has_cube: bool, has_vector: bool):
     return get_jit_compile_config().resolve_kernel_target(
         NpuArch.DAV_3510, has_cube=has_cube, has_vector=has_vector
     )
+
+
+FRACTAL = 2560
+
+
+@pl.jit(auto_mutex=False)
+def _tuple_move_kernel(_t: pl.Tensor[[64, 64], pl.DT_FP16]):
+    mt = pl.TileType(shape=[16, 16], dtype=pl.DT_FP16, target_memory=pl.MemorySpace.Mat, layout=pl.NZ)
+    lt = pl.TileType(shape=[16, 16], dtype=pl.DT_FP16, target_memory=pl.MemorySpace.Left, layout=pl.NZ)
+    d0 = pl.make_tile(lt, addr=0 * FRACTAL)
+    d1 = pl.make_tile(lt, addr=1 * FRACTAL)
+    d2 = pl.make_tile(lt, addr=2 * FRACTAL)
+    d3 = pl.make_tile(lt, addr=3 * FRACTAL)
+    s0 = pl.make_tile(mt, addr=0 * FRACTAL)
+    s1 = pl.make_tile(mt, addr=1 * FRACTAL)
+    s2 = pl.make_tile(mt, addr=2 * FRACTAL)
+    s3 = pl.make_tile(mt, addr=3 * FRACTAL)
+    with pl.section_cube():
+        pl.move((d0, d1, d2, d3), (s0, s1, s2, s3))
+
+
+@pl.jit(auto_mutex=False)
+def _single_move_kernel(_t: pl.Tensor[[64, 64], pl.DT_FP16]):
+    mt = pl.TileType(shape=[16, 16], dtype=pl.DT_FP16, target_memory=pl.MemorySpace.Mat, layout=pl.NZ)
+    lt = pl.TileType(shape=[16, 16], dtype=pl.DT_FP16, target_memory=pl.MemorySpace.Left, layout=pl.NZ)
+    d0 = pl.make_tile(lt, addr=0)
+    s0 = pl.make_tile(mt, addr=0)
+    with pl.section_cube():
+        pl.move(d0, s0)
+
+
+def _device_codegen(kernel, tmp_path):
+    prepared = _parse_ir(kernel, arch=normalize_arch("3510"), build_dir=str(tmp_path))
+    return _codegen(prepared)
+
+
+def test_sk_entry_and_strided_move_helper_coexist(tmp_path):
+    """An SK-bound kernel keeps the batch move's strided call and does not duplicate it."""
+    cg = _device_codegen(_tuple_move_kernel, tmp_path)
+    prelude, entries = _make_sk_caller_parts(
+        cg, _target_variant(True, False), pl.SkCap.CAP_0_SK_ONLY
+    )
+    assert cg.content.count("__pypto_strided_l1l0a<decltype(") == 1
+    assert cg.content.count("#include <pypto_datamove.h>") == 1
+    assert "#include <pypto_datamove.h>" in cg.content
+    assert "__sk__" in entries and "SK_BIND(" in entries
+    # the helper lives in the device unit only
+    assert "__pypto_strided" not in prelude + entries
+
+
+def test_sk_entry_keeps_single_move_kernel_free_of_the_helper(tmp_path):
+    cg = _device_codegen(_single_move_kernel, tmp_path)
+    _, entries = _make_sk_caller_parts(cg, _target_variant(True, False), pl.SkCap.CAP_0_SK_ONLY)
+    assert "__sk__" in entries and "SK_BIND(" in entries
+    assert "__pypto_strided" not in cg.content
 
 
 def test_sk_bind_seed_uses_compile_time_shape():

@@ -9,6 +9,7 @@ template<class Tile, uint32_t N> struct SyncedTile {
     int64_t mutex_ids[N];
 };
 #endif
+#include <pypto_datamove.h>
 #include <pypto_dump.h>
 __aicore__ inline void kernel_impl_cube(__gm__ float8_e8m0_t* scale_ptr)
 {
@@ -38,6 +39,7 @@ template<class Tile, uint32_t N> struct SyncedTile {
     int64_t mutex_ids[N];
 };
 #endif
+#include <pypto_datamove.h>
 #include <pypto_dump.h>
 __aicore__ inline void kernel_impl_cube(__gm__ float8_e8m0_t* scale_ptr)
 {
@@ -67,6 +69,7 @@ template<class Tile, uint32_t N> struct SyncedTile {
     int64_t mutex_ids[N];
 };
 #endif
+#include <pypto_datamove.h>
 #include <pypto_dump.h>
 __aicore__ inline void kernel_impl_cube(__gm__ float8_e8m0_t* scale_ptr)
 {
@@ -96,6 +99,7 @@ template<class Tile, uint32_t N> struct SyncedTile {
     int64_t mutex_ids[N];
 };
 #endif
+#include <pypto_datamove.h>
 #include <pypto_dump.h>
 __aicore__ inline void kernel_impl_cube(__gm__ float8_e8m0_t* scale_ptr)
 {

@@ -1214,6 +1214,55 @@ static std::string MakeBlockOutMoveCodegenCCE(const ir::CallPtr& op, codegen::Co
 }
 
 // ============================================================================
+// block.move_many  -  args = [dst_tuple, src_tuple] + count/src_stride/dst_stride
+// One equidistant run of >=2 Tile pairs lowered to one native L1->L0 instruction.
+// ============================================================================
+static std::string MakeBlockOutMoveManyCodegenCCE(const ir::CallPtr& op, codegen::CodegenBase& codegenBase)
+{
+    auto& codegen = dynamic_cast<codegen::CCECodegen&>(codegenBase);
+    PRO_CODEGEN_CHECK(npu::tile_fwk::ExternalError::NOT_IMPLEMENTED_ERROR, !codegen.IsInSimdContext())
+        << "block.move_many (pl.move tuple form) is not supported inside a SIMD VF function";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() == 0x2)
+        << "block.move_many: expected 2 args, got " << op->args_.size();
+    auto dstTuple = ir::As<ir::MakeTuple>(op->args_[0]);
+    auto srcTuple = ir::As<ir::MakeTuple>(op->args_[1]);
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, dstTuple != nullptr && srcTuple != nullptr)
+        << "block.move_many: dst/src must be tuples";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT,
+                      !dstTuple->elements_.empty() && dstTuple->elements_.size() == srcTuple->elements_.size())
+        << "block.move_many: dst/src tuples must be non-empty and of equal length";
+
+    const int count = op->GetKwarg<int>("count");
+    const int mStep = op->GetKwarg<int>("m_step");
+    const int srcStrideBytes = op->GetKwarg<int>("src_stride");
+    const int dstStrideBytes = op->GetKwarg<int>("dst_stride");
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, mStep >= 1 && mStep <= 0xFF)
+        << "block.move_many: m_step must be in [1, 255], got " << mStep;
+    // count == 1 is a valid single-fractal instruction; the frontend never emits it.
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, count >= 1 && count <= 0xFF)
+        << "block.move_many: count must be in [1, 255], got " << count;
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, srcStrideBytes >= 0 && srcStrideBytes % 0x200 == 0 &&
+                                                           dstStrideBytes >= 0 && dstStrideBytes % 0x200 == 0)
+        << "block.move_many: src/dst strides must be multiples of 512 bytes";
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT,
+                      srcStrideBytes / 0x200 <= 0xFFFF && dstStrideBytes / 0x200 <= 0xFFFF)
+        << "block.move_many: src/dst strides must fit the uint16 fractal stride (" << srcStrideBytes << ", "
+        << dstStrideBytes << ")";
+
+    auto dstType = ir::As<ir::TileType>(dstTuple->elements_[0]->GetType());
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, dstType != nullptr && dstType->memref_.has_value())
+        << "block.move_many: first dst must be a Tile with a memref";
+    const bool isRight = dstType->memref_.value()->GetMemorySpace() == ir::MemorySpace::Right;
+    const std::string dst = cce::GetOperandAsCode(codegen, dstTuple->elements_[0]);
+    const std::string src = cce::GetOperandAsCode(codegen, srcTuple->elements_[0]);
+    codegen.Emit(std::string(isRight ? "__pypto_strided_l1l0b<" : "__pypto_strided_l1l0a<") + "decltype(" + dst +
+                 "), decltype(" + src + ")>(" + dst + ".data(), " + src + ".data(), " + std::to_string(mStep) + ", " +
+                 std::to_string(count) + ", " + std::to_string(srcStrideBytes / 0x200) + ", " +
+                 std::to_string(dstStrideBytes / 0x200) + ");");
+    return "";
+}
+
+// ============================================================================
 // block.img2col  -  args = [dst, src, pos_m, pos_k, pad_top, pad_bottom, pad_left, pad_right]
 //                    + geometry kwargs (kernel/stride/dilation/pad_value/fmap/channel)
 // The padding entries are operands, so runtime scalars reach the fmatrix pad
@@ -2020,6 +2069,12 @@ REGISTER_BACKEND_OP(BackendCCE, "block.set_validshape")
 REGISTER_BACKEND_OP(BackendCCE, "block.move").f_codegen([](const ir::CallPtr& op, codegen::CodegenBase& codegen) {
     return MakeBlockOutMoveCodegenCCE(op, codegen, "block.move");
 });
+
+REGISTER_BACKEND_OP(BackendCCE, "block.move_many")
+    .set_pipe(ir::PipeType::MTE1)
+    .f_codegen([](const ir::CallPtr& op, codegen::CodegenBase& codegen) {
+        return MakeBlockOutMoveManyCodegenCCE(op, codegen);
+    });
 
 REGISTER_BACKEND_OP(BackendCCE, "block.img2col")
     .set_pipe(ir::PipeType::MTE1)

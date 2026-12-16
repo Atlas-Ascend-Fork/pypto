@@ -306,3 +306,22 @@ def test_shared_query_in_cube_condition(tmp_path):
     cube, vector = _codegen(kernel, tmp_path)
     assert cube is not None
     assert vector is None
+
+
+@pl.jit(auto_mutex=False)
+def _tuple_move_in_vector_section(_t: pl.Tensor[[64, 64], pl.DT_FP16]):
+    mt = pl.TileType(shape=[16, 16], dtype=pl.DT_FP16, target_memory=pl.MemorySpace.Mat, layout=pl.NZ)
+    lt = pl.TileType(shape=[16, 16], dtype=pl.DT_FP16, target_memory=pl.MemorySpace.Left, layout=pl.NZ)
+    d0 = pl.make_tile(lt, addr=0)
+    d1 = pl.make_tile(lt, addr=2560)
+    s0 = pl.make_tile(mt, addr=0)
+    s1 = pl.make_tile(mt, addr=2560)
+    with pl.section_vector():
+        pl.move((d0, d1), (s0, s1))
+
+
+def test_move_many_rejected_on_vector(tmp_path):
+    # block.move_many is registered with set_pipe(MTE1), so it is a Cube-only op:
+    # a tuple move written in a vector section must be stopped before codegen.
+    with pytest.raises(InvalidOperation, match=_placement_error("Vector", "Cube")):
+        _codegen(_tuple_move_in_vector_section, tmp_path)

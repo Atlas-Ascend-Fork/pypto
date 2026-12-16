@@ -148,6 +148,23 @@ def _validate_acc_phase(op_name: str, phase: AccPhase | None) -> None:
         require_enum(phase, AccPhase, subject=f"{op_name}: phase")
 
 
+def _reject_sliced_l0_operands(parser: Any, op_name: str, *operands: tuple[str, Expr]) -> None:
+    """Reject L0A/L0B sub-views: the matmul instruction has no stride parameter.
+
+    A sub-view descriptor points at the parent + offset while keeping the parent
+    shape, so matmul cannot describe the window. Slicing stays available for
+    pl.move; matmul operands must be whole tiles.
+    """
+    subview_meta = getattr(parser, "subview_meta", None) or {}
+    for operand_name, tile in operands:
+        if tile in subview_meta:
+            raise InvalidOperation(
+                f"{op_name}: {operand_name} is a sub-view of an L0A/L0B tile, but the matmul "
+                "instruction has no stride parameter, so a sliced operand cannot be described. "
+                "Pass the whole L0 tile, or copy the block into a full L0 tile with pl.move first."
+            )
+
+
 def _check_tile_memory_space(
     op_name: str, operand_name: str, expr: Expr, expected: MemorySpace, expected_desc: str
 ) -> None:
@@ -180,6 +197,9 @@ def _ir_matmul_acc(self,
     dst: Expr, acc: Expr, lhs: Expr, rhs: Expr, *, span: Span | None = None, phase: AccPhase | None = None
 ) -> Expr:
     actual_span = span or _span()
+    _reject_sliced_l0_operands(
+        self, "matmul_acc", ("lhs_tile", lhs), ("rhs_tile", rhs),
+    )
     _validate_acc_phase("matmul_acc", phase)
     _check_tile_memory_space("matmul_acc", "dst_tile", dst, MemorySpace.Acc, "L0C (Acc)")
     _check_tile_memory_space("matmul_acc", "acc_tile", acc, MemorySpace.Acc, "L0C (Acc)")
@@ -199,6 +219,9 @@ def _build_matmul(
     self, dst_tile: Expr, lhs_tile: Expr, rhs_tile: Expr, bias_tile: Expr | None = None, /,
     *, phase: AccPhase | None = None, span: Span,
 ) -> Expr:
+    _reject_sliced_l0_operands(
+        self, "matmul", ("lhs_tile", lhs_tile), ("rhs_tile", rhs_tile),
+    )
     return _ir_matmul(dst_tile, lhs_tile, rhs_tile, bias_tile, phase=phase, span=span)
 
 
@@ -393,6 +416,9 @@ def _build_matmul_mx(
     self, dst_tile: Expr, lhs_tile: Expr, rhs_tile: Expr, /, scale_a: Expr, scale_b: Expr,
     bias_tile: Expr | None = None, *, phase: AccPhase | None = None, span: Span,
 ) -> Expr:
+    _reject_sliced_l0_operands(
+        self, "matmul_mx", ("lhs_tile", lhs_tile), ("rhs_tile", rhs_tile),
+    )
     result = _ir_matmul_mx(
         dst_tile, lhs_tile, rhs_tile, scale_a, scale_b, bias_tile, phase=phase, span=span,
     )
@@ -405,6 +431,9 @@ def _build_matmul_mx_acc(
     self, dst_tile: Expr, acc_tile: Expr, lhs_tile: Expr, rhs_tile: Expr, /, scale_a: Expr, scale_b: Expr,
     *, phase: AccPhase | None = None, span: Span,
 ) -> Expr:
+    _reject_sliced_l0_operands(
+        self, "matmul_mx_acc", ("lhs_tile", lhs_tile), ("rhs_tile", rhs_tile),
+    )
     result = _ir_matmul_mx_acc(dst_tile, acc_tile, lhs_tile, rhs_tile, scale_a, scale_b, phase=phase, span=span)
     self._check_mx_plane_slots("matmul_mx_acc", (dst_tile, acc_tile, lhs_tile, rhs_tile, scale_a, scale_b))
     return result

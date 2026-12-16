@@ -16,14 +16,16 @@
 
 在L1 Buffer、L0A Buffer/L0B Buffer、L0C Buffer、UB等各级内存之间提供数据搬运功能，并可在搬运过程中实现随路格式转换和量化激活等操作。
 
+dst_tile与src_tile还支持传入**等长的tuple/list**（多块成对搬运），按位置配对，语义等价于逐对调用move，适用于对角块等多块等距搬移场景；最终生成一条还是多条搬运指令由编译器决定，用户无需切换接口。
+
 src_tile为**卷积权重Tile**（FRACTAL_Z/FRACTAL_Z_3D，L1 Buffer）时走权重提取路径：4维打包权重折叠为L0B的2维Right矩阵，由格式转换指令TEXTRACT完成（非普通TMOV），必须显式配置offset，详见[约束说明](#约束说明)中的卷积权重提取约束。
 
 ## 函数原型
 
 ```python
 pypto_pro.language.move(
-    dst_tile: Tile,
-    src_tile: Tile,
+    dst_tile: Union[Tile, Sequence[Tile]],
+    src_tile: Union[Tile, Sequence[Tile]],
     /,
     offset: Optional[Sequence[int]] = None,
     *,
@@ -38,8 +40,8 @@ pypto_pro.language.move(
 
 | 参数名 | 输入/输出 | 说明 |
 |---|---|---|
-| dst_tile | 输出 | 目的操作数，Tile类型，支持的数据类型与分形详见[约束说明](#约束说明)。 |
-| src_tile | 输入 | 源操作数，Tile类型，支持的数据类型与分形详见[约束说明](#约束说明)。 |
+| dst_tile | 输出 | 目的操作数，可为单个Tile，或等长的Tile序列（tuple/list）。Tile类型支持的数据类型与分形详见[约束说明](#约束说明)；序列形式详细请参见[约束说明](#约束说明)中的“多块成对搬运约束”。 |
+| src_tile | 输入 | 源操作数，可为单个Tile，或等长的Tile序列（tuple/list），长度与dst_tile一致。Tile类型支持的数据类型与分形详见[约束说明](#约束说明)；序列形式详细请参见[约束说明](#约束说明)中的“多块成对搬运约束”。 |
 | offset | 输入 | 可选，以列表或元组传入，表示小Tile在大Tile中的相对位置，长度为2，格式为[offset_m, offset_n]，两项均可为整型常量或运行时整型标量表达式，单位为元素个数。<br>- 当源操作数的shape >= 目的操作数的shape时，表示从源操作数的第offset_m行offset_n列开始读，数据的搬运量取自目的操作数的valid_shape。<br>- 当源操作数的shape < 目的操作数的shape时，表示从目的操作数的第offset_m行offset_n列开始写，数据的搬运量取自源操作数的valid_shape。 |
 | acc_to_vec_mode | 输入 | 可选，L0C Buffer→UB搬运时的数据分发模式，[pypto_pro.language.AccToVecMode](../basic_data_structures/AccToVecMode.md)类型，默认值为`None`。<br>- 不配置或配置为`None`时，仅将数据搬运至Vec0，不搬运至Vec1。<br>- DualModeSplitN与phase同时使用时，若N未32对齐，可能出现卡死现象。可以在矩阵乘运算前对L0B Buffer的N设置valid shape，使其向上对齐到32的倍数。 |
 | relu_pre_mode | 输入 | 可选，L0C Buffer→UB或L1 Buffer搬运时是否开启随路ReLU操作，[pypto_pro.language.ReluPreMode](../basic_data_structures/ReluPreMode.md)类型。 |
@@ -82,6 +84,29 @@ pypto_pro.language.move(
   尾块场景下，需要搭配pypto_pro.language.set_validshape与[pypto_pro.language.TileType](../basic_data_structures/TileType.md)中的compact参数使用，否则可能出现精度失败或卡死现象。<br><br>
 
   L1 Buffer → L0A_MX Buffer/L0B_MX Buffer要求目的Tile必须满足L0A_MX Buffer地址 = L0A Buffer地址 >> 4或L0B_MX Buffer地址 = L0B Buffer地址 >> 4，否则MX矩阵乘时会读取错误的量化系数。
+
+- 多块成对搬运约束（dst_tile/src_tile为tuple/list时）：
+
+  - 两端必须同为序列（等长、非空、按位置配对）；仅支持L1 Buffer → L0A Buffer/L0B Buffer（Mat→Left、Mat→Right），且两端通路一致。
+  - 源、目的layout必须相同：仅Mat NZ → L0A Buffer NZ、Mat ZN → L0B Buffer ZN这两种非转置组合会合并；其它布局组合（如Mat ND/NZ/ZZ → L0A Buffer、Mat ND/NZ/ZZ → L0B Buffer）的单块搬运走转置加载，成对形式退化为逐块搬运，结果与逐对调用pypto_pro.language.move一致。
+  - 每块为整数个分形：`16m 行 × k0 列`，其中`k0 = 32B / sizeof(dtype)`；同一段内（含源端与目的端）`m`一致，两端dtype相同。支持的dtype与单分形（m=1）块形状如下：
+
+  | dtype | k0 | 单分形块 |
+  |---|---|---|
+  | DT_FP16、DT_BF16 | 16 | 16×16 |
+  | DT_INT8、DT_FP8E4M3FN、DT_FP8E5M2、DT_HF8 | 32 | 16×32 |
+  | DT_FP32 | 8 | 16×8 |
+
+  - 不支持DT_INT16、DT_UINT16、DT_INT32、DT_UINT32、DT_UINT8、DT_FP8E8M0、64-bit类型和DT_BOOL，这些dtype在单Tile搬运的组合表中没有L1 Buffer → L0A Buffer/L0B Buffer组合（UINT8仅UB→UB，FP8E8M0仅Mat→Scale*/MX与UB→UB）。
+  - DT_FP4E2M1、DT_FP4E1M2在单Tile搬运的组合表中支持L1 Buffer → L0A Buffer/L0B Buffer，但需走打包搬运路径，成对形式不参与合并。
+  - DT_FP32的16×16块为2个K分形，不满足单一步长，不能合并。
+  - 序列形式不支持`offset`、`acc_to_vec_mode`、`relu_pre_mode`、`scale`、`phase`，这些场景请使用单Tile调用。
+  - 地址须满足"同一端共享基址 + 常量相对偏移"：支持编译期常量地址的Tile、同一父Tile的子块视图（如`tile[r:r+16, c:c+16]`，保留父Tile布局，含L0A Buffer/L0B Buffer切片），以及TileGroup(depth>1).current()选中的运行时slot（要求同一端所有块来自同一次current()，即同一基址；不同基址不合并）。
+  - 切片可用于本搬运；但pypto_pro.language.matmul的操作数必须是整块L0A Buffer/L0B Buffer Tile，传入L0A Buffer/L0B Buffer切片会被pypto_pro.language.matmul、pypto_pro.language.matmul_acc、pypto_pro.language.matmul_mx、pypto_pro.language.matmul_mx_acc拒绝。
+  - 不能合并的配对会退化为逐对调用pypto_pro.language.move；若该对的源是子块视图，则按等价的offset形式`pypto_pro.language.move(dst, 源父Tile, [row, col])`发射，与单Tile搬运算子能力保持一致。视图的偏移是**运行时值**时无法证明编译期等距，同样按该offset形式单搬（不参与合并）。
+  - 相邻块在源端与目的端的字节增量须各自为常量，为512字节（Byte）的非负整数倍（允许0，表示重复同一块）且不超过65535×512字节；单条指令的重复次数不超过255，超出会分段生成多条指令。
+  - 结果按书写顺序生效：目的区间重叠（含目的步长为0的同址写入）不做拦截，按书写顺序合并，后写覆盖；未覆盖区域保持原值。
+  - 任一条件不满足的相邻对不参与合并，改为逐对发射，结果与逐对调用pypto_pro.language.move等价。
 
 ## 返回值说明
 
@@ -145,6 +170,83 @@ if __name__ == "__main__":
 
     ref = torch.matmul(a.float(), b.float())
     torch.testing.assert_close(out, ref, rtol=2e-2, atol=2e-2)
+    print(f"max diff = {(out - ref).abs().max().item()}")
+```
+
+### L1 Buffer->L0A Buffer对角块搬运（多块成对形式）
+
+以下示例把64×64矩阵的4个对角16×16子块搬到L0A Buffer：dst_tile与src_tile传入等长tuple，语义等价于4次单Tile的pypto_pro.language.move；编译器可将其合并为1条指令。
+
+```python
+import os
+import pypto_pro.language as pl
+import torch
+
+@pl.jit(auto_mutex=True)
+def kernel(
+    a: pl.Tensor[[64, 64], pl.DT_FP16],
+    ident: pl.Tensor[[64, 64], pl.DT_FP16],
+    zero: pl.Tensor[[64, 64], pl.DT_FP16],
+    out: pl.Tensor[[64, 64], pl.DT_FP32],
+):
+    l1_a = pl.make_tile_group(
+        type=pl.TileType(shape=[64, 64], dtype=pl.DT_FP16, target_memory=pl.MemorySpace.Mat, layout=pl.NZ),
+        addrs=0x00000, mutex_ids=[0])
+    l1_zero = pl.make_tile_group(
+        type=pl.TileType(shape=[64, 64], dtype=pl.DT_FP16, target_memory=pl.MemorySpace.Mat, layout=pl.NZ),
+        addrs=0x10000, mutex_ids=[1])
+    l1_ident = pl.make_tile_group(
+        type=pl.TileType(shape=[64, 64], dtype=pl.DT_FP16, target_memory=pl.MemorySpace.Mat, layout=pl.NZ),
+        addrs=0x20000, mutex_ids=[2])
+    l0a = pl.make_tile_group(
+        type=pl.TileType(shape=[64, 64], dtype=pl.DT_FP16, target_memory=pl.MemorySpace.Left, layout=pl.NZ),
+        addrs=0x0, mutex_ids=[3])
+
+    l0b = pl.make_tile_group(
+        type=pl.TileType(shape=[64, 64], dtype=pl.DT_FP16, target_memory=pl.MemorySpace.Right, layout=pl.ZN),
+        addrs=0x0, mutex_ids=[4])
+    l0c = pl.make_tile_group(
+        type=pl.TileType(shape=[64, 64], dtype=pl.DT_FP32, target_memory=pl.MemorySpace.Acc, layout=pl.NZ),
+        addrs=0x0, mutex_ids=[5])
+    with pl.section_cube():
+        src = l1_a.current()
+        z = l1_zero.current()
+        u = l1_ident.current()
+        dst = l0a.current()
+        right = l0b.current()
+        acc = l0c.current()
+        pl.load(src, a, [0, 0])
+        pl.load(z, zero, [0, 0])
+        pl.load(u, ident, [0, 0])
+        pl.move(dst, z)  # 目的先清零
+        pl.move(  # 4 个对角块成对搬运（源、目的都用子块视图）
+            (dst[0:16, 0:16], dst[16:32, 16:32], dst[32:48, 32:48], dst[48:64, 48:64]),
+            (src[0:16, 0:16], src[16:32, 16:32], src[32:48, 32:48], src[48:64, 48:64]),
+        )
+        pl.move(right, u)
+        pl.matmul(acc, dst, right)
+        pl.store(out, acc, [0, 0])
+
+
+if __name__ == "__main__":
+    device = f"npu:{int(os.environ.get('TILE_FWK_DEVICE_ID', 0))}"
+    torch.npu.set_device(device)
+    torch.manual_seed(42)
+
+    a = torch.full((64, 64), -7.0, dtype=torch.float16, device=device)
+    for b in range(4):
+        a[b * 16:(b + 1) * 16, b * 16:(b + 1) * 16] = float(b + 1)
+    ident = torch.eye(64, dtype=torch.float16, device=device)
+    zero = torch.zeros((64, 64), dtype=torch.float16, device=device)
+    out = torch.zeros((64, 64), dtype=torch.float32, device=device)
+
+    kernel(a, ident, zero, out)
+    torch.npu.synchronize()
+
+    ref = torch.zeros((64, 64), dtype=torch.float32, device=device)
+    for b in range(4):
+        ref[b * 16:(b + 1) * 16, b * 16:(b + 1) * 16] = a[b * 16:(b + 1) * 16, b * 16:(b + 1) * 16].float()
+    torch.testing.assert_close(out, ref, rtol=0, atol=0)
     print(f"max diff = {(out - ref).abs().max().item()}")
 ```
 

@@ -297,6 +297,16 @@ class ASTParser(
         # Maps group Expr objects -> (depth, mutex_ids, memory).
         self.tile_group_meta: dict[ir.Expr, tuple] = {}
         self.tensor_group_meta: dict[ir.Expr, int] = {}
+        # Maps a sub-view expression (and every alias bound to it) -> the
+        # ``block.subview`` Call it came from. Later batch moves read the parent,
+        # window and origin from that node; alias propagation happens in
+        # _transfer_group_metadata, so no builder-side use-def map is needed.
+        self.subview_meta: dict[ir.Expr, ir.Expr | None] = {}
+        # Maps a tile expression -> the tile expression its aliases resolve to.
+        # Only plain assignment aliases are recorded; loop/branch merges are not.
+        self.tile_alias_root: dict[ir.Expr, ir.Expr] = {}
+        # Tiles whose runtime valid shape was changed by pl.set_validshape.
+        self.valid_shape_modified: set = set()
         # AUTO declaration/view types, keyed by identity rather than structural
         # equality. Retain the wrappers to prevent id reuse during parsing.
         self._auto_mutex_types: dict[int, ir.MutexTileType] = {}
@@ -731,20 +741,48 @@ class ASTParser(
     def _parse_pass_statement(self, stmt: ast.Pass) -> None:
         pass  # No-op: pass statements are valid in DSL functions
 
-    def _transfer_group_metadata(self, target: ir.Expr, *sources: ir.Expr | None) -> None:
-        """Transfer group metadata from ``sources`` to ``target``.
+    def _transfer_group_metadata(
+        self, target: ir.Expr, *sources: ir.Expr | None, alias: bool = True
+    ) -> None:
+        """Transfer group, sub-view and alias metadata from ``sources`` to ``target``.
 
-        Group accessor metadata is copied only from a single source; the
-        buffer slots referred to are merged from all sources.
+        Metadata that describes one value (tile-group / tensor-group accessor,
+        sub-view window, alias root) is copied only from a single source; the
+        buffer slots referred to are merged from all sources. A sub-view keeps
+        its own record, so a view of a view does not inherit the parent's window.
+
+        A sub-view record is the ``block.subview`` node, or None when the value
+        comes from several views (a branch or loop merge): it is then known to
+        be a window, but which one is decided at runtime.
+
+        ``alias`` says whether ``target`` is another name for its source. It is
+        False where ``target`` is a new tile built on the source (a slice, or a
+        reinterpretation): such a tile has its own extent, so a valid shape set
+        on the source must not be attributed to it.
         """
         if len(sources) == 1 and sources[0] is not None:
             for table in (self.tile_group_meta, self.tensor_group_meta):
                 meta = table.get(sources[0])
                 if meta is not None:
                     table[target] = meta
+            if sources[0] in self.subview_meta and target not in self.subview_meta:
+                self.subview_meta[target] = self.subview_meta[sources[0]]
+            if alias and isinstance(getattr(target, "type", None), ir.TileType):
+                self.tile_alias_root[target] = self.tile_alias_root.get(sources[0], sources[0])
+        elif any(source is not None and source in self.subview_meta for source in sources):
+            self.subview_meta[target] = None
         refs = {(id(ref.buffer), ref.slot): ref for source in sources for ref in self.buffer_refs_of(source)}
         if refs:
             self.parse_facts.buffer_refs[target] = tuple(refs.values())
+
+    def alias_root_of(self, expr):
+        """Return the tile that ``expr`` is another name for, or ``expr`` itself.
+
+        Each record already stores the final root, so one lookup is enough.
+        """
+        if not isinstance(expr, ir.Expr):
+            return expr
+        return self.tile_alias_root.get(expr, expr)
 
     def _bind_buffer_ref(self, target: ir.Expr, buffer: ir.Expr, slot: int | None) -> None:
         """Record that ``target`` refers to ``slot`` of the buffers ``buffer`` refers to."""

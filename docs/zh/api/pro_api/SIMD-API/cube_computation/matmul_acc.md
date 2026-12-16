@@ -46,6 +46,7 @@ pypto_pro.language.matmul_acc(
 
 ## 约束说明
 
+- lhs_tile/rhs_tile必须为整块L0A Buffer/L0B Buffer Tile：不支持传入子块切片（如`lhs_tile[0:16, 0:16]`）。子块可先用pypto_pro.language.move搬到整块L0 Buffer，再参与pypto_pro.language.matmul。
 - dst_tile和acc_tile必须为同一个Tile。
 - 矩阵乘累加操作前，应调用[pypto_pro.language.matmul](matmul.md)初始化dst_tile，后续再调用本接口进行原地累加。
 - 启用phase后，非末块使用pypto_pro.language.AccPhase.Partial，末块使用pypto_pro.language.AccPhase.Final，并与store、store_tile或move的[pypto_pro.language.STPhase](../basic_data_structures/STPhase.md)配合使用。

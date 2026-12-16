@@ -1,0 +1,55 @@
+#if defined(__DAV_CUBE__)
+#ifndef PYPTO_SYNCED_TILE_DEFINED
+#define PYPTO_SYNCED_TILE_DEFINED
+#include <stdint.h>
+template<class Tile, uint32_t N> struct SyncedTile {
+    using PtoTile = Tile;
+    PtoTile tile;
+    int64_t mutex_ids[N];
+};
+#endif
+#include <pypto_datamove.h>
+#include <pypto_dump.h>
+__aicore__ inline void _cg_merge4_l0a_impl_cube(__gm__ half* t_0_ptr)
+{
+
+    int64_t _tuple_anchor_0_0[] = {static_cast<int64_t>(16), static_cast<int64_t>(16)};
+    int64_t _tuple_anchor_1_0[] = {static_cast<int64_t>(16), static_cast<int64_t>(16)};
+    using d0_0_Type = SyncedTile<Tile<TileType::Left, half, 16, 16, BLayout::ColMajor, -1, -1, SLayout::RowMajor, 512, PadValue::Null, CompactMode::Normal>, 0>;
+    d0_0_Type d0_0{d0_0_Type::PtoTile(16, 16), {}};
+    TASSIGN(d0_0.tile, 0x0);
+    using d1_0_Type = SyncedTile<Tile<TileType::Left, half, 16, 16, BLayout::ColMajor, -1, -1, SLayout::RowMajor, 512, PadValue::Null, CompactMode::Normal>, 0>;
+    d1_0_Type d1_0{d1_0_Type::PtoTile(16, 16), {}};
+    TASSIGN(d1_0.tile, 0xa00);
+    using d2_0_Type = SyncedTile<Tile<TileType::Left, half, 16, 16, BLayout::ColMajor, -1, -1, SLayout::RowMajor, 512, PadValue::Null, CompactMode::Normal>, 0>;
+    d2_0_Type d2_0{d2_0_Type::PtoTile(16, 16), {}};
+    TASSIGN(d2_0.tile, 0x1400);
+    using d3_0_Type = SyncedTile<Tile<TileType::Left, half, 16, 16, BLayout::ColMajor, -1, -1, SLayout::RowMajor, 512, PadValue::Null, CompactMode::Normal>, 0>;
+    d3_0_Type d3_0{d3_0_Type::PtoTile(16, 16), {}};
+    TASSIGN(d3_0.tile, 0x1e00);
+    using s0_0_Type = SyncedTile<Tile<TileType::Mat, half, 16, 16, BLayout::ColMajor, -1, -1, SLayout::RowMajor, 512, PadValue::Null, CompactMode::Normal>, 0>;
+    s0_0_Type s0_0{s0_0_Type::PtoTile(16, 16), {}};
+    TASSIGN(s0_0.tile, 0x0);
+    using s1_0_Type = SyncedTile<Tile<TileType::Mat, half, 16, 16, BLayout::ColMajor, -1, -1, SLayout::RowMajor, 512, PadValue::Null, CompactMode::Normal>, 0>;
+    s1_0_Type s1_0{s1_0_Type::PtoTile(16, 16), {}};
+    TASSIGN(s1_0.tile, 0xa00);
+    using s2_0_Type = SyncedTile<Tile<TileType::Mat, half, 16, 16, BLayout::ColMajor, -1, -1, SLayout::RowMajor, 512, PadValue::Null, CompactMode::Normal>, 0>;
+    s2_0_Type s2_0{s2_0_Type::PtoTile(16, 16), {}};
+    TASSIGN(s2_0.tile, 0x1400);
+    using s3_0_Type = SyncedTile<Tile<TileType::Mat, half, 16, 16, BLayout::ColMajor, -1, -1, SLayout::RowMajor, 512, PadValue::Null, CompactMode::Normal>, 0>;
+    s3_0_Type s3_0{s3_0_Type::PtoTile(16, 16), {}};
+    TASSIGN(s3_0.tile, 0x1e00);
+    SyncedTile<Tile<TileType::Left, half, 16, 16, BLayout::ColMajor, -1, -1, SLayout::RowMajor, 512, PadValue::Null, CompactMode::Normal>, 0> _tuple_anchor_2_0[] = {static_cast<SyncedTile<Tile<TileType::Left, half, 16, 16, BLayout::ColMajor, -1, -1, SLayout::RowMajor, 512, PadValue::Null, CompactMode::Normal>, 0>>(d0_0), static_cast<SyncedTile<Tile<TileType::Left, half, 16, 16, BLayout::ColMajor, -1, -1, SLayout::RowMajor, 512, PadValue::Null, CompactMode::Normal>, 0>>(d1_0), static_cast<SyncedTile<Tile<TileType::Left, half, 16, 16, BLayout::ColMajor, -1, -1, SLayout::RowMajor, 512, PadValue::Null, CompactMode::Normal>, 0>>(d2_0), static_cast<SyncedTile<Tile<TileType::Left, half, 16, 16, BLayout::ColMajor, -1, -1, SLayout::RowMajor, 512, PadValue::Null, CompactMode::Normal>, 0>>(d3_0)};
+    SyncedTile<Tile<TileType::Mat, half, 16, 16, BLayout::ColMajor, -1, -1, SLayout::RowMajor, 512, PadValue::Null, CompactMode::Normal>, 0> _tuple_anchor_3_0[] = {static_cast<SyncedTile<Tile<TileType::Mat, half, 16, 16, BLayout::ColMajor, -1, -1, SLayout::RowMajor, 512, PadValue::Null, CompactMode::Normal>, 0>>(s0_0), static_cast<SyncedTile<Tile<TileType::Mat, half, 16, 16, BLayout::ColMajor, -1, -1, SLayout::RowMajor, 512, PadValue::Null, CompactMode::Normal>, 0>>(s1_0), static_cast<SyncedTile<Tile<TileType::Mat, half, 16, 16, BLayout::ColMajor, -1, -1, SLayout::RowMajor, 512, PadValue::Null, CompactMode::Normal>, 0>>(s2_0), static_cast<SyncedTile<Tile<TileType::Mat, half, 16, 16, BLayout::ColMajor, -1, -1, SLayout::RowMajor, 512, PadValue::Null, CompactMode::Normal>, 0>>(s3_0)};
+    __pypto_strided_l1l0a<decltype(d0_0.tile), decltype(s0_0.tile)>(d0_0.tile.data(), s0_0.tile.data(), 1, 4, 5, 5);
+    return;
+}
+#endif
+
+
+__aicore__ inline void _cg_merge4_l0a_impl(__gm__ half* t_0)
+{
+#if defined(__DAV_CUBE__)
+    ::_cg_merge4_l0a_impl_cube(t_0);
+#endif
+}

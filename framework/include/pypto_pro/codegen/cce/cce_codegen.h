@@ -459,6 +459,8 @@ private:
      * \brief Emit all registered class definitions and materialize tiling headers.
      */
     void EmitStructTypes();
+    /// Emit the file-scope __tf__ helpers used by block.move_many.
+    void EmitDatamoveHelpers();
 
     /// Emit the first-class StructType definitions collected for this C++ source unit.
     void EmitNewStructTypes();

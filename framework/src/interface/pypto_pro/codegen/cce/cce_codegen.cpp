@@ -888,6 +888,12 @@ std::string CCECodegen::GenerateSingle(const ir::ProgramPtr& inputProgram, npu::
     if (!tilingHeaders_.empty()) {
         emitter_.EmitLine("#include <pypto_tiling_copy.h>");
     }
+    // The datamove helper header is part of the cube kernel surface: include it
+    // unconditionally there (templates only instantiate when used, so unused
+    // kernels pay nothing). Vector targets must not parse cube intrinsics.
+    if (target_ == ir::SectionKind::Cube) {
+        EmitDatamoveHelpers();
+    }
     emitter_.EmitLine("#include <pypto_dump.h>");
     if (HasWindowParam(kernelFunc)) {
         emitter_.EmitLine("#include <pypto_distribute.h>");
@@ -3650,6 +3656,13 @@ void CCECodegen::RegisterTilingStructTypes(const ir::FunctionPtr& func)
             << "Tiling struct param '" << param->name_ << "' has no type name";
         RegisterStructDefinition(tupleType, info->name.value(), info->fields, true);
     }
+}
+
+void CCECodegen::EmitDatamoveHelpers()
+{
+    // The helpers live in the shipped header (python/pypto_pro/include); the
+    // kernel only needs the include, emitted inside the arch guard.
+    emitter_.EmitLine("#include <pypto_datamove.h>");
 }
 
 void CCECodegen::EmitStructTypes()

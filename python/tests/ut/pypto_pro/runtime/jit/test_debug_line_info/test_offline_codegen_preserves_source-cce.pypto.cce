@@ -19,6 +19,7 @@ template<class Tile, uint32_t N> struct SyncedTile {
     int64_t mutex_ids[N];
 };
 #endif
+#include <pypto_datamove.h>
 #include <pypto_dump.h>
 __aicore__ inline void control_kernel_impl_cube(int32_t count_0)
 {

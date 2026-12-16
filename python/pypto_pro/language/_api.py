@@ -331,8 +331,8 @@ def init_output(
 
 @_api_decl
 def move(
-    dst_tile: Tile,
-    src_tile: Tile,
+    dst_tile: Union[Tile, Sequence[Tile]],
+    src_tile: Union[Tile, Sequence[Tile]],
     /,
     offset: Optional[Offset] = None,
     *,
@@ -364,8 +364,12 @@ def move(
     - ``phase``: FixPipe unit-flag phase for Acc→Vec or Acc→Mat moves
 
     Args:
-        dst_tile: Destination Tile
-        src_tile: Source Tile
+        dst_tile: Destination Tile, or a tuple/list of destination Tiles
+        src_tile: Source Tile, or a tuple/list of source Tiles (same length as ``dst_tile``)
+            — the pair form is equivalent to one ``pl.move`` per pair, and the compiler
+            decides how many instructions it becomes. ``offset`` / ``acc_to_vec_mode`` /
+            ``relu_pre_mode`` / ``scale`` / ``phase`` are not supported with the pair form;
+            use a single-Tile ``pl.move`` for those
         offset: Optional ``[offset_m, offset_k]`` to extract a sub-block from a wider source Tile.
             When the source is in Mat (L1) and no offset is specified, the source and destination
             Tiles must have the same physical shape.

@@ -52,6 +52,7 @@ pypto_pro.language.matmul_mx(
 
 ## 约束说明
 
+- lhs_tile/rhs_tile必须为整块L0A Buffer/L0B Buffer Tile：不支持传入子块切片（如`lhs_tile[0:16, 0:16]`）。子块可先用pypto_pro.language.move搬到整块L0 Buffer，再参与pypto_pro.language.matmul。
 - 量化系数Tile与A/B矩阵Tile必须满足以下硬件地址关系：
 
   ```text

@@ -1883,7 +1883,10 @@ def test_matmul_mx_builder_preserves_optional_bias(runtime, bias_form):
         calls.append((dst, lhs, rhs, scale_a, scale_b, bias, phase, span))
         return bias
 
-    helpers = runtime.load_functions("ir/op/matmul_ops.py", ("_build_matmul_mx",), _ir_matmul_mx=construct)
+    helpers = runtime.load_functions(
+        "ir/op/matmul_ops.py", ("_build_matmul_mx", "_reject_sliced_l0_operands"),
+        _ir_matmul_mx=construct,
+    )
     runtime.registry.op_impl("matmul_mx")(helpers._build_matmul_mx)
     operands = {name: _Expr(_TileType(_DType.FP32)) for name in ("dst", "lhs", "rhs", "sa", "sb", "bias")}
     suffix = {"omitted": "", "positional": ", bias", "keyword": ", bias_tile=bias"}[bias_form]

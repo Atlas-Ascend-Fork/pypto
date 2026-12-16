@@ -135,7 +135,56 @@ REGISTER_OP("block.move")
         return GetNoneType();
     });
 
-// block.img2col: (dst, src, pos_m, pos_k, pad_top, pad_bottom, pad_left, pad_right) + geometry attrs -> NoneType
+// block.move_many: (dst_tuple, src_tuple) + count/src_stride/dst_stride attrs -> NoneType
+// Internal batch form of block.move: one equidistant run of Tile pairs lowered to a
+// single native L1->L0 instruction. Only produced by the pl.move(tuple, tuple) frontend.
+REGISTER_OP("block.move_many")
+    .set_op_category("BlockOp")
+    .set_description("Block batch move: one equidistant run of Tile pairs, lowered to one native L1->L0 instruction.")
+    .add_argument("dst", "Destination tiles (TupleType of TileType)")
+    .add_argument("src", "Source tiles (TupleType of TileType)")
+    .set_attr<int>("count")
+    .set_attr<int>("src_stride")
+    .set_attr<int>("dst_stride")
+    .set_attr<int>("m_step")
+    .f_deduce_type([](const std::vector<ExprPtr>& args, const std::vector<std::pair<std::string, std::any>>& kwargs) {
+        PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, args.size() == 0x2)
+            << "The operator block.move_many requires 2 arguments, but got " << args.size();
+        auto dstTuple = As<MakeTuple>(args[0]);
+        auto srcTuple = As<MakeTuple>(args[1]);
+        PRO_IR_CHECK(ExternalError::INVALID_TYPE, dstTuple && srcTuple)
+            << "block.move_many: dst and src must be tuples of Tiles";
+        PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, dstTuple->elements_.size() == srcTuple->elements_.size())
+            << "block.move_many: dst and src tuple lengths differ (" << dstTuple->elements_.size() << " vs "
+            << srcTuple->elements_.size() << ")";
+        PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, !dstTuple->elements_.empty())
+            << "block.move_many: dst/src tuples must not be empty";
+        for (const auto& element : dstTuple->elements_)
+            PRO_IR_CHECK(ExternalError::INVALID_TYPE, As<TileType>(element->GetType()))
+                << "block.move_many: every dst element must be TileType";
+        for (const auto& element : srcTuple->elements_)
+            PRO_IR_CHECK(ExternalError::INVALID_TYPE, As<TileType>(element->GetType()))
+                << "block.move_many: every src element must be TileType";
+        const auto count = GetOpKwarg<int>(kwargs, "count");
+        const auto srcStride = GetOpKwarg<int>(kwargs, "src_stride");
+        const auto dstStride = GetOpKwarg<int>(kwargs, "dst_stride");
+        const auto mStep = GetOpKwarg<int>(kwargs, "m_step");
+        // The block shape is checked by the frontend: a sub-view element keeps its
+        // parent's static shape, so the view extent cannot be read here.
+        PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, mStep >= 1 && mStep <= 0xFF)
+            << "block.move_many: m_step must be in [1, 255], got " << mStep;
+        PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT,
+                     count >= 1 && count <= 0xFF && static_cast<size_t>(count) == dstTuple->elements_.size())
+            << "block.move_many: count must equal the tuple length and be in [1, 255], got " << count;
+        for (int stride : {srcStride, dstStride}) {
+            PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT,
+                         stride >= 0 && stride % 0x200 == 0 && stride / 0x200 <= 0xFFFF)
+                << "block.move_many: strides must be multiples of 512 bytes fitting the uint16 fractal stride, got "
+                << stride;
+        }
+        return GetNoneType();
+    });
+
 REGISTER_OP("block.img2col")
     .set_op_category("BlockOp")
     .set_description("Block explicit-output img2col: expand one NC1HWC0/NDC1HWC0 feature-map window into an FM matrix.")

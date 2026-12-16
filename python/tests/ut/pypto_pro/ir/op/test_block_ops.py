@@ -97,6 +97,129 @@ def test_matmul_acc_rejects_mismatched_acc_shape():
         main.to_kernel_def().parse_target_program(ir.SectionKind.Cube)
 
 
+def test_matmul_rejects_sliced_lhs():
+    # L0A/L0B slicing is allowed for pl.move, but matmul has no stride parameter.
+    with pytest.raises(InvalidOperation, match="sub-view of an L0A/L0B tile"):
+
+        @pl.jit(auto_mutex=False)
+        def main(_jit_entry: pl.DT_INT64):
+            dst_type = pl.TileType(shape=[64, 64], dtype=pl.DT_FP32, target_memory=pl.MemorySpace.Acc,
+                                   layout=pl.NZ, fractal=1024)
+            lhs_type = pl.TileType(shape=[64, 64], dtype=pl.DT_FP16, target_memory=pl.MemorySpace.Left,
+                                   layout=pl.NZ)
+            rhs_type = pl.TileType(shape=[64, 64], dtype=pl.DT_FP16, target_memory=pl.MemorySpace.Right,
+                                   layout=pl.ZN)
+            dst = pl.make_tile(dst_type, addr=0)
+            lhs = pl.make_tile(lhs_type, addr=0)
+            rhs = pl.make_tile(rhs_type, addr=0)
+            pl.matmul(dst, lhs[0:16, 0:16], rhs)
+
+        main.to_kernel_def().parse_target_program(ir.SectionKind.Cube)
+
+
+def test_matmul_rejects_sliced_rhs():
+    with pytest.raises(InvalidOperation, match="sub-view of an L0A/L0B tile"):
+
+        @pl.jit(auto_mutex=False)
+        def main(_jit_entry: pl.DT_INT64):
+            dst_type = pl.TileType(shape=[64, 64], dtype=pl.DT_FP32, target_memory=pl.MemorySpace.Acc,
+                                   layout=pl.NZ, fractal=1024)
+            lhs_type = pl.TileType(shape=[64, 64], dtype=pl.DT_FP16, target_memory=pl.MemorySpace.Left,
+                                   layout=pl.NZ)
+            rhs_type = pl.TileType(shape=[64, 64], dtype=pl.DT_FP16, target_memory=pl.MemorySpace.Right,
+                                   layout=pl.ZN)
+            dst = pl.make_tile(dst_type, addr=0)
+            lhs = pl.make_tile(lhs_type, addr=0)
+            rhs = pl.make_tile(rhs_type, addr=0)
+            pl.matmul(dst, lhs, rhs[16:32, 16:32])
+
+        main.to_kernel_def().parse_target_program(ir.SectionKind.Cube)
+
+
+@pytest.mark.parametrize("slice_lhs", [True, False])
+def test_matmul_acc_rejects_sliced_operand(slice_lhs):
+    operand = "lhs_tile" if slice_lhs else "rhs_tile"
+    with pytest.raises(InvalidOperation, match=f"matmul_acc: {operand} is a sub-view of an L0A/L0B tile"):
+
+        @pl.jit(auto_mutex=False)
+        def main(_jit_entry: pl.DT_INT64):
+            dst_type = pl.TileType(shape=[64, 64], dtype=pl.DT_FP32, target_memory=pl.MemorySpace.Acc,
+                                   layout=pl.NZ, fractal=1024)
+            lhs_type = pl.TileType(shape=[64, 64], dtype=pl.DT_FP16, target_memory=pl.MemorySpace.Left,
+                                   layout=pl.NZ)
+            rhs_type = pl.TileType(shape=[64, 64], dtype=pl.DT_FP16, target_memory=pl.MemorySpace.Right,
+                                   layout=pl.ZN)
+            dst = pl.make_tile(dst_type, addr=0)
+            lhs = pl.make_tile(lhs_type, addr=0)
+            rhs = pl.make_tile(rhs_type, addr=0)
+            if slice_lhs:
+                pl.matmul_acc(dst, dst, lhs[0:16, 0:16], rhs)
+            else:
+                pl.matmul_acc(dst, dst, lhs, rhs[32:48, 16:32])
+
+        main.to_kernel_def().parse_target_program(ir.SectionKind.Cube)
+
+
+@pytest.mark.parametrize("slice_lhs", [True, False])
+def test_matmul_mx_rejects_sliced_operand(slice_lhs):
+    operand = "lhs_tile" if slice_lhs else "rhs_tile"
+    with pytest.raises(InvalidOperation, match=f"matmul_mx: {operand} is a sub-view of an L0A/L0B tile"):
+
+        @pl.jit(auto_mutex=False)
+        def main(_jit_entry: pl.DT_INT64):
+            dst_type = pl.TileType(shape=[64, 64], dtype=pl.DT_FP32, target_memory=pl.MemorySpace.Acc,
+                                   layout=pl.NZ, fractal=1024)
+            lhs_type = pl.TileType(shape=[64, 64], dtype=pl.DT_FP8E4M3FN, target_memory=pl.MemorySpace.Left,
+                                   layout=pl.NZ)
+            rhs_type = pl.TileType(shape=[64, 64], dtype=pl.DT_FP8E4M3FN, target_memory=pl.MemorySpace.Right,
+                                   layout=pl.ZN)
+            scale_a_type = pl.TileType(shape=[64, 2], dtype=pl.DT_FP8E8M0,
+                                       target_memory=pl.MemorySpace.ScaleLeft, layout=pl.ZZ)
+            scale_b_type = pl.TileType(shape=[2, 64], dtype=pl.DT_FP8E8M0,
+                                       target_memory=pl.MemorySpace.ScaleRight, layout=pl.NN)
+            dst = pl.make_tile(dst_type, addr=0)
+            lhs = pl.make_tile(lhs_type, addr=0)
+            rhs = pl.make_tile(rhs_type, addr=0)
+            scale_a = pl.make_tile(scale_a_type, addr=0)
+            scale_b = pl.make_tile(scale_b_type, addr=0)
+            if slice_lhs:
+                pl.matmul_mx(dst, lhs[0:16, 0:16], rhs, scale_a=scale_a, scale_b=scale_b)
+            else:
+                pl.matmul_mx(dst, lhs, rhs[32:48, 16:32], scale_a=scale_a, scale_b=scale_b)
+
+        main.to_kernel_def().parse_target_program(ir.SectionKind.Cube)
+
+
+@pytest.mark.parametrize("slice_lhs", [True, False])
+def test_matmul_mx_acc_rejects_sliced_operand(slice_lhs):
+    operand = "lhs_tile" if slice_lhs else "rhs_tile"
+    with pytest.raises(InvalidOperation, match=f"matmul_mx_acc: {operand} is a sub-view of an L0A/L0B tile"):
+
+        @pl.jit(auto_mutex=False)
+        def main(_jit_entry: pl.DT_INT64):
+            dst_type = pl.TileType(shape=[64, 64], dtype=pl.DT_FP32, target_memory=pl.MemorySpace.Acc,
+                                   layout=pl.NZ, fractal=1024)
+            lhs_type = pl.TileType(shape=[64, 64], dtype=pl.DT_FP8E4M3FN, target_memory=pl.MemorySpace.Left,
+                                   layout=pl.NZ)
+            rhs_type = pl.TileType(shape=[64, 64], dtype=pl.DT_FP8E4M3FN, target_memory=pl.MemorySpace.Right,
+                                   layout=pl.ZN)
+            scale_a_type = pl.TileType(shape=[64, 2], dtype=pl.DT_FP8E8M0,
+                                       target_memory=pl.MemorySpace.ScaleLeft, layout=pl.ZZ)
+            scale_b_type = pl.TileType(shape=[2, 64], dtype=pl.DT_FP8E8M0,
+                                       target_memory=pl.MemorySpace.ScaleRight, layout=pl.NN)
+            dst = pl.make_tile(dst_type, addr=0)
+            lhs = pl.make_tile(lhs_type, addr=0)
+            rhs = pl.make_tile(rhs_type, addr=0)
+            scale_a = pl.make_tile(scale_a_type, addr=0)
+            scale_b = pl.make_tile(scale_b_type, addr=0)
+            if slice_lhs:
+                pl.matmul_mx_acc(dst, dst, lhs[0:16, 0:16], rhs, scale_a=scale_a, scale_b=scale_b)
+            else:
+                pl.matmul_mx_acc(dst, dst, lhs, rhs[32:48, 16:32], scale_a=scale_a, scale_b=scale_b)
+
+        main.to_kernel_def().parse_target_program(ir.SectionKind.Cube)
+
+
 def test_manual_add():
     @pl.jit(auto_mutex=False)
     def main(

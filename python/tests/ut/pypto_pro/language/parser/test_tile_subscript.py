@@ -11,7 +11,7 @@
 
 """Parser validation tests for Tile subscript access."""
 
-from pypto_pro._errors import InvalidFormat, InvalidOperation, InvalidShape, InvalidType, InvalidVal, OutOfRange
+from pypto_pro._errors import InvalidOperation, InvalidShape, InvalidType, InvalidVal, OutOfRange
 import pypto_pro.language as pl
 import pytest
 
@@ -420,7 +420,9 @@ def test_zn_tile_slice_accepts_fractal_aligned_start():
         (pl.MemorySpace.Right, pl.ZN),
     ],
 )
-def test_l0a_l0b_tile_slice_is_not_supported(memory_space, layout):
+def test_l0a_l0b_tile_slice_is_supported(memory_space, layout):
+    # L0A (NZ) / L0B (ZN) sub-views are supported; pl.matmul rejects using them
+    # as operands because the matmul instruction has no stride parameter.
     @pl.jit(auto_mutex=False)
     def kernel(_jit_entry: pl.DT_INT64):
         tile_type = pl.TileType(
@@ -430,8 +432,8 @@ def test_l0a_l0b_tile_slice_is_not_supported(memory_space, layout):
         with pl.section_cube():
             _sub = tile[16:32, 16:32]
 
-    with pytest.raises(InvalidFormat, match="Tile slice supports Vec ND/DN/NZ, Mat ND/DN/NZ/ZN, and Acc NZ tiles"):
-        _parse_cube_kernel(kernel)
+    program = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Cube)[0]
+    assert "block.subview" in str(program.get_function(kernel.__name__))
 
 
 @pytest.mark.parametrize(("row_start", "col_start"), [(1, 16), (16, 1)])

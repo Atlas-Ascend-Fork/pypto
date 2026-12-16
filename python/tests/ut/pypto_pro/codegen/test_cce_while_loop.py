@@ -347,6 +347,7 @@ def test_cce_while_body_and_result_use_independent_slots():
             int64_t mutex_ids[N];
         };
         #endif
+        #include <pypto_datamove.h>
         #include <pypto_dump.h>
         __aicore__ inline void _while_independent_body_result_kernel_impl_cube(bool flag_0, int64_t result_value_0)
         {
