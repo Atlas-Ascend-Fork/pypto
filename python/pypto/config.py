@@ -173,6 +173,14 @@ def _encode_cube_l1_reuse_side(setting: dict) -> dict:
                 )
             encoded[key] = _MATRIX_SIDE_TO_CODE[side.lower()] * _L1_REUSE_SIDE_BASE + count
         elif isinstance(val, int) and not isinstance(val, bool):
+            # Values >= _L1_REUSE_SIDE_BASE would be mis-decoded as (count, side).
+            if not 1 <= val < _L1_REUSE_SIDE_BASE:
+                raise FeError(
+                    ValueError(
+                        f"cube_l1_reuse_setting[{key!r}] merge count must be an int in "
+                        f"[1, {_L1_REUSE_SIDE_BASE}), but got {val!r}."
+                    )
+                )
             encoded[key] = val
         else:
             raise FeError(

@@ -16,6 +16,7 @@ import pytest
 
 import pypto
 from pypto import pil
+from pypto.config import _L1_REUSE_SIDE_BASE, _decode_cube_l1_reuse_side, _encode_cube_l1_reuse_side
 
 
 def test_pass_config():
@@ -212,3 +213,16 @@ class TestHashOrderConfig:
         for filename, lineno in records:
             assert not filename.endswith("op_registry.py")
             assert not filename.endswith("dispatcher.py")
+
+
+@pytest.mark.parametrize("count", [1, _L1_REUSE_SIDE_BASE - 1])
+def test_cube_l1_reuse_plain_int_range(count):
+    encoded = _encode_cube_l1_reuse_side({-1: count})[-1]
+    assert encoded == count
+    assert _decode_cube_l1_reuse_side(encoded) == count
+
+
+@pytest.mark.parametrize("count", [0, -1, _L1_REUSE_SIDE_BASE])
+def test_cube_l1_reuse_plain_int_out_of_range(count):
+    with pytest.raises(pypto.error.FeError, match="merge count must be an int in"):
+        _encode_cube_l1_reuse_side({-1: count})
