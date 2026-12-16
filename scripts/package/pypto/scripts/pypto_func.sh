@@ -573,7 +573,10 @@ _confirm_action() {
     local prompt_msg="$1"
     while true; do
         comm_log "INFO" "${prompt_msg} [y/n]"
-        read -r yn
+        if ! read -r yn; then
+            comm_log "ERROR" "ERR_NO:0x0002;ERR_DES: Failed to read input (EOF), abort."
+            exit_log 1
+        fi
         case "$yn" in
             n|N) comm_log "INFO" "Operation cancelled."; exit_log 0 ;;
             y|Y) break ;;

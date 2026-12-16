@@ -281,7 +281,7 @@ def _attr_extract_attrs_method(attr_specs: list) -> str:
 # ``nlohmann/json.hpp``) on the compile ``-I``; the resolution order and the accepted layouts are
 # documented once, in vendors/README_en.md. ``_NLOHMANN_VERSION`` only shapes the ``json-<ver>``
 # candidate paths.
-_NLOHMANN_VERSION = "3.11.3"
+_NLOHMANN_VERSION = "3.12.0"
 # repo root = .../pypto (codegen.py is tools/exported_custom_op_litenpu/deploy/codegen.py -> parents[3]).
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 

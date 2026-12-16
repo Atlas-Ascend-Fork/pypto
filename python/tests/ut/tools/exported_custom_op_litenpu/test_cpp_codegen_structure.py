@@ -1049,11 +1049,11 @@ def test_resolve_nlohmann_include_dir_fatal_when_absent(monkeypatch, tmp_path):
 
 
 @pytest.mark.parametrize(
-    "subpath", ["Release/include", "json-3.11.3/include", "json-3.11.3/single_include"]
+    "subpath", ["Release/include", "json-3.12.0/include", "json-3.12.0/single_include"]
 )
 def test_resolve_nlohmann_include_dir_form_agnostic(monkeypatch, tmp_path, subpath):
-    """A multi-header (Release/include, json-3.11.3/include) and a single-header
-    (json-3.11.3/single_include) root each resolve identically, the whole point of the include-root
+    """A multi-header (Release/include, json-3.12.0/include) and a single-header
+    (json-3.12.0/single_include) root each resolve identically, the whole point of the include-root
     design. Pins each form via a crafted PYPTO_THIRD_PARTY_PATH root holding ONLY that sub-layout."""
     _neutralize_nonenv_sources(monkeypatch, tmp_path)
     # Craft a third-party root that exposes ONLY <subpath>/nlohmann, so the resolver's fixed candidate

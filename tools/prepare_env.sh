@@ -60,7 +60,7 @@ THIRD_PARTY_DEPENDENCIES=(
 
 readonly CANN_VERSION="9.1.1"
 
-JSON_URL="https://gitcode.com/cann-src-third-party/json/releases/download/v3.11.3/json-3.11.3.tar.gz"
+JSON_URL="https://gitcode.com/cann-src-third-party/json/releases/download/v3.12.0/json-3.12.0.tar.gz"
 SECUREC_URL="https://gitcode.com/cann-src-third-party/libboundscheck/releases/download/v1.1.16/libboundscheck-v1.1.16.tar.gz"
 
 CANN_TOOLKIT_URL_X86="https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/CANN/CANN 9.1.1/Ascend-cann-toolkit_9.1.1_linux-x86_64.run?response-content-type=application/octet-stream"

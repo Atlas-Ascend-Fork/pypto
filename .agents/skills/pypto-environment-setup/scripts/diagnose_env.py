@@ -374,15 +374,15 @@ def _detect_build_tools() -> dict[str, Any]:
 
 
 def _detect_third_party_deps(pypto_repo_path: str | None) -> dict[str, Any]:
-    """检测第三方编译依赖（源码包）：nlohmann/json v3.11.3、libboundscheck v1.1.16。"""
-    json_url = 'https://gitcode.com/cann-src-third-party/json/releases/download/v3.11.3/json-3.11.3.tar.gz'
+    """检测第三方编译依赖（源码包）：nlohmann/json v3.12.0、libboundscheck v1.1.16。"""
+    json_url = 'https://gitcode.com/cann-src-third-party/json/releases/download/v3.12.0/json-3.12.0.tar.gz'
     securec_url = (
         'https://gitcode.com/cann-src-third-party/libboundscheck/releases/'
         'download/v1.1.16/libboundscheck-v1.1.16.tar.gz'
     )
 
     result: dict[str, Any] = {
-        'json': {'found': False, 'version': 'v3.11.3', 'download_url': json_url},
+        'json': {'found': False, 'version': 'v3.12.0', 'download_url': json_url},
         'libboundscheck': {'found': False, 'version': 'v1.1.16', 'download_url': securec_url},
     }
 
@@ -405,7 +405,7 @@ def _detect_third_party_deps(pypto_repo_path: str | None) -> dict[str, Any]:
             continue
         for entry in entries:
             lower = entry.lower()
-            if 'json' in lower and ('3.11' in lower or 'nlohmann' in lower):
+            if 'json' in lower and ('3.12' in lower or 'nlohmann' in lower):
                 result['json']['found'] = True
             if 'boundscheck' in lower or 'securec' in lower or 'libboundscheck' in lower:
                 result['libboundscheck']['found'] = True

@@ -15,6 +15,7 @@
 
 #include "file_utils.h"
 
+#include <cerrno>
 #include <cstring>
 #include <fstream>
 #include <vector>
@@ -126,6 +127,17 @@ std::vector<uint8_t> ReadFile(const std::string& path, bool* isSuccess)
         *isSuccess = false;
     }
     std::vector<uint8_t> binary;
+    // 非普通文件（目录/FIFO/设备等）无法按大小读取；部分文件系统上 lseek(SEEK_END)
+    // 会返回极大值，直接 resize 会抛 std::bad_alloc，因此统一在此拒绝。
+    struct stat st {};
+    if (stat(path.c_str(), &st) != 0) {
+        PYPTO_LOGW("Read file [%s] failed: stat failed (%s).", path.c_str(), std::strerror(errno));
+        return binary;
+    }
+    if (!S_ISREG(st.st_mode)) {
+        PYPTO_LOGW("Read file [%s] failed: not a regular file.", path.c_str());
+        return binary;
+    }
     std::ifstream ifs(path, std::ios::binary);
     if (!ifs.is_open()) {
         PYPTO_LOGW("Open file %s failed.", path.c_str());

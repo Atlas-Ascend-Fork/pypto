@@ -17,7 +17,7 @@ export PYPTO_THIRD_PARTY_PATH=<path-to-thirdparty>
 
 ## 使用约束
 
-- 路径下需包含`json-3.11.3`和`libboundscheck-v1.1.16`的源码包。
+- 路径下需包含`json-3.12.0`和`libboundscheck-v1.1.16`的源码包。
 - 仅在源码编译安装时生效，PyPI安装无需设置。
 
 ## 产品支持情况
