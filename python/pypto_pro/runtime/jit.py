@@ -268,14 +268,7 @@ class GeneratedKernel:
 
 @dataclasses.dataclass
 class CodegenResult:
-    """Key-independent output of the codegen phase: the kernel source (kernel.cpp +
-    headers, already on disk) plus the metadata needed to build a launcher.
-
-    This is pipeline-agnostic and contains nothing tilingkey-specific, so a
-    single result is reused across every concrete tilingkey within a run and is the only
-    thing future binary packaging needs — it does not require the JIT call_kernel.cpp /
-    call_kernel_<digest>.so build that follows.
-    """
+    """Generated source and launcher metadata for one specialized kernel or target."""
 
     build_dir: str
     content: str
@@ -650,7 +643,8 @@ class _LaunchPlan:
 
     Attributes:
         n_params: Expected argument count.
-        has_tiling: Whether any parameter is a tiling struct (skips _pack_tiling_arg).
+        has_tiling: Whether the kernel declares a tiling parameter.
+        tiling_index: Position of the tiling parameter, before any sanitizer arguments.
         window_indices: Parameter indices of pld.Window params; their argument is the
             host Window object and the ABI value is ``win.data_ptr()`` (the device
             descriptor address) — resolved per launch, no packing.
@@ -672,11 +666,11 @@ class _LaunchPlan:
     tensor's ``.shape`` once instead of rebuilding the torch.Size per dynamic dimension.
     """
 
-    __slots__ = ("n_params", "has_tiling", "window_indices", "slots", "dyn_checks", "dyn_count")
+    __slots__ = ("n_params", "has_tiling", "tiling_index", "window_indices", "slots", "dyn_checks", "dyn_count")
 
     def __init__(self, param_specs: list[ParamSpec]) -> None:
         self.n_params = len(param_specs)
-        self.has_tiling = any(spec.kind == ParamKind.TILING for spec in param_specs)
+        self.tiling_index = None
         self.window_indices = frozenset(
             index for index, spec in enumerate(param_specs) if spec.kind == ParamKind.WINDOW
         )
@@ -684,6 +678,8 @@ class _LaunchPlan:
         occurrences: dict[str, list[tuple[int, int, int]]] = {}
         sources: dict[str, tuple[int, int]] = {}
         for index, spec in enumerate(param_specs):
+            if spec.kind == ParamKind.TILING:
+                self.tiling_index = index
             if spec.kind not in (ParamKind.TENSOR, ParamKind.PTR, ParamKind.TILING, ParamKind.WINDOW):
                 ctype = _PL_DTYPE_TO_CTYPE.get(str(spec.dtype))
                 if ctype is None:
@@ -717,6 +713,7 @@ class _LaunchPlan:
                         own_dyn.append(dim)
             dtype = _pl_dtype_to_torch(spec.dtype) if checked else None
             slots.append((True, index, spec.name, dtype, rank, consts, tuple(own_dyn), pack))
+        self.has_tiling = self.tiling_index is not None
         self.slots = tuple(slots)
         # A name seen once can never disagree with itself; only repeats need checking.
         self.dyn_checks = tuple((name, tuple(where)) for name, where in occurrences.items() if len(where) > 1)
@@ -856,7 +853,7 @@ def _build_launch_entry(compiled: "CompiledKernel"):
         # Keep the packed Tiling tensor in this args tuple so exception-dump can
         # read its byte size after the shared ABI packer validates the arguments.
         if plan.has_tiling:
-            args = _tiling_pack_args(args, device=stream_device)
+            args = _tiling_pack_args(args, index=plan.tiling_index, device=stream_device)
         abi_args = _pack_launch_args(plan, args, window_cls, stream_device=stream_device)
 
         if simt_kernel:
@@ -1661,12 +1658,18 @@ def _codegen_target_cce(
     required_dynamic_ub_size: int = 0,
     debug_line_info: bool = False,
     enable_debug_print: bool = True,
+    tiling_mode: str = "local_copy",
 ) -> CodegenResult:
     """CCE codegen for one target-specific Program.
 
-    Key-independent: produces no launcher and does not write final artifacts.
+    The target's IR already reflects this specialization's TilingKey.
     """
-    cce_codegen = CCECodegen(target, debug_line_info=debug_line_info, enable_debug_print=enable_debug_print)
+    cce_codegen = CCECodegen(
+        target,
+        debug_line_info=debug_line_info,
+        enable_debug_print=enable_debug_print,
+        direct_tiling_read=tiling_mode == "direct_read",
+    )
     try:
         cpp_code = cce_codegen.generate_single(prog, arch)
     except RuntimeError as exc:
@@ -1795,6 +1798,7 @@ class _PreparedTargetPrograms:
     source_file: str
     sanitizer: bool
     enable_debug_print: bool = True
+    tiling_mode: str = "local_copy"
 
 
 def _parse_target_programs(
@@ -1893,6 +1897,7 @@ def _parse_ir(
         source_file=kernel_def._source_file,
         sanitizer=kernel._sanitizer,
         enable_debug_print=kernel_def.enable_debug_print,
+        tiling_mode=kernel._tiling_mode,
     )
 
 
@@ -2095,6 +2100,7 @@ def _codegen(prepared: _PreparedTargetPrograms, *, debug_line_info: bool = False
                 required_dynamic_ub_size=prepared.required_dynamic_ub_size,
                 debug_line_info=debug_line_info,
                 enable_debug_print=prepared.enable_debug_print,
+                tiling_mode=prepared.tiling_mode,
             )
             if target in programs
             else None
@@ -2452,6 +2458,7 @@ def jit(
     name: str | None = None,
     pipeline=None,
     tiling_key=None,
+    tiling_mode: str | None = None,
     datatype=None,
     compile_timeout: int | None = None,
     sanitizer: bool = False,
@@ -2478,6 +2485,10 @@ def jit(
             launch/SK binding and profiling. Defaults to the Python function name.
             Names must be non-reserved ASCII C++ identifiers, including the default function name.
         pipeline: PipelineConfig for automatic preload pipeline transformation.
+        tiling_mode: Controls tiling access when the kernel declares a tiling parameter.
+            None (default) and ``"local_copy"`` use a local struct. ``"direct_read"`` reads fields
+            through a read-only pointer to GM or to the static tiling constant.
+            Use ``"local_copy"`` for writes or whole-struct operations.
         compile_timeout: Compilation timeout in seconds (default 600).
         debug_line_info: Emit DSL filenames and line numbers in generated kernel code.
             None (default) enables this for JIT and disables it for binary delivery.
@@ -2553,6 +2564,11 @@ def jit(
         raise TypeError(f"debug_line_info must be a bool or None, got {type(debug_line_info).__name__}")
     if enable_debug_print is not None and not isinstance(enable_debug_print, bool):
         raise InvalidType("enable_debug_print must be a bool or None")
+    if tiling_mode is not None:
+        if not isinstance(tiling_mode, str):
+            raise InvalidType("tiling_mode must be a string or None")
+        if tiling_mode not in ("local_copy", "direct_read"):
+            raise InvalidArgument("tiling_mode must be 'local_copy' or 'direct_read'")
     sk_cap = _resolve_sk_cap(sk_cap)
     if schedmode is not None and (
         not isinstance(schedmode, int) or isinstance(schedmode, bool) or schedmode not in (0, 1)
@@ -2620,6 +2636,7 @@ def jit(
         raise InvalidArgument("mode must be 'simd', 'simt' or 'aicpu_kernel'")
 
     enable_debug_print = True if enable_debug_print is None else enable_debug_print
+    tiling_mode = "local_copy" if tiling_mode is None else tiling_mode
 
     # Build the tilingkey schema eagerly so malformed schemas fail at decoration time.
     tilingkey_schema = None
@@ -2656,6 +2673,7 @@ def jit(
             closure_vars=caller_closure_vars,
             pipeline=pipeline,
             tilingkey_schema=tilingkey_schema,
+            tiling_mode=tiling_mode,
             datatype_schema=datatype_schema,
             compile_timeout=compile_timeout,
             sanitizer=sanitizer,
@@ -2713,6 +2731,7 @@ class _TileJitKernel:
         schedmode=None,
         debug_line_info=None,
         enable_debug_print=True,
+        tiling_mode="local_copy",
     ):
         self._func = func
         self._arch = arch
@@ -2726,6 +2745,7 @@ class _TileJitKernel:
         self._datatype_schema = datatype_schema
         self._func_type = func_type
         self._func_attrs = {"max_threads": max_threads} if func_type == ir.FunctionType.SimtKernel else {}
+        self._tiling_mode = tiling_mode
         self._compile_timeout = compile_timeout
         self._sanitizer = sanitizer
         self._debug_line_info = debug_line_info

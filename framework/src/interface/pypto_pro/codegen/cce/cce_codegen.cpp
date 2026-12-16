@@ -116,8 +116,12 @@ std::string BuildFP32FmodExpression(const std::string& lhs, const std::string& r
     return code.str();
 }
 
-CCECodegen::CCECodegen(ir::SectionKind target, bool debugLineInfo, bool enableDebugPrint)
-    : emitter_(debugLineInfo), backend_(backend::GetBackend()), enableDebugPrint_(enableDebugPrint), target_(target)
+CCECodegen::CCECodegen(ir::SectionKind target, bool debugLineInfo, bool enableDebugPrint, bool directTilingRead)
+    : emitter_(debugLineInfo),
+      backend_(backend::GetBackend()),
+      enableDebugPrint_(enableDebugPrint),
+      directTilingRead_(directTilingRead),
+      target_(target)
 {
     PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, target_ == ir::SectionKind::Cube ||
                                                            target_ == ir::SectionKind::Vector ||
@@ -480,6 +484,7 @@ void CCECodegen::ResetFunctionGenerationState()
     currentExprValue_.clear();
     currentTuple_.reset();
     tempCounter_ = 0;
+    directTilingParam_.reset();
 
     tupleVarToMakeTuple_.clear();
     tupleBackingArr_.clear();
@@ -885,7 +890,7 @@ std::string CCECodegen::GenerateSingle(const ir::ProgramPtr& inputProgram, npu::
     emitter_.EmitLine("#endif");
     EmitNewStructTypes();
     EmitStructTypes();
-    if (!tilingHeaders_.empty()) {
+    if (!tilingHeaders_.empty() && !directTilingRead_) {
         emitter_.EmitLine("#include <pypto_tiling_copy.h>");
     }
     // The datamove helper header is part of the cube kernel surface: include it
@@ -1222,9 +1227,7 @@ void CCECodegen::EmitSingleFunctionSignature(const ir::FunctionPtr& func)
             sig << GetGeneratedType(ptrType) << " " << paramName;
             context_.RegisterVar(param, paramName);
         } else if (std::dynamic_pointer_cast<const ir::TupleType>(param->GetType())) {
-            // Tiling struct param: pass a raw GM byte pointer `<name>_ptr`; the local
-            // struct `<name>` (filled by EmitTilingStructCopy) takes the bare name,
-            // so `GetItemExpr` reads emit `<name>.field`.
+            // The raw GM byte pointer keeps the same ABI for both tiling access modes.
             PRO_CODEGEN_CHECK(ExternalError::NOT_IMPLEMENTED_ERROR,
                               !(currentKernelType_ == ir::FunctionType::AICPU_KERNEL))
                 << "AICPU bare body does not support tiling struct parameter '" << param->name_ << "'";
@@ -1292,9 +1295,8 @@ void CCECodegen::EmitSingleTensorDeclarations(const ir::FunctionPtr& func)
 void CCECodegen::GenerateSinglePrologue(const ir::FunctionPtr& func)
 {
     EmitSingleFunctionSignature(func);
-    // Tiling struct variable definition + GM copy must come first: the very next decls
-    // (tensors/tiles with dynamic shapes) and the body read `tiling.field`.
-    EmitTilingStructCopy(func);
+    // Tensor shapes and strides can already read tiling fields.
+    EmitTilingInitialization(func);
     EmitSingleTensorDeclarations(func);
 }
 
@@ -2395,7 +2397,8 @@ void CCECodegen::VisitExpr_(const ir::GetItemExprPtr& op)
             int idx = static_cast<int>(constIdx->value_);
             PRO_CODEGEN_CHECK(ExternalError::OUT_OF_RANGE, idx >= 0 && idx < static_cast<int>(info->fields.size()))
                 << "GetItemExpr struct field index " << idx << " out of bounds";
-            currentExprValue_ = baseCode + "." + info->fields[idx];
+            const bool directTiling = op->value_ == directTilingParam_;
+            currentExprValue_ = baseCode + (directTiling ? "->" : ".") + info->fields[idx];
         } else {
             currentExprValue_ = baseCode + "[" + indexCode + "]";
         }
@@ -3703,7 +3706,7 @@ std::string CCECodegen::RenderPointee(const ir::ExprPtr& expr)
 
 std::string CCECodegen::AllocTempName(const std::string& prefix) { return prefix + std::to_string(tempCounter_++); }
 
-void CCECodegen::EmitTilingStructCopy(const ir::FunctionPtr& func)
+void CCECodegen::EmitTilingInitialization(const ir::FunctionPtr& func)
 {
     for (const auto& param : func->params_) {
         const pypto::pro::SpanScope spanScope(param->span_);
@@ -3715,18 +3718,28 @@ void CCECodegen::EmitTilingStructCopy(const ir::FunctionPtr& func)
         PRO_CODEGEN_CHECK(npu::tile_fwk::InternalError::CODEGEN_INNER_ERROR, registeredName != nullptr)
             << "Tiling param '" << param->name_ << "' has no struct TupleTypeInfo in IRDebugInfo";
         const std::string& structName = *registeredName;
-        // The static compiler force-includes the Host Tiling result and defines CONST_TILING;
-        // keep a writable local copy because that entry passes nullptr for tiling_ptr. Emit the
-        // block unconditionally so JIT and binary recompilation share one source text.
+
+        // The static compiler force-includes the Host Tiling result and defines CONST_TILING.
         emitter_.EmitLine("#ifdef CONST_TILING");
         emitter_.EmitLine("GET_TILING_DATA_WITH_STRUCT(" + structName + ", " + name + "_constant, " + name + "_ptr);");
         emitter_.EmitLine("PYPTO_ACLNN_CHECK_TILING_SIZE(" + structName + ", " + name + "_constant);");
-        emitter_.EmitLine(structName + " " + name + " = " + name + "_constant;");
+        if (directTilingRead_) {
+            directTilingParam_ = param;
+            emitter_.EmitLine("const auto* " + name + " = &" + name + "_constant;");
+        } else {
+            emitter_.EmitLine(structName + " " + name + " = " + name + "_constant;");
+        }
+
         emitter_.EmitLine("#else");
-        emitter_.EmitLine(structName + " " + name + ";");
-        const std::string loadTiling = target_ == ir::SectionKind::Cube ? "pypto::tiling::LoadCube" :
-                                                                          "pypto::tiling::LoadVector";
-        emitter_.EmitLine(loadTiling + "(" + name + ", " + name + "_ptr);");
+        if (directTilingRead_) {
+            emitter_.EmitLine("auto* " + name + " = reinterpret_cast<const __gm__ " + structName + "*>(" + name +
+                              "_ptr);");
+        } else {
+            emitter_.EmitLine(structName + " " + name + ";");
+            const std::string loadTiling = target_ == ir::SectionKind::Cube ? "pypto::tiling::LoadCube" :
+                                                                              "pypto::tiling::LoadVector";
+            emitter_.EmitLine(loadTiling + "(" + name + ", " + name + "_ptr);");
+        }
         emitter_.EmitLine("#endif");
         emitter_.EmitLine("");
     }

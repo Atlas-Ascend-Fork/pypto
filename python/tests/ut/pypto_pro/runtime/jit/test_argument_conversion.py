@@ -934,6 +934,41 @@ def test_aicore_tiling_uses_explicit_stream_device(monkeypatch):
     assert lib.call_kernel.calls == [(1, stream._as_parameter_, device_buffer.data_ptr())]
 
 
+def test_tiling_preserves_sanitizer_arguments(monkeypatch):
+    @dataclass
+    class Tiling:
+        blocks: int
+
+    specs = [
+        ParamSpec("x", ParamKind.PTR, DataType.INT8, None),
+        ParamSpec("tiling", ParamKind.TILING, None, None),
+        ParamSpec("sanitizer_log", ParamKind.PTR, DataType.INT8, None),
+        ParamSpec("sanitizer_log_capacity", ParamKind.SCALAR, DataType.INT64, None),
+    ]
+    compiled = CompiledKernel(lib_path="<fake>", param_specs=specs)
+    lib = _FakeLib()
+    monkeypatch.setattr(_jit, "ctypes", _CtypesProxy(lib))
+    x = _MockTensor([32], torch.int8)
+    x.data_ptr = lambda: 0x1000
+    device_buffer = _MockTensor([8], torch.uint8)
+    device_buffer.data_ptr = lambda: 0x2000
+    log = _MockTensor([128], torch.uint8)
+    log.data_ptr = lambda: 0x3000
+    host_buffer = MagicMock()
+    host_buffer.to.return_value = device_buffer
+    monkeypatch.setattr(_torch_mock, "frombuffer", MagicMock(return_value=host_buffer))
+
+    _build_launch_entry(compiled)((x, Tiling(1), log, 32), 1, _FAKE_STREAM)
+
+    assert lib.call_kernel.calls == [(1, 0, x.data_ptr(), device_buffer.data_ptr(), log.data_ptr(), 32)]
+
+
+def test_missing_tiling_reports_argument_count(launch):
+    specs = [ParamSpec("tiling", ParamKind.TILING, None, None)]
+    with pytest.raises(TypeError, match="Expected 1 args, got 0"):
+        launch(specs, ())
+
+
 @pytest.mark.parametrize("simt_kernel", [False, True], ids=["simd", "simt"])
 def test_cached_launch_passes_actual_stream_without_python_query(monkeypatch, simt_kernel):
     """Binding and cached launches must use the native topology without consulting Python compile configuration."""

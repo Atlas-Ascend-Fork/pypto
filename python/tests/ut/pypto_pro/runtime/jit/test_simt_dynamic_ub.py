@@ -124,9 +124,11 @@ def test_cube_and_vector_facts_are_aggregated_for_one_kernel(monkeypatch, cube_h
         required_dynamic_ub_size=0,
         debug_line_info=False,
         enable_debug_print=True,
+        tiling_mode="local_copy",
     ):
         assert debug_line_info is False
         assert enable_debug_print is True
+        assert tiling_mode == "local_copy"
         recorded_dynamic_ub[target] = required_dynamic_ub_size
         return SimpleNamespace(sanitizer=False)
 

@@ -96,37 +96,34 @@ def _validate_scalar_arg(i: int, arg, spec: ParamSpec) -> None:
         raise InvalidType(f"arg[{i}] '{spec.name}': int value passed for non-integer dtype {spec.dtype}")
 
 
-def _pack_tiling_arg(args: tuple, *, device) -> tuple:
-    """If the last arg is a tiling class instance, replace it with a device buffer tensor.
+def _pack_tiling_arg(args: tuple, *, index: int, device) -> tuple:
+    """Replace only the tiling argument, preserving any trailing sanitizer arguments.
 
     The tiling instance is serialized to its C-struct byte layout, wrapped in a uint8
-    CPU tensor, and moved to the launch device. The kernel
-    receives a single ``uint8_t*`` pointer and copies the struct in at its entry.
-
-    The returned tuple holds the device tensor as its last element, which keeps it alive
-    through the launch (the caller's ``args`` stays referenced until ``call_kernel``).
+    CPU tensor, and moved to the launch device.
 
     Args:
         args: Runtime arguments tuple passed to launch.
+        index: Position of the tiling parameter in the compiled signature.
         device: Device of the launch stream.
 
     Returns:
-        args with the tiling instance replaced by the device tensor (unchanged if no
-        tiling instance is present).
+        A tuple that keeps the device tensor alive through launch.
+        Prepacked device tensors pass through unchanged.
     """
+    if index >= len(args):
+        return args  # pack_launch_args reports the argument count mismatch.
+
     import torch
 
     from pypto_pro.language.typing._tiling import is_tiling_class, tiling_instance_to_bytes
 
-    if not args:
+    tiling = args[index]
+    if not is_tiling_class(type(tiling)):
         return args
-    last_arg = args[-1]
-    if not is_tiling_class(type(last_arg)):
-        return args
-
-    buf = tiling_instance_to_bytes(last_arg)
+    buf = tiling_instance_to_bytes(tiling)
     cpu_t = torch.frombuffer(bytearray(buf), dtype=torch.uint8)
-    return args[:-1] + (cpu_t.to(device),)
+    return args[:index] + (cpu_t.to(device),) + args[index + 1:]
 
 
 def pack_launch_args(plan: "_LaunchPlan", args: tuple, window_cls=None, *, stream_device=None) -> list:

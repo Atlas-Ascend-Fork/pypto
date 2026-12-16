@@ -8,12 +8,12 @@
 # -----------------------------------------------------------------------------------------------------------
 """Keep compiler target selection, emitted launch geometry and debug compilation consistent."""
 
-from dataclasses import replace
+from dataclasses import dataclass, replace
 import importlib
 from pathlib import Path
 from unittest.mock import MagicMock
 
-from pypto_pro._errors import InvalidVal, RuntimeFailure
+from pypto_pro._errors import InvalidArgument, InvalidType, InvalidVal, RuntimeFailure
 import pypto_pro.language as pl
 from pypto_pro.runtime.compile_config import PTO_DEBUG_ROOT, JitCompileConfig, KernelTarget, get_jit_compile_config
 from pypto_pro.runtime.platform import NpuArch, normalize_arch
@@ -359,6 +359,86 @@ def test_sync_all_codegen_includes_its_interface_without_sk_prelude(tmp_path, ca
     assert (include in source) == needs_ascendc
     if needs_ascendc:
         assert source.index(include) < source.index(call)
+
+
+@pytest.mark.parametrize("tiling_mode, error", [(True, InvalidType), ("unknown", InvalidArgument)])
+def test_invalid_tiling_mode_rejected_at_decoration(tiling_mode, error):
+    with pytest.raises(error, match="tiling_mode"):
+        pl.jit(tiling_mode=tiling_mode)
+
+
+@pytest.mark.parametrize("tiling_mode", ["local_copy", "direct_read"])
+def test_tiling_mode_without_tiling_parameter(monkeypatch, tmp_path, tiling_mode):
+    monkeypatch.setenv("PYPTOPRO_JIT_ARCH", "3510")
+
+    @pl.jit(tiling_mode=tiling_mode, auto_mutex=False)
+    def kernel(out: pl.Tensor[[1], pl.DT_INT64], tiling: pl.DT_INT64):
+        with pl.section_vector():
+            out[0] = tiling
+
+    prepared = jit._parse_ir(kernel, NpuArch.DAV_3510, build_dir=str(tmp_path))
+    result = jit._codegen(prepared)
+    assert not result.tiling_headers
+    assert "GET_TILING_DATA_WITH_STRUCT" not in result.content
+    assert "pypto_tiling_copy.h" not in result.content
+
+
+@pytest.mark.parametrize("arch", [NpuArch.DAV_3510, NpuArch.DAV_9201])
+def test_default_tiling_mode_preserves_copy_codegen(monkeypatch, tmp_path, arch):
+    monkeypatch.setenv("PYPTOPRO_JIT_ARCH", str(arch))
+
+    @dataclass
+    class Tiling:
+        total: int
+
+    def read_total(layout):
+        return layout.total
+
+    def kernel(out: pl.Tensor[[2], pl.DT_INT64], tiling: Tiling):
+        with pl.section_cube():
+            out[0] = tiling.total
+        with pl.section_vector():
+            out[1] = read_total(tiling)
+
+    def generate(decorated):
+        return jit._codegen(jit._parse_ir(decorated, arch, build_dir=str(tmp_path)))
+
+    default = generate(pl.jit(auto_mutex=False)(kernel))
+    assert "Tiling tiling_0 = tiling_0_constant;" in default.content
+    assert "pypto::tiling::LoadCube(" in default.content
+    assert "pypto::tiling::LoadVector(" in default.content
+    assert "tiling_0.total" in default.content
+    for mode in (None, "local_copy"):
+        result = generate(pl.jit(auto_mutex=False, tiling_mode=mode)(kernel))
+        assert result.content == default.content
+        assert result.entry_params == default.entry_params
+        assert result.tiling_headers == default.tiling_headers
+
+
+@pytest.mark.parametrize("tiling_mode", ["local_copy", "direct_read"])
+def test_mixed_kernel_initializes_tiling_on_both_targets(monkeypatch, tmp_path, tiling_mode):
+    monkeypatch.setenv("PYPTOPRO_JIT_ARCH", "3510")
+
+    @dataclass
+    class Tiling:
+        total: int
+
+    @pl.jit(tiling_mode=tiling_mode, auto_mutex=False)
+    def kernel(out: pl.Tensor[[2], pl.DT_INT64], layout: Tiling):
+        with pl.section_cube():
+            out[0] = 1
+        with pl.section_vector():
+            out[1] = layout.total
+
+    prepared = jit._parse_ir(kernel, NpuArch.DAV_3510, build_dir=str(tmp_path))
+    for program in prepared.programs.values():
+        assert "tiling_mode" not in jit.ir.get_attributes(jit._get_kernel_ir_function(program))
+    source = jit._codegen(prepared).content
+    if tiling_mode == "local_copy":
+        assert "pypto::tiling::LoadCube(" in source
+        assert "pypto::tiling::LoadVector(" in source
+    else:
+        assert source.count("reinterpret_cast<const __gm__ Tiling*>") == 2
 
 
 def test_compilation_preserves_target_for_cached_launch_and_debug(monkeypatch, tmp_path):

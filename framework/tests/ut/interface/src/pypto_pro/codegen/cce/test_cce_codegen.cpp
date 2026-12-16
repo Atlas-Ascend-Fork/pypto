@@ -403,7 +403,7 @@ TEST(CCECodegenTest, EmitsInt64DynamicTensorDimensions)
     EXPECT_EQ(generated.find("int32_t __pypto_dyn_x_0"), std::string::npos);
 }
 
-TEST(CCECodegenTest, EmitsTargetSpecificTilingStructCopy)
+TEST(CCECodegenTest, EmitsLocalCopyAndDirectReadForTiling)
 {
     std::vector<ir::TypePtr> field_types = {
         std::make_shared<const ir::ScalarType>(ir::DataType::INT32),
@@ -414,20 +414,33 @@ TEST(CCECodegenTest, EmitsTargetSpecificTilingStructCopy)
     auto debug_info = std::make_shared<ir::IRDebugInfo>();
     debug_info->RegisterTupleTypeInfo(tuple_type,
                                       {ir::TupleTypeKind::STRUCT, std::string("TestTiling"), {"rows", "cols"}});
-    auto body = std::make_shared<const ir::ReturnStmt>(ir::Span::Unknown());
-    auto program = MakeProgram(body, {tiling}, debug_info);
+    auto field = std::make_shared<const ir::GetItemExpr>(tiling, MakeConstInt(0), ir::Span::Unknown());
+    auto rows = MakeVar("rows", field_types[0]);
+    auto read = std::make_shared<const ir::AssignStmt>(std::vector<ir::VarPtr>{rows}, field, ir::Span::Unknown());
+    auto program = MakeProgram(read, {tiling}, debug_info);
 
-    CCECodegen cube_codegen(ir::SectionKind::Cube);
-    auto cube = cube_codegen.GenerateSingle(program, npu::tile_fwk::NPUArch::DAV_3510);
-    EXPECT_NE(cube.find("#include <pypto_tiling_copy.h>"), std::string::npos);
-    EXPECT_NE(cube.find("pypto::tiling::LoadCube(tiling, tiling_ptr);"), std::string::npos);
-    EXPECT_EQ(cube.find("pypto::tiling::LoadVector"), std::string::npos);
+    for (auto target : {ir::SectionKind::Cube, ir::SectionKind::Vector}) {
+        CCECodegen direct_codegen(target, false, true, true);
+        auto pointer = direct_codegen.GenerateSingle(program, npu::tile_fwk::NPUArch::DAV_3510);
+        EXPECT_NE(pointer.find("PYPTO_ACLNN_CHECK_TILING_SIZE(TestTiling, tiling_constant);"), std::string::npos);
+        EXPECT_NE(pointer.find("const auto* tiling = &tiling_constant;"), std::string::npos);
+        EXPECT_NE(pointer.find("reinterpret_cast<const __gm__ TestTiling*>(tiling_ptr)"), std::string::npos);
+        EXPECT_NE(pointer.find("tiling->rows"), std::string::npos);
+        EXPECT_EQ(pointer.find("#include <pypto_tiling_copy.h>"), std::string::npos);
+        EXPECT_EQ(pointer.find("pypto::tiling::Load"), std::string::npos);
 
-    CCECodegen vector_codegen(ir::SectionKind::Vector);
-    auto vector = vector_codegen.GenerateSingle(program, npu::tile_fwk::NPUArch::DAV_3510);
-    EXPECT_NE(vector.find("#include <pypto_tiling_copy.h>"), std::string::npos);
-    EXPECT_NE(vector.find("pypto::tiling::LoadVector(tiling, tiling_ptr);"), std::string::npos);
-    EXPECT_EQ(vector.find("pypto::tiling::LoadCube"), std::string::npos);
+        CCECodegen copy_codegen(target);
+        auto generated = copy_codegen.GenerateSingle(program, npu::tile_fwk::NPUArch::DAV_3510);
+        const auto load = target == ir::SectionKind::Cube ? "LoadCube" : "LoadVector";
+        const auto other = target == ir::SectionKind::Cube ? "LoadVector" : "LoadCube";
+        const auto copy_pos = generated.find(std::string("pypto::tiling::") + load + "(tiling, tiling_ptr);");
+        const auto read_pos = generated.find("tiling.rows");
+        ASSERT_NE(copy_pos, std::string::npos);
+        ASSERT_NE(read_pos, std::string::npos);
+        EXPECT_LT(copy_pos, read_pos);
+        EXPECT_NE(generated.find("#include <pypto_tiling_copy.h>"), std::string::npos);
+        EXPECT_EQ(generated.find(other), std::string::npos);
+    }
 }
 
 TEST(CCECodegenTest, StaticTilingBlockIsSharedByEveryCompilationMode)

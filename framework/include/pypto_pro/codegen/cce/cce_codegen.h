@@ -103,7 +103,8 @@ public:
     std::vector<std::string> BuildTensorStrideExpressions(const ir::TensorTypePtr& tensorType);
 
     /** \brief Construct a CCE code generator for one fixed Cube/Vector target. */
-    explicit CCECodegen(ir::SectionKind target, bool debugLineInfo = false, bool enableDebugPrint = true);
+    explicit CCECodegen(ir::SectionKind target, bool debugLineInfo = false, bool enableDebugPrint = true,
+                        bool directTilingRead = false);
 
     bool IsDebugPrintEnabled() const { return enableDebugPrint_; }
 
@@ -466,19 +467,13 @@ private:
     void EmitNewStructTypes();
 
     /**
-     * \brief Emit the kernel-entry copy from the `<name>_ptr` GM pointer into the local
-     *        struct `<name>` (cube: copy_data_align64 GM→struct; vector: copy GM→UB scratch,
-     *        then copy_data_align64 UB→struct).
+     * \brief Emit static tiling checks and bind a local struct or a read-only pointer for this target.
      */
-    void EmitTilingStructCopy(const ir::FunctionPtr& func);
+    void EmitTilingInitialization(const ir::FunctionPtr& func);
 
-    /**
-     * \brief Generate the ordinary kernel device-function signature and prologue
-     *
-     * Emits __aicore__ inline void <name>_impl_cube/vector with target setup
-     * and tiling and Tensor declarations.
-     */
+    /// Emit the kernel signature, tiling initialization and tensor declarations in dependency order.
     void GenerateSinglePrologue(const ir::FunctionPtr& func);
+
     /// Build the CCE signature (prefix, params, tile marshalling) for a standalone
     /// SIMT or SIMD VF function.
     std::string BuildVfFunctionSignature(const ir::FunctionPtr& func);
@@ -583,6 +578,7 @@ private:
     std::string currentTargetVar_;               ///< INPUT: Assignment target variable name (for Call expressions)
     std::string currentExprValue_;               ///< OUTPUT: Inline C++ value for scalar / tile expressions
     ir::MakeTuplePtr currentTuple_;              ///< OUTPUT: underlying MakeTuple for tuple-typed expressions
+    ir::VarPtr directTilingParam_;               ///< Tiling parameter whose fields are read through a pointer
     std::vector<ir::ExprPtr> yieldBuffer_;       ///< If-branch Yield expressions awaiting phi assignment
     const ir::IRDebugInfo* debugInfo_ = nullptr; ///< Program tuple metadata, required at codegen entry
     std::map<std::string, std::string> tilingHeaders_;          ///< Tiling struct headers (filename -> content)
@@ -598,6 +594,7 @@ private:
     const backend::Backend* backend_;                                   ///< CCE backend for op info and core type
     npu::tile_fwk::NPUArch arch_ = npu::tile_fwk::NPUArch::DAV_UNKNOWN; ///< Target architecture
     const bool enableDebugPrint_;
+    const bool directTilingRead_;
     const ir::SectionKind target_; ///< Fixed Cube/Vector target for this generator
     bool inVfSection_ = false;     ///< True inside a nested VF section
     bool needsScalarHelpers_ = false;
