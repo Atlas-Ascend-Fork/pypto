@@ -25,7 +25,8 @@ class TileGroupProgramBuilder:
 
     def collect_group(self, tiles, mutex_ids, group_name):
         members = []
-        for tile, row in zip(tiles, mutex_ids.elements, strict=True):
+        assert len(tiles) == len(mutex_ids.elements)
+        for tile, row in zip(tiles, mutex_ids.elements):
             span = tile.span
             tile_type = tile.type
             memref = tile_type.memref
@@ -495,12 +496,13 @@ def _if_values(flag, then_value, else_value, result):
 
 
 def _for_values(initials, iters, next_values, results, prefix=()):
+    assert len(iters) == len(initials)
     index = ir.Var("index", ir.ScalarType(ir.DataType.INT64), _SPAN)
     zero = ir.ConstInt(0, ir.DataType.INT64, _SPAN)
     one = ir.ConstInt(1, ir.DataType.INT64, _SPAN)
     return ir.ForStmt(
         index, zero, one, one,
-        [ir.IterArg(var, init) for var, init in zip(iters, initials, strict=True)],
+        [ir.IterArg(var, init) for var, init in zip(iters, initials)],
         ir.SeqStmts([*prefix, ir.ContinueStmt(next_values, _SPAN)], _SPAN), results, _SPAN,
     )
 

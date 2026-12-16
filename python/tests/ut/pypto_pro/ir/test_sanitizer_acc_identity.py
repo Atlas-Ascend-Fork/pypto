@@ -22,7 +22,7 @@ def _phase_fields(log):
     names = [name for name, _ in ir.sanitizer_record_layouts()[7][1]]
     assert len(log.args) == len(names) + 3
     assert log.args[0].value & 0xFFFF == 7
-    return dict(zip(names[:-1], log.args[1:-3], strict=True))
+    return dict(zip(names[:-1], log.args[1:-3]))
 
 
 def _assert_tile_fields(fields, prefix, tile):
@@ -55,11 +55,11 @@ def test_acc_phase_records_addresses_and_runtime_valid_shapes(op_name, kind):
     definitions = [make_mutex_tile_expr(shape, dtype, memory, addr=0, span=span)
                    for _, shape, dtype, memory in specs]
     tiles = [ir.Var(spec[0], definition.type, span)
-             for spec, definition in zip(specs, definitions, strict=True)]
+             for spec, definition in zip(specs, definitions)]
     operation = ir.create_op_call("block." + op_name, tiles, {"phase": 1}, span)
     body = ir.SeqStmts(
         [ir.AssignStmt([tile], definition, span)
-         for tile, definition in zip(tiles, definitions, strict=True)]
+         for tile, definition in zip(tiles, definitions)]
         + [ir.AssignStmt([], operation, span)], span,
     )
     program = ir.Program([ir.Function("kernel", [], [], body, span)], "identity", span)

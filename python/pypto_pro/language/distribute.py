@@ -7,6 +7,9 @@
 # INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY OR FITNESS FOR A PARTICULAR PURPOSE.
 # See the License in the root of the software repository for the full text of the License.
 # -----------------------------------------------------------------------------------------------------------
+
+from __future__ import annotations
+
 import enum
 from typing import TYPE_CHECKING, NamedTuple
 
@@ -460,7 +463,7 @@ def channel(win: Window, buffer: int, /, *, peer: int | None = None) -> Channel:
 
 
 @_api_decl
-def buffer_channel(ch: "Channel", buf_addr: int, buf_bytes: int, /) -> BufferChannel:
+def buffer_channel(ch: Channel, buf_addr: int, buf_bytes: int, /) -> BufferChannel:
     """Bind a caller-reserved UB staging buffer to an opened channel (device-only).
 
     Must be the RHS of a simple assignment, outside control flow — the C++ object
@@ -493,7 +496,7 @@ def buffer_channel(ch: "Channel", buf_addr: int, buf_bytes: int, /) -> BufferCha
     """
 
 
-def _get_hccl_name(group: "dist.ProcessGroup") -> str:
+def _get_hccl_name(group: dist.ProcessGroup) -> str:
     import torch
     import torch.distributed as dist
 
@@ -522,7 +525,7 @@ def register_memory(win: Window, tensor, name, protocol: Protocol):
     win.register_memory(tensor.data_ptr(), size, name, int(protocol))
 
 
-def create_window(group: "dist.ProcessGroup", name=None, layer: int = -1):
+def create_window(group: dist.ProcessGroup, name=None, layer: int = -1):
     """Create a communication window over ``group`` (local; not a collective).
 
     The window allocates only its framework-owned barrier region (one zeroed L2 line,
@@ -556,7 +559,7 @@ def create_window(group: "dist.ProcessGroup", name=None, layer: int = -1):
     )
 
 
-def dump_topology(group: "dist.ProcessGroup", layer: int = -1) -> str:
+def dump_topology(group: dist.ProcessGroup, layer: int = -1) -> str:
     """Dump the communication topology of ``group`` (host-side; not a collective).
 
     Queries the HCCL rank graph of the group's comm: per net layer the interconnect

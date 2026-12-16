@@ -283,7 +283,7 @@ class ControlFlowParserMixin:
                 or self.tuple_type_registry.classify(lhs) != self.tuple_type_registry.classify(rhs)
             ):
                 return False
-            return all(self._ssa_types_equal(left, right) for left, right in zip(lhs.types, rhs.types, strict=True))
+            return all(self._ssa_types_equal(left, right) for left, right in zip(lhs.types, rhs.types))
 
         if isinstance(lhs, ir.MutexTileType) and isinstance(rhs, ir.MutexTileType):
             lhs_auto = id(lhs) in self._auto_mutex_types
@@ -503,7 +503,7 @@ class ControlFlowParserMixin:
             is_break = isinstance(jump.jump_op, ir.BreakStmt)
             if not is_continue and not is_break:
                 raise InvalidVal("loop ControlFlowInfo can only contain break or continue jumps")
-            for slot, value in zip(slots, jump.outputs, strict=True):
+            for slot, value in zip(slots, jump.outputs):
                 if self._is_empty_control_flow_value(value):
                     continue
                 if is_for_loop or is_continue:
@@ -657,7 +657,7 @@ class ControlFlowParserMixin:
 
         merged_bindings: list[tuple[str, ir.Var, PhiState]] = []
         return_vars: list[ir.Var] = []
-        for name, state in zip(writes, phi_states, strict=True):
+        for name, state in zip(writes, phi_states):
             if state.ty is None:
                 merged_var = self.builder.var(name, ir.NoneType.get(), span)
                 self._mark_empty_control_flow_value(merged_var)

@@ -168,7 +168,7 @@ def _validate_dump_offsets_shapes(
             f"{len(offsets_tuple.elements)} offsets and {len(shapes_tuple.elements)} shapes"
         )
     for idx, (offset_expr, shape_expr, input_dim) in enumerate(
-        zip(offsets_tuple.elements, shapes_tuple.elements, input_shape, strict=True)
+        zip(offsets_tuple.elements, shapes_tuple.elements, input_shape)
     ):
         input_extent = _const_int_value(input_dim)
         offset_value = require_int(

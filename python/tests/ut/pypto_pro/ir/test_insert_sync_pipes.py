@@ -39,7 +39,7 @@ def _insert_sync_pipes(name, memories):
         args.append(ir.ConstFloat(0.0, ir.DataType.FP32, span))
     call = ir.Call(ir.Op(f"block.{name}"), args, span)
     body = ir.SeqStmts(
-        [ir.AssignStmt([tile], definition, span) for tile, definition in zip(tiles, definitions, strict=True)]
+        [ir.AssignStmt([tile], definition, span) for tile, definition in zip(tiles, definitions)]
         + [ir.AssignStmt([], call, span)],
         span,
     )

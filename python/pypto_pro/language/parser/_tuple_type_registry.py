@@ -69,6 +69,4 @@ class TupleTypeRegistry:
             return True
         if self.classify(lhs) != self.classify(rhs):
             return False
-        return all(
-            self.types_equal(left, right) for left, right in zip(lhs.types, rhs.types, strict=True)
-        )
+        return all(self.types_equal(left, right) for left, right in zip(lhs.types, rhs.types))
