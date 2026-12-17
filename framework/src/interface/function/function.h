@@ -811,6 +811,9 @@ public:
     std::pair<bool, Opcode> IsAicpuSubFunction() const
     {
         Opcode code = Opcode::OP_UNKNOWN;
+        if (operations_.empty()) {
+            return std::make_pair(false, code);
+        }
         for (size_t i = 0UL; i < operations_.size(); i++) {
             if ((operations_[i]->GetOpcode() != Opcode::OP_VIEW) && (operations_[i]->GetOpcode() != Opcode::OP_SLICE) &&
                 (operations_[i]->GetOpcode() != Opcode::OP_ASSEMBLE) &&

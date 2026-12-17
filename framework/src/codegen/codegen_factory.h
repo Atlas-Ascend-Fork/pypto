@@ -28,6 +28,7 @@
 #include "npu/cloudnpu/codegen_cloudnpu.h"
 #include "tilefwk/error_code.h"
 #include "npu/litenpu/codegen_litenpu.h"
+#include "npu/fusenpu/codegen_fusenpu.h"
 
 namespace npu::tile_fwk {
 class CodeGenFactory {
@@ -39,6 +40,8 @@ public:
             return std::make_shared<CodeGenCloudNPU>(ctx);
         } else if (IsLiteNPU(platform)) {
             return std::make_shared<CodeGenLiteNPU>(ctx);
+        } else if (platform == NPUArch::ARCH_FUSE) {
+            return std::make_shared<CodeGenFuseNpu>(ctx);
         }
         ASSERT(FwkErr::PLATFORM_NOT_SUPPORTED, false)
             << " can not support this platform: " << ToUnderlying(platform) << ", please check environment";

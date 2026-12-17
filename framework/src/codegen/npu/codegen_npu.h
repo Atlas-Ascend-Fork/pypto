@@ -226,6 +226,10 @@ private:
     std::set<FloatSpecVal> floatSpecVals_;
 };
 
+// Free helpers defined in codegen_npu.cpp, shared with the fuse-arch codegen.
+std::string GetIncludePathByLib();
+int CheckInjectStr(const char cmdStr[], size_t strLen);
+
 } // namespace npu::tile_fwk
 
 #endif // CODEGEN_NPU_H
