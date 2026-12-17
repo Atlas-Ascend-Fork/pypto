@@ -21,7 +21,11 @@ import pypto
 
 
 def make_sub_tensor_kernel(soc_version, name, dtype, tile_shapes):
-    @pypto.frontend.jit(codegen_options={"soc_version": soc_version}, runtime_options={"run_mode": pypto.RunMode.SIM})
+    @pypto.frontend.jit(
+        codegen_options={"soc_version": soc_version},
+        runtime_options={"run_mode": pypto.RunMode.SIM},
+        pass_options={"sg_set_tunevf_mode": 0},
+    )
     def kernel(
         input0: pypto.Tensor([...], dtype),
         input1: pypto.Tensor([...], dtype),

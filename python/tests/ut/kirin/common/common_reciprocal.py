@@ -22,7 +22,10 @@ import pypto
 
 
 def make_reciprocal_kernel(soc_version, name, dtype, tile_shapes):
-    @pypto.frontend.jit(codegen_options={"soc_version": soc_version}, runtime_options={"run_mode": pypto.RunMode.SIM})
+    @pypto.frontend.jit(
+        codegen_options={"soc_version": soc_version},
+        runtime_options={"run_mode": pypto.RunMode.SIM},
+    )
     def kernel(
         a: pypto.Tensor([...], dtype),
         out: pypto.Tensor([...], dtype),
@@ -124,7 +127,7 @@ TEST_CASES = [
         pypto.DT_FP16,
         (1, 1, 5, 32),
         (2, 3, 5, 134),
-        marks=[pytest.mark.skip()],
+        marks=[],
         id="011",
     ),
     pytest.param(
@@ -133,7 +136,7 @@ TEST_CASES = [
         pypto.DT_FP32,
         (2, 2, 3, 32),
         (4, 2, 6, 135),
-        marks=[],
+        marks=[pytest.mark.skip()],
         id="012",
     ),
     pytest.param(
