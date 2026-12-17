@@ -245,6 +245,45 @@ ir::FunctionPtr CreateScalarAssignFunction()
     return Function("kernel", {x}, {}, Seq({Assign({y}, x)}));
 }
 
+ir::FunctionPtr CreateProBareVariableFunction()
+{
+    auto m = Var("m_0", Scalar(ir::DataType::INT64));
+    auto d = Var("d_0", Scalar(ir::DataType::INT64));
+    // A pypto_pro call marks the function as pypto_pro text; the last statement has no target.
+    return Function("kernel", {}, {},
+                    Seq({Assign({m}, Int(3, ir::DataType::INT64)),
+                         Assign({d}, Call("foo.bar", {m}, Scalar(ir::DataType::INT64))), Assign({}, m)}),
+                    ir::FunctionType::OPAQUE);
+}
+
+ir::FunctionPtr CreateProDynamicSymbolFunction()
+{
+    // The first dimension is a dynamic shape symbol, which only the signature declares.
+    auto dim = Var("__pypto_dyn_a_0", Scalar(ir::DataType::INT64));
+    auto ptr = Var("a_ptr", std::make_shared<const ir::PtrType>(ir::DataType::FP32));
+    auto type = std::make_shared<const ir::TensorType>(
+        std::vector<ir::ExprPtr>{dim, Int(8, ir::DataType::INT64)}, ir::DataType::FP32, std::nullopt,
+        std::optional<ir::TensorView>(ir::TensorView({}, ir::Layout::ND, ptr)));
+    auto a = Var("a_0", type);
+    auto m = Var("m_0", Scalar(ir::DataType::INT64));
+    auto d = Var("d_0", Scalar(ir::DataType::INT64));
+    return Function("kernel", {a}, {},
+                    Seq({Assign({m}, dim), Assign({d}, Call("foo.bar", {m}, Scalar(ir::DataType::INT64)))}),
+                    ir::FunctionType::OPAQUE);
+}
+
+ir::FunctionPtr CreateProUndefinedNameFunction()
+{
+    // The body refers to a name that neither the signature nor a statement declares.
+    auto m = Var("m_0", Scalar(ir::DataType::INT64));
+    auto undefined = Var("undefined_0", Scalar(ir::DataType::INT64));
+    auto d = Var("d_0", Scalar(ir::DataType::INT64));
+    return Function("kernel", {}, {},
+                    Seq({Assign({m}, Int(3, ir::DataType::INT64)),
+                         Assign({d}, Call("foo.bar", {m}, Scalar(ir::DataType::INT64))), Assign({}, undefined)}),
+                    ir::FunctionType::OPAQUE);
+}
+
 ir::FunctionPtr CreateTileAliasFunction()
 {
     auto src = Var("src", Tile());

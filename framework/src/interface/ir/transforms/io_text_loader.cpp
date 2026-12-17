@@ -55,6 +55,7 @@
 #include "interface/function/function.h"
 
 #include "io_text_loader.h"
+#include "io_text_loader_sema_checker.h"
 
 namespace pypto {
 namespace ir {
@@ -816,6 +817,12 @@ ExprPtr IRTextParser::ParseExprVarName()
     if (name == "none") {
         return std::make_shared<Var>("none", GetNoneType(), Span::Unknown());
     }
+    // A dynamic shape dimension is declared by the pypto_pro signature; the def-use check runs once it is parsed.
+    if (IsPro()) {
+        auto var = std::make_shared<Var>(name, std::make_shared<ScalarType>(DataType::INT64), Span::Unknown());
+        symtab_[name] = var;
+        return var;
+    }
     return Error("Unknown var name: " + name);
 }
 
@@ -1396,6 +1403,7 @@ StmtPtr IRTextParser::ParseStmt()
         {IRTextLexerTokenKind::TokInt, &IRTextParser::ParseStmtAssign},
         {IRTextLexerTokenKind::TokFloat, &IRTextParser::ParseStmtAssign},
         {IRTextLexerTokenKind::TokIdent, &IRTextParser::ParseStmtAssign},
+        {IRTextLexerTokenKind::TokVarName, &IRTextParser::ParseStmtAssign},
     };
     const IRTextLexerToken& tok = Peek();
     auto it = dispatch.find(tok.kind);
@@ -1523,6 +1531,14 @@ FunctionPtr IRTextParser::ParseFunctionImpl()
 
     auto func = std::make_shared<Function>(name->data, params->data.GetVarDefList(), retTypes, body, Span::Unknown(),
                                            FunctionType::OPAQUE, false);
+
+    if (IsPro()) {
+        const auto& error = SemaChecker(func).GetErrorMessage();
+        if (!error.empty()) {
+            return Error(error);
+        }
+    }
+
     if (!SetFunctionAttrDict(func, attrDict->data)) {
         return nullptr;
     }

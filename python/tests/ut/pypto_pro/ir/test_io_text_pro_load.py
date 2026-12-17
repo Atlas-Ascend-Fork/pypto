@@ -8,7 +8,7 @@
 # INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY, OR FITNESS FOR A PARTICULAR PURPOSE.
 # See LICENSE in the root of the software repository for the full text of the License.
 # -----------------------------------------------------------------------------------------------------------
-"""pypto_pro text load: calls, kwargs, mutex_tile and restored value types."""
+"""pypto_pro text load: calls, kwargs, mutex_tile, restored value types and dynamic shape symbols."""
 
 from pathlib import Path
 
@@ -32,7 +32,8 @@ def test_pro_text_roundtrip():
 def test_pro_value_types_are_restored():
     func, text = _load("test_io_text_pro_values.pypto")
     assert str(func).rstrip("\n") == text.rstrip("\n")
-    kwargs = func.body.stmts[0].value.kwargs
+    body = func.body.stmts
+    kwargs = body[0].value.kwargs
     assert kwargs["dtype"] == ir.DataType.INT64
     assert kwargs["target_memory"] == ir.MemorySpace.Vec
     assert kwargs["dims"] == [1, 2, 3]

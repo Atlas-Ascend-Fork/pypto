@@ -13,6 +13,8 @@
 
 #include "gtest/gtest.h"
 
+#include "create_ir/create_ir.h"
+
 #include <any>
 #include <cstdint>
 #include <filesystem>
@@ -1133,6 +1135,47 @@ TEST_F(IoTextDumpRoundTripTest, ValidShapeAttrKeepsSymbolicList)
     auto program = TextLoadProgram(text, error);
     ASSERT_NE(program, nullptr) << error;
     EXPECT_EQ(TextDump(program), text);
+}
+
+// A pypto_pro statement that is only a variable name has no target and must survive the text round-trip.
+TEST_F(IoTextDumpRoundTripTest, ProBareVariableStatementRoundTrip)
+{
+    const std::string text = TextDump(pypto::test::create_ir::CreateProBareVariableFunction());
+    EXPECT_NE(text.find("%m_0;"), std::string::npos) << text;
+    EXPECT_NE(text.find("#type(pro)"), std::string::npos) << text;
+    std::string error;
+    const auto loaded = TextLoadFunction(text, error);
+    ASSERT_NE(loaded, nullptr) << error;
+    const auto bare = loaded->body_->stmts_[2];
+    ASSERT_NE(bare, nullptr);
+    const auto assign = As<AssignStmt>(bare);
+    ASSERT_NE(assign, nullptr);
+    EXPECT_TRUE(assign->targets_.empty());
+    EXPECT_EQ(text, TextDump(loaded));
+}
+
+// A dynamic shape symbol is declared by the signature only, and loads as an int64_t variable.
+TEST_F(IoTextDumpRoundTripTest, ProDynamicShapeSymbolRoundTrip)
+{
+    const std::string text = TextDump(pypto::test::create_ir::CreateProDynamicSymbolFunction());
+    std::string error;
+    const auto loaded = TextLoadFunction(text, error);
+    ASSERT_NE(loaded, nullptr) << error;
+    const auto value = As<Var>(As<AssignStmt>(loaded->body_->stmts_[0])->value_);
+    ASSERT_NE(value, nullptr);
+    EXPECT_EQ(value->name_, "__pypto_dyn_a_0");
+    EXPECT_EQ(As<ScalarType>(value->GetType())->dtype_, ir::DataType::INT64);
+    EXPECT_EQ(text, TextDump(loaded));
+}
+
+// A pypto_pro name that the signature does not declare keeps raising.
+TEST_F(IoTextDumpRoundTripTest, ProUndefinedNameIsRejected)
+{
+    const std::string text = TextDump(pypto::test::create_ir::CreateProUndefinedNameFunction());
+    std::string error;
+    const auto loaded = TextLoadFunction(text, error);
+    EXPECT_EQ(loaded, nullptr);
+    EXPECT_NE(error.find("Unknown var name: undefined_0"), std::string::npos) << error;
 }
 
 // Non-finite float literals (inf/nan) must survive text round-trip.
