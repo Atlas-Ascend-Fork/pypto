@@ -180,10 +180,6 @@ def test_struct_nested_rejections():
             children=[NestedChild(x=3, y=4), NestedChild(x=5, y=6)],
         )
 
-    @pl.jit(auto_mutex=False)
-    def multidim_scalar_array(_jit_entry: pl.DT_INT64):
-        _arr = pl.array((2, 3), type=pl.DT_UINT32)
-
     _expect_group_errors([
         (pointer_field_ctor, NotSupported, "pointer field"),
         (nonliteral_struct_initializer, NotSupported, "must be initialized with a"),
@@ -191,5 +187,4 @@ def test_struct_nested_rejections():
         (array_rank_mismatch, InvalidVal, None),
         (array_length_mismatch, InvalidVal, None),
         (nested_struct_type_mismatch, NotSupported, None),
-        (multidim_scalar_array, NotSupported, None),
     ])

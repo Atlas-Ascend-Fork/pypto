@@ -340,6 +340,10 @@ class ExpressionParserMixin:
             if not (isinstance(value, ir.Expr) and isinstance(value.type, ir.NoneType)):
                 return value
 
+        value = self.expr_evaluator.closure_vars.get(var_name)
+        if isinstance(value, type) or _is_enum_value(value):
+            return value
+
         raise NameNotFound(
             f"Use of potentially undefined variable '{var_name}'",
             span=self.span_tracker.get_span(name),
@@ -945,10 +949,6 @@ class ExpressionParserMixin:
             self._record_op_access("getval", [(0, None, value_expr)], (), span)
             result = self._materialize_nested_expr(result, span)
             return result
-
-        if isinstance(value_type, ir.ArrayType):
-            index_expr = self._parse_array_index(value_type, subscript.slice, span)
-            return ir.create_op_call("array.load", [value_expr, index_expr], {}, span)
 
         if not isinstance(value_type, ir.TupleType):
             raise InvalidType(
@@ -1633,6 +1633,8 @@ class ExpressionParserMixin:
         self._expr_tmp_counter += 1
         value = self.builder.let(name, result, span=span)
         self._transfer_group_metadata(value, result)
+        if result in self._struct_field_refs:
+            self._struct_field_refs.add(value)
         return value
 
     def _get_object_method_op_name(self, obj: ir.Expr, method: str) -> str | None:

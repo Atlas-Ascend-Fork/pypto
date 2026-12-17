@@ -21,37 +21,37 @@ scalars within a kernel, such as counters or temporary indices, that must persis
 or loop iterations. If such scalars must travel with a struct, use the one-dimensional array fields
 of [pypto_pro.language.struct](./struct.md).
 
-The element type can also be a declared pypto_pro.language.struct class or a nested array type. An
+The element type can also be a declared pypto_pro.language.struct class. An
 aggregate element read returns a storage reference rather than a value: A[i].field = v writes the
 element, ref = A[i] aliases it, and assignments between aggregate elements copy field by field
 following the pypto_pro.language.copy semantics. Write a whole aggregate element as
-A[i] = other_ref; tuple assignment is not supported. An aggregate array may be declared with a
-dimension tuple, for example `pypto_pro.language.array((2, 3), type=T)`, and accessed dimension by
-dimension with A[i][j].
+A[i] = other_ref; tuple assignment is not supported. A scalar-element or aggregate array may be
+declared with a dimension tuple, for example `pypto_pro.language.array((2, 3), type=T)`, and
+accessed dimension by dimension with `A[i][j]`.
 
 ## Prototype
 
 ```python
-pypto_pro.language.array(size: int, /, *, type: Any) -> Any
+pypto_pro.language.array(size: int | Shape, /, *, type: Any) -> Any
 ```
 
 ## Parameters
 
 | Parameter| Input/Output| Description|
 |---|---|---|
-| size | Input| Positive compile-time element count, or a dimension tuple for aggregate element types, for example (2, 3). The value must be an integer literal or a kernel-local constant.|
-| type | Input| Element type. A scalar dtype, for example pypto_pro.language.DT_INT32. Supported dtypes are pypto_pro.language.DT_INT8, pypto_pro.language.DT_INT16, pypto_pro.language.DT_INT32, pypto_pro.language.DT_INT64, pypto_pro.language.DT_UINT8, pypto_pro.language.DT_UINT16, pypto_pro.language.DT_UINT32, pypto_pro.language.DT_UINT64, pypto_pro.language.DT_FP16, pypto_pro.language.DT_FP32, pypto_pro.language.DT_BF16, and pypto_pro.language.DT_BOOL. Low-precision storage-only types, such as pypto_pro.language.DT_INT4 and pypto_pro.language.DT_FP8E4M3FN, are not supported. The element type can also be a declared pypto_pro.language.struct class or a nested aggregate array type, in which case the array holds aggregate storage references.|
+| size | Input| Positive compile-time element count, or a dimension tuple, for example (2, 3). The value must be an integer literal or a kernel-local constant.|
+| type | Input| Element type. A scalar dtype, for example pypto_pro.language.DT_INT32. Supported dtypes are pypto_pro.language.DT_INT8, pypto_pro.language.DT_INT16, pypto_pro.language.DT_INT32, pypto_pro.language.DT_INT64, pypto_pro.language.DT_UINT8, pypto_pro.language.DT_UINT16, pypto_pro.language.DT_UINT32, pypto_pro.language.DT_UINT64, pypto_pro.language.DT_FP16, pypto_pro.language.DT_FP32, pypto_pro.language.DT_BF16, and pypto_pro.language.DT_BOOL. Low-precision storage-only types, such as pypto_pro.language.DT_INT4 and pypto_pro.language.DT_FP8E4M3FN, are not supported. The element type can also be a declared pypto_pro.language.struct class, in which case the array holds aggregate storage references.|
 
 ## Constraints
 
 - The storage is uninitialized. Element initialization is not verified at compile time; a kernel should write each element before its first read.
 - `A[0]` and `A[i]` accept one integer index. An out-of-range constant index is rejected at compile
   time. For a runtime index, the kernel must keep the value in `[0, size)`.
-- The index must be an integer scalar. Scalar-element arrays do not support multi-dimensional
-  subscripts; aggregate-element arrays are indexed dimension by dimension, for example A[i][j].
+- The index must be an integer scalar. A one-dimensional array accepts a single index A[i]; an
+  array declared with a dimension tuple is indexed dimension by dimension, for example `A[i][j]`.
 - Aggregate elements must not contain pointer fields; an aggregate containing a pointer field cannot be copied.
 - A scalar element load returns a scalar of the element dtype. `A[i] = value` accepts a scalar value; a literal is
-  converted to the element dtype, and any other scalar is cast by codegen, following the
+  converted to the element dtype, and any other scalar is converted during parsing, following the
   pypto_pro.language.setval contract.
 - A = pypto_pro.language.array(...) must bind the declaration to a variable. Assigning that variable
   to another name aliases the same storage; writing through either name modifies the same array.

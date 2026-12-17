@@ -20,9 +20,8 @@ from pypto_pro.ir._utils import (
     _contains_reference_type,
     _is_reference_type,
     _is_struct_type,
-    require_const_int,
 )
-from pypto_pro.ir.op._op_registry import op_impl_ast
+from pypto_pro.ir.op._op_registry import op_impl, op_impl_ast
 
 from ..._errors import InvalidArgument, InvalidOperation, InvalidType, InvalidVal, NotSupported
 from .._cpp_keywords import CPP_KEYWORDS as _CPP_KEYWORDS
@@ -77,6 +76,7 @@ class StructParserMixin:
             return value
         var = self.builder.let(name, value, var_type=var_type, span=span)
         self._inherit_storage_origins(var, value)
+        self._inherit_struct_field_ref(var, value)
         return var
 
     def _inherit_storage_origins(self, target: ir.Expr, *sources: ir.Expr | None) -> None:
@@ -84,6 +84,11 @@ class StructParserMixin:
         origins = self._storage_origins_of(sources)
         if origins:
             self._storage_origins[target] = origins
+
+    def _inherit_struct_field_ref(self, target: ir.Expr, *sources: ir.Expr | None) -> None:
+        """Record that *target* may refer to a struct field array element source."""
+        if any(source in self._struct_field_refs for source in sources if source is not None):
+            self._struct_field_refs.add(target)
 
     def _storage_origins_of(self, exprs) -> tuple[list[ir.AssignStmt], ...]:
         """The distinct storage extents the given expressions may point into."""
@@ -180,9 +185,12 @@ class StructParserMixin:
         return field_type
 
     def _coerce_scalar_value(
-        self, value: Any, element_type: ir.ScalarType, subject: str, span: ir.Span
+        self, value: Any, element_type: ir.ScalarType, subject: str, span: ir.Span, *, allow_cast: bool = False
     ) -> ir.Expr:
-        """Apply the shared dtype rule to a scalar destination."""
+        """Apply the shared dtype rule to a scalar destination.
+
+        With ``allow_cast`` a runtime scalar of another dtype is cast instead of rejected.
+        """
         if not isinstance(value, ir.Expr) or not isinstance(value.type, ir.ScalarType):
             got = value.type if isinstance(value, ir.Expr) else type(value).__name__
             raise InvalidType(f"{subject} expects a scalar, got {got}", span=span)
@@ -193,95 +201,24 @@ class StructParserMixin:
             if isinstance(value, (ir.ConstInt, ir.ConstFloat, ir.ConstBool))
             else None
         )
-        if literal is None:
-            raise InvalidType(
-                f"{subject} expects dtype {element_type.dtype}, got {value.type.dtype}",
-                span=span,
-                hint=f"Convert explicitly with pl.astype(value, pl.{_dtype_keyword(element_type.dtype)}).",
-            )
-        # Literal constants adopt the destination dtype after the existing range checks.
-        return self._make_scalar_constant(literal, element_type.dtype, span)
+        if literal is not None:
+            # Literal constants adopt the destination dtype after the existing range checks.
+            return self._make_scalar_constant(literal, element_type.dtype, span)
+        if allow_cast:
+            return ir.cast(value, element_type.dtype, span)
+        raise InvalidType(
+            f"{subject} expects dtype {element_type.dtype}, got {value.type.dtype}",
+            span=span,
+            hint=f"Convert explicitly with pl.astype(value, pl.{_dtype_keyword(element_type.dtype)}).",
+        )
 
-    @op_impl_ast("array")
-    def _parse_array_call(self, call: ast.Call) -> ir.Expr:
-        """Parse ``pl.array``: scalar dtypes stay legacy, aggregates become storage."""
-        span = self.span_tracker.get_span(call)
-        if len(call.args) != 1:
-            raise InvalidArgument(
-                "pl.array() requires exactly one positional size argument",
-                span=span,
-            )
-        type_kw = next((kw for kw in call.keywords if kw.arg == "type"), None)
-        if type_kw is None:
-            raise InvalidArgument(
-                "pl.array() requires the type= keyword",
-                span=span,
-            )
-        success, type_value = self.expr_evaluator.try_eval_expr(type_kw.value)
-        if not success:
-            raise InvalidType(
-                f"Cannot resolve pl.array() type: {ast.unparse(type_kw.value)}",
-                span=self.span_tracker.get_span(type_kw.value),
-            )
-        if isinstance(type_value, ir.DataType):
-            if isinstance(call.args[0], (ast.Tuple, ast.List)):
-                raise NotSupported(
-                    "Multidimensional pl.array storage requires an aggregate element type",
-                    span=span,
-                )
-            size_expr = self.parse_expression(call.args[0])
-            from pypto_pro.ir.op.memory_ops import _build_array
-
-            return _build_array(self, size_expr, type=type_value, span=span)
-        element_type = _struct_type_of(type_value)
-        if element_type is None:
-            element_type = type_value if isinstance(type_value, ir.Type) else None
-        if not isinstance(element_type, (ir.StructType, ir.ArrayType)):
-            raise InvalidType(
-                f"pl.array() type must be a scalar dtype or a storable aggregate type, "
-                f"got {type_value!r}",
-                span=self.span_tracker.get_span(type_kw.value),
-            )
-        array_type = element_type
-        for dim in reversed(self._parse_array_dims(call.args[0], span)):
-            array_type = ir.ArrayType(array_type, dim)
-        return self._declare_aggregate_array(array_type, span)
-
-    def _parse_array_dims(self, node: ast.expr, span: ir.Span) -> list[int]:
-        nodes = node.elts if isinstance(node, (ast.Tuple, ast.List)) else [node]
-        dims: list[int] = []
-        for dim_node in nodes:
-            success, value = self.expr_evaluator.try_eval_expr(dim_node)
-            if success:
-                if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
-                    raise InvalidVal(
-                        f"pl.array() dimensions must be positive integers, got {value!r}",
-                        span=self.span_tracker.get_span(dim_node),
-                    )
-                dims.append(value)
-                continue
-            dim_expr = self.parse_expression(dim_node)
-            dims.append(
-                require_const_int(dim_expr, subject="pl.array() size", lower_bound=1)
-            )
-        if not dims:
-            raise InvalidArgument("pl.array() requires at least one dimension", span=span)
-        return dims
-
-    def _declare_aggregate_array(self, array_type: ir.ArrayType, span: ir.Span) -> ir.Expr:
-        """Create uninitialized storage for one declared aggregate array."""
-        element_type = array_type.type
+    def _declare_array_storage(self, array_type: ir.ArrayType, span: ir.Span) -> ir.Expr:
+        """Create uninitialized storage for one declared array."""
         if self._type_contains_pointer(array_type):
             raise NotSupported(
                 "Arrays of pointer fields are not supported yet",
                 span=span,
                 hint="Pointer-valued storage belongs to a separate ABI slice.",
-            )
-        if not isinstance(element_type, (ir.StructType, ir.ArrayType)):
-            raise NotSupported(
-                f"Array element type {type(element_type).__name__} is not supported yet",
-                span=span,
-                hint="Scalar arrays keep their existing pl.array behavior.",
             )
         root = self._new_storage(array_type, span, "_array")
         return root
@@ -372,7 +309,7 @@ class StructParserMixin:
         source_type = getattr(source, "type", None)
         if not _is_reference_type(source_type):
             message = (
-                "pl.copy() requires a struct or aggregate-array storage reference"
+                "pl.copy() requires a struct or array storage reference"
                 if dst is None else "Aggregate assignment requires a storage reference on the right-hand side"
             )
             raise InvalidType(message, span=span)
@@ -391,16 +328,9 @@ class StructParserMixin:
         self.builder.emit(ir.AssignStmt([], copy_call, span))
         return dst
 
-    @op_impl_ast("copy")
-    def _parse_pl_copy_expr(self, call: ast.Call) -> ir.Expr:
-        span = self.span_tracker.get_span(call)
-        if len(call.args) != 1 or call.keywords:
-            raise InvalidArgument(
-                "pl.copy() requires exactly one positional aggregate argument",
-                span=span,
-            )
-        source = self.parse_expression(call.args[0], nested=False)
-        return self._emit_aggregate_copy(source, span)
+    @op_impl("copy")
+    def _build_pl_copy(self, obj: ir.Expr, /, *, span: ir.Span) -> ir.Expr:
+        return self._emit_aggregate_copy(obj, span)
 
     def parse_struct_constructor(
         self, call: ast.Call, struct_type: ir.StructType, span: ir.Span
@@ -433,6 +363,7 @@ class StructParserMixin:
                 hint="Pointer-valued storage belongs to a separate ABI slice.",
             )
         if not isinstance(field_type, ir.ScalarType):
+            self._struct_field_refs.add(field_ptr)
             return field_ptr
         return ir.create_op_call("ptr.load", [field_ptr], {}, span)
 
@@ -518,6 +449,8 @@ class StructParserMixin:
                 hint="Pointer-valued storage belongs to a separate ABI slice.",
             )
         index_call = ir.create_op_call("ptr.index", [base, index], {}, span)
+        if base in self._struct_field_refs:
+            self._struct_field_refs.add(index_call)
         if isinstance(element_type, ir.ScalarType):
             return ir.create_op_call("ptr.load", [index_call], {}, span)
         if isinstance(element_type, (ir.StructType, ir.ArrayType)):
@@ -547,7 +480,10 @@ class StructParserMixin:
         if not isinstance(element_type, ir.ScalarType):
             self._emit_aggregate_copy(value, span, index_call)
             return
-        value = self._coerce_scalar_value(value, element_type, "array element", span)
+        value = self._coerce_scalar_value(
+            value, element_type, "array element", span,
+            allow_cast=base not in self._struct_field_refs,
+        )
         self._emit_ptr_store(index_call, value, span)
 
     def _check_scalar_or_array_field(self, field_name: str, elem: ir.Expr, span: ir.Span) -> None:
@@ -780,6 +716,6 @@ class StructParserMixin:
             struct_name, call.keywords, "pl.struct_array()", span
         )
         array_type = ir.ArrayType(struct_type, arr_size)
-        root = self._declare_aggregate_array(array_type, span)
+        root = self._declare_array_storage(array_type, span)
         self._emit_initializer(root, [values] * arr_size, span)
         return root

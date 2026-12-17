@@ -143,6 +143,26 @@ def test_array_rejects_multidimensional_index():
     _expect_parse_error(kernel, InvalidShape)
 
 
+def test_array_multidimensional_scalar_storage():
+    @pl.jit(auto_mutex=False)
+    def kernel(_jit_entry: pl.DT_INT64):
+        grid = pl.array((2, 3), type=pl.DT_UINT32)
+        grid[1][2] = 7
+        alias = grid
+        alias[0][1] = 9
+        _test_result = grid[1][2] + grid[0][1]
+
+    assert_ir_matches_dump(_parse(kernel), _GOLDEN_DIR / "multidim_scalar_array.pypto")
+
+
+def test_array_rejects_ir_type_element():
+    @pl.jit(auto_mutex=False)
+    def kernel(_jit_entry: pl.DT_INT64):
+        _arr = pl.array(2, type=pl.Array[4, pl.DT_INT32])
+
+    _expect_parse_error(kernel, InvalidType)
+
+
 def test_array_rejects_non_scalar_store_value():
     @pl.jit(auto_mutex=False)
     def kernel(_jit_entry: pl.DT_INT64):

@@ -14,7 +14,7 @@
 
 ## 功能说明
 
-把结构体或聚合数组拷贝到新的Kernel局部存储，并返回副本的引用。需要独立值时应使用它：聚合变量之间的普通赋值是共享同一份存储的别名，而pypto_pro.language.copy会分配新的存储。
+把结构体或数组拷贝到新的Kernel局部存储，并返回副本的引用。需要独立值时应使用它：引用变量之间的普通赋值是共享同一份存储的别名，而pypto_pro.language.copy会分配新的存储。
 
 ## 函数原型
 
@@ -26,13 +26,13 @@ pypto_pro.language.copy(obj: Any, /) -> Any
 
 | 参数名 | 输入/输出 | 说明 |
 |---|---|---|
-| obj | 输入 | 结构体或定长聚合数组的存储引用，通过pypto_pro.language.struct、pypto_pro.language.struct_array或元素类型为结构体/聚合类型的pypto_pro.language.array创建；标量元素数组不支持拷贝。 |
+| obj | 输入 | 结构体或定长数组的存储引用，通过pypto_pro.language.struct、pypto_pro.language.struct_array或pypto_pro.language.array创建；标量元素数组和聚合元素数组均支持。 |
 
 ## 约束说明
 
-- 参数必须是聚合存储引用；标量、Tensor、Tile和值元组会被拒绝。
+- 参数必须是结构体或数组存储引用；标量、Tensor、Tile和值元组会被拒绝。
 - 副本拥有独立存储：通过副本写入不影响源对象，反之亦然。
-- 含指针字段的聚合暂不支持拷贝。
+- 含指针字段的结构体或数组暂不支持拷贝。
 - 副本在整个Kernel内存活；在循环内创建的副本只在该循环的一次迭代内存活，对它的引用不得离开该迭代。
 
 ## 返回值说明

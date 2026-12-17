@@ -309,6 +309,20 @@ def test_err_struct_array_field_element_write_dtype_mismatch():
         _parse(kernel)
 
 
+def test_err_struct_array_field_element_alias_write_dtype_mismatch():
+    """Aliasing a struct array field keeps strict element dtype validation."""
+
+    with pytest.raises(InvalidType, match="array element expects dtype"):
+        @pl.jit(auto_mutex=False)
+        def kernel(value: pl.DT_FP32):
+            s = pl.struct("S", a=[1, 2])
+            ref = s.a
+            ref[0] = value
+            _test_result = ref[0]
+
+        _parse(kernel)
+
+
 def test_err_struct_array_field_element_write_non_scalar():
     """s.arr[i] = tensor must be rejected; element writes require a scalar."""
 

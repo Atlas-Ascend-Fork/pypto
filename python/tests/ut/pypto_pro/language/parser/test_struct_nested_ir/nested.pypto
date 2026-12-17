@@ -47,15 +47,16 @@ program #entry() {
     }
     function kernel_multidim_struct_array incast(int64_t %_jit_entry_0) outcast() #entry(false) #type(pro) {
         ptr<array<array<struct<NestedChild>, 3>, 2>, Local> %_array_0_0 = local.alloc(type=array<array<struct<NestedChild>, 3>, 2>);
-        ptr<array<struct<NestedChild>, 3>, Local> %_expr_tmp_0_0 = ptr.index(%_array_0_0, 1);
-        ptr<struct<NestedChild>, Local> %_expr_tmp_1_0 = ptr.index(%_expr_tmp_0_0, 2);
-        ptr.store(ptr.field(%_expr_tmp_1_0, field="x"), 5);
-        ptr<array<struct<NestedChild>, 3>, Local> %_expr_tmp_2_0 = ptr.index(%_array_0_0, 1);
-        ptr<struct<NestedChild>, Local> %ref_0 = ptr.index(%_expr_tmp_2_0, 2);
-        ptr.store(ptr.field(%ref_0, field=y), 6);
+        tuple<int64_t, int64_t> %_tuple_anchor_0_0 = tuple(2, 3);
+        ptr<array<struct<NestedChild>, 3>, Local> %_expr_tmp_1_0 = ptr.index(%_array_0_0, 1);
+        ptr<struct<NestedChild>, Local> %_expr_tmp_2_0 = ptr.index(%_expr_tmp_1_0, 2);
+        ptr.store(ptr.field(%_expr_tmp_2_0, field="x"), 5);
         ptr<array<struct<NestedChild>, 3>, Local> %_expr_tmp_3_0 = ptr.index(%_array_0_0, 1);
-        ptr<struct<NestedChild>, Local> %_expr_tmp_4_0 = ptr.index(%_expr_tmp_3_0, 2);
-        int64_t %_test_result_0 = ptr.load(ptr.field(%_expr_tmp_4_0, field=y));
+        ptr<struct<NestedChild>, Local> %ref_0 = ptr.index(%_expr_tmp_3_0, 2);
+        ptr.store(ptr.field(%ref_0, field=y), 6);
+        ptr<array<struct<NestedChild>, 3>, Local> %_expr_tmp_4_0 = ptr.index(%_array_0_0, 1);
+        ptr<struct<NestedChild>, Local> %_expr_tmp_5_0 = ptr.index(%_expr_tmp_4_0, 2);
+        int64_t %_test_result_0 = ptr.load(ptr.field(%_expr_tmp_5_0, field=y));
         return;
     }
     function kernel_nested_empty incast(int64_t %_jit_entry_0) outcast() #entry(false) #type(pro) {

@@ -2217,19 +2217,30 @@ def _effective_gm_layout(type_: "_IRTileType | _ir_core.TensorType", is_transpos
         return declared
     return Layout.DN if is_transpose else Layout.ND
 
-def _build_array(self, size: Expr, *, type: DataType, span: Span) -> Expr:
-    """Declare the legacy scalar ``pl.array(size, type=...)`` as ``array.create``."""
-    element_count = require_const_int(size, subject="pl.array() size", lower_bound=1)
-    if not isinstance(type, DataType):
-        raise InvalidType(
-            f"pl.array() type must be a scalar dtype such as pl.DT_INT32, got {type.__class__.__name__}",
-            span=span,
-            parser_retry=True,
-        )
-    require_scalar_dtype(type, subject="pl.array() element")
-    return _ir_core.create_op_call(
-        "array.create", [], {"size": element_count, "dtype": type}, span,
-    )
+@op_impl("array")
+def _build_array(self, size: Expr, /, *, type: DataType | type, span: Span) -> Expr:
+    """Declare ``pl.array(size, type=...)``"""
+    if isinstance(size, _ir_core.MakeTuple):
+        dims = require_const_int_list(size, subject="pl.array() size", lower_bound=1, min_length=1)
+    else:
+        dims = [require_const_int(size, subject="pl.array() size", lower_bound=1)]
+
+    if isinstance(type, DataType):
+        require_scalar_dtype(type, subject="pl.array() element")
+        element_type = _ir_core.ScalarType(type)
+    else:
+        # Lazy: language.typing.struct pulls in the language package while ir.op initializes.
+        from ...language.typing.struct import _struct_type_of
+        element_type = _struct_type_of(type)
+        if element_type is None:
+            raise InvalidType(
+                f"pl.array() type must be a scalar dtype or @pl.struct class, got {type!r}",
+                span=span,
+            )
+    array_type = element_type
+    for dim in reversed(dims):
+        array_type = _ir_core.ArrayType(array_type, dim)
+    return self._declare_array_storage(array_type, span)
 
 
 # Data movement dtype and layout combinations.

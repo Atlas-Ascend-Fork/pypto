@@ -13,9 +13,10 @@ __aicore__ inline void _inside_loop_kernel_impl_vector(__gm__ int32_t* out_0_ptr
 {
 
     for (int64_t i__iterator_0 = 0; i__iterator_0 < 8; i__iterator_0 += 1) {
-        int32_t datas_0[8];
-        datas_0[0] = ((int32_t)i__iterator_0);
-        auto _expr_tmp_0_0 = datas_0[0];
+        int32_t _array_0_0_storage[8];
+        _array_0_0_storage[0] = ((int32_t)i__iterator_0);
+        auto __pypto_load_0 = _array_0_0_storage[0];
+        auto _expr_tmp_0_0 = __pypto_load_0;
         *((__gm__ int32_t*)out_0_ptr + i__iterator_0) = _expr_tmp_0_0;
         continue;
     }

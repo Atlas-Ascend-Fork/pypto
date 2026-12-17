@@ -1,0 +1,14 @@
+function kernel incast(int64_t %_jit_entry_0) outcast() #entry(false) #type(pro) {
+    ptr<array<array<uint32_t, 3>, 2>, Local> %_array_0_0 = local.alloc(type=array<array<uint32_t, 3>, 2>);
+    tuple<int64_t, int64_t> %_tuple_anchor_0_0 = tuple(2, 3);
+    ptr<array<uint32_t, 3>, Local> %_expr_tmp_1_0 = ptr.index(%_array_0_0, 1);
+    ptr.store(ptr.index(%_expr_tmp_1_0, 2), 7);
+    ptr<array<uint32_t, 3>, Local> %_expr_tmp_2_0 = ptr.index(%_array_0_0, 0);
+    ptr.store(ptr.index(%_expr_tmp_2_0, 1), 9);
+    ptr<array<uint32_t, 3>, Local> %_expr_tmp_3_0 = ptr.index(%_array_0_0, 1);
+    uint32_t %_expr_tmp_4_0 = ptr.load(ptr.index(%_expr_tmp_3_0, 2));
+    ptr<array<uint32_t, 3>, Local> %_expr_tmp_5_0 = ptr.index(%_array_0_0, 0);
+    uint32_t %_expr_tmp_6_0 = ptr.load(ptr.index(%_expr_tmp_5_0, 1));
+    uint32_t %_test_result_0 = (%_expr_tmp_4_0 add %_expr_tmp_6_0);
+    return;
+}

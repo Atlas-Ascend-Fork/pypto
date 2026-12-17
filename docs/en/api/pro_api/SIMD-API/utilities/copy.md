@@ -14,7 +14,7 @@
 
 ## Description
 
-Copies a struct or aggregate array into new kernel-local storage and returns a reference to the copy. Use it when an independent value is required: a plain assignment between aggregate variables aliases the same storage, while pypto_pro.language.copy allocates new storage.
+Copies a struct or array into new kernel-local storage and returns a reference to the copy. Use it when an independent value is required: a plain assignment between reference variables aliases the same storage, while pypto_pro.language.copy allocates new storage.
 
 ## Prototype
 
@@ -26,13 +26,13 @@ pypto_pro.language.copy(obj: Any, /) -> Any
 
 | Parameter| Input/Output| Description|
 |---|---|---|
-| obj | Input| A storage reference to a struct or a fixed-size aggregate array, created through pypto_pro.language.struct, pypto_pro.language.struct_array, or pypto_pro.language.array whose element type is a struct or aggregate type; scalar-element arrays cannot be copied.|
+| obj | Input| A storage reference to a struct or a fixed-size array, created through pypto_pro.language.struct, pypto_pro.language.struct_array, or pypto_pro.language.array; both scalar-element and aggregate-element arrays are supported.|
 
 ## Constraints
 
-- The argument must be an aggregate storage reference; scalars, Tensors, Tiles and value tuples are rejected.
+- The argument must be a struct or array storage reference; scalars, Tensors, Tiles and value tuples are rejected.
 - The copy owns independent storage: writes through the copy do not affect the source, and writes through the source do not affect the copy.
-- Aggregates containing pointer fields cannot be copied.
+- Structs or arrays containing pointer fields cannot be copied.
 - The copy lives for the whole kernel, or for one iteration of the loop that creates it; a reference to a copy created inside a loop must not leave that iteration.
 
 ## Return Value

@@ -12,15 +12,18 @@ template<class Tile, uint32_t N> struct SyncedTile {
 __aicore__ inline void _alias_kernel_impl_vector(__gm__ int32_t* out_0_ptr)
 {
 
-    int32_t datas_0[8];
-    datas_0[0] = 7;
-    auto a_0 = datas_0[0];
-    datas_0[0] = 9;
-    datas_0[1] = a_0;
+    int32_t _array_0_0_storage[8];
+    _array_0_0_storage[0] = 7;
+    auto __pypto_load_0 = _array_0_0_storage[0];
+    auto a_0 = __pypto_load_0;
+    _array_0_0_storage[0] = 9;
+    _array_0_0_storage[1] = a_0;
     *((__gm__ int32_t*)out_0_ptr + 0) = a_0;
-    auto _expr_tmp_0_0 = datas_0[0];
+    auto __pypto_load_1 = _array_0_0_storage[0];
+    auto _expr_tmp_0_0 = __pypto_load_1;
     *((__gm__ int32_t*)out_0_ptr + 1) = _expr_tmp_0_0;
-    auto _expr_tmp_1_0 = datas_0[1];
+    auto __pypto_load_2 = _array_0_0_storage[1];
+    auto _expr_tmp_1_0 = __pypto_load_2;
     *((__gm__ int32_t*)out_0_ptr + 2) = _expr_tmp_1_0;
     return;
 }

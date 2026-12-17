@@ -15,15 +15,15 @@ program #entry() {
 
     function kernel_captured_index incast(int64_t %sel_0) outcast() #entry(false) #type(pro) {
         ptr<array<struct<MergeRec>, 2>, Local> %_array_0_0 = local.alloc(type=array<struct<MergeRec>, 2>);
-        array<int64_t, 1> %idx_0 = array.create(size=1, dtype=int64_t);
-        array.store(%idx_0, 0, 0);
+        ptr<array<int64_t, 1>, Local> %_array_1_0 = local.alloc(type=array<int64_t, 1>);
+        ptr.store(ptr.index(%_array_1_0, 0), 0);
         ptr<struct<MergeRec>, Local> %_expr_tmp_0_0 = ptr.index(%_array_0_0, 0);
         ptr.store(ptr.field(%_expr_tmp_0_0, field=tag), 1);
         ptr<struct<MergeRec>, Local> %_expr_tmp_1_0 = ptr.index(%_array_0_0, 1);
         ptr.store(ptr.field(%_expr_tmp_1_0, field=tag), 2);
-        int64_t %_expr_tmp_2_0 = array.load(%idx_0, 0);
+        int64_t %_expr_tmp_2_0 = ptr.load(ptr.index(%_array_1_0, 0));
         ptr<struct<MergeRec>, Local> %ref_0 = ptr.index(%_array_0_0, %_expr_tmp_2_0);
-        array.store(%idx_0, 0, 1);
+        ptr.store(ptr.index(%_array_1_0, 0), 1);
         bool %_expr_tmp_3_0 = (%sel_0 gt 0);
         ptr<struct<MergeRec>, Local> %selected_1 = if %_expr_tmp_3_0 then {
             ptr<struct<MergeRec>, Local> %selected_0 = ptr.index(%_array_0_0, 1);

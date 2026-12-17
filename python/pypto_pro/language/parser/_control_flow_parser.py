@@ -593,6 +593,8 @@ class ControlFlowParserMixin:
                 self._reject_storage_escape(slot.name, carried, storage, span)
             self._inherit_storage_origins(return_var, *carried)
             self._inherit_storage_origins(final_iter_var, *carried)
+            self._inherit_struct_field_ref(return_var, *carried)
+            self._inherit_struct_field_ref(final_iter_var, *carried)
             self._transfer_group_metadata(final_iter_var, *carried)
             self._transfer_group_metadata(return_var, *carried)
 
@@ -757,6 +759,7 @@ class ControlFlowParserMixin:
             # differs from the position in ``merged_bindings`` when a merge was skipped.
             self._transfer_group_metadata(merged_var, *values)
             self._inherit_storage_origins(merged_var, *values)
+            self._inherit_struct_field_ref(merged_var, *values)
 
         for jump in info.jumps:
             if jump.jump_op is None:

@@ -48,17 +48,29 @@ program #entry() {
         ptr.store(ptr.index(%_expr_tmp_1_0, 0), 9);
         ptr<struct<CopyChild>, Local> %_expr_tmp_2_0 = ptr.field(%_struct_0_0, field=child);
         ptr.store(ptr.field(%_expr_tmp_2_0, field="x"), 8);
-        ptr.copy(%_copy_2_0, ptr.field(%_struct_0_0, field=child));
-        ptr<array<struct<CopyChild>, 2>, Local> %_expr_tmp_3_0 = ptr.field(%_copy_1_0, field=children);
-        ptr<struct<CopyChild>, Local> %_expr_tmp_4_0 = ptr.index(%_expr_tmp_3_0, 0);
-        ptr<array<struct<CopyChild>, 2>, Local> %_expr_tmp_5_0 = ptr.field(%_struct_0_0, field=children);
-        ptr.copy(ptr.index(%_expr_tmp_5_0, 1), %_expr_tmp_4_0);
-        ptr<array<array<int64_t, 2>, 2>, Local> %_expr_tmp_6_0 = ptr.field(%_copy_1_0, field=flags);
-        ptr.copy(ptr.field(%_struct_0_0, field=flags), %_expr_tmp_6_0);
-        int64_t %_expr_tmp_7_0 = ptr.load(ptr.field(%_copy_2_0, field="x"));
-        ptr<struct<CopyChild>, Local> %_expr_tmp_8_0 = ptr.field(%_copy_1_0, field=child);
-        int64_t %_expr_tmp_9_0 = ptr.load(ptr.field(%_expr_tmp_8_0, field="x"));
-        int64_t %_test_result_0 = (%_expr_tmp_7_0 add %_expr_tmp_9_0);
+        ptr<struct<CopyChild>, Local> %_expr_tmp_3_0 = ptr.field(%_struct_0_0, field=child);
+        ptr.copy(%_copy_2_0, %_expr_tmp_3_0);
+        ptr<array<struct<CopyChild>, 2>, Local> %_expr_tmp_4_0 = ptr.field(%_copy_1_0, field=children);
+        ptr<struct<CopyChild>, Local> %_expr_tmp_5_0 = ptr.index(%_expr_tmp_4_0, 0);
+        ptr<array<struct<CopyChild>, 2>, Local> %_expr_tmp_6_0 = ptr.field(%_struct_0_0, field=children);
+        ptr.copy(ptr.index(%_expr_tmp_6_0, 1), %_expr_tmp_5_0);
+        ptr<array<array<int64_t, 2>, 2>, Local> %_expr_tmp_7_0 = ptr.field(%_copy_1_0, field=flags);
+        ptr.copy(ptr.field(%_struct_0_0, field=flags), %_expr_tmp_7_0);
+        int64_t %_expr_tmp_8_0 = ptr.load(ptr.field(%_copy_2_0, field="x"));
+        ptr<struct<CopyChild>, Local> %_expr_tmp_9_0 = ptr.field(%_copy_1_0, field=child);
+        int64_t %_expr_tmp_10_0 = ptr.load(ptr.field(%_expr_tmp_9_0, field="x"));
+        int64_t %_test_result_0 = (%_expr_tmp_8_0 add %_expr_tmp_10_0);
+        return;
+    }
+    function kernel_copy_scalar_array incast(int64_t %_jit_entry_0) outcast() #entry(false) #type(pro) {
+        ptr<array<int32_t, 4>, Local> %_array_0_0 = local.alloc(type=array<int32_t, 4>);
+        ptr<array<int32_t, 4>, Local> %_copy_1_0 = local.alloc(type=array<int32_t, 4>);
+        ptr.store(ptr.index(%_array_0_0, 0), 7);
+        ptr.copy(%_copy_1_0, %_array_0_0);
+        ptr.store(ptr.index(%_copy_1_0, 0), 9);
+        int32_t %_expr_tmp_0_0 = ptr.load(ptr.index(%_array_0_0, 0));
+        int32_t %_expr_tmp_1_0 = ptr.load(ptr.index(%_copy_1_0, 0));
+        int32_t %_test_result_0 = (%_expr_tmp_0_0 add %_expr_tmp_1_0);
         return;
     }
     function kernel_read_after_copy incast(int64_t %_jit_entry_0) outcast() #entry(false) #type(pro) {

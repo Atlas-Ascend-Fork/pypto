@@ -297,6 +297,7 @@ class ASTParser(
         self._storage_scopes: list[list[ir.AssignStmt]] = [[]]
         # {aggregate reference: the storage extents it may point into}, for extent checks.
         self._storage_origins: dict[ir.Expr, tuple[list[ir.AssignStmt], ...]] = {}
+        self._struct_field_refs: set[ir.Expr] = set()
         # Call-form struct layouts declared in this function, by nominal name.
         self._call_struct_types: dict[str, ir.StructType] = {}
         # Maps group Expr objects -> (depth, mutex_ids, memory).

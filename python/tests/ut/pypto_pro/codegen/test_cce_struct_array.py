@@ -70,7 +70,7 @@ def cce_struct_array_kernel(
 
         # A homogeneous pair of pointers to sub-arrays has no single C++ element
         # spelling, so it is handled element by element over the address-of form.
-        ring = pl.array(2, type=pl.Array[4, pl.DT_INT32])
+        ring = pl.array((2, 4), type=pl.DT_INT32)
         ring[0][1] = 3
         ring[1][2] = 5
         x, y = ring[0], ring[1]

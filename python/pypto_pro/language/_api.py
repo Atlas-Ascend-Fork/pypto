@@ -1884,9 +1884,9 @@ def const(value: Union[int, float], dtype: DType, /) -> Scalar:
 
 @_api_decl
 def copy(obj: Any, /) -> Any:
-    """Copy one logical aggregate's contents into independent new storage.
+    """Copy one logical struct or array's contents into independent new storage.
 
-    ``obj`` must be a struct or fixed-size aggregate array reference. The
+    ``obj`` must be a struct or fixed-size array reference. The
     destination is a fresh local allocation whose contents equal ``obj`` at the
     call site; rebinding a name with ``b = a`` still aliases instead of copying.
 
@@ -2129,7 +2129,7 @@ def reset_ctrl_spr(start_bit: int, end_bit: int, /) -> None:
 
 
 @_api_decl
-def array(size: int, /, *, type: DType | type) -> Array:
+def array(size: int | Shape, /, *, type: DType | type) -> Array:
     """Declare a fixed-length, mutable kernel-local array.
 
     The storage is uninitialized: write every element before reading it. The
@@ -2138,7 +2138,8 @@ def array(size: int, /, *, type: DType | type) -> Array:
     another name aliases the same storage.
 
     Args:
-        size: Positive compile-time element count
+        size: Positive compile-time element count, or a tuple of dimensions for
+            a multidimensional array
         type: A supported scalar dtype (e.g. ``pl.DT_INT32``) or a declared
             ``@pl.struct`` class for an aggregate array
 

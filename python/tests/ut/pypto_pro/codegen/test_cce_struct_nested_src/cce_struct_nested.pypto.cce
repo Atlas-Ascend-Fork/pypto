@@ -40,22 +40,23 @@ __aicore__ inline void cce_struct_nested_kernel_impl_vector(__gm__ int64_t* out_
     _struct_0_0_storage.flags[1][2] = 9;
     _struct_0_0_storage.children[1].y = 7;
     _struct_0_0_storage.child.x = 8;
+    int64_t _tuple_anchor_4_0[] = {static_cast<int64_t>(2), static_cast<int64_t>(3)};
     _array_1_0_storage[1][2].x = 5;
     auto __pypto_load_0 = _struct_0_0_storage.child.x;
-    auto _expr_tmp_7_0 = __pypto_load_0;
-    *((__gm__ int64_t*)out_0_ptr + 0) = _expr_tmp_7_0;
+    auto _expr_tmp_8_0 = __pypto_load_0;
+    *((__gm__ int64_t*)out_0_ptr + 0) = _expr_tmp_8_0;
     auto __pypto_load_1 = _struct_0_0_storage.children[1].y;
-    auto _expr_tmp_10_0 = __pypto_load_1;
-    *((__gm__ int64_t*)out_0_ptr + 1) = _expr_tmp_10_0;
+    auto _expr_tmp_11_0 = __pypto_load_1;
+    *((__gm__ int64_t*)out_0_ptr + 1) = _expr_tmp_11_0;
     auto __pypto_load_2 = _struct_0_0_storage.flags[1][2];
-    auto _expr_tmp_13_0 = __pypto_load_2;
-    *((__gm__ int64_t*)out_0_ptr + 2) = ((int64_t)_expr_tmp_13_0);
+    auto _expr_tmp_14_0 = __pypto_load_2;
+    *((__gm__ int64_t*)out_0_ptr + 2) = ((int64_t)_expr_tmp_14_0);
     auto __pypto_load_3 = _struct_0_0_storage.child.x;
-    auto _expr_tmp_14_0 = __pypto_load_3;
-    *((__gm__ int64_t*)out_0_ptr + 3) = _expr_tmp_14_0;
+    auto _expr_tmp_15_0 = __pypto_load_3;
+    *((__gm__ int64_t*)out_0_ptr + 3) = _expr_tmp_15_0;
     auto __pypto_load_4 = _array_1_0_storage[1][2].x;
-    auto _expr_tmp_17_0 = __pypto_load_4;
-    *((__gm__ int64_t*)out_0_ptr + 4) = _expr_tmp_17_0;
+    auto _expr_tmp_18_0 = __pypto_load_4;
+    *((__gm__ int64_t*)out_0_ptr + 4) = _expr_tmp_18_0;
     return;
 }
 #endif

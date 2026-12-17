@@ -188,7 +188,7 @@ def cce_helper_aggregate_merge_kernel(out: pl.Tensor[[6], pl.DT_INT64],
         out[5] = pair_ref.tag + idx
 
         # Both tuple elements refer to rows of the same ring.
-        ring = pl.array(2, type=pl.Array[4, pl.DT_INT32])
+        ring = pl.array((2, 4), type=pl.DT_INT32)
         ring[0][1] = 3
         ring[1][2] = 5
         rx, ry = cce_ring_pair(ring)

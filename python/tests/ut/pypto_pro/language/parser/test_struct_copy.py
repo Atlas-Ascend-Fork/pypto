@@ -125,25 +125,32 @@ def kernel_read_after_copy(_jit_entry: pl.DT_INT64):
     _test_result = copied.tag + copied.ratio
 
 
+@pl.jit(auto_mutex=False)
+def kernel_copy_scalar_array(_jit_entry: pl.DT_INT64):
+    source = pl.array(4, type=pl.DT_INT32)
+    source[0] = 7
+    copied = pl.copy(source)
+    copied[0] = 9
+    _test_result = source[0] + copied[0]
+
+
 def test_struct_copy_group():
-    """Independent copies, nested/array copies, self-copy and reads after copy."""
+    """Independent copies, nested/scalar-array copies, self-copy and reads after copy."""
     assert_ir_matches_dump(
-        _combine([kernel_copy_alias, kernel_copy_nested, kernel_self_copy, kernel_read_after_copy]),
+        _combine([
+            kernel_copy_alias, kernel_copy_nested, kernel_self_copy,
+            kernel_read_after_copy, kernel_copy_scalar_array,
+        ]),
         _GOLDEN_DIR / "copy.pypto",
     )
 
 
 def test_struct_copy_rejections():
-    """Scalar/legacy/pointer-holding copies and aggregate assignment mismatches."""
+    """Scalar/pointer-holding copies and aggregate assignment mismatches."""
 
     @pl.jit(auto_mutex=False)
     def copy_scalar(_jit_entry: pl.DT_INT64):
         _copied = pl.copy(1)
-
-    @pl.jit(auto_mutex=False)
-    def copy_legacy_array(_jit_entry: pl.DT_INT64):
-        legacy = pl.array(2, type=pl.DT_INT32)
-        _copied = pl.copy(legacy)
 
     @pl.jit(auto_mutex=False)
     def copy_keyword(_jit_entry: pl.DT_INT64):
@@ -181,7 +188,6 @@ def test_struct_copy_rejections():
 
     _expect_group_errors([
         (copy_scalar, InvalidType, None),
-        (copy_legacy_array, InvalidType, None),
         (copy_keyword, InvalidArgument,
          lambda error:getattr(error, "hint", None) == "write it by position: pl.copy(obj)"),
         (copy_pointer_struct, NotSupported, _contains("pointer field")),

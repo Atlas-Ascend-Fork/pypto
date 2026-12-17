@@ -43,14 +43,15 @@ __aicore__ inline void cce_struct_array_kernel_impl_vector(__gm__ int64_t* out_0
     auto __pypto_load_4 = _array_2_0_storage[1].tag;
     auto _expr_tmp_12_0 = __pypto_load_4;
     *((__gm__ int64_t*)out_0_ptr + 4) = _expr_tmp_12_0;
+    int64_t _tuple_anchor_13_0[] = {static_cast<int64_t>(2), static_cast<int64_t>(4)};
     _array_3_0_storage[0][1] = 3;
     _array_3_0_storage[1][2] = 5;
     auto __pypto_load_5 = _array_3_0_storage[0][1];
-    auto _expr_tmp_17_0 = __pypto_load_5;
-    *((__gm__ int32_t*)nested_out_0_ptr + 0) = _expr_tmp_17_0;
+    auto _expr_tmp_18_0 = __pypto_load_5;
+    *((__gm__ int32_t*)nested_out_0_ptr + 0) = _expr_tmp_18_0;
     auto __pypto_load_6 = _array_3_0_storage[1][2];
-    auto _expr_tmp_18_0 = __pypto_load_6;
-    *((__gm__ int32_t*)nested_out_0_ptr + 1) = _expr_tmp_18_0;
+    auto _expr_tmp_19_0 = __pypto_load_6;
+    *((__gm__ int32_t*)nested_out_0_ptr + 1) = _expr_tmp_19_0;
     return;
 }
 #endif
