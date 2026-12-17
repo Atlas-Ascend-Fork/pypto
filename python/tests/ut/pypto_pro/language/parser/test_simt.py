@@ -9,7 +9,7 @@
 # See LICENSE in the root of the software repository for the full text of the License.
 # -----------------------------------------------------------------------------------------------------------
 
-"""Parser tests for the Tile-first 3510 SIMT frontend."""
+"""Parser tests for the Tile-first SIMT frontend."""
 
 import ast
 from pathlib import Path
@@ -30,6 +30,11 @@ import pypto_pro.language as pl
 import pytest
 
 from pypto.pypto_impl import ir
+
+
+@pytest.fixture(autouse=True, params=["3510", "9201"])
+def simt_arch(request, monkeypatch):
+    monkeypatch.setenv("PYPTOPRO_JIT_ARCH", request.param)
 
 
 @pl.vector_function(mode="simt", max_threads=256)
@@ -309,25 +314,17 @@ def test_simt_tile_function_and_launch_build_vector_program():
 
 
 @pytest.mark.parametrize(
-    "kernel,launch",
-    [(_simt_tile_kernel, "_tile_add[256]"), (_simt_gm_kernel, "_gm_add[256]")],
+    "kernel,callee",
+    [(_simt_tile_kernel, "_tile_add"), (_simt_gm_kernel, "_gm_add")],
     ids=["tile", "tensor"],
 )
-def test_9201_simt_launch_reports_dsl_location(kernel, launch, monkeypatch):
-    monkeypatch.setenv("PYPTOPRO_JIT_ARCH", "9201")
+def test_simt_launch_parses_tile_and_tensor(kernel, callee):
+    kernel_def = kernel.to_kernel_def()
+    program, matched = kernel_def.parse_target_program(ir.SectionKind.Vector)
 
-    with pytest.raises(NotSupported, match="SIMT vector-function launch is not supported on 9201") as exc_info:
-        kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
-
-    error = exc_info.value
-    message = str(error)
-    assert "arch='9201'" in message
-    assert error.span is not None
-    assert error.span["filename"] == __file__
-    assert error.span["line"] > 0
-    assert error.span["column"] > 0
-    assert f"--> {__file__}:{error.span['line']}:" in message
-    assert launch in message
+    assert matched and kernel_def.requires_simt
+    assert program.get_function(callee).func_type == ir.FunctionType.SimtVF
+    assert "simt.launch" in str(program)
 
 
 def test_9201_simd_kernel_does_not_parse_unused_simt_function(monkeypatch, assert_golden):
@@ -350,7 +347,7 @@ def test_9201_simd_kernel_does_not_parse_unused_simt_function(monkeypatch, asser
     kernel_def = kernel.to_kernel_def()
     program, matched = kernel_def.parse_target_program(ir.SectionKind.Vector)
 
-    assert_golden(program)
+    assert_golden(program, case="test_9201_simd_kernel_does_not_parse_unused_simt_function")
     assert callable(unused)
     assert matched
     assert set(program.functions) == {"kernel"}

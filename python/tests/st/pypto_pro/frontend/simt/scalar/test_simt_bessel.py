@@ -8,7 +8,7 @@
 # See LICENSE in the root of the software repository for the full text of the License.
 # -----------------------------------------------------------------------------------------------------------
 
-"""3510 system tests for SIMT scalar Bessel interfaces."""
+"""System tests for SIMT scalar Bessel interfaces."""
 
 import logging
 import math
@@ -56,7 +56,7 @@ def simt_cyl_bessel_i0_tile(
         pl.store(out, out_tile, [0, 0])
 
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_cyl_bessel_i0_fp32_with_tile_operands():
     torch.npu.set_device(ST_DEVICE)
     values = torch.linspace(-12.0, 12.0, ELEMENTS)
@@ -102,7 +102,7 @@ def simt_cyl_bessel_i1_tile(
         pl.store(out, out_tile, [0, 0])
 
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_cyl_bessel_i1_fp32_with_tile_operands():
     torch.npu.set_device(ST_DEVICE)
     values = torch.linspace(-12.0, 12.0, ELEMENTS)
@@ -149,7 +149,7 @@ def simt_j0_tile(
         pl.store(out, out_tile, [0, 0])
 
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_j0_fp32_with_tile_operands():
     torch.npu.set_device(ST_DEVICE)
     values = torch.linspace(-32.0, 32.0, ELEMENTS)
@@ -181,7 +181,7 @@ def _check_bessel_fp32_tile_accuracy(kernel, input_value, reference):
     torch.testing.assert_close(actual, expected, rtol=0.0005, atol=0)
 
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 @pytest.mark.parametrize(
     ("input_value", "reference"),
     [
@@ -243,7 +243,7 @@ def simt_j1_tile(
         pl.store(out, out_tile, [0, 0])
 
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_j1_fp32_with_tile_operands():
     torch.npu.set_device(ST_DEVICE)
     values = torch.linspace(-32.0, 32.0, ELEMENTS)
@@ -316,7 +316,7 @@ def bessel_jn_golden(order, value):
     return result.to(torch.float32)
 
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_jn_int32_fp32_with_tile_operands():
     torch.npu.set_device(ST_DEVICE)
     source = torch.linspace(8.0, 32.0, ELEMENTS, dtype=torch.float32).reshape(1, ELEMENTS)
@@ -329,7 +329,7 @@ def test_jn_int32_fp32_with_tile_operands():
     torch.testing.assert_close(output.cpu(), bessel_jn_golden(order, source), rtol=0.0005, atol=5e-06, equal_nan=True)
 
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_jn_preserves_subnormal_series_result():
     torch.npu.set_device(ST_DEVICE)
     source = torch.ones((1, ELEMENTS), dtype=torch.float32)
@@ -386,7 +386,7 @@ def simt_y0_tile(
         pl.store(out, out_tile, [0, 0])
 
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_y0_fp32_with_tile_operands():
     torch.npu.set_device(ST_DEVICE)
     values = torch.linspace(0.01, 32.0, ELEMENTS)
@@ -434,7 +434,7 @@ def simt_y1_tile(
         pl.store(out, out_tile, [0, 0])
 
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_y1_fp32_with_tile_operands():
     torch.npu.set_device(ST_DEVICE)
     values = torch.linspace(0.01, 32.0, ELEMENTS)
@@ -507,7 +507,7 @@ def bessel_yn_golden(order, value):
     return result.to(torch.float32)
 
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_yn_int32_fp32_with_tile_operands():
     torch.npu.set_device(ST_DEVICE)
     source = torch.linspace(8.0, 32.0, ELEMENTS, dtype=torch.float32).reshape(1, ELEMENTS)
@@ -520,7 +520,7 @@ def test_yn_int32_fp32_with_tile_operands():
     torch.testing.assert_close(output.cpu(), bessel_yn_golden(order, source), rtol=0.0005, atol=5e-06, equal_nan=True)
 
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 @pytest.mark.parametrize(
     ("kernel", "input_value", "reference"),
     [

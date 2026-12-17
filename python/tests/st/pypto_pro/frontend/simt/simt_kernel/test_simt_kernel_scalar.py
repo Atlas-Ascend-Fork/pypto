@@ -53,7 +53,7 @@ def simt_kernel_float_math(
     _float_math(dst, src)
 
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_simt_kernel_float_math():
     torch.npu.set_device(ST_DEVICE)
     values = torch.linspace(0.25, 4.0, THREADS, dtype=torch.float32)
@@ -105,7 +105,7 @@ def simt_kernel_rounding(
     _rounding(dst, integer_dst, src)
 
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_simt_kernel_rounding():
     torch.npu.set_device(ST_DEVICE)
     values = torch.tensor([-3.75, -2.5, -1.5, -0.0, 0.25, 1.5, 2.5, 3.75] * (THREADS // 8), dtype=torch.float32)
@@ -137,7 +137,7 @@ def simt_kernel_float_classification(
     _float_classification(dst, src)
 
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_simt_kernel_float_classification():
     torch.npu.set_device(ST_DEVICE)
     values = torch.tensor(
@@ -167,7 +167,7 @@ def simt_kernel_integer_minmax(
     _integer_minmax(dst, lhs, rhs)
 
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_simt_kernel_integer_minmax():
     torch.npu.set_device(ST_DEVICE)
     lhs = torch.arange(THREADS, dtype=torch.int32) - THREADS // 2
@@ -209,7 +209,7 @@ def simt_kernel_powers_and_scaling(
     _powers_and_scaling(dst, integer_dst, src, exponents)
 
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_simt_kernel_powers_and_scaling():
     torch.npu.set_device(ST_DEVICE)
     values = torch.linspace(0.25, 4.0, THREADS, dtype=torch.float32)
@@ -267,7 +267,7 @@ def simt_kernel_trigonometric(
     _trigonometric(dst, src)
 
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_simt_kernel_trigonometric():
     torch.npu.set_device(ST_DEVICE)
     values = torch.linspace(-0.375, 0.375, THREADS, dtype=torch.float32)
@@ -320,7 +320,7 @@ def simt_kernel_float_utilities(
     _float_utilities(dst, signs, lhs, rhs)
 
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_simt_kernel_float_utilities():
     torch.npu.set_device(ST_DEVICE)
     lhs = torch.tensor([-5.5, -2.5, -1.0, -0.0, 0.0, 0.25, 1.5, 5.5] * (THREADS // 8), dtype=torch.float32)
@@ -369,7 +369,7 @@ def simt_kernel_norms(
     _norms(dst, src)
 
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_simt_kernel_norms():
     torch.npu.set_device(ST_DEVICE)
     values = torch.stack(

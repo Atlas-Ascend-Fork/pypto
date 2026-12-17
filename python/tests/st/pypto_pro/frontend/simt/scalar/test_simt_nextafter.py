@@ -8,7 +8,7 @@
 # See LICENSE in the root of the software repository for the full text of the License.
 # -----------------------------------------------------------------------------------------------------------
 
-"""3510 system tests for the SIMT nextafter interface with Tile operands."""
+"""System tests for the SIMT nextafter interface with Tile operands."""
 
 import os
 
@@ -59,7 +59,7 @@ def simt_nextafter_tile(
         nextafter_tile[ELEMENTS](lhs_tile, rhs_tile, out_tile)
         pl.store(out, out_tile, [0, 0])
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_nextafter_fp32_with_tile_operands():
     lhs = torch.tensor([-1.0, -0.0, 0.0, 1.0, 2.0, -2.0, float("inf"), float("-inf")] * 8)
     rhs = torch.tensor([0.0, -1.0, 1.0, 2.0, 1.0, -3.0, 0.0, 0.0] * 8)

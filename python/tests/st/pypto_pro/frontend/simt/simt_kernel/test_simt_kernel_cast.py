@@ -85,7 +85,7 @@ def simt_kernel_cast_from_fp32(
     _cast_from_fp32(out_fp16, out_bf16, out_int32, src)
 
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_simt_kernel_cast_from_fp32():
     torch.npu.set_device(ST_DEVICE)
     samples = [
@@ -146,7 +146,7 @@ def simt_kernel_cast_from_int32(
     _cast_from_int32(dst, src)
 
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_simt_kernel_cast_from_int32():
     torch.npu.set_device(ST_DEVICE)
     samples = [0, 1, 255, 257, -7, -3, 2**24 + 1, 2**24 + 3]
@@ -186,7 +186,7 @@ def simt_kernel_bitcast(
     _bitcast(bits, restored, src)
 
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_simt_kernel_bitcast():
     torch.npu.set_device(ST_DEVICE)
     patterns = [0, 0x80000000, 0x3F800000, 0x40200000, 0x7F800000, 0x7FC00001, 0xFF800000, 0xFFFFFFFF]

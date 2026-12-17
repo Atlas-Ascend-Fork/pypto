@@ -14,7 +14,7 @@ import pypto_pro.language as pl
 import pytest
 import torch
 
-pytestmark = pytest.mark.soc("950")
+pytestmark = pytest.mark.soc("950", "960")
 ST_DEVICE = f"npu:{int(os.environ.get('TILE_FWK_DEVICE_ID', 0))}"
 THREADS = 64
 
@@ -69,7 +69,7 @@ def _block_queries_kernel(out: pl.Tensor[[11, 2 * THREADS], pl.DT_UINT32]):
     block.sync()
 
 
-@pl.jit(arch="3510")
+@pl.jit
 def _block_kernel(out: pl.Tensor[[15, THREADS], pl.DT_UINT32]):
     scratch = pl.make_tile(
         pl.TileType(shape=[1, THREADS], dtype=pl.DT_UINT32, target_memory=pl.MemorySpace.Vec),

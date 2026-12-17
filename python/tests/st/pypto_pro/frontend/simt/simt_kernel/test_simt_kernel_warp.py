@@ -56,7 +56,7 @@ def simt_kernel_warp(
     _warp_ops(info, masks, exchanged, src)
 
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_simt_kernel_warp_interfaces():
     torch.npu.set_device(ST_DEVICE)
     values = torch.arange(THREADS, dtype=torch.int32) - 40
@@ -142,7 +142,7 @@ def simt_kernel_shuffle(
     _shuffle(dst, src)
 
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_simt_kernel_shuffle_widths():
     torch.npu.set_device(ST_DEVICE)
     source = (torch.arange(THREADS, dtype=torch.float32) - THREADS // 2) * 0.25
@@ -182,7 +182,7 @@ def simt_kernel_reduce_full_warp(
     _reduce_full_warp(dst, src)
 
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_simt_kernel_reduce_full_warp():
     torch.npu.set_device(ST_DEVICE)
     source = torch.arange(THREADS, dtype=torch.float32) - THREADS // 2
@@ -225,7 +225,7 @@ def simt_kernel_integer_votes(
     _integer_votes(votes, masks, predicates)
 
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_simt_kernel_integer_votes_and_divergent_mask():
     torch.npu.set_device(ST_DEVICE)
     predicates = torch.tensor([0] + [2] * (WARP_SIZE - 1), dtype=torch.int32).repeat(THREADS // WARP_SIZE)

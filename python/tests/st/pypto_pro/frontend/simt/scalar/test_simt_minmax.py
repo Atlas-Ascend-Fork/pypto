@@ -8,7 +8,7 @@
 # See LICENSE in the root of the software repository for the full text of the License.
 # -----------------------------------------------------------------------------------------------------------
 
-"""3510 system tests for SIMT scalar minimum and maximum interfaces."""
+"""System tests for SIMT scalar minimum and maximum interfaces."""
 
 import os
 
@@ -137,7 +137,7 @@ def simt_min_float_dtypes(
         pl.store(out_bf16, out_bf16_tile, [0, 0])
         pl.store(out_fp32, out_fp32_tile, [0, 0])
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_min_all_supported_float_dtypes():
     torch.npu.set_device(ST_DEVICE)
     lhs = torch.linspace(-4.0, 4.0, ELEMENTS)
@@ -307,7 +307,7 @@ def simt_min_signed_dtypes(
         pl.store(out_int32, out_int32_tile, [0, 0])
         pl.store(out_int64, out_int64_tile, [0, 0])
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_min_all_supported_signed_dtypes():
     torch.npu.set_device(ST_DEVICE)
     lhs = (torch.arange(ELEMENTS, dtype=torch.int64) - 32).reshape(1, ELEMENTS)
@@ -471,7 +471,7 @@ def simt_min_unsigned_dtypes(
         pl.store(out_uint32, out_uint32_tile, [0, 0])
         pl.store(out_uint64, out_uint64_tile, [0, 0])
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_min_all_supported_unsigned_dtypes():
     torch.npu.set_device(ST_DEVICE)
     lhs = torch.arange(ELEMENTS, dtype=torch.int64).reshape(1, ELEMENTS)
@@ -555,7 +555,7 @@ def simt_min_nan_tile(
         pl.store(out_fp16, out_fp16_tile, [0, 0])
         pl.store(out_bf16, out_bf16_tile, [0, 0])
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_min_nan_dtypes_with_tile_operands():
     torch.npu.set_device(ST_DEVICE)
     lhs = torch.tensor([1.0, -2.0, 3.5, -4.0, float("nan"), 6.0, -7.0, 8.0] * 8)
@@ -699,7 +699,7 @@ def simt_max_float_dtypes(
         pl.store(out_bf16, out_bf16_tile, [0, 0])
         pl.store(out_fp32, out_fp32_tile, [0, 0])
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_max_all_supported_float_dtypes():
     torch.npu.set_device(ST_DEVICE)
     lhs = torch.linspace(-4.0, 4.0, ELEMENTS)
@@ -869,7 +869,7 @@ def simt_max_signed_dtypes(
         pl.store(out_int32, out_int32_tile, [0, 0])
         pl.store(out_int64, out_int64_tile, [0, 0])
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_max_all_supported_signed_dtypes():
     torch.npu.set_device(ST_DEVICE)
     lhs = (torch.arange(ELEMENTS, dtype=torch.int64) - 32).reshape(1, ELEMENTS)
@@ -1033,7 +1033,7 @@ def simt_max_unsigned_dtypes(
         pl.store(out_uint32, out_uint32_tile, [0, 0])
         pl.store(out_uint64, out_uint64_tile, [0, 0])
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_max_all_supported_unsigned_dtypes():
     torch.npu.set_device(ST_DEVICE)
     lhs = torch.arange(ELEMENTS, dtype=torch.int64).reshape(1, ELEMENTS)
@@ -1117,7 +1117,7 @@ def simt_max_nan_tile(
         pl.store(out_fp16, out_fp16_tile, [0, 0])
         pl.store(out_bf16, out_bf16_tile, [0, 0])
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_max_nan_dtypes_with_tile_operands():
     torch.npu.set_device(ST_DEVICE)
     lhs = torch.tensor([1.0, -2.0, 3.5, -4.0, float("nan"), 6.0, -7.0, 8.0] * 8)

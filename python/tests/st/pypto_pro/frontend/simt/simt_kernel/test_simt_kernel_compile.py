@@ -23,7 +23,7 @@ def simt_kernel_int32_write_one(out: pl.Tensor[[1], pl.DT_INT32]):
     out[0] = 1
 
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_simt_kernel_int32_write_one():
     torch.npu.set_device(ST_DEVICE)
     out = torch.zeros(1, dtype=torch.int32, device=ST_DEVICE)
@@ -73,7 +73,7 @@ def simt_kernel_keyword_call(
         pl.store(keyword, keyword_tile, [0, 0])
 
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_simt_kernel_keyword_arguments_and_inferred_dtypes():
     torch.npu.set_device(ST_DEVICE)
     scale = 2.5

@@ -8,7 +8,7 @@
 # See LICENSE in the root of the software repository for the full text of the License.
 # -----------------------------------------------------------------------------------------------------------
 
-"""3510 end-to-end tests for the SIMT Warp Vote interfaces."""
+"""End-to-end tests for the SIMT Warp Vote interfaces."""
 
 import os
 
@@ -33,7 +33,7 @@ def write_warp_active_mask(output):
         output[1, tid] = 0
         output[2, tid] = pl.simt.warp_active_mask()
 
-@pl.jit(arch="3510", auto_mutex=True)
+@pl.jit(auto_mutex=True)
 def simt_warp_active_mask(output: pl.Tensor[[3, WARP_SIZE], pl.DT_UINT32]):
     output_tile_group = pl.make_tile_group(
         type=pl.TileType(shape=[3, WARP_SIZE], dtype=pl.DT_UINT32, target_memory=pl.MemorySpace.Vec),
@@ -46,7 +46,7 @@ def simt_warp_active_mask(output: pl.Tensor[[3, WARP_SIZE], pl.DT_UINT32]):
         write_warp_active_mask[WARP_SIZE](output_tile)
         pl.store(output, output_tile, [0, 0])
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_warp_active_mask():
     torch.npu.set_device(ST_DEVICE)
     expected = torch.stack(
@@ -81,7 +81,7 @@ def write_warp_all(output):
     output[0, tid] = pl.simt.warp_all(lane < warp_size)
     output[1, tid] = pl.simt.warp_all(lane < warp_size - 1)
 
-@pl.jit(arch="3510", auto_mutex=True)
+@pl.jit(auto_mutex=True)
 def simt_warp_all(output: pl.Tensor[[2, WARP_SIZE], pl.DT_INT32]):
     output_tile_group = pl.make_tile_group(
         type=pl.TileType(shape=[2, WARP_SIZE], dtype=pl.DT_INT32, target_memory=pl.MemorySpace.Vec),
@@ -94,7 +94,7 @@ def simt_warp_all(output: pl.Tensor[[2, WARP_SIZE], pl.DT_INT32]):
         write_warp_all[WARP_SIZE](output_tile)
         pl.store(output, output_tile, [0, 0])
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_warp_all_true_and_false_predicates():
     torch.npu.set_device(ST_DEVICE)
     expected = torch.stack((torch.ones(WARP_SIZE, dtype=torch.int32), torch.zeros(WARP_SIZE, dtype=torch.int32)))
@@ -113,7 +113,7 @@ def write_warp_any(output):
     output[0, tid] = pl.simt.warp_any(lane == warp_size - 1)
     output[1, tid] = pl.simt.warp_any(lane == warp_size)
 
-@pl.jit(arch="3510", auto_mutex=True)
+@pl.jit(auto_mutex=True)
 def simt_warp_any(output: pl.Tensor[[2, WARP_SIZE], pl.DT_INT32]):
     output_tile_group = pl.make_tile_group(
         type=pl.TileType(shape=[2, WARP_SIZE], dtype=pl.DT_INT32, target_memory=pl.MemorySpace.Vec),
@@ -126,7 +126,7 @@ def simt_warp_any(output: pl.Tensor[[2, WARP_SIZE], pl.DT_INT32]):
         write_warp_any[WARP_SIZE](output_tile)
         pl.store(output, output_tile, [0, 0])
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_warp_any_true_and_false_predicates():
     torch.npu.set_device(ST_DEVICE)
     expected = torch.stack((torch.ones(WARP_SIZE, dtype=torch.int32), torch.zeros(WARP_SIZE, dtype=torch.int32)))
@@ -145,7 +145,7 @@ def write_warp_ballot(output):
     output[0, tid] = pl.simt.warp_ballot((lane % 2) == 0)
     output[1, tid] = pl.simt.warp_ballot(lane < warp_size // 2)
 
-@pl.jit(arch="3510", auto_mutex=True)
+@pl.jit(auto_mutex=True)
 def simt_warp_ballot(output: pl.Tensor[[2, WARP_SIZE], pl.DT_UINT32]):
     output_tile_group = pl.make_tile_group(
         type=pl.TileType(shape=[2, WARP_SIZE], dtype=pl.DT_UINT32, target_memory=pl.MemorySpace.Vec),
@@ -158,7 +158,7 @@ def simt_warp_ballot(output: pl.Tensor[[2, WARP_SIZE], pl.DT_UINT32]):
         write_warp_ballot[WARP_SIZE](output_tile)
         pl.store(output, output_tile, [0, 0])
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_warp_ballot_predicate_masks():
     torch.npu.set_device(ST_DEVICE)
     expected = torch.stack(

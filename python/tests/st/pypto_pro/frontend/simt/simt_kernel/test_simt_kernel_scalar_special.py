@@ -41,7 +41,7 @@ def simt_kernel_error_and_distribution(
     _error_and_distribution(dst, src)
 
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_simt_kernel_error_and_distribution():
     torch.npu.set_device(ST_DEVICE)
     values = torch.linspace(-0.875, 0.875, THREADS, dtype=torch.float32)
@@ -82,7 +82,7 @@ def simt_kernel_gamma(
     _gamma(dst, src)
 
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_simt_kernel_gamma():
     torch.npu.set_device(ST_DEVICE)
     values = torch.linspace(0.25, 5.0, THREADS, dtype=torch.float32)
@@ -121,7 +121,7 @@ def simt_kernel_bessel(
     _bessel(dst, src, orders)
 
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_simt_kernel_bessel():
     torch.npu.set_device(ST_DEVICE)
     values = torch.linspace(8.0, 16.0, THREADS, dtype=torch.float32)

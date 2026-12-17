@@ -8,7 +8,7 @@
 # See LICENSE in the root of the software repository for the full text of the License.
 # -----------------------------------------------------------------------------------------------------------
 
-"""3510 end-to-end tests for the SIMT Warp Reduce interfaces."""
+"""End-to-end tests for the SIMT Warp Reduce interfaces."""
 
 import os
 
@@ -28,7 +28,7 @@ def write_warp_reduce_add(
     tid = pl.simt.linear_thread_idx()
     output[0, tid] = pl.simt.warp_reduce_add(values[0, tid])
 
-@pl.jit(arch="3510", auto_mutex=True)
+@pl.jit(auto_mutex=True)
 def simt_warp_reduce_add(
     values: pl.Tensor[[1, WARP_SIZE], pl.DT_FP32],
     output: pl.Tensor[[1, WARP_SIZE], pl.DT_FP32],
@@ -52,7 +52,7 @@ def simt_warp_reduce_add(
         write_warp_reduce_add[WARP_SIZE](values_tile, output_tile)
         pl.store(output, output_tile, [0, 0])
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_warp_reduce_add():
     torch.npu.set_device(ST_DEVICE)
     values = (torch.roll(torch.arange(WARP_SIZE, dtype=torch.float32), shifts=7) - 14).reshape(1, WARP_SIZE)
@@ -72,7 +72,7 @@ def write_warp_reduce_max(
     tid = pl.simt.linear_thread_idx()
     output[0, tid] = pl.simt.warp_reduce_max(values[0, tid])
 
-@pl.jit(arch="3510", auto_mutex=True)
+@pl.jit(auto_mutex=True)
 def simt_warp_reduce_max(
     values: pl.Tensor[[1, WARP_SIZE], pl.DT_FP32],
     output: pl.Tensor[[1, WARP_SIZE], pl.DT_FP32],
@@ -96,7 +96,7 @@ def simt_warp_reduce_max(
         write_warp_reduce_max[WARP_SIZE](values_tile, output_tile)
         pl.store(output, output_tile, [0, 0])
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_warp_reduce_max():
     torch.npu.set_device(ST_DEVICE)
     values = (torch.roll(torch.arange(WARP_SIZE, dtype=torch.float32), shifts=7) - 16).reshape(1, WARP_SIZE)
@@ -116,7 +116,7 @@ def write_warp_reduce_min(
     tid = pl.simt.linear_thread_idx()
     output[0, tid] = pl.simt.warp_reduce_min(values[0, tid])
 
-@pl.jit(arch="3510", auto_mutex=True)
+@pl.jit(auto_mutex=True)
 def simt_warp_reduce_min(
     values: pl.Tensor[[1, WARP_SIZE], pl.DT_FP32],
     output: pl.Tensor[[1, WARP_SIZE], pl.DT_FP32],
@@ -140,7 +140,7 @@ def simt_warp_reduce_min(
         write_warp_reduce_min[WARP_SIZE](values_tile, output_tile)
         pl.store(output, output_tile, [0, 0])
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_warp_reduce_min():
     torch.npu.set_device(ST_DEVICE)
     values = (torch.roll(torch.arange(WARP_SIZE, dtype=torch.float32), shifts=7) - 16).reshape(1, WARP_SIZE)
@@ -163,7 +163,7 @@ def write_warp_reduce_fp16_full_warp(
     output[1, tid] = pl.simt.warp_reduce_max(value)
     output[2, tid] = pl.simt.warp_reduce_min(value)
 
-@pl.jit(arch="3510", auto_mutex=True)
+@pl.jit(auto_mutex=True)
 def simt_warp_reduce_fp16_full_warp(
     values: pl.Tensor[[1, WARP_SIZE], pl.DT_FP16],
     output: pl.Tensor[[3, WARP_SIZE], pl.DT_FP16],
@@ -187,7 +187,7 @@ def simt_warp_reduce_fp16_full_warp(
         write_warp_reduce_fp16_full_warp[WARP_SIZE](values_tile, output_tile)
         pl.store(output, output_tile, [0, 0])
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_warp_reduce_fp16_full_warp():
     torch.npu.set_device(ST_DEVICE)
     values = (torch.arange(WARP_SIZE, dtype=torch.float16) - WARP_SIZE // 2).reshape(1, WARP_SIZE)

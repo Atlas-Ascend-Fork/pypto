@@ -9,7 +9,7 @@
 # See LICENSE in the root of the software repository for the full text of the License.
 # -----------------------------------------------------------------------------------------------------------
 
-"""Representative DSL-to-CCE integration tests for the 3510 SIMT path.
+"""DSL-to-CCE integration tests for the 3510 and 9201 SIMT paths.
 
 Exhaustive dtype contracts and operation-to-intrinsic mappings belong to the
 native tests. Device coverage lives in the sanitizer ST test_sanitizer_simt.py.
@@ -34,12 +34,18 @@ import pytest
 from pypto.pypto_impl import ir
 
 
-def _compile_to_cce(kernel, arch: str = "3510", *, sanitizer=None) -> str:
-    from pypto_pro.runtime.jit import _codegen, _parse_ir
+@pytest.fixture(autouse=True, params=["3510", "9201"])
+def simt_arch(request, monkeypatch):
+    monkeypatch.setenv("PYPTOPRO_JIT_ARCH", request.param)
+    return request.param
+
+
+def _compile_to_cce(kernel, arch: str | None = None, *, sanitizer=None) -> str:
+    from pypto_pro.runtime.jit import _codegen, _parse_ir, get_current_arch
     from pypto_pro.runtime.platform import normalize_arch
     with TemporaryDirectory() as build_dir, pytest.MonkeyPatch.context() as patch:
         patch.setattr(kernel, "_sanitizer", kernel._sanitizer if sanitizer is None else sanitizer)
-        prepared = _parse_ir(kernel, arch=normalize_arch(arch), build_dir=build_dir)
+        prepared = _parse_ir(kernel, arch=normalize_arch(arch) if arch else get_current_arch(), build_dir=build_dir)
         return _codegen(prepared).content
 
 
@@ -507,7 +513,7 @@ def test_sanitizer_simt_checks_atomic_addresses_even_when_result_is_discarded(ke
 
 def test_sanitizer_simt_and_scalar_share_atomic_log_regions(assert_golden):
     cpp = _compile_to_cce(_simt_tile_codegen_kernel, sanitizer=True)
-    assert_golden(cpp, "cce")
+    assert_golden(cpp, "cce", case="test_sanitizer_simt_and_scalar_share_atomic_log_regions")
     function = _simt_function_source(cpp, "_tile_add")
     # The entry selects the AIV region once and passes it to the SIMT function.
     region_index = "__pypto_block_num_value() + __pypto_block_idx_value()"
@@ -735,8 +741,8 @@ def test_simt_nop_codegen(assert_golden):
             nop_probe[32]()
 
     program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
-    assert_golden(program, "vector-ir")
-    assert_golden(_compile_to_cce(kernel), "cce")
+    assert_golden(program, "vector-ir", case="test_simt_nop_codegen")
+    assert_golden(_compile_to_cce(kernel), "cce", case="test_simt_nop_codegen")
 
 
 def test_atomic_add_gm_int64_codegen_uses_element_pointer():
@@ -1006,29 +1012,35 @@ def test_simt_auto_mutex_emits_pipe_v_lock_unlock_around_launch():
 
 @pytest.mark.parametrize("arch", ["1001", "2201", "3003", "3113"])
 def test_simt_codegen_rejects_unsupported_architecture(arch):
-    with pytest.raises(NotSupported, match="only supports arch '3510'"):
+    with pytest.raises(NotSupported, match="arch '3510' or '9201'"):
         _compile_to_cce(_simt_tile_codegen_kernel, arch=arch)
 
 
-def test_simt_direct_codegen_rejects_9201(monkeypatch, assert_golden):
-    from pypto.pypto_impl import NpuArch, ir
+def test_simt_direct_codegen_on_both_arches(assert_golden, simt_arch):
+    from pypto_pro.runtime.platform import normalize_arch
+
     from pypto.pypto_impl.codegen import CCECodegen
 
-    monkeypatch.setenv("PYPTOPRO_JIT_ARCH", "3510")
     program, matched = _simt_callee_codegen_kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
 
     assert matched
     assert program.get_function("_callee_entry").func_type == ir.FunctionType.SimtVF
     assert program.get_function("_callee_apply").func_type == ir.FunctionType.SimtCallee
-    assert_golden(program)
-    with pytest.raises(RuntimeError, match="SIMT direct CCE generation currently requires arch='3510'"):
-        CCECodegen(ir.SectionKind.Vector).generate_single(program, NpuArch.DAV_9201)
+    assert_golden(program, case="test_simt_direct_codegen_on_both_arches")
+    arch = normalize_arch(simt_arch)
+    cpp = CCECodegen(ir.SectionKind.Vector).generate_single(program, arch)
+    assert "__simt_vf__" in cpp
+    assert "cce::async_invoke<_callee_entry>" in cpp
+    assert "_callee_apply(" in cpp
+    with pytest.raises(RuntimeError, match="SIMT functions can only be generated for the Vector target"):
+        CCECodegen(ir.SectionKind.Cube).generate_single(program, arch)
 
 
-def test_simt_codegen_rejects_9201_at_launch(monkeypatch):
-    monkeypatch.setenv("PYPTOPRO_JIT_ARCH", "9201")
-    with pytest.raises(NotSupported, match="SIMT vector-function launch is not supported on 9201"):
-        _compile_to_cce(_simt_tile_codegen_kernel, arch="9201")
+def test_simt_tile_launch_codegen():
+    cpp = _compile_to_cce(_simt_tile_codegen_kernel)
+    assert "__ubuf__" in cpp
+    assert "__simt_vf__" in cpp
+    assert "cce::async_invoke<" in cpp
 
 
 def test_simt_kernel_cast_in_helper_includes_compiler_overloads():
@@ -1317,6 +1329,7 @@ def _fp16_exp_log_reciprocal_intrinsics(out, source):
     out[0, 0] = pl.simt.exp10(value)
     out[0, 1] = pl.simt.log10(value)
     out[0, 2] = pl.simt.rcp(value)
+    out[0, 3] = pl.simt.exp(value)
 
 
 @pl.jit
@@ -1397,11 +1410,13 @@ def test_fp32_transcendental_math_codegen_is_self_contained():
     assert "__logf(" in function
 
 
-def test_fp16_exp_log_reciprocal_codegen_is_self_contained():
+def test_fp16_exp_log_reciprocal_codegen_is_self_contained(simt_arch):
     cpp = _compile_to_cce(_fp16_exp_log_reciprocal_codegen_kernel)
 
     assert "pypto_simt_" not in cpp
     assert "simt_api/" not in cpp
+    assert "0.0226898193359375f" in cpp
+    assert ("0.007297515869140625f" in cpp) == (simt_arch == "3510")
 
 
 def test_bf16_exp_log_reciprocal_codegen_is_self_contained():
@@ -2084,8 +2099,9 @@ def test_simt_grid_group_codegen_uses_grid_barrier():
     assert cpp.count("__sync_workitems();") == 2
 
 
-def test_simt_group_codegen_resets_header_state():
-    from pypto.pypto_impl import NpuArch, ir
+def test_simt_group_codegen_resets_header_state(simt_arch):
+    from pypto_pro.runtime.platform import normalize_arch
+
     from pypto.pypto_impl.codegen import CCECodegen
 
     @pl.jit(mode="simt", max_threads=32)
@@ -2101,5 +2117,5 @@ def test_simt_group_codegen_resets_header_state():
     group_header = "#include <pypto_simt_group.h>"
     for kernel, needs_header in ((with_groups, True), (without_groups, False), (with_groups, True)):
         program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
-        cpp = codegen.generate_single(program, NpuArch.DAV_3510)
+        cpp = codegen.generate_single(program, normalize_arch(simt_arch))
         assert cpp.count(group_header) == int(needs_header)

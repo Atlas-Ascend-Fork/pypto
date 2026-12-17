@@ -46,7 +46,7 @@ def simt_kernel_integer_atomics(
     _integer_atomics(state, old, counters, old_counters)
 
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_simt_kernel_integer_atomics():
     torch.npu.set_device(ST_DEVICE)
     values = [1, 3, 7, 9]
@@ -90,7 +90,7 @@ def simt_kernel_atomic_tickets(
     _atomic_tickets(state, tickets)
 
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_simt_kernel_atomic_add_contention():
     torch.npu.set_device(ST_DEVICE)
     count = GRID_THREAD_BLOCKS * THREADS
@@ -115,7 +115,7 @@ def simt_kernel_float_atomics(state: pl.Tensor[[3, 1], pl.DT_FP32]):
     _float_atomics(state)
 
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_simt_kernel_float_atomics():
     torch.npu.set_device(ST_DEVICE)
     state = torch.zeros((3, 1), dtype=torch.float32, device=ST_DEVICE)
@@ -145,7 +145,7 @@ def simt_kernel_float_atomic_returns(
     _float_atomic_returns(state, old)
 
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_simt_kernel_float_atomic_return_values():
     torch.npu.set_device(ST_DEVICE)
     initial = torch.tensor([-1.5, 3.0, 7.0, 9.0] * (THREADS // 4), dtype=torch.float32).repeat(6, 1)
@@ -190,7 +190,7 @@ def simt_kernel_contended_atomics(
     _contended_atomics(state, old, counters, old_counters)
 
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_simt_kernel_all_atomics_under_contention():
     torch.npu.set_device(ST_DEVICE)
     initial = [7, 100, 7, 1, 7, 7, 7, 4, 4]

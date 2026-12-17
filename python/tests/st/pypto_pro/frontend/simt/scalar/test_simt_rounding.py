@@ -8,7 +8,7 @@
 # See LICENSE in the root of the software repository for the full text of the License.
 # -----------------------------------------------------------------------------------------------------------
 
-"""3510 system tests for SIMT scalar rounding interfaces."""
+"""System tests for SIMT scalar rounding interfaces."""
 
 import os
 
@@ -107,7 +107,7 @@ def simt_ceil_all_dtypes(
         pl.store(out_fp32, out_fp32_tile, [0, 0])
 
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_ceil_all_supported_dtypes():
     torch.npu.set_device(ST_DEVICE)
     rounding = torch.tensor(
@@ -208,7 +208,7 @@ def simt_floor_all_dtypes(
         pl.store(out_fp32, out_fp32_tile, [0, 0])
 
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_floor_all_supported_dtypes():
     torch.npu.set_device(ST_DEVICE)
     rounding = torch.tensor(
@@ -309,7 +309,7 @@ def simt_trunc_all_dtypes(
         pl.store(out_fp32, out_fp32_tile, [0, 0])
 
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_trunc_all_supported_dtypes():
     torch.npu.set_device(ST_DEVICE)
     rounding = torch.tensor(
@@ -410,7 +410,7 @@ def simt_round_all_dtypes(
         pl.store(out_fp32, out_fp32_tile, [0, 0])
 
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_round_all_supported_dtypes():
     torch.npu.set_device(ST_DEVICE)
     rounding = torch.tensor(
@@ -513,7 +513,7 @@ def simt_rint_all_dtypes(
         pl.store(out_fp32, out_fp32_tile, [0, 0])
 
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_rint_all_supported_dtypes():
     torch.npu.set_device(ST_DEVICE)
     rounding = torch.tensor(
@@ -561,7 +561,7 @@ def simt_rint_int64_tile(
         pl.store(out, out_tile, [0, 0])
 
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_rint_fp32_to_int64_with_tile_operands():
     torch.npu.set_device(ST_DEVICE)
     base = torch.tensor([-3.5, -2.5, -1.5, -0.5, 0.5, 1.5, 2.5, 3.5], dtype=torch.float32)
@@ -604,7 +604,7 @@ def simt_round_int64_tile(
         pl.store(out, out_tile, [0, 0])
 
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_round_fp32_to_int64_with_tile_operands():
     torch.npu.set_device(ST_DEVICE)
     base = torch.tensor([-3.5, -2.5, -1.5, -0.5, 0.5, 1.5, 2.5, 3.5], dtype=torch.float32)

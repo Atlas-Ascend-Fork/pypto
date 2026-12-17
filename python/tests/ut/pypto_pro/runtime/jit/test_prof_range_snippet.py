@@ -174,8 +174,10 @@ def test_no_tensor_params_disables_snippet():
     assert _snippet("k", [], set()) == ("", "", "")
 
 
-@pytest.mark.parametrize("simt_kernel", [False, True])
-def test_caller_embeds_metadata_around_launch_static(simt_kernel):
+@pytest.mark.parametrize(
+    "simt_kernel,arch", [(False, NpuArch.DAV_3510), (True, NpuArch.DAV_3510), (True, NpuArch.DAV_9201)],
+)
+def test_caller_embeds_metadata_around_launch_static(simt_kernel, arch):
     """End-to-end caller generation: pl.Output flows into the snippet."""
     @pl.jit()
     def static_kernel(
@@ -199,11 +201,12 @@ def test_caller_embeds_metadata_around_launch_static(simt_kernel):
         out[0, index] = a[0, index] + a[0, index]
 
     kernel = simt_static_kernel if simt_kernel else static_kernel
-    cube, vector = capture_codegen_targets(kernel.to_kernel_def(), NpuArch.DAV_3510, "")
+    cube, vector = capture_codegen_targets(kernel.to_kernel_def(), arch, "")
     from pypto_pro.runtime.compile_config import get_jit_compile_config
 
-    target = get_jit_compile_config().resolve_kernel_target(NpuArch.DAV_3510, has_cube=cube is not None,
-                                                            has_vector=vector is not None)
+    target = get_jit_compile_config().resolve_kernel_target(
+        arch, has_cube=cube is not None, has_vector=vector is not None,
+    )
     cg = cube or vector
     content = _generate_caller_cpp(
         kernel_params=cg.entry_params,

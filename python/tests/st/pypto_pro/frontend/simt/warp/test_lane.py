@@ -8,7 +8,7 @@
 # See LICENSE in the root of the software repository for the full text of the License.
 # -----------------------------------------------------------------------------------------------------------
 
-"""3510 end-to-end tests for the SIMT Lane interfaces."""
+"""End-to-end tests for the SIMT Lane interfaces."""
 
 import os
 
@@ -25,7 +25,7 @@ def write_lane_id(output):
     tid = pl.simt.linear_thread_idx()
     output[0, tid] = pl.simt.lane_id()
 
-@pl.jit(arch="3510", auto_mutex=True)
+@pl.jit(auto_mutex=True)
 def simt_lane_id(output: pl.Tensor[[1, WARP_SIZE], pl.DT_INT32]):
     output_tile_group = pl.make_tile_group(
         type=pl.TileType(shape=[1, WARP_SIZE], dtype=pl.DT_INT32, target_memory=pl.MemorySpace.Vec),
@@ -38,7 +38,7 @@ def simt_lane_id(output: pl.Tensor[[1, WARP_SIZE], pl.DT_INT32]):
         write_lane_id[WARP_SIZE](output_tile)
         pl.store(output, output_tile, [0, 0])
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_lane_id():
     torch.npu.set_device(ST_DEVICE)
     expected = torch.arange(WARP_SIZE, dtype=torch.int32).reshape(1, WARP_SIZE)
@@ -54,7 +54,7 @@ def write_lanemask_eq(output):
     tid = pl.simt.linear_thread_idx()
     output[0, tid] = pl.simt.lanemask_eq()
 
-@pl.jit(arch="3510", auto_mutex=True)
+@pl.jit(auto_mutex=True)
 def simt_lanemask_eq(output: pl.Tensor[[1, WARP_SIZE], pl.DT_INT32]):
     output_tile_group = pl.make_tile_group(
         type=pl.TileType(shape=[1, WARP_SIZE], dtype=pl.DT_INT32, target_memory=pl.MemorySpace.Vec),
@@ -67,7 +67,7 @@ def simt_lanemask_eq(output: pl.Tensor[[1, WARP_SIZE], pl.DT_INT32]):
         write_lanemask_eq[WARP_SIZE](output_tile)
         pl.store(output, output_tile, [0, 0])
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_lanemask_eq():
     torch.npu.set_device(ST_DEVICE)
     lane = torch.arange(WARP_SIZE, dtype=torch.int64)
@@ -84,7 +84,7 @@ def write_lanemask_ge(output):
     tid = pl.simt.linear_thread_idx()
     output[0, tid] = pl.simt.lanemask_ge()
 
-@pl.jit(arch="3510", auto_mutex=True)
+@pl.jit(auto_mutex=True)
 def simt_lanemask_ge(output: pl.Tensor[[1, WARP_SIZE], pl.DT_INT32]):
     output_tile_group = pl.make_tile_group(
         type=pl.TileType(shape=[1, WARP_SIZE], dtype=pl.DT_INT32, target_memory=pl.MemorySpace.Vec),
@@ -97,7 +97,7 @@ def simt_lanemask_ge(output: pl.Tensor[[1, WARP_SIZE], pl.DT_INT32]):
         write_lanemask_ge[WARP_SIZE](output_tile)
         pl.store(output, output_tile, [0, 0])
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_lanemask_ge():
     torch.npu.set_device(ST_DEVICE)
     lane = torch.arange(WARP_SIZE, dtype=torch.int64)
@@ -114,7 +114,7 @@ def write_lanemask_gt(output):
     tid = pl.simt.linear_thread_idx()
     output[0, tid] = pl.simt.lanemask_gt()
 
-@pl.jit(arch="3510", auto_mutex=True)
+@pl.jit(auto_mutex=True)
 def simt_lanemask_gt(output: pl.Tensor[[1, WARP_SIZE], pl.DT_INT32]):
     output_tile_group = pl.make_tile_group(
         type=pl.TileType(shape=[1, WARP_SIZE], dtype=pl.DT_INT32, target_memory=pl.MemorySpace.Vec),
@@ -127,7 +127,7 @@ def simt_lanemask_gt(output: pl.Tensor[[1, WARP_SIZE], pl.DT_INT32]):
         write_lanemask_gt[WARP_SIZE](output_tile)
         pl.store(output, output_tile, [0, 0])
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_lanemask_gt():
     torch.npu.set_device(ST_DEVICE)
     lane = torch.arange(WARP_SIZE, dtype=torch.int64)
@@ -144,7 +144,7 @@ def write_lanemask_le(output):
     tid = pl.simt.linear_thread_idx()
     output[0, tid] = pl.simt.lanemask_le()
 
-@pl.jit(arch="3510", auto_mutex=True)
+@pl.jit(auto_mutex=True)
 def simt_lanemask_le(output: pl.Tensor[[1, WARP_SIZE], pl.DT_INT32]):
     output_tile_group = pl.make_tile_group(
         type=pl.TileType(shape=[1, WARP_SIZE], dtype=pl.DT_INT32, target_memory=pl.MemorySpace.Vec),
@@ -157,7 +157,7 @@ def simt_lanemask_le(output: pl.Tensor[[1, WARP_SIZE], pl.DT_INT32]):
         write_lanemask_le[WARP_SIZE](output_tile)
         pl.store(output, output_tile, [0, 0])
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_lanemask_le():
     torch.npu.set_device(ST_DEVICE)
     lane = torch.arange(WARP_SIZE, dtype=torch.int64)
@@ -174,7 +174,7 @@ def write_lanemask_lt(output):
     tid = pl.simt.linear_thread_idx()
     output[0, tid] = pl.simt.lanemask_lt()
 
-@pl.jit(arch="3510", auto_mutex=True)
+@pl.jit(auto_mutex=True)
 def simt_lanemask_lt(output: pl.Tensor[[1, WARP_SIZE], pl.DT_INT32]):
     output_tile_group = pl.make_tile_group(
         type=pl.TileType(shape=[1, WARP_SIZE], dtype=pl.DT_INT32, target_memory=pl.MemorySpace.Vec),
@@ -187,7 +187,7 @@ def simt_lanemask_lt(output: pl.Tensor[[1, WARP_SIZE], pl.DT_INT32]):
         write_lanemask_lt[WARP_SIZE](output_tile)
         pl.store(output, output_tile, [0, 0])
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_lanemask_lt():
     torch.npu.set_device(ST_DEVICE)
     lane = torch.arange(WARP_SIZE, dtype=torch.int64)

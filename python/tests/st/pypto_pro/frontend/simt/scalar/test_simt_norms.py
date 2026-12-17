@@ -8,7 +8,7 @@
 # See LICENSE in the root of the software repository for the full text of the License.
 # -----------------------------------------------------------------------------------------------------------
 
-"""3510 system tests for SIMT scalar norm interfaces."""
+"""System tests for SIMT scalar norm interfaces."""
 
 import os
 
@@ -63,7 +63,7 @@ def simt_hypot_tile(
         pl.store(out, out_tile, [0, 0])
 
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_hypot_fp32_with_tile_operands():
     torch.npu.set_device(ST_DEVICE)
     lhs = torch.linspace(-32.0, 32.0, ELEMENTS)
@@ -143,7 +143,7 @@ def simt_rhypot_tile(
         pl.store(out, out_tile, [0, 0])
 
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_rhypot_fp32_with_tile_operands():
     torch.npu.set_device(ST_DEVICE)
     lhs = torch.linspace(-32.0, 32.0, ELEMENTS)
@@ -236,7 +236,7 @@ def simt_norm3d_tile(
         pl.store(out, out_tile, [0, 0])
 
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_norm3d_fp32_with_tile_operands():
     torch.npu.set_device(ST_DEVICE)
     x = torch.linspace(-8.0, 8.0, ELEMENTS, dtype=torch.float32).reshape(1, ELEMENTS)
@@ -318,7 +318,7 @@ def simt_norm4d_tile(
         pl.store(out, out_tile, [0, 0])
 
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_norm4d_fp32_with_tile_operands():
     torch.npu.set_device(ST_DEVICE)
     x = torch.linspace(-8.0, 8.0, ELEMENTS, dtype=torch.float32).reshape(1, ELEMENTS)
@@ -393,7 +393,7 @@ def simt_rnorm3d_tile(
         pl.store(out, out_tile, [0, 0])
 
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_rnorm3d_fp32_with_tile_operands():
     torch.npu.set_device(ST_DEVICE)
     x = torch.linspace(-8.0, 8.0, ELEMENTS, dtype=torch.float32).reshape(1, ELEMENTS)
@@ -476,7 +476,7 @@ def simt_rnorm4d_tile(
         pl.store(out, out_tile, [0, 0])
 
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_rnorm4d_fp32_with_tile_operands():
     torch.npu.set_device(ST_DEVICE)
     x = torch.linspace(-8.0, 8.0, ELEMENTS, dtype=torch.float32).reshape(1, ELEMENTS)

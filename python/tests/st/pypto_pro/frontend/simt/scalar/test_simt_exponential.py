@@ -8,7 +8,7 @@
 # See LICENSE in the root of the software repository for the full text of the License.
 # -----------------------------------------------------------------------------------------------------------
 
-"""3510 system tests for SIMT scalar exponential interfaces."""
+"""System tests for SIMT scalar exponential interfaces."""
 
 from decimal import Decimal, localcontext
 import os
@@ -106,7 +106,7 @@ def simt_exp_all_dtypes(
         pl.store(out_bf16, out_bf16_tile, [0, 0])
         pl.store(out_fp32, out_fp32_tile, [0, 0])
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_exp_all_supported_dtypes():
     torch.npu.set_device(ST_DEVICE)
     values = torch.linspace(-3.0, 3.0, ELEMENTS).reshape(1, ELEMENTS)
@@ -233,7 +233,7 @@ def simt_exp2_all_dtypes(
         pl.store(out_bf16, out_bf16_tile, [0, 0])
         pl.store(out_fp32, out_fp32_tile, [0, 0])
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_exp2_all_supported_dtypes():
     torch.npu.set_device(ST_DEVICE)
     values = torch.linspace(-3.0, 3.0, ELEMENTS).reshape(1, ELEMENTS)
@@ -360,7 +360,7 @@ def simt_exp10_tile(
         pl.store(out_bf16, out_bf16_tile, [0, 0])
         pl.store(out_fp32, out_fp32_tile, [0, 0])
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_exp10_dtypes_with_tile_operands():
     torch.npu.set_device(ST_DEVICE)
     values = torch.linspace(-2.0, 2.0, ELEMENTS).reshape(1, ELEMENTS)
@@ -414,7 +414,7 @@ def simt_expm1_tile(src: pl.Tensor[[1, ELEMENTS], pl.DT_FP32], out: pl.Tensor[[1
         expm1_tile[ELEMENTS](src_tile, out_tile)
         pl.store(out, out_tile, [0, 0])
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_expm1_fp32_with_tile_operands():
     torch.npu.set_device(ST_DEVICE)
     source = torch.linspace(-8.0, 8.0, ELEMENTS).reshape(1, ELEMENTS)
@@ -480,7 +480,7 @@ def simt_pow_tile(
         pl.store(out, out_tile, [0, 0])
 
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_pow_fp32_with_tile_operands():
     torch.npu.set_device(ST_DEVICE)
     lhs = torch.linspace(0.25, 4.0, ELEMENTS, dtype=torch.float32).reshape(1, ELEMENTS)
@@ -525,7 +525,7 @@ def test_pow_fp32_with_tile_operands():
     assert torch.equal(torch.signbit(actual[signed]), torch.signbit(expected[signed]))
 
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_pow_fp32_special_values_with_tile_operands():
     torch.npu.set_device(ST_DEVICE)
     inf, nan = float("inf"), float("nan")

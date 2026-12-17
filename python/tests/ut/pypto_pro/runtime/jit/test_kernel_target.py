@@ -85,13 +85,14 @@ def test_global_entry_uses_c_linkage_for_a_stable_kernel_symbol():
     assert entry.startswith('extern "C" __global__ __vector__ void silu_pypto_kernel(')
 
 
-def test_simt_launcher_bakes_inferred_dynamic_ub_into_generated_caller():
-    target = get_jit_compile_config().resolve_kernel_target(NpuArch.DAV_3510, has_cube=False, has_vector=True)
+@pytest.mark.parametrize("arch", [NpuArch.DAV_3510, NpuArch.DAV_9201])
+def test_simt_launcher_bakes_inferred_dynamic_ub_into_generated_caller(arch):
+    target = get_jit_compile_config().resolve_kernel_target(arch, has_cube=False, has_vector=True)
     caller = jit._generate_caller_cpp(
         [], "kernel.cpp", "probe", target=target, required_dynamic_ub_size=16 * 1024,
     )
     flags = jit._build_bisheng_flags(
-        "/toolkit", NpuArch.DAV_3510, target, has_cross_sync=False, enable_print_debug=False,
+        "/toolkit", arch, target, has_cross_sync=False, enable_print_debug=False,
     )
     assert "uint32_t dynamicUbSize" not in caller
     assert 'call_kernel(uint32_t blockDim, void* stream)' in caller
@@ -101,18 +102,19 @@ def test_simt_launcher_bakes_inferred_dynamic_ub_into_generated_caller():
 
 
 @pytest.mark.parametrize("max_threads", [32, 256])
-def test_simt_kernel_caller_emits_entry_and_launch(monkeypatch, tmp_path, max_threads):
+@pytest.mark.parametrize("arch", [NpuArch.DAV_3510, NpuArch.DAV_9201])
+def test_simt_kernel_caller_emits_entry_and_launch(monkeypatch, tmp_path, max_threads, arch):
     @pl.jit(mode="simt", max_threads=max_threads)
     def simt_kernel(out: pl.Tensor[[32], pl.DT_FP32], scale: pl.DT_FP32, count: pl.DT_UINT32):
         index = pl.simt.thread_idx().x
         if index < count:
             out[index] = scale
 
-    target = get_jit_compile_config().resolve_kernel_target(NpuArch.DAV_3510, has_cube=False, has_vector=True)
-    prepared = jit._parse_ir(simt_kernel, arch=NpuArch.DAV_3510, build_dir=str(tmp_path))
+    target = get_jit_compile_config().resolve_kernel_target(arch, has_cube=False, has_vector=True)
+    prepared = jit._parse_ir(simt_kernel, arch=arch, build_dir=str(tmp_path))
     cg = jit._codegen(prepared)
     monkeypatch.setattr(jit, "_compile_shared_library", lambda *_args: "unused.so")
-    jit._build_jit_so(cg, NpuArch.DAV_3510, clean_up=False, compile_timeout=30, target=target)
+    jit._build_jit_so(cg, arch, clean_up=False, compile_timeout=30, target=target)
     caller = (tmp_path / "call_kernel.cpp").read_text()
 
     assert caller.count("__global__") == 1
@@ -266,13 +268,14 @@ def test_sk_switches_live_in_the_shared_flag_builders():
         assert "-I/toolkit/compiler/asc/include" in combined
 
 
-def test_simt_frontend_flag_is_only_added_for_simt_kernels():
+@pytest.mark.parametrize("arch", [NpuArch.DAV_3510, NpuArch.DAV_9201])
+def test_simt_frontend_flag_is_only_added_for_simt_kernels(arch):
     """SIMT code (threadIdx/blockDim/__launch_bounds__) needs bisheng's SIMT frontend."""
-    target = get_jit_compile_config().resolve_kernel_target(NpuArch.DAV_3510, has_cube=False, has_vector=True)
+    target = get_jit_compile_config().resolve_kernel_target(arch, has_cube=False, has_vector=True)
 
     def flags(enable_simt):
         return jit._build_bisheng_flags(
-            "/toolkit", NpuArch.DAV_3510, target,
+            "/toolkit", arch, target,
             has_cross_sync=False, enable_print_debug=False, enable_simt=enable_simt,
         )
 

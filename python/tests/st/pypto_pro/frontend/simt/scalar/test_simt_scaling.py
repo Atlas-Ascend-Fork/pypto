@@ -8,7 +8,7 @@
 # See LICENSE in the root of the software repository for the full text of the License.
 # -----------------------------------------------------------------------------------------------------------
 
-"""3510 system tests for SIMT scalar scaling interfaces."""
+"""System tests for SIMT scalar scaling interfaces."""
 
 import os
 
@@ -63,7 +63,7 @@ def simt_ldexp_tile(
         pl.store(out, out_tile, [0, 0])
 
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_ldexp_fp32_int32_with_tile_operands():
     torch.npu.set_device(ST_DEVICE)
     source = torch.linspace(-4.0, 4.0, ELEMENTS, dtype=torch.float32).reshape(1, ELEMENTS)
@@ -160,7 +160,7 @@ def simt_scalbn_tile(
         pl.store(out, out_tile, [0, 0])
 
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_scalbn_fp32_int32_with_tile_operands():
     torch.npu.set_device(ST_DEVICE)
     source = torch.linspace(-4.0, 4.0, ELEMENTS, dtype=torch.float32).reshape(1, ELEMENTS)
@@ -257,7 +257,7 @@ def simt_scalbn_int64_tile(
         pl.store(out, out_tile, [0, 0])
 
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_scalbn_fp32_int64_with_tile_operands():
     torch.npu.set_device(ST_DEVICE)
     source = torch.linspace(-4.0, 4.0, ELEMENTS, dtype=torch.float32).reshape(1, ELEMENTS)

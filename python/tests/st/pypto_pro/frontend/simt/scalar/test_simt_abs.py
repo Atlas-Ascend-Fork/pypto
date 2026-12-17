@@ -8,7 +8,7 @@
 # See LICENSE in the root of the software repository for the full text of the License.
 # -----------------------------------------------------------------------------------------------------------
 
-"""3510 generalized system test for the SIMT abs interface."""
+"""Generalized system test for the SIMT abs interface."""
 
 import os
 
@@ -135,7 +135,7 @@ def simt_abs_all_dtypes(
         pl.store(out_int64, out_int64_tile, [0, 0])
 
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_abs_all_supported_dtypes():
     torch.npu.set_device(ST_DEVICE)
     fp32 = torch.linspace(-8.0, 8.0, ELEMENTS).reshape(1, ELEMENTS)

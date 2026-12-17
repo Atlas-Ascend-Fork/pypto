@@ -170,7 +170,7 @@ def simt_mul_hi(
         pl.store(out_u64, out_u64_tile, [0, 0])
 
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_mul_hi_all_supported_dtypes():
     torch.npu.set_device(ST_DEVICE)
     dtypes = ((32, torch.int32, True), (32, torch.uint32, False), (64, torch.int64, True), (64, torch.uint64, False))

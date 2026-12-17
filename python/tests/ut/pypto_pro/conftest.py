@@ -34,10 +34,10 @@ GOLDEN_SUFFIX = {"ir": ".pypto", "cce": ".pypto.cce", "entry": ".pypto.cce", "ca
 @pytest.fixture
 def assert_golden(request):
     """Compare the complete regression output with its checked-in golden."""
-    def check(actual, label="ir"):
+    def check(actual, label="ir", *, case=None):
         printed = re.sub(r"memref_id=\d+", "memref_id=<id>", str(actual))
         suffix = GOLDEN_SUFFIX.get(label.rsplit("-", 1)[-1], ".pypto")
-        path = Path(request.path).with_suffix("") / f"{request.node.name}-{label}{suffix}"
+        path = Path(request.path).with_suffix("") / f"{case or request.node.name}-{label}{suffix}"
         golden = path.read_text(encoding="utf-8")
         assert printed.rstrip("\n") == golden.rstrip("\n")
 

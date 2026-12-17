@@ -8,7 +8,7 @@
 # See LICENSE in the root of the software repository for the full text of the License.
 # -----------------------------------------------------------------------------------------------------------
 
-"""3510 system test for a SIMD/SIMT pipeline with multiple launches and nested SIMT callees."""
+"""System test for a SIMD/SIMT pipeline with multiple launches and nested SIMT callees."""
 
 import os
 
@@ -105,7 +105,7 @@ def simd_simt_pipeline(
         pl.store(out, result, [0, 0])
 
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_simd_simt_pipeline():
     torch.npu.set_device(ST_DEVICE)
 

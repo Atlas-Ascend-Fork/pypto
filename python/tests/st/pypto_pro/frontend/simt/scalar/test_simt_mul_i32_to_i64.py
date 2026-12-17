@@ -8,7 +8,7 @@
 # See LICENSE in the root of the software repository for the full text of the License.
 # -----------------------------------------------------------------------------------------------------------
 
-"""3510 system tests for the SIMT mul_i32_to_i64 interface with Tile operands."""
+"""System tests for the SIMT mul_i32_to_i64 interface with Tile operands."""
 
 import os
 
@@ -97,7 +97,7 @@ def simt_mul_i32_to_i64_tile(
         pl.store(out_u64, out_u64_tile, [0, 0])
 
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_mul_i32_to_i64_all_supported_dtypes_with_tile_operands():
     torch.npu.set_device(ST_DEVICE)
     signed_lhs = torch.tensor([-(1 << 31), -100000, -1, 0, 1, 17, 100000, (1 << 31) - 1] * 8, dtype=torch.int32)

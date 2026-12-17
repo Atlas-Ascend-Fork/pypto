@@ -8,7 +8,7 @@
 # See LICENSE in the root of the software repository for the full text of the License.
 # -----------------------------------------------------------------------------------------------------------
 
-"""3510 system tests for the SIMT fma_relu interface with Tile operands."""
+"""System tests for the SIMT fma_relu interface with Tile operands."""
 
 import os
 
@@ -97,7 +97,7 @@ def simt_fma_relu_tile(
         pl.store(out_bf16, out_bf16_tile, [0, 0])
 
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_fma_relu_all_supported_dtypes_with_tile_operands():
     torch.npu.set_device(ST_DEVICE)
     lhs = torch.linspace(-4.0, 4.0, ELEMENTS)

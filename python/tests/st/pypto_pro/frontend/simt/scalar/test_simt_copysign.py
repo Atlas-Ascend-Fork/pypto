@@ -8,7 +8,7 @@
 # See LICENSE in the root of the software repository for the full text of the License.
 # -----------------------------------------------------------------------------------------------------------
 
-"""3510 system tests for the SIMT copysign interface with Tile operands."""
+"""System tests for the SIMT copysign interface with Tile operands."""
 
 import os
 
@@ -59,7 +59,7 @@ def simt_copysign_tile(
         copysign_tile[ELEMENTS](lhs_tile, rhs_tile, out_tile)
         pl.store(out, out_tile, [0, 0])
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_copysign_fp32_with_tile_operands():
     lhs = torch.linspace(-8.0, 8.0, ELEMENTS)
     rhs = torch.tensor([-1.0, 1.0, -0.0, 0.0, float("-inf"), float("inf"), -2.0, 2.0] * 8)

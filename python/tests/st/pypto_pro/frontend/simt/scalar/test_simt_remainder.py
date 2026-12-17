@@ -8,7 +8,7 @@
 # See LICENSE in the root of the software repository for the full text of the License.
 # -----------------------------------------------------------------------------------------------------------
 
-"""3510 system tests for the SIMT remainder interface with Tile operands."""
+"""System tests for the SIMT remainder interface with Tile operands."""
 
 import math
 import os
@@ -75,7 +75,7 @@ def remainder_golden(lhs, rhs):
     return torch.tensor(values, dtype=torch.float32).reshape_as(lhs)
 
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_remainder_fp32_with_tile_operands():
     torch.npu.set_device(ST_DEVICE)
     lhs = torch.tensor([5.5, -5.5, 7.0, 6.0, 1.0, -3.0, 8.5, -9.5] * 8)

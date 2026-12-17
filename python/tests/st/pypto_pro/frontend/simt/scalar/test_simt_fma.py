@@ -8,7 +8,7 @@
 # See LICENSE in the root of the software repository for the full text of the License.
 # -----------------------------------------------------------------------------------------------------------
 
-"""3510 generalized system test for the SIMT fma interface."""
+"""Generalized system test for the SIMT fma interface."""
 
 import os
 
@@ -184,7 +184,7 @@ def simt_fma_all_dtypes(
         pl.store(out_fp32, out_fp32_tile, [0, 0])
 
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_fma_all_supported_dtypes():
     torch.npu.set_device(ST_DEVICE)
     lhs = torch.linspace(-2.0, 2.0, ELEMENTS)

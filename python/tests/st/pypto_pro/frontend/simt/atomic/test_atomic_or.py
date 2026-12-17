@@ -8,7 +8,7 @@
 # See LICENSE in the root of the software repository for the full text of the License.
 # -----------------------------------------------------------------------------------------------------------
 
-"""3510 end-to-end tests for the SIMT atomic_or interface."""
+"""End-to-end tests for the SIMT atomic_or interface."""
 
 import os
 
@@ -55,7 +55,7 @@ def simt_atomic_or_ub_all_dtypes(
         pl.store(int32_state, int32_tile, [0, 0])
         pl.store(uint32_state, uint32_tile, [0, 0])
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_atomic_or_ub_all_supported_dtypes():
     torch.npu.set_device(ST_DEVICE)
     states = [
@@ -91,7 +91,7 @@ def simt_atomic_or_gm_all_dtypes(
     with pl.section_vector():
         atomic_or_gm_all_dtypes[THREADS](int32_state, uint32_state, int64_state, uint64_state)
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_atomic_or_gm_all_supported_dtypes():
     torch.npu.set_device(ST_DEVICE)
     states = [
@@ -120,7 +120,7 @@ def simt_atomic_or_return_value_gm(
     with pl.section_vector():
         atomic_or_return_value_gm[1](state, old_values)
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_atomic_or_returns_old_value():
     torch.npu.set_device(ST_DEVICE)
     state = torch.tensor([[0]], dtype=torch.int32).to(ST_DEVICE)

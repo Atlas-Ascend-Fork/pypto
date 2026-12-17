@@ -68,7 +68,7 @@ def simt_fmod_values(
         pl.store(out, out_tile, [0, 0])
 
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_fmod_fp32():
     torch.npu.set_device(ST_DEVICE)
     pairs = [

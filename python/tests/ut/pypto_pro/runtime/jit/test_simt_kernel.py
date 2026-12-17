@@ -12,6 +12,7 @@
 """SIMT kernel decorator validation and grid/thread block launch configuration."""
 
 import importlib
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 from pypto_pro._errors import InvalidArgument, InvalidOperation, InvalidShape, InvalidType, NotSupported, OutOfRange
@@ -44,13 +45,15 @@ def test_simt_kernel_jit_requires_and_owns_max_threads():
         pl.jit(max_threads=32)(lambda: None)
 
 
-def test_simt_kernel_jit_accepts_3510_arch_and_rejects_2201():
-    kernel = pl.jit(mode="simt", max_threads=32, arch="3510")(lambda: None)
-    assert kernel._arch == NpuArch.DAV_3510
-    enum_kernel = pl.jit(mode="simt", max_threads=32, arch=NpuArch.DAV_3510)(lambda: None)
-    assert enum_kernel._arch == NpuArch.DAV_3510
+@pytest.mark.parametrize("arch", [NpuArch.DAV_3510, NpuArch.DAV_9201])
+def test_simt_kernel_jit_accepts_arch(arch):
+    for target in (str(arch), arch):
+        kernel = pl.jit(mode="simt", max_threads=32, arch=target)(lambda: None)
+        assert kernel.arch == arch
 
-    with pytest.raises(NotSupported, match="only support arch '3510'"):
+
+def test_simt_kernel_jit_rejects_2201():
+    with pytest.raises(NotSupported, match="only support arch '3510' or '9201'"):
         pl.jit(mode="simt", max_threads=32, arch="2201")
 
 
@@ -104,15 +107,50 @@ def test_simt_kernel_launch_key_supports_default_and_explicit_stream():
         parse(("stream", 4, 256, 1024))
 
 
-def test_simt_kernel_without_parameters_uses_jit_launch(monkeypatch):
+@pytest.mark.parametrize("arch", [NpuArch.DAV_3510, NpuArch.DAV_9201])
+def test_simt_kernel_without_parameters_uses_jit_launch(monkeypatch, arch):
     @pl.jit(mode="simt", max_threads=32)
     def kernel():
         pass
 
     compiled = object()
     launch = MagicMock()
-    monkeypatch.setattr(kernel, "_validate_launch_arch", lambda: None)
+    monkeypatch.setattr("pypto_pro.runtime.platform.get_platform_info", lambda: SimpleNamespace(arch=arch))
     monkeypatch.setattr(kernel, "_ensure_compiled", lambda *_args, **_kwargs: compiled)
     monkeypatch.setattr(jit_impl, "_launch", launch)
+    assert kernel.arch is None
     kernel[1, 32]()
+    assert kernel.arch == arch
     launch.assert_called_once_with(compiled, (), ((1, 1, 1), (32, 1, 1)), None)
+
+
+def test_simt_kernel_launch_rejects_explicit_arch_mismatch(monkeypatch):
+    @pl.jit(mode="simt", max_threads=32, arch="9201")
+    def kernel():
+        pass
+
+    monkeypatch.setattr(
+        "pypto_pro.runtime.platform.get_platform_info", lambda: SimpleNamespace(arch=NpuArch.DAV_3510)
+    )
+    with pytest.raises(NotSupported, match="JIT arch '9201' does not match current platform arch '3510'"):
+        kernel[1, 32]()
+
+
+@pytest.mark.parametrize(
+    "arch_env,explicit_arch,expected",
+    [(None, None, NpuArch.DAV_3510), ("9201", None, NpuArch.DAV_9201), ("3510", "9201", NpuArch.DAV_9201)],
+)
+def test_simt_kernel_precompile_resolves_arch_without_device(monkeypatch, arch_env, explicit_arch, expected):
+    @pl.jit(mode="simt", max_threads=32, arch=explicit_arch)
+    def kernel():
+        pass
+
+    if arch_env is None:
+        monkeypatch.delenv("PYPTOPRO_JIT_ARCH", raising=False)
+    else:
+        monkeypatch.setenv("PYPTOPRO_JIT_ARCH", arch_env)
+    probe = MagicMock(side_effect=AssertionError("Offline compilation must not probe the device"))
+    monkeypatch.setattr("pypto_pro.runtime.platform.get_platform_info", probe)
+    monkeypatch.setattr(kernel, "_compile_variant", lambda *_args: kernel.arch)
+    assert kernel._compile_for_key() == expected
+    probe.assert_not_called()

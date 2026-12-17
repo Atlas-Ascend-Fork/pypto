@@ -200,7 +200,7 @@ def simt_bitcast_all_scalar_pairs(
         pl.store(out_uint32, out_uint32_tile, [0, 0])
 
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_bitcast_preserves_all_supported_scalar_bit_patterns():
     torch.npu.set_device(ST_DEVICE)
     bits16 = torch.tensor(

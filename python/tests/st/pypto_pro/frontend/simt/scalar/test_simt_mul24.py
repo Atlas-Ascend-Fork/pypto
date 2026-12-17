@@ -8,7 +8,7 @@
 # See LICENSE in the root of the software repository for the full text of the License.
 # -----------------------------------------------------------------------------------------------------------
 
-"""3510 system tests for the SIMT mul24 interface with Tile operands."""
+"""System tests for the SIMT mul24 interface with Tile operands."""
 
 import os
 
@@ -106,7 +106,7 @@ def signed_mul24_golden(lhs, rhs):
     return result - (1 << 32) if result & 0x80000000 else result
 
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_mul24_all_supported_dtypes_with_tile_operands():
     torch.npu.set_device(ST_DEVICE)
     signed_lhs = [-(1 << 31), -8388609, -8388608, -1, 0, 1, 8388607, (1 << 31) - 1] * 8

@@ -22,6 +22,9 @@ jit = importlib.import_module("pypto_pro.runtime.jit")
 
 
 @pytest.mark.parametrize(
+    "arch", [NpuArch.DAV_3510, NpuArch.DAV_9201],
+)
+@pytest.mark.parametrize(
     ("requires_simt", "tile_high_water", "expected_dynamic_ub"),
     (
         (False, 216 * 1024 + 32, 0),
@@ -35,16 +38,17 @@ jit = importlib.import_module("pypto_pro.runtime.jit")
         (True, 216 * 1024, 208 * 1024),
     ),
 )
-def test_dynamic_ub_inference(requires_simt, tile_high_water, expected_dynamic_ub):
-    assert jit._infer_dynamic_ub_size(requires_simt, tile_high_water) == expected_dynamic_ub
+def test_dynamic_ub_inference(arch, requires_simt, tile_high_water, expected_dynamic_ub):
+    assert jit._infer_dynamic_ub_size(requires_simt, tile_high_water, arch) == expected_dynamic_ub
 
 
 @pytest.mark.parametrize(
-    "tile_high_water",
-    (216 * 1024 + 1, 216 * 1024 + 32, 240 * 1024, 256 * 1024),
+    ("arch", "user_limit_kib", "dynamic_limit_kib"),
+    [(NpuArch.DAV_3510, 216, 208), (NpuArch.DAV_9201, 344, 336)],
 )
-def test_dynamic_ub_inference_caps_at_3510_limit(tile_high_water):
-    assert jit._infer_dynamic_ub_size(True, tile_high_water) == 208 * 1024
+@pytest.mark.parametrize("offset", [-1, 0, 1, 32, 24 * 1024, 40 * 1024])
+def test_dynamic_ub_inference_caps_at_target_limit(arch, user_limit_kib, dynamic_limit_kib, offset):
+    assert jit._infer_dynamic_ub_size(True, user_limit_kib * 1024 + offset, arch) == dynamic_limit_kib * 1024
 
 
 def test_parser_collects_vec_high_water_from_tile_group():
@@ -89,10 +93,15 @@ def test_parser_marks_only_the_kernel_that_launches_simt():
 
 
 @pytest.mark.parametrize(
-    ("cube_high_water", "expected_dynamic_ub"),
-    ((216 * 1024, 208 * 1024), (256 * 1024, 208 * 1024)),
+    ("arch", "cube_high_water", "expected_dynamic_ub"),
+    (
+        (NpuArch.DAV_3510, 216 * 1024, 208 * 1024),
+        (NpuArch.DAV_3510, 256 * 1024, 208 * 1024),
+        (NpuArch.DAV_9201, 300 * 1024, 292 * 1024),
+        (NpuArch.DAV_9201, 345 * 1024, 336 * 1024),
+    ),
 )
-def test_cube_and_vector_facts_are_aggregated_for_one_kernel(monkeypatch, cube_high_water, expected_dynamic_ub):
+def test_cube_and_vector_facts_are_aggregated_for_one_kernel(monkeypatch, arch, cube_high_water, expected_dynamic_ub):
     class FakeKernelDef:
         enable_debug_print = True
         _auto_mutex = False
@@ -134,7 +143,7 @@ def test_cube_and_vector_facts_are_aggregated_for_one_kernel(monkeypatch, cube_h
 
     monkeypatch.setattr(jit, "_codegen_target_cce", fake_codegen)
 
-    capture_codegen_targets(FakeKernelDef(), NpuArch.DAV_3510, "unused")
+    capture_codegen_targets(FakeKernelDef(), arch, "unused")
 
     assert recorded_dynamic_ub == {
         ir.SectionKind.Cube: expected_dynamic_ub,

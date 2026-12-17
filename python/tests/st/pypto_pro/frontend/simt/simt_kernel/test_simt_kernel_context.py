@@ -50,7 +50,7 @@ def simt_kernel_context(out: pl.Tensor[[14, ELEMENTS], pl.DT_UINT32]):
     _write_context(out)
 
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 @pytest.mark.parametrize(
     "grid, thread_block",
     [((6, 1, 1), (64, 1, 1)), ((3, 2, 1), (16, 4, 1)), ((2, 1, 3), (8, 4, 2))],
@@ -98,7 +98,7 @@ def simt_kernel_grid_3d(out: pl.Tensor[[6, 24], pl.DT_INT32]):
     _write_grid_context(out)
 
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_simt_kernel_grid_3d():
     torch.npu.set_device(ST_DEVICE)
     out = torch.full((6, 24), -1, dtype=torch.int32, device=ST_DEVICE)

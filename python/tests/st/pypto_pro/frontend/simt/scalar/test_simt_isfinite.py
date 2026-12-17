@@ -65,7 +65,7 @@ def simt_isfinite(
         )
 
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_isfinite_fp16_fp32():
     torch.npu.set_device(ST_DEVICE)
     values = [0.0, -0.0, 1.0, -1.0, 7.5, float("inf"), float("-inf"), float("nan")]

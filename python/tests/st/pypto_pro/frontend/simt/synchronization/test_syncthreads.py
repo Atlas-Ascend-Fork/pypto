@@ -42,7 +42,7 @@ def simt_syncthreads(out: pl.Tensor[[1, THREADS], pl.DT_UINT32]):
         exchange_after_syncthreads[THREADS](out, shared)
 
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_syncthreads():
     torch.npu.set_device(ST_DEVICE)
     out = torch.empty((1, THREADS), dtype=torch.uint32, device=ST_DEVICE)

@@ -8,7 +8,7 @@
 # See LICENSE in the root of the software repository for the full text of the License.
 # -----------------------------------------------------------------------------------------------------------
 
-"""3510 system tests for the SIMT rcp interface with Tile operands."""
+"""System tests for the SIMT rcp interface with Tile operands."""
 
 import os
 
@@ -69,7 +69,7 @@ def simt_rcp_tile(
         pl.store(out_fp16, out_fp16_tile, [0, 0])
         pl.store(out_bf16, out_bf16_tile, [0, 0])
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_rcp_dtypes_with_tile_operands():
     torch.npu.set_device(ST_DEVICE)
     values = torch.linspace(0.125, 32.0, ELEMENTS).reshape(1, ELEMENTS)

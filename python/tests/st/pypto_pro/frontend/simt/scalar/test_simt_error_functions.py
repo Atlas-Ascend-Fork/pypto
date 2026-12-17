@@ -8,7 +8,7 @@
 # See LICENSE in the root of the software repository for the full text of the License.
 # -----------------------------------------------------------------------------------------------------------
 
-"""3510 system tests for SIMT scalar error-function interfaces."""
+"""System tests for SIMT scalar error-function interfaces."""
 
 import os
 
@@ -54,7 +54,7 @@ def simt_erf_tile(
         pl.store(out, out_tile, [0, 0])
 
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_erf_fp32_with_tile_operands():
     torch.npu.set_device(ST_DEVICE)
     values = torch.linspace(-4.0, 4.0, ELEMENTS)
@@ -98,7 +98,7 @@ def simt_erfc_tile(
         pl.store(out, out_tile, [0, 0])
 
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_erfc_fp32_with_tile_operands():
     torch.npu.set_device(ST_DEVICE)
     values = torch.linspace(-4.0, 4.0, ELEMENTS)
@@ -142,7 +142,7 @@ def simt_erfinv_tile(
         pl.store(out, out_tile, [0, 0])
 
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_erfinv_fp32_with_tile_operands():
     torch.npu.set_device(ST_DEVICE)
     values = torch.linspace(-0.99, 0.99, ELEMENTS)
@@ -186,7 +186,7 @@ def simt_erfcinv_tile(
         pl.store(out, out_tile, [0, 0])
 
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_erfcinv_fp32_with_tile_operands():
     torch.npu.set_device(ST_DEVICE)
     values = torch.linspace(0.01, 1.99, ELEMENTS)
@@ -232,7 +232,7 @@ def simt_erfcx_tile(
         pl.store(out, out_tile, [0, 0])
 
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_erfcx_fp32_with_tile_operands():
     torch.npu.set_device(ST_DEVICE)
     values = torch.linspace(-3.0, 8.0, ELEMENTS)

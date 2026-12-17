@@ -8,7 +8,7 @@
 # See LICENSE in the root of the software repository for the full text of the License.
 # -----------------------------------------------------------------------------------------------------------
 
-"""3510 system tests for SIMT scalar gamma interfaces."""
+"""System tests for SIMT scalar gamma interfaces."""
 
 import math
 import os
@@ -55,7 +55,7 @@ def simt_lgamma_tile(
         pl.store(out, out_tile, [0, 0])
 
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_lgamma_fp32_with_tile_operands():
     torch.npu.set_device(ST_DEVICE)
     values = torch.linspace(0.1, 32.0, ELEMENTS)
@@ -99,7 +99,7 @@ def simt_tgamma_tile(
         pl.store(out, out_tile, [0, 0])
 
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_tgamma_fp32_with_tile_operands():
     torch.npu.set_device(ST_DEVICE)
     values = torch.linspace(0.1, 8.0, ELEMENTS)

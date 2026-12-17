@@ -11,11 +11,12 @@
 import os
 
 import pypto_pro.language as pl
+from pypto_pro.runtime.platform import NpuArch, get_platform_info
 from pypto_pro.runtime.sanitizer_replay import SanitizerReplayError
 import pytest
 import torch
 
-pytestmark = pytest.mark.soc("950")
+pytestmark = pytest.mark.soc("950", "960")
 
 
 @pytest.fixture
@@ -25,8 +26,8 @@ def device():
         torch.npu.set_device(name)
     except RuntimeError as exc:
         pytest.skip(f"NPU unavailable: {exc}")
-    if "Ascend950" not in torch.npu.get_device_name():
-        pytest.skip("SIMT requires Ascend950")
+    if get_platform_info().arch not in (NpuArch.DAV_3510, NpuArch.DAV_9201):
+        pytest.skip("SIMT requires DAV_3510 or DAV_9201")
     return name
 
 
@@ -480,7 +481,8 @@ def test_scalar_and_simt_share_complete_records_per_vcore(device, monkeypatch, b
     jit_module = importlib.import_module("pypto_pro.runtime.jit")
     report_trace = sanitizer_runtime._report_trace
     observed = {}
-    regions = 3 * blocks
+    regions_per_block = {NpuArch.DAV_3510: 3, NpuArch.DAV_9201: 2}[get_platform_info().arch]
+    regions = regions_per_block * blocks
     active_regions = range(blocks, 2 * blocks)
     record_width = ScalarAxisRecord.STRUCT.size // 4 + COMMIT_MARKER_WORDS
     capacity = record_width * record_count + tail_words

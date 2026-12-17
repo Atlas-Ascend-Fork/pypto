@@ -46,7 +46,7 @@ def assert_ir_matches_dump(ir_node: Any, golden_path: Path) -> None:
 def capture_codegen_targets(kernel_def, arch, build_dir):
     """Capture Cube/Vector CCE before assembly, headers and artifact writes."""
     jit = import_module("pypto_pro.runtime.jit")
-    programs, declared_directions, required_dynamic_ub_size = jit._parse_target_programs(kernel_def)
+    programs, declared_directions, required_dynamic_ub_size = jit._parse_target_programs(kernel_def, arch=arch)
     prepared = jit._PreparedTargetPrograms(
         programs=programs,
         build_dir=build_dir,

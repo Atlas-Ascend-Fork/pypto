@@ -8,7 +8,7 @@
 # See LICENSE in the root of the software repository for the full text of the License.
 # -----------------------------------------------------------------------------------------------------------
 
-"""3510 generalized system test for the SIMT isinf interface."""
+"""Generalized system test for the SIMT isinf interface."""
 
 import os
 
@@ -81,7 +81,7 @@ def simt_isinf_all_dtypes(
         )
 
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_isinf_all_supported_dtypes():
     torch.npu.set_device(ST_DEVICE)
     values = torch.zeros(ELEMENTS)

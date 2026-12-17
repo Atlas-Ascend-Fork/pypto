@@ -16,7 +16,7 @@ import pypto_pro.language as pl
 import pytest
 import torch
 
-pytestmark = pytest.mark.soc("950")
+pytestmark = pytest.mark.soc("950", "960")
 ST_DEVICE = f"npu:{int(os.environ.get('TILE_FWK_DEVICE_ID', 0))}"
 THREADS = 64
 
@@ -40,7 +40,7 @@ def _tiled_partition_probe(
 
 
 # JIT kernels
-@pl.jit(arch="3510")
+@pl.jit
 def _tiled_partition_kernel(
     widths: pl.Tensor[[2], pl.DT_UINT32],
     out: pl.Tensor[[6, THREADS], pl.DT_UINT32],

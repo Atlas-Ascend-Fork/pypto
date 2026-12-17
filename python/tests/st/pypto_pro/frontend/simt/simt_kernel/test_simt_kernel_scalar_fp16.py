@@ -37,7 +37,7 @@ def simt_kernel_half_math(
     _half_math(dst, lhs, rhs)
 
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_simt_kernel_half_math():
     torch.npu.set_device(ST_DEVICE)
     lhs = torch.tensor([-4.0, -2.0, -1.0, -0.5, 0.25, 0.5, 1.0, 4.0] * (THREADS // 8), dtype=torch.float16)
@@ -75,7 +75,7 @@ def simt_kernel_half_comparisons(
     _half_comparisons(dst, predicates, lhs, rhs)
 
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_simt_kernel_half_comparisons():
     torch.npu.set_device(ST_DEVICE)
     lhs = torch.tensor([1.0, -2.0, 3.5, -4.0, float("nan"), 6.0, -7.0, 8.0] * (THREADS // 8), dtype=torch.float16)

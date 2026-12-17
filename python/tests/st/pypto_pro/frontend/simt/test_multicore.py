@@ -8,7 +8,7 @@
 # See LICENSE in the root of the software repository for the full text of the License.
 # -----------------------------------------------------------------------------------------------------------
 
-"""3510 system test for multicore SIMT execution and three-dimensional thread context."""
+"""System test for multicore SIMT execution and three-dimensional thread context."""
 
 import os
 
@@ -66,7 +66,7 @@ def simt_multicore(out: pl.Tensor[[GRID_BLOCKS * CONTEXT_ROWS, THREADS], pl.DT_U
         pl.store(out, dst, [core_id * CONTEXT_ROWS, 0])
 
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_multicore():
     torch.npu.set_device(ST_DEVICE)
 

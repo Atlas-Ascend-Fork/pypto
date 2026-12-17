@@ -8,7 +8,7 @@
 # See LICENSE in the root of the software repository for the full text of the License.
 # -----------------------------------------------------------------------------------------------------------
 
-"""3510 system tests for SIMT scalar comparison interfaces."""
+"""System tests for SIMT scalar comparison interfaces."""
 
 import os
 
@@ -82,7 +82,7 @@ def simt_equ_tile(
         )
 
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_equ_all_supported_dtypes_with_tile_operands():
     torch.npu.set_device(ST_DEVICE)
     lhs = torch.tensor([1.0, -2.0, 3.5, -4.0, float("nan"), 6.0, -7.0, 8.0] * 8)
@@ -165,7 +165,7 @@ def simt_geu_tile(
         )
 
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_geu_all_supported_dtypes_with_tile_operands():
     torch.npu.set_device(ST_DEVICE)
     lhs = torch.tensor([1.0, -2.0, 3.5, -4.0, float("nan"), 6.0, -7.0, 8.0] * 8)
@@ -248,7 +248,7 @@ def simt_gtu_tile(
         )
 
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_gtu_all_supported_dtypes_with_tile_operands():
     torch.npu.set_device(ST_DEVICE)
     lhs = torch.tensor([1.0, -2.0, 3.5, -4.0, float("nan"), 6.0, -7.0, 8.0] * 8)
@@ -331,7 +331,7 @@ def simt_leu_tile(
         )
 
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_leu_all_supported_dtypes_with_tile_operands():
     torch.npu.set_device(ST_DEVICE)
     lhs = torch.tensor([1.0, -2.0, 3.5, -4.0, float("nan"), 6.0, -7.0, 8.0] * 8)
@@ -414,7 +414,7 @@ def simt_ltu_tile(
         )
 
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_ltu_all_supported_dtypes_with_tile_operands():
     torch.npu.set_device(ST_DEVICE)
     lhs = torch.tensor([1.0, -2.0, 3.5, -4.0, float("nan"), 6.0, -7.0, 8.0] * 8)

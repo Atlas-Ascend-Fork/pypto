@@ -8,7 +8,7 @@
 # See LICENSE in the root of the software repository for the full text of the License.
 # -----------------------------------------------------------------------------------------------------------
 
-"""3510 system tests for the SIMT saturate interface with Tile operands."""
+"""System tests for the SIMT saturate interface with Tile operands."""
 
 import os
 
@@ -53,7 +53,7 @@ def simt_saturate_tile(
         pl.store(out, out_tile, [0, 0])
 
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_saturate_fp32_with_tile_operands():
     torch.npu.set_device(ST_DEVICE)
     values = torch.linspace(-2.0, 2.0, ELEMENTS)

@@ -8,7 +8,7 @@
 # See LICENSE in the root of the software repository for the full text of the License.
 # -----------------------------------------------------------------------------------------------------------
 
-"""3510 system tests for SIMT scalar trigonometric interfaces."""
+"""System tests for SIMT scalar trigonometric interfaces."""
 
 import math
 import os
@@ -105,7 +105,7 @@ def simt_sin_all_dtypes(
         pl.store(out_bf16, out_bf16_tile, [0, 0])
         pl.store(out_fp32, out_fp32_tile, [0, 0])
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_sin_all_supported_dtypes():
     torch.npu.set_device(ST_DEVICE)
     angles = torch.linspace(-3.14159265, 3.14159265, ELEMENTS)
@@ -213,7 +213,7 @@ def simt_cos_all_dtypes(
         pl.store(out_bf16, out_bf16_tile, [0, 0])
         pl.store(out_fp32, out_fp32_tile, [0, 0])
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_cos_all_supported_dtypes():
     torch.npu.set_device(ST_DEVICE)
     angles = torch.linspace(-3.14159265, 3.14159265, ELEMENTS)
@@ -266,7 +266,7 @@ def simt_tan_tile(src: pl.Tensor[[1, ELEMENTS], pl.DT_FP32], out: pl.Tensor[[1, 
         tan_tile[ELEMENTS](src_tile, out_tile)
         pl.store(out, out_tile, [0, 0])
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_tan_fp32_with_tile_operands():
     values = torch.linspace(-1.25, 1.25, ELEMENTS)
     torch.npu.set_device(ST_DEVICE)
@@ -304,7 +304,7 @@ def simt_atan_tile(src: pl.Tensor[[1, ELEMENTS], pl.DT_FP32], out: pl.Tensor[[1,
         atan_tile[ELEMENTS](src_tile, out_tile)
         pl.store(out, out_tile, [0, 0])
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_atan_fp32_with_tile_operands():
     values = torch.linspace(-32.0, 32.0, ELEMENTS)
     torch.npu.set_device(ST_DEVICE)
@@ -342,7 +342,7 @@ def simt_asin_tile(src: pl.Tensor[[1, ELEMENTS], pl.DT_FP32], out: pl.Tensor[[1,
         asin_tile[ELEMENTS](src_tile, out_tile)
         pl.store(out, out_tile, [0, 0])
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_asin_fp32_with_tile_operands():
     torch.npu.set_device(ST_DEVICE)
     source = torch.linspace(-1.0, 1.0, ELEMENTS).reshape(1, ELEMENTS)
@@ -386,7 +386,7 @@ def simt_acos_tile(src: pl.Tensor[[1, ELEMENTS], pl.DT_FP32], out: pl.Tensor[[1,
         acos_tile[ELEMENTS](src_tile, out_tile)
         pl.store(out, out_tile, [0, 0])
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_acos_fp32_with_tile_operands():
     torch.npu.set_device(ST_DEVICE)
     source = torch.linspace(-1.0, 1.0, ELEMENTS).reshape(1, ELEMENTS)
@@ -442,7 +442,7 @@ def simt_atan2_tile(
         atan2_tile[ELEMENTS](lhs_tile, rhs_tile, out_tile)
         pl.store(out, out_tile, [0, 0])
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_atan2_fp32_with_tile_operands():
     lhs = torch.linspace(-8.0, 8.0, ELEMENTS)
     rhs = torch.tensor([-4.0, 4.0, 4.0, -4.0] * (ELEMENTS // 4), dtype=torch.float32)
@@ -497,7 +497,7 @@ def simt_sinpi_tile(src: pl.Tensor[[1, ELEMENTS], pl.DT_FP32], out: pl.Tensor[[1
         sinpi_tile[ELEMENTS](src_tile, out_tile)
         pl.store(out, out_tile, [0, 0])
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_sinpi_fp32_with_tile_operands():
     torch.npu.set_device(ST_DEVICE)
     source = torch.linspace(-3.0, 3.0, ELEMENTS).reshape(1, ELEMENTS)
@@ -544,7 +544,7 @@ def simt_cospi_tile(src: pl.Tensor[[1, ELEMENTS], pl.DT_FP32], out: pl.Tensor[[1
         cospi_tile[ELEMENTS](src_tile, out_tile)
         pl.store(out, out_tile, [0, 0])
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_cospi_fp32_with_tile_operands():
     torch.npu.set_device(ST_DEVICE)
     source = torch.linspace(-3.0, 3.0, ELEMENTS).reshape(1, ELEMENTS)
@@ -591,7 +591,7 @@ def simt_tanpi_tile(src: pl.Tensor[[1, ELEMENTS], pl.DT_FP32], out: pl.Tensor[[1
         tanpi_tile[ELEMENTS](src_tile, out_tile)
         pl.store(out, out_tile, [0, 0])
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_tanpi_fp32_with_tile_operands():
     torch.npu.set_device(ST_DEVICE)
     source = torch.linspace(-0.45, 0.45, ELEMENTS).reshape(1, ELEMENTS)

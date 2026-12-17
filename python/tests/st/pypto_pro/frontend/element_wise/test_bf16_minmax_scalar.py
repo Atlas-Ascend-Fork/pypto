@@ -119,7 +119,7 @@ def bf16_minmax_simt_kernel(
     _bf16_minmax_callee(a, b, result)
 
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 @pytest.mark.parametrize("pure_simt", [False, True], ids=["vf-and-callee", "kernel-and-callee"])
 def test_bf16_minmax_in_simt(pure_simt):
     torch.npu.set_device(ST_DEVICE)

@@ -48,7 +48,7 @@ def simt_threadfence(
         publish_with_threadfence[1](out, values, completed)
 
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_threadfence():
     torch.npu.set_device(ST_DEVICE)
     out = torch.full((1, 1), -1, dtype=torch.int32, device=ST_DEVICE)

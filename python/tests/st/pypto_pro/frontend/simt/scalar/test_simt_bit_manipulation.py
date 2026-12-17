@@ -8,7 +8,7 @@
 # See LICENSE in the root of the software repository for the full text of the License.
 # -----------------------------------------------------------------------------------------------------------
 
-"""3510 system tests for SIMT scalar bit-manipulation interfaces."""
+"""System tests for SIMT scalar bit-manipulation interfaces."""
 
 import os
 
@@ -81,7 +81,7 @@ def brev_golden(value, bits):
     return result
 
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_brev_all_supported_dtypes_with_tile_operands():
     torch.npu.set_device(ST_DEVICE)
     values_u32 = list(range(ELEMENTS))
@@ -153,7 +153,7 @@ def byte_perm_golden(lhs, rhs, selector):
     return sum(((source >> (8 * ((selector >> (4 * index)) & 7))) & 0xFF) << (8 * index) for index in range(4))
 
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_byte_perm_uint32_with_tile_operands():
     torch.npu.set_device(ST_DEVICE)
     lhs_values = list(range(ELEMENTS))
@@ -226,7 +226,7 @@ def clz_golden(value, bits):
     return bits - (value & ((1 << bits) - 1)).bit_length()
 
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_clz_all_supported_dtypes_with_tile_operands():
     torch.npu.set_device(ST_DEVICE)
     values_i32 = [0, 1, -1, 2, -2, 1 << 16, -(1 << 16), -(1 << 31)] * 8
@@ -299,7 +299,7 @@ def ffs_golden(value, bits):
     return 0 if value == 0 else (value & -value).bit_length()
 
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_ffs_all_supported_dtypes_with_tile_operands():
     torch.npu.set_device(ST_DEVICE)
     values_i32 = [0, 1, -1, 2, -2, 1 << 16, -(1 << 16), -(1 << 31)] * 8

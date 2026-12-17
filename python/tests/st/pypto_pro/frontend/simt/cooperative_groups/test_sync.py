@@ -14,7 +14,7 @@ import pypto_pro.language as pl
 import pytest
 import torch
 
-pytestmark = pytest.mark.soc("950")
+pytestmark = pytest.mark.soc("950", "960")
 ST_DEVICE = f"npu:{int(os.environ.get('TILE_FWK_DEVICE_ID', 0))}"
 THREADS = 64
 
@@ -43,7 +43,7 @@ def _sync_probe(scratch, out: pl.Tensor[[3, THREADS], pl.DT_UINT32]):
 
 
 # JIT kernel
-@pl.jit(arch="3510")
+@pl.jit
 def _sync_kernel(out: pl.Tensor[[3, THREADS], pl.DT_UINT32]):
     scratch = pl.make_tile(
         pl.TileType(shape=[1, THREADS], dtype=pl.DT_UINT32, target_memory=pl.MemorySpace.Vec),

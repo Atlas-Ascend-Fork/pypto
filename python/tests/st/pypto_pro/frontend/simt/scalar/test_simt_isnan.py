@@ -8,7 +8,7 @@
 # See LICENSE in the root of the software repository for the full text of the License.
 # -----------------------------------------------------------------------------------------------------------
 
-"""3510 generalized system test for the SIMT isnan interface."""
+"""Generalized system test for the SIMT isnan interface."""
 
 import os
 
@@ -81,7 +81,7 @@ def simt_isnan_all_dtypes(
         )
 
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_isnan_all_supported_dtypes():
     torch.npu.set_device(ST_DEVICE)
     values = torch.zeros(ELEMENTS)

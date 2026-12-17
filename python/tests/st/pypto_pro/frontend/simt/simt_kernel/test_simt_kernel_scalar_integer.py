@@ -44,7 +44,7 @@ def simt_kernel_bit_manipulation(
     _bit_manipulation(dst, counts, lhs, rhs, selectors, signed_src)
 
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_simt_kernel_bit_manipulation():
     torch.npu.set_device(ST_DEVICE)
     lhs_values = [0, 1, 2, 0x80000000, 0xFFFFFFFF, 0x12345678, 0x55555555, 0x00010000] * (THREADS // 8)
@@ -111,7 +111,7 @@ def simt_kernel_integer_arithmetic(
     _integer_arithmetic(dst, wide, differences, lhs, rhs, addends)
 
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_simt_kernel_integer_arithmetic():
     torch.npu.set_device(ST_DEVICE)
     lhs_values = [-100000, -17, -1, 0, 1, 17, 100000, 8388607] * (THREADS // 8)

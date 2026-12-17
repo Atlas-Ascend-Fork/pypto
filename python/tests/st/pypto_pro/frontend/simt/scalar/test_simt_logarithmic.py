@@ -8,7 +8,7 @@
 # See LICENSE in the root of the software repository for the full text of the License.
 # -----------------------------------------------------------------------------------------------------------
 
-"""3510 system tests for SIMT scalar logarithmic interfaces."""
+"""System tests for SIMT scalar logarithmic interfaces."""
 
 from decimal import Decimal, localcontext
 import os
@@ -106,7 +106,7 @@ def simt_log_all_dtypes(
         pl.store(out_bf16, out_bf16_tile, [0, 0])
         pl.store(out_fp32, out_fp32_tile, [0, 0])
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_log_all_supported_dtypes():
     torch.npu.set_device(ST_DEVICE)
     values = torch.linspace(0.125, 8.0, ELEMENTS)
@@ -232,7 +232,7 @@ def simt_log2_all_dtypes(
         pl.store(out_bf16, out_bf16_tile, [0, 0])
         pl.store(out_fp32, out_fp32_tile, [0, 0])
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_log2_all_supported_dtypes():
     torch.npu.set_device(ST_DEVICE)
     values = torch.linspace(0.125, 8.0, ELEMENTS)
@@ -285,7 +285,7 @@ def simt_log1p_fp32(
         log1p_fp32[ELEMENTS](source_tile, output_tile)
         pl.store(output, output_tile, [0, 0])
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_log1p_supported_dtype():
     torch.npu.set_device(ST_DEVICE)
     values = torch.linspace(-0.75, 8.0, ELEMENTS)
@@ -384,7 +384,7 @@ def simt_log10_tile(
         pl.store(out_bf16, out_bf16_tile, [0, 0])
         pl.store(out_fp32, out_fp32_tile, [0, 0])
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_log10_dtypes_with_tile_operands():
     torch.npu.set_device(ST_DEVICE)
     values = torch.linspace(0.125, 32.0, ELEMENTS).reshape(1, ELEMENTS)
@@ -449,7 +449,7 @@ def simt_logb_tile(src: pl.Tensor[[1, ELEMENTS], pl.DT_FP32], out: pl.Tensor[[1,
         logb_tile[ELEMENTS](src_tile, out_tile)
         pl.store(out, out_tile, [0, 0])
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_logb_fp32_with_tile_operands():
     torch.npu.set_device(ST_DEVICE)
     source = torch.linspace(0.125, 32.0, ELEMENTS).reshape(1, ELEMENTS)
@@ -497,7 +497,7 @@ def simt_ilogb_tile(src: pl.Tensor[[1, ELEMENTS], pl.DT_FP32], out: pl.Tensor[[1
         ilogb_tile[ELEMENTS](src_tile, out_tile)
         pl.store(out, out_tile, [0, 0])
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_ilogb_fp32_with_tile_operands():
     torch.npu.set_device(ST_DEVICE)
     base = torch.tensor([-128.0, -8.0, -1.0, -0.75, 0.125, 0.5, 1.0, 31.0], dtype=torch.float32)

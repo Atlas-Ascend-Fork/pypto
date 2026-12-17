@@ -8,7 +8,7 @@
 # See LICENSE in the root of the software repository for the full text of the License.
 # -----------------------------------------------------------------------------------------------------------
 
-"""3510 system tests for SIMT scalar root interfaces."""
+"""System tests for SIMT scalar root interfaces."""
 
 import os
 
@@ -104,7 +104,7 @@ def simt_sqrt_all_dtypes(
         pl.store(out_bf16, out_bf16_tile, [0, 0])
         pl.store(out_fp32, out_fp32_tile, [0, 0])
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_sqrt_all_supported_dtypes():
     torch.npu.set_device(ST_DEVICE)
     values = torch.linspace(0.25, 16.0, ELEMENTS)
@@ -211,7 +211,7 @@ def simt_rsqrt_all_dtypes(
         pl.store(out_bf16, out_bf16_tile, [0, 0])
         pl.store(out_fp32, out_fp32_tile, [0, 0])
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_rsqrt_all_supported_dtypes():
     torch.npu.set_device(ST_DEVICE)
     values = torch.linspace(0.25, 16.0, ELEMENTS)
@@ -260,7 +260,7 @@ def simt_cbrt_tile(src: pl.Tensor[[1, ELEMENTS], pl.DT_FP32], out: pl.Tensor[[1,
         cbrt_tile[ELEMENTS](src_tile, out_tile)
         pl.store(out, out_tile, [0, 0])
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_cbrt_fp32_with_tile_operands():
     values = torch.cat((torch.linspace(-64.0, -0.125, ELEMENTS // 2), torch.linspace(0.125, 64.0, ELEMENTS // 2)))
     torch.npu.set_device(ST_DEVICE)
@@ -305,7 +305,7 @@ def simt_rcbrt_tile(src: pl.Tensor[[1, ELEMENTS], pl.DT_FP32], out: pl.Tensor[[1
         rcbrt_tile[ELEMENTS](src_tile, out_tile)
         pl.store(out, out_tile, [0, 0])
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_rcbrt_fp32_with_tile_operands():
     values = torch.cat((torch.linspace(-64.0, -0.125, ELEMENTS // 2), torch.linspace(0.125, 64.0, ELEMENTS // 2)))
     torch.npu.set_device(ST_DEVICE)

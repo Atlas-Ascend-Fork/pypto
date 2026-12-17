@@ -10,7 +10,7 @@
 
 /**
  * @file backend_cce_simt_ops.cpp
- * \brief Direct CCE lowering for the 3510 SIMT context and launch operations.
+ * \brief Direct CCE lowering for SIMT context and launch operations.
  */
 
 #include <cstddef>
@@ -1761,12 +1761,17 @@ std::string MakeSimtExpCodegenCCE(const ir::CallPtr& op, codegen::CodegenBase& c
     const auto& dtype = input.dtype;
     const auto& a = input.operand;
     if (dtype == ir::DataType::FP16) {
+        auto& codegen = dynamic_cast<codegen::CCECodegen&>(codegenBase);
+        // Bisheng on 9201 rounds the first value correctly without compensation.
+        std::string correctionCondition = "__exp_x == static_cast<half>(0.0226898193359375f)";
+        if (codegen.GetArch() == npu::tile_fwk::NPUArch::DAV_3510) {
+            correctionCondition = "__exp_x == static_cast<half>(0.007297515869140625f) || " + correctionCondition;
+        }
         codegen::CodeEmitter expr;
         expr.EmitLine("({half __exp_x = (" + a + ");");
         expr.EmitLine("    half __exp_result = __expf(__exp_x);");
         expr.EmitLine("    half __exp_correction = static_cast<half>(0.0f);");
-        expr.EmitLine("    if (__exp_x == static_cast<half>(0.007297515869140625f) || __exp_x == "
-                      "static_cast<half>(0.0226898193359375f)) {");
+        expr.EmitLine("    if (" + correctionCondition + ") {");
         expr.EmitLine("        __exp_correction = static_cast<half>(-0.0009765625f);");
         expr.EmitLine("    }");
         expr.EmitLine("    __fma(__exp_result, static_cast<half>(1.0f), __exp_correction);");

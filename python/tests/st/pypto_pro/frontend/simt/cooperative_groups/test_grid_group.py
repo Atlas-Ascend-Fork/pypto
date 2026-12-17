@@ -15,7 +15,7 @@ import pypto_pro.language as pl
 import pytest
 import torch
 
-pytestmark = pytest.mark.soc("950")
+pytestmark = pytest.mark.soc("950", "960")
 ST_DEVICE = f"npu:{int(os.environ.get('TILE_FWK_DEVICE_ID', 0))}"
 THREADS = 32
 BLOCKS = 4  # Keep the barrier grid below the device's physical AIV core count.

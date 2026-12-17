@@ -8,7 +8,7 @@
 # See LICENSE in the root of the software repository for the full text of the License.
 # -----------------------------------------------------------------------------------------------------------
 
-"""3510 system tests for SIMT scalar hyperbolic interfaces."""
+"""System tests for SIMT scalar hyperbolic interfaces."""
 
 import os
 
@@ -104,7 +104,7 @@ def simt_tanh_all_dtypes(
         pl.store(out_bf16, out_bf16_tile, [0, 0])
         pl.store(out_fp32, out_fp32_tile, [0, 0])
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_tanh_all_supported_dtypes():
     torch.npu.set_device(ST_DEVICE)
     values = torch.linspace(-4.0, 4.0, ELEMENTS)
@@ -156,7 +156,7 @@ def simt_sinh_tile(src: pl.Tensor[[1, ELEMENTS], pl.DT_FP32], out: pl.Tensor[[1,
         sinh_tile[ELEMENTS](src_tile, out_tile)
         pl.store(out, out_tile, [0, 0])
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_sinh_fp32_with_tile_operands():
     torch.npu.set_device(ST_DEVICE)
     source = torch.linspace(-8.0, 8.0, ELEMENTS).reshape(1, ELEMENTS)
@@ -196,7 +196,7 @@ def simt_cosh_tile(src: pl.Tensor[[1, ELEMENTS], pl.DT_FP32], out: pl.Tensor[[1,
         cosh_tile[ELEMENTS](src_tile, out_tile)
         pl.store(out, out_tile, [0, 0])
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_cosh_fp32_with_tile_operands():
     torch.npu.set_device(ST_DEVICE)
     source = torch.linspace(-8.0, 8.0, ELEMENTS).reshape(1, ELEMENTS)
@@ -236,7 +236,7 @@ def simt_asinh_tile(src: pl.Tensor[[1, ELEMENTS], pl.DT_FP32], out: pl.Tensor[[1
         asinh_tile[ELEMENTS](src_tile, out_tile)
         pl.store(out, out_tile, [0, 0])
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_asinh_fp32_with_tile_operands():
     torch.npu.set_device(ST_DEVICE)
     source = torch.linspace(-32.0, 32.0, ELEMENTS).reshape(1, ELEMENTS)
@@ -280,7 +280,7 @@ def simt_acosh_tile(src: pl.Tensor[[1, ELEMENTS], pl.DT_FP32], out: pl.Tensor[[1
         acosh_tile[ELEMENTS](src_tile, out_tile)
         pl.store(out, out_tile, [0, 0])
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_acosh_fp32_with_tile_operands():
     torch.npu.set_device(ST_DEVICE)
     source = torch.linspace(1.0, 32.0, ELEMENTS).reshape(1, ELEMENTS)
@@ -324,7 +324,7 @@ def simt_atanh_tile(src: pl.Tensor[[1, ELEMENTS], pl.DT_FP32], out: pl.Tensor[[1
         atanh_tile[ELEMENTS](src_tile, out_tile)
         pl.store(out, out_tile, [0, 0])
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_atanh_fp32_with_tile_operands():
     torch.npu.set_device(ST_DEVICE)
     source = torch.linspace(-0.95, 0.95, ELEMENTS).reshape(1, ELEMENTS)

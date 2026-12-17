@@ -35,12 +35,12 @@ def _parse_named_kernel(name):
     None, "custom_silu", "original_kernel", "out", "blockDim", "stream", "launchDim",
     "gridX", "threadBlockX", "pyptoProfOn",
 ])
-@pytest.mark.parametrize("mode", ["simd", "simt", "sk"])
-def test_name_is_shared_by_ir_launch_sk_and_profiling(name, mode, monkeypatch, tmp_path):
+@pytest.mark.parametrize("mode,arch", [("simd", "3510"), ("simt", "3510"), ("simt", "9201"), ("sk", "3510")])
+def test_name_is_shared_by_ir_launch_sk_and_profiling(name, mode, arch, monkeypatch, tmp_path):
     expected = name or "original_kernel"
     sk_cap = pl.SkCap.CAP_4_DISABLE_DCCI_ALL if mode == "sk" else None
     if mode == "simt":
-        @pl.jit(arch="3510", name=name, mode="simt", max_threads=32, compile_timeout=30)
+        @pl.jit(arch=arch, name=name, mode="simt", max_threads=32, compile_timeout=30)
         def original_kernel(out: pl.Tensor[[32], pl.DT_FP32]):
             out[pl.simt.thread_idx().x] = 1.0
     else:
@@ -131,12 +131,13 @@ def test_custom_name_cannot_shadow_host_launcher():
 
 
 @pytest.mark.parametrize("name", ["helper", "named_kernel"])
-def test_kernel_name_conflicting_with_vf_is_reported(name):
+@pytest.mark.parametrize("arch", ["3510", "9201"])
+def test_kernel_name_conflicting_with_vf_is_reported(name, arch):
     @pl.vector_function(mode="simt")
     def helper(value: pl.DT_INT32) -> pl.DT_INT32:
         return value
 
-    @pl.jit(arch="3510", mode="simt", max_threads=32, name=name)
+    @pl.jit(arch=arch, mode="simt", max_threads=32, name=name)
     def original_kernel(out: pl.Tensor[[32], pl.DT_INT32], value: pl.DT_INT32):
         out[0] = helper(value)
 
@@ -186,10 +187,10 @@ def test_direct_kernel_definition_validates_the_effective_name(name, explicit):
         definition.parse_target_program(ir.SectionKind.Vector)
 
 
-@pytest.mark.parametrize("simt", [False, True])
-def test_generated_impl_calls_are_not_shadowed_by_parameters(simt, tmp_path):
+@pytest.mark.parametrize("simt,arch", [(False, NpuArch.DAV_3510), (True, NpuArch.DAV_3510), (True, NpuArch.DAV_9201)])
+def test_generated_impl_calls_are_not_shadowed_by_parameters(simt, arch, tmp_path):
     target = get_jit_compile_config().resolve_kernel_target(
-        NpuArch.DAV_3510, has_cube=False, has_vector=True,
+        arch, has_cube=False, has_vector=True,
     )
     params = [("float", f"custom_kernel{suffix}", True) for suffix in ("_impl", "_impl_cube", "_impl_vector")]
     args = ", ".join(name for _, name, _ in params)
@@ -219,8 +220,9 @@ def test_main_is_allowed_for_ir_parsing():
     assert jit._get_kernel_ir_function(program).name == "main"
 
 
-def test_lambda_can_be_decorated_but_has_no_named_kernel_definition():
-    kernel = pl.jit(mode="simt", max_threads=32, arch="3510")(lambda: None)
-    assert kernel._arch == NpuArch.DAV_3510
+@pytest.mark.parametrize("arch", [NpuArch.DAV_3510, NpuArch.DAV_9201])
+def test_lambda_can_be_decorated_but_has_no_named_kernel_definition(arch):
+    kernel = pl.jit(mode="simt", max_threads=32, arch=arch)(lambda: None)
+    assert kernel.arch == arch
     with pytest.raises(NameNotFound, match="Could not find function definition for <lambda>"):
         kernel.to_kernel_def()

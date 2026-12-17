@@ -23,6 +23,7 @@ import pypto_pro
 import pypto_pro.language as pl
 from pypto_pro.runtime.jit import KERNEL_HEADER_SINGLE, _codegen, _parse_ir
 from pypto_pro.runtime.platform import NpuArch
+import pytest
 
 
 @pl.vector_function(mode="simt", max_threads=128)
@@ -104,9 +105,10 @@ def test_block_meta_header_carries_both_implementations():
     assert "return get_subblockid();" in non_sk_branch
 
 
-def test_simt_kernel_with_sk_cap_compiles(tmp_path):
+@pytest.mark.parametrize("arch", [NpuArch.DAV_3510, NpuArch.DAV_9201])
+def test_simt_kernel_with_sk_cap_compiles(tmp_path, arch):
     """Adapted SIMT VF may carry sk_cap; the outer SIMD entry supplies block values."""
-    prepared = _parse_ir(_simt_sk_kernel, arch=NpuArch.DAV_3510, build_dir=str(tmp_path))
+    prepared = _parse_ir(_simt_sk_kernel, arch=arch, build_dir=str(tmp_path))
     result = _codegen(prepared)
     assert result is not None
     assert "gridDim" not in result.content
@@ -114,8 +116,9 @@ def test_simt_kernel_with_sk_cap_compiles(tmp_path):
     assert "__pypto_block_idx_value()" in result.content
 
 
-def test_simt_kernel_without_sk_cap_compiles(tmp_path):
-    prepared = _parse_ir(_simt_no_sk_kernel, arch=NpuArch.DAV_3510, build_dir=str(tmp_path))
+@pytest.mark.parametrize("arch", [NpuArch.DAV_3510, NpuArch.DAV_9201])
+def test_simt_kernel_without_sk_cap_compiles(tmp_path, arch):
+    prepared = _parse_ir(_simt_no_sk_kernel, arch=arch, build_dir=str(tmp_path))
     result = _codegen(prepared)
     assert result is not None
 

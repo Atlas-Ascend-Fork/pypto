@@ -80,7 +80,7 @@ def simt_popcount(
         pl.store(count64, count64_tile, [0, 0])
 
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_popcount_uint32_uint64():
     torch.npu.set_device(ST_DEVICE)
     sources = []

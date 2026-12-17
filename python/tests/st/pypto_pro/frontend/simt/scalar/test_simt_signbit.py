@@ -8,7 +8,7 @@
 # See LICENSE in the root of the software repository for the full text of the License.
 # -----------------------------------------------------------------------------------------------------------
 
-"""3510 system tests for the SIMT signbit interface with Tile operands."""
+"""System tests for the SIMT signbit interface with Tile operands."""
 
 import os
 
@@ -47,7 +47,7 @@ def simt_signbit_tile(src: pl.Tensor[[1, ELEMENTS], pl.DT_FP32], out: pl.Tensor[
         signbit_tile[ELEMENTS](src_tile, out_tile)
         pl.store(out, out_tile, [0, 0])
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_signbit_fp32_with_tile_operands():
     torch.npu.set_device(ST_DEVICE)
     base = torch.tensor(

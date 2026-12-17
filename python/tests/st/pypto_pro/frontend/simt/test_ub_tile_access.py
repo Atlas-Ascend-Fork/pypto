@@ -8,7 +8,7 @@
 # See LICENSE in the root of the software repository for the full text of the License.
 # -----------------------------------------------------------------------------------------------------------
 
-"""3510 end-to-end tests for SIMT UB Tile access, runtime Valid Shape, and dynamic UB inference."""
+"""End-to-end tests for SIMT UB Tile access, runtime Valid Shape, and dynamic UB inference."""
 
 import os
 from pathlib import Path
@@ -79,7 +79,7 @@ def simt_ub_tile_access(
         ub_tile_add[THREADS](dst, src, delta)
         pl.store(out, dst, [0, 0])
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 @pytest.mark.parametrize(("valid_rows", "valid_cols"), [(1, 1), (VALID_ROWS, VALID_COLS)])
 def test_ub_tile_access(valid_rows, valid_cols):
     torch.npu.set_device(ST_DEVICE)
@@ -126,7 +126,7 @@ def mixed_simd_high_water_not_passed_to_simt(
         pl.store(simd_out, scratch, [0, 0])
         copy_from_gm[MIXED_THREADS](src, simt_out)
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_mixed_kernel_infers_simd_tile_high_water_not_passed_to_simt():
     torch.npu.set_device(ST_DEVICE)
 
@@ -143,20 +143,30 @@ def test_mixed_kernel_infers_simd_tile_high_water_not_passed_to_simt():
 
 # -----------------------------------------------------------------------------------------------------------
 
-@pl.jit(auto_mutex=True)
-def mixed_large_tile(
-    src: pl.Tensor[[1, MIXED_ELEMENTS], pl.DT_FP32],
-    out: pl.Tensor[[1, MIXED_ELEMENTS], pl.DT_FP32],
-):
-    # Declare 240 KiB to exercise UB inference without accessing the high region.
-    tile_type = pl.TileType(shape=[240, 256], dtype=pl.DT_FP32, target_memory=pl.MemorySpace.Vec)
-    _large_tile = pl.make_tile(tile_type, addr=0)
-    with pl.section_vector():
-        copy_from_gm[MIXED_THREADS](src, out)
+def make_mixed_large_tile(rows):
+    @pl.jit(auto_mutex=True)
+    def mixed_large_tile(
+        src: pl.Tensor[[1, MIXED_ELEMENTS], pl.DT_FP32],
+        out: pl.Tensor[[1, MIXED_ELEMENTS], pl.DT_FP32],
+    ):
+        # Declare the tile to exercise UB inference without accessing the high region.
+        tile_type = pl.TileType(shape=[rows, 256], dtype=pl.DT_FP32, target_memory=pl.MemorySpace.Vec)
+        _large_tile = pl.make_tile(tile_type, addr=0)
+        with pl.section_vector():
+            copy_from_gm[MIXED_THREADS](src, out)
 
-@pytest.mark.soc("950")
+    return mixed_large_tile
+
+@pytest.mark.soc("950", "960")
 def test_mixed_kernel_caps_dynamic_ub_for_large_tile():
+    from pypto_pro.runtime.platform import NpuArch, get_platform_info
+
     torch.npu.set_device(ST_DEVICE)
+    rows, expected_ub_kib = {
+        NpuArch.DAV_3510: (240, 208),
+        NpuArch.DAV_9201: (345, 336),
+    }[get_platform_info().arch]
+    mixed_large_tile = make_mixed_large_tile(rows)
 
     expected = torch.arange(MIXED_ELEMENTS, dtype=torch.float32).reshape(1, MIXED_ELEMENTS)
     src = expected.to(ST_DEVICE)
@@ -168,4 +178,4 @@ def test_mixed_kernel_caps_dynamic_ub_for_large_tile():
     torch.testing.assert_close(out.cpu(), expected, rtol=0, atol=0)
     compiled = mixed_large_tile._ensure_compiled((src, out))
     caller = (Path(compiled.build_dir) / "call_kernel.cpp").read_text(encoding="utf-8")
-    assert f"<<<blockDim, {208 * 1024}, stream>>>" in caller
+    assert f"<<<blockDim, {expected_ub_kib * 1024}, stream>>>" in caller

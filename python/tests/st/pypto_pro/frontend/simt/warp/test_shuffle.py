@@ -8,7 +8,7 @@
 # See LICENSE in the root of the software repository for the full text of the License.
 # -----------------------------------------------------------------------------------------------------------
 
-"""3510 end-to-end tests for the SIMT Warp Shuffle interfaces."""
+"""End-to-end tests for the SIMT Warp Shuffle interfaces."""
 
 import os
 
@@ -35,7 +35,7 @@ def write_warp_shfl(
     subgroup_width = pl.simt.cast(warp_width // 2, pl.DT_INT32)
     output[0, tid] = pl.simt.warp_shfl(values[0, tid], SOURCE_LANE, subgroup_width)
 
-@pl.jit(arch="3510", auto_mutex=True)
+@pl.jit(auto_mutex=True)
 def simt_warp_shfl(
     values: pl.Tensor[[1, WARP_SIZE], pl.DT_FP32],
     output: pl.Tensor[[1, WARP_SIZE], pl.DT_FP32],
@@ -59,7 +59,7 @@ def simt_warp_shfl(
         write_warp_shfl[WARP_SIZE](values_tile, output_tile)
         pl.store(output, output_tile, [0, 0])
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_warp_shfl_logical_subgroups():
     torch.npu.set_device(ST_DEVICE)
     values = torch.arange(WARP_SIZE, dtype=torch.float32).reshape(1, WARP_SIZE)
@@ -82,7 +82,7 @@ def write_warp_shfl_down(
     subgroup_width = pl.simt.cast(warp_width // 2, pl.DT_INT32)
     output[0, tid] = pl.simt.warp_shfl_down(values[0, tid], DELTA, subgroup_width)
 
-@pl.jit(arch="3510", auto_mutex=True)
+@pl.jit(auto_mutex=True)
 def simt_warp_shfl_down(
     values: pl.Tensor[[1, WARP_SIZE], pl.DT_FP32],
     output: pl.Tensor[[1, WARP_SIZE], pl.DT_FP32],
@@ -106,7 +106,7 @@ def simt_warp_shfl_down(
         write_warp_shfl_down[WARP_SIZE](values_tile, output_tile)
         pl.store(output, output_tile, [0, 0])
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_warp_shfl_down_logical_subgroup_boundary():
     torch.npu.set_device(ST_DEVICE)
     values = torch.arange(WARP_SIZE, dtype=torch.float32).reshape(1, WARP_SIZE)
@@ -138,7 +138,7 @@ def write_warp_shfl_up(
     subgroup_width = pl.simt.cast(warp_width // 2, pl.DT_INT32)
     output[0, tid] = pl.simt.warp_shfl_up(values[0, tid], DELTA, subgroup_width)
 
-@pl.jit(arch="3510", auto_mutex=True)
+@pl.jit(auto_mutex=True)
 def simt_warp_shfl_up(
     values: pl.Tensor[[1, WARP_SIZE], pl.DT_FP32],
     output: pl.Tensor[[1, WARP_SIZE], pl.DT_FP32],
@@ -162,7 +162,7 @@ def simt_warp_shfl_up(
         write_warp_shfl_up[WARP_SIZE](values_tile, output_tile)
         pl.store(output, output_tile, [0, 0])
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_warp_shfl_up_logical_subgroup_boundary():
     torch.npu.set_device(ST_DEVICE)
     values = torch.arange(WARP_SIZE, dtype=torch.float32).reshape(1, WARP_SIZE)
@@ -186,7 +186,7 @@ def write_warp_shfl_xor(
     subgroup_width = pl.simt.cast(warp_width // 2, pl.DT_INT32)
     output[0, tid] = pl.simt.warp_shfl_xor(values[0, tid], LANE_MASK, subgroup_width)
 
-@pl.jit(arch="3510", auto_mutex=True)
+@pl.jit(auto_mutex=True)
 def simt_warp_shfl_xor(
     values: pl.Tensor[[1, WARP_SIZE], pl.DT_FP32],
     output: pl.Tensor[[1, WARP_SIZE], pl.DT_FP32],
@@ -210,7 +210,7 @@ def simt_warp_shfl_xor(
         write_warp_shfl_xor[WARP_SIZE](values_tile, output_tile)
         pl.store(output, output_tile, [0, 0])
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_warp_shfl_xor_logical_subgroups():
     torch.npu.set_device(ST_DEVICE)
     values = torch.arange(WARP_SIZE, dtype=torch.float32).reshape(1, WARP_SIZE)
@@ -232,7 +232,7 @@ def write_warp_shfl_bf16(
     src_lane = pl.simt.cast((pl.simt.lane_id() + SOURCE_LANE) % SUBGROUP_WIDTH, pl.DT_INT32)
     output[0, tid] = pl.simt.warp_shfl(values[0, tid], src_lane, SUBGROUP_WIDTH)
 
-@pl.jit(arch="3510", auto_mutex=True)
+@pl.jit(auto_mutex=True)
 def simt_warp_shfl_bf16(
     values: pl.Tensor[[1, WARP_SIZE], pl.DT_BF16],
     output: pl.Tensor[[1, WARP_SIZE], pl.DT_BF16],
@@ -256,7 +256,7 @@ def simt_warp_shfl_bf16(
         write_warp_shfl_bf16[WARP_SIZE](values_tile, output_tile)
         pl.store(output, output_tile, [0, 0])
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_warp_shfl_bf16_runtime_src_lane():
     torch.npu.set_device(ST_DEVICE)
     lane = torch.arange(WARP_SIZE, dtype=torch.int64)
@@ -278,7 +278,7 @@ def write_warp_shfl_xor_fp16(
     tid = pl.simt.linear_thread_idx()
     output[0, tid] = pl.simt.warp_shfl_xor(values[0, tid], LANE_MASK, SUBGROUP_WIDTH)
 
-@pl.jit(arch="3510", auto_mutex=True)
+@pl.jit(auto_mutex=True)
 def simt_warp_shfl_xor_fp16(
     values: pl.Tensor[[1, WARP_SIZE], pl.DT_FP16],
     output: pl.Tensor[[1, WARP_SIZE], pl.DT_FP16],
@@ -302,7 +302,7 @@ def simt_warp_shfl_xor_fp16(
         write_warp_shfl_xor_fp16[WARP_SIZE](values_tile, output_tile)
         pl.store(output, output_tile, [0, 0])
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_warp_shfl_xor_fp16():
     torch.npu.set_device(ST_DEVICE)
     lane = torch.arange(WARP_SIZE, dtype=torch.int64)
@@ -323,7 +323,7 @@ def write_warp_shfl_down_int64(
     tid = pl.simt.linear_thread_idx()
     output[0, tid] = pl.simt.warp_shfl_down(values[0, tid], DELTA)
 
-@pl.jit(arch="3510", auto_mutex=True)
+@pl.jit(auto_mutex=True)
 def simt_warp_shfl_down_int64(
     values: pl.Tensor[[1, TWO_WARPS], pl.DT_INT64],
     output: pl.Tensor[[1, TWO_WARPS], pl.DT_INT64],
@@ -355,7 +355,7 @@ def write_warp_shfl_down_uint64(
     tid = pl.simt.linear_thread_idx()
     output[0, tid] = pl.simt.warp_shfl_down(values[0, tid], DELTA)
 
-@pl.jit(arch="3510", auto_mutex=True)
+@pl.jit(auto_mutex=True)
 def simt_warp_shfl_down_uint64(
     values: pl.Tensor[[1, TWO_WARPS], pl.DT_UINT64],
     output: pl.Tensor[[1, TWO_WARPS], pl.DT_UINT64],
@@ -379,7 +379,7 @@ def simt_warp_shfl_down_uint64(
         write_warp_shfl_down_uint64[TWO_WARPS](values_tile, output_tile)
         pl.store(output, output_tile, [0, 0])
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 @pytest.mark.parametrize(
     "kernel, dtype",
     [(simt_warp_shfl_down_int64, torch.int64), (simt_warp_shfl_down_uint64, torch.uint64)],

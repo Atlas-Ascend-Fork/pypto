@@ -8,7 +8,7 @@
 # See LICENSE in the root of the software repository for the full text of the License.
 # -----------------------------------------------------------------------------------------------------------
 
-"""3510 system tests for SIMT scalar integer arithmetic interfaces."""
+"""System tests for SIMT scalar integer arithmetic interfaces."""
 
 import os
 
@@ -98,7 +98,7 @@ def simt_hadd_tile(
         pl.store(out_u32, out_u32_tile, [0, 0])
 
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_hadd_all_supported_dtypes_with_tile_operands():
     torch.npu.set_device(ST_DEVICE)
     signed_lhs = [-(1 << 31), (1 << 31) - 1, -(1 << 31), -1, 0, 1, -3, 200] * 8
@@ -197,7 +197,7 @@ def simt_rhadd_tile(
         pl.store(out_u32, out_u32_tile, [0, 0])
 
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_rhadd_all_supported_dtypes_with_tile_operands():
     torch.npu.set_device(ST_DEVICE)
     signed_lhs = [-(1 << 31), (1 << 31) - 1, -(1 << 31), -1, 0, 1, -3, 200] * 8
@@ -306,7 +306,7 @@ def simt_sad_tile(
         pl.store(out_u32, out_u32_tile, [0, 0])
 
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_sad_all_supported_dtypes_with_tile_operands():
     torch.npu.set_device(ST_DEVICE)
     signed_lhs = torch.tensor([-(1 << 31), (1 << 31) - 1, -1, 0, 1, 50, 100, 200] * 8, dtype=torch.int32)

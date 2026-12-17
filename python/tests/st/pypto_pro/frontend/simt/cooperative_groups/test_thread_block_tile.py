@@ -15,7 +15,7 @@ from pypto_pro.runtime.tilingkey import TilingKeyField
 import pytest
 import torch
 
-pytestmark = pytest.mark.soc("950")
+pytestmark = pytest.mark.soc("950", "960")
 ST_DEVICE = f"npu:{int(os.environ.get('TILE_FWK_DEVICE_ID', 0))}"
 THREADS = 64
 DTYPES = [
@@ -96,13 +96,13 @@ def _thread_block_tile_runtime_shuffle_kernel(
     out[2, tid] = tile.shfl_down(tid, offset)
 
 
-@pl.jit(arch="3510", tiling_key=ThreadBlockTileKey)
+@pl.jit(tiling_key=ThreadBlockTileKey)
 def _thread_block_tile_kernel(pred: pl.Tensor[[1, THREADS], pl.DT_INT32], out: pl.Tensor[[7, THREADS], pl.DT_UINT32]):
     with pl.section_vector():
         _thread_block_tile_entry[THREADS](pred, out, TileWidth)  # noqa: F821
 
 
-@pl.jit(arch="3510", tiling_key=ThreadBlockTileKey, datatype={"src": "io_dtype", "out": "io_dtype"})
+@pl.jit(tiling_key=ThreadBlockTileKey, datatype={"src": "io_dtype", "out": "io_dtype"})
 def _thread_block_tile_shuffle_kernel(src: pl.Ptr[pl.DT_UINT8], out: pl.Ptr[pl.DT_UINT8]):
     src_tensor = pl.make_tensor(src, [1, THREADS], [THREADS, 1], dtype=io_dtype)  # noqa: F821
     out_tensor = pl.make_tensor(out, [4, THREADS], [THREADS, 1], dtype=io_dtype)  # noqa: F821

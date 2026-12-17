@@ -88,8 +88,8 @@ def compile_body():
         pl.system.bar_all()
 
 
-def _generate(kernel, tmp_path, *, debug_line_info=True):
-    prepared = jit._parse_ir(kernel, NpuArch.DAV_3510, build_dir=str(tmp_path))
+def _generate(kernel, tmp_path, *, debug_line_info=True, arch=NpuArch.DAV_3510):
+    prepared = jit._parse_ir(kernel, arch, build_dir=str(tmp_path))
     return jit._codegen(prepared, debug_line_info=debug_line_info)
 
 
@@ -400,3 +400,15 @@ def test_pmu_reemission_preserves_source_location(tmp_path, monkeypatch, caplog)
     line = first_line + next(i for i, text in enumerate(lines) if "pl.mark_stamp" in text)
     assert f"note: DSL source: {__file__}:{line} " in caplog.text
     assert re.search(r"kernel\.cpp:\d+:\d+: error:", caplog.text)
+
+
+def test_a6_simt_debug_source_compiles(tmp_path, assert_golden):
+    arch = NpuArch.DAV_9201
+    generated = _generate(simt_kernel, tmp_path, arch=arch)
+    assert_golden(_normalize_paths(generated.content, tmp_path), "cce", case="test_codegen_locations[simt]")
+    if shutil.which("bisheng") is None:
+        pytest.skip("bisheng is required for compiler integration")
+    target = jit.get_jit_compile_config().resolve_kernel_target(arch, has_cube=False, has_vector=True)
+    library = jit._build_jit_so(generated, arch, False, 60, target=target)
+    assert library is not None
+    assert Path(library).is_file()
