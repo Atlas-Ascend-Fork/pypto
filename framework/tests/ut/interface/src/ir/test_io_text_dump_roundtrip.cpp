@@ -16,6 +16,7 @@
 #include "create_ir/create_ir.h"
 
 #include <any>
+#include <cmath>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -31,11 +32,13 @@
 #include "core/dtype.h"
 #include "core/ir_error.h"
 #include "tilefwk/tile_shape.h"
+#include "tilefwk/element.h"
 #include "ir/expr.h"
 #include "ir/function.h"
 #include "ir/memref.h"
 #include "ir/program.h"
 #include "ir/scalar_expr.h"
+#include "ir/scalar_expr_ops.h"
 #include "ir/span.h"
 #include "ir/stmt.h"
 #include "ir/transforms/io_text.h"
@@ -1294,6 +1297,345 @@ TEST_F(IoTextDumpRoundTripTest, InplaceConfigRoundTrip)
     ASSERT_EQ(inplaceIt->second.type(), typeid(npu::tile_fwk::OpAttrInplaceDict));
     ASSERT_EQ(std::any_cast<npu::tile_fwk::OpAttrInplaceDict>(inplaceIt->second).size(), 1u);
     EXPECT_EQ(std::any_cast<npu::tile_fwk::OpAttrInplaceDict>(inplaceIt->second).at(0), 0);
+}
+
+namespace {
+
+void ExpectExprTextRoundTrip(const ExprPtr& original)
+{
+    const std::string text = TextDump(original);
+    SCOPED_TRACE(text);
+    std::string error;
+    auto loaded = TextLoadExpr(text, error);
+    ASSERT_TRUE(error.empty()) << error;
+    ASSERT_NE(loaded, nullptr);
+    EXPECT_EQ(TextDump(loaded), text);
+}
+
+void ExpectTypeTextRoundTrip(const TypePtr& original)
+{
+    const std::string text = TextDumpType(original);
+    SCOPED_TRACE(text);
+    std::string error;
+    auto loaded = TextLoadType(text, error);
+    ASSERT_TRUE(error.empty()) << error;
+    ASSERT_NE(loaded, nullptr);
+    EXPECT_EQ(TextDumpType(loaded), text);
+}
+
+void ExpectStmtTextRoundTrip(const StmtPtr& original)
+{
+    const std::string text = TextDump(original);
+    SCOPED_TRACE(text);
+    std::string error;
+    auto loaded = TextLoadStmt(text, error);
+    ASSERT_TRUE(error.empty()) << error;
+    ASSERT_NE(loaded, nullptr);
+    EXPECT_EQ(TextDump(loaded), text);
+}
+
+void ExpectProgramTextRoundTrip(const ProgramPtr& original)
+{
+    const std::string text = TextDump(original);
+    SCOPED_TRACE(text);
+    std::string error;
+    auto loaded = TextLoadProgram(text, error);
+    ASSERT_TRUE(error.empty()) << error;
+    ASSERT_NE(loaded, nullptr);
+    EXPECT_EQ(TextDump(loaded), text);
+}
+
+} // namespace
+
+TEST_F(IoTextDumpRoundTripTest, TypeGrammarCoverageRoundTrip)
+{
+    const std::vector<DataType> dtypes{
+        DataType::BOOL,      DataType::INT4,    DataType::INT8,    DataType::INT16,     DataType::INT32,
+        DataType::INT64,     DataType::UINT4,   DataType::UINT8,   DataType::UINT16,    DataType::UINT32,
+        DataType::UINT64,    DataType::FP16,    DataType::FP32,    DataType::FP64,      DataType::BF16,
+        DataType::FP8E4M3FN, DataType::FP8E5M2, DataType::FP8E8M0, DataType::FP8E6M2,   DataType::FP4E2M1,
+        DataType::FP4E1M2,   DataType::HF4,     DataType::HF8,     DataType::HF4_SCALE,
+    };
+    for (auto dtype : dtypes) {
+        SCOPED_TRACE(dtype.ToString());
+        std::string error;
+        auto loaded = As<ScalarType>(TextLoadType(TextDumpType(std::make_shared<ScalarType>(dtype)), error));
+        ASSERT_TRUE(error.empty()) << error;
+        ASSERT_NE(loaded, nullptr);
+        EXPECT_EQ(loaded->dtype_, dtype);
+    }
+
+    const std::vector<MemorySpace> spaces{
+        MemorySpace::DDR,       MemorySpace::Vec,        MemorySpace::Mat,   MemorySpace::Left,
+        MemorySpace::Right,     MemorySpace::Scaling,    MemorySpace::Acc,   MemorySpace::Bias,
+        MemorySpace::ScaleLeft, MemorySpace::ScaleRight, MemorySpace::Local,
+    };
+    for (auto space : spaces) {
+        SCOPED_TRACE(MemorySpaceToString(space));
+        std::string error;
+        auto loaded = As<PtrType>(TextLoadType(TextDumpType(std::make_shared<PtrType>(DataType::FP16, space)), error));
+        ASSERT_TRUE(error.empty()) << error;
+        ASSERT_NE(loaded, nullptr);
+        EXPECT_EQ(loaded->memorySpace_, space);
+    }
+    ExpectTypeTextRoundTrip(std::make_shared<PtrType>(
+        std::make_shared<PtrType>(Scalar(DataType::INT32), MemorySpace::Local), MemorySpace::Vec));
+
+    const std::vector<SimtGroupKind> groupKinds{
+        SimtGroupKind::ThreadBlock,
+        SimtGroupKind::ThreadBlockTile,
+        SimtGroupKind::CoalescedGroup,
+        SimtGroupKind::GridGroup,
+    };
+    for (auto kind : groupKinds) {
+        std::string error;
+        auto loaded = As<SimtGroupType>(TextLoadType(TextDumpType(std::make_shared<SimtGroupType>(kind)), error));
+        ASSERT_TRUE(error.empty()) << error;
+        ASSERT_NE(loaded, nullptr);
+        EXPECT_EQ(loaded->kind_, kind);
+    }
+
+    ExpectTypeTextRoundTrip(std::make_shared<TupleType>(std::vector<TypePtr>{}));
+    ExpectTypeTextRoundTrip(
+        std::make_shared<ArrayType>(std::make_shared<ArrayType>(std::make_shared<ScalarType>(DataType::UINT16), 2), 4));
+    for (auto kind : {TokenKind::NORMAL, TokenKind::READ, TokenKind::WRITE}) {
+        std::string error;
+        auto loaded = As<TokenType>(TextLoadType(TextDumpType(GetTokenType(kind)), error));
+        ASSERT_TRUE(error.empty()) << error;
+        ASSERT_NE(loaded, nullptr);
+        EXPECT_EQ(loaded->kind_, kind);
+    }
+
+    const std::vector<ExprPtr> shape{std::make_shared<ConstInt>(4, DataType::INT64, Sp()),
+                                     std::make_shared<ConstInt>(8, DataType::INT64, Sp())};
+    const std::vector<Layout> layouts{
+        Layout::ND,
+        Layout::DN,
+        Layout::NZ,
+        Layout::ZN,
+        Layout::NN,
+        Layout::ZZ,
+        Layout::NC1HWC0,
+        Layout::NDC1HWC0,
+        Layout::FRACTAL_Z,
+        Layout::FRACTAL_Z_3D,
+        Layout::NCHW,
+        Layout::NCDHW,
+        Layout::HIF4_A_ZZ,
+        Layout::HIF4_B_NN,
+        Layout::HIF4_SCALE_ND,
+        Layout::HIF4_SCALE_DN,
+    };
+    for (auto layout : layouts) {
+        auto type = std::make_shared<TensorType>(shape, DataType::FP32, std::nullopt,
+                                                 TensorView(std::vector<ExprPtr>{}, layout));
+        std::string error;
+        auto loaded = As<TensorType>(TextLoadType(TextDumpType(type), error));
+        ASSERT_TRUE(error.empty()) << error;
+        ASSERT_NE(loaded, nullptr);
+        ASSERT_TRUE(loaded->tensor_view_.has_value());
+        EXPECT_EQ(loaded->tensor_view_->layout, layout);
+    }
+    auto base = std::make_shared<Var>("base", std::make_shared<PtrType>(DataType::FP32), Sp());
+    auto explicitTensor = std::make_shared<TensorType>(
+        shape, DataType::FP32, std::nullopt,
+        TensorView(std::vector<ExprPtr>{std::make_shared<ConstInt>(8, DataType::INT64, Sp()),
+                                        std::make_shared<ConstInt>(1, DataType::INT64, Sp())},
+                   Layout::NZ, base));
+    {
+        const std::string text = TextDumpType(explicitTensor);
+        SCOPED_TRACE(text);
+        std::string error;
+        auto loaded = As<TensorType>(TextLoadType(text, error));
+        ASSERT_TRUE(error.empty()) << error;
+        ASSERT_NE(loaded, nullptr);
+        EXPECT_EQ(TextDumpType(loaded), text);
+        ASSERT_TRUE(loaded->tensor_view_.has_value());
+        EXPECT_EQ(loaded->tensor_view_->layout, Layout::NZ);
+        EXPECT_EQ(loaded->tensor_view_->stride.size(), 2U);
+        ASSERT_TRUE(loaded->tensor_view_->ptr.has_value());
+        auto loadedBase = std::dynamic_pointer_cast<const Var>(loaded->tensor_view_->ptr.value());
+        ASSERT_NE(loadedBase, nullptr);
+        EXPECT_EQ(loadedBase->name_, "base");
+    }
+
+    TileView tileView(std::vector<ExprPtr>{std::make_shared<ConstInt>(4, DataType::INT64, Sp()),
+                                           std::make_shared<ConstInt>(8, DataType::INT64, Sp())});
+    ExpectTypeTextRoundTrip(
+        std::make_shared<TileType>(shape, DataType::FP16, std::nullopt, std::optional<TileView>(tileView)));
+    const std::vector<HardwareInfo> hardwareInfos{
+        HardwareInfo(),
+        HardwareInfo(TileLayout::none_box, TileLayout::none_box, 16, TilePad::zero, CompactMode::null),
+        HardwareInfo(TileLayout::row_major, TileLayout::col_major, 64, TilePad::max, CompactMode::row_plus_one),
+        HardwareInfo(TileLayout::col_major, TileLayout::row_major, 128, TilePad::min, CompactMode::normal),
+    };
+    for (const auto& hardware : hardwareInfos) {
+        ExpectTypeTextRoundTrip(
+            std::make_shared<TileType>(shape, DataType::FP16, std::nullopt, std::nullopt, hardware));
+    }
+    for (auto convLayout : {Layout::NDC1HWC0, Layout::FRACTAL_Z}) {
+        HardwareInfo hardware;
+        hardware.convLayout = static_cast<int>(convLayout);
+        auto type = std::make_shared<TileType>(shape, DataType::FP16, std::nullopt, std::nullopt, hardware);
+        std::string error;
+        auto loaded = As<TileType>(TextLoadType(TextDumpType(type), error));
+        ASSERT_TRUE(error.empty()) << error;
+        ASSERT_NE(loaded, nullptr);
+        ASSERT_TRUE(loaded->hardwareInfo_.has_value());
+        EXPECT_EQ(loaded->hardwareInfo_->convLayout, static_cast<int>(convLayout));
+    }
+    auto fullTile = TileType(shape, DataType::FP16, std::nullopt, std::optional<TileView>(tileView),
+                             std::optional<HardwareInfo>(hardwareInfos[2]));
+    ExpectTypeTextRoundTrip(std::make_shared<MutexTileType>(fullTile, 2));
+}
+
+TEST_F(IoTextDumpRoundTripTest, ExpressionValueGrammarRoundTrip)
+{
+    for (double value : {0.0, -0.0, 0.1, 1.0, -1.25, 1.25e-7, 1.2345678901234567, 1.2345678901234567e120,
+                         -2.2250738585072014e-308, std::numeric_limits<double>::denorm_min(),
+                         std::numeric_limits<double>::max(), std::numeric_limits<double>::lowest()}) {
+        SCOPED_TRACE(value);
+        auto original = std::make_shared<ConstFloat>(value, DataType::FP64, Sp());
+        ExpectExprTextRoundTrip(original);
+        std::string error;
+        auto loaded = std::dynamic_pointer_cast<const ConstFloat>(TextLoadExpr(TextDump(original), error));
+        ASSERT_TRUE(error.empty()) << error;
+        ASSERT_NE(loaded, nullptr);
+        EXPECT_EQ(loaded->value_, value);
+        EXPECT_EQ(std::signbit(loaded->value_), std::signbit(value));
+    }
+
+    auto originalCall = std::make_shared<Call>(
+        "coverage.op",
+        std::vector<ExprPtr>{
+            npu::tile_fwk::SymbolicScalar(1).AsExpr(),
+            std::make_shared<MakeTuple>(std::vector<ExprPtr>{std::make_shared<ConstBool>(true, Sp())}, Sp())},
+        std::vector<std::pair<std::string, std::any>>{
+            {"flag", true},
+            {"text", std::string("line\nquote\"slash\\")},
+            {"callee", std::string("helper")},
+            {"field", std::string("field_name")},
+            {"name", std::string("not a name")},
+            {"dtype", DataType::FP8E6M2},
+            {"memory", MemorySpace::ScaleLeft},
+            {"type", TypePtr(std::make_shared<ArrayType>(std::make_shared<ScalarType>(DataType::INT32), 2))},
+            {"ints", std::vector<int>{1, -2}},
+            {"fields", std::vector<std::string>{"first", "needs quotes"}},
+        },
+        GetUnknownType(), Sp());
+    ExpectExprTextRoundTrip(originalCall);
+
+    auto kwargsOnlyCall = std::make_shared<Call>("coverage.kwargs", std::vector<ExprPtr>{},
+                                                 std::vector<std::pair<std::string, std::any>>{
+                                                     {"field", std::string("field_name")},
+                                                     {"flag", true},
+                                                     {"name", std::string("not a name")},
+                                                     {"strings", std::vector<std::string>{"", "needs quotes"}},
+                                                 },
+                                                 GetUnknownType(), Sp());
+    ExpectExprTextRoundTrip(kwargsOnlyCall);
+
+    auto symbolic = npu::tile_fwk::SymbolicScalar("shape")
+                        .Add(npu::tile_fwk::SymbolicScalar(1))
+                        .Mul(npu::tile_fwk::SymbolicScalar(2));
+    ExpectExprTextRoundTrip(symbolic.AsExpr());
+    auto logical = npu::tile_fwk::SymbolicScalar("shape").And(npu::tile_fwk::SymbolicScalar("other"));
+    EXPECT_NE(TextDump(logical.AsExpr()).find("v0and(shape, other)"), std::string::npos);
+    ExpectExprTextRoundTrip(logical.AsExpr());
+}
+
+TEST_F(IoTextDumpRoundTripTest, AttributeValueGrammarRoundTrip)
+{
+    const std::vector<std::pair<std::string, std::any>> attrs{
+        {"i", 1},
+        {"u64", uint64_t{2}},
+        {"d", 1.25},
+        {"f", 2.5F},
+        {"ints", std::vector<int>{1, -2}},
+        {"doubles", std::vector<double>{0.0, -2.5, 65536.0}},
+        {"pairs", std::vector<std::pair<std::string, std::string>>{{"a", "b c"}, {"d e", "f"}}},
+    };
+    auto op = std::make_shared<TensorOpStmt>(std::vector<VarPtr>{}, std::vector<VarPtr>{}, "TENSOR_OP",
+                                             std::vector<ExprPtr>{}, std::vector<VarPtr>{}, attrs, Sp());
+    ExpectStmtTextRoundTrip(op);
+}
+
+TEST_F(IoTextDumpRoundTripTest, ProgramAndFunctionGrammarRoundTrip)
+{
+    const std::vector<FunctionType> types{
+        FunctionType::OPAQUE,       FunctionType::ORCHESTRATION,    FunctionType::IN_CORE,
+        FunctionType::HELPER,       FunctionType::SIMT_VF,          FunctionType::SIMT_CALLEE,
+        FunctionType::SIMT_KERNEL,  FunctionType::SIMD_VF,          FunctionType::SIMD_CALLEE,
+        FunctionType::SIMD_TILE_VF, FunctionType::SIMD_TILE_CALLEE, FunctionType::AICPU_KERNEL,
+    };
+    const auto emptyBody = std::make_shared<SeqStmts>(std::vector<StmtPtr>{}, Sp());
+    for (auto type : types) {
+        auto function = std::make_shared<Function>("kernel", std::vector<VarPtr>{}, std::vector<TypePtr>{}, emptyBody,
+                                                   Sp(), type);
+        std::string error;
+        auto loaded = TextLoadFunction(TextDump(function), error);
+        ASSERT_TRUE(error.empty()) << error;
+        ASSERT_NE(loaded, nullptr);
+        EXPECT_EQ(loaded->funcType_, type);
+    }
+
+    npu::tile_fwk::ConfigScopePtr scope;
+    {
+        npu::tile_fwk::ConfigManagerNg::JitScopeGuard guard(
+            "io_text_function_scope",
+            std::map<std::string, std::any>{{"vec_tile_shapes", std::vector<int64_t>{16, 32}}});
+        scope = npu::tile_fwk::ConfigManagerNg::CurrentScope();
+    }
+    auto scoped = std::make_shared<Function>("scoped", std::vector<VarPtr>{}, std::vector<TypePtr>{}, emptyBody, Sp(),
+                                             FunctionType::OPAQUE, false,
+                                             std::vector<std::pair<std::string, std::any>>{{"_config_scope", scope}});
+    EXPECT_NE(TextDump(scoped).find("#_scope_vec_tile([16, 32])"), std::string::npos);
+    {
+        const auto program = std::make_shared<Program>(std::vector<FunctionPtr>{scoped}, "coverage", Sp());
+        const std::string text = TextDump(program);
+        SCOPED_TRACE(text);
+        std::string error;
+        auto loaded = TextLoadProgram(text, error);
+        ASSERT_TRUE(error.empty()) << error;
+        ASSERT_NE(loaded, nullptr);
+        EXPECT_EQ(TextDump(loaded), text);
+        ASSERT_NE(loaded->GetFunction("scoped"), nullptr);
+        EXPECT_NE(loaded->GetFunction("scoped")->GetAttr<npu::tile_fwk::ConfigScopePtr>(
+                      "_config_scope", npu::tile_fwk::ConfigScopePtr{}),
+                  nullptr);
+    }
+
+    ExpectProgramTextRoundTrip(std::make_shared<Program>(std::vector<FunctionPtr>{}, "empty", Sp()));
+
+    auto box = std::make_shared<StructType>("Box",
+                                            std::vector<StructField>{StructField{"count", Scalar(DataType::INT64)}});
+    auto call = std::make_shared<Call>("make_box", std::vector<ExprPtr>{},
+                                       std::vector<std::pair<std::string, std::any>>{{"result_type", TypePtr(box)}},
+                                       GetUnknownType(), Sp());
+    auto factory = std::make_shared<Function>("factory", std::vector<VarPtr>{}, std::vector<TypePtr>{},
+                                              std::make_shared<AssignStmt>(std::vector<VarPtr>{}, call, Sp()), Sp(),
+                                              FunctionType::OPAQUE, false);
+    auto entry = std::make_shared<Function>(
+        "main", std::vector<VarPtr>{}, std::vector<TypePtr>{Scalar(DataType::INT64)},
+        std::make_shared<ReturnStmt>(std::vector<ExprPtr>{npu::tile_fwk::SymbolicScalar(1).AsExpr()}, Sp()), Sp(),
+        FunctionType::IN_CORE, true);
+    auto program = std::make_shared<Program>(std::vector<FunctionPtr>{factory, entry}, "coverage", Sp());
+    ExpectProgramTextRoundTrip(program);
+    {
+        std::string error;
+        auto loaded = TextLoadProgram(TextDump(program), error);
+        ASSERT_TRUE(error.empty()) << error;
+        ASSERT_NE(loaded, nullptr);
+        EXPECT_EQ(loaded->structTypes_.size(), 1U);
+        EXPECT_NE(loaded->structTypes_.find("Box"), loaded->structTypes_.end());
+        ASSERT_NE(loaded->GetFunction("main"), nullptr);
+        EXPECT_TRUE(loaded->GetFunction("main")->entry_);
+        ASSERT_NE(loaded->GetFunction("factory"), nullptr);
+        EXPECT_FALSE(loaded->GetFunction("factory")->entry_);
+    }
+
+    ExpectProgramTextRoundTrip(std::make_shared<Program>(
+        std::vector<FunctionPtr>{pypto::test::create_ir::CreateIoTextSyntaxCoverageFunction()}, "coverage", Sp()));
 }
 
 } // namespace ir

@@ -19,6 +19,7 @@
 #include <vector>
 
 #include "ir/expr.h"
+#include "ir/memref.h"
 #include "ir/scalar_expr.h"
 #include "ir/scalar_expr_ops.h"
 #include "ir/type.h"
@@ -505,6 +506,37 @@ ir::FunctionPtr CreateCoverageExprsFunction()
         Assign({z}, ir::MakeAdd(Call("foo", {x}, Scalar(ir::DataType::INT32)), Int(1))),
     });
     return Function("kernel", {x}, {}, body);
+}
+
+ir::FunctionPtr CreateIoTextSyntaxCoverageFunction()
+{
+    auto localPtr = Var("local_ptr", std::make_shared<const ir::PtrType>(ir::DataType::FP32, ir::MemorySpace::Local));
+    std::vector<ir::VarPtr> params{
+        Var("thread_block", std::make_shared<const ir::SimtGroupType>(ir::SimtGroupKind::ThreadBlock)),
+        Var("thread_block_tile", std::make_shared<const ir::SimtGroupType>(ir::SimtGroupKind::ThreadBlockTile)),
+        Var("coalesced_group", std::make_shared<const ir::SimtGroupType>(ir::SimtGroupKind::CoalescedGroup)),
+        Var("grid_group", std::make_shared<const ir::SimtGroupType>(ir::SimtGroupKind::GridGroup)),
+        localPtr,
+    };
+
+    auto memrefTarget = Var("memref_target",
+                            std::make_shared<const ir::PtrType>(ir::DataType::INT8, ir::MemorySpace::Vec));
+    std::vector<ir::StmtPtr> stmts{
+        Assign({memrefTarget},
+               std::make_shared<const ir::MemRef>(ir::MemorySpace::Vec, Int(0, ir::DataType::INT64), 128)),
+    };
+    const std::vector<std::pair<ir::SectionKind, std::string>> sections{
+        {ir::SectionKind::Vector, "vector_value"},
+        {ir::SectionKind::Cube, "cube_value"},
+        {ir::SectionKind::VF, "vf_value"},
+        {ir::SectionKind::Aicpu, "aicpu_value"},
+    };
+    for (const auto& [kind, name] : sections) {
+        auto value = Var(name, Scalar(ir::DataType::INT64));
+        stmts.push_back(std::make_shared<const ir::SectionStmt>(
+            kind, Seq({Assign({value}, Int(1, ir::DataType::INT64))}), ir::Span::Unknown()));
+    }
+    return Function("io_text_syntax_coverage", params, {}, Seq(std::move(stmts)));
 }
 
 ir::FunctionPtr CreateVoidReturnFunction()

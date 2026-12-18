@@ -1,0 +1,44 @@
+program #entry(stmt_syntax) {
+    function stmt_syntax incast() outcast() #entry(true) #type(Opaque) {
+        (1 add 2);
+        int32_t %x, int64_t %y = 1;
+        if true then {} else {}
+        int64_t %ra, int64_t %rb = if (1 lt 2) then {
+            yield 1, 2;
+        } else {
+            yield 2, 1;
+        }
+        for %j inrange 0, 4, 1 iter { } {}
+        int64_t %out_a, int64_t %out_b = for %pair inrange 0, 4, 1 iter { int64_t %acc_a = 0 #slot(0); int64_t %acc_b = 1 #tag(second); } #flag(true) #label(pair_loop) {
+            yield %acc_a, %acc_b;
+        }
+        while (0 lt 1) iter { } {}
+        int64_t %out_w_a, int64_t %out_w_b = while #flag(true) (0 lt 1) iter { int64_t %acc_w_a = 0; int64_t %acc_w_b = 1; } {
+            yield %acc_w_a, %acc_w_b;
+        }
+        section Vector {
+            continue 1;
+        }
+        section Cube {
+            continue 1;
+        }
+        section VF {
+            continue 1;
+        }
+        yield;
+        yield 1, 2;
+        return;
+        return 1, 2;
+        break;
+        break 1;
+        continue;
+        continue 1;
+        int64_t %r = SCALAR_OP();
+        int64_t %many, token<read> %tok_read = SCALAR_OP(1, 2);
+        TENSOR_OP() token();
+        int64_t %only_result = TENSOR_OP() token();
+        token<write> %tok_write = TENSOR_OP() token();
+        int64_t %x2, int64_t %x3, token<normal> %tok2 = TENSOR_OP(1, 2) token(%tok2, %tok_write);
+        int64_t %tensor_result = TENSOR_OP(1) token(%tok2) #flag(true) #level(2);
+    }
+}

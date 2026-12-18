@@ -1,0 +1,43 @@
+program #entry(expr_syntax) {
+    function expr_syntax incast() outcast() #entry(true) #type(Opaque) {
+        int64_t %e0 = (1 div 2);
+        int64_t %e1 = (1 mod 2);
+        double %e2 = (1.0 fdiv 2.0);
+        int64_t %e3 = (1 min 2);
+        int64_t %e4 = (1 max 2);
+        int64_t %e5 = (1 pow 2);
+        bool %e6 = (1 eq 2);
+        bool %e7 = (1 ne 2);
+        bool %e8 = (1 lt 2);
+        bool %e9 = (1 le 2);
+        bool %e10 = (1 gt 2);
+        bool %e11 = (1 ge 2);
+        bool %e12 = (true land false);
+        bool %e13 = (true lor false);
+        bool %e14 = (true lxor false);
+        int64_t %e15 = (1 and 2);
+        int64_t %e16 = (1 or 2);
+        int64_t %e17 = (1 xor 2);
+        int64_t %e18 = (1 shl 2);
+        int64_t %e19 = (1 shr 2);
+        int64_t %e20 = (abs -1);
+        bool %e21 = (not true);
+        int64_t %e22 = (inv 1);
+        int64_t %e23 = tuple(coverage.op());
+        int64_t %e24 = tuple();
+        int64_t %e25 = tuple(tuple(1, 2), (1 add 2));
+        int64_t %e26 = getitem(tuple(1, 2), 0);
+        int64_t %e27 = tuple("", "line\nquote\"slash\\", "a\0b\r\t");
+        int64_t %m0 = memref(DDR, 0, 0);
+        int64_t %m1 = memref(Vec, (1 add 2), 1099511627776);
+        int64_t %m2 = memref(Mat, 0, 128);
+        int64_t %m3 = memref(Left, 0, 128);
+        int64_t %m4 = memref(Right, 0, 128);
+        int64_t %m5 = memref(Scaling, 0, 128);
+        int64_t %m6 = memref(Acc, 0, 128);
+        int64_t %m7 = memref(Bias, 0, 128);
+        int64_t %m8 = memref(ScaleLeft, 0, 128);
+        int64_t %m9 = memref(ScaleRight, 0, 128);
+        int64_t %m10 = memref(Local, 0, 128);
+    }
+}

@@ -1,0 +1,5 @@
+program #entry(attr_syntax) {
+    function attr_syntax incast() outcast() #entry(true) #type(Opaque) {
+        TENSOR_OP() token() #bool_elem(v0elem(bool, 1)) #d(1.25) #double_elem(v0elem(double, 1.25)) #escaped_text("a\0b\r\t\\\"") #expr((1 add 2)) #f(2.5) #float_elem(v0elem(float, 1.5)) #i(1) #i64(-3) #int_elem(v0elem(int16_t, -7)) #nested([1, "x", [2, y]]) #pairs([[a, "b c"], ["d e", f]]) #sym_expr(v0sym(v0add(shape, 1))) #sym_imm(v0sym(5)) #sym_list([5, shape, v0add(shape, 1)]) #sym_sym(v0sym(shape)) #text("a b\nc") #u64(2) #uint_elem(v0elem(uint32_t, 9));
+    }
+}

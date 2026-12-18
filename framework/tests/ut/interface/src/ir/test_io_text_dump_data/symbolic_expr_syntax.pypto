@@ -1,0 +1,17 @@
+program #entry(symbolic_expr_syntax) {
+    function symbolic_expr_syntax incast() outcast() #entry(true) #type(Opaque) {
+        int64_t %s0 = v0pos(1);
+        int64_t %s1 = v0not(v0eq(1, 2));
+        int64_t %s2 = v0div(1, 2);
+        int64_t %s3 = v0mod(1, 2);
+        int64_t %s4 = v0eq(1, 2);
+        int64_t %s5 = v0ne(1, 2);
+        int64_t %s6 = v0le(1, 2);
+        int64_t %s7 = v0gt(1, 2);
+        int64_t %s8 = v0call(callee, 1, v0add(shape, 2));
+        int64_t %s9 = v0and(shape, other);
+        int64_t %s10 = v0or(shape, other);
+        int64_t %s11 = v0add(-1, 2);
+        int64_t %s12 = v0call();
+    }
+}

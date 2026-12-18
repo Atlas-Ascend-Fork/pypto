@@ -50,6 +50,7 @@ ir::FunctionPtr CreateCoverageReturnTypesFunction();
 ir::FunctionPtr CreateCoverageSimtVfLocalsFunction();
 ir::FunctionPtr CreateCoverageAttrsFunction();
 ir::FunctionPtr CreateCoverageExprsFunction();
+ir::FunctionPtr CreateIoTextSyntaxCoverageFunction();
 ir::FunctionPtr CreateVoidReturnFunction();
 ir::StmtPtr CreateStandaloneAssignStmt();
 ir::FunctionPtr CreateSimtVfFunction();
