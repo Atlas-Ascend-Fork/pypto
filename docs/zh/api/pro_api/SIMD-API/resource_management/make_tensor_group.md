@@ -30,6 +30,8 @@ pypto_pro.language.make_tensor_group(
     dtype: Optional[DType] = None,
     *,
     depth: int | None = None,
+    fwd_ids: list[int] | tuple[int, ...] | None = None,
+    bwd_ids: list[int] | tuple[int, ...] | None = None,
 ) -> TensorGroup
 ```
 
@@ -42,6 +44,8 @@ pypto_pro.language.make_tensor_group(
 | stride | 输入 | 每个Tensor的步长，可选，单位为元素。显式传入时，序列长度须与shape的维数相同。每一项可以是整型常量或运行时整型标量表达式，取值须为非负整数。省略时按shape生成连续行主序步长。 |
 | dtype | 输入 | Tensor元素类型，[DataType](../basic_data_structures/DataType.md)类型，可选。指定时按该类型解释地址，省略时沿用源元素类型。无论是否指定dtype，地址序列中各项的源元素类型须一致。 |
 | depth | 输入 | 组内Tensor数量，编译期正整数，仅支持关键字传参。单基址时必填；地址序列时默认为序列长度，显式指定时须与其相等。 |
+| fwd_ids | 输入 | 仅用于[自动CV并行流水](../../../../guide/programming_guide/pro/development/advanced_programming/auto_parallel_pipeline.md)，表示核间正向同步ID，整数序列（列表或元组），可选。未开启自动流水时忽略。 |
+| bwd_ids | 输入 | 仅用于[自动CV并行流水](../../../../guide/programming_guide/pro/development/advanced_programming/auto_parallel_pipeline.md)，表示核间反向同步ID，整数序列（列表或元组），可选。未开启自动流水时忽略。 |
 
 ## 约束说明
 
@@ -50,7 +54,7 @@ pypto_pro.language.make_tensor_group(
 - 对于亚字节数据类型，显式传入的stride最后一项必须为常量1。使用单个基址创建多个亚字节数据类型的Tensor时，相邻起始地址之间的元素间距须为偶数。
 - 组内Tensor只是地址视图。调用方必须保证shape、stride和dtype描述的所有访问均落在源对象的合法内存范围内，并满足dtype的地址对齐要求。
 - 使用`group[i]`访问Tensor时，i支持编译期整数或运行时整数表达式，例如`g[i]`、`g[(i + 1) % 2]`。下标须满足`0 <= i < depth`。
-- TensorGroup本身不插入同步。Cube与Vector通过GM交接数据时，调用方需显式同步。
+- 未开启自动流水或未配置任何核间同步ID时，Cube与Vector通过GM交接数据需由调用方显式同步。
 
 ## 返回值说明
 

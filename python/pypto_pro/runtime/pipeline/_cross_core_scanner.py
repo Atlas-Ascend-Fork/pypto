@@ -10,8 +10,8 @@
 """What the preload pipeline's auto-sync needs to know about buffers and the accesses to them.
 
 Both come from the probe parse (see _analyzer.probe_kernel_facts), not from the kernel's AST:
-which tile group declarations are cross-core (those carrying fwd_ids/bwd_ids), how many slots
-each rotates through and over which addresses; and, per op a stage emitted, which declaration every
+which tile and tensor groups carry fwd_ids/bwd_ids, how many slots each rotates through,
+the static addresses of on-chip slots and, per op a stage emitted, which declaration every
 operand reaches. What is left here is the verdict on each of those — the role (R/W/RW) an
 op's arguments carry and the pipe the op runs on, read off the tables below.
 
@@ -24,11 +24,11 @@ import ast
 from dataclasses import dataclass, field
 import functools
 import inspect
-from typing import TYPE_CHECKING
 
 from pypto.pypto_impl.backend import BackendCCE
 from pypto.pypto_impl.ir import MemorySpace, PipeType
 from pypto_pro.language import _api as _language_api
+from pypto_pro.language.parser._buffer_parser import TensorGroupFacts, TileGroupFacts
 
 from ..._errors import (
     InvalidArgument,
@@ -38,9 +38,6 @@ from ..._errors import (
     span_of,
 )
 from ._astutil import buffer_decl_location, loop_body_sites, stmt_header
-
-if TYPE_CHECKING:
-    from pypto_pro.language.parser._buffer_parser import TileGroupFacts
 
 # Highest usable cross-core event id: a hardware limit. Shared with _sync_graph, which
 # allocates from the same pool for address-reuse edges.
@@ -54,7 +51,7 @@ _CROSS_CORE_TILE_MEMORY = frozenset({MemorySpace.Vec, MemorySpace.Mat})
 class CrossCoreBuffer:
     """A cross-core NBuffer's configuration."""
 
-    facts: TileGroupFacts  # the declaration as the parse resolved it
+    facts: TileGroupFacts | TensorGroupFacts
     fwd_ids_node: ast.expr | None  # AST node for cross_core_forward_id value (e.g. a Name)
     bwd_ids_node: ast.expr | None  # AST node for cross_core_backward_id value
     # The ids themselves. Kept rather than only counted: the address-reuse allocator needs
@@ -93,9 +90,9 @@ class CrossCoreSyncContext:
     # loop is recorded on that loop's SyncPlan, and the ids inside may repeat between loops.
     reuse_ids: list = field(default_factory=list)
     # Per-buffer slot address ranges: name -> (memory, [(start, end), ...] per slot).
-    # Covers ALL buffers (cross-core + local) for address-overlap detection.
+    # Only on-chip groups have static addresses for overlap detection.
     addr_ranges: dict = field(default_factory=dict)
-    # buffer name -> static TileGroup depth. AUTO uses this before IDs are planned.
+    # All groups, including GM, have a static depth independent of the event IDs.
     slot_counts: dict = field(default_factory=dict)
     # buffer name -> the statement declaring it, so an error about the buffer can point
     # at where the user wrote it.
@@ -121,7 +118,7 @@ class AccessTables:
     # name -> MemorySpace for ALL buffers, cross-core or local. A move's pipe follows the
     # memory spaces of both its tiles, so the local side has to resolve too.
     all_buffer_memory: dict
-    # Every declared tile group's name, so a call-site argument can be recognised as a group.
+    # Names of local tile groups and all cross-core groups.
     group_names: set
     # Buffers whose address range overlaps another buffer's, recorded even when not
     # cross-core themselves: a write over shared memory still has to be ordered. NOT the
@@ -208,10 +205,11 @@ def buffer_slot_counts(buffer_facts: dict) -> dict:
 
 
 def buffer_addr_ranges(buffer_facts: dict) -> dict:
-    """Each buffer's per-slot address ranges: name -> (memory, [(start, end), ...])."""
+    """Static slot ranges only. GM pointers are runtime values and may be non-contiguous."""
     return {
         name: (decl.memory, [(start, start + decl.slot_size) for start in decl.addrs])
         for name, decl in buffer_facts.items()
+        if isinstance(decl, TileGroupFacts)
     }
 
 
@@ -222,9 +220,9 @@ def _ids_literal(ids: tuple) -> ast.expr:
     )
 
 
-def _validate_cross_core_memory(name: str, decl) -> None:
-    """L8: a cross-core tile group has to sit where the other core can reach it."""
-    if decl.memory in _CROSS_CORE_TILE_MEMORY:
+def _validate_cross_core_memory(name: str, decl: TileGroupFacts | TensorGroupFacts) -> None:
+    """TensorGroup always denotes GM. Only UB and L1 are shared tile spaces."""
+    if isinstance(decl, TensorGroupFacts) or decl.memory in _CROSS_CORE_TILE_MEMORY:
         return
     raise NotSupported(
         f"pipeline: cross-core buffer '{name}' lives in "
@@ -252,22 +250,24 @@ def _validate_event_id_range(name: str, label: str, ids: tuple, span) -> None:
 
 
 def validate_bound_buffer_decls(func_def: ast.FunctionDef, unbound_decls: list) -> None:
-    """Refuse a buffer declaration inside a loop that no kernel-body variable holds.
+    """Require a kernel-body name for each declaration the pipeline tracks.
 
     The pipeline identifies every buffer by the kernel-body variable bound to its
     declaration, so one declared inside a stage, inside a function a stage calls, or
-    handed straight to a call as an argument has nothing to be tracked by. Only a
-    declaration whose ``site`` is in a loop is the pipeline's to track; one made outside
-    every loop belongs to code the pipeline does not analyse.
+    handed straight to a call as an argument has nothing to be tracked by. Helpers
+    outside loops may own private tiles. A recorded TensorGroup explicitly requests
+    cross-core sync, so silently dropping its declaration would lose the handover.
     """
     in_loop = loop_body_sites(func_def)
     for decl in sorted(unbound_decls, key=lambda decl: decl.site or (0, 0)):
-        if decl.site not in in_loop:
+        is_gm = isinstance(decl, TensorGroupFacts)
+        if not is_gm and decl.site not in in_loop:
             continue
+        factory = "make_tensor_group" if is_gm else "make_tile_group"
         span, declared_at = buffer_decl_location(func_def, decl)
         made_by = f" at {declared_at}" if declared_at else ""
         raise InvalidOperation(
-            f"pipeline: a buffer declared with `pl.make_tile_group()`{made_by} is not bound to a variable in the "
+            f"pipeline: a buffer declared with `pl.{factory}()`{made_by} is not bound to a variable in the "
             f"kernel body, so the pipeline cannot track it. A buffer cannot be declared inside a "
             f"stage or a function a stage calls, nor passed to a call directly.\n"
             f"Declare it in the kernel body, or return it from a function called there, and "
@@ -407,14 +407,15 @@ def reject_buffer_access_outside_stages(info, op_accesses: dict, tables: AccessT
 #   "W"   - written  (producer of cross-core data)
 #   "R"   - read     (consumer of cross-core data)
 #   "RW"  - read and written (e.g. matmul_acc accumulator)
-#   None  - carries no read or write of buffer data
+#   None  - no handover (including scratch tiles private to the op)
 #
 # Keyword-only parameters are covered too, so an argument written as a keyword
 # takes the role at its own parameter's position. An entry's length equals the
-# number of parameters the op declares.
+# number of parameters the op declares. Extra positional arguments share the
+# role of the variadic parameter.
 #
 # A parameter whose role depends on a keyword takes a pair instead:
-#   (role, {keyword: role when the call passes that keyword})
+#   (role, {keyword: role when the call passes a non-None value})
 #
 # Only ops with their own page in the API docs are listed; a cross-core buffer
 # handed to any other op is refused (see _reject_untabled_op).
@@ -470,11 +471,11 @@ _BLOCK_OP_TILE_ROLES: dict[str, list] = {
     "setval": ["W", None, None],  # (container, offset, value)
     # ===== Data movement =====
     "init_output": ["W", None, None, None],  # (tensor, *, offset, size, value)
-    "load": ["W", "R", None, None],  # (dst_tile, src_tensor, offsets, *, order)
-    "load_tile": ["W", "R", None, None],  # (dst_tile, src_tensor, tile_offsets, *, order)
-    # (dst_tensor, src_tile, offsets, *, relu_pre_mode, scale, order, atomic, phase)
-    "store": ["W", "R", None, None, "R", None, None, None],
-    "store_tile": ["W", "R", None, None, "R", None, None, None],
+    "load": ["W", "R", None, None, None],  # (dst_tile, src_tensor, offsets, *, order, l2_cache_mode)
+    "load_tile": ["W", "R", None, None, None],  # (dst_tile, src_tensor, tile_offsets, *, order, l2_cache_mode)
+    # (dst_tensor, src_tile, offsets, *, relu_pre_mode, scale, order, atomic, phase, l2_cache_mode)
+    "store": ["W", "R", None, None, "R", None, None, None, None],
+    "store_tile": ["W", "R", None, None, "R", None, None, None, None],
     # (dst_tile, src_tile, offset, *, acc_to_vec_mode, relu_pre_mode, scale, phase)
     "move": ["W", "R", None, None, None, "R", None],
     # (dst_tile, src_tile, /, *, config, pos_m, pos_k) — L1 fmap window -> L0A matrix
@@ -495,28 +496,74 @@ _BLOCK_OP_TILE_ROLES: dict[str, list] = {
     "mul": ["W", "R", "R"],
     "div": ["W", "R", "R"],
     "and_": ["W", "R", "R"],
+    "shl": ["W", "R", "R"],
+    "shr": ["W", "R", "R"],
     "xor": ["W", "R", "R", None],  # (out, lhs, rhs, tmp)
-    # (out, lhs, rhs, *, dim); dim= reduces, which makes rhs a workspace tile
+    # A reduction uses rhs as scratch. An omitted dim or dim=None is elementwise.
     "maximum": ["W", "R", ("R", {"dim": None}), None],
+    "minimum": ["W", "R", ("R", {"dim": None}), None],
     # ===== Fused / composite =====
-    "add_relu": ["W", "RW", "R"],  # lhs holds the intermediate sum
+    # These operations overwrite lhs with the intermediate result.
+    "add_relu": ["W", "RW", "R"],
+    "sub_relu": ["W", "RW", "R"],
+    "add_relu_cast": ["W", "RW", "R", None, None],
+    "sub_relu_cast": ["W", "RW", "R", None, None],
+    "mul_cast": ["W", "RW", "R", None, None],
+    "fused_mul_add": ["RW", "R", "R"],  # out = lhs * out + rhs
+    "fused_mul_add_relu": ["RW", "R", "R"],
+    "mul_add_dst": ["RW", "R", "R"],  # out += lhs * rhs
     "axpy": ["RW", "R", None],  # out = alpha * src + out
+    "partadd": ["W", "R", "R"],
+    "partmax": ["W", "R", "R"],
+    "partmin": ["W", "R", "R"],
+    "partmul": ["W", "R", "R"],
     # ===== Unary =====
     "neg": ["W", "R"],
     "abs": ["W", "R"],
     "relu": ["W", "R"],
+    "log": ["W", "R"],
+    "sqrt": ["W", "R"],
+    "exp": ["W", "R"],
+    "recip": ["W", "R"],
+    "rsqrt": ["W", "R"],
     # ===== Type cast =====
-    "cast": ["W", "R", None],  # (out, src, *, mode)
+    "cast": ["W", "R", None, None],  # (out, src, *, mode, satmode)
     # ===== Select / compare =====
     "select": ["W", "R", "R", "R", None],  # (out, mask, lhs, rhs, tmp)
     "eq": ["W", "R", "R"],
+    "ne": ["W", "R", "R"],
+    "lt": ["W", "R", "R"],
+    "le": ["W", "R", "R"],
+    "gt": ["W", "R", "R"],
+    "ge": ["W", "R", "R"],
     # ===== Quantisation =====
     "quant": ["W", "R", "R", None, "R"],  # (out, src, scale, *, mode, offset)
     "dequant": ["W", "R", "R", "R"],  # (out, src, scale, offset)
     # ===== Reduce =====
     "sum": ["W", "R", None, None],  # (out, src, tmp, *, dim)
+    "argmax": ["W", "R", None],
+    "argmin": ["W", "R", None],
+    # ===== Expand =====
     "expands": ["W", None],  # (out, scalar)
+    "expand_max": ["W", "R", "R", None],
+    "expand_min": ["W", "R", "R", None],
+    "expand_mul": ["W", "R", "R", None],
+    "expand_sub": ["W", "R", "R", None],
+    "expand_div": ["W", "R", "R", None],
+    # ===== Gather / scatter =====
+    # Explicit cmp_mode (including 0) turns the fourth argument from scratch into a count output.
+    "gather": ["W", "R", "R", (None, {"cmp_mode": "W"}), None, None, None],
+    "gatherb": ["W", "R", "R"],
+    "gathermask": ["W", "R", None],
+    "scatter": ["W", "R", "R"],
+    # Conservatively include idx: a high-byte pass can still load it on the uint16 path.
+    "histogram": ["W", "R", "R", None],
+    # ===== Sort =====
+    "mrgsort": ["W", "R", None],
+    "mrgsort2": ["R", "R", "W", None, "R", None],  # (src0, src1, dst, tmp, *args, exhausted)
+    "sort32": ["W", "R", "R", None],
     # ===== Layout / element access =====
+    "fillpad": ["W", "R", None],  # UB copies src. L1 pads out in place.
     "fill_index": ["W", None],  # (out, start)
     "transpose": ["W", "R"],
 }
@@ -551,6 +598,7 @@ def op_accesses_buffer(op_name: str) -> bool:
 
 
 _UNCOVERED = object()
+_UNUSED = object()  # No data access in this mode, even for a tracked argument.
 
 
 @functools.lru_cache(maxsize=None)
@@ -565,12 +613,27 @@ def _declared_signature(op_name: str) -> inspect.Signature | None:
         return None
 
 
+@functools.lru_cache(maxsize=None)
+def _operand_parameter(op_name: str, position: int | None, keyword: str | None) -> tuple[int, str]:
+    """Map a written argument to its DSL parameter for both roles and pipe selection."""
+    sig = _declared_signature(op_name)
+    if sig is None:
+        # VF operands are recorded by position.
+        return (position, "") if position is not None else (-1, keyword or "")
+    for index, param in enumerate(sig.parameters.values()):
+        if keyword is not None:
+            if param.name == keyword:
+                return index, keyword
+        elif index == position or param.kind == inspect.Parameter.VAR_POSITIONAL:
+            return index, param.name
+    return -1, keyword or ""
+
+
 def _block_op_roles(op_name: str, passed: set) -> list | None:
     """The argument roles for this call, or None when the table does not cover the op.
 
     A parameter whose role depends on a keyword is tabled as ``(role, {keyword: role})``
-    and takes the role of a keyword the call passes. Which keywords those are is what the
-    table holds, so a new one needs an entry there and nothing here.
+    and takes the override when the keyword has a non-None value.
     """
     roles = _BLOCK_OP_TILE_ROLES.get(op_name)
     if roles is None:
@@ -691,10 +754,25 @@ def _facts_op(access, tables: AccessTables, out: list) -> None:
         shown = f"pl.{op_name}()"
         table = "_BLOCK_OP_TILE_ROLES"
         roles = _block_op_roles(op_name, set(access.keyword_names))
+        # Both operands must be in the same space. L1 preserves the valid data in
+        # out and pads it in place, without copying or reading src.
+        if op_name == "fillpad" and tables.all_buffer_memory[names[0]] == MemorySpace.Mat:
+            roles = ["RW", _UNUSED, None]
 
     if not tracked_names:
         _record_local_groups(access, roles, local_names, out)
         return
+
+    # A pointer or derived view can lose its connection to the GM slot. Reject
+    # unsupported uses at the first call instead of silently dropping the edge.
+    gm_buffers = [name for name in tracked_names if tables.all_buffer_memory[name] == MemorySpace.DDR]
+    if gm_buffers and access.op_name not in ("load", "load_tile", "store", "store_tile"):
+        raise NotSupported(
+            f"pipeline: `{shown}` uses cross-core GM buffer(s) {gm_buffers}. "
+            f"Pass the selected TensorGroup slot directly to pl.load, pl.load_tile, "
+            f"pl.store or pl.store_tile so the pipeline can track the transfer.",
+            span=access.span,
+        )
 
     if not in_vf:
         pipe = _pipe_from_operand_memory(
@@ -711,6 +789,11 @@ def _facts_op(access, tables: AccessTables, out: list) -> None:
         return
 
     if pipe is None:
+        if gm_buffers:
+            raise InvalidOperation(
+                f"pipeline: cannot determine the pipe of `{shown}` for GM buffer(s) {gm_buffers}.",
+                span=access.span,
+            )
         _record_local_groups(access, roles, local_names, out)
         return
 
@@ -768,19 +851,18 @@ def _facts_arg_roles(access, roles: list):
     from, and the parse records only its positional arguments, so its operands map straight
     to the table's positions.
     """
-    sig = _declared_signature(access.op_name)
-    params = tuple(sig.parameters) if sig is not None else ()
     for position, keyword, names in access.operands:
-        index = (params.index(keyword) if keyword in params else -1) if keyword is not None else position
+        index, param = _operand_parameter(access.op_name, position, keyword)
         role = roles[index] if 0 <= index < len(roles) else _UNCOVERED
-        param = keyword if keyword is not None else (params[index] if 0 <= index < len(params) else "")
-        yield param, names, role
+        if role is not _UNUSED:
+            yield param, names, role
 
 
 def _facts_arg_memory(access, position: int, all_buffer_memory: dict) -> MemorySpace | None:
-    """The MemorySpace of the operand written at ``position``, or None when it has no buffer."""
-    for recorded_position, _keyword, names in access.operands:
-        if recorded_position == position:
+    """The memory space of a DSL parameter, whether passed by position or by name."""
+    for recorded_position, keyword, names in access.operands:
+        index, _ = _operand_parameter(access.op_name, recorded_position, keyword)
+        if index == position:
             return all_buffer_memory.get(names[0]) if names else None
     return None
 
@@ -858,7 +940,7 @@ def get_store_pipe(src_memory: MemorySpace | None) -> PipeType:
 
 
 def get_expands_pipe(target_memory: MemorySpace) -> PipeType:
-    """Scalar broadcast uses MTE2 for Mat tiles and V for Vec tiles."""
+    """Broadcast and padding use MTE2 for Mat tiles and V for Vec tiles."""
     return PipeType.MTE2 if target_memory == MemorySpace.Mat else PipeType.V
 
 
@@ -904,8 +986,11 @@ def _pipe_from_operand_memory(op_name: str, shown: str, span, memory_at) -> str 
                 span=span,
             )
         return _pipe_name(get_store_pipe(src_mem))
-    if op_name in ("expands", "full"):
+    if op_name in ("expands", "full", "fillpad"):
         dst_mem = memory_at(0)
+        if op_name == "fillpad" and dst_mem is None:
+            # The builder checks that out and src use the same memory space.
+            dst_mem = memory_at(1)
         if dst_mem is None:
             raise InvalidOperation(
                 f"pipeline: cannot determine the pipe of `{shown}`, "

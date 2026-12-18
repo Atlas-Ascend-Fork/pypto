@@ -2355,6 +2355,8 @@ def make_tensor_group(
     dtype: Optional[DType] = None,
     *,
     depth: int | None = None,
+    fwd_ids: list[int] | tuple[int, ...] | None = None,
+    bwd_ids: list[int] | tuple[int, ...] | None = None,
 ) -> TensorGroup:
     """Declare rotating ND tensor views over existing GM storage.
 
@@ -2364,4 +2366,10 @@ def make_tensor_group(
     A sequence must contain only pointers or only ND tensors, all with the same
     element dtype before any dtype reinterpretation.
     Shape and stride describe each slot; omitted stride means contiguous row-major.
+
+    With automatic CV pipelining (including ``preload=0``), ``fwd_ids`` signal
+    that a slot is ready to read and ``bwd_ids`` signal that it is safe to
+    overwrite. Each direction is optional and takes one shared event ID or
+    one per slot. IDs must be compile-time integers in [0, 15] and do not
+    determine ``depth``. Without a pipeline, neither parameter inserts sync.
     """

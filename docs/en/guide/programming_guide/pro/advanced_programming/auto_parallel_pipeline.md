@@ -9,7 +9,7 @@ In a CV fusion operator, the Cube and Vector computations depend on each other. 
 Automatic CV parallel pipeline is a compile-time transformation in pypto_pro.language.jit. It provides two capabilities:
 
 - **Automatic pipeline scheduling**: automatically rewrites the hand-written serial pipeline kernel code of a CV fusion operator into a parallel pipeline version to improve performance;
-- **Automatic inter-core synchronization**: the serial version developed by the user does not need any hand-written CV inter-core synchronization instructions, and the parallel pipeline version inserts all required inter-core synchronization.
+- **Automatic inter-core synchronization**: the framework inserts synchronization between producers and consumers according to buffer accesses and the event IDs you configure.
 
 The following figure compares the execution diagrams of the same operator (4 stages, with Cube/Vector alternating) under the serial pipeline and the parallel pipeline (Cube executed 2 iterations ahead):
 
@@ -43,32 +43,48 @@ def stage1(ki, a, b_l1, a_l1_db, left_db, right_db, acc_db, mm1_vec_db):
 > [!NOTE]
 >
 > - A stage function cannot nest another stage and cannot have a return value. An ordinary function called by a stage cannot return a Tile or Tile Group.
-> - The parameters of a stage function support scalars (integers, floating-point numbers, and booleans), fixed-length one-dimensional scalar arrays, Tensor, Tile, Tile Group, ordinary tuples, the return value of `pypto_pro.language.make_tuple()`, and structs created by `pypto_pro.language.struct()` or declared with the `pypto_pro.language.struct` decorator. A struct is snapshotted field by field into the pipeline context: it must be created outside the pipeline loop and have its fields updated inside the loop. Struct fields support only scalars and fixed-length one-dimensional scalar arrays. `pypto_pro.language.struct_array()` is not supported. A struct returned by a helper outside the pipeline loop can be bound to a variable and then passed as a stage argument; create the struct once outside the pipeline loop instead of creating it separately in each branch and then merging the results. The values in `pypto_pro.language.make_tuple()` and ordinary tuples must be determined outside the pipeline loop and must not change across iterations within the loop.
+> - The parameters of a stage function support scalars (integers, floating-point numbers, and booleans), fixed-length one-dimensional scalar arrays, Tensor, TensorGroup, Tile, Tile Group, ordinary tuples, the return value of `pypto_pro.language.make_tuple()`, and structs created by `pypto_pro.language.struct()` or declared with the `pypto_pro.language.struct` decorator. A struct is snapshotted field by field into the pipeline context: it must be created outside the pipeline loop and have its fields updated inside the loop. Struct fields support only scalars and fixed-length one-dimensional scalar arrays. `pypto_pro.language.struct_array()` is not supported. A struct returned by a helper outside the pipeline loop can be bound to a variable and then passed as a stage argument; create the struct once outside the pipeline loop instead of creating it separately in each branch and then merging the results. The values in `pypto_pro.language.make_tuple()` and ordinary tuples must be determined outside the pipeline loop and must not change across iterations within the loop.
 
 ### Declaring Cross-Core Shared Buffers
 
-Cross-core shared Buffers fall into two categories: one uses the UB or L1 Buffer private to each core and is declared through the make_tile_group API; the other uses the GM (workspace) shared by all cores and is declared through the [pypto_pro.language.make_tensor](../../../../api/pro_api/SIMD-API/resource_management/make_tensor.md) API. The inter-core synchronization rules for the two categories are exactly the same; the only difference lies in how the Buffer itself is allocated, as described in the following two sections respectively. This section collectively refers to each position used in rotation as a slot: in UB and L1 Buffers, a slot is a Tile; in GM, a slot is a contiguous space divided equally by `depth`.
+Adjacent Cube and Vector stages can exchange data through on-chip buffers, GM, or both in the same pipeline. A slot is one position in a rotating buffer.
 
-`mutex_ids` and `fwd_ids`/`bwd_ids` act on different scopes: `mutex_ids` is used to manage the pipeline synchronization and address reuse of Tiles within a core, and only UB and L1 Buffers need to configure it; `fwd_ids` and `bwd_ids` are used for data handover between Cube and Vector. Only when `fwd_ids` or `bwd_ids` is declared and the Buffer is used by a Cube stage and a Vector stage respectively does the framework recognize it as a cross-core shared Buffer and insert the corresponding inter-core synchronization.
+| Memory | Declaration | One slot |
+|---|---|---|
+| UB or L1 Buffer | [pypto_pro.language.make_tile_group](../../../../api/pro_api/SIMD-API/resource_management/make_tile_group.md) | One Tile |
+| GM | [pypto_pro.language.make_tensor_group](../../../../api/pro_api/SIMD-API/resource_management/make_tensor_group.md) | One ND Tensor view |
 
-The number of `fwd_ids` and `bwd_ids` is not required to always match the number of slots: you can configure one id for each slot, or configure only one id shared by all slots. Sharing a single inter-core synchronization id serializes the handover between different slots, which reduces the number of synchronization ids used but may lower the pipeline parallelism.
+Configure `fwd_ids` or `bwd_ids` to insert synchronization in the corresponding direction, even with `preload=0`. Even if you need only one slot, declare the cross-core buffer as a TileGroup or TensorGroup with event IDs. Configure both directions when cycling through the same slots.
 
-Here, `fwd_ids` is forward synchronization (the producer notifies the consumer after writing), where a set is inserted after the producer stage and a wait is inserted before the consumer stage; `bwd_ids` is backward synchronization (the consumer notifies the producer that it can overwrite after finishing use), where a set is inserted after the consumer stage and a wait is inserted before the producer stage. When only `fwd_ids` is configured, it only guarantees that the consumer reads the data written by the producer, but does not guarantee that the consumer has finished reading before the producer overwrites in the next round. The slot used in each iteration rotates by the number of slots; the inter-core synchronization id rotates by `ids[iteration index % len(ids)]`, so the rotation periods of the two can differ.
+| Parameter | Producer | Consumer | Effect |
+|---|---|---|---|
+| `fwd_ids` | Signals after writing | Waits before reading | The consumer reads only after the write completes. |
+| `bwd_ids` | Waits before overwriting | Signals after reading | The producer overwrites a slot only after the read completes. |
+
+If you configure only one direction, ensure the other dependency yourself. For example, with only `fwd_ids`, the producer may overwrite a slot before the consumer finishes reading it. The `mutex_ids` parameter controls Tile synchronization within a core and cannot replace cross-core synchronization.
+
+#### Configuring Event IDs and Slot Rotation
+
+Each direction uses `ids[t % len(ids)]`, where `t` counts tasks starting at zero. Both stages must select the same single slot for each task. Use either of the following approaches on both sides.
+
+- **Cursor**. Call `group.next()` once per task in each stage. The first call returns `group[0]`. Subsequent calls cycle through the slots in order. To access the same slot more than once, assign the result to a variable.
+- **Index**. Use the same consecutive task number and starting offset in both stages. For example, with a depth of 3, `group[(t + 1) % 3]` selects slots 1, 2, 0, 1, 2, 0 in sequence. Indexing leaves the cursor unchanged. For nested loops or skipped iterations, count the tasks actually executed so that you neither repeat nor skip slots at loop boundaries.
 
 > [!NOTE]
 >
 > - Cross-core Buffers and intra-core Buffers must be declared in the kernel function body, outside all loops, and can also be returned by an ordinary function called in the kernel function body. They cannot be written inside a stage, nor inside an ordinary function called by a stage.
 > - The return value of a declaration must be bound to a variable in the kernel function body and cannot be passed directly as an argument to a call.
 > - Each Buffer must use a different variable name, and names cannot be duplicated across different sections.
-> - Automatic pipelining does not scan Tiles declared by [pypto_pro.language.make_tile](../../../../api/pro_api/SIMD-API/resource_management/make_tile.md), and does not insert any synchronization for the ops that access them. The framework also does not check their addresses. When their address range overlaps with a cross-core Buffer (or a Buffer that reuses the address of a cross-core Buffer), no error is reported, but no synchronization is inserted either. Developers must ensure that the addresses do not conflict. For Buffers participating in the pipeline, it is recommended to declare them uniformly with make_tile_group. When rotation and automatic synchronization are not needed, configure only `depth` and not `mutex_ids`.
-> - A cross-core Buffer must be used by exactly two adjacent stages, which are located on Cube and Vector respectively and form a one-to-one producer-consumer relationship. When data needs to be passed to a later stage, it should be handed over stage by stage.
-> - The value range of `fwd_ids` and `bwd_ids` is 0 to 15. They can only be written directly as a compile-time constant integer list, or use a variable bound to an integer list outside the kernel. Expressions such as slicing, concatenation, and function calls are not supported. The number of IDs must equal the number of slots or equal 1. When it equals 1, all slots share the same synchronization ID, which may reduce performance.
-> - The slots of a cross-core Buffer must rotate in iteration order. Stages are numbered in the order they are written in the main loop (regardless of whether the first stage is on Cube or Vector). When the stage that writes the Buffer has an odd number, at least 2 slots are required; when it has an even number, at least `preload` slots are required. If the number of slots is insufficient, a compile-time error is reported with a hint of the minimum number of slots required.
-> - When space is sufficient, you can allocate more slots than the lower limit and determine whether there is a performance benefit based on actual measurement results. When adjusting the number of slots, you need to adjust the number of `fwd_ids` and `bwd_ids` and the space occupied by the Buffer accordingly, except when the inter-core synchronization ID is configured as a single ID shared by all slots.
+> - Automatic pipelining does not track individual Tiles created by [pypto_pro.language.make_tile](../../../../api/pro_api/SIMD-API/resource_management/make_tile.md) or individual Tensors created by [pypto_pro.language.make_tensor](../../../../api/pro_api/SIMD-API/resource_management/make_tensor.md). It does not insert cross-core synchronization for them or check whether their addresses overlap with cross-core buffers. Ensure that their addresses do not conflict.
+> - When an operation uses such a Tile, the framework warns that the Tile is untracked. It does not warn about missing cross-core synchronization for such a Tensor or a TensorGroup without cross-core event IDs.
+> - In each pipeline that uses a cross-core buffer, exactly two adjacent stages must access it. One stage produces the data and the next consumes it on the other core. Pass data to later stages one stage at a time.
+> - Each of `fwd_ids` and `bwd_ids` accepts a nonempty list or tuple of compile-time integers in the range 0 to 15. Each direction takes either one ID per slot or one shared ID. Sharing an ID can reduce parallelism. GM and on-chip buffers draw from the same pool of event IDs in a pipeline. Use distinct IDs for different buffers and directions.
+> - With `preload=0`, a cross-core buffer needs at least one slot. With `preload>0`, number the stages from 1 in source order. An odd-numbered producer requires at least 2 slots. An even-numbered producer requires at least `preload` slots. The compiler reports the required minimum if there are too few slots.
+> - When changing the slot count, recalculate the storage required and adjust each direction that uses one ID per slot.
 
 #### Using UB or L1 Buffer
 
-`mutex_ids` must be configured with an ID for each Tile in the Buffer, so its quantity is consistent with the number of Tiles. `target_memory` only declares the physical storage space where the Buffer resides and does not indicate whether it is cross-core; the cross-core shared Buffer declared by make_tile_group supports UB and L1 Buffer. The following `mm1_vec_db` is an example in which the Cube stage passes the computation result to the Vector stage; in the complete example later, `p_mat_db` is written by the Vector stage and then passed to the Cube stage for reading. The cross-core relationship of both is determined by the producer/consumer relationship of the stages and by `fwd_ids` and `bwd_ids`.
+The `target_memory` parameter specifies where the Tile resides. In this example, Cube writes results to `mm1_vec_db` in UB and Vector reads them. Each Tile has one intra-core mutex ID, and each direction uses two cross-core event IDs.
 
 ```python
 import pypto_pro.language as pl
@@ -89,33 +105,29 @@ mm1_vec_db = pl.make_tile_group(
 
 #### Using GM
 
-When the core-private UB and L1 buffer space is insufficient, GM can be used to hand over data. Add `depth`, `fwd_ids`, and `bwd_ids` to `make_tensor`, and the framework identifies the Tensor view as a cross-core shared buffer.
-
-`shape` and `stride` describe a **single slot**, and `depth` is the number of slots. The element offset of the k-th slot relative to the declaration position is k × the number of elements in a single slot, where the number of elements in a single slot is `max(shape[i] × stride[i])`, or the product of all dimensions of `shape` when `stride` is omitted. At each stage call point, the framework selects the corresponding slot based on the task number of the current beat and passes it to the stage. Therefore, the stage function body is written for a single slot, consistent with the way a single Tile is taken out of a UB or L1 buffer.
-
-GM is shared by all cores, whereas UB and L1 buffers are private to each core. Therefore, GM needs to be divided into independent regions for each core, and the offset of that region is written to the first address of the declaration. The slot offset calculated by the framework is added on top of this first address. Cube and Vector must use the same core number, so the core number needs to be divided by the number of sub-cores of Vector.
+In this example, Cube writes results to the GM double buffer `mm1_gm_db` and Vector reads them. Declare the buffer outside all loops in the kernel. Each CV execution group uses two 64 × 64 FP32 Tensors, for a total of 32768 bytes. The kernel parameter `ws` has type `pl.Ptr[pl.DT_UINT8]`, so the offset is in bytes.
 
 ```python
 import pypto_pro.language as pl
 
-# Each core occupies WS_PER_CORE bytes, where the first GM_DEPTH slots are for mm1_gm
-core_id = pl.get_block_idx() // pl.get_subblock_num()
-ws_core = pl.addptr(ws, core_id * WS_PER_CORE)
-mm1_gm = pl.make_tensor(
-    ws_core, [TILE, TILE], dtype=pl.DT_FP32,
+group_id = pl.get_block_idx() // pl.get_subblock_num()
+base = pl.addptr(ws, group_id * (2 * 64 * 64 * 4))
+mm1_gm_db = pl.make_tensor_group(
+    base, [64, 64], dtype=pl.DT_FP32,
     depth=2,
     fwd_ids=[0, 1],
     bwd_ids=[2, 3],
 )
 ```
 
+The AIC and AIVs in each group use the same `group_id` to locate their shared GM region. For other pointer types, express the offset for `pypto_pro.language.addptr` in elements of the input pointer type.
+
 > [!NOTE]
 >
-> - `depth` must be a positive compile-time integer. When `fwd_ids` or `bwd_ids` is configured, `depth` must be configured. When automatic pipelining is not enabled, these three parameters are ignored.
-> - `shape` and `stride` need to be written as lists: you can write a list directly, or use a variable bound to a list inside or outside the kernel function body. The value of each dimension can be a runtime integer expression, in which case the slot offset is calculated at runtime. If it cannot be resolved into a list, a compile-time error is reported because the number of dimensions is unknown and the size of a single slot cannot be determined.
-> - A GM cross-core buffer has no `mutex_ids` and does not need to be configured.
-> - Unlike a Tile, GM does not support sliced subviews. In the stage function body, access the data in a slot through the element coordinates of load and store. For details, see [Tensor Creation and Operations](../development/tensor_creation_and_operations.md#data-movement-between-tensor-and-tile).
-> - A GM cross-core buffer does not support address reuse.
+> - Automatic pipelining does not support deriving a pointer or a new view from a Tensor selected from a GM cross-core buffer.
+> - GM cross-core buffers do not support `mutex_ids` or address reuse. The framework neither allocates GM nor checks for overlapping GM addresses. Provide disjoint regions for execution groups, buffers, and slots, with sufficient capacity and proper alignment.
+
+For example, in FlashAttention, Cube writes QK to GM. Vector reads QK, computes softmax, and writes the result P to an L1 Buffer. Cube reads P, computes PV, and writes PV to a separate GM region. Vector reads PV and updates the output. Use separate TensorGroups for QK and PV and a TileGroup for P.
 
 ### Writing the Main Loop
 
@@ -171,9 +183,9 @@ In the pypto_pro.language.jit API, configure it through the PipelineConfig param
 | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | preload | Indicates the number of iterations that the upstream core computes in advance. The type is int or list[int]. When a single integer is passed, all pipeline loops in the kernel share this value. When a list is passed, each pipeline loop is configured separately in source code order. A loop with a value of 0 is not rewritten into a pipeline; only inter-core synchronization is inserted into the original serial loop. |
 
-**Recommended process**: First configure **preload=0** and run to confirm that the serial version is accurate, then gradually increase preload to enable the pipeline. While increasing preload, check whether the number of Tiles of each cross-core Buffer is sufficient according to the instructions following [Declaring Cross-Core Shared Buffers](#declaring-cross-core-shared-buffers). When there are multiple pipeline loops, you can set only one of them to 0 (for example, preload=[0, 2]) to verify the serial accuracy of that pipeline separately.
+**Recommended process**: First configure **preload=0** and run to confirm that the serial version is accurate, then gradually increase preload to enable the pipeline. While increasing preload, check whether the number of slots in each cross-core buffer is sufficient according to the instructions following [Declaring Cross-Core Shared Buffers](#declaring-cross-core-shared-buffers). When there are multiple pipeline loops, you can set only one of them to 0 (for example, preload=[0, 2]) to verify the serial accuracy of that pipeline separately.
 
-During tuning, observe the impact of both `preload` and the number of Buffer Tiles on performance. If performance does not improve after increasing `preload` or adding Tiles, reduce the number of Tiles to the minimum value corresponding to the current `preload` to save on-chip storage space. After the reduction, the lower limit of the number of slots specified in the instructions following [Declaring Cross-Core Shared Buffers](#declaring-cross-core-shared-buffers) must still be met, and accuracy and performance must be re-verified.
+Measure the impact of both `preload` and the slot count. If additional slots do not improve performance, reduce storage while meeting the minimum slot count, then verify accuracy and performance again.
 
 > [!NOTE]
 >

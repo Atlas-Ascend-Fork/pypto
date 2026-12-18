@@ -17,7 +17,7 @@ the tile descriptor and its IDs together.
 from __future__ import annotations
 
 import ast
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from math import prod
 
 from pypto.pypto_impl import ir
@@ -55,17 +55,37 @@ _TENSOR_GROUP_TYPE_NAME = "tensor_group"
 
 
 @dataclass(frozen=True)
-class TileGroupFacts:
-    """One pl.make_tile_group() declaration's resolved facts."""
+class GroupFacts:
+    """Declaration facts shared by on-chip groups and GM pipeline channels."""
 
     memory: ir.MemorySpace
-    depth: int  # slot count, inferred from len(mutex_ids) when the source omits depth
-    addrs: tuple[int, ...]  # one start address per slot
-    slot_size: int
+    depth: int
     fwd_ids: tuple[int, ...] | None  # None when the keyword is absent
     bwd_ids: tuple[int, ...] | None
     span: ir.Span
     site: tuple[int, int] | None  # (lineno, col_offset) of the kernel-body statement or call parsing it
+
+
+@dataclass(frozen=True)
+class TileGroupFacts(GroupFacts):
+    """On-chip groups also have static byte ranges for address reuse."""
+
+    addrs: tuple[int, ...]
+    slot_size: int
+
+
+@dataclass(frozen=True)
+class TensorGroupFacts(GroupFacts):
+    """A GM channel uses runtime pointers rather than static tile addresses."""
+
+    memory: ir.MemorySpace = field(init=False, default=ir.MemorySpace.DDR)
+
+
+def _event_ids(value, subject: str) -> tuple[int, ...] | None:
+    """Resolve the declaration here. The pipeline checks ID range and count."""
+    if _is_none(value):
+        return None
+    return tuple(require_const_int_list(value, subject=subject, min_length=1))
 
 
 class BufferParserMixin:
@@ -198,6 +218,10 @@ class BufferParserMixin:
     def is_tile_group(self, expr) -> bool:
         return isinstance(expr, ir.Expr) and self.is_tile_group_type(expr.type)
 
+    def is_buffer_group(self, expr) -> bool:
+        """Identify the group handle itself, excluding slots and tuples of groups."""
+        return isinstance(expr, ir.Expr) and self._group_op_prefix(expr.type) is not None
+
     def _contains_group_type(self, value_type: ir.Type) -> bool:
         if self._group_op_prefix(value_type) is not None:
             return True
@@ -244,7 +268,18 @@ class BufferParserMixin:
         return make_tensor(ptr, shape, stride, dtype=dtype, span=span)
 
     @op_impl("make_tensor_group")
-    def _build_make_tensor_group(self, ptr, shape, stride=None, dtype=None, *, depth=None, span: ir.Span) -> ir.Expr:
+    def _build_make_tensor_group(
+        self,
+        ptr,
+        shape,
+        stride=None,
+        dtype=None,
+        *,
+        depth=None,
+        fwd_ids=None,
+        bwd_ids=None,
+        span: ir.Span,
+    ) -> ir.Expr:
         is_ptr_sequence = isinstance(ptr.type, ir.TupleType)
         if _is_none(depth):
             if not is_ptr_sequence:
@@ -255,6 +290,8 @@ class BufferParserMixin:
         dtype = None if _is_none(dtype) else dtype
         stride = None if _is_none(stride) else stride
 
+        fwd_ids = _event_ids(fwd_ids, "fwd_ids")
+        bwd_ids = _event_ids(bwd_ids, "bwd_ids")
         prefix = f"_tsg_{self.current_target_name}"
         if is_ptr_sequence:
             if self.classify_tuple_type(ptr.type).kind != TupleTypeKind.TUPLE:
@@ -287,6 +324,16 @@ class BufferParserMixin:
             fields.append("cursor")
         result = self.make_named_tuple(elements, fields, span, name=_TENSOR_GROUP_TYPE_NAME)
         self.tensor_group_meta[result] = depth
+        # Unmarked GM groups keep their ordinary view semantics, including
+        # declarations inside loops. Only pipeline channels need provenance.
+        if self.auto_pipeline_enabled and (fwd_ids is not None or bwd_ids is not None):
+            self.parse_facts.buffer_decls[result] = TensorGroupFacts(
+                depth=depth,
+                fwd_ids=fwd_ids,
+                bwd_ids=bwd_ids,
+                span=span,
+                site=self._access_site,
+            )
         return result
 
     @op_impl("make_tile_group")
@@ -384,12 +431,8 @@ class BufferParserMixin:
 
         # fwd_ids/bwd_ids take no part in the IR; they are resolved into the
         # TileGroupFacts below, which the automatic pipeline transform reads.
-        decl_ids: dict[str, tuple[int, ...]] = {}
-        for ids_key, ids_value in (("fwd_ids", fwd_ids), ("bwd_ids", bwd_ids)):
-            if ids_value is None:
-                continue
-            ids = require_const_int_list(ids_value, subject=ids_key, min_length=1)
-            decl_ids[ids_key] = tuple(ids)
+        fwd_ids = _event_ids(fwd_ids, "fwd_ids")
+        bwd_ids = _event_ids(bwd_ids, "bwd_ids")
         result = self._build_tile_group_ir(
             tile_type,
             tile_addrs,
@@ -403,8 +446,8 @@ class BufferParserMixin:
             depth=depth,
             addrs=tuple(tile_addrs),
             slot_size=slot_size,
-            fwd_ids=decl_ids.get("fwd_ids"),
-            bwd_ids=decl_ids.get("bwd_ids"),
+            fwd_ids=fwd_ids,
+            bwd_ids=bwd_ids,
             span=span,
             site=self._access_site,
         )
@@ -553,15 +596,21 @@ class BufferParserMixin:
             self._bind_buffer_ref(tile, group, const_index)
             return tile
 
+        # Slot zero reuses the base view, including all depth-one accesses.
+        # Both paths must preserve the group when the view flows into a load/store.
         tensor_base = self.lower_attr_access(group, "tensor_base", span)
         if const_index == 0:
-            return tensor_base
-        tensor_ptrs = self.lower_attr_access(group, "tensor_ptrs", span)
-        ty = tensor_base.type
-        strides = list(ty.tensor_view.stride)
-        shape = list(ty.shape)
-        ptr = ir.GetItemExpr(tensor_ptrs, index, span)
-        return self._tensor_group_view(ptr, shape, strides, ty.dtype, span)
+            tensor = tensor_base
+        else:
+            tensor_ptrs = self.lower_attr_access(group, "tensor_ptrs", span)
+            ty = tensor_base.type
+            strides = list(ty.tensor_view.stride)
+            shape = list(ty.shape)
+            ptr = ir.GetItemExpr(tensor_ptrs, index, span)
+            tensor = self._tensor_group_view(ptr, shape, strides, ty.dtype, span)
+
+        self._bind_buffer_ref(tensor, group, const_index)
+        return tensor
 
     @staticmethod
     def _tensor_group_extent(shape, strides) -> int | ir.Expr:

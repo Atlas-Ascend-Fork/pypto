@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import ast
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 
 from pypto.pypto_impl.ir import SectionKind
 
@@ -52,6 +53,9 @@ from ._validate import (
 )
 from .config import PipelineConfig
 
+if TYPE_CHECKING:
+    from pypto_pro.language.parser._buffer_parser import GroupFacts
+
 
 @dataclass(frozen=True)
 class ArgTypeFacts:
@@ -89,14 +93,14 @@ class KernelFacts:
     # {target: {(lineno, col_offset) of a kernel-body node: [StageOpAccess, ...]}}. Per target
     # because a parse expands only the sections belonging to the one it ran for.
     op_accesses: dict = field(default_factory=dict)
-    # {declared name: TileGroupFacts}, in source order. Merged over the targets:
-    # a declaration inside a section is only parsed by the target that section belongs to.
-    buffer_facts: dict = field(default_factory=dict)
+    # All tile groups and only GM tensor groups carrying cross-core IDs, in source
+    # order. A declaration outside sections is parsed by both targets.
+    buffer_facts: dict[str, GroupFacts] = field(default_factory=dict)
     # Declarations no kernel-body variable holds, which the pipeline refuses.
-    unbound_decls: list = field(default_factory=list)
+    unbound_decls: list[GroupFacts] = field(default_factory=list)
     # [(name, declaration, another declaration bound to the same name)], which the pipeline
     # refuses: buffer_facts keeps one declaration per name.
-    same_name_decls: list = field(default_factory=list)
+    same_name_decls: list[tuple[str, GroupFacts, GroupFacts]] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -107,7 +111,7 @@ class StageOpAccess:
     # ``(position among the positional arguments, keyword name, declared buffer names)`` per
     # operand that reaches a buffer. No names means a tile resolving to no declaration.
     operands: tuple
-    keyword_names: tuple  # every keyword the call wrote
+    keyword_names: tuple  # keywords with a non-None value, including zero
     in_vf: bool  # whether the op is inside a vector function
     span: object
 
@@ -193,8 +197,7 @@ class PipelineInfo:
     # The outermost loop enclosing it (itself when top-level). This pipeline's declarations
     # go before it and its drain after it, and two pipelines may not share one.
     outer_loop: ast.For | None = None
-    # Every declared tile group's name, cross-core or not: recognising a slot pick needs the
-    # full set. Kernel-wide.
+    # Kernel-wide names of the groups in KernelFacts.buffer_facts, including local tiles.
     group_names: set = field(default_factory=set)
     # {slot variable: (group, slot count)} for slots chosen OUTSIDE the pipeline loop. The
     # index travels through ctx, so a delayed stage gets the slot of its own iteration.
@@ -333,9 +336,9 @@ def _resolve_kernel_buffers(
     func_def: ast.FunctionDef,
     closure_vars: dict,
     group_names: set,
-    buffer_facts: dict,
-    unbound_decls: list,
-    same_name_decls: list,
+    buffer_facts: dict[str, GroupFacts],
+    unbound_decls: list[GroupFacts],
+    same_name_decls: list[tuple[str, GroupFacts, GroupFacts]],
 ) -> AccessTables:
     """Fill ``sync`` from the kernel's buffer declarations; return the lookup tables.
 
@@ -622,15 +625,15 @@ def _get_section_kind(with_stmt: ast.With) -> str | None:
     return None
 
 
-# A tile group is a handle too, but shares TupleType with pl.struct, so _name_role
-# separates those two by name.
+# TileGroup and TensorGroup share TupleType with pl.struct. _name_role separates
+# the struct arguments whose fields need to travel in the context.
 _HANDLE_TYPES = frozenset({"TensorType", "TileType"})
 
 
 def _name_role(name: str, info: PipelineInfo, node: ast.AST | None = None) -> str:
     """Classify a name for the ctx slot, by its type from the parser probe (info.var_types).
 
-    handle  a tensor, tile or tile group: a reference, fixed for the whole task stream.
+    handle  a tensor, tile or group: a reference fixed for the whole task stream.
     const   no typed binding of its own, hence a compile-time constant (a closure constant,
             an enum, a nested list).
     live    everything else — a scalar, or a struct whose fields the slot carries. Its value
@@ -649,7 +652,7 @@ def _name_role(name: str, info: PipelineInfo, node: ast.AST | None = None) -> st
     if kind in _HANDLE_TYPES:
         return "handle"
     if kind == "TupleType" and name not in info.struct_args:
-        return "handle"  # a tile group, or any other tuple: a handle rather than a value
+        return "handle"
     return "live"
 
 
@@ -783,7 +786,7 @@ def _reject_buried_slot_pick(node: ast.Assign, groups: set) -> None:
         buried = slot_accessor(sub_node)
         if buried is not None and buried[0] in groups:
             raise InvalidOperation(
-                f"pipeline: a slot is taken from tile group "
+                f"pipeline: a slot is taken from buffer group "
                 f"'{buried[0]}' inside a larger expression "
                 f"(`{ast.unparse(node.value)}`). A slot picked outside the pipeline loop "
                 f"must be assigned on its own (`slot = {buried[0]}.next()`), because the "
@@ -834,9 +837,8 @@ def _collect_struct_args(info: PipelineInfo) -> dict:
 def _derive_ctx_fields(info: PipelineInfo):
     """Decide how each stage argument reaches its stage, by the argument's TYPE.
 
-    A scalar rides in the ctx slot; a Tile cannot (the slot holds scalars) and travels as the
-    index that selects it; a struct travels as its fields; a tensor or tile group is a handle
-    and does not travel at all. The type has an exact answer from the parser probe
+    Scalars and struct fields travel in the ctx slot. An outer slot travels as its index.
+    Group handles pass through unchanged. The type has an exact answer from the parser probe
     (info.var_types), while "does this value change?" would mean reasoning about how it was
     produced, and a wrong answer there silently feeds a delayed stage the current beat's value.
 
@@ -1052,7 +1054,7 @@ def _scalar_field_init(recorded: ArgTypeFacts, node=None) -> ast.expr:
     if kind != "ScalarType" or dtype is None:
         raise NotSupported(
             "pipeline: a value carried between stages has no scalar type, so it cannot travel in "
-            "the pipeline context. Pass a scalar, or a tensor, tile, tile group, tuple or "
+            "the pipeline context. Pass a scalar, or a tensor, tile, tensor group, tile group, tuple or "
             "pl.make_tuple() result, which are forwarded as they are.",
             span=span_of(node),
         )
@@ -1085,7 +1087,7 @@ def _struct_field_init(var_type, node=None) -> ast.expr:
     )
 
 
-def _decl_identity(decl) -> tuple:
+def _decl_identity(decl: GroupFacts) -> tuple:
     """What tells one declaration from another across the targets' parses.
 
     The span alone is shared by every declaration one factory function makes; the
@@ -1166,13 +1168,12 @@ def probe_kernel_facts(kernel_def, bound_signature=None) -> KernelFacts:
             recorded = _record_type(value)
             if recorded is not None:
                 var_types.setdefault(name, recorded)
-            origins = _parser.buffers_of(value)
-            # Whether the value IS a buffer rather than a slot taken from one.
-            holds_buffer = not _parser.inline_call_stack and bool(origins) and _parser.is_tile_group(value)
-            # A kernel-body variable names a buffer when it holds exactly that one buffer: a
-            # tile group handle. A tile taken from it, or a tuple of several buffers, names none.
-            if holds_buffer and len(origins) == 1:
-                _decl_names.setdefault(id(origins[0]), name)
+            # Only a group handle in the kernel can name a declaration. A slot or
+            # tuple can carry the same provenance. Keep the first name across aliases.
+            if not _parser.inline_call_stack and _parser.is_buffer_group(value):
+                origins = _parser.buffers_of(value)
+                if len(origins) == 1:
+                    _decl_names.setdefault(id(origins[0]), name)
             return _orig(name, value, allow_redef=allow_redef, span=span)
 
         scope.define_var = _define

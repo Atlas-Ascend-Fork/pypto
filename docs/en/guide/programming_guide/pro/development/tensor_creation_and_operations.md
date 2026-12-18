@@ -94,7 +94,7 @@ pypto_pro.language.make_tensor(
 
 ptr can be a pypto_pro.language.Ptr or an existing tensor. The new tensor shares the same GM address range as the source object; make_tensor does not allocate memory, nor does it copy or rearrange data.
 
-make_tensor also supports three optional parameters, `depth`, `fwd_ids`, and `bwd_ids`, which are used to declare a segment of workspace as a cross-core shared buffer between Cube and Vector. They take effect only in the [automatic CV parallel pipeline](../advanced_programming/auto_parallel_pipeline.md) scenario and are ignored when automatic pipelining is not enabled.
+To synchronize GM transfers between Cube and Vector with the [automatic CV parallel pipeline](../advanced_programming/auto_parallel_pipeline.md), use [pypto_pro.language.make_tensor_group](../../../../api/pro_api/SIMD-API/resource_management/make_tensor_group.md) with `fwd_ids` and `bwd_ids`. The framework does not insert cross-core synchronization for individually created Tensors.
 
 ### Creating a Contiguous Tensor View
 

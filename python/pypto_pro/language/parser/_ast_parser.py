@@ -21,7 +21,7 @@ from typing import Any
 
 from pypto.pypto_impl import ir
 from pypto_pro.ir import IRBuilder
-from pypto_pro.ir._utils import _is_reference_type, require_scalar_with_dtype
+from pypto_pro.ir._utils import _is_none, _is_reference_type, require_scalar_with_dtype
 
 from ..._errors import (
     CommonInner,
@@ -40,7 +40,7 @@ from ..typing.direction import Local
 from ..typing.shape import _ShapePolicy
 from ..typing.struct import _struct_type_of
 from ._assignment_parser import AssignmentParserMixin
-from ._buffer_parser import BufferParserMixin, TileGroupFacts
+from ._buffer_parser import BufferParserMixin, TensorGroupFacts, TileGroupFacts
 from ._call_parser import CallParserMixin, _check_type_compatible, _validate_simt_tensor_type
 from ._control_flow_parser import ControlFlowParserMixin, validate_single_tail_return
 from ._expr_evaluator import ExprEvaluator
@@ -131,7 +131,7 @@ class OpAccess:
 
     op_name: str  # "move", "getval", "setval", "vf.load_align", ...
     operands: tuple[Operand, ...]
-    keyword_names: tuple[str, ...]  # every keyword the call wrote
+    keyword_names: tuple[str, ...]  # keywords with a non-None value, including zero
     in_vf: bool  # whether the op is inside a vector function
     span: ir.Span
 
@@ -150,7 +150,7 @@ class ParseFacts:
     # declaration handles, never an alias, so one lookup is final.
     buffer_refs: dict[ir.Expr, tuple[BufferRef, ...]] = field(default_factory=dict)
     # Maps a buffer declaration handle -> that declaration's resolved facts.
-    buffer_decls: dict[ir.Expr, TileGroupFacts] = field(default_factory=dict)
+    buffer_decls: dict[ir.Expr, TileGroupFacts | TensorGroupFacts] = field(default_factory=dict)
     # Maps the (lineno, col_offset) of a kernel-body node -> the ops parsed under it, in
     # order. A key holding an empty list is a call that was expanded and reaches no buffer.
     op_accesses: dict[tuple[int, int] | None, list[OpAccess]] = field(default_factory=dict)
@@ -826,7 +826,7 @@ class ASTParser(
     def is_runtime_slot(self, expr) -> bool:
         """Whether ``expr`` is a tile referring to a buffer slot not known at compile time.
 
-        Only a tile has a slot; a whole buffer declaration carries no slot of its own.
+        This check is for on-chip tile addresses. GM tensor slots use runtime pointers.
         """
         if not isinstance(getattr(expr, "type", None), ir.TileType):
             return False
@@ -854,6 +854,10 @@ class ASTParser(
         reaches_buffer = False
         untracked = None
         for position, keyword, value in operands:
+            # An explicit None keeps the default access mode (e.g. minimum(dim=None)).
+            if keyword is not None and _is_none(value):
+                keyword_names = tuple(name for name in keyword_names if name != keyword)
+                continue
             refs = self.buffer_refs_of(value)
             if refs:
                 reaches_buffer = True

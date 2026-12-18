@@ -1,0 +1,305 @@
+#if defined(__DAV_CUBE__)
+#ifndef PYPTO_SYNCED_TILE_DEFINED
+#define PYPTO_SYNCED_TILE_DEFINED
+#include <stdint.h>
+template<class Tile, uint32_t N> struct SyncedTile {
+    using PtoTile = Tile;
+    PtoTile tile;
+    int64_t mutex_ids[N];
+};
+#endif
+
+struct PipeCtx {
+    int64_t _pl_is_valid;
+    int64_t i;
+    int64_t _pl_task_id;
+};
+class _TensorGroupCursor {
+public:
+    int64_t cursor;
+};
+class _TileGroupCursor {
+public:
+    int64_t cursor;
+};
+#include <pypto_datamove.h>
+#include <pypto_dump.h>
+__aicore__ inline void chain_impl_cube(__gm__ half* src_0_ptr, __gm__ uint8_t* ws_0, int64_t rows_0, int64_t pitch_0, int64_t n_0)
+{
+
+    PipeCtx _array_0_0_storage[3];
+    int64_t ba_0[] = {static_cast<int64_t>(4), static_cast<int64_t>(5)};
+    int64_t bb_0[] = {static_cast<int64_t>(12), static_cast<int64_t>(13)};
+    int64_t fa_0[] = {static_cast<int64_t>(0), static_cast<int64_t>(1)};
+    int64_t fb_0[] = {static_cast<int64_t>(8), static_cast<int64_t>(9)};
+    auto _expr_tmp_0_0 = (ws_0 + 16384);
+    __gm__ uint8_t* _tuple_anchor_1_0[] = {static_cast<__gm__ uint8_t*>(ws_0), static_cast<__gm__ uint8_t*>(_expr_tmp_0_0)};
+    int64_t _tuple_anchor_2_0[] = {static_cast<int64_t>(rows_0), static_cast<int64_t>(64)};
+    int64_t _tuple_anchor_3_0[] = {static_cast<int64_t>(pitch_0), static_cast<int64_t>(1)};
+    auto _tsg___inline_0_return_val_ptr_0_0 = ((__gm__ half*)(ws_0));
+    auto _tsg___inline_0_return_val_ptr_1_0 = ((__gm__ half*)(_expr_tmp_0_0));
+    __gm__ half* _tsg___inline_0_return_val_tensor_ptrs_0[] = {static_cast<__gm__ half*>(_tsg___inline_0_return_val_ptr_0_0), static_cast<__gm__ half*>(_tsg___inline_0_return_val_ptr_1_0)};
+    _TensorGroupCursor _tsg___inline_0_return_val_cursor_0 = {.cursor=static_cast<int64_t>(1)};
+    auto _expr_tmp_4_0 = (ws_0 + 65536);
+    int64_t _tuple_anchor_5_0[] = {static_cast<int64_t>(64), static_cast<int64_t>(64)};
+    auto _tsg_b_ptr_0_0 = ((__gm__ half*)(_expr_tmp_4_0));
+    auto _tsg_b_ptr_1_0 = (_tsg_b_ptr_0_0 + 4096);
+    __gm__ half* _tsg_b_tensor_ptrs_0[] = {static_cast<__gm__ half*>(_tsg_b_ptr_0_0), static_cast<__gm__ half*>(_tsg_b_ptr_1_0)};
+    _TensorGroupCursor _tsg_b_cursor_0 = {.cursor=static_cast<int64_t>(1)};
+    int64_t _tuple_anchor_6_0[] = {static_cast<int64_t>(64), static_cast<int64_t>(64)};
+    int64_t _tuple_anchor_7_0[] = {static_cast<int64_t>(2), static_cast<int64_t>(3)};
+    using _tg___inline_1_return_val_tiles_0_0_Type = SyncedTile<Tile<TileType::Mat, half, 64, 64, BLayout::ColMajor, -1, -1, SLayout::RowMajor, 512, PadValue::Null, CompactMode::Normal>, 1>;
+    _tg___inline_1_return_val_tiles_0_0_Type _tg___inline_1_return_val_tiles_0_0{_tg___inline_1_return_val_tiles_0_0_Type::PtoTile(64, 64), {2}};
+    TASSIGN(_tg___inline_1_return_val_tiles_0_0.tile, 0x0);
+    using _tg___inline_1_return_val_tiles_1_0_Type = SyncedTile<Tile<TileType::Mat, half, 64, 64, BLayout::ColMajor, -1, -1, SLayout::RowMajor, 512, PadValue::Null, CompactMode::Normal>, 1>;
+    _tg___inline_1_return_val_tiles_1_0_Type _tg___inline_1_return_val_tiles_1_0{_tg___inline_1_return_val_tiles_1_0_Type::PtoTile(64, 64), {3}};
+    TASSIGN(_tg___inline_1_return_val_tiles_1_0.tile, 0x2000);
+    SyncedTile<Tile<TileType::Mat, half, 64, 64, BLayout::ColMajor, -1, -1, SLayout::RowMajor, 512, PadValue::Null, CompactMode::Normal>, 1> _tg___inline_1_return_val_tiles_0[] = {static_cast<SyncedTile<Tile<TileType::Mat, half, 64, 64, BLayout::ColMajor, -1, -1, SLayout::RowMajor, 512, PadValue::Null, CompactMode::Normal>, 1>>(_tg___inline_1_return_val_tiles_0_0), static_cast<SyncedTile<Tile<TileType::Mat, half, 64, 64, BLayout::ColMajor, -1, -1, SLayout::RowMajor, 512, PadValue::Null, CompactMode::Normal>, 1>>(_tg___inline_1_return_val_tiles_1_0)};
+    _TileGroupCursor _tg___inline_1_return_val_cursor_0 = {.cursor=static_cast<int64_t>(1)};
+    int64_t _tuple_anchor_8_0[] = {static_cast<int64_t>(64), static_cast<int64_t>(64)};
+    int64_t _tuple_anchor_9_0[] = {static_cast<int64_t>(4)};
+    using _tg_acc_tiles_0_0_Type = SyncedTile<Tile<TileType::Acc, float, 64, 64, BLayout::ColMajor, -1, -1, SLayout::RowMajor, 1024, PadValue::Null, CompactMode::Normal>, 1>;
+    _tg_acc_tiles_0_0_Type _tg_acc_tiles_0_0{_tg_acc_tiles_0_0_Type::PtoTile(64, 64), {4}};
+    TASSIGN(_tg_acc_tiles_0_0.tile, 0x0);
+    SyncedTile<Tile<TileType::Acc, float, 64, 64, BLayout::ColMajor, -1, -1, SLayout::RowMajor, 1024, PadValue::Null, CompactMode::Normal>, 1> _tg_acc_tiles_0[] = {static_cast<SyncedTile<Tile<TileType::Acc, float, 64, 64, BLayout::ColMajor, -1, -1, SLayout::RowMajor, 1024, PadValue::Null, CompactMode::Normal>, 1>>(_tg_acc_tiles_0_0)};
+    int64_t _tuple_anchor_10_0[] = {static_cast<int64_t>(64), static_cast<int64_t>(64)};
+    int64_t _tuple_anchor_11_0[] = {static_cast<int64_t>(5)};
+    using _tg_left_tiles_0_0_Type = SyncedTile<Tile<TileType::Left, half, 64, 64, BLayout::ColMajor, -1, -1, SLayout::RowMajor, 512, PadValue::Null, CompactMode::Normal>, 1>;
+    _tg_left_tiles_0_0_Type _tg_left_tiles_0_0{_tg_left_tiles_0_0_Type::PtoTile(64, 64), {5}};
+    TASSIGN(_tg_left_tiles_0_0.tile, 0x0);
+    SyncedTile<Tile<TileType::Left, half, 64, 64, BLayout::ColMajor, -1, -1, SLayout::RowMajor, 512, PadValue::Null, CompactMode::Normal>, 1> _tg_left_tiles_0[] = {static_cast<SyncedTile<Tile<TileType::Left, half, 64, 64, BLayout::ColMajor, -1, -1, SLayout::RowMajor, 512, PadValue::Null, CompactMode::Normal>, 1>>(_tg_left_tiles_0_0)};
+    int64_t _tuple_anchor_12_0[] = {static_cast<int64_t>(64), static_cast<int64_t>(64)};
+    int64_t _tuple_anchor_13_0[] = {static_cast<int64_t>(6)};
+    using _tg_right_tiles_0_0_Type = SyncedTile<Tile<TileType::Right, half, 64, 64, BLayout::RowMajor, -1, -1, SLayout::ColMajor, 512, PadValue::Null, CompactMode::Normal>, 1>;
+    _tg_right_tiles_0_0_Type _tg_right_tiles_0_0{_tg_right_tiles_0_0_Type::PtoTile(64, 64), {6}};
+    TASSIGN(_tg_right_tiles_0_0.tile, 0x0);
+    SyncedTile<Tile<TileType::Right, half, 64, 64, BLayout::RowMajor, -1, -1, SLayout::ColMajor, 512, PadValue::Null, CompactMode::Normal>, 1> _tg_right_tiles_0[] = {static_cast<SyncedTile<Tile<TileType::Right, half, 64, 64, BLayout::RowMajor, -1, -1, SLayout::ColMajor, 512, PadValue::Null, CompactMode::Normal>, 1>>(_tg_right_tiles_0_0)};
+    _array_0_0_storage[0]._pl_is_valid = 0;
+    _array_0_0_storage[0].i = 0;
+    _array_0_0_storage[0]._pl_task_id = 0;
+    _array_0_0_storage[1]._pl_is_valid = 0;
+    _array_0_0_storage[1].i = 0;
+    _array_0_0_storage[1]._pl_task_id = 0;
+    _array_0_0_storage[2]._pl_is_valid = 0;
+    _array_0_0_storage[2].i = 0;
+    _array_0_0_storage[2]._pl_task_id = 0;
+    auto _pl_task_id_0 = 0;
+    int64_t _pl_fwd_ids_a_0[] = {static_cast<int64_t>(0), static_cast<int64_t>(1)};
+    int64_t _pl_bwd_ids_a_0[] = {static_cast<int64_t>(4), static_cast<int64_t>(5)};
+    int64_t _pl_fwd_ids_b_0[] = {static_cast<int64_t>(8), static_cast<int64_t>(9)};
+    int64_t _pl_bwd_ids_b_0[] = {static_cast<int64_t>(12), static_cast<int64_t>(13)};
+    set_intra_block(PIPE_MTE2, 4);
+    set_intra_block(PIPE_MTE2, 20);
+    set_intra_block(PIPE_MTE2, 5);
+    set_intra_block(PIPE_MTE2, 21);
+    int64_t _pl_task_id_1 = 0;
+
+    for (int64_t i__iterator_0 = 0; i__iterator_0 < n_0; i__iterator_0 += 1) {
+        auto _expr_tmp_14_0 = static_cast<int64_t>(({int64_t __pypto_lhs = (_pl_task_id_1), __pypto_rhs = (3);int64_t __pypto_rem = __pypto_lhs % __pypto_rhs;__pypto_rem + ((__pypto_rem != 0 && ((__pypto_rem < 0) != (__pypto_rhs < 0))) ? __pypto_rhs : 0);}));
+        auto _expr_tmp_15_0 = static_cast<bool>((i__iterator_0 < n_0));
+        if (_expr_tmp_15_0) {
+            _array_0_0_storage[_expr_tmp_14_0]._pl_is_valid = 1;
+        } else {
+            _array_0_0_storage[_expr_tmp_14_0]._pl_is_valid = 0;
+        }
+        _array_0_0_storage[_expr_tmp_14_0].i = i__iterator_0;
+        _array_0_0_storage[_expr_tmp_14_0]._pl_task_id = _pl_task_id_1;
+        auto _expr_tmp_16_0 = static_cast<int64_t>((_pl_task_id_1 + 2));
+        auto _expr_tmp_17_0 = static_cast<int64_t>(({int64_t __pypto_lhs = (_expr_tmp_16_0), __pypto_rhs = (3);int64_t __pypto_rem = __pypto_lhs % __pypto_rhs;__pypto_rem + ((__pypto_rem != 0 && ((__pypto_rem < 0) != (__pypto_rhs < 0))) ? __pypto_rhs : 0);}));
+        auto __pypto_load_0 = _array_0_0_storage[_expr_tmp_17_0]._pl_is_valid;
+        auto _expr_tmp_18_0 = __pypto_load_0;
+        if (((bool)_expr_tmp_18_0)) {
+            auto __pypto_load_1 = _array_0_0_storage[_expr_tmp_17_0]._pl_task_id;
+            auto _expr_tmp_19_0 = __pypto_load_1;
+            auto _expr_tmp_20_0 = static_cast<int64_t>(({int64_t __pypto_lhs = (_expr_tmp_19_0), __pypto_rhs = (2);int64_t __pypto_rem = __pypto_lhs % __pypto_rhs;__pypto_rem + ((__pypto_rem != 0 && ((__pypto_rem < 0) != (__pypto_rhs < 0))) ? __pypto_rhs : 0);}));
+            auto _expr_tmp_21_0 = _pl_fwd_ids_a_0[_expr_tmp_20_0];
+            wait_intra_block(PIPE_MTE2, _expr_tmp_21_0);
+            wait_intra_block(PIPE_MTE2, _expr_tmp_21_0 + 16);
+            auto __pypto_load_2 = _array_0_0_storage[_expr_tmp_17_0]._pl_task_id;
+            auto _expr_tmp_22_0 = __pypto_load_2;
+            auto _expr_tmp_23_0 = static_cast<int64_t>(({int64_t __pypto_lhs = (_expr_tmp_22_0), __pypto_rhs = (2);int64_t __pypto_rem = __pypto_lhs % __pypto_rhs;__pypto_rem + ((__pypto_rem != 0 && ((__pypto_rem < 0) != (__pypto_rhs < 0))) ? __pypto_rhs : 0);}));
+            auto _expr_tmp_24_0 = _pl_bwd_ids_b_0[_expr_tmp_23_0];
+            wait_intra_block(PIPE_FIX, _expr_tmp_24_0);
+            wait_intra_block(PIPE_FIX, _expr_tmp_24_0 + 16);
+            auto __pypto_load_3 = _array_0_0_storage[_expr_tmp_17_0].i;
+            auto _expr_tmp_25_0 = __pypto_load_3;
+            auto __inline_2_returned_0 = false;
+            _tg___inline_1_return_val_cursor_0.cursor = static_cast<int64_t>((_tg___inline_1_return_val_cursor_0.cursor + 1));
+            auto _bufidx_0_0 = static_cast<int64_t>(({int64_t __pypto_lhs = (_tg___inline_1_return_val_cursor_0.cursor), __pypto_rhs = (2);int64_t __pypto_rem = __pypto_lhs % __pypto_rhs;__pypto_rem + ((__pypto_rem != 0 && ((__pypto_rem < 0) != (__pypto_rhs < 0))) ? __pypto_rhs : 0);}));
+            _tsg___inline_0_return_val_cursor_0.cursor = static_cast<int64_t>((_tsg___inline_0_return_val_cursor_0.cursor + 1));
+            auto _bufidx_1_0 = static_cast<int64_t>(({int64_t __pypto_lhs = (_tsg___inline_0_return_val_cursor_0.cursor), __pypto_rhs = (2);int64_t __pypto_rem = __pypto_lhs % __pypto_rhs;__pypto_rem + ((__pypto_rem != 0 && ((__pypto_rem < 0) != (__pypto_rhs < 0))) ? __pypto_rhs : 0);}));
+            using __inline_3_return_val_1ShapeDim5 = pto::TileShape2D<half, pto::DYNAMIC, pto::DYNAMIC, Layout::ND>;
+            using __inline_3_return_val_1StrideDim5 = pto::Stride<-1, -1, -1, -1, -1>;
+            using __inline_3_return_val_1Type = GlobalTensor<half, __inline_3_return_val_1ShapeDim5, __inline_3_return_val_1StrideDim5, Layout::ND>;
+            __inline_3_return_val_1Type __inline_3_return_val_1(_tsg___inline_0_return_val_tensor_ptrs_0[_bufidx_1_0], __inline_3_return_val_1ShapeDim5(), __inline_3_return_val_1StrideDim5(1, 1, 1, pitch_0, 1));
+            auto __inline_4_returned_0 = false;
+            int64_t _tuple_anchor_26_0[] = {static_cast<int64_t>(0), static_cast<int64_t>(0)};
+            auto __sync_id_0 = _tg___inline_1_return_val_tiles_0[_bufidx_0_0].mutex_ids[0];
+            get_buf(PIPE_MTE2, __sync_id_0, 0);
+            __inline_3_return_val_1.SetShape<pto::GlobalTensorDim::DIM_3, pto::GlobalTensorDim::DIM_4>(static_cast<int64_t>(_tg___inline_1_return_val_tiles_0[_bufidx_0_0].tile.GetValidRow()), static_cast<int64_t>(_tg___inline_1_return_val_tiles_0[_bufidx_0_0].tile.GetValidCol()));
+            TASSIGN(__inline_3_return_val_1, _tsg___inline_0_return_val_tensor_ptrs_0[_bufidx_1_0] + (0 * (pitch_0) + 0));
+            TLOAD(_tg___inline_1_return_val_tiles_0[_bufidx_0_0].tile, __inline_3_return_val_1);
+            rls_buf(PIPE_MTE2, __sync_id_0, 0);
+            auto __inline_4_returned_1 = true;
+            auto __inline_5_returned_0 = false;
+            auto __sync_id_1 = _tg___inline_1_return_val_tiles_0[_bufidx_0_0].mutex_ids[0];
+            get_buf(PIPE_MTE1, 5, 0);
+            get_buf(PIPE_MTE1, __sync_id_1, 0);
+            TMOV<Tile<TileType::Left, half, 64, 64, BLayout::ColMajor, -1, -1, SLayout::RowMajor, 512, PadValue::Null, CompactMode::Normal>, Tile<TileType::Mat, half, 64, 64, BLayout::ColMajor, -1, -1, SLayout::RowMajor, 512, PadValue::Null, CompactMode::Normal>>(_tg_left_tiles_0[0].tile, _tg___inline_1_return_val_tiles_0[_bufidx_0_0].tile);
+            rls_buf(PIPE_MTE1, 5, 0);
+            rls_buf(PIPE_MTE1, __sync_id_1, 0);
+            auto __sync_id_2 = _tg___inline_1_return_val_tiles_0[_bufidx_0_0].mutex_ids[0];
+            get_buf(PIPE_MTE1, 6, 0);
+            get_buf(PIPE_MTE1, __sync_id_2, 0);
+            TMOV<Tile<TileType::Right, half, 64, 64, BLayout::RowMajor, -1, -1, SLayout::ColMajor, 512, PadValue::Null, CompactMode::Normal>, Tile<TileType::Mat, half, 64, 64, BLayout::ColMajor, -1, -1, SLayout::RowMajor, 512, PadValue::Null, CompactMode::Normal>>(_tg_right_tiles_0[0].tile, _tg___inline_1_return_val_tiles_0[_bufidx_0_0].tile);
+            rls_buf(PIPE_MTE1, 6, 0);
+            rls_buf(PIPE_MTE1, __sync_id_2, 0);
+            get_buf(PIPE_M, 4, 0);
+            get_buf(PIPE_M, 5, 0);
+            get_buf(PIPE_M, 6, 0);
+            TMATMUL(_tg_acc_tiles_0[0].tile, _tg_left_tiles_0[0].tile, _tg_right_tiles_0[0].tile);
+            rls_buf(PIPE_M, 4, 0);
+            rls_buf(PIPE_M, 5, 0);
+            rls_buf(PIPE_M, 6, 0);
+            auto __inline_5_returned_1 = true;
+            _tsg_b_cursor_0.cursor = static_cast<int64_t>((_tsg_b_cursor_0.cursor + 1));
+            auto _bufidx_2_0 = static_cast<int64_t>(({int64_t __pypto_lhs = (_tsg_b_cursor_0.cursor), __pypto_rhs = (2);int64_t __pypto_rem = __pypto_lhs % __pypto_rhs;__pypto_rem + ((__pypto_rem != 0 && ((__pypto_rem < 0) != (__pypto_rhs < 0))) ? __pypto_rhs : 0);}));
+            using __inline_6_return_val_1ShapeDim5 = pto::TileShape2D<half, pto::DYNAMIC, pto::DYNAMIC, Layout::ND>;
+            using __inline_6_return_val_1StrideDim5 = pto::Stride<-1, -1, -1, -1, -1>;
+            using __inline_6_return_val_1Type = GlobalTensor<half, __inline_6_return_val_1ShapeDim5, __inline_6_return_val_1StrideDim5, Layout::ND>;
+            __inline_6_return_val_1Type __inline_6_return_val_1(_tsg_b_tensor_ptrs_0[_bufidx_2_0], __inline_6_return_val_1ShapeDim5(), __inline_6_return_val_1StrideDim5(1, 1, 1, 64, 1));
+            auto __inline_7_returned_0 = false;
+            int64_t _tuple_anchor_27_0[] = {static_cast<int64_t>(0), static_cast<int64_t>(0)};
+            get_buf(PIPE_FIX, 4, 0);
+            __inline_6_return_val_1.SetShape<pto::GlobalTensorDim::DIM_3, pto::GlobalTensorDim::DIM_4>(static_cast<int64_t>(_tg_acc_tiles_0[0].tile.GetValidRow()), static_cast<int64_t>(_tg_acc_tiles_0[0].tile.GetValidCol()));
+            TASSIGN(__inline_6_return_val_1, _tsg_b_tensor_ptrs_0[_bufidx_2_0] + (0 * (64) + 0));
+            TSTORE(__inline_6_return_val_1, _tg_acc_tiles_0[0].tile);
+            rls_buf(PIPE_FIX, 4, 0);
+            auto __inline_7_returned_1 = true;
+            auto __inline_2_returned_1 = true;
+            auto __pypto_load_4 = _array_0_0_storage[_expr_tmp_17_0]._pl_task_id;
+            auto _expr_tmp_28_0 = __pypto_load_4;
+            auto _expr_tmp_29_0 = static_cast<int64_t>(({int64_t __pypto_lhs = (_expr_tmp_28_0), __pypto_rhs = (2);int64_t __pypto_rem = __pypto_lhs % __pypto_rhs;__pypto_rem + ((__pypto_rem != 0 && ((__pypto_rem < 0) != (__pypto_rhs < 0))) ? __pypto_rhs : 0);}));
+            auto _expr_tmp_30_0 = _pl_bwd_ids_a_0[_expr_tmp_29_0];
+            set_intra_block(PIPE_MTE2, _expr_tmp_30_0);
+            set_intra_block(PIPE_MTE2, _expr_tmp_30_0 + 16);
+            auto __pypto_load_5 = _array_0_0_storage[_expr_tmp_17_0]._pl_task_id;
+            auto _expr_tmp_31_0 = __pypto_load_5;
+            auto _expr_tmp_32_0 = static_cast<int64_t>(({int64_t __pypto_lhs = (_expr_tmp_31_0), __pypto_rhs = (2);int64_t __pypto_rem = __pypto_lhs % __pypto_rhs;__pypto_rem + ((__pypto_rem != 0 && ((__pypto_rem < 0) != (__pypto_rhs < 0))) ? __pypto_rhs : 0);}));
+            auto _expr_tmp_33_0 = _pl_fwd_ids_b_0[_expr_tmp_32_0];
+            set_intra_block(PIPE_FIX, _expr_tmp_33_0);
+            set_intra_block(PIPE_FIX, _expr_tmp_33_0 + 16);
+        } else {
+        }
+        auto _expr_tmp_34_0 = static_cast<int64_t>((_pl_task_id_1 + 1));
+        auto _expr_tmp_35_0 = static_cast<int64_t>(({int64_t __pypto_lhs = (_expr_tmp_34_0), __pypto_rhs = (3);int64_t __pypto_rem = __pypto_lhs % __pypto_rhs;__pypto_rem + ((__pypto_rem != 0 && ((__pypto_rem < 0) != (__pypto_rhs < 0))) ? __pypto_rhs : 0);}));
+        auto _pl_task_id_2 = static_cast<int64_t>((_pl_task_id_1 + 1));
+        _pl_task_id_1 = _pl_task_id_2;
+        continue;
+    }
+    int64_t _pl_task_id_4 = _pl_task_id_1;
+
+    for (int64_t _pl_drain__iterator_0 = 0; _pl_drain__iterator_0 < 2; _pl_drain__iterator_0 += 1) {
+        auto _expr_tmp_36_0 = static_cast<int64_t>(({int64_t __pypto_lhs = (_pl_task_id_4), __pypto_rhs = (3);int64_t __pypto_rem = __pypto_lhs % __pypto_rhs;__pypto_rem + ((__pypto_rem != 0 && ((__pypto_rem < 0) != (__pypto_rhs < 0))) ? __pypto_rhs : 0);}));
+        _array_0_0_storage[_expr_tmp_36_0]._pl_is_valid = 0;
+        _array_0_0_storage[_expr_tmp_36_0]._pl_task_id = _pl_task_id_4;
+        auto _expr_tmp_37_0 = static_cast<int64_t>((_pl_task_id_4 + 2));
+        auto _expr_tmp_38_0 = static_cast<int64_t>(({int64_t __pypto_lhs = (_expr_tmp_37_0), __pypto_rhs = (3);int64_t __pypto_rem = __pypto_lhs % __pypto_rhs;__pypto_rem + ((__pypto_rem != 0 && ((__pypto_rem < 0) != (__pypto_rhs < 0))) ? __pypto_rhs : 0);}));
+        auto __pypto_load_6 = _array_0_0_storage[_expr_tmp_38_0]._pl_is_valid;
+        auto _expr_tmp_39_0 = __pypto_load_6;
+        if (((bool)_expr_tmp_39_0)) {
+            auto __pypto_load_7 = _array_0_0_storage[_expr_tmp_38_0]._pl_task_id;
+            auto _expr_tmp_40_0 = __pypto_load_7;
+            auto _expr_tmp_41_0 = static_cast<int64_t>(({int64_t __pypto_lhs = (_expr_tmp_40_0), __pypto_rhs = (2);int64_t __pypto_rem = __pypto_lhs % __pypto_rhs;__pypto_rem + ((__pypto_rem != 0 && ((__pypto_rem < 0) != (__pypto_rhs < 0))) ? __pypto_rhs : 0);}));
+            auto _expr_tmp_42_0 = _pl_fwd_ids_a_0[_expr_tmp_41_0];
+            wait_intra_block(PIPE_MTE2, _expr_tmp_42_0);
+            wait_intra_block(PIPE_MTE2, _expr_tmp_42_0 + 16);
+            auto __pypto_load_8 = _array_0_0_storage[_expr_tmp_38_0]._pl_task_id;
+            auto _expr_tmp_43_0 = __pypto_load_8;
+            auto _expr_tmp_44_0 = static_cast<int64_t>(({int64_t __pypto_lhs = (_expr_tmp_43_0), __pypto_rhs = (2);int64_t __pypto_rem = __pypto_lhs % __pypto_rhs;__pypto_rem + ((__pypto_rem != 0 && ((__pypto_rem < 0) != (__pypto_rhs < 0))) ? __pypto_rhs : 0);}));
+            auto _expr_tmp_45_0 = _pl_bwd_ids_b_0[_expr_tmp_44_0];
+            wait_intra_block(PIPE_FIX, _expr_tmp_45_0);
+            wait_intra_block(PIPE_FIX, _expr_tmp_45_0 + 16);
+            auto __pypto_load_9 = _array_0_0_storage[_expr_tmp_38_0].i;
+            auto _expr_tmp_46_0 = __pypto_load_9;
+            auto __inline_8_returned_0 = false;
+            _tg___inline_1_return_val_cursor_0.cursor = static_cast<int64_t>((_tg___inline_1_return_val_cursor_0.cursor + 1));
+            auto _bufidx_3_0 = static_cast<int64_t>(({int64_t __pypto_lhs = (_tg___inline_1_return_val_cursor_0.cursor), __pypto_rhs = (2);int64_t __pypto_rem = __pypto_lhs % __pypto_rhs;__pypto_rem + ((__pypto_rem != 0 && ((__pypto_rem < 0) != (__pypto_rhs < 0))) ? __pypto_rhs : 0);}));
+            _tsg___inline_0_return_val_cursor_0.cursor = static_cast<int64_t>((_tsg___inline_0_return_val_cursor_0.cursor + 1));
+            auto _bufidx_4_0 = static_cast<int64_t>(({int64_t __pypto_lhs = (_tsg___inline_0_return_val_cursor_0.cursor), __pypto_rhs = (2);int64_t __pypto_rem = __pypto_lhs % __pypto_rhs;__pypto_rem + ((__pypto_rem != 0 && ((__pypto_rem < 0) != (__pypto_rhs < 0))) ? __pypto_rhs : 0);}));
+            using __inline_9_return_val_1ShapeDim5 = pto::TileShape2D<half, pto::DYNAMIC, pto::DYNAMIC, Layout::ND>;
+            using __inline_9_return_val_1StrideDim5 = pto::Stride<-1, -1, -1, -1, -1>;
+            using __inline_9_return_val_1Type = GlobalTensor<half, __inline_9_return_val_1ShapeDim5, __inline_9_return_val_1StrideDim5, Layout::ND>;
+            __inline_9_return_val_1Type __inline_9_return_val_1(_tsg___inline_0_return_val_tensor_ptrs_0[_bufidx_4_0], __inline_9_return_val_1ShapeDim5(), __inline_9_return_val_1StrideDim5(1, 1, 1, pitch_0, 1));
+            auto __inline_10_returned_0 = false;
+            int64_t _tuple_anchor_47_0[] = {static_cast<int64_t>(0), static_cast<int64_t>(0)};
+            auto __sync_id_3 = _tg___inline_1_return_val_tiles_0[_bufidx_3_0].mutex_ids[0];
+            get_buf(PIPE_MTE2, __sync_id_3, 0);
+            __inline_9_return_val_1.SetShape<pto::GlobalTensorDim::DIM_3, pto::GlobalTensorDim::DIM_4>(static_cast<int64_t>(_tg___inline_1_return_val_tiles_0[_bufidx_3_0].tile.GetValidRow()), static_cast<int64_t>(_tg___inline_1_return_val_tiles_0[_bufidx_3_0].tile.GetValidCol()));
+            TASSIGN(__inline_9_return_val_1, _tsg___inline_0_return_val_tensor_ptrs_0[_bufidx_4_0] + (0 * (pitch_0) + 0));
+            TLOAD(_tg___inline_1_return_val_tiles_0[_bufidx_3_0].tile, __inline_9_return_val_1);
+            rls_buf(PIPE_MTE2, __sync_id_3, 0);
+            auto __inline_10_returned_1 = true;
+            auto __inline_11_returned_0 = false;
+            auto __sync_id_4 = _tg___inline_1_return_val_tiles_0[_bufidx_3_0].mutex_ids[0];
+            get_buf(PIPE_MTE1, 5, 0);
+            get_buf(PIPE_MTE1, __sync_id_4, 0);
+            TMOV<Tile<TileType::Left, half, 64, 64, BLayout::ColMajor, -1, -1, SLayout::RowMajor, 512, PadValue::Null, CompactMode::Normal>, Tile<TileType::Mat, half, 64, 64, BLayout::ColMajor, -1, -1, SLayout::RowMajor, 512, PadValue::Null, CompactMode::Normal>>(_tg_left_tiles_0[0].tile, _tg___inline_1_return_val_tiles_0[_bufidx_3_0].tile);
+            rls_buf(PIPE_MTE1, 5, 0);
+            rls_buf(PIPE_MTE1, __sync_id_4, 0);
+            auto __sync_id_5 = _tg___inline_1_return_val_tiles_0[_bufidx_3_0].mutex_ids[0];
+            get_buf(PIPE_MTE1, 6, 0);
+            get_buf(PIPE_MTE1, __sync_id_5, 0);
+            TMOV<Tile<TileType::Right, half, 64, 64, BLayout::RowMajor, -1, -1, SLayout::ColMajor, 512, PadValue::Null, CompactMode::Normal>, Tile<TileType::Mat, half, 64, 64, BLayout::ColMajor, -1, -1, SLayout::RowMajor, 512, PadValue::Null, CompactMode::Normal>>(_tg_right_tiles_0[0].tile, _tg___inline_1_return_val_tiles_0[_bufidx_3_0].tile);
+            rls_buf(PIPE_MTE1, 6, 0);
+            rls_buf(PIPE_MTE1, __sync_id_5, 0);
+            get_buf(PIPE_M, 4, 0);
+            get_buf(PIPE_M, 5, 0);
+            get_buf(PIPE_M, 6, 0);
+            TMATMUL(_tg_acc_tiles_0[0].tile, _tg_left_tiles_0[0].tile, _tg_right_tiles_0[0].tile);
+            rls_buf(PIPE_M, 4, 0);
+            rls_buf(PIPE_M, 5, 0);
+            rls_buf(PIPE_M, 6, 0);
+            auto __inline_11_returned_1 = true;
+            _tsg_b_cursor_0.cursor = static_cast<int64_t>((_tsg_b_cursor_0.cursor + 1));
+            auto _bufidx_5_0 = static_cast<int64_t>(({int64_t __pypto_lhs = (_tsg_b_cursor_0.cursor), __pypto_rhs = (2);int64_t __pypto_rem = __pypto_lhs % __pypto_rhs;__pypto_rem + ((__pypto_rem != 0 && ((__pypto_rem < 0) != (__pypto_rhs < 0))) ? __pypto_rhs : 0);}));
+            using __inline_12_return_val_1ShapeDim5 = pto::TileShape2D<half, pto::DYNAMIC, pto::DYNAMIC, Layout::ND>;
+            using __inline_12_return_val_1StrideDim5 = pto::Stride<-1, -1, -1, -1, -1>;
+            using __inline_12_return_val_1Type = GlobalTensor<half, __inline_12_return_val_1ShapeDim5, __inline_12_return_val_1StrideDim5, Layout::ND>;
+            __inline_12_return_val_1Type __inline_12_return_val_1(_tsg_b_tensor_ptrs_0[_bufidx_5_0], __inline_12_return_val_1ShapeDim5(), __inline_12_return_val_1StrideDim5(1, 1, 1, 64, 1));
+            auto __inline_13_returned_0 = false;
+            int64_t _tuple_anchor_48_0[] = {static_cast<int64_t>(0), static_cast<int64_t>(0)};
+            get_buf(PIPE_FIX, 4, 0);
+            __inline_12_return_val_1.SetShape<pto::GlobalTensorDim::DIM_3, pto::GlobalTensorDim::DIM_4>(static_cast<int64_t>(_tg_acc_tiles_0[0].tile.GetValidRow()), static_cast<int64_t>(_tg_acc_tiles_0[0].tile.GetValidCol()));
+            TASSIGN(__inline_12_return_val_1, _tsg_b_tensor_ptrs_0[_bufidx_5_0] + (0 * (64) + 0));
+            TSTORE(__inline_12_return_val_1, _tg_acc_tiles_0[0].tile);
+            rls_buf(PIPE_FIX, 4, 0);
+            auto __inline_13_returned_1 = true;
+            auto __inline_8_returned_1 = true;
+            auto __pypto_load_10 = _array_0_0_storage[_expr_tmp_38_0]._pl_task_id;
+            auto _expr_tmp_49_0 = __pypto_load_10;
+            auto _expr_tmp_50_0 = static_cast<int64_t>(({int64_t __pypto_lhs = (_expr_tmp_49_0), __pypto_rhs = (2);int64_t __pypto_rem = __pypto_lhs % __pypto_rhs;__pypto_rem + ((__pypto_rem != 0 && ((__pypto_rem < 0) != (__pypto_rhs < 0))) ? __pypto_rhs : 0);}));
+            auto _expr_tmp_51_0 = _pl_bwd_ids_a_0[_expr_tmp_50_0];
+            set_intra_block(PIPE_MTE2, _expr_tmp_51_0);
+            set_intra_block(PIPE_MTE2, _expr_tmp_51_0 + 16);
+            auto __pypto_load_11 = _array_0_0_storage[_expr_tmp_38_0]._pl_task_id;
+            auto _expr_tmp_52_0 = __pypto_load_11;
+            auto _expr_tmp_53_0 = static_cast<int64_t>(({int64_t __pypto_lhs = (_expr_tmp_52_0), __pypto_rhs = (2);int64_t __pypto_rem = __pypto_lhs % __pypto_rhs;__pypto_rem + ((__pypto_rem != 0 && ((__pypto_rem < 0) != (__pypto_rhs < 0))) ? __pypto_rhs : 0);}));
+            auto _expr_tmp_54_0 = _pl_fwd_ids_b_0[_expr_tmp_53_0];
+            set_intra_block(PIPE_FIX, _expr_tmp_54_0);
+            set_intra_block(PIPE_FIX, _expr_tmp_54_0 + 16);
+        } else {
+        }
+        auto _expr_tmp_55_0 = static_cast<int64_t>((_pl_task_id_4 + 1));
+        auto _expr_tmp_56_0 = static_cast<int64_t>(({int64_t __pypto_lhs = (_expr_tmp_55_0), __pypto_rhs = (3);int64_t __pypto_rem = __pypto_lhs % __pypto_rhs;__pypto_rem + ((__pypto_rem != 0 && ((__pypto_rem < 0) != (__pypto_rhs < 0))) ? __pypto_rhs : 0);}));
+        auto _pl_task_id_5 = static_cast<int64_t>((_pl_task_id_4 + 1));
+        _pl_task_id_4 = _pl_task_id_5;
+        continue;
+    }
+    wait_intra_block(PIPE_FIX, 12);
+    wait_intra_block(PIPE_FIX, 28);
+    wait_intra_block(PIPE_FIX, 13);
+    wait_intra_block(PIPE_FIX, 29);
+    return;
+}
+#endif

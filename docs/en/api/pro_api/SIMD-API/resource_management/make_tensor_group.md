@@ -30,6 +30,8 @@ pypto_pro.language.make_tensor_group(
     dtype: Optional[DType] = None,
     *,
     depth: int | None = None,
+    fwd_ids: list[int] | tuple[int, ...] | None = None,
+    bwd_ids: list[int] | tuple[int, ...] | None = None,
 ) -> TensorGroup
 ```
 
@@ -42,6 +44,8 @@ pypto_pro.language.make_tensor_group(
 | stride | Input | Optional sequence specifying the stride of each dimension in elements. Its length must match the number of dimensions in `shape`. Each entry can be an integer constant or a runtime integer scalar expression and must evaluate to a non-negative integer. If omitted, the strides follow a contiguous row-major layout derived from `shape`. |
 | dtype | Input | Optional Tensor element type, specified as a [DataType](../basic_data_structures/DataType.md). If specified, the views interpret the data at each address using this type. Otherwise, they inherit the source element type. All items in a sequence must have the same source element type, even when you specify `dtype`. |
 | depth | Input | Number of Tensors in the group. This keyword-only argument must be a positive compile-time integer. It is required for a single base address. For a sequence, it defaults to the sequence length and must equal that length if specified. |
+| fwd_ids | Input | Event ID for inter-core forward synchronization. This parameter is optional and is used only for [Automatic CV Parallel Pipeline](../../../../guide/programming_guide/pro/advanced_programming/auto_parallel_pipeline.md). The value is an integer sequence (list or tuple). It is ignored when the automatic pipeline is disabled. |
+| bwd_ids | Input | Event ID for inter-core backward synchronization. This parameter is optional and is used only for [Automatic CV Parallel Pipeline](../../../../guide/programming_guide/pro/advanced_programming/auto_parallel_pipeline.md). The value is an integer sequence (list or tuple). It is ignored when the automatic pipeline is disabled. |
 
 ## Constraints
 
@@ -50,7 +54,7 @@ pypto_pro.language.make_tensor_group(
 - For sub-byte data types, the last entry of an explicit `stride` must be the constant `1`. When you create multiple Tensors of a sub-byte data type from a single base address, the distance between consecutive starting addresses must be an even number of elements.
 - Each Tensor is a view of existing storage. The caller must ensure that all accesses described by `shape`, `stride`, and `dtype` stay within the valid memory range of the source and meet the alignment requirements of `dtype`.
 - In `group[i]`, the index can be a compile-time integer or a runtime integer expression, as in `g[i]` or `g[(i + 1) % 2]`. The index must satisfy `0 <= i < depth`.
-- TensorGroup does not insert synchronization operations. When Cube and Vector exchange data through GM, the caller must synchronize them explicitly.
+- If automatic pipelining is disabled or no inter-core event IDs are configured, the caller must explicitly synchronize data transfers between Cube and Vector through GM.
 
 ## Return Value
 

@@ -27,6 +27,8 @@ from __future__ import annotations
 
 import ast
 
+from pypto_pro.language.parser._buffer_parser import TensorGroupFacts
+
 from ..._errors import InvalidArgument, InvalidOperation, InvalidType, NotSupported, current_span, span_of
 from ._astutil import (
     buffer_decl_location,
@@ -62,8 +64,7 @@ def buffer_users(graph) -> dict:
 def validate_kernel_buffers(sync, used: set) -> None:
     """Every declared cross-core buffer must be used by at least one pipeline.
 
-    ``used`` is every buffer any pipeline touches, handed in rather than gathered here so
-    this module keeps importing nothing but its own leaf helper.
+    ``used`` is the union of the buffers touched by all pipeline loops.
 
     The per-loop half lives in _check_cross_core_users, which cannot say anything here: a
     buffer belonging to another loop is legitimately absent from this one. Unused ANYWHERE
@@ -95,7 +96,7 @@ def reject_buffer_decls_in_loops(func_def, buffer_facts: dict) -> None:
             made_by = f" (declared at {declared_at})" if declared_at else ""
             raise InvalidOperation(
                 f"pipeline: buffer '{name}'{made_by} is declared inside a loop. The pipeline uses "
-                f"one buffer across the whole loop, but a tile group declared inside it restarts its "
+                f"one buffer across the whole loop, but a group declared inside it restarts its "
                 f"slot rotation every iteration, and the drain after the loop runs stages that still "
                 f"use it.\n"
                 f"Move the declaration before the outermost loop.",
@@ -123,14 +124,14 @@ def validate_sync(graph, info, cycles, schedule) -> None:
 
 
 def _check_slot_counts(graph, info, users: dict, schedule: list) -> None:
-    """A cross-core buffer needs one tile per beat its two stages sit apart, plus one.
+    """A cross-core buffer needs one slot per beat its two stages sit apart, plus one.
 
     While the producer works on task t its consumer is still on task ``t - dist``, so tasks
     ``t - dist .. t`` are all live at once: the one being written, the one being read, and
-    every one in between that is written but not yet read. One tile short and the producer
-    lands on the tile the consumer is reading.
+    every one in between that is written but not yet read. One slot short and the producer
+    lands on the slot the consumer is reading.
 
-    ``dist`` is read from the schedule rather than from the graph's edges: once the tiles run
+    ``dist`` is read from the schedule rather than from the graph's edges: once the slots run
     out the edges themselves are distorted (the producer laps the consumer, and the lane scan
     then pairs a read with a write from a later task), so the edge no longer states the
     distance the schedule asked for.
@@ -147,12 +148,17 @@ def _check_slot_counts(graph, info, users: dict, schedule: list) -> None:
         have = graph.slots[region]
         if have >= needed:
             continue
+        depth_source = (
+            "depth or the length of the address sequence"
+            if isinstance(buf.facts, TensorGroupFacts)
+            else "depth or the length of mutex_ids"
+        )
         raise InvalidArgument(
             f"pipeline: cross-core buffer '{buf_name}' has {have} slot(s), but at this "
             f"preload its producer '{producer[1]}' runs {needed - 1} iteration(s) ahead of "
             f"its consumer '{consumer[1]}', so {needed} slots are live at once. Give it "
-            f"{needed} slots (its depth or the length of mutex_ids, and of fwd_ids/bwd_ids "
-            f"unless those are a single shared id), or lower `preload`.",
+            f"{needed} slots by adjusting {depth_source}, or lower `preload`. "
+            f"Update fwd_ids/bwd_ids to match unless using a single shared id.",
             span=info.sync.decl_spans.get(buf_name),
         )
 
@@ -182,7 +188,7 @@ def _check_stable_distances(graph) -> None:
         f"{detail}\n"
         "This means a stage advances one of these buffers a different number of times per "
         "iteration than the slot timeline (task % slot_count) assumes. Take exactly one "
-        "slot per buffer per stage, or give the buffer its own tile_group per handover."
+        "slot per buffer per stage, or use a separate group per handover."
     )
 
 
@@ -234,7 +240,8 @@ def _check_cross_core_users(info, users: dict) -> None:
       3+ users      one variable standing in for several producer/consumer pairs IN ONE LOOP.
                     Ids are resolved per buffer, so two pairs would share one id group and
                     their differently-skewed edges would interleave. Declare a separate
-                    tile_group per pair (the same `addrs` may be reused).
+                    group per pair.
+      GM direction  the first stage must write the slot and the second must read it.
     """
     for buf_name, buf in info.sync.buffers.items():
         if buf.fwd_ids_node is None and buf.bwd_ids_node is None:
@@ -253,11 +260,15 @@ def _check_cross_core_users(info, users: dict) -> None:
                 span=info.sync.decl_spans.get(buf_name),
             )
         if len(entries) > 2:
+            advice = (
+                "Declare a separate tensor group with independent GM storage per pair."
+                if isinstance(buf.facts, TensorGroupFacts)
+                else "Declare one tile_group per pair — they may share the same addrs and mutex_ids."
+            )
             raise InvalidOperation(
                 f"pipeline: cross-core buffer '{buf_name}' is used by {len(entries)} stages "
                 f"{names}. One buffer variable carries one producer/consumer pair, since its "
-                f"event ids are resolved per buffer. Declare one tile_group per pair — they "
-                f"may share the same addrs and mutex_ids.",
+                f"event ids are resolved per buffer. {advice}",
                 span=info.sync.decl_spans.get(buf_name),
             )
         sections = {e[2] for e in entries}
@@ -265,7 +276,8 @@ def _check_cross_core_users(info, users: dict) -> None:
             raise InvalidOperation(
                 f"pipeline: cross-core buffer '{buf_name}' is used only by "
                 f"'{sections.pop()}' stages {names}. Cross-core sync orders work across the "
-                f"cube/vector boundary; same-core ordering comes from auto_mutex instead.",
+                f"cube/vector boundary. Use adjacent stages on different cores or drop the "
+                f"cross-core ids.",
                 span=info.sync.decl_spans.get(buf_name),
             )
         producer, consumer = entries[0], entries[1]
@@ -279,6 +291,17 @@ def _check_cross_core_users(info, users: dict) -> None:
                 f"or move the two stages next to each other.",
                 span=info.sync.decl_spans.get(buf_name),
             )
+        if isinstance(buf.facts, TensorGroupFacts):
+            writes = any("W" in role for role in producer[3])
+            reads = any("R" in role for role in consumer[3])
+            if not writes or not reads:
+                invalid = producer if not writes else consumer
+                raise InvalidOperation(
+                    f"pipeline: for GM buffer '{buf_name}', stage '{producer[1]}' must write "
+                    f"the slot and stage '{consumer[1]}' must read it. Observed roles: "
+                    f"'{producer[1]}' {sorted(producer[3])}, '{consumer[1]}' {sorted(consumer[3])}.",
+                    span=span_of(info.stages[invalid[0]].call_node),
+                )
 
 
 def _check_event_id_counts(graph, info) -> None:
@@ -667,14 +690,19 @@ def validate_slot_picks(info, tracked: set, helper_defs: dict) -> None:
     """
     if info.pipeline_loop is None or not tracked:
         return
-    _reject_slot_picks(info.pipeline_loop, tracked, helper_defs, frozenset(), "", None)
+    # A local tile sharing an address is tracked without its own cross-core IDs.
+    groups = dict.fromkeys(tracked, "tile")
+    for name, buf in info.sync.buffers.items():
+        if isinstance(buf.facts, TensorGroupFacts):
+            groups[name] = "tensor"
+    _reject_slot_picks(info.pipeline_loop, groups, helper_defs, frozenset(), "", None)
 
 
-def _reject_slot_picks(tree, groups: set, helper_defs: dict, seen: frozenset, where: str, call) -> None:
+def _reject_slot_picks(tree, groups: dict[str, str], helper_defs: dict, seen: frozenset, where: str, call) -> None:
     """Raise on any slot pick in ``tree``, following calls into the helpers it makes.
 
-    ``groups`` are the names that hold a tracked group in this tree's own scope: the buffer
-    names at the top, and inside a helper the parameters one was passed to. ``call`` is the
+    ``groups`` maps tracked names to their group kind in this scope: the buffer names
+    at the top, and inside a helper the parameters one was passed to. ``call`` is the
     loop-body call that led into the helper, where an error found inside it is reported;
     None at the top, where the pick itself is in the loop body.
     """
@@ -684,13 +712,12 @@ def _reject_slot_picks(tree, groups: set, helper_defs: dict, seen: frozenset, wh
             group, kind = pick
             accessor = "[...]" if kind == "index" else f".{kind}()"
             raise InvalidOperation(
-                f"pipeline: a statement{where} takes a slot from tile group '{group}' "
+                f"pipeline: a statement{where} takes a slot from {groups[group]} group '{group}' "
                 f"(`{group}{accessor}`) inside the pipeline loop but outside any stage. A slot "
                 f"belongs to one task, and in the loop body only a stage runs once per task — "
                 f"the rest runs once per beat, including the fill and drain beats where there "
                 f"is no task at all.\n"
-                f"Take the slot inside the stage function, or outside the pipeline loop, where "
-                f"its index is carried through ctx.",
+                f"Pass the group to the stage function and take the slot there.",
                 span=span_of(call or node),
             )
         if not isinstance(node, ast.Call):
@@ -700,7 +727,7 @@ def _reject_slot_picks(tree, groups: set, helper_defs: dict, seen: frozenset, wh
             continue
         params = [a.arg for a in callee.args.args]
         passed = {
-            params[pos]
+            params[pos]: groups[arg.id]
             for pos, arg in enumerate(node.args)
             if pos < len(params) and isinstance(arg, ast.Name) and arg.id in groups
         }

@@ -7,7 +7,7 @@ CV融合算子中，Cube和Vector的计算相互依赖，若按串行流水执�
 自动CV并行流水是pypto_pro.language.jit的一项编译期变换，包含两个能力：
 
 - **自动流水排布**：把用户手写的CV融合算子串行流水kernel代码，自动改写成并行流水版本，提升性能；
-- **自动核间同步**：用户开发的串行版本不需要手写任何CV核间同步指令，并行流水版本会插入全部所需的核间同步。
+- **自动核间同步**：框架根据跨核共享Buffer的读写关系和配置的同步ID，在生产者和消费者之间插入核间同步。
 
 下图对比了同一个算子（4个stage，Cube/Vector交替）在串行流水与并行流水（Cube提前2次执行）下的执行图：
 
@@ -41,34 +41,48 @@ def stage1(ki, a, b_l1, a_l1_db, left_db, right_db, acc_db, mm1_vec_db):
 > [!NOTE]说明
 >
 > - stage函数不能嵌套stage，也不能有返回值；stage调用的普通函数不能返回Tile或Tile Group。
-> - stage函数的参数支持标量（整数、浮点、布尔）、定长一维标量数组、Tensor、Tile、Tile Group、普通元组、`pypto_pro.language.make_tuple()`的返回值，以及`pypto_pro.language.struct()`创建或`pypto_pro.language.struct`装饰器声明的结构体。结构体按字段逐个快照进流水context：必须在流水循环外创建、在循环内更新字段。结构体字段只支持标量和定长一维标量数组。不支持`pypto_pro.language.struct_array()`。在流水循环外由内联helper返回的结构体可以绑定到变量后再作为stage参数传入；建议在流水循环外统一创建结构体，避免在各分支中分别新建后合流。`pypto_pro.language.make_tuple()`和普通元组中的值需要在流水循环外确定，循环内不随迭代变化。
+> - stage函数的参数支持标量（整数、浮点、布尔）、定长一维标量数组、Tensor、TensorGroup、Tile、Tile Group、普通元组、`pypto_pro.language.make_tuple()`的返回值，以及`pypto_pro.language.struct()`创建或`pypto_pro.language.struct`装饰器声明的结构体。结构体按字段逐个快照进流水context：必须在流水循环外创建、在循环内更新字段。结构体字段只支持标量和定长一维标量数组。不支持`pypto_pro.language.struct_array()`。在流水循环外由内联helper返回的结构体可以绑定到变量后再作为stage参数传入；建议在流水循环外统一创建结构体，避免在各分支中分别新建后合流。`pypto_pro.language.make_tuple()`和普通元组中的值需要在流水循环外确定，循环内不随迭代变化。
 
 ### 声明跨核共享Buffer
 
-跨核共享Buffer只能使用每个核私有的UB或L1 Buffer，通过make_tile_group接口声明，**不支持使用GM（workspace）交接数据**。本节将轮转使用的每个位置统称为slot，一个slot就是Buffer中的一块Tile。
+相邻的Cube和Vector stage可以通过片上Buffer或GM传递数据。同一条流水可以同时使用这两种方式。下文将轮转使用的每个位置称为一个slot。
 
-`mutex_ids`与`fwd_ids`、`bwd_ids`作用于不同范围：`mutex_ids`用于管理核内Tile的流水同步和地址复用；`fwd_ids`、`bwd_ids`用于Cube与Vector之间的数据交接。声明了`fwd_ids`或`bwd_ids`，且该Buffer分别被Cube stage和Vector stage使用时，框架才将其识别为跨核共享Buffer，并插入相应的核间同步。
+| 存储位置 | 声明接口 | 一个slot对应的对象 |
+|---|---|---|
+| UB或L1 Buffer | [pypto_pro.language.make_tile_group](../../../../../api/pro_api/SIMD-API/resource_management/make_tile_group.md) | 一块Tile |
+| GM | [pypto_pro.language.make_tensor_group](../../../../../api/pro_api/SIMD-API/resource_management/make_tensor_group.md) | 一个ND Tensor视图 |
 
-`fwd_ids`和`bwd_ids`的数量不要求始终与slot数一致：可以为每个slot分别配置一个id，也可以只配置一个由所有slot共用的id。共用一个核间同步id会使不同slot之间的交接串行化，能够减少同步id占用，但可能降低流水并行度。
+启用自动流水并为跨核共享Buffer配置`fwd_ids`或`bwd_ids`后，框架按配置的方向插入核间同步。`preload=0`时也会插入同步。即使只需一个slot，也应使用TileGroup或TensorGroup声明跨核共享Buffer并配置同步ID。循环使用同一组slot时，建议同时配置两个方向。
 
-其中`fwd_ids`为正向同步（生产者写完通知消费者），生产者stage之后插入set、消费者stage之前插入wait；`bwd_ids`为反向同步（消费者用完通知生产者可以覆写），消费者stage之后插入set、生产者stage之前插入wait。只配置`fwd_ids`时，仅保证消费者读到的是生产者写完的数据，不保证生产者下一轮覆写时消费者已经读完。每次迭代使用的slot按slot数轮转；核间同步id则按`ids[迭代序号 % len(ids)]`轮转，因此二者的轮转周期可以不同。
+| 参数 | 生产者 | 消费者 | 保证 |
+|---|---|---|---|
+| `fwd_ids` | 写完后发送信号 | 读取前等待信号 | 数据写完后才读取 |
+| `bwd_ids` | 覆写前等待信号 | 读完后发送信号 | 数据读完后才覆写 |
 
-生产者与消费者位于两个核上，各自持有一份该Buffer的slot游标，且每个stage从它第一次被执行起每次迭代各前进一格，因此两个核的游标值都等于该stage当前处理的任务序号：生产者为某个任务写入的slot，与消费者处理该任务时取到的slot自动一致，用`group.next()`取slot即可，无需自行计算下标。
+只配置一个方向时，用户需自行保证另一个方向的依赖。例如，只配置`fwd_ids`时，生产者可能在消费者读完前覆写同一个slot。`mutex_ids`用于核内Tile同步，不能替代上述核间同步。
+
+#### 配置同步ID和轮转顺序
+
+每个方向的同步ID按`ids[t % len(ids)]`轮转，`t`是从0开始的有效任务序号。生产者和消费者须为同一个任务选取同一个slot，每个任务只用一个slot。两端可以采用以下任一种写法。
+
+- **按游标取槽**。两端在各自的stage内为每个任务各调用一次`group.next()`。首次调用返回`group[0]`，之后按下标顺序循环。需要多次访问时，先将返回值赋给变量，避免重复推进游标。
+- **按下标取槽**。两端使用相同的连续任务序号和起始偏移。例如，深度为3时，`group[(t + 1) % 3]`依次选取slot 1、2、0、1、2、0。下标访问不改变游标。嵌套循环或跳过部分迭代时，应按实际执行的任务连续计数，避免在循环交界处重复取槽或跳槽。
 
 > [!NOTE]说明
 >
-> - 跨核Buffer和核内Buffer需要在kernel函数体内、所有循环之外声明，也可以由kernel函数体内调用的普通函数返回；不能写在stage内，也不能写在stage调用的普通函数中。
+> - 在kernel函数体内、所有循环之外声明跨核Buffer和核内Buffer，也可以在此处调用普通函数返回Buffer。不能在stage或stage调用的普通函数内声明这些Buffer。
 > - 声明的返回值必须绑定到kernel函数体内的变量，不能直接作为实参传入调用。
 > - 每个Buffer使用不同的变量名，不同section中也不能重名。
-> - 自动流水只识别make_tile_group声明的跨核共享Buffer。[pypto_pro.language.make_tensor](../../../../../api/pro_api/SIMD-API/resource_management/make_tensor.md)创建的GM上的Tensor视图不是跨核共享Buffer，Cube与Vector通过它交接数据时框架不会插入任何核间同步；需要跨核交接的数据必须放在UB或L1 Buffer中。
-> - 自动流水不扫描[pypto_pro.language.make_tile](../../../../../api/pro_api/SIMD-API/resource_management/make_tile.md)声明的Tile，不会为访问它的op插入任何同步。框架也不检查它的地址，其地址范围与跨核Buffer（或与跨核Buffer复用地址的Buffer）重叠时不会报错，但同样不会插入同步，需由开发者自行保证地址不冲突。参与流水的Buffer建议统一用make_tile_group声明，不需要轮转和自动同步时只配置`depth`、不配置`mutex_ids`即可。
-> - 一个跨核Buffer需要恰好被相邻的两个stage使用，两个stage分别位于Cube和Vector上，并构成一对一的生产者和消费者关系。需要把数据送到更后面的stage时，应逐级交接。
-> - `fwd_ids`和`bwd_ids`的取值范围为0～15，只能直接写编译期常量整数列表，或使用kernel外绑定到整数列表的变量，不支持切片、拼接、函数调用等表达式。ID数量需要等于slot数或等于1；等于1时所有slot共用同一个同步ID，可能降低性能。
-> - 同一个跨核Buffer在每次迭代中只允许取用一个slot，且取用顺序必须按slot编号依次循环。以`depth=3`为例，取用序列为slot0、slot1、slot2、slot0、slot1……起始slot可任意选取，但不允许跳过中间的slot，也不允许在相邻迭代中重复取用同一个slot。使用`group.next()`取slot时自动满足该顺序；使用下标取slot时，下标需写成`(循环变量 + 编译期常量) % depth`的形式，例如`g[i % 3]`、`g[(i + 1) % 3]`。
-> - 对于跨核Buffer，按stage在主循环中的书写顺序编号（与第一个stage位于Cube还是Vector无关），写该Buffer的stage编号为奇数时至少需要2个slot，为偶数时至少需要`preload`个slot；slot数不足时会在编译期报错，并提示所需的最小slot数。核内Buffer的slot数下限另见[声明核内Buffer](#声明核内buffer)。
-> - 在空间充足时，可以分配多于下限的slot，并根据实测结果判断是否有性能收益。调整slot数时，需要同步调整`fwd_ids`和`bwd_ids`的数量以及Buffer占用的空间；核间同步ID配置为所有slot共用的单个ID时除外。
+> - 自动流水不跟踪[pypto_pro.language.make_tile](../../../../../api/pro_api/SIMD-API/resource_management/make_tile.md)创建的单个Tile和[pypto_pro.language.make_tensor](../../../../../api/pro_api/SIMD-API/resource_management/make_tensor.md)创建的单个Tensor，不会为其插入核间同步，也不检查其地址是否与跨核Buffer重叠。用户需自行保证地址不冲突。
+> - 算子使用上述Tile时，框架会提示该Tile未被跟踪。使用上述Tensor或未配置核间同步ID的TensorGroup时，框架不会提示缺少核间同步。
+> - 在同一条流水中，每个跨核Buffer只能由相邻的两个stage使用。一个stage写入数据，另一个stage在另一种核上读取数据。需要把数据送到更后面的stage时，应逐级交接。
+> - `fwd_ids`和`bwd_ids`分别为由编译期整数构成的非空列表或元组，ID取值范围为0～15。每个方向可按slot数量配置ID，也可只配置一个ID供所有slot共用。共用ID可能降低并行度。同一条流水中，GM和片上Buffer共用核间同步ID，建议为不同Buffer及不同方向分配不同的ID。
+> - `preload=0`时，跨核Buffer至少需要1个slot。`preload>0`时，按主循环中的书写顺序从1开始给stage编号。生产者编号为奇数时至少需要2个slot，为偶数时至少需要`preload`个slot。slot数不足时编译器会提示所需的最小值。
+> - 调整slot数时，需重新核算存储空间。按slot数量配置ID的方向也要同步调整ID数量。
 
-`mutex_ids`需要为Buffer中的每个Tile配置一个id，因此其数量与Tile数一致。`target_memory`仅声明Buffer所在的物理存储空间，不表示是否跨核；跨核共享Buffer支持UB和L1 Buffer。下面的`mm1_vec_db`是Cube stage将计算结果交给Vector stage的示例；在后文完整示例中，`p_mat_db`由Vector stage写入后交给Cube stage读取。两者的跨核关系都由stage的生产者/消费者关系以及`fwd_ids`、`bwd_ids`确定。
+#### 使用UB或L1 Buffer
+
+`target_memory`指定Tile所在的存储空间。以下示例中，Cube将计算结果写入UB中的`mm1_vec_db`，Vector从中读取。每块Tile配置一个核内mutex ID，两个方向各配置两个核间同步ID。
 
 ```python
 import pypto_pro.language as pl
@@ -87,9 +101,35 @@ mm1_vec_db = pl.make_tile_group(
 > - 复用地址时最多允许两块Buffer复用，双方的Tile数和`mutex_ids`需要一致；`mutex_ids`不同不能形成地址互斥。
 > - 调整Tile数时，还需要同步调整`mutex_ids`的数量和Buffer占用的地址空间。
 
+#### 使用GM
+
+以下示例在kernel的循环外声明GM双缓冲`mm1_gm_db`，由Cube写入计算结果，Vector读取。每个CV执行组使用两个64×64的FP32 Tensor，共占用32768字节。kernel入参`ws`的类型为`pl.Ptr[pl.DT_UINT8]`，因此可以按字节偏移。
+
+```python
+import pypto_pro.language as pl
+
+group_id = pl.get_block_idx() // pl.get_subblock_num()
+base = pl.addptr(ws, group_id * (2 * 64 * 64 * 4))
+mm1_gm_db = pl.make_tensor_group(
+    base, [64, 64], dtype=pl.DT_FP32,
+    depth=2,
+    fwd_ids=[0, 1],
+    bwd_ids=[2, 3],
+)
+```
+
+同一执行组内的AIC和AIV通过相同的`group_id`定位到同一段GM。若`ws`使用其他指针类型，请按指针的元素大小换算`pypto_pro.language.addptr`的偏移量。
+
+> [!NOTE]说明
+>
+> - 自动流水不支持从GM跨核Buffer中选出的Tensor派生指针或新视图。
+> - GM跨核Buffer不支持`mutex_ids`或地址复用。框架不分配GM，也不检查GM地址是否重叠。用户需为不同执行组、不同Buffer和组内各slot划分互不重叠的区域，保证容量和对齐满足访问要求。
+
+以FlashAttention为例，Cube先将QK写入GM，Vector读取QK并计算Softmax，将结果P写入L1 Buffer。Cube读取P后计算PV，将PV写入另一块GM，最后由Vector读取PV并更新输出。QK和PV分别使用独立的TensorGroup，P使用TileGroup。
+
 ### 声明核内Buffer
 
-未配置`fwd_ids`和`bwd_ids`的Buffer为核内Buffer，其流水同步和地址复用由`mutex_ids`配合`auto_mutex`完成，不涉及核间同步。核内Buffer不要求恰好被相邻的两个stage使用：同一个核上的多个stage都可以使用同一个核内Buffer，这些stage之间也可以间隔其他stage。核内Buffer不能同时被Cube stage和Vector stage使用，框架不会为其插入核间同步，也不会报错。
+未配置`fwd_ids`和`bwd_ids`的TileGroup为核内Buffer，其流水同步和地址复用由`mutex_ids`配合`auto_mutex`完成，不涉及核间同步。核内Buffer不要求恰好被相邻的两个stage使用：同一个核上的多个stage都可以使用同一个核内Buffer，这些stage之间也可以间隔其他stage。核内Buffer不能同时被Cube stage和Vector stage使用，框架不会为其插入核间同步，也不会报错。
 
 #### 两种取槽写法
 
@@ -173,9 +213,9 @@ for kj in pl.range(0, M_ITER):        # 第二条流水
 | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | preload | 表示上游核提前迭代计算的次数，类型为int或list[int]。传入单个整数时，kernel内所有流水循环共用该值；传入列表时，按源码顺序为每个流水循环单独配置。取值为0的循环不做流水改写，只在原串行循环中插入核间同步。 |
 
-**建议流程**：先配置**preload=0**执行，确认串行版本精度正确，再逐步调大preload开启流水。调大preload的同时，需按[声明跨核共享Buffer](#声明跨核共享buffer)后的说明检查各跨核Buffer的Tile数是否够用，并按[声明核内Buffer](#声明核内buffer)检查各核内Buffer的Tile数是否够用。多个流水循环时可以只把其中一条配成0（如preload=[0, 2]），单独验证这条流水的串行精度。
+**建议流程**：先配置**preload=0**执行，确认串行版本精度正确，再逐步调大preload开启流水。调大preload的同时，需按[声明跨核共享Buffer](#声明跨核共享buffer)后的说明检查各跨核Buffer的slot数是否够用，并按[声明核内Buffer](#声明核内buffer)检查各核内Buffer的Tile数是否够用。多个流水循环时可以只把其中一条配成0（如preload=[0, 2]），单独验证这条流水的串行精度。
 
-调优时应同时观察`preload`和Buffer Tile数对性能的影响。如果增大`preload`或增加Tile后性能没有提升，可将Tile数减少到当前`preload`对应的最小值，以节省片上存储空间；减少后仍需满足[声明跨核共享Buffer](#声明跨核共享buffer)后说明和[声明核内Buffer](#声明核内buffer)中的slot数下限，并重新验证精度和性能。
+调优时应同时观察`preload`和slot数对性能的影响。如果增加slot没有提升性能，可在满足slot数下限的前提下减少存储空间，并重新验证精度和性能。
 
 > [!NOTE]说明
 >

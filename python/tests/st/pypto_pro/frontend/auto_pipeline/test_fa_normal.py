@@ -11,8 +11,7 @@
 
 """FlashAttention performance kernel using PyPTO IR manual (non-SSA) mode — DN mode.
 
-The two cross-core handovers go through UB; test_fa_gm hands the same data over
-through GM instead.
+QK and PV pass from Cube to Vector through UB or GM. P returns through L1 in both cases.
 
 DN (DecN) mode differences vs standard ND mode:
   - compute_qk: K x Q^T (left/right swapped vs Q x K^T),
@@ -34,6 +33,7 @@ import os
 
 import pypto_pro.language as pl
 from pypto_pro.language import Vf as vf  # noqa: N813
+from pypto_pro.runtime.tilingkey import TilingKeyField
 import pytest
 import torch
 
@@ -333,8 +333,8 @@ def last_div_vf(dst_tile, cur_tile, exp_sum_tile):
 
 
 @pl.pipeline.stage
-def compute_qk(ki, sq_off, tick, q, k, cur_q_slot, k_l1_db, left_db, right_db, acc_db, qk_vec_db):
-    """QK matmul stage (Cube). Writes qk_vec."""
+def compute_qk(ki, sq_off, tick, q, k, cur_q_slot, k_l1_db, left_db, right_db, acc_db, qk_db):
+    """QK matmul stage (Cube). Writes QK."""
     skv_off = ki * TKV
     if ki == 0:
         pl.load(cur_q_slot, q, [sq_off, 0], order=[1, 0])
@@ -346,13 +346,16 @@ def compute_qk(ki, sq_off, tick, q, k, cur_q_slot, k_l1_db, left_db, right_db, a
     pl.move(qk_left, cur_k_slot)
     pl.move(qk_right, cur_q_slot)
     pl.matmul(qk_acc, qk_left, qk_right)
-    qk_dst = qk_vec_db.next()
-    pl.move(qk_dst, qk_acc, acc_to_vec_mode=pl.AccToVecMode.DualModeSplitN)
+    qk_dst = qk_db.next()
+    if UseGM:  # noqa: F821
+        pl.store(qk_dst, qk_acc, [0, 0])
+    else:
+        pl.move(qk_dst, qk_acc, acc_to_vec_mode=pl.AccToVecMode.DualModeSplitN)
 
 
 @pl.pipeline.stage
-def compute_pv(ki, tick, v, v_l1_db, p_mat_db, left_db, right_db, acc_db, pv_vec_db):
-    """PV matmul stage (Cube). Reads p_mat, writes pv_vec."""
+def compute_pv(ki, tick, v, v_l1_db, p_mat_db, left_db, right_db, acc_db, pv_db):
+    """PV matmul stage (Cube). Reads p_mat, writes PV."""
     sv_off = ki * TKV
     cur_v_slot = v_l1_db.next()
     cur_p_slot = p_mat_db.next()
@@ -363,8 +366,11 @@ def compute_pv(ki, tick, v, v_l1_db, p_mat_db, left_db, right_db, acc_db, pv_vec
     pl.move(pv_left, cur_p_slot)
     pl.move(pv_right, cur_v_slot)
     pl.matmul(pv_acc, pv_left, pv_right)
-    pv_dst = pv_vec_db.next()
-    pl.move(pv_dst, pv_acc, acc_to_vec_mode=pl.AccToVecMode.DualModeSplitM)
+    pv_dst = pv_db.next()
+    if UseGM:  # noqa: F821
+        pl.store(pv_dst, pv_acc, [0, 0])
+    else:
+        pl.move(pv_dst, pv_acc, acc_to_vec_mode=pl.AccToVecMode.DualModeSplitM)
 
 
 @pl.pipeline.stage
@@ -373,6 +379,7 @@ def compute_p(
     tick,
     q_count,
     sub_id,
+    qk_db,
     qk_vec_db,
     p_f16_db,
     p_f16_main_db,
@@ -382,11 +389,13 @@ def compute_p(
     global_sum_rm_buf,
     exp_corr_rm_fifo,
 ):
-    """Softmax stage (Vector). Reads qk_vec, writes p_mat."""
+    """Softmax stage (Vector). Reads QK, writes p_mat."""
     global_max_rm_cur = global_max_rm_buf[q_count % 3]
     global_sum_rm_cur = global_sum_rm_buf[q_count % 3]
     exp_corr_rm_cur = exp_corr_rm_fifo[tick % 3]
     qk_slot = qk_vec_db.next()
+    if UseGM:  # noqa: F821
+        pl.load(qk_slot, qk_db.next(), [0, TS_HALF * sub_id])
     p_f16_slot = p_f16_db.next()
     p_f16_main_slot = p_f16_main_db.next()
     p_f16_back_slot = p_f16_back_db.next()
@@ -419,14 +428,17 @@ def compute_gu(
     sq_off,
     row_off,
     o,
+    pv_db,
     pv_vec_db,
     running_o_buf,
     o_f16_buf,
     global_sum_rm_buf,
     exp_corr_rm_fifo,
 ):
-    """Flash update stage (Vector). Reads pv_vec, writes output."""
+    """Flash update stage (Vector). Reads PV, writes output."""
     pv_slot = pv_vec_db.next()
+    if UseGM:  # noqa: F821
+        pl.load(pv_slot, pv_db.next(), [row_off, 0])
     running_o = running_o_buf.next()
     o_f16 = o_f16_buf.next()
     gsum_gu = global_sum_rm_buf[q_count % 3]
@@ -458,12 +470,23 @@ def compute_gu(
 # ================================================================
 
 
-@pl.jit(auto_mutex=True, pipeline=pl.pipeline.PipelineConfig(preload=2))
-def fa_ub_auto_pipeline_kernel(
+class CrossCoreBufferKey:
+    UseGM = TilingKeyField(bits=1, values=[0, 1])
+
+
+GUARD = 512
+QK_BYTES = 2 * TKV * TS * 4
+PV_BYTES = 2 * TS * TD * 4
+WS_PER_CORE = QK_BYTES + PV_BYTES + 3 * GUARD
+
+
+@pl.jit(auto_mutex=True, tiling_key=CrossCoreBufferKey, pipeline=pl.pipeline.PipelineConfig(preload=2))
+def fa_auto_pipeline_kernel(
     q: pl.Tensor[[pl.DYNAMIC, pl.DYNAMIC], pl.DT_FP16],
     k: pl.Tensor[[pl.DYNAMIC, pl.DYNAMIC], pl.DT_FP16],
     v: pl.Tensor[[pl.DYNAMIC, pl.DYNAMIC], pl.DT_FP16],
     o: pl.Tensor[[pl.DYNAMIC, pl.DYNAMIC], pl.DT_FP16],
+    ws: pl.Ptr[pl.DT_UINT8] = None,
 ):
 
     sq_dim = q.shape[0]
@@ -474,20 +497,30 @@ def fa_ub_auto_pipeline_kernel(
     core_id = pl.get_block_idx() // pl.get_subblock_num()
 
     # ===== Cross-core shared buffers (outside sections) =====
+    # Vector functions always read UB. Only the group shared across cores needs event IDs.
     qk_vec_db = pl.make_tile_group(
         type=pl.TileType(shape=[TKV, TS_HALF], dtype=pl.DT_FP32, target_memory=pl.MemorySpace.Vec),
         addrs=VA0,
         mutex_ids=[14, 15],
-        fwd_ids=[0, 1],
-        bwd_ids=[2, 3],
+        fwd_ids=None if UseGM else [0, 1],  # noqa: F821
+        bwd_ids=None if UseGM else [2, 3],  # noqa: F821
     )
     pv_vec_db = pl.make_tile_group(
         type=pl.TileType(shape=[TS_HALF, TD], dtype=pl.DT_FP32, target_memory=pl.MemorySpace.Vec),
         addrs=VA8,
         mutex_ids=[16, 17],
-        fwd_ids=[7, 8],
-        bwd_ids=[9, 10],
+        fwd_ids=None if UseGM else [7, 8],  # noqa: F821
+        bwd_ids=None if UseGM else [9, 10],  # noqa: F821
     )
+    if UseGM:  # noqa: F821
+        base = pl.addptr(ws, core_id * WS_PER_CORE + GUARD)
+        qk_db = pl.make_tensor_group(base, [TKV, TS], dtype=pl.DT_FP32, depth=2,
+                                     fwd_ids=[0, 1], bwd_ids=[2, 3])
+        pv_db = pl.make_tensor_group(base + QK_BYTES + GUARD, [TS, TD], dtype=pl.DT_FP32, depth=2,
+                                     fwd_ids=[7, 8], bwd_ids=[9, 10])
+    else:
+        qk_db = qk_vec_db
+        pv_db = pv_vec_db
     p_mat_db = pl.make_tile_group(
         type=pl.TileType(shape=[TS, TKV], dtype=pl.DT_FP16, target_memory=pl.MemorySpace.Mat, layout=pl.ZN),
         addrs=MA2,
@@ -590,13 +623,14 @@ def fa_ub_auto_pipeline_kernel(
             cur_q_slot = q_l1_db.next()
         for ki in pl.range(0, skv_tiles):
             with pl.section_cube():
-                compute_qk(ki, sq_off, tick, q, k, cur_q_slot, k_l1_db, left_db, right_db, acc_db, qk_vec_db)
+                compute_qk(ki, sq_off, tick, q, k, cur_q_slot, k_l1_db, left_db, right_db, acc_db, qk_db)
             with pl.section_vector():
                 compute_p(
                     ki,
                     tick,
                     q_count,
                     sub_id,
+                    qk_db,
                     qk_vec_db,
                     p_f16_db,
                     p_f16_main_db,
@@ -607,7 +641,7 @@ def fa_ub_auto_pipeline_kernel(
                     exp_corr_rm_fifo,
                 )
             with pl.section_cube():
-                compute_pv(ki, tick, v, v_l1_db, p_mat_db, left_db, right_db, acc_db, pv_vec_db)
+                compute_pv(ki, tick, v, v_l1_db, p_mat_db, left_db, right_db, acc_db, pv_db)
             with pl.section_vector():
                 compute_gu(
                     ki,
@@ -617,6 +651,7 @@ def fa_ub_auto_pipeline_kernel(
                     sq_off,
                     row_off,
                     o,
+                    pv_db,
                     pv_vec_db,
                     running_o_buf,
                     o_f16_buf,
@@ -644,7 +679,7 @@ def flash_attention_ref(q, k, v, d):
 
 
 @pytest.mark.soc("950")
-def test_fa_perf():
+def test_fa_with_ub_buffer():
     device = ST_DEVICE
     torch.npu.set_device(device)
     torch.manual_seed(42)
@@ -660,7 +695,7 @@ def test_fa_perf():
         prev_diff = None
         for i in range(20):
             o_t.zero_()
-            fa_ub_auto_pipeline_kernel[None, num_cores](q_t, k_t, v_t, o_t)
+            fa_auto_pipeline_kernel[None, num_cores, {"UseGM": 0}](q_t, k_t, v_t, o_t)
             torch.npu.synchronize()
             diff = (o_t - o_ref).abs().max().item()
             logging.info("  run %s: max|diff|=%.6f", i, diff)
@@ -671,9 +706,38 @@ def test_fa_perf():
         logging.info("  PASS (deterministic, max|diff|=%.6f)", prev_diff)
 
 
+@pytest.mark.soc("950")
+def test_fa_with_gm_buffer():
+    # Two query tiles per core, five KV tiles each. The next query starts on the opposite slot.
+    cores = 2
+    torch.npu.set_device(ST_DEVICE)
+    rng = torch.Generator().manual_seed(42)
+    q, k, v = [torch.randn((rows, TD), dtype=torch.float16, generator=rng) for rows in (4 * TS, 5 * TKV, 5 * TKV)]
+    qk, _, expected = flash_attention_ref(q, k, v, TD)
+    # Tasks 8 and 9 leave the final two K tiles in slots 0 and 1 for each core.
+    last_qk = qk[-cores * TS:, -2 * TKV:].reshape(cores, TS, 2 * TKV).transpose(1, 2)
+    q, k, v = (t.to(ST_DEVICE) for t in (q, k, v))
+    previous = None
+    for _ in range(3):
+        out = torch.full_like(q, float("nan"))
+        ws = torch.full((cores * WS_PER_CORE,), 0x7B, dtype=torch.uint8, device=ST_DEVICE)
+        fa_auto_pipeline_kernel[None, cores, {"UseGM": 1}](q, k, v, out, ws)
+        torch.npu.synchronize()
+        actual = out.cpu()
+        torch.testing.assert_close(actual, expected, rtol=5e-3, atol=5e-3)
+        if previous is not None:
+            torch.testing.assert_close(actual, previous, rtol=0, atol=0)
+        previous = actual
+        regions = ws.cpu().view(cores, WS_PER_CORE)
+        stored_qk = regions[:, GUARD:GUARD + QK_BYTES].view(torch.float32).reshape_as(last_qk)
+        torch.testing.assert_close(stored_qk, last_qk, rtol=1e-4, atol=1e-4)
+        for start in (0, GUARD + QK_BYTES, WS_PER_CORE - GUARD):
+            assert (regions[:, start:start + GUARD] == 0x7B).all()
+
+
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     logging.info("FA perf DN: double-buffer + QK pre-compute (QK_PRELOAD=%s, FIFO=%s)", QK_PRELOAD, FIFO_DEPTH)
     logging.info("%s", '=' * 60)
-    test_fa_perf()
+    test_fa_with_ub_buffer()
     logging.info("\nAll FlashAttention DN tests passed!")

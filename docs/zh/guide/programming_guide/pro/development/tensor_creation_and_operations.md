@@ -92,6 +92,8 @@ pypto_pro.language.make_tensor(
 
 ptr可以是pypto_pro.language.Ptr或已有Tensor。新Tensor与源对象共享同一段GM地址；make_tensor不申请内存，也不复制或重排数据。
 
+通过GM在Cube和Vector之间传递数据时，若需[自动CV并行流水](advanced_programming/auto_parallel_pipeline.md)插入核间同步，请使用[pypto_pro.language.make_tensor_group](../../../../api/pro_api/SIMD-API/resource_management/make_tensor_group.md)并配置`fwd_ids`和`bwd_ids`。框架不会为单独创建的Tensor自动插入核间同步。
+
 ### 创建连续Tensor视图
 
 省略stride时，框架根据shape生成连续的行主序stride：
