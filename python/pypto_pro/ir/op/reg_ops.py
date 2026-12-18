@@ -156,16 +156,14 @@ _IMPLICIT_DST_ACC = {
 
 
 def _make_implicit_acc_builder(full_name: str) -> Callable:
-    """Build an implicit-dst call, routing rebound assignments to ``*_acc``.
+    """Build an implicit-dst call, injecting a rebound target as the old value.
 
     The implicit form is the ``*_acc`` form minus its dst argument. When the
     assignment target already binds a register, that register supplies the
-    accumulate source, so the call is rewritten to ``op_acc(existing, *args)``.
+    accumulate source and is prepended to the args as the old value.
     ``vf.move`` only merges in the masked (2-source) form; an unmasked copy
     overwrites every lane, so it stays a plain ``vf.move`` on a rebind.
     """
-    acc_name = "vf." + _IMPLICIT_DST_ACC[full_name[3:]]
-
     def builder(self, *args: Any, span: _ir_core.Span, **kwargs: Any) -> _ir_core.Expr:
         existing = None
         target = getattr(self, "current_target_name", None)
@@ -179,7 +177,7 @@ def _make_implicit_acc_builder(full_name: str) -> Callable:
         if full_name == "vf.move" and len(args) != 2:
             inject = False
         if inject:
-            result = _make_vf_call(acc_name, (existing,) + tuple(args), kwargs, span)
+            result = _make_vf_call(full_name, (existing,) + tuple(args), kwargs, span)
         else:
             result = _make_vf_call(full_name, args, kwargs, span)
         if full_name == "vf.axpy":

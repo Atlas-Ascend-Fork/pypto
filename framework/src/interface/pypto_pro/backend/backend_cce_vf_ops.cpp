@@ -4452,11 +4452,24 @@ static std::string EmitVFShift(const ir::CallPtr& op, codegen::CodegenBase& code
             // break the 3510 overload set.
             const bool is9201 = codegen.GetArch() == npu::tile_fwk::NPUArch::DAV_9201;
             const std::string sCnt = is9201 ? sU : sI;
-            std::string cnt = p + "_cnt_", bias = p + "_bias_", s63 = p + "_s63_";
+            std::string cnt, bias = p + "_bias_", s63 = p + "_s63_";
             std::string norm = p + "_norm_", cm = p + "_cm_", c32 = p + "_c32_";
             std::string lo0 = p + "_lo0_", hi0 = p + "_hi0_", lo1 = p + "_lo1_", hi1 = p + "_hi1_", tc = p + "_tc_";
             std::string lt32 = p + "_lt32_";
-            EmitRtWrapDecl(codegen, ir::DataType::INT32, cnt);
+            const bool registerShift = ShiftAmountIsRegister(op);
+            if (registerShift) {
+                DataType shiftDt = GetExprDtype(op->args_[2]);
+                PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
+                                  shiftDt == DataType::INT64 || (is9201 && shiftDt == DataType::UINT64))
+                    << opName << " (vector) shift register must be the " << (is9201 ? "signed or unsigned " : "signed ")
+                    << "type matching the " << DTypeStr(srcDt) << " data width, expected DT_INT64"
+                    << (is9201 ? " or DT_UINT64" : "") << ", got " << DTypeStr(shiftDt);
+                EmitB64Deinterleave(codegen, p + "sh", shift);
+                cnt = p + "sh_lo_";
+            } else {
+                cnt = p + "_cnt_";
+                EmitRtWrapDecl(codegen, ir::DataType::INT32, cnt);
+            }
             EmitRtWrapDecl(codegen, ir::DataType::INT32, bias);
             EmitRtWrapDecl(codegen, ir::DataType::INT32, s63);
             EmitRtWrapDecl(codegen, ir::DataType::INT32, norm);
@@ -4468,7 +4481,9 @@ static std::string EmitVFShift(const ir::CallPtr& op, codegen::CodegenBase& code
             EmitRtWrapDecl(codegen, ir::DataType::INT32, hi1);
             EmitRtWrapDecl(codegen, ir::DataType::INT32, tc);
             codegen.Emit("MaskReg " + lt32 + ";");
-            codegen.Emit("vbr(" + sI + cnt + ", (int32_t)(" + shift + "));");
+            if (!registerShift) {
+                codegen.Emit("vbr(" + sI + cnt + ", (int32_t)(" + shift + "));");
+            }
             codegen.Emit("vbr(" + sI + bias + ", (int32_t)32);");
             codegen.Emit("vbr(" + sI + s63 + ", (int32_t)63);");
             codegen.Emit("vand(" + sU + norm + ", " + sU + cnt + ", " + sU + s63 + ", " + allM + ", MODE_ZEROING);");

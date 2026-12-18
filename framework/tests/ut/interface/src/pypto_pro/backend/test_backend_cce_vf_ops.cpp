@@ -1747,6 +1747,58 @@ TEST(BackendCCEVFOpsTest, EmitsB64ArithmeticShiftAndArangeSequences)
         "dst64");
 }
 
+// 64-bit shifts accept a per-lane shift-amount register: the counts are read
+// from the register's low 32-bit words (mirrors AscendC ShiftLeftB64Impl /
+// ShiftRightB64Impl/ShiftL/ShiftR), so the b64 path must not require a scalar.
+TEST(BackendCCEVFOpsTest, AcceptsInt64RegisterShiftCount)
+{
+    CapturingCCECodegen codegen(ir::SectionKind::Vector);
+    auto src64 = MakeRegVar("src64", ir::DataType::INT64);
+    auto shift64 = MakeRegVar("shift64", ir::DataType::INT64);
+    auto mask = MakeMaskVar("mask", ir::DataType::UINT32);
+
+    auto left = Invoke(codegen, VF_SHIFT_LEFT, {src64, shift64, mask}, {}, "dst64");
+    ExpectContains(left, {"vdintlv(dst64_shift_sh_lo_", "vcmp_lt(", "vsel(", "vintlv((RegTensor<uint32_t>&)dst64"});
+    EXPECT_EQ(left.find("vbr(dst64_shift__cnt_"), std::string::npos)
+        << "a register count must not be broadcast through vbr: " << left;
+
+    auto right = Invoke(codegen, VF_SHIFT_RIGHT, {src64, shift64, mask}, {}, "dst64");
+    ExpectContains(right, {"vdintlv(dst64_shift_sh_lo_", "vcmp_lt(", "vsel("});
+    EXPECT_EQ(right.find("vbr(dst64_shift__cnt_"), std::string::npos)
+        << "a register count must not be broadcast through vbr: " << right;
+
+    // A non-64-bit shift register is still rejected for a 64-bit source.
+    auto shift32 = MakeRegVar("shift32", ir::DataType::INT32);
+    EXPECT_ANY_THROW(Invoke(codegen, VF_SHIFT_LEFT, {src64, shift32, mask}, {}, "dst64"));
+}
+
+// A rebinding assignment keeps the implicit op name and passes the old value as
+// a leading operand; direct calls to the *_acc alias keep reporting their own
+// name. Each spelling must report the API it was called with.
+TEST(BackendCCEVFOpsTest, AccDiagnosticsKeepCalledApiName)
+{
+    CapturingCCECodegen codegen(ir::SectionKind::Vector);
+    auto i8 = MakeRegVar("i8", ir::DataType::INT8);
+    auto mask = MakeMaskVar("mask", ir::DataType::UINT32);
+
+    try {
+        Invoke(codegen, VF_MUL_ADD_DST_ACC, {i8, i8, i8, mask}, {}, "dst");
+        FAIL() << "expected INT8 to be rejected for vf.mul_add_dst_acc";
+    } catch (const std::exception& error) {
+        const std::string message = error.what();
+        EXPECT_NE(message.find("vf.mul_add_dst_acc src0 only supports"), std::string::npos) << message;
+    }
+
+    try {
+        Invoke(codegen, VF_MUL_ADD_DST, {i8, i8, i8, mask}, {}, "dst");
+        FAIL() << "expected INT8 to be rejected for the rebinding vf.mul_add_dst form";
+    } catch (const std::exception& error) {
+        const std::string message = error.what();
+        EXPECT_NE(message.find("vf.mul_add_dst src0 only supports"), std::string::npos) << message;
+        EXPECT_EQ(message.find("vf.mul_add_dst_acc"), std::string::npos) << message;
+    }
+}
+
 // ============================================================================
 // B64 div / reduce max/min / relu emulation sequences (INT64/UINT64 lowering).
 // ============================================================================
