@@ -20,6 +20,7 @@ Channel-write_reduce
 Channel-atomic_fetch_add
 Channel-atomic_cas
 Channel-write_notify
+Channel-nop
 Channel-submit
 Channel-drain
 Channel-try_drain
@@ -35,6 +36,7 @@ Channel-cq_depth
 buffer_channel
 BufferChannel-write
 BufferChannel-write_notify
+BufferChannel-nop
 BufferChannel-submit
 BufferChannel-drain
 BufferChannel-try_drain

@@ -25,6 +25,7 @@ from ..._errors import InvalidOperation
 
 _OP_REGISTRY: dict[str, Callable] = {}
 _AST_OP_REGISTRY: dict[str, Callable] = {}
+_HANDLE_IMPLS: dict[type, type] = {}
 
 
 def op_impl(name: str) -> Callable:
@@ -56,3 +57,17 @@ def op_impl_ast(name: str) -> Callable:
         return func
 
     return decorator
+
+
+def register_handle_impl(handle_type: type, builder: type) -> None:
+    """Register a builder class for a parse-time handle type.
+
+    Public methods of the class handle the same-named method of a handle instance;
+    ``handle.<method>()`` calls ``Builder.<method>(self, handle, *operands,
+    **kwargs, span=span)`` with parsed operands. The builder class is a namespace
+    and is never instantiated; ``_``-prefixed methods are private helpers.
+    """
+    if handle_type in _HANDLE_IMPLS:
+        raise InvalidOperation(
+            f"Duplicate handle impl registration for '{handle_type.__name__}'")
+    _HANDLE_IMPLS[handle_type] = builder

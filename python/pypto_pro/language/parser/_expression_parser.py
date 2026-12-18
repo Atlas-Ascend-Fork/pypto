@@ -27,7 +27,7 @@ from pypto_pro.ir._utils import (
     _normalize_expr,
     _to_make_tuple,
 )
-from pypto_pro.ir.op._op_registry import _OP_REGISTRY
+from pypto_pro.ir.op._op_registry import _HANDLE_IMPLS, _OP_REGISTRY
 
 from ..._errors import (
     InvalidFormat,
@@ -1673,48 +1673,29 @@ class ExpressionParserMixin:
             raise NotSupported(f"Unsupported operation call: {ast.unparse(node)}", parser_retry=True)
         return self._dispatch_op(op_name, node, op_func, obj=obj)
 
-    _CHANNEL_METHODS = frozenset(
-        {"remote_ptr", "write", "read", "write_reduce", "read_reduce", "atomic_fetch_add", "atomic_cas",
-         "write_notify", "submit", "drain", "try_drain", "lock", "unlock", "is_shared",
-         "sq_pi", "sq_ci", "sq_depth", "cq_pi", "cq_ci", "cq_depth"}
-    )
+    def _route_handle_method(self, node: ast.Call):
+        """Route ``handle.<method>(...)`` for handle types with a registered builder class.
 
-    def _route_channel_method(self, node: ast.Call):
-        """Route ``ch.<method>(...)`` when ``ch`` resolves to a pld.Channel handle.
-
-        Returns the IR result, or None when the receiver is not a channel. Runs before
-        the declaration gate and auto-mutex dispatch, so it enforces its own execution
-        domain: channel operations drive the AIV write engine.
+        The same-named builder method receives the parse-time handle as its receiver
+        operand. Returns None when the receiver is not a registered handle class.
         """
-        if not isinstance(node.func, ast.Attribute) or node.func.attr not in self._CHANNEL_METHODS:
-            return None
-        from ..distribute import BufferChannel, Channel
-
-        if not isinstance(node.func.value, ast.Name):
-            # A channel handle is always a bound variable; any other receiver shape
-            # (e.g. pl.simt.atomic_cas, unrelated to the channel op of the same name)
-            # cannot be a channel, so leave it to the regular dispatch without parsing.
+        if not isinstance(node.func, ast.Attribute) or not isinstance(node.func.value, ast.Name):
             return None
         binding = self.local_binding(node.func.value.id)
         if binding is None:
             return None
         receiver = binding[1]
-        is_buffer = isinstance(receiver, BufferChannel)
-        if not is_buffer and not isinstance(receiver, Channel):
+        builder = _HANDLE_IMPLS.get(type(receiver))
+        if builder is None:
             return None
-        span = self.span_tracker.get_span(node)
-        if (
-            self.target != ir.SectionKind.Vector
-            or self._in_simd_vf_body()
-            or self._current_func_type in (ir.FunctionType.SimtVF, ir.FunctionType.SimtCallee)
-        ):
-            raise InvalidOperation(
-                f"pld.Channel.{node.func.attr}() requires the Vector section",
-                span=span,
-                hint="Channel operations run on the AIV; move them into pl.section_vector().",
-            )
-        from ...ir.op import dist_ops
-
-        if is_buffer:
-            return dist_ops.parse_buffer_channel_method(self, receiver, node.func.attr, node)
-        return dist_ops.parse_channel_method(self, receiver, node.func.attr, node)
+        method = node.func.attr
+        if method.startswith("_"):
+            return None
+        handler = builder.__dict__.get(method)
+        if not callable(handler):
+            raise InvalidOperation(f"pld.{type(receiver).__name__} has no method '{method}'")
+        declared = getattr(type(receiver), method, None)
+        if getattr(declared, "__wrapped__", None) is None:
+            declared = None
+        display = f"{node.func.value.id}.{method}"
+        return self._dispatch_op(display, node, handler, obj=receiver, declared=declared, display=display)

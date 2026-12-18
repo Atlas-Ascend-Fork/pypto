@@ -21,7 +21,7 @@
 ```python
 pypto_pro.language.distribute.BufferChannel.write(
     dst: Ptr, src: Tensor | int | float, /, *,
-    option: UrmaOption = UrmaOption.DEFAULT) -> None
+    option: UrmaOption | int = UrmaOption.DEFAULT) -> None
 ```
 
 ## 参数说明
@@ -30,7 +30,7 @@ pypto_pro.language.distribute.BufferChannel.write(
 |---|---|---|
 | dst | 输出 | 远端目的地址，由基础通道的Channel.remote_ptr返回或在其基础上偏移得到，必须保持在同一URMA区域内。 |
 | src | 输入 | 本地GM Tensor，必须是连续的ND行主序布局；或一个标量值。Tensor形式的数据量不能超过256 MiB，字节数必须为32的整数倍；标量形式的目标元素类型支持DT_INT32、DT_UINT32、DT_INT64、DT_UINT64、DT_FP32；目标为整型时标量必须是整型。 |
-| option | 输入 | 追加WQE的BODY标志字节，编译期[UrmaOption](basic_data_structures/UrmaOption.md)常量。调用方设置的CQE位会被忽略，由[BufferChannel.submit](BufferChannel-submit.md)在最后一个WQEBB上统一设置FENCE和CQE。 |
+| option | 输入 | 追加WQE的BODY标志字节，编译期[UrmaOption](basic_data_structures/UrmaOption.md)常量或等价的整型位掩码常量。调用方设置的CQE位会被忽略，由[BufferChannel.submit](BufferChannel-submit.md)在最后一个WQEBB上统一设置FENCE和CQE。 |
 
 ## 返回值说明
 

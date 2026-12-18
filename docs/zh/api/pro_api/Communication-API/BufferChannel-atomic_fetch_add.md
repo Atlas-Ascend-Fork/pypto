@@ -21,7 +21,7 @@
 ```python
 pypto_pro.language.distribute.BufferChannel.atomic_fetch_add(
     dst: Ptr, fetch: Tensor, val: int, /, *,
-    option: UrmaOption = UrmaOption.DEFAULT) -> None
+    option: UrmaOption | int = UrmaOption.DEFAULT) -> None
 ```
 
 ## 参数说明
@@ -31,7 +31,7 @@ pypto_pro.language.distribute.BufferChannel.atomic_fetch_add(
 | dst | 输出 | 远端目标字地址，由Channel.remote_ptr解析得到，必须保持在同一URMA区域内。目标必须是DT_INT32、DT_UINT32、DT_INT64或DT_UINT64，并按元素大小自然对齐。 |
 | fetch | 输出 | 本地单元素GM Tensor，元素类型与dst一致，用于接收远端旧值。旧值只能在[BufferChannel.drain](BufferChannel-drain.md)之后读取。 |
 | val | 输入 | 加数，整型标量或整型标量表达式。 |
-| option | 输入 | 追加WQE的BODY标志字节，编译期[UrmaOption](basic_data_structures/UrmaOption.md)常量，CQE位会被忽略。 |
+| option | 输入 | 追加WQE的BODY标志字节，编译期[UrmaOption](basic_data_structures/UrmaOption.md)常量或等价的整型位掩码常量，CQE位会被忽略。 |
 
 ## 返回值说明
 

@@ -732,7 +732,7 @@ class CallParserMixin:
         if result is not None:
             return result
 
-        result = self._route_channel_method(call)
+        result = self._route_handle_method(call)
         if result is not None:
             return result
 
@@ -779,14 +779,23 @@ class CallParserMixin:
             self._check_declared_params(op_name, call)
             return ast_handler(self, call)
 
-    def _dispatch_op(self, op_name: str, call: ast.Call, op_func: Callable, *, obj: ir.Expr | None = None):
+    def _dispatch_op(
+        self,
+        op_name: str,
+        call: ast.Call,
+        op_func: Callable,
+        *,
+        obj: ir.Expr | None = None,
+        declared: Callable | None = _argument_checker._AUTO,
+        display: str | None = None,
+    ):
         """Check and parse arguments, then call the registered implementation."""
         span = self.span_tracker.get_span(call)
         with current_span(span):
-            self._check_declared_params(op_name, call)
+            self._check_declared_params(op_name, call, declared=declared, display=display)
             args = [self.parse_expression(node) for node in call.args]
             kwargs = {keyword.arg: self.parse_expression(keyword.value) for keyword in call.keywords}
-            self._check_declared_types(op_name, args, kwargs)
+            self._check_declared_types(op_name, args, kwargs, declared=declared, display=display)
             self._current_node = call
             operands = [obj, *args] if obj is not None else args
             result = op_func(self, *operands, **kwargs, span=span)
@@ -832,16 +841,18 @@ class CallParserMixin:
                     hint="Pair runtime data/scale selections by slot; give the scale group explicit addresses",
                 )
 
-    def _check_declared_params(self, op_name: str, call: ast.Call) -> None:
+    def _check_declared_params(
+        self, op_name: str, call: ast.Call, *, declared=_argument_checker._AUTO, display=None,
+    ) -> None:
         """Check which parameters the call names and how many it passes, before evaluation."""
-        _argument_checker.check_declared_params(op_name, call)
+        _argument_checker.check_declared_params(op_name, call, declared=declared, display=display)
 
     def _check_declared_types(
-        self, op_name: str, args: list, kwargs: dict
+        self, op_name: str, args: list, kwargs: dict, *, declared=_argument_checker._AUTO, display=None,
     ) -> None:
         """Check the parsed arguments against the roles their declaration names."""
         _argument_checker.check_declared_types(
-            op_name, args, kwargs,
+            op_name, args, kwargs, declared=declared, display=display,
         )
 
     def _validate_op_scope(self, op_name: str) -> None:

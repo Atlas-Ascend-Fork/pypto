@@ -14,7 +14,7 @@
 
 ## 功能说明
 
-在HCCL通信域的窗口上打开一个写引擎通道。通道绑定一个UB暂存区，用于向对端提交异步写、读、归约和原子操作。通道在打开时确定目的端：指定peer时使用该对端的Jetty（per-endpoint形式）；省略peer时使用当前AIV自己的Jetty（共享窗口形式）。通道打开后，write和write_notify等方法不再接收peer参数。
+在HCCL通信域的窗口上打开一个写引擎通道。通道绑定一个UB暂存区，用于向对端提交异步写、读、归约、NOP和原子操作。通道在打开时确定目的端：指定peer时使用该对端的Jetty（per-endpoint形式）；省略peer时使用当前AIV自己的Jetty（共享窗口形式）。通道打开后，write和write_notify等方法不再接收peer参数。
 
 Channel的方法由解析器拦截并转换为设备侧操作，在Kernel外调用会报错。通道必须作为简单赋值的右值创建，不能放在控制流内部。
 
@@ -64,7 +64,7 @@ pypto_pro.language.distribute.channel(
 - 所有timeout、submit和option参数必须是编译期常量。
 - 所有远端地址必须由[Channel.remote_ptr](Channel-remote_ptr.md)解析得到，并保持在同一URMA区域内；不要把[pypto_pro.language.distribute.remote_ptr](remote_ptr.md)返回的UB_MEM指针传给写引擎方法。
 - 非共享窗口中，多个AIV共享同一Jetty时要使用[Channel.lock](Channel-lock.md)和[Channel.unlock](Channel-unlock.md)保护完整的提交流水。
-- 通道打开后，write、read、write_reduce、write_notify和原子操作不再接收peer参数；需要切换目的端时应重新打开通道。
+- 通道打开后，write、read、write_reduce、write_notify、nop和原子操作不再接收peer参数；需要切换目的端时应重新打开通道。
 
 ## 调用示例
 

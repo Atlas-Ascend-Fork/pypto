@@ -34,7 +34,7 @@ pypto_pro.language.distribute.barrier(
 | 参数名 | 输入/输出 | 说明 |
 |---|---|---|
 | win | 输入 | 窗口，[pypto_pro.language.distribute.Window](Window.md)对象。屏障使用该窗口对应通信组和屏障区域。 |
-| timeout | 输入 | 编译期设备cycle上限，取值范围为[0, 2^31-1]；None表示永久等待；0表示不等待；超时会触发错误。 |
+| timeout | 输入 | 编译期设备cycle上限，取值范围为[0, 2^63-1]；None表示永久等待；0表示不等待；超时会触发错误。 |
 | flush_store | 输入 | 是否在到达交换前刷新本AIV尚未完成的MTE3写，默认True。该刷新对每个调用barrier的AIV生效，只刷新该AIV自己的MTE3写。刷新使用固定的事件ID 0，调用前后不能有其他MTE3到V的事件ID 0处于在途状态。 |
 
 ## 返回值说明

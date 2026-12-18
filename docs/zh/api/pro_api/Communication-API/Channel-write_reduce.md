@@ -22,7 +22,7 @@
 pypto_pro.language.distribute.Channel.write_reduce(
     dst: Ptr, src: Tensor, /, *, op: ReduceOp, submit: bool = True,
     timeout: int | None = None,
-    option: UrmaOption = UrmaOption.DEFAULT) -> None
+    option: UrmaOption | int = UrmaOption.DEFAULT) -> None
 ```
 
 ## 参数说明
@@ -33,8 +33,8 @@ pypto_pro.language.distribute.Channel.write_reduce(
 | src | 输入 | 本地GM Tensor，必须是连续的ND行主序布局。支持DT_INT8、DT_INT16、DT_INT32、DT_UINT32、DT_FP16、DT_FP32、DT_BF16。单次数据量不能超过256 MiB，字节数必须为32的整数倍。 |
 | op | 输入 | 归约模式，[pypto_pro.language.distribute.ReduceOp](basic_data_structures/ReduceOp.md)枚举值，必填。 |
 | submit | 输入 | 编译期布尔值。False只暂存WQE，True（默认）立即发布。 |
-| timeout | 输入 | 编译期设备cycle上限，取值范围为[0, 2^31-1]；None表示永久等待；0表示不等待。 |
-| option | 输入 | WQE控制标志，必须包含CQE。归约的UDF标志由引擎自动叠加。 |
+| timeout | 输入 | 编译期设备cycle上限，取值范围为[0, 2^63-1]；None表示永久等待；0表示不等待。 |
+| option | 输入 | WQE控制标志，[pypto_pro.language.distribute.UrmaOption](basic_data_structures/UrmaOption.md)编译期常量或等价的整型位掩码常量，必须包含CQE。归约的UDF标志由引擎自动叠加。 |
 
 ## 返回值说明
 

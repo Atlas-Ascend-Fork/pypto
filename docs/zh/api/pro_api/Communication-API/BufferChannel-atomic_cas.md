@@ -21,7 +21,7 @@
 ```python
 pypto_pro.language.distribute.BufferChannel.atomic_cas(
     dst: Ptr, fetch: Tensor, expected: int, desired: int, /, *,
-    option: UrmaOption = UrmaOption.DEFAULT) -> None
+    option: UrmaOption | int = UrmaOption.DEFAULT) -> None
 ```
 
 ## 参数说明
@@ -32,7 +32,7 @@ pypto_pro.language.distribute.BufferChannel.atomic_cas(
 | fetch | 输出 | 本地单元素GM Tensor，元素类型与dst一致，用于接收远端旧值。无论比较是否成功都会写入远端旧值，当fetch == expected时表示交换成功；旧值只能在[BufferChannel.drain](BufferChannel-drain.md)之后读取。 |
 | expected | 输入 | 期望的远端旧值，整型标量或整型标量表达式。 |
 | desired | 输入 | 比较成功时写入的新值，整型标量或整型标量表达式。 |
-| option | 输入 | 追加WQE的BODY标志字节，编译期[UrmaOption](basic_data_structures/UrmaOption.md)常量，CQE位会被忽略。 |
+| option | 输入 | 追加WQE的BODY标志字节，编译期[UrmaOption](basic_data_structures/UrmaOption.md)常量或等价的整型位掩码常量，CQE位会被忽略。 |
 
 ## 返回值说明
 

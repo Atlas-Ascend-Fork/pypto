@@ -110,6 +110,15 @@ def make_ptr(ptr: Expr, dtype: DataType | None = None, span: Span | None = None)
     return _ir_core.create_op_call("ptr.make_ptr", [ptr], kwargs, actual_span)
 
 
+def as_ptr(value: Expr, *, subject: str, span: Span | None = None) -> Expr:
+    """A raw pointer operand: ``Ptr`` passes through, a tensor parameter becomes its base pointer."""
+    if isinstance(value, _ir_core.Expr) and isinstance(value.type, _ir_core.PtrType):
+        return value
+    if isinstance(value, _ir_core.Var) and isinstance(value.type, _ir_core.TensorType):
+        return make_ptr(value, None, span=span)
+    raise InvalidType(f"{subject} must be a kernel tensor parameter or a pl.Ptr")
+
+
 def _tensor_strides(tensor_type: _ir_core.TensorType, span: Span) -> list:
     """Element strides of the source tensor: its declared stride, else row-major."""
     shape = list(tensor_type.shape)

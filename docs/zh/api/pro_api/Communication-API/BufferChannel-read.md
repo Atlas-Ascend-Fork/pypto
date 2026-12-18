@@ -21,7 +21,7 @@
 ```python
 pypto_pro.language.distribute.BufferChannel.read(
     dst: Tensor, src: Ptr, /, *,
-    option: UrmaOption = UrmaOption.DEFAULT) -> None
+    option: UrmaOption | int = UrmaOption.DEFAULT) -> None
 ```
 
 ## 参数说明
@@ -30,7 +30,7 @@ pypto_pro.language.distribute.BufferChannel.read(
 |---|---|---|
 | dst | 输出 | 本地GM Tensor，接收读取的数据。数据量不能超过256 MiB，字节数必须为32的整数倍；Tensor必须是连续的ND行主序布局。读取的数据由引擎写入，只能在[BufferChannel.drain](BufferChannel-drain.md)之后读取。 |
 | src | 输入 | 远端源地址，由基础通道的Channel.remote_ptr返回或在其基础上偏移得到，必须保持在同一URMA区域内。 |
-| option | 输入 | 追加WQE的BODY标志字节，编译期[UrmaOption](basic_data_structures/UrmaOption.md)常量，CQE位会被忽略。 |
+| option | 输入 | 追加WQE的BODY标志字节，编译期[UrmaOption](basic_data_structures/UrmaOption.md)常量或等价的整型位掩码常量，CQE位会被忽略。 |
 
 ## 返回值说明
 

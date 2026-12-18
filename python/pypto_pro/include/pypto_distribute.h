@@ -472,6 +472,20 @@ __aicore__ inline void FillSqeWords(__ubuf__ uint64_t* w, uint32_t seq, const Pe
     w[5] = reinterpret_cast<uint64_t>(remote);
 }
 
+template <UrmaOpCode kOpCode, uint64_t kFlags>
+__aicore__ inline void FillFixedSqeWords(__ubuf__ uint64_t* w, uint32_t seq, const PeerInfo& peer)
+{
+    uint64_t word0 = kFlags | kDistSqeFixedBits | (static_cast<uint64_t>(kOpCode) << kDistSqeOpcodeShift) |
+                     static_cast<uint64_t>((seq + 1U) & kDistSqeSeqMask);
+    if ((seq & peer.sqDepth) == 0U) {
+        word0 |= 1ULL << kDistSqeOwnerBit;
+    }
+    for (uint32_t i = 0U; i < kDistWqebbWords; ++i) {
+        w[i] = 0U;
+    }
+    w[0] = word0;
+}
+
 struct Channel {
     __gm__ Window* win_;
     uint32_t channelIdx_;
@@ -598,6 +612,15 @@ public:
     __aicore__ inline void WriteValue(GM_ADDR dst, T value)
     {
         BuildWriteValueSqe<kSqeOption, T>(dst, value);
+        PostSqe<kTimeoutCycles, kSubmit>(1U);
+    }
+
+    template <int64_t kTimeoutCycles, bool kSubmit, uint32_t kSqeOption>
+    __aicore__ inline void Nop()
+    {
+        CheckSqeOption<kSqeOption>();
+        FillFixedSqeWords<UrmaOpCode::NOP, kSqeFlags<kSqeOption>>(reinterpret_cast<__ubuf__ uint64_t*>(stage_),
+                                                                  static_cast<uint32_t>(info_->packed_head), peerInfo_);
         PostSqe<kTimeoutCycles, kSubmit>(1U);
     }
 
@@ -1075,10 +1098,8 @@ struct BufferChannel {
     }
 
 private:
-    // Capture the batch sequence once. Flush patches the last header, even when
-    // a two-slot operation ends the batch with a payload.
-    template <UrmaOpCode kOpCode, uint32_t kSqeOption, uint64_t kExtraWord0 = 0U, uint64_t kExtraWord4 = 0U>
-    __aicore__ inline __ubuf__ uint64_t* BeginSqe(GM_ADDR remote, uint32_t extra_wqebbs, uint32_t sge_num = 1U)
+    template <uint32_t kSqeOption>
+    __aicore__ inline __ubuf__ uint64_t* BeginStagedSqe(uint32_t extra_wqebbs)
     {
         CheckStagedSqeOption<kSqeOption>();
         // Keep the capacity trap inline: a pypto_panic call in this per-append path
@@ -1091,7 +1112,13 @@ private:
             base_seq_ = ch_->PackedHead();
         }
         last_hdr_ = pending_;
-        auto* words = reinterpret_cast<__ubuf__ uint64_t*>(buf_) + static_cast<uint64_t>(pending_) * kDistWqebbWords;
+        return reinterpret_cast<__ubuf__ uint64_t*>(buf_) + static_cast<uint64_t>(pending_) * kDistWqebbWords;
+    }
+
+    template <UrmaOpCode kOpCode, uint32_t kSqeOption, uint64_t kExtraWord0 = 0U, uint64_t kExtraWord4 = 0U>
+    __aicore__ inline __ubuf__ uint64_t* BeginSqe(GM_ADDR remote, uint32_t extra_wqebbs, uint32_t sge_num = 1U)
+    {
+        auto* words = BeginStagedSqe<kSqeOption>(extra_wqebbs);
         FillSqeWords<kOpCode, kSqeFlags<kSqeOption>, kExtraWord0, true, kExtraWord4>(words, base_seq_ + pending_,
                                                                                      ch_->peerInfo_, sge_num, remote);
         return words;
@@ -1113,6 +1140,14 @@ public:
     {
         auto* w = BeginSqe<UrmaOpCode::WRITE, kSqeOption, kInlineValueBits<T>>(dst, 1U, 0U);
         *reinterpret_cast<__ubuf__ T*>(w + 6U) = value;
+        ++pending_;
+    }
+
+    template <uint32_t kSqeOption>
+    __aicore__ inline void Nop()
+    {
+        auto* words = BeginStagedSqe<kSqeOption>(1U);
+        FillFixedSqeWords<UrmaOpCode::NOP, kSqeFlags<kSqeOption>>(words, base_seq_ + pending_, ch_->peerInfo_);
         ++pending_;
     }
 

@@ -30,7 +30,7 @@ pypto_pro.language.distribute.BufferChannel.drain(
 
 | 参数名 | 输入/输出 | 说明 |
 |---|---|---|
-| timeout | 输入 | 编译期设备cycle上限，取值范围为[0, 2^31-1]；None表示永久等待；0表示批次已完成时立即返回，否则触发错误。仅支持关键字传参。 |
+| timeout | 输入 | 编译期设备cycle上限，取值范围为[0, 2^63-1]；None表示永久等待；0表示批次已完成时立即返回，否则触发错误。仅支持关键字传参。 |
 | target | 输入 | 可选。要等待到的绝对CQE索引，默认基础通道当前的[Channel.cq_pi](Channel-cq_pi.md)，通常应不超过该值。仅支持关键字传参。 |
 
 ## 返回值说明

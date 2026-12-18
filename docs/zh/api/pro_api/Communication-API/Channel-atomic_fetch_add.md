@@ -22,7 +22,7 @@
 pypto_pro.language.distribute.Channel.atomic_fetch_add(
     dst: Ptr, fetch: Tensor, val: int, /, *, submit: bool = True,
     timeout: int | None = None,
-    option: UrmaOption = UrmaOption.DEFAULT) -> None
+    option: UrmaOption | int = UrmaOption.DEFAULT) -> None
 ```
 
 ## 参数说明
@@ -33,8 +33,8 @@ pypto_pro.language.distribute.Channel.atomic_fetch_add(
 | fetch | 输出 | 本地单元素GM Tensor，元素类型与dst一致，用于接收远端旧值。旧值只能在[Channel.drain](Channel-drain.md)之后读取。 |
 | val | 输入 | 加数，整型标量或整型标量表达式。 |
 | submit | 输入 | 编译期布尔值。False只暂存WQE，True（默认）立即发布。 |
-| timeout | 输入 | 编译期设备cycle上限，取值范围为[0, 2^31-1]；None表示永久等待；0表示不等待。 |
-| option | 输入 | WQE控制标志，必须包含CQE。 |
+| timeout | 输入 | 编译期设备cycle上限，取值范围为[0, 2^63-1]；None表示永久等待；0表示不等待。 |
+| option | 输入 | WQE控制标志，[pypto_pro.language.distribute.UrmaOption](basic_data_structures/UrmaOption.md)编译期常量或等价的整型位掩码常量，必须包含CQE。 |
 
 ## 返回值说明
 

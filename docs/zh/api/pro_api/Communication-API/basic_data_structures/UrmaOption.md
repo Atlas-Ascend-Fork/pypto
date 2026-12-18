@@ -37,7 +37,7 @@ class UrmaOption(enum.IntFlag):
 
 ## 约束说明
 
-- option必须是编译期常量，不能是运行时表达式。
+- option必须是编译期常量（UrmaOption枚举值或等价的整型位掩码），不能是运行时表达式。
 - 只能使用本枚举中列出的标志位，设置其他标志位会报错。
 - ODR_RELAX和ODR_STRONG不能同时设置。
 - [Channel](../channel.md)的发起类方法要求option包含CQE，默认值UrmaOption.DEFAULT已包含。

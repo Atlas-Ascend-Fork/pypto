@@ -111,15 +111,16 @@ def require_const_int(
     subject: str,
     lower_bound: int | None = None,
     upper_bound: int | None = None,
+    hint: str | None = None,
 ) -> int:
     """Require a compile-time integer and validate its inclusive bounds."""
     const_value = _const_scalar_value(value) if isinstance(value, _ir.Expr) else None
     if not _is_int(const_value):
-        raise InvalidType(f"{subject} must be a compile-time integer constant")
+        raise InvalidType(f"{subject} must be a compile-time integer constant", hint=hint)
     if lower_bound is not None and const_value < lower_bound:
-        raise InvalidVal(f"{subject} must be at least {lower_bound}, got {const_value}")
+        raise InvalidVal(f"{subject} must be at least {lower_bound}, got {const_value}", hint=hint)
     if upper_bound is not None and const_value > upper_bound:
-        raise InvalidVal(f"{subject} must be at most {upper_bound}, got {const_value}")
+        raise InvalidVal(f"{subject} must be at most {upper_bound}, got {const_value}", hint=hint)
     return const_value
 
 
@@ -129,6 +130,7 @@ def require_int(
     subject: str,
     lower_bound: int | None = None,
     upper_bound: int | None = None,
+    hint: str | None = None,
 ) -> int | None:
     """Require an integer scalar and validate constant values when available.
 
@@ -141,11 +143,12 @@ def require_int(
             subject=subject,
             lower_bound=lower_bound,
             upper_bound=upper_bound,
+            hint=hint,
         )
 
     if _is_int_type(getattr(value, "type", None)):
         return None
-    raise InvalidType(f"{subject} must be an integer scalar")
+    raise InvalidType(f"{subject} must be an integer scalar", hint=hint)
 
 
 def require_list(
@@ -181,11 +184,11 @@ def require_const_int_list(
     return constants
 
 
-def require_const_bool(value: _ir.Expr, *, subject: str) -> bool:
+def require_const_bool(value: _ir.Expr, *, subject: str, hint: str | None = None) -> bool:
     """Require a boolean constant without accepting integer 0/1."""
     constant = _const_scalar_value(value) if isinstance(value, _ir.Expr) else None
     if not isinstance(constant, bool):
-        raise InvalidType(f"{subject} must be a compile-time bool")
+        raise InvalidType(f"{subject} must be a compile-time bool", hint=hint)
     return constant
 
 

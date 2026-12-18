@@ -288,7 +288,7 @@ def runtime(monkeypatch):
         if isinstance(node, ast.FunctionDef)
         and node.name in (
             "parse_list", "parse_tuple_literal", "_validate_subscript_value",
-            "_get_object_method_op_name", "_route_ir_node_method",
+            "_get_object_method_op_name", "_route_ir_node_method", "_route_handle_method",
         )
     )
     helper_class.body.append(next(
@@ -315,6 +315,7 @@ def runtime(monkeypatch):
             ir.FunctionType.SimdTileVF, ir.FunctionType.SimdTileCallee,
         ),
         "_OP_REGISTRY": registry._OP_REGISTRY, "_AST_OP_REGISTRY": registry._AST_OP_REGISTRY,
+        "_HANDLE_IMPLS": registry._HANDLE_IMPLS,
         "ExprEvaluator": types.SimpleNamespace(ir_to_python_value=_constant_value),
         **errors.__dict__,
     }
@@ -387,9 +388,6 @@ def runtime(monkeypatch):
 
         def _group_op_prefix(self, value_type):
             return "TileGroup" if getattr(value_type, "name", None) == "tile_group" else None
-
-        def _route_channel_method(self, call):
-            return None
 
     def simt_module():
         name = "pypto_pro.ir.op.simt_ops"
@@ -571,7 +569,7 @@ def test_object_method_resolves_type_and_parses_receiver_once(runtime, monkeypat
     def reject_fallthrough(call):
         pytest.fail("An object method must return its dispatched result directly")
 
-    monkeypatch.setattr(parser, "_route_channel_method", reject_fallthrough)
+    monkeypatch.setattr(parser, "_route_handle_method", reject_fallthrough)
     assert parser.parse_op_call(parser.call) is result
     assert parser.evaluated == ["obj"]
     assert parser.recorded == [(op_name, [], ())]

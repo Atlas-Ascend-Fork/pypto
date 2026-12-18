@@ -66,12 +66,12 @@ TypePtr DeduceBarrierType(const std::vector<ExprPtr>& args, const std::vector<st
     PRO_IR_CHECK(ExternalError::INVALID_TYPE, As<WindowType>(args[0]->GetType()))
         << "dist.barrier requires window to be WindowType, but got " << args[0]->GetType()->TypeName();
 
-    int timeoutCycles = 0;
+    int64_t timeoutCycles = 0;
     for (const auto& [name, value] : kwargs) {
         if (name == "timeout_cycles") {
             PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, value.type() == typeid(int64_t))
                 << "dist.barrier 'timeout_cycles' must be a compile-time constant integer";
-            timeoutCycles = AnyCastFromIR<int>(value, name);
+            timeoutCycles = AnyCastFromIR<int64_t>(value, name);
             continue;
         }
         if (name == "flush_store") {
@@ -187,8 +187,8 @@ void CheckChannelOperand(const std::vector<ExprPtr>& args, const char* opName)
 
 struct ChannelWriteKwargs {
     bool submit = true;
-    int timeoutCycles = 0;
     int option = 0x2D;
+    int64_t timeoutCycles = 0;
 };
 
 ChannelWriteKwargs ParseChannelWriteKwargs(const std::vector<std::pair<std::string, std::any>>& kwargs,
@@ -205,7 +205,7 @@ ChannelWriteKwargs ParseChannelWriteKwargs(const std::vector<std::pair<std::stri
         } else if (name == "timeout_cycles") {
             PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, value.type() == typeid(int64_t))
                 << opName << " 'timeout_cycles' must be a compile-time constant integer";
-            parsed.timeoutCycles = AnyCastFromIR<int>(value, name);
+            parsed.timeoutCycles = AnyCastFromIR<int64_t>(value, name);
         } else if (name == "option") {
             PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, value.type() == typeid(int64_t))
                 << opName << " 'option' must be a compile-time constant integer";
@@ -463,6 +463,16 @@ TypePtr DeduceDistBufferChannelAtomicCasType(const std::vector<ExprPtr>& args,
     return GetNoneType();
 }
 
+TypePtr DeduceDistBufferChannelNopType(const std::vector<ExprPtr>& args,
+                                       const std::vector<std::pair<std::string, std::any>>& kwargs)
+{
+    PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, args.size() == 0x1)
+        << "buffer_channel.nop requires 1 argument (the buffer channel), but got " << args.size();
+    CheckChannelOperand(args, "buffer_channel.nop");
+    (void)ParseAppendOption(kwargs, "buffer_channel.nop");
+    return GetNoneType();
+}
+
 TypePtr DeduceDistChannelSubmitType(const std::vector<ExprPtr>& args,
                                     const std::vector<std::pair<std::string, std::any>>& kwargs)
 {
@@ -511,12 +521,12 @@ TypePtr DeduceDistChannelDrainType(const std::vector<ExprPtr>& args,
                 << "channel.drain target must be in [0, 4294967295], but got " << target->value_;
         }
     }
-    int timeoutCycles = 0;
+    int64_t timeoutCycles = 0;
     for (const auto& [name, value] : kwargs) {
         if (name == "timeout_cycles") {
             PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, value.type() == typeid(int64_t))
                 << "channel.drain 'timeout_cycles' must be a compile-time constant integer";
-            timeoutCycles = AnyCastFromIR<int>(value, name);
+            timeoutCycles = AnyCastFromIR<int64_t>(value, name);
             continue;
         }
         PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, false)
@@ -607,12 +617,12 @@ TypePtr DeduceDistBufferChannelSubmitType(const std::vector<ExprPtr>& args,
     PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, args.size() == 0x1)
         << "buffer_channel.submit requires 1 argument (the channel), but got " << args.size();
     CheckChannelOperand(args, "buffer_channel.submit");
-    int timeoutCycles = 0;
+    int64_t timeoutCycles = 0;
     for (const auto& [name, value] : kwargs) {
         if (name == "timeout_cycles") {
             PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, value.type() == typeid(int64_t))
                 << "buffer_channel.submit 'timeout_cycles' must be a compile-time constant integer";
-            timeoutCycles = AnyCastFromIR<int>(value, name);
+            timeoutCycles = AnyCastFromIR<int64_t>(value, name);
             continue;
         }
         PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, false)
@@ -688,6 +698,16 @@ TypePtr DeduceDistChannelRemotePtrType(const std::vector<ExprPtr>& args,
     CheckChannelOperand(args, "channel.remote_ptr");
     PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, kwargs.empty()) << "channel.remote_ptr accepts no keyword arguments";
     return std::make_shared<PtrType>(ChannelDstPtrDType(args, 1, "channel.remote_ptr"));
+}
+
+TypePtr DeduceDistChannelNopType(const std::vector<ExprPtr>& args,
+                                 const std::vector<std::pair<std::string, std::any>>& kwargs)
+{
+    PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, args.size() == 0x1)
+        << "channel.nop requires 1 argument (the channel), but got " << args.size();
+    CheckChannelOperand(args, "channel.nop");
+    (void)ParseChannelWriteKwargs(kwargs, "channel.nop", true, true);
+    return GetNoneType();
 }
 } // namespace
 
@@ -872,6 +892,17 @@ REGISTER_OP("buffer_channel.atomic_cas")
     .f_deduce_type([]([[maybe_unused]] const std::vector<ExprPtr>& args,
                       [[maybe_unused]] const std::vector<std::pair<std::string, std::any>>& kwargs) {
         return DeduceDistBufferChannelAtomicCasType(args, kwargs);
+    });
+
+REGISTER_OP("buffer_channel.nop")
+    .set_op_category("DistOp")
+    .set_description("Stage a one-WQEBB NOP in the buffer channel's UB staging area; as the "
+                     "batch's final WQE it carries the signaled completion; option is the "
+                     "staged body flag byte (a caller-set cqe is stripped)")
+    .add_argument("channel", "Buffer channel handle (opaque integer token)")
+    .f_deduce_type([]([[maybe_unused]] const std::vector<ExprPtr>& args,
+                      [[maybe_unused]] const std::vector<std::pair<std::string, std::any>>& kwargs) {
+        return DeduceDistBufferChannelNopType(args, kwargs);
     });
 
 REGISTER_OP("channel.drain")
@@ -1260,6 +1291,16 @@ REGISTER_OP("channel.write_notify")
     .f_deduce_type([]([[maybe_unused]] const std::vector<ExprPtr>& args,
                       [[maybe_unused]] const std::vector<std::pair<std::string, std::any>>& kwargs) {
         return DeduceDistChannelWriteNotifyType(args, kwargs);
+    });
+
+REGISTER_OP("channel.nop")
+    .set_op_category("DistOp")
+    .set_description("Post a one-WQEBB NOP WQE (no SGE, no payload; vendor opcode 0x11); option "
+                     "is the WQE flag byte and must include cqe")
+    .add_argument("channel", "Channel handle (opaque integer token)")
+    .f_deduce_type([]([[maybe_unused]] const std::vector<ExprPtr>& args,
+                      [[maybe_unused]] const std::vector<std::pair<std::string, std::any>>& kwargs) {
+        return DeduceDistChannelNopType(args, kwargs);
     });
 
 REGISTER_OP("channel.atomic_fetch_add")

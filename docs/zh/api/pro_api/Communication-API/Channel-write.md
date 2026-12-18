@@ -22,7 +22,7 @@
 pypto_pro.language.distribute.Channel.write(
     dst: Ptr, src: Tensor | int | float, /, *, submit: bool = True,
     timeout: int | None = None,
-    option: UrmaOption = UrmaOption.DEFAULT) -> None
+    option: UrmaOption | int = UrmaOption.DEFAULT) -> None
 ```
 
 ## 参数说明
@@ -32,8 +32,8 @@ pypto_pro.language.distribute.Channel.write(
 | dst | 输出 | 远端目的地址，由Channel.remote_ptr返回或在其基础上偏移得到，必须保持在同一URMA区域内。 |
 | src | 输入 | 本地GM Tensor，或一个标量值。Tensor形式的数据量不能超过256 MiB，字节数必须为32的整数倍；Tensor必须是连续的ND行主序布局。标量形式的目标元素类型支持DT_INT32、DT_UINT32、DT_INT64、DT_UINT64、DT_FP32；目标为整型时标量必须是整型。 |
 | submit | 输入 | 编译期布尔值。False只暂存WQE，True（默认）立即发布。 |
-| timeout | 输入 | 编译期设备cycle上限，取值范围为[0, 2^31-1]；None表示永久等待；0表示不等待。 |
-| option | 输入 | WQE控制标志，[pypto_pro.language.distribute.UrmaOption](basic_data_structures/UrmaOption.md)编译期常量，必须包含CQE。标量形式会固定设置inlineEn，option只影响顺序、fence和完成位。 |
+| timeout | 输入 | 编译期设备cycle上限，取值范围为[0, 2^63-1]；None表示永久等待；0表示不等待。 |
+| option | 输入 | WQE控制标志，[pypto_pro.language.distribute.UrmaOption](basic_data_structures/UrmaOption.md)编译期常量或等价的整型位掩码常量，必须包含CQE。标量形式会固定设置inlineEn，option只影响顺序、fence和完成位。 |
 
 ## 返回值说明
 

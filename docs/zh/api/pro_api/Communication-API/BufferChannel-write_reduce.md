@@ -21,7 +21,7 @@
 ```python
 pypto_pro.language.distribute.BufferChannel.write_reduce(
     dst: Ptr, src: Tensor, /, *, op: ReduceOp,
-    option: UrmaOption = UrmaOption.DEFAULT) -> None
+    option: UrmaOption | int = UrmaOption.DEFAULT) -> None
 ```
 
 ## 参数说明
@@ -31,7 +31,7 @@ pypto_pro.language.distribute.BufferChannel.write_reduce(
 | dst | 输出 | 远端目的地址，由Channel.remote_ptr解析得到，必须保持在同一URMA区域内；元素类型必须与src一致。 |
 | src | 输入 | 本地GM Tensor，必须是连续的ND行主序布局。支持DT_INT8、DT_INT16、DT_INT32、DT_UINT32、DT_FP16、DT_FP32、DT_BF16。单次数据量不能超过256 MiB，字节数必须为32的整数倍。 |
 | op | 输入 | 归约模式，[pypto_pro.language.distribute.ReduceOp](basic_data_structures/ReduceOp.md)枚举值，必填。 |
-| option | 输入 | 追加WQE的BODY标志字节，编译期[UrmaOption](basic_data_structures/UrmaOption.md)常量，CQE位会被忽略。 |
+| option | 输入 | 追加WQE的BODY标志字节，编译期[UrmaOption](basic_data_structures/UrmaOption.md)常量或等价的整型位掩码常量，CQE位会被忽略。 |
 
 ## 返回值说明
 

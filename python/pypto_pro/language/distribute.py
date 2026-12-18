@@ -13,6 +13,8 @@ import enum
 from typing import TYPE_CHECKING, NamedTuple
 
 from pypto import pypto_impl
+from pypto_pro.ir.op._op_registry import register_handle_impl
+from pypto_pro.ir.op.dist_ops import BufferChannelBuilder, ChannelBuilder
 
 from ._api import _api_decl
 from .typing import Ptr
@@ -131,7 +133,7 @@ class Channel(NamedTuple):
     ub_addr: int  # UB scratch address of this channel (>= CHANNEL_UB_BYTES bytes, 64-B aligned)
     token: object  # IR Var (int64) produced by dist.channel
 
-    # -- declarations only: the parser routes every call via dist_ops.parse_channel_method
+    # -- declarations only: calls dispatch to ChannelBuilder methods
 
     @_api_decl
     def remote_ptr(self, tensor) -> Ptr:
@@ -150,7 +152,7 @@ class Channel(NamedTuple):
     @_api_decl
     def write(self, dst, src, /, *, submit: bool = True,
               timeout: int | None = None,
-              option: UrmaOption = UrmaOption.DEFAULT) -> None:
+              option: UrmaOption | int = UrmaOption.DEFAULT) -> None:
         """Async write into the channel's peer window (device-only).
 
         The destination peer is fixed when the channel is opened
@@ -170,7 +172,7 @@ class Channel(NamedTuple):
     @_api_decl
     def read(self, dst, src, /, *, submit: bool = True,
              timeout: int | None = None,
-             option: UrmaOption = UrmaOption.DEFAULT) -> None:
+             option: UrmaOption | int = UrmaOption.DEFAULT) -> None:
         """Async read from the channel's peer window into a local tensor (device-only).
 
         ``src`` is a remote pointer from :meth:`remote_ptr` (or advanced from one
@@ -186,7 +188,7 @@ class Channel(NamedTuple):
     @_api_decl
     def write_reduce(self, dst, src, /, *, op: ReduceOp, submit: bool = True,
                      timeout: int | None = None,
-                     option: UrmaOption = UrmaOption.DEFAULT) -> None:
+                     option: UrmaOption | int = UrmaOption.DEFAULT) -> None:
         """Async engine-side reduction of a local tensor into the peer's window (device-only).
 
         Element-wise reduces ``src`` (a local GM tensor) into the remote ``dst``
@@ -204,7 +206,7 @@ class Channel(NamedTuple):
     @_api_decl
     def read_reduce(self, dst, src, /, *, op: ReduceOp, submit: bool = True,
                     timeout: int | None = None,
-                    option: UrmaOption = UrmaOption.DEFAULT) -> None:
+                    option: UrmaOption | int = UrmaOption.DEFAULT) -> None:
         """Async reduce-on-read from the peer's window into a local tensor (device-only).
 
         Reads remote ``src`` and accumulates it into local ``dst`` per ``op``
@@ -223,7 +225,7 @@ class Channel(NamedTuple):
     @_api_decl
     def atomic_fetch_add(self, dst, fetch, val, /, *, submit: bool = True,
                    timeout: int | None = None,
-                   option: UrmaOption = UrmaOption.DEFAULT) -> None:
+                   option: UrmaOption | int = UrmaOption.DEFAULT) -> None:
         """Remote fetch-and-add of one aligned integer word (device-only).
 
         ``dst`` is a remote pointer to the target word (int32/uint32/int64/uint64,
@@ -237,7 +239,7 @@ class Channel(NamedTuple):
     @_api_decl
     def atomic_cas(self, dst, fetch, expected, desired, /, *, submit: bool = True,
                    timeout: int | None = None,
-                   option: UrmaOption = UrmaOption.DEFAULT) -> None:
+                   option: UrmaOption | int = UrmaOption.DEFAULT) -> None:
         """Remote compare-and-swap of one aligned integer word (device-only).
 
         Swaps ``desired`` into ``dst`` when the remote word equals ``expected``
@@ -252,7 +254,7 @@ class Channel(NamedTuple):
     def write_notify(self, dst, src, signal, val, /, *,
                      submit: bool = True,
                      timeout: int | None = None,
-                     option: UrmaOption = UrmaOption.DEFAULT) -> None:
+                     option: UrmaOption | int = UrmaOption.DEFAULT) -> None:
         """Fused write whose completion writes the signal in hardware (device-only).
 
         ``dst`` is a remote pointer from :meth:`remote_ptr`. ``signal`` is the
@@ -269,6 +271,19 @@ class Channel(NamedTuple):
         ``submit=False`` stages the WQE for a later :meth:`submit`; ``True``
         (default) publishes it. ``option`` controls the WQE control flags of the
         fused write WQE.
+        """
+
+    @_api_decl
+    def nop(self, /, *, submit: bool = True,
+            timeout: int | None = None,
+            option: UrmaOption | int = UrmaOption.DEFAULT) -> None:
+        """Post a one-WQEBB NOP WQE (device-only).
+
+        The NOP transfers no data. The wire opcode is the vendor NOP (0x11):
+        ``option`` supports ``ODR``/``FENCE``/``CQE`` only and a standalone post
+        must include ``CQE`` (every post accounts one completion for
+        :meth:`drain`). ``submit=False`` stages the WQE for a later :meth:`submit`;
+        ``True`` (default) publishes it.
         """
 
     @_api_decl
@@ -321,7 +336,7 @@ class Channel(NamedTuple):
 
         Same scope as :meth:`submit`. ``target`` is an absolute CQE index to wait for
         (default :meth:`cq_pi`). ``timeout`` is a compile-time device-cycle bound in
-        [0, 2^31-1]; expiry traps the AIV. ``None`` waits forever, ``0`` traps unless
+        [0, 2^63-1]; expiry traps the AIV. ``None`` waits forever, ``0`` traps unless
         the channel is already complete. :meth:`drain` never publishes WQEs staged
         with ``submit=False``: they need :meth:`submit`, or a later post that runs out
         of queue capacity.
@@ -376,10 +391,10 @@ class BufferChannel(NamedTuple):
     buf_bytes: int  # UB staging-ring size in bytes, a 64-byte multiple of at least 128
     token: object  # IR Var (int64) produced by dist.buffer_channel
 
-    # -- declarations only: the parser routes every call via dist_ops.parse_buffer_channel_method
+    # -- declarations only: calls dispatch to BufferChannelBuilder methods
 
     @_api_decl
-    def write(self, dst, src, /, *, option: UrmaOption = UrmaOption.DEFAULT) -> None:
+    def write(self, dst, src, /, *, option: UrmaOption | int = UrmaOption.DEFAULT) -> None:
         """Append one WQE to the staging ring (device-only).
 
         Pure UB stores — nothing touches the SQ. The payload must be <= 256 MiB
@@ -392,7 +407,7 @@ class BufferChannel(NamedTuple):
         """
 
     @_api_decl
-    def write_notify(self, dst, src, signal, val, /, *, option: UrmaOption = UrmaOption.DEFAULT) -> None:
+    def write_notify(self, dst, src, signal, val, /, *, option: UrmaOption | int = UrmaOption.DEFAULT) -> None:
         """Append a write-with-notify to the staging ring (device-only, two WQEBBs).
 
         The payload must be <= 256 MiB (larger transfers must be split by the
@@ -402,12 +417,22 @@ class BufferChannel(NamedTuple):
         """
 
     @_api_decl
+    def nop(self, *, option: UrmaOption | int = UrmaOption.DEFAULT) -> None:
+        """Append a one-WQEBB NOP to the staging ring (device-only).
+
+        The NOP transfers no data. As the batch's final WQE it carries the signaled
+        completion (:meth:`submit` adds fence+cqe to the last staged header).
+        ``option`` semantics match :meth:`write` for the body flag byte (a
+        caller-set ``CQE`` bit is ignored).
+        """
+
+    @_api_decl
     def submit(self, *, timeout: int | None = None) -> None:
         """Publish the staged batch: one bulk DMA, one head advance, one doorbell.
 
         One CQE per published batch (the last staged WQEBB carries the final flags).
         The doorbell always rings, so an engine op posted earlier with ``submit=False``
-        is published too. ``timeout`` bounds the SQ/CQ capacity wait in [0, 2^31-1]
+        is published too. ``timeout`` bounds the SQ/CQ capacity wait in [0, 2^63-1]
         (``None`` waits forever, ``0`` does not wait); expiry traps the AIV.
         """
 
@@ -430,7 +455,7 @@ class BufferChannel(NamedTuple):
         """
 
     @_api_decl
-    def read(self, dst, src, /, *, option: UrmaOption = UrmaOption.DEFAULT) -> None:
+    def read(self, dst, src, /, *, option: UrmaOption | int = UrmaOption.DEFAULT) -> None:
         """Append an engine read to the staging ring (device-only).
 
         The transfer must be <= 256 MiB (larger transfers must be split by the
@@ -441,7 +466,7 @@ class BufferChannel(NamedTuple):
 
     @_api_decl
     def write_reduce(self, dst, src, /, *, op: ReduceOp,
-                     option: UrmaOption = UrmaOption.DEFAULT) -> None:
+                     option: UrmaOption | int = UrmaOption.DEFAULT) -> None:
         """Append an engine-side reduction to the staging ring (device-only).
 
         Element-wise reduces ``src`` into the remote ``dst`` per ``op``; at most
@@ -453,7 +478,7 @@ class BufferChannel(NamedTuple):
 
     @_api_decl
     def read_reduce(self, dst, src, /, *, op: ReduceOp,
-                    option: UrmaOption = UrmaOption.DEFAULT) -> None:
+                    option: UrmaOption | int = UrmaOption.DEFAULT) -> None:
         """Append a reduce-on-read to the staging ring (device-only).
 
         Accumulates remote ``src`` into local ``dst`` per ``op``. Source and
@@ -464,7 +489,7 @@ class BufferChannel(NamedTuple):
         """
 
     @_api_decl
-    def atomic_fetch_add(self, dst, fetch, val, /, *, option: UrmaOption = UrmaOption.DEFAULT) -> None:
+    def atomic_fetch_add(self, dst, fetch, val, /, *, option: UrmaOption | int = UrmaOption.DEFAULT) -> None:
         """Append a remote fetch-and-add to the staging ring (device-only, two WQEBBs).
 
         ``fetch`` (a local one-element GM tensor) holds the previous remote value
@@ -472,7 +497,7 @@ class BufferChannel(NamedTuple):
         """
 
     @_api_decl
-    def atomic_cas(self, dst, fetch, expected, desired, /, *, option: UrmaOption = UrmaOption.DEFAULT) -> None:
+    def atomic_cas(self, dst, fetch, expected, desired, /, *, option: UrmaOption | int = UrmaOption.DEFAULT) -> None:
         """Append a remote compare-and-swap to the staging ring (device-only, two WQEBBs).
 
         ``fetch`` holds the previous remote value after :meth:`drain`; success iff
@@ -495,7 +520,7 @@ def barrier(
 
     Args:
         win: the window (carries the group and the barrier region).
-        timeout: compile-time device-cycle bound in [0, 2^31-1]; expiry traps the AIV.
+        timeout: compile-time device-cycle bound in [0, 2^63-1]; expiry traps the AIV.
             ``None`` waits forever; ``0`` does not wait (traps immediately unless the
             wait is already satisfied).
         flush_store: flush this AIV's outstanding MTE3 stores before the arrival
@@ -592,6 +617,7 @@ def buffer_channel(ch: Channel, buf_addr: int, buf_bytes: int, /) -> BufferChann
       also **stage** into the ring (reads, reductions and atomics are engine-written and
       their results are readable only after :meth:`drain`; the published final WQEBB's
       fence retires the batch in order).
+    - ``bch.nop()`` stages a one-WQEBB NOP (no data).
     - ``bch.drain()`` traps if WQEBBs were staged and never submitted.
 
     Do not call ``ch`` posting methods while a batch is staged — submit checks the
@@ -684,3 +710,7 @@ def get_topology(group: dist.ProcessGroup, layer: int = -1) -> Topology:
         RuntimeError: the HCOMM query failed or ``layer`` is not in the rank graph.
     """
     return pypto_impl.dist.get_topology(_get_hccl_name(group), layer)
+
+
+register_handle_impl(Channel, ChannelBuilder)
+register_handle_impl(BufferChannel, BufferChannelBuilder)

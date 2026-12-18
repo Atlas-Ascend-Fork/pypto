@@ -77,6 +77,7 @@ def _dist_pointer_codegen_kernel(
         ch.submit()
         ch.write(pl.make_ptr(wptr + 64, pl.DT_INT64), 7)
         ch.write_notify(wptr, src, sig_rptr + me, me + 1)
+        ch.nop()
         ch.unlock()
         ch.read(out, wptr + 512)
         ch.write_reduce(pl.make_ptr(wptr + 768, pl.DT_FP32), out2f, op=pld.ReduceOp.SUM)
@@ -97,6 +98,7 @@ def _dist_pointer_codegen_kernel(
         bch.write_reduce(pl.make_ptr(wptr + 768, pl.DT_FP32), out2f, op=pld.ReduceOp.SUM)
         bch.read_reduce(out2f, pl.make_ptr(wptr + 896, pl.DT_FP32), op=pld.ReduceOp.SUM)
         bch.atomic_cas(pl.make_ptr(wptr + 1032, pl.DT_INT64), out2, 0, 1)
+        bch.nop()
         bch.submit()
         bch.drain()
         while True:
@@ -110,7 +112,7 @@ def _dist_pointer_codegen_kernel(
             ch.submit(num_wqebb=0, num_cqe=0)
         ch.drain(target=ch.cq_pi())
         bch.drain(target=ch.cq_pi())
-        pld.barrier(win)
+        pld.barrier(win, timeout=5000000000)
         pl.store(out, t, [0, 0])
 
 

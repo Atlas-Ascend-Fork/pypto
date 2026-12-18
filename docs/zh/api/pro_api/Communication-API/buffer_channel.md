@@ -39,7 +39,7 @@ pypto_pro.language.distribute.buffer_channel(
 
 ## 返回值说明
 
-返回pypto_pro.language.distribute.BufferChannel解析期句柄。其write、read、write_reduce、write_notify和原子方法只追加WQE到暂存缓冲区，由[BufferChannel.submit](BufferChannel-submit.md)统一发布。句柄字段如下：
+返回pypto_pro.language.distribute.BufferChannel解析期句柄。其write、read、write_reduce、write_notify、nop和原子方法只追加WQE到暂存缓冲区，由[BufferChannel.submit](BufferChannel-submit.md)统一发布。句柄字段如下：
 
 | 字段 | 说明 |
 |---|---|
@@ -55,7 +55,7 @@ pypto_pro.language.distribute.buffer_channel(
 - ch必须是[pypto_pro.language.distribute.channel](channel.md)返回的通道句柄，不能是其他表达式。
 - buf_addr和buf_bytes必须是编译期常量；缓冲区不能与Tile或其他通道的暂存区重叠，框架会按`buf_addr + buf_bytes`预留UB空间；缓冲区的WQEBB数（buf_bytes / 64）不能超过Jetty的SQ深度。
 - 缓冲区满时追加WQE会触发错误，不会自动提交；调用方需要及时调用[BufferChannel.submit](BufferChannel-submit.md)。
-- 批量未提交时不能调用基础通道的发起类方法（write/read/write_reduce/write_notify/原子操作），否则会因头部状态不一致而触发错误；ch.submit()只响铃，不会改变头部状态。BufferChannel.submit之后可以正常使用基础通道。
+- 批量未提交时不能调用基础通道的发起类方法（write/read/write_reduce/write_notify/nop/原子操作），否则会因头部状态不一致而触发错误；ch.submit()只响铃，不会改变头部状态。BufferChannel.submit之后可以正常使用基础通道。
 - [BufferChannel.drain](BufferChannel-drain.md)在存在未提交的WQE时触发错误。
 
 ## 调用示例

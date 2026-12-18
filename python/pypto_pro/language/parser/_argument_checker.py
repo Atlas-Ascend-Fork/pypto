@@ -52,10 +52,17 @@ _NAMESPACE_DECLARATIONS = {
     "dist": _distribute_api,
 }
 
+# Marks "no declaration override was supplied" for handle-method dispatch.
+_AUTO = object()
+
 
 def spelled(op_name: str) -> str:
-    """The op as a user writes it: vf.* is imported on its own, the rest hang off pl."""
-    return op_name if op_name.startswith("vf.") else f"pl.{op_name}"
+    """The op as a user writes it: vf.* is imported on its own, distribute as pld, the rest hang off pl."""
+    if op_name.startswith("vf."):
+        return op_name
+    if op_name.startswith("dist."):
+        return f"pld.{op_name[len('dist.'):]}"
+    return f"pl.{op_name}"
 
 
 def declared_api(op_name: str) -> Callable | None:
@@ -73,7 +80,21 @@ def declared_api(op_name: str) -> Callable | None:
     return declared if getattr(declared, "__wrapped__", None) is not None else None
 
 
-def _required_form(op_name: str, signature: inspect.Signature) -> str:
+def _takes_receiver(declared: Callable) -> bool:
+    """True for a declaration written as an unbound method (``Channel.write``)."""
+    parameters = list(inspect.signature(declared).parameters.values())
+    return bool(parameters) and parameters[0].name == "self"
+
+
+def _declared_signature(declared: Callable) -> inspect.Signature:
+    """The declaration's signature as a caller writes it: a receiver ``self`` is omitted."""
+    signature = inspect.signature(declared)
+    if _takes_receiver(declared):
+        signature = signature.replace(parameters=list(signature.parameters.values())[1:])
+    return signature
+
+
+def _required_form(display: str, signature: inspect.Signature) -> str:
     """The shortest call the declaration accepts, keyword-only parameters included."""
     required: list[str] = []
     for name, parameter in signature.parameters.items():
@@ -83,7 +104,7 @@ def _required_form(op_name: str, signature: inspect.Signature) -> str:
             required.append(name)
         elif parameter.kind is parameter.KEYWORD_ONLY:
             required.append(f"{name}=...")
-    return f"{spelled(op_name)}({', '.join(required)})"
+    return f"{display}({', '.join(required)})"
 
 
 def _keyword_names(signature: inspect.Signature) -> list[str]:
@@ -100,29 +121,39 @@ def _keyword_names(signature: inspect.Signature) -> list[str]:
 # ---------------------------------------------------------------------------
 
 
-def check_declared_params(op_name: str, call: ast.Call) -> None:
+def check_declared_params(
+    op_name: str,
+    call: ast.Call,
+    *,
+    declared: Callable | None = _AUTO,
+    display: str | None = None,
+) -> None:
     """Bind the call's parameters to its declaration, before any argument is parsed.
 
     The rule is the declaration's own binding; AST nodes supply the written
     arguments without evaluating them. Callers run this after the execution-domain check, which
     reports a call from the wrong domain first, and after receiver-method routing,
     whose names no declaration covers. The binding is used only for validation.
+    ``declared`` overrides the declaration lookup (handle-method dispatch passes the
+    receiver class method directly); ``display`` names the call in diagnostics.
     """
+    name = spelled(op_name) if display is None else display
     for argument in call.args:
         if isinstance(argument, ast.Starred):
             raise InvalidArgument(
-                f"{spelled(op_name)}() does not support argument unpacking",
+                f"{name}() does not support argument unpacking",
             )
     if any(keyword.arg is None for keyword in call.keywords):
-        raise InvalidArgument(f"{spelled(op_name)}() does not support argument unpacking")
-    declared = declared_api(op_name)
+        raise InvalidArgument(f"{name}() does not support argument unpacking")
+    declared = declared_api(op_name) if declared is _AUTO else declared
     if declared is None:
         return
+    receiver = (None,) if _takes_receiver(declared) else ()
     try:
         # Binding AST nodes checks only names/counts; it never evaluates them.
-        declared.bind_declared(*call.args, **{kw.arg: kw.value for kw in call.keywords})
+        declared.bind_declared(*receiver, *call.args, **{kw.arg: kw.value for kw in call.keywords})
     except TypeError as error:
-        _reject_declared_params(op_name, declared, call, error)
+        _reject_declared_params(op_name, declared, call, error, display)
 
 
 def _reject_declared_params(
@@ -130,13 +161,15 @@ def _reject_declared_params(
     declared: Callable,
     call: ast.Call,
     error: TypeError,
+    display: str | None = None,
 ) -> None:
     """Report a declaration binding error using the active call context.
 
     The declaration's binding checks the call; this function only locates the
     error and supplies a hint. Python compilation rejects repeated keywords.
     """
-    signature = inspect.signature(declared)
+    name = spelled(op_name) if display is None else display
+    signature = _declared_signature(declared)
     parameters = signature.parameters
     given = [keyword.arg for keyword in call.keywords]
     positional = [
@@ -168,19 +201,19 @@ def _reject_declared_params(
         close = difflib.get_close_matches(marked, [n for n in names if n not in given], n=1)
         suggestion = f"did you mean '{close[0]}'? " if close else ""
         takes = ", ".join(names) if names else "no arguments"
-        hint = f"{suggestion}{spelled(op_name)}() takes {takes}"
+        hint = f"{suggestion}{name}() takes {takes}"
     elif duplicated:
         marked = duplicated[0]
         hint = f"'{marked}' is already given as positional argument {positional.index(marked) + 1}"
     elif as_keyword:
-        hint = f"write it by position: {_required_form(op_name, signature)}"
+        hint = f"write it by position: {_required_form(name, signature)}"
     elif not takes_var_positional and len(call.args) > len(positional):
-        hint = _required_form(op_name, signature)
+        hint = _required_form(name, signature)
         if keyword_only:
             hint += f"; {', '.join(keyword_only)} must be passed by keyword"
     else:
-        hint = _required_form(op_name, signature)
-    raise InvalidArgument(f"{spelled(op_name)}() {reason}", hint=hint) from error
+        hint = _required_form(name, signature)
+    raise InvalidArgument(f"{name}() {reason}", hint=hint) from error
 
 
 # ---------------------------------------------------------------------------
@@ -404,18 +437,22 @@ def check_declared_types(
     op_name: str,
     args: list,
     kwargs: dict,
+    *,
+    declared: Callable | None = _AUTO,
+    display: str | None = None,
 ) -> None:
     """Check parsed values without changing the arguments passed to the builder."""
-    declared = declared_api(op_name)
+    name = spelled(op_name) if display is None else display
+    declared = declared_api(op_name) if declared is _AUTO else declared
     if declared is None:
         return
-    signature = inspect.signature(declared)
+    signature = _declared_signature(declared)
     try:
         bound = signature.bind(*args, **kwargs)
     except TypeError:
         return  # the first gate already reported this, or the call is not gated
-    for name, value in bound.arguments.items():
-        parameter = signature.parameters[name]
+    for param_name, value in bound.arguments.items():
+        parameter = signature.parameters[param_name]
         if parameter.kind in (parameter.VAR_POSITIONAL, parameter.VAR_KEYWORD):
             continue
         if parameter.annotation is inspect.Parameter.empty:
@@ -429,6 +466,6 @@ def check_declared_types(
             hint = ("a raw pl.Ptr carries no shape; build a typed view first: "
                     "pl.make_tensor(ptr, [n], [1], dtype=...)")
         raise InvalidType(
-            f"{spelled(op_name)}: {name} expects {parameter.annotation}, got {describe_value(value)}",
+            f"{name}: {param_name} expects {parameter.annotation}, got {describe_value(value)}",
             hint=hint,
         )

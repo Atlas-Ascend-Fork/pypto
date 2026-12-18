@@ -2,7 +2,7 @@
 
 ## 概述
 
-pypto_pro.language.distribute提供基于HCCL通信域和对称窗口（Window）的多卡设备侧通信接口。开发者可以在Kernel内直接访问对端内存，也可以通过URMA通信引擎提交异步读、写、归约和原子操作，实现计算与通信融合。
+pypto_pro.language.distribute提供基于HCCL通信域和对称窗口（Window）的多卡设备侧通信接口。开发者可以在Kernel内直接访问对端内存，也可以通过URMA通信引擎提交异步读、写、归约、NOP和原子操作，实现计算与通信融合。
 
 ```mermaid
 flowchart TD
@@ -252,6 +252,7 @@ flowchart LR
 | `drain()` | 等待此前已提交的通信完成，具体范围遵循通道完成语义 |
 | `try_drain()` | 非阻塞检查此前已提交的通信是否完成；未完成时不等待、不触发错误，可轮询以重叠计算 |
 | `write_notify()` | 通过硬件关联数据写与信号通知 |
+| `nop()` | Channel提交、BufferChannel追加一个不搬运数据的NOP WQE |
 | `atomic_load()` | 轮询信号；必须配合nop退避，信号与数据之间的顺序须由生产侧协议保证 |
 
 提交完成不等于通信完成；发送侧通信完成也不等于接收侧已经消费数据。若后续通信需要覆盖接收缓冲区，应额外建立消费确认或使用多缓冲区协议。

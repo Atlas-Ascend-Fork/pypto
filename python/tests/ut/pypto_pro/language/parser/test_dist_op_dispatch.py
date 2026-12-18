@@ -92,7 +92,7 @@ def test_dist_ir():
             pld.barrier(win)
             pld.barrier(win, flush_store=False)
             pld.barrier(win, 1000)
-            pld.barrier(win, timeout=2000, flush_store=True)
+            pld.barrier(win, timeout=5000000000, flush_store=True)
             pld.barrier(win, timeout=None)
             pld.barrier(win, timeout=0)
 
@@ -115,13 +115,14 @@ def test_dist_ir():
             ch.drain()
             ch.write(rptr, 7)
             ch.write(ch.remote_ptr(dst64), 7)
-            ch.read(buf, rptr, submit=False, timeout=101)
+            ch.read(buf, rptr, submit=False, timeout=5000000000)
             ch.write_reduce(ch.remote_ptr(acc), acc, op=pld.ReduceOp.MAX)
             ch.read_reduce(acc, ch.remote_ptr(acc), op=pld.ReduceOp.SUM, submit=False, timeout=101)
             ch.atomic_fetch_add(ch.remote_ptr(dst64), fetch, 5, submit=False, timeout=101)
             ch.atomic_cas(ch.remote_ptr(dst64), fetch, 3, 4)
             ch.write_notify(rptr, buf, ch.remote_ptr(sig) + 2, 5)
             ch.write_notify(rptr, buf, ch.remote_ptr(sig) + 2, 5, submit=False)
+            ch.nop()
             ch.lock()
             ch.write(rptr, buf, submit=False)
             ch.submit()
@@ -142,7 +143,7 @@ def test_dist_ir():
             ch.submit(num_wqebb=None, num_cqe=None)
             ch.drain()
             ch.drain(timeout=None)
-            ch.drain(timeout=1000)
+            ch.drain(timeout=5000000000)
             ch.drain(target=None, timeout=None)
             ch.drain(target=pi + ci + sd + cpi + cci + cd + p0 + p1 + p2)
             ch.write(ch.remote_ptr(wide), wide, option=pld.UrmaOption.CQE)
@@ -160,9 +161,10 @@ def test_dist_ir():
             bch.atomic_fetch_add(ch.remote_ptr(dst64), fetch, 3)
             bch.atomic_cas(ch.remote_ptr(dst64), fetch, 0, 3)
             bch.write_notify(rptr, buf, pl.make_ptr(sig) + 1, 5)
+            bch.nop()
             bch.write(rptr, buf, option=pld.UrmaOption.DEFAULT)
             bch.submit()
-            bch.submit(timeout=1000)
+            bch.submit(timeout=5000000000)
             bch.submit(timeout=None)
             bch.drain()
             bch.drain(target=None, timeout=None)
@@ -500,21 +502,21 @@ def test_dist_parse_errors():
          "ch.write source must be dense row-major"),
         ("write-reduce-dtype", channel_write_reduce_dtype, InvalidType, "does not support dtype"),
         ("write-reduce-no-op", channel_write_reduce_no_op, InvalidArgument,
-         "requires op=pld.ReduceOp.SUM/MAX/MIN"),
-        ("write-reduce-bad-op", channel_write_reduce_bad_op, InvalidType, "must be a ReduceOp"),
+         "missing a required argument: 'op'"),
+        ("write-reduce-bad-op", channel_write_reduce_bad_op, InvalidType, "expects ReduceOp"),
         ("read-reduce-dtype", channel_read_reduce_dtype, InvalidType, "does not support dtype"),
         ("read-reduce-remote-acc", channel_read_reduce_remote_acc, InvalidType, "must be a kernel GM tensor"),
         ("read-reduce-mismatch", channel_read_reduce_mismatch, InvalidType,
          "destination dtype must match the source pointer"),
         ("read-reduce-no-op", channel_read_reduce_no_op, InvalidArgument,
-         "requires op=pld.ReduceOp.SUM/MAX/MIN"),
+         "missing a required argument: 'op'"),
         ("atomic-float", channel_atomic_float, InvalidType, "32/64-bit integer word"),
         ("atomic-mismatch", channel_atomic_mismatch, InvalidType, "fetch tensor dtype must match"),
         ("atomic-multi-element", channel_atomic_multi_element, InvalidVal, "exactly one"),
         ("write-per-call-peer", channel_write_per_call_peer, InvalidArgument,
-         "ch.write requires (dst_ptr, tensor or scalar)"),
+         "ch.write() too many positional arguments"),
         ("notify-per-call-peer", channel_write_notify_per_call_peer, InvalidArgument,
-         "ch.write_notify requires (dst_ptr, tensor, signal_ptr, val)"),
+         "ch.write_notify() too many positional arguments"),
         ("notify-32bit-signal", channel_write_notify_32bit_signal, InvalidType,
          "64-bit integer signal words"),
         ("notify-local-signal", channel_write_notify_local_signal, InvalidType,
@@ -525,18 +527,19 @@ def test_dist_parse_errors():
         ("option-conflict", channel_option_conflict, InvalidVal, "ODR_RELAX"),
         ("option-unsupported", channel_option_unsupported, InvalidVal, "unsupported WQE flag bits"),
         ("remote-ptr-two-operands", channel_remote_ptr_two_operands, InvalidArgument,
-         "exactly one tensor or pointer"),
-        ("try-drain-args", channel_try_drain_args, InvalidArgument, "takes no arguments"),
-        ("drain-positional", channel_drain_positional, InvalidArgument, "keyword arguments only"),
-        ("cursor-args", channel_cursor_args, InvalidArgument, "takes no arguments"),
-        ("submit-positional", channel_submit_positional, InvalidArgument, "keyword arguments only"),
+         "ch.remote_ptr() too many positional arguments"),
+        ("try-drain-args", channel_try_drain_args, InvalidArgument, "too many positional arguments"),
+        ("drain-positional", channel_drain_positional, InvalidArgument, "too many positional arguments"),
+        ("cursor-args", channel_cursor_args, InvalidArgument, "too many positional arguments"),
+        ("submit-positional", channel_submit_positional, InvalidArgument, "too many positional arguments"),
         ("submit-negative", channel_submit_negative, InvalidVal, "non-negative"),
         ("submit-cqe-gt-wqebb", channel_submit_cqe_gt_wqebb, InvalidVal, "must not exceed"),
         ("submit-defaulted-cqe", channel_submit_defaulted_cqe, InvalidVal, "must not exceed"),
         ("submit-huge", channel_submit_huge, InvalidVal, "uint32"),
         ("bch-submit-positional", buffer_channel_submit_positional, InvalidArgument,
-         "keyword arguments only"),
-        ("bch-write-submit", buffer_channel_write_submit, InvalidArgument, "only stages"),
+         "too many positional arguments"),
+        ("bch-write-submit", buffer_channel_write_submit, InvalidArgument,
+         "unexpected keyword argument 'submit'"),
         ("bch-remote-ptr", buffer_channel_remote_ptr, InvalidOperation, "no method 'remote_ptr'"),
         ("bch-misaligned", buffer_channel_misaligned, InvalidVal, "64-byte aligned"),
         ("bch-too-small", buffer_channel_too_small, InvalidVal, "at least 128"),

@@ -21,7 +21,7 @@
 ```python
 pypto_pro.language.distribute.BufferChannel.write_notify(
     dst: Ptr, src: Tensor, signal: Ptr, val: int, /, *,
-    option: UrmaOption = UrmaOption.DEFAULT) -> None
+    option: UrmaOption | int = UrmaOption.DEFAULT) -> None
 ```
 
 ## 参数说明
@@ -32,7 +32,7 @@ pypto_pro.language.distribute.BufferChannel.write_notify(
 | src | 输入 | 本地GM Tensor，必须是连续的ND行主序布局。数据量不能超过256 MiB，字节数必须为32的整数倍。 |
 | signal | 输出 | 对端64位信号字的URMA地址，必须通过Channel.remote_ptr解析DT_INT64或DT_UINT64 Tensor得到，并与dst保持在同一URMA区域内。 |
 | val | 输入 | 硬件在数据写完成后写入信号字的通知值，整型标量或整型标量表达式。 |
-| option | 输入 | 追加WQE的BODY标志字节，编译期[UrmaOption](basic_data_structures/UrmaOption.md)常量，CQE位会被忽略。 |
+| option | 输入 | 追加WQE的BODY标志字节，编译期[UrmaOption](basic_data_structures/UrmaOption.md)常量或等价的整型位掩码常量，CQE位会被忽略。 |
 
 ## 返回值说明
 

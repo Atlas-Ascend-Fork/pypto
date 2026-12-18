@@ -24,7 +24,7 @@
 pypto_pro.language.distribute.Channel.write_notify(
     dst: Ptr, src: Tensor, signal: Ptr, val: int, /, *,
     submit: bool = True, timeout: int | None = None,
-    option: UrmaOption = UrmaOption.DEFAULT) -> None
+    option: UrmaOption | int = UrmaOption.DEFAULT) -> None
 ```
 
 ## 参数说明
@@ -36,8 +36,8 @@ pypto_pro.language.distribute.Channel.write_notify(
 | signal | 输出 | 对端64位信号字的URMA地址。必须通过Channel.remote_ptr解析一个DT_INT64或DT_UINT64 Tensor得到，并与dst保持在同一URMA区域内；可以用`ptr + offset`偏移到具体槽位（等价于[pypto_pro.language.addptr](../SIMD-API/resource_management/addptr.md)）。32位指针会被拒绝。 |
 | val | 输入 | 硬件在数据写完成后写入信号字的通知值，整型标量或整型标量表达式。 |
 | submit | 输入 | 编译期布尔值。False只暂存WQE，True（默认）立即发布。 |
-| timeout | 输入 | 编译期设备cycle上限，取值范围为[0, 2^31-1]；None表示永久等待；0表示不等待。 |
-| option | 输入 | WQE控制标志，必须包含CQE。 |
+| timeout | 输入 | 编译期设备cycle上限，取值范围为[0, 2^63-1]；None表示永久等待；0表示不等待。 |
+| option | 输入 | WQE控制标志，[pypto_pro.language.distribute.UrmaOption](basic_data_structures/UrmaOption.md)编译期常量或等价的整型位掩码常量，必须包含CQE。 |
 
 ## 返回值说明
 

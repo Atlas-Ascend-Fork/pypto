@@ -1143,6 +1143,52 @@ def test_channel_cursors(world_size: int = 4):
     torch.multiprocessing.spawn(channel_cursors_worker, args=(nprocs,), nprocs=nprocs)
 
 
+@pl.jit(auto_mutex=True)
+def channel_nop_kernel(win: pld.Window, ws: pl.Tensor[[_WS_BYTES], pl.DT_UINT8],
+                       src: pl.Tensor[[1, _SHIFT_N], _SHIFT_DTYPE],
+                       out: pl.Tensor[[_ST_MAX_RANKS], pl.DT_INT32]):
+    """A standalone NOP and a BufferChannel write+NOP batch."""
+    with pl.section_vector():
+        me, nr = win.rank(), win.nrank()
+        ch = pld.channel(win, _CH_UB_ADDR, peer=(me + 1) % nr)
+        cqi = ch.cq_pi()
+        ch.nop()
+        out[me] = ch.cq_pi() - cqi
+        ch.drain()
+        bch = pld.buffer_channel(ch, 0x4000, 256)
+        bch.write(ch.remote_ptr(ws), src)
+        bch.nop()
+        bch.submit()
+        bch.drain()
+        pld.barrier(win)
+
+
+def channel_nop_worker(rank, nrank):
+    win, ws, src, _ = _shift_setup(rank, nrank)
+    out = torch.full((_ST_MAX_RANKS,), -1, dtype=torch.int32).npu()
+    channel_nop_kernel[None, 1](win, ws, src, out)
+    torch.npu.synchronize()
+    words = ws.view(torch.bfloat16)
+    expected = torch.full((_SHIFT_N,), float((rank - 1) % nrank), dtype=torch.bfloat16)
+    got = words[:_SHIFT_N].cpu()
+    assert torch.equal(got, expected), (
+        f"[rank {rank}] channel_nop write got {got[:3].tolist()}..., "
+        f"expected rank {(rank - 1) % nrank}'s data"
+    )
+    assert out.cpu()[rank].item() == 1, f"[rank {rank}] ch.nop advanced cq_pi by {out.cpu()[rank].item()}"
+    print(f"[rank {rank}] channel_nop ok", flush=True)
+    win.close()
+    dist.destroy_process_group()
+
+
+@pytest.mark.soc("950", "960")
+@pytest.mark.skip(reason="distributed python case")
+@pytest.mark.world_size(4)
+def test_channel_nop(world_size: int = 4):
+    nprocs = min(world_size, torch.npu.device_count())
+    torch.multiprocessing.spawn(channel_nop_worker, args=(nprocs,), nprocs=nprocs)
+
+
 _RED_N = 64  # int32/fp32 words per rank slot (256 B, a 32-byte multiple)
 
 
@@ -2296,6 +2342,7 @@ if __name__ == '__main__':
     test_channel_read_ring()
     test_try_drain()
     test_channel_cursors()
+    test_channel_nop()
     test_write_reduce_sum_max_min()
     test_atomic_add_cas_race()
     test_atomic_faa_loop()

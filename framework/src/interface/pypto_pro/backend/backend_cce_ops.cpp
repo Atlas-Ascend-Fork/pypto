@@ -1746,7 +1746,7 @@ static std::string MakeDistBarrierCodegenCCE(const ir::CallPtr& op, codegen::Cod
                                ir::As<ir::WindowType>(windowVar->GetType()))
         << "dist.barrier requires window to have WindowType";
 
-    const int64_t timeoutCycles = op->HasKwarg("timeout_cycles") ? op->GetKwarg<int>("timeout_cycles") : -1;
+    const int64_t timeoutCycles = op->HasKwarg("timeout_cycles") ? op->GetKwarg<int64_t>("timeout_cycles") : -1;
     const bool flushStore = !op->HasKwarg("flush_store") || op->GetKwarg<bool>("flush_store");
 
     const std::string windowPtr = codegen.GetPointer(codegen.GetVarName(windowVar));
@@ -1863,6 +1863,19 @@ static std::string MakeDistBufferChannelWriteValueCodegenCCE(const ir::CallPtr& 
     return "";
 }
 
+static std::string MakeDistBufferChannelNopCodegenCCE(const ir::CallPtr& op, codegen::CodegenBase& codegenBase)
+{
+    auto& codegen = dynamic_cast<codegen::CCECodegen&>(codegenBase);
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() == 1)
+        << "buffer_channel.nop requires 1 argument, but got " << op->args_.size();
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_OPERATION, codegen.GetTarget() == ir::SectionKind::Vector)
+        << "buffer_channel.nop requires the Vector target (the write engine runs on the AIV)";
+
+    const int option = op->HasKwarg("option") ? op->GetKwarg<int>("option") : 0x0D;
+    codegen.Emit(codegen.GetExprAsCode(op->args_[0]) + ".Nop<" + std::to_string(option) + ">();");
+    return "";
+}
+
 static std::string MakeDistBufferChannelSubmitCodegenCCE(const ir::CallPtr& op, codegen::CodegenBase& codegenBase)
 {
     auto& codegen = dynamic_cast<codegen::CCECodegen&>(codegenBase);
@@ -1871,7 +1884,7 @@ static std::string MakeDistBufferChannelSubmitCodegenCCE(const ir::CallPtr& op, 
     PRO_CODEGEN_CHECK(ExternalError::INVALID_OPERATION, codegen.GetTarget() == ir::SectionKind::Vector)
         << "buffer_channel.submit requires the Vector target";
 
-    const int timeoutCycles = op->HasKwarg("timeout_cycles") ? op->GetKwarg<int>("timeout_cycles") : -1;
+    const int64_t timeoutCycles = op->HasKwarg("timeout_cycles") ? op->GetKwarg<int64_t>("timeout_cycles") : -1;
     codegen.Emit(codegen.GetExprAsCode(op->args_[0]) + ".Submit<" + DistTimeoutLiteral(timeoutCycles) + ">();");
     return "";
 }
@@ -2079,7 +2092,7 @@ static std::string MakeDistChannelWriteCodegenCCE(const ir::CallPtr& op, codegen
         << "channel.write source must have TensorType";
 
     const bool submit = op->HasKwarg("submit") ? op->GetKwarg<bool>("submit") : true;
-    const int timeoutCycles = op->HasKwarg("timeout_cycles") ? op->GetKwarg<int>("timeout_cycles") : -1;
+    const int64_t timeoutCycles = op->HasKwarg("timeout_cycles") ? op->GetKwarg<int64_t>("timeout_cycles") : -1;
     const int option = op->HasKwarg("option") ? op->GetKwarg<int>("option") : 0x2D;
 
     const std::string channel = codegen.GetExprAsCode(op->args_[0]);
@@ -2101,7 +2114,7 @@ static std::string MakeDistChannelWriteValueCodegenCCE(const ir::CallPtr& op, co
         << "channel.write_value requires the Vector target (the write engine runs on the AIV)";
 
     const bool submit = op->HasKwarg("submit") ? op->GetKwarg<bool>("submit") : true;
-    const int timeoutCycles = op->HasKwarg("timeout_cycles") ? op->GetKwarg<int>("timeout_cycles") : -1;
+    const int64_t timeoutCycles = op->HasKwarg("timeout_cycles") ? op->GetKwarg<int64_t>("timeout_cycles") : -1;
     const int option = op->HasKwarg("option") ? op->GetKwarg<int>("option") : 0x2D;
     auto dstPtrType = ir::As<ir::PtrType>(op->args_[1]->GetType());
     PRO_CODEGEN_INTERNAL_CHECK(npu::tile_fwk::InternalError::CODEGEN_INNER_ERROR, dstPtrType != nullptr)
@@ -2113,6 +2126,23 @@ static std::string MakeDistChannelWriteValueCodegenCCE(const ir::CallPtr& op, co
     codegen.Emit(channel + ".WriteValue<" + DistTimeoutLiteral(timeoutCycles) + ", " + dtypeStr + ", " +
                  (submit ? "true" : "false") + ", " + std::to_string(option) + ">(reinterpret_cast<GM_ADDR>(" + dstPtr +
                  "), static_cast<" + dtypeStr + ">(" + codegen.GetExprAsCode(op->args_[2]) + "));");
+    return "";
+}
+
+static std::string MakeDistChannelNopCodegenCCE(const ir::CallPtr& op, codegen::CodegenBase& codegenBase)
+{
+    auto& codegen = dynamic_cast<codegen::CCECodegen&>(codegenBase);
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() == 1)
+        << "channel.nop requires 1 argument, but got " << op->args_.size();
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_OPERATION, codegen.GetTarget() == ir::SectionKind::Vector)
+        << "channel.nop requires the Vector target (the write engine runs on the AIV)";
+
+    const bool submit = op->HasKwarg("submit") ? op->GetKwarg<bool>("submit") : true;
+    const int64_t timeoutCycles = op->HasKwarg("timeout_cycles") ? op->GetKwarg<int64_t>("timeout_cycles") : -1;
+    const int option = op->HasKwarg("option") ? op->GetKwarg<int>("option") : 0x2D;
+
+    codegen.Emit(codegen.GetExprAsCode(op->args_[0]) + ".Nop<" + DistTimeoutLiteral(timeoutCycles) + ", " +
+                 (submit ? "true" : "false") + ", " + std::to_string(option) + ">();");
     return "";
 }
 
@@ -2132,7 +2162,7 @@ static std::string MakeDistChannelReadCodegenCCE(const ir::CallPtr& op, codegen:
         << "channel.read destination must have TensorType";
 
     const bool submit = op->HasKwarg("submit") ? op->GetKwarg<bool>("submit") : true;
-    const int timeoutCycles = op->HasKwarg("timeout_cycles") ? op->GetKwarg<int>("timeout_cycles") : -1;
+    const int64_t timeoutCycles = op->HasKwarg("timeout_cycles") ? op->GetKwarg<int64_t>("timeout_cycles") : -1;
     const int option = op->HasKwarg("option") ? op->GetKwarg<int>("option") : 0x2D;
 
     const std::string channel = codegen.GetExprAsCode(op->args_[0]);
@@ -2162,7 +2192,7 @@ static std::string MakeDistChannelWriteReduceCodegenCCE(const ir::CallPtr& op, c
         << "channel.write_reduce source must have TensorType";
 
     const bool submit = op->HasKwarg("submit") ? op->GetKwarg<bool>("submit") : true;
-    const int timeoutCycles = op->HasKwarg("timeout_cycles") ? op->GetKwarg<int>("timeout_cycles") : -1;
+    const int64_t timeoutCycles = op->HasKwarg("timeout_cycles") ? op->GetKwarg<int64_t>("timeout_cycles") : -1;
     const int reduceOp = op->HasKwarg("reduce_op") ? op->GetKwarg<int>("reduce_op") : 0;
     const int option = op->HasKwarg("option") ? op->GetKwarg<int>("option") : 0x2D;
 
@@ -2198,7 +2228,7 @@ static std::string MakeDistChannelReadReduceCodegenCCE(const ir::CallPtr& op, co
         << "channel.read_reduce destination must have TensorType";
 
     const bool submit = op->HasKwarg("submit") ? op->GetKwarg<bool>("submit") : true;
-    const int timeoutCycles = op->HasKwarg("timeout_cycles") ? op->GetKwarg<int>("timeout_cycles") : -1;
+    const int64_t timeoutCycles = op->HasKwarg("timeout_cycles") ? op->GetKwarg<int64_t>("timeout_cycles") : -1;
     const int reduceOp = op->HasKwarg("reduce_op") ? op->GetKwarg<int>("reduce_op") : 0;
     const int option = op->HasKwarg("option") ? op->GetKwarg<int>("option") : 0x2D;
 
@@ -2235,7 +2265,7 @@ static std::string MakeDistChannelWriteNotifyCodegenCCE(const ir::CallPtr& op, c
         << "channel.write_notify source must have TensorType";
 
     const bool submit = op->HasKwarg("submit") ? op->GetKwarg<bool>("submit") : true;
-    const int timeoutCycles = op->HasKwarg("timeout_cycles") ? op->GetKwarg<int>("timeout_cycles") : -1;
+    const int64_t timeoutCycles = op->HasKwarg("timeout_cycles") ? op->GetKwarg<int64_t>("timeout_cycles") : -1;
     const int option = op->HasKwarg("option") ? op->GetKwarg<int>("option") : 0x2D;
 
     const std::string channel = codegen.GetExprAsCode(op->args_[0]);
@@ -2267,7 +2297,7 @@ static std::string MakeDistChannelAtomicFetchAddCodegenCCE(const ir::CallPtr& op
         << "channel.atomic_fetch_add fetch destination must have TensorType";
 
     const bool submit = op->HasKwarg("submit") ? op->GetKwarg<bool>("submit") : true;
-    const int timeoutCycles = op->HasKwarg("timeout_cycles") ? op->GetKwarg<int>("timeout_cycles") : -1;
+    const int64_t timeoutCycles = op->HasKwarg("timeout_cycles") ? op->GetKwarg<int64_t>("timeout_cycles") : -1;
     const int option = op->HasKwarg("option") ? op->GetKwarg<int>("option") : 0x2D;
 
     auto dstPtrType = ir::As<ir::PtrType>(op->args_[1]->GetType());
@@ -2303,7 +2333,7 @@ static std::string MakeDistChannelAtomicCasCodegenCCE(const ir::CallPtr& op, cod
         << "channel.atomic_cas fetch destination must have TensorType";
 
     const bool submit = op->HasKwarg("submit") ? op->GetKwarg<bool>("submit") : true;
-    const int timeoutCycles = op->HasKwarg("timeout_cycles") ? op->GetKwarg<int>("timeout_cycles") : -1;
+    const int64_t timeoutCycles = op->HasKwarg("timeout_cycles") ? op->GetKwarg<int64_t>("timeout_cycles") : -1;
     const int option = op->HasKwarg("option") ? op->GetKwarg<int>("option") : 0x2D;
 
     auto dstPtrType = ir::As<ir::PtrType>(op->args_[1]->GetType());
@@ -2365,7 +2395,7 @@ static std::string MakeDistChannelDrainCodegenCCE(const ir::CallPtr& op, codegen
     PRO_CODEGEN_CHECK(ExternalError::INVALID_OPERATION, codegen.GetTarget() == ir::SectionKind::Vector)
         << "channel.drain requires the Vector target";
 
-    const int timeoutCycles = op->HasKwarg("timeout_cycles") ? op->GetKwarg<int>("timeout_cycles") : -1;
+    const int64_t timeoutCycles = op->HasKwarg("timeout_cycles") ? op->GetKwarg<int64_t>("timeout_cycles") : -1;
     std::string call = codegen.GetExprAsCode(op->args_[0]) + ".Drain<" + DistTimeoutLiteral(timeoutCycles) + ">";
     if (op->args_.size() == 2) {
         call += "(" + codegen.GetExprAsCode(op->args_[1]) + ")";
@@ -2453,6 +2483,12 @@ REGISTER_BACKEND_OP(BackendCCE, "buffer_channel.write_value")
         return MakeDistBufferChannelWriteValueCodegenCCE(op, codegen);
     });
 
+REGISTER_BACKEND_OP(BackendCCE, "buffer_channel.nop")
+    .set_pipe(ir::PipeType::S)
+    .f_codegen([](const ir::CallPtr& op, codegen::CodegenBase& codegen) {
+        return MakeDistBufferChannelNopCodegenCCE(op, codegen);
+    });
+
 REGISTER_BACKEND_OP(BackendCCE, "buffer_channel.submit")
     .set_pipe(ir::PipeType::MTE3)
     .f_codegen([](const ir::CallPtr& op, codegen::CodegenBase& codegen) {
@@ -2505,6 +2541,12 @@ REGISTER_BACKEND_OP(BackendCCE, "channel.write_value")
     .set_pipe(ir::PipeType::MTE3)
     .f_codegen([](const ir::CallPtr& op, codegen::CodegenBase& codegen) {
         return MakeDistChannelWriteValueCodegenCCE(op, codegen);
+    });
+
+REGISTER_BACKEND_OP(BackendCCE, "channel.nop")
+    .set_pipe(ir::PipeType::MTE3)
+    .f_codegen([](const ir::CallPtr& op, codegen::CodegenBase& codegen) {
+        return MakeDistChannelNopCodegenCCE(op, codegen);
     });
 
 REGISTER_BACKEND_OP(BackendCCE, "channel.write_notify")

@@ -2,7 +2,7 @@ function kernel incast( %win_0, tensor<1 x 8, int32_t, tensor_view<-2, ND, %buf_
     dist.barrier(%win_0, timeout_cycles=-1, flush_store=true);
     dist.barrier(%win_0, timeout_cycles=-1, flush_store=false);
     dist.barrier(%win_0, timeout_cycles=1000, flush_store=true);
-    dist.barrier(%win_0, timeout_cycles=2000, flush_store=true);
+    dist.barrier(%win_0, timeout_cycles=5000000000, flush_store=true);
     dist.barrier(%win_0, timeout_cycles=-1, flush_store=true);
     dist.barrier(%win_0, timeout_cycles=0, flush_store=true);
     tuple<int64_t, int64_t> %_tuple_anchor_0_0 = tuple(1, 8);
@@ -33,7 +33,7 @@ function kernel incast( %win_0, tensor<1 x 8, int32_t, tensor_view<-2, ND, %buf_
     channel.write_value(%ch_0, %rptr_0, 7, submit=true, timeout_cycles=-1, option=45);
     ptr<int64_t> %_expr_tmp_13_0 = channel.remote_ptr(%ch_0, ptr.make_ptr(%dst64_0));
     channel.write_value(%ch_0, %_expr_tmp_13_0, 7, submit=true, timeout_cycles=-1, option=45);
-    channel.read(%ch_0, %rptr_0, (((32 mul 1) mul 8) div 8), %buf_0, submit=false, timeout_cycles=101, option=45);
+    channel.read(%ch_0, %rptr_0, (((32 mul 1) mul 8) div 8), %buf_0, submit=false, timeout_cycles=5000000000, option=45);
     ptr<bfloat16_t> %_expr_tmp_14_0 = channel.remote_ptr(%ch_0, ptr.make_ptr(%acc_0));
     channel.write_reduce(%ch_0, %_expr_tmp_14_0, (((16 mul 1) mul 8) div 8), %acc_0, reduce_op=8, submit=true, timeout_cycles=-1, option=45);
     ptr<bfloat16_t> %_expr_tmp_15_0 = channel.remote_ptr(%ch_0, ptr.make_ptr(%acc_0));
@@ -48,6 +48,7 @@ function kernel incast( %win_0, tensor<1 x 8, int32_t, tensor_view<-2, ND, %buf_
     ptr<int64_t> %_expr_tmp_20_0 = channel.remote_ptr(%ch_0, ptr.make_ptr(%sig_0));
     ptr<int64_t> %_expr_tmp_21_0 = ptr.addptr(%_expr_tmp_20_0, 2);
     channel.write_notify(%ch_0, %rptr_0, (((32 mul 1) mul 8) div 8), %buf_0, %_expr_tmp_21_0, 5, submit=false, timeout_cycles=-1, option=45);
+    channel.nop(%ch_0, submit=true, timeout_cycles=-1, option=45);
     channel.lock(%ch_0);
     channel.write(%ch_0, %rptr_0, (((32 mul 1) mul 8) div 8), %buf_0, submit=false, timeout_cycles=-1, option=45);
     channel.submit(%ch_0);
@@ -74,7 +75,7 @@ function kernel incast( %win_0, tensor<1 x 8, int32_t, tensor_view<-2, ND, %buf_
     channel.submit(%ch_0);
     channel.drain(%ch_0, timeout_cycles=-1);
     channel.drain(%ch_0, timeout_cycles=-1);
-    channel.drain(%ch_0, timeout_cycles=1000);
+    channel.drain(%ch_0, timeout_cycles=5000000000);
     channel.drain(%ch_0, timeout_cycles=-1);
     uint32_t %_expr_tmp_23_0 = (%pi_0 add %ci_0);
     uint32_t %_expr_tmp_24_0 = (%_expr_tmp_23_0 add %sd_0);
@@ -107,9 +108,10 @@ function kernel incast( %win_0, tensor<1 x 8, int32_t, tensor_view<-2, ND, %buf_
     ptr<int64_t> %_expr_tmp_38_0 = ptr.make_ptr(%sig_0);
     ptr<int64_t> %_expr_tmp_39_0 = ptr.addptr(%_expr_tmp_38_0, 1);
     buffer_channel.write_notify(%bch_0, %rptr_0, (((32 mul 1) mul 8) div 8), %buf_0, %_expr_tmp_39_0, 5, option=13);
+    buffer_channel.nop(%bch_0, option=13);
     buffer_channel.write(%bch_0, %rptr_0, (((32 mul 1) mul 8) div 8), %buf_0, option=13);
     buffer_channel.submit(%bch_0, timeout_cycles=-1);
-    buffer_channel.submit(%bch_0, timeout_cycles=1000);
+    buffer_channel.submit(%bch_0, timeout_cycles=5000000000);
     buffer_channel.submit(%bch_0, timeout_cycles=-1);
     channel.drain(%bch_0, timeout_cycles=-1);
     channel.drain(%bch_0, timeout_cycles=-1);
