@@ -3401,6 +3401,130 @@ def test_gathermask_rejects_unsupported_dtype(dtype):
         main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
 
 
+def _build_gather_index_form(src_dtype, idx_dtype):
+    """Trace ``pl.gather(out, src, indices)`` (index form) with the given tile dtypes."""
+
+    @pl.jit(auto_mutex=False)
+    def main(_jit_entry: pl.DT_INT64):
+        src_type = pl.TileType(shape=[64, 128], dtype=src_dtype, target_memory=pl.MemorySpace.Vec)
+        idx_type = pl.TileType(shape=[64, 128], dtype=idx_dtype, target_memory=pl.MemorySpace.Vec)
+        src = pl.make_tile(src_type, addr=0x0000)
+        idx = pl.make_tile(idx_type, addr=0x4000)
+        out = pl.make_tile(src_type, addr=0x8000)
+        pl.gather(out, src, idx)
+
+    return main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+
+
+@pytest.mark.parametrize("src_dtype", [pl.DT_INT8, pl.DT_UINT8])
+@pytest.mark.parametrize("idx_dtype", [pl.DT_INT32, pl.DT_UINT32])
+def test_gather_rejects_32bit_index_for_8bit_data(src_dtype, idx_dtype):
+    """TGATHER expects b16 indices for b8 data, so wider index tiles are rejected up front."""
+    with pytest.raises(InvalidType, match="gather: 8-bit data requires a 16-bit index tile"):
+        _build_gather_index_form(src_dtype, idx_dtype)
+
+
+@pytest.mark.parametrize("src_dtype", [pl.DT_INT64, pl.DT_UINT64])
+@pytest.mark.parametrize("idx_dtype", [pl.DT_INT16, pl.DT_UINT16])
+def test_gather_rejects_16bit_index_for_64bit_data(src_dtype, idx_dtype):
+    """TGATHER expects b32 indices for b64 data, so narrower index tiles are rejected up front."""
+    with pytest.raises(InvalidType, match="gather: 64-bit data requires a 32-bit index tile"):
+        _build_gather_index_form(src_dtype, idx_dtype)
+
+
+@pytest.mark.parametrize(
+    "src_dtype, idx_dtype",
+    [
+        (pl.DT_INT8, pl.DT_INT16),
+        (pl.DT_UINT8, pl.DT_UINT16),
+        (pl.DT_INT16, pl.DT_INT32),
+        (pl.DT_FP16, pl.DT_INT32),
+        (pl.DT_INT32, pl.DT_INT16),
+        (pl.DT_INT64, pl.DT_INT32),
+    ],
+)
+def test_gather_accepts_supported_index_widths(src_dtype, idx_dtype):
+    """b8 data takes b16 indices, b64 data takes b32 indices and b16/b32 data takes either."""
+    program, _ = _build_gather_index_form(src_dtype, idx_dtype)
+    assert _find_call(program.get_function("main"), "block.gather") is not None
+
+
+@pytest.mark.parametrize("src_dtype", [pl.DT_FP4E2M1, pl.DT_FP4E1M2, pl.DT_INT4, pl.DT_UINT4, pl.DT_BOOL])
+def test_gather_rejects_unsupported_index_form_src_dtype(src_dtype):
+    """TGATHER has no overload for sub-byte or bool data, so they are rejected up front."""
+    with pytest.raises(InvalidType, match="gather: unsupported dtype"):
+        _build_gather_index_form(src_dtype, pl.DT_INT16)
+
+
+def _build_gather_cmp_form(src_dtype, k_dtype, cdst_dtype, cmp_mode):
+    """Trace ``pl.gather(out, src, k, cdst, tmp, cmp_mode=...)`` (compare form) with the given tile dtypes."""
+
+    @pl.jit(auto_mutex=False)
+    def main(_jit_entry: pl.DT_INT64):
+        src = pl.make_tile(
+            pl.TileType(shape=[1, 128], dtype=src_dtype, target_memory=pl.MemorySpace.Vec), addr=0x0000
+        )
+        k_value = pl.make_tile(
+            pl.TileType(shape=[1, 16], dtype=k_dtype, target_memory=pl.MemorySpace.Vec), addr=0x0400
+        )
+        out = pl.make_tile(
+            pl.TileType(shape=[1, 128], dtype=pl.DT_UINT32, target_memory=pl.MemorySpace.Vec), addr=0x0800
+        )
+        cdst = pl.make_tile(
+            pl.TileType(shape=[1, 16], dtype=cdst_dtype, target_memory=pl.MemorySpace.Vec), addr=0x0c00
+        )
+        tmp = pl.make_tile(
+            pl.TileType(shape=[1, 256], dtype=pl.DT_UINT32, target_memory=pl.MemorySpace.Vec), addr=0x1000
+        )
+        pl.gather(out, src, k_value, cdst, tmp, cmp_mode=cmp_mode)
+
+    return main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+
+
+@pytest.mark.parametrize("src_dtype", [pl.DT_INT64, pl.DT_BF16, pl.DT_FP8E4M3FN])
+def test_gather_cmp_rejects_unsupported_src_dtype(src_dtype):
+    """The compare path has no 64-bit, bfloat16 or fp8 overloads."""
+    with pytest.raises(InvalidType, match="gather: unsupported dtype"):
+        _build_gather_cmp_form(src_dtype, pl.DT_UINT32, pl.DT_UINT32, 0)
+
+
+@pytest.mark.parametrize("src_dtype, k_dtype", [(pl.DT_FP32, pl.DT_INT16), (pl.DT_FP16, pl.DT_FP32)])
+def test_gather_cmp_rejects_unsupported_k_value_dtype(src_dtype, k_dtype):
+    """k_value must use the src dtype or uint16/uint32."""
+    with pytest.raises(InvalidType, match="gather: k_value tile must use the src dtype"):
+        _build_gather_cmp_form(src_dtype, k_dtype, pl.DT_UINT32, 0)
+
+
+@pytest.mark.parametrize("cdst_dtype", [pl.DT_INT16, pl.DT_FP32])
+def test_gather_cmp_rejects_unsupported_cdst_dtype(cdst_dtype):
+    """Row counts are written as 32-bit values, so the counter tile must be int32/uint32."""
+    with pytest.raises(InvalidType, match="gather: unsupported dtype"):
+        _build_gather_cmp_form(pl.DT_INT16, pl.DT_UINT16, cdst_dtype, 0)
+
+
+def test_gather_cmp_rejects_gt_mode_for_uint16_data():
+    """uint16 data has no greater-than compare path and would fall back to equality."""
+    with pytest.raises(InvalidType, match="gather: 16-bit unsigned data supports only cmp_mode=0"):
+        _build_gather_cmp_form(pl.DT_UINT16, pl.DT_UINT16, pl.DT_UINT32, 4)
+
+
+@pytest.mark.parametrize(
+    "src_dtype, k_dtype, cmp_mode",
+    [
+        (pl.DT_INT16, pl.DT_UINT16, 4),
+        (pl.DT_INT16, pl.DT_INT16, 0),
+        (pl.DT_UINT16, pl.DT_UINT16, 0),
+        (pl.DT_FP16, pl.DT_FP16, 4),
+        (pl.DT_FP32, pl.DT_UINT32, 0),
+        (pl.DT_INT8, pl.DT_UINT32, 4),
+    ],
+)
+def test_gather_cmp_accepts_supported_dtypes(src_dtype, k_dtype, cmp_mode):
+    """Compare-form sources pair with a same-dtype or uint16/uint32 k-value tile."""
+    program, _ = _build_gather_cmp_form(src_dtype, k_dtype, pl.DT_UINT32, cmp_mode)
+    assert _find_call(program.get_function("main"), "block.gather") is not None
+
+
 @pytest.mark.parametrize("dtype", [pl.DT_INT64, pl.DT_UINT64])
 def test_partmul_rejects_64bit_dtype(dtype):
     with pytest.raises(InvalidType, match="partmul: unsupported dtype"):

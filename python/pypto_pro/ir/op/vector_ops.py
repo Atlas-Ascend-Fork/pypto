@@ -47,15 +47,20 @@ _GATHER_IDX_DTYPES: tuple[DataType, ...] = (
 )
 # TGATHER compare counters and TGATHERB byte offsets are 32-bit integers.
 _GATHER_INT32_DTYPES: tuple[DataType, ...] = (DataType.INT32, DataType.UINT32)
-# TGATHER pattern path: pto-isa-declared source types.
+# TGATHER source types declared by pto-isa (index and pattern paths).
 # HF8 is included per the ISA contract; some bisheng versions still lack the
 # __hif8 intrinsic overloads, which is tracked as a toolchain issue. FP4 has
 # no TGATHER support at all.
-_GATHERMASK_DTYPES: tuple[DataType, ...] = (
+_GATHER_SRC_DTYPES: tuple[DataType, ...] = (
     DataType.INT8, DataType.UINT8, DataType.INT16, DataType.UINT16,
     DataType.INT32, DataType.UINT32, DataType.INT64, DataType.UINT64,
     DataType.FP16, DataType.BF16, DataType.FP32,
     DataType.FP8E4M3FN, DataType.FP8E5M2, DataType.HF8,
+)
+# TGATHER compare path source types: no 64-bit, bfloat16 or fp8 overloads.
+_GATHER_CMP_SRC_DTYPES: tuple[DataType, ...] = (
+    DataType.INT8, DataType.UINT8, DataType.INT16, DataType.UINT16,
+    DataType.INT32, DataType.UINT32, DataType.FP16, DataType.FP32,
 )
 # TMRGSORT/TSORT32 (3510) operate on half/float only.
 _SORT_DTYPES: tuple[DataType, ...] = (DataType.FP16, DataType.FP32)
@@ -89,14 +94,25 @@ def _ir_gather(
             offset, subject="'offset'",
         )
     if cmp_mode is not None:
-        # Compare form (TGATHER with CmpMode): 32-bit counter destination.
+        # Compare form (TGATHER with CmpMode): 32-bit counter destination; src is
+        # limited to the compare-path types, uint16 data has no GT path and the
+        # k-value tile uses the src dtype or uint16/uint32.
         # IR args: [out, src, k_value, cdst, tmp]
         if tmp_or_cdst is None or tmp is None:
             raise InvalidVal("gather: compare form requires cdst and tmp tiles")
         require_dtype_in(getattr(out.type, "dtype", None), _GATHER_INT32_DTYPES, subject="gather")
+        src_dt = getattr(src.type, "dtype", None)
+        require_dtype_in(src_dt, _GATHER_CMP_SRC_DTYPES, subject="gather")
+        if src_dt == DataType.UINT16 and cmp_mode_value == 4:
+            raise InvalidType("gather: 16-bit unsigned data supports only cmp_mode=0 (EQ), got cmp_mode=4")
+        k_dt = getattr(indices_or_k_value.type, "dtype", None)
+        if k_dt is not None and k_dt != src_dt and k_dt not in (DataType.UINT16, DataType.UINT32):
+            raise InvalidType(f"gather: k_value tile must use the src dtype or uint16/uint32, got {k_dt}")
+        require_dtype_in(getattr(tmp_or_cdst.type, "dtype", None), _GATHER_INT32_DTYPES, subject="gather")
     else:
-        # Index form (TGATHER CheckValid): dst/src share one dtype; index tiles
-        # are 16/32-bit integers and 64-bit data requires a 32-bit index.
+        # Index form (TGATHER CheckValid): dst/src share one of the TGATHER source
+        # dtypes; index tiles are 16/32-bit integers, 64-bit data requires a
+        # 32-bit index and 8-bit data requires a 16-bit index.
         # IR args: [out, src, indices] or [out, src, indices, tmp]
         if tmp is not None:
             raise InvalidVal("gather: index form does not accept the fifth tmp tile")
@@ -104,8 +120,11 @@ def _ir_gather(
         idx_dt = getattr(indices_or_k_value.type, "dtype", None)
         require_dtype_in(idx_dt, _GATHER_IDX_DTYPES, subject="gather")
         src_dt = getattr(src.type, "dtype", None)
+        require_dtype_in(src_dt, _GATHER_SRC_DTYPES, subject="gather")
         if src_dt is not None and idx_dt is not None and src_dt.get_bit() == 64 and idx_dt.get_bit() != 32:
             raise InvalidType(f"gather: 64-bit data requires a 32-bit index tile, got {idx_dt}")
+        if src_dt is not None and idx_dt is not None and src_dt.get_bit() == 8 and idx_dt.get_bit() != 16:
+            raise InvalidType(f"gather: 8-bit data requires a 16-bit index tile, got {idx_dt}")
     ir_args = [out, src, indices_or_k_value]
     if tmp_or_cdst is not None:
         ir_args.append(tmp_or_cdst)
@@ -133,7 +152,7 @@ def _ir_gathermask(
         pattern_mode, subject="'pattern_mode'",
     )
     src_dt = getattr(src.type, "dtype", None)
-    require_dtype_in(src_dt, _GATHERMASK_DTYPES, subject="gathermask")
+    require_dtype_in(src_dt, _GATHER_SRC_DTYPES, subject="gathermask")
     require_dtypes_match([getattr(out.type, "dtype", None)], src_dt, subject="gathermask")
     return _ir_core.create_op_call(
         "block.gathermask", [out, src], {"pattern_mode": pattern_mode}, span or _span(),
