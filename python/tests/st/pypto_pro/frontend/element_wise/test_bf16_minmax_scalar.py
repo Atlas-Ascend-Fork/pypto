@@ -54,7 +54,7 @@ def bf16_minmax_cube(
             reference[1, i] = pl.max(a_fp32[i], b_fp32[i])
 
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 @pytest.mark.parametrize("kernel", [bf16_minmax_vector, bf16_minmax_cube], ids=["vector", "cube"])
 def test_bf16_minmax_matches_fp32_bits(kernel):
     torch.npu.set_device(ST_DEVICE)
