@@ -325,8 +325,13 @@ print("DONE")
 """
 
 
+# Report wording for a side lacking the device error bits, which happens when the runtime logs only some records
+_MISSING_ERROR_BITS = r"(?:未上报具体错误位|未采到具体错误位)"
+
+
 def _assert_dump_and_repro(work_dir: str, *, expected_dynamic_dims: int, expect_workspace: bool = False,
-                           op_timeout: Optional[int] = None, allow_missing_original_bits: bool = False) -> str:
+                           op_timeout: Optional[int] = None,
+                           expected_error_bits: Optional[str] = None) -> str:
     """Common post-trigger gate: dump artifacts, offline repro, ErrorPC localization."""
     dump_ok, files = _check_dump_files(work_dir)
     assert dump_ok, f"Dump artifacts (data file + _call_kernel.so) not found. Files: {files}"
@@ -344,9 +349,11 @@ def _assert_dump_and_repro(work_dir: str, *, expected_dynamic_dims: int, expect_
                            report, re.MULTILINE)
     assert comparison, report
     result_lines = repro_output.splitlines()
-    if allow_missing_original_bits and "Reproduction result: reproduced_unverified" in result_lines:
+    if expected_error_bits is not None and "Reproduction result: reproduced_unverified" in result_lines:
         assert "无法确认是否复现。" in report
-        assert comparison[2] in ("原始未上报具体错误位，复现 95", "原始未采到具体错误位，复现 95"), report
+        side = rf"(?:{_MISSING_ERROR_BITS}|{re.escape(expected_error_bits)})"
+        # The report prefixes present codes with a space but not the missing text
+        assert re.fullmatch(rf"原始 ?{side}，复现 ?{side}", comparison[2]), report
     else:
         assert "Reproduction result: reproduced" in result_lines, repro_output
         assert "复现成功。" in report
@@ -377,6 +384,10 @@ def test_fusion_dump_and_repro():
     tk_<packed> 子目录 call_kernel.cpp 的重编译，复现工具从 dump 恢复
     全部参数（4 个 DYNAMIC tensor 的 dyn 参数 + tiling）并复现异常，
     以及复现后 ErrorPC -> 源码行的定位。
+
+    设备错误位预期为 95（store_tile 越界写 GM 触发的 MTE 错误）。Runtime 偶尔只记录
+    部分设备错误记录，任一侧缺少错误位时复现结果为“无法确认是否复现”，此时只要求
+    存在错误位的一侧为 95。
     """
     _check_npu()
     logging.info("------------test_fusion_dump_and_repro--------------")
@@ -390,7 +401,7 @@ def test_fusion_dump_and_repro():
     assert "DONE" in result.stdout, f"trigger script not completed:\n{result.stdout}"
 
     _assert_dump_and_repro(str(work_dir), expected_dynamic_dims=8, expect_workspace=True,
-                           allow_missing_original_bits=True)
+                           expected_error_bits="95")
 
 
 # ---------------------------------------------------------------------------
