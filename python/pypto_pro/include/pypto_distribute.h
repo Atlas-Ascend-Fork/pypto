@@ -67,11 +67,27 @@ static_assert(offsetof(AscendC::ChannelEntity, remoteBufferNum) == 36U &&
                   offsetof(AscendC::ChannelEntity, cqContextAddr) == 88U,
               "hcomm ChannelEntity layout drift");
 
-__aicore__ inline __gm__ AscendC::ChannelEntity* ResolveChannelEntity(GM_ADDR channels, uint32_t channel_idx)
+__aicore__ inline int64_t ChannelAt(__gm__ Window* win, uint32_t index)
 {
-    const uint64_t entry = AscendC::ReadGmBypassDCache(reinterpret_cast<__gm__ uint64_t*>(channels) + channel_idx);
-    pypto_assert(entry != 0U, "dist.channel: channel table entry %u is null\n", channel_idx);
-    return reinterpret_cast<__gm__ AscendC::ChannelEntity*>(entry);
+    pypto_assert(index < static_cast<uint32_t>(win->num_jetties), "dist.channel: channel %u out of range [0, %d)\n",
+                 index, win->num_jetties);
+    const uint64_t entry = AscendC::ReadGmBypassDCache(reinterpret_cast<__gm__ uint64_t*>(win->jetty_ptrs) + index);
+    pypto_assert(entry != 0U, "dist.channel: channel table entry %u is null\n", index);
+    return static_cast<int64_t>(entry);
+}
+
+__aicore__ inline int64_t ChannelAtPeer(__gm__ Window* win, int32_t peer)
+{
+    uint32_t idx = 0;
+    if (win->is_shared != 0) {
+        idx = static_cast<uint32_t>(get_block_idx() * get_subblockdim() + get_subblockid());
+    } else {
+        if (peer < 0) {
+            pypto_panic("dist.channel: invalid peer %d\n", peer);
+        }
+        idx = static_cast<uint32_t>(peer < win->rank ? peer : peer - 1);
+    }
+    return ChannelAt(win, idx);
 }
 
 // Resolve the remote SQE words the way asc-comm does: the last registered remote
@@ -79,9 +95,10 @@ __aicore__ inline __gm__ AscendC::ChannelEntity* ResolveChannelEntity(GM_ADDR ch
 struct Peer {
     __ubuf__ PeerEntity* entity;
 
-    __aicore__ inline Peer(__ubuf__ PeerEntity* entity_, GM_ADDR channels, uint32_t channel_idx) : entity(entity_)
+    __aicore__ inline Peer() = default;
+
+    __aicore__ inline Peer(__ubuf__ PeerEntity* entity_, __gm__ AscendC::ChannelEntity* channel) : entity(entity_)
     {
-        auto* channel = ResolveChannelEntity(channels, channel_idx);
         pypto_assert(channel->remoteBufferNum != 0U && channel->remoteBufferAddr != nullptr,
                      "dist.channel: channel has no remote buffer registered\n");
         auto* remote_buffer = channel->remoteBufferAddr + (channel->remoteBufferNum - 1U);
@@ -104,9 +121,10 @@ struct Peer {
 struct WorkQueue {
     __ubuf__ WorkQueueInfo* info_;
 
-    __aicore__ inline WorkQueue(__ubuf__ WorkQueueInfo* info, GM_ADDR channels, uint32_t channel_idx) : info_(info)
+    __aicore__ inline WorkQueue() = default;
+
+    __aicore__ inline WorkQueue(__ubuf__ WorkQueueInfo* info, __gm__ AscendC::ChannelEntity* channel) : info_(info)
     {
-        auto* channel = ResolveChannelEntity(channels, channel_idx);
         auto* sq_context = channel->sqContextAddr;
         auto* cq_context = channel->cqContextAddr;
         info_->sq_base_addr = sq_context->contextInfo.ubJfs.sqVa;
@@ -487,24 +505,32 @@ __aicore__ inline void FillFixedSqeWords(__ubuf__ uint64_t* w, uint32_t seq, con
 }
 
 struct Channel {
-    __gm__ Window* win_;
-    uint32_t channelIdx_;
+#if defined(__PYPTO_SANITIZER__)
+    __gm__ AscendC::ChannelEntity* entity_ = nullptr;
+    __ubuf__ PeerEntity* peerEntity_ = nullptr;
+    __ubuf__ WorkQueueInfo* info_ = nullptr;
+    __ubuf__ uint8_t* stage_ = nullptr;
+#else
+    __gm__ AscendC::ChannelEntity* entity_;
     __ubuf__ PeerEntity* peerEntity_;
     __ubuf__ WorkQueueInfo* info_;
     __ubuf__ uint8_t* stage_;
+#endif
     Peer peer_;
     WorkQueue wq_;
     PeerInfo peerInfo_;
 
-    __aicore__ inline Channel(__gm__ Window* w, __ubuf__ uint8_t* ubuf, int32_t peer)
-        : win_(w),
-          channelIdx_(JettyOf(w, peer)),
-          peerEntity_(PeerEntityOf(ubuf)),
-          info_(WorkQueueInfoOf(ubuf)),
-          stage_(UbufSqe(ubuf)),
-          peer_(peerEntity_, reinterpret_cast<GM_ADDR>(w->jetty_ptrs), channelIdx_),
-          wq_(info_, reinterpret_cast<GM_ADDR>(w->jetty_ptrs), channelIdx_)
+    __aicore__ inline Channel() = default;
+
+    __aicore__ inline void Init(__gm__ AscendC::ChannelEntity* entity, __ubuf__ uint8_t* ubuf)
     {
+        pypto_assert(entity != nullptr, "dist.channel: null channel entity\n");
+        entity_ = entity;
+        peerEntity_ = PeerEntityOf(ubuf);
+        info_ = WorkQueueInfoOf(ubuf);
+        stage_ = UbufSqe(ubuf);
+        peer_ = Peer(peerEntity_, entity);
+        wq_ = WorkQueue(info_, entity);
         if (info_->num_wqebb_bytes != kDistWqebbBytes || info_->num_cqe_bytes == 0U || info_->sq_depth == 0U ||
             (info_->sq_depth & (info_->sq_depth - 1U)) != 0U || info_->cq_depth == 0U ||
             (info_->cq_depth & (info_->cq_depth - 1U)) != 0U || info_->cq_depth <= kDistNearFullThreshold) {
@@ -517,6 +543,11 @@ struct Channel {
         peerInfo_.peerEid0 = peer_info->remote_eid[0];
         peerInfo_.peerEid1 = peer_info->remote_eid[1];
         peerInfo_.peerWord4 = peer_info->remote_token_value_udf;
+    }
+
+    __aicore__ inline Channel(__gm__ Window* w, __ubuf__ uint8_t* ubuf, int32_t peer)
+    {
+        Init(reinterpret_cast<__gm__ AscendC::ChannelEntity*>(static_cast<uint64_t>(ChannelAtPeer(w, peer))), ubuf);
     }
 
     // URMA-plane byte pointer to the peer's copy of the byte at `local_ptr` (anywhere inside
@@ -572,11 +603,9 @@ private:
     // stale lock address before the lock is even acquired.
     __aicore__ inline __gm__ uint32_t* LockWord() const
     {
-        const uint64_t entry = reinterpret_cast<__gm__ uint64_t*>(win_->jetty_ptrs)[channelIdx_];
-        pypto_assert(entry != 0U, "dist.channel: channel table entry %u is null\n", channelIdx_);
-        auto* entity = reinterpret_cast<__gm__ AscendC::ChannelEntity*>(entry);
+        pypto_assert(entity_ != nullptr, "dist.channel: channel not initialized\n");
         __gm__ uint64_t* cqContextsAddrField = reinterpret_cast<__gm__ uint64_t*>(
-            reinterpret_cast<__gm__ uint8_t*>(entity) + offsetof(AscendC::ChannelEntity, cqContextAddr));
+            reinterpret_cast<__gm__ uint8_t*>(entity_) + offsetof(AscendC::ChannelEntity, cqContextAddr));
         const uint64_t cqContextsAddr = AscendC::ReadGmBypassDCache<uint64_t>(cqContextsAddrField);
         auto* cqContext = reinterpret_cast<__gm__ AscendC::CqContext*>(cqContextsAddr);
         return reinterpret_cast<__gm__ uint32_t*>(cqContext->contextInfo.ubJfc.headAddr);
@@ -741,7 +770,7 @@ public:
     }
 
     // Publish the current head (doorbell) and return the current CQ PI — the expected
-    // CQE count, suitable as a Drain(target). Scope follows IsShared().
+    // CQE count, suitable as a Drain(target).
     __aicore__ inline uint32_t Submit()
     {
         wq_.ring_doorbell();
@@ -825,14 +854,10 @@ public:
         return ((AscendC::ReadGmBypassDCache(cqe) >> 2U) & 1U) != phase;
     }
 
-    // Cross-AIV lock over a shared per-peer queue. A shared window gives each AIV its own
-    // queue, so both calls are no-ops. Otherwise Lock acquires the lock and reloads the
+    // Cross-AIV lock over the channel's queue. Lock acquires the lock and reloads the
     // producer head from GM; Unlock publishes it and releases the lock.
     __aicore__ inline void Lock()
     {
-        if (IsShared()) {
-            return;
-        }
         __gm__ uint32_t* lock = LockWord();
         while (atomicCAS(lock, kDistLockFree, kDistLockHeld) != kDistLockFree) {
             AscendC::Nop<kDistLockBackoff>(); // vendor backoff: reduce atomic contention
@@ -843,17 +868,12 @@ public:
 
     __aicore__ inline void Unlock()
     {
-        if (IsShared()) {
-            return;
-        }
         // Hand the cached producer state (head + expected CQEs) over before the next AIV
         // can read it. The store bypasses the DCache, which is what the vendor's
         // CacheWriteThrough flush achieves for its cached counters; no extra fence.
         AscendC::WriteGmBypassDCache(reinterpret_cast<__gm__ uint64_t*>(info_->sq_head_addr), info_->packed_head);
         (void)atomicCAS(LockWord(), kDistLockHeld, kDistLockFree);
     }
-
-    __aicore__ inline bool IsShared() const { return win_->is_shared != 0; }
 
     // Narrow view for BufferChannel, which composes on this channel: it needs the head,
     // the SQ depth, the peer metadata and the head advance, not the transport objects.
@@ -1015,31 +1035,14 @@ public:
     }
 
 private:
-    __aicore__ inline static uint32_t JettyOf(__gm__ Window* win, int32_t peer)
-    {
-        uint32_t idx = 0;
-        if (win->is_shared != 0) {
-            idx = static_cast<uint32_t>(get_block_idx() * get_subblockdim() + get_subblockid());
-        } else {
-            if (peer < 0) {
-                pypto_panic("dist.channel: invalid peer %d\n", peer);
-            }
-            idx = static_cast<uint32_t>(peer < win->rank ? peer : peer - 1);
-        }
-        pypto_assert(idx < static_cast<uint32_t>(win->num_jetties), "dist.channel: channel %u out of range [0, %d)\n",
-                     idx, win->num_jetties);
-        return idx;
-    }
-
     // URMA-plane address of the byte at `local_ptr`: find the channel buffer containing the
     // local address, then apply the same offset to its exchanged remote address.
     __aicore__ inline GM_ADDR RemoteAddrOf(int64_t local_ptr) const
     {
-        uint64_t entry = reinterpret_cast<__gm__ uint64_t*>(win_->jetty_ptrs)[channelIdx_];
-        if (entry == 0) {
-            pypto_panic("dist.channel: channel table entry %u is null\n", channelIdx_);
+        auto* channel = entity_;
+        if (channel == nullptr) {
+            pypto_panic("dist.channel: channel not initialized\n");
         }
-        auto* channel = reinterpret_cast<__gm__ AscendC::ChannelEntity*>(entry);
         if (channel->localBufferAddr == nullptr || channel->remoteBufferAddr == nullptr) {
             pypto_panic("dist.channel.remote_ptr: channel has no buffer descriptors\n");
         }
@@ -1075,13 +1078,29 @@ private:
     }
 };
 
+__aicore__ inline void InitChannel(Channel& ch, __gm__ AscendC::ChannelEntity* entity, __ubuf__ uint8_t* ubuf)
+{
+    ch.Init(entity, ubuf);
+}
+
 struct BufferChannel {
+#if defined(__PYPTO_SANITIZER__)
+    Channel* ch_ = nullptr;
+    __ubuf__ uint8_t* buf_ = nullptr;
+    uint32_t slots_ = 0;    // capacity in WQEBBs (buf_bytes / 64)
+    uint32_t pending_ = 0;  // staged WQEBBs since the last Submit
+    uint32_t base_seq_ = 0; // free-running SQ seq of buf_ slot 0, checked at submit
+    uint32_t last_hdr_ = 0; // slot of the last staged op's WQE header (atomics span 2 slots)
+#else
     Channel* ch_;
     __ubuf__ uint8_t* buf_;
     uint32_t slots_;    // capacity in WQEBBs (buf_bytes / 64)
     uint32_t pending_;  // staged WQEBBs since the last Submit
     uint32_t base_seq_; // free-running SQ seq of buf_ slot 0, checked at submit
     uint32_t last_hdr_; // slot of the last staged op's WQE header (atomics span 2 slots)
+#endif
+
+    __aicore__ inline BufferChannel() = default;
 
     // Capacity is a trap, not a flush: size the ring for the largest batch.
     __aicore__ inline BufferChannel(Channel* ch, __ubuf__ uint8_t* buf, uint32_t buf_bytes)

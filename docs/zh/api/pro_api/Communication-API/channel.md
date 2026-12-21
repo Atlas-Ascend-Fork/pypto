@@ -16,7 +16,7 @@
 
 在HCCL通信域的窗口上打开一个写引擎通道。通道绑定一个UB暂存区，用于向对端提交异步写、读、归约、NOP和原子操作。通道在打开时确定目的端：指定peer时使用该对端的Jetty（per-endpoint形式）；省略peer时使用当前AIV自己的Jetty（共享窗口形式）。通道打开后，write和write_notify等方法不再接收peer参数。
 
-Channel的方法由解析器拦截并转换为设备侧操作，在Kernel外调用会报错。通道必须作为简单赋值的右值创建，不能放在控制流内部。
+Channel的方法由解析器拦截并转换为设备侧操作，在Kernel外调用会报错。通道对象可以通过本接口一次性打开并初始化，也可以先使用`pld.Channel()`分配对象，再调用[Channel.init](Channel-init.md)绑定资源；数组场景使用`pl.array(..., type=pld.Channel)`并逐个元素初始化。
 
 ## 函数原型
 
@@ -40,22 +40,18 @@ pypto_pro.language.distribute.channel(
 
 ## 返回值说明
 
-返回pypto_pro.language.distribute.Channel解析期句柄，用于在Kernel的Vector执行域内调用写引擎方法。句柄字段如下：
-
-| 字段 | 说明 |
-|---|---|
-| window | 通道所属的窗口。 |
-| ub_addr | 通道UB暂存区地址。 |
-| token | 解析器生成的通道标识。 |
+返回初始化完成的Channel设备侧对象，用于在Kernel的Vector执行域内调用写引擎方法。也可以通过`pld.Channel()`分配对象后调用[Channel.init](Channel-init.md)。
 
 ## 约束说明
 
 - 只依赖标量操作，只能在Kernel的Vector执行域中创建和使用，不能作为普通Python对象构造或保存到主机侧。
-- 必须是简单赋值的右值，不能放在控制流内部。通道对象存放在外层作用域：
+- 使用本接口创建通道时必须是简单赋值的右值，不能放在控制流内部。通道对象存放在外层作用域：
 
   ```python
   ch = pypto_pro.language.distribute.channel(win, 0x2000, peer=peer)  # 正确
   ```
+
+- 需要数组或动态下标初始化时，使用`pl.array(..., type=pld.Channel)`配合[Channel.init](Channel-init.md)逐个元素初始化。
 
 - 窗口至少要有一个Protocol.URMA区域；没有URMA区域时打开通道会触发错误。
 - 共享窗口（win.is_shared()为True）必须省略peer，传入的peer会在运行时触发错误；per-endpoint窗口必须指定peer，省略时同样会在运行时触发错误。

@@ -33,6 +33,7 @@
 #include "core/ir_error.h"
 #include "tilefwk/tile_shape.h"
 #include "tilefwk/element.h"
+#include "tilefwk/tilefwk_error.h"
 #include "ir/expr.h"
 #include "ir/function.h"
 #include "ir/memref.h"
@@ -1636,6 +1637,41 @@ TEST_F(IoTextDumpRoundTripTest, ProgramAndFunctionGrammarRoundTrip)
 
     ExpectProgramTextRoundTrip(std::make_shared<Program>(
         std::vector<FunctionPtr>{pypto::test::create_ir::CreateIoTextSyntaxCoverageFunction()}, "coverage", Sp()));
+}
+
+// ---- Basic coverage for external StructType declarations ----
+TEST_F(IoTextDumpRoundTripTest, TestProgramDumpsExternalStructDeclarations)
+{
+    auto channel = std::make_shared<StructType>("Channel", std::vector<StructField>{}, Sp(), /*is_external=*/true);
+    auto empty = std::make_shared<StructType>("PlanEmpty", std::vector<StructField>{});
+    auto plan = std::make_shared<StructType>(
+        "Plan", std::vector<StructField>{StructField{"ch", channel}, StructField{"empty", empty}});
+    auto planVar = std::make_shared<Var>("plan", std::make_shared<PtrType>(plan), Sp());
+    auto zero = std::make_shared<ConstInt>(0, DataType::INT64, Sp());
+    auto body = std::make_shared<AssignStmt>(std::vector<VarPtr>{planVar}, zero, Sp());
+    auto func = std::make_shared<Function>("dump", std::vector<VarPtr>{}, std::vector<TypePtr>{}, body, Sp(),
+                                           FunctionType::OPAQUE, true);
+    auto program = std::make_shared<Program>(std::vector<FunctionPtr>{func}, "program", Sp());
+
+    const std::string text = TextDump(program);
+    // Bodyless = opaque external struct; a present empty body means an internal empty struct.
+    EXPECT_NE(text.find("    struct<Channel>;\n"), std::string::npos) << text;
+    EXPECT_EQ(text.find("struct<Channel> {"), std::string::npos) << text;
+    EXPECT_NE(text.find("    struct<PlanEmpty> {\n"), std::string::npos) << text;
+
+    std::string error;
+    auto loaded = TextLoadProgram(text, error);
+    ASSERT_NE(loaded, nullptr) << error;
+    EXPECT_TRUE(error.empty()) << error;
+    EXPECT_EQ(TextDump(loaded), text);
+    EXPECT_TRUE(loaded->structTypes_.at("Channel")->is_external_);
+    EXPECT_FALSE(loaded->structTypes_.at("PlanEmpty")->is_external_);
+
+    // External status is part of equality/hash, and layout queries reject external structs.
+    auto internalSame = std::make_shared<StructType>("Channel", std::vector<StructField>{});
+    EXPECT_FALSE(structural_equal(channel, internalSame));
+    EXPECT_NE(structural_hash(channel), structural_hash(internalSame));
+    EXPECT_THROW((void)SizeOf(channel), ValueError);
 }
 
 } // namespace ir

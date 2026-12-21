@@ -241,7 +241,7 @@ def _host_init(__self: Any, **kwargs: Any) -> None:
         setattr(__self, name, value)
 
 
-def declare_struct(cls: type) -> type:
+def declare_struct(cls: type, *, external: bool = False) -> type:
     """Register *cls* as a nominal struct type and return the class itself."""
     if not isinstance(cls, type):
         raise InvalidType(f"@pl.struct requires a class, got {cls!r}")
@@ -249,23 +249,30 @@ def declare_struct(cls: type) -> type:
 
     host_fields = {}
     fields: list[ir.StructField] = []
-    for field_name, annotation in _annotations_of(cls).items():
-        _check_cpp_identifier(field_name, "struct field name")
-        field_type = _to_ir_type(annotation, f"Struct '{cls.__name__}' field '{field_name}'")
-        if not _is_storable(field_type):
-            raise InvalidType(
-                f"Struct '{cls.__name__}' field '{field_name}' must be a scalar, struct, "
-                f"array or pointer type; got {field_type}",
-            )
-        _check_scalar_dtypes(field_type, f"Struct '{cls.__name__}' field '{field_name}'")
-        _check_dependencies(field_type, cls.__name__, field_name)
-        fields.append(ir.StructField(field_name, field_type))
-        host_fields[field_name] = (field_type, _host_class(annotation))
+    annotations = _annotations_of(cls)
+    if external:
+        if annotations:
+            raise InvalidType(f"External struct '{cls.__name__}' must not declare fields")
+    else:
+        for field_name, annotation in annotations.items():
+            _check_cpp_identifier(field_name, "struct field name")
+            field_type = _to_ir_type(annotation, f"Struct '{cls.__name__}' field '{field_name}'")
+            if not _is_storable(field_type):
+                raise InvalidType(
+                    f"Struct '{cls.__name__}' field '{field_name}' must be a scalar, struct, "
+                    f"array or pointer type; got {field_type}",
+                )
+            _check_scalar_dtypes(field_type, f"Struct '{cls.__name__}' field '{field_name}'")
+            _check_dependencies(field_type, cls.__name__, field_name)
+            fields.append(ir.StructField(field_name, field_type))
+            host_fields[field_name] = (field_type, _host_class(annotation))
 
-    struct_type = _register_struct(ir.StructType(cls.__name__, fields, _declaration_span(cls)))
+    struct_type = _register_struct(
+        ir.StructType(cls.__name__, fields, _declaration_span(cls), is_external=external)
+    )
     setattr(cls, _STRUCT_TYPE_ATTR, struct_type)
     cls.__pypto_host_fields__ = host_fields
-    if cls.__init__ is object.__init__:
+    if not external and cls.__init__ is object.__init__:
         cls.__init__ = _host_init
     return cls
 
@@ -305,7 +312,7 @@ def offsetof(type: Any, field: str) -> int:
     return ir.offsetof(resolved, field)
 
 
-def struct(*args: Any, **kwargs: Any) -> Any:
+def struct(*args: Any, external: bool = False, **kwargs: Any) -> Any:
     """Declare a nominal struct type.
 
     Decorator form: ``@pl.struct`` registers the class as an ``ir.StructType`` in
@@ -318,6 +325,9 @@ def struct(*args: Any, **kwargs: Any) -> Any:
             ratio: pl.DT_FP32
             flags: pl.Array[8, pl.DT_UINT32]
 
+    ``@pl.struct(external=True)`` declares an external struct whose complete C++
+    definition comes from runtime headers; it must not declare fields.
+
     Every field annotation must be an explicit storable IR type: a ``pl.DT_*``
     dtype, ``pl.Array``, a pointer type, or another ``@pl.struct`` class. A field
     that names another struct requires that struct to be declared with
@@ -328,7 +338,9 @@ def struct(*args: Any, **kwargs: Any) -> Any:
     and field stores. This runtime helper also accepts fields without a name, but
     that form cannot be parsed as a kernel struct.
     """
-    if len(args) == 1 and isinstance(args[0], type) and not kwargs:
+    if not args and not kwargs and external:
+        return lambda cls: declare_struct(cls, external=True)
+    if len(args) == 1 and isinstance(args[0], type) and not kwargs and not external:
         return declare_struct(args[0])
     if not args and not kwargs:
         raise NotSupported(

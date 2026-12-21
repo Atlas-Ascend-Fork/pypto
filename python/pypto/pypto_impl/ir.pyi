@@ -1388,16 +1388,22 @@ class StructType(Type):
     fields: Final[Sequence[StructField]]
     """Ordered struct fields."""
 
+    is_external: Final[bool]
+    """Whether the complete C++ definition comes from runtime headers."""
+
     span: Final[Span]
     """Declaration location; excluded from structural equality and text IR."""
 
-    def __init__(self, name: str, fields: Sequence[StructField], span: Span = ...) -> None:
+    def __init__(
+        self, name: str, fields: Sequence[StructField], span: Span = ..., is_external: bool = ...
+    ) -> None:
         """Create a nominal struct type.
 
         Args:
             name: Struct name
             fields: Ordered field descriptors
             span: Declaration location
+            is_external: Declared externally (its C++ definition is not generated)
         """
 
     def get_field(self, name: str) -> Optional[Type]:

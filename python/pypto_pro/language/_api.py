@@ -2214,6 +2214,19 @@ def make_tile_group(*, type: TileType, addrs: int | list,
     """
 
 
+@_api_decl
+def reserve_memory(addr: int, size: int, *, target_memory: MemorySpace = MemorySpace.Vec) -> int:
+    """Declare a fixed on-chip byte range and return its base address.
+
+    All arguments are compile-time constants. ``addr`` must be nonnegative and
+    32-byte aligned. ``size`` is a positive byte count. The caller manages overlap
+    and any stricter alignment required by the consumer.
+
+    For runtime offsets in a mixed SIMT kernel, reserve the entire UB range
+    before use so the launch accounts for every possible offset.
+    """
+
+
 # ===================================================================
 # Section I: Type and pointer constructors
 #

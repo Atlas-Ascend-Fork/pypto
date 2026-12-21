@@ -16,7 +16,7 @@
 
 在HCCL通信域的窗口上，将一个调用方预留的UB暂存缓冲区绑定到已打开的通道，形成批量通道。批量通道把多个操作追加到调用方预留的UB暂存缓冲区，最后通过一次BufferChannel.submit批量发布。追加操作只执行UB写，不访问SQ；发布时执行一次批量DMA、一次头部推进和一次doorbell，整个批次只产生一个完成记录。
 
-批量通道复用基础通道的Jetty、对端和头部信息，因此二者必须配套使用：通过[pypto_pro.language.distribute.channel](channel.md)打开基础通道，再通过本接口绑定暂存缓冲区。
+批量通道复用基础通道的Jetty、对端和头部信息，因此二者必须配套使用：通过[pypto_pro.language.distribute.channel](channel.md)或[Channel.init](Channel-init.md)打开基础通道，再通过本接口或[BufferChannel.init](BufferChannel-init.md)绑定暂存缓冲区。数组场景使用`pl.array(..., type=pld.BufferChannel)`并逐个元素初始化。
 
 ## 函数原型
 
@@ -39,20 +39,13 @@ pypto_pro.language.distribute.buffer_channel(
 
 ## 返回值说明
 
-返回pypto_pro.language.distribute.BufferChannel解析期句柄。其write、read、write_reduce、write_notify、nop和原子方法只追加WQE到暂存缓冲区，由[BufferChannel.submit](BufferChannel-submit.md)统一发布。句柄字段如下：
-
-| 字段 | 说明 |
-|---|---|
-| ch | 基础通道，批量通道复用其Jetty、对端和头部信息。 |
-| buf_addr | 暂存缓冲区UB起始地址。 |
-| buf_bytes | 暂存缓冲区大小，单位为字节。 |
-| token | 解析器生成的批量通道标识。 |
+返回初始化完成的BufferChannel设备侧对象，其write、read、write_reduce、write_notify、nop和原子方法只追加WQE到暂存缓冲区，由[BufferChannel.submit](BufferChannel-submit.md)统一发布。也可以通过`pld.BufferChannel()`分配对象后调用[BufferChannel.init](BufferChannel-init.md)。
 
 ## 约束说明
 
 - BufferChannel只依赖标量操作，只能在Kernel的Vector执行域中使用，不能作为普通Python对象构造。
-- 批量通道必须在简单赋值中创建，不能放在控制流内部。
-- ch必须是[pypto_pro.language.distribute.channel](channel.md)返回的通道句柄，不能是其他表达式。
+- 使用本接口创建批量通道时必须在简单赋值中创建，不能放在控制流内部。
+- ch必须是已初始化的Channel对象；需要数组时使用`pl.array(..., type=pld.BufferChannel)`配合[BufferChannel.init](BufferChannel-init.md)初始化。
 - buf_addr和buf_bytes必须是编译期常量；缓冲区不能与Tile或其他通道的暂存区重叠，框架会按`buf_addr + buf_bytes`预留UB空间；缓冲区的WQEBB数（buf_bytes / 64）不能超过Jetty的SQ深度。
 - 缓冲区满时追加WQE会触发错误，不会自动提交；调用方需要及时调用[BufferChannel.submit](BufferChannel-submit.md)。
 - 批量未提交时不能调用基础通道的发起类方法（write/read/write_reduce/write_notify/nop/原子操作），否则会因头部状态不一致而触发错误；ch.submit()只响铃，不会改变头部状态。BufferChannel.submit之后可以正常使用基础通道。

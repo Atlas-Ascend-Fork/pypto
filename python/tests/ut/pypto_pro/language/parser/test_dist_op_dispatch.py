@@ -148,8 +148,6 @@ def test_dist_ir():
             ch.drain(target=pi + ci + sd + cpi + cci + cd + p0 + p1 + p2)
             ch.write(ch.remote_ptr(wide), wide, option=pld.UrmaOption.CQE)
             ch.write_notify(ch.remote_ptr(wide), wide, ch.remote_ptr(sig), 1, option=pld.UrmaOption.CQE)
-            shared = pld.channel(win, 0x2000)
-            shared.is_shared()
 
             # buffer channel: every append form, batch publish and both drain forms.
             bch = pld.buffer_channel(ch, 512, 512)
@@ -543,7 +541,7 @@ def test_dist_parse_errors():
         ("bch-remote-ptr", buffer_channel_remote_ptr, InvalidOperation, "no method 'remote_ptr'"),
         ("bch-misaligned", buffer_channel_misaligned, InvalidVal, "64-byte aligned"),
         ("bch-too-small", buffer_channel_too_small, InvalidVal, "at least 128"),
-        ("bch-not-channel", buffer_channel_not_channel, InvalidType, "ch expects Channel"),
+        ("bch-not-channel", buffer_channel_not_channel, InvalidType, "ch expects Struct"),
     ]
     for case_id, kernel, exc_type, message in cases:
         with pytest.raises(exc_type) as caught:

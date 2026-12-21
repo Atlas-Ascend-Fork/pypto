@@ -1977,11 +1977,11 @@ def _add_kernel_header(result: CodegenResult) -> CodegenResult:
         header += "#include <basic_api/kernel_operator_common_intf.h>\n"
     if "AscendC::ICachePreLoad" in result.content:
         header += "#include <basic_api/kernel_operator_cache_intf.h>\n"
-    has_window = any(spec.kind == ParamKind.WINDOW for spec in result.param_specs)
-    if has_window:
+    uses_distribute = "#include <pypto_distribute.h>" in result.content
+    if uses_distribute:
         header += "#if defined(__DAV_VEC__)\n"
         if not result.needs_print_debug:
-            # Window helpers report device errors even when user prints and dumps are disabled.
+            # Distribute helpers report device errors even when user prints and dumps are disabled.
             header += "#define __ENABLE_PTO_PRINTF__ 1\n"
         header += "#include <pypto_distribute.h>\n#endif\n"
     if not result.simt_kernel:
@@ -1991,7 +1991,7 @@ def _add_kernel_header(result: CodegenResult) -> CodegenResult:
     return dataclasses.replace(
         result,
         content=f"{header}\n{result.content.lstrip()}",
-        needs_print_debug=result.needs_print_debug or has_window,
+        needs_print_debug=result.needs_print_debug or uses_distribute,
     )
 
 

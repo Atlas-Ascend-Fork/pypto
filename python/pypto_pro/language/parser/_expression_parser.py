@@ -27,7 +27,7 @@ from pypto_pro.ir._utils import (
     _normalize_expr,
     _to_make_tuple,
 )
-from pypto_pro.ir.op._op_registry import _HANDLE_IMPLS, _OP_REGISTRY
+from pypto_pro.ir.op._op_registry import _OP_REGISTRY, _STRUCT_IMPLS
 
 from ..._errors import (
     InvalidFormat,
@@ -41,6 +41,7 @@ from ..._errors import (
     PyptoProError,
     current_span,
 )
+from ..typing.struct import _struct_type_of
 from ._expr_evaluator import ExprEvaluator
 from ._tuple_type_registry import TupleTypeInfo
 from ._utils import _check_expression_value, _is_const_expr, _is_simt_func_type
@@ -204,6 +205,10 @@ class ExpressionParserMixin:
         # A discarded view needs no descriptor. Any group cursor update was
         # already emitted while parsing the expression.
         if isinstance(expr, ir.Call) and expr.name == "ptr.make_tensor":
+            return
+
+        # A discarded compile-time constant (e.g. pl.reserve_memory()) has no runtime effect.
+        if isinstance(expr, (ir.ConstInt, ir.ConstFloat, ir.ConstBool)):
             return
 
         # Emit an assignment that discards the expression result
@@ -839,6 +844,8 @@ class ExpressionParserMixin:
         # used as positional op args or list elements (only as kwargs).
         success, val = self.expr_evaluator.try_eval_expr(attr)
         if success and _is_enum_value(val):
+            return val
+        if success and _struct_type_of(val) is not None:  # e.g. pl.array(4, type=pld.Channel)
             return val
 
         # Attribute access on a parsed base (e.g. arr[0].field, arr[i].field, or
@@ -1659,6 +1666,13 @@ class ExpressionParserMixin:
         method = node.func.attr
         if not isinstance(obj, ir.Expr):
             return None
+        obj_type = obj.type
+        if isinstance(obj_type, ir.PtrType) and isinstance(obj_type.type, ir.StructType):
+            impl = _STRUCT_IMPLS.get(obj_type.type.name)
+            if impl is not None:
+                declared_cls, builder = impl
+                display = f"{ast.unparse(node.func.value)}.{method}"
+                return self._dispatch_struct_method(node, obj, declared_cls, builder, display)
         op_name = self._get_object_method_op_name(obj, method)
         if op_name is None:
             return None
@@ -1673,29 +1687,15 @@ class ExpressionParserMixin:
             raise NotSupported(f"Unsupported operation call: {ast.unparse(node)}", parser_retry=True)
         return self._dispatch_op(op_name, node, op_func, obj=obj)
 
-    def _route_handle_method(self, node: ast.Call):
-        """Route ``handle.<method>(...)`` for handle types with a registered builder class.
-
-        The same-named builder method receives the parse-time handle as its receiver
-        operand. Returns None when the receiver is not a registered handle class.
-        """
-        if not isinstance(node.func, ast.Attribute) or not isinstance(node.func.value, ast.Name):
-            return None
-        binding = self.local_binding(node.func.value.id)
-        if binding is None:
-            return None
-        receiver = binding[1]
-        builder = _HANDLE_IMPLS.get(type(receiver))
-        if builder is None:
-            return None
+    def _dispatch_struct_method(self, node, receiver, declared_cls, builder, display):
+        """Validate and dispatch one registered external-struct method call."""
         method = node.func.attr
         if method.startswith("_"):
             return None
         handler = builder.__dict__.get(method)
         if not callable(handler):
-            raise InvalidOperation(f"pld.{type(receiver).__name__} has no method '{method}'")
-        declared = getattr(type(receiver), method, None)
+            raise InvalidOperation(f"pld.{declared_cls.__name__} has no method '{method}'")
+        declared = getattr(declared_cls, method, None)
         if getattr(declared, "__wrapped__", None) is None:
             declared = None
-        display = f"{node.func.value.id}.{method}"
         return self._dispatch_op(display, node, handler, obj=receiver, declared=declared, display=display)

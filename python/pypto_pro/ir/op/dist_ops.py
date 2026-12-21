@@ -9,12 +9,10 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
 from pypto.pypto_impl import ir as _ir_core
 from pypto.pypto_impl.ir import Call, Expr, Span
 
-from ..._errors import InvalidShape, InvalidType, InvalidVal
+from ..._errors import InvalidArgument, InvalidShape, InvalidType, InvalidVal
 from .._operators import make_binary
 from .._utils import (
     _const_int_value,
@@ -26,12 +24,10 @@ from .._utils import (
     require_const_int,
     require_enum,
     require_int,
+    require_struct_type,
 )
 from ._op_registry import op_impl
 from .ptr_ops import as_ptr, make_ptr, make_tensor
-
-if TYPE_CHECKING:
-    from ...language.distribute import Channel
 
 
 @op_impl("dist.Window.rank")
@@ -44,6 +40,19 @@ def _build_window_rank(self, window: Expr, /, *, span: Span) -> Call:
 def _build_window_nrank(self, window: Expr, /, *, span: Span) -> Call:
     field = _ir_core.ConstInt(1, _ir_core.DataType.INT64, span)
     return _ir_core.create_op_call("dist.window_get", [window, field], {}, span)
+
+
+@op_impl("dist.Window.channel_at")
+def _build_window_channel_at(self, window: Expr, /, index=None, *, peer=None, span: Span | None = None) -> Call:
+    api = "win.channel_at"
+    window = _window_param(window, api, "win")
+    index = _optional_int_operand(index, api, "index") if index is not None else None
+    peer = _optional_int_operand(peer, api, "peer") if peer is not None else None
+    if (index is None) == (peer is None):
+        raise InvalidArgument(f"{api} requires exactly one of 'index' and 'peer'")
+    selector = index if index is not None else peer
+    require_int(selector, subject=f"{api} {'index' if index is not None else 'peer'}", lower_bound=0)
+    return _ir_core.create_op_call("dist.channel_at", [window, selector], {"by_peer": index is None}, span)
 
 
 def barrier(
@@ -243,25 +252,24 @@ class _ChannelCreate:
     """Internal: ``pld.channel`` deferred to the assignment parser, which knows the
     let-binding target (a nested call must not steal the outer name)."""
 
-    __slots__ = ("window", "ub_addr", "call")
+    __slots__ = ("window", "peer", "ub_addr")
 
-    def __init__(self, window, ub_addr, call):
+    def __init__(self, window, peer, ub_addr):
         self.window = window
+        self.peer = peer
         self.ub_addr = ub_addr
-        self.call = call
 
 
 class _BufferChannelCreate:
     """Internal: ``pld.buffer_channel`` deferred to the assignment parser, same
     mechanism as :class:`_ChannelCreate`."""
 
-    __slots__ = ("base", "buf_addr", "buf_bytes", "call")
+    __slots__ = ("ch", "buf_addr", "buf_bytes")
 
-    def __init__(self, base, buf_addr, buf_bytes, call):
-        self.base = base
+    def __init__(self, ch, buf_addr, buf_bytes):
+        self.ch = ch
         self.buf_addr = buf_addr
         self.buf_bytes = buf_bytes
-        self.call = call
 
 
 # WQE flag byte layout shared with hcomm's WqeEntry: odr[2:0], fence[3], cqe[5].
@@ -317,13 +325,11 @@ def _urma_append_option(value, api):
 def _build_channel(
     self, win: Expr, buffer: Expr, /, *, peer: Expr | None = None, span: Span,
 ) -> _ChannelCreate:
-    """Build a channel handle for the assignment parser to bind."""
+    """Build a channel object for the assignment parser to bind."""
     from ...language.distribute import CHANNEL_UB_BYTES
 
     window = _window_param(win, "pld.channel", "win")
-    ub_addr = require_const_int(buffer, subject="pld.channel buffer", lower_bound=0)
-    if ub_addr % 64:
-        raise InvalidVal(f"pld.channel buffer must be a 64-byte aligned address, got {ub_addr}")
+    ub_addr = require_const_int(buffer, subject="pld.channel buffer", lower_bound=0, alignment=64)
 
     if peer is None:
         # An omitted peer selects the shared window's per-AIV jetty.
@@ -338,30 +344,27 @@ def _build_channel(
 
     self.max_vec_tile_end = max(self.max_vec_tile_end, ub_addr + CHANNEL_UB_BYTES)
 
-    create = _ir_core.create_op_call("dist.channel", [window, peer], {"ub_addr": ub_addr}, span)
-    return _ChannelCreate(window, ub_addr, create)
+    return _ChannelCreate(window, peer, ub_addr)
 
 
 @op_impl("dist.buffer_channel")
 def _build_buffer_channel(
-    self, ch: Channel, buf_addr: Expr, buf_bytes: Expr, /, *, span: Span,
+    self, ch: Expr, buf_addr: Expr, buf_bytes: Expr, /, *, span: Span,
 ) -> _BufferChannelCreate:
-    """Build a staging handle from the opened channel's token."""
-    buf_addr = require_const_int(buf_addr, subject="pld.buffer_channel buf_addr", lower_bound=0)
-    buf_bytes = require_const_int(buf_bytes, subject="pld.buffer_channel buf_bytes", lower_bound=128)
-    if buf_addr % 64:
-        raise InvalidVal(f"pld.buffer_channel buf_addr must be a 64-byte aligned address, got {buf_addr}")
-    if buf_bytes % 64:
-        raise InvalidVal(f"pld.buffer_channel buf_bytes must be a 64-byte multiple, got {buf_bytes}")
+    """Build a buffer channel object for the assignment parser to bind."""
+    require_struct_type(ch.type, subject="pld.buffer_channel ch", name="Channel")
+    buf_addr = require_const_int(
+        buf_addr, subject="pld.buffer_channel buf_addr", lower_bound=0, alignment=64
+    )
+    buf_bytes = require_const_int(
+        buf_bytes, subject="pld.buffer_channel buf_bytes", lower_bound=128, alignment=64, multiple=True
+    )
 
     # The buffer may be used by SIMT code; update the max_vec_tile_end for the whole
     # reservation, like pld.channel does for its scratch.
     self.max_vec_tile_end = max(self.max_vec_tile_end, buf_addr + buf_bytes)
 
-    create = _ir_core.create_op_call(
-        "dist.buffer_channel", [ch.token], {"buf_addr": buf_addr, "buf_bytes": buf_bytes}, span
-    )
-    return _BufferChannelCreate(ch, buf_addr, buf_bytes, create)
+    return _BufferChannelCreate(ch, buf_addr, buf_bytes)
 
 
 def _ptr_dtype(ptr, api):
@@ -479,7 +482,7 @@ def _reduce_op_value(op, api):
 
 
 def _channel_cursor(ch, op, span):
-    return _ir_core.create_op_call(op, [ch.token], {}, span)
+    return _ir_core.create_op_call(op, [ch], {}, span)
 
 
 def _emit_write(ch, dst, src, attrs, *, api, prefix, span):
@@ -488,10 +491,10 @@ def _emit_write(ch, dst, src, attrs, *, api, prefix, span):
         _check_tensor_source_layout(src, api, span)
         num_bytes = _shape_byte_count(src.type.shape, src.type.dtype, span)
         return _ir_core.create_op_call(
-            f"{prefix}.write", [ch.token, dst, num_bytes, src], attrs, span)
+            f"{prefix}.write", [ch, dst, num_bytes, src], attrs, span)
     value = _parse_write_scalar(src, _ptr_dtype(dst, api), api=api)
     return _ir_core.create_op_call(
-        f"{prefix}.write_value", [ch.token, dst, value], attrs, span)
+        f"{prefix}.write_value", [ch, dst, value], attrs, span)
 
 
 def _emit_read(ch, dst, src, attrs, *, api, prefix, span):
@@ -505,7 +508,7 @@ def _emit_read(ch, dst, src, attrs, *, api, prefix, span):
     _check_tensor_source_layout(dst, api, span, name="destination")
     num_bytes = _shape_byte_count(dst.type.shape, dst.type.dtype, span)
     return _ir_core.create_op_call(
-        f"{prefix}.read", [ch.token, src, num_bytes, dst], attrs, span)
+        f"{prefix}.read", [ch, src, num_bytes, dst], attrs, span)
 
 
 def _emit_write_reduce(ch, dst, src, op, attrs, *, api, prefix, span):
@@ -526,7 +529,7 @@ def _emit_write_reduce(ch, dst, src, op, attrs, *, api, prefix, span):
     num_bytes = _shape_byte_count(src.type.shape, src.type.dtype, span)
     return _ir_core.create_op_call(
         f"{prefix}.write_reduce",
-        [ch.token, dst, num_bytes, src],
+        [ch, dst, num_bytes, src],
         {"reduce_op": reduce_op, **attrs},
         span,
     )
@@ -553,7 +556,7 @@ def _emit_read_reduce(ch, dst, src, op, attrs, *, api, prefix, span):
     num_bytes = _shape_byte_count(dst.type.shape, dst.type.dtype, span)
     return _ir_core.create_op_call(
         f"{prefix}.read_reduce",
-        [ch.token, src, num_bytes, dst],
+        [ch, src, num_bytes, dst],
         {"reduce_op": reduce_op, **attrs},
         span,
     )
@@ -579,7 +582,7 @@ def _emit_atomic_fetch_add(ch, dst, fetch, val, attrs, *, api, prefix, span):
     dst, fetch = _atomic_operands(ch, dst, fetch, api=api, span=span)
     require_int(val, subject=f"{api} val")
     return _ir_core.create_op_call(
-        f"{prefix}.atomic_fetch_add", [ch.token, dst, fetch, val], attrs, span)
+        f"{prefix}.atomic_fetch_add", [ch, dst, fetch, val], attrs, span)
 
 
 def _emit_atomic_cas(ch, dst, fetch, expected, desired, attrs, *, api, prefix, span):
@@ -587,7 +590,7 @@ def _emit_atomic_cas(ch, dst, fetch, expected, desired, attrs, *, api, prefix, s
     require_int(expected, subject=f"{api} expected")
     require_int(desired, subject=f"{api} desired")
     return _ir_core.create_op_call(
-        f"{prefix}.atomic_cas", [ch.token, dst, fetch, expected, desired], attrs, span)
+        f"{prefix}.atomic_cas", [ch, dst, fetch, expected, desired], attrs, span)
 
 
 def _emit_write_notify(ch, dst, src, signal, val, attrs, *, api, prefix, span, check_layout):
@@ -602,27 +605,33 @@ def _emit_write_notify(ch, dst, src, signal, val, attrs, *, api, prefix, span, c
     num_bytes = _shape_byte_count(src.type.shape, src.type.dtype, span)
     return _ir_core.create_op_call(
         f"{prefix}.write_notify",
-        [ch.token, dst, num_bytes, src, signal, val],
+        [ch, dst, num_bytes, src, signal, val],
         attrs,
         span,
     )
 
 
-def _emit_drain(ch, timeout, target, *, api, span):
+def _emit_drain(ch, timeout, target, *, api, prefix, span):
     timeout_cycles = _timeout_operand(timeout, api)
-    args = [ch.token]
+    args = [ch]
     target = _optional_int_operand(target, api, "target")
     if target is not None:
         args.append(target)
-    return _ir_core.create_op_call("channel.drain", args, {"timeout_cycles": timeout_cycles}, span)
+    return _ir_core.create_op_call(f"{prefix}.drain", args, {"timeout_cycles": timeout_cycles}, span)
 
 
 class ChannelBuilder:
     """Builders for ``pld.Channel`` methods."""
 
+    def init(self, ch, handle, ub_buf, /, *, span):
+        api = "ch.init"
+        require_int(handle, subject=f"{api} handle", lower_bound=0)
+        require_int(ub_buf, subject=f"{api} ub_buf", lower_bound=0)
+        return _ir_core.create_op_call("channel.init", [ch, handle, ub_buf], {}, span)
+
     def remote_ptr(self, ch, tensor, /, *, span):
         dst = as_ptr(tensor, subject="ch.remote_ptr destination", span=span)
-        return _ir_core.create_op_call("channel.remote_ptr", [ch.token, dst], {}, span)
+        return _ir_core.create_op_call("channel.remote_ptr", [ch, dst], {}, span)
 
     def write(self, ch, dst, src, /, *, submit=None, timeout=None, option=None, span):
         attrs = _channel_flags("ch.write", submit, timeout, option)
@@ -662,7 +671,7 @@ class ChannelBuilder:
 
     def nop(self, ch, /, *, submit=None, timeout=None, option=None, span):
         attrs = _channel_flags("ch.nop", submit, timeout, option)
-        return _ir_core.create_op_call("channel.nop", [ch.token], attrs, span)
+        return _ir_core.create_op_call("channel.nop", [ch], attrs, span)
 
     def sq_pi(self, ch, /, *, span):
         return _channel_cursor(ch, "channel.sq_pi", span)
@@ -698,34 +707,42 @@ class ChannelBuilder:
                     raise InvalidVal(f"ch.submit {name} must fit in uint32, got {const}")
                 constants[name] = const
         if not operands:
-            return _ir_core.create_op_call("channel.submit", [ch.token], {}, span)
+            return _ir_core.create_op_call("channel.submit", [ch], {}, span)
         if len(constants) == len(operands):
             wqebb = constants.get("num_wqebb", 0)
             cqe = constants.get("num_cqe", 0)
             if cqe > wqebb:
                 raise InvalidVal(f"ch.submit num_cqe ({cqe}) must not exceed num_wqebb ({wqebb})")
         zero = _normalize_expr(0, span)
-        args = [ch.token, operands.get("num_wqebb", zero), operands.get("num_cqe", zero)]
+        args = [ch, operands.get("num_wqebb", zero), operands.get("num_cqe", zero)]
         return _ir_core.create_op_call("channel.submit_positioned", args, {}, span)
 
     def drain(self, ch, /, *, timeout=None, target=None, span):
-        return _emit_drain(ch, timeout, target, api="ch.drain", span=span)
+        return _emit_drain(ch, timeout, target, api="ch.drain", prefix="channel", span=span)
 
     def try_drain(self, ch, /, *, span):
-        return _ir_core.create_op_call("channel.try_drain", [ch.token], {}, span)
+        return _ir_core.create_op_call("channel.try_drain", [ch], {}, span)
 
     def lock(self, ch, /, *, span):
-        return _ir_core.create_op_call("channel.lock", [ch.token], {}, span)
+        return _ir_core.create_op_call("channel.lock", [ch], {}, span)
 
     def unlock(self, ch, /, *, span):
-        return _ir_core.create_op_call("channel.unlock", [ch.token], {}, span)
-
-    def is_shared(self, ch, /, *, span):
-        return _ir_core.create_op_call("channel.is_shared", [ch.token], {}, span)
+        return _ir_core.create_op_call("channel.unlock", [ch], {}, span)
 
 
 class BufferChannelBuilder:
     """Builders for ``pld.BufferChannel`` methods (staged appends)."""
+
+    def init(self, bch, ch, ub_buf, buf_bytes, /, *, span):
+        api = "bch.init"
+        require_struct_type(ch.type, subject=f"{api} ch", name="Channel")
+        require_int(ub_buf, subject=f"{api} ub_buf", lower_bound=0)
+        buf_bytes = require_const_int(
+            buf_bytes, subject=f"{api} buf_bytes", lower_bound=128, alignment=64, multiple=True
+        )
+        return _ir_core.create_op_call(
+            "buffer_channel.init", [bch, ch, ub_buf], {"buf_bytes": buf_bytes}, span
+        )
 
     def write(self, ch, dst, src, /, *, option=None, span):
         attrs = _append_options("bch.write", option)
@@ -734,13 +751,13 @@ class BufferChannelBuilder:
     def submit(self, ch, /, *, timeout=None, span):
         timeout_cycles = _timeout_operand(timeout, "bch.submit")
         return _ir_core.create_op_call(
-            "buffer_channel.submit", [ch.token], {"timeout_cycles": timeout_cycles}, span)
+            "buffer_channel.submit", [ch], {"timeout_cycles": timeout_cycles}, span)
 
     def drain(self, ch, /, *, timeout=None, target=None, span):
-        return _emit_drain(ch, timeout, target, api="bch.drain", span=span)
+        return _emit_drain(ch, timeout, target, api="bch.drain", prefix="buffer_channel", span=span)
 
     def try_drain(self, ch, /, *, span):
-        return _ir_core.create_op_call("channel.try_drain", [ch.token], {}, span)
+        return _ir_core.create_op_call("buffer_channel.try_drain", [ch], {}, span)
 
     def read(self, ch, dst, src, /, *, option=None, span):
         attrs = _append_options("bch.read", option)
@@ -765,7 +782,7 @@ class BufferChannelBuilder:
 
     def nop(self, ch, /, *, option=None, span):
         return _ir_core.create_op_call(
-            "buffer_channel.nop", [ch.token], _append_options("bch.nop", option), span)
+            "buffer_channel.nop", [ch], _append_options("bch.nop", option), span)
 
     def atomic_fetch_add(self, ch, dst, fetch, val, /, *, option=None, span):
         api = "bch.atomic_fetch_add"

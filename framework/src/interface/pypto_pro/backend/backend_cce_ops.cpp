@@ -1762,57 +1762,60 @@ REGISTER_BACKEND_OP(BackendCCE, "dist.barrier")
         return MakeDistBarrierCodegenCCE(op, codegen);
     });
 
-static std::string DistUbAddrLiteral(int64_t ubAddr)
-{
-    return "static_cast<uint64_t>(" + std::to_string(ubAddr) + "ULL)";
-}
-
-static std::string MakeDistCreateChannelCodegenCCE(const ir::CallPtr& op, codegen::CodegenBase& codegenBase)
+static std::string MakeDistChannelAtCodegenCCE(const ir::CallPtr& op, codegen::CodegenBase& codegenBase)
 {
     auto& codegen = dynamic_cast<codegen::CCECodegen&>(codegenBase);
     PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() == 2)
-        << "dist.channel requires 2 arguments, but got " << op->args_.size();
+        << "dist.channel_at requires 2 arguments, but got " << op->args_.size();
     PRO_CODEGEN_CHECK(ExternalError::INVALID_OPERATION, codegen.GetTarget() == ir::SectionKind::Vector)
-        << "dist.channel requires the Vector target (the write engine runs on the AIV)";
+        << "dist.channel_at requires the Vector target (the write engine runs on the AIV)";
 
     auto windowVar = ir::As<ir::Var>(op->args_[0]);
     PRO_CODEGEN_INTERNAL_CHECK(npu::tile_fwk::InternalError::CODEGEN_INNER_ERROR, windowVar)
-        << "dist.channel requires window to be a Var";
+        << "dist.channel_at requires window to be a Var";
     PRO_CODEGEN_INTERNAL_CHECK(npu::tile_fwk::InternalError::CODEGEN_INNER_ERROR,
                                ir::As<ir::WindowType>(windowVar->GetType()))
-        << "dist.channel requires window to have WindowType";
-
-    const int64_t ubAddr = op->HasKwarg("ub_addr") ? op->GetKwarg<int>("ub_addr") : 0;
-    const std::string target = codegen.GetCurrentResultTarget();
-    PRO_CODEGEN_CHECK(ExternalError::INVALID_OPERATION, !target.empty())
-        << "dist.channel must be the RHS of an assignment";
-
+        << "dist.channel_at requires window to have WindowType";
+    const bool byPeer = op->HasKwarg("by_peer") ? op->GetKwarg<bool>("by_peer") : false;
     const std::string windowPtr = codegen.GetPointer(codegen.GetVarName(windowVar));
-    codegen.Emit("auto " + target + " = pypto::dist::Channel(reinterpret_cast<__gm__ pypto::dist::Window*>(" +
-                 windowPtr + "), reinterpret_cast<__ubuf__ uint8_t*>(" + DistUbAddrLiteral(ubAddr) +
-                 "), static_cast<int32_t>(" + codegen.GetExprAsCode(op->args_[1]) + "));");
+    const std::string selector = (byPeer ? "static_cast<int32_t>(" : "static_cast<uint32_t>(") +
+                                 codegen.GetExprAsCode(op->args_[1]) + ")";
+    return std::string("pypto::dist::") + (byPeer ? "ChannelAtPeer" : "ChannelAt") +
+           "(reinterpret_cast<__gm__ pypto::dist::Window*>(" + windowPtr + "), " + selector + ")";
+}
+
+static std::string MakeDistInitChannelCodegenCCE(const ir::CallPtr& op, codegen::CodegenBase& codegenBase)
+{
+    auto& codegen = dynamic_cast<codegen::CCECodegen&>(codegenBase);
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() == 3)
+        << "channel.init requires 3 arguments, but got " << op->args_.size();
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_OPERATION, codegen.GetTarget() == ir::SectionKind::Vector)
+        << "channel.init requires the Vector target (the write engine runs on the AIV)";
+
+    const std::string channel = codegen.RenderPointee(op->args_[0]);
+    const std::string handle = codegen.GetExprAsCode(op->args_[1]);
+    const std::string ubBuf = codegen.GetExprAsCode(op->args_[2]);
+    codegen.Emit("pypto::dist::InitChannel(" + channel +
+                 ", reinterpret_cast<__gm__ AscendC::ChannelEntity*>(static_cast<uint64_t>(" + handle +
+                 ")), reinterpret_cast<__ubuf__ uint8_t*>(static_cast<uint64_t>(" + ubBuf + ")));");
     return "";
 }
 
-static std::string MakeDistCreateBufferChannelCodegenCCE(const ir::CallPtr& op, codegen::CodegenBase& codegenBase)
+static std::string MakeDistInitBufferChannelCodegenCCE(const ir::CallPtr& op, codegen::CodegenBase& codegenBase)
 {
     auto& codegen = dynamic_cast<codegen::CCECodegen&>(codegenBase);
-    PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() == 1)
-        << "dist.buffer_channel requires 1 argument [channel], but got " << op->args_.size();
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() == 3)
+        << "buffer_channel.init requires 3 arguments, but got " << op->args_.size();
     PRO_CODEGEN_CHECK(ExternalError::INVALID_OPERATION, codegen.GetTarget() == ir::SectionKind::Vector)
-        << "dist.buffer_channel requires the Vector target (the write engine runs on the AIV)";
+        << "buffer_channel.init requires the Vector target (the write engine runs on the AIV)";
 
-    const int64_t bufAddr = op->HasKwarg("buf_addr") ? op->GetKwarg<int>("buf_addr") : 0;
-    const int64_t bufBytes = op->HasKwarg("buf_bytes") ? op->GetKwarg<int>("buf_bytes") : 0;
-    const std::string target = codegen.GetCurrentResultTarget();
-    PRO_CODEGEN_CHECK(ExternalError::INVALID_OPERATION, !target.empty())
-        << "dist.buffer_channel must be the RHS of an assignment";
-
-    // Composition: the buffer channel holds a pointer to the base channel object.
-    const std::string channel = codegen.GetExprAsCode(op->args_[0]);
-    codegen.Emit("auto " + target + " = pypto::dist::BufferChannel(&(" + channel +
-                 "), reinterpret_cast<__ubuf__ uint8_t*>(" + DistUbAddrLiteral(bufAddr) + "), static_cast<uint32_t>(" +
-                 std::to_string(bufBytes) + "U));");
+    const int64_t bufBytes = op->HasKwarg("buf_bytes") ? op->GetKwarg<int64_t>("buf_bytes") : 0;
+    const std::string bch = codegen.RenderPointee(op->args_[0]);
+    const std::string ch = codegen.RenderPointee(op->args_[1]);
+    const std::string ubBuf = codegen.GetExprAsCode(op->args_[2]);
+    codegen.Emit(bch + " = pypto::dist::BufferChannel(&(" + ch +
+                 "), reinterpret_cast<__ubuf__ uint8_t*>(static_cast<uint64_t>(" + ubBuf +
+                 ")), static_cast<uint32_t>(" + std::to_string(bufBytes) + "U));");
     return "";
 }
 
@@ -1833,7 +1836,7 @@ static std::string MakeDistBufferChannelWriteCodegenCCE(const ir::CallPtr& op, c
         << "buffer_channel.write source must have TensorType";
 
     const int option = op->HasKwarg("option") ? op->GetKwarg<int>("option") : 0x0D;
-    const std::string channel = codegen.GetExprAsCode(op->args_[0]);
+    const std::string channel = codegen.RenderPointee(op->args_[0]);
     const std::string dstPtr = cce::GetOperandAsCode(codegen, op->args_[1]);
     const std::string sourcePtr = codegen.GetPointer(codegen.GetVarName(sourceVar));
     codegen.Emit(channel + ".Write<" + std::to_string(option) + ">(reinterpret_cast<GM_ADDR>(" + dstPtr +
@@ -1856,7 +1859,7 @@ static std::string MakeDistBufferChannelWriteValueCodegenCCE(const ir::CallPtr& 
         << "buffer_channel.write_value destination must be a pointer";
     const std::string dtypeStr = codegen.GetTypeString(ir::ExtractPtrElemDataType(dstPtrType));
 
-    const std::string channel = codegen.GetExprAsCode(op->args_[0]);
+    const std::string channel = codegen.RenderPointee(op->args_[0]);
     const std::string dstPtr = cce::GetOperandAsCode(codegen, op->args_[1]);
     codegen.Emit(channel + ".WriteValue<" + std::to_string(option) + ", " + dtypeStr + ">(reinterpret_cast<GM_ADDR>(" +
                  dstPtr + "), static_cast<" + dtypeStr + ">(" + codegen.GetExprAsCode(op->args_[2]) + "));");
@@ -1872,7 +1875,7 @@ static std::string MakeDistBufferChannelNopCodegenCCE(const ir::CallPtr& op, cod
         << "buffer_channel.nop requires the Vector target (the write engine runs on the AIV)";
 
     const int option = op->HasKwarg("option") ? op->GetKwarg<int>("option") : 0x0D;
-    codegen.Emit(codegen.GetExprAsCode(op->args_[0]) + ".Nop<" + std::to_string(option) + ">();");
+    codegen.Emit(codegen.RenderPointee(op->args_[0]) + ".Nop<" + std::to_string(option) + ">();");
     return "";
 }
 
@@ -1885,7 +1888,7 @@ static std::string MakeDistBufferChannelSubmitCodegenCCE(const ir::CallPtr& op, 
         << "buffer_channel.submit requires the Vector target";
 
     const int64_t timeoutCycles = op->HasKwarg("timeout_cycles") ? op->GetKwarg<int64_t>("timeout_cycles") : -1;
-    codegen.Emit(codegen.GetExprAsCode(op->args_[0]) + ".Submit<" + DistTimeoutLiteral(timeoutCycles) + ">();");
+    codegen.Emit(codegen.RenderPointee(op->args_[0]) + ".Submit<" + DistTimeoutLiteral(timeoutCycles) + ">();");
     return "";
 }
 
@@ -1906,7 +1909,7 @@ static std::string MakeDistBufferChannelReadCodegenCCE(const ir::CallPtr& op, co
         << "buffer_channel.read destination must have TensorType";
 
     const int option = op->HasKwarg("option") ? op->GetKwarg<int>("option") : 0x0D;
-    const std::string channel = codegen.GetExprAsCode(op->args_[0]);
+    const std::string channel = codegen.RenderPointee(op->args_[0]);
     const std::string srcPtr = cce::GetOperandAsCode(codegen, op->args_[1]);
     const std::string dstPtr = codegen.GetPointer(codegen.GetVarName(dstVar));
     codegen.Emit(channel + ".Read<" + std::to_string(option) + ">(reinterpret_cast<GM_ADDR>(" + srcPtr +
@@ -1939,7 +1942,7 @@ static std::string MakeDistBufferChannelReadReduceCodegenCCE(const ir::CallPtr& 
         << "buffer_channel.read_reduce source must be a pointer";
     const std::string dtypeStr = codegen.GetTypeString(ir::ExtractPtrElemDataType(srcPtrType));
 
-    const std::string channel = codegen.GetExprAsCode(op->args_[0]);
+    const std::string channel = codegen.RenderPointee(op->args_[0]);
     const std::string srcPtr = cce::GetOperandAsCode(codegen, op->args_[1]);
     const std::string dstPtr = codegen.GetPointer(codegen.GetVarName(dstVar));
     codegen.Emit(channel + ".ReadReduce<" + std::to_string(option) + ", " + dtypeStr + ", " + std::to_string(reduceOp) +
@@ -1972,7 +1975,7 @@ static std::string MakeDistBufferChannelWriteReduceCodegenCCE(const ir::CallPtr&
         << "buffer_channel.write_reduce destination must be a pointer";
     const std::string dtypeStr = codegen.GetTypeString(ir::ExtractPtrElemDataType(dstPtrType));
 
-    const std::string channel = codegen.GetExprAsCode(op->args_[0]);
+    const std::string channel = codegen.RenderPointee(op->args_[0]);
     const std::string dstPtr = cce::GetOperandAsCode(codegen, op->args_[1]);
     const std::string sourcePtr = codegen.GetPointer(codegen.GetVarName(sourceVar));
     codegen.Emit(channel + ".WriteReduce<" + std::to_string(option) + ", " + dtypeStr + ", " +
@@ -2000,7 +2003,7 @@ static std::string MakeDistBufferChannelWriteNotifyCodegenCCE(const ir::CallPtr&
         << "buffer_channel.write_notify source must have TensorType";
 
     const int option = op->HasKwarg("option") ? op->GetKwarg<int>("option") : 0x0D;
-    const std::string channel = codegen.GetExprAsCode(op->args_[0]);
+    const std::string channel = codegen.RenderPointee(op->args_[0]);
     const std::string dstPtr = cce::GetOperandAsCode(codegen, op->args_[1]);
     const std::string sourcePtr = codegen.GetPointer(codegen.GetVarName(sourceVar));
     const std::string signalPtr = cce::GetOperandAsCode(codegen, op->args_[4]);
@@ -2034,7 +2037,7 @@ static std::string MakeDistBufferChannelAtomicFetchAddCodegenCCE(const ir::CallP
         << "buffer_channel.atomic_fetch_add destination must be a pointer";
     const std::string dtypeStr = codegen.GetTypeString(ir::ExtractPtrElemDataType(dstPtrType));
 
-    const std::string channel = codegen.GetExprAsCode(op->args_[0]);
+    const std::string channel = codegen.RenderPointee(op->args_[0]);
     const std::string dstPtr = cce::GetOperandAsCode(codegen, op->args_[1]);
     const std::string fetchPtr = codegen.GetPointer(codegen.GetVarName(fetchVar));
     codegen.Emit(channel + ".AtomicFetchAdd<" + std::to_string(option) + ", " + dtypeStr +
@@ -2066,7 +2069,7 @@ static std::string MakeDistBufferChannelAtomicCasCodegenCCE(const ir::CallPtr& o
         << "buffer_channel.atomic_cas destination must be a pointer";
     const std::string dtypeStr = codegen.GetTypeString(ir::ExtractPtrElemDataType(dstPtrType));
 
-    const std::string channel = codegen.GetExprAsCode(op->args_[0]);
+    const std::string channel = codegen.RenderPointee(op->args_[0]);
     const std::string dstPtr = cce::GetOperandAsCode(codegen, op->args_[1]);
     const std::string fetchPtr = codegen.GetPointer(codegen.GetVarName(fetchVar));
     codegen.Emit(channel + ".AtomicCas<" + std::to_string(option) + ", " + dtypeStr + ">(reinterpret_cast<GM_ADDR>(" +
@@ -2095,7 +2098,7 @@ static std::string MakeDistChannelWriteCodegenCCE(const ir::CallPtr& op, codegen
     const int64_t timeoutCycles = op->HasKwarg("timeout_cycles") ? op->GetKwarg<int64_t>("timeout_cycles") : -1;
     const int option = op->HasKwarg("option") ? op->GetKwarg<int>("option") : 0x2D;
 
-    const std::string channel = codegen.GetExprAsCode(op->args_[0]);
+    const std::string channel = codegen.RenderPointee(op->args_[0]);
     const std::string dstPtr = cce::GetOperandAsCode(codegen, op->args_[1]);
     const std::string sourcePtr = codegen.GetPointer(codegen.GetVarName(sourceVar));
     codegen.Emit(channel + ".Write<" + DistTimeoutLiteral(timeoutCycles) + ", " + (submit ? "true" : "false") + ", " +
@@ -2121,7 +2124,7 @@ static std::string MakeDistChannelWriteValueCodegenCCE(const ir::CallPtr& op, co
         << "channel.write_value destination must be a pointer";
     const std::string dtypeStr = codegen.GetTypeString(ir::ExtractPtrElemDataType(dstPtrType));
 
-    const std::string channel = codegen.GetExprAsCode(op->args_[0]);
+    const std::string channel = codegen.RenderPointee(op->args_[0]);
     const std::string dstPtr = cce::GetOperandAsCode(codegen, op->args_[1]);
     codegen.Emit(channel + ".WriteValue<" + DistTimeoutLiteral(timeoutCycles) + ", " + dtypeStr + ", " +
                  (submit ? "true" : "false") + ", " + std::to_string(option) + ">(reinterpret_cast<GM_ADDR>(" + dstPtr +
@@ -2141,7 +2144,7 @@ static std::string MakeDistChannelNopCodegenCCE(const ir::CallPtr& op, codegen::
     const int64_t timeoutCycles = op->HasKwarg("timeout_cycles") ? op->GetKwarg<int64_t>("timeout_cycles") : -1;
     const int option = op->HasKwarg("option") ? op->GetKwarg<int>("option") : 0x2D;
 
-    codegen.Emit(codegen.GetExprAsCode(op->args_[0]) + ".Nop<" + DistTimeoutLiteral(timeoutCycles) + ", " +
+    codegen.Emit(codegen.RenderPointee(op->args_[0]) + ".Nop<" + DistTimeoutLiteral(timeoutCycles) + ", " +
                  (submit ? "true" : "false") + ", " + std::to_string(option) + ">();");
     return "";
 }
@@ -2165,7 +2168,7 @@ static std::string MakeDistChannelReadCodegenCCE(const ir::CallPtr& op, codegen:
     const int64_t timeoutCycles = op->HasKwarg("timeout_cycles") ? op->GetKwarg<int64_t>("timeout_cycles") : -1;
     const int option = op->HasKwarg("option") ? op->GetKwarg<int>("option") : 0x2D;
 
-    const std::string channel = codegen.GetExprAsCode(op->args_[0]);
+    const std::string channel = codegen.RenderPointee(op->args_[0]);
     const std::string srcPtr = cce::GetOperandAsCode(codegen, op->args_[1]);
     const std::string dstPtr = codegen.GetPointer(codegen.GetVarName(dstVar));
     codegen.Emit(channel + ".Read<" + DistTimeoutLiteral(timeoutCycles) + ", " + (submit ? "true" : "false") + ", " +
@@ -2201,7 +2204,7 @@ static std::string MakeDistChannelWriteReduceCodegenCCE(const ir::CallPtr& op, c
         << "channel.write_reduce destination must be a pointer";
     const std::string dtypeStr = codegen.GetTypeString(ir::ExtractPtrElemDataType(dstPtrType));
 
-    const std::string channel = codegen.GetExprAsCode(op->args_[0]);
+    const std::string channel = codegen.RenderPointee(op->args_[0]);
     const std::string dstPtr = cce::GetOperandAsCode(codegen, op->args_[1]);
     const std::string sourcePtr = codegen.GetPointer(codegen.GetVarName(sourceVar));
     codegen.Emit(channel + ".WriteReduce<" + DistTimeoutLiteral(timeoutCycles) + ", " + dtypeStr + ", " +
@@ -2237,7 +2240,7 @@ static std::string MakeDistChannelReadReduceCodegenCCE(const ir::CallPtr& op, co
         << "channel.read_reduce source must be a pointer";
     const std::string dtypeStr = codegen.GetTypeString(ir::ExtractPtrElemDataType(srcPtrType));
 
-    const std::string channel = codegen.GetExprAsCode(op->args_[0]);
+    const std::string channel = codegen.RenderPointee(op->args_[0]);
     const std::string srcPtr = cce::GetOperandAsCode(codegen, op->args_[1]);
     const std::string dstPtr = codegen.GetPointer(codegen.GetVarName(dstVar));
     codegen.Emit(channel + ".ReadReduce<" + DistTimeoutLiteral(timeoutCycles) + ", " + dtypeStr + ", " +
@@ -2268,7 +2271,7 @@ static std::string MakeDistChannelWriteNotifyCodegenCCE(const ir::CallPtr& op, c
     const int64_t timeoutCycles = op->HasKwarg("timeout_cycles") ? op->GetKwarg<int64_t>("timeout_cycles") : -1;
     const int option = op->HasKwarg("option") ? op->GetKwarg<int>("option") : 0x2D;
 
-    const std::string channel = codegen.GetExprAsCode(op->args_[0]);
+    const std::string channel = codegen.RenderPointee(op->args_[0]);
     const std::string dstPtr = cce::GetOperandAsCode(codegen, op->args_[1]);
     const std::string sourcePtr = codegen.GetPointer(codegen.GetVarName(sourceVar));
     const std::string signalPtr = cce::GetOperandAsCode(codegen, op->args_[4]);
@@ -2305,7 +2308,7 @@ static std::string MakeDistChannelAtomicFetchAddCodegenCCE(const ir::CallPtr& op
         << "channel.atomic_fetch_add destination must be a pointer";
     const std::string dtypeStr = codegen.GetTypeString(ir::ExtractPtrElemDataType(dstPtrType));
 
-    const std::string channel = codegen.GetExprAsCode(op->args_[0]);
+    const std::string channel = codegen.RenderPointee(op->args_[0]);
     const std::string dstPtr = cce::GetOperandAsCode(codegen, op->args_[1]);
     const std::string fetchPtr = codegen.GetPointer(codegen.GetVarName(fetchVar));
     codegen.Emit(channel + ".AtomicFetchAdd<" + DistTimeoutLiteral(timeoutCycles) + ", " + dtypeStr + ", " +
@@ -2341,7 +2344,7 @@ static std::string MakeDistChannelAtomicCasCodegenCCE(const ir::CallPtr& op, cod
         << "channel.atomic_cas destination must be a pointer";
     const std::string dtypeStr = codegen.GetTypeString(ir::ExtractPtrElemDataType(dstPtrType));
 
-    const std::string channel = codegen.GetExprAsCode(op->args_[0]);
+    const std::string channel = codegen.RenderPointee(op->args_[0]);
     const std::string dstPtr = cce::GetOperandAsCode(codegen, op->args_[1]);
     const std::string fetchPtr = codegen.GetPointer(codegen.GetVarName(fetchVar));
     codegen.Emit(channel + ".AtomicCas<" + DistTimeoutLiteral(timeoutCycles) + ", " + dtypeStr + ", " +
@@ -2360,7 +2363,7 @@ static std::string MakeDistChannelSubmitCodegenCCE(const ir::CallPtr& op, codege
     PRO_CODEGEN_CHECK(ExternalError::INVALID_OPERATION, codegen.GetTarget() == ir::SectionKind::Vector)
         << "channel.submit requires the Vector target";
 
-    const std::string channel = codegen.GetExprAsCode(op->args_[0]);
+    const std::string channel = codegen.RenderPointee(op->args_[0]);
     // A bare ch.submit() is a statement; an assigned one returns the CQ PI.
     if (codegen.GetCurrentResultTarget().empty()) {
         codegen.Emit(channel + ".Submit();");
@@ -2377,7 +2380,7 @@ static std::string MakeDistChannelSubmitPositionedCodegenCCE(const ir::CallPtr& 
     PRO_CODEGEN_CHECK(ExternalError::INVALID_OPERATION, codegen.GetTarget() == ir::SectionKind::Vector)
         << "channel.submit_positioned requires the Vector target";
 
-    const std::string call = codegen.GetExprAsCode(op->args_[0]) + ".SubmitPositioned(" +
+    const std::string call = codegen.RenderPointee(op->args_[0]) + ".SubmitPositioned(" +
                              codegen.GetExprAsCode(op->args_[1]) + ", " + codegen.GetExprAsCode(op->args_[2]) + ")";
     // A bare ch.submit(...) is a statement; an assigned one returns the CQ PI.
     if (codegen.GetCurrentResultTarget().empty()) {
@@ -2387,16 +2390,17 @@ static std::string MakeDistChannelSubmitPositionedCodegenCCE(const ir::CallPtr& 
     return call;
 }
 
-static std::string MakeDistChannelDrainCodegenCCE(const ir::CallPtr& op, codegen::CodegenBase& codegenBase)
+static std::string MakeDistChannelDrainCodegenCCE(const ir::CallPtr& op, codegen::CodegenBase& codegenBase,
+                                                  const char* opName)
 {
     auto& codegen = dynamic_cast<codegen::CCECodegen&>(codegenBase);
     PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() == 1 || op->args_.size() == 2)
-        << "channel.drain requires 1 or 2 arguments, but got " << op->args_.size();
+        << opName << " requires 1 or 2 arguments, but got " << op->args_.size();
     PRO_CODEGEN_CHECK(ExternalError::INVALID_OPERATION, codegen.GetTarget() == ir::SectionKind::Vector)
-        << "channel.drain requires the Vector target";
+        << opName << " requires the Vector target";
 
     const int64_t timeoutCycles = op->HasKwarg("timeout_cycles") ? op->GetKwarg<int64_t>("timeout_cycles") : -1;
-    std::string call = codegen.GetExprAsCode(op->args_[0]) + ".Drain<" + DistTimeoutLiteral(timeoutCycles) + ">";
+    std::string call = codegen.RenderPointee(op->args_[0]) + ".Drain<" + DistTimeoutLiteral(timeoutCycles) + ">";
     if (op->args_.size() == 2) {
         call += "(" + codegen.GetExprAsCode(op->args_[1]) + ")";
     } else {
@@ -2414,7 +2418,7 @@ static std::string MakeDistChannelCursorCodegenCCE(const ir::CallPtr& op, codege
         << "channel cursor requires 1 argument, but got " << op->args_.size();
     PRO_CODEGEN_CHECK(ExternalError::INVALID_OPERATION, codegen.GetTarget() == ir::SectionKind::Vector)
         << "channel cursor requires the Vector target";
-    return codegen.GetExprAsCode(op->args_[0]) + method;
+    return codegen.RenderPointee(op->args_[0]) + method;
 }
 
 static std::string MakeDistChannelLockCodegenCCE(const ir::CallPtr& op, codegen::CodegenBase& codegenBase)
@@ -2424,7 +2428,7 @@ static std::string MakeDistChannelLockCodegenCCE(const ir::CallPtr& op, codegen:
         << "channel.lock requires 1 argument, but got " << op->args_.size();
     PRO_CODEGEN_CHECK(ExternalError::INVALID_OPERATION, codegen.GetTarget() == ir::SectionKind::Vector)
         << "channel.lock requires the Vector target";
-    codegen.Emit(codegen.GetExprAsCode(op->args_[0]) + ".Lock();");
+    codegen.Emit(codegen.RenderPointee(op->args_[0]) + ".Lock();");
     return "";
 }
 
@@ -2435,40 +2439,37 @@ static std::string MakeDistChannelUnlockCodegenCCE(const ir::CallPtr& op, codege
         << "channel.unlock requires 1 argument, but got " << op->args_.size();
     PRO_CODEGEN_CHECK(ExternalError::INVALID_OPERATION, codegen.GetTarget() == ir::SectionKind::Vector)
         << "channel.unlock requires the Vector target";
-    codegen.Emit(codegen.GetExprAsCode(op->args_[0]) + ".Unlock();");
+    codegen.Emit(codegen.RenderPointee(op->args_[0]) + ".Unlock();");
     return "";
 }
 
-static std::string MakeDistChannelTryDrainCodegenCCE(const ir::CallPtr& op, codegen::CodegenBase& codegenBase)
+static std::string MakeDistChannelTryDrainCodegenCCE(const ir::CallPtr& op, codegen::CodegenBase& codegenBase,
+                                                     const char* opName)
 {
     auto& codegen = dynamic_cast<codegen::CCECodegen&>(codegenBase);
     PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() == 1)
-        << "channel.try_drain requires 1 argument, but got " << op->args_.size();
+        << opName << " requires 1 argument, but got " << op->args_.size();
     PRO_CODEGEN_CHECK(ExternalError::INVALID_OPERATION, codegen.GetTarget() == ir::SectionKind::Vector)
-        << "channel.try_drain requires the Vector target";
-    return codegen.GetExprAsCode(op->args_[0]) + ".TryDrain()";
+        << opName << " requires the Vector target";
+    return codegen.RenderPointee(op->args_[0]) + ".TryDrain()";
 }
 
-static std::string MakeDistChannelIsSharedCodegenCCE(const ir::CallPtr& op, codegen::CodegenBase& codegenBase)
-{
-    auto& codegen = dynamic_cast<codegen::CCECodegen&>(codegenBase);
-    PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() == 1)
-        << "channel.is_shared requires 1 argument, but got " << op->args_.size();
-    PRO_CODEGEN_CHECK(ExternalError::INVALID_OPERATION, codegen.GetTarget() == ir::SectionKind::Vector)
-        << "channel.is_shared requires the Vector target";
-    return codegen.GetExprAsCode(op->args_[0]) + ".IsShared()";
-}
-
-REGISTER_BACKEND_OP(BackendCCE, "dist.channel")
+REGISTER_BACKEND_OP(BackendCCE, "dist.channel_at")
     .set_pipe(ir::PipeType::S)
     .f_codegen([](const ir::CallPtr& op, codegen::CodegenBase& codegen) {
-        return MakeDistCreateChannelCodegenCCE(op, codegen);
+        return MakeDistChannelAtCodegenCCE(op, codegen);
     });
 
-REGISTER_BACKEND_OP(BackendCCE, "dist.buffer_channel")
+REGISTER_BACKEND_OP(BackendCCE, "channel.init")
     .set_pipe(ir::PipeType::S)
     .f_codegen([](const ir::CallPtr& op, codegen::CodegenBase& codegen) {
-        return MakeDistCreateBufferChannelCodegenCCE(op, codegen);
+        return MakeDistInitChannelCodegenCCE(op, codegen);
+    });
+
+REGISTER_BACKEND_OP(BackendCCE, "buffer_channel.init")
+    .set_pipe(ir::PipeType::S)
+    .f_codegen([](const ir::CallPtr& op, codegen::CodegenBase& codegen) {
+        return MakeDistInitBufferChannelCodegenCCE(op, codegen);
     });
 
 REGISTER_BACKEND_OP(BackendCCE, "buffer_channel.write")
@@ -2597,10 +2598,22 @@ REGISTER_BACKEND_OP(BackendCCE, "channel.submit_positioned")
         return MakeDistChannelSubmitPositionedCodegenCCE(op, codegen);
     });
 
+REGISTER_BACKEND_OP(BackendCCE, "buffer_channel.drain")
+    .set_pipe(ir::PipeType::S)
+    .f_codegen([](const ir::CallPtr& op, codegen::CodegenBase& codegen) {
+        return MakeDistChannelDrainCodegenCCE(op, codegen, "buffer_channel.drain");
+    });
+
+REGISTER_BACKEND_OP(BackendCCE, "buffer_channel.try_drain")
+    .set_pipe(ir::PipeType::S)
+    .f_codegen([](const ir::CallPtr& op, codegen::CodegenBase& codegen) {
+        return MakeDistChannelTryDrainCodegenCCE(op, codegen, "buffer_channel.try_drain");
+    });
+
 REGISTER_BACKEND_OP(BackendCCE, "channel.drain")
     .set_pipe(ir::PipeType::S)
     .f_codegen([](const ir::CallPtr& op, codegen::CodegenBase& codegen) {
-        return MakeDistChannelDrainCodegenCCE(op, codegen);
+        return MakeDistChannelDrainCodegenCCE(op, codegen, "channel.drain");
     });
 
 REGISTER_BACKEND_OP(BackendCCE, "channel.lock")
@@ -2618,7 +2631,7 @@ REGISTER_BACKEND_OP(BackendCCE, "channel.unlock")
 REGISTER_BACKEND_OP(BackendCCE, "channel.try_drain")
     .set_pipe(ir::PipeType::S)
     .f_codegen([](const ir::CallPtr& op, codegen::CodegenBase& codegen) {
-        return MakeDistChannelTryDrainCodegenCCE(op, codegen);
+        return MakeDistChannelTryDrainCodegenCCE(op, codegen, "channel.try_drain");
     });
 
 REGISTER_BACKEND_OP(BackendCCE, "channel.sq_pi")
@@ -2655,12 +2668,6 @@ REGISTER_BACKEND_OP(BackendCCE, "channel.cq_depth")
     .set_pipe(ir::PipeType::S)
     .f_codegen([](const ir::CallPtr& op, codegen::CodegenBase& codegen) {
         return MakeDistChannelCursorCodegenCCE(op, codegen, ".CqDepth()");
-    });
-
-REGISTER_BACKEND_OP(BackendCCE, "channel.is_shared")
-    .set_pipe(ir::PipeType::S)
-    .f_codegen([](const ir::CallPtr& op, codegen::CodegenBase& codegen) {
-        return MakeDistChannelIsSharedCodegenCCE(op, codegen);
     });
 
 // Typed pointer to a registered region of a peer's window. Returns the pointer
@@ -2717,7 +2724,7 @@ static std::string MakeDistChannelRemotePtrCodegenCCE(const ir::CallPtr& op, cod
         << "channel.remote_ptr must produce a PtrType";
     const std::string dtypeStr = ir::ExtractPtrElemDataType(ptrType).ToCTypeString();
 
-    return codegen.GetExprAsCode(op->args_[0]) + ".RemoteAddr<" + dtypeStr + ">(reinterpret_cast<int64_t>(" +
+    return codegen.RenderPointee(op->args_[0]) + ".RemoteAddr<" + dtypeStr + ">(reinterpret_cast<int64_t>(" +
            cce::GetOperandAsCode(codegen, op->args_[1]) + "))";
 }
 

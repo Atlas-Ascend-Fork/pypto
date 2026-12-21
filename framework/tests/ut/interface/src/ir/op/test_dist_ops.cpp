@@ -10,7 +10,7 @@
 
 /*!
  * \file test_dist_ops.cpp
- * \brief Coverage tests for dist_ops.cpp type deduction (channel.is_shared)
+ * \brief Coverage tests for dist_ops.cpp type deduction (channel_at, channel.init)
  */
 
 #include "gtest/gtest.h"
@@ -37,27 +37,43 @@ using namespace test_helpers;
 
 class DistChannelOpsTest : public testing::Test {};
 
-TEST_F(DistChannelOpsTest, ChannelIsShared_ReturnsBoolScalar)
+TEST_F(DistChannelOpsTest, ChannelAt_ReturnsInt64Scalar)
 {
     auto& reg = OpRegistry::GetInstance();
-    auto call = reg.Create("channel.is_shared", {MakeScalarVar("ch", DataType::INT64)}, Sp());
+    auto window = std::make_shared<Var>("win", GetWindowType(), Sp());
+    auto call = reg.Create("dist.channel_at", {window, MakeScalarVar("index", DataType::INT64)}, Sp());
     ASSERT_NE(call, nullptr);
     auto result_type = As<ScalarType>(call->GetType());
     ASSERT_NE(result_type, nullptr);
-    EXPECT_EQ(result_type->dtype_, DataType::BOOL);
+    EXPECT_EQ(result_type->dtype_, DataType::INT64);
 }
 
-TEST_F(DistChannelOpsTest, ChannelIsShared_RejectsInvalidArguments)
+TEST_F(DistChannelOpsTest, ChannelAt_RejectsInvalidArguments)
 {
     auto& reg = OpRegistry::GetInstance();
-    auto channel = MakeScalarVar("ch", DataType::INT64);
+    auto window = std::make_shared<Var>("win", GetWindowType(), Sp());
+    auto index = MakeScalarVar("index", DataType::INT64);
 
-    EXPECT_THROW((void)reg.Create("channel.is_shared", {}, Sp()), npu::tile_fwk::Error);
-    EXPECT_THROW((void)reg.Create("channel.is_shared", {MakeScalarVar("ch", DataType::FP32)}, Sp()),
+    EXPECT_THROW((void)reg.Create("dist.channel_at", {window}, Sp()), npu::tile_fwk::Error);
+    EXPECT_THROW((void)reg.Create("dist.channel_at", {index, index}, Sp()), npu::tile_fwk::Error);
+    EXPECT_THROW((void)reg.Create("dist.channel_at", {window, MakeScalarVar("index", DataType::FP32)}, Sp()),
                  npu::tile_fwk::Error);
+}
 
-    std::vector<std::pair<std::string, std::any>> kwargs = {{"unexpected", 1}};
-    EXPECT_THROW((void)reg.Create("channel.is_shared", {channel}, kwargs, Sp()), npu::tile_fwk::Error);
+TEST_F(DistChannelOpsTest, InitChannel_ReturnsNoneAndValidatesOperands)
+{
+    auto& reg = OpRegistry::GetInstance();
+    auto structType = std::make_shared<StructType>("Channel", std::vector<StructField>{}, Sp(), true);
+    auto channel = std::make_shared<Var>("ch", std::make_shared<PtrType>(structType, MemorySpace::Local), Sp());
+    auto handle = MakeScalarVar("handle", DataType::INT64);
+    auto ubBuf = MakeScalarVar("ub_buf", DataType::INT64);
+    auto call = reg.Create("channel.init", {channel, handle, ubBuf}, Sp());
+    ASSERT_NE(call, nullptr);
+    EXPECT_NE(As<NoneType>(call->GetType()), nullptr);
+
+    EXPECT_THROW((void)reg.Create("channel.init", {handle, handle, ubBuf}, Sp()), npu::tile_fwk::Error);
+    EXPECT_THROW((void)reg.Create("channel.init", {channel, MakeScalarVar("fmt", DataType::FP32), ubBuf}, Sp()),
+                 npu::tile_fwk::Error);
 }
 
 } // namespace ir

@@ -38,6 +38,7 @@ namespace {
 void CollectStructTypes(const TypePtr& type, std::map<std::string, StructTypePtr>& types)
 {
     if (auto structType = As<StructType>(type)) {
+        // the frontend already canonicalizes struct schemas by name.
         if (!types.emplace(structType->name_, structType).second) {
             return;
         }

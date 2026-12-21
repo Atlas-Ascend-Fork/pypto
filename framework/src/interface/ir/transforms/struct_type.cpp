@@ -57,6 +57,9 @@ StructLayout GetStructLayout(const StructTypePtr& type)
     size_t offset = 0;
     size_t align = 1;
 
+    PRO_IR_IRCHECK(ExternalError::NOT_IMPLEMENTED_ERROR, !type->is_external_)
+        << "layout of external struct '" << type->name_ << "' is owned by the C++ compiler and is unknown to the IR";
+
     for (const auto& field : type->fields_) {
         auto layout = GetTypeLayout(field.type);
         offset = (offset + layout.align - 1) / layout.align * layout.align;

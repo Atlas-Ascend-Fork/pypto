@@ -374,6 +374,10 @@ class ASTParser(
         """Return the immutable Cube/Vector parse target."""
         return self._target
 
+    def _record_vec_high_water(self, addr: int, size: int) -> None:
+        """Record a compile-time Vec byte range in the launch UB high-water mark."""
+        self.max_vec_tile_end = max(self.max_vec_tile_end, addr + size)
+
     def _record_tile_high_water(self, tile: ir.Expr) -> None:
         """Record the Vec high-water mark of an already-created Tile expression."""
         memref = tile.type.memref
@@ -384,7 +388,7 @@ class ASTParser(
                 raise CommonInner("Vec Tile address must be a compile-time constant for mixed-kernel UB analysis")
             if not isinstance(size, int) or isinstance(size, bool) or size <= 0:
                 raise CommonInner(f"Vec Tile size must be a positive compile-time integer, got {size!r}")
-            self.max_vec_tile_end = max(self.max_vec_tile_end, int(addr.value) + size)
+            self._record_vec_high_water(int(addr.value), size)
 
     @staticmethod
     def _attach_ptr_to_tensor_type(name: str, param_type: ir.Type, span: ir.Span) -> ir.Type:

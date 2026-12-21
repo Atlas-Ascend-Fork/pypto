@@ -15,7 +15,7 @@ import ast
 
 from pypto.pypto_impl import ir
 from pypto.pypto_impl.ir import DataType
-from pypto_pro.ir._utils import _is_array_type, _is_reference_type, _is_struct_type
+from pypto_pro.ir._utils import _is_array_type, _is_reference_type, _is_struct_type, _normalize_expr
 
 from ..._errors import (
     InvalidArgument,
@@ -26,6 +26,7 @@ from ..._errors import (
     NotSupported,
     OutOfRange,
 )
+from ..typing.struct import _struct_type_of
 from ._tuple_type_registry import TupleTypeKind
 
 
@@ -144,6 +145,12 @@ class AssignmentParserMixin:
             self._update_var_envs(var, item_expr)
             self.scope_manager.define_var(elt.id, var, span=span)
 
+    def _lower_struct_init(self, struct_cls, builder_method, operands, span):
+        storage = self._new_storage(_struct_type_of(struct_cls), span, "_struct")
+        init = builder_method(self, storage, *operands, span=span)
+        self.builder.emit(ir.AssignStmt([], init, span))
+        return storage
+
     def _parse_name_assignment(self, var_name: str, stmt: ast.Assign) -> None:
         span = self.span_tracker.get_span(stmt)
         self.current_target_name = var_name
@@ -154,29 +161,27 @@ class AssignmentParserMixin:
                 hint="Functions used as expressions must return a value",
                 parser_retry=True,
             )
-        from ...ir.op.dist_ops import _BufferChannelCreate, _ChannelCreate
+        from ...ir.op.dist_ops import BufferChannelBuilder, ChannelBuilder, _BufferChannelCreate, _ChannelCreate
         from ..distribute import BufferChannel, Channel
 
         if isinstance(value_expr, _ChannelCreate):
-            # pld.channel defers the binding until the target name is known: emit the
-            # token assignment here, then bind the Python name to the parse-time handle.
-            token = self.builder.let(var_name, value_expr.call, span=span)
-            self.scope_manager.define_var(
-                var_name,
-                Channel(value_expr.window, value_expr.ub_addr, token),
-                span=span,
+            handle = ir.create_op_call(
+                "dist.channel_at", [value_expr.window, value_expr.peer], {"by_peer": True}, span
             )
-            return
-        if isinstance(value_expr, _BufferChannelCreate):
-            # Same deferral for pld.buffer_channel: bind the derived token, keep the
-            # base channel handle for token-level queries.
-            token = self.builder.let(var_name, value_expr.call, span=span)
-            self.scope_manager.define_var(
-                var_name,
-                BufferChannel(value_expr.base, value_expr.buf_addr, value_expr.buf_bytes, token),
-                span=span,
+            value_expr = self._lower_struct_init(
+                Channel, ChannelBuilder.init, [handle, _normalize_expr(value_expr.ub_addr, span)], span
             )
-            return
+        elif isinstance(value_expr, _BufferChannelCreate):
+            value_expr = self._lower_struct_init(
+                BufferChannel,
+                BufferChannelBuilder.init,
+                [
+                    value_expr.ch,
+                    _normalize_expr(value_expr.buf_addr, span),
+                    _normalize_expr(value_expr.buf_bytes, span),
+                ],
+                span,
+            )
         if isinstance(value_expr, ir.Expr):
             var = self._bind_value(var_name, value_expr, span)
             self._mark_make_tuple_anchor(value_expr)

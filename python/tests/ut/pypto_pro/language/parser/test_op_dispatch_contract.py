@@ -104,6 +104,20 @@ class _TupleType:
     pass
 
 
+class _PtrType:
+    def __init__(self, type=None, memory_space=None):
+        self.type = type
+        self.memory_space = memory_space
+
+
+class _StructType:
+    def __init__(self, name="", fields=(), span=None, is_external=False):
+        self.name = name
+        self.fields = fields
+        self.span = span
+        self.is_external = is_external
+
+
 class _NoneType:
     pass
 
@@ -156,14 +170,14 @@ def runtime(monkeypatch):
         Expr=_Expr, BinaryExpr=type("BinaryExpr", (_Expr,), {}), ScalarType=_ScalarType,
         ConstInt=_ConstInt, ConstFloat=_ConstFloat, ConstBool=_ConstBool, MakeTuple=_MakeTuple,
         TileType=_TileType, TensorType=type("TensorType", (_TileType,), {}),
-        TupleType=_TupleType, PtrType=type("PtrType", (), {}), NoneType=_NoneType,
+        TupleType=_TupleType, PtrType=_PtrType, StructType=_StructType, NoneType=_NoneType,
         WindowType=type("WindowType", (), {}),
         Cast=type("Cast", (_Expr,), {}),
         SimtGroupType=type("SimtGroupType", (), {}),
         SimtGroupKind=types.SimpleNamespace(**{
             name: name for name in ("ThreadBlock", "ThreadBlockTile", "CoalescedGroup", "GridGroup")
         }),
-        Span=_Span, DataType=_DType, MemorySpace=types.SimpleNamespace(Vec="vec"),
+        Span=_Span, DataType=_DType, MemorySpace=types.SimpleNamespace(Vec="vec", Local="local"),
         FunctionType=types.SimpleNamespace(
             SimtVF="simt", SimtCallee="simt_callee", SimtKernel="simt_kernel",
             SimdVF="simd_vf", SimdCallee="simd_callee",
@@ -288,7 +302,7 @@ def runtime(monkeypatch):
         if isinstance(node, ast.FunctionDef)
         and node.name in (
             "parse_list", "parse_tuple_literal", "_validate_subscript_value",
-            "_get_object_method_op_name", "_route_ir_node_method", "_route_handle_method",
+            "_get_object_method_op_name", "_route_ir_node_method", "_dispatch_struct_method",
         )
     )
     helper_class.body.append(next(
@@ -315,7 +329,7 @@ def runtime(monkeypatch):
             ir.FunctionType.SimdTileVF, ir.FunctionType.SimdTileCallee,
         ),
         "_OP_REGISTRY": registry._OP_REGISTRY, "_AST_OP_REGISTRY": registry._AST_OP_REGISTRY,
-        "_HANDLE_IMPLS": registry._HANDLE_IMPLS,
+        "_STRUCT_IMPLS": registry._STRUCT_IMPLS,
         "ExprEvaluator": types.SimpleNamespace(ir_to_python_value=_constant_value),
         **errors.__dict__,
     }
@@ -439,7 +453,7 @@ def channel_parser(runtime, monkeypatch):
         "ir/op/dist_ops.py", ("_build_channel", "_window_param"),
         keep_decorators=True, op_impl=runtime.registry.op_impl,
         __package__="pypto_pro.ir.op",
-        _ChannelCreate=lambda window, addr, call: (window, addr, call),
+        _ChannelCreate=lambda window, peer, ub_addr: (window, peer, ub_addr),
         _normalize_expr=lambda value, span: _ConstInt(value, span=span),
     )
 
@@ -462,14 +476,14 @@ def channel_parser(runtime, monkeypatch):
 ])
 def test_channel_builder_uses_parsed_operands(channel_parser, arguments, expected_peer):
     parser = channel_parser(arguments)
-    window, addr, (name, operands, attrs) = parser.parse_op_call(parser.call)
-    assert window is operands[0] is parser.values["win"]
-    assert name == "dist.channel" and addr == 64 and attrs == {"ub_addr": 64}
+    window, peer, addr = parser.parse_op_call(parser.call)
+    assert window is parser.values["win"]
+    assert addr == 64
     assert parser.max_vec_tile_end == 320
     if expected_peer == "rank":
-        assert operands[1] is parser.values["rank"]
+        assert peer is parser.values["rank"]
     else:
-        assert operands[1].value == expected_peer
+        assert peer.value == expected_peer
 
 
 @pytest.mark.parametrize("arguments,error,diagnostic", [
@@ -490,11 +504,7 @@ def test_channel_builder_rejects_invalid_operands(runtime, channel_parser, argum
 
 @pytest.fixture
 def buffer_channel_parser(runtime, monkeypatch):
-    class Channel:
-        def __init__(self, token):
-            self.token = token
-
-    api = runtime.load_functions("language/distribute.py", ("buffer_channel",), Channel=Channel, BufferChannel=object)
+    api = runtime.load_functions("language/distribute.py", ("buffer_channel",), Channel=object, BufferChannel=object)
     runtime.declare("dist.buffer_channel", api.buffer_channel)
     monkeypatch.setattr(
         runtime.ir, "create_op_call", lambda name, operands, attrs, span: (name, operands, attrs), raising=False,
@@ -505,8 +515,10 @@ def buffer_channel_parser(runtime, monkeypatch):
     )
 
     def make_parser(arguments):
+        channel_type = runtime.ir.StructType("Channel", [], None, True)
+        channel = _Expr(runtime.ir.PtrType(channel_type, runtime.ir.MemorySpace.Local))
         parser = runtime.Parser(f"pld.buffer_channel({arguments})", {
-            "ch": Channel(_ConstInt(1)), "win": _Expr(runtime.ir.WindowType()),
+            "ch": channel, "win": _Expr(runtime.ir.WindowType()),
             "n": _Expr(_ScalarType(_DType.INT64)),
         })
         parser._current_func_type = "block"
@@ -516,17 +528,16 @@ def buffer_channel_parser(runtime, monkeypatch):
     return make_parser
 
 
-def test_buffer_channel_builder_uses_the_existing_channel_token(buffer_channel_parser):
+def test_buffer_channel_builder_uses_channel_storage_ref(buffer_channel_parser):
     parser = buffer_channel_parser("ch, 512, 128")
-    ch, addr, size, call = parser.parse_op_call(parser.call)
+    ch, addr, size = parser.parse_op_call(parser.call)
     assert ch is parser.values["ch"]
     assert (addr, size) == (512, 128)
-    assert call == ("dist.buffer_channel", [ch.token], {"buf_addr": 512, "buf_bytes": 128})
     assert parser.max_vec_tile_end == 640
 
 
 @pytest.mark.parametrize("arguments,error,diagnostic", [
-    ("win, 512, 128", "InvalidType", "ch expects Channel"),
+    ("win, 512, 128", "InvalidType", "ch expects Struct"),
     ("ch, n, 128", "InvalidType", "buf_addr must be a compile-time integer"),
     ("ch, 512, n", "InvalidType", "buf_bytes must be a compile-time integer"),
     ("ch, -64, 128", "InvalidVal", "buf_addr must be at least 0"),
@@ -566,10 +577,6 @@ def test_object_method_resolves_type_and_parses_receiver_once(runtime, monkeypat
     parser = runtime.Parser(f"obj.{method}()", {"obj": obj})
     parser._current_func_type = "simt" if namespace.startswith("simt.") else "ordinary_kernel"
 
-    def reject_fallthrough(call):
-        pytest.fail("An object method must return its dispatched result directly")
-
-    monkeypatch.setattr(parser, "_route_handle_method", reject_fallthrough)
     assert parser.parse_op_call(parser.call) is result
     assert parser.evaluated == ["obj"]
     assert parser.recorded == [(op_name, [], ())]

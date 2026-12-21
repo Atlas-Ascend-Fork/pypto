@@ -798,8 +798,12 @@ void IRTextDumper::VisitProgram(const ProgramPtr& program)
     // Program dumps declare the structs all functions reference; other dumps do not.
     for (const auto& name : StructDeclarationOrder(program->structTypes_)) {
         const auto& structType = program->structTypes_.at(name);
-        stream_ << GetIndent() << IR_KW_STRUCT << IR_PUN_LT << structType->name_ << IR_PUN_GT << " " << IR_PUN_LBRACE
-                << "\n";
+        stream_ << GetIndent() << IR_KW_STRUCT << IR_PUN_LT << structType->name_ << IR_PUN_GT;
+        if (structType->is_external_) {
+            stream_ << IR_PUN_SEMI << "\n\n";
+            continue;
+        }
+        stream_ << " " << IR_PUN_LBRACE << "\n";
         for (const auto& field : structType->fields_) {
             stream_ << GetIndent() << "    " << TextDumpType(field.type) << " " << field.name << IR_PUN_SEMI << "\n";
         }

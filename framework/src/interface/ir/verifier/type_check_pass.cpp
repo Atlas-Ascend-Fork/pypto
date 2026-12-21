@@ -182,6 +182,14 @@ void TypeChecker::CheckTypeEquality(const TypePtr& type1, const TypePtr& type2, 
             RecordError(typecheck::ErrorType::TYPE_KIND_MISMATCH, msg.str(), span);
             return;
         }
+        if (struct1->is_external_ != struct2->is_external_) {
+            std::ostringstream msg;
+            msg << "Struct external mismatch in " << context << ": " << desc1
+                << " has is_external=" << struct1->is_external_ << ", but " << desc2
+                << " has is_external=" << struct2->is_external_;
+            RecordError(typecheck::ErrorType::TYPE_KIND_MISMATCH, msg.str(), span);
+            return;
+        }
         if (struct1->fields_.size() != struct2->fields_.size()) {
             std::ostringstream msg;
             msg << "Struct field count mismatch in " << context << ": " << desc1 << " has " << struct1->fields_.size()

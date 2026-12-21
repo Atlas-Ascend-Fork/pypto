@@ -1016,8 +1016,9 @@ void BindTypeClass(py::module_& ir)
     // StructType - const shared_ptr
     auto structTypeClass = py::class_<StructType, Type, std::shared_ptr<StructType>>(
         ir, "StructType", "Nominal struct type with ordered named fields");
-    structTypeClass.def(py::init<std::string, std::vector<StructField>, Span>(), py::arg("name"), py::arg("fields"),
-                        py::arg("span") = Span::Unknown(), "Create a nominal struct type");
+    structTypeClass.def(py::init<std::string, std::vector<StructField>, Span, bool>(), py::arg("name"),
+                        py::arg("fields"), py::arg("span") = Span::Unknown(), py::arg("is_external") = false,
+                        "Create a nominal struct type");
     structTypeClass.def(
         "get_field", [](const StructType& self, const std::string& name) { return self.GetFieldType(name); },
         py::arg("name"), "Return the field type, or None if the field is absent");

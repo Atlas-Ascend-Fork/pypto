@@ -68,11 +68,13 @@ TileType::TileType(std::vector<ExprPtr> shape, DataType dtype, std::optional<Mem
 
 TupleType::TupleType(std::vector<TypePtr> types) : types_(std::move(types)) {}
 
-StructType::StructType(std::string name, std::vector<StructField> fields, Span span)
-    : name_(std::move(name)), fields_(std::move(fields)), span_(std::move(span))
+StructType::StructType(std::string name, std::vector<StructField> fields, Span span, bool is_external)
+    : name_(std::move(name)), fields_(std::move(fields)), span_(std::move(span)), is_external_(is_external)
 {
     using npu::tile_fwk::ExternalError;
     PRO_IR_IRCHECK(ExternalError::INVALID_ARGUMENT, IsValidIdentifier(name_)) << "Invalid StructType name: " << name_;
+    PRO_IR_IRCHECK(ExternalError::INVALID_ARGUMENT, !is_external_ || fields_.empty())
+        << "External StructType '" << name_ << "' must not declare fields";
     std::set<std::string> fieldNames;
     for (const auto& field : fields_) {
         PRO_IR_IRCHECK(ExternalError::INVALID_ARGUMENT, IsValidIdentifier(field.name))

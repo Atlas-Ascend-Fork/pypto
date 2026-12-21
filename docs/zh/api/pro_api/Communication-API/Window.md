@@ -77,8 +77,6 @@ desc_addr = win.data_ptr()
 
 判断窗口是否为共享窗口。共享窗口的所有对端共享一个本地UB_CTP端点，每个AIV拥有独立的Jetty；非共享窗口中每个对端对应一个Jetty，由多个AIV共享。
 
-设备侧[Channel.is_shared](Channel-is_shared.md)返回同样的信息。
-
 ```python
 shared = win.is_shared()
 ```

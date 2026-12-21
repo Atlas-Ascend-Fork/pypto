@@ -1464,23 +1464,27 @@ bool IRTextParser::IsPro() const
 
 IRTextParserSuccessPtr IRTextParser::ParseStructDefinitions()
 {
-    // Struct definitions are dumped once at the top of a program dump, as
-    // `struct<Name> { type field; ... }` in dependency order.
+    // Dumped once at the top of a program dump in dependency order; bodyless `struct<Name>;` is external.
     while (CheckToken(IRTextLexerTokenKind::KwStruct)) {
         MUST_MATCH(ParseToken(IRTextLexerTokenKind::KwStruct));
         MUST_MATCH(ParseToken(IRTextLexerTokenKind::PunLt));
         MUST_VALID(name, ParseIdent());
         MUST_MATCH(ParseToken(IRTextLexerTokenKind::PunGt));
-        MUST_MATCH(ParseToken(IRTextLexerTokenKind::PunLBrace));
         std::vector<StructField> fields;
-        while (!CheckToken(IRTextLexerTokenKind::PunRBrace)) {
-            MUST_VALID(fieldType, ParseType());
-            MUST_VALID(fieldName, ParseIdent());
+        const bool hasBody = CheckToken(IRTextLexerTokenKind::PunLBrace);
+        if (hasBody) {
+            MUST_MATCH(ParseToken(IRTextLexerTokenKind::PunLBrace));
+            while (!CheckToken(IRTextLexerTokenKind::PunRBrace)) {
+                MUST_VALID(fieldType, ParseType());
+                MUST_VALID(fieldName, ParseIdent());
+                MUST_MATCH(ParseToken(IRTextLexerTokenKind::PunSemi));
+                fields.push_back(StructField{fieldName->data, fieldType});
+            }
+            MUST_MATCH(ParseToken(IRTextLexerTokenKind::PunRBrace));
+        } else {
             MUST_MATCH(ParseToken(IRTextLexerTokenKind::PunSemi));
-            fields.push_back(StructField{fieldName->data, fieldType});
         }
-        MUST_MATCH(ParseToken(IRTextLexerTokenKind::PunRBrace));
-        auto candidate = std::make_shared<StructType>(name->data, std::move(fields));
+        auto candidate = std::make_shared<StructType>(name->data, std::move(fields), Span::Unknown(), !hasBody);
         auto it = structTypes_.find(name->data);
         if (it == structTypes_.end()) {
             structTypes_.emplace(name->data, candidate);

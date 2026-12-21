@@ -11,8 +11,12 @@ function                ::= 'function' ident
                            'incast' '(' [ var_def_list ] ')'
                            'outcast' '(' [ type_list ] ')'
                            attr_list body;
-struct                  ::= 'struct' '<' ident '>' '{' { type ident ';' } '}';
+struct                  ::= 'struct' '<' ident '>' ( '{' { type ident ';' } '}' | ';' );
 ```
+
+A bodyless `struct<Name>;` declares an external struct whose layout is defined by
+C++ runtime headers; `struct<Name> { ... }` declares an internal struct with the
+listed fields.
 
 ## Attributes
 

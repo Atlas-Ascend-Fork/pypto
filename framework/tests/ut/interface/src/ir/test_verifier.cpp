@@ -457,6 +457,30 @@ TEST_F(VerifierTypeCheckTest, IfStmt_SimtGroupKindsMustMatch)
     }
 }
 
+TEST_F(VerifierTypeCheckTest, IfStmt_ExternalStructMismatch_ReportsError)
+{
+    auto condition = std::make_shared<Var>("condition", Scalar(DataType::BOOL), Sp());
+    auto external = std::make_shared<StructType>("Channel", std::vector<StructField>{}, Sp(), true);
+    auto internal = std::make_shared<StructType>("Channel", std::vector<StructField>{}, Sp(), false);
+    auto externalValue = std::make_shared<Var>("ext", external, Sp());
+    auto internalValue = std::make_shared<Var>("in", internal, Sp());
+    auto thenYield = std::make_shared<YieldStmt>(std::vector<ExprPtr>{externalValue}, Sp());
+    auto elseYield = std::make_shared<YieldStmt>(std::vector<ExprPtr>{internalValue}, Sp());
+    auto result = std::make_shared<Var>("result", internal, Sp());
+    auto ifStmt = std::make_shared<IfStmt>(condition, thenYield, elseYield, std::vector<VarPtr>{result}, Sp());
+
+    auto diagnostics = VerifyWithTypeCheck(ifStmt);
+    EXPECT_TRUE(HasErrorCode(diagnostics, static_cast<int>(typecheck::ErrorType::TYPE_KIND_MISMATCH)));
+    bool reportedExternalMismatch = false;
+    for (const auto& diagnostic : diagnostics) {
+        if (diagnostic.message.find("Struct external mismatch") != std::string::npos) {
+            reportedExternalMismatch = true;
+            break;
+        }
+    }
+    EXPECT_TRUE(reportedExternalMismatch);
+}
+
 TEST_F(VerifierTypeCheckTest, WhileStmt_SimtGroupKindsMustMatch)
 {
     auto type = std::make_shared<SimtGroupType>(SimtGroupKind::CoalescedGroup);

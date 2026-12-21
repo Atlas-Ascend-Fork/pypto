@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <iomanip>
 #include <limits>
+#include <map>
 #include <sstream>
 #include <string>
 
@@ -43,6 +44,12 @@ std::string RenderCppDeclarator(const ir::TypePtr& type, const std::string& name
         return ctype + " " + name;
     }
     if (auto structType = ir::As<ir::StructType>(type)) {
+        if (structType->is_external_) {
+            const auto* info = GetExternalStructInfo(structType->name_);
+            PRO_IR_IRCHECK(ExternalError::INVALID_TYPE, info != nullptr)
+                << "No C++ type mapping for external struct '" << structType->name_ << "'";
+            return std::string(info->cpp_type) + " " + name;
+        }
         return structType->name_ + " " + name;
     }
     if (auto arrayType = ir::As<ir::ArrayType>(type)) {
@@ -64,6 +71,16 @@ std::string RenderCppDeclarator(const ir::TypePtr& type, const std::string& name
 } // namespace
 
 std::string CppDeclarator(const ir::TypePtr& type, const std::string& name) { return RenderCppDeclarator(type, name); }
+
+const ExternalStructInfo* GetExternalStructInfo(const std::string& name)
+{
+    static const std::map<std::string, ExternalStructInfo> infos = {
+        {"Channel", {"pypto::dist::Channel", "pypto_distribute.h"}},
+        {"BufferChannel", {"pypto::dist::BufferChannel", "pypto_distribute.h"}},
+    };
+    auto it = infos.find(name);
+    return it == infos.end() ? nullptr : &it->second;
+}
 
 std::string FormatIntCLiteral(int64_t value, const ir::DataType& dtype)
 {

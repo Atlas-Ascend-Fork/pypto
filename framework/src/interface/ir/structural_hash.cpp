@@ -385,6 +385,7 @@ StructuralHasher::ResultType StructuralHasher::HashType(const TypePtr& type)
         h = HashCombine(h, static_cast<ResultType>(arrayType->length_));
     } else if (auto structType = As<StructType>(type)) {
         h = HashCombine(h, static_cast<ResultType>(std::hash<std::string>{}(structType->name_)));
+        h = HashCombine(h, static_cast<ResultType>(structType->is_external_));
         h = HashCombine(h, static_cast<ResultType>(structType->fields_.size()));
         for (const auto& field : structType->fields_) {
             INTERNAL_CHECK(field.type) << "structural_hash encountered null StructType field type";

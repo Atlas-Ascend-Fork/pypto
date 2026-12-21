@@ -10,8 +10,10 @@ basic_data_structures/index
 create_window
 get_topology
 Window
+Window-channel_at
 barrier
 channel
+Channel-init
 Channel-remote_ptr
 Channel-write
 Channel-read
@@ -26,7 +28,6 @@ Channel-drain
 Channel-try_drain
 Channel-lock
 Channel-unlock
-Channel-is_shared
 Channel-sq_pi
 Channel-sq_ci
 Channel-sq_depth
@@ -34,6 +35,7 @@ Channel-cq_pi
 Channel-cq_ci
 Channel-cq_depth
 buffer_channel
+BufferChannel-init
 BufferChannel-write
 BufferChannel-write_notify
 BufferChannel-nop

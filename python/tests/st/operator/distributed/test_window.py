@@ -1380,58 +1380,6 @@ def test_atomic_faa_loop(world_size: int = 4):
     torch.multiprocessing.spawn(atomic_faa_loop_worker, args=(nprocs,), nprocs=nprocs)
 
 
-@pl.jit(auto_mutex=True)
-def channel_shared_per_peer_kernel(win: pld.Window, out: pl.Tensor[[1], pl.DT_INT64]):
-    """Per-peer spelling on a per-endpoint window: rides the bound peer's jetty (is_shared() == 0)."""
-    with pl.section_vector():
-        me, nr = win.rank(), win.nrank()
-        ch = pld.channel(win, _CH_UB_ADDR, peer=(me + 1) % nr)
-        if ch.is_shared():
-            out[0] = 1
-        else:
-            out[0] = 0
-
-
-@pl.jit(auto_mutex=True)
-def channel_shared_per_aiv_kernel(win: pld.Window, out: pl.Tensor[[1], pl.DT_INT64]):
-    """Shared spelling: no peer, the channel rides this AIV's own jetty (is_shared() == 1)."""
-    with pl.section_vector():
-        ch = pld.channel(win, _CH_UB_ADDR)
-        if ch.is_shared():
-            out[0] = 1
-        else:
-            out[0] = 0
-
-
-def channel_shared_worker(rank, nrank):
-    torch.npu.set_device(rank)
-    group = init_dist(rank, nrank)
-    # A channel's jetty is built from the window's URMA regions; with none the jetty
-    # has no buffers and constructing the channel traps.
-    ctrl = torch.zeros(64, dtype=torch.uint8, device='npu')
-    win = pld.create_window(group, memories=[(ctrl, _PROTOCOL)])
-    out = torch.full((1,), -1, dtype=torch.int64).npu()
-
-    # Pick the spelling the topology supports; the device answer must match the host query.
-    shared = win.is_shared()
-    kernel = channel_shared_per_aiv_kernel if shared else channel_shared_per_peer_kernel
-    kernel[None, 1](win, out)
-    torch.npu.synchronize()
-    got = out.cpu().tolist()[0]
-    expect = 1 if shared else 0
-    assert got == expect, f"[rank {rank}] is_shared got {got}, expected {expect}"
-    print(f"[rank {rank}] channel_shared ok ({got})", flush=True)
-    win.close()
-    dist.destroy_process_group()
-
-
-@pytest.mark.skip(reason="distributed python case")
-@pytest.mark.world_size(4)
-def test_channel_shared(world_size: int = 4):
-    nprocs = min(world_size, torch.npu.device_count())
-    torch.multiprocessing.spawn(channel_shared_worker, args=(nprocs,), nprocs=nprocs)
-
-
 _AG_SHARD = 1024    # per-rank shard (one shard per rank; offsets stay runtime)
 
 
@@ -2002,8 +1950,8 @@ def test_buffer_channel_write_notify(world_size: int = 4):
 
 _RR_FLOATS = 24  # three 8-float SQEs per peer
 _RR_SQE_FLOATS = 8
-_RR_LO_UB = 0x2000  # channel scratch for the lower peer index
-_RR_HI_UB = 0x3000  # channel scratch for the higher peer index
+_RR_LO_UB = 0x2000  # channel scratch; array elements are CHANNEL_UB_BYTES apart
+_RR_HI_UB = 0x3000  # buffer-channel staging ring
 _RR_BUF_BYTES = 512  # staging ring for the three buffer-channel reduce-on-read SQEs
 # Mixed magnitudes make the fp32 accumulation order observable: 2^24 has an ulp of
 # 2, so adding two 1.0 contributions before it differs bitwise from adding them after.
@@ -2039,10 +1987,11 @@ def read_reduce_ring_strong(win: pld.Window, ws: pl.Tensor[[_WS_BYTES], pl.DT_UI
         pl.store(pl.make_tensor(pld.remote_ptr(win, ws, me), [1, _RR_FLOATS], dtype=pl.DT_FP32), t, [0, 0])
         pld.barrier(win)  # the seeds are visible to the peers' engines
 
-        ch_lo = pld.channel(win, _RR_LO_UB, peer=lo)
-        ch_hi = pld.channel(win, _RR_HI_UB, peer=hi)
-        src_lo = pl.make_ptr(ch_lo.remote_ptr(ws), pl.DT_FP32)
-        src_hi = pl.make_ptr(ch_hi.remote_ptr(ws), pl.DT_FP32)
+        channels = pl.array(2, type=pld.Channel)
+        channels[0].init(win.channel_at(peer=lo), _RR_LO_UB)
+        channels[1].init(win.channel_at(peer=hi), _RR_LO_UB + pld.CHANNEL_UB_BYTES)
+        src_lo = pl.make_ptr(channels[0].remote_ptr(ws), pl.DT_FP32)
+        src_hi = pl.make_ptr(channels[1].remote_ptr(ws), pl.DT_FP32)
         acc0 = pl.make_tensor(pl.addptr(pl.make_ptr(acc), 0), [1, _RR_SQE_FLOATS], dtype=pl.DT_FP32)
         acc1 = pl.make_tensor(pl.addptr(pl.make_ptr(acc), _RR_SQE_FLOATS), [1, _RR_SQE_FLOATS],
                               dtype=pl.DT_FP32)
@@ -2051,23 +2000,25 @@ def read_reduce_ring_strong(win: pld.Window, ws: pl.Tensor[[_WS_BYTES], pl.DT_UI
 
         # Lower peer: strong boundary, relaxed interior. Publish the chain but do
         # not drain it — the higher chain must be in flight at the same time.
-        ch_lo.read_reduce(acc0, pl.addptr(src_lo, 0), op=pld.ReduceOp.SUM,
-                          option=_RR_STRONG, submit=False)
-        ch_lo.read_reduce(acc1, pl.addptr(src_lo, _RR_SQE_FLOATS), op=pld.ReduceOp.SUM, submit=False)
-        ch_lo.read_reduce(acc2, pl.addptr(src_lo, 2 * _RR_SQE_FLOATS), op=pld.ReduceOp.SUM,
-                          option=_RR_STRONG)
+        channels[0].read_reduce(acc0, pl.addptr(src_lo, 0), op=pld.ReduceOp.SUM,
+                                option=_RR_STRONG, submit=False)
+        channels[0].read_reduce(acc1, pl.addptr(src_lo, _RR_SQE_FLOATS), op=pld.ReduceOp.SUM,
+                                submit=False)
+        channels[0].read_reduce(acc2, pl.addptr(src_lo, 2 * _RR_SQE_FLOATS), op=pld.ReduceOp.SUM,
+                                option=_RR_STRONG)
 
         # Higher peer: same boundary pattern, published while the lower chain is
         # still in flight. No drain between the chains.
-        ch_hi.read_reduce(acc0, pl.addptr(src_hi, 0), op=pld.ReduceOp.SUM,
-                          option=_RR_STRONG, submit=False)
-        ch_hi.read_reduce(acc1, pl.addptr(src_hi, _RR_SQE_FLOATS), op=pld.ReduceOp.SUM, submit=False)
-        ch_hi.read_reduce(acc2, pl.addptr(src_hi, 2 * _RR_SQE_FLOATS), op=pld.ReduceOp.SUM,
-                          option=_RR_STRONG)
+        channels[1].read_reduce(acc0, pl.addptr(src_hi, 0), op=pld.ReduceOp.SUM,
+                                option=_RR_STRONG, submit=False)
+        channels[1].read_reduce(acc1, pl.addptr(src_hi, _RR_SQE_FLOATS), op=pld.ReduceOp.SUM,
+                                submit=False)
+        channels[1].read_reduce(acc2, pl.addptr(src_hi, 2 * _RR_SQE_FLOATS), op=pld.ReduceOp.SUM,
+                                option=_RR_STRONG)
         # Separate per-peer queues: either fp32 add order is legal; anything else
         # is a data-path bug.
-        ch_lo.drain()
-        ch_hi.drain()
+        channels[0].drain()
+        channels[1].drain()
         pld.barrier(win)
 
 
@@ -2346,7 +2297,6 @@ if __name__ == '__main__':
     test_write_reduce_sum_max_min()
     test_atomic_add_cas_race()
     test_atomic_faa_loop()
-    test_channel_shared()
     test_all_gather_signals()
     test_all_reduce()
     test_remote_ptr()

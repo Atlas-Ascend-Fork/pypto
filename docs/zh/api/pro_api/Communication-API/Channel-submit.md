@@ -14,7 +14,7 @@
 
 ## 功能说明
 
-发布已暂存的WQE（doorbell），返回发布后的CQ生产者索引（期望CQE计数），可直接作为[Channel.drain](Channel-drain.md)的`target`。无参数时按当前头部发布；带`num_wqebb`/`num_cqe`关键字参数时按定位区间发布，供直接向SQ写入WQE的调用者使用。作用范围与[Channel.is_shared](Channel-is_shared.md)一致。
+发布已暂存的WQE（doorbell），返回发布后的CQ生产者索引（期望CQE计数），可直接作为[Channel.drain](Channel-drain.md)的`target`。无参数时按当前头部发布；带`num_wqebb`/`num_cqe`关键字参数时按定位区间发布，供直接向SQ写入WQE的调用者使用。
 
 ## 函数原型
 

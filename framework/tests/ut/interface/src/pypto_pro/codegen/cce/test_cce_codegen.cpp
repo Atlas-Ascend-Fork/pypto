@@ -2469,6 +2469,13 @@ TEST(CCECodegenTest, CppDeclarator)
         "Point", std::vector<ir::StructField>{ir::StructField{"x", scalar}});
     EXPECT_EQ(CppDeclarator(structType, "point"), "Point point");
 
+    const auto externalStruct = std::make_shared<const ir::StructType>("Channel", std::vector<ir::StructField>{},
+                                                                       ir::Span::Unknown(), true);
+    EXPECT_EQ(CppDeclarator(externalStruct, "ch"), "pypto::dist::Channel ch");
+    const auto unknownExternal = std::make_shared<const ir::StructType>(
+        "UnknownExternal", std::vector<ir::StructField>{}, ir::Span::Unknown(), true);
+    EXPECT_THROW((void)CppDeclarator(unknownExternal, "u"), ir::ValueError);
+
     const auto row = std::make_shared<const ir::ArrayType>(scalar, 4);
     EXPECT_EQ(CppDeclarator(row, "v"), "int32_t v[4]");
     const auto matrix = std::make_shared<const ir::ArrayType>(row, 3);
@@ -2484,6 +2491,53 @@ TEST(CCECodegenTest, CppDeclarator)
     EXPECT_THROW((void)CppDeclarator(std::make_shared<const ir::ArrayType>(scalar, 0), "x"), ir::ValueError);
     EXPECT_THROW((void)CppDeclarator(std::make_shared<const ir::TupleType>(std::vector<ir::TypePtr>{scalar}), "x"),
                  ir::ValueError);
+}
+
+TEST(CCECodegenTest, ExternalStructTypeMapping)
+{
+    const auto scalar = std::make_shared<const ir::ScalarType>(ir::DataType::INT32);
+    const auto internal = std::make_shared<const ir::StructType>(
+        "Point", std::vector<ir::StructField>{ir::StructField{"x", scalar}});
+    const auto channel = std::make_shared<const ir::StructType>("Channel", std::vector<ir::StructField>{},
+                                                                ir::Span::Unknown(), true);
+    const auto unknown = std::make_shared<const ir::StructType>("UnknownExternal", std::vector<ir::StructField>{},
+                                                                ir::Span::Unknown(), true);
+    const auto channelPtr = std::make_shared<const ir::PtrType>(channel, ir::MemorySpace::Local);
+
+    CCECodegen codegen(ir::SectionKind::Vector);
+    EXPECT_EQ(codegen.GetGeneratedType(internal), "Point");
+    EXPECT_EQ(codegen.GetGeneratedType(channel), "pypto::dist::Channel");
+    EXPECT_EQ(codegen.GetGeneratedType(channelPtr), "pypto::dist::Channel*");
+    EXPECT_EQ(codegen.MarkStructVolatile(channelPtr), "pypto::dist::Channel");
+    EXPECT_THROW((void)codegen.GetGeneratedType(unknown), npu::tile_fwk::Error);
+}
+
+TEST(CCECodegenTest, EmitNewStructTypesExternalStruct)
+{
+    const auto scalar = std::make_shared<const ir::ScalarType>(ir::DataType::INT32);
+    const auto internal = std::make_shared<const ir::StructType>(
+        "Point", std::vector<ir::StructField>{ir::StructField{"x", scalar}});
+    const auto channel = std::make_shared<const ir::StructType>("Channel", std::vector<ir::StructField>{},
+                                                                ir::Span::Unknown(), true);
+    auto kernel = std::make_shared<const ir::Function>("kernel", std::vector<ir::VarPtr>{}, std::vector<ir::TypePtr>{},
+                                                       MakeEmptyBody(), ir::Span::Unknown(), ir::FunctionType::IN_CORE,
+                                                       true);
+    auto program = std::make_shared<ir::Program>(std::vector<ir::FunctionPtr>{kernel}, "test_program",
+                                                 ir::Span::Unknown(), std::make_shared<ir::IRDebugInfo>());
+    program->structTypes_["Point"] = internal;
+    program->structTypes_["Channel"] = channel;
+    CCECodegen codegen(ir::SectionKind::Vector);
+    auto generated = codegen.GenerateSingle(program, npu::tile_fwk::NPUArch::DAV_3510);
+    EXPECT_NE(generated.find("#include <pypto_distribute.h>"), std::string::npos);
+    EXPECT_EQ(generated.find("struct Channel {"), std::string::npos);
+
+    const auto unknown = std::make_shared<const ir::StructType>("UnknownExternal", std::vector<ir::StructField>{},
+                                                                ir::Span::Unknown(), true);
+    auto badProgram = std::make_shared<ir::Program>(std::vector<ir::FunctionPtr>{kernel}, "test_program",
+                                                    ir::Span::Unknown(), std::make_shared<ir::IRDebugInfo>());
+    badProgram->structTypes_["UnknownExternal"] = unknown;
+    CCECodegen badCodegen(ir::SectionKind::Vector);
+    EXPECT_THROW((void)badCodegen.GenerateSingle(badProgram, npu::tile_fwk::NPUArch::DAV_3510), npu::tile_fwk::Error);
 }
 
 } // namespace codegen

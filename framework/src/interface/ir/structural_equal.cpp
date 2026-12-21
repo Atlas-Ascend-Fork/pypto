@@ -838,6 +838,10 @@ bool StructuralEqualImpl<AssertMode>::EqualType(const TypePtr& lhs, const TypePt
         if (lhsStruct->name_ != rhsStruct->name_) {
             return IRAssert({}, "StructType name mismatch ('", lhsStruct->name_, "' != '", rhsStruct->name_, "')");
         }
+        if (lhsStruct->is_external_ != rhsStruct->is_external_) {
+            return IRAssert({}, "StructType external mismatch for '", lhsStruct->name_, "' (", lhsStruct->is_external_,
+                            " != ", rhsStruct->is_external_, ")");
+        }
         if (lhsStruct->fields_.size() != rhsStruct->fields_.size()) {
             return IRAssert({}, "StructType field count mismatch (", lhsStruct->fields_.size(),
                             " != ", rhsStruct->fields_.size(), ")");

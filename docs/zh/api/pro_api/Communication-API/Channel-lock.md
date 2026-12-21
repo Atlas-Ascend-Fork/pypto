@@ -16,7 +16,7 @@
 
 获取通道的跨AIV锁。
 
-共享窗口使用当前AIV自己的Jetty，该接口立即返回。非共享窗口中，同一对端的Jetty由多个AIV共享，该接口会自旋等待通道锁字，并在加锁后从共享计数器重新加载生产者头部。
+该接口会自旋等待通道锁字，并在加锁后从共享计数器重新加载生产者头部。
 
 ## 函数原型
 
@@ -35,7 +35,7 @@ pypto_pro.language.distribute.Channel.lock() -> None
 ## 约束说明
 
 - 锁的范围应覆盖完整的post、submit、drain序列，以及随该序列发布的暂存追加操作。
-- 只允许与[Channel.unlock](Channel-unlock.md)成对使用；共享窗口下为空操作。
+- 只允许与[Channel.unlock](Channel-unlock.md)成对使用。
 
 ## 调用示例
 

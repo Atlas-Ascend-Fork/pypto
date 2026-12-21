@@ -647,7 +647,15 @@ class CallParserMixin:
         if isinstance(func, ast.Subscript):
             return self._parse_indexed_call(call)
 
-        if isinstance(func, ast.Attribute) or self._extract_op_name(func) is not None:
+        if isinstance(func, ast.Attribute):
+            success, resolved = self.expr_evaluator.try_eval_expr(func)
+            if success:
+                struct_type = _struct_type_of(resolved)
+                if struct_type is not None:
+                    return self.parse_struct_constructor(call, struct_type, self.span_tracker.get_span(call))
+            return self.parse_op_call(call)
+
+        if self._extract_op_name(func) is not None:
             # Tensor attribute calls stay on the unified op path: numel is the
             # function form pl.numel(t) only (the method form t.numel() is not
             # supported -- the receiver is never injected).
@@ -729,10 +737,6 @@ class CallParserMixin:
             self._validate_op_scope(op_name)
 
         result = self._route_ir_node_method(call)
-        if result is not None:
-            return result
-
-        result = self._route_handle_method(call)
         if result is not None:
             return result
 

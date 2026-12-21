@@ -249,6 +249,19 @@ TEST_F(IRStructEqTypeTest, TestPtrTypeEqual)
     EXPECT_FALSE(structural_equal(f16, f16_local));
 }
 
+TEST_F(IRStructEqTypeTest, TestExternalStructMismatch)
+{
+    auto external = std::make_shared<StructType>("Channel", std::vector<StructField>{}, Sp(), true);
+    auto externalDup = std::make_shared<StructType>("Channel", std::vector<StructField>{}, Sp(), true);
+    auto internal = std::make_shared<StructType>("Channel", std::vector<StructField>{}, Sp(), false);
+
+    EXPECT_TRUE(structural_equal(external, externalDup));
+    EXPECT_FALSE(structural_equal(external, internal));
+    EXPECT_FALSE(structural_equal(internal, external));
+    EXPECT_THROW(assert_structural_equal(external, internal), npu::tile_fwk::Error);
+    EXPECT_THROW(assert_structural_equal(internal, external), npu::tile_fwk::Error);
+}
+
 TEST_F(IRStructEqTypeTest, TestArrayTypeEqual)
 {
     auto int32 = std::make_shared<ScalarType>(DataType::INT32);

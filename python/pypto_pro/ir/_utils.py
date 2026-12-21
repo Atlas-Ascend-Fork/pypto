@@ -40,6 +40,7 @@ __all__ = [
     "require_list",
     "require_scalar_dtype",
     "require_scalar_with_dtype",
+    "require_struct_type",
     "unwrap_type",
 ]
 
@@ -111,9 +112,11 @@ def require_const_int(
     subject: str,
     lower_bound: int | None = None,
     upper_bound: int | None = None,
+    alignment: int | None = None,
+    multiple: bool = False,
     hint: str | None = None,
 ) -> int:
-    """Require a compile-time integer and validate its inclusive bounds."""
+    """Require a compile-time integer and validate its inclusive bounds and alignment."""
     const_value = _const_scalar_value(value) if isinstance(value, _ir.Expr) else None
     if not _is_int(const_value):
         raise InvalidType(f"{subject} must be a compile-time integer constant", hint=hint)
@@ -121,6 +124,9 @@ def require_const_int(
         raise InvalidVal(f"{subject} must be at least {lower_bound}, got {const_value}", hint=hint)
     if upper_bound is not None and const_value > upper_bound:
         raise InvalidVal(f"{subject} must be at most {upper_bound}, got {const_value}", hint=hint)
+    if alignment is not None and const_value % alignment != 0:
+        kind = "multiple" if multiple else "aligned address"
+        raise InvalidVal(f"{subject} must be a {alignment}-byte {kind}, got {const_value}", hint=hint)
     return const_value
 
 
@@ -317,9 +323,21 @@ def _is_int(value: object) -> bool:
     return isinstance(value, int) and not isinstance(value, bool)
 
 
-def _is_struct_type(ty: _ir.Type | None) -> bool:
-    """A kernel-local struct storage reference: ``ptr<StructType>``."""
-    return isinstance(ty, _ir.PtrType) and isinstance(ty.type, _ir.StructType)
+def _is_struct_type(ty: _ir.Type | None, name: str | None = None) -> bool:
+    """A kernel-local struct storage reference: ``ptr<StructType>``, optionally named."""
+    return (
+        isinstance(ty, _ir.PtrType)
+        and isinstance(ty.type, _ir.StructType)
+        and (name is None or ty.type.name == name)
+    )
+
+
+def require_struct_type(ty: _ir.Type | None, *, subject: str, name: str | None = None) -> _ir.StructType:
+    """Require a kernel-local struct storage reference, optionally of a named struct."""
+    if not _is_struct_type(ty, name=name):
+        kind = f"{name} storage reference" if name is not None else "struct storage reference"
+        raise InvalidType(f"{subject} must be a {kind}")
+    return ty.type
 
 
 def _is_array_type(ty: _ir.Type | None) -> bool:

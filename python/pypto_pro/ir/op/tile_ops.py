@@ -933,6 +933,26 @@ def _build_make_tile(self, tile_type, /, *, addr, span: Span) -> Expr:
     return tile
 
 
+@op_impl("reserve_memory")
+def _build_reserve_memory(self, addr, size, *, target_memory=MemorySpace.Vec, span: Span) -> Expr:
+    addr_value = require_const_int(addr, subject="pl.reserve_memory addr", lower_bound=0, alignment=32)
+    size_value = require_const_int(size, subject="pl.reserve_memory size", lower_bound=1)
+    if not isinstance(target_memory, MemorySpace):
+        raise InvalidType(
+            f"pl.reserve_memory target_memory must be a pl.MemorySpace value, got {target_memory!r} "
+            f"({type(target_memory).__name__})."
+        )
+    if target_memory in (MemorySpace.DDR, MemorySpace.Local):
+        raise NotSupported(
+            f"pl.reserve_memory target_memory does not support MemorySpace.{target_memory.name}: "
+            "reserve_memory declares an on-chip buffer range.",
+            hint="Use an on-chip memory space, e.g. target_memory=pl.MemorySpace.Vec.",
+        )
+    if target_memory == MemorySpace.Vec:
+        self._record_vec_high_water(addr_value, size_value)
+    return addr
+
+
 # ---------------------------------------------------------------------------
 # reinterpret — Tile/TileGroup metadata reinterpretation (zero data movement)
 # ---------------------------------------------------------------------------

@@ -129,6 +129,16 @@ protected:
 [[nodiscard]] std::string CppDeclarator(const ir::TypePtr& type, const std::string& name);
 
 /**
+ * \brief C++ type name and runtime header for an external StructType, or null if unknown.
+ */
+struct ExternalStructInfo {
+    const char* cpp_type;
+    const char* header;
+};
+
+[[nodiscard]] const ExternalStructInfo* GetExternalStructInfo(const std::string& name);
+
+/**
  * \brief Render a ConstInt payload as a C literal, honouring the dtype's signedness
  *
  * ConstInt stores an int64_t that doubles as the bit image of a uint64_t. Only a value above INT64_MAX

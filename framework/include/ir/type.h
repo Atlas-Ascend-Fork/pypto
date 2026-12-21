@@ -650,8 +650,10 @@ public:
     std::string name_;
     std::vector<StructField> fields_;
     Span span_;
+    bool is_external_;
 
-    StructType(std::string name, std::vector<StructField> fields, Span span = Span::Unknown());
+    StructType(std::string name, std::vector<StructField> fields, Span span = Span::Unknown(),
+               bool is_external = false);
 
     [[nodiscard]] ObjectKind GetKind() const override { return ObjectKind::StructType; }
     [[nodiscard]] std::string TypeName() const override { return "StructType"; }
@@ -664,6 +666,7 @@ public:
         return std::tuple_cat(Type::GetFieldDescriptors(),
                               std::make_tuple(reflection::UsualField(&StructType::name_, "name"),
                                               reflection::UsualField(&StructType::fields_, "fields"),
+                                              reflection::UsualField(&StructType::is_external_, "is_external"),
                                               reflection::IgnoreField(&StructType::span_, "span")));
     }
 };

@@ -10,14 +10,15 @@
 from __future__ import annotations
 
 import enum
-from typing import TYPE_CHECKING, NamedTuple
+from typing import TYPE_CHECKING
 
 from pypto import pypto_impl
-from pypto_pro.ir.op._op_registry import register_handle_impl
+from pypto_pro.ir.op._op_registry import register_struct_impl
 from pypto_pro.ir.op.dist_ops import BufferChannelBuilder, ChannelBuilder
 
-from ._api import _api_decl
+from ._api import Struct, _api_decl
 from .typing import Ptr
+from .typing.struct import struct
 
 if TYPE_CHECKING:
     import torch.distributed as dist
@@ -122,18 +123,26 @@ class UrmaOption(enum.IntFlag):
 CHANNEL_UB_BYTES = 256  # one channel's UB scratch (peer descriptor + jetty bookkeeping + SQE)
 
 
-class Channel(NamedTuple):
-    """Parse-time handle of one write-engine channel (device-only).
+@struct(external=True)
+class Channel:
+    """Device-side handle of one write-engine channel.
 
-    Built only by :func:`channel` inside a kernel. The parser intercepts the
-    methods below; like every ``@_api_decl`` API they raise outside a kernel.
+    Built by :func:`channel` or ``pld.Channel()`` inside a kernel. The parser intercepts
+    the methods below; like every ``@_api_decl`` API they raise outside a kernel.
     """
 
-    window: object  # kernel pld.Window parameter (ir.Var of WindowType)
-    ub_addr: int  # UB scratch address of this channel (>= CHANNEL_UB_BYTES bytes, 64-B aligned)
-    token: object  # IR Var (int64) produced by dist.channel
-
     # -- declarations only: calls dispatch to ChannelBuilder methods
+
+    @_api_decl
+    def init(self, handle: int, ub_buf: int, /) -> None:
+        """Initialize an existing Channel object in place (device-only).
+
+        Args:
+            handle: channel resource handle returned by ``win.channel_at(...)``.
+            ub_buf: UB scratch byte address, at least ``pld.CHANNEL_UB_BYTES`` (256) bytes,
+                64-byte aligned and not overlapping any Tile or another channel's scratch.
+                A scalar address expression such as ``UB_BASE + i * 256`` is accepted.
+        """
 
     @_api_decl
     def remote_ptr(self, tensor) -> Ptr:
@@ -357,41 +366,42 @@ class Channel(NamedTuple):
     def lock(self) -> None:
         """Take the channel's cross-AIV lock (device-only).
 
-        On a shared window the channel rides the calling AIV's own jetty, so this returns
-        immediately. Otherwise the per-peer jetty is shared by the AIVs and it spins on the
-        channel's lock word and then reloads the producer head from the shared counter —
-        the per-AIV mirror would otherwise be stale. Wrap a whole post/submit/drain
-        sequence, and the staged appends that publish with it, in one lock/unlock pair.
+        Spins on the channel's lock word and then reloads the producer head from the
+        shared counter. Wrap a whole post/submit/drain sequence, and the staged appends
+        that publish with it, in one lock/unlock pair.
         """
 
     @_api_decl
     def unlock(self) -> None:
         """Release the channel's cross-AIV lock (device-only).
 
-        Publishes the cached producer state before handing the channel over. No-op on a
-        shared window.
+        Publishes the cached producer state before handing the channel over.
         """
 
-    @_api_decl
-    def is_shared(self) -> bool:
-        """True if the channel's window is shared by the peers, so it rides this AIV's jetty."""
 
+@struct(external=True)
+class BufferChannel:
+    """Device-side handle of one buffer channel.
 
-class BufferChannel(NamedTuple):
-    """Parse-time handle of one buffer channel (device-only).
-
-    Built only by :func:`buffer_channel` inside a kernel; composes on an opened
-    :class:`Channel` with a caller-reserved UB staging ring. WQE semantics per method
-    are documented on :class:`Channel`; the buffer-channel differences are noted per
-    method and in :func:`buffer_channel`.
+    Built by :func:`buffer_channel` or ``pld.BufferChannel()`` inside a kernel; composes
+    on an opened :class:`Channel` with a caller-reserved UB staging ring. WQE semantics
+    per method are documented on :class:`Channel`; the buffer-channel differences are
+    noted per method and in :func:`buffer_channel`.
     """
 
-    ch: Channel  # the opened base channel (same jetty, peer and headers)
-    buf_addr: int  # UB staging-ring address, 64-byte aligned
-    buf_bytes: int  # UB staging-ring size in bytes, a 64-byte multiple of at least 128
-    token: object  # IR Var (int64) produced by dist.buffer_channel
-
     # -- declarations only: calls dispatch to BufferChannelBuilder methods
+
+    @_api_decl
+    def init(self, ch: Struct, ub_buf: int, buf_bytes: int, /) -> None:
+        """Initialize an existing BufferChannel object in place (device-only).
+
+        Args:
+            ch: the opened base channel object (same jetty, peer and headers).
+            ub_buf: UB staging-ring byte address, 64-byte aligned and not overlapping any Tile
+                or another channel's scratch. A scalar address expression is accepted.
+            buf_bytes: staging-ring size in bytes, a 64-byte multiple of at least 128
+                (compile-time).
+        """
 
     @_api_decl
     def write(self, dst, src, /, *, option: UrmaOption | int = UrmaOption.DEFAULT) -> None:
@@ -599,7 +609,7 @@ def channel(win: Window, buffer: int, /, *, peer: int | None = None) -> Channel:
 
 
 @_api_decl
-def buffer_channel(ch: Channel, buf_addr: int, buf_bytes: int, /) -> BufferChannel:
+def buffer_channel(ch: Struct, buf_addr: int, buf_bytes: int, /) -> BufferChannel:
     """Bind a caller-reserved UB staging buffer to an opened channel (device-only).
 
     Must be the RHS of a simple assignment, outside control flow — the C++ object
@@ -712,5 +722,5 @@ def get_topology(group: dist.ProcessGroup, layer: int = -1) -> Topology:
     return pypto_impl.dist.get_topology(_get_hccl_name(group), layer)
 
 
-register_handle_impl(Channel, ChannelBuilder)
-register_handle_impl(BufferChannel, BufferChannelBuilder)
+register_struct_impl(Channel, ChannelBuilder)
+register_struct_impl(BufferChannel, BufferChannelBuilder)

@@ -131,10 +131,13 @@ def test_coordinate_count_log_reports_actual_count():
         ir.create_op_call("block.getval", [tensor, coordinates], {}, SPAN)
 
 
-def _channel_args():
+def _channel_args(op_name):
     ptr = ir.Var("dst", ir.PtrType(ir.DataType.FP32), SPAN)
     tensor = ir.Var("tensor", ir.TensorType([64], ir.DataType.FP32), SPAN)
-    return [_const(0), ptr, _const(64), tensor]
+    struct_name = "BufferChannel" if op_name.startswith("buffer_channel.") else "Channel"
+    struct_type = ir.StructType(struct_name, [], SPAN, True)
+    channel = ir.Var("ch", ir.PtrType(struct_type, ir.MemorySpace.Local), SPAN)
+    return [channel, ptr, _const(64), tensor]
 
 
 @pytest.mark.parametrize(
@@ -149,7 +152,7 @@ def test_option_log_reports_non_negative_requirement(op_name, kwargs):
     expected = f"{op_name} option sets unsupported WQE flag bits, got -1"
     expected += ", valid bits are within mask 0x2F and option must be non-negative"
     with _expect(RuntimeError, expected):
-        ir.create_op_call(op_name, _channel_args(), kwargs, SPAN)
+        ir.create_op_call(op_name, _channel_args(op_name), kwargs, SPAN)
 
 
 @pytest.mark.parametrize(("op_name", "group_op", "axis"), AXIS_OPS)

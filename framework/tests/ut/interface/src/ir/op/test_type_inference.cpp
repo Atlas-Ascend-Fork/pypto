@@ -358,22 +358,5 @@ TEST_F(TypeInferenceTest, DeduceBlockOutType_FirstNotTile_Throws)
     EXPECT_THROW((void)DeduceBlockOutType({scalar, tile}, kwargs, "test_op", 2), npu::tile_fwk::Error);
 }
 
-TEST(DistOpsTest, ChannelRequiresNonNegativeAlignedUbAddress)
-{
-    auto& registry = OpRegistry::GetInstance();
-    auto window = std::make_shared<Var>("window", GetWindowType(), Sp());
-    auto peer = std::make_shared<ConstInt>(-1, DataType::INT32, Sp());
-    for (int address : {0, 64}) {
-        auto channel = registry.Create("dist.channel", {window, peer}, {{"ub_addr", address}}, Sp());
-        auto type = As<ScalarType>(channel->GetType());
-        ASSERT_NE(type, nullptr);
-        EXPECT_EQ(type->dtype_, DataType::INT64);
-    }
-    for (int address : {-64, 32}) {
-        EXPECT_THROW((void)registry.Create("dist.channel", {window, peer}, {{"ub_addr", address}}, Sp()),
-                     npu::tile_fwk::Error);
-    }
-}
-
 } // namespace ir
 } // namespace pypto

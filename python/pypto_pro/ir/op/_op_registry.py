@@ -25,7 +25,7 @@ from ..._errors import InvalidOperation
 
 _OP_REGISTRY: dict[str, Callable] = {}
 _AST_OP_REGISTRY: dict[str, Callable] = {}
-_HANDLE_IMPLS: dict[type, type] = {}
+_STRUCT_IMPLS: dict[str, tuple[type, type]] = {}
 
 
 def op_impl(name: str) -> Callable:
@@ -59,15 +59,13 @@ def op_impl_ast(name: str) -> Callable:
     return decorator
 
 
-def register_handle_impl(handle_type: type, builder: type) -> None:
-    """Register a builder class for a parse-time handle type.
+def register_struct_impl(declared_type: type, builder: type) -> None:
+    """Register *builder* to lower the methods declared on external struct *declared_type*."""
 
-    Public methods of the class handle the same-named method of a handle instance;
-    ``handle.<method>()`` calls ``Builder.<method>(self, handle, *operands,
-    **kwargs, span=span)`` with parsed operands. The builder class is a namespace
-    and is never instantiated; ``_``-prefixed methods are private helpers.
-    """
-    if handle_type in _HANDLE_IMPLS:
+    struct_type = getattr(declared_type, "__pypto_struct_type__", None)
+    if struct_type is None or not getattr(struct_type, "is_external", False):
         raise InvalidOperation(
-            f"Duplicate handle impl registration for '{handle_type.__name__}'")
-    _HANDLE_IMPLS[handle_type] = builder
+            f"Struct impl registration requires an external @pl.struct class, got '{declared_type.__name__}'")
+    if struct_type.name in _STRUCT_IMPLS:
+        raise InvalidOperation(f"Duplicate struct impl registration for '{struct_type.name}'")
+    _STRUCT_IMPLS[struct_type.name] = (declared_type, builder)

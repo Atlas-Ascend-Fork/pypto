@@ -269,11 +269,11 @@ flowchart LR
 
 ### is_shared与通道打开方式
 
-窗口拓扑决定通道的打开方式。Host侧可用`win.is_shared()`查询，Device侧打开通道后可用`ch.is_shared()`查询，两者返回同一信息：
+窗口拓扑决定通道的打开方式。Host侧可用`win.is_shared()`查询：
 
 | 窗口类型 | is_shared() | 通道打开方式 | Jetty归属 | 并发保护 |
 |---|---|---|---|---|
-| 共享窗口 | True | pypto_pro.language.distribute.channel(win, ub)，省略peer | 每个AIV持有私有的shared-window Jetty | 私有Jetty；lock/unlock为空操作 |
+| 共享窗口 | True | pypto_pro.language.distribute.channel(win, ub)，省略peer | 每个AIV持有私有的shared-window Jetty | 私有Jetty；lock/unlock无争用 |
 | per-endpoint窗口 | False | pypto_pro.language.distribute.channel(win, ub, peer=k) | 每个peer一个Jetty，由多个AIV共享 | 多个AIV共享同一Jetty时，用lock/unlock包住post/submit/drain序列 |
 
 - per-endpoint窗口必须指定peer。否则运行时触发错误。
@@ -294,6 +294,13 @@ ch = pld.channel(win, 0x2000)
 
 # per-endpoint窗口：指定peer，通道使用该peer对应的Jetty。
 ch = pld.channel(win, 0x2000, peer=(me + 1) % nr)
+
+# 也可以先分配对象再初始化；数组场景可按下标逐个初始化。
+ch = pld.Channel()
+ch.init(win.channel_at(peer=(me + 1) % nr), 0x2000)
+channels = pl.array(2, type=pld.Channel)
+for i in pl.range(2):
+    channels[i].init(win.channel_at(peer=(me + 1) % nr), 0x2200 + i * 256)
 ```
 
 ### 硬件通知：write_notify（不建议优先使用）

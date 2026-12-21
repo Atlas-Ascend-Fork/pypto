@@ -74,6 +74,17 @@ bool IsImplicitSimtGroup(const ir::TypePtr& type)
            (groupType->kind_ == ir::SimtGroupKind::ThreadBlock || groupType->kind_ == ir::SimtGroupKind::GridGroup);
 }
 
+std::string CppStructTypeName(const ir::StructType& structType)
+{
+    if (!structType.is_external_) {
+        return structType.name_;
+    }
+    const auto* info = GetExternalStructInfo(structType.name_);
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, info != nullptr)
+        << "No C++ type mapping for external struct '" << structType.name_ << "'";
+    return info->cpp_type;
+}
+
 } // namespace
 
 std::string BuildFP32FmodExpression(const std::string& lhs, const std::string& rhs)
@@ -1606,12 +1617,12 @@ std::string CCECodegen::GetGeneratedType(const ir::TypePtr& type) const
         }
     }
     if (auto structType = ir::As<ir::StructType>(type)) {
-        return structType->name_;
+        return CppStructTypeName(*structType);
     }
     if (auto ptrType = ir::As<ir::PtrType>(type)) {
         const auto qualifier = ptrType->memorySpace_ == ir::MemorySpace::Local ? "" : GlobalMemoryQualifier();
         if (auto structType = ir::As<ir::StructType>(ptrType->type_)) {
-            return qualifier + structType->name_ + "*";
+            return qualifier + CppStructTypeName(*structType) + "*";
         }
         if (ir::As<ir::ArrayType>(ptrType->type_) != nullptr) {
             // Bisheng rejects an explicit __gm__ T (*p)[N] declaration. Preserve the address
@@ -3555,6 +3566,9 @@ std::string EmitStructCppDefinitions(const std::map<std::string, ir::StructTypeP
         PRO_CODEGEN_INTERNAL_CHECK(npu::tile_fwk::InternalError::CODEGEN_INNER_ERROR, it != types.end())
             << "Missing struct definition for '" << name << "'";
         const auto& structType = it->second;
+        if (structType->is_external_) {
+            continue;
+        }
         const bool structVolatile = volatileSet.count(structType->name_) != 0;
         out += "\nstruct " + structType->name_ + " {\n";
         for (const auto& field : structType->fields_) {
@@ -3628,6 +3642,9 @@ std::string CCECodegen::MarkStructVolatile(const ir::TypePtr& type)
         auto structType = ir::As<ir::StructType>(ptrType->type_);
         PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, structType != nullptr)
             << "ssbuf_load/store requires a struct storage reference";
+        if (structType->is_external_) {
+            return CppStructTypeName(*structType);
+        }
         volatileStructNames_.insert(structType->name_);
         return structType->name_;
     }
@@ -3684,10 +3701,21 @@ void CCECodegen::EmitNewStructTypes()
     if (structTypes_ == nullptr || structTypes_->empty()) {
         return;
     }
+    std::set<std::string> externalHeaders;
     for (const auto& entry : *structTypes_) {
         PRO_CODEGEN_CHECK(ExternalError::INVALID_VAL, structDefinitions_.find(entry.first) == structDefinitions_.end())
             << "Struct type '" << entry.first
             << "' collides with a legacy generated struct definition in the same C++ source unit";
+        if (!entry.second->is_external_) {
+            continue;
+        }
+        const auto* info = GetExternalStructInfo(entry.first);
+        PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, info != nullptr)
+            << "No C++ type mapping for external struct '" << entry.first << "'";
+        externalHeaders.insert(info->header);
+    }
+    for (const auto& header : externalHeaders) {
+        emitter_.EmitLine("#include <" + header + ">");
     }
     emitter_.EmitRaw(EmitStructCppDefinitions(*structTypes_, volatileStructNames_));
 }

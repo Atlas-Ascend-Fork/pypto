@@ -206,7 +206,7 @@ def test_tiling_class_parameter_is_rejected_at_codegen():
 
 
 def test_channel_creation_is_rejected():
-    # The channel creation lowers to a dist op, which the Aicpu CoreMask
+    # Channel creation lowers to channel ops, which the Aicpu CoreMask
     # rejects (channel ops run on the AIV).
     @pl.jit(mode="aicpu_kernel")
     def kernel(win: pld.Window, x: pl.Tensor[[pl.DYNAMIC], pl.DT_INT32]):

@@ -278,6 +278,9 @@ std::optional<CoreMask> OpSpecificCores(const CallPtr& call)
     // Window accessors read scalar fields from GM on either core.
     if (name.rfind("dist.", 0) == 0 && name != "dist.window_get")
         return CoreMask::Vector;
+    // Channel operations execute on the AIV write engine.
+    if (name.rfind("channel.", 0) == 0 || name.rfind("buffer_channel.", 0) == 0)
+        return CoreMask::Vector;
     if (name == "block.load" || name == "block.expands" || name == "block.fillpad" || name == "debug.dump_tile")
         return LocalTileCore(call, 0);
     if (name == "block.store" || name == "block.move" || name == "block.insert")
