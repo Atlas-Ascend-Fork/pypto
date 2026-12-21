@@ -116,6 +116,11 @@ def _ir_gather(
         # IR args: [out, src, indices] or [out, src, indices, tmp]
         if tmp is not None:
             raise InvalidVal("gather: index form does not accept the fifth tmp tile")
+        if offset is not None:
+            raise InvalidVal(
+                "gather: 'offset' is only supported in the compare form (with cmp_mode); "
+                "remove it in index form"
+            )
         require_dtypes_match([getattr(out.type, "dtype", None)], getattr(src.type, "dtype", None), subject="gather")
         idx_dt = getattr(indices_or_k_value.type, "dtype", None)
         require_dtype_in(idx_dt, _GATHER_IDX_DTYPES, subject="gather")

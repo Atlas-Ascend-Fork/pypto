@@ -310,10 +310,10 @@ _BITWISE_DTYPES: tuple[DataType, ...] = (
 )
 _NEG_DTYPES: tuple[DataType, ...] = (
     DataType.INT16, DataType.UINT16, DataType.INT32, DataType.UINT32,
-    DataType.FP16, DataType.FP32, DataType.BF16,
+    DataType.INT64, DataType.UINT64, DataType.FP16, DataType.FP32, DataType.BF16,
 )
 _ABS_DTYPES: tuple[DataType, ...] = (
-    DataType.INT8, DataType.INT16, DataType.INT32, DataType.FP16, DataType.FP32,
+    DataType.INT8, DataType.INT16, DataType.INT32, DataType.INT64, DataType.FP16, DataType.FP32,
 )
 _RELU_DTYPES: tuple[DataType, ...] = (DataType.INT32, DataType.FP16, DataType.FP32)
 _AXPY_DTYPES: tuple[DataType, ...] = (DataType.FP16, DataType.FP32)

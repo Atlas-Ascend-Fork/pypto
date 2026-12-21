@@ -3449,6 +3449,49 @@ def test_gather_accepts_supported_index_widths(src_dtype, idx_dtype):
     assert _find_call(program.get_function("main"), "block.gather") is not None
 
 
+@pytest.mark.parametrize("src_dtype, idx_dtype", [(pl.DT_INT8, pl.DT_INT16), (pl.DT_FP16, pl.DT_INT32)])
+def test_gather_rejects_offset_in_index_form(src_dtype, idx_dtype):
+    """offset only applies to the compare form, so passing it in index form is rejected instead of ignored."""
+
+    @pl.jit(auto_mutex=False)
+    def main(_jit_entry: pl.DT_INT64):
+        src_type = pl.TileType(shape=[64, 128], dtype=src_dtype, target_memory=pl.MemorySpace.Vec)
+        idx_type = pl.TileType(shape=[64, 128], dtype=idx_dtype, target_memory=pl.MemorySpace.Vec)
+        src = pl.make_tile(src_type, addr=0x0000)
+        idx = pl.make_tile(idx_type, addr=0x4000)
+        out = pl.make_tile(src_type, addr=0x8000)
+        pl.gather(out, src, idx, offset=16)
+
+    with pytest.raises(InvalidVal, match="gather: 'offset' is only supported in the compare form"):
+        main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+
+
+def test_gather_cmp_accepts_offset():
+    """offset is kept as a compare-form kwarg; it is added to each collected index."""
+
+    @pl.jit(auto_mutex=False)
+    def main(_jit_entry: pl.DT_INT64):
+        src = pl.make_tile(
+            pl.TileType(shape=[1, 128], dtype=pl.DT_INT16, target_memory=pl.MemorySpace.Vec), addr=0x0000
+        )
+        k_value = pl.make_tile(
+            pl.TileType(shape=[1, 16], dtype=pl.DT_UINT16, target_memory=pl.MemorySpace.Vec), addr=0x0400
+        )
+        out = pl.make_tile(
+            pl.TileType(shape=[1, 128], dtype=pl.DT_UINT32, target_memory=pl.MemorySpace.Vec), addr=0x0800
+        )
+        cdst = pl.make_tile(
+            pl.TileType(shape=[1, 16], dtype=pl.DT_UINT32, target_memory=pl.MemorySpace.Vec), addr=0x0c00
+        )
+        tmp = pl.make_tile(
+            pl.TileType(shape=[1, 256], dtype=pl.DT_UINT32, target_memory=pl.MemorySpace.Vec), addr=0x1000
+        )
+        pl.gather(out, src, k_value, cdst, tmp, cmp_mode=0, offset=16)
+
+    program, _ = main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    assert _find_call(program.get_function("main"), "block.gather").kwargs["offset"] == 16
+
+
 @pytest.mark.parametrize("src_dtype", [pl.DT_FP4E2M1, pl.DT_FP4E1M2, pl.DT_INT4, pl.DT_UINT4, pl.DT_BOOL])
 def test_gather_rejects_unsupported_index_form_src_dtype(src_dtype):
     """TGATHER has no overload for sub-byte or bool data, so they are rejected up front."""
@@ -3523,6 +3566,55 @@ def test_gather_cmp_accepts_supported_dtypes(src_dtype, k_dtype, cmp_mode):
     """Compare-form sources pair with a same-dtype or uint16/uint32 k-value tile."""
     program, _ = _build_gather_cmp_form(src_dtype, k_dtype, pl.DT_UINT32, cmp_mode)
     assert _find_call(program.get_function("main"), "block.gather") is not None
+
+
+def _build_abs(dtype):
+    @pl.jit(auto_mutex=False)
+    def main(_jit_entry: pl.DT_INT64):
+        tile_type = pl.TileType(shape=[64, 64], dtype=dtype, target_memory=pl.MemorySpace.Vec)
+        src = pl.make_tile(tile_type, addr=0x0000)
+        out = pl.make_tile(tile_type, addr=0x4000)
+        pl.abs(out, src)
+
+    return main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+
+
+def _build_neg(dtype):
+    @pl.jit(auto_mutex=False)
+    def main(_jit_entry: pl.DT_INT64):
+        tile_type = pl.TileType(shape=[64, 64], dtype=dtype, target_memory=pl.MemorySpace.Vec)
+        src = pl.make_tile(tile_type, addr=0x0000)
+        out = pl.make_tile(tile_type, addr=0x4000)
+        pl.neg(out, src)
+
+    return main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+
+
+def test_abs_accepts_int64():
+    """TABS routes int64 through Int64Unary, so DT_INT64 tiles are accepted."""
+    program, _ = _build_abs(pl.DT_INT64)
+    assert _find_call(program.get_function("main"), "block.abs") is not None
+
+
+@pytest.mark.parametrize("dtype", [pl.DT_UINT8, pl.DT_UINT16, pl.DT_UINT32, pl.DT_UINT64, pl.DT_BF16])
+def test_abs_rejects_unsupported_dtype(dtype):
+    """TABS has no unsigned or bfloat16 overload."""
+    with pytest.raises(InvalidType, match="abs: unsupported dtype"):
+        _build_abs(dtype)
+
+
+@pytest.mark.parametrize("dtype", [pl.DT_INT64, pl.DT_UINT64])
+def test_neg_accepts_64bit_dtype(dtype):
+    """TNEG lowers to TMULS(-1), whose Int64Scalar path covers int64/uint64."""
+    program, _ = _build_neg(dtype)
+    assert _find_call(program.get_function("main"), "block.neg") is not None
+
+
+@pytest.mark.parametrize("dtype", [pl.DT_INT8, pl.DT_UINT8])
+def test_neg_rejects_unsupported_dtype(dtype):
+    """TMULS has no 8-bit scalar path."""
+    with pytest.raises(InvalidType, match="neg: unsupported dtype"):
+        _build_neg(dtype)
 
 
 @pytest.mark.parametrize("dtype", [pl.DT_INT64, pl.DT_UINT64])

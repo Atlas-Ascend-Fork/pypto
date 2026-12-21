@@ -898,7 +898,7 @@ def axpy(out: Tile, src: Tile, alpha: Union[int, float], /) -> None:
 
 @_api_decl
 def partadd(out: Tile, src0: Tile, src1: Tile) -> None:
-    """Partial addition: ``out = src0 + src1`` (only src1's valid region)."""
+    """Partial addition over the valid regions of two Tiles."""
 
 
 @_api_decl
@@ -1277,7 +1277,8 @@ def gather(
         tmp_or_cdst: Workspace Tile (index form) or cdst Tile (compare form)
         tmp: Workspace Tile, compare form only
         cmp_mode: Comparison mode (default 0)
-        offset: Index offset
+        offset: Compare form only — value added to each collected index.
+            Rejected in index form, where it has no effect
     """
 
 
