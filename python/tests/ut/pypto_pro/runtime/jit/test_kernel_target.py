@@ -15,6 +15,7 @@ from unittest.mock import MagicMock
 
 from pypto_pro._errors import InvalidArgument, InvalidType, InvalidVal, RuntimeFailure
 import pypto_pro.language as pl
+from pypto_pro.runtime import compile_config
 from pypto_pro.runtime.compile_config import PTO_DEBUG_ROOT, JitCompileConfig, KernelTarget, get_jit_compile_config
 from pypto_pro.runtime.platform import NpuArch, normalize_arch
 import pytest
@@ -650,3 +651,111 @@ def test_dump_schema_failure_discards_stale_variant(monkeypatch, tmp_path, failu
 
     lib.pro_unregister_dump_schema.assert_called_once_with(b"shared_kernel")
     assert "shared_kernel" not in dump._active_dump_schemas
+
+
+def test_l5101_llvm_args_drop_unsupported_stack_options():
+    """dav-l510 rejects -cce-aicore-stack-size, and the function-level size cannot exceed it."""
+    config = get_jit_compile_config()
+    l5101_args = config.build_llvm_args(NpuArch.DAV_5101)
+    assert "-cce-aicore-stack-size=0x8000" not in l5101_args
+    assert "-cce-aicore-function-stack-size=0x8000" not in l5101_args
+    # Dropping the stack pair must not drop the rest of the shared option set.
+    assert "-cce-aicore-addr-transform" in l5101_args
+    assert "--cce-auto-sync=off" in l5101_args
+    for arch in (NpuArch.DAV_9201, NpuArch.DAV_3510):
+        assert "-cce-aicore-stack-size=0x8000" in config.build_llvm_args(arch)
+
+
+def test_l5101_profile_does_not_force_include_kernel_operator_header():
+    """The lite profile has no AscendC include path, so force-including the header cannot work."""
+    config = get_jit_compile_config()
+    target = config.resolve_kernel_target(NpuArch.DAV_5101, has_cube=True, has_vector=True)
+    flags = config.build_bisheng_flags(
+        toolkit_home="/toolkit", arch=NpuArch.DAV_5101, target=target, enable_print_debug=False,
+    )
+    assert "kernel_operator.h" not in config.build_llvm_args(NpuArch.DAV_5101)
+    assert "-I/toolkit/include" not in flags
+    assert "-isystem" in flags
+
+
+def test_kirin9050_uses_cce_driver_flags_instead_of_asc():
+    """DAV_5101 drives the legacy CCE driver, dropping ASC's -xasc and --npu-arch switches."""
+    config = get_jit_compile_config()
+    assert config.kernel_targets[NpuArch.DAV_5101] == {
+        "cube_vec": KernelTarget("dav-l510", 1, 1, True),
+        "cube": KernelTarget("dav-l510", 1, 0, False),
+        "vec": KernelTarget("dav-l510", 0, 1, False),
+    }
+    assert config.memory_arch_flags[NpuArch.DAV_5101] == "-DREGISTER_BASE"
+    target = config.resolve_kernel_target(NpuArch.DAV_5101, has_cube=True, has_vector=True)
+    flags = config.build_bisheng_flags(
+        toolkit_home="/toolkit", arch=NpuArch.DAV_5101, target=target, enable_print_debug=False,
+    )
+    assert "-x" in flags
+    assert "cce" in flags
+    assert "--cce-aicore-arch=dav-l510" in flags
+    assert "-D__LITE_NPU" in flags
+    assert "-DREGISTER_BASE" in flags
+    assert "--cce-aicore-only" in flags
+    assert "--cce-long-call=true" in flags
+    assert "-fno-jump-tables" in flags
+    assert "-fPIC" in flags
+    assert "-shared" in flags
+    assert "-O3" in flags
+    assert "-std=c++17" in flags
+    # pto-isa headers warn under -Werror on the lite toolchain; -isystem keeps those
+    # diagnostics out of our -Werror verdict without disabling it for generated code.
+    assert flags[flags.index("-isystem") + 1] == "/toolkit/include"
+    assert "-I/toolkit/include" not in flags
+    assert "-xasc" not in flags
+    assert not any(flag.startswith("--npu-arch=") for flag in flags)
+    a5_target = config.resolve_kernel_target(NpuArch.DAV_3510, has_cube=True, has_vector=True)
+    a5_flags = config.build_bisheng_flags(
+        toolkit_home="/toolkit", arch=NpuArch.DAV_3510, target=a5_target, enable_print_debug=False,
+    )
+    assert "-xasc" in a5_flags
+    assert "--npu-arch=dav-3510" in a5_flags
+
+
+@pytest.mark.parametrize("arch, expected", [
+    (NpuArch.DAV_3510, "dav-3510"),
+    (NpuArch.DAV_9201, "dav-9201"),
+    (NpuArch.DAV_5101, "dav-l510"),
+])
+def test_kernel_variants_use_default_or_overridden_arch(arch, expected):
+    variants = get_jit_compile_config().kernel_targets[arch]
+    assert {target.npu_arch for target in variants.values()} == {expected}
+
+
+def test_unrelated_arch_property_keeps_default_compiler_name(monkeypatch):
+    monkeypatch.setattr(compile_config.pypto_impl, "GetNpuArchSpec", lambda arch: {"max_blocks": 8})
+    variants = compile_config._kernel_targets(NpuArch.DAV_9201, mixed_aiv=1)
+    assert variants["cube_vec"].npu_arch == "dav-9201"
+
+
+def test_kernel_targets_with_older_ascend_bindings(monkeypatch):
+    monkeypatch.delattr(compile_config.pypto_impl, "GetNpuArchSpec")
+    for arch, mixed_aiv in ((NpuArch.DAV_3510, 2), (NpuArch.DAV_9201, 1)):
+        variants = compile_config._kernel_targets(arch, mixed_aiv=mixed_aiv)
+        assert variants["cube_vec"] == KernelTarget(f"dav-{arch}", 1, mixed_aiv, True)
+
+
+def test_custom_compile_profile_preserves_runtime_includes(future_config):
+    arch = NpuArch.DAV_3003
+    config = replace(future_config, arch_compile_profile={arch: ("-O2",)})
+    flags = config.build_bisheng_flags(
+        toolkit_home="/toolkit", arch=arch, target=config.kernel_targets[arch]["cube_vec"], enable_print_debug=False,
+    )
+    assert "-I/toolkit/include" in flags
+    assert "-isystem" not in flags
+
+
+def test_system_include_preserves_distinct_runtime_path(monkeypatch):
+    monkeypatch.setenv("ASCEND_HOME_PATH", "/runtime")
+    config = get_jit_compile_config()
+    arch = NpuArch.DAV_5101
+    flags = config.build_bisheng_flags(
+        toolkit_home="/toolkit", arch=arch, target=config.kernel_targets[arch]["cube_vec"], enable_print_debug=False,
+    )
+    assert flags[flags.index("-isystem") + 1] == "/toolkit/include"
+    assert "-I/runtime/include" in flags

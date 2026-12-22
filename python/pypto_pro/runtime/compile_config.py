@@ -14,13 +14,14 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import os
 from typing import TYPE_CHECKING
 
-from pypto import _loader
+from pypto import _loader, pypto_impl
 
 from .._errors import InvalidArgument, InvalidVal, NotSupported, RuntimeFailure
+from .kirin import compile_config as kirin
 from .platform import NpuArch
 
 if TYPE_CHECKING:
@@ -83,6 +84,10 @@ class JitCompileConfig:
     runtime_include_dirs: tuple[str, ...]
     link_dirs: tuple[str, ...]
     link_libraries: tuple[str, ...]
+    # Optional replacements keep existing backend configurations compatible.
+    arch_compile_profile: Mapping[NpuArch, tuple[str, ...]] = field(default_factory=dict)
+    llvm_common_args_by_arch: Mapping[NpuArch, tuple[str, ...]] = field(default_factory=dict)
+    system_include_dirs_by_arch: Mapping[NpuArch, tuple[str, ...]] = field(default_factory=dict)
 
     @staticmethod
     def _format_values(values: tuple[str, ...], variables: Mapping[str, str]) -> list[str]:
@@ -108,7 +113,8 @@ class JitCompileConfig:
             "mem_arch": self._memory_arch_flag(arch),
             "npu_arch": target.npu_arch,
         }
-        common = self._format_values(self.common_flags, variables)
+        profile = self.arch_compile_profile.get(arch)
+        common = self._format_values(self.common_flags if profile is None else profile, variables)
         if arch == NpuArch.DAV_3510 and (target.aic_per_block, target.aiv_per_block) == (1, 2):
             common.append("-D__ENABLE_VEC_TAIL_TILING_COPY__")
         if enable_print_debug:
@@ -134,12 +140,21 @@ class JitCompileConfig:
             if sk_cap & EARLY_START_MASK:
                 common.append("-D__ASCENDC_SUPERKERNEL_EARLY_START_V3")
             common.extend(["-mllvm", "-cce-aicore-merge-function=false"])
-        flags = self._format_values(self.arch_flags, variables)
-        if target.fat_object:
-            flags.extend(self._format_values(self.fatobj_flags, variables))
-        result = [*flags, *common]
-        include_vars = {"ascend_home": ascend_home_path}
-        result.extend(f"-I{path}" for path in self._format_values(self.runtime_include_dirs, include_vars))
+        if profile is not None:
+            result = common
+        else:
+            flags = self._format_values(self.arch_flags, variables)
+            if target.fat_object:
+                flags.extend(self._format_values(self.fatobj_flags, variables))
+            result = [*flags, *common]
+        include_vars = {"ascend_home": ascend_home_path, "toolkit_home": toolkit_home}
+        system_dirs = self._format_values(self.system_include_dirs_by_arch.get(arch, ()), include_vars)
+        for path in system_dirs:
+            result.extend(("-isystem", path))
+        system_paths = {os.path.normpath(path) for path in system_dirs}
+        for path in self._format_values(self.runtime_include_dirs, include_vars):
+            if os.path.normpath(path) not in system_paths:
+                result.append(f"-I{path}")
         import pypto_pro
 
         pypto_include = os.path.join(os.path.dirname(pypto_pro.__file__), "include")
@@ -156,7 +171,8 @@ class JitCompileConfig:
         arch_args = self.llvm_arch_args.get(arch)
         if arch_args is None:
             raise InvalidVal(f"JIT compile config does not define llvm_arch_args for arch '{arch}'")
-        return [*self.llvm_common_args, *arch_args]
+        common_args = self.llvm_common_args_by_arch.get(arch, self.llvm_common_args)
+        return [*common_args, *arch_args]
 
     def runtime_link_args(self) -> list[str]:
         variables = {"ascend_home": _ascend_home_path()}
@@ -210,22 +226,38 @@ _COMMON_LLVM_ARCH_ARGS = (
 )
 
 
+_SHARED_LLVM_ARGS = (
+    "-mllvm",
+    "-cce-aicore-record-overflow=false",
+    "-mllvm",
+    "-cce-aicore-addr-transform",
+    "-mllvm",
+    "-cce-aicore-dcci-insert-for-scalar=false",
+    "--cce-auto-sync=off",
+)
+
+
+def _kernel_targets(arch: NpuArch, *, mixed_aiv: int) -> dict[str, KernelTarget]:
+    """Use the platform ISA name and the launch geometry of each kernel variant."""
+    spec = pypto_impl.GetNpuArchSpec(arch) if hasattr(pypto_impl, "GetNpuArchSpec") else {}
+    device_arch = spec.get("device_arch", f"dav-{arch}")
+    return {
+        "cube_vec": KernelTarget(device_arch, aic_per_block=1, aiv_per_block=mixed_aiv, fat_object=True),
+        "cube": KernelTarget(device_arch, aic_per_block=1, aiv_per_block=0, fat_object=False),
+        "vec": KernelTarget(device_arch, aic_per_block=0, aiv_per_block=1, fat_object=False),
+    }
+
+
 _DEFAULT_CCE_JIT_COMPILE_CONFIG = JitCompileConfig(
     backend=CCE_BACKEND,
     kernel_targets={
-        NpuArch.DAV_3510: {
-            "cube_vec": KernelTarget("dav-3510", aic_per_block=1, aiv_per_block=2, fat_object=True),
-            "cube": KernelTarget("dav-3510", aic_per_block=1, aiv_per_block=0, fat_object=False),
-            "vec": KernelTarget("dav-3510", aic_per_block=0, aiv_per_block=1, fat_object=False),
-        },
-        NpuArch.DAV_9201: {
-            "cube_vec": KernelTarget("dav-9201", aic_per_block=1, aiv_per_block=1, fat_object=True),
-            "cube": KernelTarget("dav-9201", aic_per_block=1, aiv_per_block=0, fat_object=False),
-            "vec": KernelTarget("dav-9201", aic_per_block=0, aiv_per_block=1, fat_object=False),
-        },
+        NpuArch.DAV_3510: _kernel_targets(NpuArch.DAV_3510, mixed_aiv=2),
+        NpuArch.DAV_9201: _kernel_targets(NpuArch.DAV_9201, mixed_aiv=1),
+        **{arch: _kernel_targets(arch, mixed_aiv=kirin.MIXED_AIV) for arch in kirin.TARGETS},
     },
     memory_arch_flags={
         NpuArch.DAV_3510: "-DREGISTER_BASE",
+        **{arch: kirin.MEMORY_ARCH_FLAG for arch in kirin.TARGETS},
         NpuArch.DAV_9201: "-DREGISTER_BASE",
     },
     arch_flags=("--npu-arch={npu_arch}",),
@@ -243,6 +275,8 @@ _DEFAULT_CCE_JIT_COMPILE_CONFIG = JitCompileConfig(
         "-I{toolkit_home}/include",
         "-I{toolkit_home}/asc/include/adv_api",
     ),
+    system_include_dirs_by_arch=kirin.SYSTEM_INCLUDE_DIRS,
+    arch_compile_profile={arch: kirin.COMPILE_FLAGS for arch in kirin.TARGETS},
     print_debug_flags=(
         f"-I{PTO_DEBUG_ROOT}",
         f"-I{PTO_DEBUG_ROOT}/include",
@@ -252,17 +286,13 @@ _DEFAULT_CCE_JIT_COMPILE_CONFIG = JitCompileConfig(
         "-cce-aicore-stack-size=0x8000",
         "-mllvm",
         "-cce-aicore-function-stack-size=0x8000",
-        "-mllvm",
-        "-cce-aicore-record-overflow=false",
-        "-mllvm",
-        "-cce-aicore-addr-transform",
-        "-mllvm",
-        "-cce-aicore-dcci-insert-for-scalar=false",
-        "--cce-auto-sync=off",
+        *_SHARED_LLVM_ARGS,
     ),
+    llvm_common_args_by_arch={arch: _SHARED_LLVM_ARGS for arch in kirin.TARGETS},
     llvm_arch_args={
         NpuArch.DAV_3510: _COMMON_LLVM_ARCH_ARGS,
         NpuArch.DAV_9201: _COMMON_LLVM_ARCH_ARGS,
+        **{arch: kirin.LLVM_ARCH_ARGS for arch in kirin.TARGETS},
     },
     runtime_include_dirs=(
         "{ascend_home}/include",
