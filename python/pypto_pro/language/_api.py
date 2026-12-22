@@ -442,9 +442,10 @@ def img2col(
     """Expand one L1 feature-map window into the L0A matrix.
 
     Args:
-        dst_tile: Destination Tile in ``Left`` (L0A) memory, dtype matching src (fp16/bf16)
+        dst_tile: Destination Tile in ``Left`` (L0A) memory, dtype matching src (fp16/bf16/fp32).
         src_tile: Source conv-layout TileType in ``Mat`` (L1) memory — ``pl.NC1HWC0``
             shape ``[1, C1, H, W, C0]`` or ``pl.NDC1HWC0`` shape ``[1, 1, C1, H, W, C0]``.
+            ``C0`` is 8 for fp32 and 16 for fp16 or bf16 on DAV_3510.
             Its runtime valid shape is the window geometry: the padding boundary and
             the C1 block pitch follow the valid H, W and C1, so the tile must have been
             loaded (``pl.load``) with the same valid shape.

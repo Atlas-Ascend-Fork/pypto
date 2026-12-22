@@ -25,27 +25,27 @@ from pypto.pypto_impl import ir
 C0 = 16
 
 
-def _fmap2d_type():
-    # NC1HWC0 [N, C1, H, W, C0] for cin=16: C1=1
-    return pl.TileType(shape=[1, 1, 8, 8, C0], dtype=pl.DT_FP16, target_memory=pl.MemorySpace.Mat,
+def _fmap2d_type(dtype=pl.DT_FP16, c0=C0):
+    # NC1HWC0 [N, C1, H, W, C0]
+    return pl.TileType(shape=[1, 1, 8, 8, c0], dtype=dtype, target_memory=pl.MemorySpace.Mat,
                        layout=pl.Layout.NC1HWC0)
 
 
-def _fmap3d_type():
+def _fmap3d_type(dtype=pl.DT_FP16, c0=C0):
     # NDC1HWC0 [N, D, C1, H, W, C0]
-    return pl.TileType(shape=[1, 2, 1, 8, 8, C0], dtype=pl.DT_FP16, target_memory=pl.MemorySpace.Mat,
+    return pl.TileType(shape=[1, 2, 1, 8, 8, c0], dtype=dtype, target_memory=pl.MemorySpace.Mat,
                        layout=pl.Layout.NDC1HWC0)
 
 
-def _wgt2d_type():
-    # FRACTAL_Z [C1*KH*KW, Cout/16, 16, C0] for cin=16, 3x3 kernel, cout=16
-    return pl.TileType(shape=[9, 1, 16, C0], dtype=pl.DT_FP16, target_memory=pl.MemorySpace.Mat,
+def _wgt2d_type(dtype=pl.DT_FP16, c0=C0):
+    # FRACTAL_Z [C1*KH*KW, Cout/16, 16, C0] for 3x3 kernel, cout=16
+    return pl.TileType(shape=[9, 1, 16, c0], dtype=dtype, target_memory=pl.MemorySpace.Mat,
                        layout=pl.Layout.FRACTAL_Z)
 
 
-def _wgt3d_type():
-    # FRACTAL_Z_3D [C1*KD*KH*KW, Cout/16, 16, C0] for cin=16, 2x3x3 kernel, cout=16
-    return pl.TileType(shape=[18, 1, 16, C0], dtype=pl.DT_FP16, target_memory=pl.MemorySpace.Mat,
+def _wgt3d_type(dtype=pl.DT_FP16, c0=C0):
+    # FRACTAL_Z_3D [C1*KD*KH*KW, Cout/16, 16, C0] for 2x3x3 kernel, cout=16
+    return pl.TileType(shape=[18, 1, 16, c0], dtype=dtype, target_memory=pl.MemorySpace.Mat,
                        layout=pl.Layout.FRACTAL_Z_3D)
 
 
@@ -156,6 +156,54 @@ def test_load_conv_rejects_order():
         _parse(kernel)
 
 
+@pytest.mark.parametrize(
+    "dtype,c0",
+    [(pl.DT_FP16, 16), (pl.DT_BF16, 16), (pl.DT_FP32, 8)],
+    ids=["fp16", "bf16", "fp32"],
+)
+def test_load_conv_accepts_supported_dtypes(dtype, c0):
+    @pl.jit()
+    def kernel(
+        x2: pl.Tensor[[1, c0, 8, 8], dtype],
+        w2: pl.Tensor[[16, c0, 3, 3], dtype],
+        x3: pl.Tensor[[1, c0, 2, 8, 8], dtype],
+        w3: pl.Tensor[[16, c0, 2, 3, 3], dtype],
+    ):
+        with pl.section_cube():
+            t_x2 = pl.make_tile(_fmap2d_type(dtype, c0), addr=0x0)
+            t_w2 = pl.make_tile(_wgt2d_type(dtype, c0), addr=0x1000)
+            t_x3 = pl.make_tile(_fmap3d_type(dtype, c0), addr=0x2000)
+            t_w3 = pl.make_tile(_wgt3d_type(dtype, c0), addr=0x4000)
+            pl.load(t_x2, x2, [0, 0, 0, 0])
+            pl.load(t_w2, w2, [0, 0, 0, 0])
+            pl.load(t_x3, x3, [0, 0, 0, 0, 0])
+            pl.load(t_w3, w3, [0, 0, 0, 0, 0])
+
+    calls = [
+        stmt.value for stmt in _parse(kernel).get_function("kernel").body.stmts
+        if isinstance(stmt, ir.AssignStmt) and isinstance(stmt.value, ir.Call)
+        and stmt.value.name == "block.load"
+    ]
+    assert len(calls) == 4
+    assert all(call.args[0].type.dtype == call.args[1].type.dtype == dtype for call in calls)
+
+
+@pytest.mark.parametrize(
+    "dtype,c0",
+    [(pl.DT_INT8, 32), (pl.DT_INT32, 8)],
+    ids=["int8", "int32"],
+)
+def test_load_conv_rejects_unsupported_dtype(dtype, c0):
+    @pl.jit()
+    def kernel(x: pl.Tensor[[1, c0, 8, 8], dtype]):
+        with pl.section_cube():
+            tile = pl.make_tile(_fmap2d_type(dtype, c0), addr=0x0)
+            pl.load(tile, x, [0, 0, 0, 0])
+
+    with pytest.raises(InvalidType, match=r"src tensor.*unsupported dtype"):
+        _parse(kernel)
+
+
 # ---------------------------------------------------------------------------
 # pl.load_extent: load with an explicit per-axis transfer size
 # ---------------------------------------------------------------------------
@@ -214,4 +262,15 @@ def test_load_extent_rejects_plain_tile():
         pl.load_extent(tile, x, [64, 0], extent=[6, 128])
 
     with pytest.raises(NotSupported, match="only a conv-layout destination"):
+        _parse(kernel)
+
+
+def test_load_extent_conv_rejects_fp32():
+    @pl.jit()
+    def kernel(x: pl.Tensor[[1, 8, 8, 8], pl.DT_FP32]):
+        with pl.section_cube():
+            tile = pl.make_tile(_fmap2d_type(pl.DT_FP32, 8), addr=0x0)
+            pl.load_extent(tile, x, [0, 0, 0, 0], extent=[1, 8, 8, 8])
+
+    with pytest.raises(InvalidType, match=r"load_extent: src tensor.*unsupported dtype"):
         _parse(kernel)

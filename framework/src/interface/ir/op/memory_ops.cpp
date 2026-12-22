@@ -213,6 +213,32 @@ REGISTER_OP("block.move_many")
         return GetNoneType();
     });
 
+namespace {
+bool IsSupportedImg2ColDtype(const DataType& dtype)
+{
+    return dtype == DataType::FP16 || dtype == DataType::BF16 || dtype == DataType::FP32;
+}
+
+void CheckImg2ColTileTypes(const TileTypePtr& dst, const TileTypePtr& src)
+{
+    PRO_IR_CHECK(ExternalError::INVALID_TYPE, IsSupportedImg2ColDtype(src->dtype_))
+        << "block.img2col: unsupported dtype " << src->dtype_.ToString() << ", expected fp16, bf16, or fp32";
+    PRO_IR_CHECK(ExternalError::INVALID_TYPE, dst->dtype_ == src->dtype_)
+        << "block.img2col: source and destination dtypes must match";
+    constexpr size_t kBlockBytes = 32;
+    constexpr size_t kBitsPerByte = 8;
+    const auto bytes = (src->dtype_.GetBit() + kBitsPerByte - 1) / kBitsPerByte;
+    const auto expectedC0 = static_cast<int64_t>(kBlockBytes / bytes);
+    PRO_IR_CHECK(ExternalError::INVALID_SHAPE, !src->shape_.empty())
+        << "block.img2col: source tile shape must not be empty";
+    const auto c0 = As<ConstInt>(src->shape_.back());
+    PRO_IR_CHECK(ExternalError::INVALID_SHAPE, c0 != nullptr) << "block.img2col: source C0 must be a constant integer";
+    PRO_IR_CHECK(ExternalError::INVALID_SHAPE, c0->value_ == expectedC0)
+        << "block.img2col: source C0 must be " << expectedC0 << " for " << src->dtype_.ToString();
+}
+} // namespace
+
+// block.img2col: (dst, src, pos_m, pos_k, pad_top, pad_bottom, pad_left, pad_right) + geometry attrs -> NoneType
 REGISTER_OP("block.img2col")
     .set_op_category("BlockOp")
     .set_description("Block explicit-output img2col: expand one NC1HWC0/NDC1HWC0 feature-map window into an FM matrix.")
@@ -240,10 +266,11 @@ REGISTER_OP("block.img2col")
             << "The operator block.img2col requires 8 arguments "
                "(dst, src, pos_m, pos_k, pad_top, pad_bottom, pad_left, pad_right), but got "
             << args.size();
-        PRO_IR_CHECK(ExternalError::INVALID_TYPE, As<TileType>(args[0]->GetType()))
-            << "block.img2col: first argument (dst) must be TileType";
-        PRO_IR_CHECK(ExternalError::INVALID_TYPE, As<TileType>(args[1]->GetType()))
-            << "block.img2col: second argument (src) must be TileType";
+        const auto dst = As<TileType>(args[0]->GetType());
+        const auto src = As<TileType>(args[1]->GetType());
+        PRO_IR_CHECK(ExternalError::INVALID_TYPE, dst) << "block.img2col: first argument (dst) must be TileType";
+        PRO_IR_CHECK(ExternalError::INVALID_TYPE, src) << "block.img2col: second argument (src) must be TileType";
+        CheckImg2ColTileTypes(dst, src);
         return GetNoneType();
     });
 

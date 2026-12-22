@@ -82,6 +82,7 @@ from .tile_ops import (
     _DEFAULT_LAYOUTS_3510,
     _MX_SCALE_FRACTAL,
     _PAD_VALUES,
+    _conv_c0_elems,
     _frontend_dtype_name,
     _is_conv_layout,
     _operand_layout,
@@ -344,8 +345,10 @@ _CONV_LOAD_TENSOR_RANKS: dict = {
     Layout.FRACTAL_Z_3D: 5,  # tensor [N, C, D, H, W] -> tile [C1DHW, N/16, 16, C0]
 }
 
-_CONV_LOAD_DTYPES: tuple[DataType, ...] = (DataType.FP16, DataType.BF16)
-_CONV_STORE_OUT_DTYPES: tuple[DataType, ...] = (DataType.FP16, DataType.BF16)
+_CONV_LOAD_DTYPES: tuple[DataType, ...] = (DataType.FP16, DataType.BF16, DataType.FP32)
+_CONV_LOAD_EXTENT_DTYPES: tuple[DataType, ...] = (DataType.FP16, DataType.BF16)
+_CONV_STORE_OUT_DTYPES: tuple[DataType, ...] = (DataType.FP16, DataType.BF16, DataType.FP32)
+_CONV_STORE_SRC_DTYPES: tuple[DataType, ...] = (DataType.FP32,)
 
 
 def _ir_load_conv(
@@ -421,8 +424,8 @@ def _ir_load_extent(
         )
     if src_tensor.type.dtype != dst_tile.type.dtype:
         raise InvalidType(f"{op_name}: dtype mismatch between src tensor and dst tile", span=actual_span)
-    require_dtype_in(src_tensor.type.dtype, _CONV_LOAD_DTYPES, subject=f"{op_name}: src tensor")
-    require_dtype_in(dst_tile.type.dtype, _CONV_LOAD_DTYPES, subject=f"{op_name}: dst tile")
+    require_dtype_in(src_tensor.type.dtype, _CONV_LOAD_EXTENT_DTYPES, subject=f"{op_name}: src tensor")
+    require_dtype_in(dst_tile.type.dtype, _CONV_LOAD_EXTENT_DTYPES, subject=f"{op_name}: dst tile")
     return _ir_core.create_op_call(
         "block.load_extent", [dst_tile, src_tensor, offsets_tuple, extent_tuple], {}, actual_span
     )
@@ -602,12 +605,7 @@ def _ir_store_conv(
     dst_dtype = dst_tensor.type.dtype
     require_dtype_in(dst_dtype, _CONV_STORE_OUT_DTYPES, subject=f"{op_name}: dst tensor")
     src_dtype = src_tile.type.dtype
-    if src_dtype is not None and src_dtype not in (DataType.FP32, ):
-        raise InvalidType(
-            f"{op_name}: the Acc tile dtype must be FP32 for the fixpipe "
-            f"({_dst_declared.name} tensor), got {src_dtype}",
-            span=span,
-        )
+    require_dtype_in(src_dtype, _CONV_STORE_SRC_DTYPES, subject=f"{op_name}: src Acc tile")
     src_fractal = _hw_attr(getattr(src_tile.type, "hardware_info", None), "fractal")
     if src_fractal not in (None, _ACC_FRACTAL):
         raise InvalidFormat(
@@ -1704,8 +1702,7 @@ def _ir_move_many(
     return calls[-1]
 
 
-_IMG2COL_DTYPES: tuple[DataType, ...] = (DataType.FP16, DataType.BF16)
-_IMG2COL_BLOCK_BYTES = 32
+_IMG2COL_DTYPES: tuple[DataType, ...] = (DataType.FP16, DataType.BF16, DataType.FP32)
 _IMG2COL_M_ALIGN = 16
 _IMG2COL_MAX_FILTER = 0xFF
 _IMG2COL_MAX_STRIDE_DILATION = 63
@@ -1884,7 +1881,7 @@ def _ir_img2col(
             f"img2col: src must hold exactly one feature-map window per call (D=1 for NDC1HWC0), "
             f"got D={d}; the D loop is caller-side — declare one tile per d-slice"
         )
-    expected_c0 = _IMG2COL_BLOCK_BYTES // (src_dt.get_bit() // 8)
+    expected_c0 = _conv_c0_elems(src_dt)
     if c0 != expected_c0:
         raise InvalidShape(
             f"img2col: src C0 ({c0}) must equal 32B / element size = {expected_c0} for dtype {src_dt}"

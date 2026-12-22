@@ -62,7 +62,12 @@ std::vector<ir::ExprPtr> MakeTileOperands(const ir::TypePtr& type)
 
 class TestableCCECodegen : public codegen::CCECodegen {
 public:
-    using codegen::CCECodegen::CCECodegen;
+    explicit TestableCCECodegen(ir::SectionKind target, npu::tile_fwk::NPUArch arch = npu::tile_fwk::NPUArch::DAV_3510,
+                                bool debugLineInfo = false)
+        : codegen::CCECodegen(target, debugLineInfo)
+    {
+        arch_ = arch;
+    }
     std::string GetEmittedCode() { return emitter_.GetCode(); }
     void SetCurrentTargetVar(const std::string& var) { currentTargetVar_ = var; }
 };

@@ -1369,6 +1369,8 @@ static std::string MakeBlockOutImg2ColCodegenCCE(const ir::CallPtr& op, codegen:
                "got D="
             << src_dims[1];
     }
+    PRO_CODEGEN_CHECK(ExternalError::NOT_IMPLEMENTED_ERROR, codegen.GetArch() == npu::tile_fwk::NPUArch::DAV_3510)
+        << "block.img2col: only supported on DAV_3510";
 
     const int64_t kernel_h = op->GetKwarg<int>("kernel_h");
     const int64_t kernel_w = op->GetKwarg<int>("kernel_w");

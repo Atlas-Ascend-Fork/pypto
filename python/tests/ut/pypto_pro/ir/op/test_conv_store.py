@@ -16,7 +16,7 @@ TStoreAccNCDHW path: the source must be a rank-2 Acc (L0C) tile, and order /
 scale / relu_pre_mode / phase / atomic / l2_cache_mode are all rejected.
 """
 
-from pypto_pro._errors import InvalidShape, NotSupported
+from pypto_pro._errors import InvalidShape, InvalidType, NotSupported
 import pypto_pro.language as pl
 import pytest
 from test_common import capture_codegen_targets
@@ -164,6 +164,66 @@ def test_store_conv_rejects_atomic():
             pl.store(out, acc, [0, 0, 0, 0], atomic=AtomicType.AtomicAdd)
 
     with pytest.raises(NotSupported, match="atomic is not supported"):
+        _parse(kernel)
+
+
+@pytest.mark.parametrize(
+    "src_dtype,dst_dtype",
+    [(pl.DT_FP32, pl.DT_FP16), (pl.DT_FP32, pl.DT_BF16), (pl.DT_FP32, pl.DT_FP32)],
+    ids=["fp32-to-fp16", "fp32-to-bf16", "fp32-to-fp32"],
+)
+def test_store_conv2d_nchw_accepts_supported_dtypes(src_dtype, dst_dtype):
+    @pl.jit()
+    def kernel(out: pl.Tensor[[1, 16, 8, 8], dst_dtype, pl.NCHW]):
+        with pl.section_cube():
+            acc = pl.make_tile(_acc_type(src_dtype), addr=0x0)
+            pl.store(out, acc, [0, 0, 0, 0])
+
+    calls = [
+        stmt.value for stmt in _parse(kernel).get_function("kernel").body.stmts
+        if isinstance(stmt, ir.AssignStmt) and isinstance(stmt.value, ir.Call)
+        and stmt.value.name == "block.store"
+    ]
+    assert len(calls) == 1
+    assert calls[0].args[0].type.dtype == dst_dtype
+    assert calls[0].args[1].type.dtype == src_dtype
+
+
+def test_store_conv3d_ncdhw_accepts_fp32():
+    @pl.jit()
+    def kernel(out: pl.Tensor[[1, 16, 4, 8, 8], pl.DT_FP32, pl.NCDHW]):
+        with pl.section_cube():
+            acc = pl.make_tile(_acc_type(pl.DT_FP32), addr=0x0)
+            pl.store(out, acc, [0, 0, 0, 0, 0])
+
+    calls = [
+        stmt.value for stmt in _parse(kernel).get_function("kernel").body.stmts
+        if isinstance(stmt, ir.AssignStmt) and isinstance(stmt.value, ir.Call)
+        and stmt.value.name == "block.store"
+    ]
+    assert len(calls) == 1
+    assert calls[0].args[0].type.dtype == pl.DT_FP32
+    assert calls[0].args[1].type.dtype == pl.DT_FP32
+
+
+@pytest.mark.parametrize(
+    "src_dtype,dst_dtype,message",
+    [
+        (pl.DT_FP32, pl.DT_INT8, r"dst tensor.*unsupported dtype"),
+        (pl.DT_FP32, pl.DT_INT32, r"dst tensor.*unsupported dtype"),
+        (pl.DT_FP16, pl.DT_FP16, r"src Acc tile.*unsupported dtype"),
+        (pl.DT_INT32, pl.DT_FP16, r"src Acc tile.*unsupported dtype"),
+    ],
+    ids=["bad-dst-int8", "bad-dst-int32", "bad-acc-fp16", "bad-acc-int32"],
+)
+def test_store_conv_rejects_bad_dtypes(src_dtype, dst_dtype, message):
+    @pl.jit()
+    def kernel(out: pl.Tensor[[1, 16, 8, 8], dst_dtype, pl.NCHW]):
+        with pl.section_cube():
+            acc = pl.make_tile(_acc_type(src_dtype), addr=0x0)
+            pl.store(out, acc, [0, 0, 0, 0])
+
+    with pytest.raises(InvalidType, match=message):
         _parse(kernel)
 
 
