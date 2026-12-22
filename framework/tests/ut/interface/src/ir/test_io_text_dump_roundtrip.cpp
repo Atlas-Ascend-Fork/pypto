@@ -250,6 +250,56 @@ TEST_F(IoTextDumpRoundTripTest, ConvTileTypePreservesConvLayout)
     EXPECT_EQ(TextDumpType(plain_loaded), plain_text);
 }
 
+TEST_F(IoTextDumpRoundTripTest, TileTypePreservesStrides)
+{
+    auto dim = [](int64_t v) { return std::make_shared<ConstInt>(v, DataType::INT64, Sp()); };
+    HardwareInfo hw;
+    hw.convLayout = static_cast<int>(Layout::NC1HWC0);
+    hw.strideH = 2;
+    hw.strideW = 3;
+    auto conv = std::make_shared<TileType>(std::vector<ExprPtr>{dim(1), dim(1), dim(8), dim(8), dim(16)},
+                                           DataType::FP16, std::nullopt, std::nullopt, hw);
+    std::string error;
+    const auto text = TextDumpType(conv);
+    EXPECT_NE(text.find("hw_info<row_major, none_box, 512, null, normal, NC1HWC0, 2, 3>"), std::string::npos) << text;
+    auto loaded = TextLoadType(text, error);
+    ASSERT_TRUE(error.empty()) << error;
+    EXPECT_EQ(TextDumpType(loaded), text);
+    auto tile = std::dynamic_pointer_cast<const TileType>(loaded);
+    ASSERT_NE(tile, nullptr);
+    EXPECT_EQ(tile->hardwareInfo_->strideH, 2);
+    EXPECT_EQ(tile->hardwareInfo_->strideW, 3);
+
+    // A non-conv tile omits the layout field, so its strides directly follow compact.
+    hw.convLayout = -1;
+    auto plain = std::make_shared<TileType>(std::vector<ExprPtr>{dim(4), dim(8)}, DataType::FP32, std::nullopt,
+                                            std::nullopt, hw);
+    const auto plain_text = TextDumpType(plain);
+    EXPECT_NE(plain_text.find("hw_info<row_major, none_box, 512, null, normal, 2, 3>"), std::string::npos)
+        << plain_text;
+    auto plain_loaded = TextLoadType(plain_text, error);
+    ASSERT_TRUE(error.empty()) << error;
+    EXPECT_EQ(TextDumpType(plain_loaded), plain_text);
+    auto plain_tile = std::dynamic_pointer_cast<const TileType>(plain_loaded);
+    ASSERT_NE(plain_tile, nullptr);
+    EXPECT_EQ(plain_tile->hardwareInfo_->strideH, 2);
+    EXPECT_EQ(plain_tile->hardwareInfo_->strideW, 3);
+    EXPECT_EQ(plain_tile->hardwareInfo_->convLayout, -1);
+}
+
+TEST_F(IoTextDumpRoundTripTest, RejectsStridesOutOfRange)
+{
+    for (const auto* strides : {", 0, 1", ", 256, 1", ", 1, 257"}) {
+        std::string error;
+        auto loaded = TextLoadType("tile<4 x 8, float, tile_view<>, "
+                                   "hw_info<row_major, none_box, 512, null, normal" +
+                                       std::string(strides) + ">>",
+                                   error);
+        EXPECT_EQ(loaded, nullptr) << strides;
+        EXPECT_FALSE(error.empty()) << strides << ": " << error;
+    }
+}
+
 TEST_F(IoTextDumpRoundTripTest, ConvTileTypePreservesValidShape)
 {
     // A conv tile with a declared valid_shape round-trips the N-dim tile_view (each dim a

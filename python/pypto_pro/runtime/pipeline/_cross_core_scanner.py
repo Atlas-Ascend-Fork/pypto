@@ -473,11 +473,12 @@ _BLOCK_OP_TILE_ROLES: dict[str, list] = {
     "init_output": ["W", None, None, None],  # (tensor, *, offset, size, value)
     "load": ["W", "R", None, None, None],  # (dst_tile, src_tensor, offsets, *, order, l2_cache_mode)
     "load_tile": ["W", "R", None, None, None],  # (dst_tile, src_tensor, tile_offsets, *, order, l2_cache_mode)
+    "load_extent": ["W", "R", None, None],  # (dst_tile, src_tensor, offsets, extent)
     # (dst_tensor, src_tile, offsets, *, relu_pre_mode, scale, order, atomic, phase, l2_cache_mode)
     "store": ["W", "R", None, None, "R", None, None, None, None],
     "store_tile": ["W", "R", None, None, "R", None, None, None, None],
-    # (dst_tile, src_tile, offset, *, acc_to_vec_mode, relu_pre_mode, scale, phase)
-    "move": ["W", "R", None, None, None, "R", None],
+    # (dst_tile, src_tile, offset, *, acc_to_vec_mode, relu_pre_mode, scale, phase, transpose)
+    "move": ["W", "R", None, None, None, "R", None, None],
     # (dst_tile, src_tile, /, *, config, pos_m, pos_k) — L1 fmap window -> L0A matrix
     "img2col": ["W", "R", None, None, None],
     # (dst_tile, src_tile, offset, *, relu_pre_mode, scale, phase)

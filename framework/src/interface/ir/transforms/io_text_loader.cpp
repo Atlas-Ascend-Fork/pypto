@@ -726,7 +726,9 @@ IRTextParserOptionalHardwareInfoPtr IRTextParser::ParseTileTypeHardwareInfo()
         CompactMode compact = GetCompactModeDict().Find(compactStr->data, CompactMode::null);
         // Optional 6th field: conv data layout (dumped only for conv tiles; absent in older text).
         int convLayout = -1;
-        if (CheckToken(IRTextLexerTokenKind::PunComma)) {
+        int64_t strideH = 1;
+        int64_t strideW = 1;
+        if (CheckToken(IRTextLexerTokenKind::PunComma) && PeekAt(1).kind != IRTextLexerTokenKind::TokInt) {
             MUST_MATCH(ParseToken(IRTextLexerTokenKind::PunComma));
             MUST_VALID(convLayoutStr, ParseIdent());
             // The field's domain is exactly the conv layouts: an unknown name must not fall
@@ -747,7 +749,19 @@ IRTextParserOptionalHardwareInfoPtr IRTextParser::ParseTileTypeHardwareInfo()
                     return Error("not a conv layout: " + convLayoutStr->data);
             }
         }
-        hwInfo = HardwareInfo(blayout, slayout, fractal, pad, compact, convLayout);
+        if (CheckToken(IRTextLexerTokenKind::PunComma)) {
+            MUST_MATCH(ParseToken(IRTextLexerTokenKind::PunComma));
+            strideH = Peek().intVal;
+            MUST_MATCH(ParseToken(IRTextLexerTokenKind::TokInt));
+            MUST_MATCH(ParseToken(IRTextLexerTokenKind::PunComma));
+            strideW = Peek().intVal;
+            MUST_MATCH(ParseToken(IRTextLexerTokenKind::TokInt));
+            if (strideH < 1 || strideH > 255 || strideW < 1 || strideW > 255) {
+                return Error("HardwareInfo stride_h and stride_w must be in [1, 255]");
+            }
+        }
+        hwInfo = HardwareInfo(blayout, slayout, fractal, pad, compact, convLayout, static_cast<uint32_t>(strideH),
+                              static_cast<uint32_t>(strideW));
     }
     MUST_MATCH(ParseToken(IRTextLexerTokenKind::PunGt));
     return std::make_shared<IRTextParserOptionalHardwareInfoPtr::element_type>(hwInfo);

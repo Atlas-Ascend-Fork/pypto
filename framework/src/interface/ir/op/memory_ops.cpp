@@ -75,6 +75,33 @@ REGISTER_OP("block.load")
         return GetNoneType();
     });
 
+// block.load_extent: (out, tensor, offsets, extent) -> NoneType
+REGISTER_OP("block.load_extent")
+    .set_op_category("BlockOp")
+    .set_description("Block load with an explicit per-axis transfer extent: copy a window of a global tensor "
+                     "into a pre-allocated tile.")
+    .add_argument("out", "Pre-allocated destination tile (TileType)")
+    .add_argument("tensor", "Source tensor (TensorType)")
+    .add_argument("offsets", "Offset tuple per dimension (MakeTuple)")
+    .add_argument("extent", "Transfer extent tuple per dimension (MakeTuple)")
+    .f_deduce_type([]([[maybe_unused]] const std::vector<ExprPtr>& args,
+                      [[maybe_unused]] const std::vector<std::pair<std::string, std::any>>& kwargs) {
+        PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, args.size() == 4)
+            << "block.load_extent requires 4 arguments, got " << args.size();
+        auto outType = As<TileType>(args[0]->GetType());
+        PRO_IR_CHECK(ExternalError::INVALID_TYPE, outType) << "block.load_extent: arg 0 must be TileType";
+        PRO_IR_CHECK(ExternalError::NOT_IMPLEMENTED_ERROR,
+                     outType->hardwareInfo_.has_value() && outType->hardwareInfo_->convLayout >= 0)
+            << "block.load_extent: the destination must be a conv-layout Tile; use block.load for other Tiles";
+        PRO_IR_CHECK(ExternalError::INVALID_TYPE, As<TensorType>(args[1]->GetType()))
+            << "block.load_extent: arg 1 must be TensorType";
+        PRO_IR_CHECK(ExternalError::INVALID_TYPE, As<MakeTuple>(args[2]))
+            << "block.load_extent: arg 2 must be MakeTuple (offsets)";
+        PRO_IR_CHECK(ExternalError::INVALID_TYPE, As<MakeTuple>(args[3]))
+            << "block.load_extent: arg 3 must be MakeTuple (extent)";
+        return GetNoneType();
+    });
+
 // block.store: (output_tensor, tile, offsets, [scale]) -> TensorType
 REGISTER_OP("block.store")
     .set_op_category("BlockOp")
@@ -118,6 +145,7 @@ REGISTER_OP("block.move")
     .set_attr<int>("acc_to_vec_mode")
     .set_attr<int>("relu_pre_mode")
     .set_attr<int>("phase")
+    .set_attr<bool>("transpose")
     .f_deduce_type([]([[maybe_unused]] const std::vector<ExprPtr>& args,
                       [[maybe_unused]] const std::vector<std::pair<std::string, std::any>>& kwargs) {
         PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, args.size() >= 2 && args.size() <= 4)

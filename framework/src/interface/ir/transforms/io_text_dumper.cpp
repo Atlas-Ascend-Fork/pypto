@@ -168,6 +168,10 @@ void IRTextDumper::VisitType_(const TileTypePtr& op)
             // Optional 6th field, dumped only for conv tiles so existing text stays unchanged.
             stream_ << IR_PUN_COMMA << " " << GetLayoutDict().Find(static_cast<Layout>(hw.convLayout));
         }
+        if (hw.strideH != 1 || hw.strideW != 1) {
+            stream_ << IR_PUN_COMMA << " " << static_cast<int>(hw.strideH) << IR_PUN_COMMA << " "
+                    << static_cast<int>(hw.strideW);
+        }
     }
     stream_ << IR_PUN_GT;
     stream_ << IR_PUN_GT;

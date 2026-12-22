@@ -50,7 +50,7 @@ group_kind              ::= '0' | '1' | '2' | '3'; // ThreadBlock, ThreadBlockTi
 shape                   ::= expr { 'x' expr };
 tensor_view             ::= 'tensor_view' '<' [ shape ',' ident [ ',' expr ] ] '>';
 tile_view               ::= 'tile_view' '<' [ shape ] '>';
-hw_info                 ::= 'hw_info' '<' [ ident ',' ident ',' int ',' ident    ',' ident ] '>';
+hw_info                 ::= 'hw_info' '<' [ ident ',' ident ',' int ',' ident ',' ident ',' int ',' int ] '>';
 v0_logical_tensor       ::= 'v0_logical_tensor';
 ```
 

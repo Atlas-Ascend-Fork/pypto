@@ -327,18 +327,23 @@ struct HardwareInfo {
     /// conv tile). blayout/slayout do not describe a conv tile, so the conv layout is
     /// carried here instead; see Layout and pto/common/type.hpp Layout.
     int convLayout = -1;
+    uint32_t strideH = 1;
+    uint32_t strideW = 1;
 
     HardwareInfo() = default;
 
     HardwareInfo(TileLayout blayoutIn, TileLayout slayoutIn = TileLayout::none_box,
                  uint64_t fractalIn = kDefaultFractal, TilePad padIn = TilePad::null,
-                 CompactMode compactIn = CompactMode::normal, int convLayoutIn = -1)
+                 CompactMode compactIn = CompactMode::normal, int convLayoutIn = -1, uint32_t strideHIn = 1,
+                 uint32_t strideWIn = 1)
         : blayout(blayoutIn),
           slayout(slayoutIn),
           fractal(fractalIn),
           pad(padIn),
           compact(compactIn),
-          convLayout(convLayoutIn)
+          convLayout(convLayoutIn),
+          strideH(strideHIn),
+          strideW(strideWIn)
     {}
 
     ~HardwareInfo();
@@ -350,7 +355,9 @@ struct HardwareInfo {
                                reflection::UsualField(&HardwareInfo::fractal, "fractal"),
                                reflection::UsualField(&HardwareInfo::pad, "pad"),
                                reflection::UsualField(&HardwareInfo::compact, "compact"),
-                               reflection::UsualField(&HardwareInfo::convLayout, "conv_layout"));
+                               reflection::UsualField(&HardwareInfo::convLayout, "conv_layout"),
+                               reflection::UsualField(&HardwareInfo::strideH, "stride_h"),
+                               reflection::UsualField(&HardwareInfo::strideW, "stride_w"));
     }
 };
 

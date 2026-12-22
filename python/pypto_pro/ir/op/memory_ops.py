@@ -44,6 +44,7 @@ from pypto_pro.ir._utils import (
     _normalize_expr,
     _span,
     _to_make_tuple,
+    require_const_bool,
     require_const_int,
     require_const_int_list,
     require_const_number,
@@ -190,6 +191,35 @@ def _validate_offset_alignment(
         off_val = _const_int_value(off)
         if off_val is not None and off_val % alignment != 0:
             raise InvalidVal(f"{op_name}: offset[{i}] must be a multiple of {alignment}, got {off_val}")
+
+
+def _validate_extent(
+    op_name: str,
+    offsets: Sequence[int | Expr],
+    extent: Sequence[int | Expr],
+    shape: Sequence[int | Expr],
+) -> None:
+    """Validate transfer-size rank and values for static dims.
+
+    Each entry satisfies ``0 <= extent[i] <= shape[i]``, and a static start leaves room for
+    it: ``offsets[i] + extent[i] <= shape[i]``.
+    """
+    if len(extent) != len(shape):
+        raise InvalidShape(
+            f"{op_name}: Tensor rank {len(shape)} requires exactly {len(shape)} extent entries, "
+            f"got {len(extent)}"
+        )
+    for i, (offset, size, limit) in enumerate(zip(offsets, extent, shape, strict=True)):
+        require_int(size, subject=f"{op_name}: extent[{i}]", lower_bound=0, upper_bound=_const_int_value(limit))
+        offset_value = _const_int_value(offset)
+        size_value = _const_int_value(size)
+        limit_value = _const_int_value(limit)
+        if (offset_value is not None and size_value is not None and limit_value is not None
+                and offset_value + size_value > limit_value):
+            raise InvalidVal(
+                f"{op_name}: offsets[{i}] + extent[{i}] must be at most {limit_value}, "
+                f"got {offset_value} + {size_value}",
+            )
 
 
 def _validate_transfer_offset_alignment(
@@ -350,6 +380,52 @@ def _ir_load_conv(
     _validate_offsets(op_name, offsets_tuple.elements, src_tensor.type.shape)
     kwargs: dict[str, Any] = _l2_cache_mode_attr(l2_cache_mode, TLoadL2Hint, op_name)
     return _ir_core.create_op_call("block.load", [dst_tile, src_tensor, offsets_tuple], kwargs, span)
+
+
+def _ir_load_extent(
+    dst_tile: Expr,
+    src_tensor: Expr,
+    offsets: Expr,
+    *,
+    extent: Expr,
+    span: Span | None = None,
+) -> Expr:
+    """Load into a conv-layout Tile, with ``extent`` giving the GM transfer window per Tensor axis.
+
+    ``extent`` is the amount transferred along each axis and never changes the valid shape of
+    ``dst_tile``. Only a conv-layout Tile is supported as ``dst_tile``; any other Tile is rejected.
+    """
+    op_name = "load_extent"
+    actual_span = span or _span()
+    layout = _tile_layout(dst_tile.type)
+    if not _is_conv_layout(layout):
+        raise NotSupported(
+            f"{op_name}: only a conv-layout destination Tile (NC1HWC0/NDC1HWC0/FRACTAL_Z/FRACTAL_Z_3D) is supported, "
+            f"got layout {layout.name if layout is not None else 'none'}; use load for other Tiles",
+            span=actual_span,
+        )
+
+    offsets_tuple = _to_make_tuple(offsets, actual_span)
+    extent_tuple = _to_make_tuple(extent, actual_span)
+    _validate_offsets(op_name, offsets_tuple.elements, src_tensor.type.shape)
+    _validate_extent(op_name, offsets_tuple.elements, extent_tuple.elements, src_tensor.type.shape)
+
+    expected_rank = _CONV_LOAD_TENSOR_RANKS[layout]
+    tensor_rank = len(src_tensor.type.shape)
+    if tensor_rank != expected_rank:
+        shape_text = "NCDHW [N, C, D, H, W]" if expected_rank == 5 else "NCHW [N, C, H, W]"
+        raise NotSupported(
+            f"{op_name}: a {layout.name} destination loads from an {shape_text} Tensor "
+            f"(rank {expected_rank}), got rank {tensor_rank}",
+            span=actual_span,
+        )
+    if src_tensor.type.dtype != dst_tile.type.dtype:
+        raise InvalidType(f"{op_name}: dtype mismatch between src tensor and dst tile", span=actual_span)
+    require_dtype_in(src_tensor.type.dtype, _CONV_LOAD_DTYPES, subject=f"{op_name}: src tensor")
+    require_dtype_in(dst_tile.type.dtype, _CONV_LOAD_DTYPES, subject=f"{op_name}: dst tile")
+    return _ir_core.create_op_call(
+        "block.load_extent", [dst_tile, src_tensor, offsets_tuple, extent_tuple], {}, actual_span
+    )
 
 
 def _ir_load(
@@ -1014,6 +1090,7 @@ def _ir_move_conv_extract(
         src_tile: Expr,
         offset_tuple: _ir_core.MakeTuple | None,
         *,
+        transpose: bool = False,
         span: Span,
 ) -> Expr:
     """Move a conv weight tile from L1 to L0B (TEXTRACT's ConvTile path).
@@ -1046,7 +1123,8 @@ def _ir_move_conv_extract(
             "window start inside the folded matrix; pass [0, 0] for the top-left window",
             span=span,
         )
-    return _ir_core.create_op_call("block.move", [dst_tile, src_tile, offset_tuple], {}, span)
+    kwargs = {"transpose": True} if transpose else {}
+    return _ir_core.create_op_call("block.move", [dst_tile, src_tile, offset_tuple], kwargs, span)
 
 
 def _ir_move(
@@ -1059,6 +1137,7 @@ def _ir_move(
     relu_pre_mode: ReluPreMode | None = None,
     scale: Any = None,
     phase: STPhase | None = None,
+    transpose: Expr | None = None,
 ) -> Expr:
     actual_span = span or _span()
     if not isinstance(dst_tile.type, _ir_core.TileType):
@@ -1074,15 +1153,27 @@ def _ir_move(
 
     if phase is not None:
         require_enum(phase, STPhase, subject="move: phase")
+    transpose = transpose is not None and require_const_bool(transpose, subject="move: transpose")
 
-    if _is_conv_layout(_tile_layout(src_tile.type)):
+    src_layout = _tile_layout(src_tile.type)
+    if _is_conv_layout(src_layout):
         if acc_to_vec_mode is not None or relu_pre_mode is not None or phase is not None or scale is not None:
             raise NotSupported(
                 "move: acc_to_vec_mode/relu_pre_mode/phase/scale are not supported for a "
                 "conv-layout source",
                 span=actual_span,
             )
-        return _ir_move_conv_extract(dst_tile, src_tile, offset_tuple, span=actual_span)
+        return _ir_move_conv_extract(
+            dst_tile, src_tile, offset_tuple, transpose=transpose, span=actual_span,
+        )
+
+    if transpose:
+        got = src_layout.name if src_layout is not None else "none"
+        raise NotSupported(
+            "move: transpose is only supported for a conv-layout "
+            f"(NDC1HWC0/NC1HWC0/FRACTAL_Z/FRACTAL_Z_3D) source, got layout {got}",
+            span=actual_span,
+        )
 
     if _maybe_dispatch_to_insert(dst_tile, src_tile, offset_tuple, acc_to_vec_mode):
         actual_offset = offset_tuple if offset_tuple is not None else [0, 0]
@@ -1554,7 +1645,7 @@ def _move_many_offset_fallback(dst: Expr, src: Expr, parser: Any = None) -> "lis
 
 def _ir_move_many(
     self, dst_tile: Expr, src_tile: Expr, offset, acc_to_vec_mode, relu_pre_mode, scale, phase, *,
-    span: Span,
+    transpose, span: Span,
 ) -> Expr:
     """pl.move(tuple, tuple): group equidistant runs, keep the rest as single moves.
 
@@ -1566,9 +1657,9 @@ def _ir_move_many(
     per pair and order is preserved.
     """
     if (offset is not None or acc_to_vec_mode is not None or relu_pre_mode is not None
-            or scale is not None or phase is not None):
+            or scale is not None or phase is not None or transpose is not None):
         raise NotSupported(
-            "move: the tuple form does not support offset/acc_to_vec_mode/relu_pre_mode/scale/phase; "
+            "move: the tuple form does not support offset/acc_to_vec_mode/relu_pre_mode/scale/phase/transpose; "
             "use a single-Tile pl.move for those",
             span=span,
         )
@@ -3338,7 +3429,7 @@ def _check_layout_dtype(
     ):
         # 解析不出确定信息（动态/未声明 layout）时不做硬拦截，避免误伤。
         return
-    if op in ("load", "load_tile", "store", "store_tile") and (
+    if op in ("load", "load_extent", "load_tile", "store", "store_tile") and (
         src_layout is None or dst_layout is None
     ):
         return
@@ -3481,6 +3572,13 @@ def _build_load(
     return _ir_load(dst_tile, src_tensor, offsets, order=order, l2_cache_mode=l2_cache_mode, span=span)
 
 
+@op_impl("load_extent")
+def _build_load_extent(
+    self, dst_tile: Expr, src_tensor: Expr, /, offsets: Expr, extent: Expr, *, span: Span,
+) -> Expr:
+    return _ir_load_extent(dst_tile, src_tensor, offsets, extent=extent, span=span)
+
+
 @op_impl("load_tile")
 def _build_load_tile(
     self, dst_tile: Expr, src_tensor: Expr, /, tile_offsets: Expr,
@@ -3524,7 +3622,7 @@ def _build_store_tile(
 def _build_move(
     self, dst_tile: Expr, src_tile: Expr, /, offset: Expr | None = None, *,
     acc_to_vec_mode: AccToVecMode | None = None, relu_pre_mode: ReluPreMode | None = None,
-    scale: Expr | None = None, phase: STPhase | None = None, span: Span,
+    scale: Expr | None = None, phase: STPhase | None = None, transpose: Expr | None = None, span: Span,
 ) -> Expr:
     # Both operands must use the same form: a tuple/list of Tiles, or a single
     # Tile. Validating here keeps a mixed call from falling into the single-Tile
@@ -3541,12 +3639,13 @@ def _build_move(
         )
     if dst_is_seq:
         return _ir_move_many(
-            self, dst_tile, src_tile, offset, acc_to_vec_mode, relu_pre_mode, scale, phase, span=span,
+            self, dst_tile, src_tile, offset, acc_to_vec_mode, relu_pre_mode, scale, phase, transpose=transpose,
+            span=span,
         )
     scale = _prepare_scale(scale)
     return _ir_move(
         dst_tile, src_tile, offset, acc_to_vec_mode=acc_to_vec_mode, relu_pre_mode=relu_pre_mode,
-        scale=scale, phase=phase, span=span,
+        scale=scale, phase=phase, transpose=transpose, span=span,
     )
 
 

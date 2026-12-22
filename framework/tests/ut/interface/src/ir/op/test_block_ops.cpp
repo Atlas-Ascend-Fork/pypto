@@ -235,6 +235,40 @@ TEST_F(BlockOpsMemoryTest, MakeTile_WithLayoutKwargs_ReturnsTileType)
     EXPECT_EQ(rt->dtype_, DataType::FP16);
 }
 
+TEST_F(BlockOpsMemoryTest, MakeTile_StrideOutOfRange_Throws)
+{
+    auto& reg = OpRegistry::GetInstance();
+    auto dim = std::make_shared<ConstInt>(int64_t(16), DataType::INT64, Sp());
+    auto shape_tuple = std::make_shared<MakeTuple>(std::vector<ExprPtr>{dim, dim}, Sp());
+    auto valid_tuple = std::make_shared<MakeTuple>(std::vector<ExprPtr>{dim, dim}, Sp());
+    auto mutex_ids = std::make_shared<const MakeTuple>(std::vector<ExprPtr>{}, Sp());
+    for (const auto& strides : {std::vector<int>{0, 1}, std::vector<int>{256, 1}, std::vector<int>{1, 257}}) {
+        SCOPED_TRACE("strides=[" + std::to_string(strides[0]) + ", " + std::to_string(strides[1]) + "]");
+        std::vector<std::pair<std::string, std::any>> kwargs = {
+            {"dtype", DataType::FP16}, {"stride_h", strides[0]}, {"stride_w", strides[1]}};
+        EXPECT_THROW((void)reg.Create("block.make_mutex_tile", {shape_tuple, valid_tuple, mutex_ids}, kwargs, Sp()),
+                     npu::tile_fwk::Error);
+    }
+}
+
+TEST_F(BlockOpsMemoryTest, MakeTile_StrideUpperBound_ReturnsTileType)
+{
+    auto& reg = OpRegistry::GetInstance();
+    auto dim = std::make_shared<ConstInt>(int64_t(16), DataType::INT64, Sp());
+    auto shape_tuple = std::make_shared<MakeTuple>(std::vector<ExprPtr>{dim, dim}, Sp());
+    auto valid_tuple = std::make_shared<MakeTuple>(std::vector<ExprPtr>{dim, dim}, Sp());
+    std::vector<std::pair<std::string, std::any>> kwargs = {
+        {"dtype", DataType::FP16}, {"stride_h", int(255)}, {"stride_w", int(255)}};
+    auto call = reg.Create("block.make_mutex_tile",
+                           {shape_tuple, valid_tuple, std::make_shared<const MakeTuple>(std::vector<ExprPtr>{}, Sp())},
+                           kwargs, Sp());
+    auto rt = As<TileType>(call->GetType());
+    ASSERT_NE(rt, nullptr);
+    ASSERT_TRUE(rt->hardwareInfo_.has_value());
+    EXPECT_EQ(static_cast<int>(rt->hardwareInfo_->strideH), 255);
+    EXPECT_EQ(static_cast<int>(rt->hardwareInfo_->strideW), 255);
+}
+
 // ============================================================================
 // tile_ops.cpp: block.tile_valid_shape
 // ============================================================================
@@ -1304,6 +1338,32 @@ TEST_F(BlockOpsOutMemoryTest, BlockLoad_NonTileFirst_Throws)
                                   {MakeScalarVar("s", DataType::FP32), MakeOffsetsTuple({0, 0}),
                                    MakeTileVar("o", {16, 32}, DataType::FP32)},
                                   Sp()),
+                 npu::tile_fwk::Error);
+}
+
+TEST_F(BlockOpsOutMemoryTest, BlockLoadExtent_TensorOffsetsExtentOut_ReturnsNone)
+{
+    auto& reg = OpRegistry::GetInstance();
+    auto tensor = MakeTensorVar("tensor", {1, 16, 8, 8}, DataType::FP16);
+    auto offsets = MakeOffsetsTuple({0, 0, 0, 0});
+    auto extent = MakeOffsetsTuple({1, 16, 4, 6});
+    HardwareInfo hw;
+    hw.convLayout = static_cast<int>(Layout::NC1HWC0);
+    auto out = std::make_shared<Var>("out",
+                                     std::make_shared<TileType>(std::vector<int64_t>{1, 1, 8, 8, 16}, DataType::FP16,
+                                                                std::nullopt, std::nullopt, hw),
+                                     Sp());
+    auto call = reg.Create("block.load_extent", {out, tensor, offsets, extent}, Sp());
+    EXPECT_NE(As<NoneType>(call->GetType()), nullptr);
+}
+
+TEST_F(BlockOpsOutMemoryTest, BlockLoadExtent_PlainTileDestination_Throws)
+{
+    auto& reg = OpRegistry::GetInstance();
+    auto tensor = MakeTensorVar("tensor", {16, 32}, DataType::FP16);
+    auto out = MakeTileVar("out", {16, 32}, DataType::FP16);
+    EXPECT_THROW((void)reg.Create("block.load_extent",
+                                  {out, tensor, MakeOffsetsTuple({0, 0}), MakeOffsetsTuple({16, 32})}, Sp()),
                  npu::tile_fwk::Error);
 }
 

@@ -792,3 +792,44 @@ def test_conv_layout_rejects_non_normal_compact():
     with pytest.raises(InvalidVal, match="drop the 'compact' argument"):
         _conv_tt(shape=[1, 4, 8, 8, 16], dtype=pl.DT_FP16,
                  target_memory=pl.MemorySpace.Mat, layout=pl.Layout.NC1HWC0, compact=2)
+
+
+# ---------------------------------------------------------------------------
+# strides: H/W dilation strides, conv tiles only
+# ---------------------------------------------------------------------------
+
+
+def test_strides_accepted_for_conv_tile_type():
+    tt = pl.TileType(shape=[1, 4, 8, 8, 16], dtype=pl.DT_FP16, target_memory=pl.MemorySpace.Mat,
+                     layout=pl.Layout.NC1HWC0, strides=[2, 3])
+    assert tt.strides == [2, 3]
+
+
+def test_strides_rejected_for_non_conv_tile_type():
+    with pytest.raises(InvalidVal, match="only supported for a conv-layout"):
+        pl.TileType(shape=[16, 16], dtype=pl.DT_FP16, target_memory=pl.MemorySpace.Mat, strides=[2, 3])
+
+
+@pytest.mark.parametrize("strides", [[2], [0, 1], [1, 1.5], [256, 1], [1, 257]])
+def test_strides_rejects_invalid(strides):
+    with pytest.raises(InvalidArgument, match=r"strides must be \[stride_h, stride_w\] of positive integers"):
+        pl.TileType(shape=[1, 4, 8, 8, 16], dtype=pl.DT_FP16, target_memory=pl.MemorySpace.Mat,
+                    layout=pl.Layout.NC1HWC0, strides=strides)
+
+
+def test_strides_accepts_upper_bound():
+    tt = pl.TileType(shape=[1, 4, 8, 8, 16], dtype=pl.DT_FP16, target_memory=pl.MemorySpace.Mat,
+                     layout=pl.Layout.NC1HWC0, strides=[255, 255])
+    assert tt.strides == [255, 255]
+
+
+def test_strides_stored_in_make_tile_type():
+    from pypto_pro.ir.op.tile_ops import make_mutex_tile_expr
+
+    def strides_of(strides):
+        call = make_mutex_tile_expr(shape=[16, 16], dtype=ir.DataType.FP16, target_memory=pl.MemorySpace.Mat,
+                                    layout=pl.Layout.NZ, addr=0, strides=strides)
+        return call.type.hardware_info.stride_h, call.type.hardware_info.stride_w
+
+    assert strides_of([2, 3]) == (2, 3)
+    assert strides_of(None) == (1, 1)

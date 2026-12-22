@@ -16,7 +16,7 @@ NC1HWC0 / FRACTAL_Z load NCHW [N, C, H, W] (rank 4); NDC1HWC0 / FRACTAL_Z_3D loa
 NCDHW [N, C, D, H, W] (rank 5).
 """
 
-from pypto_pro._errors import InvalidType, NotSupported
+from pypto_pro._errors import InvalidArgument, InvalidShape, InvalidType, InvalidVal, NotSupported
 import pypto_pro.language as pl
 import pytest
 
@@ -153,4 +153,65 @@ def test_load_conv_rejects_order():
             pl.load(tile, x, [0, 0, 0, 0], order=[0, 1])
 
     with pytest.raises(NotSupported, match="order is not supported"):
+        _parse(kernel)
+
+
+# ---------------------------------------------------------------------------
+# pl.load_extent: load with an explicit per-axis transfer size
+# ---------------------------------------------------------------------------
+
+
+def test_load_extent_requires_extent():
+    @pl.jit()
+    def kernel(x: pl.Tensor[[1, 16, 8, 8], pl.DT_FP16]):
+        with pl.section_cube():
+            tile = pl.make_tile(_fmap2d_type(), addr=0x0)
+            pl.load_extent(tile, x, [0, 0, 0, 0])
+
+    with pytest.raises(InvalidArgument, match="extent"):
+        _parse(kernel)
+
+
+@pytest.mark.parametrize("extent", [[1, 16, 4], [1, 16, 4, 9], [1, 16, -1, 4]])
+def test_load_extent_conv_rejects_invalid_extent(extent):
+    @pl.jit()
+    def kernel(x: pl.Tensor[[1, 16, 8, 8], pl.DT_FP16]):
+        with pl.section_cube():
+            tile = pl.make_tile(_fmap2d_type(), addr=0x0)
+            pl.load_extent(tile, x, [0, 0, 0, 0], extent=extent)
+
+    with pytest.raises((InvalidShape, InvalidVal), match="extent"):
+        _parse(kernel)
+
+
+def test_load_extent_conv_rejects_window_past_tensor_end():
+    @pl.jit()
+    def kernel(x: pl.Tensor[[1, 16, 8, 8], pl.DT_FP16]):
+        with pl.section_cube():
+            tile = pl.make_tile(_fmap2d_type(), addr=0x0)
+            pl.load_extent(tile, x, [0, 0, 2, 0], extent=[1, 16, 7, 8])
+
+    with pytest.raises(InvalidVal, match=r"offsets\[2\] \+ extent\[2\]"):
+        _parse(kernel)
+
+
+def test_load_extent_conv_accepts_window_ending_at_tensor_end():
+    @pl.jit()
+    def kernel(x: pl.Tensor[[1, 16, 8, 8], pl.DT_FP16]):
+        with pl.section_cube():
+            tile = pl.make_tile(_fmap2d_type(), addr=0x0)
+            pl.load_extent(tile, x, [0, 0, 2, 0], extent=[1, 16, 6, 8])
+
+    _parse(kernel)
+
+
+def test_load_extent_rejects_plain_tile():
+    @pl.jit()
+    def kernel(x: pl.Tensor[[70, 128], pl.DT_FP16]):
+        tile = pl.make_tile(
+            pl.TileType(shape=[64, 128], dtype=pl.DT_FP16, target_memory=pl.MemorySpace.Vec), addr=0x0
+        )
+        pl.load_extent(tile, x, [64, 0], extent=[6, 128])
+
+    with pytest.raises(NotSupported, match="only a conv-layout destination"):
         _parse(kernel)

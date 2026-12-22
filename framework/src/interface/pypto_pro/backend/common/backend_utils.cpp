@@ -160,7 +160,7 @@ std::optional<ir::Layout> GetTileTensorLayout(const ir::HardwareInfo& hardwareIn
 AccessArgIndices ResolveAccessArgIndices(const std::string& opName)
 {
     AccessArgIndices indices;
-    if (opName == "block.load") {
+    if (opName == "block.load" || opName == "block.load_extent") {
         indices.tensorArgIdx = 1;
         indices.tileArgIdx = 0;
         indices.offsetsArgIdx = 2;
@@ -199,7 +199,7 @@ bool IsMXLoad(const ir::TensorTypePtr& tensorType, const ir::TileTypePtr& tileTy
 
 std::string MXLoadLayoutName(const ir::CallPtr& op)
 {
-    if (op->name_ != "block.load") {
+    if (op->name_ != "block.load" && op->name_ != "block.load_extent") {
         return "";
     }
     auto tensorType = ir::As<ir::TensorType>(op->args_[1]->GetType());

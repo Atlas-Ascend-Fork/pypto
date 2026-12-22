@@ -3256,7 +3256,7 @@ private:
     void VisitExpr_(const ir::CallPtr& call) override
     {
         const auto& name = call->name_;
-        const bool isRead = name == "block.load" || name == "block.getval";
+        const bool isRead = name == "block.load" || name == "block.load_extent" || name == "block.getval";
         const bool isScalarAccess = name == "block.getval" || name == "block.setval";
         const int tensorArgIdx = isScalarAccess ? 0 : backend::cce::ResolveAccessArgIndices(name).tensorArgIdx;
         for (size_t i = 0; i < call->args_.size(); ++i) {

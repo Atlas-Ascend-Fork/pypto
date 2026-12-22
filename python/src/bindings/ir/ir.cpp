@@ -1059,7 +1059,9 @@ void BindTypeClass(py::module_& ir)
         .def_readwrite("pad", &HardwareInfo::pad, "Pad mode")
         .def_readwrite("compact", &HardwareInfo::compact, "Compact mode")
         .def_readwrite("conv_layout", &HardwareInfo::convLayout,
-                       "Conv data layout ordinal for a pto::ConvTile (-1 = not a conv tile)");
+                       "Conv data layout ordinal for a pto::ConvTile (-1 = not a conv tile)")
+        .def_readwrite("stride_h", &HardwareInfo::strideH, "H-axis dilation stride of the tile (1 = none)")
+        .def_readwrite("stride_w", &HardwareInfo::strideW, "W-axis dilation stride of the tile (1 = none)");
 
     // TileView - struct for tile view information
     py::class_<TileView>(ir, "TileView", "Tile view representation with valid shape")

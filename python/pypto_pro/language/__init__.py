@@ -103,6 +103,7 @@ __all__ = [
     # --- DSL stubs ---
     # Data-movement block ops
     "load",
+    "load_extent",
     "load_tile",
     "store",
     "store_tile",
@@ -409,6 +410,7 @@ from ._api import (
     insert,
     le,
     load,
+    load_extent,
     load_tile,
     log,
     lt,

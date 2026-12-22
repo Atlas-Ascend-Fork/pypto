@@ -98,7 +98,7 @@ def test_tuple_move_records_every_pair_under_the_move_entry():
     assert _operands(tuple_move, "move_many") == []
     from pypto_pro.runtime.pipeline._cross_core_scanner import _block_op_roles
 
-    assert _block_op_roles("move", set()) == ["W", "R", None, None, None, "R", None]
+    assert _block_op_roles("move", set()) == ["W", "R", None, None, None, "R", None, None]
 
 
 def test_every_spelling_of_a_slot_reaches_its_group():

@@ -31,6 +31,7 @@ pypto_pro.language.TileType(
     fractal: Optional[int] = None,
     pad: Optional[Union[TilePad, int]] = None,
     compact: Optional[int] = 1,
+    strides: Optional[Sequence[int]] = [1, 1],
 ) -> TileType
 ```
 
@@ -44,8 +45,9 @@ pypto_pro.language.TileType(
 | valid_shape | 输入 | 可选，有效形状（处理尾块/非满块场景）。编译期常量整数序列（列表或元组）或None（默认）。<br>- 具体整数（如[32, 64]）：编译期确定有效形状。<br>- None（默认）：等同于[-1, -1]（动态模式）。<br>- [-1, -1]：运行时动态设置有效形状，配合pypto_pro.language.set_validshape使用。 |
 | layout | 输入 | 可选，排布方式，[pypto_pro.language.Layout](Layout.md)枚举值或None（默认）。不指定时按内存空间取默认值（详见[约束说明](#约束说明)）。L1 Buffer未指定layout时使用NZ，也可以显式指定ZN；数据类型为DT_UINT64或DT_INT64时，还可以显式指定ND。BiasTable Buffer默认且仅支持ND；L0A_MX Buffer仅支持ZZ，L0B_MX Buffer仅支持NN；UB的可用布局由具体Tile API约束。 |
 | fractal | 输入 | 可选，分形大小，可取32、512、1024或None（默认）。L0C Buffer中的FP32/INT32 Tile默认且仅支持fractal=1024；L1 Buffer中layout为ZZ或NN的DT_FP8E8M0 Tile及L0A_MX Buffer/L0B_MX Buffer中的Tile默认且仅支持fractal=32；其他取值要求由具体Tile API决定。 |
-| pad | 输入 | 可选，填充模式，支持[pypto_pro.language.TilePad](TilePad.md)类型或int类型。当为int类型时取值范围为[0, 3]：<br>- 0：不填充。<br>- 1：补零。<br>- 2：补最大值。<br>- 3：补最小值。<br>非法值报ValueError，非法类型报TypeError。 |
+| pad | 输入 | 可选，填充模式，支持[pypto_pro.language.TilePad](TilePad.md)类型或int类型。当为int类型时取值范围为[0, 3]：<br>- 0：不填充。<br>- 1：补零。<br>- 2：补最大值。<br>- 3：补最小值。<br>值无效时报ValueError，类型错误时报TypeError。 |
 | compact | 输入 | 可选，Tile缓冲区的紧凑布局模式，描述Tile在搬运、重排和矩阵计算路径中的布局解释方式，不改变数据类型，也不代替valid_shape对实际有效区域的描述。取值如下：<br>- **0**：不启用紧凑模式。此时L1 Buffer→L0A Buffer/L0B Buffer的[move](../memory_data_movement/move.md)完全按物理shape搬运，set_validshape在该搬运路径上不生效。<br>- **1（默认）**：使用普通紧凑模式。数据在valid_shape向上对齐到分形粒度的有效空间内连续排布，Tile声明的其余空间空闲在尾部，详见[普通紧凑模式的数据排布](#普通紧凑模式的数据排布)。<br>&nbsp;&nbsp;- 通常用于尾块场景，与set_validshape搭配使用。<br>&nbsp;&nbsp;- 在L1 Buffer上配置与否对结果无影响。<br>&nbsp;&nbsp;- 与phase搭配使用时，如果存在尾块，L0C Buffer必须配置compact=1，否则可能会卡死。<br>&nbsp;&nbsp;- compact不会填充无效区域，需要填充时通过pad参数或fillpad补齐。<br>&nbsp;&nbsp;- compact不改变缓冲区的分配大小，只改变数据在缓冲区内的排布，因此把多个Tile拼成一个更宽的操作数时需特别注意地址偏移，此时需显式配置compact=0，详见[多Tile拼接的尾块处理](#多tile拼接的尾块处理)。<br>- **2**：使用RowPlusOne紧凑模式。仅在UB Tile中配置，用于避免以该Tile为源作搬运时的bank冲突，详见[RowPlusOne紧凑模式的数据排布](#rowplusone紧凑模式的数据排布)。NZ格式下每个分形列多预留一行物理空间，供分形列错开起始位置。声明`shape`时须计入这行填充。有效行数可在声明时通过`valid_shape`指定，也可在动态模式下通过`set_validshape`设置。 |
+| strides | 输入 | 可选，H轴和W轴的扩张步长，格式为[stride_h, stride_w]，两项均为编译期正整数，默认值为[1, 1]。仅卷积Tile（ConvTile，layout取NC1HWC0、NDC1HWC0、FRACTAL_Z或FRACTAL_Z_3D）支持。 |
 
 ## 约束说明
 
@@ -154,6 +156,7 @@ wgt_buf = pl.make_tile_group(type=wgt_type, addrs=0x20000, depth=2, mutex_ids="a
 
 - ConvTile**只能**声明在L1（MemorySpace.Mat）；其他内存空间会报错。
 - ConvTile不接受fractal、pad参数，且compact只接受默认值（normal）：fractal/pad/compact是2-D Tile的概念，pto::ConvTile模板本身不支持。
+- **strides（可选）**：仅ConvTile支持H轴和W轴的扩张步长[stride_h, stride_w]，两项均为编译期正整数，取值范围为[1, 255]；普通Tile传入strides会报错。
 - **valid_shape（可选）**：逐维取编译期正整数（静态有效维，不超过shape对应维）或-1（动态有效维）。省略valid_shape等同于全-1（动态模式），与2-D Tile的默认一致；此时ConvTile以全动态有效形状模式构造，运行时通过pypto_pro.language.set_validshape逐维设置，每维取值范围为(0, N]（N为对应维的声明长度；ConvTile无0宽空有效区语义，与2-D Tile的fillpad场景不同）；动态维未被set时回落到声明维（GetValidShape(i)==GetShape(i)），行为与不设置有效形状一致。声明中含任一静态有效维时，该Tile不可运行时set。
 - **多维shape必须配合卷积布局**：多维且layout非卷积布局时会报错（普通2-D Tile没有多维形态）。
 - ConvTile的同一层可声明多个make_tile_group（L1/Cube层与L0A/L0B/L0C层分别声明），地址按各内存空间的字节偏移给出，mutex_ids="auto"（需`@pl.jit(auto_mutex=True)`）插入同核同步。

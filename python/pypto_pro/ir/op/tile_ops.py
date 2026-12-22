@@ -438,6 +438,7 @@ class TileType:
     fractal: Optional[int] = None
     pad: Optional[int] = None
     compact: Optional[int] = 1
+    strides: Optional[Sequence[int]] = None
 
     def __post_init__(self):
         _validate_tile_type_params(self)
@@ -799,6 +800,23 @@ def _validate_tile_type_params(tt: "TileType") -> None:
                 f"got {tt.compact!r}."
             )
 
+    if tt.strides is not None:
+        if not _is_conv_layout(tt.layout):
+            got = tt.layout.name if tt.layout is not None else "none"
+            raise InvalidVal(
+                f"TileType strides is only supported for a conv-layout "
+                f"(NDC1HWC0/NC1HWC0/FRACTAL_Z/FRACTAL_Z_3D) tile; drop the 'strides' argument "
+                f"(got strides={tt.strides!r} with layout {got})."
+            )
+        if (
+            not isinstance(tt.strides, (list, tuple)) or len(tt.strides) != 2
+            or any(not _is_int(s) or not 1 <= s <= 255 for s in tt.strides)
+        ):
+            raise InvalidArgument(
+                f"TileType strides must be [stride_h, stride_w] of positive integers not exceeding 255, "
+                f"got {tt.strides!r}."
+            )
+
 
 def make_mutex_tile_expr(
     shape: "Sequence[int] | _ir_core.MakeTuple",
@@ -812,6 +830,7 @@ def make_mutex_tile_expr(
     fractal: "int | None" = None,
     pad: "int | None" = None,
     compact: "int | None" = 1,
+    strides: "Sequence[int] | None" = None,
     mutex_ids: "Sequence[int | Expr] | _ir_core.MakeTuple" = (),
     span: "Span | None" = None,
 ) -> Expr:
@@ -857,6 +876,8 @@ def make_mutex_tile_expr(
         "conv_layout": conv_layout,
     }
     kwargs = {k: v for k, v in kwargs.items() if v is not None}
+    if strides is not None:
+        kwargs["stride_h"], kwargs["stride_w"] = strides
     if addr is None:
         raise InvalidVal(f"make_mutex_tile_expr() requires 'addr', but it is missing. {_MAKE_TILE_HINT}", span=span)
     if size is None:
@@ -891,11 +912,12 @@ def make_mutex_tile_expr(
 def _build_tile_type(
     self, *, shape: Expr, dtype: DataType, target_memory: MemorySpace = MemorySpace.Vec,
     valid_shape: Expr | None = None, layout: Layout | None = None, fractal: Expr | None = None,
-    pad: TilePad | Expr | None = None, compact: Expr | None = None, span: Span,
+    pad: TilePad | Expr | None = None, compact: Expr | None = None, strides: Expr | None = None, span: Span,
 ) -> TileType:
     try:
         shape = require_const_int_list(shape, subject="shape")
         valid_shape = None if _is_none(valid_shape) else require_const_int_list(valid_shape, subject="valid_shape")
+        strides = None if _is_none(strides) else require_const_int_list(strides, subject="strides")
     except InvalidType as error:
         error.hint = (
             "TileType shape/valid_shape must contain compile-time constants; "
@@ -913,6 +935,7 @@ def _build_tile_type(
         shape=shape, dtype=dtype, target_memory=target_memory, valid_shape=valid_shape,
         layout=None if _is_none(layout) else layout,
         fractal=None if _is_none(fractal) else require_const_int(fractal, subject="fractal"),
+        strides=strides,
         **kwargs,
     )
 

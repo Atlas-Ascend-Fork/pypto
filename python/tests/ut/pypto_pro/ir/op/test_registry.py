@@ -35,7 +35,7 @@ def test_block_visible_ops_are_registered(op_name):
         ("block.cast", {"target_type", "mode"}),
         ("block.load", {"is_transpose", "tile_dims", "l2_cache_mode"}),
         ("block.store", {"atomic", "phase", "relu_pre_mode", "l2_cache_mode"}),
-        ("block.move", {"acc_to_vec_mode", "phase", "relu_pre_mode"}),
+        ("block.move", {"acc_to_vec_mode", "phase", "relu_pre_mode", "transpose"}),
     ],
 )
 def test_block_op_kwarg_schema_is_exposed(op_name, attrs):

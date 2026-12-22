@@ -792,6 +792,9 @@ bool StructuralEqualImpl<AssertMode>::EqualType(const TypePtr& lhs, const TypePt
             if (lhsHw.convLayout != rhsHw.convLayout) {
                 return IRAssert({}, "HardwareInfo convLayout mismatch");
             }
+            if (lhsHw.strideH != rhsHw.strideH || lhsHw.strideW != rhsHw.strideW) {
+                return IRAssert({}, "HardwareInfo strides mismatch");
+            }
         }
         return true;
     } else if (auto lhsPtr = As<PtrType>(lhs)) {

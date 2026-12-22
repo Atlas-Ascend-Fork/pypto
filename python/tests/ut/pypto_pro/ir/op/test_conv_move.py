@@ -208,6 +208,8 @@ def test_move_conv_weight_lowers_to_textract():
     cube, vector = capture_codegen_targets(kernel.to_kernel_def(), NpuArch.DAV_3510, "")
     src = _assemble_cv_source(cube, vector).content
     assert "TEXTRACT<" in src
+    assert ".SetTranspose(false);" in src
+    assert ".SetTranspose(true);" not in src
 
 
 def test_move_conv3d_weight_lowers_to_textract():
@@ -225,3 +227,40 @@ def test_move_conv3d_weight_lowers_to_textract():
     cube, vector = capture_codegen_targets(kernel.to_kernel_def(), NpuArch.DAV_3510, "")
     src = _assemble_cv_source(cube, vector).content
     assert "TEXTRACT<" in src
+
+
+# ---------------------------------------------------------------------------
+# transpose: small-fractal transpose on the L1 -> L0 conv move
+# ---------------------------------------------------------------------------
+
+
+def test_move_conv_weight_transposed_sets_transpose():
+    from pypto_pro.runtime.jit import _assemble_cv_source
+    from pypto_pro.runtime.platform import NpuArch
+
+    @pl.jit()
+    def kernel(w: pl.Tensor[[16, 16, 3, 3], pl.DT_FP16]):
+        with pl.section_cube():
+            src = pl.make_tile(_wgt2d_type(), addr=0x0)
+            dst = pl.make_tile(_right_type(144, 16), addr=0x0)
+            pl.load(src, w, [0, 0, 0, 0])
+            pl.move(dst, src, [0, 0], transpose=True)
+
+    cube, vector = capture_codegen_targets(kernel.to_kernel_def(), NpuArch.DAV_3510, "")
+    src = _assemble_cv_source(cube, vector).content
+    assert src.index(".SetTranspose(true);") < src.index("TEXTRACT<")
+
+
+def test_move_rejects_transposed_on_non_conv_source():
+    @pl.jit()
+    def kernel(w: pl.Tensor[[128, 32], pl.DT_FP16]):
+        with pl.section_cube():
+            src = pl.make_tile(pl.TileType(shape=[128, 32], dtype=pl.DT_FP16,
+                                           target_memory=pl.MemorySpace.Mat, layout=pl.NZ), addr=0x0)
+            dst = pl.make_tile(pl.TileType(shape=[128, 32], dtype=pl.DT_FP16,
+                                           target_memory=pl.MemorySpace.Right, layout=pl.ZN), addr=0x0)
+            pl.load(src, w, [0, 0])
+            pl.move(dst, src, transpose=True)
+
+    with pytest.raises(NotSupported, match="transpose is only supported for a conv-layout"):
+        _parse(kernel)

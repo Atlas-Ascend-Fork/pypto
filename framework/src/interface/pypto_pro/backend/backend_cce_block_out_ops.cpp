@@ -542,7 +542,8 @@ static std::vector<std::string> GetConvLoadWindowShapeArgs(codegen::CCECodegen& 
 static std::string MakeConvLoadCodegenCCE(codegen::CCECodegen& codegen, const ir::TileTypePtr& dstTileType,
                                           const ir::TensorTypePtr& srcTensorType, const ir::MakeTuplePtr& offsets,
                                           const std::string& outName, const std::string& srcPtr,
-                                          const std::string& l2HintTemplate)
+                                          const std::string& l2HintTemplate,
+                                          const ir::MakeTuplePtr& extentTuple = nullptr)
 {
     const auto layout = static_cast<ir::Layout>(dstTileType->hardwareInfo_->convLayout);
     const bool isConv3d = layout == ir::Layout::NDC1HWC0 || layout == ir::Layout::FRACTAL_Z_3D;
@@ -555,9 +556,9 @@ static std::string MakeConvLoadCodegenCCE(codegen::CCECodegen& codegen, const ir
             << "block.load: a FRACTAL_Z destination must be the 4-D packed [C1HW, N/16, 16, C0] form, got rank "
             << dstTileType->shape_.size();
     }
-    auto strides = codegen.BuildTensorStrideExpressions(srcTensorType);
+    auto gStrides = codegen.BuildTensorStrideExpressions(srcTensorType);
     if (!srcTensorType->tensor_view_.has_value() || srcTensorType->tensor_view_->stride.empty()) {
-        for (auto& stride : strides) {
+        for (auto& stride : gStrides) {
             stride = "uint64_t{1} * " + stride;
         }
     }
@@ -565,19 +566,28 @@ static std::string MakeConvLoadCodegenCCE(codegen::CCECodegen& codegen, const ir
     pointer << srcPtr;
     for (size_t i = 0; i < srcShapeSize; ++i) {
         pointer << " + static_cast<uint64_t>(" << cce::GetOperandAsCode(codegen, offsets->elements_[i]) << ") * ("
-                << strides[i] << ")";
+                << gStrides[i] << ")";
     }
 
     const std::string gt = "__conv_gt" + std::to_string(codegen.GetTileOffsetCounter());
     const std::string shapeType = isConv3d ? "pto::Shape<-1, -1, -1, -1, -1>" : "pto::Shape<1, -1, -1, -1, -1>";
     const std::string strideType = isConv3d ? "pto::Stride<-1, -1, -1, -1, -1>" : "pto::Stride<1, -1, -1, -1, -1>";
-    const std::vector<std::string> windowShape = GetConvLoadWindowShapeArgs(codegen, dstTileType, srcTensorType,
-                                                                            offsets, outName);
+    std::vector<std::string> windowShape = GetConvLoadWindowShapeArgs(codegen, dstTileType, srcTensorType, offsets,
+                                                                      outName);
+    if (extentTuple != nullptr) {
+        PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, extentTuple->elements_.size() == srcShapeSize)
+            << "block.load_extent: extent must have " << srcShapeSize << " entries, got "
+            << extentTuple->elements_.size();
+        windowShape.clear();
+        for (const auto& extent : extentTuple->elements_) {
+            windowShape.push_back(cce::GetOperandAsCode(codegen, extent));
+        }
+    }
     std::string shapeArgs = windowShape[0];
-    std::string strideArgs = strides[0];
+    std::string strideArgs = gStrides[0];
     for (size_t i = 1; i < srcShapeSize; ++i) {
         shapeArgs += ", " + windowShape[i];
-        strideArgs += ", " + strides[i];
+        strideArgs += ", " + gStrides[i];
     }
     codegen.Emit("using " + gt + "Shape = " + shapeType + ";");
     codegen.Emit("using " + gt + "Stride = " + strideType + ";");
@@ -617,6 +627,11 @@ static std::string MakeConvLoadCodegenCCE(codegen::CCECodegen& codegen, const ir
         codegen.Emit(descType + " " + desc + "(" + validDims + ");");
         codegen.Emit("TASSIGN(" + desc + ", (uint64_t)(" + outName + ".data()));");
         loadDst = desc;
+        const auto& strides = dstTileType->hardwareInfo_.value();
+        if (strides.strideH != 1 || strides.strideW != 1) {
+            codegen.Emit(desc + ".SetStrideH(" + std::to_string(static_cast<int>(strides.strideH)) + ");");
+            codegen.Emit(desc + ".SetStrideW(" + std::to_string(static_cast<int>(strides.strideW)) + ");");
+        }
     }
     EmitTemplated(codegen, "TLOAD", {l2HintTemplate}, {loadDst, gt});
     return "";
@@ -801,6 +816,41 @@ static std::string MakeBlockOutLoadCodegenCCE(const ir::CallPtr& op, codegen::Co
                                                        ValidCols(outName));
     EmitTemplated(codegen, "TLOAD", {l2HintTemplate}, {outName, bound});
     return "";
+}
+
+// ============================================================================
+// block.load_extent  -  args = [out_tile, tensor, offsets, extent]
+// extent is the per-axis transfer size and never changes the Tile's valid shape.
+// ============================================================================
+static std::string MakeBlockOutLoadExtentCodegenCCE(const ir::CallPtr& op, codegen::CodegenBase& codegenBase)
+{
+    auto& codegen = dynamic_cast<codegen::CCECodegen&>(codegenBase);
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() == 4)
+        << "block.load_extent requires 4 arguments: out_tile, tensor, offsets, extent";
+
+    auto srcTensorVarPtr = std::dynamic_pointer_cast<const ir::Var>(op->args_[1]);
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, srcTensorVarPtr != nullptr)
+        << "block.load_extent source tensor must be a Var";
+    auto offsetsTuple = std::dynamic_pointer_cast<const ir::MakeTuple>(op->args_[2]);
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, offsetsTuple != nullptr)
+        << "block.load_extent third argument must be a tuple (offsets)";
+    auto extentTuple = std::dynamic_pointer_cast<const ir::MakeTuple>(op->args_[3]);
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, extentTuple != nullptr)
+        << "block.load_extent fourth argument must be a tuple (extent)";
+    auto srcTensorType = std::dynamic_pointer_cast<const ir::TensorType>(srcTensorVarPtr->GetType());
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, srcTensorType != nullptr)
+        << "block.load_extent source must be TensorType";
+    auto dstTileType = ir::As<ir::TileType>(op->args_[0]->GetType());
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, dstTileType != nullptr)
+        << "block.load_extent first argument (out) must be a Tile";
+
+    PRO_CODEGEN_CHECK(ExternalError::NOT_IMPLEMENTED_ERROR,
+                      dstTileType->hardwareInfo_.has_value() && dstTileType->hardwareInfo_->convLayout >= 0)
+        << "block.load_extent: the destination must be a conv-layout Tile; use block.load for other Tiles";
+
+    const std::string outName = cce::GetOperandAsCode(codegen, op->args_[0]);
+    const std::string srcPtr = codegen.GetPointer(codegen.GetVarName(srcTensorVarPtr));
+    return MakeConvLoadCodegenCCE(codegen, dstTileType, srcTensorType, offsetsTuple, outName, srcPtr, "", extentTuple);
 }
 
 // ============================================================================
@@ -1177,6 +1227,7 @@ static std::string MakeBlockOutMoveCodegenCCE(const ir::CallPtr& op, codegen::Co
         PRO_CODEGEN_CHECK(ExternalError::INVALID_OPERATION,
                           !op->HasKwarg("acc_to_vec_mode") && !op->HasKwarg("relu_pre_mode") && !op->HasKwarg("phase"))
             << opName << ": a conv-layout source does not support acc_to_vec_mode/relu_pre_mode/phase";
+        codegen.Emit(src + ".SetTranspose(" + (op->GetKwarg<bool>("transpose", false) ? "true" : "false") + ");");
         EmitMoveInsertInstructionCCE(codegen, op, "TEXTRACT", dst, src, nullptr, "", row, col);
         return "";
     }
@@ -2048,6 +2099,12 @@ REGISTER_BACKEND_OP(BackendCCE, "block.load")
     .set_pipe(ir::PipeType::MTE2)
     .f_codegen([](const ir::CallPtr& op, codegen::CodegenBase& codegen) {
         return MakeBlockOutLoadCodegenCCE(op, codegen);
+    });
+
+REGISTER_BACKEND_OP(BackendCCE, "block.load_extent")
+    .set_pipe(ir::PipeType::MTE2)
+    .f_codegen([](const ir::CallPtr& op, codegen::CodegenBase& codegen) {
+        return MakeBlockOutLoadExtentCodegenCCE(op, codegen);
     });
 
 REGISTER_BACKEND_OP(BackendCCE, "block.store").f_codegen([](const ir::CallPtr& op, codegen::CodegenBase& codegen) {

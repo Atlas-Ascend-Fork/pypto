@@ -313,12 +313,30 @@ def test_conv_fmap_load_and_img2col_follow_valid_shape():
     )
     assert re.search(r"TASSIGN\(__conv_gt0_packed, \(uint64_t\)\([^)]*\.data\(\)\)\);", src)
     assert "TLOAD(__conv_gt0_packed, __conv_gt0);" in src
+    assert "__conv_gt0_packed.SetStride" not in src
     assert re.search(r"\.SetFmapH\(static_cast<uint16_t>\([^)]*\.GetValidShape\(2\)\)\);", src)
     assert re.search(r"\.SetFmapW\(static_cast<uint16_t>\([^)]*\.GetValidShape\(3\)\)\);", src)
     assert re.search(
         r"\.SetChannelSize\(static_cast<uint16_t>\([^)]*\.GetValidShape\(1\) \* [^)]*\.GetValidShape\(4\)\)\);",
         src,
     )
+
+
+def test_conv_load_with_strides_sets_them_on_the_load_descriptor():
+    @pl.jit(auto_mutex=True)
+    def k(x: pl.Tensor[[1, 16, 8, 8], pl.DT_FP16]):
+        fmap_type = pl.TileType(
+            shape=[1, 1, 2, 8, 16], dtype=pl.DT_FP16, target_memory=pl.MemorySpace.Mat, layout=pl.Layout.NC1HWC0,
+            strides=[2, 3],
+        )
+        fmap = pl.make_tile_group(type=fmap_type, addrs=0, depth=1, mutex_ids=[0])
+        with pl.section_cube():
+            pl.load(fmap.next(), x, [0, 0, 0, 0])
+
+    src = _compile_to_cce(k)
+    load = src.index("TLOAD(__conv_gt0_packed, __conv_gt0);")
+    assert src.index("__conv_gt0_packed.SetStrideH(2);") < load
+    assert src.index("__conv_gt0_packed.SetStrideW(3);") < load
 
 
 def test_sanitizer_skips_conv_load_bounds_and_keeps_matrix_load_bounds(tmp_path):

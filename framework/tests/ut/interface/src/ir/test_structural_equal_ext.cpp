@@ -579,6 +579,10 @@ TEST_F(IRStructEqTypeTest, TestTileTypeWithHardwareInfo)
     auto tl3 = std::make_shared<TileType>(std::vector<ExprPtr>{d16}, DataType::FP32, std::nullopt, std::nullopt, hw3);
     EXPECT_FALSE(structural_equal(tl1, tl3));
     EXPECT_THROW(assert_structural_equal(tl1, tl3), npu::tile_fwk::Error);
+
+    HardwareInfo hw4(TileLayout::row_major, TileLayout::none_box, 512, TilePad::null, CompactMode::normal, -1, 2, 1);
+    auto tl4 = std::make_shared<TileType>(std::vector<ExprPtr>{d16}, DataType::FP32, std::nullopt, std::nullopt, hw4);
+    EXPECT_FALSE(structural_equal(tl1, tl4));
 }
 
 TEST_F(IRStructEqTypeTest, TestTileTypeStaticAndDynamicValidShapeMismatch)

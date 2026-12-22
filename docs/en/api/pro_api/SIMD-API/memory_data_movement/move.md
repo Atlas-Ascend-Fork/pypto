@@ -29,6 +29,7 @@ pypto_pro.language.move(
     relu_pre_mode: Optional[ReluPreMode] = None,
     scale: Optional[Union[int, float, Tile]] = None,
     phase: Optional[STPhase] = None,
+    transpose: bool = False,
 ) -> None
 ```
 
@@ -43,6 +44,7 @@ pypto_pro.language.move(
 | relu_pre_mode | Input| Optional. Whether to enable on-the-fly ReLU operation during data movement from the L0C Buffer to the UB or L1 Buffer. The value is of the [pypto_pro.language.ReluPreMode](../basic_data_structures/ReluPreMode.md) type.|
 | scale | Input| Optional. Whether to enable quantization and set quantization parameters in quantization mode. When data is moved out of the L0C Buffer, Fixpipe multiplies it by this scale factor and converts it to the destination data type. It cannot be used together with dual-destination movement (AccToVecMode.DualModeSplitM / AccToVecMode.DualModeSplitN). Different input formats affect the quantization granularity. The following types are supported:<br>- **Integer or floating-point constant**: The value is first converted to a floating-point value and then encoded in FP32 mode (for example, the encoding results of scale = 2 and scale = 2.0 are the same). This mode is applicable when the entire Tile uses the same scale.<br>- **Runtime scalar expression**: The quantization scale is determined at runtime, and values need to be passed based on the data type.<br>&nbsp;&nbsp;- DT_FP32: Pass the original scale value (for example, 0.5).<br>&nbsp;&nbsp;- DT_INT32 and DT_INT64: Pass the integer converted from the pre-encoded float32 bit pattern (for example, the bit pattern integer 0x3F000000 corresponding to 0.5).<br>- **Tile type**: Each column uses an independent scale, which must meet the following requirements:<br>&nbsp;&nbsp;- The destination storage area must be the Fixpipe Buffer.<br>&nbsp;&nbsp;- The shape is [1, N] (column-wise quantization). N must be a multiple of 16 and N ≤ 512.<br>&nbsp;&nbsp;- dtype is DT_INT64.<br>&nbsp;&nbsp;- When the Tile data type of the destination operand is DT_INT8, bit46 of each DT_INT64 element in the Fixpipe Buffer Tile must be set to 1 to select signed quantization. If it is not set, negative values in the L0C Buffer will be interpreted as unsigned values.<br>&nbsp;&nbsp;- You need to move the scale data from GM to the L1 Buffer, then to the Fixpipe Buffer, and complete the MTE1→FIX synchronization.|
 | phase | Input| Optional. Whether to enable unit_flag synchronization during L0C Buffer movement. For details, see [Advanced Cube Computation](../../../../guide/programming_guide/pro/advanced_programming/cube_computation_advanced_usage.md).|
+| transpose | Input| Optional, boolean, defaulting to `False`. Whether to transpose the small fractal during L1 Buffer → L0 Buffer movement. Only supported when src_tile is a conv-layout Tile (NDC1HWC0/NC1HWC0/FRACTAL_Z/FRACTAL_Z_3D).|
 
 ## Constraints
 

@@ -7,6 +7,7 @@
 init_output
 insert
 load
+load_extent
 load_tile
 move
 store

@@ -366,6 +366,8 @@ StructuralHasher::ResultType StructuralHasher::HashType(const TypePtr& type)
             h = HashCombine(h, static_cast<ResultType>(hw.pad));
             h = HashCombine(h, static_cast<ResultType>(hw.compact));
             h = HashCombine(h, static_cast<ResultType>(hw.convLayout));
+            h = HashCombine(h, static_cast<ResultType>(hw.strideH));
+            h = HashCombine(h, static_cast<ResultType>(hw.strideW));
         } else {
             h = HashCombine(h, static_cast<ResultType>(0));
         }

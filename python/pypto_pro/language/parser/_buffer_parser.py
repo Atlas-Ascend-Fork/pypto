@@ -466,7 +466,7 @@ class BufferParserMixin:
                 shape=tile_type.shape, dtype=tile_type.dtype,
                 target_memory=tile_type.target_memory, layout=tile_type.layout,
                 fractal=tile_type.fractal, pad=tile_type.pad, compact=tile_type.compact,
-                valid_shape=tile_type.valid_shape, addr=addr, size=slot_size,
+                valid_shape=tile_type.valid_shape, strides=tile_type.strides, addr=addr, size=slot_size,
                 mutex_ids=ids, span=span,
             )
             self._record_tile_high_water(tile)

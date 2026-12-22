@@ -818,10 +818,12 @@ TEST(BackendCCEBlockOutOps, SetValidShapeRejectsArgCountMismatch)
 namespace {
 // A conv-layout destination tile: HardwareInfo.convLayout carries the Layout ordinal.
 ir::TypePtr MakeConvTileType(const std::vector<int64_t>& shape, ir::Layout layout,
-                             ir::DataType dtype = ir::DataType::FP16)
+                             ir::DataType dtype = ir::DataType::FP16, int strideH = 1, int strideW = 1)
 {
     ir::HardwareInfo hw;
     hw.convLayout = static_cast<int>(layout);
+    hw.strideH = static_cast<uint32_t>(strideH);
+    hw.strideW = static_cast<uint32_t>(strideW);
     return std::make_shared<const ir::MutexTileType>(
         ir::TileType(shape, dtype, std::make_optional(MakeMemRef(ir::MemorySpace::Mat)), std::nullopt, hw), 0);
 }
@@ -866,6 +868,51 @@ TEST(BackendCCEBlockOutOps, ConvLoadNchwInputEmitsConvGlobalTensorAndTload)
     EXPECT_CONTAINS(code, "TLOAD(__conv_gt0_packed, __conv_gt0);");
     // The conv path has no 2-D SetShape/ValidRow logic.
     EXPECT_NOT_CONTAINS(code, "SetShape");
+    EXPECT_NOT_CONTAINS(code, "SetStride");
+}
+
+TEST(BackendCCEBlockOutOps, ConvLoadWithStridesSetsThemOnLoadDescriptor)
+{
+    TestableCCECodegen codegen(ir::SectionKind::Cube);
+    auto tensor = MakeTensorVar("x", {1, 16, 8, 8}, ir::DataType::FP16, ir::Layout::ND);
+    auto tile = MakeVar("tile", MakeConvTileType({1, 1, 8, 8, 16}, ir::Layout::NC1HWC0, ir::DataType::FP16, 2, 3));
+    codegen.RegisterPointer("x", "x_ptr");
+    auto call = MakeCall("block.load", {tile, tensor, MakeOffsetsList({0, 0, 0, 0})});
+    auto* info = BackendCCE::Instance().GetOpInfo("block.load");
+    ASSERT_NE(info, nullptr);
+    info->codegenFunc(call, codegen);
+    auto code = codegen.GetEmittedCode();
+    EXPECT_CONTAINS(code, "__conv_gt0_packed.SetStrideH(2);");
+    EXPECT_CONTAINS(code, "__conv_gt0_packed.SetStrideW(3);");
+    EXPECT_LT(code.find("SetStrideW(3)"), code.find("TLOAD(__conv_gt0_packed, __conv_gt0);"));
+}
+
+TEST(BackendCCEBlockOutOps, ConvLoadExtentUsesItAsWindowShape)
+{
+    TestableCCECodegen codegen(ir::SectionKind::Cube);
+    auto tensor = MakeTensorVar("x", {1, 16, 8, 8}, ir::DataType::FP16, ir::Layout::ND);
+    auto tile = MakeConvTileVar("tile", {1, 1, 8, 8, 16}, ir::Layout::NC1HWC0);
+    codegen.RegisterPointer("x", "x_ptr");
+    auto call = MakeCall("block.load_extent",
+                         {tile, tensor, MakeOffsetsList({0, 0, 0, 0}), MakeOffsetsList({1, 16, 4, 6})});
+    auto* info = BackendCCE::Instance().GetOpInfo("block.load_extent");
+    ASSERT_NE(info, nullptr);
+    info->codegenFunc(call, codegen);
+    EXPECT_CONTAINS(codegen.GetEmittedCode(), "__conv_gt0Shape(1, 16, 4, 6)");
+}
+
+TEST(BackendCCEBlockOutOps, LoadExtentOnPlainTileIsRejected)
+{
+    TestableCCECodegen codegen(ir::SectionKind::Vector);
+    auto tensor_type = MakeTensorType();
+    auto tile_type = MakeTileType();
+    auto tensor_var = MakeVar("tensor", tensor_type);
+    auto out_var = MakeVar("out", tile_type);
+    codegen.RegisterPointer("tensor", "raw_ptr");
+    auto call = MakeCall("block.load_extent", {out_var, tensor_var, MakeOffsets(0, 0), MakeOffsetsList({16, 16})});
+    auto* info = BackendCCE::Instance().GetOpInfo("block.load_extent");
+    ASSERT_NE(info, nullptr);
+    EXPECT_THROW(info->codegenFunc(call, codegen), npu::tile_fwk::Error);
 }
 
 TEST(BackendCCEBlockOutOps, ConvLoadNcdhwInputEmitsNcdhwGlobalTensor)
@@ -1052,6 +1099,26 @@ TEST(BackendCCEBlockOutOps, ConvMoveEmitsTextract)
     auto code = codegen.GetEmittedCode();
     EXPECT_CONTAINS(code, "TEXTRACT<");
     EXPECT_NOT_CONTAINS(code, "TMOV");
+}
+
+TEST(BackendCCEBlockOutOps, ConvMoveEmitsSetTranspose)
+{
+    auto src = MakeConvTileVar("src", {9, 1, 16, 16}, ir::Layout::FRACTAL_Z);
+    auto dst = MakeVar("dst",
+                       MakeTileType({144, 16}, ir::DataType::FP16, MakeMemRef(ir::MemorySpace::Right), std::nullopt));
+    auto* info = BackendCCE::Instance().GetOpInfo("block.move");
+    ASSERT_NE(info, nullptr);
+
+    TestableCCECodegen transposed(ir::SectionKind::Cube);
+    info->codegenFunc(MakeCallWithKwargs("block.move", {dst, src, MakeOffsets({0, 0})}, {{"transpose", true}}),
+                      transposed);
+    auto code = transposed.GetEmittedCode();
+    EXPECT_CONTAINS(code, "src.tile.SetTranspose(true);");
+    EXPECT_LT(code.find("SetTranspose(true)"), code.find("TEXTRACT<"));
+
+    TestableCCECodegen plain(ir::SectionKind::Cube);
+    info->codegenFunc(MakeCall("block.move", {dst, src, MakeOffsets({0, 0})}), plain);
+    EXPECT_CONTAINS(plain.GetEmittedCode(), "src.tile.SetTranspose(false);");
 }
 
 TEST(BackendCCEBlockOutOps, ConvImg2ColEmitsTimg2col)

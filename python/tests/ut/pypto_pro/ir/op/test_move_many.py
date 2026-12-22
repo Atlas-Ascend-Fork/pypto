@@ -920,6 +920,18 @@ def test_ir_op_level_parameters_are_rejected():
 
 
 @pl.jit(auto_mutex=False)
+def _kernel_with_transpose(_e: pl.DT_INT64):
+    mt = pl.TileType(shape=[16, 16], dtype=pl.DT_FP16, target_memory=pl.MemorySpace.Mat, layout=pl.NZ)
+    lt = pl.TileType(shape=[16, 16], dtype=pl.DT_FP16, target_memory=pl.MemorySpace.Left, layout=pl.NZ)
+    pl.move((pl.make_tile(lt, addr=0),), (pl.make_tile(mt, addr=0),), transpose=True)
+
+
+def test_ir_tuple_form_rejects_transpose():
+    with pytest.raises(NotSupported, match="does not support .*transpose"):
+        _move_ops(_kernel_with_transpose)
+
+
+@pl.jit(auto_mutex=False)
 def _kernel_mixed_form_dst_tuple(_e: pl.DT_INT64):
     mt = pl.TileType(shape=[16, 16], dtype=pl.DT_FP16, target_memory=pl.MemorySpace.Mat, layout=pl.NZ)
     lt = pl.TileType(shape=[16, 16], dtype=pl.DT_FP16, target_memory=pl.MemorySpace.Left, layout=pl.NZ)

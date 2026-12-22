@@ -155,6 +155,32 @@ def load(
 
 
 @_api_decl
+def load_extent(
+    dst_tile: Tile,
+    src_tensor: Tensor,
+    /,
+    offsets: Offset,
+    extent: Offset,
+) -> None:
+    """Load data from a GM Tensor into a conv-layout Tile with an explicit per-axis transfer size.
+
+    Same transfer as ``load`` without ``order`` / ``l2_cache_mode``. ``dst_tile`` must be a
+    conv-layout Tile (NC1HWC0/NDC1HWC0/FRACTAL_Z/FRACTAL_Z_3D); use ``load`` for other Tiles.
+
+    Args:
+        dst_tile: Destination conv-layout Tile (L1 only)
+        src_tensor: Source Tensor (global memory, from kernel parameter)
+        offsets: Element-level offset per axis, e.g. ``[n, c, h, w]`` (NCHW) or ``[n, c, d, h, w]`` (NCDHW)
+        extent: Number of elements to transfer per source Tensor axis, e.g. ``[n, c, h, w]`` (NCHW)
+            or ``[n, c, d, h, w]`` (NCDHW).
+            Same length as ``offsets``; each item is an integer constant or a runtime integer
+            scalar with ``0 <= extent[i] <= src_tensor.shape[i]`` and
+            ``offsets[i] + extent[i] <= src_tensor.shape[i]``. The extent is the amount
+            transferred along each axis; it never changes the valid shape of dst_tile.
+    """
+
+
+@_api_decl
 def load_tile(
     dst_tile: Tile,
     src_tensor: Tensor,
@@ -340,6 +366,7 @@ def move(
     relu_pre_mode: Optional[ReluPreMode] = None,
     scale: Optional[Union[int, float, Tile]] = None,
     phase: Optional[STPhase] = None,
+    transpose: bool = False,
 ) -> None:
     """Move data between on-chip Tiles (tile↔tile, no GM access).
 
@@ -368,8 +395,8 @@ def move(
         src_tile: Source Tile, or a tuple/list of source Tiles (same length as ``dst_tile``)
             — the pair form is equivalent to one ``pl.move`` per pair, and the compiler
             decides how many instructions it becomes. ``offset`` / ``acc_to_vec_mode`` /
-            ``relu_pre_mode`` / ``scale`` / ``phase`` are not supported with the pair form;
-            use a single-Tile ``pl.move`` for those
+            ``relu_pre_mode`` / ``scale`` / ``phase`` / ``transpose`` are not supported with
+            the pair form; use a single-Tile ``pl.move`` for those
         offset: Optional ``[offset_m, offset_k]`` to extract a sub-block from a wider source Tile.
             When the source is in Mat (L1) and no offset is specified, the source and destination
             Tiles must have the same physical shape.
@@ -396,6 +423,9 @@ def move(
             correctly with the producer's ``AccPhase`` sequence. Acc→Mat
             supports TMOV, TEXTRACT, and TINSERT; Acc→Vec does not support an
             ``offset`` together with phase.
+        transpose: Whether to transpose the small fractal during an L1→L0 move.
+            Only supported for conv-layout source Tiles (NDC1HWC0/NC1HWC0/
+            FRACTAL_Z/FRACTAL_Z_3D); defaults to ``False``.
     """
 
 
@@ -2253,6 +2283,7 @@ def TileType(  # noqa: N802 -- the user writes pl.TileType(...), a class constru
     fractal: Optional[int] = None,
     pad: Optional[Union[TilePad, int]] = None,
     compact: Optional[int] = 1,
+    strides: Optional[Shape] = [1, 1],
 ) -> TileType:
     """Describe a tile: its shape, dtype, memory space and layout.
 
@@ -2272,6 +2303,8 @@ def TileType(  # noqa: N802 -- the user writes pl.TileType(...), a class constru
         pad: Optional padding mode, a ``pl.TilePad`` or the integer 0/1/2/3 standing for one
             (not supported by conv-layout tiles)
         compact: Optional compact flag (conv-layout tiles are always normal mode)
+        strides: Optional ``[stride_h, stride_w]`` dilation strides of the H and W axes,
+            conv-layout tiles only (a 2-D tile must omit it); defaults to ``[1, 1]`` (no dilation)
     """
 
 

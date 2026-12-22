@@ -281,7 +281,8 @@ std::optional<CoreMask> OpSpecificCores(const CallPtr& call)
     // Channel operations execute on the AIV write engine.
     if (name.rfind("channel.", 0) == 0 || name.rfind("buffer_channel.", 0) == 0)
         return CoreMask::Vector;
-    if (name == "block.load" || name == "block.expands" || name == "block.fillpad" || name == "debug.dump_tile")
+    if (name == "block.load" || name == "block.load_extent" || name == "block.expands" || name == "block.fillpad" ||
+        name == "debug.dump_tile")
         return LocalTileCore(call, 0);
     if (name == "block.store" || name == "block.move" || name == "block.insert")
         return LocalTileCore(call, 1);

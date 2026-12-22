@@ -119,6 +119,14 @@ TypePtr DeduceBlockCreateMutexTileType([[maybe_unused]] const std::vector<ExprPt
     if (conv_layout >= 0) {
         hwInfo.convLayout = conv_layout;
     }
+
+    int strideH = GetOpKwarg<int>(kwargs, "stride_h", 1);
+    int strideW = GetOpKwarg<int>(kwargs, "stride_w", 1);
+    PRO_IR_CHECK(ExternalError::OUT_OF_RANGE, strideH >= 1 && strideH <= 255 && strideW >= 1 && strideW <= 255)
+        << "The operator " << opName << " requires stride_h and stride_w in [1, 255], but got [" << strideH << ", "
+        << strideW << "]";
+    hwInfo.strideH = static_cast<uint32_t>(strideH);
+    hwInfo.strideW = static_cast<uint32_t>(strideW);
     // If explicit memref kwargs are provided (addr + size + id), attach a MemRef to the TileType.
     // This allows the PTO codegen to emit pto.alloc_tile with base_addr directly from the IR,
     // without requiring the init_memref pass.
@@ -164,6 +172,8 @@ REGISTER_OP("block.make_mutex_tile")
     .set_attr<int>("pad")
     .set_attr<int>("compact")
     .set_attr<int>("conv_layout")
+    .set_attr<int>("stride_h")
+    .set_attr<int>("stride_w")
     .f_deduce_type([]([[maybe_unused]] const std::vector<ExprPtr>& args,
                       [[maybe_unused]] const std::vector<std::pair<std::string, std::any>>& kwargs) {
         return DeduceBlockCreateMutexTileType(args, kwargs, "block.make_mutex_tile");

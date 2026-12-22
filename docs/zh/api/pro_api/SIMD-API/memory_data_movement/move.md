@@ -33,6 +33,7 @@ pypto_pro.language.move(
     relu_pre_mode: Optional[ReluPreMode] = None,
     scale: Optional[Union[int, float, Tile]] = None,
     phase: Optional[STPhase] = None,
+    transpose: bool = False,
 ) -> None
 ```
 
@@ -47,6 +48,7 @@ pypto_pro.language.move(
 | relu_pre_mode | 输入 | 可选，L0C Buffer→UB或L1 Buffer搬运时是否开启随路ReLU操作，[pypto_pro.language.ReluPreMode](../basic_data_structures/ReluPreMode.md)类型。 |
 | scale | 输入 | 可选，是否启用量化功能及设置量化模式下的量化参数，数据在搬出L0C Buffer时由Fixpipe乘以该比例并转换到目的数据类型。不支持与双目标搬运（AccToVecMode.DualModeSplitM / AccToVecMode.DualModeSplitN）同时使用。不同的传入形式会影响量化粒度，支持如下类型：<br>- **整型或浮点型常量**：先按数值转换为浮点值，再编码为FP32位模式（如scale = 2与scale = 2.0的编码结果相同），适用于整块Tile使用同一比例。<br>- **运行时标量表达式**：量化比例在运行时确定，需按数据类型传值。<br>&nbsp;&nbsp;- DT_FP32：直接传原始比例值（如0.5）。<br>&nbsp;&nbsp;- DT_INT32、DT_INT64：传预编码的float32位模式转成的整数（如0.5对应的位模式整数0x3F000000）。<br>- **Tile类型**：每列使用独立比例，需满足以下要求：<br>&nbsp;&nbsp;- 目标存储区域必须为Fixpipe Buffer。<br>&nbsp;&nbsp;- shape为[1, N]（列量化），N必须是16的倍数且N ≤ 512。<br>&nbsp;&nbsp;- dtype为DT_INT64。<br>&nbsp;&nbsp;- 目的操作数的Tile数据类型为DT_INT8时，Fixpipe Buffer中的Tile每个DT_INT64元素的bit46需置1，用于选择有符号量化；未置位时L0C Buffer中的负值会被按无符号解读。<br>&nbsp;&nbsp;- 用户需要先把比例数据从GM搬到L1 Buffer，再搬到Fixpipe Buffer，并完成MTE1→FIX同步。|
 | phase | 输入 | 可选，L0C Buffer搬运时是否启用unit_flag同步，详见[Cube计算进阶](../../../../guide/programming_guide/pro/development/advanced_programming/cube_computation_advanced_usage.md)。 |
+| transpose | 输入 | 可选，布尔类型，默认值为`False`。L1 Buffer到L0 Buffer搬运过程中是否进行小分形转置，仅支持src_tile为卷积Tile（NDC1HWC0/NC1HWC0/FRACTAL_Z/FRACTAL_Z_3D）的情况。 |
 
 ## 约束说明
 
@@ -54,6 +56,7 @@ pypto_pro.language.move(
 
   - src_tile必须为L1 Buffer上的**4维**打包权重布局``[Cin1HkWk, Cout/16, 16, Cin0]``（FRACTAL_Z）或``[Cin1KdKhKw, Cout/16, 16, Cin0]``（FRACTAL_Z_3D），折叠为L0B上的2维Right矩阵``[Cin1HkWk × Cin0, Cout1 × Cout0]``；5维``[C1, H, W, N, C0]``形式不支持该路径。
   - **offset为必配参数**：``[offset_k, offset_n]``表示折叠后矩阵内的窗口起始位置（TEXTRACT的indexRow/indexCol）；``[0, 0]``取左上角窗口，允许L1 Tile大于L0 Tile时分块提取。
+  - 配置``transpose=True``时，TEXTRACT在搬运过程中进行小分形转置。
   - NC1HWC0/NDC1HWC0的fmap窗口不走move：fmap展开使用[pypto_pro.language.img2col](img2col.md)。
 
 - 数据类型及分形约束：
@@ -100,7 +103,7 @@ pypto_pro.language.move(
   - 不支持DT_INT16、DT_UINT16、DT_INT32、DT_UINT32、DT_UINT8、DT_FP8E8M0、64-bit类型和DT_BOOL，这些dtype在单Tile搬运的组合表中没有L1 Buffer → L0A Buffer/L0B Buffer组合（UINT8仅UB→UB，FP8E8M0仅Mat→Scale*/MX与UB→UB）。
   - DT_FP4E2M1、DT_FP4E1M2在单Tile搬运的组合表中支持L1 Buffer → L0A Buffer/L0B Buffer，但需走打包搬运路径，成对形式不参与合并。
   - DT_FP32的16×16块为2个K分形，不满足单一步长，不能合并。
-  - 序列形式不支持`offset`、`acc_to_vec_mode`、`relu_pre_mode`、`scale`、`phase`，这些场景请使用单Tile调用。
+  - 序列形式不支持`offset`、`acc_to_vec_mode`、`relu_pre_mode`、`scale`、`phase`、`transpose`，这些场景请使用单Tile调用。
   - 地址须满足"同一端共享基址 + 常量相对偏移"：支持编译期常量地址的Tile、同一父Tile的子块视图（如`tile[r:r+16, c:c+16]`，保留父Tile布局，含L0A Buffer/L0B Buffer切片），以及TileGroup(depth>1).current()选中的运行时slot（要求同一端所有块来自同一次current()，即同一基址；不同基址不合并）。
   - 切片可用于本搬运；但pypto_pro.language.matmul的操作数必须是整块L0A Buffer/L0B Buffer Tile，传入L0A Buffer/L0B Buffer切片会被pypto_pro.language.matmul、pypto_pro.language.matmul_acc、pypto_pro.language.matmul_mx、pypto_pro.language.matmul_mx_acc拒绝。
   - 不能合并的配对会退化为逐对调用pypto_pro.language.move；若该对的源是子块视图，则按等价的offset形式`pypto_pro.language.move(dst, 源父Tile, [row, col])`发射，与单Tile搬运算子能力保持一致。视图的偏移是**运行时值**时无法证明编译期等距，同样按该offset形式单搬（不参与合并）。
