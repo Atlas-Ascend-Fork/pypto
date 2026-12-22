@@ -13,6 +13,7 @@
  * \brief SIMT context and launch operations used by PyPTO Pro's A5 direct-CCE path.
  */
 
+#include <algorithm>
 #include <any>
 #include <cstddef>
 #include <cstdint>
@@ -42,6 +43,8 @@ namespace ir {
 using npu::tile_fwk::ExternalError;
 
 namespace {
+
+bool IsSimtNumericConstant(const ExprPtr& expr) { return IsA<ConstInt>(expr) || IsA<ConstFloat>(expr); }
 
 TypePtr DeduceSimtContextComponentType(const std::vector<ExprPtr>& args,
                                        const std::vector<std::pair<std::string, std::any>>& kwargs)
@@ -272,9 +275,10 @@ TypePtr DeduceSimtAtomicType(const std::string& opName, size_t operandCount, std
         << opName << " does not support dtype " << dtype.ToString() << " on " << (tileType ? "UB Tile" : "GM Tensor");
 
     for (size_t i = 0; i < operandCount; ++i) {
-        auto operandType = As<ScalarType>(args[i + NUM_VALUE_2]->GetType());
+        const auto& operand = args[i + NUM_VALUE_2];
+        auto operandType = As<ScalarType>(operand->GetType());
         PRO_IR_CHECK(ExternalError::INVALID_TYPE, operandType) << opName << " operand " << i << " must be a scalar";
-        PRO_IR_CHECK(ExternalError::INVALID_TYPE, operandType->dtype_ == dtype)
+        PRO_IR_CHECK(ExternalError::INVALID_TYPE, operandType->dtype_ == dtype || IsSimtNumericConstant(operand))
             << opName << " operand " << i << " dtype must match target dtype " << dtype.ToString() << ", but got "
             << operandType->dtype_.ToString();
     }
@@ -311,8 +315,8 @@ TypePtr DeduceSimtWarpVoteType(const std::string& opName, DataType resultDtype, 
     PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, kwargs.empty()) << opName << " does not accept keyword arguments";
     auto predicateType = As<ScalarType>(args[0]->GetType());
     PRO_IR_CHECK(ExternalError::INVALID_TYPE, predicateType) << opName << " predicate must be a scalar";
-    PRO_IR_CHECK(ExternalError::INVALID_TYPE,
-                 predicateType->dtype_ == DataType::BOOL || predicateType->dtype_ == DataType::INT32)
+    PRO_IR_CHECK(ExternalError::INVALID_TYPE, predicateType->dtype_ == DataType::BOOL ||
+                                                  predicateType->dtype_ == DataType::INT32 || IsA<ConstInt>(args[0]))
         << opName << " predicate must have BOOL or INT32 dtype, got " << predicateType->dtype_.ToString();
     return std::make_shared<ScalarType>(resultDtype);
 }
@@ -334,9 +338,9 @@ ScalarTypePtr DeduceSimtWarpShuffleCommonType(const std::string& opName, const s
         << valueType->dtype_.ToString();
 
     auto widthType = As<ScalarType>(args[2]->GetType());
-    PRO_IR_CHECK(ExternalError::INVALID_TYPE, widthType && widthType->dtype_ == DataType::INT32)
-        << opName << " width must be an INT32 scalar";
     auto width = As<ConstInt>(args[2]);
+    PRO_IR_CHECK(ExternalError::INVALID_TYPE, widthType && (widthType->dtype_ == DataType::INT32 || width))
+        << opName << " width must be an INT32 scalar";
     if (width) {
         PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT,
                      width->value_ >= 1 && width->value_ <= NUM_VALUE_32 && (width->value_ & (width->value_ - 1)) == 0)
@@ -351,11 +355,11 @@ TypePtr DeduceSimtWarpShflType(const std::string& opName, const std::vector<Expr
     auto valueType = DeduceSimtWarpShuffleCommonType(opName, "src_lane", args, kwargs);
     auto srcLaneType = As<ScalarType>(args[1]->GetType());
     PRO_IR_CHECK(ExternalError::INVALID_TYPE, srcLaneType) << opName << " src_lane must be a scalar";
-    PRO_IR_CHECK(ExternalError::INVALID_TYPE, srcLaneType->dtype_ == DataType::INT32)
+    auto srcLane = As<ConstInt>(args[1]);
+    PRO_IR_CHECK(ExternalError::INVALID_TYPE, srcLaneType->dtype_ == DataType::INT32 || srcLane)
         << opName << " src_lane must have " << DataType::INT32.ToString() << " dtype, got "
         << srcLaneType->dtype_.ToString();
 
-    auto srcLane = As<ConstInt>(args[1]);
     if (srcLane) {
         PRO_IR_CHECK(ExternalError::OUT_OF_RANGE, srcLane->value_ >= 0 && srcLane->value_ < NUM_VALUE_32)
             << opName << " src_lane must be in [0, 31], got " << srcLane->value_;
@@ -369,11 +373,11 @@ TypePtr DeduceSimtWarpShflUpDownType(const std::string& opName, const std::vecto
     auto valueType = DeduceSimtWarpShuffleCommonType(opName, "delta", args, kwargs);
     auto deltaType = As<ScalarType>(args[1]->GetType());
     PRO_IR_CHECK(ExternalError::INVALID_TYPE, deltaType) << opName << " delta must be a scalar";
-    PRO_IR_CHECK(ExternalError::INVALID_TYPE, deltaType->dtype_ == DataType::UINT32)
+    auto delta = As<ConstInt>(args[1]);
+    PRO_IR_CHECK(ExternalError::INVALID_TYPE, deltaType->dtype_ == DataType::UINT32 || delta)
         << opName << " delta must have " << DataType::UINT32.ToString() << " dtype, got "
         << deltaType->dtype_.ToString();
 
-    auto delta = As<ConstInt>(args[1]);
     if (delta) {
         PRO_IR_CHECK(ExternalError::OUT_OF_RANGE, delta->value_ >= 0 && delta->value_ < NUM_VALUE_32)
             << opName << " delta must be in [0, 31], got " << delta->value_;
@@ -387,11 +391,11 @@ TypePtr DeduceSimtWarpShflXorType(const std::string& opName, const std::vector<E
     auto valueType = DeduceSimtWarpShuffleCommonType(opName, "lane_mask", args, kwargs);
     auto laneMaskType = As<ScalarType>(args[1]->GetType());
     PRO_IR_CHECK(ExternalError::INVALID_TYPE, laneMaskType) << opName << " lane_mask must be a scalar";
-    PRO_IR_CHECK(ExternalError::INVALID_TYPE, laneMaskType->dtype_ == DataType::INT32)
+    auto laneMask = As<ConstInt>(args[1]);
+    PRO_IR_CHECK(ExternalError::INVALID_TYPE, laneMaskType->dtype_ == DataType::INT32 || laneMask)
         << opName << " lane_mask must have " << DataType::INT32.ToString() << " dtype, got "
         << laneMaskType->dtype_.ToString();
 
-    auto laneMask = As<ConstInt>(args[1]);
     if (laneMask) {
         PRO_IR_CHECK(ExternalError::OUT_OF_RANGE, laneMask->value_ >= 0 && laneMask->value_ < NUM_VALUE_32)
             << opName << " lane_mask must be in [0, 31], got " << laneMask->value_;
@@ -403,29 +407,35 @@ TypePtr DeduceSimtWarpShflXorType(const std::string& opName, const std::vector<E
     return valueType;
 }
 
-TypePtr DeduceSimtMathType(const std::string& opName, size_t operandCount,
-                           std::initializer_list<DataType> supportedDtypes, const std::vector<ExprPtr>& args,
-                           std::optional<DataType> resultDtype = std::nullopt)
+ScalarTypePtr DeduceSimtMathType(const std::string& opName, size_t operandCount,
+                                 std::initializer_list<DataType> supportedDtypes, const std::vector<ExprPtr>& args,
+                                 std::optional<DataType> resultDtype = std::nullopt)
 {
     PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, args.size() == operandCount)
         << opName << " requires exactly " << operandCount << " scalar operand(s)";
 
-    DataType dtype = DataType::BOOL;
+    // Without a runtime operand, all constants must have the same supported dtype.
+    const bool allConstants = std::all_of(args.begin(), args.end(), IsSimtNumericConstant);
+    ScalarTypePtr operandType;
     for (size_t i = 0; i < args.size(); ++i) {
+        if (!allConstants && IsSimtNumericConstant(args[i])) {
+            continue;
+        }
         auto scalarType = As<ScalarType>(args[i]->GetType());
         PRO_IR_CHECK(ExternalError::INVALID_TYPE, scalarType) << opName << " operand " << i << " must be a scalar";
-        if (i == 0) {
-            dtype = scalarType->dtype_;
+        const auto dtype = scalarType->dtype_;
+        if (!operandType) {
+            operandType = scalarType;
             PRO_IR_CHECK(ExternalError::NOT_IMPLEMENTED_ERROR, IsDtypeInList(dtype, supportedDtypes))
                 << opName << " supports only " << FormatSupportedDtypes(supportedDtypes) << ", got "
                 << dtype.ToString();
         } else {
-            PRO_IR_CHECK(ExternalError::INVALID_TYPE, scalarType->dtype_ == dtype)
-                << opName << " requires operands with the same dtype, got " << dtype.ToString() << " and "
-                << scalarType->dtype_.ToString();
+            PRO_IR_CHECK(ExternalError::INVALID_TYPE, dtype == operandType->dtype_)
+                << opName << " requires operands with the same dtype, got " << operandType->dtype_.ToString() << " and "
+                << dtype.ToString();
         }
     }
-    return std::make_shared<ScalarType>(resultDtype.value_or(dtype));
+    return resultDtype ? std::make_shared<ScalarType>(*resultDtype) : operandType;
 }
 
 TypePtr DeduceSimtRintRoundType(const std::string& opName, const std::vector<ExprPtr>& args,
@@ -531,13 +541,17 @@ TypePtr DeduceSimtSadType(const std::vector<ExprPtr>& args,
     PRO_IR_CHECK(ExternalError::INVALID_TYPE, lhsType) << "simt.sad lhs must be a scalar";
     PRO_IR_CHECK(ExternalError::INVALID_TYPE, rhsType) << "simt.sad rhs must be a scalar";
     PRO_IR_CHECK(ExternalError::INVALID_TYPE, addendType) << "simt.sad addend must be a scalar";
-    PRO_IR_CHECK(ExternalError::NOT_IMPLEMENTED_ERROR,
-                 lhsType->dtype_ == DataType::INT32 || lhsType->dtype_ == DataType::UINT32)
-        << "simt.sad lhs supports only int32, uint32, got " << lhsType->dtype_.ToString();
-    PRO_IR_CHECK(ExternalError::INVALID_TYPE, rhsType->dtype_ == lhsType->dtype_)
+    const bool lhsIsConstant = IsSimtNumericConstant(args[0]);
+    const bool rhsIsConstant = IsSimtNumericConstant(args[1]);
+    const auto dtype = lhsIsConstant && !rhsIsConstant ? rhsType->dtype_ : lhsType->dtype_;
+    PRO_IR_CHECK(ExternalError::NOT_IMPLEMENTED_ERROR, dtype == DataType::INT32 || dtype == DataType::UINT32)
+        << "simt.sad difference operands support only int32, uint32, got " << dtype.ToString();
+    PRO_IR_CHECK(ExternalError::INVALID_TYPE, lhsType->dtype_ == rhsType->dtype_ || lhsIsConstant != rhsIsConstant)
         << "simt.sad lhs and rhs must have the same dtype, got lhs=" << lhsType->dtype_.ToString()
         << ", rhs=" << rhsType->dtype_.ToString();
-    PRO_IR_CHECK(ExternalError::INVALID_TYPE, addendType->dtype_ == DataType::UINT32)
+    PRO_IR_CHECK(ExternalError::INVALID_TYPE,
+                 addendType->dtype_ == DataType::UINT32 ||
+                     ((!lhsIsConstant || !rhsIsConstant) && IsSimtNumericConstant(args[2])))
         << "simt.sad addend must be uint32, got " << addendType->dtype_.ToString();
     return std::make_shared<ScalarType>(DataType::UINT32);
 }
@@ -551,7 +565,8 @@ TypePtr DeduceSimtMathSignature(const std::string& opName, std::initializer_list
     for (const auto& expectedDtype : operandDtypes) {
         auto scalarType = As<ScalarType>(args[index]->GetType());
         PRO_IR_CHECK(ExternalError::INVALID_TYPE, scalarType) << opName << " operand " << index << " must be a scalar";
-        PRO_IR_CHECK(ExternalError::INVALID_TYPE, scalarType->dtype_ == expectedDtype)
+        PRO_IR_CHECK(ExternalError::INVALID_TYPE,
+                     scalarType->dtype_ == expectedDtype || IsSimtNumericConstant(args[index]))
             << opName << " operand " << index << " must be " << expectedDtype.ToString() << ", got "
             << scalarType->dtype_.ToString();
         ++index;
@@ -568,10 +583,10 @@ TypePtr DeduceSimtScalbnType(const std::vector<ExprPtr>& args,
     auto exponentType = As<ScalarType>(args[1]->GetType());
     PRO_IR_CHECK(ExternalError::INVALID_TYPE, valueType) << "simt.scalbn value must be a scalar";
     PRO_IR_CHECK(ExternalError::INVALID_TYPE, exponentType) << "simt.scalbn exponent must be a scalar";
-    PRO_IR_CHECK(ExternalError::INVALID_TYPE, valueType->dtype_ == DataType::FP32)
+    PRO_IR_CHECK(ExternalError::INVALID_TYPE, valueType->dtype_ == DataType::FP32 || IsSimtNumericConstant(args[0]))
         << "simt.scalbn value must be fp32, got " << valueType->dtype_.ToString();
-    PRO_IR_CHECK(ExternalError::INVALID_TYPE,
-                 exponentType->dtype_ == DataType::INT32 || exponentType->dtype_ == DataType::INT64)
+    PRO_IR_CHECK(ExternalError::INVALID_TYPE, exponentType->dtype_ == DataType::INT32 ||
+                                                  exponentType->dtype_ == DataType::INT64 || IsA<ConstInt>(args[1]))
         << "simt.scalbn exponent must be int32 or int64, got " << exponentType->dtype_.ToString();
     return std::make_shared<ScalarType>(DataType::FP32);
 }
@@ -579,9 +594,9 @@ TypePtr DeduceSimtScalbnType(const std::vector<ExprPtr>& args,
 TypePtr DeduceSimtMulI32ToI64Type(const std::vector<ExprPtr>& args,
                                   const std::vector<std::pair<std::string, std::any>>& /*kwargs*/)
 {
-    DeduceSimtMathType("simt.mul_i32_to_i64", NUM_VALUE_2, {DataType::INT32, DataType::UINT32}, args);
-    auto inputType = As<ScalarType>(args[0]->GetType());
-    DataType resultDtype = inputType->dtype_ == DataType::INT32 ? DataType::INT64 : DataType::UINT64;
+    const auto operandType = DeduceSimtMathType("simt.mul_i32_to_i64", NUM_VALUE_2, {DataType::INT32, DataType::UINT32},
+                                                args);
+    const auto resultDtype = operandType->dtype_ == DataType::INT32 ? DataType::INT64 : DataType::UINT64;
     return std::make_shared<ScalarType>(resultDtype);
 }
 
@@ -953,7 +968,8 @@ REGISTER_OP("simt.byte_perm")
     .add_argument("selector", "Byte selector")
     .f_deduce_type([](const std::vector<ExprPtr>& args,
                       const std::vector<std::pair<std::string, std::any>>& /*kwargs*/) {
-        return DeduceSimtMathType("simt.byte_perm", 3, {DataType::UINT32}, args);
+        return DeduceSimtMathSignature("simt.byte_perm", {DataType::UINT32, DataType::UINT32, DataType::UINT32},
+                                       DataType::UINT32, args);
     });
 
 REGISTER_OP("simt.equ")

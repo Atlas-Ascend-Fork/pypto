@@ -26,6 +26,7 @@ from pathlib import Path
 import struct
 import sys
 import types
+from typing import Union
 
 import pytest
 
@@ -37,15 +38,16 @@ class _DType(enum.Enum):
     INT64 = "int64"
     UINT32 = "uint32"
     UINT64 = "uint64"
+    FP16 = "fp16"
     FP32 = "fp32"
     FP64 = "fp64"
     BOOL = "bool"
 
     def is_int(self):
-        return self in (self.INT32, self.INT64, self.UINT32, self.UINT64)
+        return self.value.startswith(("int", "uint"))
 
     def is_float(self):
-        return self in (self.FP32, self.FP64)
+        return self in (self.FP16, self.FP32, self.FP64)
 
     def is_storage_only(self):
         return False
@@ -197,6 +199,7 @@ def runtime(monkeypatch):
     module(
         "pypto_pro.ir._limits",
         INT32_MAX=2 ** 31 - 1, from_storage_int=lambda value, dtype: value,
+        fits=lambda value, dtype: (True, "", None),
     )
     error_names = (
         "CommonExternal", "InvalidArgument", "InvalidOperation", "InvalidShape",
@@ -257,6 +260,7 @@ def runtime(monkeypatch):
     )
     module(
         "pypto_pro.language.parser.diagnostics",
+        check_const_expr_fits_dtype=lambda *args, **kwargs: None,
         check_fits_dtype=lambda *args, **kwargs: None,
         make_const_int=lambda value, dtype=None, *, span, **kwargs: _make_constant(value, dtype or _DType.INT64, span),
     )
@@ -1279,7 +1283,7 @@ def test_legacy_struct_fields_can_use_framework_parameter_names(runtime):
 @pytest.mark.parametrize("source", [
     "pl.simt.atomic_example(tile, [0], 1)", "pl.simt.atomic_example(value=1, target=tile, offset=[0])",
 ])
-def test_atomic_impl_receives_parsed_coordinates_and_types_constants(runtime, source):
+def test_atomic_impl_preserves_parsed_coordinates_and_constants(runtime, source):
     def declaration(target, offset, value: "int"):
         pass
     runtime.declare("simt.atomic_example", declaration)
@@ -1288,14 +1292,14 @@ def test_atomic_impl_receives_parsed_coordinates_and_types_constants(runtime, so
     @runtime.registry.op_impl("simt.atomic_example")
     def build(self, target, offset, value, *, span):
         return simt._build_atomic_call(
-            self, lambda *args, **kwargs: args, target, offset, [("value", value)], span,
+            self, lambda *args, **kwargs: args, target, offset, (value,), span,
         )
 
     tile = _Expr(_TileType(_DType.INT32))
     parser = runtime.Parser(source, {"tile": tile})
     container, offset, value = parser.run("simt.atomic_example")
     assert container is tile and offset.elements[0].value == 0
-    assert value.value == 1 and value.type.dtype == _DType.INT32
+    assert value.value == 1 and value.type.dtype == _DType.INT64
     assert len(parser.evaluated) == 4 and set(parser.evaluated) == {"tile", "[0]", "0", "1"}
 
 
@@ -1307,7 +1311,7 @@ def test_atomic_operand_variable_retains_its_declared_dtype(runtime):
 
     @runtime.registry.op_impl("simt.example")
     def build(self, target, offset, value, *, span):
-        return simt._build_atomic_call(self, lambda *args, **kwargs: args[2], target, offset, [("value", value)], span)
+        return simt._build_atomic_call(self, lambda *args, **kwargs: args[2], target, offset, (value,), span)
 
     value = _Expr(_ScalarType(_DType.INT64))
     parser = runtime.Parser(
@@ -1316,19 +1320,18 @@ def test_atomic_operand_variable_retains_its_declared_dtype(runtime):
     assert parser.run("simt.example") is value
 
 
-def test_atomic_integer_target_rejects_float_literal(runtime):
-    def declaration(target, offset, value):
-        pass
-    runtime.declare("simt.example", declaration)
-    simt = runtime.simt_module()
-
-    @runtime.registry.op_impl("simt.example")
-    def build(self, target, offset, value, *, span):
-        return simt._build_atomic_call(self, lambda *args, **kwargs: None, target, offset, [("value", value)], span)
-
-    parser = runtime.Parser("pl.simt.example(tile, [0], 1.5)", {"tile": _Expr(_TileType(_DType.INT32))})
-    with pytest.raises(runtime.errors.InvalidType, match="requires an integer value"):
-        parser.run("simt.example")
+@pytest.mark.parametrize("operation, arguments", [
+    ("atomic_add", "1.5"),
+    ("atomic_cas", "1.5, 1"),
+    ("atomic_cas", "1, 1.5"),
+])
+def test_atomic_integer_target_rejects_float_literal(runtime, operation, arguments):
+    runtime.simt_module()
+    parser = runtime.Parser(
+        f"pl.simt.{operation}(tile, [0], {arguments})", {"tile": _Expr(_TileType(_DType.INT32))},
+    )
+    with pytest.raises(runtime.errors.InvalidType, match="must be an integer scalar"):
+        parser.run(f"simt.{operation}")
 
 
 def test_warp_impl_preserves_control_dtypes(runtime):
@@ -1338,19 +1341,19 @@ def test_warp_impl_preserves_control_dtypes(runtime):
     parser = runtime.Parser("pl.simt.warp_shfl_up(value, delta=1)", {"value": value})
     name, operands = parser.run("simt.warp_shfl_up")
     assert name == "simt.warp_shfl_up" and operands[0] is value
-    assert operands[1].value == 1 and operands[1].type.dtype == _DType.UINT32
+    assert operands[1].value == 1 and operands[1].type.dtype == _DType.INT64
     assert operands[2].value == 32 and operands[2].type.dtype == _DType.INT32
     assert parser.evaluated == ["value", "1"]
 
 
 @pytest.mark.parametrize("operation", ["warp_all", "warp_any", "warp_ballot"])
-def test_warp_vote_constants_use_int32_after_parsing(runtime, operation):
+def test_warp_vote_preserves_literal_dtype(runtime, operation):
     runtime.ir.create_op_call = lambda name, args, attrs, span: (name, args)
     runtime.simt_module()
     parser = runtime.Parser(f"pl.simt.{operation}(predicate=1)")
     name, operands = parser.run(f"simt.{operation}")
     assert name == f"simt.{operation}"
-    assert operands[0].value == 1 and operands[0].type.dtype == _DType.INT32
+    assert operands[0].value == 1 and operands[0].type.dtype == _DType.INT64
     assert parser.evaluated == ["1"]
 
 
@@ -1427,7 +1430,7 @@ def test_production_named_tuple_accepts_fields_named_like_framework_parameters(r
     "atomic_add", "atomic_sub", "atomic_exch", "atomic_max", "atomic_min", "atomic_and", "atomic_or", "atomic_xor",
 ])
 @pytest.mark.parametrize("arguments", ["tile, [0], 1", "value=1, target=tile, offset=[0]"])
-def test_production_atomic_builder_receives_reference_and_typed_value(runtime, operation, arguments):
+def test_production_atomic_builder_preserves_reference_and_literal_dtype(runtime, operation, arguments):
     def declaration(target, offset, value: "int"):
         pass
     runtime.declare(f"simt.{operation}", declaration)
@@ -1437,7 +1440,8 @@ def test_production_atomic_builder_receives_reference_and_typed_value(runtime, o
     parser = runtime.Parser(f"pl.simt.{operation}({arguments})", {"tile": tile})
     name, args, attrs = parser.run(f"simt.{operation}")
     assert name == f"simt.{operation}" and args[0] is tile
-    assert args[1].elements[0].value == 0 and args[2].type.dtype == _DType.INT32
+    assert args[1].elements[0].value == 0
+    assert args[2].value == 1 and args[2].type.dtype == _DType.INT64
     assert len(parser.evaluated) == 4 and set(parser.evaluated) == {"tile", "[0]", "0", "1"}
 
 
@@ -1521,6 +1525,91 @@ def test_production_simt_scalar_diagnostic_uses_the_declaration(runtime, source,
     name = "value" if op_name == "abs" else "rhs"
     assert f"{name} expects Union[int, float]" in str(error.value)
     assert error.value.span.begin_column == 1
+
+
+@pytest.mark.parametrize("source", [
+    "pl.simt.min(value, 1)",
+    "pl.simt.min(value, rhs=1)",
+    "pl.simt.min(lhs=value, rhs=1)",
+    "pl.simt.min(rhs=1, lhs=value)",
+    "pl.simt.min(value, constant)",
+])
+@pytest.mark.parametrize("dtype", [_DType.INT32, _DType.FP16])
+def test_simt_min_preserves_parsed_constant_dtype(runtime, source, dtype):
+    def declaration(lhs: "Union[int, float]", rhs: "Union[int, float]"):
+        pass
+
+    runtime.declare("simt.min", declaration)
+    runtime.ir.create_op_call = lambda name, args, attrs, span: (name, args)
+    runtime.simt_module()
+    value = _Expr(_ScalarType(dtype))
+    constant = _ConstInt(1)
+    parser = runtime.Parser(source, {"value": value, "constant": constant})
+
+    name, operands = parser.run("simt.min")
+
+    assert name == "simt.min" and operands[0] is value
+    assert operands[1].type.dtype == _DType.INT64 and operands[1].value == 1
+    assert constant.type.dtype == _DType.INT64
+
+
+@pytest.mark.parametrize("operation, dtype", [("min", _DType.INT32), ("ldexp", _DType.FP32)])
+@pytest.mark.parametrize("via_parser", [False, True])
+def test_simt_rejects_invalid_constant_before_creating_ir(runtime, operation, dtype, via_parser):
+    def unexpected_call(*args, **kwargs):
+        pytest.fail("an invalid constant reached IR call creation")
+
+    runtime.ir.create_op_call = unexpected_call
+    simt = runtime.simt_module()
+    value = _Expr(_ScalarType(dtype))
+    literal = _ConstFloat(1.0)
+    with pytest.raises(runtime.errors.InvalidType, match="must be an integer scalar") as error:
+        if via_parser:
+            parser = runtime.Parser(f"pl.simt.{operation}(x, c)", {"x": value, "c": literal})
+            parser.run(f"simt.{operation}")
+        else:
+            getattr(simt, operation)(value, literal, span=_Span())
+    assert error.value.span is literal.span
+
+
+def test_simt_min_keeps_runtime_operand_types(runtime):
+    def declaration(lhs: "Union[int, float]", rhs: "Union[int, float]"):
+        pass
+
+    runtime.declare("simt.min", declaration)
+    runtime.ir.create_op_call = lambda name, args, attrs, span: (name, args)
+    runtime.simt_module()
+    value = _Expr(_ScalarType(_DType.INT32))
+    other = _Expr(_ScalarType(_DType.INT64))
+    parser = runtime.Parser("pl.simt.min(value, other)", {"value": value, "other": other})
+
+    _, operands = parser.run("simt.min")
+
+    assert operands[0] is value and operands[1] is other
+
+
+def test_simt_sqrt_checks_declared_float(runtime):
+    def declaration(value: float):
+        pass
+
+    runtime.declare("simt.sqrt", declaration)
+    runtime.ir.create_op_call = lambda name, args, attrs, span: (name, args)
+    runtime.simt_module()
+
+    parser = runtime.Parser("pl.simt.sqrt(value=1.0)")
+    _, operands = parser.run("simt.sqrt")
+    assert operands[0].type.dtype == _DType.FP32 and operands[0].value == 1.0
+    assert parser.evaluated == ["1.0"]
+
+    for source in ("pl.simt.sqrt(1)", "pl.simt.sqrt(value=-1)"):
+        parser = runtime.Parser(source)
+        with pytest.raises(runtime.errors.InvalidType, match="value expects float"):
+            parser.run("simt.sqrt")
+
+    for nonliteral in (_ConstInt(1), _Expr(_ScalarType(_DType.INT64))):
+        parser = runtime.Parser("pl.simt.sqrt(value=a)", {"a": nonliteral})
+        with pytest.raises(runtime.errors.InvalidType, match="value expects float"):
+            parser.run("simt.sqrt")
 
 
 @pytest.fixture

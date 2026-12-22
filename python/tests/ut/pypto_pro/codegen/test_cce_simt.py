@@ -326,10 +326,10 @@ def _atomic_half_discard(
     ub,
     gm,
 ):
-    pl.simt.atomic_add(ub, [0, 0], 1.0)
+    pl.simt.atomic_add(ub, [0, 0], 2049)
     pl.simt.atomic_max(ub, [0, 1], 2.0)
     pl.simt.atomic_min(ub, [0, 2], 3.0)
-    pl.simt.atomic_add(gm, [0, 0], 1.0)
+    pl.simt.atomic_add(gm, [0, 0], -257)
     pl.simt.atomic_max(gm, [0, 1], 2.0)
     pl.simt.atomic_min(gm, [0, 2], 3.0)
 
@@ -766,8 +766,78 @@ def test_half_precision_atomic_codegen_emits_void_ub_and_gm_calls():
 
     assert re.search(r"__ubuf__\s+half\s*\*\s*ub(?:_\d+)*\b", function)
     assert re.search(r"__gm__\s+bfloat16_t\s*\*\s*gm(?:_\d+)*\b", function)
-    for intrinsic in ("atomicAdd", "atomicMax", "atomicMin"):
-        assert f"{intrinsic}(" in function
+    assert re.search(r"atomicAdd\([^\n;]+, \(\(half\)2049\)\);", function)
+    assert re.search(r"atomicAdd\([^\n;]+, \(\(bfloat16_t\)-257\)\);", function)
+    for intrinsic, value in (("atomicMax", 2), ("atomicMin", 3)):
+        for cpp_type in ("half", "bfloat16_t"):
+            assert re.search(rf"{intrinsic}\([^\n;]+, \(\({cpp_type}\){value}\.0f\)\);", function)
+
+
+def test_fp32_math_and_intrinsic_integer_literals():
+    @pl.jit(mode="simt", max_threads=1)
+    def fixed(values: pl.Tensor[[4], pl.DT_FP32]):
+        x = values[0]
+        values[1] = pl.simt.fdim(1, x)
+        values[2] = pl.simt.remainder(x, 9223372036854775808)
+        values[3] = pl.simt.fma(x, 16777217, -16777216)
+        pl.simt.atomic_add(values, [0], 16777217)
+        pl.simt.atomic_add(values, [0], 18446744073709551615)
+
+    cpp = _compile_to_cce(fixed)
+    assert "float __x = (((float)1)), __y = (" in cpp
+    assert "__y = (((float)9223372036854775808uLL));" in cpp
+    assert re.search(r"__fma\([^\n;]+, \(\(float\)16777217\), \(\(float\)-16777216\)\)", cpp)
+    for literal in ("16777217", "18446744073709551615uLL"):
+        assert re.search(rf"__atomic_add\([^\n;]+, \(\(float\){literal}\)\);", cpp)
+
+
+def test_half_math_and_intrinsic_float_literals():
+    @pl.jit(mode="simt", max_threads=1)
+    def mixed(half: pl.Tensor[[1], pl.DT_FP16], integer: pl.Tensor[[1], pl.DT_INT32]):
+        if pl.simt.ltu(2048.5, half[0]):
+            integer[0] = pl.simt.max(2147483647, integer[0])
+        half[0] = pl.simt.max(half[0], 2048.5)
+        half[0] = pl.simt.max_nan(1.0, half[0])
+        half[0] = pl.simt.fma(half[0], 1.5, -0.5)
+        half[0] = pl.simt.fma_relu(1.5, half[0], -0.5)
+
+    cpp = _compile_to_cce(mixed)
+    assert "auto __cmp_lhs = (((half)2048.5f));" in cpp
+    assert "? ((half)2048.5f) : (__isnan(((half)2048.5f))" in cpp
+    assert "auto __nan_lhs = (((half)1.0f));" in cpp
+    assert re.search(r"__fma\([^\n;]+, \(\(half\)1\.5f\), \(\(half\)-0\.5f\)\)", cpp)
+    assert "((half)__fma(((half)1.5f), " in cpp
+    assert "max((int32_t)(2147483647)," in cpp
+
+
+def test_scalbn_uses_wide_exponents_when_needed():
+    small = ir.ConstInt(2, pl.DT_INT32, ir.Span.unknown())
+    large_unsigned = ir.ConstInt(2147483650, pl.DT_UINT32, ir.Span.unknown())
+
+    @pl.jit(mode="simt", max_threads=1)
+    def scale(value: pl.Tensor[[1], pl.DT_FP32], out: pl.Tensor[[4], pl.DT_FP32]):
+        out[0] = pl.simt.scalbn(value[0], small)
+        out[1] = pl.simt.scalbn(value[0], 2147483648)
+        out[2] = pl.simt.scalbn(value[0], -2147483649)
+        out[3] = pl.simt.scalbn(value[0], large_unsigned)
+
+    cpp = _compile_to_cce(scale)
+    assert "__n = (int32_t)(2);" in cpp
+    for exponent in (2147483648, -2147483649, 2147483650):
+        assert f"int64_t __long_n = (int64_t)({exponent});" in cpp
+    assert "if (__long_n > 278)" in cpp and "else if (__long_n < -278)" in cpp
+    assert re.search(r"else \{\s+__n = \(int32_t\)__long_n;\s+\}", cpp)
+
+
+def test_warp_intrinsics_receive_literals_directly():
+    @pl.jit(mode="simt", max_threads=32)
+    def warp(out: pl.Tensor[[2], pl.DT_INT64]):
+        out[0] = pl.simt.warp_all(1)
+        out[1] = pl.simt.warp_shfl_up(1, 1, width=8)
+
+    cpp = _compile_to_cce(warp)
+    assert "__all(1)" in cpp
+    assert "__shfl_up(1, 1, 8)" in cpp
 
 
 @pytest.mark.parametrize("mode", ["simt", "simd"])
@@ -793,6 +863,7 @@ def test_atomic_codegen_uses_entry_mode_in_kernel_and_helper(mode):
             vf[32](state, old)
 
     cpp = _compile_to_cce(pure if mode == "simt" else mixed)
+    assert re.search(r"(?:__atomic_cas|atomicCAS)\([^\n;]*, 7, 3\);", cpp)
     if mode == "simt":
         assert cpp.count("__atomic_add(") == 2
         assert "__atomic_cas(" in cpp
@@ -809,11 +880,14 @@ def test_atomic_codegen_uses_entry_mode_in_kernel_and_helper(mode):
         assert "static_cast<uint64_t>" not in cpp
 
 
-@pytest.mark.parametrize("dtype", [pl.DT_FP16, pl.DT_BF16])
-def test_half_atomic_in_helper_includes_compiler_overloads(dtype):
+@pytest.mark.parametrize("dtype, cpp_type, literal", [
+    (pl.DT_FP16, "half", 2049),
+    (pl.DT_BF16, "bfloat16_t", -257),
+])
+def test_half_atomic_in_helper_includes_compiler_overloads(dtype, cpp_type, literal):
     @pl.vector_function(mode="simt")
     def update(state):
-        pl.simt.atomic_add(state, [0], 1.0)
+        pl.simt.atomic_add(state, [0], literal)
         pl.simt.atomic_max(state, [1], 2.0)
         pl.simt.atomic_min(state, [2], -2.0)
 
@@ -827,8 +901,8 @@ def test_half_atomic_in_helper_includes_compiler_overloads(dtype):
     assert cpp.count('#include "__clang_cce_simt_fp16.h"') == 1
     assert cpp.count('#include "__clang_cce_simt_bf16.h"') == 1
     assert cpp.index("__clang_cce_simt_fp16.h") < cpp.index("__clang_cce_simt_bf16.h") < cpp.index("__aicore__")
-    for name in ("add", "max", "min"):
-        assert f"__atomic_{name}(" in cpp
+    for name, value in (("add", str(literal)), ("max", "2.0f"), ("min", "-2.0f")):
+        assert re.search(rf"__atomic_{name}\([^\n;]+, \(\({cpp_type}\){re.escape(value)}\)\);", cpp)
     assert "__simt_atomic_result_" not in cpp
 
 

@@ -31,6 +31,7 @@
 #include "ir/op_attr_types.h"
 #include "ir/pipe.h"
 #include "ir/scalar_expr.h"
+#include "ir/scalar_expr_ops.h"
 #include "pypto_pro/error.h"
 
 namespace pypto {
@@ -1266,25 +1267,38 @@ std::string BuildSimtNanMinMax(const std::string& lhs, const std::string& rhs, c
     return expr.GetCode();
 }
 
+std::string GetSimtScalarCode(codegen::CCECodegen& codegen, const ir::ExprPtr& operand, const ir::DataType& dtype)
+{
+    const auto value = codegen.GetExprAsCode(operand);
+    if (ir::IsA<ir::ConstInt>(operand) || ir::IsA<ir::ConstFloat>(operand)) {
+        return codegen.ScalarCast(value, ir::GetScalarDtype(operand), dtype);
+    }
+    return value;
+}
+
 std::string MakeSimtMaxNanCodegenCCE(const ir::CallPtr& op, codegen::CodegenBase& codegenBase)
 {
     auto& codegen = dynamic_cast<codegen::CCECodegen&>(codegenBase);
-    const auto dtype = ir::As<ir::ScalarType>(op->args_[0]->GetType())->dtype_;
-    return BuildSimtNanMinMax(codegen.GetExprAsCode(op->args_[0]), codegen.GetExprAsCode(op->args_[1]), dtype, true);
+    const auto dtype = ir::As<ir::ScalarType>(op->GetType())->dtype_;
+    const auto lhs = GetSimtScalarCode(codegen, op->args_[0], dtype);
+    const auto rhs = GetSimtScalarCode(codegen, op->args_[1], dtype);
+    return BuildSimtNanMinMax(lhs, rhs, dtype, true);
 }
 
 std::string MakeSimtMinNanCodegenCCE(const ir::CallPtr& op, codegen::CodegenBase& codegenBase)
 {
     auto& codegen = dynamic_cast<codegen::CCECodegen&>(codegenBase);
-    const auto dtype = ir::As<ir::ScalarType>(op->args_[0]->GetType())->dtype_;
-    return BuildSimtNanMinMax(codegen.GetExprAsCode(op->args_[0]), codegen.GetExprAsCode(op->args_[1]), dtype, false);
+    const auto dtype = ir::As<ir::ScalarType>(op->GetType())->dtype_;
+    const auto lhs = GetSimtScalarCode(codegen, op->args_[0], dtype);
+    const auto rhs = GetSimtScalarCode(codegen, op->args_[1], dtype);
+    return BuildSimtNanMinMax(lhs, rhs, dtype, false);
 }
 
 std::string MakeSimtAtan2CodegenCCE(const ir::CallPtr& op, codegen::CodegenBase& codegenBase)
 {
     auto& codegen = dynamic_cast<codegen::CCECodegen&>(codegenBase);
-    const std::string y = codegen.GetExprAsCode(op->args_[0]);
-    const std::string x = codegen.GetExprAsCode(op->args_[1]);
+    const std::string y = GetSimtScalarCode(codegen, op->args_[0], ir::DataType::FP32);
+    const std::string x = GetSimtScalarCode(codegen, op->args_[1], ir::DataType::FP32);
     codegen::CodeEmitter expr;
     expr.EmitLine("({float __atan2_y = (" + y + ");");
     expr.EmitLine("    float __atan2_x = (" + x + ");");
@@ -1331,8 +1345,8 @@ std::string MakeSimtAtan2CodegenCCE(const ir::CallPtr& op, codegen::CodegenBase&
 std::string MakeSimtCopysignCodegenCCE(const ir::CallPtr& op, codegen::CodegenBase& codegenBase)
 {
     auto& codegen = dynamic_cast<codegen::CCECodegen&>(codegenBase);
-    const std::string magnitude = codegen.GetExprAsCode(op->args_[0]);
-    const std::string sign = codegen.GetExprAsCode(op->args_[1]);
+    const std::string magnitude = GetSimtScalarCode(codegen, op->args_[0], ir::DataType::FP32);
+    const std::string sign = GetSimtScalarCode(codegen, op->args_[1], ir::DataType::FP32);
     codegen::CodeEmitter expr;
     expr.EmitLine("({float __x = (" + magnitude + "), __y = (" + sign + ");");
     expr.EmitLine(
@@ -1346,8 +1360,8 @@ std::string MakeSimtCopysignCodegenCCE(const ir::CallPtr& op, codegen::CodegenBa
 std::string MakeSimtNextafterCodegenCCE(const ir::CallPtr& op, codegen::CodegenBase& codegenBase)
 {
     auto& codegen = dynamic_cast<codegen::CCECodegen&>(codegenBase);
-    const std::string value = codegen.GetExprAsCode(op->args_[0]);
-    const std::string direction = codegen.GetExprAsCode(op->args_[1]);
+    const std::string value = GetSimtScalarCode(codegen, op->args_[0], ir::DataType::FP32);
+    const std::string direction = GetSimtScalarCode(codegen, op->args_[1], ir::DataType::FP32);
     codegen::CodeEmitter expr;
     expr.EmitLine("({float __x = (" + value + "), __y = (" + direction + ");");
     expr.EmitLine("    uint32_t __xb = reinterpret_cast<uint32_t&>(__x);");
@@ -1970,8 +1984,8 @@ std::string MakeSimtPopcountCodegenCCE(const ir::CallPtr& op, codegen::CodegenBa
 
 std::string MakeSimtMulHiCodegenCCE(const ir::CallPtr& op, codegen::CodegenBase& codegenBase)
 {
-    const auto input = GetSimtUnaryCodegenInput(op, codegenBase);
     auto& codegen = dynamic_cast<codegen::CCECodegen&>(codegenBase);
+    const SimtUnaryCodegenInput input{ir::GetScalarDtype(op, op->span_), codegen.GetExprAsCode(op->args_[0])};
     const std::string rhs = codegen.GetExprAsCode(op->args_[1]);
     const char* intrinsic;
     const char* operandType;
@@ -2005,10 +2019,10 @@ std::string MakeSimtMulHiCodegenCCE(const ir::CallPtr& op, codegen::CodegenBase&
 
 std::string MakeSimtFmodCodegenCCE(const ir::CallPtr& op, codegen::CodegenBase& codegenBase)
 {
-    const auto input = GetSimtUnaryCodegenInput(op, codegenBase);
     auto& codegen = dynamic_cast<codegen::CCECodegen&>(codegenBase);
-    const std::string rhs = codegen.GetExprAsCode(op->args_[1]);
-    return pypto::codegen::BuildFP32FmodExpression(input.operand, rhs);
+    const std::string lhs = GetSimtScalarCode(codegen, op->args_[0], ir::DataType::FP32);
+    const std::string rhs = GetSimtScalarCode(codegen, op->args_[1], ir::DataType::FP32);
+    return pypto::codegen::BuildFP32FmodExpression(lhs, rhs);
 }
 
 std::string MakeSimtSinCodegenCCE(const ir::CallPtr& op, codegen::CodegenBase& codegenBase)
@@ -2087,14 +2101,16 @@ std::string MakeSimtCosCodegenCCE(const ir::CallPtr& op, codegen::CodegenBase& c
 std::string MakeSimtMinCodegenCCE(const ir::CallPtr& op, codegen::CodegenBase& codegenBase)
 {
     auto& codegen = dynamic_cast<codegen::CCECodegen&>(codegenBase);
-    auto scalarType = ir::As<ir::ScalarType>(op->args_[0]->GetType());
+    auto scalarType = ir::As<ir::ScalarType>(op->GetType());
     const auto& dtype = scalarType->dtype_;
-    const std::string a = codegen.GetExprAsCode(op->args_[0]);
-    const std::string b = codegen.GetExprAsCode(op->args_[1]);
     if (dtype.IsInt()) {
+        const auto a = codegen.GetExprAsCode(op->args_[0]);
+        const auto b = codegen.GetExprAsCode(op->args_[1]);
         std::string cppType = dtype.ToCTypeString();
         return "min((" + cppType + ")(" + a + "), (" + cppType + ")(" + b + "))";
     }
+    const auto a = GetSimtScalarCode(codegen, op->args_[0], dtype);
+    const auto b = GetSimtScalarCode(codegen, op->args_[1], dtype);
     if (dtype == ir::DataType::FP32) {
         return "(__isnan(" + a + ") ? " + b + " : (__isnan(" + b + ") ? " + a + " : __fminf(" + a + ", " + b + ")))";
     }
@@ -2108,14 +2124,16 @@ std::string MakeSimtMinCodegenCCE(const ir::CallPtr& op, codegen::CodegenBase& c
 std::string MakeSimtMaxCodegenCCE(const ir::CallPtr& op, codegen::CodegenBase& codegenBase)
 {
     auto& codegen = dynamic_cast<codegen::CCECodegen&>(codegenBase);
-    auto scalarType = ir::As<ir::ScalarType>(op->args_[0]->GetType());
+    auto scalarType = ir::As<ir::ScalarType>(op->GetType());
     const auto& dtype = scalarType->dtype_;
-    const std::string a = codegen.GetExprAsCode(op->args_[0]);
-    const std::string b = codegen.GetExprAsCode(op->args_[1]);
     if (dtype.IsInt()) {
+        const auto a = codegen.GetExprAsCode(op->args_[0]);
+        const auto b = codegen.GetExprAsCode(op->args_[1]);
         std::string cppType = dtype.ToCTypeString();
         return "max((" + cppType + ")(" + a + "), (" + cppType + ")(" + b + "))";
     }
+    const auto a = GetSimtScalarCode(codegen, op->args_[0], dtype);
+    const auto b = GetSimtScalarCode(codegen, op->args_[1], dtype);
     if (dtype == ir::DataType::FP32) {
         return "(__isnan(" + a + ") ? " + b + " : (__isnan(" + b + ") ? " + a + " : __fmaxf(" + a + ", " + b + ")))";
     }
@@ -2129,8 +2147,12 @@ std::string MakeSimtMaxCodegenCCE(const ir::CallPtr& op, codegen::CodegenBase& c
 std::string MakeSimtFmaCodegenCCE(const ir::CallPtr& op, codegen::CodegenBase& codegenBase)
 {
     auto& codegen = dynamic_cast<codegen::CCECodegen&>(codegenBase);
-    return "__fma(" + codegen.GetExprAsCode(op->args_[0]) + ", " + codegen.GetExprAsCode(op->args_[1]) + ", " +
-           codegen.GetExprAsCode(op->args_[2]) + ")";
+    // Mixed half and float arguments make __fma overload resolution ambiguous.
+    const auto dtype = ir::GetScalarDtype(op, op->span_);
+    const auto lhs = GetSimtScalarCode(codegen, op->args_[0], dtype);
+    const auto rhs = GetSimtScalarCode(codegen, op->args_[1], dtype);
+    const auto addend = GetSimtScalarCode(codegen, op->args_[2], dtype);
+    return "__fma(" + lhs + ", " + rhs + ", " + addend + ")";
 }
 
 std::string MakeSimtAtomicCodegenCCE(const ir::CallPtr& op, codegen::CodegenBase& codegenBase, const char* intrinsic,
@@ -2155,8 +2177,10 @@ std::string MakeSimtAtomicCodegenCCE(const ir::CallPtr& op, codegen::CodegenBase
     std::string offset = cce::GetScalarAccessOffset(codegen, op->args_[0], op->args_[1]);
     std::stringstream call;
     call << (simtKernel ? kernelIntrinsic : intrinsic) << "(" << base << " + (" << offset << ")";
+    const auto dtype = ir::As<ir::ShapedType>(op->args_[0]->GetType())->dtype_;
     for (size_t i = 2; i < op->args_.size(); ++i) {
-        call << ", " << codegen.GetExprAsCode(op->args_[i]);
+        const auto& operand = op->args_[i];
+        call << ", " << (dtype.IsFloat() ? GetSimtScalarCode(codegen, operand, dtype) : codegen.GetExprAsCode(operand));
     }
     call << ")";
     if (ir::As<ir::NoneType>(op->GetType())) {
@@ -2263,7 +2287,9 @@ std::string MakeSimtBytePermCodegenCCE(const ir::CallPtr& op, codegen::CodegenBa
 std::string MakeSimtSadCodegenCCE(const ir::CallPtr& op, codegen::CodegenBase& codegenBase)
 {
     auto& codegen = dynamic_cast<codegen::CCECodegen&>(codegenBase);
-    const auto dtype = ir::As<ir::ScalarType>(op->args_[0]->GetType())->dtype_;
+    const bool lhsIsConstant = ir::IsA<ir::ConstInt>(op->args_[0]) || ir::IsA<ir::ConstFloat>(op->args_[0]);
+    const auto& typeOperand = lhsIsConstant ? op->args_[1] : op->args_[0];
+    const auto dtype = ir::As<ir::ScalarType>(typeOperand->GetType())->dtype_;
     const std::string lhs = codegen.GetExprAsCode(op->args_[0]);
     const std::string rhs = codegen.GetExprAsCode(op->args_[1]);
     const std::string addend = codegen.GetExprAsCode(op->args_[2]);
@@ -2280,7 +2306,7 @@ std::string MakeSimtSadCodegenCCE(const ir::CallPtr& op, codegen::CodegenBase& c
 std::string MakeSimtMul24CodegenCCE(const ir::CallPtr& op, codegen::CodegenBase& codegenBase)
 {
     auto& codegen = dynamic_cast<codegen::CCECodegen&>(codegenBase);
-    const auto dtype = ir::As<ir::ScalarType>(op->args_[0]->GetType())->dtype_;
+    const auto dtype = ir::As<ir::ScalarType>(op->GetType())->dtype_;
     const std::string lhs = codegen.GetExprAsCode(op->args_[0]);
     const std::string rhs = codegen.GetExprAsCode(op->args_[1]);
     codegen::CodeEmitter expr;
@@ -2298,7 +2324,7 @@ std::string MakeSimtMul24CodegenCCE(const ir::CallPtr& op, codegen::CodegenBase&
 std::string MakeSimtHaddCodegenCCE(const ir::CallPtr& op, codegen::CodegenBase& codegenBase)
 {
     auto& codegen = dynamic_cast<codegen::CCECodegen&>(codegenBase);
-    const auto dtype = ir::As<ir::ScalarType>(op->args_[0]->GetType())->dtype_;
+    const auto dtype = ir::As<ir::ScalarType>(op->GetType())->dtype_;
     const std::string lhs = codegen.GetExprAsCode(op->args_[0]);
     const std::string rhs = codegen.GetExprAsCode(op->args_[1]);
     const std::string operandType = dtype.ToCTypeString();
@@ -2313,7 +2339,7 @@ std::string MakeSimtHaddCodegenCCE(const ir::CallPtr& op, codegen::CodegenBase& 
 std::string MakeSimtRhaddCodegenCCE(const ir::CallPtr& op, codegen::CodegenBase& codegenBase)
 {
     auto& codegen = dynamic_cast<codegen::CCECodegen&>(codegenBase);
-    const auto dtype = ir::As<ir::ScalarType>(op->args_[0]->GetType())->dtype_;
+    const auto dtype = ir::As<ir::ScalarType>(op->GetType())->dtype_;
     const std::string lhs = codegen.GetExprAsCode(op->args_[0]);
     const std::string rhs = codegen.GetExprAsCode(op->args_[1]);
     const std::string operandType = dtype.ToCTypeString();
@@ -2327,21 +2353,21 @@ std::string MakeSimtRhaddCodegenCCE(const ir::CallPtr& op, codegen::CodegenBase&
 
 std::string MakeSimtFmaReluCodegenCCE(const ir::CallPtr& op, codegen::CodegenBase& codegenBase)
 {
-    auto& codegen = dynamic_cast<codegen::CCECodegen&>(codegenBase);
-    const std::string lhs = codegen.GetExprAsCode(op->args_[0]);
-    const std::string rhs = codegen.GetExprAsCode(op->args_[1]);
-    const std::string addend = codegen.GetExprAsCode(op->args_[2]);
     const auto dtype = ir::As<ir::ScalarType>(op->GetType())->dtype_;
-    const std::string value = "((" + dtype.ToCTypeString() + ")__fma((" + lhs + "), (" + rhs + "), (" + addend + ")))";
-    return BuildSimtNanMinMax(value, "((" + dtype.ToCTypeString() + ")0.0f)", dtype, true);
+    const auto cppType = dtype.ToCTypeString();
+    const std::string value = "((" + cppType + ")" + MakeSimtFmaCodegenCCE(op, codegenBase) + ")";
+    return BuildSimtNanMinMax(value, "((" + cppType + ")0.0f)", dtype, true);
 }
 
 std::string MakeSimtUnorderedCompareCodegenCCE(const ir::CallPtr& op, codegen::CodegenBase& codegenBase,
                                                const char* comparison)
 {
     auto& codegen = dynamic_cast<codegen::CCECodegen&>(codegenBase);
-    const std::string lhs = codegen.GetExprAsCode(op->args_[0]);
-    const std::string rhs = codegen.GetExprAsCode(op->args_[1]);
+    const bool lhsIsConstant = ir::IsA<ir::ConstInt>(op->args_[0]) || ir::IsA<ir::ConstFloat>(op->args_[0]);
+    const auto& typeOperand = lhsIsConstant ? op->args_[1] : op->args_[0];
+    const auto dtype = ir::GetScalarDtype(typeOperand, typeOperand->span_);
+    const auto lhs = GetSimtScalarCode(codegen, op->args_[0], dtype);
+    const auto rhs = GetSimtScalarCode(codegen, op->args_[1], dtype);
     codegen::CodeEmitter expr;
     expr.EmitLine("({auto __cmp_lhs = (" + lhs + ");");
     expr.EmitLine("    auto __cmp_rhs = (" + rhs + ");");
@@ -2417,8 +2443,8 @@ std::string MakeSimtNormSqrtFP32Codegen(const std::string& operand)
 std::string MakeSimtHypotCodegenCCE(const ir::CallPtr& op, codegen::CodegenBase& codegenBase)
 {
     auto& codegen = dynamic_cast<codegen::CCECodegen&>(codegenBase);
-    const std::string lhs = codegen.GetExprAsCode(op->args_[0]);
-    const std::string rhs = codegen.GetExprAsCode(op->args_[1]);
+    const std::string lhs = GetSimtScalarCode(codegen, op->args_[0], ir::DataType::FP32);
+    const std::string rhs = GetSimtScalarCode(codegen, op->args_[1], ir::DataType::FP32);
     const std::string sqrtScaled = MakeSimtNormSqrtFP32Codegen("__square_sum");
     codegen::CodeEmitter expr;
     expr.EmitLine("({float __x = __fabsf(" + lhs + "), __y = __fabsf(" + rhs + ");");
@@ -2450,8 +2476,8 @@ std::string MakeSimtHypotCodegenCCE(const ir::CallPtr& op, codegen::CodegenBase&
 std::string MakeSimtPowCodegenCCE(const ir::CallPtr& op, codegen::CodegenBase& codegenBase)
 {
     auto& codegen = dynamic_cast<codegen::CCECodegen&>(codegenBase);
-    const std::string lhs = codegen.GetExprAsCode(op->args_[0]);
-    const std::string rhs = codegen.GetExprAsCode(op->args_[1]);
+    const std::string lhs = GetSimtScalarCode(codegen, op->args_[0], ir::DataType::FP32);
+    const std::string rhs = GetSimtScalarCode(codegen, op->args_[1], ir::DataType::FP32);
     codegen::CodeEmitter expr;
     expr.EmitLine("({float __x = (" + lhs + "), __y = (" + rhs + ");");
     expr.EmitLine("    float __abs_x = __fabsf(__x), __abs_y = __fabsf(__y);");
@@ -2548,8 +2574,8 @@ std::string MakeSimtPowCodegenCCE(const ir::CallPtr& op, codegen::CodegenBase& c
 std::string MakeSimtRhypotCodegenCCE(const ir::CallPtr& op, codegen::CodegenBase& codegenBase)
 {
     auto& codegen = dynamic_cast<codegen::CCECodegen&>(codegenBase);
-    const std::string lhs = codegen.GetExprAsCode(op->args_[0]);
-    const std::string rhs = codegen.GetExprAsCode(op->args_[1]);
+    const std::string lhs = GetSimtScalarCode(codegen, op->args_[0], ir::DataType::FP32);
+    const std::string rhs = GetSimtScalarCode(codegen, op->args_[1], ir::DataType::FP32);
     codegen::CodeEmitter expr;
     expr.EmitLine("({float __x = __fabsf(" + lhs + "), __y = __fabsf(" + rhs + ");");
     expr.EmitLine("    uint32_t __xb = reinterpret_cast<uint32_t&>(__x), __yb = reinterpret_cast<uint32_t&>(__y);");
@@ -2572,8 +2598,8 @@ std::string MakeSimtRhypotCodegenCCE(const ir::CallPtr& op, codegen::CodegenBase
 std::string MakeSimtFdimCodegenCCE(const ir::CallPtr& op, codegen::CodegenBase& codegenBase)
 {
     auto& codegen = dynamic_cast<codegen::CCECodegen&>(codegenBase);
-    const std::string lhs = codegen.GetExprAsCode(op->args_[0]);
-    const std::string rhs = codegen.GetExprAsCode(op->args_[1]);
+    const std::string lhs = GetSimtScalarCode(codegen, op->args_[0], ir::DataType::FP32);
+    const std::string rhs = GetSimtScalarCode(codegen, op->args_[1], ir::DataType::FP32);
     codegen::CodeEmitter expr;
     expr.EmitLine("({float __x = (" + lhs + "), __y = (" + rhs + ");");
     expr.EmitLine("    uint32_t __xb = reinterpret_cast<uint32_t&>(__x), __yb = reinterpret_cast<uint32_t&>(__y);");
@@ -2586,8 +2612,8 @@ std::string MakeSimtFdimCodegenCCE(const ir::CallPtr& op, codegen::CodegenBase& 
 std::string MakeSimtRemainderCodegenCCE(const ir::CallPtr& op, codegen::CodegenBase& codegenBase)
 {
     auto& codegen = dynamic_cast<codegen::CCECodegen&>(codegenBase);
-    const std::string lhs = codegen.GetExprAsCode(op->args_[0]);
-    const std::string rhs = codegen.GetExprAsCode(op->args_[1]);
+    const std::string lhs = GetSimtScalarCode(codegen, op->args_[0], ir::DataType::FP32);
+    const std::string rhs = GetSimtScalarCode(codegen, op->args_[1], ir::DataType::FP32);
     // Binary long division computes fmod and the quotient's low bit. The low bit
     // resolves exact half-way cases using the IEEE nearest-even quotient rule.
     codegen::CodeEmitter expr;
@@ -2670,9 +2696,9 @@ std::string MakeSimtRemainderCodegenCCE(const ir::CallPtr& op, codegen::CodegenB
 std::string MakeSimtNorm3dCodegenCCE(const ir::CallPtr& op, codegen::CodegenBase& codegenBase)
 {
     auto& codegen = dynamic_cast<codegen::CCECodegen&>(codegenBase);
-    const std::string x = codegen.GetExprAsCode(op->args_[0]);
-    const std::string y = codegen.GetExprAsCode(op->args_[1]);
-    const std::string z = codegen.GetExprAsCode(op->args_[2]);
+    const std::string x = GetSimtScalarCode(codegen, op->args_[0], ir::DataType::FP32);
+    const std::string y = GetSimtScalarCode(codegen, op->args_[1], ir::DataType::FP32);
+    const std::string z = GetSimtScalarCode(codegen, op->args_[2], ir::DataType::FP32);
     const std::string sqrtScaled = MakeSimtNormSqrtFP32Codegen("__square_sum");
     codegen::CodeEmitter expr;
     expr.EmitLine("({float __a = __fabsf(" + x + "), __b = __fabsf(" + y + "), __c = __fabsf(" + z + ");");
@@ -2710,9 +2736,9 @@ std::string MakeSimtNorm3dCodegenCCE(const ir::CallPtr& op, codegen::CodegenBase
 std::string MakeSimtRnorm3dCodegenCCE(const ir::CallPtr& op, codegen::CodegenBase& codegenBase)
 {
     auto& codegen = dynamic_cast<codegen::CCECodegen&>(codegenBase);
-    const std::string x = codegen.GetExprAsCode(op->args_[0]);
-    const std::string y = codegen.GetExprAsCode(op->args_[1]);
-    const std::string z = codegen.GetExprAsCode(op->args_[2]);
+    const std::string x = GetSimtScalarCode(codegen, op->args_[0], ir::DataType::FP32);
+    const std::string y = GetSimtScalarCode(codegen, op->args_[1], ir::DataType::FP32);
+    const std::string z = GetSimtScalarCode(codegen, op->args_[2], ir::DataType::FP32);
     codegen::CodeEmitter expr;
     expr.EmitLine("({float __a = __fabsf(" + x + "), __b = __fabsf(" + y + "), __c = __fabsf(" + z + ");");
     expr.EmitLine("    uint32_t __ab = reinterpret_cast<uint32_t&>(__a), __bb = reinterpret_cast<uint32_t&>(__b), __cb "
@@ -2756,10 +2782,10 @@ std::string MakeSimtRnorm3dCodegenCCE(const ir::CallPtr& op, codegen::CodegenBas
 std::string MakeSimtNorm4dCodegenCCE(const ir::CallPtr& op, codegen::CodegenBase& codegenBase)
 {
     auto& codegen = dynamic_cast<codegen::CCECodegen&>(codegenBase);
-    const std::string x = codegen.GetExprAsCode(op->args_[0]);
-    const std::string y = codegen.GetExprAsCode(op->args_[1]);
-    const std::string z = codegen.GetExprAsCode(op->args_[2]);
-    const std::string w = codegen.GetExprAsCode(op->args_[3]);
+    const std::string x = GetSimtScalarCode(codegen, op->args_[0], ir::DataType::FP32);
+    const std::string y = GetSimtScalarCode(codegen, op->args_[1], ir::DataType::FP32);
+    const std::string z = GetSimtScalarCode(codegen, op->args_[2], ir::DataType::FP32);
+    const std::string w = GetSimtScalarCode(codegen, op->args_[3], ir::DataType::FP32);
     const std::string sqrtScaled = MakeSimtNormSqrtFP32Codegen("__square_sum");
     codegen::CodeEmitter expr;
     expr.EmitLine("({float __a = __fabsf(" + x + "), __b = __fabsf(" + y + "), __c = __fabsf(" + z +
@@ -2802,10 +2828,10 @@ std::string MakeSimtNorm4dCodegenCCE(const ir::CallPtr& op, codegen::CodegenBase
 std::string MakeSimtRnorm4dCodegenCCE(const ir::CallPtr& op, codegen::CodegenBase& codegenBase)
 {
     auto& codegen = dynamic_cast<codegen::CCECodegen&>(codegenBase);
-    const std::string x = codegen.GetExprAsCode(op->args_[0]);
-    const std::string y = codegen.GetExprAsCode(op->args_[1]);
-    const std::string z = codegen.GetExprAsCode(op->args_[2]);
-    const std::string w = codegen.GetExprAsCode(op->args_[3]);
+    const std::string x = GetSimtScalarCode(codegen, op->args_[0], ir::DataType::FP32);
+    const std::string y = GetSimtScalarCode(codegen, op->args_[1], ir::DataType::FP32);
+    const std::string z = GetSimtScalarCode(codegen, op->args_[2], ir::DataType::FP32);
+    const std::string w = GetSimtScalarCode(codegen, op->args_[3], ir::DataType::FP32);
     codegen::CodeEmitter expr;
     expr.EmitLine("({float __a = __fabsf(" + x + "), __b = __fabsf(" + y + "), __c = __fabsf(" + z +
                   "), __d = __fabsf(" + w + ");");
@@ -2855,7 +2881,7 @@ std::string MakeSimtRnorm4dCodegenCCE(const ir::CallPtr& op, codegen::CodegenBas
 std::string MakeSimtLdexpCodegenCCE(const ir::CallPtr& op, codegen::CodegenBase& codegenBase)
 {
     auto& codegen = dynamic_cast<codegen::CCECodegen&>(codegenBase);
-    const std::string value = codegen.GetExprAsCode(op->args_[0]);
+    const std::string value = GetSimtScalarCode(codegen, op->args_[0], ir::DataType::FP32);
     const std::string exponent = codegen.GetExprAsCode(op->args_[1]);
     codegen::CodeEmitter expr;
     expr.EmitLine("({float __x = (" + value + ");");
@@ -2897,13 +2923,13 @@ std::string MakeSimtLdexpCodegenCCE(const ir::CallPtr& op, codegen::CodegenBase&
 std::string MakeSimtScalbnCodegenCCE(const ir::CallPtr& op, codegen::CodegenBase& codegenBase)
 {
     auto& codegen = dynamic_cast<codegen::CCECodegen&>(codegenBase);
-    const std::string value = codegen.GetExprAsCode(op->args_[0]);
+    const std::string value = GetSimtScalarCode(codegen, op->args_[0], ir::DataType::FP32);
     const std::string exponent = codegen.GetExprAsCode(op->args_[1]);
     const auto exponentDtype = ir::As<ir::ScalarType>(op->args_[1]->GetType())->dtype_;
     codegen::CodeEmitter expr;
     expr.EmitLine("({float __x = (" + value + ");");
     expr.EmitLine("    int32_t __n;");
-    if (exponentDtype == ir::DataType::INT64) {
+    if (exponentDtype != ir::DataType::INT32) {
         expr.EmitLine("    int64_t __long_n = (int64_t)(" + exponent + ");");
         expr.EmitLine("    if (__long_n > 278) {");
         expr.EmitLine("        __n = 278;");
@@ -4157,7 +4183,7 @@ std::string MakeSimtJnCodegenCCE(const ir::CallPtr& op, codegen::CodegenBase& co
 {
     auto& codegen = dynamic_cast<codegen::CCECodegen&>(codegenBase);
     const std::string order = codegen.GetExprAsCode(op->args_[0]);
-    const std::string value = codegen.GetExprAsCode(op->args_[1]);
+    const std::string value = GetSimtScalarCode(codegen, op->args_[1], ir::DataType::FP32);
     const std::string asymptoticSinX = MakeSimtTrigFP32Codegen("__ax", true);
     const std::string asymptoticCosX = MakeSimtTrigFP32Codegen("__ax", false);
     const std::string asymptoticSinPhase = MakeSimtTrigFP32Codegen("__phase", true);
@@ -4335,7 +4361,7 @@ std::string MakeSimtYnCodegenCCE(const ir::CallPtr& op, codegen::CodegenBase& co
 {
     auto& codegen = dynamic_cast<codegen::CCECodegen&>(codegenBase);
     const std::string order = codegen.GetExprAsCode(op->args_[0]);
-    const std::string value = codegen.GetExprAsCode(op->args_[1]);
+    const std::string value = GetSimtScalarCode(codegen, op->args_[1], ir::DataType::FP32);
     const std::string asymptoticSinX = MakeSimtTrigFP32Codegen("__x", true);
     const std::string asymptoticCosX = MakeSimtTrigFP32Codegen("__x", false);
     const std::string asymptoticSinShift = MakeSimtTrigFP32Codegen("__phase_shift - __phase", true);
@@ -4568,10 +4594,10 @@ std::string MakeSimtSaturateCodegenCCE(const ir::CallPtr& op, codegen::CodegenBa
 std::string MakeSimtMulI32ToI64CodegenCCE(const ir::CallPtr& op, codegen::CodegenBase& codegenBase)
 {
     auto& codegen = dynamic_cast<codegen::CCECodegen&>(codegenBase);
-    const auto inputType = ir::As<ir::ScalarType>(op->args_[0]->GetType());
+    const auto resultType = ir::As<ir::ScalarType>(op->GetType());
     const std::string lhs = codegen.GetExprAsCode(op->args_[0]);
     const std::string rhs = codegen.GetExprAsCode(op->args_[1]);
-    if (inputType->dtype_ == ir::DataType::INT32) {
+    if (resultType->dtype_ == ir::DataType::INT64) {
         return "__mul_i32toi64((int)(" + lhs + "), (int)(" + rhs + "))";
     }
     return "__mul_i32toi64((unsigned int)(" + lhs + "), (unsigned int)(" + rhs + "))";

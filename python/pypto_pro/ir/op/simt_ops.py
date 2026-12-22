@@ -18,19 +18,20 @@ from collections.abc import Callable, Sequence
 from typing import Any
 
 from pypto.pypto_impl import ir as _ir_core
-from pypto.pypto_impl.ir import Call, Expr, Function, Span
+from pypto.pypto_impl.ir import Call, DataType, Expr, Function, Span
 
 from ..._errors import (
     CommonExternal,
     InvalidOperation,
     InvalidShape,
-    InvalidType,
     InvalidVal,
     NotSupported,
+    PyptoProError,
+    current_span,
     error_class_of_spec_message,
 )
-from .._limits import INT32_MAX, from_storage_int
-from .._utils import _get_span_or_capture, _to_make_tuple, require_const_int
+from .._limits import INT32_MAX
+from .._utils import _get_span_or_capture, _to_make_tuple, require_const_int, require_scalar_with_dtype
 from ._op_registry import op_impl
 
 _DIM3_FIELDS = ("x", "y", "z")
@@ -56,6 +57,8 @@ def _make_dim3_context(op_name: str, span: Span | None = None) -> Expr:
 def _simt_builder(builder, *args, span, **kwargs):
     try:
         return builder(*args, **kwargs, span=span)
+    except PyptoProError:
+        raise
     except (ValueError, RuntimeError) as error:
         message = str(error)
         if builder in (cast, bitcast):
@@ -65,41 +68,33 @@ def _simt_builder(builder, *args, span, **kwargs):
         ) from error
 
 
+def _is_numeric_constant(value: Expr) -> bool:
+    return isinstance(value, (_ir_core.ConstInt, _ir_core.ConstFloat))
+
+
+def _check_constant_operands(op: str, dtype: DataType, *operands: Expr) -> None:
+    for value in operands:
+        if _is_numeric_constant(value):
+            with current_span(value.span):
+                require_scalar_with_dtype(value, dtype, subject=f"pl.simt.{op} scalar operand")
+
+
+def _check_constants_with_runtime_dtype(op: str, *operands: Expr) -> None:
+    """Check constants against the first runtime dtype. IR checks runtime operand types."""
+    runtime_type = next((value.type for value in operands if not _is_numeric_constant(value)), None)
+    if isinstance(runtime_type, _ir_core.ScalarType):
+        _check_constant_operands(op, runtime_type.dtype, *operands)
+
+
 def _build_rint_round(builder: Callable[..., Call], value: Expr, dtype, span: Span) -> Expr:
     if isinstance(dtype, Expr) and isinstance(dtype.type, _ir_core.NoneType):
         dtype = None
     return _simt_builder(builder, value, dtype=dtype, span=span)
 
 
-def _adapt_simt_constant(self, op_name: str, argument_name: str, value: Expr, dtype) -> Expr:
-    """Retype parsed numeric constants without casting runtime operands."""
-    if not isinstance(value, (_ir_core.ConstInt, _ir_core.ConstFloat)):
-        return value
-    argument_span = value.span
-    if dtype.is_int() and isinstance(value, _ir_core.ConstFloat):
-        raise InvalidType(
-            f"pl.{op_name}() requires an integer {argument_name} for dtype {dtype}",
-            parser_retry=True,
-        )
-    literal = from_storage_int(value.value, value.type.dtype) if isinstance(value, _ir_core.ConstInt) else value.value
-    return self._make_scalar_constant(literal, dtype, argument_span)
-
-
-def _build_warp_shuffle(self, builder, value, control, width: Expr | None, control_name, control_dtype, span):
-    op_name = f"simt.{builder.__name__}"
-    control = _adapt_simt_constant(self, op_name, control_name, control, control_dtype)
-    if width is None:
-        width = _ir_core.ConstInt(32, _ir_core.DataType.INT32, span)
-    else:
-        width = _adapt_simt_constant(self, op_name, "width", width, _ir_core.DataType.INT32)
-    return _simt_builder(builder, value, control, width, span=span)
-
-
 def _build_atomic_call(self, builder, target: Expr, offset: Expr, operands, span: Span) -> Expr:
     """Build an atomic call from a container and parsed per-axis coordinates."""
-    op_name = f"simt.{builder.__name__}"
-    target_type = target.type
-    shape = target_type.shape
+    shape = target.type.shape
     indices = list(_to_make_tuple(offset, span).elements)
     if len(indices) != len(shape):
         raise InvalidShape(
@@ -114,11 +109,7 @@ def _build_atomic_call(self, builder, target: Expr, offset: Expr, operands, span
     # coordinates only in the backend's GetScalarAccessOffset.
     coordinate_offset = _ir_core.MakeTuple(indices, span)
 
-    values = [
-        _adapt_simt_constant(self, op_name, name, value, target_type.dtype)
-        for name, value in operands
-    ]
-    return _simt_builder(builder, target, coordinate_offset, *values, span=span)
+    return _simt_builder(builder, target, coordinate_offset, *operands, span=span)
 
 
 def _parse_simt_launch(parser: Any, call: ast.Call, local_name: str, callee_template: Callable) -> Expr:
@@ -231,16 +222,19 @@ def lanemask_gt(span: Span | None = None) -> Call:
 
 def warp_all(predicate: Expr, span: Span | None = None) -> Call:
     """Return whether every active lane satisfies predicate."""
+    _check_constant_operands("warp_all", DataType.INT32, predicate)
     return _create_simt_call("warp_all", predicate, span=span)
 
 
 def warp_any(predicate: Expr, span: Span | None = None) -> Call:
     """Return whether any active lane satisfies predicate."""
+    _check_constant_operands("warp_any", DataType.INT32, predicate)
     return _create_simt_call("warp_any", predicate, span=span)
 
 
 def warp_ballot(predicate: Expr, span: Span | None = None) -> Call:
     """Return the active-lane predicate bit mask."""
+    _check_constant_operands("warp_ballot", DataType.INT32, predicate)
     return _create_simt_call("warp_ballot", predicate, span=span)
 
 
@@ -251,21 +245,27 @@ def warp_active_mask(span: Span | None = None) -> Call:
 
 def warp_shfl(value: Expr, src_lane: Expr, width: Expr, span: Span | None = None) -> Call:
     """Read a scalar from one source lane in the logical subgroup."""
+    _check_constant_operands("warp_shfl", DataType.INT32, src_lane, width)
     return _create_simt_call("warp_shfl", value, src_lane, width, span=span)
 
 
 def warp_shfl_up(value: Expr, delta: Expr, width: Expr, span: Span | None = None) -> Call:
     """Read a scalar from a lower-numbered lane in the logical subgroup."""
+    _check_constant_operands("warp_shfl_up", DataType.UINT32, delta)
+    _check_constant_operands("warp_shfl_up", DataType.INT32, width)
     return _create_simt_call("warp_shfl_up", value, delta, width, span=span)
 
 
 def warp_shfl_down(value: Expr, delta: Expr, width: Expr, span: Span | None = None) -> Call:
     """Read a scalar from a higher-numbered lane in the logical subgroup."""
+    _check_constant_operands("warp_shfl_down", DataType.UINT32, delta)
+    _check_constant_operands("warp_shfl_down", DataType.INT32, width)
     return _create_simt_call("warp_shfl_down", value, delta, width, span=span)
 
 
 def warp_shfl_xor(value: Expr, lane_mask: Expr, width: Expr, span: Span | None = None) -> Call:
     """Read a scalar from the lane selected by XOR with lane_mask."""
+    _check_constant_operands("warp_shfl_xor", DataType.INT32, lane_mask, width)
     return _create_simt_call("warp_shfl_xor", value, lane_mask, width, span=span)
 
 
@@ -318,11 +318,13 @@ def abs(value: Expr, span: Span | None = None) -> Call:
 
 def min(lhs: Expr, rhs: Expr, span: Span | None = None) -> Call:
     """Build a same-dtype scalar minimum call."""
+    _check_constants_with_runtime_dtype("min", lhs, rhs)
     return _create_simt_call("min", lhs, rhs, span=span)
 
 
 def max(lhs: Expr, rhs: Expr, span: Span | None = None) -> Call:
     """Build a same-dtype scalar maximum call."""
+    _check_constants_with_runtime_dtype("max", lhs, rhs)
     return _create_simt_call("max", lhs, rhs, span=span)
 
 
@@ -427,6 +429,7 @@ def popcount(value: Expr, span: Span | None = None) -> Call:
 
 def mul_hi(lhs: Expr, rhs: Expr, span: Span | None = None) -> Call:
     """Build a same-dtype integer multiply-high call."""
+    _check_constants_with_runtime_dtype("mul_hi", lhs, rhs)
     return _create_simt_call("mul_hi", lhs, rhs, span=span)
 
 
@@ -492,26 +495,31 @@ def cbrt(value: Expr, span: Span | None = None) -> Call:
 
 def max_nan(lhs: Expr, rhs: Expr, span: Span | None = None) -> Call:
     """Build an FP16 or BF16 maximum call that propagates NaN."""
+    _check_constants_with_runtime_dtype("max_nan", lhs, rhs)
     return _create_simt_call("max_nan", lhs, rhs, span=span)
 
 
 def min_nan(lhs: Expr, rhs: Expr, span: Span | None = None) -> Call:
     """Build an FP16 or BF16 minimum call that propagates NaN."""
+    _check_constants_with_runtime_dtype("min_nan", lhs, rhs)
     return _create_simt_call("min_nan", lhs, rhs, span=span)
 
 
 def atan2(y: Expr, x: Expr, span: Span | None = None) -> Call:
     """Build an FP32 quadrant-aware arc-tangent call."""
+    _check_constant_operands("atan2", DataType.FP32, y, x)
     return _create_simt_call("atan2", y, x, span=span)
 
 
 def copysign(magnitude: Expr, sign: Expr, span: Span | None = None) -> Call:
     """Build an FP32 sign-selection call."""
+    _check_constant_operands("copysign", DataType.FP32, magnitude, sign)
     return _create_simt_call("copysign", magnitude, sign, span=span)
 
 
 def nextafter(value: Expr, direction: Expr, span: Span | None = None) -> Call:
     """Build an FP32 next-representable-value call."""
+    _check_constant_operands("nextafter", DataType.FP32, value, direction)
     return _create_simt_call("nextafter", value, direction, span=span)
 
 
@@ -562,11 +570,13 @@ def signbit(value: Expr, span: Span | None = None) -> Call:
 
 def fmod(lhs: Expr, rhs: Expr, span: Span | None = None) -> Call:
     """Build an FP32 remainder call with a quotient truncated toward zero."""
+    _check_constant_operands("fmod", DataType.FP32, lhs, rhs)
     return _create_simt_call("fmod", lhs, rhs, span=span)
 
 
 def fma(lhs: Expr, rhs: Expr, addend: Expr, span: Span | None = None) -> Call:
     """Build a same-dtype floating-point fused multiply-add call."""
+    _check_constants_with_runtime_dtype("fma", lhs, rhs, addend)
     return _create_simt_call("fma", lhs, rhs, addend, span=span)
 
 
@@ -577,6 +587,7 @@ def brev(value: Expr, span: Span | None = None) -> Call:
 
 def byte_perm(lhs: Expr, rhs: Expr, selector: Expr, span: Span | None = None) -> Call:
     """Build a UINT32 byte-permutation call."""
+    _check_constant_operands("byte_perm", DataType.UINT32, lhs, rhs, selector)
     return _create_simt_call("byte_perm", lhs, rhs, selector, span=span)
 
 
@@ -597,6 +608,7 @@ def cyl_bessel_i1(value: Expr, span: Span | None = None) -> Call:
 
 def equ(lhs: Expr, rhs: Expr, span: Span | None = None) -> Call:
     """Build an unordered FP16 or BF16 equality comparison call."""
+    _check_constants_with_runtime_dtype("equ", lhs, rhs)
     return _create_simt_call("equ", lhs, rhs, span=span)
 
 
@@ -627,6 +639,7 @@ def erfinv(value: Expr, span: Span | None = None) -> Call:
 
 def fdim(lhs: Expr, rhs: Expr, span: Span | None = None) -> Call:
     """Build an FP32 positive-difference call."""
+    _check_constant_operands("fdim", DataType.FP32, lhs, rhs)
     return _create_simt_call("fdim", lhs, rhs, span=span)
 
 
@@ -637,26 +650,31 @@ def ffs(value: Expr, span: Span | None = None) -> Call:
 
 def fma_relu(lhs: Expr, rhs: Expr, addend: Expr, span: Span | None = None) -> Call:
     """Build an FP16 or BF16 fused multiply-add with ReLU call."""
+    _check_constants_with_runtime_dtype("fma_relu", lhs, rhs, addend)
     return _create_simt_call("fma_relu", lhs, rhs, addend, span=span)
 
 
 def geu(lhs: Expr, rhs: Expr, span: Span | None = None) -> Call:
     """Build an unordered FP16 or BF16 greater-or-equal comparison call."""
+    _check_constants_with_runtime_dtype("geu", lhs, rhs)
     return _create_simt_call("geu", lhs, rhs, span=span)
 
 
 def gtu(lhs: Expr, rhs: Expr, span: Span | None = None) -> Call:
     """Build an unordered FP16 or BF16 greater-than comparison call."""
+    _check_constants_with_runtime_dtype("gtu", lhs, rhs)
     return _create_simt_call("gtu", lhs, rhs, span=span)
 
 
 def hadd(lhs: Expr, rhs: Expr, span: Span | None = None) -> Call:
     """Build a signed or unsigned integer average call."""
+    _check_constants_with_runtime_dtype("hadd", lhs, rhs)
     return _create_simt_call("hadd", lhs, rhs, span=span)
 
 
 def hypot(lhs: Expr, rhs: Expr, span: Span | None = None) -> Call:
     """Build an FP32 overflow-resistant hypotenuse call."""
+    _check_constant_operands("hypot", DataType.FP32, lhs, rhs)
     return _create_simt_call("hypot", lhs, rhs, span=span)
 
 
@@ -672,16 +690,21 @@ def j1(value: Expr, span: Span | None = None) -> Call:
 
 def jn(order: Expr, value: Expr, span: Span | None = None) -> Call:
     """Build an integer-order FP32 Bessel-J call."""
+    _check_constant_operands("jn", DataType.INT32, order)
+    _check_constant_operands("jn", DataType.FP32, value)
     return _create_simt_call("jn", order, value, span=span)
 
 
 def ldexp(value: Expr, exponent: Expr, span: Span | None = None) -> Call:
     """Build an FP32/INT32 power-of-two scaling call."""
+    _check_constant_operands("ldexp", DataType.FP32, value)
+    _check_constant_operands("ldexp", DataType.INT32, exponent)
     return _create_simt_call("ldexp", value, exponent, span=span)
 
 
 def leu(lhs: Expr, rhs: Expr, span: Span | None = None) -> Call:
     """Build an unordered FP16 or BF16 less-or-equal comparison call."""
+    _check_constants_with_runtime_dtype("leu", lhs, rhs)
     return _create_simt_call("leu", lhs, rhs, span=span)
 
 
@@ -692,26 +715,31 @@ def lgamma(value: Expr, span: Span | None = None) -> Call:
 
 def ltu(lhs: Expr, rhs: Expr, span: Span | None = None) -> Call:
     """Build an unordered FP16 or BF16 less-than comparison call."""
+    _check_constants_with_runtime_dtype("ltu", lhs, rhs)
     return _create_simt_call("ltu", lhs, rhs, span=span)
 
 
 def mul24(lhs: Expr, rhs: Expr, span: Span | None = None) -> Call:
     """Build a signed or unsigned low-24-bit multiplication call."""
+    _check_constants_with_runtime_dtype("mul24", lhs, rhs)
     return _create_simt_call("mul24", lhs, rhs, span=span)
 
 
 def mul_i32_to_i64(lhs: Expr, rhs: Expr, span: Span | None = None) -> Call:
     """Build a widening INT32 or UINT32 multiplication call."""
+    _check_constants_with_runtime_dtype("mul_i32_to_i64", lhs, rhs)
     return _create_simt_call("mul_i32_to_i64", lhs, rhs, span=span)
 
 
 def norm3d(x: Expr, y: Expr, z: Expr, span: Span | None = None) -> Call:
     """Build an overflow-resistant three-dimensional FP32 norm call."""
+    _check_constant_operands("norm3d", DataType.FP32, x, y, z)
     return _create_simt_call("norm3d", x, y, z, span=span)
 
 
 def norm4d(x: Expr, y: Expr, z: Expr, w: Expr, span: Span | None = None) -> Call:
     """Build an overflow-resistant four-dimensional FP32 norm call."""
+    _check_constant_operands("norm4d", DataType.FP32, x, y, z, w)
     return _create_simt_call("norm4d", x, y, z, w, span=span)
 
 
@@ -727,36 +755,45 @@ def normcdfinv(value: Expr, span: Span | None = None) -> Call:
 
 def pow(lhs: Expr, rhs: Expr, span: Span | None = None) -> Call:
     """Build an FP32 power call."""
+    _check_constant_operands("pow", DataType.FP32, lhs, rhs)
     return _create_simt_call("pow", lhs, rhs, span=span)
 
 
 def remainder(lhs: Expr, rhs: Expr, span: Span | None = None) -> Call:
     """Build an FP32 nearest-even remainder call."""
+    _check_constant_operands("remainder", DataType.FP32, lhs, rhs)
     return _create_simt_call("remainder", lhs, rhs, span=span)
 
 
 def rhadd(lhs: Expr, rhs: Expr, span: Span | None = None) -> Call:
     """Build a signed or unsigned upward-rounded integer average call."""
+    _check_constants_with_runtime_dtype("rhadd", lhs, rhs)
     return _create_simt_call("rhadd", lhs, rhs, span=span)
 
 
 def rhypot(lhs: Expr, rhs: Expr, span: Span | None = None) -> Call:
     """Build an FP32 reciprocal-hypotenuse call."""
+    _check_constant_operands("rhypot", DataType.FP32, lhs, rhs)
     return _create_simt_call("rhypot", lhs, rhs, span=span)
 
 
 def rnorm3d(x: Expr, y: Expr, z: Expr, span: Span | None = None) -> Call:
     """Build a reciprocal three-dimensional FP32 norm call."""
+    _check_constant_operands("rnorm3d", DataType.FP32, x, y, z)
     return _create_simt_call("rnorm3d", x, y, z, span=span)
 
 
 def rnorm4d(x: Expr, y: Expr, z: Expr, w: Expr, span: Span | None = None) -> Call:
     """Build a reciprocal four-dimensional FP32 norm call."""
+    _check_constant_operands("rnorm4d", DataType.FP32, x, y, z, w)
     return _create_simt_call("rnorm4d", x, y, z, w, span=span)
 
 
 def sad(lhs: Expr, rhs: Expr, addend: Expr, span: Span | None = None) -> Call:
     """Build a signed or unsigned sum-of-absolute-difference call."""
+    if not (_is_numeric_constant(lhs) and _is_numeric_constant(rhs)):
+        _check_constants_with_runtime_dtype("sad", lhs, rhs)
+        _check_constant_operands("sad", DataType.UINT32, addend)
     return _create_simt_call("sad", lhs, rhs, addend, span=span)
 
 
@@ -767,6 +804,8 @@ def saturate(value: Expr, span: Span | None = None) -> Call:
 
 def scalbn(value: Expr, exponent: Expr, span: Span | None = None) -> Call:
     """Build an FP32 power-of-two scaling call with an INT32 or INT64 exponent."""
+    _check_constant_operands("scalbn", DataType.FP32, value)
+    _check_constant_operands("scalbn", DataType.INT64, exponent)
     return _create_simt_call("scalbn", value, exponent, span=span)
 
 
@@ -787,42 +826,51 @@ def y1(value: Expr, span: Span | None = None) -> Call:
 
 def yn(order: Expr, value: Expr, span: Span | None = None) -> Call:
     """Build an integer-order FP32 Bessel-Y call."""
+    _check_constant_operands("yn", DataType.INT32, order)
+    _check_constant_operands("yn", DataType.FP32, value)
     return _create_simt_call("yn", order, value, span=span)
+
+
+def _create_atomic_call(op: str, container: Expr, offset: Expr, *operands: Expr, span: Span | None) -> Call:
+    container_type = container.type
+    if isinstance(container_type, (_ir_core.TileType, _ir_core.TensorType)):
+        _check_constant_operands(op, container_type.dtype, *operands)
+    return _create_simt_call(op, container, offset, *operands, span=span)
 
 
 def atomic_add(container: Expr, offset: Expr, value: Expr, span: Span | None = None) -> Call:
     """Build an atomic add on one element of a SIMT Tile or Tensor."""
-    return _create_simt_call("atomic_add", container, offset, value, span=span)
+    return _create_atomic_call("atomic_add", container, offset, value, span=span)
 
 
 def atomic_sub(container: Expr, offset: Expr, value: Expr, span: Span | None = None) -> Call:
     """Build an atomic subtract on one element of a SIMT Tile or Tensor."""
-    return _create_simt_call("atomic_sub", container, offset, value, span=span)
+    return _create_atomic_call("atomic_sub", container, offset, value, span=span)
 
 
 def atomic_exch(container: Expr, offset: Expr, value: Expr, span: Span | None = None) -> Call:
     """Build an atomic exchange on one element of a SIMT Tile or Tensor."""
-    return _create_simt_call("atomic_exch", container, offset, value, span=span)
+    return _create_atomic_call("atomic_exch", container, offset, value, span=span)
 
 
 def atomic_max(container: Expr, offset: Expr, value: Expr, span: Span | None = None) -> Call:
     """Build an atomic maximum on one element of a SIMT Tile or Tensor."""
-    return _create_simt_call("atomic_max", container, offset, value, span=span)
+    return _create_atomic_call("atomic_max", container, offset, value, span=span)
 
 
 def atomic_min(container: Expr, offset: Expr, value: Expr, span: Span | None = None) -> Call:
     """Build an atomic minimum on one element of a SIMT Tile or Tensor."""
-    return _create_simt_call("atomic_min", container, offset, value, span=span)
+    return _create_atomic_call("atomic_min", container, offset, value, span=span)
 
 
 def atomic_inc(container: Expr, offset: Expr, limit: Expr, span: Span | None = None) -> Call:
     """Build an atomic wrapping increment on one SIMT counter element."""
-    return _create_simt_call("atomic_inc", container, offset, limit, span=span)
+    return _create_atomic_call("atomic_inc", container, offset, limit, span=span)
 
 
 def atomic_dec(container: Expr, offset: Expr, limit: Expr, span: Span | None = None) -> Call:
     """Build an atomic wrapping decrement on one SIMT counter element."""
-    return _create_simt_call("atomic_dec", container, offset, limit, span=span)
+    return _create_atomic_call("atomic_dec", container, offset, limit, span=span)
 
 
 def atomic_cas(
@@ -833,22 +881,22 @@ def atomic_cas(
     span: Span | None = None,
 ) -> Call:
     """Build an atomic compare-and-swap on one SIMT element."""
-    return _create_simt_call("atomic_cas", container, offset, compare, value, span=span)
+    return _create_atomic_call("atomic_cas", container, offset, compare, value, span=span)
 
 
 def atomic_and(container: Expr, offset: Expr, value: Expr, span: Span | None = None) -> Call:
     """Build an atomic bitwise AND on one SIMT element."""
-    return _create_simt_call("atomic_and", container, offset, value, span=span)
+    return _create_atomic_call("atomic_and", container, offset, value, span=span)
 
 
 def atomic_or(container: Expr, offset: Expr, value: Expr, span: Span | None = None) -> Call:
     """Build an atomic bitwise OR on one SIMT element."""
-    return _create_simt_call("atomic_or", container, offset, value, span=span)
+    return _create_atomic_call("atomic_or", container, offset, value, span=span)
 
 
 def atomic_xor(container: Expr, offset: Expr, value: Expr, span: Span | None = None) -> Call:
     """Build an atomic bitwise XOR on one SIMT element."""
-    return _create_simt_call("atomic_xor", container, offset, value, span=span)
+    return _create_atomic_call("atomic_xor", container, offset, value, span=span)
 
 
 def launch(
@@ -1678,95 +1726,100 @@ def _build_warp_active_mask(self, *, span: Span):
 
 @op_impl("simt.warp_all")
 def _build_warp_all(self, predicate: Expr, *, span: Span) -> Expr:
-    predicate = _adapt_simt_constant(self, "simt.warp_all", "predicate", predicate, _ir_core.DataType.INT32)
     return _simt_builder(warp_all, predicate, span=span)
 
 
 @op_impl("simt.warp_any")
 def _build_warp_any(self, predicate: Expr, *, span: Span) -> Expr:
-    predicate = _adapt_simt_constant(self, "simt.warp_any", "predicate", predicate, _ir_core.DataType.INT32)
     return _simt_builder(warp_any, predicate, span=span)
 
 
 @op_impl("simt.warp_ballot")
 def _build_warp_ballot(self, predicate: Expr, *, span: Span) -> Expr:
-    predicate = _adapt_simt_constant(self, "simt.warp_ballot", "predicate", predicate, _ir_core.DataType.INT32)
     return _simt_builder(warp_ballot, predicate, span=span)
 
 
 @op_impl("simt.warp_shfl")
 def _build_warp_shfl(self, value: Expr, src_lane: Expr, width: Expr | None = None, *, span: Span) -> Expr:
-    return _build_warp_shuffle(self, warp_shfl, value, src_lane, width, "src_lane", _ir_core.DataType.INT32, span)
+    if width is None:
+        width = _ir_core.ConstInt(32, DataType.INT32, span)
+    return _simt_builder(warp_shfl, value, src_lane, width, span=span)
 
 
 @op_impl("simt.warp_shfl_up")
 def _build_warp_shfl_up(self, value: Expr, delta: Expr, width: Expr | None = None, *, span: Span) -> Expr:
-    return _build_warp_shuffle(self, warp_shfl_up, value, delta, width, "delta", _ir_core.DataType.UINT32, span)
+    if width is None:
+        width = _ir_core.ConstInt(32, DataType.INT32, span)
+    return _simt_builder(warp_shfl_up, value, delta, width, span=span)
 
 
 @op_impl("simt.warp_shfl_down")
 def _build_warp_shfl_down(self, value: Expr, delta: Expr, width: Expr | None = None, *, span: Span) -> Expr:
-    return _build_warp_shuffle(self, warp_shfl_down, value, delta, width, "delta", _ir_core.DataType.UINT32, span)
+    if width is None:
+        width = _ir_core.ConstInt(32, DataType.INT32, span)
+    return _simt_builder(warp_shfl_down, value, delta, width, span=span)
 
 
 @op_impl("simt.warp_shfl_xor")
 def _build_warp_shfl_xor(self, value: Expr, lane_mask: Expr, width: Expr | None = None, *, span: Span) -> Expr:
-    return _build_warp_shuffle(self, warp_shfl_xor, value, lane_mask, width, "lane_mask", _ir_core.DataType.INT32, span)
+    if width is None:
+        width = _ir_core.ConstInt(32, DataType.INT32, span)
+    return _simt_builder(warp_shfl_xor, value, lane_mask, width, span=span)
 
 
 @op_impl("simt.atomic_add")
 def _build_atomic_add(self, target: Expr, offset: Expr, value: Expr, *, span: Span) -> Expr:
-    return _build_atomic_call(self, atomic_add, target, offset, [("value", value)], span)
+    return _build_atomic_call(self, atomic_add, target, offset, (value,), span)
 
 
 @op_impl("simt.atomic_sub")
 def _build_atomic_sub(self, target: Expr, offset: Expr, value: Expr, *, span: Span) -> Expr:
-    return _build_atomic_call(self, atomic_sub, target, offset, [("value", value)], span)
+    return _build_atomic_call(self, atomic_sub, target, offset, (value,), span)
 
 
 @op_impl("simt.atomic_exch")
 def _build_atomic_exch(self, target: Expr, offset: Expr, value: Expr, *, span: Span) -> Expr:
-    return _build_atomic_call(self, atomic_exch, target, offset, [("value", value)], span)
+    return _build_atomic_call(self, atomic_exch, target, offset, (value,), span)
 
 
 @op_impl("simt.atomic_max")
 def _build_atomic_max(self, target: Expr, offset: Expr, value: Expr, *, span: Span) -> Expr:
-    return _build_atomic_call(self, atomic_max, target, offset, [("value", value)], span)
+    return _build_atomic_call(self, atomic_max, target, offset, (value,), span)
 
 
 @op_impl("simt.atomic_min")
 def _build_atomic_min(self, target: Expr, offset: Expr, value: Expr, *, span: Span) -> Expr:
-    return _build_atomic_call(self, atomic_min, target, offset, [("value", value)], span)
+    return _build_atomic_call(self, atomic_min, target, offset, (value,), span)
 
 
 @op_impl("simt.atomic_and")
 def _build_atomic_and(self, target: Expr, offset: Expr, value: Expr, *, span: Span) -> Expr:
-    return _build_atomic_call(self, atomic_and, target, offset, [("value", value)], span)
+    return _build_atomic_call(self, atomic_and, target, offset, (value,), span)
 
 
 @op_impl("simt.atomic_or")
 def _build_atomic_or(self, target: Expr, offset: Expr, value: Expr, *, span: Span) -> Expr:
-    return _build_atomic_call(self, atomic_or, target, offset, [("value", value)], span)
+    return _build_atomic_call(self, atomic_or, target, offset, (value,), span)
 
 
 @op_impl("simt.atomic_xor")
 def _build_atomic_xor(self, target: Expr, offset: Expr, value: Expr, *, span: Span) -> Expr:
-    return _build_atomic_call(self, atomic_xor, target, offset, [("value", value)], span)
+    return _build_atomic_call(self, atomic_xor, target, offset, (value,), span)
 
 
 @op_impl("simt.atomic_inc")
 def _build_atomic_inc(self, target: Expr, offset: Expr, limit: Expr, *, span: Span) -> Expr:
-    return _build_atomic_call(self, atomic_inc, target, offset, [("limit", limit)], span)
+    return _build_atomic_call(self, atomic_inc, target, offset, (limit,), span)
 
 
 @op_impl("simt.atomic_dec")
 def _build_atomic_dec(self, target: Expr, offset: Expr, limit: Expr, *, span: Span) -> Expr:
-    return _build_atomic_call(self, atomic_dec, target, offset, [("limit", limit)], span)
+    return _build_atomic_call(self, atomic_dec, target, offset, (limit,), span)
 
 
 @op_impl("simt.atomic_cas")
 def _build_atomic_cas(self, target: Expr, offset: Expr, compare: Expr, value: Expr, *, span: Span) -> Expr:
-    return _build_atomic_call(self, atomic_cas, target, offset, [("compare", compare), ("value", value)], span)
+    return _build_atomic_call(self, atomic_cas, target, offset, (compare, value), span)
 
 
 @op_impl("simt.linear_thread_idx")

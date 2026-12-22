@@ -359,6 +359,38 @@ TEST(SimtOpsTest, WarpShuffleAndReductionTypes)
     }
 }
 
+TEST(SimtOpsTest, MixedLiteralsKeepSourceNodesAndSelectOperandOverload)
+{
+    auto& registry = OpRegistry::GetInstance();
+    auto one = std::make_shared<ConstInt>(1, DataType::INT64, Sp());
+    auto half = MakeScalarVar("half", DataType::FP16);
+    auto u32 = MakeScalarVar("u32", DataType::UINT32);
+    for (const auto& args : {std::vector<ExprPtr>{one, half}, std::vector<ExprPtr>{half, one}}) {
+        for (const auto& name : {"simt.min", "simt.ltu"}) {
+            auto call = registry.Create(name, args, Sp());
+            EXPECT_EQ(call->args_, args);
+            EXPECT_EQ(As<ScalarType>(call->GetType())->dtype_,
+                      std::string(name) == "simt.min" ? DataType::FP16 : DataType::BOOL);
+        }
+    }
+    auto large = std::make_shared<ConstInt>(2147483648LL, DataType::INT64, Sp());
+    auto minimum = registry.Create("simt.min", {one, large}, Sp());
+    EXPECT_EQ(As<ScalarType>(minimum->GetType())->dtype_, DataType::INT64);
+    auto factor = std::make_shared<ConstFloat>(1.5, DataType::FP32, Sp());
+    auto fma = registry.Create("simt.fma", {factor, factor, half}, Sp());
+    EXPECT_EQ(As<ScalarType>(fma->GetType())->dtype_, DataType::FP16);
+    auto sad = registry.Create("simt.sad", {large, u32, one}, Sp());
+    EXPECT_EQ(sad->args_[0], large);
+    EXPECT_EQ(sad->args_[2], one);
+    EXPECT_THROW((void)registry.Create("simt.sad", {one, large, u32}, Sp()), npu::tile_fwk::Error);
+    auto product = registry.Create("simt.mul_i32_to_i64", {one, u32}, Sp());
+    EXPECT_EQ(As<ScalarType>(product->GetType())->dtype_, DataType::UINT64);
+    EXPECT_EQ(registry.Create("simt.warp_all", {one}, Sp())->args_[0], one);
+    const std::vector<ExprPtr> shuffleArgs{one, one, one};
+    EXPECT_EQ(registry.Create("simt.warp_shfl_up", shuffleArgs, Sp())->args_, shuffleArgs);
+    EXPECT_THROW((void)registry.Create("simt.fma", {one, half, u32}, Sp()), npu::tile_fwk::Error);
+}
+
 TEST(SimtOpsTest, RejectsInvalidWarpContracts)
 {
     auto& registry = OpRegistry::GetInstance();
@@ -366,16 +398,27 @@ TEST(SimtOpsTest, RejectsInvalidWarpContracts)
     auto bf16_value = MakeScalarVar("bf16_value", DataType::BF16);
     auto i16_value = MakeScalarVar("i16_value", DataType::INT16);
     auto src_lane = std::make_shared<ConstInt>(1, DataType::INT32, Sp());
-    auto wrong_control = std::make_shared<ConstInt>(1, DataType::UINT32, Sp());
+    auto wrong_control = MakeScalarVar("wrong_control", DataType::UINT32);
     auto width_3 = std::make_shared<ConstInt>(3, DataType::INT32, Sp());
     auto width_8 = std::make_shared<ConstInt>(8, DataType::INT32, Sp());
     auto lane_mask_8 = std::make_shared<ConstInt>(8, DataType::INT32, Sp());
+    auto float_control = std::make_shared<ConstFloat>(1.0, DataType::FP32, Sp());
 
     EXPECT_THROW((void)registry.Create("simt.warp_ballot", {fp32_value}, Sp()), npu::tile_fwk::Error);
+    EXPECT_THROW((void)registry.Create("simt.warp_ballot", {float_control}, Sp()), npu::tile_fwk::Error);
+    EXPECT_THROW((void)registry.Create("simt.warp_all", {wrong_control}, Sp()), npu::tile_fwk::Error);
     EXPECT_THROW((void)registry.Create("simt.warp_shfl", {i16_value, src_lane, width_8}, Sp()), npu::tile_fwk::Error);
     EXPECT_THROW((void)registry.Create("simt.warp_shfl", {fp32_value, wrong_control, width_8}, Sp()),
                  npu::tile_fwk::Error);
     EXPECT_THROW((void)registry.Create("simt.warp_shfl", {fp32_value, src_lane, width_3}, Sp()), npu::tile_fwk::Error);
+    EXPECT_THROW((void)registry.Create("simt.warp_shfl", {fp32_value, float_control, width_8}, Sp()),
+                 npu::tile_fwk::Error);
+    EXPECT_THROW((void)registry.Create("simt.warp_shfl_up", {fp32_value, float_control, width_8}, Sp()),
+                 npu::tile_fwk::Error);
+    EXPECT_THROW((void)registry.Create("simt.warp_shfl_xor", {fp32_value, float_control, width_8}, Sp()),
+                 npu::tile_fwk::Error);
+    EXPECT_THROW((void)registry.Create("simt.warp_shfl", {fp32_value, src_lane, float_control}, Sp()),
+                 npu::tile_fwk::Error);
     EXPECT_THROW((void)registry.Create("simt.warp_shfl_xor", {fp32_value, lane_mask_8, width_8}, Sp()),
                  npu::tile_fwk::Error);
     EXPECT_THROW((void)registry.Create("simt.warp_reduce_add", {bf16_value}, Sp()), npu::tile_fwk::Error);

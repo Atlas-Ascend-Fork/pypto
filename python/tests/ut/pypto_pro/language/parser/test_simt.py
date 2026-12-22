@@ -26,6 +26,7 @@ from pypto_pro._errors import (
     PyptoProError,
     RuntimeFailure,
 )
+from pypto_pro.ir.op import simt
 import pypto_pro.language as pl
 import pytest
 
@@ -922,10 +923,10 @@ def test_simt_constant_controls_keep_api_adaptation_through_helper():
     assert shuffle.name == "simt.warp_shfl_up"
     assert isinstance(shuffle.args[1], ir.ConstInt)
     assert shuffle.args[1].value == 1
-    assert shuffle.args[1].type.dtype == pl.DT_UINT32
+    assert shuffle.args[1].type.dtype == pl.DT_INT64
     assert isinstance(shuffle.args[2], ir.ConstInt)
     assert shuffle.args[2].value == 32
-    assert shuffle.args[2].type.dtype == pl.DT_INT32
+    assert shuffle.args[2].type.dtype == pl.DT_INT64
 
 
 def test_simt_thread_dependent_helper_argument_stays_runtime():
@@ -1348,6 +1349,47 @@ def test_warp_controls_follow_expression_range_checks(use_shuffle):
         kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
 
 
+def test_fixed_signatures_keep_constant_only_operands():
+    @pl.vector_function(mode="simt", max_threads=32)
+    def literals():
+        pl.simt.warp_all(1)
+        pl.simt.warp_shfl_up(1, 1, width=8)
+        pl.simt.jn(2, 1)
+        pl.simt.byte_perm(1, 2, 3)
+
+    @pl.jit(auto_mutex=False)
+    def kernel():
+        with pl.section_vector():
+            literals[32]()
+
+    program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    calls = _discarded_calls(program.get_function("literals"))
+    results = {
+        "simt.warp_all": pl.DT_INT32,
+        "simt.warp_shfl_up": pl.DT_INT64,
+        "simt.jn": pl.DT_FP32,
+        "simt.byte_perm": pl.DT_UINT32,
+    }
+    assert [call.name for call in calls] == list(results)
+    for call in calls:
+        assert all(isinstance(arg, ir.ConstInt) and arg.type.dtype == pl.DT_INT64 for arg in call.args)
+        assert call.type.dtype == results[call.name]
+
+
+def test_warp_vote_checks_integer_constant_range():
+    @pl.vector_function(mode="simt", max_threads=32)
+    def vote():
+        pl.simt.warp_all(2147483648)
+
+    @pl.jit(auto_mutex=False)
+    def kernel():
+        with pl.section_vector():
+            vote[32]()
+
+    with pytest.raises(OutOfRange, match=r"simt\.warp_all"):
+        kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+
+
 def test_warp_operation_rejected_outside_simt_function():
     with pytest.raises(InvalidOperation, match="only be used inside"):
 
@@ -1686,13 +1728,39 @@ def test_half_precision_atomic_result_cannot_be_returned(dtype):
         _parse_one_tile_function(add_result, dtype)
 
 
-def test_atomic_add_rejects_float_literal_for_integer_target():
+def test_atomic_add_integer_target_rejects_float_literal():
     @pl.vector_function(mode="simt")
     def float_literal(dst):
-        pl.simt.atomic_add(dst, [0, 0], 1.0)
+        pl.simt.atomic_add(dst, [0, 0], 1.5)
 
-    with pytest.raises(InvalidType, match="requires an integer value"):
+    with pytest.raises(InvalidType, match=r"simt\.atomic_add.*integer scalar"):
         _parse_one_tile_function(float_literal, pl.DT_INT32)
+
+
+@pytest.mark.parametrize("literal", [1.0, 1.9])
+def test_simt_min_rejects_float_literals_for_integer_operands(literal):
+    @pl.vector_function(mode="simt")
+    def mixed(dst):
+        pl.simt.min(literal, dst[0, 0])
+
+    with pytest.raises(InvalidType, match=r"simt\.min.*integer scalar"):
+        _parse_one_tile_function(mixed, pl.DT_INT32)
+
+
+@pytest.mark.parametrize("dtype, literal", [
+    (pl.DT_UINT32, -1),
+    (pl.DT_INT32, 2147483648),
+    (pl.DT_FP16, 65505),
+    (pl.DT_INT64, 18446744073709551615),
+])
+def test_mixed_constant_range_checked_before_conversion(dtype, literal):
+    @pl.vector_function(mode="simt")
+    def mixed(dst):
+        pl.simt.min(literal, dst[0, 0])
+
+    with pytest.raises(OutOfRange, match="simt.min") as error:
+        _parse_one_tile_function(mixed, dtype)
+    assert not error.value.parser_retry
 
 
 def test_atomic_rmw_interfaces_build_distinct_ir_ops():
@@ -1871,6 +1939,176 @@ def test_scalar_math_is_available_in_simt_functions():
     function_ir = str(scalar_math)
     for name in ("abs", "min", "sqrt", "fma"):
         assert f"simt.{name}(" in function_ir
+
+
+def test_simt_binary_math_uses_runtime_dtype_in_either_operand_order():
+    @pl.vector_function(mode="simt", max_threads=1)
+    def body(half: pl.DT_FP16, single: pl.DT_FP32):
+        pl.simt.min(lhs=1, rhs=half)
+        pl.simt.min(lhs=half, rhs=1)
+        pl.simt.max_nan(1, half)
+        pl.simt.max_nan(half, 1)
+        pl.simt.min_nan(1, half)
+        pl.simt.min_nan(half, 1)
+        pl.simt.atan2(1, single)
+        pl.simt.atan2(single, 1)
+        pl.simt.copysign(1, single)
+        pl.simt.copysign(single, 1)
+        pl.simt.nextafter(1, single)
+        pl.simt.nextafter(single, 1)
+        pl.simt.fmod(1, single)
+        pl.simt.fmod(single, 1)
+
+    @pl.jit(auto_mutex=False)
+    def kernel(half: pl.DT_FP16, single: pl.DT_FP32):
+        with pl.section_vector():
+            body[1](half, single)
+
+    program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    calls = _discarded_calls(program.get_function("body"))
+    for name in ("min", "max_nan", "min_nan", "atan2", "copysign", "nextafter", "fmod"):
+        first, second = (call for call in calls if call.name == f"simt.{name}")
+        for call, index in ((first, 0), (second, 1)):
+            literal = call.args[index]
+            assert isinstance(literal, ir.ConstInt) and literal.type.dtype == pl.DT_INT64
+            assert call.type.dtype == call.args[1 - index].type.dtype
+
+
+def test_simt_ir_builders_check_constant_ranges():
+    span = ir.Span.unknown()
+    half = ir.Var("half", ir.ScalarType(pl.DT_FP16), span)
+    fp32 = ir.Var("value", ir.ScalarType(pl.DT_FP32), span)
+    u32 = ir.Var("bits", ir.ScalarType(pl.DT_UINT32), span)
+    large = ir.ConstInt(1 << 31, pl.DT_INT64, span)
+    negative = ir.ConstInt(-1, pl.DT_INT64, span)
+
+    with pytest.raises(OutOfRange, match=r"simt\.ldexp"):
+        simt.ldexp(fp32, large)
+    with pytest.raises(OutOfRange, match=r"simt\.byte_perm"):
+        simt.byte_perm(u32, large, negative)
+    with pytest.raises(OutOfRange, match=r"simt\.warp_all"):
+        simt.warp_all(large)
+    with pytest.raises(OutOfRange, match=r"simt\.min"):
+        simt.min(negative, u32)
+    with pytest.raises(OutOfRange, match=r"simt\.max_nan"):
+        simt.max_nan(large, half)
+
+
+def test_mixed_fixed_signatures_preserve_literals_and_use_declared_result_dtype():
+    @pl.vector_function(mode="simt", max_threads=1)
+    def fixed(value: pl.DT_FP32, selector: pl.DT_UINT32):
+        pl.simt.jn(2, value)
+        pl.simt.ldexp(value, 2)
+        pl.simt.scalbn(value, 2147483648)
+        pl.simt.byte_perm(1, 2, selector)
+        pl.simt.sad(2147483648, selector, 1)
+
+    @pl.jit(auto_mutex=False)
+    def kernel(value: pl.DT_FP32, selector: pl.DT_UINT32):
+        with pl.section_vector():
+            fixed[1](value, selector)
+
+    program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    calls = _discarded_calls(program.get_function("fixed"))
+    assert [(call.name, [arg.type.dtype for arg in call.args], call.type.dtype) for call in calls] == [
+        ("simt.jn", [pl.DT_INT64, pl.DT_FP32], pl.DT_FP32),
+        ("simt.ldexp", [pl.DT_FP32, pl.DT_INT64], pl.DT_FP32),
+        ("simt.scalbn", [pl.DT_FP32, pl.DT_INT64], pl.DT_FP32),
+        ("simt.byte_perm", [pl.DT_INT64, pl.DT_INT64, pl.DT_UINT32], pl.DT_UINT32),
+        ("simt.sad", [pl.DT_INT64, pl.DT_UINT32, pl.DT_INT64], pl.DT_UINT32),
+    ]
+
+
+@pytest.mark.parametrize("literal, error, message", [
+    (2.0, InvalidType, "integer scalar"),
+    (9223372036854775808, OutOfRange, "INT64"),
+])
+def test_simt_scalbn_rejects_invalid_constant_exponent(literal, error, message):
+    @pl.vector_function(mode="simt", max_threads=1)
+    def body(value: pl.DT_FP32):
+        pl.simt.scalbn(value, literal)
+
+    @pl.jit(auto_mutex=False)
+    def kernel(value: pl.DT_FP32):
+        with pl.section_vector():
+            body[1](value)
+
+    with pytest.raises(error, match=rf"(?i)simt\.scalbn.*{message}"):
+        kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+
+
+def test_simt_fma_preserves_integer_literals():
+    @pl.vector_function(mode="simt", max_threads=1)
+    def body(value: pl.DT_FP16):
+        pl.simt.fma(1, value, addend=2)
+        pl.simt.fma(value, 1, 2)
+
+    @pl.jit(auto_mutex=False)
+    def kernel(value: pl.DT_FP16):
+        with pl.section_vector():
+            body[1](value)
+
+    program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    first, second = _discarded_calls(program.get_function("body"))
+    for call, index in ((first, 0), (second, 1)):
+        assert call.type.dtype == pl.DT_FP16
+        assert isinstance(call.args[index], ir.ConstInt) and call.args[index].value == 1
+        assert isinstance(call.args[2], ir.ConstInt) and call.args[2].value == 2
+
+
+@pytest.mark.parametrize("rhs_dtype, literal, error, message", [
+    (pl.DT_FP32, 1.0, InvalidType, "same dtype"),
+    (pl.DT_INT32, 1, InvalidType, "same dtype"),
+    (pl.DT_UINT32, 1, InvalidType, "same dtype"),
+    (pl.DT_FP32, 70000.0, OutOfRange, r"(?i)simt\.fma.*fp16"),
+    (pl.DT_FP16, 70000, OutOfRange, r"(?i)simt\.fma.*fp16"),
+])
+def test_simt_fma_checks_literal_against_first_runtime_dtype(rhs_dtype, literal, error, message):
+    @pl.vector_function(mode="simt")
+    def mixed_types(lhs, rhs):
+        pl.simt.fma(lhs[0, 0], rhs[0, 0], literal)
+
+    with pytest.raises(error, match=message):
+        _parse_two_tile_function(mixed_types, pl.DT_FP16, rhs_dtype)
+
+
+def test_simt_min_preserves_constant_alias_and_folded_expression():
+    @pl.vector_function(mode="simt", max_threads=1)
+    def constant_ops(value: pl.DT_INT32):
+        a = 1
+        pl.simt.min(value, a)
+        pl.simt.min(value, a + 1)
+
+    @pl.jit(auto_mutex=False)
+    def kernel(value: pl.DT_INT32):
+        with pl.section_vector():
+            constant_ops[1](value)
+
+    program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    constants = [
+        call.args[1]
+        for call in _discarded_calls(program.get_function("constant_ops"))
+        if call.name == "simt.min"
+    ]
+    assert all(isinstance(constant, ir.ConstInt) for constant in constants)
+    assert [(constant.value, constant.type.dtype) for constant in constants] == [
+        (1, pl.DT_INT64),
+        (2, pl.DT_INT64),
+    ]
+
+
+def test_simt_min_with_only_constants_uses_mainline_type_validation():
+    @pl.vector_function(mode="simt", max_threads=1)
+    def body():
+        pl.simt.min(1, 1.0)
+
+    @pl.jit(auto_mutex=False)
+    def kernel():
+        with pl.section_vector():
+            body[1]()
+
+    with pytest.raises(InvalidType, match="same dtype"):
+        kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
 
 
 def test_scalar_math_rejects_ordinary_function():

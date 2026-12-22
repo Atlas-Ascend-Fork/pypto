@@ -622,27 +622,27 @@ class Simt:
 
     @staticmethod
     @_api_decl
-    def max_nan(lhs: float, rhs: float) -> float:
+    def max_nan(lhs: Scalar, rhs: Scalar) -> float:
         """Return the maximum FP16 or BF16 operand and propagate NaN."""
 
     @staticmethod
     @_api_decl
-    def min_nan(lhs: float, rhs: float) -> float:
+    def min_nan(lhs: Scalar, rhs: Scalar) -> float:
         """Return the minimum FP16 or BF16 operand and propagate NaN."""
 
     @staticmethod
     @_api_decl
-    def atan2(y: float, x: float) -> float:
+    def atan2(y: Scalar, x: Scalar) -> float:
         """Return the FP32 arc tangent of ``y / x`` using the signs to select the quadrant."""
 
     @staticmethod
     @_api_decl
-    def copysign(magnitude: float, sign: float) -> float:
+    def copysign(magnitude: Scalar, sign: Scalar) -> float:
         """Return the FP32 magnitude of ``magnitude`` with the sign of ``sign``."""
 
     @staticmethod
     @_api_decl
-    def nextafter(value: float, direction: float) -> float:
+    def nextafter(value: Scalar, direction: Scalar) -> float:
         """Return the next representable FP32 value from ``value`` toward ``direction``."""
 
     @staticmethod
@@ -692,18 +692,18 @@ class Simt:
 
     @staticmethod
     @_api_decl
-    def fmod(lhs: float, rhs: float) -> float:
+    def fmod(lhs: Scalar, rhs: Scalar) -> float:
         """Return the FP32 remainder with a quotient truncated toward zero.
 
-        Both operands must be FP32. The result retains the dividend's sign,
+        Runtime operands must be FP32. The result retains the dividend's sign,
         including signed zero. A zero divisor, infinite dividend, or NaN operand
         produces NaN; a finite dividend modulo infinity returns the dividend.
         """
 
     @staticmethod
     @_api_decl
-    def fma(lhs: float, rhs: float, addend: float) -> float:
-        """Fused-multiply-add three same-dtype FP16, BF16, or FP32 Scalars."""
+    def fma(lhs: Scalar, rhs: Scalar, addend: Scalar) -> float:
+        """Fused multiply-add with numeric literals and same-dtype FP16, BF16, or FP32 runtime operands."""
 
     @staticmethod
     @_api_decl
