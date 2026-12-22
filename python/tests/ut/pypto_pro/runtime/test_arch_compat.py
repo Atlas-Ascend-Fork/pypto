@@ -50,7 +50,7 @@ def test_parse_arch_rejects_a2_a3():
 
 
 def test_parse_arch_unknown_raises():
-    for bad in ("future", "a7", ""):
+    for bad in ("future", "a7", "kirin9050", ""):
         with pytest.raises(InvalidVal):
             normalize_arch(bad)
 
@@ -130,3 +130,77 @@ def test_9201_configures_canonical_env(monkeypatch):
     assert _setup_arch_env(parsed) == NpuArch.DAV_9201
     assert os.environ["PYPTOPRO_JIT_ARCH"] == "9201"
     assert get_current_arch() == NpuArch.DAV_9201
+
+
+@pytest.mark.parametrize("value", ["5101", " 5101 ", NpuArch.DAV_5101])
+def test_parse_arch_accepts_5101(value):
+    assert normalize_arch(value) == NpuArch.DAV_5101
+    assert str(NpuArch.DAV_5101) == "5101"
+
+
+def test_jit_accepts_5101(monkeypatch):
+    import pypto_pro.language as pl
+    from pypto_pro.runtime.jit import get_current_arch
+
+    @pl.jit(arch="5101")
+    def kernel(out: pl.Tensor[[32], pl.DT_FP32]):
+        out[0] = 0.0
+
+    assert kernel.arch == NpuArch.DAV_5101
+    monkeypatch.setenv("PYPTOPRO_JIT_ARCH", "5101")
+    assert get_current_arch() == kernel.arch
+
+
+def test_platform_info_arch_maps_kirin9050():
+    from pypto_pro.runtime.platform import PlatformInfo
+
+    assert PlatformInfo(soc_version="DAV_5101").arch == NpuArch.DAV_5101
+
+
+@pytest.mark.parametrize("arch", [NpuArch.DAV_9201, NpuArch.DAV_UNKNOWN])
+def test_arch_without_overrides_uses_runtime_defaults(arch):
+    from pypto_pro.runtime.platform import get_memory_limit
+
+    from pypto.pypto_impl import GetNpuArchSpec
+
+    assert GetNpuArchSpec(arch) == {}
+    assert get_memory_limit(arch, "Mat") == 0
+
+
+def test_ascend_memory_profile_does_not_require_other_overrides():
+    from pypto.pypto_impl import GetNpuArchSpec
+
+    spec = GetNpuArchSpec(NpuArch.DAV_3510)
+    assert spec["platform_ini"] == "Ascend950PR_9579"
+    assert "max_blocks" not in spec
+    assert "simulator" not in spec
+
+
+def test_kirin_arch_overrides():
+    from pypto.pypto_impl import GetNpuArchSpec
+
+    spec = GetNpuArchSpec(NpuArch.DAV_5101)
+    for key in ("unified_core", "mat_accumulator", "mat_to_vec_fix"):
+        assert spec[key] is True
+    assert spec["device_arch"] == "dav-l510"
+    assert spec["platform_ini"] == "Kirin9050"
+    assert spec["simulator"] == "Kirin9050"
+    assert type(spec["max_blocks"]) is int
+    assert spec["max_blocks"] == 4
+
+
+def test_npu_arch_spec_does_not_expose_mutable_native_state():
+    from pypto.pypto_impl import GetNpuArchSpec
+
+    spec = GetNpuArchSpec(NpuArch.DAV_5101)
+    spec["max_blocks"] = 1
+    assert GetNpuArchSpec(NpuArch.DAV_5101)["max_blocks"] == 4
+
+
+def test_kirin_accumulator_uses_l1_capacity():
+    from pypto_pro.runtime.platform import get_memory_limit
+
+    arch = NpuArch.DAV_5101
+    l1_size = get_memory_limit(arch, "Mat")
+    assert l1_size > 0
+    assert get_memory_limit(arch, "Acc") == l1_size

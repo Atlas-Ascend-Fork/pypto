@@ -29,11 +29,14 @@ void BindPlatform(py::module_& m)
     arch_enum.value("DAV_9201", NPUArch::DAV_9201);
     arch_enum.value("DAV_3003", NPUArch::DAV_3003);
     arch_enum.value("DAV_3113", NPUArch::DAV_3113);
+    arch_enum.value("DAV_5101", NPUArch::DAV_5101);
     arch_enum.value("DAV_UNKNOWN", NPUArch::DAV_UNKNOWN);
     // str() must yield the canonical __NPU_ARCH__ number ("3510"): the string form crosses
     // the std::string pybind boundaries (env var, bisheng flags, generated paths).
     arch_enum.attr("__str__") = py::cpp_function([](NPUArch self) { return std::to_string(static_cast<int>(self)); },
                                                  py::is_method(arch_enum), py::name("__str__"));
+
+    m.def("GetNpuArchSpec", &GetNpuArchSpec, py::arg("arch"), "Return a copy of the architecture properties.");
 
     m.def("GetNPUArch", []() -> std::string {
          auto npuArch = Platform::Instance().GetSoc().GetNPUArch();

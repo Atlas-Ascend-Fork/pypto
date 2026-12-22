@@ -69,6 +69,26 @@ size_t Core::GetMemorySize(MemoryType type) const
     return 0;
 }
 
+const NpuArchSpec& GetNpuArchSpec(NPUArch arch)
+{
+    static const std::map<NPUArch, NpuArchSpec> specs = {
+        {NPUArch::DAV_3510, {{"platform_ini", std::string("Ascend950PR_9579")}}},
+        {NPUArch::DAV_5101,
+         {
+             {"unified_core", true},                     // Cube and Vector sections share a core.
+             {"mat_accumulator", true},                  // Accumulators reside in L1 instead of a separate L0C.
+             {"mat_to_vec_fix", true},                   // Mat to Vec transfers use the FIX pipeline.
+             {"device_arch", std::string("dav-l510")},   // Override the default dav-<arch> compiler name.
+             {"platform_ini", std::string("Kirin9050")}, // Memory profile, independent of the simulator.
+             {"simulator", std::string("Kirin9050")},    // Omit to use the default runtime path.
+             {"max_blocks", 4},                          // Omit to use runtime core counts.
+         }},
+    };
+    static const NpuArchSpec empty;
+    const auto it = specs.find(arch);
+    return it == specs.end() ? empty : it->second;
+}
+
 size_t Die::GetMemoryLimit(MemoryType type) const
 {
     size_t aic_limit = core_wrap_.GetAICMemorySize(type);
@@ -232,6 +252,20 @@ Platform& Platform::Instance()
     return instance;
 }
 
+static bool GetAccumulatorSize(const PlatformParser& parser, NPUArch arch, size_t& size)
+{
+    if (!parser.GetSizeVal(aiCoreSpec, l0cSize, size)) {
+        return false;
+    }
+    if (size == 0 && GetNpuArchSpecOr(arch, "mat_accumulator", false)) {
+        size_t l1Limit = 0;
+        if (parser.GetSizeVal(aiCoreSpec, l1Size, l1Limit)) {
+            size = l1Limit;
+        }
+    }
+    return true;
+}
+
 void Platform::SetMemoryLimit(const PlatformParser& parser)
 {
     size_t memoryLimit;
@@ -242,15 +276,7 @@ void Platform::SetMemoryLimit(const PlatformParser& parser)
     if (parser.GetSizeVal(aiCoreSpec, l0bSize, memoryLimit)) {
         GetAICCore().AddMemory(MemoryInfo(MemoryType::MEM_L0B, memoryLimit));
     }
-    if (parser.GetSizeVal(aiCoreSpec, l0cSize, memoryLimit)) {
-        // kirin9050(DAV_5101) 无独立 L0C buffer：cube 累加器驻留 cbuf（L1 的 cube 区域），
-        // 将 L0C 容量虚拟化为 L1 大小供调度/分配使用（L1 simulating L0C）。
-        if (memoryLimit == 0 && GetSoc().GetNPUArch() == NPUArch::DAV_5101) {
-            size_t l1Limit = 0;
-            if (parser.GetSizeVal(aiCoreSpec, l1Size, l1Limit)) {
-                memoryLimit = l1Limit;
-            }
-        }
+    if (GetAccumulatorSize(parser, GetSoc().GetNPUArch(), memoryLimit)) {
         GetAICCore().AddMemory(MemoryInfo(MemoryType::MEM_L0C, memoryLimit));
     }
     if (parser.GetSizeVal(aiCoreSpec, l1Size, memoryLimit)) {
@@ -391,12 +417,8 @@ void Platform::ReloadMemoryPaths(const std::string& archType)
 
 size_t GetMemoryLimitForArch(NPUArch arch, const std::string& space)
 {
-    // Compilation arch -> standard soc_version ini. PyPTO Pro only supports 3510 (Ascend950 series).
-    static const std::unordered_map<NPUArch, std::string> archToIni = {
-        {NPUArch::DAV_3510, "Ascend950PR_9579"},
-    };
-    const auto iniIt = archToIni.find(arch);
-    if (iniIt == archToIni.end()) {
+    const auto platformIni = GetNpuArchSpecOr(arch, "platform_ini", std::string{});
+    if (platformIni.empty()) {
         return 0;
     }
     // Space key (kMemorySpace*) -> ini key.
@@ -411,7 +433,10 @@ size_t GetMemoryLimitForArch(NPUArch arch, const std::string& space)
     }
     size_t memoryLimit = 0;
     try {
-        INIParser parser(iniIt->second);
+        INIParser parser(platformIni);
+        if (space == kMemorySpaceAcc) {
+            return GetAccumulatorSize(parser, arch, memoryLimit) ? memoryLimit : 0;
+        }
         if (!parser.GetSizeVal(aiCoreSpec, keyIt->second, memoryLimit)) {
             return 0;
         }

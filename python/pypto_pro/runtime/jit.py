@@ -2523,8 +2523,8 @@ def jit(
     AICore and AICPU JIT emit source comments by default to supplement C++ errors with DSL locations.
 
     Args:
-        arch: Target architecture ("3510" or "9201" -- the __NPU_ARCH__ version;
-            "a5" is a deprecated alias; or None for auto-detect).
+        arch: Target architecture ("3510", "9201" or "5101").
+            Use None for auto-detection. "a5" is a deprecated alias for "3510".
         auto_mutex: Boolean flag to enable automatic mutex lock/unlock insertion.
         enable_debug_print: For AI Core, None (default) and True keep printf and Tensor/Tile dump calls.
             False removes these calls during JIT and offline code generation. AICPU accepts only None.

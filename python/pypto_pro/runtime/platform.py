@@ -41,6 +41,7 @@ logger = logging.getLogger(__name__)
 # NPUArch string → compilation arch mapping
 _ARCH_MAP = {
     "DAV_3510": NpuArch.DAV_3510,
+    "DAV_5101": NpuArch.__members__.get("DAV_5101"),
     "DAV_9201": NpuArch.DAV_9201,
 }
 
@@ -52,7 +53,7 @@ _DEPRECATED_INPUTS = {"a5"}
 def normalize_arch(value: str | NpuArch) -> NpuArch:
     """Resolve any accepted arch input to its canonical NpuArch.
 
-    Accepts the __NPU_ARCH__ version number ("3510" or "9201"), NpuArch values, and
+    Accepts the __NPU_ARCH__ version number ("3510", "5101" or "9201"), NpuArch values, and
     legacy internal names; "a5" emits a DeprecationWarning and resolves
     to DAV_3510. Unregistered NpuArch values collapse to DAV_UNKNOWN,
     which downstream checks reject.
@@ -88,7 +89,7 @@ class PlatformInfo:
         """Infer compilation arch from SOC version string.
 
         Returns:
-            NpuArch.DAV_3510 for DAV_3510 (950 series), NpuArch.DAV_9201 for DAV_9201,
+            The registered architecture for the SoC version, or
             None if unknown.
         """
         if not self.soc_version:

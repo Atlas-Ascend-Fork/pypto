@@ -17,6 +17,7 @@
 
 #include <iostream>
 #include <string>
+#include <variant>
 #include <vector>
 #include <sstream>
 #include <algorithm>
@@ -407,6 +408,18 @@ enum class NPUArch {
     ARCH_FUSE = 9999,
     DAV_UNKNOWN
 };
+
+// Each architecture lists only its overrides. Missing properties use the caller's default.
+using NpuArchSpec = std::map<std::string, std::variant<bool, int, std::string>>;
+const NpuArchSpec& GetNpuArchSpec(NPUArch arch);
+
+template <typename T>
+inline T GetNpuArchSpecOr(NPUArch arch, const std::string& key, T fallback)
+{
+    const auto& spec = GetNpuArchSpec(arch);
+    const auto it = spec.find(key);
+    return it == spec.end() ? fallback : std::get<T>(it->second);
+}
 
 inline std::string NPUArchToString(NPUArch npu_arch)
 {
