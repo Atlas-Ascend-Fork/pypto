@@ -187,9 +187,10 @@ TILEOP void ArgReduceLastAxisCompute(T0 dstValue, T1 dstIndex, T2 src, T3 tmp)
                 DstIndexTileDefine dstIndexTile(dstShape3, dstShape4);
                 SrcTileDefine srcTile(srcShape3, srcShape4);
                 auto dstOffset = n0Index * dstStride0 + n1Index * dstStride1 + n2Index * dstStride2;
+                auto indexOffset = GenTileOffset(dstIndex, TileOffset4Dim(n0Index, n1Index, n2Index, 0));
                 auto srcOffset = n0Index * srcStride0 + n1Index * srcStride1 + n2Index * srcStride2;
                 pto::TASSIGN(dstValueTile, (uint64_t)(dstValue.GetAddr() + dstOffset * dstTypeSize));
-                pto::TASSIGN(dstIndexTile, (uint64_t)(dstIndex.GetAddr() + dstOffset * dstTypeSize));
+                pto::TASSIGN(dstIndexTile, (uint64_t)(dstIndex.GetAddr() + indexOffset * sizeof(typename T1::Type)));
                 pto::TASSIGN(srcTile, (uint64_t)(src.GetAddr() + srcOffset * srcTypeSize));
                 pto::TASSIGN(tmpTile, (uint64_t)(tmp.GetAddr()));
                 if constexpr (op == ReduceOp::ROWARGMAXWITHVALUE) {

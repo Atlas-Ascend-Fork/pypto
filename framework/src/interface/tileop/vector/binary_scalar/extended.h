@@ -29,22 +29,26 @@ TILEOP void TGcdS(T0 dst, T1 src0, Scalar src1)
     TGcdScalarSimt(dst, src0, src1);
 }
 #else
-template <typename Scalar, typename T0, typename T1, typename T2>
-TILEOP void TGcdS(T0 dst, T1 src0, Scalar src1, T2 temp)
+constexpr size_t GCD_SCALAR_SELECT_BYTES = 10 * TileOp::BLOCK_SIZE;
+
+__aicore__ inline constexpr size_t GcdScalarMaskCols(size_t cols)
+{
+    constexpr auto bitsPerByte = TileOp::BITS_PER_BYTE;
+    constexpr auto align = TileOp::BLOCK_SIZE;
+    return ((cols + bitsPerByte - 1) / bitsPerByte + align - 1) / align * align;
+}
+
+template <size_t tileH, typename Scalar, typename T0, typename T1, typename T2>
+TILEOP void GcdScalarRows(T0 dst, T1 src0, Scalar src1, T2 temp, size_t rowOffset, size_t shape3)
 {
     // 统一 int32 计算：q*b 可达 a+b（int16 输入时 65534 超 int16），且仿真器上 int16 指令不可靠
     using CalcType = int32_t;
-    constexpr auto tileH = TileOp::GetTensorTileShapeDim<T0, DIM_4TH, MAX_DIMS>();
     constexpr auto tileW = TileOp::GetTensorTileShapeDim<T0, DIM_5TH, MAX_DIMS>();
     using CalcTile = pto::Tile<pto::TileType::Vec, CalcType, tileH, tileW, pto::BLayout::RowMajor, -1, -1>;
     using TTile = pto::Tile<pto::TileType::Vec, typename T0::Type, tileH, tileW, pto::BLayout::RowMajor, -1, -1>;
     using FTile = pto::Tile<pto::TileType::Vec, float, tileH, tileW, pto::BLayout::RowMajor, -1, -1>;
     using F16Tile = pto::Tile<pto::TileType::Vec, half, tileH, tileW, pto::BLayout::RowMajor, -1, -1>;
-    // TCMPS/TCMP/TSEL 的掩码按位打包存放：每行 ceil(tileW/32)*4 字节，按 32B 对齐
-    constexpr auto BITS_PER_BYTE = TileOp::BITS_PER_BYTE;
-    constexpr auto MASK_ALIGNMENT = TileOp::BLOCK_SIZE;
-    constexpr auto maskCols = ((tileW + BITS_PER_BYTE - 1) / BITS_PER_BYTE + MASK_ALIGNMENT - 1) / MASK_ALIGNMENT *
-                              MASK_ALIGNMENT;
+    constexpr auto maskCols = GcdScalarMaskCols(tileW);
     using MaskTile = pto::Tile<pto::TileType::Vec, uint8_t, tileH, maskCols, pto::BLayout::RowMajor, -1, -1>;
 
     const auto dstLayout = dst.GetLayout();
@@ -52,18 +56,12 @@ TILEOP void TGcdS(T0 dst, T1 src0, Scalar src1, T2 temp)
     auto shape0 = dstLayout.template GetShapeDim<DIM_1ST, MAX_DIMS>();
     auto shape1 = dstLayout.template GetShapeDim<DIM_2ND, MAX_DIMS>();
     auto shape2 = dstLayout.template GetShapeDim<DIM_3RD, MAX_DIMS>();
-    auto shape3 = dstLayout.template GetShapeDim<DIM_4TH, MAX_DIMS>();
     auto shape4 = dstLayout.template GetShapeDim<DIM_5TH, MAX_DIMS>();
-    if (shape0 == 0 || shape1 == 0 || shape2 == 0) {
-        return;
-    }
+    auto dstRowStride = dstLayout.template GetStrideDim<DIM_4TH, MAX_DIMS>();
+    auto srcRowStride = srcLayout.template GetStrideDim<DIM_4TH, MAX_DIMS>();
 
-    // temp 布局（与 BinaryOperationScalarTileFunc 中 GCDS 的临时空间分配保持一致）：
-    //   slot0: a = |src0|  slot1: b = |src1|  slot2: r = a % b  slot3: q
-    //   slot4: 暂存，顺序复用为 q*b / q修正 / r修正（生命周期互不重叠）
-    //   f/fb: 两个 f32 槽（近似商与 refine 除法）
-    //   之后依次为：冻结掩码、修正掩码、TSEL tmp（256B+64B 保护带）
-    // 计算槽按 CalcType 位宽（int8/uint8 输入为 int16），f32 槽与掩码固定大小
+    // The INT32 calculation slots and FP32 slots share the output tile's padded row width.
+    // Four packed masks follow the calculation slots, then the TSEL scratch.
     auto calcStride = shape3 * tileW * sizeof(CalcType);
     auto floatBytes = shape3 * tileW * sizeof(float);
     auto maskBytes = shape3 * maskCols;
@@ -93,7 +91,10 @@ TILEOP void TGcdS(T0 dst, T1 src0, Scalar src1, T2 temp)
     MaskTile oppTile(shape3, shape4);
     MaskTile fixMaskTile(shape3, shape4);
     CalcTile selTmpTile(shape3, shape4);
-    auto src0Tile = MakeElementwiseOperandExecTile(dst, src0);
+    using SrcConfig = ElementwiseOperandExecConfig<T0, T1>;
+    using SrcTile = pto::Tile<pto::TileType::Vec, typename SrcConfig::OperandDtype, tileH, SrcConfig::tileW,
+                              pto::BLayout::RowMajor, -1, -1>;
+    SrcTile src0Tile(shape3, shape4);
     TTile dstTile(shape3, shape4);
 
     pto::TASSIGN(aTile, temp.GetAddr());
@@ -114,8 +115,8 @@ TILEOP void TGcdS(T0 dst, T1 src0, Scalar src1, T2 temp)
         for (LoopVar n1Index = 0; n1Index < shape1; ++n1Index) {
             for (LoopVar n2Index = 0; n2Index < shape2; ++n2Index) {
                 auto tileOffsets = TileOffset(n0Index, n1Index, n2Index);
-                auto dstOffset = GenTileOffset(dst, tileOffsets);
-                auto src0Offset = GenTileOffset(src0, tileOffsets);
+                auto dstOffset = GenTileOffset(dst, tileOffsets) + rowOffset * dstRowStride;
+                auto src0Offset = GenTileOffset(src0, tileOffsets) + rowOffset * srcRowStride;
                 pto::TASSIGN(dstTile, (uint64_t)(dst.GetAddr() + dstOffset * sizeof(typename T0::Type)));
                 pto::TASSIGN(src0Tile, (uint64_t)(src0.GetAddr() + src0Offset * sizeof(typename T1::Type)));
 
@@ -130,7 +131,7 @@ TILEOP void TGcdS(T0 dst, T1 src0, Scalar src1, T2 temp)
                     SyncV();
                     pto::TCVT(aTile, fTile, pto::RoundMode::CAST_RINT);
                 } else {
-                    // int8/uint8: s8/u8 -> f16 -> s16（f16 中转视图复用 fbTile 的地址）
+                    // int8/uint8: s8/u8 -> f16 -> s32（f16 中转视图复用 fbTile 的地址）
                     F16Tile f16Tile(shape3, shape4);
                     pto::TASSIGN(f16Tile, temp.GetAddr() + fbBase);
                     pto::TCVT(f16Tile, src0Tile, pto::RoundMode::CAST_NONE);
@@ -311,7 +312,7 @@ TILEOP void TGcdS(T0 dst, T1 src0, Scalar src1, T2 temp)
                 } else if constexpr (Std::is_same_v<typename T0::Type, int16_t>) {
                     pto::TCVT(dstTile, aTile, pto::RoundMode::CAST_RINT);
                 } else {
-                    // int8/uint8: s16 -> f32 -> f16 -> s8/u8（a2/a3 无直接转换）
+                    // int8/uint8: s32 -> f32 -> f16 -> s8/u8（a2/a3 无直接转换）
                     F16Tile f16Tile(shape3, shape4);
                     pto::TASSIGN(f16Tile, temp.GetAddr() + fbBase);
                     pto::TCVT(fTile, aTile, pto::RoundMode::CAST_RINT);
@@ -325,6 +326,32 @@ TILEOP void TGcdS(T0 dst, T1 src0, Scalar src1, T2 temp)
         }
     }
 }
+
+template <typename Scalar, typename T0, typename T1, typename T2>
+TILEOP void TGcdS(T0 dst, T1 src0, Scalar src1, T2 temp)
+{
+    constexpr auto tileH = TileOp::GetTensorTileShapeDim<T0, DIM_4TH, MAX_DIMS>();
+    constexpr auto tileW = TileOp::GetTensorTileShapeDim<T0, DIM_5TH, MAX_DIMS>();
+    constexpr auto scratchBytes = TileOp::GetTensorTileShapeDim<T2, DIM_5TH, MAX_DIMS>();
+    // The compiler pads the UB tile width. Reuse the allocated scratch across row batches.
+    constexpr auto rowBytes = tileW * (6 * sizeof(int32_t) + 2 * sizeof(float)) + 4 * GcdScalarMaskCols(tileW);
+    static_assert(scratchBytes >= rowBytes + GCD_SCALAR_SELECT_BYTES, "GcdS scratch must fit at least one padded row");
+    constexpr auto scratchRows = (scratchBytes - GCD_SCALAR_SELECT_BYTES) / rowBytes;
+    constexpr auto chunkRows = scratchRows < tileH ? scratchRows : tileH;
+
+    const auto layout = dst.GetLayout();
+    auto rows = layout.template GetShapeDim<DIM_4TH, MAX_DIMS>();
+    auto cols = layout.template GetShapeDim<DIM_5TH, MAX_DIMS>();
+    if (cols == 0) {
+        return;
+    }
+    for (LoopVar row = 0; row < rows; row += chunkRows) {
+        auto remaining = rows - row;
+        auto validRows = remaining < chunkRows ? remaining : chunkRows;
+        GcdScalarRows<chunkRows>(dst, src0, src1, temp, row, validRows);
+    }
+}
+
 #endif
 
 template <BinaryScalarOp op, auto PrecisionType = 0, typename T0, typename T1, typename Scalar, typename T2>

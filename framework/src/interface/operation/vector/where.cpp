@@ -37,7 +37,7 @@ static DataType GetWhereSelectDtype(U& input)
     return DT_FP16;
 }
 
-static LogicalTensorPtr CreateWhereTempTensor(Function& function, DataType selectDtype)
+static LogicalTensorPtr CreateWhereTempTensor(Function& function, size_t scalarBytes)
 {
     const size_t ALIGN_SIZE = NUM_VALUE_32;
     int64_t castConditionTensorSize = 1024;
@@ -49,7 +49,7 @@ static LogicalTensorPtr CreateWhereTempTensor(Function& function, DataType selec
     int64_t tempByteSize = (castConditionTensorSize + compareConditionTensorSize) * BytesOf(DT_FP16) +
                            vcmpBitResultTensorSize * BytesOf(DT_UINT8) +
                            ((startAddrUBTensorSize * BytesOf(DT_UINT64) + ALIGN_SIZE - 1) / ALIGN_SIZE) * ALIGN_SIZE +
-                           (inputTempTensorSize + otherTempTensorSize) * BytesOf(selectDtype);
+                           (inputTempTensorSize + otherTempTensorSize) * scalarBytes;
     std::vector<int64_t> tempShape({static_cast<int64_t>(tempByteSize)});
     return std::make_shared<LogicalTensor>(function, DT_UINT8, tempShape);
 }
@@ -66,11 +66,15 @@ template <typename U, typename W>
 static void EmitWhereOperation(Function& function, Input& condition, U& input, W& other, const LogicalTensorPtr& result,
                                TileInfo& resultTileInfo)
 {
-    const auto selectDtype = GetWhereSelectDtype(input);
     auto conditionTile = condition.tensor.GetStorage()->View(function, condition.tileInfo.shape,
                                                              condition.tileInfo.offset);
     auto resultTile = result->View(function, resultTileInfo.shape, resultTileInfo.offset);
-    auto tempTensor = CreateWhereTempTensor(function, selectDtype);
+    auto scalarBytes = BytesOf(GetWhereSelectDtype(input));
+    if constexpr (std::is_same_v<U, const Element> && std::is_same_v<W, const Element>) {
+        // TWhereSS expands both scalars in the destination type before the TSEL scratch area.
+        scalarBytes = std::max(scalarBytes, BytesOf(resultTile->Datatype()));
+    }
+    auto tempTensor = CreateWhereTempTensor(function, scalarBytes);
     int64_t whereBitMode = condition.tensor.GetDataType() == DT_UINT8 ? 1 : 0;
     Element convertedInput;
     Element convertedOther;

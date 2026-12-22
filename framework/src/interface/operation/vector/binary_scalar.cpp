@@ -198,11 +198,16 @@ static LogicalTensorPtr CreateScalarTileScratch(Function& function, const TileSh
             auto vecTile = tileShape.GetVecTile().tile;
             int64_t tileW = vecTile.empty() ? 1 : vecTile.back();
             int64_t tileH = vecTile.size() > 1 ? vecTile[vecTile.size() - NUM_VALUE_2] : 1;
-            int64_t tileFootprint = tileH * tileW;
-            int64_t maskCols = ((tileW + NUM_VALUE_7) / NUM_VALUE_8 + NUM_VALUE_31) / BLOCK_SIZE * BLOCK_SIZE;
-            int64_t intermediateBytes = NUM_VALUE_6 * tileFootprint * BytesOf(DT_INT32) +
-                                        NUM_VALUE_2 * tileFootprint * BytesOf(DT_FP32) +
-                                        NUM_VALUE_4 * tileH * maskCols + GCD_TSEL_TMP_BYTES;
+            auto scratchBytesPerRow = [](int64_t cols) -> int64_t {
+                const auto maskCols = AlignUp(CeilDiv(cols, NUM_VALUE_8), BLOCK_SIZE);
+                return cols * (NUM_VALUE_6 * BytesOf(DT_INT32) + NUM_VALUE_2 * BytesOf(DT_FP32)) +
+                       NUM_VALUE_4 * maskCols;
+            };
+            // TGcdS batches rows within the allocated scratch, which must fit at least one padded row.
+            const auto paddedTileW = AlignUp(tileW, BLOCK_SIZE / BytesOf(input->Datatype()));
+            const auto intermediateBytes = std::max(tileH * scratchBytesPerRow(tileW),
+                                                    scratchBytesPerRow(paddedTileW)) +
+                                           GCD_TSEL_TMP_BYTES;
             Shape tmpShape(resultShape.size(), 1);
             tmpShape.back() = intermediateBytes;
             return std::make_shared<LogicalTensor>(function, DT_UINT8, tmpShape);
