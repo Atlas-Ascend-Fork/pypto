@@ -100,6 +100,16 @@ STPhase.Final读取完成后将unit_flag恢复为0，使同一块L0C Buffer能�
 
    对于同一块L0C Buffer，Matmul系列接口最后一次写操作需要使用AccPhase.Final，对应Fixpipe最后一次读操作需要使用STPhase.Final。
 
+3. **矩阵乘在L0C Buffer中的写入范围必须和Fixpipe的实际读取范围一致。**
+
+   数据搬出时，Fixpipe的读取范围应与矩阵乘在L0C Buffer中的写入范围一致，通常由源Tile的valid_shape确定。
+
+   <!-- npu="960" id1 -->
+   在Ascend 960DT系列产品上，调用pypto_pro.language.move将L0C Buffer中的NZ格式数据搬到UB时，转换为ND格式需对齐N维（列数），转换为DN格式需对齐M维（行数）。Fixpipe按目的Tile的数据类型将相应维度的搬运长度向上对齐到32字节的整数倍。例如，目的数据类型为DT_HF8、DT_FP16、DT_FP32时，分别按32、16、8个元素对齐。
+
+   对齐后，Fixpipe可能读取矩阵乘未写入的L0C Buffer内存块，一直等待对应的unit_flag置位而导致超时，详见[错误案例四](#错误案例四l0c-buffer读写范围不匹配导致卡死)。
+   <!-- end id1 -->
+
 ## Phase使用示例
 
 ### 单次matmul（无K维累加）
@@ -202,3 +212,28 @@ for ki in pl.range(0, K_SQ, TILE_SQ):
 
 - 第一轮循环：matmul(Final)将unit_flag设置成1，store(Partial)能将L0C Buffer数据搬运出去，但未改变unit_flag的值（仍为1）。
 - 第二轮循环：由于共用同一块L0C Buffer，matmul等待unit_flag变更为0，但unit_flag始终为1 → 卡死。
+
+<!-- npu="960" id2 -->
+### 错误案例四：L0C Buffer读写范围不匹配导致卡死
+
+在Ascend 960DT系列产品上，以N维尾块为例。矩阵乘将72列有效结果写入L0C Buffer中的ac（NZ格式，DT_FP32）。随后，Fixpipe对结果进行标量量化，搬到UB中的dst（ND格式，DT_HF8）。
+
+```python
+import pypto_pro.language as pl
+
+pl.matmul(ac, al, br, phase=pl.AccPhase.Final)
+pl.move(dst, ac, scale=1.0, phase=pl.STPhase.Final)
+```
+
+**现象**：矩阵乘和搬出操作均配置了Final，搬出尾块时仍可能卡死。
+
+**原因**：本例中，NZ转换为ND时需要对齐N维。目的Tile的数据类型为DT_HF8，每个元素占1字节，因此Fixpipe将每行的搬运列数向上对齐到32的整数倍，实际搬运96列。
+
+如下图所示，L0C Buffer中每个16×16的DT_FP32分形由上下两个8×16的内存块组成，每块占512字节，对应一个unit_flag。沿N维，矩阵乘计算72列只覆盖5个分形，Fixpipe搬运96列需要读取6个分形。第6个分形未被写入，两个unit_flag均为0，导致Fixpipe一直等待。
+
+**图1 L0C Buffer中矩阵乘与Fixpipe的分形覆盖范围**
+
+![每个分形的上8行和下8行各对应一个标志位。计算72列覆盖5个分形，搬运96列需要读取6个分形，第6个分形的两个标志位均为0。](../../../../figures/pro/pro_l0c_unit_flag.svg "L0C Buffer中矩阵乘与Fixpipe的分形覆盖范围")
+
+**解决方法**：确保矩阵乘的计算范围覆盖对齐后的搬运范围，或在计算和搬出时均不配置phase，改用软件同步（本例中仍搬运96列，仅前72列有效）。
+<!-- end id2 -->
