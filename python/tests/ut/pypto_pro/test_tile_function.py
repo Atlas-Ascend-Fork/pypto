@@ -20,6 +20,7 @@ from pypto_pro.language import Local as TileLocal
 from pypto_pro.language import Vf as vf  # noqa: N813
 import pypto_pro.language.distribute as pld
 from pypto_pro.language.parser._ast_parser import ASTParser
+from pypto_pro.runtime.kernel import parse_target_program
 from pypto_pro.runtime.platform import NpuArch
 import pytest
 from test_common import capture_codegen_targets
@@ -187,7 +188,7 @@ def test_simd_tile_rejects_tensor_parameter():
         helper(x)
 
     with pytest.raises(PyptoProError, match="TileType or ScalarType"):
-        kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(kernel, ir.SectionKind.Vector)
 
 
 @pytest.mark.parametrize("func_type", [ir.FunctionType.SimdTileVF, ir.FunctionType.SimdTileCallee])
@@ -234,9 +235,9 @@ def test_simd_tile_specialization_cache_and_nested_callee():
         outer(dst, 1)
         outer(dst, 2)
 
-    definition = kernel.to_kernel_def()
-    program, _ = definition.parse_target_program(ir.SectionKind.Vector)
-    assert definition.has_tile_function
+    parsed = parse_target_program(kernel, ir.SectionKind.Vector)
+    program = parsed.program
+    assert parsed.has_tile_function
     funcs = list(program.functions.values())
     assert sum(f.func_type == ir.FunctionType.SimdTileVF for f in funcs) == 2
     assert sum(f.func_type == ir.FunctionType.SimdTileCallee for f in funcs) == 2
@@ -286,9 +287,9 @@ def test_simd_tile_specializes_actual_types_and_reuses_allocations():
         outer(same_type, integer)
         inner(a, integer)
 
-    definition = kernel.to_kernel_def()
-    program, _ = definition.parse_target_program(ir.SectionKind.Vector)
-    assert definition.has_tile_function
+    parsed = parse_target_program(kernel, ir.SectionKind.Vector)
+    program = parsed.program
+    assert parsed.has_tile_function
     funcs = list(program.functions.values())
     outer_funcs = [f for f in funcs if f.name.startswith("outer")]
     callees = [f for f in funcs if f.func_type == ir.FunctionType.SimdTileCallee]
@@ -334,7 +335,7 @@ def test_specialized_simd_tile_preserves_alias_valid_shape():
         helper(a, a, flag, count)
         helper(b, b, flag, count)
 
-    program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(kernel, ir.SectionKind.Vector).program
     assert sum(f.func_type == ir.FunctionType.SimdTileVF for f in program.functions.values()) == 2
 
 
@@ -376,9 +377,9 @@ def test_specialized_simd_tile_checks_all_control_flow_inputs(control_flow, mism
 
     if mismatched:
         with pytest.raises(PyptoProError):
-            kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+            parse_target_program(kernel, ir.SectionKind.Vector)
     else:
-        program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        program = parse_target_program(kernel, ir.SectionKind.Vector).program
         assert sum(f.func_type == ir.FunctionType.SimdTileVF for f in program.functions.values()) == 2
 
 
@@ -455,7 +456,7 @@ def test_vf_entry_and_callee_have_distinct_names(mode):
         inner()
         outer()
 
-    program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(kernel, ir.SectionKind.Vector).program
     entry_kind = ir.FunctionType.SimdVF if mode == "simd" else ir.FunctionType.SimdTileVF
     callee_kind = ir.FunctionType.SimdCallee if mode == "simd" else ir.FunctionType.SimdTileCallee
     assert program.get_function("inner").func_type == entry_kind
@@ -491,7 +492,7 @@ def _kernel(mode, called):
                 helper(dst)
                 helper(dst)
 
-    return kernel.to_kernel_def()
+    return kernel
 
 
 @pytest.mark.parametrize(
@@ -499,20 +500,21 @@ def _kernel(mode, called):
 )
 def test_tile_function_fact_tracks_each_target_parse(mode, called, expected):
     definition = _kernel(mode, called)
-    assert not definition.has_tile_function
+    results = []
     for target, has_tile in [
         (ir.SectionKind.Vector, expected),
         (ir.SectionKind.Cube, False),
         (ir.SectionKind.Vector, expected),
     ]:
         parser_facts = []
-        program, _ = definition.parse_target_program(
-            target, observer=lambda program, parser: parser_facts.append(parser.has_tile_function)
+        parsed = parse_target_program(
+            definition, target, observer=lambda program, parser: parser_facts.append(parser.has_tile_function)
         )
         assert parser_facts == [has_tile]
-        assert definition.has_tile_function is has_tile
-        tile_functions = [f for f in program.functions.values() if f.func_type == ir.FunctionType.SimdTileVF]
+        results.append(parsed)
+        tile_functions = [f for f in parsed.program.functions.values() if f.func_type == ir.FunctionType.SimdTileVF]
         assert len(tile_functions) == int(has_tile)
+    assert [result.has_tile_function for result in results] == [expected, False, expected]
 
 
 @pytest.mark.parametrize(
@@ -668,7 +670,7 @@ def test_local_metadata_survives_kernel_parsing():
             tmp = pl.make_tile(tt, addr=2048)
             compute(dst, src, tmp)
 
-    program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(kernel, ir.SectionKind.Vector).program
     functions = [f for f in program.functions.values() if f.func_type == ir.FunctionType.SimdTileVF]
     assert len(functions) == 1
     assert ir.get_attributes(functions[0])["local"] == [2]

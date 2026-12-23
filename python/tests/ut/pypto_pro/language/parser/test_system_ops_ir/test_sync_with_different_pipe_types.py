@@ -17,6 +17,7 @@ from pathlib import Path
 
 from pypto_pro import ir
 import pypto_pro.language as pl
+from pypto_pro.runtime.kernel import parse_target_program
 
 
 def test_sync_with_different_pipe_types():
@@ -28,7 +29,7 @@ def test_sync_with_different_pipe_types():
         pl.system.sync_dst(set_pipe=pl.PipeType.MTE3, wait_pipe=pl.PipeType.S, event_id=2)
         _test_result = x
 
-    main_program, _ = main.to_kernel_def().parse_target_program(ir.SectionKind.Cube)
+    main_program = parse_target_program(main, ir.SectionKind.Cube).program
     main = main_program.get_function(main.__name__)
 
     printed = str(main)

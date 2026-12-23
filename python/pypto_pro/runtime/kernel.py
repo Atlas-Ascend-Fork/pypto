@@ -9,24 +9,16 @@
 # See LICENSE in the root of the software repository for the full text of the License.
 # -----------------------------------------------------------------------------------------------------------
 
-"""
-Internal kernel representation used by the PyPTO Pro JIT.
-
-Public kernels are defined with @pl.jit. KernelDef stores the captured source
-and parser state for one specialization after the JIT frontend has resolved its
-compile-time configuration.
-"""
+"""Source capture and target-specific AST parsing for PyPTO Pro kernels."""
 
 from __future__ import annotations
 
-__all__ = ["KernelDef"]
-
-
 import ast
+from dataclasses import dataclass
 import inspect
 import re
 import textwrap
-from typing import Any, Callable, TypeVar
+from typing import Callable, TypeVar
 
 from pypto.pypto_impl import ir
 from pypto_pro.language.parser._ast_parser import ASTParser
@@ -151,13 +143,24 @@ def _attach_source_lines_to_error(error: PyptoProError, source_file: str, source
             error.source_lines = source_lines_raw
 
 
-def extract_func_source_info(f: Callable):
-    """Extract source file, lines, offsets, and parsed func_def from a function.
+@dataclass
+class KernelSourceInfo:
+    """Working AST and source locations for one compilation.
 
-    Returns:
-        tuple of (source_file, source_lines, source_lines_raw, line_offset,
-                  col_offset, func_def)
+    The JIT kernel owns the function, closure and decorator options. Each
+    compilation gets its own AST so pipeline rewrites stay local.
     """
+
+    _source_file: str
+    _source_lines: list[str]
+    _source_lines_raw: list[str]
+    _line_offset: int
+    _col_offset: int
+    _func_def: ast.FunctionDef
+
+
+def extract_func_source_info(f: Callable) -> KernelSourceInfo:
+    """Read the source and parse a fresh working AST for this compilation."""
     source_file = inspect.getfile(f)
     source_lines_raw, starting_line = inspect.getsourcelines(f)
     source_code = "".join(source_lines_raw)
@@ -173,7 +176,7 @@ def extract_func_source_info(f: Callable):
         _attach_source_lines_to_error(e, source_file, source_lines_raw)
         raise
 
-    return (source_file, source_lines, source_lines_raw, line_offset, col_offset, func_def)
+    return KernelSourceInfo(source_file, source_lines, source_lines_raw, line_offset, col_offset, func_def)
 
 
 def targets_for_func_type(func_type: "ir.FunctionType") -> tuple["ir.SectionKind", ...]:
@@ -223,231 +226,144 @@ def _apply_parse_passes(program: "ir.Program", auto_mutex: bool, program_span: "
     return program
 
 
-class KernelDef:
-    """Lazy kernel definition — captures source/AST/closure at decoration time,
-    defers AST parsing to compile time.
+@dataclass(frozen=True)
+class ParsedTarget:
+    """IR and metadata produced by a single target parse."""
 
-    The JIT codegen path parses the kernel once for each required target.
+    program: ir.Program
+    matched: bool
+    param_directions: dict[int, TensorDirection]
+    max_vec_tile_end: int
+    requires_simt: bool
+    has_tile_function: bool
 
-    Args:
-        func: Original Python function.
-        source_file: Path to the source file.
-        source_lines: Dedented source lines for the parser.
-        source_lines_raw: Raw (non-dedented) source lines for error reporting.
-        line_offset: Line number offset in the original file.
-        col_offset: Column indentation offset.
-        func_def: AST FunctionDef node.
-        closure_vars: Captured caller scope for name resolution.
-        name: Optional program and kernel function name.
-        func_type: IR function type (Opaque, InCore, Helper).
-        strict_ssa: Whether to enforce SSA.
-        meta_data: Optional metadata.
-        auto_mutex: Whether to enable automatic mutex lock/unlock insertion.
-        enable_debug_print: Whether to emit printf and Tensor/Tile dump calls.
+
+def parse_target_program(
+    kernel,
+    target: ir.SectionKind,
+    source_info: KernelSourceInfo | None = None,
+    concrete_key=None,
+    datatype_consts=None,
+    bound_signature=None,
+    observer=None,
+    include_all_sections: bool = False,
+) -> ParsedTarget:
+    """Parse a target and return its IR, section match and parser metadata.
+
+    Use the prepared AST when supplied, otherwise parse the original DSL.
+    The invocation-local ``observer(program, parser)`` runs after AUTO mutex ID
+    resolution. Parser tables retain their parse-time metadata. The observer
+    must not mutate either object; its exceptions propagate to the caller.
+
+    On unified cores, ``include_all_sections`` keeps Cube and Vector sections
+    in source order in a single Program.
     """
+    if source_info is None:
+        source_info = extract_func_source_info(kernel._func)
+    kernel_name = kernel._name if kernel._name is not None else kernel._func.__name__
+    _validate_kernel_name(kernel_name)
 
-    def __init__(
-        self,
-        func: Callable,
-        source_file: str,
-        source_lines: list[str],
-        source_lines_raw: list[str],
-        line_offset: int,
-        col_offset: int,
-        func_def: ast.FunctionDef,
-        closure_vars: dict[str, Any],
-        name: str | None,
-        func_type: ir.FunctionType,
-        strict_ssa: bool,
-        meta_data: Any,
-        auto_mutex: bool = True,
-        pipeline=None,
-        tilingkey_consts: dict[str, int] | None = None,
-        datatype_consts: dict[str, Any] | None = None,
-        func_attrs: dict[str, Any] | None = None,
-        enable_debug_print: bool = True,
-    ) -> None:
-        self._func = func
-        self._source_file = source_file
-        self._source_lines = source_lines
-        self._source_lines_raw = source_lines_raw
-        self._line_offset = line_offset
-        self._col_offset = col_offset
-        self._func_def = func_def
-        self._closure_vars = closure_vars
-        self._name = name
-        self._func_type = func_type
-        self._strict_ssa = strict_ssa
-        self._auto_mutex = auto_mutex
-        self.enable_debug_print = enable_debug_print
-        self._pipeline = pipeline
-        self._meta_data = meta_data
-        self._tilingkey_consts = tilingkey_consts
-        self._datatype_consts = datatype_consts
-        self._func_attrs = dict(func_attrs or {})
-        # Populated by parse_target_program: parameter index -> declared direction.
-        self._last_param_directions: dict[int, TensorDirection] = {}
-        self._max_vec_tile_end = 0
-        self._requires_simt = False
-        self._has_tile_function = False
+    try:
+        # The Program owns one IRDebugInfo; share it with the parser so all
+        # semantic tuple metadata lands in the table the Program carries.
+        debug_info = ir.IRDebugInfo()
+        parser = ASTParser(
+            source_info._source_file,
+            source_info._source_lines,
+            target,
+            source_info._line_offset,
+            source_info._col_offset,
+            strict_ssa=False,
+            closure_vars=kernel._closure_vars or {},
+            auto_mutex=kernel._auto_mutex,
+            debug_info=debug_info,
+            tilingkey_consts=concrete_key,
+            datatype_consts=datatype_consts,
+            bound_signature=bound_signature,
+            # Kernels use a void ABI: they may early-return, but cannot return values.
+            void_return_only=True,
+            void_return_context="@pl.jit",
+            allow_early_return=True,
+            include_all_sections=include_all_sections,
+            kernel_entry=True,
+        )
 
-    @property
-    def func_def(self) -> ast.FunctionDef:
-        return self._func_def
-
-    @property
-    def closure_vars(self) -> dict[str, Any]:
-        return self._closure_vars
-
-    @property
-    def func_name(self) -> str:
-        return self._func.__name__
-
-    @property
-    def last_param_directions(self) -> dict[int, TensorDirection]:
-        """Directions from the most recent parse_target_program call."""
-        return dict(self._last_param_directions)
-
-    @property
-    def max_vec_tile_end(self) -> int:
-        """Vec Tile high-water mark collected by parse_target_program."""
-        return self._max_vec_tile_end
-
-    @property
-    def requires_simt(self) -> bool:
-        """Whether parse_target_program emitted a SIMT launch."""
-        return self._requires_simt
-
-    @property
-    def has_tile_function(self) -> bool:
-        """Whether the most recently parsed target contains a tile function."""
-        return self._has_tile_function
-
-    @property
-    def func_type(self) -> ir.FunctionType:
-        """IR function type selected for the root kernel."""
-        return self._func_type
-
-    def parse_target_program(
-        self,
-        target: ir.SectionKind,
-        bound_signature=None,
-        *,
-        observer=None,
-        include_all_sections: bool = False,
-    ) -> tuple[ir.Program, bool]:
-        """Parse a fresh target Program and report whether its target section was matched.
-
-        The invocation-local ``observer(program, parser)`` runs after AUTO mutex ID
-        resolution. Parser tables retain their parse-time metadata. The observer
-        must not mutate either object; its exceptions propagate to the caller.
-
-        ``include_all_sections`` keeps both section kinds in the single Program, for
-        architectures that run one body in order instead of one body per engine.
-        """
-        kernel_name = self._name if self._name is not None else self._func.__name__
-        _validate_kernel_name(kernel_name)
-
+        source_info._func_def.name = kernel_name
         try:
-            # The Program owns one IRDebugInfo; share it with the parser so all
-            # semantic tuple metadata lands in the table the Program carries.
-            debug_info = ir.IRDebugInfo()
-            parser = ASTParser(
-                self._source_file,
-                self._source_lines,
-                target,
-                self._line_offset,
-                self._col_offset,
-                strict_ssa=self._strict_ssa,
-                closure_vars=self._closure_vars,
-                auto_mutex=self._auto_mutex,
-                debug_info=debug_info,
-                tilingkey_consts=self._tilingkey_consts,
-                datatype_consts=self._datatype_consts,
-                bound_signature=bound_signature,
-                # Kernels use a void ABI: they may early-return, but cannot return values.
-                void_return_only=True,
-                void_return_context="@pl.jit",
-                allow_early_return=True,
-                include_all_sections=include_all_sections,
-                kernel_entry=True,
+            ir_func = parser.parse_function(
+                source_info._func_def,
+                func_type=kernel._func_type,
+                func_attrs=kernel._func_attrs,
             )
-
-            self._func_def.name = kernel_name
-            try:
-                ir_func = parser.parse_function(
-                    self._func_def,
-                    func_type=self._func_type,
-                    func_attrs=self._func_attrs,
-                )
-            except PyptoProError:
-                raise
-            except Exception as e:
-                # An exception that passed through the op dispatcher carries the
-                # span of the call it was parsing -- including one the interpreter
-                # raised, such as a keyword the builder's signature does not
-                # accept. ``_current_node`` only tracks the last expression
-                # parsed, which lags behind inside a larger statement and would
-                # point somewhere else entirely.
-                # A C++ error states in its first line exactly which call failed --
-                # it was handed that span at the dispatch gate. Prefer it: the two
-                # fallbacks below only reach statement granularity.
-                span = span_of_spec_message(str(e)) or remembered_span(e)
-                if span is None:
-                    node = getattr(parser, '_current_node', None)
-                    if node is not None:
-                        span = parser.span_tracker.get_span(node)
-                if isinstance(e, (AttributeError, TypeError)):
-                    hint = (
-                        "an internal type check failed while parsing; an argument may "
-                        "have an unsupported type — check that kernel arguments match "
-                        "the expected Tile/Tensor/scalar types"
-                    )
-                else:
-                    hint = "Check your function definition for errors"
-                # An error that already carries the mandatory first line states the code
-                # its own check assigned; quoting only its reason would replace that code
-                # with this wrapper's generic one. Keep the inner line whole -- it already
-                # ends with the reason -- and append just the context this frame adds.
-                context = f"while parsing kernel function '{self._func.__name__}'"
-                inner_head = spec_head_of(str(e))
-                if inner_head:
-                    message = f"{inner_head} ({context})"
-                else:
-                    message = (f"Failed to parse kernel function '{self._func.__name__}': "
-                               f"{type(e).__name__}: {message_of(e)}")
-                # The class name is what Python prints in the traceback, so it has to agree
-                # with the code in the message. An inner error that carries a spec first
-                # line already decided its code -- both sides key off the same enum, so
-                # that code names exactly one class. Anything without a first line (an
-                # interpreter-raised AttributeError, say) has no code of its own and keeps
-                # the RuntimeFailure fallback this handler was written around.
-                wrapper = error_class_of_spec_message(str(e)) or RuntimeFailure
-                raise wrapper(message, span=span, hint=hint) from e
-
-            if ir_func.name in parser.external_funcs:
-                raise InvalidArgument(
-                    f"kernel name '{ir_func.name}' conflicts with a referenced VF function",
-                    span=ir_func.span,
-                    hint="Choose a different @pl.jit(name=...) or rename the VF function.",
-                )
-            external_funcs = list(parser.external_funcs.values())
-            starting_line = self._line_offset + 1
-            program_span = ir.Span(self._source_file, starting_line, self._col_offset)
-            program = ir.Program(
-                external_funcs + [ir_func], kernel_name, program_span, parser.debug_info
-            )
-            program = _apply_parse_passes(program, self._auto_mutex, program_span)
-            # Tensor directions are resolved with parameter types and keyed by
-            # stable parameter index for JIT profiling metadata.
-            self._last_param_directions = dict(parser.type_resolver.param_directions)
-            self._max_vec_tile_end = parser.max_vec_tile_end
-            self._requires_simt = parser.requires_simt
-            self._has_tile_function = parser.has_tile_function
-            if observer is not None:
-                observer(program, parser)
-            return program, parser.matched_target
-
-        except PyptoProError as e:
-            _attach_source_lines_to_error(e, self._source_file, self._source_lines_raw)
+        except PyptoProError:
             raise
+        except Exception as e:
+            # An exception that passed through the op dispatcher carries the
+            # span of the call it was parsing -- including one the interpreter
+            # raised, such as a keyword the builder's signature does not
+            # accept. ``_current_node`` only tracks the last expression
+            # parsed, which lags behind inside a larger statement and would
+            # point somewhere else entirely.
+            # A C++ error states in its first line exactly which call failed --
+            # it was handed that span at the dispatch gate. Prefer it: the two
+            # fallbacks below only reach statement granularity.
+            span = span_of_spec_message(str(e)) or remembered_span(e)
+            if span is None:
+                node = getattr(parser, '_current_node', None)
+                if node is not None:
+                    span = parser.span_tracker.get_span(node)
+            if isinstance(e, (AttributeError, TypeError)):
+                hint = (
+                    "an internal type check failed while parsing; an argument may "
+                    "have an unsupported type — check that kernel arguments match "
+                    "the expected Tile/Tensor/scalar types"
+                )
+            else:
+                hint = "Check your function definition for errors"
+            # An error that already carries the mandatory first line states the code
+            # its own check assigned; quoting only its reason would replace that code
+            # with this wrapper's generic one. Keep the inner line whole -- it already
+            # ends with the reason -- and append just the context this frame adds.
+            context = f"while parsing kernel function '{kernel._func.__name__}'"
+            inner_head = spec_head_of(str(e))
+            if inner_head:
+                message = f"{inner_head} ({context})"
+            else:
+                message = (f"Failed to parse kernel function '{kernel._func.__name__}': "
+                           f"{type(e).__name__}: {message_of(e)}")
+            # The class name is what Python prints in the traceback, so it has to agree
+            # with the code in the message. An inner error that carries a spec first
+            # line already decided its code -- both sides key off the same enum, so
+            # that code names exactly one class. Anything without a first line (an
+            # interpreter-raised AttributeError, say) has no code of its own and keeps
+            # the RuntimeFailure fallback this handler was written around.
+            wrapper = error_class_of_spec_message(str(e)) or RuntimeFailure
+            raise wrapper(message, span=span, hint=hint) from e
+
+        if ir_func.name in parser.external_funcs:
+            raise InvalidArgument(
+                f"kernel name '{ir_func.name}' conflicts with a referenced VF function",
+                span=ir_func.span,
+                hint="Choose a different @pl.jit(name=...) or rename the VF function.",
+            )
+        external_funcs = list(parser.external_funcs.values())
+        starting_line = source_info._line_offset + 1
+        program_span = ir.Span(source_info._source_file, starting_line, source_info._col_offset)
+        program = ir.Program(
+            external_funcs + [ir_func], kernel_name, program_span, parser.debug_info
+        )
+        program = _apply_parse_passes(program, kernel._auto_mutex, program_span)
+        if observer is not None:
+            observer(program, parser)
+        return ParsedTarget(
+            program=program,
+            matched=parser.matched_target,
+            param_directions=dict(parser.type_resolver.param_directions),
+            max_vec_tile_end=parser.max_vec_tile_end,
+            requires_simt=parser.requires_simt,
+            has_tile_function=parser.has_tile_function,
+        )
+
+    except PyptoProError as e:
+        _attach_source_lines_to_error(e, source_info._source_file, source_info._source_lines_raw)
+        raise

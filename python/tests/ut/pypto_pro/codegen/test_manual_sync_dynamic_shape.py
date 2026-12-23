@@ -37,10 +37,10 @@ class _ManualSyncTilingKey:
     SyncEvent = TilingKeyField(bits=3, values=[2, 7])
 
 
-def _compile_to_cce(kernel_def) -> str:
+def _compile_to_cce(kernel, concrete_key=None, datatype_consts=None) -> str:
     from pypto_pro.runtime.jit import _assemble_cv_source
 
-    cube, vector = capture_codegen_targets(kernel_def, NpuArch.DAV_3510, "")
+    cube, vector = capture_codegen_targets(kernel, NpuArch.DAV_3510, "", concrete_key, datatype_consts)
     return _assemble_cv_source(cube, vector).content
 
 
@@ -347,8 +347,8 @@ def _auto_mutex_combination_kernel(
 
 
 def test_a01_a03_a04_a06_a07_a08_vector_and_scalar_pipeline_order():
-    vector = _compile_to_cce(_vector_pipeline_kernel.to_kernel_def())
-    scalar = _compile_to_cce(_scalar_pipeline_kernel.to_kernel_def())
+    vector = _compile_to_cce(_vector_pipeline_kernel)
+    scalar = _compile_to_cce(_scalar_pipeline_kernel)
 
     _assert_in_order(
         vector,
@@ -375,7 +375,7 @@ def test_a01_a03_a04_a06_a07_a08_vector_and_scalar_pipeline_order():
 
 
 def test_a02_a05_a09_a10_a11_cube_forward_and_reverse_reuse_order():
-    cpp = _compile_to_cce(_cube_pipeline_kernel.to_kernel_def())
+    cpp = _compile_to_cce(_cube_pipeline_kernel)
     _assert_in_order(
         cpp,
         "set_flag(PIPE_MTE2, PIPE_MTE1, (event_t)0);",
@@ -408,7 +408,7 @@ def test_a02_a05_a09_a10_a11_cube_forward_and_reverse_reuse_order():
     ],
 )
 def test_b01_b07_static_event_id_generalization(event_token):
-    cpp = _compile_to_cce(_static_event_kernel.to_kernel_def())
+    cpp = _compile_to_cce(_static_event_kernel)
     assert event_token in cpp
     if event_token == "(event_t)2":
         assert cpp.count("(event_t)2") >= 2
@@ -416,8 +416,7 @@ def test_b01_b07_static_event_id_generalization(event_token):
 
 @pytest.mark.parametrize("event_id", [2, 7])
 def test_b07_tilingkey_branch_folds_selected_event_id(event_id):
-    kernel_def = _tilingkey_static_event_kernel.to_kernel_def({"SyncEvent": event_id})
-    cpp = _compile_to_cce(kernel_def)
+    cpp = _compile_to_cce(_tilingkey_static_event_kernel, {"SyncEvent": event_id})
 
     other_event_id = 7 if event_id == 2 else 2
     assert f"(event_t){event_id}" in cpp
@@ -426,8 +425,7 @@ def test_b07_tilingkey_branch_folds_selected_event_id(event_id):
 
 @pytest.mark.parametrize(("dtype", "event_id"), [(pl.DT_FP16, 1), (pl.DT_BF16, 6)])
 def test_b07_datatype_branch_folds_selected_event_id(dtype, event_id):
-    kernel_def = _datatype_static_event_kernel.to_kernel_def(datatype_consts={"io_dtype": dtype})
-    cpp = _compile_to_cce(kernel_def)
+    cpp = _compile_to_cce(_datatype_static_event_kernel, datatype_consts={"io_dtype": dtype})
 
     other_event_id = 6 if event_id == 1 else 1
     assert f"(event_t){event_id}" in cpp
@@ -435,7 +433,7 @@ def test_b07_datatype_branch_folds_selected_event_id(dtype, event_id):
 
 
 def test_b06_b10_runtime_event_id_generalization():
-    cpp = _compile_to_cce(_dynamic_event_kernel.to_kernel_def())
+    cpp = _compile_to_cce(_dynamic_event_kernel)
     sync_calls = re.findall(r"(?:set_flag|wait_flag)\([^;\n]+\);", cpp)
     assert sum(call.startswith("set_flag(") for call in sync_calls) >= 4
     assert sum(call.startswith("wait_flag(") for call in sync_calls) >= 4
@@ -456,7 +454,7 @@ def test_b06_b10_runtime_event_id_generalization():
     ids=["C01-C02-runtime-if-else", "C03-C05-nested-for-if", "C06-while"],
 )
 def test_c01_c06_sync_is_preserved_in_control_flow(control_token, inner_sync):
-    cpp = _compile_to_cce(_control_flow_kernel.to_kernel_def())
+    cpp = _compile_to_cce(_control_flow_kernel)
     assert control_token in cpp
     assert cpp.count("set_flag(") == cpp.count("wait_flag(")
     _assert_in_order(cpp, control_token, inner_sync)
@@ -475,7 +473,7 @@ def test_c01_c06_sync_is_preserved_in_control_flow(control_token, inner_sync):
 )
 def test_d02_d11_barrier_codegen(case_id, barrier, minimum_count, container):
     del case_id
-    cpp = _compile_to_cce(_barrier_kernel.to_kernel_def())
+    cpp = _compile_to_cce(_barrier_kernel)
     assert cpp.count(barrier) >= minimum_count
     if container is not None:
         _assert_in_order(cpp, container, barrier)
@@ -497,11 +495,11 @@ def test_d02_d11_barrier_codegen(case_id, barrier, minimum_count, container):
     ids=["E01-hard-aiv", "E02-hard-aic", "E03-hard-mix"],
 )
 def test_e01_e03_hard_sync_all(syncall):
-    assert syncall in _compile_to_cce(_sync_all_hard_kernel.to_kernel_def())
+    assert syncall in _compile_to_cce(_sync_all_hard_kernel)
 
 
 def test_f01_f09_static_dynamic_and_control_flow_mutex():
-    cpp = _compile_to_cce(_mutex_kernel.to_kernel_def())
+    cpp = _compile_to_cce(_mutex_kernel)
     assert "get_buf(PIPE_MTE2, 0, 0);" in cpp
     assert "rls_buf(PIPE_MTE2, 0, 0);" in cpp
     assert "get_buf(PIPE_MTE3" in cpp
@@ -519,7 +517,7 @@ def test_f01_f09_static_dynamic_and_control_flow_mutex():
 
 
 def test_h01_h05_auto_mutex_with_all_manual_sync_forms():
-    cpp = _compile_to_cce(_auto_mutex_combination_kernel.to_kernel_def())
+    cpp = _compile_to_cce(_auto_mutex_combination_kernel)
     assert "get_buf(" in cpp
     assert "rls_buf(" in cpp
     assert "set_flag(PIPE_MTE2, PIPE_V, (event_t)4);" in cpp

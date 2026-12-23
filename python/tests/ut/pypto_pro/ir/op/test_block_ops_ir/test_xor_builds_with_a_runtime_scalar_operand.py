@@ -20,6 +20,7 @@ import re
 
 from pypto_pro import ir
 import pypto_pro.language as pl
+from pypto_pro.runtime.kernel import parse_target_program
 
 
 def test_xor_builds_with_a_runtime_scalar_operand():
@@ -37,7 +38,7 @@ def test_xor_builds_with_a_runtime_scalar_operand():
         pl.xor(out, tile_a, scalar, tmp)
         _test_result = pl.store(output, out, [0, 0])
 
-    program, _ = main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(main, ir.SectionKind.Vector).program
     func = program.get_function(main.__name__)
 
     printed = re.sub(r"memref_id=\d+", "memref_id=<id>", str(func))

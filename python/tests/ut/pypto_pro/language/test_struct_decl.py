@@ -13,6 +13,7 @@
 from pypto_pro import ir
 from pypto_pro._errors import InvalidArgument, InvalidOperation, InvalidType, InvalidVal, NotSupported
 import pypto_pro.language as pl
+from pypto_pro.runtime.kernel import parse_target_program
 import pytest
 
 
@@ -117,6 +118,6 @@ def _matching_call_struct_kernel(out: pl.Tensor[[1], pl.DT_FP32]):
 
 def test_call_form_struct_must_match_its_declaration():
     with pytest.raises(InvalidVal, match="conflicts with its @pl.struct declaration"):
-        _conflicting_call_struct_kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(_conflicting_call_struct_kernel, ir.SectionKind.Vector)
     # The declared layout itself is still accepted under the declared name.
-    _matching_call_struct_kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    parse_target_program(_matching_call_struct_kernel, ir.SectionKind.Vector)

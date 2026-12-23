@@ -18,6 +18,7 @@ A valid operand builds ``ir.Abs``, and a constant operand folds at parse time.
 
 from pypto_pro._errors import InvalidType
 import pypto_pro.language as pl
+from pypto_pro.runtime.kernel import parse_target_program
 import pytest
 
 from pypto.pypto_impl import ir
@@ -43,7 +44,7 @@ def test_scalar_abs_builds_an_abs_expr():
         out[0] = a
         _test_result = out
 
-    program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(kernel, ir.SectionKind.Vector).program
     function = program.get_function("kernel")
 
     nodes = _abs_nodes(function)
@@ -60,7 +61,7 @@ def test_abs_folds_a_negative_float_constant():
         out[0] = a
         _test_result = out
 
-    program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(kernel, ir.SectionKind.Vector).program
     function = program.get_function("kernel")
 
     assert not _abs_nodes(function)
@@ -83,7 +84,7 @@ def test_a_none_argument_is_refused():
         _test_result = c
 
     with pytest.raises(InvalidType) as excinfo:
-        kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(kernel, ir.SectionKind.Vector)
     assert "pl.scalar_abs: x expects Union[int, float], got NoneType" in str(excinfo.value)
 
 
@@ -99,5 +100,5 @@ def test_a_tile_argument_is_refused():
         _test_result = c
 
     with pytest.raises(InvalidType) as excinfo:
-        kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(kernel, ir.SectionKind.Vector)
     assert "pl.scalar_abs: x expects Union[int, float], got TileType" in str(excinfo.value)

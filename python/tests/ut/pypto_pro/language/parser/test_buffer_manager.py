@@ -23,6 +23,7 @@ consumed by InsertSync, so the frontend never handles mutex ids or manual lock/u
 
 from pypto_pro._errors import InvalidShape, InvalidType, InvalidVal, NameNotFound, OutOfRange, PyptoProError
 import pypto_pro.language as pl
+from pypto_pro.runtime.kernel import parse_target_program
 import pytest
 
 from pypto.pypto_impl import ir
@@ -36,11 +37,10 @@ def _ir_to_str(prog: ir.Program) -> str:
     return str(prog)
 
 
-def _parse_kernel(kernel_def, target=ir.SectionKind.Vector) -> ir.Program:
+def _parse_kernel(kernel, target=ir.SectionKind.Vector) -> ir.Program:
     """Build IR and run InsertSync for tests that request automatic synchronization."""
-    definition = kernel_def.to_kernel_def()
-    program = definition.parse_target_program(target)[0]
-    return ir.Pass.insert_sync()(program) if definition._auto_mutex else program
+    program = parse_target_program(kernel, target).program
+    return ir.Pass.insert_sync()(program) if kernel._auto_mutex else program
 
 
 def test_make_tile_group_accepts_parsed_pipeline_ids():

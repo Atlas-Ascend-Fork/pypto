@@ -31,6 +31,7 @@ the parser cannot fold them from the host test parameters.
 import os
 
 import pypto_pro.language as pl
+from pypto_pro.runtime.kernel import parse_target_program
 import pytest
 import torch
 
@@ -87,7 +88,8 @@ def _check_plan(kernel, expected):
     Tuple values specify exact manual/forced ID sets; integers specify counts.
     Checking all declarations catches accidental joins with an unrelated leaf.
     """
-    program, matched = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    parsed = parse_target_program(kernel, ir.SectionKind.Vector)
+    program, matched = parsed.program, parsed.matched
     assert matched
     statements = list(_statements(program[kernel.__name__].body))
     branches = [stmt for stmt in statements if isinstance(stmt, ir.IfStmt)]

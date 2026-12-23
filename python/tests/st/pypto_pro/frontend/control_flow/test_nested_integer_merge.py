@@ -22,6 +22,7 @@ import os
 
 from pypto_pro import ir
 import pypto_pro.language as pl
+from pypto_pro.runtime.kernel import parse_target_program
 import pytest
 import torch
 import torch_npu  # noqa: F401
@@ -172,7 +173,8 @@ def for_wraps_if_kernel(
 
 
 def _parse(kernel):
-    program, matched = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    parsed = parse_target_program(kernel, ir.SectionKind.Vector)
+    program, matched = parsed.program, parsed.matched
     assert matched
     return program.get_function(kernel.__name__)
 

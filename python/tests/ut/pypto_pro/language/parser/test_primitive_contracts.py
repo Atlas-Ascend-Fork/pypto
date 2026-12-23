@@ -13,6 +13,7 @@
 from pypto_pro import ir
 from pypto_pro._errors import InvalidShape
 import pypto_pro.language as pl
+from pypto_pro.runtime.kernel import parse_target_program
 import pytest
 
 
@@ -38,12 +39,13 @@ def _vector_barrier(which):
 
 
 def test_cube_barriers_remain_supported():
-    assert cube_barriers.to_kernel_def().parse_target_program(ir.SectionKind.Cube)[1]
+    assert parse_target_program(cube_barriers, ir.SectionKind.Cube).matched
 
 
 @pytest.mark.parametrize("which", [0, 1, 2])
 def test_cube_only_barriers_parse_before_target_validation(which):
-    program, matched = _vector_barrier(which).to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    parsed = parse_target_program(_vector_barrier(which), ir.SectionKind.Vector)
+    program, matched = parsed.program, parsed.matched
     assert matched and program is not None
 
 
@@ -54,4 +56,4 @@ def test_init_output_bounds_checked_before_cube_placement():
             pl.init_output(out, offset=1, size=64, value=0)
 
     with pytest.raises(InvalidShape, match="exceeds tensor element count"):
-        kernel.to_kernel_def().parse_target_program(ir.SectionKind.Cube)
+        parse_target_program(kernel, ir.SectionKind.Cube)

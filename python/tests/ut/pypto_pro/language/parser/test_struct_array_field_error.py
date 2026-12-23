@@ -23,6 +23,7 @@ from pypto_pro._errors import (
     PyptoProError,
 )
 import pypto_pro.language as pl
+from pypto_pro.runtime.kernel import parse_target_program
 import pytest
 
 # =============================================================================
@@ -39,7 +40,7 @@ def test_err_arr_field_index_out_of_bounds():
             val: pl.DT_INT64 = s.arr[4]
             _test_result = val
 
-        kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(kernel, ir.SectionKind.Vector)
 
 
 def test_err_arr_field_negative_index():
@@ -52,7 +53,7 @@ def test_err_arr_field_negative_index():
             val: pl.DT_INT64 = s.arr[-1]
             _test_result = val
 
-        kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(kernel, ir.SectionKind.Vector)
 
 
 def test_err_struct_array_arr_field_oob():
@@ -65,7 +66,7 @@ def test_err_struct_array_arr_field_oob():
             val: pl.DT_INT64 = arr[5].data[0]
             _test_result = val
 
-        kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(kernel, ir.SectionKind.Vector)
 
 
 # =============================================================================
@@ -82,7 +83,7 @@ def test_err_subscript_scalar_field_read():
             val: pl.DT_INT64 = s.x[0]
             _test_result = val
 
-        kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(kernel, ir.SectionKind.Vector)
 
 
 def test_err_subscript_scalar_field_write():
@@ -95,7 +96,7 @@ def test_err_subscript_scalar_field_write():
             s.x[0] = 10
             _test_result = s.x
 
-        kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(kernel, ir.SectionKind.Vector)
 
 
 def test_err_subscript_nested_struct_field_write():
@@ -109,7 +110,7 @@ def test_err_subscript_nested_struct_field_write():
             s.inner[0] = 10
             _test_result = s.x
 
-        kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(kernel, ir.SectionKind.Vector)
 
 
 def test_err_subscript_array_field_oob_write():
@@ -122,7 +123,7 @@ def test_err_subscript_array_field_oob_write():
             s.arr[4] = 10
             _test_result = s.arr[0]
 
-        kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(kernel, ir.SectionKind.Vector)
 
 
 def test_err_subscript_array_field_multi_index_write():
@@ -135,7 +136,7 @@ def test_err_subscript_array_field_multi_index_write():
             s.arr[0, 1] = 10
             _test_result = s.arr[0]
 
-        kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(kernel, ir.SectionKind.Vector)
 
 
 # =============================================================================
@@ -152,7 +153,7 @@ def test_err_nonexistent_field_read():
             val: pl.DT_INT64 = s.nonexistent[0]
             _test_result = val
 
-        kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(kernel, ir.SectionKind.Vector)
 
 
 def test_err_nonexistent_field_write():
@@ -165,7 +166,7 @@ def test_err_nonexistent_field_write():
             s.nonexistent[0] = 1
             _test_result = s.x
 
-        kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(kernel, ir.SectionKind.Vector)
 
 
 # =============================================================================
@@ -182,7 +183,7 @@ def test_arr_field_whole_assign_expands():
         val: pl.DT_INT64 = s.arr[0]
         _test_result = val
 
-    kernel_program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    kernel_program = parse_target_program(kernel, ir.SectionKind.Vector).program
     kernel = kernel_program.get_function(kernel.__name__)
 
     assert isinstance(kernel, ir.Function)
@@ -213,4 +214,4 @@ def test_arr_field_whole_assign_length_mismatch():
             s.arr = [1, 2]
             _test_result = s.arr[0]
 
-        kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(kernel, ir.SectionKind.Vector)

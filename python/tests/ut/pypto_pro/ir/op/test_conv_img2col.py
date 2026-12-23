@@ -22,6 +22,7 @@ a Right (L0B) tile with the ZN fractal, the B matrix of dw.
 from pypto_pro._errors import InvalidArgument, InvalidFormat, InvalidShape, InvalidType, InvalidVal, NotSupported
 from pypto_pro.ir.op.memory_ops import _ir_img2col
 import pypto_pro.language as pl
+from pypto_pro.runtime.kernel import parse_target_program
 import pytest
 from test_common import capture_codegen_targets
 
@@ -31,8 +32,8 @@ from pypto.pypto_impl.codegen import CCECodegen
 C0 = 16  # 32B / 2B for DT_FP16
 
 
-def _parse(kernel_def, section=ir.SectionKind.Cube):
-    return kernel_def.to_kernel_def().parse_target_program(section)[0]
+def _parse(kernel, section=ir.SectionKind.Cube):
+    return parse_target_program(kernel, section).program
 
 
 def _l1_2d_type(dtype=pl.DT_FP16, c0=C0):
@@ -518,7 +519,7 @@ def _dw_source():
     from pypto_pro.runtime.platform import NpuArch
 
     kernel = _dw_img2col_kernel()
-    cube, vector = capture_codegen_targets(kernel.to_kernel_def(), NpuArch.DAV_3510, "")
+    cube, vector = capture_codegen_targets(kernel, NpuArch.DAV_3510, "")
     return _assemble_cv_source(cube, vector).content
 
 
@@ -527,7 +528,7 @@ def _forward_source():
     from pypto_pro.runtime.platform import NpuArch
 
     kernel = _forward_img2col_kernel()
-    cube, vector = capture_codegen_targets(kernel.to_kernel_def(), NpuArch.DAV_3510, "")
+    cube, vector = capture_codegen_targets(kernel, NpuArch.DAV_3510, "")
     return _assemble_cv_source(cube, vector).content
 
 

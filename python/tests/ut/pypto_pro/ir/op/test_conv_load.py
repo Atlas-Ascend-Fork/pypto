@@ -18,6 +18,7 @@ NCDHW [N, C, D, H, W] (rank 5).
 
 from pypto_pro._errors import InvalidArgument, InvalidShape, InvalidType, InvalidVal, NotSupported
 import pypto_pro.language as pl
+from pypto_pro.runtime.kernel import parse_target_program
 import pytest
 from test_common import capture_codegen_targets
 
@@ -50,8 +51,8 @@ def _wgt3d_type(dtype=pl.DT_FP16, c0=C0):
                        layout=pl.Layout.FRACTAL_Z_3D)
 
 
-def _parse(kernel_def, section=ir.SectionKind.Cube):
-    return kernel_def.to_kernel_def().parse_target_program(section)[0]
+def _parse(kernel, section=ir.SectionKind.Cube):
+    return parse_target_program(kernel, section).program
 
 
 # ---------------------------------------------------------------------------
@@ -301,7 +302,7 @@ def _cube_source(kernel):
     from pypto_pro.runtime.jit import _assemble_cv_source
     from pypto_pro.runtime.platform import NpuArch
 
-    cube, vector = capture_codegen_targets(kernel.to_kernel_def(), NpuArch.DAV_3510, "")
+    cube, vector = capture_codegen_targets(kernel, NpuArch.DAV_3510, "")
     return _assemble_cv_source(cube, vector).content
 
 

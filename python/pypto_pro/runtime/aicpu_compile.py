@@ -42,6 +42,7 @@ and the launch entry. The offline CpuKernel delivery glue lives in
 from __future__ import annotations
 
 import hashlib
+import inspect
 import os
 from pathlib import Path
 import re as _re
@@ -311,33 +312,33 @@ def build_aicpu_jit_so(out_dir: str, op_name: str, cpp_path: Path, host_path: Pa
 
 
 def _parse_aicpu_program(kernel, concrete_key=None, datatype_consts=None, bound_signature=None):
-    """Parse an AICPU kernel to its Aicpu KernelDef, program and ParamSpec list.
+    """Parse an AICPU kernel to its target program and ParamSpec list.
 
     Shared front-end chain for both deliveries (fast-launch and offline CpuKernel):
-    KernelDef -> Aicpu program (section_aicpu projected, target ops validated)
-    -> param specs. The fast-launch path passes its variant key, dtype consts
-    and bound signature; the offline path keeps the defaults (single
-    specialization, no tiling key).
+    JIT kernel -> Aicpu program (section_aicpu projected, target ops validated)
+    -> param specs. Fast-launch binds the runtime shapes; offline compilation uses the declarations.
     """
     # jit imports this module at load time; resolve its spec extractor lazily.
     from .jit import _extract_param_specs
-    from .kernel import targets_for_func_type, validate_target_ops_or_raise
+    from .kernel import parse_target_program, targets_for_func_type, validate_target_ops_or_raise
 
-    kernel_def = kernel.to_kernel_def(concrete_key, datatype_consts=datatype_consts)
     # The routing table owns the target choice; the AICPU chain is single-target
     # by construction, so anything else means a non-aicpu kernel reached it.
-    targets = targets_for_func_type(kernel_def.func_type)
+    targets = targets_for_func_type(kernel._func_type)
     if targets != (ir.SectionKind.Aicpu,):
         raise InvalidVal(
             f"the AICPU chain requires @pl.jit(mode='aicpu_kernel') "
-            f"(got func_type={kernel_def.func_type})"
+            f"(got func_type={kernel._func_type})"
         )
-    program, _ = kernel_def.parse_target_program(targets[0], bound_signature=bound_signature)
+    parsed = parse_target_program(
+        kernel, targets[0], concrete_key=concrete_key, datatype_consts=datatype_consts, bound_signature=bound_signature,
+    )
+    program = parsed.program
     # The backend half of the aicpu target validation: reject any AI-Core op
     # that slipped past the frontend surface (CoreMask Aicpu allow-list).
     validate_target_ops_or_raise(targets[0], program)
-    param_specs = _extract_param_specs(program, kernel_def.last_param_directions)
-    return kernel_def, program, param_specs
+    param_specs = _extract_param_specs(program, parsed.param_directions)
+    return program, param_specs
 
 
 def compile_aicpu_variant(kernel, concrete_key, spec, bound_signature, static_signature):
@@ -362,7 +363,7 @@ def compile_aicpu_variant(kernel, concrete_key, spec, bound_signature, static_si
 
     tilingkey_packed, dtype_consts, dtype_metadata, dtype_hash = spec
     arch = kernel._arch or NpuArch.DAV_3510
-    kernel_def, program, param_specs = _parse_aicpu_program(
+    program, param_specs = _parse_aicpu_program(
         kernel, concrete_key, datatype_consts=dtype_consts, bound_signature=bound_signature
     )
 
@@ -373,7 +374,7 @@ def compile_aicpu_variant(kernel, concrete_key, spec, bound_signature, static_si
     cce_body = generate_aicpu_bare_body(program, arch, op_name, debug_line_info=kernel._debug_line_info is not False)
     sources = generate_aicpu_sources(cce_body, param_specs, op_name)
     build_dir = _jit._make_artifact_build_dir(
-        kernel_def, arch,
+        kernel, arch,
         tilingkey_suffix=_jit._static_signature_suffix(static_signature),
     )
     out_dir = _jit._make_tilingkey_dir(build_dir, tilingkey_packed)
@@ -405,7 +406,7 @@ def compile_aicpu_variant(kernel, concrete_key, spec, bound_signature, static_si
         kernel_name=op_name,
         build_dir=str(out_dir),
         aicpu=True,
-        source_file=getattr(kernel_def, "_source_file", ""),
+        source_file=inspect.getfile(kernel._func),
     )
     kernel._compiled_by_signature[(static_signature, dtype_hash, tilingkey_packed)] = compiled
     return compiled

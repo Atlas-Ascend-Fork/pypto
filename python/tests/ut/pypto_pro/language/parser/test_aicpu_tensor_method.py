@@ -26,25 +26,25 @@ from __future__ import annotations
 from pypto_pro import ir
 from pypto_pro._errors import NotSupported
 import pypto_pro.language as pl
+from pypto_pro.runtime.kernel import parse_target_program
 import pytest
 
 from .test_inline_helper_return import _walk_statements
 
 
 def _parse(kernel):
-    """Parse one jit kernel's target program and return (program, kernel_def)."""
-    kdef = kernel.to_kernel_def()
+    """Parse one jit kernel's target program and return (program, kernel)."""
     target = (
         ir.SectionKind.Aicpu
         if getattr(kernel, "_func_type", None) == ir.FunctionType.AicpuKernel
         else ir.SectionKind.Vector
     )
-    program, _ = kdef.parse_target_program(target)
+    program = parse_target_program(kernel, target).program
     if target == ir.SectionKind.Aicpu:
         from pypto_pro.runtime.kernel import validate_target_ops_or_raise
 
         validate_target_ops_or_raise(ir.SectionKind.Aicpu, program)
-    return program, kdef
+    return program, kernel
 
 
 def test_storage_numel_is_rejected():
@@ -157,7 +157,7 @@ def test_numel_of_zero_dim_tensor_is_one():
         n = pl.numel(t)
         pl.setval(t, 0, n)
 
-    program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Aicpu)
+    program = parse_target_program(kernel, ir.SectionKind.Aicpu).program
     func = program.get_function(kernel.__name__)
     stmts = list(_walk_statements(func.body))
     setval_call = next(

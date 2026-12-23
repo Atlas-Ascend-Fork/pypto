@@ -19,6 +19,7 @@ import re
 
 from pypto_pro import ir
 import pypto_pro.language as pl
+from pypto_pro.runtime.kernel import parse_target_program
 
 
 def test_while_with_tensor_operations_round_trip():
@@ -34,7 +35,7 @@ def test_while_with_tensor_operations_round_trip():
             pl.add(acc, acc, acc)
         _test_result = acc
 
-    while_tensors_program, _ = while_tensors.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    while_tensors_program = parse_target_program(while_tensors, ir.SectionKind.Vector).program
     while_tensors = while_tensors_program.get_function(while_tensors.__name__)
 
     # Print the function

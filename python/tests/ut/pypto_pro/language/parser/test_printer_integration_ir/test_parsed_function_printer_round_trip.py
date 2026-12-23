@@ -17,6 +17,7 @@ from pathlib import Path
 
 from pypto_pro import ir
 import pypto_pro.language as pl
+from pypto_pro.runtime.kernel import parse_target_program
 
 
 def test_parsed_function_printer_round_trip():
@@ -31,7 +32,7 @@ def test_parsed_function_printer_round_trip():
         result: pl.Tensor[[64], pl.DT_FP32] = pl.make_tensor(sum_val, [64], [1])
         _test_result = result
 
-    round_trip_program, _ = round_trip.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    round_trip_program = parse_target_program(round_trip, ir.SectionKind.Vector).program
     round_trip = round_trip_program.get_function(round_trip.__name__)
 
     # Print and check syntax

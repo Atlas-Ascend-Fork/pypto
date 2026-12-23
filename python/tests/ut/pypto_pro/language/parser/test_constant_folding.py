@@ -15,6 +15,7 @@ import math
 
 from pypto_pro._errors import InvalidType, InvalidVal, RuntimeFailure
 import pypto_pro.language as pl
+from pypto_pro.runtime.kernel import parse_target_program
 import pytest
 
 from pypto.pypto_impl import ir
@@ -54,7 +55,7 @@ def test_pl_const_uses_explicit_dtype_before_literal_range_checks():
         negative_integer = pl.const(-1000000000000000000000000000000, pl.DT_FP32)
         negative_bool = pl.const(-True, pl.DT_INT32)
 
-    program, _ = typed_literals.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(typed_literals, ir.SectionKind.Vector).program
     values = _assignments(program.get_function(typed_literals.__name__))
     _assert_constant(values["large_float"], 1e200, fp64)
     _assert_constant(values["negative_float"], -1e200, fp64)
@@ -70,7 +71,7 @@ def test_pl_const_rejects_a_folded_constant_expression():
         typed = pl.const(base + 2, pl.DT_INT32)
 
     with pytest.raises(InvalidType, match="numeric literal"):
-        folded_const.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(folded_const, ir.SectionKind.Vector)
 
 
 def test_pl_const_rejects_a_runtime_expression():
@@ -79,7 +80,7 @@ def test_pl_const_rejects_a_runtime_expression():
         typed = pl.const(value, pl.DT_INT32)
 
     with pytest.raises(InvalidType, match="numeric literal"):
-        runtime_const.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(runtime_const, ir.SectionKind.Vector)
 
 
 def test_make_tile_preserves_descriptor_shape_and_valid_shape():
@@ -88,7 +89,7 @@ def test_make_tile_preserves_descriptor_shape_and_valid_shape():
         descriptor = pl.TileType(shape=[8, 16], valid_shape=(4, 16), dtype=pl.DT_FP32)
         tile = pl.make_tile(descriptor, addr=0)
 
-    program, _ = tile_shapes.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(tile_shapes, ir.SectionKind.Vector).program
     values = _assignments(program.get_function(tile_shapes.__name__))
     assert [dim.value for dim in values["tile"].type.shape] == [8, 16]
     assert [dim.value for dim in values["tile"].type.tile_view.valid_shape] == [4, 16]
@@ -99,7 +100,7 @@ def test_runtime_tuple_still_emits_an_anchor():
     def tuple_index(index: pl.DT_INT64):
         value = (11, 22)[index]
 
-    program, _ = tuple_index.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(tuple_index, ir.SectionKind.Vector).program
     values = _assignments(program.get_function(tuple_index.__name__))
     assert any(name.startswith("_tuple_anchor_") for name in values)
 
@@ -125,7 +126,7 @@ def test_all_binary_and_comparison_operators_fold():
         gt = 4 > 3
         ge = 4 >= 4
 
-    folded_ops_program, _ = folded_ops.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    folded_ops_program = parse_target_program(folded_ops, ir.SectionKind.Vector).program
     folded_ops = folded_ops_program.get_function(folded_ops.__name__)
 
     values = _assignments(folded_ops)
@@ -158,7 +159,7 @@ def test_mixed_numeric_constants_fold_to_fp32():
         typed_float = pl.const(2, pl.DT_FP32)
         typed_bool = pl.const(0, pl.DT_BOOL)
 
-    folded_numeric_program, _ = folded_numeric.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    folded_numeric_program = parse_target_program(folded_numeric, ir.SectionKind.Vector).program
     folded_numeric = folded_numeric_program.get_function(folded_numeric.__name__)
 
     values = _assignments(folded_numeric)
@@ -183,7 +184,7 @@ def test_mixed_numeric_runtime_operands_promote_to_fp32(operator):
         else:
             result = max(integer, floating)
 
-    program, _ = mixed_numeric.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(mixed_numeric, ir.SectionKind.Vector).program
     result = _assignments(program.get_function("mixed_numeric"))["result"]
     assert isinstance(result, {"add": ir.Add, "compare": ir.Lt, "min": ir.Min, "max": ir.Max}[operator])
     assert result.type.dtype == (ir.DataType.BOOL if operator == "compare" else ir.DataType.FP32)
@@ -203,7 +204,7 @@ def test_integer_true_division_promotes_to_fp32(literal):
         else:
             result = value / 2
 
-    program, _ = integer_division.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(integer_division, ir.SectionKind.Vector).program
     result = _assignments(program.get_function("integer_division"))["result"]
     if literal:
         _assert_constant(result, 2.5, ir.DataType.FP32)
@@ -235,7 +236,7 @@ def test_bool_numeric_and_unary_result_dtypes():
         int_invert = ~3
         compare = False < 1
 
-    folded_bool_numeric_program, _ = folded_bool_numeric.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    folded_bool_numeric_program = parse_target_program(folded_bool_numeric, ir.SectionKind.Vector).program
     folded_bool_numeric = folded_bool_numeric_program.get_function(folded_bool_numeric.__name__)
 
     values = _assignments(folded_bool_numeric)
@@ -268,7 +269,7 @@ def test_bool_ops_accept_bool_int_and_float_truthiness_but_return_bool():
         short_and = False and missing_name  # noqa: F821
         short_or = True or missing_name  # noqa: F821
 
-    folded_truth_program, _ = folded_truth.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    folded_truth_program = parse_target_program(folded_truth, ir.SectionKind.Vector).program
     folded_truth = folded_truth_program.get_function(folded_truth.__name__)
 
     values = _assignments(folded_truth)
@@ -288,7 +289,7 @@ def test_pl_and_builtin_min_max_fold_with_numeric_promotion():
         builtin_min = min(True, 2)
         builtin_max = max(pl.const(1, pl.DT_INT32), 2.5)
 
-    folded_min_max_program, _ = folded_min_max.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    folded_min_max_program = parse_target_program(folded_min_max, ir.SectionKind.Vector).program
     folded_min_max = folded_min_max_program.get_function(folded_min_max.__name__)
 
     values = _assignments(folded_min_max)
@@ -303,7 +304,7 @@ def test_invalid_shift_keeps_validated_ir_node():
     def unsafe_constants(_jit_entry: pl.DT_INT64):
         negative_shift = 1 << -1
 
-    unsafe_constants_program, _ = unsafe_constants.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    unsafe_constants_program = parse_target_program(unsafe_constants, ir.SectionKind.Vector).program
     unsafe_constants = unsafe_constants_program.get_function(unsafe_constants.__name__)
 
     values = _assignments(unsafe_constants)
@@ -325,7 +326,7 @@ def test_compile_time_zero_divisor_is_rejected():
 
     for kernel, operator in ((truediv_zero, "/"), (floordiv_zero, "//"), (modulo_zero, "%")):
         with pytest.raises(InvalidVal, match=rf"Operator '{operator}' does not allow a zero divisor"):
-            kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+            parse_target_program(kernel, ir.SectionKind.Vector)
 
 
 @pytest.mark.parametrize(
@@ -353,7 +354,7 @@ def test_float_divmod_constants_fold_with_promoted_dtype(dtype, lhs, rhs):
         quotient = left // right
         remainder = left % right
 
-    program, _ = folded_float.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(folded_float, ir.SectionKind.Vector).program
     values = _assignments(program.get_function(folded_float.__name__))
     expected_quotient, expected_remainder = lhs // rhs, lhs % rhs
     # Current frontend folding uses Python float precision, independently of the IR dtype.
@@ -374,7 +375,7 @@ def test_float_divmod_constants_can_define_static_tile_shape():
         tile_type = pl.TileType(shape=[int(rows), int(cols)], dtype=pl.DT_FP32, target_memory=pl.MemorySpace.Vec)
         tile = pl.make_tile(tile_type, addr=0)
 
-    program, _ = static_float_shape.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(static_float_shape, ir.SectionKind.Vector).program
     values = _assignments(program.get_function(static_float_shape.__name__))
     assert list(values["tile"].type.shape) == [1, 8]
 
@@ -388,7 +389,7 @@ def test_nonconstant_operands_keep_runtime_ir():
         positive = +value
         positive_bool = +flag
 
-    runtime_ops_program, _ = runtime_ops.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    runtime_ops_program = parse_target_program(runtime_ops, ir.SectionKind.Vector).program
     runtime_ops = runtime_ops_program.get_function(runtime_ops.__name__)
 
     values = _assignments(runtime_ops)
@@ -424,7 +425,7 @@ def test_inline_helper_constant_conditions_fold_independently_at_multiple_call_s
         fallback_is_constant = fallback == 44
         combined = first + second + third + fallback
 
-    program, _ = folded_calls.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(folded_calls, ir.SectionKind.Vector).program
     values = _assignments(program.get_function(folded_calls.__name__))
 
     for name in (
@@ -442,7 +443,7 @@ def test_unary_plus_is_identity_for_non_scalar_operand():
     def identity_pos(value: pl.Tensor[[1], pl.DT_FP32]):
         result = +value
 
-    identity_pos_program, _ = identity_pos.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    identity_pos_program = parse_target_program(identity_pos, ir.SectionKind.Vector).program
     identity_pos = identity_pos_program.get_function(identity_pos.__name__)
 
     result = _assignments(identity_pos)["result"]
@@ -457,7 +458,7 @@ def test_invalid_constant_operand_types_raise_from_ir_builders():
         def invalid_invert(_jit_entry: pl.DT_INT64):
             value = ~1.5
 
-        invalid_invert.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(invalid_invert, ir.SectionKind.Vector)
 
     with pytest.raises(RuntimeFailure, match="bit_and.*integer dtype"):
 
@@ -465,4 +466,4 @@ def test_invalid_constant_operand_types_raise_from_ir_builders():
         def invalid_bit_and(_jit_entry: pl.DT_INT64):
             value = 1.5 & 1
 
-        invalid_bit_and.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(invalid_bit_and, ir.SectionKind.Vector)

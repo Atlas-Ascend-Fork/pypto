@@ -18,13 +18,14 @@ address the framework passes, so no separate descriptor type is required.
 
 from pypto_pro._errors import InvalidArgument, InvalidType
 import pypto_pro.language as pl
+from pypto_pro.runtime.kernel import parse_target_program
 import pytest
 
 from pypto.pypto_impl import ir
 
 
-def _parse_kernel(kernel_def) -> ir.Program:
-    return kernel_def.to_kernel_def().parse_target_program(ir.SectionKind.Vector)[0]
+def _parse_kernel(kernel) -> ir.Program:
+    return parse_target_program(kernel, ir.SectionKind.Vector).program
 
 
 @pl.jit

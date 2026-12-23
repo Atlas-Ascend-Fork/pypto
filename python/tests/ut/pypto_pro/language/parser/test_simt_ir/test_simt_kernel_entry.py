@@ -15,6 +15,7 @@ from pathlib import Path
 
 from pypto_pro import ir
 import pypto_pro.language as pl
+from pypto_pro.runtime.kernel import parse_target_program
 
 
 def test_simt_kernel_parser_records_root_type_and_launch_bound():
@@ -28,7 +29,8 @@ def test_simt_kernel_parser_records_root_type_and_launch_bound():
         if tid < count:
             out[tid] = src[tid]
 
-    program, matched = _simt_kernel_copy.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    parsed = parse_target_program(_simt_kernel_copy, ir.SectionKind.Vector)
+    program, matched = parsed.program, parsed.matched
     assert not matched
     assert program.get_function("_simt_kernel_copy").get_attr("max_threads") == 256
 

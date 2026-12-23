@@ -53,6 +53,7 @@ import logging
 import os
 
 import pypto_pro.language as pl
+from pypto_pro.runtime.kernel import parse_target_program
 import pytest
 import torch
 
@@ -748,7 +749,7 @@ def test_merged_order_must_be_ascending_or_its_exact_reverse():
     with pytest.raises(Exception, match="ascending"):
         from pypto_pro import ir
 
-        bad.to_kernel_def().parse_target_program(ir.SectionKind.Cube)
+        parse_target_program(bad, ir.SectionKind.Cube)
 
 
 def _run_both_merged(g, dtype, device, s_tiles=2, d=2 * K_TILE, b_n=2, n_n=3):

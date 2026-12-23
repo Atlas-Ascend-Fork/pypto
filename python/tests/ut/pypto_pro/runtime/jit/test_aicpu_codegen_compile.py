@@ -55,7 +55,7 @@ from pypto_pro.runtime.jit import (
     _get_kernel_ir_function,
     _make_global_entry,
 )
-from pypto_pro.runtime.kernel import validate_target_ops_or_raise
+from pypto_pro.runtime.kernel import parse_target_program, validate_target_ops_or_raise
 import pytest
 
 # The runtime package re-exports the `jit` decorator, shadowing the module name;
@@ -69,8 +69,7 @@ jit = import_module("pypto_pro.runtime.jit")
 
 
 def _generate(kernel):
-    kdef = kernel.to_kernel_def()
-    program, _ = kdef.parse_target_program(ir.SectionKind.Aicpu)
+    program = parse_target_program(kernel, ir.SectionKind.Aicpu).program
     # Same order as _parse_aicpu_program: the IR target validator (the AICPU dtype
     # rule) runs right after parsing, then parameters, then the body.
     validate_target_ops_or_raise(ir.SectionKind.Aicpu, program)
@@ -256,8 +255,7 @@ def test_fp32_scalar_parameters_on_both_deliveries(monkeypatch, tmp_path):
     host_src = sources["host_source"]
 
     # The scalars keep their fp32 dtype through param-spec extraction.
-    kdef = scale_kernel.to_kernel_def()
-    program, _ = kdef.parse_target_program(ir.SectionKind.Aicpu)
+    program = parse_target_program(scale_kernel, ir.SectionKind.Aicpu).program
     specs = _extract_param_specs(program, None)
     float_scalars = [s for s in specs if s.kind.name == "SCALAR" and str(s.dtype) == "fp32"]
     assert [s.name for s in float_scalars] == ["scale_0", "bias_0"]

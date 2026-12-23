@@ -13,17 +13,18 @@
 
 from pypto_pro._errors import InvalidOperation, InvalidShape, InvalidType, InvalidVal, OutOfRange
 import pypto_pro.language as pl
+from pypto_pro.runtime.kernel import parse_target_program
 import pytest
 
 from pypto.pypto_impl import ir
 
 
 def _parse_vector_kernel(kernel) -> None:
-    kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    parse_target_program(kernel, ir.SectionKind.Vector)
 
 
 def _parse_cube_kernel(kernel) -> None:
-    kernel.to_kernel_def().parse_target_program(ir.SectionKind.Cube)
+    parse_target_program(kernel, ir.SectionKind.Cube)
 
 
 def test_tile_subscript_rejects_negative_constant_index():
@@ -232,7 +233,7 @@ def test_nested_tile_slice_omitted_end_preserves_valid_shape():
             tail = sub[2:, :]
             _sub = tail[:, :]
 
-    program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(kernel, ir.SectionKind.Vector).program
     subviews = [
         stmt for stmt in program.get_function(kernel.__name__).body.stmts
         if isinstance(stmt, ir.AssignStmt)
@@ -292,7 +293,7 @@ def test_tile_slice_with_dynamic_valid_shape():
             pl.set_validshape(tile, [rows, cols])
             _sub = tile[1:, :]
 
-    program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(kernel, ir.SectionKind.Vector).program
     subview = next(
         stmt.value for stmt in program.get_function(kernel.__name__).body.stmts
         if isinstance(stmt, ir.AssignStmt)
@@ -432,7 +433,7 @@ def test_l0a_l0b_tile_slice_is_supported(memory_space, layout):
         with pl.section_cube():
             _sub = tile[16:32, 16:32]
 
-    program = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Cube)[0]
+    program = parse_target_program(kernel, ir.SectionKind.Cube).program
     assert "block.subview" in str(program.get_function(kernel.__name__))
 
 

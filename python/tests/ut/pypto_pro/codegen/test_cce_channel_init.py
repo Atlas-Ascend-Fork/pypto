@@ -16,6 +16,7 @@ from pypto_pro import ir
 from pypto_pro._errors import InvalidArgument, InvalidType, InvalidVal
 import pypto_pro.language as pl
 import pypto_pro.language.distribute as pld
+from pypto_pro.runtime.kernel import parse_target_program
 from pypto_pro.runtime.platform import NpuArch
 import pytest
 from test_common import capture_codegen_targets
@@ -56,14 +57,14 @@ def channel_init_kernel(
 
 
 def _parse(kernel):
-    program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(kernel, ir.SectionKind.Vector).program
     return program.get_function(kernel.__name__)
 
 
 def test_channel_init_codegen():
     from pypto_pro.runtime.jit import _assemble_cv_source
 
-    cube, vector = capture_codegen_targets(channel_init_kernel.to_kernel_def(), NpuArch.DAV_3510, "")
+    cube, vector = capture_codegen_targets(channel_init_kernel, NpuArch.DAV_3510, "")
     cpp = _assemble_cv_source(cube, vector).content
     assert "pypto::dist::Channel _struct_0_0_storage;" in cpp
     assert "pypto::dist::Channel _array_1_0_storage[2];" in cpp

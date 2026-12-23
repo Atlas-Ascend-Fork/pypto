@@ -24,7 +24,7 @@ def _compile_to_cce(kernel, arch: str = "3510") -> str:
     from pypto_pro.runtime.jit import _add_kernel_header, _assemble_cv_source
     from pypto_pro.runtime.platform import normalize_arch
 
-    cube, vector = capture_codegen_targets(kernel.to_kernel_def(), normalize_arch(arch), "")
+    cube, vector = capture_codegen_targets(kernel, normalize_arch(arch), "")
     return _add_kernel_header(_assemble_cv_source(cube, vector)).content
 
 

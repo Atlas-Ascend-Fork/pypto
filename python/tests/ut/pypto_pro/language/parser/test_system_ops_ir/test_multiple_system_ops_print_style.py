@@ -17,6 +17,7 @@ from pathlib import Path
 
 from pypto_pro import ir
 import pypto_pro.language as pl
+from pypto_pro.runtime.kernel import parse_target_program
 
 
 def test_multiple_system_ops_print_style():
@@ -29,7 +30,7 @@ def test_multiple_system_ops_print_style():
         pl.system.bar_all()
         _test_result = x
 
-    main_program, _ = main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    main_program = parse_target_program(main, ir.SectionKind.Vector).program
     main = main_program.get_function(main.__name__)
 
     printed = str(main)

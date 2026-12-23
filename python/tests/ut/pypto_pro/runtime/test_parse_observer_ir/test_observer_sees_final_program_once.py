@@ -19,6 +19,7 @@ import re
 
 from pypto_pro import ir
 import pypto_pro.language as pl
+from pypto_pro.runtime.kernel import parse_target_program
 
 
 @pl.jit(arch="3510")
@@ -34,9 +35,9 @@ def grouped_copy(a: pl.Tensor[[1, 64], pl.DT_FP32], out: pl.Tensor[[1, 64], pl.D
 
 def test_observer_sees_final_program_once():
     calls = []
-    definition = grouped_copy.to_kernel_def()
-    program, matched = definition.parse_target_program(
-        ir.SectionKind.Vector, observer=lambda p, parser: calls.append((p, parser)))
+    parsed = parse_target_program(
+        grouped_copy, ir.SectionKind.Vector, observer=lambda p, parser: calls.append((p, parser)))
+    program, matched = parsed.program, parsed.matched
     assert matched and len(calls) == 1
     assert calls[0][0].same_as(program)
     assert calls[0][1].tile_group_meta
@@ -44,5 +45,5 @@ def test_observer_sees_final_program_once():
     printed = re.sub(r'memref_id=\d+', 'memref_id=<id>', printed)
     golden = Path(__file__).with_suffix(".pypto").read_text(encoding="utf-8")
     assert printed.rstrip("\n") == golden.rstrip("\n")
-    definition.parse_target_program(ir.SectionKind.Cube)
+    parse_target_program(grouped_copy, ir.SectionKind.Cube)
     assert len(calls) == 1

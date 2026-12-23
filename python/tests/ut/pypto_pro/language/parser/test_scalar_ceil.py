@@ -17,6 +17,7 @@ time (the rounded-up value is emitted as a constant, no device node).
 
 from pypto_pro._errors import InvalidType, PyptoProError
 import pypto_pro.language as pl
+from pypto_pro.runtime.kernel import parse_target_program
 import pytest
 
 from pypto.pypto_impl import ir
@@ -42,7 +43,7 @@ def test_scalar_ceil_builds_a_ceil_expr():
         out[0] = c
         _test_result = out
 
-    program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(kernel, ir.SectionKind.Vector).program
     function = program.get_function("kernel")
 
     nodes = _ceil_nodes(function)
@@ -63,7 +64,7 @@ def test_scalar_ceil_keeps_an_fp16_operand_dtype():
         out[0] = c
         _test_result = out
 
-    program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(kernel, ir.SectionKind.Vector).program
     function = program.get_function("kernel")
 
     nodes = _ceil_nodes(function)
@@ -84,7 +85,7 @@ def test_scalar_ceil_keeps_a_bf16_operand_dtype():
         out[0] = c
         _test_result = out
 
-    program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(kernel, ir.SectionKind.Vector).program
     function = program.get_function("kernel")
 
     nodes = _ceil_nodes(function)
@@ -101,7 +102,7 @@ def test_ceil_folds_a_float_constant_at_parse_time():
         out[0] = c
         _test_result = out
 
-    program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(kernel, ir.SectionKind.Vector).program
     function = program.get_function("kernel")
 
     assert not _ceil_nodes(function)
@@ -124,7 +125,7 @@ def test_an_integer_constant_folds_identically():
         out[0] = c
         _test_result = out
 
-    program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(kernel, ir.SectionKind.Vector).program
     function = program.get_function("kernel")
 
     assert not _ceil_nodes(function)
@@ -150,7 +151,7 @@ def test_a_tile_argument_is_refused():
         _test_result = c
 
     with pytest.raises(PyptoProError) as excinfo:
-        kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(kernel, ir.SectionKind.Vector)
     assert "expects Union[int, float]" in str(excinfo.value)
 
 
@@ -163,7 +164,7 @@ def test_a_none_argument_is_refused():
         _test_result = c
 
     with pytest.raises(InvalidType) as excinfo:
-        kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(kernel, ir.SectionKind.Vector)
     assert "pl.ceil: x expects Union[int, float], got NoneType" in str(excinfo.value)
 
 
@@ -179,7 +180,7 @@ def test_an_extra_argument_is_refused():
         _test_result = c
 
     with pytest.raises(PyptoProError):
-        kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(kernel, ir.SectionKind.Vector)
 
 
 def test_ceil_of_an_unsigned_constant_folds_identically():
@@ -191,7 +192,7 @@ def test_ceil_of_an_unsigned_constant_folds_identically():
         out[0] = c
         _test_result = out
 
-    program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(kernel, ir.SectionKind.Vector).program
     function = program.get_function("kernel")
 
     assert not _ceil_nodes(function)
@@ -218,7 +219,7 @@ def test_ceil_builds_a_uint_expr_for_a_runtime_unsigned_scalar():
         out[0] = c
         _test_result = out
 
-    program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(kernel, ir.SectionKind.Vector).program
     function = program.get_function("kernel")
 
     nodes = _ceil_nodes(function)
@@ -239,7 +240,7 @@ def test_ceil_folds_a_zero_result():
         out[0] = c
         _test_result = out
 
-    program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(kernel, ir.SectionKind.Vector).program
     function = program.get_function("kernel")
 
     assert not _ceil_nodes(function)

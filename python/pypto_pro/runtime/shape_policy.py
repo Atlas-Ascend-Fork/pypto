@@ -85,12 +85,15 @@ def _annotation_location(func, parameter_name: str):
         from pypto_pro.language.parser._span_tracker import SpanTracker
         from pypto_pro.runtime.kernel import extract_func_source_info
 
-        source_file, source_lines, _raw, line_offset, col_offset, func_def = extract_func_source_info(func)
-        arguments = func_def.args
+        source_info = extract_func_source_info(func)
+        arguments = source_info._func_def.args
         for argument in (*arguments.posonlyargs, *arguments.args, *arguments.kwonlyargs):
             if argument.arg == parameter_name and argument.annotation is not None:
-                tracker = SpanTracker(source_file, source_lines, line_offset, col_offset)
-                return tracker.get_span(argument.annotation), source_lines_of(source_file)
+                tracker = SpanTracker(
+                    source_info._source_file, source_info._source_lines,
+                    source_info._line_offset, source_info._col_offset,
+                )
+                return tracker.get_span(argument.annotation), source_lines_of(source_info._source_file)
     except Exception:  # noqa: BLE001 - a location is a nicety; never mask the real error
         return None, None
     return None, None

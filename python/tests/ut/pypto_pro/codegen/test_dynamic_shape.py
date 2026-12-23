@@ -13,6 +13,7 @@
 from pypto_pro import ir
 from pypto_pro._errors import InvalidShape, InvalidType
 import pypto_pro.language as pl
+from pypto_pro.runtime.kernel import parse_target_program
 import pytest
 
 
@@ -34,7 +35,7 @@ def add_kernel_dynamic(
     _test_result = out
 
 
-add_kernel_dynamic_program, _ = add_kernel_dynamic.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+add_kernel_dynamic_program = parse_target_program(add_kernel_dynamic, ir.SectionKind.Vector).program
 add_kernel_dynamic = add_kernel_dynamic_program.get_function(add_kernel_dynamic.__name__)
 
 
@@ -69,7 +70,7 @@ def add_kernel_valid_shape(
     _test_result = out
 
 
-add_kernel_valid_shape_program, _ = add_kernel_valid_shape.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+add_kernel_valid_shape_program = parse_target_program(add_kernel_valid_shape, ir.SectionKind.Vector).program
 add_kernel_valid_shape = add_kernel_valid_shape_program.get_function(add_kernel_valid_shape.__name__)
 
 
@@ -85,9 +86,9 @@ def static_shape_negative_subscript(
     _test_result = out
 
 
-static_shape_negative_subscript_program, _ = static_shape_negative_subscript.to_kernel_def().parse_target_program(
-    ir.SectionKind.Vector
-)
+static_shape_negative_subscript_program = parse_target_program(
+    static_shape_negative_subscript, ir.SectionKind.Vector
+).program
 static_shape_negative_subscript = static_shape_negative_subscript_program.get_function(
     static_shape_negative_subscript.__name__
 )
@@ -104,9 +105,9 @@ def dynamic_shape_tuple_unpack(
     _test_result = out
 
 
-dynamic_shape_tuple_unpack_program, _ = dynamic_shape_tuple_unpack.to_kernel_def().parse_target_program(
-    ir.SectionKind.Vector
-)
+dynamic_shape_tuple_unpack_program = parse_target_program(
+    dynamic_shape_tuple_unpack, ir.SectionKind.Vector
+).program
 dynamic_shape_tuple_unpack = dynamic_shape_tuple_unpack_program.get_function(dynamic_shape_tuple_unpack.__name__)
 
 
@@ -122,7 +123,7 @@ def compile_time_shape_axis(
     _test_result = out
 
 
-compile_time_shape_axis_program, _ = compile_time_shape_axis.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+compile_time_shape_axis_program = parse_target_program(compile_time_shape_axis, ir.SectionKind.Vector).program
 compile_time_shape_axis = compile_time_shape_axis_program.get_function(compile_time_shape_axis.__name__)
 
 
@@ -144,7 +145,7 @@ def test_shape_tuple_unpack_rejects_arity_mismatch():
             m, n, k = x.shape
             _test_result = x
 
-        shape_unpack.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(shape_unpack, ir.SectionKind.Vector)
 
 
 @pytest.mark.parametrize("index", [True, 0.0, 2, -3])
@@ -156,7 +157,7 @@ def test_shape_subscript_rejects_invalid_constant_index(index):
             n = x.shape[index]  # noqa: F841
             _test_result = x
 
-        shape_index.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(shape_index, ir.SectionKind.Vector)
 
 
 def test_shape_subscript_rejects_non_tensor_base():
@@ -166,7 +167,7 @@ def test_shape_subscript_rejects_non_tensor_base():
         def shape_index(x: pl.DT_INT64):
             _test_result = x.shape[0]
 
-        shape_index.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(shape_index, ir.SectionKind.Vector)
 
 
 def test_shape_subscript_rejects_runtime_axis():
@@ -179,4 +180,4 @@ def test_shape_subscript_rejects_runtime_axis():
         ):
             _test_result = x.shape[axis]
 
-        shape_index.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(shape_index, ir.SectionKind.Vector)

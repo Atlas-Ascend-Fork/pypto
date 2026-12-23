@@ -25,6 +25,7 @@ import numpy as np
 from pypto_pro import ir
 import pypto_pro.language as pl
 from pypto_pro.language import Vf as vf  # noqa: N813
+from pypto_pro.runtime.kernel import parse_target_program
 import pytest
 import torch
 
@@ -1275,7 +1276,8 @@ _IR_GOLDEN_PATH = Path(__file__).with_suffix(".pypto")
 @pytest.mark.soc("950", "960")
 def test_vf_ops_ir_dump():
     """The Vector-target IR of every vf API matches the sibling .pypto dump."""
-    program, matched = test_vf_ops_kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    parsed = parse_target_program(test_vf_ops_kernel, ir.SectionKind.Vector)
+    program, matched = parsed.program, parsed.matched
     assert matched
     # Memref ids are numbered process-wide, so they are compared as memref_id=<id>.
     actual = re.sub(r"memref_id=\d+", "memref_id=<id>", ir.text_dump(program))

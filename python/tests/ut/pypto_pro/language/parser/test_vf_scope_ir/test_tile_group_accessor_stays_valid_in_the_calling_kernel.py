@@ -22,6 +22,7 @@ import re
 from pypto_pro import ir
 import pypto_pro.language as pl
 from pypto_pro.language import Vf as vf  # noqa: N813
+from pypto_pro.runtime.kernel import parse_target_program
 import pytest
 
 
@@ -55,7 +56,7 @@ def test_tile_group_accessor_stays_valid_in_the_calling_kernel():
         with pl.section_vector():
             use(group.next())
 
-    program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(kernel, ir.SectionKind.Vector).program
     func = program.get_function(kernel.__name__)
     calls = [
         stmt.value

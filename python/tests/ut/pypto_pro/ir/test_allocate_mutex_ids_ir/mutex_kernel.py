@@ -3,6 +3,7 @@
 """Python DSL kernel shared by the allocation and synchronization dump tests."""
 
 import pypto_pro.language as pl
+from pypto_pro.runtime.kernel import parse_target_program
 
 from pypto.pypto_impl import ir
 
@@ -19,6 +20,7 @@ def parse_copy_tiles():
         # Declared after its aliased slot is used: allocation must see the whole program.
         pin = pl.make_tile_group(type=tt, addrs=0, mutex_ids=[7])   # noqa: F841
 
-    program, matched = copy_tiles.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    parsed = parse_target_program(copy_tiles, ir.SectionKind.Vector)
+    program, matched = parsed.program, parsed.matched
     assert matched
     return program

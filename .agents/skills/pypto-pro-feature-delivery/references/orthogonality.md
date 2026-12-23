@@ -7,7 +7,7 @@
 | ID | 核心判定与必查点 | 证据源 |
 |---|---|---|
 | `ORTH-01` 目标架构 | 3510/9201 分别可用或编译期报 `NotSupported`；核 `@pl.jit(arch=...)`、builder 校验、PTO 头文件、`cce_codegen.cpp:IsRegisterBasedArch`、dtype/指令集差异 | `runtime/platform.py`、`runtime/compile_config.py`、`codegen/cce/cce_codegen.cpp` |
-| `ORTH-02` jit 缓存键 | 新参数/影响生成代码的语义进缓存键防命中旧 `.so`；核 `KernelDef`、`tiling_key`/`datatype`/`arch`/静态签名目录（`debug_line_info` JIT 默认开、离线禁 `True`，`PR !8003`）；异步返回后 `.so` 存活 | `runtime/kernel.py`、`runtime/jit.py`（`_make_artifact_build_dir`/`_make_tilingkey_dir`） |
+| `ORTH-02` jit 缓存键 | 每个 `_TileJitKernel` 实例按 `(static_signature, dtype_hash, tilingkey_packed)` 复用变体。分别核对实例间隔离、实例内 A→B→A 复用和 `arch`、静态签名、datatype、tiling key 对应的产物目录（`debug_line_info` JIT 默认开、离线禁 `True`，`PR !8003`）。异步返回后须保持 `.so` 存活 | `runtime/jit.py`（`_resolve_spec_identity`、`_ensure_compiled`、`_prepare_parse_input`、`_make_artifact_build_dir`、`_make_tilingkey_dir`） |
 | `ORTH-09` tiling-key 特化 | 常量折叠与动态路径一致、`is_valid` 裁剪非法组合；核算 `tilingkey × datatype × arch` 编译预算 | `runtime/tilingkey.py`（`TilingKeyField`/`is_valid`） |
 | `ORTH-10` datatype 特化 | 新 dtype 进 schema、`_validate_datatype_schema` 参数名匹配、`datatype.json` 与 A→B→A 目录隔离 | `runtime/jit.py`（`_validate_datatype_*`/`_datatype_hash`/`write_datatype_metadata`） |
 | `ORTH-28` 编译期预算 | 变体数/编译时长是否触及 `compile_timeout`（默认 600s）或影响 AOT 并行编译 | `runtime/opc/_parallel_codegen.py` |

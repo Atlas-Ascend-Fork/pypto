@@ -25,6 +25,7 @@ import os
 from pypto_pro import ir
 from pypto_pro._errors import InvalidOperation
 import pypto_pro.language as pl
+from pypto_pro.runtime.kernel import parse_target_program
 import pytest
 import torch
 
@@ -67,7 +68,7 @@ def _identity(device, size=SUB, dtype=torch.float16):
 
 
 def _ir_ops(kernel):
-    program = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Cube)[0]
+    program = parse_target_program(kernel, ir.SectionKind.Cube).program
     text = str(program.get_function(kernel.__name__))
     return [line.strip() for line in text.splitlines() if "block.move" in line]
 
@@ -938,4 +939,4 @@ def _sliced_matmul_kernel(api):
 def test_matmul_family_rejects_sliced_l0_operands(api):
     kernel = _sliced_matmul_kernel(api)
     with pytest.raises(InvalidOperation, match="sub-view of an L0A/L0B tile"):
-        kernel.to_kernel_def().parse_target_program(ir.SectionKind.Cube)
+        parse_target_program(kernel, ir.SectionKind.Cube)

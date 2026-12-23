@@ -8,7 +8,6 @@
 # -----------------------------------------------------------------------------------------------------------
 """JIT names propagate through IR, device entry, launch, SK and profiling."""
 
-import ast
 from dataclasses import replace
 import importlib
 
@@ -16,7 +15,7 @@ from pypto_pro import ir
 from pypto_pro._errors import InvalidArgument, InvalidType, NameNotFound
 import pypto_pro.language as pl
 from pypto_pro.runtime.compile_config import get_jit_compile_config
-from pypto_pro.runtime.kernel import KernelDef
+from pypto_pro.runtime.kernel import extract_func_source_info, parse_target_program
 from pypto_pro.runtime.platform import NpuArch
 import pytest
 
@@ -28,7 +27,7 @@ def _parse_named_kernel(name):
     def kernel():
         pass
 
-    return kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    return parse_target_program(kernel, ir.SectionKind.Vector)
 
 
 @pytest.mark.parametrize("name", [
@@ -53,16 +52,16 @@ def test_name_is_shared_by_ir_launch_sk_and_profiling(name, mode, arch, monkeypa
                 pl.load(tile, out, [0, 0])
                 pl.store(out, tile, [0, 0])
 
-    definition = original_kernel.to_kernel_def()
-    captured_ast = definition._func_def
+    source_info = extract_func_source_info(original_kernel._func)
+    captured_ast = source_info._func_def
     # All target parses reuse the AST with the effective kernel name.
     targets = (ir.SectionKind.Vector, ir.SectionKind.Vector) if mode == "simt" else (
         ir.SectionKind.Vector, ir.SectionKind.Cube, ir.SectionKind.Vector,
     )
     for target in targets:
-        program, _ = definition.parse_target_program(target)
+        program = parse_target_program(original_kernel, target, source_info).program
         assert jit._get_kernel_ir_function(program).name == expected
-        assert definition._func_def is captured_ast
+        assert source_info._func_def is captured_ast
         assert captured_ast.name == expected
     assert original_kernel.__name__ == "original_kernel"
 
@@ -118,10 +117,10 @@ def test_host_launcher_name_is_checked_after_applying_alias(name):
     if name is None:
         kernel = pl.jit()(call_kernel)
         with pytest.raises(InvalidArgument, match="name 'call_kernel' is reserved"):
-            kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+            parse_target_program(kernel, ir.SectionKind.Vector)
     else:
         kernel = pl.jit(name=name)(call_kernel)
-        program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        program = parse_target_program(kernel, ir.SectionKind.Vector).program
         assert jit._get_kernel_ir_function(program).name == name
 
 
@@ -141,12 +140,11 @@ def test_kernel_name_conflicting_with_vf_is_reported(name, arch):
     def original_kernel(out: pl.Tensor[[32], pl.DT_INT32], value: pl.DT_INT32):
         out[0] = helper(value)
 
-    definition = original_kernel.to_kernel_def()
     if name == "helper":
         with pytest.raises(InvalidArgument, match="kernel name 'helper' conflicts with a referenced VF"):
-            definition.parse_target_program(ir.SectionKind.Vector)
+            parse_target_program(original_kernel, ir.SectionKind.Vector)
     else:
-        program, _ = definition.parse_target_program(ir.SectionKind.Vector)
+        program = parse_target_program(original_kernel, ir.SectionKind.Vector).program
         assert jit._get_kernel_ir_function(program).name == name
         assert "helper" in program.functions
 
@@ -162,10 +160,11 @@ def test_default_kernel_name_has_the_same_constraints_as_explicit_name(name):
     def kernel():
         pass
 
-    definition = pl.jit(kernel).to_kernel_def()
-    definition._func.__name__ = name
+    definition = pl.jit(kernel)
+    source_info = extract_func_source_info(kernel)
+    kernel.__name__ = name
     with pytest.raises(InvalidArgument, match=r"ASCII C\+\+ identifier"):
-        definition.parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(definition, ir.SectionKind.Vector, source_info)
     assert pl.jit(name="valid_kernel")(kernel)._name == "valid_kernel"
 
 
@@ -175,16 +174,12 @@ def test_direct_kernel_definition_validates_the_effective_name(name, explicit):
     def kernel():
         pass
 
+    definition = pl.jit(name=name if explicit else None)(kernel)
+    source_info = extract_func_source_info(kernel)
     if not explicit:
         kernel.__name__ = name
-    definition = KernelDef(
-        func=kernel, source_file=__file__, source_lines=[], source_lines_raw=[],
-        line_offset=0, col_offset=0, func_def=ast.parse("def kernel(): pass").body[0],
-        closure_vars={}, name=name if explicit else None,
-        func_type=ir.FunctionType.Opaque, strict_ssa=False, meta_data=None,
-    )
     with pytest.raises((InvalidArgument, InvalidType)):
-        definition.parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(definition, ir.SectionKind.Vector, source_info)
 
 
 @pytest.mark.parametrize("simt,arch", [(False, NpuArch.DAV_3510), (True, NpuArch.DAV_3510), (True, NpuArch.DAV_9201)])
@@ -216,7 +211,7 @@ def test_main_is_allowed_for_ir_parsing():
     def main():
         pass
 
-    program, _ = main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(main, ir.SectionKind.Vector).program
     assert jit._get_kernel_ir_function(program).name == "main"
 
 
@@ -225,4 +220,4 @@ def test_lambda_can_be_decorated_but_has_no_named_kernel_definition(arch):
     kernel = pl.jit(mode="simt", max_threads=32, arch=arch)(lambda: None)
     assert kernel.arch == arch
     with pytest.raises(NameNotFound, match="Could not find function definition for <lambda>"):
-        kernel.to_kernel_def()
+        parse_target_program(kernel, ir.SectionKind.Vector)

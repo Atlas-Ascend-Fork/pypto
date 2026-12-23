@@ -19,6 +19,7 @@ from pypto_pro import ir
 from pypto_pro._errors import InvalidArgument, InvalidShape, InvalidType, InvalidVal, NameNotFound, NotSupported
 import pypto_pro.language as pl
 from pypto_pro.language.parser._ast_parser import ASTParser
+from pypto_pro.runtime.kernel import parse_target_program
 import pytest
 from test_common import assert_ir_matches_dump
 
@@ -51,7 +52,7 @@ def test_tensor_group_metadata():
                 name = re.sub(r"^__inline_\d+_", "", var.name).rsplit("_", 1)[0]
                 bindings.setdefault(name, []).append(depth)
 
-    program, _ = _metadata.to_kernel_def().parse_target_program(ir.SectionKind.Vector, observer=observe)
+    program = parse_target_program(_metadata, ir.SectionKind.Vector, observer=observe).program
     for name, depths in {"alias": [2], "left": [2], "right": [3], "group": [2, 3],
                          "returned": [3], "packed": [3]}.items():
         assert bindings[name] == depths
@@ -66,7 +67,7 @@ def test_tensor_group_rejects_noninteger_index():
         _ = g[x]
 
     with pytest.raises(InvalidType, match="tensor group index must be an integer scalar"):
-        kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(kernel, ir.SectionKind.Vector)
 
 
 @pytest.mark.parametrize("nested", [False, True])
@@ -82,7 +83,7 @@ def test_runtime_merge_cannot_supply_a_group(nested):
         _ = choice
 
     with pytest.raises(NameNotFound, match="potentially undefined"):
-        kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(kernel, ir.SectionKind.Vector)
 
 
 def test_loop_carried_group_cannot_be_used():
@@ -94,7 +95,7 @@ def test_loop_carried_group_cannot_be_used():
         g.next()
 
     with pytest.raises((NameNotFound, NotSupported)):
-        kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(kernel, ir.SectionKind.Vector)
 
 
 @pytest.mark.parametrize("read_after_merge", [False, True])
@@ -114,9 +115,9 @@ def test_if_group_use_stays_in_its_branch(read_after_merge):
 
     if read_after_merge:
         with pytest.raises(NameNotFound, match="potentially undefined"):
-            kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+            parse_target_program(kernel, ir.SectionKind.Vector)
     else:
-        kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(kernel, ir.SectionKind.Vector)
 
 
 def _parse_group_statement(statement, params=""):

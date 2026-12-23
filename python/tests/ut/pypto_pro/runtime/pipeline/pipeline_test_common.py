@@ -27,6 +27,7 @@ from typing import Any
 
 from pypto_pro._errors import span_source
 from pypto_pro.language.parser._span_tracker import SpanTracker
+from pypto_pro.runtime.kernel import KernelSourceInfo, extract_func_source_info, parse_target_program
 from pypto_pro.runtime.pipeline import transform_pipeline
 from pypto_pro.runtime.pipeline._analyzer import probe_kernel_facts
 from test_common import assert_ir_matches_dump
@@ -39,11 +40,14 @@ class Transformed:
     """One transform's result, in the forms the tests read it in."""
 
     # The kernel definition the transform ran on.
-    kd: Any
-    # The transformed kernel.
-    tree: ast.AST
+    kernel: Any
+    source_info: KernelSourceInfo
     # The KernelFacts the probe parse collected.
     facts: Any
+
+    @property
+    def tree(self) -> ast.FunctionDef:
+        return self.source_info._func_def
 
     @property
     def source(self) -> str:
@@ -52,22 +56,20 @@ class Transformed:
 
     def parse_target(self, target):
         """The target's IR, parsed from the transformed kernel as @pl.jit would parse it."""
-        self.kd._func_def = self.tree
-        self.kd._pipeline = None
-        return self.kd.parse_target_program(target)
+        parsed = parse_target_program(self.kernel, target, self.source_info)
+        return parsed.program, parsed.matched
 
 
 def transform(kernel) -> Transformed:
     """Run the pipeline transform on ``kernel`` the way @pl.jit does."""
-    kd = kernel.to_kernel_def()
-    facts = probe_kernel_facts(kd, None)
+    kd = extract_func_source_info(kernel._func)
+    facts = probe_kernel_facts(kernel, kd)
     spans = SpanTracker(kd._source_file, kd._source_lines, kd._line_offset, kd._col_offset)
     with span_source(spans.get_span):
-        tree = transform_pipeline(
-            kd._func_def, kd._closure_vars, kd._pipeline, facts=facts,
-            tilingkey_consts=kd._tilingkey_consts, datatype_consts=kd._datatype_consts,
+        kd._func_def = transform_pipeline(
+            kd._func_def, kernel._closure_vars, kernel._pipeline, facts=facts,
         )
-    return Transformed(kd, tree, facts)
+    return Transformed(kernel, kd, facts)
 
 
 def assert_targets_match_dumps(result: Transformed, test_file: str, case: str) -> None:

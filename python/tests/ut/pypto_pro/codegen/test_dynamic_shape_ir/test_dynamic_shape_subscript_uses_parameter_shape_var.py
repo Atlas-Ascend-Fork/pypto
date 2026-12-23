@@ -19,6 +19,7 @@ import re
 
 from pypto_pro import DataType, ir
 import pypto_pro.language as pl
+from pypto_pro.runtime.kernel import parse_target_program
 
 
 @pl.jit(auto_mutex=False)
@@ -43,9 +44,9 @@ def add_kernel_shape_subscript(
     _test_result = out
 
 
-add_kernel_shape_subscript_program, _ = add_kernel_shape_subscript.to_kernel_def().parse_target_program(
-    ir.SectionKind.Vector
-)
+add_kernel_shape_subscript_program = parse_target_program(
+    add_kernel_shape_subscript, ir.SectionKind.Vector
+).program
 add_kernel_shape_subscript = add_kernel_shape_subscript_program.get_function(add_kernel_shape_subscript.__name__)
 
 

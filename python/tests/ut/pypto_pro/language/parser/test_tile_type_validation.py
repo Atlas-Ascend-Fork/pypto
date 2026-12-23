@@ -29,24 +29,25 @@ from pypto_pro._errors import (
     NotSupported,
 )
 import pypto_pro.language as pl
+from pypto_pro.runtime.kernel import parse_target_program
 import pytest
 
 from pypto.pypto_impl import ir
 
 
-def _parse(kernel_def) -> ir.Program:
-    return kernel_def.to_kernel_def().parse_target_program(ir.SectionKind.Vector)[0]
+def _parse(kernel) -> ir.Program:
+    return parse_target_program(kernel, ir.SectionKind.Vector).program
 
 
 _GOLDEN_DIR = Path(__file__).parent / "test_tile_type_validation_ir"
 
 
-def _ir_golden(kernel_def, golden_name: str) -> str:
+def _ir_golden(kernel, golden_name: str) -> str:
     """Whole-program IR text (memref ids normalized), compared against the .pypto golden.
 
     Set PYPTO_RENDER_IR=1 to (re)generate the golden files.
     """
-    printed = re.sub(r"memref_id=\d+", "memref_id=<id>", str(_parse(kernel_def)))
+    printed = re.sub(r"memref_id=\d+", "memref_id=<id>", str(_parse(kernel)))
     golden_path = _GOLDEN_DIR / f"{golden_name}.pypto"
     if os.environ.get("PYPTO_RENDER_IR"):
         golden_path.parent.mkdir(parents=True, exist_ok=True)

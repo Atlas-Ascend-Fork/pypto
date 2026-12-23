@@ -17,6 +17,7 @@ destination at offset 0 with the destination's runtime valid_shape as window.
 
 from pypto_pro import ir
 import pypto_pro.language as pl
+from pypto_pro.runtime.kernel import parse_target_program
 import pytest
 
 FRACTAL = 2560  # 5 x 512B diagonal step
@@ -33,7 +34,7 @@ def _statements(stmt):
 
 
 def _instrument(kernel, section=ir.SectionKind.Cube):
-    program = kernel.to_kernel_def().parse_target_program(section)[0]
+    program = parse_target_program(kernel, section).program
     result = ir.Pass.sanitizer()(program)
     entries = [f for f in result.functions.values() if f.func_type == ir.FunctionType.Opaque]
     assert len(entries) == 1

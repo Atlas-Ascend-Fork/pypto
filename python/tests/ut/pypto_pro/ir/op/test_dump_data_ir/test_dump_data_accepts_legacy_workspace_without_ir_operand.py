@@ -15,6 +15,7 @@ import re
 
 from pypto_pro import ir
 import pypto_pro.language as pl
+from pypto_pro.runtime.kernel import parse_target_program
 
 
 def test_dump_data_accepts_legacy_workspace_without_ir_operand(monkeypatch):
@@ -27,7 +28,7 @@ def test_dump_data_accepts_legacy_workspace_without_ir_operand(monkeypatch):
         pl.dump_data(tile, workspace=workspace)
         pl.dump_data(tile, logical_order=True)
 
-    program, _ = main.to_kernel_def().parse_target_program(ir.SectionKind.Cube)
+    program = parse_target_program(main, ir.SectionKind.Cube).program
     func = program.get_function(main.__name__)
     calls = [stmt.value for stmt in func.body.stmts if (isinstance(stmt, ir.AssignStmt) and not stmt.targets)]
     assert len(calls) == 2

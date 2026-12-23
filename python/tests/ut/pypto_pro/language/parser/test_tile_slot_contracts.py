@@ -13,6 +13,7 @@
 from pypto_pro import ir
 from pypto_pro._errors import InvalidVal
 import pypto_pro.language as pl
+from pypto_pro.runtime.kernel import parse_target_program
 from pypto_pro.runtime.platform import NpuArch
 import pytest
 
@@ -20,7 +21,8 @@ from pypto.pypto_impl.codegen import CCECodegen
 
 
 def _parse(kernel):
-    return kernel.to_kernel_def().parse_target_program(ir.SectionKind.Cube)
+    parsed = parse_target_program(kernel, ir.SectionKind.Cube)
+    return parsed.program, parsed.matched
 
 
 def _reinterpret_kernel(selection, depth=2):

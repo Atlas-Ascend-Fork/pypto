@@ -50,7 +50,7 @@ def _make_kernel(mode, dynamic_row, dynamic_col):
 @pytest.mark.parametrize("dynamic_row,dynamic_col", [(False, False), (True, False), (False, True), (True, True)])
 def test_vf_valid_shape_abi(mode, dynamic_row, dynamic_col, assert_golden):
     kernel = _make_kernel(mode, dynamic_row, dynamic_col)
-    cube, vector = capture_codegen_targets(kernel.to_kernel_def(), NpuArch.DAV_3510, "")
+    cube, vector = capture_codegen_targets(kernel, NpuArch.DAV_3510, "")
     source = _assemble_cv_source(cube, vector).content
     assert_golden(source, "cce")
     params = ["__ubuf__ float* tile_0"]

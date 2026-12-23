@@ -32,6 +32,7 @@ import pypto_pro.language as pl
 from pypto_pro.language import Vf as vf  # noqa: N813
 from pypto_pro.language.parser._ast_parser import ASTParser
 from pypto_pro.language.parser._buffer_parser import TensorGroupFacts
+from pypto_pro.runtime.kernel import extract_func_source_info, parse_target_program
 from pypto_pro.runtime.pipeline._analyzer import analyze_pipeline, probe_kernel_facts
 from pypto_pro.runtime.pipeline._dump import build_generated_file_source
 from pypto_pro.runtime.pipeline._sync_graph import build_graph, plan_sync
@@ -240,7 +241,7 @@ def test_factory_declarations_keep_their_call_sites():
         first, second = pair
         _third = _channel(ws + 32768)
 
-    facts = probe_kernel_facts(kernel.to_kernel_def())
+    facts = probe_kernel_facts(kernel)
     assert list(facts.buffer_facts) == ["first", "second", "_third"]
     assert not facts.unbound_decls and not facts.same_name_decls
     assert facts.buffer_facts["first"].site != facts.buffer_facts["_third"].site
@@ -575,12 +576,12 @@ def _chain(preload, da=2, db=2, *, cube_first=False, tiled=False, indexed=False,
 
 
 def _graph(kernel):
-    kd = kernel.to_kernel_def()
-    facts = probe_kernel_facts(kd)
-    _prune_const_branches(kd._func_def, kd._closure_vars, facts.if_const_map)
-    info, = analyze_pipeline(kd._func_def, kd._closure_vars, kd._pipeline, facts)
-    if kd._pipeline.preload:
-        _compute_delays(info, kd._pipeline.preload)
+    source_info = extract_func_source_info(kernel._func)
+    facts = probe_kernel_facts(kernel, source_info)
+    _prune_const_branches(source_info._func_def, kernel._closure_vars, facts.if_const_map)
+    info, = analyze_pipeline(source_info._func_def, kernel._closure_vars, kernel._pipeline, facts)
+    if kernel._pipeline.preload:
+        _compute_delays(info, kernel._pipeline.preload)
     schedule = [stage.delay for stage in info.stages]
     return schedule, build_graph(info, schedule), info
 
@@ -656,22 +657,23 @@ def test_handover_pipes(cube_first, tiled, direction, preload):
 def test_gm_codegen(assert_golden):
     result = transform(_chain(2, explicit=True))
     assert_targets_match_dumps(result, __file__, "vcv")
-    cube, vector = capture_codegen_targets(result.kd, NpuArch.DAV_3510, "")
+    cube, vector = capture_codegen_targets(result.kernel, NpuArch.DAV_3510, "", source_info=result.source_info)
     assert_golden(cube.content, "cube-cce")
     assert_golden(vector.content, "vector-cce")
 
 
 def test_generated_module_reparses_without_a_second_transform(tmp_path):
     result = transform(_chain(2, explicit=True))
-    kd = result.kd
+    source_info = result.source_info
     source, _ = build_generated_file_source(
-        result.tree, kd._source_file, kd._line_offset, kd._col_offset, kd._source_lines_raw,
+        result.tree, source_info._source_file, source_info._line_offset, source_info._col_offset,
+        source_info._source_lines_raw,
     )
     generated = _load_module(tmp_path / "pipeline_generated.py", source)
-    standalone = generated._chain(2, explicit=True).to_kernel_def()
+    standalone = generated._chain(2, explicit=True)
     assert standalone._pipeline is None
     for target in (ir.SectionKind.Cube, ir.SectionKind.Vector):
-        program, _ = standalone.parse_target_program(target)
+        program = parse_target_program(standalone, target).program
         path = Path(__file__).with_name(f"test_gm_buffer__vcv__{target.name.lower()}.pypto")
         assert_ir_matches_dump(program, path)
 
@@ -707,7 +709,7 @@ def _trace(result, count, monkeypatch):
             yield i
 
     def stage(name):
-        function = result.kd._closure_vars[name]
+        function = result.kernel._closure_vars[name]
 
         def call(i, *args):
             trace.append((name, i))
@@ -730,7 +732,7 @@ def _trace(result, count, monkeypatch):
         MemorySpace=pl.MemorySpace, DT_FP16=pl.DT_FP16, DT_FP32=pl.DT_FP32, ZN=pl.ZN,
         load=noop, store=noop, move=noop, matmul=noop,
     )
-    env = dict(result.kd._closure_vars, pl=host, src=None, ws=0, n=count, rows=64, pitch=128)
+    env = dict(result.kernel._closure_vars, pl=host, src=None, ws=0, n=count, rows=64, pitch=128)
     env.update({name: stage(name) for name in ("start", "middle", "end")})
     # The DSL stage functions and their helpers resolve pl in this test module.
     monkeypatch.setitem(globals(), "pl", host)

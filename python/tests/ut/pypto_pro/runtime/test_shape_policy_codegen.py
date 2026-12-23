@@ -18,6 +18,7 @@ entries and artifact suffixes.
 import importlib
 
 import pypto_pro.language as pl
+from pypto_pro.runtime.kernel import parse_target_program
 import torch
 
 jit_runtime = importlib.import_module("pypto_pro.runtime.jit")
@@ -80,12 +81,12 @@ def test_static_specialization_produces_different_artifacts():
 
     bound_m8 = _bind_static_shapes(static_dynamic_kernel, {"x": [8, 64]})
     bound_m16 = _bind_static_shapes(static_dynamic_kernel, {"x": [16, 64]})
-    prog_m8 = static_dynamic_kernel.to_kernel_def().parse_target_program(
-        ir.SectionKind.Vector, bound_signature=bound_m8
-    )[0]
-    prog_m16 = static_dynamic_kernel.to_kernel_def().parse_target_program(
-        ir.SectionKind.Vector, bound_signature=bound_m16
-    )[0]
+    prog_m8 = parse_target_program(
+        static_dynamic_kernel, ir.SectionKind.Vector, bound_signature=bound_m8
+    ).program
+    prog_m16 = parse_target_program(
+        static_dynamic_kernel, ir.SectionKind.Vector, bound_signature=bound_m16
+    ).program
     shape_m8 = prog_m8.functions["static_dynamic_kernel"].params[0].type.shape
     shape_m16 = prog_m16.functions["static_dynamic_kernel"].params[0].type.shape
 

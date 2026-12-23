@@ -437,7 +437,7 @@ def _prepare_from_kernel(kernel, arch: str, op_type: str | None, out_dir, kernel
 
     arch_npu = _setup_arch_env(normalize_arch(arch))
 
-    kernel_def, program, param_specs = _parse_aicpu_program(kernel)
+    program, param_specs = _parse_aicpu_program(kernel)
     op_name = _get_kernel_ir_function(program).name
     op_type = op_type or op_name
     param_names = list(inspect.signature(kernel._func).parameters)

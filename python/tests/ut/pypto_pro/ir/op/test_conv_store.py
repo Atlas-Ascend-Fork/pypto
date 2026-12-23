@@ -21,6 +21,7 @@ straight into the NCDHW ``[Cout, Cin, Kd, Kh, Kw]`` dw Tensor.
 
 from pypto_pro._errors import InvalidShape, InvalidType, InvalidVal, NotSupported
 import pypto_pro.language as pl
+from pypto_pro.runtime.kernel import parse_target_program
 import pytest
 from test_common import capture_codegen_targets
 
@@ -29,8 +30,8 @@ from pypto.pypto_impl import ir
 C0 = 16
 
 
-def _parse(kernel_def, section=ir.SectionKind.Cube):
-    return kernel_def.to_kernel_def().parse_target_program(section)[0]
+def _parse(kernel, section=ir.SectionKind.Cube):
+    return parse_target_program(kernel, section).program
 
 
 def _acc_type(dtype=pl.DT_FP32):
@@ -78,7 +79,7 @@ def test_store_conv2d_nchw_lowers_to_conv_global_tensor():
             acc = pl.make_tile(_acc_type(), addr=0x0)
             pl.store(out, acc, [0, 0, 0, 0])
 
-    cube, vector = capture_codegen_targets(kernel.to_kernel_def(), NpuArch.DAV_3510, "")
+    cube, vector = capture_codegen_targets(kernel, NpuArch.DAV_3510, "")
     src = _assemble_cv_source(cube, vector).content
     # The conv store path spells the NCHW layout tag over the offset window.
     assert "pto::Layout::NCHW" in src
@@ -111,7 +112,7 @@ def test_store_conv3d_ncdhw_lowers_to_conv_global_tensor():
             acc = pl.make_tile(_acc_type(), addr=0x0)
             pl.store(out, acc, [0, 0, 0, 0, 0])
 
-    cube, vector = capture_codegen_targets(kernel.to_kernel_def(), NpuArch.DAV_3510, "")
+    cube, vector = capture_codegen_targets(kernel, NpuArch.DAV_3510, "")
     src = _assemble_cv_source(cube, vector).content
     assert "pto::Layout::NCDHW" in src
     assert "TSTORE<" in src
@@ -583,7 +584,7 @@ def _demo_source():
     from pypto_pro.runtime.platform import NpuArch
 
     kernel = _demo_store_kernel()
-    cube, vector = capture_codegen_targets(kernel.to_kernel_def(), NpuArch.DAV_3510, "")
+    cube, vector = capture_codegen_targets(kernel, NpuArch.DAV_3510, "")
     return _assemble_cv_source(cube, vector).content
 
 
@@ -656,7 +657,7 @@ def _demo_2d_source():
             acc = pl.make_tile(_c_l0_type(), addr=0x0)
             pl.store(dw, acc, [0, 0, 1, 1], order=[0, -1])
 
-    cube, vector = capture_codegen_targets(kernel.to_kernel_def(), NpuArch.DAV_3510, "")
+    cube, vector = capture_codegen_targets(kernel, NpuArch.DAV_3510, "")
     return _assemble_cv_source(cube, vector).content
 
 

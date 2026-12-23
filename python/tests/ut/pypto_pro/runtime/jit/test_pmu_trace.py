@@ -48,7 +48,7 @@ def stamped_kernel(flag: pl.DT_INT32):
 
 
 def generate(tmp_path, kernel=stamped_kernel, arch=NpuArch.DAV_3510):
-    return _assemble_cv_source(*capture_codegen_targets(kernel.to_kernel_def(), arch, str(tmp_path)))
+    return _assemble_cv_source(*capture_codegen_targets(kernel, arch, str(tmp_path)))
 
 
 @pytest.fixture
@@ -256,9 +256,8 @@ def test_compile_time_id_expression_and_reparse(tmp_path):
         with pl.section_vector():
             pl.mark_stamp(pl.PipeType.S, 1 + 2)
 
-    kernel_def = constant.to_kernel_def()
     for _ in range(2):
-        result = _assemble_cv_source(*capture_codegen_targets(kernel_def, NpuArch.DAV_3510, str(tmp_path)))
+        result = _assemble_cv_source(*capture_codegen_targets(constant, NpuArch.DAV_3510, str(tmp_path)))
         assert 'mark_stamp<PIPE_S, 3>' in result.content
 
 

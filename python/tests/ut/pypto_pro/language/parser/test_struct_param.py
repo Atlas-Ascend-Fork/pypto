@@ -13,6 +13,7 @@ from pathlib import Path
 from pypto_pro import ir
 from pypto_pro._errors import InvalidType
 import pypto_pro.language as pl
+from pypto_pro.runtime.kernel import parse_target_program
 import pytest
 from test_common import assert_ir_matches_dump
 
@@ -49,8 +50,7 @@ def derived_struct_param_kernel(state: ParamDerived):
 
 
 def _parse_program(kernel, target=ir.SectionKind.Cube):
-    program, _ = kernel.to_kernel_def().parse_target_program(target)
-    return program
+    return parse_target_program(kernel, target).program
 
 
 def _parse(kernel, target=ir.SectionKind.Cube):

@@ -21,6 +21,7 @@ import warnings
 from pypto_pro._errors import UntrackedTile
 import pypto_pro.language as pl
 from pypto_pro.language.parser._ast_parser import ASTParser
+from pypto_pro.runtime.kernel import extract_func_source_info
 from pypto_pro.runtime.pipeline._analyzer import probe_kernel_facts
 import pytest
 
@@ -29,9 +30,9 @@ from pypto.pypto_impl import ir
 TM, K = 64, 128
 
 
-def _operands(kernel_def, op_name: str) -> list:
+def _operands(kernel, op_name: str) -> list:
     """The buffer names each operand of ``op_name`` reaches, in argument order."""
-    facts = probe_kernel_facts(kernel_def.to_kernel_def())
+    facts = probe_kernel_facts(kernel)
     return [
         [names for _position, _keyword, names in record.operands]
         for by_site in facts.op_accesses.values()
@@ -122,13 +123,13 @@ def test_an_op_on_a_tile_of_its_own_is_not_recorded():
 def test_ops_are_recorded_only_for_the_automatic_pipeline(auto_pipeline):
     # The gate sits at the top of _record_op_access, so the warning below rides on it too:
     # a parse that records nothing has nothing to warn about.
-    kd = every_spelling_of_a_slot.to_kernel_def()
+    kd = extract_func_source_info(every_spelling_of_a_slot._func)
     parser = ASTParser(
         kd._source_file, kd._source_lines, ir.SectionKind.Vector, kd._line_offset, kd._col_offset,
-        closure_vars=kd._closure_vars, auto_mutex=True, auto_pipeline=auto_pipeline,
+        closure_vars=every_spelling_of_a_slot._closure_vars, auto_mutex=True, auto_pipeline=auto_pipeline,
         debug_info=ir.IRDebugInfo(),
     )
-    parser.parse_function(kd._func_def, func_type=kd._func_type)
+    parser.parse_function(kd._func_def, func_type=every_spelling_of_a_slot._func_type)
     assert any(parser.parse_facts.op_accesses.values()) == auto_pipeline
 
 
@@ -205,7 +206,7 @@ def _untracked_warnings(run) -> list:
 
 
 def test_the_probe_warns_once_per_op_handed_an_untracked_tile():
-    found = _untracked_warnings(lambda: probe_kernel_facts(with_make_tile.to_kernel_def()))
+    found = _untracked_warnings(lambda: probe_kernel_facts(with_make_tile))
     # pl.load and pl.move each take the make_tile tile; both targets parse them, and each
     # location is shown once.
     assert sorted(str(w.message).split("`")[1] for w in found) == ["pl.load()", "pl.move()"]
@@ -213,4 +214,4 @@ def test_the_probe_warns_once_per_op_handed_an_untracked_tile():
 
 
 def test_tiles_from_tile_groups_are_not_warned_about():
-    assert _untracked_warnings(lambda: probe_kernel_facts(with_tile_groups_only.to_kernel_def())) == []
+    assert _untracked_warnings(lambda: probe_kernel_facts(with_tile_groups_only)) == []

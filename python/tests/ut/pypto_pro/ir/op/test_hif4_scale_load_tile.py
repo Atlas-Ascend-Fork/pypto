@@ -20,6 +20,8 @@ advances its full extent. These tests assert the resulting ``block.load`` offset
 from pypto_pro import ir
 from pypto_pro._errors import NotSupported
 import pypto_pro.language as pl
+from pypto_pro.runtime.jit import _parse_target_programs
+from pypto_pro.runtime.kernel import extract_func_source_info, parse_target_program
 import pytest
 
 
@@ -32,7 +34,7 @@ def _find_call(func: ir.Function, name: str):
 
 
 def _load_tile_offsets(main):
-    program, _ = main.to_kernel_def().parse_target_program(ir.SectionKind.Cube)
+    program = parse_target_program(main, ir.SectionKind.Cube).program
     call = _find_call(program.get_function(main.__name__), "block.load")
     return [offset.value for offset in call.args[2].elements]
 
@@ -103,7 +105,7 @@ def test_load_tile_hf4_scale_rejects_transpose(monkeypatch):
             pl.load_tile(tile, scale, [0, 0], order=[1, 0])
 
     with pytest.raises(NotSupported, match="order transposition"):
-        main.to_kernel_def().parse_target_program(ir.SectionKind.Cube)
+        parse_target_program(main, ir.SectionKind.Cube)
 
 
 @pytest.mark.parametrize(
@@ -150,7 +152,7 @@ def test_load_tile_hf4_scale_rejects_group_extent_not_multiple_of_4(monkeypatch)
 
     from pypto_pro._errors import InvalidShape
     with pytest.raises(InvalidShape, match="multiple of 4"):
-        main.to_kernel_def().parse_target_program(ir.SectionKind.Cube)
+        parse_target_program(main, ir.SectionKind.Cube)
 
 
 @pytest.mark.parametrize(
@@ -179,7 +181,7 @@ def test_load_tile_hif4_patch_layouts_reject_transpose(
             pl.load_tile(tile, scale, [0, 0], order=[1, 0])
 
     with pytest.raises(NotSupported, match="order transposition"):
-        main.to_kernel_def().parse_target_program(ir.SectionKind.Cube)
+        parse_target_program(main, ir.SectionKind.Cube)
 
 
 @pytest.mark.parametrize(
@@ -207,7 +209,7 @@ def test_load_hif4_word_layouts_reject_transpose(
             pl.load(tile, scale, [0, 0], order=[1, 0])
 
     with pytest.raises(NotSupported, match="order transposition"):
-        main.to_kernel_def().parse_target_program(ir.SectionKind.Cube)
+        parse_target_program(main, ir.SectionKind.Cube)
 
 
 @pytest.mark.parametrize(
@@ -234,7 +236,7 @@ def test_load_hif4_patch_layouts_reject_transpose(
             pl.load(tile, scale, [0, 0], order=[1, 0])
 
     with pytest.raises(NotSupported, match="order transposition"):
-        main.to_kernel_def().parse_target_program(ir.SectionKind.Cube)
+        parse_target_program(main, ir.SectionKind.Cube)
 
 
 @pytest.mark.parametrize("arch,ok", [("9201", True), ("3510", False)])
@@ -248,13 +250,12 @@ def test_hf4_dtype_declaration_is_9201_only(monkeypatch, arch, ok):
         with pl.section_cube():
             pass
 
-    from pypto_pro.runtime.jit import _parse_target_programs
-
+    source_info = extract_func_source_info(main._func)
     if ok:
-        _parse_target_programs(main.to_kernel_def())
+        _parse_target_programs(main, source_info)
     else:
         with pytest.raises(NotSupported, match="DAV_9201"):
-            _parse_target_programs(main.to_kernel_def())
+            _parse_target_programs(main, source_info)
 
 
 @pytest.mark.parametrize("arch,ok", [("9201", True), ("3510", False)])
@@ -267,10 +268,9 @@ def test_hif4_layout_declaration_is_9201_only(monkeypatch, arch, ok):
         with pl.section_cube():
             pass
 
-    from pypto_pro.runtime.jit import _parse_target_programs
-
+    source_info = extract_func_source_info(main._func)
     if ok:
-        _parse_target_programs(main.to_kernel_def())
+        _parse_target_programs(main, source_info)
     else:
         with pytest.raises(NotSupported, match="DAV_9201"):
-            _parse_target_programs(main.to_kernel_def())
+            _parse_target_programs(main, source_info)

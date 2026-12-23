@@ -37,6 +37,7 @@ from pypto_pro._errors import (
 )
 import pypto_pro.language as pl
 from pypto_pro.language import Vf as vf  # noqa: N813
+from pypto_pro.runtime.kernel import parse_target_program
 from pypto_pro.runtime.platform import NpuArch
 import pytest
 from test_common import capture_codegen_targets
@@ -106,7 +107,7 @@ class Rendered:
 def _render(kernel, section=ir.SectionKind.Vector) -> Rendered:
     """Parse *kernel* and return its error, or fail the test if it parses."""
     with pytest.raises(PyptoProError) as excinfo:
-        kernel.to_kernel_def().parse_target_program(section)
+        parse_target_program(kernel, section)
     return Rendered(excinfo.value)
 
 
@@ -264,7 +265,7 @@ def test_a_codegen_check_renders_its_location_block_like_a_parse_one():
             pl.store(out, t_u0, [0, 0])
 
     with pytest.raises(PyptoProError) as excinfo:
-        capture_codegen_targets(kernel.to_kernel_def(), NpuArch.DAV_3510, "")
+        capture_codegen_targets(kernel, NpuArch.DAV_3510, "")
     rendered = Rendered(excinfo.value)
 
     # The C++ first line is passed through whole: its own file, module and code.
@@ -774,7 +775,7 @@ def test_a_call_written_with_the_declared_names_is_accepted():
         pl.load(tile, x, offsets=[0, 0])
         pl.store(x, tile, offsets=[0, 0])
 
-    kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    parse_target_program(kernel, ir.SectionKind.Vector)
 
 
 def test_a_positional_only_parameter_written_as_a_keyword_is_named():
@@ -919,7 +920,7 @@ def test_either_branch_of_a_declared_union_is_accepted():
         pl.add(b, a, a)
         pl.add(c, a, 1)
 
-    kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    parse_target_program(kernel, ir.SectionKind.Vector)
 
 
 def test_an_offset_is_accepted_however_the_caller_spelled_it():
@@ -931,7 +932,7 @@ def test_an_offset_is_accepted_however_the_caller_spelled_it():
         pl.load(tile, x, [0, 0])
         pl.load(tile, x, offsets=[0, 0])
 
-    kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    parse_target_program(kernel, ir.SectionKind.Vector)
 
 
 @pytest.mark.parametrize("as_keyword", [False, True])
@@ -1034,7 +1035,7 @@ def test_an_int_parameter_accepts_the_scalar_a_loop_index_parses_into():
         for index in pl.range(4):
             _value = pl.getval(tile, index)
 
-    kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    parse_target_program(kernel, ir.SectionKind.Vector)
 
 
 def test_an_op_without_a_declaration_is_not_type_checked_either():
@@ -1085,7 +1086,7 @@ def test_a_condition_the_kernel_computes_is_the_bool_the_declaration_means():
         pl.load(tile, x, [0, 0])
         pl.pto_assert(n < 100, "n=%d out of range", n)
 
-    kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    parse_target_program(kernel, ir.SectionKind.Vector)
 
 
 def test_an_assert_message_must_be_a_string_rather_than_a_number():
@@ -1137,7 +1138,7 @@ def test_every_shape_a_dump_is_written_in_is_accepted():
         pl.dump_data(tile, flag="checkpoint_A")
         pl.dump_data(x)
 
-    kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    parse_target_program(kernel, ir.SectionKind.Vector)
 
 
 @pytest.mark.parametrize("keyword", [False, True])

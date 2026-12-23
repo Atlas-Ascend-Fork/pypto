@@ -18,6 +18,7 @@ from pypto_pro import ir
 from pypto_pro._errors import InvalidArgument, InvalidOperation, InvalidShape, InvalidType, InvalidVal
 import pypto_pro.language as pl
 import pypto_pro.language.distribute as pld
+from pypto_pro.runtime.kernel import parse_target_program
 import pytest
 from test_common import assert_ir_matches_dump
 
@@ -25,7 +26,7 @@ _GOLDEN_DIR = Path(__file__).parent / "test_dist_op_dispatch_ir"
 
 
 def _parse(kernel, target=ir.SectionKind.Vector):
-    program, _ = kernel.to_kernel_def().parse_target_program(target)
+    program = parse_target_program(kernel, target).program
     return program.get_function(kernel.__name__)
 
 
@@ -201,10 +202,10 @@ def test_dist_simt_remote_ir():
         tid = pl.simt.linear_thread_idx()
         pl.simt.atomic_add(signal, [tid], 1)
 
-    mixed_program, _ = mixed_kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    mixed_program = parse_target_program(mixed_kernel, ir.SectionKind.Vector).program
     assert_ir_matches_dump(mixed_program, _GOLDEN_DIR / "test_dist_simt_remote_vf.pypto")
 
-    simt_program, _ = simt_kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    simt_program = parse_target_program(simt_kernel, ir.SectionKind.Vector).program
     assert_ir_matches_dump(simt_program, _GOLDEN_DIR / "test_dist_simt_remote_kernel.pypto")
 
 

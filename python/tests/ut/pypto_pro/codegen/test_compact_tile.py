@@ -13,6 +13,7 @@
 from pypto_pro import DataType, ir
 from pypto_pro.ir.op.tile_ops import make_mutex_tile_expr
 import pypto_pro.language as pl
+from pypto_pro.runtime.kernel import parse_target_program
 import pytest
 
 from pypto.pypto_impl import ir as _ir
@@ -90,7 +91,7 @@ def test_compact_propagated_by_parser(compact, expected):
             )
             tile_a = pl.make_tile(tile_type, addr=0x00000)  # noqa: F841
 
-        func_program, _ = func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        func_program = parse_target_program(func, ir.SectionKind.Vector).program
         func = func_program.get_function(func.__name__)
     else:
         @pl.jit(auto_mutex=False)
@@ -104,7 +105,7 @@ def test_compact_propagated_by_parser(compact, expected):
             )
             tile_a = pl.make_tile(tile_type, addr=0x00000)  # noqa: F841
 
-        func_program, _ = func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        func_program = parse_target_program(func, ir.SectionKind.Vector).program
         func = func_program.get_function(func.__name__)
 
     body = func.body

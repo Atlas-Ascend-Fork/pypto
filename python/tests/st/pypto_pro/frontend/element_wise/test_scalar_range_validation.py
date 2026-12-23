@@ -39,6 +39,7 @@ from tempfile import TemporaryDirectory
 from pypto_pro import ir
 from pypto_pro._errors import OutOfRange
 import pypto_pro.language as pl
+from pypto_pro.runtime.kernel import parse_target_program
 import pytest
 import torch
 import torch_npu  # noqa: F401 — registers npu backend
@@ -99,7 +100,7 @@ def _walk_stmts(stmt):
 
 def _assert_ir_scalar(kernel, op_name, value, dtype, index):
     """Check the scalar encoding and destination dtype independently of SSA variable names."""
-    program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(kernel, ir.SectionKind.Vector).program
     calls = [
         stmt.value
         for func in program.functions.values()

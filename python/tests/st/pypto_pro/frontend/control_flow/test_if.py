@@ -24,6 +24,7 @@ import os
 
 from pypto_pro import ir
 import pypto_pro.language as pl
+from pypto_pro.runtime.kernel import parse_target_program
 import pytest
 import torch
 
@@ -1503,7 +1504,8 @@ def if_integer_promotion_kernel(
 
 @pytest.mark.soc("950", "960")
 def test_if_integer_promotion_ir_types():
-    program, matched = if_integer_promotion_kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    parsed = parse_target_program(if_integer_promotion_kernel, ir.SectionKind.Vector)
+    program, matched = parsed.program, parsed.matched
     assert matched
     func = program.get_function(if_integer_promotion_kernel.__name__)
     dtypes = [

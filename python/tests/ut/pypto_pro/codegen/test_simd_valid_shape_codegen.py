@@ -42,7 +42,7 @@ def pointer_kernel(count: pl.DT_INT32):
 
 
 def test_simd_valid_shape_codegen(assert_golden):
-    cube, vector = capture_codegen_targets(pointer_kernel.to_kernel_def(), NpuArch.DAV_3510, "")
+    cube, vector = capture_codegen_targets(pointer_kernel, NpuArch.DAV_3510, "")
     source = _assemble_cv_source(cube, vector).content
     assert_golden(source, "cce")
     assert "__simd_callee__ inline void copy_valid(__ubuf__ float* dst_0, __ubuf__ float* src_0)" in source

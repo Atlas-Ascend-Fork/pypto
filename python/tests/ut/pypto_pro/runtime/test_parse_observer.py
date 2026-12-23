@@ -12,6 +12,7 @@
 
 from pypto_pro import ir
 import pypto_pro.language as pl
+from pypto_pro.runtime.kernel import parse_target_program
 import pytest
 
 
@@ -26,9 +27,8 @@ def grouped_copy(a: pl.Tensor[[1, 64], pl.DT_FP32], out: pl.Tensor[[1, 64], pl.D
 
 
 def test_observer_errors_propagate_and_do_not_persist():
-    definition = grouped_copy.to_kernel_def()
     def fail(program, parser):
         raise RuntimeError("observer sentinel")
     with pytest.raises(RuntimeError, match="observer sentinel"):
-        definition.parse_target_program(ir.SectionKind.Vector, observer=fail)
-    assert definition.parse_target_program(ir.SectionKind.Vector)[1]
+        parse_target_program(grouped_copy, ir.SectionKind.Vector, observer=fail)
+    assert parse_target_program(grouped_copy, ir.SectionKind.Vector).matched

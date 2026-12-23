@@ -11,6 +11,7 @@
 """Cross-core INTRA_BLOCK lowering follows the arch's Cube/Vector ratio."""
 
 import pypto_pro.language as pl
+from pypto_pro.runtime.kernel import parse_target_program
 import pytest
 
 from pypto.pypto_impl import NpuArch, ir
@@ -34,7 +35,7 @@ def _dynamic_sync_kernel(x: pl.Tensor[[1], pl.DT_INT32], event_id: pl.DT_INT32):
 @pytest.mark.parametrize("kernel", [_static_sync_kernel, _dynamic_sync_kernel])
 @pytest.mark.parametrize("arch,expected_calls", [(NpuArch.DAV_3510, 2), (NpuArch.DAV_9201, 1)])
 def test_cube_intra_block_sync_uses_cv_ratio(kernel, arch, expected_calls, codegen_9201):
-    cube, _ = codegen_9201(kernel.to_kernel_def(), arch)
+    cube, _ = codegen_9201(kernel, arch)
     cpp = cube.content
 
     assert cpp.count("set_intra_block(PIPE_S,") == expected_calls
@@ -64,15 +65,14 @@ def test_cross_block_sync_codegen_matches_jit(arch, dynamic, mode, monkeypatch, 
             else:
                 pl.system.set_cross_core(pipe=pl.PipeType.MTE3, event_id=3, sync_mode=mode)
 
-    kernel_def = kernel.to_kernel_def()
-    cube, vector = codegen_9201(kernel_def, arch)
+    cube, vector = codegen_9201(kernel, arch)
     assert (cube is not None) == use_cube
     assert vector is not None
     targets = [(ir.SectionKind.Vector, vector)]
     if use_cube:
         targets.append((ir.SectionKind.Cube, cube))
     for target, result in targets:
-        program, _ = kernel_def.parse_target_program(target)
+        program = parse_target_program(kernel, target).program
         assert_golden(program, f"{target.name.lower()}-ir")
         raw = CCECodegen(target).generate_single(program, arch)
         assert "ffts_cross_core_sync" in raw

@@ -14,6 +14,7 @@ from pathlib import Path
 from pypto_pro._errors import PyptoProError
 import pypto_pro.language as pl
 from pypto_pro.language import Vf as vf  # noqa: N813
+from pypto_pro.runtime.kernel import parse_target_program
 import pytest
 from test_common import assert_ir_matches_dump, capture_codegen_targets
 
@@ -185,7 +186,7 @@ def _non_native_cast_merge(out):
     vf.store_align(out, x, m)
 
 
-def _make_kernel_def(body, dtype):
+def _make_kernel(body, dtype):
     @pl.jit(auto_mutex=False)
     def kernel(out: pl.Ptr[dtype]):
         tt = pl.TileType(shape=[1, 256], dtype=dtype, target_memory=pl.MemorySpace.Vec)
@@ -193,20 +194,20 @@ def _make_kernel_def(body, dtype):
         with pl.section_vector():
             body(dst)
 
-    return kernel.to_kernel_def()
+    return kernel
 
 
 def _compile(body, arch, monkeypatch, dtype=pl.DT_FP32):
     monkeypatch.setenv("PYPTOPRO_JIT_ARCH", str(arch))
-    return capture_codegen_targets(_make_kernel_def(body, dtype), arch, "")[1].content
+    return capture_codegen_targets(_make_kernel(body, dtype), arch, "")[1].content
 
 
 @pytest.mark.parametrize("body", [_ternary, _permutations, _merging, _gather_pack, _scalar_shift])
 def test_a6_vf_full_source(body, monkeypatch):
     arch = NpuArch.DAV_9201
     monkeypatch.setenv("PYPTOPRO_JIT_ARCH", str(arch))
-    kernel_def = _make_kernel_def(body, pl.DT_FP32)
-    cpp = capture_codegen_targets(kernel_def, arch, "")[1].content
+    kernel = _make_kernel(body, pl.DT_FP32)
+    cpp = capture_codegen_targets(kernel, arch, "")[1].content
     expected = {
         _ternary: ("vfma(", "vfms(", "vfnma(", "vfnms(", "vmsub(", "vnmadd(", "vnmsub("),
         _permutations: ("vintlvv2(", "vdintlvv2(", "pintlvv2_b32(", "pdintlvv2_b32("),
@@ -217,7 +218,8 @@ def test_a6_vf_full_source(body, monkeypatch):
     for instruction in expected[body]:
         assert instruction in cpp
     if body in (_merging, _ternary):
-        program, matched = kernel_def.parse_target_program(ir.SectionKind.Vector)
+        parsed = parse_target_program(kernel, ir.SectionKind.Vector)
+        program, matched = parsed.program, parsed.matched
         assert matched
         golden = Path(__file__).with_suffix("") / f"{body.__name__}.pypto"
         assert_ir_matches_dump(program, golden)
@@ -282,11 +284,12 @@ def test_pack_datablock_arch_gate(monkeypatch, assert_golden):
         (NpuArch.DAV_3510, pack_narrow, pl.DT_UINT8, "vpack("),
     ):
         monkeypatch.setenv("PYPTOPRO_JIT_ARCH", str(arch))
-        kernel_def = _make_kernel_def(body, dtype)
-        program, matched = kernel_def.parse_target_program(ir.SectionKind.Vector)
+        kernel = _make_kernel(body, dtype)
+        parsed = parse_target_program(kernel, ir.SectionKind.Vector)
+        program, matched = parsed.program, parsed.matched
         assert matched
         assert_golden(program, f"{arch}-vector-ir")
-        cpp = capture_codegen_targets(kernel_def, arch, "")[1].content
+        cpp = capture_codegen_targets(kernel, arch, "")[1].content
         assert_golden(cpp, f"{arch}-vector-cce")
         assert instruction in cpp
 

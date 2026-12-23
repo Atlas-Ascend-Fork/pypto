@@ -20,11 +20,12 @@ from pypto_pro import ir
 from pypto_pro._errors import InvalidType
 from pypto_pro.ir.op.system_ops import set_next_task_start, wait_pre_task_end
 import pypto_pro.language as pl
+from pypto_pro.runtime.kernel import parse_target_program
 import pytest
 
 
 def _parse(kernel):
-    kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    parse_target_program(kernel, ir.SectionKind.Vector)
 
 
 @pytest.mark.parametrize("force", [True, False])

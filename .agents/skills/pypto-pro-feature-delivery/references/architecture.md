@@ -2,7 +2,9 @@
 
 严格限定 PyPTO Pro（不含非 Pro Tensor/PIL 路径）。主干七环节：
 
-`1. 对外接口/JIT/AOT(@pl.jit: arch/auto_mutex/name/pipeline/tiling_key/datatype/compile_timeout/sanitizer/mode/max_threads/sk_cap/schedmode → KernelDef；debug_line_info 存 JIT 并在 codegen 传入；[支路: auto-pipeline 解析前 AST 重写]) → 2. AstParser(check_declared_params/types + ir/op/*) → 3. IRBuilder/IR(Op/Attr[含 TypePtr]/StructType/Program::structTypes_/GetFieldDescriptors) → 4. Pro Pass(allocate_mutex_ids → validate_target_ops → PGOVFRun[按需] → insert_sync → sanitizer) → 5. CCE Codegen(Cube/Vector 各自 parse+codegen → _assemble_cv_source；CodeEmitter 输出 // line) → 6. 编译(bisheng kernel.cpp+call_kernel.cpp、compiler_diagnostics 回映 DSL 行号、opc) → 7. Launch(call_kernel、entry_params ABI、控核、SK/图捕获)`
+`1. 对外接口/JIT/AOT(@pl.jit: arch/auto_mutex/name/pipeline/tiling_key/datatype/compile_timeout/sanitizer/mode/max_threads/sk_cap/schedmode → _TileJitKernel；debug_line_info 存 JIT 并在 codegen 传入；[支路: auto-pipeline 解析前 AST 重写]) → 2. AstParser(check_declared_params/types + ir/op/*) → 3. IRBuilder/IR(Op/Attr[含 TypePtr]/StructType/Program::structTypes_/GetFieldDescriptors) → 4. Pro Pass(allocate_mutex_ids → validate_target_ops → PGOVFRun[按需] → insert_sync → sanitizer) → 5. CCE Codegen(Cube/Vector 各自 parse+codegen → _assemble_cv_source；CodeEmitter 输出 // line) → 6. 编译(bisheng kernel.cpp+call_kernel.cpp、compiler_diagnostics 回映 DSL 行号、opc) → 7. Launch(call_kernel、entry_params ABI、控核、SK/图捕获)`
+
+`@pl.jit` 将函数、闭包和装饰器选项保存在 `_TileJitKernel` 实例中。AICore JIT 缓存未命中时，`_compile_variant` 先调用 `_parse_ir`，再将结果交给 `_codegen`。`_parse_ir` 中的 `_prepare_parse_input` 为本次编译创建 `KernelSourceInfo`，保存源码位置与 AST。auto-pipeline 只改写本次的 AST，随后 `_parse_target_programs` 按目标解析。
 
 ## 设备交付入口
 
@@ -12,7 +14,7 @@
 
 ## 三条支路与数据语义
 
-- **auto-pipeline（ORTH-03）**：非 IR Pass，解析前由 `jit.py:_prepare_parse_input` 在 `_pipeline is not None` 时调 `runtime/pipeline/`（`_analyzer.py` 提 stage/访存/跨核、`_transformer.py` 生成 `section_cube/vector` 与 ctx 环形缓冲、`_sync_graph.py` 跨核同步；显式拒 SIMT，`PR !7653`）。新增语法/调用/buffer 形式可能能编能跑但流水排错或漏同步，须单独评估。
+- **auto-pipeline（ORTH-03）**：非 IR Pass，解析前由 `jit.py:_prepare_parse_input` 在 `kernel._pipeline is not None` 时调 `runtime/pipeline/`（`_analyzer.py` 提 stage/访存/跨核、`_transformer.py` 生成 `section_cube/vector` 与 ctx 环形缓冲、`_sync_graph.py` 跨核同步；显式拒 SIMT，`PR !7653`）。新增语法/调用/buffer 形式可能能编能跑但流水排错或漏同步，须单独评估。
 - **AICPU（ORTH-24）**：须显式 `mode="aicpu_kernel"`（无自动分类），走 `SectionKind.Aicpu`、`runtime/aicpu_compile.py`、`runtime/opc/aclnn_aicpu_codegen.py`、`jit.py:aicpu_entry`；经 `validate_target_ops(Aicpu)`（`CoreMask::All` 放行 `ptr.make_ptr`/`ptr.make_tensor`、`struct.create`/`struct.set` 及源级 `local.alloc`/`ptr.{field,index,load,store,copy}`），生成 `uint32_t` 状态码 bare body（裸 `return`=0，`return <int>` 上报 `KERNEL_STATUS`，支持 `debug_line_info`，`PR !8003`）；**不走 AICore Pass（`auto_mutex`/`sanitizer`/`PGOVFRun`）**；launch 前检查非空 Tensor/Ptr 均在选中流所在 NPU，仅 Tensor 另验连续性（`PR !7741`）。
 - **SIMT / SIMD VF（ORTH-13）**：核内函数分两类：① 无装饰器普通 Python 函数解析期**原地内联**（无独立 `ir::Function`、不切域）；② `@pl.vector_function` 生成独立 `ir::Function` 与执行域，分 `mode="simd"`/`"simd_tile"`/`"simt"` 及顶层入口（`SIMD_VF`/`SIMD_TILE_VF`/`SIMT_VF`）与嵌套子函数（`*_CALLEE`）。SIMT `max_threads` 约束：Host 启动 `@pl.jit(mode="simt", max_threads=...)` 与方括号启动 VF `fn[threads](...)` 必填 `max_threads`；直接调用的 SIMT helper（`SIMT_CALLEE`）**必须省略 `max_threads`**。SIMT 仅 Vector target 且限 `arch='3510'`。
 - **数据语义**：

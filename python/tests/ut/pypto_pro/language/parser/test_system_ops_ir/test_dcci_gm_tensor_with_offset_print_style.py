@@ -17,6 +17,7 @@ from pathlib import Path
 
 from pypto_pro import ir
 import pypto_pro.language as pl
+from pypto_pro.runtime.kernel import parse_target_program
 
 
 def test_dcci_gm_tensor_with_offset_print_style():
@@ -27,7 +28,7 @@ def test_dcci_gm_tensor_with_offset_print_style():
         pl.system.dcci(x, [0, 0], cache_line=pl.CacheLine.SINGLE_CACHE_LINE, dst=pl.DcciDst.CACHELINE_OUT)
         _test_result = x
 
-    main_program, _ = main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    main_program = parse_target_program(main, ir.SectionKind.Vector).program
     main = main_program.get_function(main.__name__)
 
     printed = str(main)

@@ -28,6 +28,7 @@ from pypto_pro._errors import (
 )
 from pypto_pro.ir.op import memory_ops
 import pypto_pro.language as pl
+from pypto_pro.runtime.kernel import parse_target_program
 import pytest
 from test_common import assert_ir_matches_dump
 
@@ -696,7 +697,7 @@ def test_view_and_whole_tile_share_one_run():
 
 
 def _move_ops(kernel):
-    program = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Cube)[0]
+    program = parse_target_program(kernel, ir.SectionKind.Cube).program
     text = str(program.get_function(kernel.__name__))
     return [line.strip() for line in text.splitlines() if "block.move" in line]
 
@@ -829,18 +830,18 @@ def test_tile_plus_offset_in_vector_function_is_not_an_alias(monkeypatch):
         return original(self, target, *sources, alias=alias)
 
     monkeypatch.setattr(_ast_parser.ASTParser, "_transfer_group_metadata", recording)
-    _k_tile_plus_offset_in_vector_function.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    parse_target_program(_k_tile_plus_offset_in_vector_function, ir.SectionKind.Vector)
     assert seen == [False]
 
 
 def test_move_inside_vector_function_is_rejected():
     with pytest.raises(NotSupported, match="not supported inside @pl.vector_function"):
-        _k_move_in_vector_function.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(_k_move_in_vector_function, ir.SectionKind.Vector)
 
 
 def test_empty_sequence_is_rejected():
     with pytest.raises(InvalidArgument, match="must not be empty"):
-        _k_empty_sequence.to_kernel_def().parse_target_program(ir.SectionKind.Cube)
+        parse_target_program(_k_empty_sequence, ir.SectionKind.Cube)
 
 
 def test_reinterpret_view_merges():
@@ -901,7 +902,7 @@ def _k_branch_merged_view_matmul(n: pl.DT_INT64):
 def test_branch_merged_view_is_rejected_by_matmul():
     # Still a window whatever the branch takes; matmul has no stride for it.
     with pytest.raises(InvalidOperation, match="sub-view of an L0A/L0B tile"):
-        _k_branch_merged_view_matmul.to_kernel_def().parse_target_program(ir.SectionKind.Cube)
+        parse_target_program(_k_branch_merged_view_matmul, ir.SectionKind.Cube)
 
 
 def test_ir_length_mismatch_is_rejected():
@@ -1111,7 +1112,7 @@ def _codegen_source(kernel):
     from pypto_pro.runtime.platform import NpuArch
     from test_common import capture_codegen_targets
 
-    cube, vector = capture_codegen_targets(kernel.to_kernel_def(), NpuArch.DAV_3510, "")
+    cube, vector = capture_codegen_targets(kernel, NpuArch.DAV_3510, "")
     return _assemble_cv_source(cube, vector).content
 
 
@@ -1173,7 +1174,7 @@ def _golden(name):
 
 
 def _function(kernel):
-    return kernel.to_kernel_def().parse_target_program(ir.SectionKind.Cube)[0].get_function(kernel.__name__)
+    return parse_target_program(kernel, ir.SectionKind.Cube).program.get_function(kernel.__name__)
 
 
 def test_move_many_ir_matches_dump():

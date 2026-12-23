@@ -22,7 +22,7 @@ from test_common import capture_codegen_targets
 def _compile_to_cce(kernel) -> str:
     from pypto_pro.runtime.jit import _assemble_cv_source
 
-    cube, vector = capture_codegen_targets(kernel.to_kernel_def(), NpuArch.DAV_3510, "")
+    cube, vector = capture_codegen_targets(kernel, NpuArch.DAV_3510, "")
     return _assemble_cv_source(cube, vector).content
 
 
@@ -380,7 +380,7 @@ def test_cce_named_tuple_return_uses_aggregate_slots():
 
 def test_cce_tile_return_merges_through_a_typed_slot():
 
-    cube, vector = capture_codegen_targets(_tile_return_kernel.to_kernel_def(), NpuArch.DAV_3510, "")
+    cube, vector = capture_codegen_targets(_tile_return_kernel, NpuArch.DAV_3510, "")
     assert cube is None and vector is not None
     body = vector.content
     _assert_merge_slot_declaration_invariants(body)

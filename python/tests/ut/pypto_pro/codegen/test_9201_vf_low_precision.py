@@ -14,6 +14,7 @@ from pathlib import Path
 from pypto_pro._errors import PyptoProError
 import pypto_pro.language as pl
 from pypto_pro.language import Vf as vf  # noqa: N813
+from pypto_pro.runtime.kernel import parse_target_program
 import pytest
 from test_common import assert_ir_matches_dump, capture_codegen_targets
 
@@ -30,7 +31,7 @@ def _compile(body, arch, monkeypatch):
         with pl.section_vector():
             body(dst)
 
-    return capture_codegen_targets(kernel.to_kernel_def(), arch, "")[1].content
+    return capture_codegen_targets(kernel, arch, "")[1].content
 
 
 @pl.vector_function
@@ -60,11 +61,11 @@ def test_e6m2_control_flow_carriers(monkeypatch):
         with pl.section_vector():
             _e6m2_control_flow(dst, n)
 
-    kernel_def = kernel.to_kernel_def()
-    program, matched = kernel_def.parse_target_program(ir.SectionKind.Vector)
+    parsed = parse_target_program(kernel, ir.SectionKind.Vector)
+    program, matched = parsed.program, parsed.matched
     assert matched
 
-    cpp = capture_codegen_targets(kernel_def, NpuArch.DAV_9201, "")[1].content
+    cpp = capture_codegen_targets(kernel, NpuArch.DAV_9201, "")[1].content
     golden = Path(__file__).with_suffix("") / "e6m2_control_flow.pypto"
     assert_ir_matches_dump(program, golden)
     assert_ir_matches_dump(cpp, golden.with_suffix(".pypto.cce"))
@@ -225,7 +226,7 @@ def test_a6_atomic_store_compatibility(monkeypatch):
         with pl.section_vector():
             pl.store(out, dst, [0, 0], atomic=pl.AtomicType.AtomicAdd)
 
-    cpp = capture_codegen_targets(kernel.to_kernel_def(), NpuArch.DAV_9201, "")[1].content
+    cpp = capture_codegen_targets(kernel, NpuArch.DAV_9201, "")[1].content
     assert cpp.index("set_atomic_add();") < cpp.index("TSTORE(") < cpp.index("set_atomic_none();")
     for retired in ("st_atomic(", "get_st_atomic_cfg(", "set_st_atomic_cfg(", "hset_flag(", "hwait_flag("):
         assert retired not in cpp

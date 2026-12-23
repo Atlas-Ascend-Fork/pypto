@@ -30,6 +30,7 @@ from _buffer_factories import make_shared_l1
 from pypto_pro._errors import span_source
 import pypto_pro.language as pl
 from pypto_pro.language.parser._span_tracker import SpanTracker
+from pypto_pro.runtime.kernel import extract_func_source_info
 from pypto_pro.runtime.pipeline import transform_pipeline
 from pypto_pro.runtime.pipeline._analyzer import probe_kernel_facts
 import pytest
@@ -54,13 +55,12 @@ SHARED_BWD_IDS = [2, 3]
 
 def _generated(kernel) -> str:
     """The transformed kernel as source, the way the framework hands it to codegen."""
-    kd = kernel.to_kernel_def()
-    facts = probe_kernel_facts(kd, None)
+    kd = extract_func_source_info(kernel._func)
+    facts = probe_kernel_facts(kernel, kd)
     spans = SpanTracker(kd._source_file, kd._source_lines, kd._line_offset, kd._col_offset)
     with span_source(spans.get_span):
         tree = transform_pipeline(
-            kd._func_def, kd._closure_vars, kd._pipeline, facts=facts,
-            tilingkey_consts=kd._tilingkey_consts, datatype_consts=kd._datatype_consts,
+            kd._func_def, kernel._closure_vars, kernel._pipeline, facts=facts,
         )
     return ast.unparse(tree)
 

@@ -21,6 +21,7 @@ from pypto_pro._errors import InvalidOperation, NotSupported, PyptoProError
 import pypto_pro.language as pl
 from pypto_pro.language import Vf as vf  # noqa: N813
 from pypto_pro.language.parser._ast_parser import ASTParser
+from pypto_pro.runtime.kernel import parse_target_program
 import pytest
 
 
@@ -79,7 +80,7 @@ def test_plain_helper_does_not_create_a_vf_scope():
         helper()
 
     with pytest.raises(InvalidOperation, match="vf.create_mask") as error:
-        kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(kernel, ir.SectionKind.Vector)
     assert error.value.span["line"] == inspect.getsourcelines(helper)[1] + 1
 
 
@@ -150,7 +151,7 @@ def test_pl_error_reports_the_decorated_helper_source():
         outer()
 
     with pytest.raises(NotSupported, match="pl.system.bar_all") as error:
-        kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(kernel, ir.SectionKind.Vector)
     assert error.value.span["line"] == inspect.getsourcelines(inner)[1] + 2
 
 
@@ -235,9 +236,9 @@ def test_nested_vector_helpers_restore_caller_scope(after):
 
     if after:
         with pytest.raises(InvalidOperation, match="vf.create_mask"):
-            kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+            parse_target_program(kernel, ir.SectionKind.Vector)
     else:
-        program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        program = parse_target_program(kernel, ir.SectionKind.Vector).program
         func = program.get_function(kernel.__name__)
         calls = [
             stmt.value
@@ -269,7 +270,7 @@ def test_vf_helper_accepts_register_parameter():
         with pl.section_vector():
             _load_store(src, dst)
 
-    program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(kernel, ir.SectionKind.Vector).program
     func = program.get_function(kernel.__name__)
     calls = [
         stmt.value
@@ -331,7 +332,7 @@ def test_tile_group_accessor_is_rejected_inside_vector_function(advance, accesso
     """
     kernel = _tile_group_kernel(advance)
     with pytest.raises(InvalidOperation, match=rf"Tile-group accessor '\.{accessor}\(\)'") as error:
-        kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(kernel, ir.SectionKind.Vector)
     assert error.value.span["line"] == inspect.getsourcelines(advance)[1] + 2
     assert "pass it to the vector function" in error.value.hint
 

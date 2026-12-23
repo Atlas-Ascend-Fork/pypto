@@ -12,6 +12,7 @@
 from pypto_pro import ir
 from pypto_pro._errors import InvalidOperation, NameNotFound, NotSupported, PyptoProError
 import pypto_pro.language as pl
+from pypto_pro.runtime.kernel import parse_target_program
 import pytest
 
 
@@ -38,7 +39,7 @@ def test_inline_helper_multiple_value_returns_use_one_wrapper():
     def caller(value: pl.DT_INT64):
         _test_result = choose(value)
 
-    caller_program, _ = caller.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    caller_program = parse_target_program(caller, ir.SectionKind.Vector).program
     caller = caller_program.get_function(caller.__name__)
 
     statements = list(_walk_statements(caller.body))
@@ -70,7 +71,7 @@ def test_inline_helper_top_level_return_flattens_lowered_wrapper():
         selected = choose(value)
         _test_result = selected + 1
 
-    caller_program, _ = caller.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    caller_program = parse_target_program(caller, ir.SectionKind.Vector).program
     caller_ir = caller_program.get_function(caller.__name__)
 
     statements = list(_walk_statements(caller_ir.body))
@@ -100,7 +101,7 @@ def test_inline_helper_tuple_return_after_nested_loop_flattens_wrapper():
         first, second = resolve(value)
         _test_result = first + second
 
-    caller_program, _ = caller.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    caller_program = parse_target_program(caller, ir.SectionKind.Vector).program
     caller_ir = caller_program.get_function(caller.__name__)
 
     statements = list(_walk_statements(caller_ir.body))
@@ -125,7 +126,7 @@ def test_inline_helper_return_inside_loop_adds_propagation_guard():
     def caller(value: pl.DT_INT64):
         _test_result = choose(value)
 
-    caller_program, _ = caller.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    caller_program = parse_target_program(caller, ir.SectionKind.Vector).program
     caller = caller_program.get_function(caller.__name__)
 
     wrapper = next(stmt for stmt in caller.body.stmts if isinstance(stmt, ir.WhileStmt))
@@ -152,7 +153,7 @@ def test_inline_helper_dynamic_loop_return_does_not_merge_initial_empty_value():
         selected = choose(value)
         _test_result = selected + 1
 
-    caller_program, _ = caller.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    caller_program = parse_target_program(caller, ir.SectionKind.Vector).program
     caller_ir = caller_program.get_function(caller.__name__)
     result_assign = next(
         stmt
@@ -182,7 +183,7 @@ def test_inline_helper_nested_if_returns_preserve_fallthrough_retval_state():
         selected = choose(branch, left, right, value)
         _test_result = selected + 1
 
-    caller_program, _ = caller.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    caller_program = parse_target_program(caller, ir.SectionKind.Vector).program
     caller_ir = caller_program.get_function(caller.__name__)
     result_assign = next(
         stmt
@@ -215,7 +216,7 @@ def test_inline_helper_dynamic_loop_uses_one_int64_return_type():
         selected = choose(value)
         _test_result = selected + 1
 
-    caller_program, _ = caller.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    caller_program = parse_target_program(caller, ir.SectionKind.Vector).program
     caller_ir = caller_program.get_function(caller.__name__)
     selected = next(
         stmt.targets[0]
@@ -249,7 +250,7 @@ def test_inline_helper_loop_guard_folds_constant_false():
     def caller(value: pl.DT_INT64):
         _test_result = outer(value)
 
-    caller_program, _ = caller.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    caller_program = parse_target_program(caller, ir.SectionKind.Vector).program
     caller = caller_program.get_function(caller.__name__)
 
     outer_wrapper = next(stmt for stmt in caller.body.stmts if isinstance(stmt, ir.WhileStmt))
@@ -270,7 +271,7 @@ def test_inline_helper_bare_returns_share_return_state():
         stop_early(value)
         _test_result = value
 
-    caller_program, _ = caller.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    caller_program = parse_target_program(caller, ir.SectionKind.Vector).program
     caller = caller_program.get_function(caller.__name__)
 
     statements = list(_walk_statements(caller.body))
@@ -295,7 +296,7 @@ def test_inline_helper_mixed_bare_and_value_returns_share_return_val():
     def caller(value: pl.DT_INT64):
         _test_result = choose(value)
 
-    caller_program, _ = caller.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    caller_program = parse_target_program(caller, ir.SectionKind.Vector).program
     caller = caller_program.get_function(caller.__name__)
 
     statements = list(_walk_statements(caller.body))
@@ -320,7 +321,7 @@ def test_inline_helper_without_return_uses_default_return_val():
     def caller(value: pl.DT_INT64):
         _test_result = update(value)
 
-    caller_program, _ = caller.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    caller_program = parse_target_program(caller, ir.SectionKind.Vector).program
     caller = caller_program.get_function(caller.__name__)
 
     statements = list(_walk_statements(caller.body))
@@ -345,7 +346,8 @@ def test_inline_helper_target_section_does_not_finalize_wrapper_loop():
         update(value)
         _test_result = value
 
-    caller_program, matched = caller.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    parsed = parse_target_program(caller, ir.SectionKind.Vector)
+    caller_program, matched = parsed.program, parsed.matched
     caller_ir = caller_program.get_function(caller.__name__)
 
     assert matched
@@ -368,7 +370,7 @@ def test_inline_helper_value_return_fallthrough_merges_conservative_none():
             selected = choose(value)
             _test_result = selected + 1
 
-        caller.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(caller, ir.SectionKind.Vector)
 
 
 def test_kernel_uses_runtime_tile_valid_shape_ir():
@@ -379,7 +381,7 @@ def test_kernel_uses_runtime_tile_valid_shape_ir():
         _kernel_rows = tile.valid_shape[0]
         _kernel_cols = tile.valid_shape[1]
 
-    caller_program, _ = caller.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    caller_program = parse_target_program(caller, ir.SectionKind.Vector).program
     caller = caller_program.get_function(caller.__name__)
 
     function_ir = str(caller)
@@ -395,7 +397,7 @@ def test_tile_valid_shape_rejects_invalid_index(index):
             tile = pl.make_tile(tile_type, addr=0)
             value = tile.valid_shape[index]  # noqa: F841
 
-        invalid_valid_shape.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(invalid_valid_shape, ir.SectionKind.Vector)
 
 
 def test_vector_function_rejects_return_value():
@@ -410,7 +412,7 @@ def test_vector_function_rejects_return_value():
             invalid_vf()
             _test_result = value
 
-        caller.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(caller, ir.SectionKind.Vector)
 
 
 def test_vector_function_rejects_non_vector_helper_call():
@@ -428,7 +430,7 @@ def test_vector_function_rejects_non_vector_helper_call():
             invalid_vf(value)
             _test_result = value
 
-        caller.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(caller, ir.SectionKind.Vector)
 
 
 def test_helper_same_width_astype_returns_merge():
@@ -458,7 +460,7 @@ def test_helper_same_width_astype_returns_merge():
             total += get_seq_size(seqused, cu, is_tnd, b, max_seqlen)
         pl.setval(out, 0, total)
 
-    program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Aicpu)
+    program = parse_target_program(kernel, ir.SectionKind.Aicpu).program
     func = program.get_function(kernel.__name__)
     # The carrier merged to one INT64 scalar: the setval value operand is that
     # scalar (every helper return path astype'd to INT64 before the merge).

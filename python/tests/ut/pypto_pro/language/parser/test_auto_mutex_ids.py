@@ -17,6 +17,7 @@ from pypto_pro._errors import InvalidArgument, InvalidOperation, InvalidType, Na
 import pypto_pro.language as pl
 from pypto_pro.language.parser._ast_parser import ASTParser
 from pypto_pro.language.parser._scope_manager import PhiState
+from pypto_pro.runtime.kernel import ParsedTarget, parse_target_program
 from pypto_pro.runtime.platform import NpuArch
 import pytest
 from test_common import capture_codegen_targets
@@ -26,15 +27,10 @@ from pypto.pypto_impl import ir
 jit_runtime = importlib.import_module("pypto_pro.runtime.jit")
 
 
-def _kernel_def(kernel):
-    return kernel.to_kernel_def()
-
-
 def _parse_once_and_resolve(kernel):
-    kernel_def = _kernel_def(kernel)
     programs = {}
     for target in (ir.SectionKind.Cube, ir.SectionKind.Vector):
-        programs[target] = kernel_def.parse_target_program(target)[0]
+        programs[target] = parse_target_program(kernel, target).program
     return programs
 
 
@@ -100,33 +96,29 @@ def test_auto_ids_are_planned_and_resolved_into_first_parse_ir():
 
 
 def test_jit_parses_each_target_once_when_auto_is_present(monkeypatch):
-    class FakeKernelDef:
-        enable_debug_print = True
-        _auto_mutex = True
-        func_def = None
-        func_type = ir.FunctionType.Opaque
-        has_tile_function = False
+    @pl.jit(auto_mutex=True)
+    def kernel():
+        pass
 
-        def __init__(self):
-            self.parse_targets = []
-            self.last_param_directions = {}
-            self.max_vec_tile_end = 0
-            self.requires_simt = False
+    parse_targets = []
 
-        def parse_target_program(self, target, bound_signature=None):
-            self.parse_targets.append(target)
-            return ir.Program([], "mock", ir.Span.unknown()), True
+    def parse_target(_kernel, target, _source, *_args):
+        parse_targets.append(target)
+        return ParsedTarget(
+            program=ir.Program([], "mock", ir.Span.unknown()), matched=True, param_directions={},
+            max_vec_tile_end=0, requires_simt=False, has_tile_function=False,
+        )
 
-    kernel_def = FakeKernelDef()
+    monkeypatch.setattr(jit_runtime, "parse_target_program", parse_target)
     monkeypatch.setattr(
         jit_runtime,
         "_codegen_target_cce",
         lambda program, arch, build_dir, *, target, **kwargs: SimpleNamespace(target=target, sanitizer=False),
     )
 
-    cube, vector = capture_codegen_targets(kernel_def, NpuArch.DAV_3510, "")
+    cube, vector = capture_codegen_targets(kernel, NpuArch.DAV_3510, "")
 
-    assert kernel_def.parse_targets == [ir.SectionKind.Cube, ir.SectionKind.Vector]
+    assert parse_targets == [ir.SectionKind.Cube, ir.SectionKind.Vector]
     assert cube.target == ir.SectionKind.Cube
     assert vector.target == ir.SectionKind.Vector
 
@@ -143,7 +135,7 @@ def test_jit_skips_mutex_id_resolution_without_auto_tile_group(monkeypatch):
         lambda program, arch, build_dir, *, target, **kwargs: SimpleNamespace(target=target, sanitizer=False),
     )
 
-    cube, vector = capture_codegen_targets(_kernel_def(k), NpuArch.DAV_3510, "")
+    cube, vector = capture_codegen_targets(k, NpuArch.DAV_3510, "")
 
     assert cube.target == ir.SectionKind.Cube
     assert vector.target == ir.SectionKind.Vector
@@ -161,7 +153,7 @@ def test_jit_preserves_different_manual_ids_in_manual_only_alias_component(monke
         lambda program, arch, build_dir, *, target, **kwargs: SimpleNamespace(target=target, sanitizer=False),
     )
 
-    cube, vector = capture_codegen_targets(_kernel_def(k), NpuArch.DAV_3510, "")
+    cube, vector = capture_codegen_targets(k, NpuArch.DAV_3510, "")
 
     assert cube.target == ir.SectionKind.Cube
     assert vector.target == ir.SectionKind.Vector
@@ -242,7 +234,7 @@ def test_auto_requires_depth():
         pl.make_tile_group(type=tt, addrs=0, mutex_ids="auto")
 
     with pytest.raises(InvalidArgument, match="depth is required"):
-        _kernel_def(k).parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(k, ir.SectionKind.Vector)
 
 
 @pytest.mark.parametrize("mutex_ids", ["auto", [0], (0,), [[0, 1]]])
@@ -253,7 +245,7 @@ def test_mutex_ids_require_auto_mutex_enabled(mutex_ids):
         pl.make_tile_group(type=tt, addrs=0, mutex_ids=mutex_ids, depth=1)
 
     with pytest.raises(InvalidOperation, match="Configuring mutex_ids requires .*auto_mutex=True"):
-        _kernel_def(k).parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(k, ir.SectionKind.Vector)
 
 
 def test_unknown_string_mutex_ids_is_rejected():
@@ -263,7 +255,7 @@ def test_unknown_string_mutex_ids_is_rejected():
         pl.make_tile_group(type=tt, addrs=0, mutex_ids="automatic", depth=1)
 
     with pytest.raises(InvalidArgument, match='only supports "auto"'):
-        _kernel_def(k).parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(k, ir.SectionKind.Vector)
 
 
 def test_auto_cannot_be_mixed_with_manual_ids():
@@ -273,7 +265,7 @@ def test_auto_cannot_be_mixed_with_manual_ids():
         pl.make_tile_group(type=tt, addrs=0, mutex_ids=["auto", 3])
 
     with pytest.raises(InvalidType, match="Cannot convert .*str.* to IR expression"):
-        _kernel_def(k).parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(k, ir.SectionKind.Vector)
 
 
 @pytest.mark.parametrize("mutex_ids", [[], ()])
@@ -410,7 +402,7 @@ def test_auto_if_merge_pads_standalone_tile_before_insert_sync():
 
 
 def _verify_resolved_ssa(kernel, expected_if_count):
-    program = _kernel_def(kernel).parse_target_program(ir.SectionKind.Vector)[0]
+    program = parse_target_program(kernel, ir.SectionKind.Vector).program
     statements = list(_walk_statements(program[kernel.__name__].body))
     branches = [stmt for stmt in statements if isinstance(stmt, ir.IfStmt)]
     assert len(branches) == expected_if_count
@@ -563,7 +555,7 @@ def test_auto_phi_count_conflict_is_reported_by_allocator():
         pl.load(selected, source, [0, 0])
 
     with pytest.raises(InvalidArgument, match="TileGroup or SSA merge") as exc_info:
-        _kernel_def(k).parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(k, ir.SectionKind.Vector)
     assert "requires at least 3 IDs but allows at most 2" in str(exc_info.value)
 
 
@@ -582,7 +574,7 @@ def test_manual_count_mismatch_is_not_relaxed_by_unrelated_auto(second_ids):
         pl.load(selected, source, [0, 0])
 
     with pytest.raises(NameNotFound, match="potentially undefined variable"):
-        _kernel_def(k).parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(k, ir.SectionKind.Vector)
 
 
 def _ssa_type_parser(debug_info=None):
@@ -698,9 +690,8 @@ def test_merged_parse_keyed_on_cube_keeps_vector_group_auto_ids():
             pl.load(tile, x, [0, 0])
             pl.store(x, tile, [0, 0])
 
-    program, matched = _kernel_def(k).parse_target_program(
-        ir.SectionKind.Cube, include_all_sections=True
-    )
+    parsed = parse_target_program(k, ir.SectionKind.Cube, include_all_sections=True)
+    program, matched = parsed.program, parsed.matched
     assert matched
     assert "block.make_mutex_tile" in str(program)
     synced = str(ir.Pass.insert_sync()(program))
@@ -722,7 +713,8 @@ def test_unified_sections_advance_independent_group_cursors():
             second = view.next()
             pl.store(x, second, [0, 0])
 
-    program, matched = _kernel_def(kernel).parse_target_program(ir.SectionKind.Cube, include_all_sections=True)
+    parsed = parse_target_program(kernel, ir.SectionKind.Cube, include_all_sections=True)
+    program, matched = parsed.program, parsed.matched
     assert matched
     text = str(program)
     advances = re.findall(r"struct.set\(%_tg_group_cursor_(cube|vector)_", text)
@@ -738,4 +730,4 @@ def test_unified_core_checks_vector_group_mutex_bounds(ids):
             pl.make_tile_group(type=tt, addrs=0, mutex_ids=ids)
 
     with pytest.raises(ValueError, match=r"mutex_ids.*must be at (least 0|most 31)"):
-        _kernel_def(kernel).parse_target_program(ir.SectionKind.Cube, include_all_sections=True)
+        parse_target_program(kernel, ir.SectionKind.Cube, include_all_sections=True)

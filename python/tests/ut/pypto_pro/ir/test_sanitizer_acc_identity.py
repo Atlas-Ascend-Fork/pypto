@@ -5,6 +5,7 @@
 from pypto_pro import ir
 from pypto_pro.ir.op.tile_ops import make_mutex_tile_expr
 import pypto_pro.language as pl
+from pypto_pro.runtime.kernel import parse_target_program
 import pytest
 
 
@@ -96,7 +97,7 @@ def test_dsl_acc_identity_tracks_validshape_updates_and_selected_tile(use_group)
             pl.set_validshape(acc, [rows, cols])
             pl.matmul_acc(dst, acc, lhs, rhs)
 
-    program = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Cube)[0]
+    program = parse_target_program(kernel, ir.SectionKind.Cube).program
     instrumented = ir.Pass.sanitizer()(program)
     function = next(f for f in instrumented.functions.values() if f.func_type == ir.FunctionType.Opaque)
     calls = list(_calls(function.body))

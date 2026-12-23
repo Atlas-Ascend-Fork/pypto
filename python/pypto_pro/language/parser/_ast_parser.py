@@ -217,9 +217,8 @@ class ASTParser(
                 This is intentionally separate from void_return_only: @pl.jit
                 are void-only but allow early/multiple returns, while @pl.vector_function
                 and @pl.pipeline.stage are void-only and still require a single tail return.
-            kernel_entry: True only on the two kernel-entry parse paths (KernelDef and the
-                pipeline probe), enabling GM struct parameter annotations. Nested VF/helper
-                parsers leave it off.
+            kernel_entry: True only in parse_target_program and the pipeline probe, enabling
+                GM struct parameter annotations. Nested VF/helper parsers leave it off.
             target: Required Cube/Vector/Aicpu target for target-specific parsing.
             include_all_sections: Keep Cube and Vector sections in source order on unified cores.
         """

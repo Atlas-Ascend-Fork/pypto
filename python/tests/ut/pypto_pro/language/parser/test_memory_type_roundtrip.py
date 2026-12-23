@@ -12,6 +12,7 @@
 
 from pypto_pro import ir
 import pypto_pro.language as pl
+from pypto_pro.runtime.kernel import parse_target_program
 
 
 def test_backwards_compat_three_args_layout():
@@ -21,7 +22,7 @@ def test_backwards_compat_three_args_layout():
     def test_fn(x: pl.Tensor[[64], pl.DT_FP32]):
         y: pl.Tensor[[64], pl.DT_FP32, pl.NZ] = pl.make_tensor(x, [64], [1])  # noqa: F841
 
-    test_fn_program, _ = test_fn.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    test_fn_program = parse_target_program(test_fn, ir.SectionKind.Vector).program
     test_fn = test_fn_program.get_function(test_fn.__name__)
 
     assert isinstance(test_fn, ir.Function)

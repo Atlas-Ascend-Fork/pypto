@@ -13,6 +13,7 @@
 from pypto_pro import ir
 from pypto_pro._errors import NotSupported
 import pypto_pro.language as pl
+from pypto_pro.runtime.kernel import parse_target_program
 import pytest
 
 STORAGE_DTYPES = (
@@ -33,7 +34,7 @@ def test_astype_rejects_storage_only_destination(dtype, literal):
             _test_result = pl.astype(value, dtype)
 
     with pytest.raises(NotSupported, match=r"pl\.astype\(\).*destination dtype.*storage-only"):
-        kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(kernel, ir.SectionKind.Vector)
 
 
 @pytest.mark.parametrize("dtype", STORAGE_DTYPES, ids=str)
@@ -48,7 +49,7 @@ def test_astype_rejects_storage_only_source(dtype, identity):
         out[0] = pl.astype(value, destination)
 
     with pytest.raises(NotSupported, match=r"pl\.astype\(\).*source dtype.*storage-only"):
-        kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(kernel, ir.SectionKind.Vector)
 
 
 @pytest.mark.parametrize(
@@ -62,7 +63,7 @@ def test_astype_preserves_supported_destination_dtype(dtype):
     def kernel(value: pl.DT_FP32):
         _test_result = pl.astype(value, dtype)
 
-    program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(kernel, ir.SectionKind.Vector).program
     assignments = [
         stmt
         for stmt in program.get_function("kernel").body.stmts
@@ -79,4 +80,4 @@ def test_const_rejects_storage_only_dtype(dtype):
         _result = pl.const(1, dtype)
 
     with pytest.raises(NotSupported, match=r"pl\.const\(\).*storage-only"):
-        kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(kernel, ir.SectionKind.Vector)

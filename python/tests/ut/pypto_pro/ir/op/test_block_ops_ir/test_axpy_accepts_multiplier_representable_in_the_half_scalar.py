@@ -20,6 +20,7 @@ import re
 
 from pypto_pro import ir
 import pypto_pro.language as pl
+from pypto_pro.runtime.kernel import parse_target_program
 
 
 def test_axpy_accepts_multiplier_representable_in_the_half_scalar():
@@ -33,7 +34,7 @@ def test_axpy_accepts_multiplier_representable_in_the_half_scalar():
         pl.axpy(out_tile, src_tile, 1000.0)
         _test_result = pl.store(output, out_tile, [0, 0])
 
-    program, _ = main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(main, ir.SectionKind.Vector).program
     func = program.get_function(main.__name__)
 
     printed = re.sub(r"memref_id=\d+", "memref_id=<id>", str(func))

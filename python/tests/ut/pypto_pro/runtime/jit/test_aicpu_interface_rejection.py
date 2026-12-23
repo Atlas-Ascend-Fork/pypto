@@ -22,6 +22,7 @@ import re
 
 from pypto_pro._errors import InvalidOperation
 import pypto_pro.language as pl
+from pypto_pro.runtime.kernel import parse_target_program
 import pytest
 
 from pypto.pypto_impl import ir
@@ -33,7 +34,7 @@ def _parse(kernel):
     """Parse one aicpu kernel for the Aicpu target and validate its ops."""
     from pypto_pro.runtime.kernel import validate_target_ops_or_raise
 
-    program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Aicpu)
+    program = parse_target_program(kernel, ir.SectionKind.Aicpu).program
     validate_target_ops_or_raise(ir.SectionKind.Aicpu, program)
     return program
 
@@ -50,7 +51,7 @@ def test_with_system_nop_context_is_rejected():
             pl.setval(x, 0, 1)
 
     with pytest.raises(InvalidOperation, match="Section 'pl.system' cannot be used inside an aicpu kernel"):
-        kernel.to_kernel_def().parse_target_program(ir.SectionKind.Aicpu)
+        parse_target_program(kernel, ir.SectionKind.Aicpu)
 
 
 # ---------------------------------------------------------------------------

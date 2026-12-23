@@ -12,6 +12,7 @@ from pathlib import Path
 
 from pypto_pro import ir
 import pypto_pro.language as pl
+from pypto_pro.runtime.kernel import parse_target_program
 from test_common import assert_ir_matches_dump
 
 
@@ -40,6 +41,7 @@ def test_grid_group():
         grid.sync()
         out[11] = grid_size()
 
-    program, matched = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    parsed = parse_target_program(kernel, ir.SectionKind.Vector)
+    program, matched = parsed.program, parsed.matched
     assert not matched
     assert_ir_matches_dump(program, Path(__file__).with_suffix(".pypto"))

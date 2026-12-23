@@ -18,6 +18,7 @@ from pypto_pro import ir
 from pypto_pro._errors import InvalidVal, NameNotFound, NotSupported
 import pypto_pro.language as pl
 from pypto_pro.language import Vf as vf  # noqa: N813
+from pypto_pro.runtime.kernel import parse_target_program
 import pytest
 
 
@@ -50,9 +51,9 @@ def test_loop_without_iter_args():
                 result = temp
         _test_result = result
 
-    loop_without_iter_args_program, _ = loop_without_iter_args.to_kernel_def().parse_target_program(
-        ir.SectionKind.Vector
-    )
+    loop_without_iter_args_program = parse_target_program(
+        loop_without_iter_args, ir.SectionKind.Vector
+    ).program
     loop_without_iter_args = loop_without_iter_args_program.get_function(loop_without_iter_args.__name__)
 
     assert isinstance(loop_without_iter_args, ir.Function)
@@ -67,7 +68,7 @@ def test_target_section_jump_is_dispatched_by_enclosing_loop_body():
             unreachable = value + 1  # noqa: F841
         _test_result = value
 
-    program, _ = func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(func, ir.SectionKind.Vector).program
     func_ir = program.get_function(func.__name__)
     for_stmt = next(stmt for stmt in func_ir.body.stmts if isinstance(stmt, ir.ForStmt))
 
@@ -88,7 +89,7 @@ def test_loop_carried_constant_is_not_folded_in_body():
             observed = x  # noqa: F841
             x += 1
 
-    func_program, _ = func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    func_program = parse_target_program(func, ir.SectionKind.Vector).program
     func = func_program.get_function(func.__name__)
 
     for_stmt = _find_for_stmt(func)
@@ -109,7 +110,7 @@ def test_for_target_is_rebound_each_iteration_and_merged_after_loop():
             i = i + 10
         _test_result = i + 1
 
-    program, _ = func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(func, ir.SectionKind.Vector).program
     func_ir = program.get_function(func.__name__)
     for_stmt = _find_for_stmt(func_ir)
 
@@ -156,7 +157,7 @@ def test_for_target_without_preexisting_binding_is_not_carried():
         for i in pl.range(n):
             _test_result = i + 1  # noqa: F841
 
-    program, _ = func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(func, ir.SectionKind.Vector).program
     for_stmt = _find_for_stmt(program.get_function(func.__name__))
 
     assert not for_stmt.iter_args
@@ -175,7 +176,7 @@ def test_nested_for_target_is_carried_by_enclosing_loop():
                 pass
         _test_result = i + 1
 
-    program, _ = func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(func, ir.SectionKind.Vector).program
     outer = _find_for_stmt(program.get_function(func.__name__))
     inner = next(stmt for stmt in outer.body.stmts if isinstance(stmt, ir.ForStmt))
     assert len(outer.iter_args) == len(inner.iter_args) == 1
@@ -192,7 +193,7 @@ def test_static_if_only_emits_selected_branch():
             selected = (1, 2)[3]  # noqa: F841
         observed = selected + 1  # noqa: F841
 
-    func_program, _ = func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    func_program = parse_target_program(func, ir.SectionKind.Vector).program
     func = func_program.get_function(func.__name__)
 
     assert all(not isinstance(stmt, ir.IfStmt) for stmt in func.body.stmts)
@@ -206,7 +207,7 @@ def test_dynamic_if_type_mismatch_is_deferred_until_use():
         else:
             value = pl.const(2.0, pl.DT_FP32)  # noqa: F841
 
-    unused_program, _ = unused_mismatch.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    unused_program = parse_target_program(unused_mismatch, ir.SectionKind.Vector).program
     unused_mismatch = unused_program.get_function(unused_mismatch.__name__)
     if_stmt = next(stmt for stmt in unused_mismatch.body.stmts if isinstance(stmt, ir.IfStmt))
     assert isinstance(if_stmt.return_vars[0].type, ir.NoneType)
@@ -222,7 +223,7 @@ def test_dynamic_if_type_mismatch_is_deferred_until_use():
             result = value + 1
             _test_result = result
 
-        used_mismatch.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(used_mismatch, ir.SectionKind.Vector)
 
 
 def test_if_accepts_narrower_branch_value():
@@ -234,7 +235,7 @@ def test_if_accepts_narrower_branch_value():
             value = pl.const(2, pl.DT_INT16)
         _test_result = value
 
-    program, _ = func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(func, ir.SectionKind.Vector).program
     if_stmt = next(
         stmt
         for stmt in program.get_function(func.__name__).body.stmts
@@ -262,7 +263,7 @@ def test_if_merges_outer_and_branch_value_types(outer_dtype, branch_dtype):
             value = pl.const(1, branch_dtype)
         _test_result = value
 
-    program, _ = func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(func, ir.SectionKind.Vector).program
     if_stmt = next(
         stmt
         for stmt in program.get_function(func.__name__).body.stmts
@@ -295,7 +296,7 @@ def test_if_merges_to_common_int_type(then_dtype, else_dtype, merged_dtype):
             value = pl.const(2, else_dtype)
         _test_result = value
 
-    program, _ = func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(func, ir.SectionKind.Vector).program
     if_stmt = next(
         stmt
         for stmt in program.get_function(func.__name__).body.stmts
@@ -319,7 +320,7 @@ def test_dynamic_if_parser_only_merge_is_deferred_until_use():
         else:
             tile_type = pl.TileType(shape=[32], dtype=pl.DT_FP32, target_memory=pl.MemorySpace.Vec)  # noqa: F841
 
-    unused_program, _ = unused_parser_value.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    unused_program = parse_target_program(unused_parser_value, ir.SectionKind.Vector).program
     unused_func = unused_program.get_function(unused_parser_value.__name__)
     if_stmt = next(stmt for stmt in unused_func.body.stmts if isinstance(stmt, ir.IfStmt))
     assert isinstance(if_stmt.return_vars[0].type, ir.NoneType)
@@ -334,7 +335,7 @@ def test_dynamic_if_parser_only_merge_is_deferred_until_use():
                 tile_type = pl.TileType(shape=[32], dtype=pl.DT_FP32, target_memory=pl.MemorySpace.Vec)
             _test_result = tile_type
 
-        used_parser_value.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(used_parser_value, ir.SectionKind.Vector)
 
 
 def test_dynamic_if_missing_binding_uses_none_type_input():
@@ -343,7 +344,7 @@ def test_dynamic_if_missing_binding_uses_none_type_input():
         if flag:
             value = 1  # noqa: F841
 
-    program, _ = func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(func, ir.SectionKind.Vector).program
     func_ir = program.get_function(func.__name__)
     if_stmt = next(stmt for stmt in func_ir.body.stmts if isinstance(stmt, ir.IfStmt))
     else_yield = if_stmt.else_body.stmts[-1]
@@ -361,7 +362,7 @@ def test_none_type_binding_is_rejected_when_used():
             value = None
             observed = value  # noqa: F841
 
-        func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(func, ir.SectionKind.Vector)
 
 
 def test_dynamic_if_nested_tile_group_merge_is_deferred_until_use():
@@ -377,7 +378,7 @@ def test_dynamic_if_nested_tile_group_merge_is_deferred_until_use():
         else:
             selected = container  # noqa: F841
 
-    program, _ = unused_tile_group.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(unused_tile_group, ir.SectionKind.Vector).program
     func_ir = program.get_function(unused_tile_group.__name__)
     if_stmt = next(stmt for stmt in func_ir.body.stmts if isinstance(stmt, ir.IfStmt))
     assert isinstance(if_stmt.return_vars[0].type, ir.NoneType)
@@ -397,7 +398,7 @@ def test_dynamic_if_nested_tile_group_merge_is_deferred_until_use():
                 selected = container
             observed = selected  # noqa: F841
 
-        used_tile_group.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(used_tile_group, ir.SectionKind.Vector)
 
 
 def test_dynamic_loop_parser_only_merge_is_deferred_until_use():
@@ -407,7 +408,7 @@ def test_dynamic_loop_parser_only_merge_is_deferred_until_use():
         for _ in pl.range(1):
             tile_type = pl.TileType(shape=[32], dtype=pl.DT_FP32, target_memory=pl.MemorySpace.Vec)  # noqa: F841
 
-    unused_program, _ = unused_parser_value.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    unused_program = parse_target_program(unused_parser_value, ir.SectionKind.Vector).program
     unused_func = unused_program.get_function(unused_parser_value.__name__)
     for_stmt = next(stmt for stmt in unused_func.body.stmts if isinstance(stmt, ir.ForStmt))
     assert isinstance(for_stmt.return_vars[0].type, ir.NoneType)
@@ -421,7 +422,7 @@ def test_dynamic_loop_parser_only_merge_is_deferred_until_use():
                 tile_type = pl.TileType(shape=[32], dtype=pl.DT_FP32, target_memory=pl.MemorySpace.Vec)
             _test_result = tile_type
 
-        used_parser_value.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(used_parser_value, ir.SectionKind.Vector)
 
 
 def test_astype_reconciles_dynamic_if_scalar_types():
@@ -434,7 +435,7 @@ def test_astype_reconciles_dynamic_if_scalar_types():
         result = value + 1
         _test_result = result
 
-    reconciled_program, _ = reconciled.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    reconciled_program = parse_target_program(reconciled, ir.SectionKind.Vector).program
     reconciled = reconciled_program.get_function(reconciled.__name__)
     if_stmt = next(stmt for stmt in reconciled.body.stmts if isinstance(stmt, ir.IfStmt))
     merged_type = if_stmt.return_vars[0].type
@@ -453,7 +454,7 @@ def test_ssa_names_avoid_user_suffix_collisions():
         x_1 = 2  # noqa: F841
         x = 3  # noqa: F841
 
-    func_program, _ = func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    func_program = parse_target_program(func, ir.SectionKind.Vector).program
     func = func_program.get_function(func.__name__)
     names = [
         stmt.targets[0].name
@@ -472,7 +473,7 @@ def test_loop_carries_preexisting_break_value():
             break
         _test_result = value
 
-    func_program, _ = func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    func_program = parse_target_program(func, ir.SectionKind.Vector).program
     func = func_program.get_function(func.__name__)
     for_stmt = _find_for_stmt(func)
     assert len(for_stmt.iter_args) == 1
@@ -489,7 +490,7 @@ def test_loop_does_not_carry_body_local_binding():
         for _ in pl.range(n):
             local = pl.const(1, pl.DT_INT32)  # noqa: F841
 
-    func_program, _ = func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    func_program = parse_target_program(func, ir.SectionKind.Vector).program
     func = func_program.get_function(func.__name__)
     for_stmt = _find_for_stmt(func)
     assert not for_stmt.iter_args
@@ -509,7 +510,7 @@ def test_if_continue_branch_does_not_yield_and_loop_fallthrough_continues():
             value = value + 1
         _test_result = value
 
-    func_program, _ = func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    func_program = parse_target_program(func, ir.SectionKind.Vector).program
     func = func_program.get_function(func.__name__)
     for_stmt = _find_for_stmt(func)
     guard = next(stmt for stmt in for_stmt.body.stmts if isinstance(stmt, ir.IfStmt))
@@ -533,7 +534,7 @@ def test_if_else_break_uses_only_then_yield_for_if_phi():
             value = value + 1
         _test_result = value
 
-    program, _ = func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(func, ir.SectionKind.Vector).program
     for_stmt = _find_for_stmt(program.get_function(func.__name__))
     branch = next(stmt for stmt in for_stmt.body.stmts if isinstance(stmt, ir.IfStmt))
 
@@ -557,7 +558,7 @@ def test_if_both_branches_jump_stops_enclosing_statement_list():
             invalid = (1, 2)[3]  # noqa: F841
         _test_result = value
 
-    program, _ = func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(func, ir.SectionKind.Vector).program
     for_stmt = _find_for_stmt(program.get_function(func.__name__))
 
     branch_index = next(i for i, stmt in enumerate(for_stmt.body.stmts) if isinstance(stmt, ir.IfStmt))
@@ -583,7 +584,7 @@ def test_break_type_conflict_fails_eagerly():
                     break
                 value = pl.const(2, pl.DT_INT32)  # noqa: F841
 
-        func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(func, ir.SectionKind.Vector)
 
 
 def test_continue_type_conflict_fails_eagerly():
@@ -595,7 +596,7 @@ def test_continue_type_conflict_fails_eagerly():
             for _ in pl.range(n):
                 value = pl.const(1, pl.DT_INT64)  # noqa: F841
 
-        func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(func, ir.SectionKind.Vector)
 
 
 def test_while_body_and_result_types_are_independent():
@@ -610,7 +611,7 @@ def test_while_body_and_result_types_are_independent():
             continue
         _test_result = value
 
-    program, _ = func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(func, ir.SectionKind.Vector).program
     while_stmt = next(
         stmt
         for stmt in program.get_function(func.__name__).body.stmts
@@ -633,7 +634,7 @@ def test_while_narrow_break_result_stays_narrow():
             continue
         _test_result = value
 
-    program, _ = func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(func, ir.SectionKind.Vector).program
     while_stmt = next(
         stmt
         for stmt in program.get_function(func.__name__).body.stmts
@@ -658,7 +659,7 @@ def test_while_body_type_conflict_fails_eagerly_after_valid_iter_use():
                 value = next_value
                 continue
 
-        func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(func, ir.SectionKind.Vector)
 
 
 def test_while_result_type_conflict_is_deferred_when_result_is_unused():
@@ -673,7 +674,7 @@ def test_while_result_type_conflict_is_deferred_when_result_is_unused():
             break
         _test_result = flag
 
-    program, _ = func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(func, ir.SectionKind.Vector).program
     while_stmt = next(
         stmt
         for stmt in program.get_function(func.__name__).body.stmts
@@ -693,7 +694,7 @@ def test_statement_list_stops_after_direct_break():
             value = (1, 2)[3]
         _test_result = value
 
-    func_program, _ = func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    func_program = parse_target_program(func, ir.SectionKind.Vector).program
     func = func_program.get_function(func.__name__)
     for_stmt = _find_for_stmt(func)
 
@@ -714,7 +715,7 @@ def test_phi_state_propagates_equal_branch_constant():
         else:
             selected = (1, 2)[3]  # noqa: F841
 
-    func_program, _ = func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    func_program = parse_target_program(func, ir.SectionKind.Vector).program
     func = func_program.get_function(func.__name__)
     if_stmts = [stmt for stmt in func.body.stmts if isinstance(stmt, ir.IfStmt)]
 
@@ -731,7 +732,7 @@ def test_tuple_is_one_if_merge_value_and_one_constant():
         first = pair[0]
         _test_result = first
 
-    program, _ = func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(func, ir.SectionKind.Vector).program
     func_ir = program.get_function(func.__name__)
     if_stmt = next(stmt for stmt in func_ir.body.stmts if isinstance(stmt, ir.IfStmt))
     then_yield = if_stmt.then_body.stmts[-1]
@@ -764,7 +765,7 @@ def test_if_merges_named_tuples_with_the_same_fields():
         observed = record.item
         _test_result = observed
 
-    program, _ = func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(func, ir.SectionKind.Vector).program
     func_ir = program.get_function(func.__name__)
     if_stmt = next(stmt for stmt in func_ir.body.stmts if isinstance(stmt, ir.IfStmt))
 
@@ -789,7 +790,7 @@ def test_if_rejects_plain_and_named_tuple_with_equal_element_types():
             observed = record[0]
             _test_result = observed
 
-        func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(func, ir.SectionKind.Vector)
 
 
 def test_if_rejects_named_tuples_with_different_fields():
@@ -804,7 +805,7 @@ def test_if_rejects_named_tuples_with_different_fields():
             observed = record.left
             _test_result = observed
 
-        func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(func, ir.SectionKind.Vector)
 
 
 def test_if_merges_fresh_struct_references():
@@ -823,7 +824,7 @@ def test_if_merges_fresh_struct_references():
         observed = record.item
         _test_result = observed
 
-    program, _ = func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(func, ir.SectionKind.Vector).program
     func_ir = program.get_function(func.__name__)
     stmts = func_ir.body.stmts
     allocs = [
@@ -849,7 +850,7 @@ def test_if_rejects_structs_with_different_names():
             observed = record.item
             _test_result = observed
 
-        func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(func, ir.SectionKind.Vector)
 
 
 def test_if_rejects_nested_tuple_with_different_inner_tuple_kinds():
@@ -864,7 +865,7 @@ def test_if_rejects_nested_tuple_with_different_inner_tuple_kinds():
             observed = record[0]
             _test_result = observed
 
-        func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(func, ir.SectionKind.Vector)
 
 
 def test_for_rejects_tuple_kind_change_in_loop_carry():
@@ -877,7 +878,7 @@ def test_for_rejects_tuple_kind_change_in_loop_carry():
                 record = (value,)
             _test_result = record
 
-        func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(func, ir.SectionKind.Vector)
 
 
 def test_while_rejects_tuple_kind_change_in_loop_carry():
@@ -891,7 +892,7 @@ def test_while_rejects_tuple_kind_change_in_loop_carry():
                 continue
             _test_result = record
 
-        func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(func, ir.SectionKind.Vector)
 
 
 def test_const_env_uses_latest_physical_ssa_binding():
@@ -904,7 +905,7 @@ def test_const_env_uses_latest_physical_ssa_binding():
         else:
             selected = 3  # noqa: F841
 
-    program, _ = func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(func, ir.SectionKind.Vector).program
     func_ir = program.get_function(func.__name__)
 
     assert any(isinstance(stmt, ir.IfStmt) for stmt in func_ir.body.stmts)
@@ -921,7 +922,7 @@ def test_for_result_preserves_equal_constant_across_zero_and_continue_paths():
         else:
             selected = (1, 2)[3]  # noqa: F841
 
-    program, _ = func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(func, ir.SectionKind.Vector).program
     func_ir = program.get_function(func.__name__)
     for_stmt = next(stmt for stmt in func_ir.body.stmts if isinstance(stmt, ir.ForStmt))
 
@@ -936,7 +937,7 @@ def test_dynamic_ifexp_returns_constant_when_phi_is_constant():
         selected = 1 if flag else 1
         _test_result = selected
 
-    program, _ = func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(func, ir.SectionKind.Vector).program
     func_ir = program.get_function(func.__name__)
     if_stmt = next(stmt for stmt in func_ir.body.stmts if isinstance(stmt, ir.IfStmt))
     selected = next(
@@ -959,7 +960,7 @@ def test_function_scope_gets_implicit_return_jump():
     def func(_jit_entry: pl.DT_INT64):
         value = 1  # noqa: F841
 
-    func_program, _ = func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    func_program = parse_target_program(func, ir.SectionKind.Vector).program
     func = func_program.get_function(func.__name__)
 
     assert isinstance(func.body.stmts[-1], ir.ReturnStmt)
@@ -1031,7 +1032,7 @@ def test_scalar_param_as_stop():
             pl.system.bar_all()
         _test_result = y
 
-    scalar_stop_program, _ = scalar_stop.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    scalar_stop_program = parse_target_program(scalar_stop, ir.SectionKind.Vector).program
     scalar_stop = scalar_stop_program.get_function(scalar_stop.__name__)
 
     assert isinstance(scalar_stop, ir.Function)
@@ -1054,7 +1055,7 @@ def test_scalar_param_as_start_stop():
             pl.system.bar_all()
         _test_result = y
 
-    scalar_start_stop_program, _ = scalar_start_stop.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    scalar_start_stop_program = parse_target_program(scalar_start_stop, ir.SectionKind.Vector).program
     scalar_start_stop = scalar_start_stop_program.get_function(scalar_start_stop.__name__)
 
     assert isinstance(scalar_start_stop, ir.Function)
@@ -1070,7 +1071,7 @@ def test_scalar_param_as_for_step_is_accepted():
         for _ in pl.range(0, n, step):
             pass
 
-    program, _ = scalar_full_range.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(scalar_full_range, ir.SectionKind.Vector).program
     for_stmt = _find_for_stmt(program.get_function(scalar_full_range.__name__))
     assert isinstance(for_stmt.step, ir.Var)
     assert for_stmt.step.name == "step_0"
@@ -1083,7 +1084,7 @@ def test_positive_folded_for_step_is_accepted():
         for _ in pl.range(0, n, step):
             pass
 
-    program, _ = folded_step.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(folded_step, ir.SectionKind.Vector).program
     for_stmt = _find_for_stmt(program.get_function(folded_step.__name__))
     assert isinstance(for_stmt.step, ir.ConstInt)
     assert for_stmt.step.value == 2
@@ -1099,7 +1100,7 @@ def test_scalar_expression_as_stop():
             pl.system.bar_all()
         _test_result = y
 
-    scalar_expr_stop_program, _ = scalar_expr_stop.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    scalar_expr_stop_program = parse_target_program(scalar_expr_stop, ir.SectionKind.Vector).program
     scalar_expr_stop = scalar_expr_stop_program.get_function(scalar_expr_stop.__name__)
 
     assert isinstance(scalar_expr_stop, ir.Function)
@@ -1118,7 +1119,7 @@ def test_scalar_complex_expression_as_stop():
             pl.system.bar_all()
         _test_result = y
 
-    scalar_complex_expr_program, _ = scalar_complex_expr.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    scalar_complex_expr_program = parse_target_program(scalar_complex_expr, ir.SectionKind.Vector).program
     scalar_complex_expr = scalar_complex_expr_program.get_function(scalar_complex_expr.__name__)
 
     assert isinstance(scalar_complex_expr, ir.Function)
@@ -1137,7 +1138,7 @@ def test_scalar_floordiv_expression_as_stop():
             pl.system.bar_all()
         _test_result = y
 
-    scalar_floordiv_expr_program, _ = scalar_floordiv_expr.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    scalar_floordiv_expr_program = parse_target_program(scalar_floordiv_expr, ir.SectionKind.Vector).program
     scalar_floordiv_expr = scalar_floordiv_expr_program.get_function(scalar_floordiv_expr.__name__)
 
     assert isinstance(scalar_floordiv_expr, ir.Function)
@@ -1154,7 +1155,7 @@ def test_natural_while_loop():
             x = x + 1
         _test_result = x
 
-    natural_while_program, _ = natural_while.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    natural_while_program = parse_target_program(natural_while, ir.SectionKind.Vector).program
     natural_while = natural_while_program.get_function(natural_while.__name__)
 
     assert isinstance(natural_while, ir.Function)
@@ -1182,7 +1183,7 @@ def test_while_true_with_only_top_level_break_is_flattened():
             break
         _test_result = result
 
-    program, _ = flatten_once.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(flatten_once, ir.SectionKind.Vector).program
     func = program.get_function(flatten_once.__name__)
 
     assert not any(isinstance(stmt, ir.WhileStmt) for stmt in func.body.stmts)
@@ -1203,7 +1204,7 @@ def test_while_true_with_nested_break_is_not_flattened():
             break
         _test_result = result
 
-    program, _ = keep_loop.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(keep_loop, ir.SectionKind.Vector).program
     func = program.get_function(keep_loop.__name__)
 
     assert isinstance(_find_while_stmt(func), ir.WhileStmt)
@@ -1222,7 +1223,7 @@ def test_while_flatten_ignores_jumps_owned_by_nested_loop():
             break
         _test_result = result
 
-    program, _ = flatten_outer.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(flatten_outer, ir.SectionKind.Vector).program
     func = program.get_function(flatten_outer.__name__)
 
     assert not any(isinstance(stmt, ir.WhileStmt) for stmt in func.body.stmts)
@@ -1237,7 +1238,7 @@ def test_while_true_with_nested_continue_is_not_flattened():
                 continue
             break
 
-    program, _ = keep_loop.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(keep_loop, ir.SectionKind.Vector).program
     func = program.get_function(keep_loop.__name__)
 
     assert isinstance(_find_while_stmt(func), ir.WhileStmt)
@@ -1249,7 +1250,7 @@ def test_while_without_exit_candidate_has_empty_result():
         while True:
             value = value + 1
 
-    program, _ = loop_forever.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(loop_forever, ir.SectionKind.Vector).program
     func = program.get_function(loop_forever.__name__)
     while_stmt = _find_while_stmt(func)
 
@@ -1266,7 +1267,7 @@ def test_for_else_is_rejected_before_loop_parsing():
             pass
 
     with pytest.raises(NotSupported, match="'for-else' is not supported"):
-        invalid_for_else.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(invalid_for_else, ir.SectionKind.Vector)
 
 
 def test_while_else_is_rejected_before_loop_parsing():
@@ -1278,7 +1279,7 @@ def test_while_else_is_rejected_before_loop_parsing():
             pass
 
     with pytest.raises(NotSupported, match="'while-else' is not supported"):
-        invalid_while_else.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(invalid_while_else, ir.SectionKind.Vector)
 
 
 def test_natural_while_loop_with_initialization():
@@ -1293,7 +1294,7 @@ def test_natural_while_loop_with_initialization():
             counter = counter + 1
         _test_result = sum_val
 
-    natural_while_init_program, _ = natural_while_init.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    natural_while_init_program = parse_target_program(natural_while_init, ir.SectionKind.Vector).program
     natural_while_init = natural_while_init_program.get_function(natural_while_init.__name__)
 
     assert isinstance(natural_while_init, ir.Function)
@@ -1321,7 +1322,7 @@ def test_while_loop_with_tensors():
             pl.add(acc, acc, acc)
         _test_result = acc
 
-    while_tensors_program, _ = while_tensors.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    while_tensors_program = parse_target_program(while_tensors, ir.SectionKind.Vector).program
     while_tensors = while_tensors_program.get_function(while_tensors.__name__)
 
     assert isinstance(while_tensors, ir.Function)
@@ -1349,7 +1350,7 @@ def test_nested_while_loops():
             x = x + 1
         _test_result = x
 
-    nested_while_program, _ = nested_while.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    nested_while_program = parse_target_program(nested_while, ir.SectionKind.Vector).program
     nested_while = nested_while_program.get_function(nested_while.__name__)
 
     assert isinstance(nested_while, ir.Function)
@@ -1385,9 +1386,9 @@ def test_while_tensor_getval_condition_is_recomputed_in_body():
                 break
         _test_result = i
 
-    while_tensor_condition_program, _ = while_tensor_condition.to_kernel_def().parse_target_program(
-        ir.SectionKind.Vector
-    )
+    while_tensor_condition_program = parse_target_program(
+        while_tensor_condition, ir.SectionKind.Vector
+    ).program
     while_tensor_condition = while_tensor_condition_program.get_function(while_tensor_condition.__name__)
 
     while_stmt = _find_while_stmt(while_tensor_condition)
@@ -1404,7 +1405,7 @@ def test_while_not_condition_uses_expression_parser():
             i = i + 1
         _test_result = i
 
-    while_not_condition_program, _ = while_not_condition.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    while_not_condition_program = parse_target_program(while_not_condition, ir.SectionKind.Vector).program
     while_not_condition = while_not_condition_program.get_function(while_not_condition.__name__)
 
     while_stmt = _find_while_stmt(while_not_condition)
@@ -1425,7 +1426,7 @@ def test_while_with_multiple_updates():
 
         _test_result = y
 
-    while_multi_update_program, _ = while_multi_update.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    while_multi_update_program = parse_target_program(while_multi_update, ir.SectionKind.Vector).program
     while_multi_update = while_multi_update_program.get_function(while_multi_update.__name__)
 
     assert isinstance(while_multi_update, ir.Function)
@@ -1456,7 +1457,7 @@ def test_in_operator_with_kernel_local_list():
                 total = total + 1
         _test_result = total
 
-    func_program, _ = func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    func_program = parse_target_program(func, ir.SectionKind.Vector).program
     func = func_program.get_function(func.__name__)
 
     assert isinstance(func, ir.Function)
@@ -1474,7 +1475,7 @@ def test_in_operator_kernel_local_list_shadows_closure():
                 total = total + 1
         _test_result = total
 
-    func_program, _ = func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    func_program = parse_target_program(func, ir.SectionKind.Vector).program
     func = func_program.get_function(func.__name__)
 
     text = str(func)
@@ -1491,7 +1492,7 @@ def test_in_operator_with_closure_list_still_works():
                 total = total + 1
         _test_result = total
 
-    func_program, _ = func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    func_program = parse_target_program(func, ir.SectionKind.Vector).program
     func = func_program.get_function(func.__name__)
 
     assert isinstance(func, ir.Function)
@@ -1517,7 +1518,7 @@ def _tile_group_addr_ir(dtype, helper) -> str:
         g = pl.make_tile_group(type=tt, addrs=helper(dt), mutex_ids=[0, 1])
         pl.load(g.next(), a, [0, 0])
 
-    return str(k.to_kernel_def().parse_target_program(ir.SectionKind.Vector)[0])
+    return str(parse_target_program(k, ir.SectionKind.Vector).program)
 
 
 def test_enum_in_tuple_folds_to_selected_branch():
@@ -1561,7 +1562,7 @@ def test_for_allows_runtime_step_inside_vector_function():
         with pl.section_vector():
             probe_vf(inputs.next(), outputs.next(), count, step)
 
-    program, _ = func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(func, ir.SectionKind.Vector).program
     _check_ir_snapshot(str(program), "test_for_allows_runtime_step_inside_vector_function")
 
 
@@ -1595,7 +1596,7 @@ def test_for_allows_unused_loop_variable_with_runtime_bound():
         with pl.section_vector():
             probe_vf(inputs.next(), outputs.next(), count, reps)
 
-    func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    parse_target_program(func, ir.SectionKind.Vector)
 
 
 def test_for_allows_used_loop_variable_with_runtime_bound():
@@ -1620,7 +1621,7 @@ def test_for_allows_used_loop_variable_with_runtime_bound():
         with pl.section_vector():
             probe_vf(inputs.next(), outputs.next(), count)
 
-        func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(func, ir.SectionKind.Vector)
 
 
 def test_vf_allows_tile_alias_outside_a_branch():
@@ -1645,7 +1646,7 @@ def test_vf_allows_tile_alias_outside_a_branch():
         with pl.section_vector():
             probe_vf(inputs.next(), outputs.next(), count)
 
-    program, _ = func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(func, ir.SectionKind.Vector).program
     assert program.get_function(func.__name__) is not None
 
 
@@ -1657,7 +1658,7 @@ def test_chained_comparison_is_rejected():
             if lo < mid < hi:
                 _test_result = 1
 
-        func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(func, ir.SectionKind.Vector)
 
 
 def test_boolop_condition_keeps_and_lowering_path():
@@ -1666,7 +1667,7 @@ def test_boolop_condition_keeps_and_lowering_path():
         if flag and count > 0:
             _test_result = 1
 
-    program, _ = func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(func, ir.SectionKind.Vector).program
     body = program.get_function(func.__name__).body.stmts
     if_stmt = next(stmt for stmt in body if isinstance(stmt, ir.IfStmt))
     condition = if_stmt.condition
@@ -1691,7 +1692,7 @@ def test_while_true_header_keeps_constant_outside_vector_function():
                 break
         _test_result = value
 
-    program, _ = func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(func, ir.SectionKind.Vector).program
     body = program.get_function(func.__name__).body.stmts
     while_stmt = next(stmt for stmt in body if isinstance(stmt, ir.WhileStmt))
     assert isinstance(while_stmt.condition, ir.ConstBool), (
@@ -1722,7 +1723,7 @@ def test_vf_allows_runtime_scalar_ternary():
         with pl.section_vector():
             probe_vf(inputs.next(), outputs.next(), count)
 
-    program, _ = func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(func, ir.SectionKind.Vector).program
     _check_ir_snapshot(str(program), "test_vf_allows_runtime_scalar_ternary")
 
 
@@ -1748,7 +1749,7 @@ def test_vf_allows_constant_branch_ternary():
         with pl.section_vector():
             probe_vf(inputs.next(), outputs.next(), count)
 
-    program, _ = func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(func, ir.SectionKind.Vector).program
     _check_ir_snapshot(str(program), "test_vf_allows_constant_branch_ternary")
 
 
@@ -1801,5 +1802,5 @@ def test_vf_allows_while_loop():
             with pl.section_vector():
                 probe_vf(inputs.next(), outputs.next(), count)
 
-        program, _ = func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        program = parse_target_program(func, ir.SectionKind.Vector).program
         _check_ir_snapshot(str(program), f"test_vf_allows_while_loop__{probe_vf.__name__}")

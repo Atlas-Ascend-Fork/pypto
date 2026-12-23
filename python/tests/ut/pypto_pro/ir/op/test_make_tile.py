@@ -35,6 +35,7 @@ from pypto_pro._errors import (
 )
 from pypto_pro.ir.op.tile_ops import make_mutex_tile_expr, tile_slot_size
 import pypto_pro.language as pl
+from pypto_pro.runtime.kernel import parse_target_program
 import pytest
 
 from pypto.pypto_impl import NpuArch, ir
@@ -59,12 +60,12 @@ def _dynamic_tuple() -> ir.MakeTuple:
     )
 
 
-def _parse_kernel(kernel_def) -> ir.Program:
-    return kernel_def.to_kernel_def().parse_target_program(ir.SectionKind.Vector)[0]
+def _parse_kernel(kernel) -> ir.Program:
+    return parse_target_program(kernel, ir.SectionKind.Vector).program
 
 
-def _kernel_ir(kernel_def) -> str:
-    return str(_parse_kernel(kernel_def))
+def _kernel_ir(kernel) -> str:
+    return str(_parse_kernel(kernel))
 
 
 # ---------------------------------------------------------------------------

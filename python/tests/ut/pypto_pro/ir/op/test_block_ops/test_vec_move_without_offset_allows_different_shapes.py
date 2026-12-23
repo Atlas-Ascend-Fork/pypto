@@ -14,6 +14,7 @@ from pathlib import Path
 
 from pypto_pro import ir
 import pypto_pro.language as pl
+from pypto_pro.runtime.kernel import parse_target_program
 from test_common import assert_ir_matches_dump
 
 
@@ -26,6 +27,6 @@ def test_vec_move_without_offset_allows_different_shapes():
         src = pl.make_tile(src_type, addr=0x31200)
         pl.move(dst, src)
 
-    program, _ = main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(main, ir.SectionKind.Vector).program
     function = program.get_function(main.__name__)
     assert_ir_matches_dump(function, Path(__file__).with_suffix(".pypto"))

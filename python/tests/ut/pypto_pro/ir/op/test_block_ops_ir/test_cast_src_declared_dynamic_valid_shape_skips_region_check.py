@@ -20,6 +20,7 @@ import re
 
 from pypto_pro import ir
 import pypto_pro.language as pl
+from pypto_pro.runtime.kernel import parse_target_program
 
 
 def test_cast_src_declared_dynamic_valid_shape_skips_region_check():
@@ -36,7 +37,7 @@ def test_cast_src_declared_dynamic_valid_shape_skips_region_check():
         pl.cast(dst_tile, src_tile, mode=pl.RoundMode.CAST_NONE)
         _test_result = pl.store(output, dst_tile, [0, 0])
 
-    program, _ = main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(main, ir.SectionKind.Vector).program
     func = program.get_function(main.__name__)
 
     printed = re.sub(r"memref_id=\d+", "memref_id=<id>", str(func))

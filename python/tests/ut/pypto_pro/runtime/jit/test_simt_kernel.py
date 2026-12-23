@@ -134,23 +134,3 @@ def test_simt_kernel_launch_rejects_explicit_arch_mismatch(monkeypatch):
     )
     with pytest.raises(NotSupported, match="JIT arch '9201' does not match current platform arch '3510'"):
         kernel[1, 32]()
-
-
-@pytest.mark.parametrize(
-    "arch_env,explicit_arch,expected",
-    [(None, None, NpuArch.DAV_3510), ("9201", None, NpuArch.DAV_9201), ("3510", "9201", NpuArch.DAV_9201)],
-)
-def test_simt_kernel_precompile_resolves_arch_without_device(monkeypatch, arch_env, explicit_arch, expected):
-    @pl.jit(mode="simt", max_threads=32, arch=explicit_arch)
-    def kernel():
-        pass
-
-    if arch_env is None:
-        monkeypatch.delenv("PYPTOPRO_JIT_ARCH", raising=False)
-    else:
-        monkeypatch.setenv("PYPTOPRO_JIT_ARCH", arch_env)
-    probe = MagicMock(side_effect=AssertionError("Offline compilation must not probe the device"))
-    monkeypatch.setattr("pypto_pro.runtime.platform.get_platform_info", probe)
-    monkeypatch.setattr(kernel, "_compile_variant", lambda *_args: kernel.arch)
-    assert kernel._compile_for_key() == expected
-    probe.assert_not_called()

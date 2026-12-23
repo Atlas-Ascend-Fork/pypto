@@ -31,6 +31,7 @@ from pypto_pro.ir._limits import INT64_MAX, INT64_MIN, UINT64_MAX
 from pypto_pro.ir.op.reg_ops import _is_vf_scalar_dtype_convertible
 import pypto_pro.language as pl
 from pypto_pro.language import Vf as vf  # noqa: N813
+from pypto_pro.runtime.kernel import parse_target_program
 import pytest
 
 _N, _M = 1, 64
@@ -233,7 +234,8 @@ def _parse_with_body(dtype, vf_body):
             vf_body(in_a, t_out)
             pl.store(out, t_out, [0, 0])
 
-    return kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    parsed = parse_target_program(kernel, ir.SectionKind.Vector)
+    return parsed.program, parsed.matched
 
 
 def _parse_vf_scalar_kernel(dtype, op_name, scalar):
@@ -546,7 +548,7 @@ def test_pl_const_rejects_a_value_its_dtype_cannot_hold():
         _unused = pl.const(300, pl.DT_INT8)
 
     with pytest.raises(OutOfRange, match=r"pl\.const: value must be representable in int8"):
-        kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(kernel, ir.SectionKind.Vector)
 
 
 @pytest.mark.soc("950")
@@ -555,7 +557,7 @@ def test_pl_const_accepts_a_boundary_value():
     def kernel(x: pl.Tensor[[_N, _M], pl.DT_FP16]):
         _unused = pl.const(127, pl.DT_INT8)
 
-    program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(kernel, ir.SectionKind.Vector).program
 
     assignments = [
         stmt
@@ -622,7 +624,7 @@ def test_bare_float_literal_assignment_is_checked():
         _scalar = 1e60
 
     with pytest.raises(OutOfRange, match=r"float constant must be representable in fp32"):
-        kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(kernel, ir.SectionKind.Vector)
 
 
 def test_closure_float_assignment_is_checked():
@@ -631,7 +633,7 @@ def test_closure_float_assignment_is_checked():
         _scalar = _OUT_OF_RANGE_FLOAT
 
     with pytest.raises(OutOfRange, match=r"float constant must be representable in fp32"):
-        kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(kernel, ir.SectionKind.Vector)
 
 
 # ---------------------------------------------------------------------------
@@ -648,7 +650,8 @@ def _parse_tile_scalar_kernel(dtype, scalar):
             pl.add(t_out, t_in, scalar)
             pl.store(out, t_out, [0, 0])
 
-    return kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    parsed = parse_target_program(kernel, ir.SectionKind.Vector)
+    return parsed.program, parsed.matched
 
 
 @pytest.mark.soc("950")
@@ -777,7 +780,8 @@ def _parse_expands_kernel(dtype, scalar):
             pl.expands(t_out, scalar)
             pl.store(out, t_out, [0, 0])
 
-    return kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    parsed = parse_target_program(kernel, ir.SectionKind.Vector)
+    return parsed.program, parsed.matched
 
 
 @pytest.mark.soc("950")

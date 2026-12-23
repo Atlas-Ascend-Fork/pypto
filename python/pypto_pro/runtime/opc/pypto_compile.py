@@ -404,11 +404,10 @@ def generate_binary_headers(kernel, arch: str = "3510") -> str:
     if not valid_combos:
         raise InvalidVal(f"tiling_key schema '{schema.cls_name}' has no valid tilingkey combination")
 
-    kernel_def = kernel.to_kernel_def()
     build_dir = _make_artifact_build_dir(
-        kernel_def,
+        kernel,
         arch,
-        test_prefix=_artifact_prefix_from_filename(kernel_def._source_file),
+        test_prefix=_artifact_prefix_from_filename(inspect.getfile(kernel._func)),
     )
     binary_dir = os.path.join(build_dir, "binary")
     Path(binary_dir).mkdir(parents=True, exist_ok=True)

@@ -15,6 +15,7 @@ import re
 
 from pypto_pro import ir
 import pypto_pro.language as pl
+from pypto_pro.runtime.kernel import parse_target_program
 
 
 def test_dump_data_accepts_special_cube_buffers(monkeypatch):
@@ -29,7 +30,7 @@ def test_dump_data_accepts_special_cube_buffers(monkeypatch):
         pl.dump_data(bias)
         pl.dump_data(scaling)
 
-    program, _ = main.to_kernel_def().parse_target_program(ir.SectionKind.Cube)
+    program = parse_target_program(main, ir.SectionKind.Cube).program
     func = program.get_function(main.__name__)
     calls = [stmt.value for stmt in func.body.stmts if (isinstance(stmt, ir.AssignStmt) and not stmt.targets)]
     assert [call.name for call in calls] == ["debug.dump_tile", "debug.dump_tile"]

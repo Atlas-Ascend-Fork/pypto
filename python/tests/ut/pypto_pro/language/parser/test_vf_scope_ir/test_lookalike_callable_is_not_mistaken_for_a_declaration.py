@@ -19,6 +19,7 @@ from pathlib import Path
 
 from pypto_pro import ir
 import pypto_pro.language as pl
+from pypto_pro.runtime.kernel import parse_target_program
 
 
 def test_lookalike_callable_is_not_mistaken_for_a_declaration():
@@ -39,7 +40,7 @@ def test_lookalike_callable_is_not_mistaken_for_a_declaration():
     def kernel(n: pl.DT_INT64):
         value = create_mask()  # noqa: F841
 
-    program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(kernel, ir.SectionKind.Vector).program
     func = program.get_function(kernel.__name__)
     assert func is not None
 

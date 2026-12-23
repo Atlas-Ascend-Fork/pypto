@@ -15,6 +15,7 @@ import inspect
 from pypto_pro import DataType, ir
 from pypto_pro.ir import IRBuilder
 import pypto_pro.language as pl
+from pypto_pro.runtime.kernel import parse_target_program
 
 
 def test_ir_builder_with_function_type():
@@ -42,7 +43,7 @@ def test_jit_kernel_uses_opaque_function_type():
     def kernel(x: pl.Tensor[[4], pl.DT_INT64]):
         _test_result = x
 
-    program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(kernel, ir.SectionKind.Vector).program
     kernel = program.get_function(kernel.__name__)
 
     assert kernel.name == "kernel"

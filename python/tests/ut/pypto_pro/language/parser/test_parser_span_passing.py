@@ -16,6 +16,7 @@ from pypto_pro import ir
 from pypto_pro._errors import InvalidType, OutOfRange
 import pypto_pro.language as pl
 from pypto_pro.language.parser._ast_parser import ASTParser
+from pypto_pro.runtime.kernel import parse_target_program
 import pytest
 
 
@@ -41,7 +42,7 @@ def test_parser_passes_valid_spans_to_operations():
         pl.add(b, a, b)
         _test_result = b
 
-    parsed_ops_program, _ = parsed_ops.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    parsed_ops_program = parse_target_program(parsed_ops, ir.SectionKind.Vector).program
     parsed_ops = parsed_ops_program.get_function(parsed_ops.__name__)
 
     spans = _call_spans(parsed_ops)

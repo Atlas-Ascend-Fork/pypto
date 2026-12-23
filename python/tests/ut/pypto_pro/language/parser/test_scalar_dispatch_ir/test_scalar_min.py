@@ -17,6 +17,7 @@ from pathlib import Path
 
 from pypto_pro import ir
 import pypto_pro.language as pl
+from pypto_pro.runtime.kernel import parse_target_program
 
 
 def test_scalar_min():
@@ -33,7 +34,7 @@ def test_scalar_min():
         _ = c + 1
         _test_result = out
 
-    test_min_program, _ = test_min.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    test_min_program = parse_target_program(test_min, ir.SectionKind.Vector).program
     test_min = test_min_program.get_function(test_min.__name__)
 
     assert isinstance(test_min, ir.Function)

@@ -12,6 +12,7 @@ import importlib
 from types import SimpleNamespace
 
 import pypto_pro.language as pl
+from pypto_pro.runtime.kernel import ParsedTarget, parse_target_program
 from pypto_pro.runtime.platform import NpuArch
 import pytest
 from test_common import capture_codegen_targets
@@ -57,11 +58,10 @@ def test_parser_collects_vec_high_water_from_tile_group():
         tile_type = pl.TileType(shape=[1, 8], dtype=pl.DT_FP32, target_memory=pl.MemorySpace.Vec)
         _tiles = pl.make_tile_group(type=tile_type, addrs=[2048, 8192], mutex_ids=[0, 1])
 
-    kernel_def = kernel.to_kernel_def()
-    kernel_def.parse_target_program(ir.SectionKind.Vector)
+    parsed = parse_target_program(kernel, ir.SectionKind.Vector)
 
-    assert kernel_def.max_vec_tile_end == 8192 + 32
-    assert not kernel_def.requires_simt
+    assert parsed.max_vec_tile_end == 8192 + 32
+    assert not parsed.requires_simt
 
 
 def test_parser_marks_only_the_kernel_that_launches_simt():
@@ -82,14 +82,12 @@ def test_parser_marks_only_the_kernel_that_launches_simt():
         tile_type = pl.TileType(shape=[1, 8], dtype=pl.DT_FP32, target_memory=pl.MemorySpace.Vec)
         _tiles = pl.make_tile_group(type=tile_type, addrs=24 * 1024 - 32, mutex_ids=[0])
 
-    simt_def = simt_kernel.to_kernel_def()
-    simt_def.parse_target_program(ir.SectionKind.Vector)
-    simd_def = simd_kernel.to_kernel_def()
-    simd_def.parse_target_program(ir.SectionKind.Vector)
+    simt_result = parse_target_program(simt_kernel, ir.SectionKind.Vector)
+    simd_result = parse_target_program(simd_kernel, ir.SectionKind.Vector)
 
-    assert simt_def.requires_simt
-    assert not simd_def.requires_simt
-    assert simd_def.max_vec_tile_end == 24 * 1024
+    assert simt_result.requires_simt
+    assert not simd_result.requires_simt
+    assert simd_result.max_vec_tile_end == 24 * 1024
 
 
 @pytest.mark.parametrize(
@@ -102,26 +100,19 @@ def test_parser_marks_only_the_kernel_that_launches_simt():
     ),
 )
 def test_cube_and_vector_facts_are_aggregated_for_one_kernel(monkeypatch, arch, cube_high_water, expected_dynamic_ub):
-    class FakeKernelDef:
-        enable_debug_print = True
-        _auto_mutex = False
-        func_type = ir.FunctionType.Opaque
-        has_tile_function = False
+    @pl.jit(auto_mutex=False)
+    def kernel():
+        pass
 
-        def __init__(self):
-            self.last_param_directions = {}
-            self.max_vec_tile_end = 0
-            self.requires_simt = False
+    def parse_target(_kernel, target, _source, *_args):
+        cube = target == ir.SectionKind.Cube
+        return ParsedTarget(
+            program=ir.Program([], str(target), ir.Span.unknown()), matched=True,
+            param_directions={}, max_vec_tile_end=cube_high_water if cube else 8 * 1024, requires_simt=not cube,
+            has_tile_function=False,
+        )
 
-        def parse_target_program(self, target, bound_signature=None):
-            if target == ir.SectionKind.Cube:
-                self.max_vec_tile_end = cube_high_water
-                self.requires_simt = False
-            else:
-                self.max_vec_tile_end = 8 * 1024
-                self.requires_simt = True
-            return ir.Program([], str(target), ir.Span.unknown()), True
-
+    monkeypatch.setattr(jit, "parse_target_program", parse_target)
     recorded_dynamic_ub = {}
 
     def fake_codegen(
@@ -143,7 +134,7 @@ def test_cube_and_vector_facts_are_aggregated_for_one_kernel(monkeypatch, arch, 
 
     monkeypatch.setattr(jit, "_codegen_target_cce", fake_codegen)
 
-    capture_codegen_targets(FakeKernelDef(), arch, "unused")
+    capture_codegen_targets(kernel, arch, "unused")
 
     assert recorded_dynamic_ub == {
         ir.SectionKind.Cube: expected_dynamic_ub,

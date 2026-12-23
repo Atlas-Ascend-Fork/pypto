@@ -18,6 +18,7 @@ import logging
 from pypto_pro import ir
 from pypto_pro._errors import CommonExternal, InvalidArgument, InvalidOperation, InvalidShape, InvalidType
 import pypto_pro.language as pl
+from pypto_pro.runtime.kernel import parse_target_program
 import pytest
 
 from pypto.pypto_impl.ir import DataType
@@ -35,7 +36,7 @@ def test_tiling_field_named_shape_uses_struct_field_access():
         result: pl.DT_INT64 = tiling.shape[3]
         _test_result = result
 
-    kernel_program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    kernel_program = parse_target_program(kernel, ir.SectionKind.Vector).program
     kernel = kernel_program.get_function(kernel.__name__)
 
     assert isinstance(kernel, ir.Function)
@@ -53,7 +54,7 @@ def test_tiling_param_lowered_to_single_struct():
         result: pl.DT_INT64 = tiling.x
         _test_result = result
 
-    kernel_program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    kernel_program = parse_target_program(kernel, ir.SectionKind.Vector).program
     kernel = kernel_program.get_function(kernel.__name__)
 
     assert isinstance(kernel, ir.Function)
@@ -76,7 +77,7 @@ def test_tiling_scalar_dtypes_are_correct():
         result: pl.DT_INT64 = tiling.n
         _test_result = result
 
-    kernel_program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    kernel_program = parse_target_program(kernel, ir.SectionKind.Vector).program
     kernel = kernel_program.get_function(kernel.__name__)
 
     assert isinstance(kernel, ir.Function)
@@ -108,7 +109,7 @@ def test_tensors_plus_tiling_last():
         tmp1 = tiling.arr[1]  # noqa: F841
         _test_result = x
 
-    kernel_program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    kernel_program = parse_target_program(kernel, ir.SectionKind.Vector).program
     kernel = kernel_program.get_function(kernel.__name__)
 
     logging.info("%s", kernel)
@@ -134,7 +135,7 @@ def test_tiling_name_registered_as_struct_in_scope():
         b: pl.DT_INT64 = tiling.y  # noqa: F841
         _test_result = a
 
-    kernel_program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    kernel_program = parse_target_program(kernel, ir.SectionKind.Vector).program
     kernel = kernel_program.get_function(kernel.__name__)
 
     assert isinstance(kernel, ir.Function)
@@ -155,7 +156,7 @@ def test_tiling_field_access_lowers_to_getitem():
         result: pl.DT_INT64 = tiling.x
         _test_result = result
 
-    kernel_program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    kernel_program = parse_target_program(kernel, ir.SectionKind.Vector).program
     kernel = kernel_program.get_function(kernel.__name__)
 
     assert isinstance(kernel, ir.Function)
@@ -177,7 +178,7 @@ def test_tiling_registry_reset_between_functions():
         x: pl.DT_INT64 = tiling.n
         _test_result = x
 
-    func1_program, _ = func1.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    func1_program = parse_target_program(func1, ir.SectionKind.Vector).program
     func1 = func1_program.get_function(func1.__name__)
 
     # Second function should not see tiling from first function
@@ -185,7 +186,7 @@ def test_tiling_registry_reset_between_functions():
     def func2(x: pl.Tensor[[64], pl.DT_FP32]):
         _test_result = x
 
-    func2_program, _ = func2.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    func2_program = parse_target_program(func2, ir.SectionKind.Vector).program
     func2 = func2_program.get_function(func2.__name__)
 
     assert isinstance(func1, ir.Function)
@@ -208,7 +209,7 @@ def test_tiling_not_last_raises_parser_syntax_error():
         ):
             pass
 
-        kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(kernel, ir.SectionKind.Vector)
 
 
 def test_multiple_tiling_params_raises_parser_syntax_error():
@@ -232,7 +233,7 @@ def test_multiple_tiling_params_raises_parser_syntax_error():
         ):
             pass
 
-        kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(kernel, ir.SectionKind.Vector)
 
 
 def test_nonexistent_tiling_field_raises_error():
@@ -253,7 +254,7 @@ def test_nonexistent_tiling_field_raises_error():
             result: pl.DT_INT64 = tiling.nonexistent  # type: ignore[attr-defined]
             _test_result = result
 
-        kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(kernel, ir.SectionKind.Vector)
 
 
 def test_array_field_lowers_to_nested_tuple():
@@ -266,7 +267,7 @@ def test_array_field_lowers_to_nested_tuple():
         result: pl.DT_INT64 = tiling.offsets[0]
         _test_result = result
 
-    kernel_program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    kernel_program = parse_target_program(kernel, ir.SectionKind.Vector).program
     kernel = kernel_program.get_function(kernel.__name__)
 
     assert isinstance(kernel, ir.Function)
@@ -292,7 +293,7 @@ def test_array_field_dtypes():
         result: pl.DT_INT64 = tiling.ints[0]
         _test_result = result
 
-    kernel_program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    kernel_program = parse_target_program(kernel, ir.SectionKind.Vector).program
     kernel = kernel_program.get_function(kernel.__name__)
 
     assert isinstance(kernel, ir.Function)
@@ -315,7 +316,7 @@ def test_mixed_scalar_and_array_fields():
         result: pl.DT_INT64 = tiling.n
         _test_result = result
 
-    kernel_program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    kernel_program = parse_target_program(kernel, ir.SectionKind.Vector).program
     kernel = kernel_program.get_function(kernel.__name__)
 
     assert isinstance(kernel, ir.Function)
@@ -339,7 +340,7 @@ def test_array_subscript_access():
         result: pl.DT_INT64 = tiling.offsets[1]
         _test_result = result
 
-    kernel_program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    kernel_program = parse_target_program(kernel, ir.SectionKind.Vector).program
     kernel = kernel_program.get_function(kernel.__name__)
 
     assert isinstance(kernel, ir.Function)
@@ -369,7 +370,7 @@ def test_array_all_indices_accessible():
         result: pl.DT_INT64 = tiling.vals[0]
         _test_result = result
 
-    kernel0_program, _ = kernel0.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    kernel0_program = parse_target_program(kernel0, ir.SectionKind.Vector).program
     kernel0 = kernel0_program.get_function(kernel0.__name__)
 
     @pl.jit(auto_mutex=False)
@@ -377,7 +378,7 @@ def test_array_all_indices_accessible():
         result: pl.DT_INT64 = tiling.vals[1]
         _test_result = result
 
-    kernel1_program, _ = kernel1.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    kernel1_program = parse_target_program(kernel1, ir.SectionKind.Vector).program
     kernel1 = kernel1_program.get_function(kernel1.__name__)
 
     @pl.jit(auto_mutex=False)
@@ -385,7 +386,7 @@ def test_array_all_indices_accessible():
         result: pl.DT_INT64 = tiling.vals[2]
         _test_result = result
 
-    kernel2_program, _ = kernel2.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    kernel2_program = parse_target_program(kernel2, ir.SectionKind.Vector).program
     kernel2 = kernel2_program.get_function(kernel2.__name__)
 
     assert isinstance(kernel0, ir.Function)
@@ -406,7 +407,7 @@ def test_array_bare_name_resolves_to_nested_tuple():
         result: pl.DT_INT64 = vals[0]
         _test_result = result
 
-    kernel_program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    kernel_program = parse_target_program(kernel, ir.SectionKind.Vector).program
     kernel = kernel_program.get_function(kernel.__name__)
 
     assert isinstance(kernel, ir.Function)
@@ -426,7 +427,7 @@ def test_array_out_of_bounds_raises_error():
             result: pl.DT_INT64 = tiling.offsets[99]
             _test_result = result
 
-        kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(kernel, ir.SectionKind.Vector)
 
 
 def test_array_non_literal_index_allowed():
@@ -443,7 +444,7 @@ def test_array_non_literal_index_allowed():
         result: pl.DT_INT64 = tiling.offsets[first]  # type: ignore[index]
         _test_result = result
 
-    kernel_program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    kernel_program = parse_target_program(kernel, ir.SectionKind.Vector).program
     kernel = kernel_program.get_function(kernel.__name__)
 
     assert isinstance(kernel, ir.Function)
@@ -461,4 +462,4 @@ def test_scalar_subscript_raises_type_error():
             result: pl.DT_INT64 = tiling.n[0]  # type: ignore[index]
             _test_result = result
 
-        kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(kernel, ir.SectionKind.Vector)

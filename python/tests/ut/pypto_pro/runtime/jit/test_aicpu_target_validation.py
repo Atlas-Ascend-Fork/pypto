@@ -23,6 +23,7 @@ import re
 from pypto_pro._errors import InvalidOperation
 import pypto_pro.language as pl
 import pypto_pro.language.distribute as pld
+from pypto_pro.runtime.kernel import parse_target_program
 import pytest
 
 from pypto.pypto_impl import ir
@@ -38,7 +39,7 @@ def _parse(kernel):
     """Parse one aicpu kernel for the Aicpu target and validate its ops."""
     from pypto_pro.runtime.kernel import validate_target_ops_or_raise
 
-    program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Aicpu)
+    program = parse_target_program(kernel, ir.SectionKind.Aicpu).program
     validate_target_ops_or_raise(ir.SectionKind.Aicpu, program)
     return program
 
@@ -79,7 +80,7 @@ def test_ai_core_sections_in_aicpu_kernel_are_rejected(attr, tmp_path):
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     with pytest.raises(InvalidOperation, match=f"Section 'pl.{attr}' cannot be used inside an aicpu kernel"):
-        mod.kernel.to_kernel_def().parse_target_program(ir.SectionKind.Aicpu)
+        parse_target_program(mod.kernel, ir.SectionKind.Aicpu)
 
 
 def test_section_aicpu_in_aicpu_kernel_is_rejected():
@@ -91,7 +92,7 @@ def test_section_aicpu_in_aicpu_kernel_is_rejected():
             pl.setval(x, 0, 1)
 
     with pytest.raises(InvalidOperation, match="Section 'pl.section_aicpu' cannot be used inside an aicpu kernel"):
-        kernel.to_kernel_def().parse_target_program(ir.SectionKind.Aicpu)
+        parse_target_program(kernel, ir.SectionKind.Aicpu)
 
 
 # ---------------------------------------------------------------------------

@@ -13,6 +13,7 @@
 import importlib
 
 import pypto_pro.language as pl
+from pypto_pro.runtime.kernel import parse_target_program
 
 jit_runtime = importlib.import_module("pypto_pro.runtime.jit")
 
@@ -62,14 +63,6 @@ def test_call_style_annotation_uses_same_shape_policy_model():
     assert bound.static_signature == ((0, 1, 7),)
 
 
-def test_to_kernel_def_preserves_concrete_tilingkey_positional_api():
-    concrete_key = {"Mode": 1}
-
-    kernel_def = mixed_policy_kernel.to_kernel_def(concrete_key)
-
-    assert getattr(kernel_def, "_tilingkey_consts") == concrete_key
-
-
 def test_static_signature_produces_stable_distinct_artifact_suffixes():
     first = _static_signature_suffix(((0, 1, 7),))
     same = _static_signature_suffix(((0, 1, 7),))
@@ -84,9 +77,9 @@ def test_bound_signature_is_consumed_by_ast_parameter_lowering():
     from pypto.pypto_impl import ir
 
     bound = _bind_static_shapes(mixed_policy_kernel, {"x": [2, 7, 4]})
-    program = mixed_policy_kernel.to_kernel_def().parse_target_program(
-        ir.SectionKind.Vector, bound_signature=bound
-    )[0]
+    program = parse_target_program(
+        mixed_policy_kernel, ir.SectionKind.Vector, bound_signature=bound
+    ).program
     func = program.functions["mixed_policy_kernel"]
     shape = func.params[0].type.shape
 
@@ -100,9 +93,9 @@ def test_ellipsis_expands_to_static_tail_before_parsing():
     from pypto.pypto_impl import ir
 
     bound = _bind_static_shapes(ellipsis_policy_kernel, {"x": [2, 7, 9]})
-    program = ellipsis_policy_kernel.to_kernel_def().parse_target_program(
-        ir.SectionKind.Vector, bound_signature=bound
-    )[0]
+    program = parse_target_program(
+        ellipsis_policy_kernel, ir.SectionKind.Vector, bound_signature=bound
+    ).program
     shape = program.functions["ellipsis_policy_kernel"].params[0].type.shape
 
     assert isinstance(shape[0], ir.Var)

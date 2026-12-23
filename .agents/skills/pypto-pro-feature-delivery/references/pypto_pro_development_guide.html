@@ -3001,7 +3001,7 @@
           <tbody>
             <tr>
               <td>① 对外接口 / JIT / AOT</td>
-              <td>接住 <code>@pl.jit</code>（含 <code>debug_line_info</code>）与用户调用，决定本次编译的缓存 Key</td>
+              <td><code>@pl.jit</code> 将装饰器选项（含 <code>debug_line_info</code>）保存在 <code>_TileJitKernel</code> 实例中。调用时按特化键查找该实例的编译产物</td>
               <td>
                 <a
                   href="../../../../python/pypto_pro/language/_api.py"
@@ -3065,10 +3065,10 @@
               <td>
                 <a
                   href="../../../../python/pypto_pro/runtime/kernel.py"
-                ><code>runtime/kernel.py</code></a>（<code>parse_target_program</code>） /
+                ><code>runtime/kernel.py</code></a>（每次编译独立的 <code>KernelSourceInfo</code>、<code>parse_target_program</code>） /
                 <a
                   href="../../../../python/pypto_pro/runtime/jit.py"
-                ><code>runtime/jit.py</code></a>（<code>_parse_target_programs</code> 编排、<code>PGOVFRun</code>
+                ><code>runtime/jit.py</code></a>（<code>_parse_ir</code> 调用 <code>_prepare_parse_input</code> 和 <code>_parse_target_programs</code>、<code>PGOVFRun</code>
                 触发与 <code>_codegen</code>）<br>
                 <a
                   href="../../../../framework/src/interface/ir/transforms/validate_target_ops.cpp"
@@ -5740,9 +5740,11 @@ pl.<span class="tok-fn">store_tile</span>(z, tile_c, [i, j])  <span class="tok-c
               <td>
                 • <strong>架构分流</strong>：<code>3510</code> / <code>9201</code> 指令集与寄存器模型不同（如 SIMT 当前仅
                 <code>3510</code>），不支持架构须明确拒绝而非静默生成非法指令；<br>
-                • <strong>缓存 Key 与特化目录</strong>：凡是改变 IR 或 CCE 语义的新参数，必须进入 <code>KernelDef</code> /
-                <code>_make_artifact_build_dir</code> 缓存 Key，否则会错误命中旧 <code>.so</code>；<code>tiling_key</code>
-                会触发编译期常量折叠，<code>datatype</code> 会生成独立哈希目录与 <code>datatype.json</code>；<br>
+                • <strong>缓存 Key 与特化目录</strong>：<code>_ensure_compiled</code> 在当前实例内按
+                <code>(static_signature, dtype_hash, tilingkey_packed)</code> 查找编译产物。
+                AICore JIT 的 <code>_prepare_parse_input</code> 根据架构和静态签名生成默认目录，按需添加
+                <code>dt_*</code> 目录并写入 <code>datatype.json</code>，最后创建 <code>tk_*</code> 子目录。
+                <code>tiling_key</code> 的取值参与编译期常量折叠。<br>
                 • <strong>编译耗时与 AOT/OPC 交付</strong>：总二进制数 = <code>tiling_key 组合 × datatype 组合 × arch</code>，需防触及
                 <code>compile_timeout</code>；共享编译/入口改动必须同时检查 JIT 与离线
                 AOT（<code>runtime/opc/</code>、<code>aclnn_aicpu_codegen.py</code>）；<br>
@@ -6120,7 +6122,7 @@ arr_0[<span class="tok-num">0</span>] = <span class="tok-num">7</span>;</code></
               <td>负责缓存 Key 隔离、ABI 参数打包、运行时设备/流校验、核数调度及错误码透传</td>
               <td>
                 <div class="ex-item">
-                  <span class="ex-label">示例一：</span>新增影响生成代码的 <code>@pl.jit</code> 参数却未纳入缓存 Key 导致误命中旧
+                  <span class="ex-label">示例一：</span>同一实例内新增影响生成代码的特化参数却未纳入缓存键，导致误命中旧
                   <code>.so</code>，或将编译期静态元数据与运行期可变 <code>device</code>/<code>stream</code>
                   状态耦合（<code>PRO-TARGET-001</code>、<code>PRO-RUNTIME-002</code>）。
                 </div>
@@ -7307,7 +7309,7 @@ python3 -m pytest python/tests/st/pypto_pro/frontend -v --durations=0 -s --captu
                       "cache key",
                       "JIT与缓存Key",
                       "@pl.jit",
-                      "KernelDef"
+                      "_TileJitKernel"
                 ],
                 "orth": [
                       "ORTH-02"
@@ -7328,15 +7330,15 @@ python3 -m pytest python/tests/st/pypto_pro/frontend -v --durations=0 -s --captu
                       "stride",
                       "device_export"
                 ],
-                "why": "缓存 Key 由 @pl.jit 选项、tilingkey、datatype、arch 与静态签名共同决定；debug_line_info 控制源码注释输出（JIT 默认开、不改运行语义），编译产物供 Graph Capture 复用与 Exception Dump -g 重编",
+                "why": "每个 _TileJitKernel 实例独立缓存编译产物，键为 (static_signature, dtype_hash, tilingkey_packed)。arch 是实例配置，参与默认编译目录命名。debug_line_info 控制源码注释输出（JIT 默认开、不改运行语义），编译产物供 Graph Capture 复用与 Exception Dump -g 重编",
                 "code_entries": [
-                      "python/pypto_pro/runtime/kernel.py (KernelDef)",
-                      "python/pypto_pro/runtime/jit.py (_make_artifact_build_dir / _make_tilingkey_dir)"
+                      "python/pypto_pro/runtime/jit.py (_TileJitKernel / _resolve_spec_identity / _ensure_compiled / _compile_variant)",
+                      "python/pypto_pro/runtime/jit.py (_prepare_parse_input / _make_artifact_build_dir / _make_tilingkey_dir)"
                 ],
                 "pitfalls": [
-                      "修改编译期选项后未纳入缓存 Key 导致同进程 A→B→A 切换命中旧产物；异步 kernel 返回后 .so 句柄须保持存活"
+                      "同一实例内影响生成代码的特化值若未计入缓存键，可能误用其他变体。异步 kernel 返回后 .so 句柄须保持存活"
                 ],
-                "test_focus": "同进程按 A→B→A 交替调用不同特化/选项，断言缓存隔离与命中复用均正确且输出匹配本次参数"
+                "test_focus": "同一实例按 A→B→A 调用不同特化，验证第二次 A 复用首次产物且输出正确。用不同装饰器选项创建两个实例，验证缓存相互隔离"
           },
           "tilingkey": {
                 "label": "TilingKey 特化",

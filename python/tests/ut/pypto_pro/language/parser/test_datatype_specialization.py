@@ -14,6 +14,7 @@ from pathlib import Path
 from pypto_pro._errors import InvalidType
 import pypto_pro.language as pl
 from pypto_pro.runtime.jit import _codegen, _parse_ir, _validate_datatype_key
+from pypto_pro.runtime.kernel import parse_target_program
 from pypto_pro.runtime.tilingkey import TilingKeyField
 import pytest
 
@@ -39,9 +40,7 @@ def test_datatype_launch_without_tilingkey_uses_third_bracket_item():
     assert block_dim == 1
     assert tiling_key is None
     assert dtype_key == {"x": pl.DT_FP16}
-    kernel.to_kernel_def(datatype_consts={"x_dtype": pl.DT_FP16}).parse_target_program(
-        ir.SectionKind.Vector
-    )
+    parse_target_program(kernel, ir.SectionKind.Vector, datatype_consts={"x_dtype": pl.DT_FP16})
 
 
 def test_datatype_launch_with_tilingkey_requires_fourth_bracket_item():

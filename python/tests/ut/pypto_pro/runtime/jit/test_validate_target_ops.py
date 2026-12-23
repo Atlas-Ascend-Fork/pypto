@@ -10,6 +10,7 @@ from pypto_pro._errors import InvalidOperation
 import pypto_pro.language as pl
 from pypto_pro.language import Vf as vf  # noqa: N813
 import pypto_pro.language.distribute as pld
+from pypto_pro.runtime.kernel import parse_target_program
 from pypto_pro.runtime.platform import NpuArch
 import pytest
 from test_common import capture_codegen_targets
@@ -20,7 +21,7 @@ jit = importlib.import_module("pypto_pro.runtime.jit")
 
 
 def _codegen(kernel, tmp_path):
-    return capture_codegen_targets(kernel.to_kernel_def(), NpuArch.DAV_3510, str(tmp_path))
+    return capture_codegen_targets(kernel, NpuArch.DAV_3510, str(tmp_path))
 
 
 def _placement_error(target, allowed):
@@ -33,7 +34,7 @@ def test_icache_preload_allows_both_targets():
     def kernel():
         pl.system.icache_preload(8)
 
-    program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Cube)
+    program = parse_target_program(kernel, ir.SectionKind.Cube).program
     ir.Pass.validate_target_ops(ir.SectionKind.Cube)(program)
     ir.Pass.validate_target_ops(ir.SectionKind.Vector)(program)
 
@@ -129,7 +130,7 @@ def test_shared_pipeline_barriers_pass_on_both_targets():
         pl.system.bar_mte3()
         pl.system.bar_all()
 
-    program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(kernel, ir.SectionKind.Vector).program
     ir.Pass.validate_target_ops(ir.SectionKind.Cube)(program)
     ir.Pass.validate_target_ops(ir.SectionKind.Vector)(program)
 
@@ -147,7 +148,7 @@ def test_dump_tile_placement(memory, target, allowed):
         pl.dump_data(tile)
 
     kind = getattr(ir.SectionKind, target)
-    program, _ = kernel.to_kernel_def().parse_target_program(kind)
+    program = parse_target_program(kernel, kind).program
     ir.Pass.validate_target_ops(getattr(ir.SectionKind, allowed))(program)
     with pytest.raises(ValueError, match=_placement_error(target, allowed)):
         ir.Pass.validate_target_ops(kind)(program)
@@ -170,7 +171,7 @@ def test_fillpad_placement(memory, layout, allowed, target):
         pl.fillpad(dst, src)
 
     kind = getattr(ir.SectionKind, target)
-    program, _ = kernel.to_kernel_def().parse_target_program(kind)
+    program = parse_target_program(kernel, kind).program
     if target == allowed:
         ir.Pass.validate_target_ops(kind)(program)
     else:

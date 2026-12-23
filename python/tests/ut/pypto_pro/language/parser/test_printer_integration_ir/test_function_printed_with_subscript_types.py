@@ -17,6 +17,7 @@ from pathlib import Path
 
 from pypto_pro import ir
 import pypto_pro.language as pl
+from pypto_pro.runtime.kernel import parse_target_program
 
 
 def test_function_printed_with_subscript_types():
@@ -27,7 +28,7 @@ def test_function_printed_with_subscript_types():
         result: pl.Tensor[[64, 128], pl.DT_FP32] = pl.make_tensor(x, [64, 128], [128, 1], dtype=pl.DT_FP32)
         _test_result = result
 
-    test_func_program, _ = test_func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    test_func_program = parse_target_program(test_func, ir.SectionKind.Vector).program
     test_func = test_func_program.get_function(test_func.__name__)
 
     # Print the function

@@ -27,7 +27,7 @@ _SRC_GOLDEN_DIR = Path(__file__).parent / "test_cce_struct_type_src"
 def _compile_to_cce(kernel) -> str:
     from pypto_pro.runtime.jit import _assemble_cv_source
 
-    cube, vector = capture_codegen_targets(kernel.to_kernel_def(), NpuArch.DAV_3510, "")
+    cube, vector = capture_codegen_targets(kernel, NpuArch.DAV_3510, "")
     return _assemble_cv_source(cube, vector).content
 
 

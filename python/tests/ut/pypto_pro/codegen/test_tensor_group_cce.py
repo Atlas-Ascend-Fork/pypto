@@ -30,5 +30,5 @@ def _tensor_group_view_addresses(src: pl.Tensor[[3, 4], pl.DT_INT32], index: pl.
 
 
 def test_tensor_group_view_addresses(assert_golden):
-    _, vector = capture_codegen_targets(_tensor_group_view_addresses.to_kernel_def(), NpuArch.DAV_3510, "")
+    _, vector = capture_codegen_targets(_tensor_group_view_addresses, NpuArch.DAV_3510, "")
     assert_golden(vector.content, "cce")

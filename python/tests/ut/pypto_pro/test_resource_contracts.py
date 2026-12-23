@@ -26,6 +26,7 @@ from pypto_pro._errors import (
 )
 from pypto_pro.ir.op import memory_ops, tile_ops
 import pypto_pro.language as pl
+from pypto_pro.runtime.kernel import parse_target_program
 import pytest
 
 
@@ -92,13 +93,12 @@ def test_kernel_stops_at_first_over_capacity_declaration(acc_addr, probe):
         acc_type = pl.TileType(shape=[16, 16], dtype=pl.DT_FP32, target_memory=pl.MemorySpace.Acc)
         _vec = pl.make_tile(vec_type, addr=0x40000)
         _acc = pl.make_tile(acc_type, addr=acc_addr)
-    kernel_def = oversized.to_kernel_def()
     with pytest.raises(OutOfRange) as caught:
         if probe:
             from pypto_pro.runtime.pipeline._analyzer import probe_kernel_facts
-            probe_kernel_facts(kernel_def)
+            probe_kernel_facts(oversized)
         else:
-            kernel_def.parse_target_program(ir.SectionKind.Cube)
+            parse_target_program(oversized, ir.SectionKind.Cube)
     assert "Vec capacity" in caught.value.message
     assert "Acc capacity" not in caught.value.message
     location = caught.value.span
@@ -118,7 +118,7 @@ def test_probe_records_inline_helper_argument_types():
         with pl.section_vector():
             _result = helper(value)
 
-    facts = probe_kernel_facts(kernel.to_kernel_def())
+    facts = probe_kernel_facts(kernel)
     assert any(
         fact.kind == "ScalarType" and fact.dtype == pl.DT_INT32 for fact in facts.arg_types.values()
     )
@@ -140,7 +140,7 @@ def test_registered_builder_error_keeps_the_dsl_call_location():
         with pl.section_vector():
             pl.move(tile, tile, phase=pl.STPhase.Final)
     with pytest.raises(NotSupported) as caught:
-        invalid_move.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(invalid_move, ir.SectionKind.Vector)
     assert "phase is only supported" in caught.value.message
     location = caught.value.span
     assert location["filename"] == __file__
@@ -159,7 +159,7 @@ def test_nested_builder_error_keeps_the_inner_call_location():
             pl.muls(tile, tile,
                     pl.getval(packed, 0))
     with pytest.raises(NotSupported) as caught:
-        invalid_scalar.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(invalid_scalar, ir.SectionKind.Vector)
     assert "getval does not support container dtype" in caught.value.message
     location = caught.value.span
     assert location["filename"] == __file__
@@ -179,7 +179,7 @@ def test_validshape_error_keeps_the_dsl_call_location(shape, error):
         with pl.section_vector():
             pl.set_validshape(tile, shape=shape)
     with pytest.raises(error) as caught:
-        invalid_validshape.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(invalid_validshape, ir.SectionKind.Vector)
     location = caught.value.span
     assert location["filename"] == __file__
     with open(__file__, encoding="utf-8") as source:
@@ -196,7 +196,7 @@ def test_validshape_checks_static_dimension_alongside_dynamic_dimension(cols, er
             pl.set_validshape(tile, shape=[rows, cols])
 
     with pytest.raises(error):
-        invalid_validshape.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(invalid_validshape, ir.SectionKind.Vector)
 
 
 @pytest.mark.parametrize("shape", [[0, 0], [0, 16], [16, 0], [16, 16]])
@@ -208,7 +208,7 @@ def test_validshape_accepts_zero_and_full_tile_dimensions(shape):
         with pl.section_vector():
             pl.set_validshape(tile, shape=shape)
 
-    program, _ = valid_validshape.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(valid_validshape, ir.SectionKind.Vector).program
     assert "block.set_validshape" in str(program)
 
 
@@ -227,6 +227,6 @@ def _manual_alias_kernel(addrs, ids, auto_mutex=True, include_auto=False):
 
 def test_native_auto_alias_rejection_preserves_mutex_id_validation():
     with pytest.raises(InvalidOperation) as caught:
-        _manual_alias_kernel([0, 0], [1, 2], include_auto=True).to_kernel_def().parse_target_program(
-            ir.SectionKind.Vector)
+        parse_target_program(
+            _manual_alias_kernel([0, 0], [1, 2], include_auto=True), ir.SectionKind.Vector)
     assert "Tiles with the same address range require identical manual mutex IDs" in caught.value.message

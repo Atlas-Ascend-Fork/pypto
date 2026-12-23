@@ -28,7 +28,7 @@ import re
 from pypto_pro import ir
 from pypto_pro._errors import NotSupported
 import pypto_pro.language as pl
-from pypto_pro.runtime.kernel import validate_target_ops_or_raise
+from pypto_pro.runtime.kernel import parse_target_program, validate_target_ops_or_raise
 import pytest
 
 D = pl.DYNAMIC
@@ -44,13 +44,13 @@ def _dt_name(dtype):
 
 def _parse_aicpu(kernel):
     """The production front-end steps of both deliveries (_parse_aicpu_program)."""
-    program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Aicpu)
+    program = parse_target_program(kernel, ir.SectionKind.Aicpu).program
     validate_target_ops_or_raise(ir.SectionKind.Aicpu, program)
     return program
 
 
 def _parse_aicore(kernel):
-    program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(kernel, ir.SectionKind.Vector).program
     validate_target_ops_or_raise(ir.SectionKind.Vector, program)
     return program
 

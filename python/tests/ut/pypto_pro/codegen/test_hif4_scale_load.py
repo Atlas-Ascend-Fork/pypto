@@ -31,4 +31,4 @@ def _hif4_scale_kernel(scale_b: pl.Tensor[[2, 64], pl.DT_HF4_SCALE, pl.Layout.HI
 
 
 def test_hif4_scale_load_codegen(codegen_9201):
-    codegen_9201(_hif4_scale_kernel.to_kernel_def(), NpuArch.DAV_9201)
+    codegen_9201(_hif4_scale_kernel, NpuArch.DAV_9201)

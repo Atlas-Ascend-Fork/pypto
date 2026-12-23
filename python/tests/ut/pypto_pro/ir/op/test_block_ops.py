@@ -27,6 +27,7 @@ from pypto_pro._errors import (
 )
 from pypto_pro.ir.op import memory_ops, reduction_ops, tile_ops
 import pypto_pro.language as pl
+from pypto_pro.runtime.kernel import parse_target_program
 import pytest
 from test_common import assert_ir_matches_dump
 
@@ -94,7 +95,7 @@ def test_matmul_acc_rejects_mismatched_acc_shape():
             rhs = pl.make_tile(rhs_type, addr=0x0000)
             pl.matmul_acc(dst, acc, lhs, rhs)
 
-        main.to_kernel_def().parse_target_program(ir.SectionKind.Cube)
+        parse_target_program(main, ir.SectionKind.Cube)
 
 
 def test_matmul_rejects_sliced_lhs():
@@ -114,7 +115,7 @@ def test_matmul_rejects_sliced_lhs():
             rhs = pl.make_tile(rhs_type, addr=0)
             pl.matmul(dst, lhs[0:16, 0:16], rhs)
 
-        main.to_kernel_def().parse_target_program(ir.SectionKind.Cube)
+        parse_target_program(main, ir.SectionKind.Cube)
 
 
 def test_matmul_rejects_sliced_rhs():
@@ -133,7 +134,7 @@ def test_matmul_rejects_sliced_rhs():
             rhs = pl.make_tile(rhs_type, addr=0)
             pl.matmul(dst, lhs, rhs[16:32, 16:32])
 
-        main.to_kernel_def().parse_target_program(ir.SectionKind.Cube)
+        parse_target_program(main, ir.SectionKind.Cube)
 
 
 @pytest.mark.parametrize("slice_lhs", [True, False])
@@ -157,7 +158,7 @@ def test_matmul_acc_rejects_sliced_operand(slice_lhs):
             else:
                 pl.matmul_acc(dst, dst, lhs, rhs[32:48, 16:32])
 
-        main.to_kernel_def().parse_target_program(ir.SectionKind.Cube)
+        parse_target_program(main, ir.SectionKind.Cube)
 
 
 @pytest.mark.parametrize("slice_lhs", [True, False])
@@ -187,7 +188,7 @@ def test_matmul_mx_rejects_sliced_operand(slice_lhs):
             else:
                 pl.matmul_mx(dst, lhs, rhs[32:48, 16:32], scale_a=scale_a, scale_b=scale_b)
 
-        main.to_kernel_def().parse_target_program(ir.SectionKind.Cube)
+        parse_target_program(main, ir.SectionKind.Cube)
 
 
 @pytest.mark.parametrize("slice_lhs", [True, False])
@@ -217,7 +218,7 @@ def test_matmul_mx_acc_rejects_sliced_operand(slice_lhs):
             else:
                 pl.matmul_mx_acc(dst, dst, lhs, rhs[32:48, 16:32], scale_a=scale_a, scale_b=scale_b)
 
-        main.to_kernel_def().parse_target_program(ir.SectionKind.Cube)
+        parse_target_program(main, ir.SectionKind.Cube)
 
 
 def test_manual_add():
@@ -236,7 +237,7 @@ def test_manual_add():
         pl.add(tile_out, tile_a, tile_b)
         _test_result = pl.store(output, tile_out, [0, 0])
 
-    main_program, _ = main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    main_program = parse_target_program(main, ir.SectionKind.Vector).program
     main = main_program.get_function(main.__name__)
 
     assert "block.add" in _program_ir(main)
@@ -255,7 +256,7 @@ def test_manual_mul_scalar():
         pl.mul(tile_out, tile_a, 2.0)
         _test_result = pl.store(output, tile_out, [0, 0])
 
-    main_program, _ = main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    main_program = parse_target_program(main, ir.SectionKind.Vector).program
     main = main_program.get_function(main.__name__)
 
     assert "block.muls" in _program_ir(main)
@@ -274,7 +275,7 @@ def test_manual_add_scalar():
         pl.add(tile_out, tile_a, 1.0)
         _test_result = pl.store(output, tile_out, [0, 0])
 
-    main_program, _ = main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    main_program = parse_target_program(main, ir.SectionKind.Vector).program
     main = main_program.get_function(main.__name__)
 
     assert "block.adds" in _program_ir(main)
@@ -293,7 +294,7 @@ def test_manual_maximum_scalar():
         pl.maximum(tile_out, tile_a, 0.0)
         _test_result = pl.store(output, tile_out, [0, 0])
 
-    main_program, _ = main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    main_program = parse_target_program(main, ir.SectionKind.Vector).program
     main = main_program.get_function(main.__name__)
 
     assert "block.maxs" in _program_ir(main)
@@ -312,7 +313,7 @@ def test_manual_relu():
         pl.relu(tile_out, tile_a)
         _test_result = pl.store(output, tile_out, [0, 0])
 
-    main_program, _ = main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    main_program = parse_target_program(main, ir.SectionKind.Vector).program
     main = main_program.get_function(main.__name__)
 
     assert "block.relu" in _program_ir(main)
@@ -335,7 +336,7 @@ def test_manual_cmp():
         pl.eq(tile_out, tile_a, tile_b)
         _test_result = pl.store(output, tile_out, [0, 0])
 
-    main_program, _ = main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    main_program = parse_target_program(main, ir.SectionKind.Vector).program
     main = main_program.get_function(main.__name__)
 
     assert "block.cmp" in _program_ir(main)
@@ -366,7 +367,7 @@ def test_fixed_axis_legacy_spellings_remain_registered():
             pl.col_expand_sub(out, src, col)
             pl.col_expand_mul(out, src, col)
 
-    program, _ = main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(main, ir.SectionKind.Vector).program
     function = program.get_function(main.__name__)
     for name in (
         "row_max", "row_min", "row_prod", "col_max", "col_min", "col_prod",
@@ -390,7 +391,7 @@ def test_manual_row_max():
         pl.maximum(tile_out, tile_in, tmp, dim=0)
         _test_result = pl.store(output, tile_out, [0, 0])
 
-    main_program, _ = main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    main_program = parse_target_program(main, ir.SectionKind.Vector).program
     main = main_program.get_function(main.__name__)
 
     assert "block.row_max" in _program_ir(main)
@@ -413,7 +414,7 @@ def test_manual_col_expand_mul():
         pl.expand_mul(tile_out, tile_a, tile_col, dim=1)
         _test_result = pl.store(output, tile_out, [0, 0])
 
-    main_program, _ = main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    main_program = parse_target_program(main, ir.SectionKind.Vector).program
     main = main_program.get_function(main.__name__)
 
     assert "block.col_expand_mul" in _program_ir(main)
@@ -436,7 +437,7 @@ def test_manual_col_expand_div():
         pl.expand_div(tile_out, tile_a, tile_col, dim=1)
         _test_result = pl.store(output, tile_out, [0, 0])
 
-    main_program, _ = main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    main_program = parse_target_program(main, ir.SectionKind.Vector).program
     main = main_program.get_function(main.__name__)
 
     assert "block.col_expand_div" in _program_ir(main)
@@ -455,7 +456,7 @@ def test_manual_and_scalar():
         pl.and_(tile_out, tile_a, 7)
         _test_result = pl.store(output, tile_out, [0, 0])
 
-    main_program, _ = main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    main_program = parse_target_program(main, ir.SectionKind.Vector).program
     main = main_program.get_function(main.__name__)
 
     assert "block.ands" in _program_ir(main)
@@ -478,7 +479,7 @@ def test_manual_xor():
         pl.xor(tile_out, tile_a, tile_b, tmp)
         _test_result = pl.store(output, tile_out, [0, 0])
 
-    main_program, _ = main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    main_program = parse_target_program(main, ir.SectionKind.Vector).program
     main = main_program.get_function(main.__name__)
 
     assert "block.xor" in _program_ir(main)
@@ -498,7 +499,7 @@ def test_load_with_dynamic_valid_shape():
         pl.set_validshape(tile, [rows, cols])
         _test_result = pl.store(output, tile, [0, 0])
 
-    main_program, _ = main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    main_program = parse_target_program(main, ir.SectionKind.Vector).program
     main = main_program.get_function(main.__name__)
 
     ir_str = _program_ir(main)
@@ -535,7 +536,7 @@ def _parse_fillpad_tiles(dst_type, src_type, mode=pl.FillPadMode.NORMAL):
         pl.fillpad(dst, src, mode=mode)
 
     kind = ir.SectionKind.Cube if dst_space == pl.MemorySpace.Mat else ir.SectionKind.Vector
-    return fillpad_kernel.to_kernel_def().parse_target_program(kind)[0]
+    return parse_target_program(fillpad_kernel, kind).program
 
 
 @pytest.mark.parametrize("valid_shape", [None, [-1, -1], [5, 7]])
@@ -686,7 +687,7 @@ def test_fillpad_accepts_empty_valid_region_from_tile_group():
             pl.set_validshape(src, [0, 0])
             pl.fillpad(dst, src)
 
-    program, _ = main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(main, ir.SectionKind.Vector).program
     function = program.get_function(main.__name__)
     call = _find_call(function, "block.set_validshape")
     assert [dim.value for dim in call.args[1:]] == [0, 0]
@@ -702,7 +703,7 @@ def test_set_validshape_rejects_static_declared_valid_shape():
             tile = pl.make_tile(tile_type, addr=0)
             pl.set_validshape(tile, [rows, cols])
 
-        main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(main, ir.SectionKind.Vector)
 
 
 @pytest.mark.parametrize("row,error,match", [
@@ -765,7 +766,7 @@ def test_fillpad_modes_lower_to_one_block_op_with_mode_attr():
         pl.fillpad(expanded, src, mode=pl.FillPadMode.EXPAND)
         pl.fillpad(inplace_dst, inplace_src, mode=pl.FillPadMode.INPLACE)
 
-    program, _ = main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(main, ir.SectionKind.Vector).program
     function = program.get_function(main.__name__)
     calls = [
         stmt.value
@@ -790,7 +791,7 @@ def test_fillpad_normal_supports_inplace_l1_nz_tile():
         tile = pl.make_tile(tile_type, addr=0x0000)
         pl.fillpad(tile, tile)
 
-    program, _ = main.to_kernel_def().parse_target_program(ir.SectionKind.Cube)
+    program = parse_target_program(main, ir.SectionKind.Cube).program
     function = program.get_function(main.__name__)
     assert _find_call(function, "block.fillpad") is not None
 
@@ -808,7 +809,7 @@ def test_fillpad_inplace_requires_aliased_storage():
             dst = pl.make_tile(dst_type, addr=0x0100)
             pl.fillpad(dst, src, mode=pl.FillPadMode.INPLACE)
 
-        main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(main, ir.SectionKind.Vector)
 
 
 def test_fillpad_rejects_null_destination_pad():
@@ -821,7 +822,7 @@ def test_fillpad_rejects_null_destination_pad():
             dst = pl.make_tile(tile_type, addr=0x0100)
             pl.fillpad(dst, src)
 
-        main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(main, ir.SectionKind.Vector)
 
 
 def test_fillpad_expand_rejects_smaller_destination():
@@ -837,7 +838,7 @@ def test_fillpad_expand_rejects_smaller_destination():
             dst = pl.make_tile(dst_type, addr=0x0100)
             pl.fillpad(dst, src, mode=pl.FillPadMode.EXPAND)
 
-        main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(main, ir.SectionKind.Vector)
 
 
 @pytest.mark.parametrize("mode", [pl.FillPadMode.EXPAND, pl.FillPadMode.INPLACE])
@@ -857,7 +858,7 @@ def test_fillpad_l1_rejects_unsupported_modes(mode):
             dst = pl.make_tile(tile_type, addr=0x0000)
             pl.fillpad(dst, src, mode=mode)
 
-        main.to_kernel_def().parse_target_program(ir.SectionKind.Cube)
+        parse_target_program(main, ir.SectionKind.Cube)
 
 
 def test_insert_with_offset_sequence():
@@ -872,7 +873,7 @@ def test_insert_with_offset_sequence():
         pl.insert(dst, src, [8, 16])
         _test_result = pl.store(output, dst, [0, 0])
 
-    main_program, _ = main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    main_program = parse_target_program(main, ir.SectionKind.Vector).program
     main = main_program.get_function(main.__name__)
 
     ir_str = _program_ir(main)
@@ -888,7 +889,7 @@ def test_acc_to_mat_move_with_scalar_offset_preserves_quantization_and_phase():
         dst = pl.make_tile(dst_type, addr=0x4000)
         pl.move(dst, src, [16, 16], scale=0.5, phase=pl.STPhase.Final)
 
-    program, _ = main.to_kernel_def().parse_target_program(ir.SectionKind.Cube)
+    program = parse_target_program(main, ir.SectionKind.Cube).program
     call = _find_call(program.get_function(main.__name__), "block.move")
 
     assert len(call.args) == 4
@@ -908,7 +909,7 @@ def test_acc_to_mat_move_with_scaling_tile_offset_builds_move():
         scale = pl.make_tile(scale_type, addr=0x0000)
         pl.move(dst, src, [16, 16], scale=scale)
 
-    program, _ = main.to_kernel_def().parse_target_program(ir.SectionKind.Cube)
+    program = parse_target_program(main, ir.SectionKind.Cube).program
     call = _find_call(program.get_function(main.__name__), "block.move")
 
     assert len(call.args) == 4
@@ -942,7 +943,7 @@ def test_acc_to_vec_fp32_move_rejects_scale(monkeypatch, arch, layout, scale_kin
         pl.move(dst, src, scale=scale, acc_to_vec_mode=pl.AccToVecMode.SingleModeVec0)
 
     with pytest.raises(InvalidType, match="move: unsupported quantized layout/dtype combination"):
-        main.to_kernel_def().parse_target_program(ir.SectionKind.Cube)
+        parse_target_program(main, ir.SectionKind.Cube)
 
 
 def test_scaling_tile_move_rejects_unsupported_memory_path():
@@ -958,7 +959,7 @@ def test_scaling_tile_move_rejects_unsupported_memory_path():
             scale = pl.make_tile(scale_type, addr=0x0000)
             pl.move(dst, src, scale=scale)
 
-        main.to_kernel_def().parse_target_program(ir.SectionKind.Cube)
+        parse_target_program(main, ir.SectionKind.Cube)
 
 
 def test_move_insert_dispatch_validates_fused_parameters_in_insert():
@@ -972,7 +973,7 @@ def test_move_insert_dispatch_validates_fused_parameters_in_insert():
             dst = pl.make_tile(dst_type, addr=0x0000)
             pl.move(dst, src, [0, 0], scale=0.5)
 
-        main.to_kernel_def().parse_target_program(ir.SectionKind.Cube)
+        parse_target_program(main, ir.SectionKind.Cube)
 
 
 def test_move_rejects_non_2d_offset():
@@ -985,7 +986,7 @@ def test_move_rejects_non_2d_offset():
             dst = pl.make_tile(tile_type, addr=0x1000)
             pl.move(dst, src, [0])
 
-        main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(main, ir.SectionKind.Vector)
 
 
 @pytest.mark.parametrize(
@@ -1008,7 +1009,7 @@ def test_move_rejects_invalid_offset_element(offset, error, match):
             dst = pl.make_tile(tile_type, addr=0x1000)
             pl.move(dst, src, offset)
 
-        main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(main, ir.SectionKind.Vector)
 
 
 @pytest.mark.parametrize("offset", [[48, 8], [8, 40]])
@@ -1025,7 +1026,7 @@ def test_move_allows_static_window_to_exceed_shape(offset):
         dst = pl.make_tile(dst_type, addr=0x4000)
         pl.move(dst, src, offset)
 
-    main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    parse_target_program(main, ir.SectionKind.Vector)
 
 
 def test_move_allows_window_that_fits_runtime_valid_shape():
@@ -1042,7 +1043,7 @@ def test_move_allows_window_that_fits_runtime_valid_shape():
         pl.set_validshape(dst, [128, 96])
         pl.move(dst, src, [0, 96])
 
-    main.to_kernel_def().parse_target_program(ir.SectionKind.Cube)
+    parse_target_program(main, ir.SectionKind.Cube)
 
 
 @pytest.mark.parametrize("offset", [[48, 8], [8, 40]])
@@ -1059,7 +1060,7 @@ def test_insert_allows_static_window_to_exceed_shape(offset):
         dst = pl.make_tile(dst_type, addr=0x4000)
         pl.insert(dst, src, offset)
 
-    main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    parse_target_program(main, ir.SectionKind.Vector)
 
 
 def test_insert_transpose_checks_destination_axes_in_source_order():
@@ -1075,7 +1076,7 @@ def test_insert_transpose_checks_destination_axes_in_source_order():
         dst = pl.make_tile(dst_type, addr=0x0000)
         pl.insert(dst, src, [0, 16])
 
-    main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    parse_target_program(main, ir.SectionKind.Vector)
 
 
 def test_insert_accepts_tile_slice_window():
@@ -1091,7 +1092,7 @@ def test_insert_accepts_tile_slice_window():
         dst = pl.make_tile(dst_type, addr=0x0000)
         pl.insert(dst, src[:, :256], [0, 0])
 
-    main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    parse_target_program(main, ir.SectionKind.Vector)
 
 
 @pytest.mark.parametrize("dtype", [pl.DT_FP4E2M1, pl.DT_FP4E1M2])
@@ -1110,7 +1111,7 @@ def test_vec_nd_fp4_extract_requires_aligned_column_offset(dtype):
             dst = pl.make_tile(dst_type, addr=0x2000)
             pl.move(dst, src, [0, 32])
 
-        main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(main, ir.SectionKind.Vector)
 
 
 @pytest.mark.parametrize(
@@ -1136,7 +1137,7 @@ def test_insert_rejects_invalid_offset_element(offset, error, match):
             dst = pl.make_tile(dst_type, addr=0x1000)
             pl.insert(dst, src, offset)
 
-        main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(main, ir.SectionKind.Vector)
 
 
 @pytest.fixture
@@ -1325,7 +1326,7 @@ def test_acc_to_mat_insert_preserves_scale_relu_and_phase():
             phase=pl.STPhase.Final,
         )
 
-    program, _ = main.to_kernel_def().parse_target_program(ir.SectionKind.Cube)
+    program = parse_target_program(main, ir.SectionKind.Cube).program
     call = _find_call(program.get_function(main.__name__), "block.insert")
 
     assert len(call.args) == 5
@@ -1343,7 +1344,7 @@ def test_acc_to_mat_move_insert_dispatch_preserves_phase():
         dst = pl.make_tile(dst_type, addr=0x4000)
         pl.move(dst, src, [16, 16], phase=pl.STPhase.Final)
 
-    program, _ = main.to_kernel_def().parse_target_program(ir.SectionKind.Cube)
+    program = parse_target_program(main, ir.SectionKind.Cube).program
     call = _find_call(program.get_function(main.__name__), "block.insert")
 
     assert "phase" in call.kwargs
@@ -1358,7 +1359,7 @@ def test_acc_to_mat_whole_move_preserves_phase():
         dst = pl.make_tile(dst_type, addr=0x4000)
         pl.move(dst, src, phase=pl.STPhase.Final)
 
-    program, _ = main.to_kernel_def().parse_target_program(ir.SectionKind.Cube)
+    program = parse_target_program(main, ir.SectionKind.Cube).program
     call = _find_call(program.get_function(main.__name__), "block.move")
 
     assert "phase" in call.kwargs
@@ -1375,7 +1376,7 @@ def test_acc_to_mat_insert_with_scaling_tile_preserves_operand():
         scale = pl.make_tile(scale_type, addr=0x0000)
         pl.insert(dst, src, [16, 32], scale=scale)
 
-    program, _ = main.to_kernel_def().parse_target_program(ir.SectionKind.Cube)
+    program = parse_target_program(main, ir.SectionKind.Cube).program
     call = _find_call(program.get_function(main.__name__), "block.insert")
 
     assert len(call.args) == 5
@@ -1395,7 +1396,7 @@ def test_modern_acc_to_mat_move_accepts_supported_destination_layouts(monkeypatc
         dst = pl.make_tile(dst_type, addr=0x4000)
         pl.move(dst, src)
 
-    program, _ = main.to_kernel_def().parse_target_program(ir.SectionKind.Cube)
+    program = parse_target_program(main, ir.SectionKind.Cube).program
     assert_golden(program.get_function(main.__name__))
     assert "block.move" in _program_ir(program.get_function(main.__name__))
 
@@ -1435,7 +1436,7 @@ def test_acc_to_mat_move_accepts_supported_dtype_matrix(src_dtype, dst_dtype, wi
         else:
             pl.move(dst, src)
 
-    program, _ = main.to_kernel_def().parse_target_program(ir.SectionKind.Cube)
+    program = parse_target_program(main, ir.SectionKind.Cube).program
     assert "block.move" in _program_ir(program.get_function(main.__name__))
 
 
@@ -1450,7 +1451,7 @@ def test_acc_to_mat_move_rejects_acc_to_vec_mode():
             dst = pl.make_tile(dst_type, addr=0x4000)
             pl.move(dst, src, acc_to_vec_mode=pl.AccToVecMode.SingleModeVec0)
 
-        main.to_kernel_def().parse_target_program(ir.SectionKind.Cube)
+        parse_target_program(main, ir.SectionKind.Cube)
 
 
 def test_vec_to_vec_move_rejects_acc_to_vec_mode():
@@ -1463,7 +1464,7 @@ def test_vec_to_vec_move_rejects_acc_to_vec_mode():
             dst = pl.make_tile(tile_type, addr=0x2000)
             pl.move(dst, src, acc_to_vec_mode=pl.AccToVecMode.SingleModeVec0)
 
-        main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(main, ir.SectionKind.Vector)
 
 
 def test_vec_to_vec_move_rejects_relu_pre_mode():
@@ -1476,7 +1477,7 @@ def test_vec_to_vec_move_rejects_relu_pre_mode():
             dst = pl.make_tile(tile_type, addr=0x2000)
             pl.move(dst, src, relu_pre_mode=pl.ReluPreMode.NormalRelu)
 
-        main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(main, ir.SectionKind.Vector)
 
 
 def test_acc_to_mat_move_accepts_relu_pre_mode():
@@ -1488,7 +1489,7 @@ def test_acc_to_mat_move_accepts_relu_pre_mode():
         dst = pl.make_tile(dst_type, addr=0x4000)
         pl.move(dst, src, relu_pre_mode=pl.ReluPreMode.NormalRelu)
 
-    program, _ = main.to_kernel_def().parse_target_program(ir.SectionKind.Cube)
+    program = parse_target_program(main, ir.SectionKind.Cube).program
     call = _find_call(program.get_function(main.__name__), "block.move")
 
     assert "relu_pre_mode" in call.kwargs
@@ -1508,7 +1509,7 @@ def test_acc_to_vec_move_accepts_acc_to_vec_mode_and_relu_pre_mode():
             relu_pre_mode=pl.ReluPreMode.NormalRelu,
         )
 
-    program, _ = main.to_kernel_def().parse_target_program(ir.SectionKind.Cube)
+    program = parse_target_program(main, ir.SectionKind.Cube).program
     call = _find_call(program.get_function(main.__name__), "block.move")
 
     assert "acc_to_vec_mode" in call.kwargs
@@ -1531,7 +1532,7 @@ def test_acc_to_vec_move_rejects_dual_mode_with_relu_pre_mode(mode, shape, monke
         pl.move(dst, src, acc_to_vec_mode=mode, relu_pre_mode=pl.ReluPreMode.NormalRelu)
 
     with pytest.raises(NotSupported, match="relu_pre_mode cannot be combined with dual-mode"):
-        kernel.to_kernel_def().parse_target_program(ir.SectionKind.Cube)
+        parse_target_program(kernel, ir.SectionKind.Cube)
 
 
 _ATOMIC_ADD_DTYPES = (pl.DT_INT8, pl.DT_FP16, pl.DT_BF16, pl.DT_INT16, pl.DT_FP32, pl.DT_INT32)
@@ -1613,7 +1614,7 @@ def test_int64_atomic_add_is_rejected_at_the_dsl_call(auto_mutex, store_tile):
             pl.store(dst, tile, [0, 0], atomic=pl.AtomicType.AtomicAdd)
 
     with pytest.raises(InvalidType, match=r"AtomicAdd destination: unsupported dtype") as caught:
-        kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(kernel, ir.SectionKind.Vector)
     location = caught.value.span
     assert location["filename"] == __file__
     with open(__file__, encoding="utf-8") as source:
@@ -1627,7 +1628,7 @@ def test_acc_store_accepts_relu_pre_mode():
         tile = pl.make_tile(tile_type, addr=0x0000)
         pl.store(output, tile, [0, 0], relu_pre_mode=pl.ReluPreMode.NormalRelu)
 
-    program, _ = main.to_kernel_def().parse_target_program(ir.SectionKind.Cube)
+    program = parse_target_program(main, ir.SectionKind.Cube).program
     call = _find_call(program.get_function(main.__name__), "block.store")
 
     assert "relu_pre_mode" in call.kwargs
@@ -1642,7 +1643,7 @@ def test_vec_store_rejects_relu_pre_mode():
             tile = pl.make_tile(tile_type, addr=0x0000)
             pl.store(output, tile, [0, 0], relu_pre_mode=pl.ReluPreMode.NormalRelu)
 
-        main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(main, ir.SectionKind.Vector)
 
 
 def test_vec_store_tile_rejects_relu_pre_mode():
@@ -1654,7 +1655,7 @@ def test_vec_store_tile_rejects_relu_pre_mode():
             tile = pl.make_tile(tile_type, addr=0x0000)
             pl.store_tile(output, tile, [0, 0], relu_pre_mode=pl.ReluPreMode.NormalRelu)
 
-        main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(main, ir.SectionKind.Vector)
 
 
 @pytest.mark.parametrize(
@@ -1682,7 +1683,7 @@ def test_vec_to_vec_move_rejects_unsupported_layout_conversion(src_layout, dst_l
             dst = pl.make_tile(dst_type, addr=0x2000)
             pl.move(dst, src)
 
-        main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(main, ir.SectionKind.Vector)
 
 
 def test_vec_to_vec_move_with_offset_rejects_tmov_only_layout_conversion():
@@ -1701,7 +1702,7 @@ def test_vec_to_vec_move_with_offset_rejects_tmov_only_layout_conversion():
             dst = pl.make_tile(dst_type, addr=0x4000)
             pl.move(dst, src, [0, 0])
 
-        main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(main, ir.SectionKind.Vector)
 
 
 def test_mat_to_cube_move_with_offset_rejects_tmov_only_layout_conversion():
@@ -1726,7 +1727,7 @@ def test_mat_to_cube_move_with_offset_rejects_tmov_only_layout_conversion():
             dst = pl.make_tile(dst_type, addr=0x0000)
             pl.move(dst, src, [0, 0])
 
-        main.to_kernel_def().parse_target_program(ir.SectionKind.Cube)
+        parse_target_program(main, ir.SectionKind.Cube)
 
 
 @pytest.mark.parametrize("arch", ["3510", "9201"])
@@ -1756,7 +1757,7 @@ def test_mat_to_cube_move_without_offset_uses_move_layout_rules(
         dst = pl.make_tile(dst_type, addr=0x0000)
         pl.move(dst, src)
 
-    program, _ = main.to_kernel_def().parse_target_program(ir.SectionKind.Cube)
+    program = parse_target_program(main, ir.SectionKind.Cube).program
     assert_golden(program.get_function(main.__name__))
 
 
@@ -1782,7 +1783,7 @@ def test_mat_to_cube_move_without_offset_rejects_mismatched_shape(src_layout, ds
             dst = pl.make_tile(dst_type, addr=0x0000)
             pl.move(dst, src)
 
-        main.to_kernel_def().parse_target_program(ir.SectionKind.Cube)
+        parse_target_program(main, ir.SectionKind.Cube)
 
 
 @pytest.mark.parametrize(
@@ -1811,7 +1812,7 @@ def test_mat_to_cube_move_and_extract_reject_fp8e8m0(dst_memory, dst_layout, off
             else:
                 pl.move(dst, src, offset=offset)
 
-        main.to_kernel_def().parse_target_program(ir.SectionKind.Cube)
+        parse_target_program(main, ir.SectionKind.Cube)
 
 
 def test_vec_to_vec_move_rejects_unsupported_int64_dtype():
@@ -1826,7 +1827,7 @@ def test_vec_to_vec_move_rejects_unsupported_int64_dtype():
             dst = pl.make_tile(tile_type, addr=0x2000)
             pl.move(dst, src)
 
-        main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(main, ir.SectionKind.Vector)
 
 
 def test_vec_to_mat_move_allows_physical_copy_to_different_layout():
@@ -1842,7 +1843,7 @@ def test_vec_to_mat_move_allows_physical_copy_to_different_layout():
         dst = pl.make_tile(dst_type, addr=0x0000)
         pl.move(dst, src)
 
-    main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    parse_target_program(main, ir.SectionKind.Vector)
 
 
 def test_vec_to_mat_insert_allows_physical_copy_to_different_layout():
@@ -1858,7 +1859,7 @@ def test_vec_to_mat_insert_allows_physical_copy_to_different_layout():
         dst = pl.make_tile(dst_type, addr=0x0000)
         pl.insert(dst, src, [0, 0])
 
-    main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    parse_target_program(main, ir.SectionKind.Vector)
 
 
 @pytest.mark.parametrize("arch", ["3510", "9201"])
@@ -1874,7 +1875,7 @@ def test_acc_to_mat_move_rejects_unsupported_layout(monkeypatch, arch):
             dst = pl.make_tile(dst_type, addr=0x4000)
             pl.move(dst, src)
 
-        main.to_kernel_def().parse_target_program(ir.SectionKind.Cube)
+        parse_target_program(main, ir.SectionKind.Cube)
 
 
 @pytest.mark.parametrize("arch", ["3510", "9201"])
@@ -1890,7 +1891,7 @@ def test_acc_to_mat_move_rejects_unsupported_dtype_conversion(monkeypatch, arch)
             dst = pl.make_tile(dst_type, addr=0x4000)
             pl.move(dst, src)
 
-        main.to_kernel_def().parse_target_program(ir.SectionKind.Cube)
+        parse_target_program(main, ir.SectionKind.Cube)
 
 
 @pytest.mark.parametrize("layout", [pl.ND, pl.DN])
@@ -1905,7 +1906,7 @@ def test_acc_to_mat_extract_rejects_non_nz_destination_layout(layout):
             dst = pl.make_tile(dst_type, addr=0x4000)
             pl.move(dst, src, [0, 0])
 
-        main.to_kernel_def().parse_target_program(ir.SectionKind.Cube)
+        parse_target_program(main, ir.SectionKind.Cube)
 
 
 def test_acc_to_vec_extract_rejects_dn_destination_layout():
@@ -1923,7 +1924,7 @@ def test_acc_to_vec_extract_rejects_dn_destination_layout():
             dst = pl.make_tile(dst_type, addr=0x4000)
             pl.move(dst, src, [0, 0])
 
-        main.to_kernel_def().parse_target_program(ir.SectionKind.Cube)
+        parse_target_program(main, ir.SectionKind.Cube)
 
 
 def test_acc_to_mat_insert_rejects_unsupported_dtype_conversion():
@@ -1937,7 +1938,7 @@ def test_acc_to_mat_insert_rejects_unsupported_dtype_conversion():
             dst = pl.make_tile(dst_type, addr=0x4000)
             pl.insert(dst, src, [16, 32], scale=0.5)
 
-        main.to_kernel_def().parse_target_program(ir.SectionKind.Cube)
+        parse_target_program(main, ir.SectionKind.Cube)
 
 
 def test_manual_transpose():
@@ -1954,7 +1955,7 @@ def test_manual_transpose():
         pl.transpose(dst, src)
         _test_result = pl.store(output, dst, [0, 0])
 
-    main_program, _ = main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    main_program = parse_target_program(main, ir.SectionKind.Vector).program
     main = main_program.get_function(main.__name__)
 
     assert "block.transpose" in _program_ir(main)
@@ -1971,7 +1972,7 @@ def test_transpose_rejects_a_non_transposed_out_shape():
             dst = pl.make_tile(dst_type, addr=0x0020)
             pl.transpose(dst, src)
 
-        main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(main, ir.SectionKind.Vector)
 
 
 def test_get_block_idx_without_prefix():
@@ -1980,7 +1981,7 @@ def test_get_block_idx_without_prefix():
         _ = pl.get_block_idx()
         _test_result = output
 
-    main_program, _ = main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    main_program = parse_target_program(main, ir.SectionKind.Vector).program
     main = main_program.get_function(main.__name__)
 
     assert "get_block_idx" in _program_ir(main)
@@ -1992,7 +1993,7 @@ def test_get_cycle_without_prefix():
         _ = pl.get_cycle()
         _test_result = output
 
-    main_program, _ = main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    main_program = parse_target_program(main, ir.SectionKind.Vector).program
     main = main_program.get_function(main.__name__)
 
     assert "get_cycle" in _program_ir(main)
@@ -2013,7 +2014,7 @@ def test_set_validshape_tile_group_4buf():
         pl.load(tile_a, a, [0, 0])
         _test_result = pl.store(output, tile_a, [0, 0])
 
-    main_program, _ = main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    main_program = parse_target_program(main, ir.SectionKind.Vector).program
     main = main_program.get_function(main.__name__)
 
     ir_str = _program_ir(main)
@@ -2037,7 +2038,7 @@ def test_set_validshape_tile_group_single_tile():
         pl.load(tile_a, a, [0, 0])
         _test_result = pl.store(output, tile_a, [0, 0])
 
-    main_program, _ = main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    main_program = parse_target_program(main, ir.SectionKind.Vector).program
     main = main_program.get_function(main.__name__)
 
     ir_str = _program_ir(main)
@@ -2059,7 +2060,7 @@ def test_move_to_insert_subblock():
         pl.move(dst, src, [8, 8])
         _test_result = pl.store(output, dst, [0, 0])
 
-    main_program, _ = main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    main_program = parse_target_program(main, ir.SectionKind.Vector).program
     main = main_program.get_function(main.__name__)
 
     ir_str = _program_ir(main)
@@ -2079,7 +2080,7 @@ def test_move_equal_shape_stays_move():
         pl.move(dst, src, [0, 0])
         _test_result = pl.store(output, dst, [0, 0])
 
-    main_program, _ = main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    main_program = parse_target_program(main, ir.SectionKind.Vector).program
     main = main_program.get_function(main.__name__)
 
     ir_str = _program_ir(main)
@@ -2098,7 +2099,7 @@ def test_move_src_larger_stays_move():
         pl.move(dst, src, [0, 0])
         _test_result = pl.store(output, dst, [0, 0])
 
-    main_program, _ = main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    main_program = parse_target_program(main, ir.SectionKind.Vector).program
     main = main_program.get_function(main.__name__)
 
     ir_str = _program_ir(main)
@@ -2116,7 +2117,7 @@ def test_move_with_offset_rejects_incomparable_shapes_as_invalid_shape():
             src = pl.make_tile(src_type, addr=0x31200)
             pl.move(dst, src, [0, 0])
 
-        main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(main, ir.SectionKind.Vector)
 
 
 def test_make_tile_missing_addr_rejected():
@@ -2135,7 +2136,7 @@ def test_make_tile_missing_addr_rejected():
             pl.load(tile_a, a, [0, 0])
             _test_result = pl.store(output, tile_a, [0, 0])
 
-        main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(main, ir.SectionKind.Vector)
 
 
 def test_make_tile_size_is_derived_from_tile_type():
@@ -2149,7 +2150,7 @@ def test_make_tile_size_is_derived_from_tile_type():
         pl.load(tile_a, a, [0, 0])
         _test_result = pl.store(output, tile_a, [0, 0])
 
-    main_program, _ = main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    main_program = parse_target_program(main, ir.SectionKind.Vector).program
     main = main_program.get_function(main.__name__)
 
     # 128 * 128 elements * 2 bytes (FP16)
@@ -2169,7 +2170,7 @@ def test_make_tile_runtime_addr_rejected_with_compile_time_hint():
             pl.load(tile_a, a, [0, 0])
             _test_result = pl.store(output, tile_a, [0, 0])
 
-        main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(main, ir.SectionKind.Vector)
 
     assert "compile-time integer" in str(excinfo.value)
     assert "runtime value" in str(excinfo.value)
@@ -2188,7 +2189,7 @@ def test_make_tile_addr_after_tile_type():
         pl.load(tile_a, a, [0, 0])
         _test_result = pl.store(output, tile_a, [0, 0])
 
-    main_program, _ = main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    main_program = parse_target_program(main, ir.SectionKind.Vector).program
     main = main_program.get_function(main.__name__)
 
     ir_str = _program_ir(main)
@@ -2214,7 +2215,7 @@ def test_make_tile_builder_form_rejected():
             pl.load(tile_a, a, [0, 0])
             _test_result = pl.store(output, tile_a, [0, 0])
 
-        main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(main, ir.SectionKind.Vector)
 
 
 def test_make_tile_misaligned_addr_rejected():
@@ -2232,7 +2233,7 @@ def test_make_tile_misaligned_addr_rejected():
             pl.load(tile_a, a, [0, 0])
             _test_result = pl.store(output, tile_a, [0, 0])
 
-        main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(main, ir.SectionKind.Vector)
 
 
 def test_make_tile_runtime_addr_rejected_quoting_source():
@@ -2248,7 +2249,7 @@ def test_make_tile_runtime_addr_rejected_quoting_source():
             pl.load(tile_a, a, [0, 0])
             _test_result = pl.store(output, tile_a, [0, 0])
 
-        main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(main, ir.SectionKind.Vector)
 
     assert "compile-time integer" in str(excinfo.value)
     # the offending expression, not a repr of the parsed IR object
@@ -2270,7 +2271,7 @@ def test_make_tile_positional_addr_rejected():
             pl.load(tile_a, a, [0, 0])
             _test_result = pl.store(output, tile_a, [0, 0])
 
-        main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(main, ir.SectionKind.Vector)
 
 
 def test_make_tile_extra_positional_args_rejected_with_addr_keyword_hint():
@@ -2288,7 +2289,7 @@ def test_make_tile_extra_positional_args_rejected_with_addr_keyword_hint():
             pl.load(tile_a, a, [0, 0])
             _test_result = pl.store(output, tile_a, [0, 0])
 
-        main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(main, ir.SectionKind.Vector)
 
     assert "too many positional arguments" in str(excinfo.value)
     # the hint spells out the accepted spelling
@@ -2311,7 +2312,7 @@ def test_make_tile_addr_from_constant_expression():
         pl.load(tile_a, a, [0, 0])
         _test_result = pl.store(output, tile_a, [0, 0])
 
-    main_program, _ = main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    main_program = parse_target_program(main, ir.SectionKind.Vector).program
     main = main_program.get_function(main.__name__)
 
     assert 'memref_addr=4128' in _program_ir(main)
@@ -2335,7 +2336,7 @@ def test_modern_rejects_zz_nn_for_cube_buffers(monkeypatch, arch, memory, layout
             )
             tile = pl.make_tile(tt, addr=0x00000)  # noqa: F841
 
-        create_tile.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(create_tile, ir.SectionKind.Vector)
 
 
 @pytest.mark.parametrize("arch", ["3510", "9201"])
@@ -2352,7 +2353,7 @@ def test_modern_allows_regular_cube_buffer_layouts(monkeypatch, arch, assert_gol
         )
         tile = pl.make_tile(tt, addr=0x00000)  # noqa: F841
 
-    create_tile_program, _ = create_tile.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    create_tile_program = parse_target_program(create_tile, ir.SectionKind.Vector).program
     create_tile = create_tile_program.get_function(create_tile.__name__)
     assert_golden(create_tile)
 
@@ -2387,7 +2388,7 @@ def test_dump_data_rejects_l0a_l0b_buffers(monkeypatch, memory):
             tile = pl.make_tile(tt, addr=0x0000)
             pl.dump_data(tile)
 
-        main.to_kernel_def().parse_target_program(ir.SectionKind.Cube)
+        parse_target_program(main, ir.SectionKind.Cube)
 
 
 @pytest.mark.parametrize("dtype", [pl.DT_INT4, pl.DT_UINT4, pl.DT_FP4, pl.DT_HF4])
@@ -2398,7 +2399,7 @@ def test_dump_data_rejects_unsupported_dtypes(dtype):
         def main(inp: pl.Tensor[[32], dtype]):
             pl.dump_data(inp)
 
-        main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(main, ir.SectionKind.Vector)
 
 
 def test_high_dimensional_nz_load_store_use_last_two_axes_by_default():
@@ -2414,7 +2415,7 @@ def test_high_dimensional_nz_load_store_use_last_two_axes_by_default():
         pl.load(tile, inp, [1, 2, 16, 16])
         pl.store(out, tile, [1, 2, 16, 16])
 
-    main_program, _ = main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    main_program = parse_target_program(main, ir.SectionKind.Vector).program
     main = main_program.get_function(main.__name__)
     ir_text = _program_ir(main)
     assert "block.load" in ir_text
@@ -2435,7 +2436,7 @@ def test_store_and_store_tile_with_scaling_tile_use_store_op(monkeypatch):
         pl.store(out, acc, [0, 0], scale=scale)
         pl.store_tile(out, acc, [0, 0], scale=scale)
 
-    main_program, _ = main.to_kernel_def().parse_target_program(ir.SectionKind.Cube)
+    main_program = parse_target_program(main, ir.SectionKind.Cube).program
     main = main_program.get_function(main.__name__)
     ir_text = _program_ir(main)
     assert ir_text.count("block.store") == 2
@@ -2473,7 +2474,7 @@ def test_mat_load_rejects_dtype_mismatch(
         operation(tile, x, [0, 0], order=order)
 
     with pytest.raises(InvalidType, match=rf"{operation_name}: unsupported layout/dtype combination"):
-        main.to_kernel_def().parse_target_program(ir.SectionKind.Cube)
+        parse_target_program(main, ir.SectionKind.Cube)
 
 
 @pytest.mark.parametrize("arch", ["3510", "9201"])
@@ -2505,7 +2506,7 @@ def test_mat_load_accepts_same_layout_and_dtype(monkeypatch, arch, operation_nam
         tile = pl.make_tile(tile_type, addr=0)
         operation(tile, x, [0, 0], order=order)
 
-    program, _ = main.to_kernel_def().parse_target_program(ir.SectionKind.Cube)
+    program = parse_target_program(main, ir.SectionKind.Cube).program
     call = _find_call(program.get_function(main.__name__), "block.load")
     assert call.args[0].type.dtype == dtype
     assert call.args[1].type.dtype == dtype
@@ -2528,7 +2529,7 @@ def test_vec_load_accepts_same_width_dtype_mismatch(monkeypatch, arch, operation
         tile = pl.make_tile(tile_type, addr=0)
         operation(tile, x, [0, 0])
 
-    program, _ = main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(main, ir.SectionKind.Vector).program
     call = _find_call(program.get_function(main.__name__), "block.load")
     assert call.args[0].type.dtype == dst_dtype
     assert call.args[1].type.dtype == src_dtype
@@ -2547,7 +2548,7 @@ def test_high_dimensional_nz_load_rejects_non_final_transfer_axes():
             tile = pl.make_tile(tile_type, addr=0x1000)
             pl.load(tile, inp, [0, 0, 0, 0], order=[1, 3])
 
-        main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(main, ir.SectionKind.Vector)
 
 
 def test_high_dimensional_nz_store_rejects_non_final_transfer_axes():
@@ -2563,7 +2564,7 @@ def test_high_dimensional_nz_store_rejects_non_final_transfer_axes():
             tile = pl.make_tile(tile_type, addr=0x1000)
             pl.store(out, tile, [0, 0, 0, 0], order=[1, 3])
 
-        main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(main, ir.SectionKind.Vector)
 
 
 def test_single_column_vec_tile_rejects_explicit_nd_with_dn_hint():
@@ -2580,7 +2581,7 @@ def test_single_column_vec_tile_rejects_explicit_nd_with_dn_hint():
             tile = pl.make_tile(tile_type, addr=0x0000)
             pl.load(tile, x, [0, 0])
 
-        main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(main, ir.SectionKind.Vector)
 
 
 def test_single_column_mat_tile_rejects_explicit_nd_with_dn_hint(monkeypatch):
@@ -2598,7 +2599,7 @@ def test_single_column_mat_tile_rejects_explicit_nd_with_dn_hint(monkeypatch):
             )
             pl.make_tile(tile_type, addr=0x0000)
 
-        main.to_kernel_def().parse_target_program(ir.SectionKind.Cube)
+        parse_target_program(main, ir.SectionKind.Cube)
 
 
 def test_non_column_dn_load_requires_descending_order():
@@ -2612,7 +2613,7 @@ def test_non_column_dn_load_requires_descending_order():
             tile = pl.make_tile(tile_type, addr=0x0000)
             pl.load(tile, x, [0, 0])
 
-        main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(main, ir.SectionKind.Vector)
 
 
 def test_nz_tensor_to_non_column_dn_tile_reports_layout_incompatibility(monkeypatch):
@@ -2628,7 +2629,7 @@ def test_nz_tensor_to_non_column_dn_tile_reports_layout_incompatibility(monkeypa
             tile = pl.make_tile(tile_type, addr=0x0000)
             pl.load(tile, x, [0, 0])
 
-        main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(main, ir.SectionKind.Vector)
 
 
 def test_non_column_dn_load_tile_rejects_ascending_order():
@@ -2642,7 +2643,7 @@ def test_non_column_dn_load_tile_rejects_ascending_order():
             tile = pl.make_tile(tile_type, addr=0x0000)
             pl.load_tile(tile, x, [0, 0], order=[0, 1])
 
-        main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(main, ir.SectionKind.Vector)
 
 
 @pytest.mark.parametrize("operation_name", ["load", "load_tile"])
@@ -2671,7 +2672,7 @@ def test_load_rejects_strided_contiguous_axis(operation_name, transposed, memory
         operation(tile, view, [0, 0], order=order)
 
     with pytest.raises(InvalidArgument, match=rf"{operation_name}: .*contiguous axis 1, got 2"):
-        main.to_kernel_def().parse_target_program(section)
+        parse_target_program(main, section)
 
 
 @pytest.mark.parametrize("memory_space", [pl.MemorySpace.Vec, pl.MemorySpace.Mat])
@@ -2750,7 +2751,7 @@ def test_non_column_dn_load_accepts_descending_order():
         tile = pl.make_tile(tile_type, addr=0x0000)
         pl.load(tile, x, [0, 0], order=[1, 0])
 
-    program, _ = main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(main, ir.SectionKind.Vector).program
     function = program.get_function(main.__name__)
     assert_ir_matches_dump(_find_call(function, "block.load"), Path(__file__).with_suffix(".pypto"))
 
@@ -2764,7 +2765,7 @@ def test_non_column_dn_load_tile_accepts_descending_order():
         tile = pl.make_tile(tile_type, addr=0x0000)
         pl.load_tile(tile, x, [0, 0], order=[1, 0])
 
-    program, _ = main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(main, ir.SectionKind.Vector).program
     function = program.get_function(main.__name__)
     assert_ir_matches_dump(_find_call(function, "block.load"), Path(__file__).with_suffix(".pypto"))
 
@@ -2789,7 +2790,7 @@ def test_load_tile_nonsquare_offsets(auto_mutex, order, layout, tile_offsets, ex
         tile = pl.make_tile(tile_type, addr=0)
         pl.load_tile(tile, x, tile_offsets, order=order)
 
-    program, _ = main.to_kernel_def().parse_target_program(ir.SectionKind.Cube)
+    program = parse_target_program(main, ir.SectionKind.Cube).program
     call = _find_call(program.get_function(main.__name__), "block.load")
     assert [offset.value for offset in call.args[2].elements] == expected
     attrs = ir.get_attributes(call)
@@ -2807,7 +2808,7 @@ def test_load_tile_nonsquare_offsets_with_default_order(auto_mutex):
         tile = pl.make_tile(tile_type, addr=0)
         pl.load_tile(tile, x, [1, 1])
 
-    program, _ = main.to_kernel_def().parse_target_program(ir.SectionKind.Cube)
+    program = parse_target_program(main, ir.SectionKind.Cube).program
     call = _find_call(program.get_function(main.__name__), "block.load")
     assert [offset.value for offset in call.args[2].elements] == [64, 128]
     attrs = ir.get_attributes(call)
@@ -2825,7 +2826,7 @@ def test_load_tile_transposed_high_dim_offsets():
         tile = pl.make_tile(tile_type, addr=0)
         pl.load_tile(tile, x, [1, 1, 2, 1], order=[3, 1])
 
-    program, _ = main.to_kernel_def().parse_target_program(ir.SectionKind.Cube)
+    program = parse_target_program(main, ir.SectionKind.Cube).program
     call = _find_call(program.get_function(main.__name__), "block.load")
     assert [offset.value for offset in call.args[2].elements] == [1, 128, 2, 64]
     attrs = ir.get_attributes(call)
@@ -2849,7 +2850,7 @@ def test_if_merged_non_column_dn_load_requires_descending_order():
                 tile = b
             pl.load(tile, x, [0, 0])
 
-        main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(main, ir.SectionKind.Vector)
 
 
 # ===========================================================================
@@ -2866,7 +2867,7 @@ def test_load_rejects_length1_order():
             tile = pl.make_tile(tile_type, addr=0x0000)
             pl.load(tile, a, [0, 0], order=[0])
 
-        main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(main, ir.SectionKind.Vector)
 
 
 def test_load_rejects_empty_order():
@@ -2878,7 +2879,7 @@ def test_load_rejects_empty_order():
             tile = pl.make_tile(tile_type, addr=0x0000)
             pl.load(tile, a, [0, 0], order=[])
 
-        main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(main, ir.SectionKind.Vector)
 
 
 def test_load_rejects_merged_order_for_vec_destination():
@@ -2891,7 +2892,7 @@ def test_load_rejects_merged_order_for_vec_destination():
             tile = pl.make_tile(tile_type, addr=0x0000)
             pl.load(tile, a, [0, 0, 0], order=[0, 1, 2])
 
-        main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(main, ir.SectionKind.Vector)
 
 
 def test_store_rejects_length1_order():
@@ -2903,7 +2904,7 @@ def test_store_rejects_length1_order():
             tile = pl.make_tile(tile_type, addr=0x0000)
             pl.store(out, tile, [0, 0], order=[0])
 
-        main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(main, ir.SectionKind.Vector)
 
 
 def test_load_rejects_order_on_rank1_tensor():
@@ -2916,7 +2917,7 @@ def test_load_rejects_order_on_rank1_tensor():
             tile = pl.make_tile(tile_type, addr=0x0000)
             pl.load(tile, a, [0], order=[0])
 
-        main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(main, ir.SectionKind.Vector)
 
 
 def test_rank1_load_without_order_accepted():
@@ -2928,7 +2929,7 @@ def test_rank1_load_without_order_accepted():
         tile = pl.make_tile(tile_type, addr=0x0000)
         pl.load(tile, a, [0])
 
-    main_program, _ = main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    main_program = parse_target_program(main, ir.SectionKind.Vector).program
     ir_str = _program_ir(main_program.get_function(main.__name__))
     assert "block.load" in ir_str
     assert "tile_dims" not in ir_str
@@ -2943,7 +2944,7 @@ def test_load_accepts_explicit_2_element_order():
         tile = pl.make_tile(tile_type, addr=0x0000)
         pl.load(tile, a, [0, 0], order=[0, 1])
 
-    main_program, _ = main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    main_program = parse_target_program(main, ir.SectionKind.Vector).program
     ir_str = _program_ir(main_program.get_function(main.__name__))
     assert "block.load" in ir_str
     assert "tile_dims=[0, 1]" in ir_str
@@ -2958,7 +2959,7 @@ def test_load_order_value_range_still_enforced():
             tile = pl.make_tile(tile_type, addr=0x0000)
             pl.load(tile, a, [0, 0], order=[0, 2])
 
-        main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(main, ir.SectionKind.Vector)
 
 
 def test_load_order_uniqueness_still_enforced():
@@ -2970,7 +2971,7 @@ def test_load_order_uniqueness_still_enforced():
             tile = pl.make_tile(tile_type, addr=0x0000)
             pl.load(tile, a, [0, 0], order=[0, 0])
 
-        main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(main, ir.SectionKind.Vector)
 
 
 def test_load_tile_rejects_length1_order():
@@ -2982,7 +2983,7 @@ def test_load_tile_rejects_length1_order():
             tile = pl.make_tile(tile_type, addr=0x0000)
             pl.load_tile(tile, a, [0, 0], order=[0])
 
-        main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(main, ir.SectionKind.Vector)
 
 
 def test_load_tile_accepts_explicit_2_element_order():
@@ -2992,7 +2993,7 @@ def test_load_tile_accepts_explicit_2_element_order():
         tile = pl.make_tile(tile_type, addr=0x0000)
         pl.load_tile(tile, a, [0, 0], order=[0, 1])
 
-    main_program, _ = main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    main_program = parse_target_program(main, ir.SectionKind.Vector).program
     ir_str = _program_ir(main_program.get_function(main.__name__))
     assert "block.load" in ir_str
     assert "tile_dims=[0, 1]" in ir_str
@@ -3005,7 +3006,7 @@ def test_store_accepts_explicit_2_element_order():
         tile = pl.make_tile(tile_type, addr=0x0000)
         pl.store(out, tile, [0, 0], order=[0, 1])
 
-    main_program, _ = main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    main_program = parse_target_program(main, ir.SectionKind.Vector).program
     ir_str = _program_ir(main_program.get_function(main.__name__))
     assert "block.store" in ir_str
 
@@ -3019,7 +3020,7 @@ def test_store_tile_rejects_length1_order():
             tile = pl.make_tile(tile_type, addr=0x0000)
             pl.store_tile(out, tile, [0, 0], order=[0])
 
-        main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(main, ir.SectionKind.Vector)
 
 
 def test_store_tile_accepts_explicit_2_element_order():
@@ -3029,7 +3030,7 @@ def test_store_tile_accepts_explicit_2_element_order():
         tile = pl.make_tile(tile_type, addr=0x0000)
         pl.store_tile(out, tile, [0, 0], order=[0, 1])
 
-    main_program, _ = main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    main_program = parse_target_program(main, ir.SectionKind.Vector).program
     ir_str = _program_ir(main_program.get_function(main.__name__))
     assert "block.store" in ir_str
 
@@ -3052,7 +3053,7 @@ def test_expand_mul_rejects_scalar_dtype_mismatch():
             out = pl.make_tile(out_type, addr=0x20000)
             pl.expand_mul(out, src, scalar, dim=0)
 
-        main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(main, ir.SectionKind.Vector)
 
 
 @pytest.mark.parametrize("dst_dtype", [pl.DT_FP8E4M3FN, pl.DT_FP8E5M2])
@@ -3081,7 +3082,7 @@ def test_cast_fp32_to_fp8_rejects_direction_rounding(mode, dst_dtype):
             pl.cast(dst_tile, src_tile, mode=mode)
             _test_result = pl.store(output, dst_tile, [0, 0])
 
-        main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(main, ir.SectionKind.Vector)
 
 
 def test_cast_fp32_to_fp8_defaults_to_rint():
@@ -3095,7 +3096,7 @@ def test_cast_fp32_to_fp8_defaults_to_rint():
         pl.cast(dst_tile, src_tile)
         _test_result = pl.store(output, dst_tile, [0, 0])
 
-    main_program, _ = main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    main_program = parse_target_program(main, ir.SectionKind.Vector).program
     call = _find_call(main_program.get_function(main.__name__), "block.cast")
 
     assert int(call.kwargs["mode"]) == int(pl.RoundMode.CAST_RINT)
@@ -3113,7 +3114,7 @@ def test_cast_fp32_to_fp8_accepts_explicit_nearest_even_modes(mode):
         pl.cast(dst_tile, src_tile, mode=mode)
         _test_result = pl.store(output, dst_tile, [0, 0])
 
-    main_program, _ = main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    main_program = parse_target_program(main, ir.SectionKind.Vector).program
     call = _find_call(main_program.get_function(main.__name__), "block.cast")
 
     assert int(call.kwargs["mode"]) == int(mode)
@@ -3130,7 +3131,7 @@ def test_cast_fp32_to_fp16_keeps_direction_rounding():
         pl.cast(dst_tile, src_tile, mode=pl.RoundMode.CAST_FLOOR)
         _test_result = pl.store(output, dst_tile, [0, 0])
 
-    main_program, _ = main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    main_program = parse_target_program(main, ir.SectionKind.Vector).program
     call = _find_call(main_program.get_function(main.__name__), "block.cast")
 
     assert int(call.kwargs["mode"]) == int(pl.RoundMode.CAST_FLOOR)
@@ -3151,7 +3152,7 @@ def test_axpy_rejects_multiplier_the_half_scalar_cannot_hold():
             pl.axpy(out_tile, src_tile, 70000.0)
             _test_result = pl.store(output, out_tile, [0, 0])
 
-        main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(main, ir.SectionKind.Vector)
 
 
 def test_cast_rejects_src_valid_region_smaller_than_out():
@@ -3168,7 +3169,7 @@ def test_cast_rejects_src_valid_region_smaller_than_out():
             pl.cast(dst_tile, src_tile, mode=pl.RoundMode.CAST_NONE)
             _test_result = pl.store(output, dst_tile, [0, 0])
 
-        main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(main, ir.SectionKind.Vector)
 
 
 @pytest.mark.parametrize(
@@ -3193,7 +3194,7 @@ def test_cast_explicit_none_mode_resolves_like_omitted(out_dtype, expected_mode)
         pl.cast(dst_tile, src_tile, mode=None)
         _test_result = pl.store(output, dst_tile, [0, 0])
 
-    main_program, _ = main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    main_program = parse_target_program(main, ir.SectionKind.Vector).program
     call = _find_call(main_program.get_function(main.__name__), "block.cast")
 
     assert int(call.kwargs["mode"]) == int(expected_mode)
@@ -3223,7 +3224,7 @@ def test_histogram_u16_idx_requires_dn():
             dst = pl.make_tile(dst_type, addr=0x4000)
             pl.histogram(dst, src, idx, is_msb=False)
 
-        main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(main, ir.SectionKind.Vector)
 
 
 def test_histogram_u32_lsb_idx_requires_nd():
@@ -3245,7 +3246,7 @@ def test_histogram_u32_lsb_idx_requires_nd():
             dst = pl.make_tile(dst_type, addr=0x5000)
             pl.histogram(dst, src, idx, is_msb=False)
 
-        main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(main, ir.SectionKind.Vector)
 
 
 def test_histogram_src_requires_nd():
@@ -3267,7 +3268,7 @@ def test_histogram_src_requires_nd():
             dst = pl.make_tile(dst_type, addr=0x4000)
             pl.histogram(dst, src, idx, is_msb=False)
 
-        main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(main, ir.SectionKind.Vector)
 
 
 def test_histogram_u16_msb_skips_idx_layout():
@@ -3287,7 +3288,7 @@ def test_histogram_u16_msb_skips_idx_layout():
         dst = pl.make_tile(dst_type, addr=0x4000)
         pl.histogram(dst, src, idx, is_msb=True)
 
-    main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    parse_target_program(main, ir.SectionKind.Vector)
 
 
 def test_histogram_u32_msb_skips_idx_layout():
@@ -3307,7 +3308,7 @@ def test_histogram_u32_msb_skips_idx_layout():
         dst = pl.make_tile(dst_type, addr=0x5000)
         pl.histogram(dst, src, idx, is_msb=True)
 
-    main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    parse_target_program(main, ir.SectionKind.Vector)
 
 
 # ---------------------------------------------------------------------------
@@ -3330,7 +3331,7 @@ def test_mrgsort_rejects_misaligned_block_len():
             dst = pl.make_tile(dst_type, addr=0x1000)
             pl.mrgsort(dst, src, block_len=251)
 
-        main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(main, ir.SectionKind.Vector)
 
 
 def test_mrgsort_rejects_out_of_range_records():
@@ -3348,7 +3349,7 @@ def test_mrgsort_rejects_out_of_range_records():
             dst = pl.make_tile(dst_type, addr=0x1000)
             pl.mrgsort(dst, src, block_len=0)
 
-        main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(main, ir.SectionKind.Vector)
 
 
 def test_mrgsort_accepts_valid_block_len():
@@ -3364,7 +3365,7 @@ def test_mrgsort_accepts_valid_block_len():
         dst = pl.make_tile(dst_type, addr=0x1000)
         pl.mrgsort(dst, src, block_len=256)
 
-    main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    parse_target_program(main, ir.SectionKind.Vector)
 
 
 def test_mrgsort_rejects_fp32_odd_block_len():
@@ -3382,7 +3383,7 @@ def test_mrgsort_rejects_fp32_odd_block_len():
             dst = pl.make_tile(dst_type, addr=0x2000)
             pl.mrgsort(dst, src, block_len=3)
 
-        main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(main, ir.SectionKind.Vector)
 
 
 @pytest.mark.parametrize("dtype", [pl.DT_FP4E2M1, pl.DT_FP4E1M2])
@@ -3398,7 +3399,7 @@ def test_gathermask_rejects_unsupported_dtype(dtype):
             out = pl.make_tile(tile_type, addr=0x4000)
             pl.gathermask(out, src, pattern_mode=1)
 
-        main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(main, ir.SectionKind.Vector)
 
 
 def _build_gather_index_form(src_dtype, idx_dtype):
@@ -3413,7 +3414,7 @@ def _build_gather_index_form(src_dtype, idx_dtype):
         out = pl.make_tile(src_type, addr=0x8000)
         pl.gather(out, src, idx)
 
-    return main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    return parse_target_program(main, ir.SectionKind.Vector).program
 
 
 @pytest.mark.parametrize("src_dtype", [pl.DT_INT8, pl.DT_UINT8])
@@ -3445,7 +3446,7 @@ def test_gather_rejects_16bit_index_for_64bit_data(src_dtype, idx_dtype):
 )
 def test_gather_accepts_supported_index_widths(src_dtype, idx_dtype):
     """b8 data takes b16 indices, b64 data takes b32 indices and b16/b32 data takes either."""
-    program, _ = _build_gather_index_form(src_dtype, idx_dtype)
+    program = _build_gather_index_form(src_dtype, idx_dtype)
     assert _find_call(program.get_function("main"), "block.gather") is not None
 
 
@@ -3463,7 +3464,7 @@ def test_gather_rejects_offset_in_index_form(src_dtype, idx_dtype):
         pl.gather(out, src, idx, offset=16)
 
     with pytest.raises(InvalidVal, match="gather: 'offset' is only supported in the compare form"):
-        main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(main, ir.SectionKind.Vector)
 
 
 def test_gather_cmp_accepts_offset():
@@ -3488,7 +3489,7 @@ def test_gather_cmp_accepts_offset():
         )
         pl.gather(out, src, k_value, cdst, tmp, cmp_mode=0, offset=16)
 
-    program, _ = main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(main, ir.SectionKind.Vector).program
     assert _find_call(program.get_function("main"), "block.gather").kwargs["offset"] == 16
 
 
@@ -3521,7 +3522,7 @@ def _build_gather_cmp_form(src_dtype, k_dtype, cdst_dtype, cmp_mode):
         )
         pl.gather(out, src, k_value, cdst, tmp, cmp_mode=cmp_mode)
 
-    return main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    return parse_target_program(main, ir.SectionKind.Vector).program
 
 
 @pytest.mark.parametrize("src_dtype", [pl.DT_INT64, pl.DT_BF16, pl.DT_FP8E4M3FN])
@@ -3564,7 +3565,7 @@ def test_gather_cmp_rejects_gt_mode_for_uint16_data():
 )
 def test_gather_cmp_accepts_supported_dtypes(src_dtype, k_dtype, cmp_mode):
     """Compare-form sources pair with a same-dtype or uint16/uint32 k-value tile."""
-    program, _ = _build_gather_cmp_form(src_dtype, k_dtype, pl.DT_UINT32, cmp_mode)
+    program = _build_gather_cmp_form(src_dtype, k_dtype, pl.DT_UINT32, cmp_mode)
     assert _find_call(program.get_function("main"), "block.gather") is not None
 
 
@@ -3576,7 +3577,7 @@ def _build_abs(dtype):
         out = pl.make_tile(tile_type, addr=0x4000)
         pl.abs(out, src)
 
-    return main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    return parse_target_program(main, ir.SectionKind.Vector).program
 
 
 def _build_neg(dtype):
@@ -3587,12 +3588,12 @@ def _build_neg(dtype):
         out = pl.make_tile(tile_type, addr=0x4000)
         pl.neg(out, src)
 
-    return main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    return parse_target_program(main, ir.SectionKind.Vector).program
 
 
 def test_abs_accepts_int64():
     """TABS routes int64 through Int64Unary, so DT_INT64 tiles are accepted."""
-    program, _ = _build_abs(pl.DT_INT64)
+    program = _build_abs(pl.DT_INT64)
     assert _find_call(program.get_function("main"), "block.abs") is not None
 
 
@@ -3606,7 +3607,7 @@ def test_abs_rejects_unsupported_dtype(dtype):
 @pytest.mark.parametrize("dtype", [pl.DT_INT64, pl.DT_UINT64])
 def test_neg_accepts_64bit_dtype(dtype):
     """TNEG lowers to TMULS(-1), whose Int64Scalar path covers int64/uint64."""
-    program, _ = _build_neg(dtype)
+    program = _build_neg(dtype)
     assert _find_call(program.get_function("main"), "block.neg") is not None
 
 
@@ -3631,7 +3632,7 @@ def test_partmul_rejects_64bit_dtype(dtype):
             out = pl.make_tile(tile_type, addr=0x8000)
             pl.partmul(out, src0, src1)
 
-        main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(main, ir.SectionKind.Vector)
 
 
 @pytest.mark.parametrize("dtype", [pl.DT_INT8, pl.DT_UINT8])
@@ -3651,7 +3652,7 @@ def test_expand_mul_rejects_8bit_dtype(dtype):
             out = pl.make_tile(tile_type, addr=0x10000)
             pl.expand_mul(out, src, vec, dim=0)
 
-        main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(main, ir.SectionKind.Vector)
 
 
 @pytest.mark.parametrize("dtype", [pl.DT_INT8, pl.DT_UINT8, pl.DT_BF16])
@@ -3671,7 +3672,7 @@ def test_expand_div_rejects_unsupported_dtype(dtype):
             out = pl.make_tile(tile_type, addr=0x10000)
             pl.expand_div(out, src, vec, dim=0)
 
-        main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(main, ir.SectionKind.Vector)
 
 
 # ---------------------------------------------------------------------------
@@ -3700,7 +3701,7 @@ def test_shl_rejects_literal_outside_lhs_width(dtype, value, match):
             with pl.section_vector():
                 pl.shl(out, lhs, value)
 
-        main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(main, ir.SectionKind.Vector)
 
 
 @pytest.mark.parametrize(
@@ -3721,7 +3722,7 @@ def test_shr_rejects_literal_outside_lhs_width(dtype, value, match):
             with pl.section_vector():
                 pl.shr(out, lhs, value)
 
-        main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(main, ir.SectionKind.Vector)
 
 
 @pytest.mark.parametrize("dtype,value", [(pl.DT_INT32, 0), (pl.DT_INT32, 31), (pl.DT_INT8, 7)])
@@ -3734,7 +3735,7 @@ def test_shl_accepts_literal_inside_lhs_width(dtype, value):
         with pl.section_vector():
             pl.shl(out, lhs, value)
 
-    program, _ = main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(main, ir.SectionKind.Vector).program
     assert "block.shls" in str(program.get_function(main.__name__))
 
 
@@ -3748,7 +3749,7 @@ def test_shr_accepts_literal_inside_lhs_width(value):
         with pl.section_vector():
             pl.shr(out, lhs, value)
 
-    program, _ = main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(main, ir.SectionKind.Vector).program
     assert "block.shrs" in str(program.get_function(main.__name__))
 
 
@@ -3761,7 +3762,7 @@ def test_shl_runtime_scalar_stays_unchecked():
         with pl.section_vector():
             pl.shl(out, lhs, amount)
 
-    program, _ = main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(main, ir.SectionKind.Vector).program
     assert "block.shls" in str(program.get_function(main.__name__))
 
 
@@ -3775,7 +3776,7 @@ def test_shr_tile_rhs_stays_unchecked():
         with pl.section_vector():
             pl.shr(out, lhs, rhs)
 
-    program, _ = main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(main, ir.SectionKind.Vector).program
     assert "block.shr" in str(program.get_function(main.__name__))
 
 
@@ -3800,7 +3801,7 @@ def test_axpy_rejects_runtime_scalar_of_mismatched_dtype():
             pl.axpy(out_tile, src_tile, alpha)
             _test_result = pl.store(output, out_tile, [0, 0])
 
-        main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(main, ir.SectionKind.Vector)
 
 
 def test_axpy_accepts_runtime_scalar_matching_src_dtype():
@@ -3813,7 +3814,7 @@ def test_axpy_accepts_runtime_scalar_matching_src_dtype():
         pl.axpy(out_tile, src_tile, alpha)
         _test_result = pl.store(output, out_tile, [0, 0])
 
-    program, _ = main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(main, ir.SectionKind.Vector).program
     assert "block.axpy" in str(program.get_function(main.__name__))
 
 
@@ -3838,7 +3839,7 @@ def test_axpy_half_upconvert_path_rejects_fp32_runtime_scalar():
             pl.axpy(out_tile, src_tile, alpha)
             _test_result = pl.store(output, out_tile, [0, 0])
 
-        main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(main, ir.SectionKind.Vector)
 
 
 def test_axpy_half_upconvert_path_accepts_fp16_runtime_scalar():
@@ -3856,7 +3857,7 @@ def test_axpy_half_upconvert_path_accepts_fp16_runtime_scalar():
         pl.axpy(out_tile, src_tile, alpha)
         _test_result = pl.store(output, out_tile, [0, 0])
 
-    program, _ = main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(main, ir.SectionKind.Vector).program
     assert "block.axpy" in str(program.get_function(main.__name__))
 
 
@@ -3872,7 +3873,7 @@ def test_axpy_runtime_scalar_rejection_keeps_literal_path():
         pl.axpy(out_tile, src_tile, 2.0)
         _test_result = pl.store(output, out_tile, [0, 0])
 
-    program, _ = main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(main, ir.SectionKind.Vector).program
     assert "block.axpy" in str(program.get_function(main.__name__))
 
 
@@ -3897,7 +3898,7 @@ def test_cmps_rejects_runtime_scalar_of_mismatched_dtype():
             pl.eq(mask, tile_a, scalar)
             _test_result = pl.store(output, mask, [0, 0])
 
-        main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(main, ir.SectionKind.Vector)
 
 
 def test_cmps_accepts_runtime_scalar_matching_lhs_dtype():
@@ -3915,7 +3916,7 @@ def test_cmps_accepts_runtime_scalar_matching_lhs_dtype():
         pl.eq(mask, tile_a, scalar)
         _test_result = pl.store(output, mask, [0, 0])
 
-    program, _ = main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(main, ir.SectionKind.Vector).program
     assert "block.cmps" in str(program.get_function(main.__name__))
 
 
@@ -3986,7 +3987,7 @@ def test_integer_tile_scalar_rejects_fractional_float(operation_name, monkeypatc
     monkeypatch.setenv("PYPTOPRO_JIT_ARCH", "3510")
     with pytest.raises(InvalidType, match="must be an integer scalar"):
         kernel = _tile_scalar_kernel(operation_name, 1.5)
-        kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(kernel, ir.SectionKind.Vector)
 
 
 @pytest.mark.parametrize(
@@ -3997,7 +3998,7 @@ def test_integer_tile_scalar_rejects_integral_or_negative_float(operation_name, 
     monkeypatch.setenv("PYPTOPRO_JIT_ARCH", "3510")
     with pytest.raises(InvalidType, match="must be an integer scalar"):
         kernel = _tile_scalar_kernel(operation_name, scalar)
-        kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(kernel, ir.SectionKind.Vector)
 
 
 # Comparisons already check runtime dtypes; all four entries now use exact dtype matching.
@@ -4006,7 +4007,7 @@ def test_integer_tile_scalar_rejects_runtime_float(operation_name, monkeypatch):
     monkeypatch.setenv("PYPTOPRO_JIT_ARCH", "3510")
     with pytest.raises(InvalidType, match="unsupported dtype fp32, supported: int32"):
         kernel = _tile_scalar_kernel(operation_name, 1.5, use_runtime_scalar=True)
-        kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(kernel, ir.SectionKind.Vector)
 
 
 @pytest.mark.parametrize(
@@ -4027,7 +4028,7 @@ def test_tile_scalar_rejects_runtime_dtype_mismatch(operation_name, tile_dtype, 
         kernel = _tile_scalar_kernel(
             operation_name, 1, use_runtime_scalar=True, tile_dtype=tile_dtype, scalar_dtype=scalar_dtype
         )
-        kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(kernel, ir.SectionKind.Vector)
 
 
 def test_integer_tile_scalar_contract_preserves_valid_ir(monkeypatch):
@@ -4067,7 +4068,8 @@ def test_integer_tile_scalar_contract_preserves_valid_ir(monkeypatch):
             pl.maximum(integer_out, integer_src, integer_rhs)
             pl.minimum(integer_out, integer_src, integer_rhs)
 
-    program, matched = main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    parsed = parse_target_program(main, ir.SectionKind.Vector)
+    program, matched = parsed.program, parsed.matched
     assert matched
     assert_ir_matches_dump(program, Path(__file__).with_name("test_integer_tile_scalar_contract.pypto"))
 
@@ -4084,7 +4086,7 @@ def test_exp_without_algo_keeps_instruction_default():
         pl.exp(dst, src)
         _test_result = pl.store(output, dst, [0, 0])
 
-    main_program, _ = main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    main_program = parse_target_program(main, ir.SectionKind.Vector).program
     call = _find_call(main_program.get_function(main.__name__), "block.exp")
     assert "algo" not in call.kwargs
 
@@ -4101,7 +4103,7 @@ def test_exp_algo_high_precision_forwarded():
         pl.exp(dst, src, algo=pl.AlgoMode.HIGH_PRECISION)
         _test_result = pl.store(output, dst, [0, 0])
 
-    main_program, _ = main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    main_program = parse_target_program(main, ir.SectionKind.Vector).program
     call = _find_call(main_program.get_function(main.__name__), "block.exp")
     assert int(call.kwargs["algo"]) == int(pl.AlgoMode.HIGH_PRECISION)
 
@@ -4119,7 +4121,7 @@ def test_cast_without_satmode_keeps_path_default():
         pl.cast(dst, src)
         _test_result = pl.store(output, dst, [0, 0])
 
-    main_program, _ = main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    main_program = parse_target_program(main, ir.SectionKind.Vector).program
     main_fn = main_program.get_function(main.__name__)
 
     call = _find_call(main_fn, "block.cast")
@@ -4139,7 +4141,7 @@ def test_cast_satmode_on_lowers_to_one():
         pl.cast(dst, src, satmode=pl.SaturateMode.ON)
         _test_result = pl.store(output, dst, [0, 0])
 
-    main_program, _ = main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    main_program = parse_target_program(main, ir.SectionKind.Vector).program
     main_fn = main_program.get_function(main.__name__)
 
     call = _find_call(main_fn, "block.cast")
@@ -4160,7 +4162,7 @@ def test_cast_satmode_on_allowed_for_int_narrowing():
         pl.cast(dst, src, satmode=pl.SaturateMode.ON)
         _test_result = pl.store(output, dst, [0, 0])
 
-    main_program, _ = main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    main_program = parse_target_program(main, ir.SectionKind.Vector).program
     main_fn = main_program.get_function(main.__name__)
 
     call = _find_call(main_fn, "block.cast")
@@ -4180,7 +4182,7 @@ def test_cast_satmode_on_is_forwarded_for_type_extension():
         pl.cast(dst, src, satmode=pl.SaturateMode.ON)
         _test_result = pl.store(output, dst, [0, 0])
 
-    main_program, _ = main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    main_program = parse_target_program(main, ir.SectionKind.Vector).program
     main_fn = main_program.get_function(main.__name__)
 
     call = _find_call(main_fn, "block.cast")
@@ -4200,7 +4202,7 @@ def test_cast_satmode_on_allowed_for_float_narrowing():
         pl.cast(dst, src, satmode=pl.SaturateMode.ON)
         _test_result = pl.store(output, dst, [0, 0])
 
-    main_program, _ = main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    main_program = parse_target_program(main, ir.SectionKind.Vector).program
     main_fn = main_program.get_function(main.__name__)
 
     call = _find_call(main_fn, "block.cast")
@@ -4220,7 +4222,7 @@ def test_cast_satmode_on_allowed_for_same_width_float():
         pl.cast(dst, src, satmode=pl.SaturateMode.ON)
         _test_result = pl.store(output, dst, [0, 0])
 
-    main_program, _ = main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    main_program = parse_target_program(main, ir.SectionKind.Vector).program
     main_fn = main_program.get_function(main.__name__)
 
     call = _find_call(main_fn, "block.cast")
@@ -4240,7 +4242,7 @@ def test_cast_satmode_on_is_forwarded_for_same_type():
         pl.cast(dst, src, satmode=pl.SaturateMode.ON)
         _test_result = pl.store(output, dst, [0, 0])
 
-    main_program, _ = main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    main_program = parse_target_program(main, ir.SectionKind.Vector).program
     main_fn = main_program.get_function(main.__name__)
 
     call = _find_call(main_fn, "block.cast")
@@ -4260,7 +4262,7 @@ def test_cast_satmode_off_is_forwarded_on_non_saturating_path():
         pl.cast(dst, src, satmode=pl.SaturateMode.OFF)
         _test_result = pl.store(output, dst, [0, 0])
 
-    main_program, _ = main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    main_program = parse_target_program(main, ir.SectionKind.Vector).program
     main_fn = main_program.get_function(main.__name__)
 
     call = _find_call(main_fn, "block.cast")
@@ -4281,7 +4283,7 @@ def test_cast_satmode_on_is_forwarded_for_int_widening():
         pl.cast(dst, src, satmode=pl.SaturateMode.ON)
         _test_result = pl.store(output, dst, [0, 0])
 
-    main_program, _ = main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    main_program = parse_target_program(main, ir.SectionKind.Vector).program
     main_fn = main_program.get_function(main.__name__)
 
     call = _find_call(main_fn, "block.cast")
@@ -4304,7 +4306,7 @@ def test_add_relu_cast_without_satmode_keeps_path_default():
         pl.add_relu_cast(dst, lhs, rhs, target_type=pl.DT_INT32)
         _test_result = pl.store(output, dst, [0, 0])
 
-    main_program, _ = main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    main_program = parse_target_program(main, ir.SectionKind.Vector).program
     call = _find_call(main_program.get_function(main.__name__), "block.add_relu_cast")
     assert "satmode" not in call.kwargs
 
@@ -4325,7 +4327,7 @@ def test_add_relu_cast_satmode_on_lowers_to_one():
         pl.add_relu_cast(dst, lhs, rhs, target_type=pl.DT_INT8, satmode=pl.SaturateMode.ON)
         _test_result = pl.store(output, dst, [0, 0])
 
-    main_program, _ = main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    main_program = parse_target_program(main, ir.SectionKind.Vector).program
     call = _find_call(main_program.get_function(main.__name__), "block.add_relu_cast")
     assert int(call.kwargs["satmode"]) == int(pl.SaturateMode.ON)
 
@@ -4346,7 +4348,7 @@ def test_sub_relu_cast_satmode_on_lowers_to_one():
         pl.sub_relu_cast(dst, lhs, rhs, target_type=pl.DT_INT8, satmode=pl.SaturateMode.ON)
         _test_result = pl.store(output, dst, [0, 0])
 
-    main_program, _ = main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    main_program = parse_target_program(main, ir.SectionKind.Vector).program
     call = _find_call(main_program.get_function(main.__name__), "block.sub_relu_cast")
     assert int(call.kwargs["satmode"]) == int(pl.SaturateMode.ON)
 
@@ -4367,7 +4369,7 @@ def test_mul_cast_satmode_on_lowers_to_one():
         pl.mul_cast(dst, lhs, rhs, target_type=pl.DT_INT16, satmode=pl.SaturateMode.ON)
         _test_result = pl.store(output, dst, [0, 0])
 
-    main_program, _ = main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    main_program = parse_target_program(main, ir.SectionKind.Vector).program
     call = _find_call(main_program.get_function(main.__name__), "block.mul_cast")
     assert int(call.kwargs["satmode"]) == int(pl.SaturateMode.ON)
 
@@ -4388,7 +4390,7 @@ def test_fused_cast_satmode_on_is_forwarded_for_type_extension():
         pl.add_relu_cast(dst, lhs, rhs, target_type=pl.DT_FP32, satmode=pl.SaturateMode.ON)
         _test_result = pl.store(output, dst, [0, 0])
 
-    main_program, _ = main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    main_program = parse_target_program(main, ir.SectionKind.Vector).program
     call = _find_call(main_program.get_function(main.__name__), "block.add_relu_cast")
     assert int(call.kwargs["satmode"]) == int(pl.SaturateMode.ON)
 
@@ -4409,7 +4411,7 @@ def test_mul_cast_satmode_off_forwarded_on_widening_path():
         pl.mul_cast(dst, lhs, rhs, target_type=pl.DT_FP32, satmode=pl.SaturateMode.OFF)
         _test_result = pl.store(output, dst, [0, 0])
 
-    main_program, _ = main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    main_program = parse_target_program(main, ir.SectionKind.Vector).program
     call = _find_call(main_program.get_function(main.__name__), "block.mul_cast")
     assert int(call.kwargs["satmode"]) == 0
 
@@ -4511,7 +4513,7 @@ def test_acc_to_mat_move_accepts_supported_dtype_matrix_9201(monkeypatch, arch, 
         else:
             pl.move(dst, src)
 
-    program, _ = main.to_kernel_def().parse_target_program(ir.SectionKind.Cube)
+    program = parse_target_program(main, ir.SectionKind.Cube).program
     assert "block.move" in _program_ir(program.get_function(main.__name__))
 
 
@@ -4543,7 +4545,7 @@ def test_vec_to_vec_move_rejects_unsupported_layout_conversion_9201(monkeypatch,
             dst = pl.make_tile(dst_type, addr=0x2000)
             pl.move(dst, src)
 
-        main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(main, ir.SectionKind.Vector)
 
 
 @pytest.mark.parametrize("arch,accepted", [("3510", True), ("9201", False)])
@@ -4570,12 +4572,11 @@ def test_layout_dtype_selects_arch_specific_move_table(monkeypatch, arch, accept
         dst = pl.make_tile(dst_type, addr=0x4000)
         pl.move(dst, src)
 
-    kernel_def = main.to_kernel_def()
     if accepted:
-        kernel_def.parse_target_program(ir.SectionKind.Cube)
+        parse_target_program(main, ir.SectionKind.Cube)
     else:
         with pytest.raises(InvalidType, match="move: unsupported layout/dtype combination"):
-            kernel_def.parse_target_program(ir.SectionKind.Cube)
+            parse_target_program(main, ir.SectionKind.Cube)
 
 
 @pytest.mark.parametrize("arch,accepted", [("3510", True), ("9201", False)])
@@ -4600,12 +4601,11 @@ def test_layout_dtype_selects_arch_specific_load_table(monkeypatch, arch, accept
         tile = pl.make_tile(tile_type, addr=0)
         pl.load(tile, x, [0, 0])
 
-    kernel_def = main.to_kernel_def()
     if accepted:
-        kernel_def.parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(main, ir.SectionKind.Vector)
     else:
         with pytest.raises(InvalidType, match="load: unsupported layout/dtype combination"):
-            kernel_def.parse_target_program(ir.SectionKind.Vector)
+            parse_target_program(main, ir.SectionKind.Vector)
 
 
 @pytest.mark.parametrize(

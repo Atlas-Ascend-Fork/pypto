@@ -20,6 +20,7 @@ import re
 from pypto_pro import ir
 from pypto_pro._errors import InvalidOperation
 import pypto_pro.language as pl
+from pypto_pro.runtime.kernel import parse_target_program
 import pytest
 
 
@@ -35,7 +36,7 @@ def scalar_aliases(x: pl.Tensor[[1], pl.DT_FP32]):
 
 
 def test_public_aliases_parse_and_export():
-    program, _ = scalar_aliases.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(scalar_aliases, ir.SectionKind.Vector).program
     text = str(program)
     printed = text
     printed = re.sub(r'memref_id=\d+', 'memref_id=<id>', printed)

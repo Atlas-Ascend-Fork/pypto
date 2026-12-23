@@ -12,6 +12,7 @@ from pathlib import Path
 
 from pypto_pro._errors import InvalidType, InvalidVal, NotSupported
 import pypto_pro.language as pl
+from pypto_pro.runtime.kernel import parse_target_program
 import pytest
 
 from pypto.pypto_impl import ir
@@ -20,7 +21,7 @@ _GOLDEN_DIR = Path(__file__).parent / "test_block_atomic_ir"
 
 
 def _parse(kernel):
-    program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(kernel, ir.SectionKind.Vector).program
     return program.get_function(kernel.__name__)
 
 

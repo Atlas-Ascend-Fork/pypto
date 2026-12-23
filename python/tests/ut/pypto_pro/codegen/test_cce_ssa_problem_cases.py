@@ -19,7 +19,7 @@ from test_common import capture_codegen_targets
 def _compile_cube(kernel) -> str:
     from pypto_pro.runtime.jit import _assemble_cv_source
 
-    cube, vector = capture_codegen_targets(kernel.to_kernel_def(), NpuArch.DAV_3510, "")
+    cube, vector = capture_codegen_targets(kernel, NpuArch.DAV_3510, "")
     source = _assemble_cv_source(cube, vector).content
     return source.split("#if defined(__DAV_VEC__)")[0]
 

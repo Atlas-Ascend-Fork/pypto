@@ -22,15 +22,15 @@ from __future__ import annotations
 from pypto_pro import ir
 import pypto_pro.language as pl
 from pypto_pro.language.parser.decorator import is_vector_function
+from pypto_pro.runtime.kernel import parse_target_program
 
 from .test_inline_helper_return import _walk_statements
 
 
 def _parse(kernel):
-    """Parse one jit kernel's target program and return (program, kernel_def)."""
-    kdef = kernel.to_kernel_def()
-    program, _ = kdef.parse_target_program(ir.SectionKind.Aicpu)
-    return program, kdef
+    """Parse one jit kernel's target program and return (program, kernel)."""
+    program = parse_target_program(kernel, ir.SectionKind.Aicpu).program
+    return program, kernel
 
 
 def test_aicpu_kernel_carries_no_vector_function_marker():

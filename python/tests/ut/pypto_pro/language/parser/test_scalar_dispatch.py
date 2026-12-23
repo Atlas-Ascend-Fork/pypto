@@ -15,6 +15,7 @@ when called with scalar arguments.
 """
 
 import pypto_pro.language as pl
+from pypto_pro.runtime.kernel import parse_target_program
 from pypto_pro.runtime.platform import NpuArch
 import pytest
 from test_common import capture_codegen_targets
@@ -42,7 +43,7 @@ def test_simd_element_reads_keep_scalar_promotion(dtype, expected, use_tile):
             second = container[0, 1]
             pl.setval(container, 2, first + second)
 
-    program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(kernel, ir.SectionKind.Vector).program
     function = program.get_function("kernel")
     loads = [
         stmt.value
@@ -75,7 +76,7 @@ def test_setval_literal_forms_keep_the_same_ir_dtype_and_codegen():
             pl.setval(tile, offset=1, value=1)
             pl.store(out, tile, [0, 0])
 
-    program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(kernel, ir.SectionKind.Vector).program
     function = program.get_function("kernel")
     stores = [
         stmt.value
@@ -90,7 +91,7 @@ def test_setval_literal_forms_keep_the_same_ir_dtype_and_codegen():
 
     from pypto_pro.runtime.jit import _assemble_cv_source
 
-    cube, vector = capture_codegen_targets(kernel.to_kernel_def(), NpuArch.DAV_3510, "")
+    cube, vector = capture_codegen_targets(kernel, NpuArch.DAV_3510, "")
     source = _assemble_cv_source(cube, vector).content
     setval_lines = [line.strip() for line in source.splitlines() if ".SetValue(" in line]
     assert len(setval_lines) == 2
@@ -108,7 +109,7 @@ def test_expands_literal_forms_keep_the_same_ir_dtype():
             pl.expands(tile, scalar=3)
             pl.store(out, tile, [0, 0])
 
-    program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(kernel, ir.SectionKind.Vector).program
     function = program.get_function("kernel")
     expands = [
         stmt.value
@@ -128,7 +129,7 @@ def test_simd_subscript_store_materializes_rhs_call():
         with pl.section_vector():
             data[0, 1] = pl.getval(data, 0)
 
-    program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(kernel, ir.SectionKind.Vector).program
     statements = list(program.get_function("kernel").body.stmts)
     loads = [
         (index, stmt) for index, stmt in enumerate(statements)
@@ -163,7 +164,7 @@ def test_simd_integer_reads_merge_as_int64_across_branches():
                 value = pl.getval(unsigned, 0)
             out[0] = value
 
-    program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(kernel, ir.SectionKind.Vector).program
     function = program.get_function("kernel")
     branch = next(stmt for stmt in function.body.stmts if isinstance(stmt, ir.IfStmt))
     assert len(branch.return_vars) == 1
@@ -191,7 +192,7 @@ def test_tile_min_still_works():
         out: pl.Tensor[[32, 32], pl.DT_FP32] = pl.store(x, tile_c, [0, 0])
         _test_result = out
 
-    test_tile_min_program, _ = test_tile_min.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    test_tile_min_program = parse_target_program(test_tile_min, ir.SectionKind.Vector).program
     test_tile_min = test_tile_min_program.get_function(test_tile_min.__name__)
 
     assert isinstance(test_tile_min, ir.Function)
@@ -206,7 +207,7 @@ def test_scalar_bf16_element_copy_is_still_allowed():
             value = pl.getval(data, 0)
             pl.setval(data, 2, value)
 
-    program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(kernel, ir.SectionKind.Vector).program
     function = program.get_function("kernel")
     loads = [
         stmt.value for stmt in function.body.stmts
@@ -230,7 +231,7 @@ def test_tile_level_bf16_ops_are_still_allowed():
             pl.setval(out, 0, pl.const(1.5, pl.DT_BF16))
             pl.store(data, out, [0, 0])
 
-    program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(kernel, ir.SectionKind.Vector).program
     function = program.get_function("kernel")
     calls = [
         stmt.value.name for stmt in function.body.stmts
@@ -253,7 +254,7 @@ def test_tile_scalar_op_keeps_a_runtime_bf16_scalar():
             pl.add(dst, src, value)
             pl.store(out, dst, [0, 0])
 
-    program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(kernel, ir.SectionKind.Vector).program
     function = program.get_function("kernel")
     adds = [
         stmt.value for stmt in function.body.stmts
@@ -280,7 +281,7 @@ def test_simt_function_keeps_scalar_bf16():
         with pl.section_vector():
             vf_body[1](dst, src)
 
-    program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(kernel, ir.SectionKind.Vector).program
     function = program.get_function("vf_body")
     assigns = [stmt.value for stmt in function.body.stmts if isinstance(stmt, ir.AssignStmt)]
     assert any(isinstance(value, ir.Add) and value.type.dtype == pl.DT_BF16 for value in assigns)

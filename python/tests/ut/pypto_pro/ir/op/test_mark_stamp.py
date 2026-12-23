@@ -15,6 +15,7 @@ from pathlib import Path
 
 from pypto_pro import ir
 import pypto_pro.language as pl
+from pypto_pro.runtime.kernel import parse_target_program
 import pytest
 from test_common import assert_ir_matches_dump
 
@@ -49,7 +50,7 @@ def test_mark_stamp_ir_attributes_and_source_span(target, pipe, stamp_id):
     def kernel():
         pl.mark_stamp(pipe, stamp_id)
 
-    program, _ = kernel.to_kernel_def().parse_target_program(target)
+    program = parse_target_program(kernel, target).program
     function = program.get_function("kernel")
     statements = [stmt for stmt in function.body.stmts if isinstance(stmt, ir.AssignStmt)]
     assert len(statements) == 1
@@ -76,7 +77,8 @@ def test_mark_stamp_mixed_target_ir(target, pipes, golden):
             pl.mark_stamp(pipe=pl.PipeType.V, id=1 + 2)
             pl.mark_stamp(pl.PipeType.MTE3, id=4095)
 
-    program, matched = kernel.to_kernel_def().parse_target_program(target)
+    parsed = parse_target_program(kernel, target)
+    program, matched = parsed.program, parsed.matched
     assert matched
     function = program.get_function("kernel")
     statements = [stmt for stmt in function.body.stmts if isinstance(stmt, ir.AssignStmt)]
@@ -94,7 +96,7 @@ def test_mark_stamp_stays_inside_loop_and_branch_ir():
             if i == 0:
                 pl.mark_stamp(pl.PipeType.S, 10)
 
-    program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(kernel, ir.SectionKind.Vector).program
     function = program.get_function("kernel")
     loop = next(stmt for stmt in function.body.stmts if isinstance(stmt, ir.ForStmt))
     loop_statements = [stmt for stmt in loop.body.stmts if isinstance(stmt, ir.AssignStmt) and not stmt.targets]

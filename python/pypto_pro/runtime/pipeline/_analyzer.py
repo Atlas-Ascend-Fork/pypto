@@ -1103,7 +1103,9 @@ def _operand_names(operand, decl_names: dict) -> tuple:
     return tuple(dict.fromkeys(found))
 
 
-def probe_kernel_facts(kernel_def, bound_signature=None) -> KernelFacts:
+def probe_kernel_facts(
+    kernel, source_info=None, concrete_key=None, datatype_consts=None, bound_signature=None,
+) -> KernelFacts:
     """Probe-parse the kernel once per target, for the facts only the parser can give.
 
     The parsed IR is discarded; what the parse learns is collected into a KernelFacts.
@@ -1111,7 +1113,10 @@ def probe_kernel_facts(kernel_def, bound_signature=None) -> KernelFacts:
     from pypto.pypto_impl import ir
     from pypto_pro.ir._utils import _is_struct_type
     from pypto_pro.language.parser._ast_parser import ASTParser
+    from pypto_pro.runtime.kernel import extract_func_source_info
 
+    if source_info is None:
+        source_info = extract_func_source_info(kernel._func)
     facts = KernelFacts()
     if_const = facts.if_const_map
     var_types = facts.var_types
@@ -1137,18 +1142,18 @@ def probe_kernel_facts(kernel_def, bound_signature=None) -> KernelFacts:
     for target in (ir.SectionKind.Cube, ir.SectionKind.Vector):
         # The probe discards parsed IR, so AUTO placeholders do not need resolution.
         parser = ASTParser(
-            kernel_def._source_file,
-            kernel_def._source_lines,
+            source_info._source_file,
+            source_info._source_lines,
             target,
-            kernel_def._line_offset,
-            kernel_def._col_offset,
-            strict_ssa=kernel_def._strict_ssa,
-            closure_vars=kernel_def._closure_vars,
-            auto_mutex=kernel_def._auto_mutex,
+            source_info._line_offset,
+            source_info._col_offset,
+            strict_ssa=False,
+            closure_vars=kernel._closure_vars or {},
+            auto_mutex=kernel._auto_mutex,
             auto_pipeline=True,
             debug_info=ir.IRDebugInfo(),
-            tilingkey_consts=kernel_def._tilingkey_consts,
-            datatype_consts=kernel_def._datatype_consts,
+            tilingkey_consts=concrete_key,
+            datatype_consts=datatype_consts,
             bound_signature=bound_signature,
             void_return_only=True,
             void_return_context="@pl.jit",
@@ -1225,7 +1230,7 @@ def probe_kernel_facts(kernel_def, bound_signature=None) -> KernelFacts:
             return bound
 
         parser._bind_inline_arguments = _bind
-        parser.parse_function(kernel_def._func_def, func_type=kernel_def._func_type)
+        parser.parse_function(source_info._func_def, func_type=kernel._func_type)
 
         def resolved(value):
             # An inner loop may forward an enclosing loop's argument.

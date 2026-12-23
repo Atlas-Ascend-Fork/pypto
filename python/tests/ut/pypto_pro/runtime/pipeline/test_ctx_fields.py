@@ -236,7 +236,7 @@ def _argument_positions(tree: ast.AST, callee: str) -> list:
 def test_an_argument_inside_a_helper_does_not_type_a_stage_argument_at_the_same_position():
     # The case only tests something while the two positions really coincide.
     helper = ast.parse(textwrap.dedent(inspect.getsource(_halve)))
-    kernel = position_shared_with_helper.to_kernel_def()._func_def
+    kernel = ast.parse(textwrap.dedent(inspect.getsource(position_shared_with_helper._func)))
     assert _argument_positions(helper, "_ident")[0] == _argument_positions(kernel, "scale")[1]
     result = transform(position_shared_with_helper)
     declarations = _ctx_declarations(result)

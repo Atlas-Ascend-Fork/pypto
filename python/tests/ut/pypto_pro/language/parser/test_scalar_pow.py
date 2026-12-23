@@ -13,6 +13,7 @@
 from pypto_pro import ir
 from pypto_pro._errors import NotSupported
 import pypto_pro.language as pl
+from pypto_pro.runtime.kernel import parse_target_program
 import pytest
 
 
@@ -33,4 +34,4 @@ def test_power_syntax_is_rejected_before_codegen(dtype, vf):
                 _result = operand ** 2
 
     with pytest.raises(NotSupported, match="Unsupported binary operator: Pow"):
-        kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(kernel, ir.SectionKind.Vector)

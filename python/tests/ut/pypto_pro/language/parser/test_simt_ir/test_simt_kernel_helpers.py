@@ -15,6 +15,7 @@ from pathlib import Path
 
 from pypto_pro import ir
 import pypto_pro.language as pl
+from pypto_pro.runtime.kernel import parse_target_program
 import pytest
 
 
@@ -55,7 +56,7 @@ def test_integer_load_preserves_dtype_in_entry_and_nested_helper(dtype, mode):
         with pl.section_vector():
             mixed[32](dst, src)
 
-    program, _ = (pure if mode == "simt" else host).to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program((pure if mode == "simt" else host), ir.SectionKind.Vector).program
     printed = str(program)
     golden_path = Path(__file__).with_name(f"{Path(__file__).stem}__{mode}_{dtype.to_string()}.pypto")
     golden = golden_path.read_text(encoding="utf-8")

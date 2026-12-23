@@ -20,6 +20,7 @@ from pypto_pro import ir
 from pypto_pro._errors import NotSupported, PyptoProError
 import pypto_pro.language as pl
 from pypto_pro.language import Vf as vf  # noqa: N813
+from pypto_pro.runtime.kernel import parse_target_program
 import pytest
 
 from pypto.pypto_impl import NpuArch
@@ -40,7 +41,7 @@ def _tiling_copy(x: pl.Ptr[pl.DT_INT32], tiling: CopyTiling):
 @pytest.mark.parametrize("arch,argc", [(NpuArch.DAV_3510, 11), (NpuArch.DAV_9201, 13)])
 def test_tiling_copy_intrinsic_signature(arch, argc, monkeypatch, codegen_9201):
     monkeypatch.setenv("PYPTOPRO_JIT_ARCH", str(arch))
-    _, vector = codegen_9201(_tiling_copy.to_kernel_def(), arch)
+    _, vector = codegen_9201(_tiling_copy, arch)
     assert "#include <pypto_tiling_copy.h>" in vector.content
     assert "pypto::tiling::LoadVector(tiling_0, tiling_0_ptr);" in vector.content
 
@@ -97,7 +98,7 @@ def test_mat_to_operand_move_uses_offset_instruction(arch, memory, auto_mutex, w
             else:
                 pl.move(dst, src)
 
-    cube, _ = codegen_9201(kernel.to_kernel_def(), arch)
+    cube, _ = codegen_9201(kernel, arch)
     assert ("get_buf(PIPE_MTE1," in cube.content) == auto_mutex
     instruction = "TEXTRACT" if with_offset else "TMOV"
     assert instruction + "(" in cube.content or instruction + "<" in cube.content
@@ -120,14 +121,13 @@ def test_9201_simd_kernel_codegen_remains_supported(monkeypatch, codegen_9201):
             pl.add(dst, src, src)
             pl.store(out, dst, [0, 0])
 
-    kernel_def = kernel.to_kernel_def()
-    cube, vector = codegen_9201(kernel_def, NpuArch.DAV_9201)
+    cube, vector = codegen_9201(kernel, NpuArch.DAV_9201)
 
     assert cube is None
     assert "TADD(" in vector.content or "TADD<" in vector.content
     assert "cce::async_invoke" not in vector.content
     assert vector.required_dynamic_ub_size == 0
-    assert not kernel_def.requires_simt
+    assert not parse_target_program(kernel, ir.SectionKind.Vector).requires_simt
 
 
 @pl.vector_function
@@ -152,7 +152,8 @@ def _shift_kernel(x: pl.Ptr[pl.DT_INT32]):
 @pytest.mark.parametrize("arch", [NpuArch.DAV_3510, NpuArch.DAV_9201])
 def test_register_shift_unsigned_operand_is_9201_only(arch, monkeypatch, assert_golden):
     monkeypatch.setenv("PYPTOPRO_JIT_ARCH", str(arch))
-    program, matched = _shift_kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    parsed = parse_target_program(_shift_kernel, ir.SectionKind.Vector)
+    program, matched = parsed.program, parsed.matched
     assert matched
     assert_golden(program, "vector-ir")
     source = CCECodegen(ir.SectionKind.Vector).generate_single(program, arch)
@@ -189,7 +190,8 @@ def test_vf_shift_runtime_scalar_count_abi(arch, monkeypatch, assert_golden):
             shift(dst, count)
 
     monkeypatch.setenv("PYPTOPRO_JIT_ARCH", str(arch))
-    program, matched = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    parsed = parse_target_program(kernel, ir.SectionKind.Vector)
+    program, matched = parsed.program, parsed.matched
     assert matched
     assert_golden(program, "vector-ir")
     cpp = CCECodegen(ir.SectionKind.Vector).generate_single(program, arch)
@@ -219,7 +221,8 @@ def test_vf_shift_right_b64_runtime_count(arch, monkeypatch):
             shift(src_tile, dst_tile, count)
 
     monkeypatch.setenv("PYPTOPRO_JIT_ARCH", str(arch))
-    program, matched = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    parsed = parse_target_program(kernel, ir.SectionKind.Vector)
+    program, matched = parsed.program, parsed.matched
     assert matched
     cpp = CCECodegen(ir.SectionKind.Vector).generate_single(program, arch)
     signed = "signed_result_0_shift_"
@@ -256,7 +259,8 @@ def test_vf_shift_unsigned_register_count(arch, count_dtype, monkeypatch, assert
             shift(dst)
 
     monkeypatch.setenv("PYPTOPRO_JIT_ARCH", str(arch))
-    program, matched = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    parsed = parse_target_program(kernel, ir.SectionKind.Vector)
+    program, matched = parsed.program, parsed.matched
     assert matched
     codegen = CCECodegen(ir.SectionKind.Vector)
     if arch == NpuArch.DAV_9201 and count_dtype == pl.DT_UINT32:
@@ -283,7 +287,7 @@ def test_dual_destination_move_retains_3510_and_rejects_9201(arch, mode, shape, 
 
     if arch == NpuArch.DAV_9201:
         with pytest.raises(NotSupported, match="DualModeSplitM/DualModeSplitN"):
-            codegen_9201(kernel.to_kernel_def(), arch)
+            codegen_9201(kernel, arch)
     else:
-        cube, _ = codegen_9201(kernel.to_kernel_def(), arch)
+        cube, _ = codegen_9201(kernel, arch)
         assert "TMOV" in cube.content

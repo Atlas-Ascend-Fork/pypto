@@ -24,6 +24,7 @@ from pypto_pro import ir
 from pypto_pro._errors import InvalidOperation, InvalidType, NotSupported
 import pypto_pro.language as pl
 from pypto_pro.language import Vf as vf  # noqa: N813
+from pypto_pro.runtime.kernel import parse_target_program
 import pytest
 
 # Tile geometry for the VF-op tests below.
@@ -44,7 +45,7 @@ def test_dtype_kwarg_enum_literal():
         result = pl.make_tile(tile_type, addr=0)
         _test_result = result
 
-    func_program, _ = func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    func_program = parse_target_program(func, ir.SectionKind.Vector).program
     func = func_program.get_function(func.__name__)
 
     assert isinstance(func, ir.Function)
@@ -63,7 +64,7 @@ def test_mode_kwarg_enum_literal():
         pl.cast(result, src, mode=pl.RoundMode.CAST_ROUND)
         _test_result = result
 
-    func_program, _ = func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    func_program = parse_target_program(func, ir.SectionKind.Vector).program
     func = func_program.get_function(func.__name__)
 
     assert isinstance(func, ir.Function)
@@ -83,7 +84,7 @@ def test_dtype_kwarg_closure_enum_var():
         result = pl.make_tile(tile_type, addr=0)
         _test_result = result
 
-    func_program, _ = func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    func_program = parse_target_program(func, ir.SectionKind.Vector).program
     func = func_program.get_function(func.__name__)
 
     assert isinstance(func, ir.Function)
@@ -103,7 +104,7 @@ def test_mode_kwarg_closure_enum_var():
         pl.cast(result, src, mode=rounding)
         _test_result = result
 
-    func_program, _ = func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    func_program = parse_target_program(func, ir.SectionKind.Vector).program
     func = func_program.get_function(func.__name__)
 
     assert isinstance(func, ir.Function)
@@ -124,7 +125,7 @@ def test_dtype_kwarg_multilevel_closure_assignment():
         result = pl.make_tile(tile_type, addr=0)
         _test_result = result
 
-    func_program, _ = func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    func_program = parse_target_program(func, ir.SectionKind.Vector).program
     func = func_program.get_function(func.__name__)
 
     assert isinstance(func, ir.Function)
@@ -144,7 +145,7 @@ def test_kernel_factory_closure_dtype():
             result = pl.make_tile(tile_type, addr=0)
             _test_result = result
 
-        func_program, _ = func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        func_program = parse_target_program(func, ir.SectionKind.Vector).program
         func = func_program.get_function(func.__name__)
 
         return func
@@ -167,7 +168,7 @@ def test_dtype_kwarg_int_literal_rejected():
             result = pl.make_tile(tile_type, addr=0)
             _test_result = result
 
-        func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(func, ir.SectionKind.Vector)
 
 
 @pytest.mark.soc("950")
@@ -184,7 +185,7 @@ def test_mode_kwarg_int_literal_rejected():
             pl.cast(result, src, mode=1)
             _test_result = result
 
-        func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(func, ir.SectionKind.Vector)
 
 
 # ---------------------------------------------------------------------------
@@ -206,7 +207,7 @@ def test_dtype_kwarg_int_closure_var_rejected():
             result = pl.make_tile(tile_type, addr=0)
             _test_result = result
 
-        func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(func, ir.SectionKind.Vector)
 
 
 # ---------------------------------------------------------------------------
@@ -224,7 +225,7 @@ def test_target_memory_enum_literal():
         result = pl.make_tile(tile_type, addr=0)
         _test_result = result
 
-    func_program, _ = func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    func_program = parse_target_program(func, ir.SectionKind.Vector).program
     func = func_program.get_function(func.__name__)
 
     assert isinstance(func, ir.Function)
@@ -242,7 +243,7 @@ def test_target_memory_int_rejected():
             result = pl.make_tile(tile_type, addr=0)
             _test_result = result
 
-        func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(func, ir.SectionKind.Vector)
 
 
 # ---------------------------------------------------------------------------
@@ -273,7 +274,7 @@ def test_fractal_int_kwarg_still_allowed():
         result = pl.make_tile(tile_type, addr=0)
         _test_result = result
 
-    func_program, _ = func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    func_program = parse_target_program(func, ir.SectionKind.Vector).program
     func = func_program.get_function(func.__name__)
 
     assert isinstance(func, ir.Function)
@@ -303,7 +304,8 @@ def _parse_vf_mask_kernel(pattern):
             vf_body(in_a, t_out)
             pl.store(out, t_out, [0, 0])
 
-    return kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    parsed = parse_target_program(kernel, ir.SectionKind.Vector)
+    return parsed.program, parsed.matched
 
 
 @pytest.mark.soc("950")
@@ -338,7 +340,8 @@ def _parse_vf_dtype_param_kernel(dtype):
             vf_body(in_a, t_out, dtype)
             pl.store(out, t_out, [0, 0])
 
-    return kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    parsed = parse_target_program(kernel, ir.SectionKind.Vector)
+    return parsed.program, parsed.matched
 
 
 @pytest.mark.soc("950")
@@ -368,7 +371,7 @@ def test_vf_call_accepts_keyword_arguments():
             vf_body(in_a=in_a, t_out=t_out, dtype=pl.DT_FP32)
             pl.store(out, t_out, [0, 0])
 
-    kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    parse_target_program(kernel, ir.SectionKind.Vector)
 
 
 @pytest.mark.soc("950")
@@ -395,7 +398,7 @@ def test_simd_vf_scalar_parameter_annotation_is_validated():
             vf_body(in_a, t_out, n)
             pl.store(out, t_out, [0, 0])
 
-    kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    parse_target_program(kernel, ir.SectionKind.Vector)
 
 
 @pytest.mark.soc("950")
@@ -415,7 +418,7 @@ def test_vf_register_writes_are_not_loop_carried_ssa_values():
             pl.load(in_a, a, [0, 0])
             vf_body(in_a)
 
-    kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    parse_target_program(kernel, ir.SectionKind.Vector)
 
 
 @pytest.mark.soc("950")
@@ -437,7 +440,7 @@ def test_const_valid_dtype_enum_literal():
         c = pl.const(42, pl.DT_INT32)  # noqa: F841
         _test_result = x
 
-    func_program, _ = func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    func_program = parse_target_program(func, ir.SectionKind.Vector).program
     func = func_program.get_function(func.__name__)
 
     assert isinstance(func, ir.Function)
@@ -453,7 +456,7 @@ def test_const_valid_dtype_closure_var():
         c = pl.const(1.0, dt)  # noqa: F841
         _test_result = x
 
-    func_program, _ = func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    func_program = parse_target_program(func, ir.SectionKind.Vector).program
     func = func_program.get_function(func.__name__)
 
     assert isinstance(func, ir.Function)
@@ -469,7 +472,7 @@ def test_const_dtype_int_literal_rejected():
             c = pl.const(42, 1)  # noqa: F841
             _test_result = x
 
-        func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(func, ir.SectionKind.Vector)
 
 
 @pytest.mark.soc("950")
@@ -484,7 +487,7 @@ def test_const_dtype_int_closure_var_rejected():
             c = pl.const(42, bad_dtype)  # noqa: F841
             _test_result = x
 
-        func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(func, ir.SectionKind.Vector)
 
 
 @pytest.mark.soc("950")
@@ -497,7 +500,7 @@ def test_const_dtype_string_rejected():
             c = pl.const(42, "fp32")  # noqa: F841
             _test_result = x
 
-        func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(func, ir.SectionKind.Vector)
 
 
 # ---------------------------------------------------------------------------
@@ -513,7 +516,7 @@ def test_enum_compare_eq():
             pass
         _test_result = x
 
-    func_program, _ = func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    func_program = parse_target_program(func, ir.SectionKind.Vector).program
     func = func_program.get_function(func.__name__)
 
     assert isinstance(func, ir.Function)
@@ -529,7 +532,7 @@ def test_enum_compare_eq_false():
             pass
         _test_result = x
 
-    func_program, _ = func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    func_program = parse_target_program(func, ir.SectionKind.Vector).program
     func = func_program.get_function(func.__name__)
 
     assert isinstance(func, ir.Function)
@@ -545,7 +548,7 @@ def test_enum_compare_ne():
             pass
         _test_result = x
 
-    func_program, _ = func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    func_program = parse_target_program(func, ir.SectionKind.Vector).program
     func = func_program.get_function(func.__name__)
 
     assert isinstance(func, ir.Function)
@@ -562,7 +565,7 @@ def test_enum_compare_lt_rejected():
                 pass
             _test_result = x
 
-        func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(func, ir.SectionKind.Vector)
 
 
 @pytest.mark.soc("950")
@@ -576,7 +579,7 @@ def test_enum_compare_gt_rejected():
                 pass
             _test_result = x
 
-        func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(func, ir.SectionKind.Vector)
 
 
 @pytest.mark.soc("950")
@@ -590,7 +593,7 @@ def test_enum_compare_le_rejected():
                 pass
             _test_result = x
 
-        func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(func, ir.SectionKind.Vector)
 
 
 @pytest.mark.soc("950")
@@ -604,7 +607,7 @@ def test_enum_compare_ge_rejected():
                 pass
             _test_result = x
 
-        func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(func, ir.SectionKind.Vector)
 
 
 @pytest.mark.soc("950")
@@ -619,7 +622,7 @@ def test_enum_compare_closure_vars():
             pass
         _test_result = x
 
-    func_program, _ = func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    func_program = parse_target_program(func, ir.SectionKind.Vector).program
     func = func_program.get_function(func.__name__)
 
     assert isinstance(func, ir.Function)
@@ -658,7 +661,7 @@ def test_dtype_kwarg_enum_ternary_const_condition():
         result = pl.make_tile(tile_type, addr=0)
         _test_result = result
 
-    func_program, _ = func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    func_program = parse_target_program(func, ir.SectionKind.Vector).program
     func = func_program.get_function(func.__name__)
 
     assert isinstance(func, ir.Function)
@@ -676,7 +679,7 @@ def test_dtype_kwarg_enum_ternary_inline():
         result = pl.make_tile(tile_type, addr=0)
         _test_result = result
 
-    func_program, _ = func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    func_program = parse_target_program(func, ir.SectionKind.Vector).program
     func = func_program.get_function(func.__name__)
 
     assert isinstance(func, ir.Function)
@@ -698,7 +701,7 @@ def test_enum_ternary_condition_is_an_enum_comparison():
             result = pl.make_tile(tile_type, addr=0)
             _test_result = result
 
-        func_program, _ = func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        func_program = parse_target_program(func, ir.SectionKind.Vector).program
         func = func_program.get_function(func.__name__)
 
         return func
@@ -726,7 +729,7 @@ def test_non_dtype_enum_ternary():
         result = pl.make_tile(tile_type, addr=0)
         _test_result = result
 
-    func_program, _ = func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    func_program = parse_target_program(func, ir.SectionKind.Vector).program
     func = func_program.get_function(func.__name__)
 
     assert isinstance(func, ir.Function)
@@ -749,7 +752,7 @@ def test_enum_ternary_unselected_branch_not_parsed():
         result = pl.make_tile(tile_type, addr=0)
         _test_result = result
 
-    func_program, _ = func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    func_program = parse_target_program(func, ir.SectionKind.Vector).program
     func = func_program.get_function(func.__name__)
 
     assert isinstance(func, ir.Function)
@@ -775,7 +778,7 @@ def test_enum_ternary_runtime_condition_is_rejected():
             )
             tile = pl.make_tile(tile_type, addr=0)  # noqa: F841
 
-        func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(func, ir.SectionKind.Vector)
 
     message = str(excinfo.value)
     # the value that cannot be selected, quoted from the source
@@ -799,7 +802,7 @@ def test_enum_ternary_runtime_condition_rejected_in_the_else_branch():
             n = x.shape[0]
             space = n if n else pl.MemorySpace.Acc  # noqa: F841
 
-        func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(func, ir.SectionKind.Vector)
 
 
 @pytest.mark.soc("950")
@@ -818,7 +821,7 @@ def test_int_via_ternary_still_rejected_by_enum_kwarg_guard():
             result = pl.make_tile(tile_type, addr=0)
             _test_result = result
 
-        func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(func, ir.SectionKind.Vector)
 
 
 @pytest.mark.soc("950")
@@ -836,7 +839,7 @@ def test_mixed_enum_int_branches_follow_the_selected_branch():
         result = pl.make_tile(tile_type, addr=0)
         _test_result = result
 
-    picks_enum_program, _ = picks_enum.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    picks_enum_program = parse_target_program(picks_enum, ir.SectionKind.Vector).program
     picks_enum = picks_enum_program.get_function(picks_enum.__name__)
 
     assert isinstance(picks_enum, ir.Function)
@@ -850,7 +853,7 @@ def test_mixed_enum_int_branches_follow_the_selected_branch():
             result = pl.make_tile(tile_type, addr=0)
             _test_result = result
 
-        picks_int.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(picks_int, ir.SectionKind.Vector)
 
 
 # ---------------------------------------------------------------------------
@@ -878,7 +881,7 @@ def test_dtype_kwarg_from_closure_enum_list():
         result = pl.make_tile(tile_type, addr=0)
         _test_result = result
 
-    func_program, _ = func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    func_program = parse_target_program(func, ir.SectionKind.Vector).program
     func = func_program.get_function(func.__name__)
 
     assert isinstance(func, ir.Function)
@@ -895,7 +898,7 @@ def test_dtype_kwarg_from_helper_returning_enum():
         result = pl.make_tile(tile_type, addr=0)
         _test_result = result
 
-    func_program, _ = func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    func_program = parse_target_program(func, ir.SectionKind.Vector).program
     func = func_program.get_function(func.__name__)
 
     assert isinstance(func, ir.Function)
@@ -921,7 +924,7 @@ def test_helper_returning_int_still_rejected_for_enum_kwarg():
             result = pl.make_tile(tile_type, addr=0)
             _test_result = result
 
-        func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(func, ir.SectionKind.Vector)
 
 
 if __name__ == "__main__":

@@ -72,7 +72,7 @@ def _compile(body, arch, monkeypatch):
         with pl.section_vector():
             body(dst)
 
-    return capture_codegen_targets(kernel.to_kernel_def(), arch, "")[1].content
+    return capture_codegen_targets(kernel, arch, "")[1].content
 
 
 @pytest.mark.parametrize("arch", [NpuArch.DAV_3510, NpuArch.DAV_9201], ids=["a5", "a6"])

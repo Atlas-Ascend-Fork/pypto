@@ -147,8 +147,8 @@ def test_jit_emits_line_info_and_reuses_compilation(tmp_path, monkeypatch, asser
 
     monkeypatch.setattr(jit, "_build_jit_so", compile_stub)
     kernel = pl.jit(compile_body, arch="3510", auto_mutex=False)
-    compiled = kernel._compile_for_key()
-    assert kernel._compile_for_key() is compiled
+    compiled = kernel._ensure_compiled(())
+    assert kernel._ensure_compiled(()) is compiled
     assert len(generated) == 1
     cg = generated[0]
     assert "__debug_line_info" not in cg.build_dir
@@ -169,8 +169,8 @@ def test_jit_debug_line_info_option(direct, debug_line_info, tmp_path, monkeypat
     monkeypatch.setattr(jit, "_build_jit_so", compile_stub)
     options = dict(arch="3510", auto_mutex=False, debug_line_info=debug_line_info)
     kernel = pl.jit(compile_body, **options) if direct else pl.jit(**options)(compile_body)
-    compiled = kernel._compile_for_key()
-    assert kernel._compile_for_key() is compiled
+    compiled = kernel._ensure_compiled(())
+    assert kernel._ensure_compiled(()) is compiled
     assert len(generated) == 1
     cg = generated[0]
     assert_golden(_normalize_paths(cg.content, tmp_path), "cce")
@@ -237,7 +237,7 @@ def test_real_bisheng_reports_source_locations(failure, debug_line_info, tmp_pat
         compile_body, arch="3510", auto_mutex=False, compile_timeout=60, debug_line_info=debug_line_info
     )
     with pytest.raises(RuntimeFailure, match="Failed to compile kernel"):
-        kernel._compile_for_key()
+        kernel._ensure_compiled(())
     source_lines, first_line = inspect.getsourcelines(compile_body)
     line = first_line + next(i for i, text in enumerate(source_lines) if "pl.system.bar_all()" in text)
     location = f"note: DSL source: {inspect.getsourcefile(compile_body)}:{line} "
@@ -285,9 +285,9 @@ def test_cross_sync_detection_distinguishes_dsl_filename_from_call(debug_line_in
             else:
                 pl.system.bar_all()
 
-    kernel_def = kernel.to_kernel_def()
-    kernel_def._source_file = "/tmp/set_intra_block.py"
-    programs, directions, dynamic_ub_size = jit._parse_target_programs(kernel_def)
+    source_info = jit.extract_func_source_info(kernel._func)
+    source_info._source_file = "/tmp/set_intra_block.py"
+    programs, directions, dynamic_ub_size = jit._parse_target_programs(kernel, source_info)
     assert set(programs) == {ir.SectionKind.Vector}
     vector = jit._codegen_target_cce(
         programs[ir.SectionKind.Vector],
@@ -315,8 +315,8 @@ def test_aicpu_jit_line_info_and_reuses_compilation(options, tmp_path, monkeypat
         pytest.skip("bisheng is required for AICPU compiler integration")
     monkeypatch.chdir(tmp_path)
     kernel = pl.jit(aicpu_body, mode="aicpu_kernel", arch="3510", compile_timeout=60, **options)
-    compiled = kernel._compile_for_key()
-    assert kernel._compile_for_key() is compiled
+    compiled = kernel._ensure_compiled((None,))
+    assert kernel._ensure_compiled((None,)) is compiled
     assert Path(compiled.lib_path).is_file()
     source = next(Path(compiled.build_dir).glob("*/aicpu_body_aicpu.cpp")).read_text()
     assert_golden(_normalize_paths(source, tmp_path), "cce")
@@ -325,9 +325,10 @@ def test_aicpu_jit_line_info_and_reuses_compilation(options, tmp_path, monkeypat
 
 def test_aicpu_offline_codegen_preserves_source(assert_golden):
     from pypto_pro.runtime.aicpu_compile import generate_aicpu_bare_body
+    from pypto_pro.runtime.kernel import parse_target_program
 
     kernel = pl.jit(aicpu_body, mode="aicpu_kernel")
-    program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Aicpu)
+    program = parse_target_program(kernel, ir.SectionKind.Aicpu).program
     default = generate_aicpu_bare_body(program, NpuArch.DAV_3510, "aicpu_body")
     disabled = generate_aicpu_bare_body(program, NpuArch.DAV_3510, "aicpu_body", debug_line_info=False)
     assert_golden(default, "cce")
@@ -365,7 +366,7 @@ def test_real_aicpu_bisheng_reports_source_locations(debug_line_info, failure, t
         aicpu_body, mode="aicpu_kernel", arch="3510", compile_timeout=60, debug_line_info=debug_line_info
     )
     with pytest.raises(RuntimeFailure, match="AICPU kernel compile failed") as exc_info:
-        kernel._compile_for_key()
+        kernel._ensure_compiled((None,))
     if debug_line_info:
         source_lines, first_line = inspect.getsourcelines(aicpu_body)
         line = first_line + next(i for i, text in enumerate(source_lines) if "pl.setval" in text)
@@ -395,7 +396,7 @@ def test_pmu_reemission_preserves_source_location(tmp_path, monkeypatch, caplog)
     monkeypatch.setattr(jit, "_build_jit_so", inject_failure)
     kernel = pl.jit(pmu_kernel._func, arch="3510", auto_mutex=False, compile_timeout=60)
     with pytest.raises(RuntimeFailure, match="Failed to compile kernel"):
-        kernel._compile_for_key()
+        kernel._ensure_compiled(())
     lines, first_line = inspect.getsourcelines(pmu_kernel._func)
     line = first_line + next(i for i, text in enumerate(lines) if "pl.mark_stamp" in text)
     assert f"note: DSL source: {__file__}:{line} " in caplog.text

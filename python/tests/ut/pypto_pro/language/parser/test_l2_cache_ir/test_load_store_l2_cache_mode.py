@@ -16,6 +16,7 @@ import re
 from pypto_pro import ir
 from pypto_pro._errors import InvalidArgument, InvalidType
 import pypto_pro.language as pl
+from pypto_pro.runtime.kernel import parse_target_program
 import pytest
 
 
@@ -40,7 +41,7 @@ def l2_cache_mode_kernel(
 
 
 def test_load_store_l2_cache_mode():
-    program, _ = l2_cache_mode_kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(l2_cache_mode_kernel, ir.SectionKind.Vector).program
     printed = re.sub(r"memref_id=\d+", "memref_id=<id>", str(program))
     golden = Path(__file__).with_suffix(".pypto").read_text(encoding="utf-8")
     assert printed.rstrip("\n") == golden.rstrip("\n")
@@ -57,7 +58,7 @@ def test_l2_cache_mode_rejects_plain_integer():
             pl.load(tile, src, [0, 0], l2_cache_mode=1)
 
     with pytest.raises(InvalidType, match="l2_cache_mode expects"):
-        invalid.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(invalid, ir.SectionKind.Vector)
 
 
 def test_l2_cache_mode_rejects_wrong_hint_type():
@@ -69,7 +70,7 @@ def test_l2_cache_mode_rejects_wrong_hint_type():
             pl.load(tile, src, [0, 0], l2_cache_mode=pl.TStoreL2Hint.NotAllocClean)
 
     with pytest.raises(InvalidType, match="l2_cache_mode expects TLoadL2Hint"):
-        invalid.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(invalid, ir.SectionKind.Vector)
 
 
 @pl.jit(arch="3510", auto_mutex=False)
@@ -86,7 +87,7 @@ def l1_load_not_alloc_keep_kernel(src: pl.Tensor[[16, 16], pl.DT_FP16]):
 
 
 def test_l1_load_accepts_not_alloc_keep():
-    program, _ = l1_load_not_alloc_keep_kernel.to_kernel_def().parse_target_program(ir.SectionKind.Cube)
+    program = parse_target_program(l1_load_not_alloc_keep_kernel, ir.SectionKind.Cube).program
     printed = re.sub(r"memref_id=\d+", "memref_id=<id>", str(program))
     golden = Path(__file__).with_name("test_l1_load_not_alloc_keep.pypto").read_text(encoding="utf-8")
     assert printed.rstrip("\n") == golden.rstrip("\n")
@@ -110,4 +111,4 @@ def test_l1_load_rejects_unsupported_l2_cache_mode(mode):
             pl.load(tile, src, [0, 0], l2_cache_mode=mode)
 
     with pytest.raises(InvalidArgument, match="L1 loads support only"):
-        invalid.to_kernel_def().parse_target_program(ir.SectionKind.Cube)
+        parse_target_program(invalid, ir.SectionKind.Cube)

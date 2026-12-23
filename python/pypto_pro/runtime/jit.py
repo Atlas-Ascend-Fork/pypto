@@ -54,7 +54,13 @@ from pypto_pro.runtime.entry_params import (
 from pypto_pro.runtime.entry_params import (
     pack_launch_args as _pack_launch_args,
 )
-from pypto_pro.runtime.kernel import KernelDef, targets_for_func_type, validate_target_ops_or_raise
+from pypto_pro.runtime.kernel import (
+    KernelSourceInfo,
+    extract_func_source_info,
+    parse_target_program,
+    targets_for_func_type,
+    validate_target_ops_or_raise,
+)
 from pypto_pro.runtime.platform import NpuArch, is_unified_core, normalize_arch
 from pypto_pro.runtime.shape_policy import BoundKernelSignature
 
@@ -393,16 +399,15 @@ def _process_identity_tag() -> str:
 
 
 def _make_artifact_build_dir(
-    prog,
+    kernel: _TileJitKernel,
     arch: NpuArch,
     test_prefix: str | None = None,
     tilingkey_suffix: str = "",
 ) -> str:
     """The per-kernel build dir. All tilingkeys of one kernel share this dir; each concrete
     key gets a ``tk_<packed>`` subdir under it (see :func:`_make_tilingkey_dir`)."""
-    prog_name = getattr(prog, "name", None) or getattr(prog, "_name", None)
-    prog_name = prog_name or getattr(prog, "func_name", None) or "kernel"
-    safe_name = _sanitize_artifact_component(str(prog_name))
+    kernel_name = kernel._name or kernel.__name__
+    safe_name = _sanitize_artifact_component(str(kernel_name))
     test_prefix = test_prefix if test_prefix is not None else _infer_test_artifact_prefix()
     readable_prefix = f"{test_prefix}__{safe_name}" if test_prefix and test_prefix != safe_name else safe_name
     work_path = os.environ.get("ASCEND_WORK_PATH", "").strip()
@@ -1321,19 +1326,19 @@ def _prepare_parse_input(
     datatype_consts: dict | None = None,
     bound_signature: BoundKernelSignature | None = None,
     build_dir: str | None = None,
-) -> tuple[KernelDef, str]:
+) -> tuple[KernelSourceInfo, str]:
     """Specialize the kernel, transform its AST and create its per-tilingkey output directory.
 
     Tilingkey field values are baked into the IR as constants, so each concrete key produces
     its own ``kernel.cpp``. All keys of one kernel share the kernel build dir; this returns
-    the KernelDef and the per-key subdir ``<build_dir>/tk_<packed>`` where that
+    the KernelSourceInfo and the per-key subdir ``<build_dir>/tk_<packed>`` where that
     key's kernel.cpp, tiling headers, launcher and .so all live together.
 
     ``build_dir`` overrides the default ``<build_dir>/tk_<packed>`` location: callers that must
     keep concurrent codegen isolated (e.g. binary compile forks one process per dtype-combo, all
     sharing cwd) pass a caller-unique directory so distinct kernels never share a kernel.cpp.
     """
-    kernel_def = kernel.to_kernel_def(concrete_key, datatype_consts=datatype_consts)
+    source_info = extract_func_source_info(kernel._func)
     tilingkey_packed = None
     dtype_metadata = None
     dtype_hash = None
@@ -1347,47 +1352,46 @@ def _prepare_parse_input(
         dtype_hash = _datatype_hash(dtype_metadata)
 
     generated_source = None
-    if kernel_def._pipeline is not None:
+    if kernel._pipeline is not None:
         from pypto_pro.runtime.pipeline import transform_pipeline
         from pypto_pro.runtime.pipeline._analyzer import probe_kernel_facts
         from pypto_pro.runtime.pipeline._dump import build_generated_file_source
 
         # Probe parse for the facts only the parser can give: the compile-time-constant
         # if-conditions (its own constant folding), the IR types, each buffer's memory space.
-        facts = probe_kernel_facts(kernel_def, bound_signature)
+        facts = probe_kernel_facts(kernel, source_info, concrete_key, datatype_consts, bound_signature)
         # The analysis below walks the kernel's AST from here, where the parser's
         # SpanTracker is not in scope. Publish one so its errors can point at the
         # code they are about instead of naming a line number in their text.
         from pypto_pro.language.parser._span_tracker import SpanTracker
 
         pipeline_spans = SpanTracker(
-            kernel_def._source_file,
-            kernel_def._source_lines,
-            kernel_def._line_offset,
-            kernel_def._col_offset,
+            source_info._source_file,
+            source_info._source_lines,
+            source_info._line_offset,
+            source_info._col_offset,
         )
         with span_source(pipeline_spans.get_span):
-            kernel_def._func_def = transform_pipeline(
-                kernel_def._func_def,
-                kernel_def._closure_vars,
-                kernel_def._pipeline,
+            source_info._func_def = transform_pipeline(
+                source_info._func_def,
+                kernel._closure_vars or {},
+                kernel._pipeline,
                 facts=facts,
-                tilingkey_consts=kernel_def._tilingkey_consts,
-                datatype_consts=kernel_def._datatype_consts,
+                tilingkey_consts=concrete_key,
+                datatype_consts=datatype_consts,
             )
-        generated_source, kernel_def._func_def = build_generated_file_source(
-            kernel_def._func_def,
-            kernel_def._source_file,
-            kernel_def._line_offset,
-            kernel_def._col_offset,
-            kernel_def._source_lines_raw,
+        generated_source, source_info._func_def = build_generated_file_source(
+            source_info._func_def,
+            source_info._source_file,
+            source_info._line_offset,
+            source_info._col_offset,
+            source_info._source_lines_raw,
         )
-        kernel_def._pipeline = None
 
     if build_dir is None:
         static_signature = bound_signature.static_signature if bound_signature is not None else ()
         kernel_dir = _make_artifact_build_dir(
-            kernel_def, arch, test_prefix=_artifact_prefix_from_filename(kernel_def._source_file),
+            kernel, arch, test_prefix=_artifact_prefix_from_filename(source_info._source_file),
             tilingkey_suffix=_static_signature_suffix(static_signature),
         )
         if dtype_hash is not None:
@@ -1397,8 +1401,8 @@ def _prepare_parse_input(
     Path(build_dir).mkdir(parents=True, exist_ok=True)
     # Dumped after build_dir exists so the transformed source lands next to the
     # kernel.cpp it produced, instead of in a cwd-relative ./build tree of its own.
-    _dump_pipeline_generated_source(kernel_def, generated_source, build_dir)
-    return kernel_def, build_dir
+    _dump_pipeline_generated_source(source_info, generated_source, build_dir)
+    return source_info, build_dir
 
 
 def _make_jit_paths(build_dir: str) -> CompilePaths:
@@ -1858,15 +1862,17 @@ class _PreparedTargetPrograms:
 
 
 def _parse_target_programs(
-    kernel_def: KernelDef,
+    kernel: _TileJitKernel,
+    source_info: KernelSourceInfo,
+    concrete_key: dict | None = None,
+    datatype_consts: dict | None = None,
     bound_signature: BoundKernelSignature | None = None,
-    sanitizer: bool = False,
     *,
     arch: NpuArch | None = None,
 ) -> tuple[dict[ir.SectionKind, ir.Program], dict[int, TensorDirection], int]:
     """Parse selected targets, treating a sectionless kernel as shared by them.
 
-    With ``sanitizer`` enabled, each parsed target program is instrumented
+    With the sanitizer enabled, each parsed target program is instrumented
     (block.sanitizer_log records injected, one per detection type and
     sanitizer_log pointer + capacity scalar appended to the kernel signature).
     """
@@ -1875,28 +1881,30 @@ def _parse_target_programs(
     has_tile_function = {}
     requires_simt = False
     max_vec_tile_end = 0
+    # Tensor directions are keyed by stable source parameter index; unspecified
+    # tensor parameters default to TensorDirection.INPUT.
+    declared_directions = {}
     arch = get_current_arch() if arch is None else arch
-    targets = targets_for_func_type(kernel_def.func_type)
+    targets = targets_for_func_type(kernel._func_type)
     merged = is_unified_core(arch) and targets == (ir.SectionKind.Cube, ir.SectionKind.Vector)
     if merged:
         # Use the Cube entry for the entire body, including vector-only kernels.
         targets = (ir.SectionKind.Cube,)
     for target in targets:
-        programs[target], matched[target] = kernel_def.parse_target_program(
-            target=target,
-            bound_signature=bound_signature,
+        parsed = parse_target_program(
+            kernel, target, source_info, concrete_key, datatype_consts, bound_signature,
             **({"include_all_sections": True} if merged else {}),
         )
-        has_tile_function[target] = kernel_def.has_tile_function
-        requires_simt = requires_simt or kernel_def.requires_simt
-        max_vec_tile_end = max(max_vec_tile_end, kernel_def.max_vec_tile_end)
+        programs[target] = parsed.program
+        matched[target] = parsed.matched
+        has_tile_function[target] = parsed.has_tile_function
+        requires_simt = requires_simt or parsed.requires_simt
+        max_vec_tile_end = max(max_vec_tile_end, parsed.max_vec_tile_end)
+        declared_directions = parsed.param_directions
+
     from ..ir.op.hif4_ops import reject_unsupported_types
 
     reject_unsupported_types(programs, arch)
-
-    # Tensor directions are keyed by stable source parameter index; unspecified
-    # tensor parameters default to TensorDirection.INPUT.
-    declared_directions = kernel_def.last_param_directions
 
     if not any(matched.values()):
         matched = {target: True for target in targets}
@@ -1913,7 +1921,7 @@ def _parse_target_programs(
         if matched.get(target) and programs.get(target) is not None and has_tile_function[target]:
             programs[target], _ = ir.PGOVFRun(programs[target], None)
 
-    if kernel_def._auto_mutex:
+    if kernel._auto_mutex:
         from pypto.pypto_impl.ir import Pass as IRPass
 
         insert_sync = IRPass.insert_sync()
@@ -1921,7 +1929,7 @@ def _parse_target_programs(
             if matched.get(target) and programs.get(target) is not None:
                 programs[target] = insert_sync(programs[target])
 
-    if sanitizer:
+    if kernel._sanitizer:
         from pypto.pypto_impl.ir import Pass as IRPass
 
         sanitizer_pass = IRPass.sanitizer()
@@ -1947,12 +1955,12 @@ def _parse_ir(
     build_dir: str | None = None,
 ) -> _PreparedTargetPrograms:
     """Specialize an AICore JIT kernel and return its active target programs after IR passes."""
-    kernel_def, build_dir = _prepare_parse_input(
+    source_info, build_dir = _prepare_parse_input(
         kernel, arch, concrete_key, datatype_consts=datatype_consts, bound_signature=bound_signature,
         build_dir=build_dir,
     )
     programs, declared_directions, required_dynamic_ub_size = _parse_target_programs(
-        kernel_def, bound_signature=bound_signature, sanitizer=kernel._sanitizer, arch=arch,
+        kernel, source_info, concrete_key, datatype_consts, bound_signature, arch=arch,
     )
     return _PreparedTargetPrograms(
         programs=programs,
@@ -1960,9 +1968,9 @@ def _parse_ir(
         declared_directions=declared_directions,
         required_dynamic_ub_size=required_dynamic_ub_size,
         arch=arch,
-        source_file=kernel_def._source_file,
+        source_file=source_info._source_file,
         sanitizer=kernel._sanitizer,
-        enable_debug_print=kernel_def.enable_debug_print,
+        enable_debug_print=kernel._enable_debug_print,
         tiling_mode=kernel._tiling_mode,
     )
 
@@ -2015,7 +2023,7 @@ def _add_kernel_header(result: CodegenResult) -> CodegenResult:
 
 
 def _dump_pipeline_generated_source(
-    kernel_def,
+    source_info: KernelSourceInfo,
     source: str | None,
     build_dir: str,
 ) -> None:
@@ -2031,11 +2039,11 @@ def _dump_pipeline_generated_source(
     _atomic_write_text(path, source)
     # The parse that follows reports against this file: the reparsed function's nodes
     # carry their positions in it, and the original file has no line for a generated one.
-    kernel_def._source_file = str(path)
-    kernel_def._source_lines = source.split("\n")
-    kernel_def._source_lines_raw = list(kernel_def._source_lines)
-    kernel_def._line_offset = 0
-    kernel_def._col_offset = 0
+    source_info._source_file = str(path)
+    source_info._source_lines = source.split("\n")
+    source_info._source_lines_raw = list(source_info._source_lines)
+    source_info._line_offset = 0
+    source_info._col_offset = 0
 
 
 def _runtime_link_args() -> list[str]:
@@ -3004,43 +3012,6 @@ class _TileJitKernel:
     def datatype_schema(self):
         return self._datatype_schema
 
-    def to_kernel_def(self, concrete_key: dict | None = None, datatype_consts: dict | None = None):
-        """Create the KernelDef for one concrete tiling key and datatype specialization.
-
-        ``concrete_key`` is the first positional argument for OPC compatibility.
-
-        Shape binding is deliberately absent: the KernelDef carries the unbound function,
-        and the bound signature reaches codegen through ``parse_target_program`` and
-        ``probe_kernel_facts`` instead (see :func:`_codegen`).
-        """
-        # Create KernelDef directly with the closure captured by @pl.jit at
-        # the user's decoration site.
-        from pypto_pro.runtime.kernel import KernelDef, extract_func_source_info
-
-        f = self._func
-        (source_file, source_lines, source_lines_raw, line_offset, col_offset, func_def) = extract_func_source_info(f)
-
-        return KernelDef(
-            func=f,
-            source_file=source_file,
-            source_lines=source_lines,
-            source_lines_raw=source_lines_raw,
-            line_offset=line_offset,
-            col_offset=col_offset,
-            func_def=func_def,
-            closure_vars=self._closure_vars or {},
-            name=self._name,
-            func_type=self._func_type,
-            strict_ssa=False,
-            meta_data=None,
-            auto_mutex=self._auto_mutex,
-            enable_debug_print=self._enable_debug_print,
-            pipeline=self._pipeline,
-            tilingkey_consts=concrete_key,
-            datatype_consts=datatype_consts,
-            func_attrs=self._func_attrs,
-        )
-
     def _bind_runtime_args(self, args: tuple):
         """Validate tensor arguments and derive the static specialization signature."""
         bound_signature = self._shape_signature_spec.bind_runtime_args(args)
@@ -3142,9 +3113,6 @@ class _TileJitKernel:
         signature order. ``spec`` is the precomputed specialization identity from
         :meth:`_resolve_spec_identity`; ``__getitem__`` passes it because the bracket key
         pins it, so it is resolved here only when a caller did not.
-
-        Ahead-of-time compilation without runtime arguments goes through
-        :meth:`_compile_for_key` instead.
         """
         if spec is None:
             spec = self._resolve_spec_identity(concrete_key, dtype_key)
@@ -3166,24 +3134,6 @@ class _TileJitKernel:
             return cached
 
         bound_signature = self._bind_runtime_args(args)
-        return self._compile_variant(concrete_key, spec, bound_signature)
-
-    def _compile_for_key(self, concrete_key: dict | None = None, dtype_key: dict | None = None):
-        """Compile one specialization ahead of any launch, without runtime arguments.
-
-        Shapes come from the declared static policy (``_bind_static_shapes(None)``).
-        An unbound SIMT kernel uses the process's configured compilation target.
-        """
-        if self._arch is None and self._func_type == ir.FunctionType.SimtKernel:
-            self._arch = get_current_arch()
-        spec = self._resolve_spec_identity(concrete_key, dtype_key)
-        tilingkey_packed, _, _, dtype_hash = spec
-        bound_signature = self._bind_static_shapes(None)
-        static_signature = bound_signature.static_signature
-        cache_key = (static_signature, dtype_hash, tilingkey_packed)
-        cached = self._compiled_by_signature.get(cache_key)
-        if cached is not None:
-            return cached
         return self._compile_variant(concrete_key, spec, bound_signature)
 
     def _compile_variant(self, concrete_key, spec, bound_signature):

@@ -14,12 +14,13 @@ from __future__ import annotations
 
 from pypto_pro import ir
 import pypto_pro.language as pl
+from pypto_pro.runtime.kernel import parse_target_program
 
 from pypto.pypto_impl.ir import DataType
 
 
 def _parse(kernel):
-    kernel_program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    kernel_program = parse_target_program(kernel, ir.SectionKind.Vector).program
     return kernel_program.get_function(kernel.__name__)
 
 
@@ -196,7 +197,7 @@ def test_struct_array_field_dynamic_index_read():
             total = total + s.arr[i]
         _test_result = total
 
-    kernel_program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    kernel_program = parse_target_program(kernel, ir.SectionKind.Vector).program
     kernel = kernel_program.get_function(kernel.__name__)
 
     assert isinstance(kernel, ir.Function)
@@ -213,7 +214,7 @@ def test_struct_array_field_all_indices_accessible():
         c: pl.DT_INT64 = s.arr[2]
         _test_result = a + b + c
 
-    kernel_program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    kernel_program = parse_target_program(kernel, ir.SectionKind.Vector).program
     kernel = kernel_program.get_function(kernel.__name__)
 
     assert isinstance(kernel, ir.Function)

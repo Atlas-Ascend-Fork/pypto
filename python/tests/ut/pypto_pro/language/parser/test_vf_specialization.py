@@ -14,6 +14,7 @@ from pypto_pro._errors import InvalidOperation, InvalidType, InvalidVal, OutOfRa
 import pypto_pro.language as pl
 from pypto_pro.language import Vf as vf  # noqa: N813
 from pypto_pro.language.parser._ast_parser import ASTParser
+from pypto_pro.runtime.kernel import parse_target_program
 import pytest
 
 
@@ -197,7 +198,7 @@ def test_simd_compile_time_arguments_reject_incompatible_annotations(value, erro
         helper(value)
 
     with pytest.raises(error, match="VF parameter 'value'"):
-        kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(kernel, ir.SectionKind.Vector)
 
 
 def test_simd_float_constants_specialize_across_vf_and_helper():
@@ -216,7 +217,7 @@ def test_simd_float_constants_specialize_across_vf_and_helper():
         outer(2.5)
         outer(1.5)
 
-    program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(kernel, ir.SectionKind.Vector).program
     calls = [
         stmt.value for stmt in program.get_function("kernel").body.stmts
         if isinstance(stmt, ir.AssignStmt) and isinstance(stmt.value, ir.Call)
@@ -254,7 +255,7 @@ def test_vf_entry_and_callee_have_distinct_names(mode):
         inner()
         outer()
 
-    program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(kernel, ir.SectionKind.Vector).program
     entry_kind = ir.FunctionType.SimdVF
     callee_kind = ir.FunctionType.SimdCallee
     assert program.get_function("inner").func_type == entry_kind

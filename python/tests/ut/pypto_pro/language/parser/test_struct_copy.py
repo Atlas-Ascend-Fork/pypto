@@ -17,6 +17,7 @@ from pathlib import Path
 from pypto_pro import ir
 from pypto_pro._errors import InvalidArgument, InvalidType, NotSupported
 import pypto_pro.language as pl
+from pypto_pro.runtime.kernel import parse_target_program
 import pytest
 from test_common import assert_ir_matches_dump
 
@@ -24,7 +25,7 @@ _GOLDEN_DIR = Path(__file__).with_name("test_struct_copy_ir")
 
 
 def _parse_program(kernel):
-    program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(kernel, ir.SectionKind.Vector).program
     return program
 
 

@@ -184,7 +184,7 @@ def test_gemm_pipeline_sync_matches_native_expansion(preload, splitk, tmp_path):
         arch = NpuArch.DAV_3510
         output_dir = tmp_path / str(manual)
         definition, build_dir = _prepare_parse_input(kernel, arch, build_dir=str(output_dir))
-        programs, declared_directions, required_dynamic_ub_size = _parse_target_programs(definition)
+        programs, declared_directions, required_dynamic_ub_size = _parse_target_programs(kernel, definition)
         prepared = _PreparedTargetPrograms(
             programs=programs,
             build_dir=build_dir,

@@ -21,6 +21,7 @@ from pypto_pro._errors import InvalidArgument, InvalidType
 import pypto_pro.language as pl
 from pypto_pro.language.parser._expr_evaluator import ExprEvaluator
 from pypto_pro.language.parser._type_resolver import TypeResolver
+from pypto_pro.runtime.kernel import parse_target_program
 import pytest
 
 if TYPE_CHECKING:
@@ -218,7 +219,7 @@ def test_function_with_int_variable_shape():
     ):
         _test_result = x
 
-    func_program, _ = func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    func_program = parse_target_program(func, ir.SectionKind.Vector).program
     func = func_program.get_function(func.__name__)
 
     assert isinstance(func, ir.Function)
@@ -235,7 +236,7 @@ def test_function_with_var_shape():
     ):
         _test_result = x
 
-    func_program, _ = func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    func_program = parse_target_program(func, ir.SectionKind.Vector).program
     func = func_program.get_function(func.__name__)
 
     param_type = func.params[0].type
@@ -256,7 +257,7 @@ def test_function_with_multiple_vars():
     ):
         _test_result = a
 
-    func_program, _ = func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    func_program = parse_target_program(func, ir.SectionKind.Vector).program
     func = func_program.get_function(func.__name__)
 
     a_type = func.params[0].type
@@ -282,7 +283,7 @@ def test_function_with_shape_variable():
     def func(t: pl.Tensor[shape, dtype]):
         _test_result = t
 
-    func_program, _ = func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    func_program = parse_target_program(func, ir.SectionKind.Vector).program
     func = func_program.get_function(func.__name__)
 
     assert isinstance(func, ir.Function)
@@ -304,7 +305,7 @@ def test_function_with_multiple_shape_variables():
     ):
         _test_result = t
 
-    func_program, _ = func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    func_program = parse_target_program(func, ir.SectionKind.Vector).program
     func = func_program.get_function(func.__name__)
 
     assert isinstance(func, ir.Function)
@@ -324,7 +325,7 @@ def test_arithmetic_shape_dims():
     ):
         _test_result = x
 
-    func_program, _ = func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    func_program = parse_target_program(func, ir.SectionKind.Vector).program
     func = func_program.get_function(func.__name__)
 
     param_type = func.params[0].type
@@ -342,7 +343,7 @@ def test_floor_division_in_shape():
     ):
         _test_result = x
 
-    func_program, _ = func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    func_program = parse_target_program(func, ir.SectionKind.Vector).program
     func = func_program.get_function(func.__name__)
 
     param_type = func.params[0].type
@@ -362,7 +363,7 @@ def test_multi_variable_arithmetic():
     ):
         _test_result = x
 
-    func_program, _ = func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    func_program = parse_target_program(func, ir.SectionKind.Vector).program
     func = func_program.get_function(func.__name__)
 
     param_type = func.params[0].type
@@ -380,7 +381,7 @@ def test_shape_from_dict_config():
     ):  # noqa: F821
         _test_result = x
 
-    func_program, _ = func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    func_program = parse_target_program(func, ir.SectionKind.Vector).program
     func = func_program.get_function(func.__name__)
 
     param_type = func.params[0].type
@@ -398,7 +399,7 @@ def test_shape_from_list_indexing():
     ):
         _test_result = x
 
-    func_program, _ = func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    func_program = parse_target_program(func, ir.SectionKind.Vector).program
     func = func_program.get_function(func.__name__)
 
     param_type = func.params[0].type
@@ -414,7 +415,7 @@ def test_tuple_variable_as_shape():
     def func(x: pl.Tensor[shape, pl.DT_FP32]):
         _test_result = x
 
-    func_program, _ = func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    func_program = parse_target_program(func, ir.SectionKind.Vector).program
     func = func_program.get_function(func.__name__)
 
     param_type = func.params[0].type
@@ -434,7 +435,7 @@ def test_different_shapes_per_param():
     ):
         _test_result = x
 
-    func_program, _ = func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    func_program = parse_target_program(func, ir.SectionKind.Vector).program
     func = func_program.get_function(func.__name__)
 
     in_type = func.params[0].type
@@ -457,7 +458,7 @@ def test_different_dtypes_per_param():
     ):
         _test_result = pl.make_tensor(x, [128, 64], [64, 1], dtype=dtype_out)
 
-    func_program, _ = func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    func_program = parse_target_program(func, ir.SectionKind.Vector).program
     func = func_program.get_function(func.__name__)
 
     in_type = func.params[0].type
@@ -484,7 +485,7 @@ def test_parametrized_shape_and_dtype(rows, cols, dtype):
     ):
         _test_result = x
 
-    func_program, _ = func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    func_program = parse_target_program(func, ir.SectionKind.Vector).program
     func = func_program.get_function(func.__name__)
 
     param_type = func.params[0].type
@@ -509,7 +510,7 @@ def test_tile_shape_and_dtype_from_closure():
         result: pl.Tensor[tensor_shape, dtype] = pl.store(out, a, [0, 0])
         _test_result = result
 
-    func_program, _ = func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    func_program = parse_target_program(func, ir.SectionKind.Vector).program
     func = func_program.get_function(func.__name__)
 
     assert isinstance(func, ir.Function)
@@ -529,7 +530,7 @@ def test_shapes_kwarg_from_variable():
         result: pl.Tensor[[128, 128], pl.DT_FP32] = pl.store(out, a, [0, 0])
         _test_result = result
 
-    func_program, _ = func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    func_program = parse_target_program(func, ir.SectionKind.Vector).program
     func = func_program.get_function(func.__name__)
 
     assert isinstance(func, ir.Function)
@@ -547,7 +548,7 @@ def test_int_kwarg_from_closure():
         result = pl.make_tile(tile_type, addr=addr_from_closure)
         _test_result = result
 
-    func_program, _ = func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    func_program = parse_target_program(func, ir.SectionKind.Vector).program
     func = func_program.get_function(func.__name__)
 
     assert isinstance(func, ir.Function)
@@ -562,7 +563,7 @@ def test_dtype_kwarg_from_closure():
         result: pl.Tensor[[64, 64], pl.DT_FP16] = pl.make_tensor(x, [64, 64], [64, 1], dtype=out_dtype)
         _test_result = result
 
-    func_program, _ = func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    func_program = parse_target_program(func, ir.SectionKind.Vector).program
     func = func_program.get_function(func.__name__)
 
     assert isinstance(func, ir.Function)
@@ -585,7 +586,7 @@ def test_full_parametrized_kernel():
         result: pl.Tensor[shape, dtype] = pl.store(out, b, [0, 0])
         _test_result = result
 
-    kernel_add_program, _ = kernel_add.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    kernel_add_program = parse_target_program(kernel_add, ir.SectionKind.Vector).program
     kernel_add = kernel_add_program.get_function(kernel_add.__name__)
 
     assert isinstance(kernel_add, ir.Function)
@@ -611,7 +612,7 @@ def test_function_with_closure_shapes_in_body():
         result: pl.Tensor[shape, dtype] = pl.store(out, a, [0, 0])
         _test_result = result
 
-    compute_program, _ = compute.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    compute_program = parse_target_program(compute, ir.SectionKind.Vector).program
     compute = compute_program.get_function(compute.__name__)
 
     assert isinstance(compute, ir.Function)
@@ -625,7 +626,7 @@ def test_var_with_variable_shape():
     def func(x: pl.Tensor[shape, pl.DT_FP32]):
         _test_result = x
 
-    func_program, _ = func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    func_program = parse_target_program(func, ir.SectionKind.Vector).program
     func = func_program.get_function(func.__name__)
 
     param_type = func.params[0].type
@@ -644,7 +645,7 @@ def test_var_mixed_with_int_in_variable_shape():
     def func(x: pl.Tensor[shape, pl.DT_FP32]):
         _test_result = x
 
-    func_program, _ = func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    func_program = parse_target_program(func, ir.SectionKind.Vector).program
     func = func_program.get_function(func.__name__)
 
     param_type = func.params[0].type
@@ -665,7 +666,7 @@ def test_var_mixed_with_computed_dim():
     ):
         _test_result = x
 
-    func_program, _ = func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    func_program = parse_target_program(func, ir.SectionKind.Vector).program
     func = func_program.get_function(func.__name__)
 
     param_type = func.params[0].type
@@ -691,7 +692,7 @@ def test_same_shape_reused_across_params():
     ):
         _test_result = a
 
-    func_program, _ = func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    func_program = parse_target_program(func, ir.SectionKind.Vector).program
     func = func_program.get_function(func.__name__)
 
     all_types = [p.type for p in func.params]
@@ -715,7 +716,7 @@ def test_tile_type_with_variable_shape():
         result: pl.Tensor[[128, 128], pl.DT_FP32] = pl.store(out, a, [0, 0])
         _test_result = result
 
-    func_program, _ = func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    func_program = parse_target_program(func, ir.SectionKind.Vector).program
     func = func_program.get_function(func.__name__)
 
     assert isinstance(func, ir.Function)
@@ -731,7 +732,7 @@ def test_shape_variable_not_defined_raises_error():
         def func(x: pl.Tensor[shaep, pl.DT_FP32]):  # noqa: F821
             _test_result = x
 
-        func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(func, ir.SectionKind.Vector)
 
 
 def test_non_list_shape_variable_raises_error():
@@ -744,7 +745,7 @@ def test_non_list_shape_variable_raises_error():
         def func(x: pl.Tensor[shape, pl.DT_FP32]):
             _test_result = x
 
-        func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(func, ir.SectionKind.Vector)
 
 
 def test_float_in_shape_raises_error():
@@ -757,7 +758,7 @@ def test_float_in_shape_raises_error():
         def func(x: pl.Tensor[shape, pl.DT_FP32]):
             _test_result = x
 
-        func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(func, ir.SectionKind.Vector)
 
 
 def test_nested_function_captures_correct_scope():
@@ -770,7 +771,7 @@ def test_nested_function_captures_correct_scope():
         ):
             _test_result = x
 
-        kernel_program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        kernel_program = parse_target_program(kernel, ir.SectionKind.Vector).program
         kernel = kernel_program.get_function(kernel.__name__)
 
         return kernel
@@ -796,7 +797,7 @@ def test_factory_with_shape_variable():
         def kernel(x: pl.Tensor[shape, dtype]):
             _test_result = x
 
-        kernel_program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        kernel_program = parse_target_program(kernel, ir.SectionKind.Vector).program
         kernel = kernel_program.get_function(kernel.__name__)
 
         return kernel

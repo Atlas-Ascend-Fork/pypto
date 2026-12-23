@@ -12,6 +12,7 @@ from pypto_pro._errors import InvalidArgument, InvalidShape, InvalidType
 from pypto_pro.ir.op.tile_ops import _ir_reinterpret as _build_reinterpret
 from pypto_pro.ir.op.tile_ops import make_mutex_tile_expr
 import pypto_pro.language as pl
+from pypto_pro.runtime.kernel import parse_target_program
 from pypto_pro.runtime.platform import NpuArch
 import pytest
 
@@ -81,14 +82,14 @@ def _memref_fields(t) -> dict:
     return {"addr": getattr(m.addr, "value", None), "size": int(m.size), "space": m.memory_space}
 
 
-def _parse_kernel(kernel_def) -> ir.Program:
-    program = ir.Pass.insert_sync()(kernel_def.to_kernel_def().parse_target_program(ir.SectionKind.Vector)[0])
+def _parse_kernel(kernel) -> ir.Program:
+    program = ir.Pass.insert_sync()(parse_target_program(kernel, ir.SectionKind.Vector).program)
     CCECodegen(ir.SectionKind.Vector).generate_single(program, NpuArch.DAV_3510)
     return program
 
 
-def _kernel_ir(kernel_def) -> str:
-    return str(_parse_kernel(kernel_def))
+def _kernel_ir(kernel) -> str:
+    return str(_parse_kernel(kernel))
 
 
 # ---------------------------------------------------------------------------

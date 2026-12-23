@@ -27,6 +27,7 @@ from pypto_pro._errors import (
     RuntimeFailure,
 )
 import pypto_pro.language as pl
+from pypto_pro.runtime.kernel import parse_target_program
 import pytest
 from test_common import assert_ir_matches_dump
 
@@ -201,7 +202,7 @@ def test_launchable_simt_vector_function_requires_indexed_invocation():
             entry()
 
     with pytest.raises(InvalidOperation, match="cannot be called directly outside a SIMT function"):
-        kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(kernel, ir.SectionKind.Vector)
 
 
 def test_simt_helper_can_only_be_called_from_simt_function():
@@ -215,7 +216,7 @@ def test_simt_helper_can_only_be_called_from_simt_function():
             helper()
 
     with pytest.raises(InvalidOperation, match="cannot be called directly outside a SIMT function"):
-        kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(kernel, ir.SectionKind.Vector)
 
 
 def test_simt_index_rejects_more_than_three_dimensions():
@@ -274,7 +275,7 @@ def test_simt_indexed_invocation_accepts_keyword_arguments():
         with pl.section_vector():
             entry[32](value=value)
 
-    program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(kernel, ir.SectionKind.Vector).program
     assert program.get_function("entry") is not None
 
 
@@ -293,11 +294,12 @@ def test_simt_call_rejects_compile_time_argument():
             entry[32]()
 
     with pytest.raises(NotSupported, match="does not support compile-time arguments"):
-        kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(kernel, ir.SectionKind.Vector)
 
 
 def test_simt_tile_function_and_launch_build_vector_program():
-    program, matched = _simt_tile_kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    parsed = parse_target_program(_simt_tile_kernel, ir.SectionKind.Vector)
+    program, matched = parsed.program, parsed.matched
     function = program.get_function("_tile_add")
 
     assert matched
@@ -320,10 +322,10 @@ def test_simt_tile_function_and_launch_build_vector_program():
     ids=["tile", "tensor"],
 )
 def test_simt_launch_parses_tile_and_tensor(kernel, callee):
-    kernel_def = kernel.to_kernel_def()
-    program, matched = kernel_def.parse_target_program(ir.SectionKind.Vector)
+    parsed = parse_target_program(kernel, ir.SectionKind.Vector)
+    program, matched = parsed.program, parsed.matched
 
-    assert matched and kernel_def.requires_simt
+    assert matched and parsed.requires_simt
     assert program.get_function(callee).func_type == ir.FunctionType.SimtVF
     assert "simt.launch" in str(program)
 
@@ -345,8 +347,8 @@ def test_9201_simd_kernel_does_not_parse_unused_simt_function(monkeypatch, asser
             pl.add(dst, src, src)
             pl.store(out, dst, [0, 0])
 
-    kernel_def = kernel.to_kernel_def()
-    program, matched = kernel_def.parse_target_program(ir.SectionKind.Vector)
+    parsed = parse_target_program(kernel, ir.SectionKind.Vector)
+    program, matched = parsed.program, parsed.matched
 
     assert_golden(program, case="test_9201_simd_kernel_does_not_parse_unused_simt_function")
     assert callable(unused)
@@ -354,11 +356,12 @@ def test_9201_simd_kernel_does_not_parse_unused_simt_function(monkeypatch, asser
     assert set(program.functions) == {"kernel"}
     assert "block.add" in str(program)
     assert "simt.launch" not in str(program)
-    assert not kernel_def.requires_simt
+    assert not parsed.requires_simt
 
 
 def test_simt_callee_records_type_calls_and_reachable_dependencies():
-    program, matched = _simt_callee_kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    parsed = parse_target_program(_simt_callee_kernel, ir.SectionKind.Vector)
+    program, matched = parsed.program, parsed.matched
     callee = program.get_function("_callee_add")
 
     assert matched
@@ -379,7 +382,8 @@ def test_simt_callee_records_type_calls_and_reachable_dependencies():
 
 
 def test_simt_gm_tensor_function_and_launch_reuse_scalar_tensor_access():
-    program, matched = _simt_gm_kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    parsed = parse_target_program(_simt_gm_kernel, ir.SectionKind.Vector)
+    program, matched = parsed.program, parsed.matched
     function = program.get_function("_gm_add")
     function_ir = str(function)
 
@@ -402,11 +406,12 @@ def test_simt_function_rejects_nested_launch():
             nested_launch[32]()
 
     with pytest.raises(NotSupported, match="Nested SIMT vector-function invocation"):
-        kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(kernel, ir.SectionKind.Vector)
 
 
 def test_simt_context_exposes_xyz_components_and_three_dimensional_launch():
-    program, matched = _simt_context_kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    parsed = parse_target_program(_simt_context_kernel, ir.SectionKind.Vector)
+    program, matched = parsed.program, parsed.matched
     function_ir = str(program.get_function("_context_probe"))
 
     assert matched
@@ -437,7 +442,7 @@ def test_simt_context_direct_call_uses_named_tuple_field_lowering():
         with pl.section_vector():
             direct_context[32](dst)
 
-    program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(kernel, ir.SectionKind.Vector).program
     function_ir = str(program.get_function("direct_context"))
 
     assert function_ir.count("simt.thread_idx") >= 1
@@ -463,7 +468,7 @@ def test_simt_dim3_contexts_can_merge_across_control_flow():
         with pl.section_vector():
             merge_context[32](dst)
 
-    program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(kernel, ir.SectionKind.Vector).program
     function_ir = str(program.get_function("merge_context"))
 
     assert "if " in function_ir
@@ -489,7 +494,7 @@ def test_simt_dim3_context_rejects_plain_tuple_merge():
             merge_context[32](dst)
 
     with pytest.raises(NameNotFound, match="Use of potentially undefined variable"):
-        kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(kernel, ir.SectionKind.Vector)
 
 
 def test_simt_context_rejects_unknown_named_tuple_field():
@@ -505,7 +510,7 @@ def test_simt_context_rejects_unknown_named_tuple_field():
             invalid_context_field[32](dst)
 
     with pytest.raises(InvalidShape, match="Standalone attribute access not supported"):
-        kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(kernel, ir.SectionKind.Vector)
 
 
 @pytest.mark.parametrize(
@@ -541,7 +546,7 @@ def test_simt_launch_requires_compatible_tile(shape, dtype, target_memory, layou
     kernel = _make_tile_launch_kernel(shape, dtype, target_memory, layout)
 
     with pytest.raises(PyptoProError, match=message):
-        kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(kernel, ir.SectionKind.Vector)
 
 
 def test_simt_function_rejects_block_operation_before_default_dispatch():
@@ -563,7 +568,7 @@ def test_simt_function_rejects_block_operation_before_default_dispatch():
             block_add[32](dst, lhs, rhs)
 
     with pytest.raises(NotSupported, match="not supported inside a SIMT function"):
-        kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(kernel, ir.SectionKind.Vector)
 
 
 def test_simt_function_rejects_tile_subview():
@@ -579,7 +584,7 @@ def test_simt_function_rejects_tile_subview():
             tile_subview[32](src)
 
     with pytest.raises(InvalidOperation, match="Tile subview"):
-        kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(kernel, ir.SectionKind.Vector)
 
 
 def test_simt_tile_parameter_exposes_runtime_valid_shape():
@@ -591,7 +596,7 @@ def test_simt_tile_parameter_exposes_runtime_valid_shape():
         with pl.section_vector():
             _tile_valid_shape_access[32](dst, src)
 
-    program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(kernel, ir.SectionKind.Vector).program
     function_ir = str(program.get_function("_tile_valid_shape_access"))
 
     assert function_ir.count("block.tile_valid_shape") == 2
@@ -604,7 +609,7 @@ def test_thread_idx_rejected_outside_simt_function():
         def bad_thread_idx(_jit_entry: pl.DT_INT64):
             _test_result = pl.simt.thread_idx().x
 
-        bad_thread_idx.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(bad_thread_idx, ir.SectionKind.Vector)
 
 
 def test_simt_launch_rejects_threads_above_bound():
@@ -617,7 +622,7 @@ def test_simt_launch_rejects_threads_above_bound():
             _tile_add[288](dst, src, n, delta)
 
     with pytest.raises(OutOfRange, match="exceed"):
-        too_many_threads.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(too_many_threads, ir.SectionKind.Vector)
 
 
 def test_simt_launch_rejects_runtime_tuple_component():
@@ -630,7 +635,7 @@ def test_simt_launch_rejects_runtime_tuple_component():
             _tile_add[8, 4, n](dst, src, n, delta)
 
     with pytest.raises(InvalidShape, match=r"compile-time integers.*\[1, 2048\]"):
-        runtime_dimension.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(runtime_dimension, ir.SectionKind.Vector)
 
 
 def test_simt_launch_rejects_thread_count_above_hardware_limit():
@@ -644,7 +649,7 @@ def test_simt_launch_rejects_thread_count_above_hardware_limit():
             wide_function[2048, 2]()
 
     with pytest.raises(OutOfRange, match="must not exceed 2048"):
-        too_wide.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(too_wide, ir.SectionKind.Vector)
 
 
 def test_simt_function_infers_parameter_and_callee_return_types_at_call_site():
@@ -663,7 +668,7 @@ def test_simt_function_infers_parameter_and_callee_return_types_at_call_site():
         with pl.section_vector():
             inferred_entry[32](dst, value)
 
-    program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(kernel, ir.SectionKind.Vector).program
     callee = program.get_function("inferred_callee")
     entry = program.get_function("inferred_entry")
 
@@ -702,7 +707,7 @@ def test_simt_functions_accept_optional_annotations(max_threads, kernel_mode):
             with pl.section_vector():
                 entry[32](value)
 
-    program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(kernel, ir.SectionKind.Vector).program
     function = program.get_function("annotated")
     assert function.params[0].type.dtype == pl.DT_INT32
     assert not function.return_types
@@ -723,10 +728,10 @@ def test_simt_helper_return_annotation_validates_inferred_type(constant_dtype):
 
     if constant_dtype == pl.DT_INT64:
         with pytest.raises(InvalidVal, match="Return 'identity' annotated as"):
-            kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+            parse_target_program(kernel, ir.SectionKind.Vector)
         return
 
-    program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(kernel, ir.SectionKind.Vector).program
     assert program.get_function("identity").return_types[0].dtype == pl.DT_INT32
     call = _discarded_calls(program.get_function("kernel"))[1]
     specialized = program.get_function(call.name)
@@ -780,7 +785,7 @@ def test_simt_constants_propagate_through_nested_helpers(mode, first, second, dt
                 entry[32](first)
                 entry[32](runtime)
 
-    program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(kernel, ir.SectionKind.Vector).program
     root = program.get_function("kernel")
     calls = _discarded_calls(root)
     assert len(calls) == 4
@@ -835,7 +840,7 @@ def test_simt_constant_specializations_preserve_dtype(constant_type, first_dtype
         identity(second)
         identity(first)
 
-    program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(kernel, ir.SectionKind.Vector).program
     calls = _discarded_calls(program.get_function("kernel"))
     assert len(calls) == 3
     assert calls[0].name == calls[2].name
@@ -860,7 +865,7 @@ def test_simt_float_specialization_names():
         identity(1e-20)
         identity(1.5)
 
-    program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(kernel, ir.SectionKind.Vector).program
     calls = [call.name for call in _discarded_calls(program.get_function("kernel"))]
     assert calls == ["identity", *[f"identity_version_{index}" for index in range(1, 5)], "identity"]
 
@@ -879,7 +884,7 @@ def test_simt_specialized_float_folds_like_literal_expression():
         delta(16777216.0)
         literal_delta()
 
-    program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(kernel, ir.SectionKind.Vector).program
     specialized, direct = [
         program.get_function(call.name) for call in _discarded_calls(program.get_function("kernel"))
     ]
@@ -907,7 +912,7 @@ def test_simt_constant_controls_keep_api_adaptation_through_helper():
         with pl.section_vector():
             entry[32](dst, value, offset + 1, 32)
 
-    program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(kernel, ir.SectionKind.Vector).program
     launch = next(call for call in _discarded_calls(program.get_function("kernel")) if call.name == "simt.launch")
     entry_function = program.get_function(launch.kwargs["callee"])
     assert len(entry_function.params) == 2
@@ -943,7 +948,7 @@ def test_simt_thread_dependent_helper_argument_stays_runtime():
         with pl.section_vector():
             entry[32]()
 
-    program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(kernel, ir.SectionKind.Vector).program
     helper = program.get_function("identity")
     assert len(helper.params) == 1
     function = program.get_function("entry")
@@ -974,7 +979,7 @@ def test_simt_callee_rejects_inconsistent_return_types_across_paths():
         InvalidType,
         match="Function 'inconsistent_return' has inconsistent return types across return paths",
     ):
-        kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(kernel, ir.SectionKind.Vector)
 
 
 def test_simt_function_specializes_unannotated_argument_types():
@@ -988,7 +993,7 @@ def test_simt_function_specializes_unannotated_argument_types():
             entry[32](integer)
             entry[32](floating)
 
-    program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(kernel, ir.SectionKind.Vector).program
     functions = [f for f in program.functions.values() if f.func_type == ir.FunctionType.SimtVF]
     assert len(functions) == 2
     assert {f.name for f in functions} == {"entry", "entry_version_1"}
@@ -1007,7 +1012,7 @@ def test_simt_entry_rejects_value_return():
             entry[32](value)
 
     with pytest.raises(NotSupported, match="only supports bare return or return None"):
-        kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(kernel, ir.SectionKind.Vector)
 
 
 def test_scalar_simt_callee_accepts_early_return_when_all_paths_return():
@@ -1026,7 +1031,7 @@ def test_scalar_simt_callee_accepts_early_return_when_all_paths_return():
         with pl.section_vector():
             entry[32](value)
 
-    program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(kernel, ir.SectionKind.Vector).program
     function = program.get_function("absolute")
     assert function.func_type == ir.FunctionType.SimtCallee
     assert str(function).count("return") == 2
@@ -1039,7 +1044,7 @@ def test_simt_callee_cannot_be_launched_directly():
             _callee_add[32](value, value)
 
     with pytest.raises(InvalidVal, match="not a launchable"):
-        invalid_launch.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(invalid_launch, ir.SectionKind.Vector)
 
 
 def test_recursive_simt_callee_is_rejected_during_instantiation():
@@ -1057,7 +1062,7 @@ def test_recursive_simt_callee_is_rejected_during_instantiation():
             entry[32](value)
 
     with pytest.raises(NotSupported, match="Recursive helper"):
-        kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(kernel, ir.SectionKind.Vector)
 
 
 @pl.vector_function(mode="simt")
@@ -1079,7 +1084,7 @@ def test_simt_kernel_helper_rejects_recursive_call_chain():
         first(value)
 
     with pytest.raises(NotSupported, match="Recursive"):
-        kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(kernel, ir.SectionKind.Vector)
 
 
 @pytest.mark.parametrize("nested", [False, True])
@@ -1100,7 +1105,7 @@ def test_simt_kernel_rejects_call_to_launchable_vf(nested):
             vf(value)
 
     with pytest.raises(InvalidVal, match="must omit max_threads"):
-        kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(kernel, ir.SectionKind.Vector)
 
 
 def test_simt_kernel_helper_rejects_tuple_parameter():
@@ -1113,7 +1118,7 @@ def test_simt_kernel_helper_rejects_tuple_parameter():
         helper((value, value))
 
     with pytest.raises((InvalidVal, NotSupported), match="scalar|Scalar|Tuple|tuple"):
-        kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(kernel, ir.SectionKind.Vector)
 
 
 @pytest.mark.parametrize("through_helper", [False, True])
@@ -1134,7 +1139,7 @@ def test_simt_kernel_checks_launch_at_call_site(through_helper):
             vf[32](value)
 
     with pytest.raises(NotSupported, match="Nested SIMT"):
-        kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(kernel, ir.SectionKind.Vector)
 
 
 def test_simt_kernel_helper_rejects_tensor_return():
@@ -1143,7 +1148,7 @@ def test_simt_kernel_helper_rejects_tensor_return():
         _identity(src)
 
     with pytest.raises(InvalidVal, match="must return None or one scalar"):
-        kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(kernel, ir.SectionKind.Vector)
 
 
 def test_simt_launch_auto_mutex_inserts_pipe_v_lock_unlock():
@@ -1165,7 +1170,7 @@ def test_simt_launch_auto_mutex_inserts_pipe_v_lock_unlock():
             inplace_add[256](data.current(), delta)
             pl.store(out, data.current(), [0, 0])
 
-    program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(kernel, ir.SectionKind.Vector).program
     assert "system.mutex_lock_dyn" not in str(program)
     program = ir.Pass.insert_sync()(program)
     ir_str = str(program)
@@ -1212,7 +1217,8 @@ def _warp_kernel(value: pl.DT_FP32, predicate_value: pl.DT_INT32):
 
 
 def test_warp_operations_parse_to_registered_ir_calls():
-    program, matched = _warp_kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    parsed = parse_target_program(_warp_kernel, ir.SectionKind.Vector)
+    program, matched = parsed.program, parsed.matched
     function_ir = str(program.get_function("_warp_ops"))
 
     assert matched
@@ -1252,7 +1258,7 @@ def _nop_kernel():
 
 
 def test_simt_nop_parses_with_a_constant_count():
-    program, _ = _nop_kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(_nop_kernel, ir.SectionKind.Vector).program
     function_ir = str(program.get_function("_nop_ops"))
 
     assert "simt.nop(4)" in function_ir
@@ -1270,7 +1276,7 @@ def test_simt_nop_rejects_a_negative_count():
             body[32]()
 
     with pytest.raises(InvalidVal, match="at least 0"):
-        kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(kernel, ir.SectionKind.Vector)
 
 
 def test_simt_nop_requires_a_constant_count():
@@ -1284,7 +1290,7 @@ def test_simt_nop_requires_a_constant_count():
             body[32](n)
 
     with pytest.raises(InvalidType, match="compile-time integer constant"):
-        kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(kernel, ir.SectionKind.Vector)
 
 
 def test_simt_nop_rejects_an_oversized_count():
@@ -1298,7 +1304,7 @@ def test_simt_nop_rejects_an_oversized_count():
             body[32]()
 
     with pytest.raises(InvalidVal, match="at most 2147483647"):
-        kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(kernel, ir.SectionKind.Vector)
 
 
 def test_shuffle_accepts_runtime_controls_with_asc_dtypes():
@@ -1324,7 +1330,7 @@ def test_shuffle_accepts_runtime_controls_with_asc_dtypes():
         with pl.section_vector():
             runtime_shuffle[32](value, src_lane, delta, width)
 
-    program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(kernel, ir.SectionKind.Vector).program
     function_ir = str(program.get_function("runtime_shuffle"))
     assert function_ir.count("simt.warp_shfl") == 4
 
@@ -1346,7 +1352,7 @@ def test_warp_controls_follow_expression_range_checks(use_shuffle):
             wide_controls[32](value)
 
     with pytest.raises(OutOfRange):
-        kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(kernel, ir.SectionKind.Vector)
 
 
 def test_warp_operation_rejected_outside_simt_function():
@@ -1356,7 +1362,7 @@ def test_warp_operation_rejected_outside_simt_function():
         def bad_lane_id(_jit_entry: pl.DT_INT64):
             pl.simt.lane_id()
 
-        bad_lane_id.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(bad_lane_id, ir.SectionKind.Vector)
 
 
 @pl.vector_function(mode="simt", max_threads=32)
@@ -1417,7 +1423,7 @@ def _parse_one_tile_function(function, dtype, shape=(1, 32)):
         with pl.section_vector():
             entry[1](tile)
 
-    program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(kernel, ir.SectionKind.Vector).program
     return program.get_function(function.__name__)
 
 
@@ -1456,7 +1462,7 @@ def _parse_tile_scalar_function(function, tile_dtype, scalar_dtype):
     else:
         raise ValueError(f"Unsupported scalar dtype: {scalar_dtype}")
 
-    program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(kernel, ir.SectionKind.Vector).program
     return program.get_function(function.__name__)
 
 
@@ -1478,7 +1484,7 @@ def _parse_ptr_atomic(ptr_dtype, offset):
         with pl.section_vector():
             invalid_ptr[1](dst)
 
-    return kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    return parse_target_program(kernel, ir.SectionKind.Vector).program
 
 
 @pl.jit
@@ -1502,7 +1508,7 @@ def atomic_probe_kernel(
 
 
 def test_simt_atomic_ir():
-    program, _ = atomic_probe_kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(atomic_probe_kernel, ir.SectionKind.Vector).program
     assert_ir_matches_dump(program, Path(__file__).with_name("test_simt_atomic_probe.pypto"))
 
 
@@ -1571,7 +1577,7 @@ def test_simt_cast_rejects_ordinary_function():
         def unsupported_context(value: pl.DT_INT64):
             _test_result = pl.simt.cast(value, pl.DT_INT32)
 
-        unsupported_context.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(unsupported_context, ir.SectionKind.Vector)
 
 
 def test_simt_cast_is_available_inside_simt_helper():
@@ -1588,7 +1594,7 @@ def test_simt_cast_is_available_inside_simt_helper():
         with pl.section_vector():
             entry[1](value)
 
-    program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(kernel, ir.SectionKind.Vector).program
     cast_value = program.get_function(cast_value.__name__)
 
     function_ir = str(cast_value)
@@ -1607,7 +1613,7 @@ def test_simt_cast_rejects_plain_integer_round_mode():
             with pl.section_vector():
                 integer_mode[1](value)
 
-        kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(kernel, ir.SectionKind.Vector)
 
 
 def test_simt_cast_rejects_wrong_positional_arity():
@@ -1622,7 +1628,7 @@ def test_simt_cast_rejects_wrong_positional_arity():
             with pl.section_vector():
                 missing_dtype[1](value)
 
-        kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(kernel, ir.SectionKind.Vector)
 
 
 def test_simt_cast_rejects_non_dtype_target():
@@ -1637,7 +1643,7 @@ def test_simt_cast_rejects_non_dtype_target():
             with pl.section_vector():
                 invalid_dtype[1](value)
 
-        kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(kernel, ir.SectionKind.Vector)
 
 
 def test_simt_cast_rejects_unexpected_keyword():
@@ -1652,7 +1658,7 @@ def test_simt_cast_rejects_unexpected_keyword():
             with pl.section_vector():
                 unexpected_keyword[1](value)
 
-        kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(kernel, ir.SectionKind.Vector)
 
 
 def test_scalar_math_is_available_in_simt_functions():
@@ -1666,7 +1672,7 @@ def test_scalar_math_is_available_in_simt_functions():
         with pl.section_vector():
             scalar_math[1](value, rhs, addend)
 
-    program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(kernel, ir.SectionKind.Vector).program
     scalar_math = program.get_function(scalar_math.__name__)
 
     function_ir = str(scalar_math)
@@ -1681,7 +1687,7 @@ def test_scalar_math_rejects_ordinary_function():
         def unsupported(value: pl.DT_FP32):
             _test_result = pl.simt.exp(value)
 
-        unsupported.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(unsupported, ir.SectionKind.Vector)
 
 
 def test_scalar_math_rejects_wrong_arity_and_accepts_keywords():
@@ -1696,7 +1702,7 @@ def test_scalar_math_rejects_wrong_arity_and_accepts_keywords():
             with pl.section_vector():
                 missing_addend[1](value)
 
-        kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(kernel, ir.SectionKind.Vector)
 
     @pl.vector_function(mode="simt", max_threads=1)
     def keyword_argument(value):
@@ -1707,7 +1713,7 @@ def test_scalar_math_rejects_wrong_arity_and_accepts_keywords():
         with pl.section_vector():
             keyword_argument[1](value)
 
-    program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(kernel, ir.SectionKind.Vector).program
     assert "simt.exp(" in str(program.get_function(keyword_argument.__name__))
 
 
@@ -1728,7 +1734,7 @@ def test_simt_operations_reject_argument_unpacking_at_common_entry():
                 function[1](value)
 
         with pytest.raises(InvalidArgument, match="does not support argument unpacking"):
-            kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+            parse_target_program(kernel, ir.SectionKind.Vector)
 
 
 # -----------------------------------------------------------------------------------------------------------
@@ -1742,7 +1748,7 @@ def test_group_method_requires_receiver():
         pl.simt.ThreadBlock.size()
 
     with pytest.raises(RuntimeFailure, match="missing .*required positional argument: 'group'"):
-        kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(kernel, ir.SectionKind.Vector)
 
 
 @pytest.mark.parametrize("extra_argument,message", [
@@ -1760,7 +1766,7 @@ def test_group_method_checks_explicit_arguments(extra_argument, message):
             tile.shfl(1)
 
     with pytest.raises(InvalidArgument, match=message):
-        kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(kernel, ir.SectionKind.Vector)
 
 
 def test_group_method_rejects_unsupported_operation():
@@ -1770,7 +1776,7 @@ def test_group_method_rejects_unsupported_operation():
         active.shfl_xor(1, 1)
 
     with pytest.raises(NotSupported, match="shfl_xor"):
-        kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(kernel, ir.SectionKind.Vector)
 
 
 def test_group_method_accepts_group_expression():
@@ -1778,7 +1784,7 @@ def test_group_method_accepts_group_expression():
     def kernel(_jit_entry: pl.DT_INT64):
         pl.simt.this_thread_block().sync()
 
-    program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(kernel, ir.SectionKind.Vector).program
     function = program.get_function(kernel.__name__)
     factory, sync = [
         stmt for stmt in function.body.stmts
@@ -1808,4 +1814,4 @@ def test_grid_group_requires_standalone_simt_entry(in_helper):
             vf[32]()
 
     with pytest.raises(InvalidOperation, match="requires a standalone SIMT kernel"):
-        mixed.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(mixed, ir.SectionKind.Vector)

@@ -20,6 +20,7 @@ format-converting TEXTRACT rather than a plain TMOV.
 
 from pypto_pro._errors import InvalidArgument, InvalidShape, InvalidType, NotSupported
 import pypto_pro.language as pl
+from pypto_pro.runtime.kernel import parse_target_program
 import pytest
 from test_common import capture_codegen_targets
 
@@ -28,8 +29,8 @@ from pypto.pypto_impl import ir
 C0 = 16
 
 
-def _parse(kernel_def, section=ir.SectionKind.Cube):
-    return kernel_def.to_kernel_def().parse_target_program(section)[0]
+def _parse(kernel, section=ir.SectionKind.Cube):
+    return parse_target_program(kernel, section).program
 
 
 def _wgt2d_type():
@@ -205,7 +206,7 @@ def test_move_conv_weight_lowers_to_textract():
             pl.load(src, w, [0, 0, 0, 0])
             pl.move(dst, src, [0, 0])
 
-    cube, vector = capture_codegen_targets(kernel.to_kernel_def(), NpuArch.DAV_3510, "")
+    cube, vector = capture_codegen_targets(kernel, NpuArch.DAV_3510, "")
     src = _assemble_cv_source(cube, vector).content
     assert "TEXTRACT<" in src
     assert ".SetTranspose(false);" in src
@@ -224,7 +225,7 @@ def test_move_conv3d_weight_lowers_to_textract():
             pl.load(src, w, [0, 0, 0, 0, 0])
             pl.move(dst, src, [0, 0])
 
-    cube, vector = capture_codegen_targets(kernel.to_kernel_def(), NpuArch.DAV_3510, "")
+    cube, vector = capture_codegen_targets(kernel, NpuArch.DAV_3510, "")
     src = _assemble_cv_source(cube, vector).content
     assert "TEXTRACT<" in src
 
@@ -246,7 +247,7 @@ def test_move_conv_weight_transposed_sets_transpose():
             pl.load(src, w, [0, 0, 0, 0])
             pl.move(dst, src, [0, 0], transpose=True)
 
-    cube, vector = capture_codegen_targets(kernel.to_kernel_def(), NpuArch.DAV_3510, "")
+    cube, vector = capture_codegen_targets(kernel, NpuArch.DAV_3510, "")
     src = _assemble_cv_source(cube, vector).content
     assert src.index(".SetTranspose(true);") < src.index("TEXTRACT<")
 
@@ -347,7 +348,7 @@ def _cube_source(kernel):
     from pypto_pro.runtime.jit import _assemble_cv_source
     from pypto_pro.runtime.platform import NpuArch
 
-    cube, vector = capture_codegen_targets(kernel.to_kernel_def(), NpuArch.DAV_3510, "")
+    cube, vector = capture_codegen_targets(kernel, NpuArch.DAV_3510, "")
     return _assemble_cv_source(cube, vector).content
 
 

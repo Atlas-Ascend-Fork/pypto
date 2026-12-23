@@ -17,6 +17,7 @@ from pathlib import Path
 
 from pypto_pro import ir
 import pypto_pro.language as pl
+from pypto_pro.runtime.kernel import parse_target_program
 
 
 def test_sync_src_print_style():
@@ -27,7 +28,7 @@ def test_sync_src_print_style():
         pl.system.sync_src(set_pipe=pl.PipeType.MTE2, wait_pipe=pl.PipeType.V, event_id=0)
         _test_result = x
 
-    main_program, _ = main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    main_program = parse_target_program(main, ir.SectionKind.Vector).program
     main = main_program.get_function(main.__name__)
 
     printed = str(main)

@@ -17,6 +17,7 @@ from pathlib import Path
 
 from pypto_pro import ir
 import pypto_pro.language as pl
+from pypto_pro.runtime.kernel import parse_target_program
 
 
 def test_scalar_max():
@@ -33,7 +34,7 @@ def test_scalar_max():
         _ = c + 1
         _test_result = out
 
-    test_max_program, _ = test_max.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    test_max_program = parse_target_program(test_max, ir.SectionKind.Vector).program
     test_max = test_max_program.get_function(test_max.__name__)
 
     assert isinstance(test_max, ir.Function)

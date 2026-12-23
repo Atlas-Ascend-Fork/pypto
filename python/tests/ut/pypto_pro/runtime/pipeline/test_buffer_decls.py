@@ -171,7 +171,7 @@ def test_accepted_declarations_are_named_by_their_kernel_variable():
 def test_declarations_are_listed_in_the_kernel_order_of_their_sites():
     # _ub is defined before _mat, and each pair factory makes its Vec group first; the
     # kernel takes mat before ub.
-    assert list(probe_kernel_facts(every_accepted_spelling.to_kernel_def()).buffer_facts) == [
+    assert list(probe_kernel_facts(every_accepted_spelling).buffer_facts) == [
         "sh", "left", "ub", "ub_a", "mat_a", "ub_b", "mat_b"]
 
 
@@ -366,8 +366,8 @@ _DEPTH = 3
 _MUTEX_BASE = 4
 
 
-def _buffer_facts(kernel_def):
-    return probe_kernel_facts(kernel_def.to_kernel_def()).buffer_facts
+def _buffer_facts(kernel):
+    return probe_kernel_facts(kernel).buffer_facts
 
 
 def test_auto_mutex_uses_depth_without_becoming_a_manual_id_list():

@@ -21,6 +21,7 @@ from pypto_pro._errors import InvalidArgument, InvalidShape, InvalidType
 import pypto_pro.language as pl
 from pypto_pro.language.parser._expr_evaluator import ExprEvaluator
 from pypto_pro.language.parser._type_resolver import TypeResolver
+from pypto_pro.runtime.kernel import parse_target_program
 import pytest
 
 if TYPE_CHECKING:
@@ -218,7 +219,7 @@ def test_function_with_tensor_layout():
     ):
         _test_result = x
 
-    func_program, _ = func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    func_program = parse_target_program(func, ir.SectionKind.Vector).program
     func = func_program.get_function(func.__name__)
 
     assert isinstance(func, ir.Function)
@@ -239,7 +240,7 @@ def test_function_mixed_layout_and_no_layout():
     ):
         _test_result = a
 
-    func_program, _ = func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    func_program = parse_target_program(func, ir.SectionKind.Vector).program
     func = func_program.get_function(func.__name__)
 
     a_type = func.params[0].type
@@ -260,7 +261,7 @@ def test_program_with_tensor_layout():
     ):
         _test_result = x
 
-    compute_program, _ = compute.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    compute_program = parse_target_program(compute, ir.SectionKind.Vector).program
     compute = compute_program.get_function(compute.__name__)
 
     param_type = compute.params[0].type
@@ -279,7 +280,7 @@ def test_function_layout_from_closure_variable():
     ):
         _test_result = x
 
-    func_program, _ = func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    func_program = parse_target_program(func, ir.SectionKind.Vector).program
     func = func_program.get_function(func.__name__)
 
     param_type = func.params[0].type
@@ -304,7 +305,7 @@ def test_parametrized_layout(layout, expected):
     ):
         _test_result = x
 
-    func_program, _ = func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    func_program = parse_target_program(func, ir.SectionKind.Vector).program
     func = func_program.get_function(func.__name__)
 
     param_type = func.params[0].type
@@ -323,7 +324,7 @@ def test_function_rejects_dn_annotation_without_memory_operations():
         _test_result = x
 
     with pytest.raises(InvalidArgument, match="Unknown layout: DN"):
-        func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(func, ir.SectionKind.Vector)
 
 
 def test_backward_compat_bare_layout():

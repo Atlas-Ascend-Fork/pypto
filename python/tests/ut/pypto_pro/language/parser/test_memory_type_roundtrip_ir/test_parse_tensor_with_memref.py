@@ -17,6 +17,7 @@ from pathlib import Path
 
 from pypto_pro import ir
 import pypto_pro.language as pl
+from pypto_pro.runtime.kernel import parse_target_program
 
 
 def _function_str(func: ir.Function) -> str:
@@ -32,7 +33,7 @@ def test_parse_tensor_with_memref():
             x, [64], [1]
         )
 
-    test_fn_program, _ = test_fn.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    test_fn_program = parse_target_program(test_fn, ir.SectionKind.Vector).program
     test_fn = test_fn_program.get_function(test_fn.__name__)
 
     printed = _function_str(test_fn)

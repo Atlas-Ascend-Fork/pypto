@@ -20,6 +20,7 @@ import os
 from pypto_pro import ir
 from pypto_pro._errors import InvalidVal
 import pypto_pro.language as pl
+from pypto_pro.runtime.kernel import parse_target_program
 import pytest
 import torch
 import torch_npu  # noqa: F401
@@ -199,14 +200,15 @@ def _for_rejects_wider_body_kernel(out: pl.Tensor[[1, 1], pl.DT_INT64]):
 @pytest.mark.soc("950", "960")
 def test_for_integer_promotion_rejects_wider_body_value():
     with pytest.raises(InvalidVal, match="Inconsistent types in control flow"):
-        _for_rejects_wider_body_kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(_for_rejects_wider_body_kernel, ir.SectionKind.Vector)
 
 
 @pytest.mark.soc("950", "960")
 def test_for_integer_promotion_ir_types():
-    program, matched = _for_integer_promotion_kernel.to_kernel_def().parse_target_program(
-        ir.SectionKind.Vector
+    parsed = parse_target_program(
+        _for_integer_promotion_kernel, ir.SectionKind.Vector
     )
+    program, matched = parsed.program, parsed.matched
     assert matched
     func = program.get_function(_for_integer_promotion_kernel.__name__)
     loop_types = [

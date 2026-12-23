@@ -15,6 +15,7 @@ import itertools
 import textwrap
 
 from pypto_pro import ir
+from pypto_pro.runtime.kernel import parse_target_program
 
 _SERIAL = itertools.count()
 
@@ -71,6 +72,6 @@ def parse_gemm(tmp_path, body, *, k=128, n=64, l0k=None, l0n=None, compact=1,
     spec = importlib.util.spec_from_file_location(filename.stem, filename)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    program, _ = module.kernel.to_kernel_def().parse_target_program(ir.SectionKind.Cube)
+    program = parse_target_program(module.kernel, ir.SectionKind.Cube).program
     program = ir.Pass.insert_sync()(program)
     return str(program.get_function("kernel"))

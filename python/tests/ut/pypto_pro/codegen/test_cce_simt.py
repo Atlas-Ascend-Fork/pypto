@@ -22,6 +22,7 @@ from tempfile import TemporaryDirectory
 
 from pypto_pro._errors import DynamicShapeUnsupported, NotSupported
 import pypto_pro.language as pl
+from pypto_pro.runtime.kernel import parse_target_program
 from pypto_pro.runtime.sanitizer_replay import (
     RECORD_MAGIC,
     ReplayContext,
@@ -72,7 +73,7 @@ def _statement_calls(stmt):
 
 
 def _sanitized_program(kernel):
-    program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(kernel, ir.SectionKind.Vector).program
     return ir.Pass.sanitizer()(program)
 
 
@@ -566,7 +567,7 @@ def test_scalar_coordinate_lowering_agrees_across_simd_and_simt(index_dtype, col
 @pytest.mark.parametrize("index_dtype,columns", [(pl.DT_UINT32, 1), (pl.DT_UINT64, 2)])
 def test_scalar_subscripts_preserve_axes_in_both_function_modes(index_dtype, columns):
     kernel = _scalar_offset_paths_kernel(index_dtype, columns)
-    program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(kernel, ir.SectionKind.Vector).program
     for name, result_dtype in (("kernel", pl.DT_INT64), ("simt_read", pl.DT_INT32)):
         calls = [call for call in _statement_calls(program.get_function(name).body)
                  if call.name in ("block.getval", "block.setval")]
@@ -746,7 +747,7 @@ def test_simt_nop_codegen(assert_golden):
         with pl.section_vector():
             nop_probe[32]()
 
-    program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(kernel, ir.SectionKind.Vector).program
     assert_golden(program, "vector-ir", case="test_simt_nop_codegen")
     assert_golden(_compile_to_cce(kernel), "cce", case="test_simt_nop_codegen")
 
@@ -945,7 +946,8 @@ def test_simt_direct_codegen_on_both_arches(assert_golden, simt_arch):
 
     from pypto.pypto_impl.codegen import CCECodegen
 
-    program, matched = _simt_callee_codegen_kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    parsed = parse_target_program(_simt_callee_codegen_kernel, ir.SectionKind.Vector)
+    program, matched = parsed.program, parsed.matched
 
     assert matched
     assert program.get_function("_callee_entry").func_type == ir.FunctionType.SimtVF
@@ -2040,6 +2042,6 @@ def test_simt_group_codegen_resets_header_state(simt_arch):
     codegen = CCECodegen(ir.SectionKind.Vector)
     group_header = "#include <pypto_simt_group.h>"
     for kernel, needs_header in ((with_groups, True), (without_groups, False), (with_groups, True)):
-        program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        program = parse_target_program(kernel, ir.SectionKind.Vector).program
         cpp = codegen.generate_single(program, normalize_arch(simt_arch))
         assert cpp.count(group_header) == int(needs_header)

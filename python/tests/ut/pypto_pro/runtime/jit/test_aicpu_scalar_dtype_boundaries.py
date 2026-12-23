@@ -48,15 +48,14 @@ from pypto_pro.runtime.aicpu_compile import (
     reject_unsupported_aicpu_params,
 )
 from pypto_pro.runtime.jit import _extract_param_specs, _get_kernel_ir_function
-from pypto_pro.runtime.kernel import validate_target_ops_or_raise
+from pypto_pro.runtime.kernel import parse_target_program, validate_target_ops_or_raise
 import pytest
 
 D = pl.DYNAMIC
 
 
 def _generate(kernel):
-    kdef = kernel.to_kernel_def()
-    program, _ = kdef.parse_target_program(ir.SectionKind.Aicpu)
+    program = parse_target_program(kernel, ir.SectionKind.Aicpu).program
     # Same order as _parse_aicpu_program: the IR target validator (the AICPU dtype
     # rule) runs right after parsing, then parameters, then the body.
     validate_target_ops_or_raise(ir.SectionKind.Aicpu, program)
@@ -324,7 +323,7 @@ def test_getval_setval_dtype_surface_matches_aicore_minus_half_precision():
             pl.setval(out, 0, pl.getval(t, 0))
 
         # AI Core accepts every one of them.
-        aicore_kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(aicore_kernel, ir.SectionKind.Vector)
 
         if dtype in _HALF_DTYPES:
             with pytest.raises(NotSupported, match=_FRONTEND):
@@ -361,7 +360,7 @@ def test_getval_setval_dtype_surface_matches_aicore_minus_half_precision():
 
         for kernel, section in ((aicpu_fp8, ir.SectionKind.Aicpu), (aicore_fp8, ir.SectionKind.Vector)):
             with pytest.raises(NotSupported) as caught:
-                kernel.to_kernel_def().parse_target_program(section)
+                parse_target_program(kernel, section)
             assert f"{call} does not support container dtype fp8e5m2" in caught.value.message
             assert "low-precision" in caught.value.message
 

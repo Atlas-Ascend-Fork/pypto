@@ -11,6 +11,7 @@
 
 from pypto_pro._errors import InvalidArgument
 import pypto_pro.language as pl
+from pypto_pro.runtime.kernel import parse_target_program
 import pytest
 
 from pypto.pypto_impl import ir
@@ -75,5 +76,5 @@ def test_ssa_conflicting_manual_counts_are_rejected_by_allocation(kernel, lower,
     # Includes equal placeholder counts: AUTO/count=1 must still constrain the
     # final count, rather than letting containment grow it beyond the manual ID.
     with pytest.raises(InvalidArgument, match="TileGroup or SSA merge") as exc_info:
-        kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(kernel, ir.SectionKind.Vector)
     assert f"requires at least {lower} IDs but allows at most {upper}" in str(exc_info.value)

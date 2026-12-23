@@ -24,6 +24,7 @@ from pathlib import Path
 from pypto_pro import ir
 from pypto_pro._errors import InvalidShape, InvalidType, InvalidVal, NotSupported
 import pypto_pro.language as pl
+from pypto_pro.runtime.kernel import parse_target_program
 import pytest
 from test_common import assert_ir_matches_dump
 
@@ -31,7 +32,7 @@ _GOLDEN_DIR = Path(__file__).parent / "test_ptr_ir"
 
 
 def _parse(kernel, target=ir.SectionKind.Vector):
-    program, _ = kernel.to_kernel_def().parse_target_program(target)
+    program = parse_target_program(kernel, target).program
     return program.get_function(kernel.__name__)
 
 

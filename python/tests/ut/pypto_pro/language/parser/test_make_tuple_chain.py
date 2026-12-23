@@ -12,6 +12,7 @@
 from pypto_pro import ir
 from pypto_pro._errors import InvalidOperation, InvalidShape, InvalidType, NotSupported
 import pypto_pro.language as pl
+from pypto_pro.runtime.kernel import parse_target_program
 import pytest
 
 
@@ -47,7 +48,7 @@ def test_make_tuple_chain_attr_const_fold():
         val: pl.DT_INT64 = outer.a.x
         _test_result = val
 
-    kernel_program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    kernel_program = parse_target_program(kernel, ir.SectionKind.Vector).program
     kernel = kernel_program.get_function(kernel.__name__)
 
     assert isinstance(kernel, ir.Function)
@@ -63,7 +64,7 @@ def test_make_tuple_chain_attr_getitem():
         val: pl.DT_INT32 = t.s.f
         _test_result = val
 
-    kernel_program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    kernel_program = parse_target_program(kernel, ir.SectionKind.Vector).program
     kernel = kernel_program.get_function(kernel.__name__)
 
     assert isinstance(kernel, ir.Function)
@@ -80,7 +81,7 @@ def test_make_tuple_chain_three_level():
         val: pl.DT_INT64 = root.a.b.v
         _test_result = val
 
-    kernel_program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    kernel_program = parse_target_program(kernel, ir.SectionKind.Vector).program
     kernel = kernel_program.get_function(kernel.__name__)
 
     assert isinstance(kernel, ir.Function)
@@ -105,7 +106,7 @@ def test_chain_const_fold_lowers_to_static_element():
         val: pl.DT_INT64 = outer.a.x
         _test_result = val
 
-    kernel_program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    kernel_program = parse_target_program(kernel, ir.SectionKind.Vector).program
     kernel = kernel_program.get_function(kernel.__name__)
 
     stmt = _find_assign(kernel, "val")
@@ -123,7 +124,7 @@ def test_chain_const_fold_arithmetic():
         val: pl.DT_INT64 = outer.a.x + outer.a.y
         _test_result = val
 
-    kernel_program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    kernel_program = parse_target_program(kernel, ir.SectionKind.Vector).program
     kernel = kernel_program.get_function(kernel.__name__)
 
     stmt = _find_assign(kernel, "val")
@@ -141,7 +142,7 @@ def test_chain_subscript_after_attr():
         val: pl.DT_INT64 = outer.a[0]
         _test_result = val
 
-    kernel_program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    kernel_program = parse_target_program(kernel, ir.SectionKind.Vector).program
     kernel = kernel_program.get_function(kernel.__name__)
 
     stmt = _find_assign(kernel, "val")
@@ -163,7 +164,7 @@ def test_chain_runtime_lowers_to_nested_getitem():
         val: pl.DT_INT32 = t.s.f
         _test_result = val
 
-    kernel_program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    kernel_program = parse_target_program(kernel, ir.SectionKind.Vector).program
     kernel = kernel_program.get_function(kernel.__name__)
 
     stmt = _find_assign(kernel, "val")
@@ -186,7 +187,7 @@ def test_make_tuple_chain_with_kernel_arg():
         val: pl.DT_INT64 = outer.a.x
         _test_result = val
 
-    kernel_program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    kernel_program = parse_target_program(kernel, ir.SectionKind.Vector).program
     kernel = kernel_program.get_function(kernel.__name__)
 
     assert isinstance(kernel, ir.Function)
@@ -208,7 +209,7 @@ def test_make_tuple_chain_four_level():
         val: pl.DT_INT64 = root.a.b.c.w
         _test_result = val
 
-    kernel_program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    kernel_program = parse_target_program(kernel, ir.SectionKind.Vector).program
     kernel = kernel_program.get_function(kernel.__name__)
 
     stmt = _find_assign(kernel, "val")
@@ -230,7 +231,7 @@ def test_chain_parallel_branches():
         val: pl.DT_INT64 = root.a.c.w + root.b.w
         _test_result = val
 
-    kernel_program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    kernel_program = parse_target_program(kernel, ir.SectionKind.Vector).program
     kernel = kernel_program.get_function(kernel.__name__)
 
     _expr_tmps = [
@@ -257,7 +258,7 @@ def test_chain_make_tuple_of_struct_array_elem():
         val: pl.DT_INT32 = t.s.v
         _test_result = val
 
-    kernel_program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    kernel_program = parse_target_program(kernel, ir.SectionKind.Vector).program
     kernel = kernel_program.get_function(kernel.__name__)
 
     stmt = _find_assign(kernel, "val")
@@ -283,7 +284,7 @@ def test_chain_same_level_multi_field_folds():
         val: pl.DT_INT64 = inner.x + inner.y
         _test_result = val
 
-    kernel_program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    kernel_program = parse_target_program(kernel, ir.SectionKind.Vector).program
     kernel = kernel_program.get_function(kernel.__name__)
 
     stmt = _find_assign(kernel, "val")
@@ -306,7 +307,7 @@ def test_chain_tile_group_next():
         t = info.buf.next()
         _test_result = t
 
-    kernel_program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    kernel_program = parse_target_program(kernel, ir.SectionKind.Vector).program
     kernel = kernel_program.get_function(kernel.__name__)
 
     idx = next(
@@ -333,7 +334,7 @@ def test_chain_tile_group_current():
         t = info.buf.current()
         _test_result = t
 
-    kernel_program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    kernel_program = parse_target_program(kernel, ir.SectionKind.Vector).program
     kernel = kernel_program.get_function(kernel.__name__)
 
     assert isinstance(_find_assign(kernel, "t").value, ir.GetItemExpr)
@@ -350,7 +351,7 @@ def test_chain_tile_group_previous():
         t = info.buf.previous()
         _test_result = t
 
-    kernel_program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    kernel_program = parse_target_program(kernel, ir.SectionKind.Vector).program
     kernel = kernel_program.get_function(kernel.__name__)
 
     assert isinstance(_find_assign(kernel, "t").value, ir.GetItemExpr)
@@ -369,7 +370,7 @@ def test_chain_tile_group_method_sequence():
         info.buf.previous()
         _test_result = t1
 
-    kernel_program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    kernel_program = parse_target_program(kernel, ir.SectionKind.Vector).program
     kernel = kernel_program.get_function(kernel.__name__)
 
     assert isinstance(kernel, ir.Function)
@@ -386,7 +387,7 @@ def test_chain_tile_group_single_slot():
         t = info.buf.next()
         _test_result = t
 
-    kernel_program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    kernel_program = parse_target_program(kernel, ir.SectionKind.Vector).program
     kernel = kernel_program.get_function(kernel.__name__)
 
     tile = _find_assign(kernel, "t")
@@ -412,7 +413,7 @@ def test_chain_tile_group_acc_multi_slot():
         acc = tensor_info.acc_db.next()
         _test_result = acc
 
-    kernel_program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    kernel_program = parse_target_program(kernel, ir.SectionKind.Vector).program
     kernel = kernel_program.get_function(kernel.__name__)
 
     idx = next(
@@ -435,7 +436,7 @@ def test_chain_tile_group_unknown_method():
             info = pl.make_tuple(buf=db)
             _test_result = info.buf.foo()
 
-        kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(kernel, ir.SectionKind.Vector)
 
 
 # =============================================================================
@@ -453,7 +454,7 @@ def test_err_chain_nonexistent_field():
             val: pl.DT_INT64 = outer.a.non_exist
             _test_result = val
 
-        kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(kernel, ir.SectionKind.Vector)
 
 
 def test_err_chain_on_scalar_element():
@@ -467,7 +468,7 @@ def test_err_chain_on_scalar_element():
             val: pl.DT_INT64 = outer.a.x.foo
             _test_result = val
 
-        kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(kernel, ir.SectionKind.Vector)
 
 
 def test_err_chain_write():
@@ -482,7 +483,7 @@ def test_err_chain_write():
             val: pl.DT_INT64 = outer.a.x
             _test_result = val
 
-        kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(kernel, ir.SectionKind.Vector)
 
 
 def test_err_named_tuple_array_field_element_write():
@@ -496,7 +497,7 @@ def test_err_named_tuple_array_field_element_write():
             val: pl.DT_INT64 = t.a[0]
             _test_result = val
 
-        kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(kernel, ir.SectionKind.Vector)
 
 
 def test_err_chain_string_subscript():
@@ -510,7 +511,7 @@ def test_err_chain_string_subscript():
             val: pl.DT_INT64 = outer["a"]
             _test_result = val
 
-        kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(kernel, ir.SectionKind.Vector)
 
 
 def test_err_struct_field_holding_make_tuple():
@@ -525,4 +526,4 @@ def test_err_struct_field_holding_make_tuple():
             val: pl.DT_INT32 = s.t.x
             _test_result = val
 
-        kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(kernel, ir.SectionKind.Vector)

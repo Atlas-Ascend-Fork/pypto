@@ -15,6 +15,7 @@ from pypto_pro import ir
 from pypto_pro._errors import InvalidArgument, InvalidOperation, InvalidType, InvalidVal, NotSupported, OutOfRange
 from pypto_pro.ir.op import system_ops
 import pypto_pro.language as pl
+from pypto_pro.runtime.kernel import parse_target_program
 from pypto_pro.runtime.platform import NpuArch
 import pytest
 from test_common import capture_codegen_targets
@@ -37,7 +38,7 @@ def test_ctrl_spr_invalid_indices_rejected_during_dsl_parse(operation, bit):
             pl.reset_ctrl_spr(bit, bit)
 
     with pytest.raises(InvalidVal, match="start_bit"):
-        kernel.to_kernel_def().parse_target_program(ir.SectionKind.Cube)
+        parse_target_program(kernel, ir.SectionKind.Cube)
 
 
 @pytest.mark.parametrize(
@@ -66,7 +67,7 @@ def test_mm_layout_transform_dsl_routes_ctrl_on_both_targets(tmp_path):
             pl.system.set_mm_layout_transform(enabled=True)
             pl.system.set_mm_layout_transform(enabled=False)
 
-    cube, vector = capture_codegen_targets(kernel.to_kernel_def(), NpuArch.DAV_3510, str(tmp_path))
+    cube, vector = capture_codegen_targets(kernel, NpuArch.DAV_3510, str(tmp_path))
     for target in (cube, vector):
         assert target is not None
         instructions = [line.strip() for line in target.content.splitlines() if "set_ctrl(" in line]
@@ -89,7 +90,7 @@ def test_hf32_dsl_preserves_configuration_order_through_codegen(tmp_path):
             pl.system.bar_m()
             pl.system.disable_hf32()
 
-    cube, vector = capture_codegen_targets(kernel.to_kernel_def(), NpuArch.DAV_3510, str(tmp_path))
+    cube, vector = capture_codegen_targets(kernel, NpuArch.DAV_3510, str(tmp_path))
     assert cube is not None and vector is None
     # Compare the complete control/barrier sequence, without coupling to kernel boilerplate.
     instructions = [line.strip() for line in cube.content.splitlines()
@@ -119,7 +120,7 @@ def test_set_cross_core_s_rejects_ffts_modes(sync_mode):
         pl.system.set_cross_core(pipe=pl.PipeType.S, event_id=0, sync_mode=sync_mode)
 
     with pytest.raises(NotSupported, match="set_cross_core supports PipeType.S only"):
-        func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(func, ir.SectionKind.Vector)
 
 
 def test_set_cross_core_s_accepts_default_mode_in_parser():
@@ -127,7 +128,7 @@ def test_set_cross_core_s_accepts_default_mode_in_parser():
     def func(_jit_entry: pl.DT_INT64):
         pl.system.set_cross_core(pipe=pl.PipeType.S, event_id=0)
 
-    func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    parse_target_program(func, ir.SectionKind.Vector)
 
 
 def test_set_cross_core_s_accepts_unicast_mode():
@@ -139,7 +140,7 @@ def test_set_cross_core_s_accepts_unicast_mode():
             sync_mode=pl.CrossCoreSyncMode.UNICAST_BLOCK,
         )
 
-    func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    parse_target_program(func, ir.SectionKind.Vector)
 
 
 @pytest.mark.parametrize(
@@ -156,7 +157,7 @@ def test_wait_cross_core_s_accepts_all_modes(sync_mode):
     def func(_jit_entry: pl.DT_INT64):
         pl.system.wait_cross_core(pipe=pl.PipeType.S, event_id=0, sync_mode=sync_mode)
 
-    func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    parse_target_program(func, ir.SectionKind.Vector)
 
 
 @pytest.mark.parametrize("operation", ["set", "wait"])
@@ -177,7 +178,7 @@ def test_cross_core_cube_unicast_accepts_aic_event_ids(operation, event_id):
                 sync_mode=pl.CrossCoreSyncMode.UNICAST_BLOCK,
             )
 
-    func.to_kernel_def().parse_target_program(ir.SectionKind.Cube)
+    parse_target_program(func, ir.SectionKind.Cube)
 
 
 @pytest.mark.parametrize("operation", ["set", "wait"])
@@ -198,7 +199,7 @@ def test_cross_core_event_id_limit_by_target(operation, target, sync_mode, event
             pl.system.wait_cross_core(pipe=pl.PipeType.MTE3, event_id=event_id, sync_mode=sync_mode)
 
     with pytest.raises(OutOfRange, match=rf"event_id must be in \[0, {limit}\]"):
-        func.to_kernel_def().parse_target_program(target)
+        parse_target_program(func, target)
 
 
 def test_sync_src_pipe_kwarg_rejects_plain_integer():
@@ -209,7 +210,7 @@ def test_sync_src_pipe_kwarg_rejects_plain_integer():
             pl.system.sync_src(set_pipe=1, wait_pipe=pl.PipeType.V, event_id=0)
 
 
-        func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(func, ir.SectionKind.Vector)
 
 
 def test_sync_dst_pipe_kwarg_rejects_plain_integer():
@@ -220,7 +221,7 @@ def test_sync_dst_pipe_kwarg_rejects_plain_integer():
             pl.system.sync_dst(set_pipe=pl.PipeType.MTE2, wait_pipe=5, event_id=0)
 
 
-        func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(func, ir.SectionKind.Vector)
 
 
 def test_sync_pipe_kwarg_rejects_other_enum_type():
@@ -234,7 +235,7 @@ def test_sync_pipe_kwarg_rejects_other_enum_type():
                 event_id=0,
             )
 
-        func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(func, ir.SectionKind.Vector)
 
 
 def test_mutex_lock_pipe_kwarg_rejects_plain_integer():
@@ -245,7 +246,7 @@ def test_mutex_lock_pipe_kwarg_rejects_plain_integer():
             pl.system.mutex_lock(pipe=5, mutex_id=0)
 
 
-        func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(func, ir.SectionKind.Vector)
 
 
 @pytest.mark.parametrize("builder", [system_ops.mutex_lock, system_ops.mutex_unlock])
@@ -263,7 +264,7 @@ def test_sync_all_core_type_rejects_plain_integer():
             pl.system.sync_all(core_type=2)
 
 
-        func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(func, ir.SectionKind.Vector)
 
 
 @pytest.mark.parametrize("event_id", [True, False])
@@ -277,7 +278,7 @@ def test_sync_event_id_rejects_bool(event_id):
         )
 
     with pytest.raises(InvalidType, match="event_id must be an integer scalar"):
-        func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(func, ir.SectionKind.Vector)
 
 
 def test_sync_parser_normalizes_python_int_id():
@@ -294,7 +295,7 @@ def test_sync_parser_normalizes_python_int_id():
             event_id=3,
         )
 
-    func_program, _ = func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    func_program = parse_target_program(func, ir.SectionKind.Vector).program
     func = func_program.get_function(func.__name__)
     calls = [stmt.value for stmt in func.body.stmts if (isinstance(stmt, pypto_pro.ir.AssignStmt) and not stmt.targets)]
 
@@ -331,7 +332,7 @@ def test_sync_static_event_id_range_is_validated_by_parser(event_id):
         )
 
     with pytest.raises(OutOfRange, match=r"event_id must be in \[0, 7\]"):
-        func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(func, ir.SectionKind.Vector)
 
 
 def test_sync_rejects_equal_pipes_in_parser():
@@ -344,7 +345,7 @@ def test_sync_rejects_equal_pipes_in_parser():
         )
 
     with pytest.raises(InvalidOperation, match="set_pipe and wait_pipe must differ"):
-        func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(func, ir.SectionKind.Vector)
 
 
 def test_sync_rejects_all_set_pipe_in_parser():
@@ -357,7 +358,7 @@ def test_sync_rejects_all_set_pipe_in_parser():
         )
 
     with pytest.raises(InvalidArgument, match="set_pipe must identify one concrete pipe"):
-        func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(func, ir.SectionKind.Vector)
 
 
 def test_sync_rejects_all_wait_pipe_in_parser():
@@ -370,7 +371,7 @@ def test_sync_rejects_all_wait_pipe_in_parser():
         )
 
     with pytest.raises(InvalidArgument, match="wait_pipe must identify one concrete pipe"):
-        func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(func, ir.SectionKind.Vector)
 
 
 @pytest.mark.parametrize("arch", ["3510", "9201"])
@@ -387,7 +388,7 @@ def test_sync_rejects_aic_only_path_in_vector_section(monkeypatch, arch):
             )
 
     with pytest.raises(NotSupported, match="unsupported synchronization path on AIV"):
-        func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(func, ir.SectionKind.Vector)
 
 
 @pytest.mark.parametrize("prefetch_len", [-1, 16])
@@ -397,7 +398,7 @@ def test_icache_preload_rejects_out_of_range_length(prefetch_len):
         pl.system.icache_preload(prefetch_len)
 
     with pytest.raises(InvalidVal, match="prefetch_len must be"):
-        func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(func, ir.SectionKind.Vector)
 
 
 def test_icache_preload_rejects_non_integer_length():
@@ -406,7 +407,7 @@ def test_icache_preload_rejects_non_integer_length():
         pl.system.icache_preload(1.5)
 
     with pytest.raises(InvalidType, match="prefetch_len"):
-        func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(func, ir.SectionKind.Vector)
 
 
 @pytest.mark.parametrize("arch", ["3510", "9201"])
@@ -423,7 +424,7 @@ def test_sync_rejects_aiv_only_path_in_cube_section(monkeypatch, arch):
             )
 
     with pytest.raises(NotSupported, match="unsupported synchronization path on AIC"):
-        func.to_kernel_def().parse_target_program(ir.SectionKind.Cube)
+        parse_target_program(func, ir.SectionKind.Cube)
 
 
 @pytest.mark.parametrize("arch", ["3510", "9201"])
@@ -440,7 +441,7 @@ def test_sync_rejects_unsupported_aic_pipe_path(monkeypatch, arch):
             )
 
     with pytest.raises(NotSupported, match="unsupported synchronization path on AIC"):
-        func.to_kernel_def().parse_target_program(ir.SectionKind.Cube)
+        parse_target_program(func, ir.SectionKind.Cube)
 
 
 # ---------------------------------------------------------------------------
@@ -467,7 +468,7 @@ def test_sync_accepts_valid_9201_pipe_paths(monkeypatch, arch):
                 event_id=1,
             )
 
-    aic_func.to_kernel_def().parse_target_program(ir.SectionKind.Cube)
+    parse_target_program(aic_func, ir.SectionKind.Cube)
 
     @pl.jit(arch=arch, auto_mutex=False)
     def aiv_func(_jit_entry: pl.DT_INT64):
@@ -483,7 +484,7 @@ def test_sync_accepts_valid_9201_pipe_paths(monkeypatch, arch):
                 event_id=1,
             )
 
-    aiv_func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    parse_target_program(aiv_func, ir.SectionKind.Vector)
 
 
 @pytest.mark.parametrize("builder", [system_ops.mutex_lock, system_ops.mutex_unlock])
@@ -524,7 +525,7 @@ def test_sync_all_rejects_workspaces_in_parser():
         pl.system.sync_all([0])
 
     with pytest.raises(InvalidArgument) as caught:
-        func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(func, ir.SectionKind.Vector)
     assert "too many positional arguments" in caught.value.message
 
 
@@ -539,7 +540,7 @@ def test_complex_integer_event_id_expression_is_accepted():
         )
 
 
-    func_program, _ = func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    func_program = parse_target_program(func, ir.SectionKind.Vector).program
 
     func = func_program.get_function(func.__name__)
 
@@ -561,7 +562,7 @@ def test_constant_integer_event_id_expression_is_folded_to_operand():
         )
 
 
-    func_program, _ = func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    func_program = parse_target_program(func, ir.SectionKind.Vector).program
 
     func = func_program.get_function(func.__name__)
 
@@ -585,7 +586,7 @@ def test_constant_integer_mutex_id_expression_is_folded_to_operand():
         )
 
 
-    func_program, _ = func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    func_program = parse_target_program(func, ir.SectionKind.Vector).program
 
     func = func_program.get_function(func.__name__)
 
@@ -602,7 +603,7 @@ def test_runtime_mutex_id_is_single_operand():
         pl.system.mutex_lock(pipe=pl.PipeType.V, mutex_id=mutex_id)
         pl.system.mutex_unlock(pipe=pl.PipeType.V, mutex_id=mutex_id)
 
-    func_program, _ = func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    func_program = parse_target_program(func, ir.SectionKind.Vector).program
     func = func_program.get_function(func.__name__)
 
     calls = [stmt.value for stmt in func.body.stmts if (isinstance(stmt, pypto_pro.ir.AssignStmt) and not stmt.targets)]
@@ -624,7 +625,7 @@ def test_bool_event_id_expression_is_rejected_by_parser():
             )
 
 
-        func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(func, ir.SectionKind.Vector)
 
 
 def test_bool_mutex_id_expression_is_rejected_by_parser():
@@ -638,7 +639,7 @@ def test_bool_mutex_id_expression_is_rejected_by_parser():
             )
 
 
-        func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(func, ir.SectionKind.Vector)
 
 
 def test_complex_float_event_id_expression_is_rejected_by_parser():
@@ -655,7 +656,7 @@ def test_complex_float_event_id_expression_is_rejected_by_parser():
             )
 
 
-        func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(func, ir.SectionKind.Vector)
 
 
 def test_complex_float_mutex_id_expression_is_rejected_by_parser():
@@ -670,7 +671,7 @@ def test_complex_float_mutex_id_expression_is_rejected_by_parser():
             )
 
 
-        func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(func, ir.SectionKind.Vector)
 
 
 def test_control_flow_integer_event_id_expression_is_accepted():
@@ -688,7 +689,7 @@ def test_control_flow_integer_event_id_expression_is_accepted():
         )
 
 
-    func_program, _ = func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    func_program = parse_target_program(func, ir.SectionKind.Vector).program
 
     func = func_program.get_function(func.__name__)
 
@@ -712,7 +713,7 @@ def test_control_flow_float_event_id_expression_is_rejected_by_parser():
             )
 
 
-        func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(func, ir.SectionKind.Vector)
 
 
 @pytest.mark.parametrize("builder", [system_ops.mutex_lock, system_ops.mutex_unlock])
@@ -734,7 +735,7 @@ def test_dcci_rejects_mat_tile_during_parse(target):
         pl.system.dcci(tile)
 
     with pytest.raises(InvalidOperation, match=r"target Tile must be in Vec memory \(UB\), got Mat"):
-        kernel.to_kernel_def().parse_target_program(target)
+        parse_target_program(kernel, target)
 
 
 def test_dcci_gm_tensor_rejects_float_scalar_offset():
@@ -747,7 +748,7 @@ def test_dcci_gm_tensor_rejects_float_scalar_offset():
             pl.system.dcci(x, 1.5)
             _test_result = x
 
-        main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(main, ir.SectionKind.Vector)
 
 
 def test_dcci_gm_tensor_rejects_float_tuple_offset():
@@ -760,4 +761,4 @@ def test_dcci_gm_tensor_rejects_float_tuple_offset():
             pl.system.dcci(x, [1.5, 0])
             _test_result = x
 
-        main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(main, ir.SectionKind.Vector)

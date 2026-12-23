@@ -17,6 +17,7 @@ in function calls inside kernel bodies are resolved correctly.
 from pypto_pro import ir
 from pypto_pro._errors import InvalidType, NameNotFound
 import pypto_pro.language as pl
+from pypto_pro.runtime.kernel import parse_target_program
 import pytest
 
 
@@ -35,7 +36,7 @@ def test_list_closure_var_as_positional_arg():
         result: pl.Tensor[[128, 128], pl.DT_FP32] = pl.store(out, a, offset_value)
         _test_result = result
 
-    func_program, _ = func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    func_program = parse_target_program(func, ir.SectionKind.Vector).program
     func = func_program.get_function(func.__name__)
 
     assert isinstance(func, ir.Function)
@@ -51,7 +52,7 @@ def test_int_closure_var_as_positional_arg():
         result = pl.make_tile(tile_type, addr=addr_value)
         _test_result = result
 
-    func_program, _ = func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    func_program = parse_target_program(func, ir.SectionKind.Vector).program
     func = func_program.get_function(func.__name__)
 
     assert isinstance(func, ir.Function)
@@ -69,7 +70,7 @@ def test_float_closure_var_as_positional_arg():
         pl.axpy(o, s, scale_value)
         _test_result = o
 
-    func_program, _ = func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    func_program = parse_target_program(func, ir.SectionKind.Vector).program
     func = func_program.get_function(func.__name__)
 
     assert isinstance(func, ir.Function)
@@ -84,7 +85,7 @@ def test_bool_closure_var_as_positional_arg():
         pl.printf("closure bool", loc=flag_value)
         _test_result = x
 
-    func_program, _ = func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    func_program = parse_target_program(func, ir.SectionKind.Vector).program
     func = func_program.get_function(func.__name__)
 
     assert isinstance(func, ir.Function)
@@ -105,7 +106,7 @@ def test_tuple_closure_var_as_positional_arg():
         result: pl.Tensor[[128, 128], pl.DT_FP32] = pl.store(out, a, offset_value)
         _test_result = result
 
-    func_program, _ = func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    func_program = parse_target_program(func, ir.SectionKind.Vector).program
     func = func_program.get_function(func.__name__)
 
     assert isinstance(func, ir.Function)
@@ -118,7 +119,7 @@ def test_closure_tuple_has_entry_anchor_and_folded_reads():
     def func(idx: pl.DT_INT64):
         selected = values[idx]  # noqa: F841
 
-    func_program, _ = func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    func_program = parse_target_program(func, ir.SectionKind.Vector).program
     func = func_program.get_function(func.__name__)
 
     assignments = [stmt for stmt in func.body.stmts if (isinstance(stmt, ir.AssignStmt) and bool(stmt.targets))]
@@ -143,7 +144,7 @@ def test_nested_list_closure_var():
         result: pl.Tensor[[128, 128], pl.DT_FP32] = pl.store(out, a, [0, 0])
         _test_result = result
 
-    func_program, _ = func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    func_program = parse_target_program(func, ir.SectionKind.Vector).program
     func = func_program.get_function(func.__name__)
 
     assert isinstance(func, ir.Function)
@@ -161,7 +162,7 @@ def test_dynamic_tensor_shape_value():
         pl.axpy(o, s, x.shape[0] * 1.0)
         _test_result = o
 
-    func_program, _ = func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    func_program = parse_target_program(func, ir.SectionKind.Vector).program
     func = func_program.get_function(func.__name__)
 
     assert isinstance(func, ir.Function)
@@ -179,7 +180,7 @@ def test_dsl_scope_shadows_closure():
         pl.add(result, x_scale, x_scale)
         _test_result = result
 
-    func_program, _ = func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    func_program = parse_target_program(func, ir.SectionKind.Vector).program
     func = func_program.get_function(func.__name__)
 
     assert isinstance(func, ir.Function)
@@ -196,7 +197,7 @@ def test_undefined_variable_still_raises():
             s = pl.make_tile(tile_type, addr=512)
             pl.axpy(o, s, totally_undefined)  # noqa: F821 # type: ignore
 
-        func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(func, ir.SectionKind.Vector)
 
 
 @pytest.mark.parametrize("bad_value,message", [
@@ -214,4 +215,4 @@ def test_invalid_closure_operand_raises(bad_value, message):
             s = pl.make_tile(tile_type, addr=512)
             pl.axpy(o, s, bad_value)  # type: ignore[arg-type]
 
-        func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(func, ir.SectionKind.Vector)

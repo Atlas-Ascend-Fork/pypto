@@ -43,19 +43,23 @@ def assert_ir_matches_dump(ir_node: Any, golden_path: Path) -> None:
         raise AssertionError("IR dump mismatch in %s:\n%s" % (golden_path, diff))
 
 
-def capture_codegen_targets(kernel_def, arch, build_dir):
+def capture_codegen_targets(kernel, arch, build_dir, concrete_key=None, datatype_consts=None, source_info=None):
     """Capture Cube/Vector CCE before assembly, headers and artifact writes."""
     jit = import_module("pypto_pro.runtime.jit")
-    programs, declared_directions, required_dynamic_ub_size = jit._parse_target_programs(kernel_def, arch=arch)
+    if source_info is None:
+        source_info = jit.extract_func_source_info(kernel._func)
+    programs, declared_directions, required_dynamic_ub_size = jit._parse_target_programs(
+        kernel, source_info, concrete_key, datatype_consts, arch=arch,
+    )
     prepared = jit._PreparedTargetPrograms(
         programs=programs,
         build_dir=build_dir,
         declared_directions=declared_directions,
         required_dynamic_ub_size=required_dynamic_ub_size,
         arch=arch,
-        source_file=getattr(kernel_def, "_source_file", ""),
+        source_file=source_info._source_file,
         sanitizer=False,
-        enable_debug_print=getattr(kernel_def, "enable_debug_print", True),
+        enable_debug_print=kernel._enable_debug_print,
     )
     with patch.multiple(
         jit, _assemble_cv_source=DEFAULT, _add_kernel_header=DEFAULT, _write_codegen_artifacts=DEFAULT,

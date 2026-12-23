@@ -22,17 +22,17 @@ Contract (mirroring the handwritten AICPU ``return KERNEL_STATUS_*``):
 from pypto_pro import ir
 from pypto_pro._errors import InvalidVal, NotSupported
 import pypto_pro.language as pl
+from pypto_pro.runtime.kernel import parse_target_program
 import pytest
 
 
 def _parse_aicpu(kernel):
-    kdef = kernel.to_kernel_def()
     target = (
         ir.SectionKind.Aicpu
         if getattr(kernel, "_func_type", None) == ir.FunctionType.AicpuKernel
         else ir.SectionKind.Vector
     )
-    kdef.parse_target_program(target)
+    parse_target_program(kernel, target)
 
 
 def test_aicpu_kernel_accepts_integer_status_return():

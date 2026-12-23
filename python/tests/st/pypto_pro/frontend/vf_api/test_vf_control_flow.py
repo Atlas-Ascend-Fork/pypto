@@ -105,6 +105,7 @@ from pypto_pro import ir
 from pypto_pro._errors import InvalidVal, NotSupported
 import pypto_pro.language as pl
 from pypto_pro.language import Vf as vf  # noqa: N813
+from pypto_pro.runtime.kernel import parse_target_program
 import pytest
 import torch
 
@@ -3963,7 +3964,8 @@ def _if_integer_promote_kernel(
 
 @pytest.mark.soc("950", "960")
 def test_vf_if_integer_promotion_ir_types():
-    program, matched = _if_integer_promote_kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    parsed = parse_target_program(_if_integer_promote_kernel, ir.SectionKind.Vector)
+    program, matched = parsed.program, parsed.matched
     assert matched
     vf_func = program.get_function("_if_integer_promote_vf")
     dtypes = [
@@ -4017,7 +4019,8 @@ def _loop_carry_narrow_kernel(
 
 @pytest.mark.soc("950", "960")
 def test_vf_loop_carry_narrow_ir_type():
-    program, matched = _loop_carry_narrow_kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    parsed = parse_target_program(_loop_carry_narrow_kernel, ir.SectionKind.Vector)
+    program, matched = parsed.program, parsed.matched
     assert matched
     vf_func = program.get_function("_loop_carry_narrow_vf")
     for_stmt = next(stmt for stmt in _walk_stmts(vf_func.body) if isinstance(stmt, ir.ForStmt))
@@ -4136,7 +4139,8 @@ def test_vf_loop_carry_narrow_variants_ir_types():
         (_loop_carry_const_kernel, "_loop_carry_const_vf"),
         (_loop_carry_break_kernel, "_loop_carry_break_vf"),
     ):
-        program, matched = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parsed = parse_target_program(kernel, ir.SectionKind.Vector)
+        program, matched = parsed.program, parsed.matched
         assert matched
         vf_func = program.get_function(name)
         for_stmt = next(stmt for stmt in _walk_stmts(vf_func.body) if isinstance(stmt, ir.ForStmt))
@@ -4150,7 +4154,7 @@ def test_vf_loop_carry_narrow_variants_ir_types():
 @pytest.mark.soc("950", "960")
 def test_vf_loop_rejects_wider_body_value():
     with pytest.raises(InvalidVal, match="Inconsistent types in control flow"):
-        _loop_carry_wider_body_kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+        parse_target_program(_loop_carry_wider_body_kernel, ir.SectionKind.Vector)
 
 
 @pytest.mark.soc("950", "960")
@@ -4222,7 +4226,8 @@ def _loop_carry_nested_kernel(
 
 @pytest.mark.soc("950", "960")
 def test_vf_loop_carry_nested_ir_types():
-    program, matched = _loop_carry_nested_kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    parsed = parse_target_program(_loop_carry_nested_kernel, ir.SectionKind.Vector)
+    program, matched = parsed.program, parsed.matched
     assert matched
     vf_func = program.get_function("_loop_carry_nested_vf")
     loop_types = [
@@ -4288,7 +4293,8 @@ def _nested_if_promote_kernel(
 
 @pytest.mark.soc("950", "960")
 def test_vf_nested_if_integer_promotion_ir_types():
-    program, matched = _nested_if_promote_kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    parsed = parse_target_program(_nested_if_promote_kernel, ir.SectionKind.Vector)
+    program, matched = parsed.program, parsed.matched
     assert matched
     vf_func = program.get_function("_nested_if_promote_vf")
     dtypes = [
@@ -4347,9 +4353,10 @@ def _loop_carry_nested_int32_kernel(
 
 @pytest.mark.soc("950", "960")
 def test_vf_loop_carry_nested_int32_ir_types():
-    program, matched = _loop_carry_nested_int32_kernel.to_kernel_def().parse_target_program(
-        ir.SectionKind.Vector
+    parsed = parse_target_program(
+        _loop_carry_nested_int32_kernel, ir.SectionKind.Vector
     )
+    program, matched = parsed.program, parsed.matched
     assert matched
     vf_func = program.get_function("_loop_carry_nested_int32_vf")
     loop_types = [

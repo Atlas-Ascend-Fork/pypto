@@ -15,6 +15,7 @@ from pathlib import Path
 
 from pypto_pro import ir
 import pypto_pro.language as pl
+from pypto_pro.runtime.kernel import parse_target_program
 import pytest
 
 
@@ -38,7 +39,7 @@ def test_simt_kernel_ignores_unlaunched_vf(through_helper):
         elif launch_vf:
             vf[32](value)
 
-    program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    program = parse_target_program(kernel, ir.SectionKind.Vector).program
     printed = str(program)
     case = "helper" if through_helper else "direct"
     golden = Path(__file__).with_name(f"{Path(__file__).stem}__{case}.pypto").read_text(encoding="utf-8")

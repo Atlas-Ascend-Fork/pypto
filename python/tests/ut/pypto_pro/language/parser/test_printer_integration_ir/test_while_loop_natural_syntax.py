@@ -17,6 +17,7 @@ from pathlib import Path
 
 from pypto_pro import ir
 import pypto_pro.language as pl
+from pypto_pro.runtime.kernel import parse_target_program
 
 
 def test_while_loop_natural_syntax():
@@ -29,7 +30,7 @@ def test_while_loop_natural_syntax():
             x = x + 1
         _test_result = x
 
-    while_natural_program, _ = while_natural.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    while_natural_program = parse_target_program(while_natural, ir.SectionKind.Vector).program
     while_natural = while_natural_program.get_function(while_natural.__name__)
 
     # Print the function

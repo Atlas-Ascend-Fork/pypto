@@ -21,21 +21,21 @@
     "jit": {
       "label": "JIT与缓存Key",
       "band": 3,
-      "aliases": ["jit", "缓存", "cache", "编译缓存", "缓存Key", "cache key", "JIT与缓存Key", "@pl.jit", "KernelDef"],
+      "aliases": ["jit", "缓存", "cache", "编译缓存", "缓存Key", "cache key", "JIT与缓存Key", "@pl.jit", "_TileJitKernel"],
       "orth": ["ORTH-02"],
       "links": [
         "tilingkey", "datatype", "arch", "compile_budget", "aot", "launch", "super_kernel", "graph_capture",
         "exception_dump", "diagnostics", "data_dump", "device_debug", "stride", "device_export"
       ],
-      "why": "缓存 Key 由 @pl.jit 选项、tilingkey、datatype、arch 与静态签名共同决定；debug_line_info 控制源码注释输出（JIT 默认开、不改运行语义），编译产物供 Graph Capture 复用与 Exception Dump -g 重编",
+      "why": "每个 _TileJitKernel 实例独立缓存编译产物，键为 (static_signature, dtype_hash, tilingkey_packed)。arch 是实例配置，参与默认编译目录命名。debug_line_info 控制源码注释输出（JIT 默认开、不改运行语义），编译产物供 Graph Capture 复用与 Exception Dump -g 重编",
       "code_entries": [
-        "python/pypto_pro/runtime/kernel.py (KernelDef)",
-        "python/pypto_pro/runtime/jit.py (_make_artifact_build_dir / _make_tilingkey_dir)"
+        "python/pypto_pro/runtime/jit.py (_TileJitKernel / _resolve_spec_identity / _ensure_compiled / _compile_variant)",
+        "python/pypto_pro/runtime/jit.py (_prepare_parse_input / _make_artifact_build_dir / _make_tilingkey_dir)"
       ],
       "pitfalls": [
-        "修改编译期选项后未纳入缓存 Key 导致同进程 A→B→A 切换命中旧产物；异步 kernel 返回后 .so 句柄须保持存活"
+        "同一实例内影响生成代码的特化值若未计入缓存键，可能误用其他变体。异步 kernel 返回后 .so 句柄须保持存活"
       ],
-      "test_focus": "同进程按 A→B→A 交替调用不同特化/选项，断言缓存隔离与命中复用均正确且输出匹配本次参数"
+      "test_focus": "同一实例按 A→B→A 调用不同特化，验证第二次 A 复用首次产物且输出正确。用不同装饰器选项创建两个实例，验证缓存相互隔离"
     },
     "tilingkey": {
       "label": "TilingKey 特化",

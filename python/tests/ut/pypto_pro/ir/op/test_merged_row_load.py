@@ -30,10 +30,8 @@ M = S_TILE * G
 
 def _codegen(kernel):
     from pypto_pro.runtime.jit import _assemble_cv_source
-    from pypto_pro.runtime.kernel import KernelDef
 
-    kernel_def = kernel if isinstance(kernel, KernelDef) else kernel.to_kernel_def()
-    cube, vector = capture_codegen_targets(kernel_def, NpuArch.DAV_3510, "")
+    cube, vector = capture_codegen_targets(kernel, NpuArch.DAV_3510, "")
     return _assemble_cv_source(cube, vector).content
 
 
