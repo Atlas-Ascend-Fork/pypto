@@ -19,7 +19,12 @@
 ## 函数原型
 
 ```python
-pypto_pro.language.exp(out: Tile, src: Tile) -> None
+pypto_pro.language.exp(
+    out: Tile,
+    src: Tile,
+    *,
+    algo: Optional[AlgoMode] = None,
+) -> None
 ```
 
 ## 参数说明
@@ -28,6 +33,7 @@ pypto_pro.language.exp(out: Tile, src: Tile) -> None
 |---|---|---|
 | out | 输出 | 目的操作数，Tile类型，存放逐元素自然指数结果。<br>数据类型支持DT_FP16、DT_FP32，与src保持一致。shape与src保持一致，src设置valid_shape时，out同步设置valid_shape且与src保持一致。<br>支持与src为同一Tile，实现in-place计算。 |
 | src | 输入 | 源操作数，Tile类型，数据类型支持DT_FP16、DT_FP32。 |
+| algo | 输入 | 可选，编译期[pypto_pro.language.AlgoMode](../../basic_data_structures/AlgoMode.md)枚举值，用于选择底层指令的精度算法：DEFAULT表示指令默认精度，HIGH_PRECISION表示高精度展开。缺省（不传）时使用指令默认精度。该参数只影响数值精度，不改变数据类型、shape和有效区域语义。取值必须在编译期确定，不能使用运行时Scalar或Tensor动态选择。 |
 
 ## 返回值说明
 

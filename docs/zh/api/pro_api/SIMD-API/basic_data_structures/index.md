@@ -22,6 +22,7 @@ Ptr
 QuantMode
 ReluPreMode
 RoundMode
+AlgoMode
 STPhase
 SyncCoreType
 TLoadL2Hint

@@ -618,6 +618,15 @@ Members:
         .value("OFF", ir::SaturateMode::OFF)
         .value("ON", ir::SaturateMode::ON);
 
+    py::enum_<ir::AlgoMode>(ir, "AlgoMode", R"pbdoc(
+Algorithm selection shared by the tile-level math ops that accept ``algo``.
+
+Members:
+    DEFAULT         the instruction's default precision
+    HIGH_PRECISION  higher-precision expansion (slow path))pbdoc")
+        .value("DEFAULT", ir::AlgoMode::DEFAULT)
+        .value("HIGH_PRECISION", ir::AlgoMode::HIGH_PRECISION);
+
     py::enum_<ir::SaturationFlagMode>(ir, "SaturationFlagMode", R"pbdoc(
 Saturation flag mode for CTRL register bit control.
 

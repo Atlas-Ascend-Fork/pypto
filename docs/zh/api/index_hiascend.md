@@ -296,6 +296,7 @@
       - [pypto_pro.language.CrossCoreSyncMode](pro_api/SIMD-API/basic_data_structures/CrossCoreSyncMode.md)
       - [pypto_pro.language.DataType](pro_api/SIMD-API/basic_data_structures/DataType.md)
       - [pypto_pro.language.DcciDst](pro_api/SIMD-API/basic_data_structures/DcciDst.md)
+      - [pypto_pro.language.AlgoMode](pro_api/SIMD-API/basic_data_structures/AlgoMode.md)
       - [pypto_pro.language.MemDsb](pro_api/SIMD-API/basic_data_structures/MemDsb.md)
       - [pypto_pro.language.FillPadMode](pro_api/SIMD-API/basic_data_structures/FillPadMode.md)
       - [pypto_pro.language.HF32RoundMode](pro_api/SIMD-API/basic_data_structures/HF32RoundMode.md)

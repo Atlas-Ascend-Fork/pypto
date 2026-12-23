@@ -173,6 +173,25 @@ static void EmitTemplated(codegen::CCECodegen& codegen, const std::string& op,
     }
 }
 
+// Maps the optional "algo" kwarg (an AlgoMode value) to the pto-isa precision-algorithm template
+// argument of the instruction family named by isaAlgoEnum, e.g. TEXP<ExpAlgorithm::HIGH_PRECISION>.
+// The kwarg only appears on ops whose ISA family is algorithm-selectable; when absent the plain
+// call keeps the instruction's own DEFAULT expansion, so callers that never ask for a mode keep
+// the plain form.
+static std::string GetAlgoCCE(const ir::CallPtr& op, const char* isaAlgoEnum)
+{
+    if (isaAlgoEnum == nullptr || !op->HasKwarg("algo")) {
+        return "";
+    }
+    const int algo = op->GetKwarg<int>("algo");
+    const std::string mode = ir::EnumToString(static_cast<ir::AlgoMode>(algo));
+    if (mode == "UNKNOWN") {
+        PRO_CODEGEN_THROW(::pypto::ir::ValueError, ExternalError::INVALID_VAL)
+            << "Invalid algo value: " << algo << " (expected DEFAULT or HIGH_PRECISION)";
+    }
+    return std::string(isaAlgoEnum) + "::" + mode.substr(mode.find("::") + 2);
+}
+
 // ============================================================================
 // Helper: Block explicit-output binary op  -  args = [dst, lhs, rhs]
 // Emits: OP(dst, lhs, rhs);
@@ -191,18 +210,18 @@ static std::string MakeBlockOutBinaryCodegenCCE(const std::string& cceOpName, co
 }
 
 // ============================================================================
-// Helper: Block explicit-output unary op  - args = [dst, src]
-// Emits: OP(dst, src);
+// Helper: Block explicit-output unary op  -  args = [dst, src]
+// Emits: OP(dst, src);  or  OP<ExpAlgorithm::HIGH_PRECISION>(dst, src);
 // ============================================================================
 static std::string MakeBlockOutUnaryCodegenCCE(const std::string& cceOpName, const ir::CallPtr& op,
-                                               codegen::CodegenBase& codegenBase)
+                                               codegen::CodegenBase& codegenBase, const char* isaAlgoEnum = nullptr)
 {
     auto& codegen = dynamic_cast<codegen::CCECodegen&>(codegenBase);
     PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() == 2)
         << cceOpName << ": expected 2 args (dst, src), got " << op->args_.size();
     std::string dst = cce::GetOperandAsCode(codegen, op->args_[0]);
     std::string src = cce::GetOperandAsCode(codegen, op->args_[1]);
-    codegen.Emit(cceOpName + "(" + dst + ", " + src + ");");
+    EmitTemplated(codegen, cceOpName, {GetAlgoCCE(op, isaAlgoEnum)}, {dst, src});
     return "";
 }
 
@@ -2666,31 +2685,31 @@ REGISTER_BACKEND_OP(BackendCCE, "block.neg")
 REGISTER_BACKEND_OP(BackendCCE, "block.exp")
     .set_pipe(ir::PipeType::V)
     .f_codegen([](const ir::CallPtr& op, codegen::CodegenBase& codegen) {
-        return MakeBlockOutUnaryCodegenCCE("TEXP", op, codegen);
+        return MakeBlockOutUnaryCodegenCCE("TEXP", op, codegen, "ExpAlgorithm");
     });
 
 REGISTER_BACKEND_OP(BackendCCE, "block.sqrt")
     .set_pipe(ir::PipeType::V)
     .f_codegen([](const ir::CallPtr& op, codegen::CodegenBase& codegen) {
-        return MakeBlockOutUnaryCodegenCCE("TSQRT", op, codegen);
+        return MakeBlockOutUnaryCodegenCCE("TSQRT", op, codegen, "SqrtAlgorithm");
     });
 
 REGISTER_BACKEND_OP(BackendCCE, "block.rsqrt")
     .set_pipe(ir::PipeType::V)
     .f_codegen([](const ir::CallPtr& op, codegen::CodegenBase& codegen) {
-        return MakeBlockOutUnaryCodegenCCE("TRSQRT", op, codegen);
+        return MakeBlockOutUnaryCodegenCCE("TRSQRT", op, codegen, "RsqrtAlgorithm");
     });
 
 REGISTER_BACKEND_OP(BackendCCE, "block.recip")
     .set_pipe(ir::PipeType::V)
     .f_codegen([](const ir::CallPtr& op, codegen::CodegenBase& codegen) {
-        return MakeBlockOutUnaryCodegenCCE("TRECIP", op, codegen);
+        return MakeBlockOutUnaryCodegenCCE("TRECIP", op, codegen, "RecipAlgorithm");
     });
 
 REGISTER_BACKEND_OP(BackendCCE, "block.log")
     .set_pipe(ir::PipeType::V)
     .f_codegen([](const ir::CallPtr& op, codegen::CodegenBase& codegen) {
-        return MakeBlockOutUnaryCodegenCCE("TLOG", op, codegen);
+        return MakeBlockOutUnaryCodegenCCE("TLOG", op, codegen, "LogAlgorithm");
     });
 
 REGISTER_BACKEND_OP(BackendCCE, "block.abs")

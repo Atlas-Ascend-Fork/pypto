@@ -18,6 +18,7 @@ from __future__ import annotations
 
 from pypto.pypto_impl import ir as _ir_core
 from pypto.pypto_impl.ir import (
+    AlgoMode,
     CmpMode,
     DataType,
     Expr,
@@ -139,43 +140,48 @@ def _ir_relu(self, out: Expr, src: Expr, *, span: Span | None = None) -> Expr:
 
 
 @op_impl("exp")
-def _ir_exp(self, out: Expr, src: Expr, *, span: Span | None = None) -> Expr:
+def _ir_exp(self, out: Expr, src: Expr, *, span: Span | None = None, algo: AlgoMode | None = None) -> Expr:
     dt = getattr(out.type, "dtype", None)
     require_dtype_in(dt, _FLOAT_UNARY_DTYPES, subject="exp")
     require_dtypes_match([getattr(src.type, "dtype", None)], dt, subject="exp")
-    return _ir_core.create_op_call("block.exp", [out, src], {}, span or _span())
+    kwargs = {} if algo is None else {"algo": algo}
+    return _ir_core.create_op_call("block.exp", [out, src], kwargs, span or _span())
 
 
 @op_impl("log")
-def _ir_log(self, out: Expr, src: Expr, *, span: Span | None = None) -> Expr:
+def _ir_log(self, out: Expr, src: Expr, *, span: Span | None = None, algo: AlgoMode | None = None) -> Expr:
     dt = getattr(out.type, "dtype", None)
     require_dtype_in(dt, _FLOAT_UNARY_DTYPES, subject="log")
     require_dtypes_match([getattr(src.type, "dtype", None)], dt, subject="log")
-    return _ir_core.create_op_call("block.log", [out, src], {}, span or _span())
+    kwargs = {} if algo is None else {"algo": algo}
+    return _ir_core.create_op_call("block.log", [out, src], kwargs, span or _span())
 
 
 @op_impl("sqrt")
-def _ir_sqrt(self, out: Expr, src: Expr, *, span: Span | None = None) -> Expr:
+def _ir_sqrt(self, out: Expr, src: Expr, *, span: Span | None = None, algo: AlgoMode | None = None) -> Expr:
     dt = getattr(out.type, "dtype", None)
     require_dtype_in(dt, _FLOAT_UNARY_DTYPES, subject="sqrt")
     require_dtypes_match([getattr(src.type, "dtype", None)], dt, subject="sqrt")
-    return _ir_core.create_op_call("block.sqrt", [out, src], {}, span or _span())
+    kwargs = {} if algo is None else {"algo": algo}
+    return _ir_core.create_op_call("block.sqrt", [out, src], kwargs, span or _span())
 
 
 @op_impl("rsqrt")
-def _ir_rsqrt(self, out: Expr, src: Expr, *, span: Span | None = None) -> Expr:
+def _ir_rsqrt(self, out: Expr, src: Expr, *, span: Span | None = None, algo: AlgoMode | None = None) -> Expr:
     dt = getattr(out.type, "dtype", None)
     require_dtype_in(dt, _FLOAT_UNARY_DTYPES, subject="rsqrt")
     require_dtypes_match([getattr(src.type, "dtype", None)], dt, subject="rsqrt")
-    return _ir_core.create_op_call("block.rsqrt", [out, src], {}, span or _span())
+    kwargs = {} if algo is None else {"algo": algo}
+    return _ir_core.create_op_call("block.rsqrt", [out, src], kwargs, span or _span())
 
 
 @op_impl("recip")
-def _ir_recip(self, out: Expr, src: Expr, *, span: Span | None = None) -> Expr:
+def _ir_recip(self, out: Expr, src: Expr, *, span: Span | None = None, algo: AlgoMode | None = None) -> Expr:
     dt = getattr(out.type, "dtype", None)
     require_dtype_in(dt, _RECIP_DTYPES, subject="recip")
     require_dtypes_match([getattr(src.type, "dtype", None)], dt, subject="recip")
-    return _ir_core.create_op_call("block.recip", [out, src], {}, span or _span())
+    kwargs = {} if algo is None else {"algo": algo}
+    return _ir_core.create_op_call("block.recip", [out, src], kwargs, span or _span())
 
 
 @op_impl("axpy")

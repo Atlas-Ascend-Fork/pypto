@@ -19,7 +19,12 @@
 ## 函数原型
 
 ```python
-pypto_pro.language.recip(out: Tile, src: Tile) -> None
+pypto_pro.language.recip(
+    out: Tile,
+    src: Tile,
+    *,
+    algo: Optional[AlgoMode] = None,
+) -> None
 ```
 
 ## 参数说明
@@ -28,6 +33,7 @@ pypto_pro.language.recip(out: Tile, src: Tile) -> None
 |---|---|---|
 | out | 输出 | 目的操作数，Tile类型，存放逐元素倒数结果。<br>数据类型支持：DT_INT16、DT_INT32、DT_FP16、DT_FP32。<br>shape与src保持一致，如果src设置valid_shape，out必须同步设置valid_shape且与src保持一致。<br>支持与src为同一Tile，实现in-place计算。 |
 | src | 输入 | 源操作数，Tile类型。<br>数据类型支持：DT_INT16、DT_INT32、DT_FP16、DT_FP32，与out保持一致。<br>元素值不能为0，否则硬件行为不确定，CPU模拟器在debug模式下会触发断言。 |
+| algo | 输入 | 可选，编译期[pypto_pro.language.AlgoMode](../../basic_data_structures/AlgoMode.md)枚举值，用于选择底层指令的精度算法：DEFAULT表示指令默认精度，HIGH_PRECISION表示高精度展开。缺省（不传）时使用指令默认精度。仅对DT_FP16、DT_FP32生效；DT_INT16、DT_INT32按整数除法计算，传入`algo`不改变结果。该参数只影响数值精度，不改变数据类型、shape和有效区域语义。取值必须在编译期确定，不能使用运行时Scalar或Tensor动态选择。 |
 
 ## 返回值说明
 

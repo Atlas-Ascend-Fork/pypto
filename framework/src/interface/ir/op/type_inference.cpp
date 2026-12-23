@@ -21,6 +21,7 @@
 #include "core/dtype.h"
 #include "core/logging.h"
 #include "ir/kind_traits.h"
+#include "ir/op/op_common.h"
 #include "ir/scalar_expr.h"
 #include "ir/type.h"
 #include "pypto_pro/error.h"
@@ -226,9 +227,10 @@ TileScalarTypes RequireTileScalarArgs(const std::vector<ExprPtr>& args, const st
 }
 
 TypePtr DeduceBlockOutType(const std::vector<ExprPtr>& args,
-                           [[maybe_unused]] const std::vector<std::pair<std::string, std::any>>& kwargs,
-                           const std::string& opName, size_t expectedArgs)
+                           const std::vector<std::pair<std::string, std::any>>& kwargs, const std::string& opName,
+                           size_t expectedArgs)
 {
+    ValidateAlgoKwarg(kwargs);
     PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, args.size() == expectedArgs)
         << "The operator " << opName << " requires exactly " << expectedArgs << " arguments, but got " << args.size();
     auto outType = As<TileType>(args.front()->GetType());

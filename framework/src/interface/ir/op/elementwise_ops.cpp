@@ -221,16 +221,33 @@ REGISTER_BLOCK_OUT_BINARY_SCALAR(axpy);
             return DeduceBlockOutUnary(args, kwargs, "block." #name);                                     \
         })
 
+// Unary math ops whose pto-isa instruction takes a precision-algorithm template
+// parameter (ExpAlgorithm/LogAlgorithm/SqrtAlgorithm/RsqrtAlgorithm/RecipAlgorithm)
+// carry an optional "algo" attr; the other unary ops keep the plain 2-arg form so a
+// precision request cannot be silently dropped.
+#define REGISTER_BLOCK_OUT_UNARY_ALGO(name)                                                               \
+    REGISTER_OP("block." #name)                                                                           \
+        .set_op_category("BlockOp")                                                                       \
+        .set_description("Block explicit-output unary " #name ": out = " #name "(src)")                   \
+        .add_argument("out", "Pre-allocated output tile (TileType)")                                      \
+        .add_argument("src", "Input tile (TileType)")                                                     \
+        .set_attr<int>("algo")                                                                            \
+        .f_deduce_type([]([[maybe_unused]] const std::vector<ExprPtr>& args,                              \
+                          [[maybe_unused]] const std::vector<std::pair<std::string, std::any>>& kwargs) { \
+            return DeduceBlockOutUnary(args, kwargs, "block." #name);                                     \
+        })
+
 REGISTER_BLOCK_OUT_UNARY(neg);
-REGISTER_BLOCK_OUT_UNARY(exp);
-REGISTER_BLOCK_OUT_UNARY(sqrt);
-REGISTER_BLOCK_OUT_UNARY(rsqrt);
-REGISTER_BLOCK_OUT_UNARY(recip);
-REGISTER_BLOCK_OUT_UNARY(log);
+REGISTER_BLOCK_OUT_UNARY_ALGO(exp);
+REGISTER_BLOCK_OUT_UNARY_ALGO(sqrt);
+REGISTER_BLOCK_OUT_UNARY_ALGO(rsqrt);
+REGISTER_BLOCK_OUT_UNARY_ALGO(recip);
+REGISTER_BLOCK_OUT_UNARY_ALGO(log);
 REGISTER_BLOCK_OUT_UNARY(abs);
 REGISTER_BLOCK_OUT_UNARY(relu);
 REGISTER_BLOCK_OUT_UNARY(not );
 
+#undef REGISTER_BLOCK_OUT_UNARY_ALGO
 #undef REGISTER_BLOCK_OUT_UNARY
 
 // block.cast: (out, src_tile) -> NoneType; carries target_type, mode and satmode attrs.

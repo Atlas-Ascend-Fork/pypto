@@ -532,6 +532,35 @@ TEST(BackendCCEBlockOutOps, BinaryReluCast)
     EXPECT_CONTAINS(code2, "TCVT(dst.tile, lhs.tile, RoundMode::CAST_ROUND);");
 }
 
+TEST(BackendCCEBlockOutOps, MathAlgorithmTemplateArgs)
+{
+    auto tile = MakeTileType();
+
+    // Every algorithm-selectable op keeps the plain form when "algo" is absent ...
+    auto plainExp = MakeCall("block.exp", {MakeVar("dst", tile), MakeVar("src", tile)});
+    EXPECT_CONTAINS(RunCodegen("block.exp", plainExp), "TEXP(dst.tile, src.tile);");
+
+    // ... and gains the pto-isa algorithm template argument when it is requested.
+    struct UnaryAlgoCase {
+        const char* op_name;
+        const char* cce_op;
+        const char* enum_name;
+    };
+    for (const auto& c :
+         {UnaryAlgoCase{"block.exp", "TEXP", "ExpAlgorithm"}, UnaryAlgoCase{"block.log", "TLOG", "LogAlgorithm"},
+          UnaryAlgoCase{"block.sqrt", "TSQRT", "SqrtAlgorithm"},
+          UnaryAlgoCase{"block.rsqrt", "TRSQRT", "RsqrtAlgorithm"},
+          UnaryAlgoCase{"block.recip", "TRECIP", "RecipAlgorithm"}}) {
+        auto call = MakeCallWithKwargs(c.op_name, {MakeVar("dst", tile), MakeVar("src", tile)}, {{"algo", 1}});
+        auto code = RunCodegen(c.op_name, call);
+        SCOPED_TRACE(c.op_name);
+        EXPECT_CONTAINS(code, std::string(c.cce_op) + "<" + c.enum_name + "::HIGH_PRECISION>(dst.tile, src.tile);");
+    }
+
+    auto badAlgo = MakeCallWithKwargs("block.exp", {MakeVar("dst", tile), MakeVar("src", tile)}, {{"algo", 2}});
+    EXPECT_THROW(RunCodegen("block.exp", badAlgo), ir::ValueError);
+}
+
 TEST(BackendCCEBlockOutOps, BinaryCast)
 {
     auto tile = MakeTileType();

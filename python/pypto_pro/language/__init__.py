@@ -275,6 +275,7 @@ __all__ = [
     "VFRoundMode",
     "SaturateMode",
     "SaturationFlagMode",
+    "AlgoMode",
     "BinType",
     "HistType",
     "SqueezeMode",
@@ -293,6 +294,7 @@ from typing import Any
 from pypto.pypto_impl.ir import (
     AccPhase,
     AccToVecMode,
+    AlgoMode,
     AtomicType,
     BinType,
     CacheLine,

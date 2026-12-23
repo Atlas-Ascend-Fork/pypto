@@ -4072,6 +4072,40 @@ def test_integer_tile_scalar_contract_preserves_valid_ir(monkeypatch):
     assert_ir_matches_dump(program, Path(__file__).with_name("test_integer_tile_scalar_contract.pypto"))
 
 
+def test_exp_without_algo_keeps_instruction_default():
+    """Omitting algo leaves the kwarg out, so codegen keeps the 2-arg TEXP."""
+
+    @pl.jit(auto_mutex=False)
+    def main(a: pl.Tensor[[64, 128], pl.DT_FP32], output: pl.Tensor[[64, 128], pl.DT_FP32]):
+        tt = pl.TileType(shape=[64, 128], dtype=pl.DT_FP32, target_memory=pl.MemorySpace.Vec)
+        src = pl.make_tile(tt, addr=0x0000)
+        dst = pl.make_tile(tt, addr=0x4000)
+        pl.load(src, a, [0, 0])
+        pl.exp(dst, src)
+        _test_result = pl.store(output, dst, [0, 0])
+
+    main_program, _ = main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    call = _find_call(main_program.get_function(main.__name__), "block.exp")
+    assert "algo" not in call.kwargs
+
+
+def test_exp_algo_high_precision_forwarded():
+    """pl.exp(algo=HIGH_PRECISION) forwards AlgoMode::HIGH_PRECISION to block.exp."""
+
+    @pl.jit(auto_mutex=False)
+    def main(a: pl.Tensor[[64, 128], pl.DT_FP32], output: pl.Tensor[[64, 128], pl.DT_FP32]):
+        tt = pl.TileType(shape=[64, 128], dtype=pl.DT_FP32, target_memory=pl.MemorySpace.Vec)
+        src = pl.make_tile(tt, addr=0x0000)
+        dst = pl.make_tile(tt, addr=0x4000)
+        pl.load(src, a, [0, 0])
+        pl.exp(dst, src, algo=pl.AlgoMode.HIGH_PRECISION)
+        _test_result = pl.store(output, dst, [0, 0])
+
+    main_program, _ = main.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    call = _find_call(main_program.get_function(main.__name__), "block.exp")
+    assert int(call.kwargs["algo"]) == int(pl.AlgoMode.HIGH_PRECISION)
+
+
 def test_cast_without_satmode_keeps_path_default():
     """pl.cast without satmode leaves the kwarg out, so codegen keeps the 3-arg TCVT."""
 

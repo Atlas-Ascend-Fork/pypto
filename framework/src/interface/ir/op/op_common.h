@@ -24,6 +24,7 @@
 
 #include <algorithm>
 #include <any>
+#include <cstdint>
 #include <initializer_list>
 #include <optional>
 #include <string>
@@ -34,6 +35,7 @@
 #include "ir/kind_traits.h"
 #include "ir/memref.h"
 #include "ir/memory_space.h"
+#include "ir/op_attr_types.h"
 #include "ir/type.h"
 #include "pypto_pro/error.h"
 
@@ -43,6 +45,27 @@ namespace ir {
 inline TypePtr DeduceUnknownType(const std::vector<ExprPtr>&, const std::vector<std::pair<std::string, std::any>>&)
 {
     return GetUnknownType();
+}
+
+// Validate the optional "algo" precision selector at IR construction time so an
+// out-of-range value fails here instead of only in codegen.
+inline void ValidateAlgoKwarg(const std::vector<std::pair<std::string, std::any>>& kwargs)
+{
+    using npu::tile_fwk::ExternalError; // Block-scoped: short enum names without leaking to includers
+    for (const auto& [key, value] : kwargs) {
+        if (key != "algo") {
+            continue;
+        }
+        const auto* algoPtr = std::any_cast<int64_t>(&value);
+        if (algoPtr == nullptr) {
+            continue; // type mismatch is reported by ValidateKwargs
+        }
+        const auto algo = *algoPtr;
+        if (algo != static_cast<int64_t>(AlgoMode::DEFAULT) && algo != static_cast<int64_t>(AlgoMode::HIGH_PRECISION)) {
+            PRO_IR_THROW(::pypto::ir::ValueError, ExternalError::INVALID_VAL)
+                << "algo must be DEFAULT or HIGH_PRECISION, but got " << algo;
+        }
+    }
 }
 
 // Report the memory space of a tile, or nullopt when the tile carries no

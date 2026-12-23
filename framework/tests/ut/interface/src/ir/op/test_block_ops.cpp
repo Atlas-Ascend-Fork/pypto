@@ -854,6 +854,38 @@ TEST_F(BlockOpsOutElemwiseTest, BlockRemainingUnaryOps_ReturnsNone)
     }
 }
 
+// The precision-selectable math ops carry an optional "algo" attr (an AlgoMode value).
+// Ops with no algorithm-selectable ISA form must reject it instead of dropping it.
+TEST_F(BlockOpsOutElemwiseTest, BlockMathOps_AcceptAlgoAttr)
+{
+    auto& reg = OpRegistry::GetInstance();
+    auto src = MakeTileVar("s", {16, 16}, DataType::FP32);
+    auto out = MakeTileVar("o", {16, 16}, DataType::FP32);
+    std::vector<std::pair<std::string, std::any>> kwargs = {
+        {"algo", static_cast<int>(AlgoMode::HIGH_PRECISION)},
+    };
+    for (const auto& op_name : {"block.exp", "block.log", "block.sqrt", "block.rsqrt", "block.recip"}) {
+        auto call = reg.Create(op_name, {out, src}, kwargs, Sp());
+        EXPECT_NE(As<NoneType>(call->GetType()), nullptr) << op_name;
+        ASSERT_TRUE(call->HasKwarg("algo")) << op_name;
+    }
+
+    // Ops that declare an attribute schema without "algo" reject the kwarg in
+    // ValidateKwargs, which runs whenever the op declares at least one attribute.
+    EXPECT_THROW((void)reg.Create("block.cast", {out, src}, kwargs, Sp()), pypto::ir::ValueError);
+
+    // ValidateKwargs is skipped for ops that declare no attributes at all, so such an
+    // op accepts any kwarg (see framework/src/interface/ir/op/README_en.md); block.abs
+    // declares no attrs and therefore does not reject "algo".
+    EXPECT_NO_THROW((void)reg.Create("block.abs", {out, src}, kwargs, Sp()));
+
+    // An out-of-range algo is rejected at IR construction, not deferred to codegen.
+    std::vector<std::pair<std::string, std::any>> badKwargs = {
+        {"algo", static_cast<int>(AlgoMode::HIGH_PRECISION) + 1},
+    };
+    EXPECT_THROW((void)reg.Create("block.exp", {out, src}, badKwargs, Sp()), pypto::ir::ValueError);
+}
+
 TEST_F(BlockOpsOutElemwiseTest, BlockNot_ReturnsNone)
 {
     auto& reg = OpRegistry::GetInstance();

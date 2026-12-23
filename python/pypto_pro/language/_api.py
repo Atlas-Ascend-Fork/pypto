@@ -34,6 +34,7 @@ from typing import Any, List, Optional, Sequence, Union
 from pypto.pypto_impl.ir import (
     AccPhase,
     AccToVecMode,
+    AlgoMode,
     AtomicType,
     FillPadMode,
     PipeType,
@@ -718,28 +719,49 @@ def abs(out: Tile, src: Tile) -> None:
 
 
 @_api_decl
-def exp(out: Tile, src: Tile) -> None:
-    """Element-wise exponential: ``out = exp(src)``"""
+def exp(out: Tile, src: Tile, *, algo: Optional[AlgoMode] = None) -> None:
+    """Element-wise exponential: ``out = exp(src)``
+
+    ``algo`` selects the pto-isa precision expansion (``pl.AlgoMode.DEFAULT`` or
+    ``pl.AlgoMode.HIGH_PRECISION``); omitted keeps the instruction default.
+    """
 
 
 @_api_decl
-def log(out: Tile, src: Tile) -> None:
-    """Element-wise natural log: ``out = log(src)``"""
+def log(out: Tile, src: Tile, *, algo: Optional[AlgoMode] = None) -> None:
+    """Element-wise natural log: ``out = log(src)``
+
+    ``algo`` selects the pto-isa precision expansion (``pl.AlgoMode.DEFAULT`` or
+    ``pl.AlgoMode.HIGH_PRECISION``); omitted keeps the instruction default.
+    """
 
 
 @_api_decl
-def sqrt(out: Tile, src: Tile) -> None:
-    """Element-wise square root: ``out = sqrt(src)``"""
+def sqrt(out: Tile, src: Tile, *, algo: Optional[AlgoMode] = None) -> None:
+    """Element-wise square root: ``out = sqrt(src)``
+
+    ``algo`` selects the pto-isa precision expansion (``pl.AlgoMode.DEFAULT`` or
+    ``pl.AlgoMode.HIGH_PRECISION``); omitted keeps the instruction default.
+    """
 
 
 @_api_decl
-def rsqrt(out: Tile, src: Tile) -> None:
-    """Element-wise reciprocal square root: ``out = 1/sqrt(src)``"""
+def rsqrt(out: Tile, src: Tile, *, algo: Optional[AlgoMode] = None) -> None:
+    """Element-wise reciprocal square root: ``out = rsqrt(src)``
+
+    ``algo`` selects the pto-isa precision expansion (``pl.AlgoMode.DEFAULT`` or
+    ``pl.AlgoMode.HIGH_PRECISION``); omitted keeps the instruction default.
+    """
 
 
 @_api_decl
-def recip(out: Tile, src: Tile) -> None:
-    """Element-wise reciprocal: ``out = 1/src``"""
+def recip(out: Tile, src: Tile, *, algo: Optional[AlgoMode] = None) -> None:
+    """Element-wise reciprocal: ``out = recip(src)``
+
+    ``algo`` selects the pto-isa precision expansion (``pl.AlgoMode.DEFAULT`` or
+    ``pl.AlgoMode.HIGH_PRECISION``); omitted keeps the instruction default.
+    Integer dtypes are unaffected: the result is the same for both values.
+    """
 
 
 @_api_decl
