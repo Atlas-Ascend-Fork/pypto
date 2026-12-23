@@ -232,6 +232,18 @@ TEST_F(IRVisitorTest, TestVisitYieldStmt)
     ASSERT_FALSE(v.visited.empty());
 }
 
+TEST_F(IRVisitorTest, TestVisitInvalidExpr)
+{
+    TestVisitor v;
+    auto invalid = std::make_shared<InvalidExpr>(Sp());
+    v.VisitExpr(invalid);
+    EXPECT_TRUE(v.visited.empty());
+
+    auto yield = std::make_shared<YieldStmt>(std::vector<ExprPtr>{invalid}, Sp());
+    v.VisitStmt(yield);
+    EXPECT_TRUE(v.visited.empty());
+}
+
 TEST_F(IRVisitorTest, TestVisitReturnStmt)
 {
     TestVisitor v;

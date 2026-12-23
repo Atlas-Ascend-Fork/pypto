@@ -839,6 +839,26 @@ def test_builder_create_iter_arg():
     iter_arg = ir.IterArg("acc", ir.ScalarType(ir.INT32), init_val, sp)
 
 
+# ---------- create_invalid_expr ----------
+
+
+def test_builder_create_invalid_expr():
+    b = ir.IRBuilder()
+    sp = _span()
+
+    invalid = b.create_invalid_expr()
+    assert isinstance(invalid, ir.InvalidExpr)
+    assert str(invalid) == "invalid"
+    assert invalid.span.is_unknown()
+    assert isinstance(invalid.type, ir.UnknownType)
+
+    invalid_with_span = b.create_invalid_expr(span=sp)
+    assert isinstance(invalid_with_span, ir.InvalidExpr)
+    assert invalid_with_span.span.filename == "test"
+    assert invalid_with_span.span.begin_line == 1
+    assert invalid_with_span.span.begin_column == 1
+
+
 def test_builder_create_tensor_op_stmt():
     b = ir.IRBuilder()
     sp = _span()

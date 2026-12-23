@@ -304,6 +304,17 @@ def test_basic_expr():
     get_item = ir.GetItemExpr(mt, ir.ConstInt(1, ir.INT64, span), span)
     assert str(get_item) == "getitem(tuple(1, 2), 1)"
 
+    # InvalidExpr
+    invalid = ir.InvalidExpr(span)
+    assert str(invalid) == "invalid"
+    assert isinstance(invalid.type, ir.UnknownType)
+    assert invalid.span.filename == "test"
+    assert invalid.span.begin_line == 1
+    assert invalid.span.begin_column == 1
+    invalid_default = ir.InvalidExpr()
+    assert str(invalid_default) == "invalid"
+    assert invalid_default.span.is_unknown()
+
     # Call with Op
     call = ir.Call("my_op", [a, b], span)
     assert str(call) == "my_op(1, 2)"

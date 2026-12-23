@@ -57,7 +57,7 @@ v0_logical_tensor       ::= 'v0_logical_tensor';
 ## Expressions
 
 ```ebnf
-expr                    ::= var_ref | int | float | bool
+expr                    ::= var_ref | int | float | bool | 'invalid'
                          |  '(' expr bop expr ')'
                          |  '(' uop [ dtype ] expr ')'
                          |  ident '(' [ call_arg_list ] ')'

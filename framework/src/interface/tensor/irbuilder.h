@@ -228,6 +228,8 @@ public:
 
     ir::VarPtr CreateVarLike(std::string name, ir::ExprPtr value);
 
+    ir::ExprPtr CreateInvalidExpr(ir::Span span = ir::Span::Unknown());
+
     /* ==== scf statement ==== */
 
     ir::AssignStmtPtr CreateAssignStmt(std::vector<ir::VarPtr> targets, ir::ExprPtr value, ir::Span span);

@@ -502,6 +502,8 @@ void TypeChecker::CheckIfReturnYieldTypeAt(const IfStmtPtr& op, const YieldStmtP
 
     if (IsA<NoneType>(thenType) || IsA<NoneType>(elseType))
         return;
+    if (IsA<InvalidExpr>(thenValue) || IsA<InvalidExpr>(elseValue))
+        return;
 
     CheckTypeEquality(thenType, elseType, "IfStmt", "then yield value[" + std::to_string(index) + "]",
                       "else yield value[" + std::to_string(index) + "]", op->span_);

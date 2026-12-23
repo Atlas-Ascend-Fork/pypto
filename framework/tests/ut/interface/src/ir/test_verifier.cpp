@@ -418,6 +418,34 @@ TEST_F(VerifierTypeCheckTest, IfStmt_YieldTypeMismatch_ReportsError)
     EXPECT_TRUE(HasErrorCode(diags, static_cast<int>(typecheck::ErrorType::DTYPE_MISMATCH)));
 }
 
+TEST_F(VerifierTypeCheckTest, IfStmt_InvalidYieldSkipsTypeComparison)
+{
+    auto cond = std::make_shared<Var>("c", Scalar(DataType::BOOL), Sp());
+    auto ret_var = std::make_shared<Var>("result", Scalar(DataType::INT32), Sp());
+
+    auto then_yield = std::make_shared<YieldStmt>(
+        std::vector<ExprPtr>{std::make_shared<ConstInt>(int64_t(42), DataType::INT32, Sp())}, Sp());
+    auto else_yield = std::make_shared<YieldStmt>(std::vector<ExprPtr>{std::make_shared<InvalidExpr>(Sp())}, Sp());
+
+    auto if_stmt = std::make_shared<IfStmt>(cond, then_yield, else_yield, std::vector<VarPtr>{ret_var}, Sp());
+    auto diags = VerifyWithTypeCheck(if_stmt);
+    EXPECT_TRUE(diags.empty());
+}
+
+TEST_F(VerifierTypeCheckTest, IfStmt_ThenInvalidYieldSkipsTypeComparison)
+{
+    auto cond = std::make_shared<Var>("c", Scalar(DataType::BOOL), Sp());
+    auto ret_var = std::make_shared<Var>("result", Scalar(DataType::INT32), Sp());
+
+    auto then_yield = std::make_shared<YieldStmt>(std::vector<ExprPtr>{std::make_shared<InvalidExpr>(Sp())}, Sp());
+    auto else_yield = std::make_shared<YieldStmt>(
+        std::vector<ExprPtr>{std::make_shared<ConstInt>(int64_t(42), DataType::INT32, Sp())}, Sp());
+
+    auto if_stmt = std::make_shared<IfStmt>(cond, then_yield, else_yield, std::vector<VarPtr>{ret_var}, Sp());
+    auto diags = VerifyWithTypeCheck(if_stmt);
+    EXPECT_TRUE(diags.empty());
+}
+
 TEST_F(VerifierTypeCheckTest, IfStmt_YieldSizeMismatch_ReportsError)
 {
     auto cond = std::make_shared<Var>("c", Scalar(DataType::BOOL), Sp());

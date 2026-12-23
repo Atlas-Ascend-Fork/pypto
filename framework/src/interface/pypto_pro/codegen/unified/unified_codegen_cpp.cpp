@@ -902,7 +902,7 @@ private:
         const auto& returnVars = ifStmt->returnVars_;
         const size_t count = std::min(returnVars.size(), yield->value_.size());
         for (size_t i = 0; i < count; ++i) {
-            if (IsValuelessType(returnVars[i]->GetType())) {
+            if (IsValuelessType(returnVars[i]->GetType()) || ir::As<ir::InvalidExpr>(yield->value_[i]) != nullptr) {
                 continue;
             }
             EmitLine(GetVarName(returnVars[i]) + " = " + RenderExpr(yield->value_[i]) + ";");

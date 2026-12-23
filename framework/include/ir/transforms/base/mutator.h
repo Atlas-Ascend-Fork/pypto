@@ -51,6 +51,7 @@ protected:
     ExprPtr VisitExpr_(const ConstFloatPtr& op) override;
     ExprPtr VisitExpr_(const ConstBoolPtr& op) override;
     ExprPtr VisitExpr_(const ConstStringLiteralPtr& op) override;
+    ExprPtr VisitExpr_(const InvalidExprPtr& op) override;
     ExprPtr VisitExpr_(const CallPtr& op) override;
     ExprPtr VisitExpr_(const MakeTuplePtr& op) override;
     ExprPtr VisitExpr_(const ScalarExprPtr& op) override;

@@ -72,6 +72,11 @@ TEST_F(IRMutatorTest, TestIdentityAllExprs)
     auto tgi = std::make_shared<GetItemExpr>(tup, idx, Sp());
     EXPECT_EQ(m.VisitExpr(tgi).get(), tgi.get());
 
+    auto invalid = std::make_shared<InvalidExpr>(Sp());
+    EXPECT_EQ(m.VisitExpr(invalid).get(), invalid.get());
+    auto invalidYield = std::make_shared<YieldStmt>(std::vector<ExprPtr>{invalid}, Sp());
+    EXPECT_EQ(m.VisitStmt(invalidYield).get(), invalidYield.get());
+
 // Binary expressions
 #define DEFINE_BINARY_EXPR(name)                                         \
     {                                                                    \

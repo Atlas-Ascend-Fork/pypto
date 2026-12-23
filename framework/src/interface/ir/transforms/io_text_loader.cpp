@@ -880,6 +880,12 @@ ExprPtr IRTextParser::ParseExprFalse()
     return std::make_shared<ConstBool>(false, Span::Unknown());
 }
 
+ExprPtr IRTextParser::ParseExprInvalid()
+{
+    MUST_MATCH(ParseToken(IRTextLexerTokenKind::KwInvalid));
+    return std::make_shared<InvalidExpr>(Span::Unknown());
+}
+
 ExprPtr IRTextParser::ParseExprTuple()
 {
     MUST_MATCH(ParseToken(IRTextLexerTokenKind::KwTuple));
@@ -1073,6 +1079,7 @@ ExprPtr IRTextParser::ParseExpr()
         {IRTextLexerTokenKind::PunLParen, &IRTextParser::ParseExprParen},
         {IRTextLexerTokenKind::KwTrue, &IRTextParser::ParseExprTrue},
         {IRTextLexerTokenKind::KwFalse, &IRTextParser::ParseExprFalse},
+        {IRTextLexerTokenKind::KwInvalid, &IRTextParser::ParseExprInvalid},
         {IRTextLexerTokenKind::KwTuple, &IRTextParser::ParseExprTuple},
         {IRTextLexerTokenKind::KwGetItem, &IRTextParser::ParseExprGetItem},
         {IRTextLexerTokenKind::KwMemref, &IRTextParser::ParseExprMemref},
@@ -1364,6 +1371,7 @@ StmtPtr IRTextParser::ParseStmtVarDef()
         {IRTextLexerTokenKind::TokVarName, &IRTextParser::ParseStmtAssign},
         {IRTextLexerTokenKind::KwTrue, &IRTextParser::ParseStmtAssign},
         {IRTextLexerTokenKind::KwFalse, &IRTextParser::ParseStmtAssign},
+        {IRTextLexerTokenKind::KwInvalid, &IRTextParser::ParseStmtAssign},
         {IRTextLexerTokenKind::KwTuple, &IRTextParser::ParseStmtAssign},
         {IRTextLexerTokenKind::KwGetItem, &IRTextParser::ParseStmtAssign},
         {IRTextLexerTokenKind::KwMemref, &IRTextParser::ParseStmtAssign},
@@ -1414,6 +1422,7 @@ StmtPtr IRTextParser::ParseStmt()
         {IRTextLexerTokenKind::PunLParen, &IRTextParser::ParseStmtAssign},
         {IRTextLexerTokenKind::KwTrue, &IRTextParser::ParseStmtAssign},
         {IRTextLexerTokenKind::KwFalse, &IRTextParser::ParseStmtAssign},
+        {IRTextLexerTokenKind::KwInvalid, &IRTextParser::ParseStmtAssign},
         {IRTextLexerTokenKind::TokInt, &IRTextParser::ParseStmtAssign},
         {IRTextLexerTokenKind::TokFloat, &IRTextParser::ParseStmtAssign},
         {IRTextLexerTokenKind::TokIdent, &IRTextParser::ParseStmtAssign},

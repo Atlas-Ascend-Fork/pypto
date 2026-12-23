@@ -116,6 +116,7 @@ void UnifiedCodeGenChecker::CheckStmt(const ir::StmtPtr& stmt)
     loops_.clear();
     pendingYield_.reset();
     yieldAllowed_ = false;
+    allowInvalid_ = false;
     seenVars_.clear();
     varNames_.clear();
     CheckStmtImpl(stmt);
@@ -127,6 +128,7 @@ void UnifiedCodeGenChecker::CheckFunctionImpl(const ir::FunctionPtr& function)
     loops_.clear();
     pendingYield_.reset();
     yieldAllowed_ = false;
+    allowInvalid_ = false;
     seenVars_.clear();
     varNames_.clear();
     CheckReturnTypes(function);
@@ -269,6 +271,7 @@ void UnifiedCodeGenChecker::CheckExpr(const ir::ExprPtr& expr)
         {ir::ObjectKind::ConstFloat, &UnifiedCodeGenChecker::CheckConstFloatExpr},
         {ir::ObjectKind::ConstBool, &UnifiedCodeGenChecker::CheckConstBoolExpr},
         {ir::ObjectKind::ConstStringLiteral, &UnifiedCodeGenChecker::CheckConstStringExpr},
+        {ir::ObjectKind::InvalidExpr, &UnifiedCodeGenChecker::CheckInvalidExpr},
         {ir::ObjectKind::Call, &UnifiedCodeGenChecker::CheckCallExpr},
         {ir::ObjectKind::MakeTuple, &UnifiedCodeGenChecker::CheckMakeTupleExpr},
         {ir::ObjectKind::GetItemExpr, &UnifiedCodeGenChecker::CheckGetItemExpr},
@@ -322,6 +325,13 @@ void UnifiedCodeGenChecker::CheckConstFloatExpr(const ir::ExprPtr& expr) { Check
 void UnifiedCodeGenChecker::CheckConstBoolExpr(const ir::ExprPtr& expr) { CheckType(expr->GetType()); }
 
 void UnifiedCodeGenChecker::CheckConstStringExpr(const ir::ExprPtr& expr) { CheckType(expr->GetType()); }
+
+void UnifiedCodeGenChecker::CheckInvalidExpr(const ir::ExprPtr& expr)
+{
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_OPERATION, allowInvalid_)
+        << "UnifiedCodeGenCpp: invalid expression is only allowed in if yield";
+    CheckType(expr->GetType());
+}
 
 void UnifiedCodeGenChecker::CheckCallExpr(const ir::ExprPtr& expr)
 {
@@ -637,6 +647,13 @@ void UnifiedCodeGenChecker::CheckYieldStmt(const ir::StmtPtr& stmt)
     PRO_CODEGEN_CHECK(ExternalError::INVALID_OPERATION, yieldAllowed_)
         << "UnifiedCodeGenCpp: yield only allowed at the end of an if branch";
     for (const auto& value : yield->value_) {
+        if (ir::As<ir::InvalidExpr>(value) != nullptr) {
+            const bool savedAllowInvalid = allowInvalid_;
+            allowInvalid_ = true;
+            CheckExpr(value);
+            allowInvalid_ = savedAllowInvalid;
+            continue;
+        }
         CheckOperand(value);
     }
     pendingYield_ = yield->value_.size();

@@ -220,6 +220,49 @@ TEST(UnifiedCodeGenCppTest, StandaloneStatement)
     EXPECT_NE(output.find("PYPTO_ASSIGN(z, PYPTO_SCALAR_ADD(x, y));"), std::string::npos);
 }
 
+TEST(UnifiedCodeGenCppTest, IfYieldInvalidIsIgnored)
+{
+    auto cond = std::make_shared<const ir::Var>("c", std::make_shared<const ir::ScalarType>(ir::DataType::BOOL),
+                                                ir::Span::Unknown());
+    auto y = std::make_shared<const ir::Var>("y", std::make_shared<const ir::ScalarType>(ir::DataType::INT32),
+                                             ir::Span::Unknown());
+    auto thenBody = std::make_shared<const ir::YieldStmt>(
+        std::vector<ir::ExprPtr>{std::make_shared<const ir::ConstInt>(1, ir::DataType::INT32, ir::Span::Unknown())},
+        ir::Span::Unknown());
+    auto elseBody = std::make_shared<const ir::YieldStmt>(
+        std::vector<ir::ExprPtr>{std::make_shared<const ir::InvalidExpr>(ir::Span::Unknown())}, ir::Span::Unknown());
+    auto ifStmt = std::make_shared<const ir::IfStmt>(cond, thenBody, elseBody, std::vector<ir::VarPtr>{y},
+                                                     ir::Span::Unknown());
+    auto body = std::make_shared<const ir::SeqStmts>(
+        std::vector<ir::StmtPtr>{
+            ifStmt, std::make_shared<const ir::ReturnStmt>(std::vector<ir::ExprPtr>{y}, ir::Span::Unknown())},
+        ir::Span::Unknown());
+    auto function = std::make_shared<const ir::Function>("kernel", std::vector<ir::VarPtr>{cond},
+                                                         std::vector<ir::TypePtr>{}, body, ir::Span::Unknown());
+
+    std::string output;
+    UnifiedCodeGenCpp(output, function);
+    EXPECT_NE(output.find("if (c) {"), std::string::npos);
+    EXPECT_NE(output.find("y = 1;"), std::string::npos);
+    EXPECT_EQ(output.find("invalid"), std::string::npos);
+}
+
+TEST(UnifiedCodeGenCppTest, InvalidExprOutsideYieldIsRejected)
+{
+    auto invalid = std::make_shared<const ir::InvalidExpr>(ir::Span::Unknown());
+    auto body = std::make_shared<const ir::ReturnStmt>(std::vector<ir::ExprPtr>{invalid}, ir::Span::Unknown());
+    auto function = std::make_shared<const ir::Function>("kernel", std::vector<ir::VarPtr>{},
+                                                         std::vector<ir::TypePtr>{}, body, ir::Span::Unknown());
+
+    std::string output;
+    try {
+        UnifiedCodeGenCpp(output, function);
+        FAIL() << "expected InvalidExpr outside if yield to be rejected";
+    } catch (const std::exception& error) {
+        EXPECT_NE(std::string(error.what()).find("invalid expression is only allowed in if yield"), std::string::npos);
+    }
+}
+
 } // namespace
 } // namespace codegen
 } // namespace pypto

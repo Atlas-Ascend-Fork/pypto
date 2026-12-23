@@ -56,6 +56,7 @@ private:
     void CheckConstFloatExpr(const ir::ExprPtr& expr);
     void CheckConstBoolExpr(const ir::ExprPtr& expr);
     void CheckConstStringExpr(const ir::ExprPtr& expr);
+    void CheckInvalidExpr(const ir::ExprPtr& expr);
     void CheckCallExpr(const ir::ExprPtr& expr);
     void CheckMakeTupleExpr(const ir::ExprPtr& expr);
     void CheckGetItemExpr(const ir::ExprPtr& expr);
@@ -84,6 +85,7 @@ private:
     std::vector<LoopInfo> loops_;
     std::optional<size_t> pendingYield_;
     bool yieldAllowed_ = false;
+    bool allowInvalid_ = false;
     std::unordered_set<const ir::Var*> seenVars_;
     std::unordered_map<std::string, const ir::Var*> varNames_;
 };

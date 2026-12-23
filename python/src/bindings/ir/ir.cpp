@@ -1261,6 +1261,12 @@ void BindExpr(py::module_& ir)
         },
         "Keyword arguments (metadata) for this call");
 
+    // InvalidExpr - const shared_ptr
+    auto invalidExprClass = py::class_<InvalidExpr, Expr, std::shared_ptr<InvalidExpr>>(
+        ir, "InvalidExpr", "Invalid placeholder expression");
+    invalidExprClass.def(py::init<const Span&>(), py::arg("span") = Span::Unknown(), "Create an invalid expression");
+    BindFields<InvalidExpr>(invalidExprClass);
+
     // MakeTuple - const shared_ptr
     auto makeTupleClass = py::class_<MakeTuple, Expr, std::shared_ptr<MakeTuple>>(ir, "MakeTuple",
                                                                                   "Tuple construction expression");

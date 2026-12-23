@@ -434,6 +434,23 @@ public:
     }
 };
 
+/**
+ * \brief Invalid placeholder expression
+ *
+ * Represents a value that is not provided on the current control-flow path.
+ */
+class InvalidExpr : public Expr {
+public:
+    explicit InvalidExpr(Span span) : Expr(std::move(span)) {}
+
+    [[nodiscard]] ObjectKind GetKind() const override { return ObjectKind::InvalidExpr; }
+    [[nodiscard]] std::string TypeName() const override { return "InvalidExpr"; }
+
+    static constexpr auto GetFieldDescriptors() { return Expr::GetFieldDescriptors(); }
+};
+
+using InvalidExprPtr = std::shared_ptr<const InvalidExpr>;
+
 using MakeTuplePtr = std::shared_ptr<const MakeTuple>;
 
 /**

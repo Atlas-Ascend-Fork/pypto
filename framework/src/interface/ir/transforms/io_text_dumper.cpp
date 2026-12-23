@@ -432,6 +432,12 @@ void IRTextDumper::VisitExpr_(const ConstBoolPtr& op) { stream_ << (op->value_ ?
 
 void IRTextDumper::VisitExpr_(const ConstStringLiteralPtr& op) { stream_ << EncodeString(op->value_, true); }
 
+void IRTextDumper::VisitExpr_(const InvalidExprPtr& op)
+{
+    (void)op;
+    stream_ << IR_KW_INVALID;
+}
+
 void IRTextDumper::PrintValue(const std::string& key, const std::any& value)
 {
     if (value.type() == typeid(std::string) || value.type() == typeid(std::vector<std::string>)) {

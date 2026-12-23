@@ -487,6 +487,26 @@ TEST_F(IoTextDumpRoundTripTest, TestSectionStmtAicpuRoundTrip)
     EXPECT_EQ(TextDump(loaded), dumped);
 }
 
+TEST_F(IoTextDumpRoundTripTest, TestYieldInvalidRoundTrip)
+{
+    auto invalid = std::make_shared<InvalidExpr>(Sp());
+    auto yield = std::make_shared<YieldStmt>(std::vector<ExprPtr>{invalid}, Sp());
+    EXPECT_EQ(TextDump(yield), "yield invalid;");
+
+    std::string error;
+    auto loaded = TextLoadStmt("yield invalid;", error);
+    ASSERT_TRUE(error.empty()) << error;
+    ASSERT_NE(loaded, nullptr);
+    auto loadedYield = As<YieldStmt>(loaded);
+    ASSERT_NE(loadedYield, nullptr);
+    ASSERT_EQ(loadedYield->value_.size(), 1);
+    EXPECT_NE(As<InvalidExpr>(loadedYield->value_[0]), nullptr);
+    EXPECT_EQ(TextDump(loaded), "yield invalid;");
+    EXPECT_TRUE(structural_equal(std::static_pointer_cast<const IRNode>(yield),
+                                 std::static_pointer_cast<const IRNode>(loaded)));
+    EXPECT_EQ(structural_hash(yield), structural_hash(loaded));
+}
+
 TEST_F(IoTextDumpRoundTripTest, TestStmtRoundTrip)
 {
     std::string error;

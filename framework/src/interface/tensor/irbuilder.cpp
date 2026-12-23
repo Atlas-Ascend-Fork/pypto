@@ -209,6 +209,8 @@ ir::VarPtr IRBuilder::CreateVarLike(std::string name, ir::ExprPtr value)
     return nullptr;
 }
 
+ir::ExprPtr IRBuilder::CreateInvalidExpr(ir::Span span) { return std::make_shared<ir::InvalidExpr>(std::move(span)); }
+
 /* scf statement */
 ir::AssignStmtPtr IRBuilder::CreateAssignStmt(std::vector<ir::VarPtr> targets, ir::ExprPtr value, ir::Span span)
 {

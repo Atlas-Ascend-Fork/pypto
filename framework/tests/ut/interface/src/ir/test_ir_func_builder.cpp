@@ -242,6 +242,24 @@ public:
     }
 };
 
+TEST_F(IrFuncBuilderTest, TestCreateInvalidExpr)
+{
+    npu::tile_fwk::IRBuilder builder;
+    auto sp = Sp();
+
+    auto invalid = builder.CreateInvalidExpr(sp);
+    ASSERT_NE(invalid, nullptr);
+    EXPECT_EQ(invalid->GetKind(), ir::ObjectKind::InvalidExpr);
+    EXPECT_EQ(invalid->TypeName(), "InvalidExpr");
+    EXPECT_NE(std::dynamic_pointer_cast<const ir::InvalidExpr>(invalid), nullptr);
+    EXPECT_NE(std::dynamic_pointer_cast<const ir::UnknownType>(invalid->GetType()), nullptr);
+
+    auto invalidDefaultSpan = builder.CreateInvalidExpr();
+    ASSERT_NE(invalidDefaultSpan, nullptr);
+    EXPECT_EQ(invalidDefaultSpan->GetKind(), ir::ObjectKind::InvalidExpr);
+    EXPECT_NE(std::dynamic_pointer_cast<const ir::UnknownType>(invalidDefaultSpan->GetType()), nullptr);
+}
+
 // ============================================================================
 // Dedup: two dassemble ops targeting the same intermediate consumed by a later loop
 //        => constructAssembleSlotList should contain exactly 1 slot

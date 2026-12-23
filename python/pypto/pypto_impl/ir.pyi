@@ -1464,6 +1464,13 @@ class MakeTuple(Expr):
         """Detailed representation of the tuple construction expression."""
 
 
+class InvalidExpr(Expr):
+    """Invalid placeholder expression."""
+
+    def __init__(self, span: Span = ...) -> None:
+        """Create an invalid expression."""
+
+
 class GetItemExpr(Expr):
     """Subscript expression for tuple element access or tile offset."""
 
@@ -2657,6 +2664,8 @@ class IRBuilder:
         Returns:
             The created iteration argument
         """
+
+    def create_invalid_expr(self, span: Span = ...) -> InvalidExpr: ...
 
     @staticmethod
     def set_current(builder: Optional[IRBuilder]) -> None: ...

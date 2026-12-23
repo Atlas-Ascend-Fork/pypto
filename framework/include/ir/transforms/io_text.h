@@ -73,6 +73,7 @@
 #define IR_KW_SIMT_GROUP "simt_group"
 #define IR_KW_TOKEN "token"
 #define IR_KW_NONE "none"
+#define IR_KW_INVALID "invalid"
 #define IR_KW_NULL "null"
 #define IR_KW_TENSOR_VIEW "tensor_view"
 #define IR_KW_TILE_VIEW "tile_view"
@@ -203,6 +204,7 @@ enum class IRTextLexerTokenKind {
     KwSimtGroup,
     KwToken,
     KwNone,
+    KwInvalid,
     KwTensorView,
     KwTileView,
     KwMemref,
@@ -360,6 +362,7 @@ static inline const npu::tile_fwk::BiMap<IRTextLexerTokenKind>& IRTextGetLexerTo
         {IRTextLexerTokenKind::KwSimtGroup, IR_KW_SIMT_GROUP},
         {IRTextLexerTokenKind::KwToken, IR_KW_TOKEN},
         {IRTextLexerTokenKind::KwNone, IR_KW_NONE},
+        {IRTextLexerTokenKind::KwInvalid, IR_KW_INVALID},
         {IRTextLexerTokenKind::KwTensorView, IR_KW_TENSOR_VIEW},
         {IRTextLexerTokenKind::KwTileView, IR_KW_TILE_VIEW},
         {IRTextLexerTokenKind::KwMemref, IR_KW_MEMREF},
@@ -547,6 +550,7 @@ protected:
     void VisitExpr_(const ConstFloatPtr& op) override;
     void VisitExpr_(const ConstBoolPtr& op) override;
     void VisitExpr_(const ConstStringLiteralPtr& op) override;
+    void VisitExpr_(const InvalidExprPtr& op) override;
     void VisitExpr_(const CallPtr& op) override;
     void VisitExpr_(const MakeTuplePtr& op) override;
     void VisitExpr_(const GetItemExprPtr& op) override;

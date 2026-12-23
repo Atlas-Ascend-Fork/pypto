@@ -598,6 +598,16 @@ void BindIRBuilder(py::module_& m)
             "Returns:\n"
             "    IterArg: The created iteration argument")
 
+        .def(
+            "create_invalid_expr",
+            [](IRBuilder& self, ir::Span span) { return self.CreateInvalidExpr(std::move(span)); },
+            py::arg("span") = ir::Span::Unknown(),
+            "Create an invalid expression.\n\n"
+            "Args:\n"
+            "    span: Span of the expression\n\n"
+            "Returns:\n"
+            "    InvalidExpr: The created invalid expression")
+
         .def_static("set_current", &IRBuilder::SetCurrent, py::arg("builder"))
         .def_static("current", &IRBuilder::CurrentIRBuilder, py::return_value_policy::reference)
         .def("emit_tensor_stmts", &IRBuilder::EmitTensorStmts, "Emit tensor statements.\n\n")

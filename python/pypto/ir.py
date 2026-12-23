@@ -80,6 +80,7 @@ __all__ = [
     "Call",
     "MakeTuple",
     "GetItemExpr",
+    "InvalidExpr",
     "TupleGetItem",
     # BinaryExpr
     "Add",
@@ -190,6 +191,7 @@ from .pypto_impl.ir import (
     IfStmt,
     IndexOrder,
     InsertPoint,
+    InvalidExpr,
     IRBuilder,
     IRNode,
     IRVerifier,

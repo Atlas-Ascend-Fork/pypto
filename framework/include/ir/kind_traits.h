@@ -42,6 +42,7 @@ DEFINE_KIND_TRAIT(ConstInt, ObjectKind::ConstInt);
 DEFINE_KIND_TRAIT(ConstFloat, ObjectKind::ConstFloat);
 DEFINE_KIND_TRAIT(ConstBool, ObjectKind::ConstBool);
 DEFINE_KIND_TRAIT(ConstStringLiteral, ObjectKind::ConstStringLiteral);
+DEFINE_KIND_TRAIT(InvalidExpr, ObjectKind::InvalidExpr);
 
 // Binary expression types
 DEFINE_KIND_TRAIT(Add, ObjectKind::Add);
@@ -148,6 +149,7 @@ struct KindTrait<Expr> {
         ObjectKind::ConstFloat,
         ObjectKind::ConstBool,
         ObjectKind::ConstStringLiteral,
+        ObjectKind::InvalidExpr,
         // Binary expressions (22 kinds)
         ObjectKind::Add,
         ObjectKind::Sub,

@@ -216,6 +216,7 @@ public:
     ExprPtr ParseExprString();
     ExprPtr ParseExprTrue();
     ExprPtr ParseExprFalse();
+    ExprPtr ParseExprInvalid();
     ExprPtr ParseExprTuple();
     ExprPtr ParseExprGetItem();
     ExprPtr ParseExprMemref();
