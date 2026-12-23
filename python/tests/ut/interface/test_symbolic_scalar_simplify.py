@@ -256,6 +256,18 @@ def test_min_const():
     assert str(result) == "RUNTIME_Min(x, 5)"
 
 
+def test_min_preserves_flattened_symbols():
+    x, y, z = _sym("x"), _sym("y"), _sym("z")
+    expr = pypto.min(pypto.min(x, y), z)
+    assert str(expr.simplify()) == "RUNTIME_Min(x, RUNTIME_Min(y, z))"
+
+
+def test_min_preserves_batch_limit():
+    out_batch, in_batch, offset = _sym("out_batch"), _sym("in_batch"), _sym("offset")
+    valid_batch = pypto.min(pypto.min(1, out_batch - offset), in_batch - offset)
+    assert str(valid_batch.simplify()) == "RUNTIME_Min((out_batch-offset), RUNTIME_Min((in_batch-offset), 1))"
+
+
 # ============================================================================
 # Max rules
 # ============================================================================
@@ -280,6 +292,18 @@ def test_max_absorption():
     y = _sym("y")
     result = x.min(y).max(y).simplify()
     assert str(result) == "y"
+
+
+def test_max_preserves_flattened_symbols():
+    x, y, z = _sym("x"), _sym("y"), _sym("z")
+    expr = pypto.max(pypto.max(x, y), z)
+    assert str(expr.simplify()) == "RUNTIME_Max(x, RUNTIME_Max(y, z))"
+
+
+def test_max_preserves_lower_bound():
+    x, y = _sym("x"), _sym("y")
+    expr = pypto.max(pypto.max(1, x), y)
+    assert str(expr.simplify()) == "RUNTIME_Max(x, RUNTIME_Max(y, 1))"
 
 
 # ============================================================================

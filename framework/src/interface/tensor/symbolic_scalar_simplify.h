@@ -490,12 +490,6 @@ private:
         if (opcode == SymbolicOpcode::T_BOP_MOD) {
             return VisitMod(newOps[0], newOps[1]);
         }
-        if (opcode == SymbolicOpcode::T_MOP_MIN) {
-            return VisitMin(newOps[0], newOps[1]);
-        }
-        if (opcode == SymbolicOpcode::T_MOP_MAX) {
-            return VisitMax(newOps[0], newOps[1]);
-        }
 
         // Comparisons
         if (opcode == SymbolicOpcode::T_BOP_EQ) {
