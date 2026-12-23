@@ -753,7 +753,7 @@ std::string CCECodegen::GenerateSingle(const ir::ProgramPtr& inputProgram, npu::
     PRO_CODEGEN_CHECK(ExternalError::INVALID_VAL, arch_ != npu::tile_fwk::NPUArch::DAV_UNKNOWN)
         << "unknown arch '" << npu::tile_fwk::NPUArchToString(arch_) << "'";
     PRO_CODEGEN_CHECK(ExternalError::NOT_IMPLEMENTED_ERROR, IsRegisterBasedArch())
-        << "PyPTO Pro only supports arch '3510' or '9201', got '" << npu::tile_fwk::NPUArchToString(arch_) << "'";
+        << "Unsupported PyPTO Pro architecture '" << npu::tile_fwk::NPUArchToString(arch_) << "'";
 
     // Parser-produced Programs always carry the tuple metadata table created at
     // the top-level parse entry. Codegen relies on absence *within* that table to
@@ -808,8 +808,8 @@ std::string CCECodegen::GenerateSingle(const ir::ProgramPtr& inputProgram, npu::
             << "SIMT functions can only be generated for the Vector target";
     }
     if (!simdVfFuncs.empty() || !simdCallees_.empty()) {
-        PRO_CODEGEN_CHECK(ExternalError::NOT_IMPLEMENTED_ERROR, target_ == ir::SectionKind::Vector)
-            << "SIMD VF functions can only be generated for the Vector target";
+        PRO_CODEGEN_CHECK(ExternalError::NOT_IMPLEMENTED_ERROR, target_ == ir::SectionKind::Vector || IsUnifiedCore())
+            << "SIMD VF functions require a Vector target or a unified core";
     }
     if (currentKernelType_ == ir::FunctionType::AICPU_KERNEL) {
         PRO_CODEGEN_CHECK(ExternalError::NOT_IMPLEMENTED_ERROR,
@@ -884,10 +884,8 @@ std::string CCECodegen::GenerateSingle(const ir::ProgramPtr& inputProgram, npu::
         return emitter_.GetCode();
     }
 
-    if (target_ == ir::SectionKind::Cube) {
-        emitter_.EmitLine("#if defined(__DAV_CUBE__)");
-    } else {
-        emitter_.EmitLine("#if defined(__DAV_VEC__)");
+    if (!IsUnifiedCore()) {
+        emitter_.EmitLine(target_ == ir::SectionKind::Cube ? "#if defined(__DAV_CUBE__)" : "#if defined(__DAV_VEC__)");
     }
     emitter_.EmitLine("#ifndef PYPTO_SYNCED_TILE_DEFINED");
     emitter_.EmitLine("#define PYPTO_SYNCED_TILE_DEFINED");
@@ -906,7 +904,7 @@ std::string CCECodegen::GenerateSingle(const ir::ProgramPtr& inputProgram, npu::
     // The datamove helper header is part of the cube kernel surface: include it
     // unconditionally there (templates only instantiate when used, so unused
     // kernels pay nothing). Vector targets must not parse cube intrinsics.
-    if (target_ == ir::SectionKind::Cube) {
+    if (target_ == ir::SectionKind::Cube && !IsUnifiedCore()) {
         EmitDatamoveHelpers();
     }
     emitter_.EmitLine("#include <pypto_dump.h>");
@@ -922,7 +920,7 @@ std::string CCECodegen::GenerateSingle(const ir::ProgramPtr& inputProgram, npu::
     // RtWrap and the _vag_bXX_N wrappers live in the framework support header;
     // only the SIMD VF/callee functions use them, so it is pulled in exactly
     // when such functions exist.
-    if (target_ == ir::SectionKind::Vector && !simdFuncCode.empty()) {
+    if (!simdFuncCode.empty()) {
         emitter_.EmitLine("#include <pypto_vf_support.h>");
     }
     // The vector-function definitions precede the impl function: its body calls
@@ -934,7 +932,9 @@ std::string CCECodegen::GenerateSingle(const ir::ProgramPtr& inputProgram, npu::
         emitter_.EmitRaw(simdFuncCode);
     }
     emitter_.EmitRaw(functionCode);
-    emitter_.EmitLine("#endif");
+    if (!IsUnifiedCore()) {
+        emitter_.EmitLine("#endif");
+    }
 
     return emitter_.GetCode();
 }
@@ -947,7 +947,7 @@ std::string CCECodegen::GenerateSimdTileFunction(const ir::FunctionPtr& func, np
     PRO_CODEGEN_CHECK(npu::tile_fwk::ExternalError::INVALID_VAL, arch_ != npu::tile_fwk::NPUArch::DAV_UNKNOWN)
         << "unknown arch '" << npu::tile_fwk::NPUArchToString(arch_) << "'";
     PRO_CODEGEN_CHECK(npu::tile_fwk::ExternalError::NOT_IMPLEMENTED_ERROR, IsRegisterBasedArch())
-        << "PyPTO Pro only supports arch '3510' or '9201', got '" << npu::tile_fwk::NPUArchToString(arch_) << "'";
+        << "Unsupported PyPTO Pro architecture '" << npu::tile_fwk::NPUArchToString(arch_) << "'";
 
     ResetFunctionGenerationState();
     needsSimtAtomicHeader_ = false;
@@ -1106,7 +1106,7 @@ std::string CCECodegen::GenerateSimdVFFunction(const ir::FunctionPtr& func, npu:
     PRO_CODEGEN_CHECK(npu::tile_fwk::ExternalError::INVALID_VAL, arch_ != npu::tile_fwk::NPUArch::DAV_UNKNOWN)
         << "unknown arch '" << npu::tile_fwk::NPUArchToString(arch_) << "'";
     PRO_CODEGEN_CHECK(npu::tile_fwk::ExternalError::NOT_IMPLEMENTED_ERROR, IsRegisterBasedArch())
-        << "PyPTO Pro only supports arch '3510' or '9201', got '" << npu::tile_fwk::NPUArchToString(arch_) << "'";
+        << "Unsupported PyPTO Pro architecture '" << npu::tile_fwk::NPUArchToString(arch_) << "'";
 
     needsSimtAtomicHeader_ = false;
     needsScalarHelpers_ = false;

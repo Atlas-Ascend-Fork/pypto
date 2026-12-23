@@ -334,12 +334,16 @@ class KernelDef:
         bound_signature=None,
         *,
         observer=None,
+        include_all_sections: bool = False,
     ) -> tuple[ir.Program, bool]:
         """Parse a fresh target Program and report whether its target section was matched.
 
         The invocation-local ``observer(program, parser)`` runs after AUTO mutex ID
         resolution. Parser tables retain their parse-time metadata. The observer
         must not mutate either object; its exceptions propagate to the caller.
+
+        ``include_all_sections`` keeps both section kinds in the single Program, for
+        architectures that run one body in order instead of one body per engine.
         """
         kernel_name = self._name if self._name is not None else self._func.__name__
         _validate_kernel_name(kernel_name)
@@ -365,6 +369,7 @@ class KernelDef:
                 void_return_only=True,
                 void_return_context="@pl.jit",
                 allow_early_return=True,
+                include_all_sections=include_all_sections,
                 kernel_entry=True,
             )
 

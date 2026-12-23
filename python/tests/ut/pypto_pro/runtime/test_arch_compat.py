@@ -73,10 +73,10 @@ def test_setup_arch_env_canonicalises_env_value(monkeypatch):
     assert get_current_arch() == NpuArch.DAV_3510
 
 
-def test_setup_arch_env_rejects_non_3510():
+def test_setup_arch_env_rejects_unconfigured_arch():
     from pypto_pro.runtime.jit import _setup_arch_env
 
-    with pytest.raises(NotSupported, match="only supports arch '3510'"):
+    with pytest.raises(NotSupported, match="Unsupported PyPTO Pro architecture"):
         _setup_arch_env(NpuArch.DAV_3003)
 
 

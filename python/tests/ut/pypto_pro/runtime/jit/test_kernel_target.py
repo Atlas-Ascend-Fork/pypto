@@ -759,3 +759,76 @@ def test_system_include_preserves_distinct_runtime_path(monkeypatch):
     )
     assert flags[flags.index("-isystem") + 1] == "/toolkit/include"
     assert "-I/runtime/include" in flags
+
+
+def test_unified_core_preserves_section_order(monkeypatch, tmp_path):
+    monkeypatch.setenv("PYPTOPRO_JIT_ARCH", "5101")
+
+    @pl.jit(auto_mutex=False)
+    def kernel(out: pl.Tensor[[3], pl.DT_INT64]):
+        with pl.section_vector():
+            out[0] = 101
+        with pl.section_cube():
+            out[1] = 202
+        with pl.section_vector():
+            out[2] = 303
+
+    prepared = jit._parse_ir(kernel, NpuArch.DAV_5101, build_dir=str(tmp_path))
+    assert list(prepared.programs) == [jit.ir.SectionKind.Cube]
+    source = jit._codegen(prepared).content
+    assert source.index("101") < source.index("202") < source.index("303")
+    assert "#if defined(__DAV_CUBE__)" not in source
+    assert "#if defined(__DAV_VEC__)" not in source
+    assert source.count("::kernel_impl_cube(") == 1
+
+
+def test_unified_core_vector_only_entry(monkeypatch, tmp_path):
+    monkeypatch.setenv("PYPTOPRO_JIT_ARCH", "5101")
+
+    @pl.jit(auto_mutex=False)
+    def kernel(out: pl.Tensor[[1], pl.DT_INT64]):
+        with pl.section_vector():
+            out[0] = 123
+
+    prepared = jit._parse_ir(kernel, NpuArch.DAV_5101, build_dir=str(tmp_path))
+    source = jit._codegen(prepared).content
+    assert "123" in source
+    assert "_impl_vector(" not in source
+    assert "::kernel_impl_cube(" in source
+
+
+def test_unified_sync_follows_parse_target(monkeypatch, tmp_path):
+    monkeypatch.setenv("PYPTOPRO_JIT_ARCH", "3510")
+
+    @pl.jit(auto_mutex=False)
+    def kernel(out: pl.Tensor[[1], pl.DT_INT64]):
+        with pl.section_cube():
+            pl.system.sync_src(set_pipe=pl.PipeType.M, wait_pipe=pl.PipeType.MTE3, event_id=0)
+            pl.system.sync_dst(set_pipe=pl.PipeType.M, wait_pipe=pl.PipeType.MTE3, event_id=0)
+            out[0] = 1
+
+    prepared = jit._parse_ir(kernel, NpuArch.DAV_5101, build_dir=str(tmp_path))
+    source = jit._codegen(prepared).content
+    assert "set_flag(PIPE_M, PIPE_MTE3, (event_t)0);" in source
+    assert "wait_flag(PIPE_M, PIPE_MTE3, (event_t)0);" in source
+    with pytest.raises(jit.NotSupported, match="unsupported synchronization path on AIC"):
+        jit._parse_ir(kernel, NpuArch.DAV_3510, build_dir=str(tmp_path))
+
+
+@pytest.mark.parametrize("src, dst", [
+    (pl.PipeType.MTE1, pl.PipeType.MTE2),
+    (pl.PipeType.MTE1, pl.PipeType.MTE3),
+    (pl.PipeType.FIX, pl.PipeType.MTE1),
+])
+def test_unified_core_keeps_cube_sync_paths(src, dst, tmp_path):
+    @pl.jit(auto_mutex=False)
+    def kernel(out: pl.Tensor[[1], pl.DT_INT64]):
+        with pl.section_cube():
+            pl.system.sync_src(set_pipe=src, wait_pipe=dst, event_id=0)
+            pl.system.sync_dst(set_pipe=src, wait_pipe=dst, event_id=0)
+            out[0] = 1
+
+    prepared = jit._parse_ir(kernel, NpuArch.DAV_5101, build_dir=str(tmp_path))
+    source = jit._codegen(prepared).content
+    for op in ("set_flag", "wait_flag"):
+        assert f"{op}(PIPE_{src.name}, PIPE_{dst.name}, (event_t)0);" in source

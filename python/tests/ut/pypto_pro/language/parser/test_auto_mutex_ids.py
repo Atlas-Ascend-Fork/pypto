@@ -684,3 +684,58 @@ def test_auto_view_provenance_survives_alias_and_tuple_projection(op_name, ids):
     parser._transfer_auto_mutex_type(view, selected)
     assert (id(view.type) in parser._auto_mutex_types) == (ids == "auto")
     assert parser._ssa_types_equal(view.type, multiple.type) == (ids == "auto")
+
+
+def test_merged_parse_keyed_on_cube_keeps_vector_group_auto_ids():
+    """kirin9050 (DAV_5101) merges both section kinds into one Cube-keyed parse, so a group
+    created inside a Vector section must still carry its AUTO mutex IDs under that parse."""
+    @pl.jit(auto_mutex=True)
+    def k(x: pl.Tensor[[1, 64], pl.DT_FP16]):
+        tt = pl.TileType(shape=[1, 64], dtype=pl.DT_FP16, target_memory=pl.MemorySpace.Vec)
+        with pl.section_vector():
+            group = pl.make_tile_group(type=tt, addrs=0, mutex_ids="auto", depth=2)
+            tile = group.next()
+            pl.load(tile, x, [0, 0])
+            pl.store(x, tile, [0, 0])
+
+    program, matched = _kernel_def(k).parse_target_program(
+        ir.SectionKind.Cube, include_all_sections=True
+    )
+    assert matched
+    assert "block.make_mutex_tile" in str(program)
+    synced = str(ir.Pass.insert_sync()(program))
+    assert "mutex_lock" in synced
+    assert "mutex_unlock" in synced
+    assert "__pypto_auto_mutex_id_" not in synced
+
+
+def test_unified_sections_advance_independent_group_cursors():
+    @pl.jit(auto_mutex=False)
+    def kernel(x: pl.Tensor[[1, 64], pl.DT_FP16]):
+        tt = pl.TileType(shape=[1, 64], dtype=pl.DT_FP16, target_memory=pl.MemorySpace.Vec)
+        group = pl.make_tile_group(type=tt, addrs=0, depth=2)
+        with pl.section_cube():
+            first = group.next()
+            pl.load(first, x, [0, 0])
+        with pl.section_vector():
+            view = pl.reinterpret(group, shape=[1, 64])
+            second = view.next()
+            pl.store(x, second, [0, 0])
+
+    program, matched = _kernel_def(kernel).parse_target_program(ir.SectionKind.Cube, include_all_sections=True)
+    assert matched
+    text = str(program)
+    advances = re.findall(r"struct.set\(%_tg_group_cursor_(cube|vector)_", text)
+    assert advances == ["cube", "vector"]
+
+
+@pytest.mark.parametrize("ids", [[-1], [[32]]])
+def test_unified_core_checks_vector_group_mutex_bounds(ids):
+    @pl.jit(auto_mutex=True)
+    def kernel(x: pl.Tensor[[1, 64], pl.DT_FP16]):
+        tt = pl.TileType(shape=[1, 64], dtype=pl.DT_FP16, target_memory=pl.MemorySpace.Vec)
+        with pl.section_vector():
+            pl.make_tile_group(type=tt, addrs=0, mutex_ids=ids)
+
+    with pytest.raises(ValueError, match=r"mutex_ids.*must be at (least 0|most 31)"):
+        _kernel_def(kernel).parse_target_program(ir.SectionKind.Cube, include_all_sections=True)

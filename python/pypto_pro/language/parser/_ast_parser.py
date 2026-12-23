@@ -194,6 +194,7 @@ class ASTParser(
         void_return_context: str = "this function",
         allow_early_return: bool = False,
         kernel_entry: bool = False,
+        include_all_sections: bool = False,
     ):
         """Initialize AST parser.
 
@@ -220,10 +221,13 @@ class ASTParser(
                 pipeline probe), enabling GM struct parameter annotations. Nested VF/helper
                 parsers leave it off.
             target: Required Cube/Vector/Aicpu target for target-specific parsing.
+            include_all_sections: Keep Cube and Vector sections in source order on unified cores.
         """
         if target not in (ir.SectionKind.Cube, ir.SectionKind.Vector, ir.SectionKind.Aicpu):
             raise NotSupported(f"Unsupported parser target: {target}")
         self._target = target
+        self.include_all_sections = include_all_sections
+        self._current_section_kind = None
         self.mark_stamp_ids: set[int] = set()
         self.matched_target = False
         self.has_tile_function: bool = False

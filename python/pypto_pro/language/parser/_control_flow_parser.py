@@ -912,11 +912,16 @@ class ControlFlowParserMixin:
         kind: ir.SectionKind,
     ) -> None:
         """Project a Cube/Vector/Aicpu section into the current target Program."""
-        if kind != self.target:
+        if kind != self.target and not (self.include_all_sections and kind != ir.SectionKind.Aicpu):
             return
 
         self.matched_target = True
-        self._parse_statement_list(body)
+        previous = self._current_section_kind
+        self._current_section_kind = kind
+        try:
+            self._parse_statement_list(body)
+        finally:
+            self._current_section_kind = previous
 
     def _validate_for_loop_iterator(self, stmt: ast.For) -> ast.Call:
         """Validate that for loop uses pl.range().

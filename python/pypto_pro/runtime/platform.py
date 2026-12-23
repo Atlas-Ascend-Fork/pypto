@@ -32,6 +32,7 @@ import logging
 from typing import Optional
 import warnings
 
+from pypto import pypto_impl
 from pypto.pypto_impl import NpuArch
 
 from .._errors import InvalidVal
@@ -48,6 +49,11 @@ _ARCH_MAP = {
 _ARCH_INPUT_TO_ENUM = {str(member): member for member in NpuArch.__members__.values() if member != NpuArch.DAV_UNKNOWN}
 _LEGACY_TO_CANONICAL = {"a5": "3510"}
 _DEPRECATED_INPUTS = {"a5"}
+
+
+def is_unified_core(arch: NpuArch) -> bool:
+    """Whether Cube and Vector sections execute in one ordered program."""
+    return hasattr(pypto_impl, "GetNpuArchSpec") and pypto_impl.GetNpuArchSpec(arch).get("unified_core", False)
 
 
 def normalize_arch(value: str | NpuArch) -> NpuArch:

@@ -266,7 +266,7 @@ TEST(BackendCceOpsTest, ICachePreloadRejectsUnsupportedArch)
         (void)codegen.GenerateSingle(MakeProgram(body), npu::tile_fwk::NPUArch::DAV_2201);
         FAIL() << "Expected DAV_2201 ICache preload codegen to fail";
     } catch (const npu::tile_fwk::Error& error) {
-        EXPECT_NE(std::string(error.what()).find("PyPTO Pro only supports arch '3510' or '9201'"), std::string::npos);
+        EXPECT_NE(std::string(error.what()).find("Unsupported PyPTO Pro architecture"), std::string::npos);
     }
 }
 

@@ -147,7 +147,8 @@ static __aicore__ inline int64_t __pypto_block_num_value() { return get_block_nu
 
 static __aicore__ inline int64_t __pypto_block_idx_value()
 {
-#if defined(__DAV_VEC__)
+    // Lite cores have one lane per block and no subblock builtins.
+#if defined(__DAV_VEC__) && !defined(__LITE_NPU)
     return get_block_idx() * get_subblockdim() + get_subblockid();
 #else
     return get_block_idx();
@@ -156,7 +157,7 @@ static __aicore__ inline int64_t __pypto_block_idx_value()
 
 static __aicore__ inline int64_t __pypto_subblock_num_value()
 {
-#if defined(__DAV_VEC__)
+#if defined(__DAV_VEC__) && !defined(__LITE_NPU)
     return get_subblockdim();
 #else
     return 1;
@@ -165,7 +166,7 @@ static __aicore__ inline int64_t __pypto_subblock_num_value()
 
 static __aicore__ inline int64_t __pypto_subblock_idx_value()
 {
-#if defined(__DAV_VEC__)
+#if defined(__DAV_VEC__) && !defined(__LITE_NPU)
     return get_subblockid();
 #else
     return 0;

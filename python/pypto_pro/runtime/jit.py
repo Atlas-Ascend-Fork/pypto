@@ -55,7 +55,7 @@ from pypto_pro.runtime.entry_params import (
     pack_launch_args as _pack_launch_args,
 )
 from pypto_pro.runtime.kernel import KernelDef, targets_for_func_type, validate_target_ops_or_raise
-from pypto_pro.runtime.platform import NpuArch, normalize_arch
+from pypto_pro.runtime.platform import NpuArch, is_unified_core, normalize_arch
 from pypto_pro.runtime.shape_policy import BoundKernelSignature
 
 from .._errors import (
@@ -1775,6 +1775,8 @@ def _target_call_args(result: CodegenResult) -> str:
 def _assemble_cv_source(
     cube: CodegenResult | None,
     vector: CodegenResult | None,
+    *,
+    unified_core: bool = False,
 ) -> CodegenResult:
     """Assemble independently generated target sources behind one impl entry."""
     results = [result for result in (cube, vector) if result is not None]
@@ -1805,7 +1807,9 @@ def _assemble_cv_source(
         f"{_entry_param_declarations(entry_params)})",
         "{",
     ]
-    if cube is not None:
+    if cube is not None and unified_core:
+        wrapper_lines.append(f"    ::{reference.kernel_name}_impl_cube({_target_call_args(cube)});")
+    elif cube is not None:
         wrapper_lines.extend(
             [
                 "#if defined(__DAV_CUBE__)",
@@ -1871,18 +1875,23 @@ def _parse_target_programs(
     has_tile_function = {}
     requires_simt = False
     max_vec_tile_end = 0
+    arch = get_current_arch() if arch is None else arch
     targets = targets_for_func_type(kernel_def.func_type)
+    merged = is_unified_core(arch) and targets == (ir.SectionKind.Cube, ir.SectionKind.Vector)
+    if merged:
+        # Use the Cube entry for the entire body, including vector-only kernels.
+        targets = (ir.SectionKind.Cube,)
     for target in targets:
         programs[target], matched[target] = kernel_def.parse_target_program(
             target=target,
             bound_signature=bound_signature,
+            **({"include_all_sections": True} if merged else {}),
         )
         has_tile_function[target] = kernel_def.has_tile_function
         requires_simt = requires_simt or kernel_def.requires_simt
         max_vec_tile_end = max(max_vec_tile_end, kernel_def.max_vec_tile_end)
     from ..ir.op.hif4_ops import reject_unsupported_types
 
-    arch = get_current_arch() if arch is None else arch
     reject_unsupported_types(programs, arch)
 
     # Tensor directions are keyed by stable source parameter index; unspecified
@@ -1894,9 +1903,11 @@ def _parse_target_programs(
 
     required_dynamic_ub_size = _infer_dynamic_ub_size(requires_simt, max_vec_tile_end, arch)
 
-    for target in targets:
-        if matched.get(target) and programs.get(target) is not None:
-            validate_target_ops_or_raise(target, programs[target])
+    # A unified body can contain operations from both engines.
+    if not merged:
+        for target in targets:
+            if matched.get(target) and programs.get(target) is not None:
+                validate_target_ops_or_raise(target, programs[target])
 
     for target in targets:
         if matched.get(target) and programs.get(target) is not None and has_tile_function[target]:
@@ -2163,7 +2174,7 @@ def _codegen(prepared: _PreparedTargetPrograms, *, debug_line_info: bool = False
         for target in (ir.SectionKind.Cube, ir.SectionKind.Vector)
     }
     cube, vector = results[ir.SectionKind.Cube], results[ir.SectionKind.Vector]
-    result = _assemble_cv_source(cube, vector)
+    result = _assemble_cv_source(cube, vector, unified_core=is_unified_core(prepared.arch))
     result.sanitizer = prepared.sanitizer
     result.source_file = prepared.source_file
 
@@ -2300,8 +2311,8 @@ def _setup_arch_env(arch: NpuArch) -> NpuArch:
     """Validate *arch* and export the env vars used by compilation."""
     if not arch:
         raise InvalidVal("arch must not be empty")
-    if arch not in (NpuArch.DAV_3510, NpuArch.DAV_9201):
-        raise NotSupported(f"PyPTO Pro only supports arch '3510' or '9201', got '{arch}'")
+    if arch not in get_jit_compile_config().kernel_targets:
+        raise NotSupported(f"Unsupported PyPTO Pro architecture '{arch}'")
     os.environ["PYPTOPRO_JIT_ARCH"] = str(arch)
     return arch
 

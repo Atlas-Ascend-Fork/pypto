@@ -224,11 +224,14 @@ public:
 
     bool IsRegisterBasedArch() const
     {
-        return arch_ == npu::tile_fwk::NPUArch::DAV_3510 || arch_ == npu::tile_fwk::NPUArch::DAV_9201;
+        return arch_ == npu::tile_fwk::NPUArch::DAV_3510 || arch_ == npu::tile_fwk::NPUArch::DAV_9201 ||
+               arch_ == npu::tile_fwk::NPUArch::DAV_5101;
     }
 
-    /** \brief CV ratio feature: 3510 has two Vector cores per Cube, 9201 has one. */
-    int GetVectorCoresPerCube() const { return arch_ == npu::tile_fwk::NPUArch::DAV_9201 ? 1 : 2; }
+    bool IsUnifiedCore() const { return npu::tile_fwk::GetNpuArchSpecOr(arch_, "unified_core", false); }
+
+    /** 3510 has two Vector cores per Cube. Other supported targets have one. */
+    int GetVectorCoresPerCube() const { return arch_ == npu::tile_fwk::NPUArch::DAV_3510 ? 2 : 1; }
 
     /** \brief Get the fixed Cube/Vector target selected for this generation. */
     ir::SectionKind GetTarget() const { return target_; }

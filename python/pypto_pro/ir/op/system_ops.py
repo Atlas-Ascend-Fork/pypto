@@ -85,6 +85,17 @@ _AIC_SYNC_WAIT_PIPES = {
     ),
 }
 
+# Cube and Vector share a synchronization domain. A macro result can feed an MTE3 store.
+_UNIFIED_SYNC_WAIT_PIPES = {
+    PipeType.MTE2: (PipeType.MTE1, PipeType.M, PipeType.MTE3, PipeType.FIX, PipeType.V, PipeType.S),
+    PipeType.MTE1: (PipeType.MTE2, PipeType.MTE3, PipeType.M, PipeType.FIX, PipeType.S),
+    PipeType.M: (PipeType.MTE1, PipeType.MTE2, PipeType.MTE3, PipeType.FIX, PipeType.S),
+    PipeType.MTE3: (PipeType.M, PipeType.MTE2, PipeType.MTE1, PipeType.FIX, PipeType.V, PipeType.S),
+    PipeType.V: (PipeType.MTE3, PipeType.MTE2, PipeType.FIX, PipeType.S),
+    PipeType.S: (PipeType.MTE2, PipeType.MTE3, PipeType.M, PipeType.V, PipeType.FIX),
+    PipeType.FIX: (PipeType.MTE1, PipeType.MTE3, PipeType.MTE2, PipeType.M, PipeType.V, PipeType.S),
+}
+
 _AIV_SYNC_WAIT_PIPES = {
     PipeType.MTE2: (PipeType.V, PipeType.MTE3, PipeType.S),
     PipeType.MTE3: (PipeType.V, PipeType.MTE2, PipeType.S),
@@ -126,16 +137,21 @@ def _validate_sync_pipes(
     set_pipe: PipeType,
     wait_pipe: PipeType,
     target: _ir_core.SectionKind,
+    unified_core: bool,
 ) -> None:
     _validate_concrete_pipe(set_pipe, "set_pipe")
     _validate_concrete_pipe(wait_pipe, "wait_pipe")
     if set_pipe == wait_pipe:
         raise InvalidOperation(f"set_pipe and wait_pipe must differ, got {set_pipe}")
 
-    is_cube = target == _ir_core.SectionKind.Cube
-    sync_wait_pipes = _AIC_SYNC_WAIT_PIPES if is_cube else _AIV_SYNC_WAIT_PIPES
+    if unified_core:
+        sync_wait_pipes = _UNIFIED_SYNC_WAIT_PIPES
+        side = " on unified core"
+    else:
+        is_cube = target == _ir_core.SectionKind.Cube
+        sync_wait_pipes = _AIC_SYNC_WAIT_PIPES if is_cube else _AIV_SYNC_WAIT_PIPES
+        side = " on AIC" if is_cube else " on AIV"
     supported_wait_pipes = sync_wait_pipes.get(set_pipe, ())
-    side = " on AIC" if is_cube else " on AIV"
 
     if wait_pipe not in supported_wait_pipes:
         supported = ", ".join(str(pipe) for pipe in supported_wait_pipes)
@@ -626,7 +642,7 @@ def set_hf32_round_mode(round_mode: HF32RoundMode, *, span: Span | None = None) 
 def _build_system_sync(
     op_name: str, *, context, set_pipe: PipeType, wait_pipe: PipeType, event_id: Expr, span: Span,
 ) -> Call:
-    _validate_sync_pipes(set_pipe, wait_pipe, context.target)
+    _validate_sync_pipes(set_pipe, wait_pipe, context.target, context.include_all_sections)
     return _create_sync_op(op_name, set_pipe=set_pipe, wait_pipe=wait_pipe, event_id=event_id, span=span)
 
 
