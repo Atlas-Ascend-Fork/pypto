@@ -352,6 +352,8 @@ void BindEnum(py::module_& ir)
         .value("FRACTAL_Z_3D", Layout::FRACTAL_Z_3D, "ConvTile 3D weight layout [C1DHW, N/16, 16, C0]")
         .value("NCHW", Layout::NCHW, "Contiguous conv Tensor [N, C, H, W]")
         .value("NCDHW", Layout::NCDHW, "Contiguous conv Tensor [N, C, D, H, W]")
+        .value("NC1HW1HW0C0", Layout::NC1HW1HW0C0, "ConvTile fractal fmap layout [N, C1, HW/16, 16, C0]")
+        .value("NDC1HW1HW0C0", Layout::NDC1HW1HW0C0, "ConvTile 3D fractal fmap layout [N, D, C1, HW/16, 16, C0]")
         .export_values();
 
     py::enum_<TokenKind>(ir, "TokenKind", "Token semantic kind")

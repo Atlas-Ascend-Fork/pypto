@@ -342,6 +342,8 @@ _CONV_LOAD_TENSOR_RANKS: dict = {
     Layout.NC1HWC0: 4,       # tensor [N, C, H, W] -> tile [N, C1, H, W, C0]
     Layout.FRACTAL_Z: 4,     # tensor [N, C, H, W] -> tile [C1HW, N/16, 16, C0]
     Layout.NDC1HWC0: 5,      # tensor [N, C, D, H, W] -> tile [N, D, C1, H, W, C0]
+    Layout.NC1HW1HW0C0: 4,   # tensor [N, C, H, W] -> tile [N, C1, HW/16, 16, C0] (whole rows)
+    Layout.NDC1HW1HW0C0: 5,  # tensor [N, C, D, H, W] -> tile [N, D, C1, HW/16, 16, C0] (whole rows)
     Layout.FRACTAL_Z_3D: 5,  # tensor [N, C, D, H, W] -> tile [C1DHW, N/16, 16, C0]
 }
 
@@ -380,6 +382,14 @@ def _ir_load_conv(
         raise InvalidType(f"{op_name}: dtype mismatch between src tensor and dst tile", span=span)
     require_dtype_in(src_tensor.type.dtype, _CONV_LOAD_DTYPES, subject=f"{op_name}: src tensor")
     require_dtype_in(dst_tile.type.dtype, _CONV_LOAD_DTYPES, subject=f"{op_name}: dst tile")
+    # The one-shot fractal layouts feed the dw A-matrix, whose GEMM operands are FP16 or BF16;
+    # the other conv-load data types are not verified for them.
+    if _tile_layout(dst_tile.type) in (Layout.NC1HW1HW0C0, Layout.NDC1HW1HW0C0):
+        require_dtype_in(
+            dst_tile.type.dtype,
+            (DataType.FP16, DataType.BF16),
+            subject=f"{op_name}: dst tile with the NC1HW1HW0C0 / NDC1HW1HW0C0 layout",
+        )
     _validate_offsets(op_name, offsets_tuple.elements, src_tensor.type.shape)
     kwargs: dict[str, Any] = _l2_cache_mode_attr(l2_cache_mode, TLoadL2Hint, op_name)
     return _ir_core.create_op_call("block.load", [dst_tile, src_tensor, offsets_tuple], kwargs, span)
@@ -450,7 +460,8 @@ def _ir_load(
                 "load: order is not supported for a conv-layout destination Tile", span=actual_span
             )
         return _ir_load_conv(
-            dst_tile, src_tensor, offsets_tuple, op_name=op_name, span=actual_span, l2_cache_mode=l2_cache_mode
+            dst_tile, src_tensor, offsets_tuple, op_name=op_name, span=actual_span,
+            l2_cache_mode=l2_cache_mode
         )
 
     tensor_ndim = len(src_tensor.type.shape)
@@ -575,6 +586,177 @@ def _resolve_scale_param(scale: Expr | None) -> tuple[Expr | None, Expr | None]:
     return scale, None
 
 
+# pl.store(..., order=_DW_STORE_ORDER) selects the dw store: the tile rows map to the dw axis 0
+# (Cout), the tile columns to the flattened remaining axes (Cin, Kd, Kh, Kw).
+_DW_STORE_ORDER = [0, -1]
+
+
+def _ir_store_dw(
+    dst_tensor: Expr,
+    src_tile: Expr,
+    offsets_tuple: _ir_core.MakeTuple,
+    src_mem: Any,
+    *,
+    relu_pre_mode: ReluPreMode | None,
+    scale: Any,
+    atomic: AtomicType,
+    phase: STPhase | None,
+    l2_cache_mode: TStoreL2Hint | None,
+    span: Span,
+) -> Expr:
+    """Store the dw (grad_weight) output: an L0C Acc tile written to GM as NCDHW-ordered bytes.
+
+    Selected by ``order=[0, -1]``.
+
+    The destination is a rank-5 ``[Cout, Cin, Kd, Kh, Kw]`` Tensor with a NCDHW annotation or, for a
+    2-D conv, a rank-4 ``[Cout, Cin, Kh, Kw]`` Tensor with an NCHW annotation. The N window is one
+    kernel tap's pure-channel ``[Cout, Cin]`` window: the Kd/Kh/Kw offsets name the tap. A whole-tap
+    ``[Cout, Cin1*Kh*Kw*C0]`` window is written into a rank-2 NZ Tensor by a plain store.
+
+    Restrictions:
+    - src is a rank-2 FP32 Acc (L0C) tile; the dst dtype is FP16/BF16;
+    - the declared dst shape carries the fractal padding (``Cout % 16 == 0``, ``Cin % C0 == 0``):
+      the row-major bytes cannot absorb it, so slice the logical ``[Cout, Cin, ...]`` out afterwards;
+    - ``n_l0`` is at most ``Cin`` and a multiple of ``C0``;
+    - the Cin offset is C0-aligned; scale/relu_pre_mode/phase/atomic/l2_cache_mode are rejected.
+    """
+    op_name = "store"
+    if scale is not None or relu_pre_mode is not None or phase is not None:
+        raise NotSupported(
+            f"{op_name}: scale/relu_pre_mode/phase are not supported for a dw store",
+            span=span,
+        )
+    if atomic != AtomicType.AtomicNone:
+        raise NotSupported(f"{op_name}: atomic is not supported for a dw store", span=span)
+    if l2_cache_mode is not None:
+        raise NotSupported(f"{op_name}: l2_cache_mode is not supported for a dw store", span=span)
+
+    if len(src_tile.type.shape) != 2:
+        raise InvalidShape(
+            f"{op_name}: a dw store source must be the rank-2 per-tap matrix [Cout, Cin], "
+            f"got rank {len(src_tile.type.shape)}",
+            span=span,
+        )
+    if src_mem is not None and src_mem != MemorySpace.Acc:
+        raise NotSupported(
+            f"{op_name}: a dw store source must be an Acc (L0C) tile — the FP32 accumulation "
+            f"window; got memory {src_mem.name}",
+            span=span,
+        )
+    src_dt = getattr(src_tile.type, "dtype", None)
+    if src_dt != DataType.FP32:
+        raise InvalidType(
+            f"{op_name}: a dw store source tile must hold the FP32 L0C accumulation, "
+            f"got dtype {src_dt}",
+            span=span,
+        )
+
+    _dst_declared = getattr(getattr(dst_tensor.type, "tensor_view", None), "layout", None)
+    tensor_rank = len(dst_tensor.type.shape)
+    _expected_layout = Layout.NCDHW if tensor_rank == 5 else Layout.NCHW
+    if tensor_rank not in (4, 5) or _dst_declared != _expected_layout:
+        raise NotSupported(
+            f"{op_name}: a dw store writes an NCDHW-annotated rank-5 [Cout, Cin, Kd, Kh, Kw] "
+            f"Tensor — or, for a 2-D conv, an NCHW-annotated "
+            f"rank-4 [Cout, Cin, Kh, Kw] Tensor; got rank {tensor_rank}, layout "
+            f"{_dst_declared.name if _dst_declared is not None else 'none'}",
+            span=span,
+            hint="Declare dw as pl.Tensor[[Cout1*16, Cin1*C0, Kd, Kh, Kw], dtype, pl.NCDHW] or "
+                 "pl.Tensor[[Cout1*16, Cin1*C0, Kh, Kw], dtype, pl.NCHW].",
+        )
+    dst_dt = getattr(dst_tensor.type, "dtype", None)
+    require_dtype_in(dst_dt, (DataType.FP16, DataType.BF16), subject=f"{op_name}: dw output")
+    _validate_offsets(op_name, offsets_tuple.elements, dst_tensor.type.shape)
+
+    cout_off = _const_int_value(offsets_tuple.elements[0])
+    cin_off = _const_int_value(offsets_tuple.elements[1])
+    # a 2-D dw [Cout, Cin, Kh, Kw] has no Kd axis: the offsets are [Cout, Cin, Kh, Kw]
+    kd_off = 0 if tensor_rank == 4 else _const_int_value(offsets_tuple.elements[2])
+    kh_off = _const_int_value(offsets_tuple.elements[tensor_rank - 2])
+    kw_off = _const_int_value(offsets_tuple.elements[tensor_rank - 1])
+    tile_shape = _const_int_values(src_tile.type.shape)
+    if tile_shape is None:
+        raise InvalidShape(
+            f"{op_name}: a dw store requires a compile-time constant L0C tile shape",
+            span=span,
+        )
+    m_l0, n_l0 = tile_shape
+    for name, extent in (("m_l0", m_l0), ("n_l0", n_l0)):
+        if extent <= 0 or extent % 16 != 0:
+            raise InvalidShape(
+                f"{op_name}: the dw store L0C tile {name} ({extent}) must be a positive multiple "
+                f"of 16 (the GEMM fractal)",
+                span=span,
+            )
+
+    c0 = _conv_c0_elems(dst_dt)
+    dst_shape = _const_int_values(dst_tensor.type.shape)
+    if dst_shape is not None and all(dim is not None for dim in dst_shape):
+        if tensor_rank == 5:
+            cout, cin, kd, kh, kw = dst_shape
+        else:
+            cout, cin, kh, kw = dst_shape
+            kd = 1
+        if cin % c0 != 0 or cout % 16 != 0:
+            raise InvalidShape(
+                f"{op_name}: the NCDHW dw store writes NCDHW-ordered bytes that cannot absorb "
+                f"the fractal padding — declare the padded shape (Cout % 16 == 0, Cin % C0 == 0), "
+                f"i.e. (Cout1*16, Cin1*C0, Kd, Kh, Kw), and slice the logical [Cout, Cin, ...] "
+                f"out afterwards; got Cout={cout}, Cin={cin}",
+                span=span,
+            )
+        if m_l0 > cout or n_l0 > cin:
+            raise InvalidShape(
+                f"{op_name}: the dw L0C window [{m_l0}, {n_l0}] exceeds the NCDHW output "
+                f"extents [Cout={cout}, Cin={cin}]",
+                span=span,
+                hint="order=[0, -1] stores one kernel tap's [Cout, Cin] window. A whole-tap "
+                     "[Cout, Cin1*Kh*Kw*C0] window goes into a rank-2 NZ Tensor with a plain store.",
+            )
+        if n_l0 % c0 != 0:
+            raise InvalidShape(
+                f"{op_name}: the dw L0C tile n_l0 ({n_l0}) must be a multiple of C0 ({c0}) "
+                f"for the NCDHW route",
+                span=span,
+            )
+
+    if kd_off is not None and not 0 <= kd_off < kd:
+        raise InvalidShape(
+            f"{op_name}: the dw store Kd offset ({kd_off}) must be a tap index in [0, {kd})",
+            span=span,
+        )
+    if kh_off is not None and not 0 <= kh_off < kh:
+        raise InvalidShape(
+            f"{op_name}: the dw store Kh offset ({kh_off}) must be a tap index in [0, {kh})",
+            span=span,
+        )
+    if kw_off is not None and not 0 <= kw_off < kw:
+        raise InvalidShape(
+            f"{op_name}: the dw store Kw offset ({kw_off}) must be a tap index in [0, {kw})",
+            span=span,
+        )
+    if cin_off is not None and cin_off % c0 != 0:
+        raise InvalidShape(
+            f"{op_name}: the dw store Cin offset ({cin_off}) must be a multiple of C0 ({c0})",
+            span=span,
+        )
+    if cout_off is not None and dst_shape is not None and cout_off + m_l0 > cout:
+        raise InvalidShape(
+            f"{op_name}: offset[0] ({cout_off}) + m_l0 ({m_l0}) exceeds the output "
+            f"Cout extent ({cout})",
+            span=span,
+        )
+
+    # order=[0, -1] rides on tile_dims: every other store names non-negative axes
+    dw_kwargs: dict[str, Any] = {"tile_dims": [0, -1]}
+    return _ir_core.create_op_call(
+        f"block.{op_name}",
+        [dst_tensor, src_tile, offsets_tuple],
+        dw_kwargs,
+        span,
+    )
+
+
 def _ir_store_conv(
     dst_tensor: Expr,
     src_tile: Expr,
@@ -662,6 +844,20 @@ def _ir_store(
     if atomic == AtomicType.AtomicAdd:
         require_dtype_in(
             dst_tensor.type.dtype, _STORE_ATOMIC_ADD_DTYPES, subject=f"{op_name}: AtomicAdd destination"
+        )
+
+    if order is not None and any(axis < 0 for axis in order):
+        if order != _DW_STORE_ORDER:
+            raise InvalidVal(
+                f"{op_name}: a dw store takes order={_DW_STORE_ORDER} (tile rows -> dw axis 0, tile "
+                f"columns -> the remaining axes), got order={order}",
+                span=actual_span,
+            )
+        return _ir_store_dw(
+            dst_tensor, src_tile, offsets_tuple, _src_mem,
+            relu_pre_mode=relu_pre_mode, scale=scale,
+            atomic=atomic, phase=phase, l2_cache_mode=l2_cache_mode,
+            span=actual_span,
         )
 
     _dst_declared = getattr(getattr(dst_tensor.type, "tensor_view", None), "layout", None)
@@ -1083,6 +1279,8 @@ def _maybe_dispatch_to_insert(
     return is_shape_insert or is_equal_transpose_vec_mat
 
 
+
+
 def _ir_move_conv_extract(
         dst_tile: Expr,
         src_tile: Expr,
@@ -1091,23 +1289,72 @@ def _ir_move_conv_extract(
         transpose: bool = False,
         span: Span,
 ) -> Expr:
-    """Move a conv weight tile from L1 to L0B (TEXTRACT's ConvTile path).
+    """Move a conv-layout L1 tile into an L0 matrix (TEXTRACT's ConvTile path).
 
-    The 4-D packed source (FRACTAL_Z/FRACTAL_Z_3D) folds into a 2-D Right matrix
-    and lowers to a format-converting TEXTRACT rather than a plain TMOV. The
-    required ``offset = [offset_k, offset_n]`` names the window start inside the
-    folded matrix, so the L1 tile may be larger than the L0 tile.
+    Two folds share this entry, selected by the source layout:
+
+    - FRACTAL_Z / FRACTAL_Z_3D (forward): the 4-D packed weight folds into a 2-D
+      Right (L0B) matrix. ``offset = [offset_k, offset_n]`` names the window start
+      inside the folded matrix, so the L1 tile may be larger than the L0 tile.
+    - NC1HWC0 / NDC1HWC0 / NC1HW1HW0C0 / NDC1HW1HW0C0 (dw): one de/dy window of a
+      single batch (and D plane) folds into a 2-D Left (L0A) matrix with every
+      (16 position, 16 channel) block transposed, the dw A-matrix ``[Cout, HoWo]``.
+      It needs ``transpose=True``; ``offset = [offset_howo, offset_cout]`` names
+      the window start inside the folded source.
     """
     src_layout = _tile_layout(src_tile.type)
-    if src_layout not in (Layout.FRACTAL_Z, Layout.FRACTAL_Z_3D):
-        got = src_layout.name if src_layout is not None else "none"
+    is_fmap = src_layout in (Layout.NC1HWC0, Layout.NDC1HWC0, Layout.NC1HW1HW0C0, Layout.NDC1HW1HW0C0)
+    if is_fmap:
+        if not transpose:
+            raise NotSupported(
+                "move: a de/dy window folds into an L0A Left matrix only with transpose=True",
+                span=span,
+            )
+        # The fold lands in L0A as the rank-2 NZ A-matrix [Cout, HoWo] of the dw GEMM, whose
+        # operands are FP16 or BF16.
+        dst_mem = getattr(getattr(dst_tile.type, "memref", None), "memory_space", None)
+        if dst_mem != MemorySpace.Left:
+            raise NotSupported(
+                "move: a de/dy window folds into a Left (L0A) Tile, got destination memory "
+                f"{dst_mem.name if dst_mem is not None else 'none'}",
+                span=span,
+                hint="Declare the destination with target_memory=pl.MemorySpace.Left.",
+            )
+        dst_layout = _tile_layout(dst_tile.type)
+        if dst_layout != Layout.NZ:
+            raise NotSupported(
+                "move: a de/dy window folds into an NZ-layout Left (L0A) Tile, got destination layout "
+                f"{dst_layout.name if dst_layout is not None else 'none'}",
+                span=span,
+            )
+        if len(dst_tile.type.shape) != 2:
+            raise InvalidShape(
+                "move: a de/dy window folds into a rank-2 Left (L0A) matrix [Cout, HoWo], got "
+                f"rank {len(dst_tile.type.shape)}",
+                span=span,
+            )
+        src_dt = getattr(src_tile.type, "dtype", None)
+        dst_dt = getattr(dst_tile.type, "dtype", None)
+        require_dtype_in(src_dt, (DataType.FP16, DataType.BF16), subject="move: de/dy window source")
+        require_dtypes_match([dst_dt], src_dt, subject="move: de/dy window destination")
+        # TEXTRACT reads the window as [HoWo, Cout]: more than one batch (or D plane)
+        # would be folded as if it were one.
+        shape = _static_shape_ints(src_tile.type.shape, "move: de/dy window source")
+        expected_rank = 5 if src_layout in (Layout.NC1HWC0, Layout.NC1HW1HW0C0) else 6
+        if len(shape) != expected_rank or shape[0] != 1 or (expected_rank == 6 and shape[1] != 1):
+            raise InvalidShape(
+                f"move: a de/dy window source must hold one batch and one D plane, shape "
+                f"[1, (1,) Cout1, ..., C0] of rank {expected_rank}, got {list(shape)}",
+                span=span,
+            )
+    elif src_layout not in (Layout.FRACTAL_Z, Layout.FRACTAL_Z_3D):
         raise NotSupported(
-            f"move: a conv-layout source must be FRACTAL_Z or FRACTAL_Z_3D to fold into an L0B "
-            f"matrix, got layout {got}",
+            f"move: a conv-layout source must be a packed weight (FRACTAL_Z / FRACTAL_Z_3D) or a "
+            f"de/dy window (NC1HWC0 / NDC1HWC0 / NC1HW1HW0C0 / NDC1HW1HW0C0), got layout "
+            f"{src_layout.name if src_layout is not None else 'none'}",
             span=span,
-            hint="NC1HWC0/NDC1HWC0 feature-map windows are expanded with pl.img2col instead.",
         )
-    if len(src_tile.type.shape) != 4:
+    if not is_fmap and len(src_tile.type.shape) != 4:
         raise NotSupported(
             f"move: a conv-layout source must be the 4-D packed shape "
             f"[Cin1HkWk, Cout/16, 16, Cin0], got rank {len(src_tile.type.shape)}",
@@ -1806,9 +2053,11 @@ def _ir_img2col(
         pos_k: Expr,
         span: Span | None = None,
 ) -> Expr:
-    """Expand one L1 feature-map window into the L0A matrix.
+    """Expand one L1 feature-map window into an L0 matrix.
 
-    dst (Left) receives [align16(H*W), C1*Kh*Kw*C0]; src is a conv-layout
+    dst (Left, NZ) receives [align16(H*W), C1*Kh*Kw*C0] — the forward A-matrix.
+    dst (Right, ZN) receives [HoWo, CinHkWk] in the ZN fractal — the dw B-matrix,
+    same expansion logic with the result landing in L0B. src is a conv-layout
     TileType holding exactly one window. ``pos_m``/``pos_k`` name the
     window/K enumeration offsets of the generated block, and the four
     config ``padding`` entries ride as operands after them — constants or
@@ -1823,17 +2072,18 @@ def _ir_img2col(
 
     dst_mem = getattr(getattr(dst_tile.type, "memref", None), "memory_space_", None)
     src_mem = getattr(getattr(src_tile.type, "memref", None), "memory_space_", None)
-    if dst_mem != MemorySpace.Left:
+    if dst_mem not in (MemorySpace.Left, MemorySpace.Right):
         raise NotSupported(
-            f"img2col: dst must be allocated in Left (L0A) memory, got {dst_mem}",
-            hint="Declare the destination with target_memory=pl.MemorySpace.Left.",
+            f"img2col: dst must be allocated in Left (L0A) or Right (L0B) memory, got {dst_mem}",
+            hint="Declare the destination with target_memory=pl.MemorySpace.Left (forward "
+                 "A-matrix) or pl.MemorySpace.Right (dw B-matrix).",
         )
     if src_mem != MemorySpace.Mat:
         raise NotSupported(
             f"img2col: src must be allocated in Mat (L1) memory, got {src_mem}",
             hint="Declare the feature-map window with target_memory=pl.MemorySpace.Mat.",
         )
-
+    dst_layout = _tile_layout(dst_tile.type)
     src_dt = getattr(src_tile.type, "dtype", None)
     dst_dt = getattr(dst_tile.type, "dtype", None)
     require_dtype_in(src_dt, _IMG2COL_DTYPES, subject="img2col")
@@ -1895,6 +2145,20 @@ def _ir_img2col(
 
     require_int(pos_m, subject="img2col: pos_m", lower_bound=0)
     require_int(pos_k, subject="img2col: pos_k", lower_bound=0)
+
+    if dst_mem == MemorySpace.Left and dst_layout != Layout.NZ:
+        raise NotSupported(
+            f"img2col: a Left (L0A) destination must carry the NZ fractal layout, got layout "
+            f"{dst_layout.name if dst_layout is not None else 'none'}",
+            span=span,
+        )
+    if dst_mem == MemorySpace.Right and dst_layout != Layout.ZN:
+        raise NotSupported(
+            f"img2col: a Right (L0B) destination must carry the ZN fractal layout, got layout "
+            f"{dst_layout.name if dst_layout is not None else 'none'}",
+            span=span,
+            hint="Declare the destination with layout=pl.ZN (shape [HoWo, Cin*Kh*Kw]).",
+        )
 
     return _ir_core.create_op_call(
         "block.img2col",
@@ -3596,7 +3860,8 @@ def _build_store(
     order = _prepare_order(order)
     return _ir_store(
         dst_tensor, src_tile, offsets, relu_pre_mode=relu_pre_mode, scale=scale,
-        order=order, atomic=atomic, phase=phase, l2_cache_mode=l2_cache_mode, span=span,
+        order=order, atomic=atomic, phase=phase, l2_cache_mode=l2_cache_mode,
+        span=span,
     )
 
 

@@ -18,7 +18,7 @@ matrix, and rejects the Acc→Vec/fixpipe fusion parameters. The lowering is a
 format-converting TEXTRACT rather than a plain TMOV.
 """
 
-from pypto_pro._errors import InvalidArgument, NotSupported
+from pypto_pro._errors import InvalidArgument, InvalidShape, InvalidType, NotSupported
 import pypto_pro.language as pl
 import pytest
 from test_common import capture_codegen_targets
@@ -107,7 +107,7 @@ def test_move_rejects_nc1hwc0_source():
             pl.load(src, x, [0, 0, 0, 0])
             pl.move(dst, src, [0, 0])
 
-    with pytest.raises(NotSupported, match="must be FRACTAL_Z or FRACTAL_Z_3D"):
+    with pytest.raises(NotSupported, match=r"folds into an [L]0A Left matrix only with transpose=True"):
         _parse(kernel)
 
 
@@ -120,7 +120,7 @@ def test_move_rejects_ndc1hwc0_source():
             pl.load(src, x, [0, 0, 0, 0, 0])
             pl.move(dst, src, [0, 0])
 
-    with pytest.raises(NotSupported, match="must be FRACTAL_Z or FRACTAL_Z_3D"):
+    with pytest.raises(NotSupported, match=r"folds into an [L]0A Left matrix only with transpose=True"):
         _parse(kernel)
 
 
@@ -263,4 +263,194 @@ def test_move_rejects_transposed_on_non_conv_source():
             pl.move(dst, src, transpose=True)
 
     with pytest.raises(NotSupported, match="transpose is only supported for a conv-layout"):
+        _parse(kernel)
+
+
+def test_move_rejects_non_bool_transpose():
+    @pl.jit()
+    def kernel(w: pl.Tensor[[16, 16, 3, 3], pl.DT_FP16]):
+        with pl.section_cube():
+            src = pl.make_tile(_wgt2d_type(), addr=0x0)
+            dst = pl.make_tile(_right_type(144, 16), addr=0x0)
+            pl.load(src, w, [0, 0, 0, 0])
+            pl.move(dst, src, [0, 0], transpose=1)
+
+    with pytest.raises(InvalidType, match="transpose"):
+        _parse(kernel)
+
+
+# ---------------------------------------------------------------------------
+# de/dy windows: the dw A-matrix fold into L0A (transpose=True)
+# ---------------------------------------------------------------------------
+
+
+def _dy_2d_type():
+    # NC1HWC0 [1, Cout1, Ho, Wo, C0]: one 2-D de/dy window, Ho*Wo = 64
+    return pl.TileType(shape=[1, 1, 4, 16, 16], dtype=pl.DT_FP16, target_memory=pl.MemorySpace.Mat,
+                       layout=pl.NC1HWC0)
+
+
+def _dy_3d_type():
+    # NDC1HWC0 [1, 1, Cout1, Ho, Wo, C0]: one D plane of a 3-D de/dy window
+    return pl.TileType(shape=[1, 1, 1, 4, 16, 16], dtype=pl.DT_FP16, target_memory=pl.MemorySpace.Mat,
+                       layout=pl.NDC1HWC0)
+
+
+def _dy_fractal_type():
+    # NDC1HW1HW0C0 [1, 1, Cout1, HoWo/16, 16, C0]: the same window loaded in one shot
+    return pl.TileType(shape=[1, 1, 1, 4, 16, 16], dtype=pl.DT_FP16, target_memory=pl.MemorySpace.Mat,
+                       layout=pl.NDC1HW1HW0C0)
+
+
+def _dy_a_type():
+    # The dw A-matrix [Cout, HoWo] in L0A
+    return pl.TileType(shape=[16, 64], dtype=pl.DT_FP16, target_memory=pl.MemorySpace.Left, layout=pl.NZ)
+
+
+def _dy_move_2d():
+    @pl.jit()
+    def kernel(dedy: pl.Tensor[[1, 16, 4, 16], pl.DT_FP16, pl.NCHW]):
+        with pl.section_cube():
+            src = pl.make_tile(_dy_2d_type(), addr=0x0)
+            dst = pl.make_tile(_dy_a_type(), addr=0x0)
+            pl.load(src, dedy, [0, 0, 0, 0])
+            pl.move(dst, src, [0, 0], transpose=True)
+
+    return kernel
+
+
+def _dy_move_3d():
+    @pl.jit()
+    def kernel(dedy: pl.Tensor[[1, 16, 1, 4, 16], pl.DT_FP16, pl.NCDHW]):
+        with pl.section_cube():
+            src = pl.make_tile(_dy_3d_type(), addr=0x0)
+            dst = pl.make_tile(_dy_a_type(), addr=0x0)
+            pl.load(src, dedy, [0, 0, 0, 0, 0])
+            pl.move(dst, src, [0, 0], transpose=True)
+
+    return kernel
+
+
+def _dy_move_fractal():
+    @pl.jit()
+    def kernel(dedy: pl.Tensor[[1, 16, 1, 4, 16], pl.DT_FP16, pl.NCDHW]):
+        with pl.section_cube():
+            src = pl.make_tile(_dy_fractal_type(), addr=0x0)
+            dst = pl.make_tile(_dy_a_type(), addr=0x0)
+            pl.load(src, dedy, [0, 0, 0, 0, 0])
+            pl.move(dst, src, [0, 0], transpose=True)
+
+    return kernel
+
+
+def _cube_source(kernel):
+    from pypto_pro.runtime.jit import _assemble_cv_source
+    from pypto_pro.runtime.platform import NpuArch
+
+    cube, vector = capture_codegen_targets(kernel.to_kernel_def(), NpuArch.DAV_3510, "")
+    return _assemble_cv_source(cube, vector).content
+
+
+def test_move_dedy_2d_window_transpose_lowers_to_textract():
+    # An NC1HWC0 de/dy window is the feature-map source TEXTRACT accepts for a Left destination.
+    src = _cube_source(_dy_move_2d())
+    assert src.index(".SetTranspose(true);") < src.index("TEXTRACT<")
+    assert "TileType::Left, half, 16, 64" in src
+
+
+def test_move_dedy_3d_window_transpose_uses_an_nc1hwc0_view():
+    src = _cube_source(_dy_move_3d())
+    assert "pto::Layout::NC1HWC0" in src
+    assert "pto::ConvTileShape<1, 1, 4, 16, 16>" in src
+    assert src.index(".SetTranspose(true);") < src.index("TEXTRACT<")
+
+
+def test_move_dedy_fractal_window_transpose_uses_an_nc1hwc0_view():
+    src = _cube_source(_dy_move_fractal())
+    assert "pto::Layout::NC1HWC0" in src
+    assert "pto::ConvTileShape<1, 1, 4, 16, 16>" in src
+    assert src.index(".SetTranspose(true);") < src.index("TEXTRACT<")
+
+
+def test_move_dedy_window_requires_transpose():
+    @pl.jit()
+    def kernel():
+        with pl.section_cube():
+            src = pl.make_tile(_dy_2d_type(), addr=0x0)
+            dst = pl.make_tile(_dy_a_type(), addr=0x0)
+            pl.move(dst, src, [0, 0])
+
+    with pytest.raises(NotSupported, match="only with transpose=True"):
+        _parse(kernel)
+
+
+def test_move_dedy_window_rejects_several_batches_or_planes():
+    @pl.jit()
+    def kernel_batches():
+        with pl.section_cube():
+            src = pl.make_tile(pl.TileType(shape=[2, 1, 4, 16, 16], dtype=pl.DT_FP16,
+                                           target_memory=pl.MemorySpace.Mat, layout=pl.NC1HWC0), addr=0x0)
+            dst = pl.make_tile(_dy_a_type(), addr=0x0)
+            pl.move(dst, src, [0, 0], transpose=True)
+
+    @pl.jit()
+    def kernel_planes():
+        with pl.section_cube():
+            src = pl.make_tile(pl.TileType(shape=[1, 2, 1, 4, 16, 16], dtype=pl.DT_FP16,
+                                           target_memory=pl.MemorySpace.Mat, layout=pl.NDC1HWC0), addr=0x0)
+            dst = pl.make_tile(_dy_a_type(), addr=0x0)
+            pl.move(dst, src, [0, 0], transpose=True)
+
+    for kernel in (kernel_batches, kernel_planes):
+        with pytest.raises(InvalidShape, match="one batch and one D plane"):
+            _parse(kernel)
+
+
+def test_move_dedy_window_requires_left_destination():
+    @pl.jit()
+    def kernel(dedy: pl.Tensor[[1, 16, 4, 16], pl.DT_FP16, pl.NCHW]):
+        with pl.section_cube():
+            src = pl.make_tile(_dy_2d_type(), addr=0x0)
+            dst = pl.make_tile(_right_type(64, 16), addr=0x0)
+            pl.load(src, dedy, [0, 0, 0, 0])
+            pl.move(dst, src, [0, 0], transpose=True)
+
+    with pytest.raises(NotSupported, match=r"folds into a [L]eft \(L0A\) Tile, got destination memory Right"):
+        _parse(kernel)
+
+
+def test_move_dedy_window_rejects_dtype_mismatch():
+    @pl.jit()
+    def kernel(dedy: pl.Tensor[[1, 16, 4, 16], pl.DT_FP16, pl.NCHW]):
+        with pl.section_cube():
+            src = pl.make_tile(_dy_2d_type(), addr=0x0)
+            dst = pl.make_tile(
+                pl.TileType(shape=[16, 64], dtype=pl.DT_BF16, target_memory=pl.MemorySpace.Left, layout=pl.NZ),
+                addr=0x0)
+            pl.load(src, dedy, [0, 0, 0, 0])
+            pl.move(dst, src, [0, 0], transpose=True)
+
+    with pytest.raises(
+        InvalidType,
+        match=r"de/dy window destination: dtype mismatch at index 0: expected fp16, got [b]float16",
+    ):
+        _parse(kernel)
+
+
+def test_move_dedy_window_rejects_fp32():
+    # The dw GEMM takes FP16 or BF16 operands only.
+    @pl.jit()
+    def kernel(dedy: pl.Tensor[[1, 16, 4, 16], pl.DT_FP32, pl.NCHW]):
+        with pl.section_cube():
+            src = pl.make_tile(
+                pl.TileType(shape=[1, 1, 4, 16, 8], dtype=pl.DT_FP32, target_memory=pl.MemorySpace.Mat,
+                            layout=pl.NC1HWC0),
+                addr=0x0)
+            dst = pl.make_tile(
+                pl.TileType(shape=[16, 64], dtype=pl.DT_FP32, target_memory=pl.MemorySpace.Left, layout=pl.NZ),
+                addr=0x0)
+            pl.load(src, dedy, [0, 0, 0, 0])
+            pl.move(dst, src, [0, 0], transpose=True)
+
+    with pytest.raises(InvalidType, match=r"de/dy window source: unsupported dtype [f]p32"):
         _parse(kernel)

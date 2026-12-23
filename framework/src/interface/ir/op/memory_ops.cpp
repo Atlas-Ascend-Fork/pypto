@@ -110,6 +110,9 @@ REGISTER_OP("block.store")
     .add_argument("tile", "Source tile (TileType)")
     .add_argument("offsets", "Offset tuple per dimension (MakeTuple)")
     .add_argument("scale", "Optional fixpipe quant scale (ScalarType or Scaling Tile)")
+    // tile_dims names the Tensor axes of the Tile dimensions (or 3 merged axes for nd_inner);
+    // tile_dims = {0, -1} is the conv dw store of an NCDHW/NCHW-annotated Tensor (order=[0, -1]):
+    // the L0C rows map to dw axis 0 (Cout), the columns to the flattened remaining axes.
     .set_attr<std::vector<int>>("tile_dims")
     .set_attr<int>("relu_pre_mode")
     .set_attr<int>("atomic")

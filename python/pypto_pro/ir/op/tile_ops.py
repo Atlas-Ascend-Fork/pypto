@@ -213,7 +213,7 @@ _C0_SIZE_BYTE = 32  # pto C0_SIZE_BYTE: one fractal byte-block along the innermo
 # path (multi-dim, L1-only) instead of the 2-D pto::Tile path; see pto/common/type.hpp
 # Layout and pto/common/pto_tile.hpp ConvTile/ConvTileShape.
 _CONV_LAYOUTS = frozenset(
-    {Layout.NC1HWC0, Layout.NDC1HWC0, Layout.FRACTAL_Z, Layout.FRACTAL_Z_3D}
+    {Layout.NC1HWC0, Layout.NDC1HWC0, Layout.NC1HW1HW0C0, Layout.NDC1HW1HW0C0, Layout.FRACTAL_Z, Layout.FRACTAL_Z_3D}
 )
 
 # dtypes a pto::ConvTile may carry (a5 CheckConvTileData). Keyed by DataType.to_string()
@@ -242,6 +242,8 @@ def _validate_conv_tile_type(tt: "TileType") -> None:
     The per-layout shape contract mirrors pto (a5 TLoad/TExtract):
       NC1HWC0      [N, C1, H, W, C0]            (5D)
       NDC1HWC0     [N, D, C1, H, W, C0]         (6D)
+      NC1HW1HW0C0  [N, C1, HW/16, 16, C0]       (5D, whole rows, HoWo 16-aligned)
+      NDC1HW1HW0C0 [N, D, C1, HW/16, 16, C0]    (6D, whole rows, HoWo 16-aligned)
       FRACTAL_Z    [C1HW, N/16, 16, C0] (4D) or [C1, H, W, N, C0] (5D, N a multiple of 16)
       FRACTAL_Z_3D [C1DHW, N/16, 16, C0]        (4D)
     where C0 = 32B / sizeof(dtype). The 4D forms spell out the packed ``N/16`` quotient, so only
@@ -312,6 +314,10 @@ def _validate_conv_tile_type(tt: "TileType") -> None:
         require_dim(shape[-1], c0, "last dimension (C0)")
     elif layout == Layout.NDC1HWC0:
         require_rank(6)
+        require_dim(shape[-1], c0, "last dimension (C0)")
+    elif layout in (Layout.NC1HW1HW0C0, Layout.NDC1HW1HW0C0):
+        require_rank(5 if layout == Layout.NC1HW1HW0C0 else 6)
+        require_dim(shape[-2], _FIXED_ROW_SIZE, "second-to-last dimension (the fixed 16 of [HW/16, 16, C0])")
         require_dim(shape[-1], c0, "last dimension (C0)")
     elif layout == Layout.FRACTAL_Z:
         if len(shape) == 5:  # [C1, H, W, N, C0]

@@ -19,6 +19,7 @@ NCDHW [N, C, D, H, W] (rank 5).
 from pypto_pro._errors import InvalidArgument, InvalidShape, InvalidType, InvalidVal, NotSupported
 import pypto_pro.language as pl
 import pytest
+from test_common import capture_codegen_targets
 
 from pypto.pypto_impl import ir
 
@@ -274,3 +275,120 @@ def test_load_extent_conv_rejects_fp32():
 
     with pytest.raises(InvalidType, match=r"load_extent: src tensor.*unsupported dtype"):
         _parse(kernel)
+
+
+# one-shot fractal loads (NC1HW1HW0C0 / NDC1HW1HW0C0): the window is clamped
+# to the source rows and the tile is zeroed before the load by default
+# ---------------------------------------------------------------------------
+
+# 61 rows: the window that starts at row 48 has 13 rows left
+CLAMPED_ROWS = "(16 < (61 - 48) ? 16 : (61 - 48))"
+
+
+def _fractal3d_type():
+    # NDC1HW1HW0C0 [N, D, C1, HW/16, 16, C0]: 16 rows of a 61-wide plane = 976 positions
+    return pl.TileType(shape=[1, 1, 1, 61, 16, C0], dtype=pl.DT_FP16, target_memory=pl.MemorySpace.Mat,
+                       layout=pl.Layout.NDC1HW1HW0C0)
+
+
+def _fractal2d_type():
+    # NC1HW1HW0C0 [N, C1, HW/16, 16, C0]: the same window for an NCHW source
+    return pl.TileType(shape=[1, 1, 61, 16, C0], dtype=pl.DT_FP16, target_memory=pl.MemorySpace.Mat,
+                       layout=pl.Layout.NC1HW1HW0C0)
+
+
+def _cube_source(kernel):
+    from pypto_pro.runtime.jit import _assemble_cv_source
+    from pypto_pro.runtime.platform import NpuArch
+
+    cube, vector = capture_codegen_targets(kernel.to_kernel_def(), NpuArch.DAV_3510, "")
+    return _assemble_cv_source(cube, vector).content
+
+
+def _fractal3d_default_kernel():
+    @pl.jit()
+    def kernel(dedy: pl.Tensor[[2, 127, 7, 61, 61], pl.DT_FP16, pl.NCDHW]):
+        with pl.section_cube():
+            tile = pl.make_tile(_fractal3d_type(), addr=0x0)
+            pl.load(tile, dedy, [0, 0, 0, 48, 0])
+
+    return kernel
+
+
+def test_load_fractal3d_zeroes_tile_before_load():
+    # The dw fractal layouts are zeroed before the load: it does not write the
+    # positions past the source window, and they must read as 0.
+    src = _cube_source(_fractal3d_default_kernel())
+    assert src.index("TFILLPAD(") < src.index("TLOAD(")
+
+
+def test_load_fractal3d_window_clamped_to_source_rows():
+    # The ISA load reads ShapeH * ShapeW positions: only the rows left in the
+    # source are named, so nothing past the image row is read.
+    src = _cube_source(_fractal3d_default_kernel())
+    assert CLAMPED_ROWS in src
+
+
+def test_load_fractal2d_takes_whole_rows_only():
+    # The load writes rows * W positions into the tile's position slots: the row count is the floor of
+    # slots / W (976 / 17 = 57). Rounding up would write 58 * 17 = 986 positions into 976 slots.
+    @pl.jit()
+    def kernel(dedy: pl.Tensor[[1, 32, 20, 17], pl.DT_FP16, pl.NCHW]):
+        with pl.section_cube():
+            tile = pl.make_tile(_fractal2d_type(), addr=0x0)
+            pl.load(tile, dedy, [0, 0, 0, 0])
+
+    src = _cube_source(kernel)
+    assert "(57 < (20 - 0) ? 57 : (20 - 0))" in src
+    assert "(58 < (20 - 0) ? 58 : (20 - 0))" not in src
+
+
+def test_load_fractal2d_zeroes_tile_before_load():
+    @pl.jit()
+    def kernel(dedy: pl.Tensor[[2, 127, 61, 61], pl.DT_FP16, pl.NCHW]):
+        with pl.section_cube():
+            tile = pl.make_tile(_fractal2d_type(), addr=0x0)
+            pl.load(tile, dedy, [0, 0, 48, 0])
+
+    src = _cube_source(kernel)
+    assert src.index("TFILLPAD(") < src.index("TLOAD(")
+    assert CLAMPED_ROWS in src
+
+
+def test_load_conv_fmap_is_not_zeroed():
+    # The zero-fill is decided by the layout: the other conv layouts are untouched.
+    @pl.jit()
+    def kernel(x: pl.Tensor[[1, 16, 2, 8, 8], pl.DT_FP16]):
+        with pl.section_cube():
+            tile = pl.make_tile(_fmap3d_type(), addr=0x0)
+            pl.load(tile, x, [0, 0, 0, 0, 0])
+
+    assert "TFILLPAD(" not in _cube_source(kernel)
+
+
+def test_load_fractal_rejects_fp32():
+    # The one-shot fractal layouts feed the dw GEMM, whose operands are FP16 or BF16.
+    @pl.jit()
+    def kernel(dedy: pl.Tensor[[1, 32, 20, 17], pl.DT_FP32, pl.NCHW]):
+        with pl.section_cube():
+            tile = pl.make_tile(
+                pl.TileType(shape=[1, 1, 61, 16, 8], dtype=pl.DT_FP32, target_memory=pl.MemorySpace.Mat,
+                            layout=pl.Layout.NC1HW1HW0C0),
+                addr=0x0)
+            pl.load(tile, dedy, [0, 0, 0, 0])
+
+    with pytest.raises(InvalidType, match=r"NC1HW1HW0C0 / NDC1HW1HW0C0 layout: unsupported dtype [f]p32"):
+        _parse(kernel)
+
+
+def test_load_fractal_accepts_bf16():
+    @pl.jit()
+    def kernel(dedy: pl.Tensor[[1, 32, 20, 17], pl.DT_BF16, pl.NCHW]):
+        with pl.section_cube():
+            tile = pl.make_tile(
+                pl.TileType(shape=[1, 1, 61, 16, 16], dtype=pl.DT_BF16, target_memory=pl.MemorySpace.Mat,
+                            layout=pl.Layout.NC1HW1HW0C0),
+                addr=0x0)
+            pl.load(tile, dedy, [0, 0, 0, 0])
+
+    _parse(kernel)

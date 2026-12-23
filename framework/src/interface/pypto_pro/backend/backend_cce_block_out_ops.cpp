@@ -17,9 +17,11 @@
  * The helpers here extract output from args.front() instead of GetCurrentResultTarget().
  */
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <sstream>
 #include <string>
 #include <utility>
 #include <vector>
@@ -472,7 +474,8 @@ static std::vector<std::string> GetConvLoadWindowShapeArgs(codegen::CCECodegen& 
         const std::string tileStr = std::to_string(tileExtent);
         auto srcDim = ir::As<ir::ConstInt>(srcTensorType->shape_[tensorIdx]);
         const auto offsetDim = ir::As<ir::ConstInt>(offsets->elements_[tensorIdx]);
-        if (srcDim != nullptr && srcDim->value_ % tileExtent == 0) {
+        if (srcDim != nullptr && srcDim->value_ % tileExtent == 0 && offsetDim != nullptr &&
+            offsetDim->value_ % tileExtent == 0) {
             return tileStr;
         }
         const std::string srcStr = srcDim != nullptr ? std::to_string(srcDim->value_) :
@@ -481,6 +484,9 @@ static std::vector<std::string> GetConvLoadWindowShapeArgs(codegen::CCECodegen& 
                                           std::to_string(offsetDim->value_) :
                                           cce::GetOperandAsCode(codegen, offsets->elements_[tensorIdx]);
         const std::string remaining = "(" + srcStr + " - " + offsetStr + ")";
+        if (srcDim != nullptr && offsetDim != nullptr && srcDim->value_ - offsetDim->value_ <= 0) {
+            return "0";
+        }
         return "(" + tileStr + " < " + remaining + " ? " + tileStr + " : " + remaining + ")";
     };
 
@@ -497,22 +503,57 @@ static std::vector<std::string> GetConvLoadWindowShapeArgs(codegen::CCECodegen& 
     std::vector<std::string> windowShape;
     switch (layout) {
         case ir::Layout::NC1HWC0:
-            // [N, C1, H, W, C0] -> NCHW [N, C1*C0, H, W]: fmap window, cin clamped, bounded by valid shape
+            // [N, C1, H, W, C0] -> NCHW [N, C1*C0, H, W]: every extent clamped to the source and to the valid shape
             windowShape = {
                 std::to_string(tileDim(0)),
                 withinValid(clampExtent(tileDim(1) * tileDim(4), 1), "(" + validDim(1) + " * " + validDim(4) + ")"),
-                withinValid(std::to_string(tileDim(2)), validDim(2)),
-                withinValid(std::to_string(tileDim(3)), validDim(3))};
+                withinValid(clampExtent(tileDim(2), 2), validDim(2)),
+                withinValid(clampExtent(tileDim(3), 3), validDim(3))};
             break;
         case ir::Layout::NDC1HWC0:
-            // [N, D, C1, H, W, C0] -> NCDHW [N, C1*C0, D, H, W]: fmap window, cin clamped, bounded by valid shape
+            // [N, D, C1, H, W, C0] -> NCDHW [N, C1*C0, D, H, W]: the same for the 3-D window
             windowShape = {
                 std::to_string(tileDim(0)),
                 withinValid(clampExtent(tileDim(2) * tileDim(5), 1), "(" + validDim(2) + " * " + validDim(5) + ")"),
-                withinValid(std::to_string(tileDim(1)), validDim(1)),
-                withinValid(std::to_string(tileDim(3)), validDim(3)),
-                withinValid(std::to_string(tileDim(4)), validDim(4))};
+                withinValid(clampExtent(tileDim(1), 2), validDim(1)),
+                withinValid(clampExtent(tileDim(3), 3), validDim(3)),
+                withinValid(clampExtent(tileDim(4), 4), validDim(4))};
             break;
+        case ir::Layout::NC1HW1HW0C0:
+        case ir::Layout::NDC1HW1HW0C0: {
+            // [N, (D,) C1, HW/16, 16, C0] <- NCHW/NCDHW: the tile holds whole rows. The window is the rows
+            // left in the source, at most tileHowo / W of them. The load writes rows * W positions into
+            // the tile's tileHowo position slots, so a whole-row count above tileHowo / W would overrun
+            // the slots of this channel block. The positions past the source are not written.
+            const bool is3d = layout == ir::Layout::NDC1HW1HW0C0;
+            const size_t c1Idx = is3d ? 2 : 1;
+            const size_t c0Idx = is3d ? 5 : 4;
+            const size_t hIdx = is3d ? 3 : 2;
+            const size_t wIdx = is3d ? 4 : 3;
+            const int64_t tileHowo = tileDim(c1Idx + 1) * tileDim(c1Idx + 2);
+            auto srcWidth = ir::As<ir::ConstInt>(srcTensorType->shape_[wIdx]);
+            PRO_CODEGEN_CHECK(ExternalError::DYNAMIC_SHAPE_COMPUTE_UNSUPPORTED, srcWidth != nullptr)
+                << "block.load: an NC1HW1HW0C0 / NDC1HW1HW0C0 destination requires a compile-time "
+                   "constant source width, got dimension "
+                << cce::GetOperandAsCode(codegen, srcTensorType->shape_[wIdx]);
+            std::string rows;
+            std::string width;
+            if (tileHowo <= srcWidth->value_) {
+                // one (partial) row: with ShapeH == 1 the ISA load may slice W
+                rows = "1";
+                width = clampExtent(tileHowo, wIdx);
+            } else {
+                rows = clampExtent(tileHowo / srcWidth->value_, hIdx);
+                width = std::to_string(srcWidth->value_);
+            }
+            windowShape = {std::to_string(tileDim(0)), clampExtent(tileDim(c1Idx) * tileDim(c0Idx), 1)};
+            if (is3d) {
+                windowShape.push_back(clampExtent(tileDim(1), 2));
+            }
+            windowShape.push_back(rows);
+            windowShape.push_back(width);
+            break;
+        }
         case ir::Layout::FRACTAL_Z: {
             // [C1HW, N/16, 16, C0] over NCHW weight [Cout, Cin, Kh, Kw]: cin and cout clamped
             const int64_t kh = tensorDim(2);
@@ -536,6 +577,18 @@ static std::vector<std::string> GetConvLoadWindowShapeArgs(codegen::CCECodegen& 
     return windowShape;
 }
 
+// Zeroes a whole L1 conv-load tile, viewed as a one-row NZ matrix, before its TLOAD.
+static void EmitWholeTileZero(codegen::CCECodegen& codegen, const std::string& outName, const std::string& ctype,
+                              const int64_t rows, const int64_t cols, const std::string& name)
+{
+    codegen.Emit("using " + name + "Type = pto::Tile<pto::TileType::Mat, " + ctype + ", " + std::to_string(rows) +
+                 ", " + std::to_string(cols) + ", pto::BLayout::ColMajor, -1, -1, pto::SLayout::RowMajor>;");
+    codegen.Emit(name + "Type " + name + "(0, 0);");
+    codegen.Emit("TASSIGN(" + name + ", (uint64_t)(" + outName + ".data()));");
+    codegen.Emit("TFILLPAD(" + name + ", " + name + ");");
+    codegen.Emit("pipe_barrier(PIPE_MTE2);");
+}
+
 // ============================================================================
 // Conv load: an NCHW [N, C, H, W] / NCDHW [N, C, D, H, W] Tensor into L1
 // ============================================================================
@@ -546,7 +599,8 @@ static std::string MakeConvLoadCodegenCCE(codegen::CCECodegen& codegen, const ir
                                           const ir::MakeTuplePtr& extentTuple = nullptr)
 {
     const auto layout = static_cast<ir::Layout>(dstTileType->hardwareInfo_->convLayout);
-    const bool isConv3d = layout == ir::Layout::NDC1HWC0 || layout == ir::Layout::FRACTAL_Z_3D;
+    const bool isConv3d = layout == ir::Layout::NDC1HWC0 || layout == ir::Layout::NDC1HW1HW0C0 ||
+                          layout == ir::Layout::FRACTAL_Z_3D;
     const size_t srcShapeSize = srcTensorType->shape_.size();
     PRO_CODEGEN_CHECK(ExternalError::INVALID_SHAPE, srcShapeSize == (isConv3d ? 5 : 4))
         << "block.load: a conv-layout destination requires an "
@@ -596,6 +650,25 @@ static std::string MakeConvLoadCodegenCCE(codegen::CCECodegen& codegen, const ir
     codegen.Emit(gt + "Type " + gt + "(nullptr, " + gt + "Shape(" + shapeArgs + "), " + gt + "Stride(" + strideArgs +
                  "));");
     codegen.Emit("TASSIGN(" + gt + ", " + pointer.str() + ");");
+
+    auto tileDim = [&dstTileType](size_t idx) {
+        auto dim = ir::As<ir::ConstInt>(dstTileType->shape_[idx]);
+        return dim ? dim->value_ : 0;
+    };
+    // Zero the tile first: a window at the source edge does not fill it, and the dw move fold and
+    // the matmul read the whole tile.
+    if (layout == ir::Layout::NC1HW1HW0C0 || layout == ir::Layout::NDC1HW1HW0C0) {
+        int64_t total = 1;
+        for (size_t i = 0; i < dstTileType->shape_.size(); ++i) {
+            total *= tileDim(i);
+        }
+        // The one-row view covers any tile whose element count is a multiple of C0.
+        PRO_CODEGEN_CHECK(ExternalError::INVALID_SHAPE, total > 0 && total % 16 == 0)
+            << "block.load: zeroing an NC1HW1HW0C0 / NDC1HW1HW0C0 tile before the load needs an element count "
+               "that is a multiple of 16, got "
+            << total;
+        EmitWholeTileZero(codegen, outName, srcTensorType->dtype_.ToCTypeString(), 1, total, gt + "_zero");
+    }
 
     // A feature-map window is packed in L1 by the tile's runtime valid shape: one C1 block
     // after another at validH * validW * C0. TIMG2COL addresses its source with exactly
@@ -901,6 +974,81 @@ static std::string MakeConvStoreCodegenCCE(codegen::CCECodegen& codegen, const i
 }
 
 // ============================================================================
+// Dw store, NCDHW route: the per-tap L0C [Cout, Cin] window written into an NCDHW-annotated dw Tensor
+// by one TSTORE over an [N=1, C=Cin, D=Kd*Kh*Kw, H=Cout, W=1] view of dw. A whole-tap
+// [Cout, Cin1*Kh*Kw*C0] window is a plain store into a rank-2 NZ Tensor instead.
+// The declared shape carries the fractal padding.
+// ============================================================================
+static std::string MakeDwStoreNcdhwCodegenCCE(codegen::CCECodegen& codegen, const ir::CallPtr& op,
+                                              const ir::TensorTypePtr& dstTensorType, const ir::MakeTuplePtr& offsets,
+                                              const std::string& srcTile, const std::string& dstPtr)
+{
+    auto srcTileType = ir::As<ir::TileType>(op->args_[1]->GetType());
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, srcTileType != nullptr && srcTileType->shape_.size() == 2)
+        << "block.store: a dw store source must be the rank-2 [Cout, Cin] Acc tile";
+    auto l0Rows = ir::As<ir::ConstInt>(srcTileType->shape_[0]);
+    auto l0Cols = ir::As<ir::ConstInt>(srcTileType->shape_[1]);
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_SHAPE, l0Rows != nullptr && l0Cols != nullptr)
+        << "block.store: a dw store requires a compile-time constant L0C tile shape";
+
+    const size_t dstRank = dstTensorType->shape_.size();
+    const bool is2d = dstRank == 4; // a 2-D conv dw [Cout, Cin, Kh, Kw]: the same route with Kd = 1
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_SHAPE, dstRank == 4 || dstRank == 5)
+        << "block.store: a dw store destination must be the rank-5 [Cout, Cin, Kd, Kh, Kw] NCDHW Tensor or, for a "
+           "2-D conv, the rank-4 [Cout, Cin, Kh, Kw] NCHW Tensor, got rank "
+        << dstRank;
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_SHAPE,
+                      dstTensorType->tensor_view_->layout == (is2d ? ir::Layout::NCHW : ir::Layout::NCDHW))
+        << "block.store: a dw store destination requires the " << (is2d ? "NCHW" : "NCDHW") << " annotation";
+    for (size_t i = 0; i < dstTensorType->shape_.size(); ++i) {
+        PRO_CODEGEN_CHECK(ExternalError::INVALID_SHAPE, ir::As<ir::ConstInt>(dstTensorType->shape_[i]) != nullptr)
+            << "block.store: a dw store requires compile-time constant output dims (Cout, Cin, [Kd,] Kh, Kw)";
+    }
+    const int64_t cout = ir::As<ir::ConstInt>(dstTensorType->shape_[0])->value_;
+    const int64_t cin = ir::As<ir::ConstInt>(dstTensorType->shape_[1])->value_;
+    const int64_t kd = is2d ? 1 : ir::As<ir::ConstInt>(dstTensorType->shape_[2])->value_;
+    const int64_t kh = ir::As<ir::ConstInt>(dstTensorType->shape_[is2d ? 2 : 3])->value_;
+    const int64_t kw = ir::As<ir::ConstInt>(dstTensorType->shape_[is2d ? 3 : 4])->value_;
+    const std::string ctype = dstTensorType->dtype_.ToCTypeString();
+    constexpr uint32_t kBlockBytes = 32;
+    const uint32_t c0Elems = kBlockBytes / (dstTensorType->dtype_.GetBit() / 8);
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_SHAPE, cin % c0Elems == 0 && cout % 16 == 0)
+        << "block.store: an NCDHW dw store requires the padded declaration (Cout % 16 == 0, Cin % C0 == 0) "
+           "— declare (Cout1*16, Cin1*C0, Kd, Kh, Kw) and slice the logical shape afterwards; got Cout="
+        << cout << ", Cin=" << cin;
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_SHAPE,
+                      l0Rows->value_ <= cout && l0Cols->value_ <= cin && l0Cols->value_ % c0Elems == 0)
+        << "block.store: the dw L0C window [" << l0Rows->value_ << ", " << l0Cols->value_
+        << "] must fit the NCDHW output extents [Cout=" << cout << ", Cin=" << cin
+        << "] in whole C0 column groups (C0=" << c0Elems
+        << "); a whole-tap [Cout, Cin1*Kh*Kw*C0] window goes into a rank-2 NZ Tensor";
+
+    // The dw viewed as [N=1, C=Cin, D=Kd*Kh*Kw, H=Cout, W=1] with its own strides: the n lanes walk
+    // Cin at the Kd*Kh*Kw stride, the m rows walk Cout at the Cin*Kd*Kh*Kw stride.
+    const int64_t tapCount = kd * kh * kw;
+    const int64_t cStride = tapCount;
+    const int64_t hStride = cin * tapCount;
+    const std::string gt = codegen.AllocTempName("__dw_ncdhw_gt_");
+    const std::string coutOff = cce::GetOperandAsCode(codegen, offsets->elements_[0]);
+    const std::string cinOff = cce::GetOperandAsCode(codegen, offsets->elements_[1]);
+    const std::string kdOff = is2d ? "0" : cce::GetOperandAsCode(codegen, offsets->elements_[2]);
+    const std::string khOff = cce::GetOperandAsCode(codegen, offsets->elements_[is2d ? 2 : 3]);
+    const std::string kwOff = cce::GetOperandAsCode(codegen, offsets->elements_[is2d ? 3 : 4]);
+    const std::string tapOff = "(" + kdOff + ") * " + std::to_string(kh * kw) + " + (" + khOff + ") * " +
+                               std::to_string(kw) + " + (" + kwOff + ")";
+    codegen.Emit("using " + gt + "Shape = pto::Shape<1, -1, -1, -1, 1>;");
+    codegen.Emit("using " + gt + "Stride = pto::Stride<-1, -1, -1, -1, 1>;");
+    codegen.Emit("using " + gt + "Type = pto::GlobalTensor<" + ctype + ", " + gt + "Shape, " + gt + "Stride, " +
+                 "pto::Layout::NCDHW>;");
+    codegen.Emit(gt + "Type " + gt + "(" + dstPtr + " + " + coutOff + " * " + std::to_string(hStride) + " + " + cinOff +
+                 " * " + std::to_string(cStride) + " + " + tapOff + ", " + gt + "Shape(1, " + std::to_string(cin) +
+                 ", " + std::to_string(tapCount) + ", " + std::to_string(cout) + ", 1), " + gt + "Stride(0, " +
+                 std::to_string(cStride) + ", 1, " + std::to_string(hStride) + ", 1));");
+    codegen.Emit("TSTORE(" + gt + ", " + srcTile + ");");
+    return "";
+}
+
+// ============================================================================
 // block.store  -  args = [output_tensor, tile, offsets, [scale]]
 // Emits TSTORE with an optional scalar or Scaling Tile scale.
 // The transfer shape is always read from the tile's runtime valid region.
@@ -929,6 +1077,32 @@ static std::string MakeBlockOutStoreCodegenCCE(const ir::CallPtr& op, codegen::C
 
     std::string offset = codegen.ComputeTensorOffset(dstTensorType, offsetsTuple);
     std::string dstPtr = codegen.GetPointer(dstTensorVar);
+
+    const bool isDwStore = op->HasKwarg("tile_dims") &&
+                           op->GetKwarg<std::vector<int>>("tile_dims") == std::vector<int>{0, -1};
+    if (op->HasKwarg("tile_dims")) {
+        const auto tileDims = op->GetKwarg<std::vector<int>>("tile_dims");
+        std::string dimsText;
+        for (int dim : tileDims) {
+            dimsText += (dimsText.empty() ? "" : ", ") + std::to_string(dim);
+        }
+        PRO_CODEGEN_CHECK(
+            ExternalError::INVALID_ARGUMENT,
+            isDwStore ||
+                std::all_of(tileDims.begin(), tileDims.end(),
+                            [&](int dim) { return dim >= 0 && dim < static_cast<int>(dstTensorType->shape_.size()); }))
+            << "block.store: tile_dims must name Tensor axes in [0, rank), or [0, -1] for the dw store of a conv "
+               "Tensor, got tile_dims=["
+            << dimsText << "]";
+    }
+    if (isDwStore) {
+        // The frontend emits tile_dims=[0, -1] for order=[0, -1]: M -> Cout, N -> Cin, the reverse
+        // of the forward contract.
+        PRO_CODEGEN_CHECK(ExternalError::INVALID_OPERATION, backend::cce::IsConvTensorType(dstTensorType))
+            << "block.store: a dw store requires the NCDHW-annotated rank-5 "
+               "[Cout, Cin, Kd, Kh, Kw] destination";
+        return MakeDwStoreNcdhwCodegenCCE(codegen, op, dstTensorType, offsetsTuple, srcTile, dstPtr);
+    }
 
     if (backend::cce::IsConvTensorType(dstTensorType)) {
         return MakeConvStoreCodegenCCE(codegen, op, dstTensorType, offsetsTuple, srcTile, dstPtr);
@@ -1227,6 +1401,47 @@ static std::string MakeBlockOutMoveCodegenCCE(const ir::CallPtr& op, codegen::Co
         PRO_CODEGEN_CHECK(ExternalError::INVALID_OPERATION,
                           !op->HasKwarg("acc_to_vec_mode") && !op->HasKwarg("relu_pre_mode") && !op->HasKwarg("phase"))
             << opName << ": a conv-layout source does not support acc_to_vec_mode/relu_pre_mode/phase";
+        const auto convLayout = static_cast<ir::Layout>(srcTileType->hardwareInfo_->convLayout);
+        const bool foldWindow = op->GetKwarg<bool>("transpose", false) &&
+                                (convLayout == ir::Layout::NDC1HWC0 || convLayout == ir::Layout::NC1HW1HW0C0 ||
+                                 convLayout == ir::Layout::NDC1HW1HW0C0);
+        if (foldWindow) {
+            // One batch (and one D plane) of these layouts has the bytes of an NC1HWC0 window
+            // [1, C1, H, W, C0], the only feature-map layout TEXTRACT accepts for a Left destination.
+            std::vector<int64_t> dims;
+            for (const auto& dimExpr : srcTileType->shape_) {
+                auto dim = ir::As<ir::ConstInt>(dimExpr);
+                PRO_CODEGEN_CHECK(ExternalError::INVALID_SHAPE, dim != nullptr)
+                    << opName << ": a transposed move of a feature-map window requires a static source shape";
+                dims.push_back(dim->value_);
+            }
+            PRO_CODEGEN_CHECK(ExternalError::INVALID_SHAPE, dims[0] == 1 && (dims.size() == 5 || dims[1] == 1))
+                << opName << ": a transposed move of a feature-map window requires one batch and one D plane";
+            // [1, (D=1,) C1, H, W, C0] and [1, (D=1,) C1, HoWo/16, 16, C0]: the last four axes are
+            // C1, the row count, the row width and C0 for the rank-5 and the rank-6 form alike.
+            const int64_t c1 = dims[dims.size() - 4];
+            const int64_t h = dims[dims.size() - 3];
+            const int64_t w = dims[dims.size() - 2];
+            const int64_t c0 = dims[dims.size() - 1];
+            int64_t elements = 1;
+            for (const int64_t dim : dims) {
+                elements *= dim;
+            }
+            const std::string aliasType = codegen.AllocTempName("__move_fold_src_type_");
+            const std::string alias = codegen.AllocTempName("__move_fold_src_");
+            const std::string dstType = TileTypeStringForTemplate(codegen, dst, op->args_[0]);
+            codegen.Emit("using " + aliasType + " = pto::ConvTile<pto::TileType::Mat, " +
+                         srcTileType->dtype_.ToCTypeString() + ", " + std::to_string(elements) +
+                         ", pto::Layout::NC1HWC0, pto::ConvTileShape<1, " + std::to_string(c1) + ", " +
+                         std::to_string(h) + ", " + std::to_string(w) + ", " + std::to_string(c0) +
+                         ">, pto::ConvTileShape<-1, -1, -1, -1, -1>>;");
+            codegen.Emit(aliasType + " " + alias + ";");
+            codegen.Emit("TASSIGN(" + alias + ", (uint64_t)(" + src + ".data()));");
+            codegen.Emit(alias + ".SetTranspose(true);");
+            codegen.Emit("TEXTRACT<" + dstType + ", " + aliasType + ">(" + dst + ", " + alias + ", " + row + ", " +
+                         col + ");");
+            return "";
+        }
         codegen.Emit(src + ".SetTranspose(" + (op->GetKwarg<bool>("transpose", false) ? "true" : "false") + ");");
         EmitMoveInsertInstructionCCE(codegen, op, "TEXTRACT", dst, src, nullptr, "", row, col);
         return "";
@@ -1330,6 +1545,14 @@ static std::string MakeBlockOutImg2ColCodegenCCE(const ir::CallPtr& op, codegen:
     PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, dst_tile_type != nullptr) << "block.img2col: expected TileType dst";
     auto src_tile_type = ir::As<ir::TileType>(op->args_[1]->GetType());
     PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, src_tile_type != nullptr) << "block.img2col: expected TileType src";
+    PRO_CODEGEN_CHECK(ExternalError::NOT_IMPLEMENTED_ERROR, codegen.GetArch() == npu::tile_fwk::NPUArch::DAV_3510)
+        << "block.img2col: only supported on DAV_3510";
+
+    const auto dst_mem = dst_tile_type->memref_.has_value() ? dst_tile_type->memref_.value()->GetMemorySpace() :
+                                                              ir::MemorySpace::DDR;
+    const bool isDwBMatrix = dst_mem == ir::MemorySpace::Right;
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, dst_mem == ir::MemorySpace::Left || isDwBMatrix)
+        << "block.img2col: dst must be allocated in Left (L0A) or Right (L0B) memory";
 
     PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, dst_tile_type->shape_.size() == 2)
         << "block.img2col: dst tile must be rank-2, got " << dst_tile_type->shape_.size();
@@ -1338,7 +1561,7 @@ static std::string MakeBlockOutImg2ColCodegenCCE(const ir::CallPtr& op, codegen:
     PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, dst_rows != nullptr && dst_cols != nullptr)
         << "block.img2col: dst tile shape must be static";
     PRO_CODEGEN_CHECK(ExternalError::INVALID_SHAPE, dst_rows->value_ % 16 == 0)
-        << "block.img2col: dst rows must be a multiple of the 16-row L0A fractal, got " << dst_rows->value_;
+        << "block.img2col: dst rows must be a multiple of the 16-row L0 fractal, got " << dst_rows->value_;
 
     // The src must be a conv-layout TileType (pto::ConvTile) whose layout matches the
     PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
@@ -1369,9 +1592,6 @@ static std::string MakeBlockOutImg2ColCodegenCCE(const ir::CallPtr& op, codegen:
                "got D="
             << src_dims[1];
     }
-    PRO_CODEGEN_CHECK(ExternalError::NOT_IMPLEMENTED_ERROR, codegen.GetArch() == npu::tile_fwk::NPUArch::DAV_3510)
-        << "block.img2col: only supported on DAV_3510";
-
     const int64_t kernel_h = op->GetKwarg<int>("kernel_h");
     const int64_t kernel_w = op->GetKwarg<int>("kernel_w");
     const int64_t stride_h = op->GetKwarg<int>("stride_h");
@@ -1433,8 +1653,9 @@ static std::string MakeBlockOutImg2ColCodegenCCE(const ir::CallPtr& op, codegen:
                  std::to_string(buffer_elements) + ", pto::" + ir::EnumToString(src_layout) + ", pto::ConvTileShape<" +
                  dynamic_shape + ">>;");
     codegen.Emit(src_type_name + " " + src_var + "(" + valid_dims + ");");
-    codegen.Emit("using " + dst_type_name + " = pto::TileLeft<" + ctype + ", " + std::to_string(dst_rows->value_) +
-                 ", " + std::to_string(dst_cols->value_) + ", -1, -1>;");
+    const std::string dstTileKind = isDwBMatrix ? "pto::TileRight" : "pto::TileLeft";
+    codegen.Emit("using " + dst_type_name + " = " + dstTileKind + "<" + ctype + ", " +
+                 std::to_string(dst_rows->value_) + ", " + std::to_string(dst_cols->value_) + ", -1, -1>;");
     codegen.Emit(dst_type_name + " " + dst_var + "(" + ValidRows(dst) + ", " + ValidCols(dst) + ");");
 
     // pto padList order is {left, right, top, bottom} (fmatrix register packing).
@@ -1459,11 +1680,52 @@ static std::string MakeBlockOutImg2ColCodegenCCE(const ir::CallPtr& op, codegen:
     codegen.Emit(src_var + ".SetRepeatMode(0);");
     codegen.Emit(src_var + ".SetRepeatTime(1);");
     codegen.Emit(src_var + ".SetRepeatStride(0);");
-    codegen.Emit(src_var + ".SetDstStride((" + ValidRows(dst) + " + 15) / 16);");
+    if (isDwBMatrix) {
+        // CB (ZN [K, N]): the outer block iteration advances along the position blocks, N*16 elements
+        // apart, so the repeat dstStride is ceil(N / 16) in fractal units.
+        codegen.Emit(src_var + ".SetDstStride((" + ValidCols(dst) + " + 15) / 16);");
+    } else {
+        codegen.Emit(src_var + ".SetDstStride((" + ValidRows(dst) + " + 15) / 16);");
+    }
     codegen.Emit(src_var + ".SetDstMposition(0);");
 
     codegen.Emit("TASSIGN(" + src_var + ", (uint64_t)(" + src + ".data()));");
     codegen.Emit("TASSIGN(" + dst_var + ", (uint64_t)(" + dst + ".data()));");
+
+    if (isDwBMatrix) {
+        // Dw B-matrix path: the same expansion landed in L0B (ZN). pto-isa has no TIMG2COL B entry, so
+        // emit the B-side registers (FMATRIX_B_AUTO) and the raw img2colv2_cbuf_to_cb builtin.
+        codegen.Emit("pto::SetFmatrix<pto::SetFmatrixMode::FMATRIX_B_AUTO>(" + src_var + ".GetFmapH(), " + src_var +
+                     ".GetFmapW(), " + src_var + ".GetPadListArray());");
+        codegen.Emit("pto::SetRepeat<pto::SetFmatrixMode::FMATRIX_B_AUTO>(" + src_var + ".GetRepeatStride(), " +
+                     src_var + ".GetRepeatTime(), " + src_var + ".GetRepeatMode(), " + src_var + ".GetDstStride(), " +
+                     src_var + ".GetDstMposition());");
+        codegen.Emit("pto::SetPadding<pto::SetFmatrixMode::FMATRIX_B_AUTO>(" + src_var + ".GetPadValue());");
+        codegen.Emit("{");
+        codegen.Emit("    __cb__ " + ctype + "* __img2col_b_dst = " + dst_var + ".data();");
+        codegen.Emit("    __cbuf__ " + ctype + "* __img2col_b_src = " + src_var + ".data();");
+        codegen.Emit("    const uint32_t __img2col_b_c0 = 32 / sizeof(" + ctype + ");");
+        // stepK = the valid columns of this call, aligned to C0 (the TIMG2COL_IMPL convention);
+        // pos_k may select an N sub-window of the source window's expansion.
+        codegen.Emit("    uint32_t __img2col_b_valid_n = static_cast<uint32_t>(" + ValidCols(dst_var) + ");");
+        codegen.Emit("    uint16_t __img2col_b_step_k = "
+                     "(uint16_t)((__img2col_b_valid_n + __img2col_b_c0 - 1) / __img2col_b_c0 * __img2col_b_c0);");
+        codegen.Emit("    uint16_t __img2col_b_step_m = (uint16_t)(" + ValidRows(dst_var) + ");");
+        codegen.Emit("    img2colv2_cbuf_to_cb(");
+        codegen.Emit("        __img2col_b_dst, __img2col_b_src, __img2col_b_step_k, __img2col_b_step_m,");
+        codegen.Emit("        (uint16_t)(" + pos_k + "), (uint16_t)(" + pos_m + "),");
+        codegen.Emit("        (uint8_t)" + std::to_string(stride_w) + ", (uint8_t)" + std::to_string(stride_h) + ",");
+        codegen.Emit("        (uint16_t)" + std::to_string(kernel_w & 0xFF) + ", (uint16_t)" +
+                     std::to_string(kernel_h & 0xFF) + ",");
+        codegen.Emit("        (uint8_t)" + std::to_string(dilation_w) + ", (uint8_t)" + std::to_string(dilation_h) +
+                     ",");
+        codegen.Emit("        " + std::string(kernel_w > 255 ? "true" : "false") + ", " +
+                     std::string(kernel_h > 255 ? "true" : "false") + ", false, true, " + std::to_string(channel_size) +
+                     ");");
+        codegen.Emit("}");
+        return "";
+    }
+
     codegen.Emit("pto::TIMG2COL<" + dst_type_name + ", " + src_type_name + ", pto::SetFmatrixMode::FMATRIX_A_AUTO>(" +
                  dst_var + ", " + src_var + ", " + pos_m + ", " + pos_k + ");");
     return "";

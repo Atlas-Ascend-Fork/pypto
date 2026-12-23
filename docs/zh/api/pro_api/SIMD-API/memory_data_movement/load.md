@@ -18,6 +18,8 @@
 
 dst_tile为**卷积Tile（ConvTile）**时走卷积搬运路径：src_tensor须为注解了NCHW（rank-4 ``[N, C, H, W]``）或NCDHW（rank-5 ``[N, C, D, H, W]``）的框架原生GM Tensor，搬运与格式转换由DMA在MTE2路径一次完成，详见[约束说明](#约束说明)中的卷积搬运约束。
 
+卷积搬运路径中，dst_tile的layout为NC1HW1HW0C0或NDC1HW1HW0C0时，特征图窗口按矩阵乘所需的分形格式一次搬入：窗口内的输出位置每16个为一组，组内各通道连续排列，窗口内的全部通道由一次搬运完成。搬入后的Tile可作为[pypto_pro.language.move](move.md)的源，折叠为卷积反向dw的A矩阵，无需在主机侧对通道数和位置数做补齐。
+
 如果需要按Tile块编号指定搬运位置，使用[pypto_pro.language.load_tile](load_tile.md)。
 
 ## 函数原型
@@ -57,7 +59,7 @@ pypto_pro.language.load(
   | GM → L1 Buffer | ND → ND。 | 源与目的数据类型必须相同，支持DT_INT8、DT_UINT8、DT_FP16、DT_BF16、DT_INT16、DT_UINT16、DT_FP32、DT_INT32、DT_UINT32、DT_INT64、DT_UINT64。 |
   | GM → L1 Buffer | DN → DN。目的Tile的最后一维大于1时，须指定降序order（如order=[1, 0]）。最后一维为1时，若目的Tile行维映射到的源Tensor轴的stride为1，可省略order。 | 源与目的数据类型必须相同，支持DT_INT8、DT_UINT8、DT_FP16、DT_BF16、DT_INT16、DT_UINT16、DT_FP32、DT_INT32、DT_UINT32、DT_INT64、DT_UINT64。 |
   | GM → L1 Buffer | ND/DN → ZZ/NN，仅用于pypto_pro.language.matmul_mx或pypto_pro.language.matmul_mx_acc的量化系数搬运。 | 源与目的数据类型必须为DT_FP8E8M0。 |
-  | GM → L1 Buffer（ConvTile） | NCHW → NC1HWC0 / FRACTAL_Z；NCDHW → NDC1HWC0 / FRACTAL_Z_3D。 | 源与目的数据类型必须相同，支持DT_INT8、DT_UINT8、DT_INT16、DT_UINT16、DT_INT32、DT_UINT32、DT_FP8E4M3FN、DT_FP8E5M2、DT_FP16、DT_BF16、DT_FP32。 |
+  | GM → L1 Buffer（ConvTile） | NCHW → NC1HWC0 / NC1HW1HW0C0 / FRACTAL_Z；NCDHW → NDC1HWC0 / NDC1HW1HW0C0 / FRACTAL_Z_3D。 | 源与目的数据类型必须相同，支持DT_INT8、DT_UINT8、DT_INT16、DT_UINT16、DT_INT32、DT_UINT32、DT_FP8E4M3FN、DT_FP8E5M2、DT_FP16、DT_BF16、DT_FP32；目的Tile布局为NC1HW1HW0C0、NDC1HW1HW0C0时，仅支持DT_FP16、DT_BF16。 |
 
 - NZ搬运约束：
 
@@ -66,10 +68,16 @@ pypto_pro.language.load(
 
 - 卷积搬运约束（dst_tile为ConvTile时）：
 
-  - dst_tile的layout决定搬运解释：NC1HWC0、FRACTAL_Z加载NCHW源（rank-4 ``[N, C, H, W]``）；NDC1HWC0、FRACTAL_Z_3D加载NCDHW源（rank-5 ``[N, C, D, H, W]``）。格式转换（NCHW→NC1HWC0、NCHW→FRACTAL_Z、NCDHW→NDC1HWC0、NCDHW→FRACTAL_Z_3D）由MTE2的DMA在搬运中完成。
+  - dst_tile的layout决定搬运解释：NC1HWC0、NC1HW1HW0C0、FRACTAL_Z加载NCHW源（rank-4 `[N, C, H, W]`）；NDC1HWC0、NDC1HW1HW0C0、FRACTAL_Z_3D加载NCDHW源（rank-5 `[N, C, D, H, W]`）。格式转换由MTE2的DMA在搬运中完成。
   - 不支持order参数；l2_cache_mode可正常使用。
   - ConvTile的有效形状已适配pypto_pro.language.set_validshape，可设置有效搬运范围；源与目的数据类型必须一致。
-  - ConvTile搬运对应pto-isa指令：TLoadNCHW、TLoadNCHW2FractalZ、TLoadNCDHW2NDC1HWC0、TLoadNCDHW2FractalZ3D。
+  - 读取范围不超出源Tensor：窗口到达源Tensor边界时，实际读取的范围被限制在源Tensor以内，不会读取越界数据。NC1HWC0、NDC1HWC0按通道、D、H、W各维分别限制；NC1HW1HW0C0按通道和输出行限制，NDC1HW1HW0C0按通道、D和输出行限制。未被本次搬运写入的位置保留dst_tile中原有的内容；dst_tile的layout为NC1HW1HW0C0或NDC1HW1HW0C0时除外，框架会在搬运前自动清零，见下文。其他layout不会清零。以这些layout加载的Tile如果只使用窗口中落在源Tensor内的部分，可用pypto_pro.language.set_validshape把有效形状设为这部分，后续的pypto_pro.language.img2col通过padding参数把有效形状之外的位置按0处理。
+  - NC1HW1HW0C0、NDC1HW1HW0C0约束：
+    - dst_tile按整行存放，形状分别为`[N, C1, HoWo/16, 16, C0]`和`[N, D, C1, HoWo/16, 16, C0]`（Ho、Wo为输出的高和宽，HoWo为输出位置总数），其中`HoWo/16`为窗口可容纳的输出位置组数，每组16个位置，Tile可容纳的位置总数为`HoWo/16 × 16`。
+    - 源Tensor的宽度W须为编译期常量。Tile可容纳的位置总数不小于W时，每次搬运读取连续的整行，行数为该总数除以W向下取整，且不超过源Tensor中剩余的行数；该总数小于W时，每次只读取一行中的部分位置，起始位置由offsets指定，个数不超过该总数。
+    - 搬入的数据作为pypto_pro.language.move的源时，数据类型须为DT_FP16或DT_BF16。
+    - 框架在每次搬运前自动将dst_tile的全部元素清零，窗口之外未被写入的位置因此为0，源Tensor无需做边界补零。
+  - ConvTile搬运对应pto-isa指令：TLoadNCHW、TLoadNCHW2FractalZ、TLoadNCHW2NC1HW1HW0C0、TLoadNCDHW2NDC1HWC0、TLoadNCDHW2NDC1HW1HW0C0、TLoadNCDHW2FractalZ3D。
 
 - MX矩阵乘量化系数搬运约束：
 
@@ -218,6 +226,43 @@ def load_left_transpose_kernel(a_transposed: pl.Tensor[[128, 64], pl.DT_FP16]):
 
     with pl.section_cube():
         pl.load(a_l1.current(), a_transposed, [0, 0], order=[1, 0])
+```
+
+### 卷积特征图窗口按分形格式搬入
+
+将NCHW Tensor中16个通道、64个输出位置的窗口按NC1HW1HW0C0一次搬入L1 Buffer，再折叠为卷积反向dw的A矩阵。dedy未做边界补零，窗口不足一个Tile时，未写入的位置为0。
+
+```python
+import pypto_pro.language as pl
+
+
+@pl.jit(auto_mutex=True)
+def load_fractal_kernel(
+    dedy: pl.Tensor[[1, 16, 4, 16], pl.DT_FP16, pl.NCHW],
+):
+    # NC1HW1HW0C0：[N, C1, HoWo/16, 16, C0]，64个输出位置占4组
+    dy_type = pl.TileType(
+        shape=[1, 1, 4, 16, 16],
+        dtype=pl.DT_FP16,
+        target_memory=pl.MemorySpace.Mat,
+        layout=pl.NC1HW1HW0C0,
+    )
+    # dw的A矩阵[Cout, HoWo]
+    a_type = pl.TileType(
+        shape=[16, 64],
+        dtype=pl.DT_FP16,
+        target_memory=pl.MemorySpace.Left,
+        layout=pl.NZ,
+    )
+    dy_l1 = pl.make_tile_group(type=dy_type, addrs=0x00000, mutex_ids=[0])
+    a_l0 = pl.make_tile_group(type=a_type, addrs=0x00000, mutex_ids=[1])
+
+    with pl.section_cube():
+        dy = dy_l1.current()
+        a = a_l0.current()
+        # 全部16个通道由一次搬运写入，框架在搬运前自动清零Tile
+        pl.load(dy, dedy, [0, 0, 0, 0])
+        pl.move(a, dy, [0, 0], transpose=True)
 ```
 
 ### 搬运尾块

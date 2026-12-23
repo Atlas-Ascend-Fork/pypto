@@ -1002,6 +1002,12 @@ class Layout(enum.IntEnum):
     FRACTAL_Z_3D = ...
     """FRACTAL_Z_3D layout (ConvTile only)."""
 
+    NC1HW1HW0C0 = ...
+    """NC1HW1HW0C0 layout (ConvTile only)."""
+
+    NDC1HW1HW0C0 = ...
+    """NDC1HW1HW0C0 layout (ConvTile only)."""
+
 
 class PipeType(enum.IntEnum):
     """Pipeline type enumeration for hardware execution units."""

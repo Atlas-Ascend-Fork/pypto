@@ -742,6 +742,8 @@ IRTextParserOptionalHardwareInfoPtr IRTextParser::ParseTileTypeHardwareInfo()
             switch (static_cast<Layout>(convLayout)) {
                 case Layout::NC1HWC0:
                 case Layout::NDC1HWC0:
+                case Layout::NC1HW1HW0C0:
+                case Layout::NDC1HW1HW0C0:
                 case Layout::FRACTAL_Z:
                 case Layout::FRACTAL_Z_3D:
                     break;

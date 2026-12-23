@@ -807,6 +807,8 @@ static inline const npu::tile_fwk::BiMap<Layout>& GetLayoutDict()
         {Layout::ZZ, "ZZ"},
         {Layout::NC1HWC0, "NC1HWC0"},
         {Layout::NDC1HWC0, "NDC1HWC0"},
+        {Layout::NC1HW1HW0C0, "NC1HW1HW0C0"},
+        {Layout::NDC1HW1HW0C0, "NDC1HW1HW0C0"},
         {Layout::FRACTAL_Z, "FRACTAL_Z"},
         {Layout::FRACTAL_Z_3D, "FRACTAL_Z_3D"},
         {Layout::NCHW, "NCHW"},

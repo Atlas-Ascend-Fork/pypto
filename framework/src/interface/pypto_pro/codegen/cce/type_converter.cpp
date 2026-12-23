@@ -211,6 +211,8 @@ bool IsConvLayout(const int layout)
     switch (static_cast<ir::Layout>(layout)) {
         case ir::Layout::NC1HWC0:
         case ir::Layout::NDC1HWC0:
+        case ir::Layout::NC1HW1HW0C0:
+        case ir::Layout::NDC1HW1HW0C0:
         case ir::Layout::FRACTAL_Z:
         case ir::Layout::FRACTAL_Z_3D:
             return true;

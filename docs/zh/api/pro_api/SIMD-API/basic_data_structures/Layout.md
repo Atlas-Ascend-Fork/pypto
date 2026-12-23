@@ -18,7 +18,7 @@
 
 - **GM Tensor**支持ND、NZ，默认ND。
 - **Tile**支持ND、DN、NZ、ZN、NN、ZZ，默认值由内存空间决定。
-- **卷积Tile（ConvTile）**支持NC1HWC0、NDC1HWC0、FRACTAL_Z、FRACTAL_Z_3D，须在多维Tile上使用且仅可放在L1；详见[pypto_pro.language.TileType](TileType.md)。
+- **卷积Tile（ConvTile）**支持NC1HWC0、NDC1HWC0、NC1HW1HW0C0、NDC1HW1HW0C0、FRACTAL_Z、FRACTAL_Z_3D，须在多维Tile上使用且仅可放在L1；详见[pypto_pro.language.TileType](TileType.md)。
 - **卷积GM Tensor**支持NCHW、NCDHW：框架原生卷积数据在Kernel参数上的布局标记，[pypto_pro.language.load](../memory_data_movement/load.md)按该标记选择卷积搬运路径，[pypto_pro.language.store](../memory_data_movement/store.md)按该标记走Fixpipe卷积写出路径。
 
 ## 原型定义
@@ -37,7 +37,9 @@ PYPTO_DECLARE_ENUM(
     FRACTAL_Z,
     FRACTAL_Z_3D,
     NCHW,
-    NCDHW
+    NCDHW,
+    NC1HW1HW0C0,
+    NDC1HW1HW0C0
 )
 ```
 
@@ -53,6 +55,8 @@ PYPTO_DECLARE_ENUM(
 | NN | NN分形排列。仅支持用于Tile，用于MX矩阵乘中右量化系数矩阵在L1 Buffer和L0B_MX Buffer中的布局。 |
 | NC1HWC0 | 卷积fmap布局，逻辑形状[N, C1, H, W, C0]（5维）。**仅支持用于卷积Tile（ConvTile）**，须在L1（MemorySpace.Mat），C0 = 32B / sizeof(dtype)。 |
 | NDC1HWC0 | 3D卷积fmap布局，逻辑形状[N, D, C1, H, W, C0]（6维）。**仅支持用于卷积Tile**，须在L1，C0同上。 |
+| NC1HW1HW0C0 | 卷积fmap分形布局，逻辑形状[N, C1, HoWo/16, 16, C0]（5维，HoWo为输出位置总数），输出位置按16个一组整行存放。**仅支持用于卷积Tile**，须在L1（MemorySpace.Mat），倒数第二维固定为16，C0 = 32B / sizeof(dtype)。由[pypto_pro.language.load](../memory_data_movement/load.md)从NCHW源一次搬入全部通道，供[pypto_pro.language.move](../memory_data_movement/move.md)折叠为卷积反向dw的A矩阵。 |
+| NDC1HW1HW0C0 | 3D卷积fmap分形布局，逻辑形状[N, D, C1, HoWo/16, 16, C0]（6维）。**仅支持用于卷积Tile**，须在L1，约束同NC1HW1HW0C0；由load从NCDHW源搬入。 |
 | FRACTAL_Z | 卷积weight布局，逻辑形状[C1HW, N/16, 16, C0]（4维）或[C1, H, W, N, C0]（5维）。**仅支持用于卷积Tile**，须在L1；4维时倒数第二维固定为16。 |
 | FRACTAL_Z_3D | 3D卷积weight布局，逻辑形状[C1DHW, N/16, 16, C0]（4维）。**仅支持用于卷积Tile**，须在L1；倒数第二维固定为16。 |
 | NCHW | 2D卷积GM Tensor布局，逻辑形状[N, C, H, W]（4维），行主序连续。在Kernel参数上标记框架原生卷积输入/权重数据：[pypto_pro.language.load](../memory_data_movement/load.md)将其搬入NC1HWC0或FRACTAL_Z的ConvTile，[pypto_pro.language.store](../memory_data_movement/store.md)将Acc矩阵按该布局写出。不能作为TileType的layout。 |
@@ -62,7 +66,7 @@ PYPTO_DECLARE_ENUM(
 
 - GM Tensor仅支持ND（行主序，默认）和NZ（分形布局）。
 
-- NC1HWC0、NDC1HWC0、FRACTAL_Z、FRACTAL_Z_3D为**卷积布局**，只在卷积Tile（ConvTile）上有效：Tile须为多维（rank > 2）、target_memory须为MemorySpace.Mat（L1）。多维Tile若使用非卷积布局会报错；普通Tiles不支持多维形态。
+- NC1HWC0、NDC1HWC0、NC1HW1HW0C0、NDC1HW1HW0C0、FRACTAL_Z、FRACTAL_Z_3D为**卷积布局**，只在卷积Tile（ConvTile）上有效：Tile须为多维（rank > 2）、target_memory须为MemorySpace.Mat（L1）。多维Tile若使用非卷积布局会报错；普通Tiles不支持多维形态。
 
 - NCHW、NCDHW为**卷积GM Tensor布局**，只在Kernel参数注解（``pl.Tensor[[shape], dtype, pl.NCHW]``）上有效：NCHW要求rank-4、NCDHW要求rank-5，数据必须已按该布局物理排布（标记不重排数据）。在TileType的layout上使用NCHW/NCDHW会报错；load/store按参数注解选择卷积路径，详见对应接口文档。
 

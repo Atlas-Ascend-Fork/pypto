@@ -14,12 +14,16 @@
 The source is a single conv-layout window (NC1HWC0 [1, C1, H, W, C0] for 2-D,
 NDC1HWC0 [1, 1, C1, H, W, C0] for 3-D — the D loop is caller-side). The channel
 depth is derived from the src tile (C1 * C0), not configured in Img2ColConfig.
+
+The ``test_dw_img2col_*`` tests cover the dw variant: the same expansion written to
+a Right (L0B) tile with the ZN fractal, the B matrix of dw.
 """
 
-from pypto_pro._errors import InvalidArgument, InvalidFormat, InvalidShape, InvalidType, InvalidVal
+from pypto_pro._errors import InvalidArgument, InvalidFormat, InvalidShape, InvalidType, InvalidVal, NotSupported
 from pypto_pro.ir.op.memory_ops import _ir_img2col
 import pypto_pro.language as pl
 import pytest
+from test_common import capture_codegen_targets
 
 from pypto.pypto_impl import NpuArch, ir
 from pypto.pypto_impl.codegen import CCECodegen
@@ -55,6 +59,55 @@ def _cfg_2d(kernel_size=3):
 def _cfg_3d(kernel_size=3):
     return pl.Img2ColConfig(kernel=[kernel_size, kernel_size], stride=[1, 1], dilation=[1, 1],
                             padding=[1, 1, 1, 1])
+
+def _x_type():
+    # The x valid window: NC1HWC0 [1, C1, Hin, Win, C0], cin=16 -> C1=1
+    return pl.TileType(shape=[1, 1, 4, 15, C0], dtype=pl.DT_FP16,
+                       target_memory=pl.MemorySpace.Mat, layout=pl.NC1HWC0)
+
+
+def _b_l0_type():
+    # The dw B-matrix: Right (L0B) [HoWo, CinHkWk] with the ZN fractal
+    return pl.TileType(shape=[80, 64], dtype=pl.DT_FP16,
+                       target_memory=pl.MemorySpace.Right, layout=pl.ZN)
+
+
+def _a_l0_type():
+    # The forward A-matrix: Left (L0A) [HoWo, CinHkWk] with the NZ fractal
+    return pl.TileType(shape=[80, 64], dtype=pl.DT_FP16,
+                       target_memory=pl.MemorySpace.Left, layout=pl.NZ)
+
+
+def _cfg():
+    # Demo geometry: Kh=Kw=2, stride=1, dilation=1, padding=1 -> Ho=5, Wo=16,
+    # K = Cin1*Kh*Kw*C0 = 64
+    return pl.Img2ColConfig(kernel=[2, 2], stride=[1, 1], dilation=[1, 1],
+                            padding=[1, 1, 1, 1])
+
+
+def _dw_img2col_kernel():
+    @pl.jit()
+    def kernel(x: pl.Tensor[[1, 16, 4, 15], pl.DT_FP16]):
+        with pl.section_cube():
+            window = pl.make_tile(_x_type(), addr=0x0)
+            dst = pl.make_tile(_b_l0_type(), addr=0x0)
+            pl.load(window, x, [0, 0, 0, 0])
+            pl.img2col(dst, window, config=_cfg(), pos_m=0, pos_k=0)
+
+    return kernel
+
+
+def _forward_img2col_kernel():
+    @pl.jit()
+    def kernel(x: pl.Tensor[[1, 16, 4, 15], pl.DT_FP16]):
+        with pl.section_cube():
+            window = pl.make_tile(_x_type(), addr=0x0)
+            dst = pl.make_tile(_a_l0_type(), addr=0x0)
+            pl.load(window, x, [0, 0, 0, 0])
+            pl.img2col(dst, window, config=_cfg(), pos_m=0, pos_k=0)
+
+    return kernel
+
 
 
 # ---------------------------------------------------------------------------
@@ -382,3 +435,111 @@ def test_img2col_config_rejects_wrong_length():
     with pytest.raises(InvalidArgument, match="exactly 2 elements"):
         pl.Img2ColConfig(kernel=[3], stride=[1, 1], dilation=[1, 1],
                          padding=[1, 1, 1, 1])
+
+
+
+# ---------------------------------------------------------------------------
+# dw img2col parses; the forward Left path is unchanged
+# ---------------------------------------------------------------------------
+
+
+def test_dw_img2col_right_dst_parses():
+    text = str(_parse(_dw_img2col_kernel()))
+    assert "block.img2col" in text
+    assert "kernel_h=2" in text and "kernel_w=2" in text
+    assert "channel_size=16" in text
+
+
+def test_forward_img2col_left_dst_still_parses():
+    # Forward contract regression: Left (L0A) + NZ keeps working
+    text = str(_parse(_forward_img2col_kernel()))
+    assert "block.img2col" in text
+
+
+# ---------------------------------------------------------------------------
+# destination contract
+# ---------------------------------------------------------------------------
+
+
+def test_dw_img2col_rejects_right_with_nz_layout():
+    # Right tiles can only carry the ZN fractal; TileType construction rejects
+    # the NZ spelling outright (parse-time rejection inside the kernel body).
+    @pl.jit()
+    def kernel(x: pl.Tensor[[1, 16, 4, 15], pl.DT_FP16]):
+        with pl.section_cube():
+            window = pl.make_tile(_x_type(), addr=0x0)
+            dst = pl.make_tile(
+                pl.TileType(shape=[80, 64], dtype=pl.DT_FP16, target_memory=pl.MemorySpace.Right, layout=pl.NZ),
+                addr=0x0)
+            pl.load(window, x, [0, 0, 0, 0])
+            pl.img2col(dst, window, config=_cfg(), pos_m=0, pos_k=0)
+
+    with pytest.raises(Exception, match="Right tiles require layout"):
+        _parse(kernel)
+
+
+def test_dw_img2col_rejects_left_with_zn_layout():
+    @pl.jit()
+    def kernel(x: pl.Tensor[[1, 16, 4, 15], pl.DT_FP16]):
+        with pl.section_cube():
+            window = pl.make_tile(_x_type(), addr=0x0)
+            dst = pl.make_tile(
+                pl.TileType(shape=[80, 64], dtype=pl.DT_FP16, target_memory=pl.MemorySpace.Left, layout=pl.ZN),
+                addr=0x0)
+            pl.load(window, x, [0, 0, 0, 0])
+            pl.img2col(dst, window, config=_cfg(), pos_m=0, pos_k=0)
+
+    with pytest.raises(Exception, match="Left tiles require layout"):
+        _parse(kernel)
+
+
+def test_dw_img2col_rejects_vec_dst():
+    @pl.jit()
+    def kernel(x: pl.Tensor[[1, 16, 4, 15], pl.DT_FP16]):
+        with pl.section_cube():
+            window = pl.make_tile(_x_type(), addr=0x0)
+            dst = pl.make_tile(
+                pl.TileType(shape=[80, 64], dtype=pl.DT_FP16, target_memory=pl.MemorySpace.Vec),
+                addr=0x0)
+            pl.load(window, x, [0, 0, 0, 0])
+            pl.img2col(dst, window, config=_cfg(), pos_m=0, pos_k=0)
+
+    with pytest.raises(NotSupported, match="Left \\(L0A\\) or Right \\(L0B\\)"):
+        _parse(kernel)
+
+
+# ---------------------------------------------------------------------------
+# codegen: the dw path emits the B-side register trio + img2colv2_cbuf_to_cb
+# ---------------------------------------------------------------------------
+
+
+def _dw_source():
+    from pypto_pro.runtime.jit import _assemble_cv_source
+    from pypto_pro.runtime.platform import NpuArch
+
+    kernel = _dw_img2col_kernel()
+    cube, vector = capture_codegen_targets(kernel.to_kernel_def(), NpuArch.DAV_3510, "")
+    return _assemble_cv_source(cube, vector).content
+
+
+def _forward_source():
+    from pypto_pro.runtime.jit import _assemble_cv_source
+    from pypto_pro.runtime.platform import NpuArch
+
+    kernel = _forward_img2col_kernel()
+    cube, vector = capture_codegen_targets(kernel.to_kernel_def(), NpuArch.DAV_3510, "")
+    return _assemble_cv_source(cube, vector).content
+
+
+def test_dw_img2col_lowers_to_cbuf_to_cb():
+    src = _dw_source()
+    assert "img2colv2_cbuf_to_cb(" in src
+    assert "FMATRIX_B_AUTO" in src
+    assert "pto::TileRight" in src
+
+
+def test_forward_img2col_still_lowered_to_timg2col():
+    src = _forward_source()
+    assert "TIMG2COL<" in src
+    assert "FMATRIX_A_AUTO" in src
+    assert "pto::TileLeft" in src

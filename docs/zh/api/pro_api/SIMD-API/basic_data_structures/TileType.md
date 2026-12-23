@@ -126,12 +126,14 @@ layout不指定时，按内存空间自动取默认值：
 
 ### 卷积Tile（ConvTile）
 
-当shape为多维（rank > 2）且layout取卷积布局（NC1HWC0、NDC1HWC0、FRACTAL_Z、FRACTAL_Z_3D）时，该Tile是**卷积数据Tile（ConvTile）**：多维、仅可放在L1（target_memory=MemorySpace.Mat），形状由layout决定。
+当shape为多维（rank > 2）且layout取卷积布局（NC1HWC0、NDC1HWC0、NC1HW1HW0C0、NDC1HW1HW0C0、FRACTAL_Z、FRACTAL_Z_3D）时，该Tile是**卷积数据Tile（ConvTile）**：多维、仅可放在L1（target_memory=MemorySpace.Mat），形状由layout决定。
 
 | layout | shape（维度语义） | 约束 |
 |---|---|---|
 | NC1HWC0 | [N, C1, H, W, C0]（5维，fmap） | 末维C0 = 32B / sizeof(dtype) |
 | NDC1HWC0 | [N, D, C1, H, W, C0]（6维，3D fmap） | 末维C0 = 32B / sizeof(dtype) |
+| NC1HW1HW0C0 | [N, C1, HoWo/16, 16, C0]（5维，fmap分形，整行存放；HoWo为输出位置总数） | 倒数第二维固定为16；末维C0 = 32B / sizeof(dtype) |
+| NDC1HW1HW0C0 | [N, D, C1, HoWo/16, 16, C0]（6维，3D fmap分形，整行存放） | 倒数第二维固定为16；末维C0 = 32B / sizeof(dtype) |
 | FRACTAL_Z | [C1HW, N/16, 16, C0]（4维）或[C1, H, W, N, C0]（5维，weight） | 末维C0同上；4维时倒数第二维固定为16，倒数第三维为已打包的N/16商（须按向上取整填写）；5维时倒数第二维N必须为16的倍数 |
 | FRACTAL_Z_3D | [C1DHW, N/16, 16, C0]（4维，3D weight） | 倒数第二维固定为16；末维C0同上 |
 

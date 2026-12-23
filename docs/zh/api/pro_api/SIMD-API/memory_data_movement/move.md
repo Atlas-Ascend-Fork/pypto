@@ -20,6 +20,8 @@ dst_tile与src_tile还支持传入**等长的tuple/list**（多块成对搬运�
 
 src_tile为**卷积权重Tile**（FRACTAL_Z/FRACTAL_Z_3D，L1 Buffer）时走权重提取路径：4维打包权重折叠为L0B的2维Right矩阵，由格式转换指令TEXTRACT完成（非普通TMOV），必须显式配置offset，详见[约束说明](#约束说明)中的卷积权重提取约束。
 
+src_tile为**de/dy输出梯度窗口Tile**（NC1HWC0/NDC1HWC0，或分形排布NC1HW1HW0C0/NDC1HW1HW0C0，L1 Buffer）且配置`transpose=True`时走**转置折叠路径**（卷积反向dw的A矩阵通路）：窗口折叠为L0A的2维Left矩阵`[Cout, HoWo]`，每个（16个位置、16个通道）的小分形在搬运中转置，由TEXTRACT完成。详见[约束说明](#约束说明)中的de/dy窗口转置折叠约束。
+
 ## 函数原型
 
 ```python
@@ -48,7 +50,7 @@ pypto_pro.language.move(
 | relu_pre_mode | 输入 | 可选，L0C Buffer→UB或L1 Buffer搬运时是否开启随路ReLU操作，[pypto_pro.language.ReluPreMode](../basic_data_structures/ReluPreMode.md)类型。 |
 | scale | 输入 | 可选，是否启用量化功能及设置量化模式下的量化参数，数据在搬出L0C Buffer时由Fixpipe乘以该比例并转换到目的数据类型。不支持与双目标搬运（AccToVecMode.DualModeSplitM / AccToVecMode.DualModeSplitN）同时使用。不同的传入形式会影响量化粒度，支持如下类型：<br>- **整型或浮点型常量**：先按数值转换为浮点值，再编码为FP32位模式（如scale = 2与scale = 2.0的编码结果相同），适用于整块Tile使用同一比例。<br>- **运行时标量表达式**：量化比例在运行时确定，需按数据类型传值。<br>&nbsp;&nbsp;- DT_FP32：直接传原始比例值（如0.5）。<br>&nbsp;&nbsp;- DT_INT32、DT_INT64：传预编码的float32位模式转成的整数（如0.5对应的位模式整数0x3F000000）。<br>- **Tile类型**：每列使用独立比例，需满足以下要求：<br>&nbsp;&nbsp;- 目标存储区域必须为Fixpipe Buffer。<br>&nbsp;&nbsp;- shape为[1, N]（列量化），N必须是16的倍数且N ≤ 512。<br>&nbsp;&nbsp;- dtype为DT_INT64。<br>&nbsp;&nbsp;- 目的操作数的Tile数据类型为DT_INT8时，Fixpipe Buffer中的Tile每个DT_INT64元素的bit46需置1，用于选择有符号量化；未置位时L0C Buffer中的负值会被按无符号解读。<br>&nbsp;&nbsp;- 用户需要先把比例数据从GM搬到L1 Buffer，再搬到Fixpipe Buffer，并完成MTE1→FIX同步。|
 | phase | 输入 | 可选，L0C Buffer搬运时是否启用unit_flag同步，详见[Cube计算进阶](../../../../guide/programming_guide/pro/development/advanced_programming/cube_computation_advanced_usage.md)。 |
-| transpose | 输入 | 可选，布尔类型，默认值为`False`。L1 Buffer到L0 Buffer搬运过程中是否进行小分形转置，仅支持src_tile为卷积Tile（NDC1HWC0/NC1HWC0/FRACTAL_Z/FRACTAL_Z_3D）的情况。 |
+| transpose | 输入 | 可选，布尔类型，默认值为`False`。L1 Buffer到L0 Buffer搬运过程中是否进行小分形转置，仅支持src_tile为卷积Tile（NDC1HWC0/NC1HWC0/NC1HW1HW0C0/NDC1HW1HW0C0/FRACTAL_Z/FRACTAL_Z_3D）的情况。src_tile为de/dy输出梯度窗口时必须配置为`True`。 |
 
 ## 约束说明
 
@@ -59,6 +61,13 @@ pypto_pro.language.move(
   - 配置``transpose=True``时，TEXTRACT在搬运过程中进行小分形转置。
   - NC1HWC0/NDC1HWC0的fmap窗口不走move：fmap展开使用[pypto_pro.language.img2col](img2col.md)。
 
+- de/dy窗口转置折叠约束（src_tile为NC1HWC0/NDC1HWC0特征图窗口或NC1HW1HW0C0/NDC1HW1HW0C0分形窗口，且`transpose=True`时）：
+
+  - src_tile必须为L1 Buffer上的一个de/dy输出梯度窗口，只含一个批次和一个D平面：NC1HWC0为`[1, Cout1, Ho, Wo, C0]`、NDC1HWC0为`[1, 1, Cout1, Ho, Wo, C0]`、NC1HW1HW0C0为`[1, Cout1, HoWo/16, 16, C0]`或NDC1HW1HW0C0为`[1, 1, Cout1, HoWo/16, 16, C0]`（批次与D的循环由调用方实现）。分形窗口可由[pypto_pro.language.load](load.md)一次搬入。
+  - dst_tile必须为L0A上的rank-2 Left矩阵`[m_l0, k_l0]`（NZ分形）：M沿Cout、K沿HoWo。
+  - **offset为必配参数**：`[offset_howo, offset_cout]`表示窗口在折叠后矩阵`[HoWo, Cout]`内的起始位置（分别为位置方向、通道方向的偏移），取左上角窗口时为`[0, 0]`；一次load的L1窗口可经多次move分块折叠。
+  - 不配置`transpose`（默认`False`）时，de/dy窗口的move会报错。
+
 - 数据类型及分形约束：
 
   | 源 → 目的 | 分形要求 | 数据类型要求 |
@@ -66,6 +75,7 @@ pypto_pro.language.move(
   | L1 Buffer → L0A/L0B Buffer（不配置offset） | 源支持ND、NZ、ZN、ZZ；L0A Buffer目的固定为NZ，L0B Buffer目的固定为ZN；源、目的Tile的物理shape必须相同。 | 源与目的必须相同，支持DT_INT8、DT_FP8E4M3FN、DT_FP8E5M2、DT_HF8、DT_FP16、DT_BF16、DT_FP32、DT_FP4E2M1、DT_FP4E1M2。 |
   | L1 Buffer → L0A/L0B Buffer（配置offset） | L0A Buffer支持ND/NZ/ZN → NZ，L0B Buffer支持NZ/ZN → ZN。 | 源与目的必须相同，支持DT_INT8、DT_FP8E4M3FN、DT_FP8E5M2、DT_HF8、DT_FP16、DT_BF16、DT_FP32、DT_FP4E2M1、DT_FP4E1M2。 |
   | L1 Buffer → L0B Buffer（ConvTile权重提取） | FRACTAL_Z / FRACTAL_Z_3D（4维）→ ZN。 | 源与目的数据类型一致。 |
+  | L1 Buffer → L0A Buffer（de/dy窗口转置折叠，`transpose=True`） | NC1HWC0（5维）/ NDC1HWC0（6维）/ NC1HW1HW0C0（5维）/ NDC1HW1HW0C0（6维）→ NZ。 | 源与目的数据类型一致，仅支持DT_FP16、DT_BF16。 |
   | UB → UB（不配置offset） | 支持ND → ND、NZ → NZ、ND → NZ。 | 源与目的必须相同。<br>- ND → ND、NZ → NZ：支持DT_INT8、DT_INT16、DT_INT32、DT_UINT8、DT_UINT16、DT_UINT32、DT_FP16、DT_BF16、DT_FP32、DT_FP8E4M3FN、DT_FP8E5M2、DT_FP8E8M0、DT_HF8、DT_FP4E2M1、DT_FP4E1M2。<br>- ND → NZ：支持DT_INT8、DT_UINT8、DT_INT32、DT_FP16、DT_BF16、DT_FP32、DT_FP8E4M3FN、DT_FP8E5M2、DT_HF8、DT_FP4E2M1、DT_FP4E1M2。 |
   | UB → UB（配置offset） | 支持ND → ND、NZ → NZ。 | 源与目的必须相同，支持DT_INT8、DT_INT32、DT_FP16、DT_BF16、DT_FP32、DT_FP8E4M3FN、DT_FP8E5M2、DT_FP8E8M0、DT_HF8、DT_FP4E2M1、DT_FP4E1M2。 |
   | UB → L1 Buffer（不配置offset，或配置offset且目的Tile的shape不大于源Tile） | 源支持ND、NZ，目的不校验分形。 | 源与目的必须相同，支持DT_INT8、DT_FP8E4M3FN、DT_FP8E5M2、DT_HF8、DT_FP16、DT_BF16、DT_FP32、DT_FP4E2M1、DT_FP4E1M2、DT_FP8E8M0。 |

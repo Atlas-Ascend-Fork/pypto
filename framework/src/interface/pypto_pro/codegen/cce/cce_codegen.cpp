@@ -3399,7 +3399,10 @@ std::string TensorLayoutVariantKey(const ir::CallPtr& op)
         return "";
     }
     auto tensorType = ir::As<ir::TensorType>(op->args_[indices.tensorArgIdx]->GetType());
-    if (tensorType == nullptr || backend::cce::IsNZTensorType(tensorType)) {
+    if (tensorType == nullptr || backend::cce::IsNZTensorType(tensorType) ||
+        backend::cce::IsConvTensorType(tensorType)) {
+        // A conv Tensor is declared by its NCHW/NCDHW annotation: the tile_dims = {0, -1} of a dw store
+        // must not give the same Tensor a second (variant) declaration.
         return "";
     }
     // An MX load names its layout outright, so it keys on that alone.

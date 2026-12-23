@@ -112,6 +112,20 @@ def load(
             one after another at validH * validW * C0, the layout ``pl.img2col``
             addresses. Set the valid shape with ``pl.set_validshape`` before the load;
             without it the valid shape equals the declared shape.
+
+            A destination laid out as ``pl.NC1HW1HW0C0`` (shape
+            ``[N, C1, HoWo/16, 16, C0]``) or ``pl.NDC1HW1HW0C0`` (shape
+            ``[N, D, C1, HoWo/16, 16, C0]``) is the one-shot NZ-fractal load
+            of a de/dy window: a single TLOAD writes the
+            ``[Cout1, HoWo/16, 16, Cout0]`` fractal that the dw move fold and
+            the matmul consume, so no host-side C/H/W pad is needed for the
+            alignment. It takes ``DT_FP16`` or ``DT_BF16`` only, the data types of
+            the dw GEMM operands. Such a tile holds whole rows (its ``HoWo`` is the
+            window's position count rounded up to a multiple of 16). The load
+            reads only the window's valid positions — rows and columns are
+            clamped to the source — and the channel tail is clamped as well.
+            The positions past the valid ones are not
+            written; the tile is zeroed before the load, so they read as 0.
         src_tensor: Source Tensor (global memory, from kernel parameter)
         offsets: Element-level offset per axis, e.g. ``[row, col]`` or ``[b, n, sq, sk]``
         order: Optional, mapping of Tile dimensions to Tensor axes.
@@ -146,7 +160,8 @@ def load(
             the transposed operand. Any other permutation of the three axes is rejected.
             Merged orders are currently unsupported for Vec (UB), load_tile and store.
             A UB reinterpret can reshape already packed data, but cannot gather separated GM regions.
-        l2_cache_mode: Optional L2 cache hint for this GM read. ``None`` uses the PTO-ISA default
+        l2_cache_mode: Optional L2 cache hint for this GM read.
+            ``None`` uses the PTO-ISA default
             ``TLoadL2Hint.NormalFirstVictim``. GM → UB supports ``NormalFirstVictim``,
             ``NormalLastVictim``, ``NormalPersistent``, ``NotAllocKeep``, ``NotAllocClean``, and
             ``NotAllocDrop``; GM → L1 Buffer supports ``NormalFirstVictim``, ``NormalLastVictim``,
@@ -205,7 +220,8 @@ def load_tile(
             Ascending order (e.g. ``[0, 1]``) loads without transposition;
             descending order (e.g. ``[1, 0]``) loads with transposition (DN layout).
             Default: last N axes ascending (N = Tile ndim), i.e. no transposition.
-        l2_cache_mode: Optional L2 cache hint for this GM read. ``None`` uses the PTO-ISA default
+        l2_cache_mode: Optional L2 cache hint for this GM read.
+            ``None`` uses the PTO-ISA default
             ``TLoadL2Hint.NormalFirstVictim``. GM → UB supports ``NormalFirstVictim``,
             ``NormalLastVictim``, ``NormalPersistent``, ``NotAllocKeep``, ``NotAllocClean``, and
             ``NotAllocDrop``; GM → L1 Buffer supports ``NormalFirstVictim``, ``NormalLastVictim``,
@@ -256,6 +272,7 @@ def store(
             When the Tensor has more dimensions than the Tile, this specifies the mapping.
             E.g. ``order=[0, 2]`` means Tile dim 0 → Tensor axis 0, Tile dim 1 → Tensor axis 2.
             Default: last N axes of the Tensor (N = Tile ndim)
+            ``order=[0, -1]`` selects the dw store (see below).
         atomic: Atomic write mode — ``pl.AtomicType.AtomicNone`` (overwrite) or
             ``pl.AtomicType.AtomicAdd`` (atomic accumulate). ``AtomicAdd`` requires
             the destination Tensor dtype to be ``pl.DT_FP16``, ``pl.DT_FP32``,
@@ -264,6 +281,33 @@ def store(
         l2_cache_mode: Optional L2 cache hint for this GM write. ``None`` uses the PTO-ISA default
             ``TStoreL2Hint.NormalFirstVictim``. UB → GM and L0C Buffer → GM support
             ``NormalFirstVictim``, ``NormalLastVictim``, ``NormalPersistent``, and ``NotAllocClean``.
+        ``order=[0, -1]`` selects the conv-backward weight-gradient (``dw``) store: the tile
+            rows map to the dw axis 0 (Cout) and the tile columns to the flattened
+            remaining axes (Cin, Kd, Kh, Kw). It stores the per-tap L0C ``[Cout, Cin]``
+            FP32 window into an NCDHW-annotated rank-5
+            ``[Cout, Cin, Kd, Kh, Kw]`` GM Tensor (M→Cout, N→Cin — the mirror image
+            of the forward NCDHW contract, which cannot be reused). The lowering is
+            one NZ2NCDHW TSTORE over the ``[N=1, C=Cin, D=Kd*Kh*Kw, H=Cout, W=1]``
+            view with the dw's own strides: the fixpipe n-lane C-stride walk
+            (``Kd*Kh*Kw``) lands the channel-tap interleave natively and the
+            W-split chunking advances one m row per ``Cin*Kd*Kh*Kw`` H-stride —
+            NCDHW-ordered bytes straight out, no host-side FZ view/permute.
+            The src N window is the per-tap ``[Cout, Cin]`` window with a
+            pure-channel N axis: the Kd/Kh/Kw offsets name the tap. A whole
+            Kd tap's img2col expansion ``[Cout, Cin1*Kh*Kw*C0]`` is not taken
+            here; a plain store into a rank-2 NZ Tensor writes it, landing in
+            the weight fractal layout.
+            Requirements: src is a rank-2 FP32 Acc (L0C) tile; dst is
+            rank-5 NCDHW-annotated — or, for a 2-D conv, rank-4
+            NCHW-annotated ``[Cout, Cin, Kh, Kw]`` with the offsets
+            ``[Cout, Cin, Kh, Kw]`` — with FP16/BF16 dtype and the padded
+            declaration (``Cout % 16 == 0``, ``Cin % C0 == 0`` — declare
+            ``(Cout1*16, Cin1*C0, Kd, Kh, Kw)``, resp.
+            ``(Cout1*16, Cin1*C0, Kh, Kw)``, and slice the logical
+            ``[Cout, Cin, ...]`` out afterwards; the row-major bytes cannot absorb
+            the GEMM fractal padding); ``n_l0 <= Cin`` and a C0 multiple; the Cin
+            offset is C0-aligned; the Kd/Kh/Kw offsets name the stored tap;
+            order/scale/relu_pre_mode/phase/atomic/l2_cache_mode are rejected.
     """
 
 
@@ -426,6 +470,11 @@ def move(
         transpose: Whether to transpose the small fractal during an L1→L0 move.
             Only supported for conv-layout source Tiles (NDC1HWC0/NC1HWC0/
             FRACTAL_Z/FRACTAL_Z_3D); defaults to ``False``.
+            A de/dy window (``NC1HWC0`` / ``NDC1HWC0`` / ``NC1HW1HW0C0`` /
+            ``NDC1HW1HW0C0``, one batch and D plane) folded into a Left (L0A) Tile with
+            ``transpose=True`` is the dw A-matrix ``[Cout, HoWo]``: every (16 position,
+            16 channel) block is transposed, and ``offset = [offset_howo, offset_cout]``
+            names the window start.
     """
 
 
@@ -439,10 +488,14 @@ def img2col(
         pos_m: int,
         pos_k: int,
 ) -> None:
-    """Expand one L1 feature-map window into the L0A matrix.
+    """Expand one L1 feature-map window into an L0 matrix.
 
     Args:
-        dst_tile: Destination Tile in ``Left`` (L0A) memory, dtype matching src (fp16/bf16/fp32).
+        dst_tile: Destination Tile — ``Left`` (L0A) memory with the NZ layout
+            (shape ``[align16(H*W), CinHkWk]``, the forward A-matrix; dtype matching
+            src, fp16/bf16/fp32) or ``Right`` (L0B) memory with the ZN layout
+            (shape ``[HoWo, CinHkWk]``, the dw B-matrix; dtype matching src,
+            fp16/bf16).
         src_tile: Source conv-layout TileType in ``Mat`` (L1) memory — ``pl.NC1HWC0``
             shape ``[1, C1, H, W, C0]`` or ``pl.NDC1HWC0`` shape ``[1, 1, C1, H, W, C0]``.
             ``C0`` is 8 for fp32 and 16 for fp16 or bf16 on DAV_3510.
