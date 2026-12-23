@@ -306,7 +306,7 @@ SIMT函数可以使用公共Scalar表达式，还提供以下常用功能，此�
 
 此时可使用[原子操作API](../../../../../api/pro_api/SIMT-API/atomic/index.md)。例如，counter为DT_INT32 Tensor时，可在SIMT函数体内调用`pypto_pro.language.simt.atomic_add(counter, [0, 0], 1)`完成一次原子累加：
 
-- target传入容器，offset传入逐轴元素坐标，例如[0, 0]。SIMT kernel的目标为GM Tensor，混合编程也可使用UB Tile。
+- target可传入Tile、Tensor或GM Ptr：Tile或Tensor通过offset传入逐轴元素坐标，例如[0, 0]；GM Ptr通过offset传入非负整数标量表达式表示线性元素偏移，不支持坐标序列。SIMT kernel的目标为GM Tensor，混合编程也可使用UB Tile。
 - 原子操作的数据类型、输入值和返回值须满足对应接口约束，部分类型不返回更新前的值。
 - 计数器等共享状态须在并发更新开始前初始化完成，例如在Host侧准备零值Tensor。
 - 原子操作保护目标元素的更新，不提供跨线程块屏障，也不保证其他地址的数据已就绪。

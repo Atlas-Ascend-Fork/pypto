@@ -20,8 +20,8 @@
 
 ```python
 pypto_pro.language.simt.atomic_inc(
-    target: Union[Tile, Tensor],
-    offset: Sequence[int],
+    target: Union[Tile, Tensor, Ptr],
+    offset: Union[Sequence[int], int],
     limit: Union[int, float],
 ) -> Scalar
 ```
@@ -30,8 +30,8 @@ pypto_pro.language.simt.atomic_inc(
 
 | 参数名 | 输入/输出 | 说明 |
 |---|---|---|
-| target | 输入 | 目的容器，传入Tile或Tensor，通过offset指定要更新的元素。<br>- UB Tile：必须位于UB，使用ND，支持DT_UINT32。<br>- GM Tensor：必须为ND，支持DT_UINT32、DT_UINT64。 |
-| offset | 输入 | 元素坐标序列，每个轴对应一个非负整数标量，例如[0, col]。坐标数量必须与target的维数一致，静态坐标必须在对应维度范围内。 |
+| target | 输入 | 目的容器，传入Tile、Tensor或GM Ptr，通过offset指定要更新的元素。<br>- UB Tile：必须位于UB，使用ND，支持DT_UINT32。<br>- GM Tensor：必须为ND，支持DT_UINT32、DT_UINT64。<br>- GM Ptr：必须为GM类型标量指针，元素数据类型与GM Tensor相同，offset指定线性元素偏移。 |
+| offset | 输入 | 元素坐标序列（Tile或Tensor）或线性元素偏移（GM Ptr）。Tile或Tensor传入每个轴对应的非负整数标量坐标序列，例如[0, col]，坐标数量必须与target的维数一致，静态坐标必须在对应维度范围内；GM Ptr传入一个非负整数标量表达式表示元素偏移，不支持坐标序列。 |
 | limit | 输入 | 源操作数，整型常量或运行时整型标量表达式，表示计数上界（闭区间）。数据类型必须与target一致；整数字面量按target的数据类型处理。 |
 
 ## 约束说明

@@ -906,13 +906,6 @@ void BindTypeClass(py::module_& ir)
     ptrTypeClass.def_static("get", &GetOuterCompatPtrType, "Get the outer-IR compatibility pointer type singleton");
     BindFields<PtrType>(ptrTypeClass);
 
-    // WindowType - const shared_ptr; opaque handle to a distributed window
-    auto windowTypeClass = py::class_<WindowType, Type, std::shared_ptr<WindowType>>(
-        ir, "WindowType", "Opaque distributed-window handle type");
-    windowTypeClass.def(py::init<>(), "Create a window type");
-    windowTypeClass.def_static("get", &GetWindowType, "Get the singleton WindowType instance");
-    BindFields<WindowType>(windowTypeClass);
-
     // IRNode - abstract base, const shared_ptr
     auto irnodeClass = py::class_<IRNode, std::shared_ptr<IRNode>>(ir, "IRNode", "Base class for all IR nodes");
     BindFields<IRNode>(irnodeClass);

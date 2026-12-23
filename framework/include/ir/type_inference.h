@@ -184,6 +184,7 @@ T GetOpKwarg(const std::vector<std::pair<std::string, std::any>>& kwargs, const 
     }
     using npu::tile_fwk::ExternalError; // Block-scoped: short enum names without leaking to includers
     PRO_IR_THROW(::pypto::ir::ValueError, ExternalError::INVALID_ARGUMENT) << "Missing kwarg: " << key;
+    return T{}; // PRO_IR_THROW's [[noreturn]] logger dtor is not modeled by every GCC
 }
 
 /**

@@ -108,7 +108,6 @@ DEFINE_KIND_TRAIT(PtrType, ObjectKind::PtrType);
 DEFINE_KIND_TRAIT(TokenType, ObjectKind::TokenType);
 DEFINE_KIND_TRAIT(NoneType, ObjectKind::NoneType);
 DEFINE_KIND_TRAIT(LogicalTensorType, ObjectKind::LogicalTensorType);
-DEFINE_KIND_TRAIT(WindowType, ObjectKind::WindowType);
 DEFINE_KIND_TRAIT(RegType, ObjectKind::RegType);
 DEFINE_KIND_TRAIT(SimtGroupType, ObjectKind::SimtGroupType);
 
@@ -215,7 +214,7 @@ struct KindTrait<Type> {
         ObjectKind::UnknownType, ObjectKind::ScalarType,    ObjectKind::ShapedType,        ObjectKind::TensorType,
         ObjectKind::TileType,    ObjectKind::MutexTileType, ObjectKind::TupleType,         ObjectKind::ArrayType,
         ObjectKind::StructType,  ObjectKind::TokenType,     ObjectKind::LogicalTensorType, ObjectKind::PtrType,
-        ObjectKind::NoneType,    ObjectKind::WindowType,    ObjectKind::RegType,           ObjectKind::SimtGroupType};
+        ObjectKind::NoneType,    ObjectKind::RegType,       ObjectKind::SimtGroupType};
     static constexpr size_t count = sizeof(kinds) / sizeof(ObjectKind);
 };
 

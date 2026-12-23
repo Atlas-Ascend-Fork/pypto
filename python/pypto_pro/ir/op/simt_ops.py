@@ -24,6 +24,7 @@ from ..._errors import (
     CommonExternal,
     InvalidOperation,
     InvalidShape,
+    InvalidType,
     InvalidVal,
     NotSupported,
     PyptoProError,
@@ -93,8 +94,15 @@ def _build_rint_round(builder: Callable[..., Call], value: Expr, dtype, span: Sp
 
 
 def _build_atomic_call(self, builder, target: Expr, offset: Expr, operands, span: Span) -> Expr:
-    """Build an atomic call from a container and parsed per-axis coordinates."""
-    shape = target.type.shape
+    """Build an atomic call with a linear Ptr offset or shaped coordinates."""
+    target_type = target.type
+    if isinstance(target_type, _ir_core.PtrType):
+        if not isinstance(target_type.type, _ir_core.ScalarType):
+            raise InvalidType(f"simt.{builder.__name__} requires a pointer to a scalar element")
+        self._validate_subscript_value(offset, "Pointer offset", 0)
+        return _simt_builder(builder, target, offset, *operands, span=span)
+
+    shape = target_type.shape
     indices = list(_to_make_tuple(offset, span).elements)
     if len(indices) != len(shape):
         raise InvalidShape(
@@ -833,33 +841,35 @@ def yn(order: Expr, value: Expr, span: Span | None = None) -> Call:
 
 def _create_atomic_call(op: str, container: Expr, offset: Expr, *operands: Expr, span: Span | None) -> Call:
     container_type = container.type
-    if isinstance(container_type, (_ir_core.TileType, _ir_core.TensorType)):
+    if isinstance(container_type, _ir_core.PtrType) and isinstance(container_type.type, _ir_core.ScalarType):
+        _check_constant_operands(op, container_type.type.dtype, *operands)
+    elif isinstance(container_type, (_ir_core.TileType, _ir_core.TensorType)):
         _check_constant_operands(op, container_type.dtype, *operands)
     return _create_simt_call(op, container, offset, *operands, span=span)
 
 
 def atomic_add(container: Expr, offset: Expr, value: Expr, span: Span | None = None) -> Call:
-    """Build an atomic add on one element of a SIMT Tile or Tensor."""
+    """Build an atomic add on one element of a SIMT Tile, Tensor, or GM Ptr."""
     return _create_atomic_call("atomic_add", container, offset, value, span=span)
 
 
 def atomic_sub(container: Expr, offset: Expr, value: Expr, span: Span | None = None) -> Call:
-    """Build an atomic subtract on one element of a SIMT Tile or Tensor."""
+    """Build an atomic subtract on one element of a SIMT Tile, Tensor, or GM Ptr."""
     return _create_atomic_call("atomic_sub", container, offset, value, span=span)
 
 
 def atomic_exch(container: Expr, offset: Expr, value: Expr, span: Span | None = None) -> Call:
-    """Build an atomic exchange on one element of a SIMT Tile or Tensor."""
+    """Build an atomic exchange on one element of a SIMT Tile, Tensor, or GM Ptr."""
     return _create_atomic_call("atomic_exch", container, offset, value, span=span)
 
 
 def atomic_max(container: Expr, offset: Expr, value: Expr, span: Span | None = None) -> Call:
-    """Build an atomic maximum on one element of a SIMT Tile or Tensor."""
+    """Build an atomic maximum on one element of a SIMT Tile, Tensor, or GM Ptr."""
     return _create_atomic_call("atomic_max", container, offset, value, span=span)
 
 
 def atomic_min(container: Expr, offset: Expr, value: Expr, span: Span | None = None) -> Call:
-    """Build an atomic minimum on one element of a SIMT Tile or Tensor."""
+    """Build an atomic minimum on one element of a SIMT Tile, Tensor, or GM Ptr."""
     return _create_atomic_call("atomic_min", container, offset, value, span=span)
 
 

@@ -561,7 +561,13 @@ std::string CCECodegen::BuildVfFunctionSignature(const ir::FunctionPtr& func)
             PRO_CODEGEN_CHECK(ExternalError::NOT_IMPLEMENTED_ERROR, ir::As<ir::ArrayType>(ptrType->type_) == nullptr)
                 << (isSimt ? "SIMT function '" : "SIMD VF function '") << func->name_
                 << "' supports only ordinary pointer parameters, got ptr<" << ptrType->type_->TypeName() << ">";
-            sig << GetGeneratedType(ptrType) << " " << paramName;
+            if (GetCurrentKernelType() == ir::FunctionType::SIMT_KERNEL &&
+                ir::As<ir::StructType>(ptrType->type_) != nullptr) {
+                // Struct parameters keep the launcher's raw-byte ABI type.
+                sig << "uint8_t* " << paramName;
+            } else {
+                sig << GetGeneratedType(ptrType) << " " << paramName;
+            }
         } else if (auto tensorType = ir::As<ir::TensorType>(param->GetType())) {
             if (GetCurrentKernelType() == ir::FunctionType::SIMT_KERNEL) {
                 sig << tensorType->dtype_.ToCTypeString() << "* " << paramName;
@@ -698,12 +704,6 @@ bool CheckAddrRegLoop(const ir::ForStmtPtr& forStmt, const std::map<std::string,
     return true;
 }
 
-bool HasWindowParam(const ir::FunctionPtr& func)
-{
-    return std::any_of(func->params_.begin(), func->params_.end(),
-                       [](const ir::VarPtr& param) { return ir::As<ir::WindowType>(param->GetType()) != nullptr; });
-}
-
 std::vector<ir::FunctionPtr> OrderVfCallees(const std::map<std::string, ir::FunctionPtr>& callees)
 {
     std::unordered_set<std::string> active;
@@ -746,6 +746,7 @@ std::string CCECodegen::GenerateSingle(const ir::ProgramPtr& inputProgram, npu::
     ResetFunctionGenerationState();
     needsSimtAtomicHeader_ = false;
     needsSimtGroupHeader_ = false;
+    needsSimtDistributeHeader_ = false;
     needsScalarHelpers_ = false;
     currentKernelType_ = ir::FunctionType::OPAQUE;
     arch_ = arch;
@@ -909,14 +910,14 @@ std::string CCECodegen::GenerateSingle(const ir::ProgramPtr& inputProgram, npu::
         EmitDatamoveHelpers();
     }
     emitter_.EmitLine("#include <pypto_dump.h>");
-    if (HasWindowParam(kernelFunc)) {
-        emitter_.EmitLine("#include <pypto_distribute.h>");
-    }
     if (needsScalarHelpers_) {
         emitter_.EmitLine("#include <pypto_scalar.h>");
     }
     if (needsSimtGroupHeader_) {
         emitter_.EmitLine("#include <pypto_simt_group.h>");
+    }
+    if (needsSimtDistributeHeader_) {
+        emitter_.EmitLine("#include <pypto_distribute_simt.h>");
     }
     // RtWrap and the _vag_bXX_N wrappers live in the framework support header;
     // only the SIMD VF/callee functions use them, so it is pulled in exactly
@@ -1233,6 +1234,11 @@ void CCECodegen::EmitSingleFunctionSignature(const ir::FunctionPtr& func)
             context_.RegisterVar(param, paramName);
         } else if (auto ptrType = std::dynamic_pointer_cast<const ir::PtrType>(param->GetType())) {
             std::string paramName = context_.SanitizeName(param);
+            if (ir::As<ir::StructType>(ptrType->type_) != nullptr) {
+                PRO_CODEGEN_CHECK(ExternalError::NOT_IMPLEMENTED_ERROR,
+                                  !(currentKernelType_ == ir::FunctionType::AICPU_KERNEL))
+                    << "AICPU bare body does not support struct parameter '" << param->name_ << "'";
+            }
             sig << GetGeneratedType(ptrType) << " " << paramName;
             context_.RegisterVar(param, paramName);
         } else if (std::dynamic_pointer_cast<const ir::TupleType>(param->GetType())) {
@@ -1243,19 +1249,6 @@ void CCECodegen::EmitSingleFunctionSignature(const ir::FunctionPtr& func)
             std::string paramName = context_.SanitizeName(param);
             sig << "__gm__ uint8_t* " << paramName << "_ptr";
             context_.RegisterVar(param, paramName);
-        } else if (std::dynamic_pointer_cast<const ir::WindowType>(param->GetType())) {
-            // Window param: raw GM byte pointer to the device pypto::dist::Window
-            // descriptor the host wrote at create_window. Field reads (dist.window_get)
-            // cast it to the embedded pypto::dist::Window copy, so only the pointer name is
-            // addressable in C++.
-            PRO_CODEGEN_CHECK(ExternalError::NOT_IMPLEMENTED_ERROR,
-                              !(currentKernelType_ == ir::FunctionType::AICPU_KERNEL))
-                << "AICPU bare body does not support window parameter '" << param->name_ << "'";
-            std::string paramName = context_.SanitizeName(param);
-            std::string ptrName = paramName + "_ptr";
-            sig << "__gm__ uint8_t* " << ptrName;
-            context_.RegisterVar(param, paramName);
-            RegisterPointer(paramName, ptrName);
         }
     }
     // Append dynamic dim variables as int64_t parameters
@@ -3712,7 +3705,11 @@ void CCECodegen::EmitNewStructTypes()
         const auto* info = GetExternalStructInfo(entry.first);
         PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, info != nullptr)
             << "No C++ type mapping for external struct '" << entry.first << "'";
-        externalHeaders.insert(info->header);
+        const char* header = info->header;
+        if (currentKernelType_ == ir::FunctionType::SIMT_KERNEL && info->simt_kernel_header != nullptr) {
+            header = info->simt_kernel_header;
+        }
+        externalHeaders.insert(header);
     }
     for (const auto& header : externalHeaders) {
         emitter_.EmitLine("#include <" + header + ">");

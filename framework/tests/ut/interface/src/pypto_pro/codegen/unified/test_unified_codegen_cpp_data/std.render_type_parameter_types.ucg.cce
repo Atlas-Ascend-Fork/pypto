@@ -1,2 +1,2 @@
-void kernel(__gm__ float* t, __gm__ float* p, Tile<TileType::Vec, float, 64, 64, BLayout::RowMajor, -1, -1, SLayout::NoneBox, 512> tl, RtWrap<float> r, MaskReg m, __gm__ uint8_t* w, float a[4]) {
+void kernel(__gm__ float* t, __gm__ float* p, Tile<TileType::Vec, float, 64, 64, BLayout::RowMajor, -1, -1, SLayout::NoneBox, 512> tl, RtWrap<float> r, MaskReg m, __gm__ pypto::dist::Window* w, float a[4]) {
 }

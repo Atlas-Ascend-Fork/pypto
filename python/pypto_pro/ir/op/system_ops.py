@@ -56,7 +56,7 @@ class HF32RoundMode(IntEnum):
 
 # Hardware resource ranges, inclusive on both ends. These are the single definition of each limit;
 # the pipeline scanner and the make_tile_group parser import them rather than restating them.
-MAX_EVENT_ID = 15  # cross-core event ids
+MAX_EVENT_ID = 15  # logical cross-core events per AIV subblock
 MAX_FLAG_EVENT_ID = 7  # set_flag / wait_flag event ids
 MAX_MUTEX_ID = 31  # tile mutex ids
 MAX_AIC_ICACHE_PRELOAD_LEN = 15
@@ -309,11 +309,18 @@ def set_next_task_start(*, force: bool = True, span: Span | None = None) -> Call
     return _ir_core.create_op_call("system.set_next_task_start", [], kwargs, actual_span)
 
 
+def _cross_core_event_limit(sync_mode, target):
+    if target == _ir_core.SectionKind.Cube and sync_mode == CrossCoreSyncMode.UNICAST_BLOCK:
+        return 2 * (MAX_EVENT_ID + 1) - 1
+    return MAX_EVENT_ID
+
+
 def set_cross_core(
     *,
     pipe: PipeType,
     event_id: Expr,
     sync_mode: CrossCoreSyncMode = CrossCoreSyncMode.INTRA_BLOCK,
+    target: _ir_core.SectionKind | None = None,
     span: Span | None = None,
 ) -> Call:
     """Set for a synchronization signal (Cross core).
@@ -324,6 +331,7 @@ def set_cross_core(
         sync_mode: Cross-core sync mode. ``pl.CrossCoreSyncMode.INTRA_BLOCK`` (default, mode 2)
             for AIC↔AIV both subcores, ``UNICAST_BLOCK`` (mode 3) for AIC↔AIV one subcore,
             ``INTER_BLOCK`` (mode 0) for inter-core, ``INTER_SUBBLOCK`` (mode 1) for AIV-to-AIV.
+        target: Execution side selected by the parser for event ID validation.
         span: Optional source span for debugging (auto-captured if not provided)
 
     Returns:
@@ -341,7 +349,8 @@ def set_cross_core(
             span=actual_span,
         )
 
-    constant = _validate_integer_id(event_id, actual_span, name="event_id", max_id=MAX_EVENT_ID)
+    limit = _cross_core_event_limit(sync_mode, target)
+    constant = _validate_integer_id(event_id, actual_span, name="event_id", max_id=limit)
     if constant is not None:
         kwargs = {"pipe": pipe, "event_id": constant, "sync_mode": sync_mode}
         return _ir_core.create_op_call("system.set_cross_core", [], kwargs, actual_span)
@@ -355,6 +364,7 @@ def wait_cross_core(
     pipe: PipeType,
     event_id: Expr,
     sync_mode: CrossCoreSyncMode = CrossCoreSyncMode.INTRA_BLOCK,
+    target: _ir_core.SectionKind | None = None,
     span: Span | None = None,
 ) -> Call:
     """Wait for a synchronization signal (Cross core).
@@ -367,6 +377,7 @@ def wait_cross_core(
             ``pl.CrossCoreSyncMode.INTRA_BLOCK`` (default, mode 2) waits both VEC subcores,
             ``UNICAST_BLOCK`` (mode 3) waits one VEC subcore. ``INTER_BLOCK`` (mode 0)
             for inter-core, ``INTER_SUBBLOCK`` (mode 1) for AIV-to-AIV.
+        target: Execution side selected by the parser for event ID validation.
         span: Optional source span for debugging (auto-captured if not provided)
 
     Returns:
@@ -375,7 +386,8 @@ def wait_cross_core(
     actual_span = _get_span_or_capture(span)
     _validate_concrete_pipe(pipe, "pipe")
 
-    constant = _validate_integer_id(event_id, actual_span, name="event_id", max_id=MAX_EVENT_ID)
+    limit = _cross_core_event_limit(sync_mode, target)
+    constant = _validate_integer_id(event_id, actual_span, name="event_id", max_id=limit)
     if constant is not None:
         kwargs = {"pipe": pipe, "event_id": constant, "sync_mode": sync_mode}
         return _ir_core.create_op_call("system.wait_cross_core", [], kwargs, actual_span)
@@ -808,7 +820,7 @@ def _build_set_cross_core(
     self, *, pipe: PipeType, event_id: Expr,
     sync_mode: CrossCoreSyncMode = CrossCoreSyncMode.INTRA_BLOCK, span: Span,
 ) -> Call:
-    return set_cross_core(pipe=pipe, event_id=event_id, sync_mode=sync_mode, span=span)
+    return set_cross_core(pipe=pipe, event_id=event_id, sync_mode=sync_mode, target=self.target, span=span)
 
 
 @op_impl("system.wait_cross_core")
@@ -816,7 +828,7 @@ def _build_wait_cross_core(
     self, *, pipe: PipeType, event_id: Expr,
     sync_mode: CrossCoreSyncMode = CrossCoreSyncMode.INTRA_BLOCK, span: Span,
 ) -> Call:
-    return wait_cross_core(pipe=pipe, event_id=event_id, sync_mode=sync_mode, span=span)
+    return wait_cross_core(pipe=pipe, event_id=event_id, sync_mode=sync_mode, target=self.target, span=span)
 
 
 @op_impl("system.sync_all")

@@ -21,6 +21,10 @@ class TypeConverter:
 
 def device_tensor_access(function: ir.Function) -> list[str]: ...
 
+
+def get_struct_cpp_type(name: str) -> str | None: ...
+
+
 class CCECodegen:
     def __init__(self, target: ir.SectionKind, debug_line_info: bool = False, enable_debug_print: bool = True) -> None: ...
 

@@ -19,6 +19,7 @@
 #include <vector>
 
 #include "ir/expr.h"
+#include "ir/memory_space.h"
 #include "ir/memref.h"
 #include "ir/scalar_expr.h"
 #include "ir/scalar_expr_ops.h"
@@ -36,6 +37,13 @@ ir::TypePtr Scalar(ir::DataType dtype) { return std::make_shared<const ir::Scala
 ir::VarPtr Var(const std::string& name, const ir::TypePtr& type)
 {
     return std::make_shared<const ir::Var>(name, type, ir::Span::Unknown());
+}
+
+ir::TypePtr WindowRef()
+{
+    static const auto windowType = std::make_shared<const ir::StructType>("Window", std::vector<ir::StructField>{},
+                                                                          ir::Span::Unknown(), true);
+    return std::make_shared<const ir::PtrType>(windowType, ir::MemorySpace::DDR);
 }
 
 ir::ExprPtr Int(int64_t value, ir::DataType dtype = ir::DataType::INT32)
@@ -234,7 +242,7 @@ ir::FunctionPtr CreateParameterTypesFunction()
     auto tile = Var("tl", Tile());
     auto vec = Var("r", std::make_shared<const ir::RegType>(ir::RegKind::VecReg, ir::DataType::FP32));
     auto mask = Var("m", std::make_shared<const ir::RegType>(ir::RegKind::PredReg, ir::DataType::UINT16));
-    auto window = Var("w", ir::GetWindowType());
+    auto window = Var("w", WindowRef());
     auto array = Var("a", std::make_shared<const ir::ArrayType>(Scalar(ir::DataType::FP32), 4));
     return Function("kernel", {tensor, ptr, tile, vec, mask, window, array}, {}, Seq({}));
 }
@@ -401,7 +409,7 @@ ir::FunctionPtr CreateCoverageTypesFunction()
     std::vector<ir::VarPtr> params{
         Var("tensor", Tensor()),
         Var("ptr", std::make_shared<const ir::PtrType>(ir::DataType::FP32)),
-        Var("window", ir::GetWindowType()),
+        Var("window", WindowRef()),
         Var("tile", tile),
         Var("mutex", mutex),
         Var("tuple", tuple),
@@ -434,7 +442,7 @@ ir::FunctionPtr CreateCoverageReturnTypesFunction()
         Scalar(ir::DataType::INT32),
         Tensor(),
         std::make_shared<const ir::PtrType>(ir::DataType::FP32),
-        ir::GetWindowType(),
+        WindowRef(),
         tile,
         mutex,
         tuple,

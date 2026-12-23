@@ -704,5 +704,9 @@ def test_window_parameter_does_not_become_local():
     source = "def helper(window: pld.Window):\n    return\n"
     function = _parser({"pld": pld}).parse_function(ast.parse(source).body[0])
     assert len(function.params) == 1
-    assert isinstance(function.params[0].type, ir.WindowType)
+    param_type = function.params[0].type
+    assert isinstance(param_type, ir.PtrType)
+    assert isinstance(param_type.type, ir.StructType)
+    assert param_type.type.name == "Window"
+    assert param_type.type.is_external
     assert not function.has_attr("local")

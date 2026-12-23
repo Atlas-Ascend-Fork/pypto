@@ -336,13 +336,15 @@ private:
     std::string RenderPtrType(const ir::TypePtr& type) const
     {
         auto ptr = ir::As<ir::PtrType>(type);
+        if (auto structType = ir::As<ir::StructType>(ptr->type_)) {
+            std::string elem = RenderStructType(structType);
+            return programKernelType_ == ir::FunctionType::AICPU_KERNEL ? elem + "*" : "__gm__ " + elem + "*";
+        }
         if (programKernelType_ == ir::FunctionType::AICPU_KERNEL) {
             return ir::ExtractPtrElemDataType(ptr).ToCTypeString() + "*";
         }
         return "__gm__ " + ir::ExtractPtrElemDataType(ptr).ToCTypeString() + "*";
     }
-
-    std::string RenderWindowType(const ir::TypePtr& /*type*/) const { return "__gm__ uint8_t*"; }
 
     std::string RenderMutexTileType(const ir::TypePtr& type) const
     {
@@ -382,7 +384,17 @@ private:
         return RenderType(ir::As<ir::ArrayType>(type)->type_);
     }
 
-    std::string RenderStructType(const ir::TypePtr& type) const { return ir::As<ir::StructType>(type)->name_; }
+    std::string RenderStructType(const ir::TypePtr& type) const
+    {
+        auto structType = ir::As<ir::StructType>(type);
+        if (!structType->is_external_) {
+            return structType->name_;
+        }
+        const auto* info = GetExternalStructInfo(structType->name_);
+        PRO_CODEGEN_CHECK(npu::tile_fwk::ExternalError::INVALID_TYPE, info != nullptr)
+            << "No C++ type mapping for external struct '" << structType->name_ << "'";
+        return info->cpp_type;
+    }
 
     std::string RenderValuelessType(const ir::TypePtr& /*type*/) const { return ""; }
 
@@ -398,7 +410,6 @@ private:
             {ir::ObjectKind::SimtGroupType, &UnifiedCodeGenCppEmitter::RenderSimtGroupType},
             {ir::ObjectKind::TensorType, &UnifiedCodeGenCppEmitter::RenderTensorType},
             {ir::ObjectKind::PtrType, &UnifiedCodeGenCppEmitter::RenderPtrType},
-            {ir::ObjectKind::WindowType, &UnifiedCodeGenCppEmitter::RenderWindowType},
             {ir::ObjectKind::MutexTileType, &UnifiedCodeGenCppEmitter::RenderMutexTileType},
             {ir::ObjectKind::TileType, &UnifiedCodeGenCppEmitter::RenderTileType},
             {ir::ObjectKind::TupleType, &UnifiedCodeGenCppEmitter::RenderTupleType},
@@ -947,15 +958,6 @@ private:
                 return {tensor->dtype_.ToCTypeString() + "* " + name};
             }
             return {"__gm__ " + tensor->dtype_.ToCTypeString() + "* " + name};
-        }
-        if (auto ptr = ir::As<ir::PtrType>(type)) {
-            if (programKernelType_ == ir::FunctionType::AICPU_KERNEL) {
-                return {ir::ExtractPtrElemDataType(ptr).ToCTypeString() + "* " + name};
-            }
-            return {"__gm__ " + ir::ExtractPtrElemDataType(ptr).ToCTypeString() + "* " + name};
-        }
-        if (ir::As<ir::WindowType>(type) != nullptr) {
-            return {"__gm__ uint8_t* " + name};
         }
         if (auto tile = ir::As<ir::TileType>(type)) {
             if (currentPolicy_ != nullptr) {

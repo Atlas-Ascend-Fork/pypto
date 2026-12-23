@@ -71,7 +71,6 @@ class ExpressionParserMixin:
         ir.SimtGroupKind.ThreadBlockTile: "simt.ThreadBlockTile",
         ir.SimtGroupKind.CoalescedGroup: "simt.CoalescedGroup",
         ir.SimtGroupKind.GridGroup: "simt.GridGroup",
-        ir.WindowType: "dist.Window",
     }
 
     def lookup_expr_by_name(self, name: str) -> Any | None:

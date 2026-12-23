@@ -120,6 +120,10 @@ class _StructType:
         self.is_external = is_external
 
 
+def _window_type(ir):
+    return ir.PtrType(ir.StructType("Window", [], None, True))
+
+
 class _NoneType:
     pass
 
@@ -173,7 +177,6 @@ def runtime(monkeypatch):
         ConstInt=_ConstInt, ConstFloat=_ConstFloat, ConstBool=_ConstBool, MakeTuple=_MakeTuple,
         TileType=_TileType, TensorType=type("TensorType", (_TileType,), {}),
         TupleType=_TupleType, PtrType=_PtrType, StructType=_StructType, NoneType=_NoneType,
-        WindowType=type("WindowType", (), {}),
         Cast=type("Cast", (_Expr,), {}),
         SimtGroupType=type("SimtGroupType", (), {}),
         SimtGroupKind=types.SimpleNamespace(**{
@@ -193,6 +196,9 @@ def runtime(monkeypatch):
         "pypto_pro.language", "pypto_pro.language.parser",
     ):
         module(name, __path__=[])
+    load("pypto_pro.language._cpp_keywords", "language/_cpp_keywords.py")
+    module("pypto_pro.language.typing", __path__=[])
+    module("pypto_pro.language.typing.struct", _struct_type_of=lambda value: None, _struct_types={})
     module("pypto.pypto_impl", ir=ir)
     module("pypto.pypto_impl.ir", **ir.__dict__, Call=_Expr, Function=_Expr)
     ir.RoundMode = enum.Enum("RoundMode", ["CAST_NONE"])
@@ -319,6 +325,10 @@ def runtime(monkeypatch):
         ast.ImportFrom(module="__future__", names=[ast.alias(name="annotations")], level=0),
         *(node for node in call_tree.body if isinstance(node, ast.FunctionDef)
           and node.name == "_is_const_arg"),
+        *(node for node in call_tree.body if isinstance(node, ast.Assign) and any(
+            isinstance(target, ast.Name) and target.id in ("_MAX_SIMT_THREADS", "_SIMT_ALLOWED_OPS")
+            for target in node.targets
+        )),
         helper_class,
     ], type_ignores=[])
     namespace = {
@@ -446,7 +456,7 @@ def runtime(monkeypatch):
 
 @pytest.fixture
 def channel_parser(runtime, monkeypatch):
-    api = runtime.load_functions("language/distribute.py", ("channel",), Window=runtime.ir.WindowType, Channel=object)
+    api = runtime.load_functions("language/distribute.py", ("channel",), Window=type("Window", (), {}), Channel=object)
     runtime.declare("dist.channel", api.channel)
     monkeypatch.setattr(sys.modules["pypto_pro.language.distribute"], "CHANNEL_UB_BYTES", 256, raising=False)
     monkeypatch.setattr(runtime.ir, "Var", type("Var", (_Expr,), {}), raising=False)
@@ -462,7 +472,7 @@ def channel_parser(runtime, monkeypatch):
     )
 
     def make_parser(arguments):
-        window = runtime.ir.Var(runtime.ir.WindowType())
+        window = runtime.ir.Var(_window_type(runtime.ir))
         scalar = runtime.ir.Var(_ScalarType(_DType.INT64))
         parser = runtime.Parser(f"pld.channel({arguments})", {"win": window, "rank": scalar})
         parser._current_func_type = "block"
@@ -522,7 +532,7 @@ def buffer_channel_parser(runtime, monkeypatch):
         channel_type = runtime.ir.StructType("Channel", [], None, True)
         channel = _Expr(runtime.ir.PtrType(channel_type, runtime.ir.MemorySpace.Local))
         parser = runtime.Parser(f"pld.buffer_channel({arguments})", {
-            "ch": channel, "win": _Expr(runtime.ir.WindowType()),
+            "ch": channel, "win": _Expr(_window_type(runtime.ir)),
             "n": _Expr(_ScalarType(_DType.INT64)),
         })
         parser._current_func_type = "block"
@@ -541,7 +551,7 @@ def test_buffer_channel_builder_uses_channel_storage_ref(buffer_channel_parser):
 
 
 @pytest.mark.parametrize("arguments,error,diagnostic", [
-    ("win, 512, 128", "InvalidType", "ch expects Struct"),
+    ("win, 512, 128", "InvalidType", "must be a Channel storage reference"),
     ("ch, n, 128", "InvalidType", "buf_addr must be a compile-time integer"),
     ("ch, 512, n", "InvalidType", "buf_bytes must be a compile-time integer"),
     ("ch, -64, 128", "InvalidVal", "buf_addr must be at least 0"),
@@ -559,16 +569,14 @@ def test_buffer_channel_dispatch_rejects_invalid_inputs(runtime, buffer_channel_
 @pytest.mark.parametrize("namespace,method", [
     ("simt.ThreadBlock", "size"), ("simt.ThreadBlockTile", "size"),
     ("simt.CoalescedGroup", "size"), ("simt.GridGroup", "size"),
-    ("TileGroup", "next"), ("dist.Window", "rank"),
+    ("TileGroup", "next"),
 ])
 def test_object_method_resolves_type_and_parses_receiver_once(runtime, monkeypatch, namespace, method):
     group_type = runtime.ir.SimtGroupType()
     group_type.kind = namespace.removeprefix("simt.")
     tile_group_type = _TupleType()
     tile_group_type.name = "tile_group"
-    value_type = group_type if namespace.startswith("simt.") else {
-        "TileGroup": tile_group_type, "dist.Window": runtime.ir.WindowType(),
-    }[namespace]
+    value_type = group_type if namespace.startswith("simt.") else tile_group_type
     obj = _Expr(value_type)
     op_name = f"{namespace}.{method}"
     result = _ConstInt(1)
@@ -584,6 +592,27 @@ def test_object_method_resolves_type_and_parses_receiver_once(runtime, monkeypat
     assert parser.parse_op_call(parser.call) is result
     assert parser.evaluated == ["obj"]
     assert parser.recorded == [(op_name, [], ())]
+
+
+def test_external_struct_method_dispatches_through_builder(runtime):
+    plain_struct = runtime.ir.StructType("Plain", [], None, True)
+    parser = runtime.Parser("obj.rank()", {"obj": _Expr(runtime.ir.PtrType(plain_struct))})
+    assert parser._route_ir_node_method(parser.call) is None
+
+    custom_type = runtime.ir.StructType("Custom", [], None, True)
+    receiver = _Expr(runtime.ir.PtrType(custom_type))
+    result = _ConstInt(1)
+
+    class CustomBuilder:
+        def run(self, obj, /, *, span):
+            assert obj is receiver
+            return result
+
+    custom_cls = type("Custom", (), {"__pypto_struct_type__": custom_type})
+    runtime.registry.register_struct_impl(custom_cls, CustomBuilder)
+    parser = runtime.Parser("obj.run()", {"obj": receiver})
+    assert parser._route_ir_node_method(parser.call) is result
+    assert parser.evaluated == ["obj"]
 
 
 @pytest.mark.parametrize("parser_retry", [False, True])
@@ -631,7 +660,6 @@ def test_tile_group_expression_receivers_remain_supported(runtime, monkeypatch, 
 
 
 @pytest.mark.parametrize("module,function,op_name,source", [
-    ("ir/op/dist_ops.py", "_build_window_rank", "dist.Window.rank", "obj.rank(1)"),
     ("language/parser/_buffer_parser.py", "_build_group_next", "TileGroup.next", "obj.next(value=1)"),
 ])
 def test_accessor_builder_rejects_explicit_arguments(runtime, module, function, op_name, source):
@@ -640,7 +668,7 @@ def test_accessor_builder_rejects_explicit_arguments(runtime, module, function, 
 
     group_type = _TupleType()
     group_type.name = "tile_group"
-    obj_type = runtime.ir.WindowType() if op_name.startswith("dist.") else group_type
+    obj_type = group_type
     parser = runtime.Parser(source, {"obj": _Expr(obj_type)})
     parser._current_func_type = "ordinary_kernel"
     with pytest.raises(TypeError):
@@ -1015,7 +1043,7 @@ def test_cross_core_constant_and_runtime_ids_keep_their_instruction_forms(runtim
         "ir/_utils.py", ("_const_int_value", "_is_int_type", "require_const_int", "require_int"), _ir=runtime.ir,
     )
     helpers = runtime.load_functions(
-        "ir/op/system_ops.py", (operation, f"_build_{operation}", "_validate_integer_id"),
+        "ir/op/system_ops.py", (operation, f"_build_{operation}", "_validate_integer_id", "_cross_core_event_limit"),
         Expr=_Expr, MAX_EVENT_ID=15, require_int=integer_helpers.require_int,
         PipeType=types.SimpleNamespace(S="S"),
         CrossCoreSyncMode=types.SimpleNamespace(INTRA_BLOCK=0, UNICAST_BLOCK=1),

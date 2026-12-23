@@ -1621,9 +1621,6 @@ static std::string MakeWindowGetCodegenCCE(const ir::CallPtr& op, codegen::Codeg
     auto windowVar = ir::As<ir::Var>(op->args_[0]);
     PRO_CODEGEN_INTERNAL_CHECK(npu::tile_fwk::InternalError::CODEGEN_INNER_ERROR, windowVar)
         << "dist.window_get requires window to be a Var";
-    PRO_CODEGEN_INTERNAL_CHECK(npu::tile_fwk::InternalError::CODEGEN_INNER_ERROR,
-                               ir::As<ir::WindowType>(windowVar->GetType()))
-        << "dist.window_get requires window to have WindowType";
     auto field = ir::As<ir::ConstInt>(op->args_[1]);
     PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, field != nullptr)
         << "dist.window_get field index must be a compile-time constant";
@@ -1632,8 +1629,8 @@ static std::string MakeWindowGetCodegenCCE(const ir::CallPtr& op, codegen::Codeg
     PRO_CODEGEN_CHECK(ExternalError::OUT_OF_RANGE, member != nullptr)
         << "dist.window_get field index " << field->value_
         << " is not a scalar field (remote_ptrs array reads are not supported yet)";
-    const std::string windowPtr = codegen.GetPointer(codegen.GetVarName(windowVar));
-    return "((__gm__ pypto::dist::Window*)" + windowPtr + ")->" + member;
+    const std::string windowPtr = codegen.GetVarName(windowVar);
+    return "((" + codegen.GlobalMemoryQualifier() + "pypto::dist::Window*)" + windowPtr + ")->" + member;
 }
 
 static std::string MakeSetValCodegenCCE(const ir::CallPtr& op, codegen::CodegenBase& codegenBase)
@@ -1742,14 +1739,11 @@ static std::string MakeDistBarrierCodegenCCE(const ir::CallPtr& op, codegen::Cod
     auto windowVar = ir::As<ir::Var>(op->args_[0]);
     PRO_CODEGEN_INTERNAL_CHECK(npu::tile_fwk::InternalError::CODEGEN_INNER_ERROR, windowVar)
         << "dist.barrier requires window to be a Var";
-    PRO_CODEGEN_INTERNAL_CHECK(npu::tile_fwk::InternalError::CODEGEN_INNER_ERROR,
-                               ir::As<ir::WindowType>(windowVar->GetType()))
-        << "dist.barrier requires window to have WindowType";
 
     const int64_t timeoutCycles = op->HasKwarg("timeout_cycles") ? op->GetKwarg<int64_t>("timeout_cycles") : -1;
     const bool flushStore = !op->HasKwarg("flush_store") || op->GetKwarg<bool>("flush_store");
 
-    const std::string windowPtr = codegen.GetPointer(codegen.GetVarName(windowVar));
+    const std::string windowPtr = codegen.GetVarName(windowVar);
     codegen.Emit("pypto::dist::BarrierSync<" + DistTimeoutLiteral(timeoutCycles) + ", " +
                  (flushStore ? "true" : "false") + ">(reinterpret_cast<__gm__ pypto::dist::Window*>(" + windowPtr +
                  "));");
@@ -1773,11 +1767,8 @@ static std::string MakeDistChannelAtCodegenCCE(const ir::CallPtr& op, codegen::C
     auto windowVar = ir::As<ir::Var>(op->args_[0]);
     PRO_CODEGEN_INTERNAL_CHECK(npu::tile_fwk::InternalError::CODEGEN_INNER_ERROR, windowVar)
         << "dist.channel_at requires window to be a Var";
-    PRO_CODEGEN_INTERNAL_CHECK(npu::tile_fwk::InternalError::CODEGEN_INNER_ERROR,
-                               ir::As<ir::WindowType>(windowVar->GetType()))
-        << "dist.channel_at requires window to have WindowType";
     const bool byPeer = op->HasKwarg("by_peer") ? op->GetKwarg<bool>("by_peer") : false;
-    const std::string windowPtr = codegen.GetPointer(codegen.GetVarName(windowVar));
+    const std::string windowPtr = codegen.GetVarName(windowVar);
     const std::string selector = (byPeer ? "static_cast<int32_t>(" : "static_cast<uint32_t>(") +
                                  codegen.GetExprAsCode(op->args_[1]) + ")";
     return std::string("pypto::dist::") + (byPeer ? "ChannelAtPeer" : "ChannelAt") +
@@ -2685,9 +2676,6 @@ static std::string MakeDistRemotePtrCodegenCCE(const ir::CallPtr& op, codegen::C
     PRO_CODEGEN_INTERNAL_CHECK(npu::tile_fwk::InternalError::CODEGEN_INNER_ERROR, windowVar)
         << "dist.remote_ptr requires window to be a Var";
     PRO_CODEGEN_INTERNAL_CHECK(npu::tile_fwk::InternalError::CODEGEN_INNER_ERROR,
-                               ir::As<ir::WindowType>(windowVar->GetType()))
-        << "dist.remote_ptr requires window to have WindowType";
-    PRO_CODEGEN_INTERNAL_CHECK(npu::tile_fwk::InternalError::CODEGEN_INNER_ERROR,
                                ir::As<ir::PtrType>(op->args_[1]->GetType()) != nullptr)
         << "dist.remote_ptr requires a pointer operand";
     auto ptrType = ir::As<ir::PtrType>(op->GetType());
@@ -2695,9 +2683,15 @@ static std::string MakeDistRemotePtrCodegenCCE(const ir::CallPtr& op, codegen::C
         << "dist.remote_ptr must produce a PtrType";
     const std::string dtypeStr = ir::ExtractPtrElemDataType(ptrType).ToCTypeString();
 
-    const std::string windowPtr = codegen.GetPointer(codegen.GetVarName(windowVar));
-    const std::string window = "reinterpret_cast<__gm__ pypto::dist::Window*>(" + windowPtr + ")";
-    return "reinterpret_cast<__gm__ " + dtypeStr + "*>(pypto::dist::RemotePtr(" + window +
+    const std::string windowPtr = codegen.GetVarName(windowVar);
+    const std::string qualifier = codegen.GlobalMemoryQualifier();
+    const bool mixSimtVf = codegen.IsInSimtContext() && codegen.GetCurrentKernelType() != ir::FunctionType::SIMT_KERNEL;
+    if (mixSimtVf) {
+        codegen.needsSimtDistributeHeader_ = true;
+    }
+    const std::string remotePtrFn = mixSimtVf ? "pypto::dist::RemotePtrSimt" : "pypto::dist::RemotePtr";
+    const std::string window = "reinterpret_cast<" + qualifier + "pypto::dist::Window*>(" + windowPtr + ")";
+    return "reinterpret_cast<" + qualifier + dtypeStr + "*>(" + remotePtrFn + "(" + window +
            ", reinterpret_cast<int64_t>(" + cce::GetOperandAsCode(codegen, op->args_[1]) + "), static_cast<int32_t>(" +
            codegen.GetExprAsCode(op->args_[2]) + ")))";
 }

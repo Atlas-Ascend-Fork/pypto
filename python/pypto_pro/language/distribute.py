@@ -14,11 +14,11 @@ from typing import TYPE_CHECKING
 
 from pypto import pypto_impl
 from pypto_pro.ir.op._op_registry import register_struct_impl
-from pypto_pro.ir.op.dist_ops import BufferChannelBuilder, ChannelBuilder
+from pypto_pro.ir.op.dist_ops import BufferChannelBuilder, ChannelBuilder, WindowBuilder
 
 from ._api import Struct, _api_decl
 from .typing import Ptr
-from .typing.struct import struct
+from .typing.struct import declare_struct, struct
 
 if TYPE_CHECKING:
     import torch.distributed as dist
@@ -48,6 +48,7 @@ __all__ = [
 ]
 
 Window = pypto_impl.dist.Window
+declare_struct(Window, external=True)
 _ORIG_WINDOW_CLOSE = Window.close
 
 
@@ -722,5 +723,6 @@ def get_topology(group: dist.ProcessGroup, layer: int = -1) -> Topology:
     return pypto_impl.dist.get_topology(_get_hccl_name(group), layer)
 
 
+register_struct_impl(Window, WindowBuilder)
 register_struct_impl(Channel, ChannelBuilder)
 register_struct_impl(BufferChannel, BufferChannelBuilder)

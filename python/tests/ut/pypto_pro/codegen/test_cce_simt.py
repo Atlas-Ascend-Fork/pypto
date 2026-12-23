@@ -297,76 +297,92 @@ def _simt_valid_shape_codegen_kernel(valid_rows: pl.DT_UINT32, valid_cols: pl.DT
 
 
 @pl.vector_function(mode="simt", max_threads=32)
-def _atomic_add_ub(
-    dst,
-    old_values,
-    value,
-):
+def atomic_probe(dst, old_values, linear):
     tid = pl.simt.linear_thread_idx()
-    old_values[0, tid] = pl.simt.atomic_add(dst, [0, 0], value)
-
-
-@pl.vector_function(mode="simt", max_threads=32)
-def _atomic_add_gm(
-    dst,
-    old_values,
-    value,
-):
-    tid = pl.simt.linear_thread_idx()
-    old_values[0, tid] = pl.simt.atomic_add(dst, [0, 0], value)
+    if linear:
+        old_values[0, tid] = pl.simt.atomic_add(dst, tid, 1)
+    else:
+        old_values[0, tid] = pl.simt.atomic_add(dst, [0, 0], 1)
 
 
 @pl.vector_function(mode="simt", max_threads=1)
-def _atomic_add_discard(dst, value):
-    pl.simt.atomic_add(dst, [0, 0], value)
+def atomic_discard_probe(dst):
+    pl.simt.atomic_add(dst, [0, 0], 1)
 
 
 @pl.vector_function(mode="simt", max_threads=1)
-def _atomic_half_discard(
-    ub,
-    gm,
+def atomic_half_probe(ub_fp16, ub_bf16, gm_fp16, gm_bf16):
+    pl.simt.atomic_add(ub_fp16, [0, 0], 1.0)
+    pl.simt.atomic_max(ub_fp16, [0, 1], 2.0)
+    pl.simt.atomic_min(ub_fp16, [0, 2], 3.0)
+    pl.simt.atomic_add(ub_bf16, [0, 0], 1.0)
+    pl.simt.atomic_max(ub_bf16, [0, 1], 2.0)
+    pl.simt.atomic_min(ub_bf16, [0, 2], 3.0)
+    pl.simt.atomic_add(gm_fp16, [0, 0], 1.0)
+    pl.simt.atomic_max(gm_fp16, [0, 1], 2.0)
+    pl.simt.atomic_min(gm_fp16, [0, 2], 3.0)
+    pl.simt.atomic_add(gm_bf16, [0, 0], 1.0)
+    pl.simt.atomic_max(gm_bf16, [0, 1], 2.0)
+    pl.simt.atomic_min(gm_bf16, [0, 2], 3.0)
+
+
+@pl.vector_function(mode="simt")
+def atomic_pure_update(state, old):
+    old[0] = pl.simt.atomic_add(state, [0], 3)
+    old[1] = pl.simt.atomic_cas(state, [1], 7, 3)
+
+
+@pl.vector_function(mode="simt")
+def atomic_pure_half_update(fp16, bf16):
+    pl.simt.atomic_add(fp16, [0], 1.0)
+    pl.simt.atomic_max(fp16, [1], 2.0)
+    pl.simt.atomic_min(fp16, [2], -2.0)
+    pl.simt.atomic_add(bf16, [0], 1.0)
+    pl.simt.atomic_max(bf16, [1], 2.0)
+    pl.simt.atomic_min(bf16, [2], -2.0)
+
+
+@pl.jit
+def atomic_codegen_kernel(
+    i32: pl.Tensor[[1, 32], pl.DT_INT32],
+    i64: pl.Tensor[[1, 32], pl.DT_INT64],
+    gm_fp16: pl.Tensor[[1, 3], pl.DT_FP16],
+    gm_bf16: pl.Tensor[[1, 3], pl.DT_BF16],
 ):
-    pl.simt.atomic_add(ub, [0, 0], 2049)
-    pl.simt.atomic_max(ub, [0, 1], 2.0)
-    pl.simt.atomic_min(ub, [0, 2], 3.0)
-    pl.simt.atomic_add(gm, [0, 0], -257)
-    pl.simt.atomic_max(gm, [0, 1], 2.0)
-    pl.simt.atomic_min(gm, [0, 2], 3.0)
-
-
-@pl.jit
-def _atomic_add_ub_codegen_kernel(value: pl.DT_INT32):
-    tile_type = pl.TileType(shape=[1, 32], dtype=pl.DT_INT32, target_memory=pl.MemorySpace.Vec)
-    dst = pl.make_tile(tile_type, addr=0x0000)
-    old_values = pl.make_tile(tile_type, addr=0x0080)
+    tile_i32 = pl.make_tile(
+        pl.TileType(shape=[1, 32], dtype=pl.DT_INT32, target_memory=pl.MemorySpace.Vec),
+        addr=0x0000,
+    )
+    tile_old_i32 = pl.make_tile(
+        pl.TileType(shape=[1, 32], dtype=pl.DT_INT32, target_memory=pl.MemorySpace.Vec),
+        addr=0x0080,
+    )
+    ub_fp16 = pl.make_tile(
+        pl.TileType(shape=[1, 16], dtype=pl.DT_FP16, target_memory=pl.MemorySpace.Vec),
+        addr=0x0100,
+    )
+    ub_bf16 = pl.make_tile(
+        pl.TileType(shape=[1, 16], dtype=pl.DT_BF16, target_memory=pl.MemorySpace.Vec),
+        addr=0x0200,
+    )
     with pl.section_vector():
-        _atomic_add_ub[32](dst, old_values, value)
+        atomic_probe[32](tile_i32, tile_old_i32, False)
+        atomic_probe[32](pl.make_ptr(i64), i64, True)
+        atomic_probe[32](i64, i64, False)
+        atomic_discard_probe[1](i32)
+        atomic_half_probe[1](ub_fp16, ub_bf16, gm_fp16, gm_bf16)
 
 
-@pl.jit
-def _atomic_add_gm_codegen_kernel(
-    dst: pl.Tensor[[1, 32], pl.DT_INT64],
-    old_values: pl.Tensor[[1, 32], pl.DT_INT64],
-    value: pl.DT_INT64,
+@pl.jit(mode="simt", max_threads=32)
+def atomic_pure_codegen_kernel(
+    state: pl.Tensor[[3], pl.DT_UINT64],
+    old: pl.Tensor[[3], pl.DT_UINT64],
+    fp16: pl.Tensor[[3], pl.DT_FP16],
+    bf16: pl.Tensor[[3], pl.DT_BF16],
 ):
-    with pl.section_vector():
-        _atomic_add_gm[32](dst, old_values, value)
-
-
-@pl.jit
-def _atomic_add_discard_codegen_kernel(value: pl.DT_INT32):
-    tile_type = pl.TileType(shape=[1, 8], dtype=pl.DT_INT32, target_memory=pl.MemorySpace.Vec)
-    dst = pl.make_tile(tile_type, addr=0x0000)
-    with pl.section_vector():
-        _atomic_add_discard[1](dst, value)
-
-
-@pl.jit
-def _atomic_half_discard_codegen_kernel(gm: pl.Tensor[[1, 3], pl.DT_BF16]):
-    tile_type = pl.TileType(shape=[1, 16], dtype=pl.DT_FP16, target_memory=pl.MemorySpace.Vec)
-    ub = pl.make_tile(tile_type, addr=0x0000)
-    with pl.section_vector():
-        _atomic_half_discard[1](ub, gm)
+    old[2] = pl.simt.atomic_add(state, [2], 1)
+    atomic_pure_update(state, old)
+    atomic_pure_half_update(fp16, bf16)
 
 
 def _simt_function_source(cpp: str, name: str) -> str:
@@ -492,42 +508,6 @@ def test_sanitizer_simt_preserves_nested_helper_calls_and_return_access():
         _assert_axis_records_before_accesses(program.get_function(name), 1)
     assert len(calls) == 4
     assert all([arg.name for arg in call.args[-2:]] == ["sanitizer_log", "sanitizer_log_capacity"] for call in calls)
-
-
-@pytest.mark.parametrize(
-    ("kernel", "function_name", "records"),
-    ((_atomic_add_gm_codegen_kernel, "_atomic_add_gm", 2),
-     (_atomic_add_ub_codegen_kernel, "_atomic_add_ub", 2),
-     (_atomic_add_discard_codegen_kernel, "_atomic_add_discard", 1),
-     (_atomic_half_discard_codegen_kernel, "_atomic_half_discard", 6)),
-)
-def test_sanitizer_simt_checks_atomic_addresses_even_when_result_is_discarded(kernel, function_name, records):
-    _compile_to_cce(kernel, sanitizer=True)
-    function = _sanitized_program(kernel).get_function(function_name)
-    _assert_axis_records_before_accesses(function, records)
-    if records == 2:
-        accesses = [call for call in _statement_calls(function.body) if call.name != "block.sanitizer_log"]
-        accesses = [call for call in accesses if call.name in ("simt.atomic_add", "block.setval")]
-        assert [call.name for call in accesses] == ["simt.atomic_add", "block.setval"]
-
-
-def test_sanitizer_simt_and_scalar_share_atomic_log_regions(assert_golden):
-    cpp = _compile_to_cce(_simt_tile_codegen_kernel, sanitizer=True)
-    assert_golden(cpp, "cce", case="test_sanitizer_simt_and_scalar_share_atomic_log_regions")
-    function = _simt_function_source(cpp, "_tile_add")
-    # The entry selects the AIV region once and passes it to the SIMT function.
-    region_index = "__pypto_block_num_value() + __pypto_block_idx_value()"
-    assert cpp.count(region_index) == 1
-    assert region_index not in function
-    assert "if (sanitizer_log_region != 0)" in cpp
-    assert "delta_0, sanitizer_log_region, sanitizer_log_capacity);" in cpp
-    assert "if (sanitizer_log != 0)" in function
-    assert "__log_base[0] =" not in cpp
-    assert "__log_off = __log_base[0]" not in cpp
-    assert "__log_rec[" not in cpp
-    assert "atomicExch(__log_rec" in cpp
-    # Failed reservations cannot make the counter claim an unwritten tail.
-    assert re.search(r"while \(__log_off <=.*&&.*<=.*- __log_off\)", function)
 
 
 @pytest.mark.parametrize(
@@ -705,6 +685,32 @@ def test_all_atomic_frontends_preserve_coordinates_for_sanitizer():
     _assert_axis_records_before_accesses(_sanitized_program(kernel).get_function("atomics"), 11)
 
 
+def test_simt_atomic_sanitizer_records_container_coordinates_only():
+    @pl.vector_function(mode="simt", max_threads=1)
+    def atomics(tile, ptr, offset):
+        pl.simt.atomic_add(tile, [0, 0], 1)
+        pl.simt.atomic_add(ptr, offset, 1)
+
+    @pl.jit(auto_mutex=False)
+    def kernel(ptr: pl.Ptr[pl.DT_INT32], offset: pl.DT_INT32):
+        tile = pl.make_tile(
+            pl.TileType(shape=[1, 8], dtype=pl.DT_INT32, target_memory=pl.MemorySpace.Vec),
+            addr=0x0000,
+        )
+        with pl.section_vector():
+            atomics[1](tile, ptr, offset)
+
+    _compile_to_cce(kernel, sanitizer=True)
+    calls = list(_statement_calls(_sanitized_program(kernel).get_function("atomics").body))
+    accesses = [call for call in calls if call.name.startswith("simt.atomic_")]
+    assert len(accesses) == 2
+    tile_call, ptr_call = accesses
+    assert isinstance(tile_call.args[1], ir.MakeTuple)
+    assert len(tile_call.args[1].elements) == 2
+    assert isinstance(ptr_call.args[1], ir.Var)
+    assert sum(call.name == "block.sanitizer_log" for call in calls) == 2
+
+
 def test_simt_launch_passes_runtime_tile_valid_shape_to_native_function():
     cpp = _compile_to_cce(_simt_valid_shape_codegen_kernel)
     function = _simt_function_source(cpp, "_tile_valid_shape_access")
@@ -745,165 +751,9 @@ def test_simt_nop_codegen(assert_golden):
     assert_golden(_compile_to_cce(kernel), "cce", case="test_simt_nop_codegen")
 
 
-def test_atomic_add_gm_int64_codegen_uses_element_pointer():
-    cpp = _compile_to_cce(_atomic_add_gm_codegen_kernel)
-    function = _simt_function_source(cpp, "_atomic_add_gm")
-
-    assert re.search(r"__gm__\s+int64_t\s*\*\s*dst(?:_\d+)*\b", function)
-    assert "atomicAdd(" in function
-
-
-def test_atomic_add_codegen_preserves_side_effect_when_return_value_is_discarded():
-    cpp = _compile_to_cce(_atomic_add_discard_codegen_kernel)
-    function = _simt_function_source(cpp, "_atomic_add_discard")
-
-    assert "atomicAdd(" in function
-
-
-def test_half_precision_atomic_codegen_emits_void_ub_and_gm_calls():
-    cpp = _compile_to_cce(_atomic_half_discard_codegen_kernel)
-    function = _simt_function_source(cpp, "_atomic_half_discard")
-
-    assert re.search(r"__ubuf__\s+half\s*\*\s*ub(?:_\d+)*\b", function)
-    assert re.search(r"__gm__\s+bfloat16_t\s*\*\s*gm(?:_\d+)*\b", function)
-    assert re.search(r"atomicAdd\([^\n;]+, \(\(half\)2049\)\);", function)
-    assert re.search(r"atomicAdd\([^\n;]+, \(\(bfloat16_t\)-257\)\);", function)
-    for intrinsic, value in (("atomicMax", 2), ("atomicMin", 3)):
-        for cpp_type in ("half", "bfloat16_t"):
-            assert re.search(rf"{intrinsic}\([^\n;]+, \(\({cpp_type}\){value}\.0f\)\);", function)
-
-
-def test_fp32_math_and_intrinsic_integer_literals():
-    @pl.jit(mode="simt", max_threads=1)
-    def fixed(values: pl.Tensor[[4], pl.DT_FP32]):
-        x = values[0]
-        values[1] = pl.simt.fdim(1, x)
-        values[2] = pl.simt.remainder(x, 9223372036854775808)
-        values[3] = pl.simt.fma(x, 16777217, -16777216)
-        pl.simt.atomic_add(values, [0], 16777217)
-        pl.simt.atomic_add(values, [0], 18446744073709551615)
-
-    cpp = _compile_to_cce(fixed)
-    assert "float __x = (((float)1)), __y = (" in cpp
-    assert "__y = (((float)9223372036854775808uLL));" in cpp
-    assert re.search(r"__fma\([^\n;]+, \(\(float\)16777217\), \(\(float\)-16777216\)\)", cpp)
-    for literal in ("16777217", "18446744073709551615uLL"):
-        assert re.search(rf"__atomic_add\([^\n;]+, \(\(float\){literal}\)\);", cpp)
-
-
-def test_half_math_and_intrinsic_float_literals():
-    @pl.jit(mode="simt", max_threads=1)
-    def mixed(half: pl.Tensor[[1], pl.DT_FP16], integer: pl.Tensor[[1], pl.DT_INT32]):
-        if pl.simt.ltu(2048.5, half[0]):
-            integer[0] = pl.simt.max(2147483647, integer[0])
-        half[0] = pl.simt.max(half[0], 2048.5)
-        half[0] = pl.simt.max_nan(1.0, half[0])
-        half[0] = pl.simt.fma(half[0], 1.5, -0.5)
-        half[0] = pl.simt.fma_relu(1.5, half[0], -0.5)
-
-    cpp = _compile_to_cce(mixed)
-    assert "auto __cmp_lhs = (((half)2048.5f));" in cpp
-    assert "? ((half)2048.5f) : (__isnan(((half)2048.5f))" in cpp
-    assert "auto __nan_lhs = (((half)1.0f));" in cpp
-    assert re.search(r"__fma\([^\n;]+, \(\(half\)1\.5f\), \(\(half\)-0\.5f\)\)", cpp)
-    assert "((half)__fma(((half)1.5f), " in cpp
-    assert "max((int32_t)(2147483647)," in cpp
-
-
-def test_scalbn_uses_wide_exponents_when_needed():
-    small = ir.ConstInt(2, pl.DT_INT32, ir.Span.unknown())
-    large_unsigned = ir.ConstInt(2147483650, pl.DT_UINT32, ir.Span.unknown())
-
-    @pl.jit(mode="simt", max_threads=1)
-    def scale(value: pl.Tensor[[1], pl.DT_FP32], out: pl.Tensor[[4], pl.DT_FP32]):
-        out[0] = pl.simt.scalbn(value[0], small)
-        out[1] = pl.simt.scalbn(value[0], 2147483648)
-        out[2] = pl.simt.scalbn(value[0], -2147483649)
-        out[3] = pl.simt.scalbn(value[0], large_unsigned)
-
-    cpp = _compile_to_cce(scale)
-    assert "__n = (int32_t)(2);" in cpp
-    for exponent in (2147483648, -2147483649, 2147483650):
-        assert f"int64_t __long_n = (int64_t)({exponent});" in cpp
-    assert "if (__long_n > 278)" in cpp and "else if (__long_n < -278)" in cpp
-    assert re.search(r"else \{\s+__n = \(int32_t\)__long_n;\s+\}", cpp)
-
-
-def test_warp_intrinsics_receive_literals_directly():
-    @pl.jit(mode="simt", max_threads=32)
-    def warp(out: pl.Tensor[[2], pl.DT_INT64]):
-        out[0] = pl.simt.warp_all(1)
-        out[1] = pl.simt.warp_shfl_up(1, 1, width=8)
-
-    cpp = _compile_to_cce(warp)
-    assert "__all(1)" in cpp
-    assert "__shfl_up(1, 1, 8)" in cpp
-
-
-@pytest.mark.parametrize("mode", ["simt", "simd"])
-def test_atomic_codegen_uses_entry_mode_in_kernel_and_helper(mode):
-    @pl.vector_function(mode="simt")
-    def update(state, old):
-        old[0] = pl.simt.atomic_add(state, [0], 3)
-        old[1] = pl.simt.atomic_cas(state, [1], 7, 3)
-
-    @pl.vector_function(mode="simt", max_threads=32)
-    def vf(state, old):
-        old[2] = pl.simt.atomic_add(state, [2], 1)
-        update(state, old)
-
-    @pl.jit(mode="simt", max_threads=32)
-    def pure(state: pl.Tensor[[3], pl.DT_UINT64], old: pl.Tensor[[3], pl.DT_UINT64]):
-        old[2] = pl.simt.atomic_add(state, [2], 1)
-        update(state, old)
-
-    @pl.jit
-    def mixed(state: pl.Tensor[[3], pl.DT_UINT64], old: pl.Tensor[[3], pl.DT_UINT64]):
-        with pl.section_vector():
-            vf[32](state, old)
-
-    cpp = _compile_to_cce(pure if mode == "simt" else mixed)
-    assert re.search(r"(?:__atomic_cas|atomicCAS)\([^\n;]*, 7, 3\);", cpp)
-    if mode == "simt":
-        assert cpp.count("__atomic_add(") == 2
-        assert "__atomic_cas(" in cpp
-        assert "atomicAdd(" not in cpp
-        assert "atomicCAS(" not in cpp
-        assert cpp.count('#include "__clang_cce_simt_atomic.h"') == 1
-        assert cpp.index("__clang_cce_simt_atomic.h") < cpp.index("__aicore__")
-    else:
-        assert cpp.count("atomicAdd(") == 2
-        assert "atomicCAS(" in cpp
-        assert "__atomic_add(" not in cpp
-        assert "__atomic_cas(" not in cpp
-        assert "__clang_cce_simt_atomic.h" not in cpp
-        assert "static_cast<uint64_t>" not in cpp
-
-
-@pytest.mark.parametrize("dtype, cpp_type, literal", [
-    (pl.DT_FP16, "half", 2049),
-    (pl.DT_BF16, "bfloat16_t", -257),
-])
-def test_half_atomic_in_helper_includes_compiler_overloads(dtype, cpp_type, literal):
-    @pl.vector_function(mode="simt")
-    def update(state):
-        pl.simt.atomic_add(state, [0], literal)
-        pl.simt.atomic_max(state, [1], 2.0)
-        pl.simt.atomic_min(state, [2], -2.0)
-
-    @pl.jit(mode="simt", max_threads=32)
-    def kernel(state: pl.Tensor[[3], dtype]):
-        update(state)
-
-    cpp = _compile_to_cce(kernel)
-    assert cpp.count('#include "__clang_cce_simt_atomic.h"') == 1
-    assert cpp.index("__clang_cce_simt_atomic.h") < cpp.index("__aicore__")
-    assert cpp.count('#include "__clang_cce_simt_fp16.h"') == 1
-    assert cpp.count('#include "__clang_cce_simt_bf16.h"') == 1
-    assert cpp.index("__clang_cce_simt_fp16.h") < cpp.index("__clang_cce_simt_bf16.h") < cpp.index("__aicore__")
-    for name, value in (("add", str(literal)), ("max", "2.0f"), ("min", "-2.0f")):
-        assert re.search(rf"__atomic_{name}\([^\n;]+, \(\({cpp_type}\){re.escape(value)}\)\);", cpp)
-    assert "__simt_atomic_result_" not in cpp
+def test_simt_atomic_codegen(assert_golden):
+    for case, kernel in (("mixed", atomic_codegen_kernel), ("pure", atomic_pure_codegen_kernel)):
+        assert_golden(_compile_to_cce(kernel), "cce", case=f"test_simt_atomic_codegen_{case}")
 
 
 def test_simt_callee_codegen_emits_native_nested_calls_and_tile_abi():

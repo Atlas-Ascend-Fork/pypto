@@ -174,6 +174,7 @@ public:
     void Emit(const std::string& line) override;
     bool needsSimtAtomicHeader_ = false;
     bool needsSimtGroupHeader_ = false;
+    bool needsSimtDistributeHeader_ = false;
     std::string GetExprAsCode(const ir::ExprPtr& expr) override;
     std::string ScalarCast(const std::string& value, const ir::DataType& source, const ir::DataType& target);
     /// Half-precision ceil/floor: an exact round-trip through FP32 because the device runtime has no
@@ -191,10 +192,13 @@ public:
     /// True when emitting a 3510 SIMT VF, callee, or SIMT kernel body.
     [[nodiscard]] bool IsInSimtContext() const { return ir::IsSimtFuncType(currentFunctionType_); }
     [[nodiscard]] ir::FunctionType GetCurrentKernelType() const { return currentKernelType_; }
-    /// GM address-space qualifier for backend emission ("" for the AICPU bare body).
+    /// GM address-space qualifier for backend emission ("" for AICPU and standalone SIMT kernels).
     [[nodiscard]] std::string GlobalMemoryQualifier() const
     {
-        return currentKernelType_ == ir::FunctionType::AICPU_KERNEL ? "" : "__gm__ ";
+        return (currentKernelType_ == ir::FunctionType::AICPU_KERNEL ||
+                currentKernelType_ == ir::FunctionType::SIMT_KERNEL) ?
+                   "" :
+                   "__gm__ ";
     }
     /// True when emitting a `__simd_vf__` or `__simd_callee__` body.
     [[nodiscard]] bool IsInSimdContext() const { return ir::IsSimdFuncType(currentFunctionType_); }

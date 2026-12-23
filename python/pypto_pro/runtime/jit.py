@@ -32,10 +32,10 @@ import torch
 
 from pypto.pypto_impl import KernelParamKind as ParamKind
 from pypto.pypto_impl import ir
-from pypto.pypto_impl.codegen import CCECodegen
+from pypto.pypto_impl.codegen import CCECodegen, get_struct_cpp_type
 from pypto.pypto_impl.ir import ConstInt, PtrType, ScalarType, TensorType, TupleType, Var
 from pypto_pro import DataType
-from pypto_pro.ir._utils import _is_int
+from pypto_pro.ir._utils import _is_int, _is_struct_type
 from pypto_pro.language.typing.direction import TensorDirection
 from pypto_pro.runtime.aicpu_compile import (
     compile_aicpu_variant as _compile_aicpu_variant_impl,
@@ -208,7 +208,7 @@ class ParamSpec:
     shape: list[int | str] | None
     # Data direction of tensor params; non-tensor params leave it unset.
     direction: TensorDirection | None = None
-    # GM struct reference type; set only for PTR parameters carrying a @pl.struct type.
+    # GM struct reference type; set for PTR struct and WINDOW parameters.
     struct_type: ir.StructType | None = None
 
 
@@ -632,7 +632,10 @@ def _extract_param_specs(
                         f"Struct parameter '{var.name}' must be a GM (DDR) reference, got "
                         f"pointer memory space {t.memory_space}"
                     )
-                specs.append(ParamSpec(var.name, ParamKind.PTR, DataType.UINT8, None, struct_type=t.type))
+                if _is_struct_type(t, name="Window"):
+                    specs.append(ParamSpec(var.name, ParamKind.WINDOW, None, None, struct_type=t.type))
+                else:
+                    specs.append(ParamSpec(var.name, ParamKind.PTR, DataType.UINT8, None, struct_type=t.type))
             else:
                 raise InvalidType(
                     f"Pointer parameter '{var.name}' must point at a scalar type or a struct, got {t.type}"
@@ -640,10 +643,6 @@ def _extract_param_specs(
         elif isinstance(t, TupleType):
             # Tiling struct param: passed as a single uint8 device buffer pointer.
             specs.append(ParamSpec(var.name, ParamKind.TILING, None, None))
-        elif isinstance(t, ir.WindowType):
-            # Window param: passed as the device dist::Window descriptor pointer
-            # (win.data_ptr()); no host-side serialization.
-            specs.append(ParamSpec(var.name, ParamKind.WINDOW, None, None))
         elif isinstance(t, ScalarType):
             specs.append(ParamSpec(var.name, ParamKind.SCALAR, t.dtype, None))
     return specs
@@ -734,6 +733,9 @@ class _LaunchPlan:
                         sources[value] = (index, dim)
                         own_dyn.append(dim)
             ty = spec.struct_type
+            struct_layout = None
+            if ty is not None and not ty.is_external:
+                struct_layout = (ir.sizeof(ty), ir.alignof(ty))
             slots.append(
                 _ParamSlot(
                     index,
@@ -744,7 +746,7 @@ class _LaunchPlan:
                     const_dims=consts,
                     dyn_dims=tuple(own_dyn),
                     pack=pack,
-                    struct_layout=(ir.sizeof(ty), ir.alignof(ty)) if ty is not None else None,
+                    struct_layout=struct_layout,
                 )
             )
         self.has_tiling = self.tiling_index is not None
@@ -1758,7 +1760,13 @@ def _target_call_args(result: CodegenResult) -> str:
     specs = result.param_specs
     for index, (_, name, is_ptr) in enumerate(result.entry_params):
         if index < len(specs) and is_ptr and specs[index].struct_type is not None:
-            args.append(f"reinterpret_cast<__gm__ {specs[index].struct_type.name}*>({name})")
+            struct_type = specs[index].struct_type
+            cpp_type = struct_type.name
+            if struct_type.is_external:
+                cpp_type = get_struct_cpp_type(struct_type.name)
+                if cpp_type is None:
+                    raise CommonInner(f"No C++ type mapping for external struct '{struct_type.name}'")
+            args.append(f"reinterpret_cast<__gm__ {cpp_type}*>({name})")
             continue
         args.append(name)
     return ", ".join(args)

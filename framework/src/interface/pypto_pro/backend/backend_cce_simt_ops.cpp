@@ -32,6 +32,7 @@
 #include "ir/pipe.h"
 #include "ir/scalar_expr.h"
 #include "ir/scalar_expr_ops.h"
+#include "ir/type_inference.h"
 #include "pypto_pro/error.h"
 
 namespace pypto {
@@ -2166,7 +2167,7 @@ std::string MakeSimtAtomicCodegenCCE(const ir::CallPtr& op, codegen::CodegenBase
     }
 
     std::string base;
-    if (tileType) {
+    if (tileType || ir::As<ir::PtrType>(op->args_[0]->GetType())) {
         base = codegen.GetExprAsCode(op->args_[0]);
     } else {
         auto tensorVar = ir::As<ir::Var>(op->args_[0]);
@@ -2177,7 +2178,9 @@ std::string MakeSimtAtomicCodegenCCE(const ir::CallPtr& op, codegen::CodegenBase
     std::string offset = cce::GetScalarAccessOffset(codegen, op->args_[0], op->args_[1]);
     std::stringstream call;
     call << (simtKernel ? kernelIntrinsic : intrinsic) << "(" << base << " + (" << offset << ")";
-    const auto dtype = ir::As<ir::ShapedType>(op->args_[0]->GetType())->dtype_;
+    const auto targetType = op->args_[0]->GetType();
+    const auto ptrType = ir::As<ir::PtrType>(targetType);
+    const auto dtype = ptrType ? ir::ExtractPtrElemDataType(ptrType) : ir::As<ir::ShapedType>(targetType)->dtype_;
     for (size_t i = 2; i < op->args_.size(); ++i) {
         const auto& operand = op->args_[i];
         call << ", " << (dtype.IsFloat() ? GetSimtScalarCode(codegen, operand, dtype) : codegen.GetExprAsCode(operand));

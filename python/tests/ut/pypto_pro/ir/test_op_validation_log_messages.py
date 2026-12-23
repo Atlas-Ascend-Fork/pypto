@@ -119,7 +119,8 @@ def test_fillpad_logs_report_actual_rows_and_cols():
 
 
 def test_window_get_log_reports_valid_field_range():
-    window = ir.Var("window", ir.WindowType(), SPAN)
+    window_struct = ir.StructType("Window", [], SPAN, True)
+    window = ir.Var("window", ir.PtrType(window_struct, ir.MemorySpace.DDR), SPAN)
     with _expect(RuntimeError, "valid scalar field index range is [0, 1]"):
         ir.create_op_call("dist.window_get", [window, _const(2)], {}, SPAN)
 

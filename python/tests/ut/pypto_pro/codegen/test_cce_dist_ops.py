@@ -116,5 +116,40 @@ def _dist_pointer_codegen_kernel(
         pl.store(out, t, [0, 0])
 
 
+@pl.vector_function(mode="simt")
+def _remote_view_callee(win, buf):
+    peer = (win.rank() + 1) % win.nrank()
+    signal = pld.remote_tensor(win, buf, peer)
+    tid = pl.simt.linear_thread_idx()
+    pl.simt.atomic_add(signal, [tid], 1)
+
+
+@pl.vector_function(mode="simt", max_threads=8)
+def _remote_view_vf(win, buf):
+    _remote_view_callee(win, buf)
+
+
+@pl.jit(auto_mutex=False)
+def _dist_simt_window_codegen_kernel(win: pld.Window, buf: pl.Tensor[[8], pl.DT_INT32]):
+    with pl.section_vector():
+        _remote_view_vf[8](win, buf)
+
+
+@pl.jit(mode="simt", max_threads=8)
+def _dist_simt_window_pure_kernel(win: pld.Window, buf: pl.Tensor[[8], pl.DT_INT32]):
+    peer = (win.rank() + 1) % win.nrank()
+    signal = pld.remote_tensor(win, buf, peer)
+    tid = pl.simt.linear_thread_idx()
+    pl.simt.atomic_add(signal, [tid], 1)
+
+
 def test_generated_source_matches_golden(assert_golden):
     assert_golden(_compile_to_cce(_dist_pointer_codegen_kernel), "cce")
+
+
+def test_simt_vf_window_remote_codegen(assert_golden):
+    assert_golden(_compile_to_cce(_dist_simt_window_codegen_kernel), "cce")
+
+
+def test_simt_kernel_window_remote_codegen(assert_golden):
+    assert_golden(_compile_to_cce(_dist_simt_window_pure_kernel), "cce")

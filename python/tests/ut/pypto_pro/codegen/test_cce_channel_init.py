@@ -89,6 +89,7 @@ def test_external_struct_layout_queries_rejected():
         lambda: pl.sizeof(pld.Channel),
         lambda: pl.alignof(pld.BufferChannel),
         lambda: pl.offsetof(pld.Channel, "x"),
+        lambda: pl.sizeof(pld.Window),
     ):
         with pytest.raises(ValueError, match="layout of external struct"):
             query()

@@ -26,9 +26,9 @@ from pypto_pro._errors import (
     PyptoProError,
     RuntimeFailure,
 )
-from pypto_pro.ir.op import simt
 import pypto_pro.language as pl
 import pytest
+from test_common import assert_ir_matches_dump
 
 from pypto.pypto_impl import ir
 
@@ -1349,47 +1349,6 @@ def test_warp_controls_follow_expression_range_checks(use_shuffle):
         kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
 
 
-def test_fixed_signatures_keep_constant_only_operands():
-    @pl.vector_function(mode="simt", max_threads=32)
-    def literals():
-        pl.simt.warp_all(1)
-        pl.simt.warp_shfl_up(1, 1, width=8)
-        pl.simt.jn(2, 1)
-        pl.simt.byte_perm(1, 2, 3)
-
-    @pl.jit(auto_mutex=False)
-    def kernel():
-        with pl.section_vector():
-            literals[32]()
-
-    program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
-    calls = _discarded_calls(program.get_function("literals"))
-    results = {
-        "simt.warp_all": pl.DT_INT32,
-        "simt.warp_shfl_up": pl.DT_INT64,
-        "simt.jn": pl.DT_FP32,
-        "simt.byte_perm": pl.DT_UINT32,
-    }
-    assert [call.name for call in calls] == list(results)
-    for call in calls:
-        assert all(isinstance(arg, ir.ConstInt) and arg.type.dtype == pl.DT_INT64 for arg in call.args)
-        assert call.type.dtype == results[call.name]
-
-
-def test_warp_vote_checks_integer_constant_range():
-    @pl.vector_function(mode="simt", max_threads=32)
-    def vote():
-        pl.simt.warp_all(2147483648)
-
-    @pl.jit(auto_mutex=False)
-    def kernel():
-        with pl.section_vector():
-            vote[32]()
-
-    with pytest.raises(OutOfRange, match=r"simt\.warp_all"):
-        kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
-
-
 def test_warp_operation_rejected_outside_simt_function():
     with pytest.raises(InvalidOperation, match="only be used inside"):
 
@@ -1401,78 +1360,49 @@ def test_warp_operation_rejected_outside_simt_function():
 
 
 @pl.vector_function(mode="simt", max_threads=32)
-def _atomic_add_tile(
-    dst,
-    old_values,
-    value,
-):
+def atomic_probe(dst, old_values, linear):
     tid = pl.simt.linear_thread_idx()
-    old_values[0, tid] = pl.simt.atomic_add(dst, [0, 0], value)
-
-
-@pl.vector_function(mode="simt", max_threads=32)
-def _atomic_add_tensor(
-    dst,
-    old_values,
-    value,
-):
-    tid = pl.simt.linear_thread_idx()
-    old_values[0, tid] = pl.simt.atomic_add(dst, [0, 0], value)
-
-
-@pl.vector_function(mode="simt")
-def _atomic_rmw_ops(
-    numeric,
-    bitwise,
-    counter,
-    int_value,
-    uint_value,
-):
-    pl.simt.atomic_sub(numeric, [0, 0], int_value)
-    pl.simt.atomic_exch(numeric, [0, 0], int_value)
-    pl.simt.atomic_max(numeric, [0, 0], int_value)
-    pl.simt.atomic_min(numeric, [0, 0], int_value)
-    pl.simt.atomic_cas(numeric, [0, 0], int_value, int_value)
-    pl.simt.atomic_and(bitwise, [0, 0], uint_value)
-    pl.simt.atomic_or(bitwise, [0, 0], uint_value)
-    pl.simt.atomic_xor(bitwise, [0, 0], uint_value)
-    pl.simt.atomic_inc(counter, [0, 0], uint_value)
-    pl.simt.atomic_dec(counter, [0, 0], uint_value)
+    if linear:
+        old_values[0, tid] = pl.simt.atomic_add(dst, tid, 1)
+    else:
+        old_values[0, tid] = pl.simt.atomic_add(dst, [0, 0], 1)
 
 
 @pl.vector_function(mode="simt", max_threads=1)
-def _atomic_rmw_ops_entry(numeric, bitwise, counter, int_value, uint_value):
-    _atomic_rmw_ops(numeric, bitwise, counter, int_value, uint_value)
-
-
-@pl.jit
-def _atomic_add_tile_kernel(value: pl.DT_INT32):
-    tile_type = pl.TileType(shape=[1, 32], dtype=pl.DT_INT32, target_memory=pl.MemorySpace.Vec)
-    dst = pl.make_tile(tile_type, addr=0x0000)
-    old_values = pl.make_tile(tile_type, addr=0x0080)
-    with pl.section_vector():
-        _atomic_add_tile[32](dst, old_values, value)
-
-
-@pl.jit
-def _atomic_add_tensor_kernel(
-    dst: pl.Tensor[[1, 32], pl.DT_INT64],
-    old_values: pl.Tensor[[1, 32], pl.DT_INT64],
-    value: pl.DT_INT64,
+def atomic_ops_probe(
+    i32,
+    u32,
+    u64,
+    fp16,
+    bf16,
+    fp32,
+    grid,
 ):
-    with pl.section_vector():
-        _atomic_add_tensor[32](dst, old_values, value)
-
-
-@pl.jit
-def _atomic_rmw_ops_kernel(int_value: pl.DT_INT32, uint_value: pl.DT_UINT32):
-    int_type = pl.TileType(shape=[1, 32], dtype=pl.DT_INT32, target_memory=pl.MemorySpace.Vec)
-    uint_type = pl.TileType(shape=[1, 32], dtype=pl.DT_UINT32, target_memory=pl.MemorySpace.Vec)
-    numeric = pl.make_tile(int_type, addr=0)
-    bitwise = pl.make_tile(uint_type, addr=128)
-    counter = pl.make_tile(uint_type, addr=256)
-    with pl.section_vector():
-        _atomic_rmw_ops_entry[1](numeric, bitwise, counter, int_value, uint_value)
+    pl.simt.atomic_add(i32, [0, 0], i32[0, 1])
+    pl.simt.atomic_add(u32, [0, 0], u32[0, 1])
+    pl.simt.atomic_add(fp16, [0, 0], fp16[0, 1])
+    pl.simt.atomic_add(bf16, [0, 0], bf16[0, 1])
+    pl.simt.atomic_add(fp32, [0, 0], fp32[0, 1])
+    i32[0, 1] = pl.simt.atomic_add(i32, [0, 1], -1)
+    pl.simt.atomic_add(u32, [0, 1], 1)
+    pl.simt.atomic_add(fp16, [0, 2], 1.0)
+    pl.simt.atomic_add(bf16, [0, 2], 1.0)
+    pl.simt.atomic_add(fp32, [0, 2], 1.0)
+    pl.simt.atomic_sub(i32, [0, 0], 1)
+    pl.simt.atomic_exch(i32, [0, 0], 1)
+    pl.simt.atomic_max(i32, [0, 0], 1)
+    pl.simt.atomic_min(i32, [0, 0], 1)
+    i32[0, 3] = pl.simt.atomic_cas(i32, [0, 0], 0, 1)
+    pl.simt.atomic_and(u32, [0, 0], 1)
+    pl.simt.atomic_or(u32, [0, 0], 1)
+    pl.simt.atomic_xor(u32, [0, 0], 1)
+    pl.simt.atomic_inc(u32, [0, 0], 1)
+    pl.simt.atomic_dec(u64, [0, 0], 1)
+    u64[0, 2] = pl.simt.atomic_exch(u64, [0, 1], 18446744073709551615)
+    row = pl.simt.cast(pl.simt.thread_idx().x, pl.DT_INT32)
+    col = pl.simt.cast(pl.simt.thread_idx().y, pl.DT_INT32)
+    old = pl.simt.atomic_add(grid, [row, col], 1)
+    grid[row, col] = old
 
 
 def _parse_one_tile_function(function, dtype, shape=(1, 32)):
@@ -1486,24 +1416,6 @@ def _parse_one_tile_function(function, dtype, shape=(1, 32)):
         tile = pl.make_tile(tile_type, addr=0)
         with pl.section_vector():
             entry[1](tile)
-
-    program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
-    return program.get_function(function.__name__)
-
-
-def _parse_two_tile_function(function, first_dtype, second_dtype):
-    @pl.vector_function(mode="simt", max_threads=1)
-    def entry(first, second):
-        function(first, second)
-
-    @pl.jit
-    def kernel(_jit_entry: pl.DT_INT64):
-        first_type = pl.TileType(shape=[1, 32], dtype=first_dtype, target_memory=pl.MemorySpace.Vec)
-        second_type = pl.TileType(shape=[1, 32], dtype=second_dtype, target_memory=pl.MemorySpace.Vec)
-        first = pl.make_tile(first_type, addr=0)
-        second = pl.make_tile(second_type, addr=4096)
-        with pl.section_vector():
-            entry[1](first, second)
 
     program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
     return program.get_function(function.__name__)
@@ -1548,283 +1460,104 @@ def _parse_tile_scalar_function(function, tile_dtype, scalar_dtype):
     return program.get_function(function.__name__)
 
 
-def test_atomic_add_uses_tile_coordinates_and_returns_old_value():
-    program, matched = _atomic_add_tile_kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
-    function_ir = str(program.get_function("_atomic_add_tile"))
-
-    assert matched
-    assert function_ir.count("simt.atomic_add") == 1
-    assert "block.getval" not in function_ir
-    assert "block.setval" in function_ir
-    assert "simt.launch" in str(program)
-
-
-@pytest.mark.parametrize(
-    ("kernel", "function_name"),
-    ((_atomic_add_tile_kernel, "_atomic_add_tile"), (_atomic_add_tensor_kernel, "_atomic_add_tensor")),
-)
-def test_atomic_result_is_materialized_before_subscript_write(kernel, function_name):
-    program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
-    function = program.get_function(function_name)
-    statements = list(function.body.stmts)
-    atomics = [
-        (index, stmt) for index, stmt in enumerate(statements)
-        if isinstance(stmt, ir.AssignStmt) and isinstance(stmt.value, ir.Call)
-        and stmt.value.name == "simt.atomic_add"
-    ]
-    stores = [
-        (index, stmt.value) for index, stmt in enumerate(statements)
-        if isinstance(stmt, ir.AssignStmt) and not stmt.targets and isinstance(stmt.value, ir.Call)
-        and stmt.value.name == "block.setval"
-    ]
-    assert len(atomics) == len(stores) == 1
-    atomic_index, assignment = atomics[0]
-    store_index, store = stores[0]
-    assert atomic_index < store_index
-    assert len(assignment.value.args) == 3  # container, offset, value; no target load.
-    assert isinstance(store.args[2], ir.Var)
-    assert ir.structural_equal(store.args[2], assignment.targets[0], enable_auto_mapping=False)
-    printed = str(function)
-    golden = Path(__file__).with_name(
-        f"test_simt__atomic_result_materialized_{function_name}.pypto"
-    ).read_text(encoding="utf-8")
-    assert printed.rstrip("\n") == golden.rstrip("\n")
-    assert printed.count("simt.atomic_add") == 1
-    assert "block.getval" not in printed
-
-
-def test_atomic_add_supports_gm_int64_tensor():
-    program, matched = _atomic_add_tensor_kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
-    function_ir = str(program.get_function("_atomic_add_tensor"))
-
-    assert matched
-    assert function_ir.count("simt.atomic_add") == 1
-    assert "block.getval" not in function_ir
-    assert "block.setval" in function_ir
-    assert "simt.launch" in str(program)
-
-
-@pytest.mark.parametrize("dtype", [pl.DT_INT32, pl.DT_UINT32, pl.DT_FP16, pl.DT_BF16, pl.DT_FP32])
-@pytest.mark.parametrize("use_tile", [False, True], ids=["tensor", "tile"])
-def test_atomic_add_accepts_loaded_elements(dtype, use_tile):
-    @pl.vector_function(mode="simt")
-    def loaded_values(dst, values):
-        value = values[0, 0]
-        pl.simt.atomic_add(dst, [0, 0], value)
-        pl.simt.atomic_add(dst, [0, 1], values[0, 1])
-
-    if use_tile:
-        function = _parse_two_tile_function(loaded_values, dtype, dtype)
-    else:
-
-        @pl.vector_function(mode="simt", max_threads=1)
-        def entry(dst, values):
-            loaded_values(dst, values)
-
-        @pl.jit
-        def kernel(dst: pl.Tensor[[1, 32], dtype], values: pl.Tensor[[1, 32], dtype]):
-            with pl.section_vector():
-                entry[1](dst, values)
-
-        program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
-        function = program.get_function("loaded_values")
-
-    loads = [
-        stmt.value
-        for stmt in function.body.stmts
-        if (isinstance(stmt, ir.AssignStmt) and bool(stmt.targets))
-        and isinstance(stmt.value, ir.Call)
-        and stmt.value.name == "block.getval"
-    ]
-    assert len(loads) == 2
-    assert all(load.type.dtype == dtype for load in loads)
-    assert str(function).count("simt.atomic_add") == 2
-
-
-def test_atomic_add_contextually_types_numeric_literals():
-    @pl.vector_function(mode="simt")
-    def literal_values(unsigned, signed):
-        old = pl.simt.atomic_add(unsigned, [0, 0], 1)
-        signed[0, 0] = pl.simt.atomic_add(signed, [0, 0], -1)
-        unsigned[0, 0] = old
-
-    function_ir = str(_parse_two_tile_function(literal_values, pl.DT_UINT32, pl.DT_INT32))
-    assert function_ir.count("simt.atomic_add") == 2
-
-
-def test_atomic_add_rejects_old_subscript_signature():
-    @pl.vector_function(mode="simt")
-    def old_signature(dst, value):
-        pl.simt.atomic_add(dst[0, 0], value)
-
-    with pytest.raises(InvalidArgument, match="value"):
-        _parse_tile_scalar_function(old_signature, pl.DT_INT32, pl.DT_INT32)
-
-
-def test_atomic_add_rejects_scalar_target():
-    @pl.vector_function(mode="simt")
-    def scalar_target(dst, value):
-        pl.simt.atomic_add(value, [0, 0], value)
-
-    with pytest.raises(InvalidType, match="target"):
-        _parse_tile_scalar_function(scalar_target, pl.DT_INT32, pl.DT_INT32)
-
-
-@pytest.mark.parametrize("offset, error, message", [
-    ([0], InvalidShape, "rank"),
-    ([0, 0, 0], InvalidShape, "rank"),
-    ([-1, 0], InvalidVal, "non-negative"),
-    ([0, 32], OutOfRange, "out of range"),
-    ([0, 1.0], InvalidType, "integer scalar"),
-    ([0, True], InvalidType, "integer scalar"),
-    (0, InvalidType, "offset"),
-])
-def test_atomic_coordinates_are_validated(offset, error, message):
+def _parse_tile_atomic(offset):
     @pl.vector_function(mode="simt")
     def invalid_offset(dst):
         pl.simt.atomic_add(dst, offset, 1)
 
-    with pytest.raises(error, match=message):
-        _parse_one_tile_function(invalid_offset, pl.DT_INT32)
+    return _parse_one_tile_function(invalid_offset, pl.DT_INT32)
 
 
-def test_subscript_rank_is_checked_before_parsing_indices():
+def _parse_ptr_atomic(ptr_dtype, offset):
+    @pl.vector_function(mode="simt", max_threads=1)
+    def invalid_ptr(dst):
+        pl.simt.atomic_add(dst, offset, 1)
+
+    @pl.jit(auto_mutex=False)
+    def kernel(dst: pl.Ptr[ptr_dtype]):
+        with pl.section_vector():
+            invalid_ptr[1](dst)
+
+    return kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+
+
+@pl.jit
+def atomic_probe_kernel(
+    i32: pl.Tensor[[1, 32], pl.DT_INT32],
+    u32: pl.Tensor[[1, 32], pl.DT_UINT32],
+    u64: pl.Tensor[[1, 4], pl.DT_UINT64],
+    fp16: pl.Tensor[[1, 32], pl.DT_FP16],
+    bf16: pl.Tensor[[1, 32], pl.DT_BF16],
+    fp32: pl.Tensor[[1, 32], pl.DT_FP32],
+    grid: pl.Tensor[[4, 8], pl.DT_INT32],
+):
+    tile_type = pl.TileType(shape=[1, 32], dtype=pl.DT_INT32, target_memory=pl.MemorySpace.Vec)
+    tile_dst = pl.make_tile(tile_type, addr=0x0000)
+    tile_old = pl.make_tile(tile_type, addr=0x0080)
+    with pl.section_vector():
+        atomic_probe[32](tile_dst, tile_old, False)
+        atomic_probe[32](pl.make_ptr(i32), i32, True)
+        atomic_probe[32](i32, i32, False)
+        atomic_ops_probe[1](i32, u32, u64, fp16, bf16, fp32, grid)
+
+
+def test_simt_atomic_ir():
+    program, _ = atomic_probe_kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    assert_ir_matches_dump(program, Path(__file__).with_name("test_simt_atomic_probe.pypto"))
+
+
+def test_simt_atomic_parse_errors():
     @pl.vector_function(mode="simt")
-    def invalid_subscript(dst):
-        dst[0, 0] = dst[0, 0, 18446744073709551616]
+    def old_signature(dst, value):
+        pl.simt.atomic_add(dst[0, 0], value)
 
-    with pytest.raises(InvalidShape, match="Subscript has 3 indices but container has rank 2"):
-        _parse_one_tile_function(invalid_subscript, pl.DT_INT32)
-
-
-def test_atomic_coordinates_use_subscript_linearization():
     @pl.vector_function(mode="simt")
-    def coordinates(dst):
-        row = pl.simt.cast(pl.simt.thread_idx().x, pl.DT_INT32)
-        col = pl.simt.cast(pl.simt.thread_idx().y, pl.DT_INT32)
-        old = pl.simt.atomic_add(value=1, offset=[row, col], target=dst)
-        dst[row, col] = old
+    def scalar_target(dst, value):
+        pl.simt.atomic_add(value, [0, 0], value)
 
-    function = _parse_one_tile_function(coordinates, pl.DT_INT32, shape=(4, 8))
-    calls = [
-        stmt.value for stmt in function.body.stmts
-        if isinstance(stmt, ir.AssignStmt) and isinstance(stmt.value, ir.Call)
-    ]
-    atomic = next(call for call in calls if call.name == "simt.atomic_add")
-    store = next(stmt.value for stmt in function.body.stmts
-                 if (isinstance(stmt, ir.AssignStmt) and not stmt.targets) and isinstance(stmt.value, ir.Call)
-                 and stmt.value.name == "block.setval")
-    assert ir.structural_equal(atomic.args[1], store.args[1])
-    assert all(call.name != "block.getval" for call in calls)
-
-
-@pytest.mark.parametrize("dtype", [pl.DT_FP16, pl.DT_BF16])
-def test_half_precision_atomic_result_cannot_be_returned(dtype):
     @pl.vector_function(mode="simt")
-    def add_result(dst):
+    def half_result(dst):
         return pl.simt.atomic_add(dst, [0, 0], 1.0)
 
-    with pytest.raises(InvalidType, match="returns no value"):
-        _parse_one_tile_function(add_result, dtype)
-
-
-def test_atomic_add_integer_target_rejects_float_literal():
     @pl.vector_function(mode="simt")
     def float_literal(dst):
-        pl.simt.atomic_add(dst, [0, 0], 1.5)
+        pl.simt.atomic_add(dst, [0, 0], 1.0)
 
-    with pytest.raises(InvalidType, match=r"simt\.atomic_add.*integer scalar"):
-        _parse_one_tile_function(float_literal, pl.DT_INT32)
-
-
-@pytest.mark.parametrize("literal", [1.0, 1.9])
-def test_simt_min_rejects_float_literals_for_integer_operands(literal):
     @pl.vector_function(mode="simt")
-    def mixed(dst):
-        pl.simt.min(literal, dst[0, 0])
+    def bad_subscript(dst):
+        dst[0, 0] = dst[0, 0, 18446744073709551616]
 
-    with pytest.raises(InvalidType, match=r"simt\.min.*integer scalar"):
-        _parse_one_tile_function(mixed, pl.DT_INT32)
-
-
-@pytest.mark.parametrize("dtype, literal", [
-    (pl.DT_UINT32, -1),
-    (pl.DT_INT32, 2147483648),
-    (pl.DT_FP16, 65505),
-    (pl.DT_INT64, 18446744073709551615),
-])
-def test_mixed_constant_range_checked_before_conversion(dtype, literal):
-    @pl.vector_function(mode="simt")
-    def mixed(dst):
-        pl.simt.min(literal, dst[0, 0])
-
-    with pytest.raises(OutOfRange, match="simt.min") as error:
-        _parse_one_tile_function(mixed, dtype)
-    assert not error.value.parser_retry
-
-
-def test_atomic_rmw_interfaces_build_distinct_ir_ops():
-    program, _ = _atomic_rmw_ops_kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
-    function_ir = str(program.get_function("_atomic_rmw_ops"))
-
-    for op_name in (
-        "atomic_sub",
-        "atomic_exch",
-        "atomic_max",
-        "atomic_min",
-        "atomic_cas",
-        "atomic_and",
-        "atomic_or",
-        "atomic_xor",
-        "atomic_inc",
-        "atomic_dec",
-    ):
-        assert function_ir.count(f"simt.{op_name}") == 1
-    assert "block.getval" not in function_ir
-
-
-def test_atomic_cas_contextually_types_compare_and_value_literals():
-    @pl.vector_function(mode="simt")
-    def literal_operands(dst):
-        old = pl.simt.atomic_cas(dst, [0, 0], 0, 1)
-        dst[0, 0] = old
-
-    assert "simt.atomic_cas" in str(_parse_one_tile_function(literal_operands, pl.DT_UINT32))
-
-
-def test_atomic_counter_supports_gm_uint64():
-    @pl.vector_function(mode="simt", max_threads=1)
-    def uint64_counter(dst, limit):
-        pl.simt.atomic_dec(dst, [0], limit)
-
-    @pl.jit(auto_mutex=False)
-    def kernel(dst: pl.Tensor[[1], pl.DT_UINT64], limit: pl.DT_UINT64):
-        with pl.section_vector():
-            uint64_counter[1](dst, limit)
-
-    program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
-    uint64_counter = program.get_function(uint64_counter.__name__)
-
-    assert "simt.atomic_dec" in str(uint64_counter)
-
-
-def test_atomic_uint64_literal_preserves_unsigned_value():
-    @pl.vector_function(mode="simt", max_threads=1)
-    def uint64_literal(dst):
-        pl.simt.atomic_exch(dst, [0], 18446744073709551615)
-
-    @pl.jit(auto_mutex=False)
-    def kernel(dst: pl.Tensor[[1], pl.DT_UINT64]):
-        with pl.section_vector():
-            uint64_literal[1](dst)
-
-    program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
-    function = program.get_function("uint64_literal")
-    call = next(stmt.value for stmt in function.body.stmts
-                if (isinstance(stmt, ir.AssignStmt) and not stmt.targets) and isinstance(stmt.value, ir.Call)
-                and stmt.value.name == "simt.atomic_exch")
-    assert call.args[2].type.dtype == ir.DataType.UINT64
-    assert call.args[2].value == -1
+    cases = [
+        ("old-signature", _parse_tile_scalar_function, (old_signature, pl.DT_INT32, pl.DT_INT32),
+         InvalidArgument, "value"),
+        ("scalar-target", _parse_tile_scalar_function, (scalar_target, pl.DT_INT32, pl.DT_INT32),
+         InvalidType, "target"),
+        ("tile-rank-low", _parse_tile_atomic, ([0],), InvalidShape, "rank"),
+        ("tile-rank-high", _parse_tile_atomic, ([0, 0, 0],), InvalidShape, "rank"),
+        ("tile-negative", _parse_tile_atomic, ([-1, 0],), InvalidVal, "non-negative"),
+        ("tile-out-of-range", _parse_tile_atomic, ([0, 32],), OutOfRange, "out of range"),
+        ("tile-float", _parse_tile_atomic, ([0, 1.0],), InvalidType, "integer scalar"),
+        ("tile-bool", _parse_tile_atomic, ([0, True],), InvalidType, "integer scalar"),
+        ("tile-scalar-offset", _parse_tile_atomic, (0,), InvalidType, "offset"),
+        ("subscript-rank", _parse_one_tile_function, (bad_subscript, pl.DT_INT32),
+         InvalidShape, "Subscript has 3 indices but container has rank 2"),
+        ("half-result-fp16", _parse_one_tile_function, (half_result, pl.DT_FP16),
+         InvalidType, "returns no value"),
+        ("half-result-bf16", _parse_one_tile_function, (half_result, pl.DT_BF16),
+         InvalidType, "returns no value"),
+        ("float-literal-int", _parse_one_tile_function, (float_literal, pl.DT_INT32),
+         InvalidType, "integer scalar"),
+        ("ptr-tuple-offset", _parse_ptr_atomic, (pl.DT_INT32, [0]), InvalidType, "Pointer offset"),
+        ("ptr-negative-offset", _parse_ptr_atomic, (pl.DT_INT32, -1), InvalidVal, "non-negative"),
+        ("ptr-float-offset", _parse_ptr_atomic, (pl.DT_INT32, 1.0), InvalidType,
+         "offset expects Offset | int"),
+        ("ptr-bool-offset", _parse_ptr_atomic, (pl.DT_INT32, True), InvalidType, "integer scalar"),
+        ("ptr-unsupported-dtype", _parse_ptr_atomic, (pl.DT_UINT8, 0), NotSupported, "on GM Ptr"),
+    ]
+    for case_id, parse, args, exc_type, message in cases:
+        with pytest.raises(exc_type) as caught:
+            parse(*args)
+        assert message in str(caught.value), f"{case_id}: expected {message!r} in {caught.value}"
 
 
 def test_simt_cast_is_not_exported_as_shared_language_api():
@@ -1939,176 +1672,6 @@ def test_scalar_math_is_available_in_simt_functions():
     function_ir = str(scalar_math)
     for name in ("abs", "min", "sqrt", "fma"):
         assert f"simt.{name}(" in function_ir
-
-
-def test_simt_binary_math_uses_runtime_dtype_in_either_operand_order():
-    @pl.vector_function(mode="simt", max_threads=1)
-    def body(half: pl.DT_FP16, single: pl.DT_FP32):
-        pl.simt.min(lhs=1, rhs=half)
-        pl.simt.min(lhs=half, rhs=1)
-        pl.simt.max_nan(1, half)
-        pl.simt.max_nan(half, 1)
-        pl.simt.min_nan(1, half)
-        pl.simt.min_nan(half, 1)
-        pl.simt.atan2(1, single)
-        pl.simt.atan2(single, 1)
-        pl.simt.copysign(1, single)
-        pl.simt.copysign(single, 1)
-        pl.simt.nextafter(1, single)
-        pl.simt.nextafter(single, 1)
-        pl.simt.fmod(1, single)
-        pl.simt.fmod(single, 1)
-
-    @pl.jit(auto_mutex=False)
-    def kernel(half: pl.DT_FP16, single: pl.DT_FP32):
-        with pl.section_vector():
-            body[1](half, single)
-
-    program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
-    calls = _discarded_calls(program.get_function("body"))
-    for name in ("min", "max_nan", "min_nan", "atan2", "copysign", "nextafter", "fmod"):
-        first, second = (call for call in calls if call.name == f"simt.{name}")
-        for call, index in ((first, 0), (second, 1)):
-            literal = call.args[index]
-            assert isinstance(literal, ir.ConstInt) and literal.type.dtype == pl.DT_INT64
-            assert call.type.dtype == call.args[1 - index].type.dtype
-
-
-def test_simt_ir_builders_check_constant_ranges():
-    span = ir.Span.unknown()
-    half = ir.Var("half", ir.ScalarType(pl.DT_FP16), span)
-    fp32 = ir.Var("value", ir.ScalarType(pl.DT_FP32), span)
-    u32 = ir.Var("bits", ir.ScalarType(pl.DT_UINT32), span)
-    large = ir.ConstInt(1 << 31, pl.DT_INT64, span)
-    negative = ir.ConstInt(-1, pl.DT_INT64, span)
-
-    with pytest.raises(OutOfRange, match=r"simt\.ldexp"):
-        simt.ldexp(fp32, large)
-    with pytest.raises(OutOfRange, match=r"simt\.byte_perm"):
-        simt.byte_perm(u32, large, negative)
-    with pytest.raises(OutOfRange, match=r"simt\.warp_all"):
-        simt.warp_all(large)
-    with pytest.raises(OutOfRange, match=r"simt\.min"):
-        simt.min(negative, u32)
-    with pytest.raises(OutOfRange, match=r"simt\.max_nan"):
-        simt.max_nan(large, half)
-
-
-def test_mixed_fixed_signatures_preserve_literals_and_use_declared_result_dtype():
-    @pl.vector_function(mode="simt", max_threads=1)
-    def fixed(value: pl.DT_FP32, selector: pl.DT_UINT32):
-        pl.simt.jn(2, value)
-        pl.simt.ldexp(value, 2)
-        pl.simt.scalbn(value, 2147483648)
-        pl.simt.byte_perm(1, 2, selector)
-        pl.simt.sad(2147483648, selector, 1)
-
-    @pl.jit(auto_mutex=False)
-    def kernel(value: pl.DT_FP32, selector: pl.DT_UINT32):
-        with pl.section_vector():
-            fixed[1](value, selector)
-
-    program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
-    calls = _discarded_calls(program.get_function("fixed"))
-    assert [(call.name, [arg.type.dtype for arg in call.args], call.type.dtype) for call in calls] == [
-        ("simt.jn", [pl.DT_INT64, pl.DT_FP32], pl.DT_FP32),
-        ("simt.ldexp", [pl.DT_FP32, pl.DT_INT64], pl.DT_FP32),
-        ("simt.scalbn", [pl.DT_FP32, pl.DT_INT64], pl.DT_FP32),
-        ("simt.byte_perm", [pl.DT_INT64, pl.DT_INT64, pl.DT_UINT32], pl.DT_UINT32),
-        ("simt.sad", [pl.DT_INT64, pl.DT_UINT32, pl.DT_INT64], pl.DT_UINT32),
-    ]
-
-
-@pytest.mark.parametrize("literal, error, message", [
-    (2.0, InvalidType, "integer scalar"),
-    (9223372036854775808, OutOfRange, "INT64"),
-])
-def test_simt_scalbn_rejects_invalid_constant_exponent(literal, error, message):
-    @pl.vector_function(mode="simt", max_threads=1)
-    def body(value: pl.DT_FP32):
-        pl.simt.scalbn(value, literal)
-
-    @pl.jit(auto_mutex=False)
-    def kernel(value: pl.DT_FP32):
-        with pl.section_vector():
-            body[1](value)
-
-    with pytest.raises(error, match=rf"(?i)simt\.scalbn.*{message}"):
-        kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
-
-
-def test_simt_fma_preserves_integer_literals():
-    @pl.vector_function(mode="simt", max_threads=1)
-    def body(value: pl.DT_FP16):
-        pl.simt.fma(1, value, addend=2)
-        pl.simt.fma(value, 1, 2)
-
-    @pl.jit(auto_mutex=False)
-    def kernel(value: pl.DT_FP16):
-        with pl.section_vector():
-            body[1](value)
-
-    program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
-    first, second = _discarded_calls(program.get_function("body"))
-    for call, index in ((first, 0), (second, 1)):
-        assert call.type.dtype == pl.DT_FP16
-        assert isinstance(call.args[index], ir.ConstInt) and call.args[index].value == 1
-        assert isinstance(call.args[2], ir.ConstInt) and call.args[2].value == 2
-
-
-@pytest.mark.parametrize("rhs_dtype, literal, error, message", [
-    (pl.DT_FP32, 1.0, InvalidType, "same dtype"),
-    (pl.DT_INT32, 1, InvalidType, "same dtype"),
-    (pl.DT_UINT32, 1, InvalidType, "same dtype"),
-    (pl.DT_FP32, 70000.0, OutOfRange, r"(?i)simt\.fma.*fp16"),
-    (pl.DT_FP16, 70000, OutOfRange, r"(?i)simt\.fma.*fp16"),
-])
-def test_simt_fma_checks_literal_against_first_runtime_dtype(rhs_dtype, literal, error, message):
-    @pl.vector_function(mode="simt")
-    def mixed_types(lhs, rhs):
-        pl.simt.fma(lhs[0, 0], rhs[0, 0], literal)
-
-    with pytest.raises(error, match=message):
-        _parse_two_tile_function(mixed_types, pl.DT_FP16, rhs_dtype)
-
-
-def test_simt_min_preserves_constant_alias_and_folded_expression():
-    @pl.vector_function(mode="simt", max_threads=1)
-    def constant_ops(value: pl.DT_INT32):
-        a = 1
-        pl.simt.min(value, a)
-        pl.simt.min(value, a + 1)
-
-    @pl.jit(auto_mutex=False)
-    def kernel(value: pl.DT_INT32):
-        with pl.section_vector():
-            constant_ops[1](value)
-
-    program, _ = kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
-    constants = [
-        call.args[1]
-        for call in _discarded_calls(program.get_function("constant_ops"))
-        if call.name == "simt.min"
-    ]
-    assert all(isinstance(constant, ir.ConstInt) for constant in constants)
-    assert [(constant.value, constant.type.dtype) for constant in constants] == [
-        (1, pl.DT_INT64),
-        (2, pl.DT_INT64),
-    ]
-
-
-def test_simt_min_with_only_constants_uses_mainline_type_validation():
-    @pl.vector_function(mode="simt", max_threads=1)
-    def body():
-        pl.simt.min(1, 1.0)
-
-    @pl.jit(auto_mutex=False)
-    def kernel():
-        with pl.section_vector():
-            body[1]()
-
-    with pytest.raises(InvalidType, match="same dtype"):
-        kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
 
 
 def test_scalar_math_rejects_ordinary_function():

@@ -8,6 +8,9 @@
  * See LICENSE in the root of the software repository for the full text of the License.
  */
 
+#include <optional>
+#include <string>
+
 #include <pybind11/pybind11.h>
 #include <pybind11/stl.h>
 
@@ -28,6 +31,13 @@ void BindCodegen(py::module_& m)
 
     codegenModule.def("device_tensor_access", &CCECodegen::AnalyzeDeviceTensorAccess, py::arg("function"),
                       "Conservative tensor access in function parameter order.");
+    codegenModule.def(
+        "get_struct_cpp_type",
+        [](const std::string& name) -> std::optional<std::string> {
+            const auto* info = GetExternalStructInfo(name);
+            return info == nullptr ? std::nullopt : std::optional<std::string>(info->cpp_type);
+        },
+        py::arg("name"), "C++ type name mapped to an external StructType, or None when unmapped.");
 
     // TypeConverter class for type conversions
     py::class_<TypeConverter>(codegenModule, "TypeConverter", "Utility for converting IR types to pto-isa C++ types")

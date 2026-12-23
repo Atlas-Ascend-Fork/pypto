@@ -19,6 +19,7 @@ from pypto_pro._errors import InvalidArgument, InvalidOperation, InvalidShape, I
 import pypto_pro.language as pl
 import pypto_pro.language.distribute as pld
 import pytest
+from test_common import assert_ir_matches_dump
 
 _GOLDEN_DIR = Path(__file__).parent / "test_dist_op_dispatch_ir"
 
@@ -172,6 +173,39 @@ def test_dist_ir():
                     break
 
     _assert_ir(kernel, "test_dist_ir")
+
+
+def test_dist_simt_remote_ir():
+    """SIMT VF and standalone SIMT kernels accept Window and remote tensor views."""
+
+    @pl.vector_function(mode="simt")
+    def publish_callee(win, buf):
+        peer = (win.rank() + 1) % win.nrank()
+        signal = pld.remote_tensor(win, buf, peer)
+        tid = pl.simt.linear_thread_idx()
+        pl.simt.atomic_add(signal, [tid], 1)
+
+    @pl.vector_function(mode="simt", max_threads=8)
+    def publish(win, buf):
+        publish_callee(win, buf)
+
+    @pl.jit(auto_mutex=False)
+    def mixed_kernel(win: pld.Window, buf: pl.Tensor[[8], pl.DT_INT32]):
+        with pl.section_vector():
+            publish[8](win, buf)
+
+    @pl.jit(mode="simt", max_threads=8)
+    def simt_kernel(win: pld.Window, buf: pl.Tensor[[8], pl.DT_INT32]):
+        peer = (win.rank() + 1) % win.nrank()
+        signal = pld.remote_tensor(win, buf, peer)
+        tid = pl.simt.linear_thread_idx()
+        pl.simt.atomic_add(signal, [tid], 1)
+
+    mixed_program, _ = mixed_kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    assert_ir_matches_dump(mixed_program, _GOLDEN_DIR / "test_dist_simt_remote_vf.pypto")
+
+    simt_program, _ = simt_kernel.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
+    assert_ir_matches_dump(simt_program, _GOLDEN_DIR / "test_dist_simt_remote_kernel.pypto")
 
 
 # =============================================================================
@@ -541,7 +575,7 @@ def test_dist_parse_errors():
         ("bch-remote-ptr", buffer_channel_remote_ptr, InvalidOperation, "no method 'remote_ptr'"),
         ("bch-misaligned", buffer_channel_misaligned, InvalidVal, "64-byte aligned"),
         ("bch-too-small", buffer_channel_too_small, InvalidVal, "at least 128"),
-        ("bch-not-channel", buffer_channel_not_channel, InvalidType, "ch expects Struct"),
+        ("bch-not-channel", buffer_channel_not_channel, InvalidType, "must be a Channel storage reference"),
     ]
     for case_id, kernel, exc_type, message in cases:
         with pytest.raises(exc_type) as caught:

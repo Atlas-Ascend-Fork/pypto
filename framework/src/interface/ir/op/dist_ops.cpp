@@ -40,14 +40,27 @@ namespace ir {
 using npu::tile_fwk::ExternalError;
 
 namespace {
+bool IsNamedStructRef(const ExprPtr& expr, const char* name)
+{
+    auto ptrType = As<PtrType>(expr->GetType());
+    auto structType = ptrType != nullptr ? As<StructType>(ptrType->type_) : nullptr;
+    return structType != nullptr && structType->name_ == name;
+}
+
+void CheckStructRef(const std::vector<ExprPtr>& args, const char* opName, const char* structName)
+{
+    PRO_IR_CHECK(ExternalError::INVALID_TYPE, IsNamedStructRef(args[0], structName))
+        << opName << " first argument must be a " << structName << " storage reference, but got "
+        << args[0]->GetType()->TypeName();
+}
+
 TypePtr DeduceWindowGetType(const std::vector<ExprPtr>& args,
                             [[maybe_unused]] const std::vector<std::pair<std::string, std::any>>& kwargs)
 {
     PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, args.size() == 0x2)
         << "dist.window_get requires exactly 2 arguments, but got " << args.size();
 
-    PRO_IR_CHECK(ExternalError::INVALID_TYPE, As<WindowType>(args[0]->GetType()))
-        << "dist.window_get requires window to be WindowType, but got " << args[0]->GetType()->TypeName();
+    CheckStructRef(args, "dist.window_get", "Window");
     auto field = As<ConstInt>(args[1]);
     PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, field != nullptr)
         << "dist.window_get field index must be a compile-time constant";
@@ -63,8 +76,7 @@ TypePtr DeduceBarrierType(const std::vector<ExprPtr>& args, const std::vector<st
 {
     PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, args.size() == 0x1)
         << "dist.barrier requires exactly 1 argument (the window), but got " << args.size();
-    PRO_IR_CHECK(ExternalError::INVALID_TYPE, As<WindowType>(args[0]->GetType()))
-        << "dist.barrier requires window to be WindowType, but got " << args[0]->GetType()->TypeName();
+    CheckStructRef(args, "dist.barrier", "Window");
 
     int64_t timeoutCycles = 0;
     for (const auto& [name, value] : kwargs) {
@@ -92,7 +104,7 @@ TypePtr DeduceBarrierType(const std::vector<ExprPtr>& args, const std::vector<st
 REGISTER_OP("dist.window_get")
     .set_op_category("DistOp")
     .set_description("Read one scalar field of the device pypto::dist::Window descriptor")
-    .add_argument("window", "Window handle (WindowType)")
+    .add_argument("window", "Window reference (ptr<struct<Window>>)")
     .add_argument("field", "Field index (compile-time constant integer)")
     .f_deduce_type([]([[maybe_unused]] const std::vector<ExprPtr>& args,
                       [[maybe_unused]] const std::vector<std::pair<std::string, std::any>>& kwargs) {
@@ -103,7 +115,7 @@ REGISTER_OP("dist.barrier")
     .set_op_category("DistOp")
     .set_description("All-rank software barrier over the window's barrier region; "
                      "every AIV of every rank must execute it, timeout traps")
-    .add_argument("window", "Window handle (WindowType)")
+    .add_argument("window", "Window reference (ptr<struct<Window>>)")
     .f_deduce_type([]([[maybe_unused]] const std::vector<ExprPtr>& args,
                       [[maybe_unused]] const std::vector<std::pair<std::string, std::any>>& kwargs) {
         return DeduceBarrierType(args, kwargs);
@@ -146,27 +158,12 @@ const auto kIsNumericScalar = [](const ExprPtr& expr) {
     return scalar != nullptr && (scalar->dtype_.IsInt() || scalar->dtype_.IsFloat());
 };
 
-bool IsNamedStructRef(const ExprPtr& expr, const char* name)
-{
-    auto ptrType = As<PtrType>(expr->GetType());
-    auto structType = ptrType != nullptr ? As<StructType>(ptrType->type_) : nullptr;
-    return structType != nullptr && structType->name_ == name;
-}
-
-void CheckStructRef(const std::vector<ExprPtr>& args, const char* opName, const char* structName)
-{
-    PRO_IR_CHECK(ExternalError::INVALID_TYPE, IsNamedStructRef(args[0], structName))
-        << opName << " first argument must be a " << structName << " storage reference, but got "
-        << args[0]->GetType()->TypeName();
-}
-
 TypePtr DeduceDistChannelAtType(const std::vector<ExprPtr>& args,
                                 const std::vector<std::pair<std::string, std::any>>& kwargs)
 {
     PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, args.size() == 0x2)
         << "dist.channel_at requires 2 arguments [window, selector], but got " << args.size();
-    PRO_IR_CHECK(ExternalError::INVALID_TYPE, As<WindowType>(args[0]->GetType()))
-        << "dist.channel_at requires window to be WindowType, but got " << args[0]->GetType()->TypeName();
+    CheckStructRef(args, "dist.channel_at", "Window");
     PRO_IR_CHECK(ExternalError::INVALID_TYPE, IsIntScalar(args[1]))
         << "dist.channel_at selector must be an integer scalar, but got " << args[1]->GetType()->TypeName();
     for (const auto& [name, value] : kwargs) {
@@ -816,8 +813,7 @@ TypePtr DeduceDistRemotePtrType(const std::vector<ExprPtr>& args,
 {
     PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, args.size() == 0x3)
         << "dist.remote_ptr requires 3 arguments [window, ptr, peer], but got " << args.size();
-    PRO_IR_CHECK(ExternalError::INVALID_TYPE, As<WindowType>(args[0]->GetType()))
-        << "dist.remote_ptr requires window to be WindowType, but got " << args[0]->GetType()->TypeName();
+    CheckStructRef(args, "dist.remote_ptr", "Window");
     PRO_IR_CHECK(ExternalError::INVALID_TYPE, As<PtrType>(args[1]->GetType()))
         << "dist.remote_ptr requires a pointer into a registered region, but got " << args[1]->GetType()->TypeName();
     PRO_IR_CHECK(ExternalError::INVALID_TYPE, IsIntScalar(args[2]))
@@ -845,7 +841,7 @@ TypePtr DeduceDistChannelRemotePtrType(const std::vector<ExprPtr>& args,
 REGISTER_OP("dist.channel_at")
     .set_op_category("DistOp")
     .set_description("Resolve a channel-table resource handle on the device window")
-    .add_argument("window", "Window handle (WindowType)")
+    .add_argument("window", "Window reference (ptr<struct<Window>>)")
     .add_argument("selector", "Channel table index or peer rank (integer scalar)")
     .f_deduce_type([]([[maybe_unused]] const std::vector<ExprPtr>& args,
                       [[maybe_unused]] const std::vector<std::pair<std::string, std::any>>& kwargs) {
@@ -1160,7 +1156,7 @@ REGISTER_OP("dist.remote_ptr")
     .set_description("Typed pointer to a registered region of a peer's window (UB_MEM plane), "
                      "resolved from a local pointer into that region; advance with ptr.addptr and use "
                      "through ptr.make_tensor")
-    .add_argument("window", "Window handle (WindowType)")
+    .add_argument("window", "Window reference (ptr<struct<Window>>)")
     .add_argument("ptr", "Pointer into a registered memory region (PtrType); the region is resolved on device")
     .add_argument("peer", "Target rank (integer scalar)")
     .f_deduce_type([]([[maybe_unused]] const std::vector<ExprPtr>& args,

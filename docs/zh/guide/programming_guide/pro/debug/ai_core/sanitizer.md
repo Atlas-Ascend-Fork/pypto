@@ -486,7 +486,7 @@ PyPTO Sanitizer: 1 issue(s) detected
 
 ### SIMT标量访问越界
 
-SIMT线程块（@pypto_pro.language.vector_function(mode="simt")）内的GM标量访问（data[tid]）和原子操作（pl.simt.atomic_add等）同样被插桩。线程坐标在运行时求值，越界以线程坐标记录的形式进入报告，检出类型与Kernel主体共用GM_OUT_OF_BOUNDS或TILE_OUT_OF_BOUNDS。
+SIMT线程块（@pypto_pro.language.vector_function(mode="simt")）内的GM标量访问（data[tid]）和原子操作（pl.simt.atomic_add等）同样被插桩。线程坐标在运行时求值，越界以线程坐标记录的形式进入报告，检出类型与Kernel主体共用GM_OUT_OF_BOUNDS或TILE_OUT_OF_BOUNDS。GM Ptr目标的原子操作没有静态shape信息，不生成越界检查记录。
 
 #### SIMT标量访问越界
 

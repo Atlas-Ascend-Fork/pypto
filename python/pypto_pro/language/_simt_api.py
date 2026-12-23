@@ -28,7 +28,7 @@ from typing import Any, Union
 
 from pypto.pypto_impl.ir import RoundMode
 
-from ._api import DType, Offset, Scalar, Tensor, Tile, _api_decl
+from ._api import DType, Offset, Ptr, Scalar, Tensor, Tile, _api_decl
 
 
 class Simt:
@@ -707,65 +707,65 @@ class Simt:
 
     @staticmethod
     @_api_decl
-    def atomic_add(target: Union[Tile, Tensor], offset: Offset, value: Union[int, float]) -> Scalar | None:
-        """Atomically add ``value`` to one Tile or Tensor element.
+    def atomic_add(target: Union[Tile, Tensor, Ptr], offset: Offset | int, value: Union[int, float]) -> Scalar | None:
+        """Atomically add ``value`` to one element.
 
-        ``target`` is a Tile or Tensor. ``offset`` contains one element coordinate
-        per axis, such as ``[row, col]`` or ``[index]``. FP16/BF16 targets return no value;
-        other supported dtypes return the element value observed before the update.
+        For a GM Ptr, pass a linear element offset, as in ``atomic_add(ptr, tid, 1)``.
+        For a Tile or Tensor, pass one coordinate per axis, such as ``[row, col]``.
+        FP16/BF16 targets return no value. Other supported dtypes return the old value.
         """
 
     @staticmethod
     @_api_decl
-    def atomic_sub(target: Union[Tile, Tensor], offset: Offset, value: Union[int, float]) -> Scalar:
-        """Atomically subtract ``value`` from one Tile or Tensor element and return its old value."""
+    def atomic_sub(target: Union[Tile, Tensor, Ptr], offset: Offset | int, value: Union[int, float]) -> Scalar:
+        """Atomically subtract ``value`` from one element and return its old value."""
 
     @staticmethod
     @_api_decl
-    def atomic_exch(target: Union[Tile, Tensor], offset: Offset, value: Union[int, float]) -> Scalar:
-        """Atomically replace one Tile or Tensor element and return its old value."""
+    def atomic_exch(target: Union[Tile, Tensor, Ptr], offset: Offset | int, value: Union[int, float]) -> Scalar:
+        """Atomically replace one element and return its old value."""
 
     @staticmethod
     @_api_decl
-    def atomic_max(target: Union[Tile, Tensor], offset: Offset, value: Union[int, float]) -> Scalar | None:
+    def atomic_max(target: Union[Tile, Tensor, Ptr], offset: Offset | int, value: Union[int, float]) -> Scalar | None:
         """Atomically update an element with its maximum; FP16/BF16 return no value."""
 
     @staticmethod
     @_api_decl
-    def atomic_min(target: Union[Tile, Tensor], offset: Offset, value: Union[int, float]) -> Scalar | None:
+    def atomic_min(target: Union[Tile, Tensor, Ptr], offset: Offset | int, value: Union[int, float]) -> Scalar | None:
         """Atomically update an element with its minimum; FP16/BF16 return no value."""
 
     @staticmethod
     @_api_decl
-    def atomic_inc(target: Union[Tile, Tensor], offset: Offset, limit: Union[int, float]) -> Scalar:
+    def atomic_inc(target: Union[Tile, Tensor, Ptr], offset: Offset | int, limit: Union[int, float]) -> Scalar:
         """Atomically increment and wrap one unsigned counter element, returning its old value."""
 
     @staticmethod
     @_api_decl
-    def atomic_dec(target: Union[Tile, Tensor], offset: Offset, limit: Union[int, float]) -> Scalar:
+    def atomic_dec(target: Union[Tile, Tensor, Ptr], offset: Offset | int, limit: Union[int, float]) -> Scalar:
         """Atomically decrement and wrap one unsigned counter element, returning its old value."""
 
     @staticmethod
     @_api_decl
     def atomic_cas(
-        target: Union[Tile, Tensor], offset: Offset, compare: Union[int, float], value: Union[int, float],
+        target: Union[Tile, Tensor, Ptr], offset: Offset | int, compare: Union[int, float], value: Union[int, float],
     ) -> Scalar:
-        """Atomically compare and exchange one Tile or Tensor element, returning its old value."""
+        """Atomically compare and exchange one element, returning its old value."""
 
     @staticmethod
     @_api_decl
-    def atomic_and(target: Union[Tile, Tensor], offset: Offset, value: Union[int, float]) -> Scalar:
-        """Atomically apply bitwise AND to one Tile or Tensor element and return its old value."""
+    def atomic_and(target: Union[Tile, Tensor, Ptr], offset: Offset | int, value: Union[int, float]) -> Scalar:
+        """Atomically apply bitwise AND to one element and return its old value."""
 
     @staticmethod
     @_api_decl
-    def atomic_or(target: Union[Tile, Tensor], offset: Offset, value: Union[int, float]) -> Scalar:
-        """Atomically apply bitwise OR to one Tile or Tensor element and return its old value."""
+    def atomic_or(target: Union[Tile, Tensor, Ptr], offset: Offset | int, value: Union[int, float]) -> Scalar:
+        """Atomically apply bitwise OR to one element and return its old value."""
 
     @staticmethod
     @_api_decl
-    def atomic_xor(target: Union[Tile, Tensor], offset: Offset, value: Union[int, float]) -> Scalar:
-        """Atomically apply bitwise XOR to one Tile or Tensor element and return its old value."""
+    def atomic_xor(target: Union[Tile, Tensor, Ptr], offset: Offset | int, value: Union[int, float]) -> Scalar:
+        """Atomically apply bitwise XOR to one element and return its old value."""
 
     @staticmethod
     @_api_decl

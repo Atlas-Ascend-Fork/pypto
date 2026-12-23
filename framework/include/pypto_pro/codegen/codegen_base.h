@@ -129,11 +129,13 @@ protected:
 [[nodiscard]] std::string CppDeclarator(const ir::TypePtr& type, const std::string& name);
 
 /**
- * \brief C++ type name and runtime header for an external StructType, or null if unknown.
+ * \brief C++ type name and runtime headers for an external StructType, or null if unknown.
  */
 struct ExternalStructInfo {
     const char* cpp_type;
     const char* header;
+    /// Header for standalone SIMT kernels when it differs from ``header`` (nullptr otherwise).
+    const char* simt_kernel_header;
 };
 
 [[nodiscard]] const ExternalStructInfo* GetExternalStructInfo(const std::string& name);

@@ -267,12 +267,31 @@ TypePtr DeduceSimtAtomicType(const std::string& opName, size_t operandCount, std
         << opName << " requires container, offset, and " << operandCount << " scalar operand(s)";
     PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, kwargs.empty()) << opName << " does not accept keyword arguments";
 
-    ValidateScalarAccessIndex(args[0], args[1], opName);
-    auto tileType = As<TileType>(args[0]->GetType());
-    auto tensorType = As<TensorType>(args[0]->GetType());
-    DataType dtype = tileType ? tileType->dtype_ : tensorType->dtype_;
-    PRO_IR_CHECK(ExternalError::NOT_IMPLEMENTED_ERROR, IsDtypeInList(dtype, tileType ? ubDtypes : gmDtypes))
-        << opName << " does not support dtype " << dtype.ToString() << " on " << (tileType ? "UB Tile" : "GM Tensor");
+    const auto& target = args[0]->GetType();
+    DataType dtype;
+    const char* container;
+    bool isUbTile = false;
+    if (auto ptrType = As<PtrType>(target)) {
+        PRO_IR_CHECK(ExternalError::INVALID_TYPE, ptrType->memorySpace_ == MemorySpace::DDR)
+            << opName << " requires a GM pointer";
+        auto offset = As<ScalarType>(args[1]->GetType());
+        PRO_IR_CHECK(ExternalError::INVALID_TYPE, offset && offset->dtype_.IsInt())
+            << opName << " pointer offset must be an integer scalar";
+        dtype = ExtractPtrElemDataType(ptrType);
+        container = "GM Ptr";
+    } else {
+        ValidateScalarAccessIndex(args[0], args[1], opName);
+        if (auto tileType = As<TileType>(target)) {
+            dtype = tileType->dtype_;
+            container = "UB Tile";
+            isUbTile = true;
+        } else {
+            dtype = As<TensorType>(target)->dtype_;
+            container = "GM Tensor";
+        }
+    }
+    PRO_IR_CHECK(ExternalError::NOT_IMPLEMENTED_ERROR, IsDtypeInList(dtype, isUbTile ? ubDtypes : gmDtypes))
+        << opName << " does not support dtype " << dtype.ToString() << " on " << container;
 
     for (size_t i = 0; i < operandCount; ++i) {
         const auto& operand = args[i + NUM_VALUE_2];
@@ -1279,8 +1298,8 @@ REGISTER_OP("simt.fma")
 
 REGISTER_OP("simt.atomic_add")
     .set_op_category("SimtOp")
-    .set_description("Atomically add to one UB Tile or GM Tensor element; FP16/BF16 return no value")
-    .add_argument("container", "Destination Tile or Tensor")
+    .set_description("Atomically add to one UB Tile, GM Tensor, or GM Ptr element; FP16/BF16 return no value")
+    .add_argument("container", "Destination Tile, Tensor, or GM Ptr")
     .add_argument("offset", "Integer element offset or tuple of integer coordinates")
     .add_argument("value", "Scalar addend")
     .f_deduce_type([](const std::vector<ExprPtr>& args, const std::vector<std::pair<std::string, std::any>>& kwargs) {
@@ -1293,8 +1312,8 @@ REGISTER_OP("simt.atomic_add")
 
 REGISTER_OP("simt.atomic_sub")
     .set_op_category("SimtOp")
-    .set_description("Atomically subtract from one UB Tile or GM Tensor element and return its old value")
-    .add_argument("container", "Destination Tile or Tensor")
+    .set_description("Atomically subtract from one UB Tile, GM Tensor, or GM Ptr element and return its old value")
+    .add_argument("container", "Destination Tile, Tensor, or GM Ptr")
     .add_argument("offset", "Integer element offset or tuple of integer coordinates")
     .add_argument("value", "Scalar subtrahend")
     .f_deduce_type([](const std::vector<ExprPtr>& args, const std::vector<std::pair<std::string, std::any>>& kwargs) {
@@ -1305,8 +1324,8 @@ REGISTER_OP("simt.atomic_sub")
 
 REGISTER_OP("simt.atomic_exch")
     .set_op_category("SimtOp")
-    .set_description("Atomically exchange one UB Tile or GM Tensor element and return its old value")
-    .add_argument("container", "Destination Tile or Tensor")
+    .set_description("Atomically exchange one UB Tile, GM Tensor, or GM Ptr element and return its old value")
+    .add_argument("container", "Destination Tile, Tensor, or GM Ptr")
     .add_argument("offset", "Integer element offset or tuple of integer coordinates")
     .add_argument("value", "Replacement scalar")
     .f_deduce_type([](const std::vector<ExprPtr>& args, const std::vector<std::pair<std::string, std::any>>& kwargs) {
@@ -1317,8 +1336,8 @@ REGISTER_OP("simt.atomic_exch")
 
 REGISTER_OP("simt.atomic_max")
     .set_op_category("SimtOp")
-    .set_description("Atomically maximize one UB Tile or GM Tensor element; FP16/BF16 return no value")
-    .add_argument("container", "Destination Tile or Tensor")
+    .set_description("Atomically maximize one UB Tile, GM Tensor, or GM Ptr element; FP16/BF16 return no value")
+    .add_argument("container", "Destination Tile, Tensor, or GM Ptr")
     .add_argument("offset", "Integer element offset or tuple of integer coordinates")
     .add_argument("value", "Candidate scalar")
     .f_deduce_type([](const std::vector<ExprPtr>& args, const std::vector<std::pair<std::string, std::any>>& kwargs) {
@@ -1331,8 +1350,8 @@ REGISTER_OP("simt.atomic_max")
 
 REGISTER_OP("simt.atomic_min")
     .set_op_category("SimtOp")
-    .set_description("Atomically minimize one UB Tile or GM Tensor element; FP16/BF16 return no value")
-    .add_argument("container", "Destination Tile or Tensor")
+    .set_description("Atomically minimize one UB Tile, GM Tensor, or GM Ptr element; FP16/BF16 return no value")
+    .add_argument("container", "Destination Tile, Tensor, or GM Ptr")
     .add_argument("offset", "Integer element offset or tuple of integer coordinates")
     .add_argument("value", "Candidate scalar")
     .f_deduce_type([](const std::vector<ExprPtr>& args, const std::vector<std::pair<std::string, std::any>>& kwargs) {
@@ -1346,7 +1365,7 @@ REGISTER_OP("simt.atomic_min")
 REGISTER_OP("simt.atomic_inc")
     .set_op_category("SimtOp")
     .set_description("Atomically increment one wrapping counter element and return its old value")
-    .add_argument("container", "Destination Tile or Tensor")
+    .add_argument("container", "Destination Tile, Tensor, or GM Ptr")
     .add_argument("offset", "Integer element offset or tuple of integer coordinates")
     .add_argument("limit", "Inclusive wrap limit")
     .f_deduce_type([](const std::vector<ExprPtr>& args, const std::vector<std::pair<std::string, std::any>>& kwargs) {
@@ -1357,7 +1376,7 @@ REGISTER_OP("simt.atomic_inc")
 REGISTER_OP("simt.atomic_dec")
     .set_op_category("SimtOp")
     .set_description("Atomically decrement one wrapping counter element and return its old value")
-    .add_argument("container", "Destination Tile or Tensor")
+    .add_argument("container", "Destination Tile, Tensor, or GM Ptr")
     .add_argument("offset", "Integer element offset or tuple of integer coordinates")
     .add_argument("limit", "Inclusive wrap limit")
     .f_deduce_type([](const std::vector<ExprPtr>& args, const std::vector<std::pair<std::string, std::any>>& kwargs) {
@@ -1367,8 +1386,9 @@ REGISTER_OP("simt.atomic_dec")
 
 REGISTER_OP("simt.atomic_cas")
     .set_op_category("SimtOp")
-    .set_description("Atomically compare and exchange one UB Tile or GM Tensor element and return its old value")
-    .add_argument("container", "Destination Tile or Tensor")
+    .set_description(
+        "Atomically compare and exchange one UB Tile, GM Tensor, or GM Ptr element and return its old value")
+    .add_argument("container", "Destination Tile, Tensor, or GM Ptr")
     .add_argument("offset", "Integer element offset or tuple of integer coordinates")
     .add_argument("compare", "Expected scalar")
     .add_argument("value", "Replacement scalar")
@@ -1380,8 +1400,9 @@ REGISTER_OP("simt.atomic_cas")
 
 REGISTER_OP("simt.atomic_and")
     .set_op_category("SimtOp")
-    .set_description("Atomically apply bitwise AND to one UB Tile or GM Tensor element and return its old value")
-    .add_argument("container", "Destination Tile or Tensor")
+    .set_description(
+        "Atomically apply bitwise AND to one UB Tile, GM Tensor, or GM Ptr element and return its old value")
+    .add_argument("container", "Destination Tile, Tensor, or GM Ptr")
     .add_argument("offset", "Integer element offset or tuple of integer coordinates")
     .add_argument("value", "Scalar bit mask")
     .f_deduce_type([](const std::vector<ExprPtr>& args, const std::vector<std::pair<std::string, std::any>>& kwargs) {
@@ -1392,8 +1413,9 @@ REGISTER_OP("simt.atomic_and")
 
 REGISTER_OP("simt.atomic_or")
     .set_op_category("SimtOp")
-    .set_description("Atomically apply bitwise OR to one UB Tile or GM Tensor element and return its old value")
-    .add_argument("container", "Destination Tile or Tensor")
+    .set_description(
+        "Atomically apply bitwise OR to one UB Tile, GM Tensor, or GM Ptr element and return its old value")
+    .add_argument("container", "Destination Tile, Tensor, or GM Ptr")
     .add_argument("offset", "Integer element offset or tuple of integer coordinates")
     .add_argument("value", "Scalar bit mask")
     .f_deduce_type([](const std::vector<ExprPtr>& args, const std::vector<std::pair<std::string, std::any>>& kwargs) {
@@ -1404,8 +1426,9 @@ REGISTER_OP("simt.atomic_or")
 
 REGISTER_OP("simt.atomic_xor")
     .set_op_category("SimtOp")
-    .set_description("Atomically apply bitwise XOR to one UB Tile or GM Tensor element and return its old value")
-    .add_argument("container", "Destination Tile or Tensor")
+    .set_description(
+        "Atomically apply bitwise XOR to one UB Tile, GM Tensor, or GM Ptr element and return its old value")
+    .add_argument("container", "Destination Tile, Tensor, or GM Ptr")
     .add_argument("offset", "Integer element offset or tuple of integer coordinates")
     .add_argument("value", "Scalar bit mask")
     .f_deduce_type([](const std::vector<ExprPtr>& args, const std::vector<std::pair<std::string, std::any>>& kwargs) {

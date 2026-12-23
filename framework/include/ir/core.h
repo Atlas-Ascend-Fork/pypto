@@ -117,7 +117,6 @@ enum class ObjectKind {
     ArrayType,
     StructType,
     LogicalTensorType,
-    WindowType,
     RegType,
     SimtGroupType,
 

@@ -75,8 +75,9 @@ std::string CppDeclarator(const ir::TypePtr& type, const std::string& name) { re
 const ExternalStructInfo* GetExternalStructInfo(const std::string& name)
 {
     static const std::map<std::string, ExternalStructInfo> infos = {
-        {"Channel", {"pypto::dist::Channel", "pypto_distribute.h"}},
-        {"BufferChannel", {"pypto::dist::BufferChannel", "pypto_distribute.h"}},
+        {"Channel", {"pypto::dist::Channel", "pypto_distribute.h", nullptr}},
+        {"BufferChannel", {"pypto::dist::BufferChannel", "pypto_distribute.h", nullptr}},
+        {"Window", {"pypto::dist::Window", "pypto_distribute.h", "pypto_distribute_simt_kernel.h"}},
     };
     auto it = infos.find(name);
     return it == infos.end() ? nullptr : &it->second;

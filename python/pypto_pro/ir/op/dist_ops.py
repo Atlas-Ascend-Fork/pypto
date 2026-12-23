@@ -19,6 +19,7 @@ from .._utils import (
     _get_span_or_capture,
     _is_int,
     _is_none,
+    _is_struct_type,
     _normalize_expr,
     require_const_bool,
     require_const_int,
@@ -30,29 +31,27 @@ from ._op_registry import op_impl
 from .ptr_ops import as_ptr, make_ptr, make_tensor
 
 
-@op_impl("dist.Window.rank")
-def _build_window_rank(self, window: Expr, /, *, span: Span) -> Call:
-    field = _ir_core.ConstInt(0, _ir_core.DataType.INT64, span)
-    return _ir_core.create_op_call("dist.window_get", [window, field], {}, span)
+class WindowBuilder:
+    """Builders for ``pld.Window`` methods."""
 
+    def rank(self, window: Expr, /, *, span: Span) -> Call:
+        field = _ir_core.ConstInt(0, _ir_core.DataType.INT64, span)
+        return _ir_core.create_op_call("dist.window_get", [window, field], {}, span)
 
-@op_impl("dist.Window.nrank")
-def _build_window_nrank(self, window: Expr, /, *, span: Span) -> Call:
-    field = _ir_core.ConstInt(1, _ir_core.DataType.INT64, span)
-    return _ir_core.create_op_call("dist.window_get", [window, field], {}, span)
+    def nrank(self, window: Expr, /, *, span: Span) -> Call:
+        field = _ir_core.ConstInt(1, _ir_core.DataType.INT64, span)
+        return _ir_core.create_op_call("dist.window_get", [window, field], {}, span)
 
-
-@op_impl("dist.Window.channel_at")
-def _build_window_channel_at(self, window: Expr, /, index=None, *, peer=None, span: Span | None = None) -> Call:
-    api = "win.channel_at"
-    window = _window_param(window, api, "win")
-    index = _optional_int_operand(index, api, "index") if index is not None else None
-    peer = _optional_int_operand(peer, api, "peer") if peer is not None else None
-    if (index is None) == (peer is None):
-        raise InvalidArgument(f"{api} requires exactly one of 'index' and 'peer'")
-    selector = index if index is not None else peer
-    require_int(selector, subject=f"{api} {'index' if index is not None else 'peer'}", lower_bound=0)
-    return _ir_core.create_op_call("dist.channel_at", [window, selector], {"by_peer": index is None}, span)
+    def channel_at(self, window: Expr, /, index=None, *, peer=None, span: Span | None = None) -> Call:
+        api = "win.channel_at"
+        window = _window_param(window, api, "win")
+        index = _optional_int_operand(index, api, "index") if index is not None else None
+        peer = _optional_int_operand(peer, api, "peer") if peer is not None else None
+        if (index is None) == (peer is None):
+            raise InvalidArgument(f"{api} requires exactly one of 'index' and 'peer'")
+        selector = index if index is not None else peer
+        require_int(selector, subject=f"{api} {'index' if index is not None else 'peer'}", lower_bound=0)
+        return _ir_core.create_op_call("dist.channel_at", [window, selector], {"by_peer": index is None}, span)
 
 
 def barrier(
@@ -139,7 +138,7 @@ def _build_remote_ptr(self, window, tensor, peer, *, span: Span | None = None):
 
 def _window_param(window, api, arg_name):
     """A parsed operand that must be a kernel window parameter (``pld.Window`` Var)."""
-    if not isinstance(window, _ir_core.Var) or not isinstance(window.type, _ir_core.WindowType):
+    if not isinstance(window, _ir_core.Var) or not _is_struct_type(window.type, name="Window"):
         raise InvalidType(f"{api} {arg_name} must be a kernel window parameter")
     return window
 

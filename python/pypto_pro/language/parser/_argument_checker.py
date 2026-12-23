@@ -258,7 +258,7 @@ _LEAF_TYPES: dict[str, tuple[type, ...]] = {
     "TileGroup": (ir.TileType, ir.TensorType, ir.TupleType),
     "Struct": (ir.TupleType, _StructStorage),
     "Ptr": (ir.PtrType,),
-    "Window": (ir.WindowType,),
+    "Window": (_StructStorage,),
     # Every scalar, written as a literal or lowered to an IR value. A bool is one
     # of them: whether it is a legal value in a given position -- an event id, a
     # loop bound -- is the builder's judgement, not this gate's.

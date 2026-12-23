@@ -21,7 +21,7 @@ from typing import Any
 
 from pypto.pypto_impl import ir
 from pypto_pro.ir import IRBuilder
-from pypto_pro.ir._utils import _is_none, _is_reference_type, require_scalar_with_dtype
+from pypto_pro.ir._utils import _is_none, _is_reference_type, _is_struct_type, require_scalar_with_dtype
 
 from ..._errors import (
     CommonInner,
@@ -421,30 +421,6 @@ class ASTParser(
             return None
         cls = self.expr_evaluator.closure_vars.get(annotation.id)
         return cls if is_tiling_class(cls) else None
-
-    @staticmethod
-    def _window_param_class() -> type | None:
-        """The pybind Window class from pypto_impl.dist, or None when unavailable.
-
-        Absent on non-CANN builds (the dist submodule is compiled under BUILD_WITH_CANN),
-        where window annotations are simply not a thing.
-        """
-        from pypto import pypto_impl
-
-        return getattr(getattr(pypto_impl, "dist", None), "Window", None)
-
-    def is_window_annotation(self, annotation: ast.expr) -> bool:
-        """True when the annotation evaluates to the pld.Window class (``win: pld.Window``)."""
-        if not isinstance(annotation, (ast.Name, ast.Attribute)):
-            return False
-        window_cls = self._window_param_class()
-        if window_cls is None:
-            return False
-        try:
-            success, value = self.expr_evaluator.try_eval_expr(annotation)
-        except Exception:  # probing an arbitrary annotation; evaluation failure means "not ours"
-            return False
-        return success and value is window_cls
 
     def parse_function(
         self,
@@ -915,7 +891,7 @@ class ASTParser(
 
     @staticmethod
     def _validate_simt_kernel_param(param_name: str, param_type: ir.Type, param_span: ir.Span) -> None:
-        if isinstance(param_type, ir.ScalarType):
+        if isinstance(param_type, ir.ScalarType) or _is_struct_type(param_type, name="Window"):
             return
         if not isinstance(param_type, ir.TensorType):
             raise InvalidVal(
@@ -991,14 +967,6 @@ class ASTParser(
             self.scope_manager.define_var(param_name, tiling_var, allow_redef=True)
             return False
 
-        # 1b) pld.Window annotation: an opaque WindowType handle. The launch ABI passes
-        # the device dist::Window descriptor pointer; field reads lower to scalar GM
-        # loads via dist.window_get.
-        if arg.annotation is not None and self.is_window_annotation(arg.annotation):
-            window_var = f.param(param_name, ir.WindowType(), param_span)
-            self.scope_manager.define_var(param_name, window_var, allow_redef=True)
-            return False
-
         struct_ptr = self._resolve_struct_param_type(arg, param_span)
         if struct_ptr is not None:
             param_type = struct_ptr
@@ -1028,31 +996,32 @@ class ASTParser(
                 )
             return None
 
-        if (
-            not self._kernel_entry
-            or self._current_func_type != ir.FunctionType.Opaque
-            or self._target not in (ir.SectionKind.Cube, ir.SectionKind.Vector)
-        ):
-            raise NotSupported(
-                f"Struct parameter '{arg.arg}' of type '{struct_type.name}' is only "
-                "supported on eager AICore SIMD @pl.jit kernel entries",
-                span=span,
-                hint="Pass the struct fields explicitly or move the access into the kernel body.",
-            )
-        try:
-            ir.sizeof(struct_type)
-        except ValueError as error:
-            raise NotSupported(
-                f"Struct parameter '{arg.arg}' of type '{struct_type.name}' cannot cross the GM ABI: {error}",
-                span=span,
-            ) from None
+        if not struct_type.is_external:
+            if (
+                not self._kernel_entry
+                or self._current_func_type != ir.FunctionType.Opaque
+                or self._target not in (ir.SectionKind.Cube, ir.SectionKind.Vector)
+            ):
+                raise NotSupported(
+                    f"Struct parameter '{arg.arg}' of type '{struct_type.name}' is only "
+                    "supported on eager AICore SIMD @pl.jit kernel entries",
+                    span=span,
+                    hint="Pass the struct fields explicitly or move the access into the kernel body.",
+                )
+            try:
+                ir.sizeof(struct_type)
+            except ValueError as error:
+                raise NotSupported(
+                    f"Struct parameter '{arg.arg}' of type '{struct_type.name}' cannot cross the GM ABI: {error}",
+                    span=span,
+                ) from None
         return ir.PtrType(struct_type, ir.MemorySpace.DDR)
 
     def _resolve_callsite_param_type(
         self, arg: ast.arg, parameter_index: int, span: ir.Span, callsite_type: ir.Type, is_local: bool
     ) -> ir.Type:
         """Check the inferred VF argument type against its optional annotation."""
-        if _is_reference_type(callsite_type):
+        if _is_reference_type(callsite_type) and not _is_struct_type(callsite_type, name="Window"):
             raise NotSupported(f"VF parameter '{arg.arg}' cannot accept an aggregate reference", span=span)
         if arg.annotation is not None and not is_local:
             annotated_type = self.type_resolver.resolve_param_type(

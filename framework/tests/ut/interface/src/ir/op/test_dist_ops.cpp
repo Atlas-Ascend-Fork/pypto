@@ -35,12 +35,20 @@ namespace ir {
 
 using namespace test_helpers;
 
+namespace {
+TypePtr WindowRefType()
+{
+    static const auto windowType = std::make_shared<StructType>("Window", std::vector<StructField>{}, Sp(), true);
+    return std::make_shared<PtrType>(windowType, MemorySpace::DDR);
+}
+} // namespace
+
 class DistChannelOpsTest : public testing::Test {};
 
 TEST_F(DistChannelOpsTest, ChannelAt_ReturnsInt64Scalar)
 {
     auto& reg = OpRegistry::GetInstance();
-    auto window = std::make_shared<Var>("win", GetWindowType(), Sp());
+    auto window = std::make_shared<Var>("win", WindowRefType(), Sp());
     auto call = reg.Create("dist.channel_at", {window, MakeScalarVar("index", DataType::INT64)}, Sp());
     ASSERT_NE(call, nullptr);
     auto result_type = As<ScalarType>(call->GetType());
@@ -51,7 +59,7 @@ TEST_F(DistChannelOpsTest, ChannelAt_ReturnsInt64Scalar)
 TEST_F(DistChannelOpsTest, ChannelAt_RejectsInvalidArguments)
 {
     auto& reg = OpRegistry::GetInstance();
-    auto window = std::make_shared<Var>("win", GetWindowType(), Sp());
+    auto window = std::make_shared<Var>("win", WindowRefType(), Sp());
     auto index = MakeScalarVar("index", DataType::INT64);
 
     EXPECT_THROW((void)reg.Create("dist.channel_at", {window}, Sp()), npu::tile_fwk::Error);

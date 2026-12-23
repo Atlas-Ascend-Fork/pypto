@@ -25,8 +25,7 @@ template<class Tile, uint32_t N> struct SyncedTile {
 #endif
 #include <pypto_distribute.h>
 #include <pypto_dump.h>
-#include <pypto_distribute.h>
-__aicore__ inline void _dist_pointer_codegen_kernel_impl_vector(__gm__ uint8_t* win_0_ptr, __gm__ uint8_t* ws_0_ptr, __gm__ int64_t* sig_0_ptr, __gm__ int32_t* sig32_0_ptr, __gm__ bfloat16_t* src_0_ptr, __gm__ bfloat16_t* out_0_ptr, __gm__ int64_t* out2_0_ptr, __gm__ float* out2f_0_ptr)
+__aicore__ inline void _dist_pointer_codegen_kernel_impl_vector(__gm__ pypto::dist::Window* win_0, __gm__ uint8_t* ws_0_ptr, __gm__ int64_t* sig_0_ptr, __gm__ int32_t* sig32_0_ptr, __gm__ bfloat16_t* src_0_ptr, __gm__ bfloat16_t* out_0_ptr, __gm__ int64_t* out2_0_ptr, __gm__ float* out2f_0_ptr)
 {
 
     using out_0ShapeDim5 = pto::TileShape2D<bfloat16_t, pto::DYNAMIC, pto::DYNAMIC, Layout::ND>;
@@ -37,11 +36,11 @@ __aicore__ inline void _dist_pointer_codegen_kernel_impl_vector(__gm__ uint8_t* 
     pypto::dist::Channel _struct_0_0_storage;
     pypto::dist::BufferChannel _struct_1_0_storage;
     pypto::dist::Channel _struct_2_0_storage;
-    auto me_0 = ((__gm__ pypto::dist::Window*)win_0_ptr)->rank;
-    auto nr_0 = ((__gm__ pypto::dist::Window*)win_0_ptr)->nrank;
+    auto me_0 = ((__gm__ pypto::dist::Window*)win_0)->rank;
+    auto nr_0 = ((__gm__ pypto::dist::Window*)win_0)->nrank;
     auto _expr_tmp_0_0 = static_cast<int64_t>((((int64_t)me_0) + 1));
     auto peer_0 = static_cast<int64_t>(({int64_t __pypto_lhs = (_expr_tmp_0_0), __pypto_rhs = (((int64_t)nr_0));int64_t __pypto_rem = __pypto_lhs % __pypto_rhs;__pypto_rem + ((__pypto_rem != 0 && ((__pypto_rem < 0) != (__pypto_rhs < 0))) ? __pypto_rhs : 0);}));
-    auto rptr_0 = reinterpret_cast<__gm__ uint8_t*>(pypto::dist::RemotePtr(reinterpret_cast<__gm__ pypto::dist::Window*>(win_0_ptr), reinterpret_cast<int64_t>(((__gm__ uint8_t*)(ws_0_ptr))), static_cast<int32_t>(peer_0)));
+    auto rptr_0 = reinterpret_cast<__gm__ uint8_t*>(pypto::dist::RemotePtr(reinterpret_cast<__gm__ pypto::dist::Window*>(win_0), reinterpret_cast<int64_t>(((__gm__ uint8_t*)(ws_0_ptr))), static_cast<int32_t>(peer_0)));
     int64_t _tuple_anchor_1_0[] = {static_cast<int64_t>(8), static_cast<int64_t>(16)};
     using view_0ShapeDim5 = pto::TileShape2D<bfloat16_t, pto::DYNAMIC, pto::DYNAMIC, Layout::ND>;
     using view_0StrideDim5 = pto::Stride<-1, -1, -1, -1, -1>;
@@ -92,7 +91,7 @@ __aicore__ inline void _dist_pointer_codegen_kernel_impl_vector(__gm__ uint8_t* 
         }
         continue;
     }
-    pypto::dist::InitChannel(_struct_0_0_storage, reinterpret_cast<__gm__ AscendC::ChannelEntity*>(static_cast<uint64_t>(pypto::dist::ChannelAtPeer(reinterpret_cast<__gm__ pypto::dist::Window*>(win_0_ptr), static_cast<int32_t>(peer_0)))), reinterpret_cast<__ubuf__ uint8_t*>(static_cast<uint64_t>(8192)));
+    pypto::dist::InitChannel(_struct_0_0_storage, reinterpret_cast<__gm__ AscendC::ChannelEntity*>(static_cast<uint64_t>(pypto::dist::ChannelAtPeer(reinterpret_cast<__gm__ pypto::dist::Window*>(win_0), static_cast<int32_t>(peer_0)))), reinterpret_cast<__ubuf__ uint8_t*>(static_cast<uint64_t>(8192)));
     auto wptr_0 = _struct_0_0_storage.RemoteAddr<uint8_t>(reinterpret_cast<int64_t>(((__gm__ uint8_t*)(ws_0_ptr))));
     auto sig_rptr_0 = _struct_0_0_storage.RemoteAddr<int64_t>(reinterpret_cast<int64_t>(((__gm__ int64_t*)(sig_0_ptr))));
     auto _expr_tmp_17_0 = (sig_rptr_0 + me_0);
@@ -166,7 +165,7 @@ __aicore__ inline void _dist_pointer_codegen_kernel_impl_vector(__gm__ uint8_t* 
         }
         continue;
     }
-    pypto::dist::InitChannel(_struct_2_0_storage, reinterpret_cast<__gm__ AscendC::ChannelEntity*>(static_cast<uint64_t>(pypto::dist::ChannelAtPeer(reinterpret_cast<__gm__ pypto::dist::Window*>(win_0_ptr), static_cast<int32_t>(peer_0)))), reinterpret_cast<__ubuf__ uint8_t*>(static_cast<uint64_t>(12288)));
+    pypto::dist::InitChannel(_struct_2_0_storage, reinterpret_cast<__gm__ AscendC::ChannelEntity*>(static_cast<uint64_t>(pypto::dist::ChannelAtPeer(reinterpret_cast<__gm__ pypto::dist::Window*>(win_0), static_cast<int32_t>(peer_0)))), reinterpret_cast<__ubuf__ uint8_t*>(static_cast<uint64_t>(12288)));
     auto _expr_tmp_47_0 = _struct_2_0_storage.RemoteAddr<uint8_t>(reinterpret_cast<int64_t>(((__gm__ uint8_t*)(ws_0_ptr))));
     auto _expr_tmp_48_0 = (_expr_tmp_47_0 + 256);
     _struct_2_0_storage.Write<INT64_MAX, true, 32>(reinterpret_cast<GM_ADDR>(_expr_tmp_48_0), reinterpret_cast<__gm__ uint8_t*>(src_0_ptr), static_cast<int64_t>(static_cast<int64_t>(({int64_t __pypto_lhs = (static_cast<int64_t>((static_cast<int64_t>((16 * 8)) * 16))), __pypto_rhs = (8);int64_t __pypto_quot = __pypto_lhs / __pypto_rhs;__pypto_quot - (((__pypto_lhs < 0) != (__pypto_rhs < 0)) && (__pypto_lhs % __pypto_rhs != 0));}))));
@@ -183,7 +182,7 @@ __aicore__ inline void _dist_pointer_codegen_kernel_impl_vector(__gm__ uint8_t* 
     _struct_0_0_storage.Drain<INT64_MAX>(_expr_tmp_53_0);
     auto _expr_tmp_54_0 = _struct_0_0_storage.CqPi();
     _struct_1_0_storage.Drain<INT64_MAX>(_expr_tmp_54_0);
-    pypto::dist::BarrierSync<5000000000LL, true>(reinterpret_cast<__gm__ pypto::dist::Window*>(win_0_ptr));
+    pypto::dist::BarrierSync<5000000000LL, true>(reinterpret_cast<__gm__ pypto::dist::Window*>(win_0));
     int64_t _tuple_anchor_55_0[] = {static_cast<int64_t>(0), static_cast<int64_t>(0)};
     out_0.SetShape<pto::GlobalTensorDim::DIM_3, pto::GlobalTensorDim::DIM_4>(static_cast<int64_t>(t_0.tile.GetValidRow()), static_cast<int64_t>(t_0.tile.GetValidCol()));
     TASSIGN(out_0, out_0_ptr + (0 * (16) + 0));
@@ -196,6 +195,6 @@ __aicore__ inline void _dist_pointer_codegen_kernel_impl_vector(__gm__ uint8_t* 
 __aicore__ inline void _dist_pointer_codegen_kernel_impl(__gm__ uint8_t* win_0, __gm__ uint8_t* ws_0, __gm__ int64_t* sig_0, __gm__ int32_t* sig32_0, __gm__ bfloat16_t* src_0, __gm__ bfloat16_t* out_0, __gm__ int64_t* out2_0, __gm__ float* out2f_0)
 {
 #if defined(__DAV_VEC__)
-    ::_dist_pointer_codegen_kernel_impl_vector(win_0, ws_0, sig_0, sig32_0, src_0, out_0, out2_0, out2f_0);
+    ::_dist_pointer_codegen_kernel_impl_vector(reinterpret_cast<__gm__ pypto::dist::Window*>(win_0), ws_0, sig_0, sig32_0, src_0, out_0, out2_0, out2f_0);
 #endif
 }

@@ -209,8 +209,7 @@ void UnifiedCodeGenChecker::CheckType(const ir::TypePtr& type) const
         return;
     }
     if (ir::As<ir::ScalarType>(type) != nullptr || ir::As<ir::TensorType>(type) != nullptr ||
-        ir::As<ir::PtrType>(type) != nullptr || ir::As<ir::WindowType>(type) != nullptr ||
-        ir::As<ir::StructType>(type) != nullptr) {
+        ir::As<ir::PtrType>(type) != nullptr || ir::As<ir::StructType>(type) != nullptr) {
         return;
     }
     if (auto reg = ir::As<ir::RegType>(type)) {

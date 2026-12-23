@@ -173,7 +173,7 @@ def test_pipeline_stage_call_is_intercepted():
 
 
 def test_window_parameter_is_rejected_at_codegen():
-    # The parse itself accepts the WindowType parameter; the rejection fires in
+    # The parse itself accepts the window reference parameter; the rejection fires in
     # the AICPU bare-body codegen (EmitSingleFunctionSignature), still before
     # any bisheng invocation.
     @pl.jit(mode="aicpu_kernel")
@@ -181,7 +181,7 @@ def test_window_parameter_is_rejected_at_codegen():
         pl.setval(x, 0, 1)
 
     program = _parse(kernel)
-    with pytest.raises(RuntimeError, match="AICPU bare body does not support window parameter"):
+    with pytest.raises(RuntimeError, match="AICPU bare body does not support struct parameter"):
         aicpu_compile.generate_aicpu_bare_body(
             program, __import__("pypto_pro.runtime.platform", fromlist=["NpuArch"]).NpuArch.DAV_3510, "kernel"
         )

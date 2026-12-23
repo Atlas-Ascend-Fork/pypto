@@ -159,6 +159,48 @@ def test_wait_cross_core_s_accepts_all_modes(sync_mode):
     func.to_kernel_def().parse_target_program(ir.SectionKind.Vector)
 
 
+@pytest.mark.parametrize("operation", ["set", "wait"])
+@pytest.mark.parametrize("event_id", [16, 31])
+def test_cross_core_cube_unicast_accepts_aic_event_ids(operation, event_id):
+    @pl.jit(auto_mutex=False)
+    def func(_jit_entry: pl.DT_INT64):
+        if operation == "set":
+            pl.system.set_cross_core(
+                pipe=pl.PipeType.MTE3,
+                event_id=event_id,
+                sync_mode=pl.CrossCoreSyncMode.UNICAST_BLOCK,
+            )
+        else:
+            pl.system.wait_cross_core(
+                pipe=pl.PipeType.MTE3,
+                event_id=event_id,
+                sync_mode=pl.CrossCoreSyncMode.UNICAST_BLOCK,
+            )
+
+    func.to_kernel_def().parse_target_program(ir.SectionKind.Cube)
+
+
+@pytest.mark.parametrize("operation", ["set", "wait"])
+@pytest.mark.parametrize(
+    ("target", "sync_mode", "event_id", "limit"),
+    [
+        (ir.SectionKind.Cube, pl.CrossCoreSyncMode.UNICAST_BLOCK, 32, 31),
+        (ir.SectionKind.Cube, pl.CrossCoreSyncMode.INTRA_BLOCK, 16, 15),
+        (ir.SectionKind.Vector, pl.CrossCoreSyncMode.UNICAST_BLOCK, 16, 15),
+    ],
+)
+def test_cross_core_event_id_limit_by_target(operation, target, sync_mode, event_id, limit):
+    @pl.jit(auto_mutex=False)
+    def func(_jit_entry: pl.DT_INT64):
+        if operation == "set":
+            pl.system.set_cross_core(pipe=pl.PipeType.MTE3, event_id=event_id, sync_mode=sync_mode)
+        else:
+            pl.system.wait_cross_core(pipe=pl.PipeType.MTE3, event_id=event_id, sync_mode=sync_mode)
+
+    with pytest.raises(OutOfRange, match=rf"event_id must be in \[0, {limit}\]"):
+        func.to_kernel_def().parse_target_program(target)
+
+
 def test_sync_src_pipe_kwarg_rejects_plain_integer():
     with pytest.raises(InvalidType, match="set_pipe expects"):
 

@@ -22,7 +22,7 @@ import sys
 from typing import Any, Callable
 
 from pypto.pypto_impl import ir
-from pypto_pro.ir._utils import _contains_reference_type, _is_int, _is_reference_type
+from pypto_pro.ir._utils import _contains_reference_type, _is_int, _is_reference_type, _is_struct_type
 from pypto_pro.ir.op._op_registry import _AST_OP_REGISTRY, _OP_REGISTRY
 
 from ..._errors import (
@@ -47,6 +47,8 @@ from .diagnostics import check_in_range
 
 # Largest thread count a SIMT function may declare.
 _MAX_SIMT_THREADS = 2048
+
+_SIMT_ALLOWED_OPS = frozenset({"dist.remote_ptr", "dist.remote_tensor"})
 
 logger = logging.getLogger(__name__)
 
@@ -425,11 +427,17 @@ def _validate_simt_parameters(func: ir.Function, role: str, *, entry_type: ir.Fu
                 raise InvalidVal(
                     f"{role} parameter '{param.name}' must be a scalar or Tensor, not Tile",
                 )
+            if isinstance(param.type, ir.PtrType):
+                if _is_struct_type(param.type, name="Window"):
+                    continue
+                if param.type.memory_space != ir.MemorySpace.DDR or not isinstance(param.type.type, ir.ScalarType):
+                    raise InvalidType(f"{role} parameter '{param.name}' must point to a GM scalar")
+                continue
             if not isinstance(param.type, (ir.ScalarType, ir.TensorType, ir.TileType)):
                 raise InvalidVal(
-                    f"{role} parameter '{param.name}' must resolve to a scalar, Tensor, or Tile value, "
+                    f"{role} parameter '{param.name}' must resolve to a scalar, Tensor, Tile, or Ptr value, "
                     f"got {param.type}",
-                    hint="Ptr, Tuple, and tiling parameters are not supported.",
+                    hint="Tuple and tiling parameters are not supported.",
                     parser_retry=True,
                 )
             if isinstance(param.type, ir.TensorType):
@@ -748,7 +756,7 @@ class CallParserMixin:
             )
 
         is_simt_function = _is_simt_func_type(self._current_func_type)
-        if is_simt_function and not op_name.startswith("simt."):
+        if is_simt_function and not op_name.startswith("simt.") and op_name not in _SIMT_ALLOWED_OPS:
             raise NotSupported(
                 f"Operation '{op_name}' is not supported inside a SIMT function",
                 hint=(
@@ -910,7 +918,7 @@ class CallParserMixin:
         if any(not isinstance(arg, ir.Expr) for arg in args):
             raise NotSupported(
                 f"SIMT function '{fn.__name__}' does not support compile-time arguments",
-                hint="Pass only runtime scalar, Tile, or Tensor arguments.",
+                hint="Pass only runtime scalar, Tile, Tensor, or Ptr arguments.",
             )
 
         max_threads = get_simt_max_threads(fn)
