@@ -15,9 +15,9 @@ This file contains all tiling operation examples merged into a single file.
 You can run all examples or select specific ones using command-line arguments.
 
 Usage:
-    python tiling_ops.py                          # Run all examples
-    python tiling_ops.py --list                   # List all available examples
-    python tiling_ops.py cube_tile::test_set_cube_tile_shapes_basic    # Run a specific case
+    python tiling.py                          # Run all examples
+    python tiling.py --list                   # List all available examples
+    python tiling.py cube_tile::test_set_cube_tile_shapes_basic    # Run a specific case
 """
 
 import argparse
@@ -378,9 +378,9 @@ def main():
     """Run tiling examples.
 
     Usage:
-        python tiling_ops.py                          # Run all examples
-        python tiling_ops.py --list                   # List all available examples
-        python tiling_ops.py cube_tile::test_set_cube_tile_shapes_basic    # Run a specific case
+        python tiling.py                          # Run all examples
+        python tiling.py --list                   # List all available examples
+        python tiling.py cube_tile::test_set_cube_tile_shapes_basic    # Run a specific case
     """
     parser = argparse.ArgumentParser(
         description="PyPTO Tiling Operation Examples",

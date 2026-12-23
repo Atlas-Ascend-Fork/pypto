@@ -108,7 +108,7 @@ def test_set_vec_different_tile_shapes_runtime():
 
 In this example, for the addition of two vectors with the shape \(4, 32, 64, 256\), the execution time of set\_vec\_tile\_shapes\(1, 2, 4, 128\) is significantly longer than that of set\_vec\_tile\_shapes\(2, 4, 8, 256\).
 
-For the complete example, see [tiling_config.py](../../../../../../examples/01_beginner/tiling/tiling_config.py).
+For the complete example, see [tiling.py](../../../../../../examples/01_beginner/tiling/tiling.py).
 
 ## Tiling Configuration for Cube Computation
 
@@ -208,7 +208,7 @@ def test_set_cube_different_tile_shapes_runtime():
 
 In this example, for multiplying two cubes with shapes \(4, 64, 512\) and \(4, 512, 128\), the execution time of set\_cube\_tile\_shapes\(\[32, 32\], \[32, 32\], \[32, 32\]\) is significantly longer than that of set\_cube\_tile\_shapes\(\[64, 64\], \[128, 128\], \[128, 128\]\).
 
-For the complete example, see [tiling_config.py](../../../../../../examples/01_beginner/tiling/tiling_config.py).
+For the complete example, see [tiling.py](../../../../../../examples/01_beginner/tiling/tiling.py).
 
 ## Constraints
 

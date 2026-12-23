@@ -121,8 +121,8 @@ def layernorm_tile_group_kernel(
         num_tiles = (rows + TILE_ROWS - 1) // TILE_ROWS
 
         # gamma/beta are per-column and reused by every row-tile: load once per core.
-        # beta is only ever needed with a '+', so precompute -beta and add it via
-        # col_expand_sub (there is no col_expand_add).
+        # Legacy workaround: precompute -beta and add it via col_expand_sub.
+        # col_expand_add (pl.expand_add) is available now, so this could be simplified.
         gamma_slot = gamma_group.next()
         pl.set_validshape(gamma_slot, [1, cols])
         pl.load(gamma_slot, gamma, [0, 0])

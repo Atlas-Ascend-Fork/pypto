@@ -37,6 +37,9 @@
 - **PyPTO Pro SK 用例 ([superkernel.py](./superkernel/superkernel.py))**:
     - 基于 **PyPTO Pro**（`pypto_pro.language`）的 `sk_cap=pl.SkCap.CAP_4_DISABLE_DCCI_ALL` SIMD（Tile）kernel，生成 `__sk__` 入口与 `SK_BIND` 记录。
     - 与 torch 原生算子一起通过 `npugraph_ex` + `super_kernel_optimize` 融合为一个超级核。
+- **PyPTO Pro 算子对应（Early-Start）([superkernel_pypto_pro.py](./superkernel/superkernel_pypto_pro.py))**:
+    - 用第二个 PyPTO Pro SIMD 算子 `add_one_tile_kernel` 替换 torch 原生 `+ 1.0`，演示两个 PyPTO Pro 子核一起参与 SK 融合。
+    - 成对使用 `set_next_task_start`（`CAP_2`）与 `wait_pre_task_end`（`CAP_1`），并通过图侧 `super_kernel_optimize_options={"early_start": 1}` 启用 Early-Start。
 
 ## 核心特性
 

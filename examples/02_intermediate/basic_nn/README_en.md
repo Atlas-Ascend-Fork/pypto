@@ -19,6 +19,7 @@ The code in this directory demonstrates the following advanced application featu
 
 - **`layer_normalization/`**:
   - `layer_norm.py`: Contains the core implementation of LayerNorm and RMSNorm along with precision verification.
+  - `layer_norm_pypto_pro.py`: PyPTO Pro tile-style counterpart of the LayerNorm / RMSNorm sample.
 - **`ffn/`**:
   - `ffn_module.py`: Core implementation of the FFN module and various scenario tests.
 

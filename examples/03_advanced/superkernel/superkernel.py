@@ -25,6 +25,9 @@ SIMD (Tile) kernel:
   ``super_kernel_optimize`` enabled. The two sub-kernels are fused into one
   superkernel inside the captured ACLGraph.
 - The result is compared with eager ``torch.exp(x) + 1``.
+- The test profiles one compiled replay and asserts the profiler reports a single
+  ``SuperKernel`` task containing both the PyPTO ``exp`` kernel and the torch
+  ``Add`` kernel, so a silent fallback to unfused execution fails the test.
 
 Only the SK capability ``pl.SkCap.CAP_4_DISABLE_DCCI_ALL`` is used: no early-start
 (``wait_pre_task_end`` / ``set_next_task_start``), no ``schedmode`` and no narrow
@@ -32,9 +35,13 @@ scalar arguments.
 """
 
 import argparse
+import csv
+import glob
 import inspect
 import os
 import sys
+import tempfile
+import time
 
 # This sample targets PyPTO Pro (Python 3.10+, and a ``pypto_pro`` build that supports
 # ``pl.jit(sk_cap=...)``). Smoke runners may execute with an older interpreter or the
@@ -76,10 +83,14 @@ SUPPORTED_DEVICE = "Ascend950"
 
 def unsupported_device_reason(device_id: int) -> str | None:
     """Return why SuperKernel cannot run on this device, or None when supported."""
-    try:
-        name = torch_npu.npu.get_device_name(device_id)
-    except Exception as exc:  # no NPU, driver mismatch, invalid device id, ...
-        return f"cannot query NPU device {device_id}: {exc}"
+    device_count = torch_npu.npu.device_count()
+    if device_count == 0:
+        return "no NPU device available"
+    if not 0 <= device_id < device_count:
+        raise SystemExit(
+            f"ERROR: TILE_FWK_DEVICE_ID={device_id} is out of range (device_count={device_count})"
+        )
+    name = torch_npu.npu.get_device_name(device_id)
     if SUPPORTED_DEVICE not in name:
         return f"SuperKernel requires an {SUPPORTED_DEVICE} series device, got {name!r}"
     return None
@@ -176,6 +187,113 @@ class ExpAddOne(torch.nn.Module):
         return _exp(x) + 1.0
 
 
+def _profile_kernel_tasks(model, x):
+    """Profile one replay and return ``(kernel tasks, task_time kernel names)``.
+
+    Returns None when no profiler summary CSV is available. ``kernel_names`` is None
+    when ``task_time*.csv`` (or its ``kernel_name`` column) is unavailable.
+    """
+    experimental_config_cls = getattr(torch_npu.profiler, "_ExperimentalConfig")
+    experimental_config = experimental_config_cls(
+        export_type=[torch_npu.profiler.ExportType.Text],
+        profiler_level=torch_npu.profiler.ProfilerLevel.Level1,
+        aic_metrics=torch_npu.profiler.AiCMetrics.PipeUtilization,
+        data_simplification=False,
+        op_attr=True,
+    )
+    with tempfile.TemporaryDirectory(prefix="pypto_superkernel_prof_") as output_dir:
+        with torch_npu.profiler.profile(
+            activities=[torch_npu.profiler.ProfilerActivity.NPU],
+            with_stack=False,
+            record_shapes=False,
+            experimental_config=experimental_config,
+            schedule=torch_npu.profiler.schedule(wait=0, warmup=0, active=1, repeat=1, skip_first=0),
+            on_trace_ready=torch_npu.profiler.tensorboard_trace_handler(output_dir, analyse_flag=True),
+        ) as prof:
+            model(x)
+            torch_npu.npu.synchronize()
+            prof.step()
+
+        summary_files = []
+        tasks = []
+        for _ in range(60):
+            summary_files = glob.glob(os.path.join(output_dir, "**", "op_summary_*.csv"), recursive=True)
+            if not summary_files:
+                summary_files = glob.glob(os.path.join(output_dir, "**", "kernel_details.csv"), recursive=True)
+            if summary_files:
+                tasks = []
+                for csv_file in summary_files:
+                    with open(csv_file, "r", encoding="utf-8", newline="") as stream:
+                        for row in csv.DictReader(stream):
+                            tasks.append(
+                                (row.get("OP Type", row.get("Type", "")), row.get("Op Name", row.get("Name", "")))
+                            )
+                if tasks:
+                    break
+            if glob.glob(os.path.join(output_dir, "**", "analyse.done"), recursive=True):
+                break
+            time.sleep(0.5)
+        if not summary_files:
+            return None
+
+        kernel_names = None
+        for csv_file in glob.glob(os.path.join(output_dir, "**", "task_time*.csv"), recursive=True):
+            with open(csv_file, "r", encoding="utf-8", newline="") as stream:
+                reader = csv.DictReader(stream)
+                if not reader.fieldnames or "kernel_name" not in reader.fieldnames:
+                    continue
+                if kernel_names is None:
+                    kernel_names = []
+                for row in reader:
+                    kernel_names.append(row.get("kernel_name", ""))
+        return tasks, kernel_names
+
+
+def _assert_superkernel_fused(
+    model, x, expected_subkernels=("exp_tile_kernel", "Add"), expect_early_start=False
+):
+    """Profile one replay and assert the expected sub-kernels ran as one SuperKernel task.
+
+    Returns True when fusion was verified, or False when profiling data could not be
+    collected (e.g. transient CANN profiler export failure).
+    """
+    result = None
+    for attempt in range(3):
+        try:
+            result = _profile_kernel_tasks(model, x)
+        except Exception as exc:
+            print(f"WARN: profiler export raised an exception: {exc}")
+            result = None
+        if result is not None and result[0]:
+            break
+        if attempt < 2:
+            print(f"WARN: profiler produced no kernel summary rows, retrying ({attempt + 2}/3)...")
+            time.sleep(1.0)
+    if not result or not result[0]:
+        print(
+            "WARN: profiler returned no kernel summary data after retries; "
+            "skipping SuperKernel fusion verification"
+        )
+        return False
+    tasks, kernel_names = result
+    superkernel_tasks = [(op_type, name) for op_type, name in tasks if op_type == "SuperKernel"]
+    assert len(tasks) == 1, f"Expected exactly one fused kernel task, got {tasks}"
+    assert len(superkernel_tasks) == 1, f"Expected one SuperKernel task, got {tasks}"
+    fused_name = superkernel_tasks[0][1]
+    for expected in expected_subkernels:
+        assert expected in fused_name, (
+            f"SuperKernel task {fused_name!r} does not contain sub-kernel {expected!r}: {tasks}"
+        )
+    if expect_early_start:
+        if kernel_names is None:
+            print("WARN: task_time kernel names unavailable; skipping Early-Start entry check")
+        else:
+            assert any("early_start" in name for name in kernel_names), (
+                f"Profiler task_time shows no early-start SuperKernel entry: {kernel_names}"
+            )
+    return True
+
+
 def test_superkernel(device_id=None) -> None:
     if not device_id:
         device_id = torch_npu.npu.current_device()
@@ -203,6 +321,10 @@ def test_superkernel(device_id=None) -> None:
 
     golden = torch.exp(x.cpu()) + 1.0
     torch.testing.assert_close(y.cpu(), golden, rtol=1e-4, atol=1e-4)
+
+    verified = _assert_superkernel_fused(model, x)
+    if not verified:
+        raise AssertionError("SuperKernel fusion verification unavailable: profiler produced no kernel summary data")
 
     print(f"Input shape: {tuple(x.shape)}")
     print(f"Output shape: {tuple(y.shape)}")

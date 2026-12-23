@@ -37,6 +37,9 @@ The advanced samples cover the following core areas:
 - **PyPTO Pro SK Sample ([superkernel.py](./superkernel/superkernel.py))**:
     - A **PyPTO Pro** (`pypto_pro.language`) SIMD (Tile) kernel with `sk_cap=pl.SkCap.CAP_4_DISABLE_DCCI_ALL`, emitting the `__sk__` entry and the `SK_BIND` record.
     - Fused with a native torch op into one superkernel through `npugraph_ex` with `super_kernel_optimize`.
+- **PyPTO Pro Operator Counterpart (Early-Start) ([superkernel_pypto_pro.py](./superkernel/superkernel_pypto_pro.py))**:
+    - Replaces the native torch `+ 1.0` with a second PyPTO Pro SIMD operator (`add_one_tile_kernel`), showing two PyPTO Pro sub-kernels fused by SuperKernel.
+    - Pairs `set_next_task_start` (`CAP_2`) with `wait_pre_task_end` (`CAP_1`), and enables Early-Start through the graph option `super_kernel_optimize_options={"early_start": 1}`.
 
 ## Core Features
 

@@ -64,6 +64,7 @@ python3 examples/01_beginner/basic/basic_ops.py --run_mode sim
 
 1. **Phase 1: Build a Solid Foundation**
    - [Hello World](00_hello_world/hello_world.py)
+   - [Hello World (PyPTO Pro)](00_hello_world/hello_world_pypto_pro.py)
    - [01_beginner/basic](01_beginner/basic/README_en.md)
    - [01_beginner/tiling](01_beginner/tiling/README_en.md)
    - [01_beginner/compute](01_beginner/compute/README_en.md)

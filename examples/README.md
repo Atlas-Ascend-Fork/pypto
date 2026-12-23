@@ -64,6 +64,7 @@ python3 examples/01_beginner/basic/basic_ops.py --run_mode sim
 
 1. **第一阶段：夯实基础**
    - [Hello World](00_hello_world/hello_world.py)
+   - [Hello World (PyPTO Pro)](00_hello_world/hello_world_pypto_pro.py)
    - [01_beginner/basic](01_beginner/basic/README.md)
    - [01_beginner/tiling](01_beginner/tiling/README.md)
    - [01_beginner/compute](01_beginner/compute/README.md)

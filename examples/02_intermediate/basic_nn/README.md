@@ -19,6 +19,7 @@
 
 - **`layer_normalization/`**:
   - `layer_norm.py`: 包含 LayerNorm 和 RMSNorm 的核心实现及其精度验证。
+  - `layer_norm_pypto_pro.py`: PyPTO Pro Tile 编程方式的 LayerNorm / RMSNorm 对应实现。
 - **`ffn/`**:
   - `ffn_module.py`: FFN 模块的核心实现与各种场景测试。
 

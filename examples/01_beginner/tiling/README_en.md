@@ -2,6 +2,11 @@
 
 This directory contains usage samples of Tiling configuration operations in PyPTO, covering Cube Tiling and Vector Tiling.
 
+The directory contains two versions:
+
+- `tiling.py`: PyPTO tensor programming style, configuring tiling through `pypto.set_cube_tile_shapes` / `pypto.set_vec_tile_shapes`.
+- `tiling_pypto_pro.py`: PyPTO Pro tile programming style, expressing tiling explicitly with `pypto_pro.language.TileType` / `pypto_pro.language.make_tile_group` shapes and groups (no `set_*_tile_shapes` calls), with dynamic-shape and tail-tile support.
+
 ## Overview
 
 Tiling is the core of Ascend NPU performance optimization. By dividing tensor blocks reasonably, you can maximize the parallel utilization of hardware units (such as Cube units and Vector units) and optimize memory access patterns.
@@ -12,11 +17,14 @@ The samples cover the following content:
 
 ## Code File Description
 
-- **`tiling_config.py`**: Contains all samples related to Tiling configuration.
+- **`tiling.py`**: Contains all samples related to Tiling configuration.
   - `test_set_cube_tile_shapes_basic`: Basic usage of Cube Tiling.
   - `test_set_vec_tile_shapes_basic`: Basic usage of Vector Tiling.
   - `test_different_tile_shapes_on_results`: Verifies the consistency of computation results under different Tiling shapes.
   - `test_different_tile_shapes_on_runtime`: Demonstrates the impact of different Tiling configurations on runtime performance.
+- **`tiling_pypto_pro.py`**: PyPTO Pro counterpart using explicit tile shapes for Cube matmul and Vec add samples with dynamic M/N/K or rows/cols shapes and tail-tile handling.
+  - `test_cube_matmul_tiling_basic` / `test_cube_matmul_different_tile_shapes_result` / `test_cube_matmul_different_tile_shapes_runtime`: Cube matmul basic, result-consistency, and runtime comparison cases.
+  - `test_vec_add_tiling_basic` / `test_vec_add_different_tile_shapes_result` / `test_vec_add_different_tile_shapes_runtime`: Vec add basic, result-consistency, and runtime comparison cases.
 
 ## How To Run
 
@@ -38,13 +46,22 @@ export TILE_FWK_DEVICE_ID=0
 
 ```bash
 # Run all Tiling-related samples
-python3 tiling_config.py
+python3 tiling.py
 
 # List all available Tiling test cases
-python3 tiling_config.py --list
+python3 tiling.py --list
 
 # Run a specific test case
-python3 tiling_config.py cube_tile::test_set_cube_tile_shapes_basic
+python3 tiling.py cube_tile::test_set_cube_tile_shapes_basic
+
+# Run the PyPTO Pro version (requires an NPU and a matching PyPTO Pro environment)
+python3 tiling_pypto_pro.py
+
+# List all PyPTO Pro cases
+python3 tiling_pypto_pro.py --list
+
+# Run a specific PyPTO Pro case
+python3 tiling_pypto_pro.py vec_tile::test_vec_add_tiling_basic
 ```
 
 ## Core API and Concepts
@@ -75,3 +92,5 @@ pypto.set_vec_tile_shapes(1, 2, 8)
 ## Precautions
 - Configure Tiling inside the JIT kernel function, before the actual computation occurs.
 - When verifying tile sizes, ensure that the tile shape does not exceed the actual shape of the tensor (unless the automatic padding mechanism is enabled).
+- The PyPTO Pro version requires Python 3.10+, an available `pypto_pro` package, and an Ascend 950/960 series NPU; `--run_mode sim` is not supported (prints SKIP and exits).
+- In PyPTO Pro, tile shapes are compile-time constants on `pypto_pro.language.TileType` and must satisfy UB/Cube alignment constraints; the Pro version declares dynamic `pl.DYNAMIC` shapes and narrows tail tiles with `set_validshape`, using Vec tile shapes (32, 64)/(64, 32)/(16, 64) and Cube tile shapes (32, 64, 32)/(32, 32, 64); tests cover the 64x64 baseline plus dynamic tail shapes; the first run triggers JIT compilation and is noticeably slower than subsequent runs.
