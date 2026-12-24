@@ -727,7 +727,9 @@ def _ir_mul(self, out: Expr, lhs: Expr, rhs: Expr, *, span: Span | None = None) 
 
 
 @op_impl("div")
-def _ir_div(self, out: Expr, lhs: Expr, rhs: Expr, *, span: Span | None = None) -> Expr:
+def _ir_div(
+    self, out: Expr, lhs: Expr, rhs: Expr, *, span: Span | None = None, algo: AlgoMode | None = None
+) -> Expr:
     dt = getattr(out.type, "dtype", None)
     require_dtype_in(dt, _DIV_DTYPES, subject="div")
     # rhs consistency is only enforced for the tile-tile path; the
@@ -736,7 +738,8 @@ def _ir_div(self, out: Expr, lhs: Expr, rhs: Expr, *, span: Span | None = None) 
     rhs_type = getattr(rhs, "type", None)
     rhs_dt = getattr(rhs_type, "dtype", None) if isinstance(rhs_type, _ir_core.TileType) else None
     require_dtypes_match([getattr(lhs.type, "dtype", None), rhs_dt], dt, subject="div")
-    return _create_tile_scalar_op(out, lhs, rhs, tile_op="div", scalar_op="divs", span=span)
+    kwargs = {} if algo is None else {"algo": algo}
+    return _create_tile_scalar_op(out, lhs, rhs, tile_op="div", scalar_op="divs", span=span, **kwargs)
 
 
 @op_impl("rem")
@@ -978,13 +981,25 @@ def _ir_expand_sub(self, out: Expr, src: Expr, scalar: Expr, *, span: Span | Non
 
 
 @op_impl("expand_div")
-def _ir_expand_div(self, out: Expr, src: Expr, scalar: Expr, *, span: Span | None = None, dim: int | Expr = 0) -> Expr:
+def _ir_expand_div(
+    self,
+    out: Expr,
+    src: Expr,
+    scalar: Expr,
+    *,
+    span: Span | None = None,
+    dim: int | Expr = 0,
+    algo: AlgoMode | None = None,
+) -> Expr:
     dt = getattr(src.type, "dtype", None)
     require_dtype_in(dt, _EXPAND_DIV_DTYPES, subject="expand_div")
     require_dtypes_match(
         [getattr(out.type, "dtype", None), getattr(scalar.type, "dtype", None)], dt, subject="expand_div"
     )
-    return _create_dim_op([out, src, scalar], row_op="row_expand_div", col_op="col_expand_div", dim=dim, span=span)
+    kwargs = {} if algo is None else {"algo": algo}
+    return _create_dim_op(
+        [out, src, scalar], row_op="row_expand_div", col_op="col_expand_div", dim=dim, span=span, **kwargs
+    )
 
 
 @op_impl("expand_add")

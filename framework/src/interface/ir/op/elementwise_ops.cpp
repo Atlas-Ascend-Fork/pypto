@@ -102,10 +102,25 @@ static TypePtr DeduceBlockOutUnary([[maybe_unused]] const std::vector<ExprPtr>& 
             return DeduceBlockOutBinaryTile(args, kwargs, "block." #name);                                \
         })
 
+// div is the only tile-tile binary op backed by a precision-selectable instruction
+// (TDIV takes a DivAlgorithm template parameter).
+#define REGISTER_BLOCK_OUT_BINARY_TILE_ALGO(name)                                                         \
+    REGISTER_OP("block." #name)                                                                           \
+        .set_op_category("BlockOp")                                                                       \
+        .set_description("Block explicit-output element-wise " #name ": out = lhs " #name " rhs")         \
+        .add_argument("out", "Pre-allocated output tile (TileType)")                                      \
+        .add_argument("lhs", "Left tile (TileType)")                                                      \
+        .add_argument("rhs", "Right tile (TileType)")                                                     \
+        .set_attr<int>("algo")                                                                            \
+        .f_deduce_type([]([[maybe_unused]] const std::vector<ExprPtr>& args,                              \
+                          [[maybe_unused]] const std::vector<std::pair<std::string, std::any>>& kwargs) { \
+            return DeduceBlockOutBinaryTile(args, kwargs, "block." #name);                                \
+        })
+
 REGISTER_BLOCK_OUT_BINARY_TILE(add);
 REGISTER_BLOCK_OUT_BINARY_TILE(sub);
 REGISTER_BLOCK_OUT_BINARY_TILE(mul);
-REGISTER_BLOCK_OUT_BINARY_TILE(div);
+REGISTER_BLOCK_OUT_BINARY_TILE_ALGO(div);
 REGISTER_BLOCK_OUT_BINARY_TILE(rem);
 REGISTER_BLOCK_OUT_BINARY_TILE(maximum);
 REGISTER_BLOCK_OUT_BINARY_TILE(minimum);
@@ -125,6 +140,7 @@ REGISTER_BLOCK_OUT_BINARY_TILE(partmax);
 REGISTER_BLOCK_OUT_BINARY_TILE(partmin);
 REGISTER_BLOCK_OUT_BINARY_TILE(partmul);
 
+#undef REGISTER_BLOCK_OUT_BINARY_TILE_ALGO
 #undef REGISTER_BLOCK_OUT_BINARY_TILE
 
 // block.add_relu_cast: (out, lhs_tile, rhs_tile) -> NoneType; carries target_type, mode and satmode attrs.
@@ -191,10 +207,25 @@ REGISTER_OP("block.mul_cast")
             return DeduceBlockOutBinaryScalar(args, kwargs, "block." #name);                              \
         })
 
+// divs is the only tile-scalar binary op backed by a precision-selectable
+// instruction (TDIVS takes a DivAlgorithm template parameter).
+#define REGISTER_BLOCK_OUT_BINARY_SCALAR_ALGO(name)                                                       \
+    REGISTER_OP("block." #name)                                                                           \
+        .set_op_category("BlockOp")                                                                       \
+        .set_description("Block explicit-output tile-scalar " #name ": out = tile " #name " scalar")      \
+        .add_argument("out", "Pre-allocated output tile (TileType)")                                      \
+        .add_argument("tile", "Input tile (TileType)")                                                    \
+        .add_argument("scalar", "Scalar operand (ScalarType)")                                            \
+        .set_attr<int>("algo")                                                                            \
+        .f_deduce_type([]([[maybe_unused]] const std::vector<ExprPtr>& args,                              \
+                          [[maybe_unused]] const std::vector<std::pair<std::string, std::any>>& kwargs) { \
+            return DeduceBlockOutBinaryScalar(args, kwargs, "block." #name);                              \
+        })
+
 REGISTER_BLOCK_OUT_BINARY_SCALAR(adds);
 REGISTER_BLOCK_OUT_BINARY_SCALAR(subs);
 REGISTER_BLOCK_OUT_BINARY_SCALAR(muls);
-REGISTER_BLOCK_OUT_BINARY_SCALAR(divs);
+REGISTER_BLOCK_OUT_BINARY_SCALAR_ALGO(divs);
 REGISTER_BLOCK_OUT_BINARY_SCALAR(rems);
 REGISTER_BLOCK_OUT_BINARY_SCALAR(ands);
 REGISTER_BLOCK_OUT_BINARY_SCALAR(ors);
@@ -204,6 +235,7 @@ REGISTER_BLOCK_OUT_BINARY_SCALAR(maxs);
 REGISTER_BLOCK_OUT_BINARY_SCALAR(mins);
 REGISTER_BLOCK_OUT_BINARY_SCALAR(axpy);
 
+#undef REGISTER_BLOCK_OUT_BINARY_SCALAR_ALGO
 #undef REGISTER_BLOCK_OUT_BINARY_SCALAR
 
 // ---------------------------------------------------------------------------
@@ -505,14 +537,31 @@ REGISTER_OP("block.col_expand")
             return DeduceBlockOutType(args, kwargs, "block.row_expand_" #opSuffix, 3);                    \
         })
 
+// row_expand_div is the only broadcast arithmetic op backed by a precision-selectable
+// instruction (TROWEXPANDDIV takes a DivAlgorithm template parameter), so it carries an
+// optional "algo" attr; the other suffixes keep the plain 3-arg form.
+#define REGISTER_BLOCK_OUT_ROW_EXPAND_ALGO(opSuffix, description)                                         \
+    REGISTER_OP("block.row_expand_" #opSuffix)                                                            \
+        .set_op_category("BlockOp")                                                                       \
+        .set_description("Block explicit-output row broadcast " description)                              \
+        .add_argument("out", "Pre-allocated output tile [M,N] (TileType)")                                \
+        .add_argument("tile", "Input tile [M,N] (TileType)")                                              \
+        .add_argument("row_vec", "Row vector [M,1] (TileType)")                                           \
+        .set_attr<int>("algo")                                                                            \
+        .f_deduce_type([]([[maybe_unused]] const std::vector<ExprPtr>& args,                              \
+                          [[maybe_unused]] const std::vector<std::pair<std::string, std::any>>& kwargs) { \
+            return DeduceBlockOutType(args, kwargs, "block.row_expand_" #opSuffix, 3);                    \
+        })
+
 REGISTER_BLOCK_OUT_ROW_EXPAND(add, "add: out = tile + broadcast(row_vec)");
 REGISTER_BLOCK_OUT_ROW_EXPAND(sub, "sub: out = tile - broadcast(row_vec)");
 REGISTER_BLOCK_OUT_ROW_EXPAND(mul, "mul: out = tile * broadcast(row_vec)");
-REGISTER_BLOCK_OUT_ROW_EXPAND(div, "div: out = tile / broadcast(row_vec)");
+REGISTER_BLOCK_OUT_ROW_EXPAND_ALGO(div, "div: out = tile / broadcast(row_vec)");
 REGISTER_BLOCK_OUT_ROW_EXPAND(max, "max: out = max(tile, broadcast(row_vec))");
 REGISTER_BLOCK_OUT_ROW_EXPAND(min, "min: out = min(tile, broadcast(row_vec))");
 REGISTER_BLOCK_OUT_ROW_EXPAND(expdif, "expdif: out = exp(tile - broadcast(row_vec))");
 
+#undef REGISTER_BLOCK_OUT_ROW_EXPAND_ALGO
 #undef REGISTER_BLOCK_OUT_ROW_EXPAND
 
 // row_expand_binop (out, tile, row_vec) + op_type kwarg: generic binary broadcast.
@@ -540,14 +589,30 @@ REGISTER_OP("block.row_expand_binop")
             return DeduceBlockOutType(args, kwargs, "block.col_expand_" #opSuffix, 3);                    \
         })
 
+// col_expand_div mirrors row_expand_div: only the DivAlgorithm-selectable
+// TCOLEXPANDDIV carries the optional "algo" attr.
+#define REGISTER_BLOCK_OUT_COL_EXPAND_ALGO(opSuffix, description)                                         \
+    REGISTER_OP("block.col_expand_" #opSuffix)                                                            \
+        .set_op_category("BlockOp")                                                                       \
+        .set_description("Block explicit-output column broadcast " description)                           \
+        .add_argument("out", "Pre-allocated output tile [M,N] (TileType)")                                \
+        .add_argument("tile", "Input tile [M,N] (TileType)")                                              \
+        .add_argument("col_vec", "Column vector [1,N] (TileType)")                                        \
+        .set_attr<int>("algo")                                                                            \
+        .f_deduce_type([]([[maybe_unused]] const std::vector<ExprPtr>& args,                              \
+                          [[maybe_unused]] const std::vector<std::pair<std::string, std::any>>& kwargs) { \
+            return DeduceBlockOutType(args, kwargs, "block.col_expand_" #opSuffix, 3);                    \
+        })
+
 REGISTER_BLOCK_OUT_COL_EXPAND(add, "add: out = tile + broadcast(col_vec)");
 REGISTER_BLOCK_OUT_COL_EXPAND(mul, "mul: out = tile * broadcast(col_vec)");
-REGISTER_BLOCK_OUT_COL_EXPAND(div, "div: out = tile / broadcast(col_vec)");
+REGISTER_BLOCK_OUT_COL_EXPAND_ALGO(div, "div: out = tile / broadcast(col_vec)");
 REGISTER_BLOCK_OUT_COL_EXPAND(sub, "sub: out = tile - broadcast(col_vec)");
 REGISTER_BLOCK_OUT_COL_EXPAND(max, "max: out = max(tile, broadcast(col_vec))");
 REGISTER_BLOCK_OUT_COL_EXPAND(min, "min: out = min(tile, broadcast(col_vec))");
 REGISTER_BLOCK_OUT_COL_EXPAND(expdif, "expdif: out = exp(tile - broadcast(col_vec))");
 
+#undef REGISTER_BLOCK_OUT_COL_EXPAND_ALGO
 #undef REGISTER_BLOCK_OUT_COL_EXPAND
 
 // col_expand_binop (out, tile, col_vec) + op_type kwarg: generic binary broadcast.

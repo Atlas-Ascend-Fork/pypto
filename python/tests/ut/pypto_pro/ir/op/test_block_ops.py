@@ -4108,6 +4108,64 @@ def test_exp_algo_high_precision_forwarded():
     assert int(call.kwargs["algo"]) == int(pl.AlgoMode.HIGH_PRECISION)
 
 
+def test_div_algo_high_precision_forwarded():
+    """Tile-tile pl.div(algo=...) forwards AlgoMode to block.div."""
+
+    @pl.jit(auto_mutex=False)
+    def main(a: pl.Tensor[[64, 128], pl.DT_FP32], b: pl.Tensor[[64, 128], pl.DT_FP32],
+             output: pl.Tensor[[64, 128], pl.DT_FP32]):
+        tt = pl.TileType(shape=[64, 128], dtype=pl.DT_FP32, target_memory=pl.MemorySpace.Vec)
+        lhs = pl.make_tile(tt, addr=0x0000)
+        rhs = pl.make_tile(tt, addr=0x2000)
+        dst = pl.make_tile(tt, addr=0x4000)
+        pl.load(lhs, a, [0, 0])
+        pl.load(rhs, b, [0, 0])
+        pl.div(dst, lhs, rhs, algo=pl.AlgoMode.HIGH_PRECISION)
+        _test_result = pl.store(output, dst, [0, 0])
+
+    main_program = parse_target_program(main, ir.SectionKind.Vector).program
+    call = _find_call(main_program.get_function(main.__name__), "block.div")
+    assert int(call.kwargs["algo"]) == int(pl.AlgoMode.HIGH_PRECISION)
+
+
+def test_div_scalar_algo_high_precision_forwarded():
+    """Tile-scalar pl.div(algo=...) forwards AlgoMode to block.divs."""
+
+    @pl.jit(auto_mutex=False)
+    def main(a: pl.Tensor[[64, 128], pl.DT_FP32], output: pl.Tensor[[64, 128], pl.DT_FP32]):
+        tt = pl.TileType(shape=[64, 128], dtype=pl.DT_FP32, target_memory=pl.MemorySpace.Vec)
+        lhs = pl.make_tile(tt, addr=0x0000)
+        dst = pl.make_tile(tt, addr=0x4000)
+        pl.load(lhs, a, [0, 0])
+        pl.div(dst, lhs, 2.0, algo=pl.AlgoMode.HIGH_PRECISION)
+        _test_result = pl.store(output, dst, [0, 0])
+
+    main_program = parse_target_program(main, ir.SectionKind.Vector).program
+    call = _find_call(main_program.get_function(main.__name__), "block.divs")
+    assert int(call.kwargs["algo"]) == int(pl.AlgoMode.HIGH_PRECISION)
+
+
+def test_expand_div_algo_high_precision_forwarded():
+    """pl.expand_div(algo=...) forwards AlgoMode to the resolved row/col op."""
+
+    @pl.jit(auto_mutex=False)
+    def main(a: pl.Tensor[[64, 128], pl.DT_FP32], r: pl.Tensor[[64, 1], pl.DT_FP32],
+             output: pl.Tensor[[64, 128], pl.DT_FP32]):
+        tt_row = pl.TileType(shape=[64, 1], dtype=pl.DT_FP32, target_memory=pl.MemorySpace.Vec)
+        tt_out = pl.TileType(shape=[64, 128], dtype=pl.DT_FP32, target_memory=pl.MemorySpace.Vec)
+        src = pl.make_tile(tt_out, addr=0x0000)
+        red = pl.make_tile(tt_row, addr=0x4000)
+        dst = pl.make_tile(tt_out, addr=0x6000)
+        pl.load(src, a, [0, 0])
+        pl.load(red, r, [0, 0])
+        pl.expand_div(dst, src, red, dim=0, algo=pl.AlgoMode.HIGH_PRECISION)
+        _test_result = pl.store(output, dst, [0, 0])
+
+    main_program = parse_target_program(main, ir.SectionKind.Vector).program
+    call = _find_call(main_program.get_function(main.__name__), "block.row_expand_div")
+    assert int(call.kwargs["algo"]) == int(pl.AlgoMode.HIGH_PRECISION)
+
+
 def test_cast_without_satmode_keeps_path_default():
     """pl.cast without satmode leaves the kwarg out, so codegen keeps the 3-arg TCVT."""
 

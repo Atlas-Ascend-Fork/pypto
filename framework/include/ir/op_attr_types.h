@@ -183,7 +183,8 @@ PYPTO_DECLARE_ENUM(VFRoundMode, CAST_ROUND, CAST_RINT, CAST_FLOOR, CAST_CEIL, CA
 PYPTO_DECLARE_ENUM(SaturateMode, OFF, ON)
 
 // Precision selector shared by the tile-level math ops whose pto-isa instruction takes an
-// algorithm template parameter (TEXP/TLOG/TSQRT/TRSQRT/TRECIP). pto-isa declares one enum per
+// algorithm template parameter (TEXP/TLOG/TSQRT/TRSQRT/TRECIP/TDIV/TDIVS/TROWEXPANDDIV/TCOLEXPANDDIV).
+// pto-isa declares one enum per
 // instruction family, all with the same members, so the IR keeps a single AlgoMode and codegen
 // spells it as the family's own template argument (e.g. ExpAlgorithm::HIGH_PRECISION).
 PYPTO_DECLARE_ENUM(AlgoMode, DEFAULT, HIGH_PRECISION)

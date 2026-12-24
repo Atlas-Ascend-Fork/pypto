@@ -864,9 +864,21 @@ TEST_F(BlockOpsOutElemwiseTest, BlockMathOps_AcceptAlgoAttr)
     std::vector<std::pair<std::string, std::any>> kwargs = {
         {"algo", static_cast<int>(AlgoMode::HIGH_PRECISION)},
     };
-    for (const auto& op_name : {"block.exp", "block.log", "block.sqrt", "block.rsqrt", "block.recip"}) {
-        auto call = reg.Create(op_name, {out, src}, kwargs, Sp());
+    for (const auto& op_name : {"block.exp", "block.log", "block.sqrt", "block.rsqrt", "block.recip", "block.div"}) {
+        std::vector<ExprPtr> args = {out, src};
+        if (std::string(op_name) == "block.div") {
+            args = {out, src, MakeTileVar("r", {16, 16}, DataType::FP32)};
+        }
+        auto call = reg.Create(op_name, args, kwargs, Sp());
         EXPECT_NE(As<NoneType>(call->GetType()), nullptr) << op_name;
+        ASSERT_TRUE(call->HasKwarg("algo")) << op_name;
+    }
+
+    auto divs_call = reg.Create("block.divs", {out, src, MakeScalarVar("sc", DataType::FP32)}, kwargs, Sp());
+    ASSERT_TRUE(divs_call->HasKwarg("algo"));
+
+    for (const auto& op_name : {"block.row_expand_div", "block.col_expand_div"}) {
+        auto call = reg.Create(op_name, {out, src, MakeTileVar("r", {16, 16}, DataType::FP32)}, kwargs, Sp());
         ASSERT_TRUE(call->HasKwarg("algo")) << op_name;
     }
 

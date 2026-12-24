@@ -26,6 +26,8 @@ pypto_pro.language.div(
     out: Tile,
     lhs: Tile,
     rhs: Union[Tile, int, float],
+    *,
+    algo: Optional[AlgoMode] = None,
 ) -> None
 ```
 
@@ -36,6 +38,7 @@ pypto_pro.language.div(
 | out | 输出 | 目的操作数，Tile类型，存放逐元素除法的结果。数据类型与lhs一致，支持DT_INT16、DT_UINT16、DT_INT32、DT_UINT32、DT_INT64、DT_UINT64、DT_FP16或DT_FP32。可与lhs或Tile类型的rhs为同一Tile，实现原地计算。 |
 | lhs | 输入 | 左操作数（被除数），Tile类型。数据类型与out一致。 |
 | rhs | 输入 | 右操作数（除数），Tile、整型或浮点型常量，或运行时标量表达式。传入Tile时执行Tile-Tile计算，数据类型与out一致，且shape与out、lhs一致；传入常量时执行Tile-Scalar计算，取值须在out数据类型的可表示范围内；传入运行时标量时，其取值将按out的元素类型转换，须在可表示范围内，否则精度损失未定义。 |
+| algo | 输入 | 可选，编译期[pypto_pro.language.AlgoMode](../../basic_data_structures/AlgoMode.md)枚举值，用于选择除法的精度算法：DEFAULT表示指令默认精度，HIGH_PRECISION表示高精度展开。Tile-Tile与Tile-Scalar两种模式均生效。仅对DT_FP16、DT_FP32生效，整数类型传入`algo`不改变结果。缺省（不传）时使用指令默认精度。该参数只影响数值精度，不改变数据类型、shape和有效区域语义。取值必须在编译期确定，不能使用运行时Scalar或Tensor动态选择。 |
 
 ## 约束说明
 

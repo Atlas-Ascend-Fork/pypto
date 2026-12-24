@@ -539,6 +539,8 @@ TEST(BackendCCEBlockOutOps, MathAlgorithmTemplateArgs)
     // Every algorithm-selectable op keeps the plain form when "algo" is absent ...
     auto plainExp = MakeCall("block.exp", {MakeVar("dst", tile), MakeVar("src", tile)});
     EXPECT_CONTAINS(RunCodegen("block.exp", plainExp), "TEXP(dst.tile, src.tile);");
+    auto plainDiv = MakeCall("block.div", {MakeVar("dst", tile), MakeVar("lhs", tile), MakeVar("rhs", tile)});
+    EXPECT_CONTAINS(RunCodegen("block.div", plainDiv), "TDIV(dst.tile, lhs.tile, rhs.tile);");
 
     // ... and gains the pto-isa algorithm template argument when it is requested.
     struct UnaryAlgoCase {
@@ -556,6 +558,26 @@ TEST(BackendCCEBlockOutOps, MathAlgorithmTemplateArgs)
         SCOPED_TRACE(c.op_name);
         EXPECT_CONTAINS(code, std::string(c.cce_op) + "<" + c.enum_name + "::HIGH_PRECISION>(dst.tile, src.tile);");
     }
+
+    auto div = MakeCallWithKwargs("block.div", {MakeVar("dst", tile), MakeVar("lhs", tile), MakeVar("rhs", tile)},
+                                  {{"algo", 0}});
+    EXPECT_CONTAINS(RunCodegen("block.div", div), "TDIV<DivAlgorithm::DEFAULT>(dst.tile, lhs.tile, rhs.tile);");
+
+    auto divs = MakeCallWithKwargs("block.divs",
+                                   {MakeVar("dst", tile), MakeVar("tile", tile), MakeVar("scalar", MakeScalarType())},
+                                   {{"algo", 1}});
+    EXPECT_CONTAINS(RunCodegen("block.divs", divs),
+                    "TDIVS<DivAlgorithm::HIGH_PRECISION>(dst.tile, tile.tile, scalar);");
+
+    auto rowDiv = MakeCallWithKwargs(
+        "block.row_expand_div", {MakeVar("dst", tile), MakeVar("tile", tile), MakeVar("red", tile)}, {{"algo", 1}});
+    EXPECT_CONTAINS(RunCodegen("block.row_expand_div", rowDiv),
+                    "TROWEXPANDDIV<DivAlgorithm::HIGH_PRECISION>(dst.tile, tile.tile, red.tile);");
+
+    auto colDiv = MakeCallWithKwargs(
+        "block.col_expand_div", {MakeVar("dst", tile), MakeVar("tile", tile), MakeVar("red", tile)}, {{"algo", 1}});
+    EXPECT_CONTAINS(RunCodegen("block.col_expand_div", colDiv),
+                    "TCOLEXPANDDIV<DivAlgorithm::HIGH_PRECISION>(dst.tile, tile.tile, red.tile);");
 
     auto badAlgo = MakeCallWithKwargs("block.exp", {MakeVar("dst", tile), MakeVar("src", tile)}, {{"algo", 2}});
     EXPECT_THROW(RunCodegen("block.exp", badAlgo), ir::ValueError);

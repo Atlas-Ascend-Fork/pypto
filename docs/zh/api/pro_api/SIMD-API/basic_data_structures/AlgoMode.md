@@ -14,9 +14,9 @@
 
 ## 功能说明
 
-AlgoMode 用于为支持精度选择的数学接口选择计算精度，包括[exp](../tile_computation/math_functions/exp.md)、[log](../tile_computation/elementwise/log.md)、[sqrt](../tile_computation/elementwise/sqrt.md)、[rsqrt](../tile_computation/math_functions/rsqrt.md)和[recip](../tile_computation/math_functions/recip.md)：`DEFAULT` 采用指令默认实现，`HIGH_PRECISION` 采用高精度实现，计算开销更大。该枚举只影响计算结果精度，不改变数据的类型、shape和有效区域语义。
+AlgoMode 用于为支持精度选择的数学接口选择计算精度，包括[exp](../tile_computation/math_functions/exp.md)、[log](../tile_computation/elementwise/log.md)、[sqrt](../tile_computation/elementwise/sqrt.md)、[rsqrt](../tile_computation/math_functions/rsqrt.md)、[recip](../tile_computation/math_functions/recip.md)、[div](../tile_computation/elementwise/div.md)和[expand_div](../tile_computation/math_functions/expand_div.md)：`DEFAULT` 采用指令默认实现，`HIGH_PRECISION` 采用高精度实现，计算开销更大。该枚举只影响计算结果精度，不改变数据的类型、shape和有效区域语义。
 
-`HIGH_PRECISION` 的效果与接口和数据类型有关：对浮点类型（DT_FP16、DT_FP32）的sqrt、rsqrt、recip采用高精度实现以减小数值误差；对exp、log仅在结果（exp）或输入（log）落入次正规数范围时提升精度，其余情况与`DEFAULT`的结果相同。recip的DT_INT16、DT_INT32不使用高精度实现，传入`HIGH_PRECISION`与`DEFAULT`的结果相同。
+`HIGH_PRECISION` 的效果与接口和数据类型有关：对浮点类型（DT_FP16、DT_FP32）的sqrt、rsqrt、recip、div、expand_div采用高精度实现以减小数值误差；对exp、log仅在结果（exp）或输入（log）落入次正规数范围时提升精度，其余情况与`DEFAULT`的结果相同。recip的DT_INT16、DT_INT32，以及div、expand_div的整数类型不使用高精度实现，传入`HIGH_PRECISION`与`DEFAULT`的结果相同。
 
 ## 原型定义
 

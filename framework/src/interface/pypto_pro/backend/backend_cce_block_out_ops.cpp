@@ -194,10 +194,10 @@ static std::string GetAlgoCCE(const ir::CallPtr& op, const char* isaAlgoEnum)
 
 // ============================================================================
 // Helper: Block explicit-output binary op  -  args = [dst, lhs, rhs]
-// Emits: OP(dst, lhs, rhs);
+// Emits: OP(dst, lhs, rhs);  or  OP<DivAlgorithm::HIGH_PRECISION>(dst, lhs, rhs);
 // ============================================================================
 static std::string MakeBlockOutBinaryCodegenCCE(const std::string& cceOpName, const ir::CallPtr& op,
-                                                codegen::CodegenBase& codegenBase)
+                                                codegen::CodegenBase& codegenBase, const char* isaAlgoEnum = nullptr)
 {
     auto& codegen = dynamic_cast<codegen::CCECodegen&>(codegenBase);
     PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() == 3)
@@ -205,7 +205,7 @@ static std::string MakeBlockOutBinaryCodegenCCE(const std::string& cceOpName, co
     std::string dst = cce::GetOperandAsCode(codegen, op->args_[0]);
     std::string lhs = cce::GetOperandAsCode(codegen, op->args_[1]);
     std::string rhs = cce::GetOperandAsCode(codegen, op->args_[2]);
-    codegen.Emit(cceOpName + "(" + dst + ", " + lhs + ", " + rhs + ");");
+    EmitTemplated(codegen, cceOpName, {GetAlgoCCE(op, isaAlgoEnum)}, {dst, lhs, rhs});
     return "";
 }
 
@@ -227,10 +227,10 @@ static std::string MakeBlockOutUnaryCodegenCCE(const std::string& cceOpName, con
 
 // ============================================================================
 // Helper: Block explicit-output scalar op  - args = [dst, tile, scalar]
-// Emits: OP(dst, tile, scalar);
+// Emits: OP(dst, tile, scalar);  or  OP<DivAlgorithm::HIGH_PRECISION>(dst, tile, scalar);
 // ============================================================================
 static std::string MakeBlockOutScalarCodegenCCE(const std::string& cceOpName, const ir::CallPtr& op,
-                                                codegen::CodegenBase& codegenBase)
+                                                codegen::CodegenBase& codegenBase, const char* isaAlgoEnum = nullptr)
 {
     auto& codegen = dynamic_cast<codegen::CCECodegen&>(codegenBase);
     PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() == 3)
@@ -238,7 +238,7 @@ static std::string MakeBlockOutScalarCodegenCCE(const std::string& cceOpName, co
     std::string dst = cce::GetOperandAsCode(codegen, op->args_[0]);
     std::string tile = cce::GetOperandAsCode(codegen, op->args_[1]);
     std::string scalar = cce::GetOperandAsCode(codegen, op->args_[2]);
-    codegen.Emit(cceOpName + "(" + dst + ", " + tile + ", " + scalar + ");");
+    EmitTemplated(codegen, cceOpName, {GetAlgoCCE(op, isaAlgoEnum)}, {dst, tile, scalar});
     return "";
 }
 
@@ -384,10 +384,10 @@ static std::string MakeBlockOutColSumCodegenCCE(const ir::CallPtr& op, codegen::
 
 // ============================================================================
 // Helper: Block explicit-output row-expand op  - args = [dst, tile, reduction_tile]
-// Emits: OP(dst, tile, reduction_tile);
+// Emits: OP(dst, tile, reduction_tile);  or  OP<DivAlgorithm::HIGH_PRECISION>(dst, tile, reduction_tile);
 // ============================================================================
 static std::string MakeBlockOutRowExpandCodegenCCE(const std::string& cceOpName, const ir::CallPtr& op,
-                                                   codegen::CodegenBase& codegenBase)
+                                                   codegen::CodegenBase& codegenBase, const char* isaAlgoEnum = nullptr)
 {
     auto& codegen = dynamic_cast<codegen::CCECodegen&>(codegenBase);
     PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() == 3)
@@ -395,7 +395,7 @@ static std::string MakeBlockOutRowExpandCodegenCCE(const std::string& cceOpName,
     std::string dst = cce::GetOperandAsCode(codegen, op->args_[0]);
     std::string tile = cce::GetOperandAsCode(codegen, op->args_[1]);
     std::string red = cce::GetOperandAsCode(codegen, op->args_[2]);
-    codegen.Emit(cceOpName + "(" + dst + ", " + tile + ", " + red + ");");
+    EmitTemplated(codegen, cceOpName, {GetAlgoCCE(op, isaAlgoEnum)}, {dst, tile, red});
     return "";
 }
 
@@ -2501,7 +2501,7 @@ REGISTER_BACKEND_OP(BackendCCE, "block.mul")
 REGISTER_BACKEND_OP(BackendCCE, "block.div")
     .set_pipe(ir::PipeType::V)
     .f_codegen([](const ir::CallPtr& op, codegen::CodegenBase& codegen) {
-        return MakeBlockOutBinaryCodegenCCE("TDIV", op, codegen);
+        return MakeBlockOutBinaryCodegenCCE("TDIV", op, codegen, "DivAlgorithm");
     });
 
 REGISTER_BACKEND_OP(BackendCCE, "block.rem")
@@ -2619,7 +2619,7 @@ REGISTER_BACKEND_OP(BackendCCE, "block.muls")
 REGISTER_BACKEND_OP(BackendCCE, "block.divs")
     .set_pipe(ir::PipeType::V)
     .f_codegen([](const ir::CallPtr& op, codegen::CodegenBase& codegen) {
-        return MakeBlockOutScalarCodegenCCE("TDIVS", op, codegen);
+        return MakeBlockOutScalarCodegenCCE("TDIVS", op, codegen, "DivAlgorithm");
     });
 
 REGISTER_BACKEND_OP(BackendCCE, "block.rems")
@@ -2940,7 +2940,7 @@ REGISTER_BACKEND_OP(BackendCCE, "block.row_expand_mul")
 REGISTER_BACKEND_OP(BackendCCE, "block.row_expand_div")
     .set_pipe(ir::PipeType::V)
     .f_codegen([](const ir::CallPtr& op, codegen::CodegenBase& codegen) {
-        return MakeBlockOutRowExpandCodegenCCE("TROWEXPANDDIV", op, codegen);
+        return MakeBlockOutRowExpandCodegenCCE("TROWEXPANDDIV", op, codegen, "DivAlgorithm");
     });
 
 REGISTER_BACKEND_OP(BackendCCE, "block.row_expand_max")
@@ -2988,7 +2988,7 @@ REGISTER_BACKEND_OP(BackendCCE, "block.col_expand_mul")
 REGISTER_BACKEND_OP(BackendCCE, "block.col_expand_div")
     .set_pipe(ir::PipeType::V)
     .f_codegen([](const ir::CallPtr& op, codegen::CodegenBase& codegen) {
-        return MakeBlockOutRowExpandCodegenCCE("TCOLEXPANDDIV", op, codegen);
+        return MakeBlockOutRowExpandCodegenCCE("TCOLEXPANDDIV", op, codegen, "DivAlgorithm");
     });
 
 REGISTER_BACKEND_OP(BackendCCE, "block.col_expand_sub")

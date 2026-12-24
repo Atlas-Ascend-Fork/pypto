@@ -19,7 +19,14 @@
 ## 函数原型
 
 ```python
-pypto_pro.language.expand_div(out: Tile, src: Tile, scalar: Tile, *, dim: int=0) -> None
+pypto_pro.language.expand_div(
+    out: Tile,
+    src: Tile,
+    scalar: Tile,
+    *,
+    dim: int=0,
+    algo: Optional[AlgoMode] = None,
+) -> None
 ```
 
 ## 参数说明
@@ -30,6 +37,7 @@ pypto_pro.language.expand_div(out: Tile, src: Tile, scalar: Tile, *, dim: int=0)
 | src | 输入 | 源操作数，Tile类型。<br>数据类型支持：DT_INT16、DT_UINT16、DT_INT32、DT_UINT32、DT_INT64、DT_UINT64、DT_FP16、DT_FP32。|
 | scalar | 输入 | 广播的具体值，Tile类型，广播到每列或每行做逐元素除法。<br>数据类型支持：DT_INT16、DT_UINT16、DT_INT32、DT_UINT32、DT_INT64、DT_UINT64、DT_FP16、DT_FP32。<br>数据类型须与out、src保持一致。<br>如果src的shape为[M, N]，dim=0时shape为[M, 1]；dim=1时shape为[1, N]。<br>元素值不能为0，否则硬件行为不确定。 |
 | dim | 输入 | 广播方向，0表示沿列方向广播，1表示沿行方向广播。 |
+| algo | 输入 | 可选，编译期[pypto_pro.language.AlgoMode](../../basic_data_structures/AlgoMode.md)枚举值，用于选择广播后除法的精度算法：DEFAULT表示指令默认精度，HIGH_PRECISION表示高精度展开。dim=0和dim=1两种广播方向均生效。仅对DT_FP16、DT_FP32生效，整数类型传入`algo`不改变结果。缺省（不传）时使用指令默认精度。该参数只影响数值精度，不改变数据类型、shape和有效区域语义。取值必须在编译期确定，不能使用运行时Scalar或Tensor动态选择。 |
 
 ## 返回值说明
 

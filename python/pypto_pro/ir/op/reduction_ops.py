@@ -131,7 +131,7 @@ _DIM_REDUCE_DTYPES: dict[str, tuple[tuple[DataType, ...], tuple[DataType, ...]]]
 
 
 def _create_dim_op(
-    args: list[Expr], *, row_op: str, col_op: str, dim: int | Expr = 0, span: Span | None = None,
+    args: list[Expr], *, row_op: str, col_op: str, dim: int | Expr = 0, span: Span | None = None, **kwargs
 ) -> Expr:
     """Dispatch to row-wise or col-wise IR op based on dim."""
     if _is_int(dim):
@@ -151,7 +151,7 @@ def _create_dim_op(
                 f"{op_name}: dim={dim} reduce does not support src dtype {src_dtype}, supported: {allowed_names}"
             )
     ir_name = row_op if dim == 0 else col_op
-    return _ir_core.create_op_call(f"block.{ir_name}", args, {}, span)
+    return _ir_core.create_op_call(f"block.{ir_name}", args, kwargs, span)
 
 
 @op_impl("sum")

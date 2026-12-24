@@ -621,12 +621,22 @@ def mul(out: Tile, lhs: Tile, rhs: Union[Tile, int, float]) -> None:
 
 
 @_api_decl
-def div(out: Tile, lhs: Tile, rhs: Union[Tile, int, float]) -> None:
+def div(
+    out: Tile,
+    lhs: Tile,
+    rhs: Union[Tile, int, float],
+    *,
+    algo: Optional[AlgoMode] = None,
+) -> None:
     """Element-wise division: ``out = lhs / rhs``
 
     Supports both tile-tile and tile-scalar operations:
         - ``div(out, tile_a, tile_b)`` -> tile-tile
         - ``div(out, tile_a, scalar)`` -> tile-scalar
+
+    ``algo`` selects the pto-isa precision expansion (``pl.AlgoMode.DEFAULT`` or
+    ``pl.AlgoMode.HIGH_PRECISION``) on both forms; omitted keeps the default.
+    Integer dtypes are unaffected: the result is the same for both values.
     """
 
 
@@ -1306,7 +1316,14 @@ def expand_sub(out: Tile, src: Tile, scalar: Tile, *, dim: int = 0) -> None:
 
 
 @_api_decl
-def expand_div(out: Tile, src: Tile, scalar: Tile, *, dim: int = 0) -> None:
+def expand_div(
+    out: Tile,
+    src: Tile,
+    scalar: Tile,
+    *,
+    dim: int = 0,
+    algo: Optional[AlgoMode] = None,
+) -> None:
     """Divide expand.
 
     Args:
@@ -1314,6 +1331,9 @@ def expand_div(out: Tile, src: Tile, scalar: Tile, *, dim: int = 0) -> None:
         src: Source Tile (reduction result)
         scalar: Scalar Tile for the expand operation
         dim: Expand dimension — 0=row, 1=column
+        algo: precision expansion for the divide (``pl.AlgoMode.DEFAULT`` or
+            ``pl.AlgoMode.HIGH_PRECISION``); omitted keeps the instruction default.
+            Integer dtypes are unaffected: the result is the same for both values.
     """
 
 
