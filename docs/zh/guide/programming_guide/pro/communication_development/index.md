@@ -74,9 +74,9 @@ HCCL将通信域内rank间的连接关系建模为分层的rank graph，每一�
 | layer 1 | 服务器/节点间、超节点内互连 | CLOS网络 | 通常覆盖整个通信域，是该通信域的顶层网络。 |
 | layer 2及以上 | 更大规模集群 | 多级CLOS | 按实际组网分层。 |
 
-例如，2台服务器、每台3个NPU组成6 rank通信域时，layer 0为服务器内的3 rank分组（拓扑类型为MESH），layer 1覆盖6 rank（拓扑类型为CLOS）。实际层级、可达rank及链路协议以[pypto_pro.language.distribute.get_topology()](../../../../api/pro_api/Communication-API/get_topology.md)返回的快照为准；调试时可直接打印快照（`str(topology)`）输出文本报告。每个链路都带有`CommProtocol`，可据此区分URMA可使用的UB链路与RoCE链路。
+例如，2台服务器、每台3个NPU组成6 rank通信域时，layer 0为服务器内的3 rank分组（拓扑类型为MESH），layer 1覆盖6 rank（拓扑类型为CLOS）。实际层级、可达rank及链路协议以[pypto_pro.language.distribute.get_topology()](../../../../api/pro_api/Communication-API/get_topology.md)返回的快照为准；调试时可直接打印快照（`str(topology)`）输出文本报告。每个链路都带有`CommProtocol`，可据此区分URMA可使用的UB链路与RoCE链路；`get_links`返回的Link对象可作为create_window的`links`计划项。拓扑快照的遍历顺序固定：`layers`按层级编号升序，每层的`ranks`按rank升序，`links`按`dst.rank`升序分组（同一对端的多条Link保留HCOMM原生顺序），便于编写可复现的选路策略。
 
-[pypto_pro.language.distribute.create_window()](../../../../api/pro_api/Communication-API/create_window.md)的layer参数用于选择窗口通道使用的网络层级：-1自动选择最高层，0表示服务器/节点内，1表示服务器/节点间。窗口建链后，通道固定在该层拓扑上。
+[pypto_pro.language.distribute.create_window()](../../../../api/pro_api/Communication-API/create_window.md)的layer参数是HCCL网络层级：-1表示自动选择最高层，显式取值必须存在于该通信域的rank graph中（否则报错），可通过[get_topology()](../../../../api/pro_api/Communication-API/get_topology.md)查询；建链时会校验并记录解析后的层级。UB_MEM通道按对端从内层向外层搜索并选择第一条UB_MEM链路；URMA通道的链路由`links`计划指定。
 
 ### 生命周期
 
@@ -89,8 +89,8 @@ flowchart LR
 ```
 
 1. 使用torch.distributed.init_process_group初始化HCCL通信域。
-2. 调用[create_window](../../../../api/pro_api/Communication-API/create_window.md)，通过memories传入本rank已有的NPU Tensor及对应协议。
-3. 各rank应保持窗口名称、注册区域顺序、大小及对应协议一致。
+2. 调用[create_window](../../../../api/pro_api/Communication-API/create_window.md)，通过memories传入本rank已有的NPU Tensor及对应协议；注册Protocol.URMA区域时同时通过`links`传入通道计划。
+3. 各rank应保持窗口名称、注册区域顺序、大小及对应协议一致；`links`计划按各rank自身拓扑构造。
 4. 启动Kernel，使用设备侧接口访问对端内存或提交通信请求。
 5. 确认相关Kernel和通信已完成后，调用[Window.close](../../../../api/pro_api/Communication-API/Window.md)释放窗口。
 
@@ -265,42 +265,57 @@ flowchart LR
 | UrmaOption.FENCE | 建立硬件规定的前序操作完成依赖 |
 | UrmaOption.CQE | 请求完成事件，用于完成队列管理 |
 
-不要将上述选项视为通用内存屏障，也不要假定其能够跨不同通道建立顺序。具体适用操作、顺序范围和CQE覆盖规则以Channel API契约为准。
+不要将上述选项视为通用内存屏障，也不要假定其能够跨不同工作队列（不同内层link组）建立顺序。具体适用操作、顺序范围和CQE覆盖规则以Channel API契约为准。
 
-### is_shared与通道打开方式
+### URMA通道与links计划
 
-窗口拓扑决定通道的打开方式。Host侧可用`win.is_shared()`查询：
+URMA通道由Host侧[create_window()](../../../../api/pro_api/Communication-API/create_window.md)的`links`参数显式规划：
 
-| 窗口类型 | is_shared() | 通道打开方式 | Jetty归属 | 并发保护 |
-|---|---|---|---|---|
-| 共享窗口 | True | pypto_pro.language.distribute.channel(win, ub)，省略peer | 每个AIV持有私有的shared-window Jetty | 私有Jetty；lock/unlock无争用 |
-| per-endpoint窗口 | False | pypto_pro.language.distribute.channel(win, ub, peer=k) | 每个peer一个Jetty，由多个AIV共享 | 多个AIV共享同一Jetty时，用lock/unlock包住post/submit/drain序列 |
+- `links`是有序的link组列表，每个内层link组（内层列表）对应本rank的一个本地提交队列（Jetty）；内层列表不能为空，组内所有Link必须共享同一本端端点。
+- 建链时按外层组序→内层Link序展平，依次对应设备侧通道表下标0、1、…；展平保留Host侧指定的顺序，不会重排；每个Link对应一个通道条目，其目的端决定通道绑定到的对端。
+- 注册了Protocol.URMA区域的窗口必须提供非空`links`；仅注册Protocol.UB_MEM时可省略。`links`中通常使用[get_topology()](../../../../api/pro_api/Communication-API/get_topology.md)返回的UB链路（UB_CTP、UBC_TP、UB_RTP）。
+- Kernel内通过[channel](../../../../api/pro_api/Communication-API/channel.md)的`index`或[Window.channel_at](../../../../api/pro_api/Communication-API/Window-channel_at.md)选择通道；`index`可以是编译期整数或运行期整型标量，越界时sanitizer构建会触发错误。
+- 同一内层link组内的通道共享同一个本地Jetty；多个AIV共享该Jetty（使用相同下标或同一内层link组内的不同下标）时，需要用`lock`/`unlock`包住完整的post/submit/drain序列。不同内层link组的通道使用不同Jetty，不存在共享争用。
 
-- per-endpoint窗口必须指定peer。否则运行时触发错误。
-- per-endpoint窗口下peer不能等于当前rank，否则会解析到错误的Jetty，行为未定义。
-- 共享窗口下，通道使用当前AIV自己的Jetty；per-endpoint窗口下，通道使用peer对应的Jetty。
-- 通道的UB暂存区至少为256字节，按64字节对齐，且不能与Tile或其他通道的暂存区重叠。
+以下示例从本rank的下一个rank开始按环形顺序为每个对端选择一条UB_CTP链路，每个对端一组；因此下标`i`对应对端`(me + i + 1) % nrank`：
+
+```python
+import pypto_pro.language.distribute as pld
+
+
+def default_links(group):
+    topo = pld.get_topology(group)
+    plan = []
+    for offset in range(1, topo.rank_size):
+        peer = (topo.rank + offset) % topo.rank_size
+        links = topo.get_links(peer, protocol=pld.CommProtocol.UB_CTP)
+        assert links, f"rank {topo.rank}: no UB_CTP link to peer {peer}"
+        plan.append([links[0]])
+    return plan
+
+
+win = pld.create_window(
+    group,
+    memories=[(tensor, pld.Protocol.UB_MEM | pld.Protocol.URMA)],
+    links=default_links(group),
+)
+```
+
+Kernel内按下标打开通道：
 
 ```python
 import pypto_pro.language as pl
 import pypto_pro.language.distribute as pld
 
-# Host侧：根据窗口拓扑选择对应的Kernel变体。
-shared = win.is_shared()
+# 打开links计划展平后的通道；下标0对应本示例计划中的下一个rank。
+ch = pld.channel(win, 0x2000, index=0)
 
-# Kernel内（me、nr已定义；以下两种写法二选一，由Host选择的Kernel决定）：
-# 共享窗口：省略peer，通道使用当前AIV自己的Jetty。
-ch = pld.channel(win, 0x2000)
-
-# per-endpoint窗口：指定peer，通道使用该peer对应的Jetty。
-ch = pld.channel(win, 0x2000, peer=(me + 1) % nr)
-
-# 也可以先分配对象再初始化；数组场景可按下标逐个初始化。
+# 也可以先分配对象再按下标初始化；数组场景可按下标逐个初始化。
 ch = pld.Channel()
-ch.init(win.channel_at(peer=(me + 1) % nr), 0x2000)
+ch.init(win.channel_at(0), 0x2000)
 channels = pl.array(2, type=pld.Channel)
 for i in pl.range(2):
-    channels[i].init(win.channel_at(peer=(me + 1) % nr), 0x2200 + i * 256)
+    channels[i].init(win.channel_at(i), 0x2200 + i * 256)
 ```
 
 ### 硬件通知：write_notify（不建议优先使用）
@@ -319,10 +334,10 @@ def notify_wait_pattern(win: pld.Window,
                         out: pl.Tensor[[1, 1024], pl.DT_BF16]):
     with pl.section_vector():
         me, nr = win.rank(), win.nrank()
-        peer = (me + 1) % nr
         prev = (me + nr - 1) % nr
         epoch = 1  # 单轮；多轮时每轮递增
-        ch = pld.channel(win, 0x2000, peer=peer)
+        # 下标0对应Host侧links计划第0项（示例计划中为下一个rank）。
+        ch = pld.channel(win, 0x2000, index=0)
 
         ch.write_notify(ch.remote_ptr(data), src,
                         ch.remote_ptr(sig) + me, epoch)
@@ -352,8 +367,7 @@ def one_sided_write_pattern(win: pld.Window,
                             data: pl.Tensor[[1, 1024], pl.DT_BF16],
                             src: pl.Tensor[[1, 1024], pl.DT_BF16]):
     with pl.section_vector():
-        me, nr = win.rank(), win.nrank()
-        ch = pld.channel(win, 0x2000, peer=(me + 1) % nr)
+        ch = pld.channel(win, 0x2000, index=0)
         ch.write(ch.remote_ptr(data), src, submit=False)
         ch.submit()
         ch.drain()

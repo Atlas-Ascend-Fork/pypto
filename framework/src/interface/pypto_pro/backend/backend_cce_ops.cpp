@@ -1767,12 +1767,9 @@ static std::string MakeDistChannelAtCodegenCCE(const ir::CallPtr& op, codegen::C
     auto windowVar = ir::As<ir::Var>(op->args_[0]);
     PRO_CODEGEN_INTERNAL_CHECK(npu::tile_fwk::InternalError::CODEGEN_INNER_ERROR, windowVar)
         << "dist.channel_at requires window to be a Var";
-    const bool byPeer = op->HasKwarg("by_peer") ? op->GetKwarg<bool>("by_peer") : false;
     const std::string windowPtr = codegen.GetVarName(windowVar);
-    const std::string selector = (byPeer ? "static_cast<int32_t>(" : "static_cast<uint32_t>(") +
-                                 codegen.GetExprAsCode(op->args_[1]) + ")";
-    return std::string("pypto::dist::") + (byPeer ? "ChannelAtPeer" : "ChannelAt") +
-           "(reinterpret_cast<__gm__ pypto::dist::Window*>(" + windowPtr + "), " + selector + ")";
+    const std::string index = "static_cast<uint32_t>(" + codegen.GetExprAsCode(op->args_[1]) + ")";
+    return "pypto::dist::ChannelAt(reinterpret_cast<__gm__ pypto::dist::Window*>(" + windowPtr + "), " + index + ")";
 }
 
 static std::string MakeDistInitChannelCodegenCCE(const ir::CallPtr& op, codegen::CodegenBase& codegenBase)

@@ -48,9 +48,7 @@ import pypto_pro.language.distribute as pld
 def channel_sq_depth_kernel(win: pld.Window, ws: pl.Tensor[[1024], pl.DT_UINT8],
                             src: pl.Tensor[[64], pl.DT_UINT8]):
     with pl.section_vector():
-        me = win.rank()
-        nr = win.nrank()
-        ch = pld.channel(win, 0x2000, peer=(me + 1) % nr)
+        ch = pld.channel(win, 0x2000, index=0)
         # SQ剩余容量 = 总容量 - 未回收的WQEBB数。
         free = ch.sq_depth() - (ch.sq_pi() - ch.sq_ci())
         if free > 0:

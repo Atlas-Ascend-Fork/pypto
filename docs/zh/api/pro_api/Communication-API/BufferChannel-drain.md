@@ -41,7 +41,7 @@ pypto_pro.language.distribute.BufferChannel.drain(
 
 - 如果存在已追加但未提交的WQE，该接口触发错误。
 - `timeout`与`target`均为关键字参数，不接受位置参数。
-- `target`通常应不超过基础通道当前的[Channel.cq_pi](Channel-cq_pi.md)；共享对端队列且其他调用者会继续提交时，可等待其后续发布产生的CQE；其余场景传入大于`cq_pi`的值会等待不存在的完成直至超时。
+- `target`通常应不超过基础通道当前的[Channel.cq_pi](Channel-cq_pi.md)；多个AIV共享同一Jetty且其他调用者会继续提交时，可等待其后续发布产生的CQE；其余场景传入大于`cq_pi`的值会等待不存在的完成直至超时。
 - `timeout`语义与[Channel.drain](Channel-drain.md)一致；超时会触发错误。
 
 ## 调用示例
@@ -55,10 +55,7 @@ import pypto_pro.language.distribute as pld
 def buffer_channel_drain_kernel(win: pld.Window, ws: pl.Tensor[[1024], pl.DT_UINT8],
                                 src: pl.Tensor[[64], pl.DT_UINT8]):
     with pl.section_vector():
-        me = win.rank()
-        nr = win.nrank()
-
-        ch = pld.channel(win, 0x2000, peer=(me + 1) % nr)
+        ch = pld.channel(win, 0x2000, index=0)
         bch = pld.buffer_channel(ch, 0x4000, 4096)
         bch.write(ch.remote_ptr(ws), src)
         bch.submit()

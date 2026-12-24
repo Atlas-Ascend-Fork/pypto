@@ -59,7 +59,7 @@ import pypto_pro.language.distribute as pld
 def option_example(win: pld.Window, ws: pl.Tensor[[64], pl.DT_UINT8],
                    src: pl.Tensor[[64], pl.DT_UINT8], out: pl.Tensor[[64], pl.DT_UINT8]):
     with pl.section_vector():
-        ch = pld.channel(win, 0x2000, peer=(win.rank() + 1) % win.nrank())
+        ch = pld.channel(win, 0x2000, index=0)
         dst = ch.remote_ptr(ws)
 
         # 使用默认配置。

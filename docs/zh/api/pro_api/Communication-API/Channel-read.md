@@ -54,10 +54,7 @@ import pypto_pro.language.distribute as pld
 def channel_read_kernel(win: pld.Window, ws: pl.Tensor[[1024], pl.DT_UINT8],
                         out: pl.Tensor[[64], pl.DT_UINT8]):
     with pl.section_vector():
-        me = win.rank()
-        nr = win.nrank()
-
-        ch = pld.channel(win, 0x2000, peer=(me + 1) % nr)
+        ch = pld.channel(win, 0x2000, index=0)
         # 从对端读取64字节到本地Tensor，等待通信完成后使用。
         ch.read(out, ch.remote_ptr(ws))
         ch.drain()

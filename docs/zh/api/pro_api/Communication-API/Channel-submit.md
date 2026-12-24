@@ -46,7 +46,7 @@ pypto_pro.language.distribute.Channel.submit(
 - 定位发布要求调用者在写入前确认区间不超过SQ剩余容量（`sq_depth - (sq_pi - sq_ci)`）；超出容量时sanitizer构建会在发布时触发错误。
 - `num_cqe`不得超过`num_wqebb`；两侧均为编译期常量时在解析期校验，否则在设备侧触发错误。
 - `num_wqebb`与`num_cqe`仅支持关键字传参，不接受位置参数。
-- 共享对端队列时应在[Channel.lock](Channel-lock.md)/[Channel.unlock](Channel-unlock.md)范围内调用。
+- 多个AIV共享同一Jetty时应在[Channel.lock](Channel-lock.md)/[Channel.unlock](Channel-unlock.md)范围内调用。
 - submit只发布请求，不等待通信完成；需要等待完成时调用[Channel.drain](Channel-drain.md)。
 
 ## 调用示例
@@ -61,10 +61,7 @@ def channel_submit_kernel(win: pld.Window, ws: pl.Tensor[[1024], pl.DT_UINT8],
                           src_a: pl.Tensor[[64], pl.DT_UINT8],
                           src_b: pl.Tensor[[64], pl.DT_UINT8]):
     with pl.section_vector():
-        me = win.rank()
-        nr = win.nrank()
-
-        ch = pld.channel(win, 0x2000, peer=(me + 1) % nr)
+        ch = pld.channel(win, 0x2000, index=0)
         dst = ch.remote_ptr(ws)
         # 暂存两条写请求，由一次submit统一发布；返回值可直接作为drain目标。
         ch.write(dst, src_a, submit=False)

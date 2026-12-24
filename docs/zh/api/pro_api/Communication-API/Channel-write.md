@@ -54,10 +54,7 @@ import pypto_pro.language.distribute as pld
 @pl.jit(auto_mutex=True)
 def channel_write_value_kernel(win: pld.Window, sig: pl.Tensor[[16], pl.DT_INT64]):
     with pl.section_vector():
-        me = win.rank()
-        nr = win.nrank()
-
-        ch = pld.channel(win, 0x2000, peer=(me + 1) % nr)
+        ch = pld.channel(win, 0x2000, index=0)
         # 标量形式写入远端信号字。
         ch.write(ch.remote_ptr(sig), 1, submit=True,
                  option=pld.UrmaOption.ODR_STRONG | pld.UrmaOption.FENCE | pld.UrmaOption.CQE)

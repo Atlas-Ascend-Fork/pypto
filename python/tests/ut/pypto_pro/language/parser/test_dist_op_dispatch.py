@@ -110,7 +110,7 @@ def test_dist_ir():
 
             # channel: transfers, reduces, atomics, notify, options, lock, cursors,
             # positioned submit and targeted drains.
-            ch = pld.channel(win, 64, peer=1)
+            ch = pld.channel(win, 64, index=1)
             rptr = ch.remote_ptr(buf)
             ch.write(rptr, buf, submit=False)
             ch.submit()
@@ -242,7 +242,7 @@ def remote_ptr_non_region(win: pld.Window, buf: pl.Tensor[[1, 8], pl.DT_INT32]):
 def channel_read_remote_dst(win: pld.Window, dst: pl.Tensor[[1, 8], pl.DT_INT32],
                                  src: pl.Tensor[[1, 8], pl.DT_INT32]):
     with pl.section_vector():
-        ch = pld.channel(win, 64, peer=1)
+        ch = pld.channel(win, 64, index=1)
         ch.read(ch.remote_ptr(dst), ch.remote_ptr(src))
 
 
@@ -250,7 +250,7 @@ def channel_read_remote_dst(win: pld.Window, dst: pl.Tensor[[1, 8], pl.DT_INT32]
 def channel_read_strided_dst(win: pld.Window, dst: pl.Tensor[[1, 16], pl.DT_INT32],
                                   src: pl.Tensor[[1, 8], pl.DT_INT32]):
     with pl.section_vector():
-        ch = pld.channel(win, 64, peer=1)
+        ch = pld.channel(win, 64, index=1)
         ch.read(pl.make_tensor(dst, [1, 8], [16, 1]), ch.remote_ptr(src))
 
 
@@ -258,7 +258,7 @@ def channel_read_strided_dst(win: pld.Window, dst: pl.Tensor[[1, 16], pl.DT_INT3
 def channel_write_strided_src(win: pld.Window, dst: pl.Tensor[[1, 8], pl.DT_INT32],
                                    src: pl.Tensor[[1, 16], pl.DT_INT32]):
     with pl.section_vector():
-        ch = pld.channel(win, 64, peer=1)
+        ch = pld.channel(win, 64, index=1)
         ch.write(ch.remote_ptr(dst), pl.make_tensor(src, [1, 8], [16, 1]))
 
 
@@ -266,7 +266,7 @@ def channel_write_strided_src(win: pld.Window, dst: pl.Tensor[[1, 8], pl.DT_INT3
 def channel_write_reduce_dtype(win: pld.Window, dst: pl.Tensor[[1, 8], pl.DT_INT64],
                                     src: pl.Tensor[[1, 8], pl.DT_INT64]):
     with pl.section_vector():
-        ch = pld.channel(win, 64, peer=1)
+        ch = pld.channel(win, 64, index=1)
         ch.write_reduce(ch.remote_ptr(dst), src, op=pld.ReduceOp.SUM)
 
 
@@ -274,7 +274,7 @@ def channel_write_reduce_dtype(win: pld.Window, dst: pl.Tensor[[1, 8], pl.DT_INT
 def channel_write_reduce_no_op(win: pld.Window, dst: pl.Tensor[[1, 8], pl.DT_INT32],
                                     src: pl.Tensor[[1, 8], pl.DT_INT32]):
     with pl.section_vector():
-        ch = pld.channel(win, 64, peer=1)
+        ch = pld.channel(win, 64, index=1)
         ch.write_reduce(ch.remote_ptr(dst), src)
 
 
@@ -282,7 +282,7 @@ def channel_write_reduce_no_op(win: pld.Window, dst: pl.Tensor[[1, 8], pl.DT_INT
 def channel_write_reduce_bad_op(win: pld.Window, dst: pl.Tensor[[1, 8], pl.DT_INT32],
                                      src: pl.Tensor[[1, 8], pl.DT_INT32]):
     with pl.section_vector():
-        ch = pld.channel(win, 64, peer=1)
+        ch = pld.channel(win, 64, index=1)
         ch.write_reduce(ch.remote_ptr(dst), src, op=1)
 
 
@@ -290,7 +290,7 @@ def channel_write_reduce_bad_op(win: pld.Window, dst: pl.Tensor[[1, 8], pl.DT_IN
 def channel_read_reduce_dtype(win: pld.Window, dst: pl.Tensor[[1, 8], pl.DT_UINT8],
                                    src: pl.Tensor[[1, 8], pl.DT_UINT8]):
     with pl.section_vector():
-        ch = pld.channel(win, 64, peer=1)
+        ch = pld.channel(win, 64, index=1)
         ch.read_reduce(dst, ch.remote_ptr(src), op=pld.ReduceOp.SUM)
 
 
@@ -298,7 +298,7 @@ def channel_read_reduce_dtype(win: pld.Window, dst: pl.Tensor[[1, 8], pl.DT_UINT
 def channel_read_reduce_remote_acc(win: pld.Window, dst: pl.Tensor[[1, 8], pl.DT_FP32],
                                         src: pl.Tensor[[1, 8], pl.DT_FP32]):
     with pl.section_vector():
-        ch = pld.channel(win, 64, peer=1)
+        ch = pld.channel(win, 64, index=1)
         ch.read_reduce(ch.remote_ptr(dst), ch.remote_ptr(src), op=pld.ReduceOp.SUM)
 
 
@@ -306,7 +306,7 @@ def channel_read_reduce_remote_acc(win: pld.Window, dst: pl.Tensor[[1, 8], pl.DT
 def channel_read_reduce_mismatch(win: pld.Window, dst: pl.Tensor[[1, 8], pl.DT_BF16],
                                       src: pl.Tensor[[1, 8], pl.DT_INT32]):
     with pl.section_vector():
-        ch = pld.channel(win, 64, peer=1)
+        ch = pld.channel(win, 64, index=1)
         ch.read_reduce(dst, ch.remote_ptr(src), op=pld.ReduceOp.SUM)
 
 
@@ -314,7 +314,7 @@ def channel_read_reduce_mismatch(win: pld.Window, dst: pl.Tensor[[1, 8], pl.DT_B
 def channel_read_reduce_no_op(win: pld.Window, dst: pl.Tensor[[1, 8], pl.DT_INT32],
                                    src: pl.Tensor[[1, 8], pl.DT_INT32]):
     with pl.section_vector():
-        ch = pld.channel(win, 64, peer=1)
+        ch = pld.channel(win, 64, index=1)
         ch.read_reduce(dst, ch.remote_ptr(src))
 
 
@@ -322,7 +322,7 @@ def channel_read_reduce_no_op(win: pld.Window, dst: pl.Tensor[[1, 8], pl.DT_INT3
 def channel_atomic_float(win: pld.Window, dst: pl.Tensor[[1, 8], pl.DT_FP32],
                               fetch: pl.Tensor[[1], pl.DT_FP32]):
     with pl.section_vector():
-        ch = pld.channel(win, 64, peer=1)
+        ch = pld.channel(win, 64, index=1)
         ch.atomic_fetch_add(ch.remote_ptr(dst), fetch, 1)
 
 
@@ -330,7 +330,7 @@ def channel_atomic_float(win: pld.Window, dst: pl.Tensor[[1, 8], pl.DT_FP32],
 def channel_atomic_mismatch(win: pld.Window, dst: pl.Tensor[[1, 8], pl.DT_INT64],
                                  fetch: pl.Tensor[[1], pl.DT_INT32]):
     with pl.section_vector():
-        ch = pld.channel(win, 64, peer=1)
+        ch = pld.channel(win, 64, index=1)
         ch.atomic_fetch_add(ch.remote_ptr(dst), fetch, 1)
 
 
@@ -338,7 +338,7 @@ def channel_atomic_mismatch(win: pld.Window, dst: pl.Tensor[[1, 8], pl.DT_INT64]
 def channel_atomic_multi_element(win: pld.Window, dst: pl.Tensor[[1, 8], pl.DT_INT64],
                                       fetch: pl.Tensor[[2], pl.DT_INT64]):
     with pl.section_vector():
-        ch = pld.channel(win, 64, peer=1)
+        ch = pld.channel(win, 64, index=1)
         ch.atomic_fetch_add(ch.remote_ptr(dst), fetch, 1)
 
 
@@ -346,7 +346,7 @@ def channel_atomic_multi_element(win: pld.Window, dst: pl.Tensor[[1, 8], pl.DT_I
 def channel_write_per_call_peer(win: pld.Window, dst: pl.Tensor[[1, 8], pl.DT_INT32],
                                      src: pl.Tensor[[1, 8], pl.DT_INT32]):
     with pl.section_vector():
-        ch = pld.channel(win, 64, peer=1)
+        ch = pld.channel(win, 64, index=1)
         ch.write(1, ch.remote_ptr(dst), src)
 
 
@@ -355,7 +355,7 @@ def channel_write_notify_per_call_peer(win: pld.Window, dst: pl.Tensor[[1, 8], p
                                             src: pl.Tensor[[1, 8], pl.DT_INT32],
                                             sig: pl.Ptr[pl.DT_INT64]):
     with pl.section_vector():
-        ch = pld.channel(win, 64, peer=1)
+        ch = pld.channel(win, 64, index=1)
         ch.write_notify(1, ch.remote_ptr(dst), src, sig, 1)
 
 
@@ -364,7 +364,7 @@ def channel_write_notify_32bit_signal(win: pld.Window, dst: pl.Tensor[[1, 8], pl
                                            src: pl.Tensor[[1, 8], pl.DT_INT32],
                                            sig: pl.Tensor[[16], pl.DT_INT32]):
     with pl.section_vector():
-        ch = pld.channel(win, 64, peer=1)
+        ch = pld.channel(win, 64, index=1)
         ch.write_notify(ch.remote_ptr(dst), src, ch.remote_ptr(sig) + 2, 5)
 
 
@@ -373,27 +373,27 @@ def channel_write_notify_local_signal(win: pld.Window, dst: pl.Tensor[[1, 8], pl
                                            src: pl.Tensor[[1, 8], pl.DT_INT32],
                                            sig: pl.Tensor[[16], pl.DT_INT64]):
     with pl.section_vector():
-        ch = pld.channel(win, 64, peer=1)
+        ch = pld.channel(win, 64, index=1)
         ch.write_notify(ch.remote_ptr(dst), src, sig, 1)
 
 
 @pl.jit(arch="3510", auto_mutex=False)
 def channel_unassigned(win: pld.Window):
     with pl.section_vector():
-        pld.channel(win, 64, peer=1)
+        pld.channel(win, 64, index=1)
 
 
 @pl.jit(arch="3510", auto_mutex=False)
 def channel_misaligned_buffer(win: pld.Window):
     with pl.section_vector():
-        _ = pld.channel(win, 65)
+        _ = pld.channel(win, 65, index=0)
 
 
 @pl.jit(arch="3510", auto_mutex=False)
 def channel_option_no_cqe(win: pld.Window, src: pl.Tensor[[8, 16], pl.DT_BF16],
                                dst: pl.Tensor[[8, 16], pl.DT_BF16]):
     with pl.section_vector():
-        ch = pld.channel(win, 64, peer=1)
+        ch = pld.channel(win, 64, index=1)
         ch.write(ch.remote_ptr(dst), src, option=pld.UrmaOption.ODR_STRONG)
 
 
@@ -401,7 +401,7 @@ def channel_option_no_cqe(win: pld.Window, src: pl.Tensor[[8, 16], pl.DT_BF16],
 def channel_option_conflict(win: pld.Window, src: pl.Tensor[[8, 16], pl.DT_BF16],
                                  dst: pl.Tensor[[8, 16], pl.DT_BF16]):
     with pl.section_vector():
-        ch = pld.channel(win, 64, peer=1)
+        ch = pld.channel(win, 64, index=1)
         ch.write(ch.remote_ptr(dst), src, option=0x2F)
 
 
@@ -409,77 +409,77 @@ def channel_option_conflict(win: pld.Window, src: pl.Tensor[[8, 16], pl.DT_BF16]
 def channel_option_unsupported(win: pld.Window, src: pl.Tensor[[8, 16], pl.DT_BF16],
                                     dst: pl.Tensor[[8, 16], pl.DT_BF16]):
     with pl.section_vector():
-        ch = pld.channel(win, 64, peer=1)
+        ch = pld.channel(win, 64, index=1)
         ch.write(ch.remote_ptr(dst), src, option=0x10)
 
 
 @pl.jit(arch="3510", auto_mutex=False)
 def channel_remote_ptr_two_operands(win: pld.Window, dst: pl.Tensor[[1, 8], pl.DT_INT32]):
     with pl.section_vector():
-        ch = pld.channel(win, 64, peer=1)
+        ch = pld.channel(win, 64, index=1)
         ch.remote_ptr(dst, dst)
 
 
 @pl.jit(arch="3510", auto_mutex=False)
 def channel_try_drain_args(win: pld.Window):
     with pl.section_vector():
-        ch = pld.channel(win, 64, peer=1)
+        ch = pld.channel(win, 64, index=1)
         ch.try_drain(1)
 
 
 @pl.jit(arch="3510", auto_mutex=False)
 def channel_drain_positional(win: pld.Window):
     with pl.section_vector():
-        ch = pld.channel(win, 64, peer=1)
+        ch = pld.channel(win, 64, index=1)
         ch.drain(1)
 
 
 @pl.jit(arch="3510", auto_mutex=False)
 def channel_cursor_args(win: pld.Window):
     with pl.section_vector():
-        ch = pld.channel(win, 64, peer=1)
+        ch = pld.channel(win, 64, index=1)
         ch.sq_pi(1)
 
 
 @pl.jit(arch="3510", auto_mutex=False)
 def channel_submit_positional(win: pld.Window):
     with pl.section_vector():
-        ch = pld.channel(win, 64, peer=1)
+        ch = pld.channel(win, 64, index=1)
         ch.submit(1, 0)
 
 
 @pl.jit(arch="3510", auto_mutex=False)
 def channel_submit_negative(win: pld.Window):
     with pl.section_vector():
-        ch = pld.channel(win, 64, peer=1)
+        ch = pld.channel(win, 64, index=1)
         ch.submit(num_wqebb=-1)
 
 
 @pl.jit(arch="3510", auto_mutex=False)
 def channel_submit_cqe_gt_wqebb(win: pld.Window):
     with pl.section_vector():
-        ch = pld.channel(win, 64, peer=1)
+        ch = pld.channel(win, 64, index=1)
         ch.submit(num_wqebb=1, num_cqe=2)
 
 
 @pl.jit(arch="3510", auto_mutex=False)
 def channel_submit_defaulted_cqe(win: pld.Window):
     with pl.section_vector():
-        ch = pld.channel(win, 64, peer=1)
+        ch = pld.channel(win, 64, index=1)
         ch.submit(num_cqe=1)
 
 
 @pl.jit(arch="3510", auto_mutex=False)
 def channel_submit_huge(win: pld.Window):
     with pl.section_vector():
-        ch = pld.channel(win, 64, peer=1)
+        ch = pld.channel(win, 64, index=1)
         ch.submit(num_wqebb=1 << 32)
 
 
 @pl.jit(arch="3510", auto_mutex=False)
 def buffer_channel_submit_positional(win: pld.Window):
     with pl.section_vector():
-        ch = pld.channel(win, 64, peer=1)
+        ch = pld.channel(win, 64, index=1)
         bch = pld.buffer_channel(ch, 512, 256)
         bch.submit(1000)
 
@@ -488,7 +488,7 @@ def buffer_channel_submit_positional(win: pld.Window):
 def buffer_channel_write_submit(win: pld.Window, dst: pl.Tensor[[1, 8], pl.DT_INT32],
                                      src: pl.Tensor[[1, 8], pl.DT_INT32]):
     with pl.section_vector():
-        ch = pld.channel(win, 64, peer=1)
+        ch = pld.channel(win, 64, index=1)
         bch = pld.buffer_channel(ch, 512, 256)
         bch.write(ch.remote_ptr(dst), src, submit=True)
 
@@ -496,7 +496,7 @@ def buffer_channel_write_submit(win: pld.Window, dst: pl.Tensor[[1, 8], pl.DT_IN
 @pl.jit(arch="3510", auto_mutex=False)
 def buffer_channel_remote_ptr(win: pld.Window, dst: pl.Tensor[[1, 8], pl.DT_INT32]):
     with pl.section_vector():
-        ch = pld.channel(win, 64, peer=1)
+        ch = pld.channel(win, 64, index=1)
         bch = pld.buffer_channel(ch, 512, 256)
         bch.remote_ptr(dst)
 
@@ -504,14 +504,14 @@ def buffer_channel_remote_ptr(win: pld.Window, dst: pl.Tensor[[1, 8], pl.DT_INT3
 @pl.jit(arch="3510", auto_mutex=False)
 def buffer_channel_misaligned(win: pld.Window):
     with pl.section_vector():
-        ch = pld.channel(win, 64, peer=1)
+        ch = pld.channel(win, 64, index=1)
         pld.buffer_channel(ch, 544, 256)
 
 
 @pl.jit(arch="3510", auto_mutex=False)
 def buffer_channel_too_small(win: pld.Window):
     with pl.section_vector():
-        ch = pld.channel(win, 64, peer=1)
+        ch = pld.channel(win, 64, index=1)
         pld.buffer_channel(ch, 512, 64)
 
 
@@ -535,14 +535,14 @@ def test_dist_parse_errors():
          "ch.write source must be dense row-major"),
         ("write-reduce-dtype", channel_write_reduce_dtype, InvalidType, "does not support dtype"),
         ("write-reduce-no-op", channel_write_reduce_no_op, InvalidArgument,
-         "missing a required argument: 'op'"),
+         "argument: 'op'"),
         ("write-reduce-bad-op", channel_write_reduce_bad_op, InvalidType, "expects ReduceOp"),
         ("read-reduce-dtype", channel_read_reduce_dtype, InvalidType, "does not support dtype"),
         ("read-reduce-remote-acc", channel_read_reduce_remote_acc, InvalidType, "must be a kernel GM tensor"),
         ("read-reduce-mismatch", channel_read_reduce_mismatch, InvalidType,
          "destination dtype must match the source pointer"),
         ("read-reduce-no-op", channel_read_reduce_no_op, InvalidArgument,
-         "missing a required argument: 'op'"),
+         "argument: 'op'"),
         ("atomic-float", channel_atomic_float, InvalidType, "32/64-bit integer word"),
         ("atomic-mismatch", channel_atomic_mismatch, InvalidType, "fetch tensor dtype must match"),
         ("atomic-multi-element", channel_atomic_multi_element, InvalidVal, "exactly one"),

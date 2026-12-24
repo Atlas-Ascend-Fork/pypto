@@ -12,7 +12,7 @@ from __future__ import annotations
 from pypto.pypto_impl import ir as _ir_core
 from pypto.pypto_impl.ir import Call, Expr, Span
 
-from ..._errors import InvalidArgument, InvalidShape, InvalidType, InvalidVal
+from ..._errors import InvalidShape, InvalidType, InvalidVal
 from .._operators import make_binary
 from .._utils import (
     _const_int_value,
@@ -42,16 +42,11 @@ class WindowBuilder:
         field = _ir_core.ConstInt(1, _ir_core.DataType.INT64, span)
         return _ir_core.create_op_call("dist.window_get", [window, field], {}, span)
 
-    def channel_at(self, window: Expr, /, index=None, *, peer=None, span: Span | None = None) -> Call:
+    def channel_at(self, window: Expr, /, index: Expr, *, span: Span | None = None) -> Call:
         api = "win.channel_at"
         window = _window_param(window, api, "win")
-        index = _optional_int_operand(index, api, "index") if index is not None else None
-        peer = _optional_int_operand(peer, api, "peer") if peer is not None else None
-        if (index is None) == (peer is None):
-            raise InvalidArgument(f"{api} requires exactly one of 'index' and 'peer'")
-        selector = index if index is not None else peer
-        require_int(selector, subject=f"{api} {'index' if index is not None else 'peer'}", lower_bound=0)
-        return _ir_core.create_op_call("dist.channel_at", [window, selector], {"by_peer": index is None}, span)
+        require_int(index, subject=f"{api} index", lower_bound=0)
+        return _ir_core.create_op_call("dist.channel_at", [window, index], {}, span)
 
 
 def barrier(
@@ -251,11 +246,11 @@ class _ChannelCreate:
     """Internal: ``pld.channel`` deferred to the assignment parser, which knows the
     let-binding target (a nested call must not steal the outer name)."""
 
-    __slots__ = ("window", "peer", "ub_addr")
+    __slots__ = ("window", "index", "ub_addr")
 
-    def __init__(self, window, peer, ub_addr):
+    def __init__(self, window, index, ub_addr):
         self.window = window
-        self.peer = peer
+        self.index = index
         self.ub_addr = ub_addr
 
 
@@ -322,28 +317,18 @@ def _urma_append_option(value, api):
 
 @op_impl("dist.channel")
 def _build_channel(
-    self, win: Expr, buffer: Expr, /, *, peer: Expr | None = None, span: Span,
+    self, win: Expr, buffer: Expr, /, *, index: Expr, span: Span,
 ) -> _ChannelCreate:
     """Build a channel object for the assignment parser to bind."""
     from ...language.distribute import CHANNEL_UB_BYTES
 
     window = _window_param(win, "pld.channel", "win")
     ub_addr = require_const_int(buffer, subject="pld.channel buffer", lower_bound=0, alignment=64)
-
-    if peer is None:
-        # An omitted peer selects the shared window's per-AIV jetty.
-        peer = _normalize_expr(-1, span)
-    else:
-        require_int(
-            peer,
-            subject="pld.channel peer",
-            lower_bound=0,
-            hint="Omit 'peer' for the shared (per-AIV jetty) form.",
-        )
+    require_int(index, subject="pld.channel index", lower_bound=0)
 
     self.max_vec_tile_end = max(self.max_vec_tile_end, ub_addr + CHANNEL_UB_BYTES)
 
-    return _ChannelCreate(window, peer, ub_addr)
+    return _ChannelCreate(window, index, ub_addr)
 
 
 @op_impl("dist.buffer_channel")

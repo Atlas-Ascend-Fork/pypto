@@ -20,7 +20,9 @@
 
 - 本rank及进程组大小；
 - 每个网络层级的拓扑类型和本rank所在分组的rank列表；
-- 从本rank出发到该层每个对端的物理链路，包括链路协议、跳数以及本端和对端地址。URMA可使用的UB链路（UB_CTP、UBC_TP、UB_RTP）和RoCE链路都会列出。
+- 从本rank出发到该层每个对端的物理链路，包括链路协议、跳数以及本端和对端地址。URMA可使用的UB链路（UB_CTP、UBC_TP、UB_RTP）和RoCE链路都会列出。`get_links`返回的Link对象可作为[create_window](create_window.md)的`links`通道计划项。
+
+快照采用确定的遍历顺序：`layers`按层级编号升序排列；各层的`ranks`按rank升序排列；各层的`links`按`dst.rank`升序分组，同一对端的多条Link保留HCOMM原生顺序。
 
 ## 函数原型
 

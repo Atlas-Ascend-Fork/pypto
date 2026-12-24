@@ -53,10 +53,7 @@ import pypto_pro.language.distribute as pld
 def buffer_channel_atomic_cas_kernel(win: pld.Window, sig: pl.Tensor[[16], pl.DT_INT64],
                                      fetch: pl.Tensor[[1], pl.DT_INT64]):
     with pl.section_vector():
-        me = win.rank()
-        nr = win.nrank()
-
-        ch = pld.channel(win, 0x2000, peer=(me + 1) % nr)
+        ch = pld.channel(win, 0x2000, index=0)
         bch = pld.buffer_channel(ch, 0x4000, 4096)
         bch.atomic_cas(ch.remote_ptr(sig), fetch, 1, 2)
         bch.submit()

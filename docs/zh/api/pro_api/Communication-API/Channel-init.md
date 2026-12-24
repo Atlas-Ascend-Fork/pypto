@@ -29,7 +29,7 @@ pypto_pro.language.distribute.Channel.init(
 
 | 参数名 | 输入/输出 | 说明 |
 |---|---|---|
-| handle | 输入 | 由[win.channel_at](Window-channel_at.md)获取的通道资源句柄。 |
+| handle | 输入 | 由[win.channel_at](Window-channel_at.md)按通道表下标获取的通道资源句柄；通道表由create_window的links计划展平得到。 |
 | ub_buf | 输入 | UB暂存区字节地址。可以是编译期整数，也可以是Kernel内的整型标量地址表达式，例如`UB_BASE + i * 256`。地址必须按64字节对齐，至少为`pld.CHANNEL_UB_BYTES`（256）字节，且不能与Tile或其他通道的暂存区重叠。 |
 
 ## 返回值说明

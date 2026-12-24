@@ -24,7 +24,7 @@ Topology是[pypto_pro.language.distribute.get_topology](../get_topology.md)返�
 class Topology:
     rank: int       # 本rank在进程组内的编号
     rank_size: int  # 进程组大小
-    layers: tuple[NetworkLayer, ...]  # 各网络层级
+    layers: tuple[NetworkLayer, ...]  # 各网络层级，按层级编号（id）升序排列
 
     # 返回指定层级的快照；层级不存在时抛出ValueError
     def get_layer(self, layer: int) -> NetworkLayer: ...
@@ -38,3 +38,4 @@ class Topology:
 ## 约束说明
 
 - 快照内容为查询时刻的拓扑副本，不会随拓扑变化更新。
+- 快照采用确定的遍历顺序：`layers`按层级编号升序排列；各层的`ranks`按rank升序排列；各层的`links`按`dst.rank`升序分组，同一对端的多条Link保留HCOMM原生顺序。

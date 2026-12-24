@@ -27,7 +27,16 @@ def topology_worker(worker_params):
     config, logical_rank_id = worker_params
     config.init_hccl_comm(logical_rank_id)
     group = dist.distributed_c10d._get_default_group()
-    print(f"[rank {logical_rank_id}]\n{pld.get_topology(group)}", flush=True)
+    topo = pld.get_topology(group)
+    layer_ids = [layer.id for layer in topo.layers]
+    assert layer_ids == sorted(layer_ids), f"[rank {logical_rank_id}] layers out of order: {layer_ids}"
+    for layer in topo.layers:
+        assert list(layer.ranks) == sorted(layer.ranks), (
+            f"[rank {logical_rank_id}] layer {layer.id} ranks out of order: {layer.ranks}")
+        dst_ranks = [link.dst.rank for link in layer.links]
+        assert dst_ranks == sorted(dst_ranks), (
+            f"[rank {logical_rank_id}] layer {layer.id} links out of order: {dst_ranks}")
+    print(f"[rank {logical_rank_id}]\n{topo}", flush=True)
     dist.destroy_process_group()
 
 

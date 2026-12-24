@@ -91,7 +91,7 @@ __aicore__ inline void _dist_pointer_codegen_kernel_impl_vector(__gm__ pypto::di
         }
         continue;
     }
-    pypto::dist::InitChannel(_struct_0_0_storage, reinterpret_cast<__gm__ AscendC::ChannelEntity*>(static_cast<uint64_t>(pypto::dist::ChannelAtPeer(reinterpret_cast<__gm__ pypto::dist::Window*>(win_0), static_cast<int32_t>(peer_0)))), reinterpret_cast<__ubuf__ uint8_t*>(static_cast<uint64_t>(8192)));
+    pypto::dist::InitChannel(_struct_0_0_storage, reinterpret_cast<__gm__ AscendC::ChannelEntity*>(static_cast<uint64_t>(pypto::dist::ChannelAt(reinterpret_cast<__gm__ pypto::dist::Window*>(win_0), static_cast<uint32_t>(peer_0)))), reinterpret_cast<__ubuf__ uint8_t*>(static_cast<uint64_t>(8192)));
     auto wptr_0 = _struct_0_0_storage.RemoteAddr<uint8_t>(reinterpret_cast<int64_t>(((__gm__ uint8_t*)(ws_0_ptr))));
     auto sig_rptr_0 = _struct_0_0_storage.RemoteAddr<int64_t>(reinterpret_cast<int64_t>(((__gm__ int64_t*)(sig_0_ptr))));
     auto _expr_tmp_17_0 = (sig_rptr_0 + me_0);
@@ -165,7 +165,7 @@ __aicore__ inline void _dist_pointer_codegen_kernel_impl_vector(__gm__ pypto::di
         }
         continue;
     }
-    pypto::dist::InitChannel(_struct_2_0_storage, reinterpret_cast<__gm__ AscendC::ChannelEntity*>(static_cast<uint64_t>(pypto::dist::ChannelAtPeer(reinterpret_cast<__gm__ pypto::dist::Window*>(win_0), static_cast<int32_t>(peer_0)))), reinterpret_cast<__ubuf__ uint8_t*>(static_cast<uint64_t>(12288)));
+    pypto::dist::InitChannel(_struct_2_0_storage, reinterpret_cast<__gm__ AscendC::ChannelEntity*>(static_cast<uint64_t>(pypto::dist::ChannelAt(reinterpret_cast<__gm__ pypto::dist::Window*>(win_0), static_cast<uint32_t>(peer_0)))), reinterpret_cast<__ubuf__ uint8_t*>(static_cast<uint64_t>(12288)));
     auto _expr_tmp_47_0 = _struct_2_0_storage.RemoteAddr<uint8_t>(reinterpret_cast<int64_t>(((__gm__ uint8_t*)(ws_0_ptr))));
     auto _expr_tmp_48_0 = (_expr_tmp_47_0 + 256);
     _struct_2_0_storage.Write<INT64_MAX, true, 32>(reinterpret_cast<GM_ADDR>(_expr_tmp_48_0), reinterpret_cast<__gm__ uint8_t*>(src_0_ptr), static_cast<int64_t>(static_cast<int64_t>(({int64_t __pypto_lhs = (static_cast<int64_t>((static_cast<int64_t>((16 * 8)) * 16))), __pypto_rhs = (8);int64_t __pypto_quot = __pypto_lhs / __pypto_rhs;__pypto_quot - (((__pypto_lhs < 0) != (__pypto_rhs < 0)) && (__pypto_lhs % __pypto_rhs != 0));}))));

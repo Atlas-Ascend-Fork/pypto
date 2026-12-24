@@ -14,7 +14,7 @@
 
 ## 功能说明
 
-Link是一条从本rank出发的有向链路，由[NetworkLayer.links](NetworkLayer.md)返回，也可通过[Topology.get_links](Topology.md)按对端、层级和协议查询。链路两端为[Endpoint](Endpoint.md)，协议为[CommProtocol](CommProtocol.md)。
+Link是一条从本rank出发的有向链路，由[NetworkLayer.links](NetworkLayer.md)返回，也可通过[Topology.get_links](Topology.md)按对端、层级和协议查询。链路两端为[Endpoint](Endpoint.md)，协议为[CommProtocol](CommProtocol.md)。Link对象可作为[create_window](../create_window.md)的`links`通道计划项；同一内层link组中的所有Link必须共享同一源端点（`src`）。
 
 ## 原型定义
 

@@ -17,7 +17,7 @@
  *
  * Keep the region/jetty/channel planning logic in sync with
  * framework/src/machine/runtime/distributed/window_context.cpp: the device-side
- * pld helper expects identical region tables and jetty tables from JIT and AOT.
+ * pld helper expects identical region tables and channel tables from JIT and AOT.
  */
 
 // Standard headers must come before the project headers below: pld_log.h pulls in
@@ -63,15 +63,15 @@
 // device helper expects is pinned here; a drift must bump the C ABI version.
 constexpr int32_t kInternalError = -1;
 constexpr size_t kRegionEntryBytes = 2056;
-constexpr size_t kDistWindowBytes = 40;
-constexpr size_t kDistWindowRegionTableOffset = 24;
-constexpr size_t kDistWindowJettyPtrsOffset = 32;
+constexpr size_t kDistWindowBytes = 32;
+constexpr size_t kDistWindowRegionTableOffset = 16;
+constexpr size_t kDistWindowChannelPtrsOffset = 24;
 static_assert(sizeof(pypto::dist::RegionEntry) == kRegionEntryBytes, "RegionEntry ABI drift");
 static_assert(sizeof(pypto::dist::Window) == kDistWindowBytes, "Window ABI drift");
 static_assert(offsetof(pypto::dist::Window, region_table) == kDistWindowRegionTableOffset,
               "Window::region_table offset drift");
-static_assert(offsetof(pypto::dist::Window, jetty_ptrs) == kDistWindowJettyPtrsOffset,
-              "Window::jetty_ptrs offset drift");
+static_assert(offsetof(pypto::dist::Window, channel_ptrs) == kDistWindowChannelPtrsOffset,
+              "Window::channel_ptrs offset drift");
 static_assert(pypto::dist::kNumMaxRanks == PYPTO_COMM_MAX_RANKS, "max rank count drift");
 static_assert(pypto::dist::kPolicyUbMem == PYPTO_COMM_POLICY_UB_MEM, "UB_MEM policy bit drift");
 static_assert(pypto::dist::kPolicyUrma == PYPTO_COMM_POLICY_URMA, "URMA policy bit drift");
@@ -383,7 +383,7 @@ private:
     void AcquireSharedQueueChannels(const std::vector<HcclChannelDesc>& ubcDescs);
     void FillHostRegionEntries();
     void UploadRegionTable(pypto::dist::Window* window);
-    void UploadJettyTable(pypto::dist::Window* window);
+    void UploadChannelTable(pypto::dist::Window* window);
     void UploadWindowDescriptor(const pypto::dist::Window& window);
     void WriteDeviceWindow(); // fill region table + pypto::dist::Window and copy them to device
     void ReleaseConnection(); // free channels/endpoints/device tables; keeps state_ so Connect() can retry
@@ -407,7 +407,7 @@ private:
     std::vector<pypto::dist::RegionEntry> regionEntries_; // host copy of the region table
     void* windowDevPtr_{nullptr};                         // device copy of the pypto::dist::Window descriptor
     void* regionTableDevPtr_{nullptr};                    // device copy of RegionEntry[num_regions]
-    void* jettyTableDevPtr_{nullptr};                     // device copy of the channel table (Window::jetty_ptrs)
+    void* channelTableDevPtr_{nullptr};                   // device copy of the channel table (Window::channel_ptrs)
     void* barrierBuf_{nullptr};                           // barrier region
     int32_t netLayer_{-1};                                // requested layer at create; resolved at connect
 };
@@ -847,19 +847,19 @@ void PldWindow::UploadRegionTable(pypto::dist::Window* window)
     window->region_table = reinterpret_cast<int64_t>(regionTableDevPtr_);
 }
 
-void PldWindow::UploadJettyTable(pypto::dist::Window* window)
+void PldWindow::UploadChannelTable(pypto::dist::Window* window)
 {
-    // Empty without a URMA region: device sees jetty_ptrs == 0 and never touches the table.
+    // Empty without a URMA region: device sees channel_ptrs == 0 and never touches the table.
     const auto tableBytes = channelHandles_.size() * sizeof(ChannelHandle);
     if (tableBytes == 0) {
         return;
     }
-    PLD_CHECK(aclrtMalloc(&jettyTableDevPtr_, tableBytes, ACL_MEM_MALLOC_HUGE_FIRST) == ACL_SUCCESS,
-              "alloc jetty table of %zu bytes failed", tableBytes);
-    PLD_CHECK(aclrtMemcpy(jettyTableDevPtr_, tableBytes, channelHandles_.data(), tableBytes,
+    PLD_CHECK(aclrtMalloc(&channelTableDevPtr_, tableBytes, ACL_MEM_MALLOC_HUGE_FIRST) == ACL_SUCCESS,
+              "alloc channel table of %zu bytes failed", tableBytes);
+    PLD_CHECK(aclrtMemcpy(channelTableDevPtr_, tableBytes, channelHandles_.data(), tableBytes,
                           ACL_MEMCPY_HOST_TO_DEVICE) == ACL_SUCCESS,
-              "copy jetty table failed");
-    window->jetty_ptrs = reinterpret_cast<int64_t>(jettyTableDevPtr_);
+              "copy channel table failed");
+    window->channel_ptrs = reinterpret_cast<int64_t>(channelTableDevPtr_);
 }
 
 void PldWindow::UploadWindowDescriptor(const pypto::dist::Window& window)
@@ -876,17 +876,17 @@ void PldWindow::WriteDeviceWindow()
     pypto::dist::Window window{};
     window.rank = rank_;
     window.nrank = nrank_;
-    window.num_jetties = multiIssuer_ ? numJetties_ : static_cast<int32_t>(channelHandles_.size());
-    window.is_shared = multiIssuer_ ? 1 : 0;
+    // Multi-issuer secondary extras are setup-only; expose only the indexable prefix.
+    window.num_channels = EffectiveNumJetties();
     window.num_regions = static_cast<int32_t>(regions_.size());
 
     FillHostRegionEntries();
     UploadRegionTable(&window);
-    UploadJettyTable(&window);
+    UploadChannelTable(&window);
     UploadWindowDescriptor(window);
-    pypto::pld::LogDebug("device window ready name=%s rank=%d desc=%p region_table=%p jetty_table=%p regions=%zu",
+    pypto::pld::LogDebug("device window ready name=%s rank=%d desc=%p region_table=%p channel_table=%p regions=%zu",
                          (name_.empty() ? hcclGroupName_ : name_).c_str(), rank_, windowDevPtr_, regionTableDevPtr_,
-                         jettyTableDevPtr_, regions_.size());
+                         channelTableDevPtr_, regions_.size());
 }
 
 void PldWindow::ReleaseConnection()
@@ -895,8 +895,8 @@ void PldWindow::ReleaseConnection()
     // Close() and a direct teardown still need one of their own.
     CaptureModeRelaxGuard captureGuard;
     const auto windowName = name_.empty() ? hcclGroupName_ : name_;
-    pypto::pld::LogDebug("release name=%s rank=%d desc=%p region_table=%p jetty_table=%p channels=%zu ubmem=%zu",
-                         windowName.c_str(), rank_, windowDevPtr_, regionTableDevPtr_, jettyTableDevPtr_,
+    pypto::pld::LogDebug("release name=%s rank=%d desc=%p region_table=%p channel_table=%p channels=%zu ubmem=%zu",
+                         windowName.c_str(), rank_, windowDevPtr_, regionTableDevPtr_, channelTableDevPtr_,
                          channelHandles_.size(), ubmemChannels_.size());
     if (windowDevPtr_ != nullptr) {
         (void)aclrtFree(windowDevPtr_);
@@ -906,9 +906,9 @@ void PldWindow::ReleaseConnection()
         (void)aclrtFree(regionTableDevPtr_);
         regionTableDevPtr_ = nullptr;
     }
-    if (jettyTableDevPtr_ != nullptr) {
-        (void)aclrtFree(jettyTableDevPtr_);
-        jettyTableDevPtr_ = nullptr;
+    if (channelTableDevPtr_ != nullptr) {
+        (void)aclrtFree(channelTableDevPtr_);
+        channelTableDevPtr_ = nullptr;
     }
     if (!channelHandles_.empty()) {
         auto ret = HcommChannelDestroy(channelHandles_.data(), static_cast<uint32_t>(channelHandles_.size()));

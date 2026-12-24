@@ -27,12 +27,10 @@ struct RegionEntry {
 struct Window {
     int32_t rank;
     int32_t nrank;
-    int32_t num_jetties;  // local jetties: shared = AIV count; per-endpoint = nrank - 1
-    int32_t is_shared;    // 1: all peers share one local endpoint 0: one jetty per peer
+    int32_t num_channels; // channel table entries (the user link plan)
     int32_t num_regions;  // control region included; == 1 + user regions
-    int32_t reserved;     // keep the descriptor 8-byte aligned
     int64_t region_table; // GM address of RegionEntry[num_regions]
-    int64_t jetty_ptrs;   // GM address of the channel table
+    int64_t channel_ptrs; // GM address of the channel table
 };
 
 struct Barrier {

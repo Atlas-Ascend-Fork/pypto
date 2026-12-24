@@ -177,9 +177,6 @@ void BindDistributed(py::module_& m)
         .def("rank", &WindowContext::Rank, "This rank's index in the group.")
         .def("nrank", &WindowContext::NRank, "Group size.")
         .def("data_ptr", &WindowContext::DataPtr, "Device address of the device-side Window descriptor (host handle).")
-        .def("is_shared", &WindowContext::IsShared,
-             "True when all peers share one local UBC_CTP endpoint and each AIV owns a private shared-window "
-             "jetty; False when the window is per-endpoint (one jetty per peer).")
         .def("__str__", &WindowContext::ToString)
         .def(
             "close",
@@ -240,10 +237,11 @@ void BindDistributed(py::module_& m)
         .def_readonly("type", &NetworkLayer::type, "Topology type of the layer.")
         .def_property_readonly(
             "ranks", [](const NetworkLayer& layer) { return ToTuple(layer.ranks); },
-            "Ranks reachable from this rank's group on the layer.")
+            "Ranks reachable from this rank's group on the layer, in ascending rank id order.")
         .def_property_readonly(
             "links", [](const NetworkLayer& layer) { return ToTuple(layer.links); },
-            "Links originating from the queried rank.");
+            "Links originating from the queried rank, grouped by ascending dst.rank; links to the same peer keep "
+            "HCOMM order.");
 
     py::class_<Topology>(dist, "Topology",
                          "Owned snapshot of the local rank's HCCL rank-graph topology. Accessors do not query HCOMM "
@@ -252,7 +250,7 @@ void BindDistributed(py::module_& m)
         .def_readonly("rank_size", &Topology::rankSize, "Process-group size.")
         .def_property_readonly(
             "layers", [](const Topology& topology) { return ToTuple(topology.layers); },
-            "Network layers, in HCOMM order.")
+            "Network layers, sorted by ascending layer id.")
         .def("get_layer", &Topology::GetLayer, py::arg("layer"),
              "Snapshot of the layer with id layer; raises ValueError when absent.")
         .def(
@@ -262,19 +260,35 @@ void BindDistributed(py::module_& m)
             },
             py::arg("peer"), py::kw_only(), py::arg("layer") = -1, py::arg("protocol") = py::none(),
             "Links from this rank to peer, optionally restricted to a layer and protocol; raises ValueError for an "
-            "out-of-range peer or an absent layer.")
+            "out-of-range peer or an absent layer. Results follow ascending layer id order, preserving HCOMM link "
+            "order within each layer.")
         .def("__str__", &Topology::ToString, "Human-readable topology report, one section per network layer.");
 
     dist.def(
         "create_window",
         [](int32_t rank, int32_t nrank, int64_t streamAddr, const std::string& hcclGroupName, const std::string& name,
-           const std::vector<std::tuple<int64_t, int64_t, int32_t>>& memories, int32_t layer) {
+           const std::vector<std::tuple<int64_t, int64_t, int32_t>>& memories, int32_t layer, const py::object& links) {
             auto win = CreateWindow(rank, nrank, streamAddr, hcclGroupName, name, layer);
             const auto tagPrefix = name.empty() ? hcclGroupName : name;
             for (size_t index = 0; index < memories.size(); ++index) {
                 const auto& [tensorAddr, size, protocol] = memories[index];
                 win->RegisterMemory(tensorAddr, size, tagPrefix + "_mem" + std::to_string(index), protocol);
             }
+            std::vector<std::vector<Link>> linkGroups;
+            if (!links.is_none()) {
+                const auto outer = links.cast<py::sequence>();
+                linkGroups.reserve(py::len(outer));
+                for (const auto groupItem : outer) {
+                    const auto inner = py::reinterpret_borrow<py::sequence>(groupItem);
+                    std::vector<Link> groupLinks;
+                    groupLinks.reserve(py::len(inner));
+                    for (const auto linkItem : inner) {
+                        groupLinks.push_back(linkItem.cast<const Link&>());
+                    }
+                    linkGroups.push_back(std::move(groupLinks));
+                }
+            }
+            win->SetLinkGroups(std::move(linkGroups));
             {
                 // The connect collective blocks on all ranks; don't stall other Python threads.
                 py::gil_scoped_release gil;
@@ -284,8 +298,10 @@ void BindDistributed(py::module_& m)
         },
         py::arg("rank"), py::arg("nrank"), py::arg("stream"), py::arg("hccl_name"), py::arg("name") = std::string(),
         py::arg("memories") = std::vector<std::tuple<int64_t, int64_t, int32_t>>{}, py::arg("layer") = -1,
+        py::arg("links") = py::none(),
         "Create and connect a symmetric window for the requested layer; each (addr, size, protocol) entry is "
-        "registered in list order before the connect collective.");
+        "registered in list order before the connect collective. links is the URMA channel plan: an ordered list "
+        "of link groups, each group sharing one local submission queue/jetty.");
 
     dist.def("get_topology", &GetTopology, py::arg("hccl_name"), py::arg("layer") = -1,
              "Owned, host-side snapshot of an HCCL comm's rank graph: rank/rank_size and per net layer its topology "

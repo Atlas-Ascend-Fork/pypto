@@ -16,7 +16,7 @@
 
 CommProtocol描述[Link](Link.md)的物理链路协议。
 
-CommProtocol与[Protocol](Protocol.md)不同：后者选择注册内存的访问平面（UB_MEM/URMA），前者描述物理链路协议。URMA/Jetty通道可以建立在UB_CTP、UBC_TP或UB_RTP链路上；RoCE创建独立的QP通道，不是Jetty通道。
+CommProtocol与[Protocol](Protocol.md)不同：后者选择注册内存的访问平面（UB_MEM/URMA），前者描述物理链路协议。URMA/Jetty通道可以建立在UB_CTP、UBC_TP或UB_RTP链路上；RoCE创建独立的QP通道，不是Jetty通道。[create_window](../create_window.md)的`links`计划应选择这些可承载Jetty的UB链路。
 
 ## 原型定义
 

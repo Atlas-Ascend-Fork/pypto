@@ -18,7 +18,7 @@
 
 Window提供以下能力：
 
-- 查询当前rank、rank总数和窗口拓扑类型。
+- 查询当前rank和rank总数。
 - 查询设备侧窗口描述符地址。
 - 作为Kernel参数传入设备侧，供[barrier](barrier.md)、[channel](channel.md)、[remote_ptr](remote_ptr.md)等接口使用。
 - 释放窗口及其持有的业务Tensor引用。
@@ -31,7 +31,6 @@ Window提供以下能力：
 pypto_pro.language.distribute.Window.rank() -> int
 pypto_pro.language.distribute.Window.nrank() -> int
 pypto_pro.language.distribute.Window.data_ptr() -> int
-pypto_pro.language.distribute.Window.is_shared() -> bool
 pypto_pro.language.distribute.Window.close() -> None
 ```
 
@@ -46,7 +45,6 @@ pypto_pro.language.distribute.Window.close() -> None
 | [rank](#rank) | 返回当前rank在通信组内的编号。 |
 | [nrank](#nrank) | 返回通信组的rank总数。 |
 | [data_ptr](#data_ptr) | 返回设备侧Window描述符的地址。 |
-| [is_shared](#is_shared) | 判断窗口是否为共享窗口（每个AIV拥有独立Jetty）。 |
 | [close](#close) | 释放本rank的窗口资源；建议所有rank在使用结束后共同调用。 |
 
 ### rank
@@ -71,14 +69,6 @@ nrank = win.nrank()
 
 ```python
 desc_addr = win.data_ptr()
-```
-
-### is_shared
-
-判断窗口是否为共享窗口。共享窗口的所有对端共享一个本地UB_CTP端点，每个AIV拥有独立的Jetty；非共享窗口中每个对端对应一个Jetty，由多个AIV共享。
-
-```python
-shared = win.is_shared()
 ```
 
 ### close
@@ -111,15 +101,28 @@ import torch_npu  # noqa: F401
 import pypto_pro.language.distribute as pld
 
 
+def _build_links(group):
+    """从下一个rank开始按环形顺序为每个对端选择第一条UB_CTP链路。"""
+    topo = pld.get_topology(group)
+    plan = []
+    for offset in range(1, topo.rank_size):
+        peer = (topo.rank + offset) % topo.rank_size
+        links = topo.get_links(peer, protocol=pld.CommProtocol.UB_CTP)
+        assert links, f"rank {topo.rank}: no UB_CTP link to peer {peer}"
+        plan.append([links[0]])
+    return plan
+
+
 def run(group: dist.ProcessGroup):
     ws = torch.zeros(1 << 20, dtype=torch.uint8, device="npu")
     win = pld.create_window(
         group,
         name="window_demo",
         memories=[(ws, pld.Protocol.UB_MEM | pld.Protocol.URMA)],
+        links=_build_links(group),
     )
 
-    print(win.rank(), win.nrank(), win.is_shared())
+    print(win.rank(), win.nrank())
     # 在此启动使用该窗口的Kernel。
 
     win.close()

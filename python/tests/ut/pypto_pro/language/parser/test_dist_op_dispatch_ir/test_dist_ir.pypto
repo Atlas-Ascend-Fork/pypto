@@ -27,7 +27,7 @@ function kernel incast(ptr<struct<Window>> %win_0, tensor<1 x 8, int32_t, tensor
     ptr<int32_t> %_expr_tmp_11_0 = ptr.addptr(%_expr_tmp_10_0, 8);
     ptr<int32_t> %_expr_tmp_12_0 = dist.remote_ptr(%win_0, %_expr_tmp_11_0, 1);
     debug.printf("%p\n", %_expr_tmp_12_0, show_location=false);
-    channel.init(%_struct_0_0, dist.channel_at(%win_0, 1, by_peer=true), 64);
+    channel.init(%_struct_0_0, dist.channel_at(%win_0, 1), 64);
     ptr<int32_t> %rptr_0 = channel.remote_ptr(%_struct_0_0, ptr.make_ptr(%buf_0));
     channel.write(%_struct_0_0, %rptr_0, (((32 mul 1) mul 8) div 8), %buf_0, submit=false, timeout_cycles=-1, option=45);
     channel.submit(%_struct_0_0);

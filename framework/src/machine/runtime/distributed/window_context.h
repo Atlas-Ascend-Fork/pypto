@@ -17,6 +17,8 @@
 #include <vector>
 
 namespace npu::tile_fwk::Distributed {
+struct Link;
+
 class WindowContext {
 public:
     WindowContext(int32_t rank, int32_t nrank, void* stream, const std::string& hcclGroupName, const std::string& name,
@@ -28,16 +30,15 @@ public:
     int32_t Rank() const;
     int32_t NRank() const;
     int64_t DataPtr() const;
-    // True when all peers share one local UBC_CTP endpoint, so every AIV owns a private
-    // jetty and may issue engine writes to any peer. False on multi-endpoint topologies,
-    // where each peer has one jetty shared by the AIVs.
-    bool IsShared() const;
     // True once Connect() has completed. Kernels must not launch before that.
     bool Connected() const;
 
     // Register one memory region in place (local; before Connect()). protocol is a
     // kPolicyUbMem | kPolicyUrma bitmask; the caller keeps the memory alive.
     void RegisterMemory(int64_t tensorPtr, int64_t size, const std::string& name, int32_t protocol);
+    // Install the URMA link plan before Connect(); inner vectors are local queues
+    // (jetties), flattened outer/inner into device channel indices.
+    void SetLinkGroups(std::vector<std::vector<Link>> linkGroups);
     // All-rank collective: register regions, exchange peer bases, build channels.
     void Connect();
 
@@ -89,11 +90,14 @@ struct Endpoint {
     std::string ToString() const;
 };
 
+struct RawEndpoints;
+
 struct Link {
     Endpoint src;
     Endpoint dst;
     CommProtocol protocol{CommProtocol::HCCS};
     int32_t hops{0}; // > 1 means the link is forwarded through the fabric
+    std::shared_ptr<const RawEndpoints> raw;
 };
 
 struct NetworkLayer {

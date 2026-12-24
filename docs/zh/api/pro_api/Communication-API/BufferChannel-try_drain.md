@@ -49,10 +49,7 @@ import pypto_pro.language.distribute as pld
 def buffer_channel_try_drain_kernel(win: pld.Window, ws: pl.Tensor[[1024], pl.DT_UINT8],
                                     src: pl.Tensor[[64], pl.DT_UINT8]):
     with pl.section_vector():
-        me = win.rank()
-        nr = win.nrank()
-
-        ch = pld.channel(win, 0x2000, peer=(me + 1) % nr)
+        ch = pld.channel(win, 0x2000, index=0)
         bch = pld.buffer_channel(ch, 0x4000, 4096)
         bch.write(ch.remote_ptr(ws), src)
         bch.submit()

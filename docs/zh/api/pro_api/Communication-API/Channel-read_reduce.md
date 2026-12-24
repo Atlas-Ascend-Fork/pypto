@@ -43,7 +43,7 @@ pypto_pro.language.distribute.Channel.read_reduce(
 ## 约束说明
 
 - 读取结果由引擎异步写入，需在[Channel.drain](Channel-drain.md)之后使用。
-- 多个rank同时归约到同一目标地址时，对目的地址的归约操作由硬件串行化，但不同对端工作队列的提交与到达顺序不保证。强放置顺序（UrmaOption.ODR_STRONG | UrmaOption.ODR_IN_ORDER_COMPLETION | UrmaOption.CQE）只能约束**同一对端（同一工作队列）**内SQE的执行顺序；跨对端的累加顺序不保证。若需要确定性的浮点累加顺序，应逐对端提交并[Channel.drain](Channel-drain.md)等待，或改用确定性归约方案。
+- 多个rank同时归约到同一目标地址时，对目的地址的归约操作由硬件串行化，但不同工作队列的提交与到达顺序不保证。强放置顺序（UrmaOption.ODR_STRONG | UrmaOption.ODR_IN_ORDER_COMPLETION | UrmaOption.CQE）只能约束**同一工作队列（同一内层link组内的通道，见[create_window](create_window.md)）**内SQE的执行顺序；不同工作队列间的累加顺序不保证。若需要确定性的浮点累加顺序，应按固定顺序逐个提交并[Channel.drain](Channel-drain.md)等待，或改用确定性归约方案。
 
 ## 调用示例
 
@@ -56,10 +56,7 @@ import pypto_pro.language.distribute as pld
 def channel_read_reduce_kernel(win: pld.Window, ws: pl.Tensor[[1024], pl.DT_UINT8],
                                acc: pl.Tensor[[16], pl.DT_FP32]):
     with pl.section_vector():
-        me = win.rank()
-        nr = win.nrank()
-
-        ch = pld.channel(win, 0x2000, peer=(me + 1) % nr)
+        ch = pld.channel(win, 0x2000, index=0)
         src = pl.make_ptr(ch.remote_ptr(ws), pl.DT_FP32)
         # 从对端读取并累加到本地acc，等待通信完成后使用。
         ch.read_reduce(acc, src, op=pld.ReduceOp.SUM)

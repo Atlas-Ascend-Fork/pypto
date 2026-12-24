@@ -22,6 +22,6 @@ NetworkLayer描述rank graph中的一个网络层级，由[Topology.layers](Topo
 class NetworkLayer:
     id: int                     # 网络层级编号
     type: str                   # 拓扑类型：CLOS、MESH、CUSTOM或UNKNOWN
-    ranks: tuple[int, ...]      # 本rank在该层所在分组的rank列表
-    links: tuple[Link, ...]     # 从本rank出发的链路；可能有多个对端、同一对端多条链路或多种协议
+    ranks: tuple[int, ...]      # 本rank在该层所在分组的rank列表，按rank升序排列
+    links: tuple[Link, ...]     # 从本rank出发的链路；按dst.rank升序分组，同一对端保留HCOMM原生顺序；可能包含多个对端、同一对端多条链路或多种协议
 ```

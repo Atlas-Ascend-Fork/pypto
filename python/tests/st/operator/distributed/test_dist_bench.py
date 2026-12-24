@@ -56,6 +56,29 @@ def init_dist(rank, nrank):
     dist.init_process_group(backend="hccl", init_method=f"tcp://{ip}:{port}", world_size=nrank, rank=rank)
 
 
+def _default_links(group):
+    """One link per peer in ascending rank order."""
+    topo = pld.get_topology(group)
+    rank, nrank = topo.rank, topo.rank_size
+    groups = []
+    for peer in range(nrank):
+        if peer == rank:
+            continue
+        links = []
+        for layer in topo.layers:
+            links = topo.get_links(peer, layer=layer.id, protocol=pld.CommProtocol.UB_CTP)
+            if links:
+                break
+        assert links, f"[rank {rank}] peer {peer} has no UB_CTP link"
+        groups.append([links[0]])
+    return groups
+
+
+def _link_index(peer, me):
+    """Channel index of ``peer`` in the ascending per-peer link plan."""
+    return peer if peer < me else peer - 1
+
+
 # --- Channel: one WQE per call, submit inside the timed loop unless noted -----------
 
 
@@ -64,7 +87,7 @@ def bench_ch_write_post(win: pld.Window, ws: pl.Tensor[[_WS_BYTES], pl.DT_UINT8]
                         src: pl.Tensor[[_PAYLOAD_BYTES], pl.DT_UINT8], out: pl.Tensor[[4], pl.DT_INT64]):
     with pl.section_vector():
         me, nr = win.rank(), win.nrank()
-        ch = pld.channel(win, _CH_UB, peer=(me + 1) % nr)
+        ch = pld.channel(win, _CH_UB, index=_link_index((me + 1) % nr, me))
         dst = ch.remote_ptr(ws)
         t0 = pl.get_cycle()
         for _ in pl.range(_CH_ITERS):
@@ -82,7 +105,7 @@ def bench_ch_write_submit(win: pld.Window, ws: pl.Tensor[[_WS_BYTES], pl.DT_UINT
                           src: pl.Tensor[[_PAYLOAD_BYTES], pl.DT_UINT8], out: pl.Tensor[[4], pl.DT_INT64]):
     with pl.section_vector():
         me, nr = win.rank(), win.nrank()
-        ch = pld.channel(win, _CH_UB, peer=(me + 1) % nr)
+        ch = pld.channel(win, _CH_UB, index=_link_index((me + 1) % nr, me))
         dst = ch.remote_ptr(ws)
         t0 = pl.get_cycle()
         for _ in pl.range(_CH_ITERS):
@@ -99,7 +122,7 @@ def bench_ch_write_value(win: pld.Window, sig: pl.Tensor[[_SIG_SLOTS], pl.DT_INT
                          out: pl.Tensor[[4], pl.DT_INT64]):
     with pl.section_vector():
         me, nr = win.rank(), win.nrank()
-        ch = pld.channel(win, _CH_UB, peer=(me + 1) % nr)
+        ch = pld.channel(win, _CH_UB, index=_link_index((me + 1) % nr, me))
         dst = ch.remote_ptr(sig)
         t0 = pl.get_cycle()
         for _ in pl.range(_CH_ITERS):
@@ -117,7 +140,7 @@ def bench_ch_read(win: pld.Window, ws: pl.Tensor[[_WS_BYTES], pl.DT_UINT8],
                   dst: pl.Tensor[[_PAYLOAD_BYTES], pl.DT_UINT8], out: pl.Tensor[[4], pl.DT_INT64]):
     with pl.section_vector():
         me, nr = win.rank(), win.nrank()
-        ch = pld.channel(win, _CH_UB, peer=(me + 1) % nr)
+        ch = pld.channel(win, _CH_UB, index=_link_index((me + 1) % nr, me))
         src = ch.remote_ptr(ws)
         t0 = pl.get_cycle()
         for _ in pl.range(_CH_ITERS):
@@ -134,7 +157,7 @@ def bench_ch_write_reduce(win: pld.Window, ws: pl.Tensor[[_WS_BYTES], pl.DT_UINT
                           src: pl.Tensor[[_REDUCE_WORDS], pl.DT_INT32], out: pl.Tensor[[4], pl.DT_INT64]):
     with pl.section_vector():
         me, nr = win.rank(), win.nrank()
-        ch = pld.channel(win, _CH_UB, peer=(me + 1) % nr)
+        ch = pld.channel(win, _CH_UB, index=_link_index((me + 1) % nr, me))
         dst = pl.make_ptr(ch.remote_ptr(ws), pl.DT_INT32)
         t0 = pl.get_cycle()
         for _ in pl.range(_CH_ITERS):
@@ -151,7 +174,7 @@ def bench_ch_read_reduce(win: pld.Window, ws: pl.Tensor[[_WS_BYTES], pl.DT_UINT8
                          dst: pl.Tensor[[_REDUCE_WORDS], pl.DT_INT32], out: pl.Tensor[[4], pl.DT_INT64]):
     with pl.section_vector():
         me, nr = win.rank(), win.nrank()
-        ch = pld.channel(win, _CH_UB, peer=(me + 1) % nr)
+        ch = pld.channel(win, _CH_UB, index=_link_index((me + 1) % nr, me))
         src = pl.make_ptr(ch.remote_ptr(ws), pl.DT_INT32)
         t0 = pl.get_cycle()
         for _ in pl.range(_CH_ITERS):
@@ -169,7 +192,7 @@ def bench_ch_write_notify_post(win: pld.Window, ws: pl.Tensor[[_WS_BYTES], pl.DT
                                src: pl.Tensor[[_PAYLOAD_BYTES], pl.DT_UINT8], out: pl.Tensor[[4], pl.DT_INT64]):
     with pl.section_vector():
         me, nr = win.rank(), win.nrank()
-        ch = pld.channel(win, _CH_UB, peer=(me + 1) % nr)
+        ch = pld.channel(win, _CH_UB, index=_link_index((me + 1) % nr, me))
         dst = ch.remote_ptr(ws)
         signal = ch.remote_ptr(sig)
         t0 = pl.get_cycle()
@@ -189,7 +212,7 @@ def bench_ch_write_notify_submit(win: pld.Window, ws: pl.Tensor[[_WS_BYTES], pl.
                                  src: pl.Tensor[[_PAYLOAD_BYTES], pl.DT_UINT8], out: pl.Tensor[[4], pl.DT_INT64]):
     with pl.section_vector():
         me, nr = win.rank(), win.nrank()
-        ch = pld.channel(win, _CH_UB, peer=(me + 1) % nr)
+        ch = pld.channel(win, _CH_UB, index=_link_index((me + 1) % nr, me))
         dst = ch.remote_ptr(ws)
         signal = ch.remote_ptr(sig)
         t0 = pl.get_cycle()
@@ -207,7 +230,7 @@ def bench_ch_atomic_faa(win: pld.Window, sig: pl.Tensor[[_SIG_SLOTS], pl.DT_INT6
                         fetch: pl.Tensor[[1], pl.DT_INT64], out: pl.Tensor[[4], pl.DT_INT64]):
     with pl.section_vector():
         me, nr = win.rank(), win.nrank()
-        ch = pld.channel(win, _CH_UB, peer=(me + 1) % nr)
+        ch = pld.channel(win, _CH_UB, index=_link_index((me + 1) % nr, me))
         dst = ch.remote_ptr(sig)
         t0 = pl.get_cycle()
         for _ in pl.range(_CH_ITERS):
@@ -224,7 +247,7 @@ def bench_ch_atomic_cas(win: pld.Window, sig: pl.Tensor[[_SIG_SLOTS], pl.DT_INT6
                         fetch: pl.Tensor[[1], pl.DT_INT64], out: pl.Tensor[[4], pl.DT_INT64]):
     with pl.section_vector():
         me, nr = win.rank(), win.nrank()
-        ch = pld.channel(win, _CH_UB, peer=(me + 1) % nr)
+        ch = pld.channel(win, _CH_UB, index=_link_index((me + 1) % nr, me))
         dst = ch.remote_ptr(sig)
         t0 = pl.get_cycle()
         for _ in pl.range(_CH_ITERS):
@@ -241,7 +264,7 @@ def bench_ch_submit(win: pld.Window, ws: pl.Tensor[[_WS_BYTES], pl.DT_UINT8],
                     src: pl.Tensor[[_PAYLOAD_BYTES], pl.DT_UINT8], out: pl.Tensor[[4], pl.DT_INT64]):
     with pl.section_vector():
         me, nr = win.rank(), win.nrank()
-        ch = pld.channel(win, _CH_UB, peer=(me + 1) % nr)
+        ch = pld.channel(win, _CH_UB, index=_link_index((me + 1) % nr, me))
         dst = ch.remote_ptr(ws)
         for _ in pl.range(_CH_ITERS):
             ch.write(dst, src, submit=False)
@@ -259,7 +282,7 @@ def bench_ch_drain(win: pld.Window, ws: pl.Tensor[[_WS_BYTES], pl.DT_UINT8],
                    src: pl.Tensor[[_PAYLOAD_BYTES], pl.DT_UINT8], out: pl.Tensor[[4], pl.DT_INT64]):
     with pl.section_vector():
         me, nr = win.rank(), win.nrank()
-        ch = pld.channel(win, _CH_UB, peer=(me + 1) % nr)
+        ch = pld.channel(win, _CH_UB, index=_link_index((me + 1) % nr, me))
         dst = ch.remote_ptr(ws)
         for _ in pl.range(_CH_ITERS):
             ch.write(dst, src, submit=False)
@@ -280,7 +303,7 @@ def bench_bch_write(win: pld.Window, ws: pl.Tensor[[_WS_BYTES], pl.DT_UINT8],
                     src: pl.Tensor[[_PAYLOAD_BYTES], pl.DT_UINT8], out: pl.Tensor[[4], pl.DT_INT64]):
     with pl.section_vector():
         me, nr = win.rank(), win.nrank()
-        ch = pld.channel(win, _CH_UB, peer=(me + 1) % nr)
+        ch = pld.channel(win, _CH_UB, index=_link_index((me + 1) % nr, me))
         bch = pld.buffer_channel(ch, _BCH_UB, _BCH_BYTES)
         dst = ch.remote_ptr(ws)
         t0 = pl.get_cycle()
@@ -299,7 +322,7 @@ def bench_bch_write_2k(win: pld.Window, ws: pl.Tensor[[_WS_BYTES], pl.DT_UINT8],
                        src: pl.Tensor[[_PAYLOAD_2K], pl.DT_UINT8], out: pl.Tensor[[4], pl.DT_INT64]):
     with pl.section_vector():
         me, nr = win.rank(), win.nrank()
-        ch = pld.channel(win, _CH_UB, peer=(me + 1) % nr)
+        ch = pld.channel(win, _CH_UB, index=_link_index((me + 1) % nr, me))
         bch = pld.buffer_channel(ch, _BCH_UB, _BCH_BYTES)
         dst = ch.remote_ptr(ws)
         t0 = pl.get_cycle()
@@ -318,7 +341,7 @@ def bench_bch_write_value(win: pld.Window, sig: pl.Tensor[[_SIG_SLOTS], pl.DT_IN
                           out: pl.Tensor[[4], pl.DT_INT64]):
     with pl.section_vector():
         me, nr = win.rank(), win.nrank()
-        ch = pld.channel(win, _CH_UB, peer=(me + 1) % nr)
+        ch = pld.channel(win, _CH_UB, index=_link_index((me + 1) % nr, me))
         bch = pld.buffer_channel(ch, _BCH_UB, _BCH_BYTES)
         dst = ch.remote_ptr(sig)
         t0 = pl.get_cycle()
@@ -337,7 +360,7 @@ def bench_bch_read(win: pld.Window, ws: pl.Tensor[[_WS_BYTES], pl.DT_UINT8],
                    dst: pl.Tensor[[_PAYLOAD_BYTES], pl.DT_UINT8], out: pl.Tensor[[4], pl.DT_INT64]):
     with pl.section_vector():
         me, nr = win.rank(), win.nrank()
-        ch = pld.channel(win, _CH_UB, peer=(me + 1) % nr)
+        ch = pld.channel(win, _CH_UB, index=_link_index((me + 1) % nr, me))
         bch = pld.buffer_channel(ch, _BCH_UB, _BCH_BYTES)
         src = ch.remote_ptr(ws)
         t0 = pl.get_cycle()
@@ -356,7 +379,7 @@ def bench_bch_read_reduce(win: pld.Window, ws: pl.Tensor[[_WS_BYTES], pl.DT_UINT
                           dst: pl.Tensor[[_REDUCE_WORDS], pl.DT_INT32], out: pl.Tensor[[4], pl.DT_INT64]):
     with pl.section_vector():
         me, nr = win.rank(), win.nrank()
-        ch = pld.channel(win, _CH_UB, peer=(me + 1) % nr)
+        ch = pld.channel(win, _CH_UB, index=_link_index((me + 1) % nr, me))
         bch = pld.buffer_channel(ch, _BCH_UB, _BCH_BYTES)
         src = pl.make_ptr(ch.remote_ptr(ws), pl.DT_INT32)
         t0 = pl.get_cycle()
@@ -375,7 +398,7 @@ def bench_bch_write_reduce(win: pld.Window, ws: pl.Tensor[[_WS_BYTES], pl.DT_UIN
                            src: pl.Tensor[[_REDUCE_WORDS], pl.DT_INT32], out: pl.Tensor[[4], pl.DT_INT64]):
     with pl.section_vector():
         me, nr = win.rank(), win.nrank()
-        ch = pld.channel(win, _CH_UB, peer=(me + 1) % nr)
+        ch = pld.channel(win, _CH_UB, index=_link_index((me + 1) % nr, me))
         bch = pld.buffer_channel(ch, _BCH_UB, _BCH_BYTES)
         dst = pl.make_ptr(ch.remote_ptr(ws), pl.DT_INT32)
         t0 = pl.get_cycle()
@@ -395,7 +418,7 @@ def bench_bch_write_notify(win: pld.Window, ws: pl.Tensor[[_WS_BYTES], pl.DT_UIN
                            src: pl.Tensor[[_PAYLOAD_BYTES], pl.DT_UINT8], out: pl.Tensor[[4], pl.DT_INT64]):
     with pl.section_vector():
         me, nr = win.rank(), win.nrank()
-        ch = pld.channel(win, _CH_UB, peer=(me + 1) % nr)
+        ch = pld.channel(win, _CH_UB, index=_link_index((me + 1) % nr, me))
         bch = pld.buffer_channel(ch, _BCH_UB, _BCH_BYTES)
         dst = ch.remote_ptr(ws)
         signal = ch.remote_ptr(sig)
@@ -415,7 +438,7 @@ def bench_bch_atomic_faa(win: pld.Window, sig: pl.Tensor[[_SIG_SLOTS], pl.DT_INT
                          fetch: pl.Tensor[[1], pl.DT_INT64], out: pl.Tensor[[4], pl.DT_INT64]):
     with pl.section_vector():
         me, nr = win.rank(), win.nrank()
-        ch = pld.channel(win, _CH_UB, peer=(me + 1) % nr)
+        ch = pld.channel(win, _CH_UB, index=_link_index((me + 1) % nr, me))
         bch = pld.buffer_channel(ch, _BCH_UB, _BCH_BYTES)
         dst = ch.remote_ptr(sig)
         t0 = pl.get_cycle()
@@ -434,7 +457,7 @@ def bench_bch_atomic_cas(win: pld.Window, sig: pl.Tensor[[_SIG_SLOTS], pl.DT_INT
                          fetch: pl.Tensor[[1], pl.DT_INT64], out: pl.Tensor[[4], pl.DT_INT64]):
     with pl.section_vector():
         me, nr = win.rank(), win.nrank()
-        ch = pld.channel(win, _CH_UB, peer=(me + 1) % nr)
+        ch = pld.channel(win, _CH_UB, index=_link_index((me + 1) % nr, me))
         bch = pld.buffer_channel(ch, _BCH_UB, _BCH_BYTES)
         dst = ch.remote_ptr(sig)
         t0 = pl.get_cycle()
@@ -453,7 +476,7 @@ def bench_bch_submit(win: pld.Window, ws: pl.Tensor[[_WS_BYTES], pl.DT_UINT8],
                      src: pl.Tensor[[_PAYLOAD_BYTES], pl.DT_UINT8], out: pl.Tensor[[4], pl.DT_INT64]):
     with pl.section_vector():
         me, nr = win.rank(), win.nrank()
-        ch = pld.channel(win, _CH_UB, peer=(me + 1) % nr)
+        ch = pld.channel(win, _CH_UB, index=_link_index((me + 1) % nr, me))
         bch = pld.buffer_channel(ch, _BCH_UB, _BCH_BYTES)
         dst = ch.remote_ptr(ws)
         for _ in pl.range(_BCH_ITERS):
@@ -472,7 +495,7 @@ def bench_bch_drain(win: pld.Window, ws: pl.Tensor[[_WS_BYTES], pl.DT_UINT8],
                     src: pl.Tensor[[_PAYLOAD_BYTES], pl.DT_UINT8], out: pl.Tensor[[4], pl.DT_INT64]):
     with pl.section_vector():
         me, nr = win.rank(), win.nrank()
-        ch = pld.channel(win, _CH_UB, peer=(me + 1) % nr)
+        ch = pld.channel(win, _CH_UB, index=_link_index((me + 1) % nr, me))
         bch = pld.buffer_channel(ch, _BCH_UB, _BCH_BYTES)
         dst = ch.remote_ptr(ws)
         for _ in pl.range(_BCH_ITERS):
@@ -496,7 +519,7 @@ def bench_ch_try_drain(win: pld.Window, ws: pl.Tensor[[_WS_BYTES], pl.DT_UINT8],
     per-iteration GM store."""
     with pl.section_vector():
         me, nr = win.rank(), win.nrank()
-        ch = pld.channel(win, _CH_UB, peer=(me + 1) % nr)
+        ch = pld.channel(win, _CH_UB, index=_link_index((me + 1) % nr, me))
         dst = ch.remote_ptr(ws)
         for _ in pl.range(_CH_ITERS):
             ch.write(dst, src, submit=False)
@@ -566,9 +589,11 @@ def worker(rank, nrank):
     init_dist(rank, nrank)
     ws = torch.zeros(_WS_BYTES, dtype=torch.uint8, device="npu")
     sig = torch.zeros(_SIG_SLOTS, dtype=torch.int64, device="npu")
+    group = dist.distributed_c10d._get_default_group()
     win = pld.create_window(
-        dist.distributed_c10d._get_default_group(),
+        group,
         memories=[(ws, _PROTOCOL), (sig, _PROTOCOL)],
+        links=_default_links(group),
     )
 
     src = torch.zeros(_PAYLOAD_BYTES, dtype=torch.uint8, device="npu")

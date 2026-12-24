@@ -40,7 +40,7 @@ pypto_pro.language.distribute.BufferChannel.read_reduce(
 ## 约束说明
 
 - 读取结果由引擎异步写入，需在[BufferChannel.drain](BufferChannel-drain.md)之后使用。
-- 多个rank同时归约到同一目标地址时，对目的地址的归约操作由硬件串行化，但不同对端工作队列的提交与到达顺序不保证。强放置顺序只能约束同一对端（同一工作队列）内的SQE顺序；跨对端的累加顺序不保证。若需要确定性的浮点累加顺序，应逐对端提交并[BufferChannel.drain](BufferChannel-drain.md)等待。
+- 多个rank同时归约到同一目标地址时，对目的地址的归约操作由硬件串行化，但不同工作队列的提交与到达顺序不保证。强放置顺序只能约束同一工作队列（同一内层link组内的通道，见[create_window](create_window.md)）内的SQE顺序；不同工作队列间的累加顺序不保证。若需要确定性的浮点累加顺序，应按固定顺序逐个提交并[BufferChannel.drain](BufferChannel-drain.md)等待。
 
 ## 调用示例
 
@@ -53,10 +53,7 @@ import pypto_pro.language.distribute as pld
 def buffer_channel_read_reduce_kernel(win: pld.Window, ws: pl.Tensor[[1024], pl.DT_UINT8],
                                       acc: pl.Tensor[[16], pl.DT_FP32]):
     with pl.section_vector():
-        me = win.rank()
-        nr = win.nrank()
-
-        ch = pld.channel(win, 0x2000, peer=(me + 1) % nr)
+        ch = pld.channel(win, 0x2000, index=0)
         bch = pld.buffer_channel(ch, 0x4000, 4096)
         src = pl.make_ptr(ch.remote_ptr(ws), pl.DT_FP32)
         bch.read_reduce(acc, src, op=pld.ReduceOp.SUM)

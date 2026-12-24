@@ -50,10 +50,7 @@ import pypto_pro.language.distribute as pld
 def buffer_channel_nop_kernel(win: pld.Window, ws: pl.Tensor[[1024], pl.DT_UINT8],
                               src: pl.Tensor[[64], pl.DT_UINT8]):
     with pl.section_vector():
-        me = win.rank()
-        nr = win.nrank()
-
-        ch = pld.channel(win, 0x2000, peer=(me + 1) % nr)
+        ch = pld.channel(win, 0x2000, index=0)
         bch = pld.buffer_channel(ch, 0x4000, 4096)
         # 写后追加NOP，批次共两个WQEBB；再用一条独立的NOP携带批次完成。
         bch.write(ch.remote_ptr(ws), src)

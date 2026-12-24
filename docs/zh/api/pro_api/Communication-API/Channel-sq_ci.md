@@ -36,7 +36,7 @@ pypto_pro.language.distribute.Channel.sq_ci() -> int
 
 - 设备侧运行时值，只能在kernel内使用。
 - 该值不是硬件完成信号：未发生CQ轮询时，即使引擎已完成也不会推进；非阻塞完成判断用[Channel.try_drain](Channel-try_drain.md)。
-- 共享对端队列时，应在[Channel.lock](Channel-lock.md)/[Channel.unlock](Channel-unlock.md)范围内读取。
+- 多个AIV共享同一Jetty时，应在[Channel.lock](Channel-lock.md)/[Channel.unlock](Channel-unlock.md)范围内读取。
 
 ## 调用示例
 
@@ -49,9 +49,7 @@ import pypto_pro.language.distribute as pld
 def channel_sq_ci_kernel(win: pld.Window, ws: pl.Tensor[[1024], pl.DT_UINT8],
                          src: pl.Tensor[[64], pl.DT_UINT8]):
     with pl.section_vector():
-        me = win.rank()
-        nr = win.nrank()
-        ch = pld.channel(win, 0x2000, peer=(me + 1) % nr)
+        ch = pld.channel(win, 0x2000, index=0)
         ch.write(ch.remote_ptr(ws), src)
         ch.drain()
         # CQ轮询（drain或容量不足时的自动回收）推进sq_ci；与sq_pi、sq_depth配合可判断SQ剩余容量。

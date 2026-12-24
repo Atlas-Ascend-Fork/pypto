@@ -36,7 +36,7 @@ pypto_pro.language.distribute.Channel.cq_pi() -> int
 
 - 设备侧运行时值，只能在kernel内使用。
 - [Channel.drain](Channel-drain.md)的`target`默认为该值。
-- 共享对端队列时，应在[Channel.lock](Channel-lock.md)/[Channel.unlock](Channel-unlock.md)范围内读取。
+- 多个AIV共享同一Jetty时，应在[Channel.lock](Channel-lock.md)/[Channel.unlock](Channel-unlock.md)范围内读取。
 
 ## 调用示例
 
@@ -48,8 +48,6 @@ import pypto_pro.language.distribute as pld
 @pl.jit(auto_mutex=True)
 def channel_cq_pi_kernel(win: pld.Window):
     with pl.section_vector():
-        me = win.rank()
-        nr = win.nrank()
-        ch = pld.channel(win, 0x2000, peer=(me + 1) % nr)
+        ch = pld.channel(win, 0x2000, index=0)
         ch.drain(target=ch.cq_pi())
 ```

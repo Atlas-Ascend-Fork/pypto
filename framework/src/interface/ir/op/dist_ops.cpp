@@ -162,18 +162,13 @@ TypePtr DeduceDistChannelAtType(const std::vector<ExprPtr>& args,
                                 const std::vector<std::pair<std::string, std::any>>& kwargs)
 {
     PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, args.size() == 0x2)
-        << "dist.channel_at requires 2 arguments [window, selector], but got " << args.size();
+        << "dist.channel_at requires 2 arguments [window, index], but got " << args.size();
     CheckStructRef(args, "dist.channel_at", "Window");
     PRO_IR_CHECK(ExternalError::INVALID_TYPE, IsIntScalar(args[1]))
-        << "dist.channel_at selector must be an integer scalar, but got " << args[1]->GetType()->TypeName();
-    for (const auto& [name, value] : kwargs) {
-        if (name == "by_peer") {
-            PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, value.type() == typeid(bool))
-                << "dist.channel_at 'by_peer' must be a compile-time bool";
-            continue;
-        }
+        << "dist.channel_at index must be an integer scalar, but got " << args[1]->GetType()->TypeName();
+    for (const auto& item : kwargs) {
         PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, false)
-            << "dist.channel_at does not accept keyword argument '" << name << "'";
+            << "dist.channel_at does not accept keyword argument '" << item.first << "'";
     }
     return std::make_shared<ScalarType>(DataType::INT64);
 }
@@ -842,7 +837,7 @@ REGISTER_OP("dist.channel_at")
     .set_op_category("DistOp")
     .set_description("Resolve a channel-table resource handle on the device window")
     .add_argument("window", "Window reference (ptr<struct<Window>>)")
-    .add_argument("selector", "Channel table index or peer rank (integer scalar)")
+    .add_argument("index", "Channel table index (integer scalar)")
     .f_deduce_type([]([[maybe_unused]] const std::vector<ExprPtr>& args,
                       [[maybe_unused]] const std::vector<std::pair<std::string, std::any>>& kwargs) {
         return DeduceDistChannelAtType(args, kwargs);

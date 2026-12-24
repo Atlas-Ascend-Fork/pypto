@@ -55,10 +55,7 @@ import pypto_pro.language.distribute as pld
 def channel_write_reduce_kernel(win: pld.Window, ws: pl.Tensor[[256], pl.DT_UINT8],
                                 src: pl.Tensor[[16], pl.DT_INT32]):
     with pl.section_vector():
-        me = win.rank()
-        nr = win.nrank()
-
-        ch = pld.channel(win, 0x2000, peer=(me + 1) % nr)
+        ch = pld.channel(win, 0x2000, index=0)
         dst = pl.make_ptr(ch.remote_ptr(ws), pl.DT_INT32)
         ch.write_reduce(dst, src, op=pld.ReduceOp.SUM)
         ch.drain()

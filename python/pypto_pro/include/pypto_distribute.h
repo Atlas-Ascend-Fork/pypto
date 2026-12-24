@@ -69,25 +69,11 @@ static_assert(offsetof(AscendC::ChannelEntity, remoteBufferNum) == 36U &&
 
 __aicore__ inline int64_t ChannelAt(__gm__ Window* win, uint32_t index)
 {
-    pypto_assert(index < static_cast<uint32_t>(win->num_jetties), "dist.channel: channel %u out of range [0, %d)\n",
-                 index, win->num_jetties);
-    const uint64_t entry = AscendC::ReadGmBypassDCache(reinterpret_cast<__gm__ uint64_t*>(win->jetty_ptrs) + index);
+    pypto_assert(index < static_cast<uint32_t>(win->num_channels), "dist.channel: channel %u out of range [0, %d)\n",
+                 index, win->num_channels);
+    const uint64_t entry = AscendC::ReadGmBypassDCache(reinterpret_cast<__gm__ uint64_t*>(win->channel_ptrs) + index);
     pypto_assert(entry != 0U, "dist.channel: channel table entry %u is null\n", index);
     return static_cast<int64_t>(entry);
-}
-
-__aicore__ inline int64_t ChannelAtPeer(__gm__ Window* win, int32_t peer)
-{
-    uint32_t idx = 0;
-    if (win->is_shared != 0) {
-        idx = static_cast<uint32_t>(get_block_idx() * get_subblockdim() + get_subblockid());
-    } else {
-        if (peer < 0) {
-            pypto_panic("dist.channel: invalid peer %d\n", peer);
-        }
-        idx = static_cast<uint32_t>(peer < win->rank ? peer : peer - 1);
-    }
-    return ChannelAt(win, idx);
 }
 
 // Resolve the remote SQE words the way asc-comm does: the last registered remote
@@ -543,11 +529,6 @@ struct Channel {
         peerInfo_.peerEid0 = peer_info->remote_eid[0];
         peerInfo_.peerEid1 = peer_info->remote_eid[1];
         peerInfo_.peerWord4 = peer_info->remote_token_value_udf;
-    }
-
-    __aicore__ inline Channel(__gm__ Window* w, __ubuf__ uint8_t* ubuf, int32_t peer)
-    {
-        Init(reinterpret_cast<__gm__ AscendC::ChannelEntity*>(static_cast<uint64_t>(ChannelAtPeer(w, peer))), ubuf);
     }
 
     // URMA-plane byte pointer to the peer's copy of the byte at `local_ptr` (anywhere inside

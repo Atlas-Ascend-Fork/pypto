@@ -60,9 +60,8 @@ def channel_write_notify_kernel(win: pld.Window, ws: pl.Tensor[[1024], pl.DT_UIN
                                 src: pl.Tensor[[64], pl.DT_UINT8]):
     with pl.section_vector():
         me = win.rank()
-        nr = win.nrank()
 
-        ch = pld.channel(win, 0x2000, peer=(me + 1) % nr)
+        ch = pld.channel(win, 0x2000, index=0)
         ch.write_notify(ch.remote_ptr(ws), src,
                         ch.remote_ptr(sig) + me, 1)
         ch.drain()

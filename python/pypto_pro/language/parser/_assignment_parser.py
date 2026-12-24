@@ -166,7 +166,7 @@ class AssignmentParserMixin:
 
         if isinstance(value_expr, _ChannelCreate):
             handle = ir.create_op_call(
-                "dist.channel_at", [value_expr.window, value_expr.peer], {"by_peer": True}, span
+                "dist.channel_at", [value_expr.window, value_expr.index], {}, span
             )
             value_expr = self._lower_struct_init(
                 Channel, ChannelBuilder.init, [handle, _normalize_expr(value_expr.ub_addr, span)], span

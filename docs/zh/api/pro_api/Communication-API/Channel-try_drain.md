@@ -50,10 +50,7 @@ import pypto_pro.language.distribute as pld
 def channel_try_drain_kernel(win: pld.Window, ws: pl.Tensor[[1024], pl.DT_UINT8],
                              src: pl.Tensor[[64], pl.DT_UINT8]):
     with pl.section_vector():
-        me = win.rank()
-        nr = win.nrank()
-
-        ch = pld.channel(win, 0x2000, peer=(me + 1) % nr)
+        ch = pld.channel(win, 0x2000, index=0)
         ch.write(ch.remote_ptr(ws), src, submit=False)
         ch.submit()
         # 在引擎写完成前持续轮询，并用nop退避等待。

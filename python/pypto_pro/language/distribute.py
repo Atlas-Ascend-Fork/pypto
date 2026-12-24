@@ -9,6 +9,8 @@
 
 from __future__ import annotations
 
+from collections import Counter
+from collections.abc import Sequence
 import enum
 from typing import TYPE_CHECKING
 
@@ -26,6 +28,7 @@ if TYPE_CHECKING:
 __all__ = [
     "create_window",
     "get_topology",
+    "validate_links",
     "barrier",
     "channel",
     "buffer_channel",
@@ -166,8 +169,8 @@ class Channel:
         """Async write into the channel's peer window (device-only).
 
         The destination peer is fixed when the channel is opened
-        (``pld.channel(..., peer=...)``); a peer-less channel rides the calling AIV's
-        own jetty. ``dst`` is a remote pointer from :meth:`remote_ptr` (or advanced
+        (``pld.channel(win, buf, index=...)`` selects the user's link plan entry).
+        ``dst`` is a remote pointer from :meth:`remote_ptr` (or advanced
         from one with pointer arithmetic). ``src`` is a local GM tensor (<= 256 MiB,
         byte length a multiple of 32; larger transfers must be split by the caller —
         the limit is asserted in sanitizer builds) or one scalar word of the
@@ -585,28 +588,33 @@ def remote_ptr(win: Window, tensor, peer: int) -> Ptr:
 
 
 @_api_decl
-def channel(win: Window, buffer: int, /, *, peer: int | None = None) -> Channel:
+def channel(win: Window, buffer: int, /, *, index: int) -> Channel:
     """Open one write-engine channel of ``win``, backed by a UB scratch buffer (device-only).
 
     Must be the RHS of a simple assignment, outside control flow — the C++ object lives
-    in the enclosing scope. The window must have at least one URMA-registered region:
-    the jetty is built from them, and constructing a channel on a window without any
-    URMA region traps. The channel binds its destination when it is opened: with
-    ``peer=k`` it rides peer ``k``'s jetty (per-endpoint); without ``peer`` it rides this
-    AIV's own jetty (shared window). Passing ``peer`` on a shared window traps at
-    runtime, and so does omitting it on a per-endpoint window. :meth:`write` and
-    :meth:`write_notify` take no peer. A write is not ordered against a separate signal
-    write — use ``drain`` first, or ``write_notify``.
+    in the enclosing scope. The window must have at least one URMA-registered region and
+    a non-empty ``links`` plan passed to :func:`create_window`. Channels are numbered
+    from 0 in the flattened outer/inner order of that plan (each inner list is one
+    local queue/jetty); ``index`` selects the entry, so the kernel decides which AIV
+    uses which channel. A write is not ordered against a separate signal write — use
+    ``drain`` first, or ``write_notify``.
 
     Args:
         win: the owning window.
         buffer: UB scratch address, >= ``pld.CHANNEL_UB_BYTES`` (256) bytes, 64-byte
             aligned, not overlapping any Tile or another channel's scratch. The first
             128 bytes hold the peer/jetty headers. Compile-time.
-        peer: destination rank for the per-peer form (compile-time or in-kernel integer).
-            ``peer == win.rank()`` is rejected at runtime. Must be omitted when
-            ``win.is_shared()`` is true (per-AIV jetty); passing it there traps.
+        index: channel table index in ``[0, total plan entries)``, compile-time or an
+            in-kernel integer scalar. Out-of-range indices trap at runtime.
     """
+
+
+@_api_decl
+def _window_channel_at(self, index: int) -> int:
+    """Resolve one channel-table handle of ``win`` by index (device-only)."""
+
+
+setattr(Window, "channel_at", _window_channel_at)
 
 
 @_api_decl
@@ -652,7 +660,7 @@ def _get_hccl_name(group: dist.ProcessGroup) -> str:
     return group._get_backend(torch.device("npu")).get_hccl_comm_name(dist.get_rank())
 
 
-def create_window(group: dist.ProcessGroup, name=None, memories=None, layer: int = -1):
+def create_window(group: dist.ProcessGroup, name=None, memories=None, layer: int = -1, links=None):
     """Create and connect a communication window over ``group`` (all-rank collective).
 
     The window allocates only its framework-owned barrier region (one zeroed L2 line,
@@ -664,15 +672,21 @@ def create_window(group: dist.ProcessGroup, name=None, memories=None, layer: int
     keeps a reference to each tensor until :meth:`Window.close`, so temporaries (e.g.
     ``torch.empty(...)``) stay alive.
 
+    For URMA regions, ``links`` provides the channel plan: a list of link groups (one
+    local jetty per group, links in a group sharing one local endpoint), flattened
+    outer/inner for ``pld.channel(win, buf, index=...)``. Omit ``links`` for UB_MEM-only
+    windows. Call :func:`validate_links` first to check a URMA plan across ranks.
+
     Args:
         group: ``torch.distributed`` process group with the ``hccl`` backend.
         name: optional window name, used as the region-tag prefix
             (``"<name>_barrier"`` / ``"<name>_mem<i>"``, or the same with
-            ``<hccl_name>`` when unnamed).
+            ``<hccl_name>`` when unnamed) and as the shared-queue tag prefix.
         memories: optional iterable of ``(tensor, protocol)`` pairs; ``tensor`` must be a
             contiguous NPU tensor and ``protocol`` selects the engine plane(s).
-        layer: HCCL net layer for the window's channels; ``-1`` auto-selects the top
-            layer, explicit ids are listed by :func:`get_topology`.
+        layer: HCCL net layer selection for the window's UB_MEM channels; ``-1`` lets
+            the framework auto-select, explicit ids are listed by :func:`get_topology`.
+        links: optional URMA link groups (required when any URMA region is registered).
 
     Returns:
         :class:`Window`: connected and ready for kernel launches.
@@ -705,6 +719,7 @@ def create_window(group: dist.ProcessGroup, name=None, memories=None, layer: int
         name or "",
         mems,
         layer,
+        links,
     )
     setattr(win, "_memory_refs", refs)  # the window holds addresses only: own the storage until close()
     return win
@@ -712,6 +727,10 @@ def create_window(group: dist.ProcessGroup, name=None, memories=None, layer: int
 
 def get_topology(group: dist.ProcessGroup, layer: int = -1) -> Topology:
     """Query the rank-graph topology of ``group`` (host-side; not a collective).
+
+    Traversal order is deterministic: ``layers`` by ascending layer id, each layer's
+    ``ranks`` by ascending rank id, and each layer's ``links`` grouped by ascending
+    ``dst.rank`` while preserving HCOMM order for links to the same peer.
 
     Args:
         group: ``torch.distributed`` process group with the ``hccl`` backend.
@@ -721,6 +740,81 @@ def get_topology(group: dist.ProcessGroup, layer: int = -1) -> Topology:
         RuntimeError: the HCOMM query failed or ``layer`` is not in the rank graph.
     """
     return pypto_impl.dist.get_topology(_get_hccl_name(group), layer)
+
+
+def _local_link_plan(group, links):
+    def endpoint(ep):
+        return ep.rank, ep.location.name, ep.device_id, ep.address_type.name, ep.address
+
+    # Match the runtime's lowest reachable UB_MEM layer for each peer.
+    ub_layers = {}
+    available = set()
+    for layer in sorted(get_topology(group).layers, key=lambda x: x.id):
+        for link in layer.links:
+            if link.protocol == CommProtocol.UB_MEM:
+                ub_layers.setdefault(link.dst.rank, layer.id)
+            elif link.protocol == CommProtocol.UB_CTP:
+                available.add((endpoint(link.src), endpoint(link.dst)))
+
+    rank = group.rank()
+    for peer in range(group.size()):
+        if peer != rank and peer not in ub_layers:
+            raise ValueError(f"no UB_MEM link to rank {peer}")
+
+    if not isinstance(links, Sequence) or not links:
+        raise ValueError("links must be a non-empty sequence of link groups")
+    counts = Counter()
+    for i, queue in enumerate(links):
+        if not isinstance(queue, Sequence) or not queue:
+            raise ValueError(f"links[{i}] must be a non-empty sequence of links")
+        for j, link in enumerate(queue):
+            if not isinstance(link, Link) or link.protocol != CommProtocol.UB_CTP:
+                raise ValueError(f"links[{i}][{j}] must be a UB_CTP Link")
+            src, dst = endpoint(link.src), endpoint(link.dst)
+            if (src, dst) not in available:
+                raise ValueError(f"links[{i}][{j}] is absent from the group topology")
+            if j == 0:
+                local = src
+            elif src != local:
+                raise ValueError(f"links[{i}] must share one local endpoint")
+            counts[src, dst] += 1
+    return ub_layers, counts
+
+
+def validate_links(group: dist.ProcessGroup, links: Sequence[Sequence[Link]]) -> None:
+    """Collectively check a URMA link plan before calling :func:`create_window`.
+
+    All ranks in ``group`` must pass their local ``links`` in the same format as
+    :func:`create_window`. Each group must share a local UB_CTP endpoint. Reverse
+    endpoints and counts must match, but grouping and order may differ. The
+    lowest reachable UB_MEM layer is inferred from the topology for each peer.
+
+    Raises:
+        ValueError: any rank has an invalid plan or a peer pair disagrees.
+    """
+    import torch.distributed as dist
+
+    # A rank with an invalid plan must still participate in the collective.
+    try:
+        local = _local_link_plan(group, links)
+    except Exception as error:
+        local = str(error)
+    plans = [None] * group.size()
+    dist.all_gather_object(plans, local, group=group)
+
+    for rank, plan in enumerate(plans):
+        if isinstance(plan, str):
+            raise ValueError(f"rank {rank}: {plan}")
+    ub_layers, urma_counts = zip(*plans)
+    for rank, counts in enumerate(urma_counts):
+        for peer in range(rank):
+            layer, reverse = ub_layers[rank][peer], ub_layers[peer][rank]
+            if layer != reverse:
+                raise ValueError(f"UB_MEM layer mismatch between ranks {rank} and {peer}: {layer} vs {reverse}")
+        for (src, dst), count in counts.items():
+            reverse = urma_counts[dst[0]][dst, src]
+            if count != reverse:
+                raise ValueError(f"URMA link {src} -> {dst} has {count} entries but {reverse} in reverse")
 
 
 register_struct_impl(Window, WindowBuilder)

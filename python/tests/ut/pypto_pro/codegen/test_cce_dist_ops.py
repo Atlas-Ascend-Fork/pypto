@@ -67,7 +67,7 @@ def _dist_pointer_codegen_kernel(
             if sig32_slot[0] >= 1:
                 break
 
-        ch = pld.channel(win, 0x2000, peer=peer)
+        ch = pld.channel(win, 0x2000, index=peer)
         wptr = ch.remote_ptr(ws)
         sig_rptr = ch.remote_ptr(sig)
         sig_peer = pl.make_tensor(sig_rptr + me, [1], dtype=pl.DT_INT64)
@@ -104,7 +104,7 @@ def _dist_pointer_codegen_kernel(
         while True:
             if bch.try_drain():
                 break
-        ch2 = pld.channel(win, 0x3000, peer=peer)
+        ch2 = pld.channel(win, 0x3000, index=peer)
         ch2.write(ch2.remote_ptr(ws) + 256, src, option=pld.UrmaOption.CQE)
         ch2.drain()
         # Queue cursors, statement-form positioned submit and targeted drains.

@@ -35,6 +35,24 @@ def init_dist(rank, nrank, group_ranks=None):
     return dist.new_group(backend='hccl', ranks=group_ranks)
 
 
+def _default_links(group):
+    """One link per peer in ascending rank order."""
+    topo = pld.get_topology(group)
+    plan = []
+    for peer in range(topo.rank_size):
+        if peer == topo.rank:
+            continue
+        links = topo.get_links(peer, protocol=pld.CommProtocol.UB_CTP)
+        assert links, f"[rank {topo.rank}] peer {peer} has no UB_CTP link:\n{topo}"
+        plan.append([links[0]])
+    return plan
+
+
+def _link_index(peer, me):
+    """Channel index of ``peer`` in the ascending per-peer link plan."""
+    return peer if peer < me else peer - 1
+
+
 def worker(rank, nrank):
     torch.npu.set_device(rank)
     group = init_dist(rank, nrank)
@@ -64,7 +82,7 @@ def probe_worker(rank, nrank):
     torch.npu.set_device(rank)
     group = init_dist(rank, nrank)
     ws = torch.zeros(4096, dtype=torch.uint8, device='npu')
-    win = pld.create_window(group, memories=[(ws, _PROTOCOL)])
+    win = pld.create_window(group, memories=[(ws, _PROTOCOL)], links=_default_links(group))
     # Fill on CPU + H2D copy: some CANN installs miss the NPU Fill operator package
     # (EZ1013 on aclnnInplaceFillScalar), which is unrelated to the code under test.
     out = torch.full((2,), -1, dtype=torch.int64).npu()
@@ -309,7 +327,7 @@ def _shift_setup(rank, nrank, *, with_signal=False, group_ranks=None):
     ws = torch.zeros(_WS_BYTES, dtype=torch.uint8, device='npu')
     sig = _signal_tensor() if with_signal else None
     memories = [(ws, _PROTOCOL)] + ([(sig, _PROTOCOL)] if with_signal else [])
-    win = pld.create_window(group, memories=memories)
+    win = pld.create_window(group, memories=memories, links=_default_links(group))
     if group_ranks is not None:
         # The window must run on group ranks: global 1/3 -> window rank 0/1.
         assert dist.get_global_rank(group, win.rank()) == rank, (
@@ -420,7 +438,7 @@ def shift_load_right_urma(win: pld.Window, ws: pl.Tensor[[_WS_BYTES], pl.DT_UINT
         t2 = tg.current()
         me, nr = win.rank(), win.nrank()
         peer = (me + 1) % nr
-        ch = pld.channel(win, _CH_UB_ADDR, peer=peer)  # rides the peer's jetty
+        ch = pld.channel(win, _CH_UB_ADDR, index=_link_index(peer, me))  # rides the peer's jetty
         ch.write(ch.remote_ptr(ws), src, submit=False)  # stage the WQE on the peer jetty
         ch.submit()                      # doorbell: publish the staged WQE
         ch.drain()                       # engine completion (visible remotely)
@@ -440,7 +458,7 @@ def shift_load_left_urma(win: pld.Window, ws: pl.Tensor[[_WS_BYTES], pl.DT_UINT8
         t2 = tg.current()
         me, nr = win.rank(), win.nrank()
         peer = (me + nr - 1) % nr
-        ch = pld.channel(win, _CH_UB_ADDR, peer=peer)
+        ch = pld.channel(win, _CH_UB_ADDR, index=_link_index(peer, me))
         ch.write(ch.remote_ptr(ws), src, submit=False)
         ch.submit()
         ch.drain()
@@ -468,7 +486,7 @@ def write_submit_kernel(win: pld.Window, ws: pl.Tensor[[_WS_BYTES], pl.DT_UINT8]
         me, nr = win.rank(), win.nrank()
         peer = (me + 1) % nr
         prev = (me + nr - 1) % nr
-        ch = pld.channel(win, _CH_UB_ADDR, peer=peer)
+        ch = pld.channel(win, _CH_UB_ADDR, index=_link_index(peer, me))
         ch.write(ch.remote_ptr(ws), src, submit=True)  # publish immediately
         ch.drain()                       # release: data visible before the signal
         pl.atomic_add(pld.remote_tensor(win, sig, peer), me, 1)
@@ -615,7 +633,7 @@ def write_value_kernel(win: pld.Window, ws: pl.Tensor[[_WS_BYTES], pl.DT_UINT8],
     with pl.section_vector():
         me, nr = win.rank(), win.nrank()
         peer = (me + 1) % nr
-        ch = pld.channel(win, _CH_UB_ADDR, peer=peer)
+        ch = pld.channel(win, _CH_UB_ADDR, index=_link_index(peer, me))
         # One word per rank; the tile row needs 32 B, so the readback covers all ranks
         # (8 fp32 slots or 4 int64 slots).
         tg_i64 = pl.make_tile_group(
@@ -652,7 +670,7 @@ def write_value_worker(rank, nrank):
     torch.npu.set_device(rank)
     group = init_dist(rank, nrank)
     ws = torch.zeros(_WS_BYTES, dtype=torch.uint8, device='npu')
-    win = pld.create_window(group, memories=[(ws, _PROTOCOL)])
+    win = pld.create_window(group, memories=[(ws, _PROTOCOL)], links=_default_links(group))
     out = torch.full((_ST_MAX_RANKS, 1), -1, dtype=torch.int64).npu()
     out_f32 = torch.full((_ST_MAX_RANKS * 2, 1), -1.0, dtype=torch.float32).npu()
 
@@ -709,7 +727,7 @@ def two_region_kernel(win: pld.Window, ra: pl.Tensor[[_WS_BYTES], pl.DT_UINT8],
     with pl.section_vector():
         me, nr = win.rank(), win.nrank()
         peer = (me + 1) % nr
-        ch = pld.channel(win, _CH_UB_ADDR, peer=peer)
+        ch = pld.channel(win, _CH_UB_ADDR, index=_link_index(peer, me))
         # One word per rank; the tile row needs 32 B, so the readback covers all ranks.
         tg_a = pl.make_tile_group(
             type=pl.TileType(shape=[_ST_MAX_RANKS, 1], dtype=pl.DT_INT64, target_memory=pl.MemorySpace.Vec),
@@ -738,7 +756,7 @@ def two_region_worker(rank, nrank):
     group = init_dist(rank, nrank)
     ra = torch.zeros(_WS_BYTES, dtype=torch.uint8, device='npu')
     rb = torch.zeros(_WS_BYTES, dtype=torch.uint8, device='npu')
-    win = pld.create_window(group, memories=[(ra, _PROTOCOL), (rb, _PROTOCOL)])
+    win = pld.create_window(group, memories=[(ra, _PROTOCOL), (rb, _PROTOCOL)], links=_default_links(group))
     out = torch.full((_ST_MAX_RANKS * 2, 1), -1, dtype=torch.int64).npu()
 
     two_region_kernel[None, 1](win, ra, rb, out)
@@ -805,7 +823,7 @@ def write_signal_composed_kernel(win: pld.Window, ws: pl.Tensor[[_WS_BYTES], pl.
         me, nr = win.rank(), win.nrank()
         peer = (me + 1) % nr
         prev = (me + nr - 1) % nr
-        ch = pld.channel(win, _CH_UB_ADDR, peer=peer)
+        ch = pld.channel(win, _CH_UB_ADDR, index=_link_index(peer, me))
         dst = ch.remote_ptr(ws)
         sig_rptr = ch.remote_ptr(sig)
         # Phase a: one doorbell for payload + signal.
@@ -874,7 +892,7 @@ def write_notify_kernel(win: pld.Window, ws: pl.Tensor[[_WS_BYTES], pl.DT_UINT8]
         t2 = tg.current()
         me, nr = win.rank(), win.nrank()
         peer = (me + 1) % nr
-        ch = pld.channel(win, _CH_UB_ADDR, peer=peer)
+        ch = pld.channel(win, _CH_UB_ADDR, index=_link_index(peer, me))
         # Hardware notifies my slot in the successor's signal buffer on completion.
         ch.write_notify(ch.remote_ptr(ws), src, pl.addptr(ch.remote_ptr(sig), me), me + 1)
         prev = (me + nr - 1) % nr
@@ -925,7 +943,7 @@ def write_notify_post_kernel(win: pld.Window, ws: pl.Tensor[[_WS_BYTES], pl.DT_U
     """
     with pl.section_vector():
         me, nr = win.rank(), win.nrank()
-        ch = pld.channel(win, _CH_UB_ADDR, peer=(me + 1) % nr)
+        ch = pld.channel(win, _CH_UB_ADDR, index=_link_index((me + 1) % nr, me))
         dst = ch.remote_ptr(ws)
         signal = pl.addptr(ch.remote_ptr(sig), me)
         for _ in pl.range(_NOTIFY_POST_ITERS):
@@ -987,7 +1005,7 @@ def channel_read_ring_kernel(win: pld.Window, ws: pl.Tensor[[_WS_BYTES], pl.DT_U
         pl.load(t2, src, [0, 0])
         pl.store(pl.make_tensor(pld.remote_ptr(win, ws, me), [1, _SHIFT_N], dtype=_SHIFT_DTYPE), t2, [0, 0])
         pld.barrier(win)                                   # my seed row is visible to the peers' engines
-        ch = pld.channel(win, _CH_UB_ADDR, peer=prev)
+        ch = pld.channel(win, _CH_UB_ADDR, index=_link_index(prev, me))
         peer_ws = ch.remote_ptr(ws)
         ch.read(out_a, peer_ws)                            # submit=True: publish immediately
         ch.drain()
@@ -1034,7 +1052,7 @@ def try_drain_kernel(win: pld.Window, ws: pl.Tensor[[_WS_BYTES], pl.DT_UINT8],
         tg = pl.make_tile_group(type=tile_type, addrs=_SHIFT_N * 2, mutex_ids=[0])
         t2 = tg.current()
         me, nr = win.rank(), win.nrank()
-        ch = pld.channel(win, _CH_UB_ADDR, peer=(me + 1) % nr)
+        ch = pld.channel(win, _CH_UB_ADDR, index=_link_index((me + 1) % nr, me))
         pl.load(t2, src, [0, 0])
         ch.write(ch.remote_ptr(ws), src, submit=False)
         ch.submit()
@@ -1079,7 +1097,7 @@ def channel_cursors_kernel(win: pld.Window, ws: pl.Tensor[[_WS_BYTES], pl.DT_UIN
     """Read the queue cursors around one published write and one targeted drain."""
     with pl.section_vector():
         me, nr = win.rank(), win.nrank()
-        ch = pld.channel(win, _CH_UB_ADDR, peer=(me + 1) % nr)
+        ch = pld.channel(win, _CH_UB_ADDR, index=_link_index((me + 1) % nr, me))
         base = me * _CURSOR_SLOTS
         out[base + 0] = ch.sq_depth()
         out[base + 1] = ch.cq_depth()
@@ -1150,7 +1168,7 @@ def channel_nop_kernel(win: pld.Window, ws: pl.Tensor[[_WS_BYTES], pl.DT_UINT8],
     """A standalone NOP and a BufferChannel write+NOP batch."""
     with pl.section_vector():
         me, nr = win.rank(), win.nrank()
-        ch = pld.channel(win, _CH_UB_ADDR, peer=(me + 1) % nr)
+        ch = pld.channel(win, _CH_UB_ADDR, index=_link_index((me + 1) % nr, me))
         cqi = ch.cq_pi()
         ch.nop()
         out[me] = ch.cq_pi() - cqi
@@ -1207,7 +1225,7 @@ def write_reduce_kernel(win: pld.Window, ws: pl.Tensor[[_WS_BYTES], pl.DT_UINT8]
     with pl.section_vector():
         me, nr = win.rank(), win.nrank()
         peer = (me + 1) % nr
-        ch = pld.channel(win, _CH_UB_ADDR, peer=peer)
+        ch = pld.channel(win, _CH_UB_ADDR, index=_link_index(peer, me))
         ws_rptr = ch.remote_ptr(ws)
         dst32 = pl.make_ptr(pl.addptr(ws_rptr, me * _RED_N * 4), pl.DT_INT32)
         ch.write_reduce(dst32, src_a, op=pld.ReduceOp.SUM)
@@ -1227,7 +1245,7 @@ def write_reduce_worker(rank, nrank):
     torch.npu.set_device(rank)
     group = init_dist(rank, nrank)
     ws = torch.zeros(_WS_BYTES, dtype=torch.uint8, device='npu')
-    win = pld.create_window(group, memories=[(ws, _PROTOCOL)])
+    win = pld.create_window(group, memories=[(ws, _PROTOCOL)], links=_default_links(group))
     src_a = torch.full((1, _RED_N), float(rank + 1), dtype=torch.int32).npu()
     src_b = torch.full((1, _RED_N), float(rank + 10), dtype=torch.int32).npu()
     src_f = torch.full((1, _RED_N), float(rank + 1), dtype=torch.float32).npu()
@@ -1276,7 +1294,7 @@ def atomic_race_kernel(win: pld.Window, tgt: pl.Tensor[[8], pl.DT_INT64],
     """
     with pl.section_vector():
         me = win.rank()
-        ch = pld.channel(win, _CH_UB_ADDR, peer=0 if me != 0 else 1)
+        ch = pld.channel(win, _CH_UB_ADDR, index=_link_index(0 if me != 0 else 1, me))
         rptr = ch.remote_ptr(tgt)
         ch.atomic_fetch_add(rptr, fetch, 1)
         ch.drain()
@@ -1292,7 +1310,7 @@ def _atomic_setup(rank, nrank):
     group = init_dist(rank, nrank)
     tgt = torch.zeros(8, dtype=torch.int64, device='npu')
     tgt[1] = 99
-    win = pld.create_window(group, memories=[(tgt, _PROTOCOL)])
+    win = pld.create_window(group, memories=[(tgt, _PROTOCOL)], links=_default_links(group))
     return win, tgt
 
 
@@ -1343,8 +1361,9 @@ def atomic_faa_loop_kernel(win: pld.Window, tgt: pl.Tensor[[8], pl.DT_INT64],
     """512 staged FAAs (+1) on the successor's word 2: pressure publish and SQ wrap."""
     with pl.section_vector():
         me = win.rank()
-        peer = (me + 1) % win.nrank()
-        ch = pld.channel(win, _CH_UB_ADDR, peer=peer)
+        nr = win.nrank()
+        peer = (me + 1) % nr
+        ch = pld.channel(win, _CH_UB_ADDR, index=_link_index(peer, me))
         word2 = pl.addptr(ch.remote_ptr(tgt), 2)
         for _ in pl.range(512):
             ch.atomic_fetch_add(word2, fetch, 1, submit=False)
@@ -1419,7 +1438,7 @@ def all_gather_signals_worker(rank, nrank):
     group = init_dist(rank, nrank)
     ws = torch.zeros(_WS_BYTES, dtype=torch.uint8, device='npu')
     sig = _signal_tensor()
-    win = pld.create_window(group, memories=[(ws, _PROTOCOL), (sig, _PROTOCOL)])
+    win = pld.create_window(group, memories=[(ws, _PROTOCOL), (sig, _PROTOCOL)], links=_default_links(group))
     src = torch.full((1, _AG_SHARD), float(rank), dtype=torch.bfloat16).npu()
     out = torch.zeros((_ST_MAX_RANKS, _AG_SHARD), dtype=torch.bfloat16).npu()
 
@@ -1492,7 +1511,7 @@ def all_reduce_worker(rank, nrank):
     torch.npu.set_device(rank)
     group = init_dist(rank, nrank)
     ws = torch.zeros(_WS_BYTES, dtype=torch.uint8, device='npu')
-    win = pld.create_window(group, memories=[(ws, _PROTOCOL)])
+    win = pld.create_window(group, memories=[(ws, _PROTOCOL)], links=_default_links(group))
     # AtomicAdd accumulates, so zero the payload before the launch.
     ws.zero_()
     src = torch.full((1, _AR_SHARD), float(rank), dtype=torch.bfloat16).npu()
@@ -1571,7 +1590,7 @@ def remote_ptr_worker(rank, nrank):
     torch.npu.set_device(rank)
     group = init_dist(rank, nrank)
     ws = torch.zeros(_WS_BYTES, dtype=torch.uint8, device='npu')
-    win = pld.create_window(group, memories=[(ws, _PROTOCOL)])
+    win = pld.create_window(group, memories=[(ws, _PROTOCOL)], links=_default_links(group))
 
     peer = (rank + 1) % nrank
     prev = (rank - 1) % nrank
@@ -1738,7 +1757,7 @@ def atomic_worker(rank, nrank):
     torch.npu.set_device(rank)
     group = init_dist(rank, nrank)
     ws = torch.zeros(_WS_BYTES, dtype=torch.uint8, device='npu')
-    win = pld.create_window(group, memories=[(ws, _PROTOCOL)])
+    win = pld.create_window(group, memories=[(ws, _PROTOCOL)], links=_default_links(group))
     # Zero only the payload before launch; the signal/barrier regions are framework-managed.
     ws.zero_()
     out = torch.full((6,), -1, dtype=torch.int64).npu()
@@ -1798,7 +1817,7 @@ def buffer_channel_write_kernel(win: pld.Window, ws: pl.Tensor[[_WS_BYTES], pl.D
         me, nr = win.rank(), win.nrank()
         peer = (me + 1) % nr
         prev = (me + nr - 1) % nr
-        ch = pld.channel(win, _CH_UB_ADDR, peer=peer)
+        ch = pld.channel(win, _CH_UB_ADDR, index=_link_index(peer, me))
         base = ch.remote_ptr(ws)
         bch = pld.buffer_channel(ch, _BCH_UB_ADDR, _BCH_BYTES)
         for k in pl.range(_BCH_BATCH):
@@ -1859,7 +1878,7 @@ def buffer_channel_value_flush_kernel(win: pld.Window, ws: pl.Tensor[[_WS_BYTES]
     with pl.section_vector():
         me, nr = win.rank(), win.nrank()
         peer = (me + 1) % nr
-        ch = pld.channel(win, _CH_UB_ADDR, peer=peer)
+        ch = pld.channel(win, _CH_UB_ADDR, index=_link_index(peer, me))
         base = ch.remote_ptr(ws)
         bch = pld.buffer_channel(ch, _BCH_UB_ADDR, _BCH_BYTES)
         for k in pl.range(3):
@@ -1874,7 +1893,7 @@ def buffer_channel_value_flush_worker(rank, nrank):
     torch.npu.set_device(rank)
     group = init_dist(rank, nrank)
     ws = torch.zeros(_WS_BYTES, dtype=torch.uint8, device='npu')
-    win = pld.create_window(group, memories=[(ws, _PROTOCOL)])
+    win = pld.create_window(group, memories=[(ws, _PROTOCOL)], links=_default_links(group))
     fetch = torch.zeros(1, dtype=torch.int64).npu()
     buffer_channel_value_flush_kernel[None, 1](win, ws, fetch)
     torch.npu.synchronize()
@@ -1912,7 +1931,7 @@ def buffer_channel_write_notify_kernel(win: pld.Window, ws: pl.Tensor[[_WS_BYTES
         t2 = tg.current()
         me, nr = win.rank(), win.nrank()
         peer = (me + 1) % nr
-        ch = pld.channel(win, _CH_UB_ADDR, peer=peer)
+        ch = pld.channel(win, _CH_UB_ADDR, index=_link_index(peer, me))
         bch = pld.buffer_channel(ch, _BCH_UB_ADDR, _BCH_BYTES)
         bch.write_notify(ch.remote_ptr(ws), src, pl.addptr(ch.remote_ptr(sig), me), me + 1)
         bch.submit()
@@ -1988,8 +2007,8 @@ def read_reduce_ring_strong(win: pld.Window, ws: pl.Tensor[[_WS_BYTES], pl.DT_UI
         pld.barrier(win)  # the seeds are visible to the peers' engines
 
         channels = pl.array(2, type=pld.Channel)
-        channels[0].init(win.channel_at(peer=lo), _RR_LO_UB)
-        channels[1].init(win.channel_at(peer=hi), _RR_LO_UB + pld.CHANNEL_UB_BYTES)
+        channels[0].init(win.channel_at(index=_link_index(lo, me)), _RR_LO_UB)
+        channels[1].init(win.channel_at(index=_link_index(hi, me)), _RR_LO_UB + pld.CHANNEL_UB_BYTES)
         src_lo = pl.make_ptr(channels[0].remote_ptr(ws), pl.DT_FP32)
         src_hi = pl.make_ptr(channels[1].remote_ptr(ws), pl.DT_FP32)
         acc0 = pl.make_tensor(pl.addptr(pl.make_ptr(acc), 0), [1, _RR_SQE_FLOATS], dtype=pl.DT_FP32)
@@ -2026,7 +2045,7 @@ def read_reduce_ring_strong_worker(rank, nrank):
     torch.npu.set_device(rank)
     group = init_dist(rank, nrank)
     ws = torch.zeros(_WS_BYTES, dtype=torch.uint8, device='npu')
-    win = pld.create_window(group, memories=[(ws, _PROTOCOL)])
+    win = pld.create_window(group, memories=[(ws, _PROTOCOL)], links=_default_links(group))
     contrib = _read_reduce_contribution(rank).npu()
     acc = contrib.clone()
     read_reduce_ring_strong[None, 1](win, ws, contrib, acc)
@@ -2055,7 +2074,7 @@ def read_reduce_ring_strong_worker(rank, nrank):
 def test_read_reduce_ring_strong(world_size: int = 4):
     nprocs = min(world_size, torch.npu.device_count())
     # The kernel reduces from the two predecessor peers; with fewer than 3 ranks
-    # prev2 == me and pld.channel(peer=self) has no valid channel.
+    # prev2 == me and a plan has no link to the local rank.
     if nprocs < 3:
         print(f"[read_reduce_ring_strong] skipped: needs at least 3 ranks, {nprocs} visible", flush=True)
         return
@@ -2080,7 +2099,7 @@ def buffer_channel_read_reduce_ring(win: pld.Window, ws: pl.Tensor[[_WS_BYTES], 
         pl.store(pl.make_tensor(pld.remote_ptr(win, ws, me), [1, _RR_FLOATS], dtype=pl.DT_FP32), t, [0, 0])
         pld.barrier(win)  # the seed is visible to the peer's engine
 
-        ch = pld.channel(win, _RR_LO_UB, peer=prev)
+        ch = pld.channel(win, _RR_LO_UB, index=_link_index(prev, me))
         bch = pld.buffer_channel(ch, _RR_HI_UB, _RR_BUF_BYTES)
         src = pl.make_ptr(ch.remote_ptr(ws), pl.DT_FP32)
         acc0 = pl.make_tensor(pl.addptr(pl.make_ptr(acc), 0), [1, _RR_SQE_FLOATS], dtype=pl.DT_FP32)
@@ -2100,7 +2119,7 @@ def buffer_channel_read_reduce_ring_worker(rank, nrank):
     torch.npu.set_device(rank)
     group = init_dist(rank, nrank)
     ws = torch.zeros(_WS_BYTES, dtype=torch.uint8, device='npu')
-    win = pld.create_window(group, memories=[(ws, _PROTOCOL)])
+    win = pld.create_window(group, memories=[(ws, _PROTOCOL)], links=_default_links(group))
     contrib = _read_reduce_contribution(rank).npu()
     acc = contrib.clone()
     buffer_channel_read_reduce_ring[None, 1](win, ws, contrib, acc)
@@ -2142,7 +2161,7 @@ def buffer_channel_read_reduce_kernel(win: pld.Window, ws: pl.Tensor[[_WS_BYTES]
         pl.load(t2, src, [0, 0])
         pl.store(pl.make_tensor(pld.remote_ptr(win, ws, me), [1, _SHIFT_N], dtype=_SHIFT_DTYPE), t2, [0, 0])
         pld.barrier(win)  # my seed row is visible to the peers' engines
-        ch = pld.channel(win, _CH_UB_ADDR, peer=prev)
+        ch = pld.channel(win, _CH_UB_ADDR, index=_link_index(prev, me))
         bch = pld.buffer_channel(ch, _BCH_UB_ADDR, _BCH_BYTES)
         peer_ws = ch.remote_ptr(ws)
         bch.read(out, peer_ws)
@@ -2192,7 +2211,7 @@ def buffer_channel_atomic32_kernel(win: pld.Window, words: pl.Tensor[[_SIG_SLOTS
     with pl.section_vector():
         me, nr = win.rank(), win.nrank()
         peer = (me + 1) % nr
-        ch = pld.channel(win, _CH_UB_ADDR, peer=peer)
+        ch = pld.channel(win, _CH_UB_ADDR, index=_link_index(peer, me))
         bch = pld.buffer_channel(ch, _BCH_UB_ADDR, _BCH_BYTES)
         target = ch.remote_ptr(words)
         bch.atomic_fetch_add(target, fetch, 3)
@@ -2206,7 +2225,7 @@ def buffer_channel_atomic32_worker(rank, nrank):
     torch.npu.set_device(rank)
     group = init_dist(rank, nrank)
     words = torch.ones(_SIG_SLOTS, dtype=torch.int32, device='npu')
-    win = pld.create_window(group, memories=[(words, _PROTOCOL)])
+    win = pld.create_window(group, memories=[(words, _PROTOCOL)], links=_default_links(group))
     fetch = torch.zeros(1, dtype=torch.int32, device='npu')
     buffer_channel_atomic32_kernel[None, 1](win, words, fetch)
     torch.npu.synchronize()
@@ -2238,7 +2257,7 @@ def channel_lock_kernel(win: pld.Window, ws: pl.Tensor[[_WS_BYTES], pl.DT_UINT8]
         me, nr = win.rank(), win.nrank()
         peer = (me + 1) % nr
         aiv = pl.get_block_idx()
-        ch = pld.channel(win, _CH_UB_ADDR, peer=peer)
+        ch = pld.channel(win, _CH_UB_ADDR, index=_link_index(peer, me))
         ch.lock()
         ch.write(pl.addptr(ch.remote_ptr(ws), aiv * _BCH_SLOT_BYTES), src, submit=False)
         ch.submit()
@@ -2268,6 +2287,56 @@ def channel_lock_worker(rank, nrank):
 def test_channel_lock(world_size: int = 4):
     nprocs = min(world_size, torch.npu.device_count())
     torch.multiprocessing.spawn(channel_lock_worker, args=(nprocs,), nprocs=nprocs)
+
+
+# --- Explicit link plan grouping ------------------------------------------------------
+
+
+@pl.jit(auto_mutex=True)
+def explicit_index2_kernel(win: pld.Window, inbox: pl.Tensor[[_ST_MAX_RANKS], pl.DT_INT64],
+                           idx: pl.DT_INT64):
+    with pl.section_vector():
+        me = win.rank()
+        ch = pld.channel(win, _CH_UB_ADDR, index=idx)
+        dst = ch.remote_ptr(inbox)
+        ch.write(dst, 100 + me)
+        ch.drain()
+        pld.barrier(win)
+
+
+def explicit_grouping_worker(rank, nrank, grouping):
+    torch.npu.set_device(rank)
+    group = init_dist(rank, nrank)
+    links = [group_links[0] for group_links in _default_links(group)]
+    # Symmetric 4-rank plan: duplicate pairs 0-1 and 2-3, single pairs 0-2 and 1-3.
+    a, b = {0: (0, 1), 1: (0, 2), 2: (2, 0), 3: (2, 1)}[rank]
+    links = [links[a], links[a], links[b]]
+    plan = [[links[0], links[1]], [links[2]]] if grouping == "shared" else [[link] for link in links]
+    pld.validate_links(group, plan)
+
+    inbox = torch.full((_ST_MAX_RANKS,), -1, dtype=torch.int64).npu()
+    win = pld.create_window(group, memories=[(inbox, _PROTOCOL)], links=plan)
+    explicit_index2_kernel[None, 1](win, inbox, 2)
+    torch.npu.synchronize()
+    sender = (rank + 2) % nrank
+    got = inbox.cpu().tolist()
+    assert got[0] == 100 + sender and got[1:] == [-1] * (_ST_MAX_RANKS - 1), (
+        f"[rank {rank}] {grouping} index 2 wrote {got}, expected sender {sender}"
+    )
+    print(f"[rank {rank}] explicit {grouping} grouping index 2 ok", flush=True)
+    win.close()
+    dist.destroy_process_group()
+
+
+@pytest.mark.skip(reason="distributed python case")
+@pytest.mark.world_size(4)
+def test_explicit_link_plan_groupings(world_size: int = 4):
+    nprocs = min(world_size, torch.npu.device_count())
+    if nprocs < 4:
+        print(f"[explicit grouping] skipped: needs 4 ranks, {nprocs} visible", flush=True)
+        return
+    for grouping in ("per_group", "shared"):
+        torch.multiprocessing.spawn(explicit_grouping_worker, args=(nprocs, grouping), nprocs=nprocs)
 
 
 if __name__ == '__main__':
@@ -2309,3 +2378,4 @@ if __name__ == '__main__':
     test_buffer_channel_read_reduce_ring()
     test_buffer_channel_atomic32()
     test_channel_lock()
+    test_explicit_link_plan_groupings()

@@ -211,7 +211,7 @@ def test_channel_creation_is_rejected():
     # rejects (channel ops run on the AIV).
     @pl.jit(mode="aicpu_kernel")
     def kernel(win: pld.Window, x: pl.Tensor[[pl.DYNAMIC], pl.DT_INT32]):
-        ch = pld.channel(win, 0)  # noqa: F841 -- DSL body, parsed as AST
+        ch = pld.channel(win, 0, index=0)  # noqa: F841 -- DSL body, parsed as AST
 
     with pytest.raises(InvalidOperation, match=f"cannot execute on AICPU. {re.escape(CORES_VEC)}"):
         _parse(kernel)

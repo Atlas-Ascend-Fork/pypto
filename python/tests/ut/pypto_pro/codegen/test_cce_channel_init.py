@@ -39,7 +39,7 @@ def channel_init_kernel(
         ch.init(win.channel_at(idx), ub)
         chs = pl.array(2, type=pld.Channel)
         for i in pl.range(0, 2):
-            chs[i].init(win.channel_at(peer=1), 0x1000 + i * 256)
+            chs[i].init(win.channel_at(index=1), 0x1000 + i * 256)
             chs[i].lock()
         bch = pld.BufferChannel()
         bch.init(ch, 0x2000, 512)
@@ -73,7 +73,7 @@ def test_channel_init_codegen():
     assert "struct Channel {" not in cpp
     assert "struct BufferChannel {" not in cpp
     assert "pypto::dist::ChannelAt(" in cpp
-    assert "pypto::dist::ChannelAtPeer(" in cpp
+    assert "pypto::dist::ChannelAtPeer(" not in cpp
     assert "pypto::dist::InitChannel(" in cpp
     assert "_array_1_0_storage[i__iterator_0].Lock();" in cpp
     assert "= pypto::dist::BufferChannel(&(_struct_0_0_storage)" in cpp
@@ -104,10 +104,10 @@ def test_channel_init_parse_errors():
             ch.init(win.channel_at(), 0x1000)
 
     @pl.jit(auto_mutex=False)
-    def both_selectors(win: pld.Window):
+    def peer_selector(win: pld.Window):
         with pl.section_vector():
             ch = pld.Channel()
-            ch.init(win.channel_at(0, peer=1), 0x1000)
+            ch.init(win.channel_at(peer=1), 0x1000)
 
     @pl.jit(auto_mutex=False)
     def wrong_channel(win: pld.Window):
@@ -136,8 +136,8 @@ def test_channel_init_parse_errors():
             _ = ch.missing
 
     cases = [
-        (no_selector, InvalidArgument, "exactly one"),
-        (both_selectors, InvalidArgument, "exactly one"),
+        (no_selector, InvalidArgument, "missing (?:a|1) required(?: keyword-only)? argument: 'index'"),
+        (peer_selector, InvalidArgument, "unexpected keyword argument 'peer'"),
         (wrong_channel, InvalidType, "Channel storage reference"),
         (negative_ub, InvalidVal, "at least 0"),
         (small_buf_bytes, InvalidVal, "at least 128"),

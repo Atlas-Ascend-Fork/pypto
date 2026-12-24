@@ -25,14 +25,21 @@
 #include "adapter/api/hcomm_api.h"
 #include "tilefwk/distribute_context.h"
 #include "tilefwk/pypto_fwk_log.h"
+#include "utils/common.h"
 
 #ifdef BUILD_WITH_CANN // needs vendor struct layouts, see hcomm_res_define.h
 
 namespace npu::tile_fwk::Distributed {
+
+struct RawEndpoints {
+    EndpointDesc src;
+    EndpointDesc dst;
+};
+
 namespace {
-constexpr uint32_t kNotifyNum = 3;                // notify slots per channel, same as DeepEP/HCCL
-constexpr int32_t kAclDevAttrVectorCoreNum = 201; // aclrtDevAttr::ACL_DEV_ATTR_VECTOR_CORE_NUM
-constexpr int64_t kMinRegionBytes = 32;           // engine write granularity; region sizes must be a multiple
+constexpr uint32_t kNotifyNum = 3;             // notify slots per channel, same as DeepEP/HCCL
+constexpr uint8_t kUbMemPathModeMultiPath = 2; // HCOMM ubMemAttr.pathMode: 2 = force multi-path
+constexpr int64_t kMinRegionBytes = 32;        // engine write granularity; region sizes must be a multiple
 
 // The public topology enums are exported to Python with the HCOMM wire codes; fail the
 // build if the vendor headers ever disagree.
@@ -63,6 +70,51 @@ bool IsSameEndpoint(const EndpointDesc& lhs, const EndpointDesc& rhs)
            lhs.loc.locType == rhs.loc.locType && std::memcmp(lhs.loc.raws, rhs.loc.raws, sizeof(lhs.loc.raws)) == 0;
 }
 
+HcclChannelDesc MakeChannelDesc(uint32_t remoteRank, ::CommProtocol protocol, const EndpointDesc& local,
+                                const EndpointDesc& remote, const std::vector<HcclMemHandle>& memHandles)
+{
+    HcclChannelDesc desc;
+    HcclChannelDescInit(&desc, 1);
+    desc.remoteRank = remoteRank;
+    desc.channelProtocol = protocol;
+    desc.localEndpoint = local;
+    desc.remoteEndpoint = remote;
+    desc.notifyNum = kNotifyNum;
+    desc.memHandles = const_cast<HcclMemHandle*>(memHandles.data());
+    desc.memHandleNum = static_cast<uint32_t>(memHandles.size());
+    if (protocol == COMM_PROTOCOL_UB_MEM) {
+        desc.ubMemAttr.pathMode = kUbMemPathModeMultiPath;
+    }
+    return desc;
+}
+
+std::vector<HcclChannelDesc> MakeChannelDescs(const std::vector<Link>& group,
+                                              const std::vector<HcclMemHandle>& memHandles)
+{
+    std::vector<HcclChannelDesc> descs;
+    descs.reserve(group.size());
+    for (const auto& link : group) {
+        descs.push_back(MakeChannelDesc(static_cast<uint32_t>(link.dst.rank),
+                                        static_cast<::CommProtocol>(link.protocol), link.raw->src, link.raw->dst,
+                                        memHandles));
+    }
+    return descs;
+}
+
+void ValidateLinkGroups(const std::vector<std::vector<Link>>& linkGroups)
+{
+    for (size_t g = 0; g < linkGroups.size(); ++g) {
+        const auto& group = linkGroups[g];
+        DIST_CHECK(!group.empty()) << "links[" << g << "] must not be empty";
+        DIST_CHECK(group.front().raw != nullptr) << "links[" << g << "] has no raw endpoint";
+        const EndpointDesc& local = group.front().raw->src;
+        for (const auto& link : group) {
+            DIST_CHECK(link.raw != nullptr) << "links[" << g << "] has no raw endpoint";
+            DIST_CHECK(IsSameEndpoint(local, link.raw->src)) << "links[" << g << "] must share the same local endpoint";
+        }
+    }
+}
+
 // The vendor returns a library-managed list that repeated calls on the same comm may
 // invalidate, so copy it out immediately and never free it.
 std::vector<CommLink> GetPeerLinks(void* comm, uint32_t netLayer, int32_t rank, int32_t peer)
@@ -78,142 +130,37 @@ std::vector<CommLink> GetPeerLinks(void* comm, uint32_t netLayer, int32_t rank, 
     return std::vector<CommLink>(links, links + numLinks);
 }
 
-std::vector<HcclChannelDesc> BuildPeerDescs(void* comm, uint32_t netLayer, int32_t rank, int32_t nrank,
-                                            ::CommProtocol protocol, const std::vector<HcclMemHandle>& memHandles)
+// First link to peer with the requested protocol, searching layers in the given order.
+std::optional<CommLink> FindPeerLink(void* comm, const std::vector<uint32_t>& layers, int32_t rank, int32_t peer,
+                                     ::CommProtocol protocol)
 {
-    std::vector<HcclChannelDesc> descs;
-    descs.reserve(static_cast<size_t>(nrank - 1));
-    for (int32_t peer = 0; peer < nrank; ++peer) {
-        if (peer == rank) {
-            continue;
-        }
+    for (const auto netLayer : layers) {
         const auto links = GetPeerLinks(comm, netLayer, rank, peer);
-        bool found = false;
-        for (const auto& link : links) {
-            if (link.linkAttr.linkProtocol != protocol) {
-                continue;
-            }
-            HcclChannelDesc desc;
-            HcclChannelDescInit(&desc, 1);
-            desc.remoteRank = static_cast<uint32_t>(peer);
-            desc.channelProtocol = protocol;
-            desc.localEndpoint = link.srcEndpointDesc;
-            desc.remoteEndpoint = link.dstEndpointDesc;
-            desc.notifyNum = kNotifyNum;
-            desc.memHandles = const_cast<HcclMemHandle*>(memHandles.data());
-            desc.memHandleNum = static_cast<uint32_t>(memHandles.size());
-            descs.push_back(desc);
-            found = true;
-            break;
-        }
-        DIST_CHECK(found) << " link to peer " << peer << " on net layer " << netLayer;
-    }
-    return descs;
-}
-
-// True when all peers share one local UBC_CTP endpoint (DeepEP's topology). That is the
-// only case where one jetty can reach every peer, so the write engine can give each AIV a
-// private jetty. Otherwise every peer gets its own jetty on its own link endpoint and only
-// that peer's issuer AIV may post.
-bool AllPeersShareEndpoint(const std::vector<HcclChannelDesc>& peerDescs)
-{
-    for (const auto& desc : peerDescs) {
-        if (!IsSameEndpoint(desc.localEndpoint, peerDescs.front().localEndpoint)) {
-            return false;
+        const auto it = std::find_if(links.begin(), links.end(), [protocol](const CommLink& link) {
+            return link.linkAttr.linkProtocol == protocol;
+        });
+        if (it != links.end()) {
+            return *it;
         }
     }
-    return true;
-}
-
-struct ChannelPlan {
-    int32_t remoteRank; // peer this channel connects to
-    int32_t pairIdx;    // 0: peer channel; 1..E: extra channel on a pair/triangle edge
-    int32_t jettyIdx;   // local jetty (owned by that AIV) carrying the channel
-};
-
-std::vector<int32_t> ExtraChannelPartners(int32_t rank, int32_t nrank)
-{
-    // Ordinary pairs: (0, 1), (2, 3), ...
-    if ((nrank % 2 == 0) || rank < nrank - 3) {
-        return {rank ^ 1};
-    }
-    // the last three ranks connect to each other.
-    if (rank == nrank - 3) {
-        return {nrank - 2, nrank - 1};
-    } else if (rank == nrank - 2) {
-        return {nrank - 3, nrank - 1};
-    } else {
-        return {nrank - 2, nrank - 3};
-    }
-}
-
-// Per-endpoint mode: one channel per peer, and channel i owns jetty i. Every AIV of this
-// rank issues through the same per-peer channel, sharing its queue. The vector order is
-// also the device table order.
-std::vector<ChannelPlan> PlanPerPeerChannels(int32_t rank, int32_t nrank)
-{
-    const int32_t numPeers = nrank - 1;
-    std::vector<ChannelPlan> plans;
-    plans.reserve(static_cast<size_t>(numPeers));
-    int32_t peerIdx = 0;
-    for (int32_t peer = 0; peer < nrank; ++peer) {
-        if (peer != rank) {
-            plans.push_back(ChannelPlan{peer, 0, peerIdx});
-            ++peerIdx;
-        }
-    }
-    return plans;
-}
-
-// Shared-window table layout, where E = max(0, numJetties - numPeers) jetties have no
-// dedicated peer:
-//   [0, numPeers)    one channel per peer (channel i instantiates jetty i % numJetties)
-//   [numPeers, +E)   primary extra channel per extra jetty (device-indexed)
-//   [numPeers+E, +E) secondary extras of a triangle rank (setup only, not indexed)
-// Extra channel k rides jetty numPeers + k - 1. The vector order is also the device table
-// order.
-std::vector<ChannelPlan> PlanSharedWindowChannels(int32_t rank, int32_t nrank, int32_t numJetties)
-{
-    const int32_t numPeers = nrank - 1;
-    const int32_t numExtraJetties = std::max(int32_t{0}, numJetties - numPeers);
-
-    std::vector<int32_t> extraPartners;
-    if (numExtraJetties > 0) {
-        extraPartners = ExtraChannelPartners(rank, nrank);
-    }
-
-    std::vector<ChannelPlan> plans;
-    int32_t peerChannelIdx = 0;
-    for (int32_t peer = 0; peer < nrank; ++peer) {
-        if (peer != rank) {
-            plans.push_back(ChannelPlan{peer, 0, peerChannelIdx % numJetties});
-            ++peerChannelIdx;
-        }
-    }
-
-    for (int32_t partner : extraPartners) {
-        for (int32_t extraIdx = 0; extraIdx < numExtraJetties; ++extraIdx) {
-            plans.push_back(ChannelPlan{partner, extraIdx + 1, numPeers + extraIdx});
-        }
-    }
-
-    return plans;
+    return std::nullopt;
 }
 
 std::vector<uint32_t> GetNetLayers(void* comm)
 {
-    uint32_t* layers = nullptr;
+    uint32_t* rawLayers = nullptr;
     uint32_t numLayers = 0;
-    auto ret = HcommRankGraphGetLayers(comm, &layers, &numLayers);
+    auto ret = HcommRankGraphGetLayers(comm, &rawLayers, &numLayers);
     DIST_CHECK(ret == HCOMM_SUCCESS) << "HcclRankGraphGetLayers failed, ret " << ret;
     DIST_CHECK(numLayers > 0) << "rank graph has no net layer";
-    return std::vector<uint32_t>(layers, layers + numLayers);
+    std::vector<uint32_t> layers(rawLayers, rawLayers + numLayers);
+    std::sort(layers.begin(), layers.end()); // ascending layer id; back() is the top layer
+    return layers;
 }
 
 // layer < 0 auto-selects (the top net layer); an explicit layer must exist in the rank graph.
-uint32_t SelectNetLayer(void* comm, int32_t layer)
+uint32_t SelectNetLayer(const std::vector<uint32_t>& layers, int32_t layer)
 {
-    const auto layers = GetNetLayers(comm);
     if (layer < 0) {
         return layers.back();
     }
@@ -265,6 +212,7 @@ Link MakeTopologyLink(const CommLink& link, int32_t rank, int32_t peer)
     out.dst = MakeTopologyEndpoint(link.dstEndpointDesc, peer);
     out.protocol = static_cast<CommProtocol>(link.linkAttr.linkProtocol);
     out.hops = static_cast<int32_t>(link.linkAttr.hop);
+    out.raw = std::make_shared<RawEndpoints>(RawEndpoints{link.srcEndpointDesc, link.dstEndpointDesc});
     return out;
 }
 
@@ -283,17 +231,28 @@ std::string TopologyTypeName(int32_t rawType)
     }
 }
 
+struct MemoryRegion {
+    std::string name;   // engine memTag (the caller-provided region name)
+    int64_t ptr{};      // local base address
+    int64_t size{};     // bytes; identical on every rank per name (validated at connect)
+    int32_t protocol{}; // kPolicyUbMem | kPolicyUrma bitmask
+    HcclMemHandle commHandle{nullptr};
+};
+
+std::vector<HcclMemHandle> GetMemHandles(const std::vector<MemoryRegion>& regions, int32_t policy)
+{
+    std::vector<HcclMemHandle> handles;
+    for (const auto& reg : regions) {
+        if ((reg.protocol & policy) != 0) {
+            handles.push_back(reg.commHandle);
+        }
+    }
+    return handles;
+}
+
 } // namespace
 
 struct WindowContext::Impl {
-    struct MemoryRegion {
-        std::string name;   // engine memTag (the caller-provided region name)
-        int64_t ptr{};      // local base address
-        int64_t size{};     // bytes; identical on every rank per name (validated at connect)
-        int32_t protocol{}; // kPolicyUbMem | kPolicyUrma bitmask
-        HcclMemHandle commHandle{nullptr};
-    };
-
     enum class State { Created, Connected, Closed };
 
     Impl(int32_t rank, int32_t nrank, void* stream, const std::string& hcclGroupName, const std::string& name,
@@ -301,13 +260,15 @@ struct WindowContext::Impl {
     ~Impl();
 
     void RegisterMemory(int64_t tensorPtr, int64_t size, const std::string& regionName, int32_t protocol);
+    void SetLinkGroups(std::vector<std::vector<Link>> linkGroups);
     void Connect();
+    std::vector<HcclChannelDesc> BuildPeerDescs(const std::vector<uint32_t>& layers, ::CommProtocol protocol,
+                                                const std::vector<HcclMemHandle>& memHandles) const;
     void AcquireUlbmemChannels(); // resolve every peer's UB_MEM region bases (regionBases_)
-    void AcquireJettyChannels();  // shared: private jetties; else one jetty per peer
+    void AcquireJettyChannels();  // acquire the user's URMA link plan, one jetty per group
     void WriteDeviceWindow();     // fill region table + pypto::dist::Window and copy them to device
     void Close();                 // all-rank collective teardown; best-effort, never throws
 
-    size_t NumJetties() const; // as written to Window::num_jetties
     std::string ToString() const;
 
     int32_t rank_;
@@ -321,14 +282,14 @@ struct WindowContext::Impl {
     std::vector<std::vector<int64_t>> regionBases_; // [region][rank]; [r][rank_] = local base
 
     void* comm_{nullptr};
-    int32_t numJetties_{0}; // one private jetty per AIV in shared mode
-    bool isShared_{false};  // all peers share one local endpoint
+    std::vector<std::vector<Link>> linkGroups_; // user URMA plan: one jetty per inner vector
     std::vector<ChannelHandle> channelHandles_;
     std::vector<pypto::dist::RegionEntry> regionEntries_; // host copy of the region table
     void* windowDevPtr_{nullptr};                         // device copy of the pypto::dist::Window descriptor
     void* regionTableDevPtr_{nullptr};                    // device copy of RegionEntry[num_regions]
-    void* jettyTableDevPtr_{nullptr};                     // device copy of the channel table (Window::jetty_ptrs)
+    void* channelTableDevPtr_{nullptr};                   // device copy of the channel table (Window::channel_ptrs)
     void* barrierBuf_{nullptr};                           // barrier region
+    std::vector<uint32_t> netLayers_;                     // comm net layers, sorted inner first
     int32_t netLayer_{-1};                                // requested layer at create; resolved at connect
 };
 
@@ -444,6 +405,8 @@ Topology GetTopology(const std::string& hcclGroupName, int32_t layer)
                                  rankSize);
             }
         }
+        // Ascending rank order groups links by dst.rank while keeping HCOMM link order per peer.
+        std::sort(layerInfo.ranks.begin(), layerInfo.ranks.end());
 
         // Links originating from this rank to every peer of the layer. GetLinks returns
         // success with an empty list when the pair has no path on the layer.
@@ -613,9 +576,29 @@ std::string Topology::ToString() const
     return out.str();
 }
 
-size_t WindowContext::Impl::NumJetties() const
+void WindowContext::Impl::SetLinkGroups(std::vector<std::vector<Link>> linkGroups)
 {
-    return isShared_ ? static_cast<size_t>(numJetties_) : channelHandles_.size();
+    DIST_CHECK(state_ == State::Created) << "link plan is only allowed before connect()";
+    ValidateLinkGroups(linkGroups);
+    linkGroups_ = std::move(linkGroups);
+}
+
+std::vector<HcclChannelDesc> WindowContext::Impl::BuildPeerDescs(const std::vector<uint32_t>& layers,
+                                                                 ::CommProtocol protocol,
+                                                                 const std::vector<HcclMemHandle>& memHandles) const
+{
+    std::vector<HcclChannelDesc> descs;
+    descs.reserve(static_cast<size_t>(nrank_ - 1));
+    for (int32_t peer = 0; peer < nrank_; ++peer) {
+        if (peer == rank_) {
+            continue;
+        }
+        const auto link = FindPeerLink(comm_, layers, rank_, peer, protocol);
+        DIST_CHECK(link.has_value()) << "no link to peer " << peer << " on net layers";
+        descs.push_back(MakeChannelDesc(static_cast<uint32_t>(peer), protocol, link->srcEndpointDesc,
+                                        link->dstEndpointDesc, memHandles));
+    }
+    return descs;
 }
 
 void WindowContext::Impl::Connect()
@@ -629,12 +612,18 @@ void WindowContext::Impl::Connect()
     DIST_CHECK(comm_ != nullptr) << "WindowContext::Connect: HCCL comm of group " << hcclGroupName_
                                  << " unavailable (not a CANN build, libhccl not loaded, or no such comm)";
 
-    netLayer_ = static_cast<int32_t>(SelectNetLayer(comm_, netLayer_));
+    netLayers_ = GetNetLayers(comm_);
+    netLayer_ = static_cast<int32_t>(SelectNetLayer(netLayers_, netLayer_));
 
     regionBases_.assign(regions_.size(), std::vector<int64_t>(static_cast<size_t>(nrank_), 0));
     for (size_t id = 0; id < regions_.size(); ++id) {
         regionBases_[id][rank_] = regions_[id].ptr;
     }
+
+    const bool hasUrmaRegion = std::any_of(regions_.begin(), regions_.end(), [](const MemoryRegion& reg) {
+        return (reg.protocol & pypto::dist::kPolicyUrma) != 0;
+    });
+    DIST_CHECK(!hasUrmaRegion || !linkGroups_.empty()) << "URMA regions require a non-empty links plan";
 
     // Register every region on the comm: UB_MEM channels exchange the UB_MEM subset, and the
     // jetty channels exchange the URMA subset. The comm owns these registrations.
@@ -648,31 +637,21 @@ void WindowContext::Impl::Connect()
     }
 
     AcquireUlbmemChannels();
-    // No URMA-plane region: kernels never touch the jetty table, skip channel setup.
-    const bool hasUrmaRegion = std::any_of(regions_.begin(), regions_.end(), [](const MemoryRegion& reg) {
-        return (reg.protocol & pypto::dist::kPolicyUrma) != 0;
-    });
+    // No URMA-plane region: kernels never touch the channel table, skip channel setup.
     if (hasUrmaRegion) {
         AcquireJettyChannels();
     }
     WriteDeviceWindow();
     state_ = State::Connected;
-    DISTRIBUTED_LOGI("Window %s connected on rank %d/%d, regions %zu, control %lldB, topology %s, jetties %zu, "
-                     "channels %zu",
+    DISTRIBUTED_LOGI("Window %s connected on rank %d/%d, regions %zu, control %lldB, channels %zu, groups %zu",
                      name_.empty() ? hcclGroupName_.c_str() : name_.c_str(), rank_, nrank_, regions_.size(),
-                     static_cast<long long>(regions_.front().size), isShared_ ? "shared" : "per-endpoint", NumJetties(),
-                     channelHandles_.size());
+                     static_cast<long long>(regions_.front().size), channelHandles_.size(), linkGroups_.size());
 }
 
 void WindowContext::Impl::AcquireUlbmemChannels()
 {
-    std::vector<HcclMemHandle> handles;
-    for (const auto& reg : regions_) {
-        if ((reg.protocol & pypto::dist::kPolicyUbMem) != 0) {
-            handles.push_back(reg.commHandle);
-        }
-    }
-    auto descs = BuildPeerDescs(comm_, netLayer_, rank_, nrank_, COMM_PROTOCOL_UB_MEM, handles);
+    const auto handles = GetMemHandles(regions_, pypto::dist::kPolicyUbMem);
+    auto descs = BuildPeerDescs(netLayers_, COMM_PROTOCOL_UB_MEM, handles);
     std::vector<ChannelHandle> channels(descs.size(), 0);
     auto ret = HcommChannelAcquire(comm_, COMM_ENGINE_AIV, descs.data(), static_cast<uint32_t>(descs.size()),
                                    channels.data());
@@ -714,52 +693,40 @@ void WindowContext::Impl::AcquireUlbmemChannels()
 
 void WindowContext::Impl::AcquireJettyChannels()
 {
-    int32_t deviceId = -1;
-    int64_t aivNum = 0;
-    DIST_CHECK(AclRtGetDevice(&deviceId) == 0 && deviceId >= 0) << "get current device failed";
-    DIST_CHECK(AclRtGetDeviceInfo(deviceId, kAclDevAttrVectorCoreNum, &aivNum) == 0 && aivNum > 0)
-        << "query vector core count of device " << deviceId << " failed";
-    numJetties_ = static_cast<int32_t>(aivNum); // one jetty per AIV (DeepEP: num_jetties = num_vec_cores)
-
     // URMA-plane subset in registration order; this defines the channel's buffer order.
-    std::vector<HcclMemHandle> commHandles;
-    for (const auto& reg : regions_) {
-        if ((reg.protocol & pypto::dist::kPolicyUrma) != 0) {
-            commHandles.push_back(reg.commHandle);
-        }
+    auto commHandles = GetMemHandles(regions_, pypto::dist::kPolicyUrma);
+
+    size_t numChannels = 0;
+    for (const auto& group : linkGroups_) {
+        numChannels += group.size();
     }
-
-    auto ubcDescs = BuildPeerDescs(comm_, netLayer_, rank_, nrank_, COMM_PROTOCOL_UBC_CTP, commHandles);
-    isShared_ = AllPeersShareEndpoint(ubcDescs);
-
-    const auto plans = isShared_ ? PlanSharedWindowChannels(rank_, nrank_, numJetties_) :
-                                   PlanPerPeerChannels(rank_, nrank_);
-    const auto numChannels = static_cast<int32_t>(plans.size());
+    channelHandles_.assign(numChannels, 0);
 
     const auto windowName = name_.empty() ? hcclGroupName_ : name_;
     HcclChannelConfig config = nullptr;
     auto ret = tile_fwk::HcclChannelConfigCreate(&config);
     DIST_CHECK(ret == HCOMM_SUCCESS) << "HcclChannelConfigCreate failed, ret " << ret;
+    Defer configGuard([&config]() {
+        if (config != nullptr) {
+            (void)tile_fwk::HcclChannelConfigDestroy(config);
+        }
+    });
     ret = tile_fwk::HcclChannelConfigSetInt(config, HCCL_CHANNEL_CONFIG_TYPE_IS_SHARED_QUEUE, 1);
     DIST_CHECK(ret == HCOMM_SUCCESS) << "HcclChannelConfigSetInt(IS_SHARED_QUEUE) failed, ret " << ret;
 
-    channelHandles_.assign(static_cast<size_t>(numChannels), 0);
-    for (int32_t channelIdx = 0; channelIdx < numChannels; ++channelIdx) {
-        const auto& plan = plans[channelIdx];
-        const auto peerIdx = plan.remoteRank < rank_ ? plan.remoteRank : plan.remoteRank - 1;
-        // HcclChannelConfigSetStr copies the tag into the config; a loop-local string is enough.
-        const auto tag = windowName + "/" + std::to_string(plan.jettyIdx);
+    size_t flatIndex = 0;
+    for (size_t groupIdx = 0; groupIdx < linkGroups_.size(); ++groupIdx) {
+        const auto descs = MakeChannelDescs(linkGroups_[groupIdx], commHandles);
+        const auto tag = windowName + "/" + std::to_string(groupIdx);
         ret = tile_fwk::HcclChannelConfigSetStr(config, HCCL_CHANNEL_CONFIG_TYPE_SHARED_QUEUE_TAG, tag.c_str());
         DIST_CHECK(ret == HCOMM_SUCCESS) << "HcclChannelConfigSetStr(" << tag << ") failed, ret " << ret;
-
-        HcclChannelDesc desc = ubcDescs[peerIdx];
-        desc.notifyNum = kNotifyNum;
-        ret = tile_fwk::HcclChannelAcquireWithConfig(comm_, COMM_ENGINE_AIV, &desc, 1, config,
-                                                     &channelHandles_[channelIdx]);
-        DIST_CHECK(ret == HCOMM_SUCCESS) << "HcclChannelAcquireWithConfig(" << tag << ") failed, ret " << ret;
+        ret = tile_fwk::HcclChannelAcquireWithConfig(comm_, COMM_ENGINE_AIV, descs.data(),
+                                                     static_cast<uint32_t>(descs.size()), config,
+                                                     &channelHandles_[flatIndex]);
+        DIST_CHECK(ret == HCOMM_SUCCESS) << "HcclChannelAcquireWithConfig(" << tag << ", " << descs.size()
+                                         << " channels) failed, ret " << ret;
+        flatIndex += descs.size();
     }
-    ret = tile_fwk::HcclChannelConfigDestroy(config);
-    DIST_CHECK(ret == HCOMM_SUCCESS) << "HcclChannelConfigDestroy failed, ret " << ret;
 }
 
 void WindowContext::Impl::WriteDeviceWindow()
@@ -767,8 +734,7 @@ void WindowContext::Impl::WriteDeviceWindow()
     pypto::dist::Window window{};
     window.rank = rank_;
     window.nrank = nrank_;
-    window.num_jetties = static_cast<int32_t>(NumJetties());
-    window.is_shared = isShared_ ? 1 : 0;
+    window.num_channels = static_cast<int32_t>(channelHandles_.size());
     window.num_regions = static_cast<int32_t>(regions_.size());
 
     DIST_CHECK(regionBases_.size() == regions_.size())
@@ -799,12 +765,12 @@ void WindowContext::Impl::WriteDeviceWindow()
 
     const auto tableBytes = channelHandles_.size() * sizeof(ChannelHandle);
     if (tableBytes != 0) {
-        DIST_CHECK(AclRtMalloc(&jettyTableDevPtr_, tableBytes, AclRtMemMallocPolicy::HUGE_FIRST) == 0)
-            << "alloc jetty table of " << tableBytes << " bytes failed";
-        DIST_CHECK(AclRtMemcpy(jettyTableDevPtr_, tableBytes, channelHandles_.data(), tableBytes,
+        DIST_CHECK(AclRtMalloc(&channelTableDevPtr_, tableBytes, AclRtMemMallocPolicy::HUGE_FIRST) == 0)
+            << "alloc channel table of " << tableBytes << " bytes failed";
+        DIST_CHECK(AclRtMemcpy(channelTableDevPtr_, tableBytes, channelHandles_.data(), tableBytes,
                                AclRtMemcpyKind::HOST_TO_DEVICE) == 0)
-            << "copy jetty table failed";
-        window.jetty_ptrs = reinterpret_cast<int64_t>(jettyTableDevPtr_);
+            << "copy channel table failed";
+        window.channel_ptrs = reinterpret_cast<int64_t>(channelTableDevPtr_);
     }
 
     DIST_CHECK(AclRtMalloc(&windowDevPtr_, sizeof(window), AclRtMemMallocPolicy::HUGE_FIRST) == 0)
@@ -831,9 +797,9 @@ void WindowContext::Impl::Close()
         (void)AclRtFree(regionTableDevPtr_);
         regionTableDevPtr_ = nullptr;
     }
-    if (jettyTableDevPtr_ != nullptr) {
-        (void)AclRtFree(jettyTableDevPtr_);
-        jettyTableDevPtr_ = nullptr;
+    if (channelTableDevPtr_ != nullptr) {
+        (void)AclRtFree(channelTableDevPtr_);
+        channelTableDevPtr_ = nullptr;
     }
     channelHandles_.clear();
     if (barrierBuf_ != nullptr) {
@@ -850,9 +816,8 @@ std::string WindowContext::Impl::ToString() const
     info << "Window(name=" << (name_.empty() ? hcclGroupName_ : name_) << ")\n";
     info << "  rank " << rank_ << "/" << nrank_ << ", regions " << regions_.size() << ", state "
          << (state_ == State::Created ? "created" : (state_ == State::Connected ? "connected" : "closed"));
-    info << "\n  connect: layer " << netLayer_ << ", topology " << (isShared_ ? "shared" : "per-endpoint")
-         << ", jetties " << NumJetties() << ", channels " << channelHandles_.size() << ", window 0x" << std::hex
-         << reinterpret_cast<uintptr_t>(windowDevPtr_);
+    info << "\n  connect: layer " << netLayer_ << ", channels " << channelHandles_.size() << ", groups "
+         << linkGroups_.size() << ", window 0x" << std::hex << reinterpret_cast<uintptr_t>(windowDevPtr_);
     // Dump the region table exactly as it was shipped to the device.
     for (size_t id = 0; id < regions_.size(); ++id) {
         const auto& reg = regions_[id];
@@ -863,7 +828,7 @@ std::string WindowContext::Impl::ToString() const
             info << " [r" << r << "] 0x" << std::hex << static_cast<uint64_t>(entry.remote_ptrs[r]);
         }
     }
-    info << "\n  jetty_ptrs (table 0x" << std::hex << reinterpret_cast<uintptr_t>(jettyTableDevPtr_) << "):";
+    info << "\n  channel_ptrs (table 0x" << std::hex << reinterpret_cast<uintptr_t>(channelTableDevPtr_) << "):";
     for (size_t j = 0; j < channelHandles_.size(); ++j) {
         info << " [" << std::dec << j << "] 0x" << std::hex << channelHandles_[j];
     }
@@ -881,12 +846,16 @@ WindowContext::~WindowContext() = default;
 int32_t WindowContext::Rank() const { return impl_->rank_; }
 int32_t WindowContext::NRank() const { return impl_->nrank_; }
 int64_t WindowContext::DataPtr() const { return reinterpret_cast<int64_t>(impl_->windowDevPtr_); }
-bool WindowContext::IsShared() const { return impl_->isShared_; }
 bool WindowContext::Connected() const { return impl_->state_ == Impl::State::Connected; }
 
 void WindowContext::RegisterMemory(int64_t tensorPtr, int64_t size, const std::string& name, int32_t protocol)
 {
     impl_->RegisterMemory(tensorPtr, size, name, protocol);
+}
+
+void WindowContext::SetLinkGroups(std::vector<std::vector<Link>> linkGroups)
+{
+    impl_->SetLinkGroups(std::move(linkGroups));
 }
 
 void WindowContext::Connect() { impl_->Connect(); }

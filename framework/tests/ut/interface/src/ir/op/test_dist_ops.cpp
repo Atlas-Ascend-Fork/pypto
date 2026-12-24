@@ -66,6 +66,8 @@ TEST_F(DistChannelOpsTest, ChannelAt_RejectsInvalidArguments)
     EXPECT_THROW((void)reg.Create("dist.channel_at", {index, index}, Sp()), npu::tile_fwk::Error);
     EXPECT_THROW((void)reg.Create("dist.channel_at", {window, MakeScalarVar("index", DataType::FP32)}, Sp()),
                  npu::tile_fwk::Error);
+    EXPECT_THROW((void)reg.Create("dist.channel_at", {window, index}, {{"by_peer", false}}, Sp()),
+                 npu::tile_fwk::Error);
 }
 
 TEST_F(DistChannelOpsTest, InitChannel_ReturnsNoneAndValidatesOperands)

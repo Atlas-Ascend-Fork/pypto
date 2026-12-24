@@ -467,7 +467,7 @@ def channel_parser(runtime, monkeypatch):
         "ir/op/dist_ops.py", ("_build_channel", "_window_param"),
         keep_decorators=True, op_impl=runtime.registry.op_impl,
         __package__="pypto_pro.ir.op",
-        _ChannelCreate=lambda window, peer, ub_addr: (window, peer, ub_addr),
+        _ChannelCreate=lambda window, index, ub_addr: (window, index, ub_addr),
         _normalize_expr=lambda value, span: _ConstInt(value, span=span),
     )
 
@@ -482,31 +482,32 @@ def channel_parser(runtime, monkeypatch):
     return make_parser
 
 
-@pytest.mark.parametrize("arguments,expected_peer", [
-    ("win, 64", -1),
-    ("win, 64, peer=0", 0),
-    ("win, 64, peer=1", 1),
-    ("win, 64, peer=rank", "rank"),
+@pytest.mark.parametrize("arguments,expected_index", [
+    ("win, 64, index=0", 0),
+    ("win, 64, index=1", 1),
+    ("win, 64, index=rank", "rank"),
 ])
-def test_channel_builder_uses_parsed_operands(channel_parser, arguments, expected_peer):
+def test_channel_builder_uses_parsed_operands(channel_parser, arguments, expected_index):
     parser = channel_parser(arguments)
-    window, peer, addr = parser.parse_op_call(parser.call)
+    window, index, addr = parser.parse_op_call(parser.call)
     assert window is parser.values["win"]
     assert addr == 64
     assert parser.max_vec_tile_end == 320
-    if expected_peer == "rank":
-        assert peer is parser.values["rank"]
+    if expected_index == "rank":
+        assert index is parser.values["rank"]
     else:
-        assert peer.value == expected_peer
+        assert index.value == expected_index
 
 
 @pytest.mark.parametrize("arguments,error,diagnostic", [
-    ("win, rank", "InvalidType", "buffer must be a compile-time integer"),
-    ("win, -64", "InvalidVal", "buffer must be at least 0"),
-    ("win, 65", "InvalidVal", "64-byte aligned"),
-    ("win, 64, peer=-1", "InvalidVal", "peer must be at least 0, got -1"),
-    ("win, 64, peer=None", "InvalidType", "peer must be an integer"),
-    ("win, 64, peer=win", "InvalidType", r"peer expects int \| None"),
+    ("win, rank, index=0", "InvalidType", "buffer must be a compile-time integer"),
+    ("win, -64, index=0", "InvalidVal", "buffer must be at least 0"),
+    ("win, 65, index=0", "InvalidVal", "64-byte aligned"),
+    ("win, 64", "InvalidArgument", "missing (?:a|1) required(?: keyword-only)? argument: 'index'"),
+    ("win, 64, peer=0", "InvalidArgument", "unexpected keyword argument 'peer'"),
+    ("win, 64, index=-1", "InvalidVal", "index must be at least 0, got -1"),
+    ("win, 64, index=None", "InvalidType", "index expects int"),
+    ("win, 64, index=win", "InvalidType", "index expects int"),
     ("win, 64, 1", "InvalidArgument", "too many positional arguments"),
 ])
 def test_channel_builder_rejects_invalid_operands(runtime, channel_parser, arguments, error, diagnostic):
