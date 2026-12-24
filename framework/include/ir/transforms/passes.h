@@ -20,6 +20,7 @@
 #include "ir/program.h"
 #include "ir/transforms/ir_property.h"
 #include "ir/transforms/pass_context.h"
+#include "tilefwk/platform.h"
 
 namespace pypto {
 namespace ir {
@@ -282,7 +283,8 @@ Pass LitenpuDynamicToStatic();
 Pass Sanitizer();
 
 /// Insert scalar mutex operations from explicit tile bindings after structural optimization.
-Pass InsertSync();
+/// Select mutex pipes for the JIT target, which can differ from the host platform.
+Pass InsertSync(npu::tile_fwk::NPUArch arch = npu::tile_fwk::NPUArch::DAV_UNKNOWN);
 
 /** Allocate AUTO mutex placeholders from declarations in one target Program. */
 Pass AllocateMutexIds();

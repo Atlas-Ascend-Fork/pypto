@@ -153,6 +153,14 @@ _DEFAULT_LAYOUTS_3510: dict[MemorySpace, Layout] = {
     MemorySpace.ScaleRight: Layout.NN,
 }
 
+# DAV_5101 derives the layout from the memory role. Vec keeps its implicit ND layout.
+_DEFAULT_LAYOUTS_L5101: dict[MemorySpace, Layout] = {
+    MemorySpace.Mat: Layout.NZ,
+    MemorySpace.Right: Layout.ZN,
+    MemorySpace.Bias: Layout.ND,
+    MemorySpace.Scaling: Layout.ND,
+}
+
 _DEFAULT_FRACTAL = 512  # fractalABSize
 _ACC_FRACTAL = 1024  # fractalCSize
 _MX_SCALE_FRACTAL = 32  # fractalMxSize
@@ -343,6 +351,25 @@ def _apply_default_layout(tt: "TileType") -> None:
     from pypto_pro.runtime.jit import get_current_arch
 
     arch = get_current_arch()
+
+    # 5101：layout 由编译器按角色推导，用户显式声明即报错；Acc / Left 空间禁用。
+    if arch == NpuArch.DAV_5101:
+        if tt.layout is not None:
+            raise InvalidVal(
+                f"{arch}: tile layout is derived by the compiler from operand role, "
+                f"explicit layout={tt.layout.name} is not allowed"
+            )
+        if tt.target_memory in (
+            MemorySpace.Acc, MemorySpace.Left, MemorySpace.ScaleLeft, MemorySpace.ScaleRight,
+        ):
+            raise InvalidVal(f"{tt.target_memory.name} memory space is not supported on {arch}")
+        default_layout = _DEFAULT_LAYOUTS_L5101.get(tt.target_memory)
+        if tt.target_memory == MemorySpace.Mat and tt.dtype == DataType.INT64:
+            # Packed per-channel scales must fit in a single linear row for TMovToFb.
+            default_layout = Layout.ND
+        if default_layout is not None:
+            tt.layout = default_layout
+        return
     if arch not in (NpuArch.DAV_3510, NpuArch.DAV_9201):
         raise NotSupported(f"PyPTO Pro only supports arch '3510' or '9201', got '{arch}'")
     layout_dict = _DEFAULT_LAYOUTS_3510

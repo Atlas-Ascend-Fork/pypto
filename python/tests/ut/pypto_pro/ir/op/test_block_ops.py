@@ -4633,3 +4633,253 @@ def test_layout_dtype_wiring_has_arch_keyed_tables(op, main_table, quant_table):
     else:
         assert entry[memory_ops.NpuArch.DAV_9201][1] is getattr(memory_ops, quant_table)
         assert entry[memory_ops.NpuArch.DAV_3510][1] is not None
+
+
+@pytest.mark.parametrize(
+    "memory", [pl.MemorySpace.Acc, pl.MemorySpace.Left, pl.MemorySpace.ScaleLeft, pl.MemorySpace.ScaleRight]
+)
+def test_l5101_rejects_unsupported_tile_spaces(monkeypatch, memory):
+    monkeypatch.setenv("PYPTOPRO_JIT_ARCH", "5101")
+
+    with pytest.raises(InvalidVal, match="not supported on 5101"):
+
+        @pl.jit(auto_mutex=False)
+        def main(_jit_entry: pl.DT_INT64):
+            tt = pl.TileType(shape=[64, 64], dtype=pl.DT_FP16, target_memory=memory)
+            pl.make_tile(tt, addr=0x0000)
+
+        parse_target_program(main, ir.SectionKind.Vector)
+
+
+def test_l5101_rejects_explicit_layout(monkeypatch):
+    monkeypatch.setenv("PYPTOPRO_JIT_ARCH", "5101")
+
+    with pytest.raises(InvalidVal, match="explicit layout"):
+
+        @pl.jit(auto_mutex=False)
+        def main(_jit_entry: pl.DT_INT64):
+            tt = pl.TileType(shape=[64, 64], dtype=pl.DT_FP16, target_memory=pl.MemorySpace.Mat, layout=pl.NZ)
+            pl.make_tile(tt, addr=0x0000)
+
+        parse_target_program(main, ir.SectionKind.Vector)
+
+
+@pytest.mark.parametrize("operation", [pl.load, pl.load_tile])
+def test_l5101_int32_mat_load_distinguishes_bias_and_accumulator(monkeypatch, operation):
+    monkeypatch.setenv("PYPTOPRO_JIT_ARCH", "5101")
+
+    def parse(fractal):
+        @pl.jit(auto_mutex=False)
+        def kernel(x: pl.Tensor[[64, 64], pl.DT_INT32]):
+            tt = pl.TileType(shape=[64, 64], dtype=pl.DT_INT32, target_memory=pl.MemorySpace.Mat, fractal=fractal)
+            tile = pl.make_tile(tt, addr=0)
+            operation(tile, x, [0, 0])
+
+        return parse_target_program(kernel, ir.SectionKind.Cube).program
+
+    assert _find_call(parse(512)["kernel"], "block.load").args[0].type.dtype == pl.DT_INT32
+    with pytest.raises(NotSupported, match="cannot load into an INT32 Mat accumulator"):
+        parse(1024)
+
+
+@pytest.mark.parametrize("operation", [pl.store, pl.store_tile])
+def test_l5101_rejects_s32_store_to_gm(monkeypatch, operation):
+    monkeypatch.setenv("PYPTOPRO_JIT_ARCH", "5101")
+
+    with pytest.raises(InvalidType, match="s32 may only be consumed by matmul_acc"):
+
+        @pl.jit(auto_mutex=False)
+        def main(out: pl.Tensor[[64, 64], pl.DT_INT32]):
+            tile_type = pl.TileType(shape=[64, 64], dtype=pl.DT_INT32, target_memory=pl.MemorySpace.Mat)
+            tile = pl.make_tile(tile_type, addr=0x0000)
+            operation(out, tile, [0, 0])
+
+        parse_target_program(main, ir.SectionKind.Vector)
+
+
+@pytest.mark.parametrize(
+    "arch,memory,reason",
+    [("5101", pl.MemorySpace.Right, "expected Vec or Mat"), ("3510", pl.MemorySpace.Mat, "src tile must be in Vec")],
+)
+def test_store_rejects_unsupported_source_space(monkeypatch, store_op, arch, memory, reason):
+    monkeypatch.setenv("PYPTOPRO_JIT_ARCH", arch)
+    tile = tile_ops.make_mutex_tile_expr([64, 64], pl.DT_FP16, memory, addr=0)
+    tensor = ir.Var("dst", ir.TensorType([64, 64], pl.DT_FP16), ir.Span.unknown())
+    with pytest.raises(InvalidOperation, match=reason):
+        store_op(tensor, tile, [0, 0])
+
+
+def test_l5101_store_from_mat_is_allowed(monkeypatch):
+    monkeypatch.setenv("PYPTOPRO_JIT_ARCH", "5101")
+
+    @pl.jit(auto_mutex=False)
+    def main(out: pl.Tensor[[64, 64], pl.DT_FP16]):
+        tile_type = pl.TileType(shape=[64, 64], dtype=pl.DT_FP16, target_memory=pl.MemorySpace.Mat)
+        tile = pl.make_tile(tile_type, addr=0x0000)
+        pl.store(out, tile, [0, 0])
+
+    program = parse_target_program(main, ir.SectionKind.Cube).program
+    assert _find_call(program.get_function(main.__name__), "block.store").args[1].type.dtype == pl.DT_FP16
+
+
+def test_l5101_move_mat_to_right_rejects_int32(monkeypatch):
+    monkeypatch.setenv("PYPTOPRO_JIT_ARCH", "5101")
+
+    with pytest.raises(InvalidType, match="move: unsupported layout/dtype combination"):
+
+        @pl.jit(auto_mutex=False)
+        def main(_jit_entry: pl.DT_INT64):
+            src_type = pl.TileType(shape=[64, 64], dtype=pl.DT_INT32, target_memory=pl.MemorySpace.Mat)
+            dst_type = pl.TileType(shape=[64, 64], dtype=pl.DT_INT32, target_memory=pl.MemorySpace.Right)
+            src = pl.make_tile(src_type, addr=0x0000)
+            dst = pl.make_tile(dst_type, addr=0x0000)
+            pl.move(dst, src)
+
+        parse_target_program(main, ir.SectionKind.Cube)
+
+
+@pytest.mark.parametrize("dtype", [pl.DT_FP32, pl.DT_INT32])
+def test_l5101_store_vec_to_gm(monkeypatch, dtype):
+    monkeypatch.setenv("PYPTOPRO_JIT_ARCH", "5101")
+
+    @pl.jit(auto_mutex=False)
+    def main(out: pl.Tensor[[64, 64], dtype]):
+        tile_type = pl.TileType(shape=[64, 64], dtype=dtype, target_memory=pl.MemorySpace.Vec)
+        tile = pl.make_tile(tile_type, addr=0x0000)
+        pl.store(out, tile, [0, 0])
+
+    program = parse_target_program(main, ir.SectionKind.Vector).program
+    assert _find_call(program.get_function(main.__name__), "block.store").args[1].type.dtype == dtype
+
+
+def test_l5101_store_quantized_is_rejected(monkeypatch):
+    # 9050 的 TSTORE 量化重载全部 static_assert 失败（L1→GM 无 fixpipe），量化表为空即拒绝。
+    monkeypatch.setenv("PYPTOPRO_JIT_ARCH", "5101")
+
+    with pytest.raises(InvalidType, match="store: unsupported quantized layout/dtype combination"):
+
+        @pl.jit(auto_mutex=False)
+        def main(out: pl.Tensor[[64, 64], pl.DT_FP16]):
+            tile_type = pl.TileType(shape=[64, 64], dtype=pl.DT_FP16, target_memory=pl.MemorySpace.Vec)
+            tile = pl.make_tile(tile_type, addr=0x0000)
+            pl.store(out, tile, [0, 0], scale=1.0)
+
+        parse_target_program(main, ir.SectionKind.Vector)
+
+
+@pytest.mark.parametrize("operation", [pl.load, pl.load_tile])
+def test_l5101_rejects_transposed_load_into_mat(monkeypatch, operation):
+    monkeypatch.setenv("PYPTOPRO_JIT_ARCH", "5101")
+
+    with pytest.raises(InvalidArgument, match="transposed load into Mat"):
+
+        @pl.jit(auto_mutex=False)
+        def main(x: pl.Tensor[[64, 64], pl.DT_FP16]):
+            tile = pl.make_tile(
+                pl.TileType(shape=[64, 64], dtype=pl.DT_FP16, target_memory=pl.MemorySpace.Mat), addr=0x0000
+            )
+            operation(tile, x, [0, 0], order=[1, 0])
+
+        parse_target_program(main, ir.SectionKind.Cube)
+
+
+def _l5101_window_program(operation, offset):
+    @pl.jit(auto_mutex=False)
+    def extract(_jit_entry: pl.DT_INT64):
+        src_type = pl.TileType(shape=[32, 64], dtype=pl.DT_FP16, target_memory=pl.MemorySpace.Mat)
+        dst_type = pl.TileType(shape=[16, 16], dtype=pl.DT_FP16, target_memory=pl.MemorySpace.Vec)
+        src = pl.make_tile(src_type, addr=0)
+        dst = pl.make_tile(dst_type, addr=0)
+        pl.move(dst, src, offset)
+
+    @pl.jit(auto_mutex=False)
+    def insert(_jit_entry: pl.DT_INT64):
+        src_type = pl.TileType(shape=[16, 16], dtype=pl.DT_FP16, target_memory=pl.MemorySpace.Vec)
+        dst_type = pl.TileType(shape=[32, 64], dtype=pl.DT_FP16, target_memory=pl.MemorySpace.Vec)
+        src = pl.make_tile(src_type, addr=0)
+        dst = pl.make_tile(dst_type, addr=0x2000)
+        pl.insert(dst, src, offset)
+
+    kernel = extract if operation == "move" else insert
+    return parse_target_program(kernel, ir.SectionKind.Cube, include_all_sections=True).program
+
+
+@pytest.mark.parametrize("operation", ["move", "insert"])
+@pytest.mark.parametrize("offset,axis,limit", [
+    ([-1, 0], 0, "at least 0"),
+    ([0, -1], 1, "at least 0"),
+    ([32, 0], 0, "at most 31"),
+    ([0, 64], 1, "at most 63"),
+])
+def test_l5101_window_start_outside_tile(monkeypatch, operation, offset, axis, limit):
+    monkeypatch.setenv("PYPTOPRO_JIT_ARCH", "5101")
+    with pytest.raises(InvalidVal, match=rf"{operation}: offset\[{axis}\] must be {limit}"):
+        _l5101_window_program(operation, offset)
+
+
+@pytest.mark.parametrize("operation", ["move", "insert"])
+@pytest.mark.parametrize("offset,valid,overflow_axis", [
+    ([0, 0], (16, 16), None),
+    ([16, 48], (16, 16), None),
+    ([17, 48], (16, 16), 0),
+    ([16, 49], (16, 16), 1),
+    ([17, 48], (15, 16), None),
+    ([31, 63], (1, 1), None),
+])
+def test_l5101_transfer_window_bounds(monkeypatch, operation, offset, valid, overflow_axis):
+    """Starting coordinates are static. Replay uses the effective extent at the transfer."""
+    from pypto_pro.runtime.sanitizer_replay import ReplayContext, TileAccessRecord, check_tile_bounds
+
+    monkeypatch.setenv("PYPTOPRO_JIT_ARCH", "5101")
+    program = _l5101_window_program(operation, offset)
+    function = ir.Pass.sanitizer()(program).get_function("extract" if operation == "move" else "insert")
+    transfer = _find_call(function, f"block.{operation}")
+    # TEXTRACT reads a source window sized by dst. TINSERT writes a destination window sized by src.
+    window = transfer.args[0 if operation == "move" else 1]
+    names = [name for name, _ in ir.sanitizer_record_layouts()[2][1]]
+    records = []
+    for stmt in function.body.stmts:
+        if not isinstance(stmt, ir.AssignStmt) or stmt.targets or not isinstance(stmt.value, ir.Call):
+            continue
+        log = stmt.value
+        if log.name != "block.sanitizer_log" or log.args[0].value & 0xFFFF != 2:
+            continue
+        fields = dict(zip(names[:-1], log.args[1:-3]))
+        for axis, field in enumerate(("acc_row", "acc_col")):
+            getter = fields[field]
+            assert getter.name == "block.tile_valid_shape" and getter.kwargs["axis"] == axis
+            assert ir.structural_equal(getter.args[0], window)
+        dims = [fields[k].value for k in ("dim_row", "dim_col", "off_row", "off_col")]
+        records.append(TileAccessRecord(*dims, *valid))
+
+    big = (32, 64, *offset)
+    small = (16, 16, 0, 0)
+    expected = [big, small] if operation == "move" else [small, big]
+    assert [(r.dim_row, r.dim_col, r.off_row, r.off_col) for r in records] == expected
+    findings = check_tile_bounds(records, ReplayContext("window.py"))
+    if overflow_axis is None:
+        assert findings == []
+    else:
+        assert [f.kind for f in findings] == ["TILE_OUT_OF_BOUNDS"]
+        assert f"dim{overflow_axis}:" in findings[0].message
+        assert "over by 1" in findings[0].message
+
+
+@pytest.mark.parametrize("column", [15, 17])
+@pytest.mark.parametrize("extract", [False, True])
+def test_l5101_vec_to_mat_rejects_unaligned_column(monkeypatch, column, extract):
+    monkeypatch.setenv("PYPTOPRO_JIT_ARCH", "5101")
+    src_shape, dst_shape = ([32, 64], [16, 16]) if extract else ([16, 16], [32, 64])
+
+    @pl.jit(auto_mutex=False)
+    def kernel(_jit_entry: pl.DT_INT64):
+        src_type = pl.TileType(shape=src_shape, dtype=pl.DT_FP16, target_memory=pl.MemorySpace.Vec)
+        dst_type = pl.TileType(shape=dst_shape, dtype=pl.DT_FP16, target_memory=pl.MemorySpace.Mat)
+        src = pl.make_tile(src_type, addr=0)
+        dst = pl.make_tile(dst_type, addr=0)
+        pl.move(dst, src, [7, column])
+
+    # A larger destination dispatches pl.move to insert before validation.
+    op = "move" if extract else "insert"
+    with pytest.raises(InvalidVal, match=rf"{op}: offset\[1\] must be a multiple of 16"):
+        parse_target_program(kernel, ir.SectionKind.Cube, include_all_sections=True)

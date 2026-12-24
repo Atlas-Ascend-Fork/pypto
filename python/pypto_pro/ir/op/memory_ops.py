@@ -353,6 +353,45 @@ _CONV_STORE_OUT_DTYPES: tuple[DataType, ...] = (DataType.FP16, DataType.BF16, Da
 _CONV_STORE_SRC_DTYPES: tuple[DataType, ...] = (DataType.FP32,)
 
 
+def _validate_mat_load(op_name: str, dst_tile: Expr, is_transpose: bool) -> None:
+    """Validate L1 loads without treating an ordinary INT32 bias as an accumulator."""
+    from pypto_pro.runtime.jit import get_current_arch
+
+    if get_current_arch() != NpuArch.DAV_5101:
+        return
+    tile_type = getattr(dst_tile, "type", None)
+    if getattr(getattr(tile_type, "memref", None), "memory_space_", None) != MemorySpace.Mat:
+        return
+    if is_transpose:
+        raise InvalidArgument(f"{op_name}: transposed load into Mat (A) is not supported on DAV_5101")
+    if getattr(tile_type, "dtype", None) == DataType.INT32 and (
+        _hw_attr(getattr(tile_type, "hardware_info", None), "fractal") == _ACC_FRACTAL
+    ):
+        raise NotSupported(
+            f"{op_name}: cannot load into an INT32 Mat accumulator with fractal={_ACC_FRACTAL} "
+            "on DAV_5101; initialize the accumulator with the first matmul slice"
+        )
+
+
+def _validate_store_source(op_name: str, src_tile: Expr) -> MemorySpace | None:
+    """DAV_5101 stores Mat results directly, except for the INT32 partial sum."""
+    from pypto_pro.runtime.jit import get_current_arch
+
+    memory = getattr(getattr(src_tile.type, "memref", None), "memory_space_", None)
+    if memory is None or memory in (MemorySpace.Vec, MemorySpace.Acc):
+        return memory
+    if get_current_arch() == NpuArch.DAV_5101:
+        if memory != MemorySpace.Mat:
+            raise InvalidOperation(f"{op_name}: expected Vec or Mat on DAV_5101, got {memory.name}")
+        if src_tile.type.dtype == DataType.INT32:
+            raise InvalidType(
+                f"{op_name}: cannot store INT32 Mat to GM on DAV_5101; "
+                "s32 may only be consumed by matmul_acc(phase=Final)"
+            )
+        return memory
+    raise InvalidOperation(f"{op_name}: src tile must be in Vec (UB) or Acc (L0C) memory, got {memory.name}")
+
+
 def _ir_load_conv(
     dst_tile: Expr,
     src_tensor: Expr,
@@ -467,6 +506,7 @@ def _ir_load(
     tensor_ndim = len(src_tensor.type.shape)
     tile_ndim = len(dst_tile.type.shape)
     tile_dims, is_transpose = _resolve_order(order, tensor_ndim, tile_ndim, op_name)
+    _validate_mat_load(op_name, dst_tile, is_transpose)
 
     _, tile_dims, _ = _validate_load_operands(dst_tile, src_tensor, tile_dims, op_name)
     reject_transposed_order(op_name, _operand_layout(src_tensor.type), is_transpose, tile_dims)
@@ -511,6 +551,7 @@ def _ir_load_tile(
     tensor_ndim = len(src_tensor.type.shape)
     tile_ndim = len(dst_tile.type.shape)
     tile_dims, is_transpose = _resolve_order(order, tensor_ndim, tile_ndim, op_name)
+    _validate_mat_load(op_name, dst_tile, is_transpose)
     if tile_dims is not None and len(tile_dims) > tile_ndim:
         raise InvalidArgument(
             f"{op_name}: a merged-row order (more axes than the Tile has dims) is only supported "
@@ -834,9 +875,7 @@ def _ir_store(
 
     if not isinstance(src_tile.type, _ir_core.TileType):
         raise InvalidType(f"{op_name}: src must be a Tile, got {type(src_tile.type).__name__}")
-    _src_mem = getattr(getattr(src_tile.type, "memref", None), "memory_space", None)
-    if _src_mem is not None and _src_mem not in (_ir_core.MemorySpace.Vec, _ir_core.MemorySpace.Acc):
-        raise InvalidOperation(f"{op_name}: src tile must be in Vec (UB) or Acc (L0C) memory, got {_src_mem.name}")
+    _src_mem = _validate_store_source(op_name, src_tile)
 
     if phase is not None:
         require_enum(phase, STPhase, subject=f"{op_name}: phase")
@@ -929,9 +968,7 @@ def _ir_store_tile(
 
     if not isinstance(src_tile.type, _ir_core.TileType):
         raise InvalidType(f"{op_name}: src must be a Tile, got {type(src_tile.type).__name__}")
-    _src_mem = getattr(getattr(src_tile.type, "memref", None), "memory_space", None)
-    if _src_mem is not None and _src_mem not in (_ir_core.MemorySpace.Vec, _ir_core.MemorySpace.Acc):
-        raise InvalidOperation(f"{op_name}: src tile must be in Vec (UB) or Acc (L0C) memory, got {_src_mem.name}")
+    _src_mem = _validate_store_source(op_name, src_tile)
 
     if phase is not None:
         require_enum(phase, STPhase, subject=f"{op_name}: phase")
@@ -1434,6 +1471,11 @@ def _ir_move(
 
     _dst_mem = getattr(getattr(dst_tile.type, "memref", None), "memory_space_", None)
     _src_mem = getattr(getattr(src_tile.type, "memref", None), "memory_space_", None)
+    from pypto_pro.runtime.jit import get_current_arch
+
+    # 5101 没有 L0C：matmul + vector 融合时结果要从 L1 直接搬到 UB 交给向量，这条通路是 FIXP
+    # （pto `TMovImplFromMat` 的 `TileType::Vec` 分支即 `TMovCbufToUb`，NZ→ND、同型）。
+    arch = get_current_arch()
     _supported_move_paths = {
         (MemorySpace.Mat, MemorySpace.Left),
         (MemorySpace.Mat, MemorySpace.Right),
@@ -1446,22 +1488,23 @@ def _ir_move(
         (MemorySpace.Mat, MemorySpace.ScaleLeft),
         (MemorySpace.Mat, MemorySpace.ScaleRight),
     }
+    if arch == NpuArch.DAV_5101:
+        _supported_move_paths.add((MemorySpace.Mat, MemorySpace.Vec))
     if (_src_mem, _dst_mem) not in _supported_move_paths:
         raise NotSupported(
             f"move: unsupported data path src({_src_mem.name})->dst({_dst_mem.name}), "
             f"supported paths: Mat->Left, Mat->Right, Mat->Scaling, Mat->Bias, Mat->ScaleLeft, "
             f"Mat->ScaleRight, Acc->Mat, Acc->Vec, Vec->Vec, Vec->Mat"
+            + (", Mat->Vec" if arch == NpuArch.DAV_5101 else "")
         )
     if acc_to_vec_mode is not None and (_src_mem, _dst_mem) not in {
         (MemorySpace.Acc, MemorySpace.Vec),
     }:
         raise NotSupported("move: acc_to_vec_mode is only supported for Acc-to-Vec moves")
 
-    from pypto_pro.runtime.jit import get_current_arch
-
     dual_mode = acc_to_vec_mode in (AccToVecMode.DualModeSplitM, AccToVecMode.DualModeSplitN)
     if dual_mode:
-        if get_current_arch() == NpuArch.DAV_9201:
+        if arch == NpuArch.DAV_9201:
             raise NotSupported(
                 "move: acc_to_vec_mode DualModeSplitM/DualModeSplitN is not yet supported on "
                 "arch '9201' because pto-isa does not currently support dual-destination Acc-to-Vec moves "
@@ -3613,6 +3656,127 @@ _INSERT_QUANT_COMBOS = (
     ("Acc", "Mat", Layout.NZ, Layout.NZ, DataType.INT32, DataType.BF16),
 )
 
+
+# ---------------------------------------------------------------------------
+# 9050（kirin9050 / dav-l510）layout × dtype 合法组合表
+#
+# 依据 pto-isa `include/pto/npu/kirin9050/{TLoad,TStore,TMov,TExtract,TInsert}.hpp` 与
+# `include/pto/common/arch/register/{tload_common,tstore_common}.hpp` 的 static_assert 推导；
+# 这些组合描述编译期约束。
+#
+# 9050 的空间与布局由角色唯一决定：`Mat`=NZ、`Right`=ZN、`Bias`/`Scaling`=ND、
+# `Vec`=ND（未声明 layout 时 `HardwareInfo` 默认 row_major + none_box，即 ND）；`Acc`/`Left`
+# 不可创建，因此表里没有它们的端点。GM 侧默认 ND，显式声明 NZ 生效，B 转置时有效排布为 DN。
+#
+# 拷贝通路一律**同型**：pto 的 `CommonCheck`/`StaticCheck`/`CheckStaticVecCommon` 都要求
+# src/dst dtype 相同（低位宽等价 reinterpret 只是 `sizeof` 相等的副作用，不写入表）。
+# ---------------------------------------------------------------------------
+_L5101_COPY_B8 = (DataType.INT8, DataType.UINT8, DataType.FP8E4M3FN, DataType.FP8E5M2)
+_L5101_COPY_B16 = (DataType.INT16, DataType.UINT16, DataType.FP16, DataType.BF16)
+_L5101_COPY_B32 = (DataType.INT32, DataType.UINT32, DataType.FP32)
+_L5101_COPY_B64 = (DataType.INT64, DataType.UINT64)
+_L5101_COPY_ALL = _L5101_COPY_B8 + _L5101_COPY_B16 + _L5101_COPY_B32 + _L5101_COPY_B64
+
+# load：`TLOAD_TILE_IMPL` 只派发 Mat / Vec 两种目标（Right 目标不生成搬运）。
+_L5101_LOAD_COMBOS = (
+    # GM ND→Mat NZ（ND2NZ）与 DN→Mat NZ（DN2NZ）：pto 的这两条通路不接受 b64。
+    *[
+        ("GM", "Mat", gm, Layout.NZ, dt, dt)
+        for gm in (Layout.ND, Layout.DN)
+        for dt in _L5101_COPY_B8 + _L5101_COPY_B16 + _L5101_COPY_B32
+    ],
+    # GM NZ→Mat NZ（NZ2NZ）：8/16/32 位（预排好 NZ 的权重直接搬）。
+    # b64 不在其中：NZ 下的 b64 tile 在 5101 上没有消费者——`Mat→Scaling` 要求源只有一行
+    # （NZ 最少 16 行），store 不收 b64，`Mat→Vec`/`Mat→Right` 也不收。
+    *[
+        ("GM", "Mat", Layout.NZ, Layout.NZ, dt, dt)
+        for dt in _L5101_COPY_B8 + _L5101_COPY_B16 + _L5101_COPY_B32
+    ],
+    # GM ND→Mat ND（ND2ND）：quant_pre 的 int64 打包数据按线性单行进 L1（pto 的 ND2ND 不限制 b64）。
+    *[("GM", "Mat", Layout.ND, Layout.ND, dt, dt) for dt in _L5101_COPY_B64],
+    # GM ND→Vec ND（ND2ND）：`StaticCheck` 允许 8/16/32/64 位。
+    *[("GM", "Vec", Layout.ND, Layout.ND, dt, dt) for dt in _L5101_COPY_ALL],
+)
+
+# store：Mat(L1 NZ)→GM 走 `TStoreMatNz2Nd`/`TStoreMatNz2Nz`（仅 8/16/32 位）；UB 侧走
+# `CheckStaticVecCommon` 的 ND→ND。
+_L5101_STORE_COMBOS = (
+    *[
+        ("Mat", "GM", Layout.NZ, gm, dt, dt)
+        for gm in (Layout.ND, Layout.NZ)
+        for dt in _L5101_COPY_B8 + _L5101_COPY_B16 + _L5101_COPY_B32
+    ],
+    *[("Vec", "GM", Layout.ND, Layout.ND, dt, dt) for dt in _L5101_COPY_ALL],
+)
+
+# 9050 的 TSTORE 量化重载全部 `static_assert` 失败（L1→GM 无 fixpipe），量化 store/insert 一律拒绝；
+# `TINSERT` 同理没有量化重载。空元组表示「没有任何合法组合」，即命中即报错。
+_L5101_QUANT_COMBOS: tuple = ()
+
+# move：`TMOV_IMPL` 的 src 只接受 Acc/Mat/Vec（Left、Scaling 作源直接 static_assert 失败）。
+_L5101_MOVE_COMBOS = (
+    # Mat→Right：`CommonCheck` 要求同型，且 Right 只接受 half / int8。
+    ("Mat", "Right", Layout.NZ, Layout.ZN, DataType.FP16, DataType.FP16),
+    ("Mat", "Right", Layout.NZ, Layout.ZN, DataType.INT8, DataType.INT8),
+    # Mat→Scaling：quant_pre 的 per-channel scale 打包（fp19 的 int64 数据），经 `TMovToFb`。
+    ("Mat", "Scaling", Layout.ND, Layout.ND, DataType.INT64, DataType.INT64),
+    # Mat→Vec：L1 结果交给向量（matmul + vector 融合），走 `TMovCbufToUb` 的 NZ→ND。
+    # pto 这里只要求 src/dst 同型；b64 暂不登记（没有用到该宽度的融合通路）。
+    *[
+        ("Mat", "Vec", Layout.NZ, Layout.ND, dt, dt)
+        for dt in _L5101_COPY_B8 + _L5101_COPY_B16 + _L5101_COPY_B32
+    ],
+    # Mat→Bias：经 BT 广播下发，bias 与输出同型。
+    *[
+        ("Mat", "Bias", Layout.NZ, Layout.ND, dt, dt)
+        for dt in _L5101_COPY_B8 + _L5101_COPY_B16 + _L5101_COPY_B32
+    ],
+    # Vec→Vec（`TMovToVec`）与 Vec→Mat（`TExtractVecToMat`）。
+    *[("Vec", "Vec", Layout.ND, Layout.ND, dt, dt) for dt in _L5101_COPY_ALL],
+    *[("Vec", "Mat", Layout.ND, Layout.NZ, dt, dt) for dt in _L5101_COPY_ALL],
+)
+
+# extract（即带 offset 的 move）：`TEXTRACT_TILE_IMPL` 只支持 (u)int8/16、int32、half，且 src/dst 同型。
+_L5101_EXTRACT_DTYPES = (
+    DataType.INT8,
+    DataType.UINT8,
+    DataType.INT16,
+    DataType.UINT16,
+    DataType.INT32,
+    DataType.FP16,
+)
+_L5101_EXTRACT_COMBOS = (
+    *[("Mat", "Right", Layout.NZ, Layout.ZN, dt, dt) for dt in (DataType.FP16, DataType.INT8)],
+    *[("Vec", "Mat", Layout.ND, Layout.NZ, dt, dt) for dt in _L5101_EXTRACT_DTYPES],
+    *[("Mat", "Vec", Layout.NZ, Layout.ND, dt, dt) for dt in _L5101_EXTRACT_DTYPES],
+)
+
+# insert：`TINSERT_IMPL` 支持 Vec→Vec、Vec→Mat、Mat→Mat，类型白名单比拷贝通路窄（无 16/64 位整型）。
+_L5101_INSERT_DTYPES = (
+    DataType.INT8,
+    DataType.FP8E4M3FN,
+    DataType.FP8E5M2,
+    DataType.FP16,
+    DataType.BF16,
+    DataType.FP32,
+    DataType.INT32,
+)
+_L5101_INSERT_COMBOS = (
+    *[("Vec", "Mat", Layout.ND, Layout.NZ, dt, dt) for dt in _L5101_INSERT_DTYPES],
+    *[("Vec", "Vec", Layout.ND, Layout.ND, dt, dt) for dt in _L5101_INSERT_DTYPES],
+    *[("Mat", "Mat", Layout.NZ, Layout.NZ, dt, dt) for dt in _L5101_INSERT_DTYPES],
+)
+
+_L5101_LAYOUT_DTYPE_COMBOS = {
+    "load": (_L5101_LOAD_COMBOS, None),
+    "load_tile": (_L5101_LOAD_COMBOS, None),
+    "store": (_L5101_STORE_COMBOS, _L5101_QUANT_COMBOS),
+    "store_tile": (_L5101_STORE_COMBOS, _L5101_QUANT_COMBOS),
+    "move": (_L5101_MOVE_COMBOS, _L5101_QUANT_COMBOS),
+    "extract": (_L5101_EXTRACT_COMBOS, _L5101_QUANT_COMBOS),
+    "insert": (_L5101_INSERT_COMBOS, _L5101_QUANT_COMBOS),
+}
+
 _LAYOUT_DTYPE_COMBOS = {
     "load": {arch: (_LOAD_COMBOS, None) for arch in (NpuArch.DAV_3510, NpuArch.DAV_9201)},
     "load_tile": {arch: (_LOAD_COMBOS, None) for arch in (NpuArch.DAV_3510, NpuArch.DAV_9201)},
@@ -3628,6 +3792,9 @@ _LAYOUT_DTYPE_COMBOS = {
     },
     "insert": {arch: (_INSERT_COMBOS, _INSERT_QUANT_COMBOS) for arch in (NpuArch.DAV_3510, NpuArch.DAV_9201)},
 }
+
+for _op, _rules in _L5101_LAYOUT_DTYPE_COMBOS.items():
+    _LAYOUT_DTYPE_COMBOS[_op][NpuArch.DAV_5101] = _rules
 
 
 def _loc_name(type_: "_IRTileType | _ir_core.TensorType") -> str | None:

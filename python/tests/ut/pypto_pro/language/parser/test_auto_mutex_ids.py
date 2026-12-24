@@ -700,6 +700,72 @@ def test_merged_parse_keyed_on_cube_keeps_vector_group_auto_ids():
     assert "__pypto_auto_mutex_id_" not in synced
 
 
+def _group_slots(program, name, fields):
+    """Replay the cursor updates and captured slot indices of a straight-line kernel."""
+    slots = []
+    positions = {}
+    for stmt in _walk_statements(program[name].body):
+        if not isinstance(stmt, ir.AssignStmt):
+            continue
+        value = stmt.value
+        if isinstance(value, ir.Call) and value.name == "struct.create":
+            assert not positions  # A reinterpretation must share the original cursor.
+            assert value.kwargs["fields"] == fields
+            positions = dict(zip(fields, (arg.value for arg in value.args)))
+            cursor = stmt.targets[0].name
+        elif isinstance(value, ir.Call) and value.name == "struct.set":
+            target, update = value.args
+            assert target.name == update.left.value.name == cursor
+            assert isinstance(update, ir.Add)
+            positions[value.kwargs["field"]] = positions[fields[update.left.slice.value]] + update.right.value
+        elif isinstance(value, ir.FloorMod):
+            index = value.left
+            offset = 0
+            if isinstance(index, ir.Add):
+                index, offset = index.left, index.right.value
+            assert index.value.name == cursor
+            slots.append((positions[fields[index.slice.value]] + offset) % value.right.value)
+    return slots
+
+
+@pytest.mark.parametrize("unified", [False, True])
+def test_simd_tile_group_cursor_matches_calling_kernel(monkeypatch, unified):
+    monkeypatch.setenv("PYPTOPRO_JIT_ARCH", "5101" if unified else "3510")
+
+    def make_group():
+        tt = pl.TileType(shape=[1, 64], dtype=pl.DT_FP32, target_memory=pl.MemorySpace.Vec)
+        return pl.make_tile_group(type=tt, addrs=0, depth=2)
+
+    @pl.vector_function(mode="simd_tile")
+    def negate(src):
+        tt = pl.TileType(shape=[1, 64], dtype=pl.DT_FP32, target_memory=pl.MemorySpace.Vec)
+        group = pl.make_tile_group(type=tt, addrs=512, depth=2)
+        dst = group.next()
+        pl.neg(dst, src)
+
+    @pl.jit(auto_mutex=False)
+    def kernel(x: pl.Tensor[[1, 64], pl.DT_FP32]):
+        group = make_group()
+        with pl.section_vector():
+            src = group.next()
+            pl.load(src, x, [0, 0])
+            negate(src)
+
+    target = ir.SectionKind.Cube if unified else ir.SectionKind.Vector
+    program = parse_target_program(kernel, target, include_all_sections=unified).program
+    fields = ["cube", "vector"] if unified else ["cursor"]
+    for name in (kernel.__name__, negate.__name__):
+        assert _group_slots(program, name, fields) == [0]
+        updates = [
+            stmt.value.kwargs["field"]
+            for stmt in _walk_statements(program[name].body)
+            if isinstance(stmt, ir.AssignStmt)
+            and isinstance(stmt.value, ir.Call)
+            and stmt.value.name == "struct.set"
+        ]
+        assert updates == ["vector" if unified else "cursor"]
+
+
 def test_unified_sections_advance_independent_group_cursors():
     @pl.jit(auto_mutex=False)
     def kernel(x: pl.Tensor[[1, 64], pl.DT_FP16]):
@@ -712,13 +778,41 @@ def test_unified_sections_advance_independent_group_cursors():
             view = pl.reinterpret(group, shape=[1, 64])
             second = view.next()
             pl.store(x, second, [0, 0])
+            _ = group.current()
+        _ = group.next()
+        with pl.section_vector():
+            _ = group.current()
 
     parsed = parse_target_program(kernel, ir.SectionKind.Cube, include_all_sections=True)
     program, matched = parsed.program, parsed.matched
     assert matched
-    text = str(program)
-    advances = re.findall(r"struct.set\(%_tg_group_cursor_(cube|vector)_", text)
-    assert advances == ["cube", "vector"]
+    assert _group_slots(program, kernel.__name__, ["cube", "vector"]) == [0, 0, 0, 1, 1]
+
+
+@pytest.mark.parametrize("unified", [False, True])
+def test_tensor_group_shared_prefix_and_section_cursors(unified):
+    @pl.jit(auto_mutex=False)
+    def kernel(p: pl.Ptr[pl.DT_FP32]):
+        group = pl.make_tensor_group(p, [4], depth=3)
+        _ = group.next()
+        with pl.section_cube():
+            _ = group.next()
+        with pl.section_vector():
+            _ = group.current()
+            _ = group.previous()
+            _ = group.next()
+        _ = group.next()
+        with pl.section_vector():
+            _ = group.current()
+
+    target = ir.SectionKind.Cube if unified else ir.SectionKind.Vector
+    parsed = parse_target_program(kernel, target, include_all_sections=unified)
+    program, matched = parsed.program, parsed.matched
+    assert matched
+    if unified:
+        assert _group_slots(program, kernel.__name__, ["cube", "vector"]) == [0, 1, 0, 2, 1, 2, 2]
+    else:
+        assert _group_slots(program, kernel.__name__, ["cursor"]) == [0, 0, 2, 1, 2, 2]
 
 
 @pytest.mark.parametrize("ids", [[-1], [[32]]])

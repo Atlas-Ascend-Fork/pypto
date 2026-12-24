@@ -10,6 +10,7 @@ from pypto_pro.runtime.pipeline._cross_core_scanner import (
     get_op_pipe,
     get_store_pipe,
 )
+from pypto_pro.runtime.platform import NpuArch
 import pytest
 
 from pypto.pypto_impl import ir
@@ -19,7 +20,7 @@ M = ir.MemorySpace
 P = ir.PipeType
 
 
-def _insert_sync_pipes(name, memories):
+def _insert_sync_pipes(name, memories, arch=None):
     span = ir.Span.unknown()
     definitions = [
         make_mutex_tile_expr([16, 16], ir.DataType.FP32, memory, addr=i * 4096, mutex_ids=[i])
@@ -44,7 +45,8 @@ def _insert_sync_pipes(name, memories):
         span,
     )
     function = ir.Function("kernel", params, [], body, span)
-    program = ir.Pass.insert_sync()(ir.Program([function], "pipes", span))
+    insert_sync = ir.Pass.insert_sync() if arch is None else ir.Pass.insert_sync(int(arch))
+    program = insert_sync(ir.Program([function], "pipes", span))
     sync = [
         stmt.value
         for stmt in program.get_function("kernel").body.stmts
@@ -115,3 +117,13 @@ def test_broadcast_pipe_matches_destination_in_both_sync_paths(name, dst, expect
     assert _insert_sync_pipes(name, [dst]) == {expected}
     shown = f"pl.{name}(tile, 0)"
     assert _pipe_from_operand_memory(name, shown, None, lambda pos: dst if pos == 0 else None) == expected.name
+
+
+@pytest.mark.parametrize(
+    "arch,expected",
+    [(NpuArch.DAV_5101, P.FIX), (NpuArch.DAV_3510, P.V), (NpuArch.DAV_9201, P.V)],
+)
+def test_mat_to_vec_sync_uses_explicit_target(monkeypatch, arch, expected):
+    # Keep the process default distinct from the target passed to the native pass.
+    monkeypatch.setenv("PYPTOPRO_JIT_ARCH", "3510" if arch == NpuArch.DAV_5101 else "5101")
+    assert _insert_sync_pipes("move", [M.Vec, M.Mat], arch) == {expected}

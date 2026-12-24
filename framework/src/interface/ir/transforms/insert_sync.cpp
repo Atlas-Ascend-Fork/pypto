@@ -23,6 +23,7 @@
 #include "ir/transforms/passes.h"
 #include "ir/transforms/structural_comparison.h"
 #include "pypto_pro/error.h"
+#include "tilefwk/platform.h"
 
 namespace pypto::ir {
 namespace {
@@ -40,7 +41,7 @@ bool DescriptorOnly(const std::string& name)
            name == "block.set_validshape" || name == "block.tile_valid_shape" || name == "block.tile_mutex_id";
 }
 
-std::optional<PipeType> Pipe(const CallPtr& call)
+std::optional<PipeType> Pipe(const CallPtr& call, npu::tile_fwk::NPUArch arch)
 {
     const auto& name = call->name_;
     if ((name.rfind("block.", 0) != 0 && name.rfind("dist.", 0) != 0 && name != "simt.launch" && name != "simd.call") ||
@@ -58,6 +59,12 @@ std::optional<PipeType> Pipe(const CallPtr& call)
             if (dst == MemorySpace::Left || dst == MemorySpace::Right || dst == MemorySpace::Bias ||
                 dst == MemorySpace::ScaleLeft || dst == MemorySpace::ScaleRight)
                 return PipeType::MTE1;
+            // Kirin9050 (5101): vector cannot address L1, so a Mat->Vec move copies the tile up to
+            // UB first, and that copy is TMovCbufToUb on PIPE_FIX. The mutex must cover the pipe
+            // that moves the bytes, not the one that reads the result afterwards.
+            // Other architectures keep the original mapping untouched.
+            if (dst == MemorySpace::Vec && npu::tile_fwk::GetNpuArchSpecOr(arch, "mat_to_vec_fix", false))
+                return PipeType::FIX;
             return dst == MemorySpace::Vec ? PipeType::V : PipeType::FIX;
         }
         if (src == MemorySpace::Vec && dst == MemorySpace::Mat)
@@ -294,7 +301,7 @@ public:
     using IRMutator::VisitExpr_;
     using IRMutator::VisitStmt_;
 
-    explicit SyncInserter(const FunctionPtr& function) : analysis_(function)
+    explicit SyncInserter(const FunctionPtr& function, npu::tile_fwk::NPUArch arch) : analysis_(function), arch_(arch)
     {
         class Names : public IRVisitor {
         public:
@@ -309,6 +316,7 @@ public:
 private:
     CandidateAnalysis analysis_;
     std::unordered_set<std::string> names_;
+    npu::tile_fwk::NPUArch arch_;
     size_t counter_ = 0;
     struct Mutex {
         ExprPtr tile;
@@ -409,7 +417,7 @@ private:
         auto call = As<Call>(expr);
         if (!call)
             return stmt;
-        auto pipe = Pipe(call);
+        auto pipe = Pipe(call, arch_);
         if (!pipe)
             return stmt;
         std::vector<ExprPtr> tiles;
@@ -440,10 +448,10 @@ private:
 };
 } // namespace
 
-Pass pass::InsertSync()
+Pass pass::InsertSync(npu::tile_fwk::NPUArch arch)
 {
     return CreateProgramPass(
-        [](const ProgramPtr& program) -> ProgramPtr {
+        [arch](const ProgramPtr& program) -> ProgramPtr {
             auto functions = program->functions_;
             for (auto& entry : functions) {
                 auto& function = entry.second;
@@ -453,7 +461,7 @@ Pass pass::InsertSync()
                     function->funcType_ == FunctionType::SIMD_TILE_CALLEE ||
                     function->funcType_ == FunctionType::ORCHESTRATION)
                     continue;
-                SyncInserter inserter(function);
+                SyncInserter inserter(function, arch);
                 auto body = inserter.VisitStmt(function->body_);
                 if (body != function->body_)
                     function = std::make_shared<Function>(function->name_, function->params_, function->returnTypes_,

@@ -1041,7 +1041,10 @@ class CallParserMixin:
             void_return_context=void_return_context,
             allow_early_return=True,
             auto_pipeline=record_accesses,
+            include_all_sections=self.include_all_sections,
         )
+        # Share the kernel's cursor layout, but advance only the vector position in a VF.
+        parser._current_section_kind = ir.SectionKind.Vector
         parser.external_funcs = self.external_funcs
         parser.vf_func_cache = self.vf_func_cache
         parser.vf_call_stack = self.vf_call_stack

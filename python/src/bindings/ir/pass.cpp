@@ -150,7 +150,10 @@ void BindPasses(py::module_& m)
         .def_static("allocate_mutex_ids", &pass::AllocateMutexIds, "Allocate AUTO mutex IDs from tile declarations")
         .def_static("validate_target_ops", &pass::ValidateTargetOps, py::arg("target"),
                     "Validate operations in a projected Cube, Vector or Aicpu program")
-        .def_static("insert_sync", &pass::InsertSync, "Insert mutex synchronization from tile bindings")
+        .def_static(
+            "insert_sync", [](int arch) { return pass::InsertSync(static_cast<npu::tile_fwk::NPUArch>(arch)); },
+            py::arg("arch") = static_cast<int>(npu::tile_fwk::NPUArch::DAV_UNKNOWN),
+            "Insert mutex synchronization from tile bindings (arch selects architecture-specific pipes)")
         .def_static("sanitizer", &pass::Sanitizer,
                     "Create a sanitizer instrumentation pass (stateless; every check value travels in the records)");
 

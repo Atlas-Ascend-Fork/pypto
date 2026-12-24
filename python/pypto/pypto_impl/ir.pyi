@@ -2767,8 +2767,8 @@ class Pass:
         """Check the core placement of operations in a target program."""
 
     @staticmethod
-    def insert_sync() -> Pass:
-        """Insert mutex synchronization from allocated tile bindings."""
+    def insert_sync(arch: int = ...) -> Pass:
+        """Insert mutex synchronization using the target architecture for pipe selection."""
 
     def __call__(self, program: Program):
         """Execute the pass on the program.

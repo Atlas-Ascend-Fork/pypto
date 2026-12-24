@@ -318,9 +318,7 @@ class BufferParserMixin:
         elements = [self.builder.let(f"{prefix}_tensor_base", tensor_base, span=span), tensor_ptrs]
         fields = ["tensor_base", "tensor_ptrs"]
         if depth > 1:
-            initial = ir.ConstInt(depth - 1, DataType.INT64, span)
-            cursor = self._make_struct_create([initial], "_TensorGroupCursor", ["cursor"], span)
-            elements.append(self.builder.let(f"{prefix}_cursor", cursor, span=span))
+            elements.append(self._make_group_cursor(prefix, "_TensorGroupCursor", depth, span))
             fields.append("cursor")
         result = self.make_named_tuple(elements, fields, span, name=_TENSOR_GROUP_TYPE_NAME)
         self.tensor_group_meta[result] = depth
@@ -481,27 +479,28 @@ class BufferParserMixin:
         tiles_var = self.builder.let(f"_tg_{var_name}_tiles", tiles, span=span)
         elements, fields = [tiles_var], ["tiles"]
         if depth > 1:
-            for suffix in self._cursor_field_suffixes():
-                cursor_call = ir.create_op_call(
-                    "struct.create", [ir.ConstInt(depth - 1, DataType.INT64, span)],
-                    {"name": "_TileGroupCursor", "fields": ["cursor"]}, span,
-                )
-                self.register_struct_type(cursor_call, "_TileGroupCursor", ["cursor"])
-                name = f"_tg_{var_name}_cursor{suffix}"
-                elements.append(self.builder.let(name, cursor_call, span=span))
-                fields.append(f"cursor{suffix}")
+            elements.append(self._make_group_cursor(f"_tg_{var_name}", "_TileGroupCursor", depth, span))
+            fields.append("cursor")
         result = self.make_named_tuple(elements, fields, span, name=_TILE_GROUP_TYPE_NAME)
         self.tile_group_meta[result] = (depth, mutex_id_irs, tile_type.target_memory)
         return result
 
-    def _cursor_field_suffixes(self) -> tuple[str, ...]:
-        """Producer and consumer advance independently even when they share one program."""
-        return ("_cube", "_vector") if self.include_all_sections else ("",)
+    def _cursor_fields(self) -> tuple[str, ...]:
+        """Keep independent section positions in a single cursor on unified cores."""
+        return ("cube", "vector") if self.include_all_sections else ("cursor",)
 
-    def _cursor_suffix(self) -> str:
-        if not self.include_all_sections:
-            return ""
-        return "_vector" if self._current_section_kind == ir.SectionKind.Vector else "_cube"
+    def _make_group_cursor(self, prefix: str, struct_name: str, depth: int, span: ir.Span) -> ir.Expr:
+        fields = list(self._cursor_fields())
+        initial = [ir.ConstInt(depth - 1, DataType.INT64, span) for _ in fields]
+        cursor = self._make_struct_create(initial, struct_name, fields, span)
+        return self.builder.let(f"{prefix}_cursor", cursor, span=span)
+
+    def _active_cursor_fields(self) -> tuple[str, ...]:
+        # Code outside a section runs in both programs on split cores. Mirror that
+        # advance on unified cores, retaining Cube as the result for a shared read.
+        if not self.include_all_sections or self._current_section_kind is None:
+            return self._cursor_fields()
+        return ("vector",) if self._current_section_kind == ir.SectionKind.Vector else ("cube",)
 
     def _build_reinterpreted_group(self, group, kwargs: dict, span: ir.Span) -> ir.Expr:
         """Create independent descriptors while retaining the source cursor."""
@@ -518,21 +517,18 @@ class BufferParserMixin:
         tiles_var = self.builder.let(f"_tg_{self.current_target_name}_tiles", tiles, span=span)
         elements, fields = [tiles_var], ["tiles"]
         if depth > 1:
-            for suffix in self._cursor_field_suffixes():
-                field = f"cursor{suffix}"
-                elements.append(self.lower_attr_access(group, field, span))
-                fields.append(field)
+            elements.append(self.lower_attr_access(group, "cursor", span))
+            fields.append("cursor")
         result = self.make_named_tuple(elements, fields, span, name=_TILE_GROUP_TYPE_NAME)
         self.tile_group_meta[result] = (depth, mutex_ids, memory)
         self._bind_buffer_ref(result, group, None)
         return result
 
-    def _emit_cursor_advance(self, cursor_struct, new_val, span: ir.Span) -> None:
-        self.builder.emit(
-            ir.AssignStmt(
-                [], ir.create_op_call("struct.set", [cursor_struct, new_val], {"field": "cursor"}, span), span
-            )
-        )
+    def _emit_cursor_advance(self, cursor_struct: ir.Expr, field: str, span: ir.Span) -> None:
+        cursor = self.lower_attr_access(cursor_struct, field, span)
+        new_val = cursor + ir.ConstInt(1, DataType.INT64, span)
+        update = ir.create_op_call("struct.set", [cursor_struct, new_val], {"field": field}, span)
+        self.builder.emit(ir.AssignStmt([], update, span))
 
     def _tile_group_meta(self, group_var) -> tuple:
         meta = self.tile_group_meta.get(group_var)
@@ -572,12 +568,13 @@ class BufferParserMixin:
         if depth == 1:
             index = ir.ConstInt(0, DataType.INT64, span)
         else:
-            cursor_struct = self.lower_attr_access(group_var, f"cursor{self._cursor_suffix()}", span)
-            cursor = self.lower_attr_access(cursor_struct, "cursor", span)
+            cursor_struct = self.lower_attr_access(group_var, "cursor", span)
+            fields = self._active_cursor_fields()
             if method_name == "next":
-                self._emit_cursor_advance(cursor_struct, cursor + ir.ConstInt(1, DataType.INT64, span), span)
-                cursor = self.lower_attr_access(cursor_struct, "cursor", span)
-            elif method_name == "previous":
+                for field in fields:
+                    self._emit_cursor_advance(cursor_struct, field, span)
+            cursor = self.lower_attr_access(cursor_struct, fields[0], span)
+            if method_name == "previous":
                 cursor = cursor + ir.ConstInt(depth - 1, DataType.INT64, span)
             index = cursor % ir.ConstInt(depth, DataType.INT64, span)
         return self._select_group_slot(group_var, tiles, index, span)

@@ -1924,7 +1924,10 @@ def _parse_target_programs(
     if kernel._auto_mutex:
         from pypto.pypto_impl.ir import Pass as IRPass
 
-        insert_sync = IRPass.insert_sync()
+        # Pipe mapping is architecture-specific (a Mat->Vec copy is PIPE_FIX on 5101, PIPE_V
+        # elsewhere), and the native Platform singleton describes the host CANN install rather
+        # than this build target, so the arch must be passed in explicitly.
+        insert_sync = IRPass.insert_sync(int(arch))
         for target in (ir.SectionKind.Cube, ir.SectionKind.Vector):
             if matched.get(target) and programs.get(target) is not None:
                 programs[target] = insert_sync(programs[target])
