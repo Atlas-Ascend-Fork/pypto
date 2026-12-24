@@ -31,7 +31,7 @@ from pypto_pro.ir._utils import (
     require_list,
 )
 from pypto_pro.ir.op._op_registry import op_impl
-from pypto_pro.ir.op.ptr_ops import _add_tensor_offset, make_ptr, make_tensor
+from pypto_pro.ir.op.ptr_ops import _add_tensor_offset, make_ptr, make_tensor, tensor_shape, tensor_strides
 from pypto_pro.ir.op.system_ops import MAX_MUTEX_ID
 from pypto_pro.ir.op.tile_ops import TileType as _TileType
 from pypto_pro.ir.op.tile_ops import _ir_reinterpret
@@ -237,7 +237,7 @@ class BufferParserMixin:
             return ty.type.dtype
         if isinstance(ty, ir.TensorType):
             view = ty.tensor_view
-            if view is not None and view.layout != ir.Layout.ND:
+            if view.layout != ir.Layout.ND:
                 raise InvalidType(f"{subject} must have ND layout, got {view.layout}")
             return ty.dtype
         raise InvalidType(f"{subject} must be a GM pointer or ND tensor, got {type(ty).__name__}")
@@ -288,7 +288,8 @@ class BufferParserMixin:
         else:
             depth = require_const_int(depth, subject="depth", lower_bound=1)
         dtype = None if _is_none(dtype) else dtype
-        stride = None if _is_none(stride) else stride
+        shape = _to_make_tuple(shape, span)
+        stride = ir.MakeTuple([], span) if _is_none(stride) else _to_make_tuple(stride, span)
 
         fwd_ids = _event_ids(fwd_ids, "fwd_ids")
         bwd_ids = _event_ids(bwd_ids, "bwd_ids")
@@ -305,13 +306,12 @@ class BufferParserMixin:
         pointers, view_dtype = self._tensor_group_pointers(sources, dtype, prefix, span)
         tensor_base = self._tensor_group_view(pointers[0], shape, stride, view_dtype, span)
         if not is_ptr_sequence and depth > 1:
-            ty = tensor_base.type
-            extent = self._tensor_group_extent(ty.shape, ty.tensor_view.stride)
+            extent = self._tensor_group_extent(shape.elements, stride.elements)
             if isinstance(extent, ir.Expr):
                 extent = self.builder.let(f"{prefix}_extent", extent, span=span)
             base = pointers[0]
             for i in range(1, depth):
-                address = _add_tensor_offset(base, i * extent, ty.dtype, span)
+                address = _add_tensor_offset(base, i * extent, view_dtype, span)
                 pointers.append(self.builder.let(f"{prefix}_ptr_{i}", address, span=span))
 
         tensor_ptrs = self.builder.let(f"{prefix}_tensor_ptrs", ir.MakeTuple(pointers, span), span=span)
@@ -616,8 +616,8 @@ class BufferParserMixin:
         else:
             tensor_ptrs = self.lower_attr_access(group, "tensor_ptrs", span)
             ty = tensor_base.type
-            strides = list(ty.tensor_view.stride)
-            shape = list(ty.shape)
+            strides = tensor_strides(tensor_base, span)
+            shape = tensor_shape(tensor_base, span)
             ptr = ir.GetItemExpr(tensor_ptrs, index, span)
             tensor = self._tensor_group_view(ptr, shape, strides, ty.dtype, span)
 

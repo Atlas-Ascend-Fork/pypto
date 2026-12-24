@@ -245,9 +245,10 @@ def test_load_extent_conv_rejects_window_past_tensor_end():
         _parse(kernel)
 
 
-def test_load_extent_conv_accepts_window_ending_at_tensor_end():
+@pytest.mark.parametrize("height", [8, pl.DYNAMIC])
+def test_load_extent_conv_accepts_valid_window(height):
     @pl.jit()
-    def kernel(x: pl.Tensor[[1, 16, 8, 8], pl.DT_FP16]):
+    def kernel(x: pl.Tensor[[1, 16, height, 8], pl.DT_FP16]):
         with pl.section_cube():
             tile = pl.make_tile(_fmap2d_type(), addr=0x0)
             pl.load_extent(tile, x, [0, 0, 2, 0], extent=[1, 16, 6, 8])

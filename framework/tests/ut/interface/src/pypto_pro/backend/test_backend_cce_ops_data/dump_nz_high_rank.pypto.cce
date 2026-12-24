@@ -1,0 +1,6 @@
+int64_t __debug_dump_tensor_<id>_source_shape[4] = {nz_data.GetShape(0), nz_data.GetShape(1), nz_data.GetShape(2), nz_data.GetShape(3)};
+int64_t __debug_dump_tensor_<id>_offsets[4] = {1, 0, 1, 16};
+int64_t __debug_dump_tensor_<id>_shape[4] = {1, 2, 16, 32};
+int64_t __debug_dump_tensor_<id>_stride[4] = {(nz_data.GetShape(1) * ((nz_data.GetShape(2) + 15) / 16 * 16) * ((nz_data.GetShape(3) + 15) / 16 * 16)), (((nz_data.GetShape(2) + 15) / 16 * 16) * ((nz_data.GetShape(3) + 15) / 16 * 16)), ((nz_data.GetShape(2) + 15) / 16 * 16), 16};
+const pypto::aicore::DumpTensorView __debug_dump_tensor_<id>_view = {__debug_dump_tensor_<id>_source_shape, __debug_dump_tensor_<id>_offsets, __debug_dump_tensor_<id>_shape, __debug_dump_tensor_<id>_stride, 4U, 16, __debug_dump_tensor_<id>_stride[3], true};
+PYPTO_DUMP_TENSOR(pypto::aicore::DumpLayout::NZ, 4, nz_data.data(), <id>, __debug_dump_tensor_<id>_view);

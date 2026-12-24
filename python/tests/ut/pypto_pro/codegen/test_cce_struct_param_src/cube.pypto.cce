@@ -14,6 +14,7 @@ struct CceParamFoo {
     uint64_t b;
 };
 #include <pypto_datamove.h>
+#include <pypto_tensor_wrapper.h>
 #include <pypto_dump.h>
 __aicore__ inline void cce_struct_param_kernel_impl_cube(__gm__ CceParamFoo* state_0)
 {

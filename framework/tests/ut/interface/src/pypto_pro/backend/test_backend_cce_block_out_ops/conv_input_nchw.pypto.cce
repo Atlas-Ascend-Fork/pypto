@@ -1,0 +1,7 @@
+__transfer0.SetShape<1, 2, 3, 4>(1, (16 < (static_cast<int64_t>(tile.tile.GetValidShape(1)) * static_cast<int64_t>(tile.tile.GetValidShape(4))) ? 16 : (static_cast<int64_t>(tile.tile.GetValidShape(1)) * static_cast<int64_t>(tile.tile.GetValidShape(4)))), (8 < static_cast<int64_t>(tile.tile.GetValidShape(2)) ? 8 : static_cast<int64_t>(tile.tile.GetValidShape(2))), (8 < static_cast<int64_t>(tile.tile.GetValidShape(3)) ? 8 : static_cast<int64_t>(tile.tile.GetValidShape(3))));
+__transfer0.SetStride<1, 2, 3, 4>(x.GetStride(0), x.GetStride(1), x.GetStride(2), x.GetStride(3));
+TASSIGN(__transfer0, x.data() + static_cast<uint64_t>(0) * (x.GetStride(0)) + static_cast<uint64_t>(0) * (x.GetStride(1)) + static_cast<uint64_t>(0) * (x.GetStride(2)) + static_cast<uint64_t>(0) * (x.GetStride(3)));
+using __transfer0_packed0Type = pto::ConvTile<pto::TileType::Mat, half, 1024, pto::Layout::NC1HWC0, pto::ConvTileShape<-1, -1, -1, -1, -1>>;
+__transfer0_packed0Type __transfer0_packed0(tile.tile.GetValidShape(0), tile.tile.GetValidShape(1), tile.tile.GetValidShape(2), tile.tile.GetValidShape(3), tile.tile.GetValidShape(4));
+TASSIGN(__transfer0_packed0, (uint64_t)(tile.tile.data()));
+TLOAD(__transfer0_packed0, __transfer0);

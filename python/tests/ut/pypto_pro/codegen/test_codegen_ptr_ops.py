@@ -66,18 +66,17 @@ def test_make_ptr_cce_emits_reinterpret_cast():
     assert "((__gm__ half*)(p_0))" in cpp
 
 
-def test_make_tensor_from_tensor_cce_reuses_source_pointer():
+def test_make_tensor_from_tensor_cce_reuses_source_pointer(assert_golden):
     cpp = _compile_to_cce(_retensor_cce_kernel)
-    # The new view's GlobalTensor is constructed from the source param's pointer (src_0_ptr),
-    # not from a fresh allocation.
-    assert "src_0_ptr" in cpp
-    assert "reshaped_0(src_0_ptr" in cpp
+    assert_golden(cpp, "cce")
+    assert "reshaped_0 = pypto::TensorWrapper<half, 2>{src_0.data()" in cpp
 
 
-def test_make_tensor_from_tensor_cce_dtype_cast():
+def test_make_tensor_from_tensor_cce_dtype_cast(assert_golden):
     cpp = _compile_to_cce(_retensor_cce_dtype_kernel)
+    assert_golden(cpp, "cce")
     # Reinterpreting fp16 -> uint8 emits a cast of the source pointer.
-    assert "(__gm__ uint8_t*)(src_0_ptr)" in cpp
+    assert "reinterpret_cast<__gm__ uint8_t*>(src_0.data())" in cpp
 
 
 @pl.jit
@@ -92,12 +91,26 @@ def _tensor_view_cce_kernel(src: pl.Tensor[[64, 128], pl.DT_FP16], out: pl.Tenso
         pl.store(out, tile, [0, 0])
 
 
-def test_tensor_view_cce_rebases_pointer_and_keeps_stride():
+def test_tensor_view_cce_rebases_pointer_and_keeps_stride(assert_golden):
     cpp = _compile_to_cce(_tensor_view_cce_kernel)
-    # 16 * 128 + 32 elements past the source pointer, with the source's 128-element
-    # row pitch rather than a contiguous 64.
-    assert "((__gm__ half*)(src_0_ptr)) + 2080" in cpp
-    assert "(1, 1, 1, 128, 1)" in cpp
+    assert_golden(cpp, "cce")
+    assert f"src_0.data() + {16 * 128 + 32}" in cpp
+    assert ".SetStride<3, 4>(view_0.GetStride(0), view_0.GetStride(1))" in cpp
+
+
+def test_null_check_reads_the_selected_tensor_pointer():
+    @pl.jit
+    def kernel(a: pl.Tensor[[16], pl.DT_INT32], b: pl.Tensor[[16], pl.DT_INT32], sel: pl.DT_INT32,
+               out: pl.Tensor[[1], pl.DT_INT32]):
+        with pl.section_vector():
+            selected = a
+            if sel > 0:
+                selected = b
+            if selected is not None:
+                out[0] = 1
+
+    cpp = _compile_to_cce(kernel)
+    assert "((uint64_t)selected_2.data()) != 0" in cpp
 
 
 @pytest.mark.parametrize("dtype", [pl.DT_UINT8, pl.DT_BF16])

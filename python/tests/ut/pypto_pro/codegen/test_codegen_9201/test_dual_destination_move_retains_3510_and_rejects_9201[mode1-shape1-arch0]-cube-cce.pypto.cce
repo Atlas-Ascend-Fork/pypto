@@ -9,6 +9,7 @@ template<class Tile, uint32_t N> struct SyncedTile {
 };
 #endif
 #include <pypto_datamove.h>
+#include <pypto_tensor_wrapper.h>
 #include <pypto_dump.h>
 __aicore__ inline void kernel_impl_cube(__gm__ float* x_0)
 {

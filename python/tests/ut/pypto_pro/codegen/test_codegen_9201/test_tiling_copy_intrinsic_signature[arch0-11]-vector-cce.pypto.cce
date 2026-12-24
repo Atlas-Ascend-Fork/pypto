@@ -10,6 +10,7 @@ template<class Tile, uint32_t N> struct SyncedTile {
 #endif
 #include "CopyTiling_tiling.h"
 #include <pypto_tiling_copy.h>
+#include <pypto_tensor_wrapper.h>
 #include <pypto_dump.h>
 __aicore__ inline void _tiling_copy_impl_vector(__gm__ int32_t* x_0, __gm__ uint8_t* tiling_0_ptr)
 {

@@ -68,10 +68,11 @@ namespace collectors {
 ExprPtr ReadArgument(const CallPtr& call, size_t index, const char* requiredName);
 bool IsConvTile(const ExprPtr& tile);
 ExprPtr TileDim(const ExprPtr& tile, int axis);
+ExprPtr TensorAxis(const ExprPtr& tensor, size_t axis, bool stride = false);
 ExprPtr Int64Const(int64_t v);
 ExprPtr RuntimeTileAddr(const ExprPtr& tile);
 std::pair<int64_t, int64_t> TileDims(const ExprPtr& tile);
-ExprPtr ShapeProduct(const ShapedTypePtr& type, const Span& span);
+ExprPtr ShapeProduct(const ExprPtr& tensor, const Span& span);
 void AppendPaddedDims(std::vector<ExprPtr>& fields, const std::vector<ExprPtr>& dims);
 
 } // namespace collectors

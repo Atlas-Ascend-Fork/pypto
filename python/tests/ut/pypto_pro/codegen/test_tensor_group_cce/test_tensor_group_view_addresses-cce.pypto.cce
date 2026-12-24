@@ -12,36 +12,46 @@ class _TensorGroupCursor {
 public:
     int64_t cursor;
 };
+#include <pypto_tensor_wrapper.h>
 #include <pypto_dump.h>
 __aicore__ inline void _tensor_group_view_addresses_impl_vector(__gm__ int32_t* src_0_ptr, int64_t index_0)
 {
 
+    auto src_0 = pypto::TensorWrapper<int32_t, 2>{src_0_ptr, {static_cast<int64_t>(3), static_cast<int64_t>(4)}, {static_cast<int64_t>(4), static_cast<int64_t>(1)}};
     int64_t _tuple_anchor_0_0[] = {static_cast<int64_t>(1), static_cast<int64_t>(0)};
     int64_t _tuple_anchor_1_0[] = {static_cast<int64_t>(1), static_cast<int64_t>(4)};
+    auto first_0 = pypto::TensorWrapper<int32_t, 2>{(src_0.data() + 4), {static_cast<int64_t>(1), static_cast<int64_t>(4)}, {static_cast<int64_t>(4), static_cast<int64_t>(1)}};
     int64_t _tuple_anchor_2_0[] = {static_cast<int64_t>(2), static_cast<int64_t>(0)};
     int64_t _tuple_anchor_3_0[] = {static_cast<int64_t>(1), static_cast<int64_t>(4)};
-    __gm__ int32_t* _tuple_anchor_4_0[] = {static_cast<__gm__ int32_t*>((((__gm__ int32_t*)(src_0_ptr)) + 4)), static_cast<__gm__ int32_t*>((((__gm__ int32_t*)(src_0_ptr)) + 8))};
+    auto second_0 = pypto::TensorWrapper<int32_t, 2>{(src_0.data() + 8), {static_cast<int64_t>(1), static_cast<int64_t>(4)}, {static_cast<int64_t>(4), static_cast<int64_t>(1)}};
+    pypto::TensorWrapper<int32_t, 2> _tuple_anchor_4_0[] = {static_cast<pypto::TensorWrapper<int32_t, 2>>(first_0), static_cast<pypto::TensorWrapper<int32_t, 2>>(second_0)};
     int64_t _tuple_anchor_5_0[] = {static_cast<int64_t>(4)};
-    auto _tsg_group_ptr_0_0 = ((__gm__ int32_t*)((((__gm__ int32_t*)(src_0_ptr)) + 4)));
-    auto _tsg_group_ptr_1_0 = ((__gm__ int32_t*)((((__gm__ int32_t*)(src_0_ptr)) + 8)));
+    auto _tsg_group_ptr_0_0 = first_0.data();
+    auto _tsg_group_ptr_1_0 = second_0.data();
     __gm__ int32_t* _tsg_group_tensor_ptrs_0[] = {static_cast<__gm__ int32_t*>(_tsg_group_ptr_0_0), static_cast<__gm__ int32_t*>(_tsg_group_ptr_1_0)};
+    auto _tsg_group_tensor_base_0 = pypto::TensorWrapper<int32_t, 1>{_tsg_group_ptr_0_0, {static_cast<int64_t>(4)}, {static_cast<int64_t>(1)}};
     _TensorGroupCursor _tsg_group_cursor_0 = {.cursor=static_cast<int64_t>(1)};
-    *((__gm__ int32_t*)_tsg_group_tensor_ptrs_0[index_0] + 0) = ((int32_t)1);
+    auto _expr_tmp_6_0 = pypto::TensorWrapper<int32_t, 1>{_tsg_group_tensor_ptrs_0[index_0], {static_cast<int64_t>(4)}, {static_cast<int64_t>(1)}};
+    *((__gm__ int32_t*)_expr_tmp_6_0.data() + (0 * (_expr_tmp_6_0.GetStride(0)))) = ((int32_t)1);
     int64_t _tuple_anchor_7_0[] = {static_cast<int64_t>(4)};
-    auto _tsg_contiguous_ptr_0_0 = ((__gm__ int32_t*)((((__gm__ int32_t*)(src_0_ptr)) + 4)));
+    auto _tsg_contiguous_ptr_0_0 = first_0.data();
     auto _tsg_contiguous_ptr_1_0 = (_tsg_contiguous_ptr_0_0 + 4);
     __gm__ int32_t* _tsg_contiguous_tensor_ptrs_0[] = {static_cast<__gm__ int32_t*>(_tsg_contiguous_ptr_0_0), static_cast<__gm__ int32_t*>(_tsg_contiguous_ptr_1_0)};
+    auto _tsg_contiguous_tensor_base_0 = pypto::TensorWrapper<int32_t, 1>{_tsg_contiguous_ptr_0_0, {static_cast<int64_t>(4)}, {static_cast<int64_t>(1)}};
     _TensorGroupCursor _tsg_contiguous_cursor_0 = {.cursor=static_cast<int64_t>(1)};
-    *((__gm__ int32_t*)_tsg_contiguous_tensor_ptrs_0[index_0] + 0) = ((int32_t)2);
+    auto _expr_tmp_8_0 = pypto::TensorWrapper<int32_t, 1>{_tsg_contiguous_tensor_ptrs_0[index_0], {static_cast<int64_t>(4)}, {static_cast<int64_t>(1)}};
+    *((__gm__ int32_t*)_expr_tmp_8_0.data() + (0 * (_expr_tmp_8_0.GetStride(0)))) = ((int32_t)2);
     int64_t _tuple_anchor_9_0[] = {static_cast<int64_t>(4)};
-    auto _tsg__fp4_ptr_0_0 = ((__gm__ uint8_t*)((((__gm__ int32_t*)(src_0_ptr)) + 4)));
+    auto _tsg__fp4_ptr_0_0 = ((__gm__ uint8_t*)(first_0.data()));
     auto _tsg__fp4_ptr_1_0 = (_tsg__fp4_ptr_0_0 + 2);
     __gm__ uint8_t* _tsg__fp4_tensor_ptrs_0[] = {static_cast<__gm__ uint8_t*>(_tsg__fp4_ptr_0_0), static_cast<__gm__ uint8_t*>(_tsg__fp4_ptr_1_0)};
+    auto _tsg__fp4_tensor_base_0 = pypto::TensorWrapper<float4_e1m2x2_t, 1>{reinterpret_cast<__gm__ float4_e1m2x2_t*>(_tsg__fp4_ptr_0_0), {static_cast<int64_t>(4)}, {static_cast<int64_t>(1)}};
     _TensorGroupCursor _tsg__fp4_cursor_0 = {.cursor=static_cast<int64_t>(1)};
     int64_t _tuple_anchor_10_0[] = {static_cast<int64_t>(4)};
-    auto _tsg__int4_ptr_0_0 = ((__gm__ uint8_t*)((((__gm__ int32_t*)(src_0_ptr)) + 4)));
+    auto _tsg__int4_ptr_0_0 = ((__gm__ uint8_t*)(first_0.data()));
     auto _tsg__int4_ptr_1_0 = (_tsg__int4_ptr_0_0 + 2);
     __gm__ uint8_t* _tsg__int4_tensor_ptrs_0[] = {static_cast<__gm__ uint8_t*>(_tsg__int4_ptr_0_0), static_cast<__gm__ uint8_t*>(_tsg__int4_ptr_1_0)};
+    auto _tsg__int4_tensor_base_0 = pypto::TensorWrapper<int4, 1>{reinterpret_cast<__gm__ int4*>(_tsg__int4_ptr_0_0), {static_cast<int64_t>(4)}, {static_cast<int64_t>(1)}};
     _TensorGroupCursor _tsg__int4_cursor_0 = {.cursor=static_cast<int64_t>(1)};
     return;
 }

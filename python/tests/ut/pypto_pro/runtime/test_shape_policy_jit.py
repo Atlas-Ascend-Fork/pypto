@@ -83,8 +83,7 @@ def test_bound_signature_is_consumed_by_ast_parameter_lowering():
     func = program.functions["mixed_policy_kernel"]
     shape = func.params[0].type.shape
 
-    assert isinstance(shape[0], ir.Var)
-    assert shape[0].name == "__pypto_dyn_x_0"
+    assert shape[0].value == -1
     assert isinstance(shape[1], ir.ConstInt) and shape[1].value == 7
     assert isinstance(shape[2], ir.ConstInt) and shape[2].value == 4
 
@@ -98,6 +97,6 @@ def test_ellipsis_expands_to_static_tail_before_parsing():
     ).program
     shape = program.functions["ellipsis_policy_kernel"].params[0].type.shape
 
-    assert isinstance(shape[0], ir.Var)
+    assert shape[0].value == -1
     assert [dim.value for dim in shape[1:]] == [7, 9]
     assert bound.static_signature == ((0, 1, 7), (0, 2, 9))

@@ -44,6 +44,7 @@ from unittest.mock import MagicMock
 from pypto_pro import ir
 import pypto_pro.language as pl
 from pypto_pro.runtime.aicpu_compile import (
+    _TENSOR_WRAPPER_HEADER,
     compile_aicpu_variant,
     generate_aicpu_bare_body,
     generate_aicpu_sources,
@@ -149,7 +150,7 @@ def test_generates_fast_launch_host_source():
     # Host TU: the flattened <<<1, nullptr, stm>>> fast-launch form.
     assert (
         "kernelKernel<<<1, nullptr, static_cast<aclrtStream>(stm)>>>("
-        "t_0, out_0, n_0, __pypto_dyn_t_0, __pypto_dyn_out_0);" in host_src
+        "t_0, out_0, n_0, __pypto_dyn_t_0_d0, __pypto_dyn_out_0_d0);" in host_src
     )
     assert "sizeof(kernelArgs)" not in host_src
 
@@ -160,11 +161,35 @@ def test_generates_fast_launch_host_source():
             # Only the kernel TU is g++-checkable: the host TU carries the
             # <<<>>> compiler extension and the acl headers (bisheng only).
             subprocess.run(
-                ["g++", "-std=c++17", "-fsyntax-only", f"-I{tmp}", str(cpp)],
+                ["g++", "-std=c++17", "-fsyntax-only", f"-I{_TENSOR_WRAPPER_HEADER.parent}", str(cpp)],
                 check=True,
                 capture_output=True,
                 text=True,
             )
+
+
+@pytest.mark.skipif(not shutil.which("g++"), reason="g++ is required to compile the AICPU kernel")
+@pytest.mark.parametrize("dynamic_index", [False, True])
+def test_aicpu_tensor_tuple_uses_parameter_pointers(dynamic_index):
+    @pl.jit(mode="aicpu_kernel")
+    def kernel(
+        x: pl.Tensor[[4], pl.DT_INT32, pl.Input],
+        y: pl.Tensor[[4], pl.DT_INT32, pl.Input],
+        out: pl.Tensor[[4], pl.DT_INT32, pl.Output],
+        n: pl.DT_INT32,
+    ):
+        pair = (x, y)
+        if dynamic_index:
+            pl.setval(out, 0, pl.getval(pair[n % 2], 0))
+        else:
+            pl.setval(out, 0, pl.getval(pair[0], 0))
+
+    subprocess.run(
+        ["g++", "-x", "c++", "-std=c++17", "-fsyntax-only", f"-I{_TENSOR_WRAPPER_HEADER.parent}", "-"],
+        input=_generate(kernel)["kernel_source"],
+        text=True,
+        check=True,
+    )
 
 
 def test_status_abi_emission():
@@ -200,7 +225,7 @@ def test_status_abi_emission():
             cpp = Path(tmp, "status_kernel_aicpu.cpp")
             cpp.write_text(src)
             subprocess.run(
-                ["g++", "-std=c++17", "-fsyntax-only", f"-I{tmp}", str(cpp)],
+                ["g++", "-std=c++17", "-fsyntax-only", f"-I{_TENSOR_WRAPPER_HEADER.parent}", str(cpp)],
                 check=True,
                 capture_output=True,
                 text=True,
@@ -289,7 +314,7 @@ def test_fp32_scalar_parameters_on_both_deliveries(monkeypatch, tmp_path):
     ) in host_src
     assert (
         "scale_kernelKernel<<<1, nullptr, static_cast<aclrtStream>(stm)>>>("
-        "t_0, out_0, n_0, scale_0, bias_0, __pypto_dyn_t_0, __pypto_dyn_out_0);"
+        "t_0, out_0, n_0, scale_0, bias_0, __pypto_dyn_t_0_d0, __pypto_dyn_out_0_d0);"
     ) in host_src
 
     if shutil.which("g++"):
@@ -298,7 +323,7 @@ def test_fp32_scalar_parameters_on_both_deliveries(monkeypatch, tmp_path):
             cpp.write_text(kernel_src)
             # Plain float keeps the kernel TU g++-checkable without bisheng.
             subprocess.run(
-                ["g++", "-std=c++17", "-fsyntax-only", f"-I{tmp}", str(cpp)],
+                ["g++", "-std=c++17", "-fsyntax-only", f"-I{_TENSOR_WRAPPER_HEADER.parent}", str(cpp)],
                 check=True,
                 capture_output=True,
                 text=True,

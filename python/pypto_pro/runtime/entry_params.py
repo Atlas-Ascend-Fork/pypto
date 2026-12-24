@@ -39,25 +39,15 @@ def cpp_type_from_dtype(dtype, *, param_name: str) -> str:
     return cpp_type
 
 
-def iter_tensor_dynamic_dims(spec):
-    """Yield dynamic dimension symbols from a tensor param spec."""
+def tensor_dynamic_axes(spec) -> tuple[int, ...]:
+    """Each dynamic tensor axis contributes one int64_t launch argument."""
     if spec.kind.name != "TENSOR" or spec.shape is None:
-        return
-    for dim in spec.shape:
-        if isinstance(dim, str):
-            yield dim
+        return ()
+    return tuple(axis for axis, dim in enumerate(spec.shape) if isinstance(dim, str))
 
 
 def collect_dyn_vars(param_specs) -> list[str]:
-    """Return dynamic shape variable names in first-occurrence order (mirrors ptoas codegen)."""
-    seen: set[str] = set()
-    result: list[str] = []
-    for spec in param_specs:
-        for dim in iter_tensor_dynamic_dims(spec):
-            if dim not in seen:
-                result.append(dim)
-                seen.add(dim)
-    return result
+    return [spec.shape[axis] for spec in param_specs for axis in tensor_dynamic_axes(spec)]
 
 
 def entry_params_from_param_specs(param_specs) -> list[tuple[str, str, bool]]:
@@ -131,7 +121,7 @@ def pack_launch_args(plan: "_LaunchPlan", args: tuple, window_cls=None, *, strea
 
     Shared by the device launcher and the AICPU host shim: the slots order is
     the IR parameter order, followed by the dynamic-shape
-    tail in first-occurrence order. ``window_cls`` is the pre-resolved pybind
+    tail in parameter and axis order. ``window_cls`` is the pre-resolved pybind
     Window class of the device launch path; window params cannot appear on an
     AICPU kernel, whose shim passes the default None. The AICore launcher supplies
     the NPU stream's device to validate tensors in the same pass as pointer packing.
@@ -230,20 +220,5 @@ def pack_launch_args(plan: "_LaunchPlan", args: tuple, window_cls=None, *, strea
             )
         append(address)
 
-    for var_name, where in plan.dyn_checks:
-        first = -1
-        for param_index, dim, pack_mult in where:
-            other = args[param_index]
-            if other is None:
-                continue
-            # pack_mult is 1 unless this is a sub-byte parameter's packed axis.
-            actual = other.shape[dim] * pack_mult
-            if first < 0:
-                first = actual
-            elif actual != first:
-                raise InvalidShape(
-                    f"arg[{param_index}] '{plan.slots[param_index].name}': dynamic shape variable "
-                    f"'{var_name}' mismatch — previously {first}, got {actual} at dim[{dim}]"
-                )
     abi_args.extend(dyn_values)
     return abi_args

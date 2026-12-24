@@ -33,11 +33,11 @@ ir::StmtPtr Detection::Collect(CollectorContext& ctx, const ir::CallPtr& call)
     }
     const auto& container = call->args_[0];
     const bool is_tile = ir::As<ir::TileType>(container->GetType()) != nullptr;
-    auto tensor_type = ir::As<ir::TensorType>(container->GetType());
     std::vector<ir::StmtPtr> records;
     for (size_t axis = 0; axis < coordinates->elements_.size(); ++axis) {
         const auto& index = coordinates->elements_[axis];
-        ir::ExprPtr bound = is_tile ? TileDim(container, static_cast<int>(axis)) : tensor_type->shape_[axis];
+        ir::ExprPtr bound = is_tile ? TileDim(container, static_cast<int>(axis)) :
+                                      ir::collectors::TensorAxis(container, axis);
         auto index_scalar = ir::As<ir::ScalarType>(index->GetType());
         PRO_PASS_INTERNAL_CHECK(npu::tile_fwk::InternalError::PASS_INNER_ERROR, index_scalar != nullptr)
             << "sanitizer: scalar coordinate must be an integer scalar";

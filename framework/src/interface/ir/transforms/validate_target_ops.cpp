@@ -254,6 +254,9 @@ std::optional<CoreMask> OpSpecificCores(const CallPtr& call)
         // on the control CPU.
         {"ptr.make_ptr", CoreMask::All},
         {"ptr.make_tensor", CoreMask::All},
+        {"tensor.data_ptr", CoreMask::All},
+        {"tensor.shape", CoreMask::All},
+        {"tensor.stride", CoreMask::All},
         {"local.alloc", CoreMask::All},
         {"ptr.field", CoreMask::All},
         {"ptr.index", CoreMask::All},

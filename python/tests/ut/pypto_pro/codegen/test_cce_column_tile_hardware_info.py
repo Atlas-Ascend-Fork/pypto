@@ -70,11 +70,12 @@ def _compact_tiles_kernel(x: pl.Tensor[[ROWS, COLS], pl.DT_FP32]):
     full = pl.make_tile_group(type=full_type, addrs=0x10000, mutex_ids=[1])
     with pl.section_vector():
         pl.load(full.current(), x, [0, 0])
-        pl.load(column.current(), x, [0, 0])
+        vector = pl.make_tensor(x, [ROWS, 1])
+        pl.load(column.current(), vector, [0, 0])
 
 
 @pl.jit
-def _if_merged_column_tile_kernel(x: pl.Tensor[[ROWS, COLS], pl.DT_FP32], flag: pl.Tensor[[1, 1], pl.DT_INT32]):
+def _if_merged_column_tile_kernel(x: pl.Tensor[[ROWS, 1], pl.DT_FP32], flag: pl.Tensor[[1, 1], pl.DT_INT32]):
     """A column tile merged out of an if, which has no memref of its own."""
     column_type = pl.TileType(shape=[ROWS, 1], dtype=pl.DT_FP32, target_memory=pl.MemorySpace.Vec)
     a = pl.make_tile_group(type=column_type, addrs=0x0000, mutex_ids=[0])

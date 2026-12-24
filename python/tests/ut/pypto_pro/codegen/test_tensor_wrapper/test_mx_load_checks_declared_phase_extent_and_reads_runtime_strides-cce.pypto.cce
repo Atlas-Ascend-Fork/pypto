@@ -1,0 +1,38 @@
+#if defined(__DAV_CUBE__)
+#ifndef PYPTO_SYNCED_TILE_DEFINED
+#define PYPTO_SYNCED_TILE_DEFINED
+#include <stdint.h>
+template<class Tile, uint32_t N> struct SyncedTile {
+    using PtoTile = Tile;
+    PtoTile tile;
+    int64_t mutex_ids[N];
+};
+#endif
+#include <pypto_datamove.h>
+#include <pypto_tensor_wrapper.h>
+#include <pypto_dump.h>
+__aicore__ inline void mx_kernel_impl_cube(__gm__ float8_e8m0_t* scale_0_ptr, int64_t __pypto_dyn_scale_0_d0, int64_t __pypto_dyn_scale_0_d1)
+{
+
+    auto scale_0 = pypto::TensorWrapper<float8_e8m0_t, 3>{scale_0_ptr, {static_cast<int64_t>(__pypto_dyn_scale_0_d0), static_cast<int64_t>(__pypto_dyn_scale_0_d1), static_cast<int64_t>(2)}, {static_cast<int64_t>(__pypto_dyn_scale_0_d1) * static_cast<int64_t>(2), static_cast<int64_t>(2), static_cast<int64_t>(1)}};
+    using __transfer0Type = pto::GlobalTensor<float8_e8m0_t, pto::TileShape2D<float8_e8m0_t, pto::DYNAMIC, pto::DYNAMIC, Layout::MX_A_ND>, pto::Stride<1, 1, -1, -1, 1>, Layout::MX_A_ND>;
+    __transfer0Type __transfer0;
+    int64_t _tuple_anchor_0_0[] = {static_cast<int64_t>(64), static_cast<int64_t>(2)};
+    using tile_0_Type = SyncedTile<Tile<TileType::Mat, float8_e8m0_t, 64, 2, BLayout::RowMajor, -1, -1, SLayout::RowMajor, 32, PadValue::Null, CompactMode::Normal>, 0>;
+    tile_0_Type tile_0{tile_0_Type::PtoTile(64, 2), {}};
+    TASSIGN(tile_0.tile, 0x0);
+    int64_t _tuple_anchor_1_0[] = {static_cast<int64_t>(0), static_cast<int64_t>(0), static_cast<int64_t>(0)};
+    const __transfer0Type::Shape __transfer0_shape0(static_cast<int64_t>(tile_0.tile.GetValidRow()), static_cast<int64_t>(tile_0.tile.GetValidCol()));
+    __transfer0.SetShape<2, 3>(__transfer0_shape0.shape[2], __transfer0_shape0.shape[3]);
+    __transfer0.SetStride<2, 3>(scale_0.GetStride(0), scale_0.GetStride(1));
+    TASSIGN(__transfer0, scale_0.data() + (0 * (scale_0.GetStride(0)) + 0 * (scale_0.GetStride(1)) + 0 * (scale_0.GetStride(2))));
+    TLOAD(tile_0.tile, __transfer0);
+    int64_t _tuple_anchor_2_0[] = {static_cast<int64_t>(0), static_cast<int64_t>(0), static_cast<int64_t>(0)};
+    const __transfer0Type::Shape __transfer0_shape1(static_cast<int64_t>(tile_0.tile.GetValidRow()), static_cast<int64_t>(tile_0.tile.GetValidCol()));
+    __transfer0.SetShape<2, 3>(__transfer0_shape1.shape[2], __transfer0_shape1.shape[3]);
+    __transfer0.SetStride<2, 3>(scale_0.GetStride(0), scale_0.GetStride(1));
+    TASSIGN(__transfer0, scale_0.data() + (0 * (scale_0.GetStride(0)) + 0 * (scale_0.GetStride(1)) + 0 * (scale_0.GetStride(2))));
+    TLOAD(tile_0.tile, __transfer0);
+    return;
+}
+#endif

@@ -14,7 +14,7 @@
 """Parser tests for pointer syntax: pl.Ptr annotations, null checks, pointer
 arithmetic and tensor re-views, with memory space carried by the pointer type.
 
-Pointer parameters and the raw pointer attached to a tensor parameter address
+Pointer parameters and the data pointer read from a tensor parameter address
 global memory (DDR); the text dump omits the space for DDR and prints it for any
 other space, so the ``.pypto`` golden pins the whole contract.
 """
@@ -56,6 +56,8 @@ def kernel(p: pl.Ptr[pl.DT_UINT8], i8: pl.Ptr[pl.DT_INT8], entry: pl.DT_INT64,
         fp16_ptr = pl.make_ptr(p, dtype=pl.DT_FP16)
         same = pl.make_ptr(p)
         from_tensor = pl.make_ptr(src)
+        same_tensor = pl.make_ptr(src, dtype=pl.DT_FP16)
+        cast_tensor = pl.make_ptr(src, dtype=pl.DT_UINT8)
         from_i8 = pl.make_ptr(i8, dtype=pl.DT_FP32)
 
         # Pointer arithmetic: the `ptr + offset` sugar and the explicit op both

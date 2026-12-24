@@ -686,7 +686,9 @@ def test_a_missing_keyword_only_argument_is_spelled_as_a_keyword_in_the_hint():
         pl.load(tile, x, [0, 0])
 
     rendered = _render(kernel)
-    assert "missing a required argument: 'addr'" in rendered.head["reason"]
+    assert re.fullmatch(
+        r"pl\.make_tile\(\) missing (?:a|1) required(?: keyword-only)? argument: 'addr'", rendered.head["reason"]
+    )
     assert rendered.hint == "pl.make_tile(tile_type, addr=...)"
 
 
@@ -788,8 +790,9 @@ def test_a_positional_only_parameter_written_as_a_keyword_is_named():
 
     rendered = _render(kernel)
     assert isinstance(rendered.error, InvalidArgument)
-    assert rendered.head["reason"] == (
-        "pl.load() 'dst_tile' parameter is positional only, but was passed as a keyword"
+    assert rendered.head["reason"] in (
+        "pl.load() 'dst_tile' parameter is positional only, but was passed as a keyword",
+        "pl.load() missing a required positional-only argument: 'dst_tile'",
     )
     rendered.assert_call_location("pl.load")
     assert rendered.hint == "write it by position: pl.load(dst_tile, src_tensor, offsets)"

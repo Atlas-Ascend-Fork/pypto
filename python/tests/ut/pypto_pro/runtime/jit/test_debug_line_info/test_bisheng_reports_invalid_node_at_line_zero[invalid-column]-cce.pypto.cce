@@ -30,6 +30,8 @@ template<class Tile, uint32_t N> struct SyncedTile {
 // line 0
 #endif
 // line 0
+#include <pypto_tensor_wrapper.h>
+// line 0
 #include <pypto_dump.h>
 // line 23 "original.py"
 __aicore__ inline void invalid_source_impl_vector()

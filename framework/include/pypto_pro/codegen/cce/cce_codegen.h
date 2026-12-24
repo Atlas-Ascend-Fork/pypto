@@ -42,32 +42,6 @@ namespace pypto {
 
 namespace codegen {
 
-/// Tensor definition collected from block.load/store access windows.
-/// tensor_type and the base pointer are derived from `var` at emit time (not stored):
-/// tensor_type = ir::As<ir::TensorType>(var->GetType()); the base pointer is the view's
-/// source pointer (ptr.make_tensor) or "<name>_ptr" for a plain tensor parameter.
-struct TensorDef {
-    ir::VarPtr var;                           ///< tensor variable (parameter or ptr.make_tensor view)
-    std::string cceName;                      ///< emitted declaration name: the tensor's plain cce name for the
-                                              ///< first layout it is accessed with, "<name>__v<n>" for each later one
-    std::vector<ir::ExprPtr> accessShape;     ///< access window shape (tile-derived) from load/store
-    std::optional<std::vector<int>> tileDims; ///< tile_dims kwarg for strided views (if any)
-    bool isTranspose = false;                 ///< loaded with is_transpose=true (needs Layout::DN)
-    bool isMerged = false;                    ///< multi-matrix load with three dynamic shape dimensions
-    std::string layout;                       ///< explicit Layout enum (MX loads); else derived from the above
-};
-
-/**
- * \brief Key identifying the layout variant one load/store access needs.
- *
- * Layout::DN and the row/col stride order are baked into the GlobalTensor *type*, so accesses
- * that walk one tensor differently cannot share a declaration. The key is a pure function of
- * the access (its is_transpose / tile_dims kwargs and its access shape), so the prescan and
- * the load/store codegen agree on which declaration an access belongs to. Accesses that share
- * a key share a declaration.
- */
-[[nodiscard]] std::string TensorLayoutVariantKey(const ir::CallPtr& op);
-
 /// Build a side-effect-free FP32 fmod expression for CCE device code.
 [[nodiscard]] std::string BuildFP32FmodExpression(const std::string& lhs, const std::string& rhs);
 
@@ -98,9 +72,11 @@ protected:
     using CodegenBase::VisitStmt_;
 
 public:
-    /// Per-axis element strides of a tensor, innermost first at "1". Public because the
-    /// block.load backend needs them to drive a merged-row nd2nz directly.
-    std::vector<std::string> BuildTensorStrideExpressions(const ir::TensorTypePtr& tensorType);
+    static std::string TensorStride(const std::string& name, size_t axis);
+    std::string TensorExtent(const ir::ExprPtr& tensor, size_t axis);
+    std::vector<std::string> BuildTensorStrideExpressions(const ir::ExprPtr& tensor);
+    std::string TensorValue(const ir::TensorTypePtr& type, const ir::ExprPtr& source,
+                            const std::vector<ir::ExprPtr>& shape, const std::vector<ir::ExprPtr>& strides);
 
     /** \brief Construct a CCE code generator for one fixed Cube/Vector target. */
     explicit CCECodegen(ir::SectionKind target, bool debugLineInfo = false, bool enableDebugPrint = true,
@@ -245,33 +221,13 @@ public:
     /** \brief Bind a tuple Var name to the MakeTuple holding its elements. */
     void RegisterTuple(const std::string& name, const ir::MakeTuplePtr& tuple) { tupleVarToMakeTuple_[name] = tuple; }
 
-    /** \brief Map logical tensor coordinates to a layout-aware physical element offset. */
-    std::string ComputeTensorOffset(const ir::TensorTypePtr& tensorType, const ir::MakeTuplePtr& offsets);
+    /** \brief Map transfer coordinates to a physical offset, including NZ block addressing. */
+    std::string ComputeTensorOffset(const ir::ExprPtr& tensor, const ir::MakeTuplePtr& offsets);
+    std::string ComputeLinearTensorOffset(const ir::ExprPtr& tensor, const ir::MakeTuplePtr& offsets);
+    static std::string ComputeAlignedShapeDimension(const std::string& dimension, int64_t alignment);
 
-    /** \brief Render a shape dimension rounded up to an alignment, folding constants when possible. */
-    std::string ComputeAlignedShapeDimension(const ir::ExprPtr& dimension, int64_t alignment);
-
-    /**
-     * \brief Register a tensor variable's underlying raw pointer (CCE-specific).
-     *
-     * Associates a tensor variable (parameter, ptr.make_tensor view, or iter_arg) with its
-     * raw pointer expression. Used for GlobalTensor construction and TASSIGN address
-     * computation in block.load/store. Same-key re-registration with a different value warns.
-     */
-    void RegisterPointer(const std::string& tensorVarName, const std::string& ptrName);
-
-    /**
-     * \brief Get pointer name for a variable (CCE-specific)
-     */
-    std::string GetPointer(const std::string& varName);
-
-    /**
-     * \brief Check whether a raw pointer mapping has been registered (non-throwing).
-     *
-     * Distinguishes a tensor parameter / view (pointer already registered) from an
-     * IfStmt phi return var (pointer not yet known).
-     */
-    [[nodiscard]] bool HasPointer(const std::string& varName) const;
+    /// SIMT takes a raw pointer. Other kernels hold the current address in the tensor.
+    std::string GetPointer(const std::string& varName) const;
 
     /**
      * \brief Register a struct TupleType definition for deferred class emission.
@@ -296,46 +252,12 @@ public:
      */
     std::string MarkStructVolatile(const ir::TypePtr& type);
 
-    /**
-     * \brief Generate GlobalTensor type declaration and instance for a TensorDef.
-     *
-     * Emits shape type alias, stride type alias, GlobalTensor type alias, and instance
-     * declaration, all named after def.cce_name -- this layout variant's name, as recorded by
-     * CollectTensorDefs. The tensor type and the base pointer still come from def.var, which
-     * every variant of one tensor shares; dn / tile_dims come from def. Public so ptr.make_tensor
-     * codegen can emit a view in place.
-     */
-    void GenerateGlobalTensorTypeDeclaration(const TensorDef& def);
+    /// Reuse one function-local transfer descriptor per concrete PTO type.
+    std::string TransferTensor(const std::string& dtype, const std::string& shapeType, const std::string& strideType,
+                               const std::string& layout);
 
-    /**
-     * \brief Emit a fresh [1, numel] ND GlobalTensor declaration over *tensor_var*, in place.
-     *
-     * For GM-writing ops whose declaration has no consumer other than the op itself (e.g.
-     * block.init_output): the declaration is a linearized [1, numel] view -- *numel_expr*
-     * is the C++ element-count product of the tensor's shape dims (static dims fold to
-     * literals, dynamic dims reference runtime scalars). Returns a unique instance name
-     * ("<base>__io<n>"), so repeated calls each get their own declaration with no dedup.
-     */
-    std::string DeclareFlatGlobalTensor(const ir::VarPtr& tensorVar, const std::string& numelExpr);
-    /**
-     * \brief Look up every prescanned layout variant of a tensor by its cce variable name.
-     *
-     * Empty when the name was never accessed by a block.load/store (no declaration needed);
-     * one def per layout the accesses need. Populated by CollectTensorDefs during the prologue.
-     */
-    [[nodiscard]] std::vector<const TensorDef*> GetTensorDefs(const std::string& name) const;
-
-    /**
-     * \brief Bind one access to its declaration and return the instance to read or write through.
-     *
-     * Selects the declaration matching this access's layout -- a tensor also read with a different
-     * order has one per layout, and only the matching one walks it correctly -- then points its
-     * hoisted instance at the access and resizes it in place. valid_rows/valid_cols are the logical
-     * transfer shape; layout-specific physical dimensions are derived while binding.
-     * Merged loads supply descriptor rows/cols and a matrix count. All accesses retain the
-     * source strides initialized by their declaration.
-     */
-    [[nodiscard]] std::string BindGlobalTensor(const ir::VarPtr& tensorVar, const ir::CallPtr& op,
+    /// Bind the current tensor address, transfer shape and strides for a load or store.
+    [[nodiscard]] std::string BindGlobalTensor(const ir::ExprPtr& tensor, const ir::CallPtr& op,
                                                const std::string& pointerExpr, const std::string& validRows,
                                                const std::string& validCols, const std::string& matrixCount = "");
 
@@ -444,12 +366,6 @@ private:
      */
     int64_t ExtractConstInt(const ir::ExprPtr& expr) const;
 
-    /// Collect one TensorDef per accessed tensor var *and layout variant* from block.load/store
-    /// access windows into tensorDefs_, keyed by (tensor cce name, layout key) (parameters and
-    /// ptr.make_tensor views both collected; used for prologue param-tensor emission and
-    /// in-place view emission at the make_tensor op).
-    void CollectTensorDefs(const ir::FunctionPtr& func);
-
     /**
      * \brief Extract shape dimensions from shape expressions
      *
@@ -482,7 +398,7 @@ private:
     void EmitTilingInitialization(const ir::FunctionPtr& func);
 
     /// Emit the kernel signature, tiling initialization and tensor declarations in dependency order.
-    void GenerateSinglePrologue(const ir::FunctionPtr& func);
+    void EmitSingleFunctionSignature(const ir::FunctionPtr& func);
 
     /// Build the CCE signature (prefix, params, tile marshalling) for a standalone
     /// SIMT or SIMD VF function.
@@ -542,47 +458,7 @@ private:
     /// Write a native jump's self-described values to the innermost loop's matching slots.
     void EmitJumpCarriedWriteback(const std::vector<ir::ExprPtr>& values, bool isBreak);
 
-    // --- Phase 6: GenerateSinglePrologue helpers ---
-
-    /**
-     * \brief Emit the __global__ AICORE function signature and opening boilerplate.
-     *
-     * Collects dynamic dim variables, builds the parameter list, emits the opening
-     * brace and registers dynamic dims.
-     */
-    void EmitSingleFunctionSignature(const ir::FunctionPtr& func);
-
-    /**
-     * \brief Emit GlobalTensor declarations for one target Program.
-     *
-     * Registers the C++ name (= tensor var name) and pointer ("<name>_ptr") for every
-     * tensor parameter and collects TensorDefs.
-     */
-    void EmitSingleTensorDeclarations(const ir::FunctionPtr& func);
-
-    // --- Offset computation helpers ---
-    std::string ComputeStrideOffset(const ir::TensorTypePtr& tensorType, const ir::MakeTuplePtr& offsets);
-    std::string ComputeNZStrideOffset(const ir::TensorTypePtr& tensorType, const ir::MakeTuplePtr& offsets);
-
-    // --- Phase 7: GenerateGlobalTensorTypeDeclaration helpers ---
-
-    /// Whether an access walks the tensor down columns: transposed, or a single-column window.
-    static bool IsDNAccessLayout(const std::vector<int64_t>& shapeDims, bool isTranspose);
-
-    /// The Stride ctor arguments an access walks the tensor with, row/col exchanged when transposed.
-    std::string BuildAccessStrideArgs(const ir::TensorTypePtr& tensorType,
-                                      const std::optional<std::vector<int>>& tileDims, bool isTranspose, bool isMx,
-                                      bool isMerged = false);
-
-    /**
-     * \brief Emit one GlobalTensor instance over a declaration made by GenerateGlobalTensorTypeDeclaration.
-     *
-     * Renders `<decl>Type <instance>(<pointer>, <decl>ShapeDim5(<shape_args>), <decl>StrideDim5(<stride_args>));`.
-     * When both metadata argument strings are empty, only the pointer is emitted.
-     */
-    void EmitGlobalTensorInstance(const std::string& instanceName, const std::string& declName,
-                                  const std::string& pointerExpr, const std::string& shapeArgs,
-                                  const std::string& strideArgs);
+    std::string ComputeNZStrideOffset(const ir::ExprPtr& tensor, const ir::MakeTuplePtr& offsets);
 
     // Dual-mode context for expression visitor pattern
     std::string currentTargetVar_;               ///< INPUT: Assignment target variable name (for Call expressions)
@@ -621,11 +497,7 @@ private:
     ir::FunctionType currentKernelType_ = ir::FunctionType::OPAQUE;
     std::map<std::string, ir::FunctionPtr> simtCallees_;
     std::map<std::string, ir::FunctionPtr> simdCallees_;
-    std::unordered_map<std::string, std::string> tensorToPointer_; ///< Tensor var name ->raw pointer expression
-    /// Prescan: (tensor cce name, layout key) ->TensorDef. One entry per layout an access needs,
-    /// so every variant of one tensor is a contiguous range (see GetTensorDefs).
-    std::map<std::pair<std::string, std::string>, TensorDef> tensorDefs_;
-    int flatTensorDeclCount_ = 0; ///< Monotonic suffix for DeclareFlatGlobalTensor names, reset per function
+    std::map<std::string, std::string> transferTensors_;
 
     struct LoopWritebackTargets {
         std::vector<ir::VarPtr> continueVars;

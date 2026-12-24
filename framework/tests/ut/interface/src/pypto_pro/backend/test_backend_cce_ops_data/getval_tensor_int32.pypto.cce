@@ -8,10 +8,12 @@ template<class Tile, uint32_t N> struct SyncedTile {
     int64_t mutex_ids[N];
 };
 #endif
+#include <pypto_tensor_wrapper.h>
 #include <pypto_dump.h>
 __aicore__ inline void kernel_impl_vector(__gm__ int32_t* data_ptr)
 {
 
-    auto val = ((int64_t)*((__gm__ int32_t*)data_ptr + 5));
+    auto data = pypto::TensorWrapper<int32_t, 1>{data_ptr, {static_cast<int64_t>(64)}, {static_cast<int64_t>(1)}};
+    auto val = ((int64_t)*((__gm__ int32_t*)data.data() + 5));
 }
 #endif

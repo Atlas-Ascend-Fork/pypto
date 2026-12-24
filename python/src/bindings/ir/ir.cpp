@@ -964,10 +964,6 @@ void BindTypeClass(py::module_& ir)
     // TensorType - const shared_ptr
     auto tensorTypeClass = py::class_<TensorType, ShapedType, std::shared_ptr<TensorType>>(
         ir, "TensorType", "Tensor type representation");
-    tensorTypeClass.def(py::init<const std::vector<ExprPtr>&, DataType, std::optional<MemRefPtr>>(), py::arg("shape"),
-                        py::arg("dtype"), py::arg("memref") = py::none(), "Create a tensor type");
-    tensorTypeClass.def(py::init<const std::vector<int64_t>&, DataType, std::optional<MemRefPtr>>(), py::arg("shape"),
-                        py::arg("dtype"), py::arg("memref") = py::none(), "Create a tensor type");
     tensorTypeClass.def(
         py::init<const std::vector<ExprPtr>&, DataType, std::optional<MemRefPtr>, std::optional<TensorView>>(),
         py::arg("shape"), py::arg("dtype"), py::arg("memref") = py::none(), py::arg("tensor_view") = py::none(),

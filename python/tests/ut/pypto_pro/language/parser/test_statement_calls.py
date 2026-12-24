@@ -34,7 +34,7 @@ _CALLS = [
     ("pl.system.wait_pre_task_end()", "system.wait_pre_task_end", "WaitPreTaskEnd<true>"),
     ("pl.system.set_next_task_start()", "system.set_next_task_start", "SetNextTaskStart<"),
     ("pl.system.icache_preload(1)", "system.icache_preload", "ICachePreLoad("),
-    ("pl.setval(out, 0, 7)", "block.setval", "out_0_ptr + 0"),
+    ("pl.setval(out, 0, 7)", "block.setval", "out_0.data() + 0"),
     ("pl.printf('probe=%d', flag)", "debug.printf", "pypto::aicore::printf("),
     ("pl.trap()", "debug.trap", "trap();"),
 ]
@@ -72,12 +72,15 @@ def _codegen(function):
     "{call}",
     "value = {call}",
 ])
-def test_call_executes_once_when_result_unused(call, ir_name, instruction, body):
+def test_call_executes_once_when_result_unused(call, ir_name, instruction, body, assert_golden):
     function = _parse(body.format(call=call))
     calls = [stmt.value for stmt in function.body.stmts
              if isinstance(stmt, ir.AssignStmt) and isinstance(stmt.value, ir.Call) and stmt.value.name == ir_name]
     assert len(calls) == 1
-    assert _codegen(function).count(instruction) == 1
+    source = _codegen(function)
+    if ir_name == "block.setval":
+        assert_golden(source, "cce", case="setval")
+    assert source.count(instruction) == 1
 
 
 @pytest.mark.parametrize("call,ir_name,instruction", _CALLS, ids=[c[1] for c in _CALLS])

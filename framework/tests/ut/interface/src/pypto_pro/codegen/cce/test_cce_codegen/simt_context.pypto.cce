@@ -1,0 +1,55 @@
+#if defined(__DAV_VEC__)
+#ifndef PYPTO_SYNCED_TILE_DEFINED
+#define PYPTO_SYNCED_TILE_DEFINED
+#include <stdint.h>
+template<class Tile, uint32_t N> struct SyncedTile {
+    using PtoTile = Tile;
+    PtoTile tile;
+    int64_t mutex_ids[N];
+};
+#endif
+#include <pypto_tensor_wrapper.h>
+#include <pypto_dump.h>
+__simt_callee__ inline float add_scalar(float value, float delta)
+{
+    return static_cast<float>((value + delta));
+}
+
+__simt_callee__ inline void store_scalar(__ubuf__ float* tile, uint32_t tile__valid_row, uint32_t tile__valid_col, uint32_t index, float value)
+{
+    tile[index] = value;
+    return;
+}
+
+__simt_callee__ inline float apply_scalar(__ubuf__ float* tile, uint32_t tile__valid_row, uint32_t tile__valid_col, uint32_t index, float delta)
+{
+    auto value = tile[index];
+    auto updated = add_scalar(value, delta);
+    store_scalar(tile, tile__valid_row, tile__valid_col, index, updated);
+    return updated;
+}
+
+__simt_vf__ __launch_bounds__(256) inline void simt_entry(__ubuf__ float* tile, uint32_t tile__valid_row, uint32_t tile__valid_col, __gm__ float* tensor, uint32_t count, float delta)
+{
+    auto thread_x = threadIdx.x;
+    auto block_y = blockDim.y;
+    auto block_z = blockIdx.z;
+    auto grid_x = gridDim.x;
+    auto tid = (threadIdx.x + threadIdx.y * blockDim.x + threadIdx.z * blockDim.x * blockDim.y);
+    auto warp = warpSize;
+    auto rows = (int64_t)(tile__valid_row);
+    auto cols = (int64_t)(tile__valid_col);
+    auto updated = apply_scalar(tile, tile__valid_row, tile__valid_col, tid, delta);
+    *((__gm__ float*)tensor + tid) = updated;
+}
+
+__aicore__ inline void kernel_impl_vector(__gm__ float* tensor_ptr, uint32_t count, float delta)
+{
+
+    auto tensor = pypto::TensorWrapper<float, 1>{tensor_ptr, {static_cast<int64_t>(256)}, {static_cast<int64_t>(1)}};
+    using tile_Type = SyncedTile<Tile<TileType::Vec, float, 1, 256, BLayout::RowMajor, -1, -1, SLayout::NoneBox, 512, PadValue::Null, CompactMode::Normal>, 0>;
+    tile_Type tile{tile_Type::PtoTile(1, 256), {}};
+    TASSIGN(tile.tile, 0x0);
+    cce::async_invoke<simt_entry>(cce::dim3{8, 4, 8}, (__ubuf__ float*)tile.tile.data(), (uint32_t)tile.tile.GetValidRow(), (uint32_t)tile.tile.GetValidCol(), (__gm__ float*)tensor.data(), count, delta);
+}
+#endif

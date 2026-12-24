@@ -129,7 +129,7 @@ program #entry() {
         int64_t %_test_result_0 = ptr.load(ptr.field(%_struct_0_0, field=tag));
         return;
     }
-    function kernel_helper_return_argument_or_fresh incast(tensor<1, int64_t, tensor_view<-2, ND, %out_ptr>> %out_0, int64_t %sel_0) outcast() #entry(false) #type(pro) {
+    function kernel_helper_return_argument_or_fresh incast(tensor<1, int64_t, tensor_view<1, ND>> %out_0, int64_t %sel_0) outcast() #entry(false) #type(pro) {
         ptr<struct<MergeRec>, Local> %_struct_0_0 = local.alloc(type=struct<MergeRec>);
         ptr<struct<MergeRec>, Local> %_struct_1_0 = local.alloc(type=struct<MergeRec>);
         ptr.store(ptr.field(%_struct_0_0, field=tag), 0);

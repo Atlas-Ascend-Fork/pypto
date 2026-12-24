@@ -88,12 +88,8 @@ def test_tensor_annotation_rejects_local_during_python_evaluation(call_style):
 @pytest.mark.parametrize(
     "code",
     [
-        "pl.Tensor[[64], pl.DT_FP32, pl.Output, pl.ND, "
-        "pl.MemRef(pl.MemorySpace.DDR, 0, 1024, 0)]",
-        "pl.Tensor[[64], pl.DT_FP32, pl.ND, pl.Output, "
-        "pl.MemRef(pl.MemorySpace.DDR, 0, 1024, 0)]",
-        "pl.Tensor[[64], pl.DT_FP32, pl.ND, pl.MemRef(pl.MemorySpace.DDR, 0, 1024, 0), "
-        "pl.Output]",
+        "pl.Tensor[[64], pl.DT_FP32, pl.Output, pl.ND]",
+        "pl.Tensor[[64], pl.DT_FP32, pl.ND, pl.Output]",
     ],
 )
 def test_tensor_direction_accepts_any_optional_position_after_dtype(code):
@@ -103,7 +99,7 @@ def test_tensor_direction_accepts_any_optional_position_after_dtype(code):
     result = resolver.resolve_param_type(node, parameter_name="out", parameter_index=3)
 
     assert isinstance(result, ir.TensorType)
-    assert result.memref is not None
+    assert result.memref is None
     assert result.tensor_view.layout == ir.Layout.ND
     assert resolver.param_directions == {3: pl.Output}
 

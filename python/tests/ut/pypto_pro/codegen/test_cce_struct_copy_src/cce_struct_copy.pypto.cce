@@ -19,10 +19,12 @@ struct CceCopyOuter {
     int64_t flags[2][2];
     CceCopyChild children[2];
 };
+#include <pypto_tensor_wrapper.h>
 #include <pypto_dump.h>
 __aicore__ inline void cce_struct_copy_kernel_impl_vector(__gm__ int64_t* out_0_ptr)
 {
 
+    auto out_0 = pypto::TensorWrapper<int64_t, 1>{out_0_ptr, {static_cast<int64_t>(4)}, {static_cast<int64_t>(1)}};
     CceCopyOuter _struct_0_0_storage;
     CceCopyOuter _copy_1_0_storage;
     CceCopyChild _array_2_0_storage[2];
@@ -45,16 +47,16 @@ __aicore__ inline void cce_struct_copy_kernel_impl_vector(__gm__ int64_t* out_0_
     _array_2_0_storage[0] = _array_3_0_storage[1];
     auto __pypto_load_2 = _copy_1_0_storage.child.x;
     auto _expr_tmp_9_0 = __pypto_load_2;
-    *((__gm__ int64_t*)out_0_ptr + 0) = _expr_tmp_9_0;
+    *((__gm__ int64_t*)out_0.data() + (0 * (out_0.GetStride(0)))) = _expr_tmp_9_0;
     auto __pypto_load_3 = _struct_0_0_storage.children[1].x;
     auto _expr_tmp_12_0 = __pypto_load_3;
-    *((__gm__ int64_t*)out_0_ptr + 1) = _expr_tmp_12_0;
+    *((__gm__ int64_t*)out_0.data() + (1 * (out_0.GetStride(0)))) = _expr_tmp_12_0;
     auto __pypto_load_4 = _struct_0_0_storage.flags[0][0];
     auto _expr_tmp_15_0 = __pypto_load_4;
-    *((__gm__ int64_t*)out_0_ptr + 2) = _expr_tmp_15_0;
+    *((__gm__ int64_t*)out_0.data() + (2 * (out_0.GetStride(0)))) = _expr_tmp_15_0;
     auto __pypto_load_5 = _array_2_0_storage[0].x;
     auto _expr_tmp_17_0 = __pypto_load_5;
-    *((__gm__ int64_t*)out_0_ptr + 3) = _expr_tmp_17_0;
+    *((__gm__ int64_t*)out_0.data() + (3 * (out_0.GetStride(0)))) = _expr_tmp_17_0;
     return;
 }
 #endif

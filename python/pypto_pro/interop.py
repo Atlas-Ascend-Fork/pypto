@@ -21,7 +21,6 @@ from pypto._build_online import BuildOnlinePyptoImplManager
 from pypto.pypto_impl import codegen, ir
 
 from ._errors import InvalidArgument, NotSupported
-from .runtime.entry_params import collect_dyn_vars
 from .runtime.jit import (
     _codegen,
     _entry_param_declarations,
@@ -106,9 +105,8 @@ def export_device(kernel: object, *, shapes: Mapping[str, Sequence[int]], arch: 
             function = _get_kernel_ir_function(program)
             for parameter in function.params:
                 typ = parameter.type
-                if isinstance(typ, ir.TensorType) and typ.tensor_view is not None:
-                    if typ.tensor_view.layout != ir.Layout.ND:
-                        raise NotSupported("device export requires packed ND tensor parameters")
+                if isinstance(typ, ir.TensorType) and typ.tensor_view.layout != ir.Layout.ND:
+                    raise NotSupported("device export requires packed ND tensor parameters")
             effects.append(codegen.device_tensor_access(function))
         result = _codegen(prepared, debug_line_info=kernel._debug_line_info is True)
     if (
@@ -124,7 +122,7 @@ def export_device(kernel: object, *, shapes: Mapping[str, Sequence[int]], arch: 
     if len(names) != len(result.param_specs):
         raise NotSupported("specialized Pro entry has extra parameters")
     parameters = []
-    dynamic: dict[str, int] = {}
+    dynamic: list[str] = []
     for i, (name, spec) in enumerate(zip(names, result.param_specs)):
         if spec.kind.name == "SCALAR":
             parameters.append(DeviceParameter(name, spec.dtype.to_c_type_string(), None, "scalar"))
@@ -136,8 +134,7 @@ def export_device(kernel: object, *, shapes: Mapping[str, Sequence[int]], arch: 
             raise InvalidArgument(f"device export rank mismatch for {name}")
         for extent, expression in zip(shape, spec.shape):
             if isinstance(expression, str):
-                if dynamic.setdefault(expression, extent) != extent:
-                    raise InvalidArgument(f"inconsistent extents for {expression}")
+                dynamic.append(str(extent))
             elif expression != extent:
                 raise InvalidArgument(f"device export shape mismatch for {name}")
         access = {engine[i] for engine in effects} - {"none"}
@@ -147,7 +144,7 @@ def export_device(kernel: object, *, shapes: Mapping[str, Sequence[int]], arch: 
     # Expose exactly the user's arguments. Resolve additional dynamic dimension
     # slots from the concrete view contract, in the same order as the native JIT.
     formals = result.entry_params[:len(names)]
-    arguments = [name for _, name, _ in formals] + [str(dynamic[d]) for d in collect_dyn_vars(result.param_specs)]
+    arguments = [name for _, name, _ in formals] + dynamic
     symbol = result.kernel_name + "_device"
     cores = tuple(core for core, active in (("aic", result.has_cube), ("aiv", result.has_vector)) if active)
     lanes = 2 if len(cores) == 2 else int(result.has_vector)

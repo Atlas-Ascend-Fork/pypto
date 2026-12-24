@@ -40,12 +40,12 @@ def _compile_to_cce(kernel) -> str:
 
 
 def _source_golden(kernel, golden_name: str) -> str:
-    """Whole generated CCE source, compared against the .pypto golden.
+    """Whole generated CCE source, compared against the .pypto.cce golden.
 
     Set PYPTO_RENDER_IR=1 to (re)generate the golden files.
     """
     source = _compile_to_cce(kernel)
-    golden_path = _GOLDEN_DIR / f"{golden_name}.pypto"
+    golden_path = _GOLDEN_DIR / f"{golden_name}.pypto.cce"
     if os.environ.get("PYPTO_RENDER_IR"):
         golden_path.parent.mkdir(parents=True, exist_ok=True)
         golden_path.write_text(source.rstrip("\n") + "\n", encoding="utf-8")
@@ -290,8 +290,8 @@ def test_conv_load_clamps_window_c_when_cin_tails():
             window = g.next()
             pl.load(window, x, [0, 0, 0, 0])
 
-    src = _compile_to_cce(k)
-    assert re.search(r"__conv_gt0Shape\(1, \(\(16 < \(3 - 0\) \? 16 : \(3 - 0\)\) < \(static_cast<int64_t>\(", src)
+    src = _source_golden(k, "conv_cin_tail")
+    assert ".SetShape<1, 2, 3, 4>(1, ((16 < (3 - 0) ? 16 : (3 - 0)) < " in src
     assert re.search(
         r"GetValidShape\(1\)\) \* static_cast<int64_t>\([^)]*\.GetValidShape\(4\)\)\)"
         r" \? \(16 < \(3 - 0\) \? 16 : \(3 - 0\)\)",
@@ -330,14 +330,16 @@ def test_conv_fmap_load_and_img2col_follow_valid_shape():
             pl.load(window, x, [0, 0, 2, 0])
             pl.img2col(dst, window, config=cfg, pos_m=0, pos_k=0)
 
-    src = _compile_to_cce(k)
-    assert re.search(r"__conv_gt0Shape\(1, .*, \(2 < static_cast<int64_t>\([^)]*\.GetValidShape\(2\)\) \? 2", src)
+    src = _source_golden(k, "conv_valid_window")
+    assert re.search(
+        r"\.SetShape<1, 2, 3, 4>\(1, .*, \(2 < static_cast<int64_t>\([^)]*\.GetValidShape\(2\)\) \? 2", src
+    )
     assert (
         "ConvTile<pto::TileType::Mat, half, 256, pto::Layout::NC1HWC0, pto::ConvTileShape<-1, -1, -1, -1, -1>>" in src
     )
-    assert re.search(r"TASSIGN\(__conv_gt0_packed, \(uint64_t\)\([^)]*\.data\(\)\)\);", src)
-    assert "TLOAD(__conv_gt0_packed, __conv_gt0);" in src
-    assert "__conv_gt0_packed.SetStride" not in src
+    assert re.search(r"TASSIGN\(__transfer0_packed0, \(uint64_t\)\([^)]*\.data\(\)\)\);", src)
+    assert "TLOAD(__transfer0_packed0, __transfer0);" in src
+    assert "__transfer0_packed0.SetStride" not in src
     assert re.search(r"\.SetFmapH\(static_cast<uint16_t>\([^)]*\.GetValidShape\(2\)\)\);", src)
     assert re.search(r"\.SetFmapW\(static_cast<uint16_t>\([^)]*\.GetValidShape\(3\)\)\);", src)
     assert re.search(
@@ -358,9 +360,9 @@ def test_conv_load_with_strides_sets_them_on_the_load_descriptor():
             pl.load(fmap.next(), x, [0, 0, 0, 0])
 
     src = _compile_to_cce(k)
-    load = src.index("TLOAD(__conv_gt0_packed, __conv_gt0);")
-    assert src.index("__conv_gt0_packed.SetStrideH(2);") < load
-    assert src.index("__conv_gt0_packed.SetStrideW(3);") < load
+    load = src.index("TLOAD(__transfer0_packed0, __transfer0);")
+    assert src.index("__transfer0_packed0.SetStrideH(2);") < load
+    assert src.index("__transfer0_packed0.SetStrideW(3);") < load
 
 
 def test_sanitizer_skips_conv_load_bounds_and_keeps_matrix_load_bounds(tmp_path):

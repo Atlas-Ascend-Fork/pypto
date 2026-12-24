@@ -32,6 +32,8 @@ template<class Tile, uint32_t N> struct SyncedTile {
 // line 0
 #include <pypto_datamove.h>
 // line 0
+#include <pypto_tensor_wrapper.h>
+// line 0
 #include <pypto_dump.h>
 // line 78 "<build>/pipeline_generated.py"
 __aicore__ inline void pipeline_kernel_impl_cube()
@@ -86,6 +88,8 @@ template<class Tile, uint32_t N> struct SyncedTile {
 };
 // line 0
 #endif
+// line 0
+#include <pypto_tensor_wrapper.h>
 // line 0
 #include <pypto_dump.h>
 // line 78 "<build>/pipeline_generated.py"

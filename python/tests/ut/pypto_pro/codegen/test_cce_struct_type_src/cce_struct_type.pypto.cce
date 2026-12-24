@@ -18,10 +18,13 @@ struct CceRecPair {
     int64_t x;
     int64_t y;
 };
+#include <pypto_tensor_wrapper.h>
 #include <pypto_dump.h>
 __aicore__ inline void cce_struct_type_kernel_impl_vector(__gm__ float* out_0_ptr, __gm__ int64_t* ints_0_ptr, int64_t select_0)
 {
 
+    auto out_0 = pypto::TensorWrapper<float, 1>{out_0_ptr, {static_cast<int64_t>(2)}, {static_cast<int64_t>(1)}};
+    auto ints_0 = pypto::TensorWrapper<int64_t, 1>{ints_0_ptr, {static_cast<int64_t>(2)}, {static_cast<int64_t>(1)}};
     CceRec _struct_0_0_storage;
     CceRecPair _struct_1_0_storage;
     CceRecPair _struct_2_0_storage;
@@ -47,16 +50,16 @@ __aicore__ inline void cce_struct_type_kernel_impl_vector(__gm__ float* out_0_pt
         _struct_1_0_storage.x = _expr_tmp_2_0;
         continue;
     }
-    *((__gm__ float*)out_0_ptr + 0) = snapshot_0;
+    *((__gm__ float*)out_0.data() + (0 * (out_0.GetStride(0)))) = snapshot_0;
     auto __pypto_load_2 = _struct_0_0_storage.ratio;
     auto _expr_tmp_3_0 = __pypto_load_2;
-    *((__gm__ float*)out_0_ptr + 1) = _expr_tmp_3_0;
+    *((__gm__ float*)out_0.data() + (1 * (out_0.GetStride(0)))) = _expr_tmp_3_0;
     auto __pypto_load_3 = _struct_1_0_storage.x;
     auto _expr_tmp_4_0 = __pypto_load_3;
-    *((__gm__ int64_t*)ints_0_ptr + 0) = _expr_tmp_4_0;
+    *((__gm__ int64_t*)ints_0.data() + (0 * (ints_0.GetStride(0)))) = _expr_tmp_4_0;
     auto __pypto_load_4 = _struct_2_0_storage.y;
     auto _expr_tmp_5_0 = __pypto_load_4;
-    *((__gm__ int64_t*)ints_0_ptr + 1) = _expr_tmp_5_0;
+    *((__gm__ int64_t*)ints_0.data() + (1 * (ints_0.GetStride(0)))) = _expr_tmp_5_0;
     return;
 }
 #endif

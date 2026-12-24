@@ -1,0 +1,89 @@
+#if defined(__DAV_CUBE__)
+#ifndef PYPTO_SYNCED_TILE_DEFINED
+#define PYPTO_SYNCED_TILE_DEFINED
+#include <stdint.h>
+template<class Tile, uint32_t N> struct SyncedTile {
+    using PtoTile = Tile;
+    PtoTile tile;
+    int64_t mutex_ids[N];
+};
+#endif
+#include <pypto_datamove.h>
+#include <pypto_tensor_wrapper.h>
+#include <pypto_dump.h>
+__aicore__ inline void _transposed_only_kernel_impl_cube(__gm__ half* x_0_ptr, __gm__ float* out_0_ptr)
+{
+
+    auto x_0 = pypto::TensorWrapper<half, 2>{x_0_ptr, {static_cast<int64_t>(64), static_cast<int64_t>(64)}, {static_cast<int64_t>(64), static_cast<int64_t>(1)}};
+    auto out_0 = pypto::TensorWrapper<float, 2>{out_0_ptr, {static_cast<int64_t>(64), static_cast<int64_t>(64)}, {static_cast<int64_t>(64), static_cast<int64_t>(1)}};
+    using __transfer1Type = pto::GlobalTensor<float, pto::TileShape2D<float, pto::DYNAMIC, pto::DYNAMIC, Layout::ND>, pto::Stride<1, 1, 1, -1, -1>, Layout::ND>;
+    __transfer1Type __transfer1;
+    using __transfer0Type = pto::GlobalTensor<half, pto::TileShape2D<half, pto::DYNAMIC, pto::DYNAMIC, Layout::DN>, pto::Stride<1, 1, 1, -1, -1>, Layout::DN>;
+    __transfer0Type __transfer0;
+    int64_t _tuple_anchor_0_0[] = {static_cast<int64_t>(64), static_cast<int64_t>(64)};
+    int64_t _tuple_anchor_1_0[] = {static_cast<int64_t>(0)};
+    using _tg_l1_tiles_0_0_Type = SyncedTile<Tile<TileType::Mat, half, 64, 64, BLayout::ColMajor, -1, -1, SLayout::RowMajor, 512, PadValue::Null, CompactMode::Normal>, 1>;
+    _tg_l1_tiles_0_0_Type _tg_l1_tiles_0_0{_tg_l1_tiles_0_0_Type::PtoTile(64, 64), {0}};
+    TASSIGN(_tg_l1_tiles_0_0.tile, 0x0);
+    SyncedTile<Tile<TileType::Mat, half, 64, 64, BLayout::ColMajor, -1, -1, SLayout::RowMajor, 512, PadValue::Null, CompactMode::Normal>, 1> _tg_l1_tiles_0[] = {static_cast<SyncedTile<Tile<TileType::Mat, half, 64, 64, BLayout::ColMajor, -1, -1, SLayout::RowMajor, 512, PadValue::Null, CompactMode::Normal>, 1>>(_tg_l1_tiles_0_0)};
+    int64_t _tuple_anchor_2_0[] = {static_cast<int64_t>(64), static_cast<int64_t>(64)};
+    int64_t _tuple_anchor_3_0[] = {static_cast<int64_t>(1)};
+    using _tg_left_tiles_0_0_Type = SyncedTile<Tile<TileType::Left, half, 64, 64, BLayout::ColMajor, -1, -1, SLayout::RowMajor, 512, PadValue::Null, CompactMode::Normal>, 1>;
+    _tg_left_tiles_0_0_Type _tg_left_tiles_0_0{_tg_left_tiles_0_0_Type::PtoTile(64, 64), {1}};
+    TASSIGN(_tg_left_tiles_0_0.tile, 0x0);
+    SyncedTile<Tile<TileType::Left, half, 64, 64, BLayout::ColMajor, -1, -1, SLayout::RowMajor, 512, PadValue::Null, CompactMode::Normal>, 1> _tg_left_tiles_0[] = {static_cast<SyncedTile<Tile<TileType::Left, half, 64, 64, BLayout::ColMajor, -1, -1, SLayout::RowMajor, 512, PadValue::Null, CompactMode::Normal>, 1>>(_tg_left_tiles_0_0)};
+    int64_t _tuple_anchor_4_0[] = {static_cast<int64_t>(64), static_cast<int64_t>(64)};
+    int64_t _tuple_anchor_5_0[] = {static_cast<int64_t>(2)};
+    using _tg_right_tiles_0_0_Type = SyncedTile<Tile<TileType::Right, half, 64, 64, BLayout::RowMajor, -1, -1, SLayout::ColMajor, 512, PadValue::Null, CompactMode::Normal>, 1>;
+    _tg_right_tiles_0_0_Type _tg_right_tiles_0_0{_tg_right_tiles_0_0_Type::PtoTile(64, 64), {2}};
+    TASSIGN(_tg_right_tiles_0_0.tile, 0x0);
+    SyncedTile<Tile<TileType::Right, half, 64, 64, BLayout::RowMajor, -1, -1, SLayout::ColMajor, 512, PadValue::Null, CompactMode::Normal>, 1> _tg_right_tiles_0[] = {static_cast<SyncedTile<Tile<TileType::Right, half, 64, 64, BLayout::RowMajor, -1, -1, SLayout::ColMajor, 512, PadValue::Null, CompactMode::Normal>, 1>>(_tg_right_tiles_0_0)};
+    int64_t _tuple_anchor_6_0[] = {static_cast<int64_t>(64), static_cast<int64_t>(64)};
+    int64_t _tuple_anchor_7_0[] = {static_cast<int64_t>(3)};
+    using _tg_acc_tiles_0_0_Type = SyncedTile<Tile<TileType::Acc, float, 64, 64, BLayout::ColMajor, -1, -1, SLayout::RowMajor, 1024, PadValue::Null, CompactMode::Normal>, 1>;
+    _tg_acc_tiles_0_0_Type _tg_acc_tiles_0_0{_tg_acc_tiles_0_0_Type::PtoTile(64, 64), {3}};
+    TASSIGN(_tg_acc_tiles_0_0.tile, 0x0);
+    SyncedTile<Tile<TileType::Acc, float, 64, 64, BLayout::ColMajor, -1, -1, SLayout::RowMajor, 1024, PadValue::Null, CompactMode::Normal>, 1> _tg_acc_tiles_0[] = {static_cast<SyncedTile<Tile<TileType::Acc, float, 64, 64, BLayout::ColMajor, -1, -1, SLayout::RowMajor, 1024, PadValue::Null, CompactMode::Normal>, 1>>(_tg_acc_tiles_0_0)};
+    int64_t _tuple_anchor_8_0[] = {static_cast<int64_t>(0), static_cast<int64_t>(0)};
+    int64_t _tuple_anchor_9_0[] = {static_cast<int64_t>(1), static_cast<int64_t>(0)};
+    get_buf(PIPE_MTE2, 0, 0);
+    __transfer0.SetShape<3, 4>(static_cast<int64_t>(_tg_l1_tiles_0[0].tile.GetValidRow()), static_cast<int64_t>(_tg_l1_tiles_0[0].tile.GetValidCol()));
+    __transfer0.SetStride<3, 4>(x_0.GetStride(1), x_0.GetStride(0));
+    TASSIGN(__transfer0, x_0.data() + (0 * (x_0.GetStride(0)) + 0 * (x_0.GetStride(1))));
+    TLOAD(_tg_l1_tiles_0[0].tile, __transfer0);
+    rls_buf(PIPE_MTE2, 0, 0);
+    get_buf(PIPE_MTE1, 1, 0);
+    get_buf(PIPE_MTE1, 0, 0);
+    TMOV<Tile<TileType::Left, half, 64, 64, BLayout::ColMajor, -1, -1, SLayout::RowMajor, 512, PadValue::Null, CompactMode::Normal>, Tile<TileType::Mat, half, 64, 64, BLayout::ColMajor, -1, -1, SLayout::RowMajor, 512, PadValue::Null, CompactMode::Normal>>(_tg_left_tiles_0[0].tile, _tg_l1_tiles_0[0].tile);
+    rls_buf(PIPE_MTE1, 1, 0);
+    rls_buf(PIPE_MTE1, 0, 0);
+    get_buf(PIPE_MTE1, 2, 0);
+    get_buf(PIPE_MTE1, 0, 0);
+    TMOV<Tile<TileType::Right, half, 64, 64, BLayout::RowMajor, -1, -1, SLayout::ColMajor, 512, PadValue::Null, CompactMode::Normal>, Tile<TileType::Mat, half, 64, 64, BLayout::ColMajor, -1, -1, SLayout::RowMajor, 512, PadValue::Null, CompactMode::Normal>>(_tg_right_tiles_0[0].tile, _tg_l1_tiles_0[0].tile);
+    rls_buf(PIPE_MTE1, 2, 0);
+    rls_buf(PIPE_MTE1, 0, 0);
+    get_buf(PIPE_M, 3, 0);
+    get_buf(PIPE_M, 1, 0);
+    get_buf(PIPE_M, 2, 0);
+    TMATMUL(_tg_acc_tiles_0[0].tile, _tg_left_tiles_0[0].tile, _tg_right_tiles_0[0].tile);
+    rls_buf(PIPE_M, 3, 0);
+    rls_buf(PIPE_M, 1, 0);
+    rls_buf(PIPE_M, 2, 0);
+    int64_t _tuple_anchor_16_0[] = {static_cast<int64_t>(0), static_cast<int64_t>(0)};
+    get_buf(PIPE_FIX, 3, 0);
+    __transfer1.SetShape<3, 4>(static_cast<int64_t>(_tg_acc_tiles_0[0].tile.GetValidRow()), static_cast<int64_t>(_tg_acc_tiles_0[0].tile.GetValidCol()));
+    __transfer1.SetStride<3, 4>(out_0.GetStride(0), out_0.GetStride(1));
+    TASSIGN(__transfer1, out_0.data() + (0 * (out_0.GetStride(0)) + 0 * (out_0.GetStride(1))));
+    TSTORE(__transfer1, _tg_acc_tiles_0[0].tile);
+    rls_buf(PIPE_FIX, 3, 0);
+    return;
+}
+#endif
+
+
+__aicore__ inline void _transposed_only_kernel_impl(__gm__ half* x_0, __gm__ float* out_0)
+{
+#if defined(__DAV_CUBE__)
+    ::_transposed_only_kernel_impl_cube(x_0, out_0);
+#endif
+}

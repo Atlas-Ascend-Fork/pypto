@@ -5,7 +5,7 @@ program #entry() {
         int64_t _pl_task_id;
     }
 
-    function in_place_sync_rw incast(tensor<256 x 64, half, tensor_view<-2, ND, %src_ptr>> %src_0) outcast() #entry(false) #type(pro) {
+    function in_place_sync_rw incast(tensor<256 x 64, half, tensor_view<64 x 1, ND>> %src_0) outcast() #entry(false) #type(pro) {
         ptr<array<struct<PipeCtx>, 2>, Local> %_array_0_0 = local.alloc(type=array<struct<PipeCtx>, 2>);
         tuple<int64_t, int64_t> %_tuple_anchor_0_0 = tuple(64, 64);
         tuple<int64_t, int64_t> %_tuple_anchor_1_0 = tuple(0, 8192);

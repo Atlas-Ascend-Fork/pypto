@@ -56,16 +56,17 @@ def test_resolve_tensor_with_layout(layout_str, expected_layout):
     assert result.dtype == DataType.FP16
     assert result.tensor_view is not None
     assert result.tensor_view.layout == expected_layout
+    assert [s.value for s in result.tensor_view.stride] == ([128, 1] if expected_layout == ir.Layout.ND else [])
 
 
-def test_resolve_tensor_without_layout_has_no_view():
-    """Tensor without an explicit layout has no TensorView."""
+def test_resolve_tensor_without_layout_defaults_to_contiguous_nd():
     resolver = _make_resolver()
     node = ast.parse("pl.Tensor[[64, 128], pl.DT_FP16]", mode="eval").body
     result = resolver.resolve_type(node)
 
     assert isinstance(result, ir.TensorType)
-    assert result.tensor_view is None
+    assert result.tensor_view.layout == ir.Layout.ND
+    assert [s.value for s in result.tensor_view.stride] == [128, 1]
 
 
 def test_resolve_tensor_layout_invalid():
@@ -126,8 +127,8 @@ def test_resolve_tensor_layout_with_dynamic_shape():
     result = resolver.resolve_param_type(node, parameter_name="x")
 
     assert isinstance(result, ir.TensorType)
-    assert isinstance(result.shape[0], ir.Var)
-    assert result.shape[0].name == "__pypto_dyn_x_0"
+    assert isinstance(result.shape[0], ir.ConstInt)
+    assert result.shape[0].value == -1
     assert result.tensor_view is not None
     assert result.tensor_view.layout == ir.Layout.NZ
 
@@ -146,7 +147,6 @@ def test_resolve_tensor_rejects_dn_with_shape_variable():
         "pl.Tensor[[64, 128], pl.DT_FP16, pl.DN]",
         "pl.Tensor[[64, 128], pl.DT_FP16, DN]",
         "pl.Tensor[[64, 128], pl.DT_FP16, layout_alias]",
-        "pl.Tensor[[64, 128], pl.DT_FP16, pl.DN, pl.MemRef(pl.MemorySpace.DDR, 0, 16384, 0)]",
         "pl.Tensor[[64, 128], pl.DT_FP16, pl.DN, pl.Input]",
         "pl.Tensor[[64], pl.DT_FP16, pl.DN]",
         "pl.Tensor[[pl.DYNAMIC, 128], pl.DT_FP16, pl.DN]",
@@ -338,14 +338,17 @@ def test_backward_compat_bare_layout():
     assert result.tensor_view.layout == ir.Layout.NZ
 
 
-def test_backward_compat_memref():
-    """pl.Tensor[[shape], dtype, pl.MemRef(...)] syntax works."""
+@pytest.mark.parametrize("prefix", ["", "pl.ND, "])
+def test_tensor_parameter_rejects_memref(prefix):
     resolver = _make_resolver()
-    node = ast.parse(
-        "pl.Tensor[[64], pl.DT_FP32, pl.MemRef(pl.MemorySpace.DDR, 0, 1024, 0)]", mode="eval"
-    ).body
-    result = resolver.resolve_type(node)
+    annotation = f"pl.Tensor[[64], pl.DT_FP32, {prefix}pl.MemRef(pl.MemorySpace.DDR, 0, 1024, 0)]"
+    with pytest.raises(InvalidArgument, match="layout"):
+        resolver.resolve_param_type(ast.parse(annotation, mode="eval").body, parameter_name="x")
 
-    assert isinstance(result, ir.TensorType)
-    assert result.memref is not None
-    assert result.tensor_view is None
+
+def test_eager_tensor_annotation_rejects_memref_after_layout():
+    span = ir.Span.unknown()
+    addr = ir.ConstInt(0, DataType.INT64, span)
+    memref = ir.MemRef(ir.MemorySpace.DDR, addr, 256, span)
+    with pytest.raises(InvalidType, match="layout"):
+        pl.Tensor[[64], pl.DT_FP32, pl.ND, memref]

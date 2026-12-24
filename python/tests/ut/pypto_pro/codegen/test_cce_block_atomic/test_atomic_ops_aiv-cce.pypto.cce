@@ -19,33 +19,39 @@ template<class Tile, uint32_t N> struct SyncedTile {
     int64_t mutex_ids[N];
 };
 #endif
+#include <pypto_tensor_wrapper.h>
 #include <pypto_dump.h>
 __aicore__ inline void _atomic_ops_codegen_kernel_impl_vector(__gm__ int32_t* i32_0_ptr, __gm__ uint64_t* u64_0_ptr, __gm__ float* f32_0_ptr, __gm__ int64_t* out_0_ptr, __gm__ float* fout_0_ptr)
 {
 
-    auto __atomic_old_0 = atomicAdd((__gm__ int32_t*)i32_0_ptr + (0), 1);
-    auto __atomic_old_1 = atomicSub((__gm__ int32_t*)i32_0_ptr + (1), 2);
-    auto __atomic_old_2 = atomicExch((__gm__ int32_t*)i32_0_ptr + (2), 3);
-    auto __atomic_old_3 = atomicMax((__gm__ int32_t*)i32_0_ptr + (3), 4);
-    auto __atomic_old_4 = atomicMin((__gm__ int32_t*)i32_0_ptr + (4), 5);
-    auto __atomic_old_5 = atomicAnd((__gm__ int32_t*)i32_0_ptr + (5), 6);
-    auto __atomic_old_6 = atomicOr((__gm__ int32_t*)i32_0_ptr + (6), 7);
-    auto __atomic_old_7 = atomicXOr((__gm__ int32_t*)i32_0_ptr + (7), 8);
-    auto __atomic_old_8 = atomicInc((__gm__ uint64_t*)u64_0_ptr + (0), 5);
-    auto __atomic_old_9 = atomicDec((__gm__ uint64_t*)u64_0_ptr + (1), 5);
-    auto __atomic_old_10 = atomicCAS((__gm__ int32_t*)i32_0_ptr + (8), 0, 9);
-    auto __atomic_old_11 = atomicAdd((__gm__ float*)f32_0_ptr + (0), 1.5f);
-    st_dev(static_cast<uint32_t>(11), (__gm__ uint32_t*)i32_0_ptr + (10), 0);
-    st_dev(__builtin_bit_cast(uint32_t, 2.5f), (__gm__ uint32_t*)f32_0_ptr + (1), 0);
-    auto __atomic_old_12 = atomicAdd((__gm__ int32_t*)i32_0_ptr + (9), 1);
+    auto i32_0 = pypto::TensorWrapper<int32_t, 1>{i32_0_ptr, {static_cast<int64_t>(64)}, {static_cast<int64_t>(1)}};
+    auto u64_0 = pypto::TensorWrapper<uint64_t, 1>{u64_0_ptr, {static_cast<int64_t>(64)}, {static_cast<int64_t>(1)}};
+    auto f32_0 = pypto::TensorWrapper<float, 1>{f32_0_ptr, {static_cast<int64_t>(64)}, {static_cast<int64_t>(1)}};
+    auto out_0 = pypto::TensorWrapper<int64_t, 1>{out_0_ptr, {static_cast<int64_t>(2)}, {static_cast<int64_t>(1)}};
+    auto fout_0 = pypto::TensorWrapper<float, 1>{fout_0_ptr, {static_cast<int64_t>(1)}, {static_cast<int64_t>(1)}};
+    auto __atomic_old_0 = atomicAdd((__gm__ int32_t*)i32_0.data() + (0), 1);
+    auto __atomic_old_1 = atomicSub((__gm__ int32_t*)i32_0.data() + (1), 2);
+    auto __atomic_old_2 = atomicExch((__gm__ int32_t*)i32_0.data() + (2), 3);
+    auto __atomic_old_3 = atomicMax((__gm__ int32_t*)i32_0.data() + (3), 4);
+    auto __atomic_old_4 = atomicMin((__gm__ int32_t*)i32_0.data() + (4), 5);
+    auto __atomic_old_5 = atomicAnd((__gm__ int32_t*)i32_0.data() + (5), 6);
+    auto __atomic_old_6 = atomicOr((__gm__ int32_t*)i32_0.data() + (6), 7);
+    auto __atomic_old_7 = atomicXOr((__gm__ int32_t*)i32_0.data() + (7), 8);
+    auto __atomic_old_8 = atomicInc((__gm__ uint64_t*)u64_0.data() + (0), 5);
+    auto __atomic_old_9 = atomicDec((__gm__ uint64_t*)u64_0.data() + (1), 5);
+    auto __atomic_old_10 = atomicCAS((__gm__ int32_t*)i32_0.data() + (8), 0, 9);
+    auto __atomic_old_11 = atomicAdd((__gm__ float*)f32_0.data() + (0), 1.5f);
+    st_dev(static_cast<uint32_t>(11), (__gm__ uint32_t*)i32_0.data() + (10), 0);
+    st_dev(__builtin_bit_cast(uint32_t, 2.5f), (__gm__ uint32_t*)f32_0.data() + (1), 0);
+    auto __atomic_old_12 = atomicAdd((__gm__ int32_t*)i32_0.data() + (9), 1);
     auto _expr_tmp_0_0 = __atomic_old_12;
-    *((__gm__ int64_t*)out_0_ptr + 0) = ((int64_t)_expr_tmp_0_0);
-    auto __atomic_old_13 = static_cast<int32_t>(ld_dev((__gm__ uint32_t*)i32_0_ptr + (10), 0));
+    *((__gm__ int64_t*)out_0.data() + 0) = ((int64_t)_expr_tmp_0_0);
+    auto __atomic_old_13 = static_cast<int32_t>(ld_dev((__gm__ uint32_t*)i32_0.data() + (10), 0));
     auto _expr_tmp_1_0 = __atomic_old_13;
-    *((__gm__ int64_t*)out_0_ptr + 1) = ((int64_t)_expr_tmp_1_0);
-    auto __atomic_old_14 = __builtin_bit_cast(float, static_cast<uint32_t>(ld_dev((__gm__ uint32_t*)f32_0_ptr + (2), 0)));
+    *((__gm__ int64_t*)out_0.data() + 1) = ((int64_t)_expr_tmp_1_0);
+    auto __atomic_old_14 = __builtin_bit_cast(float, static_cast<uint32_t>(ld_dev((__gm__ uint32_t*)f32_0.data() + (2), 0)));
     auto _expr_tmp_2_0 = __atomic_old_14;
-    *((__gm__ float*)fout_0_ptr + 0) = _expr_tmp_2_0;
+    *((__gm__ float*)fout_0.data() + 0) = _expr_tmp_2_0;
     return;
 }
 #endif

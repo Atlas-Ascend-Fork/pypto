@@ -9,10 +9,12 @@ template<class Tile, uint32_t N> struct SyncedTile {
 };
 #endif
 #include <pypto_datamove.h>
+#include <pypto_tensor_wrapper.h>
 #include <pypto_dump.h>
 __aicore__ inline void _dynamic_sync_kernel_impl_cube(__gm__ int32_t* x_0_ptr, int32_t event_id_0)
 {
 
+    auto x_0 = pypto::TensorWrapper<int32_t, 1>{x_0_ptr, {static_cast<int64_t>(1)}, {static_cast<int64_t>(1)}};
     set_intra_block(PIPE_S, event_id_0);
     wait_intra_block(PIPE_S, event_id_0);
     return;

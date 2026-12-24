@@ -53,6 +53,17 @@ ExprPtr TileDim(const ExprPtr& tile, int axis)
                                             tile->span_);
 }
 
+ExprPtr TensorAxis(const ExprPtr& tensor, size_t axis, bool stride)
+{
+    auto type = As<TensorType>(tensor->GetType());
+    const auto& dim = stride ? type->tensor_view_.stride[axis] : type->shape_[axis];
+    if (As<ConstInt>(dim)->value_ != kDynamicDim) {
+        return dim;
+    }
+    return OpRegistry::GetInstance().Create(stride ? "tensor.stride" : "tensor.shape", {tensor},
+                                            {{"axis", static_cast<int>(axis)}}, tensor->span_);
+}
+
 ExprPtr Int64Const(int64_t v) { return std::make_shared<ConstInt>(v, DataType::INT64, Span::Unknown()); }
 
 ExprPtr RuntimeTileAddr(const ExprPtr& tile)
@@ -77,11 +88,13 @@ std::pair<int64_t, int64_t> TileDims(const ExprPtr& tile)
     return {dim0->value_, dim1->value_};
 }
 
-ExprPtr ShapeProduct(const ShapedTypePtr& type, const Span& span)
+ExprPtr ShapeProduct(const ExprPtr& tensor, const Span& span)
 {
     ExprPtr numel = Int64Const(1);
-    for (const auto& d : type->shape_)
-        numel = MakeMul(numel, d, span);
+    const auto rank = As<TensorType>(tensor->GetType())->shape_.size();
+    for (size_t axis = 0; axis < rank; ++axis) {
+        numel = MakeMul(numel, TensorAxis(tensor, axis), span);
+    }
     return numel;
 }
 

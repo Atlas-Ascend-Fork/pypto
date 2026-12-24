@@ -22,15 +22,14 @@ class _TileGroupCursor {
 public:
     int64_t cube; int64_t vector;
 };
+#include <pypto_tensor_wrapper.h>
 #include <pypto_dump.h>
 __aicore__ inline void _l5101_mixed_cube_vector_kernel_impl_cube(__gm__ half* x_0_ptr)
 {
 
-    using x_0ShapeDim5 = pto::TileShape2D<half, pto::DYNAMIC, pto::DYNAMIC, Layout::ND>;
-    using x_0StrideDim5 = pto::Stride<-1, -1, -1, -1, -1>;
-    using x_0Type = GlobalTensor<half, x_0ShapeDim5, x_0StrideDim5, Layout::ND>;
-    x_0Type x_0(x_0_ptr, x_0ShapeDim5(), x_0StrideDim5(1, 1, 1, 32, 1));
-
+    auto x_0 = pypto::TensorWrapper<half, 2>{x_0_ptr, {static_cast<int64_t>(64), static_cast<int64_t>(32)}, {static_cast<int64_t>(32), static_cast<int64_t>(1)}};
+    using __transfer0Type = pto::GlobalTensor<half, pto::TileShape2D<half, pto::DYNAMIC, pto::DYNAMIC, Layout::ND>, pto::Stride<1, 1, 1, -1, -1>, Layout::ND>;
+    __transfer0Type __transfer0;
     int64_t _tuple_anchor_0_0[] = {static_cast<int64_t>(32), static_cast<int64_t>(32)};
     int64_t _tuple_anchor_1_0[] = {static_cast<int64_t>(0), static_cast<int64_t>(1)};
     using _tg_group_tiles_0_0_Type = SyncedTile<Tile<TileType::Mat, half, 32, 32, BLayout::ColMajor, -1, -1, SLayout::RowMajor, 512, PadValue::Null, CompactMode::Normal>, 1>;
@@ -46,9 +45,10 @@ __aicore__ inline void _l5101_mixed_cube_vector_kernel_impl_cube(__gm__ half* x_
         int64_t _tuple_anchor_4_0[] = {static_cast<int64_t>(_expr_tmp_3_0), static_cast<int64_t>(0)};
         auto __sync_id_0 = _tg_group_tiles_0[index__iterator_0].mutex_ids[0];
         get_buf(PIPE_MTE2, __sync_id_0, 0);
-        x_0.SetShape<pto::GlobalTensorDim::DIM_3, pto::GlobalTensorDim::DIM_4>(static_cast<int64_t>(_tg_group_tiles_0[index__iterator_0].tile.GetValidRow()), static_cast<int64_t>(_tg_group_tiles_0[index__iterator_0].tile.GetValidCol()));
-        TASSIGN(x_0, x_0_ptr + (_expr_tmp_3_0 * (32) + 0));
-        TLOAD(_tg_group_tiles_0[index__iterator_0].tile, x_0);
+        __transfer0.SetShape<3, 4>(static_cast<int64_t>(_tg_group_tiles_0[index__iterator_0].tile.GetValidRow()), static_cast<int64_t>(_tg_group_tiles_0[index__iterator_0].tile.GetValidCol()));
+        __transfer0.SetStride<3, 4>(x_0.GetStride(0), x_0.GetStride(1));
+        TASSIGN(__transfer0, x_0.data() + (_expr_tmp_3_0 * (x_0.GetStride(0)) + 0 * (x_0.GetStride(1))));
+        TLOAD(_tg_group_tiles_0[index__iterator_0].tile, __transfer0);
         rls_buf(PIPE_MTE2, __sync_id_0, 0);
         continue;
     }
@@ -63,9 +63,10 @@ __aicore__ inline void _l5101_mixed_cube_vector_kernel_impl_cube(__gm__ half* x_
         rls_buf(PIPE_FIX, __sync_id_1, 0);
         auto _expr_tmp_7_0 = static_cast<int64_t>((index__iterator_1 * 32));
         int64_t _tuple_anchor_8_0[] = {static_cast<int64_t>(_expr_tmp_7_0), static_cast<int64_t>(0)};
-        x_0.SetShape<pto::GlobalTensorDim::DIM_3, pto::GlobalTensorDim::DIM_4>(static_cast<int64_t>(ub_0.tile.GetValidRow()), static_cast<int64_t>(ub_0.tile.GetValidCol()));
-        TASSIGN(x_0, x_0_ptr + (_expr_tmp_7_0 * (32) + 0));
-        TSTORE(x_0, ub_0.tile);
+        __transfer0.SetShape<3, 4>(static_cast<int64_t>(ub_0.tile.GetValidRow()), static_cast<int64_t>(ub_0.tile.GetValidCol()));
+        __transfer0.SetStride<3, 4>(x_0.GetStride(0), x_0.GetStride(1));
+        TASSIGN(__transfer0, x_0.data() + (_expr_tmp_7_0 * (x_0.GetStride(0)) + 0 * (x_0.GetStride(1))));
+        TSTORE(__transfer0, ub_0.tile);
         continue;
     }
     return;

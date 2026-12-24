@@ -1,0 +1,35 @@
+#if defined(__DAV_VEC__)
+#ifndef PYPTO_SYNCED_TILE_DEFINED
+#define PYPTO_SYNCED_TILE_DEFINED
+#include <stdint.h>
+template<class Tile, uint32_t N> struct SyncedTile {
+    using PtoTile = Tile;
+    PtoTile tile;
+    int64_t mutex_ids[N];
+};
+#endif
+#include <pypto_tensor_wrapper.h>
+#include <pypto_dump.h>
+__aicore__ inline void kernel_impl_vector(__gm__ half* tensor_ptr)
+{
+
+    auto tensor = pypto::TensorWrapper<half, 4, false>{tensor_ptr, {static_cast<int64_t>(2), static_cast<int64_t>(3), static_cast<int64_t>(64), static_cast<int64_t>(64)}};
+    using __transfer0Type = pto::GlobalTensor<half, pto::TileShape2D<half, pto::DYNAMIC, pto::DYNAMIC, Layout::NZ>, pto::BaseShape2D<half, pto::DYNAMIC, pto::DYNAMIC, Layout::NZ>, Layout::NZ>;
+    __transfer0Type __transfer0;
+    using tile_Type = SyncedTile<Tile<TileType::Vec, half, 32, 32, BLayout::ColMajor, -1, -1, SLayout::RowMajor, 512, PadValue::Null, CompactMode::Normal>, 0>;
+    tile_Type tile{tile_Type::PtoTile(32, 32), {}};
+    TASSIGN(tile.tile, 0x0);
+    const __transfer0Type::Shape __transfer0_shape0(static_cast<int64_t>(tile.tile.GetValidRow()), static_cast<int64_t>(tile.tile.GetValidCol()));
+    __transfer0.SetShape<1, 2>(__transfer0_shape0.shape[1], __transfer0_shape0.shape[2]);
+    const __transfer0Type::Stride __transfer0_stride1(((tensor.GetShape(2) + 15) / 16 * 16), ((tensor.GetShape(3) + 15) / 16 * 16));
+    __transfer0.SetStride<0, 1>(__transfer0_stride1.stride[0], __transfer0_stride1.stride[1]);
+    TASSIGN(__transfer0, tensor.data() + (1 * tensor.GetShape(1) * ((tensor.GetShape(2) + 15) / 16 * 16) * ((tensor.GetShape(3) + 15) / 16 * 16) + 2 * ((tensor.GetShape(2) + 15) / 16 * 16) * ((tensor.GetShape(3) + 15) / 16 * 16) + 16 * ((tensor.GetShape(2) + 15) / 16 * 16) + 16 * 16));
+    TLOAD(tile.tile, __transfer0);
+    const __transfer0Type::Shape __transfer0_shape2(static_cast<int64_t>(tile.tile.GetValidRow()), static_cast<int64_t>(tile.tile.GetValidCol()));
+    __transfer0.SetShape<1, 2>(__transfer0_shape2.shape[1], __transfer0_shape2.shape[2]);
+    const __transfer0Type::Stride __transfer0_stride3(((tensor.GetShape(2) + 15) / 16 * 16), ((tensor.GetShape(3) + 15) / 16 * 16));
+    __transfer0.SetStride<0, 1>(__transfer0_stride3.stride[0], __transfer0_stride3.stride[1]);
+    TASSIGN(__transfer0, tensor.data() + (1 * tensor.GetShape(1) * ((tensor.GetShape(2) + 15) / 16 * 16) * ((tensor.GetShape(3) + 15) / 16 * 16) + 2 * ((tensor.GetShape(2) + 15) / 16 * 16) * ((tensor.GetShape(3) + 15) / 16 * 16) + 16 * ((tensor.GetShape(2) + 15) / 16 * 16) + 16 * 16));
+    TSTORE(__transfer0, tile.tile);
+}
+#endif

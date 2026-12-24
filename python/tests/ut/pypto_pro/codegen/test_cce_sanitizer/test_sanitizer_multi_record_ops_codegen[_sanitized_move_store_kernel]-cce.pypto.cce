@@ -23,21 +23,16 @@ class _TileGroupCursor {
 public:
     int64_t cursor;
 };
+#include <pypto_tensor_wrapper.h>
 #include <pypto_dump.h>
 #include <pypto_sanitizer.h>
 __aicore__ inline void _sanitized_move_store_kernel_impl_vector(__gm__ half* x_0_ptr, __gm__ half* y_0_ptr, __gm__ int8_t* sanitizer_log, int64_t sanitizer_log_capacity)
 {
 
-    using x_0ShapeDim5 = pto::TileShape2D<half, pto::DYNAMIC, pto::DYNAMIC, Layout::ND>;
-    using x_0StrideDim5 = pto::Stride<-1, -1, -1, -1, -1>;
-    using x_0Type = GlobalTensor<half, x_0ShapeDim5, x_0StrideDim5, Layout::ND>;
-    x_0Type x_0(x_0_ptr, x_0ShapeDim5(), x_0StrideDim5(1, 1, 1, 64, 1));
-
-    using y_0ShapeDim5 = pto::TileShape2D<half, pto::DYNAMIC, pto::DYNAMIC, Layout::ND>;
-    using y_0StrideDim5 = pto::Stride<-1, -1, -1, -1, -1>;
-    using y_0Type = GlobalTensor<half, y_0ShapeDim5, y_0StrideDim5, Layout::ND>;
-    y_0Type y_0(y_0_ptr, y_0ShapeDim5(), y_0StrideDim5(1, 1, 1, 64, 1));
-
+    auto x_0 = pypto::TensorWrapper<half, 2>{x_0_ptr, {static_cast<int64_t>(128), static_cast<int64_t>(64)}, {static_cast<int64_t>(64), static_cast<int64_t>(1)}};
+    auto y_0 = pypto::TensorWrapper<half, 2>{y_0_ptr, {static_cast<int64_t>(128), static_cast<int64_t>(64)}, {static_cast<int64_t>(64), static_cast<int64_t>(1)}};
+    using __transfer0Type = pto::GlobalTensor<half, pto::TileShape2D<half, pto::DYNAMIC, pto::DYNAMIC, Layout::ND>, pto::Stride<1, 1, 1, -1, -1>, Layout::ND>;
+    __transfer0Type __transfer0;
     auto sanitizer_log_region = PyptoSanitizerLogRegion<true>(sanitizer_log, sanitizer_log_capacity);
     int64_t _tuple_anchor_0_0[] = {static_cast<int64_t>(64), static_cast<int64_t>(64)};
     int64_t _tuple_anchor_1_0[] = {static_cast<int64_t>(0), static_cast<int64_t>(1)};
@@ -69,9 +64,10 @@ __aicore__ inline void _sanitized_move_store_kernel_impl_vector(__gm__ half* x_0
         PyptoSanitizerLog(sanitizer_log_region, sanitizer_log_capacity, 1515847683, __sync_id_0, 1, 1, 33);
         get_buf(PIPE_MTE2, __sync_id_0, 0);
         PyptoSanitizerLog(sanitizer_log_region, sanitizer_log_capacity, 1515847681, 2, _expr_tmp_3_0, 0, 0, 0, 0, 128, 64, 0, 0, 0, (int64_t)(_tg_source_tiles_0[index__iterator_0].tile.GetValidRow()), (int64_t)(_tg_source_tiles_0[index__iterator_0].tile.GetValidCol()), 0, 1, 33);
-        x_0.SetShape<pto::GlobalTensorDim::DIM_3, pto::GlobalTensorDim::DIM_4>(static_cast<int64_t>(_tg_source_tiles_0[index__iterator_0].tile.GetValidRow()), static_cast<int64_t>(_tg_source_tiles_0[index__iterator_0].tile.GetValidCol()));
-        TASSIGN(x_0, x_0_ptr + (_expr_tmp_3_0 * (64) + 0));
-        TLOAD(_tg_source_tiles_0[index__iterator_0].tile, x_0);
+        __transfer0.SetShape<3, 4>(static_cast<int64_t>(_tg_source_tiles_0[index__iterator_0].tile.GetValidRow()), static_cast<int64_t>(_tg_source_tiles_0[index__iterator_0].tile.GetValidCol()));
+        __transfer0.SetStride<3, 4>(x_0.GetStride(0), x_0.GetStride(1));
+        TASSIGN(__transfer0, x_0.data() + (_expr_tmp_3_0 * (x_0.GetStride(0)) + 0 * (x_0.GetStride(1))));
+        TLOAD(_tg_source_tiles_0[index__iterator_0].tile, __transfer0);
         PyptoSanitizerLog(sanitizer_log_region, sanitizer_log_capacity, 1515847683, __sync_id_0, 1, 0, 33);
         rls_buf(PIPE_MTE2, __sync_id_0, 0);
         auto __sync_id_1 = _tg_target_tiles_0[index__iterator_0].mutex_ids[0];
@@ -109,9 +105,10 @@ __aicore__ inline void _sanitized_move_store_kernel_impl_vector(__gm__ half* x_0
         PyptoSanitizerLog(sanitizer_log_region, sanitizer_log_capacity, 1515847683, __sync_id_5, 2, 1, 36);
         get_buf(PIPE_MTE3, __sync_id_5, 0);
         PyptoSanitizerLog(sanitizer_log_region, sanitizer_log_capacity, 1515847681, 2, _expr_tmp_6_0, 0, 0, 0, 0, 128, 64, 0, 0, 0, (int64_t)(_tg_target_tiles_0[index__iterator_0].tile.GetValidRow()), (int64_t)(_tg_target_tiles_0[index__iterator_0].tile.GetValidCol()), 0, 1, 36);
-        y_0.SetShape<pto::GlobalTensorDim::DIM_3, pto::GlobalTensorDim::DIM_4>(static_cast<int64_t>(_tg_target_tiles_0[index__iterator_0].tile.GetValidRow()), static_cast<int64_t>(_tg_target_tiles_0[index__iterator_0].tile.GetValidCol()));
-        TASSIGN(y_0, y_0_ptr + (_expr_tmp_6_0 * (64) + 0));
-        TSTORE(y_0, _tg_target_tiles_0[index__iterator_0].tile);
+        __transfer0.SetShape<3, 4>(static_cast<int64_t>(_tg_target_tiles_0[index__iterator_0].tile.GetValidRow()), static_cast<int64_t>(_tg_target_tiles_0[index__iterator_0].tile.GetValidCol()));
+        __transfer0.SetStride<3, 4>(y_0.GetStride(0), y_0.GetStride(1));
+        TASSIGN(__transfer0, y_0.data() + (_expr_tmp_6_0 * (y_0.GetStride(0)) + 0 * (y_0.GetStride(1))));
+        TSTORE(__transfer0, _tg_target_tiles_0[index__iterator_0].tile);
         PyptoSanitizerLog(sanitizer_log_region, sanitizer_log_capacity, 1515847683, __sync_id_5, 2, 0, 36);
         rls_buf(PIPE_MTE3, __sync_id_5, 0);
         continue;

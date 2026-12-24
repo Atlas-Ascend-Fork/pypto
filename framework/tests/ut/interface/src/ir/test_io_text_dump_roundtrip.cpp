@@ -445,9 +445,8 @@ TEST_F(IoTextDumpRoundTripTest, TestTypeRoundTrip)
         std::vector<ExprPtr>{std::make_shared<ConstInt>(4, DataType::INT64, Sp()),
                              std::make_shared<ConstInt>(8, DataType::INT64, Sp())},
         DataType::FP32);
-    EXPECT_EQ(TextDumpType(tensor), "tensor<4 x 8, float, tensor_view<>>");
-    EXPECT_EQ(TextDumpType(TextLoadType("tensor<4 x 8, float, tensor_view<>>", error)),
-              "tensor<4 x 8, float, tensor_view<>>");
+    EXPECT_EQ(TextDumpType(tensor), "tensor<4 x 8, float, tensor_view<8 x 1, ND>>");
+    EXPECT_EQ(TextDumpType(TextLoadType("tensor<4 x 8, float, tensor_view<>>", error)), TextDumpType(tensor));
     EXPECT_TRUE(error.empty());
 
     // VF register kinds keep their category through dump/load.
@@ -1504,8 +1503,14 @@ TEST_F(IoTextDumpRoundTripTest, TypeGrammarCoverageRoundTrip)
         auto loaded = As<TensorType>(TextLoadType(TextDumpType(type), error));
         ASSERT_TRUE(error.empty()) << error;
         ASSERT_NE(loaded, nullptr);
-        ASSERT_TRUE(loaded->tensor_view_.has_value());
-        EXPECT_EQ(loaded->tensor_view_->layout, layout);
+        EXPECT_EQ(loaded->tensor_view_.layout, layout);
+        if (layout == Layout::ND || layout == Layout::NCHW || layout == Layout::NCDHW) {
+            ASSERT_EQ(loaded->tensor_view_.stride.size(), 2U);
+            EXPECT_EQ(As<ConstInt>(loaded->tensor_view_.stride[0])->value_, 8);
+            EXPECT_EQ(As<ConstInt>(loaded->tensor_view_.stride[1])->value_, 1);
+        } else {
+            EXPECT_TRUE(loaded->tensor_view_.stride.empty());
+        }
     }
     auto base = std::make_shared<Var>("base", std::make_shared<PtrType>(DataType::FP32), Sp());
     auto explicitTensor = std::make_shared<TensorType>(
@@ -1521,11 +1526,10 @@ TEST_F(IoTextDumpRoundTripTest, TypeGrammarCoverageRoundTrip)
         ASSERT_TRUE(error.empty()) << error;
         ASSERT_NE(loaded, nullptr);
         EXPECT_EQ(TextDumpType(loaded), text);
-        ASSERT_TRUE(loaded->tensor_view_.has_value());
-        EXPECT_EQ(loaded->tensor_view_->layout, Layout::NZ);
-        EXPECT_EQ(loaded->tensor_view_->stride.size(), 2U);
-        ASSERT_TRUE(loaded->tensor_view_->ptr.has_value());
-        auto loadedBase = std::dynamic_pointer_cast<const Var>(loaded->tensor_view_->ptr.value());
+        EXPECT_EQ(loaded->tensor_view_.layout, Layout::NZ);
+        EXPECT_EQ(loaded->tensor_view_.stride.size(), 2U);
+        ASSERT_TRUE(loaded->tensor_view_.ptr.has_value());
+        auto loadedBase = std::dynamic_pointer_cast<const Var>(loaded->tensor_view_.ptr.value());
         ASSERT_NE(loadedBase, nullptr);
         EXPECT_EQ(loadedBase->name_, "base");
     }

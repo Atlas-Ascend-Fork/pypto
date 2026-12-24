@@ -107,7 +107,7 @@ def test_sanitizer_logs_one_gm_record_per_transfer(inner, transposed):
         assert (extent.left.value, extent.right.value) == (inner, 0xFFFF)
 
 
-def test_merged_load_lowers_to_multi_matrix_tload():
+def test_merged_load_lowers_to_multi_matrix_tload(assert_golden):
     """The descriptor separates matrix and row strides and directly calls TLOAD."""
 
     @pl.jit(auto_mutex=True)
@@ -117,21 +117,21 @@ def test_merged_load_lowers_to_multi_matrix_tload():
             pl.load(t.current(), x, [0, 0, 0, 0, 0], order=[1, 3, 4])
 
     src = _codegen(kernel)
+    assert_golden(src, "cce")
     assert "MultiNd2Nz" not in src
     assert f"const uint64_t __merged_inner = {G};" in src
     # Row stride is the middle axis's (D); matrix stride is the outer axis's (N*G*D).
-    assert "StrideDim5(1, 1, uint64_t{1} * 3 * 2 * 128, uint64_t{1} * 128, 1)" in src
+    assert ".SetStride<2, 3>(x_0.GetStride(1), x_0.GetStride(3))" in src
     assert "pto::Shape<1, 1, -1, -1, -1>" in src
     assert "pto::Stride<1, 1, -1, -1, 1>" in src
     assert ", Layout::ND>;" in src
-    assert "DIM_4>(__merged_count, __merged_rows," in src
+    assert "SetShape<2, 3, 4>(__merged_count, __merged_rows," in src
     assert "TLOAD(" in src
-    assert ".SetStride<" not in src
     assert "pypto_multi_nd2nz.h" not in src
 
 
 @pytest.mark.parametrize("use_view", [False, True])
-def test_merged_load_reuses_each_layout_declaration(use_view):
+def test_merged_load_reuses_each_layout_declaration(use_view, assert_golden):
     """Hoist compatible loads, keeping ordinary, merged ND and merged DN types distinct."""
 
     @pl.jit(auto_mutex=True)
@@ -151,19 +151,20 @@ def test_merged_load_reuses_each_layout_declaration(use_view):
                 pl.load(t.current(), source, [0, i + 1, 0, 0, 0], order=[1, 3, 4])
 
     src = _codegen(kernel)
-    assert src.count(" = GlobalTensor<") == 3
+    assert_golden(src, "cce")
+    assert src.count(" = pto::GlobalTensor<") == 3
     assert src.count("pto::Shape<1, 1, -1, -1, -1>") == 2
     assert "__merged_tensor" not in src
     before_loop, loop = src.split("for (")
-    assert before_loop.count(" = GlobalTensor<") == 3
+    assert before_loop.count(" = pto::GlobalTensor<") == 3
     assert "GlobalTensor<" not in loop
     assert loop.count(".SetShape<") == 3
-    assert ".SetStride<" not in src
+    assert loop.count(".SetStride<") == 3
     assert loop.count("TASSIGN(") == 3
     assert loop.count("TLOAD(") == 3
 
 
-def test_merged_load_keeps_dynamic_inner_axis_wide():
+def test_merged_load_keeps_dynamic_inner_axis_wide(assert_golden):
     """Normalize the wide inner extent and promote dynamic strides before multiplication."""
     dyn = pl.DYNAMIC
 
@@ -174,11 +175,10 @@ def test_merged_load_keeps_dynamic_inner_axis_wide():
             pl.load(t.current(), x, [0, 0, 0, 0, 0], order=[1, 3, 4])
 
     src = _codegen(kernel)
+    assert_golden(src, "cce")
     assert "MultiNd2Nz" not in src
-    assert "const uint64_t __merged_inner = __pypto_dyn_x_3;" in src
-    # Both source strides come from runtime dims too.
-    assert ("StrideDim5(1, 1, uint64_t{1} * __pypto_dyn_x_2 * __pypto_dyn_x_3 * __pypto_dyn_x_4, "
-            "uint64_t{1} * __pypto_dyn_x_4, 1)") in src
+    assert "const uint64_t __merged_inner = x_0.GetShape(3);" in src
+    assert ".SetStride<2, 3>(x_0.GetStride(1), x_0.GetStride(3))" in src
     assert "const int32_t __merged_rows = static_cast<int32_t>(__merged_inner < 32 ? __merged_inner : 32);" in src
     assert "__merged_matrix_stride" not in src
     assert "const int32_t __merged_count =" in src
@@ -230,7 +230,7 @@ def test_merged_load_requires_l1_destination():
     assert "reinterpret alone does not gather noncontiguous GM data" in str(exc_info.value)
 
 
-def test_transposed_merged_load_is_the_same_transfer_into_a_zn_tile():
+def test_transposed_merged_load_is_the_same_transfer_into_a_zn_tile(assert_golden):
     """The two descriptors use exchanged logical axes over identical GM/L1 bytes."""
 
     @pl.jit(auto_mutex=True)
@@ -246,14 +246,15 @@ def test_transposed_merged_load_is_the_same_transfer_into_a_zn_tile():
             pl.load(t.current(), x, [0, 0, 0, 0, 0], order=[4, 3, 1])
 
     plain = _codegen(ascending)
+    assert_golden(plain, "cce", case="merged_plain")
     transposed = _codegen(reversed_)
+    assert_golden(transposed, "cce", case="merged_transposed")
     assert ", Layout::ND>;" in plain
     assert ", Layout::DN>;" in transposed
     assert "pto::Stride<1, 1, -1, 1, -1>" in transposed
-    assert "DIM_4>(__merged_count, static_cast<int64_t>(" in transposed
+    assert "SetShape<2, 3, 4>(__merged_count, static_cast<int64_t>(" in transposed
     assert "GetValidRow()), __merged_rows)" in transposed
-    assert "StrideDim5(1, 1, uint64_t{1} * 3 * 2 * 128, 1, uint64_t{1} * 128)" in transposed
-    assert ".SetStride<" not in transposed
+    assert ".SetStride<2, 4>(x_0.GetStride(1), x_0.GetStride(3))" in transposed
     assert f"const uint64_t __merged_inner = {G};" in plain
     assert f"const uint64_t __merged_inner = {G};" in transposed
 
@@ -278,7 +279,7 @@ def test_transposed_merged_order_requires_a_zn_destination():
         _codegen(kernel)
 
 
-def test_transposed_merged_order_accepts_a_partial_final_matrix():
+def test_transposed_merged_order_accepts_a_partial_final_matrix(assert_golden):
     """The 32 merged columns need a remainder DMA with static G=3; 48 is the D window."""
 
     @pl.jit(auto_mutex=True)
@@ -288,6 +289,7 @@ def test_transposed_merged_order_accepts_a_partial_final_matrix():
             pl.load(t.current(), x, [0, 0, 0, 0, 0], order=[4, 3, 1])
 
     source = _codegen(kernel)
+    assert_golden(source, "cce")
     assert "const uint64_t __merged_inner = 3;" in source
     assert "GetValidCol()" in next(line for line in source.splitlines() if "__merged_valid =" in line)
     assert "GetValidRow()), __merged_rows)" in source
@@ -314,7 +316,7 @@ def test_merged_load_rejects_a_swapped_column_axis():
 
 @pytest.mark.parametrize("inner", [3, 64, 65536, 2**31])
 @pytest.mark.parametrize("transposed", [False, True])
-def test_merged_load_keeps_static_inner_for_partial_matrices(inner, transposed):
+def test_merged_load_keeps_static_inner_for_partial_matrices(inner, transposed, assert_golden):
     """Keep wide static extents intact until clipping to the tile capacity."""
     shape = [D, 32] if transposed else [32, D]
     layout = pl.ZN if transposed else pl.NZ
@@ -327,7 +329,10 @@ def test_merged_load_keeps_static_inner_for_partial_matrices(inner, transposed):
             pl.load(t.current(), x, [0, 0, 0, 0, 0], order=order)
 
     source = _codegen(kernel)
-    assert f"const uint64_t __merged_inner = {inner};" in source
+    assert_golden(source, "cce")
+    assert f"static_cast<int64_t>({inner})" in source
+    expected = str(inner) if inner < 2**31 else "x_0.GetShape(3)"
+    assert f"const uint64_t __merged_inner = {expected};" in source
     assert "const int32_t __merged_rows = static_cast<int32_t>(__merged_inner < 32 ? __merged_inner : 32);" in source
     assert "TLOAD(" in source
 
@@ -436,6 +441,61 @@ def test_merged_load_rejects_dtype_mismatch():
         _ir_load(tile, tensor, [0] * 5, order=[1, 3, 4])
 
 
+@pytest.mark.parametrize("group", [False, True])
+def test_merged_load_inherits_contiguous_stride_from_view(group):
+    @pl.jit(arch="3510", auto_mutex=False)
+    def kernel(x: pl.Tensor[[B, S, N, G, D], pl.DT_FP16]):
+        if group:
+            views = pl.make_tensor_group(x, [B, S, N, G, D], depth=1)
+            v = views[0]
+        else:
+            v = pl.tensor_view(x, [0, 0, 0, 0, 0], [B, S, N, G, D])
+        with pl.section_cube():
+            tile = pl.make_tile(_mat([M, D]), addr=0)
+            pl.load(tile, v, [0, 0, 0, 0, 0], order=[1, 3, 4])
+
+    assert _codegen(kernel)
+
+
+@pytest.mark.parametrize("inner, stride, message", [(-2, 1, "positive extent"), (2, -1, "column stride")])
+def test_merged_load_checks_explicit_constructor_operands(inner, stride, message):
+    @pl.jit(arch="3510", auto_mutex=False)
+    def kernel(x: pl.Ptr[pl.DT_FP16]):
+        v = pl.make_tensor(x, [16, inner, D], [256, 128, stride])
+        with pl.section_cube():
+            tile = pl.make_tile(_mat([M, D]), addr=0)
+            pl.load(tile, v, [0, 0, 0], order=[0, 1, 2])
+
+    with pytest.raises(InvalidArgument, match=message):
+        _codegen(kernel)
+
+
+@pytest.mark.parametrize("selection", ["direct", "pair", "loop", "index"])
+def test_nd_load_checks_stride_inherited_by_tensor_view(selection):
+    @pl.jit(arch="3510", auto_mutex=False)
+    def kernel(x: pl.Ptr[pl.DT_FP16], i: pl.DT_INT32):
+        src = pl.make_tensor(x, [M, D], [256, 2])
+        v = pl.tensor_view(src, [0, 0], [M, D])
+        with pl.section_cube():
+            if selection == "pair":
+                pair = (src, v)
+                if i > 0:
+                    pair = (v, src)
+                v = pair[0]
+            elif selection == "index":
+                v = (v, src)[i % 2]
+            tile = pl.make_tile(_mat([M, D]), addr=0)
+            if selection == "loop":
+                for j in pl.range(i):
+                    pl.load(tile, v, [0, 0])
+                    v = src
+            else:
+                pl.load(tile, v, [0, 0])
+
+    with pytest.raises(InvalidArgument, match="stride of 1"):
+        _codegen(kernel)
+
+
 def test_merged_load_rejects_strided_columns():
     from pypto_pro import ir
     from pypto_pro.ir.op.memory_ops import _ir_load
@@ -468,7 +528,7 @@ def test_merged_load_rejects_unrepresentable_destination(rows, fractal, message)
 
 @pytest.mark.parametrize("dtype", [pl.DT_FP8E4M3FN, pl.DT_FP8E5M2, pl.DT_FP32])
 @pytest.mark.parametrize("transposed", [False, True])
-def test_merged_load_dtype_and_orientation_codegen(dtype, transposed):
+def test_merged_load_dtype_and_orientation_codegen(dtype, transposed, assert_golden):
     shape = [D, M] if transposed else [M, D]
     layout = pl.ZN if transposed else pl.NZ
     order = [4, 3, 1] if transposed else [1, 3, 4]
@@ -480,6 +540,7 @@ def test_merged_load_dtype_and_orientation_codegen(dtype, transposed):
             pl.load(t.current(), x, [0, 0, 0, 0, 0], order=order)
 
     source = _codegen(kernel)
+    assert_golden(source, "cce")
     assert "MultiNd2Nz" not in source
     assert f"const uint64_t __merged_inner = {G};" in source
     assert "TLOAD(" in source

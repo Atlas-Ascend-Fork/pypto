@@ -23,9 +23,6 @@ from pypto_pro.ir import DataType  # noqa: E402
 from pypto_pro.runtime import exception_dump as dump  # noqa: E402
 from pypto_pro.runtime.jit import ParamKind  # noqa: E402
 
-_JIT = importlib.import_module("pypto_pro.runtime.jit")
-
-
 # Dump DT_* codes, confirmed by on-board dumps (every entry below was observed).
 ON_BOARD_DT_CODES = {
     "fp32": 1, "fp16": 2, "int8": 3, "uint8": 4,
@@ -109,18 +106,28 @@ def test_scalar_keeps_acl_code_while_tensor_uses_dump_code(monkeypatch, tmp_path
     ]
     calls = _capture_registration(monkeypatch)
     compiled = _compiled(specs, tmp_path)
-    monkeypatch.setattr(_JIT, "_collect_dyn_vars", lambda specs: [])
     dump.prepare_dump_schema(compiled)
     data_types = list(calls["args"][4])
     assert data_types == [dump._PL_DTYPE_TO_DUMP_DTYPE[str(DataType.FP16)],
                           dump._PL_DTYPE_TO_ACL_DTYPE[str(DataType.FP32)]]
 
 
+def test_dynamic_slots_follow_tensor_and_axis_order(monkeypatch, tmp_path):
+    specs = [
+        _spec("a", ParamKind.TENSOR, DataType.FP16, shape=[32, "M"]),
+        _spec("b", ParamKind.TENSOR, DataType.FP16, shape=["N", "K"]),
+    ]
+    calls = _capture_registration(monkeypatch)
+    dump.prepare_dump_schema(_compiled(specs, tmp_path))
+    slots = calls["args"][10]
+    assert slots[:2] == [-1, 2]
+    assert slots[dump._MAX_DIMS:dump._MAX_DIMS + 2] == [3, 4]
+
+
 def test_unsupported_dtype_disables_once_with_warning(monkeypatch, tmp_path, caplog):
     specs = [_spec("a", ParamKind.TENSOR, DataType.UINT4, direction=types.SimpleNamespace(value=0), shape=[4])]
     _capture_registration(monkeypatch)
     compiled = _compiled(specs, tmp_path)
-    monkeypatch.setattr(_JIT, "_collect_dyn_vars", lambda specs: [])
     monkeypatch.setattr(dump, "_unsupported_dump_dtype_reported", set())
     with caplog.at_level(logging.WARNING):
         assert dump.prepare_dump_schema(compiled) is None
@@ -251,7 +258,6 @@ def test_reregistering_a_kernel_variant_drops_stale_launch_state_cache(monkeypat
     from pypto_pro.runtime.jit import ParamKind
     specs = [_spec("a", ParamKind.TENSOR, DataType.FP16, direction=types.SimpleNamespace(value=0), shape=[4, 4])]
     _capture_registration(monkeypatch)
-    monkeypatch.setattr(_JIT, "_collect_dyn_vars", lambda specs: [])
     monkeypatch.setattr(dump, "_unsupported_dump_dtype_reported", set())
     compiled = _compiled(specs, tmp_path)
     monkeypatch.setattr(dump, "_launch_state_cache", {("k", 0, 7): (8, ())})

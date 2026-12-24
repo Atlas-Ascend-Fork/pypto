@@ -332,11 +332,7 @@ def prepare_dump_schema(compiled: "CompiledKernel") -> tuple[int, ...] | None:
     if any(spec.kind.name not in ("TENSOR", "SCALAR", "PTR", "TILING", "WINDOW") for spec in specs):
         return None
 
-    from pypto_pro.runtime.jit import _collect_dyn_vars
-
-    dynamic_vars = _collect_dyn_vars(specs)
-    dynamic_slots = {name: len(specs) + index for index, name in enumerate(dynamic_vars)}
-
+    next_dynamic_slot = len(specs)
     kinds: list[int] = []
     tensor_types: list[int] = []
     data_types: list[int] = []
@@ -369,7 +365,8 @@ def prepare_dump_schema(compiled: "CompiledKernel") -> tuple[int, ...] | None:
         for extent in shape:
             if isinstance(extent, str):
                 static_shape.append(0)
-                dim_slots.append(dynamic_slots[extent])
+                dim_slots.append(next_dynamic_slot)
+                next_dynamic_slot += 1
             elif isinstance(extent, int) and extent > 0:
                 static_shape.append(extent)
                 dim_slots.append(-1)

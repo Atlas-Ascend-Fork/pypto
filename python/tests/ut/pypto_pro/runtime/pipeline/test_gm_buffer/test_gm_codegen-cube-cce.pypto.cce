@@ -23,10 +23,14 @@ public:
     int64_t cursor;
 };
 #include <pypto_datamove.h>
+#include <pypto_tensor_wrapper.h>
 #include <pypto_dump.h>
 __aicore__ inline void chain_impl_cube(__gm__ half* src_0_ptr, __gm__ uint8_t* ws_0, int64_t rows_0, int64_t pitch_0, int64_t n_0)
 {
 
+    auto src_0 = pypto::TensorWrapper<half, 2>{src_0_ptr, {static_cast<int64_t>(512), static_cast<int64_t>(64)}, {static_cast<int64_t>(64), static_cast<int64_t>(1)}};
+    using __transfer0Type = pto::GlobalTensor<half, pto::TileShape2D<half, pto::DYNAMIC, pto::DYNAMIC, Layout::ND>, pto::Stride<1, 1, 1, -1, -1>, Layout::ND>;
+    __transfer0Type __transfer0;
     PipeCtx _array_0_0_storage[3];
     int64_t ba_0[] = {static_cast<int64_t>(4), static_cast<int64_t>(5)};
     int64_t bb_0[] = {static_cast<int64_t>(12), static_cast<int64_t>(13)};
@@ -39,12 +43,14 @@ __aicore__ inline void chain_impl_cube(__gm__ half* src_0_ptr, __gm__ uint8_t* w
     auto _tsg___inline_0_return_val_ptr_0_0 = ((__gm__ half*)(ws_0));
     auto _tsg___inline_0_return_val_ptr_1_0 = ((__gm__ half*)(_expr_tmp_0_0));
     __gm__ half* _tsg___inline_0_return_val_tensor_ptrs_0[] = {static_cast<__gm__ half*>(_tsg___inline_0_return_val_ptr_0_0), static_cast<__gm__ half*>(_tsg___inline_0_return_val_ptr_1_0)};
+    auto _tsg___inline_0_return_val_tensor_base_0 = pypto::TensorWrapper<half, 2>{_tsg___inline_0_return_val_ptr_0_0, {static_cast<int64_t>(rows_0), static_cast<int64_t>(64)}, {static_cast<int64_t>(pitch_0), static_cast<int64_t>(1)}};
     _TensorGroupCursor _tsg___inline_0_return_val_cursor_0 = {.cursor=static_cast<int64_t>(1)};
     auto _expr_tmp_4_0 = (ws_0 + 65536);
     int64_t _tuple_anchor_5_0[] = {static_cast<int64_t>(64), static_cast<int64_t>(64)};
     auto _tsg_b_ptr_0_0 = ((__gm__ half*)(_expr_tmp_4_0));
     auto _tsg_b_ptr_1_0 = (_tsg_b_ptr_0_0 + 4096);
     __gm__ half* _tsg_b_tensor_ptrs_0[] = {static_cast<__gm__ half*>(_tsg_b_ptr_0_0), static_cast<__gm__ half*>(_tsg_b_ptr_1_0)};
+    auto _tsg_b_tensor_base_0 = pypto::TensorWrapper<half, 2>{_tsg_b_ptr_0_0, {static_cast<int64_t>(64), static_cast<int64_t>(64)}, {static_cast<int64_t>(64), static_cast<int64_t>(1)}};
     _TensorGroupCursor _tsg_b_cursor_0 = {.cursor=static_cast<int64_t>(1)};
     int64_t _tuple_anchor_6_0[] = {static_cast<int64_t>(64), static_cast<int64_t>(64)};
     int64_t _tuple_anchor_7_0[] = {static_cast<int64_t>(2), static_cast<int64_t>(3)};
@@ -128,17 +134,15 @@ __aicore__ inline void chain_impl_cube(__gm__ half* src_0_ptr, __gm__ uint8_t* w
             auto _bufidx_0_0 = static_cast<int64_t>(({int64_t __pypto_lhs = (_tg___inline_1_return_val_cursor_0.cursor), __pypto_rhs = (2);int64_t __pypto_rem = __pypto_lhs % __pypto_rhs;__pypto_rem + ((__pypto_rem != 0 && ((__pypto_rem < 0) != (__pypto_rhs < 0))) ? __pypto_rhs : 0);}));
             _tsg___inline_0_return_val_cursor_0.cursor = static_cast<int64_t>((_tsg___inline_0_return_val_cursor_0.cursor + 1));
             auto _bufidx_1_0 = static_cast<int64_t>(({int64_t __pypto_lhs = (_tsg___inline_0_return_val_cursor_0.cursor), __pypto_rhs = (2);int64_t __pypto_rem = __pypto_lhs % __pypto_rhs;__pypto_rem + ((__pypto_rem != 0 && ((__pypto_rem < 0) != (__pypto_rhs < 0))) ? __pypto_rhs : 0);}));
-            using __inline_3_return_val_1ShapeDim5 = pto::TileShape2D<half, pto::DYNAMIC, pto::DYNAMIC, Layout::ND>;
-            using __inline_3_return_val_1StrideDim5 = pto::Stride<-1, -1, -1, -1, -1>;
-            using __inline_3_return_val_1Type = GlobalTensor<half, __inline_3_return_val_1ShapeDim5, __inline_3_return_val_1StrideDim5, Layout::ND>;
-            __inline_3_return_val_1Type __inline_3_return_val_1(_tsg___inline_0_return_val_tensor_ptrs_0[_bufidx_1_0], __inline_3_return_val_1ShapeDim5(), __inline_3_return_val_1StrideDim5(1, 1, 1, pitch_0, 1));
+            auto __inline_3_return_val_1 = pypto::TensorWrapper<half, 2>{_tsg___inline_0_return_val_tensor_ptrs_0[_bufidx_1_0], {static_cast<int64_t>(_tsg___inline_0_return_val_tensor_base_0.GetShape(0)), static_cast<int64_t>(64)}, {static_cast<int64_t>(_tsg___inline_0_return_val_tensor_base_0.GetStride(0)), static_cast<int64_t>(1)}};
             auto __inline_4_returned_0 = false;
             int64_t _tuple_anchor_26_0[] = {static_cast<int64_t>(0), static_cast<int64_t>(0)};
             auto __sync_id_0 = _tg___inline_1_return_val_tiles_0[_bufidx_0_0].mutex_ids[0];
             get_buf(PIPE_MTE2, __sync_id_0, 0);
-            __inline_3_return_val_1.SetShape<pto::GlobalTensorDim::DIM_3, pto::GlobalTensorDim::DIM_4>(static_cast<int64_t>(_tg___inline_1_return_val_tiles_0[_bufidx_0_0].tile.GetValidRow()), static_cast<int64_t>(_tg___inline_1_return_val_tiles_0[_bufidx_0_0].tile.GetValidCol()));
-            TASSIGN(__inline_3_return_val_1, _tsg___inline_0_return_val_tensor_ptrs_0[_bufidx_1_0] + (0 * (pitch_0) + 0));
-            TLOAD(_tg___inline_1_return_val_tiles_0[_bufidx_0_0].tile, __inline_3_return_val_1);
+            __transfer0.SetShape<3, 4>(static_cast<int64_t>(_tg___inline_1_return_val_tiles_0[_bufidx_0_0].tile.GetValidRow()), static_cast<int64_t>(_tg___inline_1_return_val_tiles_0[_bufidx_0_0].tile.GetValidCol()));
+            __transfer0.SetStride<3, 4>(__inline_3_return_val_1.GetStride(0), __inline_3_return_val_1.GetStride(1));
+            TASSIGN(__transfer0, __inline_3_return_val_1.data() + (0 * (__inline_3_return_val_1.GetStride(0)) + 0 * (__inline_3_return_val_1.GetStride(1))));
+            TLOAD(_tg___inline_1_return_val_tiles_0[_bufidx_0_0].tile, __transfer0);
             rls_buf(PIPE_MTE2, __sync_id_0, 0);
             auto __inline_4_returned_1 = true;
             auto __inline_5_returned_0 = false;
@@ -164,16 +168,14 @@ __aicore__ inline void chain_impl_cube(__gm__ half* src_0_ptr, __gm__ uint8_t* w
             auto __inline_5_returned_1 = true;
             _tsg_b_cursor_0.cursor = static_cast<int64_t>((_tsg_b_cursor_0.cursor + 1));
             auto _bufidx_2_0 = static_cast<int64_t>(({int64_t __pypto_lhs = (_tsg_b_cursor_0.cursor), __pypto_rhs = (2);int64_t __pypto_rem = __pypto_lhs % __pypto_rhs;__pypto_rem + ((__pypto_rem != 0 && ((__pypto_rem < 0) != (__pypto_rhs < 0))) ? __pypto_rhs : 0);}));
-            using __inline_6_return_val_1ShapeDim5 = pto::TileShape2D<half, pto::DYNAMIC, pto::DYNAMIC, Layout::ND>;
-            using __inline_6_return_val_1StrideDim5 = pto::Stride<-1, -1, -1, -1, -1>;
-            using __inline_6_return_val_1Type = GlobalTensor<half, __inline_6_return_val_1ShapeDim5, __inline_6_return_val_1StrideDim5, Layout::ND>;
-            __inline_6_return_val_1Type __inline_6_return_val_1(_tsg_b_tensor_ptrs_0[_bufidx_2_0], __inline_6_return_val_1ShapeDim5(), __inline_6_return_val_1StrideDim5(1, 1, 1, 64, 1));
+            auto __inline_6_return_val_1 = pypto::TensorWrapper<half, 2>{_tsg_b_tensor_ptrs_0[_bufidx_2_0], {static_cast<int64_t>(64), static_cast<int64_t>(64)}, {static_cast<int64_t>(64), static_cast<int64_t>(1)}};
             auto __inline_7_returned_0 = false;
             int64_t _tuple_anchor_27_0[] = {static_cast<int64_t>(0), static_cast<int64_t>(0)};
             get_buf(PIPE_FIX, 4, 0);
-            __inline_6_return_val_1.SetShape<pto::GlobalTensorDim::DIM_3, pto::GlobalTensorDim::DIM_4>(static_cast<int64_t>(_tg_acc_tiles_0[0].tile.GetValidRow()), static_cast<int64_t>(_tg_acc_tiles_0[0].tile.GetValidCol()));
-            TASSIGN(__inline_6_return_val_1, _tsg_b_tensor_ptrs_0[_bufidx_2_0] + (0 * (64) + 0));
-            TSTORE(__inline_6_return_val_1, _tg_acc_tiles_0[0].tile);
+            __transfer0.SetShape<3, 4>(static_cast<int64_t>(_tg_acc_tiles_0[0].tile.GetValidRow()), static_cast<int64_t>(_tg_acc_tiles_0[0].tile.GetValidCol()));
+            __transfer0.SetStride<3, 4>(__inline_6_return_val_1.GetStride(0), __inline_6_return_val_1.GetStride(1));
+            TASSIGN(__transfer0, __inline_6_return_val_1.data() + (0 * (__inline_6_return_val_1.GetStride(0)) + 0 * (__inline_6_return_val_1.GetStride(1))));
+            TSTORE(__transfer0, _tg_acc_tiles_0[0].tile);
             rls_buf(PIPE_FIX, 4, 0);
             auto __inline_7_returned_1 = true;
             auto __inline_2_returned_1 = true;
@@ -227,17 +229,15 @@ __aicore__ inline void chain_impl_cube(__gm__ half* src_0_ptr, __gm__ uint8_t* w
             auto _bufidx_3_0 = static_cast<int64_t>(({int64_t __pypto_lhs = (_tg___inline_1_return_val_cursor_0.cursor), __pypto_rhs = (2);int64_t __pypto_rem = __pypto_lhs % __pypto_rhs;__pypto_rem + ((__pypto_rem != 0 && ((__pypto_rem < 0) != (__pypto_rhs < 0))) ? __pypto_rhs : 0);}));
             _tsg___inline_0_return_val_cursor_0.cursor = static_cast<int64_t>((_tsg___inline_0_return_val_cursor_0.cursor + 1));
             auto _bufidx_4_0 = static_cast<int64_t>(({int64_t __pypto_lhs = (_tsg___inline_0_return_val_cursor_0.cursor), __pypto_rhs = (2);int64_t __pypto_rem = __pypto_lhs % __pypto_rhs;__pypto_rem + ((__pypto_rem != 0 && ((__pypto_rem < 0) != (__pypto_rhs < 0))) ? __pypto_rhs : 0);}));
-            using __inline_9_return_val_1ShapeDim5 = pto::TileShape2D<half, pto::DYNAMIC, pto::DYNAMIC, Layout::ND>;
-            using __inline_9_return_val_1StrideDim5 = pto::Stride<-1, -1, -1, -1, -1>;
-            using __inline_9_return_val_1Type = GlobalTensor<half, __inline_9_return_val_1ShapeDim5, __inline_9_return_val_1StrideDim5, Layout::ND>;
-            __inline_9_return_val_1Type __inline_9_return_val_1(_tsg___inline_0_return_val_tensor_ptrs_0[_bufidx_4_0], __inline_9_return_val_1ShapeDim5(), __inline_9_return_val_1StrideDim5(1, 1, 1, pitch_0, 1));
+            auto __inline_9_return_val_1 = pypto::TensorWrapper<half, 2>{_tsg___inline_0_return_val_tensor_ptrs_0[_bufidx_4_0], {static_cast<int64_t>(_tsg___inline_0_return_val_tensor_base_0.GetShape(0)), static_cast<int64_t>(64)}, {static_cast<int64_t>(_tsg___inline_0_return_val_tensor_base_0.GetStride(0)), static_cast<int64_t>(1)}};
             auto __inline_10_returned_0 = false;
             int64_t _tuple_anchor_47_0[] = {static_cast<int64_t>(0), static_cast<int64_t>(0)};
             auto __sync_id_3 = _tg___inline_1_return_val_tiles_0[_bufidx_3_0].mutex_ids[0];
             get_buf(PIPE_MTE2, __sync_id_3, 0);
-            __inline_9_return_val_1.SetShape<pto::GlobalTensorDim::DIM_3, pto::GlobalTensorDim::DIM_4>(static_cast<int64_t>(_tg___inline_1_return_val_tiles_0[_bufidx_3_0].tile.GetValidRow()), static_cast<int64_t>(_tg___inline_1_return_val_tiles_0[_bufidx_3_0].tile.GetValidCol()));
-            TASSIGN(__inline_9_return_val_1, _tsg___inline_0_return_val_tensor_ptrs_0[_bufidx_4_0] + (0 * (pitch_0) + 0));
-            TLOAD(_tg___inline_1_return_val_tiles_0[_bufidx_3_0].tile, __inline_9_return_val_1);
+            __transfer0.SetShape<3, 4>(static_cast<int64_t>(_tg___inline_1_return_val_tiles_0[_bufidx_3_0].tile.GetValidRow()), static_cast<int64_t>(_tg___inline_1_return_val_tiles_0[_bufidx_3_0].tile.GetValidCol()));
+            __transfer0.SetStride<3, 4>(__inline_9_return_val_1.GetStride(0), __inline_9_return_val_1.GetStride(1));
+            TASSIGN(__transfer0, __inline_9_return_val_1.data() + (0 * (__inline_9_return_val_1.GetStride(0)) + 0 * (__inline_9_return_val_1.GetStride(1))));
+            TLOAD(_tg___inline_1_return_val_tiles_0[_bufidx_3_0].tile, __transfer0);
             rls_buf(PIPE_MTE2, __sync_id_3, 0);
             auto __inline_10_returned_1 = true;
             auto __inline_11_returned_0 = false;
@@ -263,16 +263,14 @@ __aicore__ inline void chain_impl_cube(__gm__ half* src_0_ptr, __gm__ uint8_t* w
             auto __inline_11_returned_1 = true;
             _tsg_b_cursor_0.cursor = static_cast<int64_t>((_tsg_b_cursor_0.cursor + 1));
             auto _bufidx_5_0 = static_cast<int64_t>(({int64_t __pypto_lhs = (_tsg_b_cursor_0.cursor), __pypto_rhs = (2);int64_t __pypto_rem = __pypto_lhs % __pypto_rhs;__pypto_rem + ((__pypto_rem != 0 && ((__pypto_rem < 0) != (__pypto_rhs < 0))) ? __pypto_rhs : 0);}));
-            using __inline_12_return_val_1ShapeDim5 = pto::TileShape2D<half, pto::DYNAMIC, pto::DYNAMIC, Layout::ND>;
-            using __inline_12_return_val_1StrideDim5 = pto::Stride<-1, -1, -1, -1, -1>;
-            using __inline_12_return_val_1Type = GlobalTensor<half, __inline_12_return_val_1ShapeDim5, __inline_12_return_val_1StrideDim5, Layout::ND>;
-            __inline_12_return_val_1Type __inline_12_return_val_1(_tsg_b_tensor_ptrs_0[_bufidx_5_0], __inline_12_return_val_1ShapeDim5(), __inline_12_return_val_1StrideDim5(1, 1, 1, 64, 1));
+            auto __inline_12_return_val_1 = pypto::TensorWrapper<half, 2>{_tsg_b_tensor_ptrs_0[_bufidx_5_0], {static_cast<int64_t>(64), static_cast<int64_t>(64)}, {static_cast<int64_t>(64), static_cast<int64_t>(1)}};
             auto __inline_13_returned_0 = false;
             int64_t _tuple_anchor_48_0[] = {static_cast<int64_t>(0), static_cast<int64_t>(0)};
             get_buf(PIPE_FIX, 4, 0);
-            __inline_12_return_val_1.SetShape<pto::GlobalTensorDim::DIM_3, pto::GlobalTensorDim::DIM_4>(static_cast<int64_t>(_tg_acc_tiles_0[0].tile.GetValidRow()), static_cast<int64_t>(_tg_acc_tiles_0[0].tile.GetValidCol()));
-            TASSIGN(__inline_12_return_val_1, _tsg_b_tensor_ptrs_0[_bufidx_5_0] + (0 * (64) + 0));
-            TSTORE(__inline_12_return_val_1, _tg_acc_tiles_0[0].tile);
+            __transfer0.SetShape<3, 4>(static_cast<int64_t>(_tg_acc_tiles_0[0].tile.GetValidRow()), static_cast<int64_t>(_tg_acc_tiles_0[0].tile.GetValidCol()));
+            __transfer0.SetStride<3, 4>(__inline_12_return_val_1.GetStride(0), __inline_12_return_val_1.GetStride(1));
+            TASSIGN(__transfer0, __inline_12_return_val_1.data() + (0 * (__inline_12_return_val_1.GetStride(0)) + 0 * (__inline_12_return_val_1.GetStride(1))));
+            TSTORE(__transfer0, _tg_acc_tiles_0[0].tile);
             rls_buf(PIPE_FIX, 4, 0);
             auto __inline_13_returned_1 = true;
             auto __inline_8_returned_1 = true;

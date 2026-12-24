@@ -1,0 +1,118 @@
+#if defined(__DAV_CUBE__)
+#ifndef PYPTO_SYNCED_TILE_DEFINED
+#define PYPTO_SYNCED_TILE_DEFINED
+#include <stdint.h>
+template<class Tile, uint32_t N> struct SyncedTile {
+    using PtoTile = Tile;
+    PtoTile tile;
+    int64_t mutex_ids[N];
+};
+#endif
+#include <pypto_datamove.h>
+#include <pypto_tensor_wrapper.h>
+#include <pypto_dump.h>
+__aicore__ inline void kernel_impl_cube(__gm__ half* x_0_ptr)
+{
+
+    auto x_0 = pypto::TensorWrapper<half, 5>{x_0_ptr, {static_cast<int64_t>(1), static_cast<int64_t>(64), static_cast<int64_t>(3), static_cast<int64_t>(2), static_cast<int64_t>(128)}, {static_cast<int64_t>(49152), static_cast<int64_t>(768), static_cast<int64_t>(256), static_cast<int64_t>(128), static_cast<int64_t>(1)}};
+    using __transfer0Type = pto::GlobalTensor<half, pto::Shape<1, 1, -1, -1, -1>, pto::Stride<1, 1, -1, -1, 1>, Layout::ND>;
+    __transfer0Type __transfer0;
+    using __transfer2Type = pto::GlobalTensor<half, pto::Shape<1, 1, -1, -1, -1>, pto::Stride<1, 1, -1, 1, -1>, Layout::DN>;
+    __transfer2Type __transfer2;
+    using __transfer1Type = pto::GlobalTensor<half, pto::TileShape2D<half, pto::DYNAMIC, pto::DYNAMIC, Layout::ND>, pto::Stride<1, 1, 1, -1, -1>, Layout::ND>;
+    __transfer1Type __transfer1;
+    int64_t _tuple_anchor_0_0[] = {static_cast<int64_t>(32), static_cast<int64_t>(128)};
+    int64_t _tuple_anchor_1_0[] = {static_cast<int64_t>(0)};
+    using _tg___inline_0_return_val_tiles_0_0_Type = SyncedTile<Tile<TileType::Mat, half, 32, 128, BLayout::ColMajor, -1, -1, SLayout::RowMajor, 512, PadValue::Null, CompactMode::Normal>, 1>;
+    _tg___inline_0_return_val_tiles_0_0_Type _tg___inline_0_return_val_tiles_0_0{_tg___inline_0_return_val_tiles_0_0_Type::PtoTile(32, 128), {0}};
+    TASSIGN(_tg___inline_0_return_val_tiles_0_0.tile, 0x0);
+    SyncedTile<Tile<TileType::Mat, half, 32, 128, BLayout::ColMajor, -1, -1, SLayout::RowMajor, 512, PadValue::Null, CompactMode::Normal>, 1> _tg___inline_0_return_val_tiles_0[] = {static_cast<SyncedTile<Tile<TileType::Mat, half, 32, 128, BLayout::ColMajor, -1, -1, SLayout::RowMajor, 512, PadValue::Null, CompactMode::Normal>, 1>>(_tg___inline_0_return_val_tiles_0_0)};
+    int64_t _tuple_anchor_2_0[] = {static_cast<int64_t>(128), static_cast<int64_t>(32)};
+    int64_t _tuple_anchor_3_0[] = {static_cast<int64_t>(1)};
+    using _tg___inline_1_return_val_tiles_0_0_Type = SyncedTile<Tile<TileType::Mat, half, 128, 32, BLayout::RowMajor, -1, -1, SLayout::ColMajor, 512, PadValue::Null, CompactMode::Normal>, 1>;
+    _tg___inline_1_return_val_tiles_0_0_Type _tg___inline_1_return_val_tiles_0_0{_tg___inline_1_return_val_tiles_0_0_Type::PtoTile(128, 32), {1}};
+    TASSIGN(_tg___inline_1_return_val_tiles_0_0.tile, 0x10000);
+    SyncedTile<Tile<TileType::Mat, half, 128, 32, BLayout::RowMajor, -1, -1, SLayout::ColMajor, 512, PadValue::Null, CompactMode::Normal>, 1> _tg___inline_1_return_val_tiles_0[] = {static_cast<SyncedTile<Tile<TileType::Mat, half, 128, 32, BLayout::RowMajor, -1, -1, SLayout::ColMajor, 512, PadValue::Null, CompactMode::Normal>, 1>>(_tg___inline_1_return_val_tiles_0_0)};
+    int64_t _tuple_anchor_5_0[] = {static_cast<int64_t>(0), static_cast<int64_t>(0), static_cast<int64_t>(0), static_cast<int64_t>(0), static_cast<int64_t>(0)};
+    int64_t _tuple_anchor_6_0[] = {static_cast<int64_t>(1), static_cast<int64_t>(3), static_cast<int64_t>(4)};
+    get_buf(PIPE_MTE2, 0, 0);
+    {
+        auto* __merged_src = x_0.data() + static_cast<uint64_t>(0) * (x_0.GetStride(0)) + static_cast<uint64_t>(0) * (x_0.GetStride(1)) + static_cast<uint64_t>(0) * (x_0.GetStride(2)) + static_cast<uint64_t>(0) * (x_0.GetStride(3)) + static_cast<uint64_t>(0) * (x_0.GetStride(4));
+        const uint64_t __merged_inner = 2;
+        const int32_t __merged_valid = static_cast<int64_t>(_tg___inline_0_return_val_tiles_0[0].tile.GetValidRow());
+        const int32_t __merged_rows = static_cast<int32_t>(__merged_inner < 32 ? __merged_inner : 32);
+        const int32_t __merged_count = (__merged_valid + __merged_rows - 1) / __merged_rows;
+    __transfer0.SetShape<2, 3, 4>(__merged_count, __merged_rows, static_cast<int64_t>(_tg___inline_0_return_val_tiles_0[0].tile.GetValidCol()));
+    __transfer0.SetStride<2, 3>(x_0.GetStride(1), x_0.GetStride(3));
+    TASSIGN(__transfer0, __merged_src);
+    TLOAD(_tg___inline_0_return_val_tiles_0[0].tile, __transfer0);
+    }
+    rls_buf(PIPE_MTE2, 0, 0);
+    int64_t _tuple_anchor_8_0[] = {static_cast<int64_t>(0), static_cast<int64_t>(0), static_cast<int64_t>(0), static_cast<int64_t>(0), static_cast<int64_t>(0)};
+    int64_t _tuple_anchor_9_0[] = {static_cast<int64_t>(1), static_cast<int64_t>(4)};
+    get_buf(PIPE_MTE2, 0, 0);
+    __transfer1.SetShape<3, 4>(static_cast<int64_t>(_tg___inline_0_return_val_tiles_0[0].tile.GetValidRow()), static_cast<int64_t>(_tg___inline_0_return_val_tiles_0[0].tile.GetValidCol()));
+    __transfer1.SetStride<3, 4>(x_0.GetStride(1), x_0.GetStride(4));
+    TASSIGN(__transfer1, x_0.data() + (0 * (x_0.GetStride(0)) + 0 * (x_0.GetStride(1)) + 0 * (x_0.GetStride(2)) + 0 * (x_0.GetStride(3)) + 0 * (x_0.GetStride(4))));
+    TLOAD(_tg___inline_0_return_val_tiles_0[0].tile, __transfer1);
+    rls_buf(PIPE_MTE2, 0, 0);
+    for (int64_t i__iterator_0 = 0; i__iterator_0 < 2; i__iterator_0 += 1) {
+        int64_t _tuple_anchor_11_0[] = {static_cast<int64_t>(0), static_cast<int64_t>(i__iterator_0), static_cast<int64_t>(0), static_cast<int64_t>(0), static_cast<int64_t>(0)};
+        int64_t _tuple_anchor_12_0[] = {static_cast<int64_t>(1), static_cast<int64_t>(3), static_cast<int64_t>(4)};
+        get_buf(PIPE_MTE2, 0, 0);
+        {
+            auto* __merged_src = x_0.data() + static_cast<uint64_t>(0) * (x_0.GetStride(0)) + static_cast<uint64_t>(i__iterator_0) * (x_0.GetStride(1)) + static_cast<uint64_t>(0) * (x_0.GetStride(2)) + static_cast<uint64_t>(0) * (x_0.GetStride(3)) + static_cast<uint64_t>(0) * (x_0.GetStride(4));
+            const uint64_t __merged_inner = 2;
+            const int32_t __merged_valid = static_cast<int64_t>(_tg___inline_0_return_val_tiles_0[0].tile.GetValidRow());
+            const int32_t __merged_rows = static_cast<int32_t>(__merged_inner < 32 ? __merged_inner : 32);
+            const int32_t __merged_count = (__merged_valid + __merged_rows - 1) / __merged_rows;
+        __transfer0.SetShape<2, 3, 4>(__merged_count, __merged_rows, static_cast<int64_t>(_tg___inline_0_return_val_tiles_0[0].tile.GetValidCol()));
+        __transfer0.SetStride<2, 3>(x_0.GetStride(1), x_0.GetStride(3));
+        TASSIGN(__transfer0, __merged_src);
+        TLOAD(_tg___inline_0_return_val_tiles_0[0].tile, __transfer0);
+        }
+        rls_buf(PIPE_MTE2, 0, 0);
+        int64_t _tuple_anchor_14_0[] = {static_cast<int64_t>(0), static_cast<int64_t>(i__iterator_0), static_cast<int64_t>(0), static_cast<int64_t>(0), static_cast<int64_t>(0)};
+        int64_t _tuple_anchor_15_0[] = {static_cast<int64_t>(4), static_cast<int64_t>(3), static_cast<int64_t>(1)};
+        get_buf(PIPE_MTE2, 1, 0);
+        {
+            auto* __merged_src = x_0.data() + static_cast<uint64_t>(0) * (x_0.GetStride(0)) + static_cast<uint64_t>(i__iterator_0) * (x_0.GetStride(1)) + static_cast<uint64_t>(0) * (x_0.GetStride(2)) + static_cast<uint64_t>(0) * (x_0.GetStride(3)) + static_cast<uint64_t>(0) * (x_0.GetStride(4));
+            const uint64_t __merged_inner = 2;
+            const int32_t __merged_valid = static_cast<int64_t>(_tg___inline_1_return_val_tiles_0[0].tile.GetValidCol());
+            const int32_t __merged_rows = static_cast<int32_t>(__merged_inner < 32 ? __merged_inner : 32);
+            const int32_t __merged_count = (__merged_valid + __merged_rows - 1) / __merged_rows;
+        __transfer2.SetShape<2, 3, 4>(__merged_count, static_cast<int64_t>(_tg___inline_1_return_val_tiles_0[0].tile.GetValidRow()), __merged_rows);
+        __transfer2.SetStride<2, 4>(x_0.GetStride(1), x_0.GetStride(3));
+        TASSIGN(__transfer2, __merged_src);
+        TLOAD(_tg___inline_1_return_val_tiles_0[0].tile, __transfer2);
+        }
+        rls_buf(PIPE_MTE2, 1, 0);
+        auto _expr_tmp_17_0 = static_cast<int64_t>((i__iterator_0 + 1));
+        int64_t _tuple_anchor_18_0[] = {static_cast<int64_t>(0), static_cast<int64_t>(_expr_tmp_17_0), static_cast<int64_t>(0), static_cast<int64_t>(0), static_cast<int64_t>(0)};
+        int64_t _tuple_anchor_19_0[] = {static_cast<int64_t>(1), static_cast<int64_t>(3), static_cast<int64_t>(4)};
+        get_buf(PIPE_MTE2, 0, 0);
+        {
+            auto* __merged_src = x_0.data() + static_cast<uint64_t>(0) * (x_0.GetStride(0)) + static_cast<uint64_t>(_expr_tmp_17_0) * (x_0.GetStride(1)) + static_cast<uint64_t>(0) * (x_0.GetStride(2)) + static_cast<uint64_t>(0) * (x_0.GetStride(3)) + static_cast<uint64_t>(0) * (x_0.GetStride(4));
+            const uint64_t __merged_inner = 2;
+            const int32_t __merged_valid = static_cast<int64_t>(_tg___inline_0_return_val_tiles_0[0].tile.GetValidRow());
+            const int32_t __merged_rows = static_cast<int32_t>(__merged_inner < 32 ? __merged_inner : 32);
+            const int32_t __merged_count = (__merged_valid + __merged_rows - 1) / __merged_rows;
+        __transfer0.SetShape<2, 3, 4>(__merged_count, __merged_rows, static_cast<int64_t>(_tg___inline_0_return_val_tiles_0[0].tile.GetValidCol()));
+        __transfer0.SetStride<2, 3>(x_0.GetStride(1), x_0.GetStride(3));
+        TASSIGN(__transfer0, __merged_src);
+        TLOAD(_tg___inline_0_return_val_tiles_0[0].tile, __transfer0);
+        }
+        rls_buf(PIPE_MTE2, 0, 0);
+        continue;
+    }
+    return;
+}
+#endif
+
+
+__aicore__ inline void kernel_impl(__gm__ half* x_0)
+{
+#if defined(__DAV_CUBE__)
+    ::kernel_impl_cube(x_0);
+#endif
+}

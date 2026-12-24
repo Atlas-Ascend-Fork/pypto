@@ -171,6 +171,8 @@ def _validate_dump_offsets_shapes(
         zip(offsets_tuple.elements, shapes_tuple.elements, input_shape)
     ):
         input_extent = _const_int_value(input_dim)
+        if input_extent == -1:
+            input_extent = None
         offset_value = require_int(
             offset_expr,
             subject=f"debug.{op_name} offset at axis {idx}",

@@ -133,8 +133,7 @@ def test_negative_shape_subscript_uses_fixed_dimension():
 
 
 def test_shape_tuple_unpack_uses_canonical_tensor_dimensions():
-    assert isinstance(dynamic_shape_tuple_unpack.params[0].type.shape[0], ir.Var)
-    assert dynamic_shape_tuple_unpack.params[0].type.shape[0].name == "__pypto_dyn_a_0"
+    assert dynamic_shape_tuple_unpack.params[0].type.shape[0].value == -1
 
 
 def test_shape_tuple_unpack_rejects_arity_mismatch():

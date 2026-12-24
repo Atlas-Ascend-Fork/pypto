@@ -28,7 +28,7 @@ from .._utils import (
     require_struct_type,
 )
 from ._op_registry import op_impl
-from .ptr_ops import as_ptr, make_ptr, make_tensor
+from .ptr_ops import as_ptr, make_tensor, tensor_data_ptr, tensor_shape
 
 
 class WindowBuilder:
@@ -110,11 +110,11 @@ def _build_remote_tensor(self, window, tensor, peer, *, span: Span | None = None
     require_int(peer_operand, subject="pld.remote_tensor peer")
     ptr = _ir_core.create_op_call(
         "dist.remote_ptr",
-        [window, make_ptr(source, None, span=span), peer_operand],
+        [window, tensor_data_ptr(source, span), peer_operand],
         {},
         span,
     )
-    return make_tensor(ptr, source.type.shape, None, None, span)
+    return make_tensor(ptr, tensor_shape(source, span), None, None, span)
 
 
 @op_impl("dist.remote_ptr")
@@ -204,10 +204,9 @@ def _static_shape_byte_count(shape, dtype):
     """Byte size of a fully static shape, or None when any dim is runtime."""
     total = 1
     for dim in shape:
-        value = _const_int_value(dim)
-        if value is None:
+        if dim.value == -1:
             return None
-        total *= value
+        total *= dim.value
     return total * dtype.get_bit() // 8
 
 
@@ -388,17 +387,12 @@ def _append_options(api, option):
     return {"option": _option_from_operand(option, api, append=True)}
 
 
-def _check_dense_stride(type_, stride, api, name, span):
+def _check_dense_stride(shape, stride, api, name, span):
     """Reject explicitly strided views: v1 copies dense row-major rows only."""
-    shape = list(type_.shape)
-    strides = list(stride) if stride else []
-    if len(strides) != len(shape):
-        return
     expected = 1
     for axis in range(len(shape) - 1, -1, -1):
-        actual = _const_int_value(strides[axis])
-        dim = _const_int_value(shape[axis])
-        if actual is None:
+        actual = stride[axis].value
+        if actual == -1:
             return
         if actual != expected:
             raise InvalidShape(
@@ -406,23 +400,22 @@ def _check_dense_stride(type_, stride, api, name, span):
                 f"(expected {expected})",
                 span=span,
             )
-        if dim is None:
+        dim = shape[axis].value
+        if dim == -1:
             return
         expected *= dim
 
 
 def _check_tensor_source_layout(source, api, span, name="source"):
     """v1 payload transfers assume a contiguous ND tensor."""
-    tensor_view = getattr(source.type, "tensor_view", None)
-    if tensor_view is None:
-        return
-    layout = getattr(tensor_view, "layout", None)
-    if layout is not None and layout != _ir_core.Layout.ND:
+    tensor_view = source.type.tensor_view
+    layout = tensor_view.layout
+    if layout != _ir_core.Layout.ND:
         raise InvalidType(
             f"{api} v1 supports contiguous row-major (ND) {name}s only, got layout {layout}",
             span=span,
         )
-    _check_dense_stride(source.type, getattr(tensor_view, "stride", None), api, name, span)
+    _check_dense_stride(source.type.shape, tensor_view.stride, api, name, span)
 
 
 _REDUCE_DTYPES = (
@@ -473,7 +466,7 @@ def _emit_write(ch, dst, src, attrs, *, api, prefix, span):
     dst = as_ptr(dst, subject=f"{api} destination", span=span)
     if isinstance(src, _ir_core.Var) and isinstance(src.type, _ir_core.TensorType):
         _check_tensor_source_layout(src, api, span)
-        num_bytes = _shape_byte_count(src.type.shape, src.type.dtype, span)
+        num_bytes = _shape_byte_count(tensor_shape(src, span), src.type.dtype, span)
         return _ir_core.create_op_call(
             f"{prefix}.write", [ch, dst, num_bytes, src], attrs, span)
     value = _parse_write_scalar(src, _ptr_dtype(dst, api), api=api)
@@ -490,7 +483,7 @@ def _emit_read(ch, dst, src, attrs, *, api, prefix, span):
         raise InvalidType(
             f"{api} destination must be a kernel GM tensor (the engine writes the fetched bytes into it)")
     _check_tensor_source_layout(dst, api, span, name="destination")
-    num_bytes = _shape_byte_count(dst.type.shape, dst.type.dtype, span)
+    num_bytes = _shape_byte_count(tensor_shape(dst, span), dst.type.dtype, span)
     return _ir_core.create_op_call(
         f"{prefix}.read", [ch, src, num_bytes, dst], attrs, span)
 
@@ -510,7 +503,7 @@ def _emit_write_reduce(ch, dst, src, op, attrs, *, api, prefix, span):
     if dst_dtype != src.type.dtype:
         raise InvalidType(
             f"{api} source dtype must match the destination pointer ({dst_dtype}), got {src.type.dtype}")
-    num_bytes = _shape_byte_count(src.type.shape, src.type.dtype, span)
+    num_bytes = _shape_byte_count(tensor_shape(src, span), src.type.dtype, span)
     return _ir_core.create_op_call(
         f"{prefix}.write_reduce",
         [ch, dst, num_bytes, src],
@@ -537,7 +530,7 @@ def _emit_read_reduce(ch, dst, src, op, attrs, *, api, prefix, span):
     if src_dtype != dst.type.dtype:
         raise InvalidType(
             f"{api} destination dtype must match the source pointer ({src_dtype}), got {dst.type.dtype}")
-    num_bytes = _shape_byte_count(dst.type.shape, dst.type.dtype, span)
+    num_bytes = _shape_byte_count(tensor_shape(dst, span), dst.type.dtype, span)
     return _ir_core.create_op_call(
         f"{prefix}.read_reduce",
         [ch, src, num_bytes, dst],
@@ -586,7 +579,7 @@ def _emit_write_notify(ch, dst, src, signal, val, attrs, *, api, prefix, span, c
         _check_tensor_source_layout(src, api, span)
     signal = _signal_ptr_operand(signal, api, "signal", span)
     require_int(val, subject=f"{api} val")
-    num_bytes = _shape_byte_count(src.type.shape, src.type.dtype, span)
+    num_bytes = _shape_byte_count(tensor_shape(src, span), src.type.dtype, span)
     return _ir_core.create_op_call(
         f"{prefix}.write_notify",
         [ch, dst, num_bytes, src, signal, val],

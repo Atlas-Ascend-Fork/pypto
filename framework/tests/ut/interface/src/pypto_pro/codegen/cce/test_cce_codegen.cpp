@@ -20,6 +20,7 @@
 #include <vector>
 
 #include "backend/backend_cce.h"
+#include "cce_golden.h"
 #include "codegen/cce/cce_codegen.h"
 #include "codegen/codegen_base.h"
 #include "ir/debug_info.h"
@@ -351,6 +352,7 @@ TEST(CCECodegenTest, AicpuTargetEmitsBareBodyAndRejectsMismatchedEntryType)
     // KERNEL_STATUS uint32_t ABI and its own _aicpu suffix.
     CCECodegen aicpu_codegen(ir::SectionKind::Aicpu);
     auto aicpu = aicpu_codegen.GenerateSingle(MakeAicpuProgram(body), npu::tile_fwk::NPUArch::DAV_3510);
+    EXPECT_NE(aicpu.find("#include \"pypto_tensor_wrapper.h\""), std::string::npos);
     EXPECT_NE(aicpu.find("uint32_t kernel_impl_aicpu("), std::string::npos);
     EXPECT_NE(aicpu.find("return 0;"), std::string::npos);
     EXPECT_EQ(aicpu.find("kernel_impl_vector("), std::string::npos);
@@ -384,23 +386,27 @@ TEST(CCECodegenTest, DisabledDumpStillRejectsInvalidTensorRank)
     }
 }
 
-TEST(CCECodegenTest, EmitsInt64DynamicTensorDimensions)
+TEST(CCECodegenTest, ExpandsDynamicTensorAxesAfterAllParameters)
 {
-    auto m = MakeVar("__pypto_dyn_x_0", std::make_shared<const ir::ScalarType>(ir::DataType::INT64));
-    auto n = MakeVar("__pypto_dyn_x_1", std::make_shared<const ir::ScalarType>(ir::DataType::INT64));
-    auto ptr = MakeVar("x_base", std::make_shared<const ir::PtrType>(ir::DataType::FP32));
-    ir::TensorView view({}, ir::Layout::ND, ptr);
-    auto tensor_type = std::make_shared<const ir::TensorType>(std::vector<ir::ExprPtr>{m, n}, ir::DataType::FP32,
-                                                              std::optional<ir::MemRefPtr>(std::nullopt),
-                                                              std::optional<ir::TensorView>(view));
-    auto x = MakeVar("x", tensor_type);
-    auto body = std::make_shared<const ir::ReturnStmt>(ir::Span::Unknown());
+    ir::TensorView view({MakeConstInt(-1), MakeConstInt(32), MakeConstInt(1)}, ir::Layout::ND);
+    auto type = std::make_shared<const ir::TensorType>(std::vector<int64_t>{8, -1, 16}, ir::DataType::FP32,
+                                                       std::nullopt, view);
+    auto x = MakeVar("x", type);
+    auto n = MakeVar("n", std::make_shared<const ir::ScalarType>(ir::DataType::INT32));
+    auto y = MakeTensorVar("y", {-1, -1}, ir::DataType::FP32);
 
     CCECodegen codegen(ir::SectionKind::Vector);
-    auto generated = codegen.GenerateSingle(MakeProgram(body, {x}), npu::tile_fwk::NPUArch::DAV_3510);
-    EXPECT_NE(generated.find("int64_t __pypto_dyn_x_0"), std::string::npos);
-    EXPECT_NE(generated.find("int64_t __pypto_dyn_x_1"), std::string::npos);
-    EXPECT_EQ(generated.find("int32_t __pypto_dyn_x_0"), std::string::npos);
+    auto generated = codegen.GenerateSingle(MakeProgram(MakeEmptyBody(), {x, n, y}), npu::tile_fwk::NPUArch::DAV_3510);
+    EXPECT_NE(generated.find("float* x_ptr, int32_t n, __gm__ float* y_ptr, int64_t __pypto_dyn_x_d1, "
+                             "int64_t __pypto_dyn_y_d0, int64_t __pypto_dyn_y_d1)"),
+              std::string::npos);
+    EXPECT_NE(generated.find("static_cast<int64_t>(8), static_cast<int64_t>(__pypto_dyn_x_d1), "
+                             "static_cast<int64_t>(16)}, {static_cast<int64_t>(__pypto_dyn_x_d1) * "
+                             "static_cast<int64_t>(32), static_cast<int64_t>(32), static_cast<int64_t>(1)}}"),
+              std::string::npos);
+    EXPECT_EQ(ir::As<ir::ConstInt>(type->shape_[1])->value_, -1);
+    EXPECT_EQ(ir::As<ir::ConstInt>(type->tensor_view_.stride[0])->value_, -1);
+    EXPECT_EQ(generated.find("static_cast<int64_t>(-1)"), std::string::npos);
 }
 
 TEST(CCECodegenTest, EmitsLocalCopyAndDirectReadForTiling)
@@ -509,26 +515,15 @@ TEST(CCECodegenHeaderTest, CoversPointerAndBasicCodegenHelpers)
     auto var = MakeVar("scalar_value", scalar_type);
     EXPECT_EQ(codegen.GetVarName(var), "scalar_value");
 
-    EXPECT_FALSE(codegen.HasPointer("tensor"));
-    codegen.RegisterPointer("tensor", "tensor_ptr");
-    EXPECT_TRUE(codegen.HasPointer("tensor"));
-    EXPECT_EQ(codegen.GetPointer("tensor"), "tensor_ptr");
+    EXPECT_EQ(codegen.GetPointer("tensor"), "tensor.data()");
 }
 
-TEST(CCECodegenHeaderTest, CoversTensorDefDefaults)
+TEST(CCECodegenHeaderTest, TensorValueTypeIncludesRankAndLayout)
 {
     auto tensor_type = std::make_shared<const ir::TensorType>(std::vector<int64_t>{32, 32}, ir::DataType::FP16,
                                                               std::optional<ir::MemRefPtr>(std::nullopt));
-    auto tensor_var = MakeVar("tensor", tensor_type);
-
-    TensorDef tensor_def;
-    tensor_def.var = tensor_var;
-    tensor_def.accessShape = {MakeConstInt(16), MakeConstInt(16)};
-
-    EXPECT_EQ(tensor_def.var, tensor_var);
-    EXPECT_EQ(tensor_def.accessShape.size(), 2);
-    EXPECT_FALSE(tensor_def.tileDims.has_value());
-    EXPECT_FALSE(tensor_def.isTranspose);
+    CCECodegen codegen(ir::SectionKind::Vector);
+    EXPECT_EQ(codegen.GetGeneratedType(tensor_type), "pypto::TensorWrapper<half, 2>");
 }
 
 TEST(CCECodegenTest, PostUpdateAdvancesNamedTileVariable)
@@ -1887,19 +1882,15 @@ TEST(CCECodegenTest, GeneratesTensorDescriptorAndLoadFromAccessShape)
 
     CCECodegen codegen(ir::SectionKind::Vector);
     std::string generated = codegen.GenerateSingle(MakeProgram(body, {input}), npu::tile_fwk::NPUArch::DAV_3510);
+    EXPECT_EQ(generated, ReadCceGolden("descriptor_load.pypto.cce"));
 
-    // The declaration's dims are DYNAMIC and each access resizes them in place, so the access
-    // shape shows up in the load's SetShape rather than in the hoisted type.
-    EXPECT_NE(generated.find("using inputShapeDim5 = pto::TileShape2D<half, pto::DYNAMIC, pto::DYNAMIC,"),
-              std::string::npos);
-    EXPECT_NE(generated.find("inputStrideDim5, Layout::ND>;"), std::string::npos);
-    EXPECT_NE(generated.find("using inputStrideDim5 = pto::Stride<-1, -1, -1, -1, -1>;"), std::string::npos);
-    EXPECT_NE(generated.find("inputType input(input_ptr"), std::string::npos);
-    EXPECT_NE(generated.find("inputStrideDim5(1, 1, 1, 128, 1)"), std::string::npos);
-    EXPECT_NE(generated.find("input.SetShape<pto::GlobalTensorDim::DIM_3, pto::GlobalTensorDim::DIM_4>"),
-              std::string::npos);
-    EXPECT_NE(generated.find("TLOAD(tile"), std::string::npos);
-    EXPECT_NE(generated.find(", input);"), std::string::npos);
+    EXPECT_NE(generated.find("TensorWrapper<half, 2>{input_ptr,"), std::string::npos);
+    EXPECT_NE(generated.find("pto::TileShape2D<half, pto::DYNAMIC, pto::DYNAMIC, Layout::ND>"), std::string::npos);
+    EXPECT_NE(generated.find("pto::Stride<1, 1, 1, -1, -1>"), std::string::npos);
+    EXPECT_NE(generated.find("__transfer0.SetShape<3, 4>("), std::string::npos);
+    EXPECT_NE(generated.find("__transfer0.SetStride<3, 4>(input.GetStride(0), input.GetStride(1))"), std::string::npos);
+    EXPECT_NE(generated.find("TASSIGN(__transfer0, input.data()"), std::string::npos);
+    EXPECT_NE(generated.find("TLOAD(tile.tile, __transfer0);"), std::string::npos);
 }
 
 TEST(CCECodegenTest, ResolvesTensorAliasAndTransposeLayout)
@@ -1928,12 +1919,11 @@ TEST(CCECodegenTest, ResolvesTensorAliasAndTransposeLayout)
 
     CCECodegen codegen(ir::SectionKind::Vector);
     std::string generated = codegen.GenerateSingle(MakeProgram(body, {input}), npu::tile_fwk::NPUArch::DAV_3510);
+    EXPECT_EQ(generated, ReadCceGolden("tensor_alias_transpose.pypto.cce"));
 
-    EXPECT_NE(generated.find("inputStrideDim5, Layout::DN"), std::string::npos);
-    EXPECT_NE(generated.find("inputStrideDim5(1, 1, 1, 1, 128)"), std::string::npos);
-    EXPECT_EQ(generated.find("aliasShapeDim5"), std::string::npos);
-    EXPECT_NE(generated.find("TLOAD(tile"), std::string::npos);
-    EXPECT_NE(generated.find(", input);"), std::string::npos);
+    EXPECT_NE(generated.find("pto::DYNAMIC, Layout::DN>"), std::string::npos);
+    EXPECT_NE(generated.find("__transfer0.SetStride<3, 4>(input.GetStride(1), input.GetStride(0))"), std::string::npos);
+    EXPECT_NE(generated.find("TLOAD(tile.tile, __transfer0);"), std::string::npos);
 }
 
 TEST(CCECodegenTest, HoistsAutoDeclaredVFDestinations)
@@ -2101,21 +2091,26 @@ TEST(CCECodegenTest, ComputesTensorOffsetAndRejectsRankMismatch)
 
     CCECodegen codegen(ir::SectionKind::Vector);
 
-    EXPECT_EQ(codegen.ComputeTensorOffset(tensor_type, offsets), "(1 * (3 * 4) + 2 * (4) + 3)");
-    EXPECT_THROW((void)codegen.ComputeTensorOffset(tensor_type, short_offsets), std::exception);
+    auto tensor = MakeVar("tensor", tensor_type);
+    EXPECT_EQ(codegen.ComputeTensorOffset(tensor, offsets),
+              "(1 * (tensor.GetStride(0)) + 2 * (tensor.GetStride(1)) + 3 * (tensor.GetStride(2)))");
+    EXPECT_THROW((void)codegen.ComputeTensorOffset(tensor, short_offsets), std::exception);
 }
 
 TEST(CCECodegenTest, ComputesNzTensorOffsetsFor2DAndHighDimensionalShapes)
 {
-    auto make_nz_type = [](const std::vector<int64_t>& shape, ir::DataType dtype = ir::DataType::FP16) {
+    auto make_nz_tensor = [](const std::vector<int64_t>& shape, ir::DataType dtype = ir::DataType::FP16) {
         auto ptr = MakeVar("nz_base", std::make_shared<const ir::PtrType>(dtype));
         ir::TensorView view({}, ir::Layout::NZ, ptr);
-        return std::make_shared<const ir::TensorType>(shape, dtype, std::optional<ir::MemRefPtr>(std::nullopt),
-                                                      std::optional<ir::TensorView>(view));
+        auto type = std::make_shared<const ir::TensorType>(shape, dtype, std::optional<ir::MemRefPtr>(std::nullopt),
+                                                           std::optional<ir::TensorView>(view));
+        return MakeVar("nz", type);
     };
 
     auto offsets_2d = std::make_shared<const ir::MakeTuple>(
         std::vector<ir::ExprPtr>{MakeConstInt(16), MakeConstInt(32)}, ir::Span::Unknown());
+    auto offsets_2d_fp4 = std::make_shared<const ir::MakeTuple>(
+        std::vector<ir::ExprPtr>{MakeConstInt(16), MakeConstInt(64)}, ir::Span::Unknown());
     auto offsets_4d = std::make_shared<const ir::MakeTuple>(
         std::vector<ir::ExprPtr>{MakeConstInt(1), MakeConstInt(2), MakeConstInt(16), MakeConstInt(32)},
         ir::Span::Unknown());
@@ -2125,15 +2120,19 @@ TEST(CCECodegenTest, ComputesNzTensorOffsetsFor2DAndHighDimensionalShapes)
 
     CCECodegen codegen(ir::SectionKind::Vector);
 
-    EXPECT_EQ(codegen.ComputeTensorOffset(make_nz_type({64, 64}), offsets_2d), "(32 * 64 + 16 * 16)");
-    EXPECT_EQ(codegen.ComputeTensorOffset(make_nz_type({2, 3, 64, 64}), offsets_4d),
-              "(1 * 3 * 64 * 64 + 2 * 64 * 64 + 32 * 64 + 16 * 16)");
-    EXPECT_EQ(codegen.ComputeTensorOffset(make_nz_type({64, 64}, ir::DataType::FP8E4M3FN), offsets_2d),
-              "(32 * 64 + 16 * 32)");
-    EXPECT_EQ(codegen.ComputeTensorOffset(make_nz_type({64, 128}, ir::DataType::FP4E2M1), offsets_2d),
-              "((32 * 64 + 16 * 64) / 2)");
-    EXPECT_EQ(codegen.ComputeTensorOffset(make_nz_type({2, 3, 64, 128}, ir::DataType::FP4E2M1), offsets_4d_fp4),
-              "((1 * 3 * 64 * 128 + 2 * 64 * 128 + 64 * 64 + 16 * 64) / 2)");
+    const std::string rows = "((nz.GetShape(0) + 15) / 16 * 16)";
+    EXPECT_EQ(codegen.ComputeTensorOffset(make_nz_tensor({64, 64}), offsets_2d), "(32 * " + rows + " + 16 * 16)");
+    EXPECT_EQ(codegen.ComputeTensorOffset(make_nz_tensor({64, 64}, ir::DataType::FP8E4M3FN), offsets_2d),
+              "(32 * " + rows + " + 16 * 32)");
+    EXPECT_EQ(codegen.ComputeTensorOffset(make_nz_tensor({64, 128}, ir::DataType::FP4E2M1), offsets_2d_fp4),
+              "((64 * " + rows + " + 16 * 64) / 2)");
+    const std::string matrixRows = "((nz.GetShape(2) + 15) / 16 * 16)";
+    const auto fp16Size = matrixRows + " * ((nz.GetShape(3) + 15) / 16 * 16)";
+    const auto fp4Size = matrixRows + " * ((nz.GetShape(3) + 63) / 64 * 64)";
+    EXPECT_EQ(codegen.ComputeTensorOffset(make_nz_tensor({2, 3, 64, 64}), offsets_4d),
+              "(1 * nz.GetShape(1) * " + fp16Size + " + 2 * " + fp16Size + " + 32 * " + matrixRows + " + 16 * 16)");
+    EXPECT_EQ(codegen.ComputeTensorOffset(make_nz_tensor({2, 3, 64, 128}, ir::DataType::FP4E2M1), offsets_4d_fp4),
+              "((1 * nz.GetShape(1) * " + fp4Size + " + 2 * " + fp4Size + " + 64 * " + matrixRows + " + 16 * 64) / 2)");
 }
 
 TEST(CCECodegenTest, AddsExpressionSpanToCodegenErrors)

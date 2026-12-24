@@ -82,7 +82,7 @@ def test_store_conv2d_nchw_lowers_to_conv_global_tensor():
     cube, vector = capture_codegen_targets(kernel, NpuArch.DAV_3510, "")
     src = _assemble_cv_source(cube, vector).content
     # The conv store path spells the NCHW layout tag over the offset window.
-    assert "pto::Layout::NCHW" in src
+    assert any("pto::GlobalTensor<" in line and "Layout::NCHW>" in line for line in src.splitlines())
     assert "TSTORE<" in src
 
 
@@ -114,7 +114,7 @@ def test_store_conv3d_ncdhw_lowers_to_conv_global_tensor():
 
     cube, vector = capture_codegen_targets(kernel, NpuArch.DAV_3510, "")
     src = _assemble_cv_source(cube, vector).content
-    assert "pto::Layout::NCDHW" in src
+    assert any("pto::GlobalTensor<" in line and "Layout::NCDHW>" in line for line in src.splitlines())
     assert "TSTORE<" in src
 
 
@@ -517,9 +517,10 @@ def test_dw_store_rejects_out_of_range_kd_offset():
         _parse(kernel)
 
 
-def test_dw_store_rejects_misaligned_cin_offset():
+@pytest.mark.parametrize("cout", [16, pl.DYNAMIC])
+def test_dw_store_rejects_misaligned_cin_offset(cout):
     @pl.jit()
-    def kernel(dw: pl.Tensor[[16, 16, 2, 2, 2], pl.DT_FP16, pl.NCDHW]):
+    def kernel(dw: pl.Tensor[[cout, 16, 2, 2, 2], pl.DT_FP16, pl.NCDHW]):
         with pl.section_cube():
             acc = pl.make_tile(_c_l0_type(), addr=0x0)
             pl.store(dw, acc, [0, 4, 0, 0, 0], order=[0, -1])
@@ -611,7 +612,7 @@ def test_dw_store_ncdhw_carries_tap_offset():
     # kd_i*Kh*Kw + kh_i*Kw + kw_i (element units, stride 1).
     src = _demo_source()
     import re
-    assert re.search(r"__dw_ncdhw_gt_\d+\(dw_0_ptr \+ 0 \* 128 \+ 0 \* 8 \+ ", src) is not None
+    assert re.search(r"__dw_ncdhw_gt_\d+\(dw_0\.data\(\) \+ 0 \* 128 \+ 0 \* 8 \+ ", src) is not None
     assert re.search(r" \* 4 \+ ", src) is not None
     assert re.search(r" \* 2 \+ ", src) is not None
 
@@ -678,7 +679,7 @@ def test_dw_store_2d_carries_no_kd_offset():
     import re
 
     src = _demo_2d_source()
-    assert re.search(r"__dw_ncdhw_gt_\d+\(dw_0_ptr \+ 0 \* 64 \+ 0 \* 4 \+ \(0\) \* 4 \+ ", src) is not None
+    assert re.search(r"__dw_ncdhw_gt_\d+\(dw_0\.data\(\) \+ 0 \* 64 \+ 0 \* 4 \+ \(0\) \* 4 \+ ", src) is not None
     assert re.search(r" \* 2 \+ ", src) is not None
 
 

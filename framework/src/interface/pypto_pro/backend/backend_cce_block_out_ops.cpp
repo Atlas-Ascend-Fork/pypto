@@ -31,6 +31,7 @@
 #include "backend/common/backend_utils.h"
 #include "codegen/cce/cce_codegen.h"
 #include "codegen/codegen_base.h"
+#include "core/common.h"
 #include "core/ir_error.h"
 #include "core/logging.h"
 #include "ir/expr.h"
@@ -429,16 +430,8 @@ static void EmitMergedTLoad(codegen::CCECodegen& codegen, const std::string& out
                             const std::string& inner, const ir::CallPtr& op, const ir::MakeTuple* offsets,
                             bool transposed, int64_t capacity, const std::string& l2HintTemplate)
 {
-    const auto tensorVar = ir::As<ir::Var>(op->args_[1]);
-    const auto tensor = ir::As<ir::TensorType>(tensorVar->GetType());
-    auto strides = codegen.BuildTensorStrideExpressions(tensor);
-    if (!tensor->tensor_view_.has_value() || tensor->tensor_view_->stride.empty()) {
-        // Dynamic tensor dimensions are int32 at the kernel boundary. Promote before
-        // multiplying, including in the source pointer offset, rather than after overflow.
-        for (auto& stride : strides) {
-            stride = "uint64_t{1} * " + stride;
-        }
-    }
+    const auto& tensorVar = op->args_[1];
+    auto strides = codegen.BuildTensorStrideExpressions(tensorVar);
     std::ostringstream pointer;
     pointer << src;
     for (size_t i = 0; i < strides.size(); ++i) {
@@ -469,7 +462,7 @@ static void EmitMergedTLoad(codegen::CCECodegen& codegen, const std::string& out
 
 static std::vector<std::string> GetConvLoadWindowShapeArgs(codegen::CCECodegen& codegen,
                                                            const ir::TileTypePtr& dstTileType,
-                                                           const ir::TensorTypePtr& srcTensorType,
+                                                           const ir::ExprPtr& srcTensor,
                                                            const ir::MakeTuplePtr& offsets, const std::string& dstExpr)
 {
     const auto layout = static_cast<ir::Layout>(dstTileType->hardwareInfo_->convLayout);
@@ -482,28 +475,29 @@ static std::vector<std::string> GetConvLoadWindowShapeArgs(codegen::CCECodegen& 
             << "block.load: a conv-layout tile requires compile-time constant shape dimensions";
         return dim->value_;
     };
-    auto tensorDim = [&srcTensorType](size_t idx) {
-        auto dim = ir::As<ir::ConstInt>(srcTensorType->shape_[idx]);
-        PRO_CODEGEN_CHECK(ExternalError::INVALID_SHAPE, dim != nullptr)
+    const auto& shape = ir::As<ir::TensorType>(srcTensor->GetType())->shape_;
+    auto tensorDim = [&shape](size_t idx) {
+        const auto dim = ir::As<ir::ConstInt>(shape[idx])->value_;
+        PRO_CODEGEN_CHECK(ExternalError::INVALID_SHAPE, dim != kDynamicDim)
             << "block.load: a conv-layout weight load requires compile-time constant filter dims";
-        return dim->value_;
+        return dim;
     };
 
     auto clampExtent = [&](int64_t tileExtent, size_t tensorIdx) -> std::string {
         const std::string tileStr = std::to_string(tileExtent);
-        auto srcDim = ir::As<ir::ConstInt>(srcTensorType->shape_[tensorIdx]);
+        const auto srcDim = ir::As<ir::ConstInt>(shape[tensorIdx])->value_;
         const auto offsetDim = ir::As<ir::ConstInt>(offsets->elements_[tensorIdx]);
-        if (srcDim != nullptr && srcDim->value_ % tileExtent == 0 && offsetDim != nullptr &&
+        if (srcDim != kDynamicDim && srcDim % tileExtent == 0 && offsetDim != nullptr &&
             offsetDim->value_ % tileExtent == 0) {
             return tileStr;
         }
-        const std::string srcStr = srcDim != nullptr ? std::to_string(srcDim->value_) :
-                                                       cce::GetOperandAsCode(codegen, srcTensorType->shape_[tensorIdx]);
+        const std::string srcStr = srcDim == kDynamicDim ? codegen.TensorExtent(srcTensor, tensorIdx) :
+                                                           std::to_string(srcDim);
         const std::string offsetStr = offsetDim != nullptr ?
                                           std::to_string(offsetDim->value_) :
                                           cce::GetOperandAsCode(codegen, offsets->elements_[tensorIdx]);
         const std::string remaining = "(" + srcStr + " - " + offsetStr + ")";
-        if (srcDim != nullptr && offsetDim != nullptr && srcDim->value_ - offsetDim->value_ <= 0) {
+        if (srcDim != kDynamicDim && offsetDim != nullptr && srcDim - offsetDim->value_ <= 0) {
             return "0";
         }
         return "(" + tileStr + " < " + remaining + " ? " + tileStr + " : " + remaining + ")";
@@ -550,20 +544,20 @@ static std::vector<std::string> GetConvLoadWindowShapeArgs(codegen::CCECodegen& 
             const size_t hIdx = is3d ? 3 : 2;
             const size_t wIdx = is3d ? 4 : 3;
             const int64_t tileHowo = tileDim(c1Idx + 1) * tileDim(c1Idx + 2);
-            auto srcWidth = ir::As<ir::ConstInt>(srcTensorType->shape_[wIdx]);
-            PRO_CODEGEN_CHECK(ExternalError::DYNAMIC_SHAPE_COMPUTE_UNSUPPORTED, srcWidth != nullptr)
+            const auto srcWidth = ir::As<ir::ConstInt>(shape[wIdx])->value_;
+            PRO_CODEGEN_CHECK(ExternalError::DYNAMIC_SHAPE_COMPUTE_UNSUPPORTED, srcWidth != kDynamicDim)
                 << "block.load: an NC1HW1HW0C0 / NDC1HW1HW0C0 destination requires a compile-time "
                    "constant source width, got dimension "
-                << cce::GetOperandAsCode(codegen, srcTensorType->shape_[wIdx]);
+                << srcWidth;
             std::string rows;
             std::string width;
-            if (tileHowo <= srcWidth->value_) {
+            if (tileHowo <= srcWidth) {
                 // one (partial) row: with ShapeH == 1 the ISA load may slice W
                 rows = "1";
                 width = clampExtent(tileHowo, wIdx);
             } else {
-                rows = clampExtent(tileHowo / srcWidth->value_, hIdx);
-                width = std::to_string(srcWidth->value_);
+                rows = clampExtent(tileHowo / srcWidth, hIdx);
+                width = std::to_string(srcWidth);
             }
             windowShape = {std::to_string(tileDim(0)), clampExtent(tileDim(c1Idx) * tileDim(c0Idx), 1)};
             if (is3d) {
@@ -611,8 +605,39 @@ static void EmitWholeTileZero(codegen::CCECodegen& codegen, const std::string& o
 // ============================================================================
 // Conv load: an NCHW [N, C, H, W] / NCDHW [N, C, D, H, W] Tensor into L1
 // ============================================================================
+static std::string BindConvTensor(codegen::CCECodegen& codegen, const ir::ExprPtr& tensor,
+                                  const ir::MakeTuplePtr& offsets, const std::string& base,
+                                  const std::vector<std::string>& windowShape)
+{
+    const auto type = ir::As<ir::TensorType>(tensor->GetType());
+    const bool isConv3d = windowShape.size() == 5;
+    auto strides = codegen.BuildTensorStrideExpressions(tensor);
+    std::ostringstream pointer;
+    pointer << base;
+    for (size_t i = 0; i < strides.size(); ++i) {
+        pointer << " + static_cast<uint64_t>(" << cce::GetOperandAsCode(codegen, offsets->elements_[i]) << ") * ("
+                << strides[i] << ")";
+    }
+
+    const std::string shapeType = isConv3d ? "pto::Shape<-1, -1, -1, -1, -1>" : "pto::Shape<1, -1, -1, -1, -1>";
+    const std::string strideType = isConv3d ? "pto::Stride<-1, -1, -1, -1, -1>" : "pto::Stride<1, -1, -1, -1, -1>";
+    std::string shapeArgs = windowShape[0];
+    std::string strideArgs = strides[0];
+    for (size_t i = 1; i < strides.size(); ++i) {
+        shapeArgs += ", " + windowShape[i];
+        strideArgs += ", " + strides[i];
+    }
+    const auto gt = codegen.TransferTensor(type->dtype_.ToCTypeString(), shapeType, strideType,
+                                           isConv3d ? "Layout::NCDHW" : "Layout::NCHW");
+    const std::string dims = isConv3d ? "0, 1, 2, 3, 4" : "1, 2, 3, 4";
+    codegen.Emit(gt + ".SetShape<" + dims + ">(" + shapeArgs + ");");
+    codegen.Emit(gt + ".SetStride<" + dims + ">(" + strideArgs + ");");
+    codegen.Emit("TASSIGN(" + gt + ", " + pointer.str() + ");");
+    return gt;
+}
+
 static std::string MakeConvLoadCodegenCCE(codegen::CCECodegen& codegen, const ir::TileTypePtr& dstTileType,
-                                          const ir::TensorTypePtr& srcTensorType, const ir::MakeTuplePtr& offsets,
+                                          const ir::ExprPtr& srcTensor, const ir::MakeTuplePtr& offsets,
                                           const std::string& outName, const std::string& srcPtr,
                                           const std::string& l2HintTemplate,
                                           const ir::MakeTuplePtr& extentTuple = nullptr)
@@ -620,6 +645,7 @@ static std::string MakeConvLoadCodegenCCE(codegen::CCECodegen& codegen, const ir
     const auto layout = static_cast<ir::Layout>(dstTileType->hardwareInfo_->convLayout);
     const bool isConv3d = layout == ir::Layout::NDC1HWC0 || layout == ir::Layout::NDC1HW1HW0C0 ||
                           layout == ir::Layout::FRACTAL_Z_3D;
+    const auto srcTensorType = ir::As<ir::TensorType>(srcTensor->GetType());
     const size_t srcShapeSize = srcTensorType->shape_.size();
     PRO_CODEGEN_CHECK(ExternalError::INVALID_SHAPE, srcShapeSize == (isConv3d ? 5 : 4))
         << "block.load: a conv-layout destination requires an "
@@ -629,23 +655,7 @@ static std::string MakeConvLoadCodegenCCE(codegen::CCECodegen& codegen, const ir
             << "block.load: a FRACTAL_Z destination must be the 4-D packed [C1HW, N/16, 16, C0] form, got rank "
             << dstTileType->shape_.size();
     }
-    auto gStrides = codegen.BuildTensorStrideExpressions(srcTensorType);
-    if (!srcTensorType->tensor_view_.has_value() || srcTensorType->tensor_view_->stride.empty()) {
-        for (auto& stride : gStrides) {
-            stride = "uint64_t{1} * " + stride;
-        }
-    }
-    std::ostringstream pointer;
-    pointer << srcPtr;
-    for (size_t i = 0; i < srcShapeSize; ++i) {
-        pointer << " + static_cast<uint64_t>(" << cce::GetOperandAsCode(codegen, offsets->elements_[i]) << ") * ("
-                << gStrides[i] << ")";
-    }
-
-    const std::string gt = "__conv_gt" + std::to_string(codegen.GetTileOffsetCounter());
-    const std::string shapeType = isConv3d ? "pto::Shape<-1, -1, -1, -1, -1>" : "pto::Shape<1, -1, -1, -1, -1>";
-    const std::string strideType = isConv3d ? "pto::Stride<-1, -1, -1, -1, -1>" : "pto::Stride<1, -1, -1, -1, -1>";
-    std::vector<std::string> windowShape = GetConvLoadWindowShapeArgs(codegen, dstTileType, srcTensorType, offsets,
+    std::vector<std::string> windowShape = GetConvLoadWindowShapeArgs(codegen, dstTileType, srcTensor, offsets,
                                                                       outName);
     if (extentTuple != nullptr) {
         PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, extentTuple->elements_.size() == srcShapeSize)
@@ -656,19 +666,7 @@ static std::string MakeConvLoadCodegenCCE(codegen::CCECodegen& codegen, const ir
             windowShape.push_back(cce::GetOperandAsCode(codegen, extent));
         }
     }
-    std::string shapeArgs = windowShape[0];
-    std::string strideArgs = gStrides[0];
-    for (size_t i = 1; i < srcShapeSize; ++i) {
-        shapeArgs += ", " + windowShape[i];
-        strideArgs += ", " + gStrides[i];
-    }
-    codegen.Emit("using " + gt + "Shape = " + shapeType + ";");
-    codegen.Emit("using " + gt + "Stride = " + strideType + ";");
-    codegen.Emit("using " + gt + "Type = pto::GlobalTensor<" + srcTensorType->dtype_.ToCTypeString() + ", " + gt +
-                 "Shape, " + gt + "Stride, pto::Layout::" + (isConv3d ? "NCDHW" : "NCHW") + ">;");
-    codegen.Emit(gt + "Type " + gt + "(nullptr, " + gt + "Shape(" + shapeArgs + "), " + gt + "Stride(" + strideArgs +
-                 "));");
-    codegen.Emit("TASSIGN(" + gt + ", " + pointer.str() + ");");
+    const auto gt = BindConvTensor(codegen, srcTensor, offsets, srcPtr, windowShape);
 
     auto tileDim = [&dstTileType](size_t idx) {
         auto dim = ir::As<ir::ConstInt>(dstTileType->shape_[idx]);
@@ -711,8 +709,8 @@ static std::string MakeConvLoadCodegenCCE(codegen::CCECodegen& codegen, const ir
             validDims += (i ? ", " : "") + cce::ConvTileValidDim(outName, i);
             dynamicShape += (i ? ", " : "") + std::string("-1");
         }
-        const std::string descType = gt + "PackedType";
-        const std::string desc = gt + "_packed";
+        const std::string desc = gt + "_packed" + std::to_string(codegen.GetTileOffsetCounter());
+        const std::string descType = desc + "Type";
         codegen.Emit("using " + descType + " = pto::ConvTile<pto::TileType::Mat, " +
                      srcTensorType->dtype_.ToCTypeString() + ", " + std::to_string(bufferElements) +
                      ", pto::" + ir::EnumToString(layout) + ", pto::ConvTileShape<" + dynamicShape + ">>;");
@@ -737,40 +735,41 @@ static std::string MakeConvLoadCodegenCCE(codegen::CCECodegen& codegen, const ir
 // Returns true when the load was emitted here.
 // ============================================================================
 static bool TryMakeHif4ScaleLoadCodegenCCE(codegen::CCECodegen& codegen, const std::string& outName,
-                                           const std::string& srcPtr, const ir::TensorTypePtr& srcTensorType,
+                                           const std::string& srcPtr, const ir::ExprPtr& srcTensor,
                                            const ir::MakeTuplePtr& offsetsTuple, const std::string& l2HintTemplate)
 {
-    if (!srcTensorType->tensor_view_.has_value()) {
-        return false;
-    }
-
-    const auto tvLayout = srcTensorType->tensor_view_->layout;
+    const auto srcTensorType = ir::As<ir::TensorType>(srcTensor->GetType());
+    const auto tvLayout = srcTensorType->tensor_view_.layout;
     const bool isScaleNd = tvLayout == ir::Layout::HIF4_SCALE_ND;
     const bool isScaleDn = tvLayout == ir::Layout::HIF4_SCALE_DN;
     const bool isHif4AZZ = tvLayout == ir::Layout::HIF4_A_ZZ;
     const bool isHif4BNN = tvLayout == ir::Layout::HIF4_B_NN;
+    if (!isHif4AZZ && !isHif4BNN && !isScaleNd && !isScaleDn) {
+        return false;
+    }
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_SHAPE, srcTensorType->shape_.size() == 2)
+        << "block.load: HiF4 scale requires a rank-2 source tensor, got rank " << srcTensorType->shape_.size();
     if (isHif4AZZ || isHif4BNN) {
         const std::string zzLayoutArg = isHif4AZZ ? "Layout::HIF4_A_ZZ" : "Layout::HIF4_B_NN";
-        const std::string zzGt = "__hif4zz_gt" + std::to_string(codegen.GetTileOffsetCounter());
         // The transfer extent comes from the destination Tile, but the GM strides must
         // come from the FULL source tensor; otherwise a sub-block / K-tiled read walks
         // the fractal patch with the tile extent and reads the wrong scale from the
         // second group on (same class of bug as the HIF4_SCALE_ND/DN branch).
         const std::string zzGr = ValidRows(outName);
         const std::string zzGc = ValidCols(outName);
-        const std::string fullRows = codegen.GetExprAsCode(srcTensorType->shape_[0]);
-        const std::string fullCols = codegen.GetExprAsCode(srcTensorType->shape_[1]);
+        const std::string fullRows = codegen.TensorExtent(srcTensor, 0);
+        const std::string fullCols = codegen.TensorExtent(srcTensor, 1);
         // scaleK runs along axis 1 for A_ZZ (declared [M, skc]) and axis 0 for B_NN
         // (declared [skc, N]); that full extent is the fractal batch stride.
         const std::string skcFull = isHif4AZZ ? fullCols : fullRows;
-        codegen.Emit("using " + zzGt + "Shape = pto::TileShape2D<uint8_t, pto::DYNAMIC, pto::DYNAMIC, " + zzLayoutArg +
-                     ">;");
-        codegen.Emit("using " + zzGt + "Stride = pto::BaseShape2D<uint8_t, pto::DYNAMIC, pto::DYNAMIC, " + zzLayoutArg +
-                     ">;");
-        codegen.Emit("using " + zzGt + "Type = pto::GlobalTensor<uint8_t, " + zzGt + "Shape, " + zzGt + "Stride, " +
-                     zzLayoutArg + ">;");
-        codegen.Emit(zzGt + "Type " + zzGt + "(nullptr, " + zzGt + "Shape(" + zzGr + ", " + zzGc + "), " + zzGt +
-                     "Stride(" + fullRows + ", " + fullCols + "));");
+        const auto matrix = "<uint8_t, pto::DYNAMIC, pto::DYNAMIC, " + zzLayoutArg + ">";
+        const auto zzGt = codegen.TransferTensor("uint8_t", "pto::TileShape2D" + matrix, "pto::BaseShape2D" + matrix,
+                                                 zzLayoutArg);
+        const auto local = zzGt + "_" + std::to_string(codegen.GetTileOffsetCounter());
+        codegen.Emit("const " + zzGt + "Type::Shape " + local + "s(" + zzGr + ", " + zzGc + ");");
+        codegen.Emit("const " + zzGt + "Type::Stride " + local + "t(" + fullRows + ", " + fullCols + ");");
+        codegen.Emit(zzGt + ".SetShape<1, 2>(" + local + "s.shape[1], " + local + "s.shape[2]);");
+        codegen.Emit(zzGt + ".SetStride<0, 1>(" + local + "t.stride[0], " + local + "t.stride[1]);");
         // Start address follows the uint8 patch layout (not row-major): the non-scaleK
         // axis is scaled by the full scaleK, the scaleK axis by the 16-byte fractal row
         // (a 64-K group packs four uint8 over 64 bytes). A_ZZ: non-K = rows, K = cols.
@@ -782,25 +781,20 @@ static bool TryMakeHif4ScaleLoadCodegenCCE(codegen::CCECodegen& codegen, const s
         const std::string byteStart = "(" + nonK + ") * (" + skcFull + ") + (" + kOff + ") * 16";
         codegen.Emit("TASSIGN(" + zzGt + ", " + srcPtr + " + " + byteStart + ");");
         EmitTemplated(codegen, "TLOAD", {l2HintTemplate}, {outName, zzGt});
-        return true;
-    }
-    if (isScaleNd || isScaleDn) {
+    } else {
         const std::string layoutArg = isScaleNd ? "Layout::HIF4_SCALE_ND" : "Layout::HIF4_SCALE_DN";
-        const std::string gt = "__hif4s_gt" + std::to_string(codegen.GetTileOffsetCounter());
+        const auto gt = codegen.TransferTensor("hif4_scale", "pto::Shape<1, 1, 1, -1, -1>",
+                                               "pto::Stride<1, 1, 1, -1, -1>", layoutArg);
         const std::string rows = ValidRows(outName);
         const std::string cols = ValidCols(outName);
         const std::string gr = isScaleNd ? rows : ("(" + rows + " / 4)");
         const std::string gc = isScaleNd ? ("(" + cols + " / 4)") : cols;
-        codegen.Emit("using " + gt + "Shape = pto::Shape<1, 1, 1, -1, -1>;");
-        codegen.Emit("using " + gt + "Stride = pto::Stride<1, 1, 1, -1, -1>;");
-        codegen.Emit("using " + gt + "Type = pto::GlobalTensor<hif4_scale, " + gt + "Shape, " + gt + "Stride, " +
-                     layoutArg + ">;");
         // GM strides must come from the FULL source tensor (scaleK groups), not the
         // transmission tile extent; otherwise sub-K-block / multi-group reads are wrong.
-        const std::string fullK = codegen.GetExprAsCode(srcTensorType->shape_[0]);
+        const std::string fullK = codegen.TensorExtent(srcTensor, 0);
         const std::string strideTail = isScaleNd ? (fullK + ", 1") : ("1, " + fullK);
-        codegen.Emit(gt + "Type " + gt + "(nullptr, " + gt + "Shape(1, 1, 1, " + gr + ", " + gc + "), " + gt +
-                     "Stride(1, 1, 1, " + strideTail + "));");
+        codegen.Emit(gt + ".SetShape<3, 4>(" + gr + ", " + gc + ");");
+        codegen.Emit(gt + ".SetStride<3, 4>(" + strideTail + ");");
         // Start address must follow the source HF4-scale layout (word units):
         //   DN: word = off_k + off_x * fullK ;  ND: word = off_x * fullK + off_k
         const std::string o0 = codegen.GetExprAsCode(offsetsTuple->elements_[0]);
@@ -809,9 +803,8 @@ static bool TryMakeHif4ScaleLoadCodegenCCE(codegen::CCECodegen& codegen, const s
                                                   ("(" + o0 + ") + (" + o1 + ") * (" + fullK + ")");
         codegen.Emit("TASSIGN(" + gt + ", " + srcPtr + " + " + wordStart + ");");
         EmitTemplated(codegen, "TLOAD", {l2HintTemplate}, {outName, gt});
-        return true;
     }
-    return false;
+    return true;
 }
 
 // ============================================================================
@@ -832,20 +825,17 @@ static std::string MakeBlockOutLoadCodegenCCE(const ir::CallPtr& op, codegen::Co
             << "block.load first argument (out) must be a tile (Var or GetItemExpr)";
     }
 
-    auto srcTensorVarPtr = std::dynamic_pointer_cast<const ir::Var>(op->args_[1]);
-    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, srcTensorVarPtr != nullptr)
-        << "block.load source tensor must be a Var";
+    const auto& srcTensorVarPtr = op->args_[1];
 
     auto offsetsTuple = std::dynamic_pointer_cast<const ir::MakeTuple>(op->args_[2]);
     PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, offsetsTuple != nullptr)
         << "block.load third argument must be a tuple (offsets)";
 
-    std::string srcTensorVar = codegen.GetVarName(srcTensorVarPtr);
+    std::string srcTensorVar = codegen.GetExprAsCode(srcTensorVarPtr);
     auto srcTensorType = std::dynamic_pointer_cast<const ir::TensorType>(srcTensorVarPtr->GetType());
     PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, srcTensorType != nullptr) << "block.load source must be TensorType";
 
     cce::ValidateNZTransfer("block.load", op, op->args_[0], offsetsTuple, srcTensorType);
-    std::string offset = codegen.ComputeTensorOffset(srcTensorType, offsetsTuple);
     std::string srcPtr = codegen.GetPointer(srcTensorVar);
     std::string outName = cce::GetOperandAsCode(codegen, op->args_[0]);
     const std::string l2HintTemplate = op->HasKwarg("l2_cache_mode") ? ir::EnumToString(static_cast<ir::TLoadL2Hint>(
@@ -856,7 +846,7 @@ static std::string MakeBlockOutLoadCodegenCCE(const ir::CallPtr& op, codegen::Co
     auto dstTileType = ir::As<ir::TileType>(op->args_[0]->GetType());
     if (dstTileType != nullptr && dstTileType->hardwareInfo_.has_value() &&
         dstTileType->hardwareInfo_->convLayout >= 0) {
-        return MakeConvLoadCodegenCCE(codegen, dstTileType, srcTensorType, offsetsTuple, outName, srcPtr,
+        return MakeConvLoadCodegenCCE(codegen, dstTileType, srcTensorVarPtr, offsetsTuple, outName, srcPtr,
                                       l2HintTemplate);
     }
 
@@ -892,7 +882,7 @@ static std::string MakeBlockOutLoadCodegenCCE(const ir::CallPtr& op, codegen::Co
             nValueExpr = std::to_string(ndInner);
         } else {
             CHECK(ndInner == -1) << "block.load: invalid nd_inner " << ndInner;
-            nValueExpr = cce::GetOperandAsCode(codegen, srcTensorType->shape_[static_cast<size_t>(tileDims[1])]);
+            nValueExpr = codegen.TensorExtent(srcTensorVarPtr, tileDims[1]);
         }
 
         EmitMergedTLoad(codegen, outName, srcPtr, nValueExpr, op, offsetsTuple.get(), isTranspose, rows,
@@ -900,10 +890,11 @@ static std::string MakeBlockOutLoadCodegenCCE(const ir::CallPtr& op, codegen::Co
         return "";
     }
 
-    if (TryMakeHif4ScaleLoadCodegenCCE(codegen, outName, srcPtr, srcTensorType, offsetsTuple, l2HintTemplate)) {
+    if (TryMakeHif4ScaleLoadCodegenCCE(codegen, outName, srcPtr, srcTensorVarPtr, offsetsTuple, l2HintTemplate)) {
         return "";
     }
 
+    std::string offset = codegen.ComputeTensorOffset(srcTensorVarPtr, offsetsTuple);
     const std::string bound = codegen.BindGlobalTensor(srcTensorVarPtr, op, srcPtr + " + " + offset, ValidRows(outName),
                                                        ValidCols(outName));
     EmitTemplated(codegen, "TLOAD", {l2HintTemplate}, {outName, bound});
@@ -920,16 +911,14 @@ static std::string MakeBlockOutLoadExtentCodegenCCE(const ir::CallPtr& op, codeg
     PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() == 4)
         << "block.load_extent requires 4 arguments: out_tile, tensor, offsets, extent";
 
-    auto srcTensorVarPtr = std::dynamic_pointer_cast<const ir::Var>(op->args_[1]);
-    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, srcTensorVarPtr != nullptr)
-        << "block.load_extent source tensor must be a Var";
+    const auto& srcTensor = op->args_[1];
     auto offsetsTuple = std::dynamic_pointer_cast<const ir::MakeTuple>(op->args_[2]);
     PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, offsetsTuple != nullptr)
         << "block.load_extent third argument must be a tuple (offsets)";
     auto extentTuple = std::dynamic_pointer_cast<const ir::MakeTuple>(op->args_[3]);
     PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, extentTuple != nullptr)
         << "block.load_extent fourth argument must be a tuple (extent)";
-    auto srcTensorType = std::dynamic_pointer_cast<const ir::TensorType>(srcTensorVarPtr->GetType());
+    auto srcTensorType = std::dynamic_pointer_cast<const ir::TensorType>(srcTensor->GetType());
     PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, srcTensorType != nullptr)
         << "block.load_extent source must be TensorType";
     auto dstTileType = ir::As<ir::TileType>(op->args_[0]->GetType());
@@ -941,8 +930,8 @@ static std::string MakeBlockOutLoadExtentCodegenCCE(const ir::CallPtr& op, codeg
         << "block.load_extent: the destination must be a conv-layout Tile; use block.load for other Tiles";
 
     const std::string outName = cce::GetOperandAsCode(codegen, op->args_[0]);
-    const std::string srcPtr = codegen.GetPointer(codegen.GetVarName(srcTensorVarPtr));
-    return MakeConvLoadCodegenCCE(codegen, dstTileType, srcTensorType, offsetsTuple, outName, srcPtr, "", extentTuple);
+    const std::string srcPtr = codegen.GetPointer(codegen.GetExprAsCode(srcTensor));
+    return MakeConvLoadCodegenCCE(codegen, dstTileType, srcTensor, offsetsTuple, outName, srcPtr, "", extentTuple);
 }
 
 // ============================================================================
@@ -952,39 +941,16 @@ static std::string MakeConvStoreCodegenCCE(codegen::CCECodegen& codegen, const i
                                            const ir::TensorTypePtr& dstTensorType, const ir::MakeTuplePtr& offsets,
                                            const std::string& srcTile, const std::string& dstPtr)
 {
-    const bool isConv3d = dstTensorType->tensor_view_->layout == ir::Layout::NCDHW;
+    const bool isConv3d = dstTensorType->tensor_view_.layout == ir::Layout::NCDHW;
     const size_t dstShapeSize = dstTensorType->shape_.size();
     PRO_CODEGEN_CHECK(ExternalError::INVALID_SHAPE, dstShapeSize == (isConv3d ? 5 : 4))
         << "block.store: a conv-output store requires an " << (isConv3d ? "NCDHW [N, C, D, H, W]" : "NCHW [N, C, H, W]")
         << " tensor, got rank " << dstShapeSize;
-    auto strides = codegen.BuildTensorStrideExpressions(dstTensorType);
-    if (dstTensorType->tensor_view_->stride.empty()) {
-        // Dynamic dims are int32 at the kernel boundary: promote before multiplying.
-        for (auto& stride : strides) {
-            stride = "uint64_t{1} * " + stride;
-        }
-    }
-    std::ostringstream pointer;
-    pointer << dstPtr;
+    std::vector<std::string> windowShape;
     for (size_t i = 0; i < dstShapeSize; ++i) {
-        pointer << " + static_cast<uint64_t>(" << cce::GetOperandAsCode(codegen, offsets->elements_[i]) << ") * ("
-                << strides[i] << ")";
+        windowShape.push_back(codegen.TensorExtent(op->args_[0], i));
     }
-    const std::string gt = "__conv_gt" + std::to_string(codegen.GetTileOffsetCounter());
-    const std::string shapeType = isConv3d ? "pto::Shape<-1, -1, -1, -1, -1>" : "pto::Shape<1, -1, -1, -1, -1>";
-    const std::string strideType = isConv3d ? "pto::Stride<-1, -1, -1, -1, -1>" : "pto::Stride<1, -1, -1, -1, -1>";
-    std::string shapeArgs = codegen.GetExprAsCode(dstTensorType->shape_[0]);
-    std::string strideArgs = strides[0];
-    for (size_t i = 1; i < dstShapeSize; ++i) {
-        shapeArgs += ", " + codegen.GetExprAsCode(dstTensorType->shape_[i]);
-        strideArgs += ", " + strides[i];
-    }
-    codegen.Emit("using " + gt + "Shape = " + shapeType + ";");
-    codegen.Emit("using " + gt + "Stride = " + strideType + ";");
-    codegen.Emit("using " + gt + "Type = pto::GlobalTensor<" + dstTensorType->dtype_.ToCTypeString() + ", " + gt +
-                 "Shape, " + gt + "Stride, pto::Layout::" + (isConv3d ? "NCDHW" : "NCHW") + ">;");
-    codegen.Emit(gt + "Type " + gt + "(" + pointer.str() + ", " + gt + "Shape(" + shapeArgs + "), " + gt + "Stride(" +
-                 strideArgs + "));");
+    const auto gt = BindConvTensor(codegen, op->args_[0], offsets, dstPtr, windowShape);
     EmitTemplated(codegen, "TSTORE",
                   {TileTypeStringForTemplate(codegen, srcTile, op->args_[1]), gt + "Type",
                    "pto::AtomicType::AtomicNone", "pto::ReluPreMode::NoRelu"},
@@ -1017,10 +983,11 @@ static std::string MakeDwStoreNcdhwCodegenCCE(codegen::CCECodegen& codegen, cons
            "2-D conv, the rank-4 [Cout, Cin, Kh, Kw] NCHW Tensor, got rank "
         << dstRank;
     PRO_CODEGEN_CHECK(ExternalError::INVALID_SHAPE,
-                      dstTensorType->tensor_view_->layout == (is2d ? ir::Layout::NCHW : ir::Layout::NCDHW))
+                      dstTensorType->tensor_view_.layout == (is2d ? ir::Layout::NCHW : ir::Layout::NCDHW))
         << "block.store: a dw store destination requires the " << (is2d ? "NCHW" : "NCDHW") << " annotation";
     for (size_t i = 0; i < dstTensorType->shape_.size(); ++i) {
-        PRO_CODEGEN_CHECK(ExternalError::INVALID_SHAPE, ir::As<ir::ConstInt>(dstTensorType->shape_[i]) != nullptr)
+        PRO_CODEGEN_CHECK(ExternalError::INVALID_SHAPE,
+                          ir::As<ir::ConstInt>(dstTensorType->shape_[i])->value_ != kDynamicDim)
             << "block.store: a dw store requires compile-time constant output dims (Cout, Cin, [Kd,] Kh, Kw)";
     }
     const int64_t cout = ir::As<ir::ConstInt>(dstTensorType->shape_[0])->value_;
@@ -1078,9 +1045,7 @@ static std::string MakeBlockOutStoreCodegenCCE(const ir::CallPtr& op, codegen::C
     PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() == 3 || op->args_.size() == 4)
         << "block.store requires 3 or 4 arguments: output_tensor, tile, offsets, [scale]";
 
-    auto dstTensorVarPtr = std::dynamic_pointer_cast<const ir::Var>(op->args_[0]);
-    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, dstTensorVarPtr != nullptr)
-        << "block.store destination tensor must be a Var";
+    const auto& dstTensorVarPtr = op->args_[0];
 
     std::string srcTile = cce::GetOperandAsCode(codegen, op->args_[1]);
 
@@ -1088,13 +1053,12 @@ static std::string MakeBlockOutStoreCodegenCCE(const ir::CallPtr& op, codegen::C
     PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, offsetsTuple != nullptr)
         << "block.store third argument must be a tuple (offsets)";
 
-    std::string dstTensorVar = codegen.GetVarName(dstTensorVarPtr);
+    std::string dstTensorVar = codegen.GetExprAsCode(dstTensorVarPtr);
     auto dstTensorType = std::dynamic_pointer_cast<const ir::TensorType>(dstTensorVarPtr->GetType());
     PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, dstTensorType != nullptr)
         << "block.store destination must be TensorType";
     cce::ValidateNZTransfer("block.store", op, op->args_[1], offsetsTuple, dstTensorType);
 
-    std::string offset = codegen.ComputeTensorOffset(dstTensorType, offsetsTuple);
     std::string dstPtr = codegen.GetPointer(dstTensorVar);
 
     const bool isDwStore = op->HasKwarg("tile_dims") &&
@@ -1127,6 +1091,7 @@ static std::string MakeBlockOutStoreCodegenCCE(const ir::CallPtr& op, codegen::C
         return MakeConvStoreCodegenCCE(codegen, op, dstTensorType, offsetsTuple, srcTile, dstPtr);
     }
 
+    std::string offset = codegen.ComputeTensorOffset(dstTensorVarPtr, offsetsTuple);
     const std::string dstTensorAccess = codegen.BindGlobalTensor(dstTensorVarPtr, op, dstPtr + " + " + offset,
                                                                  ValidRows(srcTile), ValidCols(srcTile));
     const std::string l2HintTemplate = op->HasKwarg("l2_cache_mode") ? ir::EnumToString(static_cast<ir::TStoreL2Hint>(
@@ -1262,43 +1227,31 @@ static void EmitMoveInsertInstructionCCE(codegen::CCECodegen& codegen, const ir:
                   {dst, src, scale, row, col});
 }
 
-// ============================================================================
-// block.init_output  -  args = [tensor, offset, size, value]
-// Initializes a GM tensor region with a scalar value.
-// Emits: (GlobalTensor declaration in place, when the prescan collected none);
-//        temp UB tile decl; TEXPANDS(temp, value); V→MTE3 sync;
-//        for-loop: SetValidShape; SetShape; TASSIGN(tensor, ptr+offset);
-//        TSTORE(tensor, temp);
-// ============================================================================
+/*
+ * Fill a UB tile once, then rebind the flat GM transfer window for each TSTORE.
+ * The last window can be shorter than the tile capacity.
+ */
 static std::string MakeBlockOutInitOutputCodegenCCE(const ir::CallPtr& op, codegen::CodegenBase& codegenBase)
 {
     auto& codegen = dynamic_cast<codegen::CCECodegen&>(codegenBase);
     PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() == 4)
         << "block.init_output requires 4 arguments: tensor, offset, size, value";
-    auto tensorVar = std::dynamic_pointer_cast<const ir::Var>(op->args_[0]);
-    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, tensorVar != nullptr) << "block.init_output: tensor must be a Var";
+    const auto& tensorVar = op->args_[0];
     auto tensorType = std::dynamic_pointer_cast<const ir::TensorType>(tensorVar->GetType());
     PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, tensorType != nullptr)
         << "block.init_output: tensor must be TensorType";
 
-    // Declaration (fresh per call, uniquely named): this op addresses GM through flat
-    // element offsets (TASSIGN(ptr + offset) + SetShape(1, chunk)), so a [1, numel] ND
-    // view over the whole tensor is all it needs. numel is the product of the tensor's
-    // shape dims -- static dims fold to literals, dynamic dims reference runtime scalars.
-    // Resolve the base pointer under the tensor's own name first: the flat instance name
-    // is only a declaration name, never a pointer key.
-    std::string numelExpr;
-    for (const auto& dim : tensorType->shape_) {
-        numelExpr += numelExpr.empty() ? "" : " * ";
-        numelExpr += cce::GetOperandAsCode(codegen, dim);
+    // init_output addresses a flat physical interval, independent of the tensor layout.
+    std::string numelExpr = "int64_t{1}";
+    for (size_t i = 0; i < tensorType->shape_.size(); ++i) {
+        numelExpr += " * " + codegen.TensorExtent(tensorVar, i);
     }
-    if (numelExpr.empty()) {
-        numelExpr = "1";
-    }
-    std::string ptr = codegen.GetPointer(codegen.GetVarName(tensorVar));
-    std::string tensorName = codegen.DeclareFlatGlobalTensor(tensorVar, numelExpr);
+    std::string ptr = codegen.GetPointer(codegen.GetExprAsCode(tensorVar));
+    const std::string ctype = tensorType->dtype_.ToCTypeString();
+    const auto shape = "pto::TileShape2D<" + ctype + ", pto::DYNAMIC, pto::DYNAMIC, Layout::ND>";
+    const auto tensorName = codegen.TransferTensor(ctype, shape, "pto::Stride<1, 1, 1, -1, -1>", "Layout::ND");
+    codegen.Emit(tensorName + ".SetStride<3, 4>(" + numelExpr + ", 1);");
 
-    std::string ctype = tensorType->dtype_.ToCTypeString();
     std::string offset = cce::GetOperandAsCode(codegen, op->args_[1]);
     std::string size = cce::GetOperandAsCode(codegen, op->args_[2]);
     std::string value = cce::GetOperandAsCode(codegen, op->args_[3]);
@@ -1331,7 +1284,7 @@ static std::string MakeBlockOutInitOutputCodegenCCE(const ir::CallPtr& op, codeg
     // declaration's counter so repeated calls in one kernel each get their own name.
     std::string tempType = "pto::Tile<pto::TileType::Vec, " + ctype + ", 1, " + chunkStr +
                            ", pto::BLayout::RowMajor, -1, -1, pto::SLayout::NoneBox, 512>";
-    std::string temp = tensorName + "_tile";
+    std::string temp = tensorName + "_tile" + std::to_string(codegen.GetTileOffsetCounter());
     codegen.Emit(tempType + " " + temp + "(1, " + chunkStr + ");");
     codegen.Emit("TASSIGN(" + temp + ", 0x0);");
 

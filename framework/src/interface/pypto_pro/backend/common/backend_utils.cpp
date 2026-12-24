@@ -15,6 +15,7 @@
 #include <limits>
 #include <sstream>
 
+#include "core/common.h"
 #include "core/ir_error.h"
 #include "codegen/cce/cce_codegen.h"
 #include "codegen/codegen_base.h"
@@ -102,6 +103,9 @@ std::string GetScalarAccessOffset(codegen::CCECodegen& codegen, const ir::ExprPt
     // Lower coordinates for getval/setval and atomics in every function mode.
     // Preserve MakeMul/MakeAdd promotion and unit-stride omission for unsigned offsets.
     auto tile_type = ir::As<ir::TileType>(container->GetType());
+    if (!tile_type && !codegen.IsInSimtContext()) {
+        return codegen.ComputeLinearTensorOffset(container, coordinates);
+    }
     const auto& shape = tile_type ? tile_type->shape_ : ir::As<ir::TensorType>(container->GetType())->shape_;
     ir::ExprPtr offset = coordinates->elements_.back();
     ir::ExprPtr stride = shape.back();
@@ -179,14 +183,13 @@ AccessArgIndices ResolveAccessArgIndices(const std::string& opName)
 
 bool IsNZTensorType(const ir::TensorTypePtr& tensorType)
 {
-    return tensorType && tensorType->tensor_view_.has_value() && tensorType->tensor_view_->layout == ir::Layout::NZ;
+    return tensorType && tensorType->tensor_view_.layout == ir::Layout::NZ;
 }
 
 bool IsConvTensorType(const ir::TensorTypePtr& tensorType)
 {
-    return tensorType && tensorType->tensor_view_.has_value() &&
-           (tensorType->tensor_view_->layout == ir::Layout::NCHW ||
-            tensorType->tensor_view_->layout == ir::Layout::NCDHW);
+    return tensorType && (tensorType->tensor_view_.layout == ir::Layout::NCHW ||
+                          tensorType->tensor_view_.layout == ir::Layout::NCDHW);
 }
 
 bool IsMXLoad(const ir::TensorTypePtr& tensorType, const ir::TileTypePtr& tileType)
@@ -262,12 +265,13 @@ void ValidateNZTransfer(const std::string& opName, const ir::CallPtr& op, const 
         return;
     }
 
-    const auto fullRows = ir::GetConstantDimension(tensorType->shape_[ndim - 2]);
-    const auto paddedFullRows = fullRows.has_value() ? std::optional<int64_t>((fullRows.value() + 15) / 16 * 16) :
-                                                       std::nullopt;
-    PRO_CODEGEN_CHECK(ExternalError::INVALID_FORMAT,
-                      !paddedFullRows.has_value() || !tileRows.has_value() || !tileCols.has_value() ||
-                          tileRows.value() == paddedFullRows.value() || tileCols.value() <= c0)
+    const auto fullRows = ir::As<ir::ConstInt>(tensorType->shape_[ndim - 2])->value_;
+    if (fullRows == kDynamicDim) {
+        return;
+    }
+    const auto paddedFullRows = (fullRows + 15) / 16 * 16;
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_FORMAT, !tileRows.has_value() || !tileCols.has_value() ||
+                                                         tileRows.value() == paddedFullRows || tileCols.value() <= c0)
         << opName << ": Acc NZ partial-M store spanning multiple N fractals is not supported by direct TSTORE";
 }
 

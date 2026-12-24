@@ -446,8 +446,7 @@ _COMPACT_VALUES = frozenset({0, 1, 2, 3})
 def _operand_layout(type_: "_IRTileType | _ir_core.TensorType") -> "Layout | None":
     """Layout of a Tile (hardware_info) or Tensor (tensor_view)."""
     if isinstance(type_, _ir_core.TensorType):
-        tv = getattr(type_, "tensor_view", None)
-        return getattr(tv, "layout", None)
+        return type_.tensor_view.layout
     return _tile_layout(type_)  # type: ignore[arg-type]
 
 

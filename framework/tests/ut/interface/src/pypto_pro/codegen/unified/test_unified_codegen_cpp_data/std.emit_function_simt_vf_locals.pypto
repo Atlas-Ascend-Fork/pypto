@@ -1,5 +1,5 @@
-function simt_vf incast(bool %cond, tile<64 x 64, float, tile_view<-1 x -1>, hw_info<>> %t, tensor<64 x 64, float, tensor_view<-2, ND, %base>> %tensor, mutex_tile<tile<64 x 64, float, tile_view<-1 x -1>, hw_info<>>, 0> %mutex, array<int32_t, 4> %array) outcast() #entry(true) #type(SimtVF) {
-    tile<64 x 64, float, tile_view<-1 x -1>, hw_info<>> %rt, tensor<64 x 64, float, tensor_view<-2, ND, %base>> %rtensor, mutex_tile<tile<64 x 64, float, tile_view<-1 x -1>, hw_info<>>, 0> %rmutex, array<int32_t, 4> %rarray = if %cond then {
+function simt_vf incast(bool %cond, tile<64 x 64, float, tile_view<-1 x -1>, hw_info<>> %t, tensor<64 x 64, float, tensor_view<64 x 1, ND, %base>> %tensor, mutex_tile<tile<64 x 64, float, tile_view<-1 x -1>, hw_info<>>, 0> %mutex, array<int32_t, 4> %array) outcast() #entry(true) #type(SimtVF) {
+    tile<64 x 64, float, tile_view<-1 x -1>, hw_info<>> %rt, tensor<64 x 64, float, tensor_view<64 x 1, ND, %base>> %rtensor, mutex_tile<tile<64 x 64, float, tile_view<-1 x -1>, hw_info<>>, 0> %rmutex, array<int32_t, 4> %rarray = if %cond then {
         coverage.op(%t);
         yield %t, %tensor, %mutex, %array;
     } else {

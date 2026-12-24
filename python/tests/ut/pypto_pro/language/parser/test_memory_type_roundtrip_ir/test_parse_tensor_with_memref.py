@@ -25,11 +25,11 @@ def _function_str(func: ir.Function) -> str:
 
 
 def test_parse_tensor_with_memref():
-    """Parse pl.Tensor[[64], pl.DT_FP32, pl.MemRef(...)] annotation."""
+    """A local annotation cannot override the shape inferred from make_tensor."""
 
     @pl.jit(auto_mutex=False)
     def test_fn(x: pl.Tensor[[64], pl.DT_FP32]):
-        y: pl.Tensor[[64], pl.DT_FP32, pl.MemRef(pl.MemorySpace.DDR, 0, 256, 1)] = pl.make_tensor(  # noqa: F841
+        y: pl.Tensor[[32], pl.DT_FP32, pl.MemRef(pl.MemorySpace.DDR, 0, 256, 1)] = pl.make_tensor(  # noqa: F841
             x, [64], [1]
         )
 

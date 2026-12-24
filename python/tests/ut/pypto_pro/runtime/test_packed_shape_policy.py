@@ -54,4 +54,4 @@ def test_byte_wide_types_and_other_axes_remain_unchanged():
 def test_dynamic_packed_dimensions_keep_dynamic_policy():
     bound = _signature(pl.DT_FP4E2M1, [pl.DYNAMIC, pl.DYNAMIC]).bind_runtime_args(
         (SimpleNamespace(shape=(7, 32)),))
-    assert all(dim.dynamic_name for dim in bound.tensor("x").dimensions)
+    assert all(dim.value == -1 for dim in bound.tensor("x").dimensions)

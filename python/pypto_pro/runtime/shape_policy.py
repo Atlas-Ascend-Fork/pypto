@@ -29,7 +29,6 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from functools import partial
 import inspect
-import re
 from typing import Any, Union
 
 from pypto_pro.language.typing.shape import DYNAMIC, STATIC, _ShapePolicy
@@ -99,11 +98,6 @@ def _annotation_location(func, parameter_name: str):
     return None, None
 
 
-def _dynamic_name(parameter_name: str, axis: int) -> str:
-    safe_name = re.sub(r"[^0-9A-Za-z_]", "_", parameter_name)
-    return f"__pypto_dyn_{safe_name}_{axis}"
-
-
 def _validate_positive_int(value: Any, parameter_name: str, axis: int, *, source: str) -> int:
     if type(value) is not int:
         raise InvalidType(
@@ -129,10 +123,6 @@ class DynamicDim:
     parameter_name: str
     axis: int
 
-    @property
-    def name(self) -> str:
-        return _dynamic_name(self.parameter_name, self.axis)
-
 
 @dataclass(frozen=True)
 class StaticDim:
@@ -155,16 +145,11 @@ DimensionSpec = Union[FixedDim, DynamicDim, StaticDim, StaticTail]
 
 @dataclass(frozen=True)
 class BoundDimension:
-    """One lowered dimension: either a constant value or a dynamic ABI name."""
+    """A fixed extent or -1 for an axis supplied at launch."""
 
     axis: int
-    value: int | None = None
-    dynamic_name: str | None = None
+    value: int
     is_static: bool = False
-
-    def __post_init__(self) -> None:
-        if (self.value is None) == (self.dynamic_name is None):
-            raise InvalidArgument("A bound dimension must contain exactly one of value or dynamic_name")
 
 
 @dataclass(frozen=True)
@@ -180,7 +165,7 @@ class BoundTensorShape:
         return tuple(
             (self.parameter_index, dim.axis, dim.value)
             for dim in self.dimensions
-            if dim.is_static and dim.value is not None
+            if dim.is_static
         )
 
     def to_ir_shape(self, span):
@@ -188,15 +173,7 @@ class BoundTensorShape:
         from pypto.pypto_impl import ir
         from pypto.pypto_impl.ir import DataType
 
-        result = []
-        for dim in self.dimensions:
-            if dim.dynamic_name is not None:
-                result.append(ir.Var(dim.dynamic_name, ir.ScalarType(DataType.INT64), span))
-            else:
-                if dim.value is None:  # Guard the BoundDimension invariant for type checkers.
-                    raise InvalidShape("A constant bound dimension must contain a value")
-                result.append(ir.ConstInt(dim.value, DataType.INT64, span))
-        return result
+        return [ir.ConstInt(dim.value, DataType.INT64, span) for dim in self.dimensions]
 
 
 @dataclass(frozen=True)
@@ -321,7 +298,7 @@ class TensorShapeSpec:
                 bound.append(BoundDimension(axis, value=spec.value))
                 continue
             if isinstance(spec, DynamicDim):
-                bound.append(BoundDimension(axis, dynamic_name=spec.name))
+                bound.append(BoundDimension(axis, value=-1))
                 continue
             if actual is None:
                 raise InvalidShape(f"static_shapes must provide tensor parameter '{self.parameter_name}' axis {axis}")

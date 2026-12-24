@@ -19,8 +19,9 @@ __aicore__ inline void _dist_simt_window_pure_kernel_impl(uint8_t* win_0, int32_
     auto _expr_tmp_1_0 = static_cast<int64_t>((((int64_t)_expr_tmp_0_0) + 1));
     auto _expr_tmp_2_0 = ((pypto::dist::Window*)win_0)->nrank;
     auto peer_0 = static_cast<int64_t>(({int64_t __pypto_lhs = (_expr_tmp_1_0), __pypto_rhs = (((int64_t)_expr_tmp_2_0));int64_t __pypto_rem = __pypto_lhs % __pypto_rhs;__pypto_rem + ((__pypto_rem != 0 && ((__pypto_rem < 0) != (__pypto_rhs < 0))) ? __pypto_rhs : 0);}));
+    auto signal_0 = reinterpret_cast<int32_t*>(pypto::dist::RemotePtr(reinterpret_cast<pypto::dist::Window*>(win_0), reinterpret_cast<int64_t>(buf_0), static_cast<int32_t>(peer_0)));
     auto tid_0 = (threadIdx.x + threadIdx.y * blockDim.x + threadIdx.z * blockDim.x * blockDim.y);
     uint32_t _tuple_anchor_3_0[] = {static_cast<uint32_t>(tid_0)};
-    auto __simt_atomic_result_0 = __atomic_add(reinterpret_cast<int32_t*>(pypto::dist::RemotePtr(reinterpret_cast<pypto::dist::Window*>(win_0), reinterpret_cast<int64_t>(((int32_t*)(buf_0))), static_cast<int32_t>(peer_0))) + (tid_0), 1);
+    auto __simt_atomic_result_0 = __atomic_add(signal_0 + (tid_0), 1);
     return;
 }

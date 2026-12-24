@@ -37,9 +37,8 @@ ir::ExprPtr GmLoadFields::MergedInner(const ir::CallPtr& call)
     ir::ExprPtr rows;
     if (inner == -1) {
         const auto indices = backend::cce::ResolveAccessArgIndices(call->name_);
-        const auto tensor = ir::As<ir::TensorType>(call->args_[indices.tensorArgIdx]->GetType());
         const auto axes = call->GetKwarg<std::vector<int>>("tile_dims");
-        rows = tensor->shape_[axes[1]];
+        rows = ir::collectors::TensorAxis(call->args_[indices.tensorArgIdx], axes[1]);
     } else {
         rows = ir::collectors::Int64Const(inner);
     }
@@ -86,7 +85,7 @@ ir::StmtPtr Detection::Collect(CollectorContext& ctx, const ir::CallPtr& call)
     uint32_t rank = std::min<uint32_t>(static_cast<uint32_t>(tensorType->shape_.size()), ir::kSanitizerMaxTensorDims);
     for (uint32_t i = 0; i < ir::kSanitizerMaxTensorDims; ++i) {
         uint32_t dim = (rank <= ndim) ? i : (ndim - rank) + i; // leading dims dropped
-        fields.push_back(dim < rank ? tensorType->shape_[dim] : Int64Const(0));
+        fields.push_back(dim < rank ? ir::collectors::TensorAxis(tensor, dim) : Int64Const(0));
     }
     // The tile's two valid-shape windows land on the tensor axes named by win_ax0 and win_ax1, -1 for none
     ir::ExprPtr accRow = TileDim(tile, 0);
@@ -147,7 +146,7 @@ ir::StmtPtr Detection::CollectScalar(CollectorContext& ctx, const ir::CallPtr& c
     if (tensorType == nullptr)
         return nullptr;
     // Linear bound in acc_row with ndim = 0, because one detection owns one record format
-    ir::ExprPtr numel = ShapeProduct(tensorType, call->span_);
+    ir::ExprPtr numel = ShapeProduct(call->args_[0], call->span_);
     std::vector<ir::ExprPtr> fields;
     fields.push_back(Int64Const(0)); // ndim = 0: linear-offset access
     AppendPaddedDims(fields, {call->args_[1]});

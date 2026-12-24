@@ -10,12 +10,31 @@
 
 """Execute scalar CCE to verify control-flow values against Python semantics."""
 
+from pathlib import Path
 import subprocess
 
 import pypto_pro.language as pl
 from pypto_pro.runtime.platform import NpuArch
 import pytest
 from test_common import capture_codegen_targets
+
+
+@pl.jit
+def select_tensor(x: pl.DT_INT64, n: pl.DT_INT64, out: pl.Tensor[[8], pl.DT_INT64]):
+    with pl.section_vector():
+        width = 1 + n % 2
+        a = pl.make_tensor(out, [2, width], [width + 2, 1])
+        b = pl.make_tensor(out, [2, width + 1], [width + 3, 1])
+        pair = (a, b)
+        for _ in pl.range(n):
+            pair = (pair[1], pair[0])
+        nested = (pair, (a, b))
+        selected = nested[0][n % 2]
+        chosen = pair[0]
+        chosen[1, 0] = x
+        out[0] = chosen.shape[1]
+        out[1] = chosen.stride[0]
+        out[2] = selected.stride[0]
 
 
 @pl.jit
@@ -329,6 +348,7 @@ CASES = [
     (ternary_condition_twice, lambda x, n:[1, x]),
     (return_name_collision, lambda x, n:[x, x + 1]),
     (returned_name_collision, lambda x, n:[x + 1, x, n]),
+    (select_tensor, lambda x, n:[3, 5, 4, 0, 0, x] if n % 2 else [1, 3, 3, x]),
     (nested_for, _swap_expected),
     (nested_saved, _swap_expected),
     (nested_if, _swap_expected),
@@ -361,6 +381,7 @@ def control_flow_binary(request, tmp_path_factory):
     source.write_text(
         "#include <cstdint>\n#include <cstdio>\n#include <cstdlib>\n"
         "#define __aicore__\n#define __gm__\n#define __DAV_VEC__\n"
+        "namespace pto { enum class Layout { ND }; }\n"
         + _assemble_cv_source(cube, vector).content
         + "\nint main(int argc, char** argv) {\n"
         + "  if (argc != 3) return 2;\n"
@@ -371,7 +392,10 @@ def control_flow_binary(request, tmp_path_factory):
     )
     binary = build / "kernel"
     subprocess.run(
-        ["g++", "-std=c++17", "-O2", f"-I{build}", str(source), "-o", str(binary)],
+        [
+            "g++", "-std=c++17", "-O2", f"-I{build}", f"-I{Path(pl.__file__).resolve().parents[1] / 'include'}",
+            str(source), "-o", str(binary),
+        ],
         check=True,
         capture_output=True,
         text=True,

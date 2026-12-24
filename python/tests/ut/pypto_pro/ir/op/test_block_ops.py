@@ -2678,7 +2678,7 @@ def test_load_rejects_strided_contiguous_axis(operation_name, transposed, memory
 @pytest.mark.parametrize("memory_space", [pl.MemorySpace.Vec, pl.MemorySpace.Mat])
 def test_load_stride_accepts_dynamic_contiguous_stride(memory_space):
     span = ir.Span.unknown()
-    inner_stride = ir.Var("inner_stride", ir.ScalarType(pl.DT_INT64), span)
+    inner_stride = ir.ConstInt(-1, pl.DT_INT64, span)
     view = ir.TensorView([ir.ConstInt(128, pl.DT_INT64, span), inner_stride], ir.Layout.ND)
     tensor = ir.Var("x", ir.TensorType([16, 128], pl.DT_FP32, None, view), span)
     layout = pl.NZ if memory_space == pl.MemorySpace.Mat else pl.ND

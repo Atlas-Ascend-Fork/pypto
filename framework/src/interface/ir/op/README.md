@@ -114,7 +114,8 @@ REGISTER_OP("block.matmul_example")
 
 ### 指针与张量视图（`ptr_ops.cpp`）
 
-- `ptr.make_ptr` —— 从张量取出裸指针，或重解释指针的 dtype
+- `tensor.data_ptr` —— 读取张量当前的数据指针
+- `ptr.make_ptr` —— 重解释指针的元素类型
 - `ptr.make_tensor` —— 基于指针或已有张量构造张量视图
 - `ptr.addptr` —— 按元素语义偏移裸指针
 

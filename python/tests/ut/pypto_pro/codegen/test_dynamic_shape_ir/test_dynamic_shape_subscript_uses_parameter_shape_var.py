@@ -28,7 +28,7 @@ def add_kernel_shape_subscript(
     b: pl.Tensor[[pl.DYNAMIC, 128], pl.DT_FP32],
     output: pl.Tensor[[pl.DYNAMIC, 128], pl.DT_FP32],
 ):
-    """Uses the canonical dynamic dimension stored in a TensorType."""
+    """Reads the dynamic dimension of the tensor parameter."""
     m_var = a.shape[0]
     tile_type = pl.TileType(shape=[2, 128], dtype=pl.DT_FP32, target_memory=pl.MemorySpace.Vec)
     a_tile = pl.make_tile(tile_type, addr=0x0000)
@@ -51,10 +51,11 @@ add_kernel_shape_subscript = add_kernel_shape_subscript_program.get_function(add
 
 
 def test_dynamic_shape_subscript_uses_parameter_shape_var():
-    dynamic_dim = add_kernel_shape_subscript.params[0].type.shape[0]
-
-    assert isinstance(dynamic_dim, ir.Var)
-    assert dynamic_dim.name == "__pypto_dyn_a_0"
+    tensor = add_kernel_shape_subscript.params[0]
+    assert tensor.type.shape[0].value == -1
+    dynamic_dim = add_kernel_shape_subscript.body.stmts[0].value
+    assert dynamic_dim.name == "tensor.shape"
+    assert dynamic_dim.args[0].same_as(tensor)
     assert dynamic_dim.type.dtype == DataType.INT64
     printed = str(add_kernel_shape_subscript)
     printed = re.sub(r'memref_id=\d+', 'memref_id=<id>', printed)

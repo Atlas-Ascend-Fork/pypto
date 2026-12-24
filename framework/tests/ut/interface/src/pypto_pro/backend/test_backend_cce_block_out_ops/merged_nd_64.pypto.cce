@@ -1,0 +1,35 @@
+#if defined(__DAV_CUBE__)
+#ifndef PYPTO_SYNCED_TILE_DEFINED
+#define PYPTO_SYNCED_TILE_DEFINED
+#include <stdint.h>
+template<class Tile, uint32_t N> struct SyncedTile {
+    using PtoTile = Tile;
+    PtoTile tile;
+    int64_t mutex_ids[N];
+};
+#endif
+#include <pypto_datamove.h>
+#include <pypto_tensor_wrapper.h>
+#include <pypto_dump.h>
+__aicore__ inline void kernel_impl_cube(__gm__ half* tensor_ptr)
+{
+
+    auto tensor = pypto::TensorWrapper<half, 5>{tensor_ptr, {static_cast<int64_t>(1), static_cast<int64_t>(64), static_cast<int64_t>(3), static_cast<int64_t>(64), static_cast<int64_t>(128)}, {static_cast<int64_t>(1572864), static_cast<int64_t>(24576), static_cast<int64_t>(8192), static_cast<int64_t>(128), static_cast<int64_t>(1)}};
+    using __transfer0Type = pto::GlobalTensor<half, pto::Shape<1, 1, -1, -1, -1>, pto::Stride<1, 1, -1, -1, 1>, Layout::ND>;
+    __transfer0Type __transfer0;
+    using out_Type = SyncedTile<Tile<TileType::Mat, half, 32, 128, BLayout::ColMajor, -1, -1, SLayout::RowMajor, 512, PadValue::Null, CompactMode::Normal>, 0>;
+    out_Type out{out_Type::PtoTile(32, 128), {}};
+    TASSIGN(out.tile, 0x0);
+    {
+        auto* __merged_src = tensor.data() + static_cast<uint64_t>(0) * (tensor.GetStride(0)) + static_cast<uint64_t>(0) * (tensor.GetStride(1)) + static_cast<uint64_t>(0) * (tensor.GetStride(2)) + static_cast<uint64_t>(0) * (tensor.GetStride(3)) + static_cast<uint64_t>(0) * (tensor.GetStride(4));
+        const uint64_t __merged_inner = 64;
+        const int32_t __merged_valid = static_cast<int64_t>(out.tile.GetValidRow());
+        const int32_t __merged_rows = static_cast<int32_t>(__merged_inner < 32 ? __merged_inner : 32);
+        const int32_t __merged_count = (__merged_valid + __merged_rows - 1) / __merged_rows;
+    __transfer0.SetShape<2, 3, 4>(__merged_count, __merged_rows, static_cast<int64_t>(out.tile.GetValidCol()));
+    __transfer0.SetStride<2, 3>(tensor.GetStride(1), tensor.GetStride(3));
+    TASSIGN(__transfer0, __merged_src);
+    TLOAD(out.tile, __transfer0);
+    }
+}
+#endif

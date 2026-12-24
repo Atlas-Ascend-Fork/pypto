@@ -1,0 +1,46 @@
+#if defined(__DAV_CUBE__)
+#ifndef PYPTO_SYNCED_TILE_DEFINED
+#define PYPTO_SYNCED_TILE_DEFINED
+#include <stdint.h>
+template<class Tile, uint32_t N> struct SyncedTile {
+    using PtoTile = Tile;
+    PtoTile tile;
+    int64_t mutex_ids[N];
+};
+#endif
+#include <pypto_datamove.h>
+#include <pypto_tensor_wrapper.h>
+#include <pypto_dump.h>
+__aicore__ inline void k_impl_cube(__gm__ half* x_0_ptr)
+{
+
+    auto x_0 = pypto::TensorWrapper<half, 4>{x_0_ptr, {static_cast<int64_t>(1), static_cast<int64_t>(3), static_cast<int64_t>(8), static_cast<int64_t>(8)}, {static_cast<int64_t>(192), static_cast<int64_t>(64), static_cast<int64_t>(8), static_cast<int64_t>(1)}};
+    using __transfer0Type = pto::GlobalTensor<half, pto::Shape<1, -1, -1, -1, -1>, pto::Stride<1, -1, -1, -1, -1>, Layout::NCHW>;
+    __transfer0Type __transfer0;
+    int64_t _tuple_anchor_0_0[] = {static_cast<int64_t>(1), static_cast<int64_t>(1), static_cast<int64_t>(8), static_cast<int64_t>(8), static_cast<int64_t>(16)};
+    int64_t _tuple_anchor_1_0[] = {static_cast<int64_t>(0)};
+    using _tg_g_tiles_0_0_Type = SyncedTile<ConvTile<TileType::Mat, half, 1024, pto::Layout::NC1HWC0, ConvTileShape<1, 1, 8, 8, 16>, ConvTileShape<-1, -1, -1, -1, -1>>, 1>;
+    _tg_g_tiles_0_0_Type _tg_g_tiles_0_0{_tg_g_tiles_0_0_Type::PtoTile(), {0}};
+    TASSIGN(_tg_g_tiles_0_0.tile, 0x0);
+    SyncedTile<ConvTile<TileType::Mat, half, 1024, pto::Layout::NC1HWC0, ConvTileShape<1, 1, 8, 8, 16>, ConvTileShape<-1, -1, -1, -1, -1>>, 1> _tg_g_tiles_0[] = {static_cast<SyncedTile<ConvTile<TileType::Mat, half, 1024, pto::Layout::NC1HWC0, ConvTileShape<1, 1, 8, 8, 16>, ConvTileShape<-1, -1, -1, -1, -1>>, 1>>(_tg_g_tiles_0_0)};
+    int64_t _tuple_anchor_2_0[] = {static_cast<int64_t>(0), static_cast<int64_t>(0), static_cast<int64_t>(0), static_cast<int64_t>(0)};
+    get_buf(PIPE_MTE2, 0, 0);
+    __transfer0.SetShape<1, 2, 3, 4>(1, ((16 < (3 - 0) ? 16 : (3 - 0)) < (static_cast<int64_t>(_tg_g_tiles_0[0].tile.GetValidShape(1)) * static_cast<int64_t>(_tg_g_tiles_0[0].tile.GetValidShape(4))) ? (16 < (3 - 0) ? 16 : (3 - 0)) : (static_cast<int64_t>(_tg_g_tiles_0[0].tile.GetValidShape(1)) * static_cast<int64_t>(_tg_g_tiles_0[0].tile.GetValidShape(4)))), (8 < static_cast<int64_t>(_tg_g_tiles_0[0].tile.GetValidShape(2)) ? 8 : static_cast<int64_t>(_tg_g_tiles_0[0].tile.GetValidShape(2))), (8 < static_cast<int64_t>(_tg_g_tiles_0[0].tile.GetValidShape(3)) ? 8 : static_cast<int64_t>(_tg_g_tiles_0[0].tile.GetValidShape(3))));
+    __transfer0.SetStride<1, 2, 3, 4>(x_0.GetStride(0), x_0.GetStride(1), x_0.GetStride(2), x_0.GetStride(3));
+    TASSIGN(__transfer0, x_0.data() + static_cast<uint64_t>(0) * (x_0.GetStride(0)) + static_cast<uint64_t>(0) * (x_0.GetStride(1)) + static_cast<uint64_t>(0) * (x_0.GetStride(2)) + static_cast<uint64_t>(0) * (x_0.GetStride(3)));
+    using __transfer0_packed0Type = pto::ConvTile<pto::TileType::Mat, half, 1024, pto::Layout::NC1HWC0, pto::ConvTileShape<-1, -1, -1, -1, -1>>;
+    __transfer0_packed0Type __transfer0_packed0(_tg_g_tiles_0[0].tile.GetValidShape(0), _tg_g_tiles_0[0].tile.GetValidShape(1), _tg_g_tiles_0[0].tile.GetValidShape(2), _tg_g_tiles_0[0].tile.GetValidShape(3), _tg_g_tiles_0[0].tile.GetValidShape(4));
+    TASSIGN(__transfer0_packed0, (uint64_t)(_tg_g_tiles_0[0].tile.data()));
+    TLOAD(__transfer0_packed0, __transfer0);
+    rls_buf(PIPE_MTE2, 0, 0);
+    return;
+}
+#endif
+
+
+__aicore__ inline void k_impl(__gm__ half* x_0)
+{
+#if defined(__DAV_CUBE__)
+    ::k_impl_cube(x_0);
+#endif
+}

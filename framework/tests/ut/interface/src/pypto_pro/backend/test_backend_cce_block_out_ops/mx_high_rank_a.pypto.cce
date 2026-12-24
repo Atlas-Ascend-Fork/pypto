@@ -1,0 +1,29 @@
+#if defined(__DAV_CUBE__)
+#ifndef PYPTO_SYNCED_TILE_DEFINED
+#define PYPTO_SYNCED_TILE_DEFINED
+#include <stdint.h>
+template<class Tile, uint32_t N> struct SyncedTile {
+    using PtoTile = Tile;
+    PtoTile tile;
+    int64_t mutex_ids[N];
+};
+#endif
+#include <pypto_datamove.h>
+#include <pypto_tensor_wrapper.h>
+#include <pypto_dump.h>
+__aicore__ inline void kernel_impl_cube(__gm__ float8_e8m0_t* scale_a_ptr)
+{
+
+    auto scale_a = pypto::TensorWrapper<float8_e8m0_t, 5>{scale_a_ptr, {static_cast<int64_t>(2), static_cast<int64_t>(64), static_cast<int64_t>(3), static_cast<int64_t>(3), static_cast<int64_t>(2)}, {static_cast<int64_t>(1152), static_cast<int64_t>(18), static_cast<int64_t>(6), static_cast<int64_t>(2), static_cast<int64_t>(1)}};
+    using __transfer0Type = pto::GlobalTensor<float8_e8m0_t, pto::TileShape2D<float8_e8m0_t, pto::DYNAMIC, pto::DYNAMIC, Layout::MX_A_ND>, pto::Stride<1, 1, -1, -1, 1>, Layout::MX_A_ND>;
+    __transfer0Type __transfer0;
+    using out_a_Type = SyncedTile<Tile<TileType::Mat, float8_e8m0_t, 64, 6, BLayout::RowMajor, -1, -1, SLayout::RowMajor, 32, PadValue::Null, CompactMode::Normal>, 0>;
+    out_a_Type out_a{out_a_Type::PtoTile(64, 6), {}};
+    TASSIGN(out_a.tile, 0x0);
+    const __transfer0Type::Shape __transfer0_shape0(static_cast<int64_t>(out_a.tile.GetValidRow()), static_cast<int64_t>(out_a.tile.GetValidCol()));
+    __transfer0.SetShape<2, 3>(__transfer0_shape0.shape[2], __transfer0_shape0.shape[3]);
+    __transfer0.SetStride<2, 3>(scale_a.GetStride(1), scale_a.GetStride(3));
+    TASSIGN(__transfer0, scale_a.data() + (1 * (scale_a.GetStride(0)) + 4 * (scale_a.GetStride(1)) + 2 * (scale_a.GetStride(2)) + 1 * (scale_a.GetStride(3)) + 0 * (scale_a.GetStride(4))));
+    TLOAD(out_a.tile, __transfer0);
+}
+#endif

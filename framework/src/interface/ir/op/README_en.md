@@ -117,7 +117,8 @@ A representative sample follows; read the source files for the complete list.
 
 ### Pointer and tensor views (`ptr_ops.cpp`)
 
-- `ptr.make_ptr` - extract a raw pointer from a tensor, or reinterpret a pointer's dtype
+- `tensor.data_ptr` - read the tensor's current data pointer
+- `ptr.make_ptr` - reinterpret a pointer's element type
 - `ptr.make_tensor` - build a tensor view from a pointer or an existing tensor
 - `ptr.addptr` - offset a raw pointer with element semantics
 

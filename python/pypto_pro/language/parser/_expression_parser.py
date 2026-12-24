@@ -28,6 +28,7 @@ from pypto_pro.ir._utils import (
     _to_make_tuple,
 )
 from pypto_pro.ir.op._op_registry import _OP_REGISTRY, _STRUCT_IMPLS
+from pypto_pro.ir.op.ptr_ops import tensor_data_ptr, tensor_extent, tensor_shape, tensor_stride, tensor_strides
 
 from ..._errors import (
     InvalidFormat,
@@ -315,12 +316,6 @@ class ExpressionParserMixin:
             )
         return result
 
-    def _tensor_data_ptr(self, value):
-        """The GM data pointer of a tensor descriptor, or None without a view."""
-        tensor_view = value.type.tensor_view
-        ptr = tensor_view.ptr if tensor_view is not None else None
-        return ptr if isinstance(ptr, ir.Expr) else None
-
     def parse_name(self, name: ast.Name) -> ir.Expr | Any:
         """Parse variable name reference.
 
@@ -548,20 +543,10 @@ class ExpressionParserMixin:
                 is_none = op_type is ast.Is
                 if not isinstance(left, ir.Expr):
                     return ir.ConstBool((left is None) if is_none else (left is not None), span)
-                # Runtime null check, shared by aicore and aicpu kernels.
-                # pl.Ptr tests the pointer itself; a tensor tests its GM data
-                # pointer, the flattened form of the cpp
-                # ``Tensor* != nullptr && GetData() != nullptr`` guard.
                 if isinstance(left.type, ir.PtrType):
                     ptr = left
                 elif isinstance(left.type, ir.TensorType):
-                    ptr = self._tensor_data_ptr(left)
-                    if ptr is None:
-                        raise InvalidVal(
-                            "tensor has no pointer view to null-check",
-                            span=span,
-                            parser_retry=True,
-                        )
+                    ptr = tensor_data_ptr(left, span)
                 else:
                     raise InvalidVal(
                         "'is None' / 'is not None' is only supported on pl.Ptr and pl.Tensor parameters",
@@ -852,13 +837,9 @@ class ExpressionParserMixin:
         # base lowers through the named-field lookup.
         base_expr = self.parse_expression(attr.value)
         if attr.attr == "shape" and isinstance(base_expr, ir.Expr) and isinstance(base_expr.type, ir.TensorType):
-            return ir.MakeTuple(list(base_expr.type.shape), span)
+            return ir.MakeTuple(tensor_shape(base_expr, span), span)
         if attr.attr == "stride" and isinstance(base_expr, ir.Expr) and isinstance(base_expr.type, ir.TensorType):
-            # Every axis, read the way tensor.stride[axis] reads one.
-            return ir.MakeTuple(
-                [self._tensor_stride_axis(base_expr, axis, span) for axis in range(len(base_expr.type.shape))],
-                span,
-            )
+            return ir.MakeTuple(tensor_strides(base_expr, span), span)
         if isinstance(base_expr, ir.Expr):
             if _is_reference_type(base_expr.type):
                 return self._lower_struct_field_read(base_expr, attr.attr, span)
@@ -1165,12 +1146,7 @@ class ExpressionParserMixin:
         index_node: ast.expr,
         span: ir.Span,
     ) -> ir.Expr:
-        """Resolve ``tensor.shape[index]`` to the dimension stored in its TensorType.
-
-        TensorType shape expressions are the logical tensor dimensions and are the
-        source of truth for both static dimensions and dynamic shape ABI variables.
-        No runtime tensor operation is emitted.
-        """
+        """Resolve a static axis on the current tensor value."""
         if not isinstance(base_expr.type, ir.TensorType):
             raise InvalidType(
                 "tensor.shape requires TensorType input",
@@ -1198,7 +1174,7 @@ class ExpressionParserMixin:
                 span=span,
                 parser_retry=True,
             )
-        return tensor_type.shape[axis]
+        return tensor_extent(base_expr, axis, span)
 
     def _parse_tensor_stride_subscript(
         self,
@@ -1225,38 +1201,7 @@ class ExpressionParserMixin:
                 span=span,
                 parser_retry=True,
             )
-        return self._tensor_stride_axis(base_expr, axis, span)
-
-    def _tensor_stride_axis(self, base_expr: ir.Expr, axis: int, span: ir.Span) -> ir.Expr:
-        """The step of one axis of a tensor, for an ``axis`` already within its rank.
-
-        A view created with a stride reads it back. Without one, an ND/NCHW/NCDHW
-        tensor is laid out contiguously in row-major order, so the step is the
-        product of the inner axes' extents. No runtime tensor operation is emitted.
-        """
-        shape = list(base_expr.type.shape)
-        tensor_view = base_expr.type.tensor_view
-        if tensor_view is not None and tensor_view.stride:
-            return tensor_view.stride[axis]
-        if tensor_view is not None and tensor_view.layout not in (
-            ir.Layout.ND,
-            ir.Layout.NCHW,
-            ir.Layout.NCDHW,
-        ):
-            raise InvalidType(
-                f"tensor.stride of a {tensor_view.layout} tensor requires an explicit stride",
-                span=span,
-                hint="Only ND/NCHW/NCDHW tensors have an implicit row-major stride; create the view with "
-                "pl.make_tensor(ptr, shape, stride).",
-            )
-        if axis == len(shape) - 1:
-            return ir.ConstInt(1, DataType.INT64, span)
-        step = shape[axis + 1]
-        for extent in shape[axis + 2:]:
-            operation = _make_binary("mul", step, extent, span)
-            folded = self._fold_const_binop("mul", operation, span)
-            step = folded if folded is not None else operation
-        return step
+        return tensor_stride(base_expr, axis, span)
 
     def _parse_tile_valid_shape_subscript(
         self,
@@ -1310,7 +1255,7 @@ class ExpressionParserMixin:
             )
 
         upper_value = _const_int_value(upper_bound) if upper_bound is not None else None
-        if value_int is not None and upper_value is not None and value_int >= upper_value:
+        if value_int is not None and upper_value is not None and 0 <= upper_value <= value_int:
             raise OutOfRange(
                 f"{kind} {value_int} for axis {axis} is out of range for dimension size {upper_value}",
                 hint=f"Use an index in [0, {upper_value})",

@@ -6,19 +6,11 @@
 # INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY, OR FITNESS FOR A PARTICULAR PURPOSE.
 # -----------------------------------------------------------------------------------------------------------
 
-"""One tensor read with two different ``order`` values in the same kernel.
+"""Verify that every transfer uses the selected tensor and axis order.
 
-``order`` picks which tensor axes an access walks, and that choice lands on the tensor's
-GlobalTensor declaration -- the row/col strides are ctor arguments and ``Layout::DN`` is a
-template argument, neither of which can change per access. A single declaration therefore
-cannot serve two orders, so codegen emits one per layout and each access uses its own.
-
-Before that, one declaration served every access and the first one to be collected decided
-its strides. Two loads that differ only in *which axes* they walk produce the same
-``Layout::ND``, so nothing rejected the mismatch -- the second load simply read the first
-load's axes and returned the wrong elements. That silent case is what this test pins;
-the generated declarations are checked in
-tests/ut/pypto_pro/codegen/test_cce_tensor_order_variants.py.
+Two loads can share an ND descriptor while reading different row axes. A
+transposed load needs DN. In both cases the current view supplies the address
+and strides. The companion codegen tests inspect the generated descriptors.
 """
 
 import logging
@@ -188,3 +180,46 @@ def test_default_order_loads_each_gamma_row():
     torch.npu.synchronize()
 
     torch.testing.assert_close(out, x[:, 16:48], rtol=0, atol=0)
+
+
+@pl.jit(auto_mutex=True)
+def _selected_tensor_kernel(
+    x: pl.Tensor[[pl.DYNAMIC, pl.DYNAMIC], pl.DT_FP16],
+    y: pl.Tensor[[pl.DYNAMIC, pl.DYNAMIC], pl.DT_FP16],
+    out: pl.Tensor[[pl.DYNAMIC, pl.DYNAMIC], pl.DT_FP16],
+    choice: pl.DT_INT32,
+):
+    group = pl.make_tile_group(
+        type=pl.TileType(shape=[8, 16], dtype=pl.DT_FP16, target_memory=pl.MemorySpace.Vec),
+        addrs=0, mutex_ids=[0])
+    with pl.section_vector():
+        src = pl.make_tensor(x, [x.shape[0], 16], x.stride)
+        if choice > 0:
+            src = pl.make_tensor(y, [y.shape[0] - 4, 16], y.stride)
+        dense = pl.make_tensor(out, [out.shape[0], 16], out.stride)
+        alternate = pl.make_tensor(out, [out.shape[0] // 2, 16], [out.stride[0] * 2, 1])
+        views = (dense, alternate)
+        dst = views[choice]
+        window = pl.tensor_view(src, [src.shape[0] - 8, 0], [8, 16])
+        tile = group.current()
+        pl.load(tile, window, [0, 0])
+        pl.store(dst, tile, [1, 0])
+
+
+@pytest.mark.soc("950", "960")
+@pytest.mark.parametrize("choice", [0, 1])
+def test_selected_tensor_load_and_store(choice):
+    """The selected source and destination both change row pitch at runtime."""
+    _require_3510_or_9201(ST_DEVICE)
+    x = torch.arange(16 * 16, dtype=torch.float16).reshape(16, 16)
+    y = torch.arange(512, 1024, dtype=torch.float16).reshape(16, 32)
+    expected = torch.full((20, 48), -1, dtype=torch.float16)
+    out = expected.to(ST_DEVICE)
+    if choice:
+        expected[2:18:2, :16] = y[4:12, :16]
+    else:
+        expected[1:9, :16] = x[8:16]
+
+    _selected_tensor_kernel[None, 1](x.to(ST_DEVICE), y.to(ST_DEVICE), out, choice)
+    torch.npu.synchronize()
+    torch.testing.assert_close(out.cpu(), expected, rtol=0, atol=0)

@@ -23,9 +23,10 @@ import sys
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
-from pypto_pro._errors import InvalidArgument, InvalidShape
+from pypto_pro._errors import InvalidArgument
 import pypto_pro.language as pl
 from pypto_pro.language import STATIC, Tensor
+from pypto_pro.runtime.entry_params import collect_dyn_vars
 from pypto_pro.runtime.platform import NpuArch
 import pytest
 
@@ -66,7 +67,6 @@ ParamSpec = _jit.ParamSpec
 ParamKind = _jit.ParamKind
 CompiledKernel = _jit.CompiledKernel
 _build_launch_entry = getattr(_jit, "_build_launch_entry")
-_collect_dyn_vars = getattr(_jit, "_collect_dyn_vars")
 _pack_factor = getattr(_jit, "_pack_factor")
 torch = importlib.import_module("torch")
 _torch_mock.device = _mock_device
@@ -314,13 +314,12 @@ def test_validate_args_count_mismatch(launch):
     "specs, args",
     [
         ([_tensor_spec("x", DataType.FP32, [64])], (_MockTensor([64], torch.float32),)),
-        ([_tensor_spec("x", DataType.FP32, [-1, 128])], (_MockTensor([999, 128], torch.float32),)),
+        ([_tensor_spec("x", DataType.FP32, ["M", 128])], (_MockTensor([999, 128], torch.float32),)),
         ([_ptr_spec("p", DataType.FP32)], (_MockTensor([1], torch.float32),)),
         ([_scalar_spec("n", DataType.INT32)], (42,)),
         ([_scalar_spec("scale", DataType.FP32)], (1.5,)),
         ([_scalar_spec("flag", DataType.INT32)], (True,)),
         ([_scalar_spec("flag", DataType.BOOL)], (False,)),
-        ([_tensor_spec("x", DataType.FP32, [-1, 64])], (_MockTensor([999, 64], torch.float32),)),
     ],
 )
 def test_validate_args_accepts_supported_args(launch, specs, args):
@@ -384,15 +383,13 @@ def test_unmappable_scalar_dtype_rejected_at_bind_time(dtype, cpp_type):
     [
         # Zero in a dynamic dimension.
         ([_tensor_spec("a", DataType.FP32, ["M", 64])], (_MockTensor([0, 64], torch.float32),)),
-        # Zero in a dimension the ParamSpec does not constrain at all.
-        ([_tensor_spec("a", DataType.FP32, [-1, 64])], (_MockTensor([0, 64], torch.float32),)),
-        # Zero contributed by a parameter that does not introduce the dynamic name.
+        # Only the second tensor has a zero dimension.
         (
             [
                 _tensor_spec("a", DataType.FP32, ["M", 128]),
-                _tensor_spec("b", DataType.FP32, ["M", 64]),
+                _tensor_spec("b", DataType.FP32, ["N", 64]),
             ],
-            (_MockTensor([0, 128], torch.float32), _MockTensor([0, 64], torch.float32)),
+            (_MockTensor([8, 128], torch.float32), _MockTensor([0, 64], torch.float32)),
         ),
     ],
 )
@@ -404,23 +401,6 @@ def test_non_positive_dimension_rejected(launch, specs, args):
     """
     with pytest.raises(ValueError, match="runtime dimensions must be positive"):
         launch(specs, args)
-
-
-def test_dyn_tail_order_must_match_codegen(monkeypatch):
-    """_LaunchPlan refuses to bind if its ABI tail order disagrees with the C++ signature.
-
-    Both orders are derived from the same ParamSpecs by separate code, so they can only
-    drift through an edit. Simulating that drift is the only way to reach the guard.
-    """
-    specs = [
-        _tensor_spec("a", DataType.FP32, ["M", "N"]),
-        _tensor_spec("b", DataType.FP32, ["N", "K"]),
-    ]
-    _jit._LaunchPlan(specs)  # agrees today
-
-    monkeypatch.setattr(_jit, "_collect_dyn_vars", lambda _specs: ["N", "M", "K"])
-    with pytest.raises(RuntimeError, match="disagrees with the generated kernel signature"):
-        _jit._LaunchPlan(specs)
 
 
 # ---------------------------------------------------------------------------
@@ -440,7 +420,7 @@ def test_argtypes_match_the_generated_c_signature(launch):
         _tensor_spec("a", DataType.FP32, ["M", 64]),
         _scalar_spec("n", DataType.INT32),
         _ptr_spec("p", DataType.FP32),
-        _tensor_spec("b", DataType.FP32, ["M", "N"]),
+        _tensor_spec("b", DataType.FP32, ["N", "K"]),
     ]
     args = (
         _MockTensor([8, 64], torch.float32),
@@ -454,9 +434,8 @@ def test_argtypes_match_the_generated_c_signature(launch):
     assert len(result) == len(c_params)
     for (declared, _value), (_c_type, _name, is_ptr) in zip(result, c_params):
         assert (declared is ctypes.c_void_p) == is_ptr
-    # The two dynamic names, M and N, close the vector as int64_t.
-    assert [c_type for c_type, _name, _is_ptr in c_params[-2:]] == ["int64_t", "int64_t"]
-    assert [declared for declared, _value in result[-2:]] == [ctypes.c_int64, ctypes.c_int64]
+    assert c_params[-3:] == [("int64_t", name, False) for name in ("M", "N", "K")]
+    assert result[-3:] == [(ctypes.c_int64, value) for value in (8, 8, 16)]
 
 
 def test_args_to_ctypes_tensor(launch):
@@ -510,7 +489,7 @@ def test_none_tensor_arg_is_null_pointer(launch):
 
 
 # ---------------------------------------------------------------------------
-# _collect_dyn_vars
+# collect_dyn_vars
 # ---------------------------------------------------------------------------
 
 
@@ -519,14 +498,7 @@ def test_none_tensor_arg_is_null_pointer(launch):
     [
         (
             [
-                _tensor_spec("a", DataType.FP32, ["M", "N"]),
-                _tensor_spec("b", DataType.FP32, ["M", "N"]),
-            ],
-            ["M", "N"],
-        ),
-        (
-            [
-                _tensor_spec("a", DataType.FP32, ["M", "N"]),
+                _tensor_spec("a", DataType.FP32, ["M", 64]),
                 _tensor_spec("b", DataType.FP32, ["N", "K"]),
             ],
             ["M", "N", "K"],
@@ -541,40 +513,12 @@ def test_none_tensor_arg_is_null_pointer(launch):
     ],
 )
 def test_collect_dyn_vars(specs, expected):
-    """Dynamic vars are deduped in appearance order."""
-    assert _collect_dyn_vars(specs) == expected
+    assert collect_dyn_vars(specs) == expected
 
 
 # ---------------------------------------------------------------------------
 # Dynamic shape variables
 # ---------------------------------------------------------------------------
-
-
-def test_validate_args_dyn_consistent(launch):
-    """M=64 in both tensors — consistent, must not raise."""
-    specs = [
-        _tensor_spec("a", DataType.FP32, ["M", 128]),
-        _tensor_spec("b", DataType.FP32, ["M", 64]),
-    ]
-    args = (
-        _MockTensor([64, 128], torch.float32),
-        _MockTensor([64, 64], torch.float32),
-    )
-    launch(specs, args)  # must not raise
-
-
-def test_validate_args_dyn_inconsistent(launch):
-    """M=64 in tensor a but M=128 in tensor b — must raise TypeError mentioning 'M'."""
-    specs = [
-        _tensor_spec("a", DataType.FP32, ["M", 128]),
-        _tensor_spec("b", DataType.FP32, ["M", 64]),
-    ]
-    args = (
-        _MockTensor([64, 128], torch.float32),
-        _MockTensor([128, 64], torch.float32),
-    )
-    with pytest.raises(InvalidShape, match="M"):
-        launch(specs, args)
 
 
 def test_args_to_ctypes_dyn_appended(launch):
@@ -605,33 +549,17 @@ def test_args_to_ctypes_dyn_product_exceeds_int32(launch):
 
 
 def test_args_to_ctypes_dyn_order(launch):
-    """Tensor a(M,N) and tensor b(N,K): appended order must be M, N, K."""
+    """Equal extents on separate axes still occupy separate ABI slots."""
     specs = [
         _tensor_spec("a", DataType.FP32, ["M", "N"]),
-        _tensor_spec("b", DataType.FP32, ["N", "K"]),
+        _tensor_spec("b", DataType.FP32, ["P", "K"]),
     ]
     args = (
         _MockTensor([10, 20], torch.float32),
         _MockTensor([20, 30], torch.float32),
     )
     result = launch(specs, args)
-    assert len(result) == 5
-    assert result[2:] == [(ctypes.c_int64, 10), (ctypes.c_int64, 20), (ctypes.c_int64, 30)]  # M, N, K
-
-
-def test_args_to_ctypes_dyn_dedup(launch):
-    """Two tensors sharing M,N: each var appended exactly once."""
-    specs = [
-        _tensor_spec("a", DataType.FP32, ["M", "N"]),
-        _tensor_spec("b", DataType.FP32, ["M", "N"]),
-    ]
-    args = (
-        _MockTensor([8, 16], torch.float32),
-        _MockTensor([8, 16], torch.float32),
-    )
-    result = launch(specs, args)
-    assert len(result) == 4
-    assert result[2:] == [(ctypes.c_int64, 8), (ctypes.c_int64, 16)]  # M, N
+    assert result[2:] == [(ctypes.c_int64, value) for value in (10, 20, 20, 30)]
 
 
 def test_args_to_ctypes_no_dyn(launch):
@@ -771,32 +699,18 @@ def test_packed_outer_dims_are_not_scaled(launch):
     assert result[-1] == (ctypes.c_int64, 7)
 
 
-def test_packed_dyn_dim_agrees_with_unpacked_param(launch):
-    """K is 64 elements in both the fp4 buffer and the fp32 one."""
+@pytest.mark.parametrize("rows", [64, 32])
+def test_packed_and_unpacked_dynamic_axes_are_independent(launch, rows):
     specs = [
         _tensor_spec("a", DataType.FP4E2M1, ["M", "K"]),
-        _tensor_spec("b", DataType.FP32, ["K", 8]),
+        _tensor_spec("b", DataType.FP32, ["N", 8]),
     ]
     args = (
         _MockTensor([4, 32], torch.uint8),   # logical [4, 64]
-        _MockTensor([64, 8], torch.float32),
+        _MockTensor([rows, 8], torch.float32),
     )
     result = launch(specs, args)
-    assert result[2:] == [(ctypes.c_int64, 4), (ctypes.c_int64, 64)]  # M, K
-
-
-def test_packed_dyn_dim_mismatch_with_unpacked_param(launch):
-    """The cross-parameter check compares elements: 64 fp4 against 32 fp32 must raise."""
-    specs = [
-        _tensor_spec("a", DataType.FP4E2M1, ["M", "K"]),
-        _tensor_spec("b", DataType.FP32, ["K", 8]),
-    ]
-    args = (
-        _MockTensor([4, 32], torch.uint8),   # logical [4, 64]
-        _MockTensor([32, 8], torch.float32),
-    )
-    with pytest.raises(InvalidShape, match="K"):
-        launch(specs, args)
+    assert result[2:] == [(ctypes.c_int64, value) for value in (4, 64, rows)]
 
 
 @pytest.mark.parametrize("simt", [False, True])

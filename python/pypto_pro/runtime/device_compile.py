@@ -107,7 +107,7 @@ class DeviceKernel:
         for i, (spec, param, tensor) in enumerate(zip(cg.param_specs, function.params, tensors)):
             direction = "input" if i < self.num_inputs else "output"
             if (spec.kind != ParamKind.TENSOR or spec.direction.name.lower() != direction
-                    or (param.type.tensor_view is not None and param.type.tensor_view.layout != ir.Layout.ND)):
+                    or param.type.tensor_view.layout != ir.Layout.ND):
                 raise NotSupported("DeviceKernel requires ND input tensors followed by ND output tensors")
             dtype = str(spec.dtype)
             torch_dtype = {"fp16": "float16", "fp32": "float32", "bf16": "bfloat16"}.get(dtype, dtype)

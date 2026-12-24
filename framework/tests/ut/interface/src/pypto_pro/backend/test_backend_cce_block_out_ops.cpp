@@ -15,6 +15,7 @@
 #include <fstream>
 #include <memory>
 #include <optional>
+#include <regex>
 #include <sstream>
 #include <string>
 #include <utility>
@@ -905,26 +906,25 @@ TEST(BackendCCEBlockOutOps, ConvLoadNchwInputEmitsConvGlobalTensorAndTload)
     auto tensor = MakeTensorVar("x", {1, 16, 8, 8}, ir::DataType::FP16, ir::Layout::ND);
     // NC1HWC0 [N=1, C1=1, H=8, W=8, C0=16]
     auto tile = MakeConvTileVar("tile", {1, 1, 8, 8, 16}, ir::Layout::NC1HWC0);
-    codegen.RegisterPointer("x", "x_ptr");
     auto call = MakeCall("block.load", {tile, tensor, MakeOffsetsList({0, 0, 0, 0})});
     auto* info = BackendCCE::Instance().GetOpInfo("block.load");
     ASSERT_NE(info, nullptr);
     info->codegenFunc(call, codegen);
     auto code = codegen.GetEmittedCode();
-    // A per-call conv GlobalTensor with the NCHW layout tag spelled over the window.
-    EXPECT_CONTAINS(code, "pto::Layout::NCHW");
+    EXPECT_EQ(code, ReadCodegenGolden("conv_input_nchw.pypto.cce"));
+    // The packed tile is local to each access while the GM descriptor is shared.
+    EXPECT_CONTAINS(code, ".SetStride<1, 2, 3, 4>");
     EXPECT_CONTAINS(code, "TASSIGN(");
     // The feature-map window is loaded through a descriptor declared with the tile's
     // runtime valid shape, which is how TIMG2COL addresses its source.
     EXPECT_CONTAINS(code, "pto::ConvTileShape<-1, -1, -1, -1, -1>>");
-    EXPECT_CONTAINS(code, "__conv_gt0PackedType __conv_gt0_packed(tile.tile.GetValidShape(0), "
+    EXPECT_CONTAINS(code, "__transfer0_packed0Type __transfer0_packed0(tile.tile.GetValidShape(0), "
                           "tile.tile.GetValidShape(1), tile.tile.GetValidShape(2), "
                           "tile.tile.GetValidShape(3), tile.tile.GetValidShape(4));");
-    EXPECT_CONTAINS(code, "TASSIGN(__conv_gt0_packed, (uint64_t)(tile.tile.data()));");
-    EXPECT_CONTAINS(code, "TLOAD(__conv_gt0_packed, __conv_gt0);");
-    // The conv path has no 2-D SetShape/ValidRow logic.
-    EXPECT_NOT_CONTAINS(code, "SetShape");
-    EXPECT_NOT_CONTAINS(code, "SetStride");
+    EXPECT_CONTAINS(code, "TASSIGN(__transfer0_packed0, (uint64_t)(tile.tile.data()));");
+    EXPECT_CONTAINS(code, "TLOAD(__transfer0_packed0, __transfer0);");
+    EXPECT_CONTAINS(code, ".SetShape<1, 2, 3, 4>(1, ");
+    EXPECT_NOT_CONTAINS(code, "__transfer0_packed0.SetStride");
 }
 
 TEST(BackendCCEBlockOutOps, ConvLoadWithStridesSetsThemOnLoadDescriptor)
@@ -932,15 +932,14 @@ TEST(BackendCCEBlockOutOps, ConvLoadWithStridesSetsThemOnLoadDescriptor)
     TestableCCECodegen codegen(ir::SectionKind::Cube);
     auto tensor = MakeTensorVar("x", {1, 16, 8, 8}, ir::DataType::FP16, ir::Layout::ND);
     auto tile = MakeVar("tile", MakeConvTileType({1, 1, 8, 8, 16}, ir::Layout::NC1HWC0, ir::DataType::FP16, 2, 3));
-    codegen.RegisterPointer("x", "x_ptr");
     auto call = MakeCall("block.load", {tile, tensor, MakeOffsetsList({0, 0, 0, 0})});
     auto* info = BackendCCE::Instance().GetOpInfo("block.load");
     ASSERT_NE(info, nullptr);
     info->codegenFunc(call, codegen);
     auto code = codegen.GetEmittedCode();
-    EXPECT_CONTAINS(code, "__conv_gt0_packed.SetStrideH(2);");
-    EXPECT_CONTAINS(code, "__conv_gt0_packed.SetStrideW(3);");
-    EXPECT_LT(code.find("SetStrideW(3)"), code.find("TLOAD(__conv_gt0_packed, __conv_gt0);"));
+    EXPECT_CONTAINS(code, "__transfer0_packed0.SetStrideH(2);");
+    EXPECT_CONTAINS(code, "__transfer0_packed0.SetStrideW(3);");
+    EXPECT_LT(code.find("SetStrideW(3)"), code.find("TLOAD(__transfer0_packed0, __transfer0);"));
 }
 
 TEST(BackendCCEBlockOutOps, ConvLoadExtentUsesItAsWindowShape)
@@ -948,13 +947,12 @@ TEST(BackendCCEBlockOutOps, ConvLoadExtentUsesItAsWindowShape)
     TestableCCECodegen codegen(ir::SectionKind::Cube);
     auto tensor = MakeTensorVar("x", {1, 16, 8, 8}, ir::DataType::FP16, ir::Layout::ND);
     auto tile = MakeConvTileVar("tile", {1, 1, 8, 8, 16}, ir::Layout::NC1HWC0);
-    codegen.RegisterPointer("x", "x_ptr");
     auto call = MakeCall("block.load_extent",
                          {tile, tensor, MakeOffsetsList({0, 0, 0, 0}), MakeOffsetsList({1, 16, 4, 6})});
     auto* info = BackendCCE::Instance().GetOpInfo("block.load_extent");
     ASSERT_NE(info, nullptr);
     info->codegenFunc(call, codegen);
-    EXPECT_CONTAINS(codegen.GetEmittedCode(), "__conv_gt0Shape(1, 16, 4, 6)");
+    EXPECT_CONTAINS(codegen.GetEmittedCode(), "__transfer0.SetShape<1, 2, 3, 4>(1, 16, 4, 6)");
 }
 
 TEST(BackendCCEBlockOutOps, LoadExtentOnPlainTileIsRejected)
@@ -964,7 +962,6 @@ TEST(BackendCCEBlockOutOps, LoadExtentOnPlainTileIsRejected)
     auto tile_type = MakeTileType();
     auto tensor_var = MakeVar("tensor", tensor_type);
     auto out_var = MakeVar("out", tile_type);
-    codegen.RegisterPointer("tensor", "raw_ptr");
     auto call = MakeCall("block.load_extent", {out_var, tensor_var, MakeOffsets(0, 0), MakeOffsetsList({16, 16})});
     auto* info = BackendCCE::Instance().GetOpInfo("block.load_extent");
     ASSERT_NE(info, nullptr);
@@ -977,16 +974,16 @@ TEST(BackendCCEBlockOutOps, ConvLoadNcdhwInputEmitsNcdhwGlobalTensor)
     auto tensor = MakeTensorVar("x", {1, 16, 2, 8, 8}, ir::DataType::FP16, ir::Layout::ND);
     // NDC1HWC0 [N=1, D=1, C1=1, H=8, W=8, C0=16]
     auto tile = MakeConvTileVar("tile", {1, 1, 1, 8, 8, 16}, ir::Layout::NDC1HWC0);
-    codegen.RegisterPointer("x", "x_ptr");
     auto call = MakeCall("block.load", {tile, tensor, MakeOffsetsList({0, 0, 0, 0, 0})});
     auto* info = BackendCCE::Instance().GetOpInfo("block.load");
     ASSERT_NE(info, nullptr);
     info->codegenFunc(call, codegen);
     auto code = codegen.GetEmittedCode();
-    EXPECT_CONTAINS(code, "pto::Layout::NCDHW");
+    EXPECT_EQ(code, ReadCodegenGolden("conv_input_ncdhw.pypto.cce"));
+    EXPECT_CONTAINS(code, ".SetStride<0, 1, 2, 3, 4>");
     EXPECT_CONTAINS(code, "pto::ConvTileShape<-1, -1, -1, -1, -1, -1>>");
-    EXPECT_CONTAINS(code, "TLOAD(__conv_gt0_packed, __conv_gt0);");
-    EXPECT_NOT_CONTAINS(code, "SetShape");
+    EXPECT_CONTAINS(code, "TLOAD(__transfer0_packed0, __transfer0);");
+    EXPECT_CONTAINS(code, ".SetShape<0, 1, 2, 3, 4>(1, ");
 }
 
 TEST(BackendCCEBlockOutOps, ConvLoadNchwWeightEmitsFractalZDestination)
@@ -995,15 +992,15 @@ TEST(BackendCCEBlockOutOps, ConvLoadNchwWeightEmitsFractalZDestination)
     // Weight [Cout, Cin, Kh, Kw] into FRACTAL_Z [C1HW, Cout/16, 16, C0].
     auto tensor = MakeTensorVar("w", {16, 16, 3, 3}, ir::DataType::FP16, ir::Layout::ND);
     auto tile = MakeConvTileVar("tile", {9, 1, 16, 16}, ir::Layout::FRACTAL_Z);
-    codegen.RegisterPointer("w", "w_ptr");
     auto call = MakeCall("block.load", {tile, tensor, MakeOffsetsList({0, 0, 0, 0})});
     auto* info = BackendCCE::Instance().GetOpInfo("block.load");
     ASSERT_NE(info, nullptr);
     info->codegenFunc(call, codegen);
     auto code = codegen.GetEmittedCode();
-    EXPECT_CONTAINS(code, "pto::Layout::NCHW");
+    EXPECT_EQ(code, ReadCodegenGolden("conv_weight_nchw.pypto.cce"));
+    EXPECT_CONTAINS(code, ".SetStride<1, 2, 3, 4>");
     // The window shape unfolds the packed K axis: [Cout, Cin, Kh, Kw] = (16, 16, 3, 3).
-    EXPECT_CONTAINS(code, "__conv_gt0Shape(16, 16, 3, 3)");
+    EXPECT_CONTAINS(code, "__transfer0.SetShape<1, 2, 3, 4>(16, 16, 3, 3)");
     EXPECT_CONTAINS(code, "TLOAD(tile.tile, ");
 }
 
@@ -1014,13 +1011,13 @@ TEST(BackendCCEBlockOutOps, ConvLoadNcdhwWeightEmitsFractalZ3DDestination)
     // carries D=1 (one depth plane per L1 tile).
     auto tensor = MakeTensorVar("w", {16, 16, 2, 3, 3}, ir::DataType::FP16, ir::Layout::ND);
     auto tile = MakeConvTileVar("tile", {18, 1, 16, 16}, ir::Layout::FRACTAL_Z_3D);
-    codegen.RegisterPointer("w", "w_ptr");
     auto call = MakeCall("block.load", {tile, tensor, MakeOffsetsList({0, 0, 0, 0, 0})});
     auto* info = BackendCCE::Instance().GetOpInfo("block.load");
     ASSERT_NE(info, nullptr);
     info->codegenFunc(call, codegen);
     auto code = codegen.GetEmittedCode();
-    EXPECT_CONTAINS(code, "pto::Layout::NCDHW");
+    EXPECT_EQ(code, ReadCodegenGolden("conv_weight_ncdhw.pypto.cce"));
+    EXPECT_CONTAINS(code, ".SetStride<0, 1, 2, 3, 4>");
     EXPECT_CONTAINS(code, ", 1, 3, 3)");
     EXPECT_CONTAINS(code, "TLOAD(tile.tile, ");
 }
@@ -1034,7 +1031,6 @@ TEST(BackendCCEBlockOutOps, ConvLoadClampsWindowCWithRuntimeChannelOffset)
     // runtime valid C1 * C0 like every feature-map extent. setValidShape is untouched.
     auto tensor = MakeTensorVar("x", {1, 3, 8, 8}, ir::DataType::FP16, ir::Layout::ND);
     auto tile = MakeConvTileVar("tile", {1, 1, 8, 8, 16}, ir::Layout::NC1HWC0);
-    codegen.RegisterPointer("x", "x_ptr");
     auto offsets = std::make_shared<const ir::MakeTuple>(
         std::vector<ir::ExprPtr>{MakeConstInt(0), MakeVar("c_off", MakeScalarType()), MakeConstInt(0), MakeConstInt(0)},
         ir::Span::Unknown());
@@ -1043,13 +1039,15 @@ TEST(BackendCCEBlockOutOps, ConvLoadClampsWindowCWithRuntimeChannelOffset)
     ASSERT_NE(info, nullptr);
     info->codegenFunc(call, codegen);
     auto code = codegen.GetEmittedCode();
-    EXPECT_CONTAINS(code, "__conv_gt0Shape(1, ((16 < (3 - c_off) ? 16 : (3 - c_off)) < (static_cast<int64_t>("
-                          "tile.tile.GetValidShape(1)) * static_cast<int64_t>(tile.tile.GetValidShape(4))) ? "
-                          "(16 < (3 - c_off) ? 16 : (3 - c_off))");
+    EXPECT_EQ(code, ReadCodegenGolden("conv_channel_offset.pypto.cce"));
+    EXPECT_CONTAINS(
+        code, "__transfer0.SetShape<1, 2, 3, 4>(1, ((16 < (3 - c_off) ? 16 : (3 - c_off)) < (static_cast<int64_t>("
+              "tile.tile.GetValidShape(1)) * static_cast<int64_t>(tile.tile.GetValidShape(4))) ? "
+              "(16 < (3 - c_off) ? 16 : (3 - c_off))");
     EXPECT_CONTAINS(code, "(8 < static_cast<int64_t>(tile.tile.GetValidShape(2)) ? 8 : "
                           "static_cast<int64_t>(tile.tile.GetValidShape(2)))");
     EXPECT_NOT_CONTAINS(code, "SetValidShape");
-    EXPECT_CONTAINS(code, "TLOAD(__conv_gt0_packed, __conv_gt0);");
+    EXPECT_CONTAINS(code, "TLOAD(__transfer0_packed0, __transfer0);");
 }
 
 TEST(BackendCCEBlockOutOps, ConvLoadNchwWeightClampsWindowCWhenCinTails)
@@ -1060,13 +1058,13 @@ TEST(BackendCCEBlockOutOps, ConvLoadNchwWeightClampsWindowCWhenCinTails)
     // the compiler folds to 3.
     auto tensor = MakeTensorVar("w", {16, 3, 3, 3}, ir::DataType::FP16, ir::Layout::ND);
     auto tile = MakeConvTileVar("tile", {9, 1, 16, 16}, ir::Layout::FRACTAL_Z);
-    codegen.RegisterPointer("w", "w_ptr");
     auto call = MakeCall("block.load", {tile, tensor, MakeOffsetsList({0, 0, 0, 0})});
     auto* info = BackendCCE::Instance().GetOpInfo("block.load");
     ASSERT_NE(info, nullptr);
     info->codegenFunc(call, codegen);
     auto code = codegen.GetEmittedCode();
-    EXPECT_CONTAINS(code, "__conv_gt0Shape(16, (16 < (3 - 0) ? 16 : (3 - 0)), 3, 3)");
+    EXPECT_EQ(code, ReadCodegenGolden("conv_cin_tail.pypto.cce"));
+    EXPECT_CONTAINS(code, "__transfer0.SetShape<1, 2, 3, 4>(16, (16 < (3 - 0) ? 16 : (3 - 0)), 3, 3)");
     EXPECT_NOT_CONTAINS(code, "SetValidShape");
     EXPECT_CONTAINS(code, "TLOAD(tile.tile, ");
 }
@@ -1079,7 +1077,6 @@ TEST(BackendCCEBlockOutOps, ConvLoadNchwWeightClampsWindowNWhenCoutTails)
     // last output-channel block reads only the 2 channels that remain.
     auto tensor = MakeTensorVar("w", {50, 16, 3, 3}, ir::DataType::FP16, ir::Layout::ND);
     auto tile = MakeConvTileVar("tile", {9, 1, 16, 16}, ir::Layout::FRACTAL_Z);
-    codegen.RegisterPointer("w", "w_ptr");
     auto offsets = std::make_shared<const ir::MakeTuple>(
         std::vector<ir::ExprPtr>{MakeVar("cout_off", MakeScalarType()), MakeConstInt(0), MakeConstInt(0),
                                  MakeConstInt(0)},
@@ -1089,7 +1086,8 @@ TEST(BackendCCEBlockOutOps, ConvLoadNchwWeightClampsWindowNWhenCoutTails)
     ASSERT_NE(info, nullptr);
     info->codegenFunc(call, codegen);
     auto code = codegen.GetEmittedCode();
-    EXPECT_CONTAINS(code, "__conv_gt0Shape((16 < (50 - cout_off) ? 16 : (50 - cout_off)), 16, 3, 3)");
+    EXPECT_EQ(code, ReadCodegenGolden("conv_cout_tail.pypto.cce"));
+    EXPECT_CONTAINS(code, "__transfer0.SetShape<1, 2, 3, 4>((16 < (50 - cout_off) ? 16 : (50 - cout_off)), 16, 3, 3)");
     EXPECT_NOT_CONTAINS(code, "SetValidShape");
     EXPECT_CONTAINS(code, "TLOAD(tile.tile, ");
 }
@@ -1100,12 +1098,8 @@ TEST(BackendCCEBlockOutOps, ConvLoadClampsWindowCWithDynamicTensorCin)
     // Fully dynamic fmap (pl.DYNAMIC signature dims): the tensor's cin is a
     // runtime dim, so the clamp can only be decided per load -- the GM view's C
     // extent is a runtime min over the dim and the channel offset.
-    auto tensor = MakeVar("x", std::make_shared<const ir::TensorType>(
-                                   std::vector<ir::ExprPtr>{MakeConstInt(1), MakeVar("cin", MakeScalarType()),
-                                                            MakeConstInt(8), MakeConstInt(8)},
-                                   ir::DataType::FP16, std::optional<ir::MemRefPtr>(std::nullopt)));
+    auto tensor = MakeTensorVar("x", {1, -1, 8, 8}, ir::DataType::FP16);
     auto tile = MakeConvTileVar("tile", {1, 1, 8, 8, 16}, ir::Layout::NC1HWC0);
-    codegen.RegisterPointer("x", "x_ptr");
     auto offsets = std::make_shared<const ir::MakeTuple>(
         std::vector<ir::ExprPtr>{MakeConstInt(0), MakeVar("c_off", MakeScalarType()), MakeConstInt(0), MakeConstInt(0)},
         ir::Span::Unknown());
@@ -1114,11 +1108,13 @@ TEST(BackendCCEBlockOutOps, ConvLoadClampsWindowCWithDynamicTensorCin)
     ASSERT_NE(info, nullptr);
     info->codegenFunc(call, codegen);
     auto code = codegen.GetEmittedCode();
-    EXPECT_CONTAINS(code, "__conv_gt0Shape(1, ((16 < (cin - c_off) ? 16 : (cin - c_off)) < (static_cast<int64_t>("
+    EXPECT_EQ(code, ReadCodegenGolden("conv_dynamic_cin.pypto.cce"));
+    EXPECT_CONTAINS(code, "__transfer0.SetShape<1, 2, 3, 4>(1, ((16 < (x.GetShape(1) - c_off) ? 16 : (x.GetShape(1) - "
+                          "c_off)) < (static_cast<int64_t>("
                           "tile.tile.GetValidShape(1)) * static_cast<int64_t>(tile.tile.GetValidShape(4))) ? "
-                          "(16 < (cin - c_off) ? 16 : (cin - c_off))");
+                          "(16 < (x.GetShape(1) - c_off) ? 16 : (x.GetShape(1) - c_off))");
     EXPECT_NOT_CONTAINS(code, "SetValidShape");
-    EXPECT_CONTAINS(code, "TLOAD(__conv_gt0_packed, __conv_gt0);");
+    EXPECT_CONTAINS(code, "TLOAD(__transfer0_packed0, __transfer0);");
 }
 
 TEST(BackendCCEBlockOutOps, ConvLoadRejectsNonConstantDimBeyondLayoutRank)
@@ -1134,7 +1130,6 @@ TEST(BackendCCEBlockOutOps, ConvLoadRejectsNonConstantDimBeyondLayoutRank)
     auto tile = MakeVar("tile", std::make_shared<const ir::MutexTileType>(
                                     ir::TileType(shape, ir::DataType::FP16, std::nullopt, std::nullopt, hw), 0));
     auto tensor = MakeTensorVar("x", {1, 16, 8, 8}, ir::DataType::FP16, ir::Layout::ND);
-    codegen.RegisterPointer("x", "x_ptr");
     auto call = MakeCall("block.load", {tile, tensor, MakeOffsetsList({0, 0, 0, 0})});
     auto* info = BackendCCE::Instance().GetOpInfo("block.load");
     ASSERT_NE(info, nullptr);
@@ -1283,14 +1278,14 @@ TEST(BackendCCEBlockOutOps, Load)
     auto tile_type = MakeTileType();
     auto tensor_var = MakeVar("tensor", tensor_type);
     auto out_var = MakeVar("out", tile_type);
-    codegen.RegisterPointer("tensor", "raw_ptr");
     auto call = MakeCall("block.load", {out_var, tensor_var, MakeOffsets(0, 0)});
     auto* info = BackendCCE::Instance().GetOpInfo("block.load");
     ASSERT_NE(info, nullptr);
     info->codegenFunc(call, codegen);
     auto code = codegen.GetEmittedCode();
-    EXPECT_CONTAINS(code, "TASSIGN(tensor, raw_ptr + ");
-    EXPECT_CONTAINS(code, "TLOAD(out.tile, tensor);");
+    EXPECT_EQ(code, ReadCodegenGolden("load.pypto.cce"));
+    EXPECT_CONTAINS(code, "TASSIGN(__transfer0, tensor.data() + ");
+    EXPECT_CONTAINS(code, "TLOAD(out.tile, __transfer0);");
     EXPECT_CONTAINS(code, "SetShape");
 }
 
@@ -1356,7 +1351,7 @@ TEST(BackendCCEBlockOutOps, L2CacheModeCodegenThroughFullProgram)
 
     for (const auto& load_case : load_cases) {
         const auto& expected = load_case.second;
-        EXPECT_CONTAINS(vector_code, "TLOAD<" + expected + ">(tile.tile, tensor);");
+        EXPECT_CONTAINS(vector_code, "TLOAD<" + expected + ">(tile.tile, __transfer0);");
     }
     for (const auto& store_case : store_cases) {
         const auto& expected = store_case.second;
@@ -1364,45 +1359,36 @@ TEST(BackendCCEBlockOutOps, L2CacheModeCodegenThroughFullProgram)
     }
     EXPECT_CONTAINS(cube_code, "TSTORE<TStoreL2Hint::NormalPersistent, STPhase::Final, decltype(acc_tile.tile),");
     EXPECT_CONTAINS(cube_code, "TSTORE<TStoreL2Hint::NotAllocClean, STPhase::Final, decltype(acc_tile.tile), "
-                               "std::remove_reference_t<decltype(int8_tensor)>, decltype(scaling_tile.tile)>");
+                               "std::remove_reference_t<decltype(__transfer1)>, decltype(scaling_tile.tile)>");
 }
 
 TEST(BackendCCEBlockOutOps, InitOutput)
 {
     TestableCCECodegen codegen(ir::SectionKind::Vector);
-    codegen.RegisterPointer("tensor", "raw_ptr");
     auto tensor = MakeTensorVar("tensor", {64, 64}, ir::DataType::FP32);
     auto call = MakeCall("block.init_output", {tensor, MakeConstInt(0), MakeConstInt(4096), MakeConstInt(0)});
     auto* info = BackendCCE::Instance().GetOpInfo("block.init_output");
     ASSERT_NE(info, nullptr);
     info->codegenFunc(call, codegen);
     auto code = codegen.GetEmittedCode();
-    // In-place flat declaration: fresh [1, numel] ND view, numel = product of shape dims
-    // (constant-folded here), stride matching the [1, numel] row-major view.
-    EXPECT_CONTAINS(code,
-                    "using tensor__io0ShapeDim5 = pto::TileShape2D<float, pto::DYNAMIC, pto::DYNAMIC, Layout::ND>;");
-    EXPECT_CONTAINS(code, "using tensor__io0StrideDim5 = pto::Stride<-1, -1, -1, -1, -1>;");
-    EXPECT_CONTAINS(
-        code, "using tensor__io0Type = GlobalTensor<float, tensor__io0ShapeDim5, tensor__io0StrideDim5, Layout::ND>;");
-    EXPECT_CONTAINS(code, "tensor__io0Type tensor__io0(raw_ptr, tensor__io0ShapeDim5(1, 64 * 64), "
-                          "tensor__io0StrideDim5(1, 1, 1, 64 * 64, 1));");
+    EXPECT_EQ(code, ReadCodegenGolden("init_output.pypto.cce"));
+    EXPECT_CONTAINS(code, "__transfer0.SetStride<3, 4>(int64_t{1} * tensor.GetShape(0) * tensor.GetShape(1), 1);");
     EXPECT_CONTAINS(code, "pto::Tile<pto::TileType::Vec, float, 1, 2048,");
-    EXPECT_CONTAINS(code, "tensor__io0_tile(1, 2048);");
-    EXPECT_CONTAINS(code, "TASSIGN(tensor__io0_tile, 0x0);");
-    EXPECT_CONTAINS(code, "TEXPANDS(tensor__io0_tile, (float)(0));");
+    EXPECT_CONTAINS(code, "__transfer0_tile0(1, 2048);");
+    EXPECT_CONTAINS(code, "TASSIGN(__transfer0_tile0, 0x0);");
+    EXPECT_CONTAINS(code, "TEXPANDS(__transfer0_tile0, (float)(0));");
     EXPECT_CONTAINS(code, "for (int64_t __io_i = 0; __io_i < static_cast<int64_t>(4096); __io_i += 2048) {");
-    EXPECT_CONTAINS(code, "tensor__io0_tile.SetValidShape(1, __io_chunk);");
+    EXPECT_CONTAINS(code, "__transfer0_tile0.SetValidShape(1, __io_chunk);");
     EXPECT_CONTAINS(code,
-                    "tensor__io0.SetShape<pto::GlobalTensorDim::DIM_3, pto::GlobalTensorDim::DIM_4>(1, __io_chunk);");
-    EXPECT_CONTAINS(code, "TASSIGN(tensor__io0, raw_ptr + (0 + __io_i));");
-    EXPECT_CONTAINS(code, "TSTORE(tensor__io0, tensor__io0_tile);");
+                    "__transfer0.SetShape<pto::GlobalTensorDim::DIM_3, pto::GlobalTensorDim::DIM_4>(1, __io_chunk);");
+    EXPECT_CONTAINS(code, "TASSIGN(__transfer0, tensor.data() + (0 + __io_i));");
+    EXPECT_CONTAINS(code, "TSTORE(__transfer0, __transfer0_tile0);");
     EXPECT_NOT_CONTAINS(code, "pipe_barrier");
 }
 
 TEST(BackendCCEBlockOutOps, InitOutput_FloatValueNotCasted)
 {
     TestableCCECodegen codegen(ir::SectionKind::Vector);
-    codegen.RegisterPointer("tensor", "raw_ptr");
     auto tensor = MakeTensorVar("tensor", {100}, ir::DataType::FP16);
     auto value = std::make_shared<const ir::ConstFloat>(1.5, ir::DataType::FP32, ir::Span::Unknown());
     auto call = MakeCall("block.init_output", {tensor, MakeConstInt(8), MakeConstInt(100), value});
@@ -1410,24 +1396,25 @@ TEST(BackendCCEBlockOutOps, InitOutput_FloatValueNotCasted)
     ASSERT_NE(info, nullptr);
     info->codegenFunc(call, codegen);
     auto code = codegen.GetEmittedCode();
+    EXPECT_EQ(code, ReadCodegenGolden("init_output_float.pypto.cce"));
     EXPECT_CONTAINS(code, "__io_i += 4096)");
-    EXPECT_CONTAINS(code, "TEXPANDS(tensor__io0_tile, 1.5f);");
+    EXPECT_CONTAINS(code, "TEXPANDS(__transfer0_tile0, 1.5f);");
     EXPECT_NOT_CONTAINS(code, "(float)((int64_t)(");
-    EXPECT_CONTAINS(code, "TASSIGN(tensor__io0, raw_ptr + (8 + __io_i));");
+    EXPECT_CONTAINS(code, "TASSIGN(__transfer0, tensor.data() + (8 + __io_i));");
 }
 
 TEST(BackendCCEBlockOutOps, InitOutput_IntTensorValueNotCasted)
 {
     TestableCCECodegen codegen(ir::SectionKind::Vector);
-    codegen.RegisterPointer("tensor", "raw_ptr");
     auto tensor = MakeTensorVar("tensor", {512}, ir::DataType::INT8);
     auto call = MakeCall("block.init_output", {tensor, MakeConstInt(0), MakeConstInt(512), MakeConstInt(3)});
     auto* info = BackendCCE::Instance().GetOpInfo("block.init_output");
     ASSERT_NE(info, nullptr);
     info->codegenFunc(call, codegen);
     auto code = codegen.GetEmittedCode();
+    EXPECT_EQ(code, ReadCodegenGolden("init_output_int.pypto.cce"));
     EXPECT_CONTAINS(code, "__io_i += 8192)");
-    EXPECT_CONTAINS(code, "TEXPANDS(tensor__io0_tile, 3);");
+    EXPECT_CONTAINS(code, "TEXPANDS(__transfer0_tile0, 3);");
     EXPECT_NOT_CONTAINS(code, "(float)((int64_t)(");
 }
 
@@ -1437,17 +1424,17 @@ TEST(BackendCCEBlockOutOps, InitOutput_IntTensorValueNotCasted)
 TEST(BackendCCEBlockOutOps, InitOutput_B64ChunkClampedTo64)
 {
     TestableCCECodegen codegen(ir::SectionKind::Vector);
-    codegen.RegisterPointer("tensor", "raw_ptr");
     auto tensor = MakeTensorVar("tensor", {1024}, ir::DataType::INT64);
     auto call = MakeCall("block.init_output", {tensor, MakeConstInt(0), MakeConstInt(1024), MakeConstInt(0)});
     auto* info = BackendCCE::Instance().GetOpInfo("block.init_output");
     ASSERT_NE(info, nullptr);
     info->codegenFunc(call, codegen);
     auto code = codegen.GetEmittedCode();
+    EXPECT_EQ(code, ReadCodegenGolden("init_output_b64.pypto.cce"));
     EXPECT_CONTAINS(code, "pto::Tile<pto::TileType::Vec, int64_t, 1, 64,");
-    EXPECT_CONTAINS(code, "tensor__io0_tile(1, 64);");
+    EXPECT_CONTAINS(code, "__transfer0_tile0(1, 64);");
     EXPECT_CONTAINS(code, "for (int64_t __io_i = 0; __io_i < static_cast<int64_t>(1024); __io_i += 64) {");
-    EXPECT_CONTAINS(code, "TSTORE(tensor__io0, tensor__io0_tile);");
+    EXPECT_CONTAINS(code, "TSTORE(__transfer0, __transfer0_tile0);");
 }
 
 // init_output addresses GM through flat element offsets over a [1, numel] ND view, so
@@ -1455,43 +1442,36 @@ TEST(BackendCCEBlockOutOps, InitOutput_B64ChunkClampedTo64)
 TEST(BackendCCEBlockOutOps, InitOutput_NzTensorUsesFlatNdView)
 {
     TestableCCECodegen codegen(ir::SectionKind::Vector);
-    codegen.RegisterPointer("tensor", "raw_ptr");
     auto tensor = MakeTensorVar("tensor", {128, 128}, ir::DataType::FP16, ir::Layout::NZ);
     auto call = MakeCall("block.init_output", {tensor, MakeConstInt(0), MakeConstInt(128 * 128), MakeConstInt(0)});
     auto* info = BackendCCE::Instance().GetOpInfo("block.init_output");
     ASSERT_NE(info, nullptr);
     info->codegenFunc(call, codegen);
     auto code = codegen.GetEmittedCode();
-    EXPECT_CONTAINS(code, "using tensor__io0ShapeDim5 = pto::TileShape2D<half, pto::DYNAMIC, pto::DYNAMIC, "
-                          "Layout::ND>;");
-    EXPECT_CONTAINS(code, "TEXPANDS(tensor__io0_tile, (half)(0));");
-    EXPECT_CONTAINS(code, "tensor__io0.SetShape<pto::GlobalTensorDim::DIM_3, pto::GlobalTensorDim::DIM_4>(1, "
+    EXPECT_EQ(code, ReadCodegenGolden("init_output_nz.pypto.cce"));
+    EXPECT_CONTAINS(code, "__transfer0.SetStride<3, 4>(int64_t{1} * tensor.GetShape(0) * tensor.GetShape(1), 1);");
+    EXPECT_CONTAINS(code, "TEXPANDS(__transfer0_tile0, (half)(0));");
+    EXPECT_CONTAINS(code, "__transfer0.SetShape<pto::GlobalTensorDim::DIM_3, pto::GlobalTensorDim::DIM_4>(1, "
                           "__io_chunk);");
-    EXPECT_CONTAINS(code, "TSTORE(tensor__io0, tensor__io0_tile);");
+    EXPECT_CONTAINS(code, "TSTORE(__transfer0, __transfer0_tile0);");
 }
 
 // A dynamic-shape tensor has no static access shape: the declaration is still a [1, numel]
 // ND view, with numel carried as the runtime product of the dynamic dims.
 TEST(BackendCCEBlockOutOps, GeneratesInitOutputDynamicShapeFallback)
 {
-    auto dim = MakeVar("m", std::make_shared<const ir::ScalarType>(ir::DataType::INT64));
-    auto base = MakeVar("tensor_base", std::make_shared<const ir::PtrType>(ir::DataType::FP32));
-    ir::TensorView view({}, ir::Layout::ND, base);
-    auto tensor_type = std::make_shared<const ir::TensorType>(std::vector<ir::ExprPtr>{dim, dim}, ir::DataType::FP32,
-                                                              std::optional<ir::MemRefPtr>(std::nullopt),
-                                                              std::optional<ir::TensorView>(view));
-    auto tensor = MakeVar("tensor", tensor_type);
+    auto tensor = MakeTensorVar("tensor", {-1, -1}, ir::DataType::FP32);
     auto init = MakeCall("block.init_output", {tensor, MakeConstInt(0), MakeConstInt(128), MakeConstInt(0)});
     const auto generated = GenerateKernel(
         {std::make_shared<const ir::AssignStmt>(std::vector<ir::VarPtr>{}, init, ir::Span::Unknown())}, {tensor},
         ir::SectionKind::Vector);
+    EXPECT_EQ(generated, ReadCodegenGolden("init_output_dynamic.pypto.cce"));
 
-    EXPECT_CONTAINS(generated, "using tensor__io0ShapeDim5 = pto::TileShape2D<float, pto::DYNAMIC, pto::DYNAMIC, "
-                               "Layout::ND>;");
-    EXPECT_CONTAINS(generated, "using tensor__io0StrideDim5 = pto::Stride<-1, -1, -1, -1, -1>;");
-    EXPECT_CONTAINS(generated, "tensor__io0ShapeDim5(1, m * m)");
-    EXPECT_CONTAINS(generated, "tensor__io0StrideDim5(1, 1, 1, m * m, 1)");
-    EXPECT_CONTAINS(generated, "TASSIGN(tensor__io0, tensor_ptr + (0 + __io_i));");
+    EXPECT_CONTAINS(generated, "pto::TileShape2D<float, pto::DYNAMIC, pto::DYNAMIC, Layout::ND>");
+    EXPECT_CONTAINS(generated, "pto::Stride<1, 1, 1, -1, -1>");
+    EXPECT_CONTAINS(generated, "int64_t __pypto_dyn_tensor_d0, int64_t __pypto_dyn_tensor_d1");
+    EXPECT_CONTAINS(generated, "__transfer0.SetStride<3, 4>(int64_t{1} * tensor.GetShape(0) * tensor.GetShape(1), 1);");
+    EXPECT_CONTAINS(generated, "TASSIGN(__transfer0, tensor.data() + (0 + __io_i));");
     EXPECT_CONTAINS(generated, "__io_i < static_cast<int64_t>(128);");
 }
 
@@ -1504,6 +1484,8 @@ TEST(BackendCCEBlockOutOps, GeneratesDumpTileThroughFullCodegen)
         {MakeTileAssign(tile),
          std::make_shared<const ir::AssignStmt>(std::vector<ir::VarPtr>{}, dump, ir::Span::Unknown())},
         {}, ir::SectionKind::Vector);
+    const std::regex dump_id(R"((PYPTO_DUMP_TILE_WINDOW\([^,]+, tile\.tile, )\d+,)");
+    EXPECT_EQ(std::regex_replace(generated, dump_id, "$1<id>,"), ReadCodegenGolden("dump_tile.pypto.cce"));
 
     EXPECT_CONTAINS(generated, "PYPTO_DUMP_TILE_WINDOW(");
     EXPECT_EQ(generated.find("#include <utils/debug/pto_dump.h>"), std::string::npos);
@@ -1527,7 +1509,10 @@ TEST(BackendCCEBlockOutOps, MergedLoadPreservesStaticInnerExtent)
                 {MakeTileAssign(out),
                  std::make_shared<const ir::AssignStmt>(std::vector<ir::VarPtr>{}, call, ir::Span::Unknown())},
                 {tensor}, ir::SectionKind::Cube);
-            EXPECT_CONTAINS(code, "auto* __merged_src = tensor_ptr + ");
+            const auto golden = std::string(transposed ? "merged_dn_" : "merged_nd_") + std::to_string(inner) +
+                                ".pypto.cce";
+            EXPECT_EQ(code, ReadCodegenGolden(golden));
+            EXPECT_CONTAINS(code, "auto* __merged_src = tensor.data() + ");
             EXPECT_CONTAINS(code, "const uint64_t __merged_inner = " + std::to_string(inner) + ";");
             EXPECT_CONTAINS(code, transposed ? "out.tile.GetValidRow()" : "out.tile.GetValidCol()");
             EXPECT_CONTAINS(code, "const int32_t __merged_rows = static_cast<int32_t>("
@@ -1535,15 +1520,11 @@ TEST(BackendCCEBlockOutOps, MergedLoadPreservesStaticInnerExtent)
             EXPECT_CONTAINS(code, "pto::Shape<1, 1, -1, -1, -1>");
             EXPECT_CONTAINS(code, transposed ? "pto::Stride<1, 1, -1, 1, -1>" : "pto::Stride<1, 1, -1, -1, 1>");
             EXPECT_CONTAINS(code, transposed ? ", Layout::DN>;" : ", Layout::ND>;");
-            EXPECT_CONTAINS(code, "tensorType tensor(tensor_ptr, tensorShapeDim5(), tensorStrideDim5(1, 1, "
-                                  "uint64_t{1} * 3 * " +
-                                      std::to_string(inner) + " * 128, " +
-                                      (transposed ? "1, uint64_t{1} * 128));" : "uint64_t{1} * 128, 1));"));
-            EXPECT_CONTAINS(code, "tensor.SetShape<pto::GlobalTensorDim::DIM_2, pto::GlobalTensorDim::DIM_3, "
-                                  "pto::GlobalTensorDim::DIM_4>(__merged_count, ");
-            EXPECT_NOT_CONTAINS(code, ".SetStride<");
-            EXPECT_CONTAINS(code, "TASSIGN(tensor, __merged_src);");
-            EXPECT_CONTAINS(code, "TLOAD(out.tile, tensor);");
+            EXPECT_CONTAINS(code, transposed ? ".SetStride<2, 4>" : ".SetStride<2, 3>");
+            EXPECT_CONTAINS(code, "(tensor.GetStride(1), tensor.GetStride(3))");
+            EXPECT_CONTAINS(code, "__transfer0.SetShape<2, 3, 4>(__merged_count, ");
+            EXPECT_CONTAINS(code, "TASSIGN(__transfer0, __merged_src);");
+            EXPECT_CONTAINS(code, "TLOAD(out.tile, __transfer0);");
             EXPECT_NOT_CONTAINS(code, "__merged_tensor");
         }
     }
@@ -1560,6 +1541,7 @@ TEST(BackendCCEBlockOutOps, MergedLoadKeepsValidWindowBoundForLargeZnTiles)
     const auto code = GenerateKernel({MakeTileAssign(out), std::make_shared<const ir::AssignStmt>(
                                                                std::vector<ir::VarPtr>{}, load, ir::Span::Unknown())},
                                      {tensor}, ir::SectionKind::Cube);
+    EXPECT_EQ(code, ReadCodegenGolden("merged_zn.pypto.cce"));
     EXPECT_CONTAINS(code, "const int32_t __merged_valid = static_cast<int64_t>(out.tile.GetValidCol());");
     EXPECT_CONTAINS(code, "static_cast<int32_t>(__merged_inner < __merged_valid ? "
                           "__merged_inner : __merged_valid)");
@@ -1599,25 +1581,21 @@ TEST(BackendCCEBlockOutOps, MergedLoadsSeparateAxesAndReuseAliases)
                                     {{"tile_dims", std::vector<int>{1, 4}}});
     stmts.push_back(std::make_shared<const ir::AssignStmt>(std::vector<ir::VarPtr>{}, store, ir::Span::Unknown()));
     const auto code = GenerateKernel(stmts, {tensor}, ir::SectionKind::Cube);
-    for (const auto& name : {"tensor", "tensor__v1", "tensor__v2", "tensor__v3", "tensor__v4"}) {
-        const std::string decl = "using " + std::string(name) + "Type = GlobalTensor<";
+    EXPECT_EQ(code, ReadCodegenGolden("merged_aliases.pypto.cce"));
+    for (const auto& name : {"__transfer0", "__transfer1", "__transfer2"}) {
+        const std::string decl = "using " + std::string(name) + "Type = pto::GlobalTensor<";
         EXPECT_CONTAINS(code, decl);
         EXPECT_EQ(code.find(decl), code.rfind(decl));
     }
-    EXPECT_NOT_CONTAINS(code, "tensor__v5");
-    EXPECT_NOT_CONTAINS(code, "__merged_tensor");
-    EXPECT_CONTAINS(code, "TLOAD(out.tile, tensor);");
-    EXPECT_CONTAINS(code, "TLOAD(transposed.tile, tensor__v1);");
-    EXPECT_CONTAINS(code, "TLOAD(out.tile, tensor__v2);");
-    EXPECT_CONTAINS(code, "TSTORE(tensor__v2, result.tile);");
-    EXPECT_CONTAINS(code, "tensor__v2.SetShape<pto::GlobalTensorDim::DIM_3, pto::GlobalTensorDim::DIM_4>");
-    EXPECT_NOT_CONTAINS(code, "tensor__v2.SetStride");
-    EXPECT_CONTAINS(code, "TLOAD(out.tile, tensor__v3);");
-    EXPECT_CONTAINS(code, "TLOAD(transposed.tile, tensor__v4);");
-    EXPECT_CONTAINS(code, "tensorStrideDim5(1, 1, uint64_t{1} * 3 * 2 * 128, uint64_t{1} * 128, 1)");
-    EXPECT_CONTAINS(code, "tensor__v3StrideDim5(1, 1, uint64_t{1} * 3 * 2 * 128, uint64_t{1} * 2 * 128, 1)");
-    EXPECT_CONTAINS(code, "tensor__v4StrideDim5(1, 1, uint64_t{1} * 3 * 2 * 128, 1, uint64_t{1} * 2 * 128)");
-    EXPECT_NOT_CONTAINS(code, ".SetStride<");
+    EXPECT_NOT_CONTAINS(code, "__transfer3");
+    EXPECT_CONTAINS(code, "TLOAD(out.tile, __transfer0);");
+    EXPECT_CONTAINS(code, "TLOAD(transposed.tile, __transfer1);");
+    EXPECT_CONTAINS(code, "TLOAD(out.tile, __transfer2);");
+    EXPECT_CONTAINS(code, "TSTORE(__transfer2, result.tile);");
+    EXPECT_CONTAINS(code, "__transfer0.SetStride<2, 3>(tensor.GetStride(1), tensor.GetStride(3))");
+    EXPECT_CONTAINS(code, "__transfer0.SetStride<2, 3>(tensor.GetStride(1), tensor.GetStride(2))");
+    EXPECT_CONTAINS(code, "__transfer1.SetStride<2, 4>(tensor.GetStride(1), tensor.GetStride(2))");
+    EXPECT_CONTAINS(code, "__transfer2.SetStride<3, 4>(tensor.GetStride(1), tensor.GetStride(4))");
 }
 
 TEST(BackendCCEBlockOutOps, MergedSingleColumnLoadKeepsDestinationLayout)
@@ -1636,11 +1614,11 @@ TEST(BackendCCEBlockOutOps, MergedSingleColumnLoadKeepsDestinationLayout)
             {MakeTileAssign(out),
              std::make_shared<const ir::AssignStmt>(std::vector<ir::VarPtr>{}, load, ir::Span::Unknown())},
             {tensor}, ir::SectionKind::Cube);
-        EXPECT_CONTAINS(code, "using tensorShapeDim5 = pto::Shape<1, 1, -1, -1, -1>;");
-        EXPECT_CONTAINS(code, "using tensorType = GlobalTensor<half, tensorShapeDim5, tensorStrideDim5, Layout::" +
-                                  std::string(transposed ? "DN>;" : "ND>;"));
-        EXPECT_CONTAINS(code, "tensorType tensor(tensor_ptr, tensorShapeDim5(), tensorStrideDim5(");
-        EXPECT_CONTAINS(code, "TLOAD(out.tile, tensor);");
+        const auto golden = transposed ? "merged_column_dn.pypto.cce" : "merged_column_nd.pypto.cce";
+        EXPECT_EQ(code, ReadCodegenGolden(golden));
+        EXPECT_CONTAINS(code, "pto::GlobalTensor<half, pto::Shape<1, 1, -1, -1, -1>");
+        EXPECT_CONTAINS(code, transposed ? ", Layout::DN>;" : ", Layout::ND>;");
+        EXPECT_CONTAINS(code, "TLOAD(out.tile, __transfer0);");
     }
 }
 
@@ -1678,31 +1656,30 @@ TEST(BackendCCEBlockOutOps, MergedLoadPreservesWideSourceStrides)
             {MakeTileAssign(out),
              std::make_shared<const ir::AssignStmt>(std::vector<ir::VarPtr>{}, call, ir::Span::Unknown())},
             {tensor}, ir::SectionKind::Cube);
-        EXPECT_CONTAINS(code,
-                        "tensorStrideDim5(1, 1, 2147483648, " + std::string(wide_row ? "2147483648" : "64") + ", 1)");
-        EXPECT_CONTAINS(code, "static_cast<uint64_t>(1) * (2147483648)");
-        EXPECT_CONTAINS(code, "TLOAD(out.tile, tensor);");
+        const auto golden = wide_row ? "merged_wide_row.pypto.cce" : "merged_wide_group.pypto.cce";
+        EXPECT_EQ(code, ReadCodegenGolden(golden));
+        EXPECT_CONTAINS(code, "static_cast<int64_t>(2147483648)");
+        EXPECT_CONTAINS(code, "static_cast<uint64_t>(1) * (tensor.GetStride(1))");
+        EXPECT_CONTAINS(code, ".SetStride<2, 3>(tensor.GetStride(1), tensor.GetStride(3))");
+        EXPECT_CONTAINS(code, "TLOAD(out.tile, __transfer0);");
         EXPECT_NOT_CONTAINS(code, "MultiNd2Nz");
-        EXPECT_NOT_CONTAINS(code, ".SetStride<");
     }
 }
 
 TEST(BackendCCEBlockOutOps, MergedLoadPromotesDynamicDimensionProducts)
 {
-    auto dynamic = MakeVar("dim", MakeScalarType(ir::DataType::INT32));
-    auto tensor_type = std::make_shared<const ir::TensorType>(
-        std::vector<ir::ExprPtr>{MakeConstInt(1), dynamic, dynamic, dynamic, dynamic}, ir::DataType::FP16);
-    auto tensor = MakeVar("tensor", tensor_type);
+    auto tensor = MakeTensorVar("tensor", {1, -1, -1, -1, -1}, ir::DataType::FP16);
     const auto hw = ir::HardwareInfo(ir::TileLayout::col_major, ir::TileLayout::row_major, 512);
     auto out = MakeVar("out", MakeTileType({32, 64}, ir::DataType::FP16, MakeMemRef(ir::MemorySpace::Mat), hw));
     auto call = MakeCallWithKwargs("block.load", {out, tensor, MakeOffsets({0, 1, 0, 0, 0})},
                                    {{"tile_dims", std::vector<int>{1, 3, 4}}, {"nd_inner", -1}});
     const auto code = GenerateKernel({MakeTileAssign(out), std::make_shared<const ir::AssignStmt>(
                                                                std::vector<ir::VarPtr>{}, call, ir::Span::Unknown())},
-                                     {tensor, dynamic}, ir::SectionKind::Cube);
-    EXPECT_CONTAINS(code, "const uint64_t __merged_inner = dim;");
-    EXPECT_CONTAINS(code, "tensorStrideDim5(1, 1, uint64_t{1} * dim * dim * dim, uint64_t{1} * dim, 1)");
-    EXPECT_CONTAINS(code, "static_cast<uint64_t>(1) * (uint64_t{1} * dim * dim * dim)");
+                                     {tensor}, ir::SectionKind::Cube);
+    EXPECT_EQ(code, ReadCodegenGolden("merged_products.pypto.cce"));
+    EXPECT_CONTAINS(code, "const uint64_t __merged_inner = tensor.GetShape(3);");
+    EXPECT_CONTAINS(code, ".SetStride<2, 3>(tensor.GetStride(1), tensor.GetStride(3))");
+    EXPECT_CONTAINS(code, "static_cast<uint64_t>(1) * (tensor.GetStride(1))");
 }
 
 TEST(BackendCCEBlockOutOps, GeneratesHighDimensionalNzLoadAndStore)
@@ -1720,14 +1697,15 @@ TEST(BackendCCEBlockOutOps, GeneratesHighDimensionalNzLoadAndStore)
          std::make_shared<const ir::AssignStmt>(std::vector<ir::VarPtr>{}, load, ir::Span::Unknown()),
          std::make_shared<const ir::AssignStmt>(std::vector<ir::VarPtr>{}, store, ir::Span::Unknown())},
         {tensor}, ir::SectionKind::Vector);
+    EXPECT_EQ(generated, ReadCodegenGolden("nz_high_rank.pypto.cce"));
 
     EXPECT_CONTAINS(generated, "pto::TileShape2D<half, pto::DYNAMIC, pto::DYNAMIC, Layout::NZ>");
     EXPECT_CONTAINS(generated, "pto::BaseShape2D<half, pto::DYNAMIC, pto::DYNAMIC, Layout::NZ>");
-    EXPECT_CONTAINS(generated, "tensorStrideDim5(64, 64)");
-    EXPECT_CONTAINS(generated, "tensor.SetShape<pto::GlobalTensorDim::DIM_1, pto::GlobalTensorDim::DIM_2>");
-    EXPECT_CONTAINS(generated, "1 * 3 * 64 * 64 + 2 * 64 * 64 + 16 * 64 + 16 * 16");
-    EXPECT_CONTAINS(generated, "TLOAD(tile.tile, tensor);");
-    EXPECT_CONTAINS(generated, "TSTORE(tensor, tile.tile);");
+    EXPECT_CONTAINS(generated, "__transfer0.SetStride<0, 1>");
+    EXPECT_CONTAINS(generated, ".SetShape<1, 2>");
+    EXPECT_CONTAINS(generated, "1 * tensor.GetShape(1) * ((tensor.GetShape(2) + 15) / 16 * 16)");
+    EXPECT_CONTAINS(generated, "TLOAD(tile.tile, __transfer0);");
+    EXPECT_CONTAINS(generated, "TSTORE(__transfer0, tile.tile);");
 }
 
 TEST(BackendCCEBlockOutOps, GeneratesFp8NzLoadAndStore)
@@ -1745,11 +1723,12 @@ TEST(BackendCCEBlockOutOps, GeneratesFp8NzLoadAndStore)
          std::make_shared<const ir::AssignStmt>(std::vector<ir::VarPtr>{}, load, ir::Span::Unknown()),
          std::make_shared<const ir::AssignStmt>(std::vector<ir::VarPtr>{}, store, ir::Span::Unknown())},
         {tensor}, ir::SectionKind::Vector);
+    EXPECT_EQ(generated, ReadCodegenGolden("nz_fp8.pypto.cce"));
 
     EXPECT_CONTAINS(generated, "pto::TileShape2D<float8_e4m3_t, pto::DYNAMIC, pto::DYNAMIC, Layout::NZ>");
-    EXPECT_CONTAINS(generated, "32 * 64 + 16 * 32");
-    EXPECT_CONTAINS(generated, "TLOAD(tile.tile, tensor);");
-    EXPECT_CONTAINS(generated, "TSTORE(tensor, tile.tile);");
+    EXPECT_CONTAINS(generated, "32 * ((tensor.GetShape(0) + 15) / 16 * 16) + 16 * 32");
+    EXPECT_CONTAINS(generated, "TLOAD(tile.tile, __transfer0);");
+    EXPECT_CONTAINS(generated, "TSTORE(__transfer0, tile.tile);");
 }
 
 TEST(BackendCCEBlockOutOps, GeneratesPackedFp4NzLoadAndStore)
@@ -1766,15 +1745,16 @@ TEST(BackendCCEBlockOutOps, GeneratesPackedFp4NzLoadAndStore)
          std::make_shared<const ir::AssignStmt>(std::vector<ir::VarPtr>{}, load, ir::Span::Unknown()),
          std::make_shared<const ir::AssignStmt>(std::vector<ir::VarPtr>{}, store, ir::Span::Unknown())},
         {tensor}, ir::SectionKind::Vector);
+    EXPECT_EQ(generated, ReadCodegenGolden("nz_fp4.pypto.cce"));
 
     EXPECT_CONTAINS(generated, "pto::TileShape2D<float4_e2m1x2_t, pto::DYNAMIC, pto::DYNAMIC, Layout::NZ>");
     EXPECT_CONTAINS(generated, "pto::BaseShape2D<float4_e2m1x2_t, pto::DYNAMIC, pto::DYNAMIC, Layout::NZ>");
-    EXPECT_CONTAINS(generated, "tensorStrideDim5(80, 192)");
-    EXPECT_CONTAINS(generated, "tensorShapeDim5 tensor_shape_");
-    EXPECT_CONTAINS(generated, "tensor.SetShape<pto::GlobalTensorDim::DIM_1, pto::GlobalTensorDim::DIM_2>");
-    EXPECT_CONTAINS(generated, "(64 * 80 + 48 * 64) / 2");
-    EXPECT_CONTAINS(generated, "TLOAD(tile.tile, tensor);");
-    EXPECT_CONTAINS(generated, "TSTORE(tensor, tile.tile);");
+    EXPECT_CONTAINS(generated, "((tensor.GetShape(1) + 63) / 64 * 64)");
+    EXPECT_CONTAINS(generated, "__transfer0Type::Shape __transfer0_shape");
+    EXPECT_CONTAINS(generated, ".SetShape<1, 2>");
+    EXPECT_CONTAINS(generated, "(64 * ((tensor.GetShape(0) + 15) / 16 * 16) + 48 * 64) / 2");
+    EXPECT_CONTAINS(generated, "TLOAD(tile.tile, __transfer0);");
+    EXPECT_CONTAINS(generated, "TSTORE(__transfer0, tile.tile);");
 }
 
 TEST(BackendCCEBlockOutOps, RejectsUnsupportedNzTileLayoutAndTranspose)
@@ -1823,10 +1803,11 @@ TEST(BackendCCEBlockOutOps, PadsNonAlignedNzTensorShapeAndRejectsInvalidOffsetRa
     };
 
     const auto generated = generate_load({2, 3, 70, 50}, {1, 2, 64, 48});
+    EXPECT_EQ(generated, ReadCodegenGolden("nz_padded.pypto.cce"));
     EXPECT_CONTAINS(generated, "pto::TileShape2D<half, pto::DYNAMIC, pto::DYNAMIC, Layout::NZ>");
     EXPECT_CONTAINS(generated, "pto::BaseShape2D<half, pto::DYNAMIC, pto::DYNAMIC, Layout::NZ>");
-    EXPECT_CONTAINS(generated, "tensorStrideDim5(80, 64)");
-    EXPECT_CONTAINS(generated, "1 * 3 * 80 * 64 + 2 * 80 * 64 + 48 * 80 + 64 * 16");
+    EXPECT_CONTAINS(generated, "((tensor.GetShape(3) + 15) / 16 * 16)");
+    EXPECT_CONTAINS(generated, "48 * ((tensor.GetShape(2) + 15) / 16 * 16) + 64 * 16");
 
     auto tensor = MakeTensorVar("high_dim_tensor", {2, 3, 64, 64}, ir::DataType::FP16, ir::Layout::NZ);
     auto load = MakeCall("block.load", {tile, tensor, MakeOffsets(0, 0)});
@@ -1875,19 +1856,21 @@ TEST(BackendCCEBlockOutOps, InfersHighDimensionalMxScaleLoadFromDestinationAndOr
     const auto a_code = GenerateMxLoadKernel(MakeTensorVar("scale_a", {2, 64, 3, 3, 2}, ir::DataType::FP8E8M0),
                                              MakeVar("out_a", zz_tile), {1, 4, 2, 1, 0},
                                              {{"tile_dims", std::vector<int>{1, 3}}});
+    EXPECT_EQ(a_code, ReadCodegenGolden("mx_high_rank_a.pypto.cce"));
     EXPECT_CONTAINS(a_code, "pto::TileShape2D<float8_e8m0_t");
     EXPECT_CONTAINS(a_code, "Layout::MX_A_ND");
-    EXPECT_CONTAINS(a_code, "pto::Stride<pto::DYNAMIC, pto::DYNAMIC, pto::DYNAMIC, pto::DYNAMIC, 1>");
-    EXPECT_CONTAINS(a_code, "scale_aStrideDim5(1, 1, 3 * 3 * 2, 2, 1)");
-    EXPECT_CONTAINS(a_code, "TASSIGN(scale_a, scale_a_ptr + (1 * (64 * 3 * 3 * 2) + 4 * (3 * 3 * 2) + 2 * (3 * 2) "
-                            "+ 1 * (2) + 0));");
-    EXPECT_CONTAINS(a_code, "TLOAD(out_a.tile, scale_a);");
+    EXPECT_CONTAINS(a_code, "pto::Stride<1, 1, -1, -1, 1>");
+    EXPECT_CONTAINS(a_code, ".SetStride<2, 3>(scale_a.GetStride(1), scale_a.GetStride(3))");
+    EXPECT_CONTAINS(a_code,
+                    "TASSIGN(__transfer0, scale_a.data() + (1 * (scale_a.GetStride(0)) + 4 * (scale_a.GetStride(1))");
+    EXPECT_CONTAINS(a_code, "TLOAD(out_a.tile, __transfer0);");
 
     const auto b_code = GenerateMxLoadKernel(MakeTensorVar("scale_b", {2, 64, 3, 3, 2}, ir::DataType::FP8E8M0),
                                              MakeVar("out_b", nn_tile), {1, 4, 2, 1, 0},
                                              {{"tile_dims", std::vector<int>{1, 3}}, {"is_transpose", true}});
+    EXPECT_EQ(b_code, ReadCodegenGolden("mx_high_rank_b.pypto.cce"));
     EXPECT_CONTAINS(b_code, "Layout::MX_B_DN");
-    EXPECT_CONTAINS(b_code, "TLOAD(out_b.tile, scale_b);");
+    EXPECT_CONTAINS(b_code, "TLOAD(out_b.tile, __transfer0);");
 }
 
 TEST(BackendCCEBlockOutOps, InfersAllMxScaleLayouts)
@@ -1917,7 +1900,7 @@ TEST(BackendCCEBlockOutOps, InfersAllMxScaleLayouts)
     AppendCodegenSection(generated, "MX A DN", a_dn);
     AppendCodegenSection(generated, "MX B ND", b_nd);
     AppendCodegenSection(generated, "MX B DN", b_dn);
-    EXPECT_EQ(generated, ReadCodegenGolden("mx_scale_layouts.pypto"));
+    EXPECT_EQ(generated, ReadCodegenGolden("mx_scale_layouts.pypto.cce"));
 }
 
 TEST(BackendCCEBlockOutOps, InfersMxScaleLoadWithMiddleGroupAxis)
@@ -1928,9 +1911,21 @@ TEST(BackendCCEBlockOutOps, InfersMxScaleLoadWithMiddleGroupAxis)
     const auto generated = GenerateMxLoadKernel(MakeTensorVar("scale", {2, 3, 3, 64, 2}, ir::DataType::FP8E8M0),
                                                 MakeVar("out", nn_tile), {1, 1, 1, 4, 0},
                                                 {{"tile_dims", std::vector<int>{1, 3}}});
+    EXPECT_EQ(generated, ReadCodegenGolden("mx_middle_group.pypto.cce"));
     EXPECT_CONTAINS(generated, "Layout::MX_B_ND");
-    EXPECT_CONTAINS(generated, "scaleStrideDim5(1, 1, 3 * 64 * 2, 2, 1)");
-    EXPECT_CONTAINS(generated, "1 * (3 * 3 * 64 * 2) + 1 * (3 * 64 * 2) + 1 * (64 * 2) + 4 * (2) + 0");
+    EXPECT_CONTAINS(generated, ".SetStride<2, 3>(scale.GetStride(1), scale.GetStride(3))");
+    EXPECT_CONTAINS(generated, "1 * (scale.GetStride(2)) + 4 * (scale.GetStride(3))");
+}
+
+TEST(BackendCCEBlockOutOps, Hif4LoadRequiresTwoSourceAxes)
+{
+    auto hw = ir::HardwareInfo(ir::TileLayout::row_major, ir::TileLayout::row_major, 32);
+    auto tile = MakeVar("out", MakeTileType({128, 8}, ir::DataType::UINT8, MakeMemRef(ir::MemorySpace::Mat), hw));
+    for (auto layout :
+         {ir::Layout::HIF4_A_ZZ, ir::Layout::HIF4_B_NN, ir::Layout::HIF4_SCALE_ND, ir::Layout::HIF4_SCALE_DN}) {
+        auto vector = MakeTensorVar("scale", {128}, ir::DataType::UINT8, layout);
+        EXPECT_THROW(GenerateMxLoadKernel(vector, tile, {0}), npu::tile_fwk::Error);
+    }
 }
 
 // An HIF4_A_ZZ / HIF4_B_NN scale sub-block: the GlobalTensor stride must come from the
@@ -1947,18 +1942,20 @@ TEST(BackendCCEBlockOutOps, Hif4FractalScaleSubBlockUsesFullSourceStrideAndPatch
     const auto a_code = GenerateMxLoadKernel(
         MakeTensorVar("scale_a", {128, 16}, ir::DataType::UINT8, ir::Layout::HIF4_A_ZZ), MakeVar("out_a", a_tile),
         {0, 8});
+    EXPECT_EQ(a_code, ReadCodegenGolden("hif4_subblock_a.pypto.cce"));
     EXPECT_CONTAINS(a_code, "Layout::HIF4_A_ZZ");
-    EXPECT_CONTAINS(a_code, "Stride(128, 16)");
-    EXPECT_CONTAINS(a_code, "scale_a_ptr + (0) * (16) + (8) * 16");
+    EXPECT_CONTAINS(a_code, "(scale_a.GetShape(0), scale_a.GetShape(1))");
+    EXPECT_CONTAINS(a_code, "scale_a.data() + (0) * (scale_a.GetShape(1)) + (8) * 16");
 
     // B_NN: declared [skc=16, N=128]; read at K(rows) offset 8 -> batch stride = rows(16).
     auto b_tile = MakeTileType({8, 128}, ir::DataType::UINT8, MakeMemRef(ir::MemorySpace::Mat), nn_hw);
     const auto b_code = GenerateMxLoadKernel(
         MakeTensorVar("scale_b", {16, 128}, ir::DataType::UINT8, ir::Layout::HIF4_B_NN), MakeVar("out_b", b_tile),
         {8, 0});
+    EXPECT_EQ(b_code, ReadCodegenGolden("hif4_subblock_b.pypto.cce"));
     EXPECT_CONTAINS(b_code, "Layout::HIF4_B_NN");
-    EXPECT_CONTAINS(b_code, "Stride(16, 128)");
-    EXPECT_CONTAINS(b_code, "scale_b_ptr + (0) * (16) + (8) * 16");
+    EXPECT_CONTAINS(b_code, "(scale_b.GetShape(0), scale_b.GetShape(1))");
+    EXPECT_CONTAINS(b_code, "scale_b.data() + (0) * (scale_b.GetShape(0)) + (8) * 16");
 }
 
 // One tensor read with two layouts gets one declaration per layout -- the second one named
@@ -1982,12 +1979,11 @@ TEST(BackendCCEBlockOutOps, InfersMxLayoutPerLoadForSameTensor)
          std::make_shared<const ir::AssignStmt>(std::vector<ir::VarPtr>{}, a_load, ir::Span::Unknown()),
          std::make_shared<const ir::AssignStmt>(std::vector<ir::VarPtr>{}, b_load, ir::Span::Unknown())},
         {tensor}, ir::SectionKind::Cube);
-    EXPECT_CONTAINS(generated, "using scaleType = GlobalTensor<float8_e8m0_t, scaleShapeDim5, scaleStrideDim5, "
-                               "Layout::MX_A_ND>;");
-    EXPECT_CONTAINS(generated, "using scale__v1Type = GlobalTensor<float8_e8m0_t, scale__v1ShapeDim5, "
-                               "scale__v1StrideDim5, Layout::MX_B_DN>;");
-    EXPECT_CONTAINS(generated, "TLOAD(out_a.tile, scale);");
-    EXPECT_CONTAINS(generated, "TLOAD(out_b.tile, scale__v1);");
+    EXPECT_EQ(generated, ReadCodegenGolden("mx_per_load.pypto.cce"));
+    EXPECT_CONTAINS(generated, ", Layout::MX_A_ND>;");
+    EXPECT_CONTAINS(generated, ", Layout::MX_B_DN>;");
+    EXPECT_CONTAINS(generated, "TLOAD(out_a.tile, __transfer0);");
+    EXPECT_CONTAINS(generated, "TLOAD(out_b.tile, __transfer1);");
 }
 
 // The inferred MX view is a GlobalTensor declaration hoisted to the prologue; each load resizes
@@ -2000,9 +1996,11 @@ TEST(BackendCCEBlockOutOps, HoistsInferredMxViewToPrologue)
     const auto generated = GenerateMxLoadKernel(MakeTensorVar("scale", {64, 1, 2}, ir::DataType::FP8E8M0),
                                                 MakeVar("tile", tile_type), {0, 0, 0},
                                                 {{"tile_dims", std::vector<int>{0, 1}}});
-    EXPECT_CONTAINS(generated, "using scaleShapeDim5 = pto::TileShape2D<float8_e8m0_t");
-    EXPECT_CONTAINS(generated, "scale.SetShape<pto::GlobalTensorDim::DIM_2, pto::GlobalTensorDim::DIM_3>");
-    EXPECT_CONTAINS(generated, "TLOAD(tile.tile, scale);");
+    EXPECT_EQ(generated, ReadCodegenGolden("mx_prologue.pypto.cce"));
+    EXPECT_CONTAINS(generated,
+                    "using __transfer0Type = pto::GlobalTensor<float8_e8m0_t, pto::TileShape2D<float8_e8m0_t");
+    EXPECT_CONTAINS(generated, "__transfer0.SetShape<2, 3>");
+    EXPECT_CONTAINS(generated, "TLOAD(tile.tile, __transfer0);");
 }
 
 TEST(BackendCCEBlockOutOps, Store)
@@ -2012,14 +2010,14 @@ TEST(BackendCCEBlockOutOps, Store)
     auto tile_type = MakeTileType();
     auto tensor_var = MakeVar("tensor", tensor_type);
     auto tile_var = MakeVar("tile", tile_type);
-    codegen.RegisterPointer("tensor", "raw_ptr");
     auto call = MakeCall("block.store", {tensor_var, tile_var, MakeOffsets(0, 0)});
     auto* info = BackendCCE::Instance().GetOpInfo("block.store");
     ASSERT_NE(info, nullptr);
     info->codegenFunc(call, codegen);
     auto code = codegen.GetEmittedCode();
-    EXPECT_CONTAINS(code, "TASSIGN(tensor, raw_ptr + ");
-    EXPECT_CONTAINS(code, "TSTORE(tensor, tile.tile);");
+    EXPECT_EQ(code, ReadCodegenGolden("store.pypto.cce"));
+    EXPECT_CONTAINS(code, "TASSIGN(__transfer0, tensor.data() + ");
+    EXPECT_CONTAINS(code, "TSTORE(__transfer0, tile.tile);");
 }
 
 TEST(BackendCCEBlockOutOps, GeneratesLoadAndStoreThroughFullCodegen)
@@ -2044,10 +2042,11 @@ TEST(BackendCCEBlockOutOps, GeneratesLoadAndStoreThroughFullCodegen)
 
     codegen::CCECodegen codegen(ir::SectionKind::Vector);
     auto generated = codegen.GenerateSingle(MakeProgram(body, {tensor}), npu::tile_fwk::NPUArch::DAV_3510);
+    EXPECT_EQ(generated, ReadCodegenGolden("load_store.pypto.cce"));
 
-    EXPECT_CONTAINS(generated, "TASSIGN(tensor, tensor_ptr + ");
+    EXPECT_CONTAINS(generated, "TASSIGN(__transfer0, tensor.data() + ");
     EXPECT_CONTAINS(generated, "TLOAD(tile");
-    EXPECT_CONTAINS(generated, "TSTORE(tensor, tile");
+    EXPECT_CONTAINS(generated, "TSTORE(__transfer0, tile");
 }
 
 TEST(BackendCCEBlockOutOps, StoreWithPhase)
@@ -2055,7 +2054,6 @@ TEST(BackendCCEBlockOutOps, StoreWithPhase)
     TestableCCECodegen codegen(ir::SectionKind::Vector);
     auto tensor_type = MakeTensorType();
     auto tile_type = MakeTileType();
-    codegen.RegisterPointer("tensor", "raw_ptr");
     auto call = MakeCallWithKwargs(
         "block.store", {MakeVar("tensor", tensor_type), MakeVar("tile", tile_type), MakeOffsets(0, 0)}, {{"phase", 1}});
     auto* info = BackendCCE::Instance().GetOpInfo("block.store");
@@ -2071,7 +2069,6 @@ TEST(BackendCCEBlockOutOps, StoreWithPreQuant)
     TestableCCECodegen codegen(ir::SectionKind::Vector);
     auto tensor_type = MakeTensorType({32, 32}, ir::DataType::FP16);
     auto tile_type = MakeTileType();
-    codegen.RegisterPointer("tensor", "raw_ptr");
     auto call = MakeCall("block.store", {MakeVar("tensor", tensor_type), MakeVar("tile", tile_type), MakeOffsets(0, 0),
                                          MakeConstInt(42)});
     auto* info = BackendCCE::Instance().GetOpInfo("block.store");
@@ -2087,7 +2084,6 @@ TEST(BackendCCEBlockOutOps, StoreWithPreQuantInt8)
     TestableCCECodegen codegen(ir::SectionKind::Vector);
     auto tensor_type = MakeTensorType({32, 32}, ir::DataType::INT8);
     auto tile_type = MakeTileType();
-    codegen.RegisterPointer("tensor", "raw_ptr");
     auto call = MakeCall("block.store", {MakeVar("tensor", tensor_type), MakeVar("tile", tile_type), MakeOffsets(0, 0),
                                          MakeConstInt(42)});
     auto* info = BackendCCE::Instance().GetOpInfo("block.store");
@@ -2103,7 +2099,6 @@ TEST(BackendCCEBlockOutOps, StoreWithReluPreMode)
     TestableCCECodegen codegen(ir::SectionKind::Vector);
     auto tensor_type = MakeTensorType();
     auto tile_type = MakeTileType();
-    codegen.RegisterPointer("tensor", "raw_ptr");
     auto call = MakeCallWithKwargs("block.store",
                                    {MakeVar("tensor", tensor_type), MakeVar("tile", tile_type), MakeOffsets(0, 0)},
                                    {{"relu_pre_mode", 0}});
@@ -2122,7 +2117,6 @@ TEST(BackendCCEBlockOutOps, StoreWithAtomic)
         TestableCCECodegen codegen(ir::SectionKind::Vector);
         auto tensor_type = MakeTensorType({32, 32}, dtype);
         auto tile_type = MakeTileType({16, 16}, dtype);
-        codegen.RegisterPointer("tensor", "raw_ptr");
         auto call = MakeCallWithKwargs("block.store",
                                        {MakeVar("tensor", tensor_type), MakeVar("tile", tile_type), MakeOffsets(0, 0)},
                                        {{"atomic", 1}});
@@ -2143,16 +2137,16 @@ TEST(BackendCCEBlockOutOps, StoreWithScalingTile)
     auto tensor_type = MakeTensorType();
     auto acc_tile = MakeTileType({16, 16}, ir::DataType::FP16, acc_memref);
     auto scaling_tile = MakeTileType({16, 16}, ir::DataType::FP16, scaling_memref);
-    codegen.RegisterPointer("tensor", "raw_ptr");
     auto call = MakeCall("block.store", {MakeVar("tensor", tensor_type), MakeVar("tile", acc_tile), MakeOffsets(0, 0),
                                          MakeVar("fp", scaling_tile)});
     auto* info = BackendCCE::Instance().GetOpInfo("block.store");
     ASSERT_NE(info, nullptr);
     info->codegenFunc(call, codegen);
     auto code = codegen.GetEmittedCode();
-    EXPECT_CONTAINS(code, "TASSIGN(tensor, raw_ptr + ");
+    EXPECT_EQ(code, ReadCodegenGolden("store_scale.pypto.cce"));
+    EXPECT_CONTAINS(code, "TASSIGN(__transfer0, tensor.data() + ");
     EXPECT_CONTAINS(code, "TSTORE<");
-    EXPECT_CONTAINS(code, ">(tensor, tile.tile, fp.tile);");
+    EXPECT_CONTAINS(code, ">(__transfer0, tile.tile, fp.tile);");
 }
 
 TEST(BackendCCEBlockOutOps, StoreWithScalingTileAndAtomicAdd)
@@ -2164,7 +2158,6 @@ TEST(BackendCCEBlockOutOps, StoreWithScalingTileAndAtomicAdd)
     ASSERT_NE(info, nullptr);
     for (bool withRelu : {false, true}) {
         TestableCCECodegen codegen(ir::SectionKind::Cube);
-        codegen.RegisterPointer("tensor", "raw_ptr");
         std::vector<std::pair<std::string, std::any>> kwargs{{"atomic", static_cast<int>(ir::AtomicType::AtomicAdd)}};
         if (withRelu) {
             kwargs.emplace_back("relu_pre_mode", 0);
@@ -2172,10 +2165,12 @@ TEST(BackendCCEBlockOutOps, StoreWithScalingTileAndAtomicAdd)
         auto call = MakeCallWithKwargs("block.store", {dst, src, MakeOffsets(0, 0), fp}, kwargs);
         info->codegenFunc(call, codegen);
         auto code = codegen.GetEmittedCode();
+        const auto golden = withRelu ? "store_atomic_relu.pypto.cce" : "store_atomic.pypto.cce";
+        EXPECT_EQ(code, ReadCodegenGolden(golden));
         if (withRelu) {
-            EXPECT_CONTAINS(code, "AtomicType::AtomicAdd, ReluPreMode::NormalRelu>(tensor, tile.tile, fp.tile)");
+            EXPECT_CONTAINS(code, "AtomicType::AtomicAdd, ReluPreMode::NormalRelu>(__transfer0, tile.tile, fp.tile)");
         } else {
-            EXPECT_CONTAINS(code, "AtomicType::AtomicAdd>(tensor, tile.tile, fp.tile)");
+            EXPECT_CONTAINS(code, "AtomicType::AtomicAdd>(__transfer0, tile.tile, fp.tile)");
         }
     }
 }
@@ -2188,7 +2183,6 @@ TEST(BackendCCEBlockOutOps, StoreWithScalingTileAndPhase)
     auto tensor_type = MakeTensorType();
     auto acc_tile = MakeTileType({16, 16}, ir::DataType::FP16, acc_memref);
     auto scaling_tile = MakeTileType({16, 16}, ir::DataType::FP16, scaling_memref);
-    codegen.RegisterPointer("tensor", "raw_ptr");
     auto call = MakeCallWithKwargs(
         "block.store",
         {MakeVar("tensor", tensor_type), MakeVar("tile", acc_tile), MakeOffsets(0, 0), MakeVar("fp", scaling_tile)},
@@ -2197,8 +2191,9 @@ TEST(BackendCCEBlockOutOps, StoreWithScalingTileAndPhase)
     ASSERT_NE(info, nullptr);
     info->codegenFunc(call, codegen);
     auto code = codegen.GetEmittedCode();
+    EXPECT_EQ(code, ReadCodegenGolden("store_phase.pypto.cce"));
     EXPECT_CONTAINS(code, "TSTORE<STPhase::Final,");
-    EXPECT_CONTAINS(code, ">(tensor, tile.tile, fp.tile);");
+    EXPECT_CONTAINS(code, ">(__transfer0, tile.tile, fp.tile);");
 }
 
 TEST(BackendCCEBlockOutOps, StoreWithScalingTileAndReluPhase)
@@ -2209,7 +2204,6 @@ TEST(BackendCCEBlockOutOps, StoreWithScalingTileAndReluPhase)
     auto tensor_type = MakeTensorType();
     auto acc_tile = MakeTileType({16, 16}, ir::DataType::FP16, acc_memref);
     auto scaling_tile = MakeTileType({16, 16}, ir::DataType::FP16, scaling_memref);
-    codegen.RegisterPointer("tensor", "raw_ptr");
     auto call = MakeCallWithKwargs(
         "block.store",
         {MakeVar("tensor", tensor_type), MakeVar("tile", acc_tile), MakeOffsets(0, 0), MakeVar("fp", scaling_tile)},
@@ -2218,10 +2212,11 @@ TEST(BackendCCEBlockOutOps, StoreWithScalingTileAndReluPhase)
     ASSERT_NE(info, nullptr);
     info->codegenFunc(call, codegen);
     auto code = codegen.GetEmittedCode();
+    EXPECT_EQ(code, ReadCodegenGolden("store_relu_phase.pypto.cce"));
     EXPECT_CONTAINS(code, "TSTORE<STPhase::Final,");
     EXPECT_CONTAINS(code, "AtomicType::AtomicNone");
     EXPECT_CONTAINS(code, "ReluPreMode::NormalRelu");
-    EXPECT_CONTAINS(code, ">(tensor, tile.tile, fp.tile);");
+    EXPECT_CONTAINS(code, ">(__transfer0, tile.tile, fp.tile);");
 }
 
 TEST(BackendCCEBlockOutOps, Move)

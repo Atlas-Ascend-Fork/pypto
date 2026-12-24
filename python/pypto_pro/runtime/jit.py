@@ -33,7 +33,7 @@ import torch
 from pypto.pypto_impl import KernelParamKind as ParamKind
 from pypto.pypto_impl import ir
 from pypto.pypto_impl.codegen import CCECodegen, get_struct_cpp_type
-from pypto.pypto_impl.ir import ConstInt, PtrType, ScalarType, TensorType, TupleType, Var
+from pypto.pypto_impl.ir import PtrType, ScalarType, TensorType, TupleType
 from pypto_pro import DataType
 from pypto_pro.ir._utils import _is_int, _is_struct_type
 from pypto_pro.language.typing.direction import TensorDirection
@@ -46,14 +46,12 @@ from pypto_pro.runtime.entry_params import (
     _pack_tiling_arg as _tiling_pack_args,
 )
 from pypto_pro.runtime.entry_params import (
-    collect_dyn_vars as _collect_dyn_vars,
-)
-from pypto_pro.runtime.entry_params import (
     entry_params_from_param_specs as _entry_params_from_param_specs,
 )
 from pypto_pro.runtime.entry_params import (
     pack_launch_args as _pack_launch_args,
 )
+from pypto_pro.runtime.entry_params import tensor_dynamic_axes
 from pypto_pro.runtime.kernel import (
     KernelSourceInfo,
     extract_func_source_info,
@@ -210,7 +208,7 @@ class ParamSpec:
     name: str
     kind: ParamKind
     dtype: DataType | None  # element dtype; None for tiling struct params
-    # Tensor dims: positive int = static, str = named dynamic var, -1 = unnamed dynamic; None for ptr/scalar.
+    # Static extents stay integers. Each dynamic axis carries its generated ABI parameter name.
     shape: list[int | str] | None
     # Data direction of tensor params; non-tensor params leave it unset.
     direction: TensorDirection | None = None
@@ -625,7 +623,10 @@ def _extract_param_specs(
     for parameter_index, var in enumerate(func.params):
         t = var.type
         if isinstance(t, TensorType):
-            shape = [s.value if isinstance(s, ConstInt) else (s.name if isinstance(s, Var) else -1) for s in t.shape]
+            shape = [
+                f"__pypto_dyn_{var.name}_d{axis}" if dim.value == -1 else dim.value
+                for axis, dim in enumerate(t.shape)
+            ]
             direction = declared_directions.get(parameter_index, TensorDirection.INPUT)
             specs.append(ParamSpec(var.name, ParamKind.TENSOR, t.dtype, shape, direction))
         elif isinstance(t, PtrType):
@@ -681,18 +682,10 @@ class _LaunchPlan:
             host Window object and the ABI value is ``win.data_ptr()`` (the device
             descriptor address) — resolved per launch, no packing.
         slots: Per-parameter descriptors in ABI order (``_ParamSlot``).
-        dyn_checks: ``(name, ((param_index, dim_index, pack_mult), ...))`` for dynamic
-            variables that appear more than once and therefore must agree across
-            arguments. ``pack_mult`` is the slot's ``pack`` on the packed axis and 1
-            everywhere else, so the comparison is made in elements.
         dyn_count: Total length of the dynamic ABI tail.
-
-    Walking the slots in order and emitting each slot's ``dyn_dims`` reproduces the
-    first-occurrence ordering the ABI expects, which lets the launch path read each
-    tensor's ``.shape`` once instead of rebuilding the torch.Size per dynamic dimension.
     """
 
-    __slots__ = ("n_params", "has_tiling", "tiling_index", "window_indices", "slots", "dyn_checks", "dyn_count")
+    __slots__ = ("n_params", "has_tiling", "tiling_index", "window_indices", "slots", "dyn_count")
 
     def __init__(self, param_specs: list[ParamSpec]) -> None:
         self.n_params = len(param_specs)
@@ -701,8 +694,6 @@ class _LaunchPlan:
             index for index, spec in enumerate(param_specs) if spec.kind == ParamKind.WINDOW
         )
         slots: list[_ParamSlot] = []
-        occurrences: dict[str, list[tuple[int, int, int]]] = {}
-        sources: dict[str, tuple[int, int]] = {}
         for index, spec in enumerate(param_specs):
             if spec.kind == ParamKind.TILING:
                 self.tiling_index = index
@@ -726,17 +717,7 @@ class _LaunchPlan:
             pack = _pack_factor(spec.dtype) if checked else 1
             if checked:
                 rank = len(spec.shape)
-                consts = tuple((d, v) for d, v in enumerate(spec.shape) if isinstance(v, int) and v != -1)
-                for dim, value in enumerate(spec.shape):
-                    if isinstance(value, str):
-                        occurrences.setdefault(value, []).append((index, dim, pack if dim == rank - 1 else 1))
-            # Only TENSOR params feed the dynamic ABI tail.
-            own_dyn: list[int] = []
-            if spec.kind == ParamKind.TENSOR and spec.shape is not None:
-                for dim, value in enumerate(spec.shape):
-                    if isinstance(value, str) and value not in sources:
-                        sources[value] = (index, dim)
-                        own_dyn.append(dim)
+                consts = tuple((d, v) for d, v in enumerate(spec.shape) if isinstance(v, int))
             ty = spec.struct_type
             struct_layout = None
             if ty is not None and not ty.is_external:
@@ -749,29 +730,14 @@ class _LaunchPlan:
                     expected_dtypes=_pl_dtype_to_torch(spec.dtype) if checked else None,
                     rank=rank,
                     const_dims=consts,
-                    dyn_dims=tuple(own_dyn),
+                    dyn_dims=tensor_dynamic_axes(spec),
                     pack=pack,
                     struct_layout=struct_layout,
                 )
             )
         self.has_tiling = self.tiling_index is not None
         self.slots = tuple(slots)
-        # A name seen once can never disagree with itself; only repeats need checking.
-        self.dyn_checks = tuple((name, tuple(where)) for name, where in occurrences.items() if len(where) > 1)
-        self.dyn_count = len(sources)
-        # The generated call_kernel signature declares its dynamic dimensions in the order
-        # _collect_dyn_vars produces (via _entry_params_from_param_specs); `sources` above
-        # rederives that order to build the matching argument tail. Two independent
-        # derivations of one ABI ordering do not fail loudly when they drift -- the
-        # arguments simply land in the wrong slots and the kernel reads the wrong extents
-        # off device memory. Tie them together here: once per compiled kernel, never on the
-        # launch path.
-        codegen_order = tuple(_collect_dyn_vars(param_specs))
-        if tuple(sources) != codegen_order:
-            raise CommonInner(
-                "dynamic ABI tail disagrees with the generated kernel signature: "
-                f"launch order {tuple(sources)}, codegen order {codegen_order}"
-            )
+        self.dyn_count = sum(len(slot.dyn_dims) for slot in slots)
 
 
 def _build_launch_entry(compiled: "CompiledKernel"):

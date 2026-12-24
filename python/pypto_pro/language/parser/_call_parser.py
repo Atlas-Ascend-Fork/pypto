@@ -27,6 +27,7 @@ from pypto_pro.ir.op._op_registry import _AST_OP_REGISTRY, _OP_REGISTRY
 
 from ..._errors import (
     BadFd,
+    DynamicShapeUnsupported,
     InvalidArgument,
     InvalidOperation,
     InvalidShape,
@@ -406,12 +407,7 @@ def _validate_simt_tensor_type(tensor_type: ir.TensorType, subject: str) -> None
             hint="Use a byte-addressable Tensor element type such as pl.DT_UINT8 or wider.",
             parser_retry=True,
         )
-    tensor_view = tensor_type.tensor_view
-    if tensor_view is None or tensor_view.layout not in (
-        ir.Layout.ND,
-        ir.Layout.NCHW,
-        ir.Layout.NCDHW,
-    ):
+    if tensor_type.tensor_view.layout not in (ir.Layout.ND, ir.Layout.NCHW, ir.Layout.NCDHW):
         raise InvalidVal(
             f"{subject} requires a contiguous layout (ND/NCHW/NCDHW)",
             hint="Use pl.Tensor[[shape], dtype] or specify pl.ND explicitly.",
@@ -1101,6 +1097,18 @@ class CallParserMixin:
                 what=f"{kind} parameter",
                 name=param.name,
             )
+            if not _is_simt_func_type(callee.func_type) or not isinstance(actual.type, ir.TensorType):
+                continue
+
+            # SIMT receives a bare pointer and computes offsets from the static shape.
+            shape = actual.type.shape
+            if any(dim.value == -1 for dim in shape):
+                raise DynamicShapeUnsupported(f"SIMT Tensor parameter '{param.name}' must have a static shape")
+            expected = 1
+            for dim, stride in zip(reversed(shape), reversed(actual.type.tensor_view.stride)):
+                if stride.value != expected:
+                    raise NotSupported(f"SIMT Tensor parameter '{param.name}' requires contiguous static strides")
+                expected *= dim.value
 
     def _instantiate_vf_call(
         self,

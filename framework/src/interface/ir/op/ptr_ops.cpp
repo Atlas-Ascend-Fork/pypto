@@ -75,32 +75,15 @@ REGISTER_OP("ptr.addptr")
         return DeduceAddPtrType(args, kwargs);
     });
 
-TypePtr DeduceMakePtrType([[maybe_unused]] const std::vector<ExprPtr>& args,
-                          [[maybe_unused]] const std::vector<std::pair<std::string, std::any>>& kwargs)
+TypePtr DeduceMakePtrType(const std::vector<ExprPtr>& args, const std::vector<std::pair<std::string, std::any>>& kwargs)
 {
-    // ptr.make_ptr: Reinterpret a pointer as a (usually different) element dtype, or extract
-    // a raw pointer from a tensor. Args: (ptr_or_tensor); kwarg: dtype.
-    // Returns: a PtrType with the new element dtype, reusing the same underlying address.
     PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, args.size() == 1)
         << "ptr.make_ptr requires exactly 1 argument (ptr), but got " << args.size();
-
-    auto ptrType = As<PtrType>(args[0]->GetType());
-    auto tensorType = As<TensorType>(args[0]->GetType());
-    PRO_IR_CHECK(ExternalError::INVALID_TYPE, ptrType || tensorType)
-        << "ptr.make_ptr requires first argument to be a PtrType or TensorType, but got "
-        << args[0]->GetType()->TypeName()
-        << ". Use pl.Ptr[dtype] for pointer params or pl.Tensor[[shape], dtype] for tensor params.";
-
-    // The new element dtype: explicit 'dtype' kwarg if given, otherwise keep the source dtype
-    // (an identity reinterpret / address extraction). The source's memory space is preserved.
-    DataType sourceDtype = ptrType ? ExtractPtrElemDataType(ptrType) : tensorType->dtype_;
-    DataType resultDtype = GetOpKwarg<DataType>(kwargs, "dtype", std::optional<DataType>(sourceDtype));
-    MemorySpace sourceSpace = ptrType ? ptrType->memorySpace_ : MemorySpace::DDR;
-    if (!ptrType && tensorType->memref_.has_value() && *tensorType->memref_ != nullptr) {
-        sourceSpace = (*tensorType->memref_)->GetMemorySpace();
-    }
-
-    return std::make_shared<PtrType>(resultDtype, sourceSpace);
+    auto ptr = As<PtrType>(args[0]->GetType());
+    PRO_IR_CHECK(ExternalError::INVALID_TYPE, ptr)
+        << "ptr.make_ptr requires a PtrType, but got " << args[0]->GetType()->TypeName();
+    const auto dtype = GetOpKwarg<DataType>(kwargs, "dtype", ExtractPtrElemDataType(ptr));
+    return std::make_shared<PtrType>(dtype, ptr->memorySpace_);
 }
 
 REGISTER_OP("ptr.make_ptr")
@@ -108,10 +91,18 @@ REGISTER_OP("ptr.make_ptr")
     .set_description("Reinterpret a pointer as a different element dtype (emits a pointer cast)")
     .add_argument("ptr", "Input raw pointer (PtrType)")
     .set_attr<DataType>("dtype")
-    .f_deduce_type([]([[maybe_unused]] const std::vector<ExprPtr>& args,
-                      [[maybe_unused]] const std::vector<std::pair<std::string, std::any>>& kwargs) {
-        return DeduceMakePtrType(args, kwargs);
-    });
+    .f_deduce_type(DeduceMakePtrType);
+
+static std::vector<ExprPtr> TensorTypeAxes(const std::vector<ExprPtr>& operands)
+{
+    std::vector<ExprPtr> axes;
+    axes.reserve(operands.size());
+    for (const auto& operand : operands) {
+        auto value = GetConstantDimension(operand).value_or(-1);
+        axes.push_back(std::make_shared<ConstInt>(value, DataType::INT64, operand->span_));
+    }
+    return axes;
+}
 
 TypePtr DeduceMakeTensorType([[maybe_unused]] const std::vector<ExprPtr>& args,
                              [[maybe_unused]] const std::vector<std::pair<std::string, std::any>>& kwargs)
@@ -122,11 +113,7 @@ TypePtr DeduceMakeTensorType([[maybe_unused]] const std::vector<ExprPtr>& args,
     PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, args.size() == 0x3)
         << "ptr.make_tensor requires exactly 3 arguments (ptr, shape, stride), but got " << args.size();
 
-    // First argument is either:
-    //   - a PtrType: a raw pointer to typed global memory, or
-    //   - a TensorType: re-view an existing tensor, reusing its underlying data pointer with a
-    //     new shape/stride (and optionally a new dtype). args[0] itself is stored as the view's
-    //     source expr; the CCE codegen resolves the tensor's base pointer from it.
+    // Both a raw pointer and a tensor supply the underlying data address.
     DataType sourceDtype;
     if (auto ptrType = As<PtrType>(args[0]->GetType())) {
         sourceDtype = ExtractPtrElemDataType(ptrType);
@@ -174,8 +161,9 @@ TypePtr DeduceMakeTensorType([[maybe_unused]] const std::vector<ExprPtr>& args,
             << (innermost != nullptr ? std::to_string(innermost->value_) : std::string("a runtime stride"));
     }
 
-    TensorView tv(stride, Layout::ND, args[0]);
-    return std::make_shared<TensorType>(shapeTuple->elements_, resultDtype, std::nullopt, tv);
+    auto shape = TensorTypeAxes(shapeTuple->elements_);
+    TensorView view(TensorTypeAxes(stride), Layout::ND);
+    return std::make_shared<TensorType>(std::move(shape), resultDtype, std::nullopt, std::move(view));
 }
 
 REGISTER_OP("ptr.make_tensor")
@@ -190,6 +178,44 @@ REGISTER_OP("ptr.make_tensor")
                       [[maybe_unused]] const std::vector<std::pair<std::string, std::any>>& kwargs) {
         return DeduceMakeTensorType(args, kwargs);
     });
+
+REGISTER_OP("tensor.data_ptr")
+    .set_op_category("PtrOp")
+    .set_description("Read the data pointer of a tensor")
+    .add_argument("tensor", "Source tensor")
+    .f_deduce_type([](const std::vector<ExprPtr>& args, const std::vector<std::pair<std::string, std::any>>&) {
+        PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, args.size() == 1) << "tensor.data_ptr requires one operand";
+        auto tensor = As<TensorType>(args[0]->GetType());
+        PRO_IR_CHECK(ExternalError::INVALID_TYPE, tensor) << "tensor.data_ptr requires a Tensor";
+        const auto memref = tensor->memref_.value_or(nullptr);
+        return std::make_shared<PtrType>(tensor->dtype_, memref ? memref->GetMemorySpace() : MemorySpace::DDR);
+    });
+
+static TypePtr DeduceTensorAxisType(const std::vector<ExprPtr>& args,
+                                    const std::vector<std::pair<std::string, std::any>>& kwargs)
+{
+    PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, args.size() == 1) << "Tensor metadata requires one operand";
+    auto tensor = As<TensorType>(args[0]->GetType());
+    PRO_IR_CHECK(ExternalError::INVALID_TYPE, tensor) << "Tensor metadata requires a Tensor";
+    int axis = GetOpKwarg<int>(kwargs, "axis");
+    PRO_IR_CHECK(ExternalError::INVALID_SHAPE, axis >= 0 && static_cast<size_t>(axis) < tensor->shape_.size())
+        << "Tensor axis " << axis << " out of range for rank " << tensor->shape_.size();
+    return std::make_shared<ScalarType>(DataType::INT64);
+}
+
+REGISTER_OP("tensor.shape")
+    .set_op_category("PtrOp")
+    .set_description("Read a logical tensor dimension")
+    .add_argument("tensor", "Source tensor")
+    .set_attr<int>("axis")
+    .f_deduce_type(DeduceTensorAxisType);
+
+REGISTER_OP("tensor.stride")
+    .set_op_category("PtrOp")
+    .set_description("Read a tensor element stride")
+    .add_argument("tensor", "Source tensor")
+    .set_attr<int>("axis")
+    .f_deduce_type(DeduceTensorAxisType);
 
 // Pointer to the i-th tensor inside a runtime-variadic (DYNAMIC) input descriptor. Returns a
 // PtrType; build a typed view with pl.make_tensor(ptr, shape, stride, dtype=...).

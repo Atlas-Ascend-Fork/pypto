@@ -36,8 +36,8 @@ void SemaChecker::VisitFunction(const FunctionPtr& func)
             for (const auto& dim : tensor->shape_) {
                 AddVarName(dim, defs_);
             }
-            if (tensor->tensor_view_.has_value() && tensor->tensor_view_->ptr.has_value()) {
-                AddVarName(tensor->tensor_view_->ptr.value(), defs_);
+            if (tensor->tensor_view_.ptr.has_value()) {
+                AddVarName(tensor->tensor_view_.ptr.value(), defs_);
             }
         }
     }

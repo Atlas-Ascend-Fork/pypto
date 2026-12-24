@@ -1,5 +1,5 @@
 program #entry() {
-    function _hif4_scale_kernel incast(tensor<2 x 64, hif4_scale, tensor_view<-2, HIF4_SCALE_DN, %scale_b_ptr>> %scale_b_0) outcast() #entry(false) #type(pro) {
+    function _hif4_scale_kernel incast(tensor<2 x 64, hif4_scale, tensor_view<-2, HIF4_SCALE_DN>> %scale_b_0) outcast() #entry(false) #type(pro) {
         tuple<int64_t, int64_t> %_tuple_anchor_0_0 = tuple(8, 64);
         tuple<int64_t> %_tuple_anchor_1_0 = tuple(0);
         mutex_tile<tile<8 x 64, uint8_t, tile_view<-1 x -1>, hw_info<col_major, col_major, 32, null, normal>>, 1> %_tg_scale_l1_tiles_0_0 = block.make_mutex_tile(tuple(8, 64), tuple(), tuple(0), dtype=uint8_t, target_memory=Mat, blayout=2, slayout=2, fractal=32, compact=1, memref_addr=0, memref_size=512, memref_id=<id>);

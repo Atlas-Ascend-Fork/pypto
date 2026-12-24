@@ -16,7 +16,7 @@ __all__ = ["Tensor"]
 
 from collections.abc import Sequence
 
-from pypto.pypto_impl.ir import DataType, Expr, Layout, MemRef
+from pypto.pypto_impl.ir import DataType, Expr, Layout
 from pypto_pro.language.typing.direction import Local, TensorDirection
 from pypto_pro.language.typing.shape import _ShapePolicy
 
@@ -58,7 +58,6 @@ class Tensor:
         dtype: DataType | None = None,
         expr: Expr | TensorDirection | None = None,
         layout: Layout | None = None,
-        memref: MemRef | None = None,
         _annotation_only: bool = False,
     ):
         """Initialize Tensor.
@@ -70,7 +69,6 @@ class Tensor:
             layout: Optional tensor layout (ND, NZ, NCHW or NCDHW). ``pl.DN`` cannot be
             declared explicitly; DN access is
                 inferred from a descending ``load``/``load_tile`` order or a single-column Tile transfer.
-            memref: Optional memory reference
             _annotation_only: Whether this is annotation-only mode
         """
         if isinstance(expr, TensorDirection):
@@ -88,12 +86,10 @@ class Tensor:
             self.shape = None
             self.dtype = None
             self.layout = None
-            self.memref = None
         elif shape is not None and dtype is not None:
             self.shape = shape
             self.dtype = dtype
             self.layout = layout
-            self.memref = memref
             self.expr = None
         else:
             raise InvalidType(
@@ -103,28 +99,17 @@ class Tensor:
     @classmethod
     def __class_getitem__(cls, item: tuple) -> "Tensor":
         """Enable Tensor[[shape], dtype] and extended subscript syntax."""
-        if not isinstance(item, tuple) or len(item) not in (2, 3, 4, 5):
-            raise InvalidType(
-                "Tensor requires [shape, dtype], [shape, dtype, layout_or_memref_or_view], "
-                "[shape, dtype, layout, memref], or those forms with pl.Input/pl.Output"
-            )
+        if not isinstance(item, tuple) or len(item) not in (2, 3, 4):
+            raise InvalidType("Tensor requires shape, dtype, optional layout and pl.Input/pl.Output")
 
-        # Direction is parser metadata. Ignore its enum value during eager Python
-        # annotation evaluation; TypeResolver reads and validates it from the AST.
-        if any(value is Local for value in item[2:]):
+        # TypeResolver validates the layout and records direction from the annotation AST.
+        shape, dtype, *options = item
+        if any(option is Local for option in options):
             raise InvalidType("Local can only annotate simd_tile Tile parameters, not Tensor annotations")
-        item = item[:2] + tuple(value for value in item[2:] if not isinstance(value, TensorDirection))
-
-        if len(item) == 4:
-            shape, dtype, layout, memref = item
-            return cls(shape, dtype, layout=layout, memref=memref, _annotation_only=True)
-        if len(item) == 3:
-            shape, dtype, third = item
-            if isinstance(third, MemRef):
-                return cls(shape, dtype, memref=third, _annotation_only=True)
-            return cls(shape, dtype, layout=third, _annotation_only=True)
-        shape, dtype = item
-        return cls(shape, dtype, _annotation_only=True)
+        layouts = [option for option in options if not isinstance(option, TensorDirection)]
+        if len(layouts) > 1:
+            raise InvalidType("Tensor layout can be specified only once")
+        return cls(shape, dtype, layout=layouts[0] if layouts else None, _annotation_only=True)
 
     def __repr__(self) -> str:
         """String representation."""

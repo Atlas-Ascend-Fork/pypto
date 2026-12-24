@@ -1,4 +1,4 @@
-function kernel incast(tensor<1 x 128, float, tensor_view<-2, ND, %x_ptr>> %x_0) outcast() #entry(false) #type(pro) {
+function kernel incast(tensor<1 x 128, float, tensor_view<128 x 1, ND>> %x_0) outcast() #entry(false) #type(pro) {
     tuple<int64_t, int64_t> %_tuple_anchor_0_0 = tuple(1, 128);
     tuple<int64_t, int64_t> %_tuple_anchor_1_0 = tuple(0, 512);
     tuple<int64_t, int64_t> %_tuple_anchor_2_0 = tuple(0, 1);

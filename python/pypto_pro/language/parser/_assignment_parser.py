@@ -57,9 +57,7 @@ class AssignmentParserMixin:
             )
         value_expr = self.parse_expression(stmt.value, nested=False)
 
-        # Use annotation type as override when it carries memref info
-        annotation_type = self.type_resolver.resolve_type_if_memref(stmt.annotation)
-        var = self._bind_value(var_name, value_expr, span, annotation_type)
+        var = self._bind_value(var_name, value_expr, span)
         self._mark_make_tuple_anchor(value_expr)
         self._transfer_group_metadata(var, value_expr)
 

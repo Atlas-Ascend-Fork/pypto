@@ -710,6 +710,19 @@ bool StructuralEqualImpl<AssertMode>::EqualType(const TypePtr& lhs, const TypePt
             if (!Equal(lhsTensor->shape_[i], rhsTensor->shape_[i]))
                 return false;
         }
+        const auto& left = lhsTensor->tensor_view_;
+        const auto& right = rhsTensor->tensor_view_;
+        if (left.layout != right.layout) {
+            return IRAssert({}, "TensorType layout mismatch");
+        }
+        if (left.stride.size() != right.stride.size()) {
+            return IRAssert({}, "TensorType stride rank mismatch");
+        }
+        for (size_t i = 0; i < left.stride.size(); ++i) {
+            if (!Equal(left.stride[i], right.stride[i])) {
+                return false;
+            }
+        }
         return true;
     } else if (auto lhsTile = As<TileType>(lhs)) {
         if (auto lhsMutexTile = As<MutexTileType>(lhs)) {

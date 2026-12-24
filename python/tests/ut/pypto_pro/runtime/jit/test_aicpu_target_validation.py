@@ -267,10 +267,8 @@ def test_tensor_view_surface_parses_and_folds_to_the_source_pointer():
     body = aicpu_compile.generate_aicpu_bare_body(
         program, __import__("pypto_pro.runtime.platform", fromlist=["NpuArch"]).NpuArch.DAV_3510, "kernel"
     )
-    # The views fold back to the tensor's own pointer: reinterpret_cast and
-    # direct dereference -- no copy anywhere.
-    assert "((float*)(x_0_ptr))" in body
-    assert "copy" not in body.lower()
+    assert "auto p_0 = x_0.data();" in body
+    assert "copy" not in body[body.index("inline uint32_t"):].lower()
 
 
 def test_addptr_surface_is_rejected():

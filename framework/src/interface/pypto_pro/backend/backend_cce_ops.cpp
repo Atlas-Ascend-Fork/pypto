@@ -165,8 +165,9 @@ static std::string BuildPtoPrintfCall(const std::string& format, const std::vect
     return call + ");";
 }
 
-static std::vector<std::string> BuildTensorDumpStride(codegen::CCECodegen& codegen, const ir::TensorTypePtr& tensorType)
+static std::vector<std::string> BuildTensorDumpStride(codegen::CCECodegen& codegen, const ir::ExprPtr& tensor)
 {
+    const auto tensorType = ir::As<ir::TensorType>(tensor->GetType());
     const size_t rank = tensorType->shape_.size();
     std::vector<std::string> stride(rank, "1");
     if (cce::IsNZTensorType(tensorType)) {
@@ -174,12 +175,12 @@ static std::vector<std::string> BuildTensorDumpStride(codegen::CCECodegen& codeg
             << "debug.dump_tensor NZ lowering requires a tensor rank of at least 2";
         const size_t rowAxis = rank - 2;
         const int64_t c0 = cce::GetNZInnerCols(tensorType->dtype_);
-        const std::string paddedRows = codegen.ComputeAlignedShapeDimension(tensorType->shape_[rowAxis], 16);
-        const std::string paddedCols = codegen.ComputeAlignedShapeDimension(tensorType->shape_[rank - 1], c0);
+        const std::string paddedRows = codegen.ComputeAlignedShapeDimension(codegen.TensorExtent(tensor, rowAxis), 16);
+        const std::string paddedCols = codegen.ComputeAlignedShapeDimension(codegen.TensorExtent(tensor, rank - 1), c0);
         for (size_t axis = 0; axis < rowAxis; ++axis) {
             std::vector<std::string> factors;
             for (size_t inner = axis + 1; inner < rowAxis; ++inner) {
-                factors.push_back(codegen.GetExprAsCode(tensorType->shape_[inner]));
+                factors.push_back(codegen.TensorExtent(tensor, inner));
             }
             factors.push_back(paddedRows);
             factors.push_back(paddedCols);
@@ -190,7 +191,7 @@ static std::vector<std::string> BuildTensorDumpStride(codegen::CCECodegen& codeg
         return stride;
     }
 
-    return codegen.BuildTensorStrideExpressions(tensorType);
+    return codegen.BuildTensorStrideExpressions(tensor);
 }
 
 static std::string StrConstValue(const ir::ExprPtr& expr)
@@ -220,11 +221,10 @@ static std::string MakeDebugDumpTensorCodegenCCE(const ir::CallPtr& op, codegen:
     auto& codegen = dynamic_cast<codegen::CCECodegen&>(codegenBase);
     PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() >= 1 && op->args_.size() <= 4)
         << "debug.dump_tensor requires (tensor[, offsets, shapes][, dump_flag address]), but got " << op->args_.size();
-    auto tensorVar = ir::As<ir::Var>(op->args_[0]);
-    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, tensorVar) << "debug.dump_tensor first argument must be a Var";
+    const auto& tensorVar = op->args_[0];
     auto tensorType = ir::As<ir::TensorType>(tensorVar->GetType());
     PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, tensorType) << "debug.dump_tensor first argument must be TensorType";
-    const std::string basePtr = codegen.GetPointer(codegen.GetVarName(tensorVar));
+    const std::string basePtr = codegen.GetPointer(codegen.GetExprAsCode(tensorVar));
     const size_t rank = tensorType->shape_.size();
     PRO_CODEGEN_CHECK(ExternalError::INVALID_SHAPE, rank >= 1 && rank <= 5)
         << "debug.dump_tensor currently supports tensor rank 1..5, but got " << rank;
@@ -237,7 +237,7 @@ static std::string MakeDebugDumpTensorCodegenCCE(const ir::CallPtr& op, codegen:
         return result;
     };
     std::vector<std::string> offsets(rank, "0");
-    std::vector<ir::ExprPtr> shapeExprs = tensorType->shape_;
+    std::vector<ir::ExprPtr> shapeExprs;
     const bool isNz = cce::IsNZTensorType(tensorType);
     if (op->args_.size() >= 3) {
         auto offsetsTuple = ir::As<ir::MakeTuple>(op->args_[1]);
@@ -258,12 +258,15 @@ static std::string MakeDebugDumpTensorCodegenCCE(const ir::CallPtr& op, codegen:
         }
     }
     // Validate the stride layout even when dump output is disabled.
-    const auto stride = BuildTensorDumpStride(codegen, tensorType);
+    const auto stride = BuildTensorDumpStride(codegen, tensorVar);
     if (!codegen.IsDebugPrintEnabled()) {
         return "";
     }
-    const auto sourceShape = getExprCodes(tensorType->shape_);
-    const auto shape = getExprCodes(shapeExprs);
+    std::vector<std::string> sourceShape;
+    for (size_t axis = 0; axis < rank; ++axis) {
+        sourceShape.push_back(codegen.TensorExtent(tensorVar, axis));
+    }
+    const auto shape = shapeExprs.empty() ? sourceShape : getExprCodes(shapeExprs);
     const std::string layout = isNz ? "pypto::aicore::DumpLayout::NZ" : "pypto::aicore::DumpLayout::ND";
     const int debugId = NextDebugDumpId();
     const std::string metadataPrefix = "__debug_dump_tensor_" + std::to_string(debugId);
@@ -499,50 +502,12 @@ static std::string MakeBlockCreateMutexTileCodegenCCE(const ir::CallPtr& op, cod
     return target;
 }
 
-// Helper for ptr.make_tensor (tensor view). Emits the GlobalTensor declaration in place
-// at the make_tensor op: the source pointer (op->args_[0]) is already in C++ scope here
-// (a function parameter or an earlier ptr.addptr local), so we resolve it directly via
-// GetExprAsCode instead of relying on PtrType base/offset annotations (those are ptoas-only).
-// The view's access_shape/is_transpose/tile_dims come from the prescanned TensorDefs, looked up
-// by the assignment target name -- one per layout its accesses need. Returns "" (no inline value).
-static std::string MakeBlockMakeTensorCodegenCCE(const ir::CallPtr& op, codegen::CodegenBase& codegenBase)
+static std::string MakeBlockMakeTensorCodegenCCE(const ir::CallPtr& op, codegen::CodegenBase& base)
 {
-    auto& cg = dynamic_cast<codegen::CCECodegen&>(codegenBase);
-    const std::string name = cg.GetCurrentResultTarget();
-    // The source of the view is either a raw pointer (PtrType) or an existing tensor (TensorType,
-    // re-viewed with a new shape/stride). Resolve the base pointer accordingly and record the
-    // source element dtype.
-    std::string ptrCode;
-    ir::DataType sourceDtype;
-    if (auto ptrType = ir::As<ir::PtrType>(op->args_[0]->GetType())) {
-        ptrCode = cce::GetOperandAsCode(cg, op->args_[0]);
-        sourceDtype = ir::ExtractPtrElemDataType(ptrType);
-    } else if (auto srcTensorType = ir::As<ir::TensorType>(op->args_[0]->GetType())) {
-        // Re-view of an existing tensor: reuse its already-registered base pointer (a function
-        // parameter's "<name>_ptr" or an earlier make_tensor view's pointer).
-        auto srcVar = std::dynamic_pointer_cast<const ir::Var>(op->args_[0]);
-        PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, srcVar != nullptr)
-            << "ptr.make_tensor from a tensor requires the source to be a tensor variable";
-        const std::string srcName = cg.GetVarName(srcVar);
-        ptrCode = cg.HasPointer(srcName) ? cg.GetPointer(srcName) : (srcName + ".data()");
-        sourceDtype = srcTensorType->dtype_;
-    } else {
-        PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, false)
-            << "ptr.make_tensor source must be a PtrType or TensorType";
-    }
-    // The view's element dtype may differ from the source's element dtype (e.g. a raw uint8
-    // pointer reinterpreted as an fp16 view via ptr.make_tensor(..., dtype=FP16)). The
-    // GlobalTensor<element_type> instance is constructed from this pointer, so reinterpret-cast
-    // the base pointer to the view element type when the dtypes differ (a no-op when they match).
-    auto tensorType = ir::As<ir::TensorType>(op->GetType());
-    if (tensorType && !(sourceDtype == tensorType->dtype_)) {
-        ptrCode = "(" + cg.GlobalMemoryQualifier() + tensorType->dtype_.ToCTypeString() + "*)(" + ptrCode + ")";
-    }
-    cg.RegisterPointer(name, ptrCode);
-    for (const codegen::TensorDef* def : cg.GetTensorDefs(name)) {
-        cg.GenerateGlobalTensorTypeDeclaration(*def);
-    }
-    return "";
+    auto& cg = dynamic_cast<codegen::CCECodegen&>(base);
+    return cg.TensorValue(ir::As<ir::TensorType>(op->GetType()), op->args_[0],
+                          ir::As<ir::MakeTuple>(op->args_[1])->elements_,
+                          ir::As<ir::MakeTuple>(op->args_[2])->elements_);
 }
 
 // Helper for ptr.addptr / advancing a raw pointer by an element offset. Emits no
@@ -558,26 +523,14 @@ static std::string MakePtrAddPtrCodegenCCE(const ir::CallPtr& op, codegen::Codeg
     return "(" + ptr + " + " + offset + ")";
 }
 
-// Helper for ptr.make_ptr / reinterpreting a raw pointer (or extracting a pointer from a
-// tensor) as a different element type. Emits no statement; returns the expression so the
-// result var maps to it (used as a base address by a subsequent ptr.addptr / ptr.make_tensor).
 static std::string MakePtrMakePtrCodegenCCE(const ir::CallPtr& op, codegen::CodegenBase& codegenBase)
 {
     auto& codegen = dynamic_cast<codegen::CCECodegen&>(codegenBase);
     PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() == 1)
         << "ptr.make_ptr requires 1 argument: ptr";
-    std::string ptr;
-    if (auto ptrType = ir::As<ir::PtrType>(op->args_[0]->GetType())) {
-        ptr = cce::GetOperandAsCode(codegen, op->args_[0]);
-    } else if (ir::As<ir::TensorType>(op->args_[0]->GetType())) {
-        auto srcVar = std::dynamic_pointer_cast<const ir::Var>(op->args_[0]);
-        PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, srcVar != nullptr)
-            << "ptr.make_ptr from a tensor requires the source to be a tensor variable";
-        const std::string srcName = codegen.GetVarName(srcVar);
-        ptr = codegen.HasPointer(srcName) ? codegen.GetPointer(srcName) : (srcName + ".data()");
-    } else {
-        PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, false) << "ptr.make_ptr source must be a PtrType or TensorType";
-    }
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, ir::As<ir::PtrType>(op->args_[0]->GetType()))
+        << "ptr.make_ptr source must be a PtrType, but got " << op->args_[0]->GetType()->TypeName();
+    const auto ptr = codegen.GetExprAsCode(op->args_[0]);
     auto resultPtrType = ir::As<ir::PtrType>(op->GetType());
     PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, resultPtrType != nullptr) << "ptr.make_ptr result must be a PtrType";
     return "((" + codegen.GlobalMemoryQualifier() + ir::ExtractPtrElemDataType(resultPtrType).ToCTypeString() + "*)(" +
@@ -631,8 +584,28 @@ REGISTER_BACKEND_OP(BackendCCE, "block.reinterpret")
     .set_pipe(ir::PipeType::S)
     .f_codegen(MakeBlockReinterpretCodegenCCE);
 
+REGISTER_BACKEND_OP(BackendCCE, "tensor.data_ptr")
+    .set_pipe(ir::PipeType::S)
+    .f_codegen([](const ir::CallPtr& op, codegen::CodegenBase& base) {
+        auto& cg = dynamic_cast<codegen::CCECodegen&>(base);
+        return cg.GetPointer(cg.GetExprAsCode(op->args_[0]));
+    });
+
+REGISTER_BACKEND_OP(BackendCCE, "tensor.shape")
+    .set_pipe(ir::PipeType::S)
+    .f_codegen([](const ir::CallPtr& op, codegen::CodegenBase& base) {
+        auto& cg = dynamic_cast<codegen::CCECodegen&>(base);
+        return cg.TensorExtent(op->args_[0], op->GetKwarg<int>("axis"));
+    });
+
+REGISTER_BACKEND_OP(BackendCCE, "tensor.stride")
+    .set_pipe(ir::PipeType::S)
+    .f_codegen([](const ir::CallPtr& op, codegen::CodegenBase& base) {
+        return codegen::CCECodegen::TensorStride(base.GetExprAsCode(op->args_[0]), op->GetKwarg<int>("axis"));
+    });
+
 REGISTER_BACKEND_OP(BackendCCE, "ptr.make_tensor")
-    .set_pipe(ir::PipeType::MTE2)
+    .set_pipe(ir::PipeType::S)
     .f_codegen([](const ir::CallPtr& op, codegen::CodegenBase& codegen) {
         return MakeBlockMakeTensorCodegenCCE(op, codegen);
     });
@@ -643,11 +616,7 @@ REGISTER_BACKEND_OP(BackendCCE, "ptr.addptr")
         return MakePtrAddPtrCodegenCCE(op, codegen);
     });
 
-REGISTER_BACKEND_OP(BackendCCE, "ptr.make_ptr")
-    .set_pipe(ir::PipeType::MTE2)
-    .f_codegen([](const ir::CallPtr& op, codegen::CodegenBase& codegen) {
-        return MakePtrMakePtrCodegenCCE(op, codegen);
-    });
+REGISTER_BACKEND_OP(BackendCCE, "ptr.make_ptr").set_pipe(ir::PipeType::MTE2).f_codegen(MakePtrMakePtrCodegenCCE);
 
 REGISTER_BACKEND_OP(BackendCCE, "get_block_idx")
     .set_pipe(ir::PipeType::S)
@@ -989,15 +958,12 @@ static std::string MakeDcciCodegenCCE(const ir::CallPtr& op, codegen::CodegenBas
 
     auto tensorType = ir::As<ir::TensorType>(op->args_[0]->GetType());
     if (tensorType != nullptr) {
-        auto tensorVarPtr = std::dynamic_pointer_cast<const ir::Var>(op->args_[0]);
-        PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, tensorVarPtr != nullptr)
-            << "system.dcci: tensor target must be a Var";
-        std::string tensorVar = codegen.GetVarName(tensorVarPtr);
+        std::string tensorVar = codegen.GetExprAsCode(op->args_[0]);
         std::string offset = "0";
         if (op->args_.size() == 2) {
             auto offsetsTuple = std::dynamic_pointer_cast<const ir::MakeTuple>(op->args_[1]);
             if (offsetsTuple != nullptr) {
-                offset = codegen.ComputeTensorOffset(tensorType, offsetsTuple);
+                offset = codegen.ComputeTensorOffset(op->args_[0], offsetsTuple);
             } else {
                 PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE,
                                   ir::As<ir::ScalarType>(op->args_[1]->GetType()) != nullptr)
@@ -1006,9 +972,6 @@ static std::string MakeDcciCodegenCCE(const ir::CallPtr& op, codegen::CodegenBas
             }
         }
         std::string tensorPtr = codegen.GetPointer(tensorVar);
-        if (tensorPtr.empty()) {
-            tensorPtr = tensorVar + ".data()";
-        }
         const std::string dstAttr = NormalizeDcciDst(dstInt, false);
         codegen.Emit("dcci(reinterpret_cast<__gm__ void*>(" + tensorPtr + " + " + offset + "), " + cacheLine + ", " +
                      dstAttr + ");");
@@ -1520,13 +1483,11 @@ static std::string MakeGetValCodegenCCE(const ir::CallPtr& op, codegen::CodegenB
         return castResultIfDtypeChanged(tile + ".GetValue(" + offset + ")", resultType->dtype_, tileType->dtype_);
     }
 
-    auto tensorVar = ir::As<ir::Var>(op->args_[0]);
-    PRO_CODEGEN_INTERNAL_CHECK(npu::tile_fwk::InternalError::CODEGEN_INNER_ERROR, tensorVar)
-        << "getval requires tensor to be a Var";
+    const auto& tensorVar = op->args_[0];
     auto tensorType = ir::As<ir::TensorType>(tensorVar->GetType());
     PRO_CODEGEN_INTERNAL_CHECK(npu::tile_fwk::InternalError::CODEGEN_INNER_ERROR, tensorType)
         << "getval requires TensorType";
-    std::string tensorName = codegen.GetVarName(tensorVar);
+    std::string tensorName = codegen.GetExprAsCode(tensorVar);
     std::string offset = cce::GetScalarAccessOffset(codegen, op->args_[0], op->args_[1]);
     std::string dtypeStr = codegen.GetTypeString(tensorType->dtype_);
 
@@ -1546,8 +1507,6 @@ static std::string MakeWindowGetCodegenCCE(const ir::CallPtr& op, codegen::Codeg
     PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() == 2)
         << "dist.window_get requires 2 arguments, but got " << op->args_.size();
 
-    // The window param has no local C++ variable (only its registered pointer), so the
-    // pointer name must be resolved through the registry — never GetExprAsCode on the var.
     auto windowVar = ir::As<ir::Var>(op->args_[0]);
     PRO_CODEGEN_INTERNAL_CHECK(npu::tile_fwk::InternalError::CODEGEN_INNER_ERROR, windowVar)
         << "dist.window_get requires window to be a Var";
@@ -1589,13 +1548,11 @@ static std::string MakeSetValCodegenCCE(const ir::CallPtr& op, codegen::CodegenB
         return "";
     }
 
-    auto tensorVar = ir::As<ir::Var>(op->args_[0]);
-    PRO_CODEGEN_INTERNAL_CHECK(npu::tile_fwk::InternalError::CODEGEN_INNER_ERROR, tensorVar)
-        << "setval requires tensor to be a Var";
+    const auto& tensorVar = op->args_[0];
     auto tensorType = ir::As<ir::TensorType>(tensorVar->GetType());
     PRO_CODEGEN_INTERNAL_CHECK(npu::tile_fwk::InternalError::CODEGEN_INNER_ERROR, tensorType)
         << "setval requires TensorType";
-    std::string tensorName = codegen.GetVarName(tensorVar);
+    std::string tensorName = codegen.GetExprAsCode(tensorVar);
     std::string offset = cce::GetScalarAccessOffset(codegen, op->args_[0], op->args_[1]);
     std::string value = scalarValue(tensorType->dtype_);
     std::string dtypeStr = codegen.GetTypeString(tensorType->dtype_);

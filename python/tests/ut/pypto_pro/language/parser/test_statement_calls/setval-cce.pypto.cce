@@ -1,0 +1,20 @@
+#if defined(__DAV_VEC__)
+#ifndef PYPTO_SYNCED_TILE_DEFINED
+#define PYPTO_SYNCED_TILE_DEFINED
+#include <stdint.h>
+template<class Tile, uint32_t N> struct SyncedTile {
+    using PtoTile = Tile;
+    PtoTile tile;
+    int64_t mutex_ids[N];
+};
+#endif
+#include <pypto_tensor_wrapper.h>
+#include <pypto_dump.h>
+__aicore__ inline void kernel_impl_vector(__gm__ int32_t* out_0_ptr, int32_t flag_0)
+{
+
+    auto out_0 = pypto::TensorWrapper<int32_t, 1>{out_0_ptr, {static_cast<int64_t>(16)}, {static_cast<int64_t>(1)}};
+    *((__gm__ int32_t*)out_0.data() + 0) = ((int32_t)7);
+    return;
+}
+#endif

@@ -1,0 +1,35 @@
+#if defined(__DAV_VEC__)
+#ifndef PYPTO_SYNCED_TILE_DEFINED
+#define PYPTO_SYNCED_TILE_DEFINED
+#include <stdint.h>
+template<class Tile, uint32_t N> struct SyncedTile {
+    using PtoTile = Tile;
+    PtoTile tile;
+    int64_t mutex_ids[N];
+};
+#endif
+#include <pypto_tensor_wrapper.h>
+#include <pypto_dump.h>
+__aicore__ inline void kernel_impl_vector(__gm__ float* tensor_ptr, int64_t __pypto_dyn_tensor_d0, int64_t __pypto_dyn_tensor_d1)
+{
+
+    auto tensor = pypto::TensorWrapper<float, 2>{tensor_ptr, {static_cast<int64_t>(__pypto_dyn_tensor_d0), static_cast<int64_t>(__pypto_dyn_tensor_d1)}, {static_cast<int64_t>(__pypto_dyn_tensor_d1), static_cast<int64_t>(1)}};
+    using __transfer0Type = pto::GlobalTensor<float, pto::TileShape2D<float, pto::DYNAMIC, pto::DYNAMIC, Layout::ND>, pto::Stride<1, 1, 1, -1, -1>, Layout::ND>;
+    __transfer0Type __transfer0;
+    __transfer0.SetStride<3, 4>(int64_t{1} * tensor.GetShape(0) * tensor.GetShape(1), 1);
+    pto::Tile<pto::TileType::Vec, float, 1, 2048, pto::BLayout::RowMajor, -1, -1, pto::SLayout::NoneBox, 512> __transfer0_tile0(1, 2048);
+    TASSIGN(__transfer0_tile0, 0x0);
+    get_buf(PIPE_V, 0, 0);
+    TEXPANDS(__transfer0_tile0, (float)(0));
+    rls_buf(PIPE_V, 0, 0);
+    get_buf(PIPE_MTE3, 0, 0);
+    for (int64_t __io_i = 0; __io_i < static_cast<int64_t>(128); __io_i += 2048) {
+        int64_t __io_chunk = (2048 < (static_cast<int64_t>(128) - __io_i)) ? 2048 : (static_cast<int64_t>(128) - __io_i);
+        __transfer0_tile0.SetValidShape(1, __io_chunk);
+        __transfer0.SetShape<pto::GlobalTensorDim::DIM_3, pto::GlobalTensorDim::DIM_4>(1, __io_chunk);
+        TASSIGN(__transfer0, tensor.data() + (0 + __io_i));
+        TSTORE(__transfer0, __transfer0_tile0);
+    }
+    rls_buf(PIPE_MTE3, 0, 0);
+}
+#endif

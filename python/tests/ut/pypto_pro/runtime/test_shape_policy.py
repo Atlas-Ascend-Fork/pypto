@@ -27,8 +27,7 @@ def test_mixed_shape_policy_binding():
     bound = signature.bind_static_shapes({"x": [32, 64, 128]})
     dims = bound.tensor("x").dimensions
 
-    assert dims[0].dynamic_name == "__pypto_dyn_x_0"
-    assert dims[0].value is None
+    assert dims[0].value == -1
     assert dims[1].value == 64
     assert dims[1].is_static
     assert dims[2].value == 128
@@ -44,8 +43,8 @@ def test_bound_shape_lowers_dynamic_static_and_fixed_dimensions():
 
     ir_shape = tensor_shape.to_ir_shape(ir.Span.unknown())
 
-    assert isinstance(ir_shape[0], ir.Var)
-    assert ir_shape[0].name == "__pypto_dyn_x_0"
+    assert isinstance(ir_shape[0], ir.ConstInt)
+    assert ir_shape[0].value == -1
     assert isinstance(ir_shape[1], ir.ConstInt) and ir_shape[1].value == 64
     assert isinstance(ir_shape[2], ir.ConstInt) and ir_shape[2].value == 128
 
@@ -77,8 +76,8 @@ def test_dynamic_axes_are_independent_between_parameters():
 
     bound = signature.bind_static_shapes({"x": [16], "out": [32]})
 
-    assert bound.tensor("x").dimensions[0].dynamic_name == "__pypto_dyn_x_0"
-    assert bound.tensor("out").dimensions[0].dynamic_name == "__pypto_dyn_out_0"
+    assert bound.tensor("x").dimensions[0].value == -1
+    assert bound.tensor("out").dimensions[0].value == -1
 
 
 def test_final_ellipsis_expands_to_static_dimensions():
@@ -86,7 +85,7 @@ def test_final_ellipsis_expands_to_static_dimensions():
 
     bound = signature.bind_static_shapes({"x": [8, 16, 32]})
 
-    assert [dim.value for dim in bound.tensor("x").dimensions] == [None, 16, 32]
+    assert [dim.value for dim in bound.tensor("x").dimensions] == [-1, 16, 32]
     assert bound.static_signature == ((0, 1, 16), (0, 2, 32))
 
 
@@ -149,7 +148,7 @@ def test_binary_binding_allows_dynamic_only_without_shapes():
     bound = signature.bind_static_shapes(None)
 
     assert bound.static_signature == ()
-    assert bound.tensor("x").dimensions[0].dynamic_name == "__pypto_dyn_x_0"
+    assert bound.tensor("x").dimensions[0].value == -1
 
 
 def test_binary_binding_rejects_unknown_shape_entry():

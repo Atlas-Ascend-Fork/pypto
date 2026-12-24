@@ -32,7 +32,7 @@ def _check_cce_golden(source: str, name: str) -> None:
     """Compare the complete source; PYPTO_RENDER_IR=1 refreshes the golden."""
     # Normalize generated line-end spaces to match repository whitespace checks.
     source = re.sub(r"[ \t]+$", "", source, flags=re.MULTILINE)
-    path = Path(__file__).with_suffix("") / f"{name}.pypto"
+    path = Path(__file__).with_suffix("") / f"{name}.pypto.cce"
     if os.environ.get("PYPTO_RENDER_IR") == "1":
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(source.rstrip("\n") + "\n", encoding="utf-8")

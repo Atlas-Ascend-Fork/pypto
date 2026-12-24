@@ -16,6 +16,7 @@
 #include <fstream>
 #include <memory>
 #include <optional>
+#include <regex>
 #include <sstream>
 #include <string>
 #include <utility>
@@ -47,6 +48,15 @@ std::string ReadBackendCodegenGolden(const std::string& filename)
     std::ostringstream content;
     content << input.rdbuf();
     return content.str();
+}
+
+// Dump IDs are process-wide. Match the same ID in every declaration and in the dump call.
+void ExpectTensorDump(const std::string& generated, const std::string& filename)
+{
+    std::smatch match;
+    ASSERT_TRUE(std::regex_search(generated, match, std::regex(R"(__debug_dump_tensor_(\d+)_view)")));
+    const auto golden = ReadBackendCodegenGolden("test_backend_cce_ops_data/" + filename);
+    EXPECT_EQ(generated, std::regex_replace(golden, std::regex("<id>"), match[1].str()));
 }
 
 std::vector<ir::ExprPtr> MakeTileOperands(const ir::TypePtr& type)
@@ -145,12 +155,6 @@ ir::TileTypePtr MakeTileType(const std::vector<int64_t>& shape, ir::DataType dty
 
 std::string RunCodegen(const std::string& op_name, const ir::CallPtr& call, TestableCCECodegen& codegen)
 {
-    for (const auto& arg : call->args_) {
-        auto var = ir::As<ir::Var>(arg);
-        if (var != nullptr && ir::As<ir::TensorType>(var->GetType()) != nullptr && !codegen.HasPointer(var->name_)) {
-            codegen.RegisterPointer(var->name_, var->name_ + ".data()");
-        }
-    }
     const auto* info = BackendCCE::Instance().GetOpInfo(op_name);
     EXPECT_NE(info, nullptr);
     if (info == nullptr) {
@@ -899,33 +903,18 @@ TEST(BackendCceOpsTest, PtrMakePtr)
     EXPECT_NE(generated.find("__gm__ float*"), std::string::npos);
 }
 
-TEST(BackendCceOpsTest, PtrMakePtrExtractsRegisteredTensorPointer)
+TEST(BackendCceOpsTest, TensorDataPtrReadsCurrentTensorAddress)
 {
     auto tensor = MakeTensorVar("src", {16}, ir::DataType::FP32);
-    auto result_type = std::make_shared<const ir::PtrType>(ir::DataType::FP16);
-    auto call = std::make_shared<const ir::Call>("ptr.make_ptr", std::vector<ir::ExprPtr>{tensor}, result_type,
+    auto result_type = std::make_shared<const ir::PtrType>(ir::DataType::FP32);
+    auto call = std::make_shared<const ir::Call>("tensor.data_ptr", std::vector<ir::ExprPtr>{tensor}, result_type,
                                                  ir::Span::Unknown());
-    const auto* info = BackendCCE::Instance().GetOpInfo("ptr.make_ptr");
+    const auto* info = BackendCCE::Instance().GetOpInfo("tensor.data_ptr");
     ASSERT_NE(info, nullptr);
 
     TestableCCECodegen codegen(ir::SectionKind::Vector);
     codegen.RegisterVarName(tensor, "src");
-    codegen.RegisterPointer("src", "src_raw_ptr");
-    EXPECT_EQ(info->codegenFunc(call, codegen), "((__gm__ half*)(src_raw_ptr))");
-}
-
-TEST(BackendCceOpsTest, PtrMakePtrFallsBackToTensorData)
-{
-    auto tensor = MakeTensorVar("src", {16}, ir::DataType::FP32);
-    auto result_type = std::make_shared<const ir::PtrType>(ir::DataType::FP16);
-    auto call = std::make_shared<const ir::Call>("ptr.make_ptr", std::vector<ir::ExprPtr>{tensor}, result_type,
-                                                 ir::Span::Unknown());
-    const auto* info = BackendCCE::Instance().GetOpInfo("ptr.make_ptr");
-    ASSERT_NE(info, nullptr);
-
-    TestableCCECodegen codegen(ir::SectionKind::Vector);
-    codegen.RegisterVarName(tensor, "src");
-    EXPECT_EQ(info->codegenFunc(call, codegen), "((__gm__ half*)(src.data()))");
+    EXPECT_EQ(info->codegenFunc(call, codegen), "src.data()");
 }
 
 TEST(BackendCceOpsTest, PtrMakePtrRejectsInvalidSourceAndResultTypes)
@@ -1279,7 +1268,8 @@ TEST(BackendCceOpsTest, DcciTensorWithMultidimensionalOffset)
         ir::Span::Unknown());
 
     auto generated = RunCodegen("system.dcci", call);
-    EXPECT_NE(generated.find("2 * (16) + 3"), std::string::npos);
+    EXPECT_EQ(generated, ReadBackendCodegenGolden("test_backend_cce_ops_data/dcci_multi_axis.pypto.cce"));
+    EXPECT_NE(generated.find("2 * (data.GetStride(0)) + 3 * (data.GetStride(1))"), std::string::npos);
     EXPECT_NE(generated.find("CACHELINE_OUT"), std::string::npos);
 }
 
@@ -1325,13 +1315,14 @@ TEST(BackendCceOpsTest, DebugDumpTensorStaticNdWindow)
         kwargs, ir::Span("kernel.py", 7, 4));
 
     auto generated = RunCodegen("debug.dump_tensor", call);
+    ExpectTensorDump(generated, "dump_nd_static.pypto.cce");
     EXPECT_NE(generated.find("kernel.py"), std::string::npos);
     EXPECT_NE(generated.find("dump_tensor"), std::string::npos);
     EXPECT_NE(generated.find("int64_t __debug_dump_tensor_"), std::string::npos);
-    EXPECT_NE(generated.find("_source_shape[2] = {8, 16}"), std::string::npos);
+    EXPECT_NE(generated.find("_source_shape[2] = {data.GetShape(0), data.GetShape(1)}"), std::string::npos);
     EXPECT_NE(generated.find("_offsets[2] = {1, 2}"), std::string::npos);
     EXPECT_NE(generated.find("{4, 5}"), std::string::npos);
-    EXPECT_NE(generated.find("{16, 1}"), std::string::npos);
+    EXPECT_NE(generated.find("{data.GetStride(0), data.GetStride(1)}"), std::string::npos);
     EXPECT_NE(generated.find("pypto::aicore::DumpLayout::ND"), std::string::npos);
     EXPECT_NE(generated.find("PYPTO_DUMP_TENSOR("), std::string::npos);
     EXPECT_NE(generated.find(", data.data(),"), std::string::npos);
@@ -1341,6 +1332,7 @@ TEST(BackendCceOpsTest, DebugDumpTensorStaticNdWindow)
     auto logical_call = std::make_shared<const ir::Call>("debug.dump_tensor", call->args_, logical_kwargs,
                                                          ir::Span::Unknown());
     auto logical_generated = RunCodegen("debug.dump_tensor", logical_call);
+    ExpectTensorDump(logical_generated, "dump_nd_logical.pypto.cce");
     EXPECT_NE(logical_generated.find(", false};"), std::string::npos);
 }
 
@@ -1353,7 +1345,8 @@ TEST(BackendCceOpsTest, DebugDumpTensorOneDimensionalWindowKeepsRank)
         ir::Span::Unknown());
 
     auto generated = RunCodegen("debug.dump_tensor", call);
-    EXPECT_NE(generated.find("_source_shape[1] = {16}"), std::string::npos);
+    ExpectTensorDump(generated, "dump_nd_1d.pypto.cce");
+    EXPECT_NE(generated.find("_source_shape[1] = {data.GetShape(0)}"), std::string::npos);
     EXPECT_NE(generated.find("_offsets[1] = {4}"), std::string::npos);
     EXPECT_NE(generated.find("PYPTO_DUMP_TENSOR(pypto::aicore::DumpLayout::ND, 1,"), std::string::npos);
 }
@@ -1388,9 +1381,10 @@ TEST(BackendCceOpsTest, DebugDumpTensorDynamicFullWindowUsesDeclaredShapeAndStri
         ir::Span::Unknown());
 
     auto generated = RunCodegen("debug.dump_tensor", call);
+    ExpectTensorDump(generated, "dump_nd_dynamic.pypto.cce");
     EXPECT_NE(generated.find("int64_t __debug_dump_tensor_"), std::string::npos);
     EXPECT_NE(generated.find("{rows, cols}"), std::string::npos);
-    EXPECT_NE(generated.find("{cols, 1}"), std::string::npos);
+    EXPECT_NE(generated.find("{data.GetStride(0), data.GetStride(1)}"), std::string::npos);
     EXPECT_EQ(generated.find("GetShape(GlobalTensorDim"), std::string::npos);
     EXPECT_EQ(generated.find("GetStride(GlobalTensorDim"), std::string::npos);
 }
@@ -1402,13 +1396,14 @@ TEST(BackendCceOpsTest, DebugDumpTensorFullUsesUnifiedDumpPrinter)
                                                  ir::Span::Unknown());
 
     auto generated = RunCodegen("debug.dump_tensor", call);
+    ExpectTensorDump(generated, "dump_nd_full.pypto.cce");
     EXPECT_NE(generated.find("PYPTO_DUMP_TENSOR("), std::string::npos);
     EXPECT_NE(generated.find(", data.data(),"), std::string::npos);
     EXPECT_NE(generated.find("pypto::aicore::DumpLayout::ND"), std::string::npos);
     EXPECT_EQ(generated.find(", true);"), std::string::npos);
-    EXPECT_NE(generated.find("_source_shape[2] = {8, 16}"), std::string::npos);
+    EXPECT_NE(generated.find("_source_shape[2] = {data.GetShape(0), data.GetShape(1)}"), std::string::npos);
     EXPECT_NE(generated.find("_offsets[2] = {0, 0}"), std::string::npos);
-    EXPECT_NE(generated.find("{8, 16}"), std::string::npos);
+    EXPECT_NE(generated.find("{data.GetShape(0), data.GetShape(1)}"), std::string::npos);
 }
 
 TEST(BackendCceOpsTest, DebugDumpTensorUsesExplicitDynamicStride)
@@ -1423,8 +1418,9 @@ TEST(BackendCceOpsTest, DebugDumpTensorUsesExplicitDynamicStride)
         ir::Span::Unknown());
 
     auto generated = RunCodegen("debug.dump_tensor", call);
+    ExpectTensorDump(generated, "dump_explicit_stride.pypto.cce");
     EXPECT_NE(generated.find("int64_t __debug_dump_tensor_"), std::string::npos);
-    EXPECT_NE(generated.find("{row_stride, 1}"), std::string::npos);
+    EXPECT_NE(generated.find("{strided.GetStride(0), strided.GetStride(1)}"), std::string::npos);
 }
 
 TEST(BackendCceOpsTest, DebugDumpTensorKeepsDeclaredNdLayoutForSingleColumn)
@@ -1465,10 +1461,11 @@ TEST(BackendCceOpsTest, DebugDumpTensorFullNzUsesLogicalShapeAndPhysicalStride)
                                                  ir::Span::Unknown());
 
     auto generated = RunCodegen("debug.dump_tensor", call);
+    ExpectTensorDump(generated, "dump_nz_full.pypto.cce");
     EXPECT_NE(generated.find("pypto::aicore::DumpLayout::NZ"), std::string::npos);
     EXPECT_EQ(generated.find(", true);"), std::string::npos);
-    EXPECT_NE(generated.find("{100, 100}"), std::string::npos);
-    EXPECT_NE(generated.find("{112, 16}"), std::string::npos);
+    EXPECT_NE(generated.find("{nz_data.GetShape(0), nz_data.GetShape(1)}"), std::string::npos);
+    EXPECT_NE(generated.find("{((nz_data.GetShape(0) + 15) / 16 * 16), 16}"), std::string::npos);
 }
 
 TEST(BackendCceOpsTest, DebugDumpTensorNzUnalignedRowOffsetUsesCommonView)
@@ -1499,10 +1496,13 @@ TEST(BackendCceOpsTest, DebugDumpTensorNzAllowsArbitraryWindowShapeAndRejectsMis
     };
 
     const auto non_aligned_tensor = RunCodegen("debug.dump_tensor", make_call({31, 63}, 0, {16, 16}));
-    EXPECT_NE(non_aligned_tensor.find("{32, 16}"), std::string::npos);
+    ExpectTensorDump(non_aligned_tensor, "dump_nz_unaligned_tensor.pypto.cce");
+    EXPECT_NE(non_aligned_tensor.find("{((nz_data.GetShape(0) + 15) / 16 * 16), 16}"), std::string::npos);
     const auto unaligned_rows = RunCodegen("debug.dump_tensor", make_call({32, 64}, 0, {15, 16}));
+    ExpectTensorDump(unaligned_rows, "dump_nz_unaligned_rows.pypto.cce");
     EXPECT_NE(unaligned_rows.find("{15, 16}"), std::string::npos);
     const auto unaligned_cols = RunCodegen("debug.dump_tensor", make_call({32, 64}, 0, {16, 8}));
+    ExpectTensorDump(unaligned_cols, "dump_nz_unaligned_cols.pypto.cce");
     EXPECT_NE(unaligned_cols.find("{16, 8}"), std::string::npos);
     EXPECT_THROW(RunCodegen("debug.dump_tensor", make_call({32, 64}, 8, {16, 16})), npu::tile_fwk::Error);
 }
@@ -1520,8 +1520,9 @@ TEST(BackendCceOpsTest, DebugDumpTensorNzDynamicShapeUsesCommonView)
         ir::Span::Unknown());
 
     auto generated = RunCodegen("debug.dump_tensor", call);
+    ExpectTensorDump(generated, "dump_nz_dynamic.pypto.cce");
     EXPECT_NE(generated.find("{rows, cols}"), std::string::npos);
-    EXPECT_NE(generated.find("((rows + 15) / 16 * 16)"), std::string::npos);
+    EXPECT_NE(generated.find("((nz_data.GetShape(0) + 15) / 16 * 16)"), std::string::npos);
     EXPECT_NE(generated.find(", nz_data.data(),"), std::string::npos);
 }
 
@@ -1536,10 +1537,17 @@ TEST(BackendCceOpsTest, DebugDumpTensorHighDimensionalNzUsesUnifiedWindowMetadat
         ir::Span::Unknown());
 
     auto generated = RunCodegen("debug.dump_tensor", call);
-    EXPECT_NE(generated.find("_source_shape[4] = {2, 3, 32, 64}"), std::string::npos);
+    ExpectTensorDump(generated, "dump_nz_high_rank.pypto.cce");
+    EXPECT_NE(
+        generated.find(
+            "_source_shape[4] = {nz_data.GetShape(0), nz_data.GetShape(1), nz_data.GetShape(2), nz_data.GetShape(3)}"),
+        std::string::npos);
     EXPECT_NE(generated.find("_offsets[4] = {1, 0, 1, 16}"), std::string::npos);
     EXPECT_NE(generated.find("{1, 2, 16, 32}"), std::string::npos);
-    EXPECT_NE(generated.find("{(3 * 32 * 64), (32 * 64), 32, 16}"), std::string::npos);
+    EXPECT_NE(
+        generated.find(
+            "(nz_data.GetShape(1) * ((nz_data.GetShape(2) + 15) / 16 * 16) * ((nz_data.GetShape(3) + 15) / 16 * 16))"),
+        std::string::npos);
     EXPECT_NE(generated.find(", nz_data.data(),"), std::string::npos);
 }
 
@@ -1560,9 +1568,14 @@ TEST(BackendCceOpsTest, DebugDumpTensorHighDimensionalDynamicNzUsesUnifiedWindow
         ir::Span::Unknown());
 
     auto generated = RunCodegen("debug.dump_tensor", call);
+    ExpectTensorDump(generated, "dump_nz_high_rank_dynamic.pypto.cce");
     EXPECT_NE(generated.find("{batch, heads, rows, cols}"), std::string::npos);
-    EXPECT_NE(generated.find("(heads * ((rows + 15) / 16 * 16) * ((cols + 15) / 16 * 16))"), std::string::npos);
-    EXPECT_NE(generated.find("(((rows + 15) / 16 * 16) * ((cols + 15) / 16 * 16))"), std::string::npos);
+    EXPECT_NE(
+        generated.find(
+            "(nz_data.GetShape(1) * ((nz_data.GetShape(2) + 15) / 16 * 16) * ((nz_data.GetShape(3) + 15) / 16 * 16))"),
+        std::string::npos);
+    EXPECT_NE(generated.find("(((nz_data.GetShape(2) + 15) / 16 * 16) * ((nz_data.GetShape(3) + 15) / 16 * 16))"),
+              std::string::npos);
     EXPECT_NE(generated.find(", nz_data.data(),"), std::string::npos);
 }
 

@@ -421,6 +421,28 @@ TEST_F(IRStructHashTest, TestHashTensorTypeWithVarShape)
     EXPECT_EQ(structural_hash(t, false), structural_hash(t2, false));
 }
 
+TEST_F(IRStructHashTest, TensorLayoutAndStrideParticipateInTypeIdentity)
+{
+    auto makeType = [](Layout layout, int64_t pitch, const std::string& name) {
+        auto ptr = std::make_shared<Var>(name, std::make_shared<PtrType>(DataType::FP16), Sp());
+        std::vector<ExprPtr> strides{std::make_shared<ConstInt>(pitch, DataType::INT64, Sp()),
+                                     std::make_shared<ConstInt>(1, DataType::INT64, Sp())};
+        return std::make_shared<TensorType>(std::vector<int64_t>{16, 32}, DataType::FP16, std::nullopt,
+                                            TensorView(strides, layout, ptr));
+    };
+    const auto nd = makeType(Layout::ND, 32, "a");
+    const auto implicit = std::make_shared<TensorType>(std::vector<int64_t>{16, 32}, DataType::FP16, std::nullopt);
+    EXPECT_TRUE(structural_equal(nd, implicit));
+    EXPECT_EQ(structural_hash(nd), structural_hash(implicit));
+    const auto alias = makeType(Layout::ND, 32, "b");
+    EXPECT_TRUE(structural_equal(nd, alias));
+    EXPECT_EQ(structural_hash(nd), structural_hash(alias));
+    for (const auto& other : {makeType(Layout::ND, 64, "a"), makeType(Layout::NZ, 32, "a")}) {
+        EXPECT_FALSE(structural_equal(nd, other));
+        EXPECT_NE(structural_hash(nd), structural_hash(other));
+    }
+}
+
 TEST_F(IRStructHashTest, TestHashTileType)
 {
     auto d = std::make_shared<Var>("T", Scalar(DataType::INT64), Sp());

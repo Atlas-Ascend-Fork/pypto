@@ -9,15 +9,14 @@ template<class Tile, uint32_t N> struct SyncedTile {
 };
 #endif
 #include <pypto_datamove.h>
+#include <pypto_tensor_wrapper.h>
 #include <pypto_dump.h>
 __aicore__ inline void _hif4_scale_kernel_impl_cube(__gm__ hif4_scale* scale_b_0_ptr)
 {
 
-    using scale_b_0ShapeDim5 = pto::TileShape2D<hif4_scale, pto::DYNAMIC, pto::DYNAMIC, Layout::ND>;
-    using scale_b_0StrideDim5 = pto::Stride<-1, -1, -1, -1, -1>;
-    using scale_b_0Type = GlobalTensor<hif4_scale, scale_b_0ShapeDim5, scale_b_0StrideDim5, Layout::ND>;
-    scale_b_0Type scale_b_0(scale_b_0_ptr, scale_b_0ShapeDim5(), scale_b_0StrideDim5(1, 1, 1, 64, 1));
-
+    auto scale_b_0 = pypto::TensorWrapper<hif4_scale, 2, false>{scale_b_0_ptr, {static_cast<int64_t>(2), static_cast<int64_t>(64)}};
+    using __transfer0Type = pto::GlobalTensor<hif4_scale, pto::Shape<1, 1, 1, -1, -1>, pto::Stride<1, 1, 1, -1, -1>, Layout::HIF4_SCALE_DN>;
+    __transfer0Type __transfer0;
     int64_t _tuple_anchor_0_0[] = {static_cast<int64_t>(8), static_cast<int64_t>(64)};
     int64_t _tuple_anchor_1_0[] = {static_cast<int64_t>(0)};
     using _tg_scale_l1_tiles_0_0_Type = SyncedTile<Tile<TileType::Mat, uint8_t, 8, 64, BLayout::ColMajor, -1, -1, SLayout::ColMajor, 32, PadValue::Null, CompactMode::Normal>, 1>;
@@ -26,12 +25,10 @@ __aicore__ inline void _hif4_scale_kernel_impl_cube(__gm__ hif4_scale* scale_b_0
     SyncedTile<Tile<TileType::Mat, uint8_t, 8, 64, BLayout::ColMajor, -1, -1, SLayout::ColMajor, 32, PadValue::Null, CompactMode::Normal>, 1> _tg_scale_l1_tiles_0[] = {static_cast<SyncedTile<Tile<TileType::Mat, uint8_t, 8, 64, BLayout::ColMajor, -1, -1, SLayout::ColMajor, 32, PadValue::Null, CompactMode::Normal>, 1>>(_tg_scale_l1_tiles_0_0)};
     int64_t _tuple_anchor_3_0[] = {static_cast<int64_t>(0), static_cast<int64_t>(0)};
     get_buf(PIPE_MTE2, 0, 0);
-    using __hif4s_gt0Shape = pto::Shape<1, 1, 1, -1, -1>;
-    using __hif4s_gt0Stride = pto::Stride<1, 1, 1, -1, -1>;
-    using __hif4s_gt0Type = pto::GlobalTensor<hif4_scale, __hif4s_gt0Shape, __hif4s_gt0Stride, Layout::HIF4_SCALE_DN>;
-    __hif4s_gt0Type __hif4s_gt0(nullptr, __hif4s_gt0Shape(1, 1, 1, (static_cast<int64_t>(_tg_scale_l1_tiles_0[0].tile.GetValidRow()) / 4), static_cast<int64_t>(_tg_scale_l1_tiles_0[0].tile.GetValidCol())), __hif4s_gt0Stride(1, 1, 1, 1, 2));
-    TASSIGN(__hif4s_gt0, scale_b_0_ptr + (0) + (0) * (2));
-    TLOAD(_tg_scale_l1_tiles_0[0].tile, __hif4s_gt0);
+    __transfer0.SetShape<3, 4>((static_cast<int64_t>(_tg_scale_l1_tiles_0[0].tile.GetValidRow()) / 4), static_cast<int64_t>(_tg_scale_l1_tiles_0[0].tile.GetValidCol()));
+    __transfer0.SetStride<3, 4>(1, scale_b_0.GetShape(0));
+    TASSIGN(__transfer0, scale_b_0.data() + (0) + (0) * (scale_b_0.GetShape(0)));
+    TLOAD(_tg_scale_l1_tiles_0[0].tile, __transfer0);
     rls_buf(PIPE_MTE2, 0, 0);
     return;
 }

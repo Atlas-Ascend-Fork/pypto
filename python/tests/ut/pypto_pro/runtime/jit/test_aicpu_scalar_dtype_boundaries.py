@@ -43,6 +43,7 @@ from pypto_pro import ir
 from pypto_pro._errors import NotSupported
 import pypto_pro.language as pl
 from pypto_pro.runtime.aicpu_compile import (
+    _TENSOR_WRAPPER_HEADER,
     generate_aicpu_bare_body,
     generate_aicpu_sources,
     reject_unsupported_aicpu_params,
@@ -79,7 +80,7 @@ def _assert_gpp(sources):
         cpp = Path(tmp, "k_aicpu.cpp")
         cpp.write_text(sources["kernel_source"])
         subprocess.run(
-            ["g++", "-std=c++17", "-fsyntax-only", f"-I{tmp}", str(cpp)],
+            ["g++", "-std=c++17", "-fsyntax-only", f"-I{_TENSOR_WRAPPER_HEADER.parent}", str(cpp)],
             check=True,
             capture_output=True,
             text=True,
@@ -89,6 +90,68 @@ def _assert_gpp(sources):
 # ---------------------------------------------------------------------------
 # INT / FP32: implicit cross-dtype stores lower to plain C casts
 # ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("group", [False, True])
+def test_aicpu_local_tensor_uses_pointer_and_declared_metadata(group):
+    @pl.jit(mode="aicpu_kernel")
+    def kernel(p: pl.Ptr[pl.DT_INT32], out: pl.Tensor[[4], pl.DT_INT32, pl.Output], n: pl.DT_INT32):
+        if group:
+            views = pl.make_tensor_group(p, [n], depth=1)
+            v = views[0]
+        else:
+            v = pl.make_tensor(p, [n], [1])
+        pl.setval(out, 0, pl.getval(v, 0))
+        pl.setval(out, 1, v.shape[0])
+        pl.setval(out, 2, v.stride[0])
+        pl.setval(out, 3, pl.numel(v))
+
+    _run_kernel(kernel, """
+int main() {
+    int32_t p[7] = {42}, out[4] = {};
+    kernel_impl_aicpu(p, out, 7);
+    return out[0] != 42 || out[1] != 7 || out[2] != 1 || out[3] != 7;
+}
+""")
+
+
+def test_aicpu_selected_tensor_carries_pointer_shape_and_stride():
+    @pl.jit(mode="aicpu_kernel")
+    def kernel(x: pl.Tensor[[D, D], pl.DT_INT32], y: pl.Tensor[[D, D], pl.DT_INT32],
+               out: pl.Tensor[[4], pl.DT_INT32, pl.Output], pick: pl.DT_INT32):
+        if pick:
+            selected = x
+        else:
+            selected = y
+        if selected is not None:
+            pl.setval(out, 0, selected.shape[0])
+            pl.setval(out, 1, selected.stride[0])
+            pl.setval(out, 2, pl.numel(selected))
+            pl.setval(out, 3, selected[1, 1])
+
+    _run_kernel(kernel, """
+int main() {
+    int32_t x[6] = {0, 0, 0, 0, 42}, y[12] = {0, 0, 0, 0, 0, 17}, out[4] = {};
+    kernel_impl_aicpu(x, y, out, 1, 2, 3, 3, 4);
+    if (out[0] != 2 || out[1] != 3 || out[2] != 6 || out[3] != 42) return 1;
+    kernel_impl_aicpu(nullptr, y, out, 0, 0, 0, 3, 4);
+    return out[0] != 3 || out[1] != 4 || out[2] != 12 || out[3] != 17;
+}
+""")
+
+
+def _run_kernel(kernel, main):
+    if not shutil.which("g++"):
+        pytest.skip("g++ not available")
+    sources = _generate(kernel)
+    with tempfile.TemporaryDirectory() as tmp:
+        cpp = Path(tmp, "view.cpp")
+        exe = Path(tmp, "view")
+        cpp.write_text(sources["kernel_source"] + main)
+        subprocess.run(
+            ["g++", "-std=c++17", f"-I{_TENSOR_WRAPPER_HEADER.parent}", str(cpp), "-o", str(exe)], check=True
+        )
+        subprocess.run([str(exe)], check=True)
 
 
 def test_implicit_store_conversions_are_plain_casts():
@@ -108,8 +171,8 @@ def test_implicit_store_conversions_are_plain_casts():
 
         sources = _generate(roundtrip)
         body = _impl_body(sources)
-        assert f"(({read_ptr})t_0_ptr" in body
-        assert f"*(({write_ptr})out_0_ptr" in body
+        assert f"(({read_ptr})t_0.data()" in body
+        assert f"*(({write_ptr})out_0.data()" in body
         assert store_cast in body
         _assert_gpp(sources)
 
@@ -141,8 +204,8 @@ def test_implicit_store_conversions_are_plain_casts():
     sources = _generate(bool_count)
     body = _impl_body(sources)
     # BOOL reads keep the bool pointer type; the counter runs in the int64 scalar domain.
-    assert "*((bool*)t_0_ptr" in body
-    assert "*((int32_t*)out_0_ptr" in body
+    assert "*((bool*)t_0.data()" in body
+    assert "*((int32_t*)out_0.data()" in body
     _assert_gpp(sources)
 
 
@@ -238,7 +301,7 @@ def test_arithmetic_promotion_and_python_semantics():
 
     body = _impl_body(_generate(u8_scale))
     # uint8 loads widen to the int64 scalar domain, the store narrows to int16.
-    assert "((int64_t)*((uint8_t*)t_0_ptr" in body
+    assert "((int64_t)*((uint8_t*)t_0.data()" in body
     assert "= ((int16_t)_expr_tmp_1_0);" in body
 
     @pl.jit(mode="aicpu_kernel")

@@ -47,12 +47,19 @@ import inspect
 import json
 import math
 from pathlib import Path
+import shutil
 
 from pypto.pypto_impl import ir
 
 from ..._errors import InvalidArgument, InvalidVal
-from ..aicpu_compile import _impl_name, _parse_aicpu_program, generate_aicpu_bare_body, reject_unsupported_aicpu_params
-from ..entry_params import collect_dyn_vars, cpp_type_from_dtype
+from ..aicpu_compile import (
+    _TENSOR_WRAPPER_HEADER,
+    _impl_name,
+    _parse_aicpu_program,
+    generate_aicpu_bare_body,
+    reject_unsupported_aicpu_params,
+)
+from ..entry_params import collect_dyn_vars, cpp_type_from_dtype, tensor_dynamic_axes
 from ..jit import _get_kernel_ir_function, _setup_arch_env
 from ..platform import normalize_arch
 
@@ -234,7 +241,6 @@ def generate_cpu_kernel_sources(
     op_cls = _camel(op_name)
 
     fill_lines: list[str] = []
-    dyn_source: dict[str, tuple[str, int]] = {}
     in_idx = out_idx = 0
     for spec in param_specs:
         kind = spec.kind.name
@@ -257,18 +263,11 @@ def generate_cpu_kernel_sources(
         fill_lines.append(
             f"    args.{spec.name} = ({local} != nullptr) ? static_cast<{cpp_t}*>({local}->GetData()) : nullptr;"
         )
-        for axis, dim in enumerate(spec.shape or []):
-            if isinstance(dim, str) and dim not in dyn_source:
-                dyn_source[dim] = (local, axis)
-
-    # Dynamic-dim tail of the launch ABI: a present tensor contributes its dim,
-    # an absent one packs 0 (the fast-launch None packing keeps the same ABI).
-    for dyn in dyn_vars:
-        local, axis = dyn_source[dyn]
-        fill_lines.append(
-            f"    args.{dyn} = ({local} != nullptr) "
-            f"? static_cast<int64_t>({local}->GetTensorShape()->GetDimSize({axis})) : 0;"
-        )
+        for axis in tensor_dynamic_axes(spec):
+            fill_lines.append(
+                f"    args.{spec.shape[axis]} = ({local} != nullptr) "
+                f"? static_cast<int64_t>({local}->GetTensorShape()->GetDimSize({axis})) : 0;"
+            )
 
     for spec, orig in zip(param_specs, param_names):
         kind = spec.kind.name
@@ -460,6 +459,7 @@ def _prepare_from_kernel(kernel, arch: str, op_type: str | None, out_dir, kernel
     header_path = out_dir / f"{op_name}_aicpu_args.h"
     cpp_path = out_dir / f"{op_name}_aicpu_kernel.cpp"
     json_path = out_dir / f"{op_name}_aicpu.json"
+    shutil.copyfile(_TENSOR_WRAPPER_HEADER, out_dir / _TENSOR_WRAPPER_HEADER.name)
     header_path.write_text(sources["args_header"], encoding="utf-8")
     cpp_path.write_text(sources["kernel_source"], encoding="utf-8")
     json_path.write_text(sources["op_json"], encoding="utf-8")

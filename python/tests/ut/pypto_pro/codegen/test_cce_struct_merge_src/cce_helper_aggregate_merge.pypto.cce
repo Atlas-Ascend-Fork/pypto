@@ -12,10 +12,13 @@ template<class Tile, uint32_t N> struct SyncedTile {
 struct CceMergeRec {
     int64_t tag;
 };
+#include <pypto_tensor_wrapper.h>
 #include <pypto_dump.h>
 __aicore__ inline void cce_helper_aggregate_merge_kernel_impl_vector(__gm__ int64_t* out_0_ptr, __gm__ int32_t* ring_out_0_ptr, int64_t sel_0, int64_t x_0)
 {
 
+    auto out_0 = pypto::TensorWrapper<int64_t, 1>{out_0_ptr, {static_cast<int64_t>(6)}, {static_cast<int64_t>(1)}};
+    auto ring_out_0 = pypto::TensorWrapper<int32_t, 1>{ring_out_0_ptr, {static_cast<int64_t>(2)}, {static_cast<int64_t>(1)}};
     CceMergeRec _array_0_0_storage[4];
     CceMergeRec _struct_1_0_storage;
     CceMergeRec _array_2_0_storage[4];
@@ -40,30 +43,30 @@ __aicore__ inline void cce_helper_aggregate_merge_kernel_impl_vector(__gm__ int6
     __inline_0_return_val_4->tag = 5;
     auto __pypto_load_0 = __inline_0_return_val_4->tag;
     auto _expr_tmp_3_0 = __pypto_load_0;
-    *((__gm__ int64_t*)out_0_ptr + 0) = _expr_tmp_3_0;
-    *((__gm__ int64_t*)out_0_ptr + 1) = sel_0;
+    *((__gm__ int64_t*)out_0.data() + (0 * (out_0.GetStride(0)))) = _expr_tmp_3_0;
+    *((__gm__ int64_t*)out_0.data() + (1 * (out_0.GetStride(0)))) = sel_0;
     _struct_1_0_storage.tag = x_0;
     auto __pypto_load_1 = _struct_1_0_storage.tag;
     auto _expr_tmp_4_0 = __pypto_load_1;
-    *((__gm__ int64_t*)out_0_ptr + 2) = _expr_tmp_4_0;
-    *((__gm__ int64_t*)out_0_ptr + 3) = x_0;
+    *((__gm__ int64_t*)out_0.data() + (2 * (out_0.GetStride(0)))) = _expr_tmp_4_0;
+    *((__gm__ int64_t*)out_0.data() + (3 * (out_0.GetStride(0)))) = x_0;
     _array_2_0_storage[0].tag = 1;
     auto __pypto_load_2 = _array_2_0_storage[0].tag;
     auto _expr_tmp_7_0 = __pypto_load_2;
-    *((__gm__ int64_t*)out_0_ptr + 4) = _expr_tmp_7_0;
+    *((__gm__ int64_t*)out_0.data() + (4 * (out_0.GetStride(0)))) = _expr_tmp_7_0;
     auto __pypto_load_3 = _array_0_0_storage[sel_0].tag;
     auto _expr_tmp_9_0 = __pypto_load_3;
     auto _expr_tmp_10_0 = static_cast<int64_t>((_expr_tmp_9_0 + sel_0));
-    *((__gm__ int64_t*)out_0_ptr + 5) = _expr_tmp_10_0;
+    *((__gm__ int64_t*)out_0.data() + (5 * (out_0.GetStride(0)))) = _expr_tmp_10_0;
     int64_t _tuple_anchor_11_0[] = {static_cast<int64_t>(2), static_cast<int64_t>(4)};
     _array_3_0_storage[0][1] = 3;
     _array_3_0_storage[1][2] = 5;
     auto __pypto_load_4 = _array_3_0_storage[0][1];
     auto _expr_tmp_16_0 = __pypto_load_4;
-    *((__gm__ int32_t*)ring_out_0_ptr + 0) = _expr_tmp_16_0;
+    *((__gm__ int32_t*)ring_out_0.data() + (0 * (ring_out_0.GetStride(0)))) = _expr_tmp_16_0;
     auto __pypto_load_5 = _array_3_0_storage[1][2];
     auto _expr_tmp_17_0 = __pypto_load_5;
-    *((__gm__ int32_t*)ring_out_0_ptr + 1) = _expr_tmp_17_0;
+    *((__gm__ int32_t*)ring_out_0.data() + (1 * (ring_out_0.GetStride(0)))) = _expr_tmp_17_0;
     return;
 }
 #endif

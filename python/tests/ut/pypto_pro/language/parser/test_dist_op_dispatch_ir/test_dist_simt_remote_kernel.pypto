@@ -1,12 +1,12 @@
 program #entry() {
     struct<Window>;
 
-    function simt_kernel incast(ptr<struct<Window>> %win_0, tensor<8, int32_t, tensor_view<-2, ND, %buf_ptr>> %buf_0) outcast() #entry(false) #type(SimtKernel) {
+    function simt_kernel incast(ptr<struct<Window>> %win_0, tensor<8, int32_t, tensor_view<1, ND>> %buf_0) outcast() #entry(false) #type(SimtKernel) {
         int32_t %_expr_tmp_0_0 = dist.window_get(%win_0, 0);
         int64_t %_expr_tmp_1_0 = ((cast int64_t %_expr_tmp_0_0) add 1);
         int32_t %_expr_tmp_2_0 = dist.window_get(%win_0, 1);
         int64_t %peer_0 = (%_expr_tmp_1_0 mod (cast int64_t %_expr_tmp_2_0));
-        tensor<8, int32_t, tensor_view<-2, ND, dist.remote_ptr(%win_0, ptr.make_ptr(%buf_0), %peer_0)>> %signal_0 = ptr.make_tensor(dist.remote_ptr(%win_0, ptr.make_ptr(%buf_0), %peer_0), tuple(8), tuple());
+        tensor<8, int32_t, tensor_view<1, ND>> %signal_0 = ptr.make_tensor(dist.remote_ptr(%win_0, tensor.data_ptr(%buf_0), %peer_0), tuple(8), tuple());
         uint32_t %tid_0 = simt.linear_thread_idx();
         tuple<uint32_t> %_tuple_anchor_3_0 = tuple(%tid_0);
         simt.atomic_add(%signal_0, tuple(%tid_0), 1);

@@ -1,0 +1,4 @@
+__transfer0.SetShape<3, 4>(static_cast<int64_t>(tile.tile.GetValidRow()), static_cast<int64_t>(tile.tile.GetValidCol()));
+__transfer0.SetStride<3, 4>(tensor.GetStride(0), tensor.GetStride(1));
+TASSIGN(__transfer0, tensor.data() + (0 * (tensor.GetStride(0)) + 0 * (tensor.GetStride(1))));
+TSTORE<decltype(tile.tile), std::remove_reference_t<decltype(__transfer0)>, decltype(fp.tile), AtomicType::AtomicAdd>(__transfer0, tile.tile, fp.tile);

@@ -18,6 +18,7 @@
 #include <any>
 #include <cstddef>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -713,12 +714,13 @@ TEST(SimtOpsTest, RejectsInvalidContextAxisAndLaunchBounds)
 TEST(SimtOpsTest, RejectsInvalidLaunchArgumentAbi)
 {
     auto& registry = OpRegistry::GetInstance();
-    auto invalid_tensor = MakeTensorVar("tensor", {256}, DataType::FP32);
+    auto nz_type = std::make_shared<TensorType>(std::vector<int64_t>{16, 16}, DataType::FP32, std::nullopt,
+                                                TensorView({}, Layout::NZ));
     std::vector<ExprPtr> tensor_args = {
         std::make_shared<ConstInt>(1, DataType::INT64, Sp()),
         std::make_shared<ConstInt>(1, DataType::INT64, Sp()),
         std::make_shared<ConstInt>(1, DataType::INT64, Sp()),
-        invalid_tensor,
+        std::make_shared<Var>("tensor", nz_type, Sp()),
     };
     EXPECT_THROW((void)registry.Create("simt.launch", tensor_args,
                                        Kwargs{{"callee", std::string("simt_entry")}, {"max_threads", 1}}, Sp()),

@@ -129,18 +129,16 @@ void IRTextDumper::VisitType_(const TensorTypePtr& op)
     PrintShape(op->shape_);
     stream_ << IR_PUN_COMMA << " " << op->dtype_.ToCTypeString();
     stream_ << IR_PUN_COMMA << " " << IR_KW_TENSOR_VIEW << IR_PUN_LT;
-    if (op->tensor_view_.has_value()) {
-        const auto& tv = op->tensor_view_.value();
-        if (tv.stride.empty()) {
-            stream_ << "-2";
-        } else {
-            PrintShape(tv.stride);
-        }
-        stream_ << IR_PUN_COMMA << " " << GetLayoutDict().Find(tv.layout);
-        if (tv.ptr.has_value()) {
-            stream_ << IR_PUN_COMMA << " ";
-            VisitExpr(tv.ptr.value());
-        }
+    const auto& tv = op->tensor_view_;
+    if (tv.stride.empty()) {
+        stream_ << "-2";
+    } else {
+        PrintShape(tv.stride);
+    }
+    stream_ << IR_PUN_COMMA << " " << GetLayoutDict().Find(tv.layout);
+    if (tv.ptr.has_value()) {
+        stream_ << IR_PUN_COMMA << " ";
+        VisitExpr(tv.ptr.value());
     }
     stream_ << IR_PUN_GT;
     stream_ << IR_PUN_GT;

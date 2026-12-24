@@ -332,6 +332,12 @@ StructuralHasher::ResultType StructuralHasher::HashType(const TypePtr& type)
             INTERNAL_CHECK(dim) << "structural_hash encountered null shape dimension in TypePtr";
             h = HashCombine(h, HashNode(dim));
         }
+        const auto& view = tensorType->tensor_view_;
+        h = HashCombine(h, static_cast<ResultType>(view.layout));
+        h = HashCombine(h, static_cast<ResultType>(view.stride.size()));
+        for (const auto& stride : view.stride) {
+            h = HashCombine(h, HashNode(stride));
+        }
     } else if (auto tileType = As<TileType>(type)) {
         if (auto mutexTile = As<MutexTileType>(type)) {
             h = HashCombine(h, static_cast<ResultType>(mutexTile->mutexCount_));

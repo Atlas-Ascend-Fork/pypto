@@ -45,7 +45,7 @@ def _compile_to_cce(kernel, arch: str | None = None, *, sanitizer=None) -> str:
 
 
 def _assert_cpp_golden(cpp, name):
-    golden = Path(__file__).with_name(f"test_cce_simt__{name}.pypto").read_text(encoding="utf-8")
+    golden = Path(__file__).with_name(f"test_cce_simt__{name}.pypto.cce").read_text(encoding="utf-8")
     assert cpp.rstrip("\n") == golden.rstrip("\n")
 
 
@@ -471,7 +471,7 @@ def test_simt_gm_tensor_codegen_uses_native_gm_pointers():
     assert ".GetValue(" not in function
     assert ".SetValue(" not in function
     assert launch_line.count("(__gm__ float*)") == 2
-    assert ".data()" not in launch_line
+    assert launch_line.count(".data()") == 2
 
 
 # ---------------------------------------------------------------------------
@@ -629,8 +629,9 @@ def test_non_simt_coordinates_preserve_dynamic_tensor_dimensions():
         for axis, record in enumerate(calls[position - 3:position]):
             assert record.args[1].value == 0
             bound = record.args[6].left.operand
-            assert isinstance(bound, ir.Var)
-            assert bound.same_as(call.args[0].type.shape[axis])
+            assert isinstance(bound, ir.Call) and bound.name == "tensor.shape"
+            assert bound.args[0].same_as(call.args[0])
+            assert bound.kwargs["axis"] == axis
 
 
 def test_explicit_getval_setval_keep_linear_offsets():
@@ -1999,6 +2000,25 @@ def test_tile_valid_shape_reports_effective_region_instead_of_allocation():
     assert len(findings) == 1
     assert "dim1" in findings[0].message
     assert "runtime valid_shape" in findings[0].message
+
+
+@pytest.mark.parametrize("view", ["direct", "selected", "dynamic_stride"])
+def test_simt_launch_rejects_noncontiguous_tensor(view):
+    @pl.vector_function(mode="simt", max_threads=1)
+    def write(data):
+        data[1] = 5
+
+    @pl.jit
+    def kernel(a: pl.Tensor[[8], pl.DT_INT32], b: pl.Tensor[[8], pl.DT_INT32], n: pl.DT_INT64):
+        with pl.section_vector():
+            selected = pl.make_tensor(a, [4], [n if view == "dynamic_stride" else 2])
+            if view == "selected":
+                if n > 0:
+                    selected = pl.make_tensor(b, [4], [2])
+            write[1](selected)
+
+    with pytest.raises(NotSupported, match="contiguous"):
+        _compile_to_cce(kernel)
 
 
 # Host: simt.launch retains the existing static Tensor shape contract.

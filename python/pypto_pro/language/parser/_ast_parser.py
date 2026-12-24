@@ -393,20 +393,6 @@ class ASTParser(
                 raise CommonInner(f"Vec Tile size must be a positive compile-time integer, got {size!r}")
             self._record_vec_high_water(int(addr.value), size)
 
-    @staticmethod
-    def _attach_ptr_to_tensor_type(name: str, param_type: ir.Type, span: ir.Span) -> ir.Type:
-        if not isinstance(param_type, ir.TensorType):
-            return param_type
-        # The raw pointer behind a tensor parameter always addresses global memory.
-        ptr_var = ir.Var(name + "_ptr", ir.PtrType(param_type.dtype, ir.MemorySpace.DDR), span)
-        tv = (
-            ir.TensorView()
-            if param_type.tensor_view is None
-            else ir.TensorView(param_type.tensor_view.stride, param_type.tensor_view.layout)
-        )
-        tv.ptr = ptr_var
-        return ir.TensorType(param_type.shape, param_type.dtype, param_type.memref, tv)
-
     def set_auto_mutex_enabled(self, enabled: bool) -> None:
         """Set automatic mutex emission for helper parsing."""
         self._auto_mutex = enabled
@@ -905,7 +891,7 @@ class ASTParser(
         subject = f"SIMT kernel Tensor parameter '{param_name}'"
         with current_span(param_span):
             _validate_simt_tensor_type(param_type, subject)
-        if any(not isinstance(dim, ir.ConstInt) for dim in param_type.shape):
+        if any(dim.value == -1 for dim in param_type.shape):
             raise InvalidType(f"{subject} requires a static shape", span=param_span)
 
     def _validate_vf_constant_annotation(self, arg: ast.arg, parameter_index: int, value: Any) -> None:
@@ -1032,7 +1018,7 @@ class ASTParser(
             )
             with current_span(span):
                 _check_type_compatible(annotated_type, callsite_type, what="VF parameter", name=arg.arg)
-        return self._attach_ptr_to_tensor_type(arg.arg, callsite_type, span)
+        return callsite_type
 
     def _resolve_annotated_param_type(self, arg: ast.arg, parameter_index: int, span: ir.Span) -> ir.Type:
         """Resolve a parameter of an eagerly parsed function."""
@@ -1046,7 +1032,6 @@ class ASTParser(
         param_type = self.type_resolver.resolve_param_type(
             arg.annotation, parameter_name=arg.arg, parameter_index=parameter_index
         )
-        param_type = self._attach_ptr_to_tensor_type(arg.arg, param_type, span)
         if self._current_func_type == ir.FunctionType.SimtKernel:
             self._validate_simt_kernel_param(arg.arg, param_type, span)
         return param_type

@@ -19,8 +19,9 @@ from pypto_pro._errors import InvalidArgument, InvalidOperation, InvalidShape, I
 import pypto_pro.language as pl
 import pypto_pro.language.distribute as pld
 from pypto_pro.runtime.kernel import parse_target_program
+from pypto_pro.runtime.platform import NpuArch
 import pytest
-from test_common import assert_ir_matches_dump
+from test_common import assert_ir_matches_dump, capture_codegen_targets
 
 _GOLDEN_DIR = Path(__file__).parent / "test_dist_op_dispatch_ir"
 
@@ -519,6 +520,59 @@ def buffer_channel_too_small(win: pld.Window):
 def buffer_channel_not_channel(win: pld.Window):
     with pl.section_vector():
         pld.buffer_channel(win, 512, 256)
+
+
+def test_cube_and_vector_share_the_window_abi():
+    @pl.jit(arch="3510", auto_mutex=False)
+    def kernel(win: pld.Window, x: pl.Tensor[[1], pl.DT_INT32]):
+        with pl.section_cube():
+            pl.system.bar_all()
+        with pl.section_vector():
+            ptr = pld.remote_ptr(win, x, 1)
+            pl.printf("%p\n", ptr)
+
+    cube, vector = capture_codegen_targets(kernel, NpuArch.DAV_3510, "")
+    assert cube.entry_params == vector.entry_params
+    assert len(cube.entry_params) == 2
+
+
+@pytest.mark.parametrize("write", [False, True])
+@pytest.mark.parametrize("selection", ["direct", "pair", "loop", "rebuild", "index"])
+def test_channel_rejects_non_contiguous_tensor_view(write, selection):
+    @pl.jit(arch="3510", auto_mutex=False)
+    def transfer(win: pld.Window, local: pl.Tensor[[8, 16], pl.DT_INT32],
+                 remote: pl.Tensor[[8, 8], pl.DT_INT32], i: pl.DT_INT32):
+        with pl.section_vector():
+            ch = pld.channel(win, 64, index=1)
+            base = local
+            if selection == "rebuild":
+                base = pl.make_tensor(local, local.shape)
+            subview = pl.tensor_view(base, [0, 0], [8, 8])
+            if selection == "pair":
+                pair = (subview, local)
+                if i > 0:
+                    pair = (pl.tensor_view(local, [0, 8], [8, 8]), local)
+                subview = pair[0]
+            elif selection == "index":
+                other = pl.tensor_view(local, [0, 8], [8, 8])
+                subview = (subview, other)[i % 2]
+            elif i > 0:
+                subview = pl.tensor_view(base, [0, 8], [8, 8])
+            if selection == "loop":
+                view = subview
+                for j in pl.range(i):
+                    if write:
+                        ch.write(ch.remote_ptr(remote), view)
+                    else:
+                        ch.read(view, ch.remote_ptr(remote))
+                    view = subview
+            elif write:
+                ch.write(ch.remote_ptr(remote), subview)
+            else:
+                ch.read(subview, ch.remote_ptr(remote))
+
+    with pytest.raises(InvalidShape, match="dense row-major"):
+        _parse(transfer)
 
 
 def test_dist_parse_errors():

@@ -11,14 +11,8 @@
 """CCE code generation for per-access tensor layout (the ``order`` kwarg).
 
 ``order`` picks which tensor axes an access walks and whether it walks them transposed, but
-that choice lands on the tensor's **GlobalTensor declaration**: the row/col strides are ctor
-arguments and ``Layout::DN`` is a template argument, so neither can vary per access. One
-declaration per tensor cannot serve two orders, so codegen emits one per layout and each
-access goes through the one matching its own ``order``.
-
-Two accesses that differ only in their row axis both come out ``Layout::ND``, so nothing
-downstream rejects the mismatch -- that is the silent case, and the reason this is checked
-here on the declarations rather than only on results.
+only the layout and dtype determine the transfer type. Each access binds the current
+tensor's address, window and strides to its shared descriptor.
 
 These read the generated C++ directly, so they need no device and no bisheng. The same
 kernels are run for real in
@@ -44,21 +38,13 @@ def _compile_to_cce(kernel) -> str:
     return _assemble_cv_source(cube, vector).content
 
 
-def _global_tensor_decls(source: str, tensor: str) -> list[str]:
-    """The ``using <name>Type = GlobalTensor<...>;`` lines declared for one tensor."""
-    pattern = re.compile(rf"using {re.escape(tensor)}\w*Type = GlobalTensor<[^;]*;")
-    return pattern.findall(source)
+def _global_tensor_decls(source: str) -> list[str]:
+    return re.findall(r"using \w+Type = pto::GlobalTensor<half, [^;]*;", source)
 
 
 def _tload_sources(source: str) -> list[str]:
     """The GlobalTensor instance each TLOAD reads through, in program order."""
     return re.findall(r"TLOAD\([^,]+,\s*([^)]+)\);", source)
-
-
-def _instance_strides(source: str, name: str) -> str:
-    match = re.search(rf"{re.escape(name)}Type {re.escape(name)}\([^;]*StrideDim5\(([^)]*)\)", source)
-    assert match is not None, f"no instance construction found for '{name}'"
-    return match.group(1)
 
 
 @pl.jit
@@ -116,48 +102,42 @@ def _transposed_only_kernel(x: pl.Tensor[[TILE, TILE], pl.DT_FP16], out: pl.Tens
         pl.store(out, acc.current(), [0, 0])
 
 
-def test_two_row_axes_get_one_declaration_each():
-    """Two orders that differ only in their row axis still need one declaration each."""
+def test_two_row_axes_share_one_declaration(assert_golden):
     source = _compile_to_cce(_mixed_row_axis_kernel)
-    decls = _global_tensor_decls(source, "x")
+    assert_golden(source, "cce", case="mixed_row_axis_kernel")
+    assert len(_global_tensor_decls(source)) == 1
 
-    assert len(decls) == 2, f"expected one declaration per layout, got {decls}"
 
-
-def test_each_load_walks_the_axes_its_own_order_names():
-    """The second load must not be routed through the first load's strides.
-
-    This is the silent bug: both declarations are Layout::ND, so nothing rejects the
-    mismatch -- the second load simply returned the first load's elements.
-    """
+def test_each_load_walks_the_axes_its_own_order_names(assert_golden):
     source = _compile_to_cce(_mixed_row_axis_kernel)
+    assert_golden(source, "cce", case="mixed_row_axis_kernel")
     inner_src, middle_src = _tload_sources(source)
+    assert inner_src == middle_src
+    first, second, stores = source.split("TLOAD(")
+    assert f"{inner_src}.SetStride<3, 4>(x_0.GetStride(2), x_0.GetStride(3))" in first
+    assert f"{middle_src}.SetStride<3, 4>(x_0.GetStride(1), x_0.GetStride(3))" in second
+    assert stores.count(f"{inner_src}.SetStride<") == 2
 
-    assert inner_src != middle_src, f"both loads read through '{inner_src}'"
-    # order=[2, 3] steps rows by axis 2 (DIM elements); order=[1, 3] by axis 1 (DIM * DIM).
-    assert _instance_strides(source, inner_src) == "1, 1, 1, 16, 1"
-    assert _instance_strides(source, middle_src) == "1, 1, 1, 16 * 16, 1"
 
-
-def test_row_major_and_transposed_do_not_share_a_declaration():
+def test_row_major_and_transposed_do_not_share_a_declaration(assert_golden):
     """A transposed load must not drag the row-major one into Layout::DN with it."""
     source = _compile_to_cce(_transposed_only_kernel)
-    decls = _global_tensor_decls(source, "x")
+    assert_golden(source, "cce", case="transposed_only_kernel")
+    decls = _global_tensor_decls(source)
 
     assert len(decls) == 1, f"one layout must stay one declaration, got {decls}"
     assert "Layout::DN" in decls[0]
-    # The first layout keeps the tensor's plain name whichever layout it happens to be, so a
-    # kernel that reads a tensor one way generates exactly what it did before variants existed.
-    assert decls[0].startswith("using x_0Type ")
+    assert "Layout::ND>;" in source
 
 
-def test_repeating_one_order_reuses_its_declaration():
+def test_repeating_one_order_reuses_its_declaration(assert_golden):
     """Only a *differing* layout adds a declaration; the same order twice does not."""
     source = _compile_to_cce(_single_order_kernel)
-    decls = _global_tensor_decls(source, "x")
+    assert_golden(source, "cce", case="single_order_kernel")
+    decls = _global_tensor_decls(source)
 
     assert len(decls) == 1, f"one layout must stay one declaration, got {decls}"
-    assert decls[0].startswith("using x_0Type ")
+    assert "Layout::ND" in decls[0]
     assert len(set(_tload_sources(source))) == 1
 
 

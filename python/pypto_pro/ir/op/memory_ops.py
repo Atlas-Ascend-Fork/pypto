@@ -76,6 +76,7 @@ from .hif4_ops import (
     extra_combos,
     reject_transposed_order,
 )
+from .ptr_ops import tensor_shape
 from .tile_ops import (
     _ACC_FRACTAL,
     _DEFAULT_FRACTAL,
@@ -171,7 +172,7 @@ def _validate_offsets(
 
     for i, (off, limit) in enumerate(zip(offsets, shape)):
         limit_val = _const_int_value(limit) if check_bounds else None
-        upper_bound = limit_val - 1 if limit_val is not None else None
+        upper_bound = limit_val - 1 if limit_val is not None and limit_val >= 0 else None
         require_int(
             off,
             subject=f"{op_name}: offset[{i}]",
@@ -211,10 +212,11 @@ def _validate_extent(
             f"got {len(extent)}"
         )
     for i, (offset, size, limit) in enumerate(zip(offsets, extent, shape, strict=True)):
-        require_int(size, subject=f"{op_name}: extent[{i}]", lower_bound=0, upper_bound=_const_int_value(limit))
-        offset_value = _const_int_value(offset)
-        size_value = _const_int_value(size)
         limit_value = _const_int_value(limit)
+        if limit_value == -1:
+            limit_value = None
+        size_value = require_int(size, subject=f"{op_name}: extent[{i}]", lower_bound=0, upper_bound=limit_value)
+        offset_value = _const_int_value(offset)
         if (offset_value is not None and size_value is not None and limit_value is not None
                 and offset_value + size_value > limit_value):
             raise InvalidVal(
@@ -262,8 +264,7 @@ def _validate_nz_transfer_axes(
     op_name: str,
 ) -> None:
     """Require a GM NZ transfer's 2D Tile to map to the Tensor's final M/N axes."""
-    tensor_view = getattr(tensor_type, "tensor_view", None)
-    if tensor_view is None or tensor_view.layout != Layout.NZ:
+    if tensor_type.tensor_view.layout != Layout.NZ:
         return
 
     tensor_ndim = len(tensor_type.shape)
@@ -692,7 +693,7 @@ def _ir_store_dw(
             span=span,
         )
 
-    _dst_declared = getattr(getattr(dst_tensor.type, "tensor_view", None), "layout", None)
+    _dst_declared = dst_tensor.type.tensor_view.layout
     tensor_rank = len(dst_tensor.type.shape)
     _expected_layout = Layout.NCDHW if tensor_rank == 5 else Layout.NCHW
     if tensor_rank not in (4, 5) or _dst_declared != _expected_layout:
@@ -731,8 +732,9 @@ def _ir_store_dw(
             )
 
     c0 = _conv_c0_elems(dst_dt)
-    dst_shape = _const_int_values(dst_tensor.type.shape)
-    if dst_shape is not None and all(dim is not None for dim in dst_shape):
+    dst_shape = [dim.value for dim in dst_tensor.type.shape]
+    all_dims_static = -1 not in dst_shape
+    if all_dims_static:
         if tensor_rank == 5:
             cout, cin, kd, kh, kw = dst_shape
         else:
@@ -761,27 +763,28 @@ def _ir_store_dw(
                 span=span,
             )
 
-    if kd_off is not None and not 0 <= kd_off < kd:
-        raise InvalidShape(
-            f"{op_name}: the dw store Kd offset ({kd_off}) must be a tap index in [0, {kd})",
-            span=span,
-        )
-    if kh_off is not None and not 0 <= kh_off < kh:
-        raise InvalidShape(
-            f"{op_name}: the dw store Kh offset ({kh_off}) must be a tap index in [0, {kh})",
-            span=span,
-        )
-    if kw_off is not None and not 0 <= kw_off < kw:
-        raise InvalidShape(
-            f"{op_name}: the dw store Kw offset ({kw_off}) must be a tap index in [0, {kw})",
-            span=span,
-        )
+        if kd_off is not None and not 0 <= kd_off < kd:
+            raise InvalidShape(
+                f"{op_name}: the dw store Kd offset ({kd_off}) must be a tap index in [0, {kd})",
+                span=span,
+            )
+        if kh_off is not None and not 0 <= kh_off < kh:
+            raise InvalidShape(
+                f"{op_name}: the dw store Kh offset ({kh_off}) must be a tap index in [0, {kh})",
+                span=span,
+            )
+        if kw_off is not None and not 0 <= kw_off < kw:
+            raise InvalidShape(
+                f"{op_name}: the dw store Kw offset ({kw_off}) must be a tap index in [0, {kw})",
+                span=span,
+            )
+
     if cin_off is not None and cin_off % c0 != 0:
         raise InvalidShape(
             f"{op_name}: the dw store Cin offset ({cin_off}) must be a multiple of C0 ({c0})",
             span=span,
         )
-    if cout_off is not None and dst_shape is not None and cout_off + m_l0 > cout:
+    if all_dims_static and cout_off is not None and cout_off + m_l0 > cout:
         raise InvalidShape(
             f"{op_name}: offset[0] ({cout_off}) + m_l0 ({m_l0}) exceeds the output "
             f"Cout extent ({cout})",
@@ -817,7 +820,7 @@ def _ir_store_conv(
     Lowers to pto-isa's fixpipe TStoreAccNCHW / TStoreAccNCDHW: the tile is the
     per-store fractal block and the offsets name the window start per GM axis.
     """
-    _dst_declared = getattr(getattr(dst_tensor.type, "tensor_view", None), "layout", None)
+    _dst_declared = dst_tensor.type.tensor_view.layout
     src_mem = getattr(getattr(src_tile.type, "memref", None), "memory_space", None)
     if src_mem != MemorySpace.Acc or len(src_tile.type.shape) != 2:
         raise NotSupported(
@@ -899,7 +902,7 @@ def _ir_store(
             span=actual_span,
         )
 
-    _dst_declared = getattr(getattr(dst_tensor.type, "tensor_view", None), "layout", None)
+    _dst_declared = dst_tensor.type.tensor_view.layout
     if _dst_declared in (Layout.NCHW, Layout.NCDHW):
         return _ir_store_conv(
             dst_tensor,
@@ -1061,14 +1064,11 @@ def _check_init_output_bounds(
         raise InvalidShape(f"init_output: size must be a positive element count, got {size_val}")
     if offset_val is None or size_val is None:
         return
-    # TensorType.shape has the same dim structure as TileType.shape (ConstInt/int
-    # for static dims, other Exprs for dynamic ones).
-    static_shape = _const_int_values(tensor_type.shape)
-    if static_shape is None:
-        return
     numel = 1
-    for dim in static_shape:
-        numel *= dim
+    for dim in tensor_type.shape:
+        if dim.value == -1:
+            return
+        numel *= dim.value
     if offset_val + size_val > numel:
         raise InvalidShape(
             f"init_output: offset ({offset_val}) + size ({size_val}) exceeds tensor element count ({numel})"
@@ -1079,13 +1079,8 @@ def _check_init_output_bounds(
 def _build_numel(self, tensor: Expr, *, span: Span | None = None) -> Expr:
     """``pl.numel(t)`` -- element count of the tensor (AICPU kernel surface).
 
-    Mirrors the cpp ``tensor->NumElements()``: the shape product, folded from
-    the tensor's TensorType dims (compile-time type computation; dynamic
-    dims stay runtime, no device op call is emitted). Only AICPU kernels
-    support the surface: the builder itself rejects other function types so
-    the rejection is the standard op-channel message regardless of syntax.
+    Dynamic extents are read from the current tensor value.
     """
-    from ..._errors import InvalidType, NotSupported
     if self._target != _ir_core.SectionKind.Aicpu:
         raise NotSupported(
             "pl.numel() is only supported in aicpu kernels",
@@ -1094,12 +1089,12 @@ def _build_numel(self, tensor: Expr, *, span: Span | None = None) -> Expr:
         )
     if not isinstance(tensor, _ir_core.Expr) or not isinstance(tensor.type, _ir_core.TensorType):
         raise InvalidType("pl.numel() requires a tensor", span=span)
-    if not tensor.type.shape:
+    shape = tensor_shape(tensor, span)
+    if not shape:
         return _ir_core.ConstInt(1, _ir_core.DataType.INT64, span)
-    count = None
-    for dim in tensor.type.shape:
-        term = dim if isinstance(dim, _ir_core.Expr) else _ir_core.ConstInt(dim, _ir_core.DataType.INT64, span)
-        count = term if count is None else _make_binary_op("mul", count, term, span)
+    count = shape[0]
+    for dim in shape[1:]:
+        count = _make_binary_op("mul", count, dim, span)
     return count
 
 
@@ -2323,7 +2318,7 @@ def _validate_load_stride(
 ) -> None:
     """Ordinary ND loads copy a contiguous burst, not a strided gather."""
     view = tensor.type.tensor_view
-    if view is None or view.layout != Layout.ND or not view.stride:
+    if view.layout != Layout.ND:
         return
     if _tile_layout(out.type) in (Layout.ZZ, Layout.NN):
         return  # MX scale loads use a separate physical phase axis.
@@ -2334,8 +2329,8 @@ def _validate_load_stride(
     # Match codegen's DN single-column access: its burst runs along rows.
     if tile_dims is not None and not is_transpose and _has_unit_last_axis(out.type.shape):
         axis = tile_dims[0]
-    stride = _const_int_value(view.stride[axis])
-    if stride is not None and stride != 1:
+    stride = view.stride[axis].value
+    if stride not in (-1, 1):
         raise InvalidArgument(
             f"{op_name}: ND loads require a stride of 1 "
             f"on contiguous axis {axis}, got {stride}"
@@ -2380,8 +2375,8 @@ def _validate_merged_row_load(
         raise InvalidType(f"{op_name}: dtype mismatch between dst tile and src tensor")
     if int(tensor.type.dtype.get_bit()) not in (8, 16, 32):
         raise InvalidType(f"{op_name}: merged-row loads require 8, 16 or 32-bit elements")
-    view = getattr(tensor.type, "tensor_view", None)
-    if view is not None and view.stride and _const_int_value(view.stride[-1]) != 1:
+    strides = tensor.type.tensor_view.stride
+    if strides and strides[-1].value != 1:
         raise InvalidArgument(f"{op_name}: merged-row loads require a compile-time column stride of 1")
 
     tile_shape = list(out.type.shape)
@@ -2445,8 +2440,8 @@ def _validate_merged_row_load(
     if not 0 < rows <= 0xFFFF:
         raise InvalidShape(f"{op_name}: nd2nz destination row stride is 16-bit; got {rows} merged rows")
 
-    inner = _const_int_value(tensor.type.shape[tile_dims[1]])
-    if inner is None:
+    inner = tensor.type.shape[tile_dims[1]].value
+    if inner == -1:
         # Keep a dynamic middle extent for lowering. It splits the runtime valid
         # region into complete matrices and an optional partial final matrix.
         return -1

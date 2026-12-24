@@ -1,0 +1,15 @@
+__transfer0.SetStride<3, 4>(int64_t{1} * tensor.GetShape(0), 1);
+pto::Tile<pto::TileType::Vec, int64_t, 1, 64, pto::BLayout::RowMajor, -1, -1, pto::SLayout::NoneBox, 512> __transfer0_tile0(1, 64);
+TASSIGN(__transfer0_tile0, 0x0);
+get_buf(PIPE_V, 0, 0);
+TEXPANDS(__transfer0_tile0, 0);
+rls_buf(PIPE_V, 0, 0);
+get_buf(PIPE_MTE3, 0, 0);
+for (int64_t __io_i = 0; __io_i < static_cast<int64_t>(1024); __io_i += 64) {
+    int64_t __io_chunk = (64 < (static_cast<int64_t>(1024) - __io_i)) ? 64 : (static_cast<int64_t>(1024) - __io_i);
+    __transfer0_tile0.SetValidShape(1, __io_chunk);
+    __transfer0.SetShape<pto::GlobalTensorDim::DIM_3, pto::GlobalTensorDim::DIM_4>(1, __io_chunk);
+    TASSIGN(__transfer0, tensor.data() + (0 + __io_i));
+    TSTORE(__transfer0, __transfer0_tile0);
+}
+rls_buf(PIPE_MTE3, 0, 0);

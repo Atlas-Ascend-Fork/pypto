@@ -258,6 +258,8 @@ class TestEndToEndAicpuKernel:
     def test_tensor_and_ptr_optionals_adapt_identically(self, kernel, tmp_path):
         result = opc_codegen._prepare_from_kernel(kernel, "3510", None, tmp_path, "libprobe.so")
         src = (tmp_path / "offline_adapter_probe_aicpu_kernel.cpp").read_text(encoding="utf-8")
+        assert '#include "pypto_tensor_wrapper.h"' in src
+        assert (tmp_path / "pypto_tensor_wrapper.h").is_file()
         # Same slot ordering as the signature: cu_q -> Input(0), the Output is
         # independent, then seqused (Ptr) and opt_buf (Tensor) take Input(1)/(2).
         assert "aicpu::Tensor* t_in0 = ctx.Input(0);" in src
@@ -273,7 +275,7 @@ class TestEndToEndAicpuKernel:
         assert 'GetAttrValueOpt(ctx, "heads", args.heads_0);' in src
         # Absent optional tensor's dynamic dim packs 0.
         assert (
-            "args.__pypto_dyn_opt_buf_0 = (t_in2 != nullptr) "
+            "args.__pypto_dyn_opt_buf_0_d0 = (t_in2 != nullptr) "
             "? static_cast<int64_t>(t_in2->GetTensorShape()->GetDimSize(0)) : 0;"
         ) in src
         # Status ABI: the adapter maps the impl's KERNEL_STATUS return onto the

@@ -9,10 +9,12 @@ template<class Tile, uint32_t N> struct SyncedTile {
 };
 #endif
 #include <pypto_datamove.h>
+#include <pypto_tensor_wrapper.h>
 #include <pypto_dump.h>
 __aicore__ inline void _cg_merge4_l0a_impl_cube(__gm__ half* t_0_ptr)
 {
 
+    auto t_0 = pypto::TensorWrapper<half, 2>{t_0_ptr, {static_cast<int64_t>(64), static_cast<int64_t>(64)}, {static_cast<int64_t>(64), static_cast<int64_t>(1)}};
     int64_t _tuple_anchor_0_0[] = {static_cast<int64_t>(16), static_cast<int64_t>(16)};
     int64_t _tuple_anchor_1_0[] = {static_cast<int64_t>(16), static_cast<int64_t>(16)};
     using d0_0_Type = SyncedTile<Tile<TileType::Left, half, 16, 16, BLayout::ColMajor, -1, -1, SLayout::RowMajor, 512, PadValue::Null, CompactMode::Normal>, 0>;

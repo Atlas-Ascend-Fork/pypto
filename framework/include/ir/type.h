@@ -455,40 +455,13 @@ using ShapedTypePtr = std::shared_ptr<const ShapedType>;
  */
 class TensorType : public ShapedType {
 public:
-    std::optional<TensorView> tensor_view_; ///< Optional tensor view information
+    TensorView tensor_view_; ///< Ordinary layouts default to contiguous strides
 
-    TensorType(std::vector<ExprPtr> shape, DataType dtype)
-        : ShapedType(dtype, std::move(shape)), tensor_view_(std::nullopt)
-    {}
-
-    TensorType(std::vector<ExprPtr> shape, DataType dtype, MemRefPtr memref)
-        : ShapedType(dtype, std::move(shape), std::move(memref)), tensor_view_(std::nullopt)
-    {}
-
-    /**
-     * \brief Create a tensor type with optional memory reference (shared_ptr)
-     *
-     * \param shape Shape dimensions
-     * \param dtype Element data type
-     * \param memref Optional memory reference (shared pointer)
-     */
-    TensorType(std::vector<ExprPtr> shape, DataType dtype, std::optional<MemRefPtr> memref)
-        : ShapedType(dtype, std::move(shape), std::move(memref)), tensor_view_(std::nullopt)
-    {}
-
-    TensorType(const std::vector<int64_t>& shape, DataType dtype, std::optional<MemRefPtr> memref)
-        : ShapedType(dtype, shape, std::move(memref)), tensor_view_(std::nullopt)
-    {}
-
-    TensorType(std::vector<ExprPtr> shape, DataType dtype, std::optional<MemRefPtr> memref,
-               std::optional<TensorView> tensorView)
-        : ShapedType(dtype, std::move(shape), std::move(memref)), tensor_view_(std::move(tensorView))
-    {}
+    TensorType(std::vector<ExprPtr> shape, DataType dtype, std::optional<MemRefPtr> memref = std::nullopt,
+               std::optional<TensorView> tensorView = std::nullopt);
 
     TensorType(const std::vector<int64_t>& shape, DataType dtype, std::optional<MemRefPtr> memref,
-               std::optional<TensorView> tensorView)
-        : ShapedType(dtype, shape, std::move(memref)), tensor_view_(std::move(tensorView))
-    {}
+               std::optional<TensorView> tensorView = std::nullopt);
 
     [[nodiscard]] ObjectKind GetKind() const override { return ObjectKind::TensorType; }
     [[nodiscard]] std::string TypeName() const override { return "TensorType"; }

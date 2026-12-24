@@ -70,11 +70,11 @@ class StructParserMixin:
         self._storage_origins[var] = (self._storage_scopes[-1],)
         return var
 
-    def _bind_value(self, name: str, value: ir.Expr, span: ir.Span, var_type=None) -> ir.Var:
+    def _bind_value(self, name: str, value: ir.Expr, span: ir.Span) -> ir.Var:
         """A second name for an existing aggregate address needs no new SSA definition."""
-        if var_type is None and isinstance(value, ir.Var) and _is_reference_type(value.type):
+        if isinstance(value, ir.Var) and _is_reference_type(value.type):
             return value
-        var = self.builder.let(name, value, var_type=var_type, span=span)
+        var = self.builder.let(name, value, span=span)
         self._inherit_storage_origins(var, value)
         self._inherit_struct_field_ref(var, value)
         return var

@@ -24,6 +24,7 @@
 #include <utility>
 #include <vector>
 
+#include "cce_golden.h"
 #include "codegen/cce/cce_codegen.h"
 #include "core/dtype.h"
 #include "ir/expr.h"
@@ -574,6 +575,7 @@ TEST(CCESimtCodegenTest, GeneratesContextCalleesMemoryAccessAndLaunch)
 {
     CCECodegen codegen(ir::SectionKind::Vector);
     std::string generated = codegen.GenerateSingle(MakeSimtProgram(), npu::tile_fwk::NPUArch::DAV_3510);
+    EXPECT_EQ(generated, ReadCceGolden("simt_context.pypto.cce"));
 
     auto add_pos = generated.find("__simt_callee__ inline float add_scalar(");
     auto store_pos = generated.find("__simt_callee__ inline void store_scalar(");
@@ -619,7 +621,7 @@ TEST(CCESimtCodegenTest, GeneratesContextCalleesMemoryAccessAndLaunch)
     ASSERT_FALSE(launch_line.empty());
     EXPECT_NE(launch_line.find("cce::dim3{8, 4, 8}"), std::string::npos);
     EXPECT_EQ(CountOccurrences(launch_line, "(__ubuf__ float*)"), 1u);
-    EXPECT_EQ(CountOccurrences(launch_line, ".data()"), 1u);
+    EXPECT_EQ(CountOccurrences(launch_line, ".data()"), 2u);
     EXPECT_EQ(CountOccurrences(launch_line, ".GetValidRow()"), 1u);
     EXPECT_EQ(CountOccurrences(launch_line, ".GetValidCol()"), 1u);
     EXPECT_EQ(CountOccurrences(launch_line, "(__gm__ float*)"), 1u);

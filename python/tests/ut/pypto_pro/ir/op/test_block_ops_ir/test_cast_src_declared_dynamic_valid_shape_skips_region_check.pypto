@@ -1,4 +1,4 @@
-function main incast(tensor<64 x 64, float, tensor_view<-2, ND, %src_ptr>> %src_0, tensor<64 x 128, float, tensor_view<-2, ND, %output_ptr>> %output_0) outcast() #entry(false) #type(pro) {
+function main incast(tensor<64 x 64, float, tensor_view<64 x 1, ND>> %src_0, tensor<64 x 128, float, tensor_view<128 x 1, ND>> %output_0) outcast() #entry(false) #type(pro) {
     tuple<int64_t, int64_t> %_tuple_anchor_0_0 = tuple(64, 64);
     tuple<int64_t, int64_t> %_tuple_anchor_1_0 = tuple(-1, -1);
     tuple<int64_t, int64_t> %_tuple_anchor_2_0 = tuple(64, 128);
@@ -9,6 +9,6 @@ function main incast(tensor<64 x 64, float, tensor_view<-2, ND, %src_ptr>> %src_
     block.load(%src_tile_0, %src_0, tuple(0, 0));
     block.cast(%dst_tile_0, %src_tile_0, target_type=float, mode=0);
     tuple<int64_t, int64_t> %_tuple_anchor_5_0 = tuple(0, 0);
-    tensor<64 x 128, float, tensor_view<-2, ND, %output_ptr>> %_test_result_0 = block.store(%output_0, %dst_tile_0, tuple(0, 0));
+    tensor<64 x 128, float, tensor_view<128 x 1, ND>> %_test_result_0 = block.store(%output_0, %dst_tile_0, tuple(0, 0));
     return;
 }

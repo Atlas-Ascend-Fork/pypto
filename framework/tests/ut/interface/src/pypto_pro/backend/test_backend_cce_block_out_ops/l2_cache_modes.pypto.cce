@@ -9,47 +9,56 @@ template<class Tile, uint32_t N> struct SyncedTile {
     int64_t mutex_ids[N];
 };
 #endif
+#include <pypto_tensor_wrapper.h>
 #include <pypto_dump.h>
 __aicore__ inline void kernel_impl_vector(__gm__ half* tensor_ptr)
 {
 
-    using tensorShapeDim5 = pto::TileShape2D<half, pto::DYNAMIC, pto::DYNAMIC, Layout::ND>;
-    using tensorStrideDim5 = pto::Stride<-1, -1, -1, -1, -1>;
-    using tensorType = GlobalTensor<half, tensorShapeDim5, tensorStrideDim5, Layout::ND>;
-    tensorType tensor(tensor_ptr, tensorShapeDim5(), tensorStrideDim5(1, 1, 1, 32, 1));
-
+    auto tensor = pypto::TensorWrapper<half, 2>{tensor_ptr, {static_cast<int64_t>(32), static_cast<int64_t>(32)}, {static_cast<int64_t>(32), static_cast<int64_t>(1)}};
+    using __transfer0Type = pto::GlobalTensor<half, pto::TileShape2D<half, pto::DYNAMIC, pto::DYNAMIC, Layout::ND>, pto::Stride<1, 1, 1, -1, -1>, Layout::ND>;
+    __transfer0Type __transfer0;
     using tile_Type = SyncedTile<Tile<TileType::Vec, half, 16, 16, BLayout::RowMajor, -1, -1, SLayout::NoneBox, 512, PadValue::Null, CompactMode::Normal>, 0>;
     tile_Type tile{tile_Type::PtoTile(16, 16), {}};
-    tensor.SetShape<pto::GlobalTensorDim::DIM_3, pto::GlobalTensorDim::DIM_4>(static_cast<int64_t>(tile.tile.GetValidRow()), static_cast<int64_t>(tile.tile.GetValidCol()));
-    TASSIGN(tensor, tensor_ptr + (0 * (32) + 0));
-    TLOAD<TLoadL2Hint::NormalFirstVictim>(tile.tile, tensor);
-    tensor.SetShape<pto::GlobalTensorDim::DIM_3, pto::GlobalTensorDim::DIM_4>(static_cast<int64_t>(tile.tile.GetValidRow()), static_cast<int64_t>(tile.tile.GetValidCol()));
-    TASSIGN(tensor, tensor_ptr + (0 * (32) + 0));
-    TLOAD<TLoadL2Hint::NormalLastVictim>(tile.tile, tensor);
-    tensor.SetShape<pto::GlobalTensorDim::DIM_3, pto::GlobalTensorDim::DIM_4>(static_cast<int64_t>(tile.tile.GetValidRow()), static_cast<int64_t>(tile.tile.GetValidCol()));
-    TASSIGN(tensor, tensor_ptr + (0 * (32) + 0));
-    TLOAD<TLoadL2Hint::NormalPersistent>(tile.tile, tensor);
-    tensor.SetShape<pto::GlobalTensorDim::DIM_3, pto::GlobalTensorDim::DIM_4>(static_cast<int64_t>(tile.tile.GetValidRow()), static_cast<int64_t>(tile.tile.GetValidCol()));
-    TASSIGN(tensor, tensor_ptr + (0 * (32) + 0));
-    TLOAD<TLoadL2Hint::NotAllocKeep>(tile.tile, tensor);
-    tensor.SetShape<pto::GlobalTensorDim::DIM_3, pto::GlobalTensorDim::DIM_4>(static_cast<int64_t>(tile.tile.GetValidRow()), static_cast<int64_t>(tile.tile.GetValidCol()));
-    TASSIGN(tensor, tensor_ptr + (0 * (32) + 0));
-    TLOAD<TLoadL2Hint::NotAllocClean>(tile.tile, tensor);
-    tensor.SetShape<pto::GlobalTensorDim::DIM_3, pto::GlobalTensorDim::DIM_4>(static_cast<int64_t>(tile.tile.GetValidRow()), static_cast<int64_t>(tile.tile.GetValidCol()));
-    TASSIGN(tensor, tensor_ptr + (0 * (32) + 0));
-    TLOAD<TLoadL2Hint::NotAllocDrop>(tile.tile, tensor);
-    tensor.SetShape<pto::GlobalTensorDim::DIM_3, pto::GlobalTensorDim::DIM_4>(static_cast<int64_t>(tile.tile.GetValidRow()), static_cast<int64_t>(tile.tile.GetValidCol()));
-    TASSIGN(tensor, tensor_ptr + (0 * (32) + 0));
-    TSTORE<TStoreL2Hint::NormalFirstVictim, decltype(tile.tile), std::remove_reference_t<decltype(tensor)>>(tensor, tile.tile);
-    tensor.SetShape<pto::GlobalTensorDim::DIM_3, pto::GlobalTensorDim::DIM_4>(static_cast<int64_t>(tile.tile.GetValidRow()), static_cast<int64_t>(tile.tile.GetValidCol()));
-    TASSIGN(tensor, tensor_ptr + (0 * (32) + 0));
-    TSTORE<TStoreL2Hint::NormalLastVictim, decltype(tile.tile), std::remove_reference_t<decltype(tensor)>>(tensor, tile.tile);
-    tensor.SetShape<pto::GlobalTensorDim::DIM_3, pto::GlobalTensorDim::DIM_4>(static_cast<int64_t>(tile.tile.GetValidRow()), static_cast<int64_t>(tile.tile.GetValidCol()));
-    TASSIGN(tensor, tensor_ptr + (0 * (32) + 0));
-    TSTORE<TStoreL2Hint::NormalPersistent, decltype(tile.tile), std::remove_reference_t<decltype(tensor)>>(tensor, tile.tile);
-    tensor.SetShape<pto::GlobalTensorDim::DIM_3, pto::GlobalTensorDim::DIM_4>(static_cast<int64_t>(tile.tile.GetValidRow()), static_cast<int64_t>(tile.tile.GetValidCol()));
-    TASSIGN(tensor, tensor_ptr + (0 * (32) + 0));
-    TSTORE<TStoreL2Hint::NotAllocClean, decltype(tile.tile), std::remove_reference_t<decltype(tensor)>>(tensor, tile.tile);
+    __transfer0.SetShape<3, 4>(static_cast<int64_t>(tile.tile.GetValidRow()), static_cast<int64_t>(tile.tile.GetValidCol()));
+    __transfer0.SetStride<3, 4>(tensor.GetStride(0), tensor.GetStride(1));
+    TASSIGN(__transfer0, tensor.data() + (0 * (tensor.GetStride(0)) + 0 * (tensor.GetStride(1))));
+    TLOAD<TLoadL2Hint::NormalFirstVictim>(tile.tile, __transfer0);
+    __transfer0.SetShape<3, 4>(static_cast<int64_t>(tile.tile.GetValidRow()), static_cast<int64_t>(tile.tile.GetValidCol()));
+    __transfer0.SetStride<3, 4>(tensor.GetStride(0), tensor.GetStride(1));
+    TASSIGN(__transfer0, tensor.data() + (0 * (tensor.GetStride(0)) + 0 * (tensor.GetStride(1))));
+    TLOAD<TLoadL2Hint::NormalLastVictim>(tile.tile, __transfer0);
+    __transfer0.SetShape<3, 4>(static_cast<int64_t>(tile.tile.GetValidRow()), static_cast<int64_t>(tile.tile.GetValidCol()));
+    __transfer0.SetStride<3, 4>(tensor.GetStride(0), tensor.GetStride(1));
+    TASSIGN(__transfer0, tensor.data() + (0 * (tensor.GetStride(0)) + 0 * (tensor.GetStride(1))));
+    TLOAD<TLoadL2Hint::NormalPersistent>(tile.tile, __transfer0);
+    __transfer0.SetShape<3, 4>(static_cast<int64_t>(tile.tile.GetValidRow()), static_cast<int64_t>(tile.tile.GetValidCol()));
+    __transfer0.SetStride<3, 4>(tensor.GetStride(0), tensor.GetStride(1));
+    TASSIGN(__transfer0, tensor.data() + (0 * (tensor.GetStride(0)) + 0 * (tensor.GetStride(1))));
+    TLOAD<TLoadL2Hint::NotAllocKeep>(tile.tile, __transfer0);
+    __transfer0.SetShape<3, 4>(static_cast<int64_t>(tile.tile.GetValidRow()), static_cast<int64_t>(tile.tile.GetValidCol()));
+    __transfer0.SetStride<3, 4>(tensor.GetStride(0), tensor.GetStride(1));
+    TASSIGN(__transfer0, tensor.data() + (0 * (tensor.GetStride(0)) + 0 * (tensor.GetStride(1))));
+    TLOAD<TLoadL2Hint::NotAllocClean>(tile.tile, __transfer0);
+    __transfer0.SetShape<3, 4>(static_cast<int64_t>(tile.tile.GetValidRow()), static_cast<int64_t>(tile.tile.GetValidCol()));
+    __transfer0.SetStride<3, 4>(tensor.GetStride(0), tensor.GetStride(1));
+    TASSIGN(__transfer0, tensor.data() + (0 * (tensor.GetStride(0)) + 0 * (tensor.GetStride(1))));
+    TLOAD<TLoadL2Hint::NotAllocDrop>(tile.tile, __transfer0);
+    __transfer0.SetShape<3, 4>(static_cast<int64_t>(tile.tile.GetValidRow()), static_cast<int64_t>(tile.tile.GetValidCol()));
+    __transfer0.SetStride<3, 4>(tensor.GetStride(0), tensor.GetStride(1));
+    TASSIGN(__transfer0, tensor.data() + (0 * (tensor.GetStride(0)) + 0 * (tensor.GetStride(1))));
+    TSTORE<TStoreL2Hint::NormalFirstVictim, decltype(tile.tile), std::remove_reference_t<decltype(__transfer0)>>(__transfer0, tile.tile);
+    __transfer0.SetShape<3, 4>(static_cast<int64_t>(tile.tile.GetValidRow()), static_cast<int64_t>(tile.tile.GetValidCol()));
+    __transfer0.SetStride<3, 4>(tensor.GetStride(0), tensor.GetStride(1));
+    TASSIGN(__transfer0, tensor.data() + (0 * (tensor.GetStride(0)) + 0 * (tensor.GetStride(1))));
+    TSTORE<TStoreL2Hint::NormalLastVictim, decltype(tile.tile), std::remove_reference_t<decltype(__transfer0)>>(__transfer0, tile.tile);
+    __transfer0.SetShape<3, 4>(static_cast<int64_t>(tile.tile.GetValidRow()), static_cast<int64_t>(tile.tile.GetValidCol()));
+    __transfer0.SetStride<3, 4>(tensor.GetStride(0), tensor.GetStride(1));
+    TASSIGN(__transfer0, tensor.data() + (0 * (tensor.GetStride(0)) + 0 * (tensor.GetStride(1))));
+    TSTORE<TStoreL2Hint::NormalPersistent, decltype(tile.tile), std::remove_reference_t<decltype(__transfer0)>>(__transfer0, tile.tile);
+    __transfer0.SetShape<3, 4>(static_cast<int64_t>(tile.tile.GetValidRow()), static_cast<int64_t>(tile.tile.GetValidCol()));
+    __transfer0.SetStride<3, 4>(tensor.GetStride(0), tensor.GetStride(1));
+    TASSIGN(__transfer0, tensor.data() + (0 * (tensor.GetStride(0)) + 0 * (tensor.GetStride(1))));
+    TSTORE<TStoreL2Hint::NotAllocClean, decltype(tile.tile), std::remove_reference_t<decltype(__transfer0)>>(__transfer0, tile.tile);
 }
 #endif
 // cube l2 cache modes with phase and scaling
@@ -64,31 +73,30 @@ template<class Tile, uint32_t N> struct SyncedTile {
 };
 #endif
 #include <pypto_datamove.h>
+#include <pypto_tensor_wrapper.h>
 #include <pypto_dump.h>
 __aicore__ inline void kernel_impl_cube(__gm__ float* fp32_tensor_ptr, __gm__ int8_t* int8_tensor_ptr)
 {
 
-    using fp32_tensorShapeDim5 = pto::TileShape2D<float, pto::DYNAMIC, pto::DYNAMIC, Layout::ND>;
-    using fp32_tensorStrideDim5 = pto::Stride<-1, -1, -1, -1, -1>;
-    using fp32_tensorType = GlobalTensor<float, fp32_tensorShapeDim5, fp32_tensorStrideDim5, Layout::ND>;
-    fp32_tensorType fp32_tensor(fp32_tensor_ptr, fp32_tensorShapeDim5(), fp32_tensorStrideDim5(1, 1, 1, 32, 1));
-
-    using int8_tensorShapeDim5 = pto::TileShape2D<int8_t, pto::DYNAMIC, pto::DYNAMIC, Layout::ND>;
-    using int8_tensorStrideDim5 = pto::Stride<-1, -1, -1, -1, -1>;
-    using int8_tensorType = GlobalTensor<int8_t, int8_tensorShapeDim5, int8_tensorStrideDim5, Layout::ND>;
-    int8_tensorType int8_tensor(int8_tensor_ptr, int8_tensorShapeDim5(), int8_tensorStrideDim5(1, 1, 1, 32, 1));
-
+    auto fp32_tensor = pypto::TensorWrapper<float, 2>{fp32_tensor_ptr, {static_cast<int64_t>(32), static_cast<int64_t>(32)}, {static_cast<int64_t>(32), static_cast<int64_t>(1)}};
+    auto int8_tensor = pypto::TensorWrapper<int8_t, 2>{int8_tensor_ptr, {static_cast<int64_t>(32), static_cast<int64_t>(32)}, {static_cast<int64_t>(32), static_cast<int64_t>(1)}};
+    using __transfer0Type = pto::GlobalTensor<float, pto::TileShape2D<float, pto::DYNAMIC, pto::DYNAMIC, Layout::ND>, pto::Stride<1, 1, 1, -1, -1>, Layout::ND>;
+    __transfer0Type __transfer0;
+    using __transfer1Type = pto::GlobalTensor<int8_t, pto::TileShape2D<int8_t, pto::DYNAMIC, pto::DYNAMIC, Layout::ND>, pto::Stride<1, 1, 1, -1, -1>, Layout::ND>;
+    __transfer1Type __transfer1;
     using acc_tile_Type = SyncedTile<Tile<TileType::Acc, float, 16, 16, BLayout::ColMajor, -1, -1, SLayout::RowMajor, 1024, PadValue::Null, CompactMode::Normal>, 0>;
     acc_tile_Type acc_tile{acc_tile_Type::PtoTile(16, 16), {}};
     TASSIGN(acc_tile.tile, 0x0);
     using scaling_tile_Type = SyncedTile<Tile<TileType::Scaling, int64_t, 1, 16, BLayout::RowMajor, -1, -1, SLayout::NoneBox, 512, PadValue::Null, CompactMode::Normal>, 0>;
     scaling_tile_Type scaling_tile{scaling_tile_Type::PtoTile(1, 16), {}};
     TASSIGN(scaling_tile.tile, 0x0);
-    fp32_tensor.SetShape<pto::GlobalTensorDim::DIM_3, pto::GlobalTensorDim::DIM_4>(static_cast<int64_t>(acc_tile.tile.GetValidRow()), static_cast<int64_t>(acc_tile.tile.GetValidCol()));
-    TASSIGN(fp32_tensor, fp32_tensor_ptr + (0 * (32) + 0));
-    TSTORE<TStoreL2Hint::NormalPersistent, STPhase::Final, decltype(acc_tile.tile), std::remove_reference_t<decltype(fp32_tensor)>>(fp32_tensor, acc_tile.tile);
-    int8_tensor.SetShape<pto::GlobalTensorDim::DIM_3, pto::GlobalTensorDim::DIM_4>(static_cast<int64_t>(acc_tile.tile.GetValidRow()), static_cast<int64_t>(acc_tile.tile.GetValidCol()));
-    TASSIGN(int8_tensor, int8_tensor_ptr + (0 * (32) + 0));
-    TSTORE<TStoreL2Hint::NotAllocClean, STPhase::Final, decltype(acc_tile.tile), std::remove_reference_t<decltype(int8_tensor)>, decltype(scaling_tile.tile)>(int8_tensor, acc_tile.tile, scaling_tile.tile);
+    __transfer0.SetShape<3, 4>(static_cast<int64_t>(acc_tile.tile.GetValidRow()), static_cast<int64_t>(acc_tile.tile.GetValidCol()));
+    __transfer0.SetStride<3, 4>(fp32_tensor.GetStride(0), fp32_tensor.GetStride(1));
+    TASSIGN(__transfer0, fp32_tensor.data() + (0 * (fp32_tensor.GetStride(0)) + 0 * (fp32_tensor.GetStride(1))));
+    TSTORE<TStoreL2Hint::NormalPersistent, STPhase::Final, decltype(acc_tile.tile), std::remove_reference_t<decltype(__transfer0)>>(__transfer0, acc_tile.tile);
+    __transfer1.SetShape<3, 4>(static_cast<int64_t>(acc_tile.tile.GetValidRow()), static_cast<int64_t>(acc_tile.tile.GetValidCol()));
+    __transfer1.SetStride<3, 4>(int8_tensor.GetStride(0), int8_tensor.GetStride(1));
+    TASSIGN(__transfer1, int8_tensor.data() + (0 * (int8_tensor.GetStride(0)) + 0 * (int8_tensor.GetStride(1))));
+    TSTORE<TStoreL2Hint::NotAllocClean, STPhase::Final, decltype(acc_tile.tile), std::remove_reference_t<decltype(__transfer1)>, decltype(scaling_tile.tile)>(__transfer1, acc_tile.tile, scaling_tile.tile);
 }
 #endif

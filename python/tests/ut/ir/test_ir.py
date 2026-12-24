@@ -171,7 +171,7 @@ def test_basic_types():
     assert tt.dtype == ir.FP32
     assert len(tt.shape) == 2
     assert tt.memref is None
-    assert str(tt) == "tensor<16 x 32, float, tensor_view<>>"
+    assert str(tt) == "tensor<16 x 32, float, tensor_view<32 x 1, ND>>"
 
     # TensorType with memref
     offset = ir.ConstInt(0, ir.INT64, ir.Span("test", 1, 1))
@@ -179,7 +179,7 @@ def test_basic_types():
     tt2 = ir.TensorType([16, 32], ir.FP16, memref)
     assert tt2.memref is not None
     assert tt2.memref.size == 1024
-    assert str(tt2) == "tensor<16 x 32, half, tensor_view<>>"
+    assert str(tt2) == "tensor<16 x 32, half, tensor_view<32 x 1, ND>>"
 
     # TupleType
     tup = ir.TupleType([ir.ScalarType(ir.INT32), ir.ScalarType(ir.FP32)])

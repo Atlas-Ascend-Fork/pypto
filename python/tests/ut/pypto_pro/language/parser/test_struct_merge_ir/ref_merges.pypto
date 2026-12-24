@@ -257,7 +257,7 @@ program #entry() {
         int64_t %_test_result_0 = ptr.load(ptr.field(%ref_2, field="x"));
         return;
     }
-    function kernel_return_argument_storage incast(tensor<2, int64_t, tensor_view<-2, ND, %out_ptr>> %out_0, int64_t %sel_0) outcast() #entry(false) #type(pro) {
+    function kernel_return_argument_storage incast(tensor<2, int64_t, tensor_view<1, ND>> %out_0, int64_t %sel_0) outcast() #entry(false) #type(pro) {
         ptr<struct<MergeRec>, Local> %_struct_0_0 = local.alloc(type=struct<MergeRec>);
         ptr.store(ptr.field(%_struct_0_0, field=tag), 0);
         bool %_expr_tmp_0_0 = (%sel_0 gt 1);
@@ -273,7 +273,7 @@ program #entry() {
         block.setval(%out_0, tuple(1), %_expr_tmp_2_0);
         return;
     }
-    function kernel_return_fresh_storage incast(tensor<2, int64_t, tensor_view<-2, ND, %out_ptr>> %out_0, int64_t %sel_0) outcast() #entry(false) #type(pro) {
+    function kernel_return_fresh_storage incast(tensor<2, int64_t, tensor_view<1, ND>> %out_0, int64_t %sel_0) outcast() #entry(false) #type(pro) {
         ptr<struct<MergeRec>, Local> %_struct_0_0 = local.alloc(type=struct<MergeRec>);
         ptr<struct<MergeRec>, Local> %_struct_1_0 = local.alloc(type=struct<MergeRec>);
         ptr.store(ptr.field(%_struct_0_0, field=tag), 0);
@@ -291,7 +291,7 @@ program #entry() {
         block.setval(%out_0, tuple(1), %_expr_tmp_2_0);
         return;
     }
-    function kernel_single_pass_loop_storage incast(tensor<1, int64_t, tensor_view<-2, ND, %out_ptr>> %out_0, int64_t %n_0) outcast() #entry(false) #type(pro) {
+    function kernel_single_pass_loop_storage incast(tensor<1, int64_t, tensor_view<1, ND>> %out_0, int64_t %n_0) outcast() #entry(false) #type(pro) {
         ptr<struct<MergeRec>, Local> %_struct_0_0 = local.alloc(type=struct<MergeRec>);
         ptr<struct<MergeRec>, Local> %_struct_1_0 = local.alloc(type=struct<MergeRec>);
         ptr.store(ptr.field(%_struct_0_0, field=tag), 0);

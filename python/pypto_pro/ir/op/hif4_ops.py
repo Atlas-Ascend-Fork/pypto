@@ -183,10 +183,8 @@ def first_hf4_decl(programs):
                     dtype = getattr(type_, "dtype", None)
                     if isinstance(dtype, DataType) and dtype in ONLY_DTYPES:
                         return f"dtype {dtype}"
-                    view = getattr(type_, "tensor_view", None)
-                    layout = getattr(view, "layout", None) if view is not None else None
-                    if isinstance(layout, Layout) and layout in ONLY_LAYOUTS:
-                        return f"layout {layout}"
+                    if isinstance(type_, _ir_core.TensorType) and type_.tensor_view.layout in ONLY_LAYOUTS:
+                        return f"layout {type_.tensor_view.layout}"
     return None
 
 

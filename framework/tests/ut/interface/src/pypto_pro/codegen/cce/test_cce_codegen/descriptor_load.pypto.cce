@@ -1,0 +1,26 @@
+#if defined(__DAV_VEC__)
+#ifndef PYPTO_SYNCED_TILE_DEFINED
+#define PYPTO_SYNCED_TILE_DEFINED
+#include <stdint.h>
+template<class Tile, uint32_t N> struct SyncedTile {
+    using PtoTile = Tile;
+    PtoTile tile;
+    int64_t mutex_ids[N];
+};
+#endif
+#include <pypto_tensor_wrapper.h>
+#include <pypto_dump.h>
+__aicore__ inline void kernel_impl_vector(__gm__ half* input_ptr)
+{
+
+    auto input = pypto::TensorWrapper<half, 2>{input_ptr, {static_cast<int64_t>(64), static_cast<int64_t>(128)}, {static_cast<int64_t>(128), static_cast<int64_t>(1)}};
+    using __transfer0Type = pto::GlobalTensor<half, pto::TileShape2D<half, pto::DYNAMIC, pto::DYNAMIC, Layout::ND>, pto::Stride<1, 1, 1, -1, -1>, Layout::ND>;
+    __transfer0Type __transfer0;
+    using tile_Type = SyncedTile<Tile<TileType::Vec, half, 16, 32, BLayout::RowMajor, -1, -1, SLayout::NoneBox, 512>, 0>;
+    tile_Type tile{tile_Type::PtoTile(16, 32), {}};
+    __transfer0.SetShape<3, 4>(static_cast<int64_t>(tile.tile.GetValidRow()), static_cast<int64_t>(tile.tile.GetValidCol()));
+    __transfer0.SetStride<3, 4>(input.GetStride(0), input.GetStride(1));
+    TASSIGN(__transfer0, input.data() + (0 * (input.GetStride(0)) + 0 * (input.GetStride(1))));
+    TLOAD(tile.tile, __transfer0);
+}
+#endif

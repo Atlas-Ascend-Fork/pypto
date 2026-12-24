@@ -23,6 +23,7 @@
 #include "ir/kind_traits.h"
 #include "ir/scalar_expr.h"
 #include "ir/span.h"
+#include "ir/type_inference.h"
 #include "pypto_pro/error.h"
 #include "transforms/struct_type.h"
 
@@ -30,6 +31,26 @@ namespace pypto {
 namespace ir {
 
 namespace {
+TensorView NormalizeTensorView(std::optional<TensorView> tensorView, const std::vector<ExprPtr>& shape)
+{
+    TensorView view = tensorView ? std::move(*tensorView) : TensorView{};
+    const auto layout = view.layout;
+    if (!view.stride.empty() || (layout != Layout::ND && layout != Layout::NCHW && layout != Layout::NCDHW)) {
+        return view;
+    }
+
+    view.stride.resize(shape.size());
+    int64_t stride = 1;
+    for (size_t i = shape.size(); i > 0; --i) {
+        const auto& dim = shape[i - 1];
+        view.stride[i - 1] = std::make_shared<ConstInt>(stride, DataType::INT64, dim->span_);
+        // Only the axes preceding a dynamic extent depend on its runtime value.
+        const auto extent = GetConstantDimension(dim).value_or(kDynamicDim);
+        stride = stride == kDynamicDim || extent == kDynamicDim ? kDynamicDim : stride * extent;
+    }
+    return view;
+}
+
 TileView NormalizeTileView(std::optional<TileView> tileView, size_t rank)
 {
     TileView result = tileView ? std::move(*tileView) : TileView{};
@@ -51,6 +72,17 @@ ShapedType::ShapedType(DataType dtype, const std::vector<int64_t>& shape, std::o
         shape_.push_back(std::make_shared<ConstInt>(dim, DataType::INT64, Span::Unknown()));
     }
 }
+
+TensorType::TensorType(std::vector<ExprPtr> shape, DataType dtype, std::optional<MemRefPtr> memref,
+                       std::optional<TensorView> tensorView)
+    : ShapedType(dtype, std::move(shape), std::move(memref)),
+      tensor_view_(NormalizeTensorView(std::move(tensorView), shape_))
+{}
+
+TensorType::TensorType(const std::vector<int64_t>& shape, DataType dtype, std::optional<MemRefPtr> memref,
+                       std::optional<TensorView> tensorView)
+    : ShapedType(dtype, shape, std::move(memref)), tensor_view_(NormalizeTensorView(std::move(tensorView), shape_))
+{}
 
 TileType::TileType(const std::vector<int64_t>& shape, DataType dtype, std::optional<MemRefPtr> memref,
                    std::optional<TileView> tileView, std::optional<HardwareInfo> hardwareInfo)

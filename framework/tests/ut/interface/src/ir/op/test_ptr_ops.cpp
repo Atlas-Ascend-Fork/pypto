@@ -41,29 +41,40 @@ using namespace test_helpers;
 class PtrOpsTest : public testing::Test {};
 
 // ============================================================================
-// ptr.make_ptr
+// tensor.data_ptr and ptr.make_ptr
 // ============================================================================
 
-TEST_F(PtrOpsTest, MakePtr_TensorSourceUsesSourceOrExplicitDtype)
+TEST_F(PtrOpsTest, TensorDataPtrPreservesDtypeAndMemorySpace)
 {
     auto& reg = OpRegistry::GetInstance();
     auto tensor = MakeTensorVar("tensor", {16}, DataType::FP32);
+    auto ptr = reg.Create("tensor.data_ptr", {tensor}, Sp());
+    auto type = As<PtrType>(ptr->GetType());
+    ASSERT_NE(type, nullptr);
+    EXPECT_EQ(ExtractPtrElemDataType(type), DataType::FP32);
+    EXPECT_EQ(type->memorySpace_, MemorySpace::DDR);
 
-    auto default_call = reg.Create("ptr.make_ptr", {tensor}, Sp());
-    auto default_type = As<PtrType>(default_call->GetType());
-    ASSERT_NE(default_type, nullptr);
-    EXPECT_EQ(ExtractPtrElemDataType(default_type), DataType::FP32);
+    auto address = std::make_shared<ConstInt>(0, DataType::INT64, Sp());
+    auto memref = std::make_shared<MemRef>(MemorySpace::Vec, address, 64);
+    auto localType = std::make_shared<TensorType>(std::vector<int64_t>{16}, DataType::FP32, memref);
+    auto local = std::make_shared<Var>("local", localType, Sp());
+    auto localPtr = reg.Create("tensor.data_ptr", {local}, Sp());
+    EXPECT_EQ(As<PtrType>(localPtr->GetType())->memorySpace_, MemorySpace::Vec);
 
-    std::vector<std::pair<std::string, std::any>> kwargs = {{"dtype", DataType::FP16}};
-    auto cast_call = reg.Create("ptr.make_ptr", {tensor}, kwargs, Sp());
-    auto cast_type = As<PtrType>(cast_call->GetType());
-    ASSERT_NE(cast_type, nullptr);
-    EXPECT_EQ(ExtractPtrElemDataType(cast_type), DataType::FP16);
+    auto cast = reg.Create("ptr.make_ptr", {localPtr}, {{"dtype", DataType::FP16}}, Sp());
+    auto castType = As<PtrType>(cast->GetType());
+    ASSERT_NE(castType, nullptr);
+    EXPECT_EQ(ExtractPtrElemDataType(castType), DataType::FP16);
+    EXPECT_EQ(castType->memorySpace_, MemorySpace::Vec);
 }
 
-TEST_F(PtrOpsTest, MakePtr_NonPtrOrTensor_Throws)
+TEST_F(PtrOpsTest, TensorDataPtrAndMakePtrRequireTheirOwnOperandTypes)
 {
     auto& reg = OpRegistry::GetInstance();
+    auto tensor = MakeTensorVar("tensor", {16}, DataType::FP32);
+    auto ptr = MakePtrVar("ptr", DataType::FP32);
+    EXPECT_THROW((void)reg.Create("tensor.data_ptr", {ptr}, Sp()), npu::tile_fwk::Error);
+    EXPECT_THROW((void)reg.Create("ptr.make_ptr", {tensor}, Sp()), npu::tile_fwk::Error);
     EXPECT_THROW((void)reg.Create("ptr.make_ptr", {MakeScalarVar("scalar", DataType::FP32)}, Sp()),
                  npu::tile_fwk::Error);
 }
@@ -134,7 +145,51 @@ TEST_F(PtrOpsTest, MakeTensor_PtrShapeStride_ReturnsTensorType)
     auto rt = As<TensorType>(call->GetType());
     ASSERT_NE(rt, nullptr);
     EXPECT_EQ(rt->dtype_, DataType::FP16);
-    EXPECT_EQ(rt->shape_.size(), 2u);
+    ASSERT_EQ(rt->shape_.size(), 2u);
+    ASSERT_EQ(rt->tensor_view_.stride.size(), 2u);
+    EXPECT_EQ(As<ConstInt>(rt->shape_[0])->value_, 16);
+    EXPECT_EQ(As<ConstInt>(rt->shape_[1])->value_, 32);
+    EXPECT_EQ(As<ConstInt>(rt->tensor_view_.stride[0])->value_, 32);
+    EXPECT_EQ(As<ConstInt>(rt->tensor_view_.stride[1])->value_, 1);
+    EXPECT_EQ(call->args_[1], shape);
+    EXPECT_EQ(call->args_[2], stride);
+}
+
+TEST_F(PtrOpsTest, MakeTensor_OnlyRuntimeAxesAreDynamic)
+{
+    auto& reg = OpRegistry::GetInstance();
+    auto ptr = MakePtrVar("p", DataType::FP16);
+    auto n = MakeScalarVar("n", DataType::INT64);
+    auto step = MakeScalarVar("step", DataType::INT64);
+    auto shape = std::make_shared<MakeTuple>(
+        std::vector<ExprPtr>{std::make_shared<ConstInt>(8, DataType::INT64, Sp()), n}, Sp());
+    auto stride = std::make_shared<MakeTuple>(
+        std::vector<ExprPtr>{step, std::make_shared<ConstInt>(2, DataType::INT64, Sp())}, Sp());
+    auto call = reg.Create("ptr.make_tensor", {ptr, shape, stride}, Sp());
+    auto type = As<TensorType>(call->GetType());
+    EXPECT_EQ(As<ConstInt>(type->shape_[0])->value_, 8);
+    EXPECT_EQ(As<ConstInt>(type->shape_[1])->value_, -1);
+    EXPECT_EQ(As<ConstInt>(type->tensor_view_.stride[0])->value_, -1);
+    EXPECT_EQ(As<ConstInt>(type->tensor_view_.stride[1])->value_, 2);
+    EXPECT_EQ(call->args_[1], shape);
+    EXPECT_EQ(call->args_[2], stride);
+
+    auto contiguous = reg.Create("ptr.make_tensor", {ptr, shape, MakeIntTuple({})}, Sp());
+    const auto& view = As<TensorType>(contiguous->GetType())->tensor_view_;
+    EXPECT_EQ(As<ConstInt>(view.stride[0])->value_, -1);
+    EXPECT_EQ(As<ConstInt>(view.stride[1])->value_, 1);
+}
+
+TEST_F(PtrOpsTest, TensorMetadataRequiresAnInRangeAxis)
+{
+    auto& reg = OpRegistry::GetInstance();
+    auto tensor = MakeTensorVar("tensor", {8, 16}, DataType::FP16);
+    for (const auto* op : {"tensor.shape", "tensor.stride"}) {
+        auto read = reg.Create(op, {tensor}, {{"axis", 1}}, Sp());
+        EXPECT_EQ(As<ScalarType>(read->GetType())->dtype_, DataType::INT64);
+        EXPECT_THROW((void)reg.Create(op, {tensor}, {{"axis", -1}}, Sp()), npu::tile_fwk::Error);
+        EXPECT_THROW((void)reg.Create(op, {tensor}, {{"axis", 2}}, Sp()), npu::tile_fwk::Error);
+    }
 }
 
 TEST_F(PtrOpsTest, MakeTensor_TensorSourceUsesSourceOrExplicitDtype)

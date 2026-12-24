@@ -8,6 +8,7 @@ template<class Tile, uint32_t N> struct SyncedTile {
     int64_t mutex_ids[N];
 };
 #endif
+#include <pypto_tensor_wrapper.h>
 #include <pypto_dump.h>
 #include <pypto_vf_support.h>
 __simd_callee__ inline void leaf(__ubuf__ float* tile_0, uint32_t tile_0__valid_row, uint32_t tile_0__valid_col)

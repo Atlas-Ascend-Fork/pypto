@@ -6,19 +6,12 @@
 # INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY, OR FITNESS FOR A PARTICULAR PURPOSE.
 # -----------------------------------------------------------------------------------------------------------
 
-"""One tensor read with both a full window and a single-column window.
+"""Read the same GM buffer through a full matrix and a contiguous single-column view.
 
 A tile whose last dim is 1 is emitted ``BLayout::ColMajor``, and the ISA requires the
 GlobalTensor's layout to equal the tile's (``TLOAD(VecTile, GlobalTensor)`` only supports
 ND2ND/DN2DN/NZ2NZ). So a single-column access needs a ``Layout::DN`` declaration while an
-ordinary access of the *same tensor* needs ``Layout::ND`` -- two declarations, and each
-access has to go through its own.
-
-That is what ``IsColumnAccess`` is for: it is the only caller-visible input that lets
-``TensorLayoutVariantKey`` tell those two accesses apart while the prescan is still working
-from the op alone. Drop it and both accesses key the same, share one declaration, and one of
-them is handed the wrong ``Layout`` -- which the ISA rejects with
-"Src and dst layout must be same!", so this test fails at kernel compile time.
+ordinary matrix access needs ``Layout::ND``.
 
 Note what a DN read actually transfers: ``TLoadGm2ubDn2dn`` sets nBurst=1 and
 lenBurst=validRow, i.e. ROWS *contiguous* elements, not a strided column. Reading a real
@@ -61,8 +54,6 @@ def _column_and_full_kernel(
     full_out: pl.Tensor[[ROWS, COLS], pl.DT_FP32],
     column_out: pl.Tensor[[ROWS, 1], pl.DT_FP32],
 ):
-    # Same dtype, same tensor, same offsets: the *only* difference is the window's last dim,
-    # which is what decides ND vs DN. No order kwarg anywhere.
     full_type = pl.TileType(shape=[ROWS, COLS], dtype=pl.DT_FP32, target_memory=pl.MemorySpace.Vec)
     column_type = pl.TileType(shape=[ROWS, 1], dtype=pl.DT_FP32, target_memory=pl.MemorySpace.Vec)
     full_group = pl.make_tile_group(type=full_type, addrs=0x00000, mutex_ids=[0])
@@ -72,7 +63,8 @@ def _column_and_full_kernel(
         full_tile = full_group.next()
         column_tile = column_group.next()
         pl.load(full_tile, x, [0, 0])
-        pl.load(column_tile, x, [0, 0])
+        column = pl.make_tensor(x, [ROWS, 1])
+        pl.load(column_tile, column, [0, 0])
         pl.store(full_out, full_tile, [0, 0])
         pl.store(column_out, column_tile, [0, 0])
 
@@ -114,7 +106,8 @@ def _compact_column_kernel(
 
     with pl.section_vector():
         column_tile = column_group.next()
-        pl.load(column_tile, x, [0, 0])
+        column = pl.make_tensor(x, [ROWS, 1])
+        pl.load(column_tile, column, [0, 0])
         pl.store(column_out, column_tile, [0, 0])
 
 

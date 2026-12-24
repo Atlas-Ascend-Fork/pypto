@@ -31,7 +31,6 @@ from ..._errors import (
     InvalidType,
     InvalidVal,
     NotSupported,
-    OutOfRange,
     PyptoProError,
     message_of,
 )
@@ -101,20 +100,6 @@ class TypeResolver:
         "HIF4_B_NN": ir.Layout.HIF4_B_NN,
         "HIF4_SCALE_ND": ir.Layout.HIF4_SCALE_ND,
         "HIF4_SCALE_DN": ir.Layout.HIF4_SCALE_DN,
-    }
-
-    _MEMORY_SPACE_MAP: dict[str, "ir.MemorySpace"] = {
-        "DDR": ir.MemorySpace.DDR,
-        "Vec": ir.MemorySpace.Vec,
-        "Mat": ir.MemorySpace.Mat,
-        "Left": ir.MemorySpace.Left,
-        "Right": ir.MemorySpace.Right,
-        "Scaling": ir.MemorySpace.Scaling,
-        "Acc": ir.MemorySpace.Acc,
-        "Bias": ir.MemorySpace.Bias,
-        "ScaleLeft": ir.MemorySpace.ScaleLeft,
-        "ScaleRight": ir.MemorySpace.ScaleRight,
-        "Local": ir.MemorySpace.Local,
     }
 
     def __init__(
@@ -263,16 +248,6 @@ class TypeResolver:
             parser_retry=True,
         )
 
-    @classmethod
-    def _is_memref_node(cls, node: ast.expr) -> bool:
-        """Check if an AST node is a pl.MemRef(...) call."""
-        if not isinstance(node, ast.Call):
-            return False
-        func = node.func
-        return (isinstance(func, ast.Attribute) and func.attr == "MemRef") or (
-            isinstance(func, ast.Name) and func.id == "MemRef"
-        )
-
     def resolve_param_type(
         self,
         type_node: ast.expr,
@@ -386,13 +361,13 @@ class TypeResolver:
         for axis, dimension in enumerate(shape_spec.dimensions[:explicit_rank]):
             actual_dim = actual.shape[axis]
             if isinstance(dimension, FixedDim):
-                if not isinstance(actual_dim, ir.ConstInt) or actual_dim.value != dimension.value:
+                if actual_dim.value != dimension.value:
                     raise InvalidShape(
                         f"Helper parameter '{parameter_name}' axis {axis} must equal {dimension.value}",
                         span=self._get_span(type_node),
                         parser_retry=True,
                     )
-            elif isinstance(dimension, StaticDim) and not isinstance(actual_dim, ir.ConstInt):
+            elif isinstance(dimension, StaticDim) and actual_dim.value == -1:
                 raise InvalidShape(
                     f"Helper parameter '{parameter_name}' STATIC axis {axis} requires a constant caller dimension",
                     span=self._get_span(type_node),
@@ -402,7 +377,8 @@ class TypeResolver:
             tail = shape_spec.dimensions[-1]
             if isinstance(tail, StaticTail):
                 for axis in range(tail.start_axis, len(actual.shape)):
-                    if not isinstance(actual.shape[axis], ir.ConstInt):
+                    actual_dim = actual.shape[axis]
+                    if actual_dim.value == -1:
                         raise InvalidShape(
                             f"Helper parameter '{parameter_name}' ellipsis axis {axis} "
                             "requires a constant caller dimension",
@@ -584,98 +560,6 @@ class TypeResolver:
             parser_retry=True,
         )
 
-    def resolve_type_if_memref(self, annotation: ast.expr | None) -> "ir.Type | None":
-        """Resolve annotation type only when it contains MemRef information.
-
-        Returns the resolved type if the annotation includes a pl.MemRef(...)
-        argument, or None to fall back to the default inferred type.
-
-        Args:
-            annotation: Type annotation AST node, or None if not annotated
-
-        Returns:
-            Resolved IR type with memref, or None if no memref in annotation
-        """
-        if not isinstance(annotation, ast.Subscript):
-            return None
-        slice_value = annotation.slice
-        if not isinstance(slice_value, ast.Tuple):
-            return None
-        if not any(self._is_memref_node(elt) for elt in slice_value.elts):
-            return None
-        resolved = self.resolve_type(annotation)
-        if isinstance(resolved, ir.TupleType):
-            return None
-        return resolved
-
-    def resolve_memref(self, node: ast.expr) -> "ir.MemRef":
-        """Resolve a pl.MemRef(memory_space, addr, size, id) AST call to ir.MemRef.
-
-        Args:
-            node: AST Call node for pl.MemRef(...)
-
-        Returns:
-            ir.MemRef instance
-
-        Raises:
-            InvalidType: If the node is not a pl.MemRef(...) call
-            InvalidArgument: If the call does not have 3 or 4 arguments
-        """
-        if not isinstance(node, ast.Call):
-            raise InvalidType(
-                f"Expected pl.MemRef(...) call, got: {ast.unparse(node)}",
-                span=self._get_span(node),
-                hint="Use pl.MemRef(pl.MemorySpace.DDR, addr, size)",
-                parser_retry=True,
-            )
-
-        span = self._get_span(node)
-
-        if len(node.args) not in (3, 4):
-            raise InvalidArgument(
-                f"pl.MemRef requires 3 or 4 arguments (memory_space, addr, size[, id]), got {len(node.args)}",
-                span=span,
-                hint="Use pl.MemRef(pl.MemorySpace.DDR, 0, 1024)",
-                parser_retry=True,
-            )
-
-        memory_space = self.resolve_memory_space(node.args[0])
-        addr_expr = self._resolve_memref_addr(node.args[1])
-        size = self._resolve_int_literal(node.args[2], "size", non_negative=True)
-
-        if len(node.args) == 4:
-            memref_id = self._resolve_int_literal(node.args[3], "id", non_negative=True)
-            return ir.MemRef(memory_space, addr_expr, size, memref_id, span)
-
-        return ir.MemRef(memory_space, addr_expr, size, span)
-
-    def resolve_memory_space(self, node: ast.expr) -> "ir.MemorySpace":
-        """Resolve a memory space AST node (e.g., pl.MemorySpace.DDR)."""
-        span = self._get_span(node)
-
-        if isinstance(node, ast.Attribute):
-            name = node.attr
-            if name in self._MEMORY_SPACE_MAP:
-                return self._MEMORY_SPACE_MAP[name]
-            raise InvalidArgument(
-                f"Unknown memory space: {name}",
-                span=span,
-                hint=f"Use one of: {', '.join(self._MEMORY_SPACE_MAP.keys())}",
-                parser_retry=True,
-            )
-
-        if isinstance(node, ast.Name):
-            name = node.id
-            if name in self._MEMORY_SPACE_MAP:
-                return self._MEMORY_SPACE_MAP[name]
-
-        raise InvalidVal(
-            f"Cannot resolve memory space: {ast.unparse(node)}",
-            span=span,
-            hint="Use pl.MemorySpace.DDR, pl.MemorySpace.Vec, etc.",
-            parser_retry=True,
-        )
-
     def _resolve_annotation_shape(self, shape_node: ast.expr, type_name: str) -> list[int] | list[ir.Expr]:
         """Resolve a shaped annotation, applying a bound tensor policy when present."""
         parameter_name = self._parameter_name
@@ -798,24 +682,7 @@ class TypeResolver:
         return value if success and isinstance(value, TensorDirection) else None
 
     def _resolve_subscript_type(self, subscript_node: ast.Subscript) -> ir.Type:
-        """Resolve subscript type annotation.
-
-        Supports:
-        - pl.Tensor[[64, 128], pl.DT_FP16]
-        - pl.Tensor[[64, 128], pl.DT_FP16, pl.NZ]
-        - pl.Tensor[[64, 128], pl.DT_FP16, pl.MemRef(...)]
-        - pl.Tensor[[64, 128], pl.DT_FP16, pl.NZ, pl.MemRef(...)]
-
-        Args:
-            subscript_node: AST Subscript node
-
-        Returns:
-            IR type
-
-        Raises:
-            InvalidArgument: If the subscript names an unknown type
-            InvalidType: If the Tensor 4th argument is not pl.MemRef(...)
-        """
+        """Resolve pl.Ptr[dtype] or pl.Tensor[shape, dtype, optional layout and direction]."""
         value = subscript_node.value
         type_name = self._get_type_name(value)
 
@@ -834,40 +701,21 @@ class TypeResolver:
             # A kernel pointer parameter always addresses global memory.
             return ir.PtrType(dtype, ir.MemorySpace.DDR)
 
-        # Tensor: [shape, dtype], [shape, dtype, layout_or_memref], [shape, dtype, layout, memref]
-        valid_counts = (2, 3, 4, 5) if type_name == "Tensor" else (2, 3)
-        if not isinstance(slice_value, ast.Tuple) or len(slice_value.elts) not in valid_counts:
-            if type_name == "Tensor":
-                message = (
-                    f"{type_name} subscript requires [shape, dtype], "
-                    f"[shape, dtype, layout_or_memref], "
-                    f"or [shape, dtype, layout, memref], got: {ast.unparse(slice_value)}"
-                )
-                hint = (
-                    "Use pl.Tensor[[shape], dtype], pl.Tensor[[shape], dtype, layout], "
-                    "pl.Tensor[[shape], dtype, pl.MemRef(...)], "
-                    "or pl.Tensor[[shape], dtype, layout, pl.MemRef(...)] format"
-                )
-            else:
-                message = (
-                    f"{type_name} subscript requires [shape, dtype] or [shape, dtype, memref], "
-                    f"got: {ast.unparse(slice_value)}"
-                )
-                hint = f"Use pl.{type_name}[[shape], dtype] or pl.{type_name}[[shape], dtype, pl.MemRef(...)]"
+        if not isinstance(slice_value, ast.Tuple) or len(slice_value.elts) not in (2, 3, 4):
             raise InvalidArgument(
-                message, span=self._get_span(slice_value), hint=hint, parser_retry=True,
+                f"Tensor requires shape and dtype with optional layout and direction, got: {ast.unparse(slice_value)}",
+                span=self._get_span(slice_value),
+                hint="Use pl.Tensor[[shape], dtype] or pl.Tensor[[shape], dtype, layout, pl.Input/pl.Output]",
+                parser_retry=True,
             )
 
-        shape_node = slice_value.elts[0]
-        dtype_node = slice_value.elts[1]
-
+        shape_node, dtype_node, *options = slice_value.elts
         shape = self._resolve_annotation_shape(shape_node, type_name)
         dtype = self.resolve_dtype(dtype_node)
 
-        # Direction is parser metadata only; remove it before resolving the IR TensorType.
-        direction: TensorDirection | None = None
-        elts: list[ast.expr] = []
-        for element in slice_value.elts:
+        direction = None
+        view = None
+        for element in options:
             element_direction = self._resolve_tensor_direction(element)
             if element_direction is Local:
                 raise InvalidType(
@@ -876,7 +724,13 @@ class TypeResolver:
                     parser_retry=True,
                 )
             if element_direction is None:
-                elts.append(element)
+                if view is not None:
+                    raise InvalidArgument(
+                        "Tensor layout can be specified only once",
+                        span=self._get_span(element),
+                        parser_retry=True,
+                    )
+                view = ir.TensorView([], self._validate_tensor_layout(shape, element))
             elif direction is not None:
                 raise InvalidArgument(
                     "Tensor direction can be specified only once",
@@ -886,54 +740,9 @@ class TypeResolver:
                 )
             else:
                 direction = element_direction
-        if len(elts) not in (2, 3, 4):
-            raise InvalidArgument(
-                f"Tensor subscript has invalid arguments: {ast.unparse(slice_value)}",
-                hint="Use pl.Tensor[[shape], dtype, optional layout/memref, optional pl.Input/pl.Output]",
-                parser_retry=True,
-            )
-        slice_value = ast.Tuple(
-            elts=elts,
-            ctx=slice_value.ctx,
-            lineno=slice_value.lineno,
-            col_offset=slice_value.col_offset,
-            end_lineno=getattr(slice_value, "end_lineno", None),
-            end_col_offset=getattr(slice_value, "end_col_offset", None),
-        )
-        n_elts = len(elts)
-
-        def with_direction(tensor_type: ir.TensorType) -> ir.TensorType:
-            if direction is not None and self._parameter_index is not None:
-                self.param_directions[self._parameter_index] = direction
-            return tensor_type
-
-        if n_elts == 2:
-            return with_direction(ir.TensorType(shape, dtype))
-
-        # 3 args: [shape, dtype, layout_or_memref_or_view]
-        if n_elts == 3:
-            third = slice_value.elts[2]
-            # Disambiguate 3rd arg (backward compat)
-            if self._is_memref_node(third):
-                memref = self.resolve_memref(third)
-                return with_direction(ir.TensorType(shape, dtype, memref))
-            layout = self._validate_tensor_layout(shape, third)
-            tensor_view = ir.TensorView([], layout)
-            return with_direction(ir.TensorType(shape, dtype, None, tensor_view))
-
-        # 4 args: [shape, dtype, layout, memref] -> Tensor only
-        layout = self._validate_tensor_layout(shape, slice_value.elts[2])
-        tensor_view = ir.TensorView([], layout)
-        memref_node = slice_value.elts[3]
-        if not self._is_memref_node(memref_node):
-            raise InvalidType(
-                "Tensor 4th argument must be pl.MemRef(...)",
-                span=self._get_span(memref_node),
-                hint="Use pl.Tensor[[shape], dtype, layout, pl.MemRef(...)]",
-                parser_retry=True,
-            )
-        memref = self.resolve_memref(memref_node)
-        return with_direction(ir.TensorType(shape, dtype, memref, tensor_view))
+        if direction is not None and self._parameter_index is not None:
+            self.param_directions[self._parameter_index] = direction
+        return ir.TensorType(shape, dtype, tensor_view=view)
 
     def _resolve_tuple_type(self, subscript_node: ast.Subscript) -> "ir.TupleType":
         """Resolve tuple[T1, T2, ...] return type annotation to a single TupleType.
@@ -992,36 +801,12 @@ class TypeResolver:
 
     def _resolve_tensor_type(self, call_node: ast.Call) -> ir.TensorType:
         """Resolve a pl.Tensor((shape), dtype, optional direction) annotation."""
-        result = self._resolve_shaped_type(call_node, "Tensor", ir.TensorType)
-        if not isinstance(result, ir.TensorType):
-            raise InvalidType("Expected TensorType result")
-        return result
-
-    def _resolve_shaped_type(
-        self,
-        call_node: ast.Call,
-        type_name: str,
-        type_ctor: type[ir.TensorType],
-    ) -> ir.TensorType:
-        """Resolve a tensor type from a call-style annotation.
-
-        Args:
-            call_node: AST Call node for the type constructor
-            type_name: "Tensor" for error messages
-            type_ctor: IR tensor type constructor
-
-        Returns:
-            Constructed IR type
-
-        Raises:
-            InvalidType: If the call does not carry both shape and dtype
-        """
         if len(call_node.args) not in (2, 3):
             raise InvalidType(
-                f"{type_name} type requires shape, dtype, and optional direction arguments, "
+                "Tensor type requires shape, dtype, and optional direction arguments, "
                 f"got {len(call_node.args)}",
                 span=self._get_span(call_node),
-                hint=f"Use pl.{type_name}([shape], dtype) or pl.{type_name}([shape], dtype, pl.Input/pl.Output)",
+                hint="Use pl.Tensor([shape], dtype) or pl.Tensor([shape], dtype, pl.Input/pl.Output)",
                 parser_retry=True,
             )
 
@@ -1035,12 +820,11 @@ class TypeResolver:
                     parser_retry=True,
                 )
 
-        shape = self.to_ir_shape(self.parse_shape(call_node.args[0]))
+        shape = self._resolve_annotation_shape(call_node.args[0], "Tensor")
         dtype = self.resolve_dtype(call_node.args[1])
-        result = type_ctor(shape, dtype)
         if direction is not None and self._parameter_index is not None:
             self.param_directions[self._parameter_index] = direction
-        return result
+        return ir.TensorType(shape, dtype)
 
     def _parse_dim_elements(self, elts: list[ast.expr]) -> list[int | ir.Expr]:
         """Parse a list of dimension elements (int literal, variable, or evaluable expression).
@@ -1111,66 +895,3 @@ class TypeResolver:
             hint="Use a positive integer or a Scalar variable defined earlier",
             parser_retry=True,
         )
-
-    def _resolve_memref_addr(self, node: ast.expr) -> "ir.Expr":
-        """Resolve a MemRef address to an IR expression."""
-        value = self._try_resolve_int(node)
-        if value is not None:
-            return ir.ConstInt(value, DataType.INT64, self._get_span(node))
-
-        raise InvalidType(
-            f"MemRef address must be an integer, got: {ast.unparse(node)}",
-            span=self._get_span(node),
-            hint="Use an integer value for the address, e.g., 0 or 1024",
-            parser_retry=True,
-        )
-
-    def _resolve_int_literal(self, node: ast.expr, name: str, *, non_negative: bool = False) -> int:
-        """Resolve an AST node to an integer literal."""
-        value = self._try_resolve_int(node)
-        if value is not None:
-            if non_negative and value < 0:
-                raise OutOfRange(
-                    f"MemRef {name} must be >= 0, got: {value}",
-                    span=self._get_span(node),
-                    hint=f"Use a non-negative integer value for {name}",
-                    parser_retry=True,
-                )
-            return value
-
-        raise InvalidType(
-            f"MemRef {name} must be an integer, got: {ast.unparse(node)}",
-            span=self._get_span(node),
-            hint=f"Use an integer value for {name}",
-            parser_retry=True,
-        )
-
-    def _try_resolve_int(self, node: ast.expr) -> int | None:
-        """Try to resolve an AST node to a Python int.
-
-        Handles integer literals, unary negation of integer literals,
-        and expressions evaluable via ExprEvaluator.
-
-        Args:
-            node: AST expression node
-
-        Returns:
-            Integer value, or None if the node cannot be resolved to an int
-        """
-        if isinstance(node, ast.Constant) and isinstance(node.value, int):
-            return node.value
-
-        is_neg_int_literal = (
-            isinstance(node, ast.UnaryOp)
-            and isinstance(node.op, ast.USub)
-            and isinstance(node.operand, ast.Constant)
-            and isinstance(node.operand.value, int)
-        )
-        if is_neg_int_literal:
-            return -node.operand.value
-
-        success, value = self.expr_evaluator.try_eval_expr(node)
-        if success and isinstance(value, int):
-            return value
-
-        return None

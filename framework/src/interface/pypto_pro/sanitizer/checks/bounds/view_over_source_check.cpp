@@ -28,6 +28,7 @@ namespace pypto::sanitizer::checks::view_over_source {
 using ir::collectors::AppendPaddedDims;
 using ir::collectors::Int64Const;
 using ir::collectors::ShapeProduct;
+using ir::collectors::TensorAxis;
 
 namespace {
 
@@ -87,24 +88,30 @@ ir::StmtPtr Detection::Collect(CollectorContext& ctx, const ir::CallPtr& call)
 
     // Source capacity: physical MemRef span, else a view stride, else the logical extent
     ir::ExprPtr srcBytes = Int64Const(-1);
-    auto srcTensor = ir::As<ir::TensorType>(call->args_[0]->GetType());
+    const auto& source = call->args_[0];
+    auto srcTensor = ir::As<ir::TensorType>(source->GetType());
+    std::vector<ir::ExprPtr> srcShape;
     if (srcTensor != nullptr) {
+        for (size_t axis = 0; axis < srcTensor->shape_.size(); ++axis) {
+            srcShape.push_back(TensorAxis(source, axis));
+        }
         int64_t srcElem = std::max<int64_t>(1, static_cast<int64_t>(srcTensor->dtype_.GetBit()) / 8);
         if (srcTensor->memref_.has_value() && *srcTensor->memref_ != nullptr) {
             srcBytes = Int64Const(static_cast<int64_t>((*srcTensor->memref_)->size_));
-        } else if (srcTensor->tensor_view_.has_value() &&
-                   srcTensor->tensor_view_->stride.size() == srcTensor->shape_.size() &&
-                   !srcTensor->tensor_view_->stride.empty()) {
-            srcBytes = FootprintBytes(srcTensor->shape_, srcTensor->tensor_view_->stride, srcElem, call->span_);
+        } else if (srcTensor->tensor_view_.stride.size() == srcShape.size()) {
+            std::vector<ir::ExprPtr> srcStrides;
+            for (size_t axis = 0; axis < srcShape.size(); ++axis) {
+                srcStrides.push_back(TensorAxis(source, axis, true));
+            }
+            srcBytes = FootprintBytes(srcShape, srcStrides, srcElem, call->span_);
         } else {
-            srcBytes = MakeMul(ShapeProduct(srcTensor, call->span_), Int64Const(srcElem), call->span_);
+            srcBytes = MakeMul(ShapeProduct(source, call->span_), Int64Const(srcElem), call->span_);
         }
     }
 
     std::vector<ir::ExprPtr> fields;
     AppendPaddedDims(fields, shapeTuple->elements_);
-    const std::vector<ir::ExprPtr> noDims;
-    AppendPaddedDims(fields, srcTensor ? srcTensor->shape_ : noDims);
+    AppendPaddedDims(fields, srcShape);
     fields.push_back(std::move(fpBytes));
     fields.push_back(std::move(srcBytes));
     return ctx.LogFields<ir::ViewShapeRecord>(call, std::move(fields));

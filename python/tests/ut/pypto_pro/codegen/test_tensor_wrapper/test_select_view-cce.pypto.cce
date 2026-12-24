@@ -1,0 +1,53 @@
+#if defined(__DAV_VEC__)
+#ifndef PYPTO_SYNCED_TILE_DEFINED
+#define PYPTO_SYNCED_TILE_DEFINED
+#include <stdint.h>
+template<class Tile, uint32_t N> struct SyncedTile {
+    using PtoTile = Tile;
+    PtoTile tile;
+    int64_t mutex_ids[N];
+};
+#endif
+#include <pypto_tensor_wrapper.h>
+#include <pypto_dump.h>
+__aicore__ inline void _select_view_impl_vector(__gm__ half* x_0_ptr, __gm__ half* y_0, int32_t i_0, int64_t __pypto_dyn_x_0_d0)
+{
+
+    auto x_0 = pypto::TensorWrapper<half, 2>{x_0_ptr, {static_cast<int64_t>(__pypto_dyn_x_0_d0), static_cast<int64_t>(32)}, {static_cast<int64_t>(32), static_cast<int64_t>(1)}};
+    using __transfer0Type = pto::GlobalTensor<half, pto::TileShape2D<half, pto::DYNAMIC, pto::DYNAMIC, Layout::ND>, pto::Stride<1, 1, 1, -1, -1>, Layout::ND>;
+    __transfer0Type __transfer0;
+    auto _expr_tmp_0_0 = x_0.GetShape(0);
+    auto _expr_tmp_1_0 = static_cast<int64_t>(({int64_t __pypto_lhs = (_expr_tmp_0_0), __pypto_rhs = (2);int64_t __pypto_quot = __pypto_lhs / __pypto_rhs;__pypto_quot - (((__pypto_lhs < 0) != (__pypto_rhs < 0)) && (__pypto_lhs % __pypto_rhs != 0));}));
+    int64_t _tuple_anchor_2_0[] = {static_cast<int64_t>(_expr_tmp_1_0), static_cast<int64_t>(32)};
+    int64_t _tuple_anchor_3_0[] = {static_cast<int64_t>(32), static_cast<int64_t>(1)};
+    auto other_0 = pypto::TensorWrapper<half, 2>{y_0, {static_cast<int64_t>(_expr_tmp_1_0), static_cast<int64_t>(32)}, {static_cast<int64_t>(32), static_cast<int64_t>(1)}};
+    auto _expr_tmp_4_0 = static_cast<bool>((((int64_t)i_0) > 0));
+    pypto::TensorWrapper<half, 2> selected_2;
+    if (_expr_tmp_4_0) {
+        selected_2 = other_0;
+    } else {
+        selected_2 = x_0;
+    }
+    pypto::TensorWrapper<half, 2> views_0[] = {static_cast<pypto::TensorWrapper<half, 2>>(selected_2), static_cast<pypto::TensorWrapper<half, 2>>(x_0)};
+    auto src_0 = views_0[i_0];
+    int64_t _tuple_anchor_5_0[] = {static_cast<int64_t>(0), static_cast<int64_t>(0)};
+    auto _expr_tmp_6_0 = selected_2.GetShape(0);
+    int64_t _tuple_anchor_7_0[] = {static_cast<int64_t>(_expr_tmp_6_0), static_cast<int64_t>(32)};
+    auto dst_0 = pypto::TensorWrapper<half, 2>{(selected_2.data() + 0), {static_cast<int64_t>(_expr_tmp_6_0), static_cast<int64_t>(32)}, {static_cast<int64_t>(32), static_cast<int64_t>(1)}};
+    int64_t _tuple_anchor_8_0[] = {static_cast<int64_t>(8), static_cast<int64_t>(16)};
+    using t_0_Type = SyncedTile<Tile<TileType::Vec, half, 8, 16, BLayout::RowMajor, -1, -1, SLayout::NoneBox, 512, PadValue::Null, CompactMode::Normal>, 0>;
+    t_0_Type t_0{t_0_Type::PtoTile(8, 16), {}};
+    TASSIGN(t_0.tile, 0x0);
+    int64_t _tuple_anchor_9_0[] = {static_cast<int64_t>(0), static_cast<int64_t>(0)};
+    __transfer0.SetShape<3, 4>(static_cast<int64_t>(t_0.tile.GetValidRow()), static_cast<int64_t>(t_0.tile.GetValidCol()));
+    __transfer0.SetStride<3, 4>(src_0.GetStride(0), src_0.GetStride(1));
+    TASSIGN(__transfer0, src_0.data() + (0 * (src_0.GetStride(0)) + 0 * (src_0.GetStride(1))));
+    TLOAD(t_0.tile, __transfer0);
+    int64_t _tuple_anchor_10_0[] = {static_cast<int64_t>(0), static_cast<int64_t>(0)};
+    __transfer0.SetShape<3, 4>(static_cast<int64_t>(t_0.tile.GetValidRow()), static_cast<int64_t>(t_0.tile.GetValidCol()));
+    __transfer0.SetStride<3, 4>(dst_0.GetStride(0), dst_0.GetStride(1));
+    TASSIGN(__transfer0, dst_0.data() + (0 * (dst_0.GetStride(0)) + 0 * (dst_0.GetStride(1))));
+    TSTORE(__transfer0, t_0.tile);
+    return;
+}
+#endif

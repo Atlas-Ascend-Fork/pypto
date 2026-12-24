@@ -1,0 +1,21 @@
+#if defined(__DAV_VEC__)
+#ifndef PYPTO_SYNCED_TILE_DEFINED
+#define PYPTO_SYNCED_TILE_DEFINED
+#include <stdint.h>
+template<class Tile, uint32_t N> struct SyncedTile {
+    using PtoTile = Tile;
+    PtoTile tile;
+    int64_t mutex_ids[N];
+};
+#endif
+#include <pypto_tensor_wrapper.h>
+#include <pypto_dump.h>
+__aicore__ inline void hif4_scalar_impl_vector(__gm__ uint8_t* x_0_ptr, int64_t __pypto_dyn_x_0_d1)
+{
+
+    auto x_0 = pypto::TensorWrapper<uint8_t, 2, false>{x_0_ptr, {static_cast<int64_t>(128), static_cast<int64_t>(__pypto_dyn_x_0_d1)}};
+    auto _expr_tmp_0_0 = ((int64_t)*((__gm__ uint8_t*)x_0.data() + (1 * (x_0.GetShape(1)) + 4 * (1))));
+    *((__gm__ uint8_t*)x_0.data() + (3 * (x_0.GetShape(1)) + 2 * (1))) = ((uint8_t)_expr_tmp_0_0);
+    return;
+}
+#endif

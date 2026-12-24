@@ -45,7 +45,7 @@ def make_tensor(
 
     Emits ``ptr.make_tensor``. In the ptoas codegen this lowers to
     ``pto.make_tensor_view``; in the CCE codegen the view is materialized as a
-    ``GlobalTensor`` (handled exactly like a ``pl.Tensor`` parameter).
+    ``TensorWrapper`` (handled exactly like a ``pl.Tensor`` parameter).
 
     The first argument may be either:
 
@@ -80,34 +80,24 @@ def make_tensor(
     return _ir_core.create_op_call("ptr.make_tensor", [ptr, shape_tuple, stride_tuple], kwargs, actual_span)
 
 
-def make_ptr(ptr: Expr, dtype: DataType | None = None, span: Span | None = None) -> Call:
-    """Extract a raw pointer from a tensor, or reinterpret an existing pointer's element dtype.
+def tensor_data_ptr(tensor: Expr, span: Span | None = None) -> Call:
+    return _ir_core.create_op_call("tensor.data_ptr", [tensor], {}, _get_span_or_capture(span))
 
-    Emits ``ptr.make_ptr``. The result is a raw pointer (PtrType) sharing the source's
-    underlying address:
 
-    - When ``ptr`` is a ``pl.Tensor``, its underlying data pointer is extracted (a tensor
-      address-extraction). Pass ``dtype`` to also reinterpret the element type in one step.
-    - When ``ptr`` is a ``pl.Ptr[dtype]``, this is a pointer reinterpret-cast: same address,
-      (usually) different element type, e.g. turning a ``pl.Ptr[pl.DT_UINT8]`` parameter into
-      a ``pl.Ptr[pl.DT_FP16]`` so it can be sliced with element semantics (``pl.addptr``) or
-      wrapped as a typed tensor view (``pl.make_tensor``).
-
-    Args:
-        ptr: Source expression — a tensor (TensorType) whose data pointer is extracted, or
-            an existing raw pointer (PtrType) to reinterpret.
-        dtype: Target element dtype. If omitted, the source dtype is kept
-            (an identity reinterpret / same-dtype address extraction).
-        span: Optional source span for debugging (auto-captured if not provided)
-
-    Returns:
-        Call expression for the resulting pointer (PtrType with ``dtype``)
-    """
+def make_ptr(ptr: Expr, dtype: DataType | None = None, span: Span | None = None) -> Expr:
+    """Return a raw pointer, casting only when the requested element type differs."""
     actual_span = _get_span_or_capture(span)
-    kwargs: dict[str, Any] = {}
-    if dtype is not None:
-        kwargs["dtype"] = dtype
-    return _ir_core.create_op_call("ptr.make_ptr", [ptr], kwargs, actual_span)
+    source = ptr.type
+    if isinstance(source, _ir_core.TensorType):
+        source_dtype = source.dtype
+        ptr = tensor_data_ptr(ptr, actual_span)
+    elif isinstance(source, _ir_core.PtrType) and isinstance(source.type, _ir_core.ScalarType):
+        source_dtype = source.type.dtype
+    else:
+        raise InvalidType("pl.make_ptr requires a Tensor or a pointer to a scalar element", span=actual_span)
+    if dtype is None or dtype == source_dtype:
+        return ptr
+    return _ir_core.create_op_call("ptr.make_ptr", [ptr], {"dtype": dtype}, actual_span)
 
 
 def as_ptr(value: Expr, *, subject: str, span: Span | None = None) -> Expr:
@@ -115,26 +105,33 @@ def as_ptr(value: Expr, *, subject: str, span: Span | None = None) -> Expr:
     if isinstance(value, _ir_core.Expr) and isinstance(value.type, _ir_core.PtrType):
         return value
     if isinstance(value, _ir_core.Var) and isinstance(value.type, _ir_core.TensorType):
-        return make_ptr(value, None, span=span)
+        return tensor_data_ptr(value, span)
     raise InvalidType(f"{subject} must be a kernel tensor parameter or a pl.Ptr")
 
 
-def _tensor_strides(tensor_type: _ir_core.TensorType, span: Span) -> list:
-    """Element strides of the source tensor: its declared stride, else row-major."""
-    shape = list(tensor_type.shape)
-    view = tensor_type.tensor_view
-    if view is not None and len(view.stride) == len(shape):
-        return list(view.stride)
-    strides: list = [0] * len(shape)
-    running: int | Expr = 1
-    for axis in range(len(shape) - 1, -1, -1):
-        strides[axis] = running
-        dim = _const_int_value(shape[axis])
-        if dim is not None:
-            running *= dim
-        else:
-            running = make_binary("mul", _normalize_expr(running, span), shape[axis], span)
-    return strides
+def tensor_extent(tensor: Expr, axis: int, span: Span) -> Expr:
+    extent = tensor.type.shape[axis]
+    if _const_int_value(extent) == -1:
+        return _ir_core.create_op_call("tensor.shape", [tensor], {"axis": axis}, span)
+    return extent
+
+
+def tensor_shape(tensor: Expr, span: Span) -> list[Expr]:
+    return [tensor_extent(tensor, i, span) for i in range(len(tensor.type.shape))]
+
+
+def tensor_stride(tensor: Expr, axis: int, span: Span) -> Expr:
+    view = tensor.type.tensor_view
+    if not view.stride:
+        raise InvalidType(f"tensor.stride of a {view.layout} tensor requires an explicit stride", span=span)
+    stride = view.stride[axis]
+    if _const_int_value(stride) == -1:
+        return _ir_core.create_op_call("tensor.stride", [tensor], {"axis": axis}, span)
+    return stride
+
+
+def tensor_strides(tensor: Expr, span: Span) -> list[Expr]:
+    return [tensor_stride(tensor, i, span) for i in range(len(tensor.type.shape))]
 
 
 def _linear_coordinate(coords: Sequence[Expr], strides: Sequence[int | Expr], span: Span) -> Expr:
@@ -165,7 +162,7 @@ def tensor_view(
 
     Emits ``ptr.make_tensor`` over the tensor's data pointer advanced by ``offset``,
     so the ptoas codegen lowers it to ``pto.make_tensor_view`` and the CCE codegen
-    materializes the view as a ``GlobalTensor`` exactly like ``pl.make_tensor``.
+    materializes the view as a ``TensorWrapper`` exactly like ``pl.make_tensor``.
     The view keeps the source tensor's element dtype and per-axis strides, so it
     addresses a window of the source's layout without a copy. For a packed
     sub-byte dtype the linear element offset must
@@ -190,7 +187,7 @@ def tensor_view(
             span=actual_span,
         )
     view = tensor_type.tensor_view
-    if view is not None and view.layout != _ir_core.Layout.ND:
+    if view.layout != _ir_core.Layout.ND:
         raise NotSupported(f"pl.tensor_view requires an ND source, got {view.layout}", span=actual_span)
 
     source_rank = len(tensor_type.shape)
@@ -201,7 +198,7 @@ def tensor_view(
             f"tensor rank ({source_rank}); use pl.make_tensor to reshape",
             span=actual_span,
         )
-    strides = _tensor_strides(tensor_type, actual_span)
+    strides = tensor_strides(tensor, actual_span)
 
     if isinstance(getattr(offset, "type", None), _ir_core.TupleType):
         coords = list(_to_make_tuple(offset, actual_span).elements)
@@ -285,7 +282,7 @@ def _build_make_tensor(
 
 
 @op_impl("make_ptr")
-def _build_make_ptr(self, ptr: Expr, dtype: DataType | None = None, *, span: Span) -> Call:
+def _build_make_ptr(self, ptr: Expr, dtype: DataType | None = None, *, span: Span) -> Expr:
     return make_ptr(ptr, dtype, span=span)
 
 

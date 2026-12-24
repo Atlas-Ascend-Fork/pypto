@@ -1,0 +1,1 @@
+dcci(reinterpret_cast<__gm__ void*>(data.data() + (2 * (data.GetStride(0)) + 3 * (data.GetStride(1)))), ENTIRE_DATA_CACHE, CACHELINE_OUT);

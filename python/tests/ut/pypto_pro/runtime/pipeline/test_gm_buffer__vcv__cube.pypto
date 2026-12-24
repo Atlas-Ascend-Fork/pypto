@@ -5,7 +5,7 @@ program #entry() {
         int64_t _pl_task_id;
     }
 
-    function chain incast(tensor<512 x 64, half, tensor_view<-2, ND, %src_ptr>> %src_0, ptr<uint8_t> %ws_0, int64_t %rows_0, int64_t %pitch_0, int64_t %n_0) outcast() #entry(false) #type(pro) {
+    function chain incast(tensor<512 x 64, half, tensor_view<64 x 1, ND>> %src_0, ptr<uint8_t> %ws_0, int64_t %rows_0, int64_t %pitch_0, int64_t %n_0) outcast() #entry(false) #type(pro) {
         ptr<array<struct<PipeCtx>, 3>, Local> %_array_0_0 = local.alloc(type=array<struct<PipeCtx>, 3>);
         tuple<int64_t, int64_t> %ba_0 = tuple(4, 5);
         tuple<int64_t, int64_t> %bb_0 = tuple(12, 13);
@@ -18,18 +18,18 @@ program #entry() {
         ptr<half> %_tsg___inline_0_return_val_ptr_0_0 = ptr.make_ptr(%ws_0, dtype=half);
         ptr<half> %_tsg___inline_0_return_val_ptr_1_0 = ptr.make_ptr(%_expr_tmp_0_0, dtype=half);
         tuple<ptr<half>, ptr<half>> %_tsg___inline_0_return_val_tensor_ptrs_0 = tuple(%_tsg___inline_0_return_val_ptr_0_0, %_tsg___inline_0_return_val_ptr_1_0);
-        tensor<%rows_0 x 64, half, tensor_view<%pitch_0 x 1, ND, %_tsg___inline_0_return_val_ptr_0_0>> %_tsg___inline_0_return_val_tensor_base_0 = ptr.make_tensor(%_tsg___inline_0_return_val_ptr_0_0, tuple(%rows_0, 64), tuple(%pitch_0, 1));
+        tensor<-1 x 64, half, tensor_view<-1 x 1, ND>> %_tsg___inline_0_return_val_tensor_base_0 = ptr.make_tensor(%_tsg___inline_0_return_val_ptr_0_0, tuple(%rows_0, 64), tuple(%pitch_0, 1));
         tuple<int64_t> %_tsg___inline_0_return_val_cursor_0 = struct.create(1, name=_TensorGroupCursor, fields=[cursor]);
-        tuple<tensor<%rows_0 x 64, half, tensor_view<%pitch_0 x 1, ND, %_tsg___inline_0_return_val_ptr_0_0>>, tuple<ptr<half>, ptr<half>>, tuple<int64_t>> %__inline_0_return_val_1 = tuple(%_tsg___inline_0_return_val_tensor_base_0, %_tsg___inline_0_return_val_tensor_ptrs_0, %_tsg___inline_0_return_val_cursor_0);
-        tuple<tensor<%rows_0 x 64, half, tensor_view<%pitch_0 x 1, ND, %_tsg___inline_0_return_val_ptr_0_0>>, tuple<ptr<half>, ptr<half>>, tuple<int64_t>> %a_0 = tuple(%_tsg___inline_0_return_val_tensor_base_0, %_tsg___inline_0_return_val_tensor_ptrs_0, %_tsg___inline_0_return_val_cursor_0);
+        tuple<tensor<-1 x 64, half, tensor_view<-1 x 1, ND>>, tuple<ptr<half>, ptr<half>>, tuple<int64_t>> %__inline_0_return_val_1 = tuple(%_tsg___inline_0_return_val_tensor_base_0, %_tsg___inline_0_return_val_tensor_ptrs_0, %_tsg___inline_0_return_val_cursor_0);
+        tuple<tensor<-1 x 64, half, tensor_view<-1 x 1, ND>>, tuple<ptr<half>, ptr<half>>, tuple<int64_t>> %a_0 = tuple(%_tsg___inline_0_return_val_tensor_base_0, %_tsg___inline_0_return_val_tensor_ptrs_0, %_tsg___inline_0_return_val_cursor_0);
         ptr<uint8_t> %_expr_tmp_4_0 = ptr.addptr(%ws_0, 65536);
         tuple<int64_t, int64_t> %_tuple_anchor_5_0 = tuple(64, 64);
         ptr<half> %_tsg_b_ptr_0_0 = ptr.make_ptr(%_expr_tmp_4_0, dtype=half);
         ptr<half> %_tsg_b_ptr_1_0 = ptr.addptr(%_tsg_b_ptr_0_0, 4096);
         tuple<ptr<half>, ptr<half>> %_tsg_b_tensor_ptrs_0 = tuple(%_tsg_b_ptr_0_0, %_tsg_b_ptr_1_0);
-        tensor<64 x 64, half, tensor_view<-2, ND, %_tsg_b_ptr_0_0>> %_tsg_b_tensor_base_0 = ptr.make_tensor(%_tsg_b_ptr_0_0, tuple(64, 64), tuple());
+        tensor<64 x 64, half, tensor_view<64 x 1, ND>> %_tsg_b_tensor_base_0 = ptr.make_tensor(%_tsg_b_ptr_0_0, tuple(64, 64), tuple());
         tuple<int64_t> %_tsg_b_cursor_0 = struct.create(1, name=_TensorGroupCursor, fields=[cursor]);
-        tuple<tensor<64 x 64, half, tensor_view<-2, ND, %_tsg_b_ptr_0_0>>, tuple<ptr<half>, ptr<half>>, tuple<int64_t>> %b_0 = tuple(%_tsg_b_tensor_base_0, %_tsg_b_tensor_ptrs_0, %_tsg_b_cursor_0);
+        tuple<tensor<64 x 64, half, tensor_view<64 x 1, ND>>, tuple<ptr<half>, ptr<half>>, tuple<int64_t>> %b_0 = tuple(%_tsg_b_tensor_base_0, %_tsg_b_tensor_ptrs_0, %_tsg_b_cursor_0);
         tuple<int64_t, int64_t> %_tuple_anchor_6_0 = tuple(64, 64);
         tuple<int64_t, int64_t> %_tuple_anchor_7_0 = tuple(2, 3);
         mutex_tile<tile<64 x 64, half, tile_view<-1 x -1>, hw_info<col_major, row_major, 512, null, normal>>, 1> %_tg___inline_1_return_val_tiles_0_0 = block.make_mutex_tile(tuple(64, 64), tuple(), tuple(2), dtype=half, target_memory=Mat, blayout=2, slayout=1, compact=1, memref_addr=0, memref_size=8192, memref_id=<id>);
@@ -103,7 +103,7 @@ program #entry() {
                 mutex_tile<tile<64 x 64, half, tile_view<-1 x -1>, hw_info<col_major, row_major, 512, null, normal>>, 1> %__inline_2_t_0 = getitem(%_tg___inline_1_return_val_tiles_0, %_bufidx_0_0);
                 struct.set(%_tsg___inline_0_return_val_cursor_0, (getitem(%_tsg___inline_0_return_val_cursor_0, 0) add 1), field=cursor);
                 int64_t %_bufidx_1_0 = (getitem(%_tsg___inline_0_return_val_cursor_0, 0) mod 2);
-                tensor<%rows_0 x 64, half, tensor_view<%pitch_0 x 1, ND, getitem(%_tsg___inline_0_return_val_tensor_ptrs_0, %_bufidx_1_0)>> %__inline_3_return_val_1 = ptr.make_tensor(getitem(%_tsg___inline_0_return_val_tensor_ptrs_0, %_bufidx_1_0), tuple(%rows_0, 64), tuple(%pitch_0, 1));
+                tensor<-1 x 64, half, tensor_view<-1 x 1, ND>> %__inline_3_return_val_1 = ptr.make_tensor(getitem(%_tsg___inline_0_return_val_tensor_ptrs_0, %_bufidx_1_0), tuple(tensor.shape(%_tsg___inline_0_return_val_tensor_base_0, axis=0), 64), tuple(tensor.stride(%_tsg___inline_0_return_val_tensor_base_0, axis=0), 1));
                 bool %__inline_4_returned_0 = false;
                 tuple<int64_t, int64_t> %_tuple_anchor_26_0 = tuple(0, 0);
                 block.load(%__inline_2_t_0, %__inline_3_return_val_1, tuple(0, 0));
@@ -122,7 +122,7 @@ program #entry() {
                 %__inline_5_return_val_1;
                 struct.set(%_tsg_b_cursor_0, (getitem(%_tsg_b_cursor_0, 0) add 1), field=cursor);
                 int64_t %_bufidx_2_0 = (getitem(%_tsg_b_cursor_0, 0) mod 2);
-                tensor<64 x 64, half, tensor_view<-2, ND, getitem(%_tsg_b_tensor_ptrs_0, %_bufidx_2_0)>> %__inline_6_return_val_1 = ptr.make_tensor(getitem(%_tsg_b_tensor_ptrs_0, %_bufidx_2_0), tuple(64, 64), tuple());
+                tensor<64 x 64, half, tensor_view<64 x 1, ND>> %__inline_6_return_val_1 = ptr.make_tensor(getitem(%_tsg_b_tensor_ptrs_0, %_bufidx_2_0), tuple(64, 64), tuple(64, 1));
                 bool %__inline_7_returned_0 = false;
                 tuple<int64_t, int64_t> %_tuple_anchor_27_0 = tuple(0, 0);
                 block.store(%__inline_6_return_val_1, %__inline_2_c_0, tuple(0, 0));
@@ -176,7 +176,7 @@ program #entry() {
                 mutex_tile<tile<64 x 64, half, tile_view<-1 x -1>, hw_info<col_major, row_major, 512, null, normal>>, 1> %__inline_8_t_0 = getitem(%_tg___inline_1_return_val_tiles_0, %_bufidx_3_0);
                 struct.set(%_tsg___inline_0_return_val_cursor_0, (getitem(%_tsg___inline_0_return_val_cursor_0, 0) add 1), field=cursor);
                 int64_t %_bufidx_4_0 = (getitem(%_tsg___inline_0_return_val_cursor_0, 0) mod 2);
-                tensor<%rows_0 x 64, half, tensor_view<%pitch_0 x 1, ND, getitem(%_tsg___inline_0_return_val_tensor_ptrs_0, %_bufidx_4_0)>> %__inline_9_return_val_1 = ptr.make_tensor(getitem(%_tsg___inline_0_return_val_tensor_ptrs_0, %_bufidx_4_0), tuple(%rows_0, 64), tuple(%pitch_0, 1));
+                tensor<-1 x 64, half, tensor_view<-1 x 1, ND>> %__inline_9_return_val_1 = ptr.make_tensor(getitem(%_tsg___inline_0_return_val_tensor_ptrs_0, %_bufidx_4_0), tuple(tensor.shape(%_tsg___inline_0_return_val_tensor_base_0, axis=0), 64), tuple(tensor.stride(%_tsg___inline_0_return_val_tensor_base_0, axis=0), 1));
                 bool %__inline_10_returned_0 = false;
                 tuple<int64_t, int64_t> %_tuple_anchor_47_0 = tuple(0, 0);
                 block.load(%__inline_8_t_0, %__inline_9_return_val_1, tuple(0, 0));
@@ -195,7 +195,7 @@ program #entry() {
                 %__inline_11_return_val_1;
                 struct.set(%_tsg_b_cursor_0, (getitem(%_tsg_b_cursor_0, 0) add 1), field=cursor);
                 int64_t %_bufidx_5_0 = (getitem(%_tsg_b_cursor_0, 0) mod 2);
-                tensor<64 x 64, half, tensor_view<-2, ND, getitem(%_tsg_b_tensor_ptrs_0, %_bufidx_5_0)>> %__inline_12_return_val_1 = ptr.make_tensor(getitem(%_tsg_b_tensor_ptrs_0, %_bufidx_5_0), tuple(64, 64), tuple());
+                tensor<64 x 64, half, tensor_view<64 x 1, ND>> %__inline_12_return_val_1 = ptr.make_tensor(getitem(%_tsg_b_tensor_ptrs_0, %_bufidx_5_0), tuple(64, 64), tuple(64, 1));
                 bool %__inline_13_returned_0 = false;
                 tuple<int64_t, int64_t> %_tuple_anchor_48_0 = tuple(0, 0);
                 block.store(%__inline_12_return_val_1, %__inline_8_c_0, tuple(0, 0));

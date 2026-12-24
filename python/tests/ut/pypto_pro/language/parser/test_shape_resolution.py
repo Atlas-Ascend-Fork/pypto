@@ -58,19 +58,19 @@ def test_parse_shape_supported_exprs(expr, closure_vars, expected):
 
 
 def test_resolve_dynamic_policy_shape():
-    """DYNAMIC creates a deterministic parameter/axis ir.Var."""
+    """DYNAMIC creates a -1 marker."""
     resolver = _make_resolver(closure_vars={"pl": pl})
     node = ast.parse("pl.Tensor[[pl.DYNAMIC, pl.DYNAMIC], pl.DT_FP32]", mode="eval").body
     tensor_type = resolver.resolve_param_type(node, parameter_name="x")
-    assert tensor_type.shape[0].name == "__pypto_dyn_x_0"
-    assert tensor_type.shape[1].name == "__pypto_dyn_x_1"
+    assert tensor_type.shape[0].value == -1
+    assert tensor_type.shape[1].value == -1
 
 
 def test_resolve_dynamic_policy_and_literal_mixed():
     resolver = _make_resolver(closure_vars={"pl": pl})
     node = ast.parse("pl.Tensor[[pl.DYNAMIC, 128], pl.DT_FP32]", mode="eval").body
     tensor_type = resolver.resolve_param_type(node, parameter_name="x")
-    assert tensor_type.shape[0].name == "__pypto_dyn_x_0"
+    assert tensor_type.shape[0].value == -1
     assert tensor_type.shape[1].value == 128
 
 
@@ -78,7 +78,7 @@ def test_resolve_dynamic_policy_and_int_variable_mixed():
     resolver = _make_resolver(closure_vars={"pl": pl, "cols": 64})
     node = ast.parse("pl.Tensor[[pl.DYNAMIC, cols], pl.DT_FP32]", mode="eval").body
     tensor_type = resolver.resolve_param_type(node, parameter_name="x")
-    assert isinstance(tensor_type.shape[0], ir.Var)
+    assert isinstance(tensor_type.shape[0], ir.ConstInt)
     assert tensor_type.shape[1].value == 64
 
 
@@ -138,8 +138,8 @@ def test_resolve_tensor_type_with_dynamic_policy():
     node = ast.parse("pl.Tensor[[pl.DYNAMIC, 128], pl.DT_FP32]", mode="eval").body
     result = resolver.resolve_param_type(node, parameter_name="x")
     assert isinstance(result, ir.TensorType)
-    assert isinstance(result.shape[0], ir.Var)
-    assert result.shape[0].name == "__pypto_dyn_x_0"
+    assert isinstance(result.shape[0], ir.ConstInt)
+    assert result.shape[0].value == -1
 
 
 @pytest.mark.parametrize(
@@ -164,15 +164,15 @@ def test_shape_variable_with_dynamic_policies():
     resolver = _make_resolver(closure_vars={"pl": pl, "shape": [pl.DYNAMIC, pl.DYNAMIC]})
     node = ast.parse("pl.Tensor[shape, pl.DT_FP32]", mode="eval").body
     tensor_type = resolver.resolve_param_type(node, parameter_name="x")
-    assert tensor_type.shape[0].name == "__pypto_dyn_x_0"
-    assert tensor_type.shape[1].name == "__pypto_dyn_x_1"
+    assert tensor_type.shape[0].value == -1
+    assert tensor_type.shape[1].value == -1
 
 
 def test_shape_variable_mixes_dynamic_policy_and_integer():
     resolver = _make_resolver(closure_vars={"pl": pl, "shape": [pl.DYNAMIC, 128]})
     node = ast.parse("pl.Tensor[shape, pl.DT_FP32]", mode="eval").body
     tensor_type = resolver.resolve_param_type(node, parameter_name="x")
-    assert tensor_type.shape[0].name == "__pypto_dyn_x_0"
+    assert tensor_type.shape[0].value == -1
     assert tensor_type.shape[1].value == 128
 
 
@@ -241,15 +241,11 @@ def test_function_with_var_shape():
 
     param_type = func.params[0].type
     assert isinstance(param_type, ir.TensorType)
-    assert isinstance(param_type.shape[0], ir.Var)
-    assert param_type.shape[0].name == "__pypto_dyn_x_0"
-    # Second dim is still a ConstInt
-    assert isinstance(param_type.shape[1], ir.ConstInt)
-    assert param_type.shape[1].value == 128
+    assert [dim.value for dim in param_type.shape] == [-1, 128]
 
 
 def test_function_with_multiple_vars():
-    """Each DYNAMIC parameter axis receives an independent ABI name."""
+    """Parameter types can match even when their runtime dimensions differ."""
     @pl.jit(auto_mutex=False)
     def func(
         a: pl.Tensor[[pl.DYNAMIC, pl.DYNAMIC], pl.DT_FP32],
@@ -264,14 +260,8 @@ def test_function_with_multiple_vars():
     b_type = func.params[1].type
     assert isinstance(a_type, ir.TensorType)
     assert isinstance(b_type, ir.TensorType)
-    assert isinstance(a_type.shape[0], ir.Var)
-    assert isinstance(a_type.shape[1], ir.Var)
-    assert isinstance(b_type.shape[0], ir.Var)
-    assert isinstance(b_type.shape[1], ir.Var)
-    assert a_type.shape[0].name == "__pypto_dyn_a_0"
-    assert a_type.shape[1].name == "__pypto_dyn_a_1"
-    assert b_type.shape[0].name == "__pypto_dyn_b_0"
-    assert b_type.shape[1].name == "__pypto_dyn_b_1"
+    assert [dim.value for dim in a_type.shape] == [-1, -1]
+    assert ir.structural_equal(a_type, b_type, enable_auto_mapping=False)
 
 
 def test_function_with_shape_variable():
@@ -330,7 +320,7 @@ def test_arithmetic_shape_dims():
 
     param_type = func.params[0].type
     assert isinstance(param_type, ir.TensorType)
-    assert param_type.shape == [128, 64]
+    assert [d.value for d in param_type.shape] == [128, 64]
 
 
 def test_floor_division_in_shape():
@@ -348,7 +338,7 @@ def test_floor_division_in_shape():
 
     param_type = func.params[0].type
     assert isinstance(param_type, ir.TensorType)
-    assert param_type.shape == [64, 256]
+    assert [d.value for d in param_type.shape] == [64, 256]
 
 
 def test_multi_variable_arithmetic():
@@ -368,7 +358,7 @@ def test_multi_variable_arithmetic():
 
     param_type = func.params[0].type
     assert isinstance(param_type, ir.TensorType)
-    assert param_type.shape == [32, 128]
+    assert [d.value for d in param_type.shape] == [32, 128]
 
 
 def test_shape_from_dict_config():
@@ -386,7 +376,7 @@ def test_shape_from_dict_config():
 
     param_type = func.params[0].type
     assert isinstance(param_type, ir.TensorType)
-    assert param_type.shape == [128, 64]
+    assert [d.value for d in param_type.shape] == [128, 64]
 
 
 def test_shape_from_list_indexing():
@@ -404,7 +394,7 @@ def test_shape_from_list_indexing():
 
     param_type = func.params[0].type
     assert isinstance(param_type, ir.TensorType)
-    assert param_type.shape == [128, 64]
+    assert [d.value for d in param_type.shape] == [128, 64]
 
 
 def test_tuple_variable_as_shape():
@@ -631,10 +621,7 @@ def test_var_with_variable_shape():
 
     param_type = func.params[0].type
     assert isinstance(param_type, ir.TensorType)
-    assert isinstance(param_type.shape[0], ir.Var)
-    assert param_type.shape[0].name == "__pypto_dyn_x_0"
-    assert isinstance(param_type.shape[1], ir.Var)
-    assert param_type.shape[1].name == "__pypto_dyn_x_1"
+    assert [dim.value for dim in param_type.shape] == [-1, -1]
 
 
 def test_var_mixed_with_int_in_variable_shape():
@@ -650,10 +637,7 @@ def test_var_mixed_with_int_in_variable_shape():
 
     param_type = func.params[0].type
     assert isinstance(param_type, ir.TensorType)
-    assert isinstance(param_type.shape[0], ir.Var)
-    assert param_type.shape[0].name == "__pypto_dyn_x_0"
-    assert isinstance(param_type.shape[1], ir.ConstInt)
-    assert param_type.shape[1].value == 128
+    assert [dim.value for dim in param_type.shape] == [-1, 128]
 
 
 def test_var_mixed_with_computed_dim():
@@ -671,12 +655,7 @@ def test_var_mixed_with_computed_dim():
 
     param_type = func.params[0].type
     assert isinstance(param_type, ir.TensorType)
-    assert isinstance(param_type.shape[0], ir.Var)
-    assert param_type.shape[0].name == "__pypto_dyn_x_0"
-    # base * 2 evaluates to 128 at compile time, then gets wrapped as ConstInt
-    # because the shape is mixed (dynamic Expr + fixed integer)
-    assert isinstance(param_type.shape[1], ir.ConstInt)
-    assert param_type.shape[1].value == 128
+    assert [dim.value for dim in param_type.shape] == [-1, 128]
 
 
 def test_same_shape_reused_across_params():

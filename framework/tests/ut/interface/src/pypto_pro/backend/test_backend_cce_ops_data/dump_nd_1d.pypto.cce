@@ -1,0 +1,6 @@
+int64_t __debug_dump_tensor_<id>_source_shape[1] = {data.GetShape(0)};
+int64_t __debug_dump_tensor_<id>_offsets[1] = {4};
+int64_t __debug_dump_tensor_<id>_shape[1] = {8};
+int64_t __debug_dump_tensor_<id>_stride[1] = {data.GetStride(0)};
+const pypto::aicore::DumpTensorView __debug_dump_tensor_<id>_view = {__debug_dump_tensor_<id>_source_shape, __debug_dump_tensor_<id>_offsets, __debug_dump_tensor_<id>_shape, __debug_dump_tensor_<id>_stride, 1U, 1, 1, true};
+PYPTO_DUMP_TENSOR(pypto::aicore::DumpLayout::ND, 1, data.data(), <id>, __debug_dump_tensor_<id>_view);

@@ -1,0 +1,31 @@
+#if defined(__DAV_VEC__)
+#ifndef PYPTO_SYNCED_TILE_DEFINED
+#define PYPTO_SYNCED_TILE_DEFINED
+#include <stdint.h>
+template<class Tile, uint32_t N> struct SyncedTile {
+    using PtoTile = Tile;
+    PtoTile tile;
+    int64_t mutex_ids[N];
+};
+#endif
+#include <pypto_tensor_wrapper.h>
+#include <pypto_dump.h>
+__aicore__ inline void _high_rank_impl_vector(__gm__ half* x_0_ptr)
+{
+
+    auto x_0 = pypto::TensorWrapper<half, 8>{x_0_ptr, {static_cast<int64_t>(2), static_cast<int64_t>(8), static_cast<int64_t>(2), static_cast<int64_t>(2), static_cast<int64_t>(2), static_cast<int64_t>(2), static_cast<int64_t>(2), static_cast<int64_t>(16)}, {static_cast<int64_t>(4096), static_cast<int64_t>(512), static_cast<int64_t>(256), static_cast<int64_t>(128), static_cast<int64_t>(64), static_cast<int64_t>(32), static_cast<int64_t>(16), static_cast<int64_t>(1)}};
+    using __transfer0Type = pto::GlobalTensor<half, pto::TileShape2D<half, pto::DYNAMIC, pto::DYNAMIC, Layout::ND>, pto::Stride<1, 1, 1, -1, -1>, Layout::ND>;
+    __transfer0Type __transfer0;
+    int64_t _tuple_anchor_0_0[] = {static_cast<int64_t>(8), static_cast<int64_t>(16)};
+    using t_0_Type = SyncedTile<Tile<TileType::Vec, half, 8, 16, BLayout::RowMajor, -1, -1, SLayout::NoneBox, 512, PadValue::Null, CompactMode::Normal>, 0>;
+    t_0_Type t_0{t_0_Type::PtoTile(8, 16), {}};
+    TASSIGN(t_0.tile, 0x0);
+    int64_t _tuple_anchor_1_0[] = {static_cast<int64_t>(1), static_cast<int64_t>(0), static_cast<int64_t>(1), static_cast<int64_t>(0), static_cast<int64_t>(0), static_cast<int64_t>(1), static_cast<int64_t>(0), static_cast<int64_t>(0)};
+    int64_t _tuple_anchor_2_0[] = {static_cast<int64_t>(1), static_cast<int64_t>(7)};
+    __transfer0.SetShape<3, 4>(static_cast<int64_t>(t_0.tile.GetValidRow()), static_cast<int64_t>(t_0.tile.GetValidCol()));
+    __transfer0.SetStride<3, 4>(x_0.GetStride(1), x_0.GetStride(7));
+    TASSIGN(__transfer0, x_0.data() + (1 * (x_0.GetStride(0)) + 0 * (x_0.GetStride(1)) + 1 * (x_0.GetStride(2)) + 0 * (x_0.GetStride(3)) + 0 * (x_0.GetStride(4)) + 1 * (x_0.GetStride(5)) + 0 * (x_0.GetStride(6)) + 0 * (x_0.GetStride(7))));
+    TLOAD(t_0.tile, __transfer0);
+    return;
+}
+#endif

@@ -1,1 +1,1 @@
-function kernel incast(tensor<64 x 64, float, tensor_view<-2, ND, %base>> %t, ptr<float> %p, tile<64 x 64, float, tile_view<-1 x -1>, hw_info<>> %tl, reg<vec_reg,float> %r, reg<pred_reg,uint16_t> %m, ptr<struct<Window>> %w, array<float, 4> %a) outcast() #entry(true) #type(InCore) {}
+function kernel incast(tensor<64 x 64, float, tensor_view<64 x 1, ND, %base>> %t, ptr<float> %p, tile<64 x 64, float, tile_view<-1 x -1>, hw_info<>> %tl, reg<vec_reg,float> %r, reg<pred_reg,uint16_t> %m, ptr<struct<Window>> %w, array<float, 4> %a) outcast() #entry(true) #type(InCore) {}

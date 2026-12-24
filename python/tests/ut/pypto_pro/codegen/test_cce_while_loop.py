@@ -17,6 +17,7 @@ temporary lowering details such as synthetic while guards or SSA slot names.
 
 import logging
 import math
+from pathlib import Path
 import re
 import subprocess
 from textwrap import dedent
@@ -348,6 +349,7 @@ def test_cce_while_body_and_result_use_independent_slots():
         };
         #endif
         #include <pypto_datamove.h>
+        #include <pypto_tensor_wrapper.h>
         #include <pypto_dump.h>
         __aicore__ inline void _while_independent_body_result_kernel_impl_cube(bool flag_0, int64_t result_value_0)
         {
@@ -438,6 +440,7 @@ def scalar_loop_binary(tmp_path_factory):
     source.write_text(
         "#include <cstdint>\n#include <cstdio>\n#include <cstdlib>\n"
         "#define __aicore__\n#define __gm__\n#define __DAV_VEC__\n"
+        "namespace pto { enum class Layout { ND }; }\n"
         + "\n".join(_compile_to_cce(kernel) for kernel in kernels)
         + dedent(
             """
@@ -459,7 +462,10 @@ def scalar_loop_binary(tmp_path_factory):
     )
     binary = build / "loops"
     subprocess.run(
-        ["g++", "-std=c++17", "-O2", f"-I{build}", str(source), "-o", str(binary)],
+        [
+            "g++", "-std=c++17", "-O2", f"-I{build}", f"-I{Path(pl.__file__).resolve().parents[1] / 'include'}",
+            str(source), "-o", str(binary),
+        ],
         check=True, capture_output=True, text=True, timeout=30,
     )
     return binary
