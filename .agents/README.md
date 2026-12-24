@@ -33,8 +33,6 @@
 | [`pypto-issue-creator`](skills/pypto-issue-creator/SKILL.md) | 创建结构化 GitCode Issue：Bug、Feature、Doc、Question 等 |
 | [`pypto-doc-reviewer`](skills/pypto-doc-reviewer/SKILL.md) | docs/ 文档质量检查：开发者提交 PR 前自检、Committer 行级检视 |
 | [`pypto-fracture-point-detector`](skills/pypto-fracture-point-detector/SKILL.md) | 识别框架/文档断裂点，产出可转化为 Issue 的报告 |
-| [`pypto-skill-reviewer`](skills/pypto-skill-reviewer/SKILL.md) | 审计 skill 目录的质量与最佳实践合规性，并打分 |
-| [`pypto-skill-validation-prompt`](skills/pypto-skill-validation-prompt/SKILL.md) | 为任意 skill 生成校验提示词，验证产物是否匹配自身声明 |
 
 ### 环境与安装
 
