@@ -6,25 +6,93 @@
 
 ## 写作要求
 
-### 基础规范
+### 通用写作规范
 
-请严格遵循[文档写作要求](https://gitcode.com/cann/community/blob/master/contributor/docs/document_writing_specs.md)。
+请参见并遵循[文档写作规范](https://gitcode.com/cann/docs/blob/master/specification/document_writing_specs.md)。
 
-### 术语标准表达规范
+### PyPTO领域写作规范
 
-所有领域内的术语必须严格遵循[术语表](./zh/guide/appendix/glossary.md)中的标准表达。如有术语表未覆盖的场景，可提交PR扩展术语表。
+#### 领域术语
 
-### 产品型号标准表达
+PyPTO领域术语必须严格遵循[术语表](./zh/guide/appendix/glossary.md)中的标准表达。
 
-为保持文档体系产品型号表述统一，请使用以下标准命名规范：
+#### 产品差异
 
-- Ascend 950PR&950DT系列产品
-- Atlas A3系列产品
-- Atlas A2系列产品
+产品差异内容须使用`npu`产品标签（HTML注释）包裹，标签格式以[产品标签使用规范](https://gitcode.com/cann/docs/blob/master/specification/document_writing_specs.md#%E4%BA%A7%E5%93%81%E6%A0%87%E7%AD%BE%E4%BD%BF%E7%94%A8%E8%A7%84%E8%8C%83)为准。
 
-### 产品差异说明规范
+1. 对于接口支持度差异，可以直接写在接口文档的**产品支持情况**章节。
 
-所有产品型号间的功能差异建议统一归入对应.md文件的**约束说明**（如[pypto.bitwise_and](./zh/api/tensor_api/operation/pypto-bitwise_and.md)），便于用户快速定位差异信息，以及后续文档定制化扩展和版本迭代维护。
+   <!-- npu="950" id1 -->
+   - Ascend 950PR&950DT系列产品：支持
+   <!-- end id1 -->
+   <!-- npu="A3" id2 -->
+   - Atlas A3系列产品：不支持
+   <!-- end id2 -->
+   <!-- npu="910b" id3 -->
+   - Atlas A2系列产品：不支持
+   <!-- end id3 -->
+
+2. 对于参数的数据类型或支持度等差异，由于在表格中维护产品差异比较困难，因此建议写在接口文档的**约束说明**章节，（如[pypto.bitwise_and](./zh/api/tensor_api/operation/pypto-bitwise_and.md)）。
+
+   - 样例1（数据类型差异）
+
+     Tensor数据类型说明：
+     <!-- npu="950" id4 -->
+     - Ascend 950PR&950DT系列产品：DT_INT8，DT_UINT8，DT_INT16，DT_UINT16，DT_INT32，DT_UINT32，DT_INT64，DT_UINT64
+     <!-- end id4 -->
+     <!-- npu="A3" id5 -->
+     - Atlas A3系列产品：DT_INT8，DT_UINT8，DT_INT16，DT_UINT16，DT_INT32，DT_UINT32
+     <!-- end id5 -->
+     <!-- npu="910b" id6 -->
+     - Atlas A2系列产品：DT_INT8，DT_UINT8，DT_INT16，DT_UINT16，  DT_INT32，DT_UINT32
+     <!-- end id6 -->
+
+   - 样例2（参数支持度差异）
+
+     `xxx`参数差异说明：
+     <!-- npu="950" id8 -->
+     - Ascend 950PR&950DT系列产品：支持该参数，取值为`1`，`2`。
+     <!-- end id8 -->
+     <!-- npu="A3" id10 -->
+     - Atlas A3系列产品：支持该参数，取值为`2`，`3`。
+     <!-- end id10 -->
+     <!-- npu="910b" id11 -->
+     - Atlas A2系列产品：不支持该参数。
+     <!-- end id11 -->
+
+   - 样例3（参数差异较大，需要通过表格区分或段落区分）
+
+      <!-- npu="950" id7 -->
+      Ascend 950PR&950DT系列产品支持的CastMode：
+
+      | 源类型 | 目标类型 | 支持的CastMode |
+      | ------ | -------- | -------------- |
+      | DT_FP32 | DT_FP16 | RINT，ROUND，FLOOR，CEIL，TRUNC，ODD |
+      | DT_FP32 | DT_HF8 | ROUND |
+      | DT_FP4_E1M2 | DT_BF16 | 不支持舍入模式 |
+      <!-- end id7 -->
+
+      <!-- npu="A3" id9 -->
+      Atlas A3系列产品支持的CastMode：
+
+      | 源类型 | 目标类型 | 支持的CastMode |
+      | ------ | -------- | -------------- |
+      | DT_FP32 | DT_FP16 | RINT，ROUND，FLOOR，CEIL，TRUNC |
+      <!-- end id9 -->
+
+3. 对于调用示例的差异，建议通过不同的子章节区分。
+
+     <!-- npu="950" id12 -->
+   **TF32计算模式（Ascend 950PR&950DT系列产品）**
+
+     ```python
+     pypto.set_cube_tile_shapes([128, 128], [128, 128], [128, 128])
+     a = pypto.tensor((16, 32), pypto.DT_FP32, "tensor_a")
+     b = pypto.tensor((32, 64), pypto.DT_FP32, "tensor_b")
+     extend_params = {'trans_mode': pypto.TransMode.CAST_ROUND}
+     pypto.matmul(a, b, pypto.DT_FP32, extend_params=extend_params)
+     ```
+     <!-- end id12 -->
 
 ## 更新/新增文档
 
