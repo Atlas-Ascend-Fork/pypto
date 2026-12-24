@@ -12,161 +12,187 @@
 #define PYPTO_IR_TRANSFORMS_SANITIZER_LAYOUT_H_
 
 #include <cstdint>
+#include <map>
+#include <string>
+#include <tuple>
+#include <type_traits>
+#include <utility>
+#include <vector>
+
+#include "tilefwk/sanitizer_constants.h"
+
+#include "ir/op_attr_types.h"
 
 namespace pypto {
 namespace ir {
 
-/// Sanitizer record detection ids on the wire; each owns the one record
-/// layout declared below. This header is the single source of the wire
-/// contract, consumed by the encoder (sanitizer_pass.cpp checks every
-/// MakeLogStmt call against it), the pybind export (bindings/ir/pass.cpp
-/// hands it to Python) and the host decoder
-/// (pypto_pro/runtime/sanitizer_replay decodes by it).
-///
-/// Version discipline: append new ids and new semantic fields at the tail of
-/// their class only; never renumber or reorder existing ones (device, host and
-/// report consumers may come from different builds).  The source-line field is
-/// a fixed MakeLogStmt trailer and is intentionally kept last for every record.
-enum class SanitizerDetection : uint32_t {
-    GmAccess = 1,    // GM access: ndim, off[5], shape[5], acc_row, acc_col, win_ax[2]
-    TileAccess = 2,  // tile access: dims, off_row/col, acc_row/col
-    MutexAccess = 3, // mutex lock/unlock: mutex_id, pipe, is_lock
-    ViewShape = 4,   // runtime view shape: dim[5], src_dim[5], fp/src bytes
-    TileScalar = 5,  // tile scalar access: dims, linear offset
-    TileDecl = 6,    // make_tile declaration: addr, size, space, numel, decl_idx
-    PhaseAccess = 7, // unit_flag phase and accumulator address/valid_shape identity
-    SyncAccess = 8,  // sync_src/sync_dst: event_id, set_pipe, wait_pipe, is_src
-    ScalarAxis = 9,  // scalar coordinate: space, axis, signedness, 64-bit index/bound
+/// PhaseOpKind values travel in the op_kind word of PhaseAccessRecord
+enum class PhaseOpKind : uint32_t {
+    Matmul = 1,
+    MatmulAcc = 2,
+    MatmulBias = 3,
+    MatmulMx = 4,
+    MatmulMxAcc = 5,
+    Store = 6,
+    StoreTile = 7, // reserved: store_tile lowers to block.store
+    Move = 8,
+    MoveFp = 9,  // reserved: the frontend no longer emits move_fp
+    Insert = 10, // Acc->Mat insert reads the Acc tile (src) with STPhase
 };
 
-/// One wire field: its name (the record/report vocabulary) and its decode
-/// signedness ('u' unsigned u32, 's' signed i32). The device-side write is
-/// a plain int32 either way; the kind only picks how the host decoder
-/// reads the word back.
-struct SanitizerFieldLayout {
-    const char* name;
-    char kind;
-};
+/// Max logical tensor rank the GM bounds check records
+constexpr uint32_t kSanitizerMaxTensorDims = 5;
 
-/// Record-head magic: the first word of every record packs the record magic in the
-/// high 16 bits and the det_id in the low 16 bits. The decoder verifies the
-/// magic word-by-word and rejects malformed or unknown records; it never
-/// presents a partially decoded report as a clean result.
+// The field list determines both the object layout and the order and signedness on the wire
+#define PYPTO_SANITIZER_DECLARE_FIELD(Type, Name) Type Name;
+#define PYPTO_SANITIZER_FIELD_NAME(Type, Name) #Name,
+#define PYPTO_SANITIZER_FIELD_MEMBER(Type, Name) &Record::Name,
+#define PYPTO_SANITIZER_FIELD_SIGNED(Type, Name) std::is_signed_v<Type>,
+#define PYPTO_SANITIZER_CHECK_FIELD(Type, Name) \
+    static_assert(std::is_same_v<Type, int32_t> || std::is_same_v<Type, uint32_t>, "expected int32_t or uint32_t");
 
-constexpr uint32_t kSanitizerRecordMagic = 0x5A5AU;
-
-// A region contains an eight-word header followed by reservation-ordered records.
-constexpr uint32_t kSanitizerRegionMagic = 0x5A5A0002U;
-constexpr uint32_t kSanitizerRegionHeaderWords = 8U;
-constexpr uint32_t kSanitizerCommitMarkerWords = 3U;
-// Sticky overflow flag: it stays set when the dropped counter wraps, and other bits are reserved.
-constexpr uint32_t kSanitizerRegionOverflow = 1U;
-
-enum class SanitizerRegionHeaderField : uint32_t {
-    Magic = 0,
-    CapacityWords = 1,
-    AttemptedRecords = 2,
-    CommittedRecords = 3,
-    CommittedWords = 4,
-    DroppedRecords = 5,
-    State = 6,
-    ReservedWords = 7,
-};
-
-/// Pack the record-head word from a det id.
-constexpr uint32_t SanitizerRecordHead(uint32_t detId) { return (kSanitizerRecordMagic << 16U) | detId; }
-
-/// One record layout: the detection it belongs to, its vocabulary name,
-/// and the full wire field list in the exact order the encoder writes
-/// them. MakeLogStmt appends the trailing "line" field itself.
-struct SanitizerRecordLayout {
-    SanitizerDetection det;
-    const char* name;
-    const SanitizerFieldLayout* wire;
-    uint32_t wire_count; // including the trailing line
-};
-
-constexpr SanitizerFieldLayout kGmAccessWire[] = {
-    {"ndim", 'u'},    {"off0", 's'},    {"off1", 's'},    {"off2", 's'}, {"off3", 's'}, {"off4", 's'},
-    {"dim0", 's'},    {"dim1", 's'},    {"dim2", 's'},    {"dim3", 's'}, {"dim4", 's'}, {"acc_row", 'u'},
-    {"acc_col", 'u'}, {"win_ax0", 's'}, {"win_ax1", 's'}, {"line", 'u'},
-};
-
-constexpr SanitizerFieldLayout kTileAccessWire[] = {
-    {"dim_row", 's'},   {"dim_col", 's'},     {"off_row", 's'},    {"off_col", 's'},    {"acc_row", 's'},
-    {"acc_col", 's'},   {"layout_kind", 's'}, {"inner_rows", 's'}, {"inner_cols", 's'}, {"base_addr", 's'},
-    {"shape_row", 's'}, {"shape_col", 's'},   {"dtype_bits", 's'}, {"line", 'u'},
-};
-
-constexpr SanitizerFieldLayout kMutexAccessWire[] = {
-    {"mutex_id", 'u'},
-    {"pipe", 'u'},
-    {"is_lock", 'u'},
-    {"line", 'u'},
-};
-
-constexpr SanitizerFieldLayout kViewShapeWire[] = {
-    {"dim0", 's'},     {"dim1", 's'},      {"dim2", 's'},     {"dim3", 's'},     {"dim4", 's'},
-    {"src_dim0", 's'}, {"src_dim1", 's'},  {"src_dim2", 's'}, {"src_dim3", 's'}, {"src_dim4", 's'},
-    {"fp_bytes", 's'}, {"src_bytes", 's'}, {"line", 'u'},
-};
-
-constexpr SanitizerFieldLayout kTileScalarWire[] = {
-    {"dim_row", 'u'},
-    {"dim_col", 'u'},
-    {"offset", 's'},
-    {"line", 'u'},
-};
-
-constexpr SanitizerFieldLayout kTileDeclWire[] = {
-    {"addr", 's'}, {"size", 's'}, {"space", 'u'}, {"numel", 'u'}, {"decl_idx", 'u'}, {"line", 'u'},
-};
-
-constexpr SanitizerFieldLayout kPhaseAccessWire[] = {
-    {"op_kind", 'u'},        {"phase", 'u'},          {"acc_addr", 's'},           {"acc_src_addr", 's'},
-    {"acc_valid_rows", 's'}, {"acc_valid_cols", 's'}, {"acc_src_valid_rows", 's'}, {"acc_src_valid_cols", 's'},
-    {"line", 'u'},
-};
-
-constexpr SanitizerFieldLayout kSyncAccessWire[] = {
-    {"event_id", 's'}, {"set_pipe", 'u'}, {"wait_pipe", 'u'}, {"is_src", 'u'}, {"line", 'u'},
-};
-
-// One coordinate per record; 64-bit payloads split into lo/hi u32 words.
-constexpr SanitizerFieldLayout kScalarAxisWire[] = {
-    {"is_tile", 'u'},  {"axis", 'u'},     {"is_unsigned", 'u'}, {"index_lo", 'u'},
-    {"index_hi", 'u'}, {"bound_lo", 'u'}, {"bound_hi", 'u'},    {"line", 'u'},
-};
-
-constexpr SanitizerRecordLayout kSanitizerRecordLayouts[] = {
-    {SanitizerDetection::GmAccess, "GmAccess", kGmAccessWire, sizeof(kGmAccessWire) / sizeof(kGmAccessWire[0])},
-    {SanitizerDetection::TileAccess, "TileAccess", kTileAccessWire,
-     sizeof(kTileAccessWire) / sizeof(kTileAccessWire[0])},
-    {SanitizerDetection::MutexAccess, "MutexAccess", kMutexAccessWire,
-     sizeof(kMutexAccessWire) / sizeof(kMutexAccessWire[0])},
-    {SanitizerDetection::ViewShape, "ViewShape", kViewShapeWire, sizeof(kViewShapeWire) / sizeof(kViewShapeWire[0])},
-    {SanitizerDetection::TileScalar, "TileScalar", kTileScalarWire,
-     sizeof(kTileScalarWire) / sizeof(kTileScalarWire[0])},
-    {SanitizerDetection::TileDecl, "TileDecl", kTileDeclWire, sizeof(kTileDeclWire) / sizeof(kTileDeclWire[0])},
-    {SanitizerDetection::PhaseAccess, "PhaseAccess", kPhaseAccessWire,
-     sizeof(kPhaseAccessWire) / sizeof(kPhaseAccessWire[0])},
-    {SanitizerDetection::SyncAccess, "SyncAccess", kSyncAccessWire,
-     sizeof(kSyncAccessWire) / sizeof(kSyncAccessWire[0])},
-    {SanitizerDetection::ScalarAxis, "ScalarAxis", kScalarAxisWire,
-     sizeof(kScalarAxisWire) / sizeof(kScalarAxisWire[0])},
-};
-
-/// Layout lookup by wire det_id; nullptr when the id is unknown (a newer
-/// device build than this host, or corrupt data).
-inline const SanitizerRecordLayout* FindSanitizerRecordLayout(uint32_t detId)
-{
-    for (const auto& desc : kSanitizerRecordLayouts) {
-        if (static_cast<uint32_t>(desc.det) == detId) {
-            return &desc;
-        }
+#define PYPTO_SANITIZER_RECORD(Name, Id, Fields)                                                        \
+    struct Name##Record {                                                                               \
+        Fields(PYPTO_SANITIZER_DECLARE_FIELD) struct Schema {                                           \
+            using Record = Name##Record;                                                                \
+            static_assert((Id) > 0 && (Id) <= 0xffffU, "sanitizer record id must fit the low 16 bits"); \
+            static constexpr uint32_t kDet = Id;                                                        \
+            static constexpr const char* kName = #Name;                                                 \
+            static constexpr const char* const kFieldNames[] = {Fields(PYPTO_SANITIZER_FIELD_NAME)};    \
+            static constexpr bool kFieldSigned[] = {Fields(PYPTO_SANITIZER_FIELD_SIGNED)};              \
+            static constexpr auto kFields = std::tuple{Fields(PYPTO_SANITIZER_FIELD_MEMBER)};           \
+            Fields(PYPTO_SANITIZER_CHECK_FIELD)                                                         \
+        };                                                                                              \
     }
-    return nullptr;
+
+template <typename Record>
+using SanitizerRecordTraits = typename Record::Schema;
+
+// Extensions reuse these field lists verbatim before adding their own words
+#define PYPTO_GM_ACCESS_FIELDS(FIELD) \
+    FIELD(uint32_t, ndim)             \
+    FIELD(int32_t, off0)              \
+    FIELD(int32_t, off1)              \
+    FIELD(int32_t, off2)              \
+    FIELD(int32_t, off3)              \
+    FIELD(int32_t, off4)              \
+    FIELD(int32_t, dim0)              \
+    FIELD(int32_t, dim1)              \
+    FIELD(int32_t, dim2)              \
+    FIELD(int32_t, dim3)              \
+    FIELD(int32_t, dim4)              \
+    FIELD(uint32_t, acc_row)          \
+    FIELD(uint32_t, acc_col)          \
+    FIELD(int32_t, win_ax0)           \
+    FIELD(int32_t, win_ax1)
+PYPTO_SANITIZER_RECORD(GmAccess, 1, PYPTO_GM_ACCESS_FIELDS);
+
+#define PYPTO_TILE_ACCESS_FIELDS(FIELD) \
+    FIELD(int32_t, dim_row)             \
+    FIELD(int32_t, dim_col)             \
+    FIELD(int32_t, off_row)             \
+    FIELD(int32_t, off_col)             \
+    FIELD(int32_t, acc_row)             \
+    FIELD(int32_t, acc_col)             \
+    FIELD(int32_t, layout_kind)         \
+    FIELD(int32_t, inner_rows)          \
+    FIELD(int32_t, inner_cols)          \
+    FIELD(int32_t, base_addr)           \
+    FIELD(int32_t, shape_row)           \
+    FIELD(int32_t, shape_col)           \
+    FIELD(int32_t, dtype_bits)
+PYPTO_SANITIZER_RECORD(TileAccess, 2, PYPTO_TILE_ACCESS_FIELDS);
+
+#define PYPTO_MUTEX_ACCESS_FIELDS(FIELD) \
+    FIELD(uint32_t, mutex_id)            \
+    FIELD(uint32_t, pipe)                \
+    FIELD(uint32_t, is_lock)
+PYPTO_SANITIZER_RECORD(MutexAccess, 3, PYPTO_MUTEX_ACCESS_FIELDS);
+
+#define PYPTO_VIEW_SHAPE_FIELDS(FIELD) \
+    FIELD(int32_t, dim0)               \
+    FIELD(int32_t, dim1)               \
+    FIELD(int32_t, dim2)               \
+    FIELD(int32_t, dim3)               \
+    FIELD(int32_t, dim4)               \
+    FIELD(int32_t, src_dim0)           \
+    FIELD(int32_t, src_dim1)           \
+    FIELD(int32_t, src_dim2)           \
+    FIELD(int32_t, src_dim3)           \
+    FIELD(int32_t, src_dim4)           \
+    FIELD(int32_t, fp_bytes)           \
+    FIELD(int32_t, src_bytes)
+PYPTO_SANITIZER_RECORD(ViewShape, 4, PYPTO_VIEW_SHAPE_FIELDS);
+
+#define PYPTO_TILE_SCALAR_FIELDS(FIELD) \
+    FIELD(uint32_t, dim_row)            \
+    FIELD(uint32_t, dim_col)            \
+    FIELD(int32_t, offset)
+PYPTO_SANITIZER_RECORD(TileScalar, 5, PYPTO_TILE_SCALAR_FIELDS);
+
+#define PYPTO_TILE_DECL_FIELDS(FIELD) \
+    FIELD(int32_t, addr)              \
+    FIELD(int32_t, size)              \
+    FIELD(uint32_t, space)            \
+    FIELD(uint32_t, numel)            \
+    FIELD(uint32_t, decl_idx)
+PYPTO_SANITIZER_RECORD(TileDecl, 6, PYPTO_TILE_DECL_FIELDS);
+
+#define PYPTO_PHASE_ACCESS_FIELDS(FIELD) \
+    FIELD(uint32_t, op_kind)             \
+    FIELD(uint32_t, phase)               \
+    FIELD(int32_t, acc_addr)             \
+    FIELD(int32_t, acc_src_addr)         \
+    FIELD(int32_t, acc_valid_rows)       \
+    FIELD(int32_t, acc_valid_cols)       \
+    FIELD(int32_t, acc_src_valid_rows)   \
+    FIELD(int32_t, acc_src_valid_cols)
+PYPTO_SANITIZER_RECORD(PhaseAccess, 7, PYPTO_PHASE_ACCESS_FIELDS);
+
+#define PYPTO_SYNC_ACCESS_FIELDS(FIELD) \
+    FIELD(int32_t, event_id)            \
+    FIELD(uint32_t, set_pipe)           \
+    FIELD(uint32_t, wait_pipe)          \
+    FIELD(uint32_t, is_src)
+PYPTO_SANITIZER_RECORD(SyncAccess, 8, PYPTO_SYNC_ACCESS_FIELDS);
+
+#define PYPTO_SCALAR_AXIS_FIELDS(FIELD) \
+    FIELD(uint32_t, is_tile)            \
+    FIELD(uint32_t, axis)               \
+    FIELD(uint32_t, is_unsigned)        \
+    FIELD(uint32_t, index_lo)           \
+    FIELD(uint32_t, index_hi)           \
+    FIELD(uint32_t, bound_lo)           \
+    FIELD(uint32_t, bound_hi)
+PYPTO_SANITIZER_RECORD(ScalarAxis, 9, PYPTO_SCALAR_AXIS_FIELDS);
+
+using BuiltinSanitizerRecords = std::tuple<GmAccessRecord, TileAccessRecord, MutexAccessRecord, ViewShapeRecord,
+                                           TileScalarRecord, TileDeclRecord, PhaseAccessRecord, SyncAccessRecord,
+                                           ScalarAxisRecord>;
+
+// Framework-provided words that follow the struct fields of every record on the wire: the source line
+inline constexpr uint32_t kSanitizerTrailingWords = 1;
+inline constexpr const char* const kSanitizerTrailingFieldNames[] = {"line"};
+static_assert(sizeof(kSanitizerTrailingFieldNames) / sizeof(kSanitizerTrailingFieldNames[0]) == kSanitizerTrailingWords,
+              "trailing word names must cover every trailing word");
+
+template <typename Record>
+constexpr uint32_t SanitizerRecordWordCount()
+{
+    static_assert(alignof(Record) == sizeof(uint32_t) && sizeof(Record) % sizeof(uint32_t) == 0,
+                  "sanitizer records must be packed 32-bit words");
+    static_assert(
+        sizeof(Record) / sizeof(uint32_t) == std::tuple_size_v<decltype(SanitizerRecordTraits<Record>::kFields)>,
+        "sanitizer record members and declared fields differ");
+    return sizeof(Record) / sizeof(uint32_t) + kSanitizerTrailingWords;
 }
+
+// The compiled check list stays private to the interface library
+uint32_t SanitizerRecordWordCount(uint32_t detId);
+
+using SanitizerFields = std::vector<std::pair<std::string, std::string>>;
+using SanitizerLayouts = std::map<uint32_t, std::pair<std::string, SanitizerFields>>;
+SanitizerLayouts SanitizerRecordLayouts();
 
 } // namespace ir
 } // namespace pypto

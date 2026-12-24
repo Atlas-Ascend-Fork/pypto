@@ -57,6 +57,9 @@ std::optional<std::string> GetVFNativeCarrier(const ir::DataType& dtype);
 /// Tile expressions must denote wrappers; SIMD/SIMT pointer operands use GetExprAsCode instead.
 std::string GetOperandAsCode(codegen::CCECodegen& codegen, const ir::ExprPtr& expr);
 
+/// Emit a ConvTile runtime valid extent for the selected axis
+std::string ConvTileValidDim(const std::string& tile, size_t axis);
+
 /// Lower a scalar access offset or coordinate tuple to its row-major element offset.
 std::string GetScalarAccessOffset(codegen::CCECodegen& codegen, const ir::ExprPtr& container, const ir::ExprPtr& index);
 

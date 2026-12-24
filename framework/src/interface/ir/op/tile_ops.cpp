@@ -13,6 +13,7 @@
  * \brief Tile creation, views, and metadata.
  */
 
+#include <algorithm>
 #include <any>
 #include <cstddef>
 #include <cstdint>
@@ -182,11 +183,14 @@ REGISTER_OP("block.make_mutex_tile")
 TypePtr DeduceTileValidShapeType(const std::vector<ExprPtr>& args,
                                  const std::vector<std::pair<std::string, std::any>>& kwargs)
 {
-    PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, args.size() == 1 && As<TileType>(args[0]->GetType()))
+    const auto tile = args.size() == 1 ? As<TileType>(args[0]->GetType()) : nullptr;
+    PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, tile != nullptr)
         << "block.tile_valid_shape requires one Tile argument";
-    int axis = GetOpKwarg<int>(kwargs, "axis", 0);
-    PRO_IR_CHECK(ExternalError::INVALID_SHAPE, axis >= 0 && axis <= 1)
-        << "block.tile_valid_shape axis must be in [0, 1], got axis=" << axis;
+    const int axis = GetOpKwarg<int>(kwargs, "axis", 0);
+    const bool isConv = tile->hardwareInfo_.has_value() && tile->hardwareInfo_->convLayout >= 0;
+    const auto rank = isConv ? tile->shape_.size() : std::min<size_t>(tile->shape_.size(), NUM_VALUE_2);
+    PRO_IR_CHECK(ExternalError::INVALID_SHAPE, axis >= 0 && static_cast<size_t>(axis) < rank)
+        << "block.tile_valid_shape axis must be in [0, " << rank << "), got axis=" << axis;
     return std::make_shared<ScalarType>(DataType::INT64);
 }
 

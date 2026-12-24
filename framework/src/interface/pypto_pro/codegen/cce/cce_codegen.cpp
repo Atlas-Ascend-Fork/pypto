@@ -748,6 +748,7 @@ std::string CCECodegen::GenerateSingle(const ir::ProgramPtr& inputProgram, npu::
     needsSimtGroupHeader_ = false;
     needsSimtDistributeHeader_ = false;
     needsScalarHelpers_ = false;
+    needsSanitizerHeader_ = false;
     currentKernelType_ = ir::FunctionType::OPAQUE;
     arch_ = arch;
     PRO_CODEGEN_CHECK(ExternalError::INVALID_VAL, arch_ != npu::tile_fwk::NPUArch::DAV_UNKNOWN)
@@ -908,6 +909,9 @@ std::string CCECodegen::GenerateSingle(const ir::ProgramPtr& inputProgram, npu::
         EmitDatamoveHelpers();
     }
     emitter_.EmitLine("#include <pypto_dump.h>");
+    if (needsSanitizerHeader_) {
+        emitter_.EmitLine("#include <pypto_sanitizer.h>");
+    }
     if (needsScalarHelpers_) {
         emitter_.EmitLine("#include <pypto_scalar.h>");
     }
@@ -952,6 +956,7 @@ std::string CCECodegen::GenerateSimdTileFunction(const ir::FunctionPtr& func, np
     ResetFunctionGenerationState();
     needsSimtAtomicHeader_ = false;
     needsScalarHelpers_ = false;
+    needsSanitizerHeader_ = false;
     currentKernelType_ = func->funcType_;
     currentFunctionType_ = func->funcType_;
     simtCallees_.clear();
@@ -1077,6 +1082,9 @@ std::string CCECodegen::GenerateSimdTileFunction(const ir::FunctionPtr& func, np
     EmitNewStructTypes();
     EmitStructTypes();
     emitter_.EmitLine("#include <pypto_dump.h>");
+    if (needsSanitizerHeader_) {
+        emitter_.EmitLine("#include <pypto_sanitizer.h>");
+    }
     if (needsScalarHelpers_) {
         emitter_.EmitLine("#include <pypto_scalar.h>");
     }

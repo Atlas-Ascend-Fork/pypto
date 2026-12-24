@@ -41,7 +41,6 @@
 #include "ir/kind_traits.h"
 #include "ir/memref.h"
 #include "ir/pipe.h"
-#include "ir/transforms/sanitizer_layout.h"
 #include "ir/type.h"
 #include "ir/type_inference.h"
 #include "pypto_pro/error.h"
@@ -1410,111 +1409,42 @@ REGISTER_BACKEND_OP(BackendCCE, "debug.trap")
         return MakeDebugTrapCodegenCCE(op, codegen);
     });
 
-// The scalar and SIMT writers use the same committed-prefix protocol per core.
+// The scalar and SIMT writers use the same committed-prefix protocol per core
 REGISTER_BACKEND_OP(BackendCCE, "block.sanitizer_log_region")
     .set_pipe(ir::PipeType::S)
     .f_codegen([](const ir::CallPtr& op, codegen::CodegenBase& codegenBase) {
         auto& codegen = dynamic_cast<codegen::CCECodegen&>(codegenBase);
         const auto log = cce::GetOperandAsCode(codegen, op->args_[0]);
         const auto capacity = cce::GetOperandAsCode(codegen, op->args_[1]);
-        // AIV regions follow the AIC range. Scalar and SIMT share the AIV region.
-        std::string region = "__pypto_block_idx_value()";
-        if (codegen.GetTarget() == ir::SectionKind::Vector) {
-            region = "__pypto_block_num_value() + " + region;
-        }
-        return "(" + log + " != 0 ? " + log + " + static_cast<uint64_t>(" + region + ") * (static_cast<uint64_t>(" +
-               capacity + ") + " + std::to_string(ir::kSanitizerRegionHeaderWords) + "u) * sizeof(uint32_t) : " + log +
-               ")";
+        // AIV regions follow the AIC range; a program without records still calls this, so it needs the header
+        codegen.MarkNeedsSanitizerHeader();
+        const std::string isVector = codegen.GetTarget() == ir::SectionKind::Vector ? "true" : "false";
+        return "PyptoSanitizerLogRegion<" + isVector + ">(" + log + ", " + capacity + ")";
     });
 
 static std::string MakeSanitizerLogCodegenCCE(const ir::CallPtr& op, codegen::CodegenBase& codegenBase)
 {
     auto& codegen = dynamic_cast<codegen::CCECodegen&>(codegenBase);
-    // args = [det_id, field..., log_ptr, capacity, span_id] -> at least the
-    // det_id, the two hidden buffer parameters and the span id.
+    // args = [record head, fields..., log region, region capacity, source line]
     PRO_CODEGEN_CHECK(ExternalError::INVALID_OPERATION, op->args_.size() >= 4)
-        << "block.sanitizer_log requires (det_id, field..., log_ptr, capacity, span_id)";
-
-    using Header = ir::SanitizerRegionHeaderField;
+        << "block.sanitizer_log requires (record head, fields..., log region, region capacity, source line)";
     const size_t n = op->args_.size();
-    const auto log = cce::GetOperandAsCode(codegen, op->args_[n - 3]);
-    const auto capacity = cce::GetOperandAsCode(codegen, op->args_[n - 2]);
-    const auto bodyWords = static_cast<uint32_t>(n) - 2U;
-    const auto markerWords = std::to_string(ir::kSanitizerCommitMarkerWords) + "u";
-    const auto recordWords = std::to_string(bodyWords + ir::kSanitizerCommitMarkerWords) + "u";
-    const std::string fence = codegen.IsInSimtContext() ? "__threadfence();" : "dsb(DSB_DDR);";
-    const auto headerPointer = [](Header field) {
-        return "__log_base + " + std::to_string(static_cast<uint32_t>(field));
-    };
-
-    codegen.Emit("if (" + log + " != 0) {");
-    codegen.Emit("  __gm__ uint32_t* __log_base = reinterpret_cast<__gm__ uint32_t*>(" + log + ");");
-    codegen.Emit("  __gm__ uint32_t* __log_payload = __log_base + " + std::to_string(ir::kSanitizerRegionHeaderWords) +
-                 "u;");
-    codegen.Emit("  const uint32_t __log_cap = static_cast<uint32_t>(" + capacity + ");");
-    codegen.Emit("  atomicAdd(" + headerPointer(Header::AttemptedRecords) + ", 1u);");
-    const auto reserved = headerPointer(Header::ReservedWords);
-    codegen.Emit("  uint32_t __log_off = atomicCAS(" + reserved + ", 0u, 0u);");
-    const auto fits = "__log_off <= __log_cap && " + recordWords + " <= __log_cap - __log_off";
-    codegen.Emit("  while (" + fits + ") {");
-    codegen.Emit("    const uint32_t __log_seen = atomicCAS(" + reserved + ", __log_off, __log_off + " + recordWords +
-                 ");");
-    codegen.Emit("    if (__log_seen == __log_off) break;");
-    codegen.Emit("    __log_off = __log_seen;");
-    codegen.Emit("  }");
-    codegen.Emit("  if (" + fits + ") {");
-    codegen.Emit("    __gm__ uint32_t* __log_marker = __log_payload + __log_off;");
-    codegen.Emit("    __gm__ uint32_t* __log_rec = __log_marker + " + markerWords + ";");
-    codegen.Emit("    uint32_t __log_sum = 0u;");
-    codegen.Emit("    uint32_t __log_word;");
-    const auto emitWord = [&](size_t index, const ir::ExprPtr& arg) {
-        codegen.Emit("    __log_word = static_cast<uint32_t>(" + cce::GetOperandAsCode(codegen, arg) + ");");
-        codegen.Emit("    atomicExch(__log_rec + " + std::to_string(index) + ", __log_word);");
-        codegen.Emit("    __log_sum += __log_word;");
-    };
+    // A SIMT VF/callee can only call __simt_callee__ functions; an ordinary kernel entry cannot call them
+    std::string call = codegen.IsInSimtContext() ? "PyptoSanitizerLogSimt(" : "PyptoSanitizerLog(";
+    // The operand already is this core's region (selected once per kernel by block.sanitizer_log_region)
+    call += cce::GetOperandAsCode(codegen, op->args_[n - 3]) + ", " + cce::GetOperandAsCode(codegen, op->args_[n - 2]);
     for (size_t i = 0; i + 3 < n; ++i) {
-        emitWord(i, op->args_[i]);
+        call += ", " + cce::GetOperandAsCode(codegen, op->args_[i]);
     }
-    emitWord(bodyWords - 1U, op->args_[n - 1]);
-    codegen.Emit("    atomicExch(__log_marker + 1, " + std::to_string(bodyWords) + "u);");
-    codegen.Emit("    atomicExch(__log_marker + 2, __log_sum);");
-    // Cache-bypassing atomics and a fence make the body visible before the ready word.
-    codegen.Emit("    " + fence);
-    codegen.Emit("    atomicExch(__log_marker, __log_off + 1u);");
-    codegen.Emit("    " + fence);
-
-    // Each writer helps advance the frontier and stops at the first unpublished reservation.
-    const auto committed = headerPointer(Header::CommittedWords);
-    codegen.Emit("    uint32_t __log_front = atomicCAS(" + committed + ", 0u, 0u);");
-    codegen.Emit("    while (__log_front <= __log_cap && " + markerWords + " <= __log_cap - __log_front) {");
-    codegen.Emit("      __gm__ uint32_t* __log_next = __log_payload + __log_front;");
-    codegen.Emit("      if (atomicCAS(__log_next, 0u, 0u) != __log_front + 1u) break;");
-    codegen.Emit("      const uint32_t __log_len = atomicCAS(__log_next + 1, 0u, 0u);");
-    codegen.Emit("      if (__log_len < 2u || __log_len > __log_cap - __log_front - " + markerWords + ") break;");
-    codegen.Emit("      const uint32_t __log_end = __log_front + " + markerWords + " + __log_len;");
-    codegen.Emit("      const uint32_t __log_prev = atomicCAS(" + committed + ", __log_front, __log_end);");
-    codegen.Emit("      if (__log_prev == __log_front) {");
-    codegen.Emit("        atomicAdd(" + headerPointer(Header::CommittedRecords) + ", 1u);");
-    codegen.Emit("        __log_front = __log_end;");
-    codegen.Emit("      } else {");
-    codegen.Emit("        __log_front = __log_prev;");
-    codegen.Emit("      }");
-    codegen.Emit("    }");
-    codegen.Emit("  } else {");
-    codegen.Emit("    atomicAdd(" + headerPointer(Header::DroppedRecords) + ", 1u);");
-    codegen.Emit("    atomicExch(" + headerPointer(Header::State) + ", " +
-                 std::to_string(ir::kSanitizerRegionOverflow) + "u);");
-    codegen.Emit("  }");
-    codegen.Emit("  " + fence);
-    codegen.Emit("}");
+    call += ", " + cce::GetOperandAsCode(codegen, op->args_[n - 1]) + ");";
+    codegen.MarkNeedsSanitizerHeader();
+    codegen.Emit(call);
     return "";
 }
 
 REGISTER_BACKEND_OP(BackendCCE, "block.sanitizer_log").set_pipe(ir::PipeType::S).f_codegen(MakeSanitizerLogCodegenCCE);
 
-// Shared block.tile_addr helper. Keep the original Tile expression in the IR so
-// CCE codegen can use the same MakeTuple/TileGroup materialization as the
-// instrumented operation, then read the selected runtime Tile's data address.
+// block.tile_addr keeps the Tile expression so codegen lowers it like the instrumented op, then reads data()
 static std::string MakeTileAddrCodegenCCE(const ir::CallPtr& op, codegen::CodegenBase& codegenBase)
 {
     auto& codegen = dynamic_cast<codegen::CCECodegen&>(codegenBase);
@@ -1684,14 +1614,20 @@ static std::string MakeSetValCodegenCCE(const ir::CallPtr& op, codegen::CodegenB
 static std::string MakeTileValidShapeCodegenCCE(const ir::CallPtr& op, codegen::CodegenBase& codegenBase)
 {
     auto& codegen = dynamic_cast<codegen::CCECodegen&>(codegenBase);
-    PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT,
-                      op->args_.size() == 1 && ir::As<ir::TileType>(op->args_[0]->GetType()))
+    const auto tile = op->args_.size() == 1 ? ir::As<ir::TileType>(op->args_[0]->GetType()) : nullptr;
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, tile != nullptr)
         << "block.tile_valid_shape requires one Tile argument";
-    int axis = op->GetKwarg<int>("axis");
+    const int axis = op->GetKwarg<int>("axis");
+    if (tile->hardwareInfo_.has_value() && tile->hardwareInfo_->convLayout >= 0) {
+        PRO_CODEGEN_CHECK(ExternalError::INVALID_SHAPE, axis >= 0 && static_cast<size_t>(axis) < tile->shape_.size())
+            << "block.tile_valid_shape axis " << axis << " exceeds ConvTile rank " << tile->shape_.size();
+        const auto operand = cce::GetOperandAsCode(codegen, op->args_[0]);
+        return "(int64_t)(" + cce::ConvTileValidDim(operand, axis) + ")";
+    }
     PRO_CODEGEN_CHECK(ExternalError::INVALID_SHAPE, axis >= 0 && axis <= 1)
         << "block.tile_valid_shape axis must be in [0, 1]";
 
-    if (auto dim = codegen.GetStaticTileValidDim(ir::As<ir::TileType>(op->args_[0]->GetType()), axis)) {
+    if (auto dim = codegen.GetStaticTileValidDim(tile, axis)) {
         return "(int64_t)(" + std::to_string(*dim) + ")";
     }
     if (codegen.IsInSimtContext() || codegen.IsInSimdContext()) {

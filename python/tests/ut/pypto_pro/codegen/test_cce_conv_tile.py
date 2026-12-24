@@ -157,6 +157,27 @@ def _fmap_set_validshape_kernel(x: pl.Tensor[[64], pl.DT_FP16]):
     pl.set_validshape(g.next(), [1, 4, 4, 4, 16])
 
 
+@pl.jit(auto_mutex=True)
+def _conv_valid_dims_kernel(out: pl.Tensor[[4], pl.DT_INT64], height: pl.DT_INT64):
+    tt = pl.TileType(
+        shape=[1, 1, 2, 8, 8, 16], dtype=pl.DT_FP16,
+        target_memory=pl.MemorySpace.Mat, layout=pl.Layout.NDC1HWC0,
+    )
+    g = pl.make_tile_group(type=tt, addrs=0, depth=1, mutex_ids=[0])
+    with pl.section_cube():
+        tile = g.next()
+        pl.set_validshape(tile, [1, 1, 2, height, 8, 16])
+        out[0] = tile.valid_shape[0]
+        out[1] = tile.valid_shape[3]
+        out[2] = tile.valid_shape[5]
+        pl.set_validshape(tile, [1, 1, 2, 2, 8, 16])
+        out[3] = tile.valid_shape[3]
+
+
+def test_conv_valid_dims_after_set_validshape(assert_golden):
+    assert_golden(_compile_to_cce(_conv_valid_dims_kernel), "cce")
+
+
 def test_conv_nc1hwc0_lowers_to_conv_tile():
     # BufferSize = 1*4*8*8*16 = 4096 elements; C0 = 16 for FP16.
     src = _source_golden(_fmap_kernel, "fmap_nc1hwc0")
@@ -292,7 +313,10 @@ def test_conv_fmap_load_and_img2col_follow_valid_shape():
     @pl.jit(auto_mutex=True)
     def k(x: pl.Tensor[[1, 16, 8, 8], pl.DT_FP16]):
         fmap_type = pl.TileType(
-            shape=[1, 1, 2, 8, 16], dtype=pl.DT_FP16, target_memory=pl.MemorySpace.Mat, layout=pl.Layout.NC1HWC0,
+            shape=[1, 1, 2, 8, 16],
+            dtype=pl.DT_FP16,
+            target_memory=pl.MemorySpace.Mat,
+            layout=pl.Layout.NC1HWC0,
             valid_shape=[-1, -1, -1, -1, -1],
         )
         a_type = pl.TileType(shape=[16, 32], dtype=pl.DT_FP16, target_memory=pl.MemorySpace.Left, layout=pl.NZ)
@@ -345,10 +369,10 @@ def test_sanitizer_skips_conv_load_bounds_and_keeps_matrix_load_bounds(tmp_path)
     @pl.jit(arch="3510", auto_mutex=False, sanitizer=True)
     def kernel(x: pl.Tensor[[1, 3, 8, 8], pl.DT_FP16], y: pl.Tensor[[16, 16], pl.DT_FP16]):
         with pl.section_cube():
-            fmap_type = pl.TileType(shape=[1, 1, 8, 8, 16], dtype=pl.DT_FP16,
-                                    target_memory=pl.MemorySpace.Mat, layout=pl.Layout.NC1HWC0)
-            matrix_type = pl.TileType(shape=[16, 16], dtype=pl.DT_FP16,
-                                      target_memory=pl.MemorySpace.Mat, layout=pl.NZ)
+            fmap_type = pl.TileType(
+                shape=[1, 1, 8, 8, 16], dtype=pl.DT_FP16, target_memory=pl.MemorySpace.Mat, layout=pl.Layout.NC1HWC0
+            )
+            matrix_type = pl.TileType(shape=[16, 16], dtype=pl.DT_FP16, target_memory=pl.MemorySpace.Mat, layout=pl.NZ)
             fmap = pl.make_tile(fmap_type, addr=0)
             matrix = pl.make_tile(matrix_type, addr=2048)
             pl.load(fmap, x, [0, 0, 0, 0])
@@ -357,8 +381,8 @@ def test_sanitizer_skips_conv_load_bounds_and_keeps_matrix_load_bounds(tmp_path)
     src = _codegen(_parse_ir(kernel, arch=NpuArch.DAV_3510, build_dir=str(tmp_path))).content
     # The conv load goes through a packed window, so name the tiles by their address assignment.
     fmap, matrix = re.findall(r"^\s*TASSIGN\((\w+\.tile), 0x[0-9A-Fa-f]+\);", src, re.MULTILINE)
-    # Each record word is staged in __log_word before its atomic exchange.
-    log_writes = [line for line in src.splitlines() if "__log_word = static_cast<uint32_t>(" in line]
+    # Each record is one call of the sanitizer log entry
+    log_writes = [line for line in src.splitlines() if "PyptoSanitizerLog(" in line or "PyptoSanitizerLogSimt(" in line]
     for getter in (".GetValidRow()", ".GetValidCol()"):
         assert not any(fmap + getter in line for line in log_writes)
         assert any(matrix + getter in line for line in log_writes)

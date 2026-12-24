@@ -175,6 +175,7 @@ public:
     bool needsSimtAtomicHeader_ = false;
     bool needsSimtGroupHeader_ = false;
     bool needsSimtDistributeHeader_ = false;
+    bool needsSanitizerHeader_ = false;
     std::string GetExprAsCode(const ir::ExprPtr& expr) override;
     std::string ScalarCast(const std::string& value, const ir::DataType& source, const ir::DataType& target);
     /// Half-precision ceil/floor: an exact round-trip through FP32 because the device runtime has no
@@ -191,6 +192,8 @@ public:
     [[nodiscard]] bool IsInVFSection() const { return inVfSection_; }
     /// True when emitting a 3510 SIMT VF, callee, or SIMT kernel body.
     [[nodiscard]] bool IsInSimtContext() const { return ir::IsSimtFuncType(currentFunctionType_); }
+    // The sanitizer log writer lives in pypto_sanitizer.h; include it only when a record is emitted
+    void MarkNeedsSanitizerHeader() { needsSanitizerHeader_ = true; }
     [[nodiscard]] ir::FunctionType GetCurrentKernelType() const { return currentKernelType_; }
     /// GM address-space qualifier for backend emission ("" for AICPU and standalone SIMT kernels).
     [[nodiscard]] std::string GlobalMemoryQualifier() const

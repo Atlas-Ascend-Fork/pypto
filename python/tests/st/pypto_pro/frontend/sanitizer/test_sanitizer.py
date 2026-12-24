@@ -29,20 +29,14 @@ from pypto_pro.runtime.sanitizer_replay import (
     GmAccessRecord,
     MutexAccessRecord,
     PhaseAccessRecord,
-    ReplayContext,
     SanitizerReplayError,
     SanitizerReportError,
     SyncAccessRecord,
     TileAccessRecord,
-    check_gm_bounds,
-    check_mutex_pairing,
-    check_phase_state_machine,
-    check_sync_pairing,
-    check_tile_bounds,
-    decode_regions,
     scan_report_file,
 )
 import pytest
+from sanitizer_test_utils import replay_records as _replay
 import torch
 
 from pypto import pypto_impl
@@ -278,8 +272,8 @@ def test_tile_move_offset_oob_detected():
 
 @pytest.mark.soc("950", "960")
 def test_tile_bounds_combined_check():
-    """纯逻辑测试：验证 check_tile_bounds 逐维越界检测（含 offset）。"""
-    ctx = ReplayContext(source_file="test.py")
+    """纯逻辑测试：验证 tile 越界检测逐维判定（含 offset）。"""
+    source = "test.py"
 
     def rec(off_row, off_col, acc_row, acc_col, dim_row=64, dim_col=64):
         return TileAccessRecord(dim_row=dim_row, dim_col=dim_col,
@@ -287,26 +281,26 @@ def test_tile_bounds_combined_check():
                                 acc_row=acc_row, acc_col=acc_col, line=0)
 
     # 无 offset：窗口超出声明维度
-    hits = check_tile_bounds([rec(0, 0, 80, 32)], ctx)
+    hits = _replay([rec(0, 0, 80, 32)], source)
     assert len(hits) == 1, f"expected 1 finding, got {len(hits)}"
     assert "dim0: offset 0 + valid_shape 80 = 80 > 64 (over by 16)" in hits[0].message
     # 有 offset：offset+window 超出声明维度（核心回归场景）
-    hits = check_tile_bounds([rec(32, 0, 64, 32)], ctx)
+    hits = _replay([rec(32, 0, 64, 32)], source)
     assert len(hits) == 1, f"expected 1 finding, got {len(hits)}"
     assert "dim0: offset 32 + valid_shape 64 = 96 > 64 (over by 32)" in hits[0].message
     # 两维都越界
-    hits2 = check_tile_bounds([rec(32, 16, 64, 64)], ctx)
+    hits2 = _replay([rec(32, 16, 64, 64)], source)
     assert len(hits2) == 1, f"expected 1 finding, got {len(hits2)}"
     assert "dim0: offset 32 + valid_shape 64 = 96 > 64 (over by 32)" in hits2[0].message
     assert "dim1: offset 16 + valid_shape 64 = 80 > 64 (over by 16)" in hits2[0].message
     # 正样本：offset+window 在声明维度内
-    hits3 = check_tile_bounds([rec(16, 0, 32, 32)], ctx)
+    hits3 = _replay([rec(16, 0, 32, 32)], source)
     assert len(hits3) == 0, f"expected 0, got {len(hits3)}"
     # 按记录 dims 判定（无表）
-    hits4 = check_tile_bounds([rec(32, 0, 64, 32)], ctx)
+    hits4 = _replay([rec(32, 0, 64, 32)], source)
     assert len(hits4) == 1, f"expected 1 finding, got {len(hits4)}"
     # 动态负 offset 必须和 GM bounds 一样被拒绝。
-    negative = check_tile_bounds([rec(-1, 0, 1, 32)], ctx)
+    negative = _replay([rec(-1, 0, 1, 32)], source)
     assert len(negative) == 1
     assert "negative offset -1" in negative[0].message
 
@@ -319,7 +313,7 @@ def test_tile_bounds_combined_check():
 @pytest.mark.soc("950")
 def test_gm_window_axis_placement():
     """纯逻辑测试：win_ax 驱动的窗口放置（rank-1 全 tile 投影、非尾部 order、转置交换）。"""
-    ctx = ReplayContext(source_file="test.py")
+    source = "test.py"
 
     def rec(ndim, offs, dims, acc_row, acc_col, win_ax0, win_ax1):
         off5 = list(offs) + [0] * (5 - len(offs))
@@ -330,25 +324,25 @@ def test_gm_window_axis_placement():
                               acc_row=acc_row, acc_col=acc_col, win_ax0=win_ax0, win_ax1=win_ax1, line=0)
 
     # rank-1 [N,1] 列向量：整 tile 投影（acc_row 为乘积窗口），修复前曾漏检
-    hits = check_gm_bounds([rec(1, [64], [100], 64, 1, 0, -1)], ctx)
+    hits = _replay([rec(1, [64], [100], 64, 1, 0, -1)], source)
     assert len(hits) == 1, f"expected 1 finding, got {len(hits)}"
     assert "dim0: offset 64 + valid_shape 64 = 128 > 100 (over by 28)" in hits[0].message
     # rank-1 [1,N] 行向量：同样的乘积窗口
-    hits = check_gm_bounds([rec(1, [64], [100], 64, 64, 0, -1)], ctx)
+    hits = _replay([rec(1, [64], [100], 64, 64, 0, -1)], source)
     assert len(hits) == 1, f"expected 1 finding, got {len(hits)}"
     # rank-1 边界贴合：36 + 64 = 100 ≤ 100，不报
-    hits = check_gm_bounds([rec(1, [36], [100], 64, 1, 0, -1)], ctx)
+    hits = _replay([rec(1, [36], [100], 64, 1, 0, -1)], source)
     assert len(hits) == 0, f"expected 0, got {len(hits)}"
     # 非尾部 order=[1,3]：窗口贴轴 1/轴 3，其余轴 offset-only
-    hits = check_gm_bounds([rec(4, [1, 48, 3, 0], [2, 64, 8, 128], 64, 128, 1, 3)], ctx)
+    hits = _replay([rec(4, [1, 48, 3, 0], [2, 64, 8, 128], 64, 128, 1, 3)], source)
     assert len(hits) == 1, f"expected 1 finding, got {len(hits)}"
     assert "dim1: offset 48 + valid_shape 64 = 112 > 64 (over by 48)" in hits[0].message
     # 转置 order=[1,0]：win_ax 交换，tile 第 0 维窗口（acc_row）贴轴 1
-    hits = check_gm_bounds([rec(2, [0, 64], [128, 96], 64, 128, 1, 0)], ctx)
+    hits = _replay([rec(2, [0, 64], [128, 96], 64, 128, 1, 0)], source)
     assert len(hits) == 1, f"expected 1 finding, got {len(hits)}"
     assert "dim1: offset 64 + valid_shape 64 = 128 > 96 (over by 32)" in hits[0].message
     # 非尾部 order 干净访问：不报
-    hits = check_gm_bounds([rec(4, [1, 0, 3, 0], [2, 64, 8, 128], 64, 128, 1, 3)], ctx)
+    hits = _replay([rec(4, [1, 0, 3, 0], [2, 64, 8, 128], 64, 128, 1, 3)], source)
     assert len(hits) == 0, f"expected 0, got {len(hits)}"
 
 
@@ -520,6 +514,51 @@ def test_transpose_window_axes_detected():
     assert any("dim1: offset 64 + valid_shape 64 = 128 > 96 (over by 32)" in str(f)
                for f in exc_info.value.findings)
     logging.info("test_transpose_window_axes_detected OK")
+
+
+@pytest.mark.soc("950")
+@pytest.mark.parametrize("transposed", [False, True])
+@pytest.mark.parametrize("dynamic", [False, True])
+@pytest.mark.parametrize("extra", [0, 1])
+def test_merged_load_gm_bounds(transposed, dynamic, extra):
+    """Seven matrices fit from offset 1. One extra valid row needs an eighth matrix."""
+    _require_3510(ST_DEVICE)
+    inner = 3 if dynamic else 4
+    extent = pl.DYNAMIC if dynamic else inner
+    shape = [64, 32] if transposed else [32, 64]
+    layout = pl.ZN if transposed else pl.NZ
+    order = [4, 3, 1] if transposed else [1, 3, 4]
+
+    @pl.jit(sanitizer=True, auto_mutex=True, name=f"merged_bounds_t{int(transposed)}_dyn{int(dynamic)}")
+    def kernel(x: pl.Tensor[[2, 8, 2, extent, 64], pl.DT_FP16], rows: pl.DT_INT32):
+        tt = pl.TileType(shape=shape, dtype=pl.DT_FP16, target_memory=pl.MemorySpace.Mat,
+                         layout=layout, valid_shape=[-1, -1])
+        tile = pl.make_tile(tt, addr=0)
+        with pl.section_cube():
+            if transposed:
+                pl.set_validshape(tile, [64, rows])
+            else:
+                pl.set_validshape(tile, [rows, 64])
+            pl.load(tile, x, [0, 1, 1, 0, 0], order=order)
+
+    # The extra matrix crosses dim1 into batch 1, inside the same physical allocation
+    x = _inputs(ST_DEVICE, [2, 8, 2, inner, 64])
+    valid = 7 * inner + extra
+    if not extra:
+        kernel[None, 1](x, valid)
+        torch.npu.synchronize()
+        return
+
+    with pytest.raises(SanitizerReplayError) as error:
+        kernel[None, 1](x, valid)
+        torch.npu.synchronize()
+    findings = error.value.findings
+    assert len(findings) == 1
+    finding = findings[0]
+    assert finding.kind == "GM_OUT_OF_BOUNDS"
+    assert f"{valid} merged rows across 8 matrices" in finding.message
+    assert finding.message.endswith("dim1: offset 1 + matrices 8 = 9 > 8 (over by 1)")
+    assert finding.hits == 1
 
 
 # -----------------------------------------------------------------------------
@@ -1007,25 +1046,32 @@ def _mr(is_lock, mutex_id=0, pipe=1, line=10, region=0):
 @pytest.mark.soc("950")
 def test_mutex_double_lock_detected_without_launch():
     """重复 lock 直接报根因，避免用真实挂死样本验证。"""
-    findings = check_mutex_pairing(
+    findings = _replay(
         [_mr(1, line=10), _mr(1, line=11), _mr(0, line=12), _mr(0, line=13)],
-        ReplayContext("test.py"),
+        "test.py",
     )
     assert [f.kind for f in findings] == ["MUTEX_DOUBLE_LOCK"]
     assert findings[0].location.endswith(":11")
 
 
+def _archived_report(tmp_path, chunk):
+    # Older writers stored one counter-prefixed region per file, without the committed report tag
+    path = tmp_path / "archived.bin"
+    path.write_bytes(struct.pack("<II", 1, len(chunk)) + chunk)
+    return str(path)
+
+
 @pytest.mark.soc("950")
-def test_decoder_rejects_truncated_region():
+def test_decoder_rejects_truncated_region(tmp_path):
     with pytest.raises(SanitizerReportError, match="counter claims"):
-        decode_regions([struct.pack("<I", 1)])
+        scan_report_file(_archived_report(tmp_path, struct.pack("<I", 1)), "test.py")
 
 
 @pytest.mark.soc("950")
-def test_decoder_rejects_unknown_record():
+def test_decoder_rejects_unknown_record(tmp_path):
     unknown_head = (0x5A5A << 16) | 0xFFFF
     with pytest.raises(SanitizerReportError, match="unknown sanitizer record"):
-        decode_regions([struct.pack("<II", 1, unknown_head)])
+        scan_report_file(_archived_report(tmp_path, struct.pack("<II", 1, unknown_head)), "test.py")
 
 
 @pytest.mark.soc("950")
@@ -2299,14 +2345,14 @@ def test_phase_write_mixing_detected():
 
 
 # =============================================================================
-# 单元测试（构造记录直测 check_phase_state_machine）
+# 单元测试（构造记录直测相位状态机检测）
 #
 # 卡死类（A-2 / B 族）端到端时 kernel 在设备上等 flag 永久挂起，走不到回放，
 # 因此用记录流直测判定逻辑（覆盖 14 场景中所有卡死形态 + D-2 + 链中段覆盖写）。
 # 记录字段全集见 ir.sanitizer_record_layouts()[7]；_pr 只填 op_kind/phase/acc_addr/line[/acc_src_addr]，其余取默认值。
 # =============================================================================
 
-_CTX = ReplayContext("ut.py")
+_SOURCE = "ut.py"
 
 # op_kind: 1 matmul 2 matmul_acc 3 matmul_bias 4 matmul_mx 5 matmul_mx_acc
 #          6 store 7 store_tile(保留) 8 move 9 move_fp(保留) 10 insert；
@@ -2326,28 +2372,28 @@ def _kinds(findings):
 def test_ut_phase_clean_kchain_records():
     """正样本：P -> P(F) -> store(F) 单链合法。"""
     recs = [_pr(1, 1), _pr(2, 2), _pr(6, 2)]
-    assert check_phase_state_machine(recs, _CTX) == []
+    assert _replay(recs, _SOURCE) == []
 
 
 @pytest.mark.soc("950")
 def test_ut_phase_clean_software_sync_records():
     """正样本：全 Unspecified（软件同步路径）。"""
     recs = [_pr(1, 0), _pr(8, 0)]
-    assert check_phase_state_machine(recs, _CTX) == []
+    assert _replay(recs, _SOURCE) == []
 
 
 @pytest.mark.soc("950")
 def test_ut_phase_clean_multiread_records():
     """正样本：多读链 F写 -> P读 -> F读。"""
     recs = [_pr(1, 2), _pr(6, 1), _pr(6, 2)]
-    assert check_phase_state_machine(recs, _CTX) == []
+    assert _replay(recs, _SOURCE) == []
 
 
 @pytest.mark.soc("950")
 def test_ut_phase_a1_mixed_sync_records():
     """A-1：phased 写 + Unspecified 读 -> PHASE_MISMATCH。"""
     recs = [_pr(1, 2), _pr(6, 0)]
-    kinds = _kinds(check_phase_state_machine(recs, _CTX))
+    kinds = _kinds(_replay(recs, _SOURCE))
     assert "PHASE_MISMATCH" in kinds
 
 
@@ -2355,7 +2401,7 @@ def test_ut_phase_a1_mixed_sync_records():
 def test_ut_phase_a2_unspec_write_phased_read_records():
     """A-2：Unspecified 写 + phased 读 -> PHASE_DEADLOCK。"""
     recs = [_pr(1, 0), _pr(6, 2)]
-    findings = check_phase_state_machine(recs, _CTX)
+    findings = _replay(recs, _SOURCE)
     assert [f.kind for f in findings] == ["PHASE_DEADLOCK"]
     assert "unit_flag" in findings[0].message
 
@@ -2364,7 +2410,7 @@ def test_ut_phase_a2_unspec_write_phased_read_records():
 def test_ut_phase_a2_reverse_stops_at_the_first_phased_read():
     """phased 读先发生时立即阻塞，不能把不可达的软件写当成错误点。"""
     recs = [_pr(6, 2, line=10), _pr(1, 0, line=11)]
-    findings = check_phase_state_machine(recs, _CTX)
+    findings = _replay(recs, _SOURCE)
     assert [f.kind for f in findings] == ["PHASE_DEADLOCK"]
     assert findings[0].location == "ut.py:10"
 
@@ -2373,7 +2419,7 @@ def test_ut_phase_a2_reverse_stops_at_the_first_phased_read():
 def test_ut_phase_b1a_partial_read_then_next_write_records():
     """B-1a：Partial 读不复位，下轮写撞 flag=1 -> PHASE_DEADLOCK。"""
     recs = [_pr(1, 2), _pr(6, 1), _pr(1, 1)]  # F写 P读（不复位） 新写
-    kinds = _kinds(check_phase_state_machine(recs, _CTX))
+    kinds = _kinds(_replay(recs, _SOURCE))
     assert "PHASE_DEADLOCK" in kinds
 
 
@@ -2381,7 +2427,7 @@ def test_ut_phase_b1a_partial_read_then_next_write_records():
 def test_ut_phase_b1b_double_final_write_records():
     """B-1b：同链双 Final 写 -> PHASE_DEADLOCK。"""
     recs = [_pr(1, 2), _pr(2, 2)]
-    findings = check_phase_state_machine(recs, _CTX)
+    findings = _replay(recs, _SOURCE)
     assert [f.kind for f in findings] == ["PHASE_DEADLOCK"]
 
 
@@ -2389,7 +2435,7 @@ def test_ut_phase_b1b_double_final_write_records():
 def test_ut_phase_b1c_dangling_then_next_write_records():
     """B-1c：悬挂 Final 后的写同时暴露 flag 和 K 链故障。"""
     recs = [_pr(1, 2), _pr(1, 1)]  # F写（无读消费） 新写
-    findings = check_phase_state_machine(recs, _CTX)
+    findings = _replay(recs, _SOURCE)
     assert [f.kind for f in findings] == ["PHASE_DEADLOCK", "PHASE_MISMATCH"]
 
 
@@ -2397,7 +2443,7 @@ def test_ut_phase_b1c_dangling_then_next_write_records():
 def test_ut_phase_b2a_read_without_write_records():
     """B-2a：无写就读 -> PHASE_DEADLOCK。"""
     recs = [_pr(6, 2)]
-    kinds = _kinds(check_phase_state_machine(recs, _CTX))
+    kinds = _kinds(_replay(recs, _SOURCE))
     assert "PHASE_DEADLOCK" in kinds
 
 
@@ -2405,7 +2451,7 @@ def test_ut_phase_b2a_read_without_write_records():
 def test_ut_phase_b2b_all_partial_write_records():
     """B-2b：全 Partial 写 + Final 读（文档案例一）-> PHASE_DEADLOCK。"""
     recs = [_pr(1, 1), _pr(2, 1), _pr(6, 2)]
-    kinds = _kinds(check_phase_state_machine(recs, _CTX))
+    kinds = _kinds(_replay(recs, _SOURCE))
     assert "PHASE_DEADLOCK" in kinds
 
 
@@ -2413,7 +2459,7 @@ def test_ut_phase_b2b_all_partial_write_records():
 def test_ut_phase_b2c_double_final_read_records():
     """B-2c：双 Final 读 -> PHASE_DEADLOCK。"""
     recs = [_pr(1, 2), _pr(6, 2), _pr(6, 2)]
-    kinds = _kinds(check_phase_state_machine(recs, _CTX))
+    kinds = _kinds(_replay(recs, _SOURCE))
     assert "PHASE_DEADLOCK" in kinds
 
 
@@ -2421,7 +2467,7 @@ def test_ut_phase_b2c_double_final_read_records():
 def test_ut_phase_b3_final_then_partial_write_records():
     """B-3：Final 写后同轮 Partial 写 -> PHASE_DEADLOCK。"""
     recs = [_pr(1, 1), _pr(2, 2), _pr(2, 1), _pr(6, 2)]
-    kinds = _kinds(check_phase_state_machine(recs, _CTX))
+    kinds = _kinds(_replay(recs, _SOURCE))
     assert "PHASE_DEADLOCK" in kinds
 
 
@@ -2429,7 +2475,7 @@ def test_ut_phase_b3_final_then_partial_write_records():
 def test_ut_phase_ct1_dangling_final_write_records():
     """C-T1：序列结束 flag 悬挂 -> PHASE_DEADLOCK。"""
     recs = [_pr(1, 2)]  # F写无读
-    findings = check_phase_state_machine(recs, _CTX)
+    findings = _replay(recs, _SOURCE)
     assert [f.kind for f in findings] == ["PHASE_DEADLOCK"]
 
 
@@ -2437,7 +2483,7 @@ def test_ut_phase_ct1_dangling_final_write_records():
 def test_ut_phase_d1_acc_chain_head_records():
     """D-1：Final 读闭链后新链以 matmul_acc 开头 -> PHASE_MISMATCH。"""
     recs = [_pr(1, 1), _pr(2, 2), _pr(6, 2), _pr(2, 1)]  # 链1F收尾 链2 acc开头
-    kinds = _kinds(check_phase_state_machine(recs, _CTX))
+    kinds = _kinds(_replay(recs, _SOURCE))
     assert "PHASE_MISMATCH" in kinds
 
 
@@ -2445,7 +2491,7 @@ def test_ut_phase_d1_acc_chain_head_records():
 def test_ut_phase_d2_mid_chain_bias_records():
     """D-2：链中段 matmul_bias -> PHASE_MISMATCH。"""
     recs = [_pr(1, 1), _pr(3, 2)]  # 首块后接 bias（非轮首）
-    kinds = _kinds(check_phase_state_machine(recs, _CTX))
+    kinds = _kinds(_replay(recs, _SOURCE))
     assert "PHASE_MISMATCH" in kinds
 
 
@@ -2453,7 +2499,7 @@ def test_ut_phase_d2_mid_chain_bias_records():
 def test_ut_phase_mid_overwrite_records():
     """链中段覆盖写（复制链首行忘改）：部分和被静默丢弃 -> PHASE_MISMATCH。"""
     recs = [_pr(1, 1), _pr(1, 1), _pr(2, 2), _pr(6, 2)]  # 首块后再来一个覆盖写
-    kinds = _kinds(check_phase_state_machine(recs, _CTX))
+    kinds = _kinds(_replay(recs, _SOURCE))
     assert "PHASE_MISMATCH" in kinds
 
 
@@ -2461,7 +2507,7 @@ def test_ut_phase_mid_overwrite_records():
 def test_ut_phase_mid_overwrite_mx_records():
     """链中段覆盖写变体：matmul_mx（kind 4）同样丢弃部分和。"""
     recs = [_pr(1, 1), _pr(4, 2), _pr(6, 2)]
-    kinds = _kinds(check_phase_state_machine(recs, _CTX))
+    kinds = _kinds(_replay(recs, _SOURCE))
     assert "PHASE_MISMATCH" in kinds
 
 
@@ -2470,7 +2516,7 @@ def test_ut_phase_d3_wrong_loop_var_records():
     """D-3：分支条件误用变量 -> 部分轮落 B-2b（读前置失败）。"""
     # i=0 轮：P P + F读（漏 Final -> B-2b）
     recs = [_pr(1, 1), _pr(2, 1), _pr(6, 2)]
-    kinds = _kinds(check_phase_state_machine(recs, _CTX))
+    kinds = _kinds(_replay(recs, _SOURCE))
     assert "PHASE_DEADLOCK" in kinds
 
 
@@ -2478,7 +2524,7 @@ def test_ut_phase_d3_wrong_loop_var_records():
 def test_ut_phase_d4_mid_chain_final_read_records():
     """D-4：多读链中间 Final 读 + 后续读 -> PHASE_DEADLOCK（B-2c 形态）。"""
     recs = [_pr(1, 2), _pr(6, 1), _pr(6, 2), _pr(6, 1)]  # P F P：F后还有读
-    kinds = _kinds(check_phase_state_machine(recs, _CTX))
+    kinds = _kinds(_replay(recs, _SOURCE))
     assert "PHASE_DEADLOCK" in kinds
 
 
@@ -2486,14 +2532,14 @@ def test_ut_phase_d4_mid_chain_final_read_records():
 def test_ut_phase_acc_addrs_independent_records():
     """两个 Acc tile 各自合法，互不干扰。"""
     recs = [_pr(1, 2, acc_addr=0), _pr(6, 2, acc_addr=0), _pr(1, 2, acc_addr=1), _pr(6, 2, acc_addr=1)]
-    assert check_phase_state_machine(recs, _CTX) == []
+    assert _replay(recs, _SOURCE) == []
 
 
 @pytest.mark.soc("950")
 def test_ut_phase_two_kchains_sequential_records():
     """切 M 两轮复用（合法）：F收尾 -> 覆盖写开新链 -> F收尾。"""
     recs = [_pr(1, 1), _pr(2, 2), _pr(6, 2), _pr(1, 1), _pr(2, 2), _pr(6, 2)]
-    assert check_phase_state_machine(recs, _CTX) == []
+    assert _replay(recs, _SOURCE) == []
 
 
 @pytest.mark.soc("950")
@@ -2511,29 +2557,29 @@ def test_ut_phase_mode_switches_after_completed_rounds():
         _pr(1, 2, line=22),
         _pr(6, 2, line=23),
     ]
-    assert check_phase_state_machine(phased_then_software, _CTX) == []
-    assert check_phase_state_machine(software_then_phased, _CTX) == []
+    assert _replay(phased_then_software, _SOURCE) == []
+    assert _replay(software_then_phased, _SOURCE) == []
 
 
 @pytest.mark.soc("950")
 def test_ut_phase_insert_read_without_write_records():
     """B-2a 形态：insert(F) 读一个无人写的块 -> PHASE_DEADLOCK。"""
     recs = [_pr(10, 2)]
-    assert "PHASE_DEADLOCK" in _kinds(check_phase_state_machine(recs, _CTX))
+    assert "PHASE_DEADLOCK" in _kinds(_replay(recs, _SOURCE))
 
 
 @pytest.mark.soc("950")
 def test_ut_phase_insert_unspec_mixed_records():
     """A-1 形态：phased 写 + Unspecified insert 读（漏 STPhase）-> PHASE_MISMATCH。"""
     recs = [_pr(1, 2), _pr(10, 0)]
-    assert "PHASE_MISMATCH" in _kinds(check_phase_state_machine(recs, _CTX))
+    assert "PHASE_MISMATCH" in _kinds(_replay(recs, _SOURCE))
 
 
 @pytest.mark.soc("950")
 def test_ut_phase_write_mixing_records():
     """写侧混用（P11）：无 phase 覆盖写开链 + phased 累加 -> 混用报错，且 D-1 不再误报。"""
     recs = [_pr(1, 0, line=10), _pr(2, 1, line=11), _pr(2, 2, line=12), _pr(6, 2, line=13)]
-    findings = check_phase_state_machine(recs, _CTX)
+    findings = _replay(recs, _SOURCE)
     msgs = [f.message for f in findings]
     assert [f.location for f in findings] == ["ut.py:11", "ut.py:12"]
     assert all("mix phase and phase-less writes" in m for m in msgs)
@@ -2544,7 +2590,7 @@ def test_ut_phase_write_mixing_records():
 def test_ut_phase_write_mixing_reverse_records():
     """写侧混用与顺序无关：phased 写在前、无 phase 写在后同样报。"""
     recs = [_pr(1, 1), _pr(1, 0), _pr(6, 2)]
-    msgs = [f.message for f in check_phase_state_machine(recs, _CTX)]
+    msgs = [f.message for f in _replay(recs, _SOURCE)]
     assert any("mix phase and phase-less writes" in m for m in msgs)
 
 
@@ -2552,7 +2598,7 @@ def test_ut_phase_write_mixing_reverse_records():
 def test_ut_phase_pure_software_no_mixing_records():
     """纯软件同步流（全 Unspecified）不报混用。"""
     recs = [_pr(1, 0), _pr(8, 0), _pr(6, 0)]
-    assert check_phase_state_machine(recs, _CTX) == []
+    assert _replay(recs, _SOURCE) == []
 
 
 @pytest.mark.soc("950")
@@ -2565,14 +2611,14 @@ def test_ut_phase_acc_src_addr_has_backward_compatible_default():
 def test_ut_phase_pure_software_accumulate_records():
     """纯软件流 W(0) -> A(0) 合法，UNSPECIFIED 不触发 K 链误报。"""
     recs = [_pr(1, 0), _pr(2, 0)]
-    assert check_phase_state_machine(recs, _CTX) == []
+    assert _replay(recs, _SOURCE) == []
 
 
 @pytest.mark.soc("950")
 def test_ut_phase_mode_and_kchain_findings_at_same_point_coexist():
     """同点的写模式混用、契约和 K 链故障全部保留。"""
     recs = [_pr(1, 0, acc_addr=0, line=10), _pr(2, 1, acc_addr=0, line=11, acc_src_addr=1)]
-    findings = check_phase_state_machine(recs, _CTX)
+    findings = _replay(recs, _SOURCE)
     assert len(findings) == 2
     assert any("mix phase and phase-less writes" in f.message for f in findings)
     assert any("dst_tile and acc_tile differ" in f.message for f in findings)
@@ -2582,7 +2628,7 @@ def test_ut_phase_mode_and_kchain_findings_at_same_point_coexist():
 def test_ut_phase_findings_at_different_record_indexes_coexist():
     """MIXED 模式不能吞掉不同记录位置上的终态 flag 故障。"""
     recs = [_pr(1, 2, acc_addr=0, line=10), _pr(6, 0, acc_addr=0, line=11)]
-    findings = check_phase_state_machine(recs, _CTX)
+    findings = _replay(recs, _SOURCE)
     assert [f.location for f in findings] == ["ut.py:10", "ut.py:11"]
     assert [f.kind for f in findings] == ["PHASE_DEADLOCK", "PHASE_MISMATCH"]
     assert "unit_flag" in findings[0].message
@@ -2598,7 +2644,7 @@ def test_ut_phase_mixed_stream_keeps_flag_findings():
         [_pr(1, 2, line=30), _pr(6, 2, line=31), _pr(1, 0, line=32), _pr(6, 2, line=33)],
     ]
     for recs, expected_count in zip(cases, (2, 2, 1)):
-        findings = check_phase_state_machine(recs, _CTX)
+        findings = _replay(recs, _SOURCE)
         assert len(findings) == expected_count
         if expected_count == 2:
             assert {f.kind for f in findings} == {"PHASE_MISMATCH", "PHASE_DEADLOCK"}
@@ -2614,7 +2660,7 @@ def test_ut_phase_out_of_place_acc_is_rejected_even_when_source_initialized():
         _pr(2, 2, acc_addr=1, line=11, acc_src_addr=0),
         _pr(6, 2, acc_addr=1, line=12),
     ]
-    findings = check_phase_state_machine(recs, _CTX)
+    findings = _replay(recs, _SOURCE)
     assert len(findings) == 2
     assert any("dst_tile and acc_tile differ" in f.message for f in findings)
     assert any("first write of a chain" in f.message for f in findings)
@@ -2624,7 +2670,7 @@ def test_ut_phase_out_of_place_acc_is_rejected_even_when_source_initialized():
 def test_ut_phase_out_of_place_acc_rejects_uninitialized_source_tile():
     """异地累加即使源 Acc tile 未初始化，也按同 Tile 契约报错。"""
     recs = [_pr(2, 1, acc_addr=1, line=11, acc_src_addr=0)]
-    findings = check_phase_state_machine(recs, _CTX)
+    findings = _replay(recs, _SOURCE)
     assert len(findings) == 2
     assert any("dst_tile and acc_tile differ" in f.message for f in findings)
     assert any("first write of a chain" in f.message for f in findings)
@@ -2637,7 +2683,7 @@ def test_ut_phase_out_of_place_acc_contract_survives_flag_failure():
         _pr(1, 2, acc_addr=0, line=10),
         _pr(2, 2, acc_addr=0, line=11, acc_src_addr=1),
     ]
-    findings = check_phase_state_machine(recs, _CTX)
+    findings = _replay(recs, _SOURCE)
     assert any("dst_tile and acc_tile differ" in f.message for f in findings)
     assert any(f.kind == "PHASE_DEADLOCK" for f in findings)
 
@@ -2645,8 +2691,8 @@ def test_ut_phase_out_of_place_acc_contract_survives_flag_failure():
 @pytest.mark.soc("950")
 def test_ut_phase_mx_acc_out_of_place_is_rejected():
     """matmul_mx_acc 与 matmul_acc 共享同一个原地累加契约。"""
-    findings = check_phase_state_machine(
-        [_pr(5, 2, acc_addr=1, line=12, acc_src_addr=0)], _CTX
+    findings = _replay(
+        [_pr(5, 2, acc_addr=1, line=12, acc_src_addr=0)], _SOURCE
     )
     assert len(findings) == 3
     assert any("dst_tile and acc_tile differ" in f.message for f in findings)
@@ -2657,7 +2703,7 @@ def test_ut_phase_mx_acc_out_of_place_is_rejected():
 @pytest.mark.soc("950")
 def test_ut_phase_partial_write_at_eof_is_accepted_in_v1():
     """W(P) 不置位 unit_flag；v1 缺少用途证据时不判错。"""
-    assert check_phase_state_machine([_pr(1, 1)], _CTX) == []
+    assert _replay([_pr(1, 1)], _SOURCE) == []
 
 
 @pytest.mark.soc("950")
@@ -2669,7 +2715,7 @@ def test_ut_phase_interleaved_acc_addresses_keep_independent_flags():
         _pr(6, 2, acc_addr=0, line=12),
         _pr(1, 2, acc_addr=1, line=13),
     ]
-    findings = check_phase_state_machine(recs, _CTX)
+    findings = _replay(recs, _SOURCE)
     assert [f.location for f in findings] == ["ut.py:13", "ut.py:13"]
     assert any(f.kind == "PHASE_DEADLOCK" for f in findings)
     assert any(f.kind == "PHASE_MISMATCH" for f in findings)
@@ -2684,7 +2730,7 @@ def test_ut_phase_fatal_address_does_not_stop_other_addresses():
         _pr(6, 2, acc_addr=1, line=12),
         _pr(6, 2, acc_addr=1, line=13),
     ]
-    findings = check_phase_state_machine(recs, _CTX)
+    findings = _replay(recs, _SOURCE)
     assert [f.location for f in findings] == ["ut.py:10", "ut.py:13"]
     assert all(f.kind == "PHASE_DEADLOCK" for f in findings)
 
@@ -2817,8 +2863,8 @@ def test_sync_s1_missing_dst_detected():
 
 
 # =============================================================================
-# 单元测试（记录流直测 check_sync_pairing）
-# Unit tests share the _CTX / _kinds helpers of the phase block above.
+# 单元测试（记录流直测事件同步配对检测）
+# Unit tests share the _SOURCE / _kinds helpers of the phase block above
 
 def _sr(is_src, set_pipe=1, wait_pipe=4, event_id=0, line=10, region=0):
     return SyncAccessRecord(event_id=event_id, set_pipe=set_pipe, wait_pipe=wait_pipe,
@@ -2830,44 +2876,44 @@ def _sr(is_src, set_pipe=1, wait_pipe=4, event_id=0, line=10, region=0):
 @pytest.mark.soc("950")
 def test_ut_sync_clean_basic_records():
     recs = [_sr(1), _sr(0), _sr(1, set_pipe=4, wait_pipe=3, event_id=1), _sr(0, set_pipe=4, wait_pipe=3, event_id=1)]
-    assert check_sync_pairing(recs, _CTX) == []
+    assert _replay(recs, _SOURCE) == []
 
 
 @pytest.mark.soc("950")
 def test_ut_sync_clean_reuse_records():
     recs = [_sr(1), _sr(0), _sr(1), _sr(0)]
-    assert check_sync_pairing(recs, _CTX) == []
+    assert _replay(recs, _SOURCE) == []
 
 
 @pytest.mark.soc("950")
 def test_ut_sync_clean_multi_key_records():
     recs = [_sr(1, event_id=0), _sr(1, event_id=1), _sr(0, event_id=0), _sr(0, event_id=1)]
-    assert check_sync_pairing(recs, _CTX) == []
+    assert _replay(recs, _SOURCE) == []
 
 
 @pytest.mark.soc("950")
 def test_ut_sync_s1_unpaired_src_records():
     recs = [_sr(1)]
-    assert "SYNC_UNPAIRED_SRC" in _kinds(check_sync_pairing(recs, _CTX))
+    assert "SYNC_UNPAIRED_SRC" in _kinds(_replay(recs, _SOURCE))
 
 
 @pytest.mark.soc("950")
 def test_ut_sync_s2_unpaired_dst_records():
     recs = [_sr(0)]
-    assert "SYNC_UNPAIRED_DST" in _kinds(check_sync_pairing(recs, _CTX))
+    assert "SYNC_UNPAIRED_DST" in _kinds(_replay(recs, _SOURCE))
 
 
 @pytest.mark.soc("950")
 def test_ut_sync_s4_event_reuse_records():
     recs = [_sr(1), _sr(1)]
-    assert "SYNC_EVENT_REUSE" in _kinds(check_sync_pairing(recs, _CTX))
+    assert "SYNC_EVENT_REUSE" in _kinds(_replay(recs, _SOURCE))
 
 
 @pytest.mark.soc("950")
 def test_ut_sync_s3_param_mismatch_records():
     """S-3：wait_pipe 不一致——落入不同分组，各自以漏配对暴露。"""
     recs = [_sr(1, wait_pipe=4), _sr(0, wait_pipe=5)]  # src 等 V，dst 等 MTE3
-    kinds = _kinds(check_sync_pairing(recs, _CTX))
+    kinds = _kinds(_replay(recs, _SOURCE))
     assert "SYNC_UNPAIRED_SRC" in kinds and "SYNC_UNPAIRED_DST" in kinds
 
 
@@ -2875,14 +2921,14 @@ def test_ut_sync_s3_param_mismatch_records():
 def test_ut_sync_s3_event_mismatch_records():
     """S-3 变体：event_id 不一致。"""
     recs = [_sr(1, event_id=0), _sr(0, event_id=1)]
-    kinds = _kinds(check_sync_pairing(recs, _CTX))
+    kinds = _kinds(_replay(recs, _SOURCE))
     assert "SYNC_UNPAIRED_SRC" in kinds and "SYNC_UNPAIRED_DST" in kinds
 
 
 @pytest.mark.soc("950")
 def test_ut_sync_regions_independent_records():
     recs = [_sr(1, line=10, region=0), _sr(0, line=11, region=1)]
-    assert check_sync_pairing(recs, _CTX) != []  # 不同 region 各自漏配对 -> 报
+    assert _replay(recs, _SOURCE) != []  # 不同 region 各自漏配对 -> 报
 
 
 @pytest.mark.soc("950")
@@ -2890,15 +2936,15 @@ def test_ut_sync_s1_dangling_src_location_records():
     """S-1 定位回归：终态报告指向悬空 src 的行（曾指向组内第一条记录）。"""
     # [src@10, dst@11, src@20]：悬空的是行 20 的 src
     recs = [_sr(1, line=10), _sr(0, line=11), _sr(1, line=20)]
-    s1 = [f for f in check_sync_pairing(recs, _CTX) if f.kind == "SYNC_UNPAIRED_SRC"]
+    s1 = [f for f in _replay(recs, _SOURCE) if f.kind == "SYNC_UNPAIRED_SRC"]
     assert len(s1) == 1 and s1[0].location.endswith(":20")
     # 乱序变体 [dst@10, src@20]：S-1 不应指向 dst 的行
     recs = [_sr(0, line=10), _sr(1, line=20)]
-    s1 = [f for f in check_sync_pairing(recs, _CTX) if f.kind == "SYNC_UNPAIRED_SRC"]
+    s1 = [f for f in _replay(recs, _SOURCE) if f.kind == "SYNC_UNPAIRED_SRC"]
     assert len(s1) == 1 and s1[0].location.endswith(":20")
     # S-4 变体 [src@10, src@11]：悬空的是第二个 src（行 11）
     recs = [_sr(1, line=10), _sr(1, line=11)]
-    s1 = [f for f in check_sync_pairing(recs, _CTX) if f.kind == "SYNC_UNPAIRED_SRC"]
+    s1 = [f for f in _replay(recs, _SOURCE) if f.kind == "SYNC_UNPAIRED_SRC"]
     assert len(s1) == 1 and s1[0].location.endswith(":11")
 
 

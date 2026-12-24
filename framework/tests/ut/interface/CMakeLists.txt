@@ -42,3 +42,7 @@ set_source_files_properties(src/pypto_pro/backend/test_backend_cce_ops.cpp PROPE
         COMPILE_DEFINITIONS
         CCE_SCALAR_ACCESS_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/src/pypto_pro/backend/test_backend_cce_ops_data"
 )
+
+set_source_files_properties(src/pypto_pro/sanitizer/test_sanitizer_replay.cpp PROPERTIES COMPILE_DEFINITIONS
+        SANITIZER_REPLAY_BASELINE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/src/pypto_pro/sanitizer/testdata")
+PTO_Fwk_AddSanitizerChecks(${_Target})

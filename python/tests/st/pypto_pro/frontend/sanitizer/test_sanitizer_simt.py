@@ -475,7 +475,7 @@ def test_scalar_and_simt_share_complete_records_per_vcore(device, monkeypatch, b
         REGION_HEADER_WORDS,
         RegionHeader,
         ScalarAxisRecord,
-        _decode_committed_region,
+        decode_records,
     )
 
     jit_module = importlib.import_module("pypto_pro.runtime.jit")
@@ -488,16 +488,12 @@ def test_scalar_and_simt_share_complete_records_per_vcore(device, monkeypatch, b
     capacity = record_width * record_count + tail_words
     monkeypatch.setattr(jit_module, "KSANITIZER_LOG_BUDGET_BYTES", regions * (capacity + REGION_HEADER_WORDS) * 4)
 
-    def inspect(chunks, *args, **kwargs):
-        assert len(chunks) == regions
-        headers, records = [], []
-        for region, chunk in enumerate(chunks):
-            headers.append(RegionHeader.read(chunk, capacity))
-            region_records, evidence = _decode_committed_region(chunk, region)
-            assert evidence.status in ("VALID", "OVERFLOW")
-            records.extend(region_records)
-        observed.update(headers=headers, records=records)
-        return report_trace(chunks, *args, **kwargs)
+    def inspect(chunks, errors, details, wait, findings, evidence, *args, **kwargs):
+        assert len(chunks) == len(evidence) == regions
+        assert all(region.status in ("VALID", "OVERFLOW") for region in evidence)
+        headers = [RegionHeader.read(chunk, capacity) for chunk in chunks]
+        observed.update(headers=headers, records=decode_records(chunks))
+        return report_trace(chunks, errors, details, wait, findings, evidence, *args, **kwargs)
 
     monkeypatch.setattr(sanitizer_runtime, "_report_trace", inspect)
     data = torch.arange(64, dtype=torch.int32, device=device)

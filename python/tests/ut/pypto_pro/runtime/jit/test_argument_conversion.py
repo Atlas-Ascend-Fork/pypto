@@ -79,6 +79,7 @@ def _mock_torch(monkeypatch):
     # A fresh npu namespace per test: a child mock left specced or with a deleted
     # attribute by an earlier test would reject the monkeypatch.setattr calls below.
     _torch_mock.npu = MagicMock()
+    _torch_mock.frombuffer = MagicMock()
     _torch_mock.npu.get_stream_limit.side_effect = AssertionError("The native launcher owns resource queries")
     torch_npu = SimpleNamespace(_C=SimpleNamespace(_npu_getCurrentRawStream=MagicMock()))
     monkeypatch.setitem(sys.modules, "torch_npu", torch_npu)
@@ -920,7 +921,7 @@ def test_aicore_tiling_uses_explicit_stream_device(monkeypatch):
     device_buffer = _MockTensor([8], torch.uint8)
     device_buffer.device = stream.device
     host_buffer.to.return_value = device_buffer
-    monkeypatch.setattr(_torch_mock, "frombuffer", MagicMock(return_value=host_buffer))
+    _torch_mock.frombuffer.return_value = host_buffer
     lib = _FakeLib()
     monkeypatch.setattr(_jit, "ctypes", _CtypesProxy(lib))
     compiled = CompiledKernel(
@@ -956,7 +957,7 @@ def test_tiling_preserves_sanitizer_arguments(monkeypatch):
     log.data_ptr = lambda: 0x3000
     host_buffer = MagicMock()
     host_buffer.to.return_value = device_buffer
-    monkeypatch.setattr(_torch_mock, "frombuffer", MagicMock(return_value=host_buffer))
+    _torch_mock.frombuffer.return_value = host_buffer
 
     _build_launch_entry(compiled)((x, Tiling(1), log, 32), 1, _FAKE_STREAM)
 

@@ -17,20 +17,14 @@ native tests. Device coverage lives in the sanitizer ST test_sanitizer_simt.py.
 
 from pathlib import Path
 import re
-import struct
 from tempfile import TemporaryDirectory
 
 from pypto_pro._errors import DynamicShapeUnsupported, NotSupported
 import pypto_pro.language as pl
 from pypto_pro.runtime.kernel import parse_target_program
-from pypto_pro.runtime.sanitizer_replay import (
-    RECORD_MAGIC,
-    ReplayContext,
-    ScalarAxisRecord,
-    decode_regions,
-    run_replay,
-)
+from pypto_pro.runtime.sanitizer_replay import RECORD_MAGIC, ScalarAxisRecord
 import pytest
+from sanitizer_test_utils import replay_records
 
 from pypto.pypto_impl import ir
 
@@ -78,13 +72,12 @@ def _sanitized_program(kernel):
 
 
 def _assert_axis_records_before_accesses(function, access_count):
-    from pypto.pypto_impl.ir import SANITIZER_RECORD_MAGIC
-
     calls = list(_statement_calls(function.body))
     accesses = [i for i, call in enumerate(calls)
                 if call.name in ("block.getval", "block.setval") or call.name.startswith("simt.atomic_")]
     assert len(accesses) == access_count
-    axis_head = (SANITIZER_RECORD_MAGIC << 16) | 9
+
+    axis_head = (RECORD_MAGIC << 16) | 9
     expected_records = 0
     for position in accesses:
         access = calls[position]
@@ -95,7 +88,7 @@ def _assert_axis_records_before_accesses(function, access_count):
         assert position >= rank
         for axis, record in enumerate(calls[position - rank:position]):
             assert record.name == "block.sanitizer_log"
-            assert record.args[0].value == (SANITIZER_RECORD_MAGIC << 16) | 9
+            assert record.args[0].value == axis_head
             assert record.args[2].value == axis
             assert record.args[-1].value == access.span.begin_line
     assert sum(call.name == "block.sanitizer_log" and call.args[0].value == axis_head
@@ -1737,6 +1730,39 @@ def test_fp32_binary_math_codegen_is_self_contained():
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.parametrize("detection,name,fields", [
+    (1, "GmAccess", [
+        ("ndim", "u"), ("off0", "s"), ("off1", "s"), ("off2", "s"), ("off3", "s"), ("off4", "s"),
+        ("dim0", "s"), ("dim1", "s"), ("dim2", "s"), ("dim3", "s"), ("dim4", "s"),
+        ("acc_row", "u"), ("acc_col", "u"), ("win_ax0", "s"), ("win_ax1", "s"),
+    ]),
+    (2, "TileAccess", [
+        ("dim_row", "s"), ("dim_col", "s"), ("off_row", "s"), ("off_col", "s"), ("acc_row", "s"), ("acc_col", "s"),
+        ("layout_kind", "s"), ("inner_rows", "s"), ("inner_cols", "s"), ("base_addr", "s"),
+        ("shape_row", "s"), ("shape_col", "s"), ("dtype_bits", "s"),
+    ]),
+    (3, "MutexAccess", [("mutex_id", "u"), ("pipe", "u"), ("is_lock", "u")]),
+    (4, "ViewShape", [
+        ("dim0", "s"), ("dim1", "s"), ("dim2", "s"), ("dim3", "s"), ("dim4", "s"),
+        ("src_dim0", "s"), ("src_dim1", "s"), ("src_dim2", "s"), ("src_dim3", "s"), ("src_dim4", "s"),
+        ("fp_bytes", "s"), ("src_bytes", "s"),
+    ]),
+    (5, "TileScalar", [("dim_row", "u"), ("dim_col", "u"), ("offset", "s")]),
+    (6, "TileDecl", [("addr", "s"), ("size", "s"), ("space", "u"), ("numel", "u"), ("decl_idx", "u")]),
+    (7, "PhaseAccess", [
+        ("op_kind", "u"), ("phase", "u"), ("acc_addr", "s"), ("acc_src_addr", "s"),
+        ("acc_valid_rows", "s"), ("acc_valid_cols", "s"), ("acc_src_valid_rows", "s"), ("acc_src_valid_cols", "s"),
+    ]),
+    (8, "SyncAccess", [("event_id", "s"), ("set_pipe", "u"), ("wait_pipe", "u"), ("is_src", "u")]),
+    (9, "ScalarAxis", [
+        ("is_tile", "u"), ("axis", "u"), ("is_unsigned", "u"), ("index_lo", "u"),
+        ("index_hi", "u"), ("bound_lo", "u"), ("bound_hi", "u"),
+    ]),
+])
+def test_sanitizer_legacy_record_layouts(detection, name, fields):
+    assert ir.sanitizer_record_layouts()[detection] == (name, fields + [("line", "u")])
+
+
 def _sanitizer_log_args(detection=9):
     span = ir.Span("sanitizer_record.py", 42, 1)
     _, fields = ir.sanitizer_record_layouts()[detection]
@@ -1748,7 +1774,7 @@ def _sanitizer_log_args(detection=9):
     return [head, *([zero] * (len(fields) - 1)), log, capacity, line], span
 
 
-@pytest.mark.parametrize("detection", range(1, 10))
+@pytest.mark.parametrize("detection", sorted(ir.sanitizer_record_layouts()))
 def test_sanitizer_log_public_construction_has_no_result(detection):
     args, span = _sanitizer_log_args(detection)
     call = ir.create_op_call("block.sanitizer_log", args, {}, span)
@@ -1757,7 +1783,7 @@ def test_sanitizer_log_public_construction_has_no_result(detection):
 
 
 @pytest.mark.parametrize("invalid", [
-    "short", "field_count", "dynamic_head", "negative_head", "bad_magic", "unknown_detection",
+    "short", "field_count", "extra_field", "dynamic_head", "negative_head", "bad_magic", "unknown_detection",
     "log_type", "field_type", "capacity_type", "line_type",
 ])
 def test_sanitizer_log_public_construction_rejects_invalid_record(invalid):
@@ -1766,6 +1792,8 @@ def test_sanitizer_log_public_construction_rejects_invalid_record(invalid):
         args = args[:3]
     elif invalid == "field_count":
         del args[1]
+    elif invalid == "extra_field":
+        args.insert(1, ir.ConstInt(0, pl.DT_INT64, span))
     elif invalid == "dynamic_head":
         args[0] = ir.Var("head", ir.ScalarType(pl.DT_INT64), span)
     elif invalid == "negative_head":
@@ -1773,12 +1801,20 @@ def test_sanitizer_log_public_construction_rejects_invalid_record(invalid):
     elif invalid == "bad_magic":
         args[0] = ir.ConstInt(9, pl.DT_INT64, span)
     elif invalid == "unknown_detection":
-        args[0] = ir.ConstInt((RECORD_MAGIC << 16) | 0xffff, pl.DT_INT64, span)
+        args[0] = ir.ConstInt(RECORD_MAGIC << 16, pl.DT_INT64, span)
     elif invalid == "log_type":
         args[-3] = ir.ConstInt(0, pl.DT_INT64, span)
     else:
         index = {"field_type": 1, "capacity_type": -2, "line_type": -1}[invalid]
         args[index] = ir.Var("floating", ir.ScalarType(pl.DT_FP32), span)
+    with pytest.raises(RuntimeError, match="block.sanitizer_log"):
+        ir.create_op_call("block.sanitizer_log", args, {}, span)
+
+
+@pytest.mark.parametrize("source,target", [(1, 10), (10, 1)])
+def test_sanitizer_log_rejects_swapped_gm_layouts(source, target):
+    args, span = _sanitizer_log_args(source)
+    args[0] = ir.ConstInt((RECORD_MAGIC << 16) | target, pl.DT_INT64, span)
     with pytest.raises(RuntimeError, match="block.sanitizer_log"):
         ir.create_op_call("block.sanitizer_log", args, {}, span)
 
@@ -1790,6 +1826,32 @@ def _instrument_scalar_access(call, params):
     entry = ir.Function("entry", [], [], ir.ReturnStmt([], span), span, ir.FunctionType.Opaque, True)
     program = ir.Program([entry, function], "scalar_axes", span)
     return ir.Pass.sanitizer()(program).get_function("access"), access
+
+
+@pytest.mark.parametrize("op_name", ["block.getval", "block.setval"])
+@pytest.mark.parametrize("tile,record_id", [(False, 1), (True, 5)], ids=["gm", "tile"])
+def test_sanitizer_linear_scalar_access_emits_one_record(op_name, tile, record_id):
+    span = ir.Span("linear.py", 42, 1)
+    data_type = ir.TileType([2, 8], pl.DT_UINT32) if tile else ir.TensorType([2, 8], pl.DT_UINT32)
+    data = ir.Var("data", data_type, span)
+    offset = ir.Var("offset", ir.ScalarType(pl.DT_INT64), span)
+    args = [data, offset]
+    if op_name == "block.setval":
+        args.append(ir.ConstInt(1, pl.DT_UINT32, span))
+    call = ir.create_op_call(op_name, args, {}, span)
+    function, access = _instrument_scalar_access(call, [data, offset])
+    log_stmt, operation = function.body.stmts
+    assert operation.same_as(access)
+    record = log_stmt.value
+    assert record.name == "block.sanitizer_log"
+    assert record.args[0].value == (RECORD_MAGIC << 16) | record_id
+    assert record.args[-1].value == 42
+    if tile:
+        assert [record.args[1].value, record.args[2].value] == [2, 8]
+        assert record.args[3].same_as(offset)
+    else:
+        assert record.args[1].value == 0
+        assert record.args[2].same_as(offset)
 
 
 @pytest.mark.parametrize("op_name", ["block.getval", "block.setval", "simt.atomic_add"])
@@ -1895,7 +1957,7 @@ def _axis(index, bound, *, axis=0, tile=False, unsigned=False, line=42):
      ((1 << 64) - 1, 4, True, True)],
 )
 def test_scalar_axis_bounds_preserve_width_and_zero_bounds(tile, index, bound, unsigned, invalid):
-    findings = run_replay([_axis(index, bound, tile=tile, unsigned=unsigned)], ReplayContext("kernel.py"))
+    findings = replay_records([_axis(index, bound, tile=tile, unsigned=unsigned)])
     assert len(findings) == int(invalid)
     if invalid:
         finding = findings[0]
@@ -1910,26 +1972,30 @@ def test_compensated_coordinates_are_checked_before_flattening(row, col, bad_axi
     # Flattening alone would accept every example, including the negative indices.
     assert 0 <= row * 4 + col < 16
     records = [_axis(row, 4, axis=0), _axis(col, 4, axis=1)]
-    findings = run_replay(records, ReplayContext("kernel.py"))
+    findings = replay_records(records)
     expected_axes = [axis for axis, value in enumerate((row, col)) if not 0 <= value < 4]
     assert len(findings) == len(expected_axes)
     assert any(f"dim{bad_axis}" in finding.hint for finding in findings)
 
 
-def test_scalar_axis_wire_roundtrip_and_axis_specific_hits():
+def test_scalar_axis_replay_reports_axis_specific_hits():
     records = [_axis(-1, 4, axis=0), _axis(5, 4, axis=1), _axis(6, 4, axis=1)]
-    payload = b"".join(ScalarAxisRecord.STRUCT.pack((RECORD_MAGIC << 16) | 9, *rec[:-1]) for rec in records)
-    decoded = decode_regions([struct.pack("<I", len(payload) // 4) + payload])
-    assert decoded == records
-    findings = run_replay(decoded, ReplayContext("kernel.py"))
+    findings = replay_records(records)
     assert len(findings) == 2
     assert [finding.hits for finding in findings] == [1, 2]
+
+
+def test_scalar_axis_replay_preserves_region_ids():
+    first = _axis(-1, 4, line=10)
+    second = _axis(4, 4, line=20)._replace(region=1)
+    findings = replay_records([second, first, second])
+    assert [(finding.location, finding.hits) for finding in findings] == [("kernel.py:10", 1), ("kernel.py:20", 2)]
 
 
 def test_tile_valid_shape_reports_effective_region_instead_of_allocation():
     # Declared [2,8], valid [1,4]: index [0,6] is physically inside the Tile.
     assert 0 <= 0 * 8 + 6 < 2 * 8
-    findings = run_replay([_axis(0, 1, tile=True), _axis(6, 4, axis=1, tile=True)], ReplayContext("kernel.py"))
+    findings = replay_records([_axis(0, 1, tile=True), _axis(6, 4, axis=1, tile=True)])
     assert len(findings) == 1
     assert "dim1" in findings[0].message
     assert "runtime valid_shape" in findings[0].message

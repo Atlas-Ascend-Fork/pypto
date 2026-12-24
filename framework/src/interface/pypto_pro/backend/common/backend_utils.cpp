@@ -87,6 +87,11 @@ std::string GetOperandAsCode(codegen::CCECodegen& codegen, const ir::ExprPtr& ex
     return value;
 }
 
+std::string ConvTileValidDim(const std::string& tile, size_t axis)
+{
+    return tile + ".GetValidShape(" + std::to_string(axis) + ")";
+}
+
 std::string GetScalarAccessOffset(codegen::CCECodegen& codegen, const ir::ExprPtr& container, const ir::ExprPtr& index)
 {
     auto coordinates = ir::As<ir::MakeTuple>(index);

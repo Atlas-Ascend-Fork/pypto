@@ -513,7 +513,7 @@ static std::vector<std::string> GetConvLoadWindowShapeArgs(codegen::CCECodegen& 
     // goes through a descriptor declared with it, see MakeConvLoadCodegenCCE), so every
     // window extent is bounded by the valid extent of the tile dimension it fills.
     auto validDim = [&dstExpr](size_t tileIdx) {
-        return "static_cast<int64_t>(" + dstExpr + ".GetValidShape(" + std::to_string(tileIdx) + "))";
+        return "static_cast<int64_t>(" + cce::ConvTileValidDim(dstExpr, tileIdx) + ")";
     };
     auto withinValid = [](const std::string& extent, const std::string& valid) {
         return "(" + extent + " < " + valid + " ? " + extent + " : " + valid + ")";
@@ -708,7 +708,7 @@ static std::string MakeConvLoadCodegenCCE(codegen::CCECodegen& codegen, const ir
             PRO_CODEGEN_CHECK(ExternalError::INVALID_SHAPE, dim != nullptr)
                 << "block.load: a conv-layout tile requires compile-time constant shape dimensions";
             bufferElements *= dim->value_;
-            validDims += (i ? ", " : "") + outName + ".GetValidShape(" + std::to_string(i) + ")";
+            validDims += (i ? ", " : "") + cce::ConvTileValidDim(outName, i);
             dynamicShape += (i ? ", " : "") + std::string("-1");
         }
         const std::string descType = gt + "PackedType";
@@ -1656,7 +1656,7 @@ static std::string MakeBlockOutImg2ColCodegenCCE(const ir::CallPtr& op, codegen:
     std::string dynamic_shape;
     for (size_t i = 0; i < src_dims.size(); ++i) {
         buffer_elements *= src_dims[i];
-        valid_dims += (i ? ", " : "") + src + ".GetValidShape(" + std::to_string(i) + ")";
+        valid_dims += (i ? ", " : "") + cce::ConvTileValidDim(src, i);
         dynamic_shape += (i ? ", " : "") + std::string("-1");
     }
 
@@ -1690,12 +1690,10 @@ static std::string MakeBlockOutImg2ColCodegenCCE(const ir::CallPtr& op, codegen:
     codegen.Emit(src_var + ".SetStrideH(" + std::to_string(stride_h) + ");");
     codegen.Emit(src_var + ".SetStrideW(" + std::to_string(stride_w) + ");");
     codegen.Emit(src_var + ".SetPadValue(" + std::to_string(pad_value) + ");");
-    codegen.Emit(src_var + ".SetFmapH(static_cast<uint16_t>(" + src + ".GetValidShape(" + std::to_string(h_idx) +
-                 ")));");
-    codegen.Emit(src_var + ".SetFmapW(static_cast<uint16_t>(" + src + ".GetValidShape(" + std::to_string(w_idx) +
-                 ")));");
-    codegen.Emit(src_var + ".SetChannelSize(static_cast<uint16_t>(" + src + ".GetValidShape(" + std::to_string(c1_idx) +
-                 ") * " + src + ".GetValidShape(" + std::to_string(c0_idx) + ")));");
+    codegen.Emit(src_var + ".SetFmapH(static_cast<uint16_t>(" + cce::ConvTileValidDim(src, h_idx) + "));");
+    codegen.Emit(src_var + ".SetFmapW(static_cast<uint16_t>(" + cce::ConvTileValidDim(src, w_idx) + "));");
+    codegen.Emit(src_var + ".SetChannelSize(static_cast<uint16_t>(" + cce::ConvTileValidDim(src, c1_idx) + " * " +
+                 cce::ConvTileValidDim(src, c0_idx) + "));");
     codegen.Emit(src_var + ".SetRepeatMode(0);");
     codegen.Emit(src_var + ".SetRepeatTime(1);");
     codegen.Emit(src_var + ".SetRepeatStride(0);");

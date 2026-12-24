@@ -37,8 +37,6 @@ _WAIT_WINDOW_MS = 5_000
 _PENDING_TIMEOUT_LOG_MS = 60_000
 _RESCUE_COPY_TIMEOUT_MS = 3_000
 _INTERRUPT_EXIT_CODE = 130
-# A finding of one of these kinds marks by itself where a kernel that never returned has stopped.
-_STOPPED_KINDS = {"MUTEX_DOUBLE_LOCK": "LOCK", "SYNC_UNPAIRED_DST": "WAIT", "PHASE_DEADLOCK": "WAIT"}
 _INIT_UNCONFIRMED = "Log initialization could not be confirmed on the launch stream."
 _REPORT_LOCK = threading.Lock()
 _LOG = logging.getLogger(__name__)
@@ -170,12 +168,12 @@ def _inspect_partial(log_buffer, capacity, region_count, stream, initialized, re
 
 def _stopped_section(findings) -> str:
     """List where the interrupted kernel stopped, in the manner of a lock-up report."""
-    stopped = [finding for finding in findings if finding.kind in _STOPPED_KINDS]
+    stopped = [finding for finding in findings if finding.stop_kind]
     if not stopped:
         return ""
     lines = ["------ Execution stopped ------\n"]
     for finding in stopped:
-        lines.append(f"{_STOPPED_KINDS[finding.kind]} at {finding.location}: {finding.message.splitlines()[0]}\n")
+        lines.append(f"{finding.stop_kind} at {finding.location}: {finding.message.splitlines()[0]}\n")
     lines.append(f"------ SUMMARY: {len(stopped)} wait(s) never completed ------\n")
     return "".join(lines)
 

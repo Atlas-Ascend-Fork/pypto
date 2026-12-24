@@ -51,8 +51,11 @@ file(GLOB_RECURSE _PyptoPro_Srcs
 list(APPEND _Interface_Srcs ${_PyptoPro_Srcs})
 #PTO_Fwk_Debug_Source_List(NAME "_Interface_Srcs" LIST ${_Interface_Srcs} DETAIL OFF)
 
+include(pypto_pro/sanitizer/checks.cmake)
+
 add_library(tile_fwk_interface SHARED)
 target_sources(tile_fwk_interface PRIVATE ${_Interface_Srcs})
+PTO_Fwk_AddSanitizerChecks(tile_fwk_interface)
 target_compile_definitions(tile_fwk_interface
         PRIVATE
             $<$<BOOL:${ENABLE_TESTS}>:ENABLE_TESTS>

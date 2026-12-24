@@ -2829,18 +2829,9 @@ class Pass:
     def run_verifier() -> Pass:
         """Run the verifier on the program."""
 
-
-class SanitizerDetection(enum.IntEnum):
-    """Sanitizer record detection identifiers exported by the native binding."""
-
-    GmAccess: int
-    TileAccess: int
-    MutexAccess: int
-    ViewShape: int
-    TileScalar: int
-    TileDecl: int
-    PhaseAccess: int
-    SyncAccess: int
+    @staticmethod
+    def sanitizer() -> Pass:
+        """Create a sanitizer instrumentation pass."""
 
 
 SANITIZER_RECORD_MAGIC: Final[int]
@@ -2860,3 +2851,67 @@ SANITIZER_HEADER_RESERVED_WORDS: Final[int]
 
 def sanitizer_record_layouts() -> Dict[int, Tuple[str, List[Tuple[str, str]]]]:
     """Return the native sanitizer wire layout by detection id."""
+
+
+class SanitizerFinding:
+    kind: Final[str]
+    message: Final[str]
+    location: Final[str]
+    hint: Final[str]
+    level: Final[str]
+    hits: Final[int]
+    group_key: Final[str]
+    stop_kind: Final[str]
+
+
+class SanitizerRegionEvidence:
+    region: Final[int]
+    status: Final[str]
+    valid_records: Final[int]
+    attempted_records: Final[int]
+    dropped_records: Final[int]
+    reason: Final[str]
+    valid_words: Final[int]
+
+
+class SanitizerRegionHeader:
+    attempted: Final[int]
+    committed: Final[int]
+    committed_words: Final[int]
+    dropped: Final[int]
+    state: Final[int]
+    reserved_words: Final[int]
+
+
+class SanitizerScanOutcome:
+    findings: Final[List[SanitizerFinding]]
+    overflow: Final[bool]
+    incomplete: Final[bool]
+    verified: Final[bool]
+    error: Final[str]
+
+
+def sanitizer_replay_regions(
+    region_chunks: Sequence[bytes], source_file: str, execution_complete: bool, max_records: Optional[int] = ...
+) -> Tuple[List[SanitizerFinding], List[SanitizerRegionEvidence]]:
+    """Decode every region's committed prefix and run all detections."""
+
+
+def sanitizer_region_header(
+    chunk: bytes, expected_capacity: Optional[int] = ...
+) -> Tuple[Optional[SanitizerRegionHeader], str]:
+    """Validate one region header; the reason is empty on success."""
+
+
+def sanitizer_decode_records(
+    region_chunks: Sequence[bytes], max_records: Optional[int] = ...
+) -> List[Tuple[int, int, bytes]]:
+    """Decode the validated prefix of every region into (region, det_id, words)."""
+
+
+def sanitizer_build_report_file(region_chunks: Sequence[bytes], path: str, execution_complete: bool) -> None:
+    """Persist committed regions and whether the launch completed."""
+
+
+def sanitizer_scan_report_file(path: str, source_file: str) -> SanitizerScanOutcome:
+    """Read a committed report or an archived counter-prefixed report."""

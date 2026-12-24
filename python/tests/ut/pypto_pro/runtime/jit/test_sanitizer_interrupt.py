@@ -21,6 +21,7 @@ from pypto_pro.runtime.sanitizer_replay import (
     RECORD_MAGIC,
     REGION_HEADER_BYTES,
     REGION_HEADER_WORDS,
+    Finding,
     MutexAccessRecord,
     PhaseAccessRecord,
     SanitizerReportError,
@@ -201,6 +202,15 @@ def test_interrupt_lists_each_stopped_wait_once(tmp_path, monkeypatch):
     assert section.count("WAIT at test.py:") == 2 and section.count("LOCK at test.py:") == 1
     assert "event_id=9" not in section and "event_id=4" not in section  # A paired event; a set judged only at the end.
     assert "------ SUMMARY: 3 wait(s) never completed ------" in section
+
+
+def test_interrupt_uses_stop_information_from_the_detection():
+    findings = [Finding("NEW_WAIT", "pending", "test.py:11", stop_kind="WAIT"), Finding("OTHER", "unrelated")]
+    assert sanitizer_runtime._stopped_section(findings) == (
+        "------ Execution stopped ------\n"
+        "WAIT at test.py:11: pending\n"
+        "------ SUMMARY: 1 wait(s) never completed ------\n"
+    )
 
 
 def test_interrupt_with_nothing_to_report_says_so(tmp_path, monkeypatch):

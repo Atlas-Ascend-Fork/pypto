@@ -8,7 +8,7 @@
  * See LICENSE in the root of the software repository for the full text of the License.
  */
 
-#include <map>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -28,6 +28,7 @@
 #include "ir/verifier/verification_error.h"
 #include "ir/verifier/verifier.h"
 #include "passes/block_graph_pass/pgo_vf/pgo_vf_api.h"
+#include "pypto_pro/sanitizer/sanitizer_replay.h"
 
 namespace pypto {
 namespace ir {
@@ -49,6 +50,163 @@ const std::shared_ptr<npu::tile_fwk::PluginPassPGOVF>& GetPGOVFPlugin()
     }();
     return plugin;
 }
+
+namespace san = pypto::sanitizer;
+
+// The wrapper raises its own exception type from the outcome, with the verified findings attached
+struct SanitizerScanOutcome {
+    san::ScanResult scan;
+    bool incomplete = false;
+    bool verified = false;
+    std::string error;
+};
+
+std::vector<san::Bytes> ToBytes(const std::vector<py::bytes>& chunks)
+{
+    std::vector<san::Bytes> bytes;
+    bytes.reserve(chunks.size());
+    for (const auto& chunk : chunks) {
+        bytes.emplace_back(chunk);
+    }
+    return bytes;
+}
+
+void BindSanitizerLayout(py::module_& m)
+{
+    m.attr("SANITIZER_RECORD_MAGIC") = kSanitizerRecordMagic;
+    m.attr("SANITIZER_REGION_MAGIC") = kSanitizerRegionMagic;
+    m.attr("SANITIZER_REGION_HEADER_WORDS") = kSanitizerRegionHeaderWords;
+    m.attr("SANITIZER_COMMIT_MARKER_WORDS") = kSanitizerCommitMarkerWords;
+    m.attr("SANITIZER_REGION_OVERFLOW") = kSanitizerRegionOverflow;
+    m.attr("SANITIZER_HEADER_MAGIC") = static_cast<uint32_t>(SanitizerRegionHeaderField::Magic);
+    m.attr("SANITIZER_HEADER_CAPACITY_WORDS") = static_cast<uint32_t>(SanitizerRegionHeaderField::CapacityWords);
+    m.attr("SANITIZER_HEADER_ATTEMPTED_RECORDS") = static_cast<uint32_t>(SanitizerRegionHeaderField::AttemptedRecords);
+    m.attr("SANITIZER_HEADER_COMMITTED_RECORDS") = static_cast<uint32_t>(SanitizerRegionHeaderField::CommittedRecords);
+    m.attr("SANITIZER_HEADER_COMMITTED_WORDS") = static_cast<uint32_t>(SanitizerRegionHeaderField::CommittedWords);
+    m.attr("SANITIZER_HEADER_DROPPED_RECORDS") = static_cast<uint32_t>(SanitizerRegionHeaderField::DroppedRecords);
+    m.attr("SANITIZER_HEADER_STATE") = static_cast<uint32_t>(SanitizerRegionHeaderField::State);
+    m.attr("SANITIZER_HEADER_RESERVED_WORDS") = static_cast<uint32_t>(SanitizerRegionHeaderField::ReservedWords);
+
+    m.def("sanitizer_record_layouts", &SanitizerRecordLayouts,
+          "Wire contract per detection: det_id -> (record name, [(field, 'u'|'s')...]).");
+}
+
+void BindSanitizerReplay(py::module_& m)
+{
+    py::class_<san::Finding>(m, "SanitizerFinding", "One confirmed sanitizer diagnostic")
+        .def_readonly("kind", &san::Finding::kind)
+        .def_readonly("message", &san::Finding::message)
+        .def_readonly("location", &san::Finding::location)
+        .def_readonly("hint", &san::Finding::hint)
+        .def_readonly("level", &san::Finding::level)
+        .def_readonly("hits", &san::Finding::hits)
+        .def_readonly("group_key", &san::Finding::group_key)
+        .def_readonly("stop_kind", &san::Finding::stop_kind);
+
+    py::class_<san::RegionEvidence>(m, "SanitizerRegionEvidence", "What one region's committed prefix proves")
+        .def_readonly("region", &san::RegionEvidence::region)
+        .def_readonly("status", &san::RegionEvidence::status)
+        .def_readonly("valid_records", &san::RegionEvidence::valid_records)
+        .def_readonly("attempted_records", &san::RegionEvidence::attempted_records)
+        .def_readonly("dropped_records", &san::RegionEvidence::dropped_records)
+        .def_readonly("reason", &san::RegionEvidence::reason)
+        .def_readonly("valid_words", &san::RegionEvidence::valid_words);
+
+    py::class_<san::RegionHeader>(m, "SanitizerRegionHeader")
+        .def_readonly("attempted", &san::RegionHeader::attempted)
+        .def_readonly("committed", &san::RegionHeader::committed)
+        .def_readonly("committed_words", &san::RegionHeader::committed_words)
+        .def_readonly("dropped", &san::RegionHeader::dropped)
+        .def_readonly("state", &san::RegionHeader::state)
+        .def_readonly("reserved_words", &san::RegionHeader::reserved_words);
+
+    py::class_<SanitizerScanOutcome>(m, "SanitizerScanOutcome")
+        .def_property_readonly("findings", [](const SanitizerScanOutcome& outcome) { return outcome.scan.findings; })
+        .def_property_readonly("overflow", [](const SanitizerScanOutcome& outcome) { return outcome.scan.overflow; })
+        .def_readonly("incomplete", &SanitizerScanOutcome::incomplete)
+        .def_readonly("verified", &SanitizerScanOutcome::verified)
+        .def_readonly("error", &SanitizerScanOutcome::error);
+
+    m.def(
+        "sanitizer_replay_regions",
+        [](const std::vector<py::bytes>& region_chunks, const std::string& source_file, bool execution_complete,
+           std::optional<uint32_t> max_records) {
+            san::ReplayResult result = san::ReplayRegions(ToBytes(region_chunks), source_file, execution_complete,
+                                                          max_records);
+            return py::make_tuple(std::move(result.findings), std::move(result.evidence));
+        },
+        py::arg("region_chunks"), py::arg("source_file"), py::arg("execution_complete"),
+        py::arg("max_records") = std::nullopt,
+        "Decode every region's committed prefix and run all detections.\n"
+        "Returns (findings, region evidence). Conclusions that need the end of execution are suppressed for\n"
+        "regions that are not complete.");
+
+    m.def(
+        "sanitizer_region_header",
+        [](const py::bytes& chunk, std::optional<uint32_t> expected_capacity) {
+            try {
+                return py::object(
+                    py::make_tuple(san::ReadRegionHeader(san::Bytes(chunk), expected_capacity), py::str()));
+            } catch (const san::ReportError& error) {
+                return py::object(py::make_tuple(py::none(), py::str(error.message)));
+            }
+        },
+        py::arg("chunk"), py::arg("expected_capacity") = std::nullopt,
+        "Validate one region header. Returns (header, \"\") or (None, reason) when the header cannot be trusted.");
+
+    m.def(
+        "sanitizer_decode_records",
+        [](const std::vector<py::bytes>& region_chunks, std::optional<uint32_t> max_records) {
+            std::vector<py::tuple> records;
+            try {
+                for (const auto& record : san::DecodeRecords(ToBytes(region_chunks), max_records)) {
+                    records.push_back(py::make_tuple(record.region, record.det,
+                                                     py::bytes(reinterpret_cast<const char*>(record.words.data()),
+                                                               record.words.size() * sizeof(uint32_t))));
+                }
+            } catch (const san::ReportError& error) {
+                throw py::value_error(error.message);
+            }
+            return records;
+        },
+        py::arg("region_chunks"), py::arg("max_records") = std::nullopt,
+        "Decode the validated prefix of every region into (region, det_id, words) with the record head first.");
+
+    m.def(
+        "sanitizer_build_report_file",
+        [](const std::vector<py::bytes>& region_chunks, const std::string& path, bool execution_complete) {
+            if (!san::BuildReportFile(ToBytes(region_chunks), path, execution_complete)) {
+                // The runtime reports an unwritable report as the OSError Python's open() used to raise
+                PyErr_SetFromErrnoWithFilename(PyExc_OSError, path.c_str());
+                throw py::error_already_set();
+            }
+        },
+        py::arg("region_chunks"), py::arg("path"), py::arg("execution_complete"),
+        "Persist committed regions and whether the launch completed.");
+
+    m.def(
+        "sanitizer_scan_report_file",
+        [](const std::string& path, const std::string& source_file) {
+            // Python's own open() raises the FileNotFoundError / IsADirectoryError the runtime used to see
+            py::object file = py::module_::import("builtins").attr("open")(path, "rb");
+            const py::bytes data(file.attr("read")());
+            file.attr("close")();
+            SanitizerScanOutcome outcome;
+            try {
+                outcome.scan = san::ScanReport(san::Bytes(data), source_file);
+            } catch (const san::ReportError& error) {
+                outcome.incomplete = true;
+                outcome.verified = error.verified;
+                outcome.error = error.message;
+                outcome.scan.findings = std::move(error.findings);
+            }
+            return outcome;
+        },
+        py::arg("path"), py::arg("source_file"),
+        "Read a committed report or an archived counter-prefixed report. Findings of an incomplete report ride\n"
+        "on the outcome next to the error reason.");
+}
+
 } // namespace
 
 void BindPasses(py::module_& m)
@@ -157,47 +315,8 @@ void BindPasses(py::module_& m)
         .def_static("sanitizer", &pass::Sanitizer,
                     "Create a sanitizer instrumentation pass (stateless; every check value travels in the records)");
 
-    py::enum_<SanitizerDetection>(m, "SanitizerDetection", "Sanitizer record detection ids (wire values)")
-        .value("GmAccess", SanitizerDetection::GmAccess, "GM access window vs tensor shape")
-        .value("TileAccess", SanitizerDetection::TileAccess, "Tile transfer offsets vs tile dims")
-        .value("MutexAccess", SanitizerDetection::MutexAccess, "Mutex lock/unlock pairing")
-        .value("ViewShape", SanitizerDetection::ViewShape, "make_tensor view vs source capacity")
-        .value("TileScalar", SanitizerDetection::TileScalar, "getval/setval vs tile element count")
-        .value("TileDecl", SanitizerDetection::TileDecl, "Tile address-range overlap scan")
-        .value("PhaseAccess", SanitizerDetection::PhaseAccess, "unit_flag phase state machine")
-        .value("SyncAccess", SanitizerDetection::SyncAccess, "sync_src/sync_dst alternation");
-
-    m.attr("SANITIZER_RECORD_MAGIC") = kSanitizerRecordMagic;
-    m.attr("SANITIZER_REGION_MAGIC") = kSanitizerRegionMagic;
-    m.attr("SANITIZER_REGION_HEADER_WORDS") = kSanitizerRegionHeaderWords;
-    m.attr("SANITIZER_COMMIT_MARKER_WORDS") = kSanitizerCommitMarkerWords;
-    m.attr("SANITIZER_REGION_OVERFLOW") = kSanitizerRegionOverflow;
-    m.attr("SANITIZER_HEADER_MAGIC") = static_cast<uint32_t>(SanitizerRegionHeaderField::Magic);
-    m.attr("SANITIZER_HEADER_CAPACITY_WORDS") = static_cast<uint32_t>(SanitizerRegionHeaderField::CapacityWords);
-    m.attr("SANITIZER_HEADER_ATTEMPTED_RECORDS") = static_cast<uint32_t>(SanitizerRegionHeaderField::AttemptedRecords);
-    m.attr("SANITIZER_HEADER_COMMITTED_RECORDS") = static_cast<uint32_t>(SanitizerRegionHeaderField::CommittedRecords);
-    m.attr("SANITIZER_HEADER_COMMITTED_WORDS") = static_cast<uint32_t>(SanitizerRegionHeaderField::CommittedWords);
-    m.attr("SANITIZER_HEADER_DROPPED_RECORDS") = static_cast<uint32_t>(SanitizerRegionHeaderField::DroppedRecords);
-    m.attr("SANITIZER_HEADER_STATE") = static_cast<uint32_t>(SanitizerRegionHeaderField::State);
-    m.attr("SANITIZER_HEADER_RESERVED_WORDS") = static_cast<uint32_t>(SanitizerRegionHeaderField::ReservedWords);
-
-    m.def(
-        "sanitizer_record_layouts",
-        []() {
-            // det_id -> (record name, [(wire field, 'u'|'s')...])
-            std::map<uint32_t, std::pair<std::string, std::vector<std::pair<std::string, std::string>>>> layouts;
-            for (const auto& desc : kSanitizerRecordLayouts) {
-                std::vector<std::pair<std::string, std::string>> fields;
-                for (uint32_t i = 0; i < desc.wire_count; ++i) {
-                    fields.emplace_back(desc.wire[i].name, std::string(1, desc.wire[i].kind));
-                }
-                layouts[static_cast<uint32_t>(desc.det)] = std::make_pair(std::string(desc.name), std::move(fields));
-            }
-            return layouts;
-        },
-        "Wire contract per detection: det_id -> (record name, [(field, 'u'|'s')...]).\n"
-        "Single source shared with the encoder's MakeLogStmt field-count check;\n"
-        "the host-side replay builds its decoders from this table.");
+    BindSanitizerLayout(m);
+    BindSanitizerReplay(m);
 
     py::class_<PassInstrument, std::shared_ptr<PassInstrument>>(m, "PassInstrument",
                                                                 "Abstract base class for pass instrumentation")

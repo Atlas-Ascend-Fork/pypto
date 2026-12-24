@@ -110,6 +110,7 @@ if (ENABLE_TILE_FWK_BUNDLE_STANDALONE)
     file(GLOB_RECURSE _SA_PyptoPro_Srcs
             ${_FwkRoot}/interface/pypto_pro/backend/*.cpp
             ${_FwkRoot}/interface/pypto_pro/codegen/*.cpp
+            ${_FwkRoot}/interface/pypto_pro/sanitizer/*.cpp
     )
     # framework/src/passes lives in its own directory but injects itself into tile_fwk_interface
     # (passes/CMakeLists.txt: target_sources(tile_fwk_interface ...)), so it is part of the interface library
@@ -159,6 +160,7 @@ if (ENABLE_TILE_FWK_BUNDLE_STANDALONE)
             ${_SA_Utils_Srcs} ${_SA_Platform_Srcs} ${_SA_Adapter_Srcs} ${_SA_CannHostRt_Srcs}
             ${_SA_Runtime_Srcs} ${_SA_Device_Srcs} ${_SA_Simulation_Srcs} ${_SA_DevUtils_Srcs}
     )
+    PTO_Fwk_AddSanitizerChecks(tile_fwk_bundle_standalone)
     set_target_properties(tile_fwk_bundle_standalone PROPERTIES OUTPUT_NAME tile_fwk_bundle_standalone)
 
     # Include dirs / definitions restated from the upstream targets (see note above the globs).

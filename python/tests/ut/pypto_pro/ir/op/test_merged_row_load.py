@@ -61,6 +61,52 @@ def test_load_records_order_orientation_in_ir(axes, transposed):
         assert "nd_inner" not in call.kwargs
 
 
+@pytest.mark.parametrize("inner", [None, 3, 2**31])
+@pytest.mark.parametrize("transposed", [False, True])
+def test_sanitizer_logs_one_gm_record_per_transfer(inner, transposed):
+    from pypto_pro import ir
+    from pypto_pro.ir.op.memory_ops import _ir_load, _ir_store
+    from pypto_pro.ir.op.tile_ops import make_mutex_tile_expr
+
+    span = ir.Span("access.py", 19, 1)
+    shape, layout = ([D, M], pl.ZN) if transposed else ([M, D], pl.NZ)
+    definition = make_mutex_tile_expr(shape, pl.DT_FP16, pl.MemorySpace.Mat, addr=0, layout=layout)
+    tile = ir.Var("tile", definition.type, span)
+    tensor = ir.Var("x", ir.TensorType([B, S, N, inner or G, D], pl.DT_FP16), span)
+    axes = [1, 4] if inner is None else [1, 3, 4]
+    load = _ir_load(tile, tensor, [0] * 5, span=span, order=axes[::-1] if transposed else axes)
+    vec = make_mutex_tile_expr([M, D], pl.DT_FP16, pl.MemorySpace.Vec, addr=0, span=span)
+    store = _ir_store(tensor, vec, [0] * 5, span=span, order=[1, 4])
+    body = ir.SeqStmts([ir.AssignStmt([], op, span) for op in (load, store)], span)
+    program = ir.Program([ir.Function("kernel", [], [], body, span)], "test", span)
+    instrumented = ir.Pass.sanitizer()(program)
+    calls = [stmt.value for stmt in instrumented.get_function("kernel").body.stmts if not stmt.targets]
+    assert [call.name for call in calls] == [
+        "block.sanitizer_log", "block.load", "block.sanitizer_log", "block.store",
+    ]
+    assert calls[2].args[0].value & 0xFFFF == 1
+    log = calls[0]
+    record_id = log.args[0].value & 0xFFFF
+    assert record_id == (1 if inner is None else 10)
+    names = [name for name, _ in ir.sanitizer_record_layouts()[record_id][1]]
+    assert len(log.args) == len(names) + 3
+    assert log.args[-1].value == 19
+    fields = dict(zip(names[:-1], log.args[1:-3]))
+    assert fields["ndim"].value == 5
+    assert [fields[f"off{i}"].value for i in range(5)] == [0] * 5
+    assert [fields[f"dim{i}"].value for i in range(5)] == [B, S, N, inner or G, D]
+    axes = (4, 1) if inner is None and transposed else (1, 4)
+    assert (fields["win_ax0"].value, fields["win_ax1"].value) == axes
+    row = int(transposed and inner is not None)
+    for field, axis in (("acc_row", row), ("acc_col", 1 - row)):
+        assert fields[field].name == "block.tile_valid_shape"
+        assert fields[field].kwargs["axis"] == axis
+    if inner is not None:
+        extent = fields["nd_inner"]
+        assert isinstance(extent, ir.Min)
+        assert (extent.left.value, extent.right.value) == (inner, 0xFFFF)
+
+
 def test_merged_load_lowers_to_multi_matrix_tload():
     """The descriptor separates matrix and row strides and directly calls TLOAD."""
 

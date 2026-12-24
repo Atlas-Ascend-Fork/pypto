@@ -291,6 +291,7 @@ if (ENABLE_FEATURE_PYTHON_FRONT_END)
                     framework/include/tilefwk/lazy.h
                     framework/include/tilefwk/element.h
                     framework/include/tilefwk/distribute_context.h
+                    framework/include/tilefwk/sanitizer_constants.h
                 DESTINATION ${PyPTO_WhlName}/lib/framework/include/tilefwk
                 COMPONENT pypto
         )
