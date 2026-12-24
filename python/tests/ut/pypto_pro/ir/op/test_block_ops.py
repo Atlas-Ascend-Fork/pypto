@@ -4886,7 +4886,8 @@ def test_l5101_window_start_outside_tile(monkeypatch, operation, offset, axis, l
 ])
 def test_l5101_transfer_window_bounds(monkeypatch, operation, offset, valid, overflow_axis):
     """Starting coordinates are static. Replay uses the effective extent at the transfer."""
-    from pypto_pro.runtime.sanitizer_replay import ReplayContext, TileAccessRecord, check_tile_bounds
+    from pypto_pro.runtime.sanitizer_replay import TileAccessRecord
+    from sanitizer_test_utils import replay_records
 
     monkeypatch.setenv("PYPTOPRO_JIT_ARCH", "5101")
     program = _l5101_window_program(operation, offset)
@@ -4908,13 +4909,14 @@ def test_l5101_transfer_window_bounds(monkeypatch, operation, offset, valid, ove
             assert getter.name == "block.tile_valid_shape" and getter.kwargs["axis"] == axis
             assert ir.structural_equal(getter.args[0], window)
         dims = [fields[k].value for k in ("dim_row", "dim_col", "off_row", "off_col")]
-        records.append(TileAccessRecord(*dims, *valid))
+        records.append(TileAccessRecord(dim_row=dims[0], dim_col=dims[1], off_row=dims[2], off_col=dims[3],
+                                        acc_row=valid[0], acc_col=valid[1]))
 
     big = (32, 64, *offset)
     small = (16, 16, 0, 0)
     expected = [big, small] if operation == "move" else [small, big]
     assert [(r.dim_row, r.dim_col, r.off_row, r.off_col) for r in records] == expected
-    findings = check_tile_bounds(records, ReplayContext("window.py"))
+    findings = replay_records(records, "window.py")
     if overflow_axis is None:
         assert findings == []
     else:
