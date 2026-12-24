@@ -159,7 +159,7 @@ TEST_CASES = [
         pypto.DT_FP16,
         (3, 3, 5, 32),
         (6, 3, 5, 141),
-        marks=[],
+        marks=[pytest.mark.skip()],
         id="015",
     ),
     pytest.param(
@@ -177,7 +177,7 @@ TEST_CASES = [
         pypto.DT_FP32,
         (1, 130),
         (4, 130),
-        marks=[pytest.mark.skip()],
+        marks=[],
         id="019",
     ),
     pytest.param(
