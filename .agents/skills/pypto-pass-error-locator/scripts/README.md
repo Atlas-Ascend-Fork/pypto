@@ -138,24 +138,32 @@ python3 .agents/skills/pypto-pass-error-locator/scripts/get_op_info.py \
 | 属性缺失 | Pass 删除了属性 | 检查 Pass 的属性处理逻辑 |
 | 内存类型错误 | Pass 错误分配了内存类型` | 检查 Pass 的内存分配逻辑 |
 
-## 测试
+## 手工验证
 
-运行测试用例：
+该目录不包含独立的测试套件。可以使用 Pass 生成的 `.tifwkgr` 文件验证脚本：
 
 ```bash
-cd pypto/.agents/skills/pypto-pass-error-locator
-python3 tests/test_get_op_info.py
+IR_FILE=output/output_latest/Pass_XX_Name/After_XX_PassName_funcname.tifwkgr
+SCRIPT=.agents/skills/pypto-pass-error-locator/scripts/get_op_info.py
+
+# 列出所有 OP
+python3 "$SCRIPT" --ir-file "$IR_FILE" --list-ops
+
+# 查询指定 OP，输出文本
+python3 "$SCRIPT" --ir-file "$IR_FILE" --op-magic 10003
+
+# 查询指定 OP，输出 JSON
+python3 "$SCRIPT" \
+    --ir-file "$IR_FILE" \
+    --op-magic 10003 \
+    --format json
 ```
 
-测试覆盖以下场景：
+验证不存在的 OP 时，应输出错误信息并以非零状态退出：
 
-1. 查询存在的 OP
-2. 查询不存在的 OP
-3. 列出所有 OP
-4. 文本格式输出
-5. JSON 格式输出
-6. 处理重复 OP ID 的文件
-7. 处理 shape 不匹配的文件
+```bash
+python3 "$SCRIPT" --ir-file "$IR_FILE" --op-magic 999999
+```
 
 ## IR 文件格式参考
 

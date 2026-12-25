@@ -610,12 +610,22 @@ Status L1CopyInReuseRunner::L1MergeProcess(OperationsViewer& opOriList, std::vec
 }
 
 void L1CopyInReuseRunner::GetL1ReuseOpOrder(std::vector<std::pair<int, int>>& opOrder, std::map<uint64_t, int>& mgRem,
-                                            std::vector<int>& numLRList, std::vector<uint64_t>& hashColor, int color)
+                                            std::vector<int>& numLRList, std::vector<uint64_t>& hashColor, int color,
+                                            std::vector<uint64_t>& subgraphGroup)
 {
     std::map<uint64_t, int> mp;
     for (int i = 0; i < color; i++) {
-        opOrder[i] = std::make_pair(hashOrder_[hashColor[i]], i);
-        mp[hashOrder_[hashColor[i]]]++;
+        // Snapshot the group (hash order) of every subgraph before merging: L1MergeProcess rewrites hashColor of
+        // merged subgraphs, so hashColor can no longer be used to look up the group afterwards.
+        // A subgraph without any reusable copy-in is no hash group member (see GetColorHash). It is ordered after
+        // all groups and must not be counted into a group's size, otherwise the remainder of group 0 is inflated
+        // (earlier lookups already inserted a default order 0 for it) and the group is merged too far.
+        bool inGroup = mulaccGraph_.count(i) != 0;
+        subgraphGroup[i] = inGroup ? hashOrder_[hashColor[i]] : static_cast<uint64_t>(color);
+        opOrder[i] = std::make_pair(subgraphGroup[i], i);
+        if (inGroup) {
+            mp[subgraphGroup[i]]++;
+        }
     }
     // 按照子图hashOrder进行排序
     std::sort(opOrder.begin(), opOrder.end());
@@ -628,7 +638,10 @@ void L1CopyInReuseRunner::GetL1ReuseOpOrder(std::vector<std::pair<int, int>>& op
     std::map<uint64_t, int> autoCalcCache;
     std::map<uint64_t, int> autoRemCache;
     for (int i = 0; i < color; i++) {
-        uint64_t ho = hashOrder_[hashColor[i]];
+        if (subgraphGroup[i] == static_cast<uint64_t>(color)) {
+            continue;
+        }
+        uint64_t ho = subgraphGroup[i];
         if (numLRList[i] == -1) {
             if (autoCalcCache.find(ho) == autoCalcCache.end()) {
                 autoCalcCache[ho] = mp[ho] / (coreNum * NUM2);
@@ -645,14 +658,19 @@ void L1CopyInReuseRunner::GetL1ReuseOpOrder(std::vector<std::pair<int, int>>& op
 bool L1CopyInReuseRunner::GetMergedL1(int maxInColor, std::vector<int>& mergedNum, int maxMergeNum, int& tmpColor,
                                       int i, std::map<std::vector<uint64_t>, int>& l1InputList,
                                       std::vector<uint64_t>& vec, std::vector<int>& colorCopyIn,
-                                      std::map<uint64_t, int>& mgRem, uint64_t idx)
+                                      std::map<uint64_t, int>& mgRem, uint64_t groupIdx)
 {
     auto copyId = l1InputList.find(vec);
+    // Look up without inserting: an unknown group simply has no remainder quota.
+    auto remIt = mgRem.find(groupIdx);
+    int remain = remIt == mgRem.end() ? 0 : remIt->second;
     if (copyId != l1InputList.end() && copyId->second >= maxInColor &&
         colorCopyIn[copyId->second] + colorCopyIn[i] <= mgCopyInUpperBound_ && mergedNum[copyId->second] > 0 &&
-        (mergedNum[copyId->second] < maxMergeNum || (mergedNum[copyId->second] == maxMergeNum && mgRem[idx] > 0))) {
+        (mergedNum[copyId->second] < maxMergeNum || (mergedNum[copyId->second] == maxMergeNum && remain > 0))) {
         tmpColor = copyId->second;
-        mgRem[idx] -= (mergedNum[copyId->second] == maxMergeNum ? 1 : 0);
+        if (mergedNum[copyId->second] == maxMergeNum) {
+            remIt->second -= 1;
+        }
         return true;
     }
     return false;
@@ -663,7 +681,7 @@ Status L1CopyInReuseRunner::FindMergeCandidate(const OperationsViewer& opOriList
                                                std::vector<std::vector<int>>& colorNode,
                                                std::map<std::vector<uint64_t>, int>& l1InputList,
                                                std::vector<int>& colorCopyIn, std::map<uint64_t, int>& mgRem,
-                                               std::vector<uint64_t>& hashColor,
+                                               const std::vector<uint64_t>& subgraphGroup,
                                                const std::function<bool(const Operation&)>& filter)
 {
     size_t j = 0;
@@ -681,7 +699,7 @@ Status L1CopyInReuseRunner::FindMergeCandidate(const OperationsViewer& opOriList
             return FAILED;
         }
         if (GetMergedL1(maxInColor, mergedNum, numLRList[subgraphIdx], tmpColor, subgraphIdx, l1InputList, vec,
-                        colorCopyIn, mgRem, hashColor[subgraphIdx])) {
+                        colorCopyIn, mgRem, subgraphGroup[subgraphIdx])) {
             break;
         }
         j++;
@@ -822,7 +840,8 @@ Status L1CopyInReuseRunner::ProcessL1ReuseCandidates(OperationsViewer& opOriList
     std::vector<int> mergedNum(color, 1);
     std::vector<std::pair<int, int>> opOrder(color);
     std::map<uint64_t, int> mgRem;
-    GetL1ReuseOpOrder(opOrder, mgRem, numLRList, hashColor, color);
+    std::vector<uint64_t> subgraphGroup(color, 0);
+    GetL1ReuseOpOrder(opOrder, mgRem, numLRList, hashColor, color, subgraphGroup);
     for (int ii = 0; ii < color; ii++) {
         int i = opOrder[ii].second;
         int tmpColor = -1;
@@ -836,11 +855,11 @@ Status L1CopyInReuseRunner::ProcessL1ReuseCandidates(OperationsViewer& opOriList
                 return side == kL1ReuseSideLeft ? IsLeftMatrixCopy(op) : IsRightMatrixCopy(op);
             };
             if (FindMergeCandidate(opOriList, i, maxInColor, mergedNum, numLRList, tmpColor, colorNode, l1InputList,
-                                   colorCopyIn, mgRem, hashColor, sideFilter) == FAILED) {
+                                   colorCopyIn, mgRem, subgraphGroup, sideFilter) == FAILED) {
                 return FAILED;
             }
         } else if (FindMergeCandidate(opOriList, i, maxInColor, mergedNum, numLRList, tmpColor, colorNode, l1InputList,
-                                      colorCopyIn, mgRem, hashColor, nullptr) == FAILED) {
+                                      colorCopyIn, mgRem, subgraphGroup, nullptr) == FAILED) {
             return FAILED;
         }
         if (tmpColor == -1) {

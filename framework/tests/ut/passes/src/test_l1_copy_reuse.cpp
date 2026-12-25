@@ -310,6 +310,30 @@ TEST_F(L1CopyInReuseTest, TestNormal)
     EXPECT_EQ(function->GetTotalSubGraphCount(), result);
 }
 
+// The merge count of hash order 0 is left to auto calculation (only hash order 1 is configured, and it does not
+// exist). When the group size is not a multiple of 2 * coreNum, the remainder must allow extra merges so that the
+// group ends up with exactly 2 * coreNum subgraphs.
+TEST_F(L1CopyInReuseTest, AutoMergeCountUsesRemainder)
+{
+    auto& soc = Platform::Instance().GetSoc();
+    const size_t originCoreNum = soc.GetAICCoreNum();
+    soc.SetAICCoreNum(4);
+    ComputationalGraphBuilder G;
+    std::vector<int64_t> tileShape{16, 16};
+    // Subgraph 0 has no copy-in; the other 2 * 4 + 2 subgraphs form one hash group with remainder 2.
+    const int subGraphNum = 11;
+    InitGraphBuilder(G, tileShape, subGraphNum);
+    Function* function = G.GetFunction();
+    function->paramConfigs_.cubeL1ReuseSetting = {{1, 2}};
+    // Keep the cube nbuffer phase from merging subgraphs so that only the L1 reuse phase is checked.
+    function->paramConfigs_.cubeNBufferSetting = {{-1, 1}};
+    function->SetTotalSubGraphCount(subGraphNum);
+    L1CopyInReuseMerge LCRM;
+    EXPECT_EQ(LCRM.RunOnFunction(*function), SUCCESS);
+    soc.SetAICCoreNum(originCoreNum);
+    EXPECT_EQ(function->GetTotalSubGraphCount(), 2 * 4 + 1);
+}
+
 TEST_F(L1CopyInReuseTest, DeletedDuplicateCopyInMigratesTokenDependencies)
 {
     ComputationalGraphBuilder G;

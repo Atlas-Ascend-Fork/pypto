@@ -81,10 +81,11 @@ private:
                                     std::vector<int>& numLRList, std::vector<int>& numLRSideList);
     void LogSideMergeSummary(const std::vector<int>& mergedNum, const std::vector<int>& numLRSideList, int color) const;
     void GetL1ReuseOpOrder(std::vector<std::pair<int, int>>& opOrder, std::map<uint64_t, int>& mgRem,
-                           std::vector<int>& numLRList, std::vector<uint64_t>& hashColor, int color);
+                           std::vector<int>& numLRList, std::vector<uint64_t>& hashColor, int color,
+                           std::vector<uint64_t>& subgraphGroup);
     bool GetMergedL1(int maxInColor, std::vector<int>& mergedNum, int maxMergeNum, int& tmpColor, int i,
                      std::map<std::vector<uint64_t>, int>& l1InputList, std::vector<uint64_t>& vec,
-                     std::vector<int>& colorCopyIn, std::map<uint64_t, int>& mgRem, uint64_t idx);
+                     std::vector<int>& colorCopyIn, std::map<uint64_t, int>& mgRem, uint64_t groupIdx);
     // Build the per-subgraph matrix-side list (0=auto, 1=left, 2=right) from the
     // global / by-func / by-label side settings, mirroring numLRList expansion.
     Status BuildMatrixSideList(const Function& func, const OperationsViewer& opOriList, std::vector<int>& numLRSideList,
@@ -101,7 +102,7 @@ private:
                               std::vector<int>& mergedNum, std::vector<int>& numLRList, int& tmpColor,
                               std::vector<std::vector<int>>& colorNode,
                               std::map<std::vector<uint64_t>, int>& l1InputList, std::vector<int>& colorCopyIn,
-                              std::map<uint64_t, int>& mgRem, std::vector<uint64_t>& hashColor,
+                              std::map<uint64_t, int>& mgRem, const std::vector<uint64_t>& subgraphGroup,
                               const std::function<bool(const Operation&)>& filter);
     Status L1MergeProcess(OperationsViewer& opOriList, std::vector<std::vector<int>>& colorNode,
                           std::vector<uint64_t>& hashColor, std::vector<int>& colorCopyIn,
