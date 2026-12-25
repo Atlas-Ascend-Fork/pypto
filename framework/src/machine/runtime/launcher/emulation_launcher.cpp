@@ -345,7 +345,8 @@ int EmulationLauncher::BuildControlFlowCache(Function* function, DevControlFlowC
 int EmulationLauncher::BuildControlFlowCache(Function* function, EmulationMemoryUtils& memUtils,
                                              const std::vector<DeviceTensorData>& inputList,
                                              const std::vector<DeviceTensorData>& outputList,
-                                             DevControlFlowCache** outCtrlFlowCache, const DeviceLauncherConfig& config)
+                                             DevControlFlowCache** outCtrlFlowCache, const DeviceLauncherConfig& config,
+                                             const std::map<size_t, uintptr_t>* extraDevIdxToHostAddr)
 {
     auto getShapeString = [&](const std::vector<DeviceTensorData>& inputTensor) {
         std::stringstream ss;
@@ -377,6 +378,11 @@ int EmulationLauncher::BuildControlFlowCache(Function* function, EmulationMemory
         std::vector<DeviceTensorData> outputDeviceDataList;
 
         auto devIdxToCpuAddr = BuildDevIdxToCpuAddrMap(function->GetDyndevAttribute(), inputList);
+        if (extraDevIdxToHostAddr != nullptr) {
+            for (const auto& [idx, addr] : *extraDevIdxToHostAddr) {
+                devIdxToCpuAddr[idx] = addr;
+            }
+        }
 
         uintptr_t index = 0;
         for (size_t i = 0; i < inputList.size(); i++) {

@@ -13,7 +13,9 @@
  * \brief
  */
 
+#include <cstddef>
 #include "machine/runtime/launcher/device_launcher.h"
+#include "machine/runtime/launcher/launcher_router.h"
 
 #include "tilefwk/aicore_print_base.h"
 #include "tilefwk/pypto_fwk_log.h"
@@ -38,6 +40,7 @@
 #include "machine/runtime/launcher/ctrl_flow_cache_manager.h"
 #include "machine/runtime/bundle/pack/kernel_bundle_pack.h"
 #include "machine/host/perf_analysis.h"
+#include "machine/runtime/memory_utils/memory_pool.h"
 #include "interface/program/tilefwk_program.h"
 
 namespace npu::tile_fwk::dynamic {
@@ -126,7 +129,6 @@ int RunRingEventRecordAfterAicore(int64_t sequence, AclRtStream aicoreStream, Ke
     }
     return 0;
 }
-
 } // namespace
 
 void DeviceLauncher::InitDevArgs(DeviceArgs& devArgs) { KernelBinary::InitMetaData(devArgs); }
@@ -467,7 +469,8 @@ int DeviceLauncher::SetDevPerfAddr(const bool debugEnable, const bool isCaptureM
     // PGO 选项是算子作用域化的（generic.experimental_pgo_path / generic.experimental_pgo_update），必须在算子作用域
     // 生效期间（每次 launch）重新登记，不能只在进程初始化时读一次，否则多算子会互相覆盖。
     FedProfManager::GetInstance().PgoUpdatePath();
-    if (debugEnable || KernelBinary::GetEnableDumpDevPref() || HostProf::GetInstance().GetHostProfType() == 1) {
+    if (debugEnable || KernelBinary::GetEnableDumpDevPref() || HostProf::GetInstance().GetHostProfType() == 1 ||
+        config::GetRuntimeOption<bool>(CALENDAR_DUMP) || dynamic::LauncherRouter::IsCalendarDeviceExecution()) {
         if (isCaptureMode) {
             ExchangeCaptureModeRelax();
         }
@@ -587,24 +590,37 @@ int DeviceLauncher::LaunchAicpuKernel(AicpuLaunchDesc& launchDesc, [[maybe_unuse
 }
 
 int DeviceLauncher::LaunchAicoreKernel(AclRtStream aicoreStream, void* kernel, RtArgsEx& rtArgs,
-                                       RtTaskCfgInfo& rtTaskCfg, bool debugEnable, [[maybe_unused]] Function* function)
+                                       RtTaskCfgInfo& rtTaskCfg, bool debugEnable, Function* function)
 {
     auto tilingKey = OpInfoManager::GetInstance().GetOpTilingKey();
-    int blockDim = static_cast<int>(DeviceLauncher::GetDevProg(function)->ctrlBlockDim);
+    auto* devProg = DeviceLauncher::GetDevProg(function);
+    int blockDim = static_cast<int>(devProg->ctrlBlockDim);
     if (blockDim == 0) {
-        blockDim = static_cast<int>(DeviceLauncher::GetDevProg(function)->devArgs.nrValidAic);
+        blockDim = static_cast<int>(devProg->devArgs.nrValidAic);
     }
     auto startTime = MspfSysCycleTime();
     auto ret = RuntimeKernelLaunchWithHandleV2(kernel, tilingKey, blockDim, &rtArgs, nullptr, aicoreStream, &rtTaskCfg);
     HostProf::GetInstance().ReportHostProfInfo(aicoreStream, startTime, blockDim, MSPF_GE_TASK_TYPE_MIX_AIC, true);
+    // One stream sync covers every epilogue consumer below; a repeat sync would be a no-op.
     constexpr bool isOpenAicorePrint = static_cast<bool>(ENABLE_AICORE_PRINT);
-    if (debugEnable || (!IsCaptureMode() && isOpenAicorePrint) || IsPtoDataDumpEnabled()) {
-        int rc = 0;
+    const bool dumpCalendar = config::GetRuntimeOption<bool>(CALENDAR_DUMP);
+    if (dumpCalendar || debugEnable || (!IsCaptureMode() && isOpenAicorePrint) || IsPtoDataDumpEnabled() ||
+        dynamic::LauncherRouter::IsCalendarDeviceExecution()) {
         auto scheStream = GetStreamContext().GetScheStream();
-        rc = DeviceSynchronize(scheStream, aicoreStream);
+        int rc = DeviceSynchronize(scheStream, aicoreStream);
         if (rc != 0) {
-            MACHINE_LOGE(HostLauncherErr::SYNC_FAILED, "stream sync failed");
+            MACHINE_LOGE(HostLauncherErr::SYNC_FAILED, "sync failed");
             return rc;
+        }
+        if (dumpCalendar) {
+            FedProfManager::GetInstance().DumpCalendar(blockDim);
+        }
+        // Calendar timing only: with just aicore print / data dump enabled this branch historically
+        // synced streams without touching per-core counters. The E2E dump also re-zeroes the stats
+        // header — with the prof buffer unallocated it would read from a null base, with another
+        // collector's buffer allocated it would clobber that data.
+        if (!debugEnable && (dumpCalendar || dynamic::LauncherRouter::IsCalendarDeviceExecution())) {
+            FedProfManager::GetInstance().PerCoreProfDumpE2EOnly();
         }
     }
     if (debugEnable) {
@@ -618,6 +634,12 @@ int DeviceLauncher::LaunchAicoreKernel(AclRtStream aicoreStream, void* kernel, R
         if (IsPathExist(sourceDir)) {
             std::rename(sourceDir.c_str(), targetDir.c_str());
         }
+    }
+    // Zero the per-core prof slots after every consumer so the next launch records fresh data, and
+    // advance the per-launch dump folder (run_NN) so the next launch's dyn_topo/dumps stay isolated.
+    if (dumpCalendar) {
+        FedProfManager::GetInstance().PerCoreProfResetData();
+        config::RotateRunLogFolder();
     }
     return ret;
 }
@@ -707,7 +729,23 @@ int DeviceLauncher::LaunchKernel(AclRtStream aicoreStream, uint8_t* ctrlFlowCach
     ret = LaunchAicpuKernel(aicpuLaunchDesc, debugEnable, kernel->GetFunction(), tensors);
     MACHINE_ASSERT(ret == RT_SUCCESS) << "launch aicpu failed: " << ret;
 
-    // Materialize IO arena into AICore launch host-args (lifetime matches AICore, not ctrl AICPU).
+    if (IsAicoreResolveEnabled() && dynamic::LauncherRouter::IsCalendarDeviceExecution()) {
+        // Calendar DRCO: aicore waits for the whole ctrl task (queue reset + end sentinel) so the fetch is
+        // leader-less/wait-free.
+        AclRtEvent ctrlDone;
+        if (AclRtCreateEventExWithFlag(&ctrlDone, ACL_EVENT_SYNC) == 0) {
+            MACHINE_ASSERT(AclRtRecordEvent(ctrlDone, GetStreamContext().GetCtrlStream()) == RT_SUCCESS)
+                << "record ctrl event failed";
+            MACHINE_ASSERT(AclRtStreamWaitEvent(aicoreStream, ctrlDone) == RT_SUCCESS)
+                << "aicore wait ctrl event failed";
+        } else {
+            MACHINE_LOGE(RtErr::RT_EVENT_FAILED, "AclRtCreateEvent failed for Calendar DRCO ordering.");
+            return static_cast<int32_t>(RtErr::RT_EVENT_FAILED);
+        }
+    }
+
+    // Master's launch-args mechanism: the kernelname/cfgdata/IO-arena host-args are prepared
+    // inside KernelBinary (aicpuArgBuf_ + rtAicoreArgs_), replacing the manual kernelArgs writes.
     kernel->MaterializeIoAddressArenaForAicore(args);
     ret = LaunchAicoreKernel(aicoreStream, kernel->GetKernelBin(), rtAicoreArgs, rtTaskCfg, debugEnable,
                              kernel->GetFunction());
@@ -756,7 +794,20 @@ uint8_t* DeviceLauncher::PrepareLaunch(KernelBinary* kernel, std::vector<DeviceT
     // makes their bundle cacheless). No-op unless PYPTO_ENABLE_KERNEL_BUNDLE=1; packs once per op.
     bundle::KernelBundlePackHook::Instance().MaybePack(kernel->GetFunction()->GetDyndevAttribute().get());
     // emulation launch
-    if (launchMode == LaunchMode::DEVICE_RT) {
+    // Calendar replay executes on device (PyptoRun aicpu + aicore in LaunchKernel); the host-server
+    // emulation re-drives the same cached devtask at ~200ms per launch.
+    // Recording stopped (cache arena exhausted at encode time): the partial cache must not be
+    // replayed, but the launch must go on — cancel the replay and clean its state, then fall
+    // through so the model still executes via EmulationLaunch instead of ending the launch early.
+    // The stopped flag is baked into the cache by the host encoder, so the host mirror bound by
+    // FindOrBuildDevCache carries the same value as the device copy: no per-launch D2H readback.
+    if (const DevControlFlowCache* activeHostCache = kernel->GetActiveHostCtrlFlowCache();
+        ctrlFlowCache != nullptr && activeHostCache != nullptr && activeHostCache->IsRecordingStopped()) {
+        kernel->SetCtrlFlowCacheReplay(false);
+        ctrlFlowCache = nullptr;
+    }
+    if (launchMode == LaunchMode::DEVICE_RT ||
+        (!IsCaptureMode() && LauncherRouter::IsCalendarDeviceExecution() && ctrlFlowCache != nullptr)) {
         return ctrlFlowCache;
     }
     CtrlFlowCacheBlob hostCache;

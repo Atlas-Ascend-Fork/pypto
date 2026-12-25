@@ -16,6 +16,7 @@
 #include "machine/runtime/launcher/ctrl_flow_cache_manager.h"
 
 #include <sstream>
+#include <vector>
 
 #include "tilefwk/pypto_fwk_log.h"
 #include "tilefwk/error_code.h"
@@ -28,18 +29,21 @@
 
 namespace {
 
+// Cache key: shapes of ALL tensors (control flow may depend on any shape, e.g. loop count =
+// A.shape[0] + B[0]) plus the data of the value-depend tensors.
 uint64_t ComputeValueDependHash(const std::vector<npu::tile_fwk::dynamic::DeviceTensorData>& tensors,
                                 const std::vector<size_t>& indices)
 {
     uint64_t h = 14695981039346656037ull;
+    for (const auto& tensor : tensors) {
+        for (auto dim : tensor.GetShape()) {
+            h ^= static_cast<uint64_t>(dim);
+            h *= 1099511628211ull;
+        }
+    }
     for (size_t idx : indices) {
         if (idx >= tensors.size()) {
             continue;
-        }
-        const auto& shape = tensors[idx].GetShape();
-        for (auto dim : shape) {
-            h ^= static_cast<uint64_t>(dim);
-            h *= 1099511628211ull;
         }
         auto addr = reinterpret_cast<const uint8_t*>(tensors[idx].GetAddr());
         int64_t dataSize = tensors[idx].GetDataSize();
@@ -69,6 +73,44 @@ bool IsCtrlFlowCacheOverBudget(uint64_t cacheBytes)
 
 namespace npu::tile_fwk::dynamic {
 
+// D2H copies of value-depend tensors; must outlive the emulation build.
+struct ValueDependHostStaging {
+    std::vector<std::vector<uint8_t>> dataBuffers;
+    std::map<size_t, uintptr_t> devIdxToHostAddr;
+};
+
+static ValueDependHostStaging StageValueDependTensorsOnHost(const std::vector<DeviceTensorData>& tensors,
+                                                            const std::vector<size_t>& valueDependIndices,
+                                                            std::vector<DeviceTensorData>& stagedTensors)
+{
+    ValueDependHostStaging staging;
+    AclModeGuard guard(AclMdlRICaptureMode::RELAXED);
+    // Stream-ordered D2H: async copies enqueued on the launch (current) stream wait for the tensor
+    // producers; a plain synchronous copy could read half-written data.
+    RtStream stream = GetStreamContext().GetCurrentStream();
+    if (stream == nullptr) {
+        stream = GetContextAiCoreStream();
+    }
+    for (size_t tensorIdx : valueDependIndices) {
+        if (tensorIdx >= tensors.size()) {
+            continue;
+        }
+        const auto& tensor = tensors[tensorIdx];
+        auto dataSize = static_cast<uint64_t>(tensor.GetDataSize());
+        if (tensor.GetAddr() == nullptr || dataSize == 0) {
+            continue;
+        }
+        staging.dataBuffers.emplace_back(static_cast<size_t>(dataSize));
+        RuntimeMemcpyAsync(staging.dataBuffers.back().data(), dataSize, tensor.GetAddr(), dataSize,
+                           RtMemcpyKind::DEVICE_TO_HOST, stream);
+        staging.devIdxToHostAddr[tensorIdx] = reinterpret_cast<uintptr_t>(staging.dataBuffers.back().data());
+        stagedTensors[tensorIdx] = DeviceTensorData(tensor.GetDataType(), staging.devIdxToHostAddr[tensorIdx],
+                                                    tensor.GetShape());
+    }
+    RuntimeStreamSynchronize(stream);
+    return staging;
+}
+
 CtrlFlowCacheManager& CtrlFlowCacheManager::Instance()
 {
     static CtrlFlowCacheManager instance;
@@ -85,7 +127,6 @@ uint8_t* CtrlFlowCacheManager::FindOrBuildDevCache(KernelBinary* kernel, std::ve
         kernel->SetCtrlFlowCacheReplay(false);
         return nullptr;
     }
-    const auto& valueDependIndices = kernel->GetValueDependInputIndices();
     if (!kernel->HasValueDepend()) {
         // No value-depend: original shape-based cache reuse logic (unchanged).
         auto devCache = kernel->FindCtrlFlowCache(tensors, true);
@@ -109,10 +150,38 @@ uint8_t* CtrlFlowCacheManager::FindOrBuildDevCache(KernelBinary* kernel, std::ve
     if (isCaptureMode) {
         return nullptr;
     }
-    // Value-depend with cpu tensors: single-slot cache keyed by data+shape hash.
-    uint64_t currentHash = ComputeValueDependHash(tensors, valueDependIndices);
-    uint64_t cachedHash = kernel->GetCachedCtrlFlowHash();
-    if (cachedHash == currentHash && kernel->GetValueDependDevCache() != nullptr) {
+    // Value-depend: single-slot cache keyed by the value-depend tensor data.
+    return FindOrBuildValueDependDevCache(kernel, tensors);
+}
+
+// Hash hit replays; mismatch/first build rebuilds. Runtime-check stages device tensors to host.
+uint8_t* CtrlFlowCacheManager::FindOrBuildValueDependDevCache(KernelBinary* kernel,
+                                                              std::vector<DeviceTensorData>& tensors)
+{
+    const auto& valueDependIndices = kernel->GetValueDependInputIndices();
+    ValueDependHostStaging staging;
+    const std::map<size_t, uintptr_t>* hostAddrMap = nullptr;
+    const std::vector<DeviceTensorData>* hashTensors = &tensors;
+    std::vector<DeviceTensorData> stagedTensors;
+    if (kernel->IsValueDependRuntimeCheck()) {
+        // Calendar fully off: keep the original flow (the device reads the value-dep inputs
+        // itself, no per-launch D2H copy). Dump and replay still stage and build the host
+        // cache: the build also emits dyn_topo.txt for the offline calendar bin builder.
+        if (!LauncherRouter::IsCalendarDeviceExecution() && !config::GetRuntimeOption<bool>(CALENDAR_DUMP)) {
+            kernel->FreeAndClearValueDependCache(); // drop any stale cache from a calendar-on launch
+            kernel->SetCtrlFlowCacheReplay(false);
+            return nullptr;
+        }
+        // Mixed inputs: the hash covers every value-depend tensor (cpu twins are read from
+        // host memory), but only the runtime-check subset without twins is D2H-copied.
+        const auto& stagingIndices = kernel->GetFunction()->GetDyndevAttribute()->valueDependRuntimeCheckIndices;
+        stagedTensors = tensors;
+        staging = StageValueDependTensorsOnHost(tensors, stagingIndices, stagedTensors);
+        hostAddrMap = &staging.devIdxToHostAddr;
+        hashTensors = &stagedTensors;
+    }
+    uint64_t dataHash = ComputeValueDependHash(*hashTensors, valueDependIndices);
+    if (kernel->GetCachedCtrlFlowHash() == dataHash && kernel->GetValueDependDevCache() != nullptr) {
         kernel->SetCtrlFlowCacheReplay(true);
         kernel->BindValueDependActiveHost();
         return kernel->GetValueDependDevCache();
@@ -120,8 +189,13 @@ uint8_t* CtrlFlowCacheManager::FindOrBuildDevCache(KernelBinary* kernel, std::ve
     // Hash mismatch or first build: free old, rebuild. Build commits hash, device ptr, and host mirror together.
     kernel->FreeAndClearValueDependCache();
     AclModeGuard guard(AclMdlRICaptureMode::RELAXED);
-    auto devCache = kernel->BuildControlFlowCache(tensors, true, false, currentHash);
+    uint8_t* devCache = kernel->BuildControlFlowCache(tensors, true, false, dataHash, hostAddrMap);
     kernel->SetCtrlFlowCacheReplay(devCache != nullptr);
+    if (devCache != nullptr &&
+        reinterpret_cast<DevAscendProgram*>(kernel->GetFunction()->GetDyndevAttribute()->devProgBinary.data())
+            ->controlFlowCache.isRecordingStopped) {
+        kernel->SetCtrlFlowCacheReplay(false);
+    }
     return devCache;
 }
 

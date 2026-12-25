@@ -99,7 +99,8 @@ public:
 #ifdef __DEVICE__
         std::string path = "./output/dyn_topo.txt";
 #else
-        std::string path = config::LogTopFolder() + "/dyn_topo.txt";
+        std::string path = config::RunLogFolder() + "/dyn_topo.txt";
+        config::SetLastTopoPath(path);
 #endif
         static std::string lastPath;
         static std::ofstream of;
@@ -271,6 +272,13 @@ static inline uint64_t FillDeviceRuntimeSize(uint64_t& offset, uint64_t size)
     return result;
 }
 
+// FillDeviceRuntimeSize with alignment: round the offset up before returning the slot start.
+static inline uint64_t FillDeviceRuntimeSizeAligned(uint64_t& offset, uint64_t size, uint64_t align)
+{
+    offset = (offset + align - 1) & ~(align - 1);
+    return FillDeviceRuntimeSize(offset, size);
+}
+
 static inline void FillDeviceRuntimeOffset(DevAscendProgram* devProg, uint64_t count)
 {
     DeviceRuntimeOffset& offset = devProg->deviceRuntimeOffset;
@@ -279,7 +287,9 @@ static inline void FillDeviceRuntimeOffset(DevAscendProgram* devProg, uint64_t c
     offset.startArgsOffset = FillDeviceRuntimeSize(off, DEV_ARGS_SIZE);
     offset.taskCtrlPoolOffset = FillDeviceRuntimeSize(off, DEVICE_TASK_CTRL_POOL_SIZE);
     offset.taskQueueOffset = FillDeviceRuntimeSize(off, DEVICE_TASK_QUEUE_SIZE * devProg->devArgs.scheCpuNum);
-    offset.deviceTaskReadyQueueOffset = FillDeviceRuntimeSize(off, sizeof(npu::tile_fwk::DrcoDeviceTaskReadyQueue));
+    // alignas(DRCO_CACHE_LINE_SIZE) members require a cacheline-aligned GM base
+    offset.deviceTaskReadyQueueOffset = FillDeviceRuntimeSizeAligned(
+        off, sizeof(npu::tile_fwk::DrcoDeviceTaskReadyQueue), npu::tile_fwk::DRCO_CACHE_LINE_SIZE);
     offset.generalOffset = FillDeviceRuntimeSize(off, devProg->memBudget.metadata.general);
     offset.stitchPoolOffset = FillDeviceRuntimeSize(off, devProg->memBudget.metadata.stitchPool);
     offset.duppedStitchPoolOffset = FillDeviceRuntimeSize(off, devProg->memBudget.metadata.duppedStitchPool);

@@ -24,6 +24,7 @@
 namespace npu::tile_fwk {
 
 struct DevStartArgsBase;
+struct CalendarData;
 
 constexpr uint64_t DRCO_ROOT_FUNC_MEMORY_REUSE_STITCHED_BIT = ((uint64_t)1) << (uint64_t)60;
 /* DynFuncData.ioAddressArenaOffset sentinel: not laid out into the per-launch arena
@@ -94,6 +95,7 @@ struct DynFuncBin {
 constexpr uint32_t MAX_AICORE_NUM_FOR_QUEUE = 140;
 constexpr uint32_t NUM_LOCAL_GROUPS = (MAX_AICORE_NUM_FOR_QUEUE + LOCAL_GROUP_SIZE - 1) / LOCAL_GROUP_SIZE;
 constexpr uint32_t NUM_CORE_TYPES = 2;
+constexpr uint32_t DRCO_CACHE_LINE_SIZE = 64;
 
 // 合并版 LocalMatrix：行 = 消费者（类型内本地编号，行数上限 MAX_AICORE_NUM_FOR_QUEUE，
 // 覆盖 AIV 的 2*nrValidAic），每行列数上限 DRCO_MATRIX_COL_MAX、实际 colNum 运行时自适应；
@@ -156,7 +158,7 @@ struct DrcoGlobalStitchNodeMatrix {
         COL_SIZE = 1,
     };
     // 每行独占一个 64B cache line：消除跨行 false sharing（push 写相邻行不再 invalidate
-    // 本行 probe）。代价：108 行 × 64B = 6.75 KB/矩阵（×3 ≈ 20 KB），可接受
+    // 本行 probe）。代价：140 行 × 64B = 8.75 KB/矩阵（×3 ≈ 26 KB），可接受
     struct alignas(64) Row {
         uint32_t slot[COL_SIZE];
         uint8_t pad[64 - sizeof(uint32_t) * COL_SIZE];
@@ -382,10 +384,12 @@ struct DrcoDeviceTask {
     // 并行窗口扩展：parallelInfo 为值语义（不入录制指针表，重放随 push 序列重写）；
     uint32_t forId{0}; // 并行域 forId（0 = 非并行任务，走窗口排空规则）
     uint32_t wsId{0};  // workspace 分区 id（同 lane 链内恒定：forId+iterId 唯一确定 wsId）
+    // Calendar schedule of this devtask (null for non-calendar devtasks); published by the
+    // host append path (DeviceCtrlMachine::PushTask) and read on aicore by the calendar replay.
+    CalendarData* calendar{nullptr};
 };
 
 // 并行窗口槽位数 DRCO_PARALLEL_WINDOW_SLOT_NUM 定义于 aikernel_drco_leaf_task_ready_queue.h（ssbuf 分区维度同源依赖。
-
 // 并行窗口槽内容：恰好 64B（cacheline 独占，单写者整线重写、读者整线读）。槽定位 = 环位置 %
 // SLOT_NUM（链生命周期内不变）；
 struct alignas(64) DrcoParallelDevTaskWindowSlot {
@@ -417,11 +421,23 @@ static_assert(sizeof(DrcoParallelWindow) == 64 * (1 + DRCO_PARALLEL_WINDOW_SLOT_
 INLINE uint64_t DrcoParallelWindowAlignedAddr(uint64_t storageAddr) { return (storageAddr + 63) & ~uint64_t(63); }
 
 struct DrcoDeviceTaskReadyQueue {
-    uint32_t head;
-    uint32_t tail;
+    // head/tail each own a cacheline (non-coherent writers must not share a line); in the
+    // leader-less calendar design the aicore never writes queue state at all
+    struct alignas(DRCO_CACHE_LINE_SIZE) {
+        uint32_t head; // host-only (append backpressure cursor)
+    };
+    struct alignas(DRCO_CACHE_LINE_SIZE) {
+        uint32_t tail; // AICPU-only writer (append cursor)
+    };
     DrcoDeviceTask dynFuncDataListList[DEVICE_TASK_QUEUE_SIZE];
-    // 并行窗口槽环存储（ v14 定案：base 区一次性分配——随本结构落在 runtime data 区，每个环 slot
-    // 一份，生命周期与队列一致；ctrl Reset 复位。
+    // Per-core devtask-boundary slots (one cacheline each, single writer per slot):
+    // leader-based wait at each devtask end (cross-devtask deps are implicit in the stream order)
+    // Calendar-only, always resident: DRCO_CACHE_LINE_SIZE * MAX_AICORE_NUM_FOR_QUEUE < 9 KB
+    // per-queue footprint is negligible
+    struct alignas(DRCO_CACHE_LINE_SIZE) {
+        uint32_t roundDone;
+    } coreRoundDone[MAX_AICORE_NUM_FOR_QUEUE];
+    // Host/device size must match (shared runtime data); the window is unused in calendar-replay mode.
     uint8_t parallelWindowStorage[sizeof(DrcoParallelWindow) + 64];
 #ifdef __TILE_FWK_HOST__
     DrcoParallelWindow* ParallelWindow()
@@ -429,12 +445,17 @@ struct DrcoDeviceTaskReadyQueue {
         return reinterpret_cast<DrcoParallelWindow*>(
             DrcoParallelWindowAlignedAddr(reinterpret_cast<uint64_t>(&parallelWindowStorage[0])));
     }
-    void Reset()
+    void Reset(bool calendarMode)
     {
         // 原子复位：设备端不再在 launch 末尾复位 head/tail，下一次 launch 的各核直接按
         // tail 判发布/停止，必须保证 host 的复位在 kernel 启动前已发布到 L2。
         __atomic_store_n(&head, uint32_t(0), __ATOMIC_RELEASE);
         __atomic_store_n(&tail, uint32_t(0), __ATOMIC_RELEASE);
+        if (calendarMode) {
+            for (uint32_t i = 0; i < MAX_AICORE_NUM_FOR_QUEUE; i++) {
+                coreRoundDone[i].roundDone = 0;
+            }
+        }
         DrcoParallelWindow* win = ParallelWindow();
         win->front = 0;
         win->rear = 0;
@@ -448,8 +469,10 @@ struct DrcoDeviceTaskReadyQueue {
             win->slot[i].wsId = 0;
         }
     }
+    // Unified append: calendar mode passes (0, 0, calendar), the parallel chain path
+    // passes (forId, wsId, nullptr) — mutually exclusive (parallelMode is forced off for calendar)
     bool TryAppend(DynFuncHeader* dynFuncDataList, DrcoRootFuncList* rootFuncList, uint32_t forId = 0,
-                   uint32_t wsId = 0)
+                   uint32_t wsId = 0, CalendarData* calendar = nullptr)
     {
         if (tail - __atomic_load_n(&head, __ATOMIC_ACQUIRE) == DEVICE_TASK_QUEUE_SIZE) {
             return false;
@@ -460,12 +483,16 @@ struct DrcoDeviceTaskReadyQueue {
         __atomic_store_n(&dynFuncDataListList[idx].drcoRootFuncList, rootFuncList, __ATOMIC_RELEASE);
         __atomic_store_n(&dynFuncDataListList[idx].forId, forId, __ATOMIC_RELEASE);
         __atomic_store_n(&dynFuncDataListList[idx].wsId, wsId, __ATOMIC_RELEASE);
+        dynFuncDataListList[idx].calendar = calendar;
         __sync_synchronize();
         __atomic_store_n(&tail, tail + 1, __ATOMIC_RELEASE);
         return true;
     }
 #endif
 };
+
+static_assert(alignof(DrcoDeviceTaskReadyQueue) == DRCO_CACHE_LINE_SIZE,
+              "host must place this at a cacheline-aligned offset");
 
 } // namespace npu::tile_fwk
 

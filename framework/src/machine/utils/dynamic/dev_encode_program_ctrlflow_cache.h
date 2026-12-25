@@ -132,7 +132,9 @@ struct ParallelInfo {
     uint32_t wsId{0}; // parallel dev task use different workspace
 };
 
+struct DevControlFlowCache;
 struct DynDeviceTaskBase {
+    friend struct DevControlFlowCache;
     DeviceTask devTask;
     DynFuncHeader* dynFuncDataList{nullptr};
     npu::tile_fwk::DrcoRootFuncList* drcoRootFuncList{nullptr};
@@ -147,10 +149,15 @@ struct DynDeviceTaskBase {
     const DevCceBinary* cceBinary;
     const DevAicpuLeafBinary* aicpuLeafBinary;
 
+private:
     ReadyQueueCache* readyQueueBackup;
     DieReadyQueueCache* dieReadyQueueBackup{nullptr};
     MixTaskDataCache* mixTaskDataBackup{nullptr};
+
+public:
     DynFuncDataBackup dynFuncDataBackupList[MAX_STITCH_FUNC_NUM];
+    uint32_t queueBackupReadyTaskNum() const { return readyQueueBackup->readyTaskNum; }
+
     void* shmemWaitUntilCacheBackup{nullptr};
     bool isLastTask{false};
     bool isParallelSameIterLastTask{false};
@@ -553,6 +560,7 @@ struct DevControlFlowCache {
                           DynFuncHeader* dynFuncDataList);
 
     void DieReadyQueueReloc(RelocRange& relocCtrlCache, DynDeviceTaskBase* dynTaskBase);
+    void CalendarStateDataReloc(RelocRange& relocCtrlCache, DynDeviceTaskBase* dynTaskBase);
     void RelocDrcoReadyQueueBackup(RelocRange& relocCtrlCache, ReadyQueueCache* readyQueueBackup);
     void RelocDrcoRootFuncList(RelocRange& relocCtrlCache, RelocRange& relocProgram, DynDeviceTaskBase* dynTaskBase);
     void RelocDuppedDataAndDynFuncData(RelocRange& relocProgram, RelocRange& relocCtrlCache,

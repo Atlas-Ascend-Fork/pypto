@@ -607,14 +607,26 @@ class JitCallableWrapper:
         self._ensure_debug_options()
         self._ensure_host_options()
         key = self._get_compilation_cache_key(non_tensor_values)
+        from pypto.config import get_current_scope
+        calendar = get_current_scope().get_options("runtime").get("calendar_schedule", "")
         cache_fields = "source/options/captured locals/non-tensor args"
-        if key is not None and key in JitCallableWrapper._kernel_module_cache:
+        if key is not None and key in JitCallableWrapper._kernel_module_cache and \
+                JitCallableWrapper._kernel_module_cache[key][1] == calendar:
             log_debug(
                 f"JIT cache hit for {self._original_func.__name__}: "
                 "recreate KernelModule=False, recompile=False, "
                 f"cache_fields={cache_fields}, tensor_attrs_checked_by=KernelModule"
             )
-            self.kmodule = JitCallableWrapper._kernel_module_cache[key]
+            self.kmodule = JitCallableWrapper._kernel_module_cache[key][0]
+        elif key in JitCallableWrapper._kernel_module_cache and calendar and \
+                JitCallableWrapper._kernel_module_cache[key][1]:
+            # ReEncode re-encodes from the config: apply the wrapper's options under jit_scope,
+            # same as the original compile, or the program diverges (calendar.mismatch).
+            with pypto.options("jit_scope"):
+                self._set_config_option()
+                JitCallableWrapper._kernel_module_cache[key][0].ReEncode()
+            self.kmodule = JitCallableWrapper._kernel_module_cache[key][0]
+            JitCallableWrapper._kernel_module_cache[key] = (self.kmodule, calendar)
         else:
             log_debug(
                 f"JIT cache miss for {self._original_func.__name__}: "
@@ -624,7 +636,7 @@ class JitCallableWrapper:
             )
             self.kmodule = pypto_impl.KernelModule(self)
             if key is not None:
-                JitCallableWrapper._kernel_module_cache[key] = self.kmodule
+                JitCallableWrapper._kernel_module_cache[key] = (self.kmodule, calendar)
 
     def _check_gathermask_view_constraint(
         self,

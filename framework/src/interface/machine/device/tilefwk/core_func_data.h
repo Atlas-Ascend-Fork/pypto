@@ -148,7 +148,11 @@ struct DeviceTask {
     uint64_t readyAivCoreFunctionQue;      // 指针指向ReadyCoreFunctionQueue 结构
     uint64_t readyAicpuFunctionQue;        // 指针指向ReadyCoreFunctionQueue 结构
     DieReadyQueueData dieReadyFunctionQue; // 跨die调度readyQueue
-    MixTaskData mixTaskData;               // mix调度相关信息
+    // Allocated only for calendar devtasks (FillCalendarSchedule); null for the rest, so
+    // NOCAL devtasks do not pay the ~sizeof(CalendarData) memory (88 MB at 16384).
+    CalendarData* calendar{nullptr};
+    bool IsCalendarSchedule() const { return calendar; }
+    MixTaskData mixTaskData; // mix调度相关信息
     CoreFunctionData coreFuncData;
     L2PreInfo l2Info;
     uint64_t costModelData; // costmodel仿真时长

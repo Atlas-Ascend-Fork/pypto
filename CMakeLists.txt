@@ -187,6 +187,7 @@ if (ENABLE_FEATURE_PYTHON_FRONT_END)
     # 安装 脚本文件
     install(FILES
                 tools/profiling/draw_swim_lane.py
+                tools/scripts/dump_calendar.py
                 framework/src/cost_model/simulation/scripts/print_swim_lane.py
                 framework/src/cost_model/simulation/scripts/draw_comm_swim_lane_png.py
                 framework/src/cost_model/simulation/scripts/draw_pipe_swim_lane.py
@@ -387,6 +388,7 @@ if (ENABLE_FEATURE_PYTHON_FRONT_END)
         )
         install(FILES
                     framework/src/interface/machine/host/perf_analysis.h
+                    framework/src/interface/machine/host/machine_task.h
                 DESTINATION ${PyPTO_WhlName}/lib/framework/src/interface/machine/host
                 COMPONENT pypto
         )
@@ -508,6 +510,11 @@ if (ENABLE_FEATURE_PYTHON_FRONT_END)
                     framework/src/machine/runtime/runner/runtime_utils.h
                     framework/src/machine/runtime/runner/kernel_binary.h
                 DESTINATION ${PyPTO_WhlName}/lib/framework/src/machine/runtime/runner
+                COMPONENT pypto
+        )
+        install(FILES
+                    framework/src/machine/host/host_codegen.h
+                DESTINATION ${PyPTO_WhlName}/lib/framework/src/machine/host
                 COMPONENT pypto
         )
         install(FILES

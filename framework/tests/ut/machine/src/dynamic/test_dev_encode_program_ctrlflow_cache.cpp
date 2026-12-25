@@ -704,6 +704,63 @@ TEST(CtrlFlowCacheDrcoUt, TaskAddrRelocProgramAndCtrlCache_WithDrco)
     SUCCEED();
 }
 
+// CalendarStateDataReloc non-null path: a devtask with a real CalendarData relocates the
+// dense row/pool pointers; with a zero shift (src==dst) every pointer must stay unchanged.
+TEST(CtrlFlowCacheDrcoUt, TaskAddrRelocProgramAndCtrlCache_WithCalendarStateData)
+{
+    DeviceWorkspaceAllocator workspace;
+    auto dyntask = std::make_unique<DynDeviceTask>(workspace);
+    dyntask->devTask.coreFunctionCnt = 8;
+
+    DrcoQueueFixture drco;
+    drco.Build();
+    dyntask->drcoRootFuncList = &drco.root;
+
+    std::array<std::array<uint32_t, 16>, READY_QUEUE_SIZE> elemBuf{};
+    std::array<std::unique_ptr<ReadyCoreFunctionQueue>, READY_QUEUE_SIZE> queue{};
+    SetupReadyQueues(dyntask.get(), elemBuf, queue);
+
+    std::array<uint8_t, sizeof(DynFuncHeader) + 8 * sizeof(DynFuncData)> hdrBuf{};
+    SetupDynFuncHeader(dyntask.get(), hdrBuf, 1);
+
+    std::array<uint8_t, 1024> dupBuf{};
+    DynFuncDataCache& cache = dyntask->dynFuncDataCacheList[0];
+    cache.duppedData = SetupDuppedData(dupBuf, 1);
+    cache.predCount = nullptr;
+    cache.calleeList = nullptr;
+    cache.devFunc = nullptr;
+    dyntask->dynFuncDataBackupList[0] = DynFuncDataBackup{};
+
+    CalendarData cal{};
+    TaskIDUnion row0[4] = {};
+    CalendarData::PredRange ranges0[1] = {{0, 4}};
+    CalendarData::QueuePosition predPool[4] = {};
+    cal.coreCalendars[0] = row0;
+    cal.coreCalendars[1] = row0 + 2; // non-null second row: RelocNullable runs on a live pointer
+    cal.taskPredRanges[0] = ranges0;
+    cal.predPool = predPool;
+    dyntask->devTask.calendar = &cal;
+
+    std::vector<uint8_t> cacheBuf;
+    DevControlFlowCache ctrl;
+    SetupCtrlCache(ctrl, cacheBuf);
+
+    ctrl.ReadyQueueDataBackup(dyntask.get());
+    ASSERT_NE(dyntask->readyQueueBackup, nullptr);
+
+    DeviceTaskCache entry;
+    entry.dynTaskBase = dyntask.get();
+    ctrl.deviceTaskCacheList = DevRelocVector<DeviceTaskCache>(1, &entry);
+    ctrl.deviceTaskCount = 1;
+
+    ctrl.TaskAddrRelocProgramAndCtrlCache(0, 0, 0, 0);
+    EXPECT_EQ(dyntask->devTask.calendar, &cal);
+    EXPECT_EQ(cal.coreCalendars[0], row0);
+    EXPECT_EQ(cal.coreCalendars[1], row0 + 2);
+    EXPECT_EQ(cal.taskPredRanges[0], ranges0);
+    EXPECT_EQ(cal.predPool, predPool);
+}
+
 TEST(CtrlFlowCacheDrcoUt, DrcoReadyQueueDataRestore_WithMixWraps)
 {
     DeviceWorkspaceAllocator workspace;

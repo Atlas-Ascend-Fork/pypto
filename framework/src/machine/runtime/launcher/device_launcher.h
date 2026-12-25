@@ -122,7 +122,15 @@ public:
             devProg->devArgs.runtimeDataRingBufferAddr = reinterpret_cast<uint64_t>(
                 *CachedOperator::GetMetaDataDevAddrHolder(cachedOperator));
         } else {
-            devProg->devArgs.runtimeDataRingBufferAddr = (uint64_t)devMem.AllocZero(runtimeDataRingBufferSize, nullptr);
+            // Cacheline-align the ring base without touching AllocZero's interface (host-sim
+            // allocators only guarantee max_align_t): over-allocate one cacheline and publish
+            // the aligned interior address — every ring slot must land on a 64-B boundary
+            // (slots host the cacheline-exclusive DrcoDeviceTaskReadyQueue). AllocZero zeroes
+            // the whole raw block, so the aligned region is fully zeroed; 0 stays 0 on failure.
+            constexpr uint64_t cacheline = npu::tile_fwk::DRCO_CACHE_LINE_SIZE;
+            uint64_t rawRingBase = reinterpret_cast<uint64_t>(
+                devMem.AllocZero(runtimeDataRingBufferSize + cacheline, nullptr));
+            devProg->devArgs.runtimeDataRingBufferAddr = (rawRingBase + cacheline - 1U) & ~(cacheline - 1U);
         }
 
         // DRCO 队列布局偏移随 DeviceArgs 下发：AICore 入口以"当前槽 + 偏移"自行推导队列指针（per-program 常量，无槽字段
@@ -238,8 +246,23 @@ public:
         }
         devProg->devArgs.enableAicoreResolve = IsAicoreResolveEnabled() &&
                                                config::GetRuntimeOption<int64_t>(CFG_RUN_MODE) != CFG_RUN_MODE_SIM;
-        // 并行模式判定：DRCO 开启且用户配置 parallelism>1。
-        devProg->devArgs.parallelMode = devProg->devArgs.enableAicoreResolve && config::GetDeviceSchedParallelism() > 1;
+        // Calendar submode is baked at dev-encode (calendar_schedule) and published to the AICore entry as
+        // devArgs.enableCalendar (see aicore_entry.h).
+        const bool calendarMode = devProg->HasCalendarSchedule();
+        // AICore entry switch flag（see aicore_entry.h): when a schedule is given, KernelEntryCalendar executes.
+        devProg->devArgs.enableCalendar = devProg->devArgs.enableAicoreResolve && calendarMode;
+        // Parallel mode: DRCO + parallelism>1; off in calendar submode (parallel append carries no schedule, no
+        // ENABLE_AICORE_BN_PARALLEL codegen branch).
+        devProg->devArgs.parallelMode = devProg->devArgs.enableAicoreResolve && !calendarMode &&
+                                        config::GetDeviceSchedParallelism() > 1;
+        // Resolve without a schedule is only supported on archs that compile KernelEntryDrco.
+        ASSERT(DevCommonErr::PARAM_CHECK_FAILED, !(devProg->devArgs.enableAicoreResolve && !calendarMode &&
+                                                   !IsA5A6Architecture(devProg->devArgs.archInfo)))
+            << "ENABLE_AICORE_RESOLVE=true without a calendar_schedule is only supported on archs that compile "
+               "KernelEntryDrco (DAV_3510/DAV_9201): on other archs the aicore entry stays on the default "
+               "AICPU-dispatched path while host/AICPU run DRCO resolve, which deadlocks; provide a "
+               "calendar_schedule (calendar replay) or leave "
+               "ENABLE_AICORE_RESOLVE unset";
         if (isDevice) {
             devProg->devArgs.validGetPgMask = RuntimeAgent::GetAgent().GetValidGetPgMask();
         }
@@ -280,7 +303,8 @@ public:
         if (config::GetPlatformConfig(KEY_ENABLE_PROF_FUNC, false)) {
             toSubMachineConfig.profConfig.Add(FedProfFlag::AICPU_FUNC);
         }
-        if (config::GetPlatformConfig(KEY_ENABLE_PROF_AICORE_TIME, false) || config::IsRuntimeDebugAllEnabled()) {
+        if (config::GetPlatformConfig(KEY_ENABLE_PROF_AICORE_TIME, false) || config::IsRuntimeDebugAllEnabled() ||
+            config::GetRuntimeOption<bool>(CALENDAR_DUMP) || dynamic::LauncherRouter::IsCalendarDeviceExecution()) {
             toSubMachineConfig.profConfig.Add(FedProfFlag::AICORE_TIME);
         }
         if (config::GetPlatformConfig(KEY_ENABLE_PROF_AICORE_PMU, false)) {

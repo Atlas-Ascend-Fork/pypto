@@ -16,10 +16,32 @@
 #include "machine/runtime/runner/fed_prof_io_json.h"
 
 #include <algorithm>
+#include "adapter/api/runtime_api.h"
+#include "interface/configs/config_manager.h"
 #include "interface/machine/device/tilefwk/aicpu_common.h"
 #include "interface/utils/common.h"
+#include "machine/runtime/runner/runtime_utils.h"
+#include "machine/runtime/runner/fed_prof_holder.h"
+#include "machine/runtime/memory_utils/memory_pool.h"
+#include "machine/utils/checkinject.h"
+#include "tilefwk/pypto_fwk_log.h"
+#include "utils/file_utils.h"
 
 namespace npu::tile_fwk::dynamic {
+namespace {
+constexpr int DUMP_LEVEL_FOUR = 4;
+} // namespace
+
+void FedProfEnsureTopoInRunFolder()
+{
+    std::string topoPath = npu::tile_fwk::config::RunLogFolder() + "/dyn_topo.txt";
+    const std::string& lastTopo = npu::tile_fwk::config::GetLastTopoPath();
+    if (IsPathExist(topoPath) || !IsPathExist(lastTopo)) {
+        return;
+    }
+    CopyFile(lastTopo, topoPath);
+}
+
 void FedProfPerCoreMixSyncEventDumpJsonList(json& mixSyncEventArray, const FedProfLeafTaskProf& taskStat,
                                             const FedProfPerCoreProf* perCoreProf)
 {

@@ -378,7 +378,10 @@ struct DyndevFunctionAttribute {
 
     std::vector<std::pair<std::string, std::string>> readyOnHostCpuPairs;
     std::vector<size_t> valueDependInputIndices;
-
+    /* Subset of valueDependInputIndices without cpu twins: only these are D2H-copied at launch. */
+    std::vector<size_t> valueDependRuntimeCheckIndices;
+    /* Value-depend without cpu twins: launch D2H-checks these tensors every run. */
+    bool valueDependRuntimeCheck{false};
     struct FunctionGroup {
         /* loop */
         OrderedSet<Function*> loopList;

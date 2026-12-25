@@ -22,7 +22,13 @@
 namespace npu::tile_fwk::bundle {
 
 constexpr uint64_t kBundleMagic = 0x00424B4F54505950ULL; // "PYPTOKB\0" (little-endian)
-constexpr uint32_t kBundleVersion = 1;
+// v2: fields were inserted mid-struct in DeviceArgs (enableCalendar, coreTaskStateRows) and
+// DevAscendProgram (valueDependRuntimeCheck, calendarBinaryIndex, calendarBinary), shifting all
+// later field offsets — v1 DevProgram blobs would relocate pointers at wrong offsets.
+// Rule: bump on ANY persisted-struct layout change (DeviceArgs / DevAscendProgram /
+// DevControlFlowCache). The loader version check is an exact match; mismatched bundles are
+// rejected and rebuilt.
+constexpr uint32_t kBundleVersion = 2;
 constexpr uint32_t kValueAlign = 4096; // 4KB page alignment (mmap + page-wise CopyDataToDevice)
 
 enum class TlvType : uint32_t {

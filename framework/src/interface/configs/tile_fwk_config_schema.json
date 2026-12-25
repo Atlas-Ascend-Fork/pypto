@@ -315,6 +315,20 @@
                     "minimum": 1,
                     "maximum": 1024
                 },
+                "calendar_schedule": {
+                    "type": "string",
+                    "label": {
+                        "zh": "预构建二进制日历的文件路径（tools/scripts/build_calendar_bin.py 产物）",
+                        "en": "path to the prebuilt binary calendar (built by tools/scripts/build_calendar_bin.py)"
+                    }
+                },
+                "calendar_dump": {
+                    "type": "boolean",
+                    "label": {
+                        "zh": "生成要运行的日历",
+                        "en": "Generates a calendar to run"
+                    }
+                },
                 "max_workspace_kb": {
                     "type": "integer",
                     "label": {

@@ -79,6 +79,11 @@ struct DevStartArgs : DevStartArgsBase {
         if (devProg->devArgs.enableAicoreResolve) {
             drcoDeviceTaskReadyQueue = reinterpret_cast<npu::tile_fwk::DrcoDeviceTaskReadyQueue*>(
                 base + devProg->GetDeviceRuntimeOffset().deviceTaskReadyQueueOffset);
+            // The queue demands cacheline-exclusive placement (alignof == DRCO_CACHE_LINE_SIZE;
+            // whole-line cursor publication premise). Verify the actual slot address instead of
+            // trusting the padded ring head + cacheline stride above.
+            ASSERT(DevCommonErr::PARAM_CHECK_FAILED, (reinterpret_cast<uint64_t>(drcoDeviceTaskReadyQueue) &
+                                                      (npu::tile_fwk::DRCO_CACHE_LINE_SIZE - 1)) == 0);
         } else {
             drcoDeviceTaskReadyQueue = nullptr;
         }
@@ -233,7 +238,10 @@ public:
     uint8_t* GetRuntimeDataCurrent() { return GetRuntimeData(GetIndexCurrent()); }
     uint8_t* GetRuntimeDataPending() { return GetRuntimeData(GetIndexPending()); }
 
-    static constexpr int AlignSize = 0x10;
+    /* cacheline-granular slot stride: keeps 64-B in-slot offsets (e.g. the
+       DrcoDeviceTaskReadyQueue) cacheline-aligned in every ring slot — the ring head
+       is cacheline-sized, so slot k lands ringBase + 64 + k*AlignUp(size, 0x40) */
+    static constexpr int AlignSize = 0x40;
 
     static constexpr uint64_t GetAlignedSize(uint64_t size) { return (size + AlignSize - 1) & ~(AlignSize - 1); }
 

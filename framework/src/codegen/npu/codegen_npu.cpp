@@ -720,7 +720,8 @@ void CodeGenNPU::BuildArchOptions(std::ostringstream& oss, const CompileInfo& co
     if (ConfigManager::Instance().GetCodeGenConfig(KEY_CODEGEN_SUPPORT_TILE_TENSOR, false)) {
         compileOpts.emplace_back("-DSUPPORT_TILE_TENSOR");
     }
-    if (config::GetPlatformConfig(KEY_ENABLE_PROF_AICORE_TIME, false) || config::IsRuntimeDebugAllEnabled()) {
+    if (config::GetPlatformConfig(KEY_ENABLE_PROF_AICORE_TIME, false) || config::IsRuntimeDebugAllEnabled() ||
+        config::GetRuntimeOption<bool>(CALENDAR_DUMP)) {
         compileOpts.emplace_back("-DOPEN_MIX_PERF");
     }
 

@@ -35,4 +35,14 @@ LaunchMode LauncherRouter::ResolveCurrent()
     return ResolveByDebugMode(debugMode);
 }
 
+bool LauncherRouter::IsCalendarReplayLaunch()
+{
+    return IsCalendarDeviceExecution() && !config::GetRuntimeOption<bool>(CALENDAR_DUMP);
+}
+
+bool LauncherRouter::IsCalendarDeviceExecution()
+{
+    return !config::GetRuntimeOption<std::string>("calendar_schedule").empty();
+}
+
 } // namespace npu::tile_fwk::dynamic

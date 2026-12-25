@@ -16,6 +16,7 @@
 #pragma once
 
 #include "dev_encode_program_ctrlflow_cache.h"
+#include "tilefwk/aikernel_data.h"
 #include "interface/tensor/symbol_handler.h"
 #include "tilefwk/workspace_desc.h"
 
@@ -28,7 +29,7 @@ namespace npu::tile_fwk::dynamic {
 
 inline constexpr uint64_t ALIGNMENT_32K = 32 * 1024;
 /*[AddSlabMeta] 新增元数据：类型个数超过该值时同步加大，并同步 SLAB_ALLOCATOR_MAX_CACHES*/
-inline constexpr uint32_t kSlabTypeBudgetCount = 16;
+inline constexpr uint32_t kSlabTypeBudgetCount = 18;
 
 struct SlabTypeBudget {
     uint32_t estimatedObjs{0};
@@ -140,6 +141,7 @@ struct DevAscendProgram {
     uint32_t disableCtrlFlowCache{0};
     uint8_t hasValueDepend{0};
     std::vector<size_t> valueDependInputIndices;
+    uint8_t valueDependRuntimeCheck{0};
     uint32_t rootFuncMaxCallOpsize{0};
     uint32_t cellMatchTagSeq_{0};
     // Seed to UINT32_MAX so the first AdvanceStitchCacheEpoch wraps packed epoch to 0 and memset's virgin cache.
@@ -149,6 +151,8 @@ struct DevAscendProgram {
     DevRelocVector<char> symbolTableNameList;
     uint64_t expressionTableSize;
     DevRelocVector<uint64_t> expressionTableOffsetList;
+    DevRelocVector<CalendarBinaryEntry> calendarBinaryIndex; // prebuilt-calendar blob index
+    DevRelocVector<uint8_t> calendarBinary;                  // concatenated blobs (build_calendar_bin.py)
     DevRelocVector<uint8_t> preGuardPage;
     DevRelocVector<uint8_t> expressionTableBinary;
     DevRelocVector<uint8_t> hostControlFlowBinary; // compiled by system gcc (host arch)
@@ -302,6 +306,20 @@ struct DevAscendProgram {
 
     uint64_t GetFunctionSize() const { return devEncodeList.size(); }
 
+    // Calendar programs carry off-line-built CalendarData blobs (calendar_schedule runtime
+    // option): the blob for this devtask is copied into the workspace by LoadCalendarSchedule —
+    // no graph building at devtask-build time.
+    bool HasCalendarSchedule() const { return calendarBinaryIndex.size() > 0; }
+    const CalendarBinaryEntry* FindCalendarBinary(uint32_t seqNo) const
+    {
+        for (size_t i = 0; i < calendarBinaryIndex.size(); i++) {
+            if (calendarBinaryIndex[i].seqNo == seqNo) {
+                return &calendarBinaryIndex[i];
+            }
+        }
+        return nullptr;
+    }
+
     DevAscendFunction* GetFunction(int index) const
     {
         return reinterpret_cast<DevAscendFunction*>(const_cast<uint8_t*>(devEncodeList[index].Data()));
@@ -343,6 +361,8 @@ struct DevAscendProgram {
         }
 
         RelocOffset(shift, offset, symbolTableNameList);
+        RelocOffset(shift, offset, calendarBinaryIndex);
+        RelocOffset(shift, offset, calendarBinary);
         RelocOffset(shift, offset, expressionTableOffsetList);
         RelocOffset(shift, offset, preGuardPage);
         RelocOffset(shift, offset, expressionTableBinary);

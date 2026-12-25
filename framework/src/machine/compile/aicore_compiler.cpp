@@ -198,9 +198,12 @@ static int CompileCoreMachine(const std::string& objFile, bool isCube, uint64_t 
                                           config::GetRuntimeOption<int64_t>(CFG_VALID_SHAPE_OPTIMIZE) == 1)) ?
                                             "-D__ENABLE_MAIN_BLOCK" :
                                             "";
-    const std::string enableAicoreResolve = IsAicoreResolveEnabled() ? "-DENABLE_AICORE_RESOLVE=1" :
-                                                                       "-DENABLE_AICORE_RESOLVE=0";
-    const std::string enableAicoreBnParallel = (IsAicoreResolveEnabled() && config::GetDeviceSchedParallelism() > 1) ?
+    const bool aicoreResolveOn = IsAicoreResolveEnabled();
+    const std::string enableAicoreResolve = aicoreResolveOn ? "-DENABLE_AICORE_RESOLVE=1" : "-DENABLE_AICORE_RESOLVE=0";
+    const bool calendarMode = aicoreResolveOn && !config::GetRuntimeOption<std::string>("calendar_schedule").empty();
+    // Calendar DRCO does not support parallel mode.
+    const std::string enableAicoreBnParallel = (aicoreResolveOn && !calendarMode &&
+                                                config::GetDeviceSchedParallelism() > 1) ?
                                                    "-DENABLE_AICORE_BN_PARALLEL=1" :
                                                    "-DENABLE_AICORE_BN_PARALLEL=0";
     // DRCO L2 亲和调度编译期开关：device_sched_mode 的 L2CACHE_AFFINITY_SCH 位随调度模式传入，

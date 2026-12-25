@@ -944,11 +944,11 @@ class ArbitrationNumConsistentRule(Rule):
 
 class CoreIdRangeRule(Rule):
     name = "coreId range check"
-    description = "All coreId should be in range 0-108"
+    description = "All coreId should be in range 0-140"
 
     def check(self, result: AnalysisResult) -> RuleResult:
         min_core_id = 0
-        max_core_id = 108
+        max_core_id = 140
         seen: Set[int] = set()
         for lifecycle in result.core_tasks.values():
             for event in lifecycle.sends + lifecycle.acks + lifecycle.finishes:

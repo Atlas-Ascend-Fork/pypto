@@ -9,14 +9,15 @@
  */
 
 /*!
- * \file aicore_state_drco.h
- * \brief DRCO (Dependency Resolving by aiCOre) scheduling flow for aicore_state.h.
+ * \file aicore_entry_drco.h
+ * \brief dav-c310 DRCO flow (KernelEntryDrco); shared helpers in aicore_entry_common.h, calendar submode in
+ * aicore_entry_calendar.h.
  */
 
 #ifndef AICORE_ENTRY_DRCO_H
 #define AICORE_ENTRY_DRCO_H
 
-#include "tilefwk/aicore_pto_debug.h"
+#include "tilefwk/aicore_entry_common.h"
 
 #if defined(__DAV_C310__) || defined(__DAV_920R1__)
 
@@ -54,10 +55,6 @@ using npu::tile_fwk::LOCAL_GROUP_SIZE;
 using npu::tile_fwk::FuncID;
 using npu::tile_fwk::TaskID;
 
-#define DRCO_DCCI_SINGLE_CACHE_LINE(ptr) dcci((__gm__ uint8_t*)ptr, SINGLE_CACHE_LINE, CACHELINE_OUT)
-#define DRCO_DCCI_ENTIRE_DATA_CACHE() dcci((__gm__ void*)0, ENTIRE_DATA_CACHE, CACHELINE_OUT)
-
-#define DRCO_BUSY_BACKOFF_CYC 500
 // 共享 stitch 矩阵的全核行域倍率：AIC [0,nrValidAic) + AIV [nrValidAic, 3*nrValidAic)，
 // 即全核数 = AIC 1 倍 + AIV 2 倍；矩阵行 = 全局 blockIdx，行数上限钳到 MAX_AICORE_NUM_FOR_QUEUE
 #if defined(__DAV_C310__)
@@ -114,13 +111,6 @@ constexpr uint32_t DRCO_AIV_NUM_PER_CORE = 1;
     } while (0)
 #endif
 
-INLINE void DrcoBusyBackOff()
-{
-    uint64_t t0 = get_sys_cnt();
-    while (get_sys_cnt() - t0 < DRCO_BUSY_BACKOFF_CYC) {
-    }
-}
-
 #define DRCO_LEADER_TIMEOUT_CHECK(t0, loopCount, timelen, lastStatus) \
     ++loopCount;                                                      \
     if ((loopCount % 1000 == 0)) {                                    \
@@ -174,34 +164,6 @@ __aicore__ inline void SyncAllMix()
 #endif
 }
 
-template <typename T>
-INLINE T DrcoGmLoad(__gm__ T* ptr)
-{
-    DRCO_DCCI_SINGLE_CACHE_LINE(ptr);
-    return *ptr;
-}
-
-template <typename T>
-INLINE void DrcoGmStore(__gm__ T* ptr, T value)
-{
-    *ptr = value;
-    DRCO_DCCI_SINGLE_CACHE_LINE(ptr);
-}
-
-template <typename T>
-INLINE T DrcoGmLoadArray(__gm__ T* ptr, uint32_t idx)
-{
-    DRCO_DCCI_SINGLE_CACHE_LINE(&ptr[idx]);
-    return ptr[idx];
-}
-
-template <typename T>
-INLINE void DrcoGmStoreArray(__gm__ T* ptr, uint32_t idx, T value)
-{
-    ptr[idx] = value;
-    DRCO_DCCI_SINGLE_CACHE_LINE(&ptr[idx]);
-}
-
 INLINE uint32_t DrcoAtomicLoad(__gm__ uint32_t* ptr) { return static_cast<uint32_t>(atomicCAS(ptr, 0, 0)); }
 
 INLINE uint64_t DrcoAtomicLoadU64(__gm__ uint64_t* ptr)
@@ -233,14 +195,6 @@ INLINE uint64_t DrcoAtomicExchToU64(__gm__ uint64_t* ptr, uint64_t value)
 {
     return static_cast<uint64_t>(atomicExch(ptr, value));
 }
-
-using DrcoDeviceTask = npu::tile_fwk::DrcoDeviceTask;
-using DrcoDeviceTaskReadyQueue = npu::tile_fwk::DrcoDeviceTaskReadyQueue;
-using DrcoLocalReadyQueue = npu::tile_fwk::DrcoLocalReadyQueue;
-using DrcoLocalReadyMatrix = npu::tile_fwk::DrcoLocalReadyMatrix;
-using DrcoGlobalStitchNodeMatrix = npu::tile_fwk::DrcoGlobalStitchNodeMatrix;
-using DevAscendFunctionOperationSuccInfo = npu::tile_fwk::DevAscendFunctionOperationSuccInfo;
-using DevAscendFunctionDuppedStitchNode = npu::tile_fwk::DevAscendFunctionDuppedStitchNode;
 
 // 不确定bisheng在处理小于 64bit 的结构体的时候，是否能够完全保存在寄存器中，先用 uint64_t + bit 计算的方式处理
 typedef uint64_t BlockDesc;
@@ -2199,45 +2153,16 @@ INLINE void InitDrcoEntry(DrcoEntryState* state, int64_t cfgdata)
     uint32_t typedBlockIdx = DrcoGetCoreTypedIdx(blockIdx, devArgs->nrValidAic);
     state->blockDesc = BlockDescCreate(blockIdx, typedBlockIdx, devArgs->nrValidAic,
                                        devArgs->nrValidAic * DRCO_AIV_NUM_PER_CORE);
-    state->args = (__gm__ KernelArgs*)(devArgs->sharedBuffer +
-                                       BlockDescBlockIdx(state->blockDesc) * SHARED_BUFFER_SIZE);
-    __gm__ FedProfPerCoreProf* metric = (__gm__ FedProfPerCoreProf*)(devArgs->fedProfAddrList[FED_PROF_PER_CORE_PROF] +
-                                                                     BlockDescBlockIdx(state->blockDesc) *
-                                                                         FED_PROF_PER_CORE_PROF_ALIGNED_SIZE);
-    state->metric = metric;
-    state->ctx.args = state->args;
-    state->ctx.blockIdx = BlockDescBlockIdx(state->blockDesc);
-    state->ctx.perCoreProf = metric;
-    __gm__ DevDfxArgs* devDfxAddr = (__gm__ DevDfxArgs*)devArgs->devDfxArgAddr;
-    state->ctx.devTaskProfStatus.profEnabled = devDfxAddr->isOpenPerfTrace != 0;
-    state->ctx.profLevel = devDfxAddr->profLevel;
+    DrcoInitEntryDfx(devArgs, blockIdx, start, &state->args, &state->metric, &state->ctx);
     state->ctx.aicCoreNum = devArgs->nrValidAic;
     // 各 coreType 活跃组区间是本 kernel 生命周期内的不变量，入口一次算好供全部热路径查表
     for (uint32_t ct = 0; ct < npu::tile_fwk::DRCO_QUEUE_MAX; ct++) {
         GetDrcoActiveGroupRange(ct, state->ctx.aicCoreNum, state->ctx.drcoGroupBeg[ct], state->ctx.drcoGroupEnd[ct]);
     }
 
-    uint8_t aicoreLogLevel = static_cast<uint8_t>(AicoreLogLevel::NONE);
-#if ENABLE_AICORE_PRINT
-    if (devDfxAddr->logLevel >= 0) {
-        aicoreLogLevel = static_cast<uint8_t>(devDfxAddr->logLevel);
-    }
-#endif
-    if (state->ctx.devTaskProfStatus.profEnabled && metric->status.currLaunchRound < FED_PROF_DEV_TASK_MAX_COUNT) {
-        uint64_t round = metric->status.currLaunchRound;
-        state->ctx.devTaskProfStatus.devTaskProf = &(metric->aicoreDevTaskInfo[round]);
-        FedProfDevTaskProfRecord(INVALID_DEV_TASK_ID, state->ctx.devTaskProfStatus.devTaskProf, PERF_TRACE_CORE_BEGIN,
-                                 start);
-    }
-
-    set_mask_norm();
 #ifdef __HAS_SUB_FUNC__
     state->lastMixResourceType = static_cast<uint8_t>(MixResourceType::MIX_UNKNOWN);
 #endif
-
-    FedProfDevTaskProfRecord(INVALID_DEV_TASK_ID, state->ctx.devTaskProfStatus.devTaskProf, PERF_TRACE_CORE_INIT);
-
-    InitCtx(&state->ctx, metric, nullptr, aicoreLogLevel);
 
     state->runtimeDataRingBufferHeadData = (__gm__ npu::tile_fwk::RuntimeDataRingBufferHeadData*)
                                                devArgs->runtimeDataRingBufferAddr;
@@ -2278,11 +2203,7 @@ INLINE __gm__ DrcoDeviceTask* GetDrcoDeviceTask(DrcoEntryState* state, uint32_t&
     while (true) {
         DRCO_LEADER_TIMEOUT_CHECK(t0, loopCount, AICORE_LEAF_TASK_RUN_TIMEOUT, STAGE_RUN_LEAFTASK_TIMEOUT);
         if (state->deviceTaskReadyQueue == nullptr) {
-            DRCO_DCCI_SINGLE_CACHE_LINE(state->runtimeDataRingBufferHeadData);
-            state->base = npu::tile_fwk::RuntimeDataRingBufferHeadData::GetRuntimeDataCurrent(
-                state->runtimeDataRingBufferHeadData);
-            DRCO_DCCI_SINGLE_CACHE_LINE(state->base);
-            state->deviceTaskReadyQueue = DrcoGmLoad(&state->base->drcoDeviceTaskReadyQueue);
+            state->deviceTaskReadyQueue = DrcoRefreshReadyQueue(state->runtimeDataRingBufferHeadData, &state->base);
             if (state->deviceTaskReadyQueue == nullptr) {
                 DrcoBusyBackOff();
                 continue;
@@ -3293,4 +3214,5 @@ INLINE void KernelEntryDrco(int64_t ffts_addr, int64_t inputs, int64_t outputs, 
 }
 
 #endif //__DAV_C310__
-#endif
+
+#endif // AICORE_ENTRY_DRCO_H

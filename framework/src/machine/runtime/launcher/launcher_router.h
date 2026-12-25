@@ -29,5 +29,9 @@ class LauncherRouter {
 public:
     static LaunchMode ResolveByDebugMode(int64_t debugMode);
     static LaunchMode ResolveCurrent();
+    // Calendar baked in the current scope with no calendar dump requested: replay-only launch.
+    static bool IsCalendarReplayLaunch();
+    // Calendar launches execute on device regardless of calendar_dump.
+    static bool IsCalendarDeviceExecution();
 };
 } // namespace npu::tile_fwk::dynamic

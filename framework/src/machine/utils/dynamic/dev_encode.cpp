@@ -35,6 +35,7 @@
 #include "interface/configs/config_manager_ng.h"
 #include "tilefwk/pypto_fwk_log.h"
 #include "tilefwk/error_code.h"
+#include "utils/file_utils.h"
 
 #include <numeric>
 #include <stdexcept>
@@ -52,7 +53,9 @@
 #include <utility>
 #include <queue>
 #include <sstream>
+#include <nlohmann/json.hpp>
 using namespace npu::tile_fwk;
+using Json = nlohmann::json;
 namespace npu::tile_fwk {
 namespace dynamic {
 #define ONFILLCONTENT if (fillContent)
@@ -3683,6 +3686,51 @@ void DevAscendProgram::InitControlFlowCache(uintdevptr_t& initOffset,
     controlFlowCache.Init(dyndevAttr.get(), ctrlFlowCacheSize, memBudget.tensor.runtimeOutcastPoolSize, initOffset,
                           slottedOutcastBlockCount);
 }
+
+// The blob-declared dense size, row / pred-range / pool offsets and pred-range values are
+// trusted verbatim when DeviceTaskContext::LoadCalendarSchedule forms the row and pool
+// pointers; validate they lie inside their owning blob here, once at load. size_t
+// arithmetic throughout: the uint32 fields' products wrap in 32 bits.
+void ValidateCalendarBlob(const CalendarBinaryEntry& entry, const CalendarBinaryBlobHeader* blobHdr)
+{
+    const size_t denseBytes = blobHdr->denseBytes;
+    ASSERT(DevCommonErr::PARAM_CHECK_FAILED, denseBytes <= entry.blobBytes - sizeof(CalendarBinaryBlobHeader))
+        << "calendar binary dense area for seqNo " << entry.seqNo << " exceeds its blob";
+    const auto* dense = reinterpret_cast<const uint8_t*>(blobHdr) + sizeof(CalendarBinaryBlobHeader);
+    for (uint32_t coreIdx = 0; coreIdx < MAX_AICORE_NUM_FOR_QUEUE; coreIdx++) {
+        const size_t rowLen = blobHdr->coreTasksNum[coreIdx];
+        if (blobHdr->coreCalOffsets[coreIdx] != CALENDAR_BINARY_NO_ROW) {
+            ASSERT(DevCommonErr::PARAM_CHECK_FAILED,
+                   size_t(blobHdr->coreCalOffsets[coreIdx]) + rowLen * sizeof(TaskIDUnion) <= denseBytes)
+                << "calendar binary row for seqNo " << entry.seqNo << " core " << coreIdx << " exceeds the dense area";
+        }
+        if (blobHdr->predRangeOffsets[coreIdx] != CALENDAR_BINARY_NO_ROW) {
+            ASSERT(DevCommonErr::PARAM_CHECK_FAILED,
+                   size_t(blobHdr->predRangeOffsets[coreIdx]) + rowLen * sizeof(CalendarData::PredRange) <= denseBytes)
+                << "calendar binary pred ranges for seqNo " << entry.seqNo << " core " << coreIdx
+                << " exceed the dense area";
+            // GetTaskPreds reads predPool[begin, end): the window must stay inside the pool.
+            const auto* ranges = reinterpret_cast<const CalendarData::PredRange*>(dense +
+                                                                                  blobHdr->predRangeOffsets[coreIdx]);
+            for (uint32_t incoreIdx = 0; incoreIdx < rowLen; incoreIdx++) {
+                ASSERT(DevCommonErr::PARAM_CHECK_FAILED,
+                       ranges[incoreIdx].begin <= ranges[incoreIdx].end && ranges[incoreIdx].end <= blobHdr->predCells)
+                    << "calendar binary pred range for seqNo " << entry.seqNo << " core " << coreIdx << " task "
+                    << incoreIdx << " exceeds the pred pool";
+            }
+        }
+    }
+    ASSERT(DevCommonErr::PARAM_CHECK_FAILED,
+           blobHdr->predCells == 0 || blobHdr->predPoolOffset != CALENDAR_BINARY_NO_ROW)
+        << "calendar binary for seqNo " << entry.seqNo << " declares pred cells without a pred pool";
+    if (blobHdr->predPoolOffset != CALENDAR_BINARY_NO_ROW) {
+        ASSERT(DevCommonErr::PARAM_CHECK_FAILED,
+               size_t(blobHdr->predPoolOffset) + size_t(blobHdr->predCells) * sizeof(CalendarData::QueuePosition) <=
+                   denseBytes)
+            << "calendar binary pred pool for seqNo " << entry.seqNo << " exceeds the dense area";
+    }
+}
+
 struct EncodeDevAscendProgramInfo {
     Function* func;
     std::shared_ptr<DyndevFunctionAttribute> dyndevAttr;
@@ -3714,6 +3762,70 @@ struct EncodeDevAscendProgramInfo {
         return false;
     }
 
+    // Calendar input: calendar_schedule points at the off-line-built binary calendar (see
+    // tools/scripts/build_calendar_bin.py: dyn_topo.txt + dump_calendar.json -> calendar.bin).
+    // All graph checks, HUB flattening and transitive pred pruning ran off-line; the devtask
+    // build only copies a blob into the workspace (DeviceTaskContext::LoadCalendarSchedule).
+    void InitCalendarSchedule(DevAscendProgram* devProg, uintdevptr_t& initOffset, bool fillContent)
+    {
+        auto binaryPath = config::GetRuntimeOption<std::string>("calendar_schedule");
+        if (binaryPath.length() == 0) {
+            devProg->calendarBinaryIndex.HostInitDataSizeOffset(initOffset, 0);
+            devProg->calendarBinary.HostInitDataSizeOffset(initOffset, 0);
+            return;
+        }
+        ASSERT(DevCommonErr::PARAM_CHECK_FAILED, IsAicoreResolveEnabled())
+            << "calendar_schedule requires ENABLE_AICORE_RESOLVE=true (the AICPU-served calendar mode "
+               "was removed; the calendar is replayed by the aicores themselves)";
+        auto fileBytes = ReadFile(binaryPath);
+        ASSERT(DevCommonErr::PARAM_CHECK_FAILED, fileBytes.size() >= sizeof(CalendarBinaryFileHeader))
+            << "calendar_schedule file too small: " << binaryPath;
+        const auto* fileHdr = reinterpret_cast<const CalendarBinaryFileHeader*>(fileBytes.data());
+        ASSERT(DevCommonErr::PARAM_CHECK_FAILED,
+               fileHdr->magic == CALENDAR_BINARY_FILE_MAGIC && fileHdr->version == CALENDAR_BINARY_VERSION)
+            << "calendar_schedule is not a binary calendar (header mismatch): " << binaryPath
+            << " (build one with tools/scripts/build_calendar_bin.py)";
+        // The aicores index ready-queue slots by devTaskIdx without consuming them (no head
+        // advance), so the whole stream plus the end sentinel must fit at once; one slot is
+        // reserved for the sentinel.
+        ASSERT(DevCommonErr::PARAM_CHECK_FAILED, fileHdr->blobCount <= npu::tile_fwk::DEVICE_TASK_QUEUE_SIZE - 1)
+            << "calendar binary has " << fileHdr->blobCount << " devtasks (blobs), more than "
+            << npu::tile_fwk::DEVICE_TASK_QUEUE_SIZE - 1
+            << ": a larger stream would overflow the aicore ready queue (sentinel slot)";
+        const size_t indexBytes = static_cast<size_t>(fileHdr->blobCount) * sizeof(CalendarBinaryEntry);
+        ASSERT(DevCommonErr::PARAM_CHECK_FAILED,
+               fileBytes.size() >= sizeof(CalendarBinaryFileHeader) - sizeof(CalendarBinaryEntry) + indexBytes)
+            << "calendar binary truncated blob index: " << binaryPath;
+        for (uint32_t i = 0; i < fileHdr->blobCount; i++) {
+            const auto& entry = fileHdr->entries[i];
+            ASSERT(DevCommonErr::PARAM_CHECK_FAILED, entry.blobOffset + entry.blobBytes <= fileBytes.size() &&
+                                                         entry.blobBytes >= sizeof(CalendarBinaryBlobHeader))
+                << "calendar binary blob for seqNo " << entry.seqNo << " out of file bounds";
+            const auto* blobHdr = reinterpret_cast<const CalendarBinaryBlobHeader*>(fileBytes.data() +
+                                                                                    entry.blobOffset);
+            ASSERT(DevCommonErr::PARAM_CHECK_FAILED, blobHdr->magic == CALENDAR_BINARY_BLOB_MAGIC &&
+                                                         blobHdr->version == CALENDAR_BINARY_VERSION &&
+                                                         blobHdr->seqNo == entry.seqNo)
+                << "calendar binary blob header mismatch for seqNo " << entry.seqNo;
+            ValidateCalendarBlob(entry, blobHdr);
+        }
+
+        devProg->calendarBinaryIndex.HostInitDataSizeOffset(initOffset, fileHdr->blobCount);
+        ONFILLCONTENT
+        {
+            for (uint32_t i = 0; i < fileHdr->blobCount; i++) {
+                devProg->calendarBinaryIndex[i] = fileHdr->entries[i];
+            }
+        }
+        // 8-byte padding: the following program members (u64 tables) need an aligned offset.
+        devProg->calendarBinary.HostInitDataSizeOffset(initOffset, AlignUp(fileBytes.size(), alignof(uint64_t)));
+        ONFILLCONTENT
+        {
+            auto ret = memcpy_s(devProg->calendarBinary.Data(), fileBytes.size(), fileBytes.data(), fileBytes.size());
+            ASSERT(DevCommonErr::MEMCPY_FAILED, ret == 0) << "calendar binary copy failed";
+        }
+    }
+
     void Init(DevAscendProgram* devProg, bool fillContent,
               const std::unordered_map<int, SlotMaskEntry>* stitchUpdateSlotMaskMap)
     {
@@ -3729,6 +3841,9 @@ struct EncodeDevAscendProgramInfo {
         devProg->slotSize = dyndevAttr->inoutLink.totalSlot;
         devProg->assembleSlotSize = dyndevAttr->inoutLink.assembleSlotIndexList.size();
         devProg->InitSymbolTable(initOffset, &dyndevAttr->symbolTable, fillContent);
+
+        InitCalendarSchedule(devProg, initOffset, fillContent);
+
         devProg->InitExpressionTableBinary(initOffset, dyndevAttr->expressionTableBinaryList, fillContent);
         uint64_t expressionTableSize = 0;
         for (auto& [root, exprTable] : dyndevAttr->exprTableDictGroup.devRootCoaDict) {
@@ -3750,6 +3865,7 @@ struct EncodeDevAscendProgramInfo {
         devProg->InitPrefetchInfoList(initOffset, dyndevAttr->l2InfoList, fillContent);
         devProg->InitDisableL2List(initOffset, dyndevAttr->disableL2List, fillContent);
         devProg->valueDependInputIndices = dyndevAttr->valueDependInputIndices;
+        devProg->valueDependRuntimeCheck = dyndevAttr->valueDependRuntimeCheck;
         devProg->dataSize = initOffset - reinterpret_cast<uintdevptr_t>(devProg->data);
     }
 };

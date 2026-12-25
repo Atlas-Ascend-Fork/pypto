@@ -15,7 +15,9 @@
 
 #ifndef AIKERNEL_DATA_H
 #define AIKERNEL_DATA_H
+#include <cstddef>
 #include <atomic>
+#include <utility>
 #include "tilefwk/aikernel_define.h"
 #include "tilefwk/aikernel_tensor.h"
 #include "tilefwk/aikernel_device_task.h"
@@ -170,9 +172,133 @@ INLINE uint32_t ParallelDevTaskModifyFlag(uint64_t highRegValue)
     return (highRegValue >> REG_VAL_DEVTASK_ID_BITS) & REG_VAL_PARALLEL_DEVTASK_CTX_MODIFYFLAG_MASK;
 }
 
-// MQ 区域门哨兵：必须取 predCount 合法倒计时区间 [0, 初始前驱数] 之外的值。
-// 避免头的predCount在倒计时时与哨兵值重合导致fetch 自旋探针误判门开。
-// 取 0x7fffffff（INT32_MAX）：倒计时只会非负递减到 0，永不可达。
+union TaskIDUnion {
+    struct {
+        uint16_t leafIdx;
+        uint16_t funcIdx;
+    };
+    uint32_t stitchedId;
+
+    TaskIDUnion() {}
+    TaskIDUnion(uint32_t _stitchedId) : stitchedId(_stitchedId) {}
+};
+
+template <typename T>
+struct LockableQueueGeneric;
+typedef LockableQueueGeneric<uint32_t> ReadyCoreFunctionQueue;
+
+template <typename T>
+struct QueueGeneric;
+typedef QueueGeneric<uint32_t> ReadyCoreFunctionQueueUnsafe;
+
+// Calendar state (read by KernelEntryCalendar): dense per-core rows laid out behind the header
+// (host-side layout: CalendarDataAllocSize / InitCalendarRows, see dev_workspace.h and
+// device_task_context.cpp).
+struct CalendarData {
+    struct QueuePosition {
+        uint16_t coreId;
+        uint16_t incorePos;
+    };
+
+    // Real-core rows only: HUB (fake-core) tasks are dependency rendezvous handled by the
+    // HUB-transparent flattening — they are never dispatched, so they carry no calendar row.
+    TaskIDUnion* coreCalendars[MAX_AICORE_NUM_FOR_QUEUE]{};
+    uint16_t coreTasksNum[MAX_AICORE_NUM_FOR_QUEUE];
+    // Flattened (HUB-transparent) predecessor index: per-core row indexed by incorePos gives
+    // [begin, end) into predPool; non-HUB ancestors, deduplicated per task.
+    struct PredRange {
+        uint32_t begin;
+        uint32_t end;
+    };
+    PredRange* taskPredRanges[MAX_AICORE_NUM_FOR_QUEUE]{};
+    QueuePosition* predPool{};
+
+    // Flattened (HUB-transparent) preds of a task by (coreId, incorePos).
+    std::pair<const QueuePosition*, const QueuePosition*> GetTaskPreds(uint16_t coreId, uint16_t incorePos) const
+    {
+        const PredRange& range = taskPredRanges[coreId][incorePos];
+        const auto* preds = predPool + range.begin;
+        return {preds, preds + (range.end - range.begin)};
+    }
+};
+
+// ---- Prebuilt CalendarData binary (produced by tools/scripts/build_calendar_bin.py) ----
+// The graph checks, HUB flattening and transitive pred pruning run off-line in the Python
+// builder; the devtask build only copies a blob into the workspace and fixes its row pointers.
+// File: CalendarBinaryFileHeader + blobCount entries, then the concatenated blobs.
+// Blob: CalendarBinaryBlobHeader + dense area; all offsets below are dense-area-relative,
+// 0 means "no row" (fake core / empty pool). Layout must stay in sync with the Python builder.
+// Each entry carries the program fingerprint of its devtask (taskSetHash): the loader
+// recomputes it from the live stitchedList and rejects a binary built for another program
+// version (DeviceTaskContext::LoadCalendarSchedule).
+constexpr uint32_t CALENDAR_BINARY_FILE_MAGIC = 0x50434142u; // 'PCAB'
+constexpr uint32_t CALENDAR_BINARY_BLOB_MAGIC = 0x50434242u; // 'PCBB'
+constexpr uint32_t CALENDAR_BINARY_VERSION = 1u;
+constexpr uint32_t CALENDAR_BINARY_NO_ROW = 0xFFFFFFFFu; // sentinel: dense offset "no row"
+
+// Program fingerprint: FNV-1a over the devtask's task-id set — the task count, then every
+// (funcIdx, opIdx) stitchedId in ascending order (the same enumeration DumpTopo writes into
+// dyn_topo.txt; tools/scripts/build_calendar_bin.py mirrors it into each entry's taskSetHash).
+constexpr uint64_t CALENDAR_TASK_HASH_OFFSET_BASIS = 14695981039346656037ull;
+constexpr uint64_t CALENDAR_TASK_HASH_PRIME = 1099511628211ull;
+INLINE uint64_t CalendarTaskSetHashMix(uint64_t hash, uint32_t value)
+{
+    for (uint32_t shift = 0; shift < 32; shift += 8) {
+        hash = (hash ^ ((value >> shift) & 0xFFu)) * CALENDAR_TASK_HASH_PRIME;
+    }
+    return hash;
+}
+
+struct CalendarBinaryEntry {
+    uint32_t seqNo;
+    uint32_t blobBytes;   // header + dense area
+    uint64_t blobOffset;  // from file start
+    uint64_t taskSetHash; // CalendarTaskSetHashMix over the devtask's task-id set
+};
+// Keep the layout in sync with build_calendar_bin.py.
+static_assert(sizeof(CalendarBinaryEntry) == offsetof(CalendarBinaryEntry, taskSetHash) + sizeof(uint64_t) &&
+                  offsetof(CalendarBinaryEntry, taskSetHash) ==
+                      offsetof(CalendarBinaryEntry, blobOffset) + sizeof(uint64_t) &&
+                  offsetof(CalendarBinaryEntry, blobOffset) ==
+                      offsetof(CalendarBinaryEntry, blobBytes) + sizeof(uint32_t) &&
+                  alignof(CalendarBinaryEntry) == alignof(uint64_t),
+              "CalendarBinaryEntry layout must stay in sync with the '<IIQQ' entry of build_calendar_bin.py");
+struct CalendarBinaryFileHeader {
+    uint32_t magic;
+    uint32_t version;
+    uint32_t blobCount;
+    uint32_t reserved;
+    CalendarBinaryEntry entries[1]; // blobCount entries follow
+};
+static_assert(offsetof(CalendarBinaryFileHeader, entries) ==
+                      offsetof(CalendarBinaryFileHeader, reserved) + sizeof(uint32_t) &&
+                  sizeof(CalendarBinaryFileHeader) ==
+                      offsetof(CalendarBinaryFileHeader, entries) + sizeof(CalendarBinaryEntry) &&
+                  alignof(CalendarBinaryFileHeader) == alignof(CalendarBinaryEntry),
+              "CalendarBinaryFileHeader layout must stay in sync with the '<4I' header of build_calendar_bin.py");
+struct CalendarBinaryBlobHeader {
+    uint32_t magic;
+    uint32_t version;
+    uint32_t seqNo;
+    uint32_t totalCells;                                 // sum of the per-core row lengths
+    uint32_t predCells;                                  // flattened pred pool entries
+    uint32_t denseBytes;                                 // dense area size following this header
+    uint32_t coreCalOffsets[MAX_AICORE_NUM_FOR_QUEUE];   // 0 = no row
+    uint32_t predRangeOffsets[MAX_AICORE_NUM_FOR_QUEUE]; // 0 = no row
+    uint32_t predPoolOffset;                             // 0 = no pool
+    uint32_t coreTasksNum[MAX_AICORE_NUM_FOR_QUEUE];     // per-core row lengths (perCoreMax)
+};
+static_assert(sizeof(CalendarBinaryBlobHeader) ==
+                      offsetof(CalendarBinaryBlobHeader, coreTasksNum) + MAX_AICORE_NUM_FOR_QUEUE * sizeof(uint32_t) &&
+                  alignof(CalendarBinaryBlobHeader) == alignof(uint32_t),
+              "CalendarBinaryBlobHeader layout must stay in sync with the blob-header format of build_calendar_bin.py");
+
+// Per-core-task completion state, one cacheline cell per core task: single-dcci publish without
+// disturbing other cores; roundIdxDone = round+1 (0 = never) for calendar dep-wait comparisons.
+struct alignas(64) CoreTaskState {
+    uint32_t roundIdxDone;
+};
+
 constexpr int32_t DRCO_MIDDLE_QUEUE_GATE_OPEN = 0x7fffffff;
 } // namespace npu::tile_fwk
 

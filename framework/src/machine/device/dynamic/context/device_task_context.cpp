@@ -17,8 +17,12 @@
 #include "machine/utils/dynamic/dev_encode_program.h"
 #include "machine/device/dynamic/eslmodel_aicore_hal.h"
 #include "machine/device/dump/dump_device_memory.h"
+#include <algorithm>
+#include <unordered_map>
+#include "machine/runtime/runner/calendar_schedule.h"
 #ifndef __DEVICE__
 #include "interface/configs/config_manager.h"
+#include "machine/runtime/memory_utils/memory_pool.h"
 #endif
 
 namespace npu::tile_fwk::dynamic {
@@ -74,6 +78,26 @@ inline void FillOneDynFuncData(DynFuncData* dyndata, DevAscendFunctionDupped& du
     }
     dupFunc.SetFuncData(dyndata);
 }
+
+// Calendar program fingerprint (CalendarBinaryEntry::taskSetHash): hashes the devtask's full
+// task-id set — the task count, then every (funcIdx, opIdx) stitchedId in ascending order.
+// build_calendar_bin.py computes the same hash from dyn_topo.txt, so a binary built for
+// another program version fails the entry check in LoadCalendarSchedule.
+inline uint64_t DevTaskSetHash(const DynDeviceTask& dyntask)
+{
+    uint32_t taskCount = 0;
+    for (size_t funcIdx = 0; funcIdx < dyntask.stitchedList.size(); funcIdx++) {
+        taskCount += dyntask.stitchedList[funcIdx].GetOperationSize();
+    }
+    uint64_t hash = CalendarTaskSetHashMix(CALENDAR_TASK_HASH_OFFSET_BASIS, taskCount);
+    for (size_t funcIdx = 0; funcIdx < dyntask.stitchedList.size(); funcIdx++) {
+        const uint32_t opNum = dyntask.stitchedList[funcIdx].GetOperationSize();
+        for (uint32_t opIdx = 0; opIdx < opNum; opIdx++) {
+            hash = CalendarTaskSetHashMix(hash, MakeTaskID(funcIdx, opIdx));
+        }
+    }
+    return hash;
+}
 } // namespace
 
 uint64_t DrcoTcmFuncBytes(uint64_t opSize) { return (opSize * sizeof(int32_t) + 63ULL) & ~63ULL; }
@@ -105,6 +129,7 @@ void DeviceTaskContext::InitAllocator(DevAscendProgram* devProg, DeviceWorkspace
     workspace_ = &workspace;
     startArgs_ = startArgs;
     enableAicoreResolve_ = devProg->devArgs.enableAicoreResolve;
+    coreTaskState = reinterpret_cast<CoreTaskState**>(devProg->devArgs.coreTaskStateRows);
 }
 
 DynDeviceTask* DeviceTaskContext::BuildDeviceTaskData(DeviceStitchContext& stitchContext, uint32_t taskId,
@@ -113,6 +138,7 @@ DynDeviceTask* DeviceTaskContext::BuildDeviceTaskData(DeviceStitchContext& stitc
     int ret = DEVICE_MACHINE_OK;
     PerfBegin(PERF_EVT_ALLOCATE_TASK);
     DynDeviceTask* dynTask = workspace_->MakeDynDeviceTask();
+    dynTask->devTask.calendar = nullptr; // explicit reset: slab reuse may carry a stale calendar pointer
     ret = stitchContext.MoveTo(dynTask);
     if (unlikely(ret != DEVICE_MACHINE_OK)) {
         return nullptr;
@@ -289,6 +315,11 @@ void DeviceTaskContext::BuildReadyQueueForFunc(DynDeviceTask* dyntask, size_t fu
     DevAscendFunctionDuppedData* duppedData = dynFuncDataCacheList->At(funcIndex).duppedData;
     predcount_t* dupPredCountList = &duppedData->GetOperationCurrPredCount(0);
     auto& predInfo = duppedData->GetSource()->GetPredInfo();
+    if (dyntask->devTask.IsCalendarSchedule()) {
+        // Calendar devtasks: ready queues are not consumed (aicore replay resolves deps via
+        // taskPredRanges + CoreTaskState) — skip the dynamic zero-pred bookkeeping entirely.
+        return;
+    }
     size_t totalZeroPredAIVBatchEnd = isNeedWrap ?
                                           0 :
                                           predInfo.totalZeroPredAIV & ~0x7; // wrap doesnt support batch process
@@ -574,6 +605,127 @@ void DeviceTaskContext::DumpDepend(DynDeviceTask* dyntask, DevAscendProgram* dev
     }
 }
 
+// Fills the GM CoreTaskState row array (devArgs.coreTaskStateRows → KernelArgs::coreTaskState): grow-only rows;
+// host-recorded tasks share process-lifetime rows, AICPU-built tasks use workspace slab rows.
+void DeviceTaskContext::InitCoreTaskStates(const uint32_t (&perCoreMax)[MAX_AICORE_NUM_FOR_QUEUE])
+{
+    if (coreTaskState == nullptr) {
+        return; // no coreTaskStateRows (old runner image): flags disabled
+    }
+    if (devProg_->devArgs.enableAicoreResolve) {
+#if defined(__DEVICE__)
+        // AICPU calendar build: per-launch grow-only rows, zeroed on first growth;
+        // the aicore binds them once (stream-ordered), cells are never reset.
+        if (!workspace_->AllocCoreTaskStateRowsGrowOnly(perCoreMax, coreTaskState)) {
+            return;
+        }
+        __sync_synchronize(); // publish the array before any calendar submission (memory-rules U4)
+        return;
+#endif
+    }
+#ifndef __DEVICE__
+    // This code is single-threaded, hence statics are safe here
+    static CoreTaskState* rows[MAX_AICORE_NUM_FOR_QUEUE] = {};
+    static uint32_t capacity[MAX_AICORE_NUM_FOR_QUEUE] = {};
+    bool needGrow = false;
+    size_t bytes = 0;
+    for (size_t coreIdx = 0; coreIdx < MAX_AICORE_NUM_FOR_QUEUE; ++coreIdx) {
+        const uint32_t cap = std::max(capacity[coreIdx], perCoreMax[coreIdx]);
+        needGrow = needGrow || cap > capacity[coreIdx];
+        bytes += static_cast<size_t>(cap) * sizeof(CoreTaskState);
+    }
+    if (needGrow) {
+        void* block = DevAlloc(bytes); // 512-byte aligned and zeroed
+        if (block == nullptr) {
+            DEV_ERROR(CtrlErr::DEVICE_TASK_BUILD_FAILED, "#ctrl.task.stateflags: alloc %zu bytes failed.", bytes);
+            return;
+        }
+        auto* cursor = reinterpret_cast<CoreTaskState*>(block);
+        for (size_t coreIdx = 0; coreIdx < MAX_AICORE_NUM_FOR_QUEUE; ++coreIdx) {
+            const uint32_t cap = std::max(capacity[coreIdx], perCoreMax[coreIdx]);
+            rows[coreIdx] = cap != 0 ? cursor : nullptr;
+            capacity[coreIdx] = cap;
+            cursor += cap;
+        }
+    }
+    // The row array lives in device memory (rtMalloc) — the host cannot write it directly, so publish it with a
+    // runtime memcpy (host build only; the AICPU ctrl-task build returns via the grow-only region above).
+    const uint64_t arrayBytes = MAX_AICORE_NUM_FOR_QUEUE * sizeof(CoreTaskState*);
+    NormalizedRtMemcpy(reinterpret_cast<void*>(devProg_->devArgs.coreTaskStateRows), arrayBytes, rows, arrayBytes,
+                       RtMemcpyKind::HOST_TO_DEVICE);
+#endif
+    __sync_synchronize(); // publish the array before any calendar submission (memory-rules U4)
+}
+
+// Copies a prebuilt CalendarData blob (calendar_binary runtime option, produced off-line by
+// tools/scripts/build_calendar_bin.py from dyn_topo.txt + dump_calendar.json) into the workspace
+// slab and fixes its row pointers: no graph building, no per-node vectors at devtask-build time.
+void DeviceTaskContext::LoadCalendarSchedule(DynDeviceTask* dyntask, DevAscendProgram* devProg, uint32_t taskId)
+{
+    const CalendarBinaryEntry* entry = devProg->FindCalendarBinary(taskId);
+    DEV_ASSERT_MSG(CtrlErr::DEVICE_TASK_BUILD_FAILED, entry != nullptr,
+                   "#ctrl.task.calendar.binary: devtask %u has no blob in calendar_binary.", taskId);
+    // Program fingerprint — release-active, unlike the debug-gated CheckGraphCorrectness below:
+    // a binary built for another program version passes the magic/version/seqNo checks and would
+    // dispatch foreign task ids (or wait on foreign rows) on the aicores, so reject it before any
+    // blob data is trusted.
+    const uint64_t programHash = DevTaskSetHash(*dyntask);
+    DEV_ASSERT_MSG(CtrlErr::DEVICE_TASK_BUILD_FAILED, entry->taskSetHash == programHash,
+                   "#ctrl.task.calendar.fingerprint: devtask %u calendar binary task-set hash 0x%llx != 0x%llx — "
+                   "the binary was built for another program version, rebuild it with "
+                   "tools/scripts/build_calendar_bin.py from the current dyn_topo.txt.",
+                   taskId, static_cast<unsigned long long>(entry->taskSetHash),
+                   static_cast<unsigned long long>(programHash));
+    const auto* blobHdr = reinterpret_cast<const CalendarBinaryBlobHeader*>(devProg->calendarBinary.Data() +
+                                                                            entry->blobOffset);
+    const uint8_t* dense = reinterpret_cast<const uint8_t*>(blobHdr) + sizeof(CalendarBinaryBlobHeader);
+
+    const size_t allocSize = sizeof(CalendarData) + ALIGN8(blobHdr->denseBytes);
+    CalendarData* calendarPtr = ControlFlowAllocateSlab(
+                                    devProg_, allocSize,
+                                    workspace_->SlabAlloc(allocSize, WsAicpuSlabMemType::CALENDAR_DATA))
+                                    .As<CalendarData>();
+    new (calendarPtr) CalendarData;
+    dyntask->devTask.calendar = calendarPtr;
+    auto& calendar = *calendarPtr;
+    uint8_t* denseBase = reinterpret_cast<uint8_t*>(calendarPtr + 1);
+    if (blobHdr->denseBytes != 0) {
+        auto ret = memcpy_s(denseBase, blobHdr->denseBytes, dense, blobHdr->denseBytes);
+        DEV_ASSERT_MSG(CtrlErr::DEVICE_TASK_BUILD_FAILED, ret == 0,
+                       "#ctrl.task.calendar.binary: devtask %u dense copy failed.", taskId);
+    }
+    for (uint32_t coreIdx = 0; coreIdx < MAX_AICORE_NUM_FOR_QUEUE; ++coreIdx) {
+        calendar.coreCalendars[coreIdx] = blobHdr->coreCalOffsets[coreIdx] != CALENDAR_BINARY_NO_ROW ?
+                                              reinterpret_cast<TaskIDUnion*>(denseBase +
+                                                                             blobHdr->coreCalOffsets[coreIdx]) :
+                                              nullptr;
+        calendar.coreTasksNum[coreIdx] = static_cast<uint16_t>(blobHdr->coreTasksNum[coreIdx]);
+        calendar.taskPredRanges[coreIdx] = blobHdr->predRangeOffsets[coreIdx] != CALENDAR_BINARY_NO_ROW ?
+                                               reinterpret_cast<CalendarData::PredRange*>(
+                                                   denseBase + blobHdr->predRangeOffsets[coreIdx]) :
+                                               nullptr;
+    }
+    calendar.predPool = blobHdr->predPoolOffset != CALENDAR_BINARY_NO_ROW ?
+                            reinterpret_cast<CalendarData::QueuePosition*>(denseBase + blobHdr->predPoolOffset) :
+                            nullptr;
+
+    // The offline builder already sized the rows by this slice's perCoreMax: reuse them.
+    uint32_t perCoreMax[MAX_AICORE_NUM_FOR_QUEUE];
+    for (uint32_t coreIdx = 0; coreIdx < MAX_AICORE_NUM_FOR_QUEUE; ++coreIdx) {
+        perCoreMax[coreIdx] = blobHdr->coreTasksNum[coreIdx];
+    }
+    InitCoreTaskStates(perCoreMax);
+
+#ifndef __DEVICE__
+    DEV_IF_NONDEVICE
+    {
+        if (config::GetDebugOption<int64_t>(CFG_RUNTIME_DBEUG_MODE) == CFG_DEBUG_ALL) {
+            CheckGraphCorrectness(dyntask, devProg, calendar, taskId);
+        }
+    }
+#endif
+}
+
 int DeviceTaskContext::BuildDeviceTaskDataAndReadyQueue(DynDeviceTask* dyntask, uint32_t taskId,
                                                         DevAscendProgram* devProg)
 {
@@ -581,6 +733,9 @@ int DeviceTaskContext::BuildDeviceTaskDataAndReadyQueue(DynDeviceTask* dyntask, 
     dyntask->cceBinary = devProg->GetCceBinary(0);
     dyntask->aicpuLeafBinary = devProg->GetAicpuLeafBinary(0);
     DeviceStitchContext::CheckStitch(dyntask);
+    if (devProg->FindCalendarBinary(taskId) != nullptr) {
+        LoadCalendarSchedule(dyntask, devProg, taskId); // prebuilt blob: copy + pointer fixup
+    }
 
     DEV_VERBOSE_DEBUG("Build ready queue");
     PerfBegin(PERF_EVT_READY_QUEUE);
@@ -604,19 +759,23 @@ int DeviceTaskContext::BuildDeviceTaskDataAndReadyQueue(DynDeviceTask* dyntask, 
     DEV_DEBUG("Finish build a new device task");
 
     if (enableAicoreResolve_) {
-        DrcoRefreshSpecialTaskId(dyntask);
-        // 一层直通只收编后继到 middleQueue + 注册头，不预放置任何任务——Dispatch 必须照常
-        // 执行（就绪任务经 perCoreQueue 分发，其计数靠构建期 Precount 预记；跳过 Dispatch
-        // 会使回放期 DrcoReadyQueueDataRestore 镜像分发的任务执行后无计数，staticExecCount
-        // 恒差 readyTotal → finishFlag 永不置位 → 120s 超时）
-        (void)TryHeadReleaseFastPath(dyntask, devProg);
-        DispatchReadyQueueToCores(dyntask, devProg);
-        DispatchDieReadyQueueToCores(dyntask, devProg);
-        ComputeDrcoGraphFeatures(dyntask, devProg);
-        npu::tile_fwk::DrcoRootFuncListPrecountPerCoreTasks(dyntask->drcoRootFuncList, devProg->devArgs.nrValidAic,
-                                                            dyntask->drcoPrecountExecuted,
-                                                            dyntask->drcoPrecountFinishFlag);
-        DEV_IF_NONDEVICE { __atomic_store_n(&dyntask->drcoRootFuncList->devTaskFinished, 1u, __ATOMIC_RELEASE); }
+        // Dynamic DRCO build support is consumed only by C310 KernelEntryDrco;
+        // drcoRootFuncList is null elsewhere (calendar replay needs none of it).
+        if (dyntask->drcoRootFuncList != nullptr) {
+            DrcoRefreshSpecialTaskId(dyntask);
+            // 一层直通只收编后继到 middleQueue + 注册头，不预放置任何任务——Dispatch 必须照常
+            // 执行（就绪任务经 perCoreQueue 分发，其计数靠构建期 Precount 预记；跳过 Dispatch
+            // 会使回放期 DrcoReadyQueueDataRestore 镜像分发的任务执行后无计数，staticExecCount
+            // 恒差 readyTotal → finishFlag 永不置位 → 120s 超时）
+            (void)TryHeadReleaseFastPath(dyntask, devProg);
+            DispatchReadyQueueToCores(dyntask, devProg);
+            DispatchDieReadyQueueToCores(dyntask, devProg);
+            ComputeDrcoGraphFeatures(dyntask, devProg);
+            npu::tile_fwk::DrcoRootFuncListPrecountPerCoreTasks(dyntask->drcoRootFuncList, devProg->devArgs.nrValidAic,
+                                                                dyntask->drcoPrecountExecuted,
+                                                                dyntask->drcoPrecountFinishFlag);
+            DEV_IF_NONDEVICE { __atomic_store_n(&dyntask->drcoRootFuncList->devTaskFinished, 1u, __ATOMIC_RELEASE); }
+        }
     }
 
 #ifndef __DEVICE__
@@ -624,7 +783,8 @@ int DeviceTaskContext::BuildDeviceTaskDataAndReadyQueue(DynDeviceTask* dyntask, 
     {
         if (devProg->devArgs.enableEslModel ||
             config::GetDebugOption<int64_t>(CFG_RUNTIME_DBEUG_MODE) != CFG_DEBUG_NONE ||
-            config::GetRuntimeOption<int64_t>(CFG_RUN_MODE) == CFG_RUN_MODE_SIM) {
+            config::GetRuntimeOption<int64_t>(CFG_RUN_MODE) == CFG_RUN_MODE_SIM ||
+            config::GetRuntimeOption<bool>(CALENDAR_DUMP)) {
             dyntask->DumpTopo(devProg->devArgs.enableVFFusion);
         }
     }

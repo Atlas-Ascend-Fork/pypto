@@ -16,6 +16,7 @@
 #pragma once
 
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <string>
 #include <utility>
@@ -52,9 +53,11 @@ public:
 
     uint8_t* FindCtrlFlowCache(std::vector<std::vector<int64_t>>& inputs, bool isOriginShape);
     uint8_t* FindCtrlFlowCache(std::vector<DeviceTensorData>& inputs, bool isOriginShape);
-    /* storeToCache=false commits the value-depend slot (hash + device ptr + host mirror) in one write. */
+    /* storeToCache=false commits the value-depend slot (hash + device ptr + host mirror) in one write.
+     * devIdxToHostAddr (value-depend runtime check): device tensor idx -> staged host address map. */
     uint8_t* BuildControlFlowCache(std::vector<DeviceTensorData>& inputs, bool isOriginShape, bool storeToCache = true,
-                                   uint64_t valueDependHash = 0);
+                                   uint64_t valueDependHash = 0,
+                                   const std::map<size_t, uintptr_t>* devIdxToHostAddr = nullptr);
 
     int64_t GetWorkspaceSize(const std::vector<DeviceTensorData>& tensors);
 
@@ -71,6 +74,7 @@ public:
     const std::string& GetKernelname() const;
     bool DisableHostCtrlFlowCacheBuild() const;
     bool HasValueDepend() const { return devProg != nullptr && devProg->hasValueDepend != 0; }
+    bool IsValueDependRuntimeCheck() const { return devProg != nullptr && devProg->valueDependRuntimeCheck != 0; }
     const std::vector<size_t>& GetValueDependInputIndices() const;
     uint64_t GetCachedCtrlFlowHash() const { return valueDependCache_.hash; }
     uint8_t* GetValueDependDevCache() const { return valueDependCache_.devCache; }

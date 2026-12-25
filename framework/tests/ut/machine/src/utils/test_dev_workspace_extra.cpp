@@ -11,6 +11,7 @@
 
 #define private public
 #include "machine/utils/dynamic/dev_workspace.h"
+#include "calendar_binary_test_helper.h"
 #include "machine/utils/dynamic/dev_encode_workspace.h"
 #undef private
 
@@ -444,4 +445,192 @@ TEST_F(DevWorkspaceTest, DuppedStitchPoolReachedSubmitLimit_UsesEightyPercent)
     EXPECT_TRUE(DeviceWorkspaceAllocator::DuppedStitchPoolReachedSubmitLimit(usage));
     usage.limitMaxAllocatedCount = 0;
     EXPECT_FALSE(DeviceWorkspaceAllocator::DuppedStitchPoolReachedSubmitLimit(usage));
+}
+
+TEST_F(DevWorkspaceTest, CalendarSlabs_ZeroWithoutSchedule)
+{
+    DevAscendProgram prog{};
+    DeviceWorkspaceAllocator allocator(&prog);
+    EXPECT_EQ(allocator.CalendarDataSlabMemObjSize(), 0u);
+    EXPECT_EQ(allocator.CoreTaskStateSlabMemObjSize(), 0u);
+}
+
+namespace {
+// Blob dense area of a spec with per-core row lengths rowLens (no preds): calendar rows padded
+// to 8 per core, then one PredRange row per core — mirrors BuildCalendarBinaryFile's layout.
+size_t DenseBytesOfRows(const std::vector<uint32_t>& rowLens)
+{
+    size_t bytes = 0;
+    for (uint32_t len : rowLens) {
+        if (len != 0) {
+            bytes = ut::Align8Test(bytes + len * sizeof(uint32_t));
+        }
+    }
+    for (uint32_t len : rowLens) {
+        if (len != 0) {
+            bytes += len * sizeof(npu::tile_fwk::CalendarData::PredRange);
+        }
+    }
+    return bytes;
+}
+} // namespace
+
+TEST_F(DevWorkspaceTest, CalendarDataSlab_SizedByWidestSeqNoPerCoreMax)
+{
+    using ut::CalTaskSpec;
+    DevAscendProgram prog{};
+    std::vector<ut::CalBlobSpec> blobs;
+    ut::CalBlobSpec widest;
+    widest.seqNo = 0;
+    widest.cores = {
+        {0, {CalTaskSpec{10, {}}, CalTaskSpec{11, {}}}}, {1, {CalTaskSpec{12, {}}}}, {2, {CalTaskSpec{13, {}}}}};
+    ut::CalBlobSpec narrow;
+    narrow.seqNo = 1;
+    narrow.cores = {{0, {CalTaskSpec{14, {}}}}};
+    blobs = {widest, narrow};
+    ut::AttachCalendarBinary(prog, ut::BuildCalendarBinaryFile(blobs));
+    DeviceWorkspaceAllocator allocator(&prog);
+    const size_t dense0 = DenseBytesOfRows({2, 1, 1}); // seqNo 0 is the widest
+    const size_t expected = sizeof(npu::tile_fwk::CalendarData) + ut::Align8Test(dense0);
+    EXPECT_GT(expected, 0u);
+    EXPECT_EQ(allocator.CalendarDataSlabMemObjSize(), expected);
+}
+
+TEST_F(DevWorkspaceTest, CoreTaskStateSlab_SizesRealCoreCellsOnly)
+{
+    using ut::CalTaskSpec;
+    DevAscendProgram prog{};
+    ut::CalBlobSpec blob;
+    blob.seqNo = 0; // per-core row lengths 2/1/1 (fake-core/HUB tasks carry no row at all)
+    blob.cores = {
+        {0, {CalTaskSpec{10, {}}, CalTaskSpec{11, {}}}}, {1, {CalTaskSpec{12, {}}}}, {2, {CalTaskSpec{13, {}}}}};
+    ut::AttachCalendarBinary(prog, ut::BuildCalendarBinaryFile({blob}));
+    DeviceWorkspaceAllocator allocator(&prog);
+    const uint32_t expected = (2 + 1 + 1) * static_cast<uint32_t>(sizeof(npu::tile_fwk::CoreTaskState));
+    EXPECT_EQ(allocator.CoreTaskStateSlabMemObjSize(), expected);
+}
+
+// CalculateSlabCapacityPerType wrote only the entries whose size function is non-null and
+// non-zero; with Calendar off the CALENDAR_DATA / CORE_TASK_STATE size functions return 0, so
+// their slots stayed uninitialized while every caller (e.g. CalcGeneralMetadataSlabWorkspace)
+// reads the whole array for the workspace budget.
+TEST_F(DevWorkspaceTest, CalculateSlabCapacityPerType_InitializesSkippedTypes)
+{
+    DevAscendProgram prog{};
+    DeviceWorkspaceAllocator allocator(&prog);
+    constexpr uint32_t garbage = 0xA5A5A5A5u; // stand-in for an uninitialized stack slot
+    uint32_t slabCapacity[ToUnderlying(WsAicpuSlabMemType::SLAB_MEM_TYPE_BUTT)];
+    for (auto& entry : slabCapacity) {
+        entry = garbage;
+    }
+    allocator.CalculateSlabCapacityPerType(4096, slabCapacity,
+                                           ToUnderlying(WsAicpuSlabMemType::COHERENT_SLAB_MEM_TYPE_BUTT));
+    // Calendar off: the calendar-only slab types are skipped and must read back as 0
+    EXPECT_EQ(slabCapacity[ToUnderlying(WsAicpuSlabMemType::CALENDAR_DATA)], 0u);
+    EXPECT_EQ(slabCapacity[ToUnderlying(WsAicpuSlabMemType::CORE_TASK_STATE)], 0u);
+    // nothing in the written range may survive uninitialized
+    for (uint32_t i = 0; i < ToUnderlying(WsAicpuSlabMemType::COHERENT_SLAB_MEM_TYPE_BUTT); ++i) {
+        EXPECT_NE(slabCapacity[i], garbage) << "slot " << i << " left uninitialized";
+    }
+}
+
+// The function writes exactly [0, slabTypeNum): partial requests must not touch the rest.
+TEST_F(DevWorkspaceTest, CalculateSlabCapacityPerType_PartialCountWritesOnlyRequested)
+{
+    DevAscendProgram prog{};
+    DeviceWorkspaceAllocator allocator(&prog);
+    constexpr uint32_t garbage = 0xA5A5A5A5u;
+    uint32_t slabCapacity[ToUnderlying(WsAicpuSlabMemType::SLAB_MEM_TYPE_BUTT)];
+    for (auto& entry : slabCapacity) {
+        entry = garbage;
+    }
+    constexpr uint32_t requested = ToUnderlying(WsAicpuSlabMemType::DEV_DYN_TASK) + 1; // first 4 types
+    allocator.CalculateSlabCapacityPerType(4096, slabCapacity, requested);
+    for (uint32_t i = 0; i < requested; ++i) {
+        EXPECT_NE(slabCapacity[i], garbage) << "slot " << i << " not written";
+    }
+    for (uint32_t i = requested; i < ToUnderlying(WsAicpuSlabMemType::SLAB_MEM_TYPE_BUTT); ++i) {
+        EXPECT_EQ(slabCapacity[i], garbage) << "slot " << i << " written past slabTypeNum";
+    }
+}
+
+// The CoreTaskState row table (140 pointers + 140 capacities) is calendar-mode state; it must be
+// built lazily by the first grow-only fill and reused afterwards, so non-calendar programs never
+// pay it in every DeviceWorkspaceAllocator.
+TEST_F(DevWorkspaceTest, CoreTaskStateTable_LazyAllocatedOnFirstGrowOnlyFill)
+{
+    DevAscendProgram prog{};
+    DeviceWorkspaceAllocator allocator(&prog);
+    EXPECT_EQ(allocator.coreTaskStateTable_, nullptr); // fresh allocator: no table yet
+    uint32_t perCoreMax[MAX_AICORE_NUM_FOR_QUEUE] = {};
+    CoreTaskState* rows[MAX_AICORE_NUM_FOR_QUEUE] = {};
+    // all-zero fill: no slab growth and null rows, but the table is created
+    EXPECT_TRUE(allocator.AllocCoreTaskStateRowsGrowOnly(perCoreMax, rows));
+    EXPECT_NE(allocator.coreTaskStateTable_, nullptr);
+    for (CoreTaskState* row : rows) {
+        EXPECT_EQ(row, nullptr);
+    }
+    // a second fill reuses the same table (no reallocation)
+    auto* table = allocator.coreTaskStateTable_;
+    EXPECT_TRUE(allocator.AllocCoreTaskStateRowsGrowOnly(perCoreMax, rows));
+    EXPECT_EQ(allocator.coreTaskStateTable_, table);
+}
+
+// Non-calendar use (parallel-ws switching, slab sizing) must never build the table.
+TEST_F(DevWorkspaceTest, CoreTaskStateTable_NotBuiltByNonCalendarUse)
+{
+    DevAscendProgram prog{};
+    DeviceWorkspaceAllocator allocator(&prog);
+    allocator.SwitchWParallelWorkSpace(1);
+    uint32_t slabCapacity[ToUnderlying(WsAicpuSlabMemType::COHERENT_SLAB_MEM_TYPE_BUTT)] = {};
+    allocator.CalculateSlabCapacityPerType(4096, slabCapacity,
+                                           ToUnderlying(WsAicpuSlabMemType::COHERENT_SLAB_MEM_TYPE_BUTT));
+    EXPECT_EQ(allocator.coreTaskStateTable_, nullptr);
+}
+
+// The grow-only fill aggregates per-core maxima ACROSS device tasks: two device tasks
+// (seqNo 0/1) with schedules on disjoint cores request 16 cells ([8,0]+[0,8]) together,
+// beyond the largest single device task's total (8 cells); the pre-registered slab objSize
+// must cover it (RegistCache rejects a larger re-registration with a task-build assert).
+TEST_F(DevWorkspaceTest, CoreTaskStateSlab_CoversCrossDevTaskPerCoreMaxima)
+{
+    using ut::CalTaskSpec;
+    DevAscendProgram prog{};
+    std::vector<CalTaskSpec> rowA; // 8 tasks on core 0
+    for (uint32_t t = 0; t < 8; ++t) {
+        rowA.push_back(CalTaskSpec{100u + t, {}});
+    }
+    std::vector<CalTaskSpec> rowB; // 8 tasks on core 1
+    for (uint32_t t = 0; t < 8; ++t) {
+        rowB.push_back(CalTaskSpec{200u + t, {}});
+    }
+    ut::CalBlobSpec blobA;
+    blobA.seqNo = 0;
+    blobA.cores = {{0, rowA}};
+    ut::CalBlobSpec blobB;
+    blobB.seqNo = 1;
+    blobB.cores = {{1, rowB}};
+    ut::AttachCalendarBinary(prog, ut::BuildCalendarBinaryFile({blobA, blobB}));
+    DeviceWorkspaceAllocator allocator(&prog);
+    // largest single device task total: 8 cells; sum of per-core maxima across device tasks: 16
+    EXPECT_EQ(allocator.CoreTaskStateSlabMemObjSize(), 16u * sizeof(npu::tile_fwk::CoreTaskState));
+}
+
+// Per core the fill keeps the largest row any device task loaded, not the sum of them:
+// two device tasks (seqNo 0/1) sharing core 0 size it to 6 cells (the larger row), never 10.
+TEST_F(DevWorkspaceTest, CoreTaskStateSlab_PerCoreMaxNotSumAcrossDevTasks)
+{
+    using ut::CalTaskSpec;
+    DevAscendProgram prog{};
+    ut::CalBlobSpec blobA; // core 0: 4 tasks
+    blobA.seqNo = 0;
+    blobA.cores = {{0, {CalTaskSpec{10, {}}, CalTaskSpec{11, {}}, CalTaskSpec{12, {}}, CalTaskSpec{13, {}}}}};
+    ut::CalBlobSpec blobB; // core 0: 6 tasks
+    blobB.seqNo = 1;
+    blobB.cores = {{0,
+                    {CalTaskSpec{20, {}}, CalTaskSpec{21, {}}, CalTaskSpec{22, {}}, CalTaskSpec{23, {}},
+                     CalTaskSpec{24, {}}, CalTaskSpec{25, {}}}}};
+    ut::AttachCalendarBinary(prog, ut::BuildCalendarBinaryFile({blobA, blobB}));
+    DeviceWorkspaceAllocator allocator(&prog);
+    EXPECT_EQ(allocator.CoreTaskStateSlabMemObjSize(), 6u * sizeof(npu::tile_fwk::CoreTaskState));
 }

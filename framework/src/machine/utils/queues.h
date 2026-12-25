@@ -21,7 +21,6 @@
 #include "tilefwk/core_func_data.h"
 #include "tilefwk/error_code.h"
 #include "machine/utils/device_log.h"
-#include "machine/utils/dynamic/dev_encode_types.h"
 #include <string>
 #include <sstream>
 #include <mutex>
@@ -37,6 +36,7 @@ struct QueueGeneric {
         head_ = 0;
         tail_ = rhs.Size();
         if (Capacity() == 0) {
+            ASSERT(SchedErr::READY_QUEUE_OVERFLOW, rhs.Size() == 0); // zero-capacity queue can only accept empty source
             return *this;
         }
         ASSERT(SchedErr::READY_QUEUE_OVERFLOW, rhs.Size() <= Capacity());
@@ -80,7 +80,11 @@ struct QueueGeneric {
 
     typedef T ValueType;
 
-    void Reloc(dynamic::RelocRange& r) { r.Reloc(this->elem_); }
+    template <typename Relocator>
+    void Reloc(Relocator& r)
+    {
+        r.Reloc(this->elem_);
+    }
 
 protected:
     uint32_t head_;
@@ -202,13 +206,8 @@ struct LockableQueueGeneric : public QueueGeneric<T> {
 
 private:
     size_t lockFlag_;
-
     using QueueGeneric<T>::Size;
 };
-
-// aic aiv 已经ready的core function id队列
-typedef LockableQueueGeneric<uint32_t> ReadyCoreFunctionQueue;
-typedef QueueGeneric<uint32_t> ReadyCoreFunctionQueueUnsafe;
 
 } // namespace npu::tile_fwk
 

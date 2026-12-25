@@ -21,7 +21,15 @@
 #include "nlohmann/json.hpp"
 using json = nlohmann::json;
 
-namespace npu::tile_fwk::dynamic {
+namespace npu::tile_fwk {
+struct FedProfDeviceArgs;
+
+namespace dynamic {
+// Replay launches do not rebuild the devtask (no DumpTopo): carry the graph's dyn_topo from its
+// build folder into the current run folder so calendar/swimlane dumps keep working.
+void FedProfEnsureTopoInRunFolder();
+// Calendar dump: builds schedule.json from the per-core prof data and invokes dump_calendar.py
+// (dyn_topo.txt + schedule.json -> dump_calendar.json).
 void FedProfPerCoreMixSyncEventDumpJsonList(json& mixSyncEventArray, const FedProfLeafTaskProf& taskStat,
                                             const FedProfPerCoreProf* perCoreProf);
 void FedProfPerCoreDumpJson(json& perCoreProfObj, FedProfPerCoreProf* perCoreProf, uint32_t coreIdx,
@@ -36,5 +44,6 @@ void FedProfLaunchAicpuDevTaskDumpJson(uint32_t tid, uint32_t type, json& devTas
 void FedProfLaunchAicpuDumpJson(json& launchObjList, uint32_t nrAicpu, uint32_t scheCpuNum, const uint32_t& freq,
                                 const uint32_t& currLaunchRound, const uint32_t& lastDumpRound,
                                 const std::vector<FedProfAicpuProf*>& aicpuProfList);
-} // namespace npu::tile_fwk::dynamic
+} // namespace dynamic
+} // namespace npu::tile_fwk
 #endif

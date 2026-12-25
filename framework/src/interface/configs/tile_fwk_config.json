@@ -29,6 +29,8 @@
     "runtime": {
         "device_sched_mode": 0,
         "run_mode": 0,
+        "calendar_schedule": "",
+        "calendar_dump": false,
         "stitch_function_max_num": 128,
         "max_workspace_kb": 0,
         "stitch_function_num_per_pool": [0, 0, 0],

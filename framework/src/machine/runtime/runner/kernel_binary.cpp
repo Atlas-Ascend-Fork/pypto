@@ -242,7 +242,8 @@ uint8_t* KernelBinary::FindCtrlFlowCache(std::vector<DeviceTensorData>& inputs, 
 }
 
 uint8_t* KernelBinary::BuildControlFlowCache(std::vector<DeviceTensorData>& inputs, bool isOriginShape,
-                                             bool storeToCache, uint64_t valueDependHash)
+                                             bool storeToCache, uint64_t valueDependHash,
+                                             const std::map<size_t, uintptr_t>* devIdxToHostAddr)
 {
     DeviceLauncherConfig config;
     DeviceLauncher::DeviceLauncherConfigFillDeviceInfo(config);
@@ -254,7 +255,7 @@ uint8_t* KernelBinary::BuildControlFlowCache(std::vector<DeviceTensorData>& inpu
     std::vector<DeviceTensorData> inputList(inputs.begin(), inputs.begin() + inputCount);
     std::vector<DeviceTensorData> outputList(inputs.begin() + inputCount, inputs.end());
     int ret = EmulationLauncher::BuildControlFlowCache(dynFunc.get(), memUtils, inputList, outputList, &ctrlCache,
-                                                       config);
+                                                       config, devIdxToHostAddr);
     if (ret != 0) {
         COMPILER_LOGE(CtrlErr::DEVICE_TASK_BUILD_FAILED, "control flow cache failed %d", ret);
         return nullptr;
@@ -744,10 +745,13 @@ int KernelBinary::InitDeviceArgsCore(DeviceArgs& args)
     args.nrAiv = args.nrAic * GetAivNumPerCore(args.archInfo);
     uint64_t nrCore = regs.size() + AICPU_NUM_OF_RUN_AICPU_TASKS;
     args.sharedBuffer = reinterpret_cast<uint64_t>(DevAlloc(nrCore * SHARED_BUFFER_SIZE));
+    args.coreTaskStateRows = reinterpret_cast<uint64_t>(
+        DevAlloc(npu::tile_fwk::MAX_AICORE_NUM_FOR_QUEUE * sizeof(npu::tile_fwk::CoreTaskState*))); // zeroed
     args.corePmuAddr = reinterpret_cast<uint64_t>(DevAlloc(nrCore * PMU_BUFFER_SIZE));
-    if (args.sharedBuffer == 0 || args.corePmuAddr == 0) {
-        MACHINE_LOGE(DevCommonErr::ALLOC_FAILED, "Failed to allocate sharedBuffer[%lu] or corePmuAddr[%lu].",
-                     args.sharedBuffer, args.corePmuAddr);
+    if (args.sharedBuffer == 0 || args.corePmuAddr == 0 || args.coreTaskStateRows == 0) {
+        MACHINE_LOGE(DevCommonErr::ALLOC_FAILED,
+                     "Failed to allocate sharedBuffer[%lu] or corePmuAddr[%lu] or coreTaskStateRows[%lu].",
+                     args.sharedBuffer, args.corePmuAddr, args.coreTaskStateRows);
         return static_cast<int>(DevCommonErr::ALLOC_FAILED);
     }
 
@@ -865,6 +869,7 @@ void KernelBinary::InitMetaData(DeviceArgs& devArgs)
         devArgs.fedProfAddrList[kind] = g_deviceArgs.fedProfAddrList[kind];
     }
     devArgs.devDfxArgAddr = g_deviceArgs.devDfxArgAddr;
+    devArgs.coreTaskStateRows = g_deviceArgs.coreTaskStateRows;
 }
 
 bool KernelBinary::GetEnableDumpDevPref()

@@ -14,6 +14,7 @@
  */
 
 #include "machine/runtime/runner/fed_prof_holder.h"
+#include <algorithm>
 #include "tilefwk/pypto_fwk_log.h"
 #include "adapter/api/runtime_api.h"
 #include "machine/runtime/runner/fed_prof_io_json.h"
@@ -48,7 +49,8 @@ uint64_t FedProfPerCoreProfHolder::DeviceDataAllocate(const FedProfDeviceArgs& d
         return GetDevAddr();
     }
     bool debugEnable = !dynamic::DeviceLauncher::IsCaptureMode() && config::IsRuntimeDebugAllEnabled();
-    if (!debugEnable && GetEnvVar("DUMP_DEVICE_PERF") != "true" && HostProf::GetInstance().GetHostProfType() != 1) {
+    if (!debugEnable && GetEnvVar("DUMP_DEVICE_PERF") != "true" && HostProf::GetInstance().GetHostProfType() != 1 &&
+        !config::GetRuntimeOption<bool>(CALENDAR_DUMP) && !dynamic::LauncherRouter::IsCalendarDeviceExecution()) {
         return 0;
     }
     auto ptr = DevMallocWithAlignSize(
@@ -83,18 +85,64 @@ void FedProfPerCoreProfHolder::DeviceDataGetBase(std::vector<uint8_t>& hostBuffe
                                                  const FedProfDeviceArgs& devArgs, FedProfLaunchArgs launchArgs)
 {
     UNUSED(launchArgs);
+    constexpr size_t devTaskOff = sizeof(FedProfPerCoreStatus);
+    constexpr size_t taskListOff = sizeof(FedProfPerCoreProf);
+    constexpr size_t syncOff = taskListOff +
+                               static_cast<size_t>(FED_PROF_LEAF_TASK_MAX_COUNT) * sizeof(FedProfLeafTaskProf);
     uint32_t totalBlockNum = devArgs.nrAic + devArgs.nrAiv + AICPU_NUM_OF_RUN_AICPU_TASKS;
-    uint64_t dataSize = static_cast<uint64_t>(totalBlockNum) * FED_PROF_PER_CORE_PROF_ALIGNED_SIZE;
-    hostBuffer.resize(dataSize);
-    auto ret = NormalizedRtMemcpy(hostBuffer.data(), dataSize, dynamic::ValueToPtr(devAddr_), dataSize,
-                                  RtMemcpyKind::DEVICE_TO_HOST);
-    if (ret != 0) {
-        MACHINE_LOGW("task perf D2H copy failed ret: %d, block num: %u", ret, totalBlockNum);
-    }
+    hostBuffer.resize(static_cast<uint64_t>(totalBlockNum) * FED_PROF_PER_CORE_PROF_ALIGNED_SIZE);
     dataList.resize(totalBlockNum);
+    bool debugEnable = config::GetDebugOption<int64_t>(CFG_RUNTIME_DBEUG_MODE) != CFG_DEBUG_NONE;
+    // The DUMP_DEVICE_PERF dump thread reads aicoreDevTaskInfo with debug mode off too.
+    bool devTaskEnable = debugEnable || GetEnvVar("DUMP_DEVICE_PERF") == "true";
+    // syncEvents feed the debug swimlanes and the calendar schedule.json (dumped without debug mode too).
+    bool syncEventEnable = debugEnable || config::GetRuntimeOption<bool>(CALENDAR_DUMP);
+    uint8_t* devBase = reinterpret_cast<uint8_t*>(dynamic::ValueToPtr(devAddr_));
+
     for (uint32_t index = 0; index < totalBlockNum; ++index) {
-        dataList[index] = reinterpret_cast<FedProfDataBase*>(
-            hostBuffer.data() + static_cast<uint64_t>(index) * FED_PROF_PER_CORE_PROF_ALIGNED_SIZE);
+        uint8_t* dev = devBase + static_cast<uint64_t>(index) * FED_PROF_PER_CORE_PROF_ALIGNED_SIZE;
+        uint8_t* host = hostBuffer.data() + static_cast<uint64_t>(index) * FED_PROF_PER_CORE_PROF_ALIGNED_SIZE;
+        dataList[index] = reinterpret_cast<FedProfDataBase*>(host);
+        NormalizedRtMemcpy(host, sizeof(FedProfPerCoreStatus), dev, sizeof(FedProfPerCoreStatus),
+                           RtMemcpyKind::DEVICE_TO_HOST);
+        auto* prof = reinterpret_cast<FedProfPerCoreProf*>(host);
+        int64_t numTasks = std::clamp<int64_t>(prof->status.leafTaskCount, 0,
+                                               static_cast<int64_t>(FED_PROF_LEAF_TASK_MAX_COUNT));
+        size_t taskBytes = static_cast<size_t>(numTasks) * sizeof(FedProfLeafTaskProf);
+        if (devTaskEnable) {
+            int64_t numDev = std::clamp<int64_t>(prof->status.currLaunchRound + 1, 0,
+                                                 static_cast<int64_t>(FED_PROF_DEV_TASK_MAX_COUNT));
+            size_t devBytes = static_cast<size_t>(numDev) * sizeof(FedProfDevTaskProf);
+            NormalizedRtMemcpy(host + devTaskOff, devBytes, dev + devTaskOff, devBytes, RtMemcpyKind::DEVICE_TO_HOST);
+        }
+        NormalizedRtMemcpy(host + taskListOff, taskBytes, dev + taskListOff, taskBytes, RtMemcpyKind::DEVICE_TO_HOST);
+        if (syncEventEnable) {
+            // Copy the sync pools by the actual end offsets from the copied task list: the pools are chained
+            // per task, so the max end covers all events (an AVG_COUNT estimate lost the tail).
+            const auto* taskStats = reinterpret_cast<const FedProfLeafTaskProf*>(host + taskListOff);
+            size_t setEnd = syncOff;
+            size_t waitEnd = syncOff + FED_PROF_DEV_TASK_MIX_SYNC_EVENT_COUNT;
+            for (int64_t t = 0; t < numTasks; ++t) {
+                if (taskStats[t].perfDataBaseAddr == 0) {
+                    continue; // not initialized by the device instrumentation
+                }
+                setEnd = std::max(
+                    setEnd, static_cast<size_t>(taskStats[t].setEventAddr) +
+                                static_cast<size_t>(std::max<int64_t>(taskStats[t].setEventNum, 0)) * sizeof(uint64_t));
+                waitEnd = std::max(waitEnd, static_cast<size_t>(taskStats[t].waitEventAddr) +
+                                                static_cast<size_t>(std::max<int64_t>(taskStats[t].waitEventNum, 0)) *
+                                                    sizeof(uint64_t));
+            }
+            // Clamp into the pool bounds: no reads outside this core's region.
+            size_t setBytes = std::clamp(setEnd, syncOff, syncOff + FED_PROF_DEV_TASK_MIX_SYNC_EVENT_COUNT) - syncOff;
+            size_t waitBytes = std::clamp(waitEnd, syncOff + FED_PROF_DEV_TASK_MIX_SYNC_EVENT_COUNT,
+                                          syncOff + 2 * FED_PROF_DEV_TASK_MIX_SYNC_EVENT_COUNT) -
+                               (syncOff + FED_PROF_DEV_TASK_MIX_SYNC_EVENT_COUNT);
+            NormalizedRtMemcpy(host + syncOff, setBytes, dev + syncOff, setBytes, RtMemcpyKind::DEVICE_TO_HOST);
+            NormalizedRtMemcpy(host + syncOff + FED_PROF_DEV_TASK_MIX_SYNC_EVENT_COUNT, waitBytes,
+                               dev + syncOff + FED_PROF_DEV_TASK_MIX_SYNC_EVENT_COUNT, waitBytes,
+                               RtMemcpyKind::DEVICE_TO_HOST);
+        }
     }
 }
 

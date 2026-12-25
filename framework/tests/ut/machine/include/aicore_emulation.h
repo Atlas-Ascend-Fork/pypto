@@ -212,11 +212,14 @@ private:
 #define wait_flag(...)
 #define set_mask_norm(...)
 
+#ifndef PYPTO_HOST_GET_SYS_CNT
+#define PYPTO_HOST_GET_SYS_CNT
 static inline uint64_t get_sys_cnt()
 {
     auto cnt = npu::tile_fwk::machine::AicoreEmulationManager::GetInstance().GetEmulation()->AicoreGetSysCnt();
     return cnt;
 }
+#endif
 
 static inline int64_t get_coreid()
 {

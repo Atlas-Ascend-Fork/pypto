@@ -414,8 +414,9 @@ INLINE void ResetIpcReg()
 #include "tilefwk/aicore_entry_devtask.h"
 
 #if IS_AICORE
-#if ENABLE_AICORE_RESOLVE && (defined(__DAV_C310__) || defined(__DAV_920R1__))
-#include "tilefwk/aicore_entry_drco.h"
+#if ENABLE_AICORE_RESOLVE
+#include "tilefwk/aicore_entry_drco.h"     // __DAV_C310__ || __DAV_920R1__ KernelEntryDrco flow
+#include "tilefwk/aicore_entry_calendar.h" // calendar submode (any arch) flow
 #endif
 #endif
 
@@ -423,9 +424,17 @@ INLINE void KernelEntry(int64_t ffts_addr, int64_t inputs, int64_t outputs, int6
                         int64_t cfgdata)
 {
 #if IS_AICORE
-#if ENABLE_AICORE_RESOLVE && (defined(__DAV_C310__) || defined(__DAV_920R1__))
+#if ENABLE_AICORE_RESOLVE
+    // With a schedule, KernelEntryCalendar runs on any arch; without one, only C310 runs KernelEntryDrco — the rest
+    // falls through to the AICPU flow.
+    if (((DeviceArgs*)cfgdata)->enableCalendar) {
+        KernelEntryCalendar(ffts_addr, inputs, outputs, workspace, tilingdata, cfgdata);
+        return;
+    }
+#if defined(__DAV_C310__) || defined(__DAV_920R1__)
     KernelEntryDrco(ffts_addr, inputs, outputs, workspace, tilingdata, cfgdata);
     return;
+#endif
 #endif
 #endif
     uint64_t start = get_sys_cnt();

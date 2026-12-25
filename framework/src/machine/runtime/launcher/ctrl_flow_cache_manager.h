@@ -84,6 +84,8 @@ public:
 private:
     CtrlFlowCacheManager() = default;
     ~CtrlFlowCacheManager() = default;
+
+    uint8_t* FindOrBuildValueDependDevCache(KernelBinary* kernel, std::vector<DeviceTensorData>& tensors);
 };
 
 } // namespace npu::tile_fwk::dynamic

@@ -29,6 +29,8 @@ enum class WsAicpuSlabMemType : uint8_t {
     VEC_STITCHED_LIST,
     DEV_DYN_TASK,
     SHMEM_WAIT_UNTIL_CACHE,
+    CALENDAR_DATA,
+    CORE_TASK_STATE,
     COHERENT_SLAB_MEM_TYPE_BUTT, // add new slabmemtype should be above this type
     READY_QUE,
     DIE_READY_QUE,
@@ -73,12 +75,16 @@ inline const char* SlabMemTypeName(uint32_t type)
             return "SKIPPABLE_HUB";
         case WsAicpuSlabMemType::DUPPED_STITCH:
             return "DUPPED_STITCH";
+        case WsAicpuSlabMemType::CALENDAR_DATA:
+            return "CALENDAR_DATA";
+        case WsAicpuSlabMemType::CORE_TASK_STATE:
+            return "CORE_TASK_STATE";
         default:
             return "INVALID";
     }
 }
 /*[AddSlabMeta] 新增元数据：类型个数超过该值时同步加大，并同步 kSlabTypeBudgetCount*/
-constexpr int SLAB_ALLOCATOR_MAX_CACHES = 16;
+constexpr int SLAB_ALLOCATOR_MAX_CACHES = 18;
 constexpr uint32_t SLAB_ALIGN_GRANULARITY = 64;
 
 constexpr uint64_t SLAB_OBJ_MAGIC = 0xDEADBEEFCAFEBABEULL;

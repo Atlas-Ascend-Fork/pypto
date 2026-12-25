@@ -20,8 +20,11 @@
 #include "interface/cache/function_cache.h"
 namespace npu::tile_fwk {
 class ExprBatchGenerator;
+class Function;
 
 MachineTask* GenCode(MachineTask* task, FunctionCache& cache);
+
+void ReEncodeDevProg(Function* function);
 
 struct Linker {
     SymbolicSymbolTable& symbolTable_;

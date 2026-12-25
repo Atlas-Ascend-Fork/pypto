@@ -392,6 +392,16 @@ void ValDependTensorMeta::CheckValueDependCpuTensor()
     if (currDynFuncAttr == nullptr) {
         return;
     }
+    const auto& inputLogicalList = currDynFuncAttr->startArgsInputLogicalTensorList;
+    auto findInputIndex = [&inputLogicalList](const std::string& tensorName) -> size_t {
+        for (size_t i = 0; i < inputLogicalList.size(); i++) {
+            if (tensorName == inputLogicalList[i]->Symbol()) {
+                return i;
+            }
+        }
+        return inputLogicalList.size();
+    };
+    std::vector<size_t> runtimeCheckIndices; // value-depend inputs without a cpu twin
     for (const auto& name : valueDependTensorNames) {
         std::string rawName = name;
         if (CheckArgPrefix(rawName)) {
@@ -404,11 +414,32 @@ void ValDependTensorMeta::CheckValueDependCpuTensor()
                 break;
             }
         }
-        if (!hasCpu) {
-            disableCtrlFlowCache = true;
-            break;
+        if (hasCpu) {
+            continue;
         }
+        size_t inputIdx = findInputIndex(rawName);
+        if (inputIdx == inputLogicalList.size()) {
+            // Unresolved: keep the cache disabled.
+            disableCtrlFlowCache = true;
+            return;
+        }
+        runtimeCheckIndices.push_back(inputIdx);
     }
+    if (runtimeCheckIndices.empty()) {
+        // All inputs have cpu twins: upstream path.
+        return;
+    }
+    if (!hasValueDepend) {
+        // Inconsistent value-depend signals: stay conservative.
+        disableCtrlFlowCache = true;
+        return;
+    }
+    // Mixed inputs: keep the cpu-twin indices (A_cpu) in the cache key, add the device-only
+    // ones (B); only the runtime-check subset is copied back at launch.
+    currDynFuncAttr->valueDependRuntimeCheck = true;
+    auto& keyIndices = currDynFuncAttr->valueDependInputIndices;
+    keyIndices.insert(keyIndices.end(), runtimeCheckIndices.begin(), runtimeCheckIndices.end());
+    currDynFuncAttr->valueDependRuntimeCheckIndices = std::move(runtimeCheckIndices);
 }
 
 void InsertWaitCoreStart(SymbolicExpressionTable* exprTable, std::ostringstream& controlFlowOss,
@@ -577,6 +608,15 @@ static void SetDyndevProgBinary(Function* function, bool disableCtrlFlowCache, b
         SaveFile(config::LogTopFolder() + "/program.tifwkbin", dynAttrPtr->devProgBinary);
     }
     MACHINE_LOGI("Dev prog binary size is: %zu bytes", dynAttrPtr->devProgBinary.size());
+}
+
+void ReEncodeDevProg(Function* function)
+{
+    std::shared_ptr<DyndevFunctionAttribute> dynAttrPtr = function->GetDyndevAttribute();
+    auto* oldProg = reinterpret_cast<dynamic::DevAscendProgram*>(dynAttrPtr->devProgBinary.data());
+    auto stitchUpdateSlotMaskMap = dynamic::BuildStitchUpdateSlotMaskMap(dynAttrPtr);
+    SetDyndevProgBinary(function, oldProg->disableCtrlFlowCache != 0, oldProg->hasValueDepend != 0,
+                        &stitchUpdateSlotMaskMap);
 }
 
 std::vector<SymbolicExpressionTable*> GetAllExpressionTable(
@@ -877,6 +917,18 @@ static void RunBuildControlFlowStage(IrBackendContext& irBackendCtx, FunctionCac
     } else {
         EmitControlFlowSources(cache, linker, function, attr, expName, exprSrcFiles, valDependTensorMeta,
                                controlFlowOss, expressionOss, slotIdxMapping);
+    }
+    // CheckExprDependCore only covers loop bounds/conds — scan ALL expression tables for
+    // data-reading tensors (view offsets, stitch params like block_table).
+    auto& exprTableGroup = linker.GetExpressionTableDictGroup();
+    for (SymbolicExpressionTable* exprTable : GetAllExpressionTable(exprTableGroup)) {
+        for (const auto& expr : exprTable->GetPrimaryExpressionSet()) {
+            if (expr != nullptr) {
+                SymbolicExpressionTable::CheckExprDependCore(expr, valDependTensorMeta.tensorNameToDependCore,
+                                                             valDependTensorMeta.valDependMap,
+                                                             valDependTensorMeta.valueDependTensorNames);
+            }
+        }
     }
     valDependTensorMeta.CheckValueDependCpuTensor();
     expressionOss << "#endif/*TILE_FWK_EXPRESSION_H*/"

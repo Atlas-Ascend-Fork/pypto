@@ -36,6 +36,9 @@ public:
     uint64_t DeviceDataAllocate(FedProfKind kind);
     void PerCoreProfResetData() const;
     void PerCoreProfSync(bool debugEnable);
+    // Calendar-replay E2E line only: skip swimlane/bubble artifacts, python subprocess, full-size D2H.
+    void PerCoreProfDumpE2EOnly();
+    void DumpCalendar(uint32_t blockDim);
     int SetDebugEnable(const ToSubMachineConfig& profLevelConfig);
 
     // PGO (Profiling Guided Optimization) support.

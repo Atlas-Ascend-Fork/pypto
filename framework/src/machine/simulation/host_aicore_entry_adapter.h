@@ -53,12 +53,15 @@ typedef uint64_t mem_dsb_t;
 #define wait_flag_dev(...) std::atomic_thread_fence(std::memory_order_seq_cst)
 #endif
 
+#ifndef PYPTO_HOST_GET_SYS_CNT
+#define PYPTO_HOST_GET_SYS_CNT
 static inline uint64_t get_sys_cnt()
 {
     auto now = std::chrono::steady_clock::now().time_since_epoch();
     auto ns = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(now).count());
     return ns / 10;
 }
+#endif
 
 static inline int64_t get_coreid() { return npu::tile_fwk::dynamic::HostCoreCtx::Current().phyId; }
 

@@ -48,6 +48,7 @@
 #include "machine/runtime/memory_utils/eslmodel_memory_utils.h"
 #include "machine/utils/dynamic/dev_start_args.h"
 #include "machine/runtime/launcher/launcher_router.h"
+#include "machine/host/host_codegen.h"
 #include "machine/host/perf_analysis.h"
 #include "bindings/torch_tensor_converter.h"
 
@@ -485,6 +486,22 @@ public:
         return kernel;
     }
 
+    void ReEncode()
+    {
+        std::vector<std::shared_ptr<Function>> pinnedGraph;
+        for (const auto& entry : Program::GetInstance().GetFunctionMap()) {
+            pinnedGraph.push_back(entry.second);
+        }
+        for (size_t i = 0; i < kernels.size(); i++) {
+            // Re-encode first, then rebuild: the new kernel must cache the NEW devProgBinary.
+            auto funcSharedPtr = Program::GetInstance().GetFunctionSharedPtr(kernels[i]->GetFunction());
+            ReEncodeDevProg(funcSharedPtr.get());
+            auto* newKernel = new KernelBinary(funcSharedPtr, pinnedGraph);
+            delete kernels[i];
+            kernels[i] = newKernel;
+        }
+    }
+
     int64_t GetWorkspaceSize(KernelBinary* kernel, std::vector<DeviceTensorData>& tensors)
     {
         return kernel->GetWorkspaceSize(tensors);
@@ -720,6 +737,7 @@ void LaunchKernelTorch(py::object&, int64_t, py::sequence&, py::sequence&) {}
 class KernelModule {
 public:
     KernelModule(py::object&) { InstallTerminateHandler(); }
+    void ReEncode() {}
 };
 using KernelModulePtr = std::shared_ptr<KernelModule>;
 #endif
@@ -748,6 +766,8 @@ void BindRuntime(py::module_& m)
         .def("GetShape", &DeviceTensorData::GetShape)
         .def("GetDataType", &DeviceTensorData::GetDataType);
 
-    py::class_<KernelModule, KernelModulePtr>(m, "KernelModule").def(py::init<py::object&>());
+    py::class_<KernelModule, KernelModulePtr>(m, "KernelModule")
+        .def(py::init<py::object&>())
+        .def("ReEncode", &KernelModule::ReEncode);
 }
 } // namespace pypto

@@ -63,11 +63,28 @@ inline constexpr const char* FunctionMemoryAllocFailureName(FunctionMemoryAllocF
     }
 }
 
+// CalendarData memory layout (host-side only — the aicore build reads the rows but never sizes them):
+// header + dense rows sized by the calendar slice's real-core task counts (predCells = flattened
+// pred entries); rows pack densely (4-byte QueuePosition); PredRange rows are 8-byte aligned.
+// Single source for the workspace slab pre-registration and the actual slab allocation.
+#define ALIGN8(v) (((v) + 7) & ~size_t{7})
+inline size_t CalendarDataAllocSize(const uint32_t (&perCoreMax)[npu::tile_fwk::MAX_AICORE_NUM_FOR_QUEUE],
+                                    uint32_t predCells)
+{
+    size_t totalCells = 0;
+    for (size_t coreIdx = 0; coreIdx < npu::tile_fwk::MAX_AICORE_NUM_FOR_QUEUE; ++coreIdx) {
+        totalCells += perCoreMax[coreIdx];
+    }
+    return sizeof(npu::tile_fwk::CalendarData) + ALIGN8(totalCells * sizeof(npu::tile_fwk::TaskIDUnion)) +
+           ALIGN8(totalCells * sizeof(npu::tile_fwk::CalendarData::PredRange)) +
+           predCells * sizeof(npu::tile_fwk::CalendarData::QueuePosition);
+}
+
 class DeviceWorkspaceAllocator {
 public:
     DeviceWorkspaceAllocator() = default;
     explicit DeviceWorkspaceAllocator(DevAscendProgram* base) : devProg_(base) {}
-    ~DeviceWorkspaceAllocator() = default;
+    ~DeviceWorkspaceAllocator() { delete coreTaskStateTable_; }
     void Init(DevStartArgs* devStartArgs);
 
     uintdevptr_t StackWorkspaceAddr() const { return stackWorkspaceBase_; }
@@ -403,6 +420,11 @@ public:
 
     void SlabStageAllocMemSubmmit(DynDeviceTask* devTask);
 
+    // Calendar DRCO: per-launch grow-only CoreTaskState rows sized by the launch's max per-core task count;
+    // publishes row pointers into publishedRows (the GM row array) on every fill.
+    bool AllocCoreTaskStateRowsGrowOnly(const uint32_t (&perCoreMax)[MAX_AICORE_NUM_FOR_QUEUE],
+                                        npu::tile_fwk::CoreTaskState** publishedRows);
+
     /* support vector allocator,so need have this fucntion member */
     template <typename T>
     WsAllocation Allocate(uint64_t count, WsMemCategory category)
@@ -437,6 +459,10 @@ private:
 
     uint32_t ShmemWaitUntilCacheSlabMemObjSize();
 
+    uint32_t CalendarDataSlabMemObjSize();
+
+    uint32_t CoreTaskStateSlabMemObjSize();
+
     uint32_t DuppedStitchSlabMemObjSize();
 
     uint32_t ReadyQueSlabMemObjSize();
@@ -461,6 +487,8 @@ private:
         &DeviceWorkspaceAllocator::VecStitchListSLabMemObjSize,
         &DeviceWorkspaceAllocator::DynDevTaskSlabMemObjSize,
         &DeviceWorkspaceAllocator::ShmemWaitUntilCacheSlabMemObjSize,
+        &DeviceWorkspaceAllocator::CalendarDataSlabMemObjSize,
+        &DeviceWorkspaceAllocator::CoreTaskStateSlabMemObjSize,
         nullptr, // invalid type
         &DeviceWorkspaceAllocator::ReadyQueSlabMemObjSize,
         &DeviceWorkspaceAllocator::DieReadyQueSlabMemObjSize,
@@ -556,6 +584,15 @@ private:
 
     uint32_t maxDevFuncDuppedSize_{0};
     DevAscendProgram* devProg_{nullptr};
+
+    // Calendar DRCO: per-launch grow-only CoreTaskState row set (see AllocCoreTaskStateRowsGrowOnly).
+    // Lazy side table: built on the first calendar-mode grow-only fill only, so non-calendar
+    // programs never pay the 1680B (140 pointers + 140 capacities) per allocator.
+    struct CoreTaskStateTable {
+        npu::tile_fwk::CoreTaskState* rows[npu::tile_fwk::MAX_AICORE_NUM_FOR_QUEUE]{};
+        uint32_t capacity[npu::tile_fwk::MAX_AICORE_NUM_FOR_QUEUE]{};
+    };
+    CoreTaskStateTable* coreTaskStateTable_{nullptr};
 
     WsMemoryVerifier tensorWsVerifier_;
     WsMemoryVerifier slotVerifier_;

@@ -970,6 +970,26 @@ void DevControlFlowCache::DieReadyQueueReloc(RelocRange& relocCtrlCache, DynDevi
     }
 }
 
+void DevControlFlowCache::CalendarStateDataReloc(RelocRange& relocCtrlCache, DynDeviceTaskBase* dynTaskBase)
+{
+    if (dynTaskBase->devTask.calendar == nullptr) {
+        return; // no-calendar devtask: nothing to relocate
+    }
+    // Reloc the stored pointer, but keep dereferencing through a valid one (the returned
+    // reference is pre-reloc when dst==0 and post-reloc otherwise).
+    CalendarData* calendar = RelocControlFlowCachePointer(dynTaskBase->devTask.calendar, relocCtrlCache);
+
+    // Dense row pointers point inside the same CalendarData allocation: relocate each one
+    // (RelocNullable keeps empty rows null — RelocRange is not null-safe).
+    for (size_t coreIdx = 0; coreIdx < MAX_AICORE_NUM_FOR_QUEUE; coreIdx++) {
+        relocCtrlCache.RelocNullable(calendar->coreCalendars[coreIdx]);
+    }
+    for (size_t coreIdx = 0; coreIdx < MAX_AICORE_NUM_FOR_QUEUE; coreIdx++) {
+        relocCtrlCache.RelocNullable(calendar->taskPredRanges[coreIdx]);
+    }
+    relocCtrlCache.RelocNullable(calendar->predPool);
+}
+
 void DevControlFlowCache::RelocDuppedDataAndDynFuncData(RelocRange& relocProgram, RelocRange& relocCtrlCache,
                                                         DevAscendFunctionDuppedData* duppedData, DynFuncData* dynData,
                                                         DynFuncDataCache* dynDataCache,
@@ -1044,6 +1064,7 @@ void DevControlFlowCache::TaskAddrRelocProgramAndCtrlCache(uint64_t srcProgram, 
         DynFuncDataBackup* dynFuncDataBackupList = dynTaskBase->dynFuncDataBackupList;
         MixTaskDataReloc(relocCtrlCache, relocProgram, dynTaskBase, dynFuncDataList);
         DieReadyQueueReloc(relocCtrlCache, dynTaskBase);
+        CalendarStateDataReloc(relocCtrlCache, dynTaskBase);
         void*& shmemWaitUntilCacheBackupRef = dynTaskBase->shmemWaitUntilCacheBackup;
         RelocControlFlowCachePointer(shmemWaitUntilCacheBackupRef, relocCtrlCache);
         for (uint32_t dupIndex = 0; dupIndex < dynFuncDataList->funcNum; dupIndex++) {

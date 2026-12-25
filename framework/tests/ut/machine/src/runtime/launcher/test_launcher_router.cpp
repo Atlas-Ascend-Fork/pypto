@@ -27,3 +27,23 @@ TEST(LauncherRouterTest, ResolveByDebugMode_AllBranches)
     auto mode = LauncherRouter::ResolveCurrent();
     EXPECT_TRUE(mode == LaunchMode::DEVICE_RT || mode == LaunchMode::EMULATION || mode == LaunchMode::AICORE_MODEL);
 }
+
+TEST(LauncherRouterTest, IsCalendarDeviceExecution_TracksScheduleOption)
+{
+    config::SetRuntimeOption<std::string>("calendar_schedule", "{\"schedule\": {\"0\": {\"0\": [0]}}}");
+    EXPECT_TRUE(LauncherRouter::IsCalendarDeviceExecution());
+    config::SetRuntimeOption<std::string>("calendar_schedule", "");
+    EXPECT_FALSE(LauncherRouter::IsCalendarDeviceExecution());
+}
+
+TEST(LauncherRouterTest, IsCalendarReplayLaunch_RequiresCalendarAndNoDump)
+{
+    config::SetRuntimeOption<std::string>("calendar_schedule", "{\"schedule\": {\"0\": {\"0\": [0]}}}");
+    config::SetRuntimeOption<bool>(CALENDAR_DUMP, false);
+    EXPECT_TRUE(LauncherRouter::IsCalendarReplayLaunch());
+    config::SetRuntimeOption<bool>(CALENDAR_DUMP, true);
+    EXPECT_FALSE(LauncherRouter::IsCalendarReplayLaunch()); // dump-calendar launch is not replay-only
+    config::SetRuntimeOption<std::string>("calendar_schedule", "");
+    config::SetRuntimeOption<bool>(CALENDAR_DUMP, false);
+    EXPECT_FALSE(LauncherRouter::IsCalendarReplayLaunch());
+}

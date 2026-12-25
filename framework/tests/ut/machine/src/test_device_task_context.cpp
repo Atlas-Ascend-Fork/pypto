@@ -25,6 +25,8 @@
 #include "interface/configs/config_manager.h"
 #include "machine/device/dynamic/context/device_task_context.h"
 #include "machine/utils/dynamic/dev_workspace.h"
+#include "calendar_binary_test_helper.h"
+#include "machine/runtime/memory_utils/memory_pool.h"
 #include "machine/utils/dynamic/dev_encode_function_dupped_data.h"
 #include "machine/utils/machine_ws_intf.h"
 
@@ -42,6 +44,7 @@
 #include "tilefwk/data_type.h"
 #include "tilefwk/platform.h"
 #include "tilefwk/tilefwk.h"
+#include "tilefwk/error_manager.h"
 #include "interface/machine/device/tilefwk/aikernel_device_task.h"
 
 using namespace npu::tile_fwk;
@@ -346,7 +349,7 @@ TEST_F(TestDeviceTaskContext, test_build_ready_queue_core_function_mix_arch)
 {
     DeviceTaskContext taskContext;
     DevStartArgsBase startArgs;
-    constexpr size_t kControlFlowCacheSize = 64 * 1024;
+    constexpr size_t kControlFlowCacheSize = 64 * 1024 * 8;
     auto controlFlowCacheBuf = std::make_unique<uint8_t[]>(kControlFlowCacheSize);
 
     DevAscendProgram devProg;
@@ -1081,6 +1084,35 @@ TEST_F(TestDeviceTaskContext, DispatchReadyQueueToCores_DistributesTasks)
     EXPECT_TRUE(aivRouted);
 }
 
+// InitDrcoRootFuncList early return: on archs without KernelEntryDrco (everything but A5/A6)
+// the root-func-list stays null instead of allocating.
+TEST_F(TestDeviceTaskContext, InitReadyQueues_NonA5A6Arch_LeavesDrcoRootFuncListNull)
+{
+    DeviceTaskContext taskContext;
+    DevStartArgsBase startArgs;
+    constexpr size_t kControlFlowCacheSize = 16 * 1024 * 1024;
+    auto controlFlowCacheBuf = std::make_unique<uint8_t[]>(kControlFlowCacheSize);
+
+    DevAscendProgram devProg;
+    CreateMockDevAscendProgram(&devProg, ArchInfo::DAV_2201);
+    devProg.stitchFunctionsize = 100;
+    devProg.devArgs.enableAicoreResolve = true;
+    devProg.devArgs.nrValidAic = 4;
+    devProg.controlFlowCache.cacheData = DevRelocVector<uint8_t>(kControlFlowCacheSize, controlFlowCacheBuf.get());
+    devProg.controlFlowCache.isRecording = true;
+
+    DeviceWorkspaceAllocator workspace(&devProg);
+    taskContext.InitAllocator(&devProg, workspace, &startArgs);
+
+    auto dyntask = std::make_unique<DynDeviceTask>(workspace);
+    CreateMockDynDeviceTask(dyntask.get(), 16);
+
+    ReadyCoreFunctionQueue* queues[READY_QUEUE_SIZE] = {};
+    ASSERT_EQ(taskContext.InitReadyQueues(dyntask.get(), &devProg, queues), DEVICE_MACHINE_OK);
+
+    EXPECT_EQ(dyntask->drcoRootFuncList, nullptr);
+}
+
 TEST_F(TestDeviceTaskContext, DispatchReadyQueueToCores_DistributesMixWraps)
 {
     DeviceTaskContext taskContext;
@@ -1367,7 +1399,493 @@ TEST_F(TestDeviceTaskContext, ComputeDrcoGraphFeatures_CollectsFeaturesAndGatesE
     EXPECT_EQ(root->percoreEagerConsumeEnable, 1U);
 }
 
-// DumpDepend must also walk stitch / expression / incast / outcast sections when they are populated.
+// ===================== LoadCalendarSchedule scenarios =====================
+// The calendar arrives prebuilt in binary form (build_calendar_bin.py output): the old
+// FillCalendarSchedule pipeline tests moved off-line with the Python builder. These tests
+// drive DeviceTaskContext::LoadCalendarSchedule with crafted blobs — the same final data the
+// old pipeline produced — and verify the loader contract (rows, pred ranges, GetTaskPreds)
+// plus the debug-gated runtime checks (CheckGraphCorrectness in calendar_schedule.cpp).
+namespace {
+constexpr size_t kCalCtrlCacheSize = 512 * 1024;
+constexpr uint32_t kCalFakeCore = MAX_AICORE_NUM_FOR_QUEUE; // HUB/fake core row index
+} // namespace
+
+class TestDeviceTaskContextCalendar : public TestDeviceTaskContext {
+protected:
+    void SetUp() override
+    {
+        TestDeviceTaskContext::SetUp();
+        // DEV_ASSERT_MSG reports its text into the global ErrorManager queue and the thrown Error
+        // surfaces the queue front: drain it so each case sees its own (not a stale) message.
+        npu::tile_fwk::ErrorManager::Instance().OutputErrorMessage(true);
+    }
+
+    void TearDown() override { npu::tile_fwk::ErrorManager::Instance().OutputErrorMessage(true); }
+
+protected:
+    // CalendarEnv owns every buffer the load touches; declared so that dyntask is destroyed
+    // first (its stitchedList vector deallocates through the workspace allocator).
+    struct CalendarEnv {
+        // Destruction order matters (reverse of declaration): dyntask first — its stitchedList
+        // vector deallocates through the workspace; devProg last — everything points into it.
+        DevAscendProgram devProg{};
+        DeviceWorkspaceAllocator workspace{&devProg};
+        DevStartArgsBase startArgs;
+        DeviceTaskContext ctx;
+        std::unique_ptr<uint8_t[]> ctrlFlowBuf;
+        std::unique_ptr<uint8_t[]> funcBuffers[2];
+        std::unique_ptr<uint8_t[]> duppedBufs[2];
+        std::unique_ptr<DynDeviceTask> dyntask;
+    };
+
+    // Blob-spec builders: nested aggregate braces are error-prone, so build by name.
+    static ut::CalTaskSpec CalTask(uint32_t taskId) { return ut::CalTaskSpec{taskId, {}}; }
+    static ut::CalTaskSpec CalTaskWithPreds(uint32_t taskId, std::vector<ut::CalPredPos> preds)
+    {
+        return ut::CalTaskSpec{taskId, std::move(preds)};
+    }
+
+    // Explicit graph builders: nested initializer braces for
+    // vector<vector<vector<uint32_t>>> are ambiguous (brace elision), so build them by name.
+    static std::vector<std::vector<std::vector<uint32_t>>> Chain(uint32_t opCount)
+    {
+        std::vector<std::vector<std::vector<uint32_t>>> funcs(1);
+        for (uint32_t i = 0; i < opCount; i++) {
+            funcs[0].push_back(i + 1 < opCount ? std::vector<uint32_t>{i + 1} : std::vector<uint32_t>{});
+        }
+        return funcs;
+    }
+
+    // Builds a DevAscendFunction mock: opCount ops, per-op succ lists (op indices), no stitch
+    // nodes (the base builders leave all stitch lists empty). Reuses the fixture layout for the
+    // attr/attrOffset/op regions and parks a succ pool safely behind it in the same buffer.
+    DevAscendFunction* BuildCalendarFunc(std::unique_ptr<uint8_t[]>& funcBuffer,
+                                         const std::vector<std::vector<uint32_t>>& succPerOp)
+    {
+        const size_t opCount = succPerOp.size();
+        const size_t succPoolOffset = sizeof(DevAscendFunction) + (opCount + 1) * 1024;
+        const size_t bufSize = succPoolOffset + opCount * sizeof(uint32_t) + 256;
+        uint8_t* funcDataPtr = nullptr;
+        DevAscendFunction* devFunc = CreateDevAscendFunctionBuffer(funcBuffer, funcDataPtr, opCount, bufSize);
+        SetupDevAscendFunctionData(devFunc, funcDataPtr, funcBuffer.get(), opCount);
+        DevAscendOperation* ops = reinterpret_cast<DevAscendOperation*>(reinterpret_cast<uint64_t>(devFunc) +
+                                                                        devFunc->operationList_.Offset(0));
+        uint32_t* pool = reinterpret_cast<uint32_t*>(funcBuffer.get() + succPoolOffset);
+        size_t cursor = 0;
+        for (size_t i = 0; i < opCount; i++) {
+            const size_t base = cursor;
+            for (uint32_t succ : succPerOp[i]) {
+                pool[cursor++] = succ;
+            }
+            ops[i].depGraphSuccList.AssignOffsetSize(succPoolOffset + base * sizeof(uint32_t), succPerOp[i].size());
+        }
+        return devFunc;
+    }
+
+    // Program + ctrl-flow-cache mock shared by every calendar scenario.
+    void InitCalendarEnv(CalendarEnv& env)
+    {
+        CreateMockDevAscendProgram(&env.devProg, ArchInfo::DAV_3510);
+        env.ctrlFlowBuf = std::make_unique<uint8_t[]>(kCalCtrlCacheSize);
+        env.devProg.controlFlowCache.cacheData = DevRelocVector<uint8_t>(kCalCtrlCacheSize, env.ctrlFlowBuf.get());
+        env.devProg.controlFlowCache.isRecording = true;
+    }
+
+    // Full mock for one LoadCalendarSchedule call: program + calendar binary + stitched funcs.
+    // The blobs carry the already-flattened/subsumed pred data (the off-line builder's output);
+    // seqNo of the loaded blob must match taskId, mirroring FindCalendarBinary at the call site.
+    // devCoreTaskStateRows (optional): device buffer published as devArgs.coreTaskStateRows, so
+    // InitCoreTaskStates takes its host path instead of the no-rows early return.
+    CalendarData* LoadWithCalendar(CalendarEnv& env, const std::vector<std::vector<std::vector<uint32_t>>>& funcs,
+                                   const std::vector<npu::tile_fwk::dynamic::ut::CalBlobSpec>& blobs, uint32_t taskId,
+                                   void* devCoreTaskStateRows = nullptr)
+    {
+        InitCalendarEnv(env);
+        // The entry fingerprints must match what the runtime hashes from this mock (all
+        // funcs, all ops); a test pinning its own set (the stale-binary case below) keeps it.
+        auto blobSpecs = blobs;
+        std::vector<uint32_t> programTasks;
+        for (size_t funcIdx = 0; funcIdx < funcs.size(); funcIdx++) {
+            for (size_t opIdx = 0; opIdx < funcs[funcIdx].size(); opIdx++) {
+                programTasks.push_back(MakeTaskID(funcIdx, opIdx));
+            }
+        }
+        for (auto& blobSpec : blobSpecs) {
+            if (blobSpec.programTasks.empty()) {
+                blobSpec.programTasks = programTasks;
+            }
+        }
+        ut::AttachCalendarBinary(env.devProg, ut::BuildCalendarBinaryFile(blobSpecs));
+        if (devCoreTaskStateRows != nullptr) {
+            env.devProg.devArgs.coreTaskStateRows = reinterpret_cast<uintdevptr_t>(devCoreTaskStateRows);
+        }
+
+        env.ctx.InitAllocator(&env.devProg, env.workspace, &env.startArgs);
+
+        env.dyntask = std::make_unique<DynDeviceTask>(env.workspace);
+        CreateMockDynDeviceTask(env.dyntask.get(), 100);
+        env.dyntask->stitchedList.reserve(funcs.size()); // one allocation: avoid the vector realloc dance
+
+        uint32_t funcIdx = 0;
+        for (const auto& succPerOp : funcs) {
+            DevAscendFunction* devFunc = BuildCalendarFunc(env.funcBuffers[funcIdx], succPerOp);
+            const size_t opCount = succPerOp.size();
+            uint8_t* duppedPtr = nullptr;
+            const size_t dupSize = sizeof(DevAscendFunctionDuppedData) + opCount * sizeof(predcount_t) +
+                                   (opCount + 1) * sizeof(DevAscendFunctionDuppedStitchList) + 256;
+            DevAscendFunctionDuppedData* duppedData = CreateDevAscendFunctionDuppedData(
+                env.duppedBufs[funcIdx], duppedPtr, devFunc, opCount, dupSize);
+            env.dyntask->dynFuncDataCacheList[funcIdx].devFunc = devFunc;
+            env.dyntask->dynFuncDataCacheList[funcIdx].duppedData = duppedData;
+            env.dyntask->stitchedList.push_back(
+                DevAscendFunctionDupped(WsAllocation(reinterpret_cast<uintdevptr_t>(duppedData), 0)));
+            funcIdx++;
+        }
+        env.dyntask->dynFuncDataCacheListSize = funcIdx;
+
+        env.ctx.LoadCalendarSchedule(env.dyntask.get(), &env.devProg, taskId);
+        return env.dyntask->devTask.calendar;
+    }
+
+    // Shared skeleton for the negative cases: the runtime check must throw with the given
+    // marker. The check is debug-gated, so enable runtime_debug_mode around the load only; the
+    // happy-path cases must keep it off (the core-type check reads cceBinary, unset in this
+    // mock). The negative specs below all fail before the core-type check by construction.
+    void ExpectCalendarLoadThrows(const std::vector<std::vector<std::vector<uint32_t>>>& funcs,
+                                  const std::vector<npu::tile_fwk::dynamic::ut::CalBlobSpec>& blobs, uint32_t taskId,
+                                  const char* marker)
+    {
+        struct DebugAll {
+            DebugAll() { config::SetDebugOption(CFG_RUNTIME_DBEUG_MODE, CFG_DEBUG_ALL); }
+            ~DebugAll() { config::SetDebugOption(CFG_RUNTIME_DBEUG_MODE, CFG_DEBUG_NONE); }
+        } debugAll;
+        CalendarEnv env;
+        try {
+            (void)LoadWithCalendar(env, funcs, blobs, taskId);
+            FAIL() << "expected the calendar check to fire: " << marker;
+        } catch (const std::exception& e) {
+            EXPECT_NE(std::string::npos, std::string(e.what()).find(marker)) << e.what();
+        }
+    }
+};
+
+// Full-pipeline happy path: verifies the loader contract of the binary calendar - coreTasksNum
+// per core, coreCalendars task positions, and the pred ranges exposed by GetTaskPreds. The blob
+// carries the same final data the on-line fill used to produce for a cross-core chain (a
+// same-core forward edge is positionally implied and dropped off-line, cross-core preds remain).
+TEST_F(TestDeviceTaskContextCalendar, Load_BasicChainCrossCore)
+{
+    CalendarEnv env;
+    ut::CalBlobSpec spec;
+    spec.seqNo = 0;
+    spec.cores = {{0, {CalTask(MakeTaskID(0, 0)), CalTaskWithPreds(MakeTaskID(0, 2), {{1, 0}})}},
+                  {1, {CalTaskWithPreds(MakeTaskID(0, 1), {{0, 0}})}}};
+    CalendarData* cal = LoadWithCalendar(env, Chain(3), {spec}, 0);
+    ASSERT_NE(cal, nullptr);
+    EXPECT_EQ(cal->coreTasksNum[0], 2);
+    EXPECT_EQ(cal->coreTasksNum[1], 1);
+    EXPECT_EQ(cal->coreCalendars[0][0].stitchedId, MakeTaskID(0, 0));
+    EXPECT_EQ(cal->coreCalendars[0][1].stitchedId, MakeTaskID(0, 2));
+    EXPECT_EQ(cal->coreCalendars[1][0].stitchedId, MakeTaskID(0, 1));
+    auto noPreds = cal->GetTaskPreds(0, 0);
+    EXPECT_EQ(noPreds.first, noPreds.second);
+    auto predOfOp1 = cal->GetTaskPreds(1, 0);
+    ASSERT_NE(predOfOp1.first, predOfOp1.second);
+    EXPECT_EQ(predOfOp1.first->coreId, 0);
+    EXPECT_EQ(predOfOp1.first->incorePos, 0);
+    auto predOfOp2 = cal->GetTaskPreds(0, 1);
+    ASSERT_NE(predOfOp2.first, predOfOp2.second);
+    EXPECT_EQ(predOfOp2.first->coreId, 1);
+    EXPECT_EQ(predOfOp2.first->incorePos, 0);
+}
+
+// CheckGraphCorrectness row-validity check: a blob dispatching a task that is not a task of
+// this devtask (stale binary built for another program) must be rejected.
+TEST_F(TestDeviceTaskContextCalendar, Load_ForeignTaskThrows)
+{
+    ut::CalBlobSpec spec;
+    spec.seqNo = 0;
+    spec.cores = {{0, {CalTask(MakeTaskID(0, 0)), CalTask(MakeTaskID(0, 9))}}}; // task 9: not ours
+    ExpectCalendarLoadThrows(Chain(3), {spec}, 0, "calendar.mismatch");
+}
+
+// Task-set fingerprint: a stale binary (built when the program had two tasks; the program has
+// grown a third since) would pass the structural checks and, in release, dispatch rows for a
+// program that no longer exists. The check is release-active — this test keeps the runtime
+// debug mode off, unlike the CheckGraphCorrectness cases around it.
+TEST_F(TestDeviceTaskContextCalendar, Load_StaleBinaryFingerprintThrows)
+{
+    CalendarEnv env;
+    ut::CalBlobSpec spec;
+    spec.seqNo = 0;
+    // Stale binary: claims the two-task program it was built for, current program has three.
+    spec.programTasks = {MakeTaskID(0, 0), MakeTaskID(0, 1)};
+    spec.cores = {{0, {CalTask(MakeTaskID(0, 0)), CalTask(MakeTaskID(0, 1))}}};
+    try {
+        (void)LoadWithCalendar(env, Chain(3), {spec}, 0);
+        FAIL() << "expected the calendar fingerprint check to fire";
+    } catch (const std::exception& e) {
+        EXPECT_NE(std::string::npos, std::string(e.what()).find("calendar.fingerprint")) << e.what();
+    }
+}
+
+// CheckGraphCorrectness uniqueness: the same task dispatched on two rows is a corrupt binary.
+TEST_F(TestDeviceTaskContextCalendar, Load_DuplicateTaskThrows)
+{
+    ut::CalBlobSpec spec;
+    spec.seqNo = 0;
+    spec.cores = {{0, {CalTask(MakeTaskID(0, 0))}}, {1, {CalTask(MakeTaskID(0, 0))}}}; // same task twice
+    ExpectCalendarLoadThrows(Chain(2), {spec}, 0, "twice");
+}
+
+// CheckGraphCorrectness dangling-wait check: a wait on a position that is not a dispatched
+// task (the stale-schedule failure mode that used to deadlock the aicores) must be rejected.
+TEST_F(TestDeviceTaskContextCalendar, Load_DanglingWaitThrows)
+{
+    ut::CalBlobSpec spec;
+    spec.seqNo = 0;
+    spec.cores = {{0, {CalTask(MakeTaskID(0, 0)), CalTaskWithPreds(MakeTaskID(0, 1), {{0, 5}})}}}; // no (0,5)
+    ExpectCalendarLoadThrows(Chain(3), {spec}, 0, "calendar.wait");
+}
+
+// CheckGraphCorrectness deadlock check: the per-core rows dispatch strictly in order, so a
+// chain placed backwards on one core makes a task wait on a row slot scheduled after it —
+// a dependency cycle the aicores would spin on forever.
+TEST_F(TestDeviceTaskContextCalendar, Load_SameCoreReversedOrderCycleThrows)
+{
+    ut::CalBlobSpec spec;
+    spec.seqNo = 0;
+    // reversed row: op2, op1, op0 — op1 waits (0,2)=op0 scheduled after it
+    spec.cores = {{0,
+                   {CalTaskWithPreds(MakeTaskID(0, 2), {{0, 1}}), CalTaskWithPreds(MakeTaskID(0, 1), {{0, 2}}),
+                    CalTask(MakeTaskID(0, 0))}}};
+    ExpectCalendarLoadThrows(Chain(3), {spec}, 0, "calendar.loop");
+}
+
+// HUB semantics (off-line): a fake-core (HUB) task stays a dependency rendezvous but is never
+// dispatched (no row); consumers carry the flattened (HUB-transparent) pred in the pool.
+TEST_F(TestDeviceTaskContextCalendar, Load_HubFlattenedPreds)
+{
+    CalendarEnv env;
+    ut::CalBlobSpec spec;
+    spec.seqNo = 0; // op1 is a HUB: unplaced, flattened away — op2 waits on op0
+    spec.cores = {{0, {CalTask(MakeTaskID(0, 0))}}, {1, {CalTaskWithPreds(MakeTaskID(0, 2), {{0, 0}})}}};
+    CalendarData* cal = LoadWithCalendar(env, Chain(3), {spec}, 0);
+    ASSERT_NE(cal, nullptr);
+    EXPECT_EQ(cal->coreTasksNum[0], 1);
+    EXPECT_EQ(cal->coreTasksNum[1], 1); // only real-core rows are dispatched
+    auto predOfOp2 = cal->GetTaskPreds(1, 0);
+    ASSERT_NE(predOfOp2.first, predOfOp2.second);
+    EXPECT_EQ(predOfOp2.first->coreId, 0);
+    EXPECT_EQ(predOfOp2.first->incorePos, 0);
+    auto predOfOp0 = cal->GetTaskPreds(0, 0);
+    EXPECT_EQ(predOfOp0.first, predOfOp0.second);
+}
+
+// Off-line same-core pred subsumption, verified through the loader: when several preds of a
+// task sit on one core, only the latest queue position gates it — the pool carries one entry.
+TEST_F(TestDeviceTaskContextCalendar, Load_SameCorePredsSubsumed)
+{
+    CalendarEnv env;
+    // diamond 0->{1,2}, 1->2: op0/op1 on core0, op2 on core1; preds(op2) = {op1} after subsumption
+    const std::vector<uint32_t> toOp1And2{1, 2};
+    const std::vector<uint32_t> toOp2{2};
+    const std::vector<uint32_t> noSucc;
+    ut::CalBlobSpec spec;
+    spec.seqNo = 0;
+    spec.cores = {{0, {CalTask(MakeTaskID(0, 0)), CalTask(MakeTaskID(0, 1))}},
+                  {1, {CalTaskWithPreds(MakeTaskID(0, 2), {{0, 1}})}}};
+    CalendarData* cal = LoadWithCalendar(env, {{toOp1And2, toOp2, noSucc}}, {spec}, 0);
+    ASSERT_NE(cal, nullptr);
+    EXPECT_EQ(cal->coreTasksNum[0], 2);
+    EXPECT_EQ(cal->coreTasksNum[1], 1);
+    auto predOfOp2 = cal->GetTaskPreds(1, 0);
+    ASSERT_NE(predOfOp2.first, predOfOp2.second);
+    EXPECT_EQ(std::distance(predOfOp2.first, predOfOp2.second), 1);
+    EXPECT_EQ(predOfOp2.first->coreId, 0);
+    EXPECT_EQ(predOfOp2.first->incorePos, 1);
+}
+
+// Off-line transitive pred subsumption, verified through the loader: a pred covered via a dep
+// edge by another pred of the same task is dropped even across cores.
+TEST_F(TestDeviceTaskContextCalendar, Load_CrossCoreTransitivePredSubsumed)
+{
+    CalendarEnv env;
+    // diamond 0->{1,2}, 1->2: op0/op1/op2 on cores 0/1/2; preds(op2) = {op1}, preds(op1) = {op0}
+    const std::vector<uint32_t> toOp1And2{1, 2};
+    const std::vector<uint32_t> toOp2{2};
+    const std::vector<uint32_t> noSucc;
+    ut::CalBlobSpec spec;
+    spec.seqNo = 0;
+    spec.cores = {{0, {CalTask(MakeTaskID(0, 0))}},
+                  {1, {CalTaskWithPreds(MakeTaskID(0, 1), {{0, 0}})}},
+                  {2, {CalTaskWithPreds(MakeTaskID(0, 2), {{1, 0}})}}};
+    CalendarData* cal = LoadWithCalendar(env, {{toOp1And2, toOp2, noSucc}}, {spec}, 0);
+    ASSERT_NE(cal, nullptr);
+    EXPECT_EQ(cal->coreTasksNum[0], 1);
+    EXPECT_EQ(cal->coreTasksNum[1], 1);
+    EXPECT_EQ(cal->coreTasksNum[2], 1);
+    auto predOfOp2 = cal->GetTaskPreds(2, 0);
+    ASSERT_NE(predOfOp2.first, predOfOp2.second);
+    EXPECT_EQ(std::distance(predOfOp2.first, predOfOp2.second), 1);
+    EXPECT_EQ(predOfOp2.first->coreId, 1);
+    EXPECT_EQ(predOfOp2.first->incorePos, 0);
+    auto predOfOp1 = cal->GetTaskPreds(1, 0);
+    ASSERT_NE(predOfOp1.first, predOfOp1.second);
+    EXPECT_EQ(predOfOp1.first->coreId, 0);
+    EXPECT_EQ(predOfOp1.first->incorePos, 0);
+    auto predOfOp0 = cal->GetTaskPreds(0, 0);
+    EXPECT_EQ(predOfOp0.first, predOfOp0.second);
+}
+
+// Blob selection: the load consumes only this devtask's blob (FindCalendarBinary at the call
+// site) - a binary stored for devtask 0 must not leak into the calendar loaded for devtask 1.
+TEST_F(TestDeviceTaskContextCalendar, Load_SecondSeqNoBlobSelected)
+{
+    CalendarEnv env;
+    ut::CalBlobSpec blob0;
+    blob0.seqNo = 0; // exists but must not leak into the devtask-1 load
+    blob0.cores = {{0, {CalTask(MakeTaskID(0, 0)), CalTask(MakeTaskID(0, 1)), CalTask(MakeTaskID(0, 2))}}};
+    ut::CalBlobSpec blob1;
+    blob1.seqNo = 1;
+    blob1.cores = {{0, {CalTask(MakeTaskID(0, 1))}},
+                   {1, {CalTask(MakeTaskID(0, 0)), CalTaskWithPreds(MakeTaskID(0, 2), {{0, 0}})}}};
+    CalendarData* cal = LoadWithCalendar(env, Chain(3), {blob0, blob1}, 1);
+    ASSERT_NE(cal, nullptr);
+    EXPECT_EQ(cal->coreTasksNum[0], 1); // seq1: only op1 on core0
+    EXPECT_EQ(cal->coreTasksNum[1], 2); // seq1: op0 and op2 on core1
+    EXPECT_EQ(cal->coreCalendars[1][0].stitchedId, MakeTaskID(0, 0));
+    EXPECT_EQ(cal->coreCalendars[0][0].stitchedId, MakeTaskID(0, 1));
+    EXPECT_EQ(cal->coreCalendars[1][1].stitchedId, MakeTaskID(0, 2));
+    auto predOfOp2 = cal->GetTaskPreds(1, 1);
+    ASSERT_NE(predOfOp2.first, predOfOp2.second);
+    EXPECT_EQ(predOfOp2.first->coreId, 0);
+    EXPECT_EQ(predOfOp2.first->incorePos, 0);
+}
+
+// AllocCoreTaskStateRowsGrowOnly (the AICPU-side row region behind InitCoreTaskStates): rows
+// are published on every fill, reallocated only when a launch needs more cells than ever
+// before, and a no-growth fill republishes the same pointers. The all-zero fill publishes a
+// null row set without allocating.
+TEST_F(TestDeviceTaskContextCalendar, CoreTaskStateRows_GrowOnly)
+{
+    CalendarEnv env;
+    InitCalendarEnv(env);
+    // workspace.Init -> GetBlockNum divides nrAiv by nrAic; the mock program leaves
+    // devArgs zeroed, so a zero nrAic divides by zero (FPE where the machine traps it).
+    // Mirror the DAV_3510 layout: 36 AIC + 72 AIV -> GetBlockNum() = 108 queue slots.
+    env.devProg.devArgs.nrAic = 36;
+    env.devProg.devArgs.nrAiv = 72;
+    env.devProg.devArgs.nrValidAic = 36;
+    // A blob with the largest row set the sequence below reaches sizes the CORE_TASK_STATE slab
+    // (the general-slab registration reads the binary via CoreTaskStateSlabMemObjSize).
+    ut::CalBlobSpec sizing;
+    sizing.seqNo = 0;
+    sizing.cores = {{0, {CalTask(0), CalTask(1), CalTask(2)}}, {1, {CalTask(3)}}};
+    ut::AttachCalendarBinary(env.devProg, ut::BuildCalendarBinaryFile({sizing}));
+    // Real metadata slab regions (host buffers stand in for the device GM segments): the
+    // general slab backs CALENDAR_DATA/CORE_TASK_STATE, the stitch pools satisfy the
+    // non-null init asserts of the other slab types.
+    static std::vector<uint8_t> generalRegion(2 * 1024 * 1024);
+    static std::vector<uint8_t> stitchRegion(1024 * 1024);
+    static std::vector<uint8_t> duppedRegion(1024 * 1024);
+    DevStartArgs devStartArgs{};
+    devStartArgs.devProg = &env.devProg; // workspace Init reads the program from the start args
+    // DeviceArgs::GetBlockNum() divides by nrAic: the zero-defaulted mock args would divide by
+    // zero inside workspace Init (InitAICoreSpilledMemory) - a hard SIGFPE on x86 hosts (the
+    // aarch64 UDIV silently yields 0, which is why this only shows up in CI). Set plausible
+    // core counts: 2 AIC + 2 AIV per AIC (the hardware ratio), nrValidAic covers the AICs.
+    env.devProg.devArgs.nrAic = 2;
+    env.devProg.devArgs.nrAiv = 4;
+    env.devProg.devArgs.nrValidAic = 2;
+    devStartArgs.deviceRuntimeDataDesc.generalAddr = reinterpret_cast<uintdevptr_t>(generalRegion.data());
+    devStartArgs.deviceRuntimeDataDesc.stitchPoolAddr = reinterpret_cast<uintdevptr_t>(stitchRegion.data());
+    devStartArgs.deviceRuntimeDataDesc.duppedStitchPoolAddr = reinterpret_cast<uintdevptr_t>(duppedRegion.data());
+    env.devProg.memBudget.metadata.general = generalRegion.size();
+    env.devProg.memBudget.metadata.stitchPool = stitchRegion.size();
+    env.devProg.memBudget.metadata.duppedStitchPool = duppedRegion.size();
+    env.devProg.memBudget.metadata.stitchSlabSize = 64 * 1024;
+    env.devProg.memBudget.metadata.duppedStitchSlabSize = 64 * 1024;
+    env.workspace.Init(&devStartArgs);
+    // The encode flow sizes the general slab page from the calendar binary (generalSlabSize is
+    // left unset by the mock program): mirror it before the slab allocator reads the field.
+    (void)env.workspace.CalcSlabMemObjmaxSize();
+    // The server flow inits the metadata slab allocator from the execute context after the
+    // workspace meta allocations (device_execute_context.cpp); the sizes it pre-registers
+    // (CoreTaskStateSlabMemObjSize reads the attached binary) must cover every request below.
+    env.workspace.InitMetadataSlabAllocator();
+
+    uint32_t perCoreMax[MAX_AICORE_NUM_FOR_QUEUE] = {};
+    CoreTaskState* rows[MAX_AICORE_NUM_FOR_QUEUE] = {};
+    // all-zero: no growth, all rows null
+    ASSERT_TRUE(env.workspace.AllocCoreTaskStateRowsGrowOnly(perCoreMax, rows));
+
+    EXPECT_EQ(rows[0], nullptr);
+    EXPECT_EQ(rows[1], nullptr);
+    // first growth {2, 1}
+    perCoreMax[0] = 2;
+    perCoreMax[1] = 1;
+    ASSERT_TRUE(env.workspace.AllocCoreTaskStateRowsGrowOnly(perCoreMax, rows));
+    EXPECT_NE(rows[0], nullptr);
+    EXPECT_NE(rows[1], nullptr);
+    EXPECT_EQ(rows[2], nullptr);
+    CoreTaskState* row0 = rows[0];
+    CoreTaskState* row1 = rows[1];
+    // smaller {1, 1}: no growth — the same row pointers are republished
+    perCoreMax[0] = 1;
+    ASSERT_TRUE(env.workspace.AllocCoreTaskStateRowsGrowOnly(perCoreMax, rows));
+    EXPECT_EQ(rows[0], row0);
+    EXPECT_EQ(rows[1], row1);
+    // growth {3, 1}: the region is reallocated, every row pointer moves
+    perCoreMax[0] = 3;
+    ASSERT_TRUE(env.workspace.AllocCoreTaskStateRowsGrowOnly(perCoreMax, rows));
+    EXPECT_NE(rows[0], row0);
+    EXPECT_NE(rows[1], row1);
+}
+
+// InitCoreTaskStates host path: with coreTaskStateRows published (like the real host-recorded
+// runner does), the fill grows the process-lifetime static rows via DevAlloc and publishes the
+// row array to device memory with NormalizedRtMemcpy; a smaller follow-up fill reuses the rows.
+// Skips without a device runtime (DevAlloc unavailable).
+TEST_F(TestDeviceTaskContextCalendar, InitCoreTaskStates_PublishesHostRows)
+{
+    void* rowsDev = DevAlloc(MAX_AICORE_NUM_FOR_QUEUE * sizeof(CoreTaskState*));
+    if (rowsDev == nullptr) {
+        GTEST_SKIP() << "device runtime unavailable (DevAlloc failed)";
+    }
+    CoreTaskState* published1[MAX_AICORE_NUM_FOR_QUEUE] = {};
+    CoreTaskState* published2[MAX_AICORE_NUM_FOR_QUEUE] = {};
+
+    // first fill: rows {2, 1} - grows the static rows and publishes them
+    {
+        CalendarEnv env;
+        ut::CalBlobSpec rows21;
+        rows21.seqNo = 0;
+        rows21.cores = {{0, {CalTask(MakeTaskID(0, 0)), CalTask(MakeTaskID(0, 1))}}, {1, {CalTask(MakeTaskID(0, 2))}}};
+        CalendarData* cal = LoadWithCalendar(env, Chain(3), {rows21}, 0, rowsDev);
+        ASSERT_NE(cal, nullptr);
+    }
+    ASSERT_EQ(0, NormalizedRtMemcpy(published1, sizeof(published1), rowsDev, sizeof(published1),
+                                    RtMemcpyKind::DEVICE_TO_HOST));
+    EXPECT_NE(published1[0], nullptr);
+    EXPECT_NE(published1[1], nullptr);
+    EXPECT_EQ(published1[2], nullptr);
+
+    // second fill: rows {1, 1} - no growth, the same row pointers are republished
+    {
+        CalendarEnv env;
+        ut::CalBlobSpec rows11;
+        rows11.seqNo = 0;
+        rows11.cores = {{0, {CalTask(MakeTaskID(0, 0))}}, {1, {CalTask(MakeTaskID(0, 1))}}};
+        CalendarData* cal = LoadWithCalendar(env, Chain(2), {rows11}, 0, rowsDev);
+        ASSERT_NE(cal, nullptr);
+    }
+    ASSERT_EQ(0, NormalizedRtMemcpy(published2, sizeof(published2), rowsDev, sizeof(published2),
+                                    RtMemcpyKind::DEVICE_TO_HOST));
+    EXPECT_EQ(published2[0], published1[0]);
+    EXPECT_EQ(published2[1], published1[1]);
+}
+
 TEST_F(TestDeviceTaskContext, DumpDepend_CoversStitchExprIncastOutcastLogging)
 {
     constexpr size_t kOpCount = 2;

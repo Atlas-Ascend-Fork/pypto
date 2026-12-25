@@ -129,9 +129,11 @@ std::shared_ptr<LoadedBundle> KernelBundleLoader::LoadFromMemory(const uint8_t* 
                      kBundleMagic);
         return nullptr;
     }
-    if (hdr.version > kBundleVersion) {
-        MACHINE_LOGE(DevCommonErr::FILE_ERROR, "[kernel-bundle] unsupported version %u > %u", hdr.version,
-                     kBundleVersion);
+    if (hdr.version != kBundleVersion) {
+        MACHINE_LOGE(DevCommonErr::FILE_ERROR,
+                     "[kernel-bundle] unsupported version %u, expected %u (layout "
+                     "changed; bundle cache invalidated and will be rebuilt)",
+                     hdr.version, kBundleVersion);
         return nullptr;
     }
     if (hdr.totalSize != n) {

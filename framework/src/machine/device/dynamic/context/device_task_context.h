@@ -54,6 +54,10 @@ private:
     uint64_t dynFuncDataSize{0};
     uint64_t leafFuncDataSize{0};
 
+    // GM state-flags array (DeviceArgs::coreTaskStateRows → KernelArgs::coreTaskState):
+    // per-core rows of CoreTaskState, one 64-byte cell per core task.
+    CoreTaskState** coreTaskState{nullptr};
+
 private:
     DevAscendProgram* devProg_{nullptr};
     DeviceWorkspaceAllocator* workspace_{nullptr};
@@ -82,6 +86,8 @@ private:
                                    WrapInfoQueue* wrapQueue);
     int BuildDynFuncData(DynDeviceTask* dyntask, uint32_t taskId, DevAscendFunctionDupped* stitchedList,
                          uint64_t stitchedSize);
+    void LoadCalendarSchedule(DynDeviceTask* dyntask, DevAscendProgram* devProg, uint32_t taskId);
+    void InitCoreTaskStates(const uint32_t (&perCoreMax)[MAX_AICORE_NUM_FOR_QUEUE]);
     void DrcoRefreshSpecialTaskId(DynDeviceTask* dyntask);
     bool TryHeadReleaseFastPath(DynDeviceTask* dyntask, DevAscendProgram* devProg);
     void BuildDrcoRootFuncData(DynFuncData* dyndata, DrcoRootFuncData* rootFuncData,
@@ -97,6 +103,11 @@ private:
     inline void doResolve(DynDeviceTask* dyntask, int coreType, size_t funcIdx, size_t succIdx, predcount_t* predList,
                           bool hasWrap, bool isMultiDie)
     {
+        if (dyntask->devTask.IsCalendarSchedule()) {
+            // Calendar devtasks: the aicore replay resolves deps via taskPredRanges +
+            // CoreTaskState, so no build-time pred bookkeeping or ready-queue enqueue is done.
+            return;
+        }
         predList[succIdx] -= 1;
         if (predList[succIdx] != 0)
             return;

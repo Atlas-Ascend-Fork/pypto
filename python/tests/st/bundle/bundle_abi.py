@@ -20,7 +20,9 @@ import os
 import struct
 
 BUNDLE_MAGIC = b"PYPTOKB\0"
-BUNDLE_VERSION = 1
+# Mirrors kBundleVersion in framework/src/machine/runtime/bundle/kernel_bundle_format.h -- bump on ANY
+# persisted-struct layout change (v2: calendar fields inserted mid-struct in DeviceArgs/DevAscendProgram).
+BUNDLE_VERSION = 2
 
 # TlvType (kernel_bundle_format.h). A segment that exists but is empty is still written as a 0-length TLV,
 # which is what distinguishes "absent" from "present but empty" -- the value-dependent ops rely on that.

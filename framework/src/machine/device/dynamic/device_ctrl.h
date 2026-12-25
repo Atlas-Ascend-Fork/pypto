@@ -111,7 +111,8 @@ public:
                 if (ParallelModeEnabled()) {
                     ret = DrcoParallelAppend(dynTask);
                 } else {
-                    ret = DrcoDeviceTaskReadyQueueAppend(dynTask->dynFuncDataList, dynTask->drcoRootFuncList, 0, 0);
+                    ret = DrcoDeviceTaskReadyQueueAppend(dynTask->dynFuncDataList, dynTask->drcoRootFuncList, 0, 0,
+                                                         dynTask->devTask.calendar);
                 }
                 if (ret != DEVICE_MACHINE_OK) {
                     ctx->SetErrorState(ret);
@@ -119,8 +120,8 @@ public:
                               ret);
                     return ret;
                 }
-                DEV_DEBUG("DRCO append task=%p root=%p qtail=%u", dynTask->dynFuncDataList, dynTask->drcoRootFuncList,
-                          GetDeviceTaskReadyQueue().tail);
+                DEV_DEBUG("DRCO append task=%p root=%p cal=%p qtail=%u", dynTask->dynFuncDataList,
+                          dynTask->drcoRootFuncList, dynTask->devTask.calendar, GetDeviceTaskReadyQueue().tail);
             }
             return 0;
         }
@@ -160,7 +161,23 @@ public:
     void StopAicoreManager(DeviceExecuteContext* ctx)
     {
         if (AicoreResolveEnabled()) {
-            int ret = DrcoDeviceTaskReadyQueueAppend(nullptr, nullptr, 0, 0);
+            const uint32_t tail = GetDeviceTaskReadyQueue().tail;
+            const uint32_t cached = static_cast<uint32_t>(ctx->devProg->ctrlFlowCacheAnchor->deviceTaskCount);
+            const uint32_t devTaskNum = tail > cached ? tail : cached;
+            if (devTaskNum != 0 && ctx->devProg->HasCalendarSchedule()) {
+                uint64_t seqNoMask = 0;
+                for (size_t i = 0; i < ctx->devProg->calendarBinaryIndex.size(); i++) {
+                    const uint32_t seqNo = ctx->devProg->calendarBinaryIndex[i].seqNo;
+                    DEV_ASSERT_MSG(CtrlErr::DEVICE_TASK_BUILD_FAILED, seqNo < devTaskNum,
+                                   "#ctrl.task.calendar.seqNo: calendar blob for devtask %u, only %u devtasks.", seqNo,
+                                   devTaskNum);
+                    seqNoMask |= 1ULL << seqNo;
+                }
+                DEV_ASSERT_MSG(
+                    CtrlErr::DEVICE_TASK_BUILD_FAILED, devTaskNum < 64 && seqNoMask == (1ULL << devTaskNum) - 1,
+                    "#ctrl.task.calendar.coverage: %u devtasks, calendar seqNo mask 0x%lx.", devTaskNum, seqNoMask);
+            }
+            int ret = DrcoDeviceTaskReadyQueueAppend(nullptr, nullptr, 0, 0, nullptr);
             if (ret != DEVICE_MACHINE_OK) {
                 ctx->SetErrorState(ret);
             }
@@ -180,7 +197,7 @@ public:
     void InitTaskPipeWithSched(DevAscendProgram* devProg)
     {
         if (AicoreResolveEnabled()) {
-            GetDeviceTaskReadyQueue().Reset();
+            GetDeviceTaskReadyQueue().Reset(devProg->HasCalendarSchedule());
         } else {
             for (uint32_t i = 0; i < devProg->devArgs.scheCpuNum; ++i) {
                 GetTaskQueue(i).ResetEmpty();
@@ -323,6 +340,10 @@ public:
 
         DEV_INFO("AllocatePrepare begin runtime data: %lu, %lu %lu", ringBufferHead->GetIndexFinished(),
                  ringBufferHead->GetIndexPending(), ringBufferHead->GetRuntimeDataCount());
+        // Calendar aicores don't bump indexFinished; NOCAL aicores do (double bump corrupts the ring).
+        if (!ringBufferHead->Empty() && devProg->HasCalendarSchedule()) {
+            ringBufferHead->indexFinished += 1;
+        }
         DevStartArgs* devStartArgs = reinterpret_cast<DevStartArgs*>(ringBufferHead->AllocatePrepare());
         DEV_INFO("AllocatePrepare end");
 
@@ -528,10 +549,11 @@ private:
         return *devStartArgs_->drcoDeviceTaskReadyQueue;
     }
     int32_t DrcoDeviceTaskReadyQueueAppend(npu::tile_fwk::DynFuncHeader* dynFuncDataList,
-                                           npu::tile_fwk::DrcoRootFuncList* rootFuncList, uint32_t forId, uint32_t wsId)
+                                           npu::tile_fwk::DrcoRootFuncList* rootFuncList, uint32_t forId, uint32_t wsId,
+                                           npu::tile_fwk::CalendarData* calendar)
     {
         TIMEOUT_CHECK_INIT(devStartArgs_->devProg->devArgs.archInfo, TIMEOUT_1MIN);
-        while (!GetDeviceTaskReadyQueue().TryAppend(dynFuncDataList, rootFuncList, forId, wsId)) {
+        while (!GetDeviceTaskReadyQueue().TryAppend(dynFuncDataList, rootFuncList, forId, wsId, calendar)) {
             __PYPTO_TIMEOUT_CHECK_EXIT_ONLY(CtrlErr::CTRL_ALLOC_TIMEOUT, return DEVICE_MACHINE_ERROR,
                                             "#drco.queue.full: DrcoDeviceTaskReadyQueue full, tail=%u head=%u.",
                                             GetDeviceTaskReadyQueue().tail,
@@ -569,7 +591,9 @@ private:
             rootFuncList->existNextSameIterTask = 0; // 标记：自身即链尾（无等待直接回收）
         }
         if (!chained) {
-            int ret = DrcoDeviceTaskReadyQueueAppend(dynTask->dynFuncDataList, rootFuncList, forId, wsId);
+            // Parallel-chain devtasks carry no calendar: parallelMode is forced off for
+            // calendar runs (PrepareDevProgArgs), so this entry never meets the calendar replay.
+            int ret = DrcoDeviceTaskReadyQueueAppend(dynTask->dynFuncDataList, rootFuncList, forId, wsId, nullptr);
             if (ret != DEVICE_MACHINE_OK) {
                 return ret;
             }

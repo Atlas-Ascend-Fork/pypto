@@ -287,6 +287,11 @@ bool SpreadMiddleQueueMembers(npu::tile_fwk::DrcoRootFuncList* rootFuncList, Dev
 
 void DeviceTaskContext::InitDrcoRootFuncList(DynDeviceTask* dyntask)
 {
+    // Allocated only on archs that compile KernelEntryDrco (DAV_3510/DAV_9201); null elsewhere.
+    if (!npu::tile_fwk::IsA5A6Architecture(devProg_->devArgs.archInfo)) {
+        dyntask->drcoRootFuncList = nullptr;
+        return;
+    }
     auto* rootFuncList = reinterpret_cast<npu::tile_fwk::DrcoRootFuncList*>(
         ControlFlowAllocateSlab(
             devProg_, sizeof(npu::tile_fwk::DrcoRootFuncList),

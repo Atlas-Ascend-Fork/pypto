@@ -1130,7 +1130,7 @@ private:
         }
 #endif
         uint64_t encodeTaskId = EncodeTaskId(devTaskCtx, coreIdx, newTask);
-        if (!devTaskCtx->isFirstTaskSend) {
+        if (unlikely(!devTaskCtx->isFirstTaskSend)) {
             PerfMtTrace(PERF_TRACE_DEV_TASK_SEND_FIRST_LEAF_TASK, aicpuIdx_);
             devTaskCtx->isFirstTaskSend = 1;
         }

@@ -142,11 +142,14 @@ struct DeviceArgs {
     bool enableEslModel = false;
     bool hasAicpuTask = false;
     bool enableAicoreResolve = false; // runtime switch, driven by env ENABLE_AICORE_RESOLVE=true
+    bool enableCalendar = false;      // runtime switch driven by calendar schedule and ENABLE_AICORE_RESOLVE=true
     // 并行（DRCO devTask 并行窗口）：launch 级单一事实源——ctrl 挂链状态机与 AICore 入口选路同源读本标志。on：ctrl
     // 链头入队+挂链、设备走窗口；
     bool parallelMode = false;
     ArchInfo archInfo{ArchInfo::DAV_2201};
     ToSubMachineConfig toSubMachineConfig;
+    // GM array of per-core CoreTaskState* rows (filled by DeviceTaskContext), compared by calendar dep-waits per round.
+    uint64_t coreTaskStateRows{0};
 };
 
 #define TO_ENTRY_IMPL(name, sep1, key1, sep2, key2, type) (name##sep1##key1##sep2##key2##type)

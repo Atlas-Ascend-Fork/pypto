@@ -56,7 +56,8 @@ public:
                                      const std::vector<DeviceTensorData>& inputList = {},
                                      const std::vector<DeviceTensorData>& outputList = {},
                                      DevControlFlowCache** outCtrlFlowCache = nullptr,
-                                     const DeviceLauncherConfig& config = DeviceLauncherConfig());
+                                     const DeviceLauncherConfig& config = DeviceLauncherConfig(),
+                                     const std::map<size_t, uintptr_t>* extraDevIdxToHostAddr = nullptr);
     static int BuildControlFlowCache(Function* function, DevControlFlowCache** outCtrlFlowCache,
                                      EmulationMemoryUtils& memUtils,
                                      const DeviceLauncherConfig& config = DeviceLauncherConfig());

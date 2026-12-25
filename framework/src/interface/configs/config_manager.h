@@ -126,6 +126,8 @@ struct InternalGlobalConfig {
     std::string logTopFolder;
     std::string logTensorGraphFolder;
     std::string logFile;
+    uint32_t runLogFolderIdx{1};
+    std::string lastTopoPath;
 };
 
 // 算子支持的输入数据类型组合：外层为全部合法组合，内层为某一种组合下各输入槽位的数据类型。
@@ -255,6 +257,10 @@ public:
     const std::string& LogTopFolder();
     const std::string& LogTensorGraphFolder();
     const std::string& LogFile();
+    std::string RunLogFolder();
+    void RotateRunLogFolder() { globalConfigs_.runLogFolderIdx += 1; }
+    void SetLastTopoPath(const std::string& path) { globalConfigs_.lastTopoPath = path; }
+    const std::string& GetLastTopoPath() const { return globalConfigs_.lastTopoPath; }
     void ResetLog(const std::string& path = "");
     void SetLogRotationEnabled(bool enabled) { logRotationEnabled_ = enabled; }
     bool IsLogRotationEnabled() const { return logRotationEnabled_; }
@@ -432,7 +438,17 @@ inline DPlatform GetDevicePlatform()
 
 inline const std::string GetAbsoluteTopFolder() { return RealPath(ConfigManager::Instance().LogTopFolder()); }
 
+inline const std::string GetAbsoluteRunFolder() { return RealPath(ConfigManager::Instance().RunLogFolder()); }
+
 inline const std::string& LogTopFolder() { return ConfigManager::Instance().LogTopFolder(); }
+
+inline std::string RunLogFolder() { return ConfigManager::Instance().RunLogFolder(); }
+
+inline void RotateRunLogFolder() { ConfigManager::Instance().RotateRunLogFolder(); }
+
+inline void SetLastTopoPath(const std::string& path) { ConfigManager::Instance().SetLastTopoPath(path); }
+
+inline const std::string& GetLastTopoPath() { return ConfigManager::Instance().GetLastTopoPath(); }
 
 inline const std::string& LogTensorGraphFolder() { return ConfigManager::Instance().LogTensorGraphFolder(); }
 

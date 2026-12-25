@@ -16,6 +16,7 @@
 #include "machine/utils/dynamic/dev_workspace.h"
 
 #include <cinttypes>
+#include <map>
 #include <set>
 #include <string>
 
@@ -842,6 +843,9 @@ void DeviceWorkspaceAllocator::CalculateSlabCapacityPerType(uint32_t slabSize, u
         return;
     }
     for (size_t i = 0; i < slabTypeNum; ++i) {
+        // Skipped types must read back as 0: callers (e.g. CalcGeneralMetadataSlabWorkspace) budget
+        // from every slot, so a skipped entry must never stay uninitialized.
+        slabCapacity[i] = 0;
         if (slabMemObjSizeFunc[i] != nullptr && (this->*slabMemObjSizeFunc[i])() != 0) {
             DEV_DEBUG("WsAicpuSlabMemType[%zu]=%u", i, (this->*slabMemObjSizeFunc[i])());
             slabCapacity[i] = SlabWsAllocator::CalcObjsPerSlab(slabSize, (this->*slabMemObjSizeFunc[i])());
@@ -1145,6 +1149,94 @@ uint32_t DeviceWorkspaceAllocator::VecStitchListSLabMemObjSize()
 
 uint32_t DeviceWorkspaceAllocator::DynDevTaskSlabMemObjSize() { return sizeof(struct DynDeviceTask); }
 
+// CalendarData lives in its own slab class; 0 keeps NOCAL from registering a cache.
+// Pre-registers the largest per-seqNo CalendarData allocation (RegistCache can't grow).
+// Sizes come from the off-line-built binary calendar blobs (calendar_schedule option): the
+// builder already ran the graph checks and pred pruning, so the blob sizes are exact.
+uint32_t DeviceWorkspaceAllocator::CalendarDataSlabMemObjSize()
+{
+    if (!devProg_->HasCalendarSchedule()) {
+        return 0;
+    }
+    size_t maxSize = 0;
+    for (size_t i = 0; i < devProg_->calendarBinaryIndex.size(); i++) {
+        const auto& entry = devProg_->calendarBinaryIndex[i];
+        const auto* blobHdr = reinterpret_cast<const CalendarBinaryBlobHeader*>(devProg_->calendarBinary.Data() +
+                                                                                entry.blobOffset);
+        maxSize = std::max(maxSize, sizeof(CalendarData) + ALIGN8(blobHdr->denseBytes));
+    }
+    return static_cast<uint32_t>(maxSize);
+}
+
+// Core-task state flags: one 64-byte cell per core task. Pre-registers the largest possible
+// grow-only fill (RegistCache can't grow), mirroring CalendarDataSlabMemObjSize; 0 without
+// calendar. The fill aggregates across device tasks (each loads its own schedule from the
+// calendar binary): per core it keeps the largest row any device task loaded, so the biggest
+// request is the SUM of per-core maxima — larger than any single device task's total
+// whenever their schedules occupy disjoint cores.
+uint32_t DeviceWorkspaceAllocator::CoreTaskStateSlabMemObjSize()
+{
+    if (!devProg_->HasCalendarSchedule()) {
+        return 0;
+    }
+    uint32_t perCoreMax[MAX_AICORE_NUM_FOR_QUEUE] = {};
+    for (size_t i = 0; i < devProg_->calendarBinaryIndex.size(); i++) {
+        const auto& entry = devProg_->calendarBinaryIndex[i];
+        const auto* blobHdr = reinterpret_cast<const CalendarBinaryBlobHeader*>(devProg_->calendarBinary.Data() +
+                                                                                entry.blobOffset);
+        for (uint32_t coreIdx = 0; coreIdx < MAX_AICORE_NUM_FOR_QUEUE; coreIdx++) {
+            perCoreMax[coreIdx] = std::max(perCoreMax[coreIdx], blobHdr->coreTasksNum[coreIdx]);
+        }
+    }
+    size_t totalCells = 0;
+    for (uint32_t coreIdx = 0; coreIdx < MAX_AICORE_NUM_FOR_QUEUE; coreIdx++) {
+        totalCells += perCoreMax[coreIdx];
+    }
+    return static_cast<uint32_t>(totalCells * sizeof(CoreTaskState));
+}
+
+// Calendar DRCO: per-launch grow-only shared CoreTaskState rows, zeroed on grow;
+// publishes the row pointers into publishedRows every fill — dep-waits compare roundIdxDone, cells are never reset.
+bool DeviceWorkspaceAllocator::AllocCoreTaskStateRowsGrowOnly(const uint32_t (&perCoreMax)[MAX_AICORE_NUM_FOR_QUEUE],
+                                                              npu::tile_fwk::CoreTaskState** publishedRows)
+{
+    if (coreTaskStateTable_ == nullptr) {
+        // First calendar-mode fill: build the side table (non-calendar programs never do).
+        coreTaskStateTable_ = new CoreTaskStateTable;
+    }
+    auto& coreTaskStateRows = coreTaskStateTable_->rows;
+    auto& coreTaskStateCapacity = coreTaskStateTable_->capacity;
+    bool needGrow = false;
+    size_t bytes = 0;
+    for (uint32_t coreIdx = 0; coreIdx < MAX_AICORE_NUM_FOR_QUEUE; coreIdx++) {
+        const uint32_t cap = std::max(coreTaskStateCapacity[coreIdx], perCoreMax[coreIdx]);
+        needGrow = needGrow || cap > coreTaskStateCapacity[coreIdx];
+        bytes += static_cast<size_t>(cap) * sizeof(CoreTaskState);
+    }
+    if (needGrow) {
+        auto* block = SlabAlloc(static_cast<uint32_t>(bytes), WsAicpuSlabMemType::CORE_TASK_STATE).As<CoreTaskState>();
+        if (block == nullptr) {
+            DEV_ERROR(CtrlErr::DEVICE_TASK_BUILD_FAILED, "#ctrl.task.stateflags: grow-only alloc %zu bytes failed.",
+                      bytes);
+            return false;
+        }
+        auto* cursor = block;
+        for (uint32_t coreIdx = 0; coreIdx < MAX_AICORE_NUM_FOR_QUEUE; coreIdx++) {
+            const uint32_t cap = std::max(coreTaskStateCapacity[coreIdx], perCoreMax[coreIdx]);
+            coreTaskStateRows[coreIdx] = cap != 0 ? cursor : nullptr;
+            coreTaskStateCapacity[coreIdx] = cap;
+            for (uint32_t i = 0; i < cap; i++) {
+                cursor[i] = CoreTaskState{};
+            }
+            cursor += cap;
+        }
+    }
+    for (uint32_t coreIdx = 0; coreIdx < MAX_AICORE_NUM_FOR_QUEUE; coreIdx++) {
+        publishedRows[coreIdx] = coreTaskStateRows[coreIdx];
+    }
+    return true;
+}
+
 uint32_t DeviceWorkspaceAllocator::ShmemWaitUntilCacheSlabMemObjSize()
 {
     if (devProg_->devArgs.hasAicpuTask) {
@@ -1192,7 +1284,7 @@ uint32_t DeviceWorkspaceAllocator::LocalReadyMatrixSlabMemObjSize()
 {
     // LOCAL_READY_MATRIX 池承载合并版 local ready matrix（定长：MAX_AICORE_NUM_FOR_QUEUE 行消费者
     // × DRCO_MATRIX_COL_MAX 列/每行缓冲深度，cacheline 对齐填充行）、全局共享 stitch 节点
-    // 矩阵与 hub 任务矩阵（108 行 × 64B cacheline 对齐行），注册 objSize 取三者最大值
+    // 矩阵与 hub 任务矩阵（140 行 × 64B cacheline 对齐行），注册 objSize 取三者最大值
     uint32_t localMatrixSize = sizeof(npu::tile_fwk::DrcoLocalReadyMatrix);
     uint32_t stitchMatrixSize = sizeof(npu::tile_fwk::DrcoGlobalStitchNodeMatrix);
     uint32_t hubMatrixSize = sizeof(npu::tile_fwk::DrcoGlobalHubTaskMatrix);

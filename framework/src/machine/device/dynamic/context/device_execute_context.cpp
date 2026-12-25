@@ -200,7 +200,7 @@ void DeviceExecuteContext::GELaunchRunCached(DevStartArgs* startArgs, PushTaskEn
         devProg->ctrlFlowCacheAnchor->ReadyQueueDataPingPongSwap(dynTask, startArgs->nrValidAic,
                                                                  devProg->devArgs.archInfo);
         devProg->ctrlFlowCacheAnchor->DieReadyQueuePingPongSwap(dynTask);
-        taskContext.UpdateReadyTaskNum(dynTask->readyQueueBackup->readyTaskNum);
+        taskContext.UpdateReadyTaskNum(dynTask->queueBackupReadyTaskNum());
 
         // dynamic devtask building need inherit cached last dev task parallinfo
         parallelCtx.info = dynTask->parallelInfo;
@@ -525,6 +525,11 @@ int DeviceExecuteContext::SubmitToAicoreAndRecycleMemory(bool withoutTail, bool 
 #endif // DEBUG_MEM_DUMP_LEVEL >= DEBUG_MEM_DUMP_FULL
 
     CalcControlMaxAicore();
+    // Finish IDs are per-devtask only: parallel-for cross-decrements counters.
+    DEV_ASSERT_MSG(CtrlErr::DEVICE_TASK_BUILD_FAILED,
+                   !(parallelCtx.isInParallelForScope && devProg->HasCalendarSchedule()),
+                   "#ctrl.task.calendar.parallel: devtask %u is parallel-for, calendar not supported.",
+                   static_cast<uint32_t>(taskId));
     DEV_IF_INFO { workspace.LogTuningUsage(taskId, stitchContext.Size()); }
     PROF_STAGE_BEGIN(PERF_EVT_STAGE_BUILD_TASK, "BuildDeviceTaskData.before\n");
     DynDeviceTask* dynTask = taskContext.BuildDeviceTaskData(stitchContext, taskId, devProg, withoutTail);

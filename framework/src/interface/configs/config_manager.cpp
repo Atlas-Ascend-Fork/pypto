@@ -318,6 +318,20 @@ const std::string& ConfigManager::LogTensorGraphFolder()
     return globalConfigs_.logTensorGraphFolder;
 }
 
+// Per-launch dump folder under LogTopFolder (run_01, run_02...); without calendar_dump the
+// master layout is kept — dumps go straight into LogTopFolder and no run_XX dirs are created.
+std::string ConfigManager::RunLogFolder()
+{
+    if (!config::GetRuntimeOption<bool>(CALENDAR_DUMP)) {
+        return LogTopFolder();
+    }
+    std::stringstream path;
+    path << LogTopFolder() << "/run_" << std::setw(2) << std::setfill('0') << globalConfigs_.runLogFolderIdx;
+    std::string folder = path.str();
+    CreateDir(folder);
+    return folder;
+}
+
 const std::string& ConfigManager::LogFile()
 {
     if (globalConfigs_.logFile.empty()) {
@@ -340,6 +354,8 @@ void ConfigManager::ResetLog(const std::string& path)
     }
     globalConfigs_.logFile = std::move(newLogFile);
     globalConfigs_.logTensorGraphFolder.clear();
+    globalConfigs_.runLogFolderIdx = 1;
+    globalConfigs_.lastTopoPath.clear();
 }
 
 PassConfigs ConfigManager::GetPassConfigs(const std::string& strategy, const std::string& identifier) const

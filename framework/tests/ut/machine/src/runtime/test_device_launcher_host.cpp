@@ -15,10 +15,61 @@
  */
 
 #include <gtest/gtest.h>
+#include <cstdlib>
+#include <cstring>
+#include <new>
 #define private public
 #include "machine/runtime/launcher/device_launcher.h"
+#include "machine/runtime/launcher/ctrl_flow_cache_manager.h"
+#include "machine/runtime/runner/kernel_binary.h"
 #undef private
 #include "test_machine_common.h"
+
+namespace {
+// Raw-storage KernelBinary: only the members PrepareLaunch touches are constructed (pattern of
+// KernelBinaryTestHelper in test_kernel_binary.cpp).
+struct RawKernelBinary {
+    void* rawMem{nullptr};
+    KernelBinary* kb{nullptr};
+
+    explicit RawKernelBinary(std::shared_ptr<Function> func)
+    {
+        rawMem = std::malloc(sizeof(KernelBinary));
+        if (rawMem == nullptr) {
+            throw std::bad_alloc();
+        }
+        std::memset(rawMem, 0, sizeof(KernelBinary));
+        kb = reinterpret_cast<KernelBinary*>(rawMem);
+        new (&kb->dynFunc) std::shared_ptr<Function>(std::move(func));
+        new (&kb->pinnedGraph_) std::vector<std::shared_ptr<Function>>();
+        new (&kb->inferShapeCaches) std::vector<ControlFlowCache>();
+        new (&kb->originShapeCaches) std::vector<ControlFlowCache>();
+        new (&kb->valueDependCache_) KernelBinary::ValueDependCtrlFlowCache();
+        new (&kb->aicpuArgBuf) std::vector<int64_t>();
+        new (&kb->argTypes) std::vector<DeviceTensorData>();
+        new (&kb->dynamicCellMatchDescPatches_) std::vector<DevDynamicCellMatchStridePatch>();
+        new (&kb->kernelName_) std::string();
+        new (&kb->aicoreArgBuf_) std::vector<uint8_t>();
+        kb->dynAttr = kb->dynFunc->GetDyndevAttribute().get();
+        kb->devProg = reinterpret_cast<DevAscendProgram*>(kb->dynAttr->devProgBinary.data());
+    }
+
+    ~RawKernelBinary()
+    {
+        kb->aicoreArgBuf_.~vector();
+        kb->kernelName_.~basic_string();
+        kb->dynamicCellMatchDescPatches_.~vector();
+        kb->argTypes.~vector();
+        kb->aicpuArgBuf.~vector();
+        kb->valueDependCache_.~ValueDependCtrlFlowCache();
+        kb->originShapeCaches.~vector();
+        kb->inferShapeCaches.~vector();
+        kb->pinnedGraph_.~vector();
+        kb->dynFunc.~shared_ptr();
+        std::free(rawMem);
+    }
+};
+} // namespace
 
 struct DeviceLauncherHostTest : UnitTestBase {
 protected:
@@ -420,4 +471,59 @@ TEST_F(DeviceLauncherHostTest, LaunchSyncTask_AllModes)
 
     if (stream)
         AclRtDestroyStream(stream);
+}
+
+// PrepareLaunch contract (device_launcher.cpp): when recording stopped (cache arena exhausted at
+// encode time) the launch must not end early — only the cache replay is cancelled, and the model /
+// emulation still executes. The stopped flag is read from the host mirror, never via D2H.
+TEST_F(DeviceLauncherHostTest, PrepareLaunch_StoppedRecording_StillRunsAndCancelsReplay)
+{
+    Function* func = GetFunc();
+    ASSERT_NE(func, nullptr);
+
+    auto& inputDataList = ProgramData::GetInstance().GetInputDataList();
+    auto& outputDataList = ProgramData::GetInstance().GetOutputDataList();
+    EmulationMemoryUtils memUtils;
+    std::vector<DeviceTensorData> inputDeviceDataList;
+    std::vector<DeviceTensorData> outputDeviceDataList;
+    std::tie(inputDeviceDataList, outputDeviceDataList) = DeviceLauncher::BuildInputOutputFromHost(
+        memUtils, inputDataList, outputDataList);
+    std::vector<DeviceTensorData> tensors = inputDeviceDataList;
+    tensors.insert(tensors.end(), outputDeviceDataList.begin(), outputDeviceDataList.end());
+
+    // Real host-built cache, then simulate the encode-time overflow: stopped flag set on the
+    // cache image that both the host mirror and the device copy carry.
+    DevControlFlowCache* built = nullptr;
+    EXPECT_EQ(0, EmulationLauncher::BuildControlFlowCache(func, memUtils, inputDeviceDataList, outputDeviceDataList,
+                                                          &built, MakeConfig()));
+    ASSERT_NE(built, nullptr);
+    built->isRecordingStopped = true;
+    CtrlFlowCacheBlob hostBlob(static_cast<size_t>(built->usedCacheSize));
+    ASSERT_EQ(memcpy_s(hostBlob.data(), hostBlob.size(), built, built->usedCacheSize), 0);
+    uint8_t* devCache = DeviceLauncher::CopyControlFlowCache(built);
+    ASSERT_NE(devCache, nullptr);
+
+    RawKernelBinary kernel(Program::GetInstance().GetFunctionSharedPtr(func));
+    kernel.kb->originShapeCaches.emplace_back(tensors, devCache, std::move(hostBlob));
+
+    struct Inspector {
+        int count{0};
+        static void Entry(void* inspector_, DeviceExecuteContext* execCtx, DynDeviceTask* task)
+        {
+            (void)execCtx;
+            (void)task;
+            reinterpret_cast<Inspector*>(inspector_)->count++;
+        }
+    };
+    Inspector inspector;
+    PyptoKernelCtrlServerRegisterTaskInspector(Inspector::Entry, &inspector);
+
+    uint8_t* ret = DeviceLauncher::PrepareLaunch(kernel.kb, tensors, nullptr, LaunchMode::EMULATION);
+
+    PyptoKernelCtrlServerRegisterTaskInspector(nullptr, nullptr);
+    DeviceLauncher::FreeControlFlowCache(devCache);
+
+    EXPECT_EQ(ret, nullptr);                          // replay cancelled: caller runs cacheless
+    EXPECT_FALSE(kernel.kb->IsCtrlFlowCacheReplay()); // replay state cleaned
+    EXPECT_GT(inspector.count, 0);                    // the launch itself still executed
 }

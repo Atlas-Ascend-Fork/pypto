@@ -75,6 +75,13 @@ struct RuntimeDataRingBufferHeadData {
     AtomicUint64 indexFinished;
     AtomicUint64 indexPending;
 
+    /* pad up to one cacheline: ring slots host cacheline-exclusive structures
+       (DrcoDeviceTaskReadyQueue, alignof == DRCO_CACHE_LINE_SIZE) whose 64-B in-slot
+       offsets must stay 64-B-aligned in absolute addresses. Device-side slot addressing
+       (GetRuntimeDataBase) walks this struct's end as well, so the shared pad aligns
+       both ends. */
+    uint8_t pad_[24];
+
     static INLINE __gm__ uint8_t* GetRuntimeDataBase(__gm__ RuntimeDataRingBufferHeadData* data)
     {
         return ((__gm__ uint8_t*)data) + sizeof(RuntimeDataRingBufferHeadData);
@@ -98,7 +105,8 @@ struct RuntimeDataRingBufferHeadData {
         return (__gm__ DevStartArgsBase*)pending;
     }
 };
-static_assert(sizeof(RuntimeDataRingBufferHeadData) % sizeof(uint64_t) == 0, "Invalid ring buffer head");
+static_assert(sizeof(RuntimeDataRingBufferHeadData) == DRCO_CACHE_LINE_SIZE,
+              "ring head must be cacheline-sized so the slot area starts cacheline-aligned");
 
 } // namespace npu::tile_fwk
 

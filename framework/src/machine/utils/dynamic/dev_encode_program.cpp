@@ -240,25 +240,27 @@ std::vector<RelocRange> CollectProgramRelocRanges(const DevAscendProgram& prog)
     return {
         prog.symbolTable, // 0
         prog.symbolTableNameList,
+        prog.calendarBinaryIndex,
+        prog.calendarBinary,
         prog.expressionTableOffsetList,
         prog.hostControlFlowBinary,
         prog.devControlFlowBinary,
-        prog.devEncodeList, // 5
+        prog.devEncodeList, // 6
         prog.devEncodeDataList,
         prog.cceCodeList,
         prog.aicpuLeafCodeList,
         prog.aicpuLeafCodeDataList,
-        prog.startArgsInputTensorSlotIndexList, // 10
+        prog.startArgsInputTensorSlotIndexList, // 11
         prog.startArgsOutputTensorSlotIndexList,
         prog.assembleSlotIndexList,
         prog.outputInplaceSlotList,
         prog.updateList,
-        prog.cellMatchRuntimePartialUpdateTableList, // 15
+        prog.cellMatchRuntimePartialUpdateTableList, // 16
         prog.prefetchInfoList,
         prog.disableL2List,
         prog.controlFlowCache.inputTensorDataList,
         prog.controlFlowCache.outputTensorDataList,
-        prog.controlFlowCache.runtimeBackup.workspace.tensorAllocators[0].slottedOutcastsBlockList, // 20
+        prog.controlFlowCache.runtimeBackup.workspace.tensorAllocators[0].slottedOutcastsBlockList, // 21
         prog.controlFlowCache.runtimeBackup.slotContext.slotList,
         prog.controlFlowCache.runtimeBackup.workspace.runtimeOutcastTensorPool,
         prog.controlFlowCache.deviceTaskCacheList,
