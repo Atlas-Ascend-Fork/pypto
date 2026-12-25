@@ -1,0 +1,4 @@
+interface:
+  display_name: "PyPTO Pro Error Diagnosis"
+  short_description: "诊断 Pro 报错或文档疑点，可对照 Pro 和 pto-isa 源码定位原因"
+  default_prompt: "使用 $pypto-pro-error-diagnosis，已有提交时直接分析。仅明确为非命令行客户端时展示可预填的对话表单，命令行或客户端不明时直接给出另一终端的填表命令和 F4 回传方法。"

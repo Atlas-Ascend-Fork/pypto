@@ -1,0 +1,578 @@
+<meta charset="utf-8">
+<div id="pro-diagnosis" lang="zh-CN">
+  <style>
+    #pro-diagnosis .pd-stage{
+      --pd-paper:light-dark(#ffffff,#1d2024);
+      --pd-text:light-dark(#192524,#eef4f2);
+      --pd-quiet:light-dark(#5a6969,#b1bdbd);
+      --pd-faint:light-dark(#718080,#a2afad);
+      --pd-line:light-dark(#e1e8e6,#363f42);
+      --pd-border:light-dark(#ced8d5,#475255);
+      --pd-shade:light-dark(#f3f6f5,#292f32);
+      --pd-accent:light-dark(#096b59,#83deca);
+      --pd-soft:light-dark(#e4f4ee,#223c37);
+      --pd-primary:light-dark(#106958,#88decb);
+      --pd-on:light-dark(#ffffff,#0c352f);
+      --pd-focus:light-dark(#168775,#7bd7c4);
+      --pd-shadow:light-dark(#1a443a12,#00000020);
+      --pd-round:10px;
+      container-type:inline-size;
+      padding:2px 0;
+      font:14px/1.5 "Segoe UI","Microsoft YaHei UI","PingFang SC",sans-serif;
+      color:var(--pd-text);overflow-wrap:anywhere;
+    }
+    #pro-diagnosis .pd-stage *{box-sizing:border-box;min-width:0}
+    #pro-diagnosis .pd-stage [hidden]{display:none!important}
+    #pro-diagnosis .pd-window{--pd-gap:16px;background:var(--pd-paper);border:1px solid var(--pd-line);border-radius:18px;box-shadow:0 3px 15px var(--pd-shadow);overflow:hidden;display:flex;flex-direction:column}
+    #pro-diagnosis .pd-stage h2,#pro-diagnosis .pd-stage h3{font-family:inherit;color:inherit;margin:0;font-weight:600}
+    #pro-diagnosis .pd-stage h2{font-size:17px;letter-spacing:-.3px;line-height:1.35}
+    #pro-diagnosis .pd-stage h3{font-size:14px;line-height:1.5}
+    #pro-diagnosis .pd-stage svg{flex:none;width:16px;height:16px}
+    #pro-diagnosis .pd-head{display:flex;align-items:center;gap:12px;padding:18px 21px 15px}
+    #pro-diagnosis .pd-logo{display:grid;place-items:center;border-radius:12px;width:39px;height:39px;flex:none;color:var(--pd-accent);background:var(--pd-soft)}
+    #pro-diagnosis .pd-logo svg{width:23px;height:23px}
+    #pro-diagnosis .pd-sub,#pro-diagnosis .pd-tip{color:var(--pd-quiet);font-size:12px;line-height:1.55}
+    #pro-diagnosis .pd-head .pd-sub{margin-top:3px}
+    #pro-diagnosis .pd-stage button{font:inherit;cursor:pointer;background:transparent;border:0;color:inherit;display:inline-flex;align-items:center;justify-content:center;gap:6px;line-height:1.4;outline-offset:3px;white-space:normal}
+    #pro-diagnosis .pd-stage button:focus-visible{outline:2px solid var(--pd-focus)}
+    #pro-diagnosis .pd-examples{display:flex;align-items:center;gap:5px;flex-wrap:wrap;padding:0 20px 15px}
+    #pro-diagnosis .pd-examples button{border:1px solid var(--pd-line);color:var(--pd-quiet);padding:6px 11px;border-radius:20px;font-size:12px}
+    #pro-diagnosis .pd-examples button[aria-pressed="true"]{color:var(--pd-accent);background:var(--pd-soft);border-color:transparent;font-weight:600}
+    #pro-diagnosis .pd-examples button:hover,#pro-diagnosis .pd-choice button:hover{color:var(--pd-accent)}
+    #pro-diagnosis .pd-examples svg{height:14px;width:14px}
+    #pro-diagnosis .pd-section,#pro-diagnosis .pd-result{border-top:1px solid var(--pd-line);padding:var(--pd-gap) 21px;display:grid;gap:12px}
+    #pro-diagnosis .pd-section-title{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+    #pro-diagnosis .pd-section-title svg{color:var(--pd-accent)}
+    #pro-diagnosis .pd-section-title .pd-tip{margin-left:auto}
+    #pro-diagnosis .pd-section-title .pd-priority{color:var(--pd-accent);font-weight:600}
+    #pro-diagnosis .pd-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:13px 18px;align-items:start}
+    #pro-diagnosis .pd-full{grid-column:1/-1}
+    #pro-diagnosis .pd-field{display:flex;flex-direction:column;gap:7px}
+    #pro-diagnosis .pd-labelrow{min-height:28px;display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap}
+    #pro-diagnosis .pd-label,#pro-diagnosis .pd-labelrow label{font:500 13px/1.45 "Segoe UI","Microsoft YaHei UI","PingFang SC",sans-serif;color:var(--pd-text)}
+    #pro-diagnosis .pd-choice{display:inline-flex;gap:2px;align-items:stretch;min-height:28px;border-radius:8px;padding:3px;background:var(--pd-shade);flex-wrap:wrap}
+    #pro-diagnosis .pd-choice button{color:var(--pd-quiet);padding:3px 8px;font-size:12px;border-radius:6px;flex:auto}
+    #pro-diagnosis .pd-choice button[aria-pressed="true"]{background:var(--pd-paper);color:var(--pd-accent);box-shadow:0 1px 4px var(--pd-shadow);font-weight:600}
+    #pro-diagnosis .pd-large{min-height:37px;border-radius:var(--pd-round)}
+    #pro-diagnosis .pd-large button{font-size:13px;flex:1 0 auto;padding:5px 6px}
+    #pro-diagnosis .pd-stage input,#pro-diagnosis .pd-stage textarea{display:block;margin:0;width:100%;font:400 13px/1.55 "Segoe UI","Microsoft YaHei UI","PingFang SC",sans-serif;color:var(--pd-text);background:var(--pd-paper);padding:8px 11px;border:1px solid var(--pd-border);border-radius:var(--pd-round);box-shadow:none;transition:border-color .1s;resize:vertical}
+    #pro-diagnosis .pd-stage .pd-code{font-family:Consolas,"SFMono-Regular","Microsoft YaHei UI",monospace;white-space:pre-wrap;overflow-wrap:anywhere}
+    #pro-diagnosis .pd-stage input::placeholder,#pro-diagnosis .pd-stage textarea::placeholder{font-family:"Segoe UI","Microsoft YaHei UI","PingFang SC",sans-serif;color:var(--pd-faint);opacity:1}
+    #pro-diagnosis .pd-stage input:focus,#pro-diagnosis .pd-stage textarea:focus{outline:2px solid var(--pd-soft);border-color:var(--pd-focus)}
+    #pro-diagnosis .pd-stage input:disabled,#pro-diagnosis .pd-stage textarea:disabled{background:var(--pd-shade);color:var(--pd-quiet);border-color:var(--pd-line);resize:none;opacity:1}
+    #pro-diagnosis .pd-stage button:disabled{cursor:default;opacity:.5}
+    #pro-diagnosis .pd-bottom{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+    #pro-diagnosis #pd-form>.pd-bottom{border-top:1px solid var(--pd-line);padding:15px 21px}
+    #pro-diagnosis .pd-stage .pd-action{font-size:13px;font-weight:600;background:var(--pd-primary);color:var(--pd-on);border-radius:var(--pd-round);padding:10px 16px;margin-left:auto}
+    #pro-diagnosis .pd-stage .pd-action:hover{filter:brightness(1.07)}
+    #pro-diagnosis .pd-stage .pd-text{color:var(--pd-accent);font-size:13px;padding:9px 0}
+    #pro-diagnosis .pd-stage .pd-sub:empty{display:none}
+    #pro-diagnosis .pd-stage .pd-actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-left:auto}
+    #pro-diagnosis .pd-stage .pd-field[data-prefilled] label:after{content:" · 已预填";color:var(--pd-accent);font-size:12px}
+    #pro-diagnosis .pd-pages{display:flex;align-items:center;gap:18px;margin:0 21px 14px;border-bottom:1px solid var(--pd-line)}
+    #pro-diagnosis .pd-pages button{padding:7px 0 10px;border-bottom:2px solid transparent;color:var(--pd-quiet);font-weight:500}
+    #pro-diagnosis .pd-pages button[aria-pressed="true"]{border-color:var(--pd-accent);color:var(--pd-accent);font-weight:600}
+    #pro-diagnosis #pd-local{border-top:0;padding-top:0;gap:16px}
+    #pro-diagnosis #pd-local .pd-labelrow label{font-weight:600}
+    #pro-diagnosis .pd-stage .pd-result{gap:15px}
+    #pro-diagnosis .pd-stage .pd-result .pd-code{background:var(--pd-shade);font-size:13px}
+    @container (max-width:565px){
+      #pro-diagnosis .pd-grid{grid-template-columns:1fr;gap:14px}
+      #pro-diagnosis .pd-stage .pd-labelrow{min-height:0}
+      #pro-diagnosis .pd-head,#pro-diagnosis .pd-examples,#pro-diagnosis .pd-section,#pro-diagnosis .pd-result,#pro-diagnosis #pd-form>.pd-bottom{padding-inline:14px}
+      #pro-diagnosis .pd-head{gap:9px;flex-wrap:wrap}
+      #pro-diagnosis .pd-head>div:nth-child(2){flex:1}
+      #pro-diagnosis .pd-head h2{font-size:15px}
+      #pro-diagnosis .pd-stage .pd-examples button{padding-inline:8px}
+      #pro-diagnosis .pd-section-title .pd-tip{margin-left:0}
+      #pro-diagnosis .pd-examples svg{display:none}
+    }
+    @container (max-width:370px){
+      #pro-diagnosis .pd-choice button{padding-inline:5px}
+      #pro-diagnosis .pd-examples{gap:4px}
+      #pro-diagnosis .pd-examples button{padding-inline:6px}
+      #pro-diagnosis .pd-logo{width:32px;height:32px}
+    }
+    @media (pointer:coarse){
+      #pro-diagnosis .pd-stage button{min-height:44px;min-width:44px}
+      #pro-diagnosis .pd-stage input,#pro-diagnosis .pd-stage textarea{font-size:16px}
+    }
+  </style>
+      <div class="pd-stage">
+        <div class="pd-window" id="pd-main" aria-label="诊断表单">
+          <header class="pd-head">
+            <div class="pd-logo" aria-hidden="true"><i data-lucide="scan-search"></i></div>
+            <div><h2>PyPTO Pro Error Diagnosis</h2><div class="pd-sub" id="pd-description"></div></div>
+          </header>
+          <nav class="pd-pages" aria-label="诊断入口">
+            <button type="button" id="pd-full-page" aria-pressed="true" aria-controls="pd-form">完整诊断</button>
+            <button type="button" id="pd-dev-page" aria-pressed="false" aria-controls="pd-local">开发者定位问题</button>
+          </nav>
+          <div class="pd-examples" aria-label="试填材料">
+            <button type="button" data-draft="own" aria-pressed="true">我的填写</button>
+            <button type="button" data-draft="error" aria-pressed="false"><i data-lucide="file-code-2" aria-hidden="true"></i>报错示例</button>
+            <button type="button" data-draft="docs" aria-pressed="false" hidden><i data-lucide="file-text" aria-hidden="true"></i>文档示例</button>
+          </div>
+          <div id="pd-form" role="form" aria-label="诊断条件与材料">
+            <section id="pd-local" class="pd-section" aria-label="开发者定位问题" hidden>
+              <div id="pd-developer-fields" class="pd-grid"></div>
+            </section>
+            <div class="pd-section pd-intro">
+              <div class="pd-grid">
+                <div class="pd-field">
+                  <div class="pd-label" id="pd-kind-label">问题类型</div>
+                  <div class="pd-choice pd-large" role="group" aria-labelledby="pd-kind-label" data-choice="kind" data-default="error">
+                    <button type="button" data-v="error">报错诊断</button>
+                    <button type="button" data-v="docs">文档核对</button>
+                  </div>
+                </div>
+                <div class="pd-field">
+                  <label class="pd-label" for="pd-issue">问题描述</label>
+                  <textarea id="pd-issue" name="issue" rows="1" placeholder="简述预期与实际差异"></textarea>
+                </div>
+              </div>
+            </div>
+            <div class="pd-section" id="pd-errors">
+              <div class="pd-section-title"><i data-lucide="terminal" aria-hidden="true"></i><h3>报错材料</h3><span class="pd-tip pd-priority">优先填写用例和日志</span></div>
+              <div class="pd-grid">
+                <div class="pd-field">
+                  <div class="pd-labelrow"><label for="pd-case">JIT 用例</label>
+                    <div class="pd-choice" role="group" aria-label="用例提供方式" data-choice="caseMode" data-default="paste">
+                      <button type="button" data-v="paste">粘贴代码</button><button type="button" data-v="path">文件路径</button>
+                    </div>
+                  </div>
+                  <textarea class="pd-code" id="pd-case" name="testcase" rows="3" spellcheck="false" placeholder="粘贴含 @pl.jit 实现和调用的用例"></textarea>
+                </div>
+                <div class="pd-field">
+                  <div class="pd-labelrow"><label for="pd-log">报错信息</label>
+                    <div class="pd-choice" role="group" aria-label="报错提供方式" data-choice="logMode" data-default="paste">
+                      <button type="button" data-v="paste">粘贴日志</button><button type="button" data-v="path">文件路径</button>
+                    </div>
+                  </div>
+                  <textarea class="pd-code" id="pd-log" name="log" rows="3" spellcheck="false" placeholder="粘贴首个错误和相关堆栈"></textarea>
+                </div>
+                <div class="pd-field pd-full">
+                  <div class="pd-labelrow"><label for="pd-kernel">kernel.cpp</label>
+                    <div class="pd-choice" role="group" aria-label="kernel.cpp 的提供方式或生成状态" data-choice="kernelMode" data-default="path">
+                      <button type="button" data-v="path">文件路径</button><button type="button" data-v="paste">粘贴代码</button>
+                      <button type="button" data-v="missing">未生成</button><button type="button" data-v="unknown">未知</button>
+                    </div>
+                  </div>
+                  <textarea class="pd-code" id="pd-kernel" name="kernel" rows="1" spellcheck="false" placeholder="可选，填写生成的 kernel.cpp 路径"></textarea>
+                </div>
+              </div>
+            </div>
+            <div class="pd-section" id="pd-docs" hidden>
+              <div class="pd-section-title"><i data-lucide="book-open" aria-hidden="true"></i><h3>文档材料</h3><span class="pd-tip pd-priority">优先填写原文和疑点</span></div>
+              <div class="pd-grid">
+                <div class="pd-field">
+                  <div class="pd-labelrow"><label for="pd-doc">文档</label>
+                    <div class="pd-choice" role="group" aria-label="文档提供方式" data-choice="docMode" data-default="path">
+                      <button type="button" data-v="path">文件路径</button><button type="button" data-v="link">链接</button><button type="button" data-v="paste">粘贴文本</button>
+                    </div>
+                  </div>
+                  <textarea id="pd-doc" name="doc" rows="2" placeholder="填写文档路径"></textarea>
+                </div>
+                <div class="pd-field">
+                  <div class="pd-labelrow"><label for="pd-doubt">文档疑点</label></div>
+                  <textarea id="pd-doubt" name="doubt" rows="2" placeholder="例如，参数表和示例中的默认值不一致"></textarea>
+                </div>
+              </div>
+            </div>
+            <div class="pd-section" id="pd-evidence">
+              <div class="pd-section-title"><i data-lucide="folder-open" aria-hidden="true"></i><h3>材料来源</h3></div>
+              <div class="pd-field">
+                <div class="pd-choice pd-large" role="group" aria-label="材料来源" data-choice="evidenceMode" data-default="source">
+                  <button type="button" data-v="source">环境与版本及源码</button><button type="button" data-v="cann">本地 CANN 包</button>
+                </div>
+              </div>
+              <div id="pd-cann-fields" class="pd-grid" hidden>
+                <div class="pd-field">
+                  <div class="pd-labelrow"><label for="pd-cann">CANN 包</label></div>
+                  <input id="pd-cann" name="cann" spellcheck="false" placeholder="安装或解压根目录" aria-describedby="pd-cann-tip">
+                  <div class="pd-sub" id="pd-cann-tip">填写安装或解压根目录，仅使用包内资料，不拉取远程 Pro 或 pto-isa。</div>
+                </div>
+              </div>
+              <div id="pd-source-fields" class="pd-grid">
+                <div class="pd-field">
+                  <div class="pd-labelrow"><label for="pd-env">环境与版本</label></div>
+                  <textarea id="pd-env" name="env" rows="2" placeholder="填写已知版本、复现命令或特殊编译参数，可留空" aria-describedby="pd-env-tip"></textarea>
+                  <div class="pd-sub" id="pd-env-tip">可选，填写 PyPTO Pro、CANN 的版本或 commit，以及复现命令或特殊编译参数。知道多少填多少。</div>
+                </div>
+                <div class="pd-field">
+                  <div class="pd-labelrow"><label for="pd-pro">Pro 源码</label>
+                    <div class="pd-choice" role="group" aria-label="Pro 源码来源" data-choice="proMode" data-default="remote">
+                      <button type="button" data-v="remote">远程</button><button type="button" data-v="path">本地目录</button><button type="button" data-v="none">无</button>
+                    </div>
+                  </div>
+                  <input id="pd-pro" name="pro" spellcheck="false" placeholder="本地 Pro 仓库目录">
+                </div>
+                <div class="pd-field">
+                  <div class="pd-labelrow"><label for="pd-isa">pto-isa 源码</label>
+                    <div class="pd-choice" role="group" aria-label="pto-isa 源码来源" data-choice="isaMode" data-default="remote">
+                      <button type="button" data-v="remote">远程</button><button type="button" data-v="path">本地目录</button><button type="button" data-v="none">无</button>
+                    </div>
+                  </div>
+                  <input id="pd-isa" name="isa" spellcheck="false" placeholder="本地 pto-isa 仓库目录">
+                </div>
+                <div class="pd-sub pd-full" id="pd-source-tip">仅使用所选来源。远程代码优先匹配填写版本，版本未知时仅作参考。</div>
+              </div>
+              <div class="pd-sub" id="pd-legacy-note" hidden></div>
+            </div>
+            <div class="pd-section" id="pd-scope" hidden>
+              <div class="pd-grid">
+                <div class="pd-field">
+                  <div class="pd-label" id="pd-scope-label">处理范围</div>
+                  <div class="pd-choice pd-large" role="group" aria-labelledby="pd-scope-label" data-choice="scope" data-default="diagnose">
+                    <button type="button" data-v="diagnose">仅诊断</button><button type="button" data-v="fix">修正已确认的文档错误</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="pd-bottom">
+              <div class="pd-sub" id="pd-hint" aria-live="polite"></div>
+              <div class="pd-actions">
+                <button class="pd-text" type="button" id="pd-preview">预览提交内容</button>
+                <button class="pd-action" type="button" id="pd-submit" hidden>提交并开始诊断</button>
+              </div>
+            </div>
+          </div>
+          <div class="pd-result" id="pd-result" hidden>
+            <div class="pd-section-title"><i data-lucide="clipboard-list" aria-hidden="true"></i><h3>提交预览</h3></div>
+            <div class="pd-sub" id="pd-summary" aria-live="polite"></div>
+            <textarea id="pd-payload" aria-label="可复制的诊断请求" class="pd-code" rows="10" readonly></textarea>
+            <div id="pd-omit" class="pd-sub"></div>
+            <div class="pd-bottom">
+              <button id="pd-back" type="button" class="pd-text"><i data-lucide="arrow-left" aria-hidden="true"></i>返回编辑</button>
+              <div class="pd-actions">
+                <button id="pd-copy" class="pd-text" type="button"><i data-lucide="copy" aria-hidden="true"></i>复制诊断请求</button>
+                <button id="pd-confirm" class="pd-action" type="button" hidden>提交并开始诊断</button>
+              </div>
+            </div>
+            <div class="pd-sub" id="pd-copy-state" role="status"></div>
+          </div>
+        </div>
+      </div>
+  <script id="pd-seed" type="application/json">{}</script>
+  <script>
+    (() => {
+      const root = document.getElementById('pro-diagnosis');
+      const el = id => root.querySelector('#pd-' + id);
+      const form = el('form');
+      const newline = String.fromCharCode(10);
+      const choices = Array.from(form.querySelectorAll('[data-choice]'));
+      const buttons = Array.from(root.querySelectorAll('[data-draft]'));
+      const controls = Array.from(form.querySelectorAll('input, textarea'));
+      const defaults = Object.fromEntries(choices.map(group => [group.dataset.choice, group.dataset.default]));
+      const modes = {testcase:'caseMode',log:'logMode',kernel:'kernelMode',doc:'docMode',pro:'proMode',isa:'isaMode'};
+      const inputHints = {
+        testcase:{paste:'粘贴含 @pl.jit 实现和调用的用例',path:'填写用例文件路径'},
+        log:{paste:'粘贴首个错误和相关堆栈',path:'填写日志文件路径'},
+        kernel:{path:'可选，填写生成的 kernel.cpp 路径',paste:'粘贴实际生成的代码',missing:'未生成，无需提供文件',unknown:'生成状态未知'},
+        doc:{link:'填写接口文档链接',path:'填写文档路径',paste:'粘贴需要核对的原文'},
+        pro:{path:'本地 Pro 仓库目录',remote:'gitcode.com/cann/pypto',none:'未提供 Pro 源码'},
+        isa:{path:'本地 pto-isa 仓库目录',remote:'gitcode.com/cann/pto-isa',none:'未提供 pto-isa 源码'}
+      };
+      const drafts = {
+        own:{select:{...defaults},values:{}},
+        error:{select:{...defaults,kind:'error',kernelMode:'missing',proMode:'path',isaMode:'none'},
+          values:{issue:'生成 kernel 前报错，想确认是否符合接口约束。','testcase-paste':['@pl.jit','def sample():','    return example_api(count=0)','sample()'].join(newline),'log-paste':['test_case.py:3  sample()','ValueError: count must be positive'].join(newline),'pro-path':'D:/example/pypto',env:'演示环境 · 合成接口'}},
+        docs:{select:{...defaults,kind:'docs',docMode:'paste'},
+          values:{issue:'请核对 count 的默认值。','doc-paste':'example_api(count=4)，未指定 count 时默认值为 4。',doubt:'接口原型与示例中的默认值不一致，哪一处需要修正？',env:'文档示例 · 合成接口'}}
+      };
+      const seed = JSON.parse(el('seed').textContent);
+      let developer = seed.developer === true;
+      let active = 'own';
+      let current = drafts.own;
+      const docsOnly = () => !developer && current.select.kind === 'docs';
+      let pending = false;
+      let lastRequest = '';
+      const canSend = () => typeof window.openai?.sendFollowUpMessage === 'function';
+      const sources = [
+        {id:'pro', label:'Pro', repo:'pypto'},
+        {id:'isa', label:'pto-isa', repo:'pto-isa'}
+      ];
+      // Move the shared fields in tab order, keeping the original inputs and their drafts.
+      const sharedFields = ['log','case','kernel'].map(id => {
+        const field = el(id).closest('.pd-field');
+        const slot = document.createComment(id);
+        field.before(slot);
+        return {field,slot};
+      });
+      function showPage(local) {
+        developer = local;
+        active = 'own';
+        current = drafts.own;
+        el('full-page').setAttribute('aria-pressed', String(!local));
+        el('dev-page').setAttribute('aria-pressed', String(local));
+        root.querySelector('.pd-examples').hidden = local;
+        el('local').hidden = !local;
+        form.querySelector('.pd-intro').hidden = local;
+        for (const {field,slot} of sharedFields) {
+          if (!local) slot.after(field);
+          else el('developer-fields').append(field);
+        }
+        form.querySelector('label[for="pd-log"]').textContent = local ? '本地报错' : '报错信息';
+        el('submit').textContent = el('confirm').textContent = local ? '提交并定位原因' : '提交并开始诊断';
+        refresh();
+      }
+      const keyFor = name => modes[name] ? name + '-' + current.select[modes[name]] : name;
+      function usable(name) {
+        if (name === 'cann') return current.select.evidenceMode === 'cann';
+        if (['env','pro','isa'].includes(name) && current.select.evidenceMode !== 'source') return false;
+        return !modes[name] || ['path', 'paste', 'link'].includes(current.select[modes[name]]);
+      }
+      function value(name) {
+        if (!usable(name)) return '';
+        const raw = current.values[keyFor(name)] || '';
+        if (!raw.trim()) return '';
+        return current.select[modes[name]] === 'paste' ? raw : raw.trim();
+      }
+      function applyChoices(config) {
+        for (const group of choices) {
+          const key = group.dataset.choice;
+          const option = config[key];
+          if (Array.from(group.children).some(button => button.dataset.v === option)) {
+            current.select[key] = option;
+          }
+        }
+        if (seed.legacyLimit === '仅本地') {
+          for (const key of ['proMode', 'isaMode']) {
+            if (current.select[key] === 'remote') current.select[key] = 'none';
+          }
+        }
+      }
+      applyChoices(seed);
+      for (const {name} of controls) {
+        if (typeof seed[name] === 'string') current.values[keyFor(name)] = seed[name];
+      }
+
+      // Only presentation choices may survive a remount. Keep materials and edit permission out of widget state.
+      function saveChoices() {
+        if (active !== 'own' || !window.openai?.setWidgetState) return;
+        const {kind, caseMode, logMode, docMode} = current.select;
+        const privateContent = {kind, caseMode, logMode, docMode};
+        Promise.resolve(window.openai.setWidgetState({modelContent:null, privateContent})).catch(() => {});
+      }
+      function restoreChoices(state) {
+        const saved = state?.privateContent;
+        if (!saved || active !== 'own') return;
+        const options = {};
+        for (const key of ['kind','caseMode','logMode','docMode']) {
+          const field = Object.keys(modes).find(name => modes[name] === key);
+          if (!(key in seed) && !(field in seed) && saved[key]) options[key] = saved[key];
+        }
+        applyChoices(options);
+      }
+      function updateActions() {
+        const keys = developer ? ['log','testcase','kernel']
+          : docsOnly() ? ['doc','doubt','issue'] : ['testcase','log','kernel','issue'];
+        const concrete = keys.some(name => value(name));
+        const sample = active !== 'own';
+        const direct = !sample && canSend();
+        const ready = concrete && !pending;
+        for (const button of [el('submit'),el('confirm')]) {
+          button.hidden = !direct;
+          button.disabled = !ready;
+        }
+        el('copy').hidden = sample;
+        el('copy').disabled = !ready;
+        el('preview').className = direct ? 'pd-text' : 'pd-action';
+        el('copy').className = direct ? 'pd-text' : 'pd-action';
+        el('hint').textContent = sample ? '示例仅供试填，切回“我的填写”可提交。'
+          : !concrete && developer ? '请粘贴本地报错或填写日志路径。'
+          : !concrete && docsOnly() ? '请提供文档、疑点或问题描述。'
+          : !concrete ? '请提供问题描述、JIT 用例或报错信息。'
+          : !direct ? '预览后复制请求，粘贴到当前聊天发送。'
+          : pending ? '正在请求提交…' : '统一提交到当前聊天';
+        return concrete;
+      }
+      function invalidatePreview() {
+        el('result').hidden = true;
+        el('payload').value = '';
+        el('copy-state').textContent = '';
+        updateActions();
+      }
+      function refresh() {
+        const s = current.select;
+        el('errors').hidden = developer || docsOnly();
+        el('docs').hidden = el('scope').hidden = !docsOnly();
+        el('cann-fields').hidden = s.evidenceMode !== 'cann';
+        el('source-fields').hidden = s.evidenceMode !== 'source';
+        el('description').textContent = developer ? '结合报错与所选源码，只给出报错原因和定位依据。'
+          : docsOnly() ? '提供文档链接、路径或原文，说明需要核对的内容。'
+          : '按需填写，空项视为未提供。用例与日志可分别粘贴或填写路径。';
+        for (const button of buttons) {
+          const draft = button.dataset.draft;
+          button.hidden = draft !== 'own' && draft !== s.kind;
+          button.setAttribute('aria-pressed', String(draft === active));
+        }
+        for (const group of choices) {
+          const key = group.dataset.choice;
+          for (const button of group.children) {
+            button.setAttribute('aria-pressed', String(button.dataset.v === s[key]));
+            button.disabled = button.dataset.v === 'remote' && seed.legacyLimit === '仅本地';
+          }
+        }
+        for (const field of controls) {
+          const name = field.name;
+          const mode = s[modes[name]];
+          field.disabled = !usable(name) || !!field.closest('.pd-section[hidden]');
+          if (inputHints[name]) field.placeholder = inputHints[name][mode];
+          field.value = field.disabled ? '' : current.values[keyFor(name)] || '';
+          const prefilled = active === 'own' && !!seed[name] && seed[name] === field.value;
+          field.closest('.pd-field').toggleAttribute('data-prefilled', prefilled);
+          if (name === 'kernel') field.rows = mode === 'paste' ? 4 : 1;
+          if (name === 'testcase' || name === 'log') field.rows = mode === 'paste' ? (developer ? 5 : 3) : 1;
+          if (name === 'doc') field.rows = mode === 'paste' ? 3 : 2;
+        }
+        el('legacy-note').hidden = !seed.legacyLimit && !seed.legacyVersion;
+        el('legacy-note').textContent = '保留已有约束 ' + [seed.legacyLimit, seed.legacyVersion].filter(Boolean).join('，');
+        invalidatePreview();
+      }
+      function showDraft(name) {
+        active = name;
+        current = drafts[active];
+        refresh();
+      }
+      buttons.forEach(button => button.addEventListener('click', () => showDraft(button.dataset.draft)));
+      choices.forEach(group => group.addEventListener('click', event => {
+        const button = event.target.closest('button[data-v]');
+        if (!button || button.disabled) return;
+        if (active !== 'own' && group.dataset.choice === 'kind') return showDraft(button.dataset.v);
+        applyChoices({[group.dataset.choice]: button.dataset.v});
+        refresh();
+        saveChoices();
+      }));
+      controls.forEach(field => field.addEventListener('input', () => {
+        current.values[keyFor(field.name)] = field.value;
+        field.closest('.pd-field').removeAttribute('data-prefilled');
+        invalidatePreview();
+      }));
+
+      // Preview, copy and chat submission share exactly the same payload.
+      function buildRequest() {
+        const s = current.select;
+        const lines = ['$pypto-pro-error-diagnosis'];
+        const omitted = [];
+        function line(label, text) {
+          if (text) lines.push(label + '　' + text);
+          else omitted.push(label);
+        }
+        function material(label, name, lang) {
+          const text = value(name);
+          const mode = s[modes[name]];
+          if (!text || mode !== 'paste') {
+            line(label + (text ? (mode === 'link' ? '（链接）' : '（路径）') : ''), text);
+            return;
+          }
+          const marker = String.fromCharCode(96);
+          let fence = marker.repeat(3);
+          while (text.includes(fence)) fence += marker;
+          lines.push(label + '（粘贴）', fence + lang, text, fence);
+        }
+        if (developer) {
+          lines.push('开发者定位问题 · 只查报错原因和定位依据，不给解决方案。只读分析，另存 Markdown 报告。');
+          material('本地报错','log','text');
+        } else {
+          line('问题类型', {error:'报错诊断',docs:'文档核对'}[s.kind]);
+          line('问题描述', value('issue'));
+        }
+        if (!docsOnly()) {
+          material('JIT 用例','testcase','python');
+          if (!developer) material('报错信息','log','text');
+          if (s.kernelMode === 'missing') line('kernel.cpp','未生成');
+          else if (s.kernelMode === 'unknown') line('kernel.cpp','未知');
+          else material('kernel.cpp','kernel','cpp');
+        } else {
+          material('文档','doc','text');
+          line('文档疑点', value('doubt'));
+        }
+        line('材料来源', s.evidenceMode === 'cann' ? '本地 CANN 包' : '环境与版本及源码');
+        if (s.evidenceMode === 'cann') {
+          line('CANN 包', value('cann'));
+        } else {
+          line('环境与版本', value('env'));
+          for (const {id,label,repo} of sources) {
+            const mode = s[modes[id]];
+            line(label + ' 源码', mode === 'remote' ? '远程 https://gitcode.com/cann/' + repo : mode === 'none' ? '无' : value(id));
+          }
+        }
+        if (seed.legacyLimit || seed.legacyVersion) line('已有约束', [seed.legacyLimit, seed.legacyVersion].filter(Boolean).join('，'));
+        if (developer) {
+          lines.push('填写完成。缺少证据时标明待确认。');
+          return {text:lines.join(newline), omitted};
+        }
+        line('处理范围', docsOnly() && s.scope === 'fix' ? '修正已确认的文档错误' : '仅诊断');
+        lines.push('填写完成。未列出的材料均未提供，请按现有证据开始分析。');
+        return {text:lines.join(newline), omitted};
+      }
+      function showPreview(message) {
+        const {text, omitted} = buildRequest();
+        const concrete = updateActions();
+        el('summary').textContent = message || (active !== 'own' ? '合成示例，仅供查看。'
+          : !concrete ? '尚无具体问题材料，无法定界。'
+          : canSend() ? '检查后可提交到当前聊天。' : '请复制下方请求，粘贴到当前聊天发送。');
+        el('payload').value = text;
+        el('payload').rows = Math.min(16, Math.max(5, text.split(newline).length + 1));
+        el('omit').textContent = omitted.length ? '未提供 · ' + omitted.join('、') : '';
+        el('copy-state').textContent = '';
+        el('result').hidden = false;
+        el('result').scrollIntoView({block:'nearest'});
+      }
+      el('preview').addEventListener('click', () => showPreview());
+      el('back').addEventListener('click', () => {
+        invalidatePreview();
+        el(developer ? 'log' : 'issue').focus({preventScroll:true});
+        el('main').scrollIntoView({block:'start'});
+      });
+      el('copy').addEventListener('click', async () => {
+        const field = el('payload');
+        field.focus({preventScroll:true});
+        field.select();
+        let copied = false;
+        try { await navigator.clipboard.writeText(field.value); copied = true; }
+        catch { try { copied = document.execCommand('copy'); } catch {} }
+        el('copy-state').textContent = copied ? '已复制，请粘贴到当前聊天发送。' : '已选中全文，请使用系统复制命令。';
+      });
+      async function submit() {
+        if (active !== 'own' || pending || !updateActions()) return;
+        if (!canSend()) return showPreview();
+        const prompt = buildRequest().text;
+        if (prompt === lastRequest) return showPreview('已请求提交相同内容。若未收到，请复制请求发送。');
+        pending = true;
+        updateActions();
+        let message;
+        try {
+          const title = developer ? '开发者定位问题 · 提交材料并定位报错原因' : '将所填材料发送到当前聊天并开始诊断';
+          const response = await window.openai.sendFollowUpMessage({prompt, title});
+          if (response === false || response?.cancelled || response?.canceled || response?.error) {
+            message = '未完成提交，可重新提交或复制请求。';
+          } else {
+            lastRequest = prompt;
+            message = '已请求提交，请以当前聊天收到的消息为准。未收到时可复制请求发送。';
+          }
+        } catch {
+          message = '未能确认提交结果。若聊天中没有新消息，请复制请求发送。';
+        } finally {
+          pending = false;
+          updateActions();
+        }
+        if (active === 'own' && prompt === buildRequest().text) showPreview(message);
+      }
+      el('submit').addEventListener('click', submit);
+      el('confirm').addEventListener('click', submit);
+      el('full-page').addEventListener('click', () => showPage(false));
+      el('dev-page').addEventListener('click', () => showPage(true));
+      restoreChoices(window.openai?.widgetState);
+      showPage(developer);
+      window.addEventListener('openai:set_globals', event => {
+        const state = event.detail?.globals?.widgetState;
+        if (state && !Object.keys(drafts.own.values).length) {
+          restoreChoices(state);
+          refresh();
+        }
+      });
+    })();
+  </script>
+</div>
