@@ -80,7 +80,9 @@ jobs:
           bucket: "ascend-ci"
           artifact-path: |
             ${{ steps.process_checkout.outputs.path }}/${{ inputs.ut_package }}
+            ${{ steps.process_checkout.outputs.path }}/ut_py_logs*.tar.gz
           object-prefix: ${{ env.obs_path }}/
+        if: ${{ always() }}
     if: "${{ default() }}"
     runs-on:
       - self-hosted

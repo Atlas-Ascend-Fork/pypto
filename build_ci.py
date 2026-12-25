@@ -66,7 +66,9 @@ import shutil
 import signal
 import subprocess
 import sys
+import tarfile
 import threading
+import time
 from typing import Any, Dict, List, Optional, Tuple
 
 from packaging import requirements
@@ -77,28 +79,43 @@ except ImportError:
     _find_system_cmake = None
     get_job_num = None
 
-# 并行构建输出错误摘要相关配置
-BUILD_OUTPUT_BUFFER_LINES = 20000  # 构建输出滚动缓冲区行数上限
-BUILD_EXIT_WAIT_SECS = 10  # 子进程退出后等待输出转发线程排空剩余输出的时限
+# Settings of the failure digest for build and test output
+BUILD_OUTPUT_BUFFER_LINES = 20000  # Maximum number of lines kept in the rolling output buffer
+BUILD_EXIT_WAIT_SECS = 10  # Seconds to wait for the output forwarding thread to drain after the child exits
 BUILD_ERROR_PATTERN = re.compile(
     r"error:|Error\s+\d+|FAILED:|ninja: build stopped|CMake Error|undefined reference"
 )
+# pytest failure lines, e.g. "FAILED python/tests/ut/x.py::test_a - AssertionError: ..."
+PYTEST_FAILURE_PATTERN = re.compile(r"^(FAILED|ERROR) \S+::\S+")
+# pytest final summary line, e.g. "2 failed, 100 passed, 3 skipped in 12.34s" or "1 warning, 1 error in 0.10s".
+# It is made of "<count> <word>" items separated by commas and ends with the duration.
+PYTEST_SUMMARY_PATTERN = re.compile(r"^(=+ )?(\d+ \w+(, )?)+ ?in [\d.]+s( =+)?$")
+PYTEST_SUMMARY_FAILED_WORDS = re.compile(r"\b(failed|error|errors)\b")
 DIAG_CONTEXT_PATTERN = re.compile(r"^\s*\d*\s*\||^\s*\^|^\s*~")
 
 
 def extract_build_failure_digest(output_lines, max_items: int = 60) -> List[str]:
-    """从并行构建输出中提取编译/链接错误摘要
+    """Extract a failure digest from build or test output
 
-    匹配 gcc/clang/ninja/make/CMake 的错误行, 并附带紧随其后的诊断上下文行
-    (源码行与 caret 指示), 用于在构建失败时直接定位出错的文件与原因,
-    避免错误信息淹没在海量并行构建输出中。
+    Matches the error lines of gcc/clang/ninja/make/CMake together with the diagnostic context lines
+    that follow them (source line and caret), so that a failed build shows the failing file and the
+    cause directly instead of burying them in a large amount of parallel build output.
 
-    :param output_lines: 构建输出行列表(通常来自滚动缓冲区)
-    :param max_items: 最多提取的错误条目数
-    :return: 错误摘要行列表
+    For pytest output, every "FAILED/ERROR <case>" line and the final "N failed, M passed" line are
+    listed as well, so that a failed test run shows its failed cases at the end of the step log.
+    At most max_items failed cases are listed, the final summary line is always kept.
+
+    :param output_lines: Output lines (usually taken from the rolling buffer)
+    :param max_items: Maximum number of error entries and of failed pytest cases to extract
+    :return: Lines of the failure digest
     """
     matched_idx = [idx for idx, ln in enumerate(output_lines) if BUILD_ERROR_PATTERN.search(ln)]
-    if not matched_idx:
+    pytest_idx = [idx for idx, ln in enumerate(output_lines) if PYTEST_FAILURE_PATTERN.match(ln)]
+    pytest_summary_idx = [
+        idx for idx, ln in enumerate(output_lines)
+        if PYTEST_SUMMARY_PATTERN.match(ln) and PYTEST_SUMMARY_FAILED_WORDS.search(ln)
+    ]
+    if not matched_idx and not pytest_idx and not pytest_summary_idx:
         return []
     digest: List[str] = []
     shown = set()
@@ -123,7 +140,60 @@ def extract_build_failure_digest(output_lines, max_items: int = 60) -> List[str]
             cursor += 1
     if len(matched_idx) > shown_items:
         digest.append(f"... (matched {len(matched_idx)} error lines, only first {shown_items} shown)")
+    shown_cases = 0
+    for idx in pytest_idx:
+        if idx in shown:
+            continue
+        if shown_cases >= max_items:
+            digest.append(f"... (matched {len(pytest_idx)} failed cases, only first {shown_cases} shown)")
+            break
+        digest.append(output_lines[idx])
+        shown.add(idx)
+        shown_cases += 1
+    for idx in pytest_summary_idx:
+        if idx not in shown:
+            digest.append(output_lines[idx])
+            shown.add(idx)
     return digest
+
+
+def _is_pytest_heading(line: str, *titles: str) -> bool:
+    """Check whether a line is one of the pytest section headings, e.g. "========== FAILURES ==========" """
+    text = line.strip()
+    return text.startswith("=") and any(f" {title} " in text for title in titles)
+
+
+def extract_pytest_failure_tracebacks(output_lines, max_lines: int = 400) -> List[str]:
+    """Extract the tracebacks of the failed cases from pytest output
+
+    pytest puts the tracebacks of all failed cases under the "FAILURES" heading, or under the "ERRORS"
+    heading when the collection itself failed, one block per case. The lines starting with E carry the
+    assertion details. This block is taken as is and printed at the end of the step log, so the
+    assertion details are visible without downloading the shard log.
+
+    :param output_lines: pytest output lines
+    :param max_lines: Maximum number of lines to extract
+    :return: Traceback lines, or an empty list when no case failed
+    """
+    start = next(
+        (idx for idx, ln in enumerate(output_lines) if _is_pytest_heading(ln, "FAILURES", "ERRORS")), None
+    )
+    if start is None:
+        return []
+    # The block ends at the heading of the section that follows, or at the end of the output.
+    end = next(
+        (
+            idx
+            for idx, ln in enumerate(output_lines)
+            if idx > start
+            and _is_pytest_heading(ln, "warnings summary", "short test summary info", "slowest", "PASSES")
+        ),
+        len(output_lines),
+    )
+    block = output_lines[start:end]
+    if len(block) > max_lines:
+        block = block[:max_lines] + [f"... ({len(block) - max_lines} more lines in the shard log)"]
+    return block
 
 
 class CMakeParam(abc.ABC):
@@ -1369,7 +1439,12 @@ class BuildCtrl(CMakeParam):
             ctrl.cmake_build()
 
     def run_build_cmd(
-        self, cmd: str, update_env: Optional[Dict[str, str]] = None, check: bool = True, pg_desc: str = "CMake"
+        self,
+        cmd: str,
+        update_env: Optional[Dict[str, str]] = None,
+        check: bool = True,
+        pg_desc: str = "CMake",
+        log_file: Optional[Path] = None,
     ) -> Tuple[subprocess.CompletedProcess, str]:
         """Execute a specific build command
 
@@ -1389,6 +1464,7 @@ class BuildCtrl(CMakeParam):
         :param update_env: Environment variables (additional updates)
         :param check: Check return value
         :param pg_desc: Process Group Description
+        :param log_file: When given, the complete child output is written to this file instead of the console
         """
 
         def _stop_pg(_msg: str, _p: subprocess.Popen):
@@ -1403,18 +1479,29 @@ class BuildCtrl(CMakeParam):
         env.update(update_env if update_env else {})
 
         output_lines = deque(maxlen=BUILD_OUTPUT_BUFFER_LINES)
+        log_fh = open(log_file, "w", encoding="utf-8", errors="replace") if log_file else None
 
         def _pump_output(stream):
-            """Forward child output to the console line by line and keep a rolling buffer.
+            """Forward child output line by line and keep a rolling buffer.
 
             Runs in a daemon thread so that the main thread can wait on the process with an
             independent timeout; a silent hung child must still be timed out even though it
             never produces output for readline() to return.
+            When log_file is given, the output goes to that file instead of the console. Every line
+            is flushed, so the file can be read while the command is still running.
             """
-            for line in iter(stream.readline, ""):
-                sys.stdout.write(line)
-                sys.stdout.flush()
-                output_lines.append(line.rstrip("\r\n"))
+            try:
+                for line in iter(stream.readline, ""):
+                    output_lines.append(line.rstrip("\r\n"))
+                    if log_fh is not None:
+                        log_fh.write(line)
+                        log_fh.flush()
+                    else:
+                        sys.stdout.write(line)
+                        sys.stdout.flush()
+            finally:
+                if log_fh is not None:
+                    log_fh.close()
 
         with subprocess.Popen(
             shlex.split(cmd), env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -1771,17 +1858,19 @@ class BuildCtrl(CMakeParam):
                 raise RuntimeError(f"Can't find {self.feature.whl_name} whl file from {dist}")
             self.pip_install(whl=whl, dest=dist, opt="--no-compile --no-deps")  # Install whl package
 
-        # Execute test cases, UTest
+        # Execute test cases, UTest, one shard per ut sub-directory so that a single step log does not grow with
+        # the total number of cases.
         # In Python 3.12, pytest-xdist creates subprocesses via os.fork() which produces DeprecationWarning.
         # Use -W ignore::DeprecationWarning to suppress this warning.
         if self.build.job_num is not None and self.build.job_num > 0:
             n_workers = str(self.build.job_num)
         else:
             n_workers = "auto"
-        self.py_tests_run_pytest(
+        self.py_tests_run_pytest_shards(
             dist=dist,
             params=self._get_python_utest_params(),
-            ext=f"-n {n_workers} -W ignore::DeprecationWarning",
+            n_workers=n_workers,
+            extra_ext="-W ignore::DeprecationWarning",
         )
 
         # Execute test cases, Models/STest, supports mixed execution
@@ -1846,6 +1935,104 @@ class BuildCtrl(CMakeParam):
             return
         # Execute pytest
         self._py_tests_run_pytest(dist=dist, filter_str=filter_str, ext=ext)
+
+    def py_tests_run_pytest_shards(
+        self,
+        dist: Optional[Path],
+        params: List[Tuple[TestsFilterParam, str]],
+        n_workers: str,
+        extra_ext: str = "",
+        progress_interval: int = 30,
+    ):
+        """Invoke pytest once per test path, one shard after another
+
+        Running all paths in a single pytest process puts the output of thousands of cases into one step
+        log, which pushes failure details out of the log window. Every shard keeps its complete output in
+        build_root/ut_py_logs/<name>.log, while the step log only carries a periodic progress line, the
+        verdict of every shard and, on failure, the failed cases and exit code of each failed shard.
+
+        The shards run one after another and each of them gets the whole worker pool, so the number of
+        xdist workers is the same as with a single pytest run.
+
+        :param dist: Binary distribution package installation path
+        :type dist: Optional[Path]
+        :param params: Parameter list, each element is (TestsFilterParam, test path)
+        :type params: List[Tuple[TestsFilterParam, str]]
+        :param n_workers: Number of xdist workers used by every shard
+        :type n_workers: str
+        :param extra_ext: Extended command arguments appended to every shard
+        :type extra_ext: str
+        :param progress_interval: Seconds between two progress lines in the step log
+        :type progress_interval: int
+        """
+        shards = []
+        for cur_tests, cur_filter_str in params:
+            cur_filter_str = cur_tests.get_filter_str(def_filter=cur_filter_str)
+            if cur_filter_str:
+                shards.append(cur_filter_str)
+        if not shards:
+            return
+        log_dir = self.build_root / "ut_py_logs"
+        log_dir.mkdir(parents=True, exist_ok=True)
+        results: Dict[str, Tuple[int, str]] = {}
+
+        def _shard_log_path(shard_filter: str) -> Path:
+            shard_name = shard_filter.strip().rstrip("/").replace("/", "_").replace(":", "_")
+            return log_dir / f"{shard_name}.log"
+
+        def _report_progress(shard_filter: str, started: float, stop_event: threading.Event):
+            """Progress lines keep the step log alive while the shard writes its output to a file."""
+            next_progress = started + progress_interval
+            while not stop_event.wait(timeout=1):
+                if time.time() >= next_progress:
+                    logging.info("pytest shard %s still running, elapsed %s secs", shard_filter,
+                                 int(time.time() - started))
+                    next_progress += progress_interval
+
+        try:
+            for shard_filter in shards:
+                logging.info("pytest shard %s start, workers %s, full log: %s", shard_filter, n_workers,
+                             _shard_log_path(shard_filter))
+                started = time.time()
+                # The shard runs on the main thread, so a KeyboardInterrupt reaches run_build_cmd, which
+                # terminates the process group of pytest.
+                stop_event = threading.Event()
+                progress = threading.Thread(
+                    target=_report_progress, args=(shard_filter, started, stop_event), daemon=True
+                )
+                progress.start()
+                try:
+                    ret, duration = self._py_tests_run_pytest(
+                        dist=dist,
+                        filter_str=shard_filter,
+                        ext=f"-n {n_workers} {extra_ext}".strip(),
+                        log_file=_shard_log_path(shard_filter),
+                        append_coverage=bool(results),
+                    )
+                    results[shard_filter] = (ret.returncode, duration)
+                except Exception as e:  # Report the shard as failed instead of hiding the real cause.
+                    results[shard_filter] = (-1, f"exception: {e}")
+                finally:
+                    stop_event.set()
+                    progress.join()
+                returncode, duration = results[shard_filter]
+                verdict = "success" if returncode == 0 else f"FAILED, exit code {returncode}"
+                logging.info("pytest shard %s %s, %s", shard_filter, verdict, duration)
+        except KeyboardInterrupt:
+            # Archive what has been produced so far, the upload step still runs afterwards.
+            self._py_archive_ut_logs()
+            raise
+
+        # Archive the shard logs before reporting the failure, so they are still uploaded when a shard failed.
+        self._py_archive_ut_logs()
+        failed_shards = [
+            (shard_filter, results[shard_filter][0]) for shard_filter in shards if results[shard_filter][0] != 0
+        ]
+        if failed_shards:
+            detail = "\n".join(
+                f"{name}: exit code {code}, full log: {_shard_log_path(name)}" for name, code in failed_shards
+            )
+            raise RuntimeError(f"{len(failed_shards)} of {len(shards)} pytest shard(s) failed\n{detail}")
 
     def py_run_examples(
         self,
@@ -1964,13 +2151,23 @@ class BuildCtrl(CMakeParam):
             logging.error("Failed to find match %s whl from %s, pattern=%s", name, path, pattern)
         return whl_file
 
-    def _py_tests_run_pytest(self, dist: Optional[Path], filter_str: str, ext: str = ""):
+    def _py_tests_run_pytest(
+        self,
+        dist: Optional[Path],
+        filter_str: str,
+        ext: str = "",
+        log_file: Optional[Path] = None,
+        append_coverage: bool = False,
+    ):
         if not self.tests.exec.auto_execute:
             return
         # Filter processing
         filter_str = filter_str.replace(',', ' ')
         # Build command
-        cmd = f"{sys.executable} -m pytest {filter_str} -v --durations=0 -s --capture=no"
+        # -q/--tb=short/--no-header keep the output small; with thousands of cases -v would print one line per
+        # case and bury the failure details. Failed cases are still listed with their short traceback, and the
+        # failed cases and exit code are summarized again at the end of the step log.
+        cmd = f"{sys.executable} -m pytest {filter_str} -q --tb=short --no-header --durations=20 -s --capture=no"
         cmd += f" --rootdir={self.src_root} {ext} --forked"
         if self.check_pip_dependencies(deps={"pytest-xdist": ">=3.8.0"}, raise_err=False, log_err=False):
             cmd += " --no-loadscope-reorder"
@@ -1983,10 +2180,32 @@ class BuildCtrl(CMakeParam):
             cov_data_file = self._get_py_cov_data_file()
             if cov_data_file is not None:
                 cmd += " --cov=pypto"
+                # pytest-cov erases the data file on start unless the data is appended, which would drop the
+                # coverage of every shard run before this one.
+                if append_coverage:
+                    cmd += " --cov-append"
                 update_env["COVERAGE_FILE"] = str(cov_data_file)
         logging.info("pytest run, Cmd: %s, Timeout: %s secs", cmd, self.remain_timeout)
-        _, duration = self.run_build_cmd(cmd=cmd, update_env=update_env, pg_desc="pytest")
-        logging.info("pytest run success, %s", duration)
+        if log_file is None:
+            _, duration = self.run_build_cmd(cmd=cmd, update_env=update_env, pg_desc="pytest")
+            logging.info("pytest run success, %s", duration)
+            return None
+        # A shard reports its own verdict, so one failing shard neither stops the other shards nor ends the step.
+        ret, duration = self.run_build_cmd(
+            cmd=cmd, check=False, update_env=update_env, pg_desc="pytest", log_file=log_file
+        )
+        if ret.returncode != 0:
+            digest = extract_build_failure_digest(ret.stdout.splitlines())
+            logging.error("pytest %s FAILED, exit code %s. Failed cases (%s lines):", filter_str, ret.returncode,
+                          len(digest))
+            for item in digest:
+                logging.error("%s", item)
+            # The short tracebacks carry the assertion details, repeat them so they are visible without
+            # downloading the shard log.
+            for item in extract_pytest_failure_tracebacks(ret.stdout.splitlines()):
+                logging.error("%s", item)
+            logging.error("pytest %s full output: %s", filter_str, log_file)
+        return ret, duration
 
     def _get_py_tests_update_env(self, dist: Optional[Path]) -> Dict[str, str]:
         update_env = {}
@@ -2041,6 +2260,8 @@ class BuildCtrl(CMakeParam):
         if not mod or mod in ("ON", "OFF"):
             return [(self.tests.utest, base)]
         modules = [m.strip() for m in mod.replace(":", ",").split(",") if m.strip()]
+        # The simulator directory holds no pytest cases, a shard for it would fail with "no tests collected".
+        modules = [m for m in modules if m != "simulator"]
         return [(self.tests.utest, f"{base}/{m}") for m in modules]
 
     def _get_py_cov_data_file(self) -> Optional[Path]:
@@ -2051,6 +2272,23 @@ class BuildCtrl(CMakeParam):
             marker = json.load(f)
         build_dir = Path(marker["cmake_binary_dir"]).resolve()
         return Path(build_dir, ".coverage")
+
+    def _py_archive_ut_logs(self):
+        """Pack build_root/ut_py_logs into ut_py_logs_<job>.tar.gz next to the build directory
+
+        The job type is taken from GE_ST_RT2, so that the logs of different UT jobs, which are uploaded to
+        the same directory, do not overwrite each other.
+        """
+        log_dir = self.build_root / "ut_py_logs"
+        if not log_dir.is_dir() or not any(log_dir.iterdir()):
+            return
+        job_type = os.environ.get("GE_ST_RT2", "")
+        # Without a job type, e.g. a local run, the archive keeps its plain name.
+        suffix = f"_{job_type}" if job_type else ""
+        archive = self.build_root.parent / f"ut_py_logs{suffix}.tar.gz"
+        with tarfile.open(archive, "w:gz") as tar:
+            tar.add(log_dir, arcname=log_dir.name)
+        logging.info("UT pytest logs archived to %s", archive)
 
     def _py_generate_coverage(self):
         """Generate coverage report
