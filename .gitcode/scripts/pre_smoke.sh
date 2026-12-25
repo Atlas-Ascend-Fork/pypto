@@ -136,10 +136,10 @@ pushd "$BASE_DIR/pypto-gym" > /dev/null || exit 1
 if PYTEST_AVAILABLE_DEVICES="$GYM_DEVICES_STR" ASCEND_VISIBLE_DEVICES="$GYM_DEVICES_STR" \
     timeout --signal=INT "$GYM_TEST_TIMEOUT" \
     python3 -m pytest \
-    tests/ops/deepseek_v32_exp/test_sparse_attention_antiquant.py::test_sfa_bf16_b4_s2_seq64k_per_int8_d \
-    tests/ops/deepseek_v32_exp/test_mla_prolog_quant.py::test_b64_s64k2_pa_nd_bf16_quantb_d \
-    tests/ops/experimental/ops_transformer/flash_attention_mha/test_flash_attention_mha.py::test_00_910_1b \
-    tests/ops/experimental/ops_transformer/flash_attention_mha_grad/test_flash_attention_mha_grad_a3.py::test_02 \
+    ops/tensor/deepseek_v32_exp/tests/test_sparse_attention_antiquant.py::test_sfa_bf16_b4_s2_seq64k_per_int8_d \
+    ops/tensor/deepseek_v32_exp/tests/test_mla_prolog_quant.py::test_b64_s64k2_pa_nd_bf16_quantb_d \
+    ops/tensor/experimental/ops_transformer/flash_attention_mha/tests/test_flash_attention_mha.py::test_00_910_1b \
+    ops/tensor/experimental/ops_transformer/flash_attention_mha_grad/tests/test_flash_attention_mha_grad_a3.py::test_02 \
     -v -n "$GYM_N_WORKERS" --dist=loadscope -p no:skipping --durations=0; then
     gym_ret=0
 else
