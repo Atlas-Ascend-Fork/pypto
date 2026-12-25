@@ -41,22 +41,20 @@ import tempfile
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
-from pypto_pro import ir
 import pypto_pro.language as pl
 from pypto_pro.runtime.aicpu_compile import (
     _TENSOR_WRAPPER_HEADER,
+    _parse_aicpu_program,
     compile_aicpu_variant,
     generate_aicpu_bare_body,
     generate_aicpu_sources,
     reject_unsupported_aicpu_params,
 )
 from pypto_pro.runtime.jit import (
-    _extract_param_specs,
     _generate_caller_cpp,
     _get_kernel_ir_function,
     _make_global_entry,
 )
-from pypto_pro.runtime.kernel import parse_target_program, validate_target_ops_or_raise
 import pytest
 
 # The runtime package re-exports the `jit` decorator, shadowing the module name;
@@ -70,15 +68,11 @@ jit = import_module("pypto_pro.runtime.jit")
 
 
 def _generate(kernel):
-    program = parse_target_program(kernel, ir.SectionKind.Aicpu).program
-    # Same order as _parse_aicpu_program: the IR target validator (the AICPU dtype
-    # rule) runs right after parsing, then parameters, then the body.
-    validate_target_ops_or_raise(ir.SectionKind.Aicpu, program)
-    specs = _extract_param_specs(program, None)
+    program, param_specs = _parse_aicpu_program(kernel)
     name = _get_kernel_ir_function(program).name
-    reject_unsupported_aicpu_params(specs, "fast-launch")
+    reject_unsupported_aicpu_params(param_specs, "fast-launch")
     body = generate_aicpu_bare_body(program, __import__("pypto_pro").runtime.platform.NpuArch.DAV_3510, name)
-    return generate_aicpu_sources(body, specs, name)
+    return generate_aicpu_sources(body, param_specs, name)
 
 
 @pytest.mark.parametrize("delivery", ["fast_launch", "offline"])
@@ -98,7 +92,7 @@ def test_custom_name_matches_impl_call(delivery, monkeypatch, tmp_path):
             sources.append(cpp_path.read_text(encoding="utf-8"))
 
         monkeypatch.setattr("pypto_pro.runtime.aicpu_compile.build_aicpu_jit_so", fake_build)
-        compile_aicpu_variant(original_kernel, None, (None, None, None, None), None, ())
+        compile_aicpu_variant(original_kernel, jit._NO_SPEC, None, ())
         source, = sources
         call = "return opt_aicpu_impl_aicpu("
     else:
@@ -280,9 +274,8 @@ def test_fp32_scalar_parameters_on_both_deliveries(monkeypatch, tmp_path):
     host_src = sources["host_source"]
 
     # The scalars keep their fp32 dtype through param-spec extraction.
-    program = parse_target_program(scale_kernel, ir.SectionKind.Aicpu).program
-    specs = _extract_param_specs(program, None)
-    float_scalars = [s for s in specs if s.kind.name == "SCALAR" and str(s.dtype) == "fp32"]
+    _, param_specs = _parse_aicpu_program(scale_kernel)
+    float_scalars = [s for s in param_specs if s.kind == ParamKind.SCALAR and str(s.dtype) == "fp32"]
     assert [s.name for s in float_scalars] == ["scale_0", "bias_0"]
 
     # Kernel TU: scalars travel by value as plain `float` on the impl and entry.

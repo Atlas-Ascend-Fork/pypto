@@ -489,6 +489,57 @@ def test_invalid_caller_signature_is_rejected(repro, tmp_path, return_type, pref
         repro._parse_call_kernel_signature(str(caller))
 
 
+def test_packed_caller_signature_is_detected(repro, tmp_path):
+    caller = tmp_path / "call_kernel.cpp"
+    caller.write_text('extern "C" int64_t call_kernel(uint32_t blockDim, void* stream, uint64_t* packedArgs) {}')
+    assert repro._parse_call_kernel_signature(str(caller)) == (["packedArgs"], ["ctypes.c_void_p"], True, True)
+    caller.write_text('extern "C" void call_kernel(uint32_t blockDim, void* stream, uint8_t* a_0) {}')
+    assert repro._parse_call_kernel_signature(str(caller))[3] is False
+
+
+def test_bind_packet_arguments_encodes_scalars_and_dynamic_tail(repro):
+    tensor = repro.TensorInfo(addr=123, size=32, dtype_str="float32", shape=(2, 4), io_type="input", index=0)
+    # The sidecar lists every kernel parameter; dynamic slots follow them (five parameters here).
+    meta = {"abi": [
+        {"name": "a", "kind": "ptr", "addr": 123, "shape": [2, 4], "dynamic_slots": [5, -1]},
+        {"name": "n", "kind": "scalar", "value": -5},
+        {"name": "scale", "kind": "scalar", "value": 1.5},
+        {"name": "flag", "kind": "scalar", "value": True},
+        {"name": "bias", "kind": "ptr", "addr": 0, "is_null": True, "shape": []},
+    ]}
+    assert repro._bind_packet_arguments([tensor], meta) == (
+        ["t_input_0.data_ptr()", "-5", "_f32(1.5)", "1", "0"], ["2"],
+    )
+
+
+def test_bind_packet_arguments_rejects_dynamic_slots_outside_the_tail(repro):
+    # One parameter means the dynamic tail starts at slot 1; slot 0 would overwrite the parameter.
+    meta = {"abi": [{"name": "a", "kind": "ptr", "addr": 0, "is_null": True, "shape": [], "dynamic_slots": [0]}]}
+    with pytest.raises(ValueError, match="do not form the packet tail"):
+        repro._bind_packet_arguments([], meta)
+
+
+def test_generated_reproducer_launches_packed_caller(repro, tmp_path):
+    (tmp_path / "call_kernel.cpp").write_text(
+        'extern "C" int64_t call_kernel(uint32_t blockDim, void* stream, uint64_t* packedArgs) {}', encoding="utf-8")
+    dump = tmp_path / "dump"
+    header = b"[Dump]\n32 bytes\n"
+    dump.write_bytes(len(header).to_bytes(8, "little") + header + bytes(32))
+    tensor = repro.TensorInfo(addr=123, size=32, dtype_str="float32", shape=(2, 4), io_type="input", index=0)
+    script = tmp_path / "test_single_op.py"
+    meta = {"abi": [{"name": "a_0", "kind": "ptr", "addr": 123, "shape": [2, 4], "dynamic_slots": [2, -1]},
+                    {"name": "n", "kind": "scalar", "value": 3}]}
+    repro.codegen_test_script(str(tmp_path / "call_kernel.so"), "kernel", str(dump), [tensor], 1,
+                              str(script), meta, block_dim=0)
+    text = script.read_text()
+    assert "_launch_vals = [t_input_0.data_ptr(), 3]" in text
+    assert "_dyn_args = [2]" in text
+    assert ("_packet = (ctypes.c_uint64 * (len(_launch_vals) + len(_dyn_args)))(*_launch_vals, *_dyn_args)"
+            in text)
+    assert ("_launch_result = _SO.call_kernel(_block_dim, getattr(_stream, '_as_parameter_'), _packet)"
+            in text)
+
+
 def _mock_generated_runtime(monkeypatch, launch, set_timeout):
     import numpy as np
 

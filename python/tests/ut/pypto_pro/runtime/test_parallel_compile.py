@@ -36,14 +36,14 @@ class CompiledKernel:
 class Kernel:
     compiled = None
 
-    def _compile_variant(self, concrete_key, spec, bound_signature):
+    def _compile_variant(self, spec, bound_signature):
         record("compile")
         self.compiled = CompiledKernel()
         return self.compiled
 
     def __call__(self):
         compiled = self.compiled or self._compile_variant(
-            None, (None, None, None, 0), SimpleNamespace(static_signature=())
+            SimpleNamespace(tilingkey_packed=None, dtype_hash=None), SimpleNamespace(static_signature=())
         )
         return jit._launch(compiled)
 

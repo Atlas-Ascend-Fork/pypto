@@ -57,6 +57,11 @@ def test_simt_kernel_jit_rejects_2201():
         pl.jit(mode="simt", max_threads=32, arch="2201")
 
 
+def test_standalone_simt_rejects_sanitizer_at_decoration():
+    with pytest.raises(NotSupported, match="does not support: sanitizer"):
+        pl.jit(mode="simt", max_threads=32, sanitizer=True)
+
+
 def test_jit_rejects_invalid_mode():
     with pytest.raises(InvalidArgument, match="mode must be 'simd', 'simt' or 'aicpu_kernel'"):
         pl.jit(mode="invalid")

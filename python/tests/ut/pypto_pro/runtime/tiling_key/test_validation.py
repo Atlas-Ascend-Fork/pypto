@@ -133,10 +133,9 @@ def test_memo_follows_dict_contents_not_identity():
 
     memo = _memo(kernel)
     assert len(memo) == 2
-    packed = sorted(spec[0] for _snapshot, _dtype, spec in memo.values())
-    assert packed == [0, 2]
-    # The stored snapshots are copies, so mutating the caller's dict cannot reach them.
-    assert sorted(snapshot["OpType"] for snapshot, _dtype, _spec in memo.values()) == [0, 2]
+    for spec in memo.values():
+        assert spec.concrete_key["OpType"] == spec.tilingkey_packed
+    assert sorted(spec.tilingkey_packed for spec in memo.values()) == [0, 2]
 
 
 def test_invalid_key_is_never_memoized():

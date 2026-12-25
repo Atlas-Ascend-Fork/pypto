@@ -58,6 +58,7 @@ pybind11_add_module(pypto_impl
         MODULE
             pybind11.cpp
             bindings/torch_tensor_converter.cpp
+            bindings/torch_launch_adapter.cpp
             bindings/enum.cpp
             bindings/element.cpp
             bindings/tensor.cpp
@@ -77,6 +78,7 @@ pybind11_add_module(pypto_impl
             bindings/ir/pass.cpp
             bindings/pypto_pro/codegen.cpp
             bindings/pypto_pro/backend.cpp
+            bindings/pypto_pro/runtime.cpp
 )
 target_include_directories(pypto_impl
         PRIVATE

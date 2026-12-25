@@ -133,22 +133,21 @@ def pytest_runtestloop(session):
     # arguments determine the cache key, so the dedup below uses the real variant identity
     # instead of an approximation of it. It is still a private method, so the mismatch risk
     # has not vanished; what has changed is that phase 1 now reports when it goes wrong.
-    records = []  # ordered, de-duplicated (kernel, concrete_key, spec, bound_signature)
+    records = []  # ordered, de-duplicated (kernel, spec, bound_signature)
     seen = set()
-    placeholder = jit.CompiledKernel(lib_path="", param_specs=[])
+    placeholder = jit.CompiledKernel(lib_path="", launch_param=None)
     tile_jit_kernel_cls = getattr(jit, "_TileJitKernel")
     orig_compile_variant = getattr(tile_jit_kernel_cls, "_compile_variant")
     orig_launch = getattr(jit, "_launch")
 
-    def discover_compile_variant(self, concrete_key, spec, bound_signature):
+    def discover_compile_variant(self, spec, bound_signature):
         # Record and hand back a placeholder without compiling and without touching the
         # cache, so the next launch of the same variant misses again and the dedup set --
         # not the cache -- decides what is new.
-        tilingkey_packed, _, _, dtype_hash = spec
-        dedup = (id(self), bound_signature.static_signature, dtype_hash, tilingkey_packed)
+        dedup = (id(self), bound_signature.static_signature, spec.dtype_hash, spec.tilingkey_packed)
         if dedup not in seen:
             seen.add(dedup)
-            records.append((self, concrete_key, spec, bound_signature))
+            records.append((self, spec, bound_signature))
         return placeholder
 
     def noop_launch(*_args, **_kwargs):
@@ -224,11 +223,11 @@ def pytest_runtestloop(session):
         info(f"phase 2/3: compiling {len(records)} kernel(s) with {jobs} worker(s)...")
 
         def build(record):
-            kernel, concrete_key, spec, bound_signature = record
+            kernel, spec, bound_signature = record
             try:
                 # Codegen + compile once; _compile_variant installs the result in the
                 # kernel's cache itself, which is what phase 3 then hits.
-                orig_compile_variant(kernel, concrete_key, spec, bound_signature)
+                orig_compile_variant(kernel, spec, bound_signature)
             except Exception:  # noqa: BLE001 - phase 3 owns test error reporting
                 # Pre-compilation is best-effort. The normal test phase retries the kernel
                 # and either handles an expected error or reports an unexpected one.

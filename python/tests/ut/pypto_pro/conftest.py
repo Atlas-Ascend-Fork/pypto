@@ -12,10 +12,54 @@
 
 from __future__ import annotations
 
+import ctypes
 from pathlib import Path
 import re
+import subprocess
 
 import pytest
+
+
+@pytest.fixture(scope="session")
+def _simd_test_libs(tmp_path_factory):
+    """Exercise the real dlopen/dlsym path with both generated SIMD signatures."""
+    root = tmp_path_factory.mktemp("simd_launch")
+    libs = {}
+
+    def build(arity):
+        if arity not in libs:
+            params = "uint32_t blocks, void *stream" + (", uint64_t *args" if arity == 3 else "")
+            args = "blocks, stream" + (", args" if arity == 3 else "")
+            source = (
+                "#include <stdint.h>\n"
+                'extern "C" {\n'
+                f"int64_t (*record_launch)({params});\n"
+                f"int64_t call_kernel({params}) {{ return record_launch({args}); }}\n"
+                "}\n"
+            )
+            path = root / f"test_launch_{len(libs)}.so"
+            subprocess.run(["c++", "-std=c++17", "-shared", "-fPIC", "-x", "c++", "-", "-o", str(path)],
+                           input=source, text=True, check=True)
+            libs[arity] = ctypes.CDLL(str(path))
+        return libs[arity]
+
+    return build
+
+
+@pytest.fixture
+def simd_library(_simd_test_libs):
+    """Keep the Python recorders alive until the test's last native call."""
+    callbacks = []
+
+    def install(callback):
+        lib = _simd_test_libs(len(callback.argtypes))
+        callbacks.append((lib, callback))
+        ctypes.c_void_p.in_dll(lib, "record_launch").value = ctypes.cast(callback, ctypes.c_void_p).value
+        return lib._name
+
+    yield install
+    for lib, _ in callbacks:
+        ctypes.c_void_p.in_dll(lib, "record_launch").value = None
 
 
 def duration_estimate(seconds: float):

@@ -60,7 +60,7 @@ def _generate(kernel):
     # Same order as _parse_aicpu_program: the IR target validator (the AICPU dtype
     # rule) runs right after parsing, then parameters, then the body.
     validate_target_ops_or_raise(ir.SectionKind.Aicpu, program)
-    specs = _extract_param_specs(program, None)
+    specs = _extract_param_specs(program)
     name = _get_kernel_ir_function(program).name
     reject_unsupported_aicpu_params(specs, "fast-launch")
     body = generate_aicpu_bare_body(program, __import__("pypto_pro").runtime.platform.NpuArch.DAV_3510, name)

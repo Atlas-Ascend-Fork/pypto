@@ -6,13 +6,14 @@
 # INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY, OR FITNESS FOR A PARTICULAR PURPOSE.
 # See LICENSE in the root of the software repository for the full text of the License.
 # -----------------------------------------------------------------------------------------------------------
-"""Execute both generated ABI adapters and check physical slot sizes without an NPU."""
+"""Check generated HostArgs submission and device-side scalar decoding without an NPU."""
 
 import ctypes
 import importlib
 import shutil
 import struct
 import subprocess
+from types import SimpleNamespace
 
 from pypto_pro.runtime.platform import NpuArch
 import pytest
@@ -41,10 +42,24 @@ def native_scalar_launcher(tmp_path_factory):
         pytest.skip("bisheng is required to compile the scalar launch adapters")
     root = tmp_path_factory.mktemp("scalar_launch_abi")
     (root / "pypto_launch.h").write_text("""#pragma once
+#include <cassert>
+#include <cstddef>
 #include <cstdint>
 namespace pypto {
 template<int, int> int64_t ResolveLaunchBlockDim(uint32_t n, void*) { return n; }
+enum class LaunchError { FunctionLookup, KernelLaunch };
+inline int64_t EncodeLaunchError(LaunchError, int code) { return -code; }
 }
+using aclError = int;
+using aclrtFuncHandle = const void*;
+constexpr aclError ACL_SUCCESS = 0;
+inline aclError aclrtGetFuncBySymbol(const void* symbol, aclrtFuncHandle* function)
+{
+    *function = symbol;
+    return ACL_SUCCESS;
+}
+aclError aclrtLaunchKernelWithHostArgs(aclrtFuncHandle, uint32_t, void*, const void*,
+                                     const void*, size_t, const void*, uint32_t);
 """)
     params = [(typ, f"v{i}", False) for i, (typ, _) in enumerate(SCALARS)]
     # Exercise a pointer between narrow scalars and trailing dimensions.
@@ -73,17 +88,29 @@ static void probe_impl({signature})
     probe(args...);
 }
 """
+    specs = [SimpleNamespace(kind=jit.ParamKind.PTR if ptr else jit.ParamKind.SCALAR)
+             for _, _, ptr in params[:-2]]
     caller = jit._generate_caller_cpp(
-        params, "kernel.cpp", "probe", target=target,
+        params, "kernel.cpp", "probe", target=target, prof_param_specs=specs,
         global_entry=jit._make_global_entry("probe", params, target=target),
     )
-    # The launch-slot check is a test-only helper: splice it in right before the
-    # launcher so it is declared before its first use.
-    caller = caller.replace(
-        'extern "C" int64_t call_kernel(', check_launch_slots + 'extern "C" int64_t call_kernel(', 1
+    # Stub the device submission only: read each physical slot as the device would.
+    decoded = ", ".join(
+        f"reinterpret_cast<{typ}*>(words[{i}])" if ptr else
+        f"static_cast<{jit._scalar_launch_abi(typ, name)[0]}>(words[{i}])"
+        for i, (typ, name, ptr) in enumerate(params)
     )
-    # Replace only the ASC dispatch; compile the real host encoder and device decoder.
-    caller = caller.replace("::probe<<<blockDim, nullptr, stream>>>(", "CheckLaunchSlots(")
+    caller += check_launch_slots + f"""
+aclError aclrtLaunchKernelWithHostArgs(aclrtFuncHandle function, uint32_t, void*, const void*,
+                                     const void* packet, size_t size, const void*, uint32_t)
+{{
+    assert(function == reinterpret_cast<const void*>(&probe));
+    assert(size == {len(params)} * sizeof(uint64_t));
+    const auto* words = static_cast<const uint64_t*>(packet);
+    CheckLaunchSlots({decoded});
+    return ACL_SUCCESS;
+}}
+"""
     source = root / "caller.cpp"
     source.write_text(caller)
     library = root / "caller.so"
@@ -93,9 +120,7 @@ static void probe_impl({signature})
     )
     assert result.returncode == 0, result.stderr
     lib = ctypes.CDLL(str(library))
-    scalar_types = [ctype for _, ctype in SCALARS]
-    scalar_types.insert(1, ctypes.c_void_p)
-    lib.call_kernel.argtypes = [ctypes.c_uint32, ctypes.c_void_p, *scalar_types, ctypes.c_int64, ctypes.c_int64]
+    lib.call_kernel.argtypes = [ctypes.c_uint32, ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint64)]
     lib.call_kernel.restype = ctypes.c_int64
     return lib
 
@@ -118,6 +143,8 @@ def test_scalar_launch_round_trip(native_scalar_launcher, upper, float_bits):
     # Compare bytes, including signed zero/NaN payloads and the full uint64 range.
     expected = [int.from_bytes(bytes(ctype(value)), "little") for (_, ctype), value in zip(SCALARS, values)]
     out = (ctypes.c_uint64 * 12)()
-    values.insert(1, ctypes.addressof(out))
-    assert native_scalar_launcher.call_kernel(1, None, *values, 65, 96) == 1
+    packed = [int(value) if typ != "float" else float_bits for (typ, _), value in zip(SCALARS, values)]
+    packed.insert(1, ctypes.addressof(out))
+    words = (ctypes.c_uint64 * (len(packed) + 2))(*packed, 65, 96)
+    assert native_scalar_launcher.call_kernel(1, None, words) == 1
     assert list(out) == [*expected, 65, 96]

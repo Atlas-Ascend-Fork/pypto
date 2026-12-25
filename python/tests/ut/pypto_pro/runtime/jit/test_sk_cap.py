@@ -34,6 +34,7 @@ from pypto_pro.runtime.jit import (
 )
 from pypto_pro.runtime.platform import NpuArch, normalize_arch
 import pytest
+from test_common import make_launch_param
 
 
 def _target():
@@ -145,6 +146,7 @@ def _cg(**overrides) -> CodegenResult:
     return CodegenResult(
         build_dir="", content="", kernel_name="k",
         bisheng_cross_sync=False, needs_print_debug=False,
+        launch_param=make_launch_param(),
         **overrides,
     )
 

@@ -267,8 +267,12 @@ def _scalar_replay_expr(value) -> str:
     return repr(value)
 
 
-def _parse_call_kernel_signature(ck_cpp: str) -> Tuple[List[str], List[str], bool]:
-    """Validate the C launch signature and recover the argument and return types."""
+def _parse_call_kernel_signature(ck_cpp: str) -> Tuple[List[str], List[str], bool, bool]:
+    """Validate the C launch signature and recover the argument and return types.
+
+    The last result is True when the caller takes one packed ``uint64_t*`` argument
+    instead of one typed argument per kernel parameter.
+    """
     error = "Cannot restore launch ABI: call_kernel.cpp signature is missing or unsupported"
     try:
         with open(ck_cpp, encoding="utf-8", errors="replace") as f:
@@ -287,7 +291,37 @@ def _parse_call_kernel_signature(ck_cpp: str) -> Tuple[List[str], List[str], boo
         names.append(match[2])
     if types[:2] != ["uint32_t", "void*"] or any(ctype not in _C_CTYPE_MAP for ctype in types[2:]):
         raise ValueError(error)
-    return names[2:], [_C_CTYPE_MAP[ctype] for ctype in types[2:]], signature[1] == "int64_t"
+    packed = types[2:] == ["uint64_t*"]
+    return names[2:], [_C_CTYPE_MAP[ctype] for ctype in types[2:]], signature[1] == "int64_t", packed
+
+
+def _replay_pointer(entry, tensors_by_addr):
+    """Return the dumped tensor and logical shape that stand in for one pointer sidecar entry."""
+    name = entry["name"]
+    address = entry.get("addr")
+    if address == 0:
+        is_null = entry.get("is_null")
+        if is_null is False:
+            raise ValueError(f"Cannot restore launch ABI: runtime could not resolve non-null pointer {name}")
+        if is_null is not True:
+            raise ValueError(f"Cannot restore launch ABI: zero address for {name} without a valid is_null "
+                             "marker; capture a new dump with a compatible runtime")
+        return None, None
+    candidates = tensors_by_addr.get(address)
+    if not candidates:
+        raise ValueError(f"Cannot restore launch ABI: no dumped tensor for {name}")
+    expected_shape = tuple(entry.get("shape") or ())
+    expected_size = entry.get("size")
+    matching = [tensor for tensor in candidates if not expected_size or tensor.size == expected_size]
+    if not matching:
+        raise ValueError(f"Cannot restore launch ABI: inconsistent size for {name}")
+    tensor = next((item for item in matching if item.shape == expected_shape), None)
+    if tensor is None and (not expected_shape or not any(item.shape for item in matching)):
+        tensor = matching[0]
+    if tensor is None:
+        raise ValueError(f"Cannot restore launch ABI: inconsistent shape for {name}")
+    # Several dumped tensors may share the address; the largest allocation is the storage.
+    return max(candidates, key=lambda item: item.size), tuple(tensor.shape)
 
 
 def _bind_launch_arguments(arg_names, arg_ctypes, tensors, launch_meta):
@@ -304,33 +338,12 @@ def _bind_launch_arguments(arg_names, arg_ctypes, tensors, launch_meta):
     for entry, ct in zip(entries, arg_ctypes):
         name = entry["name"]
         if entry.get("kind") == "ptr" and ct == "ctypes.c_void_p":
-            address = entry.get("addr")
-            if address == 0:
-                is_null = entry.get("is_null")
-                if is_null is False:
-                    raise ValueError(f"Cannot restore launch ABI: runtime could not resolve non-null pointer {name}")
-                if is_null is not True:
-                    raise ValueError(f"Cannot restore launch ABI: zero address for {name} without a valid is_null "
-                                     "marker; capture a new dump with a compatible runtime")
+            storage, shape = _replay_pointer(entry, tensors_by_addr)
+            if storage is None:
                 shapes[name] = None
                 launch.append("ctypes.c_void_p(0)")
                 continue
-            candidates = tensors_by_addr.get(address)
-            if not candidates:
-                raise ValueError(f"Cannot restore launch ABI: no dumped tensor for {name}")
-            expected_shape = tuple(entry.get("shape") or ())
-            expected_size = entry.get("size")
-            matching = [tensor for tensor in candidates
-                        if not expected_size or tensor.size == expected_size]
-            if not matching:
-                raise ValueError(f"Cannot restore launch ABI: inconsistent size for {name}")
-            tensor = next((item for item in matching if item.shape == expected_shape), None)
-            if tensor is None and (not expected_shape or not any(item.shape for item in matching)):
-                tensor = matching[0]
-            if tensor is None:
-                raise ValueError(f"Cannot restore launch ABI: inconsistent shape for {name}")
-            shapes[name] = tuple(tensor.shape)
-            storage = max(candidates, key=lambda item: item.size)
+            shapes[name] = shape
             launch.append(f"ctypes.c_void_p(t_{storage.io_type}_{storage.index}.data_ptr())")
         elif (entry.get("kind") == "scalar" and ct != "ctypes.c_void_p"
               and isinstance(entry.get("value"), (int, float, bool))):
@@ -378,6 +391,51 @@ def _bind_launch_arguments(arg_names, arg_ctypes, tensors, launch_meta):
             raise ValueError(f"Cannot restore launch ABI: unresolved or ambiguous dynamic dimension {name}")
         dynamic.append("0" if shape is None else repr(shape[axis]))
     return launch, dynamic
+
+
+def _bind_packet_arguments(tensors, launch_meta):
+    """Recover the 64-bit launch packet of a packed caller from the per-parameter sidecar.
+
+    Pointers travel as addresses, scalars as their eight-byte slot value and the dynamic
+    dimensions follow the parameters in the slot order recorded by ``dynamic_slots``.
+    """
+    tensors_by_addr = {}
+    for tensor in tensors:
+        tensors_by_addr.setdefault(tensor.addr, []).append(tensor)
+    entries = launch_meta["abi"]
+    words, slot_map = [], {}
+    for entry in entries:
+        name = entry.get("name")
+        kind = entry.get("kind")
+        shape = None
+        if kind == "ptr":
+            storage, shape = _replay_pointer(entry, tensors_by_addr)
+            words.append("0" if storage is None else f"t_{storage.io_type}_{storage.index}.data_ptr()")
+        elif kind == "scalar" and isinstance(entry.get("value"), (int, float, bool)):
+            value = entry["value"]
+            if isinstance(value, bool):
+                words.append(str(int(value)))
+            elif isinstance(value, float):
+                # FP32 scalars occupy the low 32 bits of their slot as IEEE-754 bits.
+                words.append(f"_f32({_scalar_replay_expr(value)})")
+            else:
+                words.append(repr(value))
+        elif kind == "window":
+            logging.warning(f"launch-args: distributed Window descriptor for {name} cannot be"
+                            " restored offline; passing null")
+            words.append("0")
+        else:
+            raise ValueError(f"Cannot restore launch ABI: unsupported value/type for {name}")
+        for axis, slot in enumerate(entry.get("dynamic_slots") or ()):
+            if kind != "ptr" or slot is None or slot < 0:
+                continue
+            if shape is None:
+                slot_map[int(slot)] = "0"
+            elif axis < len(shape):
+                slot_map[int(slot)] = repr(shape[axis])
+    if sorted(slot_map) != list(range(len(entries), len(entries) + len(slot_map))):
+        raise ValueError("Cannot restore launch ABI: sidecar dynamic_slots do not form the packet tail")
+    return words, [slot_map[slot] for slot in sorted(slot_map)]
 
 
 def _elf_sections(data: bytes) -> Dict[str, Tuple[int, int]]:
@@ -957,8 +1015,11 @@ def codegen_test_script(
     tensors_sorted = sorted(tensors, key=lambda x: x.index)
 
     ck_cpp = os.path.join(os.path.dirname(call_kernel_so), "call_kernel.cpp")
-    arg_names, arg_ctypes, returns_dimension = _parse_call_kernel_signature(ck_cpp)
-    launch_exprs, dyn_vals = _bind_launch_arguments(arg_names, arg_ctypes, tensors_sorted, launch_meta)
+    arg_names, arg_ctypes, returns_dimension, packed = _parse_call_kernel_signature(ck_cpp)
+    if packed:
+        launch_exprs, dyn_vals = _bind_packet_arguments(tensors_sorted, launch_meta)
+    else:
+        launch_exprs, dyn_vals = _bind_launch_arguments(arg_names, arg_ctypes, tensors_sorted, launch_meta)
 
     for t, data in zip(tensors_sorted, tensor_data_list):
         bin_path = os.path.join(bin_dir, f"tensor_{t.io_type}_{t.index}.bin")
@@ -974,7 +1035,6 @@ def codegen_test_script(
         load_lines.append(f"{var}_np = {var}_np.reshape({shape_repr})")
         load_lines.append(f"{var} = torch.tensor(")
         load_lines.append(f"    {var}_np, device=device).view({torch_dtype})")
-    argtypes_expr = "[" + ", ".join(["ctypes.c_uint32", "ctypes.c_void_p", *arg_ctypes]) + "]"
 
     lines = [
         "#!/usr/bin/env python3",
@@ -1050,12 +1110,32 @@ def codegen_test_script(
         "_stream = torch.npu.current_stream()",
         f"_block_dim = {block_dim}",
         "",
-        f"_SO.call_kernel.argtypes = {argtypes_expr}",
-        f"_SO.call_kernel.restype = {'ctypes.c_int64' if returns_dimension else 'None'}",
-        f"print('Recovered ABI: {len(launch_exprs)} arguments, {len(dyn_vals)} dynamic dimensions', flush=True)",
-        "print(f'Dynamic dimensions: {_dyn_args}', flush=True)",
-        "print(f'Launching kernel with block_dim={_block_dim}', flush=True)",
-        "_launch_result = _SO.call_kernel(_block_dim, getattr(_stream, '_as_parameter_'), *_launch_vals, *_dyn_args)",
+    ]
+    if packed:
+        lines += [
+            "_f32 = lambda v: int.from_bytes(struct.pack('<f', v), 'little')",
+            "_packet = (ctypes.c_uint64 * (len(_launch_vals) + len(_dyn_args)))(*_launch_vals, *_dyn_args)",
+            "_SO.call_kernel.argtypes = [ctypes.c_uint32, ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint64)]",
+            "_SO.call_kernel.restype = ctypes.c_int64",
+            f"print('Recovered ABI: {len(launch_exprs)} arguments, {len(dyn_vals)} dynamic dimensions', "
+            "flush=True)",
+            "print(f'Dynamic dimensions: {_dyn_args}', flush=True)",
+            "print(f'Launching kernel with block_dim={_block_dim}', flush=True)",
+            "_launch_result = _SO.call_kernel(_block_dim, getattr(_stream, '_as_parameter_'), _packet)",
+        ]
+    else:
+        lines += [
+            "_SO.call_kernel.argtypes = [ctypes.c_uint32, ctypes.c_void_p, "
+            f"{', '.join(arg_ctypes)}]",
+            f"_SO.call_kernel.restype = {'ctypes.c_int64' if returns_dimension else 'None'}",
+            f"print('Recovered ABI: {len(launch_exprs)} arguments, {len(dyn_vals)} dynamic dimensions', "
+            "flush=True)",
+            "print(f'Dynamic dimensions: {_dyn_args}', flush=True)",
+            "print(f'Launching kernel with block_dim={_block_dim}', flush=True)",
+            "_launch_result = _SO.call_kernel(_block_dim, getattr(_stream, '_as_parameter_'), "
+            "*_launch_vals, *_dyn_args)",
+        ]
+    lines += [
         "if _launch_result is not None and _launch_result < 0:",
         "    raise RuntimeError(f'call_kernel launch setup failed: {_launch_result}')",
         "print(f'Launch returned: {_launch_result}', flush=True)",

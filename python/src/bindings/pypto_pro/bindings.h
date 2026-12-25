@@ -19,6 +19,7 @@ namespace ir {
 
 void BindCodegen(py::module_& m);
 void BindBackend(py::module_& m);
+void BindKernelRuntime(py::module_& m);
 
 } // namespace ir
 } // namespace pypto

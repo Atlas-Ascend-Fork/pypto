@@ -230,7 +230,7 @@ def get_tiling_tuple_type(cls: type) -> ir.TupleType:
 
 def _field_ctype(dtype: DataType) -> type:
     # Reuse the single DataType→ctype map maintained in the runtime (lazy import to avoid a
-    # module-level cycle; jit imports this module inside functions). Must stay in sync with
+    # module-level cycle; jit imports this module). Must stay in sync with
     # the C struct member types emitted by CCE codegen's CppTypeForField (e.g. INT64 → int64_t).
     from pypto_pro.runtime.jit import _PL_DTYPE_TO_CTYPE
 
@@ -290,3 +290,48 @@ def tiling_instance_to_bytes(instance: object) -> bytes:
         else:
             values.append(val)
     return bytes(struct_cls(*values))
+
+
+def _pack_tiling_arg(args: tuple, *, device, index: int, device_id: int | None = None, stream=None) -> tuple:
+    """Replace a tiling class instance with a device buffer tensor.
+
+    The tiling instance is serialized to its C-struct byte layout, wrapped in a uint8
+    CPU tensor, and moved to the launch device. The kernel
+    receives a single ``uint8_t*`` pointer and copies the struct in at its entry.
+
+    The returned tuple holds the device tensor at the tiling position, which keeps it alive
+    through the launch (the caller's ``args`` stays referenced until ``call_kernel``).
+
+    Args:
+        args: Runtime arguments tuple passed to launch.
+        device: Device of the launch stream, or None for the current NPU stream.
+        index: Tiling position; sanitizer may append hidden parameters after it.
+        device_id: Already resolved NPU index when device is None.
+        stream: Explicit launch stream, or None when launching on the current stream.
+
+    Returns:
+        args with the tiling instance replaced by the device tensor (unchanged if no
+        tiling instance is present).
+    """
+    if index >= len(args):
+        return args
+    tiling = args[index]
+    if not is_tiling_class(type(tiling)):
+        return args
+
+    import torch
+
+    if device is None:
+        device = torch.device("npu", device_id)
+    buf = tiling_instance_to_bytes(tiling)
+    cpu_t = torch.frombuffer(bytearray(buf), dtype=torch.uint8)
+    if stream is None or getattr(device, "type", None) != "npu":
+        device_t = cpu_t.to(device)
+    else:
+        # Queue the H2D copy on the same stream as the Kernel launch.
+        with torch.npu.stream(stream):
+            device_t = cpu_t.to(device)
+    if stream is not None:
+        # The kernel may still read this temporary after the host call returns.
+        device_t.record_stream(stream)
+    return args[:index] + (device_t,) + args[index + 1:]

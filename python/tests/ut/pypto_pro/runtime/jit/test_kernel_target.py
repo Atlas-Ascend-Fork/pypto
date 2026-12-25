@@ -463,7 +463,7 @@ def test_compilation_preserves_target_for_cached_launch_and_debug(monkeypatch, t
     monkeypatch.setattr(jit, "_build_jit_so", build)
     kernel = jit._TileJitKernel(lambda: None, arch=NpuArch.DAV_3510, compile_timeout=30)
     monkeypatch.setattr(jit, "_parse_ir", lambda *_args, **_kwargs: None)
-    compiled = kernel._compile_variant(None, jit._NO_SPEC, kernel._bind_static_shapes(None))
+    compiled = kernel._compile_variant(jit._NO_SPEC, kernel._bind_static_shapes(None))
     resolve.assert_called_once_with(NpuArch.DAV_3510, has_cube=True, has_vector=True)
     assert compiled.target is build.call_args.kwargs["target"]
     assert compiled.target is config.kernel_targets[NpuArch.DAV_3510]["cube_vec"]

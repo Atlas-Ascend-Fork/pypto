@@ -45,5 +45,6 @@ PYBIND11_MODULE(pypto_impl, m)
 
     pypto::ir::BindCodegen(m);
     pypto::ir::BindBackend(m);
+    pypto::ir::BindKernelRuntime(m);
 }
 } // namespace pypto

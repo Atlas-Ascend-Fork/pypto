@@ -130,7 +130,10 @@ def test_cv_simt_ub_access(arch, at_limit):
     compiled = kernel._ensure_compiled((src, out, cube))
     caller = (Path(compiled.build_dir) / "call_kernel.cpp").read_text(encoding="utf-8")
     expected_dynamic_bytes = payload_bytes - 8 * 1024
-    assert f"<<<blockDim, {expected_dynamic_bytes}, stream>>>" in caller
+    assert "ACL_RT_LAUNCH_KERNEL_ATTR_DYN_UBUF_SIZE" in caller
+    assert f"pyptoLaunchAttr.value.dynUBufSize = {expected_dynamic_bytes};" in caller
+    assert "aclrtLaunchKernelWithHostArgs(" in caller
+    assert "stream, &pyptoLaunchConfig, packedArgs" in caller
 
 
 def _cv_handoff(arch):

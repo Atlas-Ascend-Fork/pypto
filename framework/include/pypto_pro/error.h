@@ -213,6 +213,9 @@ private:
     PRO_INTERNAL_CHECK_SPAN_M_("PRO_CODEGEN", errcode, cond, span)
 #define PRO_CODEGEN_THROW(exc, errcode) PRO_THROW_M_(exc, "PRO_CODEGEN", errcode)
 
+// PRO_RUNTIME: JIT launch and argument validation.
+#define PRO_RUNTIME_THROW(exc, errcode) PRO_THROW_M_(exc, "PRO_RUNTIME", errcode)
+
 // PRO_PASS: IR transforms. Internal errors only -- a pass consumes the previous
 // stage's output, not what the user wrote, so its failures are framework bugs.
 #define PRO_PASS_INTERNAL_CHECK(errcode, cond) PRO_INTERNAL_CHECK_M_("PRO_PASS", errcode, cond)

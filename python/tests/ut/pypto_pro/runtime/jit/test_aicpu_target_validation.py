@@ -321,7 +321,7 @@ def test_rejected_kernel_never_reaches_the_aicpu_build(monkeypatch, tmp_path):
         pl.setval(out, 0, pl.getval(x, 0))
 
     with pytest.raises(InvalidOperation, match=f"cannot execute on AICPU. {re.escape(CORES_CV)}"):
-        aicpu_compile.compile_aicpu_variant(kernel, None, (None, None, None, None), None, ())
+        aicpu_compile.compile_aicpu_variant(kernel, jit._NO_SPEC, None, ())
     assert builds == []
 
 
@@ -586,5 +586,5 @@ def test_aicpu_chain_rejects_non_aicpu_kernel(monkeypatch, tmp_path):
         pl.setval(x, 0, 0)
 
     with pytest.raises(InvalidVal, match="the AICPU chain requires @pl.jit\\(mode='aicpu_kernel'\\)"):
-        aicpu_compile.compile_aicpu_variant(plain_kernel, None, (None, None, None, None), None, ())
+        aicpu_compile.compile_aicpu_variant(plain_kernel, jit._NO_SPEC, None, ())
     assert builds == []

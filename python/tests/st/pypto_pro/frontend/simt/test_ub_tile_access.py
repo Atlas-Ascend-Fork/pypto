@@ -178,4 +178,7 @@ def test_mixed_kernel_caps_dynamic_ub_for_large_tile():
     torch.testing.assert_close(out.cpu(), expected, rtol=0, atol=0)
     compiled = mixed_large_tile._ensure_compiled((src, out))
     caller = (Path(compiled.build_dir) / "call_kernel.cpp").read_text(encoding="utf-8")
-    assert f"<<<blockDim, {expected_ub_kib * 1024}, stream>>>" in caller
+    assert "ACL_RT_LAUNCH_KERNEL_ATTR_DYN_UBUF_SIZE" in caller
+    assert f"pyptoLaunchAttr.value.dynUBufSize = {expected_ub_kib * 1024};" in caller
+    assert "aclrtLaunchKernelWithHostArgs(" in caller
+    assert "stream, &pyptoLaunchConfig, packedArgs" in caller

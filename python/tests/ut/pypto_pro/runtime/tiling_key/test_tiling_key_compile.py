@@ -74,12 +74,14 @@ kernel_bits16 = _make_kernel(TkBits16)
 
 
 def test_bits_8_compile():
-    compiled = kernel_bits8._ensure_compiled((None, None, None), concrete_key={"OpType": 0})
+    spec = kernel_bits8._resolve_spec_identity({"OpType": 0}, None)
+    compiled = kernel_bits8._ensure_compiled((None, None, None), spec=spec)
     binary_dir = str(Path(compiled.lib_path).parent)
     assert Path(binary_dir).exists()
 
 
 def test_bits_16_compile():
-    compiled = kernel_bits16._ensure_compiled((None, None, None), concrete_key={"OpType": 0})
+    spec = kernel_bits16._resolve_spec_identity({"OpType": 0}, None)
+    compiled = kernel_bits16._ensure_compiled((None, None, None), spec=spec)
     binary_dir = str(Path(compiled.lib_path).parent)
     assert Path(binary_dir).exists()

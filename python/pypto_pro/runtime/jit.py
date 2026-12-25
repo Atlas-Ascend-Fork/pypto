@@ -31,20 +31,18 @@ import uuid
 import torch
 
 from pypto.pypto_impl import KernelParamKind as ParamKind
-from pypto.pypto_impl import ir
+from pypto.pypto_impl import _bind_kernel_launch, _KernelSignature, ir
 from pypto.pypto_impl.codegen import CCECodegen, get_struct_cpp_type
 from pypto.pypto_impl.ir import PtrType, ScalarType, TensorType, TupleType
 from pypto_pro import DataType
 from pypto_pro.ir._utils import _is_int, _is_struct_type
+from pypto_pro.language.typing._tiling import _pack_tiling_arg as _tiling_pack_args
 from pypto_pro.language.typing.direction import TensorDirection
 from pypto_pro.runtime.aicpu_compile import (
     compile_aicpu_variant as _compile_aicpu_variant_impl,
 )
 from pypto_pro.runtime.compile_config import KernelTarget, get_jit_compile_config
 from pypto_pro.runtime.compiler_diagnostics import append_dsl_source_notes
-from pypto_pro.runtime.entry_params import (
-    _pack_tiling_arg as _tiling_pack_args,
-)
 from pypto_pro.runtime.entry_params import (
     entry_params_from_param_specs as _entry_params_from_param_specs,
 )
@@ -60,7 +58,7 @@ from pypto_pro.runtime.kernel import (
     validate_target_ops_or_raise,
 )
 from pypto_pro.runtime.platform import NpuArch, is_unified_core, normalize_arch
-from pypto_pro.runtime.shape_policy import BoundKernelSignature
+from pypto_pro.runtime.shape_policy import BoundKernelSignature, KernelSignatureSpec
 
 from .._errors import (
     CommonInner,
@@ -221,7 +219,7 @@ class CompiledKernel:
     """Result of compile(): the .so path together with IR-derived parameter metadata."""
 
     lib_path: str
-    param_specs: list[ParamSpec]
+    launch_param: _KernelSignature | None = dataclasses.field(default=None, repr=False)
     # True when the generated kernel uses only vector (AIV) cores (no cube code),
     # so its native block budget comes from the vector core count alone.
     is_aiv_only: bool = False
@@ -243,9 +241,9 @@ class CompiledKernel:
     # the AICPU stream): the launch entry calls the generated `<kernel>Run`
     # shim through ctypes instead of the device `call_kernel`.
     aicpu: bool = False
-    # Lazily bound launch closure (see _build_launch_entry). It depends only on the
-    # fields above, so it is built once instead of on every launch.
+    # Cached launch closure, including any sanitizer wrapper.
     entry: "Callable | None" = dataclasses.field(default=None, compare=False, repr=False)
+    param_specs: list[ParamSpec] | None = dataclasses.field(default=None, repr=False)
 
 
 @dataclasses.dataclass
@@ -282,9 +280,9 @@ class CodegenResult:
     kernel_name: str
     bisheng_cross_sync: bool  # bisheng compile flag
     needs_print_debug: bool
-    param_specs: list = dataclasses.field(default_factory=list)
-    # Full impl param list used to build the __global__ entry.
-    entry_params: list = dataclasses.field(default_factory=list)
+    param_specs: list[ParamSpec] = dataclasses.field(default_factory=list)
+    entry_params: list[tuple[str, str, bool]] = dataclasses.field(default_factory=list)
+    launch_param: _KernelSignature | None = dataclasses.field(default=None, repr=False)
     tiling_headers: dict[str, str] = dataclasses.field(default_factory=dict)
     has_cube: bool = False
     has_vector: bool = False
@@ -348,15 +346,6 @@ def _infer_test_artifact_prefix() -> str | None:
     finally:
         del frame
     return None
-
-
-def _stream_device_id(stream) -> int:
-    """The logical device index a stream belongs to (0 when it cannot be determined)."""
-    index = getattr(getattr(stream, "device", None), "index", None)
-    if isinstance(index, int) and not isinstance(index, bool):
-        return index
-    current = _current_device_id()
-    return int(current) if isinstance(current, int) or (isinstance(current, str) and current.isdigit()) else 0
 
 
 def _current_device_id() -> str | None:
@@ -740,6 +729,99 @@ class _LaunchPlan:
         self.dyn_count = sum(len(slot.dyn_dims) for slot in slots)
 
 
+def _build_simd_launch_entry(compiled: CompiledKernel):
+    """Bind the native SIMD entry once; only stream and Tiling vary per launch."""
+    try:
+        launch = _bind_kernel_launch(compiled.lib_path, compiled.launch_param)
+    except RuntimeError as exc:
+        _raise_native_error(exc, fallback=RuntimeFailure)
+
+    # Position of the Tiling parameter, which Python replaces with a device buffer before the launch.
+    tiling_index = next(
+        (i for i, param in enumerate(compiled.launch_param.params) if param.kind == ParamKind.TILING), None
+    )
+    logger = logging.getLogger()
+    # The exception callback reads the launch state registered from Python. The schema is
+    # refreshed only when switching between same-named compiled variants.
+    from pypto_pro.runtime.exception_dump import (
+        discard_dump_schema,
+        prepare_dump_schema,
+        set_dump_runtime_info,
+        sync_dump_runtime_info,
+    )
+
+    try:
+        indices = prepare_dump_schema(compiled)
+        if indices is None:
+            dump_slots = None
+        elif indices:
+            plan = _LaunchPlan(compiled.param_specs)
+            dump_slots = tuple((i, plan.slots[i].struct_layout) for i in indices)
+        else:
+            # No pointer-like parameter needs a byte size; the launch state is still synced.
+            dump_slots = ()
+    except Exception:
+        logger.exception("Failed to register exception-dump schema for %s", compiled.kernel_name)
+        dump_slots = None
+
+    def entry(args: tuple, blocks: int, stream):
+        nonlocal dump_slots
+        if stream is None:
+            import torch_npu
+
+            device_id = torch.npu.current_device()
+            handle = torch_npu._C._npu_getCurrentRawStream(device_id)
+        else:
+            device_id = stream.device.index
+            handle = stream._as_parameter_
+        # Keep the packed Tiling tensor in this args tuple so exception-dump can
+        # read its byte size after the native entry validates the arguments.
+        if tiling_index is not None:
+            args = _tiling_pack_args(args, device=None, device_id=device_id, index=tiling_index, stream=stream)
+        if dump_slots is None:
+            discard_dump_schema(compiled)
+        else:
+            try:
+                dump_sizes = tuple(
+                    layout[0]
+                    if layout is not None
+                    else (arg.numel() * arg.element_size() if isinstance(arg, torch.Tensor) else 0)
+                    for index, layout in dump_slots
+                    for arg in (args[index],)
+                )
+                # The native entry saturates the request to uint32 before it reaches the ABI.
+                if not sync_dump_runtime_info(compiled, device_id, handle, min(blocks, 0xFFFFFFFF), dump_sizes):
+                    dump_slots = None
+            except Exception:
+                logger.exception("Failed to prepare exception dump for %s at kernel launch", compiled.kernel_name)
+                discard_dump_schema(compiled)
+                dump_slots = None
+        try:
+            result = launch(args, blocks, handle, device_id)
+        except RuntimeError as exc:
+            _raise_native_error(exc)
+        if dump_slots is not None and 0 <= result != min(blocks, 0xFFFFFFFF):
+            # An "auto" launch (blocks == 0) resolves the real core count inside call_kernel;
+            # record it so an exception dump replays the true geometry.
+            try:
+                set_dump_runtime_info(compiled, device_id, handle, result, dump_sizes)
+            except Exception:
+                logger.exception("Failed to record resolved block dim for %s", compiled.kernel_name)
+        return result
+
+    return entry
+
+
+def _raise_native_error(exc: RuntimeError, *, fallback=None):
+    message = str(exc)
+    wrapper = error_class_of_spec_message(message)
+    if wrapper is not None:
+        raise wrapper(message, span=span_of_spec_message(message)) from None
+    if fallback is not None:
+        raise fallback(message) from exc
+    raise
+
+
 def _build_launch_entry(compiled: "CompiledKernel"):
     """Bind one compiled kernel to a closure that launches it with no per-call setup.
 
@@ -755,6 +837,9 @@ def _build_launch_entry(compiled: "CompiledKernel"):
     ``int64_t`` per dynamic dimension. Each compiled kernel owns its CDLL handle, so the
     declaration cannot leak between kernels.
     """
+    if not compiled.aicpu and not compiled.simt_kernel:
+        return _build_simd_launch_entry(compiled)
+
     plan = _LaunchPlan(compiled.param_specs)
     lib = ctypes.CDLL(compiled.lib_path)
     if compiled.aicpu:
@@ -821,24 +906,6 @@ def _build_launch_entry(compiled: "CompiledKernel"):
     # Positive results are the actual block count; negative results carry native
     # resource-query errors. int64_t preserves the error tag above its 32-bit detail.
     call_kernel.restype = ctypes.c_int64
-    logger = logging.getLogger()
-    # Runtime retains the concrete launch argument buffer on an AICore exception, so
-    # Python does not snapshot addresses and shapes before every launch. The schema
-    # is refreshed only when switching between same-named compiled variants.
-    from pypto_pro.runtime.exception_dump import (
-        discard_dump_schema,
-        prepare_dump_schema,
-        set_dump_runtime_info,
-        sync_dump_runtime_info,
-    )
-
-    try:
-        indices = prepare_dump_schema(compiled) if not simt_kernel else None
-        dump_slots = tuple((i, slots[i].struct_layout) for i in indices) if indices is not None else None
-    except Exception:
-        logger.exception("Failed to register exception-dump schema for %s", compiled.kernel_name)
-        dump_slots = None
-
     from torch_npu import _C
 
     # Cache the regular (non-NoWait) accessor, not the stream handle.
@@ -846,7 +913,6 @@ def _build_launch_entry(compiled: "CompiledKernel"):
     npu_devices = {}
 
     def entry(args: tuple, launch_config, stream):
-        nonlocal dump_slots
         if stream is None:
             device_index = torch.npu.current_device()
             stream_handle = get_raw_stream(device_index)
@@ -859,67 +925,14 @@ def _build_launch_entry(compiled: "CompiledKernel"):
 
         # Keep the packed Tiling tensor in this args tuple so exception-dump can
         # read its byte size after the shared ABI packer validates the arguments.
-        if plan.has_tiling:
-            args = _tiling_pack_args(args, index=plan.tiling_index, device=stream_device)
+        if plan.tiling_index is not None:
+            args = _tiling_pack_args(
+                args, index=plan.tiling_index, device=stream_device, stream=stream,
+            )
         abi_args = _pack_launch_args(plan, args, window_cls, stream_device=stream_device)
 
-        if simt_kernel:
-            grid, thread_block = launch_config
-            call_kernel(*grid, *thread_block, stream_handle, *abi_args)
-            return
-
-        block_dim = launch_config
-        # Python integers can exceed the uint32_t launch ABI. Saturate the request
-        # before ctypes conversion so a large request cannot wrap to zero (0 is the
-        # native auto sentinel) and is rejected by the native limit check instead.
-        if block_dim > 0xFFFFFFFF:
-            block_dim = 0xFFFFFFFF
-        if dump_slots is None:
-            discard_dump_schema(compiled)
-        else:
-            try:
-                dump_sizes = tuple(
-                    layout[0]
-                    if layout is not None
-                    else (arg.numel() * arg.element_size() if isinstance(arg, torch.Tensor) else 0)
-                    for index, layout in dump_slots
-                    for arg in (args[index],)
-                )
-                # Key by the stream's own device: a stream may belong to another device
-                # than the current one when the caller passes it explicitly.
-                device_id = _stream_device_id(stream)
-                if not sync_dump_runtime_info(compiled, device_id, stream_handle, block_dim, dump_sizes):
-                    dump_slots = None
-            except Exception:
-                logger.exception("Failed to prepare exception dump for %s at kernel launch", compiled.kernel_name)
-                discard_dump_schema(compiled)
-                dump_slots = None
-        # Resolve limits and launch in one C call, avoiding two torch_npu C-extension
-        # calls and Python dict/loop work. Errors return before any device launch.
-        actual_block_dim = call_kernel(block_dim, stream_handle, *abi_args)
-        if actual_block_dim < 0:
-            raise RuntimeFailure(_launch_error_message(actual_block_dim, block_dim, compiled))
-        if dump_slots is not None and actual_block_dim != block_dim:
-            # An "auto" launch (block_dim == 0) resolves the real core count inside
-            # call_kernel; record it so an exception dump replays the true geometry.
-            try:
-                set_dump_runtime_info(compiled, _stream_device_id(stream), stream_handle, actual_block_dim,
-                                     dump_sizes)
-            except Exception:
-                logger.exception("Failed to record resolved block dim for %s", compiled.kernel_name)
-        # The capture probe only feeds these two log lines; skip it when neither can emit.
-        if logger.isEnabledFor(logging.INFO):
-            try:
-                import torch_npu
-
-                if torch_npu.npu.is_current_stream_capturing():
-                    logging.info(
-                        "Capture status [1], kernel launching in graph capture mode (block_dim=%d)", actual_block_dim
-                    )
-                else:
-                    logging.debug("Capture status [0], kernel launching in eager mode (block_dim=%d)", actual_block_dim)
-            except (ImportError, AttributeError):
-                pass
+        grid, thread_block = launch_config
+        call_kernel(*grid, *thread_block, stream_handle, *abi_args)
 
     entry.lib = lib  # keep the library alive for as long as the closure is reachable
     return entry
@@ -959,7 +972,7 @@ _ACL_DTYPE_MAP = {
 _ACL_FORMAT_ND = 2  # aclFormat::ACL_FORMAT_ND
 
 
-def _prof_shape_token(dim, dims_in_scope: set) -> str:
+def _prof_shape_token(dim, dims_in_scope: dict[str, str]) -> str:
     """C++ expression for one tensor dim inside the generated launcher.
 
     Static dims become literals; named dynamic dims reference the matching
@@ -969,14 +982,14 @@ def _prof_shape_token(dim, dims_in_scope: set) -> str:
     if isinstance(dim, int) and dim > 0:
         return str(dim)
     if isinstance(dim, str) and dim in dims_in_scope:
-        return f"static_cast<uint32_t>({dim})"
+        return f"static_cast<uint32_t>({dims_in_scope[dim]})"
     return "0"
 
 
 def _generate_prof_range_snippet(
     kernel_name: str,
     param_specs: list[ParamSpec],
-    dims_in_scope: set,
+    dims_in_scope: dict[str, str],
     *,
     target: KernelTarget,
     launch_stmt: str,
@@ -1119,29 +1132,17 @@ def _generate_caller_cpp(
     Returns:
         Generated caller.cpp content as string
     """
-    cpp_params = []
-    kernel_args = []
+    packed_simd = not simt_kernel and not aicpu_kernel and bool(kernel_params)
 
-    for typ, name, is_ptr in kernel_params:
-        if is_ptr:
-            cpp_params.append(f"uint8_t* {name}")
-            kernel_args.append(f"({typ} *){name}")
-        else:
-            cpp_params.append(f"{typ} {name}")
-            # Keep the declared scalar ABI for the SIMT/AICPU entry; only the
-            # regular SIMD entry uses eight-byte physical scalar slots.
-            kernel_args.append(name if (simt_kernel or aicpu_kernel) else _scalar_launch_abi(typ, name)[1])
-    call_args = ", ".join(kernel_args)
-
+    launch_include = ""
+    launch_setup = ""
+    launch_config = ""
+    return_value = "0"
     if aicpu_kernel:
         # The control-CPU entry is a plain host call; blockDim/stream stay in
         # the extern "C" signature for ABI uniformity with the other kernels.
         launch_params = ["uint32_t blockDim"]
-        launch_config = ""
-        launch_include = ""
-        launch_setup = ""
         block_dim_expr = "blockDim"
-        return_value = "0"
     elif simt_kernel:
         launch_params = [
             "uint32_t gridX",
@@ -1152,10 +1153,7 @@ def _generate_caller_cpp(
             "uint32_t threadBlockZ",
         ]
         launch_config = "dim3(gridX, gridY, gridZ), dim3(threadBlockX, threadBlockY, threadBlockZ), 0, stream"
-        launch_include = ""
-        launch_setup = ""
         block_dim_expr = "gridX * gridY * gridZ"
-        return_value = "0"
     else:
         launch_params = ["uint32_t blockDim"]
         dynamic_ub_arg = str(required_dynamic_ub_size) if required_dynamic_ub_size else "nullptr"
@@ -1172,15 +1170,57 @@ def _generate_caller_cpp(
         block_dim_expr = "blockDim"
         return_value = "launchDim"
 
-    sig = ", ".join(launch_params + ["void* stream"] + cpp_params)
-    if aicpu_kernel:
-        launch_stmt = f"    {kernel_name}({call_args});\n"
+    if simt_kernel or aicpu_kernel or not packed_simd:
+        cpp_params = []
+        kernel_args = []
+        for typ, name, is_ptr in kernel_params:
+            if is_ptr:
+                cpp_params.append(f"uint8_t* {name}")
+                kernel_args.append(f"({typ} *){name}")
+            else:
+                cpp_params.append(f"{typ} {name}")
+                kernel_args.append(name)
+        sig = ", ".join(launch_params + ["void* stream"] + cpp_params)
+        call_args = ", ".join(kernel_args)
+        launch_stmt = (
+            f"    {kernel_name}({call_args});\n"
+            if aicpu_kernel
+            else f"    ::{kernel_name}<<<{launch_config}>>>({call_args});\n"
+        )
     else:
-        launch_stmt = f"    ::{kernel_name}<<<{launch_config}>>>({call_args});\n"
+        sig = "uint32_t blockDim, void* stream, uint64_t* packedArgs"
+        config_setup = ""
+        config_arg = "nullptr"
+        if required_dynamic_ub_size:
+            config_setup = (
+                "    aclrtLaunchKernelAttr pyptoLaunchAttr{};\n"
+                "    pyptoLaunchAttr.id = ACL_RT_LAUNCH_KERNEL_ATTR_DYN_UBUF_SIZE;\n"
+                f"    pyptoLaunchAttr.value.dynUBufSize = {required_dynamic_ub_size};\n"
+                "    aclrtLaunchKernelCfg pyptoLaunchConfig{&pyptoLaunchAttr, 1};\n"
+            )
+            config_arg = "&pyptoLaunchConfig"
+        launch_stmt = (
+            "    aclrtFuncHandle pyptoFunction{};\n"
+            "    aclError pyptoLaunchStatus = aclrtGetFuncBySymbol(\n"
+            f"        reinterpret_cast<const void*>(&::{kernel_name}), &pyptoFunction);\n"
+            "    if (pyptoLaunchStatus != ACL_SUCCESS) {\n"
+            "        return pypto::EncodeLaunchError(pypto::LaunchError::FunctionLookup, pyptoLaunchStatus);\n"
+            "    }\n"
+            + config_setup
+            + "    pyptoLaunchStatus = aclrtLaunchKernelWithHostArgs(\n"
+            f"        pyptoFunction, blockDim, stream, {config_arg}, packedArgs, "
+            f"{len(kernel_params)} * sizeof(uint64_t), nullptr, 0);\n"
+            "    if (pyptoLaunchStatus != ACL_SUCCESS) {\n"
+            "        return pypto::EncodeLaunchError(pypto::LaunchError::KernelLaunch, pyptoLaunchStatus);\n"
+            "    }\n"
+        )
 
     prof_include, prof_push, prof_pop = ("", "", "")
     if prof_param_specs and not aicpu_kernel:
-        dims_in_scope = {name for _, name, _is_ptr in kernel_params}
+        dims_in_scope = {
+            name: f"packedArgs[{index}]" if packed_simd else name
+            for index, (_, name, _is_ptr) in enumerate(kernel_params)
+        }
         prof_include, prof_push, prof_pop = _generate_prof_range_snippet(
             kernel_name,
             prof_param_specs,
@@ -1189,42 +1229,11 @@ def _generate_caller_cpp(
             launch_stmt=launch_stmt,
             block_dim_expr=block_dim_expr,
         )
-        if prof_push and not simt_kernel:
-            # ASC/ACL ArgsArray launchers emit inner default profiling nodes that
-            # hide this launcher's tensor metadata in CANN 9.3. HostArgs keeps
-            # our node associated with the task, using the same physical ABI.
-            fields = "\n".join(
-                f"        {typ + '*' if is_ptr else _scalar_launch_abi(typ, name)[0]} arg{index};"
-                for index, (typ, name, is_ptr) in enumerate(kernel_params)
-            )
-            config_setup = ""
-            config_arg = "nullptr"
-            if required_dynamic_ub_size:
-                config_setup = (
-                    "    aclrtLaunchKernelAttr pyptoLaunchAttr{};\n"
-                    "    pyptoLaunchAttr.id = ACL_RT_LAUNCH_KERNEL_ATTR_DYN_UBUF_SIZE;\n"
-                    f"    pyptoLaunchAttr.value.dynUBufSize = {required_dynamic_ub_size};\n"
-                    "    aclrtLaunchKernelCfg pyptoLaunchConfig{&pyptoLaunchAttr, 1};\n"
-                )
-                config_arg = "&pyptoLaunchConfig"
-            launch_stmt = (
-                "    aclrtFuncHandle pyptoFunction{};\n"
-                "    aclError pyptoLaunchStatus = aclrtGetFuncBySymbol(\n"
-                f"        reinterpret_cast<const void*>(&{kernel_name}), &pyptoFunction);\n"
-                "    if (pyptoLaunchStatus != ACL_SUCCESS) {\n"
-                "        return pypto::EncodeLaunchError(pypto::LaunchError::FunctionLookup, pyptoLaunchStatus);\n"
-                "    }\n"
-                "    struct {\n" + fields + "\n"
-                f"    }} pyptoLaunchArgs{{{call_args}}};\n"
-                + config_setup
-                + "    pyptoLaunchStatus = aclrtLaunchKernelWithHostArgs(\n"
-                f"        pyptoFunction, blockDim, stream, {config_arg}, "
-                "&pyptoLaunchArgs, sizeof(pyptoLaunchArgs), nullptr, 0);\n"
-                "    if (pyptoLaunchStatus != ACL_SUCCESS) {\n"
-                "        return pypto::EncodeLaunchError(pypto::LaunchError::KernelLaunch, pyptoLaunchStatus);\n"
-                "    }\n"
-            )
-
+    # The profiling wrapper owns both branches of the launch.  Put the launch
+    # in the active branch before the report and let ``prof_pop`` emit the
+    # inactive ``else`` branch; appending another launch after the wrapper
+    # would submit the kernel twice whenever profiling is disabled.
+    launch_body = f"{prof_push}{launch_stmt}{prof_pop}" if prof_push else launch_stmt
     return (
         f'{launch_include}'
         f'{prof_include}'
@@ -1233,9 +1242,7 @@ def _generate_caller_cpp(
         f'extern "C" int64_t call_kernel({sig})\n'
         "{\n"
         f"{launch_setup}"
-        f"{prof_push}"
-        f"{launch_stmt}"
-        f"{prof_pop}"
+        f"{launch_body}"
         f"    return {return_value};\n"
         "}\n"
     )
@@ -1675,6 +1682,16 @@ def _codegen_target_cce(
     # Extract ABI metadata first so unsupported struct parameters fail before CCE generation.
     kernel_func = _get_kernel_ir_function(prog)
     param_specs = _extract_param_specs(prog, declared_directions)
+    simt_kernel = kernel_func.func_type == ir.FunctionType.SimtKernel
+    aicpu_kernel = kernel_func.func_type == ir.FunctionType.AicpuKernel
+    if simt_kernel or aicpu_kernel:
+        launch_param = None
+    else:
+        try:
+            launch_param = _KernelSignature(kernel_func)
+        except RuntimeError as exc:
+            _raise_native_error(exc)
+    entry_params = _entry_params_from_param_specs(param_specs)
     cce_codegen = CCECodegen(
         target,
         debug_line_info=debug_line_info,
@@ -1698,9 +1715,6 @@ def _codegen_target_cce(
     # from IR metadata instead of parsing generated C++ text, so C++ formatting/decorators can
     # change without breaking JIT launch parameter discovery.
     kernel_name = kernel_func.name
-    simt_kernel = kernel_func.func_type == ir.FunctionType.SimtKernel
-    aicpu_kernel = kernel_func.func_type == ir.FunctionType.AicpuKernel
-    entry_params = _entry_params_from_param_specs(param_specs)
     has_cross_sync = "set_intra_block(" in cpp_code
 
     return CodegenResult(
@@ -1711,6 +1725,7 @@ def _codegen_target_cce(
         needs_print_debug=_detect_print_debug_from_cpp(cpp_code),
         param_specs=param_specs,
         entry_params=entry_params,
+        launch_param=launch_param,
         tiling_headers=tiling_headers,
         has_cube=target == ir.SectionKind.Cube,
         has_vector=target == ir.SectionKind.Vector,
@@ -1805,10 +1820,12 @@ def _assemble_cv_source(
         needs_print_debug=any(result.needs_print_debug for result in results),
         param_specs=list(reference.param_specs),
         entry_params=entry_params,
+        launch_param=reference.launch_param,
         tiling_headers=dict(reference.tiling_headers),
         has_cube=cube is not None,
         has_vector=vector is not None,
         required_dynamic_ub_size=max(result.required_dynamic_ub_size for result in results),
+        sanitizer=any(result.sanitizer for result in results),
         aicpu_kernel=aicpu_kernel,
     )
 
@@ -2326,6 +2343,24 @@ def _launch_error_message(error_code: int, requested_block_dim: int, compiled: "
     return f"{prefix} (kind={kind}, detail={detail:#x})"
 
 
+_launch_logger = logging.getLogger()
+
+
+def _report_kernel_launch(result: int, launch_config, compiled: CompiledKernel) -> None:
+    if result < 0:
+        requested = launch_config if isinstance(launch_config, int) else 0
+        raise RuntimeFailure(_launch_error_message(result, requested, compiled))
+    try:
+        import torch_npu
+
+        if torch_npu.npu.is_current_stream_capturing():
+            logging.info("Capture status [1], kernel launching in graph capture mode (block_dim=%d)", result)
+        else:
+            logging.debug("Capture status [0], kernel launching in eager mode (block_dim=%d)", result)
+    except (ImportError, AttributeError):
+        pass
+
+
 def _launch(
     compiled: "CompiledKernel",
     args: tuple,
@@ -2342,7 +2377,12 @@ def _launch(
     entry = compiled.entry
     if entry is None:
         entry = compiled.entry = _build_launch_entry(compiled)
-    entry(args, launch_config, stream)
+    result = entry(args, launch_config, stream)
+    if result is None:
+        return None
+    if result < 0 or _launch_logger.isEnabledFor(logging.INFO):
+        _report_kernel_launch(result, launch_config, compiled)
+    return result
 
 
 def _validate_block_dim(block_dim):
@@ -2732,9 +2772,17 @@ def jit(
         return decorator
 
 
-# Specialization identity for a kernel launched without tilingkey/datatype keys.
-# (tilingkey_packed, dtype_consts, dtype_metadata, dtype_hash)
-_NO_SPEC = (None, None, None, None)
+@dataclasses.dataclass(frozen=True)
+class _LaunchSpec:
+    """All compile-time specialization data for one kernel variant."""
+
+    concrete_key: dict | None
+    tilingkey_packed: int | None
+    dtype_consts: dict | None
+    dtype_metadata: object | None
+    dtype_hash: str | None
+
+_NO_SPEC = _LaunchSpec(None, None, None, None, None)
 
 
 class _TileJitKernel:
@@ -2787,13 +2835,18 @@ class _TileJitKernel:
         self._datatype_schema = datatype_schema
         self._func_type = func_type
         self._func_attrs = {"max_threads": max_threads} if func_type == ir.FunctionType.SimtKernel else {}
+        if func_type == ir.FunctionType.AicpuKernel:
+            self._direct_launch_config = _AICPU_BLOCK_DIM
+        elif func_type == ir.FunctionType.SimtKernel or tilingkey_schema is not None or datatype_schema is not None:
+            self._direct_launch_config = None
+        else:
+            self._direct_launch_config = _AUTO_BLOCK_DIM
         self._tiling_mode = tiling_mode
         self._compile_timeout = compile_timeout
         self._sanitizer = sanitizer
         self._debug_line_info = debug_line_info
         self._sk_cap = sk_cap
         self._schedmode = schedmode
-        from pypto_pro.runtime.shape_policy import KernelSignatureSpec
 
         self._shape_signature_spec = KernelSignatureSpec.from_callable(func, closure_vars)
         # Per-instance recompile cache shared by every kernel type, keyed by
@@ -2853,7 +2906,7 @@ class _TileJitKernel:
             stream, grid, thread_block = _parse_simt_launch_key(key)
             launch_config = _validate_simt_launch_config(grid, thread_block, self._func_attrs["max_threads"])
             tk_snapshot = dtype_snapshot = None
-            spec = _NO_SPEC
+            resolved = _NO_SPEC
         elif self._func_type == ir.FunctionType.AicpuKernel:
             # A control-CPU kernel has no grid/thread_block geometry: the bracket
             # carries only the stream. An explicit block_dim would be validated and
@@ -2869,9 +2922,9 @@ class _TileJitKernel:
                     )
             else:
                 stream = key
-            launch_config = _AICPU_BLOCK_DIM
+            launch_config = self._direct_launch_config
             tk_snapshot = dtype_snapshot = None
-            spec = _NO_SPEC
+            resolved = _NO_SPEC
         else:
             stream, block_dim, tk_key, dtype_key = self._parse_launch_key(key)
             # block_dim is fixed by the bracket key, so validate it here instead of
@@ -2903,10 +2956,9 @@ class _TileJitKernel:
                 # resolves afresh.
                 tk_snapshot = None if tk_key is None else dict(tk_key)
                 dtype_snapshot = None if dtype_key is None else dict(dtype_key)
-                resolved = (tk_snapshot, dtype_snapshot, self._resolve_spec_identity(tk_snapshot, dtype_snapshot))
+                resolved = self._resolve_spec_identity(tk_snapshot, dtype_snapshot)
                 if memo_key is not None:
                     self._bracket_memo[memo_key] = resolved
-            tk_snapshot, dtype_snapshot, spec = resolved
         # get_stream_limit used to validate this on every invocation. Keep foreign
         # handles out of ACL, but validate the fixed explicit stream only once when
         # constructing the launcher. None resolves to a torch NPU stream at launch.
@@ -2919,7 +2971,7 @@ class _TileJitKernel:
             # A complete positional call is already normalized; skip the bind entirely.
             if kwargs or len(args) != arity:
                 args = self._normalize_launch_args(args, kwargs)
-            compiled = self._ensure_compiled(args, concrete_key=tk_snapshot, dtype_key=dtype_snapshot, spec=spec)
+            compiled = self._ensure_compiled(args, spec=resolved)
             _launch(compiled, args, launch_config, stream)
 
         return launcher
@@ -2931,25 +2983,9 @@ class _TileJitKernel:
         the same path because the direct call is its native form (no launch
         geometry); SIMT requires a bracket instead.
         """
-        if self._func_type == ir.FunctionType.SimtKernel:
-            raise InvalidOperation(
-                f"SIMT kernel '{self.__name__}' requires launch configuration; "
-                "use kernel[stream, grid, thread_block] or kernel[grid, thread_block]"
-            )
-        if self._func_type == ir.FunctionType.AicpuKernel:
-            # The direct call IS the AICPU form: no launch geometry exists, so
-            # unlike SIMT there is nothing a bracket would pin. Optional
-            # attributes arrive as defaulted parameters and may be omitted.
-            # Its tilingkey/datatype schemas are provably None (decoration
-            # rejects both), so the specialization check below cannot fire.
-            launch_config = _AICPU_BLOCK_DIM
-        else:
-            if self._tilingkey_schema is not None or self._datatype_schema is not None:
-                raise NotSupported(
-                    f"Kernel '{self.__name__}' has compile-time specialization and cannot be called directly; "
-                    "use bracket-launch syntax"
-                )
-            launch_config = _AUTO_BLOCK_DIM
+        launch_config = self._direct_launch_config
+        if launch_config is None:
+            self._raise_direct_launch_error()
         # Shared tail with the AICore (SIMD) path: optional parameters are
         # normalized through the exact same bind + apply_defaults sequence.
         self._validate_launch_arch()
@@ -2957,6 +2993,17 @@ class _TileJitKernel:
             args = self._normalize_launch_args(args, kwargs_)
         compiled = self._ensure_compiled(args, spec=_NO_SPEC)
         _launch(compiled, args, launch_config, None)
+
+    def _raise_direct_launch_error(self) -> None:
+        if self._func_type == ir.FunctionType.SimtKernel:
+            raise InvalidOperation(
+                f"SIMT kernel '{self.__name__}' requires launch configuration; "
+                "use kernel[stream, grid, thread_block] or kernel[grid, thread_block]"
+            )
+        raise NotSupported(
+            f"Kernel '{self.__name__}' has compile-time specialization and cannot be called directly; "
+            "use bracket-launch syntax"
+        )
 
     def _validate_launch_arch(self) -> None:
         from pypto_pro.runtime.platform import get_platform_info
@@ -3022,6 +3069,10 @@ class _TileJitKernel:
                     continue
                 rank = len(tensor.dimensions) - int(tensor.has_ellipsis)
                 axes = tuple(axis for axis, dim in enumerate(tensor.dimensions) if isinstance(dim, StaticDim))
+                if not axes and not tensor.has_ellipsis:
+                    # Dynamic-only tensors do not contribute to the compiled
+                    # variant key; their shapes are checked by the launch entry.
+                    continue
                 pack = _pack_factor(tensor.dtype)
                 slots.append((tensor.parameter_index, rank, axes, rank if tensor.has_ellipsis else None, pack))
             slots = self._static_dim_slots_cache = tuple(slots)
@@ -3067,34 +3118,30 @@ class _TileJitKernel:
             tilingkey_packed = self._tilingkey_schema.pack(concrete_key)
         dtype_consts = _validate_datatype_key(self._datatype_schema, dtype_key)
         dtype_metadata = _datatype_metadata(self._datatype_schema, dtype_key, dtype_consts)
-        return tilingkey_packed, dtype_consts, dtype_metadata, _datatype_hash(dtype_metadata)
+        return _LaunchSpec(concrete_key, tilingkey_packed, dtype_consts, dtype_metadata, _datatype_hash(dtype_metadata))
 
     def _ensure_compiled(
         self,
         args: tuple,
-        concrete_key: dict | None = None,
-        dtype_key: dict | None = None,
-        spec: tuple | None = None,
+        spec: _LaunchSpec | None = None,
     ):
         """Return the compiled variant for one launch, compiling it on first use.
 
         This is the launch hot path: ``args`` is the runtime argument tuple in Python
         signature order. ``spec`` is the precomputed specialization identity from
         :meth:`_resolve_spec_identity`; ``__getitem__`` passes it because the bracket key
-        pins it, so it is resolved here only when a caller did not.
+        pins it. Direct calls use ``_NO_SPEC``.
         """
         if spec is None:
-            spec = self._resolve_spec_identity(concrete_key, dtype_key)
-        tilingkey_packed, _, _, dtype_hash = spec
-
+            spec = _NO_SPEC
         # Hits need only STATIC values, not Signature.bind or BoundDimension objects.
         # Full binding remains authoritative on misses.
-        static_signature = self._runtime_static_signature(args)
+        static_signature = () if self._static_dim_slots_cache == () else self._runtime_static_signature(args)
 
         # Unified recompile decision: every kernel type keys the per-instance
         # signature cache (AICPU's tilingkey/datatype are rejected at decoration,
         # so its key degenerates to (static_signature, None, None)).
-        cache_key = (static_signature, dtype_hash, tilingkey_packed)
+        cache_key = (static_signature, spec.dtype_hash, spec.tilingkey_packed)
         cached = self._compiled_by_signature.get(cache_key)
         if cached is not None:
             # No validation here: every caller launches immediately afterwards and the
@@ -3103,58 +3150,26 @@ class _TileJitKernel:
             return cached
 
         bound_signature = self._bind_runtime_args(args)
-        return self._compile_variant(concrete_key, spec, bound_signature)
+        return self._compile_variant(spec, bound_signature)
 
-    def _compile_variant(self, concrete_key, spec, bound_signature):
-        """Codegen + build one variant and install it in the cache. Cache-miss path only.
-
-        For tilingkey kernels, ``concrete_key`` selects the concrete field values baked into
-        the IR; the packed 64-bit value keys the in-process cache and the per-key output subdir
-        ``<build_dir>/tk_<packed>``. Codegen and compile are both per-key (the constants differ).
-        """
-        static_signature = bound_signature.static_signature
-        if self._func_type == ir.FunctionType.AicpuKernel:
-            return _compile_aicpu_variant_impl(self, concrete_key, spec, bound_signature, static_signature)
-        tilingkey_packed, dtype_consts, _, dtype_hash = spec
-        self._arch = _setup_arch_env(self._arch)
-        arch = self._arch
-        logging.info(
-            "Generating kernel '%s' for static shape signature %s",
-            self.__name__,
-            static_signature or "<dynamic-only>",
-        )
-        prepared = _parse_ir(
-            self, arch, concrete_key, datatype_consts=dtype_consts,
-            bound_signature=bound_signature,
-        )
-        cg = _codegen(prepared, debug_line_info=self._debug_line_info is not False)
-        if cg is None:
-            raise RuntimeFailure(f"Failed to generate code for kernel '{self.__name__}'")
-
-        # ``sk_cap`` declares which early-start interfaces the kernel uses, but the
-        # framework pairs SET/WAIT from SK_BIND alone: an unbacked bit would leave the
-        # neighbour waiting for a flag that never arrives. Calibrate the declared mask
-        # against the generated source once per kernel (all TilingKey branches must use
-        # the same interfaces) and use the effective mask everywhere below.
-        if self._sk_cap is not None and (self._sk_cap & EARLY_START_MASK):
-            effective_sk_cap = _effective_sk_cap(self._sk_cap, cg.content)
-            if effective_sk_cap != self._sk_cap:
+    def _resolve_compile_options(self, cg: CodegenResult, arch: NpuArch):
+        """Resolve compile, launch-budget and debug-rebuild options once per variant."""
+        sk_cap = self._sk_cap
+        if sk_cap is not None and (sk_cap & EARLY_START_MASK):
+            effective_sk_cap = _effective_sk_cap(sk_cap, cg.content)
+            if effective_sk_cap != sk_cap:
                 logging.warning(
                     "kernel '%s' declares sk_cap=%d but the generated source does not call the "
                     "matching early-start interface; dropping the unbacked bits -> %d",
-                    self.__name__, int(self._sk_cap), int(effective_sk_cap),
+                    self.__name__, int(sk_cap), int(effective_sk_cap),
                 )
-                self._sk_cap = effective_sk_cap
+                sk_cap = effective_sk_cap
 
-        # sync_all needs batch dispatch to avoid multi-stream deadlock; auto is resolved per variant.
         uses_global_sync = _uses_global_sync(cg.content)
         if self._schedmode is None:
             effective_schedmode = 1 if uses_global_sync else 0
             if effective_schedmode == 1:
-                logging.info(
-                    "kernel '%s' calls sync_all; enabling schedmode=1 automatically",
-                    self.__name__,
-                )
+                logging.info("kernel '%s' calls sync_all; enabling schedmode=1 automatically", self.__name__)
         else:
             effective_schedmode = self._schedmode
             if effective_schedmode == 0 and uses_global_sync:
@@ -3164,25 +3179,52 @@ class _TileJitKernel:
                     self.__name__,
                 )
 
-        # Resolve once for compiler flags, the native block-budget check and debug
-        # recompilation. Every consumer must use this binary's same core geometry.
         target = get_jit_compile_config().resolve_kernel_target(
-            arch,
-            has_cube=cg.has_cube,
-            has_vector=cg.has_vector,
+            arch, has_cube=cg.has_cube, has_vector=cg.has_vector,
         )
         compile_timeout = self._compile_timeout
         if compile_timeout is None:
             from pypto import pypto_impl
 
             compile_timeout = pypto_impl.CurrentScope().GetAllConfig().get("host.compile_timeout", 600)
+        return target, sk_cap, effective_schedmode, compile_timeout
+
+    def _compile_variant(self, spec: _LaunchSpec, bound_signature):
+        """Codegen + build one variant and install it in the cache. Cache-miss path only.
+
+        For tilingkey kernels, ``concrete_key`` selects the concrete field values baked into
+        the IR; the packed 64-bit value keys the in-process cache and the per-key output subdir
+        ``<build_dir>/tk_<packed>``. Codegen and compile are both per-key (the constants differ).
+        """
+        static_signature = bound_signature.static_signature
+        if self._func_type == ir.FunctionType.AicpuKernel:
+            return _compile_aicpu_variant_impl(self, spec, bound_signature, static_signature)
+        tilingkey_packed = spec.tilingkey_packed
+        dtype_consts = spec.dtype_consts
+        dtype_hash = spec.dtype_hash
+        self._arch = _setup_arch_env(self._arch)
+        arch = self._arch
+        logging.info(
+            "Generating kernel '%s' for static shape signature %s",
+            self.__name__,
+            static_signature or "<dynamic-only>",
+        )
+        prepared = _parse_ir(
+            self, arch, spec.concrete_key, datatype_consts=dtype_consts,
+            bound_signature=bound_signature,
+        )
+        cg = _codegen(prepared, debug_line_info=self._debug_line_info is not False)
+        if cg is None:
+            raise RuntimeFailure(f"Failed to generate code for kernel '{self.__name__}'")
+
+        target, sk_cap, effective_schedmode, compile_timeout = self._resolve_compile_options(cg, arch)
         lib_path = _build_jit_so(
             cg,
             arch,
             clean_up=False,
             compile_timeout=compile_timeout,
             target=target,
-            sk_cap=self._sk_cap,
+            sk_cap=sk_cap,
             schedmode=effective_schedmode,
         )
         if lib_path is None:
@@ -3193,6 +3235,7 @@ class _TileJitKernel:
         is_aiv_only = cg.has_vector and not cg.has_cube
         compiled = CompiledKernel(
             lib_path=lib_path,
+            launch_param=cg.launch_param,
             param_specs=cg.param_specs,
             is_aiv_only=is_aiv_only,
             kernel_name=cg.kernel_name,
@@ -3203,7 +3246,7 @@ class _TileJitKernel:
             source_file=cg.source_file,
             simt_kernel=cg.simt_kernel,
             needs_print_debug=cg.needs_print_debug,
-            sk_cap=self._sk_cap,
+            sk_cap=sk_cap,
         )
         if cg.sanitizer:
             # Pre-bind the sanitizer wrapper as the launch entry: it allocates

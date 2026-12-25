@@ -18,6 +18,7 @@ from pypto_pro.runtime.compile_config import get_jit_compile_config
 from pypto_pro.runtime.kernel import extract_func_source_info, parse_target_program
 from pypto_pro.runtime.platform import NpuArch
 import pytest
+from test_common import make_launch_param
 
 jit = importlib.import_module("pypto_pro.runtime.jit")
 
@@ -32,7 +33,7 @@ def _parse_named_kernel(name):
 
 @pytest.mark.parametrize("name", [
     None, "custom_silu", "original_kernel", "out", "blockDim", "stream", "launchDim",
-    "gridX", "threadBlockX", "pyptoProfOn",
+    "gridX", "threadBlockX", "pyptoProfOn", "packet", "packedArgs",
 ])
 @pytest.mark.parametrize("mode,arch", [("simd", "3510"), ("simt", "3510"), ("simt", "9201"), ("sk", "3510")])
 def test_name_is_shared_by_ir_launch_sk_and_profiling(name, mode, arch, monkeypatch, tmp_path):
@@ -73,13 +74,18 @@ def test_name_is_shared_by_ir_launch_sk_and_profiling(name, mode, arch, monkeypa
     monkeypatch.setattr(jit, "_codegen", lambda *_args, **_kwargs: cg)
     monkeypatch.setattr(jit, "_setup_arch_env", lambda arch: arch)
     monkeypatch.setattr(jit, "_parse_ir", lambda *_args, **_kwargs: prepared)
-    compiled = original_kernel._compile_variant(None, jit._NO_SPEC, original_kernel._bind_static_shapes(None))
+    compiled = original_kernel._compile_variant(jit._NO_SPEC, original_kernel._bind_static_shapes(None))
     assert compiled.kernel_name == expected
     assert cg.kernel_name == expected
     caller = (tmp_path / "call_kernel.cpp").read_text(encoding="utf-8")
     entry = next(line for line in caller.splitlines() if line.startswith('extern "C" __global__'))
     assert f"void {expected}(" in entry
-    assert f"::{expected}<<<" in caller
+    assert "pypto_prepare_launch_args" not in caller
+    if mode == "simt":
+        assert f"::{expected}<<<" in caller
+    else:
+        assert f"reinterpret_cast<const void*>(&::{expected})" in caller
+        assert "aclrtLaunchKernelWithHostArgs(" in caller
     assert f"\n    ::{expected}_impl(" in caller
     assert f'aclprofStr2Id("{expected}")' in caller
     if mode == "sk":
@@ -187,7 +193,12 @@ def test_generated_impl_calls_are_not_shadowed_by_parameters(simt, arch, tmp_pat
     target = get_jit_compile_config().resolve_kernel_target(
         arch, has_cube=False, has_vector=True,
     )
-    params = [("float", f"custom_kernel{suffix}", True) for suffix in ("_impl", "_impl_cube", "_impl_vector")]
+    specs = [
+        jit.ParamSpec(f"custom_kernel{suffix}", jit.ParamKind.PTR, pl.DT_FP32, None)
+        for suffix in ("_impl", "_impl_cube", "_impl_vector")
+    ]
+    launch_param = make_launch_param(specs)
+    params = jit._entry_params_from_param_specs(specs)
     args = ", ".join(name for _, name, _ in params)
     entry = jit._make_global_entry(
         "custom_kernel", params, target=target, simt_kernel=simt, max_threads=32,
@@ -195,10 +206,11 @@ def test_generated_impl_calls_are_not_shadowed_by_parameters(simt, arch, tmp_pat
     assert f"::custom_kernel_impl({args});" in entry
     cube = jit.CodegenResult(
         build_dir=str(tmp_path), content="", kernel_name="custom_kernel", bisheng_cross_sync=False,
-        needs_print_debug=False, entry_params=params, has_cube=True,
+        needs_print_debug=False, param_specs=specs, entry_params=params, launch_param=launch_param, has_cube=True,
     )
     vector = replace(cube, has_cube=False, has_vector=True)
     combined = jit._assemble_cv_source(cube, vector)
+    assert combined.launch_param is launch_param
     assert f"::custom_kernel_impl_cube({args});" in combined.content
     assert f"::custom_kernel_impl_vector({args});" in combined.content
     sk = jit._make_sk_bind_block("custom_kernel", params, target, pl.SkCap.CAP_4_DISABLE_DCCI_ALL)

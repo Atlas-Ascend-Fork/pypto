@@ -7,14 +7,7 @@
 # See LICENSE in the root of the software repository for the full text of the License.
 # -----------------------------------------------------------------------------------------------------------
 
-"""Shared launch entry-parameter derivation for the AICore launcher and the AICPU glue.
-
-Both the AICore fast-launch signature (``jit``) and the AICPU glue (``aicpu_compile``)
-derive their C entry parameters from the same ``ParamSpec`` metadata; this module owns
-that single derivation so the two ABI views cannot drift. It also owns
-:func:`pack_launch_args`: validating one launch's runtime arguments against the plan
-and flattening them into the ABI list (tensor pointers, scalars, the dynamic-shape tail).
-"""
+"""Shared native entry declarations and flat ctypes argument packing for SIMT and AICPU."""
 
 from __future__ import annotations
 
@@ -53,8 +46,7 @@ def collect_dyn_vars(param_specs) -> list[str]:
 def entry_params_from_param_specs(param_specs) -> list[tuple[str, str, bool]]:
     """Build launcher entry params from IR metadata instead of parsing generated C++.
 
-    Returns ``(cpp_type, name, is_ptr)`` triples: the AICore launcher consumes them
-    directly; the AICPU glue folds ``is_ptr`` back into ``type*`` field strings.
+    Returns ``(cpp_type, name, is_ptr)`` triples for SIMD, SIMT and AICPU entry declarations.
     """
     params: list[tuple[str, str, bool]] = []
     for spec in param_specs:
@@ -84,36 +76,6 @@ def _validate_scalar_arg(i: int, arg, spec: ParamSpec) -> None:
         raise InvalidType(f"arg[{i}] '{spec.name}': float value passed for non-float dtype {spec.dtype}")
     elif isinstance(arg, int) and not spec.dtype.is_signed_int() and not spec.dtype.is_unsigned_int():
         raise InvalidType(f"arg[{i}] '{spec.name}': int value passed for non-integer dtype {spec.dtype}")
-
-
-def _pack_tiling_arg(args: tuple, *, index: int, device) -> tuple:
-    """Replace only the tiling argument, preserving any trailing sanitizer arguments.
-
-    The tiling instance is serialized to its C-struct byte layout, wrapped in a uint8
-    CPU tensor, and moved to the launch device.
-
-    Args:
-        args: Runtime arguments tuple passed to launch.
-        index: Position of the tiling parameter in the compiled signature.
-        device: Device of the launch stream.
-
-    Returns:
-        A tuple that keeps the device tensor alive through launch.
-        Prepacked device tensors pass through unchanged.
-    """
-    if index >= len(args):
-        return args  # pack_launch_args reports the argument count mismatch.
-
-    import torch
-
-    from pypto_pro.language.typing._tiling import is_tiling_class, tiling_instance_to_bytes
-
-    tiling = args[index]
-    if not is_tiling_class(type(tiling)):
-        return args
-    buf = tiling_instance_to_bytes(tiling)
-    cpu_t = torch.frombuffer(bytearray(buf), dtype=torch.uint8)
-    return args[:index] + (cpu_t.to(device),) + args[index + 1:]
 
 
 def pack_launch_args(plan: "_LaunchPlan", args: tuple, window_cls=None, *, stream_device=None) -> list:

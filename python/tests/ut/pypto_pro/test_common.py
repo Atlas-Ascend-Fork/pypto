@@ -43,6 +43,32 @@ def assert_ir_matches_dump(ir_node: Any, golden_path: Path) -> None:
         raise AssertionError("IR dump mismatch in %s:\n%s" % (golden_path, diff))
 
 
+def make_launch_param(specs=(), *, name="kernel"):
+    """Build a minimal kernel IR and use the same parameter extraction as codegen."""
+    jit = import_module("pypto_pro.runtime.jit")
+    ir = jit.ir
+    span = ir.Span.unknown()
+    params = []
+    for spec in specs:
+        if spec.kind == jit.ParamKind.TENSOR:
+            # The parser marks every dynamic axis as -1; the launch entry assigns one ABI slot per axis.
+            shape = [ir.ConstInt(-1 if isinstance(dim, str) else dim, jit.DataType.INT64, span) for dim in spec.shape]
+            ty = ir.TensorType(shape, spec.dtype)
+        elif spec.kind == jit.ParamKind.PTR:
+            ty = ir.PtrType(spec.dtype)
+        elif spec.kind == jit.ParamKind.SCALAR:
+            ty = ir.ScalarType(spec.dtype)
+        elif spec.kind == jit.ParamKind.TILING:
+            ty = ir.TupleType([])
+        elif spec.kind == jit.ParamKind.WINDOW:
+            ty = ir.PtrType(ir.StructType("Window", [], span, True))
+        else:
+            raise AssertionError(spec.kind)
+        params.append(ir.Var(spec.name, ty, span))
+    func = ir.Function(name, params, [], ir.ReturnStmt([], span), span, ir.FunctionType.Opaque, True, {})
+    return jit._KernelSignature(func)
+
+
 def capture_codegen_targets(kernel, arch, build_dir, concrete_key=None, datatype_consts=None, source_info=None):
     """Capture Cube/Vector CCE before assembly, headers and artifact writes."""
     jit = import_module("pypto_pro.runtime.jit")

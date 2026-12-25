@@ -344,7 +344,7 @@ def _parse_aicpu_program(kernel, concrete_key=None, datatype_consts=None, bound_
     return program, param_specs
 
 
-def compile_aicpu_variant(kernel, concrete_key, spec, bound_signature, static_signature):
+def compile_aicpu_variant(kernel, spec, bound_signature, static_signature):
     """Build one AICPU kernel variant in the fast_kernel_launch_example shape.
 
     The generated set is ``<op>_aicpu.cpp`` (kernel body +
@@ -364,10 +364,12 @@ def compile_aicpu_variant(kernel, concrete_key, spec, bound_signature, static_si
 
     _jit = import_module("pypto_pro.runtime.jit")
 
-    tilingkey_packed, dtype_consts, dtype_metadata, dtype_hash = spec
+    tilingkey_packed = spec.tilingkey_packed
+    dtype_consts = spec.dtype_consts
+    dtype_hash = spec.dtype_hash
     arch = kernel._arch or NpuArch.DAV_3510
     program, param_specs = _parse_aicpu_program(
-        kernel, concrete_key, datatype_consts=dtype_consts, bound_signature=bound_signature
+        kernel, spec.concrete_key, datatype_consts=dtype_consts, bound_signature=bound_signature
     )
 
     op_name = _jit._get_kernel_ir_function(program).name

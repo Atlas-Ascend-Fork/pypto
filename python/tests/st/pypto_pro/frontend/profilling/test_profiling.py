@@ -413,7 +413,7 @@ def test_tensor_reports_stop_with_collection(tmp_path, monkeypatch):
     def counts(case):
         kernel, _ = case
         compiled, = kernel._compiled_by_signature.values()
-        counter = compiled.entry.lib.pypto_test_reports
+        counter = ctypes.CDLL(compiled.lib_path).pypto_test_reports
         counter.argtypes = [ctypes.c_bool]
         counter.restype = ctypes.c_uint
         return counter(True), counter(False)

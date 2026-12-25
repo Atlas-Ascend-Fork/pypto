@@ -94,15 +94,21 @@ def test_parse_ir_prepares_specialized_build_dir(tmp_path, monkeypatch):
 
     monkeypatch.setenv("ASCEND_WORK_PATH", str(tmp_path))
     key = {"Mode": 4}
-    _, dtype_consts, dtype_metadata, dtype_hash = kernel._resolve_spec_identity(key, {"x": pl.DT_FP16})
-    prepared = _parse_ir(kernel, NpuArch.DAV_3510, key, datatype_consts=dtype_consts)
+    spec = kernel._resolve_spec_identity(key, {"x": pl.DT_FP16})
+    assert spec.concrete_key == {"Mode": 4}
+    assert spec.tilingkey_packed == 1
+    prepared = _parse_ir(kernel, NpuArch.DAV_3510, spec.concrete_key, datatype_consts=spec.dtype_consts)
 
     assert set(prepared.programs) == {ir.SectionKind.Vector}
     build_dir = Path(prepared.build_dir)
     assert build_dir.is_dir() and tmp_path in build_dir.parents
     assert build_dir.name == "tk_1"
-    assert build_dir.parent.name == f"dt_{dtype_hash}"
-    assert json.loads((build_dir.parent / "datatype.json").read_text(encoding="utf-8")) == dtype_metadata
+    assert build_dir.parent.name == f"dt_{spec.dtype_hash}"
+    fp16 = {"name": str(pl.DT_FP16)}
+    assert json.loads((build_dir.parent / "datatype.json").read_text(encoding="utf-8")) == {
+        "params": {"x": {"variable": "x_dtype", "dtype": fp16}},
+        "constants": {"x_dtype": fp16},
+    }
     assert not (build_dir / "kernel.cpp").exists()
 
     result = _codegen(prepared)

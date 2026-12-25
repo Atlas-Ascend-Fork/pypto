@@ -294,7 +294,6 @@ def test_cross_sync_detection_distinguishes_dsl_filename_from_call(debug_line_in
         NpuArch.DAV_3510,
         "",
         target=ir.SectionKind.Vector,
-        declared_directions=directions,
         required_dynamic_ub_size=dynamic_ub_size,
         debug_line_info=debug_line_info,
     )

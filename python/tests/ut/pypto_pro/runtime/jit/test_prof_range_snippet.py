@@ -13,7 +13,6 @@
 
 import importlib
 from pathlib import Path
-import re
 import shutil
 import subprocess
 
@@ -129,7 +128,7 @@ def test_static_shapes_are_literals():
         _spec("b", [64, 64], "fp32"),
         _spec("out", [64, 64], "fp32", pl.Output),
     ]
-    _inc, push, pop = _snippet("k", specs, set())
+    _inc, push, pop = _snippet("k", specs, {})
     assert '#include "acl/acl_prof.h"' in _inc
     assert "{0, 2, 0, 2, {64, 64, 0, 0, 0, 0, 0, 0}}," in push  # a: input
     assert "{1, 2, 0, 2, {64, 64, 0, 0, 0, 0, 0, 0}}," in push  # out: output
@@ -143,7 +142,7 @@ def test_static_shapes_are_literals():
 
 
 def test_dynamic_dims_reference_launcher_params():
-    dims = {"a", "b", "out", "__pypto_dyn_a_0", "__pypto_dyn_a_1"}
+    dims = {name: name for name in ("a", "b", "out", "__pypto_dyn_a_0", "__pypto_dyn_a_1")}
     specs = [_spec("a", ["__pypto_dyn_a_0", "__pypto_dyn_a_1"], "fp32")]
     _inc, push, _pop = _snippet("k", specs, dims)
     assert "{static_cast<uint32_t>(__pypto_dyn_a_0), static_cast<uint32_t>(__pypto_dyn_a_1)," in push
@@ -151,7 +150,7 @@ def test_dynamic_dims_reference_launcher_params():
 
 def test_unknown_dynamic_degrades_to_zero():
     specs = [_spec("a", [-1, 8], "fp16")]
-    _inc, push, _pop = _snippet("k", specs, set())
+    _inc, push, _pop = _snippet("k", specs, {})
     assert "{0, 2, 1, 2, {0, 8, 0, 0, 0, 0, 0, 0}}," in push
 
 
@@ -162,7 +161,7 @@ def test_dtype_mapping():
         _spec("c", [4], "int32"),
         _spec("d", [4], "nonexistent"),
     ]
-    _inc, push, _pop = _snippet("k", specs, set())
+    _inc, push, _pop = _snippet("k", specs, {})
     assert "{0, 2, 1, 1," in push  # fp16 -> 1
     assert "{0, 2, 27, 1," in push  # bf16 -> 27
     assert "{0, 2, 3, 1," in push  # int32 -> 3
@@ -170,7 +169,7 @@ def test_dtype_mapping():
 
 
 def test_no_tensor_params_disables_snippet():
-    assert _snippet("k", [], set()) == ("", "", "")
+    assert _snippet("k", [], {}) == ("", "", "")
 
 
 @pytest.mark.parametrize(
@@ -230,11 +229,12 @@ def test_caller_embeds_metadata_around_launch_static(simt_kernel, arch):
     assert f"pyptoProfInfo.blockNums = {block_nums};" in content
     else_idx = content.index("} else {")
     assert pop_idx < else_idx
-    assert content.count(launch) == (2 if simt_kernel else 1)
+    # The profiling wrapper contains one launch in its active branch and one
+    # in the inactive ``else`` branch; only one executes at runtime.
+    assert content.count(launch) == 2
     if not simt_kernel:
         assert push_idx < content.index("aclrtGetFuncBySymbol(") < launch_idx
-        assert content.count("<<<blockDim") == 1
-        assert "<<<blockDim" in content[else_idx:]
+        assert "<<<blockDim" not in content
     assert "ReportCaptureTensorInfo" not in content[else_idx:]
     assert "{0, 2, 0, 2, {64, 64" in content   # a: input
     assert "{1, 2, 0, 2, {64, 64" in content   # out: output
@@ -281,7 +281,7 @@ def test_metadata_checks_collection_and_capture_independently():
     assert "const bool pyptoProfOn = true;" not in content
     assert "pypto::GetProfStatus()" in content
     assert "getenv" not in content
-    assert content.count("<<<blockDim") == 1
+    assert content.count("aclrtLaunchKernelWithHostArgs(") == 2
     assert "ReportCaptureTensorInfo" not in content[else_idx:]
 
 
@@ -290,7 +290,7 @@ def test_native_metadata_gate(tmp_path, kernel_name, expected_name):
     """Execute the emitted control flow with recording APIs; an ordinary launch must not report."""
     target = get_jit_compile_config().resolve_kernel_target(NpuArch.DAV_3510, has_cube=False, has_vector=True)
     _inc, push, pop = _generate_prof_range_snippet(
-        kernel_name, [_spec("a", [64], "fp32", pl.Input)], set(), target=target, launch_stmt="    ++launches;\n",
+        kernel_name, [_spec("a", [64], "fp32", pl.Input)], {}, target=target, launch_stmt="    ++launches;\n",
     )
     # Only API types/functions and the device launch are stubs; compile the actual generated guard.
     harness = r"""
@@ -434,11 +434,7 @@ void ReportCaptureTensorInfo(const aclprofTensorInfo&, uint64_t, bool);
         params, "kernel.h", "probe", target=target, prof_param_specs=specs,
         required_dynamic_ub_size=256,
     )
-    # Only ordinary ASC dispatch is replaced; execute the actual profiling path.
-    caller, substitutions = re.subn(
-        r"::probe<<<[^\n]+?>>>\([^\n]+?\);", ";", caller,
-    )
-    assert substitutions == 1
+    # SIMD profiling uses the same HostArgs launch as the normal path.
     harness = r"""
 #include <acl/acl_rt.h>
 #include <acl/acl_prof.h>
@@ -510,8 +506,14 @@ int main(int argc, char** argv)
     assert(argc == 3);
     lookupError = std::atoi(argv[1]);
     launchError = std::atoi(argv[2]);
-    const int64_t result = call_kernel(3, reinterpret_cast<void*>(0x1234), reinterpret_cast<uint8_t*>(0x1000),
-                                       -7, 1.25f, reinterpret_cast<uint8_t*>(0x2000), 65);
+    uint64_t packedArgs[5] = {
+        0x1000,
+        static_cast<uint64_t>(static_cast<int64_t>(-7)),
+        0x3fa00000,
+        0x2000,
+        65,
+    };
+    const int64_t result = call_kernel(3, reinterpret_cast<void*>(0x1234), packedArgs);
     std::printf("%lld %u %u %u %u\n", static_cast<long long>(result), lookups, launches, reports, caches);
 }
 """)

@@ -95,7 +95,8 @@ def test_tilingkey_cache_subdirs():
 
     compiled_variants = []
     for key in combos:
-        compiled_variants.append(kernel_permutation._ensure_compiled((None, None, None), concrete_key=key))
+        spec = kernel_permutation._resolve_spec_identity(key, None)
+        compiled_variants.append(kernel_permutation._ensure_compiled((None, None, None), spec=spec))
 
     cached = _compiled_cache(kernel_permutation)
     assert len(cached) >= 8, (
@@ -118,7 +119,8 @@ def test_tilingkey_cache_subdirs():
 def test_compile_produces_valid_binary_dir():
     """Compiled artifacts include a binary directory and kernel.cpp."""
     key = {"ModeA": 0, "ModeB": 0, "Flag": 0}
-    compiled = kernel_permutation._ensure_compiled((None, None, None), concrete_key=key)
+    spec = kernel_permutation._resolve_spec_identity(key, None)
+    compiled = kernel_permutation._ensure_compiled((None, None, None), spec=spec)
     binary_dir = str(Path(compiled.lib_path).parent)
     bin_path = Path(binary_dir)
     assert bin_path.is_dir()
