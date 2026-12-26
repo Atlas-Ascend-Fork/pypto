@@ -18,6 +18,16 @@
   - `test_add_scalar_loop_dynamic_axis_dynamic_cond`: 动态轴 + 动态条件。
   - `test_add_scalar_loop_dynamic_axis_dynamic_loop_cond`: 动态轴 + 循环边界条件。
 
+## PyPTO Pro 版本
+
+- **`condition_pro.py`**: Pro 版条件分支整合脚本，包含 4 个用例。
+  - `nested_loops_with_conditions::test_nested_loops_with_conditions`: 嵌套循环条件。
+  - `dyn_axis_static_cond::test_add_scalar_loop_dyn_axis_static_cond`: 动态轴 + 运行时 bool 条件（Tensor 版的 compile-time bool 特化未单独移植）。
+  - `dyn_axis_dyn_cond::test_add_scalar_loop_dynamic_axis_dynamic_cond`: 动态轴 + 运行时索引条件。
+  - `dyn_axis_dyn_loop_cond::test_add_scalar_loop_dynamic_axis_dynamic_loop_cond`: 动态轴 + 循环边界索引检查（使用 `b == 0` / `b == b_circles - 1`）。
+
+为与 Tensor 用例 ID 保持对应，Pro 版保留了 `dyn_axis_static_cond` 这个用例名，但实现使用运行时 bool 参数。Pro 中没有 `is_loop_begin` / `is_loop_end`，循环边界由索引比较实现。
+
 ## 运行方法
 
 ### 环境准备
@@ -45,6 +55,15 @@ python3 condition.py --list
 
 # 运行特定的用例
 python3 condition.py nested_loops_with_conditions::test_nested_loops_with_conditions
+
+# 运行 PyPTO Pro 版所有条件分支示例
+python3 condition_pro.py
+
+# 列出 Pro 版用例
+python3 condition_pro.py --list
+
+# 运行 Pro 版特定用例
+python3 condition_pro.py nested_loops_with_conditions::test_nested_loops_with_conditions
 ```
 
 ## 注意事项

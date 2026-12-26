@@ -17,6 +17,22 @@ In addition to loops and conditional branches, PyPTO provides the following runt
   - `test_dynamic_multi_dim`: Multiple dynamic dimensions.
 - **`kernel_input.py`**: Input order flexibility samples, demonstrating the JIT kernel tolerance for parameter order.
 
+## PyPTO Pro Version
+
+- **`dynamic_pro.py`**: Pro dynamic-shape samples.
+  - `dynamic_mul::test_dynamic_mul`: Single dynamic batch axis with tiling and `valid_shape` for tail batches.
+  - `dynamic_partial::test_dynamic_partial`: Only the batch axis is dynamic; the remaining dimensions are static; softmax.
+  - `dynamic_attention::test_dynamic_attention`: Dynamic batch and sequence lengths; tiled QK, AIV softmax, and full-K PV.
+  - `dynamic_multi_dim::test_dynamic_multi_dim`: Dynamic batch and hidden dimensions with nested tiling and tail `valid_shape`.
+
+  Current `dynamic_attention` constraints: `Sq` and `Sk` must be multiples of 16, `Sk <= 64`, and K/V must use the same `Sk`.
+
+- **`kernel_input_pro.py`**: Pro input-argument samples.
+  - `input_args_dynamic_tensor::test_input_args_dynamic_tensor`: Dynamic Tensor inputs/outputs and multiple outputs.
+  - `input_args_scalar::test_input_args_scalar`: Tensor parameters with `pl.DT_FP32` / `pl.DT_BOOL` runtime scalar parameters.
+
+Pro dynamic shapes use `pl.DYNAMIC` and direct `pl.load` / `pl.store`; `pypto.view` / `pypto.assemble` are not required. `kernel_input_pro.py` is not an equivalent of `kernel_unordered_input`; Pro binds kernel arguments by position, and this file demonstrates the standard Tensor + scalar input style.
+
 ## Running the Sample
 
 ### Environment Setup
@@ -41,9 +57,15 @@ python3 dynamic.py
 
 # Run kernel input order samples
 python3 kernel_input.py
+
+# Run PyPTO Pro dynamic-shape samples
+python3 dynamic_pro.py
+
+# Run PyPTO Pro input-argument samples
+python3 kernel_input_pro.py
 ```
 
 ## Precautions
 
 - Mark only the necessary axes as dynamic dimensions and keep other dimensions as concrete values for better compile-time optimization.
-- When using dynamic shapes, use `pypto.view` / `pypto.assemble` for explicit tiling management.
+- When using dynamic shapes, use `pypto.view` / `pypto.assemble` for explicit tiling management (Tensor version; Pro uses `pl.DYNAMIC` and direct `pl.load` / `pl.store`).

@@ -19,6 +19,15 @@ In PyPTO JIT kernels, loops not only iterate over data but also involve compile-
   - `test_add_scalar_loop`: Scalar addition loop sample.
   - `test_add_scalar_loop_dyn_axis`: Scalar addition loop sample under dynamic axis.
 
+## PyPTO Pro Version
+
+- **`loop_pro.py`**: Pro loop samples.
+  - `loop_basic::test_loop_basic`: Basic loop (start/stop/step).
+  - `add_scalar_loop::test_add_scalar_loop`: Scalar addition loop.
+  - `add_scalar_loop_dyn_axis::test_add_scalar_loop_dyn_axis`: Dynamic batch-axis loop.
+
+Pro does not port `loop_compile_phase_print`, because Pro has no Tensor JIT compile-time `print`. Pro handles the dynamic batch axis directly with `pl.DYNAMIC` and `pl.load` / `pl.store`; the Tensor `view` / `assemble` approach is not required.
+
 ## Running the Sample
 
 ### Environment Setup
@@ -43,6 +52,15 @@ python3 loop.py
 
 # List all available test cases
 python3 loop.py --list
+
+# Run all PyPTO Pro loop samples
+python3 loop_pro.py
+
+# List Pro cases
+python3 loop_pro.py --list
+
+# Run a specific Pro case
+python3 loop_pro.py add_scalar_loop_dyn_axis::test_add_scalar_loop_dyn_axis
 ```
 
 ## Core Concepts and Rules

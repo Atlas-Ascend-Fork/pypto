@@ -19,6 +19,15 @@
   - `test_add_scalar_loop`: 标量加法循环示例。
   - `test_add_scalar_loop_dyn_axis`: 动态轴下的标量加法循环示例。
 
+## PyPTO Pro 版本
+
+- **`loop_pro.py`**: Pro 版循环样例。
+  - `loop_basic::test_loop_basic`: 基础循环（start/stop/step）。
+  - `add_scalar_loop::test_add_scalar_loop`: 标量加法循环。
+  - `add_scalar_loop_dyn_axis::test_add_scalar_loop_dyn_axis`: 动态 batch 轴循环。
+
+Pro 版没有移植 `loop_compile_phase_print`，因为 Pro 不支持 Tensor JIT 的编译期 `print`。Pro 直接通过 `pl.DYNAMIC` 和 `pl.load` / `pl.store` 处理动态 batch 轴，不需要 Tensor 版的 `view` / `assemble`。
+
 ## 运行方法
 
 ### 环境准备
@@ -43,6 +52,15 @@ python3 loop.py
 
 # 列出所有可用的用例
 python3 loop.py --list
+
+# 运行 PyPTO Pro 版所有循环示例
+python3 loop_pro.py
+
+# 列出 Pro 版用例
+python3 loop_pro.py --list
+
+# 运行 Pro 版特定用例
+python3 loop_pro.py add_scalar_loop_dyn_axis::test_add_scalar_loop_dyn_axis
 ```
 
 ## 核心概念与规则
