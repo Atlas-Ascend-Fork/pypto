@@ -1,12 +1,3 @@
 # PyPTO Pro编程
 
-```{toctree}
-:maxdepth: 1
-:titlesonly:
-
-programming_paradigm/index
-development/index
-communication_development/index
-aicpu_development/index
-debug/index
-```
+本章节介绍PyPTO Pro编程范式的编程方法、算子开发与调试调优。

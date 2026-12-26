@@ -1,9 +1,3 @@
 # AI CPU算子开发
 
-```{toctree}
-:maxdepth: 1
-:titlesonly:
-
-kernel_function
-tensor_creation_and_operations
-```
+本章节介绍AI CPU编程模式下算子的开发方法。

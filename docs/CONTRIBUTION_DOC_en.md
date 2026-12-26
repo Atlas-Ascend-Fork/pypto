@@ -1,8 +1,6 @@
 # Contribute Documentation
 
-Welcome to contribute to the PyPTO documentation. Documentation that meets the requirements appears in the [PyPTO Documentation Center](https://pypto.gitcode.com).
-
-This project supports content contribution in Markdown format. You can create documents with the `.md` extension or modify existing documents.
+Welcome to contribute to the PyPTO documentation. This project supports content contribution in Markdown format. You can create documents with the `.md` extension or modify existing documents.
 
 ## Writing Requirements
 
@@ -94,52 +92,10 @@ Product difference content must be wrapped in `npu` product tags (HTML comments)
    ```
    <!-- end id12 -->
 
-## Update or Add Documentation
+## Update Documentation
 
-### Update Documentation
+If you need to update a document, find it in the docs directory. For the directory structure description, refer to [Directory Description](./README_en.md#directory-description).
 
-If you need to update existing documentation, click the edit button in the upper right corner of the [PyPTO Documentation Center](https://pypto.gitcode.com) page to navigate to the source file. Modify the file and submit a PR to participate in the contribution.
+Take API documentation as an example. First find the [index.md](./en/api/index.md) file in the `docs/en/api` directory. This file corresponds to the organizational structure of the API documentation.
 
-### Add Documentation
-
-If you need to add documentation, create a new Markdown file in the appropriate directory under docs. For the directory structure description, refer to [Directory Description](./README_en.md#directory-description).
-
-1. Create a new file.
-
-2. Edit the directory index file to add the new file to the webpage.
-
-    Take API documentation as an example. When adding a new API, first find the [index.md](./en/api/index.md) file in the `docs/en/api` directory. This file corresponds to the organizational structure of the API documentation.
-
-    Add the new file to the corresponding category, or create a new category and then add it. For example:
-
-    ```{toctree}
-    :maxdepth: 2
-
-    tensor/index
-    element/index
-    operation/index
-    datatype/index
-    controlflow/index
-    config/index
-    symbolic/index
-    newcategory/index
-    ```
-
-    Add the following content to `newcategory/index.md`:
-
-    ```{toctree}
-    :maxdepth: 2
-
-    pypto-newapi1
-    pypto-newapi1
-    ```
-
-After completing the above operations, submit a PR to participate in the contribution.
-
-## Local Build
-
-After submitting a PR, you can use the Sphinx tool to automatically generate documentation locally. For details, refer to [Documentation Build](./README_en.md#documentation-build).
-
-## Remote Build
-
-After the PR is merged, the webpage content is automatically updated. You can then view the added content in the [PyPTO Documentation Center](https://pypto.gitcode.com).
+Modify the corresponding file and submit a PR to participate in the contribution.

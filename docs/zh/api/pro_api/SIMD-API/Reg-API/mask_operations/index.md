@@ -1,10 +1,3 @@
 # 掩码操作
 
-```{toctree}
-:maxdepth: 1
-:titlesonly:
-
-create_mask
-mask_gen_with_reg_tensor
-update_mask
-```
+掩码操作类接口提供向量掩码的创建与更新能力。

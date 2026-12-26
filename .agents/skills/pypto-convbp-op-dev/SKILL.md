@@ -154,7 +154,7 @@ description: 在 A2/A3 (DAV_2201) 平台上开发 PyPTO 卷积反向算子 dx（
 
 ### 阶段 9：文档与收尾
 
-1. 新增/更新 `docs/zh/api/tensor_api/operation/pypto-conv_backward_input.md`（或 `pypto-conv_backward_filter.md`）、`docs/zh/api/tensor_api/config/pypto-set|get_convbp_*_tile_shapes.md`，并登记到对应 `index.md` 与 `docs/zh/api/index_hiascend.md`。
+1. 新增/更新 `docs/zh/api/tensor_api/operation/pypto-conv_backward_input.md`（或 `pypto-conv_backward_filter.md`）、`docs/zh/api/tensor_api/config/pypto-set|get_convbp_*_tile_shapes.md`，并登记到 `docs/zh/api/index.md` 链接清单。
 2. 更新 `docs/zh/guide/appendix/trouble_shooting/conv.md`：补新 opcode 的报错排查行。
 3. 运行阶段 0 的检查脚本复验，全部模块 `present`。
 4. 向用户报告：变更文件清单、测试结果、已知限制（首版不支持项）。

@@ -1,10 +1,3 @@
 # PyPTO Tensor编程
 
-```{toctree}
-:maxdepth: 1
-
-program_paradigms
-development/index
-debug/index
-pytorch_integration
-```
+本章节介绍PyPTO Tensor编程范式的开发与调试方法。

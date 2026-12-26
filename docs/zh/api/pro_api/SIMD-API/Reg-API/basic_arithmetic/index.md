@@ -1,31 +1,3 @@
 # 基础算术
 
-```{toctree}
-:maxdepth: 1
-:titlesonly:
-
-abs
-add
-addc
-adds
-div
-exp
-leaky_relu
-ln
-log
-log10
-log2
-max
-maxs
-min
-mins
-mul
-mull
-muls
-neg
-prelu
-relu
-sqrt
-sub
-subc
-```
+基础算术类接口提供寄存器张量的四则与初等函数运算能力。

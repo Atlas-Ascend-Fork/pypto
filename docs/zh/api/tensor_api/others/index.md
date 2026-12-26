@@ -1,12 +1,3 @@
 # 其他
 
-```{toctree}
-:maxdepth: 1
-
-pypto-from_torch
-pypto-pass_verify_print
-pypto-pass_verify_save
-pypto-set_verify_golden_data
-pypto-DYNAMIC
-pypto-frontend-function
-```
+其他类接口收录不便归入上述分类的辅助能力。

@@ -193,7 +193,7 @@
 ### PyPTO Toolkit插件
 
 如需体验计算图和泳道图的查看能力，请安装PyPTO Toolkit插件：
-具体使用文档参考 [PyPTO Toolkit 文档](https://pypto-tools.gitcode.com/index.html)
+具体使用文档参考 [PyPTO Toolkit工具](https://gitcode.com/cann/pypto-vscode/blob/master/docs/zh/README.md)
 
 ### MPI依赖
 

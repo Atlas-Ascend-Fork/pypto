@@ -1,14 +1,3 @@
 # PyPTO Tensor API
 
-```{toctree}
-:maxdepth: 2
-
-tensor/index
-element/index
-operation/index
-datatype/index
-controlflow/index
-config/index
-symbolic/index
-others/index
-```
+PyPTO Tensor API是Tensor编程范式对外提供的接口集合，屏蔽底层硬件细节，便于快速完成算子开发与调试。

@@ -1,10 +1,3 @@
 # Tiling实现
 
-```{toctree}
-:maxdepth: 1
-:titlesonly:
-
-tiling_overview
-multi_core_tiling
-tiling_parameter_definition
-```
+本章节介绍算子Tiling的设计与实现方法。

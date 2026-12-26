@@ -1,10 +1,3 @@
 # AI Core
 
-```{toctree}
-:maxdepth: 1
-:titlesonly:
-
-functional_debugging
-sanitizer
-performance_optimization
-```
+本章节介绍AI Core场景下算子的调试与优化方法。

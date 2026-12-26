@@ -1,13 +1,3 @@
 # 逻辑计算
 
-```{toctree}
-:maxdepth: 1
-:titlesonly:
-
-and_
-not_
-or_
-shift_left
-shift_right
-xor
-```
+逻辑计算类接口提供寄存器张量的按位逻辑与移位运算能力。

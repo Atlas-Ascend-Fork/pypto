@@ -1,10 +1,3 @@
 # 缓存控制
 
-```{toctree}
-:maxdepth: 1
-:titlesonly:
-
-system_cache_overview
-dcci
-icache_preload
-```
+缓存控制类接口提供缓存一致性维护与预取能力。

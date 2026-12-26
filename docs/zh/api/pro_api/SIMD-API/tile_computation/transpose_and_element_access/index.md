@@ -1,8 +1,3 @@
 # 转置与元素读写
 
-```{toctree}
-:maxdepth: 1
-:titlesonly:
-
-transpose
-```
+转置类接口提供Tile数据的转置能力。

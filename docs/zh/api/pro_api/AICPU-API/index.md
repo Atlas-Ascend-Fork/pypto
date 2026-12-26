@@ -1,8 +1,3 @@
 # AI CPU API
 
-```{toctree}
-:maxdepth: 1
-:titlesonly:
-
-numel
-```
+AI CPU API提供AI CPU场景的辅助接口。

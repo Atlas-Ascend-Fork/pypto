@@ -1,9 +1,3 @@
 # 量化
 
-```{toctree}
-:maxdepth: 1
-:titlesonly:
-
-dequant
-quant
-```
+量化类接口提供数据的量化与反量化能力。

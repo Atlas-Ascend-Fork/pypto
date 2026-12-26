@@ -1,17 +1,3 @@
 # 基础数据结构
 
-```{toctree}
-:maxdepth: 1
-:titlesonly:
-
-AddressType
-CommProtocol
-Endpoint
-EndpointLocation
-Link
-NetworkLayer
-Protocol
-ReduceOp
-Topology
-UrmaOption
-```
+基础数据结构章节定义通信类API使用的数据结构与枚举类型。

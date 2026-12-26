@@ -1,15 +1,3 @@
 # ThreadBlock
 
-```{toctree}
-:maxdepth: 1
-:titlesonly:
-
-thread_block_intro
-this_thread_block
-sync
-thread_rank
-group_index
-thread_index
-size
-group_dim
-```
+ThreadBlock接口提供线程块级线程组的协作能力。

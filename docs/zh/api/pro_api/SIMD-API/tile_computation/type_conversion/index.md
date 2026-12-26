@@ -1,8 +1,3 @@
 # 类型转换
 
-```{toctree}
-:maxdepth: 1
-:titlesonly:
-
-cast
-```
+类型转换类接口提供Tile的显式类型转换能力。

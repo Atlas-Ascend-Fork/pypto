@@ -1,8 +1,3 @@
 # AI CPU编程
 
-```{toctree}
-:maxdepth: 1
-:titlesonly:
-
-programming_paradigm
-```
+本章节介绍AI CPU编程范式的编程方法。

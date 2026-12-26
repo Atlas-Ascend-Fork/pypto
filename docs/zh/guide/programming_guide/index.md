@@ -1,8 +1,3 @@
 # 编程指南
 
-```{toctree}
-:maxdepth: 1
-
-tensor/index
-pro/index
-```
+本章节系统介绍PyPTO各编程模式的使用方法与开发实践。

@@ -1,8 +1,3 @@
 # 编译与执行API
 
-```{toctree}
-:maxdepth: 1
-:titlesonly:
-
-export_device
-```
+编译与执行类接口提供与kernel编译执行相关的辅助能力。

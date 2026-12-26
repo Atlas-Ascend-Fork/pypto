@@ -1,16 +1,3 @@
 # Memory数据搬运
 
-```{toctree}
-:maxdepth: 1
-:titlesonly:
-
-init_output
-insert
-load
-load_extent
-load_tile
-img2col
-move
-store
-store_tile
-```
+Memory数据搬运类接口提供Global内存与Local内存间的数据加载、存储与搬移能力。

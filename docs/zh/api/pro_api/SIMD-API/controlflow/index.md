@@ -1,10 +1,3 @@
 # 控制流
 
-```{toctree}
-:maxdepth: 1
-:titlesonly:
-
-range
-section_cube
-section_vector
-```
+控制流类接口提供SIMD编程的循环与分段执行控制能力。

@@ -1,12 +1,3 @@
 # 调测API
 
-```{toctree}
-:maxdepth: 1
-:titlesonly:
-
-dump_data
-mark_stamp
-printf
-pto_assert
-trap
-```
+调测类接口提供设备侧打印、数据导出与断言等调试能力。

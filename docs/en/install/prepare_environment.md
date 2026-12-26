@@ -193,7 +193,7 @@ After the environment is ready, refer to the [PyPTO Installation](./build_and_in
 ### PyPTO Toolkit Plugin
 
 To use the compute graph and swimlane diagram viewing capabilities, install the PyPTO Toolkit plugin:
-For detailed usage documentation, refer to the [PyPTO Toolkit documentation](https://pypto-tools.gitcode.com/index.html)
+For detailed usage documentation, refer to the [PyPTO Toolkit](https://gitcode.com/cann/pypto-vscode/blob/master/docs/zh/README.md)
 
 ### MPI Dependencies
 

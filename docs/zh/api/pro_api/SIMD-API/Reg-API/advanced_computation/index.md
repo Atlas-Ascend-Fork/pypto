@@ -1,12 +1,3 @@
 # 高级计算
 
-```{toctree}
-:maxdepth: 1
-:titlesonly:
-
-de_interleave
-interleave
-pack
-unpack
-unsqueeze
-```
+高级计算类接口提供寄存器数据的交错、打包等重排能力。

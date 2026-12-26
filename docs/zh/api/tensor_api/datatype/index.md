@@ -1,18 +1,3 @@
 # 数据类型
 
-```{toctree}
-:maxdepth: 1
-
-CachePolicy
-CastMode
-DataType
-DequantScaleRoundingMode
-PrecisionType
-OpType
-ReLuType
-SaturationMode
-TileOpFormat
-TopKAlgo
-TransMode
-pypto-bytes_of
-```
+数据类型章节定义Tensor API使用的数据类型及各类配置枚举的取值。

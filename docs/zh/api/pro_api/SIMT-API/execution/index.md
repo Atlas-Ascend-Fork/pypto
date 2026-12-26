@@ -1,12 +1,3 @@
 # 执行模型
 
-```{toctree}
-:maxdepth: 1
-:titlesonly:
-
-thread_idx
-block_dim
-block_idx
-grid_dim
-linear_thread_idx
-```
+执行模型类接口用于查询SIMT kernel的网格与线程信息。

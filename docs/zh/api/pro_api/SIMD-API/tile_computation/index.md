@@ -1,19 +1,3 @@
 # Tile计算
 
-```{toctree}
-:maxdepth: 1
-:titlesonly:
-
-comparison/index
-composite_computation/index
-elementwise/index
-fused_vector_computation/index
-math_functions/index
-scatter_gather/index
-selection/index
-sorting/index
-transpose_and_element_access/index
-type_conversion/index
-vector_mask/index
-fillpad
-```
+Tile计算类接口以Tile为单位提供向量运算能力，是SIMD编程的核心计算接口。

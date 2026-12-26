@@ -1,14 +1,3 @@
 # 调试调优
 
-```{toctree}
-:maxdepth: 1
-:titlesonly:
-
-debug
-precision
-performance
-matmul_performance_guide
-debug_case_ffn
-performance_case_quantindexerprolog
-performance_case_GDR
-```
+本章节介绍Tensor编程模式下算子的功能调试、精度调试与性能调优方法及典型案例。

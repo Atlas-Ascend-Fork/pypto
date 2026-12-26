@@ -1,10 +1,3 @@
 # 类型转换
 
-```{toctree}
-:maxdepth: 1
-:titlesonly:
-
-astype
-bit_cast
-truncate
-```
+类型转换类接口提供寄存器张量的显式类型转换能力。

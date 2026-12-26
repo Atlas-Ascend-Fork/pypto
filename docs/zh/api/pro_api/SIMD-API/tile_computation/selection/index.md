@@ -1,8 +1,3 @@
 # 选择
 
-```{toctree}
-:maxdepth: 1
-:titlesonly:
-
-select
-```
+选择类接口提供Tile的条件选择能力。

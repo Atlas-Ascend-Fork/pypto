@@ -1,15 +1,3 @@
 # 错误码参考
 
-```{toctree}
-:maxdepth: 2
-
-README
-function
-pass
-codegen
-machine
-simulation
-vector
-matmul
-conv
-```
+本章节按码段介绍PyPTO运行报错的含义与处理建议。

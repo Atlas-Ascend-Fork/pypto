@@ -1,16 +1,3 @@
 # AI Core算子开发
 
-```{toctree}
-:maxdepth: 2
-:titlesonly:
-
-kernel_function
-tensor_creation_and_operations
-tile_creation_and_operations
-vector_computation/index
-cube_computation
-cube_vector_fusion
-tiling/index
-compilation_and_execution/index
-advanced_programming/index
-```
+本章节介绍Pro编程模式下AI Core算子开发的全流程，从核函数编写到编译执行。

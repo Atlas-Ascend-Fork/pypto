@@ -1,16 +1,3 @@
 # 符号化
 
-```{toctree}
-:maxdepth: 1
-
-pypto-SymbolicScalar_introduction
-pypto-SymbolicScalar_constructor
-pypto-SymbolicScalar-as_variable
-pypto-SymbolicScalar-concrete
-pypto-SymbolicScalar-is_concrete
-pypto-SymbolicScalar-is_expression
-pypto-SymbolicScalar-is_immediate
-pypto-SymbolicScalar-is_symbol
-pypto-SymbolicScalar-max
-pypto-SymbolicScalar-min
-```
+符号化类接口提供SymbolicScalar符号标量对象，用于表达动态shape等编译期未知量。

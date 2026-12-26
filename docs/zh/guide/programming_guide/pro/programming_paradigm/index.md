@@ -1,11 +1,3 @@
 # 编程范式
 
-```{toctree}
-:maxdepth: 1
-:titlesonly:
-
-programming_paradigm_overview
-SIMD/index
-SIMT/index
-AICPU/index
-```
+本章节介绍PyPTO Pro支持的各类编程范式及其适用场景。

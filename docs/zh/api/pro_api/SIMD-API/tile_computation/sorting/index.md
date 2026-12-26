@@ -1,10 +1,3 @@
 # 排序
 
-```{toctree}
-:maxdepth: 1
-:titlesonly:
-
-mrgsort
-mrgsort2
-sort32
-```
+排序类接口提供Tile数据的排序能力。

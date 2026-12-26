@@ -1,9 +1,3 @@
 # 复合计算
 
-```{toctree}
-:maxdepth: 1
-:titlesonly:
-
-axpy
-fused_mul_add
-```
+复合计算类接口提供Tile的乘加等融合运算能力。

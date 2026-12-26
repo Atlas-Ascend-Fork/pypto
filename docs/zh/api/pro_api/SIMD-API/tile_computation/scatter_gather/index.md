@@ -1,12 +1,3 @@
 # 离散与聚合
 
-```{toctree}
-:maxdepth: 1
-:titlesonly:
-
-gather
-gatherb
-gathermask
-histogram
-scatter
-```
+离散与聚合类接口提供按索引读取与写入数据的能力。

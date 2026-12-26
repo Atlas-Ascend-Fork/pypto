@@ -1,13 +1,3 @@
 # 算子开发
 
-```{toctree}
-:maxdepth: 1
-:titlesonly:
-
-tensor_creation
-tensor_operation
-tiling
-compile
-loops
-conditions
-```
+本章节介绍Tensor编程模式下算子开发的关键步骤，覆盖从张量操作到编译执行的完整流程。

@@ -1,10 +1,3 @@
 # 标量
 
-```{toctree}
-:maxdepth: 1
-
-pypto-Element_introduction
-pypto-Element_constructor
-pypto-Element-dtype
-pypto-Element-value
-```
+标量类接口提供Element标量对象的构造与属性访问能力。

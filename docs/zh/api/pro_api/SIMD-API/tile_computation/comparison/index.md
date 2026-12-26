@@ -1,13 +1,3 @@
 # 比较
 
-```{toctree}
-:maxdepth: 1
-:titlesonly:
-
-eq
-ge
-gt
-le
-lt
-ne
-```
+比较类接口提供Tile间的逐元素比较能力。

@@ -1,9 +1,3 @@
 # 编译与执行
 
-```{toctree}
-:maxdepth: 1
-:titlesonly:
-
-JIT_compilation
-offline_binary_compilation
-```
+本章节介绍算子的编译与运行方式。

@@ -1,17 +1,3 @@
 # 资源管理
 
-```{toctree}
-:maxdepth: 1
-:titlesonly:
-
-addptr
-dynamic_input_dim
-dynamic_input_ptr
-make_list_tensor_desc
-make_ptr
-make_tensor
-make_tensor_group
-make_tile
-make_tile_group
-reinterpret
-```
+资源管理类接口提供Tile、Tensor等设备侧资源的创建与管理能力。

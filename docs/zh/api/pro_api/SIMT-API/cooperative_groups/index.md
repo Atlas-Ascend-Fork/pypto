@@ -1,14 +1,3 @@
 # 协作组
 
-```{toctree}
-:maxdepth: 2
-:titlesonly:
-
-cooperative_groups_intro
-thread_block/index
-thread_block_tile/index
-coalesced_group/index
-grid_group/index
-tiled_partition
-binary_partition
-```
+协作组接口提供线程组粒度的组织与协作能力。

@@ -1,12 +1,3 @@
 # 控制流
 
-```{toctree}
-:maxdepth: 1
-
-pypto-cond
-pypto-function
-pypto-is_loop_begin
-pypto-is_loop_end
-pypto-loop
-pypto-loop_unroll
-```
+控制流类接口提供条件执行与循环控制能力。

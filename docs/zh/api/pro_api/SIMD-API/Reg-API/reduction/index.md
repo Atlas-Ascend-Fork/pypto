@@ -1,11 +1,3 @@
 # 归约
 
-```{toctree}
-:maxdepth: 1
-:titlesonly:
-
-pair_reduce_sum
-reduce_max
-reduce_min
-reduce_sum
-```
+归约类接口提供寄存器张量的求和与最值归约能力。

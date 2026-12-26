@@ -1,15 +1,3 @@
 # 比较与选择
 
-```{toctree}
-:maxdepth: 1
-:titlesonly:
-
-eq
-ge
-gt
-le
-lt
-ne
-select
-squeeze
-```
+比较与选择类接口提供寄存器张量的比较与条件选择能力。

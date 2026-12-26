@@ -7,6 +7,9 @@ PyPTO（发音：pai p-t-o）是CANN推出的一款面向AI加速器的高效算
 | PyPTO Tensor | 面向 Tensor 计算的 Tensor 编程模型 |  MPMD（Multiple Program Multiple Data，多程序多数据） | 开发者主要描述计算逻辑，由编译器完成Tile切分、内存分配、任务调度和代码生成，抽象层次较高。 | 适合希望以接近数学表达式的方式快速开发算子的开发者，以及通用深度学习算子、大模型组件和动态Shape等场景。 |
 | PyPTO Pro | 面向 Tile 操作的 Tile 编程模型 |  SPMD（Single Program Multiple Data，单程序多数据） | 开发者可显式控制多核分工、数据搬运、Tile计算和流水编排，硬件控制粒度更细。 | 适合熟悉硬件架构、需要精细调优的开发者，以及Cube与Vector融合、复杂流水和追求极致性能的算子场景。 |
 
+> [!CAUTION]注意
+> 从CANN 9.3.0版本开始，PyPTO Tensor开发模式不再继续演进，也不再作为推荐方案。建议您改用PyPTO Pro开发模式进行开发。
+
 ## 整体架构
 
 ![](./figures/pypto_architecture.svg)

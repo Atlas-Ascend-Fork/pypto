@@ -1,11 +1,3 @@
 # 附录
 
-```{toctree}
-:maxdepth: 2
-:titlesonly:
-
-glossary
-faq/index
-trouble_shooting/index
-env_vars/index
-```
+本章节提供术语表、常见问题、错误码与环境变量等参考资料。

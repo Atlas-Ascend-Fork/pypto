@@ -1,12 +1,3 @@
 # 同步控制
 
-```{toctree}
-:maxdepth: 1
-:titlesonly:
-
-synchronization_intro
-syncthreads
-threadfence_block
-threadfence
-nop
-```
+同步控制类接口提供线程块内同步与内存栅栏能力。

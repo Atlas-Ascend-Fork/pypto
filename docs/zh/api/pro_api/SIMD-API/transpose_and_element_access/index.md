@@ -1,11 +1,3 @@
 # 转置与元素读写
 
-```{toctree}
-:maxdepth: 1
-:titlesonly:
-
-fill_index
-getval
-set_validshape
-setval
-```
+转置与元素读写类接口提供Tile内元素级的读写与调整能力。

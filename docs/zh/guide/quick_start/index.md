@@ -1,8 +1,3 @@
 # 快速入门
 
-```{toctree}
-:maxdepth: 1
-
-tensor/index
-pro/index
-```
+本章节提供PyPTO算子开发的简易教程，帮助开发者快速体验PyPTO的使用和开发流程。

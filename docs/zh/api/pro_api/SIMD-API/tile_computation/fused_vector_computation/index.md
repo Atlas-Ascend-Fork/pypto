@@ -1,18 +1,3 @@
 # 融合矢量计算
 
-```{toctree}
-:maxdepth: 1
-:titlesonly:
-
-add_relu
-add_relu_cast
-fused_mul_add_relu
-mul_add_dst
-mul_cast
-partadd
-partmax
-partmin
-partmul
-sub_relu
-sub_relu_cast
-```
+融合矢量计算类接口提供计算与激活等融合处理能力。

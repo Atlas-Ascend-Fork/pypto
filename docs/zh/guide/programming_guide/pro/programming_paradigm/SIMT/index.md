@@ -1,9 +1,3 @@
 # SIMT编程
 
-```{toctree}
-:maxdepth: 1
-:titlesonly:
-
-programming_paradigm
-abstract_hardware_architecture
-```
+本章节介绍SIMT编程范式的编程方法与抽象硬件架构。

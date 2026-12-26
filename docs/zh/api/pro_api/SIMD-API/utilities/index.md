@@ -1,18 +1,3 @@
 # 工具函数
 
-```{toctree}
-:maxdepth: 1
-:titlesonly:
-
-make_tuple
-struct
-pypto_pro.language.struct（装饰器形式） <struct_decl>
-struct_array
-array
-copy
-sizeof
-alignof
-offsetof
-to_torch
-from_torch
-```
+工具函数类接口提供结构体声明、类型信息查询及数据格式转换等辅助能力。

@@ -1,6 +1,6 @@
 ---
 name: pypto-doc-reviewer
-description: PyPTO 文档（docs/目录）质量检查，支持两种模式：开发者提交 PR 前自检、Committer 检视文档 PR。覆盖开源文档通用质检（复用 cannbot-skills 的 docs-common-review）、API 文档写作规范、术语及表达约定、目录文件维护要求四个维度。触发词：自检文档、文档自检、检查文档、检视文档、文档检视、review文档、检视PR、文档PR、docs检视。
+description: PyPTO 文档（docs/目录）质量检查，支持两种模式：开发者提交 PR 前自检、Committer 检视文档 PR。覆盖开源文档通用质检（复用 cannbot-skills 的 docs-common-review）、API 文档写作规范、术语及表达约定三个维度。触发词：自检文档、文档自检、检查文档、检视文档、文档检视、review文档、检视PR、文档PR、docs检视。
 ---
 
 # PyPTO Doc Reviewer
@@ -18,14 +18,13 @@ description: PyPTO 文档（docs/目录）质量检查，支持两种模式：�
 
 ## 检查维度
 
-共 4 个维度。维度 1 复用 cannbot-skills 的通用文档质检规则（docs-common-review：hub 入口，编排 markdownlint、标签闭合、链接有效性、资源存在性、拼写、文件命名、标点符号、合规、AI 语义 9 项检查），其余规则在 `references/` 下；每个规则文件均分「规则」与「检查方法」（bash 命令与核对要点）两部分。排版空格类问题（中英文间空格）以 punctuation-check 通用规则为准，本 skill 不单独执行排版排查（原步骤 4 的仓内排版 grep 已废弃，本条为决策记录）：
+共 3 个维度。维度 1 复用 cannbot-skills 的通用文档质检规则（docs-common-review：hub 入口，编排 markdownlint、标签闭合、链接有效性、资源存在性、拼写、文件命名、标点符号、合规、AI 语义 9 项检查），其余规则在 `references/` 下；每个规则文件均分「规则」与「检查方法」（bash 命令与核对要点）两部分。排版空格类问题（中英文间空格）以 punctuation-check 通用规则为准，本 skill 不单独执行排版排查（原步骤 4 的仓内排版 grep 已废弃，本条为决策记录）：
 
 | # | 维度 | 何时必查 | 规则来源 |
 |---|------|---------|----------|
 | 1 | 开源文档通用质检 | 所有 `.md` | 外部（webfetch 读取；本地已装 docs-common-review 家族 skills 时直接调用）：[docs-common-review 通用文档质检规则](https://gitcode.com/cann/cannbot-skills/blob/master/infra/docs-common-review/SKILL.md)（固定按其**全量模式**执行） |
 | 2 | API 文档写作规范 | `docs/zh/api/` 下文件 | [rules-api.md](references/rules-api.md) |
 | 3 | 术语及表达约定 | 所有 `.md` | [rules-terms.md](references/rules-terms.md) |
-| 4 | 目录文件维护要求 | 文件新增/删除/移动/重命名，或修改 `index.md`/toctree 时 | [rules-structure.md](references/rules-structure.md) |
 
 ## 检查执行步骤（两模式通用）
 
@@ -35,7 +34,7 @@ description: PyPTO 文档（docs/目录）质量检查，支持两种模式：�
 2. **读规则**：读取命中维度的规则文件（维度 1 使用 docs-common-review 通用文档质检规则——固定按其**全量模式**执行 9 项检查，模式显式指定、不再询问；本地已装 docs-common-review 时直接读取并遵循其 `workflows/full-review.md`，否则按上表链接 webfetch 后执行）
 3. **读文件**：新文件读全文；修改文件按检查粒度——变更点检查读 diff 及所在章节上下文，全量检查读全文
 4. **逐条核对**：按「规则」逐项检查，并执行文件末尾「检查方法」中的排查命令
-5. **记录**：命中问题按「问题输出格式」的 11 字段契约记为 findings，rule_level 定级 严重/一般/提示；rule_group 按规则来源填写——维度 2/3/4 的问题固定为 PyPTO领域规则，维度 1（docs-common-review 引擎产出）保持通用规则。排查命令为文件级扫描，报告按检查粒度过滤——变更点检查（检视模式同）仅报变更行及其上下文内的问题，全量检查报全部命中
+5. **记录**：命中问题按「问题输出格式」的 11 字段契约记为 findings，rule_level 定级 严重/一般/提示；rule_group 按规则来源填写——维度 2/3 的问题固定为 PyPTO领域规则，维度 1（docs-common-review 引擎产出）保持通用规则。排查命令为文件级扫描，报告按检查粒度过滤——变更点检查（检视模式同）仅报变更行及其上下文内的问题，全量检查报全部命中
 
 ---
 
@@ -156,7 +155,7 @@ git diff remotes/upstream/<目标分支>...pr_<pr_number> -p -- docs/
 **建议**：补充 l2_cache_mode 取值说明，与函数原型保持一致。
 ```
 
-**行内评论字段**：GitCode 接受 GitHub 风格的三个扁平字段——`path`（文件路径，必填）、`position`（**PR head 侧绝对行号**，直接取报告中的 `文件:行号` 使用，无需 diff hunk 偏移反算）、`side`（默认 `"RIGHT"`）。POST 只接受扁平字段，勿写嵌套 `position` 对象（会被 400 拒绝）。**`path` 必须是 PR 变更文件列表中的文件**：问题涉及不在 diff 中的文件时（如漏登记 `index_hiascend.md`），评论挂到相关变更文件上（如新增文档本身）。
+**行内评论字段**：GitCode 接受 GitHub 风格的三个扁平字段——`path`（文件路径，必填）、`position`（**PR head 侧绝对行号**，直接取报告中的 `文件:行号` 使用，无需 diff hunk 偏移反算）、`side`（默认 `"RIGHT"`）。POST 只接受扁平字段，勿写嵌套 `position` 对象（会被 400 拒绝）。**`path` 必须是 PR 变更文件列表中的文件**：问题涉及不在 diff 中的文件时（如漏登记 `index.md`），评论挂到相关变更文件上（如新增文档本身）。
 
 **提交方法**：使用本 skill 自带的 `scripts/api_client.py`（Token 不暴露），**必须用 `python3` 调用**（Linux 系统通常无 `python`）：
 
@@ -214,10 +213,10 @@ python3 ~/.config/opencode/skills/pypto-doc-reviewer/scripts/api_client.py POST 
 
 | 字段 | 填写规则 |
 |------|---------|
-| rule_group | 规则来源大类：**维度 2/3/4（PyPTO 领域规则）固定为 `PyPTO领域规则`**；维度 1 的问题由 docs-common-review 引擎产出，保持其原生 `通用规则` 与 `rule_item`（检查项名）/`rule_name`（规则名）不变 |
-| rule_item | PyPTO 领域问题填维度名（API文档写作规范 / 术语及表达约定 / 目录文件维护要求） |
-| rule_name | 具体规则编号（API-xx / DS-xx / TRM-xx / STR-xx），多条相关编号用「、」分隔 |
-| rule_type | 事实性/一致性错误（与代码实现、术语表、目录状态不符而误导用户，如 API-14、TRM-01、STR-01/02）填 `正确性`；写作规范与表达约定类（如 API-01/27、TRM-08/09）填 `规范性` |
+| rule_group | 规则来源大类：**维度 2/3（PyPTO 领域规则）固定为 `PyPTO领域规则`**；维度 1 的问题由 docs-common-review 引擎产出，保持其原生 `通用规则` 与 `rule_item`（检查项名）/`rule_name`（规则名）不变 |
+| rule_item | PyPTO 领域问题填维度名（API文档写作规范 / 术语及表达约定） |
+| rule_name | 具体规则编号（API-xx / DS-xx / TRM-xx），多条相关编号用「、」分隔 |
+| rule_type | 事实性/一致性错误（与代码实现、术语表、目录状态不符而误导用户，如 API-14、TRM-01）填 `正确性`；写作规范与表达约定类（如 API-01/27、TRM-08/09）填 `规范性` |
 | rule_level | 严重 / 一般 / 提示（定级标准见下表） |
 | snippet / description / suggestion | snippet 引用问题行内容片段；description 只写问题、suggestion 只写修改建议，两者均不含行号 |
 | file_name / line_number / location | line_number 为字符串；location 为 `vscode://file/绝对路径:行号` 格式，路径分隔符统一为 `/` |

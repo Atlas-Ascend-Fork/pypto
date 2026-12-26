@@ -1,9 +1,3 @@
 # 调试调优
 
-```{toctree}
-:maxdepth: 1
-:titlesonly:
-
-ai_core/index
-aicpu/index
-```
+本章节介绍Pro编程模式下算子的调试与性能优化方法。

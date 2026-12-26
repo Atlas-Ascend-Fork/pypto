@@ -1,10 +1,3 @@
 # 高级编程
 
-```{toctree}
-:maxdepth: 1
-:titlesonly:
-
-auto_parallel_pipeline
-cube_computation_advanced_usage
-superkernel
-```
+本章节介绍面向性能与资源优化的进阶开发能力。

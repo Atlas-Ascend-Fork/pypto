@@ -87,7 +87,7 @@
 | `python/tests/st/test_convbp.py`（新建） | NPU/SIM + golden 对拍 |
 | `docs/zh/api/tensor_api/operation/pypto-conv_backward_input.md`（新建） | API 文档 |
 | `docs/zh/api/tensor_api/config/pypto-set|get_convbp_input_tile_shapes.md`（新建） | tile 配置文档 |
-| `docs/zh/api/index_hiascend.md`、各 `index.md` | 登记新文档 |
+| `docs/zh/api/index.md` | 登记新文档（API 索引清单） |
 | `docs/zh/guide/appendix/trouble_shooting/conv.md` | 新 opcode 排查行 |
 
 ## C. dw 专属变更（dx 合入后的增量）

@@ -1,10 +1,3 @@
 # 排序与索引
 
-```{toctree}
-:maxdepth: 1
-:titlesonly:
-
-arange
-histogram_acc
-histograms
-```
+排序与索引类接口提供索引序列生成与直方图统计能力。

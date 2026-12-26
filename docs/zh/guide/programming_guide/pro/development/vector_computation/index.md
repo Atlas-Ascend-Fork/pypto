@@ -1,10 +1,3 @@
 # Vector计算
 
-```{toctree}
-:maxdepth: 1
-:titlesonly:
-
-tile_computation
-reg_computation
-simt_computation
-```
+本章节介绍Vector单元上的计算接口与编程方法。

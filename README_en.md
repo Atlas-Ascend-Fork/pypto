@@ -67,7 +67,9 @@ If you want to quickly experience the usage and development process of PyPTO, re
 ## Documentation Resources
 
 If you want to deeply experience the project features and modify the source code, refer to the following documents for detailed tutorials.
-- [Documentation Center](https://pypto.gitcode.com): Detailed documentation for the current release version, including PyPTO Operator Development, PyPTO API references, and more.
+
+- [PyPTO Operator Development](https://atomgit.com/org/cann/docs/pypto/docs/zh/guide/introduction.html): Introduces the PyPTO operator development workflow and methods, covering environment preparation, quick start, programming guidance, and FAQs.
+- [PyPTO APIs](https://atomgit.com/org/cann/docs/pypto/docs/zh/api/tensor_api/tensor/pypto-Tensor_introduction.html): Provides the PyPTO API reference documents with detailed descriptions of the APIs.
 - [Sample Code](https://gitcode.com/cann/pypto/blob/master/examples/): Rich sample code from basic to advanced applications.
 
 ## Directory Structure
