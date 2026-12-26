@@ -14,7 +14,7 @@
 
 ## 功能说明
 
-返回已消费的CQE计数。该值由CQ轮询推进：显式调用[Channel.drain](Channel-drain.md)消费CQE，或write/read等操作因队列容量不足触发自动回收时，该值随之推进。
+返回已消费的CQE计数。该值由CQ轮询推进：显式调用[Channel.drain](Channel-drain.md)或[Channel.try_drain](Channel-try_drain.md)消费CQE，或write/read等操作因队列容量不足触发自动回收时，该值随之推进。
 
 ## 函数原型
 
@@ -35,7 +35,7 @@ pypto_pro.language.distribute.Channel.cq_ci() -> int
 ## 约束说明
 
 - 设备侧运行时值，只能在kernel内使用。
-- 该值不是硬件完成信号：未发生CQ轮询时，即使引擎已完成也不会推进；非阻塞完成判断用[Channel.try_drain](Channel-try_drain.md)。
+- 该值不是硬件完成信号：未发生CQ轮询时，即使引擎已完成也不会推进；非阻塞回收/完成判断用[Channel.try_drain](Channel-try_drain.md)。
 - 多个AIV共享同一Jetty时，应在[Channel.lock](Channel-lock.md)/[Channel.unlock](Channel-unlock.md)范围内读取。
 
 ## 调用示例

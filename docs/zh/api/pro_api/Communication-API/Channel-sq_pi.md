@@ -36,7 +36,7 @@ pypto_pro.language.distribute.Channel.sq_pi() -> int
 
 - 设备侧运行时值，只能在kernel内使用。
 - 多个AIV共享同一Jetty时，应在[Channel.lock](Channel-lock.md)/[Channel.unlock](Channel-unlock.md)范围内读取。
-- [Channel.sq_ci](Channel-sq_ci.md)与[Channel.cq_ci](Channel-cq_ci.md)在CQ轮询中推进：显式调用[Channel.drain](Channel-drain.md)消费CQE，或write/read等操作因队列容量不足触发自动回收时，两者随之推进；它们不是硬件完成信号。非阻塞完成判断用[Channel.try_drain](Channel-try_drain.md)。
+- [Channel.sq_ci](Channel-sq_ci.md)与[Channel.cq_ci](Channel-cq_ci.md)在CQ轮询中推进：显式调用[Channel.drain](Channel-drain.md)或[Channel.try_drain](Channel-try_drain.md)消费CQE，或write/read等操作因队列容量不足触发自动回收时，两者随之推进；它们不是硬件完成信号。非阻塞回收/完成判断用[Channel.try_drain](Channel-try_drain.md)。
 
 ## 调用示例
 

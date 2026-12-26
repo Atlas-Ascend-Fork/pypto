@@ -13,6 +13,7 @@ from pypto.pypto_impl import ir as _ir_core
 from pypto.pypto_impl.ir import Call, Expr, Span
 
 from ..._errors import InvalidShape, InvalidType, InvalidVal
+from .._limits import INT32_MAX
 from .._operators import make_binary
 from .._utils import (
     _const_int_value,
@@ -597,6 +598,13 @@ def _emit_drain(ch, timeout, target, *, api, prefix, span):
     return _ir_core.create_op_call(f"{prefix}.drain", args, {"timeout_cycles": timeout_cycles}, span)
 
 
+def _emit_try_drain(ch, max_entries, *, api, prefix, span):
+    if _is_none(max_entries):
+        max_entries = _normalize_expr(INT32_MAX, span)
+    require_int(max_entries, subject=f"{api} max", lower_bound=0, upper_bound=INT32_MAX)
+    return _ir_core.create_op_call(f"{prefix}.try_drain", [ch, max_entries], {}, span)
+
+
 class ChannelBuilder:
     """Builders for ``pld.Channel`` methods."""
 
@@ -697,8 +705,8 @@ class ChannelBuilder:
     def drain(self, ch, /, *, timeout=None, target=None, span):
         return _emit_drain(ch, timeout, target, api="ch.drain", prefix="channel", span=span)
 
-    def try_drain(self, ch, /, *, span):
-        return _ir_core.create_op_call("channel.try_drain", [ch], {}, span)
+    def try_drain(self, ch, /, *, max=None, span):
+        return _emit_try_drain(ch, max, api="ch.try_drain", prefix="channel", span=span)
 
     def lock(self, ch, /, *, span):
         return _ir_core.create_op_call("channel.lock", [ch], {}, span)
@@ -733,8 +741,8 @@ class BufferChannelBuilder:
     def drain(self, ch, /, *, timeout=None, target=None, span):
         return _emit_drain(ch, timeout, target, api="bch.drain", prefix="buffer_channel", span=span)
 
-    def try_drain(self, ch, /, *, span):
-        return _ir_core.create_op_call("buffer_channel.try_drain", [ch], {}, span)
+    def try_drain(self, ch, /, *, max=None, span):
+        return _emit_try_drain(ch, max, api="bch.try_drain", prefix="buffer_channel", span=span)
 
     def read(self, ch, dst, src, /, *, option=None, span):
         attrs = _append_options("bch.read", option)

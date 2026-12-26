@@ -305,7 +305,8 @@ class Channel:
 
     @_api_decl
     def sq_ci(self) -> int:
-        """Reclaimed SQ index in WQEBBs; advances when :meth:`drain` consumes CQEs."""
+        """Reclaimed SQ index in WQEBBs; advances when :meth:`drain`, :meth:`try_drain`,
+        or capacity-pressure reclaim consumes CQEs."""
 
     @_api_decl
     def sq_depth(self) -> int:
@@ -317,7 +318,8 @@ class Channel:
 
     @_api_decl
     def cq_ci(self) -> int:
-        """Consumed CQE count; advances with :meth:`drain`."""
+        """Consumed CQE count; advances when :meth:`drain`, :meth:`try_drain`, or
+        capacity-pressure reclaim consumes CQEs."""
 
     @_api_decl
     def cq_depth(self) -> int:
@@ -356,23 +358,26 @@ class Channel:
         """
 
     @_api_decl
-    def try_drain(self) -> bool:
-        """Non-blocking test: true iff nothing is outstanding on this channel (device-only).
+    def try_drain(self, *, max: int | None = None) -> int:
+        """Reclaim ready CQEs without waiting (device-only).
 
-        Peeks the newest expected CQE's owner bit and returns immediately. It relies on
-        in-order completion (the default and buffered options); it never waits, never
-        reclaims CQEs, never publishes staged WQEs and never traps. :meth:`drain` consumes
-        the completions and reports errors. Use it to overlap compute with engine work:
-        ``while not ch.try_drain():``.
+        Consumes contiguous ready CQEs until the first not-ready entry. ``max`` is an
+        integer in [0, 2^31-1] capping the count; ``0`` or ``None`` (default) reclaims
+        all ready entries. Invalid values are rejected at parse time for constants and
+        checked in sanitizer builds otherwise. Returns the uint32 CQ CI position
+        (unchanged without progress), comparable with :meth:`submit` tickets using
+        wrap-aware order. An error CQE traps like :meth:`drain`; does not publish
+        ``submit=False`` WQEs.
         """
 
     @_api_decl
     def lock(self) -> None:
         """Take the channel's cross-AIV lock (device-only).
 
-        Spins on the channel's lock word and then reloads the producer head from the
-        shared counter. Wrap a whole post/submit/drain sequence, and the staged appends
-        that publish with it, in one lock/unlock pair.
+        Spins on the channel's lock word and then reloads the producer head and the
+        cached consumer cursors (``sq_ci``/``cq_ci``) from the shared counters. On a
+        shared channel, wrap the whole post/submit/drain/try_drain sequence, and the
+        staged appends that publish with it, in one lock/unlock pair.
         """
 
     @_api_decl
@@ -441,13 +446,14 @@ class BufferChannel:
         """
 
     @_api_decl
-    def submit(self, *, timeout: int | None = None) -> None:
+    def submit(self, *, timeout: int | None = None) -> int:
         """Publish the staged batch: one bulk DMA, one head advance, one doorbell.
 
         One CQE per published batch (the last staged WQEBB carries the final flags).
         The doorbell always rings, so an engine op posted earlier with ``submit=False``
-        is published too. ``timeout`` bounds the SQ/CQ capacity wait in [0, 2^63-1]
-        (``None`` waits forever, ``0`` does not wait); expiry traps the AIV.
+        is published too. Returns the CQ PI ticket (expected CQE count) for :meth:`drain`
+        or :meth:`try_drain` comparison. ``timeout`` bounds the SQ/CQ capacity wait in
+        [0, 2^63-1] (``None`` waits forever, ``0`` does not wait); expiry traps the AIV.
         """
 
     @_api_decl
@@ -460,12 +466,12 @@ class BufferChannel:
         """
 
     @_api_decl
-    def try_drain(self) -> bool:
-        """Non-blocking test on the base channel (device-only).
+    def try_drain(self, *, max: int | None = None) -> int:
+        """Reclaim ready CQEs on the base channel without waiting (device-only).
 
-        True iff nothing is outstanding. Staged WQEs are published with a flush
-        first, so polling before :meth:`submit` still makes progress. Never waits
-        for engine completion.
+        Calls :meth:`Channel.try_drain` and returns its CQ CI position. Staged WQEs stay
+        pending (no implicit flush/submit); call :meth:`submit` first. ``max`` and error
+        semantics match :meth:`Channel.try_drain`.
         """
 
     @_api_decl

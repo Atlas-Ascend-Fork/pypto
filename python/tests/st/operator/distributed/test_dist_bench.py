@@ -515,7 +515,7 @@ def bench_ch_try_drain(win: pld.Window, ws: pl.Tensor[[_WS_BYTES], pl.DT_UINT8],
     """Cost of the empty-poll fast path: drain first, then poll a completed channel.
 
     The loop accumulates into a loop-carried scalar and stores once, so the measured
-    span is the ``TryDrain`` early-return path (one GM counter read) rather than a
+    span is the ``TryDrain`` early-return path (cached CQ tail) rather than a
     per-iteration GM store."""
     with pl.section_vector():
         me, nr = win.rank(), win.nrank()
@@ -523,12 +523,12 @@ def bench_ch_try_drain(win: pld.Window, ws: pl.Tensor[[_WS_BYTES], pl.DT_UINT8],
         dst = ch.remote_ptr(ws)
         for _ in pl.range(_CH_ITERS):
             ch.write(dst, src, submit=False)
-        ch.submit()
+        ticket = ch.submit()
         ch.drain()  # nothing outstanding below, so every poll takes the fast path
         t0 = pl.get_cycle()
         drained = 0
         for _ in pl.range(_CH_ITERS):
-            if ch.try_drain():
+            if ch.try_drain() == ticket:
                 drained += 1
         t1 = pl.get_cycle()
         out[0] = t1 - t0

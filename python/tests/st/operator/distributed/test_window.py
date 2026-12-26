@@ -1055,9 +1055,9 @@ def try_drain_kernel(win: pld.Window, ws: pl.Tensor[[_WS_BYTES], pl.DT_UINT8],
         ch = pld.channel(win, _CH_UB_ADDR, index=_link_index((me + 1) % nr, me))
         pl.load(t2, src, [0, 0])
         ch.write(ch.remote_ptr(ws), src, submit=False)
-        ch.submit()
+        ticket = ch.submit()
         while True:
-            if ch.try_drain():
+            if ch.try_drain() == ticket:
                 break
             pl.store(out, t2, [0, 0])
         pld.barrier(win)  # every rank's write is visible before the readback
@@ -1087,14 +1087,14 @@ def test_try_drain(world_size: int = 4):
     torch.multiprocessing.spawn(try_drain_worker, args=(nprocs,), nprocs=nprocs)
 
 
-_CURSOR_SLOTS = 10
+_CURSOR_SLOTS = 16
 
 
 @pl.jit(auto_mutex=True)
 def channel_cursors_kernel(win: pld.Window, ws: pl.Tensor[[_WS_BYTES], pl.DT_UINT8],
                            src: pl.Tensor[[1, _SHIFT_N], _SHIFT_DTYPE],
                            out: pl.Tensor[[_ST_MAX_RANKS * _CURSOR_SLOTS], pl.DT_INT32]):
-    """Read the queue cursors around one published write and one targeted drain."""
+    """Check targeted drains and bounded non-blocking reclaim across mixed batches."""
     with pl.section_vector():
         me, nr = win.rank(), win.nrank()
         ch = pld.channel(win, _CH_UB_ADDR, index=_link_index((me + 1) % nr, me))
@@ -1126,11 +1126,47 @@ def channel_cursors_kernel(win: pld.Window, ws: pl.Tensor[[_WS_BYTES], pl.DT_UIN
         ch.submit(num_wqebb=0, num_cqe=0)
         ch.drain(target=ch.cq_pi())
 
-        # BufferChannel targeted drain must compile and consume the batch CQE.
+        # BufferChannel targeted drain must compile and consume the batch CQE, and
+        # submit() returns the ticket that names the published batch.
         bch = pld.buffer_channel(ch, 0x4000, 256)
         bch.write(ch.remote_ptr(ws), src)
-        bch.submit()
-        bch.drain(target=ch.cq_pi())
+        bch_ticket = bch.submit()
+        bch.drain(target=bch_ticket)
+
+        # The SQ is empty. A deferred NOP must not be published by try_drain.
+        ch.nop(submit=False)
+        out[base + 10] = ch.try_drain()
+        ch.nop(submit=False)
+        ch.nop(submit=False)
+        ch.submit()
+        # A staged batch shares the CQ but must survive polling of the three NOPs.
+        bch.nop()
+        bch.nop()
+        t0 = pl.get_cycle()
+        while True:
+            ci = bch.try_drain(max=1)
+            if ci != bch_ticket:
+                out[base + 11] = ci
+                break
+            if pl.get_cycle() - t0 >= _WAIT_TIMEOUT:
+                pl.trap()
+        out[base + 12] = ch.sq_ci()
+        target = bch.submit()
+        ch.drain(target=target)
+        out[base + 13] = ch.sq_ci()
+        out[base + 14] = ch.cq_ci()
+        out[base + 15] = ch.try_drain()
+
+        # Cross a CQ wrap with deferred posts. Capacity pressure must publish and
+        # reclaim a prefix before the final submit, even when the SQ is larger.
+        for _ in pl.range(ch.cq_depth()):
+            ch.nop(submit=False, timeout=_WAIT_TIMEOUT)
+        if ch.cq_ci() == target:
+            pl.trap()
+        ch.submit()
+        ch.drain(timeout=_WAIT_TIMEOUT)
+        if ch.sq_ci() != ch.sq_pi() or ch.cq_ci() != ch.cq_pi():
+            pl.trap()
 
 
 def channel_cursors_worker(rank, nrank):
@@ -1141,7 +1177,7 @@ def channel_cursors_worker(rank, nrank):
     got = out.cpu()
     base = rank * _CURSOR_SLOTS
     (sd, cd, submit_target, pi0, cpi0, pi1, cpi1, positioned_target, sq_ci,
-     cq_ci) = got[base:base + _CURSOR_SLOTS].tolist()
+     cq_ci, deferred, first_ci, first_sq, final_sq, final_cq, empty_ci) = got[base:base + _CURSOR_SLOTS].tolist()
     assert sd > 0 and cd > 0, f"[rank {rank}] depths: sq {sd}, cq {cd}"
     assert submit_target == cpi0, f"[rank {rank}] submit() returned {submit_target}, cq_pi {cpi0}"
     assert pi1 == pi0 + 1, f"[rank {rank}] sq_pi {pi0} -> {pi1} after one write"
@@ -1149,6 +1185,9 @@ def channel_cursors_worker(rank, nrank):
     assert positioned_target == cpi1, f"[rank {rank}] positioned submit returned {positioned_target}, cq_pi {cpi1}"
     assert sq_ci == pi1, f"[rank {rank}] sq_ci {sq_ci} != sq_pi {pi1} after drain"
     assert cq_ci == cpi1, f"[rank {rank}] cq_ci {cq_ci} != cq_pi {cpi1} after drain"
+    # Two earlier submissions, three standalone NOPs, then two NOPs sharing one CQE.
+    assert (deferred, first_ci, first_sq) == (cpi1 + 2, cpi1 + 3, pi1 + 3)
+    assert (final_sq, final_cq, empty_ci) == (pi1 + 7, cpi1 + 6, cpi1 + 6)
     print(f"[rank {rank}] channel_cursors ok (sq {sd}, cq {cd}, pi {pi0}->{pi1})", flush=True)
     win.close()
     dist.destroy_process_group()

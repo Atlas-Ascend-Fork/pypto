@@ -85,8 +85,9 @@ def _dist_pointer_codegen_kernel(
         ch.atomic_fetch_add(pl.make_ptr(wptr + 1024, pl.DT_INT64), out2, 1)
         ch.atomic_cas(pl.make_ptr(wptr + 1032, pl.DT_INT64), out2, 0, 1)
         ch.drain()
+        ch_ticket = ch.submit()
         while True:
-            if ch.try_drain():
+            if ch.try_drain(max=8) == ch_ticket:
                 break
         bch = pld.buffer_channel(ch, 0x4000, 256)
         bch.write(wptr, src)
@@ -101,8 +102,9 @@ def _dist_pointer_codegen_kernel(
         bch.nop()
         bch.submit()
         bch.drain()
+        bch_ticket = bch.submit()
         while True:
-            if bch.try_drain():
+            if bch.try_drain() == bch_ticket:
                 break
         ch2 = pld.channel(win, 0x3000, index=peer)
         ch2.write(ch2.remote_ptr(ws) + 256, src, option=pld.UrmaOption.CQE)

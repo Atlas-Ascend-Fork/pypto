@@ -114,7 +114,7 @@ def test_dist_ir():
             ch = pld.channel(win, 64, index=1)
             rptr = ch.remote_ptr(buf)
             ch.write(rptr, buf, submit=False)
-            ch.submit()
+            ch_ticket = ch.submit()
             ch.drain()
             ch.write(rptr, 7)
             ch.write(ch.remote_ptr(dst64), 7)
@@ -132,7 +132,7 @@ def test_dist_ir():
             ch.drain()
             ch.unlock()
             while True:
-                if ch.try_drain():
+                if ch.try_drain(max=8) == ch_ticket:
                     break
             pi = ch.sq_pi()
             ci = ch.sq_ci()
@@ -164,14 +164,14 @@ def test_dist_ir():
             bch.write_notify(rptr, buf, pl.make_ptr(sig) + 1, 5)
             bch.nop()
             bch.write(rptr, buf, option=pld.UrmaOption.DEFAULT)
-            bch.submit()
+            bch_ticket = bch.submit()
             bch.submit(timeout=5000000000)
             bch.submit(timeout=None)
             bch.drain()
             bch.drain(target=None, timeout=None)
             bch.drain(target=ch.cq_pi())
             while True:
-                if bch.try_drain():
+                if bch.try_drain() == bch_ticket:
                     break
 
     _assert_ir(kernel, "test_dist_ir")
@@ -429,6 +429,20 @@ def channel_try_drain_args(win: pld.Window):
 
 
 @pl.jit(arch="3510", auto_mutex=False)
+def channel_try_drain_negative(win: pld.Window):
+    with pl.section_vector():
+        ch = pld.channel(win, 64, index=1)
+        ch.try_drain(max=-1)
+
+
+@pl.jit(arch="3510", auto_mutex=False)
+def channel_try_drain_huge(win: pld.Window):
+    with pl.section_vector():
+        ch = pld.channel(win, 64, index=1)
+        ch.try_drain(max=1 << 32)
+
+
+@pl.jit(arch="3510", auto_mutex=False)
 def channel_drain_positional(win: pld.Window):
     with pl.section_vector():
         ch = pld.channel(win, 64, index=1)
@@ -616,6 +630,8 @@ def test_dist_parse_errors():
         ("remote-ptr-two-operands", channel_remote_ptr_two_operands, InvalidArgument,
          "ch.remote_ptr() too many positional arguments"),
         ("try-drain-args", channel_try_drain_args, InvalidArgument, "too many positional arguments"),
+        ("try-drain-negative", channel_try_drain_negative, InvalidVal, "at least 0"),
+        ("try-drain-huge", channel_try_drain_huge, InvalidVal, "at most 2147483647"),
         ("drain-positional", channel_drain_positional, InvalidArgument, "too many positional arguments"),
         ("cursor-args", channel_cursor_args, InvalidArgument, "too many positional arguments"),
         ("submit-positional", channel_submit_positional, InvalidArgument, "too many positional arguments"),

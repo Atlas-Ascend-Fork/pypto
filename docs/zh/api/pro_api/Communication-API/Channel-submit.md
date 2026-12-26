@@ -14,7 +14,7 @@
 
 ## 功能说明
 
-发布已暂存的WQE（doorbell），返回发布后的CQ生产者索引（期望CQE计数），可直接作为[Channel.drain](Channel-drain.md)的`target`。无参数时按当前头部发布；带`num_wqebb`/`num_cqe`关键字参数时按定位区间发布，供直接向SQ写入WQE的调用者使用。
+发布已暂存的WQE（doorbell），返回发布后的完成票据（ticket，即CQ PI，CQ生产者索引，表示期望CQE计数），可直接作为[Channel.drain](Channel-drain.md)的`target`，也可与[Channel.try_drain](Channel-try_drain.md)返回的CQ CI（CQ消费者索引）比较判断完成。无参数时按当前头部发布；带`num_wqebb`/`num_cqe`关键字参数时按定位区间发布，供直接向SQ写入WQE的调用者使用。
 
 ## 函数原型
 
@@ -37,7 +37,7 @@ pypto_pro.language.distribute.Channel.submit(
 
 | 返回值 | 说明 |
 |---|---|
-| int | 发布后的CQ生产者索引（uint32，期望CQE计数），可作为[Channel.drain](Channel-drain.md)的`target`。 |
+| int | 发布后的完成票据（ticket，即CQ PI，CQ生产者索引，uint32，表示期望CQE计数），可作为[Channel.drain](Channel-drain.md)的`target`，也可与[Channel.try_drain](Channel-try_drain.md)返回的CQ CI（CQ消费者索引）比较判断完成。 |
 
 ## 约束说明
 

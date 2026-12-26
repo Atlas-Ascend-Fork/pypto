@@ -180,15 +180,11 @@ __aicore__ inline __gm__ uint8_t* RemotePtr(__gm__ Window* win, int64_t local_pt
     return reinterpret_cast<__gm__ uint8_t*>(base + offset);
 }
 
-__aicore__ inline __gm__ uint8_t* RemoteControlPtr(__gm__ Window* win, int32_t peer)
+// Lightweight poll/barrier backoff. Inline nops only: AscendC::Nop<N>() wraps the nops
+// in PipeBarrier<PIPE_ALL>, which is not a lightweight relaxation.
+template <int32_t kRelaxNopCount>
+__aicore__ inline void Relax()
 {
-    const int64_t localBase = GetRegionEntry(win, kControlRegion)->remote_ptrs[win->rank];
-    return RemotePtr(win, localBase, peer);
-}
-
-__aicore__ inline void CpuRelax()
-{
-    constexpr int32_t kRelaxNopCount = 300;
 #pragma unroll 1
     for (int32_t i = 0; i < kRelaxNopCount; ++i) {
         asm volatile("nop");
@@ -199,17 +195,6 @@ __aicore__ inline bool CounterBefore(uint32_t current, uint32_t target)
 {
     const uint32_t distance = target - current;
     return distance != 0U && distance < 0x80000000U;
-}
-
-// Lightweight CQ poll backoff. Inline nops only: AscendC::Nop<N>() wraps the nops
-// in PipeBarrier<PIPE_ALL>, which is not a lightweight poll relaxation.
-__aicore__ inline void CqRelax()
-{
-    constexpr int32_t kRelaxNopCount = 16;
-#pragma unroll 1
-    for (int32_t i = 0; i < kRelaxNopCount; ++i) {
-        asm volatile("nop");
-    }
 }
 
 template <int64_t kTimeoutCycles, bool kFlushStore = true>
@@ -235,7 +220,12 @@ __aicore__ inline void BarrierSync(__gm__ Window* win)
 #endif
 
     int32_t nrank = win->nrank;
-    __gm__ Barrier* bar = reinterpret_cast<__gm__ Barrier*>(RemoteControlPtr(win, win->rank));
+    auto* entry = GetRegionEntry(win, kControlRegion);
+    pypto_assert(win->rank >= 0 && win->rank < nrank, "dist.barrier: invalid rank %d\n", win->rank);
+    auto* bar = reinterpret_cast<__gm__ Barrier*>(entry->remote_ptrs[win->rank]);
+    if (bar == nullptr) {
+        pypto_panic("dist.barrier: missing local control region for rank %d\n", win->rank);
+    }
     __gm__ uint64_t* counter = reinterpret_cast<__gm__ uint64_t*>(&bar->barrier_counter);
 
     uint64_t epoch = AscendC::ReadGmBypassDCache(counter);
@@ -253,9 +243,9 @@ __aicore__ inline void BarrierSync(__gm__ Window* win)
         dsb(DSB_DDR);
     }
 
-    __gm__ RegionEntry* entry = reinterpret_cast<__gm__ RegionEntry*>(win->region_table) + kControlRegion;
     for (int32_t peer = aiv_idx; peer < nrank; peer += num_aivs) {
         auto* remote_signal = reinterpret_cast<__gm__ int32_t*>(entry->remote_ptrs[peer] + slot_off);
+        // Discarded result lowers to RED.ADD, not returning ATOM.ADD.
         atomicAdd(remote_signal, delta);
     }
 
@@ -272,7 +262,7 @@ __aicore__ inline void BarrierSync(__gm__ Window* win)
                 pypto_panic("dist.barrier timeout: nrank %d, signal %d, target %d, epoch %lld\n", nrank, sig, target,
                             static_cast<long long>(epoch));
             }
-            CpuRelax();
+            Relax<16>();
         }
     }
 
@@ -378,6 +368,7 @@ __aicore__ constexpr uint64_t ReduceDescriptorBits()
 
 constexpr uint32_t kDistWqebbWords = kDistWqebbBytes / sizeof(uint64_t);
 constexpr uint32_t kDistNearFullThreshold = 10U;
+constexpr uint32_t kDistReclaimBatch = 32U;
 
 // Cross-AIV channel lock word values (the vendor ChannelEntity protocol: free = 0,
 // held = 1) and the contended-retry backoff.
@@ -505,6 +496,9 @@ struct Channel {
     Peer peer_;
     WorkQueue wq_;
     PeerInfo peerInfo_;
+    // Only the queue owner advances these software cursors. Keep the UB descriptor ABI unchanged.
+    uint32_t sqTail_;
+    uint32_t cqTail_;
 
     __aicore__ inline Channel() = default;
 
@@ -529,6 +523,8 @@ struct Channel {
         peerInfo_.peerEid0 = peer_info->remote_eid[0];
         peerInfo_.peerEid1 = peer_info->remote_eid[1];
         peerInfo_.peerWord4 = peer_info->remote_token_value_udf;
+        sqTail_ = SqCi();
+        cqTail_ = CqCi();
     }
 
     // URMA-plane byte pointer to the peer's copy of the byte at `local_ptr` (anywhere inside
@@ -554,30 +550,28 @@ private:
                                                      static_cast<uint32_t>(info_->packed_head), peerInfo_, 1U, remote);
     }
 
-    // Wrap-aware two-segment UB->SQ copy (the vendor CopyWqeToSq shape). The caller
-    // owns the head: the publish paths differ in when they advance it, but the copy
-    // and its PIPE_S<->PIPE_MTE3 handshake are common. kWqebbBytes == 0 reads the
-    // per-channel size, non-zero keeps the caller's compile-time constant.
-    template <uint32_t kWqebbBytes>
-    __aicore__ inline void CopyWqesToSq(uint32_t head, uint32_t num_wqebbs, __ubuf__ uint8_t* src)
+public:
+    // Init validates the 64-byte stride. A single WQEBB always fits before ring wrap.
+    __aicore__ inline void CopySqeToSq(uint32_t head, uint32_t num_wqebbs, __ubuf__ uint8_t* src)
     {
-        const uint32_t wqebb_bytes = kWqebbBytes != 0U ? kWqebbBytes : info_->num_wqebb_bytes;
         const uint32_t sq_idx = head & (info_->sq_depth - 1U);
-        const uint32_t first = num_wqebbs < info_->sq_depth - sq_idx ? num_wqebbs : info_->sq_depth - sq_idx;
+        const uint32_t remaining = info_->sq_depth - sq_idx;
+        const uint32_t first = num_wqebbs == 1U || num_wqebbs <= remaining ? num_wqebbs : remaining;
         set_flag(PIPE_S, PIPE_MTE3, 0);
         wait_flag(PIPE_S, PIPE_MTE3, 0);
         asc_copy_ub2gm_align(
-            reinterpret_cast<__gm__ uint8_t*>(info_->sq_base_addr + static_cast<uint64_t>(wqebb_bytes) * sq_idx), src,
-            1, wqebb_bytes * first, asc_store_l2_cache_mode::NOTALLOC_CLEAN, 0, 0);
+            reinterpret_cast<__gm__ uint8_t*>(info_->sq_base_addr + static_cast<uint64_t>(kDistWqebbBytes) * sq_idx),
+            src, 1, kDistWqebbBytes * first, asc_store_l2_cache_mode::NOTALLOC_CLEAN, 0, 0);
         if (first < num_wqebbs) {
             asc_copy_ub2gm_align(reinterpret_cast<__gm__ uint8_t*>(info_->sq_base_addr),
-                                 src + static_cast<uint64_t>(wqebb_bytes) * first, 1,
-                                 wqebb_bytes * (num_wqebbs - first), asc_store_l2_cache_mode::NOTALLOC_CLEAN, 0, 0);
+                                 src + static_cast<uint64_t>(kDistWqebbBytes) * first, 1,
+                                 kDistWqebbBytes * (num_wqebbs - first), asc_store_l2_cache_mode::NOTALLOC_CLEAN, 0, 0);
         }
         set_flag(PIPE_MTE3, PIPE_S, 0);
         wait_flag(PIPE_MTE3, PIPE_S, 0);
     }
 
+private:
     // The channel's cross-AIV lock word lives at the default CQ context's ubJfc.headAddr.
     // Resolve it the way hcomm does: cqContextAddr shares a cache line with the channel
     // counters, so read it bypassing the DCache — a cached entity field would hand back a
@@ -814,37 +808,17 @@ public:
         PollCqUntil<kTimeoutCycles>(target);
     }
 
-    // Non-blocking: true iff every posted completion has its CQE.
-    // With in-order completion (the default), the newest expected CQE's owner bit decides.
-    // One load; no wait, no reclaim, no trap.
-    __aicore__ inline bool TryDrain()
-    {
-        const uint32_t expected = static_cast<uint32_t>(info_->packed_head >> 32U);
-        const uint32_t tail = AscendC::ReadGmBypassDCache(reinterpret_cast<__gm__ uint32_t*>(info_->cq_tail_addr));
-        // A consumed tail at or past the expected count means another issuer already
-        // drained these completions; nothing is outstanding for this channel.
-        if (expected == 0U || !CounterBefore(tail, expected)) {
-            return true;
-        }
-        const uint32_t index = expected - 1U;
-        auto* cqe = reinterpret_cast<__gm__ uint32_t*>(
-            info_->cq_base_addr + static_cast<uint64_t>(index & (info_->cq_depth - 1U)) * info_->num_cqe_bytes);
-        const uint32_t phase = (index / info_->cq_depth) & 1U;
-        // The hardware toggles the owner bit when it publishes the CQE; a slot still owned
-        // by the previous phase has not completed.
-        return ((AscendC::ReadGmBypassDCache(cqe) >> 2U) & 1U) != phase;
-    }
-
-    // Cross-AIV lock over the channel's queue. Lock acquires the lock and reloads the
-    // producer head from GM; Unlock publishes it and releases the lock.
+    // Reload both producer and consumer cursors after taking the cross-AIV lock.
     __aicore__ inline void Lock()
     {
         __gm__ uint32_t* lock = LockWord();
         while (atomicCAS(lock, kDistLockFree, kDistLockHeld) != kDistLockFree) {
             AscendC::Nop<kDistLockBackoff>(); // vendor backoff: reduce atomic contention
         }
-        // from GM rather than from this AIV's stale copy (the vendor does the same).
+        // The previous owner may have both posted and reclaimed work.
         info_->packed_head = AscendC::ReadGmBypassDCache(reinterpret_cast<__gm__ uint64_t*>(info_->sq_head_addr));
+        sqTail_ = SqCi();
+        cqTail_ = CqCi();
     }
 
     __aicore__ inline void Unlock()
@@ -908,47 +882,41 @@ private:
         sge[1] = reinterpret_cast<uint64_t>(src);
     }
 
-    // SQ/CQ publish and capacity primitives, shared with BufferChannel (which
-    // composes on this channel instead of copying it).
-public:
-    // Wrap-aware two-segment UB -> SQ copy (the vendor CopyWqeToSq shape); the source
-    // is the channel's single-WQE staging area or a buffer channel's staging buffer.
-    __aicore__ inline void CopySqeToSq(uint32_t head, uint32_t num_wqebbs, __ubuf__ uint8_t* src)
-    {
-        CopyWqesToSq<0U>(head, num_wqebbs, src);
-    }
+    enum class CqWait { All, First, None };
 
-    template <int64_t kTimeoutCycles>
-    __aicore__ inline void PollCqUntil(uint32_t target)
+    template <int64_t kTimeoutCycles, CqWait kWait = CqWait::All>
+    __aicore__ inline uint32_t PollCqUntil(uint32_t target, uint32_t max = 0U)
     {
-        uint32_t tail = AscendC::ReadGmBypassDCache(reinterpret_cast<__gm__ uint32_t*>(info_->cq_tail_addr));
+        uint32_t tail = cqTail_;
         // A target already behind the consumed tail is satisfied; nothing to reclaim
         // and nothing to publish.
         if (!CounterBefore(tail, target)) {
-            return;
+            return tail;
         }
 
         const uint32_t cqDepth = info_->cq_depth;
         const uint32_t cqMask = cqDepth - 1U;
-        const uint32_t sqMask = info_->sq_depth - 1U;
         const uint32_t cqeBytes = info_->num_cqe_bytes;
-        uint32_t released = AscendC::ReadGmBypassDCache(reinterpret_cast<__gm__ uint32_t*>(info_->sq_tail_addr));
+        const uint32_t end = max != 0U && max < target - tail ? tail + max : target;
+        __gm__ uint32_t* last = nullptr;
+        while (tail != end) {
+            auto* cqe = reinterpret_cast<__gm__ uint32_t*>(info_->cq_base_addr +
+                                                           static_cast<uint64_t>(tail & cqMask) * cqeBytes);
 
-        __gm__ uint32_t* cqe = nullptr;
-        do {
-            cqe = reinterpret_cast<__gm__ uint32_t*>(info_->cq_base_addr +
-                                                     static_cast<uint64_t>(tail & cqMask) * cqeBytes);
-
-            const uint32_t phase = (tail / cqDepth) & 1U;
+            // cqDepth is a power of two, so this bit toggles on every wrap.
+            const uint32_t phase = (tail & cqDepth) != 0U;
             uint32_t header = AscendC::ReadGmBypassDCache(cqe);
             if (((header >> 2U) & 1U) == phase) {
+                if (kWait == CqWait::None || (kWait == CqWait::First && last != nullptr)) {
+                    break;
+                }
                 // Not published yet: only this slow path pays for the cycle timer.
                 const int64_t start = get_sys_cnt();
                 do {
                     if (get_sys_cnt() - start >= kTimeoutCycles) {
                         pypto_panic("dist.channel PollCq timeout, tail %u, target %u\n", tail, target);
                     }
-                    CqRelax();
+                    Relax<16>();
                     header = AscendC::ReadGmBypassDCache(cqe);
                 } while (((header >> 2U) & 1U) == phase);
             }
@@ -958,22 +926,34 @@ public:
                             (header >> 16U) & 0xFFU);
             }
 
-            // CQE word 1 is the last completed SQ WQEBB index; CQEs report ordered,
-            // cumulative completion, so reclamation matches the SIMT poll_cq_entry
-            // release accounting. An unreclaimed occupancy above sq_depth would make
-            // the modulo ambiguous.
-            const uint32_t completed = AscendC::ReadGmBypassDCache(cqe + 1) & sqMask;
-            released += ((completed - released) & sqMask) + 1U;
+            last = cqe;
             ++tail;
-        } while (tail != target);
+        }
 
-        AscendC::WriteGmBypassDCache(reinterpret_cast<__gm__ uint32_t*>(info_->cq_tail_addr), tail);
-        AscendC::WriteGmBypassDCache(reinterpret_cast<__gm__ uint32_t*>(info_->cq_doorbell_addr), tail & 0xFFFFFFU);
-        AscendC::WriteGmBypassDCache(reinterpret_cast<__gm__ uint32_t*>(info_->sq_tail_addr), released);
-        dsb(DSB_DDR);
+        if (last != nullptr) {
+            // Completions are ordered and cumulative. Check every status, but read only
+            // the last SQ index before releasing the CQ slots. At most one SQ ring is outstanding.
+            const uint32_t sqMask = info_->sq_depth - 1U;
+            const uint32_t completed = AscendC::ReadGmBypassDCache(last + 1);
+            sqTail_ += ((completed - sqTail_) & sqMask) + 1U;
+            cqTail_ = tail;
+            AscendC::WriteGmBypassDCache(reinterpret_cast<__gm__ uint32_t*>(info_->cq_tail_addr), tail);
+            AscendC::WriteGmBypassDCache(reinterpret_cast<__gm__ uint32_t*>(info_->cq_doorbell_addr), tail & 0xFFFFFFU);
+            AscendC::WriteGmBypassDCache(reinterpret_cast<__gm__ uint32_t*>(info_->sq_tail_addr), sqTail_);
+            dsb(DSB_DDR);
+        }
+        return tail;
     }
 
-    // Reserve SQ/CQ capacity for one indexed chunk.
+public:
+    __aicore__ inline uint32_t TryDrain(int64_t max = 0)
+    {
+        pypto_assert(max >= 0 && max <= 0x7FFFFFFFLL, "dist.channel.try_drain: max %lld is outside [0, 2147483647]\n",
+                     static_cast<long long>(max));
+        return PollCqUntil<0, CqWait::None>(CqPi(), static_cast<uint32_t>(max));
+    }
+
+    // Reserve SQ/CQ capacity for a single post or a staged batch.
     template <int64_t kTimeoutCycles>
     __aicore__ inline void ReserveOrWait(uint32_t wqebbs, uint32_t completions)
     {
@@ -982,14 +962,12 @@ public:
 
         uint32_t head = static_cast<uint32_t>(info_->packed_head);
         uint32_t expected = static_cast<uint32_t>(info_->packed_head >> 32U);
-        int64_t start = get_sys_cnt();
+        int64_t start = 0;
         bool published = false;
 
         while (true) {
-            uint32_t sqTail = AscendC::ReadGmBypassDCache(reinterpret_cast<__gm__ uint32_t*>(info_->sq_tail_addr));
-            uint32_t cqTail = AscendC::ReadGmBypassDCache(reinterpret_cast<__gm__ uint32_t*>(info_->cq_tail_addr));
-            uint32_t usedSq = head - sqTail;
-            uint32_t usedCq = expected - cqTail;
+            const uint32_t usedSq = head - sqTail_;
+            const uint32_t usedCq = expected - cqTail_;
 
             if (usedSq <= sqDepth && wqebbs <= sqDepth - usedSq && usedCq <= cqLimit) {
                 return;
@@ -997,21 +975,23 @@ public:
 
             // Capacity pressure: publish earlier pending writes.
             if (!published) {
+                start = get_sys_cnt();
                 wq_.ring_doorbell();
                 published = true;
             }
             // No completion left to reclaim (equality), or the CQ counters disagree.
-            pypto_assert(CounterBefore(cqTail, expected),
-                         "dist.channel: SQ/CQ accounting inconsistent, cqTail %u must be before expected %u\n", cqTail,
-                         expected);
+            if (!CounterBefore(cqTail_, expected)) {
+                pypto_panic("dist.channel: no completion to reclaim, cqTail %u, expected %u\n",
+                            static_cast<uint32_t>(cqTail_), expected);
+            }
 
             if (get_sys_cnt() - start >= kTimeoutCycles) {
                 pypto_panic("dist.channel ReserveOrWait timeout, wqebbs %u, usedSq %u, usedCq %u\n", wqebbs, usedSq,
                             usedCq);
             }
 
-            // Reclaim one completion, then recheck both capacities.
-            PollCqUntil<kTimeoutCycles>(cqTail + 1U);
+            // Wait for one completion, then reclaim only the already-ready prefix.
+            PollCqUntil<kTimeoutCycles, CqWait::First>(expected, kDistReclaimBatch);
         }
     }
 
@@ -1192,10 +1172,10 @@ public:
     // Publish the staged batch: one Flush plus one doorbell. Always rings, so it
     // also publishes an engine op posted earlier with submit=false.
     template <int64_t kTimeoutCycles>
-    __aicore__ inline void Submit()
+    __aicore__ inline uint32_t Submit()
     {
         Flush<kTimeoutCycles>();
-        ch_->Submit();
+        return ch_->Submit();
     }
 
     // Same scope as the base channel's; traps if WQEBBs were staged and never submitted.
@@ -1218,16 +1198,8 @@ public:
         ch_->template Drain<kTimeoutCycles>(target);
     }
 
-    // Publish any staged batch first (flush to the SQ, then ring the doorbell so the
-    // engine can see it), then run the non-blocking test on the base channel.
-    __aicore__ inline bool TryDrain()
-    {
-        if (pending_ != 0U) {
-            Flush<INT64_MAX>();
-            ch_->Submit();
-        }
-        return ch_->TryDrain();
-    }
+    // Reclaim ready completions on the base channel; staged WQEs are left untouched.
+    __aicore__ inline uint32_t TryDrain(int64_t max = 0) { return ch_->TryDrain(max); }
 
     // Engine-written read and atomic results are available after Drain.
     template <uint32_t kSqeOption>

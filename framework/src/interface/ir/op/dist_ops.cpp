@@ -757,7 +757,7 @@ TypePtr DeduceDistBufferChannelSubmitType(const std::vector<ExprPtr>& args,
     PRO_IR_CHECK(ExternalError::INVALID_VAL, timeoutCycles >= -1)
         << "buffer_channel.submit timeout_cycles must be >= -1 (-1 = wait forever, 0 = no wait), but got "
         << timeoutCycles;
-    return GetNoneType();
+    return std::make_shared<ScalarType>(DataType(DataType::UINT32));
 }
 
 TypePtr DeduceDistChannelLockType(const std::vector<ExprPtr>& args,
@@ -784,11 +784,17 @@ TypePtr DeduceTryDrainType(const std::vector<ExprPtr>& args,
                            const std::vector<std::pair<std::string, std::any>>& kwargs, const char* opName,
                            bool isBufferChannel)
 {
-    PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, args.size() == 0x1)
-        << opName << " requires 1 argument (the channel), but got " << args.size();
+    PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, args.size() == 0x2)
+        << opName << " requires 2 arguments [channel, max], but got " << args.size();
     CheckStructRef(args, opName, isBufferChannel ? "BufferChannel" : "Channel");
+    PRO_IR_CHECK(ExternalError::INVALID_TYPE, IsIntScalar(args[1]))
+        << opName << " max must be an integer scalar, but got " << args[1]->GetType()->TypeName();
+    if (auto maxEntries = As<ConstInt>(args[1])) {
+        PRO_IR_CHECK(ExternalError::INVALID_VAL, maxEntries->value_ >= 0 && maxEntries->value_ <= 0x7FFFFFFFLL)
+            << opName << " max must be in [0, 2147483647], but got " << maxEntries->value_;
+    }
     PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, kwargs.empty()) << opName << " accepts no keyword arguments";
-    return std::make_shared<ScalarType>(DataType::BOOL);
+    return std::make_shared<ScalarType>(DataType(DataType::UINT32));
 }
 
 TypePtr DeduceDistChannelTryDrainType(const std::vector<ExprPtr>& args,
@@ -907,7 +913,7 @@ REGISTER_OP("buffer_channel.submit")
     .set_op_category("DistOp")
     .set_description("Publish the buffer channel's staged WQEBBs: one SQ reservation, one wrap-aware "
                      "bulk DMA, one head advance, one doorbell — one CQE for the whole batch; "
-                     "empty batch is a no-op")
+                     "returns the resulting CQ PI ticket")
     .add_argument("channel", "BufferChannel storage reference (PtrType)")
     .f_deduce_type([]([[maybe_unused]] const std::vector<ExprPtr>& args,
                       [[maybe_unused]] const std::vector<std::pair<std::string, std::any>>& kwargs) {
@@ -1047,7 +1053,8 @@ REGISTER_OP("buffer_channel.drain")
 
 REGISTER_OP("buffer_channel.try_drain")
     .set_op_category("DistOp")
-    .set_description("Non-blocking test on the base channel; publishes staged WQEs first")
+    .set_description("Non-blocking reclaim of ready CQEs on the base channel; returns the CQ CI "
+                     "position and leaves staged WQEs untouched")
     .add_argument("channel", "BufferChannel storage reference (PtrType)")
     .f_deduce_type([]([[maybe_unused]] const std::vector<ExprPtr>& args,
                       [[maybe_unused]] const std::vector<std::pair<std::string, std::any>>& kwargs) {
@@ -1084,8 +1091,8 @@ REGISTER_OP("channel.unlock")
 
 REGISTER_OP("channel.try_drain")
     .set_op_category("DistOp")
-    .set_description("Non-blocking test: true iff nothing is outstanding on the channel; "
-                     "reclaims completed WQEs without waiting")
+    .set_description("Non-blocking reclaim of contiguous ready CQEs from the CQ head; returns the "
+                     "consumed CQE position (CQ CI) and stops at the first not-ready entry")
     .add_argument("channel", "Channel storage reference (PtrType)")
     .f_deduce_type([]([[maybe_unused]] const std::vector<ExprPtr>& args,
                       [[maybe_unused]] const std::vector<std::pair<std::string, std::any>>& kwargs) {

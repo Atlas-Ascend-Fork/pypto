@@ -14,12 +14,12 @@
 
 ## 功能说明
 
-发布整个暂存批次。
+发布整个暂存批次，并返回发布后的完成票据（ticket，即CQ PI，CQ生产者索引，表示期望CQE计数）。
 
 ## 函数原型
 
 ```python
-pypto_pro.language.distribute.BufferChannel.submit(*, timeout: int | None = None) -> None
+pypto_pro.language.distribute.BufferChannel.submit(*, timeout: int | None = None) -> int
 ```
 
 ## 参数说明
@@ -30,7 +30,9 @@ pypto_pro.language.distribute.BufferChannel.submit(*, timeout: int | None = None
 
 ## 返回值说明
 
-无。
+| 返回值 | 说明 |
+|---|---|
+| int | 发布后的完成票据（ticket，即CQ PI，CQ生产者索引，uint32，表示期望CQE计数），可作为[BufferChannel.drain](BufferChannel-drain.md)的`target`，也可与[BufferChannel.try_drain](BufferChannel-try_drain.md)返回的CQ CI（CQ消费者索引）比较判断完成。 |
 
 ## 约束说明
 
@@ -38,6 +40,7 @@ pypto_pro.language.distribute.BufferChannel.submit(*, timeout: int | None = None
 - `timeout`为关键字参数，不接受位置参数。
 - doorbell总会触发，因此此前通过基础通道submit=False提交的操作也会被发布。
 - submit只发布请求，不等待通信完成；需要等待完成时调用[BufferChannel.drain](BufferChannel-drain.md)。
+- `try_drain()`不会隐式提交暂存批次；需要显式调用本接口发布。
 
 ## 调用示例
 
@@ -55,7 +58,7 @@ def buffer_channel_submit_kernel(win: pld.Window, ws: pl.Tensor[[1024], pl.DT_UI
         dst = ch.remote_ptr(ws)
         bch.write(dst, src)
         bch.write(dst + 64, src)
-        # 一次submit发布整个批次。
-        bch.submit(timeout=1000)
-        bch.drain()
+        # 一次submit发布整个批次，返回的ticket可直接作为drain目标。
+        ticket = bch.submit(timeout=1000)
+        bch.drain(target=ticket)
 ```

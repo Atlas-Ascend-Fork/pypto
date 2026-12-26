@@ -30,6 +30,9 @@
 | **CQ** | 完成队列（Completion Queue），通信引擎上报请求完成的队列，队列元素为CQE。 |
 | **SQE** | 提交队列元素（Submission Queue Entry），软件写入提交队列的一次请求；引擎以其为单位执行，并在完成队列中上报对应的CQE。 |
 | **CQE** | 完成队列元素（Completion Queue Element），通信引擎上报请求完成的记录。Channel中每个WQE产生一个CQE；BufferChannel的整个批次只产生一个CQE，供drain等待完成。 |
+| **CQ PI（CQ生产者索引）** | 完成队列生产者索引，表示期望产生的CQE累计数量（uint32）；`submit()`返回该值作为完成票据（ticket），可作为`drain()`的`target`。 |
+| **CQ CI（CQ消费者索引）** | 完成队列消费者索引，表示已回收的CQE累计数量（uint32）；`drain()`、`try_drain()`或队列容量不足时的自动回收会推进该值。 |
+| **ticket** | 完成票据，指`submit()`返回的CQ PI值（uint32，期望CQE计数），用于与`drain()`/`try_drain()`的完成位置比较，判断对应提交是否已完成；比较时按uint32计数回绕规则计算差值。 |
 | **协作组（Cooperative Groups）** | 用于组织SIMT线程协作的线程组。线程可以通过组对象查询组信息，并执行该组支持的同步、数据交换等操作。 |
 | **值元组（Value Tuple）** | 由pypto_pro.language.make_tuple或普通元组构造的按值聚合：不可变、无具名类型，字段为构造时写入的表达式。 |
 | **存储引用（Storage Reference）** | 指向Kernel局部存储的对象引用；pypto_pro.language.struct变量是存储引用，赋值与传参共享同一存储。 |

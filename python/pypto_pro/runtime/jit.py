@@ -1990,22 +1990,13 @@ def _add_kernel_header(result: CodegenResult) -> CodegenResult:
         header += "#include <basic_api/kernel_operator_common_intf.h>\n"
     if "AscendC::ICachePreLoad" in result.content:
         header += "#include <basic_api/kernel_operator_cache_intf.h>\n"
-    uses_distribute = "#include <pypto_distribute.h>" in result.content
-    if uses_distribute:
-        header += "#if defined(__DAV_VEC__)\n"
-        if not result.needs_print_debug:
-            # Distribute helpers report device errors even when user prints and dumps are disabled.
-            header += "#define __ENABLE_PTO_PRINTF__ 1\n"
-        header += "#include <pypto_distribute.h>\n#endif\n"
+    if "#include <pypto_distribute.h>" in result.content:
+        header += "#if defined(__DAV_VEC__)\n#include <pypto_distribute.h>\n#endif\n"
     if not result.simt_kernel:
         # PTO headers contain namespace directives of their own, so all AscendC
         # interfaces must be parsed before pto-inst.hpp introduces PTO names.
         header += "#include <pto/pto-inst.hpp>\n\nusing namespace pto;\n"
-    return dataclasses.replace(
-        result,
-        content=f"{header}\n{result.content.lstrip()}",
-        needs_print_debug=result.needs_print_debug or uses_distribute,
-    )
+    return dataclasses.replace(result, content=f"{header}\n{result.content.lstrip()}")
 
 
 def _dump_pipeline_generated_source(

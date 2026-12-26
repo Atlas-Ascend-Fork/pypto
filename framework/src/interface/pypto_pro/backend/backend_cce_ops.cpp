@@ -1769,8 +1769,14 @@ static std::string MakeDistBufferChannelSubmitCodegenCCE(const ir::CallPtr& op, 
         << "buffer_channel.submit requires the Vector target";
 
     const int64_t timeoutCycles = op->HasKwarg("timeout_cycles") ? op->GetKwarg<int64_t>("timeout_cycles") : -1;
-    codegen.Emit(codegen.RenderPointee(op->args_[0]) + ".Submit<" + DistTimeoutLiteral(timeoutCycles) + ">();");
-    return "";
+    const std::string call = codegen.RenderPointee(op->args_[0]) + ".Submit<" + DistTimeoutLiteral(timeoutCycles) +
+                             ">()";
+    // Bare call is a statement; assigned call returns the CQ PI ticket.
+    if (codegen.GetCurrentResultTarget().empty()) {
+        codegen.Emit(call + ";");
+        return "";
+    }
+    return call;
 }
 
 static std::string MakeDistBufferChannelReadCodegenCCE(const ir::CallPtr& op, codegen::CodegenBase& codegenBase)
@@ -2328,11 +2334,18 @@ static std::string MakeDistChannelTryDrainCodegenCCE(const ir::CallPtr& op, code
                                                      const char* opName)
 {
     auto& codegen = dynamic_cast<codegen::CCECodegen&>(codegenBase);
-    PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() == 1)
-        << opName << " requires 1 argument, but got " << op->args_.size();
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() == 2)
+        << opName << " requires 2 arguments, but got " << op->args_.size();
     PRO_CODEGEN_CHECK(ExternalError::INVALID_OPERATION, codegen.GetTarget() == ir::SectionKind::Vector)
         << opName << " requires the Vector target";
-    return codegen.RenderPointee(op->args_[0]) + ".TryDrain()";
+    const std::string call = codegen.RenderPointee(op->args_[0]) + ".TryDrain(" + codegen.GetExprAsCode(op->args_[1]) +
+                             ")";
+    // Bare call discards the CQ CI; expression context yields the ticket.
+    if (codegen.GetCurrentResultTarget().empty()) {
+        codegen.Emit(call + ";");
+        return "";
+    }
+    return call;
 }
 
 REGISTER_BACKEND_OP(BackendCCE, "dist.channel_at")

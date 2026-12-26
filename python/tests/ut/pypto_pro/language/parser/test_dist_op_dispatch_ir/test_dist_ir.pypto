@@ -30,7 +30,7 @@ function kernel incast(ptr<struct<Window>> %win_0, tensor<1 x 8, int32_t, tensor
     channel.init(%_struct_0_0, dist.channel_at(%win_0, 1), 64);
     ptr<int32_t> %rptr_0 = channel.remote_ptr(%_struct_0_0, tensor.data_ptr(%buf_0));
     channel.write(%_struct_0_0, %rptr_0, (((32 mul 1) mul 8) div 8), %buf_0, submit=false, timeout_cycles=-1, option=45);
-    channel.submit(%_struct_0_0);
+    uint32_t %ch_ticket_0 = channel.submit(%_struct_0_0);
     channel.drain(%_struct_0_0, timeout_cycles=-1);
     channel.write_value(%_struct_0_0, %rptr_0, 7, submit=true, timeout_cycles=-1, option=45);
     ptr<int64_t> %_expr_tmp_13_0 = channel.remote_ptr(%_struct_0_0, tensor.data_ptr(%dst64_0));
@@ -57,8 +57,9 @@ function kernel incast(ptr<struct<Window>> %win_0, tensor<1 x 8, int32_t, tensor
     channel.drain(%_struct_0_0, timeout_cycles=-1);
     channel.unlock(%_struct_0_0);
     while true iter { } {
-        bool %_expr_tmp_22_0 = channel.try_drain(%_struct_0_0);
-        if %_expr_tmp_22_0 then {
+        uint32_t %_expr_tmp_22_0 = channel.try_drain(%_struct_0_0, 8);
+        bool %_expr_tmp_23_0 = (%_expr_tmp_22_0 eq %ch_ticket_0);
+        if %_expr_tmp_23_0 then {
             break;
         } else {
             yield;
@@ -79,47 +80,48 @@ function kernel incast(ptr<struct<Window>> %win_0, tensor<1 x 8, int32_t, tensor
     channel.drain(%_struct_0_0, timeout_cycles=-1);
     channel.drain(%_struct_0_0, timeout_cycles=5000000000);
     channel.drain(%_struct_0_0, timeout_cycles=-1);
-    uint32_t %_expr_tmp_23_0 = (%pi_0 add %ci_0);
-    uint32_t %_expr_tmp_24_0 = (%_expr_tmp_23_0 add %sd_0);
-    uint32_t %_expr_tmp_25_0 = (%_expr_tmp_24_0 add %cpi_0);
-    uint32_t %_expr_tmp_26_0 = (%_expr_tmp_25_0 add %cci_0);
-    uint32_t %_expr_tmp_27_0 = (%_expr_tmp_26_0 add %cd_0);
-    uint32_t %_expr_tmp_28_0 = (%_expr_tmp_27_0 add %p0_0);
-    uint32_t %_expr_tmp_29_0 = (%_expr_tmp_28_0 add %p1_0);
-    uint32_t %_expr_tmp_30_0 = (%_expr_tmp_29_0 add %p2_0);
-    channel.drain(%_struct_0_0, %_expr_tmp_30_0, timeout_cycles=-1);
-    ptr<bfloat16_t> %_expr_tmp_31_0 = channel.remote_ptr(%_struct_0_0, tensor.data_ptr(%wide_0));
-    channel.write(%_struct_0_0, %_expr_tmp_31_0, (((16 mul 8) mul 16) div 8), %wide_0, submit=true, timeout_cycles=-1, option=32);
+    uint32_t %_expr_tmp_24_0 = (%pi_0 add %ci_0);
+    uint32_t %_expr_tmp_25_0 = (%_expr_tmp_24_0 add %sd_0);
+    uint32_t %_expr_tmp_26_0 = (%_expr_tmp_25_0 add %cpi_0);
+    uint32_t %_expr_tmp_27_0 = (%_expr_tmp_26_0 add %cci_0);
+    uint32_t %_expr_tmp_28_0 = (%_expr_tmp_27_0 add %cd_0);
+    uint32_t %_expr_tmp_29_0 = (%_expr_tmp_28_0 add %p0_0);
+    uint32_t %_expr_tmp_30_0 = (%_expr_tmp_29_0 add %p1_0);
+    uint32_t %_expr_tmp_31_0 = (%_expr_tmp_30_0 add %p2_0);
+    channel.drain(%_struct_0_0, %_expr_tmp_31_0, timeout_cycles=-1);
     ptr<bfloat16_t> %_expr_tmp_32_0 = channel.remote_ptr(%_struct_0_0, tensor.data_ptr(%wide_0));
-    ptr<int64_t> %_expr_tmp_33_0 = channel.remote_ptr(%_struct_0_0, tensor.data_ptr(%sig_0));
-    channel.write_notify(%_struct_0_0, %_expr_tmp_32_0, (((16 mul 8) mul 16) div 8), %wide_0, %_expr_tmp_33_0, 1, submit=true, timeout_cycles=-1, option=32);
+    channel.write(%_struct_0_0, %_expr_tmp_32_0, (((16 mul 8) mul 16) div 8), %wide_0, submit=true, timeout_cycles=-1, option=32);
+    ptr<bfloat16_t> %_expr_tmp_33_0 = channel.remote_ptr(%_struct_0_0, tensor.data_ptr(%wide_0));
+    ptr<int64_t> %_expr_tmp_34_0 = channel.remote_ptr(%_struct_0_0, tensor.data_ptr(%sig_0));
+    channel.write_notify(%_struct_0_0, %_expr_tmp_33_0, (((16 mul 8) mul 16) div 8), %wide_0, %_expr_tmp_34_0, 1, submit=true, timeout_cycles=-1, option=32);
     buffer_channel.init(%_struct_1_0, %_struct_0_0, 512, buf_bytes=512);
     buffer_channel.write(%_struct_1_0, %rptr_0, (((32 mul 1) mul 8) div 8), %buf_0, option=13);
     buffer_channel.write_value(%_struct_1_0, %rptr_0, 7, option=13);
     buffer_channel.read(%_struct_1_0, %rptr_0, (((32 mul 1) mul 8) div 8), %buf_0, option=13);
-    ptr<bfloat16_t> %_expr_tmp_34_0 = channel.remote_ptr(%_struct_0_0, tensor.data_ptr(%acc_0));
-    buffer_channel.write_reduce(%_struct_1_0, %_expr_tmp_34_0, (((16 mul 1) mul 8) div 8), %acc_0, reduce_op=10, option=13);
     ptr<bfloat16_t> %_expr_tmp_35_0 = channel.remote_ptr(%_struct_0_0, tensor.data_ptr(%acc_0));
-    buffer_channel.read_reduce(%_struct_1_0, %_expr_tmp_35_0, (((16 mul 1) mul 8) div 8), %acc_0, reduce_op=10, option=13);
-    ptr<int64_t> %_expr_tmp_36_0 = channel.remote_ptr(%_struct_0_0, tensor.data_ptr(%dst64_0));
-    buffer_channel.atomic_fetch_add(%_struct_1_0, %_expr_tmp_36_0, %fetch_0, 3, option=13);
+    buffer_channel.write_reduce(%_struct_1_0, %_expr_tmp_35_0, (((16 mul 1) mul 8) div 8), %acc_0, reduce_op=10, option=13);
+    ptr<bfloat16_t> %_expr_tmp_36_0 = channel.remote_ptr(%_struct_0_0, tensor.data_ptr(%acc_0));
+    buffer_channel.read_reduce(%_struct_1_0, %_expr_tmp_36_0, (((16 mul 1) mul 8) div 8), %acc_0, reduce_op=10, option=13);
     ptr<int64_t> %_expr_tmp_37_0 = channel.remote_ptr(%_struct_0_0, tensor.data_ptr(%dst64_0));
-    buffer_channel.atomic_cas(%_struct_1_0, %_expr_tmp_37_0, %fetch_0, 0, 3, option=13);
-    ptr<int64_t> %_expr_tmp_38_0 = tensor.data_ptr(%sig_0);
-    ptr<int64_t> %_expr_tmp_39_0 = ptr.addptr(%_expr_tmp_38_0, 1);
-    buffer_channel.write_notify(%_struct_1_0, %rptr_0, (((32 mul 1) mul 8) div 8), %buf_0, %_expr_tmp_39_0, 5, option=13);
+    buffer_channel.atomic_fetch_add(%_struct_1_0, %_expr_tmp_37_0, %fetch_0, 3, option=13);
+    ptr<int64_t> %_expr_tmp_38_0 = channel.remote_ptr(%_struct_0_0, tensor.data_ptr(%dst64_0));
+    buffer_channel.atomic_cas(%_struct_1_0, %_expr_tmp_38_0, %fetch_0, 0, 3, option=13);
+    ptr<int64_t> %_expr_tmp_39_0 = tensor.data_ptr(%sig_0);
+    ptr<int64_t> %_expr_tmp_40_0 = ptr.addptr(%_expr_tmp_39_0, 1);
+    buffer_channel.write_notify(%_struct_1_0, %rptr_0, (((32 mul 1) mul 8) div 8), %buf_0, %_expr_tmp_40_0, 5, option=13);
     buffer_channel.nop(%_struct_1_0, option=13);
     buffer_channel.write(%_struct_1_0, %rptr_0, (((32 mul 1) mul 8) div 8), %buf_0, option=13);
-    buffer_channel.submit(%_struct_1_0, timeout_cycles=-1);
+    uint32_t %bch_ticket_0 = buffer_channel.submit(%_struct_1_0, timeout_cycles=-1);
     buffer_channel.submit(%_struct_1_0, timeout_cycles=5000000000);
     buffer_channel.submit(%_struct_1_0, timeout_cycles=-1);
     buffer_channel.drain(%_struct_1_0, timeout_cycles=-1);
     buffer_channel.drain(%_struct_1_0, timeout_cycles=-1);
-    uint32_t %_expr_tmp_40_0 = channel.cq_pi(%_struct_0_0);
-    buffer_channel.drain(%_struct_1_0, %_expr_tmp_40_0, timeout_cycles=-1);
+    uint32_t %_expr_tmp_41_0 = channel.cq_pi(%_struct_0_0);
+    buffer_channel.drain(%_struct_1_0, %_expr_tmp_41_0, timeout_cycles=-1);
     while true iter { } {
-        bool %_expr_tmp_41_0 = buffer_channel.try_drain(%_struct_1_0);
-        if %_expr_tmp_41_0 then {
+        uint32_t %_expr_tmp_42_0 = buffer_channel.try_drain(%_struct_1_0, 2147483647);
+        bool %_expr_tmp_43_0 = (%_expr_tmp_42_0 eq %bch_ticket_0);
+        if %_expr_tmp_43_0 then {
             break;
         } else {
             yield;
