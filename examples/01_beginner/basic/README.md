@@ -9,6 +9,8 @@
 - **显式 Tiling 控制**: 通过 `set_vec_tile_shapes` 和 `set_cube_tile_shapes` 手动优化硬件执行效率。
 - **动态Shape**: 支持在运行时动态调整张量的形状，无需在编译时就确定。
 
+- **PyPTO Pro 版本**: 提供 `basic_ops_pro.py`，使用 Pro DSL 的 `@pl.jit`、Tile/Vector、Cube 和 SIMT 模式实现相同的 5 个基础用例。
+
 ## 代码结构
 
 - **`basic_ops.py`**: 包含所有示例的主脚本，作为快速上手的总览入口。
@@ -18,11 +20,28 @@
   - `test_sum()`: 示例 4 - 归约运算（Sum）。
   - `test_dynamic_add()`: 示例 5 - 动态Shape
 
+- **`basic_ops_pro.py`**: PyPTO Pro 版本，包含相同 5 个用例：
+  - `test_add()`: Vector 加法和标量乘；
+  - `test_erfc()`: SIMT 模式实现 ERFC；
+  - `test_matmul()`: Cube 矩阵乘；
+  - `test_sum()`: Vector 最后一维归约；
+  - `test_dynamic_add()`: 动态 shape 分块和尾块处理。
+
 更详细的各类算子用法，请参考同级目录：
 
 - `../compute/`: 逐元素算子、矩阵乘法、归约算子。
 - `../tiling/`: Tiling 配置策略。
 - `../transform/`: 变换算子。
+
+## PyPTO Pro 版本
+
+`basic_ops_pro.py` 使用 Pro DSL 重写 Tensor 版的 5 个基础用例：
+
+- `add` / `matmul` / `sum` 分别展示 Vector、Cube 和归约路径；
+- `dynamic_add` 使用 `pl.DYNAMIC`、`valid_shape` 和 `pl.get_block_idx` / `pl.get_block_num` 处理动态 2D shape；
+- `erfc` 使用 SIMT 模式实现。
+
+Pro 版样例面向 Ascend 950；在非 950 设备或缺少 `pypto_pro` 的环境中会打印 `SKIP` 并跳过。
 
 ## 运行方法
 
@@ -45,6 +64,12 @@ python3 basic_ops.py
 
 # 运行特定示例（例如示例 1：加法运算）
 python3 basic_ops.py -t add
+
+# 运行 PyPTO Pro 版
+python3 basic_ops_pro.py
+
+# 运行 Pro 版特定示例
+python3 basic_ops_pro.py -t add
 ```
 
 ## 注意事项

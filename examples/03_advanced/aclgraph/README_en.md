@@ -15,10 +15,26 @@ As performance optimization deepens, the host-side overhead introduced by eager 
 - **Graph Capture**: Use `with torch.npu.graph(g):` to capture the tasks of the first execution of the model.
 - **Execute Captured Graph**: Call `replay` to execute the captured graph and compute the Softmax result.
 
+## PyPTO Pro Version
+
+- **`aclgraph_pro.py`**: Pro ACLGraph sample demonstrating:
+  - eager warmup and JIT compilation of a Pro softmax kernel;
+  - direct capture of the Pro kernel with `torch.npu.NPUGraph`;
+  - capture followed by replay, including repeated replays after updating the input buffer in place;
+  - precision comparison against `torch.softmax`.
+
+Key differences from the Tensor version:
+
+- Pro kernel launches can be captured directly by `torch.npu.NPUGraph`; `torch.compile`, `@allow_in_graph`, and `FakeTensor` handling are not required.
+- Run an eager warmup before capture so JIT compilation does not happen inside the capture region.
+- Graph capture records concrete input/output addresses and shapes. Update input data with in-place `copy_`; changing the shape or tensor address requires re-capturing the graph.
+- Pro samples target Ascend 950; on other devices or environments without `pypto_pro`, they print `SKIP` and exit successfully.
+
 ## Code Structure
 
 - **`aclgraph/`**:
-  - `aclgraph.py`: Contains graph capturing mode enabling, captured graph execution, and precision comparison against native PyTorch operators.
+  - `aclgraph.py`: Tensor graph-capture sample, including graph-capture setup, captured-graph execution, and precision comparison against native PyTorch operators.
+  - `aclgraph_pro.py`: Pro graph-capture sample that captures a Pro softmax kernel and replays it multiple times.
 
 ## Running the Sample
 
@@ -40,6 +56,13 @@ export TILE_FWK_DEVICE_ID=0
 
 ```bash
 python3 examples/03_advanced/aclgraph/aclgraph.py
+```
+
+Run the Pro sample:
+
+```bash
+python3 examples/03_advanced/aclgraph/aclgraph_pro.py
+python3 examples/03_advanced/aclgraph/aclgraph_pro.py --list
 ```
 
 ## Precautions

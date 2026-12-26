@@ -15,10 +15,26 @@
 - **图捕获**：使用` with torch.npu.graph(g)：` 捕获`model`第一次执行的任务。
 - **执行捕获图** 调用` replay` 执行捕获图，计算` Softmax` 结果；
 
+## PyPTO Pro 版本
+
+- **`aclgraph_pro.py`**: Pro 版 ACLGraph 示例，展示：
+  - Pro softmax kernel 的 eager 预热和 JIT 编译；
+  - 使用 `torch.npu.NPUGraph` 直接捕获 Pro kernel；
+  - capture 后 replay，并原地更新输入缓冲区后多次 replay；
+  - 与 `torch.softmax` 做精度对比。
+
+Pro 版与 Tensor 版的主要差异：
+
+- Pro kernel 调用可以直接被 `torch.npu.NPUGraph` 捕获，不需要 `torch.compile`、`@allow_in_graph` 或 `FakeTensor` 分支。
+- 捕获前需要先完成一次 eager warmup，避免在 capture 过程中触发 JIT 编译。
+- 图捕获会记录具体的输入输出地址和 shape；更新输入数据需原地 `copy_`，更换 shape 或 tensor 地址需要重新捕获。
+- Pro 样例面向 Ascend 950；在非 950 设备或缺少 `pypto_pro` 的环境中会打印 `SKIP` 并跳过。
+
 ## 代码结构
 
 - **`aclgraph/`**:
-  - `aclgraph.py`: 包含图捕获模式开启、捕获图执行以及与 PyTorch 原生算子的精度比对。
+  - `aclgraph.py`: Tensor 版图捕获示例，包含图捕获模式开启、捕获图执行以及与 PyTorch 原生算子的精度比对。
+  - `aclgraph_pro.py`: Pro 版图捕获示例，直接捕获 Pro softmax kernel 并多次 replay。
 
 ## 运行方法
 
@@ -40,6 +56,13 @@ export TILE_FWK_DEVICE_ID=0
 
 ```bash
 python3 examples/03_advanced/aclgraph/aclgraph.py
+```
+
+运行 Pro 版示例：
+
+```bash
+python3 examples/03_advanced/aclgraph/aclgraph_pro.py
+python3 examples/03_advanced/aclgraph/aclgraph_pro.py --list
 ```
 
 

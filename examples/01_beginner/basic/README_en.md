@@ -9,6 +9,8 @@ This sample demonstrates the basic operator operations and typical programming p
 - **Explicit Tiling Control**: Manually optimize hardware execution efficiency through `set_vec_tile_shapes` and `set_cube_tile_shapes`.
 - **Dynamic Shape**: Supports adjusting tensor shapes dynamically at runtime, without having to determine them at compile time.
 
+- **PyPTO Pro Version**: Provides `basic_ops_pro.py`, which uses Pro DSL `@pl.jit`, Tile/Vector, Cube, and SIMT modes to implement the same five basic samples.
+
 ## Code Structure
 
 - **`basic_ops.py`**: Main script containing all samples, serving as the entry point for a quick overview.
@@ -18,11 +20,28 @@ This sample demonstrates the basic operator operations and typical programming p
   - `test_sum()`: Sample 4 - Reduction operation (Sum).
   - `test_dynamic_add()`: Sample 5 - Dynamic Shape.
 
+- **`basic_ops_pro.py`**: PyPTO Pro version with the same five cases:
+  - `test_add()`: Vector addition and scalar multiplication;
+  - `test_erfc()`: SIMT-mode ERFC;
+  - `test_matmul()`: Cube matrix multiplication;
+  - `test_sum()`: Vector last-axis reduction;
+  - `test_dynamic_add()`: Dynamic-shape tiling and tail handling.
+
 For more detailed usage of various operators, refer to the sibling directories:
 
 - `../compute/`: Element-wise operators, matrix multiplication, reduction operators.
 - `../tiling/`: Tiling configuration strategies.
 - `../transform/`: Transform operators.
+
+## PyPTO Pro Version
+
+`basic_ops_pro.py` rewrites the five Tensor basic samples with Pro DSL:
+
+- `add`, `matmul`, and `sum` demonstrate the Vector, Cube, and reduction paths respectively.
+- `dynamic_add` uses `pl.DYNAMIC`, `valid_shape`, and `pl.get_block_idx` / `pl.get_block_num` for a dynamic 2D shape.
+- `erfc` is implemented with SIMT mode.
+
+Pro samples target Ascend 950; on other devices or environments without `pypto_pro`, they print `SKIP` and exit successfully.
 
 ## How To Run
 
@@ -45,6 +64,12 @@ python3 basic_ops.py
 
 # Run a specific sample (for example, Sample 1: Addition)
 python3 basic_ops.py -t add
+
+# Run the PyPTO Pro version
+python3 basic_ops_pro.py
+
+# Run a specific Pro sample
+python3 basic_ops_pro.py -t add
 ```
 
 ## Precautions
