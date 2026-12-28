@@ -48,6 +48,11 @@ enum class DPlatform {
     KIRIN_9050,
     ASCEND_350_355E,
     ASCEND_350_354F,
+    ASCEND_950PR_957B,
+    ASCEND_950PR_957BX,
+    ASCEND_950PR_957D,
+    ASCEND_950PR_958B,
+    ASCEND_950PR_958D,
 
     UNKNOWN_DEVICE,
 };
@@ -66,6 +71,11 @@ inline DPlatform StringToDPlatform(std::string platform)
         {"Ascend950DT_9581X", DPlatform::ASCEND_950DT_9581X},
         {"Ascend950DT_9582", DPlatform::ASCEND_950DT_9582},
         {"Ascend950PR_9589", DPlatform::ASCEND_950PR_9589},
+        {"Ascend950PR_957b", DPlatform::ASCEND_950PR_957B},
+        {"Ascend950PR_957bx", DPlatform::ASCEND_950PR_957BX},
+        {"Ascend950PR_957d", DPlatform::ASCEND_950PR_957D},
+        {"Ascend950PR_958b", DPlatform::ASCEND_950PR_958B},
+        {"Ascend950PR_958d", DPlatform::ASCEND_950PR_958D},
         {"Kirin9030", DPlatform::KIRIN_9030},
         {"KirinX90", DPlatform::KIRIN_X90},
         {"Kirin9050", DPlatform::KIRIN_9050},
@@ -87,6 +97,11 @@ inline DPlatform StringToDPlatform(std::string platform)
         {"ASCEND_950DT_9582", DPlatform::ASCEND_950DT_9582},
         {"ASCEND_950PR_9582", DPlatform::ASCEND_950PR_9589},
         {"ASCEND_950PR_9589", DPlatform::ASCEND_950PR_9589},
+        {"ASCEND_950PR_957B", DPlatform::ASCEND_950PR_957B},
+        {"ASCEND_950PR_957BX", DPlatform::ASCEND_950PR_957BX},
+        {"ASCEND_950PR_957D", DPlatform::ASCEND_950PR_957D},
+        {"ASCEND_950PR_958B", DPlatform::ASCEND_950PR_958B},
+        {"ASCEND_950PR_958D", DPlatform::ASCEND_950PR_958D},
         {"KIRIN_9030", DPlatform::KIRIN_9030},
         {"KIRIN_X90", DPlatform::KIRIN_X90},
         {"KIRIN_9050", DPlatform::KIRIN_9050},
@@ -449,6 +464,11 @@ inline NPUArch DPlatformToNPUArch(DPlatform platform)
         case DPlatform::ASCEND_950DT_9581X:
         case DPlatform::ASCEND_950DT_9582:
         case DPlatform::ASCEND_950PR_9589:
+        case DPlatform::ASCEND_950PR_957B:
+        case DPlatform::ASCEND_950PR_957BX:
+        case DPlatform::ASCEND_950PR_957D:
+        case DPlatform::ASCEND_950PR_958B:
+        case DPlatform::ASCEND_950PR_958D:
         case DPlatform::ASCEND_350_355E:
         case DPlatform::ASCEND_350_354F:
             return NPUArch::DAV_3510;

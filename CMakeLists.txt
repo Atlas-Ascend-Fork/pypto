@@ -160,6 +160,11 @@ if (ENABLE_FEATURE_PYTHON_FRONT_END)
                 framework/src/platform/parser/simulation_platform/platform_config/Ascend950DT_9581X.ini
                 framework/src/platform/parser/simulation_platform/platform_config/Ascend950DT_9582.ini
                 framework/src/platform/parser/simulation_platform/platform_config/Ascend950PR_9589.ini
+                framework/src/platform/parser/simulation_platform/platform_config/Ascend950PR_957b.ini
+                framework/src/platform/parser/simulation_platform/platform_config/Ascend950PR_957bx.ini
+                framework/src/platform/parser/simulation_platform/platform_config/Ascend950PR_957d.ini
+                framework/src/platform/parser/simulation_platform/platform_config/Ascend950PR_958b.ini
+                framework/src/platform/parser/simulation_platform/platform_config/Ascend950PR_958d.ini
                 framework/src/platform/parser/simulation_platform/platform_config/Kirin9030.ini
                 framework/src/platform/parser/simulation_platform/platform_config/KirinX90.ini
                 framework/src/platform/parser/simulation_platform/platform_config/Kirin9050.ini

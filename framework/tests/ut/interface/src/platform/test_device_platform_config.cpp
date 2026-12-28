@@ -56,6 +56,11 @@ TEST_F(TestDevicePlatformConfig, StringToDPlatformAllMappings)
     EXPECT_EQ(StringToDPlatform("Ascend950DT_9581X"), DPlatform::ASCEND_950DT_9581X);
     EXPECT_EQ(StringToDPlatform("Ascend950DT_9582"), DPlatform::ASCEND_950DT_9582);
     EXPECT_EQ(StringToDPlatform("Ascend950PR_9589"), DPlatform::ASCEND_950PR_9589);
+    EXPECT_EQ(StringToDPlatform("Ascend950PR_957b"), DPlatform::ASCEND_950PR_957B);
+    EXPECT_EQ(StringToDPlatform("Ascend950PR_957bx"), DPlatform::ASCEND_950PR_957BX);
+    EXPECT_EQ(StringToDPlatform("Ascend950PR_957d"), DPlatform::ASCEND_950PR_957D);
+    EXPECT_EQ(StringToDPlatform("Ascend950PR_958b"), DPlatform::ASCEND_950PR_958B);
+    EXPECT_EQ(StringToDPlatform("Ascend950PR_958d"), DPlatform::ASCEND_950PR_958D);
     EXPECT_EQ(StringToDPlatform("Kirin9030"), DPlatform::KIRIN_9030);
     EXPECT_EQ(StringToDPlatform("KirinX90"), DPlatform::KIRIN_X90);
     EXPECT_EQ(StringToDPlatform("Kirin9050"), DPlatform::KIRIN_9050);
@@ -277,6 +282,29 @@ TEST_F(TestDevicePlatformConfig, INIParserLoadsNew950DT9572Config)
     EXPECT_EQ(socVersion, "Ascend950DT_9572");
 }
 
+TEST_F(TestDevicePlatformConfig, INIParserLoads950PRVariants)
+{
+    const std::pair<std::string, size_t> variants[] = {
+        {"Ascend950PR_957b", 28}, {"Ascend950PR_957bx", 28}, {"Ascend950PR_957d", 28},
+        {"Ascend950PR_958b", 32}, {"Ascend950PR_958d", 32},
+    };
+    for (const auto& [socVersion, coreCount] : variants) {
+        SCOPED_TRACE(socVersion);
+        EXPECT_EQ(DPlatformToNPUArch(StringToDPlatform(socVersion)), NPUArch::DAV_3510);
+        INIParser parser(socVersion);
+        std::string value;
+        ASSERT_TRUE(parser.GetStringVal(version, socVersionInfo, value));
+        EXPECT_EQ(value, socVersion);
+        ASSERT_TRUE(parser.GetStringVal(version, npuArchInfo, value));
+        EXPECT_EQ(value, "3510");
+        size_t count = 0;
+        ASSERT_TRUE(parser.GetSizeVal("SoCInfo", "cube_core_cnt", count));
+        EXPECT_EQ(count, coreCount);
+        ASSERT_TRUE(parser.GetSizeVal("SoCInfo", "vector_core_cnt", count));
+        EXPECT_EQ(count, 2 * coreCount);
+    }
+}
+
 TEST_F(TestDevicePlatformConfig, INIParserLoadsNew950PR9589Config)
 {
     INIParser parser("Ascend950PR_9589");
@@ -409,8 +437,9 @@ TEST_F(TestDevicePlatformConfig, DifferentPlatformDifferentMemory)
 TEST_F(TestDevicePlatformConfig, L0MxSizeOnlyConfiguredFor950Series)
 {
     const std::string mxSocVersions[] = {
-        "Ascend950DT_9572", "Ascend950DT_9581", "Ascend950DT_9581X",
-        "Ascend950DT_9582", "Ascend950PR_9579", "Ascend950PR_9589",
+        "Ascend950DT_9572", "Ascend950DT_9581", "Ascend950DT_9581X", "Ascend950DT_9582",
+        "Ascend950PR_9579", "Ascend950PR_9589", "Ascend950PR_957b",  "Ascend950PR_957bx",
+        "Ascend950PR_957d", "Ascend950PR_958b", "Ascend950PR_958d",
     };
     for (const auto& socVersion : mxSocVersions) {
         INIParser parser(socVersion);

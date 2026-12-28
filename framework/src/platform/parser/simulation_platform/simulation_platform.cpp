@@ -48,6 +48,11 @@ const std::unordered_map<std::string, std::string> legacyDevicePlatformMap = {
     {"ASCEND_950DT_9582", "Ascend950DT_9582"},
     {"ASCEND_950PR_9582", "Ascend950PR_9589"},
     {"ASCEND_950PR_9589", "Ascend950PR_9589"},
+    {"ASCEND_950PR_957B", "Ascend950PR_957b"},
+    {"ASCEND_950PR_957BX", "Ascend950PR_957bx"},
+    {"ASCEND_950PR_957D", "Ascend950PR_957d"},
+    {"ASCEND_950PR_958B", "Ascend950PR_958b"},
+    {"ASCEND_950PR_958D", "Ascend950PR_958d"},
     {"KIRIN_9030", "Kirin9030"},
     {"KIRIN_X90", "KirinX90"},
     {"KIRIN_9050", "Kirin9050"},
@@ -94,7 +99,8 @@ std::string SimulationPlatform::GetDevicePlatform()
     if (StringToDPlatform(socVersion) == DPlatform::UNKNOWN_DEVICE) {
         PLATFORM_LOGW("Invalid soc version:%s, expected one of Ascend910B1, Ascend910B2, Ascend910B3, Ascend910B4, "
                       "Ascend910_9363, Ascend950DT_9572, Ascend950PR_9579, Ascend950DT_9581, Ascend950DT_9581X, "
-                      "Ascend950DT_9582, Ascend950PR_9589, Kirin9030, KirinX90, Kirin9050, Ascend350_355e, "
+                      "Ascend950DT_9582, Ascend950PR_9589, Ascend950PR_957b, Ascend950PR_957bx, Ascend950PR_957d, "
+                      "Ascend950PR_958b, Ascend950PR_958d, Kirin9030, KirinX90, Kirin9050, Ascend350_355e, "
                       "Ascend350_354f, use default platform.",
                       socVersion.c_str());
         return DEFAULT_SOC_VERSION;
