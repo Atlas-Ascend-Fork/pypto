@@ -53,7 +53,7 @@ pypto_pro.language.move(
 | relu_pre_mode | 输入 | 可选，L0C Buffer→UB或L1 Buffer搬运时是否开启随路ReLU操作，[pypto_pro.language.ReluPreMode](../basic_data_structures/ReluPreMode.md)类型。 |
 | scale | 输入 | 可选，是否启用量化功能及设置量化模式下的量化参数，数据在搬出L0C Buffer时由Fixpipe乘以该比例并转换到目的数据类型。不支持与双目标搬运（AccToVecMode.DualModeSplitM / AccToVecMode.DualModeSplitN）同时使用。不同的传入形式会影响量化粒度，支持如下类型：<br>- **整型或浮点型常量**：先按数值转换为浮点值，再编码为FP32位模式（如scale = 2与scale = 2.0的编码结果相同），适用于整块Tile使用同一比例。<br>- **运行时标量表达式**：量化比例在运行时确定，需按数据类型传值。<br>&nbsp;&nbsp;- DT_FP32：直接传原始比例值（如0.5）。<br>&nbsp;&nbsp;- DT_INT32、DT_INT64：传预编码的float32位模式转成的整数（如0.5对应的位模式整数0x3F000000）。<br>- **Tile类型**：每列使用独立比例，需满足以下要求：<br>&nbsp;&nbsp;- 目标存储区域必须为Fixpipe Buffer。<br>&nbsp;&nbsp;- shape为[1, N]（列量化），N必须是16的倍数且N ≤ 512。<br>&nbsp;&nbsp;- dtype为DT_INT64。<br>&nbsp;&nbsp;- 目的操作数的Tile数据类型为DT_INT8时，Fixpipe Buffer中的Tile每个DT_INT64元素的bit46需置1，用于选择有符号量化；未置位时L0C Buffer中的负值会被按无符号解读。<br>&nbsp;&nbsp;- 用户需要先把比例数据从GM搬到L1 Buffer，再搬到Fixpipe Buffer，并完成MTE1→FIX同步。|
 | phase | 输入 | 可选，L0C Buffer搬运时是否启用unit_flag同步，详见[Cube计算进阶](../../../../guide/programming_guide/pro/development/advanced_programming/cube_computation_advanced_usage.md)。 |
-| transpose | 输入 | 可选，布尔类型，默认值为`False`。L1 Buffer到L0 Buffer搬运过程中是否进行小分形转置，仅支持src_tile为卷积Tile（NDC1HWC0/NC1HWC0/NC1HW1HW0C0/NDC1HW1HW0C0/FRACTAL_Z/FRACTAL_Z_3D）的情况。src_tile为de/dy输出梯度窗口时必须配置为`True`。 |
+| transpose | 输入 | 可选，布尔类型，默认值为`False`，L1 Buffer到L0 Buffer搬运过程中是否进行小分形转置，仅支持src_tile为卷积Tile（NDC1HWC0/NC1HWC0/NC1HW1HW0C0/NDC1HW1HW0C0/FRACTAL_Z/FRACTAL_Z_3D）的情况。 |
 
 ## 约束说明
 
@@ -61,7 +61,6 @@ pypto_pro.language.move(
 
   - src_tile必须为L1 Buffer上的**4维**打包权重布局``[Cin1HkWk, Cout/16, 16, Cin0]``（FRACTAL_Z）或``[Cin1KdKhKw, Cout/16, 16, Cin0]``（FRACTAL_Z_3D），折叠为L0B上的2维Right矩阵``[Cin1HkWk × Cin0, Cout1 × Cout0]``；5维``[C1, H, W, N, C0]``形式不支持该路径。
   - **offset为必配参数**：``[offset_k, offset_n]``表示折叠后矩阵内的窗口起始位置（TEXTRACT的indexRow/indexCol）；``[0, 0]``取左上角窗口，允许L1 Tile大于L0 Tile时分块提取。
-  - 配置``transpose=True``时，TEXTRACT在搬运过程中进行小分形转置。
   - NC1HWC0/NDC1HWC0的fmap窗口不走move：fmap展开使用[pypto_pro.language.img2col](img2col.md)。
 
 - de/dy窗口转置折叠约束（src_tile为NC1HWC0/NDC1HWC0特征图窗口或NC1HW1HW0C0/NDC1HW1HW0C0分形窗口，且`transpose=True`时）：

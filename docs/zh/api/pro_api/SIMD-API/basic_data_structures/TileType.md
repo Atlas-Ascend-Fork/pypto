@@ -47,7 +47,7 @@ pypto_pro.language.TileType(
 | fractal | 输入 | 可选，分形大小，可取32、512、1024或None（默认）。L0C Buffer中的FP32/INT32 Tile默认且仅支持fractal=1024；L1 Buffer中layout为ZZ或NN的DT_FP8E8M0 Tile及L0A_MX Buffer/L0B_MX Buffer中的Tile默认且仅支持fractal=32；其他取值要求由具体Tile API决定。 |
 | pad | 输入 | 可选，填充模式，支持[pypto_pro.language.TilePad](TilePad.md)类型或int类型。当为int类型时取值范围为[0, 3]：<br>- 0：不填充。<br>- 1：补零。<br>- 2：补最大值。<br>- 3：补最小值。<br>值无效时报ValueError，类型错误时报TypeError。 |
 | compact | 输入 | 可选，Tile缓冲区的紧凑布局模式，描述Tile在搬运、重排和矩阵计算路径中的布局解释方式，不改变数据类型，也不代替valid_shape对实际有效区域的描述。取值如下：<br>- **0**：不启用紧凑模式。此时L1 Buffer→L0A Buffer/L0B Buffer的[move](../memory_data_movement/move.md)完全按物理shape搬运，set_validshape在该搬运路径上不生效。<br>- **1（默认）**：使用普通紧凑模式。数据在valid_shape向上对齐到分形粒度的有效空间内连续排布，Tile声明的其余空间空闲在尾部，详见[普通紧凑模式的数据排布](#普通紧凑模式的数据排布)。<br>&nbsp;&nbsp;- 通常用于尾块场景，与set_validshape搭配使用。<br>&nbsp;&nbsp;- 在L1 Buffer上配置与否对结果无影响。<br>&nbsp;&nbsp;- 与phase搭配使用时，如果存在尾块，L0C Buffer必须配置compact=1，否则可能会卡死。<br>&nbsp;&nbsp;- compact不会填充无效区域，需要填充时通过pad参数或fillpad补齐。<br>&nbsp;&nbsp;- compact不改变缓冲区的分配大小，只改变数据在缓冲区内的排布，因此把多个Tile拼成一个更宽的操作数时需特别注意地址偏移，此时需显式配置compact=0，详见[多Tile拼接的尾块处理](#多tile拼接的尾块处理)。<br>- **2**：使用RowPlusOne紧凑模式。仅在UB Tile中配置，用于避免以该Tile为源作搬运时的bank冲突，详见[RowPlusOne紧凑模式的数据排布](#rowplusone紧凑模式的数据排布)。NZ格式下每个分形列多预留一行物理空间，供分形列错开起始位置。声明`shape`时须计入这行填充。有效行数可在声明时通过`valid_shape`指定，也可在动态模式下通过`set_validshape`设置。 |
-| strides | 输入 | 可选，H轴和W轴的扩张步长，格式为[stride_h, stride_w]，两项均为编译期正整数，默认值为[1, 1]。仅卷积Tile（ConvTile，layout取NC1HWC0、NDC1HWC0、FRACTAL_Z或FRACTAL_Z_3D）支持。 |
+| strides | 输入 | 可选，H轴和W轴的扩张步长，格式为[stride_h, stride_w]，两项均为编译期正整数，且取值范围为[1, 255]，默认值为[1, 1]。仅卷积Tile（ConvTile，layout取NC1HWC0、NDC1HWC0、NC1HW1HW0C0、NDC1HW1HW0C0、FRACTAL_Z或FRACTAL_Z_3D）支持该参数，普通Tile传入会报错。 |
 
 ## 约束说明
 
