@@ -2,6 +2,9 @@
 
 ## 产品支持情况
 
+<!-- npu="960" id4 -->
+- Ascend 960DT系列产品：支持
+<!-- end id4 -->
 <!-- npu="950" id1 -->
 - Ascend 950PR&950DT系列产品：支持
 <!-- end id1 -->
@@ -27,6 +30,16 @@ class CastLayout(enum.Enum):
      TWO = ...  # 第三半区（FP4类型4x扩展/缩窄时使用）
      THREE = ...  # 第四半区（FP4类型4x扩展/缩窄时使用）
 ```
+
+## 约束说明
+
+<!-- npu="950" id6 -->
+Ascend 950PR&950DT系列产品上，[vf.astype](../type_conversion/astype.md#约束说明)缩窄位宽时，preg和layout未选中的位置值不确定。
+<!-- end id6 -->
+
+<!-- npu="960" id5 -->
+Ascend 960DT系列产品上，[vf.astype_reciprocal](../type_conversion/astype_reciprocal.md)使用ZERO或ONE选取偶数或奇数下标的源元素。[vf.astype](../type_conversion/astype.md#约束说明)将DT_FP16或DT_INT16转换为DT_INT4时，每两个结果打包成一个字节。ZERO、ONE、TWO、THREE分别选择每4个目标字节中的第0、1、2、3个字节。
+<!-- end id5 -->
 
 ## 调用示例
 

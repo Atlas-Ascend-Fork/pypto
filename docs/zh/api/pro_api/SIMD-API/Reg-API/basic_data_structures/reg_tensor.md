@@ -2,6 +2,9 @@
 
 ## 产品支持情况
 
+<!-- npu="960" id4 -->
+- Ascend 960DT系列产品：支持
+<!-- end id4 -->
 <!-- npu="950" id1 -->
 - Ascend 950PR&950DT系列产品：支持
 <!-- end id1 -->
@@ -37,12 +40,19 @@ reg_tensor(dtype: DType) -> reg_tensor
   | dtype | 元素宽度 | 元素个数 |
   |---|---|---|
   | DT_INT8 / DT_UINT8 / DT_HF8 / DT_FP8E4M3FN / DT_FP8E5M2 / DT_FP8E8M0 | 8 bit | 256 |
+  | DT_INT4 / DT_UINT4 | 4 bit（每字节打包2个元素） | 256（逻辑512） |
   | DT_FP4 / DT_FP4E2M1 / DT_FP4E1M2 | 4 bit（b8 打包存储，2 元素/字节） | 256（逻辑 512） |
   | DT_INT16 / DT_UINT16 / DT_FP16 / DT_BF16 | 16 bit | 128 |
   | DT_INT32 / DT_UINT32 / DT_FP32 | 32 bit | 64 |
   | DT_INT64 / DT_UINT64 | 64 bit | 32 |
 
+  DT_INT4和DT_UINT4支持与DT_UINT8的[位重解释](../type_conversion/bit_cast.md)。DT_UINT4不支持数值转换。
+
   > **FP8/FP4 说明**：FP8 类型（DT_FP8E4M3FN、DT_FP8E5M2、DT_FP8E8M0、DT_HF8）为 8 位浮点存储类型，仅支持数据搬运（load_align/store_align）、数据填充（full）和类型转换（astype），不支持直接参与算术运算。FP4 类型（DT_FP4E2M1、DT_FP4E1M2、DT_FP4）为 4 位浮点存储类型，两个元素打包在一个字节中（b8 存储），同样仅支持搬运、填充和类型转换。使用时需通过vf.astype转换为 FP32/BF16/FP16 进行计算。
+
+  <!-- npu="960" id5 -->
+  Ascend 960DT系列产品还支持[DT_FP8E6M2](../../basic_data_structures/DataType.md#约束说明)。每个元素占8位，一个寄存器存储256个元素。
+  <!-- end id5 -->
 
 - vf.reg_tensor为类型声明，不产生返回值。寄存器由赋值形式自动声明（如reg = vf.load_align(...)或reg = vf.add(...)）。
 

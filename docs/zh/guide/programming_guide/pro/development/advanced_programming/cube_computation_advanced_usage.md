@@ -143,6 +143,38 @@ with pl.section_cube():
 
 matmul 结果需要 Vector 核做后处理（如 softmax）时，必须通过 move 将累加器数据搬到 UB，store 只能直接写 GM，无法在 UB 上做后续计算。以 Flash Attention 的 QK matmul 为例：
 
+<!-- npu="960" id3 -->
+#### 单目标搬运（Ascend 960DT系列产品）
+
+使用单目标方式将整个Tile搬入一个Vector核的UB，需按完整Tile调整接收端的形状和Buffer大小。
+
+将Q和转置后的K沿归约维各分成两块，分别记为`q0`、`q1`和`kt0`、`kt1`。两次矩阵乘法的结果累加到`ac`中，再一次性搬入`qk_vec`。
+
+以下片段中，`ac`、`qk_vec`和`tmp`的形状均为[64, 64]，保存每行最大值的`row_max`使用[64, 1]的DN布局。这四个Tile的数据类型均为FP32。
+
+```python
+with pl.section_cube():
+    pl.system.set_mm_layout_transform(enabled=True)
+    ac = acc.current()
+    pl.matmul(ac, q0, kt0, phase=pl.AccPhase.Partial)
+    pl.matmul_acc(ac, ac, q1, kt1, phase=pl.AccPhase.Final)
+    pl.move(qk_vec, ac, acc_to_vec_mode=pl.AccToVecMode.SingleModeVec0,
+            phase=pl.STPhase.Final)
+    pl.system.set_cross_core(pipe=pl.PipeType.FIX, event_id=0)
+    pl.system.set_mm_layout_transform(enabled=False)
+
+with pl.section_vector():
+    pl.system.wait_cross_core(pipe=pl.PipeType.V, event_id=0)
+    # softmax：求每行最大值，再从该行各元素中减去最大值
+    pl.maximum(row_max, qk_vec, tmp, dim=0)
+    pl.expand_sub(tmp, qk_vec, row_max, dim=0)
+    # ... exp / sum / scale ...
+```
+<!-- end id3 -->
+
+<!-- npu="950" id4 -->
+#### DualModeSplitN模式下的双目标搬运（Ascend 950PR&950DT系列产品）
+
 ```python
 with pl.section_cube():
     ac = acc.current()
@@ -162,6 +194,7 @@ with pl.section_vector():
     # ... exp / sum / scale ...
     pl.store(p_buf, qk_vec, [...])
 ```
+<!-- end id4 -->
 
 ## Phase常见错误
 

@@ -2,6 +2,9 @@
 
 ## 产品支持情况
 
+<!-- npu="960" id4 -->
+- Ascend 960DT系列产品：支持
+<!-- end id4 -->
 <!-- npu="950" id1 -->
 - Ascend 950PR&950DT系列产品：支持
 <!-- end id1 -->
@@ -33,7 +36,13 @@ class VFRoundMode(enum.Enum):
 
 ## 约束说明
 
-无。
+<!-- npu="950" id6 -->
+Ascend 950PR&950DT系列产品上，[vf.astype](../type_conversion/astype.md)将DT_FP32转换为DT_BF16时不支持CAST_ODD。将DT_BF16转换为DT_FP8E8M0时，可省略`round_mode`或指定CAST_RINT。
+<!-- end id6 -->
+
+<!-- npu="960" id5 -->
+Ascend 960DT系列产品上，[vf.astype](../type_conversion/astype.md)将DT_FP32转换为DT_BF16时支持CAST_ODD。将DT_BF16转换为DT_FP8E8M0时，必须显式指定CAST_CEIL或CAST_TRUNC。
+<!-- end id5 -->
 
 ## 调用示例
 

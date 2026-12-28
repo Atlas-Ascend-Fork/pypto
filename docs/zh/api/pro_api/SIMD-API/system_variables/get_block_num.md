@@ -2,6 +2,9 @@
 
 ## 产品支持情况
 
+<!-- npu="960" id4 -->
+- Ascend 960DT系列产品：支持
+<!-- end id4 -->
 <!-- npu="950" id1 -->
 - Ascend 950PR&950DT系列产品：支持
 <!-- end id1 -->
@@ -28,7 +31,13 @@ pypto_pro.language.get_block_num() -> int
 
 ## 约束说明
 
-无。
+<!-- npu="950" id5 -->
+Ascend 950PR&950DT系列产品的混合Kernel中，每个逻辑Block有一个AIC和两个AIV。
+<!-- end id5 -->
+
+<!-- npu="960" id6 -->
+Ascend 960DT系列产品的混合Kernel中，每个逻辑Block有一个AIC和一个AIV。
+<!-- end id6 -->
 
 ## 返回值说明
 
@@ -37,7 +46,7 @@ Kernel启动配置和核数限制参见[blockDim的含义与设置](../../../../
 按逻辑Block切分数据时，以本接口返回值作为循环步长。
 
 仅启动Cube（AIC）或仅启动Vector（AIV）时，该值等于执行域逻辑核数。
-在AIC:AIV为1:2的混合Kernel中，该值表示逻辑Block数；AIC逻辑核数为`get_block_num()`，
+在混合Kernel中，该值表示逻辑Block数。AIC逻辑核数为`get_block_num()`，
 AIV逻辑核数为`get_block_num() * get_subblock_num()`。按AIV逻辑核切分数据时，以该核数作为循环步长。
 
 ## 调用示例

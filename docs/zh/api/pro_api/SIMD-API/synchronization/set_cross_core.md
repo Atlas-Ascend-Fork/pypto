@@ -2,6 +2,9 @@
 
 ## 产品支持情况
 
+<!-- npu="960" id4 -->
+- Ascend 960DT系列产品：支持
+<!-- end id4 -->
 <!-- npu="950" id1 -->
 - Ascend 950PR&950DT系列产品：支持
 <!-- end id1 -->
@@ -34,10 +37,18 @@ pypto_pro.language.system.set_cross_core(
 | 参数名 | 输入/输出 | 说明 |
 |---|---|---|
 | pipe | 输入 | [pypto_pro.language.PipeType](../basic_data_structures/PipeType.md)枚举值，表示发送信号所在的硬件流水。该流水中的前序指令完成后，SET才生效。pipe可取M、V、MTE1、MTE2、MTE3、FIX；当sync_mode为INTRA_BLOCK（默认）或UNICAST_BLOCK时，还可取S。所有模式均不支持ALL。SET与配对的pypto_pro.language.system.wait_cross_core可以使用不同的pipe。 |
-| event_id | 输入 | 核间同步事件ID。支持整型常量或运行时整型标量表达式。整型常量当前只能取0～15。动态表达式须由调用方保证运行时取值合法：INTER_BLOCK、INTER_SUBBLOCK、INTRA_BLOCK取0～15；UNICAST_BLOCK在AIV侧取0～15，在AIC侧取0～31。UNICAST_BLOCK中，AIV0发送的0～15与AIC等待的0～15配对，AIV1发送的0～15与AIC等待的16～31配对；AIC发送的0～15与AIV0等待的0～15配对，AIC发送的16～31与AIV1等待的0～15配对。每个事件ID对应的计数器取值范围为0～15；同一事件的信号未被WAIT消费时，连续发送超过15次SET会触发异常并中断执行。对于INTER_BLOCK、INTER_SUBBLOCK和INTRA_BLOCK，同一核复用事件ID或将同一事件ID用于不同同步模式前，必须完成该事件ID在前一同步过程中的所有SET和WAIT。与[pypto_pro.language.system.sync_all](sync_all.md#约束说明)同时使用时，须避开HARD模式占用的事件ID；使用自动流水编排时，还应避免与其分配的事件ID冲突。同一核连续发送多个SET时，不保证不同事件ID之间的生效顺序；存在先后依赖时，应先完成前一组SET/WAIT。 |
+| event_id | 输入 | 核间同步事件ID。支持整型常量或运行时整型标量表达式。INTER_BLOCK、INTER_SUBBLOCK、INTRA_BLOCK取0～15。UNICAST_BLOCK的取值范围和配对方式见[约束说明](#约束说明)。使用动态表达式时，须由调用方保证运行时取值合法。每个事件ID对应的计数器取值范围为0～15；同一事件的信号未被WAIT消费时，连续发送超过15次SET会触发异常并中断执行。对于INTER_BLOCK、INTER_SUBBLOCK和INTRA_BLOCK，同一核复用事件ID或将同一事件ID用于不同同步模式前，必须完成该事件ID在前一同步过程中的所有SET和WAIT。与[pypto_pro.language.system.sync_all](sync_all.md#约束说明)同时使用时，须避开HARD模式占用的事件ID；使用自动流水编排时，还应避免与其分配的事件ID冲突。同一核连续发送多个SET时，不保证不同事件ID之间的生效顺序；存在先后依赖时，应先完成前一组SET/WAIT。 |
 | sync_mode | 输入 | 核间同步模式，用于指定参与同步的核以及SET/WAIT信号的配对方式。建议与配对的pypto_pro.language.system.wait_cross_core使用相同模式；实际使用时须确保参与核和事件ID正确配对。取值参见[pypto_pro.language.CrossCoreSyncMode](../basic_data_structures/CrossCoreSyncMode.md)。 |
 
 ## 约束说明
+
+<!-- npu="960" id5 -->
+- Ascend 960DT系列产品的混合Kernel中，每个逻辑Block包含一个AIC和一个AIV。使用`INTRA_BLOCK`或`UNICAST_BLOCK`时，AIC和AIV使用相同的`event_id`配对，取值为0～15。
+<!-- end id5 -->
+
+<!-- npu="950" id6 -->
+- Ascend 950PR&950DT系列产品的混合Kernel中，每个逻辑Block包含一个AIC和两个AIV。使用`UNICAST_BLOCK`时，AIV侧的`event_id`取0～15，AIC侧取0～31。AIV0的事件ID与AIC侧相同，AIV1的事件ID加16后与AIC侧配对。两个方向的配对规则相同。
+<!-- end id6 -->
 
 - 必须存在与当前调用匹配的pypto_pro.language.system.wait_cross_core，并保证所有参与同步的核均能到达同步点，否则可能发生死锁。
 - SET使用PIPE S时，仅支持INTRA_BLOCK和UNICAST_BLOCK模式；wait_cross_core的PIPE S限制不同，详见其[参数说明](wait_cross_core.md#参数说明)。
@@ -61,7 +72,10 @@ with pl.section_vector():
     )
 ```
 
-### INTER_SUBBLOCK
+<!-- npu="950" id7 -->
+### INTER_SUBBLOCK（Ascend 950PR&950DT系列产品）
+
+以下示例适用于同一逻辑Block内有两个AIV的场景。
 
 ```python
 with pl.section_vector():
@@ -72,12 +86,13 @@ with pl.section_vector():
         sync_mode=pl.CrossCoreSyncMode.INTER_SUBBLOCK,
     )
 ```
+<!-- end id7 -->
 
 ### INTRA_BLOCK
 
 ```python
 with pl.section_vector():
-    # AIV0和AIV1完成前置操作后分别发送信号。
+    # 每个AIV完成前置操作后发送信号。
     pl.system.set_cross_core(
         pipe=pl.PipeType.MTE3,
         event_id=2,
@@ -100,6 +115,30 @@ with pl.section_vector():
 
 ### 完整Kernel示例
 
+示例将64行数据平均分配给同一逻辑Block内的AIV。请根据产品选择一组`VEC_ROWS`配置，与下方的Kernel代码放在同一个Python文件中。
+
+<!-- npu="950" id8 -->
+#### VEC_ROWS配置（Ascend 950PR&950DT系列产品）
+
+两个AIV各处理32行。
+
+```python
+VEC_ROWS = 32
+```
+<!-- end id8 -->
+
+<!-- npu="960" id9 -->
+#### VEC_ROWS配置（Ascend 960DT系列产品）
+
+一个AIV处理全部64行。
+
+```python
+VEC_ROWS = 64
+```
+<!-- end id9 -->
+
+#### 公共Kernel代码
+
 ```python
 import pypto_pro.language as pl
 
@@ -118,21 +157,21 @@ def cross_core_kernel(
 
     with pl.section_vector():
         sub_index = pl.get_subblock_idx()
-        off = sub_index * 32
+        off = sub_index * VEC_ROWS
 
         tile_x = pl.make_tile(
-            pl.TileType(shape=[32, 64], dtype=pl.DT_FP32, target_memory=pl.MemorySpace.Vec),
+            pl.TileType(shape=[VEC_ROWS, 64], dtype=pl.DT_FP32, target_memory=pl.MemorySpace.Vec),
             addr=0x0000)
         tile_y = pl.make_tile(
-            pl.TileType(shape=[32, 64], dtype=pl.DT_FP32, target_memory=pl.MemorySpace.Vec),
-            addr=0x2000)
-        tile_sum = pl.make_tile(
-            pl.TileType(shape=[32, 64], dtype=pl.DT_FP32, target_memory=pl.MemorySpace.Vec),
+            pl.TileType(shape=[VEC_ROWS, 64], dtype=pl.DT_FP32, target_memory=pl.MemorySpace.Vec),
             addr=0x4000)
+        tile_sum = pl.make_tile(
+            pl.TileType(shape=[VEC_ROWS, 64], dtype=pl.DT_FP32, target_memory=pl.MemorySpace.Vec),
+            addr=0x8000)
         tile_nz = pl.make_tile(
-            pl.TileType(shape=[32, 64], dtype=pl.DT_FP32, target_memory=pl.MemorySpace.Vec,
+            pl.TileType(shape=[VEC_ROWS, 64], dtype=pl.DT_FP32, target_memory=pl.MemorySpace.Vec,
                         layout=pl.NZ),
-            addr=0x6000)
+            addr=0xC000)
 
         pl.load(tile_x, x, [off, 0])
         pl.load(tile_y, y, [off, 0])

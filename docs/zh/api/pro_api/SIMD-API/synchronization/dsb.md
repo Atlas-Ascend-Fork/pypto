@@ -2,6 +2,9 @@
 
 ## 产品支持情况
 
+<!-- npu="960" id4 -->
+- Ascend 960DT系列产品：支持
+<!-- end id4 -->
 <!-- npu="950" id1 -->
 - Ascend 950PR&950DT系列产品：支持
 <!-- end id1 -->
@@ -54,17 +57,22 @@ def dsb_kernel(
     a: pl.Tensor[[64, 128], pl.DT_FP16],
     out: pl.Tensor[[64, 128], pl.DT_FP16],
 ):
-    tt = pl.TileType(shape=[64, 128], dtype=pl.DT_FP16, target_memory=pl.MemorySpace.Vec)
-    tile_a = pl.make_tile(tt, addr=0x0000)
-    tile_out = pl.make_tile(tt, addr=0x0200)
-    pl.load(tile_a, a, [0, 0])
-    pl.add(tile_out, tile_a, tile_a)
-    pl.store(out, tile_out, [0, 0])
+    with pl.section_vector():
+        tt = pl.TileType(shape=[64, 128], dtype=pl.DT_FP16, target_memory=pl.MemorySpace.Vec)
+        tile_a = pl.make_tile(tt, addr=0x0000)
+        tile_out = pl.make_tile(tt, addr=0x4000)
+        pl.load(tile_a, a, [0, 0])
+        pl.system.sync_src(set_pipe=pl.PipeType.MTE2, wait_pipe=pl.PipeType.V, event_id=0)
+        pl.system.sync_dst(set_pipe=pl.PipeType.MTE2, wait_pipe=pl.PipeType.V, event_id=0)
+        pl.add(tile_out, tile_a, tile_a)
+        pl.system.sync_src(set_pipe=pl.PipeType.V, wait_pipe=pl.PipeType.MTE3, event_id=0)
+        pl.system.sync_dst(set_pipe=pl.PipeType.V, wait_pipe=pl.PipeType.MTE3, event_id=0)
+        pl.store(out, tile_out, [0, 0])
 
-    # MTE3的store完成后，排序GM访问（本核），后续（如跨核信号写入）可见此前写入。
-    pl.system.sync_src(set_pipe=pl.PipeType.MTE3, wait_pipe=pl.PipeType.S, event_id=0)
-    pl.system.sync_dst(set_pipe=pl.PipeType.MTE3, wait_pipe=pl.PipeType.S, event_id=0)
-    pl.system.dsb(scope=pl.MemDsb.DDR)
+        # MTE3的store完成后，排序GM访问（本核），后续（如跨核信号写入）可见此前写入。
+        pl.system.sync_src(set_pipe=pl.PipeType.MTE3, wait_pipe=pl.PipeType.S, event_id=0)
+        pl.system.sync_dst(set_pipe=pl.PipeType.MTE3, wait_pipe=pl.PipeType.S, event_id=0)
+        pl.system.dsb(scope=pl.MemDsb.DDR)
 ```
 
 该示例在store之后用MTE3→S事件对排空MTE3队列，随后dsb(DDR)保证本核后续访存（示例中未画出的信号写入，例如前端的 pl.atomic_add）排在GM写入之后。

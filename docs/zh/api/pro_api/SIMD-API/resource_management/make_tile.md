@@ -2,6 +2,9 @@
 
 ## 产品支持情况
 
+<!-- npu="960" id4 -->
+- Ascend 960DT系列产品：支持
+<!-- end id4 -->
 <!-- npu="950" id1 -->
 - Ascend 950PR&950DT系列产品：支持
 <!-- end id1 -->
@@ -46,7 +49,13 @@ pypto_pro.language.make_tile(
 
 多个Tile的地址范围不得发生非预期重叠；需要有意复用同一块Buffer时，调用方必须自行保证访存时序正确。
 
-UB空间的物理大小为256KB。纯SIMD Kernel下，Tile地址区间须在0~248KB内，高地址端8KB为内部保留区，不得占用；含SIMT的混合Kernel还受静态与动态共享空间合计不超过216KB的用户UB额度限制。
+<!-- npu="960" id6 -->
+Ascend 960DT系列产品每个AIV的UB物理容量为384KB。可用于Tile的空间取决于编译配置和预留空间。设置`addr`时，须确保整个Tile位于可用范围内。若编译时提示跳过容量校验，仍需自行核对Tile的起始地址和占用字节数。
+<!-- end id6 -->
+
+<!-- npu="950" id5 -->
+Ascend 950PR&950DT系列产品的UB空间的物理大小为256KB。纯SIMD Kernel下，Tile地址区间须在0~248KB内，高地址端8KB为内部保留区，不得占用；含SIMT的混合Kernel还受静态与动态共享空间合计不超过216KB的用户UB额度限制。
+<!-- end id5 -->
 
 ## 返回值说明
 

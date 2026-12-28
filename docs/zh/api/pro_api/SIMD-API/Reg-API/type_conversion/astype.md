@@ -2,6 +2,9 @@
 
 ## 产品支持情况
 
+<!-- npu="960" id4 -->
+- Ascend 960DT系列产品：支持
+<!-- end id4 -->
 <!-- npu="950" id1 -->
 - Ascend 950PR&950DT系列产品：支持
 <!-- end id1 -->
@@ -20,7 +23,7 @@ vf.astype用于数据类型精度转换，将源操作数数据类型转换成�
 
 - **layout**（pypto_pro.language.CastLayout）：源操作数和目的操作数位宽不同时，单条指令计算量以位宽更大的数据类型为准，layout用于控制位宽小的元素在寄存器中的排布方式。pypto_pro.language.CastLayout.ZERO放置在偶数索引位置，pypto_pro.language.CastLayout.ONE放置在奇数索引位置。FP4类型还支持pypto_pro.language.CastLayout.TWO/pypto_pro.language.CastLayout.THREE模式（4x扩展/缩窄时使用）。
 - **saturate**（pypto_pro.language.SaturateMode）：用于设置饱和与不饱和模式。饱和模式下，超出目标类型表示范围的值会被截断为目标类型的最大/最小值；非饱和模式下，超出范围的值行为因转换场景而异（详见[约束说明](#约束说明)）。
-- **mode**（pypto_pro.language.MergeMode）：用于指定写入寄存器数据模式，preg未选择的元素在dst中置零（pypto_pro.language.MergeMode.ZEROING）或保留dst原值（pypto_pro.language.MergeMode.MERGING）。当前设备仅支持pypto_pro.language.MergeMode.ZEROING模式。
+- **mode**（pypto_pro.language.MergeMode）：用于指定preg和layout未选中位置的处理方式，可选pypto_pro.language.MergeMode.ZEROING或pypto_pro.language.MergeMode.MERGING。缩窄位宽时ZEROING的清零规则和支持MERGING的转换方向见[约束说明](#约束说明)。
 - **round_mode**（pypto_pro.language.VFRoundMode）：用于设置舍入模式。仅在可能导致精度损失且支持该舍入模式的转换中生效。
 
 不同数据类型下元素对应的preg位宽不一致，在类型转换时，mask_reg根据输入的源操作数进行有效元素筛选。当源操作数和目的操作数位宽不同时，单条指令计算量以位宽更大的数据类型为准，layout用于控制位宽小的元素在寄存器中的排布方式。
@@ -48,7 +51,15 @@ vf.astype用于数据类型精度转换，将源操作数数据类型转换成�
 ## 函数原型
 
 ```python
-astype(src, preg, /, *, dtype: DType, layout: Optional[CastLayout] = None, round_mode: Optional[VFRoundMode] = None, saturate: Optional[SaturateMode] = None, mode: Optional[MergeMode] = None) -> dst
+astype(
+    src, preg, /, *,
+    dtype: DType,
+    layout: Optional[CastLayout] = None,
+    round_mode: Optional[VFRoundMode] = None,
+    saturate: Optional[SaturateMode] = None,
+    mode: Optional[MergeMode] = None,
+    dst=None
+) -> dst
 ```
 
 ## 参数说明
@@ -59,15 +70,22 @@ astype(src, preg, /, *, dtype: DType, layout: Optional[CastLayout] = None, round
 | preg | 输入 | [mask_reg](../basic_data_structures/mask_reg.md)。preg会按照输入的源操作数来筛选有效元素。 |
 | dtype | 输入 | 必选，指定目标寄存器的数据类型（如pypto_pro.language.DT_FP16、pypto_pro.language.DT_INT32等）。由于类型转换后目标类型与源类型不同，必须显式指定。 |
 | layout | 输入 | 可选，[CastLayout](../basic_data_structures/CastLayout.md)枚举类型。pypto_pro.language.CastLayout.ZERO（偶数半区，默认）或pypto_pro.language.CastLayout.ONE（奇数半区）。当源操作数和目的操作数位宽不同时，控制位宽小的元素在寄存器中的排布方式。FP4类型还支持pypto_pro.language.CastLayout.TWO/pypto_pro.language.CastLayout.THREE模式。具体支持的值因转换路径而异，详见[约束说明](#约束说明)各表。 |
-| round_mode | 输入 | 可选，[VFRoundMode](../basic_data_structures/VFRoundMode.md)枚举类型，浮点舍入模式。默认pypto_pro.language.VFRoundMode.CAST_RINT。不同转换路径支持的舍入模式不同，详见[约束说明](#约束说明)各表。不涉及精度损失的转换路径round_mode标记为UNKNOWN（可省略）。 |
-| saturate | 输入 | 可选，[SaturateMode](../basic_data_structures/SaturateMode.md)枚举类型。pypto_pro.language.SaturateMode.OFF（默认，非饱和）或pypto_pro.language.SaturateMode.ON（饱和）。具体支持的值因转换路径而异，详见[约束说明](#约束说明)各表。标记为UNKNOWN的路径表示不涉及饱和/非饱和选择。 |
-| mode | 输入 | 可选，对应[MergeMode](../basic_data_structures/MergeMode.md)类型。<br>- pypto_pro.language.MergeMode.ZEROING（默认），preg未筛选的元素在dst中置0。<br>- pypto_pro.language.MergeMode.MERGING当前不支持。 |
+| round_mode | 输入 | 可选，[VFRoundMode](../basic_data_structures/VFRoundMode.md)枚举类型，浮点舍入模式。通常默认为pypto_pro.language.VFRoundMode.CAST_RINT。不同转换路径支持的舍入模式不同，详见[约束说明](#约束说明)各表。不涉及精度损失的转换路径round_mode标记为UNKNOWN（可省略）。 |
+| saturate | 输入 | 可选，[SaturateMode](../basic_data_structures/SaturateMode.md)枚举类型。pypto_pro.language.SaturateMode.OFF（通常为默认值，非饱和）或pypto_pro.language.SaturateMode.ON（饱和）。具体支持的值因转换路径而异，详见[约束说明](#约束说明)各表。标记为UNKNOWN的路径表示不涉及饱和/非饱和选择。 |
+| mode | 输入 | 可选，对应[MergeMode](../basic_data_structures/MergeMode.md)类型。<br>- pypto_pro.language.MergeMode.ZEROING（默认），等宽或扩展位宽时，未写入位置的比特清零。缩窄位宽时是否清零见[约束说明](#约束说明)。<br>- pypto_pro.language.MergeMode.MERGING，未写入的位置保留dst的原值。支持范围见[约束说明](#约束说明)。 |
+| dst | 输入 | [reg_tensor](../basic_data_structures/reg_tensor.md)类型，数据类型与dtype指定的目标类型一致。使用MERGING时，必须以关键字参数传入dst。未写入转换结果的位置保留dst中对应元素的值。使用ZEROING时不能传入dst。 |
 
 ## 约束说明
 
+DT_UINT4不支持数值转换。基础转换规则与产品约束不一致时，以对应产品的约束为准。
+
+### 基础转换与参数
+
+支持的数据类型转换见[表1](#table1)。ZEROING模式下，浮点转整数见[表2](#table2)，浮点转浮点见[表3](#table3)，整数转浮点见[表4](#table4)，整数转整数见[表5](#table5)。
+
 - 数据类型约束：
 
-  **表1** 支持的数据类型转换
+  **表1** 支持的数据类型转换<a id="table1"></a>
 
   | src | dst |
   |---|---|
@@ -91,7 +109,7 @@ astype(src, preg, /, *, dtype: DType, layout: Optional[CastLayout] = None, round
 
 - 不同场景下的参数类型转换：
 
-  **表2** 浮点转整数
+  **表2** 浮点转整数<a id="table2"></a>
 
   | src | dst | layout | saturate | mode | round_mode |
   |---|---|---|---|---|---|
@@ -105,7 +123,7 @@ astype(src, preg, /, *, dtype: DType, layout: Optional[CastLayout] = None, round
   | DT_FP32 | DT_INT32 | UNKNOWN | pypto_pro.language.SaturateMode.OFF/pypto_pro.language.SaturateMode.ON | pypto_pro.language.MergeMode.ZEROING | pypto_pro.language.VFRoundMode.CAST_RINT/pypto_pro.language.VFRoundMode.CAST_ROUND/pypto_pro.language.VFRoundMode.CAST_FLOOR/pypto_pro.language.VFRoundMode.CAST_CEIL/pypto_pro.language.VFRoundMode.CAST_TRUNC |
   | DT_FP32 | DT_INT64 | pypto_pro.language.CastLayout.ZERO/pypto_pro.language.CastLayout.ONE | pypto_pro.language.SaturateMode.OFF/pypto_pro.language.SaturateMode.ON | pypto_pro.language.MergeMode.ZEROING | pypto_pro.language.VFRoundMode.CAST_RINT/pypto_pro.language.VFRoundMode.CAST_ROUND/pypto_pro.language.VFRoundMode.CAST_FLOOR/pypto_pro.language.VFRoundMode.CAST_CEIL/pypto_pro.language.VFRoundMode.CAST_TRUNC |
 
-  **表3** 浮点转浮点
+  **表3** 浮点转浮点<a id="table3"></a>
 
   | src | dst | layout | saturate | mode | round_mode |
   |---|---|---|---|---|---|
@@ -122,15 +140,15 @@ astype(src, preg, /, *, dtype: DType, layout: Optional[CastLayout] = None, round
   | DT_BF16 | DT_FP16 | UNKNOWN | pypto_pro.language.SaturateMode.OFF/pypto_pro.language.SaturateMode.ON | pypto_pro.language.MergeMode.ZEROING | pypto_pro.language.VFRoundMode.CAST_RINT/pypto_pro.language.VFRoundMode.CAST_ROUND/pypto_pro.language.VFRoundMode.CAST_FLOOR/pypto_pro.language.VFRoundMode.CAST_CEIL/pypto_pro.language.VFRoundMode.CAST_TRUNC |
   | DT_BF16 | DT_FP4E2M1 | pypto_pro.language.CastLayout.ZERO/pypto_pro.language.CastLayout.ONE/pypto_pro.language.CastLayout.TWO/pypto_pro.language.CastLayout.THREE | UNKNOWN | pypto_pro.language.MergeMode.ZEROING | pypto_pro.language.VFRoundMode.CAST_RINT/pypto_pro.language.VFRoundMode.CAST_ROUND/pypto_pro.language.VFRoundMode.CAST_FLOOR/pypto_pro.language.VFRoundMode.CAST_CEIL/pypto_pro.language.VFRoundMode.CAST_TRUNC |
   | DT_BF16 | DT_FP4E1M2 | pypto_pro.language.CastLayout.ZERO/pypto_pro.language.CastLayout.ONE/pypto_pro.language.CastLayout.TWO/pypto_pro.language.CastLayout.THREE | UNKNOWN | pypto_pro.language.MergeMode.ZEROING | pypto_pro.language.VFRoundMode.CAST_RINT/pypto_pro.language.VFRoundMode.CAST_ROUND/pypto_pro.language.VFRoundMode.CAST_FLOOR/pypto_pro.language.VFRoundMode.CAST_CEIL/pypto_pro.language.VFRoundMode.CAST_TRUNC |
-  | DT_BF16 | DT_FP8E8M0 | pypto_pro.language.CastLayout.ZERO/pypto_pro.language.CastLayout.ONE | UNKNOWN | pypto_pro.language.MergeMode.ZEROING | UNKNOWN |
+  | DT_BF16 | DT_FP8E8M0 | pypto_pro.language.CastLayout.ZERO/pypto_pro.language.CastLayout.ONE | UNKNOWN | pypto_pro.language.MergeMode.ZEROING | 见[约束说明](#约束说明)中对应产品的舍入要求 |
   | DT_BF16 | DT_FP32 | pypto_pro.language.CastLayout.ZERO/pypto_pro.language.CastLayout.ONE | UNKNOWN | pypto_pro.language.MergeMode.ZEROING | UNKNOWN |
-  | DT_FP32 | DT_HF8 | pypto_pro.language.CastLayout.ZERO/pypto_pro.language.CastLayout.ONE/pypto_pro.language.CastLayout.TWO/pypto_pro.language.CastLayout.THREE | pypto_pro.language.SaturateMode.OFF/pypto_pro.language.SaturateMode.ON | pypto_pro.language.MergeMode.ZEROING | pypto_pro.language.VFRoundMode.CAST_ROUND/pypto_pro.language.VFRoundMode.CAST_HYBRID |
-  | DT_FP32 | DT_FP8E4M3FN | pypto_pro.language.CastLayout.ZERO/pypto_pro.language.CastLayout.ONE/pypto_pro.language.CastLayout.TWO/pypto_pro.language.CastLayout.THREE | pypto_pro.language.SaturateMode.OFF/pypto_pro.language.SaturateMode.ON | pypto_pro.language.MergeMode.ZEROING | pypto_pro.language.VFRoundMode.CAST_RINT |
-  | DT_FP32 | DT_FP8E5M2 | pypto_pro.language.CastLayout.ZERO/pypto_pro.language.CastLayout.ONE/pypto_pro.language.CastLayout.TWO/pypto_pro.language.CastLayout.THREE | pypto_pro.language.SaturateMode.OFF/pypto_pro.language.SaturateMode.ON | pypto_pro.language.MergeMode.ZEROING | pypto_pro.language.VFRoundMode.CAST_RINT |
+  | DT_FP32 | DT_HF8 | pypto_pro.language.CastLayout.ZERO/pypto_pro.language.CastLayout.ONE/pypto_pro.language.CastLayout.TWO/pypto_pro.language.CastLayout.THREE | 见[约束说明](#约束说明)中对应产品的饱和要求 | pypto_pro.language.MergeMode.ZEROING | pypto_pro.language.VFRoundMode.CAST_ROUND/pypto_pro.language.VFRoundMode.CAST_HYBRID |
+  | DT_FP32 | DT_FP8E4M3FN | pypto_pro.language.CastLayout.ZERO/pypto_pro.language.CastLayout.ONE/pypto_pro.language.CastLayout.TWO/pypto_pro.language.CastLayout.THREE | 见[约束说明](#约束说明)中对应产品的饱和要求 | pypto_pro.language.MergeMode.ZEROING | pypto_pro.language.VFRoundMode.CAST_RINT |
+  | DT_FP32 | DT_FP8E5M2 | pypto_pro.language.CastLayout.ZERO/pypto_pro.language.CastLayout.ONE/pypto_pro.language.CastLayout.TWO/pypto_pro.language.CastLayout.THREE | 见[约束说明](#约束说明)中对应产品的饱和要求 | pypto_pro.language.MergeMode.ZEROING | pypto_pro.language.VFRoundMode.CAST_RINT |
   | DT_FP32 | DT_FP16 | pypto_pro.language.CastLayout.ZERO/pypto_pro.language.CastLayout.ONE | pypto_pro.language.SaturateMode.OFF/pypto_pro.language.SaturateMode.ON | pypto_pro.language.MergeMode.ZEROING | pypto_pro.language.VFRoundMode.CAST_ODD/pypto_pro.language.VFRoundMode.CAST_RINT/pypto_pro.language.VFRoundMode.CAST_ROUND/pypto_pro.language.VFRoundMode.CAST_FLOOR/pypto_pro.language.VFRoundMode.CAST_CEIL/pypto_pro.language.VFRoundMode.CAST_TRUNC |
   | DT_FP32 | DT_BF16 | pypto_pro.language.CastLayout.ZERO/pypto_pro.language.CastLayout.ONE | pypto_pro.language.SaturateMode.OFF/pypto_pro.language.SaturateMode.ON | pypto_pro.language.MergeMode.ZEROING | pypto_pro.language.VFRoundMode.CAST_RINT/pypto_pro.language.VFRoundMode.CAST_ROUND/pypto_pro.language.VFRoundMode.CAST_FLOOR/pypto_pro.language.VFRoundMode.CAST_CEIL/pypto_pro.language.VFRoundMode.CAST_TRUNC |
 
-  **表4** 整数转浮点
+  **表4** 整数转浮点<a id="table4"></a>
 
   | src | dst | layout | saturate | mode | round_mode |
   |---|---|---|---|---|---|
@@ -143,7 +161,7 @@ astype(src, preg, /, *, dtype: DType, layout: Optional[CastLayout] = None, round
   | DT_INT32 | DT_FP32 | UNKNOWN | UNKNOWN | pypto_pro.language.MergeMode.ZEROING | pypto_pro.language.VFRoundMode.CAST_RINT/pypto_pro.language.VFRoundMode.CAST_ROUND/pypto_pro.language.VFRoundMode.CAST_FLOOR/pypto_pro.language.VFRoundMode.CAST_CEIL/pypto_pro.language.VFRoundMode.CAST_TRUNC |
   | DT_INT64 | DT_FP32 | pypto_pro.language.CastLayout.ZERO/pypto_pro.language.CastLayout.ONE | UNKNOWN | pypto_pro.language.MergeMode.ZEROING | pypto_pro.language.VFRoundMode.CAST_RINT/pypto_pro.language.VFRoundMode.CAST_ROUND/pypto_pro.language.VFRoundMode.CAST_FLOOR/pypto_pro.language.VFRoundMode.CAST_CEIL/pypto_pro.language.VFRoundMode.CAST_TRUNC |
 
-  **表5** 整数转整数
+  **表5** 整数转整数<a id="table5"></a>
 
   | src | dst | layout | saturate | mode | round_mode |
   |---|---|---|---|---|---|
@@ -158,11 +176,11 @@ astype(src, preg, /, *, dtype: DType, layout: Optional[CastLayout] = None, round
   | DT_INT16 | DT_UINT32 | pypto_pro.language.CastLayout.ZERO/pypto_pro.language.CastLayout.ONE | UNKNOWN | pypto_pro.language.MergeMode.ZEROING | UNKNOWN |
   | DT_UINT16 | DT_UINT8 | pypto_pro.language.CastLayout.ZERO/pypto_pro.language.CastLayout.ONE | pypto_pro.language.SaturateMode.OFF/pypto_pro.language.SaturateMode.ON | pypto_pro.language.MergeMode.ZEROING | UNKNOWN |
   | DT_UINT16 | DT_UINT32 | pypto_pro.language.CastLayout.ZERO/pypto_pro.language.CastLayout.ONE | UNKNOWN | pypto_pro.language.MergeMode.ZEROING | UNKNOWN |
-  | DT_INT32 | DT_UINT8 | pypto_pro.language.CastLayout.ZERO/pypto_pro.language.CastLayout.ONE/pypto_pro.language.CastLayout.TWO/pypto_pro.language.CastLayout.THREE | pypto_pro.language.SaturateMode.OFF/pypto_pro.language.SaturateMode.ON | pypto_pro.language.MergeMode.ZEROING | UNKNOWN |
+  | DT_INT32 | DT_UINT8 | pypto_pro.language.CastLayout.ZERO/pypto_pro.language.CastLayout.ONE/pypto_pro.language.CastLayout.TWO/pypto_pro.language.CastLayout.THREE | 见[约束说明](#约束说明)中对应产品的饱和要求 | pypto_pro.language.MergeMode.ZEROING | UNKNOWN |
   | DT_INT32 | DT_INT16 | pypto_pro.language.CastLayout.ZERO/pypto_pro.language.CastLayout.ONE | pypto_pro.language.SaturateMode.OFF/pypto_pro.language.SaturateMode.ON | pypto_pro.language.MergeMode.ZEROING | UNKNOWN |
   | DT_INT32 | DT_UINT16 | pypto_pro.language.CastLayout.ZERO/pypto_pro.language.CastLayout.ONE | pypto_pro.language.SaturateMode.OFF/pypto_pro.language.SaturateMode.ON | pypto_pro.language.MergeMode.ZEROING | UNKNOWN |
   | DT_INT32 | DT_INT64 | pypto_pro.language.CastLayout.ZERO/pypto_pro.language.CastLayout.ONE | UNKNOWN | pypto_pro.language.MergeMode.ZEROING | UNKNOWN |
-  | DT_UINT32 | DT_UINT8 | pypto_pro.language.CastLayout.ZERO/pypto_pro.language.CastLayout.ONE/pypto_pro.language.CastLayout.TWO/pypto_pro.language.CastLayout.THREE | pypto_pro.language.SaturateMode.OFF/pypto_pro.language.SaturateMode.ON | pypto_pro.language.MergeMode.ZEROING | UNKNOWN |
+  | DT_UINT32 | DT_UINT8 | pypto_pro.language.CastLayout.ZERO/pypto_pro.language.CastLayout.ONE/pypto_pro.language.CastLayout.TWO/pypto_pro.language.CastLayout.THREE | 见[约束说明](#约束说明)中对应产品的饱和要求 | pypto_pro.language.MergeMode.ZEROING | UNKNOWN |
   | DT_UINT32 | DT_INT16 | pypto_pro.language.CastLayout.ZERO/pypto_pro.language.CastLayout.ONE | pypto_pro.language.SaturateMode.OFF/pypto_pro.language.SaturateMode.ON | pypto_pro.language.MergeMode.ZEROING | UNKNOWN |
   | DT_UINT32 | DT_UINT16 | pypto_pro.language.CastLayout.ZERO/pypto_pro.language.CastLayout.ONE | pypto_pro.language.SaturateMode.OFF/pypto_pro.language.SaturateMode.ON | pypto_pro.language.MergeMode.ZEROING | UNKNOWN |
   | DT_INT64 | DT_INT32 | pypto_pro.language.CastLayout.ZERO/pypto_pro.language.CastLayout.ONE | pypto_pro.language.SaturateMode.OFF/pypto_pro.language.SaturateMode.ON | pypto_pro.language.MergeMode.ZEROING | UNKNOWN |
@@ -180,7 +198,7 @@ astype(src, preg, /, *, dtype: DType, layout: Optional[CastLayout] = None, round
   | 浮点转整数 | 输入数据超过输出类型最值时，结果被截断为目标格式的数据宽度（保留最低有效位），例如输入half值为257，输出uint8_t值为1；输入为+/-inf时，则返回输出类型的对应最值；输入为nan时，返回0。 | 输入数据超过输出类型最值时，返回输出类型的对应最值，例如输入half值为257，输出uint8值为255，输入half值为-inf，输出uint8_t值为0；输入为nan时，返回0。 |
   | 浮点转浮点 | 输入数据为nan时，输出为nan；输入+/-inf时，输出为+/-inf。 | 输入为nan时，输出为0；输入数据超过输出类型最值时，返回输出类型的对应最值。 |
   | 整数转浮点 | 不支持不饱和模式 | 输入为nan时，输出为0；输入数据超过输出类型最值时，返回输出类型的对应最值。该场景默认饱和模式，无需配置。 |
-  | 整数转整数 | 输入数据会截断为目标数据宽度，例如，输入int32_t值为256，输出uint8_t值为0。 | 输入数据超出目标数据范围，会饱和为目标数据最值。 |
+  | 整数转整数 | 输入数据会截断为目标数据宽度，例如，DT_INT16转DT_INT4时，输入9，输出-7。 | 输入数据超出目标数据范围，会饱和为目标数据最值。 |
 
 - 浮点转浮点的特殊约束：
 
@@ -194,9 +212,59 @@ astype(src, preg, /, *, dtype: DType, layout: Optional[CastLayout] = None, round
 
     - 对于窄数据类型例如INT16(2Byte)转宽数据类型UINT32(4Byte)，只支持饱和模式，输入负数会被饱和成0。
 
+<!-- npu="950" id5 -->
+### Ascend 950PR&950DT系列产品
+
+仅支持ZEROING。DT_BF16转DT_FP8E8M0可省略`round_mode`或指定CAST_RINT。DT_FP32转DT_BF16不支持CAST_ODD。
+
+DT_FP32转DT_FP8E4M3FN、DT_FP8E5M2、DT_HF8，以及DT_INT32、DT_UINT32转DT_UINT8时，`saturate`支持OFF（默认）和ON。
+
+当目的操作数位宽比源操作数小时，preg和layout未选中的位置值不确定。如需0值，请自行处理。
+<!-- end id5 -->
+
+<!-- npu="960" id6 -->
+### Ascend 960DT系列产品
+
+下列14个方向同时支持ZEROING和MERGING。其他方向仅支持ZEROING。preg和layout未选中的位置在ZEROING模式下比特清零，在MERGING模式下保留`dst`的原值。选择MERGING时，须传入与目标类型相同的`dst`寄存器。
+
+| 源类型 | 支持MERGING的目标类型 |
+|---|---|
+| DT_FP16 | DT_INT8、DT_INT4、DT_FP8E4M3FN、DT_FP8E5M2 |
+| DT_FP32 | DT_FP16、DT_BF16、DT_HF8、DT_FP8E4M3FN、DT_FP8E5M2 |
+| DT_BF16 | DT_FP8E4M3FN、DT_FP8E5M2、DT_FP4E2M1、DT_FP4E1M2 |
+| DT_INT16 | DT_INT4 |
+
+**低精度转换**
+
+以下转换均支持ZERO、ONE两种布局。窄化到8位时，将第`i`个结果写入`2*i`或`2*i+1`。从8位扩展到16位时，从这两个位置中选择一个源元素。
+
+| 源类型 | 目标类型 | 舍入及饱和约束 |
+|---|---|---|
+| DT_FP16、DT_BF16 | DT_FP8E4M3FN、DT_FP8E5M2 | 支持CAST_RINT（默认）、CAST_ROUND、CAST_FLOOR、CAST_CEIL、CAST_TRUNC。支持OFF和ON。 |
+| DT_BF16 | DT_FP8E8M0 | 必须显式指定CAST_CEIL或CAST_TRUNC。始终饱和，传入OFF也不能关闭饱和。 |
+| DT_BF16 | DT_FP8E6M2 | 可省略舍入和饱和参数。显式指定时，舍入仅接受CAST_RINT，饱和仅接受OFF。 |
+| DT_FP8E8M0、DT_FP8E6M2 | DT_BF16 | 可省略舍入和饱和参数。显式指定时，舍入仅接受CAST_RINT，饱和仅接受OFF。 |
+
+DT_FP8E6M2的编码0表示`2^-48`。ZEROING将未写入位置的比特清零。若需直接计算倒数并转为DT_BF16，参见[astype_reciprocal](astype_reciprocal.md)。
+
+**舍入和饱和**
+
+- DT_FP32转DT_BF16支持CAST_ODD。对于普通有限数，若舍弃的低16位中至少有一位为1，则将保留部分的最低位设为1。例如`0x3F800001`转换为`0x3F81`。
+- DT_FP32转DT_FP8E4M3FN、DT_FP8E5M2、DT_HF8，以及DT_INT32、DT_UINT32转DT_UINT8时，省略`saturate`默认开启饱和，显式指定时只接受ON。
+
+**DT_FP16或DT_INT16转DT_INT4**
+
+每两个相邻的源元素为一对，preg中每4个掩码位的最低位控制一对。例如，按源类型设置掩码，仅选中前17个元素（下标0至16）时，`src[16]`和`src[17]`仍一起转换。
+
+设`j`为从0开始的数据对编号，ZERO、ONE、TWO、THREE对应的`part`依次为0、1、2、3。若`preg[4*j]`为1，将这一对的转换结果打包到目标寄存器中下标为`4*j+part`的字节。`src[2*j]`对应低4位，`src[2*j+1]`对应高4位。未写入的字节在ZEROING模式下清零，在MERGING模式下保留原值。
+
+- DT_FP16输入按`round_mode`舍入，支持的舍入模式见[表2](#table2)。
+- DT_INT16输入不涉及舍入。可省略`round_mode`，显式指定时仅接受CAST_RINT。由本次调用的`saturate`参数控制饱和行为时，OFF保留每个源元素的低4位，ON将数值限制在[-8, 7]内。例如，一对源值为9和-1时，OFF和ON的打包结果分别为`0xF9`和`0xF7`。
+<!-- end id6 -->
+
 ## 返回值说明
 
-返回dst目的操作数，[reg_tensor](../basic_data_structures/reg_tensor.md)，支持的数据类型请参见[约束说明](#约束说明)。当目的操作数位宽比源操作数小时，不会对preg和layout作用下未写入的无效位置写0（其值不确定）；如需0值，请自行处理。
+返回dst目的操作数，[reg_tensor](../basic_data_structures/reg_tensor.md)，支持的数据类型请参见[约束说明](#约束说明)。
 
 ## 调用示例
 
@@ -546,3 +614,55 @@ if __name__ == "__main__":
     test_example_int64()
     print("PASSED")
 ```
+
+<!-- npu="960" id7 -->
+### DT_FP32转DT_FP16并保留未写入的元素（Ascend 960DT系列产品）
+
+源寄存器的前8个元素参与转换。ONE将结果写入下标1、3、…、15，其余位置保留dst中的值9。若改为ZEROING，应同时省略`dst`，其他位置为零。
+
+```python
+import os
+import torch
+import torch_npu
+import pypto_pro.language as pl
+from pypto_pro.language import Vf as vf
+
+
+@pl.vector_function
+def merge_vf(tile):
+    preg = vf.create_mask(pattern=pl.MaskPattern.VL8, dtype=pl.DT_FP32)
+    src = vf.full(1.5, dtype=pl.DT_FP32)
+    old = vf.full(9.0, dtype=pl.DT_FP16)
+    result = vf.astype(src, preg, dtype=pl.DT_FP16, layout=pl.CastLayout.ONE,
+                       mode=pl.MergeMode.MERGING, dst=old)
+    all_p = vf.create_mask(dtype=pl.DT_FP16)
+    vf.store_align(tile, result, all_p)
+
+
+@pl.jit(arch="9201", auto_mutex=True)
+def merge_kernel(y: pl.Tensor[[1, 128], pl.DT_FP16]):
+    tt = pl.TileType(shape=[1, 128], dtype=pl.DT_FP16, target_memory=pl.MemorySpace.Vec)
+    group = pl.make_tile_group(type=tt, addrs=[0], mutex_ids=[0])
+    with pl.section_vector():
+        out = group.next()
+        merge_vf(out)
+        pl.store(y, out, [0, 0])
+
+
+def test_example():
+    device_id = int(os.environ.get("TILE_FWK_DEVICE_ID", 0))
+    device = f"npu:{device_id}"
+    core_nums = 1
+    torch.npu.set_device(device)
+    y = torch.empty((1, 128), device=device, dtype=torch.float16)
+    merge_kernel[None, core_nums](y)
+    torch.npu.synchronize()
+    expected = torch.full((1, 128), 9.0, dtype=torch.float16)
+    expected[:, 1:16:2] = 1.5
+    torch.testing.assert_close(y.cpu(), expected, rtol=0, atol=0)
+
+if __name__ == "__main__":
+    test_example()
+    print("PASSED")
+```
+<!-- end id7 -->

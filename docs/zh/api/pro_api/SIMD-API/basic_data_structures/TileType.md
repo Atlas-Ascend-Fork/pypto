@@ -2,6 +2,9 @@
 
 ## 产品支持情况
 
+<!-- npu="960" id4 -->
+- Ascend 960DT系列产品：支持
+<!-- end id4 -->
 <!-- npu="950" id1 -->
 - Ascend 950PR&950DT系列产品：支持
 <!-- end id1 -->
@@ -50,6 +53,10 @@ pypto_pro.language.TileType(
 | strides | 输入 | 可选，H轴和W轴的扩张步长，格式为[stride_h, stride_w]，两项均为编译期正整数，且取值范围为[1, 255]，默认值为[1, 1]。仅卷积Tile（ConvTile，layout取NC1HWC0、NDC1HWC0、NC1HW1HW0C0、NDC1HW1HW0C0、FRACTAL_Z或FRACTAL_Z_3D）支持该参数，普通Tile传入会报错。 |
 
 ## 约束说明
+
+<!-- npu="960" id5 -->
+Ascend 960DT系列产品当前不支持卷积Tile（ConvTile）。
+<!-- end id5 -->
 
 ### layout默认值说明
 

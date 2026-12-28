@@ -76,6 +76,10 @@ PYPTO_DECLARE_ENUM(
 
 ## 约束说明
 
+<!-- npu="960" id8 -->
+- Ascend 960DT系列产品的二维Tile支持ND、DN、NZ、ZN、NN和ZZ，具体取值取决于存储空间和数据类型。当前不支持卷积Tile（ConvTile）。
+<!-- end id8 -->
+
 - GM Tensor仅支持ND（行主序，默认）和NZ（分形布局）。
 
 - NC1HWC0、NDC1HWC0、NC1HW1HW0C0、NDC1HW1HW0C0、FRACTAL_Z、FRACTAL_Z_3D为**卷积布局**，只在卷积Tile（ConvTile）上有效：Tile须为多维（rank > 2）、target_memory须为MemorySpace.Mat（L1）。多维Tile若使用非卷积布局会报错；普通Tiles不支持多维形态。

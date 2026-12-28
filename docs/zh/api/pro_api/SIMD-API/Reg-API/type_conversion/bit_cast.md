@@ -2,6 +2,9 @@
 
 ## 产品支持情况
 
+<!-- npu="960" id4 -->
+- Ascend 960DT系列产品：支持
+<!-- end id4 -->
 <!-- npu="950" id1 -->
 - Ascend 950PR&950DT系列产品：支持
 <!-- end id1 -->
@@ -41,7 +44,12 @@ bit_cast(src, /, *, dtype: DType) -> dst
 
 ## 约束说明
 
-- 源操作数和目标操作数的位宽必须相同（即src和dtype的GetBit()返回值一致），否则行为未定义。
+- 后续操作的掩码粒度由使用转换结果的接口决定。DT_INT4和DT_UINT4不能作为[vf.create_mask](../mask_operations/create_mask.md)的dtype参数。
+- DT_UINT8与DT_INT4、DT_UINT4支持按原始比特往返转换，每个字节包含两个4位字段。例如，`0xE1`的高4位按DT_INT4解读为-2，按DT_UINT4解读为14，转回DT_UINT8均为`0xE1`。DT_UINT4不支持通过[vf.astype](astype.md)进行数值转换。
+
+<!-- npu="960" id5 -->
+- Ascend 960DT系列产品还支持DT_UINT8与DT_FP8E6M2的位重解释。[gather](../data_movement/gather.md)的打包索引只接受DT_INT4。
+<!-- end id5 -->
 
 ## 返回值说明
 

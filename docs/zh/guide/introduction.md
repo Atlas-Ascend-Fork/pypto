@@ -74,6 +74,9 @@ PyPTO Tensor以“算法表达与硬件执行解耦”为主要设计理念。�
 
 ### 产品支持情况
 
+<!-- npu="960" id14 -->
+- Ascend 960DT系列产品：不支持
+<!-- end id14 -->
 <!-- npu="950" id1 -->
 - Ascend 950PR&950DT系列产品：支持
 <!-- end id1 -->
@@ -135,6 +138,9 @@ PyPTO Pro让开发者用Python编写Kernel，同时保留对硬件执行方式�
 
 ### 产品支持情况
 
+<!-- npu="960" id13 -->
+- Ascend 960DT系列产品：支持
+<!-- end id13 -->
 <!-- npu="950" id4 -->
 - Ascend 950PR&950DT系列产品：支持
 <!-- end id4 -->

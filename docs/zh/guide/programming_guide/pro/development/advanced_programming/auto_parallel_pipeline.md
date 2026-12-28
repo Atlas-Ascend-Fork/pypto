@@ -84,6 +84,29 @@ def stage1(ki, a, b_l1, a_l1_db, left_db, right_db, acc_db, mm1_vec_db):
 
 `target_memory`指定Tile所在的存储空间。以下示例中，Cube将计算结果写入UB中的`mm1_vec_db`，Vector从中读取。每块Tile配置一个核内mutex ID，两个方向各配置两个核间同步ID。
 
+<!-- npu="960" id1 -->
+**单个AIV接收完整Tile（Ascend 960DT系列产品）**
+
+以`TILE=64`为例，由一个AIV接收整个Tile。
+
+```python
+import pypto_pro.language as pl
+
+mm1_vec_db = pl.make_tile_group(
+    type=pl.TileType(shape=[TILE, TILE], dtype=pl.DT_FP32, target_memory=pl.MemorySpace.Vec),
+    addrs=0x0000,
+    mutex_ids=[12, 13],
+    fwd_ids=[0, 1],
+    bwd_ids=[2, 3],
+)
+```
+<!-- end id1 -->
+
+<!-- npu="950" id2 -->
+**两个AIV按M轴拆分Tile（Ascend 950PR&950DT系列产品）**
+
+可沿M轴将64行均分给两个AIV，每个AIV接收32行（`TILE_HALF`）。
+
 ```python
 import pypto_pro.language as pl
 
@@ -95,6 +118,7 @@ mm1_vec_db = pl.make_tile_group(
     bwd_ids=[2, 3],
 )
 ```
+<!-- end id2 -->
 
 > [!NOTE]说明
 >
@@ -251,6 +275,181 @@ def pipeline_demo_kernel(...):
 框架自动生成的并行流水代码保存在编译产物目录下，文件名为pipeline_generated.py，用户可以在该代码的基础上继续修改调试。
 
 ## 调用示例
+
+<!-- npu="960" id3 -->
+### SingleModeVec0模式下的单目标搬运（Ascend 960DT系列产品）
+
+本示例计算`ReLU(A @ B) @ D`，每次迭代处理A的64行。`stage1`和`stage3`各执行一次矩阵乘法，均通过`SingleModeVec0`将完整的64×64结果搬入同一个AIV的UB。`stage2`对第一次矩阵乘法的结果执行ReLU，转为NZ格式后写回L1 Buffer。`stage4`将第二次矩阵乘法的结果写回GM。
+
+```python
+import os
+
+import pypto_pro.language as pl
+import pytest
+import torch
+import torch_npu
+
+ST_DEVICE_ID = int(os.environ.get("TILE_FWK_DEVICE_ID", 0))
+ST_DEVICE = f"npu:{ST_DEVICE_ID}"
+
+TILE = 64
+N_ITER = 4
+
+
+@pl.pipeline.stage
+def stage1(ki, a, b_l1, a_l1_db, left_db, right_db, acc_db, mm1_vec_db):
+    """Cube：mm1 = A_i @ B"""
+    cur_a = a_l1_db.next()
+    pl.load(cur_a, a, [ki * TILE, 0])
+    b_slot = b_l1.current()
+    left = left_db.next()
+    right = right_db.next()
+    acc = acc_db.next()
+    pl.move(left, cur_a)
+    pl.move(right, b_slot)
+    pl.matmul(acc, left, right)
+    mm1_vec = mm1_vec_db.next()
+    # 将整个计算结果从L0C Buffer搬入一个AIV的UB。
+    pl.move(mm1_vec, acc, acc_to_vec_mode=pl.AccToVecMode.SingleModeVec0)
+
+
+@pl.pipeline.stage
+def stage2(ki, sub_id, mm1_vec_db, relu_vec_db, relu_nz_db, p_mat_db):
+    """Vector：对整个Tile执行ReLU，转为NZ格式后写回L1 Buffer"""
+    mm1_vec = mm1_vec_db.next()
+    relu_vec = relu_vec_db.next()
+    pl.relu(relu_vec, mm1_vec)
+    relu_nz = relu_nz_db.next()
+    pl.move(relu_nz, relu_vec)  # ND -> NZ，insert要求源Tile为NZ
+    p_mat = p_mat_db.next()
+    pl.insert(p_mat, relu_nz, [sub_id * TILE, 0])
+
+
+@pl.pipeline.stage
+def stage3(ki, d_l1, p_mat_db, left_db, right_db, acc_db, out_vec_db):
+    """Cube：mm2 = relu(mm1) @ D"""
+    d_slot = d_l1.current()
+    p_mat = p_mat_db.next()
+    left = left_db.next()
+    right = right_db.next()
+    acc = acc_db.next()
+    pl.move(left, p_mat)
+    pl.move(right, d_slot)
+    pl.matmul(acc, left, right)
+    out_vec = out_vec_db.next()
+    pl.move(out_vec, acc, acc_to_vec_mode=pl.AccToVecMode.SingleModeVec0)
+
+
+@pl.pipeline.stage
+def stage4(ki, sub_id, out, out_vec_db):
+    """Vector：写回本次迭代的全部64行"""
+    out_vec = out_vec_db.next()
+    pl.store(out, out_vec, [ki * TILE + sub_id * TILE, 0])
+
+
+@pl.jit(auto_mutex=True, pipeline=pl.pipeline.PipelineConfig(preload=2))
+def pipeline_demo_kernel(
+    a: pl.Tensor[[N_ITER * TILE, TILE], pl.DT_FP32],
+    b: pl.Tensor[[TILE, TILE], pl.DT_FP32],
+    d: pl.Tensor[[TILE, TILE], pl.DT_FP32],
+    out: pl.Tensor[[N_ITER * TILE, TILE], pl.DT_FP32],
+):
+    # ===== 跨核共享 Buffer：声明 fwd_ids/bwd_ids，框架据此自动插同步 =====
+    mm1_vec_db = pl.make_tile_group(
+        type=pl.TileType(shape=[TILE, TILE], dtype=pl.DT_FP32, target_memory=pl.MemorySpace.Vec),
+        addrs=0x0000, mutex_ids=[12, 13], fwd_ids=[0, 1], bwd_ids=[2, 3],
+    )
+    p_mat_db = pl.make_tile_group(
+        type=pl.TileType(shape=[TILE, TILE], dtype=pl.DT_FP32, target_memory=pl.MemorySpace.Mat, layout=pl.NZ),
+        addrs=0x8000, mutex_ids=[14, 15], fwd_ids=[4, 5], bwd_ids=[6, 7],
+    )
+    out_vec_db = pl.make_tile_group(
+        type=pl.TileType(shape=[TILE, TILE], dtype=pl.DT_FP32, target_memory=pl.MemorySpace.Vec),
+        addrs=0x10000, mutex_ids=[16, 17], fwd_ids=[8, 9], bwd_ids=[10, 11],
+    )
+
+    # ===== Cube 侧局部 Buffer =====
+    with pl.section_cube():
+        a_l1_db = pl.make_tile_group(
+            type=pl.TileType(shape=[TILE, TILE], dtype=pl.DT_FP32, target_memory=pl.MemorySpace.Mat, layout=pl.NZ),
+            addrs=0x0000, mutex_ids=[0, 1],
+        )
+        b_l1 = pl.make_tile_group(
+            type=pl.TileType(shape=[TILE, TILE], dtype=pl.DT_FP32, target_memory=pl.MemorySpace.Mat, layout=pl.NZ),
+            addrs=0x10000, mutex_ids=[2],
+        )
+        d_l1 = pl.make_tile_group(
+            type=pl.TileType(shape=[TILE, TILE], dtype=pl.DT_FP32, target_memory=pl.MemorySpace.Mat, layout=pl.NZ),
+            addrs=0x14000, mutex_ids=[3],
+        )
+        left_db = pl.make_tile_group(
+            type=pl.TileType(shape=[TILE, TILE], dtype=pl.DT_FP32, target_memory=pl.MemorySpace.Left, layout=pl.NZ),
+            addrs=0x0000, mutex_ids=[4, 5],
+        )
+        right_db = pl.make_tile_group(
+            type=pl.TileType(shape=[TILE, TILE], dtype=pl.DT_FP32, target_memory=pl.MemorySpace.Right, layout=pl.ZN),
+            addrs=0x0000, mutex_ids=[6, 7],
+        )
+        acc_db = pl.make_tile_group(
+            type=pl.TileType(
+                shape=[TILE, TILE], dtype=pl.DT_FP32,
+                target_memory=pl.MemorySpace.Acc, layout=pl.NZ, fractal=1024,
+            ),
+            addrs=0x0000, mutex_ids=[8, 9, 10, 11],
+        )
+        # B、D 在循环外一次搬入，全程复用
+        b_slot = b_l1.current()
+        d_slot = d_l1.current()
+        pl.load(b_slot, b, [0, 0])
+        pl.load(d_slot, d, [0, 0])
+
+    # ===== Vector 侧局部 Buffer =====
+    with pl.section_vector():
+        sub_id = pl.get_subblock_idx()  # 每个逻辑Block只有一个AIV，sub_id为0。
+        relu_vec_db = pl.make_tile_group(
+            type=pl.TileType(shape=[TILE, TILE], dtype=pl.DT_FP32, target_memory=pl.MemorySpace.Vec),
+            addrs=0x8000, mutex_ids=[18, 19],
+        )
+        relu_nz_db = pl.make_tile_group(
+            type=pl.TileType(
+                shape=[TILE, TILE], dtype=pl.DT_FP32,
+                target_memory=pl.MemorySpace.Vec, layout=pl.NZ,
+            ),
+            addrs=0x18000, mutex_ids=[20, 21],
+        )
+
+    # ===== 流水循环：按 Cube/Vector 交替调用 4 个 stage =====
+    for ki in pl.range(0, N_ITER):
+        with pl.section_cube():
+            stage1(ki, a, b_l1, a_l1_db, left_db, right_db, acc_db, mm1_vec_db)
+        with pl.section_vector():
+            stage2(ki, sub_id, mm1_vec_db, relu_vec_db, relu_nz_db, p_mat_db)
+        with pl.section_cube():
+            stage3(ki, d_l1, p_mat_db, left_db, right_db, acc_db, out_vec_db)
+        with pl.section_vector():
+            stage4(ki, sub_id, out, out_vec_db)
+
+
+@pytest.mark.soc("960")
+def test_pipeline_demo_kernel():
+    device = ST_DEVICE
+    torch.npu.set_device(device)
+    torch.manual_seed(0)
+    a = torch.randn(N_ITER * TILE, TILE, device=device, dtype=torch.float32)
+    b = torch.randn(TILE, TILE, device=device, dtype=torch.float32)
+    d = torch.randn(TILE, TILE, device=device, dtype=torch.float32)
+    out = torch.zeros(N_ITER * TILE, TILE, device=device, dtype=torch.float32)
+
+    pipeline_demo_kernel[None, 1](a, b, d, out)
+    torch.npu.synchronize()
+
+    ref = torch.relu(a @ b) @ d
+    torch.testing.assert_close(out, ref, rtol=1e-2, atol=1e-2)
+```
+<!-- end id3 -->
+
+<!-- npu="950" id4 -->
+### DualModeSplitM模式下的双目标搬运（Ascend 950PR&950DT系列产品）
 
 ```python
 import os
@@ -419,7 +618,7 @@ def test_pipeline_demo_kernel():
     torch.testing.assert_close(out, ref, rtol=1e-2, atol=1e-2)
 ```
 
-### 完整示例的流水与同步关系
+#### 完整示例的流水与同步关系
 
 下图对应上述完整示例的`N_ITER=4`和`preload=2`配置。`sN·iM`表示stage N正在处理第M次迭代；两个AIV执行相同的Vector stage，分别处理M方向的一半，因此合并画在一条Vector泳道中。方框宽度和空隙用于示意各stage的耗时与等待关系，不表示真实执行周期。
 
@@ -438,3 +637,4 @@ def test_pipeline_demo_kernel():
 > [!NOTE]说明
 >
 > - 本示例按单个1:2 CV执行组设计，因此`block_dim`设置为1。扩展为多个执行组时，需要通过`pypto_pro.language.get_block_idx()`划分各执行组处理的GM数据和输出范围。`block_dim`的完整说明参见[Kernel核函数](../kernel_function.md#blockdim的含义与设置)。
+<!-- end id4 -->

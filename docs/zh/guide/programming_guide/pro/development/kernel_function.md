@@ -197,6 +197,13 @@ stream.synchronize()
 
 直接调用`kernel(args...)`时，运行时根据当前Stream的核资源限制和该Kernel每个Block所需的核数，自动使用可启动的最大逻辑Block数。混合Kernel的每个Block都需要满足Cube和Vector两侧的核数要求。
 
+<!-- npu="960" id1 -->
+- Ascend 960DT系列产品每个Block使用一个Cube核和一个Vector核。
+<!-- end id1 -->
+<!-- npu="950" id2 -->
+- Ascend 950PR&950DT系列产品每个Block使用一个Cube核和两个Vector核。例如，当前Stream有40个Vector核和20个Cube核可用，设置`block_dim=20`并成功启动时，20个执行组对应40个Vector核和20个Cube核。
+<!-- end id2 -->
+
 通过方括号显式指定的`block_dim`必须为正整数。未参与SuperKernel融合的Kernel通过JIT独立启动时，请求值在所用Stream的可用上限内则按指定的逻辑Block数启动，超过上限则报错。
 
 Kernel参与SuperKernel融合并通过`CAP_16_BLOCKDIM_SCALE_UP`扩核时，实际启动的逻辑Block数可能大于子核函数原先配置的`block_dim`，详见[核数按容器扩展](advanced_programming/superkernel.md#核数按容器扩展)。Kernel内应使用[pypto_pro.language.get_block_num()](../../../../api/pro_api/SIMD-API/system_variables/get_block_num.md)获取实际启动的逻辑Block数，并据此划分任务。
@@ -207,7 +214,7 @@ Kernel参与SuperKernel融合并通过`CAP_16_BLOCKDIM_SCALE_UP`扩核时，实�
 | ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Vector Kernel          | 用于设置逻辑Vector（AIV）核数。比如某款AI处理器上有40个Vector核，设置`block_dim=40`表示请求启动40个逻辑Vector核。                                                                                                                                                                                                                                                                                              |
 | Cube Kernel            | 用于设置逻辑Cube（AIC）核数。比如某款AI处理器上有20个Cube核，设置`block_dim=20`表示请求启动20个逻辑Cube核。                                                                                                                                                                                                                                                                                                    |
-| Cube与Vector混合Kernel | 按照AIV和AIC组合启动，用于设置逻辑执行组数。比如某款AI处理器上有40个Vector核和20个Cube核，一个执行组包含2个Vector核和1个Cube核，设置`block_dim=20`并成功启动时，20个执行组对应40个Vector核和20个Cube核。Vector侧逻辑核数等于执行组数乘以[pypto_pro.language.get_subblock_num()](../../../../api/pro_api/SIMD-API/system_variables/get_subblock_num.md)的返回值。 |
+| Cube与Vector混合Kernel | 按照AIV和AIC组合启动，用于设置逻辑执行组数。Vector侧逻辑核数等于执行组数乘以[pypto_pro.language.get_subblock_num()](../../../../api/pro_api/SIMD-API/system_variables/get_subblock_num.md)的返回值。 |
 
 ## 使用TilingKey和datatype
 

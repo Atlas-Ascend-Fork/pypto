@@ -1,15 +1,22 @@
 # CV融合计算
 
-PyPTO Pro支持在同一个Kernel中组合Cube计算与Vector计算。本文介绍混合Kernel的执行模型、跨核数据传递和同步方式，并依次提供基础的Matmul+Softmax示例和使用VF、预取流水的FlashAttention进阶示例。
+PyPTO Pro支持在同一个Kernel中组合Cube计算与Vector计算。本文介绍混合Kernel的执行模型、跨核数据传递和同步方式，并以Matmul+Softmax和FlashAttention为例说明如何传递中间结果。
 
 ## 执行模型
 
-Kernel同时包含[`pypto_pro.language.section_cube()`](../../../../api/pro_api/SIMD-API/controlflow/section_cube.md)和[`pypto_pro.language.section_vector()`](../../../../api/pro_api/SIMD-API/controlflow/section_vector.md)时，PyPTO Pro将其作为混合Kernel执行。一个逻辑Block对应一个AIC和两个AIV，AIC执行Cube域，两个AIV执行相同的Vector域代码，并通过[`pypto_pro.language.get_subblock_idx()`](../../../../api/pro_api/SIMD-API/system_variables/get_subblock_idx.md)区分各自负责的数据。
+Kernel同时包含[`pypto_pro.language.section_cube()`](../../../../api/pro_api/SIMD-API/controlflow/section_cube.md)和[`pypto_pro.language.section_vector()`](../../../../api/pro_api/SIMD-API/controlflow/section_vector.md)时，PyPTO Pro将其作为混合Kernel执行。
+
+<!-- npu="960" id1 -->
+- Ascend 960DT系列产品的一个逻辑Block对应一个AIC和一个AIV。AIC执行Cube域，AIV执行Vector域并处理本组的全部有效数据。
+<!-- end id1 -->
+<!-- npu="950" id2 -->
+- Ascend 950PR&950DT系列产品的一个逻辑Block对应一个AIC和两个AIV，AIC执行Cube域，两个AIV执行相同的Vector域代码，并通过[`pypto_pro.language.get_subblock_idx()`](../../../../api/pro_api/SIMD-API/system_variables/get_subblock_idx.md)区分各自负责的数据。
+<!-- end id2 -->
 
 | 执行单元 | 主要计算 | 片上存储 | 任务索引 |
 |:---|:---|:---|:---|
 | AIC | 矩阵乘加 | L1 Buffer、L0A Buffer、L0B Buffer、L0C Buffer | [`pypto_pro.language.get_block_idx()`](../../../../api/pro_api/SIMD-API/system_variables/get_block_idx.md) |
-| AIV0/AIV1 | 逐元素、归约、数据重排及Reg计算 | UB、Vector Register | `pypto_pro.language.get_block_idx()`与`pypto_pro.language.get_subblock_idx()` |
+| AIV | 逐元素、归约、数据重排及Reg计算 | UB、Vector Register | `pypto_pro.language.get_block_idx()`与`pypto_pro.language.get_subblock_idx()` |
 
 混合Kernel中，`block_dim`用于配置AIC/AIV执行组数；AIC数量为[`pypto_pro.language.get_block_num()`](../../../../api/pro_api/SIMD-API/system_variables/get_block_num.md)返回的实际值，AIV数量还需要乘以[`pypto_pro.language.get_subblock_num()`](../../../../api/pro_api/SIMD-API/system_variables/get_subblock_num.md)。多执行组场景下，Cube侧和Vector侧必须使用一致的任务映射，避免不同执行组读写同一中间结果。`block_dim`的详细含义参见[Kernel核函数](kernel_function.md#blockdim的含义与设置)，执行组映射参见[SIMD编程范式](../programming_paradigm/SIMD/programming_paradigm.md#纯vector纯cube与混合kernel)，核间切分参见[多核Tiling切分](tiling/multi_core_tiling.md)。
 
@@ -21,10 +28,30 @@ AIC和AIV可以通过片上Buffer或GM中的workspace传递中间数据。两种
 
 片上通路不需要将中间结果写回GM，支持以下传递方向：
 
-- Cube → Vector：通过[`pypto_pro.language.move`](../../../../api/pro_api/SIMD-API/memory_data_movement/move.md)将L0C Buffer中的结果搬到UB。一个AIC向两个AIV分发数据时，可以使用[`pypto_pro.language.AccToVecMode`](../../../../api/pro_api/SIMD-API/basic_data_structures/AccToVecMode.md)按M轴或N轴拆分。
+- Cube → Vector：通过[`pypto_pro.language.move`](../../../../api/pro_api/SIMD-API/memory_data_movement/move.md)将L0C Buffer中的结果搬到UB。
 - Vector → Cube：先在UB中得到Cube需要的ND/NZ布局，再通过[`pypto_pro.language.move`](../../../../api/pro_api/SIMD-API/memory_data_movement/move.md)或[`pypto_pro.language.insert`](../../../../api/pro_api/SIMD-API/memory_data_movement/insert.md)写入L1 Buffer。
 
-生产端和消费端需要使用一致的中间TileShape、dtype和layout。一个AIC向两个AIV分发数据时，还需要确定沿M轴或N轴拆分，并按相同顺序使用轮转Buffer。
+生产端和消费端需要使用一致的中间TileShape、dtype和layout。
+
+<!-- npu="960" id3 -->
+Ascend 960DT系列产品使用`pypto_pro.language.move(dst, src)`将整个Tile搬到一个AIV的UB，不支持`DualModeSplitM`和`DualModeSplitN`。
+<!-- end id3 -->
+
+<!-- npu="950" id4 -->
+Ascend 950PR&950DT系列产品向两个AIV分发数据时，可以使用[`pypto_pro.language.AccToVecMode`](../../../../api/pro_api/SIMD-API/basic_data_structures/AccToVecMode.md)按M轴或N轴拆分。生产端和消费端应约定拆分轴，并按相同顺序使用轮转Buffer。
+<!-- end id4 -->
+
+<!-- npu="960" id5 -->
+#### Vector → Cube计算示例（Ascend 960DT系列产品）
+
+输入$X$、$Y$和$R$均为64×64的FP32矩阵，计算$(X+Y)R$。
+
+1. AIV对$X$和$Y$的全部64行逐元素相加，在UB中将结果转换为NZ布局。
+2. AIV调用`pypto_pro.language.insert`将结果写入AIC的L1 Buffer，通过MTE3流水发送组内事件2。
+3. AIC在MTE1流水上等待事件2，再将加法结果从L1 Buffer搬入L0A Buffer，与L0B Buffer中的$R$做矩阵乘法。计算结果经Fixpipe从L0C Buffer写回GM。
+
+完整示例见[跨核同步用例](../../../../../../python/tests/st/pypto_pro/frontend/system/test_cube_vector_sync.py)中的`cross_core_kernel_9201`。
+<!-- end id5 -->
 
 ### 通过GM传递
 
@@ -47,10 +74,23 @@ workspace可以保存完整或分块的中间Tensor，允许生产端和消费�
 
 默认的[`pypto_pro.language.CrossCoreSyncMode.INTRA_BLOCK`](../../../../api/pro_api/SIMD-API/basic_data_structures/CrossCoreSyncMode.md)模式用于同一个逻辑Block内的AIC/AIV同步：
 
+<!-- npu="960" id6 -->
+Ascend 960DT系列产品：
+
+- AIC → AIV：AIC发送数据就绪事件，组内一个AIV等待。
+- AIV → AIC：AIV发送完成事件，AIC等待一路事件。
+<!-- end id6 -->
+
+<!-- npu="950" id7 -->
+Ascend 950PR&950DT系列产品：
+
 - AIC → AIV：AIC发送数据就绪事件，AIV0和AIV1分别等待。
 - AIV → AIC：AIV0和AIV1分别发送完成事件，AIC等待两路事件。
 
-需要只与一个AIV配对时可使用`pypto_pro.language.CrossCoreSyncMode.UNICAST_BLOCK`；`pypto_pro.language.CrossCoreSyncMode.INTER_SUBBLOCK`只同步同一逻辑Block内的AIV0/AIV1；`pypto_pro.language.CrossCoreSyncMode.INTER_BLOCK`同步多个逻辑Block中的同类核，不会在AIC与AIV之间建立依赖。同步模式必须按实际生产者和消费者选择，不能仅根据“是否跨核”判断。
+在Ascend 950PR&950DT系列产品上，若AIC只需与一个AIV配对，可使用`pypto_pro.language.CrossCoreSyncMode.UNICAST_BLOCK`；`pypto_pro.language.CrossCoreSyncMode.INTER_SUBBLOCK`只同步同一逻辑Block内的AIV0/AIV1。
+<!-- end id7 -->
+
+`pypto_pro.language.CrossCoreSyncMode.INTER_BLOCK`同步多个逻辑Block中的同类核，不会在AIC与AIV之间建立依赖。同步模式必须按实际生产者和消费者选择，不能仅根据“是否跨核”判断。
 
 例如，Cube写完workspace后，从FIX流水发送事件；Vector在MTE2流水读取workspace前等待该事件：
 
@@ -80,15 +120,435 @@ $$
 out_{i,j} = \frac{e^{S_{i,j} - m_i}}{\sum_{j} e^{S_{i,j} - m_i}}, \qquad m_i = \max_{j} S_{i,j}
 $$
 
-该实现将$S$保存在workspace中。各逻辑Block沿M轴分配互不重叠的行块：Cube先写完本组负责的$S$，对应的两个AIV再读取这些行并完成Softmax。示例直接调用Kernel，使用当前Stream默认的可用执行组数。
+该实现将$S$保存在workspace中。各逻辑Block沿M轴分配互不重叠的行块。Cube先写完本组负责的$S$，同组的AIV再读取这些行并完成Softmax。
 
 - $A$的shape为$[M,128]$，$B$的shape为$[128,N]$，M/N为运行时动态维度；K固定为128。逻辑Block沿M轴以64行为单位按`get_block_num()`返回的实际执行组数跨步分配行块。
 - Cube输出Tile的shape为$[64,64]$，因此每个M行块沿N轴每64列计算一次，并将结果写入shape为$[M,N]$的workspace对应区域。
 - Softmax需要沿完整N轴获得每行最大值和指数和。Vector无法一次把完整N轴放入UB，因此按64列遍历三次：第一次合并行最大值，第二次累加指数和，第三次归一化并写回。
-- 一个逻辑Block包含两个AIV。两个AIV沿本组的M行块切分，各处理最多32行；M/N尾块通过`valid_shape`传递到Cube和Vector两侧。
 - 每组的Cube写完其负责的workspace区域后发送一次事件，同组Vector读取前等待该事件。Cube与Vector在同组内不按N块重叠执行。
 
-### Tile API实现
+<!-- npu="960" id8 -->
+
+### Tile API实现（Ascend 960DT系列产品）
+
+一个逻辑Block包含一个AIC和一个AIV。两者使用相同的`get_block_idx()`确定负责的行块。每个AIV处理本组的全部有效行。例如，M为144时，三个行块分别包含64行、64行和16行。最后一个行块从第128行开始，行号从0开始计算。
+
+#### 代码示例
+
+```python
+import os
+import pypto_pro.language as pl
+import torch
+import torch_npu
+
+TILE_M = 64
+TILE_N = 64
+K_SIZE = 128
+
+@pl.jit(auto_mutex=True)
+def matmul_softmax_kernel(a: pl.Tensor[[pl.DYNAMIC, K_SIZE], pl.DT_FP16],
+                          b: pl.Tensor[[K_SIZE, pl.DYNAMIC], pl.DT_FP16],
+                          out: pl.Tensor[[pl.DYNAMIC, pl.DYNAMIC], pl.DT_FP32],
+                          workspace: pl.Tensor[[pl.DYNAMIC, pl.DYNAMIC], pl.DT_FP32]):
+    M = a.shape[0]
+    N = b.shape[1]
+    num_cores = pl.get_block_num()
+    core_id = pl.get_block_idx()
+    M_TILES = (M + TILE_M - 1) // TILE_M
+    N_TILES = (N + TILE_N - 1) // TILE_N
+
+    # ---- Cube Tile：计算 S = A @ B ----
+    tt_a_mat = pl.TileType(shape=[TILE_M, K_SIZE], dtype=pl.DT_FP16,
+                           target_memory=pl.MemorySpace.Mat)
+    tt_b_mat = pl.TileType(shape=[K_SIZE, TILE_N], dtype=pl.DT_FP16,
+                           target_memory=pl.MemorySpace.Mat)
+    tt_left = pl.TileType(shape=[TILE_M, K_SIZE], dtype=pl.DT_FP16,
+                          target_memory=pl.MemorySpace.Left,
+                          compact=1)
+    tt_right = pl.TileType(shape=[K_SIZE, TILE_N], dtype=pl.DT_FP16,
+                           target_memory=pl.MemorySpace.Right,
+                           compact=1)
+    tt_acc = pl.TileType(shape=[TILE_M, TILE_N], dtype=pl.DT_FP32,
+                         target_memory=pl.MemorySpace.Acc,
+                         compact=1)
+
+    a_l1 = pl.make_tile_group(type=tt_a_mat, addrs=0x0000, mutex_ids=[0])
+    b_l1 = pl.make_tile_group(type=tt_b_mat, addrs=0x4000, mutex_ids=[1])
+    a_l0a = pl.make_tile_group(type=tt_left, addrs=0x0000, mutex_ids=[2])
+    b_l0b = pl.make_tile_group(type=tt_right, addrs=0x0000, mutex_ids=[3])
+    qk_l0c = pl.make_tile_group(type=tt_acc, addrs=0x0000, mutex_ids=[4])
+
+    # ---- Vector Tile：一个 AIV 处理本组的全部有效行，沿 N 块分三遍完成 Softmax ----
+    tt_vec = pl.TileType(shape=[TILE_M, TILE_N], dtype=pl.DT_FP32,
+                         target_memory=pl.MemorySpace.Vec)
+    tt_red = pl.TileType(shape=[TILE_M, 1], dtype=pl.DT_FP32,
+                         target_memory=pl.MemorySpace.Vec, layout=pl.DN)
+    # 行归约使用 [M块, 1] 的 DN 视图，逐元素合并使用同一内存的行主序视图。
+    tt_red_rm = pl.TileType(shape=[1, TILE_M], dtype=pl.DT_FP32,
+                            target_memory=pl.MemorySpace.Vec)
+
+    qk_vec = pl.make_tile_group(type=tt_vec, addrs=0x0000, mutex_ids=[5])
+    tmp_vec = pl.make_tile_group(type=tt_vec, addrs=0x4000, mutex_ids=[6])
+    exp_vec = pl.make_tile_group(type=tt_vec, addrs=0x8000, mutex_ids=[7])
+    red_vec = pl.make_tile_group(type=tt_red, addrs=0xC000, mutex_ids=[8])
+    red_rm = pl.make_tile_group(type=tt_red_rm, addrs=0xC000, mutex_ids=[9])
+    global_max = pl.make_tile_group(type=tt_red, addrs=0xC100, mutex_ids=[10])
+    global_max_rm = pl.make_tile_group(type=tt_red_rm, addrs=0xC100, mutex_ids=[11])
+    global_sum = pl.make_tile_group(type=tt_red, addrs=0xC200, mutex_ids=[12])
+    global_sum_rm = pl.make_tile_group(type=tt_red_rm, addrs=0xC200, mutex_ids=[13])
+
+    # ==== Cube：M轴分核，N轴分块，结果写入workspace ====
+    with pl.section_cube():
+        cur_a_l1 = a_l1.current()
+        cur_b_l1 = b_l1.current()
+        cur_a_l0a = a_l0a.current()
+        cur_b_l0b = b_l0b.current()
+        cur_qk_l0c = qk_l0c.current()
+        for mi in pl.range(core_id, M_TILES, num_cores):
+            m_base = mi * TILE_M
+            valid_m = pl.min(TILE_M, M - m_base)
+            for nj in pl.range(0, N_TILES, 1):
+                n_off = nj * TILE_N
+                valid_n = pl.min(TILE_N, N - n_off)
+                pl.set_validshape(cur_qk_l0c, [valid_m, valid_n])
+                pl.set_validshape(cur_a_l1, [valid_m, K_SIZE])
+                pl.set_validshape(cur_b_l1, [K_SIZE, valid_n])
+                pl.load(cur_a_l1, a, [m_base, 0])
+                pl.load(cur_b_l1, b, [0, n_off])
+                pl.set_validshape(cur_a_l0a, [valid_m, K_SIZE])
+                pl.set_validshape(cur_b_l0b, [K_SIZE, valid_n])
+                pl.move(cur_a_l0a, cur_a_l1)
+                pl.move(cur_b_l0b, cur_b_l1)
+                pl.matmul(cur_qk_l0c, cur_a_l0a, cur_b_l0b)
+                pl.store(workspace, cur_qk_l0c, [m_base, n_off])
+        pl.system.set_cross_core(pipe=pl.PipeType.FIX, event_id=0)
+
+    # ==== Vector：在S上沿N方向分块计算Softmax ====
+    with pl.section_vector():
+        pl.system.wait_cross_core(pipe=pl.PipeType.MTE2, event_id=0)
+        for mi in pl.range(core_id, M_TILES, num_cores):
+            m_off = mi * TILE_M
+            valid_rows = pl.min(TILE_M, M - m_off)
+            cur_qk = qk_vec.current()
+            cur_tmp = tmp_vec.current()
+            cur_exp = exp_vec.current()
+            cur_red = red_vec.current()
+            cur_red_rm = red_rm.current()
+            cur_global_max = global_max.current()
+            cur_global_max_rm = global_max_rm.current()
+            cur_global_sum = global_sum.current()
+            cur_global_sum_rm = global_sum_rm.current()
+            pl.set_validshape(cur_red, [valid_rows, 1])
+            pl.set_validshape(cur_red_rm, [1, valid_rows])
+            pl.set_validshape(cur_global_max, [valid_rows, 1])
+            pl.set_validshape(cur_global_max_rm, [1, valid_rows])
+            pl.set_validshape(cur_global_sum, [valid_rows, 1])
+            pl.set_validshape(cur_global_sum_rm, [1, valid_rows])
+
+            # 第一遍：合并所有 N 块的行最大值。
+            for nj in pl.range(0, N_TILES, 1):
+                n_off = nj * TILE_N
+                valid_n = pl.min(TILE_N, N - n_off)
+                pl.set_validshape(cur_qk, [valid_rows, valid_n])
+                pl.set_validshape(cur_tmp, [valid_rows, valid_n])
+                pl.load(cur_qk, workspace, [m_off, n_off])
+                pl.maximum(cur_red, cur_qk, cur_tmp, dim=0)
+                if nj == 0:
+                    pl.mul(cur_global_max_rm, cur_red_rm, 1.0)
+                else:
+                    pl.maximum(cur_global_max_rm, cur_global_max_rm, cur_red_rm)
+
+            # 第二遍：基于全局最大值累加所有 N 块的 exp 和。
+            for nj in pl.range(0, N_TILES, 1):
+                n_off = nj * TILE_N
+                valid_n = pl.min(TILE_N, N - n_off)
+                pl.set_validshape(cur_qk, [valid_rows, valid_n])
+                pl.set_validshape(cur_tmp, [valid_rows, valid_n])
+                pl.set_validshape(cur_exp, [valid_rows, valid_n])
+                pl.load(cur_qk, workspace, [m_off, n_off])
+                pl.expand_sub(cur_exp, cur_qk, cur_global_max, dim=0)
+                pl.exp(cur_exp, cur_exp)
+                pl.sum(cur_red, cur_exp, cur_tmp, dim=0)
+                if nj == 0:
+                    pl.mul(cur_global_sum_rm, cur_red_rm, 1.0)
+                else:
+                    pl.add(cur_global_sum_rm, cur_global_sum_rm, cur_red_rm)
+
+            # 第三遍：逐块归一化并直接写回 out。
+            for nj in pl.range(0, N_TILES, 1):
+                n_off = nj * TILE_N
+                valid_n = pl.min(TILE_N, N - n_off)
+                pl.set_validshape(cur_qk, [valid_rows, valid_n])
+                pl.set_validshape(cur_exp, [valid_rows, valid_n])
+                pl.load(cur_qk, workspace, [m_off, n_off])
+                pl.expand_sub(cur_exp, cur_qk, cur_global_max, dim=0)
+                pl.exp(cur_exp, cur_exp)
+                pl.expand_div(cur_exp, cur_exp, cur_global_sum, dim=0)
+                pl.store(out, cur_exp, [m_off, n_off])
+
+# Host端调用
+device_id = int(os.environ.get("TILE_FWK_DEVICE_ID", 0))
+device = f"npu:{device_id}"
+torch.npu.set_device(device)
+torch.manual_seed(0)
+M, N = 144, 1024
+a = torch.randn(M, K_SIZE, device=device, dtype=torch.float16) * 0.1
+b = torch.randn(K_SIZE, N, device=device, dtype=torch.float16) * 0.1
+# 预填NaN，以便发现未写入的行或列。
+out = torch.full((M, N), float("nan"), device=device, dtype=torch.float32)
+workspace = torch.full_like(out, float("nan"))
+
+matmul_softmax_kernel(a, b, out, workspace)
+torch.npu.synchronize()
+
+matmul_golden = torch.matmul(a.float(), b.float())
+torch.testing.assert_close(workspace, matmul_golden, rtol=1e-2, atol=1e-2)
+golden = torch.softmax(matmul_golden, dim=-1)
+torch.testing.assert_close(out, golden, rtol=1e-2, atol=1e-2)
+torch.testing.assert_close(out.sum(dim=1), torch.ones(M, device=device, dtype=out.dtype), rtol=1e-2, atol=1e-3)
+print("Matmul-Softmax kernel passed!")
+```
+
+#### 实现说明
+
+- 每块64×64的FP32 Tile占用16 KB。保存矩阵乘法结果、临时数据和指数值的三块UB分别从`0x0000`、`0x4000`和`0x8000`开始。
+- 行归约结果使用`[64, 1]`的DN视图进行广播。合并不同N块的最大值和指数和时，使用同一地址的`[1, 64]`行主序视图。
+- AIC写完本组的全部行块后发送事件0。AIV等待一次，再按相同的行块顺序从workspace读取数据。每个行块的最大值和指数和都从第一个N块开始重新计算。
+
+<!-- end id8 -->
+
+<!-- npu="960" id9 -->
+
+### VF API实现（Ascend 960DT系列产品）
+
+下面的示例保留Cube侧的矩阵乘法和核间同步，在Vector侧通过VF计算Softmax。先将64×64的Tile转置，使同一列的64个元素连续存放。一个FP32寄存器可以同时处理这一列的64行。
+
+#### 代码示例
+
+```python
+import os
+import pypto_pro.language as pl
+from pypto_pro.language import Vf as vf
+import torch
+import torch_npu
+
+TILE_M = 64
+TILE_N = 64
+K_SIZE = 128
+VF_LANES = 64
+NEG_INF = -1e30
+
+@pl.vector_function
+def softmax_vf_init(global_max, global_sum, valid_rows: pl.DT_INT64):
+    """初始化跨 N 块保存的逐行最大值与指数和。"""
+    preg = vf.update_mask(valid_rows, dtype=pl.DT_FP32)
+    max_reg = vf.full(NEG_INF, preg, dtype=pl.DT_FP32)
+    sum_reg = vf.full(0.0, preg, dtype=pl.DT_FP32)
+    vf.store_align(global_max, max_reg, preg)
+    vf.store_align(global_sum, sum_reg, preg)
+
+@pl.vector_function
+def softmax_vf_update_max(src_dn, global_max,
+                          valid_rows: pl.DT_INT64, valid_n: pl.DT_INT64):
+    """把当前 N 块合并到逐行全局最大值。"""
+    preg = vf.update_mask(valid_rows, dtype=pl.DT_FP32)
+    vf.mem_bar(mode=pl.MemBarMode.VST_VLD)
+    max_reg = vf.load_align(global_max, 0)
+    for ni in pl.range(0, valid_n):
+        src_reg = vf.load_align(src_dn, ni * VF_LANES)
+        max_reg = vf.max(max_reg, src_reg, preg)
+    vf.store_align(global_max, max_reg, preg)
+
+@pl.vector_function
+def softmax_vf_update_sum(src_dn, global_max, global_sum,
+                          valid_rows: pl.DT_INT64, valid_n: pl.DT_INT64):
+    """基于全局最大值累加当前 N 块的指数和。"""
+    preg = vf.update_mask(valid_rows, dtype=pl.DT_FP32)
+    vf.mem_bar(mode=pl.MemBarMode.VST_VLD)
+    max_reg = vf.load_align(global_max, 0)
+    sum_reg = vf.load_align(global_sum, 0)
+    for ni in pl.range(0, valid_n):
+        src_reg = vf.load_align(src_dn, ni * VF_LANES)
+        exp_reg = vf.exp_sub(src_reg, max_reg, preg)
+        sum_reg = vf.add(sum_reg, exp_reg, preg)
+    vf.store_align(global_sum, sum_reg, preg)
+
+@pl.vector_function
+def softmax_vf_normalize(src_dn, dst_dn, global_max, global_sum,
+                         valid_rows: pl.DT_INT64, valid_n: pl.DT_INT64):
+    """使用完整 N 轴的最大值与指数和归一化当前 N 块。"""
+    preg = vf.update_mask(valid_rows, dtype=pl.DT_FP32)
+    vf.mem_bar(mode=pl.MemBarMode.VST_VLD)
+    max_reg = vf.load_align(global_max, 0)
+    sum_reg = vf.load_align(global_sum, 0)
+    for ni in pl.range(0, valid_n):
+        src_reg = vf.load_align(src_dn, ni * VF_LANES)
+        exp_reg = vf.exp_sub(src_reg, max_reg, preg)
+        out_reg = vf.div(exp_reg, sum_reg, preg)
+        vf.store_align(dst_dn + ni * VF_LANES, out_reg, preg)
+    vf.mem_bar(mode=pl.MemBarMode.VST_VLD)
+
+@pl.jit(auto_mutex=True)
+def matmul_softmax_vf_kernel(a: pl.Tensor[[pl.DYNAMIC, K_SIZE], pl.DT_FP16],
+                             b: pl.Tensor[[K_SIZE, pl.DYNAMIC], pl.DT_FP16],
+                             out: pl.Tensor[[pl.DYNAMIC, pl.DYNAMIC], pl.DT_FP32],
+                             workspace: pl.Tensor[[pl.DYNAMIC, pl.DYNAMIC], pl.DT_FP32]):
+    M = a.shape[0]
+    N = b.shape[1]
+    num_cores = pl.get_block_num()
+    core_id = pl.get_block_idx()
+    M_TILES = (M + TILE_M - 1) // TILE_M
+    N_TILES = (N + TILE_N - 1) // TILE_N
+
+    # ---- Cube Tile：计算 S = A @ B ----
+    tt_a_mat = pl.TileType(shape=[TILE_M, K_SIZE], dtype=pl.DT_FP16,
+                           target_memory=pl.MemorySpace.Mat)
+    tt_b_mat = pl.TileType(shape=[K_SIZE, TILE_N], dtype=pl.DT_FP16,
+                           target_memory=pl.MemorySpace.Mat)
+    tt_left = pl.TileType(shape=[TILE_M, K_SIZE], dtype=pl.DT_FP16,
+                          target_memory=pl.MemorySpace.Left,
+                          compact=1)
+    tt_right = pl.TileType(shape=[K_SIZE, TILE_N], dtype=pl.DT_FP16,
+                           target_memory=pl.MemorySpace.Right,
+                           compact=1)
+    tt_acc = pl.TileType(shape=[TILE_M, TILE_N], dtype=pl.DT_FP32,
+                         target_memory=pl.MemorySpace.Acc,
+                         compact=1)
+
+    a_l1 = pl.make_tile_group(type=tt_a_mat, addrs=0x0000, mutex_ids=[0])
+    b_l1 = pl.make_tile_group(type=tt_b_mat, addrs=0x4000, mutex_ids=[1])
+    a_l0a = pl.make_tile_group(type=tt_left, addrs=0x0000, mutex_ids=[2])
+    b_l0b = pl.make_tile_group(type=tt_right, addrs=0x0000, mutex_ids=[3])
+    qk_l0c = pl.make_tile_group(type=tt_acc, addrs=0x0000, mutex_ids=[4])
+
+    # ---- Vector Tile：TTRANS 前后都使用 64x64 物理 Tile，VF 用 mask 收窄 M 尾块 ----
+    tt_vf_block = pl.TileType(shape=[VF_LANES, TILE_N], dtype=pl.DT_FP32,
+                              target_memory=pl.MemorySpace.Vec)
+    tt_vf_state = pl.TileType(shape=[1, VF_LANES], dtype=pl.DT_FP32,
+                              target_memory=pl.MemorySpace.Vec)
+
+    qk_nd = pl.make_tile_group(type=tt_vf_block, addrs=0x0000, mutex_ids=[5])
+    qk_dn = pl.make_tile_group(type=tt_vf_block, addrs=0x4000, mutex_ids=[6])
+    out_dn = pl.make_tile_group(type=tt_vf_block, addrs=0x8000, mutex_ids=[7])
+    out_nd = pl.make_tile_group(type=tt_vf_block, addrs=0xC000, mutex_ids=[8])
+    global_max = pl.make_tile_group(type=tt_vf_state, addrs=0x10000, mutex_ids=[9])
+    global_sum = pl.make_tile_group(type=tt_vf_state, addrs=0x10100, mutex_ids=[10])
+
+    # ==== Cube：M轴分核，N轴分块，结果写入workspace ====
+    with pl.section_cube():
+        cur_a_l1 = a_l1.current()
+        cur_b_l1 = b_l1.current()
+        cur_a_l0a = a_l0a.current()
+        cur_b_l0b = b_l0b.current()
+        cur_qk_l0c = qk_l0c.current()
+        for mi in pl.range(core_id, M_TILES, num_cores):
+            m_base = mi * TILE_M
+            valid_m = pl.min(TILE_M, M - m_base)
+            for nj in pl.range(0, N_TILES, 1):
+                n_off = nj * TILE_N
+                valid_n = pl.min(TILE_N, N - n_off)
+                pl.set_validshape(cur_qk_l0c, [valid_m, valid_n])
+                pl.set_validshape(cur_a_l1, [valid_m, K_SIZE])
+                pl.set_validshape(cur_b_l1, [K_SIZE, valid_n])
+                pl.load(cur_a_l1, a, [m_base, 0])
+                pl.load(cur_b_l1, b, [0, n_off])
+                pl.set_validshape(cur_a_l0a, [valid_m, K_SIZE])
+                pl.set_validshape(cur_b_l0b, [K_SIZE, valid_n])
+                pl.move(cur_a_l0a, cur_a_l1)
+                pl.move(cur_b_l0b, cur_b_l1)
+                pl.matmul(cur_qk_l0c, cur_a_l0a, cur_b_l0b)
+                pl.store(workspace, cur_qk_l0c, [m_base, n_off])
+        pl.system.set_cross_core(pipe=pl.PipeType.FIX, event_id=0)
+
+    # ==== Vector: 在转置后的 [N块,64] UB Tile 上调用 VF ====
+    with pl.section_vector():
+        pl.system.wait_cross_core(pipe=pl.PipeType.MTE2, event_id=0)
+        for mi in pl.range(core_id, M_TILES, num_cores):
+            m_off = mi * TILE_M
+            valid_rows = pl.min(TILE_M, M - m_off)
+            cur_qk_nd = qk_nd.current()
+            cur_qk_dn = qk_dn.current()
+            cur_out_dn = out_dn.current()
+            cur_out_nd = out_nd.current()
+            cur_global_max = global_max.current()
+            cur_global_sum = global_sum.current()
+            pl.set_validshape(cur_global_max, [1, valid_rows])
+            pl.set_validshape(cur_global_sum, [1, valid_rows])
+            softmax_vf_init(cur_global_max, cur_global_sum, valid_rows)
+
+            # 第一遍：把各 N 块转为 [N块,64]，逐 lane 更新每行最大值。
+            for nj in pl.range(0, N_TILES, 1):
+                n_off = nj * TILE_N
+                valid_n = pl.min(TILE_N, N - n_off)
+                pl.set_validshape(cur_qk_nd, [valid_rows, valid_n])
+                pl.set_validshape(cur_qk_dn, [valid_n, valid_rows])
+                pl.load(cur_qk_nd, workspace, [m_off, n_off])
+                pl.transpose(cur_qk_dn, cur_qk_nd)
+                softmax_vf_update_max(cur_qk_dn, cur_global_max, valid_rows, valid_n)
+
+            # 第二遍：基于全局最大值逐 lane 累加完整 N 轴的指数和。
+            for nj in pl.range(0, N_TILES, 1):
+                n_off = nj * TILE_N
+                valid_n = pl.min(TILE_N, N - n_off)
+                pl.set_validshape(cur_qk_nd, [valid_rows, valid_n])
+                pl.set_validshape(cur_qk_dn, [valid_n, valid_rows])
+                pl.load(cur_qk_nd, workspace, [m_off, n_off])
+                pl.transpose(cur_qk_dn, cur_qk_nd)
+                softmax_vf_update_sum(cur_qk_dn, cur_global_max, cur_global_sum,
+                                      valid_rows, valid_n)
+
+            # 第三遍：VF 归一化后转回 [M块,N块] 并写回 GM。
+            for nj in pl.range(0, N_TILES, 1):
+                n_off = nj * TILE_N
+                valid_n = pl.min(TILE_N, N - n_off)
+                pl.set_validshape(cur_qk_nd, [valid_rows, valid_n])
+                pl.set_validshape(cur_qk_dn, [valid_n, valid_rows])
+                pl.set_validshape(cur_out_dn, [valid_n, valid_rows])
+                pl.set_validshape(cur_out_nd, [valid_rows, valid_n])
+                pl.load(cur_qk_nd, workspace, [m_off, n_off])
+                pl.transpose(cur_qk_dn, cur_qk_nd)
+                softmax_vf_normalize(cur_qk_dn, cur_out_dn, cur_global_max,
+                                     cur_global_sum, valid_rows, valid_n)
+                pl.transpose(cur_out_nd, cur_out_dn)
+                pl.store(out, cur_out_nd, [m_off, n_off])
+
+# Host端调用
+device_id = int(os.environ.get("TILE_FWK_DEVICE_ID", 0))
+device = f"npu:{device_id}"
+torch.npu.set_device(device)
+torch.manual_seed(0)
+M, N = 144, 1024
+a = torch.randn(M, K_SIZE, device=device, dtype=torch.float16) * 0.1
+b = torch.randn(K_SIZE, N, device=device, dtype=torch.float16) * 0.1
+# 预填NaN，以便发现未写入的行或列。
+out = torch.full((M, N), float("nan"), device=device, dtype=torch.float32)
+workspace = torch.full_like(out, float("nan"))
+
+matmul_softmax_vf_kernel(a, b, out, workspace)
+torch.npu.synchronize()
+
+matmul_golden = torch.matmul(a.float(), b.float())
+torch.testing.assert_close(workspace, matmul_golden, rtol=1e-2, atol=1e-2)
+golden = torch.softmax(matmul_golden, dim=-1)
+torch.testing.assert_close(out, golden, rtol=1e-2, atol=1e-2)
+torch.testing.assert_close(out.sum(dim=1), torch.ones(M, device=device, dtype=out.dtype), rtol=1e-2, atol=1e-3)
+print("Matmul-Softmax VF kernel passed!")
+```
+
+#### 实现说明
+
+- `valid_rows`和`valid_n`分别表示当前Tile的有效行数和列数。转置后，每次读取一个寄存器，`vf.update_mask(valid_rows)`控制参与计算的行，循环上界`valid_n`控制处理的列数。
+- 每个行块开始时，`softmax_vf_init`初始化逐行最大值和指数和。随后沿N轴遍历三次，依次计算最大值、指数和及归一化结果。最后将结果转置回原布局写入GM。
+- `vf.mem_bar(mode=pl.MemBarMode.VST_VLD)`保证后续读取能看到VF写入的结果。Host侧分别校验矩阵乘法结果、Softmax结果以及每行的概率和。
+
+<!-- end id9 -->
+
+<!-- npu="950" id10 -->
+### Tile API实现（Ascend 950PR&950DT系列产品）
+
+一个逻辑Block包含两个AIV。两个AIV沿本组的M行块切分，各处理最多32行；M/N尾块通过`valid_shape`传递到Cube和Vector两侧。示例直接调用Kernel，使用当前Stream默认的可用执行组数。
+
+#### 代码示例
 
 ```python
 import os
@@ -274,7 +734,7 @@ print("Matmul-Softmax kernel passed!")
 
 SIMD编程模型参见[SIMD编程范式](../programming_paradigm/SIMD/programming_paradigm.md)。
 
-### VF API实现
+### VF API实现（Ascend 950PR&950DT系列产品）
 
 VF（Vector Function，矢量函数）使用[`@pypto_pro.language.vector_function`](vector_computation/reg_computation.md#vf函数与执行域)定义，并通过[`vf.*`接口](../../../../api/pro_api/SIMD-API/Reg-API/index.md)在UB与矢量寄存器之间读写数据。下面的版本沿用前面的Cube计算、workspace布局和核间同步，Vector侧改用VF计算Softmax。`[M半块,N块]`先在UB中转置为`[N块,64]`，使每个N位置对应一个FP32矢量寄存器，寄存器中的lane对应不同的M行。
 
@@ -286,6 +746,8 @@ Vector侧的数据组织如下：
 - `global_max`和`global_sum`在UB中保存跨N块的逐行状态，三遍计算分别更新最大值、指数和与归一化结果。
 - M尾块通过`vf.update_mask(valid_rows)`限制有效lane，N尾块通过VF循环上界`valid_n`限制实际处理位置。
 - VF写入的状态被后续VF或Vector操作读取前，使用[`vf.mem_bar`](../../../../api/pro_api/SIMD-API/Reg-API/data_movement/mem_bar.md)并设置`mode=pypto_pro.language.MemBarMode.VST_VLD`保证局部存储顺序；MTE与Vector之间的Tile依赖仍由mutex管理。
+
+#### 代码示例
 
 ```python
 import os
@@ -503,10 +965,22 @@ print("Matmul-Softmax VF kernel passed!")
 - FP32 VF寄存器包含64个lane。每个AIV最多处理32个M行，`vf.update_mask(valid_rows)`只启用对应lane；64列物理宽度使每个N位置的起始地址按一个完整寄存器对齐。
 - 转置前后的UB Tile均声明为64×64。`TTRANS`的实际转置范围来自源Tile的`valid_shape`：源、目标的有效区域分别为`[valid_rows, valid_n]`和`[valid_n, valid_rows]`，VF循环上界和predicate再分别处理N/M尾块。
 - `vf.mem_bar(mode=pypto_pro.language.MemBarMode.VST_VLD)`处理VF/Vector store到后续Vector load之间的局部内存依赖，包括跨N块读取`global_max`/`global_sum`，以及`transpose`读取归一化结果。MTE2、MTE3与VF之间的Tile流水依赖仍由`auto_mutex=True`管理。
+<!-- end id10 -->
 
 ## 进阶示例：FlashAttention的高性能VF写法
 
 前面的基础示例先将Matmul结果写入GM中的workspace，再由Vector侧读取。高性能FlashAttention实现计算$O=\operatorname{Softmax}(QK^T/\sqrt{D})V$，中间结果通过片上CV通路在AIC和AIV间传递，只有最终输出写回GM。
+
+<!-- npu="960" id11 -->
+### 单目标搬运（Ascend 960DT系列产品）
+
+搬运方式见[通过片上Buffer传递](#通过片上buffer传递)。
+<!-- end id11 -->
+
+<!-- npu="950" id12 -->
+### 双目标搬运（Ascend 950PR&950DT系列产品）
+
+本示例使用`DualModeSplitN`和`DualModeSplitM`将计算结果分发给两个AIV。
 
 该实现的主要逻辑如下：
 
@@ -516,3 +990,4 @@ print("Matmul-Softmax VF kernel passed!")
 4. 多组Tile通过Tile Group轮转，`auto_mutex=True`管理核内Tile访问；AIC/AIV之间使用`set_cross_core`和`wait_cross_core`建立数据就绪与Buffer槽位释放依赖，并通过预取让QK计算与后续PV及Vector阶段重叠。
 
 完整的Kernel、VF辅助函数、片上地址与同步ID配置，以及运行和精度验证代码，请参见[FlashAttention高性能VF实现ST用例](../../../../../../python/tests/st/pypto_pro/frontend/fa/test_fa_perf_tkv_preload_dn_vf_tail_tilegroup.py)。
+<!-- end id12 -->

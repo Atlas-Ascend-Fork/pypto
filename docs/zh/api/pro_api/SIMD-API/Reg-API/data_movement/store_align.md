@@ -2,6 +2,9 @@
 
 ## 产品支持情况
 
+<!-- npu="960" id4 -->
+- Ascend 960DT系列产品：支持
+<!-- end id4 -->
 <!-- npu="950" id1 -->
 - Ascend 950PR&950DT系列产品：支持
 <!-- end id1 -->
@@ -71,6 +74,10 @@ store_align(tile, src, preg=None, offset=None, /, repeat_stride=None, *, dist: O
 | post_update | 输入 | 可选，True时搬运后目标地址自动累进，默认False。适用于循环内连续存储。mask_reg模式下需同时传入整数stride作为累进步长；AddrReg偏移不支持post_update。 |
 
 ## 约束说明
+
+<!-- npu="960" id5 -->
+- Ascend 960DT系列产品上，采用reg_tensor单搬出模式进行普通连续搬运时，`vf.store_align(tile, src, preg)`的src还支持DT_FP8E6M2。
+<!-- end id5 -->
 
 - 各模式下dist参数说明：
 

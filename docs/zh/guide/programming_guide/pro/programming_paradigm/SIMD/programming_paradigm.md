@@ -27,7 +27,7 @@ for tile_idx in pl.range(core_id, tile_num, num_cores):
 
 常用的跨步切分让各核处理的数据块数量最多相差1，并避免由单个核串行遍历全部数据。完整的Block数计算和多核切分方法请参考[多核Tiling切分](../../development/tiling/multi_core_tiling.md)。
 
-### 纯Vector、纯Cube与混合Kernel
+## 纯Vector、纯Cube与混合Kernel
 
 SIMD Kernel可以只使用一种执行域，也可以组合Vector和Cube执行域：
 
@@ -37,13 +37,23 @@ SIMD Kernel可以只使用一种执行域，也可以组合Vector和Cube执行�
 | 纯Cube Kernel | AIC | 当前Cube核的全局索引 |
 | Cube/Vector混合Kernel | AIC和AIV | 在各自执行域中返回相应的全局核索引 |
 
-混合Kernel采用AIC:AIV为1:2的映射。每个AI Core执行组包含一个AIC和两个AIV；当`block_num = pypto_pro.language.get_block_num()`时，Cube执行域实际使用`block_num`个AIC，Vector执行域实际使用`2 * block_num`个AIV。
+混合Kernel以逻辑Block为执行组。设`block_num = pypto_pro.language.get_block_num()`，则AIC总数为`block_num`。在Vector执行域中，AIV总数为`block_num * pypto_pro.language.get_subblock_num()`，`pypto_pro.language.get_block_idx()`返回展平后的全局AIV索引。
 
-**图1 混合Kernel的执行组映射**
+<!-- npu="950" id1 -->
+**图1（a） 混合Kernel的执行组映射（Ascend 950PR&950DT系列产品）**
+
+每个执行组的AIC与AIV配比为1:2，AIV总数为`2 * block_num`。同一执行组内的两个AIV调用`pypto_pro.language.get_subblock_idx()`时分别返回0和1。
 
 ![AIC与AIV为1比2时的执行组和执行域映射](../../../../figures/pro/pro_multicore_spmd_mapping.svg)
+<!-- end id1 -->
 
-Vector执行域中的`get_block_idx()`已经是展平后的全局AIV索引。需要区分同一个执行组内的两个AIV时，可以使用`pypto_pro.language.get_subblock_idx()`。
+<!-- npu="960" id2 -->
+**图1（b） 混合Kernel的执行组映射（Ascend 960DT系列产品）**
+
+每个执行组的AIC与AIV配比为1:1，AIV总数为`block_num`。组内只有一个AIV，`pypto_pro.language.get_subblock_idx()`始终返回0。以图中的逻辑Block 2为例，AIC和AIV调用`pypto_pro.language.get_block_idx()`时均返回2。
+
+![AIC与AIV为1比1时的执行组和执行域映射](../../../../figures/pro/pro_multicore_spmd_mapping_960.svg)
+<!-- end id2 -->
 
 ## SIMD数据对象
 

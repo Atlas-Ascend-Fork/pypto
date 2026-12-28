@@ -27,13 +27,25 @@ Tiling是算子开发的第一步：切分方式决定了各个核的负载是�
 
 ## AI Core与执行域
 
-Device上有多个AI Core，每个AI Core内含Cube核（AIC）和Vector核（AIV）。在AIC与AIV为1:2的芯片上，一个AI Core内有1个Cube核和2个Vector核：Cube核承担矩阵计算，Vector核承担矢量计算，两者各有自己的片上Buffer和指令流水。
+Cube核（AIC）承担矩阵计算，Vector核（AIV）承担矢量计算，两者各有自己的片上Buffer和指令流水。
 
 Kernel通过[执行域](../kernel_function.md#定义执行域)声明代码运行在哪类核上：`pypto_pro.language.section_cube()`中的代码由Cube核执行，`pypto_pro.language.section_vector()`中的代码由Vector核执行。Kernel包含哪些执行域，决定了它使用哪类核，也决定了核间切分时可用的核数。
 
-**图2 AI Core与执行域**
+<!-- npu="950" id1 -->
+**图2（a） AI Core与执行域（Ascend 950PR&950DT系列产品）**
+
+混合Kernel中，每个执行组包含一个AIC和两个AIV。
 
 ![AI Core与执行域](../../../../figures/pro/pro_tiling_ai_core.svg "AI Core与执行域")
+<!-- end id1 -->
+
+<!-- npu="960" id2 -->
+**图2（b） AI Core与执行域（Ascend 960DT系列产品）**
+
+混合Kernel中，每个执行组包含一个AIC和一个AIV。
+
+![AI Core与执行域](../../../../figures/pro/pro_tiling_ai_core_960.svg "AI Core与执行域")
+<!-- end id2 -->
 
 片上Buffer的层级、容量和数据通路参见[SIMD抽象硬件架构](../../programming_paradigm/SIMD/abstract_hardware_architecture.md)。
 

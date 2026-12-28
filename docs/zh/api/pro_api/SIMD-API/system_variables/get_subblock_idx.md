@@ -2,6 +2,9 @@
 
 ## 产品支持情况
 
+<!-- npu="960" id4 -->
+- Ascend 960DT系列产品：支持
+<!-- end id4 -->
 <!-- npu="950" id1 -->
 - Ascend 950PR&950DT系列产品：支持
 <!-- end id1 -->
@@ -28,12 +31,18 @@ pypto_pro.language.get_subblock_idx() -> int
 
 ## 约束说明
 
-无。
+<!-- npu="950" id5 -->
+Ascend 950PR&950DT系列产品的混合Kernel中，同一逻辑Block内的两个AIV分别返回0和1。
+<!-- end id5 -->
+
+<!-- npu="960" id6 -->
+Ascend 960DT系列产品的混合Kernel中，每个逻辑Block只有一个AIV，返回0。
+<!-- end id6 -->
 
 ## 返回值说明
 
 返回DT_INT64类型的subblock索引，可用于Kernel内的整数计算和数据索引。取值范围为
-[0, get_subblock_num())；在AIC与AIV比例为1:2的混合Kernel中，同一逻辑Block对应的两个AIV分别返回0和1。
+[0, get_subblock_num())。
 
 ## 调用示例
 
@@ -91,7 +100,8 @@ if __name__ == "__main__":
 subblock_idx = 0, subblock_num = 1
 ```
 
-### 混合Kernel中的子核号与条件执行
+<!-- npu="950" id7 -->
+### 混合Kernel中的子核号与条件执行（Ascend 950PR&950DT系列产品）
 
 混合Kernel的Vector段中，get_block_idx()返回全局AIV逻辑索引用于数据分片，get_subblock_idx()用于区分同一逻辑Block内的两个AIV。根据子核号可做条件执行，例如只让sub-core 0写结果：
 
@@ -145,3 +155,55 @@ sub-core 0 of core 1 writes output
 => Vec 3
 block_idx = 3, subblock_idx = 1
 ```
+<!-- end id7 -->
+<!-- npu="960" id8 -->
+### 混合Kernel中的子核号与条件执行（Ascend 960DT系列产品）
+
+启动2个逻辑Block。每个逻辑Block只有1个AIV，因此两个AIV的全局索引分别为0和1，块内子核号均为0。两个AIV都满足`sub_idx == 0`，各自按全局索引写入子核号。
+
+```python
+import os
+
+import torch
+import torch_npu
+import pypto_pro.language as pl
+
+
+@pl.jit()
+def read_subblock_indices(
+    cube_ids: pl.Tensor[[2], pl.DT_INT64],
+    subblock_ids: pl.Tensor[[2], pl.DT_INT64],
+):
+    with pl.section_cube():
+        aic_idx = pl.get_block_idx()
+        pl.setval(cube_ids, aic_idx, aic_idx)
+    with pl.section_vector():
+        aiv_idx = pl.get_block_idx()
+        sub_idx = pl.get_subblock_idx()
+        if sub_idx == 0:
+            pl.setval(subblock_ids, aiv_idx, sub_idx)
+
+
+if __name__ == "__main__":
+    device = f"npu:{int(os.environ.get('TILE_FWK_DEVICE_ID', 0))}"
+    torch.npu.set_device(device)
+    cube_ids = torch.full((2,), -1, dtype=torch.int64, device=device)
+    subblock_ids = torch.full((2,), -1, dtype=torch.int64, device=device)
+    read_subblock_indices[None, 2](cube_ids, subblock_ids)
+    torch.npu.synchronize()
+
+    cube_result = cube_ids.cpu().tolist()
+    subblock_result = subblock_ids.cpu().tolist()
+    assert cube_result == [0, 1]
+    assert subblock_result == [0, 0]
+    print("cube_ids =", cube_result)
+    print("subblock_ids =", subblock_result)
+```
+
+回显：
+
+```text
+cube_ids = [0, 1]
+subblock_ids = [0, 0]
+```
+<!-- end id8 -->

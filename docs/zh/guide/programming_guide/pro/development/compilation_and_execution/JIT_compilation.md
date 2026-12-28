@@ -40,6 +40,11 @@ Kernel的定义和启动语法参考[Kernel核函数](../kernel_function.md)。
 
 设置`block_dim`前，建议使用PyTorch NPU接口查询目标Stream当前可用的最大核数：
 
+<!-- npu="950" id1 -->
+#### 查询混合Kernel的可用核数（Ascend 950PR&950DT系列产品）
+
+混合Kernel中，每个逻辑Block使用一个Cube核和两个Vector核。
+
 ```python
 import torch
 import torch_npu
@@ -51,8 +56,29 @@ max_vector_blocks = limits["vector_core_num"]
 max_cube_blocks = limits["cube_core_num"]
 max_mixed_blocks = min(max_cube_blocks, max_vector_blocks // 2)
 ```
+<!-- end id1 -->
 
-纯Vector、纯Cube和AIC:AIV为1:2的混合Kernel分别以对应的`max_*_blocks`作为`block_dim`上限，再根据任务数量选择逻辑核数。若只需查询Device级限制，可使用`torch.npu.get_device_limit(torch.npu.current_device())`；指定Stream启动时，以目标Stream的查询结果为准。`block_dim`的含义和调用形式参见[Kernel核函数](../kernel_function.md#blockdim的含义与设置)。
+<!-- npu="960" id2 -->
+#### 查询混合Kernel的可用核数（Ascend 960DT系列产品）
+
+混合Kernel中，每个逻辑Block使用一个Cube核和一个Vector核。
+
+```python
+import torch
+import torch_npu
+
+
+stream = torch.npu.current_stream()
+limits = torch.npu.get_stream_limit(stream)
+max_vector_blocks = limits["vector_core_num"]
+max_cube_blocks = limits["cube_core_num"]
+max_mixed_blocks = min(max_cube_blocks, max_vector_blocks)
+```
+<!-- end id2 -->
+
+#### 设置block_dim
+
+纯Vector、纯Cube和混合Kernel分别以对应的`max_*_blocks`作为`block_dim`上限，再根据任务数量选择逻辑核数。若只需查询Device级限制，可使用`torch.npu.get_device_limit(torch.npu.current_device())`；指定Stream启动时，以目标Stream的查询结果为准。`block_dim`的含义和调用形式参见[Kernel核函数](../kernel_function.md#blockdim的含义与设置)。
 
 ## 编译签名与复用
 
@@ -95,6 +121,14 @@ JIT复用范围限于当前Python进程。重新启动进程后会重新执行�
 | max_threads     | int或None                                  | SIMT kernel每个Thread Block允许的最大线程数，取值为[1, 2048]，SIMT模式必填，SIMD模式不接受该参数。                                                                                                                                                                                                                                                                                                                                               | None                      |
 | sk_cap          | pypto_pro.language.SkCap                   | SuperKernel标志位。设置后除`__global__`入口外，额外生成`__sk__`入口和`SK_BIND`记录，Kernel可被图编译侧融合；按位或组合`CAP_0_SK_ONLY`、`CAP_1_EARLY_START_WAIT`、`CAP_2_EARLY_START_SET`、`CAP_4_DISABLE_DCCI_ALL`、`CAP_8_DISABLE_BATCHMODE_CHECK`、`CAP_16_BLOCKDIM_SCALE_UP`。`None`表示不生成SK入口，`CAP_0_SK_ONLY`表示只生成SK绑定、不启用其他特性。只接受pypto_pro.language.SkCap成员及其按位或组合，不接受裸整数。 | None                      |
 | schedmode       | int或None                                  | Kernel调度模式，写入`__global__`入口的`__schedmode__(mode)`限定符：0为普通模式，1为batch模式。默认`None`表示自动：JIT检测到Kernel调用`pypto_pro.language.system.sync_all()`时为1，否则为0；显式设置0/1时以显式配置为准。                                                                                                                                                                                                                 | None（自动）              |
+
+<!-- npu="950" id3 -->
+Ascend 950PR&950DT系列产品显式指定`arch`时，取值为`"3510"`。
+<!-- end id3 -->
+
+<!-- npu="960" id4 -->
+Ascend 960DT系列产品显式指定`arch`时，取值为`"9201"`。
+<!-- end id4 -->
 
 设置`name`后，编译产物和profiling中的算子名均使用该名称。指定名称和默认函数名均须为合法的ASCII C++标识符，不能使用C++关键字、保留前缀`__`或`_`后接大写字母，以及`call_kernel`、`AICORE`、`SK_BIND`等保留名称。
 

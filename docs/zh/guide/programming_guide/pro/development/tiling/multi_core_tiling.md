@@ -48,9 +48,9 @@ for task_idx in pl.range(start, end, 1):
 
 ## MIX Kernel的切分
 
-Device上有多个AI Core，每个AI Core内含Cube核（AIC）和Vector核（AIV）；在AIC与AIV为1:2的芯片上，一个AI Core内有1个Cube核和2个Vector核。同时包含Cube和Vector[执行域](../kernel_function.md#定义执行域)的Kernel称为MIX Kernel。
+同时包含Cube和Vector[执行域](../kernel_function.md#定义执行域)的Kernel称为MIX Kernel。MIX Kernel按执行组划分任务，每个执行组包含一个Cube核（AIC）及其对应的Vector核（AIV）。
 
-MIX Kernel以AI Core为启动单位，核间切分也只在AI Core这一层做一次：`get_block_num()`在两侧都返回AI Core数，`core_id`在两侧都取`get_block_idx() // get_subblock_num()`（AIC上`get_subblock_num()`返回1，AIV上返回2，两侧因此得到同一个AI Core编号）。上一节的任务划分直接沿用，Cube和Vector在同一个任务循环里按同一个`task_idx`推进：
+`get_block_num()`在两侧都返回执行组数，`core_id`在两侧都取`get_block_idx() // get_subblock_num()`。`get_subblock_num()`在AIC侧始终返回1，在AIV侧返回组内的AIV数。上一节的任务划分直接沿用，Cube和Vector在同一个任务循环里按同一个`task_idx`推进：
 
 ```python
 import pypto_pro.language as pl
@@ -73,7 +73,32 @@ for task_idx in pl.range(start, end, 1):
         ...
 ```
 
-在1:2的芯片上，一个AI Core内有2个Vector核，两者要分摊同一个任务里Cube产出的这份数据，因此每个Vector核处理的数据量是Cube的一半。这一步用[`pypto_pro.language.get_subblock_idx()`](../../../../../api/pro_api/SIMD-API/system_variables/get_subblock_idx.md)在某一维上把数据切成两半，属于核内切分，不参与核间任务的分配：
+<!-- npu="960" id1 -->
+### 单个AIV处理任务块（Ascend 960DT系列产品）
+
+AIV侧的`pypto_pro.language.get_subblock_num()`返回1。组内唯一的AIV负责本组Cube产出的全部有效行。若一次只能处理部分行，应在该AIV内循环处理剩余行，最后一次按实际行数处理尾块。
+
+例如，将144行按每块最多64行切分，得到64行、64行和16行三个任务块。若AIV每次最多处理32行，前两个任务块各需处理两次，最后一个任务块只需处理一次，读写第128～143行（从0开始编号）。
+
+以下为上例任务循环中的Vector侧代码。假设Cube已将本任务的结果写入GM中的`workspace`并完成核间同步。`workspace`和`out`的形状均为[144, 64]，UB中的`tile`形状为[32, 64]，数据类型均为FP32。
+
+```python
+with pl.section_vector():
+    row_start = task_idx * 64
+    row_end = pl.min(row_start + 64, 144)
+    for row in pl.range(row_start, row_end, 32):
+        valid_rows = pl.min(row_end - row, 32)
+        pl.set_validshape(tile, [valid_rows, 64])
+        pl.load(tile, workspace, [row, 0])
+        pl.relu(tile, tile)
+        pl.store(out, tile, [row, 0])
+```
+<!-- end id1 -->
+
+<!-- npu="950" id2 -->
+### 两个AIV分摊任务块（Ascend 950PR&950DT系列产品）
+
+一个AI Core内有2个Vector核，两者要分摊同一个任务里Cube产出的这份数据，因此每个Vector核处理的数据量是Cube的一半。这一步用[`pypto_pro.language.get_subblock_idx()`](../../../../../api/pro_api/SIMD-API/system_variables/get_subblock_idx.md)在某一维上把数据切成两半，属于核内切分，不参与核间任务的分配：
 
 ```python
 import pypto_pro.language as pl
@@ -98,6 +123,7 @@ for task_idx in pl.range(start, end, 1):
 ```
 
 切分的维度由算子自身决定，行、列或batch方向都可以，前提是两个Vector核的工作互不重叠且合起来覆盖Cube的全部输出。
+<!-- end id2 -->
 
 ## 负载均衡与切分粒度
 

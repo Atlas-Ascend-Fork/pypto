@@ -2,6 +2,9 @@
 
 ## 产品支持情况
 
+<!-- npu="960" id4 -->
+- Ascend 960DT系列产品：支持
+<!-- end id4 -->
 <!-- npu="950" id1 -->
 - Ascend 950PR&950DT系列产品：支持
 <!-- end id1 -->
@@ -28,14 +31,20 @@ pypto_pro.language.get_block_idx() -> int
 
 ## 约束说明
 
-无。
+<!-- npu="950" id5 -->
+Ascend 950PR&950DT系列产品的混合Kernel中，AIV侧的索引范围为[0, 2 × get_block_num())。
+<!-- end id5 -->
+
+<!-- npu="960" id6 -->
+Ascend 960DT系列产品的混合Kernel中，AIV侧的索引范围为[0, get_block_num())，与AIC侧相同。
+<!-- end id6 -->
 
 ## 返回值说明
 
 返回DT_INT64类型的当前逻辑核索引，可用于Kernel内的整数计算和数据索引。取值范围与Kernel的执行域有关：
 
 - 仅启动Cube（AIC）或仅启动Vector（AIV）时，范围为[0, get_block_num())。
-- 同时启动AIC与AIV时，AIC侧范围为[0, get_block_num())；AIV侧范围为[0, get_subblock_num() × get_block_num())。当前1:2配置下，AIV侧范围为[0, 2 × get_block_num())。
+- 同时启动AIC与AIV时，AIC侧范围为[0, get_block_num())；AIV侧范围为[0, get_subblock_num() × get_block_num())。
 
 在Vector段中，该接口返回全局AIV逻辑索引，编号方式为：物理核号 × get_subblock_num() + 子核号，可直接用于数据分片和偏移计算。混合Kernel在Vector段做跨步切分时，工作单元总数为get_block_num() × get_subblock_num()。
 
@@ -104,7 +113,8 @@ block_idx = 0, block_num = 2
 block_idx = 1, block_num = 2
 ```
 
-### 混合Kernel中AIC与AIV的返回值
+<!-- npu="950" id7 -->
+### 混合Kernel中AIC与AIV的返回值（Ascend 950PR&950DT系列产品）
 
 混合Kernel（AIC:AIV=1:2）中，Cube段返回物理核号[0, get_block_num())，Vector段返回全局AIV逻辑编号[0, get_block_num() × get_subblock_num())，编号方式为：物理核号 × get_subblock_num() + 子核号：
 
@@ -155,3 +165,53 @@ if __name__ == "__main__":
 => Vec 3
 [vector] block_idx = 3
 ```
+<!-- end id7 -->
+<!-- npu="960" id8 -->
+### 混合Kernel中AIC与AIV的返回值（Ascend 960DT系列产品）
+
+启动2个逻辑Block，每个逻辑Block包含1个AIC和1个AIV。Cube段和Vector段分别将`get_block_idx()`的返回值写入各自的输出Tensor，两个执行域的索引均为0和1。
+
+```python
+import os
+
+import torch
+import torch_npu
+import pypto_pro.language as pl
+
+
+@pl.jit()
+def read_block_indices(
+    cube_ids: pl.Tensor[[2], pl.DT_INT64],
+    vector_ids: pl.Tensor[[2], pl.DT_INT64],
+):
+    with pl.section_cube():
+        aic_idx = pl.get_block_idx()
+        pl.setval(cube_ids, aic_idx, aic_idx)
+    with pl.section_vector():
+        aiv_idx = pl.get_block_idx()
+        pl.setval(vector_ids, aiv_idx, aiv_idx)
+
+
+if __name__ == "__main__":
+    device = f"npu:{int(os.environ.get('TILE_FWK_DEVICE_ID', 0))}"
+    torch.npu.set_device(device)
+    cube_ids = torch.full((2,), -1, dtype=torch.int64, device=device)
+    vector_ids = torch.full((2,), -1, dtype=torch.int64, device=device)
+    read_block_indices[None, 2](cube_ids, vector_ids)
+    torch.npu.synchronize()
+
+    cube_result = cube_ids.cpu().tolist()
+    vector_result = vector_ids.cpu().tolist()
+    assert cube_result == [0, 1]
+    assert vector_result == [0, 1]
+    print("cube_ids =", cube_result)
+    print("vector_ids =", vector_result)
+```
+
+回显：
+
+```text
+cube_ids = [0, 1]
+vector_ids = [0, 1]
+```
+<!-- end id8 -->

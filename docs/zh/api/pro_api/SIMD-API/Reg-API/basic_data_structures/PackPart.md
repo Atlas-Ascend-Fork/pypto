@@ -2,6 +2,9 @@
 
 ## 产品支持情况
 
+<!-- npu="960" id4 -->
+- Ascend 960DT系列产品：支持
+<!-- end id4 -->
 <!-- npu="950" id1 -->
 - Ascend 950PR&950DT系列产品：支持
 <!-- end id1 -->
@@ -20,9 +23,20 @@ PackPart定义了vf.pack和vf.unpack的半区选择，用于指定打包或解�
 
 ```python
 class PackPart(enum.Enum):
-     LOWER = ...  # 下半区（默认）
-     UPPER = ...  # 上半区（仅RegTraitNumTwo支持LOWER）
+     LOWER = ...  # 下半区，vf.pack和vf.unpack的默认值
+     UPPER = ...  # 上半区
+     UPPER_AND_LOWER = ...  # vf.interleave和vf.de_interleave的默认值，依次返回LOWER和UPPER两个结果
 ```
+
+## 约束说明
+
+<!-- npu="950" id6 -->
+Ascend 950PR&950DT系列产品的[vf.interleave](../advanced_computation/interleave.md)和[vf.de_interleave](../advanced_computation/de_interleave.md)仅支持UPPER_AND_LOWER，返回两个寄存器。
+<!-- end id6 -->
+
+<!-- npu="960" id5 -->
+Ascend 960DT系列产品的[vf.interleave](../advanced_computation/interleave.md)和[vf.de_interleave](../advanced_computation/de_interleave.md)可指定LOWER或UPPER，分别返回双输出中的第一个或第二个寄存器。
+<!-- end id5 -->
 
 ## 调用示例
 

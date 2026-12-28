@@ -2,6 +2,9 @@
 
 ## 产品支持情况
 
+<!-- npu="960" id4 -->
+- Ascend 960DT系列产品：支持
+<!-- end id4 -->
 <!-- npu="950" id1 -->
 - Ascend 950PR&950DT系列产品：支持
 <!-- end id1 -->
@@ -60,6 +63,10 @@ shift_left(src, shift, preg, /, *, mode: Optional[MergeMode] = None) -> dst
   | DT_UINT32 | DT_UINT32 | 标量模式：整型标量；reg_tensor模式：DT_INT32 |
   | DT_INT64 | DT_INT64 | 标量模式：整型标量；reg_tensor模式：DT_INT64 |
   | DT_UINT64 | DT_UINT64 | 标量模式：整型标量；reg_tensor模式：DT_INT64 |
+
+  <!-- npu="960" id5 -->
+  Ascend 960DT系列产品还支持与源元素同位宽的无符号计数寄存器，分别为DT_UINT8、DT_UINT16、DT_UINT32、DT_UINT64。
+  <!-- end id5 -->
 
 ## 返回值说明
 

@@ -2,6 +2,9 @@
 
 ## 产品支持情况
 
+<!-- npu="960" id4 -->
+- Ascend 960DT系列产品：支持
+<!-- end id4 -->
 <!-- npu="950" id1 -->
 - Ascend 950PR&950DT系列产品：支持
 <!-- end id1 -->
@@ -25,7 +28,11 @@ $$dstReg0_{2i} = srcReg0_i, \quad dstReg1_{2i+1} = srcReg1_i$$
 ## 函数原型
 
 ```python
-interleave(src0, src1, /, *, dtype: Optional[DType] = None) -> (dst0, dst1)
+interleave(
+    src0, src1, /, *,
+    dtype: Optional[DType] = None,
+    part: Optional[PackPart] = None
+) -> (dst0, dst1) | dst0 | dst1
 ```
 
 ## 参数说明
@@ -35,6 +42,7 @@ interleave(src0, src1, /, *, dtype: Optional[DType] = None) -> (dst0, dst1)
 | src0 | 输入 | 源操作数，[reg_tensor](../basic_data_structures/reg_tensor.md)或者[mask_reg](../basic_data_structures/mask_reg.md)类型。<br>- **reg_tensor输入**：源操作数src0、src1和目的操作数dst的数据类型保持一致。支持的数据类型为：DT_INT8、DT_UINT8、DT_INT16、DT_UINT16、DT_FP16、DT_BF16、DT_INT32、DT_UINT32、DT_FP32、DT_INT64、DT_UINT64。<br>- **mask_reg输入**：支持的数据类型为：DT_INT8、DT_UINT8、DT_INT16、DT_UINT16、DT_FP16、DT_BF16、DT_INT32、DT_UINT32、DT_FP32。 |
 | src1 | 输入 | 源操作数，[reg_tensor](../basic_data_structures/reg_tensor.md)或者[mask_reg](../basic_data_structures/mask_reg.md)类型，支持的数据类型和src0中的说明一致。 |
 | dtype | 输入 | 可选，模板参数对应的数据类型。仅当源操作数为mask_reg时生效，决定按位交织的位宽。 |
+| part | 输入 | 可选，[PackPart](../basic_data_structures/PackPart.md)类型，须为编译期常量。UPPER_AND_LOWER（默认）返回两个结果，LOWER仅返回dst0，UPPER仅返回dst1。 |
 
 ## 约束说明
 
@@ -42,9 +50,20 @@ interleave(src0, src1, /, *, dtype: Optional[DType] = None) -> (dst0, dst1)
 
 - 允许源操作数和目的操作数为同一个reg_tensor。
 
+<!-- npu="950" id5 -->
+- Ascend 950PR&950DT系列产品仅支持双输出。
+<!-- end id5 -->
+
+<!-- npu="960" id6 -->
+- Ascend 960DT系列产品支持指定LOWER或UPPER，返回一个完整寄存器。LOWER交织两个源寄存器的前半段，UPPER交织后半段。
+
+  - reg_tensor单输出时，src0和src1不支持DT_INT64、DT_UINT64。指定dtype时须与源类型相同。
+  - mask_reg单输出时，必须显式指定dtype。8、16、32位类型分别按1、2、4个掩码位为一组。
+<!-- end id6 -->
+
 ## 返回值说明
 
-返回一个二元组 (dst0, dst1)。
+默认返回一个二元组 (dst0, dst1)。指定LOWER或UPPER时分别返回其中的dst0或dst1。
 
 - dst0目的操作数，[reg_tensor](../basic_data_structures/reg_tensor.md)或者[mask_reg](../basic_data_structures/mask_reg.md)类型，支持的数据类型和src0中的说明一致。
 - dst1目的操作数，[reg_tensor](../basic_data_structures/reg_tensor.md)或者[mask_reg](../basic_data_structures/mask_reg.md)类型，支持的数据类型和src0中的说明一致。
@@ -209,3 +228,52 @@ if __name__ == "__main__":
     test_example_int64()
     print("PASSED")
 ```
+
+<!-- npu="960" id7 -->
+### 仅获取第二个结果（Ascend 960DT系列产品）
+
+指定`part=pypto_pro.language.PackPart.UPPER`，结果与双输出的第二个寄存器一致。
+
+```python
+import os
+import torch
+import torch_npu
+import pypto_pro.language as pl
+from pypto_pro.language import Vf as vf
+
+
+@pl.vector_function
+def single_vf(tile):
+    preg = vf.create_mask(dtype=pl.DT_INT32)
+    a = vf.arange(0, dtype=pl.DT_INT32)
+    b = vf.arange(100, dtype=pl.DT_INT32)
+    result = vf.interleave(a, b, part=pl.PackPart.UPPER)
+    vf.store_align(tile, result, preg)
+
+
+@pl.jit(arch="9201", auto_mutex=True)
+def single_kernel(y: pl.Tensor[[1, 64], pl.DT_INT32]):
+    tt = pl.TileType(shape=[1, 64], dtype=pl.DT_INT32, target_memory=pl.MemorySpace.Vec)
+    group = pl.make_tile_group(type=tt, addrs=[0], mutex_ids=[0])
+    with pl.section_vector():
+        out = group.next()
+        single_vf(out)
+        pl.store(y, out, [0, 0])
+
+
+def test_example():
+    device_id = int(os.environ.get("TILE_FWK_DEVICE_ID", 0))
+    device = f"npu:{device_id}"
+    core_nums = 1
+    torch.npu.set_device(device)
+    y = torch.empty((1, 64), device=device, dtype=torch.int32)
+    single_kernel[None, core_nums](y)
+    torch.npu.synchronize()
+    expected = torch.stack((torch.arange(32, 64), torch.arange(132, 164)), dim=1).flatten()
+    torch.testing.assert_close(y.cpu()[0], expected.to(torch.int32))
+
+if __name__ == "__main__":
+    test_example()
+    print("PASSED")
+```
+<!-- end id7 -->
