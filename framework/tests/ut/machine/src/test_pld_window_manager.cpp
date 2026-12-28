@@ -154,6 +154,15 @@ TEST(PldWindowManager, ProtocolMaskMustIncludeUbMem)
     EXPECT_EQ(PyptoCommWindowEnsure(&spec, &info), PYPTO_COMM_EINVAL);
 }
 
+TEST(PldWindowManager, RoceProtocolRejected)
+{
+    auto spec = BaseSpec();
+    spec.protocol = PYPTO_COMM_POLICY_UB_MEM | PYPTO_COMM_POLICY_ROCE;
+    PyptoCommWindowInfo info{};
+    EXPECT_EQ(PyptoCommWindowEnsure(&spec, &info), PYPTO_COMM_EINVAL);
+    EXPECT_NE(std::string(PyptoCommLastError()).find("PYPTO_COMM_POLICY_ROCE"), std::string::npos);
+}
+
 // ---- Happy path -----------------------------------------------------------
 
 TEST(PldWindowManager, NewWindowSucceeds)

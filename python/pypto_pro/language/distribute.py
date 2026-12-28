@@ -36,7 +36,11 @@ __all__ = [
     "remote_tensor",
     "Window",
     "Channel",
+    "UrmaChannel",
+    "RoceChannel",
     "BufferChannel",
+    "UrmaBufferChannel",
+    "RoceBufferChannel",
     "CHANNEL_UB_BYTES",
     "Protocol",
     "UrmaOption",
@@ -71,6 +75,8 @@ CommProtocol = pypto_impl.dist.CommProtocol
 EndpointLocation = pypto_impl.dist.EndpointLocation
 AddressType = pypto_impl.dist.AddressType
 
+_UB_LINK_PROTOCOLS = (CommProtocol.UB_CTP, CommProtocol.UBC_TP, CommProtocol.UB_RTP)
+
 
 class ReduceOp(enum.IntEnum):
     """Element-wise reduction mode of :meth:`Channel.read_reduce` and :meth:`Channel.write_reduce`.
@@ -86,10 +92,15 @@ class ReduceOp(enum.IntEnum):
 
 class Protocol(enum.IntFlag):
     """Engine plane selection for a registered memory region: UB_MEM (direct peer-VA),
-    URMA (jetty/WQE). Combine with ``|`` to register on both planes."""
+    URMA (jetty/WQE), ROCE (RoCE RMA). Combine with ``|`` to register on multiple planes.
+
+    ``pld.channel(..., protocol=...)`` also uses URMA / ROCE as its compile-time
+    channel-type selector.
+    """
 
     UB_MEM = 1
     URMA = 2
+    ROCE = 4
 
 
 class UrmaOption(enum.IntFlag):
@@ -124,7 +135,7 @@ class UrmaOption(enum.IntFlag):
     DEFAULT = ODR_RELAX | ODR_IN_ORDER_COMPLETION | FENCE | CQE  # 0x2D, URMA_DEFAULT_CFG
 
 
-CHANNEL_UB_BYTES = 256  # one channel's UB scratch (peer descriptor + jetty bookkeeping + SQE)
+CHANNEL_UB_BYTES = 256  # one channel's UB scratch (peer descriptor + queue bookkeeping + WQE)
 
 
 @struct(external=True)
@@ -388,6 +399,22 @@ class Channel:
         """
 
 
+# ``Channel`` is the URMA channel type; both names refer to the same static type.
+UrmaChannel = Channel
+
+
+@struct(external=True)
+class RoceChannel(Channel):
+    """Device-side handle of one RoCE channel (scale-out data plane).
+
+    Built by ``pld.channel(..., protocol=pld.Protocol.ROCE)`` or
+    ``pld.RoceChannel()`` inside a kernel. Methods match :class:`Channel` where
+    RoCE supports them; URMA-only methods (reductions, notify, NOP) are rejected
+    at parse time. RoCE channels are scale-out only and do not participate in
+    ``pld.barrier``.
+    """
+
+
 @struct(external=True)
 class BufferChannel:
     """Device-side handle of one buffer channel.
@@ -523,6 +550,19 @@ class BufferChannel:
         ``fetch`` holds the previous remote value after :meth:`drain`; success iff
         ``fetch == expected``. ``option`` semantics match :meth:`write`."""
 
+# ``BufferChannel`` is the URMA buffer-channel type; both names refer to the same static type.
+UrmaBufferChannel = BufferChannel
+
+
+@struct(external=True)
+class RoceBufferChannel(BufferChannel):
+    """Device-side handle of one RoCE buffer channel (staged WQEs).
+
+    Built by ``pld.buffer_channel(roce_ch, ...)`` or ``pld.RoceBufferChannel()``;
+    the base channel must be a :class:`RoceChannel`.
+    """
+
+
 @_api_decl
 def barrier(
     win: Window,
@@ -594,16 +634,20 @@ def remote_ptr(win: Window, tensor, peer: int) -> Ptr:
 
 
 @_api_decl
-def channel(win: Window, buffer: int, /, *, index: int) -> Channel:
+def channel(win: Window, buffer: int, /, *, index: int,
+            protocol: Protocol = Protocol.URMA) -> Channel | RoceChannel:
     """Open one write-engine channel of ``win``, backed by a UB scratch buffer (device-only).
 
     Must be the RHS of a simple assignment, outside control flow — the C++ object lives
-    in the enclosing scope. The window must have at least one URMA-registered region and
-    a non-empty ``links`` plan passed to :func:`create_window`. Channels are numbered
+    in the enclosing scope. The window must have at least one registered region and a
+    non-empty ``links`` plan passed to :func:`create_window`. Channels are numbered
     from 0 in the flattened outer/inner order of that plan (each inner list is one
     local queue/jetty); ``index`` selects the entry, so the kernel decides which AIV
     uses which channel. A write is not ordered against a separate signal write — use
     ``drain`` first, or ``write_notify``.
+
+    ``protocol`` is a compile-time selector: ``Protocol.URMA`` (default) returns a
+    ``Channel``/``UrmaChannel``; ``Protocol.ROCE`` returns a ``RoceChannel``.
 
     Args:
         win: the owning window.
@@ -624,8 +668,11 @@ setattr(Window, "channel_at", _window_channel_at)
 
 
 @_api_decl
-def buffer_channel(ch: Struct, buf_addr: int, buf_bytes: int, /) -> BufferChannel:
+def buffer_channel(ch: Struct, buf_addr: int, buf_bytes: int, /) -> BufferChannel | RoceBufferChannel:
     """Bind a caller-reserved UB staging buffer to an opened channel (device-only).
+
+    The result has the same static family as ``ch``: a ``Channel`` gives a
+    ``BufferChannel`` and a ``RoceChannel`` gives a ``RoceBufferChannel``.
 
     Must be the RHS of a simple assignment, outside control flow — the C++ object
     lives in the enclosing scope. The result composes on ``ch`` (same jetty, peer and
@@ -712,8 +759,11 @@ def create_window(group: dist.ProcessGroup, name=None, memories=None, layer: int
         if not tensor.is_contiguous():
             raise ValueError(f"memories[{index}][0] must be contiguous")
         planes = int(protocol)
-        if planes == 0 or planes & ~int(Protocol.UB_MEM | Protocol.URMA):
-            raise ValueError(f"memories[{index}][1] must select UB_MEM (1), URMA (2), or both (3), got {planes}")
+        if planes == 0 or planes & ~int(Protocol.UB_MEM | Protocol.URMA | Protocol.ROCE):
+            raise ValueError(
+                f"memories[{index}][1] must select UB_MEM (1), URMA (2), ROCE (4), "
+                f"or a combination, got {planes}"
+            )
         mems.append((tensor.data_ptr(), tensor.nbytes, planes))
         refs.append(tensor)
 
@@ -752,20 +802,16 @@ def _local_link_plan(group, links):
     def endpoint(ep):
         return ep.rank, ep.location.name, ep.device_id, ep.address_type.name, ep.address
 
-    # Match the runtime's lowest reachable UB_MEM layer for each peer.
+    # Match the runtime's lowest reachable UB_MEM layer for each peer. Peers
+    # without a UB_MEM link are scale-out-only and do not participate in barrier.
     ub_layers = {}
-    available = set()
+    available = {}
     for layer in sorted(get_topology(group).layers, key=lambda x: x.id):
         for link in layer.links:
             if link.protocol == CommProtocol.UB_MEM:
                 ub_layers.setdefault(link.dst.rank, layer.id)
-            elif link.protocol == CommProtocol.UB_CTP:
-                available.add((endpoint(link.src), endpoint(link.dst)))
-
-    rank = group.rank()
-    for peer in range(group.size()):
-        if peer != rank and peer not in ub_layers:
-            raise ValueError(f"no UB_MEM link to rank {peer}")
+            elif link.protocol in (*_UB_LINK_PROTOCOLS, CommProtocol.ROCE):
+                available.setdefault(link.protocol, set()).add((endpoint(link.src), endpoint(link.dst)))
 
     if not isinstance(links, Sequence) or not links:
         raise ValueError("links must be a non-empty sequence of link groups")
@@ -773,17 +819,22 @@ def _local_link_plan(group, links):
     for i, queue in enumerate(links):
         if not isinstance(queue, Sequence) or not queue:
             raise ValueError(f"links[{i}] must be a non-empty sequence of links")
+        group_protocol = None
         for j, link in enumerate(queue):
-            if not isinstance(link, Link) or link.protocol != CommProtocol.UB_CTP:
-                raise ValueError(f"links[{i}][{j}] must be a UB_CTP Link")
+            if not isinstance(link, Link) or link.protocol not in (*_UB_LINK_PROTOCOLS, CommProtocol.ROCE):
+                raise ValueError(f"links[{i}][{j}] must be a UB or ROCE Link")
+            if group_protocol is None:
+                group_protocol = link.protocol
+            elif link.protocol != group_protocol:
+                raise ValueError(f"links[{i}] must use one link protocol")
             src, dst = endpoint(link.src), endpoint(link.dst)
-            if (src, dst) not in available:
+            if (src, dst) not in available.get(link.protocol, ()):
                 raise ValueError(f"links[{i}][{j}] is absent from the group topology")
             if j == 0:
                 local = src
             elif src != local:
                 raise ValueError(f"links[{i}] must share one local endpoint")
-            counts[src, dst] += 1
+            counts[link.protocol, src, dst] += 1
     return ub_layers, counts
 
 
@@ -811,18 +862,21 @@ def validate_links(group: dist.ProcessGroup, links: Sequence[Sequence[Link]]) ->
     for rank, plan in enumerate(plans):
         if isinstance(plan, str):
             raise ValueError(f"rank {rank}: {plan}")
-    ub_layers, urma_counts = zip(*plans)
-    for rank, counts in enumerate(urma_counts):
+    ub_layers, link_counts = zip(*plans)
+    for rank, counts in enumerate(link_counts):
         for peer in range(rank):
-            layer, reverse = ub_layers[rank][peer], ub_layers[peer][rank]
+            layer, reverse = ub_layers[rank].get(peer), ub_layers[peer].get(rank)
             if layer != reverse:
                 raise ValueError(f"UB_MEM layer mismatch between ranks {rank} and {peer}: {layer} vs {reverse}")
-        for (src, dst), count in counts.items():
-            reverse = urma_counts[dst[0]][dst, src]
+        for (protocol, src, dst), count in counts.items():
+            reverse = link_counts[dst[0]][protocol, dst, src]
             if count != reverse:
-                raise ValueError(f"URMA link {src} -> {dst} has {count} entries but {reverse} in reverse")
+                label = "ROCE" if protocol == CommProtocol.ROCE else "URMA"
+                raise ValueError(f"{label} link {src} -> {dst} has {count} entries but {reverse} in reverse")
 
 
 register_struct_impl(Window, WindowBuilder)
 register_struct_impl(Channel, ChannelBuilder)
+register_struct_impl(RoceChannel, ChannelBuilder)
 register_struct_impl(BufferChannel, BufferChannelBuilder)
+register_struct_impl(RoceBufferChannel, BufferChannelBuilder)

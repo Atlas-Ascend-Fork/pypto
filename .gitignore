@@ -6,7 +6,7 @@ cmake-build-*
 build/
 build_out/
 oat_reports/
-dist/
+/dist/
 .cache
 *.log
 *.trace

@@ -246,12 +246,27 @@ class _ChannelCreate:
     """Internal: ``pld.channel`` deferred to the assignment parser, which knows the
     let-binding target (a nested call must not steal the outer name)."""
 
-    __slots__ = ("window", "index", "ub_addr")
+    __slots__ = ("window", "index", "ub_addr", "protocol")
 
-    def __init__(self, window, index, ub_addr):
+    def __init__(self, window, index, ub_addr, protocol):
         self.window = window
         self.index = index
         self.ub_addr = ub_addr
+        self.protocol = protocol
+
+
+def _channel_struct_name(ch) -> str | None:
+    ty = getattr(ch, "type", None)
+    return ty.type.name if _is_struct_type(ty) else None
+
+
+def _is_roce_struct(ch) -> bool:
+    return _channel_struct_name(ch) in ("RoceChannel", "RoceBufferChannel")
+
+
+def _require_urma_only(ch, api: str) -> None:
+    if _is_roce_struct(ch):
+        raise InvalidType(f"{api} is not supported on RoCE channels")
 
 
 class _BufferChannelCreate:
@@ -317,18 +332,27 @@ def _urma_append_option(value, api):
 
 @op_impl("dist.channel")
 def _build_channel(
-    self, win: Expr, buffer: Expr, /, *, index: Expr, span: Span,
+    self, win: Expr, buffer: Expr, /, *, index: Expr, protocol=None, span: Span,
 ) -> _ChannelCreate:
     """Build a channel object for the assignment parser to bind."""
-    from ...language.distribute import CHANNEL_UB_BYTES
+    from ...language.distribute import CHANNEL_UB_BYTES, Protocol
 
     window = _window_param(win, "pld.channel", "win")
     ub_addr = require_const_int(buffer, subject="pld.channel buffer", lower_bound=0, alignment=64)
     require_int(index, subject="pld.channel index", lower_bound=0)
-
+    if protocol is None:
+        protocol_value = int(Protocol.URMA)
+    elif isinstance(protocol, Protocol):
+        protocol_value = int(protocol)
+    else:
+        raise InvalidType("pld.channel protocol must be a compile-time Protocol value")
+    if protocol_value not in (int(Protocol.URMA), int(Protocol.ROCE)):
+        raise InvalidVal(
+            f"pld.channel protocol must be Protocol.URMA (2) or Protocol.ROCE (4), got {protocol_value}"
+        )
     self.max_vec_tile_end = max(self.max_vec_tile_end, ub_addr + CHANNEL_UB_BYTES)
 
-    return _ChannelCreate(window, index, ub_addr)
+    return _ChannelCreate(window, index, ub_addr, protocol_value)
 
 
 @op_impl("dist.buffer_channel")
@@ -336,7 +360,9 @@ def _build_buffer_channel(
     self, ch: Expr, buf_addr: Expr, buf_bytes: Expr, /, *, span: Span,
 ) -> _BufferChannelCreate:
     """Build a buffer channel object for the assignment parser to bind."""
-    require_struct_type(ch.type, subject="pld.buffer_channel ch", name="Channel")
+    struct_type = require_struct_type(ch.type, subject="pld.buffer_channel ch")
+    if struct_type.name not in ("Channel", "RoceChannel"):
+        raise InvalidType("pld.buffer_channel ch must be a Channel storage reference")
     buf_addr = require_const_int(
         buf_addr, subject="pld.buffer_channel buf_addr", lower_bound=0, alignment=64
     )
@@ -490,6 +516,7 @@ def _emit_read(ch, dst, src, attrs, *, api, prefix, span):
 
 
 def _emit_write_reduce(ch, dst, src, op, attrs, *, api, prefix, span):
+    _require_urma_only(ch, api)
     reduce_op = _reduce_op_value(op, api)
     dst = as_ptr(dst, subject=f"{api} destination", span=span)
     if not isinstance(src, _ir_core.Var) or not isinstance(src.type, _ir_core.TensorType):
@@ -514,6 +541,7 @@ def _emit_write_reduce(ch, dst, src, op, attrs, *, api, prefix, span):
 
 
 def _emit_read_reduce(ch, dst, src, op, attrs, *, api, prefix, span):
+    _require_urma_only(ch, api)
     reduce_op = _reduce_op_value(op, api)
     if not isinstance(dst, _ir_core.Var) or not isinstance(dst.type, _ir_core.TensorType):
         raise InvalidType(
@@ -545,6 +573,8 @@ def _atomic_operands(ch, dst, fetch, *, api, span):
     dtype = _ptr_dtype(dst, api)
     if dtype not in _ATOMIC_DTYPES:
         raise InvalidType(f"{api} destination must point at a 32/64-bit integer word, got {dtype}")
+    if _is_roce_struct(ch) and dtype not in (_ir_core.DataType.INT64, _ir_core.DataType.UINT64):
+        raise InvalidType(f"{api} on RoCE supports 64-bit integer destinations only, got {dtype}")
     fetch = _atomic_fetch_operand(fetch, api)
     if fetch.type.dtype != dtype:
         raise InvalidType(
@@ -572,6 +602,7 @@ def _emit_atomic_cas(ch, dst, fetch, expected, desired, attrs, *, api, prefix, s
 
 
 def _emit_write_notify(ch, dst, src, signal, val, attrs, *, api, prefix, span, check_layout):
+    _require_urma_only(ch, api)
     dst = as_ptr(dst, subject=f"{api} destination", span=span)
     if not isinstance(src, _ir_core.Var) or not isinstance(src.type, _ir_core.TensorType):
         raise InvalidType(
@@ -655,6 +686,7 @@ class ChannelBuilder:
             ch, dst, src, signal, val, attrs, api=api, prefix="channel", span=span, check_layout=True)
 
     def nop(self, ch, /, *, submit=None, timeout=None, option=None, span):
+        _require_urma_only(ch, "ch.nop")
         attrs = _channel_flags("ch.nop", submit, timeout, option)
         return _ir_core.create_op_call("channel.nop", [ch], attrs, span)
 
@@ -720,7 +752,13 @@ class BufferChannelBuilder:
 
     def init(self, bch, ch, ub_buf, buf_bytes, /, *, span):
         api = "bch.init"
-        require_struct_type(ch.type, subject=f"{api} ch", name="Channel")
+        bch_name = _channel_struct_name(bch)
+        ch_name = _channel_struct_name(ch)
+        if bch_name not in ("BufferChannel", "RoceBufferChannel"):
+            raise InvalidType(f"{api} bch must be a BufferChannel storage reference")
+        expected = "RoceChannel" if bch_name == "RoceBufferChannel" else "Channel"
+        if ch_name != expected:
+            raise InvalidType(f"{api} ch must be a {expected} storage reference")
         require_int(ub_buf, subject=f"{api} ub_buf", lower_bound=0)
         buf_bytes = require_const_int(
             buf_bytes, subject=f"{api} buf_bytes", lower_bound=128, alignment=64, multiple=True
@@ -766,6 +804,7 @@ class BufferChannelBuilder:
             api=api, prefix="buffer_channel", span=span, check_layout=False)
 
     def nop(self, ch, /, *, option=None, span):
+        _require_urma_only(ch, "bch.nop")
         return _ir_core.create_op_call(
             "buffer_channel.nop", [ch], _append_options("bch.nop", option), span)
 

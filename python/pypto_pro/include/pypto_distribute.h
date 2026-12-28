@@ -9,21 +9,9 @@
  */
 
 #pragma once
-#include <cstddef>
-#include <cstdint>
+
 #include <type_traits>
-
-// The CANN device headers must come before pypto_assert.h: both CANN and PyPTO's
-// vendored debug headers define the same debug globals, and only the PyPTO copy defers
-// to the CANN include guards, so CANN has to be seen first.
-#if defined(__DAV_VEC__) && defined(__NPU_ARCH__) && (__NPU_ARCH__ == 3510)
-#include "kernel_operator_sys_var_intf.h"
-#include "hcomm/hcomm.h"
-#include "c_api/vector_datamove/vector_datamove.h"
-#define PYPTO_DIST_HAVE_URMA_WQ 1
-#endif
-
-#include <pypto_assert.h>
+#include <dist/common.h>
 // The descriptor is a plain POD shared with the host writer; the helpers below run on
 // the vector core only.
 #include <tilefwk/distribute_context.h>
@@ -31,7 +19,7 @@
 #if defined(__DAV_VEC__)
 
 namespace pypto::dist {
-#if defined(PYPTO_DIST_HAVE_URMA_WQ)
+#if defined(PYPTO_DIST_HAVE_HCOMM)
 struct alignas(8) PeerEntity {
     uint64_t tp_id_num_sges_remote_token_id; // tpId [23:0] | numSges [31:24] | remoteTokenId [51:32]
     uint64_t remote_eid[2];
@@ -180,23 +168,6 @@ __aicore__ inline __gm__ uint8_t* RemotePtr(__gm__ Window* win, int64_t local_pt
     return reinterpret_cast<__gm__ uint8_t*>(base + offset);
 }
 
-// Lightweight poll/barrier backoff. Inline nops only: AscendC::Nop<N>() wraps the nops
-// in PipeBarrier<PIPE_ALL>, which is not a lightweight relaxation.
-template <int32_t kRelaxNopCount>
-__aicore__ inline void Relax()
-{
-#pragma unroll 1
-    for (int32_t i = 0; i < kRelaxNopCount; ++i) {
-        asm volatile("nop");
-    }
-}
-
-__aicore__ inline bool CounterBefore(uint32_t current, uint32_t target)
-{
-    const uint32_t distance = target - current;
-    return distance != 0U && distance < 0x80000000U;
-}
-
 template <int64_t kTimeoutCycles, bool kFlushStore = true>
 __aicore__ inline void BarrierSync(__gm__ Window* win)
 {
@@ -231,7 +202,13 @@ __aicore__ inline void BarrierSync(__gm__ Window* win)
     uint64_t epoch = AscendC::ReadGmBypassDCache(counter);
     int32_t slot = epoch & 1U;
     int32_t delta = (epoch & 2U) != 0U ? -1 : 1;
-    int32_t target = (epoch & 2U) != 0U ? 0 : nrank;
+    int32_t participants = 0;
+    for (int32_t peer = 0; peer < nrank; ++peer) {
+        if (entry->remote_ptrs[peer] != 0) {
+            ++participants;
+        }
+    }
+    int32_t target = (epoch & 2U) != 0U ? 0 : participants;
     int64_t slot_off = offsetof(Barrier, barrier_signals) + slot * sizeof(int32_t);
 
     AscendC::SyncAll();
@@ -244,7 +221,11 @@ __aicore__ inline void BarrierSync(__gm__ Window* win)
     }
 
     for (int32_t peer = aiv_idx; peer < nrank; peer += num_aivs) {
-        auto* remote_signal = reinterpret_cast<__gm__ int32_t*>(entry->remote_ptrs[peer] + slot_off);
+        const int64_t peer_base = entry->remote_ptrs[peer];
+        if (peer_base == 0) {
+            continue;
+        }
+        auto* remote_signal = reinterpret_cast<__gm__ int32_t*>(peer_base + slot_off);
         // Discarded result lowers to RED.ADD, not returning ATOM.ADD.
         atomicAdd(remote_signal, delta);
     }
@@ -269,11 +250,10 @@ __aicore__ inline void BarrierSync(__gm__ Window* win)
     AscendC::SyncAll();
 }
 
-#if defined(PYPTO_DIST_HAVE_URMA_WQ)
+#if defined(PYPTO_DIST_HAVE_HCOMM)
 // SQE wire layout: one 64B WQEBB holds a 48B HcommUrmaSqeCtx header (words 0-5)
 // followed by one 16B HcommUrmaSgeCtx (words 6-7). Every indexed row is one such
 // single-SGE WQEBB.
-constexpr uint32_t kDistWqebbBytes = 64U;
 constexpr uint64_t kDistMaxTransferBytes = 256ULL * 1024ULL * 1024ULL;
 
 // SQE word0 flag byte (bits 16-23), mirroring hcomm's UrmaWqeEntry. The scalar write
@@ -367,14 +347,6 @@ __aicore__ constexpr uint64_t ReduceDescriptorBits()
 }
 
 constexpr uint32_t kDistWqebbWords = kDistWqebbBytes / sizeof(uint64_t);
-constexpr uint32_t kDistNearFullThreshold = 10U;
-constexpr uint32_t kDistReclaimBatch = 32U;
-
-// Cross-AIV channel lock word values (the vendor ChannelEntity protocol: free = 0,
-// held = 1) and the contended-retry backoff.
-constexpr uint32_t kDistLockFree = 0U;
-constexpr uint32_t kDistLockHeld = 1U;
-constexpr uint32_t kDistLockBackoff = 800U;
 
 // --- WQE option and operand checks -------------------------------------------
 // Flag byte: odr[2:0], fence[3], se[4], cqe[5]. A standalone post must carry cqe
@@ -1328,7 +1300,7 @@ public:
         AtomicCasSqe<kSqeOption, T>(dst, fetch, expected, desired);
     }
 };
-#endif // defined(PYPTO_DIST_HAVE_URMA_WQ)
+#endif // defined(PYPTO_DIST_HAVE_HCOMM)
 
 } // namespace pypto::dist
 

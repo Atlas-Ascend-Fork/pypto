@@ -79,11 +79,13 @@ HcclChannelDesc MakeChannelDesc(uint32_t remoteRank, ::CommProtocol protocol, co
     desc.channelProtocol = protocol;
     desc.localEndpoint = local;
     desc.remoteEndpoint = remote;
-    desc.notifyNum = kNotifyNum;
+    desc.notifyNum = protocol == COMM_PROTOCOL_ROCE ? 0U : kNotifyNum;
     desc.memHandles = const_cast<HcclMemHandle*>(memHandles.data());
     desc.memHandleNum = static_cast<uint32_t>(memHandles.size());
     if (protocol == COMM_PROTOCOL_UB_MEM) {
         desc.ubMemAttr.pathMode = kUbMemPathModeAuto;
+    } else if (protocol == COMM_PROTOCOL_ROCE) {
+        desc.roceAttr.queueNum = 1U;
     }
     return desc;
 }
@@ -108,8 +110,13 @@ void ValidateLinkGroups(const std::vector<std::vector<Link>>& linkGroups)
         DIST_CHECK(!group.empty()) << "links[" << g << "] must not be empty";
         DIST_CHECK(group.front().raw != nullptr) << "links[" << g << "] has no raw endpoint";
         const EndpointDesc& local = group.front().raw->src;
+        const CommProtocol protocol = group.front().protocol;
+        DIST_CHECK(protocol == CommProtocol::UB_CTP || protocol == CommProtocol::UBC_TP ||
+                   protocol == CommProtocol::UB_RTP || protocol == CommProtocol::ROCE)
+            << "links[" << g << "] has unsupported protocol " << static_cast<int32_t>(protocol);
         for (const auto& link : group) {
             DIST_CHECK(link.raw != nullptr) << "links[" << g << "] has no raw endpoint";
+            DIST_CHECK(link.protocol == protocol) << "links[" << g << "] must use one link protocol";
             DIST_CHECK(IsSameEndpoint(local, link.raw->src)) << "links[" << g << "] must share the same local endpoint";
         }
     }
@@ -265,7 +272,7 @@ struct WindowContext::Impl {
     std::vector<HcclChannelDesc> BuildPeerDescs(const std::vector<uint32_t>& layers, ::CommProtocol protocol,
                                                 const std::vector<HcclMemHandle>& memHandles) const;
     void AcquireUlbmemChannels(); // resolve every peer's UB_MEM region bases (regionBases_)
-    void AcquireJettyChannels();  // acquire the user's URMA link plan, one jetty per group
+    void AcquireRmaChannels();    // acquire the user's URMA/RoCE link plan
     void WriteDeviceWindow();     // fill region table + pypto::dist::Window and copy them to device
     void Close();                 // all-rank collective teardown; best-effort, never throws
 
@@ -318,9 +325,10 @@ void WindowContext::Impl::RegisterMemory(int64_t tensorPtr, int64_t size, const 
 {
     DIST_CHECK(state_ == State::Created) << "register_memory is only allowed before connect()";
     DIST_CHECK(!regionName.empty()) << "region name is empty";
-    DIST_CHECK(protocol != 0 && (protocol & ~(pypto::dist::kPolicyUbMem | pypto::dist::kPolicyUrma)) == 0)
+    DIST_CHECK(protocol != 0 &&
+               (protocol & ~(pypto::dist::kPolicyUbMem | pypto::dist::kPolicyUrma | pypto::dist::kPolicyRoce)) == 0)
         << "region '" << regionName << "' has invalid protocol mask " << protocol
-        << " (expected UB_MEM (1), URMA (2), or both (3))";
+        << " (expected UB_MEM (1), URMA (2), ROCE (4), or a combination)";
     DIST_CHECK(tensorPtr != 0) << "region '" << regionName << "' pointer is null";
     DIST_CHECK(size > 0 && size % kMinRegionBytes == 0)
         << "region '" << regionName << "' size " << size << " must be positive and a multiple of " << kMinRegionBytes;
@@ -594,7 +602,9 @@ std::vector<HcclChannelDesc> WindowContext::Impl::BuildPeerDescs(const std::vect
             continue;
         }
         const auto link = FindPeerLink(comm_, layers, rank_, peer, protocol);
-        DIST_CHECK(link.has_value()) << "no link to peer " << peer << " on net layers";
+        if (!link.has_value()) {
+            continue;
+        }
         descs.push_back(MakeChannelDesc(static_cast<uint32_t>(peer), protocol, link->srcEndpointDesc,
                                         link->dstEndpointDesc, memHandles));
     }
@@ -620,13 +630,13 @@ void WindowContext::Impl::Connect()
         regionBases_[id][rank_] = regions_[id].ptr;
     }
 
-    const bool hasUrmaRegion = std::any_of(regions_.begin(), regions_.end(), [](const MemoryRegion& reg) {
-        return (reg.protocol & pypto::dist::kPolicyUrma) != 0;
+    const bool hasRmaRegion = std::any_of(regions_.begin(), regions_.end(), [](const MemoryRegion& reg) {
+        return (reg.protocol & (pypto::dist::kPolicyUrma | pypto::dist::kPolicyRoce)) != 0;
     });
-    DIST_CHECK(!hasUrmaRegion || !linkGroups_.empty()) << "URMA regions require a non-empty links plan";
+    DIST_CHECK(!hasRmaRegion || !linkGroups_.empty()) << "URMA/ROCE regions require a non-empty links plan";
 
     // Register every region on the comm: UB_MEM channels exchange the UB_MEM subset, and the
-    // jetty channels exchange the URMA subset. The comm owns these registrations.
+    // RMA channels exchange the URMA/ROCE subset. The comm owns these registrations.
     for (auto& reg : regions_) {
         CommMem mem{};
         mem.type = COMM_MEM_TYPE_DEVICE;
@@ -637,9 +647,9 @@ void WindowContext::Impl::Connect()
     }
 
     AcquireUlbmemChannels();
-    // No URMA-plane region: kernels never touch the channel table, skip channel setup.
-    if (hasUrmaRegion) {
-        AcquireJettyChannels();
+    // No URMA/ROCE region: kernels never touch the channel table, skip channel setup.
+    if (hasRmaRegion) {
+        AcquireRmaChannels();
     }
     WriteDeviceWindow();
     state_ = State::Connected;
@@ -652,6 +662,9 @@ void WindowContext::Impl::AcquireUlbmemChannels()
 {
     const auto handles = GetMemHandles(regions_, pypto::dist::kPolicyUbMem);
     auto descs = BuildPeerDescs(netLayers_, COMM_PROTOCOL_UB_MEM, handles);
+    if (descs.empty()) {
+        return;
+    }
     std::vector<ChannelHandle> channels(descs.size(), 0);
     auto ret = HcommChannelAcquire(comm_, COMM_ENGINE_AIV, descs.data(), static_cast<uint32_t>(descs.size()),
                                    channels.data());
@@ -691,10 +704,10 @@ void WindowContext::Impl::AcquireUlbmemChannels()
     }
 }
 
-void WindowContext::Impl::AcquireJettyChannels()
+void WindowContext::Impl::AcquireRmaChannels()
 {
-    // URMA-plane subset in registration order; this defines the channel's buffer order.
-    auto commHandles = GetMemHandles(regions_, pypto::dist::kPolicyUrma);
+    const auto urmaHandles = GetMemHandles(regions_, pypto::dist::kPolicyUrma);
+    const auto roceHandles = GetMemHandles(regions_, pypto::dist::kPolicyRoce);
 
     size_t numChannels = 0;
     for (const auto& group : linkGroups_) {
@@ -704,28 +717,42 @@ void WindowContext::Impl::AcquireJettyChannels()
 
     const auto windowName = name_.empty() ? hcclGroupName_ : name_;
     HcclChannelConfig config = nullptr;
-    auto ret = tile_fwk::HcclChannelConfigCreate(&config);
-    DIST_CHECK(ret == HCOMM_SUCCESS) << "HcclChannelConfigCreate failed, ret " << ret;
     Defer configGuard([&config]() {
         if (config != nullptr) {
             (void)tile_fwk::HcclChannelConfigDestroy(config);
         }
     });
-    ret = tile_fwk::HcclChannelConfigSetInt(config, HCCL_CHANNEL_CONFIG_TYPE_IS_SHARED_QUEUE, 1);
-    DIST_CHECK(ret == HCOMM_SUCCESS) << "HcclChannelConfigSetInt(IS_SHARED_QUEUE) failed, ret " << ret;
-
     size_t flatIndex = 0;
     for (size_t groupIdx = 0; groupIdx < linkGroups_.size(); ++groupIdx) {
-        const auto descs = MakeChannelDescs(linkGroups_[groupIdx], commHandles);
-        const auto tag = windowName + "/" + std::to_string(groupIdx);
-        ret = tile_fwk::HcclChannelConfigSetStr(config, HCCL_CHANNEL_CONFIG_TYPE_SHARED_QUEUE_TAG, tag.c_str());
-        DIST_CHECK(ret == HCOMM_SUCCESS) << "HcclChannelConfigSetStr(" << tag << ") failed, ret " << ret;
-        ret = tile_fwk::HcclChannelAcquireWithConfig(comm_, COMM_ENGINE_AIV, descs.data(),
-                                                     static_cast<uint32_t>(descs.size()), config,
-                                                     &channelHandles_[flatIndex]);
-        DIST_CHECK(ret == HCOMM_SUCCESS) << "HcclChannelAcquireWithConfig(" << tag << ", " << descs.size()
-                                         << " channels) failed, ret " << ret;
-        flatIndex += descs.size();
+        const auto& group = linkGroups_[groupIdx];
+        const auto protocol = group.front().protocol;
+        if (protocol == CommProtocol::ROCE) {
+            DIST_CHECK(!roceHandles.empty()) << "ROCE links require at least one Protocol.ROCE region";
+            const auto descs = MakeChannelDescs(group, roceHandles);
+            auto ret = HcommChannelAcquire(comm_, COMM_ENGINE_AIV, descs.data(), static_cast<uint32_t>(descs.size()),
+                                           &channelHandles_[flatIndex]);
+            DIST_CHECK(ret == HCOMM_SUCCESS)
+                << "HcommChannelAcquire(ROCE, " << descs.size() << " channels) failed, ret " << ret;
+        } else {
+            DIST_CHECK(!urmaHandles.empty()) << "URMA links require at least one Protocol.URMA region";
+            if (config == nullptr) {
+                auto ret = tile_fwk::HcclChannelConfigCreate(&config);
+                DIST_CHECK(ret == HCOMM_SUCCESS) << "HcclChannelConfigCreate failed, ret " << ret;
+                ret = tile_fwk::HcclChannelConfigSetInt(config, HCCL_CHANNEL_CONFIG_TYPE_IS_SHARED_QUEUE, 1);
+                DIST_CHECK(ret == HCOMM_SUCCESS) << "HcclChannelConfigSetInt(IS_SHARED_QUEUE) failed, ret " << ret;
+            }
+            const auto descs = MakeChannelDescs(group, urmaHandles);
+            const auto tag = windowName + "/" + std::to_string(groupIdx);
+            auto ret = tile_fwk::HcclChannelConfigSetStr(config, HCCL_CHANNEL_CONFIG_TYPE_SHARED_QUEUE_TAG,
+                                                         tag.c_str());
+            DIST_CHECK(ret == HCOMM_SUCCESS) << "HcclChannelConfigSetStr(" << tag << ") failed, ret " << ret;
+            ret = tile_fwk::HcclChannelAcquireWithConfig(comm_, COMM_ENGINE_AIV, descs.data(),
+                                                         static_cast<uint32_t>(descs.size()), config,
+                                                         &channelHandles_[flatIndex]);
+            DIST_CHECK(ret == HCOMM_SUCCESS)
+                << "HcclChannelAcquireWithConfig(" << tag << ", " << descs.size() << " channels) failed, ret " << ret;
+        }
+        flatIndex += group.size();
     }
 }
 
@@ -749,9 +776,9 @@ void WindowContext::Impl::WriteDeviceWindow()
         entry.remote_ptrs[rank_] = regionBases_[id][rank_];
         if ((reg.protocol & pypto::dist::kPolicyUbMem) != 0) {
             for (int32_t r = 0; r < nrank_; ++r) {
-                DIST_CHECK(regionBases_[id][r] != 0)
-                    << "region '" << reg.name << "' base of rank " << r << " unresolved";
-                entry.remote_ptrs[r] = regionBases_[id][r];
+                if (regionBases_[id][r] != 0) {
+                    entry.remote_ptrs[r] = regionBases_[id][r];
+                }
             }
         }
     }

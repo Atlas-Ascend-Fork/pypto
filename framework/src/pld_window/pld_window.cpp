@@ -75,6 +75,7 @@ static_assert(offsetof(pypto::dist::Window, channel_ptrs) == kDistWindowChannelP
 static_assert(pypto::dist::kNumMaxRanks == PYPTO_COMM_MAX_RANKS, "max rank count drift");
 static_assert(pypto::dist::kPolicyUbMem == PYPTO_COMM_POLICY_UB_MEM, "UB_MEM policy bit drift");
 static_assert(pypto::dist::kPolicyUrma == PYPTO_COMM_POLICY_URMA, "URMA policy bit drift");
+static_assert(pypto::dist::kPolicyRoce == PYPTO_COMM_POLICY_ROCE, "ROCE policy bit drift");
 
 namespace pypto::pld {
 namespace {
@@ -503,6 +504,9 @@ void PldWindow::SetJetties(int32_t jetties)
 void PldWindow::AddRegion(int64_t tensorPtr, int64_t size, const std::string& regionName, int32_t protocol)
 {
     PLD_CHECK(state_ == State::Created, "register_memory is only allowed before connect()");
+    PLD_CHECK((protocol & pypto::dist::kPolicyRoce) == 0,
+              "region '%s' requests ROCE (%d), which the standalone pld window does not support", regionName.c_str(),
+              pypto::dist::kPolicyRoce);
     PLD_CHECK(protocol != 0 && (protocol & ~(pypto::dist::kPolicyUbMem | pypto::dist::kPolicyUrma)) == 0,
               "region '%s' has invalid protocol mask %d (expected UB_MEM (%d), URMA (%d), or both (%d))",
               regionName.c_str(), protocol, pypto::dist::kPolicyUbMem, pypto::dist::kPolicyUrma,

@@ -35,15 +35,15 @@ def init_dist(rank, nrank, group_ranks=None):
     return dist.new_group(backend='hccl', ranks=group_ranks)
 
 
-def _default_links(group):
-    """One link per peer in ascending rank order."""
+def _default_links(group, protocol=pld.CommProtocol.UB_CTP):
+    """One link per peer in ascending rank order for ``protocol``."""
     topo = pld.get_topology(group)
     plan = []
     for peer in range(topo.rank_size):
         if peer == topo.rank:
             continue
-        links = topo.get_links(peer, protocol=pld.CommProtocol.UB_CTP)
-        assert links, f"[rank {topo.rank}] peer {peer} has no UB_CTP link:\n{topo}"
+        links = topo.get_links(peer, protocol=protocol)
+        assert links, f"[rank {topo.rank}] peer {peer} has no {protocol.name} link:\n{topo}"
         plan.append([links[0]])
     return plan
 

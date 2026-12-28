@@ -1684,11 +1684,18 @@ static std::string MakeDistInitBufferChannelCodegenCCE(const ir::CallPtr& op, co
     PRO_CODEGEN_CHECK(ExternalError::INVALID_OPERATION, codegen.GetTarget() == ir::SectionKind::Vector)
         << "buffer_channel.init requires the Vector target (the write engine runs on the AIV)";
 
+    auto ptrType = ir::As<ir::PtrType>(op->args_[0]->GetType());
+    auto structType = ptrType != nullptr ? ir::As<ir::StructType>(ptrType->type_) : nullptr;
+    PRO_CODEGEN_INTERNAL_CHECK(npu::tile_fwk::InternalError::CODEGEN_INNER_ERROR, structType != nullptr)
+        << "buffer_channel.init first argument must be a BufferChannel storage reference";
+    const auto* structInfo = codegen::GetExternalStructInfo(structType->name_);
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, structInfo != nullptr)
+        << "No C++ type mapping for external struct '" << structType->name_ << "'";
     const int64_t bufBytes = op->HasKwarg("buf_bytes") ? op->GetKwarg<int64_t>("buf_bytes") : 0;
     const std::string bch = codegen.RenderPointee(op->args_[0]);
     const std::string ch = codegen.RenderPointee(op->args_[1]);
     const std::string ubBuf = codegen.GetExprAsCode(op->args_[2]);
-    codegen.Emit(bch + " = pypto::dist::BufferChannel(&(" + ch +
+    codegen.Emit(bch + " = " + structInfo->cpp_type + "(&(" + ch +
                  "), reinterpret_cast<__ubuf__ uint8_t*>(static_cast<uint64_t>(" + ubBuf +
                  ")), static_cast<uint32_t>(" + std::to_string(bufBytes) + "U));");
     return "";

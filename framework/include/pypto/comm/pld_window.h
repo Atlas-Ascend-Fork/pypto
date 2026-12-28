@@ -30,9 +30,11 @@
 /* First public ABI. Bump when the Spec, Info, or export layout changes. */
 #define PYPTO_COMM_ABI_VERSION 1
 
-/* protocol bits. UB_MEM is required. OR in URMA to build jetties. */
+/* protocol bits. UB_MEM is required. OR in URMA to build jetties.
+ * ROCE is reserved for the PyPTO JIT window path; the standalone pld window rejects it. */
 #define PYPTO_COMM_POLICY_UB_MEM 1
 #define PYPTO_COMM_POLICY_URMA 2
+#define PYPTO_COMM_POLICY_ROCE 4
 
 #define PYPTO_COMM_REGION_ALIGN 32
 #define PYPTO_COMM_MAX_RANKS 256

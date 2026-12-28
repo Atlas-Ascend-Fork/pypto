@@ -76,7 +76,9 @@ const ExternalStructInfo* GetExternalStructInfo(const std::string& name)
 {
     static const std::map<std::string, ExternalStructInfo> infos = {
         {"Channel", {"pypto::dist::Channel", "pypto_distribute.h", nullptr}},
+        {"RoceChannel", {"pypto::dist::RoceChannel", "dist/roce_hns1825.h", nullptr}},
         {"BufferChannel", {"pypto::dist::BufferChannel", "pypto_distribute.h", nullptr}},
+        {"RoceBufferChannel", {"pypto::dist::RoceBufferChannel", "dist/roce_hns1825.h", nullptr}},
         {"Window", {"pypto::dist::Window", "pypto_distribute.h", "pypto_distribute_simt_kernel.h"}},
     };
     auto it = infos.find(name);

@@ -296,6 +296,11 @@ int32_t ValidateSpecIdentity(const PyptoCommWindowSpec& local)
                  static_cast<unsigned>(local.protocol));
         return PYPTO_COMM_EINVAL;
     }
+    if ((local.protocol & PYPTO_COMM_POLICY_ROCE) != 0) {
+        SetError("protocol mask %#x selects PYPTO_COMM_POLICY_ROCE, which the standalone pld window does not support",
+                 static_cast<unsigned>(local.protocol));
+        return PYPTO_COMM_EINVAL;
+    }
     return PYPTO_COMM_OK;
 }
 

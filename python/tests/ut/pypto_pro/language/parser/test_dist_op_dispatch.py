@@ -52,9 +52,11 @@ def _assert_ir(kernel, golden_name):
 def test_protocol_enum_members():
     assert pld.Protocol.UB_MEM == 1
     assert pld.Protocol.URMA == 2
-    assert {m.name for m in pld.Protocol} == {"UB_MEM", "URMA"}
+    assert pld.Protocol.ROCE == 4
+    assert {m.name for m in pld.Protocol} == {"UB_MEM", "URMA", "ROCE"}
     assert issubclass(pld.Protocol, enum.IntFlag)
     assert int(pld.Protocol.UB_MEM | pld.Protocol.URMA) == 3
+    assert int(pld.Protocol.URMA | pld.Protocol.ROCE) == 6
 
 
 # =============================================================================
@@ -175,6 +177,30 @@ def test_dist_ir():
                     break
 
     _assert_ir(kernel, "test_dist_ir")
+
+
+def test_dist_roce_ir():
+    """RoCE channel and buffer-channel forms lower to the RoCE struct types."""
+
+    @pl.jit(arch="3510", auto_mutex=False)
+    def kernel(win: pld.Window, buf: pl.Tensor[[1, 8], pl.DT_INT32],
+               dst: pl.Tensor[[1], pl.DT_INT64], fetch: pl.Tensor[[1], pl.DT_INT64]):
+        with pl.section_vector():
+            ch = pld.channel(win, 0x2000, index=1, protocol=pld.Protocol.ROCE)
+            rptr = ch.remote_ptr(buf)
+            ch.write(rptr, buf)
+            ch.atomic_fetch_add(ch.remote_ptr(dst), fetch, 5)
+            ch.drain()
+            bch = pld.buffer_channel(ch, 0x3000, 512)
+            bch.write(rptr, buf)
+            bch.submit()
+            ch2 = pld.RoceChannel()
+            ch2.init(win.channel_at(0), 0x2400)
+            bch2 = pld.RoceBufferChannel()
+            bch2.init(ch2, 0x3400, 256)
+            bch2.write(rptr, buf)
+
+    _assert_ir(kernel, "test_dist_roce_ir")
 
 
 def test_dist_simt_remote_ir():
@@ -652,3 +678,121 @@ def test_dist_parse_errors():
         with pytest.raises(exc_type) as caught:
             _parse(kernel)
         assert message in str(caught.value), f"{case_id}: expected {message!r} in {caught.value}"
+
+
+def test_roce_alias_types():
+    assert pld.UrmaChannel is pld.Channel
+    assert pld.UrmaBufferChannel is pld.BufferChannel
+    assert pld.RoceChannel is not pld.Channel
+    assert pld.RoceBufferChannel is not pld.BufferChannel
+    assert pld.RoceChannel.__pypto_struct_type__.name == "RoceChannel"
+    assert pld.RoceBufferChannel.__pypto_struct_type__.name == "RoceBufferChannel"
+
+
+_COMBINED_PROTOCOL = pld.Protocol.URMA | pld.Protocol.ROCE
+
+
+def test_roce_channel_parse_errors():
+    @pl.jit(arch="3510", auto_mutex=False)
+    def ubmem_protocol(win: pld.Window):
+        with pl.section_vector():
+            _ = pld.channel(win, 64, index=0, protocol=pld.Protocol.UB_MEM)
+
+    @pl.jit(arch="3510", auto_mutex=False)
+    def combined_protocol(win: pld.Window):
+        with pl.section_vector():
+            _ = pld.channel(win, 64, index=0, protocol=_COMBINED_PROTOCOL)
+
+    @pl.jit(arch="3510", auto_mutex=False)
+    def channel_reduce(win: pld.Window, src: pl.Tensor[[1, 8], pl.DT_INT32]):
+        with pl.section_vector():
+            ch = pld.channel(win, 64, index=0, protocol=pld.Protocol.ROCE)
+            ch.write_reduce(ch.remote_ptr(src), src, op=pld.ReduceOp.SUM)
+
+    @pl.jit(arch="3510", auto_mutex=False)
+    def channel_read_reduce(win: pld.Window, dst: pl.Tensor[[1, 8], pl.DT_INT32]):
+        with pl.section_vector():
+            ch = pld.channel(win, 64, index=0, protocol=pld.Protocol.ROCE)
+            ch.read_reduce(dst, ch.remote_ptr(dst), op=pld.ReduceOp.SUM)
+
+    @pl.jit(arch="3510", auto_mutex=False)
+    def channel_notify(win: pld.Window, src: pl.Tensor[[1, 8], pl.DT_INT32],
+                       sig: pl.Tensor[[1], pl.DT_INT64]):
+        with pl.section_vector():
+            ch = pld.channel(win, 64, index=0, protocol=pld.Protocol.ROCE)
+            ch.write_notify(ch.remote_ptr(src), src, ch.remote_ptr(sig), 1)
+
+    @pl.jit(arch="3510", auto_mutex=False)
+    def channel_nop(win: pld.Window):
+        with pl.section_vector():
+            ch = pld.channel(win, 64, index=0, protocol=pld.Protocol.ROCE)
+            ch.nop()
+
+    @pl.jit(arch="3510", auto_mutex=False)
+    def buffer_reduce(win: pld.Window, src: pl.Tensor[[1, 8], pl.DT_INT32]):
+        with pl.section_vector():
+            ch = pld.channel(win, 64, index=0, protocol=pld.Protocol.ROCE)
+            bch = pld.buffer_channel(ch, 512, 256)
+            bch.write_reduce(ch.remote_ptr(src), src, op=pld.ReduceOp.SUM)
+
+    @pl.jit(arch="3510", auto_mutex=False)
+    def buffer_read_reduce(win: pld.Window, dst: pl.Tensor[[1, 8], pl.DT_INT32]):
+        with pl.section_vector():
+            ch = pld.channel(win, 64, index=0, protocol=pld.Protocol.ROCE)
+            bch = pld.buffer_channel(ch, 512, 256)
+            bch.read_reduce(dst, ch.remote_ptr(dst), op=pld.ReduceOp.SUM)
+
+    @pl.jit(arch="3510", auto_mutex=False)
+    def buffer_notify(win: pld.Window, src: pl.Tensor[[1, 8], pl.DT_INT32],
+                      sig: pl.Tensor[[1], pl.DT_INT64]):
+        with pl.section_vector():
+            ch = pld.channel(win, 64, index=0, protocol=pld.Protocol.ROCE)
+            bch = pld.buffer_channel(ch, 512, 256)
+            bch.write_notify(ch.remote_ptr(src), src, ch.remote_ptr(sig), 1)
+
+    @pl.jit(arch="3510", auto_mutex=False)
+    def buffer_nop(win: pld.Window):
+        with pl.section_vector():
+            ch = pld.channel(win, 64, index=0, protocol=pld.Protocol.ROCE)
+            bch = pld.buffer_channel(ch, 512, 256)
+            bch.nop()
+
+    @pl.jit(arch="3510", auto_mutex=False)
+    def atomic32(win: pld.Window, dst: pl.Tensor[[1], pl.DT_INT32],
+                 fetch: pl.Tensor[[1], pl.DT_INT32]):
+        with pl.section_vector():
+            ch = pld.channel(win, 64, index=0, protocol=pld.Protocol.ROCE)
+            ch.atomic_fetch_add(ch.remote_ptr(dst), fetch, 1)
+
+    @pl.jit(arch="3510", auto_mutex=False)
+    def roce_buffer_urma_channel(win: pld.Window):
+        with pl.section_vector():
+            ch = pld.channel(win, 64, index=0)
+            bch = pld.RoceBufferChannel()
+            bch.init(ch, 512, 256)
+
+    @pl.jit(arch="3510", auto_mutex=False)
+    def urma_buffer_roce_channel(win: pld.Window):
+        with pl.section_vector():
+            ch = pld.channel(win, 64, index=0, protocol=pld.Protocol.ROCE)
+            bch = pld.BufferChannel()
+            bch.init(ch, 512, 256)
+
+    cases = [
+        (ubmem_protocol, InvalidVal, "Protocol.URMA"),
+        (combined_protocol, InvalidVal, "Protocol.URMA"),
+        (channel_reduce, InvalidType, "ch.write_reduce is not supported on RoCE channels"),
+        (channel_read_reduce, InvalidType, "ch.read_reduce is not supported on RoCE channels"),
+        (channel_notify, InvalidType, "ch.write_notify is not supported on RoCE channels"),
+        (channel_nop, InvalidType, "ch.nop is not supported on RoCE channels"),
+        (buffer_reduce, InvalidType, "bch.write_reduce is not supported on RoCE channels"),
+        (buffer_read_reduce, InvalidType, "bch.read_reduce is not supported on RoCE channels"),
+        (buffer_notify, InvalidType, "bch.write_notify is not supported on RoCE channels"),
+        (buffer_nop, InvalidType, "bch.nop is not supported on RoCE channels"),
+        (atomic32, InvalidType, "on RoCE supports 64-bit integer destinations only"),
+        (roce_buffer_urma_channel, InvalidType, "ch must be a RoceChannel storage reference"),
+        (urma_buffer_roce_channel, InvalidType, "ch must be a Channel storage reference"),
+    ]
+    for kernel, error_type, message in cases:
+        with pytest.raises(error_type, match=message):
+            _parse(kernel)

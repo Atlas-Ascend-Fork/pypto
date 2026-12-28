@@ -47,11 +47,34 @@ bool IsNamedStructRef(const ExprPtr& expr, const char* name)
     return structType != nullptr && structType->name_ == name;
 }
 
+bool IsChannelRef(const ExprPtr& expr)
+{
+    return IsNamedStructRef(expr, "Channel") || IsNamedStructRef(expr, "RoceChannel");
+}
+
+bool IsBufferChannelRef(const ExprPtr& expr)
+{
+    return IsNamedStructRef(expr, "BufferChannel") || IsNamedStructRef(expr, "RoceBufferChannel");
+}
+
+bool IsRoceStructRef(const ExprPtr& expr)
+{
+    return IsNamedStructRef(expr, "RoceChannel") || IsNamedStructRef(expr, "RoceBufferChannel");
+}
+
 void CheckStructRef(const std::vector<ExprPtr>& args, const char* opName, const char* structName)
 {
-    PRO_IR_CHECK(ExternalError::INVALID_TYPE, IsNamedStructRef(args[0], structName))
-        << opName << " first argument must be a " << structName << " storage reference, but got "
-        << args[0]->GetType()->TypeName();
+    const std::string name(structName);
+    const bool ok = name == "Channel"       ? IsChannelRef(args[0]) :
+                    name == "BufferChannel" ? IsBufferChannelRef(args[0]) :
+                                              IsNamedStructRef(args[0], structName);
+    PRO_IR_CHECK(ExternalError::INVALID_TYPE, ok) << opName << " first argument must be a " << structName
+                                                  << " storage reference, but got " << args[0]->GetType()->TypeName();
+}
+
+void CheckUrmaOnly(const ExprPtr& expr, const char* opName)
+{
+    PRO_IR_CHECK(ExternalError::INVALID_TYPE, !IsRoceStructRef(expr)) << opName << " is not supported on RoCE channels";
 }
 
 TypePtr DeduceWindowGetType(const std::vector<ExprPtr>& args,
@@ -178,7 +201,7 @@ TypePtr DeduceChannelInitType(const std::vector<ExprPtr>& args,
 {
     PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, args.size() == 0x3)
         << "channel.init requires 3 arguments [channel, handle, ub_buf], but got " << args.size();
-    PRO_IR_CHECK(ExternalError::INVALID_TYPE, IsNamedStructRef(args[0], "Channel"))
+    PRO_IR_CHECK(ExternalError::INVALID_TYPE, IsChannelRef(args[0]))
         << "channel.init channel must be a Channel storage reference, but got " << args[0]->GetType()->TypeName();
     PRO_IR_CHECK(ExternalError::INVALID_TYPE, IsIntScalar(args[1]))
         << "channel.init handle must be an integer scalar, but got " << args[1]->GetType()->TypeName();
@@ -213,12 +236,15 @@ TypePtr DeduceBufferChannelInitType(const std::vector<ExprPtr>& args,
 {
     PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, args.size() == 0x3)
         << "buffer_channel.init requires 3 arguments [buffer_channel, channel, ub_buf], but got " << args.size();
-    PRO_IR_CHECK(ExternalError::INVALID_TYPE, IsNamedStructRef(args[0], "BufferChannel"))
+    PRO_IR_CHECK(ExternalError::INVALID_TYPE, IsBufferChannelRef(args[0]))
         << "buffer_channel.init buffer channel must be a BufferChannel storage reference, but got "
         << args[0]->GetType()->TypeName();
-    PRO_IR_CHECK(ExternalError::INVALID_TYPE, IsNamedStructRef(args[1], "Channel"))
+    PRO_IR_CHECK(ExternalError::INVALID_TYPE, IsChannelRef(args[1]))
         << "buffer_channel.init channel must be a Channel storage reference, but got "
         << args[1]->GetType()->TypeName();
+    PRO_IR_CHECK(ExternalError::INVALID_TYPE,
+                 IsNamedStructRef(args[0], "RoceBufferChannel") == IsNamedStructRef(args[1], "RoceChannel"))
+        << "buffer_channel.init buffer channel and channel must have the same protocol family";
     PRO_IR_CHECK(ExternalError::INVALID_TYPE, IsIntScalar(args[2]))
         << "buffer_channel.init ub_buf must be an integer scalar, but got " << args[2]->GetType()->TypeName();
     const int64_t bufBytes = ParseRequiredIntKwarg(kwargs, "buffer_channel.init", "buf_bytes");
@@ -439,6 +465,7 @@ TypePtr DeduceChannelWriteReduceOp(const std::vector<ExprPtr>& args,
     PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, args.size() == 0x4)
         << opName << " requires 4 arguments [channel, dst_ptr, num_bytes, tensor], but got " << args.size();
     CheckStructRef(args, opName, structName);
+    CheckUrmaOnly(args[0], opName);
     (void)ChannelDstPtrDType(args, 1, opName);
     RequireIntScalar(args[2], opName, "num_bytes");
     const auto tensorType = RequireTensorArg(args[3], opName, "source");
@@ -461,6 +488,7 @@ TypePtr DeduceChannelReadReduceOp(const std::vector<ExprPtr>& args,
     PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, args.size() == 0x4)
         << opName << " requires 4 arguments [channel, src_ptr, num_bytes, tensor], but got " << args.size();
     CheckStructRef(args, opName, structName);
+    CheckUrmaOnly(args[0], opName);
     const DataType srcDType = ChannelDstPtrDType(args, 1, opName);
     RequireIntScalar(args[2], opName, "num_bytes");
     const auto tensorType = RequireTensorArg(args[3], opName, "destination");
@@ -487,6 +515,7 @@ TypePtr DeduceChannelWriteNotifyOp(const std::vector<ExprPtr>& args,
         << opName << " requires 6 arguments [channel, dst_ptr, num_bytes, tensor, signal_ptr, val], but got "
         << args.size();
     CheckStructRef(args, opName, structName);
+    CheckUrmaOnly(args[0], opName);
     (void)ChannelDstPtrDType(args, 1, opName);
     for (size_t i : {size_t{2}, size_t{5}}) {
         PRO_IR_CHECK(ExternalError::INVALID_TYPE, IsIntScalar(args[i]))
@@ -516,6 +545,10 @@ TypePtr DeduceChannelAtomicFetchAddOp(const std::vector<ExprPtr>& args,
     const DataType dstDType = ChannelDstPtrDType(args, 1, opName);
     PRO_IR_CHECK(ExternalError::INVALID_TYPE, IsAtomicDType(dstDType))
         << opName << " destination must point at a 32/64-bit integer word, but got " << dstDType.ToString();
+    if (IsRoceStructRef(args[0])) {
+        PRO_IR_CHECK(ExternalError::INVALID_TYPE, dstDType == DataType::INT64 || dstDType == DataType::UINT64)
+            << opName << " on RoCE supports 64-bit integer destinations only, got " << dstDType.ToString();
+    }
     const auto fetchType = RequireTensorArg(args[2], opName, append ? "fetch" : "fetch destination");
     PRO_IR_CHECK(ExternalError::INVALID_TYPE, fetchType->dtype_ == dstDType)
         << opName << " fetch tensor dtype must match the destination pointer (" << dstDType.ToString() << "), but got "
@@ -539,6 +572,10 @@ TypePtr DeduceChannelAtomicCasOp(const std::vector<ExprPtr>& args,
     const DataType dstDType = ChannelDstPtrDType(args, 1, opName);
     PRO_IR_CHECK(ExternalError::INVALID_TYPE, IsAtomicDType(dstDType))
         << opName << " destination must point at a 32/64-bit integer word, but got " << dstDType.ToString();
+    if (IsRoceStructRef(args[0])) {
+        PRO_IR_CHECK(ExternalError::INVALID_TYPE, dstDType == DataType::INT64 || dstDType == DataType::UINT64)
+            << opName << " on RoCE supports 64-bit integer destinations only, got " << dstDType.ToString();
+    }
     const auto fetchType = RequireTensorArg(args[2], opName, "fetch destination");
     PRO_IR_CHECK(ExternalError::INVALID_TYPE, fetchType->dtype_ == dstDType)
         << opName << " fetch tensor dtype must match the destination pointer (" << dstDType.ToString() << "), but got "
@@ -562,6 +599,7 @@ TypePtr DeduceChannelNopOp(const std::vector<ExprPtr>& args,
     PRO_IR_CHECK(ExternalError::INVALID_ARGUMENT, args.size() == 0x1)
         << opName << " requires 1 argument (the channel), but got " << args.size();
     CheckStructRef(args, opName, structName);
+    CheckUrmaOnly(args[0], opName);
     if (append) {
         (void)ParseAppendOption(kwargs, opName);
     } else {

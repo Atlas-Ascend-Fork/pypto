@@ -155,3 +155,33 @@ def test_simt_vf_window_remote_codegen(assert_golden):
 
 def test_simt_kernel_window_remote_codegen(assert_golden):
     assert_golden(_compile_to_cce(_dist_simt_window_pure_kernel), "cce")
+
+
+# --- RoCE channel plane -----------------------------------------------------------------
+
+
+@pl.jit(arch="3510", auto_mutex=False)
+def _roce_channel_codegen_kernel(
+    win: pld.Window,
+    buf: pl.Tensor[[1, 8], pl.DT_INT32],
+    dst: pl.Tensor[[1], pl.DT_INT64],
+    fetch: pl.Tensor[[1], pl.DT_INT64],
+):
+    with pl.section_vector():
+        ch = pld.channel(win, 0x2000, index=1, protocol=pld.Protocol.ROCE)
+        rptr = ch.remote_ptr(buf)
+        ch.write(rptr, buf)
+        ch.atomic_fetch_add(ch.remote_ptr(dst), fetch, 5)
+        ch.drain()
+        bch = pld.buffer_channel(ch, 0x3000, 512)
+        bch.write(rptr, buf)
+        bch.submit()
+        ch2 = pld.RoceChannel()
+        ch2.init(win.channel_at(0), 0x2400)
+        bch2 = pld.RoceBufferChannel()
+        bch2.init(ch2, 0x3400, 256)
+        bch2.write(ch2.remote_ptr(buf), buf)
+
+
+def test_roce_channel_codegen(assert_golden):
+    assert_golden(_compile_to_cce(_roce_channel_codegen_kernel), "cce")

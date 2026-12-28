@@ -18,6 +18,7 @@ constexpr int64_t kL2CacheLineSize = 512; // L2 cache line size, one signal slot
 
 constexpr int32_t kPolicyUbMem = 1; // direct peer-VA memory-semantic tier
 constexpr int32_t kPolicyUrma = 2;  // jetty / WQE remote-memory-access tier
+constexpr int32_t kPolicyRoce = 4;  // RoCE RMA tier
 
 struct RegionEntry {
     int64_t remote_ptrs[kNumMaxRanks];

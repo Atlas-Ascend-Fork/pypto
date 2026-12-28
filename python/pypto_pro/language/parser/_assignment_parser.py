@@ -160,18 +160,24 @@ class AssignmentParserMixin:
                 parser_retry=True,
             )
         from ...ir.op.dist_ops import BufferChannelBuilder, ChannelBuilder, _BufferChannelCreate, _ChannelCreate
-        from ..distribute import BufferChannel, Channel
+        from ..distribute import BufferChannel, Channel, Protocol, RoceBufferChannel, RoceChannel
 
         if isinstance(value_expr, _ChannelCreate):
             handle = ir.create_op_call(
                 "dist.channel_at", [value_expr.window, value_expr.index], {}, span
             )
+            channel_cls = RoceChannel if value_expr.protocol == int(Protocol.ROCE) else Channel
             value_expr = self._lower_struct_init(
-                Channel, ChannelBuilder.init, [handle, _normalize_expr(value_expr.ub_addr, span)], span
+                channel_cls, ChannelBuilder.init, [handle, _normalize_expr(value_expr.ub_addr, span)], span
             )
         elif isinstance(value_expr, _BufferChannelCreate):
+            buffer_cls = (
+                RoceBufferChannel
+                if value_expr.ch.type.type is _struct_type_of(RoceChannel)
+                else BufferChannel
+            )
             value_expr = self._lower_struct_init(
-                BufferChannel,
+                buffer_cls,
                 BufferChannelBuilder.init,
                 [
                     value_expr.ch,

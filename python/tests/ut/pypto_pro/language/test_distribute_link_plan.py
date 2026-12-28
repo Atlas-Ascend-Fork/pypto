@@ -83,13 +83,19 @@ def test_create_window_delegates_missing_links_to_binding(monkeypatch):
     assert calls[0][-1] is None
 
 
+def test_create_window_accepts_roce_memory_plane(monkeypatch):
+    calls = _patch_create_window(monkeypatch)
+    pld.create_window(FakeGroup(0, 2), memories=[(FakeTensor(), pld.Protocol.ROCE)])
+    assert calls[0][5] == [(0x1000, 512, int(pld.Protocol.ROCE))]
+
+
 @pytest.mark.parametrize("memories,exc_type,match", [
     (["not-a-pair"], TypeError, "must be a .tensor, protocol. pair"),
     ([(object(), pld.Protocol.URMA)], TypeError, "must be a torch.Tensor"),
     ([(FakeTensor(device_type="cpu"), pld.Protocol.URMA)], ValueError, "must live on an NPU device"),
     ([(FakeTensor(contiguous=False), pld.Protocol.URMA)], ValueError, "must be contiguous"),
     ([(FakeTensor(), 0)], ValueError, "must select UB_MEM"),
-    ([(FakeTensor(), 4)], ValueError, "must select UB_MEM"),
+    ([(FakeTensor(), 8)], ValueError, "must select UB_MEM"),
 ])
 def test_create_window_memory_validation(monkeypatch, memories, exc_type, match):
     calls = _patch_create_window(monkeypatch)
@@ -136,7 +142,7 @@ def test_validate_links(monkeypatch):
         ([[a, b]], "local endpoint"),
         ([[x]], "topology"),
         ([[_link(0, 1, 2)]], "topology"),
-        ([[_link(0, 1, protocol=pld.CommProtocol.ROCE)]], "UB_CTP"),
+        ([[_link(0, 1, protocol=pld.CommProtocol.ROCE)]], "topology"),
         ([[]], "empty"),
         ([], "empty"),
     ]:
@@ -151,3 +157,60 @@ def test_validate_links(monkeypatch):
     remote = "links[0] must not be empty"
     with pytest.raises(ValueError, match="rank 1: .*empty"):
         pld.validate_links(group, [[a]])
+
+
+def test_validate_links_roce_and_scale_out(monkeypatch):
+    import torch.distributed as dist
+
+    def topology_roce_only(group):
+        rank = group.rank()
+        peer = 1 - rank
+        link = _link(rank, peer, protocol=pld.CommProtocol.ROCE)
+        return SimpleNamespace(layers=[SimpleNamespace(id=0, links=[link])])
+
+    def gather(out, local, group):
+        out[group.rank()] = local
+        out[1] = remote
+
+    monkeypatch.setattr(pld, "Link", SimpleNamespace)
+    monkeypatch.setattr(pld, "get_topology", topology_roce_only)
+    monkeypatch.setattr(dist, "all_gather_object", gather)
+
+    a = _link(0, 1, protocol=pld.CommProtocol.ROCE)
+    x = _link(1, 0, protocol=pld.CommProtocol.ROCE)
+    group = FakeGroup()
+    remote = pld._local_link_plan(FakeGroup(1), [[x]])
+    assert pld.validate_links(group, [[a]]) is None
+
+    b = _link(0, 1)
+    with pytest.raises(ValueError, match="one link protocol"):
+        pld.validate_links(group, [[a, b]])
+
+    remote = pld._local_link_plan(FakeGroup(1), [[x], [x]])
+    with pytest.raises(ValueError, match="ROCE link"):
+        pld.validate_links(group, [[a]])
+
+
+@pytest.mark.parametrize("protocol", [pld.CommProtocol.UBC_TP, pld.CommProtocol.UB_RTP])
+def test_validate_links_accepts_shared_queue_ub_protocols(monkeypatch, protocol):
+    import torch.distributed as dist
+
+    def topology(group):
+        rank = group.rank()
+        peer = 1 - rank
+        return SimpleNamespace(
+            layers=[SimpleNamespace(id=0, links=[_link(rank, peer, protocol=protocol)])]
+        )
+
+    def gather(out, local, group):
+        out[group.rank()] = local
+        out[1] = remote
+
+    monkeypatch.setattr(pld, "Link", SimpleNamespace)
+    monkeypatch.setattr(pld, "get_topology", topology)
+    monkeypatch.setattr(dist, "all_gather_object", gather)
+    a = _link(0, 1, protocol=protocol)
+    x = _link(1, 0, protocol=protocol)
+    group = FakeGroup()
+    remote = pld._local_link_plan(FakeGroup(1), [[x]])
+    assert pld.validate_links(group, [[a]]) is None

@@ -454,11 +454,21 @@ def runtime(monkeypatch):
     )
 
 
+class _Protocol(enum.IntEnum):
+    URMA = 2
+    ROCE = 4
+
+
 @pytest.fixture
 def channel_parser(runtime, monkeypatch):
-    api = runtime.load_functions("language/distribute.py", ("channel",), Window=type("Window", (), {}), Channel=object)
+    api = runtime.load_functions(
+        "language/distribute.py", ("channel",),
+        Window=type("Window", (), {}), Channel=object, Protocol=_Protocol,
+    )
     runtime.declare("dist.channel", api.channel)
-    monkeypatch.setattr(sys.modules["pypto_pro.language.distribute"], "CHANNEL_UB_BYTES", 256, raising=False)
+    distribute = sys.modules["pypto_pro.language.distribute"]
+    monkeypatch.setattr(distribute, "CHANNEL_UB_BYTES", 256, raising=False)
+    monkeypatch.setattr(distribute, "Protocol", _Protocol, raising=False)
     monkeypatch.setattr(runtime.ir, "Var", type("Var", (_Expr,), {}), raising=False)
     monkeypatch.setattr(
         runtime.ir, "create_op_call", lambda name, operands, attrs, span: (name, operands, attrs), raising=False,
@@ -467,7 +477,7 @@ def channel_parser(runtime, monkeypatch):
         "ir/op/dist_ops.py", ("_build_channel", "_window_param"),
         keep_decorators=True, op_impl=runtime.registry.op_impl,
         __package__="pypto_pro.ir.op",
-        _ChannelCreate=lambda window, index, ub_addr: (window, index, ub_addr),
+        _ChannelCreate=lambda window, index, ub_addr, protocol: (window, index, ub_addr, protocol),
         _normalize_expr=lambda value, span: _ConstInt(value, span=span),
     )
 
@@ -489,9 +499,10 @@ def channel_parser(runtime, monkeypatch):
 ])
 def test_channel_builder_uses_parsed_operands(channel_parser, arguments, expected_index):
     parser = channel_parser(arguments)
-    window, index, addr = parser.parse_op_call(parser.call)
+    window, index, addr, protocol = parser.parse_op_call(parser.call)
     assert window is parser.values["win"]
     assert addr == 64
+    assert protocol == _Protocol.URMA
     assert parser.max_vec_tile_end == 320
     if expected_index == "rank":
         assert index is parser.values["rank"]
