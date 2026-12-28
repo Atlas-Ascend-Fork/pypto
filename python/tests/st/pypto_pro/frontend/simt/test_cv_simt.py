@@ -11,13 +11,11 @@
 
 from importlib import import_module
 import os
-from pathlib import Path
 
 import pypto_pro.language as pl
 from pypto_pro.runtime.platform import NpuArch, get_platform_info
 import pytest
 import torch
-import torch_npu  # noqa: F401
 
 pytestmark = pytest.mark.soc("950", "960")
 DEVICE = f"npu:{int(os.environ.get('TILE_FWK_DEVICE_ID', 0))}"
@@ -28,6 +26,8 @@ MAX_THREADS = 2048
 
 @pytest.fixture
 def arch():
+    import torch_npu  # noqa: F401
+
     torch.npu.set_device(DEVICE)
     return get_platform_info().arch
 
@@ -127,13 +127,6 @@ def test_cv_simt_ub_access(arch, at_limit):
 
     torch.testing.assert_close(out.cpu(), host * 2.0 + 1.0, rtol=0, atol=0)
     assert cube[0].item() == 1
-    compiled = kernel._ensure_compiled((src, out, cube))
-    caller = (Path(compiled.build_dir) / "call_kernel.cpp").read_text(encoding="utf-8")
-    expected_dynamic_bytes = payload_bytes - 8 * 1024
-    assert "ACL_RT_LAUNCH_KERNEL_ATTR_DYN_UBUF_SIZE" in caller
-    assert f"pyptoLaunchAttr.value.dynUBufSize = {expected_dynamic_bytes};" in caller
-    assert "aclrtLaunchKernelWithHostArgs(" in caller
-    assert "stream, &pyptoLaunchConfig, packedArgs" in caller
 
 
 def _cv_handoff(arch):

@@ -1,0 +1,11 @@
+program #entry() {
+    function load_weight incast(ptr<uint8_t> %ptr_0, int32_t %rows_0) outcast() #entry(false) #type(pro) {
+        tuple<int32_t, int64_t> %_tuple_anchor_0_0 = tuple(%rows_0, 128);
+        tensor<-1 x 128, half, tensor_view<-2, NZ>> %weight_0 = ptr.make_tensor(%ptr_0, tuple(%rows_0, 128), tuple(), dtype=half, layout=2);
+        tuple<int64_t, int64_t> %_tuple_anchor_1_0 = tuple(16, 32);
+        mutex_tile<tile<16 x 32, half, tile_view<-1 x -1>, hw_info<col_major, row_major, 512, null, normal>>, 0> %tile_0 = block.make_mutex_tile(tuple(16, 32), tuple(), tuple(), dtype=half, target_memory=Mat, blayout=2, slayout=1, compact=1, memref_addr=0, memref_size=1024, memref_id=<id>);
+        tuple<int64_t, int64_t> %_tuple_anchor_2_0 = tuple(16, 32);
+        block.load(%tile_0, %weight_0, tuple(16, 32));
+        return;
+    }
+}

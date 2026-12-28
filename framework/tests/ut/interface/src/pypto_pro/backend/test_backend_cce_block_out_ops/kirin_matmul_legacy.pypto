@@ -1,0 +1,4 @@
+block.matmul(%out, %left, %rhs, %addend, phase=2)
+block.matmul_acc(%out, %out, %left, %rhs, phase=2)
+block.matmul(%sum, %int8_lhs, %int8_rhs, phase=2)
+block.matmul_acc(%sum, %sum, %int8_lhs, %int8_rhs, phase=2)

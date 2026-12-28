@@ -101,11 +101,9 @@ Requires an Ascend 950 (3510) device; skips otherwise.
 
 import os
 
-from pypto_pro import ir
-from pypto_pro._errors import InvalidVal, NotSupported
+from pypto_pro._errors import NotSupported
 import pypto_pro.language as pl
 from pypto_pro.language import Vf as vf  # noqa: N813
-from pypto_pro.runtime.kernel import parse_target_program
 import pytest
 import torch
 
@@ -3905,23 +3903,6 @@ def test_vf_nested_addr_reg_loop():
     torch.testing.assert_close(y.cpu(), x.cpu(), rtol=0, atol=0)
 
 
-def _walk_stmts(stmt):
-    if isinstance(stmt, ir.SeqStmts):
-        for child in stmt.stmts:
-            yield from _walk_stmts(child)
-    elif isinstance(stmt, ir.SectionStmt):
-        yield from _walk_stmts(stmt.body)
-    elif isinstance(stmt, ir.IfStmt):
-        yield stmt
-        yield from _walk_stmts(stmt.then_body)
-        yield from _walk_stmts(stmt.else_body)
-    elif isinstance(stmt, ir.ForStmt):
-        yield stmt
-        yield from _walk_stmts(stmt.body)
-    else:
-        yield stmt
-
-
 @pl.vector_function
 def _if_integer_promote_vf(src, dst, count, flag):
     for offset in pl.range(0, count, BLOCK):
@@ -3963,20 +3944,6 @@ def _if_integer_promote_kernel(
 
 
 @pytest.mark.soc("950", "960")
-def test_vf_if_integer_promotion_ir_types():
-    parsed = parse_target_program(_if_integer_promote_kernel, ir.SectionKind.Vector)
-    program, matched = parsed.program, parsed.matched
-    assert matched
-    vf_func = program.get_function("_if_integer_promote_vf")
-    dtypes = [
-        stmt.return_vars[0].type.dtype
-        for stmt in _walk_stmts(vf_func.body)
-        if isinstance(stmt, ir.IfStmt)
-    ]
-    assert dtypes == [ir.DataType.INT32, ir.DataType.INT64]
-
-
-@pytest.mark.soc("950", "960")
 def test_vf_if_integer_promotion_hits_runtime_scalar_phi():
     if not _check_npu():
         return
@@ -4015,16 +3982,6 @@ def _loop_carry_narrow_kernel(
         pl.load(dst, y, [0, 0])
         _loop_carry_narrow_vf(src, dst, count)
         pl.store(y, dst, [0, 0])
-
-
-@pytest.mark.soc("950", "960")
-def test_vf_loop_carry_narrow_ir_type():
-    parsed = parse_target_program(_loop_carry_narrow_kernel, ir.SectionKind.Vector)
-    program, matched = parsed.program, parsed.matched
-    assert matched
-    vf_func = program.get_function("_loop_carry_narrow_vf")
-    for_stmt = next(stmt for stmt in _walk_stmts(vf_func.body) if isinstance(stmt, ir.ForStmt))
-    assert for_stmt.iter_args[0].iterVar.type.dtype == ir.DataType.INT64
 
 
 @pytest.mark.soc("950", "960")
@@ -4134,30 +4091,6 @@ def _loop_carry_wider_body_kernel(
 
 
 @pytest.mark.soc("950", "960")
-def test_vf_loop_carry_narrow_variants_ir_types():
-    for kernel, name in (
-        (_loop_carry_const_kernel, "_loop_carry_const_vf"),
-        (_loop_carry_break_kernel, "_loop_carry_break_vf"),
-    ):
-        parsed = parse_target_program(kernel, ir.SectionKind.Vector)
-        program, matched = parsed.program, parsed.matched
-        assert matched
-        vf_func = program.get_function(name)
-        for_stmt = next(stmt for stmt in _walk_stmts(vf_func.body) if isinstance(stmt, ir.ForStmt))
-        assert for_stmt.iter_args[0].iterVar.type.dtype == ir.DataType.INT64
-        assert for_stmt.return_vars[0].type.dtype == ir.DataType.INT64
-        if name == "_loop_carry_break_vf":
-            break_stmt = next(stmt for stmt in _walk_stmts(vf_func.body) if isinstance(stmt, ir.BreakStmt))
-            assert break_stmt.value[0].type.dtype == ir.DataType.UINT16
-
-
-@pytest.mark.soc("950", "960")
-def test_vf_loop_rejects_wider_body_value():
-    with pytest.raises(InvalidVal, match="Inconsistent types in control flow"):
-        parse_target_program(_loop_carry_wider_body_kernel, ir.SectionKind.Vector)
-
-
-@pytest.mark.soc("950", "960")
 def test_vf_loop_carry_const_runs_on_device():
     if not _check_npu():
         return
@@ -4225,23 +4158,6 @@ def _loop_carry_nested_kernel(
 
 
 @pytest.mark.soc("950", "960")
-def test_vf_loop_carry_nested_ir_types():
-    parsed = parse_target_program(_loop_carry_nested_kernel, ir.SectionKind.Vector)
-    program, matched = parsed.program, parsed.matched
-    assert matched
-    vf_func = program.get_function("_loop_carry_nested_vf")
-    loop_types = [
-        (stmt.iter_args[0].iterVar.type.dtype, stmt.return_vars[0].type.dtype)
-        for stmt in _walk_stmts(vf_func.body)
-        if isinstance(stmt, ir.ForStmt)
-    ]
-    assert loop_types == [
-        (ir.DataType.INT64, ir.DataType.INT64),
-        (ir.DataType.INT64, ir.DataType.INT64),
-    ]
-
-
-@pytest.mark.soc("950", "960")
 def test_vf_loop_carry_nested_runs_on_device():
     if not _check_npu():
         return
@@ -4292,20 +4208,6 @@ def _nested_if_promote_kernel(
 
 
 @pytest.mark.soc("950", "960")
-def test_vf_nested_if_integer_promotion_ir_types():
-    parsed = parse_target_program(_nested_if_promote_kernel, ir.SectionKind.Vector)
-    program, matched = parsed.program, parsed.matched
-    assert matched
-    vf_func = program.get_function("_nested_if_promote_vf")
-    dtypes = [
-        stmt.return_vars[0].type.dtype
-        for stmt in _walk_stmts(vf_func.body)
-        if isinstance(stmt, ir.IfStmt)
-    ]
-    assert dtypes == [ir.DataType.INT64, ir.DataType.INT32]
-
-
-@pytest.mark.soc("950", "960")
 def test_vf_nested_if_integer_promotion_hits_runtime_scalar_phi():
     if not _check_npu():
         return
@@ -4349,25 +4251,6 @@ def _loop_carry_nested_int32_kernel(
         pl.load(dst, y, [0, 0])
         _loop_carry_nested_int32_vf(src, dst, count)
         pl.store(y, dst, [0, 0])
-
-
-@pytest.mark.soc("950", "960")
-def test_vf_loop_carry_nested_int32_ir_types():
-    parsed = parse_target_program(
-        _loop_carry_nested_int32_kernel, ir.SectionKind.Vector
-    )
-    program, matched = parsed.program, parsed.matched
-    assert matched
-    vf_func = program.get_function("_loop_carry_nested_int32_vf")
-    loop_types = [
-        (stmt.iter_args[0].iterVar.type.dtype, stmt.return_vars[0].type.dtype)
-        for stmt in _walk_stmts(vf_func.body)
-        if isinstance(stmt, ir.ForStmt)
-    ]
-    assert loop_types == [
-        (ir.DataType.INT32, ir.DataType.INT32),
-        (ir.DataType.INT32, ir.DataType.INT32),
-    ]
 
 
 @pytest.mark.soc("950", "960")

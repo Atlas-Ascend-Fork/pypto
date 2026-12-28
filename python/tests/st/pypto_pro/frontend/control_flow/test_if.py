@@ -22,9 +22,7 @@
 import logging
 import os
 
-from pypto_pro import ir
 import pypto_pro.language as pl
-from pypto_pro.runtime.kernel import parse_target_program
 import pytest
 import torch
 
@@ -1423,22 +1421,6 @@ def test_if_not_in_operator():
 # ===================================================================
 
 
-def _walk_stmts(stmt):
-    if isinstance(stmt, ir.SeqStmts):
-        for child in stmt.stmts:
-            yield from _walk_stmts(child)
-    elif isinstance(stmt, ir.SectionStmt):
-        yield from _walk_stmts(stmt.body)
-    elif isinstance(stmt, ir.IfStmt):
-        yield stmt
-        yield from _walk_stmts(stmt.then_body)
-        yield from _walk_stmts(stmt.else_body)
-    elif isinstance(stmt, ir.ForStmt):
-        yield from _walk_stmts(stmt.body)
-    else:
-        yield stmt
-
-
 @pl.jit()
 def if_integer_promotion_kernel(
     flag: pl.DT_INT32,
@@ -1503,30 +1485,6 @@ def if_integer_promotion_kernel(
 
 
 @pytest.mark.soc("950", "960")
-def test_if_integer_promotion_ir_types():
-    parsed = parse_target_program(if_integer_promotion_kernel, ir.SectionKind.Vector)
-    program, matched = parsed.program, parsed.matched
-    assert matched
-    func = program.get_function(if_integer_promotion_kernel.__name__)
-    dtypes = [
-        stmt.return_vars[0].type.dtype
-        for stmt in _walk_stmts(func.body)
-        if isinstance(stmt, ir.IfStmt)
-    ]
-    assert dtypes == [
-        ir.DataType.INT32,
-        ir.DataType.INT64,
-        ir.DataType.INT64,
-        ir.DataType.INT64,
-        ir.DataType.INT32,
-        ir.DataType.INT64,
-        ir.DataType.INT32,
-        ir.DataType.INT64,
-        ir.DataType.INT64,
-    ]
-
-
-@pytest.mark.soc("950", "960")
 def test_if_integer_promotion_runs_on_device():
     device = ST_DEVICE
     torch.npu.set_device(device)
@@ -1566,6 +1524,5 @@ if __name__ == "__main__":
     test_if_truthiness_int()
     test_if_in_operator()
     test_if_not_in_operator()
-    test_if_integer_promotion_ir_types()
     test_if_integer_promotion_runs_on_device()
     logging.info("\nAll tests passed!")

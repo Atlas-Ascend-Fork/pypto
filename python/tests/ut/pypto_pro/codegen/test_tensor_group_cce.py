@@ -10,9 +10,8 @@
 # -----------------------------------------------------------------------------------------------------------
 """CCE regression for TensorGroup pointer table initialization."""
 
+from pypto_pro import ir
 import pypto_pro.language as pl
-from pypto_pro.runtime.platform import NpuArch
-from test_common import capture_codegen_targets
 
 
 @pl.jit(auto_mutex=False)
@@ -29,6 +28,5 @@ def _tensor_group_view_addresses(src: pl.Tensor[[3, 4], pl.DT_INT32], index: pl.
         _int4 = pl.make_tensor_group(first, [4], dtype=pl.DT_INT4, depth=2)
 
 
-def test_tensor_group_view_addresses(assert_golden):
-    _, vector = capture_codegen_targets(_tensor_group_view_addresses, NpuArch.DAV_3510, "")
-    assert_golden(vector.content, "cce")
+def test_tensor_group_view_addresses(assert_codegen):
+    assert_codegen(_tensor_group_view_addresses, target=ir.SectionKind.Vector)

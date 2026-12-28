@@ -1,0 +1,6 @@
+program #entry(kernel) {
+    function kernel incast() outcast() #entry(true) #type(InCore) {
+        tuple<int32_t> %struct_var = struct.create(%value, name=SsbufStruct, fields=[value]);
+        block.ssbuf_load(%struct_var, 0);
+    }
+}

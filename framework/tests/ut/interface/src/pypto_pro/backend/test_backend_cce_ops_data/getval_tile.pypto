@@ -1,0 +1,6 @@
+program #entry(kernel) {
+    function kernel incast() outcast() #entry(true) #type(InCore) {
+        mutex_tile<tile<16 x 16, int32_t, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 0> %tile = block.make_mutex_tile(tuple(16, 16), tuple(), tuple());
+        int64_t %val = block.getval(%tile, 3);
+    }
+}

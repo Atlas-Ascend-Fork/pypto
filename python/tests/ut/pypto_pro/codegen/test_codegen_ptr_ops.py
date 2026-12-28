@@ -10,6 +10,7 @@
 # -----------------------------------------------------------------------------------------------------------
 """CCE code-generation tests for pointer and tensor re-view APIs."""
 
+from pypto_pro import ir
 import pypto_pro.language as pl
 from pypto_pro.runtime.platform import NpuArch
 import pytest
@@ -66,15 +67,13 @@ def test_make_ptr_cce_emits_reinterpret_cast():
     assert "((__gm__ half*)(p_0))" in cpp
 
 
-def test_make_tensor_from_tensor_cce_reuses_source_pointer(assert_golden):
-    cpp = _compile_to_cce(_retensor_cce_kernel)
-    assert_golden(cpp, "cce")
+def test_make_tensor_from_tensor_cce_reuses_source_pointer(assert_codegen):
+    cpp = assert_codegen(_retensor_cce_kernel)
     assert "reshaped_0 = pypto::TensorWrapper<half, 2>{src_0.data()" in cpp
 
 
-def test_make_tensor_from_tensor_cce_dtype_cast(assert_golden):
-    cpp = _compile_to_cce(_retensor_cce_dtype_kernel)
-    assert_golden(cpp, "cce")
+def test_make_tensor_from_tensor_cce_dtype_cast(assert_codegen):
+    cpp = assert_codegen(_retensor_cce_dtype_kernel)
     # Reinterpreting fp16 -> uint8 emits a cast of the source pointer.
     assert "reinterpret_cast<__gm__ uint8_t*>(src_0.data())" in cpp
 
@@ -91,14 +90,13 @@ def _tensor_view_cce_kernel(src: pl.Tensor[[64, 128], pl.DT_FP16], out: pl.Tenso
         pl.store(out, tile, [0, 0])
 
 
-def test_tensor_view_cce_rebases_pointer_and_keeps_stride(assert_golden):
-    cpp = _compile_to_cce(_tensor_view_cce_kernel)
-    assert_golden(cpp, "cce")
+def test_tensor_view_cce_rebases_pointer_and_keeps_stride(assert_codegen):
+    cpp = assert_codegen(_tensor_view_cce_kernel)
     assert f"src_0.data() + {16 * 128 + 32}" in cpp
     assert ".SetStride<3, 4>(view_0.GetStride(0), view_0.GetStride(1))" in cpp
 
 
-def test_make_tensor_nz_load(assert_golden):
+def test_make_tensor_nz_load(assert_codegen):
     @pl.jit(arch="3510", auto_mutex=False)
     def load_weight(ptr: pl.Ptr[pl.DT_UINT8], rows: pl.DT_INT32):
         with pl.section_cube():
@@ -109,8 +107,7 @@ def test_make_tensor_nz_load(assert_golden):
             )
             pl.load(tile, weight, [16, 32])
 
-    cube, _ = capture_codegen_targets(load_weight, NpuArch.DAV_3510, "")
-    assert_golden(cube.content, "cce")
+    assert_codegen(load_weight, target=ir.SectionKind.Cube)
 
 
 def test_null_check_reads_the_selected_tensor_pointer():

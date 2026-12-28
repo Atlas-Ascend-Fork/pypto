@@ -12,20 +12,40 @@
 
 #include <filesystem>
 #include <fstream>
+#include <initializer_list>
 #include <sstream>
 #include <string>
 
 #include "gtest/gtest.h"
+#include "ir/transforms/io_text.h"
 
 namespace pypto::codegen {
-inline std::string ReadCceGolden(const std::string& filename)
+inline std::string ReadGolden(const std::filesystem::path& path)
 {
-    const auto source_dir = std::filesystem::path(IO_TEXT_TEST_DATA_DIR).parent_path().parent_path();
-    const auto path = source_dir / "pypto_pro/codegen/cce/test_cce_codegen" / filename;
     std::ifstream input(path);
     EXPECT_TRUE(input.is_open()) << path;
     std::ostringstream content;
     content << input.rdbuf();
     return content.str();
+}
+
+inline std::string CheckIrAndReadCce(const std::filesystem::path& path, std::initializer_list<ir::IRNodePtr> inputs)
+{
+    std::string text;
+    for (const auto& node : inputs) {
+        text += ir::TextDump(node);
+        if (text.back() != '\n') {
+            text += '\n';
+        }
+    }
+    const auto irPath = path.parent_path() / path.stem();
+    EXPECT_EQ(text, ReadGolden(irPath)) << irPath;
+    return ReadGolden(path);
+}
+
+inline std::string ReadCceGolden(const std::string& filename, const ir::ProgramPtr& program)
+{
+    const auto source_dir = std::filesystem::path(IO_TEXT_TEST_DATA_DIR).parent_path().parent_path();
+    return CheckIrAndReadCce(source_dir / "pypto_pro/codegen/cce/test_cce_codegen" / filename, {program});
 }
 } // namespace pypto::codegen

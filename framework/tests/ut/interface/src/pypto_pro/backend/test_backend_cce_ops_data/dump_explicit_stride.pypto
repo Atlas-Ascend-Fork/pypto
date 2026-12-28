@@ -1,0 +1,1 @@
+debug.dump_tensor(%strided, tuple(0, 0), tuple(4, 8))

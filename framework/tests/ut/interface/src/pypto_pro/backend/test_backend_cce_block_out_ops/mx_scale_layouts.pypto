@@ -1,0 +1,24 @@
+program #entry(kernel) {
+    function kernel incast(tensor<64 x 3 x 2, float8_e8m0_t, tensor_view<6 x 2 x 1, ND, %scale_base>> %scale) outcast() #entry(true) #type(InCore) {
+        mutex_tile<tile<64 x 6, float8_e8m0_t, tile_view<-1 x -1>, hw_info<row_major, row_major, 32, null, normal>>, 0> %out = block.make_mutex_tile(tuple(64, 6), tuple(), tuple());
+        block.load(%out, %scale, tuple(4, 1, 0), tile_dims=[0, 1]);
+    }
+}
+program #entry(kernel) {
+    function kernel incast(tensor<3 x 64 x 2, float8_e8m0_t, tensor_view<128 x 2 x 1, ND, %scale_base>> %scale) outcast() #entry(true) #type(InCore) {
+        mutex_tile<tile<64 x 6, float8_e8m0_t, tile_view<-1 x -1>, hw_info<row_major, row_major, 32, null, normal>>, 0> %out = block.make_mutex_tile(tuple(64, 6), tuple(), tuple());
+        block.load(%out, %scale, tuple(1, 4, 0), tile_dims=[0, 1], is_transpose=true);
+    }
+}
+program #entry(kernel) {
+    function kernel incast(tensor<3 x 64 x 2, float8_e8m0_t, tensor_view<128 x 2 x 1, ND, %scale_base>> %scale) outcast() #entry(true) #type(InCore) {
+        mutex_tile<tile<6 x 64, float8_e8m0_t, tile_view<-1 x -1>, hw_info<col_major, col_major, 32, null, normal>>, 0> %out = block.make_mutex_tile(tuple(6, 64), tuple(), tuple());
+        block.load(%out, %scale, tuple(1, 4, 0), tile_dims=[0, 1]);
+    }
+}
+program #entry(kernel) {
+    function kernel incast(tensor<64 x 3 x 2, float8_e8m0_t, tensor_view<6 x 2 x 1, ND, %scale_base>> %scale) outcast() #entry(true) #type(InCore) {
+        mutex_tile<tile<6 x 64, float8_e8m0_t, tile_view<-1 x -1>, hw_info<col_major, col_major, 32, null, normal>>, 0> %out = block.make_mutex_tile(tuple(6, 64), tuple(), tuple());
+        block.load(%out, %scale, tuple(4, 1, 0), tile_dims=[0, 1], is_transpose=true);
+    }
+}

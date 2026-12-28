@@ -1,0 +1,7 @@
+program #entry(kernel) {
+    function kernel incast(tensor<32 x 32, half, tensor_view<32 x 1, ND, %tensor_base>> %tensor) outcast() #entry(true) #type(InCore) {
+        mutex_tile<tile<16 x 16, half, tile_view<-1 x -1>, hw_info<>>, 0> %tile = block.make_mutex_tile(tuple(16, 16), tuple(), tuple());
+        block.load(%tile, %tensor, tuple(0, 0));
+        block.store(%tensor, %tile, tuple(0, 0));
+    }
+}

@@ -1,0 +1,6 @@
+program #entry(kernel) {
+    function kernel incast(tensor<128 x 16, uint8_t, tensor_view<-2, HIF4_A_ZZ, %scale_a_base>> %scale_a) outcast() #entry(true) #type(InCore) {
+        mutex_tile<tile<128 x 8, uint8_t, tile_view<-1 x -1>, hw_info<row_major, row_major, 32, null, normal>>, 0> %out_a = block.make_mutex_tile(tuple(128, 8), tuple(), tuple());
+        block.load(%out_a, %scale_a, tuple(0, 8));
+    }
+}

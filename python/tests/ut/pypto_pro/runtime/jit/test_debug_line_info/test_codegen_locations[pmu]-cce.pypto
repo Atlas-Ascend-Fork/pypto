@@ -1,0 +1,6 @@
+program #entry() {
+    function pmu_kernel incast() outcast() #entry(false) #type(pro) {
+        system.mark_stamp(pipe=5, stamp_id=7);
+        return;
+    }
+}

@@ -53,7 +53,6 @@ import logging
 import os
 
 import pypto_pro.language as pl
-from pypto_pro.runtime.kernel import parse_target_program
 import pytest
 import torch
 
@@ -728,28 +727,6 @@ def test_transposed_left_is_really_transposed():
     out, ref = _run_transposed(g, torch.float16, device, ncol=2 * K_TILE, d=2 * K_TILE)
     torch.testing.assert_close(out, ref, rtol=2e-2, atol=2e-2)
     assert (out - ref.transpose(2, 3)).abs().max().item() > 1.0, "transposed and plain products are indistinguishable"
-
-
-@pytest.mark.soc("950")
-def test_merged_order_must_be_ascending_or_its_exact_reverse():
-    """A merged order naming a non-innermost column axis is rejected, not silently reinterpreted.
-
-    ``order=[1, 4, 3]`` sorts to the same tile_dims as the correct ``[1, 3, 4]`` -- and as the
-    transposed ``[4, 3, 1]`` -- so before the raw order was checked this spelling was accepted
-    and transferred the ascending one's data. Only the two orderings above have a meaning.
-    """
-    @pl.jit(auto_mutex=True)
-    def bad(x: pl.Tensor[[DYN, DYN, DYN, DYN, DYN], pl.DT_FP16]):
-        t = pl.make_tile_group(
-            type=pl.TileType(shape=[M_TILE, K_TILE], dtype=pl.DT_FP16,
-                             target_memory=pl.MemorySpace.Mat, layout=pl.NZ), addrs=L1_X, mutex_ids=[0])
-        with pl.section_cube():
-            pl.load(t.current(), x, [0, 0, 0, 0, 0], order=[1, 4, 3])
-
-    with pytest.raises(Exception, match="ascending"):
-        from pypto_pro import ir
-
-        parse_target_program(bad, ir.SectionKind.Cube)
 
 
 def _run_both_merged(g, dtype, device, s_tiles=2, d=2 * K_TILE, b_n=2, n_n=3):

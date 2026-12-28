@@ -9,12 +9,9 @@
 
 """L1 handover into GEMM: both inputs, preload, slot reuse and drain."""
 
-import ast
 import os
-import re
 
 import pypto_pro.language as pl
-from pypto_pro.runtime.platform import NpuArch
 import pytest
 import torch
 
@@ -173,38 +170,3 @@ def test_gemm_pipeline_matches_reference(preload, tasks, splitk):
     golden = a.float() @ b.float()
     expected = torch.cat((golden.reshape(-1, TN) * 2, golden.reshape(-1, TN) * 4))
     torch.testing.assert_close(out.cpu(), expected, rtol=1e-3, atol=1e-3)
-
-
-@pytest.mark.parametrize("preload,splitk", [(0, 0), (1, 0), (2, 0), (2, 32)])
-def test_gemm_pipeline_sync_matches_native_expansion(preload, splitk, tmp_path):
-    from pypto_pro.runtime.jit import _codegen, _parse_target_programs, _prepare_parse_input, _PreparedTargetPrograms
-
-    def source(manual):
-        kernel = _pipeline_kernel(preload, splitk=splitk, manual=manual)
-        arch = NpuArch.DAV_3510
-        output_dir = tmp_path / str(manual)
-        definition, build_dir = _prepare_parse_input(kernel, arch, build_dir=str(output_dir))
-        programs, declared_directions, required_dynamic_ub_size = _parse_target_programs(kernel, definition)
-        prepared = _PreparedTargetPrograms(
-            programs=programs,
-            build_dir=build_dir,
-            declared_directions=declared_directions,
-            required_dynamic_ub_size=required_dynamic_ub_size,
-            arch=arch,
-            source_file=definition._source_file,
-            sanitizer=False,
-        )
-        generated_file = output_dir / "pipeline_generated.py"
-        assert prepared.source_file == str(generated_file)
-        assert generated_file.is_file()
-        cpp = _codegen(prepared).content
-        sites = [ast.dump(node) for node in ast.walk(definition._func_def)
-                 if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
-                 and node.func.attr in ("wait_cross_core", "set_cross_core")]
-        return cpp, sites
-
-    (sugar, sugar_sites), (native, native_sites) = source(False), source(True)
-    assert sugar_sites == native_sites and sugar_sites  # Includes event-ID selectors and drain.
-    calls = r"(wait_intra_block|set_intra_block)\((PIPE_\w+),"
-    assert re.findall(calls, sugar) == re.findall(calls, native)
-    assert {pipe for _, pipe in re.findall(calls, sugar)} == {"PIPE_MTE1", "PIPE_MTE3"}

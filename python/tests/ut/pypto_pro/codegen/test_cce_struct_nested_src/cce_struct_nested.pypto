@@ -1,0 +1,59 @@
+program #entry() {
+    struct<CceChildN> {
+        int64_t x;
+        int64_t y;
+    }
+
+    struct<CceOuterN> {
+        struct<CceChildN> child;
+        array<array<uint32_t, 3>, 2> flags;
+        array<struct<CceChildN>, 2> children;
+    }
+
+    function cce_struct_nested_kernel incast(tensor<5, int64_t, tensor_view<1, ND>> %out_0) outcast() #entry(false) #type(pro) {
+        ptr<struct<CceOuterN>, Local> %_struct_0_0 = local.alloc(type=struct<CceOuterN>);
+        ptr<array<array<struct<CceChildN>, 3>, 2>, Local> %_array_1_0 = local.alloc(type=array<array<struct<CceChildN>, 3>, 2>);
+        ptr.store(ptr.field(ptr.field(%_struct_0_0, field=child), field="x"), 1);
+        ptr.store(ptr.field(ptr.field(%_struct_0_0, field=child), field=y), 2);
+        ptr.store(ptr.index(ptr.index(ptr.field(%_struct_0_0, field=flags), 0), 0), 1);
+        ptr.store(ptr.index(ptr.index(ptr.field(%_struct_0_0, field=flags), 0), 1), 2);
+        ptr.store(ptr.index(ptr.index(ptr.field(%_struct_0_0, field=flags), 0), 2), 3);
+        ptr.store(ptr.index(ptr.index(ptr.field(%_struct_0_0, field=flags), 1), 0), 4);
+        ptr.store(ptr.index(ptr.index(ptr.field(%_struct_0_0, field=flags), 1), 1), 5);
+        ptr.store(ptr.index(ptr.index(ptr.field(%_struct_0_0, field=flags), 1), 2), 6);
+        ptr.store(ptr.field(ptr.index(ptr.field(%_struct_0_0, field=children), 0), field="x"), 3);
+        ptr.store(ptr.field(ptr.index(ptr.field(%_struct_0_0, field=children), 0), field=y), 4);
+        ptr.store(ptr.field(ptr.index(ptr.field(%_struct_0_0, field=children), 1), field="x"), 5);
+        ptr.store(ptr.field(ptr.index(ptr.field(%_struct_0_0, field=children), 1), field=y), 6);
+        ptr<array<array<uint32_t, 3>, 2>, Local> %_expr_tmp_0_0 = ptr.field(%_struct_0_0, field=flags);
+        ptr<array<uint32_t, 3>, Local> %_expr_tmp_1_0 = ptr.index(%_expr_tmp_0_0, 1);
+        ptr.store(ptr.index(%_expr_tmp_1_0, 2), 9);
+        ptr<array<struct<CceChildN>, 2>, Local> %_expr_tmp_2_0 = ptr.field(%_struct_0_0, field=children);
+        ptr<struct<CceChildN>, Local> %_expr_tmp_3_0 = ptr.index(%_expr_tmp_2_0, 1);
+        ptr.store(ptr.field(%_expr_tmp_3_0, field=y), 7);
+        ptr<struct<CceChildN>, Local> %alias_0 = ptr.field(%_struct_0_0, field=child);
+        ptr.store(ptr.field(%alias_0, field="x"), 8);
+        tuple<int64_t, int64_t> %_tuple_anchor_4_0 = tuple(2, 3);
+        ptr<array<struct<CceChildN>, 3>, Local> %_expr_tmp_5_0 = ptr.index(%_array_1_0, 1);
+        ptr<struct<CceChildN>, Local> %_expr_tmp_6_0 = ptr.index(%_expr_tmp_5_0, 2);
+        ptr.store(ptr.field(%_expr_tmp_6_0, field="x"), 5);
+        ptr<struct<CceChildN>, Local> %_expr_tmp_7_0 = ptr.field(%_struct_0_0, field=child);
+        int64_t %_expr_tmp_8_0 = ptr.load(ptr.field(%_expr_tmp_7_0, field="x"));
+        block.setval(%out_0, tuple(0), %_expr_tmp_8_0);
+        ptr<array<struct<CceChildN>, 2>, Local> %_expr_tmp_9_0 = ptr.field(%_struct_0_0, field=children);
+        ptr<struct<CceChildN>, Local> %_expr_tmp_10_0 = ptr.index(%_expr_tmp_9_0, 1);
+        int64_t %_expr_tmp_11_0 = ptr.load(ptr.field(%_expr_tmp_10_0, field=y));
+        block.setval(%out_0, tuple(1), %_expr_tmp_11_0);
+        ptr<array<array<uint32_t, 3>, 2>, Local> %_expr_tmp_12_0 = ptr.field(%_struct_0_0, field=flags);
+        ptr<array<uint32_t, 3>, Local> %_expr_tmp_13_0 = ptr.index(%_expr_tmp_12_0, 1);
+        uint32_t %_expr_tmp_14_0 = ptr.load(ptr.index(%_expr_tmp_13_0, 2));
+        block.setval(%out_0, tuple(2), %_expr_tmp_14_0);
+        int64_t %_expr_tmp_15_0 = ptr.load(ptr.field(%alias_0, field="x"));
+        block.setval(%out_0, tuple(3), %_expr_tmp_15_0);
+        ptr<array<struct<CceChildN>, 3>, Local> %_expr_tmp_16_0 = ptr.index(%_array_1_0, 1);
+        ptr<struct<CceChildN>, Local> %_expr_tmp_17_0 = ptr.index(%_expr_tmp_16_0, 2);
+        int64_t %_expr_tmp_18_0 = ptr.load(ptr.field(%_expr_tmp_17_0, field="x"));
+        block.setval(%out_0, tuple(4), %_expr_tmp_18_0);
+        return;
+    }
+}

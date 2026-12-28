@@ -1,0 +1,5 @@
+program #entry() {
+    function aicpu_body incast(tensor<1, int32_t, tensor_view<1, ND>> %out_0) outcast() #entry(false) #type(AicpuKernel) {
+        block.setval(%out_0, 0, 1);
+    }
+}

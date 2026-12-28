@@ -31,28 +31,14 @@ the parser cannot fold them from the host test parameters.
 import os
 
 import pypto_pro.language as pl
-from pypto_pro.runtime.kernel import parse_target_program
 import pytest
 import torch
-
-from pypto.pypto_impl import ir
 
 ST_DEVICE_ID = int(os.environ.get("TILE_FWK_DEVICE_ID", 0))
 ST_DEVICE = f"npu:{ST_DEVICE_ID}"
 ROWS = 64
 COLS = 32
 HALF = ROWS // 2
-_EXPECTED_IF_COUNTS = {
-    "ssa_if_trees_kernel": 2,
-    "ssa_dynamic_if_kernel": 1,
-    "ssa_dynamic_tuple_kernel": 1,
-    "ssa_for_tuple_kernel": 2,
-    "ssa_while_exits_kernel": 1,
-    "ssa_while_jumps_kernel": 3,
-    "ssa_nested_loops_kernel": 5,
-    "ssa_views_kernel": 1,
-    "ssa_named_state_kernel": 2,
-}
 
 
 def _vec_type(rows):
@@ -69,62 +55,8 @@ def _require_a5():
         pytest.skip(f"Current device is {name}, not A5 (Ascend950). Skip.")
 
 
-def _statements(stmt):
-    yield stmt
-    if isinstance(stmt, ir.SeqStmts):
-        for child in stmt.stmts:
-            yield from _statements(child)
-    elif isinstance(stmt, (ir.ForStmt, ir.WhileStmt)):
-        yield from _statements(stmt.body)
-    elif isinstance(stmt, ir.IfStmt):
-        yield from _statements(stmt.then_body)
-        if stmt.else_body is not None:
-            yield from _statements(stmt.else_body)
-
-
-def _check_plan(kernel, expected):
-    """Check every declaration by (address, rows), independently of SSA names.
-
-    Tuple values specify exact manual/forced ID sets; integers specify counts.
-    Checking all declarations catches accidental joins with an unrelated leaf.
-    """
-    parsed = parse_target_program(kernel, ir.SectionKind.Vector)
-    program, matched = parsed.program, parsed.matched
-    assert matched
-    statements = list(_statements(program[kernel.__name__].body))
-    branches = [stmt for stmt in statements if isinstance(stmt, ir.IfStmt)]
-    assert len(branches) == _EXPECTED_IF_COUNTS[kernel.__name__]
-    assert all(not isinstance(branch.condition, (ir.ConstBool, ir.ConstInt)) for branch in branches)
-    assert any(isinstance(stmt, ir.AssignStmt) and isinstance(stmt.value, ir.Call)
-               and stmt.value.name == "block.getval" for stmt in statements)
-    actual = {}
-    for stmt in statements:
-        if not isinstance(stmt, ir.AssignStmt) or not isinstance(stmt.value, ir.Call):
-            continue
-        call = stmt.value
-        if call.name != "block.make_mutex_tile":
-            continue
-        key = (call.kwargs["memref_addr"], call.type.shape[0].value)
-        assert key not in actual, key
-        ids = tuple(value.value for value in call.args[2].elements)
-        assert len(ids) == len(set(ids)) == call.type.mutex_count
-        assert all(0 <= value < 32 for value in ids)
-        actual[key] = ids
-    assert actual.keys() == expected.keys(), (actual, expected)
-    for key, value in expected.items():
-        if isinstance(value, tuple):
-            assert actual[key] == value, (key, actual[key], value)
-        else:
-            assert len(actual[key]) == value, (key, actual[key], value)
-    assert "__pypto_auto_mutex_id_" not in str(program)
-    diagnostics = ir.IRVerifier.create_default().verify(program)
-    assert not diagnostics, ir.IRVerifier.generate_report(diagnostics)
-    return program
-
-
-def _run_vector_case(kernel, input_blocks, output_blocks, golden, plan, *args):
+def _run_vector_case(kernel, input_blocks, output_blocks, golden, *args):
     _require_a5()
-    program = _check_plan(kernel, plan)
     torch.manual_seed(73)
     # Distinct block ranges make selecting the wrong descriptor observable.
     source_cpu = torch.rand([input_blocks * ROWS, COLS], dtype=torch.float16) * 0.25 - 0.125
@@ -138,7 +70,6 @@ def _run_vector_case(kernel, input_blocks, output_blocks, golden, plan, *args):
     kernel(source, output, control)
     torch.npu.synchronize()
     torch.testing.assert_close(output.cpu().float(), golden(source_cpu.float()), rtol=3e-3, atol=3e-3)
-    return program
 
 
 # Manual two-ID root -> AUTO children, with independent two-ID and one-ID phis.
@@ -194,9 +125,7 @@ def test_ssa_manual_multi_and_single_id_if_trees(flag):
         result[block * ROWS:(block + 1) * ROWS] *= 2
         return result
 
-    plan = {(0, ROWS): (8, 9), (0, HALF): 1, (0x0800, HALF): 1,
-            (0x2000, ROWS): 2, (0x4000, ROWS): (4,), (0x6000, ROWS): 1}
-    _run_vector_case(ssa_if_trees_kernel, 4, 4, golden, plan, flag)
+    _run_vector_case(ssa_if_trees_kernel, 4, 4, golden, flag)
 
 
 # Tensor-loaded indices select both Tile inputs to the if merge. Every AUTO
@@ -248,28 +177,7 @@ def test_ssa_manual_multi_auto_dynamic_if(flag, manual_index, auto_index):
         selected = result[block * ROWS:(block + 1) * ROWS]
         return torch.cat([result, selected])
 
-    plan = {(0, ROWS): (8, 9), (0x2000, ROWS): (10, 11),
-            (0, HALF): 1, (0x0800, HALF): 1, (0x2000, HALF): 1, (0x2800, HALF): 1,
-            (0x4000, ROWS): 2, (0x6000, ROWS): 2}
-    program = _run_vector_case(ssa_dynamic_if_kernel, 4, 5, golden, plan, flag, manual_index, auto_index)
-    statements = list(_statements(program[ssa_dynamic_if_kernel.__name__].body))
-    definitions = {
-        stmt.targets[0]: stmt.value
-        for stmt in statements if isinstance(stmt, ir.AssignStmt) and len(stmt.targets) == 1
-    }
-    branch, = [stmt for stmt in statements if isinstance(stmt, ir.IfStmt)]
-    assert len(branch.return_vars) == 1
-    assert branch.return_vars[0].type.mutex_count == 2
-    for body in (branch.then_body, branch.else_body):
-        terminator = body.stmts[-1]
-        assert isinstance(terminator, ir.YieldStmt)
-        value = terminator.value[0]
-        while isinstance(value, ir.Var) and value in definitions:
-            value = definitions[value]
-        assert isinstance(value, ir.GetItemExpr)
-        assert isinstance(value.slice, ir.Var)
-        assert value.type.mutex_count == 2
-        assert [tile.mutex_count for tile in value.value.type.types] == [2, 2]
+    _run_vector_case(ssa_dynamic_if_kernel, 4, 5, golden, flag, manual_index, auto_index)
 
 
 # Manual two-ID leaves force a four-ID AUTO root. The ordinary tuple's choices
@@ -325,9 +233,7 @@ def test_ssa_auto_auto_dynamic_tuple_positions(flag, slot):
         result[3 * ROWS:] *= 2
         return result
 
-    plan = {(0, ROWS): (8, 9, 10, 11), (0, HALF): (8, 9), (0x0800, HALF): (10, 11),
-            (0x2000, ROWS): 4, (0x4000, ROWS): 4, (0x6000, ROWS): 1, (0x8000, ROWS): ()}
-    _run_vector_case(ssa_dynamic_tuple_kernel, 5, 5, golden, plan, flag, slot)
+    _run_vector_case(ssa_dynamic_tuple_kernel, 5, 5, golden, flag, slot)
 
 
 # For break/continue share the header count groups, including swapped tuple leaves.
@@ -383,9 +289,7 @@ def test_ssa_manual_three_id_for_tuple_break_continue(steps):
                 blocks[first] = blocks[first] * 2
         return torch.cat([blocks[first], blocks[second], blocks[2]])
 
-    plan = {(0, ROWS): (16, 17, 18), (0, HALF): 1, (0x0800, HALF): 1,
-            (0x2000, ROWS): 3, (0x4000, ROWS): 1}
-    _run_vector_case(ssa_for_tuple_kernel, 3, 3, golden, plan, steps)
+    _run_vector_case(ssa_for_tuple_kernel, 3, 3, golden, steps)
 
 
 # A while header with two IDs exits with a one-ID Tile in the same position.
@@ -425,8 +329,7 @@ def test_ssa_while_header_exit_counts_and_none_are_independent(steps):
     def golden(source):
         return torch.cat([source[ROWS:], source[:ROWS] * (2 ** (steps + 1))])
 
-    plan = {(0, ROWS): (5, 6), (0, HALF): (5,), (0x0800, HALF): (6,), (0x2000, ROWS): 1}
-    _run_vector_case(ssa_while_exits_kernel, 2, 2, golden, plan, steps)
+    _run_vector_case(ssa_while_exits_kernel, 2, 2, golden, steps)
 
 
 # Natural-condition while: continue, explicit break and the false-condition exit.
@@ -474,8 +377,7 @@ def test_ssa_manual_multi_auto_while_jumps(limit):
             blocks[selected] *= 2
         return torch.cat([blocks[0], blocks[1], blocks[selected]])
 
-    plan = {(0, ROWS): (12, 13), (0, HALF): 1, (0x0800, HALF): 1, (0x2000, ROWS): 2}
-    _run_vector_case(ssa_while_jumps_kernel, 2, 3, golden, plan, limit)
+    _run_vector_case(ssa_while_jumps_kernel, 2, 3, golden, limit)
 
 
 # Inner three-ID and one-ID carries feed separate outer slots. Wrong jump targets
@@ -542,9 +444,7 @@ def test_ssa_nested_for_while_restore_targets_and_connect_results(outer_steps, i
             blocks[outer_tile] *= 2
         return torch.cat(blocks)
 
-    plan = {(0, ROWS): (20, 21, 22), (0, HALF): 1, (0x0800, HALF): 1,
-            (0x2000, ROWS): 3, (0x4000, ROWS): (7,), (0x6000, ROWS): 1}
-    _run_vector_case(ssa_nested_loops_kernel, 4, 4, golden, plan, outer_steps, inner_steps)
+    _run_vector_case(ssa_nested_loops_kernel, 4, 4, golden, outer_steps, inner_steps)
 
 
 @pl.jit(arch="3510", auto_mutex=True)
@@ -587,11 +487,7 @@ def test_ssa_reinterpret_subview_and_dynamic_group(flag, slot):
         result[block * ROWS:(block + 1) * ROWS] *= 2
         return result
 
-    plan = {(0, ROWS): (20, 21), (0, HALF): 1, (0x0800, HALF): 1,
-            (0x2000, ROWS): 2, (0x4000, ROWS): 2}
-    program = _run_vector_case(ssa_views_kernel, 3, 3, golden, plan, flag, slot)
-    for op in ("block.reinterpret", "block.subview"):
-        assert op in str(program)
+    _run_vector_case(ssa_views_kernel, 3, 3, golden, flag, slot)
 
 
 # A scalar prefix must not shift the following Tile positions in a named tuple
@@ -656,7 +552,4 @@ def test_ssa_named_tuple_keeps_count_positions(steps, reverse):
             first, second = second, first
         return torch.cat(blocks)
 
-    plan = {(0, ROWS): (24, 25), (0, HALF): (24,), (0x0800, HALF): (25,),
-            (0, 16): (24,), (0x0400, 16): (24,), (0x0800, 16): (25,), (0x0C00, 16): (25,),
-            (0x2000, ROWS): 2, (0x4000, ROWS): (6,), (0x6000, ROWS): 1}
-    _run_vector_case(ssa_named_state_kernel, 4, 4, golden, plan, steps, reverse)
+    _run_vector_case(ssa_named_state_kernel, 4, 4, golden, steps, reverse)

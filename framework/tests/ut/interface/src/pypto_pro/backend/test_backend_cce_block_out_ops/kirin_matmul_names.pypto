@@ -1,0 +1,3 @@
+block.matmul(%out, %lhs, %rhs, %matmul_cfg_0, phase=2)
+block.matmul_acc(%out, %acc_from_cfg_0, %lhs, %rhs, %acc_from_macro_cfg_1, phase=2)
+block.matmul_acc(%dst, %PtoMatmulConfigValue, %lhs, %rhs, phase=2)

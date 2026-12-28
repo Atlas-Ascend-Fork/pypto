@@ -1,0 +1,1 @@
+block.init_output(%tensor, 0, 512, 3)

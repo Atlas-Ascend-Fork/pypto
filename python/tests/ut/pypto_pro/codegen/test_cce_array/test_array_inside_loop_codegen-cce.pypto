@@ -1,0 +1,13 @@
+program #entry() {
+    function _inside_loop_kernel incast(tensor<8, int32_t, tensor_view<1, ND>> %out_0) outcast() #entry(false) #type(pro) {
+        for %i__iterator_0 inrange 0, 8, 1 iter { } {
+            ptr<array<int32_t, 8>, Local> %_array_0_0 = local.alloc(type=array<int32_t, 8>);
+            int64_t %i_0 = %i__iterator_0;
+            ptr.store(ptr.index(%_array_0_0, 0), (cast int32_t %i_0));
+            int32_t %_expr_tmp_0_0 = ptr.load(ptr.index(%_array_0_0, 0));
+            block.setval(%out_0, %i_0, %_expr_tmp_0_0);
+            continue;
+        }
+        return;
+    }
+}

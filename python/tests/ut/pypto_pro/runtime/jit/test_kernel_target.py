@@ -155,16 +155,30 @@ def test_architecture_specific_mixed_geometry_is_independent(future_config):
     (True, False, "__cube__", (1, 0)),
     (False, True, "__vector__", (0, 1)),
 ])
-def test_9201_target_uses_dav_9201_and_one_to_one_geometry(cube, vector, qualifier, cores, assert_golden):
+def test_9201_target_uses_dav_9201_and_one_to_one_geometry(
+    cube, vector, qualifier, cores, assert_golden, assert_ir_and_cce, tmp_path,
+):
+    @pl.jit(auto_mutex=False)
+    def probe():
+        if cube:
+            with pl.section_cube():
+                pl.system.bar_all()
+        if vector:
+            with pl.section_vector():
+                pl.system.bar_all()
+
+    prepared = jit._parse_ir(probe, NpuArch.DAV_9201, build_dir=str(tmp_path))
+    generated = jit._codegen(prepared)
+    assert (generated.has_cube, generated.has_vector) == (cube, vector)
     config = get_jit_compile_config()
     target = config.resolve_kernel_target(NpuArch.DAV_9201, has_cube=cube, has_vector=vector)
     flags = config.build_bisheng_flags(
         toolkit_home="/toolkit", arch=NpuArch.DAV_9201, target=target, enable_print_debug=False
     )
     caller = jit._generate_caller_cpp([], "kernel.cpp", "probe", target=target)
-    entry = jit._make_global_entry("probe", [], target=target)
+    entry = jit._make_global_entry(generated.kernel_name, generated.entry_params, target=target)
     assert_golden(caller, "caller")
-    assert_golden(entry, "entry")
+    assert_ir_and_cce(prepared.programs.values(), entry, label="entry")
 
     assert target.npu_arch == "dav-9201"
     assert (target.aic_per_block, target.aiv_per_block) == cores
@@ -337,15 +351,14 @@ def test_debug_codegen_uses_vendored_pto_debug_entrypoints(tmp_path):
     assert "__ENABLE_ASC_PRINTF__" not in result.content
 
 
-def test_icache_preload_codegen_includes_ascendc_cache_interface(tmp_path):
-    result = jit.CodegenResult(
-        build_dir=str(tmp_path), content="AscendC::ICachePreLoad(2);", kernel_name="probe",
-        bisheng_cross_sync=False, needs_print_debug=False,
-        has_cube=False, has_vector=True,
-    )
-    result = jit._add_kernel_header(result)
-    golden = Path(__file__).with_suffix(".pypto.cce").read_text(encoding="utf-8")
-    assert result.content.rstrip("\n") == golden.rstrip("\n")
+def test_icache_preload_codegen_includes_ascendc_cache_interface(assert_kernel_source):
+    @pl.jit(auto_mutex=False)
+    def probe():
+        with pl.section_vector():
+            pl.system.icache_preload(2)
+
+    source = assert_kernel_source(probe)
+    assert "#include <basic_api/kernel_operator_cache_intf.h>" in source
 
 
 @pytest.mark.parametrize("call,needs_ascendc", [

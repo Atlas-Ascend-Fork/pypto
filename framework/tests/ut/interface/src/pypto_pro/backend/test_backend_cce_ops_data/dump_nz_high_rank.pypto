@@ -1,0 +1,1 @@
+debug.dump_tensor(%nz_data, tuple(1, 0, 1, 16), tuple(1, 2, 16, 32))

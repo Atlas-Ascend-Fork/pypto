@@ -1,0 +1,5 @@
+program #entry(kernel) {
+    function kernel incast(tensor<-1 x -1, float, tensor_view<-1 x 1, ND, %tensor_base>> %tensor) outcast() #entry(true) #type(InCore) {
+        block.init_output(%tensor, 0, 128, 0);
+    }
+}

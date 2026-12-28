@@ -175,7 +175,7 @@ def test_no_tensor_params_disables_snippet():
 @pytest.mark.parametrize(
     "simt_kernel,arch", [(False, NpuArch.DAV_3510), (True, NpuArch.DAV_3510), (True, NpuArch.DAV_9201)],
 )
-def test_caller_embeds_metadata_around_launch_static(simt_kernel, arch):
+def test_caller_embeds_metadata_around_launch_static(simt_kernel, arch, assert_golden):
     """End-to-end caller generation: pl.Output flows into the snippet."""
     @pl.jit()
     def static_kernel(
@@ -214,6 +214,8 @@ def test_caller_embeds_metadata_around_launch_static(simt_kernel, arch):
         prof_param_specs=cg.param_specs,
         simt_kernel=simt_kernel,
     )
+    assert_golden(content, "caller", case=cg.kernel_name)
+    assert "aclprofRange" not in content
     assert '#include "acl/acl_prof.h"' in content
     assert f'aclprofStr2Id("{cg.kernel_name}")' in content
     push_idx = content.index("BeginCaptureTensorReport")

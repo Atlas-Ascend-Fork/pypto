@@ -18,6 +18,7 @@ import re
 import subprocess
 
 import pytest
+from test_common import assert_ir_and_cce_match_dumps, capture_codegen
 
 
 @pytest.fixture(scope="session")
@@ -83,6 +84,55 @@ def assert_golden(request):
         suffix = GOLDEN_SUFFIX.get(label.rsplit("-", 1)[-1], ".pypto")
         path = Path(request.path).with_suffix("") / f"{case or request.node.name}-{label}{suffix}"
         golden = path.read_text(encoding="utf-8")
+        if label == "caller":
+            # Keep clang-format from rewriting generated launchers in .pypto.cpp files.
+            golden = golden.removeprefix("// clang-format off\n")
         assert printed.rstrip("\n") == golden.rstrip("\n")
+
+    return check
+
+
+@pytest.fixture
+def assert_ir_and_cce(request):
+    """Pair the generated source with the IR that produced it."""
+    def check(programs, source, *, case=None, label="cce"):
+        path = Path(request.path).with_suffix("") / f"{case or request.node.name}-{label}.pypto.cce"
+        assert_ir_and_cce_match_dumps(programs, source, path)
+
+    return check
+
+
+@pytest.fixture
+def assert_codegen(assert_ir_and_cce):
+    """Compare assembled or single-target CCE and the corresponding codegen input."""
+    from pypto_pro import ir
+    from pypto_pro.runtime.jit import _assemble_cv_source
+    from pypto_pro.runtime.platform import normalize_arch
+
+    def check(kernel, *, case=None, arch="3510", target=None):
+        programs, (cube, vector) = capture_codegen(kernel, normalize_arch(arch), "")
+        if target is None:
+            source = _assemble_cv_source(cube, vector).content
+            assert_ir_and_cce(programs.values(), source, case=case)
+        else:
+            source = (cube if target == ir.SectionKind.Cube else vector).content
+            assert_ir_and_cce([programs[target]], source, case=case)
+        return source
+
+    return check
+
+
+@pytest.fixture
+def assert_kernel_source(assert_ir_and_cce, tmp_path):
+    """Check the translation unit including the kernel header."""
+    from pypto_pro.runtime.jit import _codegen, _parse_ir
+    from pypto_pro.runtime.platform import normalize_arch
+
+    def check(kernel, *, arch="3510", case=None):
+        prepared = _parse_ir(kernel, normalize_arch(arch), build_dir=str(tmp_path))
+        source = _codegen(prepared).content
+        assert_ir_and_cce(prepared.programs.values(), "\n".join(line.rstrip() for line in source.splitlines()),
+                          case=case)
+        return source
 
     return check

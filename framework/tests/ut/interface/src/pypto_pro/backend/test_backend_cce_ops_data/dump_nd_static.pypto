@@ -1,0 +1,1 @@
+debug.dump_tensor(%data, tuple(1, 2), tuple(4, 5), show_location=true)

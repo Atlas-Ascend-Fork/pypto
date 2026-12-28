@@ -8,10 +8,7 @@
 """VF signatures, entry calls and nested calls pass only dynamic valid dimensions."""
 
 import pypto_pro.language as pl
-from pypto_pro.runtime.jit import _assemble_cv_source
-from pypto_pro.runtime.platform import NpuArch
 import pytest
-from test_common import capture_codegen_targets
 
 
 def _make_kernel(mode, dynamic_row, dynamic_col):
@@ -48,11 +45,9 @@ def _make_kernel(mode, dynamic_row, dynamic_col):
 
 @pytest.mark.parametrize("mode", ["simd", "simt"])
 @pytest.mark.parametrize("dynamic_row,dynamic_col", [(False, False), (True, False), (False, True), (True, True)])
-def test_vf_valid_shape_abi(mode, dynamic_row, dynamic_col, assert_golden):
+def test_vf_valid_shape_abi(mode, dynamic_row, dynamic_col, assert_codegen):
     kernel = _make_kernel(mode, dynamic_row, dynamic_col)
-    cube, vector = capture_codegen_targets(kernel, NpuArch.DAV_3510, "")
-    source = _assemble_cv_source(cube, vector).content
-    assert_golden(source, "cce")
+    source = assert_codegen(kernel)
     params = ["__ubuf__ float* tile_0"]
     callee_args = ["tile_0"]
     pointer_cast = "(__ubuf__ float *)" if mode == "simd" else "(__ubuf__ float*)"

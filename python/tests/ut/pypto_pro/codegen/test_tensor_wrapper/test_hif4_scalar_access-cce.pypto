@@ -1,0 +1,7 @@
+program #entry() {
+    function hif4_scalar incast(tensor<128 x -1, uint8_t, tensor_view<-2, HIF4_A_ZZ>> %x_0) outcast() #entry(false) #type(pro) {
+        int64_t %_expr_tmp_0_0 = block.getval(%x_0, tuple(1, 4));
+        block.setval(%x_0, tuple(3, 2), %_expr_tmp_0_0);
+        return;
+    }
+}

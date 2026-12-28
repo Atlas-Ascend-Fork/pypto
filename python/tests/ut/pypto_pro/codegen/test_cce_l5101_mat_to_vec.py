@@ -52,11 +52,10 @@ def _mat_to_vec_kernel():
     return mat_to_vec
 
 
-def test_l5101_mat_to_vec_lowers_to_tmov(monkeypatch, assert_golden):
+def test_l5101_mat_to_vec_lowers_to_tmov(monkeypatch, assert_kernel_source):
     """Mat(NZ)→Vec(ND) 落到 `TMOV`，由 pto 派发到 `TMovCbufToUb`。"""
     monkeypatch.setenv("PYPTOPRO_JIT_ARCH", "5101")
-    cpp = _compile_to_cce(_mat_to_vec_kernel())
-    assert_golden("\n".join(line.rstrip() for line in cpp.splitlines()), "cce")
+    cpp = assert_kernel_source(_mat_to_vec_kernel(), arch="5101")
 
     assert "TMOV<decltype(vec_0.tile), decltype(mat_0.tile)>(vec_0.tile, mat_0.tile);" in cpp
     # FIXP 在 5101 上就是 PIPE_FIX，对端分别是 MTE2 与 MTE3。

@@ -1,0 +1,145 @@
+program #entry() {
+    struct<CceMergeRec> {
+        int64_t tag;
+    }
+
+    function cce_control_flow_merge_kernel incast(tensor<9, int64_t, tensor_view<1, ND>> %out_0, tensor<1 x 32, int64_t, tensor_view<32 x 1, ND>> %simt_out_0, int64_t %sel_0, int64_t %flag_0, int64_t %flag2_0, uint32_t %u1_0, uint32_t %u2_0, uint64_t %wide_0, int64_t %a_0, int8_t %i8_0) outcast() #entry(false) #type(pro) {
+        ptr<array<struct<CceMergeRec>, 4>, Local> %_array_0_0 = local.alloc(type=array<struct<CceMergeRec>, 4>);
+        ptr<array<struct<CceMergeRec>, 4>, Local> %_array_1_0 = local.alloc(type=array<struct<CceMergeRec>, 4>);
+        ptr<array<struct<CceMergeRec>, 300>, Local> %_array_2_0 = local.alloc(type=array<struct<CceMergeRec>, 300>);
+        ptr<struct<CceMergeRec>, Local> %_expr_tmp_0_0 = ptr.index(%_array_0_0, 0);
+        ptr.store(ptr.field(%_expr_tmp_0_0, field=tag), 10);
+        ptr<struct<CceMergeRec>, Local> %_expr_tmp_1_0 = ptr.index(%_array_0_0, 1);
+        ptr.store(ptr.field(%_expr_tmp_1_0, field=tag), 20);
+        ptr<struct<CceMergeRec>, Local> %ref_if_0 = ptr.index(%_array_0_0, 0);
+        bool %_expr_tmp_2_0 = (%sel_0 gt 0);
+        ptr<struct<CceMergeRec>, Local> %ref_if_2 = if %_expr_tmp_2_0 then {
+            ptr<struct<CceMergeRec>, Local> %ref_if_1 = ptr.index(%_array_0_0, 1);
+            yield %ref_if_1;
+        } else {
+            yield %ref_if_0;
+        }
+        ptr.store(ptr.field(%ref_if_2, field=tag), 99);
+        ptr<struct<CceMergeRec>, Local> %_expr_tmp_3_0 = ptr.index(%_array_0_0, 0);
+        int64_t %_expr_tmp_4_0 = ptr.load(ptr.field(%_expr_tmp_3_0, field=tag));
+        block.setval(%out_0, tuple(0), %_expr_tmp_4_0);
+        ptr<struct<CceMergeRec>, Local> %_expr_tmp_5_0 = ptr.index(%_array_0_0, 1);
+        int64_t %_expr_tmp_6_0 = ptr.load(ptr.field(%_expr_tmp_5_0, field=tag));
+        block.setval(%out_0, tuple(1), %_expr_tmp_6_0);
+        ptr<struct<CceMergeRec>, Local> %_expr_tmp_7_0 = ptr.index(%_array_1_0, 0);
+        ptr.store(ptr.field(%_expr_tmp_7_0, field=tag), 0);
+        ptr<struct<CceMergeRec>, Local> %ref_loop_0 = ptr.index(%_array_1_0, 0);
+        ptr<struct<CceMergeRec>, Local> %ref_loop_3 = for %i__iterator_0 inrange 0, 2, 1 iter { ptr<struct<CceMergeRec>, Local> %ref_loop_1 = %ref_loop_0; } {
+            int64_t %i_0 = %i__iterator_0;
+            int64_t %_expr_tmp_8_0 = ptr.load(ptr.field(%ref_loop_1, field=tag));
+            int64_t %_expr_tmp_9_0 = (%_expr_tmp_8_0 add 1);
+            ptr.store(ptr.field(%ref_loop_1, field=tag), %_expr_tmp_9_0);
+            ptr<struct<CceMergeRec>, Local> %ref_loop_2 = ptr.index(%_array_1_0, %i_0);
+            continue %ref_loop_2;
+        }
+        ptr.store(ptr.field(%ref_loop_3, field=tag), 9);
+        ptr<struct<CceMergeRec>, Local> %_expr_tmp_10_0 = ptr.index(%_array_1_0, 0);
+        int64_t %_expr_tmp_11_0 = ptr.load(ptr.field(%_expr_tmp_10_0, field=tag));
+        block.setval(%out_0, tuple(2), %_expr_tmp_11_0);
+        int64_t %_expr_tmp_12_0 = ptr.load(ptr.field(%ref_loop_3, field=tag));
+        block.setval(%out_0, tuple(3), %_expr_tmp_12_0);
+        ptr<struct<CceMergeRec>, Local> %_expr_tmp_13_0 = ptr.index(%_array_2_0, 0);
+        ptr.store(ptr.field(%_expr_tmp_13_0, field=tag), 0);
+        ptr<struct<CceMergeRec>, Local> %ref_narrow_0 = ptr.index(%_array_2_0, %i8_0);
+        ptr<struct<CceMergeRec>, Local> %ref_narrow_3 = for %i__iterator_1 inrange 0, 2, 1 iter { ptr<struct<CceMergeRec>, Local> %ref_narrow_1 = %ref_narrow_0; } {
+            int64_t %i_1 = %i__iterator_1;
+            ptr<struct<CceMergeRec>, Local> %ref_narrow_2 = ptr.index(%_array_2_0, 256);
+            continue %ref_narrow_2;
+        }
+        ptr.store(ptr.field(%ref_narrow_3, field=tag), 9);
+        ptr<struct<CceMergeRec>, Local> %_expr_tmp_14_0 = ptr.index(%_array_2_0, 256);
+        int64_t %_expr_tmp_15_0 = ptr.load(ptr.field(%_expr_tmp_14_0, field=tag));
+        block.setval(%out_0, tuple(4), %_expr_tmp_15_0);
+        ptr<struct<CceMergeRec>, Local> %ref_narrow_if_0 = ptr.index(%_array_2_0, %i8_0);
+        ptr<struct<CceMergeRec>, Local> %ref_narrow_if_5 = for %i__iterator_2 inrange 0, 2, 1 iter { ptr<struct<CceMergeRec>, Local> %ref_narrow_if_1 = %ref_narrow_if_0; } {
+            int64_t %i_2 = %i__iterator_2;
+            bool %_expr_tmp_16_0 = (%flag_0 gt 0);
+            ptr<struct<CceMergeRec>, Local> %ref_narrow_if_4 = if %_expr_tmp_16_0 then {
+                ptr<struct<CceMergeRec>, Local> %ref_narrow_if_2 = ptr.index(%_array_2_0, 256);
+                yield %ref_narrow_if_2;
+            } else {
+                ptr<struct<CceMergeRec>, Local> %ref_narrow_if_3 = ptr.index(%_array_2_0, 257);
+                yield %ref_narrow_if_3;
+            }
+            continue %ref_narrow_if_4;
+        }
+        ptr.store(ptr.field(%ref_narrow_if_5, field=tag), 9);
+        ptr<struct<CceMergeRec>, Local> %_expr_tmp_17_0 = ptr.index(%_array_2_0, 0);
+        int64_t %_expr_tmp_18_0 = ptr.load(ptr.field(%_expr_tmp_17_0, field=tag));
+        block.setval(%out_0, tuple(5), %_expr_tmp_18_0);
+        ptr<struct<CceMergeRec>, Local> %ref_join_0 = ptr.index(%_array_2_0, %u1_0);
+        ptr<struct<CceMergeRec>, Local> %ref_join_5 = for %i__iterator_3 inrange 0, 2, 1 iter { ptr<struct<CceMergeRec>, Local> %ref_join_1 = %ref_join_0; } {
+            int64_t %i_3 = %i__iterator_3;
+            bool %_expr_tmp_19_0 = (%flag_0 gt 0);
+            ptr<struct<CceMergeRec>, Local> %ref_join_4 = if %_expr_tmp_19_0 then {
+                ptr<struct<CceMergeRec>, Local> %ref_join_2 = ptr.index(%_array_2_0, %u1_0);
+                yield %ref_join_2;
+            } else {
+                ptr<struct<CceMergeRec>, Local> %ref_join_3 = ptr.index(%_array_2_0, %u2_0);
+                yield %ref_join_3;
+            }
+            continue %ref_join_4;
+        }
+        bool %_expr_tmp_20_0 = (%flag2_0 gt 0);
+        ptr<struct<CceMergeRec>, Local> %ref_join_7 = if %_expr_tmp_20_0 then {
+            ptr<struct<CceMergeRec>, Local> %ref_join_6 = ptr.index(%_array_2_0, %u1_0);
+            yield %ref_join_6;
+        } else {
+            yield %ref_join_5;
+        }
+        ptr.store(ptr.field(%ref_join_7, field=tag), 9);
+        ptr<struct<CceMergeRec>, Local> %_expr_tmp_21_0 = ptr.index(%_array_2_0, 257);
+        int64_t %_expr_tmp_22_0 = ptr.load(ptr.field(%_expr_tmp_21_0, field=tag));
+        block.setval(%out_0, tuple(6), %_expr_tmp_22_0);
+        ptr<struct<CceMergeRec>, Local> %ref_wide_0 = ptr.index(%_array_2_0, %wide_0);
+        ptr<struct<CceMergeRec>, Local> %ref_wide_5 = for %i__iterator_4 inrange 0, 2, 1 iter { ptr<struct<CceMergeRec>, Local> %ref_wide_1 = %ref_wide_0; } {
+            int64_t %i_4 = %i__iterator_4;
+            bool %_expr_tmp_23_0 = (%flag_0 gt 0);
+            ptr<struct<CceMergeRec>, Local> %ref_wide_4 = if %_expr_tmp_23_0 then {
+                ptr<struct<CceMergeRec>, Local> %ref_wide_2 = ptr.index(%_array_2_0, 256);
+                yield %ref_wide_2;
+            } else {
+                ptr<struct<CceMergeRec>, Local> %ref_wide_3 = ptr.index(%_array_2_0, 257);
+                yield %ref_wide_3;
+            }
+            continue %ref_wide_4;
+        }
+        ptr.store(ptr.field(%ref_wide_5, field=tag), 9);
+        ptr<struct<CceMergeRec>, Local> %_expr_tmp_24_0 = ptr.index(%_array_2_0, 256);
+        int64_t %_expr_tmp_25_0 = ptr.load(ptr.field(%_expr_tmp_24_0, field=tag));
+        block.setval(%out_0, tuple(7), %_expr_tmp_25_0);
+        ptr<struct<CceMergeRec>, Local> %ref_wide_if_0 = ptr.index(%_array_2_0, %wide_0);
+        bool %_expr_tmp_26_0 = (%flag_0 gt 0);
+        ptr<struct<CceMergeRec>, Local> %ref_wide_if_2 = if %_expr_tmp_26_0 then {
+            ptr<struct<CceMergeRec>, Local> %ref_wide_if_1 = ptr.index(%_array_2_0, %a_0);
+            yield %ref_wide_if_1;
+        } else {
+            yield %ref_wide_if_0;
+        }
+        ptr.store(ptr.field(%ref_wide_if_2, field=tag), 9);
+        ptr<struct<CceMergeRec>, Local> %_expr_tmp_27_0 = ptr.index(%_array_2_0, %wide_0);
+        int64_t %_expr_tmp_28_0 = ptr.load(ptr.field(%_expr_tmp_27_0, field=tag));
+        block.setval(%out_0, tuple(8), %_expr_tmp_28_0);
+        simt.launch(256, 1, 1, %simt_out_0, %sel_0, callee=cce_simt_merge_callee, max_threads=256);
+        return;
+    }
+    function cce_simt_merge_callee incast(tensor<1 x 32, int64_t, tensor_view<32 x 1, ND>> %dst_0, int64_t %sel_0) outcast() #entry(false) #type(SimtVF) {
+        ptr<struct<CceMergeRec>, Local> %_struct_0_0 = local.alloc(type=struct<CceMergeRec>);
+        uint32_t %tid_0 = simt.linear_thread_idx();
+        bool %_expr_tmp_0_0 = (%sel_0 gt 0);
+        if %_expr_tmp_0_0 then {
+            yield;
+        } else {
+            yield;
+        }
+        ptr.store(ptr.field(%_struct_0_0, field=tag), 7);
+        int64_t %_expr_tmp_1_0 = ptr.load(ptr.field(%_struct_0_0, field=tag));
+        block.setval(%dst_0, tuple(0, %tid_0), %_expr_tmp_1_0);
+        return;
+    }
+}

@@ -1,0 +1,32 @@
+program #entry() {
+    function pipeline_kernel incast() outcast() #entry(false) #type(pro) {
+        int64_t %_pl_sync_id_0 = 0;
+        int64_t %_pl_sync_id_3 = for %i__iterator_0 inrange 0, 2, 1 iter { int64_t %_pl_sync_id_1 = 0; } {
+            int64_t %i_0 = %i__iterator_0;
+            bool %__inline_0_returned_0 = false;
+            system.bar_all();
+            none %__inline_0_return_val_1 = %none;
+            bool %__inline_0_returned_1 = true;
+            %__inline_0_return_val_1;
+            int64_t %_pl_sync_id_2 = (%_pl_sync_id_1 add 1);
+            continue %_pl_sync_id_2;
+        }
+        return;
+    }
+}
+program #entry() {
+    function pipeline_kernel incast() outcast() #entry(false) #type(pro) {
+        int64_t %_pl_sync_id_0 = 0;
+        int64_t %_pl_sync_id_3 = for %i__iterator_0 inrange 0, 2, 1 iter { int64_t %_pl_sync_id_1 = 0; } {
+            int64_t %i_0 = %i__iterator_0;
+            bool %__inline_0_returned_0 = false;
+            system.bar_all();
+            none %__inline_0_return_val_1 = %none;
+            bool %__inline_0_returned_1 = true;
+            %__inline_0_return_val_1;
+            int64_t %_pl_sync_id_2 = (%_pl_sync_id_1 add 1);
+            continue %_pl_sync_id_2;
+        }
+        return;
+    }
+}

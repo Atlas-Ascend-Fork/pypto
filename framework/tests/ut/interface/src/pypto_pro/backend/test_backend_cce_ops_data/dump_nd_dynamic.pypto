@@ -1,0 +1,1 @@
+debug.dump_tensor(%data, tuple(0, 0), tuple(%rows, %cols))

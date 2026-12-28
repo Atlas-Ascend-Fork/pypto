@@ -1,0 +1,1 @@
+block.load(%out, %tensor, tuple(0, 0))

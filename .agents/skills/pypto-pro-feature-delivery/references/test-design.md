@@ -4,7 +4,7 @@
 
 1. **从分析单派生**：每条校验点在用例表引用真实编号（`MOD-*`/`ORTH-*`/`PC-*`/`PD-*`/`IR-*`/`SCOPE-*`/`CF-*`/`PREC-*`/`CROSS-*`）；门禁验结构与类型覆盖，人工复核约束完整与真实执行路径。
 2. **三态 + 合法邻居对照**：每校验点覆盖正向、边界、异常；每条作用域/模式拒绝用例旁配紧邻合法对照。
-3. **完整文本用 golden**：IR/代码生成必须整文件比对 `.pypto` / `.pypto.cce` / `.pypto.cpp`，禁子串替代。
+3. **完整文本用 golden**　UT 整文件比对 IR 和生成代码，禁用片段代替。每份 `.cce` 必须配套同一测试程序或 IR 的 `.pypto`。
 
 ## UT / ST 分层与执行硬规约
 
@@ -12,6 +12,7 @@
 - **ST-前冒烟**：`python/tests/st/pypto_pro/frontend/` 默认归前冒烟（`conftest.py`，`PR !8090`），验证核心上板路径、高风险交叉与精度基准。
 - **ST-后冒烟**：耗时 corner case（大矩阵、多维尾块、长轮转压力等）标 `@pytest.mark.post_smoke`；`PYPTO_SMOKE_STAGE=pre|post|all` 切换（默认 `pre`，显式 `-m` 优先；目录无 `post_smoke` 时 `post` 以退出码 5 结束）。
 - **ST 判据**：输入在 NPU、真实执行、显式 `torch.npu.synchronize()`、结果比对开启且参考正确；仅 `import torch_npu`/查设备/编译通过仍属 UT。
+- **ST 禁止断言 IR 或生成源码**　IR 文本、节点、类型、属性、指令顺序、CCE、Host 启动源码及流水线变换后的源码均在 UT 检查。禁止在 ST 中直接断言或通过 helper、回调、读取生成文件做对比。已有混合用例复用原内核和参数，将上述断言移入 UT，保留 ST 的上板行为与结果校验。
 
 执行硬规约（防静默未跑或测到 CANN 旧包）：
 1. **同 shell `export PYTHONPATH` 并核对 `.so` 来源**（CANN 环境脚本会把 CANN `site-packages` 置顶）：
@@ -69,4 +70,5 @@
 
 - 仓根运行 `python3 .agents/skills/pypto-pro-feature-delivery/scripts/feature_links.py --feature vf.update_mask --depth 1 --detail`（替换特性名；需间接传导再 `--depth 2`），围绕真实共享状态（内存/别名、`auto_mutex`、缓存 A→B→A、控核/SK/图捕获、`auto-pipeline`、`pl.struct`/`pl.array`、AICPU、Sanitizer）登记 `CROSS-*` 并用「交叉」用例覆盖。
 - Golden 后缀 `.pypto`/`.pypto.cce`/`.pypto.cpp`，同基名或入 `<test>_data/`，更新须人工看 diff。
+- 同一 UT 用实际传给 codegen 的输入生成 `.pypto`，用其输出生成 `.cce`，两份文件一并入库并分别完整比对。对齐参数、架构和目标，合并生成时按顺序保留所有目标的输入 IR。常用配对为 `foo.pypto` 与 `foo.pypto.cce`，统一代码生成沿用 `std.foo.pypto` 与 `std.foo.ucg.cce`。补齐缺失 IR 时沿用原用例，输出相同可共用 CCE，输入 IR 不同则分别校验。详见[检视规则](../../pypto-pro-code-review/references/test.md)。
 - 仅设计时用例标 `未执行`，阶段 7 联合门禁通过并完成人工复核后，未指定审计即可交付。改动实现/测试或明确要求审计已有代码时，按 [SKILL.md 阶段 8 命令](../SKILL.md#常用命令)审计，沿用阶段 7 的 `source_flags` 和 `scope_flags`，只按审计范围替换 `--diff`。

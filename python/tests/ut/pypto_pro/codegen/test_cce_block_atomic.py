@@ -17,15 +17,6 @@ is cast where the IR result type is wider.
 """
 
 import pypto_pro.language as pl
-from test_common import capture_codegen_targets
-
-
-def _compile_to_cce(kernel, arch: str = "3510") -> str:
-    from pypto_pro.runtime.jit import _add_kernel_header, _assemble_cv_source
-    from pypto_pro.runtime.platform import normalize_arch
-
-    cube, vector = capture_codegen_targets(kernel, normalize_arch(arch), "")
-    return _add_kernel_header(_assemble_cv_source(cube, vector)).content
 
 
 @pl.jit(arch="3510", auto_mutex=False)
@@ -56,11 +47,11 @@ def _atomic_ops_codegen_kernel(
         pl.setval(fout, 0, pl.atomic_load(f32, 2))
 
 
-def test_atomic_ops_aiv(assert_golden):
-    assert_golden(_compile_to_cce(_atomic_ops_codegen_kernel), "cce")
+def test_atomic_ops_aiv(assert_kernel_source):
+    assert_kernel_source(_atomic_ops_codegen_kernel)
 
 
-def test_atomic_ops_aic(assert_golden):
+def test_atomic_ops_aic(assert_kernel_source):
     @pl.jit(arch="3510", auto_mutex=False)
     def kernel(
         state: pl.Tensor[[64], pl.DT_INT32],
@@ -84,4 +75,4 @@ def test_atomic_ops_aic(assert_golden):
             out[0] = pl.atomic_load(state, 8)
             out[1] = pl.atomic_cas(state, 9, 0, 3)
 
-    assert_golden(_compile_to_cce(kernel), "cce")
+    assert_kernel_source(kernel)

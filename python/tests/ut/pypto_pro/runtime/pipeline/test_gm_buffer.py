@@ -14,11 +14,10 @@ from collections import Counter
 from contextlib import nullcontext
 import importlib.util
 import linecache
-from pathlib import Path
 import textwrap
 from types import SimpleNamespace
 
-from pipeline_test_common import assert_targets_match_dumps, transform
+from pipeline_test_common import assert_targets_match_dumps, target_dump_path, transform
 from pypto_pro._errors import (
     InvalidArgument,
     InvalidOperation,
@@ -39,7 +38,7 @@ from pypto_pro.runtime.pipeline._sync_graph import build_graph, plan_sync
 from pypto_pro.runtime.pipeline._transformer import _compute_delays, _prune_const_branches
 from pypto_pro.runtime.platform import NpuArch
 import pytest
-from test_common import assert_ir_matches_dump, capture_codegen_targets
+from test_common import assert_ir_matches_dump, capture_codegen
 
 from pypto.pypto_impl import ir
 
@@ -654,12 +653,12 @@ def test_handover_pipes(cube_first, tiled, direction, preload):
     assert len(plan.prefire) == len(plan.drain) == (0 if direction == "fwd" else 4)
 
 
-def test_gm_codegen(assert_golden):
+def test_gm_codegen(assert_ir_and_cce):
     result = transform(_chain(2, explicit=True))
     assert_targets_match_dumps(result, __file__, "vcv")
-    cube, vector = capture_codegen_targets(result.kernel, NpuArch.DAV_3510, "", source_info=result.source_info)
-    assert_golden(cube.content, "cube-cce")
-    assert_golden(vector.content, "vector-cce")
+    programs, (cube, vector) = capture_codegen(result.kernel, NpuArch.DAV_3510, "", source_info=result.source_info)
+    assert_ir_and_cce([programs[ir.SectionKind.Cube]], cube.content, case="test_gm_codegen-cube")
+    assert_ir_and_cce([programs[ir.SectionKind.Vector]], vector.content, case="test_gm_codegen-vector")
 
 
 def test_generated_module_reparses_without_a_second_transform(tmp_path):
@@ -674,8 +673,7 @@ def test_generated_module_reparses_without_a_second_transform(tmp_path):
     assert standalone._pipeline is None
     for target in (ir.SectionKind.Cube, ir.SectionKind.Vector):
         program = parse_target_program(standalone, target).program
-        path = Path(__file__).with_name(f"test_gm_buffer__vcv__{target.name.lower()}.pypto")
-        assert_ir_matches_dump(program, path)
+        assert_ir_matches_dump(program, target_dump_path(__file__, "vcv", target))
 
 
 def _trace(result, count, monkeypatch):

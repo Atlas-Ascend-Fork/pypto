@@ -14,7 +14,7 @@ from pathlib import Path
 
 from pypto.pypto_impl import ir
 
-_DIR = Path(__file__).parent
+_DIR = Path(__file__).with_suffix("")
 
 
 def _load(name):
@@ -23,14 +23,14 @@ def _load(name):
 
 
 def test_pro_text_roundtrip():
-    func, text = _load("test_io_text_pro_load.pypto")
+    func, text = _load("load.pypto")
     assert str(func).rstrip("\n") == text.rstrip("\n")
     value = func.body.stmts[0].value
     assert isinstance(value, ir.Call) and value.name == "block.make_mutex_tile"
 
 
 def test_pro_value_types_are_restored():
-    func, text = _load("test_io_text_pro_values.pypto")
+    func, text = _load("values.pypto")
     assert str(func).rstrip("\n") == text.rstrip("\n")
     body = func.body.stmts
     kwargs = body[0].value.kwargs
@@ -44,7 +44,7 @@ def test_pro_value_types_are_restored():
 
 
 def test_pro_float_constant_loads_as_fp32():
-    func, text = _load("test_io_text_pro_values.pypto")
+    func, text = _load("values.pypto")
     consts = [stmt.value for stmt in func.body.stmts[1:]]
     assert all(isinstance(const, ir.ConstFloat) and const.dtype == ir.DataType.FP32 for const in consts)
     expected = [1.5, 0.1, 123456.789, 0.001234567890123456, 1.0000000000000002, 1e-08, 1000.0]

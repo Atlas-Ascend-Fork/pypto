@@ -1,0 +1,8 @@
+program #entry() {
+    function simt_kernel incast(tensor<32, float, tensor_view<1, ND>> %out_0) outcast() #entry(false) #type(SimtKernel) {
+        tuple<uint32_t, uint32_t, uint32_t> %_tuple_anchor_0_0 = tuple(simt.thread_idx(axis=0), simt.thread_idx(axis=1), simt.thread_idx(axis=2));
+        uint32_t %index_0 = simt.thread_idx(axis=0);
+        block.setval(%out_0, tuple(%index_0), 1.0);
+        return;
+    }
+}

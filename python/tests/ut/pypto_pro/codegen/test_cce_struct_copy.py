@@ -12,21 +12,12 @@
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 
 import pypto_pro.language as pl
-from pypto_pro.runtime.platform import NpuArch
-from test_common import capture_codegen_targets
+from test_common import assert_kernel_matches_dump
 
 _SRC_GOLDEN_DIR = Path(__file__).parent / "test_cce_struct_copy_src"
-
-
-def _compile_to_cce(kernel) -> str:
-    from pypto_pro.runtime.jit import _assemble_cv_source
-
-    cube, vector = capture_codegen_targets(kernel, NpuArch.DAV_3510, "")
-    return _assemble_cv_source(cube, vector).content
 
 
 @pl.struct
@@ -66,10 +57,4 @@ def cce_struct_copy_kernel(out: pl.Tensor[[4], pl.DT_INT64]):
 
 def test_struct_copy_codegen_group():
     """Whole-source anchor for struct copy, aggregate-field copy and struct-array element copy."""
-    cpp = _compile_to_cce(cce_struct_copy_kernel)
-    golden = _SRC_GOLDEN_DIR / "cce_struct_copy.pypto.cce"
-    if os.environ.get("PYPTO_RENDER_IR"):
-        golden.parent.mkdir(parents=True, exist_ok=True)
-        golden.write_text(cpp.rstrip("\n") + "\n", encoding="utf-8")
-    else:
-        assert cpp.rstrip("\n") == golden.read_text(encoding="utf-8").rstrip("\n")
+    assert_kernel_matches_dump(cce_struct_copy_kernel, _SRC_GOLDEN_DIR / "cce_struct_copy.pypto.cce")

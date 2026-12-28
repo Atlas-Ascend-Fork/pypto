@@ -1,0 +1,4 @@
+function kernel incast(tensor<16, int32_t, tensor_view<1, ND>> %out_0, int32_t %flag_0) outcast() #entry(false) #type(pro) {
+    none %value_0 = block.setval(%out_0, 0, 7);
+    return;
+}

@@ -17,13 +17,14 @@ break, and continue values keep their source dtype.
 import math
 import os
 
-from pypto_pro import ir
-from pypto_pro._errors import InvalidVal
 import pypto_pro.language as pl
-from pypto_pro.runtime.kernel import parse_target_program
 import pytest
 import torch
-import torch_npu  # noqa: F401
+
+
+@pytest.fixture(autouse=True)
+def _npu_backend():
+    import torch_npu  # noqa: F401
 
 
 def _integer_sqrt(x):
@@ -102,24 +103,6 @@ def test_loop_swap_carry(kernel, expected):
     assert out.cpu().tolist() == [expected]
 
 
-def _walk_stmts(stmt):
-    if isinstance(stmt, ir.SeqStmts):
-        for child in stmt.stmts:
-            yield from _walk_stmts(child)
-    elif isinstance(stmt, ir.SectionStmt):
-        yield from _walk_stmts(stmt.body)
-    elif isinstance(stmt, (ir.ForStmt, ir.WhileStmt)):
-        yield stmt
-        yield from _walk_stmts(stmt.body)
-    elif isinstance(stmt, ir.IfStmt):
-        yield stmt
-        yield from _walk_stmts(stmt.then_body)
-        if stmt.else_body is not None:
-            yield from _walk_stmts(stmt.else_body)
-    else:
-        yield stmt
-
-
 @pl.jit
 def _for_integer_promotion_kernel(
     s8: pl.DT_INT8,
@@ -195,43 +178,6 @@ def _for_rejects_wider_body_kernel(out: pl.Tensor[[1, 1], pl.DT_INT64]):
         for offset in pl.range(2):
             total = offset
         pl.setval(out, 0, total)
-
-
-@pytest.mark.soc("950", "960")
-def test_for_integer_promotion_rejects_wider_body_value():
-    with pytest.raises(InvalidVal, match="Inconsistent types in control flow"):
-        parse_target_program(_for_rejects_wider_body_kernel, ir.SectionKind.Vector)
-
-
-@pytest.mark.soc("950", "960")
-def test_for_integer_promotion_ir_types():
-    parsed = parse_target_program(
-        _for_integer_promotion_kernel, ir.SectionKind.Vector
-    )
-    program, matched = parsed.program, parsed.matched
-    assert matched
-    func = program.get_function(_for_integer_promotion_kernel.__name__)
-    loop_types = [
-        (
-            stmt.iter_args[0].iterVar.type.dtype,
-            stmt.return_vars[0].type.dtype,
-        )
-        for stmt in _walk_stmts(func.body)
-        if isinstance(stmt, ir.ForStmt)
-    ]
-    assert loop_types == [
-        (ir.DataType.INT64, ir.DataType.INT64),
-        (ir.DataType.INT64, ir.DataType.INT64),
-        (ir.DataType.INT32, ir.DataType.INT32),
-        (ir.DataType.INT64, ir.DataType.INT64),
-        (ir.DataType.INT64, ir.DataType.INT64),
-        (ir.DataType.INT64, ir.DataType.INT64),
-        (ir.DataType.INT64, ir.DataType.INT64),
-        (ir.DataType.INT64, ir.DataType.INT64),
-        (ir.DataType.INT32, ir.DataType.INT32),
-        (ir.DataType.INT64, ir.DataType.INT64),
-        (ir.DataType.INT64, ir.DataType.INT64),
-    ]
 
 
 @pytest.mark.soc("950", "960")

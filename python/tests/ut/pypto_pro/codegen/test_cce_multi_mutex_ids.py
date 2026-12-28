@@ -10,7 +10,6 @@
 # -----------------------------------------------------------------------------------------------------------
 """CCE codegen tests for per-tile-aware dynamic mutex deduplication."""
 
-import os
 from pathlib import Path
 import re
 
@@ -18,7 +17,7 @@ from pypto_pro._errors import InvalidArgument
 import pypto_pro.language as pl
 from pypto_pro.runtime.platform import NpuArch
 import pytest
-from test_common import capture_codegen_targets
+from test_common import assert_kernel_matches_dump, capture_codegen_targets
 
 
 def _compile_to_cce(kernel) -> str:
@@ -26,18 +25,6 @@ def _compile_to_cce(kernel) -> str:
 
     cube, vector = capture_codegen_targets(kernel, NpuArch.DAV_3510, "")
     return _assemble_cv_source(cube, vector).content
-
-
-def _check_cce_golden(source: str, name: str) -> None:
-    """Compare the complete source; PYPTO_RENDER_IR=1 refreshes the golden."""
-    # Normalize generated line-end spaces to match repository whitespace checks.
-    source = re.sub(r"[ \t]+$", "", source, flags=re.MULTILINE)
-    path = Path(__file__).with_suffix("") / f"{name}.pypto.cce"
-    if os.environ.get("PYPTO_RENDER_IR") == "1":
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(source.rstrip("\n") + "\n", encoding="utf-8")
-        return
-    assert source.rstrip("\n") == path.read_text(encoding="utf-8").rstrip("\n")
 
 
 @pl.jit(auto_mutex=True)
@@ -137,8 +124,8 @@ def _auto_mutex_split_n_transpose_kernel(
 
 
 def test_cce_auto_mutex_split_n_transpose_materializes_dynamic_strip_tuple():
-    cpp = _compile_to_cce(_auto_mutex_split_n_transpose_kernel)
-    _check_cce_golden(cpp, "auto_mutex_split_n_transpose")
+    path = Path(__file__).with_suffix("") / "auto_mutex_split_n_transpose.pypto.cce"
+    cpp = assert_kernel_matches_dump(_auto_mutex_split_n_transpose_kernel, path)
 
     assert "TMATMUL" in cpp
     assert re.search(r"SyncedTile<Tile<[^;]*>, 2>", cpp)
@@ -162,8 +149,8 @@ def _auto_containment_parent_kernel(x: pl.Tensor[[1, 32], pl.DT_FP16]):
 
 
 def test_cce_auto_containment_parent_uses_two_resolved_mutex_ids():
-    cpp = _compile_to_cce(_auto_containment_parent_kernel)
-    _check_cce_golden(cpp, "auto_containment_parent")
+    path = Path(__file__).with_suffix("") / "auto_containment_parent.pypto.cce"
+    cpp = assert_kernel_matches_dump(_auto_containment_parent_kernel, path)
 
     assert re.search(r"SyncedTile<Tile<[^;]*>, 2>", cpp)
     for pipe in ("MTE2", "MTE3"):
@@ -189,8 +176,8 @@ def _different_group_sibling_counts_kernel(x: pl.Tensor[[1, 64], pl.DT_FP16]):
 
 
 def test_cce_different_tile_groups_allow_different_sibling_mutex_counts():
-    cpp = _compile_to_cce(_different_group_sibling_counts_kernel)
-    _check_cce_golden(cpp, "different_group_sibling_counts")
+    path = Path(__file__).with_suffix("") / "different_group_sibling_counts.pypto.cce"
+    cpp = assert_kernel_matches_dump(_different_group_sibling_counts_kernel, path)
 
     for pipe in ("MTE2", "MTE3"):
         for mutex_id in (0, 1, 2):

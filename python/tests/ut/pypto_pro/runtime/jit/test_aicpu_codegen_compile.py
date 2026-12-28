@@ -125,10 +125,10 @@ def test_generates_fast_launch_host_source():
     # Full golden comparison (PRO-TEST-002): any line drift in any of the two
     # generated TUs fails here -- substring spot-checks cannot catch added/removed
     # lines or formatting drift.
-    golden_dir = Path(__file__).parent
+    golden_dir = Path(__file__).with_suffix("")
     for artifact, golden_name in (
-        (kernel_src, "test_aicpu_codegen_compile__kernel_source.g.txt"),
-        (host_src, "test_aicpu_codegen_compile__host_source.g.txt"),
+        (kernel_src, "kernel_source.g.txt"),
+        (host_src, "host_source.g.txt"),
     ):
         golden = (golden_dir / golden_name).read_text(encoding="utf-8")
         assert artifact.rstrip("\n") == golden.rstrip("\n"), f"artifact drifted from {golden_name}"

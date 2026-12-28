@@ -1,0 +1,21 @@
+program #entry() {
+    function kernel incast(tensor<64, int32_t, tensor_view<1, ND>> %state_0, tensor<64, uint64_t, tensor_view<1, ND>> %u64_0, tensor<64, float, tensor_view<1, ND>> %f32_0, tensor<2, int64_t, tensor_view<1, ND>> %out_0) outcast() #entry(false) #type(pro) {
+        block.atomic_rmw(%state_0, 0, 1, kind=0);
+        block.atomic_rmw(%state_0, 1, 2, kind=1);
+        block.atomic_rmw(%state_0, 2, 3, kind=2);
+        block.atomic_rmw(%state_0, 3, 4, kind=3);
+        block.atomic_rmw(%state_0, 4, 5, kind=4);
+        block.atomic_rmw(%state_0, 5, 6, kind=7);
+        block.atomic_rmw(%state_0, 6, 7, kind=8);
+        block.atomic_rmw(%state_0, 7, 8, kind=9);
+        block.atomic_rmw(%u64_0, 0, 5, kind=5);
+        block.atomic_rmw(%u64_0, 1, 5, kind=6);
+        block.atomic_store(%state_0, 8, 9);
+        block.atomic_store(%f32_0, 0, 2.5);
+        int32_t %_expr_tmp_0_0 = block.atomic_load(%state_0, 8);
+        block.setval(%out_0, tuple(0), %_expr_tmp_0_0);
+        int32_t %_expr_tmp_1_0 = block.atomic_cas(%state_0, 9, 0, 3);
+        block.setval(%out_0, tuple(1), %_expr_tmp_1_0);
+        return;
+    }
+}

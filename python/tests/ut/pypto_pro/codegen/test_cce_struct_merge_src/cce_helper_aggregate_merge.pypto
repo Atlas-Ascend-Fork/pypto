@@ -1,0 +1,64 @@
+program #entry() {
+    struct<CceMergeRec> {
+        int64_t tag;
+    }
+
+    function cce_helper_aggregate_merge_kernel incast(tensor<6, int64_t, tensor_view<1, ND>> %out_0, tensor<2, int32_t, tensor_view<1, ND>> %ring_out_0, int64_t %sel_0, int64_t %x_0) outcast() #entry(false) #type(pro) {
+        ptr<array<struct<CceMergeRec>, 4>, Local> %_array_0_0 = local.alloc(type=array<struct<CceMergeRec>, 4>);
+        ptr<struct<CceMergeRec>, Local> %_struct_1_0 = local.alloc(type=struct<CceMergeRec>);
+        ptr<array<struct<CceMergeRec>, 4>, Local> %_array_2_0 = local.alloc(type=array<struct<CceMergeRec>, 4>);
+        ptr<array<array<int32_t, 4>, 2>, Local> %_array_3_0 = local.alloc(type=array<array<int32_t, 4>, 2>);
+        ptr<struct<CceMergeRec>, Local> %_expr_tmp_0_0 = ptr.index(%_array_0_0, 0);
+        ptr.store(ptr.field(%_expr_tmp_0_0, field=tag), 1);
+        ptr<struct<CceMergeRec>, Local> %_expr_tmp_1_0 = ptr.index(%_array_0_0, 1);
+        ptr.store(ptr.field(%_expr_tmp_1_0, field=tag), 2);
+        ptr<struct<CceMergeRec>, Local> %__inline_0_return_val_4 = while true iter { none %__inline_0_return_val_1 = %__inline_0_return_val_0; } {
+            bool %__inline_0_returned_0 = false;
+            bool %_expr_tmp_2_0 = (%sel_0 gt 0);
+            if %_expr_tmp_2_0 then {
+                ptr<struct<CceMergeRec>, Local> %__inline_0_return_val_2 = ptr.index(%_array_0_0, 1);
+                bool %__inline_0_returned_1 = true;
+                break %__inline_0_return_val_2;
+            } else {
+                yield;
+            }
+            ptr<struct<CceMergeRec>, Local> %__inline_0_return_val_3 = ptr.index(%_array_0_0, 0);
+            bool %__inline_0_returned_2 = true;
+            break %__inline_0_return_val_3;
+        }
+        ptr.store(ptr.field(%__inline_0_return_val_4, field=tag), 5);
+        int64_t %_expr_tmp_3_0 = ptr.load(ptr.field(%__inline_0_return_val_4, field=tag));
+        block.setval(%out_0, tuple(0), %_expr_tmp_3_0);
+        block.setval(%out_0, tuple(1), %sel_0);
+        ptr.store(ptr.field(%_struct_1_0, field=tag), %x_0);
+        int64_t %_expr_tmp_4_0 = ptr.load(ptr.field(%_struct_1_0, field=tag));
+        block.setval(%out_0, tuple(2), %_expr_tmp_4_0);
+        block.setval(%out_0, tuple(3), %x_0);
+        ptr<struct<CceMergeRec>, Local> %_expr_tmp_5_0 = ptr.index(%_array_2_0, 0);
+        ptr.store(ptr.field(%_expr_tmp_5_0, field=tag), 1);
+        ptr<struct<CceMergeRec>, Local> %_expr_tmp_6_0 = ptr.index(%_array_2_0, 0);
+        int64_t %_expr_tmp_7_0 = ptr.load(ptr.field(%_expr_tmp_6_0, field=tag));
+        block.setval(%out_0, tuple(4), %_expr_tmp_7_0);
+        ptr<struct<CceMergeRec>, Local> %_expr_tmp_8_0 = ptr.index(%_array_0_0, %sel_0);
+        tuple<ptr<struct<CceMergeRec>, Local>, int64_t> %__inline_3_return_val_1 = tuple(%_expr_tmp_8_0, %sel_0);
+        tuple<ptr<struct<CceMergeRec>, Local>, int64_t> %_tuple_tmp_0_0 = tuple(%_expr_tmp_8_0, %sel_0);
+        int64_t %idx_0 = %sel_0;
+        int64_t %_expr_tmp_9_0 = ptr.load(ptr.field(%_expr_tmp_8_0, field=tag));
+        int64_t %_expr_tmp_10_0 = (%_expr_tmp_9_0 add %idx_0);
+        block.setval(%out_0, tuple(5), %_expr_tmp_10_0);
+        tuple<int64_t, int64_t> %_tuple_anchor_11_0 = tuple(2, 4);
+        ptr<array<int32_t, 4>, Local> %_expr_tmp_12_0 = ptr.index(%_array_3_0, 0);
+        ptr.store(ptr.index(%_expr_tmp_12_0, 1), 3);
+        ptr<array<int32_t, 4>, Local> %_expr_tmp_13_0 = ptr.index(%_array_3_0, 1);
+        ptr.store(ptr.index(%_expr_tmp_13_0, 2), 5);
+        ptr<array<int32_t, 4>, Local> %_expr_tmp_14_0 = ptr.index(%_array_3_0, 0);
+        ptr<array<int32_t, 4>, Local> %_expr_tmp_15_0 = ptr.index(%_array_3_0, 1);
+        tuple<ptr<array<int32_t, 4>, Local>, ptr<array<int32_t, 4>, Local>> %__inline_4_return_val_1 = tuple(%_expr_tmp_14_0, %_expr_tmp_15_0);
+        tuple<ptr<array<int32_t, 4>, Local>, ptr<array<int32_t, 4>, Local>> %_tuple_tmp_1_0 = tuple(%_expr_tmp_14_0, %_expr_tmp_15_0);
+        int32_t %_expr_tmp_16_0 = ptr.load(ptr.index(%_expr_tmp_14_0, 1));
+        block.setval(%ring_out_0, tuple(0), %_expr_tmp_16_0);
+        int32_t %_expr_tmp_17_0 = ptr.load(ptr.index(%_expr_tmp_15_0, 2));
+        block.setval(%ring_out_0, tuple(1), %_expr_tmp_17_0);
+        return;
+    }
+}

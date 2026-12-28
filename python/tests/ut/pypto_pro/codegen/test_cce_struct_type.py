@@ -13,13 +13,12 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-import os
 from pathlib import Path
 
 import pypto_pro.language as pl
 from pypto_pro.runtime.platform import NpuArch
 import pytest
-from test_common import capture_codegen_targets
+from test_common import assert_kernel_matches_dump, capture_codegen_targets
 
 _SRC_GOLDEN_DIR = Path(__file__).parent / "test_cce_struct_type_src"
 
@@ -69,13 +68,7 @@ def cce_struct_type_kernel(
 
 def test_struct_type_codegen_group():
     """Layout/access, snapshot ordering, control-flow merge and two allocations."""
-    cpp = _compile_to_cce(cce_struct_type_kernel)
-    golden = _SRC_GOLDEN_DIR / "cce_struct_type.pypto.cce"
-    if os.environ.get("PYPTO_RENDER_IR"):
-        golden.parent.mkdir(parents=True, exist_ok=True)
-        golden.write_text(cpp.rstrip("\n") + "\n", encoding="utf-8")
-    else:
-        assert cpp.rstrip("\n") == golden.read_text(encoding="utf-8").rstrip("\n")
+    cpp = assert_kernel_matches_dump(cce_struct_type_kernel, _SRC_GOLDEN_DIR / "cce_struct_type.pypto.cce")
     # One definition per struct type, one storage slot per allocation.
     assert cpp.count("CceRecPair _struct_") == 2
 

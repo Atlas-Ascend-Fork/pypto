@@ -1,0 +1,8 @@
+program #entry() {
+    function compile_body incast() outcast() #entry(false) #type(pro) {
+        tuple<> %jit_programs_0 = tuple();
+        tuple<> %generated_0 = tuple();
+        system.bar_all();
+        return;
+    }
+}

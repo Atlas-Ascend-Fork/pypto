@@ -1,0 +1,5 @@
+block.matmul(%acc, %lhs, %rhs, %addend, phase=2)
+block.matmul(%acc, %lhs, %rhs, %addend, phase=1)
+block.matmul(%acc, %lhs, %rhs, phase=2)
+block.matmul(%acc, %lhs, %rhs, phase=1)
+block.matmul_acc(%dst, %acc, %lhs, %rhs, phase=2)

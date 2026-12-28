@@ -1,0 +1,32 @@
+program #entry() {
+    function _simt_tile_codegen_kernel incast(tensor<1 x 256, float, tensor_view<256 x 1, ND>> %x_0, tensor<1 x 256, float, tensor_view<256 x 1, ND>> %out_0, uint32_t %n_0, float %delta_0) outcast() #entry(false) #type(pro) {
+        tuple<int64_t, int64_t> %_tuple_anchor_0_0 = tuple(1, 256);
+        mutex_tile<tile<1 x 256, float, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 0> %src_0 = block.make_mutex_tile(tuple(1, 256), tuple(), tuple(), dtype=float, target_memory=Vec, compact=1, memref_addr=0, memref_size=1024, memref_id=<id>);
+        mutex_tile<tile<1 x 256, float, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 0> %dst_0 = block.make_mutex_tile(tuple(1, 256), tuple(), tuple(), dtype=float, target_memory=Vec, compact=1, memref_addr=1024, memref_size=1024, memref_id=<id>);
+        tuple<int64_t, int64_t> %_tuple_anchor_1_0 = tuple(0, 0);
+        block.load(%src_0, %x_0, tuple(0, 0));
+        tuple<int64_t, int64_t> %_tuple_anchor_2_0 = tuple(0, 0);
+        block.load(%dst_0, %x_0, tuple(0, 0));
+        system.sync_src_dyn(0, set_pipe=1, wait_pipe=4);
+        system.sync_dst_dyn(0, set_pipe=1, wait_pipe=4);
+        simt.launch(256, 1, 1, %dst_0, %src_0, %n_0, %delta_0, callee=_tile_add, max_threads=256);
+        system.sync_src_dyn(1, set_pipe=4, wait_pipe=2);
+        system.sync_dst_dyn(1, set_pipe=4, wait_pipe=2);
+        tuple<int64_t, int64_t> %_tuple_anchor_3_0 = tuple(0, 0);
+        block.store(%out_0, %dst_0, tuple(0, 0));
+        return;
+    }
+    function _tile_add incast(mutex_tile<tile<1 x 256, float, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 0> %dst_0, mutex_tile<tile<1 x 256, float, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 0> %src_0, uint32_t %n_0, float %delta_0) outcast() #entry(false) #type(SimtVF) {
+        uint32_t %tid_0 = simt.linear_thread_idx();
+        bool %_expr_tmp_0_0 = (%tid_0 lt %n_0);
+        if %_expr_tmp_0_0 then {
+            float %_expr_tmp_1_0 = block.getval(%src_0, tuple(0, %tid_0), preserve_dtype=true);
+            float %_expr_tmp_2_0 = (%_expr_tmp_1_0 add %delta_0);
+            block.setval(%dst_0, tuple(0, %tid_0), %_expr_tmp_2_0);
+            yield;
+        } else {
+            yield;
+        }
+        return;
+    }
+}

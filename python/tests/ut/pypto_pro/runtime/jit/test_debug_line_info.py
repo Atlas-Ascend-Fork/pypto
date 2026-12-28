@@ -90,7 +90,7 @@ def compile_body():
 
 def _generate(kernel, tmp_path, *, debug_line_info=True, arch=NpuArch.DAV_3510):
     prepared = jit._parse_ir(kernel, arch, build_dir=str(tmp_path))
-    return jit._codegen(prepared, debug_line_info=debug_line_info)
+    return prepared.programs.values(), jit._codegen(prepared, debug_line_info=debug_line_info)
 
 
 def _normalize_paths(source, tmp_path):
@@ -102,30 +102,30 @@ def _normalize_paths(source, tmp_path):
     [control_kernel, vf_kernel, simt_kernel, pmu_kernel, pipeline_kernel],
     ids=["control", "vf", "simt", "pmu", "pipeline"],
 )
-def test_codegen_locations(kernel, tmp_path, assert_golden):
-    generated = _generate(kernel, tmp_path)
-    assert_golden(_normalize_paths(generated.content, tmp_path), "cce")
+def test_codegen_locations(kernel, tmp_path, assert_ir_and_cce):
+    programs, generated = _generate(kernel, tmp_path)
+    assert_ir_and_cce(programs, _normalize_paths(generated.content, tmp_path))
     if kernel is pipeline_kernel:
         assert f'"{tmp_path}/pipeline_generated.py"' in generated.content
 
 
-def test_offline_codegen_preserves_source(tmp_path, assert_golden):
+def test_offline_codegen_preserves_source(tmp_path, assert_ir_and_cce):
     prepared = jit._parse_ir(control_kernel, NpuArch.DAV_3510, build_dir=str(tmp_path))
     default = jit._codegen(prepared)
-    disabled = _generate(control_kernel, tmp_path, debug_line_info=False)
-    assert_golden(default.content, "cce")
+    _, disabled = _generate(control_kernel, tmp_path, debug_line_info=False)
+    assert_ir_and_cce(prepared.programs.values(), default.content)
     assert disabled.content == default.content
     assert "// line" not in default.content
 
 
-def test_native_codegen_unknown_span_and_reuse(assert_golden):
+def test_native_codegen_unknown_span_and_reuse(assert_ir_and_cce):
     known = ir.Span("original.py", 23, 1)
     body = ir.SeqStmts([ir.ReturnStmt([], ir.Span.unknown())], known)
     function = ir.Function("unknown_source", [], [], body, known, ir.FunctionType.InCore, True)
     program = ir.Program([function], "probe", known, ir.IRDebugInfo())
     generator = CCECodegen(ir.SectionKind.Vector, debug_line_info=True)
     source = generator.generate_single(program, NpuArch.DAV_3510)
-    assert_golden(source, "cce")
+    assert_ir_and_cce([program], source)
     assert generator.generate_single(program, NpuArch.DAV_3510) == source
     assert re.search(r'// line 23 "original.py"\n[^\n]*unknown_source', source)
     assert re.search(r'// line 23 "original.py"\n\s*return;', source)
@@ -137,7 +137,7 @@ def test_jit_rejects_invalid_debug_line_info(value):
         pl.jit(debug_line_info=value)(compile_body)
 
 
-def test_jit_emits_line_info_and_reuses_compilation(tmp_path, monkeypatch, assert_golden):
+def test_jit_emits_line_info_and_reuses_compilation(tmp_path, monkeypatch, jit_programs, assert_ir_and_cce):
     monkeypatch.chdir(tmp_path)
     generated = []
 
@@ -152,13 +152,13 @@ def test_jit_emits_line_info_and_reuses_compilation(tmp_path, monkeypatch, asser
     assert len(generated) == 1
     cg = generated[0]
     assert "__debug_line_info" not in cg.build_dir
-    assert_golden(_normalize_paths(cg.content, tmp_path), "cce")
+    assert_ir_and_cce(jit_programs, _normalize_paths(cg.content, tmp_path))
     assert Path(cg.build_dir, "kernel.cpp").read_text() == cg.content
 
 
 @pytest.mark.parametrize("direct", [False, True])
 @pytest.mark.parametrize("debug_line_info", [None, False, True])
-def test_jit_debug_line_info_option(direct, debug_line_info, tmp_path, monkeypatch, assert_golden):
+def test_jit_debug_line_info_option(direct, debug_line_info, tmp_path, monkeypatch, jit_programs, assert_ir_and_cce):
     monkeypatch.chdir(tmp_path)
     generated = []
 
@@ -173,7 +173,7 @@ def test_jit_debug_line_info_option(direct, debug_line_info, tmp_path, monkeypat
     assert kernel._ensure_compiled(()) is compiled
     assert len(generated) == 1
     cg = generated[0]
-    assert_golden(_normalize_paths(cg.content, tmp_path), "cce")
+    assert_ir_and_cce(jit_programs, _normalize_paths(cg.content, tmp_path))
     assert ("// line" in cg.content) is (debug_line_info is not False)
     assert Path(cg.build_dir, "kernel.cpp").read_text() == cg.content
 
@@ -183,7 +183,7 @@ def test_jit_debug_line_info_option(direct, debug_line_info, tmp_path, monkeypat
     [ir.Span.unknown(), ir.Span("invalid.py", 0, 1), ir.Span("invalid.py", 8, 0)],
     ids=["unknown", "zero-line", "invalid-column"],
 )
-def test_bisheng_reports_invalid_node_at_line_zero(span, tmp_path, caplog, assert_golden):
+def test_bisheng_reports_invalid_node_at_line_zero(span, tmp_path, caplog, assert_ir_and_cce):
     if shutil.which("bisheng") is None:
         pytest.skip("bisheng is required for compiler diagnostic integration")
     known = ir.Span("original.py", 23, 1)
@@ -200,7 +200,7 @@ def test_bisheng_reports_invalid_node_at_line_zero(span, tmp_path, caplog, asser
         sanitizer=False,
     )
     generated = jit._codegen(prepared, debug_line_info=True)
-    assert_golden(generated.content, "cce")
+    assert_ir_and_cce([program], generated.content)
     Path(generated.build_dir, "kernel.cpp").write_text(generated.content.replace("return;", "pypto_missing_symbol();"))
     target = jit.get_jit_compile_config().resolve_kernel_target(NpuArch.DAV_3510, has_cube=False, has_vector=True)
     assert jit._build_jit_so(generated, NpuArch.DAV_3510, False, 60, target=target) is None
@@ -263,7 +263,7 @@ def test_real_bisheng_reports_source_locations(failure, debug_line_info, tmp_pat
 def test_debug_sources_compile_with_bisheng(kernel, tmp_path):
     if shutil.which("bisheng") is None:
         pytest.skip("bisheng is required for compiler integration")
-    generated = _generate(kernel, tmp_path)
+    _, generated = _generate(kernel, tmp_path)
     target = jit.get_jit_compile_config().resolve_kernel_target(
         NpuArch.DAV_3510,
         has_cube=generated.has_cube,
@@ -309,7 +309,7 @@ def aicpu_body(out: pl.Tensor[[1], pl.DT_INT32]):
     [{}, {"debug_line_info": None}, {"debug_line_info": False}, {"debug_line_info": True}],
     ids=["default", "auto", "disabled", "enabled"],
 )
-def test_aicpu_jit_line_info_and_reuses_compilation(options, tmp_path, monkeypatch, assert_golden):
+def test_aicpu_jit_line_info_and_reuses_compilation(options, tmp_path, monkeypatch, jit_programs, assert_ir_and_cce):
     if shutil.which("bisheng") is None:
         pytest.skip("bisheng is required for AICPU compiler integration")
     monkeypatch.chdir(tmp_path)
@@ -318,11 +318,11 @@ def test_aicpu_jit_line_info_and_reuses_compilation(options, tmp_path, monkeypat
     assert kernel._ensure_compiled((None,)) is compiled
     assert Path(compiled.lib_path).is_file()
     source = next(Path(compiled.build_dir).glob("*/aicpu_body_aicpu.cpp")).read_text()
-    assert_golden(_normalize_paths(source, tmp_path), "cce")
+    assert_ir_and_cce(jit_programs, _normalize_paths(source, tmp_path))
     assert ("// line" in source) is (options.get("debug_line_info") is not False)
 
 
-def test_aicpu_offline_codegen_preserves_source(assert_golden):
+def test_aicpu_offline_codegen_preserves_source(assert_ir_and_cce):
     from pypto_pro.runtime.aicpu_compile import generate_aicpu_bare_body
     from pypto_pro.runtime.kernel import parse_target_program
 
@@ -330,7 +330,7 @@ def test_aicpu_offline_codegen_preserves_source(assert_golden):
     program = parse_target_program(kernel, ir.SectionKind.Aicpu).program
     default = generate_aicpu_bare_body(program, NpuArch.DAV_3510, "aicpu_body")
     disabled = generate_aicpu_bare_body(program, NpuArch.DAV_3510, "aicpu_body", debug_line_info=False)
-    assert_golden(default, "cce")
+    assert_ir_and_cce([program], default)
     assert default == disabled
     assert "// line" not in default
 
@@ -402,13 +402,32 @@ def test_pmu_reemission_preserves_source_location(tmp_path, monkeypatch, caplog)
     assert re.search(r"kernel\.cpp:\d+:\d+: error:", caplog.text)
 
 
-def test_a6_simt_debug_source_compiles(tmp_path, assert_golden):
+def test_a6_simt_debug_source_compiles(tmp_path, assert_ir_and_cce):
     arch = NpuArch.DAV_9201
-    generated = _generate(simt_kernel, tmp_path, arch=arch)
-    assert_golden(_normalize_paths(generated.content, tmp_path), "cce", case="test_codegen_locations[simt]")
+    programs, generated = _generate(simt_kernel, tmp_path, arch=arch)
+    assert_ir_and_cce(programs, _normalize_paths(generated.content, tmp_path), case="test_codegen_locations[simt]")
     if shutil.which("bisheng") is None:
         pytest.skip("bisheng is required for compiler integration")
     target = jit.get_jit_compile_config().resolve_kernel_target(arch, has_cube=False, has_vector=True)
     library = jit._build_jit_so(generated, arch, False, 60, target=target)
     assert library is not None
     assert Path(library).is_file()
+
+
+@pytest.fixture
+def jit_programs(monkeypatch):
+    """Capture the inputs of the actual JIT compilation, including AICPU."""
+    from pypto_pro.runtime import aicpu_compile
+
+    programs = []
+
+    def capture(generate):
+        def wrapped(program, *args, **kwargs):
+            programs.append(program)
+            return generate(program, *args, **kwargs)
+
+        return wrapped
+
+    monkeypatch.setattr(jit, "_codegen_target_cce", capture(jit._codegen_target_cce))
+    monkeypatch.setattr(aicpu_compile, "generate_aicpu_bare_body", capture(aicpu_compile.generate_aicpu_bare_body))
+    return programs

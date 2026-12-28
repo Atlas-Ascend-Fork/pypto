@@ -42,7 +42,7 @@ def _high_rank(x: pl.Tensor[[2, 8, 2, 2, 2, 2, 2, 16], pl.DT_FP16]):
         pl.load(t, x, [1, 0, 1, 0, 0, 1, 0, 0], order=[1, 7])
 
 
-def test_select_view(assert_golden):
+def test_select_view(assert_codegen):
     program = parse_target_program(_select_view, ir.SectionKind.Vector).program
     func = program.get_function("_select_view")
     x, y, i = func.params
@@ -51,9 +51,7 @@ def test_select_view(assert_golden):
     assert isinstance(i.type, ir.ScalarType)
     assert [dim.value for dim in x.type.shape] == [-1, 32]
     assert [step.value for step in x.type.tensor_view.stride] == [32, 1]
-    _, vector = capture_codegen_targets(_select_view, normalize_arch("3510"), "")
-    code = vector.content
-    assert_golden(code, "cce")
+    code = assert_codegen(_select_view, target=ir.SectionKind.Vector)
     assert "TensorWrapper<half, 2>" in code
     assert ".GetShape(0)" in code
     assert ".GetStride(0)" in code
@@ -62,10 +60,8 @@ def test_select_view(assert_golden):
     assert code.index(".SetStride<") < code.index("TLOAD") < code.rindex(".SetStride<") < code.index("TSTORE")
 
 
-def test_high_rank(assert_golden):
-    _, vector = capture_codegen_targets(_high_rank, normalize_arch("3510"), "")
-    code = vector.content
-    assert_golden(code, "cce")
+def test_high_rank(assert_codegen):
+    code = assert_codegen(_high_rank, target=ir.SectionKind.Vector)
     assert "TensorWrapper<half, 8>" in code
     assert ".GetStride(0)" in code
     assert ".GetStride(1)" in code and ".GetStride(7)" in code
@@ -112,7 +108,7 @@ def test_dynamic_tensor_parameters_have_independent_abi_slots():
     assert ", ".join(f"int64_t {axis}" for axis in axes) + ")" in vector.content
 
 
-def test_mx_load_checks_declared_phase_extent_and_reads_runtime_strides(assert_golden):
+def test_mx_load_checks_declared_phase_extent_and_reads_runtime_strides(assert_codegen):
     @pl.jit(arch="3510", auto_mutex=False)
     def mx_kernel(scale: pl.Tensor[[pl.DYNAMIC, pl.DYNAMIC, 2], pl.DT_FP8E8M0]):
         with pl.section_cube():
@@ -123,13 +119,12 @@ def test_mx_load_checks_declared_phase_extent_and_reads_runtime_strides(assert_g
             pl.load(tile, scale, [0, 0, 0])
             pl.load_tile(tile, scale, [0, 0, 0])
 
-    cube, _ = capture_codegen_targets(mx_kernel, normalize_arch("3510"), "")
-    assert_golden(cube.content, "cce")
-    assert "Layout::MX_A_ND" in cube.content
-    assert cube.content.count(".SetStride<2, 3>(scale_0.GetStride(0), scale_0.GetStride(1))") == 2
+    code = assert_codegen(mx_kernel, target=ir.SectionKind.Cube)
+    assert "Layout::MX_A_ND" in code
+    assert code.count(".SetStride<2, 3>(scale_0.GetStride(0), scale_0.GetStride(1))") == 2
 
 
-def test_nz_scalar_and_transfer_offsets(assert_golden):
+def test_nz_scalar_and_transfer_offsets(assert_codegen):
     @pl.jit(arch="3510", auto_mutex=False)
     def nz_offsets(x: pl.Tensor[[32, pl.DYNAMIC], pl.DT_FP16, pl.NZ], col: pl.DT_INT32):
         with pl.section_vector():
@@ -140,18 +135,16 @@ def test_nz_scalar_and_transfer_offsets(assert_golden):
             pl.load(tile, x, [0, col])
             x[0, 0] = x[1, 17]
 
-    _, vector = capture_codegen_targets(nz_offsets, normalize_arch("3510"), "")
-    assert_golden(vector.content, "cce")
+    assert_codegen(nz_offsets, target=ir.SectionKind.Vector)
 
 
-def test_hif4_scalar_access(assert_golden):
+def test_hif4_scalar_access(assert_codegen):
     @pl.jit(arch="9201", auto_mutex=False)
     def hif4_scalar(x: pl.Tensor[[128, pl.DYNAMIC], pl.DT_UINT8, pl.Layout.HIF4_A_ZZ]):
         with pl.section_vector():
             x[3, 2] = x[1, 4]
 
-    _, vector = capture_codegen_targets(hif4_scalar, normalize_arch("9201"), "")
-    assert_golden(vector.content, "cce")
+    assert_codegen(hif4_scalar, arch="9201", target=ir.SectionKind.Vector)
 
 
 @pytest.mark.parametrize("tile_offsets", [False, True])

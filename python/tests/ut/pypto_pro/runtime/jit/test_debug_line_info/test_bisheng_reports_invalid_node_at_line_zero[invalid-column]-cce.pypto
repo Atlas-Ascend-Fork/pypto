@@ -1,0 +1,5 @@
+program #entry(invalid_source) {
+    function invalid_source incast() outcast() #entry(true) #type(Opaque) {
+        return;
+    }
+}

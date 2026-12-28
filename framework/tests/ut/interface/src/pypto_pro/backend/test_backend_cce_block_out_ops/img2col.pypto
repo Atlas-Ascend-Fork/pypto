@@ -1,0 +1,1 @@
+block.img2col(%dst, %src, 0, 0, 1, 1, 1, 1, kernel_h=3, kernel_w=3, stride_h=1, stride_w=1, dilation_h=1, dilation_w=1, pad_value=0, fmap_h=8, fmap_w=8, channel_size=16)

@@ -1,0 +1,5 @@
+program #entry(unknown_source) {
+    function unknown_source incast() outcast() #entry(true) #type(InCore) {
+        return;
+    }
+}

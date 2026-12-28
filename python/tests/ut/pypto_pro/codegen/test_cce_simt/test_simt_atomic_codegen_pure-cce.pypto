@@ -1,0 +1,34 @@
+program #entry() {
+    function atomic_pure_codegen_kernel incast(tensor<3, uint64_t, tensor_view<1, ND>> %state_0, tensor<3, uint64_t, tensor_view<1, ND>> %old_0, tensor<3, half, tensor_view<1, ND>> %fp16_0, tensor<3, bfloat16_t, tensor_view<1, ND>> %bf16_0) outcast() #entry(false) #type(SimtKernel) {
+        tuple<int64_t> %_tuple_anchor_0_0 = tuple(2);
+        uint64_t %_expr_tmp_1_0 = simt.atomic_add(%state_0, tuple(2), 1);
+        block.setval(%old_0, tuple(2), %_expr_tmp_1_0);
+        atomic_pure_update(%state_0, %old_0);
+        atomic_pure_half_update(%fp16_0, %bf16_0);
+        return;
+    }
+    function atomic_pure_half_update incast(tensor<3, half, tensor_view<1, ND>> %fp16_0, tensor<3, bfloat16_t, tensor_view<1, ND>> %bf16_0) outcast() #entry(false) #type(SimtCallee) {
+        tuple<int64_t> %_tuple_anchor_0_0 = tuple(0);
+        simt.atomic_add(%fp16_0, tuple(0), 1.0);
+        tuple<int64_t> %_tuple_anchor_1_0 = tuple(1);
+        simt.atomic_max(%fp16_0, tuple(1), 2.0);
+        tuple<int64_t> %_tuple_anchor_2_0 = tuple(2);
+        simt.atomic_min(%fp16_0, tuple(2), -2.0);
+        tuple<int64_t> %_tuple_anchor_3_0 = tuple(0);
+        simt.atomic_add(%bf16_0, tuple(0), 1.0);
+        tuple<int64_t> %_tuple_anchor_4_0 = tuple(1);
+        simt.atomic_max(%bf16_0, tuple(1), 2.0);
+        tuple<int64_t> %_tuple_anchor_5_0 = tuple(2);
+        simt.atomic_min(%bf16_0, tuple(2), -2.0);
+        return;
+    }
+    function atomic_pure_update incast(tensor<3, uint64_t, tensor_view<1, ND>> %state_0, tensor<3, uint64_t, tensor_view<1, ND>> %old_0) outcast() #entry(false) #type(SimtCallee) {
+        tuple<int64_t> %_tuple_anchor_0_0 = tuple(0);
+        uint64_t %_expr_tmp_1_0 = simt.atomic_add(%state_0, tuple(0), 3);
+        block.setval(%old_0, tuple(0), %_expr_tmp_1_0);
+        tuple<int64_t> %_tuple_anchor_2_0 = tuple(1);
+        uint64_t %_expr_tmp_3_0 = simt.atomic_cas(%state_0, tuple(1), 7, 3);
+        block.setval(%old_0, tuple(1), %_expr_tmp_3_0);
+        return;
+    }
+}

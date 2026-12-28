@@ -79,6 +79,8 @@ def test_call_executes_once_when_result_unused(call, ir_name, instruction, body,
     assert len(calls) == 1
     source = _codegen(function)
     if ir_name == "block.setval":
+        # The unused assignment survives in IR but emits the same store.
+        assert_golden(function, case="setval" if body == "{call}" else "setval_assigned")
         assert_golden(source, "cce", case="setval")
     assert source.count(instruction) == 1
 

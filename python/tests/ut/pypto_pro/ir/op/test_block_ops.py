@@ -33,6 +33,8 @@ from test_common import assert_ir_matches_dump
 
 from pypto.pypto_impl import ir as _ir
 
+_GOLDEN_DIR = Path(__file__).with_suffix("")
+
 
 def _program_ir(func: ir.Function) -> str:
     return str(func)
@@ -2753,7 +2755,7 @@ def test_non_column_dn_load_accepts_descending_order():
 
     program = parse_target_program(main, ir.SectionKind.Vector).program
     function = program.get_function(main.__name__)
-    assert_ir_matches_dump(_find_call(function, "block.load"), Path(__file__).with_suffix(".pypto"))
+    assert_ir_matches_dump(_find_call(function, "block.load"), _GOLDEN_DIR / "non_column_dn_load.pypto")
 
 
 def test_non_column_dn_load_tile_accepts_descending_order():
@@ -2767,7 +2769,7 @@ def test_non_column_dn_load_tile_accepts_descending_order():
 
     program = parse_target_program(main, ir.SectionKind.Vector).program
     function = program.get_function(main.__name__)
-    assert_ir_matches_dump(_find_call(function, "block.load"), Path(__file__).with_suffix(".pypto"))
+    assert_ir_matches_dump(_find_call(function, "block.load"), _GOLDEN_DIR / "non_column_dn_load.pypto")
 
 
 @pytest.mark.parametrize("auto_mutex", [False, True])
@@ -4071,7 +4073,7 @@ def test_integer_tile_scalar_contract_preserves_valid_ir(monkeypatch):
     parsed = parse_target_program(main, ir.SectionKind.Vector)
     program, matched = parsed.program, parsed.matched
     assert matched
-    assert_ir_matches_dump(program, Path(__file__).with_name("test_integer_tile_scalar_contract.pypto"))
+    assert_ir_matches_dump(program, _GOLDEN_DIR / "integer_tile_scalar_contract.pypto")
 
 
 def test_exp_without_algo_keeps_instruction_default():

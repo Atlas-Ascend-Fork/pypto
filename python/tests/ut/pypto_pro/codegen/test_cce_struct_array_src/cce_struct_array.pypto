@@ -1,0 +1,53 @@
+program #entry() {
+    struct<CceRecArray> {
+        int64_t tag;
+        float ratio;
+    }
+
+    function cce_struct_array_kernel incast(tensor<5, int64_t, tensor_view<1, ND>> %out_0, tensor<2, int32_t, tensor_view<1, ND>> %nested_out_0, int64_t %idx_0) outcast() #entry(false) #type(pro) {
+        ptr<array<struct<CceRecArray>, 4>, Local> %_array_0_0 = local.alloc(type=array<struct<CceRecArray>, 4>);
+        ptr<array<struct<CceRecArray>, 2>, Local> %_array_1_0 = local.alloc(type=array<struct<CceRecArray>, 2>);
+        ptr<array<struct<CceRecArray>, 3>, Local> %_array_2_0 = local.alloc(type=array<struct<CceRecArray>, 3>);
+        ptr<array<array<int32_t, 4>, 2>, Local> %_array_3_0 = local.alloc(type=array<array<int32_t, 4>, 2>);
+        ptr<struct<CceRecArray>, Local> %_expr_tmp_0_0 = ptr.index(%_array_0_0, 1);
+        ptr.store(ptr.field(%_expr_tmp_0_0, field=tag), 7);
+        ptr<struct<CceRecArray>, Local> %ref_0 = ptr.index(%_array_0_0, %idx_0);
+        int64_t %idx_1 = (%idx_0 add 1);
+        ptr.store(ptr.field(%ref_0, field=tag), 5);
+        ptr<struct<CceRecArray>, Local> %_expr_tmp_1_0 = ptr.index(%_array_0_0, 2);
+        ptr.store(ptr.field(%_expr_tmp_1_0, field=ratio), 1.5);
+        ptr<struct<CceRecArray>, Local> %alias_0 = ptr.index(%_array_0_0, 1);
+        ptr.store(ptr.field(%alias_0, field=ratio), 2.5);
+        ptr<struct<CceRecArray>, Local> %_expr_tmp_2_0 = ptr.index(%_array_0_0, 1);
+        int64_t %_expr_tmp_3_0 = ptr.load(ptr.field(%_expr_tmp_2_0, field=tag));
+        block.setval(%out_0, tuple(0), %_expr_tmp_3_0);
+        int64_t %_expr_tmp_4_0 = ptr.load(ptr.field(%ref_0, field=tag));
+        block.setval(%out_0, tuple(1), %_expr_tmp_4_0);
+        ptr<struct<CceRecArray>, Local> %_expr_tmp_5_0 = ptr.index(%_array_0_0, 2);
+        int64_t %_expr_tmp_6_0 = ptr.load(ptr.field(%_expr_tmp_5_0, field=tag));
+        block.setval(%out_0, tuple(2), %_expr_tmp_6_0);
+        ptr<struct<CceRecArray>, Local> %_expr_tmp_7_0 = ptr.index(%_array_1_0, 0);
+        ptr.store(ptr.field(%_expr_tmp_7_0, field=tag), 1);
+        ptr<struct<CceRecArray>, Local> %_expr_tmp_8_0 = ptr.index(%_array_2_0, 1);
+        ptr.store(ptr.field(%_expr_tmp_8_0, field=tag), 2);
+        ptr<struct<CceRecArray>, Local> %_expr_tmp_9_0 = ptr.index(%_array_1_0, 0);
+        int64_t %_expr_tmp_10_0 = ptr.load(ptr.field(%_expr_tmp_9_0, field=tag));
+        block.setval(%out_0, tuple(3), %_expr_tmp_10_0);
+        ptr<struct<CceRecArray>, Local> %_expr_tmp_11_0 = ptr.index(%_array_2_0, 1);
+        int64_t %_expr_tmp_12_0 = ptr.load(ptr.field(%_expr_tmp_11_0, field=tag));
+        block.setval(%out_0, tuple(4), %_expr_tmp_12_0);
+        tuple<int64_t, int64_t> %_tuple_anchor_13_0 = tuple(2, 4);
+        ptr<array<int32_t, 4>, Local> %_expr_tmp_14_0 = ptr.index(%_array_3_0, 0);
+        ptr.store(ptr.index(%_expr_tmp_14_0, 1), 3);
+        ptr<array<int32_t, 4>, Local> %_expr_tmp_15_0 = ptr.index(%_array_3_0, 1);
+        ptr.store(ptr.index(%_expr_tmp_15_0, 2), 5);
+        ptr<array<int32_t, 4>, Local> %_expr_tmp_16_0 = ptr.index(%_array_3_0, 0);
+        ptr<array<int32_t, 4>, Local> %_expr_tmp_17_0 = ptr.index(%_array_3_0, 1);
+        tuple<ptr<array<int32_t, 4>, Local>, ptr<array<int32_t, 4>, Local>> %_tuple_tmp_0_0 = tuple(%_expr_tmp_16_0, %_expr_tmp_17_0);
+        int32_t %_expr_tmp_18_0 = ptr.load(ptr.index(%_expr_tmp_16_0, 1));
+        block.setval(%nested_out_0, tuple(0), %_expr_tmp_18_0);
+        int32_t %_expr_tmp_19_0 = ptr.load(ptr.index(%_expr_tmp_17_0, 2));
+        block.setval(%nested_out_0, tuple(1), %_expr_tmp_19_0);
+        return;
+    }
+}

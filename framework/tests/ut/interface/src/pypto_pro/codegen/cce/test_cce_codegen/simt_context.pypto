@@ -1,0 +1,31 @@
+program #entry(kernel) {
+    function add_scalar incast(float %value, float %delta) outcast(float) #entry(false) #type(SimtCallee) {
+        return (%value add %delta);
+    }
+    function apply_scalar incast(mutex_tile<tile<1 x 256, float, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 0> %tile, uint32_t %index, float %delta) outcast(float) #entry(false) #type(SimtCallee) {
+        float %value = block.getval(%tile, %index);
+        float %updated = add_scalar(%value, %delta);
+        store_scalar(%tile, %index, %updated);
+        return %updated;
+    }
+    function kernel incast(tensor<256, float, tensor_view<1, ND, %tensor_base>> %tensor, uint32_t %count, float %delta) outcast() #entry(true) #type(InCore) {
+        mutex_tile<tile<1 x 256, float, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 0> %tile = block.make_mutex_tile(tuple(1, 256), tuple(), tuple());
+        simt.launch(8, 4, 8, %tile, %tensor, %count, %delta, callee=simt_entry, max_threads=256);
+    }
+    function simt_entry incast(mutex_tile<tile<1 x 256, float, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 0> %tile, tensor<256, float, tensor_view<1, ND, %tensor_base>> %tensor, uint32_t %count, float %delta) outcast() #entry(false) #type(SimtVF) {
+        uint32_t %thread_x = simt.thread_idx(axis=0);
+        uint32_t %block_y = simt.block_dim(axis=1);
+        uint32_t %block_z = simt.block_idx(axis=2);
+        uint32_t %grid_x = simt.grid_dim(axis=0);
+        uint32_t %tid = simt.linear_thread_idx();
+        int32_t %warp = simt.warp_size();
+        uint32_t %rows = block.tile_valid_shape(%tile, axis=0);
+        uint32_t %cols = block.tile_valid_shape(%tile, axis=1);
+        float %updated = apply_scalar(%tile, %tid, %delta);
+        block.setval(%tensor, %tid, %updated);
+    }
+    function store_scalar incast(mutex_tile<tile<1 x 256, float, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 0> %tile, uint32_t %index, float %value) outcast() #entry(false) #type(SimtCallee) {
+        block.setval(%tile, %index, %value);
+        return;
+    }
+}

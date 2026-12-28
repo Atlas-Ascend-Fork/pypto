@@ -1,0 +1,1 @@
+block.load(%tile, %w, tuple(%cout_off, 0, 0, 0))

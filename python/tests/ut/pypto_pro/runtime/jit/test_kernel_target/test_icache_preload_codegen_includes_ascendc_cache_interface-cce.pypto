@@ -1,0 +1,6 @@
+program #entry() {
+    function probe incast() outcast() #entry(false) #type(pro) {
+        system.icache_preload(2);
+        return;
+    }
+}

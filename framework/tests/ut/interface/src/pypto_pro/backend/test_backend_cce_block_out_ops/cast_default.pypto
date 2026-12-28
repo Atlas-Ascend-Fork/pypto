@@ -1,0 +1,1 @@
+block.cast(%dst, %src, mode=3)

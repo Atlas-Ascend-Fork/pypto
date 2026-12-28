@@ -18,15 +18,6 @@ Remote transfers now spell ``pl.load``/``pl.store`` over a ``pl.make_tensor`` vi
 
 import pypto_pro.language as pl
 import pypto_pro.language.distribute as pld
-from test_common import capture_codegen_targets
-
-
-def _compile_to_cce(kernel, arch: str = "3510") -> str:
-    from pypto_pro.runtime.jit import _add_kernel_header, _assemble_cv_source
-    from pypto_pro.runtime.platform import normalize_arch
-
-    cube, vector = capture_codegen_targets(kernel, normalize_arch(arch), "")
-    return _add_kernel_header(_assemble_cv_source(cube, vector)).content
 
 
 @pl.jit(arch="3510", auto_mutex=False, enable_debug_print=False)
@@ -145,16 +136,16 @@ def _dist_simt_window_pure_kernel(win: pld.Window, buf: pl.Tensor[[8], pl.DT_INT
     pl.simt.atomic_add(signal, [tid], 1)
 
 
-def test_generated_source_matches_golden(assert_golden):
-    assert_golden(_compile_to_cce(_dist_pointer_codegen_kernel), "cce")
+def test_generated_source_matches_golden(assert_kernel_source):
+    assert_kernel_source(_dist_pointer_codegen_kernel)
 
 
-def test_simt_vf_window_remote_codegen(assert_golden):
-    assert_golden(_compile_to_cce(_dist_simt_window_codegen_kernel), "cce")
+def test_simt_vf_window_remote_codegen(assert_kernel_source):
+    assert_kernel_source(_dist_simt_window_codegen_kernel)
 
 
-def test_simt_kernel_window_remote_codegen(assert_golden):
-    assert_golden(_compile_to_cce(_dist_simt_window_pure_kernel), "cce")
+def test_simt_kernel_window_remote_codegen(assert_kernel_source):
+    assert_kernel_source(_dist_simt_window_pure_kernel)
 
 
 # --- RoCE channel plane -----------------------------------------------------------------
@@ -183,5 +174,5 @@ def _roce_channel_codegen_kernel(
         bch2.write(ch2.remote_ptr(buf), buf)
 
 
-def test_roce_channel_codegen(assert_golden):
-    assert_golden(_compile_to_cce(_roce_channel_codegen_kernel), "cce")
+def test_roce_channel_codegen(assert_kernel_source):
+    assert_kernel_source(_roce_channel_codegen_kernel)

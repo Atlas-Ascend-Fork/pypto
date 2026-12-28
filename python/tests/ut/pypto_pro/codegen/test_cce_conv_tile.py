@@ -21,15 +21,14 @@ the ConvTile is the synced tile's underlying type and its instance passes no 2-D
 no device and no bisheng.
 """
 
-import os
 from pathlib import Path
 import re
 
 import pypto_pro.language as pl
 from pypto_pro.runtime.platform import NpuArch
-from test_common import capture_codegen_targets
+from test_common import assert_kernel_matches_dump, capture_codegen_targets
 
-_GOLDEN_DIR = Path(__file__).parent / "test_cce_conv_tile_src"
+_GOLDEN_DIR = Path(__file__).with_suffix("")
 
 
 def _compile_to_cce(kernel) -> str:
@@ -44,15 +43,7 @@ def _source_golden(kernel, golden_name: str) -> str:
 
     Set PYPTO_RENDER_IR=1 to (re)generate the golden files.
     """
-    source = _compile_to_cce(kernel)
-    golden_path = _GOLDEN_DIR / f"{golden_name}.pypto.cce"
-    if os.environ.get("PYPTO_RENDER_IR"):
-        golden_path.parent.mkdir(parents=True, exist_ok=True)
-        golden_path.write_text(source.rstrip("\n") + "\n", encoding="utf-8")
-        return source
-    golden = golden_path.read_text(encoding="utf-8")
-    assert source.rstrip("\n") == golden.rstrip("\n")
-    return source
+    return assert_kernel_matches_dump(kernel, _GOLDEN_DIR / f"{golden_name}.pypto.cce")
 
 
 def _tile_alias(source: str, tile_group: str) -> str:
@@ -174,8 +165,8 @@ def _conv_valid_dims_kernel(out: pl.Tensor[[4], pl.DT_INT64], height: pl.DT_INT6
         out[3] = tile.valid_shape[3]
 
 
-def test_conv_valid_dims_after_set_validshape(assert_golden):
-    assert_golden(_compile_to_cce(_conv_valid_dims_kernel), "cce")
+def test_conv_valid_dims_after_set_validshape(assert_codegen):
+    assert_codegen(_conv_valid_dims_kernel)
 
 
 def test_conv_nc1hwc0_lowers_to_conv_tile():

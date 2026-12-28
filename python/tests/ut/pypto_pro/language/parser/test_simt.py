@@ -1509,7 +1509,7 @@ def atomic_probe_kernel(
 
 def test_simt_atomic_ir():
     program = parse_target_program(atomic_probe_kernel, ir.SectionKind.Vector).program
-    assert_ir_matches_dump(program, Path(__file__).with_name("test_simt_atomic_probe.pypto"))
+    assert_ir_matches_dump(program, Path(__file__).with_suffix("") / "atomic_probe.pypto")
 
 
 def test_simt_atomic_parse_errors():

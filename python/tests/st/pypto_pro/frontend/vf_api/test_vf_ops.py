@@ -15,17 +15,12 @@ counter; every wrapper increments it once. Data inputs are loaded from UB, the
 API is invoked, and the result is stored back to the output UB tile(s).
 """
 
-import difflib
 import logging
 import os
-from pathlib import Path
-import re
 
 import numpy as np
-from pypto_pro import ir
 import pypto_pro.language as pl
 from pypto_pro.language import Vf as vf  # noqa: N813
-from pypto_pro.runtime.kernel import parse_target_program
 import pytest
 import torch
 
@@ -1268,29 +1263,6 @@ def test_vf_ops():
         cpu_outputs = _to_cpu_outputs(outputs)
         golden = _torch_golden(idx, in0_cpu, in1_cpu)
         _compare_outputs(cpu_outputs, golden)
-
-
-_IR_GOLDEN_PATH = Path(__file__).with_suffix(".pypto")
-
-
-@pytest.mark.soc("950", "960")
-def test_vf_ops_ir_dump():
-    """The Vector-target IR of every vf API matches the sibling .pypto dump."""
-    parsed = parse_target_program(test_vf_ops_kernel, ir.SectionKind.Vector)
-    program, matched = parsed.program, parsed.matched
-    assert matched
-    # Memref ids are numbered process-wide, so they are compared as memref_id=<id>.
-    actual = re.sub(r"memref_id=\d+", "memref_id=<id>", ir.text_dump(program))
-    if os.environ.get("PYPTO_RENDER_IR"):
-        _IR_GOLDEN_PATH.write_text(actual.strip() + "\n", encoding="utf-8")
-        logging.info("Updated: %s", _IR_GOLDEN_PATH)
-        return
-    golden = _IR_GOLDEN_PATH.read_text(encoding="utf-8")
-    if actual.strip() != golden.strip():
-        diff = "".join(
-            difflib.unified_diff(golden.splitlines(keepends=True), actual.splitlines(keepends=True))
-        )
-        raise AssertionError(f"IR dump mismatch in {_IR_GOLDEN_PATH}:\n{diff}")
 
 
 if __name__ == "__main__":

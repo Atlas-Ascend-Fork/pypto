@@ -1,0 +1,7 @@
+program #entry() {
+    function probe incast() outcast() #entry(false) #type(pro) {
+        tuple<int64_t, int64_t> %cores_0 = tuple(0, 1);
+        system.bar_all();
+        return;
+    }
+}

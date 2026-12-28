@@ -85,11 +85,10 @@ def _l5101_mixed_cube_vector_kernel(x: pl.Tensor[[64, 32], pl.DT_FP16]):
             pl.store(x, ub, [index * 32, 0])
 
 
-def test_l5101_mat_vec_move_syncs_on_fix_pipe(l5101, assert_golden):
+def test_l5101_mat_vec_move_syncs_on_fix_pipe(l5101, assert_kernel_source):
     """Mat->Vec moves bytes out of L1 with TMovCbufToUb on PIPE_FIX, so the mutex must be taken
     on PIPE_FIX, not PIPE_V."""
-    cpp = _compile_to_cce(_l5101_mixed_cube_vector_kernel)
-    assert_golden("\n".join(line.rstrip() for line in cpp.splitlines()), "cce")
+    cpp = assert_kernel_source(_l5101_mixed_cube_vector_kernel, arch="5101")
 
     assert "get_buf(PIPE_MTE2," in cpp  # GM -> Mat (cube section load)
     assert "get_buf(PIPE_FIX," in cpp  # Mat -> UB copy for the vector section
@@ -195,10 +194,9 @@ def _l5101_reuse_windows(x: pl.Tensor[[160, 64], pl.DT_FP16], out: pl.Tensor[[16
             pl.store(out, window, [i * 32, 0])
 
 
-def test_l5101_extract_insert_reuse_two_slots(l5101, assert_golden):
+def test_l5101_extract_insert_reuse_two_slots(l5101, assert_kernel_source):
     """Five iterations visit slots 0, 1, 0, 1, 0 with independent producer and consumer cursors."""
-    cpp = _compile_to_cce(_l5101_reuse_windows)
-    assert_golden("\n".join(line.rstrip() for line in cpp.splitlines()), "cce")
+    cpp = assert_kernel_source(_l5101_reuse_windows, arch="5101")
     loop = cpp.split("for (", 1)[1].split("continue;", 1)[0]
     # Track each (pipe, mutex) across the transfer, including both endpoints of a copy.
     events = re.findall(r"(get_buf|rls_buf)\(PIPE_(\w+), (\w+), 0\)|\b(TLOAD|TEXTRACT|TINSERT|TSTORE)\b", loop)

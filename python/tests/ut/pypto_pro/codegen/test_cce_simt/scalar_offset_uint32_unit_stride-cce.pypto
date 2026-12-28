@@ -1,0 +1,13 @@
+program #entry() {
+    function kernel incast(tensor<2 x 1, int32_t, tensor_view<1 x 1, ND>> %data_0, tensor<2, int32_t, tensor_view<1, ND>> %out_0, uint32_t %row_0, uint32_t %col_0) outcast() #entry(false) #type(pro) {
+        int64_t %_expr_tmp_0_0 = block.getval(%data_0, tuple(%row_0, %col_0));
+        block.setval(%out_0, tuple(0), %_expr_tmp_0_0);
+        simt.launch(1, 1, 1, %data_0, %out_0, %row_0, %col_0, callee=simt_read, max_threads=1);
+        return;
+    }
+    function simt_read incast(tensor<2 x 1, int32_t, tensor_view<1 x 1, ND>> %data_0, tensor<2, int32_t, tensor_view<1, ND>> %out_0, uint32_t %row_0, uint32_t %col_0) outcast() #entry(false) #type(SimtVF) {
+        int32_t %_expr_tmp_0_0 = block.getval(%data_0, tuple(%row_0, %col_0), preserve_dtype=true);
+        block.setval(%out_0, tuple(1), %_expr_tmp_0_0);
+        return;
+    }
+}

@@ -34,6 +34,7 @@ from test_common import assert_ir_matches_dump
 
 from pypto.pypto_impl import ir
 
+_GOLDEN_DIR = Path(__file__).with_suffix("")
 SPAN = ir.Span.unknown()
 FRACTAL = 2560  # (64 / 16 + 1) * 512B: the diagonal step used by the KDA case
 
@@ -1169,20 +1170,16 @@ def _kernel_fallback(_e: pl.DT_INT64):
     pl.move((d0, d1), (s0, s1))
 
 
-def _golden(name):
-    return Path(__file__).with_name(name)
-
-
 def _function(kernel):
     return parse_target_program(kernel, ir.SectionKind.Cube).program.get_function(kernel.__name__)
 
 
 def test_move_many_ir_matches_dump():
-    assert_ir_matches_dump(_function(_kernel_merge4), _golden("test_move_many_merge.pypto"))
+    assert_ir_matches_dump(_function(_kernel_merge4), _GOLDEN_DIR / "merge.pypto")
 
 
 def test_move_many_fallback_ir_matches_dump():
-    assert_ir_matches_dump(_function(_kernel_fallback), _golden("test_move_many_fallback.pypto"))
+    assert_ir_matches_dump(_function(_kernel_fallback), _GOLDEN_DIR / "fallback.pypto")
 
 
 @pytest.mark.parametrize("kernel", [_cg_merge4_int8, _cg_merge4_fp32])
@@ -1231,9 +1228,9 @@ def test_codegen_emits_strided_call_for_8bit_float(kernel):
     assert "data(), 1, 4, 5, 5);" in src
 
 
-def test_move_many_strided_call_golden(assert_golden):
+def test_move_many_strided_call_golden(assert_codegen):
     """Full CCE golden: one strided call, its exact stride/count, no extra moves."""
-    assert_golden(_codegen_source(_cg_merge4_l0a), "cce")
+    assert_codegen(_cg_merge4_l0a)
 
 
 def test_codegen_uses_actual_m_step():

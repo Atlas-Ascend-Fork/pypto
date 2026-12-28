@@ -1,0 +1,23 @@
+program #entry(kernel) {
+    function kernel incast(tensor<32 x 32, half, tensor_view<32 x 1, ND, %tensor_base>> %tensor) outcast() #entry(true) #type(InCore) {
+        mutex_tile<tile<16 x 16, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 0> %tile = block.make_mutex_tile(tuple(16, 16), tuple(), tuple());
+        block.load(%tile, %tensor, tuple(0, 0), l2_cache_mode=0);
+        block.load(%tile, %tensor, tuple(0, 0), l2_cache_mode=1);
+        block.load(%tile, %tensor, tuple(0, 0), l2_cache_mode=2);
+        block.load(%tile, %tensor, tuple(0, 0), l2_cache_mode=3);
+        block.load(%tile, %tensor, tuple(0, 0), l2_cache_mode=4);
+        block.load(%tile, %tensor, tuple(0, 0), l2_cache_mode=5);
+        block.store(%tensor, %tile, tuple(0, 0), l2_cache_mode=0);
+        block.store(%tensor, %tile, tuple(0, 0), l2_cache_mode=1);
+        block.store(%tensor, %tile, tuple(0, 0), l2_cache_mode=2);
+        block.store(%tensor, %tile, tuple(0, 0), l2_cache_mode=3);
+    }
+}
+program #entry(kernel) {
+    function kernel incast(tensor<32 x 32, float, tensor_view<32 x 1, ND, %fp32_tensor_base>> %fp32_tensor, tensor<32 x 32, int8_t, tensor_view<32 x 1, ND, %int8_tensor_base>> %int8_tensor) outcast() #entry(true) #type(InCore) {
+        mutex_tile<tile<16 x 16, float, tile_view<-1 x -1>, hw_info<col_major, row_major, 1024, null, normal>>, 0> %acc_tile = block.make_mutex_tile(tuple(16, 16), tuple(), tuple());
+        mutex_tile<tile<1 x 16, int64_t, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 0> %scaling_tile = block.make_mutex_tile(tuple(1, 16), tuple(), tuple());
+        block.store(%fp32_tensor, %acc_tile, tuple(0, 0), l2_cache_mode=2, phase=2);
+        block.store(%int8_tensor, %acc_tile, tuple(0, 0), %scaling_tile, phase=2, l2_cache_mode=3);
+    }
+}

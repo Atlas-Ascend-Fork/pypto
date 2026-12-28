@@ -1,0 +1,9 @@
+program #entry() {
+    function _basic_kernel incast(tensor<1, int32_t, tensor_view<1, ND>> %out_0) outcast() #entry(false) #type(pro) {
+        ptr<array<int32_t, 8>, Local> %_array_0_0 = local.alloc(type=array<int32_t, 8>);
+        ptr.store(ptr.index(%_array_0_0, 0), 7);
+        int32_t %_expr_tmp_0_0 = ptr.load(ptr.index(%_array_0_0, 0));
+        block.setval(%out_0, 0, %_expr_tmp_0_0);
+        return;
+    }
+}

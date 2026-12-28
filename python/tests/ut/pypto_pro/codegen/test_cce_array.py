@@ -10,15 +10,6 @@
 """Generated-C++ checks for ``pl.array`` scalar arrays."""
 
 import pypto_pro.language as pl
-from pypto_pro.runtime.platform import NpuArch
-from test_common import capture_codegen_targets
-
-
-def _compile_to_cce(kernel) -> str:
-    from pypto_pro.runtime.jit import _assemble_cv_source
-
-    cube, vector = capture_codegen_targets(kernel, NpuArch.DAV_3510, "")
-    return _assemble_cv_source(cube, vector).content
 
 
 @pl.jit(auto_mutex=False)
@@ -73,21 +64,21 @@ def _inside_loop_kernel(out: pl.Tensor[[8], pl.DT_INT32]):
             pl.setval(out, i, datas[0])
 
 
-def test_array_basic_codegen(assert_golden):
-    assert_golden(_compile_to_cce(_basic_kernel), "cce")
+def test_array_basic_codegen(assert_codegen):
+    assert_codegen(_basic_kernel)
 
 
-def test_array_alias_codegen(assert_golden):
-    assert_golden(_compile_to_cce(_alias_kernel), "cce")
+def test_array_alias_codegen(assert_codegen):
+    assert_codegen(_alias_kernel)
 
 
-def test_array_independent_codegen(assert_golden):
-    assert_golden(_compile_to_cce(_independent_kernel), "cce")
+def test_array_independent_codegen(assert_codegen):
+    assert_codegen(_independent_kernel)
 
 
-def test_array_outside_loop_codegen(assert_golden):
-    assert_golden(_compile_to_cce(_outside_loop_kernel), "cce")
+def test_array_outside_loop_codegen(assert_codegen):
+    assert_codegen(_outside_loop_kernel)
 
 
-def test_array_inside_loop_codegen(assert_golden):
-    assert_golden(_compile_to_cce(_inside_loop_kernel), "cce")
+def test_array_inside_loop_codegen(assert_codegen):
+    assert_codegen(_inside_loop_kernel)

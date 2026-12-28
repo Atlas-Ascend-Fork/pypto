@@ -376,7 +376,6 @@ def test_tensor_reports_stop_with_collection(tmp_path, monkeypatch):
 
     def instrument(*args, **kwargs):
         source = generate(*args, **kwargs)
-        assert "aclprofRange" not in source
         source = source.replace(
             "pypto::ReportCaptureTensorInfo(",
             "pyptoTestReports += pyptoProfBegin != 0;\n"

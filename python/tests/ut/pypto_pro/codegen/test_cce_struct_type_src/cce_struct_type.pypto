@@ -1,0 +1,48 @@
+program #entry() {
+    struct<CceRec> {
+        int64_t tag;
+        float ratio;
+    }
+
+    struct<CceRecPair> {
+        int64_t x;
+        int64_t y;
+    }
+
+    function cce_struct_type_kernel incast(tensor<2, float, tensor_view<1, ND>> %out_0, tensor<2, int64_t, tensor_view<1, ND>> %ints_0, int64_t %select_0) outcast() #entry(false) #type(pro) {
+        ptr<struct<CceRec>, Local> %_struct_0_0 = local.alloc(type=struct<CceRec>);
+        ptr<struct<CceRecPair>, Local> %_struct_1_0 = local.alloc(type=struct<CceRecPair>);
+        ptr<struct<CceRecPair>, Local> %_struct_2_0 = local.alloc(type=struct<CceRecPair>);
+        ptr.store(ptr.field(%_struct_0_0, field=tag), 7);
+        ptr.store(ptr.field(%_struct_0_0, field=ratio), 2.0);
+        float %snapshot_0 = ptr.load(ptr.field(%_struct_0_0, field=ratio));
+        ptr.store(ptr.field(%_struct_0_0, field=ratio), 1.5);
+        ptr.store(ptr.field(%_struct_0_0, field=tag), 9);
+        ptr.store(ptr.field(%_struct_1_0, field="x"), 2);
+        ptr.store(ptr.field(%_struct_1_0, field=y), 1);
+        ptr.store(ptr.field(%_struct_2_0, field="x"), 3);
+        ptr.store(ptr.field(%_struct_2_0, field=y), 4);
+        bool %_expr_tmp_0_0 = (%select_0 gt 0);
+        if %_expr_tmp_0_0 then {
+            ptr.store(ptr.field(%_struct_1_0, field="x"), 5);
+            yield;
+        } else {
+            yield;
+        }
+        for %i__iterator_0 inrange 0, 2, 1 iter { } {
+            int64_t %i_0 = %i__iterator_0;
+            int64_t %_expr_tmp_1_0 = ptr.load(ptr.field(%_struct_1_0, field="x"));
+            int64_t %_expr_tmp_2_0 = (%_expr_tmp_1_0 add %i_0);
+            ptr.store(ptr.field(%_struct_1_0, field="x"), %_expr_tmp_2_0);
+            continue;
+        }
+        block.setval(%out_0, tuple(0), %snapshot_0);
+        float %_expr_tmp_3_0 = ptr.load(ptr.field(%_struct_0_0, field=ratio));
+        block.setval(%out_0, tuple(1), %_expr_tmp_3_0);
+        int64_t %_expr_tmp_4_0 = ptr.load(ptr.field(%_struct_1_0, field="x"));
+        block.setval(%ints_0, tuple(0), %_expr_tmp_4_0);
+        int64_t %_expr_tmp_5_0 = ptr.load(ptr.field(%_struct_2_0, field=y));
+        block.setval(%ints_0, tuple(1), %_expr_tmp_5_0);
+        return;
+    }
+}

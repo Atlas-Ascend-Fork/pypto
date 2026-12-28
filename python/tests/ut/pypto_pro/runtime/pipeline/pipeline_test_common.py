@@ -72,10 +72,12 @@ def transform(kernel) -> Transformed:
     return Transformed(kernel, kd, facts)
 
 
+def target_dump_path(test_file: str, case: str, target: ir.SectionKind) -> Path:
+    return Path(test_file).with_suffix("") / f"{case}-{target.name.lower()}.pypto"
+
+
 def assert_targets_match_dumps(result: Transformed, test_file: str, case: str) -> None:
-    """Each target's IR matches its dump ``<test file>__<case>__<target>.pypto`` beside the test file."""
-    test_path = Path(test_file)
+    """Compare the Cube and Vector programs with their respective IR dumps."""
     for target in (ir.SectionKind.Cube, ir.SectionKind.Vector):
         program, _ = result.parse_target(target)
-        golden_path = test_path.with_name(f"{test_path.stem}__{case}__{target.name.lower()}.pypto")
-        assert_ir_matches_dump(program, golden_path)
+        assert_ir_matches_dump(program, target_dump_path(test_file, case, target))

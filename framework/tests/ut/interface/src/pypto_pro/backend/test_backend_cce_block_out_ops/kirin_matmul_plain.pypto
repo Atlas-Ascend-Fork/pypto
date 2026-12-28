@@ -1,0 +1,8 @@
+program #entry(kernel) {
+    function kernel incast() outcast() #entry(true) #type(InCore) {
+        mutex_tile<tile<64 x 64, half, tile_view<-1 x -1>, hw_info<col_major, row_major, 512, null, normal>>, 0> %dst = block.make_mutex_tile(tuple(64, 64), tuple(), tuple());
+        mutex_tile<tile<64 x 64, half, tile_view<-1 x -1>, hw_info<col_major, row_major, 512, null, normal>>, 0> %lhs = block.make_mutex_tile(tuple(64, 64), tuple(), tuple());
+        mutex_tile<tile<64 x 64, half, tile_view<-1 x -1>, hw_info<row_major, col_major, 512, null, normal>>, 0> %rhs = block.make_mutex_tile(tuple(64, 64), tuple(), tuple());
+        block.matmul(%dst, %lhs, %rhs, phase=2);
+    }
+}

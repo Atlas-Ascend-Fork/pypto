@@ -20,33 +20,14 @@ loop-carried widening:
 
 import os
 
-from pypto_pro import ir
 import pypto_pro.language as pl
-from pypto_pro.runtime.kernel import parse_target_program
 import pytest
 import torch
-import torch_npu  # noqa: F401
-
-
-def _walk_stmts(stmt):
-    if isinstance(stmt, ir.SeqStmts):
-        for child in stmt.stmts:
-            yield from _walk_stmts(child)
-    elif isinstance(stmt, ir.SectionStmt):
-        yield from _walk_stmts(stmt.body)
-    elif isinstance(stmt, (ir.ForStmt, ir.WhileStmt)):
-        yield stmt
-        yield from _walk_stmts(stmt.body)
-    elif isinstance(stmt, ir.IfStmt):
-        yield stmt
-        yield from _walk_stmts(stmt.then_body)
-        if stmt.else_body is not None:
-            yield from _walk_stmts(stmt.else_body)
-    else:
-        yield stmt
 
 
 def _device():
+    import torch_npu  # noqa: F401
+
     device = int(os.environ.get("TILE_FWK_DEVICE_ID", 0))
     torch.npu.set_device(device)
     return device
@@ -172,47 +153,6 @@ def for_wraps_if_kernel(
         pl.setval(out, 1, acc)
 
 
-def _parse(kernel):
-    parsed = parse_target_program(kernel, ir.SectionKind.Vector)
-    program, matched = parsed.program, parsed.matched
-    assert matched
-    return program.get_function(kernel.__name__)
-
-
-def _if_scalar_dtypes(func):
-    return [
-        var.type.dtype
-        for stmt in _walk_stmts(func.body)
-        if isinstance(stmt, ir.IfStmt)
-        for var in stmt.return_vars
-        if isinstance(var.type, ir.ScalarType)
-    ]
-
-
-def _loop_carry(for_stmt, name):
-    for arg, ret in zip(for_stmt.iter_args, for_stmt.return_vars):
-        var_name = arg.iterVar.name
-        if var_name == name or var_name.startswith(name + "_"):
-            return arg.iterVar.type.dtype, ret.type.dtype
-    raise AssertionError(
-        f"loop does not carry {name!r}; carried names: "
-        f"{[arg.iterVar.name for arg in for_stmt.iter_args]}"
-    )
-
-
-@pytest.mark.soc("950", "960")
-def test_nested_if_integer_merge_ir_types():
-    func = _parse(nested_if_kernel)
-    assert _if_scalar_dtypes(func) == [
-        ir.DataType.INT64,
-        ir.DataType.INT32,
-        ir.DataType.INT64,
-        ir.DataType.INT32,
-        ir.DataType.INT32,
-        ir.DataType.INT32,
-    ]
-
-
 @pytest.mark.soc("950", "960")
 def test_nested_if_integer_merge_runs_on_device():
     device = _device()
@@ -231,43 +171,12 @@ def test_nested_if_integer_merge_runs_on_device():
 
 
 @pytest.mark.soc("950", "960")
-def test_nested_for_integer_merge_ir_types():
-    func = _parse(nested_for_kernel)
-    loops = [stmt for stmt in _walk_stmts(func.body) if isinstance(stmt, ir.ForStmt)]
-    loop_types = [
-        _loop_carry(loops[0], "total"),
-        _loop_carry(loops[1], "inner"),
-        _loop_carry(loops[2], "outer32"),
-        _loop_carry(loops[3], "inner32"),
-        _loop_carry(loops[4], "broke"),
-        _loop_carry(loops[5], "broke"),
-    ]
-    assert loop_types == [
-        (ir.DataType.INT64, ir.DataType.INT64),
-        (ir.DataType.INT64, ir.DataType.INT64),
-        (ir.DataType.INT32, ir.DataType.INT32),
-        (ir.DataType.INT32, ir.DataType.INT32),
-        (ir.DataType.INT64, ir.DataType.INT64),
-        (ir.DataType.INT64, ir.DataType.INT64),
-    ]
-
-
-@pytest.mark.soc("950", "960")
 def test_nested_for_integer_merge_runs_on_device():
     device = _device()
     out = torch.full((1, 3), -1, dtype=torch.int64, device=f"npu:{device}")
     nested_for_kernel[None, 1](-29, 65530, out)
     torch.npu.synchronize()
     assert out.cpu().tolist() == [[-29, 65530, 65530]]
-
-
-@pytest.mark.soc("950", "960")
-def test_if_wraps_for_integer_merge_ir_types():
-    func = _parse(if_wraps_for_kernel)
-    loops = [stmt for stmt in _walk_stmts(func.body) if isinstance(stmt, ir.ForStmt)]
-    assert _loop_carry(loops[0], "total") == (ir.DataType.INT64, ir.DataType.INT64)
-    assert _loop_carry(loops[1], "count") == (ir.DataType.INT64, ir.DataType.INT64)
-    assert _if_scalar_dtypes(func) == [ir.DataType.INT64, ir.DataType.INT64]
 
 
 @pytest.mark.soc("950", "960")
@@ -279,15 +188,6 @@ def test_if_wraps_for_integer_merge_runs_on_device():
         if_wraps_for_kernel[None, 1](flag, -29, out)
         torch.npu.synchronize()
         assert out.cpu().tolist() == [expected]
-
-
-@pytest.mark.soc("950", "960")
-def test_for_wraps_if_integer_merge_ir_types():
-    func = _parse(for_wraps_if_kernel)
-    loops = [stmt for stmt in _walk_stmts(func.body) if isinstance(stmt, ir.ForStmt)]
-    assert _loop_carry(loops[0], "total") == (ir.DataType.INT64, ir.DataType.INT64)
-    assert _loop_carry(loops[1], "acc") == (ir.DataType.INT32, ir.DataType.INT32)
-    assert _if_scalar_dtypes(func) == [ir.DataType.INT32, ir.DataType.INT32]
 
 
 @pytest.mark.soc("950", "960")

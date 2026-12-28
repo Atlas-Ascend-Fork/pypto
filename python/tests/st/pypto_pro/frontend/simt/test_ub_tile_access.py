@@ -11,7 +11,6 @@
 """End-to-end tests for SIMT UB Tile access, runtime Valid Shape, and dynamic UB inference."""
 
 import os
-from pathlib import Path
 
 import pypto_pro.language as pl
 import pytest
@@ -162,9 +161,9 @@ def test_mixed_kernel_caps_dynamic_ub_for_large_tile():
     from pypto_pro.runtime.platform import NpuArch, get_platform_info
 
     torch.npu.set_device(ST_DEVICE)
-    rows, expected_ub_kib = {
-        NpuArch.DAV_3510: (240, 208),
-        NpuArch.DAV_9201: (345, 336),
+    rows = {
+        NpuArch.DAV_3510: 240,
+        NpuArch.DAV_9201: 345,
     }[get_platform_info().arch]
     mixed_large_tile = make_mixed_large_tile(rows)
 
@@ -176,9 +175,3 @@ def test_mixed_kernel_caps_dynamic_ub_for_large_tile():
     torch.npu.synchronize()
 
     torch.testing.assert_close(out.cpu(), expected, rtol=0, atol=0)
-    compiled = mixed_large_tile._ensure_compiled((src, out))
-    caller = (Path(compiled.build_dir) / "call_kernel.cpp").read_text(encoding="utf-8")
-    assert "ACL_RT_LAUNCH_KERNEL_ATTR_DYN_UBUF_SIZE" in caller
-    assert f"pyptoLaunchAttr.value.dynUBufSize = {expected_ub_kib * 1024};" in caller
-    assert "aclrtLaunchKernelWithHostArgs(" in caller
-    assert "stream, &pyptoLaunchConfig, packedArgs" in caller

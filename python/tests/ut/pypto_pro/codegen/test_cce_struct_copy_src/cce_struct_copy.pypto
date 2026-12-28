@@ -1,0 +1,58 @@
+program #entry() {
+    struct<CceCopyChild> {
+        int64_t x;
+        int64_t y;
+    }
+
+    struct<CceCopyOuter> {
+        struct<CceCopyChild> child;
+        array<array<int64_t, 2>, 2> flags;
+        array<struct<CceCopyChild>, 2> children;
+    }
+
+    function cce_struct_copy_kernel incast(tensor<4, int64_t, tensor_view<1, ND>> %out_0) outcast() #entry(false) #type(pro) {
+        ptr<struct<CceCopyOuter>, Local> %_struct_0_0 = local.alloc(type=struct<CceCopyOuter>);
+        ptr<struct<CceCopyOuter>, Local> %_copy_1_0 = local.alloc(type=struct<CceCopyOuter>);
+        ptr<array<struct<CceCopyChild>, 2>, Local> %_array_2_0 = local.alloc(type=array<struct<CceCopyChild>, 2>);
+        ptr<array<struct<CceCopyChild>, 2>, Local> %_array_3_0 = local.alloc(type=array<struct<CceCopyChild>, 2>);
+        ptr.store(ptr.field(ptr.field(%_struct_0_0, field=child), field="x"), 1);
+        ptr.store(ptr.field(ptr.field(%_struct_0_0, field=child), field=y), 2);
+        ptr.store(ptr.index(ptr.index(ptr.field(%_struct_0_0, field=flags), 0), 0), 1);
+        ptr.store(ptr.index(ptr.index(ptr.field(%_struct_0_0, field=flags), 0), 1), 2);
+        ptr.store(ptr.index(ptr.index(ptr.field(%_struct_0_0, field=flags), 1), 0), 3);
+        ptr.store(ptr.index(ptr.index(ptr.field(%_struct_0_0, field=flags), 1), 1), 4);
+        ptr.store(ptr.field(ptr.index(ptr.field(%_struct_0_0, field=children), 0), field="x"), 5);
+        ptr.store(ptr.field(ptr.index(ptr.field(%_struct_0_0, field=children), 0), field=y), 6);
+        ptr.store(ptr.field(ptr.index(ptr.field(%_struct_0_0, field=children), 1), field="x"), 7);
+        ptr.store(ptr.field(ptr.index(ptr.field(%_struct_0_0, field=children), 1), field=y), 8);
+        ptr.copy(%_copy_1_0, %_struct_0_0);
+        ptr<array<array<int64_t, 2>, 2>, Local> %_expr_tmp_0_0 = ptr.field(%_copy_1_0, field=flags);
+        ptr<array<int64_t, 2>, Local> %_expr_tmp_1_0 = ptr.index(%_expr_tmp_0_0, 0);
+        ptr.store(ptr.index(%_expr_tmp_1_0, 0), 9);
+        ptr<array<struct<CceCopyChild>, 2>, Local> %_expr_tmp_2_0 = ptr.field(%_copy_1_0, field=children);
+        ptr<struct<CceCopyChild>, Local> %_expr_tmp_3_0 = ptr.index(%_expr_tmp_2_0, 0);
+        ptr<array<struct<CceCopyChild>, 2>, Local> %_expr_tmp_4_0 = ptr.field(%_struct_0_0, field=children);
+        ptr.copy(ptr.index(%_expr_tmp_4_0, 1), %_expr_tmp_3_0);
+        ptr<array<array<int64_t, 2>, 2>, Local> %_expr_tmp_5_0 = ptr.field(%_copy_1_0, field=flags);
+        ptr.copy(ptr.field(%_struct_0_0, field=flags), %_expr_tmp_5_0);
+        ptr<struct<CceCopyChild>, Local> %_expr_tmp_6_0 = ptr.index(%_array_3_0, 1);
+        ptr.store(ptr.field(%_expr_tmp_6_0, field="x"), 3);
+        ptr<struct<CceCopyChild>, Local> %_expr_tmp_7_0 = ptr.index(%_array_3_0, 1);
+        ptr.copy(ptr.index(%_array_2_0, 0), %_expr_tmp_7_0);
+        ptr<struct<CceCopyChild>, Local> %_expr_tmp_8_0 = ptr.field(%_copy_1_0, field=child);
+        int64_t %_expr_tmp_9_0 = ptr.load(ptr.field(%_expr_tmp_8_0, field="x"));
+        block.setval(%out_0, tuple(0), %_expr_tmp_9_0);
+        ptr<array<struct<CceCopyChild>, 2>, Local> %_expr_tmp_10_0 = ptr.field(%_struct_0_0, field=children);
+        ptr<struct<CceCopyChild>, Local> %_expr_tmp_11_0 = ptr.index(%_expr_tmp_10_0, 1);
+        int64_t %_expr_tmp_12_0 = ptr.load(ptr.field(%_expr_tmp_11_0, field="x"));
+        block.setval(%out_0, tuple(1), %_expr_tmp_12_0);
+        ptr<array<array<int64_t, 2>, 2>, Local> %_expr_tmp_13_0 = ptr.field(%_struct_0_0, field=flags);
+        ptr<array<int64_t, 2>, Local> %_expr_tmp_14_0 = ptr.index(%_expr_tmp_13_0, 0);
+        int64_t %_expr_tmp_15_0 = ptr.load(ptr.index(%_expr_tmp_14_0, 0));
+        block.setval(%out_0, tuple(2), %_expr_tmp_15_0);
+        ptr<struct<CceCopyChild>, Local> %_expr_tmp_16_0 = ptr.index(%_array_2_0, 0);
+        int64_t %_expr_tmp_17_0 = ptr.load(ptr.field(%_expr_tmp_16_0, field="x"));
+        block.setval(%out_0, tuple(3), %_expr_tmp_17_0);
+        return;
+    }
+}

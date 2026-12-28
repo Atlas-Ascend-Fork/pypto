@@ -15,7 +15,6 @@ Exhaustive dtype contracts and operation-to-intrinsic mappings belong to the
 native tests. Device coverage lives in the sanitizer ST test_sanitizer_simt.py.
 """
 
-from pathlib import Path
 import re
 from tempfile import TemporaryDirectory
 
@@ -42,11 +41,6 @@ def _compile_to_cce(kernel, arch: str | None = None, *, sanitizer=None) -> str:
         patch.setattr(kernel, "_sanitizer", kernel._sanitizer if sanitizer is None else sanitizer)
         prepared = _parse_ir(kernel, arch=normalize_arch(arch) if arch else get_current_arch(), build_dir=build_dir)
         return _codegen(prepared).content
-
-
-def _assert_cpp_golden(cpp, name):
-    golden = Path(__file__).with_name(f"test_cce_simt__{name}.pypto.cce").read_text(encoding="utf-8")
-    assert cpp.rstrip("\n") == golden.rstrip("\n")
 
 
 def _statement_calls(stmt):
@@ -510,9 +504,8 @@ def test_sanitizer_simt_preserves_nested_helper_calls_and_return_access():
      (_simt_tile_codegen_kernel, "sanitizer_disabled_tile"),
      (_simt_callee_codegen_kernel, "sanitizer_disabled_callee")),
 )
-def test_sanitizer_disabled_keeps_simt_abi_unchanged(kernel, golden_name):
-    cpp = _compile_to_cce(kernel)
-    _assert_cpp_golden(cpp, golden_name)
+def test_sanitizer_disabled_keeps_simt_abi_unchanged(kernel, golden_name, simt_arch, assert_kernel_source):
+    cpp = assert_kernel_source(kernel, arch=simt_arch, case=golden_name)
     assert "sanitizer_log" not in cpp
     assert "__log_rec" not in cpp
 
@@ -549,11 +542,12 @@ def _scalar_offset_paths_kernel(index_dtype, columns):
     [(pl.DT_UINT32, 1, "scalar_offset_uint32_unit_stride"),
      (pl.DT_UINT64, 2, "scalar_offset_uint64")],
 )
-def test_scalar_coordinate_lowering_agrees_across_simd_and_simt(index_dtype, columns, golden_name):
+def test_scalar_coordinate_lowering_agrees_across_simd_and_simt(
+    index_dtype, columns, golden_name, simt_arch, assert_kernel_source,
+):
     # Both function modes retain tuples until the same backend lowering.
     # The complete source pins integer promotion and unit-stride behavior.
-    cpp = _compile_to_cce(_scalar_offset_paths_kernel(index_dtype, columns))
-    _assert_cpp_golden(cpp, golden_name)
+    assert_kernel_source(_scalar_offset_paths_kernel(index_dtype, columns), arch=simt_arch, case=golden_name)
 
 
 
@@ -731,7 +725,7 @@ def test_simt_warp_codegen_connects_each_operation_family_to_cce():
     assert "asc_" not in function
 
 
-def test_simt_nop_codegen(assert_golden):
+def test_simt_nop_codegen(simt_arch, assert_kernel_source):
     @pl.vector_function(mode="simt", max_threads=32)
     def nop_probe():
         pl.simt.nop(256)
@@ -741,14 +735,12 @@ def test_simt_nop_codegen(assert_golden):
         with pl.section_vector():
             nop_probe[32]()
 
-    program = parse_target_program(kernel, ir.SectionKind.Vector).program
-    assert_golden(program, "vector-ir", case="test_simt_nop_codegen")
-    assert_golden(_compile_to_cce(kernel), "cce", case="test_simt_nop_codegen")
+    assert_kernel_source(kernel, arch=simt_arch, case="test_simt_nop_codegen")
 
 
-def test_simt_atomic_codegen(assert_golden):
+def test_simt_atomic_codegen(simt_arch, assert_kernel_source):
     for case, kernel in (("mixed", atomic_codegen_kernel), ("pure", atomic_pure_codegen_kernel)):
-        assert_golden(_compile_to_cce(kernel), "cce", case=f"test_simt_atomic_codegen_{case}")
+        assert_kernel_source(kernel, arch=simt_arch, case=f"test_simt_atomic_codegen_{case}")
 
 
 def test_simt_callee_codegen_emits_native_nested_calls_and_tile_abi():

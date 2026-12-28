@@ -1881,8 +1881,9 @@ TEST(CCECodegenTest, GeneratesTensorDescriptorAndLoadFromAccessShape)
                                                      ir::Span::Unknown());
 
     CCECodegen codegen(ir::SectionKind::Vector);
-    std::string generated = codegen.GenerateSingle(MakeProgram(body, {input}), npu::tile_fwk::NPUArch::DAV_3510);
-    EXPECT_EQ(generated, ReadCceGolden("descriptor_load.pypto.cce"));
+    const auto program = MakeProgram(body, {input});
+    std::string generated = codegen.GenerateSingle(program, npu::tile_fwk::NPUArch::DAV_3510);
+    EXPECT_EQ(generated, ReadCceGolden("descriptor_load.pypto.cce", program));
 
     EXPECT_NE(generated.find("TensorWrapper<half, 2>{input_ptr,"), std::string::npos);
     EXPECT_NE(generated.find("pto::TileShape2D<half, pto::DYNAMIC, pto::DYNAMIC, Layout::ND>"), std::string::npos);
@@ -1918,8 +1919,9 @@ TEST(CCECodegenTest, ResolvesTensorAliasAndTransposeLayout)
                                                      ir::Span::Unknown());
 
     CCECodegen codegen(ir::SectionKind::Vector);
-    std::string generated = codegen.GenerateSingle(MakeProgram(body, {input}), npu::tile_fwk::NPUArch::DAV_3510);
-    EXPECT_EQ(generated, ReadCceGolden("tensor_alias_transpose.pypto.cce"));
+    const auto program = MakeProgram(body, {input});
+    std::string generated = codegen.GenerateSingle(program, npu::tile_fwk::NPUArch::DAV_3510);
+    EXPECT_EQ(generated, ReadCceGolden("tensor_alias_transpose.pypto.cce", program));
 
     EXPECT_NE(generated.find("pto::DYNAMIC, Layout::DN>"), std::string::npos);
     EXPECT_NE(generated.find("__transfer0.SetStride<3, 4>(input.GetStride(1), input.GetStride(0))"), std::string::npos);

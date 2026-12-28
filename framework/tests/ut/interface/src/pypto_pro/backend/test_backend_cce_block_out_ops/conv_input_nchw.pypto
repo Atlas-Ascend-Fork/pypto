@@ -1,0 +1,1 @@
+block.load(%tile, %x, tuple(0, 0, 0, 0))

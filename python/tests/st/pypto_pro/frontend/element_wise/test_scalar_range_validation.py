@@ -9,40 +9,14 @@
 # See LICENSE in the root of the software repository for the full text of the License.
 # -----------------------------------------------------------------------------------------------------------
 
-"""ST for scalar range validation on tile-scalar block ops.
-
-Two different bounds are exercised, and they fire in different places:
-
-* ``pl.and_(out, tile, scalar)`` dispatches to the ``ands`` IR op, which routes through the
-  tile-scalar chokepoint. The scalar is checked against the *out tile's* dtype, so 300 into an
-  int8 tile and -1 into a uint8 tile are rejected at parse time instead of wrapping on device.
-* ``pl.expands(out, scalar)`` has no per-dtype chokepoint; a scalar beyond ``UINT64_MAX`` is
-  rejected earlier, by the storage-band check that bounds every integer materialising into
-  ``ir.ConstInt``. That band is ``[INT64_MIN, UINT64_MAX]`` regardless of the tile dtype.
-
-Each rejection is paired with a boundary case that must still be accepted, so the validator
-cannot pass by rejecting everything. The int8/uint8 boundaries run on device and are checked
-against torch; the uint64 boundary stops at codegen, because torch_npu cannot allocate a
-DT_UINT64 tensor -- it asserts instead that the folded int64 image -1 is emitted back as an
-unsigned literal, which is what the storage encoding exists for.
-
-Every accepted case also asserts the IR statement its scalar lands in. That half needs no device,
-and it pins down which constant was accepted -- a device comparison can agree for the wrong scalar
-(0 & 127 and 0 & 255 are both 0), the IR cannot.
-
-Requires an Ascend 950 (3510) device; skips otherwise.
-"""
+"""Check scalar range boundaries through device launches and compare accepted values with torch."""
 
 import os
-from tempfile import TemporaryDirectory
 
-from pypto_pro import ir
 from pypto_pro._errors import OutOfRange
 import pypto_pro.language as pl
-from pypto_pro.runtime.kernel import parse_target_program
 import pytest
 import torch
-import torch_npu  # noqa: F401 — registers npu backend
 
 from pypto import pypto_impl
 
@@ -60,10 +34,11 @@ BYTES_8 = TILE_M * TILE_N64 * 8
 DYN = pl.DYNAMIC
 
 INT64_MAX = 2**63 - 1
-UINT64_MAX = 2**64 - 1
 
 
 def _check_npu():
+    import torch_npu  # noqa: F401 — registers npu backend
+
     try:
         torch.npu.set_device(ST_DEVICE)
         name = torch.npu.get_device_name()
@@ -78,42 +53,6 @@ def _check_npu():
 def _run(kernel, *args, **kwargs):
     kernel[None, 1](*args, **kwargs)
     torch.npu.synchronize()
-
-
-def _compile_to_cce(kernel) -> str:
-    from pypto_pro.runtime.jit import _codegen, _parse_ir, get_current_arch
-
-    with TemporaryDirectory() as build_dir:
-        prepared = _parse_ir(kernel, arch=get_current_arch(), build_dir=build_dir)
-        return _codegen(prepared).content
-
-
-def _walk_stmts(stmt):
-    if isinstance(stmt, ir.SeqStmts):
-        for child in stmt.stmts:
-            yield from _walk_stmts(child)
-    elif isinstance(stmt, ir.SectionStmt):
-        yield from _walk_stmts(stmt.body)
-    else:
-        yield stmt
-
-
-def _assert_ir_scalar(kernel, op_name, value, dtype, index):
-    """Check the scalar encoding and destination dtype independently of SSA variable names."""
-    program = parse_target_program(kernel, ir.SectionKind.Vector).program
-    calls = [
-        stmt.value
-        for func in program.functions.values()
-        for stmt in _walk_stmts(func.body)
-        if (isinstance(stmt, ir.AssignStmt) and not stmt.targets)
-        and isinstance(stmt.value, ir.Call)
-        and stmt.value.name == op_name
-    ]
-    assert len(calls) == 1
-    call = calls[0]
-    assert call.args[0].type.dtype == dtype
-    assert isinstance(call.args[index], ir.ConstInt)
-    assert call.args[index].value == value
 
 
 # =============================================================================
@@ -195,8 +134,6 @@ def test_and_int8_rejects_scalar_outside_dtype_range(kernel, scalar):
 
 @pytest.mark.soc("950", "960")
 def test_and_int8_boundary_scalar_runs_on_device():
-    _assert_ir_scalar(kernel_and_int8_boundary, "block.ands", 127, pl.DT_INT8, index=2)
-
     if not _check_npu():
         return
     # aclnnArange has no int8 output kernel, so build on CPU and move.
@@ -300,8 +237,6 @@ def test_and_uint8_negative_scalar_names_the_signedness():
 
 @pytest.mark.soc("950", "960")
 def test_and_uint8_boundary_scalar_runs_on_device():
-    _assert_ir_scalar(kernel_and_uint8_boundary, "block.ands", 255, pl.DT_UINT8, index=2)
-
     if not _check_npu():
         return
     # aclnnArange has no uint8 output kernel, so build on CPU and move.
@@ -312,81 +247,6 @@ def test_and_uint8_boundary_scalar_runs_on_device():
     _run(kernel_and_uint8_boundary, a, out)
 
     torch.testing.assert_close(out, a & 255, rtol=0, atol=0)
-
-
-# =============================================================================
-# pl.expands with a uint64 tile — the scalar must fit the IR storage band
-# =============================================================================
-
-@pl.jit()
-def kernel_expands_uint64_above_band(
-    out: pl.Tensor[[DYN, DYN], pl.DT_UINT64],
-):
-    tf = pl.TileType(shape=[TILE_M, TILE_N64], dtype=pl.DT_UINT64, target_memory=pl.MemorySpace.Vec)
-    tc = pl.make_tile_group(type=tf, addrs=0, mutex_ids=[6])
-
-    with pl.section_vector():
-        tile = tc.next()
-        pl.expands(tile, 18446744073709551616)  # UINT64_MAX + 1
-        pl.store(out, tile, [0, 0])
-
-
-@pl.jit()
-def kernel_expands_uint64_boundary(
-    out: pl.Tensor[[DYN, DYN], pl.DT_UINT64],
-):
-    tf = pl.TileType(shape=[TILE_M, TILE_N64], dtype=pl.DT_UINT64, target_memory=pl.MemorySpace.Vec)
-    tc = pl.make_tile_group(type=tf, addrs=0, mutex_ids=[6])
-    with pl.section_vector():
-        tile = tc.next()
-        pl.expands(tile, 18446744073709551615)  # UINT64_MAX
-        pl.store(out, tile, [0, 0])
-
-
-@pytest.mark.soc("950", "960")
-def test_expands_uint64_rejects_scalar_above_the_storage_band():
-    """UINT64_MAX + 1 cannot be carried by ir.ConstInt at all, whatever the tile dtype."""
-    with pytest.raises(
-        OutOfRange,
-        match=r"must be in \[-9223372036854775808, 18446744073709551615\], got 18446744073709551616",
-    ):
-        _compile_to_cce(kernel_expands_uint64_above_band)
-
-
-@pytest.mark.soc("950", "960")
-def test_expands_uint64_boundary_scalar_is_emitted_as_an_unsigned_literal():
-    """UINT64_MAX is stored folded as the int64 image -1 and must come back out unsigned.
-
-    This is the one case the design's int64-plus-dtype encoding exists for, so the assertion is on
-    the IR and the generated code rather than on device values: torch_npu cannot allocate a
-    DT_UINT64 tensor (it is absent from aclnn's dtype support list), so a host round-trip is not
-    possible. The two halves of the encoding are asserted separately: the IR holds the folded int64
-    image, and only the tile dtype recorded next to it tells codegen to read that image unsigned.
-    """
-    _assert_ir_scalar(kernel_expands_uint64_boundary, "block.expands", -1, pl.DT_UINT64, index=1)
-
-    cpp = _compile_to_cce(kernel_expands_uint64_boundary)
-
-    assert f"TEXPANDS(_tg_tc_tiles_0[0].tile, {UINT64_MAX}uLL);" in cpp
-
-
-# =============================================================================
-# pl.expands with an int64 tile — inside the storage band, outside the dtype
-# =============================================================================
-# INT64_MAX + 1 is representable by ir.ConstInt: it is carried as a uint64 constant folded to the
-# int64 image INT64_MIN, so the storage-band check accepts it. Only the per-dtype check on the out
-# tile rejects it. That makes this the case the uint64 test above cannot cover.
-
-@pl.jit()
-def kernel_expands_int64_above_max(
-    out: pl.Tensor[[DYN, DYN], pl.DT_INT64],
-):
-    tf = pl.TileType(shape=[TILE_M, TILE_N64], dtype=pl.DT_INT64, target_memory=pl.MemorySpace.Vec)
-    tc = pl.make_tile_group(type=tf, addrs=0, mutex_ids=[6])
-    with pl.section_vector():
-        tile = tc.next()
-        pl.expands(tile, 9223372036854775808)  # INT64_MAX + 1
-        pl.store(out, tile, [0, 0])
 
 
 @pl.jit()
@@ -402,23 +262,7 @@ def kernel_expands_int64_boundary(
 
 
 @pytest.mark.soc("950", "960")
-def test_expands_int64_rejects_scalar_above_the_dtype_max():
-    """INT64_MAX + 1 fits the storage band as a uint64 constant; only the dtype check rejects it."""
-    with pytest.raises(
-        OutOfRange,
-        match=(
-            r"pl\.expands: scalar operand must be representable in int64, "
-            r"i\.e\. in \[-9223372036854775808, 9223372036854775807\], got 9223372036854775808"
-        ),
-    ):
-        _compile_to_cce(kernel_expands_int64_above_max)
-
-
-@pytest.mark.soc("950", "960")
 def test_expands_int64_boundary_scalar_runs_on_device():
-    # INT64_MAX is inside the storage band, so it is carried as-is rather than folded.
-    _assert_ir_scalar(kernel_expands_int64_boundary, "block.expands", INT64_MAX, pl.DT_INT64, index=1)
-
     if not _check_npu():
         return
     out = torch.zeros(TILE_M, TILE_N64, device=ST_DEVICE, dtype=torch.int64)

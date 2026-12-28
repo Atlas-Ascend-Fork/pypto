@@ -219,7 +219,7 @@ def test_matmul_mx_builds_registered_call_with_bias():
     body = ir.SeqStmts([ir.AssignStmt([], call, span), ir.ReturnStmt(span)], span)
     function = ir.Function("matmul_mx_bias", params, [], body, span)
     printed = str(function)
-    golden = Path(__file__).with_suffix(".pypto").read_text(encoding="utf-8")
+    golden = (Path(__file__).with_suffix("") / "matmul_mx_bias.pypto").read_text(encoding="utf-8")
 
     assert printed.rstrip("\n") == golden.rstrip("\n")
     assert isinstance(call.type, ir.NoneType)

@@ -1,0 +1,5 @@
+program #entry(kernel) {
+    function kernel incast() outcast() #entry(true) #type(InCore) {
+        system.icache_preload(2);
+    }
+}

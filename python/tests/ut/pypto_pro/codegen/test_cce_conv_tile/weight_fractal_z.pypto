@@ -1,0 +1,22 @@
+program #entry() {
+    function _weight_kernel incast(tensor<64, half, tensor_view<1, ND>> %x_0) outcast() #entry(false) #type(pro) {
+        tuple<int64_t, int64_t, int64_t, int64_t> %_tuple_anchor_0_0 = tuple(64, 4, 16, 16);
+        tuple<int64_t> %_tuple_anchor_1_0 = tuple(0);
+        mutex_tile<tile<64 x 4 x 16 x 16, half, tile_view<-1 x -1 x -1 x -1>, hw_info<row_major, none_box, 512, null, normal, FRACTAL_Z>>, 1> %_tg_g_tiles_0_0 = block.make_mutex_tile(tuple(64, 4, 16, 16), tuple(), tuple(0), dtype=half, target_memory=Mat, compact=1, conv_layout=8, memref_addr=0, memref_size=131072, memref_id=<id>);
+        tuple<mutex_tile<tile<64 x 4 x 16 x 16, half, tile_view<-1 x -1 x -1 x -1>, hw_info<row_major, none_box, 512, null, normal, FRACTAL_Z>>, 1>> %_tg_g_tiles_0 = tuple(%_tg_g_tiles_0_0);
+        tuple<tuple<mutex_tile<tile<64 x 4 x 16 x 16, half, tile_view<-1 x -1 x -1 x -1>, hw_info<row_major, none_box, 512, null, normal, FRACTAL_Z>>, 1>>> %g_0 = tuple(%_tg_g_tiles_0);
+        mutex_tile<tile<64 x 4 x 16 x 16, half, tile_view<-1 x -1 x -1 x -1>, hw_info<row_major, none_box, 512, null, normal, FRACTAL_Z>>, 1> %__0 = getitem(%_tg_g_tiles_0, 0);
+        return;
+    }
+}
+program #entry() {
+    function _weight_kernel incast(tensor<64, half, tensor_view<1, ND>> %x_0) outcast() #entry(false) #type(pro) {
+        tuple<int64_t, int64_t, int64_t, int64_t> %_tuple_anchor_0_0 = tuple(64, 4, 16, 16);
+        tuple<int64_t> %_tuple_anchor_1_0 = tuple(0);
+        mutex_tile<tile<64 x 4 x 16 x 16, half, tile_view<-1 x -1 x -1 x -1>, hw_info<row_major, none_box, 512, null, normal, FRACTAL_Z>>, 0> %_tg_g_tiles_0_0 = block.make_mutex_tile(tuple(64, 4, 16, 16), tuple(), tuple(), dtype=half, target_memory=Mat, compact=1, conv_layout=8, memref_addr=0, memref_size=131072, memref_id=<id>);
+        tuple<mutex_tile<tile<64 x 4 x 16 x 16, half, tile_view<-1 x -1 x -1 x -1>, hw_info<row_major, none_box, 512, null, normal, FRACTAL_Z>>, 0>> %_tg_g_tiles_0 = tuple(%_tg_g_tiles_0_0);
+        tuple<tuple<mutex_tile<tile<64 x 4 x 16 x 16, half, tile_view<-1 x -1 x -1 x -1>, hw_info<row_major, none_box, 512, null, normal, FRACTAL_Z>>, 0>>> %g_0 = tuple(%_tg_g_tiles_0);
+        mutex_tile<tile<64 x 4 x 16 x 16, half, tile_view<-1 x -1 x -1 x -1>, hw_info<row_major, none_box, 512, null, normal, FRACTAL_Z>>, 0> %__0 = getitem(%_tg_g_tiles_0, 0);
+        return;
+    }
+}

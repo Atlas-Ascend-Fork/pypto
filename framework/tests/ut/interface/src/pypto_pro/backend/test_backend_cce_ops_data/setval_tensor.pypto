@@ -1,0 +1,5 @@
+program #entry(kernel) {
+    function kernel incast(tensor<64, float, tensor_view<1, ND, %data_base>> %data) outcast() #entry(true) #type(InCore) {
+        block.setval(%data, 5, 42);
+    }
+}

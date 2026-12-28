@@ -22,12 +22,11 @@ Set ``PYPTO_RENDER_IR=1`` to rewrite the goldens.
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 
 import pypto_pro.language as pl
 from pypto_pro.runtime.platform import NpuArch
-from test_common import capture_codegen_targets
+from test_common import assert_kernel_matches_dump, capture_codegen_targets
 
 _SRC_GOLDEN_DIR = Path(__file__).parent / "test_cce_struct_merge_src"
 
@@ -198,26 +197,15 @@ def cce_helper_aggregate_merge_kernel(out: pl.Tensor[[6], pl.DT_INT64],
 
 def test_control_flow_merges_match_golden():
     """If/loop/SIMT merges and narrow index dtypes, pinned as one full CCE source."""
-    cpp = _compile_to_cce(cce_control_flow_merge_kernel)
-    golden = _SRC_GOLDEN_DIR / "cce_control_flow_merge.pypto.cce"
-    if os.environ.get("PYPTO_RENDER_IR"):
-        golden.parent.mkdir(parents=True, exist_ok=True)
-        golden.write_text(cpp.rstrip("\n") + "\n", encoding="utf-8")
-    else:
-        assert cpp.rstrip("\n") == golden.read_text(encoding="utf-8").rstrip("\n")
+    assert_kernel_matches_dump(cce_control_flow_merge_kernel, _SRC_GOLDEN_DIR / "cce_control_flow_merge.pypto.cce")
 
 
 def test_helper_aggregate_returns_match_golden():
     """Aggregate and tuple returns preserve the selected storage."""
-    cpp = _compile_to_cce(cce_helper_aggregate_merge_kernel)
+    golden = _SRC_GOLDEN_DIR / "cce_helper_aggregate_merge.pypto.cce"
+    cpp = assert_kernel_matches_dump(cce_helper_aggregate_merge_kernel, golden)
     assert "__pypto_copy_i_" not in cpp
     assert cpp.count("CceMergeRec _struct_") == 1
-    golden = _SRC_GOLDEN_DIR / "cce_helper_aggregate_merge.pypto.cce"
-    if os.environ.get("PYPTO_RENDER_IR"):
-        golden.parent.mkdir(parents=True, exist_ok=True)
-        golden.write_text(cpp.rstrip("\n") + "\n", encoding="utf-8")
-    else:
-        assert cpp.rstrip("\n") == golden.read_text(encoding="utf-8").rstrip("\n")
 
 
 def _update_record(record, value):

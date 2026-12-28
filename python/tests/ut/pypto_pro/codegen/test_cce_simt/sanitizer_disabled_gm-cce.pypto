@@ -1,0 +1,19 @@
+program #entry() {
+    function _gm_add incast(tensor<1 x 256, float, tensor_view<256 x 1, ND>> %dst_0, tensor<1 x 256, float, tensor_view<256 x 1, ND>> %src_0, uint32_t %n_0, float %delta_0) outcast() #entry(false) #type(SimtVF) {
+        uint32_t %tid_0 = simt.linear_thread_idx();
+        bool %_expr_tmp_0_0 = (%tid_0 lt %n_0);
+        if %_expr_tmp_0_0 then {
+            float %_expr_tmp_1_0 = block.getval(%src_0, tuple(0, %tid_0), preserve_dtype=true);
+            float %_expr_tmp_2_0 = (%_expr_tmp_1_0 add %delta_0);
+            block.setval(%dst_0, tuple(0, %tid_0), %_expr_tmp_2_0);
+            yield;
+        } else {
+            yield;
+        }
+        return;
+    }
+    function _simt_gm_codegen_kernel incast(tensor<1 x 256, float, tensor_view<256 x 1, ND>> %x_0, tensor<1 x 256, float, tensor_view<256 x 1, ND>> %out_0, uint32_t %n_0, float %delta_0) outcast() #entry(false) #type(pro) {
+        simt.launch(256, 1, 1, %out_0, %x_0, %n_0, %delta_0, callee=_gm_add, max_threads=256);
+        return;
+    }
+}

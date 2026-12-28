@@ -1,0 +1,6 @@
+vf.full(%fp16, pos=1)
+vf.load(%tile)
+vf.store(%tile, %fp16)
+vf.full(%fp16, pos=1)
+vf.load(%tile)
+vf.store(%tile, %fp16)

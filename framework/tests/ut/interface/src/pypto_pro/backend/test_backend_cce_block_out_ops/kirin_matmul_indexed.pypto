@@ -1,0 +1,1 @@
+block.matmul_acc(%acc, %acc, %lhs, %rhs, phase=1)

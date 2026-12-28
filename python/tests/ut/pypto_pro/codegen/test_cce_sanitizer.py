@@ -9,10 +9,10 @@
 # See LICENSE in the root of the software repository for the full text of the License.
 # -----------------------------------------------------------------------------------------------------------
 
-"""Golden coverage for sanitizer instrumentation of ops that emit several records per call."""
+"""Golden coverage for sanitizer instrumentation of ops that emit several records per call.
 
-from tempfile import TemporaryDirectory
-
+The line numbers of the instrumented calls appear in both IR and CCE.
+"""
 import pypto_pro.language as pl
 import pytest
 
@@ -76,20 +76,9 @@ def _sanitized_matmul_insert_kernel(a: pl.Tensor[[_TILE, _TILE], pl.DT_FP16], b:
         pl.insert(out, acc.current(), [0, 0], phase=pl.STPhase.Final)
 
 
-def _compile_to_cce(kernel) -> str:
-    from pypto_pro.runtime.jit import _codegen, _parse_ir
-    from pypto_pro.runtime.platform import normalize_arch
-
-    with TemporaryDirectory() as build_dir:
-        prepared = _parse_ir(kernel, arch=normalize_arch("3510"), build_dir=build_dir)
-        return _codegen(prepared).content
-
-
 @pytest.mark.parametrize("kernel", (_sanitized_move_store_kernel, _sanitized_matmul_insert_kernel))
-def test_sanitizer_multi_record_ops_codegen(assert_golden, kernel):
-    cpp = _compile_to_cce(kernel)
-    # Tile-group structs are emitted with trailing blanks; the repository forbids them in stored files
-    assert_golden("\n".join(line.rstrip() for line in cpp.splitlines()), "cce")
+def test_sanitizer_multi_record_ops_codegen(assert_kernel_source, kernel):
+    cpp = assert_kernel_source(kernel)
     # The write protocol lives in the header: the kernel makes one call per record and nothing else
     assert "#include <pypto_sanitizer.h>" in cpp
     assert cpp.count("PyptoSanitizerLogRegion<") == 1

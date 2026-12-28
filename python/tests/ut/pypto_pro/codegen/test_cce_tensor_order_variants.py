@@ -102,15 +102,13 @@ def _transposed_only_kernel(x: pl.Tensor[[TILE, TILE], pl.DT_FP16], out: pl.Tens
         pl.store(out, acc.current(), [0, 0])
 
 
-def test_two_row_axes_share_one_declaration(assert_golden):
-    source = _compile_to_cce(_mixed_row_axis_kernel)
-    assert_golden(source, "cce", case="mixed_row_axis_kernel")
+def test_two_row_axes_share_one_declaration(assert_codegen):
+    source = assert_codegen(_mixed_row_axis_kernel, case="mixed_row_axis_kernel")
     assert len(_global_tensor_decls(source)) == 1
 
 
-def test_each_load_walks_the_axes_its_own_order_names(assert_golden):
-    source = _compile_to_cce(_mixed_row_axis_kernel)
-    assert_golden(source, "cce", case="mixed_row_axis_kernel")
+def test_each_load_walks_the_axes_its_own_order_names(assert_codegen):
+    source = assert_codegen(_mixed_row_axis_kernel, case="mixed_row_axis_kernel")
     inner_src, middle_src = _tload_sources(source)
     assert inner_src == middle_src
     first, second, stores = source.split("TLOAD(")
@@ -119,10 +117,9 @@ def test_each_load_walks_the_axes_its_own_order_names(assert_golden):
     assert stores.count(f"{inner_src}.SetStride<") == 2
 
 
-def test_row_major_and_transposed_do_not_share_a_declaration(assert_golden):
+def test_row_major_and_transposed_do_not_share_a_declaration(assert_codegen):
     """A transposed load must not drag the row-major one into Layout::DN with it."""
-    source = _compile_to_cce(_transposed_only_kernel)
-    assert_golden(source, "cce", case="transposed_only_kernel")
+    source = assert_codegen(_transposed_only_kernel, case="transposed_only_kernel")
     decls = _global_tensor_decls(source)
 
     assert len(decls) == 1, f"one layout must stay one declaration, got {decls}"
@@ -130,10 +127,9 @@ def test_row_major_and_transposed_do_not_share_a_declaration(assert_golden):
     assert "Layout::ND>;" in source
 
 
-def test_repeating_one_order_reuses_its_declaration(assert_golden):
+def test_repeating_one_order_reuses_its_declaration(assert_codegen):
     """Only a *differing* layout adds a declaration; the same order twice does not."""
-    source = _compile_to_cce(_single_order_kernel)
-    assert_golden(source, "cce", case="single_order_kernel")
+    source = assert_codegen(_single_order_kernel, case="single_order_kernel")
     decls = _global_tensor_decls(source)
 
     assert len(decls) == 1, f"one layout must stay one declaration, got {decls}"

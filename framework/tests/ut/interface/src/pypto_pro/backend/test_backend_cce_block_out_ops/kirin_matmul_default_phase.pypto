@@ -1,0 +1,2 @@
+block.matmul(%acc, %lhs, %rhs)
+block.matmul_acc(%acc, %acc, %lhs, %rhs)

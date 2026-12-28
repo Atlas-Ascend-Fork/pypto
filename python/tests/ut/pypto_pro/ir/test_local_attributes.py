@@ -17,7 +17,7 @@ import pytest
 
 
 def test_local_attribute_roundtrip():
-    text = Path(__file__).with_suffix(".pypto").read_text()
+    text = (Path(__file__).with_suffix("") / "local_attributes.pypto").read_text()
     function = ir.text_load_function(text)
     assert ir.get_attributes(function)["local"] == [0, 2]
     assert not function.has_attr("output")

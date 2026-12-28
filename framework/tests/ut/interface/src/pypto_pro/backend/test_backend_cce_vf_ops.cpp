@@ -13,11 +13,10 @@
 #include <any>
 #include <cstddef>
 #include <filesystem>
-#include <fstream>
+#include <initializer_list>
 #include <memory>
 #include <optional>
 #include <set>
-#include <sstream>
 #include <string>
 #include <utility>
 #include <vector>
@@ -31,12 +30,13 @@
 #include "ir/scalar_expr.h"
 #include "ir/type.h"
 #include "ir/reg_op.h"
+#include "pypto_pro/codegen/cce/cce_golden.h"
 
 namespace pypto {
 namespace backend {
 namespace {
 
-std::string ReadVfCodegenGolden(const std::string& filename)
+std::string ReadVfCodegenGolden(const std::string& filename, std::initializer_list<ir::IRNodePtr> inputs)
 {
     namespace fs = std::filesystem;
     const fs::path relative_path = fs::path("framework/tests/ut/interface/src/pypto_pro/backend") /
@@ -45,11 +45,7 @@ std::string ReadVfCodegenGolden(const std::string& filename)
     for (fs::path dir = fs::current_path(); !fs::exists(path) && dir != dir.root_path(); dir = dir.parent_path()) {
         path = dir / relative_path;
     }
-    std::ifstream input(path);
-    EXPECT_TRUE(input.is_open()) << path.string();
-    std::ostringstream contents;
-    contents << input.rdbuf();
-    return contents.str();
+    return codegen::CheckIrAndReadCce(path, inputs);
 }
 
 using Kwargs = std::vector<std::pair<std::string, std::any>>;
@@ -203,10 +199,9 @@ bool IsDstFirstVfOp(const std::string& name)
     return kNoDst.count(name) == 0;
 }
 
-std::string Invoke(CapturingCCECodegen& codegen, const std::string& name, std::vector<ir::ExprPtr> args = {},
-                   Kwargs kwargs = {}, const std::string& target = "result", ir::TypePtr targetType = nullptr,
-                   bool exactResultType = false)
+std::string Invoke(CapturingCCECodegen& codegen, const ir::CallPtr& call, const std::string& target = "result")
 {
+    const auto& name = call->name_;
     const std::size_t emitted_size = codegen.Emitted().size();
     const auto* info = BackendCCE::Instance().GetOpInfo(name);
     EXPECT_NE(info, nullptr) << name;
@@ -215,6 +210,14 @@ std::string Invoke(CapturingCCECodegen& codegen, const std::string& name, std::v
     }
     EXPECT_EQ(info->pipe, ir::PipeType::V) << name;
     codegen.SetTarget(target);
+    EXPECT_TRUE(info->codegenFunc(call, codegen).empty());
+    return codegen.Emitted().substr(emitted_size);
+}
+
+std::string Invoke(CapturingCCECodegen& codegen, const std::string& name, std::vector<ir::ExprPtr> args = {},
+                   Kwargs kwargs = {}, const std::string& target = "result", ir::TypePtr targetType = nullptr,
+                   bool exactResultType = false)
+{
     ir::TypePtr callType = nullptr;
     if (IsDstFirstVfOp(name)) {
         if (targetType != nullptr) {
@@ -223,8 +226,7 @@ std::string Invoke(CapturingCCECodegen& codegen, const std::string& name, std::v
             callType = std::make_shared<const ir::RegType>(ir::RegKind::VecReg, ir::DataType::FP32);
         }
     }
-    EXPECT_TRUE(info->codegenFunc(MakeCall(name, std::move(args), std::move(kwargs), callType), codegen).empty());
-    return codegen.Emitted().substr(emitted_size);
+    return Invoke(codegen, MakeCall(name, std::move(args), std::move(kwargs), callType), target);
 }
 
 void ExpectContains(const std::string& generated, const std::vector<std::string>& fragments)
@@ -1171,11 +1173,13 @@ TEST(BackendCCEVFOpsTest, TemporaryNamesAreLocalToEachCodegen)
 {
     auto tile = MakeTile("tile", ir::DataType::FP16);
     auto reg = MakeRegVar("fp16", ir::DataType::FP16);
+    const auto broadcast = MakeCall(VF_FULL, {reg}, {{"pos", EnumValue(ir::DuplicatePos::HIGHEST)}}, reg->GetType());
+    const auto load = MakeCall(VF_LOAD, {tile}, {}, reg->GetType());
+    const auto store = MakeCall(VF_STORE, {tile, reg});
     auto emit = [&](CapturingCCECodegen& codegen, const std::string& prefix) {
-        Invoke(codegen, VF_FULL, {reg}, {{"pos", EnumValue(ir::DuplicatePos::HIGHEST)}}, prefix + "broadcast",
-               reg->GetType());
-        Invoke(codegen, VF_LOAD, {tile}, {}, prefix + "loaded", reg->GetType());
-        Invoke(codegen, VF_STORE, {tile, reg});
+        Invoke(codegen, broadcast, prefix + "broadcast");
+        Invoke(codegen, load, prefix + "loaded");
+        Invoke(codegen, store);
     };
 
     CapturingCCECodegen first(ir::SectionKind::Vector);
@@ -1185,7 +1189,8 @@ TEST(BackendCCEVFOpsTest, TemporaryNamesAreLocalToEachCodegen)
     EXPECT_EQ(first.Emitted(), second.Emitted());
 
     emit(first, "next_");
-    EXPECT_EQ(first.Emitted(), ReadVfCodegenGolden("temporary_names.pypto.cce"));
+    EXPECT_EQ(first.Emitted(),
+              ReadVfCodegenGolden("temporary_names.pypto.cce", {broadcast, load, store, broadcast, load, store}));
 }
 
 TEST(BackendCCEVFOpsTest, EmitsGatherAndUnalignedDataMovement)

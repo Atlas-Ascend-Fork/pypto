@@ -1,0 +1,31 @@
+program #entry() {
+    function control_kernel incast(int32_t %count_0) outcast() #entry(false) #type(pro) {
+        bool %__inline_0_returned_0 = false;
+        system.bar_all();
+        none %__inline_0_return_val_1 = %none;
+        bool %__inline_0_returned_1 = true;
+        %__inline_0_return_val_1;
+        return;
+    }
+}
+program #entry() {
+    function control_kernel incast(int32_t %count_0) outcast() #entry(false) #type(pro) {
+        for %i__iterator_0 inrange 0, %count_0, 1 iter { } {
+            int64_t %i_0 = %i__iterator_0;
+            bool %_expr_tmp_0_0 = (%i_0 gt 0);
+            if %_expr_tmp_0_0 then {
+                bool %__inline_0_returned_0 = false;
+                system.bar_all();
+                none %__inline_0_return_val_1 = %none;
+                bool %__inline_0_returned_1 = true;
+                %__inline_0_return_val_1;
+                yield;
+            } else {
+                system.bar_all();
+                yield;
+            }
+            continue;
+        }
+        return;
+    }
+}

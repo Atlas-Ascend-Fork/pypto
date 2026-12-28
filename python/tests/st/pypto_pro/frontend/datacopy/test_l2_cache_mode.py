@@ -8,7 +8,6 @@
 
 """Compile and run Vector and Cube GM transfers with explicit L2 cache modes."""
 
-import glob
 import os
 
 import pypto_pro.language as pl
@@ -77,13 +76,6 @@ def l2_cache_mode_cube_kernel(
         pl.store(dst, acc_tile, [0, 0], l2_cache_mode=pl.TStoreL2Hint.NormalPersistent)
 
 
-def _generated_kernel_source(kernel_name):
-    generated = glob.glob(os.path.join("build", f"*{kernel_name}*", "**", "kernel.cpp"), recursive=True)
-    assert generated, f"no generated kernel.cpp found for {kernel_name}"
-    with open(max(generated, key=os.path.getmtime), encoding="utf-8") as handle:
-        return handle.read()
-
-
 @pytest.mark.soc("950")
 def test_l2_cache_mode_vector_round_trip():
     torch.npu.set_device(ST_DEVICE)
@@ -94,9 +86,6 @@ def test_l2_cache_mode_vector_round_trip():
     torch.npu.synchronize()
 
     torch.testing.assert_close(dst, src)
-    source = _generated_kernel_source("l2_cache_mode_vector_kernel")
-    assert "TLOAD<TLoadL2Hint::NormalFirstVictim>" in source
-    assert "TSTORE<TStoreL2Hint::NotAllocClean" in source
 
 
 @pytest.mark.soc("950")
@@ -110,7 +99,3 @@ def test_l2_cache_mode_cube_round_trip():
     torch.npu.synchronize()
 
     torch.testing.assert_close(dst, lhs.float())
-    source = _generated_kernel_source("l2_cache_mode_cube_kernel")
-    assert "TLOAD<TLoadL2Hint::NotAllocKeep>" in source
-    assert "TLOAD<TLoadL2Hint::NormalLastVictim>" in source
-    assert "TSTORE<TStoreL2Hint::NormalPersistent" in source

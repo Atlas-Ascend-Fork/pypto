@@ -574,8 +574,9 @@ TEST(CCESimtCodegenTest, BFloat16ScalarExpressionsKeepNativeSimtOperations)
 TEST(CCESimtCodegenTest, GeneratesContextCalleesMemoryAccessAndLaunch)
 {
     CCECodegen codegen(ir::SectionKind::Vector);
-    std::string generated = codegen.GenerateSingle(MakeSimtProgram(), npu::tile_fwk::NPUArch::DAV_3510);
-    EXPECT_EQ(generated, ReadCceGolden("simt_context.pypto.cce"));
+    const auto program = MakeSimtProgram();
+    std::string generated = codegen.GenerateSingle(program, npu::tile_fwk::NPUArch::DAV_3510);
+    EXPECT_EQ(generated, ReadCceGolden("simt_context.pypto.cce", program));
 
     auto add_pos = generated.find("__simt_callee__ inline float add_scalar(");
     auto store_pos = generated.find("__simt_callee__ inline void store_scalar(");

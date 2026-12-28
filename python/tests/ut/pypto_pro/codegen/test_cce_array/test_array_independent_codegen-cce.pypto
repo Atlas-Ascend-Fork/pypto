@@ -1,0 +1,13 @@
+program #entry() {
+    function _independent_kernel incast(tensor<2, int32_t, tensor_view<1, ND>> %out_0) outcast() #entry(false) #type(pro) {
+        ptr<array<int32_t, 2>, Local> %_array_0_0 = local.alloc(type=array<int32_t, 2>);
+        ptr<array<int32_t, 2>, Local> %_array_1_0 = local.alloc(type=array<int32_t, 2>);
+        ptr.store(ptr.index(%_array_0_0, 0), 1);
+        ptr.store(ptr.index(%_array_1_0, 0), 2);
+        int32_t %_expr_tmp_0_0 = ptr.load(ptr.index(%_array_0_0, 0));
+        block.setval(%out_0, 0, %_expr_tmp_0_0);
+        int32_t %_expr_tmp_1_0 = ptr.load(ptr.index(%_array_1_0, 0));
+        block.setval(%out_0, 1, %_expr_tmp_1_0);
+        return;
+    }
+}

@@ -1,0 +1,1 @@
+block.store(%tensor, %tile, tuple(0, 0), %fp, atomic=1)
