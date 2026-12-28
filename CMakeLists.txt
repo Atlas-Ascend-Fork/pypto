@@ -157,8 +157,16 @@ if (ENABLE_FEATURE_PYTHON_FRONT_END)
                 framework/src/platform/parser/simulation_platform/platform_config/Ascend950DT_9572.ini
                 framework/src/platform/parser/simulation_platform/platform_config/Ascend950PR_9579.ini
                 framework/src/platform/parser/simulation_platform/platform_config/Ascend950DT_9581.ini
-                framework/src/platform/parser/simulation_platform/platform_config/Ascend950DT_9581X.ini
+                framework/src/platform/parser/simulation_platform/platform_config/Ascend950DT_9581x.ini
                 framework/src/platform/parser/simulation_platform/platform_config/Ascend950DT_9582.ini
+                framework/src/platform/parser/simulation_platform/platform_config/Ascend950DT_9582x.ini
+                framework/src/platform/parser/simulation_platform/platform_config/Ascend950DT_9577.ini
+                framework/src/platform/parser/simulation_platform/platform_config/Ascend950DT_957y.ini
+                framework/src/platform/parser/simulation_platform/platform_config/Ascend950DT_957z.ini
+                framework/src/platform/parser/simulation_platform/platform_config/Ascend950DT_9585.ini
+                framework/src/platform/parser/simulation_platform/platform_config/Ascend950DT_958z.ini
+                framework/src/platform/parser/simulation_platform/platform_config/Ascend950DT_9595.ini
+                framework/src/platform/parser/simulation_platform/platform_config/Ascend950DT_959z.ini
                 framework/src/platform/parser/simulation_platform/platform_config/Ascend950PR_9589.ini
                 framework/src/platform/parser/simulation_platform/platform_config/Ascend950PR_957b.ini
                 framework/src/platform/parser/simulation_platform/platform_config/Ascend950PR_957bx.ini

@@ -42,6 +42,7 @@ enum class DPlatform {
     ASCEND_950DT_9581,
     ASCEND_950DT_9581X,
     ASCEND_950DT_9582,
+    ASCEND_950DT_9582X,
     ASCEND_950PR_9589,
     KIRIN_9030,
     KIRIN_X90,
@@ -53,6 +54,13 @@ enum class DPlatform {
     ASCEND_950PR_957D,
     ASCEND_950PR_958B,
     ASCEND_950PR_958D,
+    ASCEND_950DT_9577,
+    ASCEND_950DT_957Y,
+    ASCEND_950DT_957Z,
+    ASCEND_950DT_9585,
+    ASCEND_950DT_958Z,
+    ASCEND_950DT_9595,
+    ASCEND_950DT_959Z,
 
     UNKNOWN_DEVICE,
 };
@@ -68,8 +76,16 @@ inline DPlatform StringToDPlatform(std::string platform)
         {"Ascend950DT_9572", DPlatform::ASCEND_950DT_9572},
         {"Ascend950PR_9579", DPlatform::ASCEND_950PR_9579},
         {"Ascend950DT_9581", DPlatform::ASCEND_950DT_9581},
-        {"Ascend950DT_9581X", DPlatform::ASCEND_950DT_9581X},
+        {"Ascend950DT_9581x", DPlatform::ASCEND_950DT_9581X},
         {"Ascend950DT_9582", DPlatform::ASCEND_950DT_9582},
+        {"Ascend950DT_9582x", DPlatform::ASCEND_950DT_9582X},
+        {"Ascend950DT_9577", DPlatform::ASCEND_950DT_9577},
+        {"Ascend950DT_957y", DPlatform::ASCEND_950DT_957Y},
+        {"Ascend950DT_957z", DPlatform::ASCEND_950DT_957Z},
+        {"Ascend950DT_9585", DPlatform::ASCEND_950DT_9585},
+        {"Ascend950DT_958z", DPlatform::ASCEND_950DT_958Z},
+        {"Ascend950DT_9595", DPlatform::ASCEND_950DT_9595},
+        {"Ascend950DT_959z", DPlatform::ASCEND_950DT_959Z},
         {"Ascend950PR_9589", DPlatform::ASCEND_950PR_9589},
         {"Ascend950PR_957b", DPlatform::ASCEND_950PR_957B},
         {"Ascend950PR_957bx", DPlatform::ASCEND_950PR_957BX},
@@ -94,7 +110,16 @@ inline DPlatform StringToDPlatform(std::string platform)
         {"ASCEND_950PR_9579", DPlatform::ASCEND_950PR_9579},
         {"ASCEND_950DT_9581", DPlatform::ASCEND_950DT_9581},
         {"ASCEND_950DT_9581X", DPlatform::ASCEND_950DT_9581X},
+        {"Ascend950DT_9581X", DPlatform::ASCEND_950DT_9581X},
         {"ASCEND_950DT_9582", DPlatform::ASCEND_950DT_9582},
+        {"ASCEND_950DT_9582X", DPlatform::ASCEND_950DT_9582X},
+        {"ASCEND_950DT_9577", DPlatform::ASCEND_950DT_9577},
+        {"ASCEND_950DT_957Y", DPlatform::ASCEND_950DT_957Y},
+        {"ASCEND_950DT_957Z", DPlatform::ASCEND_950DT_957Z},
+        {"ASCEND_950DT_9585", DPlatform::ASCEND_950DT_9585},
+        {"ASCEND_950DT_958Z", DPlatform::ASCEND_950DT_958Z},
+        {"ASCEND_950DT_9595", DPlatform::ASCEND_950DT_9595},
+        {"ASCEND_950DT_959Z", DPlatform::ASCEND_950DT_959Z},
         {"ASCEND_950PR_9582", DPlatform::ASCEND_950PR_9589},
         {"ASCEND_950PR_9589", DPlatform::ASCEND_950PR_9589},
         {"ASCEND_950PR_957B", DPlatform::ASCEND_950PR_957B},
@@ -463,6 +488,14 @@ inline NPUArch DPlatformToNPUArch(DPlatform platform)
         case DPlatform::ASCEND_950DT_9581:
         case DPlatform::ASCEND_950DT_9581X:
         case DPlatform::ASCEND_950DT_9582:
+        case DPlatform::ASCEND_950DT_9582X:
+        case DPlatform::ASCEND_950DT_9577:
+        case DPlatform::ASCEND_950DT_957Y:
+        case DPlatform::ASCEND_950DT_957Z:
+        case DPlatform::ASCEND_950DT_9585:
+        case DPlatform::ASCEND_950DT_958Z:
+        case DPlatform::ASCEND_950DT_9595:
+        case DPlatform::ASCEND_950DT_959Z:
         case DPlatform::ASCEND_950PR_9589:
         case DPlatform::ASCEND_950PR_957B:
         case DPlatform::ASCEND_950PR_957BX:

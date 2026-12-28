@@ -53,8 +53,9 @@ TEST_F(TestDevicePlatformConfig, StringToDPlatformAllMappings)
     EXPECT_EQ(StringToDPlatform("Ascend950DT_9572"), DPlatform::ASCEND_950DT_9572);
     EXPECT_EQ(StringToDPlatform("Ascend950PR_9579"), DPlatform::ASCEND_950PR_9579);
     EXPECT_EQ(StringToDPlatform("Ascend950DT_9581"), DPlatform::ASCEND_950DT_9581);
-    EXPECT_EQ(StringToDPlatform("Ascend950DT_9581X"), DPlatform::ASCEND_950DT_9581X);
+    EXPECT_EQ(StringToDPlatform("Ascend950DT_9581x"), DPlatform::ASCEND_950DT_9581X);
     EXPECT_EQ(StringToDPlatform("Ascend950DT_9582"), DPlatform::ASCEND_950DT_9582);
+    EXPECT_EQ(StringToDPlatform("Ascend950DT_9582x"), DPlatform::ASCEND_950DT_9582X);
     EXPECT_EQ(StringToDPlatform("Ascend950PR_9589"), DPlatform::ASCEND_950PR_9589);
     EXPECT_EQ(StringToDPlatform("Ascend950PR_957b"), DPlatform::ASCEND_950PR_957B);
     EXPECT_EQ(StringToDPlatform("Ascend950PR_957bx"), DPlatform::ASCEND_950PR_957BX);
@@ -85,6 +86,8 @@ TEST_F(TestDevicePlatformConfig, StringToDPlatformLegacyFormatCompat)
     EXPECT_EQ(StringToDPlatform("KIRIN_9050"), DPlatform::KIRIN_9050);
     EXPECT_EQ(StringToDPlatform("ASCEND_910_9363"), DPlatform::ASCEND_910_9363);
     EXPECT_EQ(StringToDPlatform("ASCEND_950DT_9581X"), DPlatform::ASCEND_950DT_9581X);
+    EXPECT_EQ(StringToDPlatform("Ascend950DT_9581X"), DPlatform::ASCEND_950DT_9581X);
+    EXPECT_EQ(StringToDPlatform("ASCEND_950DT_9582X"), DPlatform::ASCEND_950DT_9582X);
     EXPECT_EQ(StringToDPlatform("ASCEND_350_355E"), DPlatform::ASCEND_350_355E);
     EXPECT_EQ(StringToDPlatform("ASCEND_350_354F"), DPlatform::ASCEND_350_354F);
     // Legacy enum values whose names did not match the actual chip bin.
@@ -104,6 +107,7 @@ TEST_F(TestDevicePlatformConfig, DPlatformToNPUArchMapping)
     EXPECT_EQ(DPlatformToNPUArch(DPlatform::ASCEND_950DT_9581), NPUArch::DAV_3510);
     EXPECT_EQ(DPlatformToNPUArch(DPlatform::ASCEND_950DT_9581X), NPUArch::DAV_3510);
     EXPECT_EQ(DPlatformToNPUArch(DPlatform::ASCEND_950DT_9582), NPUArch::DAV_3510);
+    EXPECT_EQ(DPlatformToNPUArch(DPlatform::ASCEND_950DT_9582X), NPUArch::DAV_3510);
     EXPECT_EQ(DPlatformToNPUArch(DPlatform::ASCEND_950PR_9589), NPUArch::DAV_3510);
     EXPECT_EQ(DPlatformToNPUArch(DPlatform::ASCEND_350_355E), NPUArch::DAV_3510);
     EXPECT_EQ(DPlatformToNPUArch(DPlatform::ASCEND_350_354F), NPUArch::DAV_3510);
@@ -127,13 +131,17 @@ TEST_F(TestDevicePlatformConfig, ConfigGetDevicePlatformChain)
     platform = config::GetDevicePlatform();
     EXPECT_EQ(platform, DPlatform::ASCEND_950DT_9581);
 
-    config::SetPlatformConfig("device_platform", std::string("Ascend950DT_9581X"));
+    config::SetPlatformConfig("device_platform", std::string("Ascend950DT_9581x"));
     platform = config::GetDevicePlatform();
     EXPECT_EQ(platform, DPlatform::ASCEND_950DT_9581X);
 
     config::SetPlatformConfig("device_platform", std::string("Ascend950DT_9582"));
     platform = config::GetDevicePlatform();
     EXPECT_EQ(platform, DPlatform::ASCEND_950DT_9582);
+
+    config::SetPlatformConfig("device_platform", std::string("Ascend950DT_9582x"));
+    platform = config::GetDevicePlatform();
+    EXPECT_EQ(platform, DPlatform::ASCEND_950DT_9582X);
 
     config::SetPlatformConfig("device_platform", std::string("Ascend950PR_9589"));
     platform = config::GetDevicePlatform();
@@ -175,6 +183,14 @@ TEST_F(TestDevicePlatformConfig, ConfigGetDevicePlatformChain)
     config::SetPlatformConfig("device_platform", std::string("ASCEND_950DT_9581X"));
     platform = config::GetDevicePlatform();
     EXPECT_EQ(platform, DPlatform::ASCEND_950DT_9581X);
+
+    config::SetPlatformConfig("device_platform", std::string("Ascend950DT_9581X"));
+    platform = config::GetDevicePlatform();
+    EXPECT_EQ(platform, DPlatform::ASCEND_950DT_9581X);
+
+    config::SetPlatformConfig("device_platform", std::string("ASCEND_950DT_9582X"));
+    platform = config::GetDevicePlatform();
+    EXPECT_EQ(platform, DPlatform::ASCEND_950DT_9582X);
 
     config::SetPlatformConfig("device_platform", std::string("ASCEND_350_355E"));
     platform = config::GetDevicePlatform();
@@ -220,6 +236,41 @@ TEST_F(TestDevicePlatformConfig, INIParserLoadsWithConfigSocVersion)
     std::string archType;
     EXPECT_TRUE(parser.GetStringVal(version, npuArchInfo, archType));
     EXPECT_EQ(archType, "3510");
+}
+
+TEST_F(TestDevicePlatformConfig, INIParserLoads950DTVariants)
+{
+    const struct {
+        const char* socVersion;
+        const char* legacyName;
+        DPlatform platform;
+        size_t cubeCount;
+    } variants[] = {
+        {"Ascend950DT_9577", "ASCEND_950DT_9577", DPlatform::ASCEND_950DT_9577, 28},
+        {"Ascend950DT_957y", "ASCEND_950DT_957Y", DPlatform::ASCEND_950DT_957Y, 28},
+        {"Ascend950DT_957z", "ASCEND_950DT_957Z", DPlatform::ASCEND_950DT_957Z, 28},
+        {"Ascend950DT_9585", "ASCEND_950DT_9585", DPlatform::ASCEND_950DT_9585, 32},
+        {"Ascend950DT_958z", "ASCEND_950DT_958Z", DPlatform::ASCEND_950DT_958Z, 32},
+        {"Ascend950DT_9595", "ASCEND_950DT_9595", DPlatform::ASCEND_950DT_9595, 36},
+        {"Ascend950DT_959z", "ASCEND_950DT_959Z", DPlatform::ASCEND_950DT_959Z, 36},
+    };
+    for (const auto& variant : variants) {
+        SCOPED_TRACE(variant.socVersion);
+        EXPECT_EQ(StringToDPlatform(variant.socVersion), variant.platform);
+        EXPECT_EQ(StringToDPlatform(variant.legacyName), variant.platform);
+        EXPECT_EQ(DPlatformToNPUArch(variant.platform), NPUArch::DAV_3510);
+        INIParser parser(variant.socVersion);
+        std::string value;
+        ASSERT_TRUE(parser.GetStringVal(version, socVersionInfo, value));
+        EXPECT_EQ(value, variant.socVersion);
+        ASSERT_TRUE(parser.GetStringVal(version, npuArchInfo, value));
+        EXPECT_EQ(value, "3510");
+        size_t count = 0;
+        ASSERT_TRUE(parser.GetSizeVal("SoCInfo", "cube_core_cnt", count));
+        EXPECT_EQ(count, variant.cubeCount);
+        ASSERT_TRUE(parser.GetSizeVal("SoCInfo", "vector_core_cnt", count));
+        EXPECT_EQ(count, 2 * variant.cubeCount);
+    }
 }
 
 TEST_F(TestDevicePlatformConfig, INIParserLoadsNew950DT9581Config)
@@ -367,7 +418,7 @@ TEST_F(TestDevicePlatformConfig, INIParserLoadsNewAscend350354fConfig)
 
 TEST_F(TestDevicePlatformConfig, INIParserLoadsNew950DT9581XConfig)
 {
-    INIParser parser("Ascend950DT_9581X");
+    INIParser parser("Ascend950DT_9581x");
 
     size_t memoryLimit;
     EXPECT_TRUE(parser.GetSizeVal(aiCoreSpec, ubSize, memoryLimit));
@@ -382,7 +433,27 @@ TEST_F(TestDevicePlatformConfig, INIParserLoadsNew950DT9581XConfig)
 
     std::string socVersion;
     EXPECT_TRUE(parser.GetStringVal(version, socVersionInfo, socVersion));
-    EXPECT_EQ(socVersion, "Ascend950DT_9581X");
+    EXPECT_EQ(socVersion, "Ascend950DT_9581x");
+}
+
+TEST_F(TestDevicePlatformConfig, INIParserLoadsNew950DT9582XConfig)
+{
+    INIParser parser("Ascend950DT_9582x");
+
+    size_t memoryLimit;
+    EXPECT_TRUE(parser.GetSizeVal(aiCoreSpec, ubSize, memoryLimit));
+    EXPECT_EQ(memoryLimit, 253952UL);
+
+    EXPECT_TRUE(parser.GetSizeVal(aiCoreSpec, l0cSize, memoryLimit));
+    EXPECT_EQ(memoryLimit, 262144UL);
+
+    std::string archType;
+    EXPECT_TRUE(parser.GetStringVal(version, npuArchInfo, archType));
+    EXPECT_EQ(archType, "3510");
+
+    std::string socVersion;
+    EXPECT_TRUE(parser.GetStringVal(version, socVersionInfo, socVersion));
+    EXPECT_EQ(socVersion, "Ascend950DT_9582x");
 }
 
 TEST_F(TestDevicePlatformConfig, INIParserLoadsNew9109363Config)
@@ -437,9 +508,10 @@ TEST_F(TestDevicePlatformConfig, DifferentPlatformDifferentMemory)
 TEST_F(TestDevicePlatformConfig, L0MxSizeOnlyConfiguredFor950Series)
 {
     const std::string mxSocVersions[] = {
-        "Ascend950DT_9572", "Ascend950DT_9581", "Ascend950DT_9581X", "Ascend950DT_9582",
-        "Ascend950PR_9579", "Ascend950PR_9589", "Ascend950PR_957b",  "Ascend950PR_957bx",
-        "Ascend950PR_957d", "Ascend950PR_958b", "Ascend950PR_958d",
+        "Ascend950DT_9572",  "Ascend950DT_9581", "Ascend950DT_9581x", "Ascend950DT_9582", "Ascend950DT_9582x",
+        "Ascend950DT_9577",  "Ascend950DT_957y", "Ascend950DT_957z",  "Ascend950DT_9585", "Ascend950DT_958z",
+        "Ascend950DT_9595",  "Ascend950DT_959z", "Ascend950PR_9579",  "Ascend950PR_9589", "Ascend950PR_957b",
+        "Ascend950PR_957bx", "Ascend950PR_957d", "Ascend950PR_958b",  "Ascend950PR_958d",
     };
     for (const auto& socVersion : mxSocVersions) {
         INIParser parser(socVersion);
