@@ -1,0 +1,81 @@
+#if defined(__DAV_VEC__)
+#ifndef PYPTO_SYNCED_TILE_DEFINED
+#define PYPTO_SYNCED_TILE_DEFINED
+#include <stdint.h>
+template<class Tile, uint32_t N> struct SyncedTile {
+    using PtoTile = Tile;
+    PtoTile tile;
+    int64_t mutex_ids[N];
+};
+#endif
+#include <pypto_tensor_wrapper.h>
+#include <pypto_dump.h>
+#include <pypto_vf_support.h>
+__simd_vf__ inline void exp_high(__ubuf__ half* out_0, uint32_t out_0__valid_row, uint32_t out_0__valid_col)
+{
+    MaskReg m_0;
+    m_0 = pset_b16(PAT_ALL);
+    RtWrap<half> x_0;
+    vbr(x_0, 0.0008f);
+    RtWrap<half> y_0;
+    MaskReg y_0_exp_mask;
+    RtWrap<half> y_0_exp_slots;
+    RtWrap<half> y_0_exp_upper;
+    RtWrap<float> y_0_exp_src;
+    RtWrap<float> y_0_f32;
+    punpack(y_0_exp_mask, m_0, LOWER);
+    vunpack((RegTensor<uint32_t>&)y_0_exp_slots, (RegTensor<uint16_t>&)x_0, LOWER);
+    vcvt(y_0_exp_src, y_0_exp_slots, y_0_exp_mask, PART_EVEN, MODE_ZEROING);
+    vexp(y_0_f32, y_0_exp_src, y_0_exp_mask, MODE_ZEROING);
+    #if !defined(__ASC_FTZ__)
+    MaskReg y_0_f32_sub_;
+    RtWrap<float> y_0_f32_two_;
+    RtWrap<float> y_0_f32_t0_;
+    RtWrap<float> y_0_f32_t1_;
+    union { uint32_t i; float f; } y_0_f32_thr_ = {0x007FFFFF};
+    vcmps_le(y_0_f32_sub_, y_0_f32, y_0_f32_thr_.f, y_0_exp_mask);
+    vdup(y_0_f32_two_, 2.0f, y_0_f32_sub_, MODE_ZEROING);
+    vdiv(y_0_f32_t0_, y_0_exp_src, y_0_f32_two_, y_0_f32_sub_, MODE_ZEROING);
+    vexp(y_0_f32_t0_, y_0_f32_t0_, y_0_f32_sub_, MODE_ZEROING);
+    vmul(y_0_f32_t1_, y_0_f32_t0_, y_0_f32_t0_, y_0_f32_sub_, MODE_ZEROING);
+    vsel(y_0_f32, y_0_f32_t1_, y_0_f32, y_0_f32_sub_);
+    #endif
+    vcvt(y_0_exp_slots, y_0_f32, y_0_exp_mask, ROUND_R, RS_ENABLE, PART_EVEN, MODE_ZEROING);
+    vpack((RegTensor<uint16_t>&)y_0, (RegTensor<uint32_t>&)y_0_exp_slots, LOWER, MODE_UNKNOWN);
+    RtWrap<float> y_0_exp_upper_f32;
+    punpack(y_0_exp_mask, m_0, HIGHER);
+    vunpack((RegTensor<uint32_t>&)y_0_exp_slots, (RegTensor<uint16_t>&)x_0, HIGHER);
+    vcvt(y_0_exp_src, y_0_exp_slots, y_0_exp_mask, PART_EVEN, MODE_ZEROING);
+    vexp(y_0_exp_upper_f32, y_0_exp_src, y_0_exp_mask, MODE_ZEROING);
+    #if !defined(__ASC_FTZ__)
+    MaskReg y_0_exp_upper_f32_sub_;
+    RtWrap<float> y_0_exp_upper_f32_two_;
+    RtWrap<float> y_0_exp_upper_f32_t0_;
+    RtWrap<float> y_0_exp_upper_f32_t1_;
+    union { uint32_t i; float f; } y_0_exp_upper_f32_thr_ = {0x007FFFFF};
+    vcmps_le(y_0_exp_upper_f32_sub_, y_0_exp_upper_f32, y_0_exp_upper_f32_thr_.f, y_0_exp_mask);
+    vdup(y_0_exp_upper_f32_two_, 2.0f, y_0_exp_upper_f32_sub_, MODE_ZEROING);
+    vdiv(y_0_exp_upper_f32_t0_, y_0_exp_src, y_0_exp_upper_f32_two_, y_0_exp_upper_f32_sub_, MODE_ZEROING);
+    vexp(y_0_exp_upper_f32_t0_, y_0_exp_upper_f32_t0_, y_0_exp_upper_f32_sub_, MODE_ZEROING);
+    vmul(y_0_exp_upper_f32_t1_, y_0_exp_upper_f32_t0_, y_0_exp_upper_f32_t0_, y_0_exp_upper_f32_sub_, MODE_ZEROING);
+    vsel(y_0_exp_upper_f32, y_0_exp_upper_f32_t1_, y_0_exp_upper_f32, y_0_exp_upper_f32_sub_);
+    #endif
+    vcvt(y_0_exp_slots, y_0_exp_upper_f32, y_0_exp_mask, ROUND_R, RS_ENABLE, PART_EVEN, MODE_ZEROING);
+    vpack((RegTensor<uint16_t>&)y_0_exp_upper, (RegTensor<uint32_t>&)y_0_exp_slots, HIGHER, MODE_UNKNOWN);
+    MaskReg y_0_exp_select = pset_b16(PAT_H);
+    vsel(y_0, y_0, y_0_exp_upper, y_0_exp_select);
+    vsts(y_0, out_0, 0, NORM_B16, m_0);
+    return;
+}
+
+__aicore__ inline void kernel_impl_vector(__gm__ half* out_0)
+{
+
+    int64_t _tuple_anchor_0_0[] = {static_cast<int64_t>(1), static_cast<int64_t>(256)};
+    using dst_0_Type = SyncedTile<Tile<TileType::Vec, half, 1, 256, BLayout::RowMajor, -1, -1, SLayout::NoneBox, 512, PadValue::Null, CompactMode::Normal>, 0>;
+    dst_0_Type dst_0{dst_0_Type::PtoTile(1, 256), {}};
+    TASSIGN(dst_0.tile, 0x0);
+    exp_high((__ubuf__ half *)dst_0.tile.data(), (uint32_t)dst_0.tile.GetValidRow(), (uint32_t)dst_0.tile.GetValidCol());
+    return;
+}
+#endif

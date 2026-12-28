@@ -158,6 +158,101 @@ def test_a6_fused_cancellation(dtype_name, case, device):
 
 
 @pl.vector_function
+def _exp_high(src, flags, dst):
+    all_p = vf.create_mask(dtype=pl.DT_FP16)
+    for row in pl.range(128):
+        x = vf.load_align(src, [row, 0])
+        active = vf.load_align(flags, [row, 0])
+        preg = vf.gt(active, 0.0, all_p)
+        result = vf.exp(x, preg, precision_mode=pl.ExpPrecision.HIGH)
+        vf.store_align(dst, result, all_p, [row, 0])
+
+
+@pl.jit(auto_mutex=True)
+def _exp_high_kernel(x: pl.Tensor[[128, 128], pl.DT_FP16],
+                     flags: pl.Tensor[[128, 128], pl.DT_FP16],
+                     y: pl.Tensor[[128, 128], pl.DT_FP16],
+                     use_api_saturation: pl.DT_BOOL):
+    tt = pl.TileType(shape=[128, 128], dtype=pl.DT_FP16, target_memory=pl.MemorySpace.Vec)
+    sg = pl.make_tile_group(type=tt, addrs=[0], mutex_ids=[0])
+    mg = pl.make_tile_group(type=tt, addrs=[32768], mutex_ids=[1])
+    dg = pl.make_tile_group(type=tt, addrs=[65536], mutex_ids=[2])
+    with pl.section_vector():
+        src = sg.next()
+        active = mg.next()
+        dst = dg.next()
+        pl.load(src, x, [0, 0])
+        pl.load(active, flags, [0, 0])
+        saved_strategy = pl.get_ctrl_spr(60, 60)
+        if use_api_saturation:
+            # Let the FP32-to-FP16 conversion use its own saturation setting.
+            pl.set_ctrl_spr(60, 60, 0)
+        _exp_high(src, active, dst)
+        pl.store(y, dst, [0, 0])
+        if use_api_saturation:
+            pl.set_ctrl_spr(60, 60, saved_strategy)
+
+
+def test_9201_exp_high_precision(device):
+    def check(source, active, *, use_api_saturation=False):
+        out = torch.full_like(source, -1, device=device)
+        _exp_high_kernel[None, 1](source.to(device), active.half().to(device), out, use_api_saturation)
+        torch.npu.synchronize()
+        result = source.float().exp()
+        if use_api_saturation:
+            result = result.clamp_max(torch.finfo(torch.float16).max)
+        expected = torch.where(active, result.half(), 0.0)
+        torch.testing.assert_close(out.cpu(), expected, rtol=0, atol=0)
+
+    # Near 1, every result in this interval should round up to the next FP16 value.
+    near_zero = torch.linspace(0.0006, 0.00097, 128 * 128).reshape(128, 128).half()
+    check(near_zero, torch.ones_like(near_zero, dtype=torch.bool))
+    # Distinct lane values expose swaps across the 63/64 boundary.
+    lanes = torch.arange(128)
+    source = ((lanes - 64) / 16).half().repeat(128, 1)
+    active = lanes < lanes[:, None]
+    active[-3] = lanes % 2 == 0
+    active[-2] = lanes % 2 == 1
+    active[-1] = True
+    check(source, active)
+    # Three nonzero FP16 subnormals and an overflow in both register halves.
+    edges = torch.tensor([-10, -14, -17, 12], dtype=torch.float16).repeat(128, 32)
+    check(edges, torch.ones_like(edges, dtype=torch.bool), use_api_saturation=True)
+
+
+@pl.vector_function
+def _exp_high_fp32(src, dst):
+    p = vf.create_mask(dtype=pl.DT_FP32)
+    x = vf.load_align(src, 0)
+    result = vf.exp(x, p, precision=True, precision_mode=pl.ExpPrecision.HIGH)
+    vf.store_align(dst, result, p)
+
+
+@pl.jit(auto_mutex=True)
+def _exp_high_fp32_kernel(x: pl.Tensor[[1, 64], pl.DT_FP32], y: pl.Tensor[[1, 64], pl.DT_FP32]):
+    tt = pl.TileType(shape=[1, 64], dtype=pl.DT_FP32, target_memory=pl.MemorySpace.Vec)
+    sg = pl.make_tile_group(type=tt, addrs=[0], mutex_ids=[0])
+    dg = pl.make_tile_group(type=tt, addrs=[256], mutex_ids=[1])
+    with pl.section_vector():
+        src = sg.next()
+        dst = dg.next()
+        pl.load(src, x, [0, 0])
+        _exp_high_fp32(src, dst)
+        pl.store(y, dst, [0, 0])
+
+
+def test_9201_exp_high_fp32_subnormal(device):
+    source = torch.tensor([-88, -90, -95, -100], dtype=torch.float32).repeat(1, 16)
+    out = torch.full_like(source, -1, device=device)
+    _exp_high_fp32_kernel[None, 1](source.to(device), out)
+    torch.npu.synchronize()
+    # Positive FP32 subnormals are integer multiples of 2**-149. Compare within
+    # one ULP in integer space so host flush-to-zero cannot hide a zero result.
+    expected_bits = (source.double().exp() * 2.0**149).round().to(torch.int32)
+    torch.testing.assert_close(out.cpu().view(torch.int32), expected_bits, rtol=0, atol=1)
+
+
+@pl.vector_function
 def _alternating_merge(src, raw_mask, dst):
     preg = vf.load_align(raw_mask, 0, is_reg=False)
     all_p = vf.create_mask(dtype=pl.DT_FP32)

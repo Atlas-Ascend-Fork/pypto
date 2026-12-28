@@ -574,6 +574,7 @@ REGISTER_OP(VF_EXP)
     .add_argument("mask", "Mask register")
     .set_attr<int>("mode")
     .set_attr<bool>("precision")
+    .set_attr<int>("precision_mode")
     .f_deduce_type(DeduceVFRegType);
 
 REGISTER_OP(VF_ABS)

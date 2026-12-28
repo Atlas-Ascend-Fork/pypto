@@ -3065,12 +3065,81 @@ static std::string EmitVFMin(const ir::CallPtr& op, codegen::CodegenBase& codege
 // Exp — vexp
 // ============================================================================
 
+enum class ExpCompensation { DISABLED, ENABLED, FOLLOW_FTZ };
+
+static void EmitExpSameType(codegen::CCECodegen& codegen, const std::string& dst, const std::string& src,
+                            const std::string& mask, DataType dtype, const std::string& mode,
+                            ExpCompensation compensation)
+{
+    codegen.Emit("vexp(" + dst + ", " + src + ", " + mask + ", " + mode + ");");
+    if (compensation == ExpCompensation::DISABLED) {
+        return;
+    }
+    if (compensation == ExpCompensation::FOLLOW_FTZ) {
+        codegen.Emit("#if !defined(__ASC_FTZ__)");
+    }
+    // Recover subnormal results using exp(x / 2) squared.
+    const std::string ms = dst + "_sub_";
+    const std::string tw = dst + "_two_";
+    const std::string t0 = dst + "_t0_";
+    const std::string t1 = dst + "_t1_";
+    codegen.Emit("MaskReg " + ms + ";");
+    EmitRtWrapDecl(codegen, dtype, tw);
+    EmitRtWrapDecl(codegen, dtype, t0);
+    EmitRtWrapDecl(codegen, dtype, t1);
+    if (dtype == DataType::FP16) {
+        codegen.Emit("union { uint16_t i; half f; } " + dst + "_thr_ = {0x03FF};");
+    } else {
+        codegen.Emit("union { uint32_t i; float f; } " + dst + "_thr_ = {0x007FFFFF};");
+    }
+    codegen.Emit("vcmps_le(" + ms + ", " + dst + ", " + dst + "_thr_.f, " + mask + ");");
+    codegen.Emit("vdup(" + tw + ", 2.0f, " + ms + ", " + mode + ");");
+    codegen.Emit("vdiv(" + t0 + ", " + src + ", " + tw + ", " + ms + ", " + mode + ");");
+    codegen.Emit("vexp(" + t0 + ", " + t0 + ", " + ms + ", " + mode + ");");
+    codegen.Emit("vmul(" + t1 + ", " + t0 + ", " + t0 + ", " + ms + ", " + mode + ");");
+    codegen.Emit("vsel(" + dst + ", " + t1 + ", " + dst + ", " + ms + ");");
+    if (compensation == ExpCompensation::FOLLOW_FTZ) {
+        codegen.Emit("#endif");
+    }
+}
+
+static void EmitHalfExpHigh(codegen::CCECodegen& codegen, const std::string& dst, const std::string& src,
+                            const std::string& mask, const std::string& mode, ExpCompensation compensation)
+{
+    // Each half supplies 64 contiguous lanes. Unpack places both halves in even FP16 slots.
+    const std::string prefix = dst + "_exp_";
+    const std::string pred = prefix + "mask";
+    const std::string slots = prefix + "slots";
+    const std::string src32 = prefix + "src";
+    const std::string upper = prefix + "upper";
+    codegen.Emit("MaskReg " + pred + ";");
+    EmitRtWrapDecl(codegen, DataType::FP16, slots);
+    EmitRtWrapDecl(codegen, DataType::FP16, upper);
+    EmitRtWrapDecl(codegen, DataType::FP32, src32);
+    auto emitPart = [&](const std::string& part, const std::string& out) {
+        const std::string dst32 = out + "_f32";
+        EmitRtWrapDecl(codegen, DataType::FP32, dst32);
+        codegen.Emit("punpack(" + pred + ", " + mask + ", " + part + ");");
+        codegen.Emit("vunpack((RegTensor<uint32_t>&)" + slots + ", (RegTensor<uint16_t>&)" + src + ", " + part + ");");
+        codegen.Emit("vcvt(" + src32 + ", " + slots + ", " + pred + ", PART_EVEN, " + mode + ");");
+        EmitExpSameType(codegen, dst32, src32, pred, DataType::FP32, mode, compensation);
+        codegen.Emit("vcvt(" + slots + ", " + dst32 + ", " + pred + ", ROUND_R, RS_ENABLE, PART_EVEN, " + mode + ");");
+        codegen.Emit("vpack((RegTensor<uint16_t>&)" + out + ", (RegTensor<uint32_t>&)" + slots + ", " + part +
+                     ", MODE_UNKNOWN);");
+    };
+    emitPart("LOWER", dst);
+    emitPart("HIGHER", upper);
+    codegen.Emit("MaskReg " + prefix + "select = pset_b16(PAT_H);");
+    codegen.Emit("vsel(" + dst + ", " + dst + ", " + upper + ", " + prefix + "select);");
+}
+
 static std::string EmitVFExp(const ir::CallPtr& op, codegen::CodegenBase& codegenBase)
 {
     auto& codegen = dynamic_cast<codegen::CCECodegen&>(codegenBase);
     // Args order (dst prepended by codegen): [dst, src, mask].
     PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() == 3)
         << "vf.exp requires 3 args (dst, src, mask)";
+    CheckVFSourceRegisters(op, 2, false);
     DataType srcDt = GetExprDtype(op->args_[1]);
     PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, (srcDt == DataType::FP16 || srcDt == DataType::FP32))
         << "vf.exp src only supports FP16/FP32, got " << DTypeStr(srcDt);
@@ -3078,30 +3147,23 @@ static std::string EmitVFExp(const ir::CallPtr& op, codegen::CodegenBase& codege
     std::string src = codegen.GetExprAsCode(op->args_[1]);
     std::string mask = codegen.GetExprAsCode(op->args_[2]);
     std::string mode = VFZeroingOnly(op, VF_EXP);
-    if (op->HasKwarg("precision") && op->GetKwarg<bool>("precision")) {
-        std::string ms = dst + "_sub_";
-        std::string tw = dst + "_two_";
-        std::string t0 = dst + "_t0_";
-        std::string t1 = dst + "_t1_";
-        std::string ctype = srcDt.ToCTypeString();
-        codegen.Emit("MaskReg " + ms + ";");
-        codegen.Emit("RtWrap<" + ctype + "> " + tw + ";");
-        codegen.Emit("RtWrap<" + ctype + "> " + t0 + ";");
-        codegen.Emit("RtWrap<" + ctype + "> " + t1 + ";");
-        if (srcDt == DataType::FP16) {
-            codegen.Emit("union { uint16_t i; half f; } " + dst + "_thr_ = {0x03FF};");
-        } else {
-            codegen.Emit("union { uint32_t i; float f; } " + dst + "_thr_ = {0x007FFFFF};");
-        }
-        codegen.Emit("vexp(" + dst + ", " + src + ", " + mask + ", " + mode + ");");
-        codegen.Emit("vcmps_le(" + ms + ", " + dst + ", " + dst + "_thr_.f, " + mask + ");");
-        codegen.Emit("vdup(" + tw + ", 2.0f, " + ms + ", " + mode + ");");
-        codegen.Emit("vdiv(" + t0 + ", " + src + ", " + tw + ", " + ms + ", " + mode + ");");
-        codegen.Emit("vexp(" + t0 + ", " + t0 + ", " + ms + ", " + mode + ");");
-        codegen.Emit("vmul(" + t1 + ", " + t0 + ", " + t0 + ", " + ms + ", " + mode + ");");
-        codegen.Emit("vsel(" + dst + ", " + t1 + ", " + dst + ", " + ms + ");");
+    const auto precisionMode = op->GetKwarg<int64_t>("precision_mode", static_cast<int64_t>(ir::ExpPrecision::NORMAL));
+    const bool high = precisionMode == static_cast<int64_t>(ir::ExpPrecision::HIGH);
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT,
+                      high || precisionMode == static_cast<int64_t>(ir::ExpPrecision::NORMAL))
+        << "vf.exp precision_mode must be ExpPrecision.NORMAL or ExpPrecision.HIGH";
+    PRO_CODEGEN_CHECK(ExternalError::NOT_IMPLEMENTED_ERROR,
+                      !high || codegen.GetArch() == npu::tile_fwk::NPUArch::DAV_9201)
+        << "vf.exp ExpPrecision.HIGH requires 9201 (DAV_9201)";
+    // Keep the original NORMAL path. HIGH follows the compiler's FTZ setting unless compensation was requested.
+    auto compensation = high ? ExpCompensation::FOLLOW_FTZ : ExpCompensation::DISABLED;
+    if (op->GetKwarg<bool>("precision", false)) {
+        compensation = ExpCompensation::ENABLED;
+    }
+    if (high && srcDt == DataType::FP16) {
+        EmitHalfExpHigh(codegen, dst, src, mask, mode, compensation);
     } else {
-        codegen.Emit("vexp(" + dst + ", " + src + ", " + mask + ", " + mode + ");");
+        EmitExpSameType(codegen, dst, src, mask, srcDt, mode, compensation);
     }
     return "";
 }

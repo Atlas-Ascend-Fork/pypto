@@ -1,0 +1,49 @@
+#if defined(__DAV_VEC__)
+#ifndef PYPTO_SYNCED_TILE_DEFINED
+#define PYPTO_SYNCED_TILE_DEFINED
+#include <stdint.h>
+template<class Tile, uint32_t N> struct SyncedTile {
+    using PtoTile = Tile;
+    PtoTile tile;
+    int64_t mutex_ids[N];
+};
+#endif
+#include <pypto_tensor_wrapper.h>
+#include <pypto_dump.h>
+#include <pypto_vf_support.h>
+__simd_vf__ inline void exp_high(__ubuf__ float* out_0, uint32_t out_0__valid_row, uint32_t out_0__valid_col)
+{
+    MaskReg m_0;
+    m_0 = pset_b32(PAT_ALL);
+    RtWrap<float> x_0;
+    vbr(x_0, 0.0008f);
+    RtWrap<float> y_0;
+    vexp(y_0, x_0, m_0, MODE_ZEROING);
+    #if !defined(__ASC_FTZ__)
+    MaskReg y_0_sub_;
+    RtWrap<float> y_0_two_;
+    RtWrap<float> y_0_t0_;
+    RtWrap<float> y_0_t1_;
+    union { uint32_t i; float f; } y_0_thr_ = {0x007FFFFF};
+    vcmps_le(y_0_sub_, y_0, y_0_thr_.f, m_0);
+    vdup(y_0_two_, 2.0f, y_0_sub_, MODE_ZEROING);
+    vdiv(y_0_t0_, x_0, y_0_two_, y_0_sub_, MODE_ZEROING);
+    vexp(y_0_t0_, y_0_t0_, y_0_sub_, MODE_ZEROING);
+    vmul(y_0_t1_, y_0_t0_, y_0_t0_, y_0_sub_, MODE_ZEROING);
+    vsel(y_0, y_0_t1_, y_0, y_0_sub_);
+    #endif
+    vsts(y_0, out_0, 0, NORM_B32, m_0);
+    return;
+}
+
+__aicore__ inline void kernel_impl_vector(__gm__ float* out_0)
+{
+
+    int64_t _tuple_anchor_0_0[] = {static_cast<int64_t>(1), static_cast<int64_t>(256)};
+    using dst_0_Type = SyncedTile<Tile<TileType::Vec, float, 1, 256, BLayout::RowMajor, -1, -1, SLayout::NoneBox, 512, PadValue::Null, CompactMode::Normal>, 0>;
+    dst_0_Type dst_0{dst_0_Type::PtoTile(1, 256), {}};
+    TASSIGN(dst_0.tile, 0x0);
+    exp_high((__ubuf__ float *)dst_0.tile.data(), (uint32_t)dst_0.tile.GetValidRow(), (uint32_t)dst_0.tile.GetValidCol());
+    return;
+}
+#endif

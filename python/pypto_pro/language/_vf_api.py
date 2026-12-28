@@ -29,6 +29,7 @@ from pypto.pypto_impl.ir import (
     CastLayout,
     DataCopyMode,
     DuplicatePos,
+    ExpPrecision,
     HistType,
     IndexOrder,
     LoadDist,
@@ -1277,12 +1278,12 @@ class Vf:
     @staticmethod
     @_api_decl
     def exp(src, preg, /, *, mode: Optional[MergeMode] = None,
-            precision: Optional[bool] = None):
+            precision: Optional[bool] = None, precision_mode: Optional[ExpPrecision] = None):
         r"""Exponential function of each element.
 
         For each lane ``i`` where ``mask[i]`` is active, computes ``e``
         raised to the power of ``src[i]`` and writes the result to
-        ``dst[i]``.  Maps to hardware ``vexp`` instruction.
+        ``dst[i]``. Inactive lanes are zero.
 
         .. math:: dstReg_i = e^{srcReg_i}
 
@@ -1292,10 +1293,14 @@ class Vf:
 
         Kwargs:
             mode: ``pl.MergeMode.ZEROING`` (default). MERGING mode is not supported on current device.
-            precision: When ``True``, enables high-precision mode that
-                preserves subnormal output results (1-ulp precision error).
-                Only effective for ``DT_FP32`` source type. Default ``False``
-                (standard mode, subnormal outputs are flush-to-zero).
+            precision: When ``True``, apply subnormal output compensation
+                in the computation dtype. With the default ``False``,
+                only HIGH mode compensates when flush-to-zero is disabled.
+            precision_mode: ``pl.ExpPrecision.NORMAL`` (default) computes in
+                the input dtype. On 9201, ``pl.ExpPrecision.HIGH`` computes
+                FP16 inputs in FP32, then converts back to FP16 with
+                round-to-nearest-even. The conversion requests saturation,
+                but the global saturation policy can override it. FP32 stays FP32.
 
         Returns:
             Destination register (``RegTensor``) holding ``e^src``

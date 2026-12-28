@@ -547,6 +547,10 @@ Members:
         .value("ZEROING", ir::MergeMode::ZEROING)
         .value("MERGING", ir::MergeMode::MERGING);
 
+    py::enum_<ir::ExpPrecision>(ir, "ExpPrecision", "Computation precision for vf.exp")
+        .value("NORMAL", ir::ExpPrecision::NORMAL)
+        .value("HIGH", ir::ExpPrecision::HIGH);
+
     py::enum_<ir::ReduceMode>(ir, "ReduceMode", "Reduction mode for vf.reduce")
         .value("SUM", ir::ReduceMode::SUM)
         .value("MAX", ir::ReduceMode::MAX)

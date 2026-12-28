@@ -268,6 +268,7 @@ __all__ = [
     # VF enums
     "MaskPattern",
     "MergeMode",
+    "ExpPrecision",
     "ReduceMode",
     "CompareMode",
     "DuplicatePos",
@@ -305,6 +306,7 @@ from pypto.pypto_impl.ir import (
     DataType,
     DcciDst,
     DuplicatePos,
+    ExpPrecision,
     FillPadMode,
     FunctionType,
     HistType,

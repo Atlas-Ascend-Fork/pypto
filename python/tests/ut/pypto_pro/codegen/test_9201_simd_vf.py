@@ -367,6 +367,107 @@ def test_a5_scalar_shift_unchanged(monkeypatch):
     assert "vshls(" in cpp and "vshrs(" in cpp
 
 
+def _check_exp_codegen(body, arch, dtype, name, monkeypatch):
+    monkeypatch.setenv("PYPTOPRO_JIT_ARCH", str(arch))
+    kernel = _make_kernel(body, dtype)
+    parsed = parse_target_program(kernel, ir.SectionKind.Vector)
+    assert parsed.matched
+    cpp = capture_codegen_targets(kernel, arch, "")[1].content
+    golden = Path(__file__).with_suffix("") / f"{name}.pypto"
+    assert_ir_matches_dump(parsed.program, golden)
+    assert_ir_matches_dump(cpp, golden.with_suffix(".pypto.cce"))
+    return cpp
+
+
+@pytest.mark.parametrize("dtype", [pl.DT_FP16, pl.DT_FP32], ids=["fp16", "fp32"])
+def test_exp_high_precision(dtype, monkeypatch):
+    @pl.vector_function
+    def exp_high(out):
+        m = vf.create_mask(dtype=dtype)
+        x = vf.full(0.0008, dtype=dtype)
+        y = vf.exp(x, m, precision_mode=pl.ExpPrecision.HIGH)
+        vf.store_align(out, y, m)
+
+    with pytest.raises((RuntimeError, PyptoProError), match="ExpPrecision.HIGH requires 9201"):
+        _compile(exp_high, NpuArch.DAV_3510, monkeypatch, dtype)
+    name = "exp_high_fp16" if dtype == pl.DT_FP16 else "exp_high_fp32"
+    cpp = _check_exp_codegen(exp_high, NpuArch.DAV_9201, dtype, name, monkeypatch)
+    assert cpp.count("#if !defined(__ASC_FTZ__)") == (2 if dtype == pl.DT_FP16 else 1)
+    assert cpp.count("ROUND_R, RS_ENABLE, PART_EVEN") == (2 if dtype == pl.DT_FP16 else 0)
+    assert "0x03FF" not in cpp
+
+
+@pytest.mark.parametrize("arch", [NpuArch.DAV_3510, NpuArch.DAV_9201])
+def test_exp_normal_precision_compatibility(arch, monkeypatch):
+    @pl.vector_function
+    def exp_normal(out):
+        m = vf.create_mask(dtype=pl.DT_FP16)
+        x = vf.full(1.0, dtype=pl.DT_FP16)
+        y = vf.exp(x, m)
+        same = vf.exp(y, m, mode=None, precision_mode=None)
+        z = vf.exp(same, m, precision=False, precision_mode=pl.ExpPrecision.NORMAL)
+        result = vf.exp(z, m, precision=True)
+        vf.store_align(out, result, m)
+
+    cpp = _check_exp_codegen(exp_normal, arch, pl.DT_FP16, "exp_normal", monkeypatch)
+    assert "vunpack(" not in cpp and "vcvt(" not in cpp
+    assert cpp.count("0x03FF") == 1
+
+
+@pytest.mark.parametrize("dtype", [pl.DT_FP16, pl.DT_FP32], ids=["fp16", "fp32"])
+def test_exp_high_preserves_subnormal_compensation(dtype, monkeypatch):
+    @pl.vector_function
+    def compensated(out):
+        m = vf.create_mask(dtype=dtype)
+        x = vf.full(-90.0, dtype=dtype)
+        y = vf.exp(x, m, precision=True, precision_mode=pl.ExpPrecision.HIGH)
+        vf.store_align(out, y, m)
+
+    name = "exp_compensated_fp16" if dtype == pl.DT_FP16 else "exp_compensated_fp32"
+    cpp = _check_exp_codegen(compensated, NpuArch.DAV_9201, dtype, name, monkeypatch)
+    assert "__ASC_FTZ__" not in cpp
+    assert cpp.count("0x007FFFFF") == (2 if dtype == pl.DT_FP16 else 1)
+    assert ("vunpack(" in cpp) == (dtype == pl.DT_FP16)
+
+
+@pytest.mark.parametrize("mode,precision_mode,message", [
+    (pl.MergeMode.MERGING, pl.ExpPrecision.HIGH, "only supports ZEROING"),
+    (pl.MergeMode.ZEROING, 7, "precision_mode"),
+])
+def test_exp_precision_invalid(mode, precision_mode, message, monkeypatch):
+    @pl.vector_function
+    def invalid(out):
+        m = vf.create_mask(dtype=pl.DT_FP16)
+        x = vf.full(1.0, dtype=pl.DT_FP16)
+        y = vf.exp(x, m, mode=mode, precision_mode=precision_mode)
+        vf.store_align(out, y, m)
+
+    with pytest.raises((RuntimeError, PyptoProError), match=message):
+        _compile(invalid, NpuArch.DAV_9201, monkeypatch, pl.DT_FP16)
+
+
+@pytest.mark.parametrize("case,message", [
+    ("mask_as_src", "must be a reg_tensor"),
+    ("tile_as_src", "must be a reg_tensor"),
+    ("data_as_mask", "must be a mask_reg"),
+])
+def test_exp_high_invalid_registers(case, message, monkeypatch):
+    @pl.vector_function
+    def invalid(out):
+        m = vf.create_mask(dtype=pl.DT_FP16)
+        x = vf.full(1.0, dtype=pl.DT_FP16)
+        if case == "mask_as_src":
+            y = vf.exp(vf.gt(x, 0.0, m), m, precision_mode=pl.ExpPrecision.HIGH)
+        elif case == "tile_as_src":
+            y = vf.exp(out, m, precision_mode=pl.ExpPrecision.HIGH)
+        else:
+            y = vf.exp(x, x, precision_mode=pl.ExpPrecision.HIGH)
+        vf.store_align(out, y, m)
+
+    with pytest.raises((RuntimeError, PyptoProError), match=message):
+        _compile(invalid, NpuArch.DAV_9201, monkeypatch, pl.DT_FP16)
+
+
 @pytest.mark.parametrize("arch", [NpuArch.DAV_3510, NpuArch.DAV_9201], ids=["a5", "a6"])
 @pytest.mark.parametrize("dtype", [pl.DT_INT4, pl.DT_UINT4], ids=["int4", "uint4"])
 def test_packed_bit_cast_raw_roundtrip(arch, dtype, monkeypatch):
@@ -437,7 +538,8 @@ def test_invalid_a6_vf_contracts(body, message, monkeypatch):
         _compile(body, NpuArch.DAV_9201, monkeypatch)
 
 
-@pytest.mark.parametrize("case", ["single", "wrong_result_count", "missing_merge_dst", "e6m2_on_a5"])
+@pytest.mark.parametrize("case", ["single", "wrong_result_count", "missing_merge_dst", "e6m2_on_a5",
+                                  "exp_precision_overflow"])
 def test_direct_vf_ir_uses_codegen_constraints(case):
     span = ir.Span.unknown()
     data_type = ir.RegType(ir.RegKind.VecReg, pl.DT_BF16)
@@ -447,6 +549,11 @@ def test_direct_vf_ir_uses_codegen_constraints(case):
     if case == "missing_merge_dst":
         call = ir.create_op_call("vf.min", [src, src, mask], {"mode": pl.MergeMode.MERGING}, span)
         message = "MERGING requires an explicit dst"
+    elif case == "exp_precision_overflow":
+        # Truncating this IR attribute to 32 bits would silently select HIGH.
+        src = ir.Var("src", ir.RegType(ir.RegKind.VecReg, pl.DT_FP16), span)
+        call = ir.create_op_call("vf.exp", [src, mask], {"precision_mode": (1 << 32) + 1}, span)
+        message = "vf.exp precision_mode must be"
     elif case == "e6m2_on_a5":
         # A raw Call can specify a result type different from its dtype attribute.
         call = ir.Call("vf.astype", [src, mask], {"dtype": pl.DT_FP8E6M2}, data_type, span)

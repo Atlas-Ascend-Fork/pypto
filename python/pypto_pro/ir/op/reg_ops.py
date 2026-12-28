@@ -204,7 +204,7 @@ _SCALAR_VALUE_OPS: frozenset[str] = frozenset(
 _PLAIN_VF_OPS: frozenset[str] = frozenset(
     {
         "sub", "mul", "div", "and_", "or_", "xor", "abs_sub",
-        "select", "shift_left", "shift_right", "prelu", "ln", "log", "exp", "abs",
+        "select", "shift_left", "shift_right", "prelu", "ln", "log", "abs",
         "not_", "sqrt", "relu", "neg", "pair_reduce_sum", "squeeze", "truncate",
         "log2", "log10", "reduce_sum", "reduce_max", "reduce_min",
         "exp_sub", "mul_dst_add_acc", "mul_add_dst_acc", "histogram_acc", "pack", "unpack",
@@ -370,6 +370,22 @@ def _build_min(
 ) -> _ir_core.Expr:
     args = _with_vf_dst((src0, src1, preg), dst)
     return _make_vf_call("vf.min", args, dict(mode=mode), span, omit_none=True)
+
+
+@op_impl("vf.exp")
+def _build_exp(
+    self,
+    src: _ir_core.Expr,
+    preg: _ir_core.Expr,
+    /,
+    *,
+    mode: _ir_core.MergeMode | _ir_core.Expr | None = None,
+    precision: bool | _ir_core.Expr | None = None,
+    precision_mode: _ir_core.ExpPrecision | _ir_core.Expr | None = None,
+    span: _ir_core.Span,
+) -> _ir_core.Expr:
+    attrs = dict(mode=mode, precision=precision, precision_mode=precision_mode)
+    return _make_vf_call("vf.exp", (src, preg), attrs, span, omit_none=True)
 
 
 @op_impl("vf.astype_reciprocal")

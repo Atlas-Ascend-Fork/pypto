@@ -1,0 +1,53 @@
+#if defined(__DAV_VEC__)
+#ifndef PYPTO_SYNCED_TILE_DEFINED
+#define PYPTO_SYNCED_TILE_DEFINED
+#include <stdint.h>
+template<class Tile, uint32_t N> struct SyncedTile {
+    using PtoTile = Tile;
+    PtoTile tile;
+    int64_t mutex_ids[N];
+};
+#endif
+#include <pypto_tensor_wrapper.h>
+#include <pypto_dump.h>
+#include <pypto_vf_support.h>
+__simd_vf__ inline void exp_normal(__ubuf__ half* out_0, uint32_t out_0__valid_row, uint32_t out_0__valid_col)
+{
+    MaskReg m_0;
+    m_0 = pset_b16(PAT_ALL);
+    RtWrap<half> x_0;
+    vbr(x_0, 1.0f);
+    RtWrap<half> y_0;
+    vexp(y_0, x_0, m_0, MODE_ZEROING);
+    RtWrap<half> same_0;
+    vexp(same_0, y_0, m_0, MODE_ZEROING);
+    RtWrap<half> z_0;
+    vexp(z_0, same_0, m_0, MODE_ZEROING);
+    RtWrap<half> result_0;
+    vexp(result_0, z_0, m_0, MODE_ZEROING);
+    MaskReg result_0_sub_;
+    RtWrap<half> result_0_two_;
+    RtWrap<half> result_0_t0_;
+    RtWrap<half> result_0_t1_;
+    union { uint16_t i; half f; } result_0_thr_ = {0x03FF};
+    vcmps_le(result_0_sub_, result_0, result_0_thr_.f, m_0);
+    vdup(result_0_two_, 2.0f, result_0_sub_, MODE_ZEROING);
+    vdiv(result_0_t0_, z_0, result_0_two_, result_0_sub_, MODE_ZEROING);
+    vexp(result_0_t0_, result_0_t0_, result_0_sub_, MODE_ZEROING);
+    vmul(result_0_t1_, result_0_t0_, result_0_t0_, result_0_sub_, MODE_ZEROING);
+    vsel(result_0, result_0_t1_, result_0, result_0_sub_);
+    vsts(result_0, out_0, 0, NORM_B16, m_0);
+    return;
+}
+
+__aicore__ inline void kernel_impl_vector(__gm__ half* out_0)
+{
+
+    int64_t _tuple_anchor_0_0[] = {static_cast<int64_t>(1), static_cast<int64_t>(256)};
+    using dst_0_Type = SyncedTile<Tile<TileType::Vec, half, 1, 256, BLayout::RowMajor, -1, -1, SLayout::NoneBox, 512, PadValue::Null, CompactMode::Normal>, 0>;
+    dst_0_Type dst_0{dst_0_Type::PtoTile(1, 256), {}};
+    TASSIGN(dst_0.tile, 0x0);
+    exp_normal((__ubuf__ half *)dst_0.tile.data(), (uint32_t)dst_0.tile.GetValidRow(), (uint32_t)dst_0.tile.GetValidCol());
+    return;
+}
+#endif
