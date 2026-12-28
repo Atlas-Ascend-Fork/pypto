@@ -1,5 +1,6 @@
 {
   "version": 2,
+  "report_fields": ["兼容性结论", "运行时 Host 侧性能分析结论"],
   "competitor_research": {
     "competitors": ["CuTe DSL", "cuTile", "Triton", "CANNBot-DSL"],
     "columns": ["竞品", "结论", "版本与证据位置（或检索范围）", "对应行为、实现方式与限制"],
@@ -10,7 +11,7 @@
     {"title": "参数-常量", "prefix": "PC", "label": "参数名/校验点", "details": ["是否必选", "类型校验", "取值范围", "对齐", "精度一致性", "校验方式"], "minimum_tests": ["正向", "边界", "异常"]},
     {"title": "参数-动态", "prefix": "PD", "label": "参数名/校验点", "details": ["是否必选", "类型校验", "取值范围", "对齐", "精度一致性", "校验方式"], "minimum_tests": ["正向", "边界", "异常"]},
     {"title": "返回值与类型影响", "items": "return_types", "prefix": "RET", "label": "项", "details": []},
-    {"title": "接口兼容性", "items": "compatibility", "prefix": "COMP", "label": "项", "details": []},
+    {"title": "接口兼容性", "items": "compatibility", "prefix": "COMP", "label": "项", "details": ["基线行为", "拟改行为", "兼容性结论", "迁移与验证"]},
     {"title": "IR影响", "items": "ir_impacts", "prefix": "IR", "label": "项", "details": []},
     {"title": "特性正交", "items": "orthogonality", "prefix": "ORTH", "label": "特性", "details": ["风险"]},
     {"title": "作用域", "items": "scopes", "prefix": "SCOPE", "label": "作用域", "details": ["允许/禁止", "校验方式或报错点"], "minimum_tests": ["正向", "异常"]},
@@ -20,35 +21,35 @@
     {"title": "特性交叉", "prefix": "CROSS", "label": "组合", "details": ["关联分析项"], "minimum_tests": ["交叉"]}
   ],
   "module_impacts": [
-    {"id": "MOD-01", "name": "对外接口与 jit/aot（含 tilingkey、datatype）"},
+    {"id": "MOD-01", "name": "对外接口与 JIT/AOT（含特化和设备导出）", "aliases": ["对外接口与 jit/aot（含 tilingkey、datatype）"]},
     {"id": "MOD-02", "name": "AstParser（含参数声明门 check_declared_params/types）"},
     {"id": "MOD-03", "name": "IRBuilder 与 IR（含类型、Attr、op 注册、io_text 与 struct_type 基础设施）", "aliases": ["IRBuilder 与 IR（含类型、Attr、op 注册）"]},
-    {"id": "MOD-04", "name": "Pass（含 allocate_mutex_ids / validate_target_ops / PGOVFRun / insert_sync / sanitizer 与 visitor/mutator）", "aliases": ["Pass（含 allocate_mutex_ids / validate_target_ops / PGOVFRun / insert_sync / sanitizer 及 transforms 基础设施）"]},
-    {"id": "MOD-05", "name": "Codegen（CCE，Cube/Vector 双 target）"},
-    {"id": "MOD-06", "name": "编译（bisheng、opc、aclnn）"},
-    {"id": "MOD-07", "name": "Launch（call_kernel、控核、SK、exception-dump）"},
-    {"id": "MOD-08", "name": "支路：auto-pipeline（AST 重写）"},
+    {"id": "MOD-04", "name": "Pass 与目标校验（allocate_mutex_ids / reject_unsupported_types / validate_target_ops / PGOVFRun / insert_sync / sanitizer 与 visitor/mutator）", "aliases": ["Pass（含 allocate_mutex_ids / validate_target_ops / PGOVFRun / insert_sync / sanitizer 与 visitor/mutator）", "Pass（含 allocate_mutex_ids / validate_target_ops / PGOVFRun / insert_sync / sanitizer 及 transforms 基础设施）"]},
+    {"id": "MOD-05", "name": "Codegen（CCE 分离核与统一核、UCG-C++）", "aliases": ["Codegen（CCE，Cube/Vector 双 target）"]},
+    {"id": "MOD-06", "name": "编译（ASC / Kirin CCE、opc、aclnn、设备对象）", "aliases": ["编译（bisheng、opc、aclnn）"]},
+    {"id": "MOD-07", "name": "Launch（SIMD 原生绑定、SIMT/AICPU、控核、SK、异常转储与检测回放）", "aliases": ["Launch（call_kernel、控核、SK、exception-dump）"]},
+    {"id": "MOD-08", "name": "支路：auto-pipeline（AST 重写与跨核缓冲）", "aliases": ["支路：auto-pipeline（AST 重写）"]},
     {"id": "MOD-09", "name": "支路：AICPU 独立流程"},
     {"id": "MOD-10", "name": "支路：SIMT / SIMD VF 函数体"},
     {"id": "MOD-11", "name": "文档与 golden（docs/、.pypto、.pypto.cce、.pypto.cpp）"}
   ],
   "orthogonality": [
-    {"id": "ORTH-01", "name": "目标架构（arch：3510 / 9201 / a5 别名）", "prompt": "新增接口在哪些 arch 可用？不可用时是编译期报错还是静默生成错误代码？"},
+    {"id": "ORTH-01", "name": "目标架构（3510 / 9201 / 5101，a5 为弃用别名）", "prompt": "哪些能力由 GetNpuArchSpec 提供？目标指令、内存空间与编译配置是否匹配？", "aliases": ["目标架构（arch：3510 / 9201 / a5 别名）"]},
     {"id": "ORTH-02", "name": "jit 缓存键", "prompt": "新增参数或语义是否必须进入缓存键？不进键会不会命中旧编译产物？"},
-    {"id": "ORTH-03", "name": "auto-pipeline", "prompt": "新调用形式能否被 pipeline 的 AST 分析器识别？stage 划分与跨核同步是否仍正确？"},
+    {"id": "ORTH-03", "name": "auto-pipeline", "prompt": "AST 是否识别调用的读写角色？跨核 GM 与片上槽位、双向事件和预取是否正确？"},
     {"id": "ORTH-04", "name": "作用域（Cube/Vector/AICPU/SIMT/SIMD VF）", "prompt": "五种作用域下分别允许还是禁止？见「作用域」子表逐项表态。"},
-    {"id": "ORTH-05", "name": "控制流", "prompt": "能否出现在 if/for/while/嵌套/break/continue/提前 return 中？出参与返回值如何处理？见「控制流」子表。"},
+    {"id": "ORTH-05", "name": "控制流", "prompt": "分支、循环和内联返回如何传递 SSA 值、Tile 与聚合引用？引用是否逃逸？"},
     {"id": "ORTH-06", "name": "常量折叠", "prompt": "编译期常量路径与运行期路径是否都覆盖？折叠是否改变精度或语义？"},
     {"id": "ORTH-07", "name": "auto-mutex（自动同步插入）", "prompt": "auto_mutex=True 时 insert_sync 是否为新增访存插入正确同步？是否需要显式 mutex？"},
-    {"id": "ORTH-08", "name": "CV 自动分离（Cube/Vector 双 target 生成）", "prompt": "ops 是否会同时落在两个 target 的 program 上？_assemble_cv_source 合并是否冲突？"},
+    {"id": "ORTH-08", "name": "Cube/Vector 分离与统一核合并", "prompt": "分离核的两侧 ABI 是否一致？5101 普通入口按源序合并后，单入口、同步和放置校验边界是否正确？", "aliases": ["CV 自动分离（Cube/Vector 双 target 生成）"]},
     {"id": "ORTH-09", "name": "tiling-key 特化", "prompt": "字段取值是否可作为编译期常量折叠？is_valid 是否需要拒绝新的非法组合？"},
     {"id": "ORTH-10", "name": "datatype 特化", "prompt": "新增 dtype 是否需要进 datatype schema？特化产物目录与元数据是否一致？"},
-    {"id": "ORTH-11", "name": "sanitizer（异常检测）", "prompt": "运行期才可知的取值是否需要纳入检测？sanitizer 关闭时行为是否一致？当前基线在哪些启动结果下会回放日志，可信范围如何确定？"},
+    {"id": "ORTH-11", "name": "Sanitizer 插桩、记录与故障回放", "prompt": "插桩是否生效？故障或中断后哪些区域已提交、可回放，哪些结论要求完整执行？", "aliases": ["sanitizer（异常检测）"]},
     {"id": "ORTH-12", "name": "super-kernel（sk_cap / __sk__ / SK_BIND）", "prompt": "开启 sk_cap 后新增访存或同步是否与 SK 融合语义冲突？"},
-    {"id": "ORTH-13", "name": "SIMD VF / SIMT 函数体约束", "prompt": "VF 函数体内可用的接口集合是否有变化？返回值和 ABI 是否一致？"},
-    {"id": "ORTH-14", "name": "运行时 launch（控核 / block_dim / schedmode / launch B 接口）", "prompt": "新增参数是否需要出现在 launch 入口？block_dim 与控核逻辑是否受影响？"},
-    {"id": "ORTH-15", "name": "exception-dump", "prompt": "新增访存或索引是否需要进入 dump schema？越界检测是否覆盖？"},
-    {"id": "ORTH-16", "name": "性能", "prompt": "是否引入额外同步、指令或寄存器压力？是否影响 double buffer / 预取？"},
+    {"id": "ORTH-13", "name": "SIMD VF / SIMT 函数体约束", "prompt": "SIMT 在 3510 与 9201 的独立入口、混合核和 helper 有哪些差异？VF 的返回和寄存器 ABI 是否正确？"},
+    {"id": "ORTH-14", "name": "运行时 launch（原生绑定 / ctypes / block_dim / schedmode / 图捕获）", "prompt": "目标走原生绑定还是 ctypes？缓存命中、跨流和捕获重放时实参、临时缓冲与核数是否正确？", "aliases": ["运行时 launch（控核 / block_dim / schedmode / launch B 接口）"]},
+    {"id": "ORTH-15", "name": "exception-dump", "prompt": "新增参数是否进入异常转储 schema？设备、流、实际核数与离线复现是否一致？"},
+    {"id": "ORTH-16", "name": "性能", "prompt": "从 Host 调用到 Device 完成的耗时相对基线如何变化？是否引入额外参数处理、同步、指令或寄存器压力，影响 double buffer / 预取？如何排除严重劣化并说明必要开销？"},
     {
       "id": "ORTH-17",
       "name": "内存层级与容量（L1/L0A/L0B/L0C/UB/Bias/Scaling（FB）/ScaleLeft/ScaleRight）",
@@ -60,16 +61,16 @@
     },
     {"id": "ORTH-18", "name": "layout / 分形 / ND-NZ / DN 推断", "prompt": "新增接口对 layout 有无要求？隐式推断（如 DN）是否仍正确？"},
     {"id": "ORTH-19", "name": "dtype 位宽与对齐（C0、分形对齐、低比特）", "prompt": "低比特或非字节对齐 dtype 是否被显式拒绝或正确支持？"},
-    {"id": "ORTH-20", "name": "stride 与非连续输入", "prompt": "是否分别核对同卡要求、AICPU Tensor 连续性、Ptr 地址语义与 AICore 的实际 stride 处理？"},
+    {"id": "ORTH-20", "name": "TensorView、stride 与非连续输入", "prompt": "TensorType 的默认 stride 如何归一化？显式 stride、sub-byte 打包与各入口连续性要求是否一致？", "aliases": ["stride 与非连续输入"]},
     {"id": "ORTH-21", "name": "动态 shape 与 valid_shape", "prompt": "dynValidShape 是否被正确传播？view/set_validshape 后语义是否一致？"},
     {"id": "ORTH-22", "name": "多核切分与 block_dim（控核）", "prompt": "切分轴与 block_idx 语义是否受影响？多核下结果是否仍正确？"},
-    {"id": "ORTH-23", "name": "distributed（pld）与跨设备", "prompt": "是否涉及 dist 通信？地址对齐与通道约束是否满足？屏障是否覆盖全部 AIV、SK 逻辑核、多轮同步与写可见性？"},
+    {"id": "ORTH-23", "name": "distributed（pld）与跨设备", "prompt": "UB_MEM 与 URMA 的地址、链路索引和队列有何约束？全员屏障和写入可见性如何保证？"},
     {"id": "ORTH-24", "name": "AICPU 独立流程", "prompt": "AICPU kernel（mode=aicpu_kernel）是否需要同步支持？bare body 约束是否满足？"},
     {"id": "ORTH-25", "name": "调试与观测（printf / dump_data / profiler / pmu_trace）", "prompt": "新接口在新调试工具下是否需要可观测？是否破坏既有 trace？"},
     {"id": "ORTH-26", "name": "诊断契约（错误类、error code、span、source preview）", "prompt": "非法输入报什么错误类？是否带 span 与源码预览？消息是否可定位到用户行？"},
-    {"id": "ORTH-27", "name": "文本序列化 round-trip（.pypto dump/load）", "prompt": "新 IR 字段是否在 io_text dumper/loader 中往返？字段描述符是否登记？"},
+    {"id": "ORTH-27", "name": "IR 文本往返、反射与结构身份", "prompt": "新字段、类型或 invalid 表达式能否往返？描述符、手写判等与哈希是否同步？", "aliases": ["文本序列化 round-trip（.pypto dump/load）"]},
     {"id": "ORTH-28", "name": "编译期预算（编译耗时、超时、产物数量）", "prompt": "是否显著增加 codegen 组合数或编译时间？是否触及 compile_timeout？"},
-    {"id": "ORTH-29", "name": "数值精度（舍入、溢出、特殊值）", "prompt": "cast 舍入模式、溢出、±0/NaN/Inf 行为是否定义？常量折叠是否丢精度？"},
+    {"id": "ORTH-29", "name": "数值精度（舍入、溢出、特殊值）", "prompt": "算法选择、舍入、溢出、±0/NaN/Inf 是否有独立参考？静态折叠和动态计算是否一致？"},
     {"id": "ORTH-30", "name": "文档与 golden 一致性", "prompt": "docs/zh/api/pro_api 与 golden 是否需要同步更新？不改会不会与实现不一致？"}
   ],
   "scopes": [
@@ -108,14 +109,14 @@
     {"id": "RET-02", "name": "对 Tensor 的影响"},
     {"id": "RET-03", "name": "对 Tile 的影响"},
     {"id": "RET-04", "name": "对 Scalar 的影响"},
-    {"id": "RET-05", "name": "对 Ptr 的影响"}
+    {"id": "RET-05", "name": "对 Ptr 与聚合存储引用的影响", "aliases": ["对 Ptr 的影响"]}
   ],
   "compatibility": [
-    {"id": "COMP-01", "name": "旧调用是否仍合法"},
-    {"id": "COMP-02", "name": "默认值语义是否变化"},
-    {"id": "COMP-03", "name": "多 overload 歧义"},
-    {"id": "COMP-04", "name": "参数间互斥/依赖"},
-    {"id": "COMP-05", "name": "打印/序列化表示"}
+    {"id": "COMP-01", "name": "公开入口与参数名称", "aliases": ["旧调用是否仍合法"]},
+    {"id": "COMP-02", "name": "必选参数与省略写法", "aliases": ["默认值语义是否变化"]},
+    {"id": "COMP-03", "name": "重载匹配与歧义", "aliases": ["多 overload 歧义"]},
+    {"id": "COMP-04", "name": "位置与关键字绑定", "aliases": ["参数间互斥/依赖"]},
+    {"id": "COMP-05", "name": "声明类型与返回签名", "aliases": ["打印/序列化表示"]}
   ],
   "ir_impacts": [
     {"id": "IR-01", "name": "新增或修改 op"},
@@ -125,16 +126,16 @@
     {"id": "IR-05", "name": "既有 IR 语义变化"},
     {"id": "IR-06", "name": "Pass 匹配/改写逻辑"},
     {"id": "IR-07", "name": "文本 dump/load round-trip"},
-    {"id": "IR-08", "name": "Printer / 字段描述符登记"},
+    {"id": "IR-08", "name": "字段描述符、结构相等与哈希", "aliases": ["Printer / 字段描述符登记"]},
     {"id": "IR-09", "name": "类型推导 f_deduce_type"}
   ],
   "platform_cache": [
-    {"id": "PLAT-01", "name": "目标架构与执行模式"},
+    {"id": "PLAT-01", "name": "目标架构、执行模式与交付入口", "aliases": ["目标架构与执行模式"]},
     {"id": "PLAT-02", "name": "jit 缓存键与失效条件"},
-    {"id": "PLAT-03", "name": "tilingkey / datatype 特化"}
+    {"id": "PLAT-03", "name": "tiling_key / datatype 特化与 Tiling 读取方式", "aliases": ["tilingkey / datatype 特化"]}
   ],
   "verdicts": ["涉及", "不涉及", "待确认"],
-  "test_kinds": ["正向", "边界", "异常", "功能", "精度", "交叉"],
+  "test_kinds": ["正向", "边界", "异常", "功能", "精度", "交叉", "性能"],
   "pending_columns": ["关联分析项", "缺失信息", "找谁确认", "确认前的处理"],
   "test_columns": [
     "用例编号",

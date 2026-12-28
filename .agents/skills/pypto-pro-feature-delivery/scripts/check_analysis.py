@@ -47,10 +47,11 @@ PLACEHOLDER_RE = re.compile(
 AUTOLINK_RE = re.compile(r"<([A-Za-z][A-Za-z0-9+.-]{1,31}://|(?i:mailto:)(?!//))[^\s<>\x00-\x20]+>")
 ANGLE_PLACEHOLDER_RE = re.compile(r"<[^>\n]*[\u4e00-\u9fff][^>\n]*>\Z")
 EMPTY_VALUES = {"", "-", "--", "...", "…", "待定", "无", "n/a", "na", "none"}
+COMP_DECISIONS = {"兼容", "不兼容"}
 EXPECTED_CODE_LITERALS = {"`None`"}
 INTERFACE_NAME_RE = re.compile(
     r"(?:"
-    r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+"
+    r"@?[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+"
     r"|env:[A-Z][A-Z0-9_]*"
     r"|[A-Z][A-Z0-9]*_[A-Z0-9_]+"
     r"|cli:[A-Za-z0-9_][A-Za-z0-9_.-]*(?:/[A-Za-z0-9_][A-Za-z0-9_.-]*)*"
@@ -169,7 +170,7 @@ class Sheet:
             raise ValueError(f"{self.path}: duplicate field {name}")
         return found[0] if found else (1, "")
 
-    def table(self, title, expected, findings):
+    def table(self, title, expected, findings, *, legacy_headers=()):
         section = self.section(title)
         if section is None:
             add(findings, "PRA-001", f"缺少「{title}」章节", self)
@@ -196,8 +197,9 @@ class Sheet:
             return [part.strip().replace("\\|", "|") for part in re.split(r"(?<!\\)\|", inner)]
 
         headers = cells(block[0][1])
-        missing = set(expected) - set(headers)
-        if missing or len(headers) != len(set(headers)):
+        names = set(headers)
+        missing = set(expected) - names
+        if (missing and names != set(legacy_headers)) or len(headers) != len(names):
             add(findings, "PRA-003", f"「{title}」缺列或有重复列：{sorted(missing)}", self,
                 block[0][0], block[0][1])
             return []
@@ -239,8 +241,9 @@ def check_contract(sheet, findings):
     if not names or any(not meaningful(name) or not INTERFACE_NAME_RE.fullmatch(name)
                         for name in names):
         add(findings, "PRA-009",
-            "受影响接口需填接口全名（如 pl.load_tile）、公开环境变量（如 PYPTO_SMOKE_STAGE 或 env:VAR）或 CLI"
-            "（如 cli:build_ci.py），多个接口可用顿号分隔；纯内部改动需在「不涉及公开接口：」后说明原因",
+            "受影响接口需填接口或装饰器全名（如 pl.load_tile、@pl.struct）、公开环境变量"
+            "（如 PYPTO_SMOKE_STAGE 或 env:VAR）或 CLI（如 cli:build_ci.py），多个接口可用顿号分隔。"
+            "纯内部改动需在「不涉及公开接口：」后说明原因",
             sheet, line, value)
 
 
@@ -370,14 +373,22 @@ def test_requirements(row, spec, checks, sheet, line, raw, findings):
 def check_analysis(sheet, checks, findings):
     items = {}
     for spec in checks["analysis_tables"]:
-        rows = sheet.table(spec["title"], columns(spec), findings)
+        # Only the original seven-column v2 compatibility table predates the final report.
+        legacy = columns({**spec, "details": []}) if spec["prefix"] == "COMP" else ()
+        rows = sheet.table(spec["title"], columns(spec), findings, legacy_headers=legacy)
+        legacy_comp = bool(legacy and rows and rows[0][1].keys() == set(legacy))
+        details = [] if legacy_comp else spec["details"]
         found = {row["ID"] for _, row, _ in rows}
         if not rows:
             add(findings, "PRA-001", f"「{spec['title']}」为空；无适用项也需一行不涉及及原因", sheet)
         fixed_entries = checks.get(spec.get("items"), [])
         expected_names = {item["id"]: item["name"] for item in fixed_entries}
+        # The old COMP labels covered functional behavior and only apply to seven-column sheets.
+        allow_aliases = spec["prefix"] != "COMP" or legacy_comp
         allowed_names = {
-            item["id"]: {normalize_label(item["name"]), *(normalize_label(alias) for alias in item.get("aliases", []))}
+            item["id"]: {normalize_label(item["name"])} | {
+                normalize_label(alias) for alias in item.get("aliases", []) if allow_aliases
+            }
             for item in fixed_entries
         }
         for required_id in expected_names:
@@ -408,16 +419,25 @@ def check_analysis(sheet, checks, findings):
                     f"实际为「{row[spec['label']]}」（补充说明请写入说明列）"
                 )
                 add(findings, "PRA-003", msg, sheet, line, raw)
+            if spec["prefix"] == "COMP":
+                item["legacy_comp"] = legacy_comp
             if verdict == "涉及":
-                for field in [*spec["details"], "证据"]:
+                for field in [*details, "证据"]:
                     if not meaningful(row[field]):
                         rule = "PRA-004" if field == "证据" else "PRA-003"
                         add(findings, rule, f"{item_id} 涉及但缺少 {field}", sheet, line, raw)
+                if "兼容性结论" in details:
+                    decision = normalize_label(row["兼容性结论"])
+                    if meaningful(decision) and decision not in COMP_DECISIONS:
+                        add(findings, "PRA-003",
+                            f"{item_id}「兼容性结论」只能填兼容或不兼容。未决请将「是否涉及」标为待确认，"
+                            "只保留 ID、项、是否涉及和说明，其余列留空并登记未决清单",
+                            sheet, line, raw)
                 before = len(findings)
                 item["required_tests"] = test_requirements(row, spec, checks, sheet, line, raw, findings)
                 item["requirements_valid"] = len(findings) == before
             elif verdict in ("不涉及", "待确认"):
-                for field in (*spec["details"], "证据", "用例要求", "豁免说明"):
+                for field in (*details, "证据", "用例要求", "豁免说明"):
                     if row.get(field):
                         add(findings, "PRA-003", f"{item_id} 已标{verdict}，{field}须留空", sheet, line, raw)
     for item_id, item in items.items():
@@ -438,6 +458,12 @@ def _active_verdict(items, item_id):
 
 def check_cross_table_consistency(sheet, checks, items, findings):
     """PRA-013: catch contradictory verdicts between module/orth rows and their sub-tables."""
+    if not _active_verdict(items, "ORTH-16"):
+        for item_id, item in items.items():
+            if "性能" in item["required_tests"]:
+                add(findings, "PRA-013", f"{item_id} 要求性能用例，但 ORTH-16 未标涉及或待确认",
+                    sheet, item["line"], item["raw"])
+
     one_to_one = [
         ("MOD-04", "IR-06", "MOD-04（Pass）标为涉及，但 IR-06（Pass 匹配/改写逻辑）未标涉及或待确认"),
         ("MOD-08", "ORTH-03", "MOD-08（auto-pipeline）标为涉及，但 ORTH-03 未标涉及或待确认"),
@@ -482,6 +508,26 @@ def check_cross_table_consistency(sheet, checks, items, findings):
                 )
 
 
+def check_conclusions(sheet, checks, items, findings, *, required=False):
+    """Accept historical seven-column COMP sheets, but require both conclusions on new reports."""
+    title = "最终分析结论"
+    if sheet.section(title) is None:
+        if required or not any(item.get("legacy_comp") for item in items.values()):
+            add(findings, "PRA-001", f"缺少「{title}」章节", sheet)
+        return {}
+    conclusions = {}
+    for name in checks["report_fields"]:
+        line, value = sheet.field(title, name)
+        reason = normalize_label(value).rstrip("`。.！!？? \t")
+        if not meaningful_reason(reason) or reason in {
+            "通过", *COMP_DECISIONS, "不涉及", "待确认", "未实测", "无影响", "无劣化",
+        }:
+            add(findings, "PRA-007", f"请在「{name}」字段名所在的同一行写明结论及依据", sheet, line, value)
+        else:
+            conclusions[name] = value
+    return conclusions
+
+
 def check_pending(sheet, checks, items, findings):
     rows = sheet.table("未决清单", checks["pending_columns"], findings)
     registered = set()
@@ -522,7 +568,7 @@ def check_tests(analysis, tests, checks, items, findings, *, design_only=False, 
         for field in checks["test_columns"]:
             if field in ("UT/ST", "状态"):
                 continue  # Validated once below, before applying the task constraints.
-            if field == "说明" and row["状态"] == "通过":
+            if field == "说明" and row["状态"] == "通过" and row["用例类型"] != "性能":
                 continue
             ok = meaningful_expected(row[field]) if field == "预期结果" else meaningful(row[field])
             if not ok:
@@ -567,6 +613,11 @@ def check_tests(analysis, tests, checks, items, findings, *, design_only=False, 
         if kind not in checks["test_kinds"]:
             add(findings, "PRA-012", f"{case_id} 用例类型需明确选一项，不能从描述猜测", tests, line, raw)
         refs = split_values(row["关联分析项"])
+        if kind == "性能":
+            if tier == "UT":
+                add(findings, "PRA-003", f"{case_id} 运行时性能须在设备上验证，请选择 ST 层级", tests, line, raw)
+            if "ORTH-16" not in refs:
+                add(findings, "PRA-006", f"{case_id} 性能用例须关联 ORTH-16", tests, line, raw)
         if not refs:
             add(findings, "PRA-006", f"{case_id} 缺少有效的关联分析项 ID", tests, line, raw)
         for ref in refs:
@@ -589,7 +640,7 @@ def check_tests(analysis, tests, checks, items, findings, *, design_only=False, 
     return stats
 
 
-def print_summary(items, test_stats=None):
+def print_summary(items, test_stats, conclusions):
     involved = [(item_id, item) for item_id, item in items.items() if item["row"]["是否涉及"] == "涉及"]
     excluded = [item_id for item_id, item in items.items() if item["row"]["是否涉及"] == "不涉及"]
     pending = [(item_id, item) for item_id, item in items.items() if item["row"]["是否涉及"] == "待确认"]
@@ -602,6 +653,14 @@ def print_summary(items, test_stats=None):
             if not item["requirements_valid"]:
                 req = "待修正"
             name = item["row"].get(item["label"], "")
+            if item_id.startswith("COMP-"):
+                if item["legacy_comp"]:
+                    decision = "旧版表，复用前补充兼容性分析"
+                else:
+                    decision = normalize_label(item["row"]["兼容性结论"])
+                    if decision not in COMP_DECISIONS:
+                        decision = "待修正"
+                name = f"{name}（{decision}）"
             print(f"  - {item_id} [{req}] {name}")
     if pending:
         print("待确认项：")
@@ -617,6 +676,11 @@ def print_summary(items, test_stats=None):
             f"（通过 {test_stats['passed']} / 失败 {test_stats['failed']} / 未执行 {test_stats['unrun']}；"
             f"UT {test_stats['ut']} / ST {test_stats['st']}{st_detail}）"
         )
+
+    if conclusions:
+        print("\n=== 最终分析结论 ===")
+        for name, value in conclusions.items():
+            print(f"{name}：{value}")
 
 
 def main(argv=None):
@@ -642,6 +706,7 @@ def main(argv=None):
         check_competitor_research(sheet, checks["competitor_research"], findings)
         check_placeholders(sheet, findings)
         items = check_analysis(sheet, checks, findings)
+        conclusions = check_conclusions(sheet, checks, items, findings)
         if args.verify_source:
             check_sources(sheet, items, findings)
         check_pending(sheet, checks, items, findings)
@@ -659,11 +724,11 @@ def main(argv=None):
         for item in findings:
             print(f"[{item['severity']}] {item['rule_id']} {item['file']}:{item['line']}: {item['message']}")
         if args.summary:
-            print_summary(items, test_stats)
+            print_summary(items, test_stats, conclusions)
     else:
         print(f"OK：{args.file} 结构与追溯检查通过；结论与证据仍需人工核对")
         if args.summary:
-            print_summary(items, test_stats)
+            print_summary(items, test_stats, conclusions)
     return 1 if findings else 0
 
 

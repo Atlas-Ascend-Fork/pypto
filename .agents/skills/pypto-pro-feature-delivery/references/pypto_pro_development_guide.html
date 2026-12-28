@@ -516,6 +516,19 @@
   .compare-bad .compare-badge { color: var(--danger); }
   .compare-good .compare-badge { color: var(--success); }
   .compare-body { font-size: 14px; line-height: 1.65; }
+  .api-compare .compare-box { min-width: 0; }
+  .api-compare .api-signature {
+    display: block;
+    margin-bottom: 10px;
+    padding: 9px 12px;
+    background: var(--surface);
+    color: var(--text);
+    font-size: 13px;
+    line-height: 1.65;
+    overflow-wrap: anywhere;
+  }
+  .api-compare .api-signature b { color: var(--accent); }
+  .api-compare .compare-bad .api-signature b { color: var(--bad-arg-text); }
   .compare-note {
     margin: 10px 0 0;
     padding-top: 8px;
@@ -816,6 +829,44 @@
     max-width: 900px;
     height: auto;
     margin: 0 auto;
+  }
+
+  /* Kernel launch diagram exported from pypto_pro_kernel_launch.drawio */
+  .launch-diagram { container-type: inline-size; }
+  .launch-diagram figcaption {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 6px 16px;
+    padding-bottom: 10px;
+    border-bottom: 1px solid var(--border);
+    font-weight: 700;
+  }
+  .launch-diagram figcaption a, .launch-diagram label { font-size: 13px; font-weight: 500; }
+  .launch-diagram label, #launch-zoom { display: none; }
+  .launch-canvas { overflow-x: auto; padding-top: 10px; }
+  .launch-flow { font-size: 17px; font-weight: 700; }
+  .launch-flow rect, .launch-choice path { fill: var(--box); stroke: var(--outline); stroke-width: 1.5; }
+  .launch-flow text { fill: var(--ink); }
+  .launch-flow text + text { font-size: 15px; font-weight: 400; fill: var(--note); }
+  .launch-main { --box: #153658; --outline: #153658; --ink: #fff; --note: #d6e8ff; }
+  .launch-done { --box: #086f66; --outline: #086f66; --ink: #fff; --note: #dcfff8; }
+  .launch-step { --box: #edf4ff; --outline: #8eb1e3; --ink: #133e77; --note: #33577d; }
+  .launch-work { --box: #e9f8f4; --outline: #62bba8; --ink: #075e55; --note: #206b61; }
+  .launch-choice { --box: #fff5dc; --outline: #dba039; --ink: #704307; }
+  .launch-edge { --ink: #597ba1; }
+  .launch-branch { --ink: #168b7f; }
+  .launch-edge, .launch-branch { font-size: 14px; fill: var(--ink); }
+  .launch-edge path, .launch-branch path { stroke: var(--ink); stroke-width: 1.8; }
+  [data-theme="dark"] .launch-step { --box: #172e4d; --outline: #496c9b; --ink: #d9eaff; --note: #b5d1f5; }
+  [data-theme="dark"] .launch-work { --box: #103737; --outline: #308778; --ink: #acf3e7; --note: #8ed9cc; }
+  [data-theme="dark"] .launch-choice { --box: #3b2b16; --outline: #bd8c42; --ink: #ffdb98; }
+  [data-theme="dark"] .launch-edge { --ink: #91b7e3; }
+  [data-theme="dark"] .launch-branch { --ink: #5acfbd; }
+  @container (max-width: 760px) {
+    .launch-diagram label, #launch-zoom { display: inline-block; cursor: pointer; margin-top: 10px; }
+    #launch-zoom:checked ~ .launch-canvas svg { min-width: 900px; }
   }
 
   /* Interactive cross-feature relation graph (1.5.1) */
@@ -1202,9 +1253,12 @@
       <a class="toc-link toc-h3" href="#1-3-这个需求会动到哪些模块">1.3 这个需求会动到哪些模块</a>
       <a class="toc-link toc-h3" href="#1-4-ir-层-使用何种信息来承载前端表达">1.4 IR 层：使用何种信息来承载前端表达</a>
       <a class="toc-link toc-h3" href="#1-5-特性交叉-开了你的功能-会不会把别人碰坏">1.5 特性交叉：开了你的功能，会不会把别人碰坏</a>
+      <a class="toc-link toc-h3" href="#1-6-兼容性分析">1.6 兼容性分析</a>
       <a class="toc-link toc-h2" href="#2-代码开发">2. 代码开发</a>
       <a class="toc-link toc-h3" href="#2-1-每一层管好自己的一亩三分地">2.1 每一层管好自己的一亩三分地</a>
       <a class="toc-link toc-h3" href="#2-2-代码质量守则与评审红线">2.2 代码质量守则与评审红线</a>
+      <a class="toc-link toc-h3" href="#2-3-开发中的兼容性分析">2.3 开发中的兼容性分析</a>
+      <a class="toc-link toc-h3" href="#2-4-运行时性能分析">2.4 运行时性能分析</a>
       <a class="toc-link toc-h2" href="#3-用例设计">3. 用例设计</a>
       <a class="toc-link toc-h3" href="#3-1-参数校验用例-先列规则-再造数据">3.1 参数校验用例：先列规则，再造数据</a>
       <a class="toc-link toc-h3" href="#3-2-精度用例-造的输入要真的能揪出-bug">3.2 精度用例：造的输入要真的能揪出 bug</a>
@@ -1236,7 +1290,10 @@
           和检查脚本 <a href="../scripts/check_analysis.py">check_analysis.py</a>。
         </p>
         <p>
-          <strong>清单里的项都要做吗</strong>：不是。下面列出来的待确认的检查点，按照实际情况给一个明确态度：<strong>已支持 / 需要适配 / 明确不支持 / 不涉及 / 待确认</strong>。不涉及的写一句理由，不支持的说清在哪里报错。
+          <strong>清单里的项都要做吗？</strong>不用每项都改。把清单过一遍，看看每一项属于哪种情况——<strong>已支持 / 需要适配 / 明确不支持 / 不涉及 / 待确认</strong>。不涉及的写一句理由，不支持的说清在哪里报错。
+        </p>
+        <p>
+          填分析单时，「是否涉及」这一栏问的是<strong>这次需求跟它有没有关系</strong>，只填「涉及」「不涉及」或「待确认」。比如，某种输入明确不支持，但这次要给它补一句报错，那就填「涉及」。
         </p>
       </div>
       <div class="hero-pills">
@@ -1273,11 +1330,11 @@
         <div class="compare-box compare-good">
           <div class="compare-badge">✅ 清晰的写法（谁看都能照着做和验收）</div>
           <div class="compare-body">
-            在 3510 上，<code>pl.load</code> / <code>pl.store</code> 的 Tile 为 <code>DT_FP8E4M3FN</code> 时能正确搬运。<br>
-            现状：在 codegen 阶段抛 <code>CodegenInner</code>（用户看不懂）。<br>
-            期望：3510 上支持的组合正常搬运；9201 暂不支持，在前端 builder 报 <code>NotSupported</code> 并说明当前 arch。<br>
-            边界：本次只做 load / store，不涉及计算类接口。<br>
-            验收：3510 上跑 ST，搬运结果和 numpy 参考逐位一致；9201 上跑 UT，断言抛出 <code>NotSupported</code>。
+            在 3510 上，用 <code>pl.load</code> 把数据从 GM 搬到 Vec，再用 <code>pl.store</code> 搬回 GM。输入、Tile 和输出都用 <code>DT_FP8E4M3FN</code>、ND 布局。<br>
+            <strong>现状（假设）</strong>　最后一块没填满，搬回去时把后面的数据也盖掉了。<br>
+            <strong>期望</strong>　最后一块只搬 <code>valid_shape</code> 指定的有效数据，其余位置保持原样。<br>
+            <strong>边界</strong>　本次只做 load / store，不涉及计算类接口。<br>
+            <strong>验收</strong>　在 3510 上跑 ST，整块和尾块都测。有效范围内的结果和输入逐位一致，范围外事先填好的值一个都没变。
           </div>
         </div>
       </div>
@@ -1305,7 +1362,7 @@
             </tr>
             <tr>
               <td>兼容性</td>
-              <td>哪些老写法必须照常工作；哪些以前漏拦的非法输入这次开始拒绝</td>
+              <td>公开接口的签名改了哪里？哪些原本合法的旧调用会因此编译失败？</td>
             </tr>
             <tr>
               <td>验收标准</td>
@@ -1370,9 +1427,10 @@
       <p>前两道关卡都是从 <code>@_api_decl</code> 装饰器所在的声明里读签名，所以有一条硬规则：</p>
       <div class="callout callout-warn">
         <p>
-          <strong>新增接口必须在 <code>language/_api.py</code>（或 <code>_vf_api.py</code> / <code>_simt_api.py</code> /
+          <strong>新增走普通 op 分发的公开接口，记得在 <code>language/_api.py</code>（或 <code>_vf_api.py</code> / <code>_simt_api.py</code> /
           <code>_system_api.py</code> / <code>distribute.py</code>）里用 <code>@_api_decl</code>
-          声明，否则前两道关卡根本不会触发，参数错误会一路漏到很深的地方才以难懂的形式报错。</strong>
+          声明。</strong>漏写了，前两道关卡就没法按签名检查参数名、个数和类型，参数错误可能一路漏到很深的地方才报出来。
+          这时仍会拦住 <code>*args</code> 和 <code>**kwargs</code> 解包。碰到 <code>make_tuple</code> 这类特殊写法，别忘了看它自己的 AST 处理函数。
         </p>
       </div>
       <p>关于第二道关卡，还有两个必须搞清的机制（见 <code>language/parser/_argument_checker.py</code>）：</p>
@@ -1428,18 +1486,16 @@
             </div>
           </li>
           <li>
-            <strong>位置参数与关键字参数限制</strong>：<code>pl.array(size, /, *, dtype=...)</code> 规定 <code>size</code>
-            仅限位置传参、<code>dtype</code>
-            仅限关键字传参（<a class="pr-badge"
-              href="https://gitcode.com/cann/pypto/merge_requests/7763"
-              target="_blank" rel="noopener noreferrer">PR !7763</a> / <code>c01cbeb65</code>）：
+            <strong>位置参数与关键字参数限制</strong>。<code>pl.array(size, /, *, type=...)</code> 规定 <code>size</code>
+            仅限位置传参、<code>type</code> 仅限关键字传参。比如，创建一个长度为 4 的整型数组，可以写
+            <code>pl.array(4, type=pl.DT_INT32)</code>（见 <a href="../../../../python/pypto_pro/ir/op/memory_ops.py"><code>_build_array</code></a>）。
             <div class="ex-item">
               <span class="ex-label">示例一：</span>将仅限位置的 <code>size</code> 写成关键字传参
-              <code>pl.array(<span class="bad-arg">size=4</span>, dtype=pl.DT_INT32)</code>，参数门直接报
+              <code>pl.array(<span class="bad-arg">size=4</span>, type=pl.DT_INT32)</code>，参数门直接报
               <code>InvalidArgument</code>。
             </div>
             <div class="ex-item">
-              <span class="ex-label">示例二：</span>将仅限关键字的 <code>dtype</code> 写成位置传参
+              <span class="ex-label">示例二：</span>将仅限关键字的 <code>type</code> 写成位置传参
               <code>pl.array(4, <span class="bad-arg">pl.DT_INT32</span>)</code>，同样直接报
               <code>InvalidArgument</code>。
             </div>
@@ -1544,7 +1600,7 @@
             <code>InvalidType</code>，要求显式传 <code>pl.MemorySpace.Vec</code> 等枚举值。
           </li>
           <li>
-            <strong>编译期常量 vs 运行期 IR <code>Expr</code></strong>：<code>pl.array(<span class="bad-arg">dyn_n</span>, dtype=pl.DT_INT32)</code>
+            <strong>编译期常量 vs 运行期 IR <code>Expr</code></strong>：<code>pl.array(<span class="bad-arg">dyn_n</span>, type=pl.DT_INT32)</code>
             传入运行期标量 <code>dyn_n</code> 时，<code>require_const_int</code> 直接报
             <code>InvalidType: must be a compile-time integer constant</code>（<a class="pr-badge"
               href="https://gitcode.com/cann/pypto/merge_requests/7763"
@@ -1557,12 +1613,12 @@
             <div class="ex-item">
               <span class="ex-label">示例一：</span>对 <code>pl.struct</code> 成员赋值不存在的字段
               <code>s.<span class="bad-arg">bad</span> = 1</code> 报
-              <code>InvalidVal: Struct has no field</code>。
+              <code>InvalidVal</code>。报错会告诉你哪个结构体里找不到 <code>bad</code>，还会列出已有的字段。
             </div>
             <div class="ex-item">
-              <span class="ex-label">示例二：</span>对已存在字段赋错类型
-              <code>s.count = <span class="bad-arg">1.5</span></code> 报
-              <code>InvalidType: Struct field &#x27;...&#x27; expects type ...</code>。
+              <span class="ex-label">示例二：</span>对已存在字段赋错类型。假设 <code>s.count</code> 是 <code>DT_INT32</code>，
+              <code>x</code> 是运行时传进来的 <code>DT_FP32</code> 标量，写 <code>s.count = <span class="bad-arg">x</span></code>
+              就会报 <code>InvalidType</code>。这里要用运行时的值来测，直接写数字会走常量转换。
             </div>
           </li>
           <li>
@@ -1600,7 +1656,7 @@
                 target="_blank" rel="noopener noreferrer">PR !7181</a> / <code>bf6bad737</code>）。
             </div>
             <div class="ex-item">
-              <span class="ex-label">示例二：</span><code>pl.array(4, <span class="bad-arg">dtype=pl.DT_FP8E4M3FN</span>)</code>
+              <span class="ex-label">示例二：</span><code>pl.array(4, <span class="bad-arg">type=pl.DT_FP8E4M3FN</span>)</code>
               对存储专用低比特报
               <code>NotSupported</code>（<a class="pr-badge"
                 href="https://gitcode.com/cann/pypto/merge_requests/7763"
@@ -1647,7 +1703,7 @@
         <div class="param-subtitle">可能的校验点与例子</div>
         <ul class="doc-list">
           <li>
-            <strong>上下界开闭与正数 / 非负约束</strong>：<code>pl.array(<span class="bad-arg">0</span>, dtype=pl.DT_INT32)</code>、<code>pl.array(<span class="bad-arg">-1</span>, dtype=pl.DT_INT32)</code>
+            <strong>上下界开闭与正数 / 非负约束</strong>：<code>pl.array(<span class="bad-arg">0</span>, type=pl.DT_INT32)</code>、<code>pl.array(<span class="bad-arg">-1</span>, type=pl.DT_INT32)</code>
             要求 <code>size &gt;= 1</code>（<code>lower_bound=1</code>），违反报
             <code>InvalidVal</code>（<a class="pr-badge"
               href="https://gitcode.com/cann/pypto/merge_requests/7763"
@@ -1678,7 +1734,7 @@
           </li>
           <li>
             <strong>静态下标 / 索引越界</strong>：长度为 <code>4</code> 的
-            <code>datas = pl.array(4, dtype=pl.DT_INT32)</code> 访问
+            <code>datas = pl.array(4, type=pl.DT_INT32)</code> 访问
             <code>datas[<span class="bad-arg">-1</span>]</code> 或
             <code>datas[<span class="bad-arg">4</span>]</code>，编译期直接报
             <code>OutOfRange</code>（<a class="pr-badge"
@@ -1940,7 +1996,8 @@
             <strong>动态 offset 不误报与 SSBUF 记录字宽</strong>：当 <code>offset=[dyn_r, dyn_c]</code>
             是运行期表达式时，静态对齐校验只检查静态可知部分（<code>_const_int_value</code> 返回 <code>None</code>
             时跳过静态报错）；<code>pl.ssbuf_load</code> / <code>pl.ssbuf_store</code> 后端按
-            <code>sizeof(T) / sizeof(uint32_t)</code> 逐 word 搬运，结构体尺寸非 4B 倍数时会静默截断尾字节（当前无编译期报错拦截）。
+            <code>sizeof(T) / sizeof(uint32_t)</code> 逐个 32 位字搬运。记录大小得是 4 字节的倍数，地址对齐要求也得至少是 4 字节。
+            哪一条没满足，<code>EmitSsbufRecordChecks</code> 生成的 <code>static_assert</code> 就会在编译时拦下来。
           </li>
         </ul>
       </div>
@@ -2085,8 +2142,10 @@
               <td>op builder + 公共校验原语</td>
               <td>dtype 白名单、shape 关系、静态对齐、移位量范围、枚举值</td>
               <td>
-                <code>pl.array(<span class="bad-arg">0</span>, dtype=<span class="bad-arg">pl.DT_FP8E4M3FN</span>)</code>
-                <span class="code-err-comment"># ❌ size=0（require_const_int 拦）；dtype=FP8（require_scalar_dtype 拦）</span><br>
+                <code>pl.array(<span class="bad-arg">0</span>, type=pl.DT_INT32)</code>
+                <span class="code-err-comment"># ❌ 长度至少是 1（require_const_int 拦）</span><br>
+                <code>pl.array(4, type=<span class="bad-arg">pl.DT_FP8E4M3FN</span>)</code>
+                <span class="code-err-comment"># ❌ 这种 FP8 只能用来存数据，不能当标量数组的元素类型（require_scalar_dtype 拦）</span><br>
                 <code>pl.shl(out, x_i8, <span class="bad-arg">100</span>)</code>
                 <span class="code-err-comment"># ❌ 移位量 100 超 [0, 7]（require_int 报 InvalidVal）</span>
               </td>
@@ -2147,12 +2206,15 @@
         <p><strong>深度评估：编译期拦不住的动态条件，什么时候能交给 sanitizer，什么时候不能？</strong></p>
         <p>
           先看清 PyPTO Pro sanitizer 的底层机制：<code>@pl.jit(sanitizer=True)</code>
-          开启后，<code>IRPass.sanitizer()</code>（<code>sanitizer_pass.cpp</code>）在 AI Core / SIMT IR 中插桩
-          <code>block.sanitizer_log</code>，设备执行时把按 <code>sanitizer_layout.h</code> 定义的二进制记录写入约 1GB GM
-          日志缓冲，<strong>在 kernel 执行返回后</strong>由 Host 侧 <code>sanitizer_replay.py</code> 解码回放、抛出
-          <code>SanitizerReplayError</code> 并追加写入
-          <code>pypto_sanitizer_report.txt</code>。也就是说，它的本质是<strong>调试态事后回放检测（post-launch replay）</strong>，而不是生产态执行前硬中止（pre-fault
-          abort）。
+          开启后，<code>IRPass.sanitizer()</code>（<code>sanitizer_pass.cpp</code>）会在支持的操作旁插入
+          <code>block.sanitizer_log</code>。设备一边执行，一边把记录按 <code>sanitizer_layout.h</code> 定义的格式写入约 1GB 的 GM 日志缓冲。
+          普通 SIMD kernel 里启动的 SIMT VF 也能记日志，独立 SIMT 和 AICPU 入口不能开这个选项。
+        </p>
+        <p>
+          什么时候才知道出了错？Host 侧的 <code>sanitizer_runtime.py</code> 会等这次执行结束，再由
+          <code>sanitizer_replay.py</code> 调用 C++ 代码回放日志。正常跑完后如果查出越界，就会抛出
+          <code>SanitizerReplayError</code>，详情看 <code>pypto_sanitizer_report.txt</code>。
+          也就是说，它做的是<strong>调试态事后回放检测（post-launch replay）</strong>，别指望它在越界写发生之前就把那条指令拦下来。
         </p>
       </div>
       <div class="table-wrap">
@@ -2191,11 +2253,11 @@
                   target="_blank" rel="noopener noreferrer">PR !7391</a>）。
               </td>
               <td>
-                ① <strong>会立刻挂死硬件或踩坏 GM 日志缓冲的致命非法输入</strong>（死锁、非法指令触发 AICore Exception 或写坏日志区导致
-                <code>SanitizerReportError</code>，根本走不到 Host 回放）；<br>
+                ① <strong>会让设备挂住或写坏日志缓冲的输入</strong>。比如 kernel 跑到一半就出错了，
+                <code>sanitizer_recovery.py</code> 只能尝试找回前面已经写完、校验通过的记录。哪怕这段日志没报错，也不能说整个 kernel 没问题。<br>
                 ② <strong>生产路径必须始终生效的安全底线</strong>（<code>sanitizer</code> 默认关闭，开启会多占 ~1GB GM 缓冲并显著影响性能）；<br>
                 ③ <strong>缺少边界元信息的对象</strong>（如以裸 <code>pl.Ptr</code> 为源创建的视图拿不到源容量，无法检查视图超源）；<br>
-                ④ <strong>未接入 AI Core sanitizer 链路的模式</strong>：<code>mode=&quot;aicpu_kernel&quot;</code> 装饰期直接报
+                ④ <strong>未接入 AI Core sanitizer 链路的模式</strong>：<code>mode=&quot;aicpu_kernel&quot;</code> 和独立 <code>mode=&quot;simt&quot;</code> 开启检测时均在装饰期报
                 <code>NotSupported</code>；AOT 离线产物不走 JIT 回放包装；跨核
                 <code>sync_src</code>/<code>sync_dst</code>（分处不同 region）暂不跨核配对；GM 越界检查上限 5 维且只认逻辑 shape。
               </td>
@@ -2205,12 +2267,10 @@
               <td colspan="2">
                 ① <strong>统一定义日志二进制格式</strong>：在 <code>framework/include/ir/transforms/sanitizer_layout.h</code>
                 这唯一一份格式定义中<strong>尾部追加</strong>新检测类型 id 或新字段（设备端写日志、Host 端解日志都按同一份定义来；严禁改动旧编号顺序以兼容不同构建产物）；<br>
-                ② <strong>Pass 插桩</strong>：在
-                <code>framework/src/interface/ir/transforms/sanitizer_pass.cpp</code> 于目标 op 前求值动态表达式并注入
-                <code>MakeLogStmt</code>；<br>
-                ③ <strong>Binding 与 Host 回放</strong>：通过 <code>python/src/bindings/ir/pass.cpp</code> 导出布局，在
-                <code>python/pypto_pro/runtime/sanitizer_replay.py</code> 注册检查函数并填好去重键
-                <code>group_key</code>（避免把不同错误折叠掉）；<br>
+                ② <strong>Pass 插桩</strong>。先看 <code>framework/src/interface/ir/transforms/sanitizer_pass.cpp</code> 给哪些 op 插了日志，再看
+                <a href="../../../../framework/src/interface/pypto_pro/sanitizer/collectors.cpp"><code>collectors.cpp</code></a> 里的 <code>MakeLogStmt</code>。比如要查动态偏移越界，就得把执行时真正用到的偏移记下来。<br>
+                ③ <strong>Binding 与 Host 回放</strong>。<code>sanitizer_replay.py</code> 通过 <code>python/src/bindings/ir/pass.cpp</code> 里的
+                <code>sanitizer_replay_regions</code> 调用 <a href="../../../../framework/src/interface/pypto_pro/sanitizer/">C++ 检测器</a>。加了字段，别忘了试试旧日志还能不能读，报错能不能指回用户写的那一行。<br>
                 ④ <strong>双向回归验证</strong>：同时验证「合法动态输入零误报」与「非法动态输入准确定位用户源码行号」，并核对是否覆盖目标 arch 与 SIMT 等执行模式。
               </td>
             </tr>
@@ -2265,9 +2325,9 @@
                     target="_blank" rel="noopener noreferrer">PR !7741</a> / <code>1501e9197</code>）。
                 </div>
                 <div class="ex-item">
-                  <span class="ex-label">示例二：</span>IR <code>tensor_view</code> 缺省 stride 须按 shape
-                  推导连续步长，而非留空占位导致反序列化后 stride
-                  丢失（<a class="pr-badge"
+                  <span class="ex-label">示例二：</span>IR <code>tensor_view</code> 没写 stride 时，ND、NCHW、NCDHW 布局由
+                  <code>NormalizeTensorView</code> 按 shape 推导连续步长。比如 ND 的 shape 是 <code>[2, -1, 4]</code>，
+                  stride 就是 <code>[-1, 4, 1]</code>。记得把 IR 存下来再读回去，看看步长有没有丢（<a class="pr-badge"
                     href="https://gitcode.com/cann/pypto/merge_requests/7612"
                     target="_blank" rel="noopener noreferrer">PR !7612</a> / <code>553777617</code>）。
                 </div>
@@ -2570,7 +2630,7 @@
               <td>
                 <div class="ex-item">
                   <span class="ex-label">示例一：</span>编译期常量位传入运行期标量
-                  <code>pl.array(<span class="bad-arg">dyn_n</span>, dtype=pl.DT_INT32)</code> 报
+                  <code>pl.array(<span class="bad-arg">dyn_n</span>, type=pl.DT_INT32)</code> 报
                   <code>InvalidType</code>（<a class="pr-badge"
                     href="https://gitcode.com/cann/pypto/merge_requests/7763"
                     target="_blank" rel="noopener noreferrer">PR !7763</a> / <code>c01cbeb65</code>）。
@@ -2892,8 +2952,9 @@
                 target="_blank" rel="noopener noreferrer">PR !7316</a> / <code>04a88a364</code>）。
             </div>
             <div class="ex-item">
-              <span class="ex-label">示例二：</span>Host 侧异步提交 kernel 后，动态库句柄通过 <code>entry.lib = lib</code> /
-              <code>aicpu_entry.lib = lib</code> 与启动闭包同寿命绑定，Exception Dump 回调在 <code>synchronize()</code>
+              <span class="ex-label">示例二：</span>Host 侧异步提交 kernel 后，设备可能还在跑，这时候可不能把动态库卸了。
+              普通 SIMD 的启动函数会保留 <code>_bind_kernel_launch</code> 返回的对象。独立 SIMT 和 AICPU 分别通过
+              <code>entry.lib = lib</code> / <code>aicpu_entry.lib = lib</code> 留住动态库句柄。Exception Dump 回调在 <code>synchronize()</code>
               前持续保活张量元信息，避免提前卸载或释放引发访问悬空内存（<a class="pr-badge"
                 href="https://gitcode.com/cann/pypto/merge_requests/7524"
                 target="_blank" rel="noopener noreferrer">PR !7524</a> /
@@ -2932,7 +2993,7 @@
           </div>
         </li>
         <li>
-          <strong>老写法、默认值、以前合法的输入还能照常工作吗？对外 ABI 或落盘产物受影响吗？</strong>
+          <strong>改签名后，旧调用还能编译吗？另外，单独检查 ABI 和落盘文件能否继续使用。</strong>
           <div class="example-sub">
             <div class="ex-item">
               <span class="ex-label">示例一：</span><code>_vf_api.py</code> 曾漏写
@@ -3058,9 +3119,11 @@
             <tr>
               <td>④ Pass</td>
               <td>
-                做分析和改写：主干内置 Pass 位于 <code>framework/src/interface/ir/transforms/</code>（目标核校验、自动分配 mutex
-                ID、自动插同步、sanitizer 插桩）；当目标存在 SIMD Tile VF（<code>has_tile_function</code>）时，<code>jit.py</code>
-                还会按需调用外部插件 <code>ir.PGOVFRun</code>
+                做分析和改写。主干内置 Pass 位于 <code>framework/src/interface/ir/transforms/</code>。
+                解析时按需分配 mutex ID，接着由 <code>reject_unsupported_types</code> 检查 HF4 相关声明。
+                在分离核上，<code>validate_target_ops</code> 还会检查每个 op 能不能在当前核上跑。
+                当目标存在 SIMD Tile VF（<code>has_tile_function</code>）时，<code>jit.py</code> 还会按需调用外部插件 <code>ir.PGOVFRun</code>。
+                最后按开关插入同步（<code>insert_sync(int(arch))</code>）和 sanitizer 日志。
               </td>
               <td>
                 <a
@@ -3089,7 +3152,8 @@
             </tr>
             <tr>
               <td>⑤ Codegen</td>
-              <td>把 IR 翻成 CCE 代码（含 <code>// line</code> 源码注释），Cube 和 Vector 各自生成再拼合</td>
+              <td>把 IR 翻成 CCE 代码（含 <code>// line</code> 源码注释）。3510 / 9201 上，Cube 和 Vector 各自生成再拼合。
+                5101 上按源码顺序生成一个入口。<a href="../../../../framework/src/interface/pypto_pro/codegen/unified/">UCG-C++</a> 有自己的一套检查和代码生成流程。</td>
               <td>
                 <a
                   href="../../../../framework/src/interface/pypto_pro/codegen/cce/cce_codegen.cpp"
@@ -3103,7 +3167,7 @@
                   href="../../../../framework/src/interface/pypto_pro/backend/backend_cce_ops.cpp"
                 ><code>backend_cce_ops.cpp</code></a>、<a
                   href="../../../../framework/src/interface/pypto_pro/backend/backend_cce_block_out_ops.cpp"
-                ><code>backend_cce_block_out_ops.cpp</code></a>
+                ><code>backend_cce_block_out_ops.cpp</code></a>、<a href="../../../../framework/src/interface/pypto_pro/backend/backend_cce_local_ops.cpp"><code>backend_cce_local_ops.cpp</code></a>
               </td>
             </tr>
             <tr>
@@ -3120,19 +3184,22 @@
                 ><code>compiler_diagnostics.py</code></a><br>
                 <a
                   href="../../../../python/pypto_pro/runtime/platform.py"
-                ><code>runtime/platform.py</code></a>（架构枚举与工具链配置）
+                ><code>runtime/platform.py</code></a>（架构枚举与工具链配置）、<a href="../../../../python/pypto_pro/runtime/kirin/compile_config.py">Kirin CCE 参数</a>
               </td>
             </tr>
             <tr>
               <td>⑦ Launch</td>
-              <td>打包参数、查设备资源、下发执行、传回错误码</td>
+              <td>打包参数、查设备资源、下发执行、传回错误码。普通 SIMD 走原生 C++ 入口，独立 SIMT 和 AICPU 走 <code>ctypes</code>。</td>
               <td>
                 <a
                   href="../../../../python/pypto_pro/runtime/jit.py"
                 ><code>runtime/jit.py</code></a>（<code>_launch</code>、<code>_launch_error_message</code>）<br>
                 <a
                   href="../../../../python/pypto_pro/runtime/entry_params.py"
-                ><code>entry_params.py</code></a>（<code>entry_params_from_param_specs</code>、<code>_validate_scalar_arg</code>、<code>_pack_tiling_arg</code>）<br>
+                ><code>entry_params.py</code></a>（<code>entry_params_from_param_specs</code>、<code>_validate_scalar_arg</code>、<code>pack_launch_args</code>）、
+                <a href="../../../../python/src/bindings/torch_launch_adapter.cpp"><code>torch_launch_adapter.cpp</code></a>、
+                <a href="../../../../framework/src/interface/pypto_pro/runtime/kernel_launch.cpp"><code>kernel_launch.cpp</code></a>、
+                <a href="../../../../python/pypto_pro/language/typing/_tiling.py"><code>_pack_tiling_arg</code></a><br>
                 <a
                   href="../../../../python/pypto_pro/include/pypto_launch.h"
                 ><code>include/pypto_launch.h</code></a>（<code>LimitLaunchBlocks</code>、<code>EncodeLaunchError</code>）
@@ -3149,6 +3216,8 @@
           ><code>runtime/pipeline/</code></a>）：它<strong>不是 IR Pass</strong>，而是在正式解析<strong>之前</strong>直接改写
           Python AST。它靠自己的分析器从 AST 里认 stage
           和访存，所以如果你发明了新的调用写法，它很可能认不出来——最坑的是，这种问题往往<strong>能编译、能跑，就是流水排错或少同步，不报错但算错数</strong>。
+          比如用 <code>pl.make_tensor_group</code> 在两个核之间传数据，就要看 <code>_cross_core_scanner.py</code> 有没有认对谁读、谁写。
+          再看每个槽的地址算得对不对，写完了才让对方读、读完了才让下一轮覆盖。哪怕 <code>preload=0</code>，这两步也不能漏。
         </li>
         <li>
           <strong>AICPU</strong>（入口：<a
@@ -3169,6 +3238,11 @@
           ><code>runtime/opc/</code></a>）：面向离线交付，需要枚举编译变体并生成二进制元信息。只要动了共享入口，记得把 JIT 和 AOT 两边的调用者一起核对。
         </li>
       </ul>
+      <p>
+        如果要把算子交给别的程序用，还得问一句，对方要的是源码还是编译好的文件？
+        <a href="../../../../python/pypto_pro/interop.py"><code>export_device</code></a> 导出单个逻辑 block 的源码、ABI 和依赖头文件，可以同时包含 Cube 和 Vector。
+        <a href="../../../../python/pypto_pro/runtime/device_compile.py"><code>DeviceKernel</code></a> 生成 <code>.o</code> 和 <code>.json</code>，只能选单 Cube 或单 Vector。两种方式目前都只支持 3510。
+      </p>
       <div class="diagram-card">
         <div class="diagram-title">PyPTO Pro 编译与执行架构总览（主干七环节 + 三条支路）</div>
         <svg viewBox="0 0 920 610" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="PyPTO Pro 架构流程图">
@@ -3221,7 +3295,7 @@
           <g filter="url(#shadow)">
             <rect x="42" y="318" width="370" height="52" rx="8" fill="#ffffff" stroke="#10b981" stroke-width="1.5"/>
             <text x="227" y="338" text-anchor="middle" font-size="13" font-weight="700" fill="#065f46">④ Pass</text>
-            <text x="227" y="357" text-anchor="middle" font-size="9.8" fill="#047857">分配 mutex ID → 目标校验 → PGOVFRun(按需) → 同步 → sanitizer</text>
+            <text x="227" y="357" text-anchor="middle" font-size="9.8" fill="#047857">分配 mutex ID → 类型与目标校验 → PGOVFRun(按需) → 同步 → sanitizer</text>
 
             <rect x="42" y="390" width="370" height="52" rx="8" fill="#ffffff" stroke="#10b981" stroke-width="1.5"/>
             <text x="227" y="410" text-anchor="middle" font-size="13" font-weight="700" fill="#065f46">⑤ Codegen（CCE）</text>
@@ -3281,7 +3355,11 @@
       </div>
       <p>注意，有两件事很容易搞混：</p>
       <ul class="doc-list">
-        <li><strong>Cube 和 Vector 是两次独立的解析加代码生成</strong>，最后再拼到一起，并不是解析完再分叉。纯 SIMT kernel 只走 Vector 这一边。</li>
+        <li>在 3510 和 9201 上，<strong>Cube 和 Vector 是两次独立的解析加代码生成</strong>，最后再拼到一起，并不是解析完再分叉。纯 SIMT kernel 只走 Vector 这一边。
+          两者混合运行时，Cube 和 Vector 的数量比分别是 1:2 和 1:1。<br>
+          换成 5101，Cube 和 Vector 就共用一个入口了。普通 JIT 会把两种 section 按你写的顺序一起解析（<code>include_all_sections=True</code>），
+          哪怕只写了 Vector 代码，也用 Cube 入口。它用 <code>-x cce</code> 编译，目标是 <code>dav-l510</code>，累加器放在 Mat，Mat→Vec 同步走 FIX。
+          各架构的区别可以查 <a href="../../../../framework/src/platform/platform.cpp"><code>GetNpuArchSpec</code></a>。</li>
         <li>
           <strong>AICPU 走独立的 <code>SectionKind.Aicpu</code> 目标</strong>，经过
           <code>validate_target_ops(Aicpu)</code> 后生成 bare body，实际跑在控制 CPU
@@ -3494,8 +3572,7 @@
           <p>
             <strong>问题示例</strong>：① 设备异步下发后 Host 立即返回，若在 stream 同步前动态库 <code>.so</code> 句柄失去引用被卸载，或 Host 提前释放/复写
             <code>pl.make_ptr</code> / <code>pl.make_tensor</code> 指向的源 Tensor，设备侧会直接访问悬空指针并踩内存；② 开启 sanitizer 或
-            AICERR Exception Dump 时，若未等 <code>torch.npu.synchronize()</code> 完成设备落盘就读取 GM
-            日志缓冲或提前丢弃入参元信息，会读出不完整日志或漏
+            AICERR Exception Dump 时，若设备还没写完就去读 GM 日志缓冲，或提前丢弃入参元信息，会读出不完整日志或漏
             dump（<a class="pr-badge"
               href="https://gitcode.com/cann/pypto/merge_requests/6244"
               target="_blank" rel="noopener noreferrer">PR !6244</a> /
@@ -3504,13 +3581,13 @@
               target="_blank" rel="noopener noreferrer">PR !5435</a> / <code>f26466ef1</code>）。
           </p>
           <p>
-            <strong>最终解决办法</strong>：Host 侧通过 <code>entry.lib = lib</code> / <code>aicpu_entry.lib = lib</code> 将
+            <strong>最终解决办法</strong>：普通 SIMD 由启动函数留住原生对象。独立 SIMT 和 AICPU 分别通过 <code>entry.lib = lib</code> / <code>aicpu_entry.lib = lib</code> 将
             <code>.so</code>
             句柄与启动闭包同寿命绑定（<a class="pr-badge"
               href="https://gitcode.com/cann/pypto/merge_requests/7524"
               target="_blank" rel="noopener noreferrer">PR !7524</a> / <code>8edb231df</code>），Exception Dump /
-            profiling 显式缓存并保活张量元信息直至同步回调结束，sanitizer 回放前强制 <code>torch.npu.synchronize()</code>
-            等待设备写完日志再解码，同时在文档中明示零拷贝视图的调用方保活约定。
+            profiling 显式缓存并保活张量元信息直至同步回调结束。sanitizer 通过 <code>_wait_for_launch</code> 等设备写完日志再回放。
+            中途出错或被打断时，能确认写完了多少，就只回放多少。用了零拷贝视图，调用方记得在设备用完之前一直保留源 Tensor。
           </p>
         </div>
       </details>
@@ -4098,26 +4175,27 @@ entry_simt[<span class="tok-num">32</span>](tile_dst, gm_src, delta)</code></pre
                 （含核心 IR <code>StructType</code>）
               </td>
               <td>
-                <pre class="mini-code"><code class="lang-python"><span class="tok-cmt"># 当前 DSL 前端函数式构造与 1D 标量数组：</span>
+                <pre class="mini-code"><code class="lang-python"><span class="tok-cmt"># 函数式结构体和二维数组</span>
 rec = pl.<span class="tok-fn">struct</span>(<span class="tok-str">&quot;Slot&quot;</span>, tag=<span class="tok-num">1</span>, idx=<span class="tok-num">0</span>)
 rec.tag = <span class="tok-num">10</span>
-buf = pl.<span class="tok-fn">array</span>(<span class="tok-num">4</span>, dtype=pl.<span class="tok-type">DT_INT32</span>)
-buf[<span class="tok-num">0</span>] = <span class="tok-num">7</span></code></pre>
+buf = pl.<span class="tok-fn">array</span>((<span class="tok-num">2</span>, <span class="tok-num">3</span>), type=pl.<span class="tok-type">DT_INT32</span>)
+buf[<span class="tok-num">1</span>][<span class="tok-num">2</span>] = <span class="tok-num">7</span>
+snapshot = pl.<span class="tok-fn">copy</span>(buf)</code></pre>
               </td>
               <td>
-                <pre class="mini-code"><code class="lang-cpp"><span class="tok-cmt">// 1) DSL 前端与 CCE 后端当前走 struct.create / struct.set 与 array.create：</span>
-<span class="tok-type">AssignStmt</span> { {<span class="tok-type">Var</span>(<span class="tok-str">&quot;rec_0&quot;</span>, <span class="tok-type">TupleType</span>(...))},
-             <span class="tok-type">Call</span>(<span class="tok-str">&quot;struct.create&quot;</span>, {<span class="tok-num">1</span>, <span class="tok-num">0</span>}, {{<span class="tok-str">&quot;struct_name&quot;</span>, <span class="tok-str">&quot;Slot&quot;</span>}, ...}) }
-<span class="tok-type">Call</span>(<span class="tok-str">&quot;struct.set&quot;</span>, { rec_0, <span class="tok-num">10</span> }, {{<span class="tok-str">&quot;field_name&quot;</span>, <span class="tok-str">&quot;tag&quot;</span>}})
-<span class="tok-type">Call</span>(<span class="tok-str">&quot;array.create&quot;</span>, {}, {{<span class="tok-str">&quot;size&quot;</span>, <span class="tok-num">4</span>}, {<span class="tok-str">&quot;dtype&quot;</span>, <span class="tok-type">INT32</span>}})
-<span class="tok-cmt">// 2) 核心 IR（PR !8209）已新增 StructType / Program::structTypes_ 与 6 个源级存储 op：local.alloc、ptr.{field,index,load,store,copy}（尚未接入 CCE 降级）</span></code></pre>
+                <pre class="mini-code"><code class="lang-cpp">// IR 操作示意，省略临时变量和初始字段写入
+local.alloc(type=Slot)
+ptr.field → ptr.store
+local.alloc(type=array&lt;array&lt;int32, 3&gt;, 2&gt;)
+ptr.index → ptr.index → ptr.store
+local.alloc → ptr.copy</code></pre>
                 <div class="ir-map-note">
-                  DSL 侧 <code>pl.struct</code> 名称与字段名经 <code>_struct_parser.py:_CPP_KEYWORDS</code> 拦截 C++
-                  关键字，<code>pl.array(size, /, *, dtype=...)</code> 仅支持 1D 标量；核心 IR（<code>PR !8209</code> /
-                  <code>a63858706</code>）已落地 <code>StructType</code>、<code>TypePtr</code> 属性及 6 个源级局部存储
-                  op（<code>local.alloc</code>、<code>ptr.field</code>、<code>ptr.index</code>、<code>ptr.load</code>、<code>ptr.store</code>、<code>ptr.copy</code>，<code>CoreMask::All</code>），暂未接入
-                  DSL 前端与 CCE 后端（<code>ptr.make_ptr</code>/<code>make_tensor</code>/<code>addptr</code> 已有 CCE
-                  降级）。
+                  <code>pl.struct</code> 的名字和字段名不能用 C++ 关键字。<code>pl.array(size, /, *, type=...)</code>
+                  可以建多维数组，元素可以是标量，也可以是用 <code>@pl.struct</code> 声明的结构体。
+                  看左边的 <code>buf[1][2]</code>，先用 <code>[1]</code> 选第二行，再用 <code>[2]</code> 选这一行的第三个元素，所以 IR 里有两次 <code>ptr.index</code>。
+                  写入用 <code>ptr.store</code>，读出来用 <code>ptr.load</code>。这些操作都已接入
+                  <a href="../../../../framework/src/interface/pypto_pro/backend/backend_cce_local_ops.cpp">CCE 后端</a>。
+                  <code>@pl.struct</code> 还可以嵌套结构体和 <code>pl.Array</code> 字段。用 <code>external=True</code> 时别再写字段，定义由运行时头文件提供。
                 </div>
               </td>
             </tr>
@@ -4125,6 +4203,10 @@ buf[<span class="tok-num">0</span>] = <span class="tok-num">7</span></code></pre
         </table>
       </div>
 
+      <p>如果把结构体当作参数传给普通 Eager JIT，传进去的是它在 GM 里的地址。怎么知道两边读写的是同一块数据？
+        用 <code>pl.sizeof</code> 看结构体占多少字节，<code>pl.alignof</code> 看地址要怎么对齐，<code>pl.offsetof</code> 看字段从哪儿开始。
+        再用 <code>pl.to_torch</code> 和 <code>pl.from_torch</code> 来回转一次，看看各字段的值有没有变。别漏掉 Tensor 是否连续、空间够不够、跟 stream 在不在同一张卡上。
+        <code>Window</code> 有自己的传参方式，要单独看。</p>
       <h4 id="1-4-2-新增前端表达时的-ir-接力核对">1.4.2 新增前端表达时的 IR 接力核对</h4>
       <p>
         先别急着新建 IR 节点或基础类型——先看现有节点、类型或通用 <code>Call</code> op
@@ -4354,7 +4436,7 @@ buf[<span class="tok-num">0</span>] = <span class="tok-num">7</span></code></pre
                 <strong>机制层面的核心硬规则</strong>：<code>GetFieldDescriptors</code> 驱动常规
                 <code>IRNode</code>（<code>Stmt</code>/<code>Expr</code>/<code>Function</code>/<code>Program</code>）的结构比较与哈希及
                 Python binding；<strong>但 <code>Type</code> 子类（如
-                <code>StructType</code>）、<code>Var</code>（<code>EqualVar</code>）/<code>MemRef</code>（<code>EqualMemRef</code>/<code>SameAllocation</code>
+                <code>StructType</code> 的名称、外部标志与有序字段）、<code>Var</code>（<code>EqualVar</code>）/<code>MemRef</code>（<code>EqualMemRef</code>/<code>SameAllocation</code>
                 及 <code>hashVarIdentity</code>）在 <code>structural_equal</code>/<code>hash</code>
                 中走专用手写分支，<code>io_text</code> dump/load（原 <code>printer.cpp</code> 已于 <code>PR !8163</code>
                 移除）亦显式遍历声明字段</strong>；带属性 op 须在 <code>REGISTER_OP</code> 显式 <code>.set_attr&lt;T&gt;</code> 登记
@@ -4579,13 +4661,14 @@ buf[<span class="tok-num">0</span>] = <span class="tok-num">7</span></code></pre
             <code>type.h</code>、<code>bindings/ir/ir.cpp</code>、<code>io_text_dumper.cpp</code> 与
             <code>io_text_loader.cpp</code> 同步删除冗余字段 <code>validShape</code>（原 <code>printer.cpp</code> 已于
             <code>PR !8163</code> 移除）；② 严守「文本哨兵不入内存 IR」原则：Dump 时仅把空 <code>stride</code> 写成 <code>-2</code>，Load
-            时在 <code>ParseStride()</code> 内立即清空还原，确保内存态语义唯一：
+            时如果看到整组都是 <code>-2</code>，<code>ParseStride()</code> 就把它清空。
+            接下来构造 <code>TensorType</code> 时，<a href="../../../../framework/src/interface/ir/type.cpp"><code>NormalizeTensorView</code></a> 会按布局补上默认步长。
           </p>
           <div class="code-wrap">
             <span class="code-lang">cpp</span>
             <pre><code class="lang-cpp"><span class="tok-cmt">// 1) framework/include/ir/type.h — 删除零消费点的冗余 validShape，只保留单一事实来源</span>
 <span class="tok-kw">struct</span> <span class="tok-type">TensorView</span> {
-    <span class="tok-type">std</span><span class="tok-op">::</span><span class="tok-type">vector</span>&lt;<span class="tok-type">ExprPtr</span>&gt; stride; <span class="tok-cmt">// 内存态为空 vector 表示“默认连续”，绝不残留 -2 哨兵</span>
+    <span class="tok-type">std</span><span class="tok-op">::</span><span class="tok-type">vector</span>&lt;<span class="tok-type">ExprPtr</span>&gt; stride; <span class="tok-cmt">// 普通布局在构造 TensorType 时补上连续步长，内存里不留 -2</span>
     <span class="tok-type">Layout</span> layout;
     <span class="tok-type">std</span><span class="tok-op">::</span><span class="tok-type">optional</span>&lt;<span class="tok-type">ExprPtr</span>&gt; ptr;
     <span class="tok-cmt">// ❌ 旧版曾保留与 TensorType::shape_ 重复的 validShape 字段，导致文本与反射多出无用槽位</span>
@@ -4822,6 +4905,7 @@ buf[<span class="tok-num">0</span>] = <span class="tok-num">7</span></code></pre
               <td>
                 PtrType 的 Local 空间是否沿字段和索引继承？旧文本省略空间是否恢复
                 DDR？分支合流时结构体的类型名、字段顺序和类型是否相同？数组别名能否看到同一写入？元组跨循环后是否保留元素类别？
+                如果两个分支选的是不同对象，最后写到的是不是选中的那个？用了 <code>pl.copy</code> 之后，改副本还会影响原来的值吗？
               </td>
               <td>
                 <a
@@ -4898,6 +4982,11 @@ buf[<span class="tok-num">0</span>] = <span class="tok-num">7</span></code></pre
                   target="_blank" rel="noopener noreferrer">自动 CV 并行流水</a>
               </td>
             </tr>
+            <tr data-feature="tensor_group">
+              <td>GM TensorGroup</td>
+              <td>给一个起始地址和给一组地址，分别能用几个槽？<code>fwd_ids</code> 能保证写完再读吗？<code>bwd_ids</code> 能保证读完再覆盖吗？最后一轮会不会漏掉同步？</td>
+              <td><a href="../../../../python/tests/ut/pypto_pro/runtime/pipeline/test_gm_buffer.py">跨核 GM 缓冲测试</a></td>
+            </tr>
             <tr data-feature="atomics">
               <td>原子操作 Atomics</td>
               <td>多个核竞争同一元素时，旧值和最终值是否正确？GM 原子与普通标量读写混用时，DCache 一致性和 posted write 的可见性由哪一步保证？</td>
@@ -4916,7 +5005,7 @@ buf[<span class="tok-num">0</span>] = <span class="tok-num">7</span></code></pre
             </tr>
             <tr data-feature="scope">
               <td>执行域 / Scope</td>
-              <td>普通函数内联以后沿用哪个执行域？VF、Cube、Vector 和 AICPU 各自允许哪些操作和返回值？</td>
+              <td>普通函数内联以后沿用哪个执行域？VF、Cube、Vector 和 AICPU 各自允许哪些操作和返回值？（<code>@pl.inline</code> 已弃用，普通函数直接调用就行。）</td>
               <td>
                 <a
                   href="https://pypto.gitcode.com/api/pro_api/SIMD-API/controlflow/section_cube.html"
@@ -4927,7 +5016,7 @@ buf[<span class="tok-num">0</span>] = <span class="tok-num">7</span></code></pre
             </tr>
             <tr data-feature="validate_target_ops">
               <td>CV Section校验</td>
-              <td>同一操作换 Tile 空间后，CoreMask 是否仍与当前 Section 相交？非法组合能否在生成设备代码前指出出错位置？</td>
+              <td>在分离核上，同一操作换 Tile 空间后，CoreMask 是否仍与当前 Section 相交？非法组合能否在生成设备代码前指出出错位置？</td>
               <td>
                 <a href="./ir-impact.md">IR 与目标校验</a>、<a
                   href="https://pypto.gitcode.com/api/pro_api/SIMD-API/basic_data_structures/MemorySpace.html"
@@ -4935,8 +5024,8 @@ buf[<span class="tok-num">0</span>] = <span class="tok-num">7</span></code></pre
               </td>
             </tr>
             <tr data-feature="cv_split">
-              <td>CV分离</td>
-              <td>Cube/Vector 分别解析后，两侧的入参、动态维和 ABI 是否一致？合并代码时，打点 ID 和末尾排空是否按执行单元独立处理？</td>
+              <td>CV 分离与统一核</td>
+              <td>在 3510 / 9201 上，Cube/Vector 分别解析后，两侧的入参、动态维和 ABI 是否一致？合并代码时，打点 ID 和末尾排空是否按执行单元独立处理？换成 5101，交错写的 Cube 和 Vector 代码还能按原顺序执行吗？</td>
               <td>
                 <a
                   href="https://pypto.gitcode.com/guide/programming_guide/pro/development/cube_vector_fusion.html"
@@ -4967,7 +5056,7 @@ buf[<span class="tok-num">0</span>] = <span class="tok-num">7</span></code></pre
             </tr>
             <tr data-feature="aicpu">
               <td>AICPU Kernel</td>
-              <td>bare body 和启动 ABI 能否处理新入参？核对非连续 Tensor、跨设备 Tensor、AICore 专属选项的拒绝，以及 JIT 和离线交付两条路径。</td>
+              <td>bare body 和启动 ABI 能否处理新入参？核对非连续 Tensor、跨设备 Tensor、AICore 专属选项的拒绝，以及 JIT 和离线交付两条路径。同卡的非连续视图当作 Ptr 传入时能正常提交吗？形状里有动态维时，<code>pl.numel(t)</code> 算出的元素个数对吗？</td>
               <td>
                 <a
                   href="https://pypto.gitcode.com/guide/programming_guide/pro/aicpu_development/kernel_function.html"
@@ -4977,6 +5066,7 @@ buf[<span class="tok-num">0</span>] = <span class="tok-num">7</span></code></pre
             <tr data-feature="dist">
               <td>分布式 pld</td>
               <td>
+                用的是 UB_MEM 还是 URMA？<code>validate_links</code> 校验过连接了吗？按下标取到的是预期的通道吗？哪些通道需要发 <code>nop</code>？
                 各 AIV 是否按逻辑编号分摊 peer 并参加两次本地同步？写引擎需要时是否已 drain？通道缓冲是否 64B 对齐，传输视图是否连续 ND？远端原子返回旧值时，fetch Tensor
                 的 dtype、元素数以及多卡提交和等待顺序是否匹配？
               </td>
@@ -4995,7 +5085,7 @@ buf[<span class="tok-num">0</span>] = <span class="tok-num">7</span></code></pre
             </tr>
             <tr data-feature="arch">
               <td>目标架构 arch</td>
-              <td>前端检查、CCE 指令、PTO 头文件、编译目标和硬件是否一致？用 3510 专属的 mark_stamp 检查允许与拒绝两条路径。</td>
+              <td>3510、9201、5101 各目标的前端检查、CCE 指令、PTO 头文件、编译目标和硬件是否一致？用 3510 专属的 mark_stamp 检查允许与拒绝两条路径。</td>
               <td>
                 <a
                   href="https://pypto.gitcode.com/guide/programming_guide/pro/development/compilation_and_execution/JIT_compilation.html"
@@ -5021,6 +5111,11 @@ buf[<span class="tok-num">0</span>] = <span class="tok-num">7</span></code></pre
                   href="https://pypto.gitcode.com/guide/programming_guide/pro/development/tiling/tiling_parameter_definition.html#tilingkey"
                   target="_blank" rel="noopener noreferrer">TilingKey 与特化</a>
               </td>
+            </tr>
+            <tr data-feature="tiling_data">
+              <td>同一个 kernel 连跑两次，第二次换了 Tiling 参数，读到的是新值吗？<code>local_copy</code> 和 <code>direct_read</code> 都试一下。换了 stream，临时缓冲会不会被提前释放？</td>
+              <td><a href="../../../../python/pypto_pro/language/typing/_tiling.py">Tiling 参数打包</a></td>
+              <td><a href="../../../../python/pypto_pro/language/typing/_tiling.py">Tiling 参数 源码与验证入口</a></td>
             </tr>
             <tr data-feature="compile_budget">
               <td>编译耗时 / Kernel数</td>
@@ -5053,7 +5148,7 @@ buf[<span class="tok-num">0</span>] = <span class="tok-num">7</span></code></pre
             </tr>
             <tr data-feature="launch">
               <td>Launch 与控核</td>
-              <td>设备、stream 和实际 block_dim 如何传给 launcher？任务除不尽核数时，CV 同步组是否完整，尾任务能否执行？</td>
+              <td>设备、stream 和实际 block_dim 如何传给 launcher？任务除不尽核数时，CV 同步组是否完整，尾任务能否执行？普通 SIMD 走原生入口，独立 SIMT 和 AICPU 走 <code>ctypes</code>，三条路径分别看。</td>
               <td>
                 <a
                   href="https://pypto.gitcode.com/guide/programming_guide/pro/development/tiling/multi_core_tiling.html"
@@ -5084,7 +5179,7 @@ buf[<span class="tok-num">0</span>] = <span class="tok-num">7</span></code></pre
             </tr>
             <tr data-feature="performance">
               <td>性能与 Buffer 占用</td>
-              <td>额外屏障、搬运、轮转缓冲及插桩分别占多少设备时间或存储？使用相同输入的无打点、无转储版本测算观测本身的开销。</td>
+              <td>从同一次调用开始，到 Host 返回和 Device 完成分别用了多久？检查缓存命中后的参数处理、转储准备和图捕获，再核对设备同步、搬运及缓冲占用。用相同输入对比开关打点、转储前后的耗时。见<a href="#2-4-运行时性能分析">运行时性能分析</a>。</td>
               <td>
                 <a
                   href="https://pypto.gitcode.com/guide/programming_guide/pro/debug/ai_core/performance_optimization.html"
@@ -5101,15 +5196,20 @@ buf[<span class="tok-num">0</span>] = <span class="tok-num">7</span></code></pre
               <td>目标后端选择的指令、pipe、Tile 操作数和控制流写回是否正确？对各目标比较完整的设备代码和 Host launcher。</td>
               <td><a href="./ir-impact.md">CCE 与 Backend 核对项</a></td>
             </tr>
+            <tr data-feature="unified_codegen">
+              <td>UCG-C++</td>
+              <td>分别传入 <code>Program</code>、<code>Function</code> 和 <code>Stmt</code>，遇到不支持的写法，能在生成代码前指出问题吗？</td>
+              <td><a href="../../../../framework/tests/ut/interface/src/pypto_pro/codegen/unified/test_unified_codegen_cpp.cpp">UCG-C++ 代码生成测试</a></td>
+            </tr>
             <tr data-feature="io_text">
               <td>IR Dump/Load 与反射</td>
-              <td>dump→load→dump 后，dtype、stride、控制流携带值和属性是否一致？改变单个字段时，结构判等和哈希是否遵循约定？</td>
+              <td>dump→load→dump 后，dtype、stride、控制流携带值和属性是否一致？改变单个字段时，结构判等和哈希是否遵循约定？<code>InvalidExpr</code> 写成文本里的 <code>invalid</code> 以后，读回来还是原来的节点类型吗？</td>
               <td><a href="#1-4-2-新增前端表达时的-ir-接力核对">IR 字段与往返检查</a></td>
             </tr>
             <tr data-feature="sanitizer">
               <td>Sanitizer 动态检测</td>
               <td>
-                若基线已支持故障回放，仅使用已校验的日志前缀，并区分等待、故障和中断。新增动态访存是否有插桩和解码？分别检查合法尾块、越界下标和事件错配，核实 AICPU、独立 SIMT 和嵌入 SIMT
+                故障回放仅使用已校验的日志前缀，并区分等待、故障和中断。新增动态访存是否有插桩和解码？分别检查合法尾块、越界下标和事件错配，核实 AICPU、独立 SIMT 和嵌入 SIMT
                 VF 的支持边界。
               </td>
               <td>
@@ -5248,7 +5348,7 @@ buf[<span class="tok-num">0</span>] = <span class="tok-num">7</span></code></pre
             </tr>
             <tr>
               <td>SIMT（纯 SIMT Kernel / <code>SimtVF</code> / <code>SimtCallee</code>）</td>
-              <td><code>pl.simt.*</code>、逐线程标量/访存、嵌套调用 <code>SimtCallee</code>、普通 Python 函数内联展开</td>
+              <td><code>pl.simt.*</code>、逐线程标量/访存、Ptr 原子和受支持的 <code>pld.remote_ptr</code>/<code>pld.remote_tensor</code>、嵌套调用 <code>SimtCallee</code>、普通 Python 函数内联展开</td>
               <td></td>
               <td></td>
               <td></td>
@@ -5287,9 +5387,9 @@ buf[<span class="tok-num">0</span>] = <span class="tok-num">7</span></code></pre
       <p>
         记三条底层事实备用：<code>SectionKind</code> 包含
         <code>Vector</code>、<code>Cube</code>、<code>VF</code>、<code>Aicpu</code> 四种（见
-        <code>framework/include/ir/stmt.h</code>）；作用域校验（<code>validate_target_ops</code>）在 codegen
-        <strong>之前</strong>跑，按 <code>CoreMask</code> 取交集判断（覆盖 Cube/Vector/Aicpu）；SIMT 只生成 Vector 代码，而且目前只支持
-        <code>arch=&#x27;3510&#x27;</code>。
+        <code>framework/include/ir/stmt.h</code>）。作用域校验（<code>validate_target_ops</code>）在 codegen 之前跑，
+        看 <code>CoreMask</code> 允不允许这个 op 在当前核上执行（Cube / Vector / Aicpu）。5101 把 Cube 和 Vector 合在一起解析时，跳过这一步单核校验。
+        SIMT 只生成 Vector 代码，目前支持 3510 和 9201。启动入口的 <code>max_threads</code> 要填 1–2048 之间的整数，直接调用的 SIMT helper 则要省略它。
       </p>
 
       <h4 id="1-5-3-控制流检查表">1.5.3 控制流检查表</h4>
@@ -5708,7 +5808,7 @@ pl.<span class="tok-fn">store_tile</span>(z, tile_c, [i, j])  <span class="tok-c
                 <strong>AST 重写</strong>（<code>runtime/pipeline/</code>），新 op 或新调用形态若未被 <code>_analyzer.py</code>
                 纳入访存表，会导致 stage 划分与 <code>preload</code> 静默排错；<br>
                 • <strong>异步执行 ↔ 生命周期</strong>：Host 提交即返回，需确认 <code>.so</code>
-                句柄（<code>entry.lib = lib</code>）、零拷贝视图源 Tensor、Exception Dump 缓存与 sanitizer 日志缓冲在
+                句柄（原生绑定或 ctypes 闭包）、零拷贝视图源 Tensor、Exception Dump 缓存与 sanitizer 日志缓冲在
                 <code>synchronize()</code> 前不被提前释放。
               </td>
             </tr>
@@ -5718,9 +5818,10 @@ pl.<span class="tok-fn">store_tile</span>(z, tile_c, [i, j])  <span class="tok-c
                 <code>section_cube</code>/<code>vector</code>、VF/SIMT 函数、<code>AICPU</code>、分布式 <code>pld</code>
               </td>
               <td>
-                • <strong>CV分离</strong>：Cube 与 Vector 是<strong>两次独立解析与代码生成</strong>再由
+                • <strong>CV分离</strong>：在 3510 / 9201 上，Cube 与 Vector 是<strong>两次独立解析与代码生成</strong>再由
                 <code>_assemble_cv_source</code> 拼合；任何新 op 都需核对 <code>validate_target_ops</code> 的
                 <code>CoreMask</code> 归属、跨核同步以及两侧符号不冲突；<br>
+                • <strong>统一核</strong>。5101 把 Cube 和 Vector 放在同一个入口里。两种 section 交替出现时，记得看看生成的代码有没有打乱你写的顺序。<br>
                 • <strong>VF / SIMT 独立 ABI</strong>：<code>SimdVF</code> / <code>SimdTileVF</code> /
                 <code>SimtVF</code> 与各自 <code>Callee</code> 的可用 op 集合、返回约束（如 <code>SimtCallee</code> 限
                 <code>None</code> 或单标量）、控制流边界（动态 <code>while</code>、退出写回和分支合流类型）及尾块 mask 独立于普通 kernel；<br>
@@ -5738,8 +5839,8 @@ pl.<span class="tok-fn">store_tile</span>(z, tile_c, [i, j])  <span class="tok-c
                 选项、<code>tiling_key</code>、<code>datatype</code>、<code>sk_cap</code>、Launch 签名
               </td>
               <td>
-                • <strong>架构分流</strong>：<code>3510</code> / <code>9201</code> 指令集与寄存器模型不同（如 SIMT 当前仅
-                <code>3510</code>），不支持架构须明确拒绝而非静默生成非法指令；<br>
+                • <strong>架构分流</strong>。<code>3510</code> / <code>9201</code> 都支持 SIMT，但能用的动态 UB 有多大，要分开算。HF4 相关声明目前只支持 <code>9201</code>。
+                <code>5101</code> 走 Kirin 编译选项和统一核内存模型。遇到不支持的架构，记得在生成指令前明确报错。<br>
                 • <strong>缓存 Key 与特化目录</strong>：<code>_ensure_compiled</code> 在当前实例内按
                 <code>(static_signature, dtype_hash, tilingkey_packed)</code> 查找编译产物。
                 AICore JIT 的 <code>_prepare_parse_input</code> 根据架构和静态签名生成默认目录，按需添加
@@ -5749,7 +5850,7 @@ pl.<span class="tok-fn">store_tile</span>(z, tile_c, [i, j])  <span class="tok-c
                 <code>compile_timeout</code>；共享编译/入口改动必须同时检查 JIT 与离线
                 AOT（<code>runtime/opc/</code>、<code>aclnn_aicpu_codegen.py</code>）；<br>
                 • <strong>Launch / Super-Kernel / Graph Capture</strong>：新增入口参数须同步
-                <code>entry_params.py</code>、<code>call_kernel</code> ABI、Tiling 打包、<code>block_dim</code>
+                <code>torch_launch_adapter.cpp</code>、<code>kernel_launch.cpp</code> 或 <code>entry_params.py</code>、<code>call_kernel</code> ABI、Tiling 打包、<code>block_dim</code>
                 控核、<code>sk_cap</code>（<code>__sk__</code> / <code>SK_BIND</code>）以及 Graph Capture / 重放下的资源复用。
               </td>
             </tr>
@@ -5763,7 +5864,7 @@ pl.<span class="tok-fn">store_tile</span>(z, tile_c, [i, j])  <span class="tok-c
                 的手写分支，防止续跑失效或缓存误命中；<br>
                 • <strong>Sanitizer 与 Exception Dump</strong>：编译期拦不住的动态越界/对齐/重叠/状态机违例，需评估接入
                 <code>sanitizer_pass.cpp</code> + <code>sanitizer_layout.h</code>（检测 id 和语义字段按类尾部追加）+
-                <code>sanitizer_replay.py</code>，并核对 <code>exception_dump.h</code> 中 <code>GetDumpTypeCode</code> 的 dump 编码表是否需同步；<br>
+                <code>sanitizer_runtime.py</code>、<code>sanitizer_replay.py</code> 与 C++ <code>replay.cpp</code>，并核对 <code>exception_dump.h</code> 中 <code>GetDumpTypeCode</code> 的 dump 编码表是否需同步；<br>
                 • <strong>Debug / Profiling 与报错规范</strong>：核对 <code>printf</code> / <code>dump_data</code> /
                 <code>profiler</code> / <code>mark_stamp</code> 兼容性；非法输入须选对 <code>_errors.py</code> 错误类、携带用户
                 <code>Span</code>、跨语言保留首行错误码格式，并同步更新 API 文档与 UT golden（<code>.pypto</code> /
@@ -5810,14 +5911,13 @@ pl.<span class="tok-fn">store_tile</span>(z, tile_c, [i, j])  <span class="tok-c
           <code>EmitCarriedAssignments</code>（用 <code>__next</code> 临时量保证同时赋值）。
         </li>
         <li>
-          <span class="case-tag tag-purple">DSL 聚合类型</span> <strong><code>pl.struct</code> / 1D
-          <code>pl.array</code> / 值元组 <code>pl.make_tuple</code></strong>：函数式
-          <code>pl.struct(&quot;Name&quot;, field=val)</code> 落
-          <code>struct.create</code>/<code>struct.set</code>（跨分支对同一变量赋值要求结构体名与字段布局完全一致，值拷贝创建独立副本）；<code>pl.array(N, /, *, dtype=...)</code>
-          为 1D 标量局部数组（赋给其他变量别名同一存储）；值元组跨控制流须保持 <code>debugInfo</code> 类别一致；整型标量跨 <code>if/else</code>
-          分支允许提升至最小公共整型（如 <code>INT16 + INT32 → INT32</code>）。核心 IR（<code>PR !8209</code>）已预置
-          <code>StructType</code> 与 6 个源级局部存储
-          op（<code>local.alloc</code>/<code>ptr.{field,index,load,store,copy}</code>），暂未接入前端控制流。
+          <span class="case-tag tag-purple">DSL 聚合类型</span> <strong><code>pl.struct</code> /
+          <code>pl.array</code> / 值元组 <code>pl.make_tuple</code></strong>。结构体和数组写成 <code>b = a</code>，改了 <code>b</code>，
+          <code>a</code> 也会跟着变，因为两个名字指的是同一块存储。想各改各的，就写 <code>b = pl.copy(a)</code>。<br>
+          <code>if</code> 和 <code>else</code> 可以各选一个类型兼容的对象，出了分支，改的就是选中的那个。前提是对象还在。
+          比如，这一轮循环里临时分配的对象，不能留个引用给下一轮用。SIMD VF 里也不支持把两个分支的引用合到一起。<br>
+          <code>pl.make_tuple</code> 按值组合，里面的引用仍指向原来的对象。值元组跨控制流须保持 <code>debugInfo</code> 类别一致（见 <code>TupleTypeRegistry.types_equal()</code>）。
+          整型标量跨 <code>if/else</code> 分支允许提升至最小公共整型（如 <code>INT16 + INT32 → INT32</code>）。
         </li>
       </ul>
       <div class="table-wrap">
@@ -5960,7 +6060,7 @@ __simt_vf__ <span class="tok-fn">__launch_bounds__</span>(<span class="tok-num">
             </tr>
             <tr>
               <td>
-                <strong>Struct / 1D Array</strong><br>
+                <strong>Struct / Array</strong><br>
                 <code>pl.struct</code> / <code>pl.array</code><br>
                 <span class="case-tag tag-purple">DSL 聚合类型</span>
               </td>
@@ -5968,27 +6068,92 @@ __simt_vf__ <span class="tok-fn">__launch_bounds__</span>(<span class="tok-num">
                 <pre class="mini-code"><code class="lang-python">rec = pl.<span class="tok-fn">struct</span>(<span class="tok-str">&quot;Slot&quot;</span>, tag=<span class="tok-num">1</span>)
 <span class="tok-kw">if</span> sel &gt; <span class="tok-num">0</span>:
     rec.tag = <span class="tok-num">5</span>
-arr = pl.<span class="tok-fn">array</span>(<span class="tok-num">4</span>, dtype=pl.<span class="tok-type">DT_INT32</span>)
+arr = pl.<span class="tok-fn">array</span>(<span class="tok-num">4</span>, type=pl.<span class="tok-type">DT_INT32</span>)
 arr[<span class="tok-num">0</span>] = <span class="tok-num">7</span></code></pre>
               </td>
               <td>
-                <pre class="mini-code"><code class="lang-cpp"><span class="tok-cmt">// IR：pl.struct 走 struct.create / struct.set；pl.array 走 array.create</span>
-<span class="tok-cmt">// Codegen CCE：</span>
+                <pre class="mini-code"><code class="lang-cpp"><span class="tok-cmt">// IR 里先用 local.alloc 分配存储，写字段和数组元素都走 ptr.store</span>
+<span class="tok-cmt">// 下面用等价的 C++ 写法说明效果</span>
 <span class="tok-kw">struct</span> <span class="tok-type">Slot</span> { <span class="tok-type">int64_t</span> tag; };
 <span class="tok-type">Slot</span> rec_0 = { <span class="tok-num">1</span> };
 <span class="tok-kw">if</span> (sel_0 &gt; <span class="tok-num">0</span>) { rec_0.tag = <span class="tok-num">5</span>; }
 <span class="tok-type">int32_t</span> arr_0[<span class="tok-num">4</span>];
 arr_0[<span class="tok-num">0</span>] = <span class="tok-num">7</span>;</code></pre>
                 <div class="ir-map-note">
-                  跨分支对同一 <code>pl.struct</code>
-                  变量赋值要求结构体类型名与字段布局完全一致（<code>PR !6564</code>）；<code>pl.array(size, /, *, dtype=...)</code> 仅支持
-                  1D 编译期正整数长度与标量 dtype（<code>PR !7763</code>）；值元组跨控制流保留 <code>debugInfo</code>
-                  类别（<code>TupleTypeRegistry.types_equal()</code>）。
+                  <code>rec.tag</code> 和 <code>arr[0]</code> 都是原地改写。<code>pl.array</code> 还支持多维数组和结构体数组，
+                  每一维的长度都得是编译时就能确定的正整数。
+                </div>
+              </td>
+            </tr>
+            <tr>
+              <td>
+                <strong>两个分支选了不同的对象，最后改的是谁？</strong><br>
+                <code>pl.struct</code> / <code>pl.copy</code>
+              </td>
+              <td>
+                <pre class="mini-code"><code class="lang-python">a = pl.struct("Slot", tag=1)
+b = pl.struct("Slot", tag=2)
+if sel &gt; 0:
+    ref = a
+else:
+    ref = b
+snapshot = pl.copy(ref)
+ref.tag = 5</code></pre>
+              </td>
+              <td>
+                <pre class="mini-code"><code class="lang-cpp">// C++ 语义示意
+Slot a{1}, b{2};
+Slot* ref = sel &gt; 0 ? &amp;a : &amp;b;
+Slot snapshot = *ref;
+ref-&gt;tag = 5;</code></pre>
+                <div class="ir-map-note">
+                  <code>ref.tag = 5</code> 改的是选中的那个对象，提前拷出来的 <code>snapshot</code> 还保留着旧值。
+                  看 <code>(a.tag, b.tag, snapshot.tag)</code> 就明白了。选 <code>a</code> 时是 <code>(5, 2, 1)</code>，
+                  选 <code>b</code> 时是 <code>(1, 5, 2)</code>。
+                  见 <a href="../../../../python/tests/ut/pypto_pro/language/parser/test_struct_merge.py">引用合流 UT</a> 和
+                  <a href="../../../../python/tests/ut/pypto_pro/codegen/test_cce_struct_merge.py">CCE golden 测试</a>。
                 </div>
               </td>
             </tr>
           </tbody>
         </table>
+      </div>
+
+      <h3 id="1-6-兼容性分析">1.6 兼容性分析</h3>
+      <h4>什么情况下会破坏接口兼容性？</h4>
+      <p>把用户原来能编译的代码原样拿来，保持输入和编译环境不变。<strong>如果因为公开接口的签名变了，这段代码编译不过，就叫不兼容。</strong>
+        签名规定了函数叫什么、接收哪些参数、参数怎么传，以及接受和返回什么类型。</p>
+      <p>以 <a href="../../../../docs/zh/api/pro_api/SIMD-API/resource_management/make_tensor.md"><code>pl.make_tensor</code></a> 为例。
+        它的第三个参数 <code>stride</code> 表示步长，可以省略、按位置传，也可以写出参数名。下面三种写法原来都能编译。</p>
+      <div class="code-wrap">
+        <pre><code class="lang-python">pl.<span class="tok-fn">make_tensor</span>(ptr, [8, 16])                    <span class="tok-cmt"># 省略步长</span>
+pl.<span class="tok-fn">make_tensor</span>(ptr, [8, 16], [32, 1])           <span class="tok-cmt"># 按位置传</span>
+pl.<span class="tok-fn">make_tensor</span>(ptr, [8, 16], stride=[32, 1])    <span class="tok-cmt"># 按名字传</span></code></pre>
+      </div>
+      <p>每次只改一处签名，看看哪一行会编译失败。</p>
+      <div class="table-wrap">
+        <table class="doc-table">
+          <thead><tr><th>假设这样改接口</th><th>受影响的旧调用</th><th>为什么编译失败？</th></tr></thead>
+          <tbody>
+            <tr><td>去掉 <code>stride=None</code> 的默认值</td><td>第 1 行</td><td>步长成了必填项，旧调用少传了一个参数。</td></tr>
+            <tr><td>在 <code>stride</code> 前加 <code>*</code></td><td>第 2 行</td><td>新版只接受两个位置参数，第三个参数必须写出名字。</td></tr>
+            <tr><td>把 <code>stride</code> 改名为 <code>strides</code></td><td>第 3 行</td><td>新版不认识旧的关键字 <code>stride</code>。</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>只要有一种原来支持的写法因签名变化而编译失败，就会影响这部分用户。不能只试自己最常用的那一种。</p>
+      <h4>哪些修改不会破坏接口兼容性？</h4>
+      <ul class="doc-list">
+        <li><strong>在末尾增加可选参数。</strong>假设旧接口是 <code>pl.make_tensor(ptr, shape, stride=None, dtype=None)</code>，
+          新版在末尾加上 <code>layout=None</code>。上面三行都能原样编译，用户可以按需使用新参数。</li>
+        <li><strong>增加一种可接受的参数类型。</strong>假设 <code>pl.add(out, a, b)</code> 原来只接受两个 Tile 相加，
+          新版还允许把第三个参数写成 <code>1.0</code>。原来传 Tile 的代码仍能编译。</li>
+      </ul>
+      <div class="callout callout-tip">
+        <p><strong>功能问题单独检查。</strong>例如，接口签名没变，代码却忽略了用户传入的步长，读错了数据。这是功能缺陷。
+          如果签名没变，编译器内部的校验却误拒绝了旧调用，也要按功能缺陷排查。</p>
+        <p>在<a href="../templates/requirement-analysis.md">分析单</a>里记录新旧签名、受影响的旧调用和编译失败原因。
+          公开接口确实需要做不兼容变更时，先和开发者确认迁移方案。</p>
       </div>
 
       <hr class="section-divider">
@@ -6243,7 +6408,7 @@ arr_0[<span class="tok-num">0</span>] = <span class="tok-num">7</span>;</code></
                 改动紧扣需求且每项新增逻辑有真实业务使用方；校验先复用 <code>ir/_utils.py</code>、不重复上游已保证谓词；普通 op 走 <code>@op_impl</code>
                 统一解析。仅在需要保留原始语法时使用 <code>@op_impl_ast</code>，当前注册为
                 <code>const</code>、<code>make_tuple</code>、<code>struct</code> 和 <code>struct_array</code>。
-                <code>TileType</code> 和 <code>Img2ColConfig</code> 走普通声明门。避免无用 wrapper 和重复映射表。Pass 复用
+                <code>TileType</code>、<code>Img2ColConfig</code>、<code>pl.array</code> 和 <code>pl.copy</code> 走普通声明门。避免无用 wrapper 和重复映射表。Pass 复用
                 <code>IRVisitor</code>/<code>IRMutator</code> 基类能力并清理废弃旧表示兜底。
               </td>
             </tr>
@@ -6263,6 +6428,385 @@ arr_0[<span class="tok-num">0</span>] = <span class="tok-num">7</span>;</code></
         </table>
       </div>
 
+      <h3 id="2-3-开发中的兼容性分析">2.3 开发中的兼容性分析</h3>
+      <p>先在旧版编译一段真实的调用代码，再用新版编译<strong>同一段代码</strong>。如果一开始就把调用改成新写法，就测不到老用户会遇到的编译错误。</p>
+      <p>下面的旧接口来自 <a href="../../../../python/pypto_pro/language/_api.py"><code>_api.py</code></a>，新接口都是假设的改法。
+        <code>/</code> 前面的参数只能按位置传，<code>*</code> 后面的参数只能按名字传。除最后一例外，签名省略了类型标注。</p>
+
+      <h4>例 1　参数改名，旧关键字失效</h4>
+      <div class="compare-grid api-compare">
+        <div class="compare-box compare-good">
+          <div class="compare-badge">旧接口 · 参数名为 offsets</div>
+          <code class="api-signature">pl.load(dst_tile, src_tensor, /, <b>offsets</b>, *, order=None, l2_cache_mode=None)</code>
+          <div class="compare-body">旧调用编译通过<br><code>pl.load(tile, x, offsets=[0, 0])</code></div>
+        </div>
+        <div class="compare-box compare-bad">
+          <div class="compare-badge">新接口（假设）· 参数名改为 start</div>
+          <code class="api-signature">pl.load(dst_tile, src_tensor, /, <b>start</b>, *, order=None, l2_cache_mode=None)</code>
+          <div class="compare-body">同一行编译失败<br>找不到名为 <code>offsets</code> 的参数。</div>
+        </div>
+      </div>
+      <p>只测 <code>pl.load(tile, x, [0, 0])</code> 会漏掉这个问题，因为第三个位置仍然有效。若确认改名，调用方要改写为 <code>pl.load(tile, x, start=[0, 0])</code>。</p>
+
+      <h4>例 2　删掉默认值，省略步长的旧调用少了一个参数</h4>
+      <div class="compare-grid api-compare">
+        <div class="compare-box compare-good">
+          <div class="compare-badge">旧接口 · 可以省略步长</div>
+          <code class="api-signature">pl.make_tensor(ptr, shape, <b>stride=None</b>, dtype=None, layout=None)</code>
+          <div class="compare-body">旧调用编译通过<br><code>pl.make_tensor(ptr, [8, 16])</code></div>
+        </div>
+        <div class="compare-box compare-bad">
+          <div class="compare-badge">新接口（假设）· 必须传入步长</div>
+          <code class="api-signature">pl.make_tensor(ptr, shape, <b>stride</b>, dtype=None, layout=None)</code>
+          <div class="compare-body">同一行编译失败<br>只传了两个参数，缺少必填的 <code>stride</code>。</div>
+        </div>
+      </div>
+      <p>原来显式传步长的用例在两版都能编译。保留 <code>stride=None</code>，才能让省略步长的用户也继续使用原来的写法。</p>
+
+      <h4>例 3　把星号前移，第三个参数必须写出名字</h4>
+      <div class="compare-grid api-compare">
+        <div class="compare-box compare-good">
+          <div class="compare-badge">旧接口 · 允许按位置传偏移量</div>
+          <code class="api-signature">pl.load_tile(dst_tile, src_tensor, /, <b>tile_offsets, *</b>, order=None, l2_cache_mode=None)</code>
+          <div class="compare-body">旧调用编译通过<br><code>pl.load_tile(t, x, [2, 0])</code></div>
+        </div>
+        <div class="compare-box compare-bad">
+          <div class="compare-badge">新接口（假设）· 偏移量只能按名字传</div>
+          <code class="api-signature">pl.load_tile(dst_tile, src_tensor, /, <b>*, tile_offsets</b>, order=None, l2_cache_mode=None)</code>
+          <div class="compare-body">同一行编译失败<br>只接受两个位置参数，旧调用传了三个。</div>
+        </div>
+      </div>
+      <p>把 <code>[2, 0]</code> 写成 <code>tile_offsets=[2, 0]</code> 就能通过。做回归时要保留原来的三个位置参数，单独验证迁移写法。</p>
+
+      <h4>例 4　把斜杠后移，原来能写的参数名不能写了</h4>
+      <div class="compare-grid api-compare">
+        <div class="compare-box compare-good">
+          <div class="compare-badge">旧接口 · shape 可以按名字传</div>
+          <code class="api-signature">pl.set_validshape(tile, <b>/, shape</b>)</code>
+          <div class="compare-body">旧调用编译通过<br><code>pl.set_validshape(tile, shape=[rows, cols])</code></div>
+        </div>
+        <div class="compare-box compare-bad">
+          <div class="compare-badge">新接口（假设）· shape 只能按位置传</div>
+          <code class="api-signature">pl.set_validshape(tile, <b>shape, /</b>)</code>
+          <div class="compare-body">同一行编译失败<br><code>shape</code> 被移到了 <code>/</code> 前面，不能再用作关键字。</div>
+        </div>
+      </div>
+      <p>用支持动态有效形状的 Tile 做测试。对照调用 <code>pl.set_validshape(tile, [rows, cols])</code> 在两版都能编译，只有写出 <code>shape=</code> 的用户受影响。</p>
+
+      <h4>例 5　删除可选参数，显式使用它的旧代码编译失败</h4>
+      <div class="compare-grid api-compare">
+        <div class="compare-box compare-good">
+          <div class="compare-badge">旧接口 · 可以指定饱和模式</div>
+          <code class="api-signature">pl.cast(out, src, *, mode=None, <b>satmode=None</b>)</code>
+          <div class="compare-body">旧调用编译通过<br><code>pl.cast(dst, src, satmode=pl.SaturateMode.ON)</code></div>
+        </div>
+        <div class="compare-box compare-bad">
+          <div class="compare-badge">新接口（假设）· 删除 satmode</div>
+          <code class="api-signature">pl.cast(out, src, *, mode=None)</code>
+          <div class="compare-body">同一行编译失败<br>新签名中没有 <code>satmode</code>，无法接收这个关键字。</div>
+        </div>
+      </div>
+      <p>例如把 FP32 转成 INT32 时，用户可能显式开启饱和模式。只测 <code>pl.cast(dst, src)</code> 看不出问题。要让旧调用继续编译，需保留这个参数。</p>
+
+      <h4>例 6　收窄参数类型，原来能传的数字不再合法</h4>
+      <div class="compare-grid api-compare">
+        <div class="compare-box compare-good">
+          <div class="compare-badge">旧接口 · 右操作数可以是 Tile 或数字</div>
+          <code class="api-signature">pl.add(out: Tile, lhs: Tile, rhs: <b>Union[Tile, int, float]</b>) -&gt; None</code>
+          <div class="compare-body">旧调用编译通过<br><code>pl.add(out, a, 1.0)</code></div>
+        </div>
+        <div class="compare-box compare-bad">
+          <div class="compare-badge">新接口（假设）· 右操作数只能是 Tile</div>
+          <code class="api-signature">pl.add(out: Tile, lhs: Tile, rhs: <b>Tile</b>) -&gt; None</code>
+          <div class="compare-body">同一行编译失败<br><code>1.0</code> 是浮点数，无法通过 <code>rhs</code> 的声明类型检查。</div>
+        </div>
+      </div>
+      <p>这里的 <code>out</code> 和 <code>a</code> 都是 FP32 Tile。即使两个 Tile 相加仍能编译，也要保留数字作为第三个参数的编译用例。</p>
+
+      <h4>验证完，怎样写兼容性结论？</h4>
+      <p>以例 3 为例，可以这样写进<a href="../templates/requirement-analysis.md">分析单</a>。</p>
+      <div class="callout callout-tip">
+        <p><strong>不兼容。</strong><code>pl.load_tile</code> 的 <code>tile_offsets</code> 移到了 <code>*</code> 后面。
+          原来按位置传第三个参数的代码会编译失败，原来写 <code>tile_offsets=</code> 的代码仍能编译。
+          建议保留原签名。如果必须修改，先确认迁移方案，再验证旧调用的报错和迁移后的写法。</p>
+      </div>
+      <p>附上编译用例和日志。只做静态分析时，写明判断依据和待验证项。结果、精度和副作用另做功能回归，见<a href="#1-6-兼容性分析">1.6</a>。</p>
+
+      <h3 id="2-4-运行时性能分析">2.4 运行时性能分析</h3>
+      <figure class="diagram-card launch-diagram">
+        <figcaption>
+          <span>一次普通 SIMD kernel 调用的执行流程（JIT）</span>
+          <a href="pypto_pro_kernel_launch.drawio" download>下载 draw.io 源文件</a>
+        </figcaption>
+        <input type="checkbox" id="launch-zoom">
+        <label for="launch-zoom">放大流程图，左右滑动查看</label>
+        <div class="launch-canvas">
+          <svg class="launch-flow" viewBox="0 0 900 1402" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="launch-flow-title launch-flow-desc" text-anchor="middle">
+            <title id="launch-flow-title">普通 SIMD kernel 从 Host 调用到 Device 完成</title>
+            <desc id="launch-flow-desc">Host 解析参数，按需编译并绑定入口，选择设备和流，打包实参，准备异常转储，核定 block 数，按需准备 Profiling 和图捕获信息。任务提交后，Host 返回和 Device 完成是两个不同的计时终点。</desc>
+            <g class="launch-main">
+              <rect x="270" y="12" width="360" height="66" rx="11.88" ry="11.88" />
+              <text x="450" y="41.6">① Host 解析调用参数</text>
+              <text x="450" y="62">核对目标架构，读取本次实参</text>
+            </g>
+            <g class="launch-choice">
+              <path d="M 450 110 L 578 152 L 450 194 L 322 152 Z" />
+              <text x="450" y="159.5">全按位置传齐？</text>
+            </g>
+            <g class="launch-work">
+              <rect x="13" y="119" width="270" height="66" rx="11.88" ry="11.88" />
+              <text x="148" y="148.6">按声明匹配参数</text>
+              <text x="148" y="169">匹配关键字，补全默认值</text>
+            </g>
+            <g class="launch-step">
+              <rect x="270" y="226" width="360" height="66" rx="11.88" ry="11.88" />
+              <text x="450" y="255.6">② 查找已编译的版本</text>
+              <text x="450" y="276">按静态维度、数据类型和 tiling key 查缓存</text>
+            </g>
+            <g class="launch-choice">
+              <path d="M 450 324 L 578 366 L 450 408 L 322 366 Z" />
+              <text x="450" y="373.5">缓存命中？</text>
+            </g>
+            <g class="launch-work">
+              <rect x="617" y="333" width="270" height="66" rx="11.88" ry="11.88" />
+              <text x="752" y="362.6">编译当前版本</text>
+              <text x="752" y="383">把编译结果存入缓存</text>
+            </g>
+            <g class="launch-choice">
+              <path d="M 450 440 L 578 482 L 450 524 L 322 482 Z" />
+              <text x="450" y="489.5">首次启动该版本？</text>
+            </g>
+            <g class="launch-work">
+              <rect x="13" y="449" width="270" height="66" rx="11.88" ry="11.88" />
+              <text x="148" y="478.6">绑定启动入口</text>
+              <text x="148" y="499">设置转储配置与异常回调</text>
+            </g>
+            <g class="launch-step">
+              <rect x="270" y="556" width="360" height="66" rx="11.88" ry="11.88" />
+              <text x="450" y="585.6">③ 选择设备和流</text>
+              <text x="450" y="606">读取当前设备编号和流句柄</text>
+            </g>
+            <g class="launch-choice">
+              <path d="M 450 654 L 578 696 L 450 738 L 322 696 Z" />
+              <text x="450" y="703.5">有 Tiling 参数？</text>
+            </g>
+            <g class="launch-work">
+              <rect x="617" y="663" width="270" height="66" rx="11.88" ry="11.88" />
+              <text x="752" y="692.6">打包 Tiling 参数</text>
+              <text x="752" y="713">将数据放入设备缓冲区</text>
+            </g>
+            <g class="launch-step">
+              <rect x="270" y="770" width="360" height="66" rx="11.88" ry="11.88" />
+              <text x="450" y="799.6">校验并打包本次实参</text>
+              <text x="450" y="820">检查设备、类型和形状，写入本次地址</text>
+            </g>
+            <g class="launch-choice">
+              <path d="M 450 868 L 578 910 L 450 952 L 322 910 Z" />
+              <text x="450" y="917.5">开启异常转储？</text>
+            </g>
+            <g class="launch-work">
+              <rect x="13" y="877" width="270" height="66" rx="11.88" ry="11.88" />
+              <text x="148" y="906.6">④ 准备 Exception Dump</text>
+              <text x="148" y="927">核对缓冲区大小，匹配启动记录</text>
+            </g>
+            <g class="launch-step">
+              <rect x="270" y="984" width="360" height="66" rx="11.88" ry="11.88" />
+              <text x="450" y="1013.6">⑤ 确定启动的 block 数</text>
+              <text x="450" y="1034">查询当前流的核数限制，核对请求值</text>
+            </g>
+            <g class="launch-choice">
+              <path d="M 450 1082 L 578 1124 L 450 1166 L 322 1124 Z" />
+              <text x="450" y="1131.5">采集性能或缓存图信息？</text>
+            </g>
+            <g class="launch-work">
+              <rect x="617" y="1091" width="270" height="66" rx="11.88" ry="11.88" />
+              <text x="752" y="1120.6">Profiling 与图捕获</text>
+              <text x="752" y="1141">准备算子名、形状和读写方向</text>
+            </g>
+            <g class="launch-main">
+              <rect x="270" y="1198" width="360" height="66" rx="11.88" ry="11.88" />
+              <text x="450" y="1227.6">⑥ 向指定流提交一次任务</text>
+              <text x="450" y="1248">找到 Device Kernel函数，传入参数和配置</text>
+            </g>
+            <g class="launch-main">
+              <rect x="75" y="1312" width="350" height="78" rx="14.04" ry="14.04" />
+              <text x="250" y="1347.6">Host 返回</text>
+              <text x="250" y="1368">上报或缓存信息，按需回填 block 数</text>
+            </g>
+            <g class="launch-done">
+              <rect x="475" y="1312" width="350" height="78" rx="14.04" ry="14.04" />
+              <text x="650" y="1347.6">Device 执行完成</text>
+              <text x="650" y="1368">普通提交或图重放时等待依赖并计算</text>
+            </g>
+            <g class="launch-edge">
+              <path d="M 450 78 L 450 100.19" fill="none" />
+              <path d="M 450 107.99 L 446.1 100.19 L 453.9 100.19 Z" />
+            </g>
+            <g class="launch-edge">
+              <path d="M 450 194 L 450 216.19" fill="none" />
+              <path d="M 450 223.99 L 446.1 216.19 L 453.9 216.19 Z" />
+              <text x="465" y="216">是</text>
+            </g>
+            <g class="launch-branch">
+              <path d="M 322 152 L 292.81 152" fill="none" />
+              <path d="M 285.01 152 L 292.81 148.1 L 292.81 155.9 Z" />
+              <text x="302" y="144">否</text>
+            </g>
+            <g class="launch-branch">
+              <path d="M 148 185 L 148 249 Q 148 259 158 259 L 260.19 259" fill="none" />
+              <path d="M 267.99 259 L 260.19 262.9 L 260.19 255.1 Z" />
+            </g>
+            <g class="launch-edge">
+              <path d="M 450 292 L 450 314.19" fill="none" />
+              <path d="M 450 321.99 L 446.1 314.19 L 453.9 314.19 Z" />
+            </g>
+            <g class="launch-edge">
+              <path d="M 450 408 L 450 430.19" fill="none" />
+              <path d="M 450 437.99 L 446.1 430.19 L 453.9 430.19 Z" />
+              <text x="465" y="430">是</text>
+            </g>
+            <g class="launch-branch">
+              <path d="M 578 366 L 607.19 366" fill="none" />
+              <path d="M 614.99 366 L 607.19 369.9 L 607.19 362.1 Z" />
+              <text x="598" y="358">否</text>
+            </g>
+            <g class="launch-branch">
+              <path d="M 752 399 L 752 472 Q 752 482 742 482 L 587.81 482" fill="none" />
+              <path d="M 580.01 482 L 587.81 478.1 L 587.81 485.9 Z" />
+            </g>
+            <g class="launch-edge">
+              <path d="M 450 524 L 450 546.19" fill="none" />
+              <path d="M 450 553.99 L 446.1 546.19 L 453.9 546.19 Z" />
+              <text x="465" y="546">否</text>
+            </g>
+            <g class="launch-branch">
+              <path d="M 322 482 L 292.81 482" fill="none" />
+              <path d="M 285.01 482 L 292.81 478.1 L 292.81 485.9 Z" />
+              <text x="302" y="474">是</text>
+            </g>
+            <g class="launch-branch">
+              <path d="M 148 515 L 148 579 Q 148 589 158 589 L 260.19 589" fill="none" />
+              <path d="M 267.99 589 L 260.19 592.9 L 260.19 585.1 Z" />
+            </g>
+            <g class="launch-edge">
+              <path d="M 450 622 L 450 644.19" fill="none" />
+              <path d="M 450 651.99 L 446.1 644.19 L 453.9 644.19 Z" />
+            </g>
+            <g class="launch-edge">
+              <path d="M 450 738 L 450 760.19" fill="none" />
+              <path d="M 450 767.99 L 446.1 760.19 L 453.9 760.19 Z" />
+              <text x="465" y="760">否</text>
+            </g>
+            <g class="launch-branch">
+              <path d="M 578 696 L 607.19 696" fill="none" />
+              <path d="M 614.99 696 L 607.19 699.9 L 607.19 692.1 Z" />
+              <text x="598" y="688">是</text>
+            </g>
+            <g class="launch-branch">
+              <path d="M 752 729 L 752 793 Q 752 803 742 803 L 639.81 803" fill="none" />
+              <path d="M 632.01 803 L 639.81 799.1 L 639.81 806.9 Z" />
+            </g>
+            <g class="launch-edge">
+              <path d="M 450 836 L 450 858.19" fill="none" />
+              <path d="M 450 865.99 L 446.1 858.19 L 453.9 858.19 Z" />
+            </g>
+            <g class="launch-edge">
+              <path d="M 450 952 L 450 974.19" fill="none" />
+              <path d="M 450 981.99 L 446.1 974.19 L 453.9 974.19 Z" />
+              <text x="465" y="974">否</text>
+            </g>
+            <g class="launch-branch">
+              <path d="M 322 910 L 292.81 910" fill="none" />
+              <path d="M 285.01 910 L 292.81 906.1 L 292.81 913.9 Z" />
+              <text x="302" y="902">是</text>
+            </g>
+            <g class="launch-branch">
+              <path d="M 148 943 L 148 1007 Q 148 1017 158 1017 L 260.19 1017" fill="none" />
+              <path d="M 267.99 1017 L 260.19 1020.9 L 260.19 1013.1 Z" />
+            </g>
+            <g class="launch-edge">
+              <path d="M 450 1050 L 450 1072.19" fill="none" />
+              <path d="M 450 1079.99 L 446.1 1072.19 L 453.9 1072.19 Z" />
+            </g>
+            <g class="launch-edge">
+              <path d="M 450 1166 L 450 1188.19" fill="none" />
+              <path d="M 450 1195.99 L 446.1 1188.19 L 453.9 1188.19 Z" />
+              <text x="465" y="1188">否</text>
+            </g>
+            <g class="launch-branch">
+              <path d="M 578 1124 L 607.19 1124" fill="none" />
+              <path d="M 614.99 1124 L 607.19 1127.9 L 607.19 1120.1 Z" />
+              <text x="598" y="1116">是</text>
+            </g>
+            <g class="launch-branch">
+              <path d="M 752 1157 L 752 1221 Q 752 1231 742 1231 L 639.81 1231" fill="none" />
+              <path d="M 632.01 1231 L 639.81 1227.1 L 639.81 1234.9 Z" />
+            </g>
+            <g class="launch-edge">
+              <path d="M 360 1264 L 360 1278 Q 360 1288 350 1288 L 260 1288 Q 250 1288 250 1295.09 L 250 1302.19" fill="none" />
+              <path d="M 250 1309.99 L 246.1 1302.19 L 253.9 1302.19 Z" />
+            </g>
+            <g class="launch-edge">
+              <path d="M 540 1264 L 540 1278 Q 540 1288 550 1288 L 640 1288 Q 650 1288 650 1295.09 L 650 1302.19" fill="none" />
+              <path d="M 650 1309.99 L 646.1 1302.19 L 653.9 1302.19 Z" />
+            </g>
+          </svg>
+        </div>
+      </figure>
+      <p>任务提交后，Host 可以继续收尾，Device 也可以开始执行。<strong>Host 返回时，Device Kernel函数可能还没执行完。</strong>统计端到端耗时时，要等这次设备任务完成。</p>
+      <div class="callout callout-tip">
+        <p><strong>第 ④ 步的缓冲区是什么？</strong>它是本次调用传给 Device Kernel函数的一段设备内存。
+          比如，传给 <code>Ptr</code> 参数的是一个含 256 个 FP16 元素的 Tensor，每个元素占 2 字节，这个缓冲区的大小就是 <strong>256 × 2 = 512 字节</strong>。
+          Tiling 参数也有自己的缓冲区，里面存放打包后的参数数据。</p>
+        <p>指针只告诉程序从哪里开始读。异常转储还需要知道能读多少字节。
+          启用 Exception Dump 时，Host 用 <a href="../../../../python/src/bindings/torch_launch_adapter.cpp"><code>ReadDumpBufferSizes</code></a>
+          获取这些参数的字节数，和设备、流等信息一起核对启动记录。正常启动只准备记录，发生异常时才把数据写入转储文件。</p>
+      </div>
+
+      <h4>同一个 kernel 连续调用很多次，哪些工作可以省？</h4>
+      <p>假设循环里连续调用同一个 kernel，只有输入数据在变。先沿着图看一遍，找出第二次调用时仍在重复做的工作。下面几种做法都能在当前代码里找到。</p>
+      <div class="table-wrap">
+        <table class="doc-table">
+          <thead>
+            <tr><th>优化方法</th><th>代码里怎样做？</th><th>哪些工作仍要保留？</th></tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>① 少做一次参数匹配</td>
+              <td>调用 <code>kernel(x, y)</code> 时，如果参数已经按顺序传全，<a href="../../../../python/pypto_pro/runtime/jit.py"><code>jit.py</code></a> 直接使用这组参数。</td>
+              <td>换成 <code>kernel(y=y, x=x)</code> 或省略可选参数时，仍要按声明匹配名字、补默认值。</td>
+            </tr>
+            <tr>
+              <td>②③ 复用编译结果，避免重复校验</td>
+              <td><code>_ensure_compiled</code> 命中缓存后直接返回已有版本，省去 Python 里的一轮参数校验。<a href="../../../../python/src/bindings/torch_launch_adapter.cpp"><code>PrepareLaunchArgs</code></a> 在 C++ 中读取本次实参，校验后直接打包。</td>
+              <td>上次传入的是合法 Tensor，这次可能换了设备或形状。缓存命中也得检查本次输入，不能复用上次的地址。</td>
+            </tr>
+            <tr>
+              <td>④ 把固定信息提前算好</td>
+              <td>绑定入口时，<a href="../../../../framework/src/interface/pypto_pro/runtime/kernel_launch.cpp"><code>KernelDumpConfig</code></a> 先找出转储需要哪些参数的大小。启动时只读这些参数。<a href="../../../../framework/src/interface/pypto_pro/runtime/exception_dump_callback.cpp"><code>PrepareDump</code></a> 找到匹配的记录就直接复用。</td>
+              <td>换卡、换流、请求的 block 数或缓冲区大小变化时，重新匹配记录。正常启动只准备信息，发生异常时才写转储文件。</td>
+            </tr>
+            <tr>
+              <td>⑤⑥ 按需准备性能数据</td>
+              <td>如果既不采集性能数据，也不用为图重放保存算子信息，启动代码就跳过张量信息组装和名称注册。两项都开时，也只组装一次、提交一次。</td>
+              <td>即使没开 Profiling，图捕获也可能需要<a href="../../../../python/pypto_pro/include/pypto_profiler.h">保存本次张量形状</a>。图重放不会再走一遍这个启动函数。</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="callout callout-tip">
+        <p><strong>为什么不能沿用上一次的 block 数？</strong>一个 block 是一组一起工作的核。即使输入相同，流上可用的核数也可能变化。
+          <a href="../../../../python/pypto_pro/include/pypto_launch.h"><code>ResolveLaunchBlockDim</code></a> 每次都查当前限制。自动选择时按可用核数计算，用户指定的 block 数超限时就在提交前报错。</p>
+      </div>
+
+      <h4>优化后，报告里怎么写？</h4>
+      <p>用相同输入和配置，分别对比改前、改后两个版本。把首次编译和缓存命中分开记录，再回答两个问题。</p>
+      <ul class="doc-list">
+        <li><strong>旧调用能否原样编译？</strong>核对公开签名，说明哪些调用会因签名变化而编译失败。结果和副作用另做功能验证。</li>
+        <li><strong>Host 每次多做或少做了什么，耗时变了多少？</strong>先等之前的任务完成，在调用 kernel 前开始计时。记下函数返回的时刻，再等设备完成并记下结束时刻。从同一起点算出 Host 返回耗时和端到端耗时。前者已经包含在后者里，不能相加。</li>
+      </ul>
+      <p>写明测试场景、数据和结论。如果只有源码分析，就写清预计影响和还要验证的地方。必要的额外开销要解释原因，严重劣化未解决时不能判通过。</p>
+
       <hr class="section-divider">
       <h2 id="3-用例设计">3. 用例设计</h2>
 
@@ -6281,10 +6825,10 @@ arr_0[<span class="tok-num">0</span>] = <span class="tok-num">7</span>;</code></
               <td>
                 少传、多传、重复传、拼错关键字；并配合法的位置/关键字调用对照：
                 <div class="ex-item">
-                  <span class="ex-label">示例一（非法）：</span><code>pl.load_tile(dst, src, [0, 0], <span class="bad-arg">oder=[0, 1]</span>)</code>（关键字拼错）、<code>pl.load_tile(dst, src, <span class="bad-arg">[0, 0]</span>, <span class="bad-arg">tile_offsets=[0, 0]</span>)</code>（重复传参）、<code>pl.array(<span class="bad-arg">size=4</span>, dtype=pl.DT_INT32)</code>（仅限位置参数按关键字传）。
+                  <span class="ex-label">示例一（非法）：</span><code>pl.load_tile(dst, src, [0, 0], <span class="bad-arg">oder=[0, 1]</span>)</code>（关键字拼错）、<code>pl.load_tile(dst, src, <span class="bad-arg">[0, 0]</span>, <span class="bad-arg">tile_offsets=[0, 0]</span>)</code>（重复传参）、<code>pl.array(<span class="bad-arg">size=4</span>, type=pl.DT_INT32)</code>（仅限位置参数按关键字传）。
                 </div>
                 <div class="ex-item">
-                  <span class="ex-label">示例二（合法对照）：</span><code>pl.load_tile(dst, src, [0, 0], order=[0, 1])</code>、<code>pl.array(4, dtype=pl.DT_INT32)</code>。
+                  <span class="ex-label">示例二（合法对照）：</span><code>pl.load_tile(dst, src, [0, 0], order=[0, 1])</code>、<code>pl.array(4, type=pl.DT_INT32)</code>。
                 </div>
               </td>
             </tr>
@@ -6317,9 +6861,9 @@ arr_0[<span class="tok-num">0</span>] = <span class="tok-num">7</span>;</code></
                   拒绝裸整数代枚举。
                 </div>
                 <div class="ex-item">
-                  <span class="ex-label">示例二（常量与 <code>pl.struct</code>）：</span><code>pl.array(<span class="bad-arg">dyn_n</span>, dtype=pl.DT_INT32)</code>
+                  <span class="ex-label">示例二（常量与 <code>pl.struct</code>）：</span><code>pl.array(<span class="bad-arg">dyn_n</span>, type=pl.DT_INT32)</code>
                   拒绝运行期标量；<code>pl.struct</code> 拒绝 C++
-                  关键字（<code>_struct_parser.py:_CPP_KEYWORDS</code>）、不存在字段赋值报 <code>InvalidVal</code>、错类型赋值报
+                  关键字（<code>language/_cpp_keywords.py:CPP_KEYWORDS</code>）、不存在字段赋值报 <code>InvalidVal</code>、错类型赋值报
                   <code>InvalidType</code>。
                 </div>
               </td>
@@ -6331,7 +6875,7 @@ arr_0[<span class="tok-num">0</span>] = <span class="tok-num">7</span>;</code></
                 <div class="ex-item">
                   <span class="ex-label">示例一（白名单与低比特）：</span>合法覆盖 <code>DT_FP16</code> / <code>DT_BF16</code> /
                   <code>DT_FP32</code> / <code>DT_INT32</code> 等不同指令路径；非法测
-                  <code>pl.min(out, <span class="bad-arg">src_fp4</span>)</code>、<code>pl.array(4, <span class="bad-arg">dtype=pl.DT_FP8E4M3FN</span>)</code>。
+                  <code>pl.min(out, <span class="bad-arg">src_fp4</span>)</code>、<code>pl.array(4, <span class="bad-arg">type=pl.DT_FP8E4M3FN</span>)</code>。
                 </div>
                 <div class="ex-item">
                   <span class="ex-label">示例二（跨操作数不一致）：</span><code>pl.add(<span class="bad-arg">out_f32</span>, a_f16, b_f16)</code>
@@ -6351,7 +6895,7 @@ arr_0[<span class="tok-num">0</span>] = <span class="tok-num">7</span>;</code></
                   <code>k=<span class="bad-arg">-1</span></code>、<code>k=<span class="bad-arg">8</span></code>、<code>k=<span class="bad-arg">100</span></code>。
                 </div>
                 <div class="ex-item">
-                  <span class="ex-label">示例二（下界与存储带边界）：</span><code>pl.array(size, dtype=pl.DT_INT32)</code> 测
+                  <span class="ex-label">示例二（下界与存储带边界）：</span><code>pl.array(size, type=pl.DT_INT32)</code> 测
                   <code>size=1</code> 与 <code><span class="bad-arg">0</span></code> /
                   <code><span class="bad-arg">-1</span></code>；整数常量测
                   <code>INT64_MIN</code>、<code>UINT64_MAX</code> 及超界
@@ -6469,10 +7013,9 @@ arr_0[<span class="tok-num">0</span>] = <span class="tok-num">7</span>;</code></
               <td>
                 合法目标和应拒绝的目标；顶层入口和嵌套被调函数：
                 <div class="ex-item">
-                  <span class="ex-label">示例一（arch 区分）：</span>SIMT 或 <code>3510</code> 专属指令在
-                  <code>@pl.jit(arch=&quot;3510&quot;)</code> 通过，在
-                  <code>@pl.jit(<span class="bad-arg">arch=&quot;9201&quot;</span>)</code> 报
-                  <code>NotSupported</code>。
+                  <span class="ex-label">示例一（arch 区分）：</span>独立 SIMT kernel 写成
+                  <code>@pl.jit(mode=&quot;simt&quot;, max_threads=32, arch=&quot;3510&quot;)</code> 能通过，换成 <code>9201</code> 也能通过。
+                  只把这一项改成 <code><span class="bad-arg">arch=&quot;5101&quot;</span></code>，就会报 <code>NotSupported</code>。
                 </div>
                 <div class="ex-item">
                   <span class="ex-label">示例二（执行域配对）：</span><code>section_vector()</code> 调 SIMD/SIMT VF
@@ -6643,6 +7186,11 @@ arr_0[<span class="tok-num">0</span>] = <span class="tok-num">7</span>;</code></
         </table>
       </div>
 
+      <p>选了 <a href="../../../../docs/zh/api/pro_api/SIMD-API/basic_data_structures/AlgoMode.md"><code>pl.AlgoMode.HIGH_PRECISION</code></a>，结果就一定会变吗？
+        拿 <code>exp</code> 和 <code>log</code> 来说，前者要挑<strong>输出</strong>落在次正规数范围的输入，后者要让<strong>输入</strong>本身就是次正规数，才容易看出差别。
+        不传 <code>algo</code> 和显式传 <code>pl.AlgoMode.DEFAULT</code> 的结果应该一样。</p>
+      <p>测 <code>div</code> 时，除数是 Tile 和标量的写法都试试。测 <code>expand_div</code> 时，行广播和列广播都别漏掉。
+        这两个接口做整数除法时，换成高精度模式也应该得到相同的结果。VF 接口的精度选项要看各自的 <code>precision</code> 参数。</p>
       <h3 id="3-2-精度用例-造的输入要真的能揪出-bug">3.2 精度用例：造的输入要真的能揪出 bug</h3>
       <p><strong>全 0、全 1 或者纯随机数据特别容易把 bug 藏过去</strong>——地址算错、行列转置反了、漏写尾巴、NaN 处理不对，拿随机数组跑常常看不出来。</p>
       <p>正确做法：先定清数学语义和参考实现，再专门挑容易出事的定向输入。另外记住：<strong>Python 的无限精度整数和双精度浮点，不能直接拿来当硬件行为的标准答案。</strong></p>
@@ -7004,23 +7552,23 @@ TILE_M, TILE_N = <span class="tok-num">16</span>, <span class="tok-num">32</span
         <span class="code-lang">bash</span>
         <pre><code class="lang-bash"><span class="tok-cmt"># 0. 每个新 shell 先加载 CANN 环境、指定目标架构，并 export PYTHONPATH（同一 shell 内先验路径再跑 pytest，防测到 CANN 预装旧包）</span>
 <span class="tok-kw">source</span> "${CANN_ROOT:?请设置 CANN 安装目录}/set_env.sh"
-<span class="tok-kw">export</span> PYPTOPRO_JIT_ARCH=3510   <span class="tok-cmt"># 或 9201，按当前 NPU 匹配</span>
+<span class="tok-kw">export</span> PYPTOPRO_JIT_ARCH=3510   <span class="tok-cmt"># 或 9201、5101，按当前 NPU 匹配</span>
 <span class="tok-kw">export</span> PYTHONPATH=<span class="tok-str">&quot;$PWD/python:${PYTHONPATH}&quot;</span>
 <span class="tok-cmt"># 跑 UT/ST 前先核对导入路径（改了 C++/binding 须重编重装并核对 .so 路径）</span>
 python3 -c <span class="tok-str">&quot;import pypto, pypto_pro, pypto.pypto_impl as m; print(pypto.__file__, pypto_pro.__file__, m.__file__)&quot;</span>
 
 <span class="tok-cmt"># 1. 本地单卡调试（推荐：关闭并行预编译，直接看首错；不要裸跑 pytest，必须指定路径）</span>
 TILE_FWK_DEVICE_ID=0 PARALLEL_COMPILE=<span class="tok-num">0</span> PYPTO_SMOKE_STAGE=pre \
-  python3 -m pytest python/tests/st/pypto_pro/frontend/system/struct -q -s -p no:randomly
+  python3 -m pytest python/tests/st/pypto_pro/frontend/struct_type -q -s -p no:randomly
 
 <span class="tok-cmt"># 2. 运行后冒烟（须指向实际含 @pytest.mark.post_smoke 的文件/目录，否则选中 0 条退出码 5）</span>
 TILE_FWK_DEVICE_ID=0 PARALLEL_COMPILE=<span class="tok-num">0</span> PYPTO_SMOKE_STAGE=post \
-  python3 -m pytest &lt;含_post_smoke_标记的测试文件.py&gt; -q -s -p no:randomly
+  python3 -m pytest python/tests/st/pypto_pro/frontend/tensor_group/test_tensor_group.py -q -s -p no:randomly
 
 <span class="tok-cmt"># 3. 单卡整目录加速：三阶段并行预编译（Phase1 发现 → Phase2 并行编译 → Phase3 单卡串行执行）</span>
 <span class="tok-cmt">#    注意：子进程/profiler 用例须打 @pytest.mark.skip_jit_discovery；Phase1 发现不是上板验证</span>
 TILE_FWK_DEVICE_ID=0 PARALLEL_COMPILE=<span class="tok-num">1</span> PARALLEL_COMPILE_JOBS=8 \
-  python3 -m pytest python/tests/st/pypto_pro/frontend/system/struct -q -p no:randomly
+  python3 -m pytest python/tests/st/pypto_pro/frontend/struct_type -q -p no:randomly
 
 <span class="tok-cmt"># 4. CI 多卡并行与隔离（--device 自动分配 TILE_FWK_DEVICE_ID，--forked 子进程以 os._exit() 退出、不触发 atexit，须在用例内显式 synchronize）</span>
 python3 -m pytest python/tests/st/pypto_pro/frontend -v --durations=0 -s --capture=no \
@@ -7035,7 +7583,8 @@ python3 -m pytest python/tests/st/pypto_pro/frontend -v --durations=0 -s --captu
       <p>下面拿<strong>仓库里已经有的</strong> AICPU 契约当例子，演示怎么把一条约束从「为什么需要」一路写清楚到「靠哪条用例证明」。</p>
       <p>
         <strong>目标</strong>：AICPU 启动时，非连续 Tensor 以及和 stream 不在同一张卡上的
-        Tensor，必须在真正提交任务<strong>之前</strong>就被拦下来；合法输入照常跑通。
+        Tensor / Ptr，必须在真正提交任务<strong>之前</strong>就被拦下来；合法输入照常跑通。
+        同一张卡上的非连续视图，作为 Tensor 传入会被拦住，作为 Ptr 传入就不检查连续性。
       </p>
       <div class="table-wrap">
         <table class="doc-table">
@@ -7055,7 +7604,7 @@ python3 -m pytest python/tests/st/pypto_pro/frontend -v --durations=0 -s --captu
               <td>两种 stream 路径都测到</td>
             </tr>
             <tr>
-              <td>Tensor 和 stream 必须在同一设备</td>
+              <td>非空 Tensor / Ptr 要和 stream 在同一张 NPU 卡上</td>
               <td>不能把跨设备的裸指针硬塞给核函数</td>
               <td>Host launch 输入检查</td>
               <td>mock 两个设备，断言抛异常<strong>且底层 run 没被调用</strong></td>
@@ -7096,25 +7645,25 @@ python3 -m pytest python/tests/st/pypto_pro/frontend -v --durations=0 -s --captu
             <tr>
               <td>T1</td>
               <td>默认 stream + 非连续 Tensor</td>
-              <td>提交前报错，底层 run 未调用</td>
+              <td>提交前抛出 <code>InvalidArgument</code>，底层 run 未调用</td>
               <td>Host UT</td>
             </tr>
             <tr>
               <td>T2</td>
               <td>显式 stream + 非连续 Tensor</td>
-              <td>提交前报错，底层 run 未调用</td>
+              <td>提交前抛出 <code>InvalidArgument</code>，底层 run 未调用</td>
               <td>Host UT</td>
             </tr>
             <tr>
               <td>T3</td>
               <td>默认 stream + 跨设备 Tensor</td>
-              <td>提交前报错，底层 run 未调用</td>
+              <td>提交前抛出 <code>InvalidArgument</code>，底层 run 未调用</td>
               <td>Host UT</td>
             </tr>
             <tr>
               <td>T4</td>
               <td>显式 stream + 跨设备 Tensor</td>
-              <td>提交前报错，底层 run 未调用</td>
+              <td>提交前抛出 <code>InvalidArgument</code>，底层 run 未调用</td>
               <td>Host UT</td>
             </tr>
             <tr>
@@ -7122,6 +7671,18 @@ python3 -m pytest python/tests/st/pypto_pro/frontend -v --durations=0 -s --captu
               <td>同设备、连续 NPU Tensor（默认/显式 stream）</td>
               <td>同步后结果与参考一致</td>
               <td>NPU ST</td>
+            </tr>
+            <tr>
+              <td>T6</td>
+              <td>把 T1、T2 里的同卡非连续视图当作 Ptr 传入</td>
+              <td>按原地址提交一次，run 收到选中的 stream</td>
+              <td>Host UT</td>
+            </tr>
+            <tr>
+              <td>T7</td>
+              <td>Ptr 跨卡，或 Tensor / Ptr 位于 CPU</td>
+              <td>跨卡抛出 <code>InvalidArgument</code>，CPU 抛出 <code>InvalidType</code>，均未调用 run</td>
+              <td>Host UT</td>
             </tr>
           </tbody>
         </table>
@@ -7246,6 +7807,9 @@ python3 -m pytest python/tests/st/pypto_pro/frontend -v --durations=0 -s --captu
       { label: "Data Dump × NZ × 尾块", seeds: ["data_dump", "layout", "valid_shape"], note: "分别检查 NZ Tensor 窗口的 C0 对齐，以及 Tile 尾块中物理序和逻辑序的实际元素" },
       { label: "Profiling × 图重放 × 动态维", seeds: ["profiling", "graph_capture", "stride"], note: "先用两个实际 shape 捕获同一 kernel，再开启采集并重放，核对每次启动记录的输入输出形状" },
       { label: "Sanitizer × 访存 / 原子", seeds: ["sanitizer", "memory", "atomics"], note: "合法用例零结果偏差，动态越界/对齐违例精准上报，关闭时零开销" },
+      { label: "5101 × CV 顺序 × 同步", seeds: ["arch", "cv_split", "auto_mutex"], note: "Cube 和 Vector 交替出现时，生成的单入口代码有没有打乱顺序？Mat→Vec 有没有用 FIX 同步？" },
+      { label: "跨核 GM × 轮转", seeds: ["tensor_group", "pipeline", "explicit_sync"], note: "共享事件 ID 和每槽单独用 ID 都试试。关掉预取后，会不会提前覆盖？最后一轮能跑完吗？" },
+      { label: "Tiling × 热启动", seeds: ["tiling_data", "launch", "jit"], note: "同一个 kernel 连跑两次，第二次换参数、换流，读到的还是上次的值吗？" },
       { label: "Struct / Array × AICPU × Dump/Load", seeds: ["aggregate_types", "aicpu", "io_text", "control_flow"], note: "pl.struct / pl.array 语义与跨分支布局、AICPU 校验与核心 IR StructType 的 io_text 往返" }
     ];
 
@@ -7266,7 +7830,14 @@ python3 -m pytest python/tests/st/pypto_pro/frontend -v --durations=0 -s --captu
                       "hf32",
                       "pl.system.enable_hf32",
                       "pl.system.disable_hf32",
-                      "pl.system.set_hf32_round_mode"
+                      "pl.system.set_hf32_round_mode",
+                      "5101",
+                      "Kirin",
+                      "Kirin9050",
+                      "dav-l510",
+                      "GetNpuArchSpec",
+                      "NpuArchSpec",
+                      "PYPTOPRO_JIT_ARCH"
                 ],
                 "orth": [
                       "ORTH-01"
@@ -7284,18 +7855,25 @@ python3 -m pytest python/tests/st/pypto_pro/frontend -v --durations=0 -s --captu
                       "precision",
                       "launch",
                       "compile_budget",
-                      "device_export"
+                      "device_export",
+                      "cv_split",
+                      "auto_mutex",
+                      "memory",
+                      "layout"
                 ],
-                "why": "arch 决定 Codegen 指令集、SIMT/原子支持、低位宽 dtype 路径、离线目标以及 1:2 vs 1:1 核数配比（影响 Graph Capture 控核上限）",
+                "why": "GetNpuArchSpec 与运行时编译配置共同决定核模型、访存、目标名和编译参数。3510/9201 分离核的混合配置分别为 1:2 和 1:1，5101 为统一核。",
                 "code_entries": [
                       "python/pypto_pro/runtime/platform.py",
                       "python/pypto_pro/runtime/compile_config.py",
-                      "framework/src/interface/pypto_pro/codegen/cce/cce_codegen.cpp (IsRegisterBasedArch)"
+                      "framework/src/interface/pypto_pro/codegen/cce/cce_codegen.cpp (IsRegisterBasedArch)",
+                      "framework/src/platform/platform.cpp (GetNpuArchSpec)",
+                      "python/pypto_pro/runtime/kirin/compile_config.py",
+                      "python/pypto_pro/ir/op/hif4_ops.py (reject_unsupported_types)"
                 ],
                 "pitfalls": [
-                      "SIMT kernel 当前仅支持 arch='3510'，在 9201 上必须明确报 NotSupported；950(1:2) 与 960/9201(1:1) 核配比不同（test_npugraph_scope.py）"
+                      "5101 使用 dav-l510 和 -x cce，Mat 承载累加器，Mat→Vec 走 FIX。SIMT 支持 3510/9201。HF4 与 HF4_SCALE 声明限 9201。"
                 ],
-                "test_focus": "同时在 3510 与 9201 上验证：受支持 arch 走通 codegen/ST，未支持 arch 在前端 UT 精准抛 NotSupported"
+                "test_focus": "分别查目标解析、指令支持、编译参数和实际可启动设备。覆盖纯 Cube、纯 Vector、混合、统一核同源序及非法组合。"
           },
           "jit": {
                 "label": "JIT与缓存Key",
@@ -7328,7 +7906,10 @@ python3 -m pytest python/tests/st/pypto_pro/frontend -v --durations=0 -s --captu
                       "data_dump",
                       "device_debug",
                       "stride",
-                      "device_export"
+                      "device_export",
+                      "aggregate_types",
+                      "tiling_data",
+                      "performance"
                 ],
                 "why": "每个 _TileJitKernel 实例独立缓存编译产物，键为 (static_signature, dtype_hash, tilingkey_packed)。arch 是实例配置，参与默认编译目录命名。debug_line_info 控制源码注释输出（JIT 默认开、不改运行语义），编译产物供 Graph Capture 复用与 Exception Dump -g 重编",
                 "code_entries": [
@@ -7363,7 +7944,8 @@ python3 -m pytest python/tests/st/pypto_pro/frontend -v --durations=0 -s --captu
                       "launch",
                       "aicpu",
                       "simt_vf",
-                      "device_export"
+                      "device_export",
+                      "tiling_data"
                 ],
                 "why": "tilingkey 字段会被折叠为编译期常量，触发静态分支裁剪、AOT 变体枚举、组合数膨胀，并在 Launch 期校验 is_valid 与派发产物",
                 "code_entries": [
@@ -7387,7 +7969,19 @@ python3 -m pytest python/tests/st/pypto_pro/frontend -v --durations=0 -s --captu
                       "DT_FP16",
                       "DT_BF16",
                       "DT_FP32",
-                      "DT_INT64"
+                      "DT_INT64",
+                      "pl.DT_FP16",
+                      "pl.DT_FP32",
+                      "pl.DT_BF16",
+                      "pl.DT_INT8",
+                      "pl.DT_INT16",
+                      "pl.DT_INT32",
+                      "pl.DT_INT64",
+                      "pl.DT_UINT8",
+                      "pl.DT_UINT16",
+                      "pl.DT_UINT32",
+                      "pl.DT_UINT64",
+                      "pl.DT_BOOL"
                 ],
                 "orth": [
                       "ORTH-10"
@@ -7440,7 +8034,23 @@ python3 -m pytest python/tests/st/pypto_pro/frontend -v --durations=0 -s --captu
                       "vf.create_mask",
                       "pl.matmul_mx",
                       "pl.matmul_mx_acc",
-                      "pl.gemm_mx"
+                      "pl.gemm_mx",
+                      "hif4",
+                      "hf4",
+                      "HF4_SCALE",
+                      "pl.DT_HF4",
+                      "pl.DT_HF4_SCALE",
+                      "reject_unsupported_types",
+                      "pl.DT_FP4",
+                      "pl.DT_FP8E4M3FN",
+                      "pl.DT_FP8E5M2",
+                      "pl.DT_FP8E8M0",
+                      "pl.DT_FP8E6M2",
+                      "pl.DT_FP4E2M1",
+                      "pl.DT_FP4E1M2",
+                      "pl.DT_HF8",
+                      "pl.DT_INT4",
+                      "pl.DT_UINT4"
                 ],
                 "orth": [
                       "ORTH-19"
@@ -7463,7 +8073,8 @@ python3 -m pytest python/tests/st/pypto_pro/frontend -v --durations=0 -s --captu
                       "python/pypto_pro/language/parser/_call_parser.py (_check_mx_plane_slots)",
                       "python/pypto_pro/runtime/entry_params.py (pack_launch_args)",
                       "python/pypto_pro/runtime/jit.py (_pack_factor)",
-                      "python/pypto_pro/ir/op/debug_ops.py (_UNSUPPORTED_DUMP_DTYPES)"
+                      "python/pypto_pro/ir/op/debug_ops.py (_UNSUPPORTED_DUMP_DTYPES)",
+                      "python/pypto_pro/ir/op/hif4_ops.py (reject_unsupported_types / extra_combos)"
                 ],
                 "pitfalls": [
                       "PR !6963：offset[1] 按元素计数 c0=256/bit 对齐；PR !7181 / !7763：pl.min/max/astype/pl.array 须拒绝不支持的低比特；4-bit 打包 uint8 须按 pack 倍率还原逻辑列数"
@@ -7492,7 +8103,26 @@ python3 -m pytest python/tests/st/pypto_pro/frontend -v --durations=0 -s --captu
                       "pl.img2col",
                       "pl.Img2ColConfig",
                       "img2col",
-                      "pl.system.set_mm_layout_transform"
+                      "pl.system.set_mm_layout_transform",
+                      "pl.load_extent",
+                      "pl.ND",
+                      "pl.NZ",
+                      "pl.DN",
+                      "pl.ZN",
+                      "pl.ZZ",
+                      "pl.NN",
+                      "pl.NC1HWC0",
+                      "pl.NDC1HWC0",
+                      "pl.FRACTAL_Z",
+                      "pl.FRACTAL_Z_3D",
+                      "conv_backward_input",
+                      "conv_backward_filter",
+                      "pl.Layout",
+                      "pl.NC1HW1HW0C0",
+                      "pl.NDC1HW1HW0C0",
+                      "pl.TilePad",
+                      "pl.FillPadMode",
+                      "pl.DataCopyMode"
                 ],
                 "orth": [
                       "ORTH-18"
@@ -7508,17 +8138,20 @@ python3 -m pytest python/tests/st/pypto_pro/frontend -v --durations=0 -s --captu
                       "stride",
                       "dist",
                       "tile_compute",
-                      "device_export"
+                      "device_export",
+                      "arch"
                 ],
                 "why": "dtype 与 MemorySpace 决定布局和分形档位（普通 512B / Acc 1024B / MX scale 32B）。Tile 列数与 order 共同影响 GM 搬运布局。",
                 "code_entries": [
                       "python/pypto_pro/ir/op/tile_ops.py (_apply_default_layout / _validate_tile_layout_alignments)",
                       "framework/src/interface/pypto_pro/codegen/cce/type_converter.cpp",
                       "python/pypto_pro/ir/op/memory_ops.py (_build_img2col_config)",
-                      "python/pypto_pro/language/parser/_call_parser.py (_dispatch_op)"
+                      "python/pypto_pro/language/parser/_call_parser.py (_dispatch_op)",
+                      "framework/src/interface/ir/type.cpp (NormalizeTileView)"
                 ],
                 "pitfalls": [
-                      "PR !5979：按 MemorySpace 推导默认布局后再查对齐。PR !7076：从 ND Tensor 加载时，单列 Vec Tile 省略 layout 或显式 DN 均可使用升序 order，显式 ND 会报 InvalidFormat。多列 DN Tile 要求降序 order。PR !5660：GM NZ 仅支持映射最后两维。"
+                      "PR !5979：按 MemorySpace 推导默认布局后再查对齐。PR !7076：从 ND Tensor 加载时，单列 Vec Tile 省略 layout 或显式 DN 均可使用升序 order，显式 ND 会报 InvalidFormat。多列 DN Tile 要求降序 order。PR !5660：GM NZ 仅支持映射最后两维。",
+                      "5101 禁显式 layout 和 Acc/Left/ScaleLeft/ScaleRight。卷积另核通道尾块、步长及有效区。"
                 ],
                 "test_focus": "验证 NZ/ZN 内框整除（如 16×16 vs 20×32）及 Acc 1024B 分形。对 ND Tensor 到 Vec FP32 的 load_tile，单列 [32, 1] 对照省略 layout、显式 DN 和显式 ND，多列 [32, 32] DN 对照升序拒绝与降序通过。TileType 和 Img2ColConfig 均走普通声明门，单独验证 padding 的动态整数与常量值域。"
           },
@@ -7549,7 +8182,10 @@ python3 -m pytest python/tests/st/pypto_pro/frontend -v --durations=0 -s --captu
                       "vf.squeeze_store_unalign",
                       "vf.squeeze_store_unalign_post",
                       "pl.make_ptr",
-                      "pl.addptr"
+                      "pl.addptr",
+                      "pl.reserve_memory",
+                      "move_many",
+                      "block.move_many"
                 ],
                 "orth": [
                       "ORTH-19",
@@ -7574,9 +8210,9 @@ python3 -m pytest python/tests/st/pypto_pro/frontend -v --durations=0 -s --captu
                       "python/pypto_pro/runtime/sanitizer_replay.py"
                 ],
                 "pitfalls": [
-                      "PR !7467：按 MemorySpace 分别校验片上地址对齐；PR !7444：L1 分形切片静态校验起点对齐、动态切片交 sanitizer 且静态不误报；pl.ssbuf_load/store 按 sizeof(T)/sizeof(uint32_t) 搬运，非 4B 倍数时会静默截断尾字节（当前无报错拦截）"
+                      "地址和偏移要区分字节与元素。L1 分形切片按静态和动态起点分测。EmitSsbufRecordChecks 生成静态断言，要求记录大小为 4B 倍数且至少 4B 对齐。"
                 ],
-                "test_focus": "对 9 类片上 MemorySpace（含 ScaleLeft/ScaleRight 32B 及 L0A/L0B>>4）测对齐值 kA 与错位 kA-1/kA+1；验证公开 Tile 分配拒绝 DDR 且动态 offset 不误报；L1 分形切片与 SSBUF 4B 整数倍结构体传输逐项断言"
+                "test_focus": "对 9 类片上 MemorySpace（含 ScaleLeft/ScaleRight 32B 及 L0A/L0B>>4）测对齐值 kA 与错位 kA-1/kA+1；验证公开 Tile 分配拒绝 DDR 且动态 offset 不误报；核对 L1 分形切片、SSBUF 记录约束与 pl.move 元组形式的等距合并及回退"
           },
           "memory": {
                 "label": "片上内存空间",
@@ -7609,7 +8245,16 @@ python3 -m pytest python/tests/st/pypto_pro/frontend -v --durations=0 -s --captu
                       "pl.img2col",
                       "pl.Img2ColConfig",
                       "pl.make_tile",
-                      "pl.init_output"
+                      "pl.init_output",
+                      "pl.reserve_memory",
+                      "pl.MemorySpace",
+                      "pl.MemRef",
+                      "pl.ReluPreMode",
+                      "pl.STPhase",
+                      "pl.AccPhase",
+                      "pl.AccToVecMode",
+                      "pl.TLoadL2Hint",
+                      "pl.TStoreL2Hint"
                 ],
                 "orth": [
                       "ORTH-17"
@@ -7628,9 +8273,10 @@ python3 -m pytest python/tests/st/pypto_pro/frontend -v --durations=0 -s --captu
                       "validate_target_ops",
                       "simt_vf",
                       "tile_compute",
-                      "device_export"
+                      "device_export",
+                      "arch"
                 ],
-                "why": "Tile 属于固定片上地址原地修改（非 SSA），九种片上空间的选择决定容量、对齐、合法搬运/后处理组合、同步冲突、别名与 dump_data 兼容。MemorySpace.Scaling 对应 Fixpipe Buffer（FB），两者只计一个空间。validate_target_ops 根据 Tile 空间判定可用核型，3510 混合 SIMT kernel 按 Vec Tile 地址高水位（含 dist 预留的 UB）推算启动期动态 UB 大小。SIMT Data Cache 至少预留 32 KiB，用户 UB 上限为 216 KiB，其中动态 UB 最多 208 KiB。",
+                "why": "核对各目标实际可用片上空间、容量、地址包含和复用。Scaling 与 Fixpipe Buffer 是同一空间。reserve_memory 和 Vec Tile 高水位参与 SIMT 动态 UB 计算。3510/9201 用户预算分别 216/344 KiB，含 8 KiB 静态部分。",
                 "code_entries": [
                       "framework/include/ir/memory_space.h",
                       "framework/src/interface/pypto_pro/backend/common/soc.cpp",
@@ -7656,8 +8302,7 @@ python3 -m pytest python/tests/st/pypto_pro/frontend -v --durations=0 -s --captu
                       "set_validshape",
                       "TileView",
                       "GetValidRow",
-                      "pl.set_validshape",
-                      "pl.numel"
+                      "pl.set_validshape"
                 ],
                 "orth": [
                       "ORTH-21"
@@ -7709,7 +8354,13 @@ python3 -m pytest python/tests/st/pypto_pro/frontend -v --durations=0 -s --captu
                       "pl.dynamic_input_ptr",
                       "pl.dynamic_input_dim",
                       "pl.tensor_view",
-                      "pl.make_tensor"
+                      "pl.make_tensor",
+                      "TensorView",
+                      "TensorType",
+                      "NormalizeTensorView",
+                      "ptr.make_tensor",
+                      "pl.DYNAMIC",
+                      "pl.STATIC"
                 ],
                 "orth": [
                       "ORTH-20",
@@ -7727,17 +8378,22 @@ python3 -m pytest python/tests/st/pypto_pro/frontend -v --durations=0 -s --captu
                       "layout",
                       "dist",
                       "compile_budget",
-                      "device_export"
+                      "device_export",
+                      "pipeline",
+                      "tensor_group"
                 ],
                 "why": "GM Tensor 的动态 shape（shape_policy/entry_params 动态维 ABI 与 sub-byte 打包换算）、连续性（AICPU 启动拦截）、ListTensor 描述符与 TensorView -2 哨兵均在此汇聚。绑定为静态的轴进入 JIT 缓存签名和变体数，动态轴的本次实际值进入启动与 Profiling 元数据",
                 "code_entries": [
                       "python/pypto_pro/runtime/shape_policy.py",
                       "python/pypto_pro/runtime/entry_params.py",
                       "python/pypto_pro/runtime/list_tensor.py (make_list_tensor_desc)",
-                      "framework/include/ir/type.h (TensorView)"
+                      "framework/include/ir/type.h (TensorView)",
+                      "framework/src/interface/ir/type.cpp (NormalizeTensorView)",
+                      "framework/src/interface/ir/op/ptr_ops.cpp (DeduceMakeTensorType)",
+                      "python/pypto_pro/ir/op/ptr_ops.py (tensor_view / tensor_strides)"
                 ],
                 "pitfalls": [
-                      "PR !7741 的 AICPU Tensor ABI 不带 stride，启动前须拒非连续 Tensor。动态维全链路须 int64（PR !6485）。加载时将全为 -2 的 stride 还原为空向量 []，保留显式 stride（PR !7612）"
+                      "AICPU Tensor ABI 无 stride，提交前拒非连续输入。旧文本全 -2 先清空再构造类型。ND/NCHW/NCDHW 缺省 stride 按 shape 计算，动态维仅影响其左侧。sub-byte 显式末轴 stride 须为常量 1。"
                 ],
                 "test_focus": "同卡 x.T / x[:, ::2]：AICPU Tensor 须在提交前拒绝，Ptr 由 kernel 解释地址；AICore Host 当前允许传入，单独验证 kernel 的 stride 语义。另测跨卡拒绝、动态维超 int32 与 TensorView dump/load 往返"
           },
@@ -7777,11 +8433,12 @@ python3 -m pytest python/tests/st/pypto_pro/frontend -v --durations=0 -s --captu
                       "aggregate_types",
                       "tile_compute"
                 ],
-                "why": "静态下标越界与单位混用（tile_offsets 按块号 vs offsets 按元素）须在编译期拦截，动态访存/原子下标越界与 offset+valid_shape 联合越界由 sanitizer 检测",
+                "why": "区分块号与元素偏移，按具体 op 核静态越界、动态 offset+extent、容器容量与已有插桩。gather 的索引形式拒绝 offset，8 位数据另查索引位宽。",
                 "code_entries": [
                       "python/pypto_pro/language/parser/_expression_parser.py",
                       "python/pypto_pro/ir/op/memory_ops.py",
-                      "framework/src/interface/ir/transforms/sanitizer_pass.cpp"
+                      "framework/src/interface/ir/transforms/sanitizer_pass.cpp",
+                      "python/pypto_pro/ir/op/vector_ops.py (_ir_gather)"
                 ],
                 "pitfalls": [
                       "PR !7763：pl.array 静态下标 -1 / N 编译期直接报 OutOfRange；load_tile 的 tile_offsets 按块号计数，误传元素偏移会严重越界"
@@ -7821,7 +8478,29 @@ python3 -m pytest python/tests/st/pypto_pro/frontend -v --durations=0 -s --captu
                       "pl.get_saturation_flag",
                       "pl.astype",
                       "vf.shift_left",
-                      "vf.shift_right"
+                      "vf.shift_right",
+                      "algo",
+                      "AlgoMode",
+                      "pl.AlgoMode",
+                      "pl.AlgoMode.DEFAULT",
+                      "pl.AlgoMode.HIGH_PRECISION",
+                      "HIGH_PRECISION",
+                      "pl.SaturateMode",
+                      "pl.VFRoundMode",
+                      "pl.exp",
+                      "pl.log",
+                      "pl.sqrt",
+                      "pl.rsqrt",
+                      "pl.recip",
+                      "pl.div",
+                      "pl.expand_div",
+                      "pl.RoundMode",
+                      "pl.QuantMode",
+                      "pl.HF32RoundMode",
+                      "pl.SaturationFlagMode",
+                      "pl.CastLayout",
+                      "satmode",
+                      "vf.astype_reciprocal"
                 ],
                 "orth": [
                       "ORTH-29"
@@ -7834,7 +8513,8 @@ python3 -m pytest python/tests/st/pypto_pro/frontend -v --durations=0 -s --captu
                       "data_dump",
                       "arch",
                       "io_text",
-                      "tile_compute"
+                      "tile_compute",
+                      "codegen"
                 ],
                 "why": "精度缺陷集中在 ±0 符号位、NaN/Inf 双侧传播、.5 半值舍入模式、饱和 vs 回绕、算术/逻辑移位、负数整除、大数吃小数与常量折叠",
                 "code_entries": [
@@ -7842,10 +8522,15 @@ python3 -m pytest python/tests/st/pypto_pro/frontend -v --durations=0 -s --captu
                       "python/pypto_pro/ir/_limits.py",
                       "python/pypto_pro/language/parser/_expr_evaluator.py",
                       "python/pypto_pro/ir/op/system_ops.py (set_hf32_round_mode)",
-                      "python/pypto_pro/ir/op/matmul_ops.py"
+                      "python/pypto_pro/ir/op/matmul_ops.py",
+                      "framework/include/ir/op_attr_types.h",
+                      "python/pypto_pro/ir/op/elementwise_ops.py",
+                      "framework/src/interface/pypto_pro/backend/backend_cce_block_out_ops.cpp (GetAlgoCCE)",
+                      "docs/zh/api/pro_api/SIMD-API/basic_data_structures/AlgoMode.md"
                 ],
                 "pitfalls": [
-                      "PR !6100：DSL 标量负数整除/取模（-7//3=-3, -7%3=2）在常量折叠与运行期 CCE 均对齐 Python floor division 语义，误按 C++ 向零截断写参考会判错合法实现；仅查 isinf 不分 isposinf/isneginf 会漏检 ±Inf 互换；盲目 equal_nan=True 会洗白意外 NaN"
+                      "PR !6100：DSL 标量负数整除/取模（-7//3=-3, -7%3=2）在常量折叠与运行期 CCE 均对齐 Python floor division 语义，误按 C++ 向零截断写参考会判错合法实现；仅查 isinf 不分 isposinf/isneginf 会漏检 ±Inf 互换；盲目 equal_nan=True 会洗白意外 NaN",
+                      "Tile 的 algo 省略时无该属性，DEFAULT 和 HIGH_PRECISION 显式选择模板。核对整数除法、次正规数与行列广播，区分 VF precision 和融合转换的饱和模式。"
                 ],
                 "test_focus": "构造定向输入：[-0.0,+0.0] 查 signbit、双侧 NaN/±Inf 分查 isnan/isposinf/isneginf、±0.5/±1.5 分离舍入与饱和、四象限异号整除/取模、目标 dtype 下验唯一的坐标编码+保护区哨兵、双路径各对照独立 CPU 基准"
           },
@@ -7875,7 +8560,18 @@ python3 -m pytest python/tests/st/pypto_pro/frontend -v --durations=0 -s --captu
                       "PtrType",
                       "MemorySpace.Local",
                       "pl.MemorySpace.Local",
-                      "ir.PtrType"
+                      "ir.PtrType",
+                      "pl.Array",
+                      "pl.copy",
+                      "pl.sizeof",
+                      "pl.alignof",
+                      "pl.offsetof",
+                      "pl.to_torch",
+                      "pl.from_torch",
+                      "external",
+                      "StructField",
+                      "TypeLayout",
+                      "ArrayType"
                 ],
                 "orth": [
                       "ORTH-05",
@@ -7893,12 +8589,14 @@ python3 -m pytest python/tests/st/pypto_pro/frontend -v --durations=0 -s --captu
                       "pipeline",
                       "validate_target_ops",
                       "alignment",
-                      "index"
+                      "index",
+                      "jit",
+                      "launch",
+                      "dist"
                 ],
-                "why": "DSL 当前支持函数式 pl.struct（struct.create/struct.set）、1D 标量 pl.array(size, /, *, dtype=...) 与值元组 pl.make_tuple（C++ TupleType 仅按元素类型比对，前端 TupleTypeRegistry.types_equal 叠加 debugInfo 类别）；核心 IR 已落地 StructType/StructField 与 6 个源级局部存储 op（local.alloc、ptr.field、ptr.index、ptr.load、ptr.store、ptr.copy，PR !8209，尚未接入 DSL/CCE 降级）",
+                "why": "@pl.struct、函数式结构体和 pl.array(size, /, *, type=...) 以引用访问存储。local.alloc 与 ptr.field/index/load/store/copy 由 CCE 降级。值元组保留 debugInfo。普通 SIMD JIT 结构体形参按 GM 引用传递。",
                 "code_entries": [
                       "python/pypto_pro/language/parser/_struct_parser.py (_CPP_KEYWORDS)",
-                      "python/pypto_pro/language/parser/_expression_parser.py (_parse_array_index)",
                       "python/pypto_pro/language/parser/_tuple_type_registry.py",
                       "python/pypto_pro/ir/op/local_ops.py",
                       "framework/src/interface/ir/op/struct_ops.cpp",
@@ -7907,12 +8605,18 @@ python3 -m pytest python/tests/st/pypto_pro/frontend -v --durations=0 -s --captu
                       "framework/src/interface/pypto_pro/backend/backend_cce_block_out_ops.cpp (MakeBlockOutSsbufStoreCodegenCCE / MakeBlockOutSsbufLoadCodegenCCE)",
                       "framework/src/interface/ir/transforms/auto_mutex_id_manager.cpp (CopyTupleTypeInfo)",
                       "framework/include/ir/type.h (PtrType)",
-                      "framework/src/interface/ir/memref.cpp (GetMemorySpace / MayAlias / SameAllocation)"
+                      "framework/src/interface/ir/memref.cpp (GetMemorySpace / MayAlias / SameAllocation)",
+                      "python/pypto_pro/language/typing/struct.py (declare_struct / sizeof / alignof / offsetof)",
+                      "python/pypto_pro/language/typing/_struct.py (to_torch / from_torch)",
+                      "python/pypto_pro/ir/op/memory_ops.py (_build_array)",
+                      "framework/src/interface/pypto_pro/backend/backend_cce_local_ops.cpp",
+                      "python/tests/ut/pypto_pro/language/parser/test_struct_merge.py"
                 ],
                 "pitfalls": [
-                      "pl.struct 名称与字段名禁 C++ 关键字（_struct_parser.py:_CPP_KEYWORDS），成员仅限标量或 1D 标量数组、跨分支同变量须字段布局完全一致（PR !6564）；pl.array 仅支持 1D 编译期正整数长度且 size 限位置/dtype 限关键字（PR !7763）；pl.ssbuf_load/store 按 sizeof(T)/4 搬运非 4B 倍数会静默截断；源级局部存储 op（local.alloc、ptr.field/index/load/store/copy，PR !8209）不可直接下沉至 CCE"
+                      "b = a 为别名，pl.copy(a) 创建独立副本。类型兼容时可跨不同存储根合流，SIMD VF 禁引用合流，检查循环局部引用逃逸。",
+                      "区分外部定义、带指针的字段与普通可构造结构体。SSBUF 记录大小与对齐受编译期静态断言约束。"
                 ],
-                "test_focus": "覆盖 pl.struct 关键字拦截、不存在字段/错类型赋值与跨分支布局一致、pl.array 位置/关键字约束、读写下标 -1/0/N-1/N；动态下标由调用方保证在范围内、SSBUF 4B 倍数结构体传输、C++ structural_equal 与前端 TupleTypeRegistry.types_equal 区分、以及核心 IR StructType/local.alloc 的 io_text 往返。核对 Local 从 local.alloc 沿 ptr.field/index 继承、同址异空间不别名、PtrType 判等和哈希、旧文本默认 DDR"
+                "test_focus": "测多维标量/结构数组、嵌套字段写回、越界、同名异布局、别名与独立拷贝、Local/DDR 空间和文本往返。核对结构体字节布局、Host 序列化、连续性、容量与对齐。"
           },
           "tile_alias": {
                 "label": "Tile 别名与轮转",
@@ -7946,7 +8650,8 @@ python3 -m pytest python/tests/st/pypto_pro/frontend -v --durations=0 -s --captu
                       "codegen",
                       "data_dump",
                       "dtype_bitwidth",
-                      "tile_compute"
+                      "tile_compute",
+                      "tensor_group"
                 ],
                 "why": "reinterpret、地址包含子块与 TileGroup 共享物理片上存储和轮转槽位，直接耦合 auto_mutex、sanitizer 地址配对、pipeline 描述符识别、codegen 同址 TASSIGN 及 valid_shape 不继承规则",
                 "code_entries": [
@@ -7976,7 +8681,9 @@ python3 -m pytest python/tests/st/pypto_pro/frontend -v --durations=0 -s --captu
                       "phi",
                       "ssa",
                       "三元表达式",
-                      "内联展开"
+                      "内联展开",
+                      "pl.range",
+                      "pl.Scalar"
                 ],
                 "orth": [
                       "ORTH-05"
@@ -7994,18 +8701,21 @@ python3 -m pytest python/tests/st/pypto_pro/frontend -v --durations=0 -s --captu
                       "profiling",
                       "device_debug",
                       "explicit_sync",
-                      "io_text"
+                      "io_text",
+                      "tensor_group",
+                      "unified_codegen"
                 ],
                 "why": "除 Tile 原地写外，Scalar/SIMD VF/SIMT VF 均走 SSA；前端 collect_written_vars、整型标量公共类型提升（_try_promote_if_merge_type）、外层已有绑定单侧合流 vs 分支内首次单侧赋值 NoneType 占位，与后端 EmitFullPhiIf/EmitCarriedAssignments 三处须严格对齐",
                 "code_entries": [
                       "python/pypto_pro/language/parser/_control_flow_parser.py (collect_written_vars / _try_promote_if_merge_type / parse_if_statement / parse_for_loop)",
                       "python/pypto_pro/language/parser/_call_parser.py",
-                      "framework/src/interface/pypto_pro/codegen/cce/cce_codegen.cpp (EmitFullPhiIf / EmitCarriedAssignments)"
+                      "framework/src/interface/pypto_pro/codegen/cce/cce_codegen.cpp (EmitFullPhiIf / EmitCarriedAssignments)",
+                      "python/pypto_pro/language/parser/_struct_parser.py (_validate_ref_merge / _reject_storage_escape)"
                 ],
                 "pitfalls": [
                       "PR !6470：循环携带交叉交换退化为顺序赋值导致死循环、内层 for 重绑外层同名变量漏合流、内联函数局部变量 returned 与合成名冲突、三元条件副作用求值两次；PR !5403：单侧分支 set_validshape 错用全局缓存"
                 ],
-                "test_focus": "覆盖 0/1/多轮循环、a,b=b,a 同时赋值交换、内层 for 重绑外层变量、整型标量跨分支提升、外层已有绑定单侧赋值正常合流 vs 分支内首次单侧赋值分支外读报 NameNotFound、提前 break/continue/return 与三元单次求值。在 SIMD Reg VF 内单测动态 while 的条件重算和尾块，动态 if 按合流类型判断"
+                "test_focus": "覆盖 0/1/多轮循环、a,b=b,a 同时赋值交换、内层 for 重绑外层变量、整型标量跨分支提升、外层已有绑定单侧赋值正常合流 vs 分支内首次单侧赋值分支外读报 NameNotFound、提前 break/continue/return 与三元单次求值。在 SIMD Reg VF 内单测动态 while 的条件重算和尾块，动态 if 按合流类型判断 聚合引用跨根和不同字段合流时，验证修改只落在选中的对象。"
           },
           "const_fold": {
                 "label": "常量折叠",
@@ -8055,7 +8765,10 @@ python3 -m pytest python/tests/st/pypto_pro/frontend -v --durations=0 -s --captu
                       "mutex",
                       "同步",
                       "allocate_mutex_ids",
-                      "PipeType"
+                      "PipeType",
+                      "pl.mutex",
+                      "pl.PipeType",
+                      "MutexTileType"
                 ],
                 "orth": [
                       "ORTH-07"
@@ -8073,7 +8786,8 @@ python3 -m pytest python/tests/st/pypto_pro/frontend -v --durations=0 -s --captu
                       "aggregate_types",
                       "data_dump",
                       "explicit_sync",
-                      "tile_compute"
+                      "tile_compute",
+                      "arch"
                 ],
                 "why": "kernel 构造期分配 mutex ID，JIT 期 insert_sync 读取后端注册的 pipe（覆盖 block.*/dist.*/simt.launch/simd.call，展开 tuple 槽位）插入同步；SIMT/AICPU 强制关闭",
                 "code_entries": [
@@ -8115,7 +8829,12 @@ python3 -m pytest python/tests/st/pypto_pro/frontend -v --durations=0 -s --captu
                       "pl.system.bar_fix",
                       "pl.system.bar_mte1",
                       "pl.system.bar_mte2",
-                      "pl.system.bar_mte3"
+                      "pl.system.bar_mte3",
+                      "pl.CrossCoreSyncMode",
+                      "pl.SyncCoreType",
+                      "pl.CacheLine",
+                      "pl.DcciDst",
+                      "pl.MemDsb"
                 ],
                 "orth": [
                       "ORTH-07",
@@ -8136,7 +8855,8 @@ python3 -m pytest python/tests/st/pypto_pro/frontend -v --durations=0 -s --captu
                       "validate_target_ops",
                       "profiling",
                       "dist",
-                      "device_export"
+                      "device_export",
+                      "tensor_group"
                 ],
                 "why": "核内 sync_src/sync_dst 按有方向的 pipe 对和 event_id 配对。跨核 set/wait 还依赖实际参与核与同步模式。auto-pipeline 会在 stage 边界生成跨核事件，Super-Kernel 的提前启动路径也占用事件资源。",
                 "code_entries": [
@@ -8160,7 +8880,8 @@ python3 -m pytest python/tests/st/pypto_pro/frontend -v --durations=0 -s --captu
                       "预取",
                       "preload",
                       "stage",
-                      "PipelineConfig"
+                      "PipelineConfig",
+                      "pl.pipeline"
                 ],
                 "orth": [
                       "ORTH-03"
@@ -8178,7 +8899,9 @@ python3 -m pytest python/tests/st/pypto_pro/frontend -v --durations=0 -s --captu
                       "profiling",
                       "explicit_sync",
                       "aicpu",
-                      "tile_compute"
+                      "tile_compute",
+                      "stride",
+                      "tensor_group"
                 ],
                 "why": "auto-pipeline 在解析前重写 kernel AST（提取 stage、访存表、跳过 _DESCRIPTOR_ONLY_OPS 并构同步图）；新调用若未被 _analyzer 识别会静默排错",
                 "code_entries": [
@@ -8223,7 +8946,8 @@ python3 -m pytest python/tests/st/pypto_pro/frontend -v --durations=0 -s --captu
                       "pl.simt.atomic_cas",
                       "pl.simt.atomic_and",
                       "pl.simt.atomic_or",
-                      "pl.simt.atomic_xor"
+                      "pl.simt.atomic_xor",
+                      "pl.AtomicType"
                 ],
                 "orth": [
                       "ORTH-04",
@@ -8240,7 +8964,7 @@ python3 -m pytest python/tests/st/pypto_pro/frontend -v --durations=0 -s --captu
                       "explicit_sync",
                       "dist"
                 ],
-                "why": "标量原子仅作用于 GM Tensor（block.atomic_rmw/cas/load/store，PipeType::S），SIMT 原子经 @op_impl 校验容器和逐轴坐标，均由 sanitizer_pass 显式插桩检测下标越界",
+                "why": "标量原子作用于 GM Tensor。SIMT 原子另支持 Ptr，按容器类型核对 offset、数据类型和常量转换。逐项核查 Sanitizer 能否取得容量，原始指针缺少形状。",
                 "code_entries": [
                       "python/pypto_pro/ir/op/atomic_ops.py",
                       "python/pypto_pro/ir/op/simt_ops.py",
@@ -8265,7 +8989,11 @@ python3 -m pytest python/tests/st/pypto_pro/frontend -v --durations=0 -s --captu
                       "vf",
                       "simd",
                       "simd_tile",
-                      "SectionKind"
+                      "SectionKind",
+                      "pl.section_cube",
+                      "pl.section_vector",
+                      "pl.FunctionType",
+                      "pl.inline"
                 ],
                 "orth": [
                       "ORTH-04"
@@ -8281,16 +9009,18 @@ python3 -m pytest python/tests/st/pypto_pro/frontend -v --durations=0 -s --captu
                       "data_dump",
                       "profiling",
                       "device_debug",
-                      "explicit_sync"
+                      "explicit_sync",
+                      "unified_codegen"
                 ],
                 "why": "kernel 内调用辅助函数分为两类（普通 def 原地内联展开，不切域；@pl.vector_function 生成独立设备函数），不同核与执行域允许的 op 集合严格隔离",
                 "code_entries": [
                       "python/pypto_pro/language/parser/_scope_manager.py",
+                      "python/pypto_pro/language/parser/decorator.py (inline)",
                       "python/pypto_pro/language/parser/_call_parser.py",
                       "framework/src/interface/ir/transforms/validate_target_ops.cpp"
                 ],
                 "pitfalls": [
-                      "普通 def 函数内联展开后仍继承调用点作用域，不可借普通函数切入 VF 域；仅在 Cube 有意义的 op 出现在 Vector 不可静默跳过"
+                      "@pl.inline 是已弃用的兼容标记。普通 def 函数内联展开后仍继承调用点作用域，不可借普通函数切入 VF 域；仅在 Cube 有意义的 op 出现在 Vector 不可静默跳过"
                 ],
                 "test_focus": "每条非法作用域拒绝（Cube 调 VF、普通 kernel 调 vf.*、SIMD Reg VF 调受限 Tile op）都紧邻配一条合法对照组，防写崩误杀"
           },
@@ -8332,7 +9062,7 @@ python3 -m pytest python/tests/st/pypto_pro/frontend -v --durations=0 -s --captu
                       "explicit_sync",
                       "tile_compute"
                 ],
-                "why": "validate_target_ops 在 codegen 之前按目标 Section（Cube / Vector / Aicpu）与 CoreMask 交集校验每个 op 的放置合法性（含 local.alloc、ptr.field/index/load/store/copy 的 CoreMask::All），阻断错核指令进入后端",
+                "why": "分离核与 AICPU 按目标和 CoreMask 交集校验放置，局部存储 op 为 CoreMask::All。5101 合并的普通双目标体跳过单目标校验，需另查前端约束与后端生成。",
                 "code_entries": [
                       "framework/src/interface/ir/transforms/validate_target_ops.cpp (pass::ValidateTargetOps)",
                       "python/pypto_pro/runtime/jit.py"
@@ -8343,16 +9073,22 @@ python3 -m pytest python/tests/st/pypto_pro/frontend -v --durations=0 -s --captu
                 "test_focus": "在 UT 中对 Cube 与 Vector 两个 target 分别断言新 op 的允许与拒绝行为，并校验报错类与用户 Span"
           },
           "cv_split": {
-                "label": "CV分离",
+                "label": "CV 分离与统一核",
                 "band": 2,
                 "aliases": [
+                      "CV分离",
                       "cv 分离",
                       "cube vector",
                       "section_cube",
                       "section_vector",
                       "双 target",
                       "mix",
-                      "_assemble_cv_source"
+                      "_assemble_cv_source",
+                      "unified_core",
+                      "include_all_sections",
+                      "is_unified_core",
+                      "统一核",
+                      "分离核"
                 ],
                 "orth": [
                       "ORTH-08"
@@ -8366,17 +9102,21 @@ python3 -m pytest python/tests/st/pypto_pro/frontend -v --durations=0 -s --captu
                       "profiling",
                       "explicit_sync",
                       "launch",
-                      "device_export"
+                      "device_export",
+                      "arch",
+                      "tensor_group"
                 ],
-                "why": "Cube 与 Vector 经 _parse_target_programs 独立解析后由 _codegen 分别生成 CCE 并经 _assemble_cv_source 拼合，两侧参数、动态维与符号必须对齐",
+                "why": "3510/9201 普通 kernel 分目标解析再合并，5101 普通双目标以 Cube 入口保留全部 section，按源码顺序生成单 Program。",
                 "code_entries": [
                       "python/pypto_pro/language/parser/_control_flow_parser.py (_parse_target_section)",
-                      "python/pypto_pro/runtime/jit.py (_parse_target_programs / _codegen / _assemble_cv_source)"
+                      "python/pypto_pro/runtime/jit.py (_parse_target_programs / _codegen / _assemble_cv_source)",
+                      "python/pypto_pro/runtime/platform.py (is_unified_core)",
+                      "python/pypto_pro/runtime/kernel.py (parse_target_program)"
                 ],
                 "pitfalls": [
-                      "Cube 与 Vector 各自生成独立 ir::Program，同一 kernel 内的共享参数、动态维或跨核同步事件若只在一侧生效会引发死锁或符号冲突"
+                      "统一核的纯 Vector 体也可使用 Cube 入口。核对合并条件、目标校验边界和跨段同步。"
                 ],
-                "test_focus": "对纯 Cube、纯 Vector、CV 融合三种形态分别验证双 target 生成产物（.pypto.cce）、核数几何配比及跨核同步完整性"
+                "test_focus": "对照纯 Cube、纯 Vector、无 section 和交错 section 的参数、动态维、入口数、源序、pipe 与完整 golden。"
           },
           "simt_vf": {
                 "label": "SIMD / SIMT VF",
@@ -8620,7 +9360,26 @@ python3 -m pytest python/tests/st/pypto_pro/frontend -v --durations=0 -s --captu
                       "pl.simt.tgamma",
                       "pl.simt.y0",
                       "pl.simt.y1",
-                      "pl.simt.yn"
+                      "pl.simt.yn",
+                      "max_threads",
+                      "pl.simt",
+                      "pl.Vf",
+                      "SIMT_CALLEE",
+                      "SimtCallee",
+                      "SimtKernel",
+                      "vf.astype_reciprocal",
+                      "vf.fused_mul_sub_dst",
+                      "vf.fused_neg_mul_add_dst",
+                      "vf.fused_neg_mul_sub_dst",
+                      "vf.mul_dst_sub",
+                      "vf.neg_mul_dst_add",
+                      "vf.neg_mul_dst_sub",
+                      "vf.pack_datablock",
+                      "pl.PackPart",
+                      "pl.MaskWidth",
+                      "pl.LoadDist",
+                      "pl.StoreDist",
+                      "pl.MemBarMode"
                 ],
                 "orth": [
                       "ORTH-13"
@@ -8642,9 +9401,11 @@ python3 -m pytest python/tests/st/pypto_pro/frontend -v --durations=0 -s --captu
                       "memory",
                       "super_kernel",
                       "tilingkey",
-                      "datatype"
+                      "datatype",
+                      "dist",
+                      "unified_codegen"
                 ],
-                "why": "包含 SIMD Reg VF、SIMD Tile VF（按需经 jit.py 调用 PGOVFRun 插件）、SIMT VF 及各自 Callee；采用 SSA 表达，SIMT 入口须指定 max_threads 而直接调用的 SIMT helper 须省略，并耦合独立后端发射、insert_sync 与 sanitizer 插桩",
+                "why": "包含 SIMD Reg VF、SIMD Tile VF（按需经 jit.py 调用 PGOVFRun 插件）、SIMT VF 及各自 Callee；采用 SSA 表达，SIMT 入口须指定 max_threads 而直接调用的 SIMT helper 须省略，分开核对独立 SIMT 与普通 SIMD 内的 SIMT VF。独立 SIMT 关闭 auto_mutex，拒绝 pipeline、tiling_key、datatype、sanitizer=True 和 sk_cap",
                 "code_entries": [
                       "python/pypto_pro/language/_vf_api.py",
                       "python/pypto_pro/language/_simt_api.py",
@@ -8657,12 +9418,14 @@ python3 -m pytest python/tests/st/pypto_pro/frontend -v --durations=0 -s --captu
                       "python/src/bindings/ir/pass.cpp (GetPGOVFPlugin)",
                       "framework/src/passes/block_graph_pass/pgo_vf/pgo_vf_api.cpp",
                       "framework/src/interface/ir/op/reg_ops.cpp (DeduceVFUpdateMaskType)",
-                      "python/tests/ut/pypto_pro/test_tile_function.py"
+                      "python/tests/ut/pypto_pro/test_tile_function.py",
+                      "python/pypto_pro/language/parser/_call_parser.py",
+                      "python/tests/ut/pypto_pro/runtime/jit/test_simt_kernel.py"
                 ],
                 "pitfalls": [
                       "PR !6756：VF 声明漏写默认值或残留无用的 dtype 参数；PR !6852：SimtCallee 多路返回须一致；直接调用的 SIMT helper 须省略 max_threads（带 max_threads 会被解析器拒绝）；SIMD Tile VF 按需触发外部 PGOVFRun 插件（PGO_VF_SKIP 下抛 NOT_IMPLEMENTED_ERROR）；不要将 MaskReg 一概视为 UINT16，update_mask 的 PredReg 元数据可来自显式 dtype 或输入标量"
                 ],
-                "test_focus": "覆盖 RegTensor/MaskReg/AddrReg/UnalignReg 角色隔离、SIMT 入口带 max_threads vs 直接调用 helper 省略 max_threads、SIMD Tile VF 的 PGOVFRun 触发/跳过分发、全开/全关/尾 lane mask、VF×valid_shape 尾块保护及独立 CPU 基准校验。区分独立 SIMT kernel 与 Tile kernel 启动的 SIMT VF，分别检查 tiling_key、datatype、sanitizer 和 SK 融合的约束。验证 VF 的 while 动态条件、非 bool 标量和 Tile phi 拒绝、update_mask 省略 post_update 与显式 False 均只返 mask、True 另返余量及 store_unalign_post 写侧收尾"
+                "test_focus": "覆盖 RegTensor/MaskReg/AddrReg/UnalignReg 角色隔离、SIMT 入口带 max_threads vs 直接调用 helper 省略 max_threads、SIMD Tile VF 的 PGOVFRun 触发/跳过分发、全开/全关/尾 lane mask、VF×valid_shape 尾块保护及独立 CPU 基准校验。区分独立 SIMT kernel 与 Tile kernel 启动的 SIMT VF，分别检查 tiling_key、datatype、sanitizer 和 SK 融合的约束。验证 VF 的 while 动态条件、非 bool 标量和 Tile phi 拒绝、update_mask 省略 post_update 与显式 False 均只返 mask、True 另返余量及 store_unalign_post 写侧收尾。3510 和 9201 分别验独立与混合启动、线程上限 1/2048、常量转换、Ptr 原子与远端 UB_MEM。"
           },
           "aicpu": {
                 "label": "AICPU Kernel",
@@ -8673,7 +9436,8 @@ python3 -m pytest python/tests/st/pypto_pro/frontend -v --durations=0 -s --captu
                       "控制cpu",
                       "bare body",
                       "cpu kernel",
-                      "aicpu_entry"
+                      "aicpu_entry",
+                      "pl.numel"
                 ],
                 "orth": [
                       "ORTH-24"
@@ -8695,14 +9459,15 @@ python3 -m pytest python/tests/st/pypto_pro/frontend -v --durations=0 -s --captu
                       "datatype",
                       "super_kernel"
                 ],
-                "why": "mode='aicpu_kernel' 走独立 SectionKind.Aicpu 与 validate_target_ops(Aicpu)（放行 CoreMask::All：ptr.make_ptr/make_tensor、struct.create/set 及源级 local.alloc、ptr.field/index/load/store/copy），共享 CCECodegen bare body（uint32_t 状态码返回 ABI：裸 return=0、return <int> 上报 KERNEL_STATUS；支持 debug_line_info），禁含 __gm__、SyncedTile 或 pypto_dump.h 且不经 AICore auto_mutex/sanitizer。装饰器拒绝 pipeline、tiling_key、datatype、sanitizer=True、enable_debug_print 和 sk_cap",
+                "why": "mode='aicpu_kernel' 走独立 SectionKind.Aicpu 与 validate_target_ops(Aicpu)（放行 CoreMask::All：ptr.make_ptr/make_tensor、struct.create/set 及源级 local.alloc、ptr.field/index/load/store/copy），共享 CCECodegen bare body（uint32_t 状态码返回 ABI：裸 return=0、return <int> 上报 KERNEL_STATUS；支持 debug_line_info），禁含 __gm__、SyncedTile 或 pypto_dump.h 且不经 AICore auto_mutex/sanitizer。装饰器拒绝 pipeline、tiling_key、datatype、sanitizer=True、enable_debug_print、sk_cap 和 schedmode=1",
                 "code_entries": [
                       "python/pypto_pro/runtime/aicpu_compile.py (generate_aicpu_bare_body)",
                       "python/pypto_pro/runtime/opc/aclnn_aicpu_codegen.py",
-                      "python/pypto_pro/runtime/jit.py (aicpu_entry)"
+                      "python/pypto_pro/runtime/jit.py (aicpu_entry)",
+                      "python/pypto_pro/ir/op/memory_ops.py (_build_numel)"
                 ],
                 "pitfalls": [
-                      "AICPU 非空 Tensor/Ptr 均须在选中流所在 NPU，仅 Tensor 须连续（PR !7741）。bare body 严禁泄漏 AICore 符号或 pypto_dump.h"
+                      "pl.numel(t) 仅在 AICPU 中求 GM Tensor 的形状乘积。非空 Tensor/Ptr 均须在选中流所在 NPU，仅 Tensor 须连续（PR !7741）。bare body 严禁泄漏 AICore 符号或 pypto_dump.h"
                 ],
                 "test_focus": "Host UT 分测默认/显式 stream 下 Tensor/Ptr 非 NPU（InvalidType）、跨卡（InvalidArgument）。同卡非连续 Tensor 报 InvalidArgument，Ptr 可提交。拒绝时断言未调用 run。另验 bare body 洁净与 NPU ST"
           },
@@ -8746,7 +9511,6 @@ python3 -m pytest python/tests/st/pypto_pro/frontend -v --durations=0 -s --captu
                       "pld.Channel.try_drain",
                       "pld.Channel.lock",
                       "pld.Channel.unlock",
-                      "pld.Channel.is_shared",
                       "pld.BufferChannel.write",
                       "pld.BufferChannel.write_notify",
                       "pld.BufferChannel.submit",
@@ -8756,7 +9520,29 @@ python3 -m pytest python/tests/st/pypto_pro/frontend -v --durations=0 -s --captu
                       "pld.BufferChannel.write_reduce",
                       "pld.BufferChannel.read_reduce",
                       "pld.BufferChannel.atomic_fetch_add",
-                      "pld.BufferChannel.atomic_cas"
+                      "pld.BufferChannel.atomic_cas",
+                      "URMA",
+                      "UB_MEM",
+                      "pld.Window",
+                      "pld.Window.channel_at",
+                      "pld.create_window",
+                      "pld.get_topology",
+                      "pld.validate_links",
+                      "pld.Link",
+                      "pld.Endpoint",
+                      "pld.Topology",
+                      "pld.Protocol",
+                      "pld.UrmaOption",
+                      "pld.Channel.init",
+                      "pld.BufferChannel.init",
+                      "pld.Channel.nop",
+                      "pld.BufferChannel.nop",
+                      "pld.CHANNEL_UB_BYTES",
+                      "pld.ReduceOp",
+                      "pld.NetworkLayer",
+                      "pld.CommProtocol",
+                      "pld.EndpointLocation",
+                      "pld.AddressType"
                 ],
                 "orth": [
                       "ORTH-23"
@@ -8772,19 +9558,24 @@ python3 -m pytest python/tests/st/pypto_pro/frontend -v --durations=0 -s --captu
                       "dtype_bitwidth",
                       "validate_target_ops",
                       "super_kernel",
-                      "explicit_sync"
+                      "explicit_sync",
+                      "aggregate_types",
+                      "simt_vf"
                 ],
                 "why": "分布式通信涉及 64B buffer 对齐、pld.Window 描述符启动传递（entry_params/jit）、insert_sync 对 dist.* 同步插桩以及多卡 barrier 顺序。通道 Tensor 传输要求连续 ND，shape 和位宽决定字节数。远端 atomic_fetch_add/atomic_cas 还要求接收旧值的 fetch Tensor 与目标元素匹配。validate_target_ops 对 dist.* 按操作名限制执行域",
                 "code_entries": [
                       "python/pypto_pro/language/distribute.py",
                       "python/pypto_pro/ir/op/dist_ops.py",
                       "python/pypto_pro/include/pypto_distribute.h",
-                      "framework/src/interface/ir/transforms/insert_sync.cpp"
+                      "framework/src/interface/ir/transforms/insert_sync.cpp",
+                      "python/pypto_pro/include/pypto_distribute_simt.h",
+                      "python/pypto_pro/include/pypto_distribute_simt_kernel.h",
+                      "python/tests/ut/pypto_pro/language/test_distribute_link_plan.py"
                 ],
                 "pitfalls": [
                       "单卡下隐蔽的 barrier 错序、64B 地址未对齐或通道容量不足在多卡（world_size>=2）下会直接挂死或踩远端内存"
                 ],
-                "test_focus": "UT 校验 64B 地址对齐、Window 参数传递与通道参数非法拦截；多卡 ST（标注 world_size）验证跨卡通信结果、同步顺序与资源释放。barrier 检查普通与 SK 的 AIV 编号、peer 跨步、双槽多轮、leader 等待、前后 SyncAll、事件 0 冲突。写引擎可见性另验 Channel.drain"
+                "test_focus": "UT 校验 64B 地址对齐、Window 参数传递与通道参数非法拦截；多卡 ST（标注 world_size）验证跨卡通信结果、同步顺序与资源释放。barrier 检查普通与 SK 的 AIV 编号、peer 跨步、双槽多轮、leader 等待、前后 SyncAll、事件 0 冲突。写引擎可见性另验 Channel.drain。按 links 计划验证 channel_at(index) 与 pld.channel 的索引、nop 和队列提交。SIMT 另查 remote_ptr/remote_tensor，区分 UB_MEM 和 URMA。"
           },
           "compile_budget": {
                 "label": "编译耗时 / Kernel数",
@@ -8844,7 +9635,8 @@ python3 -m pytest python/tests/st/pypto_pro/frontend -v --durations=0 -s --captu
                       "arch",
                       "diagnostics",
                       "data_dump",
-                      "device_debug"
+                      "device_debug",
+                      "tiling_data"
                 ],
                 "why": "AOT/opc 需离线枚举特化变体、生成 tiling header 与二进制元信息，并显式拒绝 debug_line_info=True（PR !8003）；修改共享编译逻辑或入口参数时须同步 JIT 与 AOT",
                 "code_entries": [
@@ -8875,7 +9667,13 @@ python3 -m pytest python/tests/st/pypto_pro/frontend -v --durations=0 -s --captu
                       "pl.get_block_idx",
                       "pl.get_subblock_idx",
                       "pl.get_block_num",
-                      "pl.get_subblock_num"
+                      "pl.get_subblock_num",
+                      "DLPack",
+                      "TorchLaunchEntry",
+                      "KernelLaunchEntry",
+                      "pl.Input",
+                      "pl.Output",
+                      "pl.Local"
                 ],
                 "orth": [
                       "ORTH-14",
@@ -8897,13 +9695,21 @@ python3 -m pytest python/tests/st/pypto_pro/frontend -v --durations=0 -s --captu
                       "profiling",
                       "explicit_sync",
                       "arch",
-                      "cv_split"
+                      "cv_split",
+                      "aggregate_types",
+                      "tiling_data"
                 ],
-                "why": "launch 入口串联 ABI 参数打包（Tensor 动态维/Window/Tiling）、tilingkey/datatype 派发、stream 设备一致性、控核上限裁剪、Graph Capture 状态、Exception Dump 注册与 sanitizer 缓冲分配",
+                "why": "普通 SIMD 由 _build_simd_launch_entry 绑定原生入口。独立 SIMT 与 AICPU 从 _build_launch_entry 走 ctypes。按模式追查动态维、Window、结构体、Tiling、设备流、控核与异常转储。",
                 "code_entries": [
                       "python/pypto_pro/runtime/entry_params.py",
+                      "python/pypto_pro/language/typing/direction.py",
                       "python/pypto_pro/runtime/jit.py",
-                      "python/pypto_pro/include/pypto_launch.h"
+                      "python/pypto_pro/include/pypto_launch.h",
+                      "python/src/bindings/pypto_pro/runtime.cpp",
+                      "python/src/bindings/torch_launch_adapter.cpp (PrepareLaunchArgs)",
+                      "framework/src/interface/pypto_pro/runtime/kernel_launch.cpp (PackLaunchArg / PackDynamicDims)",
+                      "framework/src/interface/pypto_pro/runtime/torch_dlpack.cpp",
+                      "python/tests/ut/pypto_pro/runtime/jit/test_argument_conversion.py"
                 ],
                 "pitfalls": [
                       "PR !6328：显式 kernel[0](...) 须拒绝，不可与内部哨兵 kAutoBlockDim=0 撞车；请求 block_dim 不等于实际执行核数，任务数除不尽核数易漏尾任务"
@@ -8919,7 +9725,10 @@ python3 -m pytest python/tests/st/pypto_pro/frontend -v --durations=0 -s --captu
                       "sk_cap",
                       "SK_BIND",
                       "__sk__",
-                      "融合"
+                      "融合",
+                      "early_start",
+                      "skTaskSyncCfg",
+                      "pl.SkCap"
                 ],
                 "orth": [
                       "ORTH-12"
@@ -8969,7 +9778,8 @@ python3 -m pytest python/tests/st/pypto_pro/frontend -v --durations=0 -s --captu
                       "jit",
                       "super_kernel",
                       "arch",
-                      "profiling"
+                      "profiling",
+                      "performance"
                 ],
                 "why": "图捕获记录当前 stream 的控核设置及融合调度。launcher 在捕获任务上登记算子和 Tensor 元数据，随后开启 Profiling 时，重放能恢复各次启动的实际 shape、方向和核型。",
                 "code_entries": [
@@ -8987,6 +9797,8 @@ python3 -m pytest python/tests/st/pypto_pro/frontend -v --durations=0 -s --captu
                 "band": 3,
                 "aliases": [
                       "性能",
+                      "运行时性能",
+                      "端到端耗时",
                       "perf",
                       "Buffer 占用",
                       "片上内存",
@@ -9009,17 +9821,24 @@ python3 -m pytest python/tests/st/pypto_pro/frontend -v --durations=0 -s --captu
                       "codegen",
                       "data_dump",
                       "profiling",
-                      "explicit_sync"
+                      "explicit_sync",
+                      "jit",
+                      "exception_dump",
+                      "graph_capture"
                 ],
-                "why": "冗余同步、额外搬运、破坏 double buffer 或开启调试/sanitizer 插桩都会直接增加设备耗时或片上 Buffer 占用",
+                "why": "缓存命中后，Host 仍要处理实参、准备异常转储、按需保存图信息并提交。设备排队、同步和搬运也会影响端到端耗时。核对 double buffer、寄存器压力和片上 Buffer 占用。",
                 "code_entries": [
+                      "python/pypto_pro/runtime/jit.py (_ensure_compiled / _launch / _generate_prof_range_snippet)",
+                      "python/src/bindings/torch_launch_adapter.cpp (PrepareLaunchArgs / ReadDumpBufferSizes)",
+                      "framework/src/interface/pypto_pro/runtime/kernel_launch.cpp (LaunchKernel)",
+                      "framework/src/interface/pypto_pro/runtime/exception_dump_callback.cpp (PrepareDump)",
                       "framework/src/interface/ir/transforms/insert_sync.cpp",
                       "python/pypto_pro/runtime/pipeline/_transformer.py"
                 ],
                 "pitfalls": [
                       "默认关闭的 sanitizer/debug 不得在关闭态引入额外指令或 Host 开销；避免在功能 ST 里写死毫秒级耗时断言引发抖动误报"
                 ],
-                "test_focus": "用 codegen golden 检查新增同步、搬运以及关闭 Data Dump 时的设备代码。测量打点开销时使用同输入的无打点版本作基线。"
+                "test_focus": "同设备同输入预热后，从同一调用起点分开统计 Host 返回与 Device 完成的 P50/P95，对比基线与改后版本。禁止严重劣化，量化并解释必要开销。用无打点基线测打点成本，用 codegen golden 核对同步、搬运与关闭 Data Dump 时的设备代码。"
           },
           "codegen": {
                 "label": "CCE Codegen",
@@ -9030,7 +9849,12 @@ python3 -m pytest python/tests/st/pypto_pro/frontend -v --durations=0 -s --captu
                       "代码生成",
                       "backend",
                       "REGISTER_BACKEND_OP",
-                      "CCECodegen"
+                      "CCECodegen",
+                      "GetOperandAsCode",
+                      "OpRegistry",
+                      "REGISTER_OP",
+                      "f_deduce_type",
+                      "set_attr"
                 ],
                 "orth": [
                       "ORTH-01",
@@ -9058,13 +9882,19 @@ python3 -m pytest python/tests/st/pypto_pro/frontend -v --durations=0 -s --captu
                       "profiling",
                       "device_debug",
                       "device_export",
-                      "tile_compute"
+                      "tile_compute",
+                      "precision",
+                      "tiling_data",
+                      "unified_codegen"
                 ],
                 "why": "backend 按 op 名注册生成实现与 pipe 元数据并由 CCECodegen 降级 IR（含 AICore、VF/SIMT、AICPU bare body、__sk__ 与控制流）；原生 Tile 须经 cce::GetOperandAsCode 统一解包",
                 "code_entries": [
                       "framework/src/interface/pypto_pro/codegen/cce/cce_codegen.cpp",
                       "framework/src/interface/pypto_pro/backend/backend_cce_ops.cpp",
-                      "framework/include/pypto_pro/backend/common/backend_utils.h (GetOperandAsCode)"
+                      "framework/include/pypto_pro/backend/common/backend_utils.h (GetOperandAsCode)",
+                      "framework/src/interface/pypto_pro/backend/backend_cce_block_out_ops.cpp",
+                      "framework/src/interface/ir/op_registry.cpp",
+                      "framework/src/interface/pypto_pro/backend/common/backend_utils.cpp"
                 ],
                 "pitfalls": [
                       "新增内部 op 漏公共 OpRegistry 注册或 f_deduce_type（PRO-CODEGEN-001）；直接对 GetExprAsCode 拼 .data()（PRO-CODEGEN-003）；跨 .so 传 std::optional<Struct> 漏非平凡析构（PR !7521）"
@@ -9087,7 +9917,11 @@ python3 -m pytest python/tests/st/pypto_pro/frontend -v --durations=0 -s --captu
                       "AnyCastFromIR",
                       "StructType",
                       "TypePtr",
-                      "structTypes_"
+                      "structTypes_",
+                      "InvalidExpr",
+                      "invalid",
+                      "TextLoad",
+                      "StructDeclarationOrder"
                 ],
                 "orth": [
                       "ORTH-27",
@@ -9098,7 +9932,8 @@ python3 -m pytest python/tests/st/pypto_pro/frontend -v --durations=0 -s --captu
                       "aggregate_types",
                       "stride",
                       "control_flow",
-                      "precision"
+                      "precision",
+                      "unified_codegen"
                 ],
                 "why": "GetFieldDescriptors 驱动常规 IRNode 的 structural_equal/hash 与 Python binding；Var（EqualVar）/MemRef（EqualMemRef/SameAllocation）与 Type 子类（含 StructType）在判等/哈希中含专用手写分支（structural_hash 叠加 hashVarIdentity），io_text dump/load（原 printer.cpp 已于 PR !8163 移除）亦显式遍历声明字段；Program::structTypes_ 构造时收集、导出时按 StructDeclarationOrder 拓扑序写出，支持 TypePtr 属性（PR !8209）；前端 TupleTypeRegistry.types_equal 额外检值元组类别",
                 "code_entries": [
@@ -9109,12 +9944,16 @@ python3 -m pytest python/tests/st/pypto_pro/frontend -v --durations=0 -s --captu
                       "framework/src/interface/ir/structural_equal.cpp",
                       "framework/src/interface/ir/structural_hash.cpp",
                       "framework/include/ir/expr.h (AnyCastFromIR)",
-                      "framework/tests/ut/interface/src/ir/test_io_text_dump_roundtrip.cpp"
+                      "framework/tests/ut/interface/src/ir/test_io_text_dump_roundtrip.cpp",
+                      "framework/include/ir/expr.h (InvalidExpr)",
+                      "framework/src/interface/ir/transforms/io_text_loader_sema_checker.cpp",
+                      "framework/src/interface/ir/transforms/io_text_dumper_attr.cpp",
+                      "framework/src/interface/ir/transforms/io_text_loader_attr.cpp"
                 ],
                 "pitfalls": [
                       "PR !7673：kwargs 须统一 canonical int64_t 并走 AnyCastFromIR；PR !8209：新增 StructType / TypePtr 属性须同步 dumper/loader/verifier；PR !8163：文本输出已收口于 TextDump；PR !7612：文本哨兵 -2 不可残留内存 IR；Pass 重建 Function 不可漏传 attrs_/funcType_/entry_/span_"
                 ],
-                "test_focus": "新增 IR 节点或字段必补 C++ UT：test_io_text_dump_roundtrip（dump→load→dump 一致）、test_structural_equal 与 test_structural_hash。用循环携带值、分支返回值及非有限浮点属性检查文本往返。核对指针空间和 kwarg 的实际类型，区分标识符、引号字符串和类型化列表"
+                "test_focus": "新增 IR 节点或字段必补 C++ UT：test_io_text_dump_roundtrip（dump→load→dump 一致）、test_structural_equal 与 test_structural_hash。用循环携带值、分支返回值及非有限浮点属性检查文本往返。核对指针空间和 kwarg 的实际类型，区分标识符、引号字符串和类型化列表 对照 invalid、外部结构体标志、浮点字面量精确往返及默认 stride 归一化。"
           },
           "sanitizer": {
                 "label": "Sanitizer 动态检测",
@@ -9125,7 +9964,12 @@ python3 -m pytest python/tests/st/pypto_pro/frontend -v --durations=0 -s --captu
                       "越界检测",
                       "检测工具",
                       "sanitizer_layout",
-                      "sanitizer_replay"
+                      "sanitizer_replay",
+                      "sanitizer_runtime",
+                      "sanitizer_recovery",
+                      "replay_committed_regions",
+                      "RegionHeader",
+                      "committed_words"
                 ],
                 "orth": [
                       "ORTH-11"
@@ -9146,16 +9990,22 @@ python3 -m pytest python/tests/st/pypto_pro/frontend -v --durations=0 -s --captu
                       "tile_compute",
                       "device_export"
                 ],
-                "why": "sanitizer_pass 插桩检测 Tile/GM 越界、L1 切片对齐、运行时 valid_shape、TileGroup 地址配对、原子与 SIMT 访存（ConvTile 跳过未适配 GM/源 move 边界，PR !8135），经 sanitizer_layout.h（检测 ID 和语义字段按类尾部追加）输出由 sanitizer_replay 解码；AICPU 不支持",
+                "why": "sanitizer_pass 插桩，设备记录使用共享布局。Python 管理流等待、故障恢复与报告，replay_committed_regions 经原生绑定调用 C++ 检测器。普通 SIMD 内的 SIMT VF 有插桩，独立 SIMT 和 AICPU 入口拒绝 sanitizer=True。",
                 "code_entries": [
                       "framework/src/interface/ir/transforms/sanitizer_pass.cpp (pass::Sanitizer)",
                       "framework/include/ir/transforms/sanitizer_layout.h",
-                      "python/pypto_pro/runtime/sanitizer_replay.py"
+                      "python/pypto_pro/runtime/sanitizer_replay.py",
+                      "python/pypto_pro/runtime/sanitizer_runtime.py (replay_sanitizer / _inspect_partial)",
+                      "python/pypto_pro/runtime/sanitizer_recovery.py (AclRecovery)",
+                      "framework/src/interface/pypto_pro/sanitizer/replay.cpp",
+                      "framework/src/interface/pypto_pro/sanitizer/collectors.cpp",
+                      "framework/src/interface/pypto_pro/sanitizer/record_upgrade.h",
+                      "python/tests/ut/pypto_pro/codegen/test_cce_simt.py"
                 ],
                 "pitfalls": [
                       "PR !8135：pto::ConvTile 无 GetValidRow/GetValidCol，须按 IsConvTile 跳过未适配边界同时保留同 kernel 普通 Tile 检测；保留各类已有编号、字段顺序和记录末尾的行号，按基线核实区域计数与记录布局；动态合法边界不可误报"
                 ],
-                "test_focus": "核对新访存、valid_shape、原子与 SIMT 的插桩覆盖、合法结果、非法输入检出和关闭时的行为。按 ORTH-11 核实基线版本，仅在实现故障恢复时验证等待、设备故障、中断与可信前缀。"
+                "test_focus": "逐项核插桩、关闭态、日志版本和前缀完整性。区分正常结束、等待重试、设备错误和中断。初始化未确认或区域不完整时不得以无结论判通过。"
           },
           "exception_dump": {
                 "label": "Exception Dump",
@@ -9177,7 +10027,9 @@ python3 -m pytest python/tests/st/pypto_pro/frontend -v --durations=0 -s --captu
                       "super_kernel",
                       "datatype",
                       "stride",
-                      "jit"
+                      "jit",
+                      "tiling_data",
+                      "performance"
                 ],
                 "why": "注册 CANN AICore 异常回调；dump schema 由原生 KernelSignature 在绑定 kernel 时于 C++ 构建（KernelDumpConfig），dtype 到 dump 编码的映射见 GetDumpTypeCode；按 (kernel, device, stream) 隔离状态并回写真实 block_dim，ADX 张量描述符写 format=ND，_launch_args.json 记 direction/dynamic_slots（PR !8098）",
                 "code_entries": [
@@ -9361,7 +10213,8 @@ python3 -m pytest python/tests/st/pypto_pro/frontend -v --durations=0 -s --captu
                       "error_code",
                       "debug_line_info",
                       "compiler_diagnostics",
-                      "_CPP_KEYWORDS"
+                      "_CPP_KEYWORDS",
+                      "CPP_KEYWORDS"
                 ],
                 "orth": [
                       "ORTH-26"
@@ -9383,10 +10236,11 @@ python3 -m pytest python/tests/st/pypto_pro/frontend -v --durations=0 -s --captu
                       "python/pypto_pro/language/parser/_struct_parser.py (_CPP_KEYWORDS)",
                       "python/pypto_pro/language/parser/_span_tracker.py",
                       "python/pypto_pro/runtime/compiler_diagnostics.py",
-                      "framework/src/interface/pypto_pro/codegen/cce/code_emitter.cpp"
+                      "framework/src/interface/pypto_pro/codegen/cce/code_emitter.cpp",
+                      "python/pypto_pro/language/_cpp_keywords.py"
                 ],
                 "pitfalls": [
-                      "新接口漏写 @_api_decl 跳过声明门；报错缺期望/实际值/合法范围或丢 Span（PR !8124）；面向 C++ 的标识符未拦关键字（_CPP_KEYWORDS）；离线二进制交付未拒绝 debug_line_info=True（PR !8003）"
+                      "新接口漏写 @_api_decl 会跳过签名绑定与注解检查；报错缺期望/实际值/合法范围或丢 Span（PR !8124）；面向 C++ 的标识符未拦关键字（_CPP_KEYWORDS）；离线二进制交付未拒绝 debug_line_info=True（PR !8003）"
                 ],
                 "test_focus": "每条异常 UT 断言具体 _errors.py 子类与 match（含实际值与期望值）；改动 codegen/编译链路时验证 debug_line_info 源码注释、bisheng 错误回映射与离线交付拒绝 True"
           },
@@ -9428,11 +10282,12 @@ python3 -m pytest python/tests/st/pypto_pro/frontend -v --durations=0 -s --captu
                       "layout",
                       "device_debug"
                 ],
-                "why": "export_device 导出单逻辑 block 的设备源码和 ABI，调度器负责完成与可见性。DeviceKernel 编译单引擎静态对象。两条路径的入口约束不同。",
+                "why": "export_device 导出单逻辑 block 的设备源码和 ABI，调度器负责完成与可见性。DeviceKernel 编译单引擎静态对象。两条路径的入口约束不同。 当前两者均限 3510。",
                 "code_entries": [
                       "python/pypto_pro/interop.py (export_device)",
                       "python/pypto_pro/runtime/device_compile.py (DeviceKernel)",
-                      "python/tests/ut/pypto_pro/runtime/test_device_export.py"
+                      "python/tests/ut/pypto_pro/runtime/test_device_export.py",
+                      "python/tests/ut/pypto_pro/runtime/test_device_compile.py"
                 ],
                 "pitfalls": [
                       "混用两条路径的引擎限制，遗漏固定 shape、共享符号或错误引入 Host launcher"
@@ -9524,7 +10379,16 @@ python3 -m pytest python/tests/st/pypto_pro/frontend -v --durations=0 -s --captu
                       "pl.gather",
                       "pl.gatherb",
                       "pl.gathermask",
-                      "pl.scatter"
+                      "pl.scatter",
+                      "pl.MaskPattern",
+                      "pl.MergeMode",
+                      "pl.ReduceMode",
+                      "pl.CompareMode",
+                      "pl.DuplicatePos",
+                      "pl.BinType",
+                      "pl.HistType",
+                      "pl.SqueezeMode",
+                      "pl.IndexOrder"
                 ],
                 "orth": [
                       "ORTH-04",
@@ -9559,7 +10423,107 @@ python3 -m pytest python/tests/st/pypto_pro/frontend -v --durations=0 -s --captu
                 "pitfalls": [
                       "把 out 参数当成 SSA 返回值，或只测试同 dtype 连续满块，遗漏标量重载和尾块。"
                 ],
-                "test_focus": "检查 operand 组合、分支写回与未写区。MX 核对位宽与对齐，gather/scatter 核对索引与动态越界检测。流水内再核对 Tile 别名、槽位轮转和同步。用独立参考验证计算值。"
+                "test_focus": "检查 operand 组合、分支写回与未写区。MX 核对位宽与对齐，gather/scatter 核对索引与动态越界检测。流水内再核对 Tile 别名、槽位轮转和同步。用独立参考验证计算值。 另查 64 位 abs/neg、gather 索引形式拒 offset、融合 cast 饱和与除法 algo。"
+          },
+          "tensor_group": {
+                "label": "GM TensorGroup",
+                "band": 1,
+                "aliases": [
+                      "TensorGroup",
+                      "make_tensor_group",
+                      "pl.make_tensor_group",
+                      "fwd_ids",
+                      "bwd_ids",
+                      "跨核GM"
+                ],
+                "orth": [
+                      "ORTH-03",
+                      "ORTH-07",
+                      "ORTH-20"
+                ],
+                "links": [
+                      "pipeline",
+                      "stride",
+                      "explicit_sync",
+                      "cv_split",
+                      "control_flow",
+                      "tile_alias"
+                ],
+                "why": "GM 槽位可来自单基址或同类同 dtype 的地址序列。自动流水根据跨核读写角色安排就绪与复用事件。",
+                "code_entries": [
+                      "python/pypto_pro/language/parser/_buffer_parser.py (_build_make_tensor_group / _tensor_group_extent)",
+                      "python/pypto_pro/runtime/pipeline/_cross_core_scanner.py (cross_core_buffers / stage_accesses)",
+                      "python/pypto_pro/runtime/pipeline/_sync_graph.py",
+                      "python/tests/ut/pypto_pro/runtime/pipeline/test_gm_buffer.py"
+                ],
+                "pitfalls": [
+                      "depth 由单基址声明或序列长度决定。fwd_ids/bwd_ids 不决定槽数，无流水时不自动插同步。"
+                ],
+                "test_focus": "核对每槽跨度、非连续 stride、ID 0/15 与越界、共享或逐槽事件、preload=0、循环次数超过 depth 和首尾排空。"
+          },
+          "tiling_data": {
+                "label": "Tiling 参数",
+                "band": 3,
+                "aliases": [
+                      "tiling_mode",
+                      "local_copy",
+                      "direct_read",
+                      "direct_tiling_read"
+                ],
+                "orth": [
+                      "ORTH-14",
+                      "ORTH-02"
+                ],
+                "links": [
+                      "jit",
+                      "launch",
+                      "tilingkey",
+                      "codegen",
+                      "aot",
+                      "exception_dump"
+                ],
+                "why": "运行时 Tiling 类通过设备缓冲传参，tiling_mode 决定读取方式。tiling_key 则决定编译期特化。",
+                "code_entries": [
+                      "python/pypto_pro/language/typing/_tiling.py (get_tiling_tuple_type / _pack_tiling_arg)",
+                      "python/pypto_pro/include/pypto_tiling_copy.h",
+                      "python/pypto_pro/runtime/jit.py (_codegen_target_cce)"
+                ],
+                "pitfalls": [
+                      "不能把每次变化的 Tiling 实例值当成特化键。切换显式流时核对临时缓冲的设备和存活期。"
+                ],
+                "test_focus": "对照省略、local_copy、direct_read 和非法值。核对字段布局、生成代码与缓存命中后新值可见性。"
+          },
+          "unified_codegen": {
+                "label": "UCG-C++",
+                "band": 4,
+                "aliases": [
+                      "UCG",
+                      "UCG-C++",
+                      "UnifiedCodeGenCpp",
+                      "UnifiedCodeGenChecker"
+                ],
+                "orth": [
+                      "ORTH-04",
+                      "ORTH-30"
+                ],
+                "links": [
+                      "codegen",
+                      "scope",
+                      "control_flow",
+                      "io_text",
+                      "simt_vf"
+                ],
+                "why": "UCG-C++ 有独立 checker 与 emitter，按 Program、Function、Stmt 入口检查类型和节点支持。",
+                "code_entries": [
+                      "framework/src/interface/pypto_pro/codegen/unified/checker.cpp (CheckProgram / CheckFunction / CheckStmt)",
+                      "framework/src/interface/pypto_pro/codegen/unified/unified_codegen_cpp.cpp (UnifiedCodeGenCpp)",
+                      "framework/src/interface/pypto_pro/codegen/unified/unified_codegen_utils.cpp",
+                      "framework/tests/ut/interface/src/pypto_pro/codegen/unified/test_unified_codegen_cpp.cpp"
+                ],
+                "pitfalls": [
+                      "5101 的 unified_core 是核模型配置。该配置不会将普通 JIT 的 CCE 切到 UCG-C++。"
+                ],
+                "test_focus": "核对可达入口、支持子集、非法节点诊断、符号作用域与生成结果。"
           }
     };
 
@@ -9976,16 +10940,19 @@ python3 -m pytest python/tests/st/pypto_pro/frontend -v --durations=0 -s --captu
       return { key, names, patterns: names.map(termPattern), paths, entries, why: info.why.toLowerCase() };
     });
 
+    // Match the same source path suffixes as feature_links.py, excluding directory names from alias matching.
+    const sourceFile = /(?<![\w./-])(?:[\w.-]+\/)*[\w.-]+\.(?:pyi?|cpp|h|md)(?![\w./-])/gi;
     function graphMatches(raw, commit) {
       const query = searchName(raw.trim());
       if (!query) return [];
       const keyHit = searchIndex.find((item) => item.key === query);
       const exact = keyHit ? [keyHit] : searchIndex.filter((item) => item.names.includes(query));
-      const files = query.toLowerCase().match(/(?<![\w./-])(?:[\w.-]+\/)*[\w-]+(?:\.[\w-]+)+/g) || [];
+      const files = query.toLowerCase().match(sourceFile) || [];
+      const terms = query.replace(sourceFile, " ");
       const fileHits = searchIndex.filter((item) => files.some((file) =>
         item.paths.some((path) => path === file || path.endsWith("/" + file))));
       const features = exact.length ? exact : searchIndex.filter((item) =>
-        item.patterns.some((pattern) => pattern.test(query)));
+        item.patterns.some((pattern) => pattern.test(terms)));
       const hits = new Set([...features, ...fileHits].map((item) => item.key));
       if (dottedName.test(query)) return [...hits];
       const nameContains = (item) => item.names.some((name) => name.toLowerCase().includes(query));

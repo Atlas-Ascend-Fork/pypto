@@ -2,13 +2,15 @@
 
 ## 三条派生原则
 
-1. **从分析单派生**：每条校验点在用例表引用真实编号（`MOD-*`/`ORTH-*`/`PC-*`/`PD-*`/`IR-*`/`SCOPE-*`/`CF-*`/`PREC-*`/`CROSS-*`）；门禁验结构与类型覆盖，人工复核约束完整与真实执行路径。
+1. **从分析单派生**：每条校验点在用例表引用真实编号（`MOD-*`/`ORTH-*`/`PC-*`/`PD-*`/`RET-*`/`COMP-*`/`IR-*`/`SCOPE-*`/`CF-*`/`PREC-*`/`CROSS-*`）；门禁验结构与类型覆盖，人工复核约束完整与真实执行路径。
 2. **三态 + 合法邻居对照**：每校验点覆盖正向、边界、异常；每条作用域/模式拒绝用例旁配紧邻合法对照。
 3. **完整文本用 golden**　UT 整文件比对 IR 和生成代码，禁用片段代替。每份 `.cce` 必须配套同一测试程序或 IR 的 `.pypto`。
 
 ## UT / ST 分层与执行硬规约
 
-- **UT 优先全分支覆盖**（`python/tests/ut/pypto_pro/`、`framework/tests/ut/`）：参数门、builder、IR 构造/序列化/结构比较、Pro Pass、CCE codegen、Host mock launch。
+- **兼容性回归**按 `COMP-*` 列出新旧公开签名，固定环境原样编译旧调用。已确认的不兼容变更要验证签名引起的编译错误、迁移写法及仍可编译的旧写法。签名未变的实现错误、输出与副作用另设功能回归。
+- **运行时性能**按[运行时性能分析](development-rules.md#运行时性能分析)设计独立的 `性能` 用例，关联 `ORTH-16`。从同一调用起点分开统计 Host 返回和 Device 完成的耗时。计时须在真实设备上执行，避免将绝对耗时断言混入功能 ST。静态指令检查、Host mock 仅能验证局部行为。
+- **UT 优先全分支覆盖**（`python/tests/ut/pypto_pro/`、`framework/tests/ut/`）：参数门、builder、IR 构造/序列化/结构比较、Pro Pass、CCE codegen、独立 UCG-C++、Host mock launch 与原生参数适配。
 - **ST-前冒烟**：`python/tests/st/pypto_pro/frontend/` 默认归前冒烟（`conftest.py`，`PR !8090`），验证核心上板路径、高风险交叉与精度基准。
 - **ST-后冒烟**：耗时 corner case（大矩阵、多维尾块、长轮转压力等）标 `@pytest.mark.post_smoke`；`PYPTO_SMOKE_STAGE=pre|post|all` 切换（默认 `pre`，显式 `-m` 优先；目录无 `post_smoke` 时 `post` 以退出码 5 结束）。
 - **ST 判据**：输入在 NPU、真实执行、显式 `torch.npu.synchronize()`、结果比对开启且参考正确；仅 `import torch_npu`/查设备/编译通过仍属 UT。
@@ -18,12 +20,12 @@
 1. **同 shell `export PYTHONPATH` 并核对 `.so` 来源**（CANN 环境脚本会把 CANN `site-packages` 置顶）：
    ```bash
    source "${CANN_ROOT:?请设置 CANN 安装目录}/set_env.sh"
-   export PYPTOPRO_JIT_ARCH=3510   # 或 9201，按当前 NPU 匹配
+   # 如需覆盖 PYPTOPRO_JIT_ARCH，按目标选 3510、9201 或 5101。上板前确认匹配实际设备。
    export PYTHONPATH="$PWD/python:${PYTHONPATH}"
    python3 -c "import pypto, pypto_pro, pypto.pypto_impl as m; print(pypto.__file__, pypto_pro.__file__, m.__file__)"
    python3 -m pytest "${target_path:?请设置目标测试路径}" -q
    ```
-   改 C++/binding 时按 [源码编译安装](../../../../docs/zh/install/build_and_install.md) 编装 run 包（确认可清旧产物再用 `python3 build_ci.py --clean --no_isolation`），新进程重核 `pypto.pypto_impl` `.so` 路径；禁仓根裸跑 `pytest`。
+   改 C++/binding 后重建扩展，可用 `python3 build_ci.py -f python3 --editable --no_isolation --disable_auto_execute` 或按 [源码编译安装](../../../../docs/zh/install/build_and_install.md) 编装 run 包。用新进程重核 `pypto.pypto_impl` 的 `.so` 路径和功能，确认来自本次构建；禁仓根裸跑 `pytest`。
 2. **ST 必标 `@pytest.mark.soc(...)`**：根 `conftest.py` 映射 `260→"950"`、`270→"960"`、其余→`"910"`；未标默认仅 `"910"`，在 950/960 静默过滤。
 3. **运行模式**：单卡排查 `TILE_FWK_DEVICE_ID=0 PARALLEL_COMPILE=0 python3 -m pytest "${target_path:?请设置目标测试路径}" -q -s -p no:randomly`；单卡目录加速 `PARALLEL_COMPILE=1`（`PARALLEL_COMPILE_JOBS` 控线程，子进程/profiler 加 `@pytest.mark.skip_jit_discovery`，discovery 阶段不算上板）；CI 多卡 `-n`/`--device`/`--forked`（`os._exit()` 不触发 `atexit`，须用例内显式 `torch.npu.synchronize()`）；多卡分布式加 `@pytest.mark.world_size(N)` 与 `--cards-per-case N -m "world_size"`。
 
@@ -37,7 +39,7 @@
 | 形状 | 最小合法形 | 单元素、末轴 1、恰满足分形 | 缺维、0/负维、形错配、rank-1 传 `order`、公开 `pl.TileType` 物理 `shape` 传动态维（`InvalidType`） | 三入口：GM `Tensor` 动态维（`int64`）；`pl.TileType` 物理 `shape` 编译期正整；`shape=[16,64]` 省略或 `valid_shape=[-1,-1]` 允许 `pl.set_validshape(t, [n, 64])`（`0≤n≤16`），静态有效区调报 `InvalidOperation`；内部 `_validate_tile_type_params`/`_validate_tile_layout_alignments` 遇符号维跳过不崩 |
 | layout | 各支持 layout | 3510 ND→Vec FP32 `load_tile`：单列 `[32,1]` 省略或 `pl.DN` 升序 `order=[0,1]`；多列 `[32,32]` DN 降序 `order=[1,0]` | 单列 `pl.ND`/`pl.ZN` 报 `InvalidFormat`，多列 DN 升序 `order=[0,1]` 报 `InvalidFormat` | 先推默认 layout 再校验；核单列列主序与 32B 跨步对齐 |
 | 分形 | 标准 512B | 恰填内框（16×16） | 行/列不整除内框 | Acc 1024B、MX scale 32B |
-| 参数类型 | 合法类型（含三态布尔 `None`/`True`/`False`） | 省略/默认/`None`/`0` | 拼错、缺失、重复、位置关键字错、`bool`/`2.0` 入 `int`、裸整数代枚举、C++ 关键字、`pl.struct` 无字段/错类型 | 漏 `@_api_decl` 跳声明门；`pl.array(size, /, *, dtype=...)` 1D 标量、`size` 限位置/`dtype` 限关键字 |
+| 参数类型 | 合法类型（含三态布尔 `None`/`True`/`False`） | 省略/默认/`None`/`0` | 拼错、缺失、重复、位置关键字错、`bool`/`2.0` 入 `int`、裸整数代枚举、C++ 关键字、函数式 `pl.struct` 无字段/错类型 | 漏 `@_api_decl` 跳声明门；`pl.array(size, /, *, type=...)` 的 `size` 限位置、`type` 限关键字。测多维和结构数组 |
 | 取值范围 | 中间值 | `lo`/`hi`/`INT64_MIN`/`UINT64_MAX` | `lo-1`/`hi+1`、Tile 常量 shift 超位宽、超存储带 `2**64`、常量除零 | 窄化前验界；shift 按契约分（VF `vf.shift_right` `reg_tensor` 超位宽有定义输出） |
 | 对齐 | 对齐 addr/offset | `alignment`、`0` | `alignment±1`、L1 分形切片错位 | MemorySpace 字节对齐 vs `c0=256/bit` 元素对齐；动态 offset 不误报 |
 | 作用域 | 允许域 | 顶层 VF vs 嵌套 Callee | Cube 调 VF、普通 kernel 调 `vf.*`、VF 调受限 op | 拒绝旁必配合法对照 |
@@ -47,7 +49,22 @@
 
 - **VF 寄存器与 mask 递减**：区分 `RegTensor`/`MaskReg`/`AddrReg`/`UnalignReg`（部分 PredReg 用 UINT16 占位，`vf.update_mask` IR 元数据取显式 dtype 或输入标量，设备端省略 dtype 默认 b32，禁从占位反推数据 dtype）。省略 `post_update`（默认 `False`）和显式 `False` 均只返 mask，`True` 返 mask + 原 dtype 剩余标量（测字面量/变量/表达式）；b8/16/32/64 每轮 256/128/64/32 元素（b64 经 `plt_b32`+`punpack`），用 31/32/33 验两轮余量 `0/0/1`、`0/0/0` 及尾 lane/保护区。
 - **VF 非对齐访存与收尾**：读侧 `vf.load_unalign_init → vf.load_unalign_pre → vf.load_unalign`，写侧 `vf.unalign_reg_for_store → vf.store_unalign → vf.store_unalign_post`（测全开/全关/尾 lane/tracker 错配/漏收尾/残余字节）。`store_unalign_post` 的 `tile`/`align_reg`/`stride` 限位置、`post_update` 限关键字；核 `backend_cce_vf_ops.cpp` 标量 `vstas` 普通与 `POST_UPDATE` 分支（b64 步长翻倍）及 AddrReg 模式（配 `vstu`/`vsta`，按键存在性拒 `post_update`，省略与显式 `False` 分测）；与 [接口说明](../../../../docs/zh/api/pro_api/SIMD-API/Reg-API/data_movement/store_unalign_post.md) 有歧义时分记签名、实现与待确认契约。
-- **VF 标量/SSA 与 Tile/Struct**：VF 分测字面量/折叠常量/动态标量，确认 SSA 前置 `dst`。Tile 核 9 类片上对齐与拒 `DDR`（见 `frontend-contract.md` 维度 ⑦）、`reinterpret` footprint 不超源且不继承 `valid_shape`、`TileGroup` 轮转 `> depth` 验多列 `mutex_ids`。聚合存储：前端测 `pl.struct`（`_CPP_KEYWORDS`/字段/跨分支布局）与 `pl.array`（位置关键字/低比特/静态 `OutOfRange`）；核心 IR（`PR !8209`）测 `StructType`/`Program::structTypes_` 拓扑序/`TypePtr`/6 源级 `local.alloc`/`ptr.*` 与 `io_text` 往返；`pl.ssbuf_load`/`store` 注意非 4B 倍数截断。
+- **VF 标量/SSA 与 Tile** 分测字面量、折叠常量与动态标量，确认 SSA 前置 `dst`。按目标验证支持的片上空间、对齐、`reinterpret` footprint 与 `valid_shape` 隔离。`TileGroup` 轮转次数超过 depth，验证多列 `mutex_ids`。
+- **聚合引用** `pl.array((2, 3), type=pl.DT_INT32)` 以 `a[1][2]` 定位。用不同值验证 `b = a`、`c = pl.copy(a)` 和嵌套字段赋值。对照不同根合流、内联返回的引用、循环局部存储逃逸、SIMD VF 合流拒绝。核 `@pl.struct`、`external=True` 与函数式构造差异、Local/DDR、布局、`ptr.copy` 和整文件往返。SSBUF 检查 `sizeof(T)%4==0`、`alignof(T)>=4` 的静态断言。
+- **SIMT** `3510/9201` 分别验证独立 kernel、Vector 发起的 VF 及 helper，区分启动的 `max_threads` 与实际线程块。`5101` 独立 SIMT 和流水内 SIMT VF 的拒绝放 UT。远端 UB_MEM 访问和原子操作分测 Tensor 逐轴下标与 Ptr 线性偏移。
+
+## 选取回归入口
+
+下列路径都从仓根算起。先核节点是否存在、实际选择数和退出码，分开报告主机模拟、代码生成、设备编译和同步后结果。
+
+| 场景 | 建议入口和判据 |
+|---|---|
+| 目标与同步 | `python/tests/ut/pypto_pro/codegen/test_cce_l5101_auto_mutex.py` 与 `python/tests/ut/pypto_pro/runtime/jit/test_kernel_target.py`。对照单入口源序、Mat→Vec FIX、分离核两侧动态维与合并。UCG 用 `framework/tests/ut/interface/src/pypto_pro/codegen/unified/` 单验 |
+| 结构与存储 | `python/tests/ut/pypto_pro/language/parser/test_struct_merge.py`、`python/tests/ut/pypto_pro/language/test_struct_serde.py`、`python/tests/ut/pypto_pro/codegen/test_cce_struct_merge.py`。观察被写对象、独立副本和字段偏移 |
+| 跨核 GM | `python/tests/ut/pypto_pro/runtime/pipeline/test_gm_buffer.py`、`python/tests/ut/pypto_pro/runtime/pipeline/test_simt_rejected.py`。无流水时事件参数不插同步，流水中核首尾及覆盖顺序。`_expected_vcv` 只区分全共享、仅反向共享与不共享。若扩展到仅正向共享，需独立推导各方向每拍的事件 ID |
+| 热启动 | `python/tests/ut/pypto_pro/runtime/jit/test_argument_conversion.py`。普通 SIMD 确认调用实际原生绑定，独立 SIMT/AICPU 查 ctypes。测切流、Tiling 临时缓冲、跨卡拒绝与动态维打包 |
+| 检测回放 | `python/tests/ut/pypto_pro/runtime/test_sanitizer_replay.py`、`python/tests/ut/pypto_pro/runtime/test_sanitizer_recovery_transport.py`、`python/tests/ut/pypto_pro/runtime/jit/test_sanitizer_interrupt.py`。注入完成、等待、故障和中断，核实区域证据与报告状态。独立 SIMT、AICPU 拒绝 `sanitizer=True` |
+| 设备交付 | `python/tests/ut/pypto_pro/runtime/test_device_export.py` 与 `python/tests/ut/pypto_pro/runtime/test_device_compile.py` 分别核源码和对象。检查单 block ABI、静态 shape、引擎与拒绝条件 |
 
 ## 精度用例与防坑方案
 
@@ -63,6 +80,8 @@
 | PREC-06 | arange / 索引 | `0`、负起点、FP16 `2040` 台阶（`>2048` 步进 2）、`DECREASE_ORDER`、尾 mask；逐 lane 全量比对 |
 | PREC-07 | 常量折叠损失 | `tiling_key`/`pl.const` 编译期 vs 运行期双路逐位一致，测 `2**24+1`、`2**53+1`、窄整型溢出 |
 | PREC-08 | 低精度累加/尾块 | 大数吃小数（`[1e4]+[1e-2]*1024`）、FMA 相消；坐标编码（`r*cols+c+1`）**先在目标 dtype 验两两唯一**（连续精确整数上限 FP16 `2048`、BF16 `256`；超限时按基数 `2≤B≤上限` 拆多轮如 `col//B`、`col%B` 并验坐标元组唯一）+ 周边哨兵 `-9999.0`；VF/SIMT 多实现各自对独立 CPU 基准后再互比 |
+
+`pl.AlgoMode` 分测省略、`DEFAULT`、`HIGH_PRECISION`。验证生成的属性、模板和独立数值基准。`exp/log` 在次正规数附近选点，`div` 覆盖 Tile 和标量，`expand_div` 覆盖行列广播。整数路径按 [接口定义](../../../../docs/zh/api/pro_api/SIMD-API/basic_data_structures/AlgoMode.md) 验证结果一致。另测融合转换 `satmode` 与 VF 的 `precision`。
 
 `vf.astype` 查 [类型转换表](../../../../docs/zh/api/pro_api/SIMD-API/Reg-API/type_conversion/astype.md)：FP16→INT16 等宽、省略 layout、仅 `ZEROING`；饱和开 `±40000 → 32767/−32768`，关取低 16 位得 `−25536/25536`；NaN→0，±Inf→极值；分查未选 lane 置零与掩码存储不改保护区。
 

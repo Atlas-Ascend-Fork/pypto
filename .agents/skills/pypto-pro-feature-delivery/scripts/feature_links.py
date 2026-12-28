@@ -18,6 +18,7 @@ transitive neighbours usually forgotten. Prints a checklist the caller verifies 
 Usage:
     python3 feature_links.py --feature dtype
     python3 feature_links.py --feature "tile layout" --feature fp8 --depth 2 --detail
+    python3 feature_links.py --feature runtime/kirin/compile_config.py
     python3 feature_links.py --list
 """
 
@@ -33,6 +34,9 @@ LINKS_PATH = Path(__file__).resolve().parent.parent / "references" / "feature-li
 HTML_PATH = Path(__file__).resolve().parent.parent / "references" / "pypto_pro_development_guide.html"
 ORTH_RE = re.compile(r"ORTH-\d{2,4}\Z")
 DOTTED_NAME_RE = re.compile(r"([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+)", re.ASCII)
+SOURCE_FILE_RE = re.compile(
+    r"(?<![\w./-])(?:[\w.-]+/)*[\w.-]+\.(?:pyi?|cpp|h|md)(?![\w./-])", re.ASCII | re.IGNORECASE
+)
 
 
 def _validate_feature_lists(key, entry):
@@ -81,7 +85,7 @@ def _search_name(name):
 
 
 def resolve(features, text):
-    """Resolve registered interfaces exactly; match feature phrases by word boundaries."""
+    """Match API spellings, feature phrases and recorded source path suffixes as in the HTML guide."""
     text = text.strip()
     needle = _search_name(text)
     if not needle:
@@ -91,14 +95,21 @@ def resolve(features, text):
     by_alias = [
         key
         for key, entry in features.items()
-        if needle in (_search_name(alias) for alias in entry.get("aliases", []))
+        if needle == _search_name(entry.get("label", ""))
+        or any(needle == _search_name(alias) for alias in entry.get("aliases", []))
     ]
     if by_alias:
         return by_alias
-    if DOTTED_NAME_RE.fullmatch(needle):
-        return []  # Unknown APIs need an explicit mapping, not a guess from a suffix.
+    files = SOURCE_FILE_RE.findall(needle.lower())
+    # A directory such as "pipeline" in an unknown file path is not an independent query.
+    if files:
+        needle = SOURCE_FILE_RE.sub(" ", needle)
     matched = []
     for key, entry in features.items():
+        paths = (path for item in entry.get("code_entries", []) for path in item.lower().split(" (")[0].split(" / "))
+        if files and any(path == file or path.endswith("/" + file) for path in paths for file in files):
+            matched.append(key)
+            continue
         candidates = [key, entry.get("label", ""), *entry.get("aliases", [])]
         for alias in candidates:
             alias = _search_name(alias.strip())
@@ -174,6 +185,10 @@ def sync_html(features, html_path=HTML_PATH):
     """Sync the embedded `const FEATURES = {...}` JSON block in the HTML guide from feature-links.json."""
     html = Path(html_path).read_text(encoding="utf-8")
     _validate_html_render_fields(features, html)
+    if "fgSvg" in html:
+        rows = re.findall(r'<tr data-feature="([^"]+)">', html)
+        if sorted(rows) != sorted(features):
+            raise ValueError("guide data-feature rows must match the graph exactly before sync")
     marker = "const FEATURES = "
     pos = html.find(marker)
     if pos == -1:
@@ -195,7 +210,7 @@ def main():
     parser.add_argument(
         "--feature",
         action="append",
-        help="feature phrase or registered interface alias (repeatable); see --list",
+        help="feature phrase, registered interface or source file (repeatable, see --list)",
     )
     parser.add_argument(
         "--depth",

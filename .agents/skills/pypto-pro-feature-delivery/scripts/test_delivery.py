@@ -104,6 +104,10 @@ def complete_fixture():
     document = document.replace("- 成功判据：", "- 成功判据：合法引用通过，删除字段与漏测被发现。")
     document = document.replace("**基线版本**：", "**基线版本**：`c01cbeb6543329abb6f9f3c9e4a2b3161e2cd8c3`")
     document = document.replace("**受影响接口**：", "**受影响接口**：`pl.load_tile`")
+    document = document.replace("- 兼容性结论：", "- 兼容性结论：新增可选参数后，旧调用 f(x=1) 仍能编译，兼容。")
+    document = document.replace(
+        "- 运行时 Host 侧性能分析结论：", "- 运行时 Host 侧性能分析结论：仅改声明，未改变启动路径。"
+    )
     document = document.replace("**PyPTO Pro 取舍**：", "**PyPTO Pro 取舍**：沿用本仓对齐约束，补齐边界用例。")
     for name, verdict in (("CuTe DSL", "已找到实现"), ("cuTile", "仅文档或样例"),
                           ("Triton", "未找到"), ("CANNBot-DSL", "无法核实")):
@@ -134,6 +138,11 @@ def complete_fixture():
                 row["说明"] = "门禁测试夹具：该项只用于验证结构和引用机制。"
                 row["用例要求"] = "、".join(ACTIVE.get(item_id, []))
                 row["豁免说明"] = ""
+                if item_id == "COMP-01":
+                    row.update({
+                        "基线行为": "f(x)，旧调用 f(x=1) 可编译", "拟改行为": "f(x, y=0)，旧调用仍可编译",
+                        "兼容性结论": "兼容", "迁移与验证": "无需迁移，原样编译 f(x=1)",
+                    })
                 if item_id == "CROSS-01":
                     row["关联分析项"] = "ORTH-06、PREC-01"
                 line = "| " + " | ".join(row[key] for key in headers) + " |"
@@ -183,6 +192,129 @@ class AnalysisGateTests(unittest.TestCase):
     def test_complete_analysis_and_test_plan(self):
         self.assert_accepts()
         self.assert_accepts(tests=self.tests)
+
+    def test_compatibility_comparison_and_legacy_sheet(self):
+        legacy = self.analysis
+        for field in ("基线行为", "拟改行为", "兼容性结论", "迁移与验证"):
+            with self.subTest(field=field):
+                self.assert_rejects(edit_row(self.analysis, "COMP-01", {field: ""}), rule="PRA-003", contains=field)
+                self.assert_rejects(without_column(self.analysis, "接口兼容性", field), rule="PRA-003", contains=field)
+                legacy = without_column(legacy, "接口兼容性", field)
+        old_names = ("旧调用是否仍合法", "默认值语义是否变化", "多 overload 歧义", "参数间互斥/依赖", "打印/序列化表示")
+        for index, name in enumerate(old_names, 1):
+            item_id = f"COMP-{index:02d}"
+            legacy = edit_row(legacy, item_id, {"项": name})
+            self.assert_rejects(edit_row(self.analysis, item_id, {"项": name}), rule="PRA-003", contains=item_id)
+        self.assert_accepts(legacy, self.tests)
+        self.assert_accepts(section_edit(legacy, "最终分析结论", lambda _: ""), self.tests)
+        self.assert_rejects(without_column(legacy, "接口兼容性", "证据"), rule="PRA-003")
+        self.assert_rejects(edit_row(legacy, "COMP-01", {"证据": ""}), rule="PRA-004")
+        for value in ("", "兼容。"):
+            with self.subTest(legacy_conclusion=value):
+                bad = re.sub(r"^- 兼容性结论：.*$", f"- 兼容性结论：{value}", legacy, flags=re.M)
+                self.assert_rejects(bad, rule="PRA-007", contains="兼容性结论")
+
+    def test_damaged_compatibility_section_cannot_waive_final_report(self):
+        sheet = section_edit(self.analysis, "最终分析结论", lambda _: "")
+        cases = {
+            "missing": section_edit(sheet, "接口兼容性", lambda _: ""),
+            "missing_column": without_column(sheet, "接口兼容性", "迁移与验证"),
+            "broken_rows": section_edit(sheet, "接口兼容性", lambda s: s.replace("| COMP-", "| bad | COMP-")),
+        }
+        for case, bad in cases.items():
+            with self.subTest(case=case):
+                self.assert_rejects(bad, rule="PRA-001", contains="缺少「最终分析结论」章节")
+
+    def test_compatibility_summary_uses_only_valid_decisions(self):
+        legacy = self.analysis
+        for field in ("基线行为", "拟改行为", "兼容性结论", "迁移与验证"):
+            legacy = without_column(legacy, "接口兼容性", field)
+        for raw, expected, status in (
+            (None, "旧版表，复用前补充兼容性分析", 0),
+            ("", "待修正", 1),
+            ("待确认", "待修正", 1),
+            ("`兼容`", "兼容", 0),
+            ("不兼容", "不兼容", 0),
+        ):
+            with self.subTest(raw=raw):
+                path = self.folder / "analysis.md"
+                sheet = legacy if raw is None else edit_row(self.analysis, "COMP-01", {"兼容性结论": raw})
+                path.write_text(sheet, encoding="utf-8")
+                result = subprocess.run([sys.executable, "-B", str(GATE), "--file", str(path), "--summary"],
+                                        text=True, capture_output=True, check=False)
+                self.assertEqual(result.returncode, status, result.stderr or result.stdout)
+                self.assertIn(f"COMP-01 [功能] 公开入口与参数名称（{expected}）", result.stdout)
+
+    def test_final_report_requires_both_conclusions_with_reasons(self):
+        self.assert_rejects(section_edit(self.analysis, "最终分析结论", lambda _: ""), rule="PRA-001")
+        for field in ("兼容性结论", "运行时 Host 侧性能分析结论"):
+            for value in ("", "不涉及", "待确认", "未实测", "无劣化", "兼容.", "不兼容！", "`无影响`!"):
+                with self.subTest(field=field, value=value):
+                    bad = re.sub(rf"^- {field}：.*$", f"- {field}：{value}", self.analysis, flags=re.M)
+                    self.assert_rejects(bad, rule="PRA-007", contains=field)
+        split = self.analysis.replace("- 兼容性结论：", "- 兼容性结论：\n  - ")
+        self.assert_rejects(split, rule="PRA-007", contains="同一行")
+        duplicate = self.analysis.replace("## 最终分析结论", "## 最终分析结论\n- 兼容性结论：第二份结论")
+        result, _ = self.run_gate(duplicate)
+        self.assertEqual(result.returncode, 2)
+
+    def test_compatibility_decision_and_pending_migration(self):
+        change = edit_row(self.analysis, "COMP-01", {
+            "拟改行为": "f(value)，旧关键字 x 无法绑定，编译失败", "兼容性结论": "不兼容",
+            "迁移与验证": "验证旧关键字报错和 f(value=1) 编译成功", "说明": "夹具模拟已确认参数调整",
+        })
+        self.assert_accepts(change, self.tests)
+        self.assert_rejects(edit_row(change, "COMP-01", {"兼容性结论": "待确认"}),
+                            rule="PRA-003", contains="将「是否涉及」标为待确认")
+        pending = edit_row(change, "COMP-01", {"是否涉及": "待确认", "用例要求": "", "说明": "旧调用可能失效"})
+        self.assert_rejects(pending, rule="PRA-005")
+        pending += "| COMP-01 | 是否允许旧调用失效 | 开发者 | 暂停签名变更 |\n"
+        self.assert_accepts(pending, self.tests)
+        self.assert_rejects(edit_row(pending, "COMP-01", {"兼容性结论": "兼容"}), rule="PRA-003")
+
+    def test_runtime_performance_requires_active_orth16(self):
+        analysis = edit_row(self.analysis, "IR-01", {"用例要求": "功能、性能"})
+        self.assert_rejects(analysis, rule="PRA-013", contains="ORTH-16")
+        pending = edit_row(analysis, "ORTH-16", {"是否涉及": "待确认"})
+        pending += "| ORTH-16 | 端到端预算 | 开发者 | 仅设计性能用例 |\n"
+        self.assert_accepts(pending)
+        self.assert_accepts(edit_row(analysis, "ORTH-16", {"是否涉及": "涉及", "用例要求": "性能"}))
+
+    def test_runtime_performance_requires_st_link_and_notes(self):
+        analysis = edit_row(self.analysis, "ORTH-16", {"是否涉及": "涉及", "用例要求": "性能"})
+        tests = self.tests + (
+            "| TC-200 | ORTH-16 | 端到端 | 性能 | 同输入预热后逐次调用并同步 | ST-后冒烟 | "
+            "P95 满足约定预算 | 未执行 | 等待上板 |\n"
+        )
+        self.assert_accepts(analysis, tests)
+        self.assert_rejects(analysis, self.tests, rule="PRA-012", contains="ORTH-16")
+        for field, value, rule in (("UT/ST", "UT", "PRA-003"), ("关联分析项", "IR-01", "PRA-006")):
+            with self.subTest(field=field):
+                self.assert_rejects(analysis, edit_row(tests, "TC-200", {field: value}), rule=rule, contains="TC-200")
+        passed = edit_row(tests, "TC-200", {"状态": "通过", "说明": ""})
+        self.assert_rejects(analysis, passed, rule="PRA-003", contains="说明")
+        self.assert_accepts(analysis, edit_row(passed, "TC-200", {"说明": "合成记录 P50/P95 均为 12/15 µs"}))
+
+    def test_ut_only_distinguishes_host_checks_from_device_timings(self):
+        flags = ("--design-only", "--ut-only")
+        analysis = edit_row(self.analysis, "ORTH-16", {"是否涉及": "涉及", "用例要求": "性能"})
+        tests = self.tests + (
+            "| TC-200 | ORTH-16 | 启动 | 性能 | 预热后逐次同步 | ST | P95 满足预算 | 未执行 | 待上板 |\n"
+        )
+        for tier, message in (("UT", "请选择 ST 层级"), ("ST", "仅限 UT")):
+            with self.subTest(tier=tier):
+                result, issues = self.run_gate(analysis, edit_row(tests, "TC-200", {"UT/ST": tier}), flags)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertTrue(any(i["rule_id"] == "PRA-003" and message in i["message"] for i in issues), issues)
+        host = edit_row(analysis, "ORTH-16", {"用例要求": "功能", "说明": "仅检查提交次数，未上板计时"})
+        mock = edit_row(tests, "TC-200", {
+            "用例类型": "功能", "UT/ST": "UT", "用例设计": "模拟提交入口", "预期结果": "只提交一次", "说明": "仅设计",
+        })
+        result, issues = self.run_gate(host, mock, flags)
+        self.assertEqual(result.returncode, 0, issues)
+        waived = edit_row(analysis, "ORTH-16", {"用例要求": "不需要", "豁免说明": "仅 UT，缺上板数据"})
+        result, issues = self.run_gate(waived, self.tests, flags)
+        self.assertEqual(result.returncode, 0, issues)
 
     def test_inconsistent_verdicts_and_waiver(self):
         for item, field, value in (("SCOPE-01", "允许/禁止", "允许"), ("CF-01", "是否需适配", "是")):
@@ -665,6 +797,9 @@ class AnalysisGateTests(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0, result.stderr or result.stdout)
         self.assertIn("前冒烟 1 / 后冒烟 1", result.stdout)
+        self.assertIn("COMP-01 [功能] 公开入口与参数名称（兼容）", result.stdout)
+        self.assertIn("兼容性结论：新增可选参数后，旧调用 f(x=1) 仍能编译，兼容。", result.stdout)
+        self.assertIn("运行时 Host 侧性能分析结论：仅改声明，未改变启动路径。", result.stdout)
         self.assert_rejects(tests=edit_row(self.tests, "TC-001", {"UT/ST": "ST-未知"}), rule="PRA-003")
 
     def test_scope_requires_positive_and_negative_or_reasoned_exemption(self):
@@ -676,6 +811,8 @@ class AnalysisGateTests(unittest.TestCase):
 
     def test_interface_field_accepts_env_vars_and_cli(self):
         for iface in (
+            "`@pl.struct`、`pl.array`、`pl.copy`",
+            "`@pl.jit`、`@pl.vector_function`",
             "`PYPTO_SMOKE_STAGE`",
             "`env:VAR`",
             "`env:PATH`",
@@ -692,8 +829,8 @@ class AnalysisGateTests(unittest.TestCase):
             with self.subTest(iface=iface):
                 doc = self.analysis.replace("**受影响接口**：`pl.load_tile`", f"**受影响接口**：{iface}")
                 self.assert_accepts(doc, self.tests)
-        for bad in ("`smoke`", "`pl.load_tile()`", "`cli:--`", "`cli:/bad`", "`env:lower`",
-                    "`cli:build_ci.py``pl.load_tile`"):
+        for bad in ("`@pl.struct()`", "`@@pl.jit`", "`@env:VAR`", "`smoke`", "`pl.load_tile()`",
+                    "`cli:--`", "`cli:/bad`", "`env:lower`", "`cli:build_ci.py``pl.load_tile`"):
             with self.subTest(bad=bad):
                 doc = self.analysis.replace("**受影响接口**：`pl.load_tile`", f"**受影响接口**：{bad}")
                 self.assert_rejects(doc, self.tests, rule="PRA-009")
@@ -758,6 +895,17 @@ class AnalysisGateTests(unittest.TestCase):
         ):
             with self.subTest(item_id=item_id, alias=alias):
                 self.assert_accepts(edit_row(self.analysis, item_id, {col: alias}), self.tests)
+
+    def test_legacy_target_and_codegen_rows_remain_usable(self):
+        legacy = self.analysis
+        for item, column, label in (
+            ("MOD-05", "模块", "Codegen（CCE，Cube/Vector 双 target）"),
+            ("ORTH-01", "特性", "目标架构（arch：3510 / 9201 / a5 别名）"),
+            ("ORTH-08", "特性", "CV 自动分离（Cube/Vector 双 target 生成）"),
+            ("IR-08", "项", "Printer / 字段描述符登记"),
+        ):
+            legacy = edit_row(legacy, item, {column: label})
+        self.assert_accepts(legacy, self.tests)
 
     def test_orth17_lists_each_on_chip_space_once(self):
         checks = json.loads((SKILL / "references/checks.json").read_text(encoding="utf-8"))
@@ -915,6 +1063,73 @@ class FeatureLinksTests(unittest.TestCase):
         self.assertLessEqual({"jit", "memory", "sanitizer", "super_kernel", "tilingkey", "datatype",
                               "explicit_sync", "layout"}, set(features["device_export"]["links"]))
 
+    def test_source_path_matching_uses_whole_suffixes(self):
+        features = self.links.load_links()
+        for query, expected in (
+            ("runtime/pipeline/_cross_core_scanner.py", {"pipeline", "valid_shape", "tensor_group"}),
+            ("codegen/unified/unified_codegen_cpp.cpp", {"unified_codegen"}),
+            ("wrong_dir/pipeline/missing.py", set()),
+            ("wrong_dir/pipeline/missing.py 和 pl.copy", {"aggregate_types"}),
+            ("pl.copy/pl.numel", {"aggregate_types", "aicpu"}),
+        ):
+            with self.subTest(query=query):
+                self.assertEqual(set(self.links.resolve(features, query)), expected)
+
+    def test_host_launch_features_reach_performance_at_depth_one(self):
+        features = self.links.load_links()
+        for key in ("jit", "exception_dump", "graph_capture"):
+            with self.subTest(key=key):
+                reached = self.links.walk(features, [key], depth=1)
+                self.assertEqual(reached["performance"][0], 1)
+                self.assertIn("ORTH-16", features["performance"]["orth"])
+
+    def test_api_aliases_match_public_exports_and_methods(self):
+        language = REPO / "python/pypto_pro/language"
+        if not language.is_dir():
+            self.skipTest("PyPTO sources unavailable")
+        features = self.links.load_links()
+        aliases = {name.lstrip("@") for entry in features.values() for name in entry["aliases"]}
+        for prefix, module, owner in (
+            ("pl", "__init__", None),
+            ("pld", "distribute", None),
+            ("pld.Channel", "distribute", "Channel"),
+            ("pld.BufferChannel", "distribute", "BufferChannel"),
+            ("pl.simt", "_simt_api", "Simt"),
+            ("pl.system", "_system_api", "System"),
+            ("vf", "_vf_api", "Vf"),
+        ):
+            with self.subTest(prefix=prefix):
+                tree = ast.parse((language / f"{module}.py").read_text(encoding="utf-8"))
+                if owner:
+                    cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == owner)
+                    public = {n.name for n in cls.body if isinstance(n, ast.FunctionDef) and not n.name.startswith("_")}
+                else:
+                    exports = next(n for n in tree.body if isinstance(n, ast.Assign)
+                                   and getattr(n.targets[0], "id", None) == "__all__")
+                    public = set(ast.literal_eval(exports.value)) - {"parser", "system"}
+                registered = {name for name in aliases if name.rpartition(".")[0] == prefix}
+                self.assertEqual(registered, {f"{prefix}.{name}" for name in public})
+
+    def test_feature_seeds_reach_actual_consumers(self):
+        features = self.links.load_links()
+        for query, seed, consumers in (
+            ("5101", "arch", {"cv_split", "auto_mutex", "layout"}),
+            ("CV分离", "cv_split", {"scope", "validate_target_ops", "codegen"}),
+            ("pl.make_tensor_group", "tensor_group", {"pipeline", "stride", "explicit_sync"}),
+            ("pl.inline", "scope", {"simt_vf", "validate_target_ops"}),
+            ("pl.numel", "aicpu", {"scope", "launch"}),
+            ("pl.copy", "aggregate_types", {"control_flow", "launch", "codegen"}),
+            ("pld.Window.channel_at", "dist", {"simt_vf", "aggregate_types"}),
+            ("pl.AlgoMode", "precision", {"tile_compute", "codegen"}),
+            ("tiling_mode", "tiling_data", {"launch", "jit", "codegen"}),
+            ("UnifiedCodeGenCpp", "unified_codegen", {"io_text", "codegen"}),
+            ("replay_committed_regions", "sanitizer", {"launch"}),
+        ):
+            with self.subTest(query=query):
+                self.assertIn(seed, self.links.resolve(features, query))
+                reached = self.links.walk(features, [seed], depth=1)
+                self.assertLessEqual(consumers, {key for key, (distance, _) in reached.items() if distance == 1})
+
     def test_feature_links_json_covers_all_orth_and_is_symmetric(self):
         links_data = json.loads((SKILL / "references/feature-links.json").read_text(encoding="utf-8"))["features"]
         checks_data = json.loads((SKILL / "references/checks.json").read_text(encoding="utf-8"))
@@ -1015,6 +1230,16 @@ class FeatureLinksTests(unittest.TestCase):
                         self.links.sync_html(broken, html_path=html_copy)
                     self.assertIn(expected_field, str(ctx.exception))
                     self.assertEqual(html_copy.read_text(encoding="utf-8"), sample_html)
+
+    def test_sync_html_rejects_missing_feature_row_before_write(self):
+        source = self.links.HTML_PATH.read_text(encoding="utf-8")
+        broken = source.replace('data-feature="tensor_group"', 'data-feature="pipeline"')
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "guide.html"
+            target.write_text(broken, encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "data-feature"):
+                self.links.sync_html(self.links.load_links(), html_path=target)
+            self.assertEqual(target.read_text(encoding="utf-8"), broken)
 
     def test_html_embedded_features_match_feature_links_json(self):
         json_features = json.loads((SKILL / "references/feature-links.json").read_text(encoding="utf-8"))["features"]
@@ -1203,7 +1428,25 @@ process.stdout.write(JSON.stringify({queries: out, viewBox: byId.fgSvg.getAttrib
         features = self.links.load_links()
         expected = {
             "matmul": {"tile_compute"},
+            "pld.Channel.nop": {"dist"},
+            "pld.Channel.is_shared": set(),
+            "@pl.struct": {"aggregate_types"},
+            "pl.Array": {"aggregate_types"},
+            "pl.sizeof": {"aggregate_types"},
+            "pl.div": {"tile_compute", "precision"},
+            "pl.make_tensor_group": {"tensor_group"},
+            "pl.numel": {"aicpu"},
+            "@pl.inline": {"scope"},
+            "pl.copy 和 pl.array": {"aggregate_types"},
+            "InvalidExpr": {"io_text"},
+            "unified_core": {"cv_split"},
+            "CV分离": {"cv_split"},
+            "UCG-C++": {"unified_codegen"},
+            "5101": {"arch"},
+            "tiling_mode": {"tiling_data"},
             "elementwise": {"tile_compute"},
+            "运行时性能": {"performance"},
+            "端到端耗时": {"performance"},
             "pld.BufferChannel.write": {"dist"},
             "vf.update_mask": {"simt_vf", "dtype_bitwidth"},
             "vf.astype": {"simt_vf", "precision"},
@@ -1246,19 +1489,28 @@ process.stdout.write(JSON.stringify({queries: out, viewBox: byId.fgSvg.getAttrib
             "pl.array.unknown": set(),
             "为foo.pl.array增加检查": set(),
         }
-        for query, keys in expected.items():
-            with self.subTest(cli_query=query):
-                self.assertEqual(set(self.links.resolve(features, query)), keys)
         jit_files = {key for key, info in features.items() if any("/jit.py" in path for path in info["code_entries"])}
         self.assertGreater(len(jit_files), 1)
         expected.update({
+            "runtime/kirin/compile_config.py": {"arch"},
+            "torch_launch_adapter.cpp": {"launch", "performance"},
+            "exception_dump_callback.cpp": {"exception_dump", "performance"},
+            "backend_cce_local_ops.cpp": {"aggregate_types"},
+            "elementwise_ops.py": {"tile_compute", "precision"},
+            "sanitizer_runtime.py": {"sanitizer"},
             "jit.py": jit_files,
             "runtime/jit.py": jit_files,
             "io_text_dumper.cpp": {"io_text"},
             "io_text_loader.cpp 和 fp8": {"io_text", "dtype_bitwidth"},
             "wrong_dir/jit.py": set(),
+            "wrong_dir/pipeline/missing.py": set(),
+            "codegen/unified/unified_codegen_cpp.cpp": {"unified_codegen"},
+            "wrong_dir/pipeline/missing.py 和 pl.copy": {"aggregate_types"},
             "jit.py.unknown": set(),
         })
+        for query, keys in expected.items():
+            with self.subTest(cli_file_or_api=query):
+                self.assertEqual(set(self.links.resolve(features, query)), keys)
         data = self.run_html_graph(html, list(expected))["queries"]
         paths = [f"python/pypto_pro/ir/op/{kind}_ops.py" for kind in ("elementwise", "reduction", "matmul", "vector")]
         for name, result in self.run_html_graph(html, paths)["queries"].items():
@@ -1267,12 +1519,18 @@ process.stdout.write(JSON.stringify({queries: out, viewBox: byId.fgSvg.getAttrib
             with self.subTest(html_query=query):
                 self.assertEqual(set(data[query]["selected"]), keys)
                 visible = set(keys)
-                if query in ("jit", "aicpu", "Scaling", "matmul"):
+                if query == "elementwise":
+                    # The precision node also references elementwise_ops.py. Enter still selects only Tile compute.
+                    visible.add("precision")
+                elif query in ("jit", "aicpu", "Scaling", "matmul", "5101"):
                     visible.update(key for key, info in features.items() if any(
                         query.lower() in field.lower() for field in
                         (key, info["label"], info["why"], *info["aliases"], *info["code_entries"])
                     ))
                 self.assertEqual(set(data[query]["visible"]), visible)
+        for query, seed in (("elementwise", "tile_compute"), ("CV分离", "cv_split")):
+            self.assertEqual(data[query]["copied"], data[query]["cmd"])
+            self.assertEqual(re.findall(r"--feature (\w+)", data[query]["copied"]), [seed])
         for query in ("pl.ssbuf_load", "pl.ssbuf_store"):
             self.assertEqual(data[query]["copied"], data[query]["cmd"])
             self.assertIn("--feature alignment", data[query]["copied"])

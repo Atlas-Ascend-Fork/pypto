@@ -10,6 +10,7 @@
 | Triton | `triton.language` → 语义检查、Triton IR；硬件相关查后端降级与测试，[Triton 源码](https://github.com/triton-lang/triton) |
 | CANNBot-DSL | API 索引 → `cannbotdsl` 接口、`samples/` 算子与 `test/` 预期；内部机制查同版发行包，[CANNBot-DSL 仓库](https://gitcode.com/cann/cannbot-dsl/tree/master) |
 
+- **比较时固定同一观察点**。例如分析 `pl.copy` 时分别记录名称绑定、字段写回、副本可见性与循环逃逸；分析 `pl.make_tensor_group` 时分别记录 GM 槽位所有权、可读与可覆写事件。涉及 `AlgoMode` 时对齐输入 dtype、精度判据与目标指令。竞品若只有相似名称，明确写出缺失的语义。不要从其他硬件的默认参数推导本仓平台能力。
 - **结论口径**：
   - `已找到实现`：版本/commit + 源码文件与符号（或固定 commit 链接）+ 满足判据的逻辑；多原语组合须列组合方式与额外约束。
   - `仅文档或样例`：标明可确认行为及未核实实现层（算子写法需求中完整计算样例可作实现证据）。
