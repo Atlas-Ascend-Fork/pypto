@@ -19,6 +19,7 @@
 
 #include "prior_dfs_sort.h"
 #include "cluster_list_sort.h"
+#include "score_sort.h"
 #include "vf_affinity_sort.h"
 #include "passes/pass_log/pass_log.h"
 
@@ -564,6 +565,7 @@ void OptimizeSort::AllocAhead()
 const std::unordered_map<std::string, OptimizeSort::Factory> OptimizeSort::SORT_ALGOS = {
     {"PriorDFS", [](std::vector<Operation*> ops, Function& f) { return std::make_unique<PriorDFSSort>(ops, f); }},
     {"ClusterList", [](std::vector<Operation*> ops, Function& f) { return std::make_unique<ClusterListSort>(ops, f); }},
+    {"Score", [](std::vector<Operation*> ops, Function& f) { return std::make_unique<ScoreSort>(std::move(ops), f); }},
     {"VfAffinity", [](std::vector<Operation*> ops, Function& f) { return std::make_unique<VfAffinitySort>(ops, f); }},
 };
 
@@ -602,7 +604,8 @@ std::unique_ptr<OptimizeSort> OptimizeSort::Create(std::vector<Operation*> ops, 
 {
     auto it = SORT_ALGOS.find(mode);
     if (it == SORT_ALGOS.end()) {
-        APASS_LOG_ERROR_F(Elements::Operation, "Unknown sort mode: %s, valid modes: PriorDFS, ClusterList, VfAffinity.",
+        APASS_LOG_ERROR_F(Elements::Operation,
+                          "Unknown sort mode: %s, valid modes: PriorDFS, ClusterList, Score, VfAffinity.",
                           mode.c_str());
         return nullptr;
     }

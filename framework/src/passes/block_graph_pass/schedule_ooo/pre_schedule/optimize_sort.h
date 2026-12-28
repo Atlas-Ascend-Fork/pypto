@@ -97,6 +97,9 @@ protected:
                     std::map<MemoryType, int64_t>& curMemoryMap);
 
 private:
+    // 允许 ScoreSort 使用基类的受保护成员和私有虚函数，以便在内部回退到 PriorDFS
+    friend class ScoreSort;
+
     static std::string ResolveOooSortMode(const std::vector<Operation*>& ops, const ParamConfigs& pc);
     static std::unique_ptr<OptimizeSort> Create(std::vector<Operation*> ops, Function& func, const std::string& mode);
 
