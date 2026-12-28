@@ -18,9 +18,9 @@ Custom operator development is one of the core capabilities of PyPTO. Through th
 
 - **`activation/`**:
   - `activation.py`: Implements multiple complex activation functions including SiLU, GELU, SwiGLU, and GeGLU.
+  - `activation_pro.py`: PyPTO Pro counterpart of `activation.py`, implementing the same activation functions with `pypto_pro.language`.
 - **`softmax/`**:
   - `softmax.py`: Provides a detailed step-by-step implementation and optimization of the Softmax operator.
-  - `softmax_pypto_pro.py`: PyPTO Pro tile-style counterpart of the Softmax sample.
 
 ## Running the Sample
 

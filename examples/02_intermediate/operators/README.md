@@ -18,9 +18,9 @@
 
 - **`activation/`**:
   - `activation.py`: 实现了 SiLU, GELU, SwiGLU, GeGLU 等多种复杂激活函数。
+  - `activation_pro.py`: `activation.py` 的 PyPTO Pro 对应实现，使用 `pypto_pro.language` 实现相同的激活函数。
 - **`softmax/`**:
   - `softmax.py`: 详细展示了 Softmax 算子的分步实现与优化。
-  - `softmax_pypto_pro.py`: PyPTO Pro Tile 编程方式的 Softmax 对应实现。
 
 ## 运行方法
 
