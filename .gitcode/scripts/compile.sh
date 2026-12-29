@@ -88,8 +88,8 @@ if [[ "${arch}" == "x64" ]]; then
     fi
 else
     if [[ "${task_name}" == *_ubuntu24 ]]; then
-        python3 build_ci.py --clean --build_type=Release --timeout=900 --no_isolation --cann_3rd_lib_path=${ASCEND_3RD_LIB_PATH} --job_num=16
+        python3 build_ci.py --clean --build_type=Release --timeout=900 --no_isolation --cann_3rd_lib_path=${ASCEND_3RD_LIB_PATH} --job_num=16 --compile_dependency_check
     else
-        python3 build_ci.py --clean --build_type=Release --timeout=900 --no_isolation --plat_name=manylinux2014  --cann_3rd_lib_path=${ASCEND_3RD_LIB_PATH} --job_num=16
+        python3 build_ci.py --clean --build_type=Release --timeout=900 --no_isolation --plat_name=manylinux2014  --cann_3rd_lib_path=${ASCEND_3RD_LIB_PATH} --job_num=16 --compile_dependency_check
     fi
 fi

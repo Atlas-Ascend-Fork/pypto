@@ -136,8 +136,11 @@ function(PTO_Fwk_AnalysisTargetHeaderFiles)
         endforeach ()
         list(REMOVE_DUPLICATES _Args)
 
+        # PRE_LINK: the check only needs the .o/.d files of the sources, which exist once the sources are
+        # compiled. Running it before the link step stops the build on an illegal include without waiting
+        # for the link step and everything that follows it.
         add_custom_command(
-                TARGET ${ARG_TARGET} POST_BUILD
+                TARGET ${ARG_TARGET} PRE_LINK
                 COMMAND ${Python3_EXECUTABLE} ${_PyScript} ARGS ${_Args}
                 COMMENT "Analysis Header-File of ${ARG_TARGET}"
         )

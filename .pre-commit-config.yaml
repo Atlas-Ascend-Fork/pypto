@@ -72,6 +72,18 @@ repos:
         files: \.(c|h|cpp|hpp|cc|hh|cxx|hxx|py)$
         exclude: ^build/|tests/third_party/|(^|/)LLT/
 
+  # 格式串字面量检查：printf 族的格式串必须是字符串字面量
+  # （CI 以 -Werror 编译，-Wformat-nonliteral 会直接导致构建失败，提前到提交前发现）
+  - repo: local
+    hooks:
+      - id: format-nonliteral-check
+        name: format string literal check
+        entry: python3 scripts/check_format_nonliteral.py
+        language: system
+        verbose: true
+        files: \.(c|h|cpp|hpp|cc|hh|cxx|hxx)$
+        exclude: ^build/|tests/third_party/|(^|/)LLT/
+
   # 拼写检查
   - repo: https://gitcode.com/gh_mirrors/co/codespell
     rev: v2.4.1
