@@ -587,6 +587,11 @@ std::string CCECodegen::BuildVfFunctionSignature(const ir::FunctionPtr& func)
             PRO_CODEGEN_CHECK(ExternalError::NOT_IMPLEMENTED_ERROR, !isSimt)
                 << "SIMT function '" << func->name_ << "' does not support register parameters";
             sig << GetGeneratedType(param->GetType()) << "& " << paramName;
+            // The store side of an unaligned register lives in a sibling variable (<name>__st).
+            // Pass it as well so store ops in the callee update the caller's register.
+            if (regType->regtype_ == ir::RegKind::UnalignReg) {
+                sig << ", " << GetGeneratedType(param->GetType()) << "& " << paramName << "__st";
+            }
         } else {
             PRO_CODEGEN_CHECK(ExternalError::NOT_IMPLEMENTED_ERROR, false)
                 << (isSimt ? "SIMT function '" : "SIMD VF function '") << func->name_
@@ -763,9 +768,9 @@ std::string CCECodegen::GenerateSingle(const ir::ProgramPtr& inputProgram, npu::
 
     ir::FunctionPtr kernelFunc;
     std::vector<ir::FunctionPtr> simtFuncs;
-    std::vector<ir::FunctionPtr> simdVfFuncs;
     simtCallees_.clear();
     simdCallees_.clear();
+    simdVfs_.clear();
     for (const auto& funcEntry : program->functions_) {
         const auto& func = funcEntry.second;
         if (func->funcType_ == ir::FunctionType::SIMT_VF) {
@@ -777,7 +782,7 @@ std::string CCECodegen::GenerateSingle(const ir::ProgramPtr& inputProgram, npu::
             continue;
         }
         if (func->funcType_ == ir::FunctionType::SIMD_VF) {
-            simdVfFuncs.push_back(func);
+            simdVfs_[func->name_] = func;
             continue;
         }
         if (func->funcType_ == ir::FunctionType::SIMD_CALLEE) {
@@ -806,13 +811,13 @@ std::string CCECodegen::GenerateSingle(const ir::ProgramPtr& inputProgram, npu::
         PRO_CODEGEN_CHECK(ExternalError::NOT_IMPLEMENTED_ERROR, target_ == ir::SectionKind::Vector)
             << "SIMT functions can only be generated for the Vector target";
     }
-    if (!simdVfFuncs.empty() || !simdCallees_.empty()) {
+    if (!simdVfs_.empty() || !simdCallees_.empty()) {
         PRO_CODEGEN_CHECK(ExternalError::NOT_IMPLEMENTED_ERROR, target_ == ir::SectionKind::Vector || IsUnifiedCore())
             << "SIMD VF functions require a Vector target or a unified core";
     }
     if (currentKernelType_ == ir::FunctionType::AICPU_KERNEL) {
         PRO_CODEGEN_CHECK(ExternalError::NOT_IMPLEMENTED_ERROR,
-                          simtFuncs.empty() && simdVfFuncs.empty() && simtCallees_.empty() && simdCallees_.empty())
+                          simtFuncs.empty() && simdVfs_.empty() && simtCallees_.empty() && simdCallees_.empty())
             << "AICPU bare body does not support SIMT/SIMD functions";
     }
 
@@ -858,8 +863,8 @@ std::string CCECodegen::GenerateSingle(const ir::ProgramPtr& inputProgram, npu::
     for (const auto& simdCallee : OrderVfCallees(simdCallees_)) {
         GenerateVfFunction(simdCallee);
     }
-    for (const auto& simdVfFunc : simdVfFuncs) {
-        GenerateVfFunction(simdVfFunc);
+    for (const auto& entry : simdVfs_) {
+        GenerateVfFunction(entry.second);
     }
     std::string simdFuncCode = emitter_.GetCode();
     emitter_.Clear();
@@ -969,6 +974,7 @@ std::string CCECodegen::GenerateSimdTileFunction(const ir::FunctionPtr& func, np
     currentFunctionType_ = func->funcType_;
     simtCallees_.clear();
     simdCallees_.clear();
+    simdVfs_.clear();
     emitter_.Clear();
     tilingHeaders_.clear();
     structDefinitions_.clear();
@@ -1130,6 +1136,7 @@ std::string CCECodegen::GenerateSimdVFFunction(const ir::FunctionPtr& func, npu:
     currentKernelType_ = emitFunc->funcType_;
     simtCallees_.clear();
     simdCallees_.clear();
+    simdVfs_.clear();
     emitter_.Clear();
     tilingHeaders_.clear();
     structDefinitions_.clear();
@@ -2545,6 +2552,20 @@ ir::FunctionPtr CCECodegen::FindCallableCallee(const std::string& name) const
     return nullptr;
 }
 
+ir::FunctionPtr CCECodegen::FindSimdVf(const std::string& name) const
+{
+    auto it = simdVfs_.find(name);
+    return it == simdVfs_.end() ? nullptr : it->second;
+}
+
+std::string CCECodegen::GetUnalignRegName(const ir::ExprPtr& expr, const std::string& opName)
+{
+    auto var = ir::As<ir::Var>(expr);
+    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, var != nullptr)
+        << opName << " unaligned-register operand must be a variable";
+    return GetVarName(var);
+}
+
 std::string CCECodegen::GenerateVfCalleeCall(const ir::CallPtr& op, const ir::FunctionPtr& callee)
 {
     const bool isSimt = ir::IsSimtFuncType(callee->funcType_);
@@ -2565,6 +2586,12 @@ std::string CCECodegen::GenerateVfCalleeCall(const ir::CallPtr& op, const ir::Fu
 
     for (size_t i = 0; i < op->args_.size(); ++i) {
         const auto& actual = op->args_[i];
+        if (ir::IsUnalignReg(callee->params_[i]->GetType())) {
+            const auto name = GetUnalignRegName(actual, callee->name_);
+            append(name);
+            append(name + "__st");
+            continue;
+        }
         append(GetExprAsCode(actual));
         if (auto tileType = ir::As<ir::TileType>(actual->GetType())) {
             if (isSimt) {

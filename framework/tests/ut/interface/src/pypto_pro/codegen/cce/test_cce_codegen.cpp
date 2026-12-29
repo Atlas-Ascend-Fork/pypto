@@ -106,7 +106,7 @@ ir::ProgramPtr MakeAicpuProgram(const ir::StmtPtr& body)
 // @simd_vf function into; SectionStmt(VF) no longer reaches CCE codegen).
 ir::ProgramPtr MakeVfProgram(const std::string& vfName, const ir::StmtPtr& vf_body,
                              const std::vector<ir::VarPtr>& vfParams, const std::vector<ir::ExprPtr>& callArgs,
-                             const std::vector<ir::VarPtr>& kernelParams)
+                             const std::vector<ir::VarPtr>& kernelParams, std::vector<ir::StmtPtr> kernelStmts = {})
 {
     auto debug_info = std::make_shared<ir::IRDebugInfo>();
     auto vfFunction = std::make_shared<const ir::Function>(vfName, vfParams, std::vector<ir::TypePtr>{}, vf_body,
@@ -114,10 +114,9 @@ ir::ProgramPtr MakeVfProgram(const std::string& vfName, const ir::StmtPtr& vf_bo
     auto callExpr = std::make_shared<const ir::Call>(
         "simd.call", callArgs, std::vector<std::pair<std::string, std::any>>{{"callee", vfName}},
         std::make_shared<const ir::ScalarType>(ir::DataType::INT64), ir::Span::Unknown());
-    auto kernelBody = std::make_shared<const ir::SeqStmts>(
-        std::vector<ir::StmtPtr>{
-            std::make_shared<const ir::AssignStmt>(std::vector<ir::VarPtr>{}, callExpr, ir::Span::Unknown())},
-        ir::Span::Unknown());
+    kernelStmts.push_back(
+        std::make_shared<const ir::AssignStmt>(std::vector<ir::VarPtr>{}, callExpr, ir::Span::Unknown()));
+    auto kernelBody = std::make_shared<const ir::SeqStmts>(std::move(kernelStmts), ir::Span::Unknown());
     auto kernel = std::make_shared<const ir::Function>("kernel", kernelParams, std::vector<ir::TypePtr>{}, kernelBody,
                                                        ir::Span::Unknown(), ir::FunctionType::IN_CORE, true);
     return std::make_shared<const ir::Program>(std::vector<ir::FunctionPtr>{vfFunction, kernel}, "test_program",
@@ -2029,6 +2028,88 @@ TEST(CCECodegenTest, EmitsRegisterParametersInVfSignature)
     EXPECT_NE(generated.find("__simd_callee__ inline void callee(RtWrap<float>& callee_reg)"), std::string::npos);
     EXPECT_NE(generated.find("__simd_vf__ inline void vf_body(RtWrap<float>& vf_reg)"), std::string::npos);
     EXPECT_NE(generated.find("callee(vf_reg);"), std::string::npos);
+}
+
+TEST(CCECodegenTest, PassesStoreSiblingForUnalignRegisterParameter)
+{
+    // The store side of an unaligned register lives in a sibling variable
+    // (<name>__st). A callee taking such a register must also receive the
+    // sibling so its store ops update the caller's register.
+    auto unalignType = std::make_shared<const ir::RegType>(ir::RegKind::UnalignReg, ir::DataType::UINT32);
+    auto calleeReg = MakeVar("callee_reg", unalignType);
+    auto vfReg = MakeVar("vf_reg", unalignType);
+    auto calleeBody = std::make_shared<const ir::SeqStmts>(std::vector<ir::StmtPtr>{}, ir::Span::Unknown());
+    auto call = std::make_shared<const ir::Call>("callee", std::vector<ir::ExprPtr>{vfReg}, ir::GetNoneType(),
+                                                 ir::Span::Unknown());
+    auto vfBody = std::make_shared<const ir::SeqStmts>(std::vector<ir::StmtPtr>{std::make_shared<const ir::AssignStmt>(
+                                                           std::vector<ir::VarPtr>{}, call, ir::Span::Unknown())},
+                                                       ir::Span::Unknown());
+    auto calleeFunc = std::make_shared<const ir::Function>("callee", std::vector<ir::VarPtr>{calleeReg},
+                                                           std::vector<ir::TypePtr>{}, calleeBody, ir::Span::Unknown(),
+                                                           ir::FunctionType::SIMD_CALLEE, false);
+    auto vfFunc = std::make_shared<const ir::Function>("vf_body", std::vector<ir::VarPtr>{vfReg},
+                                                       std::vector<ir::TypePtr>{}, vfBody, ir::Span::Unknown(),
+                                                       ir::FunctionType::SIMD_VF, false);
+    auto kernelFunc = std::make_shared<const ir::Function>(
+        "kernel", std::vector<ir::VarPtr>{}, std::vector<ir::TypePtr>{},
+        std::make_shared<const ir::SeqStmts>(std::vector<ir::StmtPtr>{}, ir::Span::Unknown()), ir::Span::Unknown(),
+        ir::FunctionType::IN_CORE, true);
+    auto program = std::make_shared<const ir::Program>(std::vector<ir::FunctionPtr>{calleeFunc, vfFunc, kernelFunc},
+                                                       "test_program", ir::Span::Unknown(),
+                                                       std::make_shared<ir::IRDebugInfo>());
+
+    CCECodegen codegen(ir::SectionKind::Vector);
+    std::string generated = codegen.GenerateSingle(program, npu::tile_fwk::NPUArch::DAV_3510);
+
+    EXPECT_NE(generated.find("__simd_callee__ inline void callee(UnalignReg& callee_reg, UnalignReg& callee_reg__st)"),
+              std::string::npos);
+    EXPECT_NE(generated.find("callee(vf_reg, vf_reg__st);"), std::string::npos);
+}
+
+TEST(CCECodegenTest, PassesStoreSiblingForUnalignRegisterVfArgument)
+{
+    auto unalignType = std::make_shared<const ir::RegType>(ir::RegKind::UnalignReg, ir::DataType::UINT32);
+    auto vfReg = MakeVar("vf_reg", unalignType);
+    auto kernelReg = MakeVar("kernel_reg", unalignType);
+    auto init = std::make_shared<const ir::Call>(VF_UNALIGN_REG_FOR_STORE, std::vector<ir::ExprPtr>{}, unalignType,
+                                                 ir::Span::Unknown());
+    auto decl = std::make_shared<const ir::AssignStmt>(std::vector<ir::VarPtr>{kernelReg}, init, ir::Span::Unknown());
+    auto program = MakeVfProgram("vf_func", MakeEmptyBody(), {vfReg}, {kernelReg}, {}, {decl});
+
+    CCECodegen codegen(ir::SectionKind::Vector);
+    std::string generated = codegen.GenerateSingle(program, npu::tile_fwk::NPUArch::DAV_3510);
+
+    EXPECT_NE(generated.find("__simd_vf__ inline void vf_func(UnalignReg& vf_reg, UnalignReg& vf_reg__st)"),
+              std::string::npos);
+    const auto call = generated.find("vf_func(kernel_reg, kernel_reg__st);");
+    ASSERT_NE(call, std::string::npos);
+    EXPECT_LT(generated.find("UnalignReg kernel_reg;"), call);
+    EXPECT_LT(generated.find("UnalignReg kernel_reg__st;"), call);
+}
+
+TEST(CCECodegenTest, RejectsInvalidUnalignRegisterVfArguments)
+{
+    auto type = std::make_shared<const ir::RegType>(ir::RegKind::UnalignReg, ir::DataType::UINT32);
+    auto reg = MakeVar("reg", type);
+    auto init = std::make_shared<const ir::Call>(VF_UNALIGN_REG_FOR_STORE, std::vector<ir::ExprPtr>{}, type,
+                                                 ir::Span::Unknown());
+    auto decl = std::make_shared<const ir::AssignStmt>(std::vector<ir::VarPtr>{reg}, init, ir::Span::Unknown());
+    auto scalar = MakeVar("scalar", std::make_shared<const ir::ScalarType>(ir::DataType::INT64));
+    auto expectError = [](const ir::ProgramPtr& program, const std::string& message) {
+        CCECodegen codegen(ir::SectionKind::Vector);
+        try {
+            (void)codegen.GenerateSingle(program, npu::tile_fwk::NPUArch::DAV_3510);
+            FAIL() << "Expected simd.call to report " << message;
+        } catch (const npu::tile_fwk::Error& error) {
+            EXPECT_NE(std::string(error.what()).find(message), std::string::npos);
+        }
+    };
+    expectError(MakeVfProgram("vf_func", MakeEmptyBody(), {reg}, {init}, {}), "operand must be a variable");
+    expectError(MakeVfProgram("vf_func", MakeEmptyBody(), {reg}, {scalar}, {scalar}),
+                "unaligned-register type mismatch");
+    expectError(MakeVfProgram("vf_func", MakeEmptyBody(), {scalar}, {reg}, {}, {decl}),
+                "unaligned-register type mismatch");
+    expectError(MakeVfProgram("vf_func", MakeEmptyBody(), {reg}, {}, {}), "arguments, got 0");
 }
 
 TEST(CCECodegenTest, HoistsDynamicVFLoopBoundAsUint16)

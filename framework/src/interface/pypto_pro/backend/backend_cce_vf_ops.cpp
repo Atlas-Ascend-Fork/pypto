@@ -67,9 +67,7 @@ static std::string DTypeStr(const DataType& dt) { return "DT_" + ir::DTypeToStri
 static std::string VFStoreUnalignRegName(codegen::CCECodegen& codegen, const ir::ExprPtr& expr,
                                          const std::string& opName)
 {
-    PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, ir::As<ir::Var>(expr) != nullptr)
-        << opName << " store-side unaligned-register operand must be a variable";
-    return codegen.GetExprAsCode(expr) + "__st";
+    return codegen.GetUnalignRegName(expr, opName) + "__st";
 }
 
 // True when a source operand is a MaskReg (v* vs p* intrinsic dispatch).
@@ -8173,13 +8171,27 @@ REGISTER_BACKEND_OP(BackendCCE, VF_BIT_CAST)
 static std::string EmitSimdCall(const ir::CallPtr& op, codegen::CodegenBase& codegenBase)
 {
     auto& codegen = dynamic_cast<codegen::CCECodegen&>(codegenBase);
+    const auto& name = op->GetKwarg<std::string>("callee");
+    const auto callee = codegen.FindSimdVf(name);
+    if (callee) {
+        PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() == callee->params_.size())
+            << "SIMD VF '" << name << "' expects " << callee->params_.size() << " arguments, got " << op->args_.size();
+    }
     std::ostringstream call;
-    call << op->GetKwarg<std::string>("callee") << "(";
+    call << name << "(";
     for (size_t i = 0; i < op->args_.size(); ++i) {
         if (i > 0)
             call << ", ";
         const auto& actual = op->args_[i];
-        if (auto tileType = ir::As<ir::TileType>(actual->GetType())) {
+        const bool unaligned = ir::IsUnalignReg(actual->GetType());
+        if (callee) {
+            PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, ir::IsUnalignReg(callee->params_[i]->GetType()) == unaligned)
+                << "SIMD VF '" << name << "' has an unaligned-register type mismatch at argument " << i;
+        }
+        if (unaligned) {
+            const auto reg = codegen.GetUnalignRegName(actual, op->name_);
+            call << reg << ", " << reg << "__st";
+        } else if (auto tileType = ir::As<ir::TileType>(actual->GetType())) {
             // Project a MutexTile wrapper to its native Tile before extracting the
             // UB pointer (the same operand adaptation the SIMT launch uses).
             const std::string tile = cce::GetOperandAsCode(codegen, actual);

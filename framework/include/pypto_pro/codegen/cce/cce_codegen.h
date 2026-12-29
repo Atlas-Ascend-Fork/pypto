@@ -263,9 +263,11 @@ public:
                                                const std::string& pointerExpr, const std::string& validRows,
                                                const std::string& validCols, const std::string& matrixCount = "");
 
-    /// Resolve a call name to the SIMT/SIMD callee or SIMD VF function callable
-    /// from the current context; null when it is not a VF-family call.
+    /// Resolve direct calls inside a SIMT or SIMD function.
     [[nodiscard]] ir::FunctionPtr FindCallableCallee(const std::string& name) const;
+    /// Look up a kernel-side simd.call target when its definition is in this program.
+    [[nodiscard]] ir::FunctionPtr FindSimdVf(const std::string& name) const;
+    std::string GetUnalignRegName(const ir::ExprPtr& expr, const std::string& opName);
     /// Emit the CCE call text for one VF-family call, marshalling tile
     /// arguments per calling convention (SIMT valid_row/col; SIMD __ubuf__
     /// pointer conversion at the kernel boundary).
@@ -501,6 +503,7 @@ private:
     ir::FunctionType currentKernelType_ = ir::FunctionType::OPAQUE;
     std::map<std::string, ir::FunctionPtr> simtCallees_;
     std::map<std::string, ir::FunctionPtr> simdCallees_;
+    std::map<std::string, ir::FunctionPtr> simdVfs_;
     std::map<std::string, std::string> transferTensors_;
 
     struct LoopWritebackTargets {
