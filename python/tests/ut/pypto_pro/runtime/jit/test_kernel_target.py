@@ -475,6 +475,7 @@ def test_compilation_preserves_target_for_cached_launch_and_debug(monkeypatch, t
     monkeypatch.setattr(jit, "_codegen", lambda *_args, **_kwargs: cg)
     build = MagicMock(return_value="/tmp/test-kernel.so")
     monkeypatch.setattr(jit, "_build_jit_so", build)
+    monkeypatch.setattr(jit, "_build_launch_entry", MagicMock())
     kernel = jit._TileJitKernel(lambda: None, arch=NpuArch.DAV_3510, compile_timeout=30)
     monkeypatch.setattr(jit, "_parse_ir", lambda *_args, **_kwargs: None)
     compiled = kernel._compile_variant(jit._NO_SPEC, kernel._bind_static_shapes(None))

@@ -33,15 +33,19 @@ class _CodegenCancellation:
     def __init__(self):
         self.depth = 0
         self.pending = None
+        self.terminating = False
 
     def __call__(self, signum, frame):
+        if signum == signal.SIGTERM and self.terminating:
+            return
         if self.depth:
             if self.pending is None:
                 self.pending = (signum, frame)
             return
         if signum == signal.SIGTERM:
-            # A repeated termination must not interrupt resource cleanup.
-            signal.signal(signum, signal.SIG_IGN)
+            # Ignore repeated termination locally. A deferred SIGTERM may run
+            # after the original process handlers have already been restored.
+            self.terminating = True
             raise SystemExit(128 + signum)
         signal.default_int_handler(signum, frame)
 
@@ -151,8 +155,11 @@ def codegen_budget(task_count):
             yield jobs
     finally:
         try:
-            for signum, handler in previous.items():
-                signal.signal(signum, handler)
+            # Finish restoring our handlers before delivering a pending cancellation.
+            with _defer_cancellation():
+                for signum, handler in previous.items():
+                    if signal.getsignal(signum) is state:
+                        signal.signal(signum, handler)
         finally:
             del _CANCELLATION.state
 

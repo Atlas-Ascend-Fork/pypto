@@ -8,16 +8,85 @@
 # -----------------------------------------------------------------------------------------------------------
 """Concurrency at the shared AICore/AICPU JIT cache and artifact boundaries."""
 
+from collections import ChainMap
 from concurrent.futures import ThreadPoolExecutor
 import importlib
 import os
 from pathlib import Path
 import threading
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
 jit = importlib.import_module("pypto_pro.runtime.jit")
+
+
+def test_variants_freeze_one_scope_on_first_parse(monkeypatch):
+    names = {}
+    kernel = jit._TileJitKernel(lambda: None, arch=None, closure_vars=ChainMap({}, names))
+    names["helper"] = object()  # Defined after decoration, before the first parse.
+    lock = kernel._closure_lock
+    ready = threading.Barrier(2, timeout=10)
+
+    class ContendedLock:
+        def __enter__(self):
+            ready.wait()  # Both callers have seen the empty snapshot.
+            lock.acquire()
+
+        def __exit__(self, *exc):
+            lock.release()
+
+    monkeypatch.setattr(kernel, "_closure_lock", ContendedLock())
+    snapshot = Mock(wraps=jit._snapshot_closure_vars)
+    monkeypatch.setattr(jit, "_snapshot_closure_vars", snapshot)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first, second = pool.map(lambda _: kernel._closure_scope(), range(2))
+
+    assert first is second
+    helper = names.pop("helper")
+    assert first["helper"] is helper
+    assert kernel._closure_scope() is first
+    snapshot.assert_called_once()
+
+
+@pytest.mark.parametrize("sanitizer", [False, True])
+def test_bind_before_cache_publication_and_retry_on_failure(monkeypatch, tmp_path, sanitizer):
+    kernel = jit._TileJitKernel(lambda: None, arch=jit.NpuArch.DAV_3510, compile_timeout=30)
+    cg = jit.CodegenResult(
+        build_dir=str(tmp_path), content="", kernel_name="probe", bisheng_cross_sync=False,
+        needs_print_debug=False, has_vector=True, sanitizer=sanitizer,
+    )
+    monkeypatch.setattr(jit, "_setup_arch_env", lambda arch: arch)
+    monkeypatch.setattr(jit, "_parse_ir", Mock(return_value=None))
+    monkeypatch.setattr(jit, "_codegen", Mock(return_value=cg))
+    monkeypatch.setattr(jit, "_build_jit_so", Mock(return_value="unused.so"))
+    monkeypatch.setattr(jit, "_build_debug_compile_cmd", Mock(return_value=None))
+    entry = Mock(return_value=None)
+    bind = Mock(side_effect=[RuntimeError("bind failed"), entry])
+    unused = Mock(side_effect=AssertionError("unexpected binding path"))
+    monkeypatch.setattr(jit, "_build_launch_entry", unused if sanitizer else bind)
+    monkeypatch.setattr(jit, "_build_sanitizer_entry", bind if sanitizer else unused)
+    bound = kernel._bind_static_shapes(None)
+    with pytest.raises(RuntimeError, match="bind failed"):
+        kernel._compile_variant(jit._NO_SPEC, bound)
+    assert not kernel._compiled_by_signature
+
+    start = threading.Barrier(2, timeout=10)
+
+    def compile_variant(_):
+        start.wait()
+        return kernel._compile_variant(jit._NO_SPEC, bound)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first, second = pool.map(compile_variant, range(2))
+    assert first is second
+    assert first.entry is entry
+    assert kernel._ensure_compiled(()) is first
+    for _ in range(2):
+        jit._launch(first, (), 1, None)
+    assert bind.call_count == 2
+    assert entry.call_count == 2
 
 
 def test_aicpu_same_signature_compiles_once_while_other_shapes_progress(monkeypatch):

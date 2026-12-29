@@ -10,6 +10,7 @@
 
 from dataclasses import replace
 import importlib
+from unittest.mock import Mock
 
 from pypto_pro import ir
 from pypto_pro._errors import InvalidArgument, InvalidType, NameNotFound
@@ -71,6 +72,7 @@ def test_name_is_shared_by_ir_launch_sk_and_profiling(name, mode, arch, monkeypa
     assert cg.kernel_name == expected
     assert f"void {expected}_impl(" in cg.content
     monkeypatch.setattr(jit, "_compile_shared_library", lambda *_args: "unused.so")
+    monkeypatch.setattr(jit, "_build_launch_entry", Mock())
     monkeypatch.setattr(jit, "_codegen", lambda *_args, **_kwargs: cg)
     monkeypatch.setattr(jit, "_setup_arch_env", lambda arch: arch)
     monkeypatch.setattr(jit, "_parse_ir", lambda *_args, **_kwargs: prepared)

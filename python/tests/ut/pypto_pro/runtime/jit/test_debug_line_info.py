@@ -145,7 +145,7 @@ def test_jit_emits_line_info_and_reuses_compilation(tmp_path, monkeypatch, jit_p
         generated.append(cg)
         return "unused.so"
 
-    monkeypatch.setattr(jit, "_build_jit_so", compile_stub)
+    _stub_compile_and_bind(monkeypatch, compile_stub)
     kernel = pl.jit(compile_body, arch="3510", auto_mutex=False)
     compiled = kernel._ensure_compiled(())
     assert kernel._ensure_compiled(()) is compiled
@@ -166,7 +166,7 @@ def test_jit_debug_line_info_option(direct, debug_line_info, tmp_path, monkeypat
         generated.append(cg)
         return "unused.so"
 
-    monkeypatch.setattr(jit, "_build_jit_so", compile_stub)
+    _stub_compile_and_bind(monkeypatch, compile_stub)
     options = dict(arch="3510", auto_mutex=False, debug_line_info=debug_line_info)
     kernel = pl.jit(compile_body, **options) if direct else pl.jit(**options)(compile_body)
     compiled = kernel._ensure_compiled(())
@@ -431,3 +431,11 @@ def jit_programs(monkeypatch):
     monkeypatch.setattr(jit, "_codegen_target_cce", capture(jit._codegen_target_cce))
     monkeypatch.setattr(aicpu_compile, "generate_aicpu_bare_body", capture(aicpu_compile.generate_aicpu_bare_body))
     return programs
+
+
+# Keep helpers below the kernels whose source lines are checked against golden files.
+def _stub_compile_and_bind(monkeypatch, compile_stub):
+    from unittest.mock import Mock
+
+    monkeypatch.setattr(jit, "_build_jit_so", compile_stub)
+    monkeypatch.setattr(jit, "_build_launch_entry", Mock())

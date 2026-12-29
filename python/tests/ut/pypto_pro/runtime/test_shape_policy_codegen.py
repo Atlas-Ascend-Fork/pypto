@@ -16,6 +16,7 @@ entries and artifact suffixes.
 """
 
 import importlib
+from unittest.mock import Mock
 
 import pypto_pro.language as pl
 from pypto_pro.runtime.kernel import parse_target_program
@@ -65,6 +66,7 @@ def _reset_caches(kernel):
 def _install_fake_build(monkeypatch, kernel):
     _reset_caches(kernel)
     monkeypatch.setattr(jit_runtime, "_build_jit_so", lambda *a, **kw: "/fake/path.so")
+    monkeypatch.setattr(jit_runtime, "_build_launch_entry", Mock())
 
 
 def test_static_specialization_produces_different_artifacts():

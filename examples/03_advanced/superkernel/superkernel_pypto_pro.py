@@ -206,9 +206,11 @@ def test_superkernel_pro(device_id=None) -> None:
         print(f"Input shape: {tuple(x.shape)}")
         print(f"Output shape: {tuple(y.shape)}")
 
-    # Effective caps prove the early-start bits were preserved.
-    assert int(exp_tile_kernel._sk_cap) == int(EARLY_START_SET_CAP), exp_tile_kernel._sk_cap
-    assert int(add_one_tile_kernel._sk_cap) == int(EARLY_START_WAIT_CAP), add_one_tile_kernel._sk_cap
+    # Each dynamic kernel should have one compiled variant with its early-start bit intact.
+    exp_caps = [compiled.sk_cap for compiled in exp_tile_kernel._compiled_by_signature.values()]
+    add_one_caps = [compiled.sk_cap for compiled in add_one_tile_kernel._compiled_by_signature.values()]
+    assert exp_caps == [EARLY_START_SET_CAP], exp_caps
+    assert add_one_caps == [EARLY_START_WAIT_CAP], add_one_caps
 
     x = torch.randn(SHAPE, dtype=torch.float, device=device)
 

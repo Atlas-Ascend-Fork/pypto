@@ -194,6 +194,7 @@ def _report_trace(chunks, errors, details, wait, findings, regions, build_dir, k
     execution = _execution_summary(wait)
     occurrences = "EXACT" if trace == "COMPLETE" else finding_state
     lines = [f"===== kernel '{kernel_name}' launch {launch.launch_id} ({build_dir}) =====\n",
+             f"Host TID  : {threading.get_native_id()}\n"
              f"Execution : {execution}\nFindings  : {finding_state}\n"
              f"Occurrences: {occurrences}\nTrace     : {trace}\n"
              "Coverage  : NOT_ASSESSED (instrumentation coverage metadata unavailable)\n"]
@@ -265,6 +266,7 @@ def _report_interrupted(log_buffer, capacity, region_count, build_dir, kernel_na
     if launch.wait is not None:
         execution += f"; last ACL result {launch.wait.kind} (status {launch.wait.status})"
     lines = [f"----- interrupted kernel '{kernel_name}' launch {launch.launch_id} -----\n",
+             f"Host TID  : {threading.get_native_id()}\n"
              f"Execution : {execution}\n"]
     if _trace_status(False, regions) == "RECOVERED_PREFIX":
         lines.append("Trace     : RECOVERED_PREFIX\n")

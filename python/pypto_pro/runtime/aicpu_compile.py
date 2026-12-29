@@ -416,6 +416,7 @@ def compile_aicpu_variant(kernel, spec, bound_signature, static_signature):
         aicpu=True,
         source_file=source_file,
     )
+    compiled.entry = _jit._build_launch_entry(compiled)
     kernel._compiled_by_signature[(static_signature, dtype_hash, tilingkey_packed)] = compiled
     return compiled
 

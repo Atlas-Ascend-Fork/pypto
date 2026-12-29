@@ -12,7 +12,7 @@ import ctypes
 import re
 import signal
 import struct
-from threading import Event, Thread
+from threading import Event, Thread, get_native_id
 from types import SimpleNamespace
 
 from pypto_pro.runtime import sanitizer_runtime
@@ -138,6 +138,7 @@ def _section(text, start="----- interrupted kernel 'simt' launch"):
 def test_interrupt_reports_confirmed_findings_where_it_stopped_and_ends_the_process(tmp_path, monkeypatch):
     text, restores = _interrupted(tmp_path, monkeypatch, [_chunk(_lock(66), _lock(67))], HungRecovery(interrupt_at=1))
     section = _section(text)
+    assert f"Host TID  : {get_native_id()}" in section.splitlines()
     assert "Execution : INTERRUPTED by user" in section
     assert "Trace     : RECOVERED_PREFIX" in section
     assert "MUTEX_DOUBLE_LOCK" in section and "UNPAIRED_MUTEX_LOCK" not in section  # Only checks that need no end.
@@ -312,7 +313,9 @@ def test_nothing_is_read_or_analyzed_while_the_launch_only_waits(tmp_path, monke
     assert sanitizer_runtime._WAIT_WINDOW_MS == 5_000
     assert transport.calls == [("wait", 5_000)] * 4
     assert transport.reads == 0  # The complete launch is read through the regular path instead.
-    assert "Execution : COMPLETED" in (tmp_path / "pypto_sanitizer_report.txt").read_text()
+    report = (tmp_path / "pypto_sanitizer_report.txt").read_text()
+    assert f"Host TID  : {get_native_id()}" in report.splitlines()
+    assert "Execution : COMPLETED" in report
 
 
 def test_findings_after_several_pending_windows_are_reported_by_the_completed_launch(tmp_path):

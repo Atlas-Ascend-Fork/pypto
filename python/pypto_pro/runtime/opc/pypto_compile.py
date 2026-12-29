@@ -220,7 +220,7 @@ def _binary_tiling_parameter(kernel):
 
     func = kernel._func
     namespace = dict(getattr(func, "__globals__", {}))
-    namespace.update(kernel._closure_vars or {})
+    namespace.update(kernel._closure_scope())
     try:
         annotations = _get_annotations(func, namespace)
     except (NameError, TypeError, ValueError) as exc:

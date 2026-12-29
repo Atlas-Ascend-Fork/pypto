@@ -1148,7 +1148,7 @@ def probe_kernel_facts(
             source_info._line_offset,
             source_info._col_offset,
             strict_ssa=False,
-            closure_vars=kernel._closure_vars or {},
+            closure_vars=kernel._closure_scope(),
             auto_mutex=kernel._auto_mutex,
             auto_pipeline=True,
             debug_info=ir.IRDebugInfo(),

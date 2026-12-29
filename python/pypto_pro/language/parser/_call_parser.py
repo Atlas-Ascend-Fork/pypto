@@ -164,14 +164,6 @@ def _source_from_linecache(
     return None if result is None else (source_file, result[0], result[1])
 
 
-def _restore_linecache_entry(prev_entry) -> None:
-    """Restore the synthetic <string> linecache entry used for python -c parsing."""
-    if prev_entry is not None:
-        linecache.cache["<string>"] = prev_entry
-    else:
-        linecache.cache.pop("<string>", None)
-
-
 def _source_from_python_c(
     source_file: str,
     name: str,
@@ -190,13 +182,8 @@ def _source_from_python_c(
 
     code_str = sys.orig_argv[c_index + 1]
     code_lines = code_str.splitlines(keepends=True)
-    prev_entry = linecache.cache.get("<string>")
-    linecache.cache["<string>"] = (len(code_str), None, code_lines, "<string>")
-    try:
-        result = _find_entity_in_source(code_lines, name, entity_type, start_line_hint)
-        return None if result is None else (source_file, result[0], result[1])
-    finally:
-        _restore_linecache_entry(prev_entry)
+    result = _find_entity_in_source(code_lines, name, entity_type, start_line_hint)
+    return None if result is None else (source_file, result[0], result[1])
 
 
 def _get_source_info(entity: Callable | type, entity_type: str) -> tuple[str, list[str], int]:

@@ -17,6 +17,9 @@ configures it.
 """
 from __future__ import annotations
 
+import importlib
+from unittest.mock import Mock
+
 from pypto_pro._errors import InvalidArgument, NotSupported
 import pypto_pro.language as pl
 from pypto_pro.runtime.compile_config import get_jit_compile_config
@@ -257,6 +260,29 @@ def test_effective_sk_cap_keeps_none():
 )
 def test_effective_sk_cap_drops_unbacked_bits(sk_cap, content, expected):
     assert _effective_sk_cap(sk_cap, content) == expected
+
+
+def test_sk_cap_validation_is_local_to_each_variant(monkeypatch):
+    jit = importlib.import_module("pypto_pro.runtime.jit")
+    declared = pl.SkCap.CAP_2_EARLY_START_SET
+    kernel = jit._TileJitKernel(lambda: None, arch=NpuArch.DAV_3510, compile_timeout=30, sk_cap=declared)
+    monkeypatch.setattr(jit, "_setup_arch_env", lambda arch: arch)
+    monkeypatch.setattr(jit, "_parse_ir", lambda *args, **kwargs: None)
+    without_set = _cg(has_vector=True)
+    with_set = _cg(has_vector=True)
+    with_set.content = "AscendC::SetNextTaskStart();"
+    monkeypatch.setattr(jit, "_codegen", Mock(side_effect=[without_set, with_set]))
+    build = Mock(return_value="unused.so")
+    monkeypatch.setattr(jit, "_build_jit_so", build)
+    monkeypatch.setattr(jit, "_build_launch_entry", Mock())
+
+    bound = kernel._bind_static_shapes(None)
+    for key, expected in enumerate((pl.SkCap.CAP_0_SK_ONLY, declared)):
+        spec = jit._LaunchSpec(None, key, None, None, None)
+        compiled = kernel._compile_variant(spec, bound)
+        assert build.call_args.kwargs["sk_cap"] == expected
+        assert compiled.sk_cap == expected
+        assert kernel._sk_cap == declared
 
 
 @pytest.mark.parametrize(

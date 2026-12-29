@@ -92,6 +92,7 @@ def test_custom_name_matches_impl_call(delivery, monkeypatch, tmp_path):
             sources.append(cpp_path.read_text(encoding="utf-8"))
 
         monkeypatch.setattr("pypto_pro.runtime.aicpu_compile.build_aicpu_jit_so", fake_build)
+        monkeypatch.setattr(jit, "_build_launch_entry", MagicMock())
         compile_aicpu_variant(original_kernel, jit._NO_SPEC, None, ())
         source, = sources
         call = "return opt_aicpu_impl_aicpu("
@@ -489,12 +490,13 @@ def builds(monkeypatch, tmp_path, aicpu_kernel):
 
     def _fake_build(out_dir, op_name, cpp_path, host_path, so_path, arch, timeout):
         Path(out_dir).mkdir(parents=True, exist_ok=True)
-        Path(so_path).write_bytes(b"")  # CompiledKernel only stores the path string
+        Path(so_path).write_bytes(b"")
         calls.append((op_name, out_dir))
 
     import pypto_pro.runtime.aicpu_compile as aicpu_compile
 
     monkeypatch.setattr(aicpu_compile, "build_aicpu_jit_so", _fake_build)
+    monkeypatch.setattr(jit, "_build_launch_entry", MagicMock())
 
     return calls
 
@@ -526,6 +528,8 @@ def test_static_axis_change_recompiles(aicpu_kernel, builds):
 def test_replay_hits_cache(aicpu_kernel, builds):
     first = _launch(aicpu_kernel, 4)
     again = _launch(aicpu_kernel, 4)
+    jit._build_launch_entry.assert_called_once_with(first)
+    assert first.entry is jit._build_launch_entry.return_value
     assert first is again, "same static signature must reuse the cached variant"
     assert len(builds) == 1
     assert len(aicpu_kernel._compiled_by_signature) == 1

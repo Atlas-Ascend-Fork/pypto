@@ -516,6 +516,7 @@ def test_simd_validates_before_submission(monkeypatch, simd_library):
     record, calls = _packed_recorder(2)
     params = make_launch_param([_tensor_spec("x", DataType.FP32, [8]), _scalar_spec("scale", DataType.FP32)])
     compiled = _compiled_simd(simd_library(record), params)
+    compiled.entry = _build_launch_entry(compiled)
     with monkeypatch.context() as patch:
         dtype = MagicMock(return_value=torch.int32)
         patch.setattr(_MockTensor, "dtype", property(dtype), raising=False)
@@ -610,7 +611,7 @@ def test_simd_reuses_codegen_launch_param_and_native_entry(monkeypatch, simd_lib
     monkeypatch.setattr(_jit, "_bind_kernel_launch", bind)
     compiled = _compiled_simd(simd_library(record), cg.launch_param, kernel_name="copy")
     assert compiled.launch_param is cg.launch_param
-    bind.assert_not_called()
+    compiled.entry = _build_launch_entry(compiled)
     monkeypatch.setattr(_jit, "ctypes", None)
     stream = SimpleNamespace(device=_mock_device("npu:0"), _as_parameter_=42)
     for rows in (3, 7):
@@ -716,6 +717,7 @@ def test_simt_kernel_uses_shared_launch_entry(monkeypatch):
         ],
         simt_kernel=True,
     )
+    compiled.entry = _build_launch_entry(compiled)
     grid = (4, 1, 1)
     thread_block = (256, 1, 1)
 
@@ -766,6 +768,7 @@ def test_aicpu_launch_validates_tensor_arguments(monkeypatch, explicit_stream, s
         aicpu=True,
     )
 
+    compiled.entry = _build_launch_entry(compiled)
     if same_device and contiguous:
         _jit._launch(compiled, args, 1, stream)
         run.assert_called_once()
@@ -1417,6 +1420,7 @@ def test_aicore_cached_entry_tracks_current_stream_device(monkeypatch, simd_libr
     lib = _FakeLib(simd=True, packed=True)
     params = make_launch_param([_tensor_spec("src", DataType.INT32, [4])])
     compiled = _compiled_simd(simd_library(lib.call_kernel), params)
+    compiled.entry = _build_launch_entry(compiled)
     kernel = _jit._TileJitKernel(copy, arch=NpuArch.DAV_3510)
     validate_arch = MagicMock()
     monkeypatch.setattr(kernel, "_validate_launch_arch", validate_arch)
@@ -1578,6 +1582,7 @@ def test_cached_launch_passes_actual_stream_without_python_query(monkeypatch, si
         compiled = CompiledKernel("<fake>", param_specs=[], simt_kernel=True, target=target)
     else:
         compiled = _compiled_simd(simd_library(lib.call_kernel), make_launch_param(), target=target)
+    compiled.entry = _build_launch_entry(compiled)
     launch_config = ((12, 2, 1), (32, 1, 1)) if simt_kernel else 12
     geometry = (12, 2, 1, 32, 1, 1) if simt_kernel else (12,)
     _jit._launch(compiled, (), launch_config, None)
@@ -1615,6 +1620,7 @@ def test_large_request_saturates_before_native_abi_conversion(simd_library, requ
     """A valid Python upper bound must not wrap to zero or one before the native resource clamp."""
     lib = _FakeLib(simd=True)
     compiled = _compiled_simd(simd_library(lib.call_kernel), make_launch_param())
+    compiled.entry = _build_launch_entry(compiled)
     _jit._launch(compiled, (), requested, _FAKE_STREAM)
     assert lib.call_kernel.calls[-1][0] == 0xFFFFFFFF
 
@@ -1750,6 +1756,7 @@ def test_capture_log_uses_native_block_count(monkeypatch, simd_library, caplog):
     npu_module.npu.is_current_stream_capturing.return_value = True
     monkeypatch.setitem(sys.modules, "torch_npu", npu_module)
     compiled = _compiled_simd(simd_library(lib.call_kernel), make_launch_param())
+    compiled.entry = _build_launch_entry(compiled)
     with caplog.at_level(logging.WARNING):
         _jit._launch(compiled, (), 12, _FAKE_STREAM)
     npu_module.npu.is_current_stream_capturing.assert_not_called()

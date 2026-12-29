@@ -15,7 +15,6 @@ from concurrent.futures import Future
 from concurrent.futures import TimeoutError as FutureTimeoutError
 import ctypes
 from dataclasses import dataclass
-from functools import cache
 from math import ceil
 import os
 import threading
@@ -197,7 +196,15 @@ class AclRecovery:
         return host.raw
 
 
-@cache
+_ACL_RECOVERY_LOCK = threading.Lock()
+_acl_recovery: AclRecovery | None = None
+
+
 def get_acl_recovery() -> AclRecovery:
     """Return the process-local recovery transport."""
-    return AclRecovery()
+    global _acl_recovery
+    # All callers must share the same active-context set, even on first use.
+    with _ACL_RECOVERY_LOCK:
+        if _acl_recovery is None:
+            _acl_recovery = AclRecovery()
+        return _acl_recovery

@@ -1307,7 +1307,7 @@ def _prepare_parse_input(
         with span_source(pipeline_spans.get_span):
             source_info._func_def = transform_pipeline(
                 source_info._func_def,
-                kernel._closure_vars or {},
+                kernel._closure_scope(),
                 kernel._pipeline,
                 facts=facts,
                 tilingkey_consts=concrete_key,
@@ -2316,17 +2316,14 @@ def _launch(
     launch_config: int | tuple[tuple[int, int, int], tuple[int, int, int]],
     stream,
 ):
-    """Launch one compiled kernel, binding its entry closure on first use.
+    """Launch one compiled kernel using its pre-bound entry.
 
     Kept as a module-level function rather than inlined into the launcher so test
     infrastructure has a single seam to stub out (see the PARALLEL_COMPILE conftest,
     which replaces this to discover kernels without touching the device). ``args`` is
     passed as a tuple, not ``*args``, so the hot path does not rebuild it.
     """
-    entry = compiled.entry
-    if entry is None:
-        entry = compiled.entry = _build_launch_entry(compiled)
-    result = entry(args, launch_config, stream)
+    result = compiled.entry(args, launch_config, stream)
     if result is None:
         return None
     if result < 0 or _launch_logger.isEnabledFor(logging.INFO):
@@ -2721,6 +2718,19 @@ def jit(
         return decorator
 
 
+def _snapshot_closure_vars(closure_vars) -> dict:
+    """Freeze name bindings once per kernel so all parse stages see the same scope."""
+    if not isinstance(closure_vars, ChainMap):
+        return dict(closure_vars or {})
+
+    # Copy each dict directly to avoid a live ChainMap lookup after a global
+    # has been deleted. Merge globals first so captured locals take precedence.
+    snapshot = {}
+    for scope in reversed(closure_vars.maps):
+        snapshot.update(scope.copy())
+    return snapshot
+
+
 @dataclasses.dataclass(frozen=True)
 class _LaunchSpec:
     """All compile-time specialization data for one kernel variant."""
@@ -2779,6 +2789,8 @@ class _TileJitKernel:
         self._enable_debug_print = enable_debug_print
         self._name = name
         self._closure_vars = closure_vars
+        self._closure_snapshot: dict | None = None
+        self._closure_lock = threading.Lock()
         self._pipeline = pipeline
         self._tilingkey_schema = tilingkey_schema
         self._datatype_schema = datatype_schema
@@ -2794,7 +2806,7 @@ class _TileJitKernel:
         self._compile_timeout = compile_timeout
         self._sanitizer = sanitizer
         self._debug_line_info = debug_line_info
-        self._sk_cap = sk_cap
+        self.__sk_cap = sk_cap
         self._schedmode = schedmode
 
         self._shape_signature_spec = KernelSignatureSpec.from_callable(func, closure_vars)
@@ -2830,6 +2842,20 @@ class _TileJitKernel:
         )
         self.__name__ = func.__name__
         self.__doc__ = func.__doc__
+
+    @property
+    def _sk_cap(self) -> SkCap | None:
+        """Declared capability mask shared by all variants, before source validation."""
+        return self.__sk_cap
+
+    def _closure_scope(self) -> dict:
+        """Name bindings frozen once per kernel so every parse stage sees one scope."""
+        if self._closure_snapshot is None:
+            # Different variants can parse concurrently under separate compile locks.
+            with self._closure_lock:
+                if self._closure_snapshot is None:
+                    self._closure_snapshot = _snapshot_closure_vars(self._closure_vars)
+        return self._closure_snapshot
 
     def __getitem__(self, key):
         """Support SIMD block dimensions and SIMT grid/thread block launch configurations.
@@ -3098,16 +3124,15 @@ class _TileJitKernel:
 
     def _resolve_compile_options(self, cg: CodegenResult, arch: NpuArch):
         """Resolve compile, launch-budget and debug-rebuild options once per variant."""
-        sk_cap = self._sk_cap
-        if sk_cap is not None and (sk_cap & EARLY_START_MASK):
-            effective_sk_cap = _effective_sk_cap(sk_cap, cg.content)
-            if effective_sk_cap != sk_cap:
-                logging.warning(
-                    "kernel '%s' declares sk_cap=%d but the generated source does not call the "
-                    "matching early-start interface; dropping the unbacked bits -> %d",
-                    self.__name__, int(sk_cap), int(effective_sk_cap),
-                )
-                sk_cap = effective_sk_cap
+        # Keep source validation local to this variant so the build and its metadata agree.
+        declared_sk_cap = self._sk_cap
+        effective_sk_cap = _effective_sk_cap(declared_sk_cap, cg.content)
+        if effective_sk_cap != declared_sk_cap:
+            logging.warning(
+                "kernel '%s' declares sk_cap=%d but the generated source does not call the "
+                "matching early-start interface; dropping the unbacked bits -> %d",
+                self.__name__, int(declared_sk_cap), int(effective_sk_cap),
+            )
 
         uses_global_sync = _uses_global_sync(cg.content)
         if self._schedmode is None:
@@ -3131,7 +3156,7 @@ class _TileJitKernel:
             from pypto import pypto_impl
 
             compile_timeout = pypto_impl.CurrentScope().GetAllConfig().get("host.compile_timeout", 600)
-        return target, sk_cap, effective_schedmode, compile_timeout
+        return target, effective_sk_cap, effective_schedmode, compile_timeout
 
     def _compile_variant(self, spec: _LaunchSpec, bound_signature):
         """Serialize misses for one signature across launch and precompile on both backends."""
@@ -3177,14 +3202,14 @@ class _TileJitKernel:
         if cg is None:
             raise RuntimeFailure(f"Failed to generate code for kernel '{self.__name__}'")
 
-        target, sk_cap, effective_schedmode, compile_timeout = self._resolve_compile_options(cg, arch)
+        target, effective_sk_cap, effective_schedmode, compile_timeout = self._resolve_compile_options(cg, arch)
         lib_path = _build_jit_so(
             cg,
             arch,
             clean_up=False,
             compile_timeout=compile_timeout,
             target=target,
-            sk_cap=sk_cap,
+            sk_cap=effective_sk_cap,
             schedmode=effective_schedmode,
         )
         if lib_path is None:
@@ -3206,7 +3231,7 @@ class _TileJitKernel:
             source_file=cg.source_file,
             simt_kernel=cg.simt_kernel,
             needs_print_debug=cg.needs_print_debug,
-            sk_cap=sk_cap,
+            sk_cap=effective_sk_cap,
         )
         compiled.debug_cmd = _build_debug_compile_cmd(compiled)
         if cg.sanitizer:
@@ -3215,7 +3240,9 @@ class _TileJitKernel:
             # launches via the upstream entry, builds the single report file
             # and scans it for detections.
             compiled.entry = _build_sanitizer_entry(compiled, cg.build_dir)
-        # Unified install: write to the same cache and key the lookup above reads.
+        else:
+            compiled.entry = _build_launch_entry(compiled)
+        # Cache hits bypass the compile lock, so publish only a fully bound variant.
         self._compiled_by_signature[(static_signature, dtype_hash, tilingkey_packed)] = compiled
         return compiled
 
