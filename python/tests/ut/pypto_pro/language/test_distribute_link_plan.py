@@ -133,8 +133,12 @@ def test_validate_links(monkeypatch):
     a, b = _link(0, 1), _link(0, 1, 1)
     x, y = _link(1, 0), _link(1, 0, 1)
     group = FakeGroup()
-    remote = pld._local_link_plan(FakeGroup(1), [[y], [x], [x]])
+    remote = pld._local_link_plan(FakeGroup(1), [[x], [x], [y]])
     assert pld.validate_links(group, [[a, a], [b]]) is None
+
+    remote = pld._local_link_plan(FakeGroup(1), [[y], [x], [x]])
+    with pytest.raises(ValueError, match="deadlock"):
+        pld.validate_links(group, [[a, a], [b]])
 
     for links, message in [
         ([[a], [b]], "URMA"),
@@ -157,6 +161,40 @@ def test_validate_links(monkeypatch):
     remote = "links[0] must not be empty"
     with pytest.raises(ValueError, match="rank 1: .*empty"):
         pld.validate_links(group, [[a]])
+
+
+@pytest.mark.parametrize("offsets, blocked_group", [
+    pytest.param((1, 2, 3), 0, id="ring_order"),
+    pytest.param((1, -1), 0, id="ring_subset"),
+    pytest.param((2, 1, -1), 1, id="ring_after_first_group"),
+])
+def test_validate_links_rejects_ring_deadlock(monkeypatch, offsets, blocked_group):
+    import torch.distributed as dist
+
+    def topology(group):
+        rank = group.rank()
+        links = [_link(rank, peer) for peer in range(4) if peer != rank]
+        return SimpleNamespace(layers=[SimpleNamespace(id=0, links=links)])
+
+    def gather(out, local, group):
+        out[0] = local
+        for rank in range(1, 4):
+            out[rank] = pld._local_link_plan(FakeGroup(rank, 4), plans[rank])
+
+    monkeypatch.setattr(pld, "Link", SimpleNamespace)
+    monkeypatch.setattr(pld, "get_topology", topology)
+    monkeypatch.setattr(dist, "all_gather_object", gather)
+    links = [[_link(rank, (rank + offset) % 4) for offset in offsets] for rank in range(4)]
+    plans = [[[link] for link in row] for row in links]
+    with pytest.raises(ValueError, match=rf"deadlock.*rank \d+ links\[{blocked_group}\]"):
+        pld.validate_links(FakeGroup(0, 4), plans[0])
+
+    # Submitting all peers together or in ascending rank order breaks the cycle.
+    for plan in plans:
+        plan.sort(key=lambda queue: queue[0].dst.rank)
+    assert pld.validate_links(FakeGroup(0, 4), plans[0]) is None
+    plans = [[row] for row in links]
+    assert pld.validate_links(FakeGroup(0, 4), plans[0]) is None
 
 
 def test_validate_links_roce_and_scale_out(monkeypatch):

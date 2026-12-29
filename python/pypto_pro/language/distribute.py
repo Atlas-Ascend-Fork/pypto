@@ -9,9 +9,9 @@
 
 from __future__ import annotations
 
-from collections import Counter
 from collections.abc import Sequence
 import enum
+from graphlib import CycleError, TopologicalSorter
 from typing import TYPE_CHECKING
 
 from pypto import pypto_impl
@@ -815,7 +815,7 @@ def _local_link_plan(group, links):
 
     if not isinstance(links, Sequence) or not links:
         raise ValueError("links must be a non-empty sequence of link groups")
-    counts = Counter()
+    link_groups = {}
     for i, queue in enumerate(links):
         if not isinstance(queue, Sequence) or not queue:
             raise ValueError(f"links[{i}] must be a non-empty sequence of links")
@@ -834,20 +834,21 @@ def _local_link_plan(group, links):
                 local = src
             elif src != local:
                 raise ValueError(f"links[{i}] must share one local endpoint")
-            counts[link.protocol, src, dst] += 1
-    return ub_layers, counts
+            link_groups.setdefault((link.protocol, src, dst), []).append(i)
+    return ub_layers, link_groups
 
 
 def validate_links(group: dist.ProcessGroup, links: Sequence[Sequence[Link]]) -> None:
-    """Collectively check a URMA link plan before calling :func:`create_window`.
+    """Collectively check a URMA/ROCE link plan before calling :func:`create_window`.
 
     All ranks in ``group`` must pass their local ``links`` in the same format as
-    :func:`create_window`. Each group must share a local UB_CTP endpoint. Reverse
-    endpoints and counts must match, but grouping and order may differ. The
-    lowest reachable UB_MEM layer is inferred from the topology for each peer.
+    :func:`create_window`. Each group must share one protocol and local endpoint.
+    Reverse endpoints and counts must match. Grouping and order may differ as
+    long as acquiring one group at a time creates no circular wait. The lowest
+    reachable UB_MEM layer is inferred from the topology for each peer.
 
     Raises:
-        ValueError: any rank has an invalid plan or a peer pair disagrees.
+        ValueError: a rank has an invalid plan, peers disagree, or acquisition would deadlock.
     """
     import torch.distributed as dist
 
@@ -862,17 +863,34 @@ def validate_links(group: dist.ProcessGroup, links: Sequence[Sequence[Link]]) ->
     for rank, plan in enumerate(plans):
         if isinstance(plan, str):
             raise ValueError(f"rank {rank}: {plan}")
-    ub_layers, link_counts = zip(*plans)
-    for rank, counts in enumerate(link_counts):
+    ub_layers, link_groups = zip(*plans)
+    order = TopologicalSorter()
+    for rank, groups in enumerate(link_groups):
         for peer in range(rank):
             layer, reverse = ub_layers[rank].get(peer), ub_layers[peer].get(rank)
             if layer != reverse:
                 raise ValueError(f"UB_MEM layer mismatch between ranks {rank} and {peer}: {layer} vs {reverse}")
-        for (protocol, src, dst), count in counts.items():
-            reverse = link_counts[dst[0]][protocol, dst, src]
-            if count != reverse:
+        for (protocol, src, dst), indices in groups.items():
+            peer = dst[0]
+            reverse = link_groups[peer].get((protocol, dst, src), ())
+            if len(indices) != len(reverse):
                 label = "ROCE" if protocol == CommProtocol.ROCE else "URMA"
-                raise ValueError(f"{label} link {src} -> {dst} has {count} entries but {reverse} in reverse")
+                raise ValueError(
+                    f"{label} link {src} -> {dst} has {len(indices)} entries but {len(reverse)} in reverse"
+                )
+
+            # Match repeated links in order. To finish group i, both ranks must
+            # have entered their matching groups, hence the dependencies on i-1 and j-1.
+            for i, j in zip(indices, reverse):
+                if i:
+                    order.add((rank, i), (rank, i - 1))
+                if j:
+                    order.add((rank, i), (peer, j - 1))
+    try:
+        order.prepare()
+    except CycleError as error:
+        cycle = " -> ".join(f"rank {rank} links[{i}]" for rank, i in reversed(error.args[1]))
+        raise ValueError(f"link group acquisition would deadlock: {cycle}") from None
 
 
 register_struct_impl(Window, WindowBuilder)

@@ -2378,6 +2378,32 @@ def test_explicit_link_plan_groupings(world_size: int = 4):
         torch.multiprocessing.spawn(explicit_grouping_worker, args=(nprocs, grouping), nprocs=nprocs)
 
 
+def deadlock_plan_worker(rank, nrank):
+    torch.npu.set_device(rank)
+    group = init_dist(rank, nrank)
+    plan = _default_links(group)
+    link_of = {queue[0].dst.rank: queue[0] for queue in plan}
+
+    # Ring order: every rank's first group pairs with the next rank's last group.
+    ring = [[link_of[(rank + offset) % nrank]] for offset in range(1, nrank)]
+    with pytest.raises(ValueError, match="deadlock"):
+        pld.validate_links(group, ring)
+
+    pld.validate_links(group, plan)
+    print(f"[rank {rank}] ring plan rejected, ascending plan accepted", flush=True)
+    dist.destroy_process_group()
+
+
+@pytest.mark.skip(reason="distributed python case")
+@pytest.mark.world_size(4)
+def test_explicit_link_plan_deadlock(world_size: int = 4):
+    nprocs = min(world_size, torch.npu.device_count())
+    if nprocs < 3:
+        print(f"[explicit deadlock] skipped: needs 3+ ranks, {nprocs} visible", flush=True)
+        return
+    torch.multiprocessing.spawn(deadlock_plan_worker, args=(nprocs,), nprocs=nprocs)
+
+
 if __name__ == '__main__':
     test_create_window()
     test_window_probe()
@@ -2418,3 +2444,4 @@ if __name__ == '__main__':
     test_buffer_channel_atomic32()
     test_channel_lock()
     test_explicit_link_plan_groupings()
+    test_explicit_link_plan_deadlock()
