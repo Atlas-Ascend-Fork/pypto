@@ -257,6 +257,62 @@ TILEOP void MatmulMX(TileRes& c, TileLeft& a, TileLeftScale& aScale, TileRight& 
         "[MatmulMX ERROR]: Shape dim size should be 2, 3 or 4 and Scale Shape dim size should be 3, 4 or 5");
     MatmulMXImpl(c, a, aScale, b, bScale, bias);
 }
+
+#if defined(PTO_NPU_ARCH_9201)
+// MXA16W4: Build an empty A-side scale TileTensor bound to address 0.
+template <typename TileLeft, typename TileRightScale>
+INLINE auto ConstructEmptyScaleATileTensor(TileLeft& a, TileRightScale& bScale)
+{
+    constexpr uint64_t shapeSizeA = Std::tuple_size<typename TileLeft::Shape>::value;
+    constexpr uint64_t shapeSizeBScale = Std::tuple_size<typename TileRightScale::Shape>::value;
+    constexpr auto scaleM = Std::tuple_element<shapeSizeA - SHAPE_DIM2, typename TileLeft::TileShape>::type::value;
+    constexpr auto
+        scaleK = Std::tuple_element<shapeSizeBScale - SHAPE_DIM3, typename TileRightScale::TileShape>::type::value;
+    constexpr bool isHif4A = Std::is_same_v<typename TileLeft::Type, hifloat4x2_t>;
+    using ScaleElem = Std::conditional_t<isHif4A, hif4_scale, float8_e8m0_t>;
+    constexpr size_t scaleInner = isHif4A ? 1 : 2;
+    using ScaleLayout = LocalLayout3Dim<scaleM, scaleK, scaleInner>;
+    TileTensor<ScaleElem, ScaleLayout, Hardware::L0A_MX> aScale(
+        static_cast<uint64_t>(0), Shape3Dim(static_cast<size_t>(GetTailShape<1>(a)),
+                                            static_cast<size_t>(GetTailShape<SHAPE_DIM2>(bScale)), scaleInner));
+    return aScale;
+}
+
+template <bool initMatrixC, typename TileRes, typename TileLeft, typename TileRight, typename TileRightScale>
+TILEOP void MatmulMX(TileRes& c, TileLeft& a, TileRight& b, TileRightScale& bScale)
+{
+    constexpr uint64_t shapeSizeC = Std::tuple_size<typename TileRes::Shape>::value;
+    constexpr uint64_t shapeSizeA = Std::tuple_size<typename TileLeft::Shape>::value;
+    constexpr uint64_t shapeSizeB = Std::tuple_size<typename TileRight::Shape>::value;
+    constexpr uint64_t shapeSizeBScale = Std::tuple_size<typename TileRightScale::Shape>::value;
+    static_assert(
+        (shapeSizeC == SHAPE_DIM2 || shapeSizeC == SHAPE_DIM3 || shapeSizeC == SHAPE_DIM4) &&
+            (shapeSizeA == SHAPE_DIM2 || shapeSizeA == SHAPE_DIM3 || shapeSizeA == SHAPE_DIM4) &&
+            (shapeSizeB == SHAPE_DIM2 || shapeSizeB == SHAPE_DIM3 || shapeSizeB == SHAPE_DIM4) &&
+            (shapeSizeBScale == SHAPE_DIM3 || shapeSizeBScale == SHAPE_DIM4 || shapeSizeBScale == MX_SCALE_MAX_DIM),
+        "[MatmulMX ERROR]: Tensor Shape dim size should be 2, 3 or 4 and Scale Shape dim size should be 3, 4 "
+        "or 5");
+    auto aScale = ConstructEmptyScaleATileTensor(a, bScale);
+    MatmulMXImpl<initMatrixC>(c, a, aScale, b, bScale);
+}
+
+template <typename TileRes, typename TileLeft, typename TileRight, typename TileRightScale, typename TileBias>
+TILEOP void MatmulMX(TileRes& c, TileLeft& a, TileRight& b, TileRightScale& bScale, TileBias& bias)
+{
+    constexpr uint64_t shapeSizeC = Std::tuple_size<typename TileRes::Shape>::value;
+    constexpr uint64_t shapeSizeA = Std::tuple_size<typename TileLeft::Shape>::value;
+    constexpr uint64_t shapeSizeB = Std::tuple_size<typename TileRight::Shape>::value;
+    constexpr uint64_t shapeSizeBScale = Std::tuple_size<typename TileRightScale::Shape>::value;
+    static_assert(
+        (shapeSizeC == SHAPE_DIM2 || shapeSizeC == SHAPE_DIM3 || shapeSizeC == SHAPE_DIM4) &&
+            (shapeSizeA == SHAPE_DIM2 || shapeSizeA == SHAPE_DIM3 || shapeSizeA == SHAPE_DIM4) &&
+            (shapeSizeB == SHAPE_DIM2 || shapeSizeB == SHAPE_DIM3 || shapeSizeB == SHAPE_DIM4) &&
+            (shapeSizeBScale == SHAPE_DIM3 || shapeSizeBScale == SHAPE_DIM4 || shapeSizeBScale == MX_SCALE_MAX_DIM),
+        "[MatmulMX ERROR]: Shape dim size should be 2, 3 or 4 and Scale Shape dim size should be 3, 4 or 5");
+    auto aScale = ConstructEmptyScaleATileTensor(a, bScale);
+    MatmulMXImpl(c, a, aScale, b, bScale, bias);
+}
+#endif
 // End of TileOp Interface Definitions for Ascend 950PR/Ascend 950DT Architecture
 #endif
 

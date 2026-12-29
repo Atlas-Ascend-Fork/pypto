@@ -430,9 +430,12 @@ TileShape TileShapeResolver::GetInputTileShape(const Operation& op, int index) c
             int base = 2;
             int aScaleIdx = -1, bScaleIdx = -1, biasIdx = -1, scaleIdx = -1;
             if (hasMX) {
-                aScaleIdx = base;
-                bScaleIdx = base + 1;
-                base += 2;
+                // MX 场景的 scale 操作数可能只有 B 侧（如 MXA16W4），按 scale 操作数个数区分。
+                const size_t mxScaleCount = iOperands.size() - static_cast<size_t>(hasBias) -
+                                            static_cast<size_t>(hasScale) - static_cast<size_t>(base);
+                aScaleIdx = mxScaleCount > 1 ? base : -1;
+                bScaleIdx = mxScaleCount > 1 ? base + 1 : base;
+                base += static_cast<int>(mxScaleCount);
             }
             if (hasBias) {
                 biasIdx = base++;

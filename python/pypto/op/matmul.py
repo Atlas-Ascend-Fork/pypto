@@ -187,7 +187,7 @@ def scaled_mm(
     out_dtype : dtype
         The data type of the output tensor.
     scale_a : Tensor
-        The left scale matrix for left operand matrix.
+        The left scale matrix for left operand matrix. MXA16W4 takes no A-side scale and must pass None.
     scale_b : Tensor
         The right scale matrix for right operand matrix.
 
@@ -294,12 +294,15 @@ def scaled_mm(
         __validate_4bit_nd_inner_axis(mat_a, mat_b)
         __validate_scaled_shape(mat_a, mat_b, scale_a, scale_b, optional_param, __mx_9201_scale_inner(scale_a, scale_b))
         __validate_out_dtype(mat_a.GetDataType(), out_dtype, extend_params, MX_9201_OUT_DTYPES)
-    else:
+    elif __is_mx_basic_arch():
         # Other platforms: original constraints.
         __validate_inputs(mat_a, mat_b, out_dtype, [a_trans, b_trans, c_matrix_nz, extend_params], MX_INPUT_COMBOS)
         __validate_scaled_inputs(mat_a, mat_b, scale_a, scale_b, extend_params)
         __validate_scaled_shape(mat_a, mat_b, scale_a, scale_b, optional_param)
         __validate_out_dtype(mat_a.GetDataType(), out_dtype, extend_params, MX_BASIC_OUT_DTYPES)
+
+    # MXA16W4 没有 A 侧 scale：向下传空 Tensor（与 bias_tensor 的缺省约定一致）
+    scale_a = scale_a if scale_a is not None else pypto_impl.Tensor()
 
     if mat_a.Dim() == 2:
         if extend_params is not None:
@@ -344,6 +347,9 @@ def scaled_mm(
 
 
 A2A3_ARCHS = ("DAV_1001", "DAV_2201")
+
+# Architectures that use the basic MX constraints in scaled_mm (all non-9201 architectures).
+MX_BASIC_ARCHS = ("DAV_1001", "DAV_2201", "DAV_3003", "DAV_3113", "DAV_3510", "DAV_5101")
 
 ARCH_9201 = ("DAV_9201",)
 
@@ -463,6 +469,10 @@ def __is_kirin9050_arch() -> bool:
     return soc_version == "Kirin9050"
 
 
+def __is_mx_basic_arch() -> bool:
+    return pypto_impl.GetNPUArch() in MX_BASIC_ARCHS
+
+
 def __is_9201_arch() -> bool:
     return pypto_impl.GetNPUArch() in ARCH_9201
 
@@ -485,8 +495,10 @@ def __mx_9201_scale_inner(input_scale1, input_scale2):
     """Scale inner axis on 9201: one b32 word per group for DT_HF4_SCALE, 2 for e8m0."""
     mx_inner = 2
     hif4_inner = 1
+    inner1 = hif4_inner if input_scale1 is not None and input_scale1.GetDataType() == pypto_impl.DataType.DT_HF4_SCALE \
+        else mx_inner
     return (
-        hif4_inner if input_scale1.GetDataType() == pypto_impl.DataType.DT_HF4_SCALE else mx_inner,
+        inner1,
         hif4_inner if input_scale2.GetDataType() == pypto_impl.DataType.DT_HF4_SCALE else mx_inner,
     )
 
@@ -778,7 +790,14 @@ def __validate_hif4_param(
 def __validate_scaled_inputs(input_tensor1, input_tensor2, input_scale1, input_scale2, extend_params) -> None:
     input_dim = input_tensor1.Dim()
     other_dim = input_tensor2.Dim()
-    scale_a_dim = input_scale1.Dim()
+    if input_scale2 is None:
+        raise PyptoError(0xF00002, ValueError("scale_b cannot be None; pass the right scale matrix."))
+    if input_scale1 is None and not __is_a16w4(input_tensor1, input_tensor2):
+        raise PyptoError(
+            0xF00002,
+            ValueError("Only MXA16W4 supports scale_a=None; pass the left scale matrix."),
+        )
+    scale_a_dim = input_scale1.Dim() if input_scale1 is not None else None
     scale_b_dim = input_scale2.Dim()
     supported_dims = (2, 3, 4)
 
@@ -789,9 +808,8 @@ def __validate_scaled_inputs(input_tensor1, input_tensor2, input_scale1, input_s
     ):
         raise PyptoError(0xF00003, RuntimeError("scaled_mm fp4 input only supports DT_FP4_E2M1."))
 
-    if (
-        input_scale1.Format() == pypto_impl.TileOpFormat.TILEOP_NZ
-        or input_scale2.Format() == pypto_impl.TileOpFormat.TILEOP_NZ
+    if input_scale2.Format() == pypto_impl.TileOpFormat.TILEOP_NZ or (
+        input_scale1 is not None and input_scale1.Format() == pypto_impl.TileOpFormat.TILEOP_NZ
     ):
         raise PyptoError(0xF00002, ValueError("Scale tensor must use ND format, NZ format is not supported currently."))
 
@@ -809,7 +827,16 @@ def __validate_scaled_inputs(input_tensor1, input_tensor2, input_scale1, input_s
             ),
         )
     expected_scale_dim = input_dim + 1
-    if scale_a_dim != scale_b_dim or scale_a_dim != expected_scale_dim:
+    if scale_a_dim is None:
+        if scale_b_dim != expected_scale_dim:
+            raise PyptoError(
+                0xF00003,
+                RuntimeError(
+                    "Tensor dimension mismatch. Expect scale_b_dim equal input_dim + 1 "
+                    f"({expected_scale_dim}), got scale_b_dim: {scale_b_dim}."
+                ),
+            )
+    elif scale_a_dim != scale_b_dim or scale_a_dim != expected_scale_dim:
         raise PyptoError(
             0xF00003,
             RuntimeError(
@@ -831,21 +858,21 @@ def __validate_a16w4_param(
     if not __is_a16w4(input_tensor1, input_tensor2):
         return
     __validate_mx_operand_format(input_tensor1, input_tensor2, "MXA16W4")
-    # A16W4 的 A 侧 scale 数值被硬件忽略，但 dtype 必须与 scale_b 同档（硬件按 mat_b 分档解析）
+    if input_scale1 is not None:
+        raise PyptoError(0xF00002, ValueError("MXA16W4 does not take scale_a; pass None."))
     expected_scale_dtype = (
         pypto_impl.DataType.DT_HF4_SCALE
         if input_tensor2.GetDataType() == pypto_impl.DataType.DT_HF4
         else pypto_impl.DataType.DT_FP8E8M0
     )
-    for scale_tensor, scale_name in ((input_scale1, "scale_a"), (input_scale2, "scale_b")):
-        if scale_tensor.GetDataType() != expected_scale_dtype:
-            raise PyptoError(
-                0xF00002,
-                ValueError(
-                    f"MXA16W4 {scale_name} dataType must be {expected_scale_dtype.name} for mat_b "
-                    f"{input_tensor2.GetDataType().name}, got {scale_tensor.GetDataType().name}."
-                ),
-            )
+    if input_scale2.GetDataType() != expected_scale_dtype:
+        raise PyptoError(
+            0xF00002,
+            ValueError(
+                f"MXA16W4 scale_b dataType must be {expected_scale_dtype.name} for mat_b "
+                f"{input_tensor2.GetDataType().name}, got {input_scale2.GetDataType().name}."
+            ),
+        )
     a_trans, b_trans, _, b_scale_trans = optional_param
     if a_trans or not b_trans:
         raise PyptoError(
@@ -928,6 +955,9 @@ def __validate_scaled_shape(input_tensor1, input_tensor2, input_scale1, input_sc
                             scale_inner=(2, 2)) -> None:
     a_trans, b_trans, a_scale_trans, b_scale_trans = optional_param
     align_64 = 64
+    if input_scale1 is None:
+        __validate_scaled_shape_b_only(input_tensor1, input_tensor2, input_scale2, optional_param, scale_inner)
+        return
     input_valid_shape = __get_valid_shape(input_tensor1)
     other_valid_shape = __get_valid_shape(input_tensor2)
     m_dim, ka_dim = (
@@ -977,6 +1007,49 @@ def __validate_scaled_shape(input_tensor1, input_tensor2, input_scale1, input_sc
     __validate_scale_m_dimensions(m_dim, m_scale_dim)
     __validate_scale_n_dimensions(n_dim, n_scale_dim)
     __validate_scale_k_alignment(ka_dim, k_a_scale0_dim, align_64)
+
+
+def __validate_scaled_shape_b_only(input_tensor1, input_tensor2, input_scale2, optional_param,
+                                   scale_inner=(2, 2)) -> None:
+    """MXA16W4 没有 A 侧 scale：只校验 B 侧 scale 的 Batch 轴、N 维、K 组数与内轴。"""
+    a_trans, b_trans, _, b_scale_trans = optional_param
+    align_64 = 64
+    input_valid_shape = __get_valid_shape(input_tensor1)
+    other_valid_shape = __get_valid_shape(input_tensor2)
+    _, ka_dim = (
+        (input_valid_shape[-2], input_valid_shape[-1])
+        if not a_trans
+        else (input_valid_shape[-1], input_valid_shape[-2])
+    )
+    n_dim = (other_valid_shape[-1]) if not b_trans else (other_valid_shape[-2])
+    scale2_valid_shape = __get_valid_shape(input_scale2)
+    other_shape = input_tensor2.GetShape()
+    scale2_shape = input_scale2.GetShape()
+    batch_dim = input_tensor1.Dim() - 2
+    for batch_idx in range(batch_dim):
+        if scale2_shape[batch_idx] != other_shape[batch_idx]:
+            raise PyptoError(
+                0xF00003,
+                RuntimeError(
+                    f"Scale batch dimension mismatch at axis {batch_idx}. Expected scale_b batch dimension to "
+                    f"equal the paired mat_b batch dimension {other_shape[batch_idx]}, got {scale2_shape[batch_idx]}."
+                ),
+            )
+    k_b_scale0_dim, n_scale_dim, k_b_scale1_dim = (
+        (scale2_valid_shape[-3], scale2_valid_shape[-2], scale2_valid_shape[-1])
+        if not b_scale_trans
+        else (scale2_valid_shape[-2], scale2_valid_shape[-3], scale2_valid_shape[-1])
+    )
+    if k_b_scale1_dim.is_concrete() and k_b_scale1_dim != scale_inner[1]:
+        raise PyptoError(
+            0xF00003,
+            RuntimeError(
+                "Scale Matrix Kscale1 dimension mismatch. Expect the last dimension of scale_b to equal "
+                f"{scale_inner[1]}, got scale_b: {k_b_scale1_dim}."
+            ),
+        )
+    __validate_scale_n_dimensions(n_dim, n_scale_dim)
+    __validate_scale_k_alignment(ka_dim, k_b_scale0_dim, align_64)
 
 
 def __validate_scale_k0_dimensions(k_a_scale0_dim, k_b_scale0_dim):

@@ -14,6 +14,9 @@
  */
 
 #include "codegen_op_npu.h"
+
+#include <algorithm>
+
 #include "codegen/utils/codegen_utils.h"
 #include "codegen/symbol_mgr/codegen_symbol.h"
 #include "securec.h"
@@ -58,15 +61,20 @@ std::string CodeGenOpNPU::PrintMatmulTileTensor(bool zeroC) const
         tensorWithMemType.emplace(operandType[i], QueryTileTensorNameByIdx(i));
     }
     bool hasBias = tensorWithMemType.count(OperandType::BUF_BT);
-    bool isMXMad = tensorWithMemType.count(OperandType::BUF_L0AMX) || tensorWithMemType.count(OperandType::BUF_L0BMX);
-    if (!isMXMad) {
+    // MXA16W4 没有 A 侧 scale：生成不带 scaleA 实参的 MatmulMX 调用。
+    bool hasAScale = tensorWithMemType.count(OperandType::BUF_L0AMX);
+    bool hasBScale = tensorWithMemType.count(OperandType::BUF_L0BMX);
+    if (!hasAScale && !hasBScale) {
         return PrintMatmulTileTensor(zeroC, tensorWithMemType);
     }
     std::ostringstream oss;
-    std::vector<std::string> mxParamList = {
-        tensorWithMemType[OperandType::BUF_L0C], tensorWithMemType[OperandType::BUF_L0A],
-        tensorWithMemType[OperandType::BUF_L0AMX], tensorWithMemType[OperandType::BUF_L0B],
-        tensorWithMemType[OperandType::BUF_L0BMX]};
+    std::vector<std::string> mxParamList = {tensorWithMemType[OperandType::BUF_L0C],
+                                            tensorWithMemType[OperandType::BUF_L0A]};
+    if (hasAScale) {
+        mxParamList.emplace_back(tensorWithMemType[OperandType::BUF_L0AMX]);
+    }
+    mxParamList.emplace_back(tensorWithMemType[OperandType::BUF_L0B]);
+    mxParamList.emplace_back(tensorWithMemType[OperandType::BUF_L0BMX]);
     oss << "MatmulMX";
     if (hasBias) {
         mxParamList.emplace_back(tensorWithMemType[OperandType::BUF_BT]);
@@ -83,6 +91,11 @@ std::string CodeGenOpNPU::GenCubeOp(bool zeroC) const
     if (isSupportTileTensor) {
         return PrintMatmulTileTensor(zeroC);
     }
+    const auto* operandEnd = operandType + operandCnt;
+    const bool hasAScale = std::find(operandType, operandEnd, OperandType::BUF_L0AMX) != operandEnd;
+    const bool hasBScale = std::find(operandType, operandEnd, OperandType::BUF_L0BMX) != operandEnd;
+    ASSERT(OperErr::OPERAND_TYPE_UNSUPPORTED, hasAScale || !hasBScale)
+        << "MXA16W4 requires TileTensor code generation.";
 
     unsigned uf = 0;
 

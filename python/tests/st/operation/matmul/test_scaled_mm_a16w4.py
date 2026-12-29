@@ -31,7 +31,6 @@ import pytest
 from testcase.scaled_mm_4bit_utils import (
     K_BLOCK_SIZE_32,
     K_BLOCK_SIZE_64,
-    e6m2_encode,
     hif4_decode,
     hif4_quantize,
     unpack_fp4_to_float32,
@@ -50,7 +49,6 @@ SHAPE_DIM_2 = 2
 class A16W4Inputs:
     a_npu: torch.Tensor
     b_npu: torch.Tensor
-    scale_a_npu: torch.Tensor
     scale_b_npu: torch.Tensor
     bias_npu: torch.Tensor
     golden: torch.Tensor
@@ -66,7 +64,6 @@ def scaled_mm_a16w4_kernel(
     a_tensor: pypto.Tensor([pypto.DYNAMIC, pypto.DYNAMIC]),
     b_tensor: pypto.Tensor([pypto.DYNAMIC, pypto.DYNAMIC], dtype=pypto.DT_FP4_E2M1),
     out_tensor: pypto.Tensor([pypto.DYNAMIC, pypto.DYNAMIC]),
-    scale_a_tensor: pypto.Tensor([pypto.STATIC, pypto.STATIC, pypto.STATIC], dtype=pypto.DT_FP8E8M0),
     scale_b_tensor: pypto.Tensor([pypto.STATIC, pypto.STATIC, pypto.STATIC], dtype=pypto.DT_FP8E8M0),
     bias_tensor: pypto.Tensor([pypto.STATIC, pypto.DYNAMIC]),
     config: A16W4Config,
@@ -88,13 +85,6 @@ def scaled_mm_a16w4_kernel(
             b_view = pypto.view(b_tensor, [vn, k], [n_offset, 0], valid_shape=[min(vn, n - n_offset), k])
 
             pypto.set_vec_tile_shapes(config.m_tile_shape[0], config.n_tile_shape[0], K_BLOCK_SIZE_32)
-            # A16W4 的 A 侧 scale 数值被硬件忽略，仍需按 [M, Ks, 2] 与 mat_b 的 e8m0 分档一致传入。
-            scale_a_view = pypto.view(
-                scale_a_tensor,
-                [vm, scale_k, SHAPE_DIM_2],
-                [m_offset, 0, 0],
-                valid_shape=[min(vm, m - m_offset), scale_k, SHAPE_DIM_2],
-            )
             scale_b_view = pypto.view(
                 scale_b_tensor,
                 [vn, scale_k, SHAPE_DIM_2],
@@ -113,7 +103,7 @@ def scaled_mm_a16w4_kernel(
                 a_view,
                 b_view,
                 config.out_dtype,
-                scale_a_view,
+                None,
                 scale_b_view,
                 a_trans=False,
                 b_trans=True,
@@ -129,7 +119,6 @@ def scaled_mm_a16w4_hf4_kernel(
     a_tensor: pypto.Tensor([pypto.DYNAMIC, pypto.DYNAMIC]),
     b_tensor: pypto.Tensor([pypto.DYNAMIC, pypto.DYNAMIC], dtype=pypto.DT_HF4),
     out_tensor: pypto.Tensor([pypto.DYNAMIC, pypto.DYNAMIC]),
-    scale_a_tensor: pypto.Tensor([pypto.STATIC, pypto.STATIC, pypto.STATIC], dtype=pypto.DT_HF4_SCALE),
     scale_b_tensor: pypto.Tensor([pypto.STATIC, pypto.STATIC, pypto.STATIC], dtype=pypto.DT_HF4_SCALE),
     bias_tensor: pypto.Tensor([pypto.STATIC, pypto.DYNAMIC]),
     config: A16W4Config,
@@ -151,13 +140,6 @@ def scaled_mm_a16w4_hf4_kernel(
             b_view = pypto.view(b_tensor, [vn, k], [n_offset, 0], valid_shape=[min(vn, n - n_offset), k])
 
             pypto.set_vec_tile_shapes(config.m_tile_shape[0], config.n_tile_shape[0], K_BLOCK_SIZE_32)
-            # A16W4 的 A 侧 scale 数值被硬件忽略，仍需按 [M, Ks, 1] 与 mat_b 的 HIF4 词一致传入。
-            scale_a_view = pypto.view(
-                scale_a_tensor,
-                [vm, scale_k, 1],
-                [m_offset, 0, 0],
-                valid_shape=[min(vm, m - m_offset), scale_k, 1],
-            )
             scale_b_view = pypto.view(
                 scale_b_tensor,
                 [vn, scale_k, 1],
@@ -176,7 +158,7 @@ def scaled_mm_a16w4_hf4_kernel(
                 a_view,
                 b_view,
                 config.out_dtype,
-                scale_a_view,
+                None,
                 scale_b_view,
                 a_trans=False,
                 b_trans=True,
@@ -221,7 +203,6 @@ def prepare_inputs(config: A16W4Config, device_id: int):
     output_m, output_n = config.output_shape
     scale_k = (k + K_BLOCK_SIZE_64 - 1) // K_BLOCK_SIZE_64
     b_packed_shape = [n, (k + 1) // SHAPE_DIM_2]
-    scale_a_shape = [m, scale_k, config.scale_inner]
     scale_b_shape = [n, scale_k, config.scale_inner]
 
     torch_a_dtype = A16W4Config.pto_to_torch(config.in_a_dtype)
@@ -250,24 +231,17 @@ def prepare_inputs(config: A16W4Config, device_id: int):
     if config.has_bias:
         bias_cpu = torch.rand([1, output_n], dtype=torch.float32).uniform_(-3, 3)
 
-    # A16W4 的 A 侧 scale 数值被硬件忽略：填 1.0 对应的编码值即可（FP4 用 e8m0=1.0，HF4 用 1.0 的 b32 词）
-    if config.in_b_dtype == pypto.DataType.DT_FP4_E2M1:
-        scale_a_cpu = torch.ones(scale_a_shape, dtype=torch.float32).to(torch.float8_e8m0fnu)
-    else:
-        scale_a_np = np.full(scale_a_shape, np.uint32(e6m2_encode(1.0)), dtype=np.uint32)
-        scale_a_cpu = torch.from_numpy(scale_a_np)
-
+    # A16W4 没有 A 侧 scale：scale_a 由前端按 None 处理，无需构造输入。
     golden = _build_golden(config, mat_a_cpu, b_value_cpu, scale_b_for_golden, bias_cpu)
 
     a_npu = _to_npu(mat_a_cpu)
     b_npu = _to_npu(b_packed_cpu)
     if config.b_format == "NZ":
         b_npu = torch_npu.npu_format_cast(b_npu, 29)
-    scale_a_npu = _to_npu(scale_a_cpu)
     scale_b_npu = _to_npu(scale_b_cpu)
     bias_npu = _to_npu(bias_cpu) if bias_cpu is not None else None
 
-    return A16W4Inputs(a_npu, b_npu, scale_a_npu, scale_b_npu, bias_npu, golden)
+    return A16W4Inputs(a_npu, b_npu, scale_b_npu, bias_npu, golden)
 
 
 def run_scaled_mm_a16w4_test(case: dict):
@@ -290,7 +264,7 @@ def run_scaled_mm_a16w4_test(case: dict):
         if config.in_b_dtype == pypto.DataType.DT_FP4_E2M1
         else scaled_mm_a16w4_hf4_kernel
     )
-    kernel(inputs.a_npu, inputs.b_npu, out_npu, inputs.scale_a_npu, inputs.scale_b_npu, bias_npu, config)
+    kernel(inputs.a_npu, inputs.b_npu, out_npu, inputs.scale_b_npu, bias_npu, config)
 
     atol, rtol = A16W4Config.get_tolerance(case["out_dtype"])
     assert torch.allclose(out_npu.cpu(), inputs.golden, atol=atol, rtol=rtol), (
@@ -321,7 +295,6 @@ def run_scaled_mm_a16w4_demo(run_mode):
         a_tensor: pypto.Tensor([], pypto.DT_FP16),
         b_tensor: pypto.Tensor([], pypto.DT_FP4_E2M1),
         out_tensor: pypto.Tensor([], pypto.DT_FP16),
-        scale_a_tensor: pypto.Tensor([], pypto.DT_FP8E8M0),
         scale_b_tensor: pypto.Tensor([], pypto.DT_FP8E8M0),
     ):
         pypto.set_cube_tile_shapes([64, 64], [64, 64], [64, 64])
@@ -338,15 +311,14 @@ def run_scaled_mm_a16w4_demo(run_mode):
                 a_view = a_tensor[m_offset:m_offset + vm_view_size, :]
                 b_view = b_tensor[n_offset:n_offset + vn_view_size, :]
 
-                # A16W4 的 A 侧 scale 数值被硬件忽略，仍需按 [M, Ks, 2] 与 mat_b 的 e8m0 分档一致传入。
-                scale_a_view = scale_a_tensor[m_offset:m_offset + vm_view_size, :, :]
+                # A16W4 没有 A 侧 scale：直接传 None，只带 B 侧 scale。
                 scale_b_view = scale_b_tensor[n_offset:n_offset + vn_view_size, :, :]
 
                 out_view = pypto.scaled_mm(
                     a_view,
                     b_view,
                     pypto.DT_FP16,
-                    scale_a_view,
+                    None,
                     scale_b_view,
                     a_trans=False,
                     b_trans=True,
@@ -359,12 +331,11 @@ def run_scaled_mm_a16w4_demo(run_mode):
     device = "npu:0" if run_mode == "npu" else "cpu"
     a = torch.randn([m_size, k_size], dtype=torch.float32).uniform_(-3, 3).to(torch.float16).to(device)
     b = torch.randint(0, 255, [n_size, k_size // SHAPE_DIM_2], dtype=torch.int32).to(torch.uint8).to(device)
-    scale_a = torch.ones([m_size, scale_k, SHAPE_DIM_2], dtype=torch.float32).to(torch.float8_e8m0fnu).to(device)
     scale_b = torch.rand([n_size, scale_k, SHAPE_DIM_2], dtype=torch.float32).uniform_(0.5, 1.5)
     scale_b = scale_b.to(torch.float8_e8m0fnu).to(device)
     out = torch.zeros([m_size, n_size], dtype=torch.float16).to(device)
 
-    scaled_mm_a16w4_demo_kernel(a, b, out, scale_a, scale_b)
+    scaled_mm_a16w4_demo_kernel(a, b, out, scale_b)
 
 
 if __name__ == "__main__":

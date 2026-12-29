@@ -1316,7 +1316,10 @@ void OoOScheduler::UpdateL0MXMap(const std::vector<Operation*>& opList)
                     l0BMXTensor = l0Tensor;
                 }
             }
-            dualDstEngine_.GetL02L0MXMap()[l0ATensor] = l0AMXTensor;
+            // MXA16W4 没有 A 侧 scale：A 侧 scale 缺失时不登记 L0→L0MX 映射。
+            if (l0AMXTensor != nullptr) {
+                dualDstEngine_.GetL02L0MXMap()[l0ATensor] = l0AMXTensor;
+            }
             dualDstEngine_.GetL02L0MXMap()[l0BTensor] = l0BMXTensor;
         }
     }

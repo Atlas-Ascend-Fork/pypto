@@ -273,7 +273,13 @@ void SetMatmulAttrParam(const Operation& op, MatmulAttrParam& param)
 void SetTensorGraphNodes(const std::vector<LogicalTensorPtr>& operandVec, const LogicalTensorPtr& cTensorPtr,
                          const MatmulAttrParam& param, MatmulGraphNodes& tensorGraphNodes)
 {
-    size_t mxScaleSize = static_cast<size_t>(param.hasMXScale) * SHAPE_DIM2;
+    // MX 场景的 scale 操作数为 1 个（仅 B 侧 scale）或 2 个（A/B 侧 scale），由操作数个数区分。
+    const size_t mxScaleSize = param.hasMXScale ?
+                                   operandVec.size() - SHAPE_DIM2 -
+                                       static_cast<size_t>(param.hasScale + param.hasBias + param.gmAccumulationFlag) :
+                                   0;
+    ASSERT(MatmulErrorCode::ERR_PARAM_INVALID, mxScaleSize <= SHAPE_DIM2)
+        << "MX scale operand count must be 1 or 2, got: " << mxScaleSize;
     size_t operandVecSize = SHAPE_DIM2 +
                             static_cast<size_t>(param.hasScale + param.hasBias + param.gmAccumulationFlag) +
                             mxScaleSize;
@@ -289,9 +295,10 @@ void SetTensorGraphNodes(const std::vector<LogicalTensorPtr>& operandVec, const 
         << "bTensorPtr is nullptr, check input tensor B.";
     ASSERT(MatmulErrorCode::ERR_RUNTIME_NULLPTR, cTensorPtr != nullptr) << "cTensorPtr is nullptr.";
     tensorGraphNodes.outTensorPtr = cTensorPtr;
+    // MX 编码 0 表示无 scale，1 表示双 scale，2 表示只有 B scale。
+    const size_t mxMode = param.hasMXScale ? (mxScaleSize == SHAPE_DIM2 ? 1 : 2) : 0;
     size_t extraDim = static_cast<size_t>(param.hasScale) | (static_cast<size_t>(param.hasBias) << 1) |
-                      (static_cast<size_t>(param.gmAccumulationFlag) << 2) |
-                      (static_cast<size_t>(param.hasMXScale) << 3); // 2、3含义：编码偏移
+                      (static_cast<size_t>(param.gmAccumulationFlag) << 2) | (mxMode << 3); // 2、3含义：编码偏移
     switch (extraDim) {
         case 0: // 无bias，无scale, 无gmTensor
             break;
@@ -327,6 +334,22 @@ void SetTensorGraphNodes(const std::vector<LogicalTensorPtr>& operandVec, const 
             tensorGraphNodes.bScaleTensorPtr = operandVec[SHAPE_DIM3];
             tensorGraphNodes.biasTensorPtr = operandVec[SHAPE_DIM4];
             tensorGraphNodes.scaleTensorPtr = operandVec[SHAPE_DIM5];
+            break;
+        case 16: // 16含义: mxmatmul场景（仅 B scale，A16W4）
+            tensorGraphNodes.bScaleTensorPtr = operandVec[SHAPE_DIM2];
+            break;
+        case 17: // 17含义: 仅 B scale, 有scale
+            tensorGraphNodes.bScaleTensorPtr = operandVec[SHAPE_DIM2];
+            tensorGraphNodes.scaleTensorPtr = operandVec[SHAPE_DIM3];
+            break;
+        case 18: // 18含义: 仅 B scale, 有bias
+            tensorGraphNodes.bScaleTensorPtr = operandVec[SHAPE_DIM2];
+            tensorGraphNodes.biasTensorPtr = operandVec[SHAPE_DIM3];
+            break;
+        case 19: // 19含义: 仅 B scale, 有bias, 有scale
+            tensorGraphNodes.bScaleTensorPtr = operandVec[SHAPE_DIM2];
+            tensorGraphNodes.biasTensorPtr = operandVec[SHAPE_DIM3];
+            tensorGraphNodes.scaleTensorPtr = operandVec[SHAPE_DIM4];
             break;
         default:
             ASSERT(MatmulErrorCode::ERR_PARAM_INVALID, false) << "Invalid tensor graph";
@@ -739,12 +762,15 @@ static void Check9201OnlyMXScaleDtype(const Tensor& aTensor, const Tensor& aScal
     auto expectedScaleDtype = [](DataType matDtype) {
         return matDtype == DataType::DT_HF4 ? DataType::DT_HF4_SCALE : DataType::DT_FP8E8M0;
     };
-    const DataType expectedAScale = IsA16W4Combination(inDType, bDType) ? expectedScaleDtype(bDType) :
-                                                                          expectedScaleDtype(inDType);
-    CHECK(ExternalError::INVALID_TYPE, aScaleTensor.GetDataType() == expectedAScale)
-        << "aScale dataType must be " << DataType2String(expectedAScale) << " for input dataType "
-        << DataType2String(inDType) << " and weight dataType " << DataType2String(bDType) << ", but got "
-        << DataType2String(aScaleTensor.GetDataType());
+    // MXA16W4 没有 A 侧 scale：aScale 允许为空，为空时跳过 A 侧 dtype 校验。
+    if (aScaleTensor.GetStorage() != nullptr || !IsA16W4Combination(inDType, bDType)) {
+        const DataType expectedAScale = IsA16W4Combination(inDType, bDType) ? expectedScaleDtype(bDType) :
+                                                                              expectedScaleDtype(inDType);
+        CHECK(ExternalError::INVALID_TYPE, aScaleTensor.GetDataType() == expectedAScale)
+            << "aScale dataType must be " << DataType2String(expectedAScale) << " for input dataType "
+            << DataType2String(inDType) << " and weight dataType " << DataType2String(bDType) << ", but got "
+            << DataType2String(aScaleTensor.GetDataType());
+    }
     CHECK(ExternalError::INVALID_TYPE, bScaleTensor.GetDataType() == expectedScaleDtype(bDType))
         << "bScale dataType must be " << DataType2String(expectedScaleDtype(bDType)) << " for weight dataType "
         << DataType2String(bDType) << ", but got " << DataType2String(bScaleTensor.GetDataType());
@@ -972,9 +998,39 @@ Status CheckMatmulOperands(DataType outType, const Tensor& operand1, const Tenso
     return SUCCESS;
 }
 
+void CheckMXScaleOperandShape(const Tensor& scaleTensor)
+{
+    const bool allowDynamicShape = IsLiteNPU(Platform::Instance().GetSoc().GetNPUArch());
+    const Shape shape = scaleTensor.GetShape();
+    const size_t dim = shape.size();
+    const size_t offsetSize = scaleTensor.GetStorage()->offset.size();
+    CHECK(ExternalError::INVALID_SHAPE, dim >= SHAPE_DIM3) << "scale tensor dimension(" << dim << ") must be >= 3";
+    CHECK(ExternalError::INVALID_SHAPE, dim == offsetSize)
+        << "scale shape size(" << dim << ") != offset size(" << offsetSize << ")";
+    for (size_t i = 0; i < dim; ++i) {
+        CHECK(ExternalError::DYNAMIC_SHAPE_COMPUTE_UNSUPPORTED, shape[i] > 0 || (allowDynamicShape && shape[i] == -1))
+            << "scale dim[" << i << "] = " << shape[i]
+            << ". Shape dim must be a positive integer; on non-Kirin platforms, -1 (dynamic) must be resolved "
+            << "to a static shape via view in pypto.loop before this operation.";
+    }
+}
+
+void CheckMXScaleDim(const Tensor& scaleTensor, int64_t expectedScaleDim, const char* scaleName)
+{
+    const int64_t scaleTensorDim = scaleTensor.GetShape().size();
+    CHECK(ExternalError::INVALID_SHAPE, scaleTensorDim == expectedScaleDim)
+        << "For mxmatmul, the scale tensor must have one more dimension than the input tensor. Expected: "
+        << expectedScaleDim << ", " << scaleName << "Tensor dim: " << scaleTensorDim;
+    const int64_t scaleValidDim = scaleTensor.GetStorage()->GetDynValidShape().size();
+    CHECK(ExternalError::INVALID_SHAPE, scaleValidDim == expectedScaleDim)
+        << "MX scale valid shape dim must equal shape dim. " << scaleName << " valid=" << scaleValidDim
+        << " shape=" << expectedScaleDim;
+}
+
 void CheckMXMatmulShape(const Tensor& aTensor, const Tensor& aScaleTensor, const Tensor& bTensor,
                         const Tensor& bScaleTensor, const MatmulAttrParam& attrParam)
 {
+    const bool hasAScale = aScaleTensor.GetStorage() != nullptr;
     const int64_t aTensorDim = aTensor.GetShape().size();
     const int64_t bTensorDim = bTensor.GetShape().size();
     CHECK(ExternalError::INVALID_SHAPE, aTensorDim >= SHAPE_DIM2 && aTensorDim <= SHAPE_DIM4)
@@ -983,77 +1039,75 @@ void CheckMXMatmulShape(const Tensor& aTensor, const Tensor& aScaleTensor, const
         << "The dimensions of aTensor and bTensor must be equal. aTensor dim: " << aTensorDim
         << ", bTensor dim: " << bTensorDim;
 
-    const int64_t expectedScaleDim = aTensorDim + 1;
-    const int64_t aScaleTensorDim = aScaleTensor.GetShape().size();
-    const int64_t bScaleTensorDim = bScaleTensor.GetShape().size();
-    CHECK(ExternalError::INVALID_SHAPE, aScaleTensorDim == expectedScaleDim && bScaleTensorDim == expectedScaleDim)
-        << "For mxmatmul, the scale tensor must have one more dimension than the input tensor. Expected: "
-        << expectedScaleDim << ", aScaleTensor dim: " << aScaleTensorDim << ", bScaleTensor dim: " << bScaleTensorDim;
-
     const int64_t aTensorValidDim = aTensor.GetStorage()->GetDynValidShape().size();
     const int64_t bTensorValidDim = bTensor.GetStorage()->GetDynValidShape().size();
     CHECK(ExternalError::INVALID_SHAPE, aTensorValidDim == aTensorDim && bTensorValidDim == bTensorDim)
         << "MX operand valid shape dim must equal shape dim. aTensor valid=" << aTensorValidDim
         << " shape=" << aTensorDim << ", bTensor valid=" << bTensorValidDim << " shape=" << bTensorDim;
-    const int64_t aScaleValidDim = aScaleTensor.GetStorage()->GetDynValidShape().size();
-    const int64_t bScaleValidDim = bScaleTensor.GetStorage()->GetDynValidShape().size();
-    CHECK(ExternalError::INVALID_SHAPE, aScaleValidDim == expectedScaleDim && bScaleValidDim == expectedScaleDim)
-        << "MX scale valid shape dim must equal shape dim. aScale valid=" << aScaleValidDim
-        << " shape=" << expectedScaleDim << ", bScale valid=" << bScaleValidDim << " shape=" << expectedScaleDim;
+
+    const int64_t expectedScaleDim = aTensorDim + 1;
+    CheckMXScaleDim(bScaleTensor, expectedScaleDim, "bScale");
+    if (hasAScale) {
+        CheckMXScaleDim(aScaleTensor, expectedScaleDim, "aScale");
+    }
 
     const int64_t batchDim = aTensorDim - SHAPE_DIM2;
     for (int64_t batchIdx = 0; batchIdx < batchDim; ++batchIdx) {
-        const int64_t aBatchSize = aTensor.GetShape()[batchIdx];
         const int64_t bBatchSize = bTensor.GetShape()[batchIdx];
-        CHECK(ExternalError::INVALID_SHAPE, aScaleTensor.GetShape()[batchIdx] == aBatchSize)
-            << "aScaleTensor batch axis " << batchIdx
-            << " must equal the paired aTensor batch axis. Expected: " << aBatchSize
-            << ", but got: " << aScaleTensor.GetShape()[batchIdx];
         CHECK(ExternalError::INVALID_SHAPE, bScaleTensor.GetShape()[batchIdx] == bBatchSize)
             << "bScaleTensor batch axis " << batchIdx
             << " must equal the paired bTensor batch axis. Expected: " << bBatchSize
             << ", but got: " << bScaleTensor.GetShape()[batchIdx];
+        if (hasAScale) {
+            const int64_t aBatchSize = aTensor.GetShape()[batchIdx];
+            CHECK(ExternalError::INVALID_SHAPE, aScaleTensor.GetShape()[batchIdx] == aBatchSize)
+                << "aScaleTensor batch axis " << batchIdx
+                << " must equal the paired aTensor batch axis. Expected: " << aBatchSize
+                << ", but got: " << aScaleTensor.GetShape()[batchIdx];
+        }
     }
 
     const int64_t aDimIndex = aTensorDim - SHAPE_DIM2;
     const int64_t bDimIndex = bTensorDim - SHAPE_DIM2;
     const int64_t scaleDimIndex = expectedScaleDim - SHAPE_DIM3;
 
-    int64_t mSize = attrParam.transA ? aTensor.GetShape()[aDimIndex + 1] : aTensor.GetShape()[aDimIndex];
     int64_t nSize = attrParam.transB ? bTensor.GetShape()[bDimIndex] : bTensor.GetShape()[bDimIndex + 1];
     int64_t kSize = attrParam.transA ? aTensor.GetShape()[aDimIndex] : aTensor.GetShape()[aDimIndex + 1];
 
-    int64_t mScaleSize = attrParam.transAScale ? aScaleTensor.GetShape()[scaleDimIndex + 1] :
-                                                 aScaleTensor.GetShape()[scaleDimIndex];
-    int64_t kAScaleSize0 = attrParam.transAScale ? aScaleTensor.GetShape()[scaleDimIndex] :
-                                                   aScaleTensor.GetShape()[scaleDimIndex + 1];
     int64_t kBScaleSize0 = attrParam.transBScale ? bScaleTensor.GetShape()[scaleDimIndex + 1] :
                                                    bScaleTensor.GetShape()[scaleDimIndex];
     int64_t nScaleSize = attrParam.transBScale ? bScaleTensor.GetShape()[scaleDimIndex] :
                                                  bScaleTensor.GetShape()[scaleDimIndex + 1];
-    int64_t kAScaleSize1 = aScaleTensor.GetShape()[scaleDimIndex + SHAPE_DIM2];
     int64_t kBScaleSize1 = bScaleTensor.GetShape()[scaleDimIndex + SHAPE_DIM2];
-
-    CHECK(ExternalError::INVALID_SHAPE, kAScaleSize0 == kBScaleSize0)
-        << "Scale Matrix K dimension mismatch, kAScaleSize: " << kAScaleSize0 << ", kBScaleSize: " << kBScaleSize0;
-
-    // DT_HF4_SCALE carries one b32 word per group (inner axis 1); every other MX scale uses 2.
-    const int64_t expectedAScaleInner = aScaleTensor.GetDataType() == DataType::DT_HF4_SCALE ? 1 : NUM2;
     const int64_t expectedBScaleInner = bScaleTensor.GetDataType() == DataType::DT_HF4_SCALE ? 1 : NUM2;
-    CHECK(ExternalError::INVALID_SHAPE, kAScaleSize1 == expectedAScaleInner && kBScaleSize1 == expectedBScaleInner)
-        << "Scale Matrix Inner axis mismatch. Expected AScale Inner axis: " << expectedAScaleInner
-        << ", BScale Inner axis: " << expectedBScaleInner << ", got AScale Inner axis: " << kAScaleSize1
-        << ", BScale Inner axis: " << kBScaleSize1;
-
-    CHECK(ExternalError::INVALID_SHAPE, mSize == mScaleSize)
-        << "Scale Matrix M dimension mismatch, mScaleSize: " << mScaleSize << ", mSize: " << mSize;
-
+    CHECK(ExternalError::INVALID_SHAPE, kBScaleSize1 == expectedBScaleInner)
+        << "Scale Matrix Inner axis mismatch. Expected BScale Inner axis: " << expectedBScaleInner
+        << ", got BScale Inner axis: " << kBScaleSize1;
     CHECK(ExternalError::INVALID_SHAPE, nSize == nScaleSize)
         << "Scale Matrix N dimension mismatch, nScaleSize: " << nScaleSize << ", nSize: " << nSize;
-
-    CHECK(ExternalError::INVALID_SHAPE, kAScaleSize0 == CeilDiv(kSize, ALIGN_SIZE_64))
+    CHECK(ExternalError::INVALID_SHAPE, kBScaleSize0 == CeilDiv(kSize, ALIGN_SIZE_64))
         << "Scale Matrix K dimension does not match Input Matrix K. Expected: Scale Matrix K size = "
-        << CeilDiv(kSize, ALIGN_SIZE_64) << ", but got: " << kAScaleSize0;
+        << CeilDiv(kSize, ALIGN_SIZE_64) << ", but got: " << kBScaleSize0;
+
+    if (hasAScale) {
+        int64_t mSize = attrParam.transA ? aTensor.GetShape()[aDimIndex + 1] : aTensor.GetShape()[aDimIndex];
+        int64_t mScaleSize = attrParam.transAScale ? aScaleTensor.GetShape()[scaleDimIndex + 1] :
+                                                     aScaleTensor.GetShape()[scaleDimIndex];
+        int64_t kAScaleSize0 = attrParam.transAScale ? aScaleTensor.GetShape()[scaleDimIndex] :
+                                                       aScaleTensor.GetShape()[scaleDimIndex + 1];
+        int64_t kAScaleSize1 = aScaleTensor.GetShape()[scaleDimIndex + SHAPE_DIM2];
+        const int64_t expectedAScaleInner = aScaleTensor.GetDataType() == DataType::DT_HF4_SCALE ? 1 : NUM2;
+        CHECK(ExternalError::INVALID_SHAPE, kAScaleSize0 == kBScaleSize0)
+            << "Scale Matrix K dimension mismatch, kAScaleSize: " << kAScaleSize0 << ", kBScaleSize: " << kBScaleSize0;
+        CHECK(ExternalError::INVALID_SHAPE, kAScaleSize1 == expectedAScaleInner)
+            << "Scale Matrix Inner axis mismatch. Expected AScale Inner axis: " << expectedAScaleInner
+            << ", got AScale Inner axis: " << kAScaleSize1;
+        CHECK(ExternalError::INVALID_SHAPE, mSize == mScaleSize)
+            << "Scale Matrix M dimension mismatch, mScaleSize: " << mScaleSize << ", mSize: " << mSize;
+        CHECK(ExternalError::INVALID_SHAPE, kAScaleSize0 == CeilDiv(kSize, ALIGN_SIZE_64))
+            << "Scale Matrix K dimension does not match Input Matrix K. Expected: Scale Matrix K size = "
+            << CeilDiv(kSize, ALIGN_SIZE_64) << ", but got: " << kAScaleSize0;
+    }
 }
 
 Status CheckMXMatmulOperands(const Tensor& aTensor, const Tensor& aScaleTensor, const Tensor& bTensor,
@@ -1063,9 +1117,12 @@ Status CheckMXMatmulOperands(const Tensor& aTensor, const Tensor& aScaleTensor, 
 
     CHECK(MatmulErrorCode::ERR_RUNTIME_NULLPTR, bTensor.GetStorage() != nullptr) << "bMatrix cannot be nullptr";
 
-    CHECK(MatmulErrorCode::ERR_RUNTIME_NULLPTR, aScaleTensor.GetStorage() != nullptr) << "aScale cannot be nullptr";
     CHECK(MatmulErrorCode::ERR_RUNTIME_NULLPTR, bScaleTensor.GetStorage() != nullptr) << "bScale cannot be nullptr";
     DataType inDType = aTensor.GetDataType();
+    const bool hasAScale = aScaleTensor.GetStorage() != nullptr;
+    // MXA16W4 没有 A 侧 scale：只有该组合允许 aScale 为空。
+    CHECK(MatmulErrorCode::ERR_RUNTIME_NULLPTR, hasAScale || IsA16W4Combination(inDType, bTensor.GetDataType()))
+        << "aScale cannot be nullptr unless the input combination is MXA16W4 (DT_FP16/DT_BF16 x 4bit weights).";
     // The combinations introduced on 9201 take their own constraints on that platform; everything else keeps the
     // original rules.
     const bool is9201 = Platform::Instance().GetSoc().GetNPUArch() == NPUArch::DAV_9201;
@@ -1094,7 +1151,12 @@ Status CheckMXMatmulOperands(const Tensor& aTensor, const Tensor& aScaleTensor, 
             << "When the input dimension is 3 or 4 and the data type is DT_FP8E4M3, DT_FP8E5M2 or DT_FP4_E2M1, "
                "enableSplitK is not supported.";
     }
-    CheckOperandShape(aScaleTensor, bScaleTensor, attrParam);
+    // MXA16W4 没有 A 侧 scale：B 侧 scale 仍需独立校验，只跳过 a/b scale 之间的一致性对比。
+    if (hasAScale) {
+        CheckOperandShape(aScaleTensor, bScaleTensor, attrParam);
+    } else {
+        CheckMXScaleOperandShape(bScaleTensor);
+    }
     CheckMXMatmulShape(aTensor, aScaleTensor, bTensor, bScaleTensor, attrParam);
     return SUCCESS;
 }
@@ -1476,9 +1538,11 @@ void LinkAMulB(Function& function, const MatmulGraphNodes& tensorGraphNodes, con
     } else {
         aMulBInputs = {tileGraphNodes.aTensorPtr, tileGraphNodes.bTensorPtr, tileGraphNodes.cL0PartialSumPtr};
     }
-    // MX matmul 场景
+    // MX matmul 场景：A 侧 scale 张量缺省时只带 B 侧 scale。
     if (attrParam.hasMXScale) {
-        aMulBInputs.push_back(tileGraphNodes.aScaleTensorPtr);
+        if (tileGraphNodes.aScaleTensorPtr != nullptr) {
+            aMulBInputs.push_back(tileGraphNodes.aScaleTensorPtr);
+        }
         aMulBInputs.push_back(tileGraphNodes.bScaleTensorPtr);
     }
     if (attrParam.gmAccumulationFlag) {
@@ -1565,6 +1629,8 @@ void ConstructTileGraphImpl(Function& function, const TileShape& tileShape,
     // tensor graph中的数据节点
     MatmulGraphNodes tensorGraphNodes;
     SetTensorGraphNodes(operandVec, cTensorPtr, attrParam, tensorGraphNodes);
+    // A 侧 scale 张量缺省（如 MXA16W4）时，tile 图不构建 A 侧 scale 通路。
+    const bool hasAScale = tensorGraphNodes.aScaleTensorPtr != nullptr;
     MatmulTileInfo tileInfo;
     SetMatmulTileInfo(tileShape, attrParam, tensorGraphNodes, tileInfo);
     MatmulIterInfo iterInfo;
@@ -1597,10 +1663,12 @@ void ConstructTileGraphImpl(Function& function, const TileShape& tileShape,
                 tileGraphNodes.bTensorPtr = LinkTensorB(function, tensorGraphNodes, attrParam, tileInfo, iterInfo,
                                                         bL1TensorPtr);
                 if (attrParam.hasMXScale) {
-                    tileGraphNodes.aScaleTensorPtr = LinkTensorAScale(function, tensorGraphNodes, attrParam, tileInfo,
-                                                                      iterInfo, aScaleL1TensorPtr);
                     tileGraphNodes.bScaleTensorPtr = LinkTensorBScale(function, tensorGraphNodes, attrParam, tileInfo,
                                                                       iterInfo, bScaleL1TensorPtr);
+                    if (hasAScale) {
+                        tileGraphNodes.aScaleTensorPtr = LinkTensorAScale(function, tensorGraphNodes, attrParam,
+                                                                          tileInfo, iterInfo, aScaleL1TensorPtr);
+                    }
                 }
                 LinkAMulB(function, tensorGraphNodes, attrParam, iterInfo, tileGraphNodes);
             }
@@ -1632,7 +1700,10 @@ void AddAMulBNode(const MatmulGraphNodes& tensorGraphNodes, const MatmulAttrPara
     std::vector<LogicalTensorPtr> operandVec = {tensorGraphNodes.aTensorPtr, tensorGraphNodes.bTensorPtr};
     bool gmAccumulationFlag = false;
     if (attrParam.hasMXScale) {
-        operandVec.push_back(tensorGraphNodes.aScaleTensorPtr);
+        // A 侧 scale 张量缺省（如 MXA16W4）时，A_MUL_B 只带 B 侧 scale。
+        if (tensorGraphNodes.aScaleTensorPtr != nullptr) {
+            operandVec.push_back(tensorGraphNodes.aScaleTensorPtr);
+        }
         operandVec.push_back(tensorGraphNodes.bScaleTensorPtr);
     }
     if (tensorGraphNodes.gmAccumulationTensorPtr != nullptr) {
@@ -1893,7 +1964,9 @@ static Tensor ConstructMXGmAccumulationTensorGraph(DataType outType, const Tenso
     SetVecTileBasedOnUbSize(outType, cubeTile);
     // HIF4 scale is DT_HF4_SCALE ([M/N, Ks, 1], one b32 word (4B) per element); MX is e8m0 (inner axis 2).
     // The two sides may use different scale dtypes, so the inner axis is derived from each scale dtype separately.
-    const int64_t aScaleInnerDim = (aScale.GetDataType() == DataType::DT_HF4_SCALE) ? 1 : SHAPE_DIM2;
+    // MXA16W4 没有 A 侧 scale：A 侧视图整体跳过。
+    const bool hasAScale = (aScale.GetStorage() != nullptr);
+    const int64_t aScaleInnerDim = (hasAScale && aScale.GetDataType() == DataType::DT_HF4_SCALE) ? 1 : SHAPE_DIM2;
     const int64_t bScaleInnerDim = (bScale.GetDataType() == DataType::DT_HF4_SCALE) ? 1 : SHAPE_DIM2;
     std::vector<Tensor> gmPartialSums;
     ASSERT(MatmulErrorCode::ERR_PARAM_INVALID, kL1TileShape != 0) << "kL1TileShape can not be 0";
@@ -1914,14 +1987,16 @@ static Tensor ConstructMXGmAccumulationTensorGraph(DataType outType, const Tenso
         }
         MarkBatchMatmulView(tensorA);
         Tensor scaleA;
-        if (attrParam.transAScale) {
-            scaleA = View(aScale, {kScaleViewShape, mSize, aScaleInnerDim},
-                          {partialkScaleValidShape, mValidShape, aScaleInnerDim}, {kScaleL1Size * kIdx, 0, 0});
-        } else {
-            scaleA = View(aScale, {mSize, kScaleViewShape, aScaleInnerDim},
-                          {mValidShape, partialkScaleValidShape, aScaleInnerDim}, {0, kScaleL1Size * kIdx, 0});
+        if (hasAScale) {
+            if (attrParam.transAScale) {
+                scaleA = View(aScale, {kScaleViewShape, mSize, aScaleInnerDim},
+                              {partialkScaleValidShape, mValidShape, aScaleInnerDim}, {kScaleL1Size * kIdx, 0, 0});
+            } else {
+                scaleA = View(aScale, {mSize, kScaleViewShape, aScaleInnerDim},
+                              {mValidShape, partialkScaleValidShape, aScaleInnerDim}, {0, kScaleL1Size * kIdx, 0});
+            }
+            MarkBatchMatmulView(scaleA);
         }
-        MarkBatchMatmulView(scaleA);
         Tensor tensorB;
         if (attrParam.transB) {
             tensorB = View(bMatrix, {nSize, kViewShape}, {nValidShape, partialKValidShape}, {0, kL1Size * kIdx});
@@ -2548,7 +2623,12 @@ Tensor ConstructBatchMatmulMXTensorGraph3D(DataType dataType, const Tensor& aMat
     const Tensor biasOperand = param.biasTensor;
     const Tensor scaleOperand = param.scaleTensor;
     TileShape::Current().SetVecTile({1, VECTOR_TILE_SHAPE, VECTOR_TILE_SHAPE});
-    auto aScaleValidShape4D = aScale.GetStorage()->GetDynValidShape();
+    // MXA16W4 没有 A 侧 scale：不派生单 Batch 的 A scale 视图。
+    const bool hasAScale = (aScale.GetStorage() != nullptr);
+    std::vector<SymbolicScalar> aScaleValidShape4D;
+    if (hasAScale) {
+        aScaleValidShape4D = aScale.GetStorage()->GetDynValidShape();
+    }
     auto bScaleValidShape4D = bScale.GetStorage()->GetDynValidShape();
     auto aValidShape3D = aMatrix.GetStorage()->GetDynValidShape();
     auto bValidShape3D = bMatrix.GetStorage()->GetDynValidShape();
@@ -2559,7 +2639,8 @@ Tensor ConstructBatchMatmulMXTensorGraph3D(DataType dataType, const Tensor& aMat
     for (int64_t bIdx = 0; bIdx < batchSize; bIdx++) {
         Tensor aTensorSingleBatch = GetSingleBatchView3D(batchSizeA, bIdx, aMatrix, aValidShape3D);
         Tensor bTensorSingleBatch = GetSingleBatchView3D(batchSizeB, bIdx, bMatrix, bValidShape3D);
-        Tensor aScaleTensor = GetSingleBatchScaleView3D(batchSizeA, bIdx, aScale, aScaleValidShape4D);
+        Tensor aScaleTensor = hasAScale ? GetSingleBatchScaleView3D(batchSizeA, bIdx, aScale, aScaleValidShape4D) :
+                                          Tensor();
         Tensor bScaleTensor = GetSingleBatchScaleView3D(batchSizeB, bIdx, bScale, bScaleValidShape4D);
 
         const auto bValid = batchSizeA == 1 ? bTensorSingleBatch.GetStorage()->GetDynValidShape()[0] :
@@ -2613,7 +2694,12 @@ Tensor ConstructBatchMatmulMXTensorGraph4D(DataType dataType, const Tensor& aMat
     TileShape::Current().SetVecTile({1, 1, VECTOR_TILE_SHAPE, VECTOR_TILE_SHAPE});
     auto aValidShape4D = aMatrix.GetStorage()->GetDynValidShape();
     auto bValidShape4D = bMatrix.GetStorage()->GetDynValidShape();
-    auto aScaleValidShape5D = aScale.GetStorage()->GetDynValidShape();
+    // MXA16W4 没有 A 侧 scale：不派生单 Batch 的 A scale 视图。
+    const bool hasAScale = (aScale.GetStorage() != nullptr);
+    std::vector<SymbolicScalar> aScaleValidShape5D;
+    if (hasAScale) {
+        aScaleValidShape5D = aScale.GetStorage()->GetDynValidShape();
+    }
     auto bScaleValidShape5D = bScale.GetStorage()->GetDynValidShape();
     const auto mValid = attrParam.transA ? aValidShape4D[SHAPE_DIM3] : aValidShape4D[SHAPE_DIM2];
     const auto nValid = attrParam.transB ? bValidShape4D[SHAPE_DIM2] : bValidShape4D[SHAPE_DIM3];
@@ -2624,8 +2710,9 @@ Tensor ConstructBatchMatmulMXTensorGraph4D(DataType dataType, const Tensor& aMat
                                                              aValidShape4D);
             Tensor bTensorSingleBatch = GetSingleBatchView4D(batchSizeB1, batchSizeB2, bIdx1, bIdx2, bMatrix,
                                                              bValidShape4D);
-            Tensor aScaleTensor = GetSingleBatchScaleView4D(batchSizeA1, batchSizeA2, bIdx1, bIdx2, aScale,
-                                                            aScaleValidShape5D);
+            Tensor aScaleTensor = hasAScale ? GetSingleBatchScaleView4D(batchSizeA1, batchSizeA2, bIdx1, bIdx2, aScale,
+                                                                        aScaleValidShape5D) :
+                                              Tensor();
             Tensor bScaleTensor = GetSingleBatchScaleView4D(batchSizeB1, batchSizeB2, bIdx1, bIdx2, bScale,
                                                             bScaleValidShape5D);
 
