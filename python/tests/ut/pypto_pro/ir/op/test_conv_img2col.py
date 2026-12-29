@@ -313,6 +313,17 @@ def _generate_native_img2col(args, geometry, span, arch):
     return CCECodegen(ir.SectionKind.Cube).generate_single(program, arch)
 
 
+def test_img2col_native_l0b_rejects_fp32():
+    # Behind the frontend check: an IR call built by hand names an FP32 destination in L0B.
+    args, geometry, span = _native_img2col_operands(ir.DataType.FP32, ir.DataType.FP32, 8)
+    zero = ir.ConstInt(0, ir.DataType.INT64, span)
+    dst_type = ir.TileType([64, 72], ir.DataType.FP32, memref=ir.MemRef(ir.MemorySpace.Right, zero, 4096))
+    args[0] = ir.Var("dst", dst_type, span)
+
+    with pytest.raises(RuntimeError, match=r"Right \(L0B\) destination takes FP16 or BF16 only, got dtype [f]p32"):
+        _generate_native_img2col(args, geometry, span, NpuArch.DAV_3510)
+
+
 @pytest.mark.parametrize("src_dtype,dst_dtype,c0,message", [
     (ir.DataType.INT8, ir.DataType.INT8, 32, "unsupported dtype"),
     (ir.DataType.FP32, ir.DataType.FP16, 8, "source and destination dtypes must match"),
@@ -544,3 +555,30 @@ def test_forward_img2col_still_lowered_to_timg2col():
     assert "TIMG2COL<" in src
     assert "FMATRIX_A_AUTO" in src
     assert "pto::TileLeft" in src
+
+
+def _dw_img2col_kernel_dtype(dtype, c0):
+    @pl.jit()
+    def kernel(x: pl.Tensor[[1, 16, 4, 15], dtype]):
+        with pl.section_cube():
+            window = pl.make_tile(_l1_2d_type(dtype, c0), addr=0x0)
+            dst = pl.make_tile(
+                pl.TileType(shape=[80, 4 * c0], dtype=dtype, target_memory=pl.MemorySpace.Right, layout=pl.ZN),
+                addr=0x0)
+            pl.load(window, x, [0, 0, 0, 0])
+            pl.img2col(dst, window, config=_cfg(), pos_m=0, pos_k=0)
+
+    return kernel
+
+
+def test_dw_img2col_rejects_fp32():
+    # The dw B-matrix path was verified with FP16 and BF16 only. FP32, also the operand form of
+    # the HF32 rounding mode, is left to the Left (L0A) destination.
+    with pytest.raises(InvalidType, match=r"Right \(L0B\) destination: unsupported dtype [f]p32"):
+        _parse(_dw_img2col_kernel_dtype(pl.DT_FP32, 8))
+
+
+@pytest.mark.parametrize("dtype,c0", [(pl.DT_FP16, 16), (pl.DT_BF16, 16)], ids=["fp16", "bf16"])
+def test_dw_img2col_accepts_fp16_and_bf16(dtype, c0):
+    text = str(_parse(_dw_img2col_kernel_dtype(dtype, c0)))
+    assert "block.img2col" in text

@@ -1988,6 +1988,9 @@ def _ir_move_many(
 
 
 _IMG2COL_DTYPES: tuple[DataType, ...] = (DataType.FP16, DataType.BF16, DataType.FP32)
+# The dw B-matrix in L0B was verified with FP16 and BF16 only; FP32 (also the operand form
+# of the HF32 rounding mode) is left to the Left (L0A) destination.
+_IMG2COL_L0B_DTYPES: tuple[DataType, ...] = (DataType.FP16, DataType.BF16)
 _IMG2COL_M_ALIGN = 16
 _IMG2COL_MAX_FILTER = 0xFF
 _IMG2COL_MAX_STRIDE_DILATION = 63
@@ -2095,7 +2098,8 @@ def _ir_img2col(
 
     dst (Left, NZ) receives [align16(H*W), C1*Kh*Kw*C0] — the forward A-matrix.
     dst (Right, ZN) receives [HoWo, CinHkWk] in the ZN fractal — the dw B-matrix,
-    same expansion logic with the result landing in L0B. src is a conv-layout
+    same expansion logic with the result landing in L0B, for FP16 or BF16 only.
+    src is a conv-layout
     TileType holding exactly one window. ``pos_m``/``pos_k`` name the
     window/K enumeration offsets of the generated block, and the four
     config ``padding`` entries ride as operands after them — constants or
@@ -2126,6 +2130,8 @@ def _ir_img2col(
     dst_dt = getattr(dst_tile.type, "dtype", None)
     require_dtype_in(src_dt, _IMG2COL_DTYPES, subject="img2col")
     require_dtypes_match([dst_dt], src_dt, subject="img2col")
+    if dst_mem == MemorySpace.Right:
+        require_dtype_in(src_dt, _IMG2COL_L0B_DTYPES, subject="img2col: a Right (L0B) destination")
 
     src_layout = _tile_layout(src_tile.type)
     if src_layout not in _IMG2COL_SRC_LAYOUTS:

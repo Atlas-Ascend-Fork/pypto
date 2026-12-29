@@ -1528,6 +1528,12 @@ static std::string MakeBlockOutImg2ColCodegenCCE(const ir::CallPtr& op, codegen:
     const bool isDwBMatrix = dst_mem == ir::MemorySpace::Right;
     PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, dst_mem == ir::MemorySpace::Left || isDwBMatrix)
         << "block.img2col: dst must be allocated in Left (L0A) or Right (L0B) memory";
+    // The dw B-matrix in L0B was verified with FP16 and BF16 only.
+    PRO_CODEGEN_CHECK(ExternalError::NOT_IMPLEMENTED_ERROR, !isDwBMatrix ||
+                                                                dst_tile_type->dtype_ == ir::DataType::FP16 ||
+                                                                dst_tile_type->dtype_ == ir::DataType::BF16)
+        << "block.img2col: a Right (L0B) destination takes FP16 or BF16 only, got dtype "
+        << dst_tile_type->dtype_.ToString();
 
     PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, dst_tile_type->shape_.size() == 2)
         << "block.img2col: dst tile must be rank-2, got " << dst_tile_type->shape_.size();
