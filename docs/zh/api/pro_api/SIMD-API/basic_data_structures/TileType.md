@@ -56,6 +56,7 @@ pypto_pro.language.TileType(
 
 <!-- npu="960" id5 -->
 Ascend 960DT系列产品当前不支持卷积Tile（ConvTile）。
+Ascend 960DT系列产品的L1 Buffer中，layout为ZZ或NN的Tile不限于DT_FP8E8M0，其他数据类型（如HiFloat4量化系数使用的DT_UINT8，详见[matmul_mx](../cube_computation/matmul_mx.md)）也可使用，fractal默认且仅支持32。
 <!-- end id5 -->
 
 ### layout默认值说明

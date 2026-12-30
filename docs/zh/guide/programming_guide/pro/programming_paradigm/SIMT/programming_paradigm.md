@@ -172,7 +172,7 @@ SIMD与SIMT混合编程由外层Kernel创建和管理UB Tile，再传给SIMT VF�
 
 共享内存不会自动初始化。使用Tile中的数据前，应先完成数据搬运或写入；存在跨线程的先写后读依赖时，还须保证相应的同步已经完成。具体用法参见[Tile创建和操作](../../development/tile_creation_and_operations.md)及[SIMT数据访问约束](../../development/vector_computation/simt_computation.md#数据对象)。
 
-#### UB内存划分
+### UB内存划分
 
 UB从低地址到高地址划分为以下区域：
 
@@ -181,23 +181,35 @@ UB从低地址到高地址划分为以下区域：
 3. **内部预留空间**：供编译器和底层库使用。
 4. **Data Cache**：缓存SIMT线程访问的GM数据，与共享数据使用UB中的不同区域。
 
-**图3 UB内存划分排布示意图**
-
-![UB从低地址到高地址依次为静态共享空间、动态共享空间、内部预留空间和Data Cache](../../../../figures/pro/simt_ub_memory_layout.svg)
-
-UB总容量为256KB，默认内部预留空间为8KB。Data Cache至少需要32KB，最多使用128KB，其容量按以下方式计算：
+默认内部预留空间为8KB。Data Cache至少需要32KB，最多使用128KB，其容量按以下方式计算：
 
 ```text
-Data Cache容量 = min(256KB - 静态共享空间 - 动态共享空间 - 8KB, 128KB)
+Data Cache容量 = min(UB总容量 - 静态共享空间 - 动态共享空间 - 8KB, 128KB)
 ```
 
-因此，在保留上述内部空间和最小Data Cache的情况下，静态与动态共享空间合计不能超过216KB。
-
-混合Kernel的动态UB由框架根据整个Kernel的Vec Tile地址高水位推导，最大配置为208KB。为避免限制SIMD对UB的使用，框架不因地址高水位超过216KB而报错；Tile仍须满足目标平台的物理容量和地址对齐约束。
+混合Kernel的动态UB由框架根据整个Kernel的Vec Tile地址高水位推导，最大配置不超过下述各产品的共享空间上限。为避免限制SIMD对UB的使用，框架不因地址高水位超过该上限而报错；Tile仍须满足目标平台的物理容量和地址对齐约束。
 
 共享数据占用越多，留给Data Cache的空间就可能越少，从而影响GM访问效率。Tile读写须限制在有效地址范围内，不能占用内部预留空间或Data Cache。
 
 > **注意：** 混合Kernel中，访问地址越过动、静态内存边界并落入Data Cache所在的UB区域，属于未定义行为，这类越界写入可能破坏SIMT访问GM时使用的缓存，导致算子功能异常、精度错误。
+
+UB总容量以及静态与动态共享空间合计的上限因产品而异，下述上限已保留内部预留空间和最小Data Cache。
+
+<!-- npu="950" id1 -->
+**图3（a） UB内存划分排布示意图（Ascend 950PR&950DT系列产品）**
+
+![UB从低地址到高地址依次为静态共享空间、动态共享空间、内部预留空间和Data Cache](../../../../figures/pro/simt_ub_memory_layout.svg)
+
+UB总容量为256KB，静态与动态共享空间合计不能超过216KB，混合Kernel的动态UB最大配置为208KB。
+<!-- end id1 -->
+
+<!-- npu="960" id2 -->
+**图3（b） UB内存划分排布示意图（Ascend 960DT系列产品）**
+
+![UB从低地址到高地址依次为静态共享空间、动态共享空间、内部预留空间和Data Cache](../../../../figures/pro/simt_ub_memory_layout_960.svg)
+
+UB总容量为384KB，静态与动态共享空间合计不能超过344KB，混合Kernel的动态UB最大配置为336KB。
+<!-- end id2 -->
 
 ### 栈空间
 

@@ -42,7 +42,7 @@ PYPTO_DECLARE_ENUM(AccToVecMode,
 ## 约束说明
 
 <!-- npu="960" id5 -->
-Ascend 960DT系列产品从L0C Buffer向UB搬运数据时，使用默认方式或指定`SingleModeVec0`，由一个Vector核接收整个矩阵。当前不支持`DualModeSplitM`和`DualModeSplitN`。
+Ascend 960DT系列产品从L0C Buffer向UB搬运数据时，使用默认方式或指定`SingleModeVec0`，由一个Vector核接收整个矩阵。当前不支持`SingleModeVec1`、`DualModeSplitM`和`DualModeSplitN`。
 <!-- end id5 -->
 
 <!-- npu="950" id6 -->

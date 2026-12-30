@@ -43,6 +43,7 @@ PYPTO_DECLARE_ENUM(CrossCoreSyncMode,
 
 <!-- npu="960" id5 -->
 - Ascend 960DT系列产品的每个逻辑Block有一个AIC和一个AIV。使用`INTRA_BLOCK`时，AIC只需等待一个AIV的信号。使用`UNICAST_BLOCK`时，AIC和AIV使用相同的事件ID配对，取值为0～15。
+- Ascend 960DT系列产品的每个逻辑Block仅有一个AIV，`INTER_SUBBLOCK`的AIV0/AIV1同步语义不适用，请勿按双AIV语义使用；需要在AIC与AIV之间同步时请使用`INTRA_BLOCK`或`UNICAST_BLOCK`，需要跨核同步时请使用`INTER_BLOCK`。
 <!-- end id5 -->
 
 <!-- npu="950" id6 -->

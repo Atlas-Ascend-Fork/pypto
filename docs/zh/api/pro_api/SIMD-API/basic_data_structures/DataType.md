@@ -96,6 +96,7 @@ public:
 
 <!-- npu="960" id7 -->
 - Ascend 960DT系列产品的向量寄存器支持DT_FP8E6M2。该格式可与DT_BF16相互[转换](../Reg-API/type_conversion/astype.md)，也可直接[求倒数并转为DT_BF16](../Reg-API/type_conversion/astype_reciprocal.md)。对0至254的有限编码`c`，指数`E = c >> 2`，尾数字段`M = c & 3`，数值为`(1 + M/4) * 2^(E - 48)`。例如`0xC4`的指数为49，尾数字段为0，表示2。编码`0x00`表示`2^-48`。该公式不适用于`0xFF`。
+- Ascend 960DT系列产品支持DT_HF4和DT_HF4_SCALE。DT_HF4、DT_HF4_SCALE仅用于HiFloat4矩阵乘及对应搬运，详见[matmul_mx](../cube_computation/matmul_mx.md)、[matmul_mx_acc](../cube_computation/matmul_mx_acc.md)、[load](../memory_data_movement/load.md)、[load_tile](../memory_data_movement/load_tile.md)和[move](../memory_data_movement/move.md)；其他场景不支持。
 <!-- end id7 -->
 
 ## 常用接口

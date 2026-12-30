@@ -44,6 +44,7 @@ pypto_pro.language.system.set_cross_core(
 
 <!-- npu="960" id5 -->
 - Ascend 960DT系列产品的混合Kernel中，每个逻辑Block包含一个AIC和一个AIV。使用`INTRA_BLOCK`或`UNICAST_BLOCK`时，AIC和AIV使用相同的`event_id`配对，取值为0～15。
+- Ascend 960DT系列产品的每个逻辑Block仅有一个AIV，`INTER_SUBBLOCK`的AIV0/AIV1同步语义不适用，请勿按双AIV语义使用；需要在AIC与AIV之间同步时请使用`INTRA_BLOCK`或`UNICAST_BLOCK`，需要跨核同步时请使用`INTER_BLOCK`。
 <!-- end id5 -->
 
 <!-- npu="950" id6 -->

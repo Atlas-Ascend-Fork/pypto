@@ -86,7 +86,7 @@ def icache_preload_cube_kernel(
         pl.store(dst, acc_tile, [0, 0])
 
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_icache_preload_aiv_execution():
     torch.npu.set_device(DEVICE)
     torch.manual_seed(0)
@@ -99,7 +99,7 @@ def test_icache_preload_aiv_execution():
     torch.testing.assert_close(out, x + x, rtol=1e-4, atol=1e-4)
 
 
-@pytest.mark.soc("950")
+@pytest.mark.soc("950", "960")
 def test_icache_preload_aic_execution():
     torch.npu.set_device(DEVICE)
     lhs = torch.arange(64 * 64, device=DEVICE, dtype=torch.float16).reshape(64, 64) % 17

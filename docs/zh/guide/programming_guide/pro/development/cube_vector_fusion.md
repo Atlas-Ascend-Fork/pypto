@@ -34,7 +34,7 @@ AIC和AIV可以通过片上Buffer或GM中的workspace传递中间数据。两种
 生产端和消费端需要使用一致的中间TileShape、dtype和layout。
 
 <!-- npu="960" id3 -->
-Ascend 960DT系列产品使用`pypto_pro.language.move(dst, src)`将整个Tile搬到一个AIV的UB，不支持`DualModeSplitM`和`DualModeSplitN`。
+Ascend 960DT系列产品使用`pypto_pro.language.move(dst, src)`将整个Tile搬到一个AIV的UB，不支持`SingleModeVec1`、`DualModeSplitM`和`DualModeSplitN`。
 <!-- end id3 -->
 
 <!-- npu="950" id4 -->

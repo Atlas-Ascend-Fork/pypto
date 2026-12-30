@@ -2,6 +2,9 @@
 
 ## 产品支持情况
 
+<!-- npu="960" id4 -->
+- Ascend 960DT系列产品：支持
+<!-- end id4 -->
 <!-- npu="950" id1 -->
 - Ascend 950PR&950DT系列产品：支持
 <!-- end id1 -->
@@ -36,7 +39,12 @@ pypto_pro.language.system.icache_preload(prefetch_len: int) -> None
 
 ## 约束说明
 
-无。
+<!-- npu="950" id5 -->
+- Ascend 950PR&950DT系列产品的`prefetch_len`取值范围：AIC为[0, 15]，AIV为[0, 7]。
+<!-- end id5 -->
+<!-- npu="960" id6 -->
+- Ascend 960DT系列产品的`prefetch_len`取值范围：AIC为[0, 15]，AIV为[0, 7]。
+<!-- end id6 -->
 
 ## 调用示例
 

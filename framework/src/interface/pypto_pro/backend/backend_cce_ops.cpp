@@ -1116,8 +1116,10 @@ REGISTER_BACKEND_OP(BackendCCE, "system.icache_preload")
         auto& codegen = dynamic_cast<codegen::CCECodegen&>(codegenBase);
         PRO_CODEGEN_CHECK(ExternalError::INVALID_ARGUMENT, op->args_.size() == 1)
             << "system.icache_preload requires one argument";
-        PRO_CODEGEN_CHECK(ExternalError::NOT_IMPLEMENTED_ERROR, codegen.GetArch() == npu::tile_fwk::NPUArch::DAV_3510)
-            << "system.icache_preload is only supported on DAV_3510 (Ascend 950)";
+        PRO_CODEGEN_CHECK(ExternalError::NOT_IMPLEMENTED_ERROR,
+                          codegen.GetArch() == npu::tile_fwk::NPUArch::DAV_3510 ||
+                              codegen.GetArch() == npu::tile_fwk::NPUArch::DAV_9201)
+            << "system.icache_preload is only supported on DAV_3510 (Ascend 950) and DAV_9201 (Ascend 960DT)";
         codegen.Emit("AscendC::ICachePreLoad(" + cce::GetOperandAsCode(codegen, op->args_[0]) + ");");
         return "";
     });
