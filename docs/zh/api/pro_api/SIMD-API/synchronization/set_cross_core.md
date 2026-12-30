@@ -29,6 +29,7 @@ pypto_pro.language.system.set_cross_core(
     pipe: PipeType,
     event_id: int,
     sync_mode: CrossCoreSyncMode = pypto_pro.language.CrossCoreSyncMode.INTRA_BLOCK,
+    execute_on: str | None = None,
 ) -> None
 ```
 
@@ -39,6 +40,7 @@ pypto_pro.language.system.set_cross_core(
 | pipe | 输入 | [pypto_pro.language.PipeType](../basic_data_structures/PipeType.md)枚举值，表示发送信号所在的硬件流水。该流水中的前序指令完成后，SET才生效。pipe可取M、V、MTE1、MTE2、MTE3、FIX；当sync_mode为INTRA_BLOCK（默认）或UNICAST_BLOCK时，还可取S。所有模式均不支持ALL。SET与配对的pypto_pro.language.system.wait_cross_core可以使用不同的pipe。 |
 | event_id | 输入 | 核间同步事件ID。支持整型常量或运行时整型标量表达式。INTER_BLOCK、INTER_SUBBLOCK、INTRA_BLOCK取0～15。UNICAST_BLOCK的取值范围和配对方式见[约束说明](#约束说明)。使用动态表达式时，须由调用方保证运行时取值合法。每个事件ID对应的计数器取值范围为0～15；同一事件的信号未被WAIT消费时，连续发送超过15次SET会触发异常并中断执行。对于INTER_BLOCK、INTER_SUBBLOCK和INTRA_BLOCK，同一核复用事件ID或将同一事件ID用于不同同步模式前，必须完成该事件ID在前一同步过程中的所有SET和WAIT。与[pypto_pro.language.system.sync_all](sync_all.md#约束说明)同时使用时，须避开HARD模式占用的事件ID；使用自动流水编排时，还应避免与其分配的事件ID冲突。同一核连续发送多个SET时，不保证不同事件ID之间的生效顺序；存在先后依赖时，应先完成前一组SET/WAIT。 |
 | sync_mode | 输入 | 核间同步模式，用于指定参与同步的核以及SET/WAIT信号的配对方式。建议与配对的pypto_pro.language.system.wait_cross_core使用相同模式；实际使用时须确保参与核和事件ID正确配对。取值参见[pypto_pro.language.CrossCoreSyncMode](../basic_data_structures/CrossCoreSyncMode.md)。 |
+| execute_on | 输入 | 用于指定执行的核。在开启自动CV识别功能（@pypto_pro.language.jit(auto_cv=True)）后生效，仅支持编译期字符串"cube"、"vector"或None，其中当execute_on为None时，不指定执行核，若Cube与Vector均支持该调用则两核均执行，否则仅在支持该调用的核上执行。未开启自动CV识别功能时，该参数不参与核的选定。 |
 
 ## 约束说明
 
@@ -223,4 +225,27 @@ def cross_core_kernel(
         pl.system.sync_src(set_pipe=pl.PipeType.M, wait_pipe=pl.PipeType.FIX, event_id=0)
         pl.system.sync_dst(set_pipe=pl.PipeType.M, wait_pipe=pl.PipeType.FIX, event_id=0)
         pl.store(out, c_l0c, [0, 0])
+```
+
+### 开启自动CV识别后的同步调用
+
+```python
+import pypto_pro.language as pl
+
+
+@pl.jit(auto_cv=True)
+def set_cross_core_auto_cv_kernel():
+    pl.system.set_cross_core(
+        pipe=pl.PipeType.MTE3,
+        event_id=2,
+        sync_mode=pl.CrossCoreSyncMode.INTRA_BLOCK,
+        execute_on="vector",
+    )
+    pl.system.wait_cross_core(
+        pipe=pl.PipeType.MTE1,
+        event_id=2,
+        sync_mode=pl.CrossCoreSyncMode.INTRA_BLOCK,
+        execute_on="cube",
+    )
+
 ```

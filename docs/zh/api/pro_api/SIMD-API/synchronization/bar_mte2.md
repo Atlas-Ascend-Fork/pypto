@@ -22,12 +22,17 @@
 ## 函数原型
 
 ```python
-pypto_pro.language.system.bar_mte2() -> None
+pypto_pro.language.system.bar_mte2(
+    *,
+    execute_on: str | None = None,
+) -> None
 ```
 
 ## 参数说明
 
-无。
+| 参数名 | 输入/输出 | 说明 |
+|---|---|---|
+| execute_on | 输入 | 用于指定执行的核。在开启自动CV识别功能（@pypto_pro.language.jit(auto_cv=True)）后生效，仅支持编译期字符串"cube"、"vector"或None，其中当execute_on为None时，不指定执行核，若Cube与Vector均支持该调用则两核均执行，否则仅在支持该调用的核上执行。未开启自动CV识别功能时，该参数不参与核的选定。 |
 
 ## 约束说明
 
@@ -41,9 +46,22 @@ pypto_pro.language.system.bar_mte2() -> None
 
 ## 调用示例
 
+### 显式指定执行域的同步调用
+
 ```python
 with pl.section_vector():
     # ... MTE2流水操作
     pl.system.bar_mte2()
     # ... 后续操作
+```
+
+### 开启自动CV识别后的同步调用
+
+```python
+import pypto_pro.language as pl
+
+
+@pl.jit(auto_cv=True)
+def bar_mte2_auto_cv_kernel():
+    pl.system.bar_mte2(execute_on="vector")
 ```

@@ -27,6 +27,7 @@ pypto_pro.language.system.wait_cross_core(
     pipe: PipeType,
     event_id: int,
     sync_mode: CrossCoreSyncMode = pypto_pro.language.CrossCoreSyncMode.INTRA_BLOCK,
+    execute_on: str | None = None,
 ) -> None
 ```
 
@@ -37,6 +38,7 @@ pypto_pro.language.system.wait_cross_core(
 | pipe | 输入 | [pypto_pro.language.PipeType](../basic_data_structures/PipeType.md)枚举值，表示等待期间被阻塞的硬件流水。接口只阻塞该流水中尚未下发的后续指令，已经下发的指令仍可继续执行。等待完成后，该流水才能继续执行后续指令。对于INTER_BLOCK、INTER_SUBBLOCK、INTRA_BLOCK和UNICAST_BLOCK，pipe均支持M、V、MTE1、MTE2、MTE3、FIX和S，不支持ALL。wait_cross_core的pipe用于指定等待期间被阻塞的流水，无需与配对的pypto_pro.language.system.set_cross_core的pipe相同。 |
 | event_id | 输入 | 核间同步事件ID。支持整型常量或运行时整型标量表达式。INTER_BLOCK、INTER_SUBBLOCK、INTRA_BLOCK取0～15。UNICAST_BLOCK的取值范围和配对方式见[约束说明](#约束说明)。使用动态表达式时，须由调用方保证运行时取值合法。事件ID的计数器、复用、SET顺序、SyncAll占用冲突及自动流水编排冲突等约束，参见[pypto_pro.language.system.set_cross_core](set_cross_core.md#参数说明)。 |
 | sync_mode | 输入 | 核间同步模式，用于指定参与同步的核以及SET/WAIT信号的配对方式。建议与配对的pypto_pro.language.system.set_cross_core使用相同模式；实际使用时须确保参与核和事件ID正确配对。取值参见[pypto_pro.language.CrossCoreSyncMode](../basic_data_structures/CrossCoreSyncMode.md)。 |
+| execute_on | 输入 | 用于指定执行的核。在开启自动CV识别功能（@pypto_pro.language.jit(auto_cv=True)）后生效，仅支持编译期字符串"cube"、"vector"或None，其中当execute_on为None时，不指定执行核，若Cube与Vector均支持该调用则两核均执行，否则仅在支持该调用的核上执行。未开启自动CV识别功能时，该参数不参与核的选定。 |
 
 ## 约束说明
 
@@ -220,4 +222,27 @@ def cross_core_kernel(
         pl.system.sync_src(set_pipe=pl.PipeType.M, wait_pipe=pl.PipeType.FIX, event_id=0)
         pl.system.sync_dst(set_pipe=pl.PipeType.M, wait_pipe=pl.PipeType.FIX, event_id=0)
         pl.store(out, c_l0c, [0, 0])
+```
+
+### 开启自动CV识别后的同步调用
+
+```python
+import pypto_pro.language as pl
+
+
+@pl.jit(auto_cv=True)
+def wait_cross_core_auto_cv_kernel():
+    pl.system.set_cross_core(
+        pipe=pl.PipeType.MTE3,
+        event_id=2,
+        sync_mode=pl.CrossCoreSyncMode.INTRA_BLOCK,
+        execute_on="vector",
+    )
+    pl.system.wait_cross_core(
+        pipe=pl.PipeType.MTE1,
+        event_id=2,
+        sync_mode=pl.CrossCoreSyncMode.INTRA_BLOCK,
+        execute_on="cube",
+    )
+
 ```
