@@ -77,7 +77,7 @@ PYPTO_DECLARE_ENUM(
 ## 约束说明
 
 <!-- npu="960" id8 -->
-- Ascend 960DT系列产品的二维Tile支持ND、DN、NZ、ZN、NN和ZZ，具体取值取决于存储空间和数据类型。当前不支持卷积Tile（ConvTile）。
+- Ascend 960DT系列产品的二维Tile支持ND、DN、NZ、ZN、NN和ZZ，具体取值取决于存储空间和数据类型。
 <!-- end id8 -->
 
 - GM Tensor仅支持ND（行主序，默认）和NZ（分形布局）。

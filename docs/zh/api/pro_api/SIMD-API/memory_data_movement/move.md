@@ -59,7 +59,6 @@ pypto_pro.language.move(
 
 <!-- npu="960" id6 -->
 - Ascend 960DT系列产品从L0C Buffer向UB搬运数据时，使用默认方式或指定`acc_to_vec_mode=pypto_pro.language.AccToVecMode.SingleModeVec0`，由一个Vector核接收整个矩阵。当前不支持`SingleModeVec1`、`DualModeSplitM`和`DualModeSplitN`。
-- Ascend 960DT系列产品当前不支持卷积Tile（ConvTile）。
 <!-- end id6 -->
 
 - 卷积权重提取约束（src_tile为FRACTAL_Z/FRACTAL_Z_3D时）：

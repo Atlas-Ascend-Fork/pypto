@@ -262,9 +262,9 @@ def _validate_conv_tile_type(tt: "TileType") -> None:
     from pypto_pro.runtime.jit import get_current_arch
 
     arch = get_current_arch()
-    if arch != NpuArch.DAV_3510:
+    if arch not in (NpuArch.DAV_3510, NpuArch.DAV_9201):
         raise NotSupported(
-            f"conv-layout tiles are only supported on 3510, got architecture '{arch}'."
+            f"conv-layout tiles are only supported on 3510/9201, got architecture '{arch}'."
         )
     if tt.target_memory != MemorySpace.Mat:
         raise InvalidVal(

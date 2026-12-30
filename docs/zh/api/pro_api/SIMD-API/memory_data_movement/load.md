@@ -51,10 +51,6 @@ pypto_pro.language.load(
 
 ## 约束说明
 
-<!-- npu="960" id6 -->
-- Ascend 960DT系列产品当前不支持卷积Tile（ConvTile）。
-<!-- end id6 -->
-
 - 数据类型及分形约束：
 
   | 源 → 目的 | 分形要求 | 数据类型要求 |

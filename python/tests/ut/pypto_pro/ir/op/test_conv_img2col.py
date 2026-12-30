@@ -352,15 +352,15 @@ def test_img2col_native_create_rejects_non_const_c0():
         ir.create_op_call("block.img2col", args, geometry, span)
 
 
-@pytest.mark.parametrize("dtype,c0", [
-    (ir.DataType.FP16, 16),
-    (ir.DataType.BF16, 16),
-    (ir.DataType.FP32, 8),
-], ids=["fp16", "bf16", "fp32"])
-def test_img2col_codegen_rejects_other_target(dtype, c0):
-    args, geometry, span = _native_img2col_operands(dtype, dtype, c0)
-    with pytest.raises(RuntimeError, match=r"only supported on DAV_3510"):
-        _generate_native_img2col(args, geometry, span, NpuArch.DAV_9201)
+@pytest.mark.parametrize("dtype", [ir.DataType.FP16, ir.DataType.BF16], ids=["fp16", "bf16"])
+def test_img2col_codegen_supports_9201(dtype):
+    args, geometry, span = _native_img2col_operands(dtype, dtype, 16)
+    zero = ir.ConstInt(0, ir.DataType.INT64, span)
+    dst_type = ir.TileType([64, 9 * 16], dtype, memref=ir.MemRef(ir.MemorySpace.Right, zero, 4096))
+    args[0] = ir.Var("dst", dst_type, span)
+
+    code = _generate_native_img2col(args, geometry, span, NpuArch.DAV_9201)
+    assert code == _generate_native_img2col(args, geometry, span, NpuArch.DAV_3510)
 
 
 # ---------------------------------------------------------------------------

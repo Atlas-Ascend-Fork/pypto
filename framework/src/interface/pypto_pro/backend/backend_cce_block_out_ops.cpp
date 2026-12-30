@@ -1520,8 +1520,9 @@ static std::string MakeBlockOutImg2ColCodegenCCE(const ir::CallPtr& op, codegen:
     PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, dst_tile_type != nullptr) << "block.img2col: expected TileType dst";
     auto src_tile_type = ir::As<ir::TileType>(op->args_[1]->GetType());
     PRO_CODEGEN_CHECK(ExternalError::INVALID_TYPE, src_tile_type != nullptr) << "block.img2col: expected TileType src";
-    PRO_CODEGEN_CHECK(ExternalError::NOT_IMPLEMENTED_ERROR, codegen.GetArch() == npu::tile_fwk::NPUArch::DAV_3510)
-        << "block.img2col: only supported on DAV_3510";
+    PRO_CODEGEN_CHECK(ExternalError::NOT_IMPLEMENTED_ERROR, codegen.GetArch() == npu::tile_fwk::NPUArch::DAV_3510 ||
+                                                                codegen.GetArch() == npu::tile_fwk::NPUArch::DAV_9201)
+        << "block.img2col: only supported on DAV_3510 and DAV_9201";
 
     const auto dst_mem = dst_tile_type->memref_.has_value() ? dst_tile_type->memref_.value()->GetMemorySpace() :
                                                               ir::MemorySpace::DDR;
