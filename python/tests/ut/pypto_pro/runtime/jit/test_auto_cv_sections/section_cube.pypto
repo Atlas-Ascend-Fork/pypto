@@ -1,0 +1,10 @@
+program #entry() {
+    function section_case incast() outcast() #entry(false) #type(pro) {
+        system.bar_m();
+        section Cube {
+            system.bar_fix();
+        }
+        system.nop(0);
+        return;
+    }
+}

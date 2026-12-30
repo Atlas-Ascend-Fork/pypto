@@ -1,0 +1,10 @@
+program #entry() {
+    function kernel incast(int64_t %n_0) outcast() #entry(false) #type(pro) {
+        for %i__iterator_0 inrange 0, %n_0, 1 iter { } {
+            int64_t %i_0 = %i__iterator_0;
+            return;
+        }
+        system.nop(3);
+        return;
+    }
+}

@@ -384,9 +384,13 @@ class StructParserMixin:
             )
         field_ptr = ir.create_op_call("ptr.field", [base], {"field": field_name}, span)
         if not isinstance(field_type, ir.ScalarType):
-            if isinstance(value, ir.MakeTuple):
+            # Nested expression parsing may anchor a dynamic list as a Var.
+            # Recover its known MakeTuple so a whole array-field assignment
+            # keeps the element-wise literal lowering path.
+            known_value = self._known_parser_value(value)
+            if isinstance(known_value, ir.MakeTuple):
                 self._store_array_field_literal(
-                    field_ptr, field_type, value, struct_type, field_name, span
+                    field_ptr, field_type, known_value, struct_type, field_name, span
                 )
             elif not _is_reference_type(getattr(value, "type", None)):
                 raise InvalidType(
@@ -546,7 +550,11 @@ class StructParserMixin:
             if kw.arg is None:
                 raise NotSupported(f"{ctx} does not support **kwargs", span=span)
             self._check_cpp_identifier(kw.arg, "struct field name", span)
-            elem = self.parse_expression(kw.value, nested=True)
+            # Struct fields are validated from their value representation.  A
+            # tuple-valued Python binding is parsed as an SSA Var, so recover
+            # its known MakeTuple before checking whether it is a fixed-size
+            # scalar array.
+            elem = self._known_parser_value(self.parse_expression(kw.value, nested=True))
             elem_type = getattr(elem, "type", None)
             if self.named_fields(elem) or _is_struct_type(elem_type):
                 raise NotSupported(

@@ -93,6 +93,26 @@ def test_struct_array_field_read_produces_ptr_chain():
     assert field.kwargs["field"] == "arr"
 
 
+def test_struct_array_field_dynamic_whole_assign_expands():
+    """A dynamic list anchored as a Var still expands into element stores."""
+
+    @pl.jit(auto_mutex=False)
+    def kernel(index: pl.DT_INT64):
+        s = pl.struct("S", arr=[0, 0])
+        s.arr = [index, index + 1]
+        _test_result = s.arr[0]
+
+    func = _parse(kernel)
+    field_stores = [
+        stmt
+        for stmt in func.body.stmts
+        if isinstance(stmt, ir.AssignStmt)
+        and not stmt.targets
+        and "field=arr" in str(stmt.value)
+    ]
+    assert len(field_stores) == 4
+
+
 def test_struct_mixed_scalar_and_array_fields():
     """pl.struct with both scalar and array fields."""
 

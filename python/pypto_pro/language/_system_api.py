@@ -41,6 +41,16 @@ class System:
 
     Provides pipeline barriers, intra- and cross-core synchronization, mutex
     tokens, cache maintenance, and matmul layout control.
+
+    With ``auto_cv=False``, shared synchronization calls ignore ``execute_on``.
+    The target and its hardware constraints still apply.
+
+    With ``auto_cv=True``, ``execute_on="cube"`` or ``execute_on="vector"`` restricts
+    this call's execution side and leaves the synchronization participants unchanged.
+    In common code, omitting it or passing ``None`` selects both cores when
+    both support the call, or the only supported core otherwise. Calls in
+    explicit sections follow the section. An explicit choice must match both
+    the section and the hardware constraints.
     """
 
     # -----------------------------------------------------------------
@@ -49,7 +59,7 @@ class System:
 
     @staticmethod
     @_api_decl
-    def bar_all() -> None:
+    def bar_all(*, execute_on: Optional[str] = None) -> None:
         """Global barrier synchronization."""
 
     @staticmethod
@@ -69,12 +79,12 @@ class System:
 
     @staticmethod
     @_api_decl
-    def bar_mte2() -> None:
+    def bar_mte2(*, execute_on: Optional[str] = None) -> None:
         """MTE2 pipeline barrier."""
 
     @staticmethod
     @_api_decl
-    def bar_mte3() -> None:
+    def bar_mte3(*, execute_on: Optional[str] = None) -> None:
         """MTE3 pipeline barrier."""
 
     # -----------------------------------------------------------------
@@ -83,24 +93,26 @@ class System:
 
     @staticmethod
     @_api_decl
-    def sync_src(*, set_pipe: PipeType, wait_pipe: PipeType, event_id: int) -> None:
+    def sync_src(*, set_pipe: PipeType, wait_pipe: PipeType, event_id: int, execute_on: Optional[str] = None) -> None:
         """Send a synchronization signal (Set Flag).
 
         Args:
             set_pipe: Pipe that sets the flag
             wait_pipe: Pipe that will wait on the flag
             event_id: Event identifier
+            execute_on: Optional AutoCV execution core (``"cube"`` or ``"vector"``).
         """
 
     @staticmethod
     @_api_decl
-    def sync_dst(*, set_pipe: PipeType, wait_pipe: PipeType, event_id: int) -> None:
+    def sync_dst(*, set_pipe: PipeType, wait_pipe: PipeType, event_id: int, execute_on: Optional[str] = None) -> None:
         """Wait for a synchronization signal (Wait Flag).
 
         Args:
             set_pipe: Pipe that sets the flag
             wait_pipe: Pipe that waits on the flag
             event_id: Event identifier
+            execute_on: Optional AutoCV execution core (``"cube"`` or ``"vector"``).
         """
 
     # -----------------------------------------------------------------
@@ -114,6 +126,7 @@ class System:
         pipe: PipeType,
         event_id: int,
         sync_mode: CrossCoreSyncMode = CrossCoreSyncMode.INTRA_BLOCK,
+        execute_on: Optional[str] = None,
     ) -> None:
         """Set a synchronization signal (cross core).
 
@@ -125,6 +138,7 @@ class System:
                 mode 2) for AIC-AIV both subcores, ``UNICAST_BLOCK`` (mode 3) for AIC-AIV one
                 subcore, ``INTER_BLOCK`` (mode 0) for inter-core, ``INTER_SUBBLOCK`` (mode 1)
                 for AIV-to-AIV.
+            execute_on: Optional AutoCV core issuing the signal (``"cube"`` or ``"vector"``).
         """
 
     @staticmethod
@@ -134,6 +148,7 @@ class System:
         pipe: PipeType,
         event_id: int,
         sync_mode: CrossCoreSyncMode = CrossCoreSyncMode.INTRA_BLOCK,
+        execute_on: Optional[str] = None,
     ) -> None:
         """Wait for a synchronization signal (cross core).
 
@@ -142,6 +157,7 @@ class System:
             event_id: Event identifier (int for static, Scalar expression for dynamic)
             sync_mode: Cross-core sync mode. Prefer the same mode as the paired
                 ``set_cross_core``; ensure the participating cores and event IDs match.
+            execute_on: Optional AutoCV core waiting for the signal (``"cube"`` or ``"vector"``).
         """
 
     @staticmethod
@@ -214,7 +230,7 @@ class System:
 
     @staticmethod
     @_api_decl
-    def mutex_lock(*, pipe: PipeType, mutex_id: int) -> None:
+    def mutex_lock(*, pipe: PipeType, mutex_id: int, execute_on: Optional[str] = None) -> None:
         """Acquire a Mutex buffer-id token on ``pipe``.
 
         Blocks the ``pipe`` instruction queue until the previous holder of
@@ -223,11 +239,12 @@ class System:
         Args:
             pipe: PipeType for which to acquire the lock (e.g. ``pl.PipeType.MTE2``)
             mutex_id: MutexID 0-31, as an int or an integer scalar expression
+            execute_on: Optional AutoCV execution core (``"cube"`` or ``"vector"``).
         """
 
     @staticmethod
     @_api_decl
-    def mutex_unlock(*, pipe: PipeType, mutex_id: int) -> None:
+    def mutex_unlock(*, pipe: PipeType, mutex_id: int, execute_on: Optional[str] = None) -> None:
         """Release a Mutex buffer-id token previously acquired on ``pipe``.
 
         Must be paired with ``mutex_lock`` on the same ``pipe`` and ``mutex_id``.
@@ -235,6 +252,7 @@ class System:
         Args:
             pipe: PipeType for which to release the lock
             mutex_id: MutexID passed to the paired ``mutex_lock``
+            execute_on: Optional AutoCV execution core (``"cube"`` or ``"vector"``).
         """
 
     # -----------------------------------------------------------------

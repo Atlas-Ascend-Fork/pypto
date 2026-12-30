@@ -30,6 +30,7 @@ from .._errors import (
     InvalidArgument,
     InvalidType,
     NameNotFound,
+    NotSupported,
     PyptoProError,
     RuntimeFailure,
     error_class_of_spec_message,
@@ -158,6 +159,10 @@ class KernelSourceInfo:
     _col_offset: int
     _func_def: ast.FunctionDef
 
+    @property
+    def program_span(self) -> ir.Span:
+        return ir.Span(self._source_file, self._line_offset + 1, self._col_offset)
+
 
 def extract_func_source_info(f: Callable) -> KernelSourceInfo:
     """Read the source and parse a fresh working AST for this compilation."""
@@ -193,20 +198,32 @@ def targets_for_func_type(func_type: "ir.FunctionType") -> tuple["ir.SectionKind
     return (ir.SectionKind.Cube, ir.SectionKind.Vector)
 
 
-def validate_target_ops_or_raise(target: "ir.SectionKind", program: "ir.Program") -> None:
-    """Run the shared target-op validation, mapping the C++ error to its DSL class.
+def validate_target_ops_or_raise(
+    target: "ir.SectionKind", program: "ir.Program", *, explicit_sections_only: bool = False,
+) -> None:
+    """Check target placement and map C++ errors to DSL exceptions.
 
-    Both compile chains (the Cube/Vector JIT flow and the AICPU chain) validate
-    every parsed program through this one gate.
+    Both compile chains validate target programs through this gate. AutoCV
+    candidates restrict validation to explicit sections until placement is resolved.
     """
     try:
-        ir.Pass.validate_target_ops(target)(program)
+        ir.Pass.validate_target_ops(target, explicit_sections_only=explicit_sections_only)(program)
     except ValueError as exc:
         message = str(exc)
         wrapper = error_class_of_spec_message(message)
         if wrapper is None:
             raise
         raise wrapper(message) from None
+
+
+def _project_auto_cv_program(program: ir.Program, target: ir.SectionKind) -> ir.Program | None:
+    try:
+        return ir.project_auto_cv_program(program, target)
+    except ValueError as exc:
+        wrapper = error_class_of_spec_message(str(exc))
+        if wrapper is None:
+            raise
+        raise wrapper(str(exc)) from None
 
 
 def _apply_parse_passes(program: "ir.Program", auto_mutex: bool, program_span: "ir.Span") -> "ir.Program":
@@ -230,7 +247,7 @@ def _apply_parse_passes(program: "ir.Program", auto_mutex: bool, program_span: "
 class ParsedTarget:
     """IR and metadata produced by a single target parse."""
 
-    program: ir.Program
+    program: ir.Program | None
     matched: bool
     param_directions: dict[int, TensorDirection]
     max_vec_tile_end: int
@@ -256,8 +273,11 @@ def parse_target_program(
     must not mutate either object; its exceptions propagate to the caller.
 
     On unified cores, ``include_all_sections`` keeps Cube and Vector sections
-    in source order in a single Program.
+    in source order in a single Program. AutoCV is unsupported on unified cores.
+    An inactive AutoCV target returns no program and does not match.
     """
+    if kernel._auto_cv and include_all_sections:
+        raise NotSupported("auto_cv is not supported on unified cores")
     if source_info is None:
         source_info = extract_func_source_info(kernel._func)
     kernel_name = kernel._name if kernel._name is not None else kernel._func.__name__
@@ -285,6 +305,7 @@ def parse_target_program(
             void_return_context="@pl.jit",
             allow_early_return=True,
             include_all_sections=include_all_sections,
+            auto_cv=kernel._auto_cv,
             kernel_entry=True,
         )
 
@@ -347,21 +368,24 @@ def parse_target_program(
                 hint="Choose a different @pl.jit(name=...) or rename the VF function.",
             )
         external_funcs = list(parser.external_funcs.values())
-        starting_line = source_info._line_offset + 1
-        program_span = ir.Span(source_info._source_file, starting_line, source_info._col_offset)
+        program_span = source_info.program_span
         program = ir.Program(
             external_funcs + [ir_func], kernel_name, program_span, parser.debug_info
         )
-        program = _apply_parse_passes(program, kernel._auto_mutex, program_span)
+        if parser.auto_cv:
+            validate_target_ops_or_raise(target, program, explicit_sections_only=True)
+            program = _project_auto_cv_program(program, target)
+        if program is not None:
+            program = _apply_parse_passes(program, kernel._auto_mutex, program_span)
         if observer is not None:
             observer(program, parser)
         return ParsedTarget(
             program=program,
-            matched=parser.matched_target,
+            matched=program is not None if parser.auto_cv else parser.matched_target,
             param_directions=dict(parser.type_resolver.param_directions),
             max_vec_tile_end=parser.max_vec_tile_end,
             requires_simt=parser.requires_simt,
-            has_tile_function=parser.has_tile_function,
+            has_tile_function=parser.has_tile_function and not (parser.auto_cv and target == ir.SectionKind.Cube),
         )
 
     except PyptoProError as e:

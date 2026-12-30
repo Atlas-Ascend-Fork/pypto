@@ -1,0 +1,13 @@
+program #entry() {
+    function kernel incast() outcast() #entry(false) #type(pro) {
+        section Vector {
+            bool %__inline_0_returned_0 = false;
+            system.nop(7);
+            none %__inline_0_return_val_1 = %none;
+            bool %__inline_0_returned_1 = true;
+            %__inline_0_return_val_1;
+        }
+        system.nop(8);
+        return;
+    }
+}

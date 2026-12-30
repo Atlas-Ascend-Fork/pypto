@@ -1,0 +1,16 @@
+program #entry() {
+    function kernel incast(int64_t %enabled_0) outcast() #entry(false) #type(pro) {
+        int64_t %offset_0 = 0;
+        int64_t %offset_3 = if %enabled_0 then {
+            section Vector {
+                int64_t %offset_1 = 2;
+            }
+            yield 2;
+        } else {
+            int64_t %offset_2 = 1;
+            yield 1;
+        }
+        system.icache_preload(%offset_3);
+        return;
+    }
+}

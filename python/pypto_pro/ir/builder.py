@@ -291,9 +291,10 @@ class IRBuilder:
         try:
             yield builder_obj
         finally:
-            end_span = self.capture_call_span() if span is None else span
-            combined_span = self._combine_spans(self._begin_spans[ctx_id], end_span)
-            result = self.builder.end_section(combined_span)
+            end_span = span
+            if end_span is None:
+                end_span = self._combine_spans(self._begin_spans[ctx_id], self.capture_call_span())
+            result = self.builder.end_section(end_span)
             builder_obj.result = result
             del self._begin_spans[ctx_id]
 

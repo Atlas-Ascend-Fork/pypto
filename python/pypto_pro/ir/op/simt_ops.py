@@ -131,7 +131,7 @@ def _parse_simt_launch(parser: Any, call: ast.Call, local_name: str, callee_temp
         _ir_core.FunctionType.SimtKernel,
     ):
         raise NotSupported("Nested SIMT vector-function invocation is not supported")
-    if parser.target != _ir_core.SectionKind.Vector:
+    if not parser.auto_cv and parser.target != _ir_core.SectionKind.Vector:
         raise InvalidOperation(
             "SIMT vector functions must be invoked inside 'with pl.section_vector():'",
             hint="SIMT vector functions execute on AIV and cannot be invoked from Cube or shared kernel code.",

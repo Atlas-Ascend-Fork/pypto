@@ -1,0 +1,11 @@
+program #entry() {
+    function kernel incast() outcast() #entry(false) #type(pro) {
+        int64_t %value_0 = 2;
+        section Cube {
+            int64_t %value_1 = 4;
+        }
+        int64_t %other_0 = 5;
+        system.icache_preload(5);
+        return;
+    }
+}

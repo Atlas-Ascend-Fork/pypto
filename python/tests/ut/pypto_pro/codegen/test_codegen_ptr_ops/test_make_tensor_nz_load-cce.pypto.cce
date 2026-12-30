@@ -17,11 +17,9 @@ __aicore__ inline void load_weight_impl_cube(__gm__ uint8_t* ptr_0, int32_t rows
     using __transfer0Type = pto::GlobalTensor<half, pto::TileShape2D<half, pto::DYNAMIC, pto::DYNAMIC, Layout::NZ>, pto::BaseShape2D<half, pto::DYNAMIC, pto::DYNAMIC, Layout::NZ>, Layout::NZ>;
     __transfer0Type __transfer0;
     auto weight_0 = pypto::TensorWrapper<half, 2, false>{reinterpret_cast<__gm__ half*>(ptr_0), {static_cast<int64_t>(rows_0), static_cast<int64_t>(128)}};
-    int64_t _tuple_anchor_1_0[] = {static_cast<int64_t>(16), static_cast<int64_t>(32)};
     using tile_0_Type = SyncedTile<Tile<TileType::Mat, half, 16, 32, BLayout::ColMajor, -1, -1, SLayout::RowMajor, 512, PadValue::Null, CompactMode::Normal>, 0>;
     tile_0_Type tile_0{tile_0_Type::PtoTile(16, 32), {}};
     TASSIGN(tile_0.tile, 0x0);
-    int64_t _tuple_anchor_2_0[] = {static_cast<int64_t>(16), static_cast<int64_t>(32)};
     const __transfer0Type::Shape __transfer0_shape0(static_cast<int64_t>(tile_0.tile.GetValidRow()), static_cast<int64_t>(tile_0.tile.GetValidCol()));
     __transfer0.SetShape<1, 2>(__transfer0_shape0.shape[1], __transfer0_shape0.shape[2]);
     const __transfer0Type::Stride __transfer0_stride1(((weight_0.GetShape(0) + 15) / 16 * 16), ((weight_0.GetShape(1) + 15) / 16 * 16));

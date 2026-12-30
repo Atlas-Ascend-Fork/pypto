@@ -47,6 +47,7 @@ from pypto_pro.runtime.aicpu_compile import (
     generate_aicpu_bare_body,
     generate_aicpu_sources,
     reject_unsupported_aicpu_params,
+    validate_aicpu_dtypes_or_raise,
 )
 from pypto_pro.runtime.jit import _extract_param_specs, _get_kernel_ir_function
 from pypto_pro.runtime.kernel import parse_target_program, validate_target_ops_or_raise
@@ -60,6 +61,7 @@ def _generate(kernel):
     # Same order as _parse_aicpu_program: the IR target validator (the AICPU dtype
     # rule) runs right after parsing, then parameters, then the body.
     validate_target_ops_or_raise(ir.SectionKind.Aicpu, program)
+    validate_aicpu_dtypes_or_raise(program)
     specs = _extract_param_specs(program)
     name = _get_kernel_ir_function(program).name
     reject_unsupported_aicpu_params(specs, "fast-launch")

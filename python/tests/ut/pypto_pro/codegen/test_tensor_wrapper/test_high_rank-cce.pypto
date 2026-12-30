@@ -1,9 +1,6 @@
 program #entry() {
     function _high_rank incast(tensor<2 x 8 x 2 x 2 x 2 x 2 x 2 x 16, half, tensor_view<4096 x 512 x 256 x 128 x 64 x 32 x 16 x 1, ND>> %x_0) outcast() #entry(false) #type(pro) {
-        tuple<int64_t, int64_t> %_tuple_anchor_0_0 = tuple(8, 16);
         mutex_tile<tile<8 x 16, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 0> %t_0 = block.make_mutex_tile(tuple(8, 16), tuple(), tuple(), dtype=half, target_memory=Vec, compact=1, memref_addr=0, memref_size=256, memref_id=<id>);
-        tuple<int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t> %_tuple_anchor_1_0 = tuple(1, 0, 1, 0, 0, 1, 0, 0);
-        tuple<int64_t, int64_t> %_tuple_anchor_2_0 = tuple(1, 7);
         block.load(%t_0, %x_0, tuple(1, 0, 1, 0, 0, 1, 0, 0), tile_dims=[1, 7]);
         return;
     }

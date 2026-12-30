@@ -1,0 +1,12 @@
+program #entry() {
+    function kernel incast() outcast() #entry(false) #type(pro) {
+        int64_t %value_0 = 2;
+        section Vector {
+            int64_t %value_1 = 4;
+            system.nop(1);
+            system.nop(2);
+        }
+        system.icache_preload(4);
+        return;
+    }
+}

@@ -16,7 +16,6 @@ __aicore__ inline void nz_offsets_impl_vector(__gm__ half* x_0_ptr, int32_t col_
     auto x_0 = pypto::TensorWrapper<half, 2, false>{x_0_ptr, {static_cast<int64_t>(32), static_cast<int64_t>(__pypto_dyn_x_0_d1)}};
     using __transfer0Type = pto::GlobalTensor<half, pto::TileShape2D<half, pto::DYNAMIC, pto::DYNAMIC, Layout::NZ>, pto::BaseShape2D<half, pto::DYNAMIC, pto::DYNAMIC, Layout::NZ>, Layout::NZ>;
     __transfer0Type __transfer0;
-    int64_t _tuple_anchor_0_0[] = {static_cast<int64_t>(16), static_cast<int64_t>(16)};
     using tile_0_Type = SyncedTile<Tile<TileType::Vec, half, 16, 16, BLayout::ColMajor, -1, -1, SLayout::RowMajor, 512, PadValue::Null, CompactMode::Normal>, 0>;
     tile_0_Type tile_0{tile_0_Type::PtoTile(16, 16), {}};
     TASSIGN(tile_0.tile, 0x0);
@@ -26,8 +25,8 @@ __aicore__ inline void nz_offsets_impl_vector(__gm__ half* x_0_ptr, int32_t col_
     __transfer0.SetStride<0, 1>(__transfer0_stride1.stride[0], __transfer0_stride1.stride[1]);
     TASSIGN(__transfer0, x_0.data() + (col_0 * ((x_0.GetShape(0) + 15) / 16 * 16) + 0 * 16));
     TLOAD(tile_0.tile, __transfer0);
-    auto _expr_tmp_2_0 = *((__gm__ half*)x_0.data() + (1 * (x_0.GetShape(1)) + 17 * (1)));
-    *((__gm__ half*)x_0.data() + (0 * (x_0.GetShape(1)) + 0 * (1))) = _expr_tmp_2_0;
+    auto _expr_tmp_1_0 = *((__gm__ half*)x_0.data() + (1 * (x_0.GetShape(1)) + 17 * (1)));
+    *((__gm__ half*)x_0.data() + (0 * (x_0.GetShape(1)) + 0 * (1))) = _expr_tmp_1_0;
     return;
 }
 #endif

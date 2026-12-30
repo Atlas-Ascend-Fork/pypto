@@ -21,6 +21,7 @@
 #include "core/ir_error.h"
 #include "interface/plugin/plugin.h"
 #include "interface/utils/common.h"
+#include "ir/transforms/auto_cv_projection.h"
 #include "ir/transforms/ir_property.h"
 #include "ir/transforms/pass_context.h"
 #include "ir/transforms/passes.h"
@@ -211,6 +212,9 @@ void BindSanitizerReplay(py::module_& m)
 
 void BindPasses(py::module_& m)
 {
+    m.def("project_auto_cv_program", &ProjectAutoCVProgram, py::arg("program"), py::arg("target"),
+          "Project one Cube or Vector candidate, returning None if the target has no work.");
+
     m.def(
         "PGOVFRun",
         [](const ProgramPtr& program, const FunctionPtr& function) {
@@ -307,7 +311,10 @@ void BindPasses(py::module_& m)
                     "Convert device-side (Kirin) dynamic expressions to static (loop unroll)")
         .def_static("allocate_mutex_ids", &pass::AllocateMutexIds, "Allocate AUTO mutex IDs from tile declarations")
         .def_static("validate_target_ops", &pass::ValidateTargetOps, py::arg("target"),
-                    "Validate operations in a projected Cube, Vector or Aicpu program")
+                    py::arg("explicit_sections_only") = false,
+                    "Validate target operations, optionally only inside explicit Cube/Vector sections")
+        .def_static("validate_aicpu_dtypes", &pass::ValidateAicpuDtypes,
+                    "Validate parameter and expression data types in AICPU kernels")
         .def_static(
             "insert_sync", [](int arch) { return pass::InsertSync(static_cast<npu::tile_fwk::NPUArch>(arch)); },
             py::arg("arch") = static_cast<int>(npu::tile_fwk::NPUArch::DAV_UNKNOWN),

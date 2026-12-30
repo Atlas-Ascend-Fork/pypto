@@ -1,0 +1,12 @@
+program #entry() {
+    function kernel incast(int64_t %n_0) outcast() #entry(false) #type(pro) {
+        ptr<array<int32_t, 2>, Local> %_array_0_0 = local.alloc(type=array<int32_t, 2>);
+        int64_t %idx_0 = (%n_0 mod 2);
+        section Cube {
+            ptr.store(ptr.index(%_array_0_0, %idx_0), 3);
+        }
+        int32_t %offset_0 = ptr.load(ptr.index(%_array_0_0, %idx_0));
+        system.icache_preload(%offset_0);
+        return;
+    }
+}

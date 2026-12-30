@@ -1,6 +1,6 @@
 # Copyright (c) 2026 Huawei Technologies Co., Ltd.
 # Licensed under the CANN Open Software License Agreement Version 2.0.
-"""Aicpu target validation: frontend contract + validate_target_ops backend.
+"""AICPU frontend, target placement and dtype validation.
 
 ``mode="aicpu_kernel"`` alone selects the Aicpu execution domain: the kernel
 takes no section, and any ``with pl.*()`` inside it is rejected at parse time.
@@ -13,6 +13,7 @@ Everything the control CPU cannot honor is rejected as early as possible:
   GM/ptr/struct allow-list -- debug probes, AI-Core queries, tile ops, system
   and channel interfaces all die here with "cannot execute on AICPU", still
   before the bisheng AICPU cross-compile.
+- ``ir.Pass.validate_aicpu_dtypes()`` checks parameters and expressions after placement.
 """
 
 from __future__ import annotations
@@ -372,8 +373,35 @@ def test_validate_target_ops_accepts_gm_scalar_access():
         ir.Pass.validate_target_ops(ir.SectionKind.Aicpu)(program)
 
 
+# Placement and dtype checks must work independently on the same parsed kernel.
+
+
+def test_aicpu_placement_accepts_gm_access_with_unsupported_dtype():
+    from pypto_pro.runtime.kernel import validate_target_ops_or_raise
+
+    @pl.jit(mode="aicpu_kernel")
+    def kernel(x: pl.Tensor[[64], pl.DT_FP16, pl.Input]):
+        value = pl.getval(x, 0)  # noqa: F841 -- keep the read in the candidate IR
+
+    program = parse_target_program(kernel, ir.SectionKind.Aicpu).program
+    validate_target_ops_or_raise(ir.SectionKind.Aicpu, program)
+    with pytest.raises(ValueError, match="parameter 'x_0' has dtype DT_FP16"):
+        ir.Pass.validate_aicpu_dtypes()(program)
+
+
+def test_aicpu_dtype_check_accepts_unsupported_op_with_valid_dtype():
+    @pl.jit(mode="aicpu_kernel")
+    def kernel(x: pl.Tensor[[64], pl.DT_INT32, pl.Input]):
+        pl.system.bar_m()
+
+    program = parse_target_program(kernel, ir.SectionKind.Aicpu).program
+    ir.Pass.validate_aicpu_dtypes()(program)
+    with pytest.raises(ValueError, match="cannot execute on AICPU"):
+        ir.Pass.validate_target_ops(ir.SectionKind.Aicpu)(program)
+
+
 # ---------------------------------------------------------------------------
-# The AICPU dtype rule lives in the IR target validator: parameters up front, then
+# The AICPU dtype validator checks parameters up front, then performs
 # one post-order check on every non-Var expression node, AICPU only. These are the
 # pass's own unit tests on hand-built IR (no parser); the user-facing diagnostics
 # are pinned in language/parser/test_aicpu_half_precision_rejection.py.
@@ -390,13 +418,13 @@ def _var(name, ir_type):
 def _aicpu_and_vector(program):
     """The AICPU validation rejects ``program`` with the dtype rule; the AI Core one accepts it."""
     with pytest.raises(ValueError) as caught:
-        ir.Pass.validate_target_ops(ir.SectionKind.Aicpu)(program)
+        ir.Pass.validate_aicpu_dtypes()(program)
     assert _REJECT in str(caught.value)
     ir.Pass.validate_target_ops(ir.SectionKind.Vector)(program)
     return caught.value
 
 
-def test_validate_target_ops_rejects_half_precision():
+def test_validate_aicpu_dtypes_rejects_half_precision():
     for name, dtype in _HALF_DTYPES:
         # Tensor, Scalar and Ptr parameters alike.
         for ir_type in (ir.TensorType([4], dtype, None), ir.ScalarType(dtype), ir.PtrType(dtype)):
@@ -418,9 +446,9 @@ def test_validate_target_ops_rejects_half_precision():
         assert f"a constant has dtype {name}" in str(_aicpu_and_vector(program))
 
 
-def test_validate_target_ops_admits_other_dtypes_and_skips_variables():
+def test_validate_aicpu_dtypes_admits_other_dtypes_and_skips_variables():
     zero = ir.ConstInt(0, ir.DataType.INT64, ir.Span.unknown())
-    aicpu = ir.Pass.validate_target_ops(ir.SectionKind.Aicpu)
+    aicpu = ir.Pass.validate_aicpu_dtypes()
     for dtype in (ir.DataType.FP32, ir.DataType.INT32, ir.DataType.INT64, ir.DataType.UINT64, ir.DataType.BOOL):
         tensor = _var("t", ir.TensorType([4], dtype, None))
         aicpu(_program_with_call("block.getval", [tensor, zero], [tensor]))

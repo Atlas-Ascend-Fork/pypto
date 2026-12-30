@@ -1,0 +1,15 @@
+program #entry() {
+    function kernel incast(bool %stop_0) outcast() #entry(false) #type(pro) {
+        if %stop_0 then {
+            section Vector {
+                system.nop(1);
+            }
+            yield;
+        } else {
+            system.nop(2);
+            yield;
+        }
+        system.nop(3);
+        return;
+    }
+}

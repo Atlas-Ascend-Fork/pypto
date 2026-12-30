@@ -1,19 +1,13 @@
 program #entry() {
     function ssa_named_state_kernel incast(tensor<256 x 32, half, tensor_view<32 x 1, ND>> %source_0, tensor<256 x 32, half, tensor_view<32 x 1, ND>> %output_0, tensor<3, int64_t, tensor_view<1, ND>> %control_0) outcast() #entry(false) #type(pro) {
-        tuple<int64_t, int64_t> %_tuple_anchor_0_0 = tuple(64, 32);
         mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 2> %_tg___inline_0_return_val_tiles_0_0 = block.make_mutex_tile(tuple(64, 32), tuple(), tuple(24, 25), dtype=half, target_memory=Vec, compact=1, memref_addr=0, memref_size=4096, memref_id=<id>);
         tuple<mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 2>> %_tg___inline_0_return_val_tiles_0 = tuple(%_tg___inline_0_return_val_tiles_0_0);
         tuple<tuple<mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 2>>> %root_0 = tuple(%_tg___inline_0_return_val_tiles_0);
-        tuple<int64_t, int64_t> %_tuple_anchor_1_0 = tuple(32, 32);
-        tuple<int64_t, int64_t> %_tuple_anchor_2_0 = tuple(0, 2048);
-        tuple<int64_t, int64_t> %_tuple_anchor_3_0 = tuple(24, 25);
         mutex_tile<tile<32 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 1> %_tg___inline_1_return_val_tiles_0_0 = block.make_mutex_tile(tuple(32, 32), tuple(), tuple(24), dtype=half, target_memory=Vec, compact=1, memref_addr=0, memref_size=2048, memref_id=<id>);
         mutex_tile<tile<32 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 1> %_tg___inline_1_return_val_tiles_1_0 = block.make_mutex_tile(tuple(32, 32), tuple(), tuple(25), dtype=half, target_memory=Vec, compact=1, memref_addr=2048, memref_size=2048, memref_id=<id>);
         tuple<mutex_tile<tile<32 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 1>, mutex_tile<tile<32 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 1>> %_tg___inline_1_return_val_tiles_0 = tuple(%_tg___inline_1_return_val_tiles_0_0, %_tg___inline_1_return_val_tiles_1_0);
         tuple<int64_t> %_tg___inline_1_return_val_cursor_0 = struct.create(1, name=_TileGroupCursor, fields=[cursor]);
         tuple<tuple<mutex_tile<tile<32 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 1>, mutex_tile<tile<32 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 1>>, tuple<int64_t>> %children_0 = tuple(%_tg___inline_1_return_val_tiles_0, %_tg___inline_1_return_val_cursor_0);
-        tuple<int64_t, int64_t> %_tuple_anchor_4_0 = tuple(16, 32);
-        tuple<int64_t, int64_t, int64_t, int64_t> %_tuple_anchor_5_0 = tuple(0, 1024, 2048, 3072);
         mutex_tile<tile<16 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 1> %_tg___inline_2_return_val_tiles_0_0 = block.make_mutex_tile(tuple(16, 32), tuple(), tuple(24), dtype=half, target_memory=Vec, compact=1, memref_addr=0, memref_size=1024, memref_id=<id>);
         mutex_tile<tile<16 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 1> %_tg___inline_2_return_val_tiles_1_0 = block.make_mutex_tile(tuple(16, 32), tuple(), tuple(24), dtype=half, target_memory=Vec, compact=1, memref_addr=1024, memref_size=1024, memref_id=<id>);
         mutex_tile<tile<16 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 1> %_tg___inline_2_return_val_tiles_2_0 = block.make_mutex_tile(tuple(16, 32), tuple(), tuple(25), dtype=half, target_memory=Vec, compact=1, memref_addr=2048, memref_size=1024, memref_id=<id>);
@@ -21,114 +15,102 @@ program #entry() {
         tuple<mutex_tile<tile<16 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 1>, mutex_tile<tile<16 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 1>, mutex_tile<tile<16 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 1>, mutex_tile<tile<16 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 1>> %_tg___inline_2_return_val_tiles_0 = tuple(%_tg___inline_2_return_val_tiles_0_0, %_tg___inline_2_return_val_tiles_1_0, %_tg___inline_2_return_val_tiles_2_0, %_tg___inline_2_return_val_tiles_3_0);
         tuple<int64_t> %_tg___inline_2_return_val_cursor_0 = struct.create(3, name=_TileGroupCursor, fields=[cursor]);
         tuple<tuple<mutex_tile<tile<16 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 1>, mutex_tile<tile<16 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 1>, mutex_tile<tile<16 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 1>, mutex_tile<tile<16 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 1>>, tuple<int64_t>> %leaves_0 = tuple(%_tg___inline_2_return_val_tiles_0, %_tg___inline_2_return_val_cursor_0);
-        tuple<int64_t, int64_t> %_tuple_anchor_6_0 = tuple(64, 32);
         mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 2> %_tg___inline_3_return_val_tiles_0_0 = block.make_mutex_tile(tuple(64, 32), tuple(), tuple(0, 1), dtype=half, target_memory=Vec, compact=1, memref_addr=8192, memref_size=4096, memref_id=<id>);
         tuple<mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 2>> %_tg___inline_3_return_val_tiles_0 = tuple(%_tg___inline_3_return_val_tiles_0_0);
         tuple<tuple<mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 2>>> %peer_0 = tuple(%_tg___inline_3_return_val_tiles_0);
-        tuple<int64_t, int64_t> %_tuple_anchor_7_0 = tuple(64, 32);
-        tuple<int64_t> %_tuple_anchor_8_0 = tuple(6);
         mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 1> %_tg___inline_4_return_val_tiles_0_0 = block.make_mutex_tile(tuple(64, 32), tuple(), tuple(6), dtype=half, target_memory=Vec, compact=1, memref_addr=16384, memref_size=4096, memref_id=<id>);
         tuple<mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 1>> %_tg___inline_4_return_val_tiles_0 = tuple(%_tg___inline_4_return_val_tiles_0_0);
         tuple<tuple<mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 1>>> %single_0 = tuple(%_tg___inline_4_return_val_tiles_0);
-        tuple<int64_t, int64_t> %_tuple_anchor_9_0 = tuple(64, 32);
         mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 1> %_tg___inline_5_return_val_tiles_0_0 = block.make_mutex_tile(tuple(64, 32), tuple(), tuple(2), dtype=half, target_memory=Vec, compact=1, memref_addr=24576, memref_size=4096, memref_id=<id>);
         tuple<mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 1>> %_tg___inline_5_return_val_tiles_0 = tuple(%_tg___inline_5_return_val_tiles_0_0);
         tuple<tuple<mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 1>>> %single_auto_0 = tuple(%_tg___inline_5_return_val_tiles_0);
-        int64_t %_expr_tmp_10_0 = block.getval(%control_0, tuple(0));
-        int64_t %steps_0 = %_expr_tmp_10_0;
-        mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 2> %_expr_tmp_11_0 = getitem(%_tg___inline_0_return_val_tiles_0, 0);
-        tuple<int64_t, int64_t> %_tuple_anchor_12_0 = tuple(0, 0);
-        block.load(%_expr_tmp_11_0, %source_0, tuple(0, 0));
-        mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 2> %_expr_tmp_13_0 = getitem(%_tg___inline_3_return_val_tiles_0, 0);
-        tuple<int64_t, int64_t> %_tuple_anchor_14_0 = tuple(64, 0);
-        block.load(%_expr_tmp_13_0, %source_0, tuple(64, 0));
-        mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 1> %_expr_tmp_15_0 = getitem(%_tg___inline_4_return_val_tiles_0, 0);
-        tuple<int64_t, int64_t> %_tuple_anchor_16_0 = tuple(128, 0);
-        block.load(%_expr_tmp_15_0, %source_0, tuple(128, 0));
-        mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 1> %_expr_tmp_17_0 = getitem(%_tg___inline_5_return_val_tiles_0, 0);
-        tuple<int64_t, int64_t> %_tuple_anchor_18_0 = tuple(192, 0);
-        block.load(%_expr_tmp_17_0, %source_0, tuple(192, 0));
+        int64_t %_expr_tmp_0_0 = block.getval(%control_0, tuple(0));
+        int64_t %steps_0 = %_expr_tmp_0_0;
+        mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 2> %_expr_tmp_1_0 = getitem(%_tg___inline_0_return_val_tiles_0, 0);
+        block.load(%_expr_tmp_1_0, %source_0, tuple(0, 0));
+        mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 2> %_expr_tmp_2_0 = getitem(%_tg___inline_3_return_val_tiles_0, 0);
+        block.load(%_expr_tmp_2_0, %source_0, tuple(64, 0));
+        mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 1> %_expr_tmp_3_0 = getitem(%_tg___inline_4_return_val_tiles_0, 0);
+        block.load(%_expr_tmp_3_0, %source_0, tuple(128, 0));
+        mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 1> %_expr_tmp_4_0 = getitem(%_tg___inline_5_return_val_tiles_0, 0);
+        block.load(%_expr_tmp_4_0, %source_0, tuple(192, 0));
         for %child__iterator_0 inrange 0, 2, 1 iter { } {
             int64_t %child_0 = %child__iterator_0;
             int64_t %_bufidx_0_0 = %child_0;
-            mutex_tile<tile<32 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 1> %_expr_tmp_19_0 = getitem(%_tg___inline_1_return_val_tiles_0, %_bufidx_0_0);
+            mutex_tile<tile<32 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 1> %_expr_tmp_5_0 = getitem(%_tg___inline_1_return_val_tiles_0, %_bufidx_0_0);
             int64_t %_bufidx_1_0 = %child_0;
-            mutex_tile<tile<32 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 1> %_expr_tmp_20_0 = getitem(%_tg___inline_1_return_val_tiles_0, %_bufidx_1_0);
+            mutex_tile<tile<32 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 1> %_expr_tmp_6_0 = getitem(%_tg___inline_1_return_val_tiles_0, %_bufidx_1_0);
             int64_t %_bufidx_2_0 = %child_0;
-            mutex_tile<tile<32 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 1> %_expr_tmp_21_0 = getitem(%_tg___inline_1_return_val_tiles_0, %_bufidx_2_0);
-            block.add(%_expr_tmp_19_0, %_expr_tmp_20_0, %_expr_tmp_21_0);
+            mutex_tile<tile<32 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 1> %_expr_tmp_7_0 = getitem(%_tg___inline_1_return_val_tiles_0, %_bufidx_2_0);
+            block.add(%_expr_tmp_5_0, %_expr_tmp_6_0, %_expr_tmp_7_0);
             continue;
         }
         for %leaf__iterator_0 inrange 0, 4, 1 iter { } {
             int64_t %leaf_0 = %leaf__iterator_0;
             int64_t %_bufidx_3_0 = %leaf_0;
-            mutex_tile<tile<16 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 1> %_expr_tmp_22_0 = getitem(%_tg___inline_2_return_val_tiles_0, %_bufidx_3_0);
+            mutex_tile<tile<16 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 1> %_expr_tmp_8_0 = getitem(%_tg___inline_2_return_val_tiles_0, %_bufidx_3_0);
             int64_t %_bufidx_4_0 = %leaf_0;
-            mutex_tile<tile<16 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 1> %_expr_tmp_23_0 = getitem(%_tg___inline_2_return_val_tiles_0, %_bufidx_4_0);
+            mutex_tile<tile<16 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 1> %_expr_tmp_9_0 = getitem(%_tg___inline_2_return_val_tiles_0, %_bufidx_4_0);
             int64_t %_bufidx_5_0 = %leaf_0;
-            mutex_tile<tile<16 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 1> %_expr_tmp_24_0 = getitem(%_tg___inline_2_return_val_tiles_0, %_bufidx_5_0);
-            block.add(%_expr_tmp_22_0, %_expr_tmp_23_0, %_expr_tmp_24_0);
+            mutex_tile<tile<16 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 1> %_expr_tmp_10_0 = getitem(%_tg___inline_2_return_val_tiles_0, %_bufidx_5_0);
+            block.add(%_expr_tmp_8_0, %_expr_tmp_9_0, %_expr_tmp_10_0);
             continue;
         }
         int64_t %cursor_0 = 0;
-        int64_t %_expr_tmp_25_0 = block.getval(%control_0, tuple(1));
-        bool %_expr_tmp_26_0 = (%_expr_tmp_25_0 ne 0);
-        int64_t %cursor_2 = if %_expr_tmp_26_0 then {
+        int64_t %_expr_tmp_11_0 = block.getval(%control_0, tuple(1));
+        bool %_expr_tmp_12_0 = (%_expr_tmp_11_0 ne 0);
+        int64_t %cursor_2 = if %_expr_tmp_12_0 then {
             int64_t %cursor_1 = 1;
             yield 1;
         } else {
             yield 0;
         }
-        mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 2> %_expr_tmp_27_0 = getitem(%_tg___inline_0_return_val_tiles_0, 0);
-        mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 2> %_expr_tmp_28_0 = getitem(%_tg___inline_3_return_val_tiles_0, 0);
-        mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 1> %_expr_tmp_29_0 = getitem(%_tg___inline_4_return_val_tiles_0, 0);
-        mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 1> %_expr_tmp_30_0 = getitem(%_tg___inline_5_return_val_tiles_0, 0);
-        tuple<mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 2>, mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 1>, mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 1>> %_tuple_anchor_31_0 = tuple(%_expr_tmp_28_0, %_expr_tmp_29_0, %_expr_tmp_30_0);
-        tuple<int64_t, mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 2>, tuple<mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 2>, mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 1>, mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 1>>> %state_0 = tuple(%cursor_2, %_expr_tmp_27_0, tuple(%_expr_tmp_28_0, %_expr_tmp_29_0, %_expr_tmp_30_0));
-        tuple<int64_t, mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 2>, tuple<mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 2>, mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 1>, mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 1>>> %state_3 = for %index__iterator_0 inrange 0, %steps_0, 1 iter { tuple<int64_t, mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 2>, tuple<mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 2>, mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 1>, mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 1>>> %state_1 = tuple(%cursor_2, %_expr_tmp_27_0, tuple(%_expr_tmp_28_0, %_expr_tmp_29_0, %_expr_tmp_30_0)); } {
+        mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 2> %_expr_tmp_13_0 = getitem(%_tg___inline_0_return_val_tiles_0, 0);
+        mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 2> %_expr_tmp_14_0 = getitem(%_tg___inline_3_return_val_tiles_0, 0);
+        mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 1> %_expr_tmp_15_0 = getitem(%_tg___inline_4_return_val_tiles_0, 0);
+        mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 1> %_expr_tmp_16_0 = getitem(%_tg___inline_5_return_val_tiles_0, 0);
+        tuple<mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 2>, mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 1>, mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 1>> %_tuple_anchor_17_0 = tuple(%_expr_tmp_14_0, %_expr_tmp_15_0, %_expr_tmp_16_0);
+        tuple<int64_t, mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 2>, tuple<mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 2>, mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 1>, mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 1>>> %state_0 = tuple(%cursor_2, %_expr_tmp_13_0, %_tuple_anchor_17_0);
+        tuple<int64_t, mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 2>, tuple<mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 2>, mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 1>, mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 1>>> %state_3 = for %index__iterator_0 inrange 0, %steps_0, 1 iter { tuple<int64_t, mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 2>, tuple<mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 2>, mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 1>, mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 1>>> %state_1 = %state_0; } {
             int64_t %index_0 = %index__iterator_0;
             mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 2> %selected_0 = getitem(%state_1, 1);
-            tuple<mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 2>, mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 1>, mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 1>> %_expr_tmp_32_0 = getitem(%state_1, 2);
-            mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 1> %one_0 = getitem(%_expr_tmp_32_0, 2);
-            int64_t %_expr_tmp_33_0 = getitem(%state_1, 0);
-            int64_t %_expr_tmp_34_0 = (%_expr_tmp_33_0 mod 2);
-            bool %_expr_tmp_35_0 = (%_expr_tmp_34_0 ne 0);
-            mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 1> %one_2, mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 2> %selected_2 = if %_expr_tmp_35_0 then {
-                tuple<mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 2>, mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 1>, mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 1>> %_expr_tmp_36_0 = getitem(%state_1, 2);
-                mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 2> %selected_1 = getitem(%_expr_tmp_36_0, 0);
-                tuple<mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 2>, mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 1>, mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 1>> %_expr_tmp_37_0 = getitem(%state_1, 2);
-                mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 1> %one_1 = getitem(%_expr_tmp_37_0, 1);
+            tuple<mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 2>, mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 1>, mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 1>> %_expr_tmp_18_0 = getitem(%state_1, 2);
+            mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 1> %one_0 = getitem(%_expr_tmp_18_0, 2);
+            int64_t %_expr_tmp_19_0 = getitem(%state_1, 0);
+            int64_t %_expr_tmp_20_0 = (%_expr_tmp_19_0 mod 2);
+            bool %_expr_tmp_21_0 = (%_expr_tmp_20_0 ne 0);
+            mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 1> %one_2, mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 2> %selected_2 = if %_expr_tmp_21_0 then {
+                tuple<mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 2>, mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 1>, mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 1>> %_expr_tmp_22_0 = getitem(%state_1, 2);
+                mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 2> %selected_1 = getitem(%_expr_tmp_22_0, 0);
+                tuple<mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 2>, mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 1>, mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 1>> %_expr_tmp_23_0 = getitem(%state_1, 2);
+                mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 1> %one_1 = getitem(%_expr_tmp_23_0, 1);
                 yield %one_1, %selected_1;
             } else {
                 yield %one_0, %selected_0;
             }
             block.add(%selected_2, %selected_2, %selected_2);
             block.add(%one_2, %one_2, %one_2);
-            int64_t %_expr_tmp_38_0 = getitem(%state_1, 0);
-            int64_t %_expr_tmp_39_0 = (%_expr_tmp_38_0 add 1);
-            tuple<mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 2>, mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 1>, mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 1>> %_expr_tmp_40_0 = getitem(%state_1, 2);
-            mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 2> %_expr_tmp_41_0 = getitem(%_expr_tmp_40_0, 0);
-            mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 2> %_expr_tmp_42_0 = getitem(%state_1, 1);
-            tuple<mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 2>, mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 1>, mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 1>> %_expr_tmp_43_0 = getitem(%state_1, 2);
-            mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 1> %_expr_tmp_44_0 = getitem(%_expr_tmp_43_0, 1);
-            tuple<mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 2>, mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 1>, mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 1>> %_expr_tmp_45_0 = getitem(%state_1, 2);
-            mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 1> %_expr_tmp_46_0 = getitem(%_expr_tmp_45_0, 2);
-            tuple<mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 2>, mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 1>, mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 1>> %_tuple_anchor_47_0 = tuple(%_expr_tmp_42_0, %_expr_tmp_44_0, %_expr_tmp_46_0);
-            tuple<int64_t, mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 2>, tuple<mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 2>, mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 1>, mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 1>>> %state_2 = tuple(%_expr_tmp_39_0, %_expr_tmp_41_0, tuple(%_expr_tmp_42_0, %_expr_tmp_44_0, %_expr_tmp_46_0));
-            continue tuple(%_expr_tmp_39_0, %_expr_tmp_41_0, tuple(%_expr_tmp_42_0, %_expr_tmp_44_0, %_expr_tmp_46_0));
+            int64_t %_expr_tmp_24_0 = getitem(%state_1, 0);
+            int64_t %_expr_tmp_25_0 = (%_expr_tmp_24_0 add 1);
+            tuple<mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 2>, mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 1>, mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 1>> %_expr_tmp_26_0 = getitem(%state_1, 2);
+            mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 2> %_expr_tmp_27_0 = getitem(%_expr_tmp_26_0, 0);
+            mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 2> %_expr_tmp_28_0 = getitem(%state_1, 1);
+            tuple<mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 2>, mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 1>, mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 1>> %_expr_tmp_29_0 = getitem(%state_1, 2);
+            mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 1> %_expr_tmp_30_0 = getitem(%_expr_tmp_29_0, 1);
+            tuple<mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 2>, mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 1>, mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 1>> %_expr_tmp_31_0 = getitem(%state_1, 2);
+            mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 1> %_expr_tmp_32_0 = getitem(%_expr_tmp_31_0, 2);
+            tuple<mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 2>, mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 1>, mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 1>> %_tuple_anchor_33_0 = tuple(%_expr_tmp_28_0, %_expr_tmp_30_0, %_expr_tmp_32_0);
+            tuple<int64_t, mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 2>, tuple<mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 2>, mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 1>, mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 1>>> %state_2 = tuple(%_expr_tmp_25_0, %_expr_tmp_27_0, %_tuple_anchor_33_0);
+            continue %state_2;
         }
-        mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 2> %_expr_tmp_48_0 = getitem(%_tg___inline_0_return_val_tiles_0, 0);
-        tuple<int64_t, int64_t> %_tuple_anchor_49_0 = tuple(0, 0);
-        block.store(%output_0, %_expr_tmp_48_0, tuple(0, 0));
-        mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 2> %_expr_tmp_50_0 = getitem(%_tg___inline_3_return_val_tiles_0, 0);
-        tuple<int64_t, int64_t> %_tuple_anchor_51_0 = tuple(64, 0);
-        block.store(%output_0, %_expr_tmp_50_0, tuple(64, 0));
-        mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 1> %_expr_tmp_52_0 = getitem(%_tg___inline_4_return_val_tiles_0, 0);
-        tuple<int64_t, int64_t> %_tuple_anchor_53_0 = tuple(128, 0);
-        block.store(%output_0, %_expr_tmp_52_0, tuple(128, 0));
-        mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 1> %_expr_tmp_54_0 = getitem(%_tg___inline_5_return_val_tiles_0, 0);
-        tuple<int64_t, int64_t> %_tuple_anchor_55_0 = tuple(192, 0);
-        block.store(%output_0, %_expr_tmp_54_0, tuple(192, 0));
+        mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 2> %_expr_tmp_34_0 = getitem(%_tg___inline_0_return_val_tiles_0, 0);
+        block.store(%output_0, %_expr_tmp_34_0, tuple(0, 0));
+        mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 2> %_expr_tmp_35_0 = getitem(%_tg___inline_3_return_val_tiles_0, 0);
+        block.store(%output_0, %_expr_tmp_35_0, tuple(64, 0));
+        mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 1> %_expr_tmp_36_0 = getitem(%_tg___inline_4_return_val_tiles_0, 0);
+        block.store(%output_0, %_expr_tmp_36_0, tuple(128, 0));
+        mutex_tile<tile<64 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 1> %_expr_tmp_37_0 = getitem(%_tg___inline_5_return_val_tiles_0, 0);
+        block.store(%output_0, %_expr_tmp_37_0, tuple(192, 0));
         return;
     }
 }

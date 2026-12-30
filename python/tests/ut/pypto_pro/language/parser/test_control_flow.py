@@ -744,8 +744,8 @@ def test_tuple_is_one_if_merge_value_and_one_constant():
     assert isinstance(else_yield, ir.YieldStmt)
     assert len(then_yield.value) == 1
     assert len(else_yield.value) == 1
-    assert isinstance(then_yield.value[0], ir.MakeTuple)
-    assert isinstance(else_yield.value[0], ir.MakeTuple)
+    assert isinstance(then_yield.value[0], ir.Var)
+    assert isinstance(else_yield.value[0], ir.Var)
     first = next(
         stmt
         for stmt in func_ir.body.stmts
@@ -1228,6 +1228,37 @@ def test_while_flatten_ignores_jumps_owned_by_nested_loop():
 
     assert not any(isinstance(stmt, ir.WhileStmt) for stmt in func.body.stmts)
     assert any(isinstance(stmt, ir.ForStmt) for stmt in func.body.stmts)
+
+
+@pytest.mark.parametrize("include_all_sections", [False, True])
+def test_loop_carries_follow_selected_sections(include_all_sections):
+    @pl.jit(auto_mutex=False)
+    def kernel(n: pl.DT_INT64):
+        count = 0
+        for i in pl.range(n):
+            with pl.section_vector():
+                count = count + 1
+
+    program = parse_target_program(kernel, ir.SectionKind.Cube, include_all_sections=include_all_sections).program
+    loop = next(stmt for stmt in program.get_function("kernel").body.stmts if isinstance(stmt, ir.ForStmt))
+    assert len(loop.iter_args) == len(loop.return_vars) == (1 if include_all_sections else 0)
+
+
+@pytest.mark.parametrize("include_all_sections", [False, True])
+def test_while_flatten_only_checks_jumps_in_selected_sections(include_all_sections):
+    @pl.jit(auto_mutex=False)
+    def kernel(n: pl.DT_INT64):
+        i = 0
+        while True:
+            with pl.section_vector():
+                i = i + 1
+                if i < n:
+                    continue
+            break
+
+    program = parse_target_program(kernel, ir.SectionKind.Cube, include_all_sections=include_all_sections).program
+    body = program.get_function("kernel").body
+    assert any(isinstance(stmt, ir.WhileStmt) for stmt in body.stmts) == include_all_sections
 
 
 def test_while_true_with_nested_continue_is_not_flattened():

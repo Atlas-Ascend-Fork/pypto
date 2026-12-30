@@ -71,7 +71,6 @@ __simd_vf__ inline void exp_high(__ubuf__ half* out_0, uint32_t out_0__valid_row
 __aicore__ inline void kernel_impl_vector(__gm__ half* out_0)
 {
 
-    int64_t _tuple_anchor_0_0[] = {static_cast<int64_t>(1), static_cast<int64_t>(256)};
     using dst_0_Type = SyncedTile<Tile<TileType::Vec, half, 1, 256, BLayout::RowMajor, -1, -1, SLayout::NoneBox, 512, PadValue::Null, CompactMode::Normal>, 0>;
     dst_0_Type dst_0{dst_0_Type::PtoTile(1, 256), {}};
     TASSIGN(dst_0.tile, 0x0);

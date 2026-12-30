@@ -1,0 +1,33 @@
+program #entry() {
+    function kernel incast(int64_t %n_0, int64_t %skip_at_0, int64_t %stop_at_0) outcast() #entry(false) #type(pro) {
+        int64_t %offset_0 = 0;
+        int64_t %offset_4 = for %i__iterator_0 inrange 0, %n_0, 1 iter { int64_t %offset_1 = 0; } {
+            int64_t %i_0 = %i__iterator_0;
+            section Cube {
+                int64_t %offset_2 = (%offset_1 add 1);
+                bool %_expr_tmp_0_0 = (%i_0 eq %skip_at_0);
+                if %_expr_tmp_0_0 then {
+                    continue %offset_2;
+                } else {
+                    yield;
+                }
+                bool %_expr_tmp_1_0 = (%i_0 eq %stop_at_0);
+                if %_expr_tmp_1_0 then {
+                    break %offset_2;
+                } else {
+                    yield;
+                }
+                bool %_expr_tmp_2_0 = (%offset_2 gt 8);
+                if %_expr_tmp_2_0 then {
+                    return;
+                } else {
+                    yield;
+                }
+            }
+            int64_t %offset_3 = (%offset_2 add 2);
+            continue %offset_3;
+        }
+        system.icache_preload(%offset_4);
+        return;
+    }
+}

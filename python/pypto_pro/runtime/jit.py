@@ -1815,7 +1815,7 @@ def _parse_target_programs(
     *,
     arch: NpuArch | None = None,
 ) -> tuple[dict[ir.SectionKind, ir.Program], dict[int, TensorDirection], int]:
-    """Parse selected targets, treating a sectionless kernel as shared by them.
+    """Parse each target and run the remaining passes on the active programs.
 
     With the sanitizer enabled, each parsed target program is instrumented
     (block.sanitizer_log records injected, one per detection type and
@@ -1840,12 +1840,19 @@ def _parse_target_programs(
             kernel, target, source_info, concrete_key, datatype_consts, bound_signature,
             **({"include_all_sections": True} if merged else {}),
         )
-        programs[target] = parsed.program
         matched[target] = parsed.matched
+        if parsed.program is None:
+            continue
+        programs[target] = parsed.program
         has_tile_function[target] = parsed.has_tile_function
         requires_simt = requires_simt or parsed.requires_simt
         max_vec_tile_end = max(max_vec_tile_end, parsed.max_vec_tile_end)
         declared_directions = parsed.param_directions
+
+    if kernel._auto_cv and not any(matched.values()):
+        raise InvalidOperation(
+            "AutoCV found no executable operations for either Cube or Vector.", span=source_info.program_span,
+        )
 
     from ..ir.op.hif4_ops import reject_unsupported_types
 
@@ -2484,6 +2491,7 @@ def jit(
     arch: str | None = None,
     auto_mutex: bool = True,
     enable_debug_print: bool | None = None,
+    auto_cv: bool = False,
     name: str | None = None,
     pipeline=None,
     tiling_key=None,
@@ -2510,6 +2518,11 @@ def jit(
         auto_mutex: Boolean flag to enable automatic mutex lock/unlock insertion.
         enable_debug_print: For AI Core, None (default) and True keep printf and Tensor/Tile dump calls.
             False removes these calls during JIT and offline code generation. AICPU accepts only None.
+        auto_cv: Automatically select Cube and Vector operations and emit only active targets
+            (default False). Explicit sections keep all their statements on the selected core.
+            A core using a local array or struct retains all common writes to that object,
+            including writes to other elements or fields. Use separate objects for writes
+            that require different cores.
         name: Custom kernel name used for build artifacts, IR, device entry,
             launch/SK binding and profiling. Defaults to the Python function name.
             Names must be non-reserved ASCII C++ identifiers, including the default function name.
@@ -2598,6 +2611,10 @@ def jit(
             raise InvalidType("tiling_mode must be a string or None")
         if tiling_mode not in ("local_copy", "direct_read"):
             raise InvalidArgument("tiling_mode must be 'local_copy' or 'direct_read'")
+    if not isinstance(auto_cv, bool):
+        raise TypeError(f"auto_cv must be a bool, got {type(auto_cv).__name__}")
+    if auto_cv and pipeline is not None:
+        raise InvalidArgument("auto_cv and pipeline cannot be enabled together")
     sk_cap = _resolve_sk_cap(sk_cap)
     if schedmode is not None and (
         not isinstance(schedmode, int) or isinstance(schedmode, bool) or schedmode not in (0, 1)
@@ -2609,6 +2626,8 @@ def jit(
     if arch is not None:
         arch = normalize_arch(arch)
     actual_mode = "simd" if mode is None else mode
+    if auto_cv and actual_mode in ("simt", "aicpu_kernel"):
+        raise NotSupported(f"auto_cv is not supported for mode={actual_mode!r}")
     func_type = ir.FunctionType.Opaque
     if actual_mode == "simt":
         from pypto_pro.language.parser.diagnostics import check_in_range
@@ -2697,6 +2716,7 @@ def jit(
             arch=arch,
             auto_mutex=auto_mutex,
             enable_debug_print=enable_debug_print,
+            auto_cv=auto_cv,
             name=name,
             closure_vars=caller_closure_vars,
             pipeline=pipeline,
@@ -2781,12 +2801,14 @@ class _TileJitKernel:
         debug_line_info=None,
         enable_debug_print=True,
         tiling_mode="local_copy",
+        auto_cv=False,
     ):
         self._func = func
         self._arch = arch
 
         self._auto_mutex = auto_mutex
         self._enable_debug_print = enable_debug_print
+        self._auto_cv = auto_cv
         self._name = name
         self._closure_vars = closure_vars
         self._closure_snapshot: dict | None = None

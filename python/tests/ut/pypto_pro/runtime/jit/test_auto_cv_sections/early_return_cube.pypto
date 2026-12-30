@@ -1,0 +1,7 @@
+program #entry() {
+    function kernel incast() outcast() #entry(false) #type(Opaque) {
+        section Cube {
+            return;
+        }
+    }
+}

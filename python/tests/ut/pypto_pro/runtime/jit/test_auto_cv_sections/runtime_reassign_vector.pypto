@@ -1,0 +1,9 @@
+program #entry() {
+    function kernel incast(int64_t %n_0) outcast() #entry(false) #type(pro) {
+        int64_t %offset_0 = (%n_0 mod 4);
+        int64_t %saved_0 = %offset_0;
+        system.icache_preload(%saved_0);
+        system.icache_preload(%offset_0);
+        return;
+    }
+}

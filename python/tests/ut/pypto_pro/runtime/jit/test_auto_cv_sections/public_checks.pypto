@@ -1,0 +1,10 @@
+program #entry() {
+    function kernel incast() outcast() #entry(false) #type(pro) {
+        system.icache_preload(15);
+        system.sync_src_dyn(0, set_pipe=1, wait_pipe=0);
+        system.sync_dst_dyn(0, set_pipe=1, wait_pipe=0);
+        system.mark_stamp(pipe=3, stamp_id=0);
+        system.mark_stamp(pipe=4, stamp_id=0);
+        return;
+    }
+}

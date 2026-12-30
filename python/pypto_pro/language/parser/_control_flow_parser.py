@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import ast
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Callable
 
 from pypto.pypto_impl import ir
 from pypto.pypto_impl.ir import DataType
@@ -44,6 +44,11 @@ from .diagnostics import (
 )
 
 _UINT16_MAX = 65535
+
+_SECTION_KINDS = {
+    "section_cube": ir.SectionKind.Cube,
+    "section_vector": ir.SectionKind.Vector,
+}
 
 _IF_INTEGER_DTYPES = (
     DataType.INT4,
@@ -81,7 +86,7 @@ def _target_names(target: ast.expr) -> set[str]:
     return set()
 
 
-def collect_written_vars(statements: list[ast.stmt]) -> set[str]:
+def collect_written_vars(statements: list[ast.stmt], skip_section: Callable[[ast.With], bool]) -> set[str]:
     """Collect names that a control-flow region can rebind.
 
     A Python-visible for target is an assignment too: an enclosing branch or
@@ -107,7 +112,7 @@ def collect_written_vars(statements: list[ast.stmt]) -> set[str]:
                 visit(child)
             for child in stmt.orelse:
                 visit(child)
-        elif isinstance(stmt, ast.With):
+        elif isinstance(stmt, ast.With) and not skip_section(stmt):
             for child in stmt.body:
                 visit(child)
 
@@ -177,13 +182,15 @@ def validate_single_tail_return(func_def: ast.FunctionDef, context: str) -> tupl
     return None
 
 
-def _has_current_loop_jump(node: ast.AST) -> bool:
+def _has_current_loop_jump(node: ast.AST, skip_section: Callable[[ast.With], bool]) -> bool:
     """True when *node* breaks or continues the enclosing loop."""
     if isinstance(node, (ast.For, ast.While, ast.AsyncFor)):
         return False
+    if isinstance(node, ast.With) and skip_section(node):
+        return False
     if isinstance(node, (ast.Break, ast.Continue)):
         return True
-    return any(_has_current_loop_jump(child) for child in ast.iter_child_nodes(node))
+    return any(_has_current_loop_jump(child, skip_section) for child in ast.iter_child_nodes(node))
 
 
 class ControlFlowParserMixin:
@@ -207,7 +214,7 @@ class ControlFlowParserMixin:
         a fresh SSA name via ``builder.let``, so the phi correctly merges the
         pre-region value with the value produced inside the region.
         """
-        return collect_written_vars(statements)
+        return collect_written_vars(statements, self._is_other_target_section)
 
     def _parse_statement_list(self, statements: list[ast.stmt]) -> JumpKind | None:
         """Parse statements until the current scope has terminated."""
@@ -227,12 +234,7 @@ class ControlFlowParserMixin:
             if jump_kind is None:
                 raise NotSupported(f"Unsupported control-flow scope type: {scope_type}")
             local_scope.set_jump(jump_kind)
-
-        loop_info = self.scope_manager.loop_info
-        if scope_type in ("for", "while") and loop_info is not None and loop_info.flatten:
-            return jump_kind
-
-        self.dispatch_jump(jump_kind)
+            self.dispatch_jump(jump_kind)
         return jump_kind
 
     @staticmethod
@@ -282,13 +284,12 @@ class ControlFlowParserMixin:
 
     def dispatch_jump(self, jump_kind: JumpKind) -> JumpInfo | None:
         """Create an empty terminator and record its named merge outputs."""
-        if jump_kind is JumpKind.RETURN:
-            return None
-
         info = self.scope_manager.if_info if jump_kind is JumpKind.YIELD else self.scope_manager.loop_info
         if info is None:
             raise InvalidVal(f"{jump_kind.value} is missing its control-flow owner")
 
+        if info.flatten:
+            return None
         span = self._current_span()
         outputs = [self._as_control_flow_value(name, self.lookup_expr_by_name(name), span) for name in info.merge_names]
 
@@ -357,7 +358,7 @@ class ControlFlowParserMixin:
             if merged_type is not None:
                 state.ty = merged_type
             for value in values:
-                state.propagate(value)
+                state.propagate(self._known_parser_value(value))
             states.append(state)
         return states
 
@@ -379,8 +380,9 @@ class ControlFlowParserMixin:
         """Record PhiState's complete constant value under the result SSA name."""
         if state.constant_state is not ConstantState.MAY_BE_CONSTANT:
             return
-        assert state.constant_value is not None
-        self.const_env[result.name] = state.constant_value
+        value = state.constant_value
+        assert value is not None
+        self.const_env[result.name] = value
 
     def _enter_region(self, body: ir.SeqStmts) -> None:
         self.builder.builder.set_insert_point(ir.InsertPoint(body))
@@ -411,12 +413,13 @@ class ControlFlowParserMixin:
         previous_while = self.in_while_loop
         self.in_while_loop = True
         with self.scope_manager.change_loop_info(ControlFlowInfo((), flatten=True)):
-            self._parse_control_flow_region(statements, "while")
+            jump = self._parse_control_flow_region(statements, "while")
         self.scope_manager.exit_scope(leak_vars=True)
         self.in_while_loop = previous_while
+        if self.auto_cv and jump is JumpKind.RETURN:
+            self.scope_manager.current_scope.set_jump(jump)
 
-    @staticmethod
-    def _can_flatten_while(statements: list[ast.stmt]) -> bool:
+    def _can_flatten_while(self, statements: list[ast.stmt]) -> bool:
         """Return whether the lowered loop reaches an unconditional top-level break."""
         break_index = next(
             (index for index, statement in enumerate(statements) if isinstance(statement, ast.Break)),
@@ -425,7 +428,9 @@ class ControlFlowParserMixin:
         if break_index is None:
             return False
 
-        return not any(_has_current_loop_jump(statement) for statement in statements[:break_index])
+        return not any(
+            _has_current_loop_jump(statement, self._is_other_target_section) for statement in statements[:break_index]
+        )
 
     def _validate_loop_orelse(self, stmt: ast.For | ast.While) -> None:
         if stmt.orelse:
@@ -443,6 +448,13 @@ class ControlFlowParserMixin:
             return None
         func = context_expr.func
         return func.attr if isinstance(func, ast.Attribute) else None
+
+    def _is_other_target_section(self, stmt: ast.With) -> bool:
+        """Scan only the sections that this target will parse."""
+        if self.include_all_sections:
+            return False
+        kind = _SECTION_KINDS.get(self._get_with_context_attr(stmt))
+        return kind is not None and kind != self.target
 
     @staticmethod
     def _describe_with_context(stmt: ast.With) -> str:
@@ -561,6 +573,7 @@ class ControlFlowParserMixin:
                 if self._is_empty_control_flow_value(value):
                     continue
                 self._check_reference_spaces(slot.init_value.type, value.type, span)
+                value = self._known_parser_value(value)
                 if is_for_loop or is_continue:
                     slot.state.body_phi.propagate(value, fail_eagerly=True)
                 if is_for_loop or is_break:
@@ -803,14 +816,14 @@ class ControlFlowParserMixin:
                 hint="An aicpu kernel is declared with @pl.jit(mode='aicpu_kernel') and "
                 "takes no section: its body runs on the control CPU as a whole.",
             )
-        if attr in ("section_vector", "section_cube"):
+        if attr in _SECTION_KINDS:
             if self._in_simd_vf_body():
                 raise InvalidOperation(
                     f"Section 'pl.{attr}' cannot be nested inside @pl.vector_function",
                     span=span,
                     hint="Place Cube/Vector sections in the calling kernel and invoke the vector function from there.",
                 )
-            kind = ir.SectionKind.Vector if attr == "section_vector" else ir.SectionKind.Cube
+            kind = _SECTION_KINDS[attr]
         else:
             raise NotSupported(
                 f"Unsupported context manager 'with {self._describe_with_context(stmt)}:'"
@@ -823,7 +836,7 @@ class ControlFlowParserMixin:
                 ),
                 parser_retry=True,
             )
-        self._parse_target_section(stmt.body, kind)
+        self._parse_target_section(stmt, kind)
         return
 
     def parse_return(self, stmt: ast.Return) -> None:
@@ -891,6 +904,7 @@ class ControlFlowParserMixin:
                 hint="break can only be used inside a for or while loop",
             )
         self.scope_manager.current_scope.set_jump(JumpKind.BREAK)
+        self.dispatch_jump(JumpKind.BREAK)
 
     def parse_continue(self, stmt: ast.Continue) -> None:
         """Parse continue statement.
@@ -905,21 +919,33 @@ class ControlFlowParserMixin:
                 hint="continue can only be used inside a for or while loop",
             )
         self.scope_manager.current_scope.set_jump(JumpKind.CONTINUE)
+        self.dispatch_jump(JumpKind.CONTINUE)
 
     def _parse_target_section(
         self,
-        body: list[ast.stmt],
+        stmt: ast.With,
         kind: ir.SectionKind,
     ) -> None:
-        """Project a Cube/Vector/Aicpu section into the current target Program."""
+        """Select this target's section. AutoCV preserves the outer section and rejects mixed nesting."""
+        previous = self._current_section_kind
+        if self.auto_cv and previous is not None and previous != kind:
+            raise InvalidOperation(
+                f"Cannot nest pl.section_{kind.name.lower()}() inside pl.section_{previous.name.lower()}()",
+                span=self.span_tracker.get_span(stmt),
+                hint="Place Cube and Vector sections side by side instead of nesting them.",
+            )
         if kind != self.target and not (self.include_all_sections and kind != ir.SectionKind.Aicpu):
             return
 
         self.matched_target = True
-        previous = self._current_section_kind
         self._current_section_kind = kind
         try:
-            self._parse_statement_list(body)
+            if self.auto_cv and self._kernel_entry and previous is None:
+                # AutoCV projects only the kernel entry. VFs already run on Vector.
+                with self.builder.section(kind, span=self.span_tracker.get_span(stmt)):
+                    self._parse_statement_list(stmt.body)
+            else:
+                self._parse_statement_list(stmt.body)
         finally:
             self._current_section_kind = previous
 

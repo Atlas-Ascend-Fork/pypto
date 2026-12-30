@@ -38,6 +38,7 @@ from .._limits import INT32_MAX
 from .._utils import (
     _get_span_or_capture,
     _is_int,
+    _is_none,
     _normalize_expr,
     _span,
     require_const_bool,
@@ -136,7 +137,7 @@ def _check_id_range(value: int, max_id: int, name: str, *, min_id: int = 0) -> N
 def _validate_sync_pipes(
     set_pipe: PipeType,
     wait_pipe: PipeType,
-    target: _ir_core.SectionKind,
+    target: _ir_core.SectionKind | None,
     unified_core: bool,
 ) -> None:
     _validate_concrete_pipe(set_pipe, "set_pipe")
@@ -147,6 +148,11 @@ def _validate_sync_pipes(
     if unified_core:
         sync_wait_pipes = _UNIFIED_SYNC_WAIT_PIPES
         side = " on unified core"
+    elif target is None:
+        if any(wait_pipe in paths.get(set_pipe, ())
+               for paths in (_AIC_SYNC_WAIT_PIPES, _AIV_SYNC_WAIT_PIPES)):
+            return
+        raise NotSupported(f"unsupported synchronization path on AIC or AIV: {set_pipe} -> {wait_pipe}")
     else:
         is_cube = target == _ir_core.SectionKind.Cube
         sync_wait_pipes = _AIC_SYNC_WAIT_PIPES if is_cube else _AIV_SYNC_WAIT_PIPES
@@ -161,6 +167,20 @@ def _validate_sync_pipes(
         )
 
 
+def _resolve_execute_on(parser, execute_on, span: Span) -> str | None:
+    """Only AutoCV emits a core constraint for the IR pass to check against sections."""
+    if not parser.auto_cv or _is_none(execute_on):
+        return None
+    if execute_on not in ("cube", "vector"):
+        raise InvalidArgument("execute_on must be a compile-time 'cube', 'vector', or None", span=span)
+    return execute_on
+
+
+def _execute_on_attrs(execute_on: str | None) -> dict[str, str]:
+    # Absent attributes keep existing IR dumps and pass-generated mutex calls unchanged.
+    return {} if execute_on is None else {"execute_on": execute_on}
+
+
 def _create_sync_op(
     op_name: str,
     *,
@@ -168,6 +188,7 @@ def _create_sync_op(
     wait_pipe: PipeType,
     event_id: Expr,
     span: Span | None,
+    execute_on: str | None = None,
 ) -> Call:
     """Create a flag-based synchronization operation.
 
@@ -179,14 +200,14 @@ def _create_sync_op(
         span: Optional source span for debugging
     """
     actual_span = _get_span_or_capture(span, frame_offset=2)
-    kwargs = {"set_pipe": set_pipe, "wait_pipe": wait_pipe}
+    kwargs = {"set_pipe": set_pipe, "wait_pipe": wait_pipe, **_execute_on_attrs(execute_on)}
     _validate_integer_id(
         event_id, actual_span, name="event_id", max_id=MAX_FLAG_EVENT_ID
     )
     return _ir_core.create_op_call(op_name + "_dyn", [event_id], kwargs, actual_span)
 
 
-def _create_barrier_op(op_name: str, *, span: Span | None) -> Call:
+def _create_barrier_op(op_name: str, *, span: Span | None, execute_on: str | None = None) -> Call:
     """Create a barrier synchronization operation.
 
     Args:
@@ -194,7 +215,7 @@ def _create_barrier_op(op_name: str, *, span: Span | None) -> Call:
         span: Optional source span for debugging
     """
     actual_span = _get_span_or_capture(span, frame_offset=2)
-    return _ir_core.create_op_call(op_name, [], {}, actual_span)
+    return _ir_core.create_op_call(op_name, [], _execute_on_attrs(execute_on), actual_span)
 
 
 def sync_src(
@@ -202,6 +223,7 @@ def sync_src(
     set_pipe: PipeType,
     wait_pipe: PipeType,
     event_id: Expr,
+    execute_on: str | None = None,
     span: Span | None = None,
 ) -> Call:
     """Send a synchronization signal (Set Flag).
@@ -215,7 +237,10 @@ def sync_src(
     Returns:
         Call expression for system.sync_src_dyn.
     """
-    return _create_sync_op("system.sync_src", set_pipe=set_pipe, wait_pipe=wait_pipe, event_id=event_id, span=span)
+    return _create_sync_op(
+        "system.sync_src", set_pipe=set_pipe, wait_pipe=wait_pipe, event_id=event_id,
+        execute_on=execute_on, span=span,
+    )
 
 
 def sync_dst(
@@ -223,6 +248,7 @@ def sync_dst(
     set_pipe: PipeType,
     wait_pipe: PipeType,
     event_id: Expr,
+    execute_on: str | None = None,
     span: Span | None = None,
 ) -> Call:
     """Wait for a synchronization signal (Wait Flag).
@@ -236,7 +262,10 @@ def sync_dst(
     Returns:
         Call expression for system.sync_dst_dyn.
     """
-    return _create_sync_op("system.sync_dst", set_pipe=set_pipe, wait_pipe=wait_pipe, event_id=event_id, span=span)
+    return _create_sync_op(
+        "system.sync_dst", set_pipe=set_pipe, wait_pipe=wait_pipe, event_id=event_id,
+        execute_on=execute_on, span=span,
+    )
 
 
 def bar_m(*, span: Span | None = None) -> Call:
@@ -249,14 +278,14 @@ def bar_mte1(*, span: Span | None = None) -> Call:
     return _create_barrier_op("system.bar_mte1", span=span)
 
 
-def bar_mte2(*, span: Span | None = None) -> Call:
+def bar_mte2(*, execute_on: str | None = None, span: Span | None = None) -> Call:
     """MTE2 pipeline barrier."""
-    return _create_barrier_op("system.bar_mte2", span=span)
+    return _create_barrier_op("system.bar_mte2", execute_on=execute_on, span=span)
 
 
-def bar_mte3(*, span: Span | None = None) -> Call:
+def bar_mte3(*, execute_on: str | None = None, span: Span | None = None) -> Call:
     """MTE3 pipeline barrier."""
-    return _create_barrier_op("system.bar_mte3", span=span)
+    return _create_barrier_op("system.bar_mte3", execute_on=execute_on, span=span)
 
 
 def bar_fix(*, span: Span | None = None) -> Call:
@@ -264,9 +293,9 @@ def bar_fix(*, span: Span | None = None) -> Call:
     return _create_barrier_op("system.bar_fix", span=span)
 
 
-def bar_all(*, span: Span | None = None) -> Call:
+def bar_all(*, execute_on: str | None = None, span: Span | None = None) -> Call:
     """Global barrier synchronization."""
-    return _create_barrier_op("system.bar_all", span=span)
+    return _create_barrier_op("system.bar_all", execute_on=execute_on, span=span)
 
 
 def wait_pre_task_end(*, force: bool = True, span: Span | None = None) -> Call:
@@ -337,6 +366,7 @@ def set_cross_core(
     event_id: Expr,
     sync_mode: CrossCoreSyncMode = CrossCoreSyncMode.INTRA_BLOCK,
     target: _ir_core.SectionKind | None = None,
+    execute_on: str | None = None,
     span: Span | None = None,
 ) -> Call:
     """Set for a synchronization signal (Cross core).
@@ -368,10 +398,11 @@ def set_cross_core(
     limit = _cross_core_event_limit(sync_mode, target)
     constant = _validate_integer_id(event_id, actual_span, name="event_id", max_id=limit)
     if constant is not None:
-        kwargs = {"pipe": pipe, "event_id": constant, "sync_mode": sync_mode}
+        kwargs = {"pipe": pipe, "event_id": constant, "sync_mode": sync_mode, **_execute_on_attrs(execute_on)}
         return _ir_core.create_op_call("system.set_cross_core", [], kwargs, actual_span)
     return _ir_core.create_op_call(
-        "system.set_cross_core_dyn", [event_id], {"pipe": pipe, "sync_mode": sync_mode}, actual_span,
+        "system.set_cross_core_dyn", [event_id],
+        {"pipe": pipe, "sync_mode": sync_mode, **_execute_on_attrs(execute_on)}, actual_span,
     )
 
 
@@ -381,6 +412,7 @@ def wait_cross_core(
     event_id: Expr,
     sync_mode: CrossCoreSyncMode = CrossCoreSyncMode.INTRA_BLOCK,
     target: _ir_core.SectionKind | None = None,
+    execute_on: str | None = None,
     span: Span | None = None,
 ) -> Call:
     """Wait for a synchronization signal (Cross core).
@@ -405,10 +437,11 @@ def wait_cross_core(
     limit = _cross_core_event_limit(sync_mode, target)
     constant = _validate_integer_id(event_id, actual_span, name="event_id", max_id=limit)
     if constant is not None:
-        kwargs = {"pipe": pipe, "event_id": constant, "sync_mode": sync_mode}
+        kwargs = {"pipe": pipe, "event_id": constant, "sync_mode": sync_mode, **_execute_on_attrs(execute_on)}
         return _ir_core.create_op_call("system.wait_cross_core", [], kwargs, actual_span)
     return _ir_core.create_op_call(
-        "system.wait_cross_core_dyn", [event_id], {"pipe": pipe, "sync_mode": sync_mode}, actual_span,
+        "system.wait_cross_core_dyn", [event_id],
+        {"pipe": pipe, "sync_mode": sync_mode, **_execute_on_attrs(execute_on)}, actual_span,
     )
 
 
@@ -524,6 +557,7 @@ def _create_mutex_op(
     *,
     pipe: PipeType,
     actual_span: Span,
+    execute_on: str | None = None,
 ) -> Call:
     """Create one user-requested manual mutex operation."""
     _validate_concrete_pipe(pipe, "pipe")
@@ -534,7 +568,7 @@ def _create_mutex_op(
     return _ir_core.create_op_call(
         f"{op_name}_dyn",
         [mutex_id],
-        {"pipe": pipe},
+        {"pipe": pipe, **_execute_on_attrs(execute_on)},
         actual_span,
     )
 
@@ -545,6 +579,7 @@ def _mutex_op(
     *,
     pipe: PipeType,
     mutex_id: Expr,
+    execute_on: str | None = None,
     span: Span | None = None,
 ) -> Call:
     """Shared wrapper for mutex_lock / mutex_unlock (handles span capture)."""
@@ -554,6 +589,7 @@ def _mutex_op(
         mutex_id,
         pipe=pipe,
         actual_span=actual_span,
+        execute_on=execute_on,
     )
 
 
@@ -561,6 +597,7 @@ def mutex_lock(
     *,
     pipe: PipeType,
     mutex_id: Expr,
+    execute_on: str | None = None,
     span: Span | None = None,
 ) -> Call:
     """Acquire a Mutex buffer-id token on ``pipe`` (3510/9201).
@@ -580,6 +617,7 @@ def mutex_lock(
         "system.mutex_lock",
         pipe=pipe,
         mutex_id=mutex_id,
+        execute_on=execute_on,
         span=span,
     )
 
@@ -588,6 +626,7 @@ def mutex_unlock(
     *,
     pipe: PipeType,
     mutex_id: Expr,
+    execute_on: str | None = None,
     span: Span | None = None,
 ) -> Call:
     """Release a previously acquired Mutex buffer-id token on ``pipe`` (3510/9201).
@@ -607,6 +646,7 @@ def mutex_unlock(
         "system.mutex_unlock",
         pipe=pipe,
         mutex_id=mutex_id,
+        execute_on=execute_on,
         span=span,
     )
 
@@ -640,27 +680,34 @@ def set_hf32_round_mode(round_mode: HF32RoundMode, *, span: Span | None = None) 
 # ---------------------------------------------------------------------------
 
 def _build_system_sync(
-    op_name: str, *, context, set_pipe: PipeType, wait_pipe: PipeType, event_id: Expr, span: Span,
+    op_name: str, *, context, set_pipe: PipeType, wait_pipe: PipeType, event_id: Expr,
+    execute_on, span: Span,
 ) -> Call:
-    _validate_sync_pipes(set_pipe, wait_pipe, context.target, context.include_all_sections)
-    return _create_sync_op(op_name, set_pipe=set_pipe, wait_pipe=wait_pipe, event_id=event_id, span=span)
+    requested = _resolve_execute_on(context, execute_on, span)
+    target = None if context.auto_cv else context.target
+    _validate_sync_pipes(set_pipe, wait_pipe, target, context.include_all_sections)
+    return _create_sync_op(
+        op_name, set_pipe=set_pipe, wait_pipe=wait_pipe, event_id=event_id, execute_on=requested, span=span,
+    )
 
 
 @op_impl("system.sync_src")
 def _build_system_sync_src(
-    self, *, set_pipe: PipeType, wait_pipe: PipeType, event_id: Expr, span: Span,
+    self, *, set_pipe: PipeType, wait_pipe: PipeType, event_id: Expr, execute_on=None, span: Span,
 ) -> Call:
     return _build_system_sync(
         "system.sync_src", context=self, set_pipe=set_pipe, wait_pipe=wait_pipe, event_id=event_id, span=span,
+        execute_on=execute_on,
     )
 
 
 @op_impl("system.sync_dst")
 def _build_system_sync_dst(
-    self, *, set_pipe: PipeType, wait_pipe: PipeType, event_id: Expr, span: Span,
+    self, *, set_pipe: PipeType, wait_pipe: PipeType, event_id: Expr, execute_on=None, span: Span,
 ) -> Call:
     return _build_system_sync(
         "system.sync_dst", context=self, set_pipe=set_pipe, wait_pipe=wait_pipe, event_id=event_id, span=span,
+        execute_on=execute_on,
     )
 
 
@@ -812,13 +859,13 @@ def _build_bar_mte1(self, *, span: Span):
 
 
 @op_impl("system.bar_mte2")
-def _build_bar_mte2(self, *, span: Span):
-    return bar_mte2(span=span)
+def _build_bar_mte2(self, *, execute_on=None, span: Span):
+    return bar_mte2(execute_on=_resolve_execute_on(self, execute_on, span), span=span)
 
 
 @op_impl("system.bar_mte3")
-def _build_bar_mte3(self, *, span: Span):
-    return bar_mte3(span=span)
+def _build_bar_mte3(self, *, execute_on=None, span: Span):
+    return bar_mte3(execute_on=_resolve_execute_on(self, execute_on, span), span=span)
 
 
 @op_impl("system.bar_fix")
@@ -827,24 +874,32 @@ def _build_bar_fix(self, *, span: Span):
 
 
 @op_impl("system.bar_all")
-def _build_bar_all(self, *, span: Span):
-    return bar_all(span=span)
+def _build_bar_all(self, *, execute_on=None, span: Span):
+    return bar_all(execute_on=_resolve_execute_on(self, execute_on, span), span=span)
 
 
 @op_impl("system.set_cross_core")
 def _build_set_cross_core(
     self, *, pipe: PipeType, event_id: Expr,
-    sync_mode: CrossCoreSyncMode = CrossCoreSyncMode.INTRA_BLOCK, span: Span,
+    sync_mode: CrossCoreSyncMode = CrossCoreSyncMode.INTRA_BLOCK, execute_on=None, span: Span,
 ) -> Call:
-    return set_cross_core(pipe=pipe, event_id=event_id, sync_mode=sync_mode, target=self.target, span=span)
+    return set_cross_core(
+        pipe=pipe, event_id=event_id, sync_mode=sync_mode,
+        target=_ir_core.SectionKind.Cube if self.placement_check_target is None else self.target,
+        execute_on=_resolve_execute_on(self, execute_on, span), span=span,
+    )
 
 
 @op_impl("system.wait_cross_core")
 def _build_wait_cross_core(
     self, *, pipe: PipeType, event_id: Expr,
-    sync_mode: CrossCoreSyncMode = CrossCoreSyncMode.INTRA_BLOCK, span: Span,
+    sync_mode: CrossCoreSyncMode = CrossCoreSyncMode.INTRA_BLOCK, execute_on=None, span: Span,
 ) -> Call:
-    return wait_cross_core(pipe=pipe, event_id=event_id, sync_mode=sync_mode, target=self.target, span=span)
+    return wait_cross_core(
+        pipe=pipe, event_id=event_id, sync_mode=sync_mode,
+        target=_ir_core.SectionKind.Cube if self.placement_check_target is None else self.target,
+        execute_on=_resolve_execute_on(self, execute_on, span), span=span,
+    )
 
 
 @op_impl("system.sync_all")
@@ -875,7 +930,7 @@ def _build_nop(self, n, *, span: Span) -> Call:
 def _build_icache_preload(self, prefetch_len, *, span: Span):
     max_len = (
         MAX_AIC_ICACHE_PRELOAD_LEN
-        if self.target == _ir_core.SectionKind.Cube
+        if self.placement_check_target in (None, _ir_core.SectionKind.Cube)
         else MAX_AIV_ICACHE_PRELOAD_LEN
     )
     require_int(
@@ -888,10 +943,10 @@ def _build_icache_preload(self, prefetch_len, *, span: Span):
 
 
 @op_impl("system.mutex_lock")
-def _build_mutex_lock(self, *, pipe: PipeType, mutex_id: Expr, span: Span) -> Call:
-    return mutex_lock(pipe=pipe, mutex_id=mutex_id, span=span)
+def _build_mutex_lock(self, *, pipe: PipeType, mutex_id: Expr, execute_on=None, span: Span) -> Call:
+    return mutex_lock(pipe=pipe, mutex_id=mutex_id, execute_on=_resolve_execute_on(self, execute_on, span), span=span)
 
 
 @op_impl("system.mutex_unlock")
-def _build_mutex_unlock(self, *, pipe: PipeType, mutex_id: Expr, span: Span) -> Call:
-    return mutex_unlock(pipe=pipe, mutex_id=mutex_id, span=span)
+def _build_mutex_unlock(self, *, pipe: PipeType, mutex_id: Expr, execute_on=None, span: Span) -> Call:
+    return mutex_unlock(pipe=pipe, mutex_id=mutex_id, execute_on=_resolve_execute_on(self, execute_on, span), span=span)

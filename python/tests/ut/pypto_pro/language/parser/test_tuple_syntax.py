@@ -228,7 +228,9 @@ def test_variable_index_generates_get_item_expr():
     assert len(dyn_gi) >= 1, "Expected at least one GetItemExpr with dynamic slice"
 
 
-def test_constant_tuple_dynamic_index_uses_folded_make_tuple_base():
+def test_constant_tuple_dynamic_index_uses_tuple_anchor_var():
+    """A dynamic read uses the tuple's SSA owner as its GetItemExpr base."""
+
     @pl.jit(auto_mutex=False)
     def func(idx: pl.DT_INT64):
         event_ids = (3, 7)
@@ -253,11 +255,33 @@ def test_constant_tuple_dynamic_index_uses_folded_make_tuple_base():
         ):
             dynamic_reads.append(stmt.value)
     assert len(dynamic_reads) == 1
-    assert isinstance(dynamic_reads[0].value, ir.MakeTuple)
-    assert dynamic_reads[0].value is tuple_assignments[0].value
+    assert isinstance(dynamic_reads[0].value, ir.Var)
+    assert dynamic_reads[0].value is tuple_assignments[0].targets[0]
 
 
-def test_dynamic_index_keeps_folded_tuple_through_base_expression():
+def test_tuple_alias_dynamic_index_uses_alias_ssa_var():
+    """Tuple knowledge follows an alias while IR keeps the alias as a Var."""
+
+    @pl.jit(auto_mutex=False)
+    def func(x: pl.DT_INT64, y: pl.DT_INT64, idx: pl.DT_INT64):
+        values = (x, y)
+        alias = values
+        selected = alias[idx]  # noqa: F841
+
+    program = parse_target_program(func, ir.SectionKind.Vector).program
+    func_ir = program.get_function(func.__name__)
+    assignments = [
+        stmt for stmt in func_ir.body.stmts if isinstance(stmt, ir.AssignStmt) and bool(stmt.targets)
+    ]
+    alias = next(stmt for stmt in assignments if stmt.targets[0].name == "alias_0")
+    selected = next(stmt for stmt in assignments if stmt.targets[0].name == "selected_0")
+
+    assert isinstance(alias.value, ir.Var)
+    assert isinstance(selected.value, ir.GetItemExpr)
+    assert selected.value.value is alias.targets[0]
+
+
+def test_dynamic_index_keeps_tuple_anchor_through_base_expression():
     @pl.jit(auto_mutex=False)
     def func(x: pl.DT_INT64, y: pl.DT_INT64, idx: pl.DT_INT64):
         primary = (x, y)
@@ -278,10 +302,10 @@ def test_dynamic_index_keeps_folded_tuple_through_base_expression():
         ):
             dynamic_read = stmt.value
             break
-    assert isinstance(dynamic_read.value, ir.MakeTuple)
+    assert isinstance(dynamic_read.value, ir.Var)
 
 
-def test_nested_tuple_has_anchor_but_remains_make_tuple_expression():
+def test_nested_tuple_uses_anchor_var_for_nested_element():
     @pl.jit(auto_mutex=False)
     def func(x: pl.DT_INT64, y: pl.DT_INT64):
         outer = (x, (x, y))  # noqa: F841
@@ -293,10 +317,11 @@ def test_nested_tuple_has_anchor_but_remains_make_tuple_expression():
     outer = next(stmt for stmt in assignments if stmt.targets[0].name == "outer_0")
     assert isinstance(outer.value, ir.MakeTuple)
     nested = outer.value.elements[1]
-    assert isinstance(nested, ir.MakeTuple)
+    assert isinstance(nested, ir.Var)
     anchors = [stmt for stmt in assignments if stmt.targets[0].name.startswith("_tuple_anchor_")]
     assert len(anchors) == 1
-    assert anchors[0].value is nested
+    assert anchors[0].targets[0] is nested
+    assert isinstance(anchors[0].value, ir.MakeTuple)
 
 
 def test_constant_tuple_index_is_direct_element():

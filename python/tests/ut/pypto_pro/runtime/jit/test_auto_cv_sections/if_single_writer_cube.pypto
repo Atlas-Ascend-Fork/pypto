@@ -1,0 +1,15 @@
+program #entry() {
+    function kernel incast(bool %enabled_0) outcast() #entry(false) #type(pro) {
+        int64_t %offset_0 = 0;
+        int64_t %offset_2 = if %enabled_0 then {
+            section Cube {
+                int64_t %offset_1 = 4;
+            }
+            yield 4;
+        } else {
+            yield 0;
+        }
+        system.icache_preload(%offset_2);
+        return;
+    }
+}

@@ -10,6 +10,7 @@
 #include "ir/transforms/core_placement.h"
 
 #include <optional>
+#include <string>
 #include <unordered_map>
 
 #include "backend/backend_cce.h"
@@ -17,6 +18,7 @@
 #include "ir/memref.h"
 #include "ir/op_attr_types.h"
 #include "ir/pipe.h"
+#include "ir/scalar_expr.h"
 #include "ir/transforms/base/visitor.h"
 #include "ir/transforms/passes.h"
 #include "pypto_pro/error.h"
@@ -143,103 +145,58 @@ std::optional<CoreMask> SyncOpCores(const CallPtr& call)
     if (name == "system.set_cross_core" || name == "system.wait_cross_core" || name == "system.set_cross_core_dyn" ||
         name == "system.wait_cross_core_dyn") {
         auto cores = SyncPipeCores(call, "pipe");
-        if (call->GetKwarg<int>("sync_mode", -1) == static_cast<int>(CrossCoreSyncMode::INTER_SUBBLOCK))
+        auto mode = static_cast<CrossCoreSyncMode>(call->GetKwarg<int>("sync_mode", -1));
+        if (mode == CrossCoreSyncMode::INTER_SUBBLOCK)
             return Intersect(cores, CoreMask::Vector);
+        // Only Cube can address both AIV subblocks with a static unicast ID.
+        if (mode == CrossCoreSyncMode::UNICAST_BLOCK && call->GetKwarg<int>("event_id", -1) > 15)
+            return Intersect(cores, CoreMask::Cube);
         return cores;
     }
-    if (name == "system.mutex_lock_dyn" || name == "system.mutex_unlock_dyn")
+    if (name == "system.mutex_lock_dyn" || name == "system.mutex_unlock_dyn" || name == "system.mark_stamp")
         return SyncPipeCores(call, "pipe");
     return std::nullopt;
 }
 
-bool IsAicpuHalfPrecision(const DataType& dtype) { return dtype == DataType::BF16 || dtype == DataType::FP16; }
-
-const char* HalfPrecisionName(const DataType& dtype) { return dtype == DataType::BF16 ? "DT_BF16" : "DT_FP16"; }
-
-std::optional<DataType> ElementDtype(const TypePtr& type)
-{
-    if (!type) {
-        return std::nullopt;
-    }
-    if (auto tensor = As<TensorType>(type)) {
-        return tensor->dtype_;
-    }
-    if (auto scalar = As<ScalarType>(type)) {
-        return scalar->dtype_;
-    }
-    if (auto ptr = As<PtrType>(type)) {
-        if (auto scalar = As<ScalarType>(ptr->type_)) {
-            return scalar->dtype_;
-        }
-    }
-    return std::nullopt;
-}
-
-std::string DescribeNode(const ExprPtr& expr)
-{
-    if (auto call = As<Call>(expr)) {
-        return "operation '" + call->name_ + "'";
-    }
-    if (As<Cast>(expr)) {
-        return "a cast";
-    }
-    if (As<ConstInt>(expr) || As<ConstFloat>(expr) || As<ConstBool>(expr)) {
-        return "a constant";
-    }
-    return "a '" + expr->TypeName() + "' expression";
-}
-
-void ValidateAicpuDtype(const ExprPtr& expr, const std::string& what)
-{
-    auto dtype = ElementDtype(expr->GetType());
-    if (!dtype || !IsAicpuHalfPrecision(*dtype)) {
-        return;
-    }
-    pro::SpanScope spanScope(expr->span_);
-    PRO_IR_THROW(ValueError, ExternalError::NOT_IMPLEMENTED_ERROR)
-        << "AI CPU kernels do not support DT_BF16/DT_FP16 (DT_FP32 is the only supported float dtype): " << what
-        << " has dtype " << HalfPrecisionName(*dtype) << ".";
-}
-
-void ValidateAicpuDtype(const ExprPtr& expr) { ValidateAicpuDtype(expr, DescribeNode(expr)); }
-
 class TargetValidator final : public IRVisitor {
 public:
-    explicit TargetValidator(CoreMask target) : target_(target) {}
+    TargetValidator(CoreMask target, bool explicitSectionsOnly)
+        : target_(target), explicitSectionsOnly_(explicitSectionsOnly)
+    {}
 
     void VisitFunction(const FunctionPtr& func) override
     {
         // VF definitions have their own execution context; validate their launch at the call site.
         if (target_ == CoreMask::Cube && IsVectorFunction(func->funcType_))
             return;
-        if (target_ == CoreMask::Aicpu) {
-            for (const auto& param : func->params_) {
-                ValidateAicpuDtype(param, "parameter '" + param->name_ + "'");
-            }
-        }
         IRVisitor::VisitFunction(func);
-    }
-
-    // Var nodes are skipped: a Var only carries the type of its definition, and the base
-    // AssignStmt visitor would otherwise report the (equally typed) target before the value.
-    void VisitExpr(const ExprPtr& expr) override
-    {
-        IRVisitor::VisitExpr(expr);
-        if (target_ == CoreMask::Aicpu && !As<Var>(expr)) {
-            ValidateAicpuDtype(expr);
-        }
     }
 
 private:
     using IRVisitor::VisitExpr_;
+    using IRVisitor::VisitStmt_;
+
+    void VisitStmt_(const SectionStmtPtr& section) override
+    {
+        const bool previous = inExplicitSection_;
+        inExplicitSection_ = true;
+        IRVisitor::VisitStmt_(section);
+        inExplicitSection_ = previous;
+    }
 
     void VisitExpr_(const CallPtr& call) override
     {
-        ValidateCorePlacement(call, GetAllowedCores(call), target_);
+        // Defer target selection in common code, but reject an impossible pipe/mode
+        // combination now. Otherwise neither candidate would select the operation.
+        const auto allowed = GetAllowedCores(call);
+        if (!explicitSectionsOnly_ || inExplicitSection_ || allowed == CoreMask::None)
+            ValidateCorePlacement(call, allowed, target_);
         IRVisitor::VisitExpr_(call);
     }
 
     CoreMask target_;
+    bool explicitSectionsOnly_;
+    bool inExplicitSection_ = false;
 };
 
 std::optional<CoreMask> OpSpecificCores(const CallPtr& call)
@@ -293,6 +250,11 @@ std::optional<CoreMask> OpSpecificCores(const CallPtr& call)
         return GmScalarAccessCores(call);
     if (name == "system.dcci")
         return ScalarAccessCores(call);
+    if (name == "system.icache_preload") {
+        constexpr int maxVectorLen = 7;
+        auto len = As<ConstInt>(call->args_[0]);
+        return len && len->value_ > maxVectorLen ? CoreMask::Cube : CoreMask::CV;
+    }
     if (name.rfind("simt.", 0) == 0)
         return CoreMask::Vector;
     return SyncOpCores(call);
@@ -301,11 +263,16 @@ std::optional<CoreMask> OpSpecificCores(const CallPtr& call)
 
 CoreMask GetAllowedCores(const CallPtr& call)
 {
+    CoreMask allowed = CoreMask::CV;
     if (auto cores = RegisteredPipeCores(call->name_))
-        return *cores;
-    if (auto cores = OpSpecificCores(call))
-        return *cores;
-    return CoreMask::CV;
+        allowed = *cores;
+    else if (auto specific = OpSpecificCores(call))
+        allowed = *specific;
+
+    if (!call->HasKwarg("execute_on"))
+        return allowed;
+    const auto requested = call->GetKwarg<std::string>("execute_on") == "cube" ? CoreMask::Cube : CoreMask::Vector;
+    return Intersect(allowed, requested);
 }
 
 void ValidateCorePlacement(const CallPtr& call, CoreMask allowed, CoreMask required)
@@ -316,24 +283,25 @@ void ValidateCorePlacement(const CallPtr& call, CoreMask allowed, CoreMask requi
     pro::SpanScope spanScope(call->span_);
     PRO_IR_THROW(ValueError, ExternalError::INVALID_OPERATION)
         << "This operation cannot execute on " << CoreName(missing)
-        << ". Supported cores for this call: " << CoreName(allowed) << ".";
+        << ". Supported cores for this call: " << CoreName(allowed) << "."
+        << (call->HasKwarg("execute_on") ? " Check the execute_on argument." : "");
 }
 
-Pass pass::ValidateTargetOps(SectionKind target)
+Pass pass::ValidateTargetOps(SectionKind target, bool explicitSectionsOnly)
 {
     if (target != SectionKind::Cube && target != SectionKind::Vector && target != SectionKind::Aicpu) {
         PRO_IR_THROW(ValueError, ExternalError::INVALID_ARGUMENT)
             << "ValidateTargetOps requires a Cube, Vector or Aicpu target";
     }
     return CreateProgramPass(
-        [target](const ProgramPtr& program) {
+        [target, explicitSectionsOnly](const ProgramPtr& program) {
             CoreMask required = CoreMask::Cube;
             if (target == SectionKind::Vector) {
                 required = CoreMask::Vector;
             } else if (target == SectionKind::Aicpu) {
                 required = CoreMask::Aicpu;
             }
-            TargetValidator validator(required);
+            TargetValidator validator(required, explicitSectionsOnly);
             validator.VisitProgram(program);
             return program;
         },

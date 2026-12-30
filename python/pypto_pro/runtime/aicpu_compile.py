@@ -52,7 +52,7 @@ from pypto.pypto_impl import ir
 from pypto.pypto_impl.codegen import CCECodegen
 from pypto_pro.runtime.platform import NpuArch
 
-from .._errors import InvalidOperation, InvalidVal, RuntimeFailure
+from .._errors import InvalidOperation, InvalidVal, RuntimeFailure, error_class_of_spec_message
 from .compiler_diagnostics import append_dsl_source_notes
 from .entry_params import entry_params_from_param_specs
 
@@ -314,11 +314,23 @@ def build_aicpu_jit_so(out_dir: str, op_name: str, cpp_path: Path, host_path: Pa
     os.replace(tmp_so, so_path)
 
 
+def validate_aicpu_dtypes_or_raise(program: ir.Program) -> None:
+    """Check AICPU dtypes and map C++ errors to DSL exceptions."""
+    try:
+        ir.Pass.validate_aicpu_dtypes()(program)
+    except ValueError as exc:
+        message = str(exc)
+        wrapper = error_class_of_spec_message(message)
+        if wrapper is None:
+            raise
+        raise wrapper(message) from None
+
+
 def _parse_aicpu_program(kernel, concrete_key=None, datatype_consts=None, bound_signature=None):
     """Parse an AICPU kernel to its target program and ParamSpec list.
 
     Shared front-end chain for both deliveries (fast-launch and offline CpuKernel):
-    JIT kernel -> Aicpu program (section_aicpu projected, target ops validated)
+    JIT kernel -> Aicpu program (section_aicpu projected, target ops and dtypes validated)
     -> param specs. Fast-launch binds the runtime shapes; offline compilation uses the declarations.
     """
     # jit imports this module at load time; resolve its spec extractor lazily.
@@ -340,6 +352,7 @@ def _parse_aicpu_program(kernel, concrete_key=None, datatype_consts=None, bound_
     # The backend half of the aicpu target validation: reject any AI-Core op
     # that slipped past the frontend surface (CoreMask Aicpu allow-list).
     validate_target_ops_or_raise(targets[0], program)
+    validate_aicpu_dtypes_or_raise(program)
     param_specs = _extract_param_specs(program, parsed.param_directions)
     return program, param_specs
 

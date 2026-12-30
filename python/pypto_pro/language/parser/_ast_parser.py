@@ -195,6 +195,7 @@ class ASTParser(
         allow_early_return: bool = False,
         kernel_entry: bool = False,
         include_all_sections: bool = False,
+        auto_cv: bool = False,
     ):
         """Initialize AST parser.
 
@@ -221,12 +222,14 @@ class ASTParser(
                 GM struct parameter annotations. Nested VF/helper parsers leave it off.
             target: Required Cube/Vector/Aicpu target for target-specific parsing.
             include_all_sections: Keep Cube and Vector sections in source order on unified cores.
+            auto_cv: Preserve explicit sections in a target candidate for AutoCV analysis.
         """
         if target not in (ir.SectionKind.Cube, ir.SectionKind.Vector, ir.SectionKind.Aicpu):
             raise NotSupported(f"Unsupported parser target: {target}")
         self._target = target
         self.include_all_sections = include_all_sections
-        self._current_section_kind = None
+        self.auto_cv = auto_cv
+        self._current_section_kind: ir.SectionKind | None = None
         self.mark_stamp_ids: set[int] = set()
         self.matched_target = False
         self.has_tile_function: bool = False
@@ -334,12 +337,6 @@ class ASTParser(
         # inputs to control-flow type or constant inference.
         self._empty_control_flow_values: set[str] = set()
 
-        # MakeTuples that already have an emitted assignment anchor. Keeping the
-        # Expr objects themselves alive is required: a Python wrapper's id() can
-        # be reused while parsing, which would otherwise suppress an unrelated
-        # tuple's anchor.
-        self._anchored_make_tuples: set[ir.MakeTuple] = set()
-
         # Cache: (tuple_var_name, index_ssa_var_name) -> phi ir.Var from _build_tuple_index_chain.
         # Applies to all tuple types (tile, tensor, event ID, etc.).
         # Prevents re-emitting an if-else chain when the same buf[idx] expression
@@ -375,6 +372,13 @@ class ASTParser(
     @property
     def target(self) -> ir.SectionKind:
         """Return the immutable Cube/Vector parse target."""
+        return self._target
+
+    @property
+    def placement_check_target(self) -> ir.SectionKind | None:
+        """Only shared AutoCV kernel code awaits placement. VFs always run on Vector."""
+        if self.auto_cv and self._kernel_entry:
+            return self._current_section_kind
         return self._target
 
     def _record_vec_high_water(self, addr: int, size: int) -> None:
@@ -516,7 +520,6 @@ class ASTParser(
 
         self._validate_tiling_params(args_to_process, func_def)
 
-        self._anchored_make_tuples.clear()
         self._call_struct_types.clear()
 
         local_indices = []
@@ -1072,7 +1075,6 @@ class ASTParser(
                 if not isinstance(tuple_expr, ir.MakeTuple):
                     continue
                 tuple_var = self.builder.let(var_name, tuple_expr, span=span)
-                self._anchored_make_tuples.add(tuple_expr)
                 seen[id(value)] = (tuple_expr, tuple_var)
             else:
                 tuple_expr, tuple_var = entry

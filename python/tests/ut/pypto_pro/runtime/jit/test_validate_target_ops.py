@@ -29,14 +29,19 @@ def _placement_error(target, allowed):
     return re.escape(message)
 
 
-def test_icache_preload_allows_both_targets():
+@pytest.mark.parametrize("length", [0, 7, 8, 15])
+def test_icache_preload_validates_each_targets_limit(length):
     @pl.jit(auto_mutex=False)
     def kernel():
-        pl.system.icache_preload(8)
+        pl.system.icache_preload(length)
 
     program = parse_target_program(kernel, ir.SectionKind.Cube).program
     ir.Pass.validate_target_ops(ir.SectionKind.Cube)(program)
-    ir.Pass.validate_target_ops(ir.SectionKind.Vector)(program)
+    if length <= 7:
+        ir.Pass.validate_target_ops(ir.SectionKind.Vector)(program)
+    else:
+        with pytest.raises(ValueError, match=_placement_error("Vector", "Cube")):
+            ir.Pass.validate_target_ops(ir.SectionKind.Vector)(program)
 
 
 def test_simd_call_checked_at_kernel_call_site(tmp_path):

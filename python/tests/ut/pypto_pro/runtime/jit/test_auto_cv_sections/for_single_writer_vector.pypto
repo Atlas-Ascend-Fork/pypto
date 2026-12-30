@@ -1,0 +1,13 @@
+program #entry() {
+    function kernel incast(int64_t %n_0) outcast() #entry(false) #type(pro) {
+        int64_t %stamp_id_0 = 0;
+        for %i__iterator_0 inrange 0, %n_0, 1 iter { } {
+            int64_t %i_0 = %i__iterator_0;
+            continue;
+        }
+        section Vector {
+            system.mark_stamp(pipe=4, stamp_id=0);
+        }
+        return;
+    }
+}

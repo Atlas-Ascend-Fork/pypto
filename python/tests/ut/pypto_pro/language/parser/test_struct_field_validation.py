@@ -416,6 +416,19 @@ def test_ok_struct_scalar_and_uniform_array_fields():
     _parse(kernel)
 
 
+def test_ok_struct_external_list_array_field():
+    """An external Python list remains a valid fixed-size struct array field."""
+
+    external_offsets = [0, 0, 0, 0]
+
+    @pl.jit(auto_mutex=False)
+    def kernel(_jit_entry: pl.DT_INT64):
+        s = pl.struct("RunInfo", offsets=external_offsets)
+        _test_result = s.offsets[0]
+
+    _parse(kernel)
+
+
 def test_ok_struct_float_array_field():
     """A same-dtype float array field parses without error."""
 

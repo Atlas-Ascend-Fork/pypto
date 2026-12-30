@@ -761,11 +761,22 @@ def test_an_op_taking_no_argument_says_so_rather_than_listing_none():
     def kernel(x: pl.Tensor[[64, 64], pl.DT_FP16]):
         tile = pl.make_tile(_tile_type(), addr=0)
         pl.load(tile, x, [0, 0])
+        pl.system.bar_m(span=None)
+
+    rendered = _render(kernel)
+    assert "unexpected keyword argument 'span'" in rendered.head["reason"]
+    assert rendered.hint == "pl.system.bar_m() takes no arguments"
+
+
+@pytest.mark.parametrize("options", [{}, {"auto_cv": False}, {"auto_cv": True}], ids=["default", "off", "on"])
+def test_bar_all_lists_execute_on_in_all_modes(options):
+    @pl.jit(**options)
+    def kernel():
         pl.system.bar_all(span=None)
 
     rendered = _render(kernel)
     assert "unexpected keyword argument 'span'" in rendered.head["reason"]
-    assert rendered.hint == "pl.system.bar_all() takes no arguments"
+    assert rendered.hint == "pl.system.bar_all() takes execute_on"
 
 
 def test_a_call_written_with_the_declared_names_is_accepted():

@@ -1,0 +1,8 @@
+program #entry() {
+    function kernel incast() outcast() #entry(false) #type(pro) {
+        int64_t %value_0 = 2;
+        int64_t %other_0 = 3;
+        system.icache_preload(3);
+        return;
+    }
+}

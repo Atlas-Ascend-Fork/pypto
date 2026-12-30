@@ -12,13 +12,11 @@
 The AI CPU kernel surface admits DT_FP32 only among the float dtypes:
 ``bisheng -x aicpu`` defines ``bfloat16_t`` as a proxy whose constructors are
 all deleted, and neither ``bfloat16_t`` nor ``half`` has a scalar-value lane on
-the fast-launch or the offline delivery. The rule is enforced by the IR target
-validator (``ir.Pass.validate_target_ops(Aicpu)``, run right after the program is
-parsed on both deliveries) from a single hook: every expression node of the body
-is checked once in post-order, so every position -- parameter annotations, getval
-and setval in call and subscript form, pl.astype, pl.const,
-pl.make_ptr/pl.make_tensor, and any node kind added later -- is covered without a
-hook per frontend position, and the diagnostic carries the offending source span.
+the fast-launch or the offline delivery. Both paths run
+``ir.Pass.validate_aicpu_dtypes()`` after target placement validation.
+It checks parameters and visits body expressions in post-order, covering getval
+and setval in call and subscript form, pl.astype, pl.const and pointer or tensor
+views. The diagnostic carries the offending source span.
 AI Core forms those objects natively and keeps accepting them.
 """
 
@@ -26,8 +24,9 @@ import inspect
 import re
 
 from pypto_pro import ir
-from pypto_pro._errors import NotSupported
+from pypto_pro._errors import InvalidOperation, NotSupported
 import pypto_pro.language as pl
+from pypto_pro.runtime.aicpu_compile import _parse_aicpu_program
 from pypto_pro.runtime.kernel import parse_target_program, validate_target_ops_or_raise
 import pytest
 
@@ -40,13 +39,6 @@ _REJECT = re.escape("AI CPU kernels do not support DT_BF16/DT_FP16")
 def _dt_name(dtype):
     # The pybind DataType is unhashable: look the DT_ spelling up by equality.
     return next(name for name, candidate in _DT_NAMES if candidate == dtype)
-
-
-def _parse_aicpu(kernel):
-    """The production front-end steps of both deliveries (_parse_aicpu_program)."""
-    program = parse_target_program(kernel, ir.SectionKind.Aicpu).program
-    validate_target_ops_or_raise(ir.SectionKind.Aicpu, program)
-    return program
 
 
 def _parse_aicore(kernel):
@@ -63,10 +55,10 @@ def _assert_rejected(kernel, *, expected, token):
     first occurrence on the reported line, so the user is sent to the right column.
     """
     with pytest.raises(NotSupported, match=_REJECT) as caught:
-        _parse_aicpu(kernel)
+        _parse_aicpu_program(kernel)
     error = caught.value
     assert expected in error.message, error.message
-    assert "[validate_target_ops.cpp" in str(error)
+    assert "[validate_aicpu_dtypes.cpp" in str(error)
     source_lines, first_line = inspect.getsourcelines(kernel._func)
     span = error.span
     offset = span["line"] - first_line
@@ -186,7 +178,7 @@ def test_half_precision_values_are_rejected_where_they_are_formed():
         pl.setval(out, 0, 1.0)
 
     with pytest.raises(NotSupported, match=_REJECT) as caught:
-        _parse_aicpu(unused_const_kernel)
+        _parse_aicpu_program(unused_const_kernel)
     assert "a constant has dtype DT_FP16" in caught.value.message
 
 
@@ -201,10 +193,17 @@ def test_validator_reports_parameters_first_and_placement_before_dtype():
 
     @pl.jit(mode="aicpu_kernel")
     def placement_first(x: pl.Tensor[[D], pl.DT_INT32, pl.Input]):
-        pl.printf("%f", pl.const(1.5, pl.DT_FP16))  # CV-only op with a half-precision operand
+        pl.printf("%f", pl.astype(pl.const(1.5, pl.DT_FP16), pl.DT_FP32))  # CV-only op with a half-precision operand
 
-    with pytest.raises(Exception, match="cannot execute on AICPU"):
-        _parse_aicpu(placement_first)
+    with pytest.raises(InvalidOperation, match="cannot execute on AICPU"):
+        _parse_aicpu_program(placement_first)
+
+    @pl.jit(mode="aicpu_kernel")
+    def placement_before_param(x: pl.Tensor[[D], pl.DT_FP16, pl.Input]):
+        pl.system.bar_m()
+
+    with pytest.raises(InvalidOperation, match="cannot execute on AICPU"):
+        _parse_aicpu_program(placement_before_param)
 
 
 def test_admitted_dtypes_and_aicore_are_unaffected():
@@ -219,7 +218,7 @@ def test_admitted_dtypes_and_aicore_are_unaffected():
             pl.setval(out, i, pl.astype(pl.astype(v, pl.DT_INT32), pl.DT_FP32))
         out[0] = out[1]
 
-    _parse_aicpu(fp32_surface)  # FP32 is the admitted float dtype: every float position parses
+    _parse_aicpu_program(fp32_surface)  # FP32 is the admitted float dtype: every float position parses
 
     for dtype in _HALF:
         @pl.jit(arch="3510")
@@ -235,6 +234,6 @@ def test_admitted_dtypes_and_aicore_are_unaffected():
                 pl.store(x, tile_x, [0, 0])
 
         program = _parse_aicore(aicore_half)  # the Vector target validation accepts every dtype
-        # The very same program is rejected by the Aicpu validation: the rule is the target's.
+        # Only the AICPU pipeline runs the half-precision check.
         with pytest.raises(ValueError, match=_REJECT):
-            ir.Pass.validate_target_ops(ir.SectionKind.Aicpu)(program)
+            ir.Pass.validate_aicpu_dtypes()(program)

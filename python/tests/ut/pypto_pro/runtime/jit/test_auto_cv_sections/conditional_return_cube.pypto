@@ -1,0 +1,14 @@
+program #entry() {
+    function kernel incast(bool %stop_0) outcast() #entry(false) #type(pro) {
+        if %stop_0 then {
+            section Cube {
+                return;
+            }
+        } else {
+            yield;
+        }
+        system.nop(2);
+        system.nop(3);
+        return;
+    }
+}

@@ -43,7 +43,7 @@ from ..typing.struct import _struct_type_of
 from . import _argument_checker
 from ._control_flow_parser import _is_bare_return
 from ._span_tracker import SpanTracker
-from ._utils import _is_simd_func_type, _is_simt_func_type
+from ._utils import _is_const_expr, _is_simd_func_type, _is_simt_func_type
 from .diagnostics import check_in_range
 
 # Largest thread count a SIMT function may declare.
@@ -791,6 +791,11 @@ class CallParserMixin:
             args = [self.parse_expression(node) for node in call.args]
             kwargs = {keyword.arg: self.parse_expression(keyword.value) for keyword in call.keywords}
             self._check_declared_types(op_name, args, kwargs, declared=declared, display=display)
+            # Keep tuple references as Vars in ordinary expressions. Operation
+            # builders that require a compile-time tuple, such as shape and
+            # offset validators, still need the known constant MakeTuple value.
+            args = [self._known_operation_operand(arg) for arg in args]
+            kwargs = {name: self._known_operation_operand(value) for name, value in kwargs.items()}
             self._current_node = call
             operands = [obj, *args] if obj is not None else args
             result = op_func(self, *operands, **kwargs, span=span)
@@ -802,6 +807,19 @@ class CallParserMixin:
             span,
         )
         return result
+
+    def _known_operation_operand(self, value: Any) -> Any:
+        """Resolve a parser-known operand that can remain inline in an operation."""
+        if not isinstance(value, ir.Var):
+            return value
+
+        known = self._known_parser_value(value)
+        if isinstance(known, ir.MakeTuple):
+            return known
+        if _is_const_expr(known):
+            return known
+
+        return value
 
     def _mx_slot_addrs(self, value: ir.Expr) -> tuple[int, ...] | None:
         if self.is_runtime_slot(value):
@@ -1023,6 +1041,7 @@ class CallParserMixin:
             void_return_only=void_return_only,
             void_return_context=void_return_context,
             allow_early_return=True,
+            auto_cv=self.auto_cv,
             auto_pipeline=record_accesses,
             include_all_sections=self.include_all_sections,
         )

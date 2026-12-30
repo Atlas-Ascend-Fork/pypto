@@ -1,0 +1,12 @@
+program #entry() {
+    function kernel incast() outcast() #entry(false) #type(pro) {
+        system.nop(0);
+        section Cube {}
+        section Cube {
+            system.nop(1);
+        }
+        system.nop(2);
+        system.nop(4);
+        return;
+    }
+}

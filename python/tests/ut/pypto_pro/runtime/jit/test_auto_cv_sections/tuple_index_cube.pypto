@@ -1,0 +1,12 @@
+program #entry() {
+    function kernel incast(int64_t %n_0) outcast() #entry(false) #type(pro) {
+        tuple<int64_t, int64_t> %values_0 = tuple(4, 6);
+        int64_t %idx_0 = (%n_0 mod 2);
+        int64_t %item_0 = getitem(%values_0, %idx_0);
+        int64_t %alias_0 = %item_0;
+        section Cube {
+            system.icache_preload(%alias_0);
+        }
+        return;
+    }
+}

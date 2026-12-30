@@ -1,15 +1,11 @@
 program #entry() {
     function ascending incast(tensor<1 x 64 x 3 x 2 x 128, half, tensor_view<49152 x 768 x 256 x 128 x 1, ND>> %x_0) outcast() #entry(false) #type(pro) {
-        tuple<int64_t, int64_t> %_tuple_anchor_0_0 = tuple(32, 128);
-        tuple<int64_t> %_tuple_anchor_1_0 = tuple(0);
         mutex_tile<tile<32 x 128, half, tile_view<-1 x -1>, hw_info<col_major, row_major, 512, null, normal>>, 1> %_tg___inline_0_return_val_tiles_0_0 = block.make_mutex_tile(tuple(32, 128), tuple(), tuple(0), dtype=half, target_memory=Mat, blayout=2, slayout=1, compact=1, memref_addr=0, memref_size=8192, memref_id=<id>);
         tuple<mutex_tile<tile<32 x 128, half, tile_view<-1 x -1>, hw_info<col_major, row_major, 512, null, normal>>, 1>> %_tg___inline_0_return_val_tiles_0 = tuple(%_tg___inline_0_return_val_tiles_0_0);
         tuple<tuple<mutex_tile<tile<32 x 128, half, tile_view<-1 x -1>, hw_info<col_major, row_major, 512, null, normal>>, 1>>> %t_0 = tuple(%_tg___inline_0_return_val_tiles_0);
-        mutex_tile<tile<32 x 128, half, tile_view<-1 x -1>, hw_info<col_major, row_major, 512, null, normal>>, 1> %_expr_tmp_2_0 = getitem(%_tg___inline_0_return_val_tiles_0, 0);
-        tuple<int64_t, int64_t, int64_t, int64_t, int64_t> %_tuple_anchor_3_0 = tuple(0, 0, 0, 0, 0);
-        tuple<int64_t, int64_t, int64_t> %_tuple_anchor_4_0 = tuple(1, 3, 4);
+        mutex_tile<tile<32 x 128, half, tile_view<-1 x -1>, hw_info<col_major, row_major, 512, null, normal>>, 1> %_expr_tmp_0_0 = getitem(%_tg___inline_0_return_val_tiles_0, 0);
         system.mutex_lock_dyn(0, pipe=1);
-        block.load(%_expr_tmp_2_0, %x_0, tuple(0, 0, 0, 0, 0), nd_inner=2, tile_dims=[1, 3, 4]);
+        block.load(%_expr_tmp_0_0, %x_0, tuple(0, 0, 0, 0, 0), nd_inner=2, tile_dims=[1, 3, 4]);
         system.mutex_unlock_dyn(0, pipe=1);
         return;
     }

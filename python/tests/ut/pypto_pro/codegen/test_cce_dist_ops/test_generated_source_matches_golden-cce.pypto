@@ -15,42 +15,35 @@ program #entry() {
         int64_t %_expr_tmp_0_0 = ((cast int64_t %me_0) add 1);
         int64_t %peer_0 = (%_expr_tmp_0_0 mod (cast int64_t %nr_0));
         ptr<uint8_t> %rptr_0 = dist.remote_ptr(%win_0, tensor.data_ptr(%ws_0), %peer_0);
-        tuple<int64_t, int64_t> %_tuple_anchor_1_0 = tuple(8, 16);
         tensor<8 x 16, bfloat16_t, tensor_view<16 x 1, ND>> %view_0 = ptr.make_tensor(%rptr_0, tuple(8, 16), tuple(), dtype=bfloat16_t, layout=0);
-        tuple<int64_t, int64_t> %_tuple_anchor_2_0 = tuple(8, 16);
         mutex_tile<tile<8 x 16, bfloat16_t, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 0> %t_0 = block.make_mutex_tile(tuple(8, 16), tuple(), tuple(), dtype=bfloat16_t, target_memory=Vec, compact=1, memref_addr=0, memref_size=256, memref_id=<id>);
-        tuple<int64_t, int64_t> %_tuple_anchor_3_0 = tuple(0, 0);
         block.load(%t_0, %view_0, tuple(0, 0));
-        tuple<int64_t, int64_t> %_tuple_anchor_4_0 = tuple(0, 0);
         block.store(%view_0, %t_0, tuple(0, 0), atomic=1);
-        ptr<uint8_t> %_expr_tmp_5_0 = ptr.addptr(%rptr_0, 0);
-        tuple<int64_t> %_tuple_anchor_6_0 = tuple(1);
-        tensor<1, int64_t, tensor_view<1, ND>> %a64_0 = ptr.make_tensor(%_expr_tmp_5_0, tuple(1), tuple(), dtype=int64_t, layout=0);
-        int64_t %_expr_tmp_7_0 = block.atomic_rmw(%a64_0, 0, 1, kind=0);
-        block.setval(%out2_0, tuple(0), %_expr_tmp_7_0);
-        ptr<int64_t> %_expr_tmp_8_0 = tensor.data_ptr(%sig_0);
-        ptr<int64_t> %_expr_tmp_9_0 = ptr.addptr(%_expr_tmp_8_0, %me_0);
-        tuple<int64_t> %_tuple_anchor_10_0 = tuple(1);
-        tensor<1, int64_t, tensor_view<1, ND>> %local_slot_0 = ptr.make_tensor(%_expr_tmp_9_0, tuple(1), tuple(), dtype=int64_t, layout=0);
+        ptr<uint8_t> %_expr_tmp_1_0 = ptr.addptr(%rptr_0, 0);
+        tensor<1, int64_t, tensor_view<1, ND>> %a64_0 = ptr.make_tensor(%_expr_tmp_1_0, tuple(1), tuple(), dtype=int64_t, layout=0);
+        int64_t %_expr_tmp_2_0 = block.atomic_rmw(%a64_0, 0, 1, kind=0);
+        block.setval(%out2_0, tuple(0), %_expr_tmp_2_0);
+        ptr<int64_t> %_expr_tmp_3_0 = tensor.data_ptr(%sig_0);
+        ptr<int64_t> %_expr_tmp_4_0 = ptr.addptr(%_expr_tmp_3_0, %me_0);
+        tensor<1, int64_t, tensor_view<1, ND>> %local_slot_0 = ptr.make_tensor(%_expr_tmp_4_0, tuple(1), tuple(), dtype=int64_t, layout=0);
         block.atomic_rmw(%local_slot_0, 0, 1, kind=2);
         while true iter { } {
-            int64_t %_expr_tmp_11_0 = block.getval(%local_slot_0, tuple(0));
-            bool %_expr_tmp_12_0 = (%_expr_tmp_11_0 ge 1);
-            if %_expr_tmp_12_0 then {
+            int64_t %_expr_tmp_5_0 = block.getval(%local_slot_0, tuple(0));
+            bool %_expr_tmp_6_0 = (%_expr_tmp_5_0 ge 1);
+            if %_expr_tmp_6_0 then {
                 break;
             } else {
                 yield;
             }
             continue;
         }
-        ptr<int32_t> %_expr_tmp_13_0 = tensor.data_ptr(%sig32_0);
-        tuple<int64_t> %_tuple_anchor_14_0 = tuple(1);
-        tensor<1, int32_t, tensor_view<1, ND>> %sig32_slot_0 = ptr.make_tensor(%_expr_tmp_13_0, tuple(1), tuple(), dtype=int32_t, layout=0);
+        ptr<int32_t> %_expr_tmp_7_0 = tensor.data_ptr(%sig32_0);
+        tensor<1, int32_t, tensor_view<1, ND>> %sig32_slot_0 = ptr.make_tensor(%_expr_tmp_7_0, tuple(1), tuple(), dtype=int32_t, layout=0);
         block.atomic_rmw(%sig32_slot_0, 0, 1, kind=2);
         while true iter { } {
-            int64_t %_expr_tmp_15_0 = block.getval(%sig32_slot_0, tuple(0));
-            bool %_expr_tmp_16_0 = (%_expr_tmp_15_0 ge 1);
-            if %_expr_tmp_16_0 then {
+            int64_t %_expr_tmp_8_0 = block.getval(%sig32_slot_0, tuple(0));
+            bool %_expr_tmp_9_0 = (%_expr_tmp_8_0 ge 1);
+            if %_expr_tmp_9_0 then {
                 break;
             } else {
                 yield;
@@ -60,41 +53,40 @@ program #entry() {
         channel.init(%_struct_0_0, dist.channel_at(%win_0, %peer_0), 8192);
         ptr<uint8_t> %wptr_0 = channel.remote_ptr(%_struct_0_0, tensor.data_ptr(%ws_0));
         ptr<int64_t> %sig_rptr_0 = channel.remote_ptr(%_struct_0_0, tensor.data_ptr(%sig_0));
-        ptr<int64_t> %_expr_tmp_17_0 = ptr.addptr(%sig_rptr_0, %me_0);
-        tuple<int64_t> %_tuple_anchor_18_0 = tuple(1);
-        tensor<1, int64_t, tensor_view<1, ND>> %sig_peer_0 = ptr.make_tensor(%_expr_tmp_17_0, tuple(1), tuple(), dtype=int64_t, layout=0);
+        ptr<int64_t> %_expr_tmp_10_0 = ptr.addptr(%sig_rptr_0, %me_0);
+        tensor<1, int64_t, tensor_view<1, ND>> %sig_peer_0 = ptr.make_tensor(%_expr_tmp_10_0, tuple(1), tuple(), dtype=int64_t, layout=0);
         block.atomic_rmw(%sig_peer_0, 0, 1, kind=0);
         channel.lock(%_struct_0_0);
         channel.write(%_struct_0_0, %wptr_0, (((16 mul 8) mul 16) div 8), %src_0, submit=false, timeout_cycles=-1, option=45);
         channel.submit(%_struct_0_0);
-        ptr<uint8_t> %_expr_tmp_19_0 = ptr.addptr(%wptr_0, 64);
-        ptr<int64_t> %_expr_tmp_20_0 = ptr.make_ptr(%_expr_tmp_19_0, dtype=int64_t);
-        channel.write_value(%_struct_0_0, %_expr_tmp_20_0, 7, submit=true, timeout_cycles=-1, option=45);
-        ptr<int64_t> %_expr_tmp_21_0 = ptr.addptr(%sig_rptr_0, %me_0);
-        int64_t %_expr_tmp_22_0 = ((cast int64_t %me_0) add 1);
-        channel.write_notify(%_struct_0_0, %wptr_0, (((16 mul 8) mul 16) div 8), %src_0, %_expr_tmp_21_0, %_expr_tmp_22_0, submit=true, timeout_cycles=-1, option=45);
+        ptr<uint8_t> %_expr_tmp_11_0 = ptr.addptr(%wptr_0, 64);
+        ptr<int64_t> %_expr_tmp_12_0 = ptr.make_ptr(%_expr_tmp_11_0, dtype=int64_t);
+        channel.write_value(%_struct_0_0, %_expr_tmp_12_0, 7, submit=true, timeout_cycles=-1, option=45);
+        ptr<int64_t> %_expr_tmp_13_0 = ptr.addptr(%sig_rptr_0, %me_0);
+        int64_t %_expr_tmp_14_0 = ((cast int64_t %me_0) add 1);
+        channel.write_notify(%_struct_0_0, %wptr_0, (((16 mul 8) mul 16) div 8), %src_0, %_expr_tmp_13_0, %_expr_tmp_14_0, submit=true, timeout_cycles=-1, option=45);
         channel.nop(%_struct_0_0, submit=true, timeout_cycles=-1, option=45);
         channel.unlock(%_struct_0_0);
-        ptr<uint8_t> %_expr_tmp_23_0 = ptr.addptr(%wptr_0, 512);
-        channel.read(%_struct_0_0, %_expr_tmp_23_0, (((16 mul 8) mul 16) div 8), %out_0, submit=true, timeout_cycles=-1, option=45);
-        ptr<uint8_t> %_expr_tmp_24_0 = ptr.addptr(%wptr_0, 768);
-        ptr<float> %_expr_tmp_25_0 = ptr.make_ptr(%_expr_tmp_24_0, dtype=float);
-        channel.write_reduce(%_struct_0_0, %_expr_tmp_25_0, (((32 mul 1) mul 8) div 8), %out2f_0, reduce_op=10, submit=true, timeout_cycles=-1, option=45);
-        ptr<uint8_t> %_expr_tmp_26_0 = ptr.addptr(%wptr_0, 896);
-        ptr<float> %_expr_tmp_27_0 = ptr.make_ptr(%_expr_tmp_26_0, dtype=float);
-        channel.read_reduce(%_struct_0_0, %_expr_tmp_27_0, (((32 mul 1) mul 8) div 8), %out2f_0, reduce_op=10, submit=true, timeout_cycles=-1, option=45);
-        ptr<uint8_t> %_expr_tmp_28_0 = ptr.addptr(%wptr_0, 1024);
-        ptr<int64_t> %_expr_tmp_29_0 = ptr.make_ptr(%_expr_tmp_28_0, dtype=int64_t);
-        channel.atomic_fetch_add(%_struct_0_0, %_expr_tmp_29_0, %out2_0, 1, submit=true, timeout_cycles=-1, option=45);
-        ptr<uint8_t> %_expr_tmp_30_0 = ptr.addptr(%wptr_0, 1032);
-        ptr<int64_t> %_expr_tmp_31_0 = ptr.make_ptr(%_expr_tmp_30_0, dtype=int64_t);
-        channel.atomic_cas(%_struct_0_0, %_expr_tmp_31_0, %out2_0, 0, 1, submit=true, timeout_cycles=-1, option=45);
+        ptr<uint8_t> %_expr_tmp_15_0 = ptr.addptr(%wptr_0, 512);
+        channel.read(%_struct_0_0, %_expr_tmp_15_0, (((16 mul 8) mul 16) div 8), %out_0, submit=true, timeout_cycles=-1, option=45);
+        ptr<uint8_t> %_expr_tmp_16_0 = ptr.addptr(%wptr_0, 768);
+        ptr<float> %_expr_tmp_17_0 = ptr.make_ptr(%_expr_tmp_16_0, dtype=float);
+        channel.write_reduce(%_struct_0_0, %_expr_tmp_17_0, (((32 mul 1) mul 8) div 8), %out2f_0, reduce_op=10, submit=true, timeout_cycles=-1, option=45);
+        ptr<uint8_t> %_expr_tmp_18_0 = ptr.addptr(%wptr_0, 896);
+        ptr<float> %_expr_tmp_19_0 = ptr.make_ptr(%_expr_tmp_18_0, dtype=float);
+        channel.read_reduce(%_struct_0_0, %_expr_tmp_19_0, (((32 mul 1) mul 8) div 8), %out2f_0, reduce_op=10, submit=true, timeout_cycles=-1, option=45);
+        ptr<uint8_t> %_expr_tmp_20_0 = ptr.addptr(%wptr_0, 1024);
+        ptr<int64_t> %_expr_tmp_21_0 = ptr.make_ptr(%_expr_tmp_20_0, dtype=int64_t);
+        channel.atomic_fetch_add(%_struct_0_0, %_expr_tmp_21_0, %out2_0, 1, submit=true, timeout_cycles=-1, option=45);
+        ptr<uint8_t> %_expr_tmp_22_0 = ptr.addptr(%wptr_0, 1032);
+        ptr<int64_t> %_expr_tmp_23_0 = ptr.make_ptr(%_expr_tmp_22_0, dtype=int64_t);
+        channel.atomic_cas(%_struct_0_0, %_expr_tmp_23_0, %out2_0, 0, 1, submit=true, timeout_cycles=-1, option=45);
         channel.drain(%_struct_0_0, timeout_cycles=-1);
         uint32_t %ch_ticket_0 = channel.submit(%_struct_0_0);
         while true iter { } {
-            uint32_t %_expr_tmp_32_0 = channel.try_drain(%_struct_0_0, 8);
-            bool %_expr_tmp_33_0 = (%_expr_tmp_32_0 eq %ch_ticket_0);
-            if %_expr_tmp_33_0 then {
+            uint32_t %_expr_tmp_24_0 = channel.try_drain(%_struct_0_0, 8);
+            bool %_expr_tmp_25_0 = (%_expr_tmp_24_0 eq %ch_ticket_0);
+            if %_expr_tmp_25_0 then {
                 break;
             } else {
                 yield;
@@ -103,35 +95,35 @@ program #entry() {
         }
         buffer_channel.init(%_struct_1_0, %_struct_0_0, 16384, buf_bytes=256);
         buffer_channel.write(%_struct_1_0, %wptr_0, (((16 mul 8) mul 16) div 8), %src_0, option=13);
-        ptr<uint8_t> %_expr_tmp_34_0 = ptr.addptr(%wptr_0, 64);
-        ptr<int64_t> %_expr_tmp_35_0 = ptr.make_ptr(%_expr_tmp_34_0, dtype=int64_t);
-        buffer_channel.write_value(%_struct_1_0, %_expr_tmp_35_0, 7, option=13);
-        ptr<int64_t> %_expr_tmp_36_0 = ptr.addptr(%sig_rptr_0, %me_0);
-        int64_t %_expr_tmp_37_0 = ((cast int64_t %me_0) add 1);
-        buffer_channel.write_notify(%_struct_1_0, %wptr_0, (((16 mul 8) mul 16) div 8), %src_0, %_expr_tmp_36_0, %_expr_tmp_37_0, option=13);
+        ptr<uint8_t> %_expr_tmp_26_0 = ptr.addptr(%wptr_0, 64);
+        ptr<int64_t> %_expr_tmp_27_0 = ptr.make_ptr(%_expr_tmp_26_0, dtype=int64_t);
+        buffer_channel.write_value(%_struct_1_0, %_expr_tmp_27_0, 7, option=13);
+        ptr<int64_t> %_expr_tmp_28_0 = ptr.addptr(%sig_rptr_0, %me_0);
+        int64_t %_expr_tmp_29_0 = ((cast int64_t %me_0) add 1);
+        buffer_channel.write_notify(%_struct_1_0, %wptr_0, (((16 mul 8) mul 16) div 8), %src_0, %_expr_tmp_28_0, %_expr_tmp_29_0, option=13);
         buffer_channel.submit(%_struct_1_0, timeout_cycles=-1);
-        ptr<uint8_t> %_expr_tmp_38_0 = ptr.addptr(%wptr_0, 512);
-        buffer_channel.read(%_struct_1_0, %_expr_tmp_38_0, (((16 mul 8) mul 16) div 8), %out_0, option=13);
-        ptr<uint8_t> %_expr_tmp_39_0 = ptr.addptr(%wptr_0, 1024);
-        ptr<int64_t> %_expr_tmp_40_0 = ptr.make_ptr(%_expr_tmp_39_0, dtype=int64_t);
-        buffer_channel.atomic_fetch_add(%_struct_1_0, %_expr_tmp_40_0, %out2_0, 1, option=13);
-        ptr<uint8_t> %_expr_tmp_41_0 = ptr.addptr(%wptr_0, 768);
-        ptr<float> %_expr_tmp_42_0 = ptr.make_ptr(%_expr_tmp_41_0, dtype=float);
-        buffer_channel.write_reduce(%_struct_1_0, %_expr_tmp_42_0, (((32 mul 1) mul 8) div 8), %out2f_0, reduce_op=10, option=13);
-        ptr<uint8_t> %_expr_tmp_43_0 = ptr.addptr(%wptr_0, 896);
-        ptr<float> %_expr_tmp_44_0 = ptr.make_ptr(%_expr_tmp_43_0, dtype=float);
-        buffer_channel.read_reduce(%_struct_1_0, %_expr_tmp_44_0, (((32 mul 1) mul 8) div 8), %out2f_0, reduce_op=10, option=13);
-        ptr<uint8_t> %_expr_tmp_45_0 = ptr.addptr(%wptr_0, 1032);
-        ptr<int64_t> %_expr_tmp_46_0 = ptr.make_ptr(%_expr_tmp_45_0, dtype=int64_t);
-        buffer_channel.atomic_cas(%_struct_1_0, %_expr_tmp_46_0, %out2_0, 0, 1, option=13);
+        ptr<uint8_t> %_expr_tmp_30_0 = ptr.addptr(%wptr_0, 512);
+        buffer_channel.read(%_struct_1_0, %_expr_tmp_30_0, (((16 mul 8) mul 16) div 8), %out_0, option=13);
+        ptr<uint8_t> %_expr_tmp_31_0 = ptr.addptr(%wptr_0, 1024);
+        ptr<int64_t> %_expr_tmp_32_0 = ptr.make_ptr(%_expr_tmp_31_0, dtype=int64_t);
+        buffer_channel.atomic_fetch_add(%_struct_1_0, %_expr_tmp_32_0, %out2_0, 1, option=13);
+        ptr<uint8_t> %_expr_tmp_33_0 = ptr.addptr(%wptr_0, 768);
+        ptr<float> %_expr_tmp_34_0 = ptr.make_ptr(%_expr_tmp_33_0, dtype=float);
+        buffer_channel.write_reduce(%_struct_1_0, %_expr_tmp_34_0, (((32 mul 1) mul 8) div 8), %out2f_0, reduce_op=10, option=13);
+        ptr<uint8_t> %_expr_tmp_35_0 = ptr.addptr(%wptr_0, 896);
+        ptr<float> %_expr_tmp_36_0 = ptr.make_ptr(%_expr_tmp_35_0, dtype=float);
+        buffer_channel.read_reduce(%_struct_1_0, %_expr_tmp_36_0, (((32 mul 1) mul 8) div 8), %out2f_0, reduce_op=10, option=13);
+        ptr<uint8_t> %_expr_tmp_37_0 = ptr.addptr(%wptr_0, 1032);
+        ptr<int64_t> %_expr_tmp_38_0 = ptr.make_ptr(%_expr_tmp_37_0, dtype=int64_t);
+        buffer_channel.atomic_cas(%_struct_1_0, %_expr_tmp_38_0, %out2_0, 0, 1, option=13);
         buffer_channel.nop(%_struct_1_0, option=13);
         buffer_channel.submit(%_struct_1_0, timeout_cycles=-1);
         buffer_channel.drain(%_struct_1_0, timeout_cycles=-1);
         uint32_t %bch_ticket_0 = buffer_channel.submit(%_struct_1_0, timeout_cycles=-1);
         while true iter { } {
-            uint32_t %_expr_tmp_47_0 = buffer_channel.try_drain(%_struct_1_0, 2147483647);
-            bool %_expr_tmp_48_0 = (%_expr_tmp_47_0 eq %bch_ticket_0);
-            if %_expr_tmp_48_0 then {
+            uint32_t %_expr_tmp_39_0 = buffer_channel.try_drain(%_struct_1_0, 2147483647);
+            bool %_expr_tmp_40_0 = (%_expr_tmp_39_0 eq %bch_ticket_0);
+            if %_expr_tmp_40_0 then {
                 break;
             } else {
                 yield;
@@ -139,26 +131,25 @@ program #entry() {
             continue;
         }
         channel.init(%_struct_2_0, dist.channel_at(%win_0, %peer_0), 12288);
-        ptr<uint8_t> %_expr_tmp_49_0 = channel.remote_ptr(%_struct_2_0, tensor.data_ptr(%ws_0));
-        ptr<uint8_t> %_expr_tmp_50_0 = ptr.addptr(%_expr_tmp_49_0, 256);
-        channel.write(%_struct_2_0, %_expr_tmp_50_0, (((16 mul 8) mul 16) div 8), %src_0, submit=true, timeout_cycles=-1, option=32);
+        ptr<uint8_t> %_expr_tmp_41_0 = channel.remote_ptr(%_struct_2_0, tensor.data_ptr(%ws_0));
+        ptr<uint8_t> %_expr_tmp_42_0 = ptr.addptr(%_expr_tmp_41_0, 256);
+        channel.write(%_struct_2_0, %_expr_tmp_42_0, (((16 mul 8) mul 16) div 8), %src_0, submit=true, timeout_cycles=-1, option=32);
         channel.drain(%_struct_2_0, timeout_cycles=-1);
-        uint32_t %_expr_tmp_51_0 = channel.sq_pi(%_struct_0_0);
-        uint32_t %_expr_tmp_52_0 = channel.sq_depth(%_struct_0_0);
-        uint32_t %_expr_tmp_53_0 = (%_expr_tmp_51_0 add %_expr_tmp_52_0);
-        bool %_expr_tmp_54_0 = ((cast int64_t %_expr_tmp_53_0) eq 0);
-        if %_expr_tmp_54_0 then {
+        uint32_t %_expr_tmp_43_0 = channel.sq_pi(%_struct_0_0);
+        uint32_t %_expr_tmp_44_0 = channel.sq_depth(%_struct_0_0);
+        uint32_t %_expr_tmp_45_0 = (%_expr_tmp_43_0 add %_expr_tmp_44_0);
+        bool %_expr_tmp_46_0 = ((cast int64_t %_expr_tmp_45_0) eq 0);
+        if %_expr_tmp_46_0 then {
             channel.submit_positioned(%_struct_0_0, 0, 0);
             yield;
         } else {
             yield;
         }
-        uint32_t %_expr_tmp_55_0 = channel.cq_pi(%_struct_0_0);
-        channel.drain(%_struct_0_0, %_expr_tmp_55_0, timeout_cycles=-1);
-        uint32_t %_expr_tmp_56_0 = channel.cq_pi(%_struct_0_0);
-        buffer_channel.drain(%_struct_1_0, %_expr_tmp_56_0, timeout_cycles=-1);
+        uint32_t %_expr_tmp_47_0 = channel.cq_pi(%_struct_0_0);
+        channel.drain(%_struct_0_0, %_expr_tmp_47_0, timeout_cycles=-1);
+        uint32_t %_expr_tmp_48_0 = channel.cq_pi(%_struct_0_0);
+        buffer_channel.drain(%_struct_1_0, %_expr_tmp_48_0, timeout_cycles=-1);
         dist.barrier(%win_0, timeout_cycles=5000000000, flush_store=true);
-        tuple<int64_t, int64_t> %_tuple_anchor_57_0 = tuple(0, 0);
         block.store(%out_0, %t_0, tuple(0, 0));
         return;
     }

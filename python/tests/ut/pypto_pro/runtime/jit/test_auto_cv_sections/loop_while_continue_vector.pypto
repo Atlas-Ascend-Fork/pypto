@@ -1,0 +1,19 @@
+program #entry() {
+    function kernel incast(int64_t %n_0) outcast() #entry(false) #type(pro) {
+        int64_t %offset_0 = 0;
+        int64_t %offset_4 = while true iter { int64_t %offset_1 = 0; } {
+            bool %_expr_tmp_0_0 = (%offset_1 lt %n_0);
+            bool %_expr_tmp_1_0 = (not %_expr_tmp_0_0);
+            if %_expr_tmp_1_0 then {
+                break %offset_1;
+            } else {
+                yield;
+            }
+            int64_t %offset_2 = (%offset_1 add 1);
+            int64_t %offset_3 = (%offset_2 add 2);
+            continue %offset_3;
+        }
+        system.icache_preload(%offset_4);
+        return;
+    }
+}

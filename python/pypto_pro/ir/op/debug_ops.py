@@ -351,17 +351,22 @@ def _build_mark_stamp(self, pipe: _ir_core.PipeType, id: Expr, *, span: Span) ->
     pipe = require_enum(pipe, _ir_core.PipeType, subject="mark_stamp 'pipe'")
     target = "Cube" if self.target == _ir_core.SectionKind.Cube else "Vector"
     pipes = (_ir_core.PipeType.S, _ir_core.PipeType.MTE2, _ir_core.PipeType.MTE3)
-    pipes += ((_ir_core.PipeType.MTE1, _ir_core.PipeType.M, _ir_core.PipeType.FIX) if target == "Cube"
-              else (_ir_core.PipeType.V,))
+    if self.auto_cv or target == "Cube":
+        pipes += (_ir_core.PipeType.MTE1, _ir_core.PipeType.M, _ir_core.PipeType.FIX)
+    if self.auto_cv or target == "Vector":
+        pipes += (_ir_core.PipeType.V,)
     if pipe not in pipes:
+        if self.auto_cv:
+            target = "Cube or Vector"
         supported = tuple(value.name for value in pipes)
         raise InvalidArgument(f"mark_stamp PIPE_{pipe.name} is unavailable on {target}; use {supported}", span=span)
     stamp_id = require_const_int(id, subject="mark_stamp 'id'", lower_bound=0, upper_bound=4095)
-    if stamp_id in self.mark_stamp_ids:
-        raise InvalidArgument(
-            f"Duplicate mark_stamp id {stamp_id} on {target}; assign each call site a unique id", span=span,
-        )
-    self.mark_stamp_ids.add(stamp_id)
+    if not self.auto_cv:
+        if stamp_id in self.mark_stamp_ids:
+            raise InvalidArgument(
+                f"Duplicate mark_stamp id {stamp_id} on {target}; assign each call site a unique id", span=span,
+            )
+        self.mark_stamp_ids.add(stamp_id)
     return _ir_core.create_op_call(
         "system.mark_stamp", [], {"pipe": pipe, "stamp_id": stamp_id}, span,
     )

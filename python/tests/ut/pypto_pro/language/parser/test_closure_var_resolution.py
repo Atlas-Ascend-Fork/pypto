@@ -112,7 +112,7 @@ def test_tuple_closure_var_as_positional_arg():
     assert isinstance(func, ir.Function)
 
 
-def test_closure_tuple_has_entry_anchor_and_folded_reads():
+def test_closure_tuple_dynamic_read_uses_anchor_var():
     values = (3, 7)
 
     @pl.jit(auto_mutex=False)
@@ -127,7 +127,8 @@ def test_closure_tuple_has_entry_anchor_and_folded_reads():
     selected = next(stmt for stmt in assignments if stmt.targets[0].name == "selected_0")
     assert isinstance(anchor.value, ir.MakeTuple)
     assert isinstance(selected.value, ir.GetItemExpr)
-    assert selected.value.value is anchor.value
+    assert isinstance(selected.value.value, ir.Var)
+    assert selected.value.value is anchor.targets[0]
 
 
 def test_nested_list_closure_var():

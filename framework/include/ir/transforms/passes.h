@@ -289,8 +289,12 @@ Pass InsertSync(npu::tile_fwk::NPUArch arch = npu::tile_fwk::NPUArch::DAV_UNKNOW
 /** Allocate AUTO mutex placeholders from declarations in one target Program. */
 Pass AllocateMutexIds();
 
-/// Validate operations in a projected Cube, Vector or Aicpu program.
-Pass ValidateTargetOps(SectionKind target);
+/// Validate target operations. In explicitSectionsOnly mode, the frontend has already
+/// selected the matching C/V sections of the AutoCV candidate.
+Pass ValidateTargetOps(SectionKind target, bool explicitSectionsOnly = false);
+
+/// Reject unsupported half-precision parameters and expressions in AICPU kernels.
+Pass ValidateAicpuDtypes();
 } // namespace pass
 
 /**

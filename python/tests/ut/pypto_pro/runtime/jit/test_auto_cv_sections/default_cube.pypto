@@ -1,0 +1,6 @@
+program #entry() {
+    function kernel incast() outcast() #entry(false) #type(pro) {
+        system.bar_m();
+        return;
+    }
+}

@@ -94,6 +94,7 @@ REGISTER_OP("system.sync_src_dyn")
     .add_argument("event_id", "Event ID expression (integer ScalarType)")
     .set_attr<int>("set_pipe")
     .set_attr<int>("wait_pipe")
+    .set_attr<std::string>("execute_on")
     .f_deduce_type(DeduceUnknownType);
 
 // Register system.sync_dst_dyn (Wait Flag)
@@ -103,6 +104,7 @@ REGISTER_OP("system.sync_dst_dyn")
     .add_argument("event_id", "Event ID expression (integer ScalarType)")
     .set_attr<int>("set_pipe")
     .set_attr<int>("wait_pipe")
+    .set_attr<std::string>("execute_on")
     .f_deduce_type(DeduceUnknownType);
 
 // Register system.bar_m (Matrix Barrier)
@@ -122,19 +124,19 @@ REGISTER_OP("system.bar_mte1")
     .f_deduce_type(DeduceUnknownType);
 
 // Register system.bar_mte2 (MTE2 Barrier)
-// Attributes: None
 REGISTER_OP("system.bar_mte2")
     .set_description("MTE2 pipeline barrier")
     .set_op_category("SyncOp")
     .no_argument()
+    .set_attr<std::string>("execute_on")
     .f_deduce_type(DeduceUnknownType);
 
 // Register system.bar_mte3 (MTE3 Barrier)
-// Attributes: None
 REGISTER_OP("system.bar_mte3")
     .set_description("MTE3 pipeline barrier")
     .set_op_category("SyncOp")
     .no_argument()
+    .set_attr<std::string>("execute_on")
     .f_deduce_type(DeduceUnknownType);
 
 // Register system.bar_fix (FIX Barrier)
@@ -146,15 +148,14 @@ REGISTER_OP("system.bar_fix")
     .f_deduce_type(DeduceUnknownType);
 
 // Register system.bar_all (Global Barrier)
-// Attributes: None
 REGISTER_OP("system.bar_all")
     .set_description("Global barrier synchronization")
     .set_op_category("SyncOp")
     .no_argument()
+    .set_attr<std::string>("execute_on")
     .f_deduce_type(DeduceUnknownType);
 
 // Register system.set_cross_core (Set Cross Core Flag)
-// Attributes: pipe, event_id
 REGISTER_OP("system.set_cross_core")
     .set_description("Set for a synchronization signal (Cross core)")
     .set_op_category("SyncOp")
@@ -162,6 +163,7 @@ REGISTER_OP("system.set_cross_core")
     .set_attr<int>("pipe")
     .set_attr<int>("event_id")
     .set_attr<int>("sync_mode")
+    .set_attr<std::string>("execute_on")
     .f_deduce_type(DeduceUnknownType);
 
 // Register system.wait_cross_core (Wait Cross Core Flag)
@@ -172,6 +174,7 @@ REGISTER_OP("system.wait_cross_core")
     .set_attr<int>("pipe")
     .set_attr<int>("event_id")
     .set_attr<int>("sync_mode")
+    .set_attr<std::string>("execute_on")
     .f_deduce_type(DeduceUnknownType);
 
 // Register system.set_cross_core_dyn (Set Cross Core Flag, dynamic event_id)
@@ -181,6 +184,7 @@ REGISTER_OP("system.set_cross_core_dyn")
     .add_argument("event_id", "Dynamic event ID (ScalarType with integer dtype)")
     .set_attr<int>("pipe")
     .set_attr<int>("sync_mode")
+    .set_attr<std::string>("execute_on")
     .f_deduce_type(DeduceUnknownType);
 
 // Register system.wait_cross_core_dyn (Wait Cross Core Flag, dynamic event_id)
@@ -190,6 +194,7 @@ REGISTER_OP("system.wait_cross_core_dyn")
     .add_argument("event_id", "Dynamic event ID (ScalarType with integer dtype)")
     .set_attr<int>("pipe")
     .set_attr<int>("sync_mode")
+    .set_attr<std::string>("execute_on")
     .f_deduce_type(DeduceUnknownType);
 
 // Register system.sync_all (Global Core Synchronization)
@@ -317,6 +322,7 @@ REGISTER_OP("system.mutex_lock_dyn")
     .set_op_category("SyncOp")
     .add_argument("mutex_id", "Integer scalar mutex ID")
     .set_attr<int>("pipe")
+    .set_attr<std::string>("execute_on")
     .f_deduce_type(DeduceMutexDynType);
 
 // Register system.mutex_unlock_dyn (Mutex::Unlock, A5)
@@ -325,6 +331,7 @@ REGISTER_OP("system.mutex_unlock_dyn")
     .set_op_category("SyncOp")
     .add_argument("mutex_id", "Integer scalar mutex ID")
     .set_attr<int>("pipe")
+    .set_attr<std::string>("execute_on")
     .f_deduce_type(DeduceMutexDynType);
 
 TypePtr DeduceBlockGetBlockIdxType([[maybe_unused]] const std::vector<ExprPtr>& args,

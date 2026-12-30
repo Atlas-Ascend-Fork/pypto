@@ -1,7 +1,5 @@
 program #entry() {
     function kernel_expands_uint64_boundary incast(tensor<-1 x -1, uint64_t, tensor_view<-1 x 1, ND>> %out_0) outcast() #entry(false) #type(pro) {
-        tuple<int64_t, int64_t> %_tuple_anchor_0_0 = tuple(64, 32);
-        tuple<int64_t> %_tuple_anchor_1_0 = tuple(6);
         mutex_tile<tile<64 x 32, uint64_t, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 1> %_tg_tc_tiles_0_0 = block.make_mutex_tile(tuple(64, 32), tuple(), tuple(6), dtype=uint64_t, target_memory=Vec, compact=1, memref_addr=0, memref_size=16384, memref_id=<id>);
         tuple<mutex_tile<tile<64 x 32, uint64_t, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 1>> %_tg_tc_tiles_0 = tuple(%_tg_tc_tiles_0_0);
         tuple<tuple<mutex_tile<tile<64 x 32, uint64_t, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 1>>> %tc_0 = tuple(%_tg_tc_tiles_0);
@@ -9,7 +7,6 @@ program #entry() {
         system.mutex_lock_dyn(6, pipe=4);
         block.expands(%tile_0, -1);
         system.mutex_unlock_dyn(6, pipe=4);
-        tuple<int64_t, int64_t> %_tuple_anchor_2_0 = tuple(0, 0);
         system.mutex_lock_dyn(6, pipe=2);
         block.store(%out_0, %tile_0, tuple(0, 0));
         system.mutex_unlock_dyn(6, pipe=2);

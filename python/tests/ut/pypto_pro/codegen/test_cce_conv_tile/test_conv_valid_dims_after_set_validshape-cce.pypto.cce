@@ -15,24 +15,21 @@ __aicore__ inline void _conv_valid_dims_kernel_impl_cube(__gm__ int64_t* out_0_p
 {
 
     auto out_0 = pypto::TensorWrapper<int64_t, 1>{out_0_ptr, {static_cast<int64_t>(4)}, {static_cast<int64_t>(1)}};
-    int64_t _tuple_anchor_0_0[] = {static_cast<int64_t>(1), static_cast<int64_t>(1), static_cast<int64_t>(2), static_cast<int64_t>(8), static_cast<int64_t>(8), static_cast<int64_t>(16)};
-    int64_t _tuple_anchor_1_0[] = {static_cast<int64_t>(0)};
     using _tg_g_tiles_0_0_Type = SyncedTile<ConvTile<TileType::Mat, half, 2048, pto::Layout::NDC1HWC0, ConvTileShape<1, 1, 2, 8, 8, 16>, ConvTileShape<-1, -1, -1, -1, -1, -1>>, 1>;
     _tg_g_tiles_0_0_Type _tg_g_tiles_0_0{_tg_g_tiles_0_0_Type::PtoTile(), {0}};
     TASSIGN(_tg_g_tiles_0_0.tile, 0x0);
     SyncedTile<ConvTile<TileType::Mat, half, 2048, pto::Layout::NDC1HWC0, ConvTileShape<1, 1, 2, 8, 8, 16>, ConvTileShape<-1, -1, -1, -1, -1, -1>>, 1> _tg_g_tiles_0[] = {static_cast<SyncedTile<ConvTile<TileType::Mat, half, 2048, pto::Layout::NDC1HWC0, ConvTileShape<1, 1, 2, 8, 8, 16>, ConvTileShape<-1, -1, -1, -1, -1, -1>>, 1>>(_tg_g_tiles_0_0)};
-    int64_t _tuple_anchor_2_0[] = {static_cast<int64_t>(1), static_cast<int64_t>(1), static_cast<int64_t>(2), static_cast<int64_t>(height_0), static_cast<int64_t>(8), static_cast<int64_t>(16)};
+    int64_t _tuple_anchor_0_0[] = {static_cast<int64_t>(1), static_cast<int64_t>(1), static_cast<int64_t>(2), static_cast<int64_t>(height_0), static_cast<int64_t>(8), static_cast<int64_t>(16)};
     _tg_g_tiles_0[0].tile.SetValidShape(static_cast<int64_t>(1), static_cast<int64_t>(1), static_cast<int64_t>(2), static_cast<int64_t>(height_0), static_cast<int64_t>(8), static_cast<int64_t>(16));
-    auto _expr_tmp_3_0 = (int64_t)(_tg_g_tiles_0[0].tile.GetValidShape(0));
-    *((__gm__ int64_t*)out_0.data() + (0 * (out_0.GetStride(0)))) = _expr_tmp_3_0;
-    auto _expr_tmp_4_0 = (int64_t)(_tg_g_tiles_0[0].tile.GetValidShape(3));
-    *((__gm__ int64_t*)out_0.data() + (1 * (out_0.GetStride(0)))) = _expr_tmp_4_0;
-    auto _expr_tmp_5_0 = (int64_t)(_tg_g_tiles_0[0].tile.GetValidShape(5));
-    *((__gm__ int64_t*)out_0.data() + (2 * (out_0.GetStride(0)))) = _expr_tmp_5_0;
-    int64_t _tuple_anchor_6_0[] = {static_cast<int64_t>(1), static_cast<int64_t>(1), static_cast<int64_t>(2), static_cast<int64_t>(2), static_cast<int64_t>(8), static_cast<int64_t>(16)};
+    auto _expr_tmp_1_0 = (int64_t)(_tg_g_tiles_0[0].tile.GetValidShape(0));
+    *((__gm__ int64_t*)out_0.data() + (0 * (out_0.GetStride(0)))) = _expr_tmp_1_0;
+    auto _expr_tmp_2_0 = (int64_t)(_tg_g_tiles_0[0].tile.GetValidShape(3));
+    *((__gm__ int64_t*)out_0.data() + (1 * (out_0.GetStride(0)))) = _expr_tmp_2_0;
+    auto _expr_tmp_3_0 = (int64_t)(_tg_g_tiles_0[0].tile.GetValidShape(5));
+    *((__gm__ int64_t*)out_0.data() + (2 * (out_0.GetStride(0)))) = _expr_tmp_3_0;
     _tg_g_tiles_0[0].tile.SetValidShape(static_cast<int64_t>(1), static_cast<int64_t>(1), static_cast<int64_t>(2), static_cast<int64_t>(2), static_cast<int64_t>(8), static_cast<int64_t>(16));
-    auto _expr_tmp_7_0 = (int64_t)(_tg_g_tiles_0[0].tile.GetValidShape(3));
-    *((__gm__ int64_t*)out_0.data() + (3 * (out_0.GetStride(0)))) = _expr_tmp_7_0;
+    auto _expr_tmp_4_0 = (int64_t)(_tg_g_tiles_0[0].tile.GetValidShape(3));
+    *((__gm__ int64_t*)out_0.data() + (3 * (out_0.GetStride(0)))) = _expr_tmp_4_0;
     return;
 }
 #endif

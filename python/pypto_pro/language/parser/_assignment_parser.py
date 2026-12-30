@@ -58,7 +58,6 @@ class AssignmentParserMixin:
         value_expr = self.parse_expression(stmt.value, nested=False)
 
         var = self._bind_value(var_name, value_expr, span)
-        self._mark_make_tuple_anchor(value_expr)
         self._transfer_group_metadata(var, value_expr)
 
         # Register in scope
@@ -119,8 +118,8 @@ class AssignmentParserMixin:
             )
         tuple_var = self.builder.let(f"_tuple_tmp_{self._tuple_idx_counter}", value_expr, span=span)
         self._transfer_group_metadata(tuple_var, value_expr)
-        self._mark_make_tuple_anchor(value_expr)
         self._tuple_idx_counter += 1
+        known_value = self._known_parser_value(value_expr)
         for i, elt in enumerate(target.elts):
             if not isinstance(elt, ast.Name):
                 raise InvalidType(
@@ -129,8 +128,11 @@ class AssignmentParserMixin:
                 )
             if elt.id == "_":
                 continue
-            if isinstance(value_expr, ir.MakeTuple):
-                item_expr = value_expr.elements[i]
+            if isinstance(known_value, ir.MakeTuple):
+                # Keep the element's own provenance. The tuple-level metadata
+                # covers every slot and would make each unpacked element look
+                # ambiguous to later address resolution.
+                item_expr = known_value.elements[i]
             else:
                 item_expr = ir.GetItemExpr(
                     tuple_var,
@@ -188,7 +190,6 @@ class AssignmentParserMixin:
             )
         if isinstance(value_expr, ir.Expr):
             var = self._bind_value(var_name, value_expr, span)
-            self._mark_make_tuple_anchor(value_expr)
             self._transfer_group_metadata(var, value_expr)
             self.scope_manager.define_var(var_name, var, span=span)
             self._update_var_envs(var, value_expr)

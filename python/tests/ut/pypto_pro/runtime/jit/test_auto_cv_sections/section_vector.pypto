@@ -1,0 +1,10 @@
+program #entry() {
+    function section_case incast() outcast() #entry(false) #type(pro) {
+        system.bar_m();
+        section Vector {
+            system.nop(1);
+        }
+        system.nop(0);
+        return;
+    }
+}

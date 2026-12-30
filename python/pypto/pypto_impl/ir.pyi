@@ -11,6 +11,10 @@ from typing import Any, Dict, Final, List, Optional, Sequence, Tuple, Union, ove
 
 from .. import SymbolicScalar, pypto_impl
 
+def project_auto_cv_program(program: Program, target: SectionKind) -> Optional[Program]:
+    """Project one Cube or Vector candidate, returning None if the target has no work."""
+    ...
+
 def PGOVFRun(  # noqa: N802
     program: Optional[Program], function: Optional[Function]
 ) -> Tuple[Optional[Program], Optional[Function]]:
@@ -2763,8 +2767,12 @@ class Pass:
         """Allocate AUTO mutex IDs from declarations in a target program."""
 
     @staticmethod
-    def validate_target_ops(target: SectionKind) -> Pass:
-        """Check the core placement of operations in a target program."""
+    def validate_target_ops(target: SectionKind, explicit_sections_only: bool = False) -> Pass:
+        """Check placement on target, optionally only inside explicit Cube/Vector sections."""
+
+    @staticmethod
+    def validate_aicpu_dtypes() -> Pass:
+        """Validate parameter and expression data types in AICPU kernels."""
 
     @staticmethod
     def insert_sync(arch: int = ...) -> Pass:

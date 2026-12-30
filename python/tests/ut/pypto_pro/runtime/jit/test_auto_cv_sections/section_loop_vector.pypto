@@ -1,0 +1,6 @@
+program #entry() {
+    function kernel incast(int64_t %n_0) outcast() #entry(false) #type(pro) {
+        system.nop(2);
+        return;
+    }
+}

@@ -58,7 +58,6 @@ __aicore__ inline void _simt_callee_codegen_kernel_impl_vector(__gm__ int32_t* s
 {
 
     auto src_0 = pypto::TensorWrapper<int32_t, 2>{src_0_ptr, {static_cast<int64_t>(1), static_cast<int64_t>(32)}, {static_cast<int64_t>(32), static_cast<int64_t>(1)}};
-    int64_t _tuple_anchor_0_0[] = {static_cast<int64_t>(1), static_cast<int64_t>(32)};
     using dst_0_Type = SyncedTile<Tile<TileType::Vec, int32_t, 1, 32, BLayout::RowMajor, -1, -1, SLayout::NoneBox, 512, PadValue::Null, CompactMode::Normal>, 0>;
     dst_0_Type dst_0{dst_0_Type::PtoTile(1, 32), {}};
     TASSIGN(dst_0.tile, 0x0);

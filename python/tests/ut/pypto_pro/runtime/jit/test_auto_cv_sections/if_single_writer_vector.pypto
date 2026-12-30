@@ -1,0 +1,12 @@
+program #entry() {
+    function kernel incast(bool %enabled_0) outcast() #entry(false) #type(pro) {
+        int64_t %offset_0 = 0;
+        if %enabled_0 then {
+            yield;
+        } else {
+            yield;
+        }
+        system.icache_preload(0);
+        return;
+    }
+}

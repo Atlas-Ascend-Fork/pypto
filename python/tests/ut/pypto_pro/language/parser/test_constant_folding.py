@@ -95,14 +95,64 @@ def test_make_tile_preserves_descriptor_shape_and_valid_shape():
     assert [dim.value for dim in values["tile"].type.tile_view.valid_shape] == [4, 16]
 
 
-def test_runtime_tuple_still_emits_an_anchor():
+def test_tuple_alias_unpack_preserves_known_shape_constants():
+    @pl.jit(auto_mutex=False)
+    def tuple_alias_shape(_jit_entry: pl.DT_INT64):
+        shape = (8, 16)
+        rows, cols = shape
+        descriptor = pl.TileType(shape=[rows, cols], dtype=pl.DT_FP32)
+        tile = pl.make_tile(descriptor, addr=0)
+
+    program = parse_target_program(tuple_alias_shape, ir.SectionKind.Vector).program
+    values = _assignments(program.get_function(tuple_alias_shape.__name__))
+    assert [dim.value for dim in values["tile"].type.shape] == [8, 16]
+
+
+def test_inline_constant_tuple_dynamic_index_uses_anchor():
+    """A dynamic read of an unnamed tuple uses a CCE backing array."""
+
     @pl.jit(auto_mutex=False)
     def tuple_index(index: pl.DT_INT64):
         value = (11, 22)[index]
 
     program = parse_target_program(tuple_index, ir.SectionKind.Vector).program
     values = _assignments(program.get_function(tuple_index.__name__))
+    selected = values["value"]
+    assert isinstance(selected, ir.GetItemExpr)
+    assert isinstance(selected.value, ir.Var)
     assert any(name.startswith("_tuple_anchor_") for name in values)
+
+
+def test_tuple_alias_dynamic_index_reuses_assignment_var():
+    """A dynamic read of a named tuple uses its existing assignment Var."""
+
+    @pl.jit(auto_mutex=False)
+    def tuple_alias(index: pl.DT_INT64):
+        values = (11, 22)
+        selected = values[index]
+
+    program = parse_target_program(tuple_alias, ir.SectionKind.Vector).program
+    values = _assignments(program.get_function(tuple_alias.__name__))
+    selected = values["selected"]
+    assert isinstance(selected, ir.GetItemExpr)
+    assert isinstance(selected.value, ir.Var)
+    assert selected.value.name == "values_0"
+
+
+def test_tuple_alias_dynamic_index_with_runtime_element_uses_assignment_var():
+    """A mixed static/runtime tuple still supplies a backing Var to GetItem."""
+
+    @pl.jit(auto_mutex=False)
+    def tuple_alias(index: pl.DT_INT64, entry: pl.DT_INT64):
+        values = (1, entry, 128)
+        selected = values[index]
+
+    program = parse_target_program(tuple_alias, ir.SectionKind.Vector).program
+    values = _assignments(program.get_function(tuple_alias.__name__))
+    selected = values["selected"]
+    assert isinstance(selected, ir.GetItemExpr)
+    assert isinstance(selected.value, ir.Var)
+    assert selected.value.name == "values_0"
 
 
 def test_all_binary_and_comparison_operators_fold():

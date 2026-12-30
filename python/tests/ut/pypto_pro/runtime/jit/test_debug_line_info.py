@@ -313,6 +313,7 @@ def test_aicpu_jit_line_info_and_reuses_compilation(options, tmp_path, monkeypat
     if shutil.which("bisheng") is None:
         pytest.skip("bisheng is required for AICPU compiler integration")
     monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("ASCEND_WORK_PATH", str(tmp_path))
     kernel = pl.jit(aicpu_body, mode="aicpu_kernel", arch="3510", compile_timeout=60, **options)
     compiled = kernel._ensure_compiled((None,))
     assert kernel._ensure_compiled((None,)) is compiled

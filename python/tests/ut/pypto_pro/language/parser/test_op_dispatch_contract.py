@@ -73,6 +73,10 @@ class _Expr:
         self.type, self.span = value_type, span
 
 
+class _Var(_Expr):
+    pass
+
+
 class _Const(_Expr):
     def __init__(self, value, dtype, span):
         super().__init__(_ScalarType(dtype), span)
@@ -173,9 +177,10 @@ def runtime(monkeypatch):
         return result
 
     ir = types.SimpleNamespace(
-        Expr=_Expr, BinaryExpr=type("BinaryExpr", (_Expr,), {}), ScalarType=_ScalarType,
+        Expr=_Expr, Var=_Var, BinaryExpr=type("BinaryExpr", (_Expr,), {}), ScalarType=_ScalarType,
         ConstInt=_ConstInt, ConstFloat=_ConstFloat, ConstBool=_ConstBool, MakeTuple=_MakeTuple,
         TileType=_TileType, TensorType=type("TensorType", (_TileType,), {}),
+        ArrayType=type("ArrayType", (), {}),
         TupleType=_TupleType, PtrType=_PtrType, StructType=_StructType, NoneType=_NoneType,
         Cast=type("Cast", (_Expr,), {}),
         SimtGroupType=type("SimtGroupType", (), {}),
@@ -208,7 +213,7 @@ def runtime(monkeypatch):
         fits=lambda value, dtype: (True, "", None),
     )
     error_names = (
-        "CommonExternal", "InvalidArgument", "InvalidOperation", "InvalidShape",
+        "CommonExternal", "CommonInner", "InvalidArgument", "InvalidOperation", "InvalidShape",
         "InvalidType", "InvalidVal", "NameNotFound", "NotSupported", "OutOfRange",
     )
     errors = module("pypto_pro._errors")
@@ -253,6 +258,9 @@ def runtime(monkeypatch):
 
     errors.current_span = current_span
     utils = load("pypto_pro.ir._utils", "ir/_utils.py")
+    load("pypto_pro.language._cpp_keywords", "language/_cpp_keywords.py")
+    load("pypto_pro.language.typing.ptr", "language/typing/ptr.py")
+    load("pypto_pro.language.typing.struct", "language/typing/struct.py")
     api = module("pypto_pro.language._api")
     simt = types.SimpleNamespace()
     module("pypto_pro.language._simt_api", Simt=simt)
@@ -394,6 +402,14 @@ def runtime(monkeypatch):
 
         def _transfer_group_metadata(self, target, *sources):
             pass
+
+        def _known_operation_operand(self, value):
+            """Keep the dispatcher test double compatible with operand resolution."""
+            return value
+
+        def _known_parser_value(self, value):
+            """The test double stores parsed values directly instead of in parser environments."""
+            return value
 
         def _make_scalar_constant(self, value, dtype, span):
             return _make_constant(value, dtype, span)
@@ -1049,13 +1065,17 @@ def test_literal_scale_keeps_float_bit_encoding_and_runtime_bits_stay_ir(runtime
 
 @pytest.mark.parametrize("operation", ["set_cross_core", "wait_cross_core"])
 @pytest.mark.parametrize("pipe", ["V", "S"])
-def test_cross_core_constant_and_runtime_ids_keep_their_instruction_forms(runtime, operation, pipe):
+@pytest.mark.parametrize("side", [None, "cube", "vector"])
+@pytest.mark.parametrize("auto_cv", [False, True])
+def test_cross_core_constant_and_runtime_ids_keep_their_instruction_forms(runtime, operation, pipe, side, auto_cv):
     runtime.ir.create_op_call = lambda name, args, attrs, span: (name, args, attrs)
     integer_helpers = runtime.load_functions(
         "ir/_utils.py", ("_const_int_value", "_is_int_type", "require_const_int", "require_int"), _ir=runtime.ir,
     )
     helpers = runtime.load_functions(
-        "ir/op/system_ops.py", (operation, f"_build_{operation}", "_validate_integer_id", "_cross_core_event_limit"),
+        "ir/op/system_ops.py",
+        (operation, f"_build_{operation}", "_validate_integer_id", "_cross_core_event_limit",
+         "_resolve_execute_on", "_execute_on_attrs"),
         Expr=_Expr, MAX_EVENT_ID=15, require_int=integer_helpers.require_int,
         PipeType=types.SimpleNamespace(S="S"),
         CrossCoreSyncMode=types.SimpleNamespace(INTRA_BLOCK=0, UNICAST_BLOCK=1),
@@ -1063,13 +1083,22 @@ def test_cross_core_constant_and_runtime_ids_keep_their_instruction_forms(runtim
         _check_id_range=lambda *args, **kwargs: None,
     )
     runtime.registry.op_impl("example")(getattr(helpers, f"_build_{operation}"))
-    constant = runtime.Parser("pl.example(pipe=pipe, event_id=7)", {"pipe": pipe}).run("example")
-    assert constant == (f"system.{operation}", [], {"pipe": pipe, "event_id": 7, "sync_mode": 0})
     event_id = _Expr(_ScalarType(_DType.INT32))
-    dynamic = runtime.Parser(
-        "pl.example(pipe=pipe, event_id=event)", {"pipe": pipe, "event": event_id},
-    ).run("example")
-    assert dynamic[0] == f"system.{operation}_dyn" and dynamic[1] == [event_id]
+
+    def emit(operand):
+        option = "" if side is None else f", execute_on={side!r}"
+        parser = runtime.Parser(
+            f"pl.example(pipe=pipe, event_id={operand}{option})", {"pipe": pipe, "event": event_id},
+        )
+        parser.auto_cv = auto_cv
+        parser.placement_check_target = None if auto_cv else parser.target
+        return parser.run("example")
+
+    attrs = {"pipe": pipe, "sync_mode": 0}
+    if auto_cv and side is not None:
+        attrs["execute_on"] = side
+    assert emit("7") == (f"system.{operation}", [], {**attrs, "event_id": 7})
+    assert emit("event") == (f"system.{operation}_dyn", [event_id], attrs)
 
 
 def test_invalid_signature_rejects_before_evaluating_any_argument(runtime):
@@ -2064,7 +2093,7 @@ def test_storage_only_scalar_validation_uses_automatic_span(runtime):
     assert caught.value.span is span
 
 
-@pytest.mark.parametrize("target,limit", [("cube", 15), ("vector", 7)])
+@pytest.mark.parametrize("target,limit", [("cube", 15), ("vector", 7), (None, 15)])
 @pytest.mark.parametrize("delta", [0, 1])
 def test_icache_preload_uses_target_bound_and_automatic_span(runtime, target, limit, delta):
     helpers = runtime.load_functions(
@@ -2072,7 +2101,7 @@ def test_icache_preload_uses_target_bound_and_automatic_span(runtime, target, li
         MAX_AIC_ICACHE_PRELOAD_LEN=15, MAX_AIV_ICACHE_PRELOAD_LEN=7,
         icache_preload=lambda value, span: value,
     )
-    parser = types.SimpleNamespace(target=target)
+    parser = types.SimpleNamespace(placement_check_target=target)
     value = _ConstInt(limit + delta)
     span = _Span()
     with runtime.errors.current_span(span):

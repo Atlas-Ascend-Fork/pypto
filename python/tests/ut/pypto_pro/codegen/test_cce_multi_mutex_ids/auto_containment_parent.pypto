@@ -1,10 +1,5 @@
 program #entry() {
     function _auto_containment_parent_kernel incast(tensor<1 x 32, half, tensor_view<32 x 1, ND>> %x_0) outcast() #entry(false) #type(pro) {
-        tuple<int64_t, int64_t> %_tuple_anchor_0_0 = tuple(1, 64);
-        tuple<int64_t, int64_t> %_tuple_anchor_1_0 = tuple(1, 32);
-        tuple<int64_t, int64_t> %_tuple_anchor_2_0 = tuple(1, 16);
-        tuple<int64_t, int64_t, int64_t, int64_t> %_tuple_anchor_3_0 = tuple(2, 5, 7, 9);
-        tuple<tuple<int64_t, int64_t, int64_t, int64_t>> %_tuple_anchor_4_0 = tuple(tuple(2, 5, 7, 9));
         mutex_tile<tile<1 x 64, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 4> %_tg_leaf_type_tiles_0_0 = block.make_mutex_tile(tuple(1, 64), tuple(), tuple(2, 5, 7, 9), dtype=half, target_memory=Vec, compact=1, memref_addr=0, memref_size=128, memref_id=<id>);
         tuple<mutex_tile<tile<1 x 64, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 4>> %_tg_leaf_type_tiles_0 = tuple(%_tg_leaf_type_tiles_0_0);
         tuple(%_tg_leaf_type_tiles_0);
@@ -14,23 +9,18 @@ program #entry() {
         mutex_tile<tile<1 x 16, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 1> %_tg_parent_tiles_1 = block.make_mutex_tile(tuple(1, 16), tuple(), tuple(2), dtype=half, target_memory=Vec, compact=1, memref_addr=0, memref_size=32, memref_id=<id>);
         tuple<mutex_tile<tile<1 x 16, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 1>> %_tg_parent_tiles_2 = tuple(%_tg_parent_tiles_1);
         tuple(%_tg_parent_tiles_2);
-        tuple<int64_t> %_tuple_anchor_5_0 = tuple(5);
         mutex_tile<tile<1 x 16, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 1> %_tg_parent_tiles_3 = block.make_mutex_tile(tuple(1, 16), tuple(), tuple(5), dtype=half, target_memory=Vec, compact=1, memref_addr=32, memref_size=32, memref_id=<id>);
         tuple<mutex_tile<tile<1 x 16, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 1>> %_tg_parent_tiles_4 = tuple(%_tg_parent_tiles_3);
         tuple(%_tg_parent_tiles_4);
-        tuple<int64_t, int64_t> %_tuple_anchor_6_0 = tuple(7, 9);
-        tuple<tuple<int64_t, int64_t>> %_tuple_anchor_7_0 = tuple(tuple(7, 9));
         mutex_tile<tile<1 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 2> %_tg_parent_tiles_5 = block.make_mutex_tile(tuple(1, 32), tuple(), tuple(7, 9), dtype=half, target_memory=Vec, compact=1, memref_addr=64, memref_size=64, memref_id=<id>);
         tuple<mutex_tile<tile<1 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 2>> %_tg_parent_tiles_6 = tuple(%_tg_parent_tiles_5);
         tuple(%_tg_parent_tiles_6);
         mutex_tile<tile<1 x 32, half, tile_view<-1 x -1>, hw_info<row_major, none_box, 512, null, normal>>, 2> %tile_0 = getitem(%_tg_parent_tiles_0, 0);
-        tuple<int64_t, int64_t> %_tuple_anchor_8_0 = tuple(0, 0);
         system.mutex_lock_dyn(2, pipe=1);
         system.mutex_lock_dyn(5, pipe=1);
         block.load(%tile_0, %x_0, tuple(0, 0));
         system.mutex_unlock_dyn(2, pipe=1);
         system.mutex_unlock_dyn(5, pipe=1);
-        tuple<int64_t, int64_t> %_tuple_anchor_9_0 = tuple(0, 0);
         system.mutex_lock_dyn(2, pipe=2);
         system.mutex_lock_dyn(5, pipe=2);
         block.store(%x_0, %tile_0, tuple(0, 0));

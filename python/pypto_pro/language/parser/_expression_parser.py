@@ -75,8 +75,21 @@ class ExpressionParserMixin:
     }
 
     def lookup_expr_by_name(self, name: str) -> Any | None:
-        """Resolve a parser name to its current expression."""
+        """Resolve a name for IR emission.
+
+        Inline scalar constants and keep tuple references as Vars.
+        """
         value = self.scope_manager.lookup_var_bounded(name)
+        if not isinstance(value, ir.Var):
+            return value
+
+        known = self._known_parser_value(value)
+        if isinstance(known, ir.MakeTuple):
+            return value
+        return known
+
+    def _known_parser_value(self, value: Any) -> Any:
+        """Recover parser-known values without changing the emitted IR reference."""
         if not isinstance(value, ir.Var):
             return value
 
@@ -84,8 +97,7 @@ class ExpressionParserMixin:
         if constant is not None:
             return constant
 
-        make_tuple = self.make_tuple_env.get(value.name)
-        return make_tuple if make_tuple is not None else value
+        return self.make_tuple_env.get(value.name, value)
 
     def local_binding(self, name: str) -> "tuple[str, Any] | None":
         """How *name* is bound inside the kernel, or None if it is not bound there.
@@ -103,7 +115,9 @@ class ExpressionParserMixin:
         A name not bound in the kernel returns None and falls back to the
         enclosing Python scope, matching Python's own scoping.
         """
-        value = self.lookup_expr_by_name(name)
+        value = self.scope_manager.lookup_var_bounded(name)
+        if isinstance(value, ir.Var):
+            value = self._known_parser_value(value)
         if value is None:
             return None
         if _is_const_expr(value):
@@ -333,9 +347,12 @@ class ExpressionParserMixin:
         # the DSL scope.  ``lookup_var_bounded`` behaves like the normal lookup
         # outside an inline scope, but stops at the inline boundary so a helper
         # cannot silently capture a caller IR variable.
+        scope_value = self.scope_manager.lookup_var_bounded(var_name)
         binding = self.local_binding(var_name)
         if binding is not None:
             value = binding[1]
+            if isinstance(scope_value, ir.Var) and isinstance(value, ir.MakeTuple):
+                value = scope_value
             if not (isinstance(value, ir.Expr) and isinstance(value.type, ir.NoneType)):
                 return value
 
@@ -792,10 +809,9 @@ class ExpressionParserMixin:
     def lower_attr_access(self, base: ir.Expr, field_name: str, span: ir.Span):
         """Lower attribute read ``base.field`` to its named tuple element.
 
-        Resolves the field index from the parser's tuple type registry. When *base* is a parse-time
-        constant ``MakeTuple`` (never for struct_array, whose elements are
-        mutable structs with backing-array alias semantics), constant-folds the
-        read to the static element instead of emitting a ``GetItemExpr``.
+        Resolves the field index from the parser's tuple type registry. When the
+        parser knows the tuple behind *base*, folds the read to the static
+        element instead of emitting a ``GetItemExpr``.
         Returns None if ``base`` is not a named tuple or has no such field
         (caller keeps its own error handling).
         """
@@ -803,8 +819,9 @@ class ExpressionParserMixin:
         if not fields or field_name not in fields:
             return None
         idx = fields.index(field_name)
-        if isinstance(base, ir.MakeTuple):
-            return base.elements[idx]
+        known_base = self._known_parser_value(base)
+        if isinstance(known_base, ir.MakeTuple):
+            return known_base.elements[idx]
         return ir.GetItemExpr(base, ir.ConstInt(idx, DataType.INT64, span), span)
 
     def parse_attribute(self, attr: ast.Attribute) -> ir.Expr:
@@ -881,6 +898,18 @@ class ExpressionParserMixin:
         span = self.span_tracker.get_span(tuple_node)
         elements = [self.parse_expression(elt) for elt in tuple_node.elts]
         result = _to_make_tuple(elements, span)
+        # A nested tuple inside a runtime-valued aggregate may later be reached
+        # through a dynamic GetItemExpr.  Keep the aggregate inline, but emit a
+        # backing-array anchor for each nested tuple so CCE can resolve it after
+        # control-flow merging.
+        if any(isinstance(element, ir.Var) for element in elements):
+            elements = [
+                self._ensure_tuple_anchor(element, span)
+                if isinstance(element, ir.MakeTuple)
+                else element
+                for element in result.elements
+            ]
+            result = _to_make_tuple(elements, span)
         self._transfer_group_metadata(result, *elements)
         return result
 
@@ -963,13 +992,19 @@ class ExpressionParserMixin:
             self._check_uniform_tuple_types(value_type, span)
 
         index_expr = self.parse_expression(subscript.slice)
-        if isinstance(value_expr, ir.MakeTuple) and isinstance(index_expr, ir.ConstInt):
+        known_value = self._known_parser_value(value_expr)
+        if isinstance(known_value, ir.MakeTuple) and isinstance(index_expr, ir.ConstInt):
             index = index_expr.value
-            if 0 <= index < len(value_expr.elements):
-                return value_expr.elements[index]
+            if 0 <= index < len(known_value.elements):
+                return known_value.elements[index]
 
         # CCE resolves a non-folded GetItem through the underlying MakeTuple's
         # backing array; ordinary tuples may remain folded MakeTuple values.
+        if isinstance(known_value, ir.MakeTuple):
+            # A tuple bound to a Var already has its own SSA definition. Keep that exact
+            # Var so aliases do not fall back to an earlier tuple definition.
+            if not isinstance(value_expr, ir.Var):
+                value_expr = self._ensure_tuple_anchor(known_value, span)
         item_expr = ir.GetItemExpr(value_expr, index_expr, span)
         self._reject_runtime_indexed_reference(item_expr, span)
         # A subscript aliases the base's buffer, so the item inherits the base's
@@ -1004,10 +1039,12 @@ class ExpressionParserMixin:
         """Record parser-known values under the destination's physical SSA name."""
         if not isinstance(target, ir.Var):
             return
-        if _is_const_expr(value):
-            self.const_env[target.name] = value
-        if isinstance(value, ir.MakeTuple):
-            self.make_tuple_env[target.name] = value
+
+        known_value = self._known_parser_value(value)
+        if _is_const_expr(known_value):
+            self.const_env[target.name] = known_value
+        if isinstance(known_value, ir.MakeTuple):
+            self.make_tuple_env[target.name] = known_value
 
     def _fold_const_binop(self, op_name: str, operation: ir.BinaryExpr, span: ir.Span) -> ir.Expr | None:
         """Fold a validated binary scalar operation using its promoted operands."""
@@ -1129,8 +1166,9 @@ class ExpressionParserMixin:
 
         # A literal, a kernel-local list and a closure list all parse to a MakeTuple.
         parsed = self.parse_expression(container)
-        if isinstance(parsed, ir.MakeTuple):
-            return self._desugar_in_literal(left, list(parsed.elements), is_not_in, span)
+        known_container = self._known_parser_value(parsed)
+        if isinstance(known_container, ir.MakeTuple):
+            return self._desugar_in_literal(left, list(known_container.elements), is_not_in, span)
 
         raise NotSupported(
             f"'{'not in' if is_not_in else 'in'}' only supports tuple/list literals, "
@@ -1541,23 +1579,21 @@ class ExpressionParserMixin:
 
         return view_expr
 
-    def _mark_make_tuple_anchor(self, result) -> None:
-        """Record that a MakeTuple already has an emitted assignment anchor."""
-        if isinstance(result, ir.MakeTuple):
-            self._anchored_make_tuples.add(result)
-
+    def _ensure_tuple_anchor(self, value: ir.MakeTuple, span: ir.Span) -> ir.Var:
+        """Create and return the backing Var for an inline dynamic tuple."""
+        name = f"_tuple_anchor_{self._expr_tmp_counter}"
+        self._expr_tmp_counter += 1
+        anchor = self.builder.let(name, value, span=span)
+        self._update_var_envs(anchor, value)
+        self._transfer_group_metadata(anchor, value)
+        return anchor
 
     def _materialize_nested_expr(self, result, span: ir.Span):
-        """Materialize nested expressions and anchor nested MakeTuples.
+        """Materialize nested expressions.
 
-        Non-trivial expressions return a temporary Var so an enclosing expression
-        does not duplicate their computation. Vars and constants are already
-        atomic and remain inline. A MakeTuple instead keeps its expression result:
-        the temporary let is only a CCE backing-array anchor, so callers can
-        continue folding the enclosing expression.
-
-        Expressions with UnknownType or NoneType are skipped to avoid
-        materializing void/sentinel results (e.g. nbuf.advance() void calls).
+        Keep constants and compile-time tuples inline. Bind runtime-valued
+        tuples to backing Vars and other non-trivial expressions to temporary Vars.
+        Leave UnknownType and NoneType expressions unchanged.
         """
         from ...ir.op.dist_ops import _ChannelCreate
 
@@ -1568,12 +1604,10 @@ class ExpressionParserMixin:
                 hint="Write `ch = pld.channel(...)` at the section scope.",
             )
         if isinstance(result, ir.MakeTuple):
-            if result not in self._anchored_make_tuples:
-                name = f"_tuple_anchor_{self._expr_tmp_counter}"
-                self._expr_tmp_counter += 1
-                self.builder.let(name, result, span=span)
-                self._mark_make_tuple_anchor(result)
-            return result
+            # Keep compile-time tuples visible to constant-only operation parameters.
+            if _is_const_expr(result):
+                return result
+            return self._ensure_tuple_anchor(result, span)
         if isinstance(result, (ir.Var, ir.ConstInt, ir.ConstFloat, ir.ConstBool)):
             return result
         if not isinstance(result, ir.Expr):
