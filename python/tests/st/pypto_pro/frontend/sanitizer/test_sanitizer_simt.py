@@ -355,7 +355,8 @@ def _wrapping_coordinate_kernel(dtype, shape, sanitizer):
 
 @pytest.mark.parametrize("sanitizer", [False, True])
 @pytest.mark.parametrize("dtype,shape,row,col,bad_axes", [
-    (pl.DT_UINT32, [4, 1], (1 << 32) - 1, 1, [0, 1]),
+    (pl.DT_UINT32, [4, 1], 1, 1, [1]),
+    (pl.DT_UINT64, [4, 1], (1 << 64) - 1, 1, [0, 1]),
     (pl.DT_UINT64, [2, 2], 1 << 63, 0, [0]),
 ])
 def test_st_simt_invalid_coordinates_preserve_original_unsigned_arithmetic(
@@ -363,11 +364,13 @@ def test_st_simt_invalid_coordinates_preserve_original_unsigned_arithmetic(
 ):
     import torch
 
-    # Both original unsigned expressions wrap to offset zero. Widening the first
-    # one or converting the second to signed arithmetic would change the access.
-    width = 32 if dtype == pl.DT_UINT32 else 64
-    assert (row * shape[1] + col) % (1 << width) == 0
+    # int64 strides widen uint32 coordinates, so the invalid column lands in the next row.
+    # Only uint64 coordinates wrap on addition or multiplication.
+    offset = row * shape[1] + col
+    if dtype == pl.DT_UINT64:
+        offset %= 1 << 64
     original = torch.arange(shape[0] * shape[1], dtype=torch.int32).reshape(shape)
+    assert 0 <= offset < original.numel()
     data = original.to(device)
     out = torch.full((2,), -1, dtype=torch.int32, device=device)
     kernel = _wrapping_coordinate_kernel(dtype, shape, sanitizer)
@@ -390,9 +393,9 @@ def test_st_simt_invalid_coordinates_preserve_original_unsigned_arithmetic(
     else:
         kernel[None, 1](data, out, row, col)
     expected = original.clone()
-    expected[0, 0] = 17
+    expected.view(-1)[offset] = 17
     torch.testing.assert_close(data.cpu(), expected)
-    assert out.cpu().tolist() == [0, 0]
+    assert out.cpu().tolist() == [offset, offset]
 
 
 # ST: a side-effecting index must be evaluated once for logs and the access.

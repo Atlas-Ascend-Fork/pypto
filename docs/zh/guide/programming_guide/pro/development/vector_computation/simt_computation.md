@@ -137,14 +137,14 @@ SIMT中的数据对象包括Scalar、Tensor和Tile，分别用于表达线程私
 | 对象 | 内存对应关系 | 访问方式 | 使用要求 |
 |---|---|---|---|
 | Scalar | 线程私有，通常使用寄存器，也可能使用栈空间 | 局部变量、算术、比较、布尔表达式及pypto_pro.language.simt标量接口 | 每个线程独立计算；各操作数的数据类型须满足对应接口约束。 |
-| Tensor | GM，全局内存 | tensor[i, j]等完整标量下标 | 非零Rank、静态Shape、ND布局；索引可在运行时计算，程序须保证索引有效。 |
-| Tile | UB，共享内存 | tile[row, col] | 仅用于混合编程，静态二维Shape、UB、ND布局；由外层Kernel创建和管理。 |
+| Tensor | GM，全局内存 | tensor[i, j]等完整标量下标 | Rank非零，支持ND、NZ、NCHW和NCDHW布局。索引可在运行时计算，程序须保证索引有效。 |
+| Tile | UB，共享内存 | tile[row, col] | 仅用于混合编程，支持ND、DN和NZ布局。外层Kernel创建和管理二维Tile，分配形状固定，有效形状可动态设置。 |
 
 SIMT中的Tensor和Tile元素支持DT_BOOL、DT_INT8、DT_INT16、DT_INT32、DT_INT64、DT_UINT8、DT_UINT16、DT_UINT32、DT_UINT64、DT_FP16、DT_BF16和DT_FP32。具体Scalar计算和原子操作还须满足各接口的数据类型约束。Tensor和Tile作为函数参数时须以完整对象传入，不支持Slice或Tile Subview；元素读取所得的Scalar可用于Scalar参数。
 
-Tensor解析后的Shape必须为静态，不支持pypto_pro.language.DYNAMIC维度；使用pypto_pro.language.STATIC特化的维度须在启动时解析为静态值。运行期索引不等于动态Tensor Shape。
+独立SIMT kernel和混合编程均支持静态和动态Shape的Tensor。混合编程还支持带步长的Tensor视图。
 
-SIMT kernel及其调用的SIMT helper只接受Scalar和Tensor；SIMT VF及其调用的SIMT helper还可接受UB Tile，不支持L1 Buffer Tile或DN/NZ布局。当前未提供线程私有数组和显式Cached GM访问接口。
+SIMT kernel及其调用的SIMT helper只接受Scalar和Tensor。SIMT VF及其调用的SIMT helper还可接受UB Tile，不支持L1 Buffer Tile。当前未提供线程私有数组和显式Cached GM访问接口。
 
 ### Tile和Tensor读写
 

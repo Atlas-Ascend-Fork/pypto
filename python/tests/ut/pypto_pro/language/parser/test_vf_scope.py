@@ -337,6 +337,31 @@ def test_tile_group_accessor_is_rejected_inside_vector_function(advance, accesso
     assert "pass it to the vector function" in error.value.hint
 
 
+@pytest.mark.parametrize("type_ctor", [ir.TensorType, ir.TileType])
+def test_shaped_parameter_types_require_matching_rank_and_fixed_dimensions(type_ctor):
+    from pypto_pro.language.parser._call_parser import _types_compatible
+
+    expected = type_ctor([16, 32], ir.DataType.FP32)
+    assert _types_compatible(expected, type_ctor([16, 32], ir.DataType.FP32))
+    assert not _types_compatible(expected, type_ctor([16], ir.DataType.FP32))
+    assert not _types_compatible(expected, type_ctor([16, 64], ir.DataType.FP32))
+    assert not _types_compatible(expected, type_ctor([16, 32], ir.DataType.FP16))
+
+
+def test_shaped_parameter_matching_checks_tensor_layout_and_ignores_tile_valid_shape():
+    from pypto_pro.language.parser._call_parser import _types_compatible
+
+    tensor = ir.TensorType([16, 32], ir.DataType.FP32)
+    memref = ir.MemRef(ir.MemorySpace.Vec, ir.ConstInt(0, ir.DataType.INT64, ir.Span.unknown()), 2048)
+    tile = ir.TileType([16, 32], ir.DataType.FP32, memref)
+    nz = ir.TensorType([16, 32], ir.DataType.FP32, None, ir.TensorView([], ir.Layout.NZ))
+    valid = ir.IRBuilder().tile_view([8, 16])
+    assert not _types_compatible(tensor, nz)
+    assert not _types_compatible(nz, tensor)
+    assert _types_compatible(tile, ir.TileType([16, 32], ir.DataType.FP32, memref, valid))
+    assert not _types_compatible(tile, tensor)
+
+
 def test_register_parameter_types_match_codegen_type():
     from pypto_pro.language.parser._call_parser import _types_compatible
 

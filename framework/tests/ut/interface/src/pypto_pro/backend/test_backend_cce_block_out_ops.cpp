@@ -1957,7 +1957,7 @@ TEST(BackendCCEBlockOutOps, GeneratesFp8NzLoadAndStore)
     EXPECT_EQ(generated, ReadCodegenGolden("nz_fp8.pypto.cce", {program}));
 
     EXPECT_CONTAINS(generated, "pto::TileShape2D<float8_e4m3_t, pto::DYNAMIC, pto::DYNAMIC, Layout::NZ>");
-    EXPECT_CONTAINS(generated, "32 * ((tensor.GetShape(0) + 15) / 16 * 16) + 16 * 32");
+    EXPECT_CONTAINS(generated, "(32 / 32) * ((tensor.GetShape(0) + 15) / 16 * 16) * 32 + 16 * 32 + 32 % 32");
     EXPECT_CONTAINS(generated, "TLOAD(tile.tile, __transfer0);");
     EXPECT_CONTAINS(generated, "TSTORE(__transfer0, tile.tile);");
 }
@@ -1983,7 +1983,7 @@ TEST(BackendCCEBlockOutOps, GeneratesPackedFp4NzLoadAndStore)
     EXPECT_CONTAINS(generated, "((tensor.GetShape(1) + 63) / 64 * 64)");
     EXPECT_CONTAINS(generated, "__transfer0Type::Shape __transfer0_shape");
     EXPECT_CONTAINS(generated, ".SetShape<1, 2>");
-    EXPECT_CONTAINS(generated, "(64 * ((tensor.GetShape(0) + 15) / 16 * 16) + 48 * 64) / 2");
+    EXPECT_CONTAINS(generated, "((64 / 64) * ((tensor.GetShape(0) + 15) / 16 * 16) * 64 + 48 * 64 + 64 % 64) / 2");
     EXPECT_CONTAINS(generated, "TLOAD(tile.tile, __transfer0);");
     EXPECT_CONTAINS(generated, "TSTORE(__transfer0, tile.tile);");
 }
@@ -2038,7 +2038,7 @@ TEST(BackendCCEBlockOutOps, PadsNonAlignedNzTensorShapeAndRejectsInvalidOffsetRa
     EXPECT_CONTAINS(generated, "pto::TileShape2D<half, pto::DYNAMIC, pto::DYNAMIC, Layout::NZ>");
     EXPECT_CONTAINS(generated, "pto::BaseShape2D<half, pto::DYNAMIC, pto::DYNAMIC, Layout::NZ>");
     EXPECT_CONTAINS(generated, "((tensor.GetShape(3) + 15) / 16 * 16)");
-    EXPECT_CONTAINS(generated, "48 * ((tensor.GetShape(2) + 15) / 16 * 16) + 64 * 16");
+    EXPECT_CONTAINS(generated, "(48 / 16) * ((tensor.GetShape(2) + 15) / 16 * 16) * 16 + 64 * 16 + 48 % 16");
 
     auto tensor = MakeTensorVar("high_dim_tensor", {2, 3, 64, 64}, ir::DataType::FP16, ir::Layout::NZ);
     auto load = MakeCall("block.load", {tile, tensor, MakeOffsets(0, 0)});

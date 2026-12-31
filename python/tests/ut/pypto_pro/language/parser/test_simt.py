@@ -238,13 +238,24 @@ def test_simt_index_rejects_more_than_three_dimensions():
         parser.parse_function(ast.parse(source).body[0])
 
 
+def test_simt_kernel_binds_static_axes_and_keeps_dynamic_axes():
+    @pl.jit(mode="simt", max_threads=32)
+    def kernel(x: pl.Tensor[[pl.STATIC, pl.DYNAMIC, ...], pl.DT_INT32]):
+        x[0, 0, 0] = 1
+
+    bound = kernel._bind_static_shapes({"x": [2, 5, 8]})
+    program = parse_target_program(kernel, ir.SectionKind.Vector, bound_signature=bound).program
+    tensor = program.get_function("kernel").params[0].type
+    assert [dim.value for dim in tensor.shape] == [2, -1, 8]
+    assert [step.value for step in tensor.tensor_view.stride] == [-1, 8, 1]
+
+
 @pytest.mark.parametrize(
     "annotation, error_type, message",
     [
         ("pl.Ptr[pl.DT_FP32]", InvalidVal, "must resolve to a scalar or Tensor"),
-        ("pl.Tensor[[pl.DYNAMIC], pl.DT_FP32]", InvalidType, "requires a static shape"),
         ("pl.Tensor[[32], pl.DT_INT4]", NotSupported, "unsupported sub-byte dtype"),
-        ("pl.Tensor[[16, 16], pl.DT_FP32, pl.NZ]", InvalidVal, r"requires a contiguous layout \(ND/NCHW/NCDHW\)"),
+        ("pl.Tensor[[128, 32], pl.DT_UINT8, pl.Layout.HIF4_A_ZZ]", InvalidVal, "requires ND, NZ, NCHW or NCDHW layout"),
     ],
 )
 def test_simt_kernel_parser_rejects_unsupported_parameters(annotation, error_type, message):
@@ -263,6 +274,15 @@ def test_simt_kernel_parser_rejects_unsupported_parameters(annotation, error_typ
     assert exc_info.value.span is not None
     assert exc_info.value.span["filename"] == __file__
     assert exc_info.value.span["line"] == 1
+
+
+def test_simt_kernel_nz_tensor_has_no_implicit_stride():
+    @pl.jit(mode="simt", max_threads=1)
+    def kernel(x: pl.Tensor[[32, pl.DYNAMIC], pl.DT_INT32, pl.NZ]):
+        x[0, 0] = x.stride[0]
+
+    with pytest.raises(InvalidType, match="requires an explicit stride"):
+        parse_target_program(kernel, ir.SectionKind.Vector)
 
 
 def test_simt_indexed_invocation_accepts_keyword_arguments():
@@ -395,6 +415,143 @@ def test_simt_gm_tensor_function_and_launch_reuse_scalar_tensor_access():
     assert "simt.launch" in str(program)
 
 
+def test_simt_launch_preserves_channel_first_tensor_layouts():
+    @pl.vector_function(mode="simt", max_threads=1)
+    def entry(x, y):
+        y[0, 0, 0, 1, 2] = x[0, 0, 1, 2]
+
+    @pl.jit
+    def kernel(
+        x: pl.Tensor[[1, 16, 8, 8], pl.DT_FP32, pl.NCHW],
+        y: pl.Tensor[[1, 16, 4, 8, 8], pl.DT_FP32, pl.NCDHW],
+    ):
+        with pl.section_vector():
+            entry[1](x, y)
+
+    program = parse_target_program(kernel, ir.SectionKind.Vector).program
+    x, y = program.get_function("entry").params
+    assert x.type.tensor_view.layout == pl.NCHW
+    assert y.type.tensor_view.layout == pl.NCDHW
+
+
+def test_simt_callee_rejects_nz_for_default_nd_annotation():
+    @pl.vector_function(mode="simt")
+    def leaf(data: pl.Tensor[[16, pl.DYNAMIC], pl.DT_FP32]):
+        return data[0, 0]
+
+    @pl.vector_function(mode="simt", max_threads=1)
+    def entry(src: pl.Tensor[[16, pl.DYNAMIC], pl.DT_FP32, pl.NZ]):
+        src[0, 1] = leaf(src)
+
+    @pl.jit
+    def kernel(x: pl.Tensor[[16, 32], pl.DT_FP32, pl.NZ]):
+        with pl.section_vector():
+            entry[1](x)
+
+    with pytest.raises(InvalidVal, match="VF parameter 'data' annotated as"):
+        parse_target_program(kernel, ir.SectionKind.Vector)
+
+
+def test_simt_dynamic_tensor_annotation_preserves_explicit_nd_stride():
+    @pl.vector_function(mode="simt", max_threads=1)
+    def entry(data: pl.Tensor[[16, pl.DYNAMIC], pl.DT_FP32]):
+        data[1, 2] = data[0, 0]
+
+    @pl.jit
+    def kernel(x: pl.Tensor[[16, 64], pl.DT_FP32]):
+        with pl.section_vector():
+            view = pl.make_tensor(x, shape=[16, 32], stride=[64, 1])
+            entry[1](view)
+
+    program = parse_target_program(kernel, ir.SectionKind.Vector).program
+    data = program.get_function("entry").params[0].type
+    assert [dim.value for dim in data.shape] == [16, 32]
+    assert [step.value for step in data.tensor_view.stride] == [64, 1]
+
+
+def test_simt_dynamic_shape_is_local_to_each_vf_and_helper_parameter():
+    @pl.vector_function(mode="simt")
+    def leaf(data: pl.Tensor[[2, pl.DYNAMIC], pl.DT_INT32]):
+        return data.shape[1]
+
+    @pl.vector_function(mode="simt", max_threads=1)
+    def entry(a, b):
+        a[0, 0] = b[0, leaf(b) - 1]
+
+    @pl.jit
+    def kernel(x: pl.Tensor[[2, pl.DYNAMIC], pl.DT_INT32]):
+        with pl.section_vector():
+            entry[1](x, x)
+
+    program = parse_target_program(kernel, ir.SectionKind.Vector).program
+    vf = program.get_function("entry")
+    helper = program.get_function("leaf")
+    params = [program.get_function("kernel").params[0], *vf.params, helper.params[0]]
+    assert len(params) == 4
+    assert all(p.type.shape[0].value == 2 for p in params)
+    assert all(p.type.shape[1].value == -1 for p in params)
+    assert all(not lhs.same_as(rhs) for i, lhs in enumerate(params) for rhs in params[i + 1:])
+    returned = helper.body.stmts[-1].value[0]
+    assert isinstance(returned, ir.Var)
+    (extent,) = (
+        stmt.value for stmt in helper.body.stmts
+        if isinstance(stmt, ir.AssignStmt) and len(stmt.targets) == 1 and stmt.targets[0].same_as(returned)
+    )
+    assert isinstance(extent, ir.Call) and extent.name == "tensor.shape"
+    assert extent.args[0].same_as(helper.params[0]) and extent.kwargs["axis"] == 1
+
+
+def test_simt_vf_and_callee_specialize_from_actual_tensor_shapes():
+    @pl.vector_function(mode="simt")
+    def leaf(data: pl.Tensor[[pl.STATIC, pl.DYNAMIC, ...], pl.DT_INT32]):
+        return data[0, 0]
+
+    @pl.vector_function(mode="simt", max_threads=1)
+    def entry(data: pl.Tensor[[2, pl.DYNAMIC], pl.DT_INT32]):
+        data[0, 0] = leaf(data)
+
+    @pl.jit
+    def kernel(x: pl.Tensor[[2, pl.DYNAMIC], pl.DT_INT32], y: pl.Tensor[[2, 32], pl.DT_INT32]):
+        with pl.section_vector():
+            entry[1](x)
+            entry[1](y)
+
+    program = parse_target_program(kernel, ir.SectionKind.Vector).program
+    for name in ("entry", "leaf"):
+        dynamic = program.get_function(name).params[0].type.shape
+        static = program.get_function(name + "_version_1").params[0].type.shape
+        assert [dim.value for dim in dynamic] == [2, -1]
+        assert [dim.value for dim in static] == [2, 32]
+
+
+def test_simt_static_axis_cannot_override_fixed_vf_annotation():
+    @pl.vector_function(mode="simt", max_threads=1)
+    def entry(data: pl.Tensor[[2, pl.STATIC], pl.DT_INT32]):
+        data[0, 0] = 1
+
+    @pl.jit
+    def kernel(x: pl.Tensor[[3, 32], pl.DT_INT32]):
+        with pl.section_vector():
+            entry[1](x)
+
+    with pytest.raises(InvalidVal, match="VF parameter 'data' annotated as"):
+        parse_target_program(kernel, ir.SectionKind.Vector)
+
+
+def test_simt_dynamic_axis_cannot_satisfy_fixed_vf_annotation():
+    @pl.vector_function(mode="simt", max_threads=1)
+    def entry(data: pl.Tensor[[2, 32], pl.DT_INT32]):
+        data[0, 0] = 1
+
+    @pl.jit
+    def kernel(x: pl.Tensor[[2, pl.DYNAMIC], pl.DT_INT32]):
+        with pl.section_vector():
+            entry[1](x)
+
+    with pytest.raises(InvalidVal, match="VF parameter 'data' annotated as"):
+        parse_target_program(kernel, ir.SectionKind.Vector)
+
+
 def test_simt_function_rejects_nested_launch():
     @pl.vector_function(mode="simt", max_threads=32)
     def nested_launch():
@@ -525,11 +682,11 @@ def test_simt_context_rejects_unknown_named_tuple_field():
             id="memory",
         ),
         pytest.param(
-            [8, 256],
+            [16, 16],
             pl.DT_FP32,
             pl.MemorySpace.Vec,
-            pl.DN,
-            "ND Vec Tile",
+            pl.ZN,
+            "must use ND, DN or NZ layout",
             id="layout",
         ),
         pytest.param(

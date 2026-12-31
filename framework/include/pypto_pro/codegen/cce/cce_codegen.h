@@ -72,7 +72,7 @@ protected:
     using CodegenBase::VisitStmt_;
 
 public:
-    static std::string TensorStride(const std::string& name, size_t axis);
+    std::string TensorStride(const ir::ExprPtr& tensor, size_t axis);
     std::string TensorExtent(const ir::ExprPtr& tensor, size_t axis);
     std::vector<std::string> BuildTensorStrideExpressions(const ir::ExprPtr& tensor);
     std::string TensorValue(const ir::TensorTypePtr& type, const ir::ExprPtr& source,
@@ -195,6 +195,7 @@ public:
     // Only dynamic tile dimensions travel beside the pointer; static dimensions are constants.
     static std::optional<int64_t> GetStaticTileValidDim(const ir::TileTypePtr& type, int axis);
     std::string GetVFTileValidShape(const ir::ExprPtr& expr, int axis);
+    void AppendSimtTensorMetadata(std::ostream& out, const ir::ExprPtr& tensor, bool declare = false);
     int64_t GetConstIntValue(const ir::ExprPtr& expr) override;
     std::string GetVarName(const ir::VarPtr& var) override;
 
@@ -223,7 +224,7 @@ public:
     /** \brief Bind a tuple Var name to the MakeTuple holding its elements. */
     void RegisterTuple(const std::string& name, const ir::MakeTuplePtr& tuple) { tupleVarToMakeTuple_[name] = tuple; }
 
-    /** \brief Map transfer coordinates to a physical offset, including NZ block addressing. */
+    /** \brief Map logical tensor coordinates to a physical offset for scalar accesses and transfers. */
     std::string ComputeTensorOffset(const ir::ExprPtr& tensor, const ir::MakeTuplePtr& offsets);
     std::string ComputeLinearTensorOffset(const ir::ExprPtr& tensor, const ir::MakeTuplePtr& offsets);
     static std::string ComputeAlignedShapeDimension(const std::string& dimension, int64_t alignment);

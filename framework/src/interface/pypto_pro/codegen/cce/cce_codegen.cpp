@@ -29,6 +29,7 @@
 
 #include "backend/common/backend.h"
 #include "backend/common/backend_utils.h"
+#include "core/common.h"
 #include "core/ir_error.h"
 #include "core/logging.h"
 #include "ir/expr.h"
@@ -509,6 +510,7 @@ std::string CCECodegen::BuildVfFunctionSignature(const ir::FunctionPtr& func)
 {
     const bool isSimt = ir::IsSimtFuncType(func->funcType_);
     std::ostringstream sig;
+    std::ostringstream dynamicParams;
     if (func->funcType_ == ir::FunctionType::SIMT_VF) {
         PRO_CODEGEN_CHECK(ExternalError::INVALID_VAL, func->HasAttr(ir::kMaxThreadsAttr))
             << "SIMT function '" << func->name_ << "' has no max_threads";
@@ -599,8 +601,11 @@ std::string CCECodegen::BuildVfFunctionSignature(const ir::FunctionPtr& func)
                              "' supports only TensorType, TileType, ScalarType, PtrType, and RegType parameters");
         }
         context_.RegisterVar(param, paramName);
+        if (isSimt) {
+            AppendSimtTensorMetadata(dynamicParams, param, /*declare=*/true);
+        }
     }
-    sig << ")";
+    sig << dynamicParams.str() << ")";
     return sig.str();
 }
 
@@ -2520,8 +2525,13 @@ std::string CCECodegen::ComputeNZStrideOffset(const ir::ExprPtr& tensor, const i
     if (!first) {
         result << " + ";
     }
-    result << GetExprAsCode(offsets->elements_[colAxis]) << " * " << paddedRows << " + "
-           << GetExprAsCode(offsets->elements_[rowAxis]) << " * " << c0 << ")";
+    // Each NZ panel holds paddedRows rows of C0 consecutive elements. Within one matrix, the element offset is
+    // (col / C0) * paddedRows * C0 + row * C0 + col % C0.
+    // When col is divisible by C0, this reduces to col * paddedRows + row * C0.
+    const auto row = GetExprAsCode(offsets->elements_[rowAxis]);
+    const auto col = GetExprAsCode(offsets->elements_[colAxis]);
+    result << "(" << col << " / " << c0 << ") * " << paddedRows << " * " << c0 << " + " << row << " * " << c0 << " + "
+           << col << " % " << c0 << ")";
     const std::string logicalOffset = result.str();
     // FP4 C++ pointer types pack two logical elements into one byte, so pointer arithmetic uses pairs.
     return tensorType->dtype_.GetBit() == 4 ? "(" + logicalOffset + " / 2)" : logicalOffset;
@@ -2566,6 +2576,31 @@ std::string CCECodegen::GetUnalignRegName(const ir::ExprPtr& expr, const std::st
     return GetVarName(var);
 }
 
+void CCECodegen::AppendSimtTensorMetadata(std::ostream& out, const ir::ExprPtr& tensor, bool declare)
+{
+    auto type = ir::As<ir::TensorType>(tensor->GetType());
+    if (!type) {
+        return;
+    }
+    // Each argument owns its dynamic extents, even for repeated actuals.
+    const char* prefix = declare ? ", int64_t " : ", ";
+    for (size_t axis = 0; axis < type->shape_.size(); ++axis) {
+        if (ExtractConstInt(type->shape_[axis]) == kDynamicDim) {
+            out << prefix << TensorExtent(tensor, axis);
+        }
+    }
+    // The host passes only extents. Calls to SIMT helpers also forward strides.
+    if (declare && currentFunctionType_ == ir::FunctionType::SIMT_KERNEL) {
+        return;
+    }
+    const auto& strides = type->tensor_view_.stride;
+    for (size_t axis = 0; axis < strides.size(); ++axis) {
+        if (ExtractConstInt(strides[axis]) == kDynamicDim) {
+            out << prefix << TensorStride(tensor, axis);
+        }
+    }
+}
+
 std::string CCECodegen::GenerateVfCalleeCall(const ir::CallPtr& op, const ir::FunctionPtr& callee)
 {
     const bool isSimt = ir::IsSimtFuncType(callee->funcType_);
@@ -2604,6 +2639,11 @@ std::string CCECodegen::GenerateVfCalleeCall(const ir::CallPtr& op, const ir::Fu
                     append(GetVFTileValidShape(actual, axis));
                 }
             }
+        }
+    }
+    if (isSimt) {
+        for (const auto& arg : op->args_) {
+            AppendSimtTensorMetadata(call, arg);
         }
     }
     call << ")";
@@ -3610,14 +3650,34 @@ std::string CCECodegen::TensorValue(const ir::TensorTypePtr& type, const ir::Exp
 std::string CCECodegen::TensorExtent(const ir::ExprPtr& tensor, size_t axis)
 {
     if (IsInSimtContext()) {
-        return GetExprAsCode(ir::As<ir::TensorType>(tensor->GetType())->shape_.at(axis));
+        const auto& dim = ir::As<ir::TensorType>(tensor->GetType())->shape_.at(axis);
+        if (ExtractConstInt(dim) == kDynamicDim) {
+            return "__pypto_dyn_" + GetExprAsCode(tensor) + "_d" + std::to_string(axis);
+        }
+        return GetExprAsCode(dim);
     }
     return GetExprAsCode(tensor) + ".GetShape(" + std::to_string(axis) + ")";
 }
 
-std::string CCECodegen::TensorStride(const std::string& name, size_t axis)
+std::string CCECodegen::TensorStride(const ir::ExprPtr& tensor, size_t axis)
 {
-    return name + ".GetStride(" + std::to_string(axis) + ")";
+    if (IsInSimtContext()) {
+        const auto& strides = ir::As<ir::TensorType>(tensor->GetType())->tensor_view_.stride;
+        const auto& stride = strides.at(axis);
+        if (ExtractConstInt(stride) != kDynamicDim) {
+            return CastScalarResult(GetExprAsCode(stride), DataType::INT64);
+        }
+        // Kernel inputs are contiguous. VF and callee parameters carry their own strides.
+        if (currentFunctionType_ == ir::FunctionType::SIMT_KERNEL) {
+            const auto extent = TensorExtent(tensor, axis + 1);
+            if (ExtractConstInt(strides.at(axis + 1)) == 1) {
+                return extent;
+            }
+            return "(" + extent + " * " + TensorStride(tensor, axis + 1) + ")";
+        }
+        return "__pypto_dyn_" + GetExprAsCode(tensor) + "_s" + std::to_string(axis);
+    }
+    return GetExprAsCode(tensor) + ".GetStride(" + std::to_string(axis) + ")";
 }
 
 std::vector<std::string> CCECodegen::BuildTensorStrideExpressions(const ir::ExprPtr& tensor)
@@ -3626,7 +3686,7 @@ std::vector<std::string> CCECodegen::BuildTensorStrideExpressions(const ir::Expr
     const auto rank = type->shape_.size();
     std::vector<std::string> result(rank);
     if (type->tensor_view_.stride.empty()) {
-        // NZ and HiF4 scalar indices address raw storage in row-major order.
+        // Stride-less linear views (e.g. HiF4) address raw storage in row-major order.
         result.back() = "1";
         for (size_t axis = rank - 1; axis > 0; --axis) {
             result[axis - 1] = TensorExtent(tensor, axis);
@@ -3636,9 +3696,8 @@ std::vector<std::string> CCECodegen::BuildTensorStrideExpressions(const ir::Expr
         }
         return result;
     }
-    const auto name = GetExprAsCode(tensor);
     for (size_t i = 0; i < rank; ++i) {
-        result[i] = TensorStride(name, i);
+        result[i] = TensorStride(tensor, i);
     }
     return result;
 }

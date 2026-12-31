@@ -22,6 +22,6 @@ __aicore__ inline void _dist_simt_window_pure_kernel_impl(uint8_t* win_0, int32_
     auto signal_0 = reinterpret_cast<int32_t*>(pypto::dist::RemotePtr(reinterpret_cast<pypto::dist::Window*>(win_0), reinterpret_cast<int64_t>(buf_0), static_cast<int32_t>(peer_0)));
     auto tid_0 = (threadIdx.x + threadIdx.y * blockDim.x + threadIdx.z * blockDim.x * blockDim.y);
     uint32_t _tuple_anchor_3_0[] = {static_cast<uint32_t>(tid_0)};
-    auto __simt_atomic_result_0 = __atomic_add(signal_0 + (tid_0), 1);
+    auto __simt_atomic_result_0 = __atomic_add(signal_0 + ((tid_0 * (static_cast<int64_t>(1)))), 1);
     return;
 }

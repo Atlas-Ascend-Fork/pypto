@@ -2204,18 +2204,28 @@ TEST(CCECodegenTest, ComputesNzTensorOffsetsFor2DAndHighDimensionalShapes)
     CCECodegen codegen(ir::SectionKind::Vector);
 
     const std::string rows = "((nz.GetShape(0) + 15) / 16 * 16)";
-    EXPECT_EQ(codegen.ComputeTensorOffset(make_nz_tensor({64, 64}), offsets_2d), "(32 * " + rows + " + 16 * 16)");
+    EXPECT_EQ(codegen.ComputeTensorOffset(make_nz_tensor({64, 64}), offsets_2d),
+              "((32 / 16) * " + rows + " * 16 + 16 * 16 + 32 % 16)");
     EXPECT_EQ(codegen.ComputeTensorOffset(make_nz_tensor({64, 64}, ir::DataType::FP8E4M3FN), offsets_2d),
-              "(32 * " + rows + " + 16 * 32)");
+              "((32 / 32) * " + rows + " * 32 + 16 * 32 + 32 % 32)");
     EXPECT_EQ(codegen.ComputeTensorOffset(make_nz_tensor({64, 128}, ir::DataType::FP4E2M1), offsets_2d_fp4),
-              "((64 * " + rows + " + 16 * 64) / 2)");
+              "(((64 / 64) * " + rows + " * 64 + 16 * 64 + 64 % 64) / 2)");
     const std::string matrixRows = "((nz.GetShape(2) + 15) / 16 * 16)";
     const auto fp16Size = matrixRows + " * ((nz.GetShape(3) + 15) / 16 * 16)";
     const auto fp4Size = matrixRows + " * ((nz.GetShape(3) + 63) / 64 * 64)";
     EXPECT_EQ(codegen.ComputeTensorOffset(make_nz_tensor({2, 3, 64, 64}), offsets_4d),
-              "(1 * nz.GetShape(1) * " + fp16Size + " + 2 * " + fp16Size + " + 32 * " + matrixRows + " + 16 * 16)");
+              "(1 * nz.GetShape(1) * " + fp16Size + " + 2 * " + fp16Size + " + (32 / 16) * " + matrixRows +
+                  " * 16 + 16 * 16 + 32 % 16)");
     EXPECT_EQ(codegen.ComputeTensorOffset(make_nz_tensor({2, 3, 64, 128}, ir::DataType::FP4E2M1), offsets_4d_fp4),
-              "((1 * nz.GetShape(1) * " + fp4Size + " + 2 * " + fp4Size + " + 64 * " + matrixRows + " + 16 * 64) / 2)");
+              "((1 * nz.GetShape(1) * " + fp4Size + " + 2 * " + fp4Size + " + (64 / 64) * " + matrixRows +
+                  " * 64 + 16 * 64 + 64 % 64) / 2)");
+
+    auto scalar_offsets = std::make_shared<const ir::MakeTuple>(
+        std::vector<ir::ExprPtr>{MakeConstInt(1), MakeConstInt(2), MakeConstInt(1), MakeConstInt(17)},
+        ir::Span::Unknown());
+    EXPECT_EQ(codegen.ComputeTensorOffset(make_nz_tensor({2, 3, 17, 19}), scalar_offsets),
+              "(1 * nz.GetShape(1) * " + fp16Size + " + 2 * " + fp16Size + " + (17 / 16) * " + matrixRows +
+                  " * 16 + 1 * 16 + 17 % 16)");
 }
 
 TEST(CCECodegenTest, AddsExpressionSpanToCodegenErrors)

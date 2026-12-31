@@ -595,7 +595,8 @@ REGISTER_BACKEND_OP(BackendCCE, "tensor.shape")
 REGISTER_BACKEND_OP(BackendCCE, "tensor.stride")
     .set_pipe(ir::PipeType::S)
     .f_codegen([](const ir::CallPtr& op, codegen::CodegenBase& base) {
-        return codegen::CCECodegen::TensorStride(base.GetExprAsCode(op->args_[0]), op->GetKwarg<int>("axis"));
+        auto& cg = dynamic_cast<codegen::CCECodegen&>(base);
+        return cg.TensorStride(op->args_[0], op->GetKwarg<int>("axis"));
     });
 
 REGISTER_BACKEND_OP(BackendCCE, "ptr.make_tensor")

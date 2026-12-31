@@ -26,6 +26,7 @@
 #include "core/dtype.h"
 #include "ir/function.h"
 #include "ir/kind_traits.h"
+#include "ir/memref.h"
 #include "ir/op_attr_types.h"
 #include "ir/op_registry.h"
 #include "ir/scalar_expr.h"
@@ -442,6 +443,25 @@ TEST(SimtOpsTest, LaunchType)
     EXPECT_EQ(launch->GetType(), GetUnknownType());
 }
 
+TEST(SimtOpsTest, LaunchAcceptsDynamicTensorAxesAndExplicitStrides)
+{
+    auto one = std::make_shared<ConstInt>(1, DataType::INT64, Sp());
+    auto launch = [&](const ExprPtr& cols, const TensorView& view) {
+        auto type = std::make_shared<TensorType>(std::vector<ExprPtr>{one, cols}, DataType::FP32, std::nullopt, view);
+        auto tensor = std::make_shared<Var>("data", type, Sp());
+        return OpRegistry::GetInstance().Create("simt.launch", {one, one, one, tensor},
+                                                Kwargs{{"callee", std::string("entry")}, {"max_threads", 1}}, Sp());
+    };
+    auto cols = std::make_shared<ConstInt>(-1, DataType::INT64, Sp());
+    auto call = launch(cols, TensorView{});
+    EXPECT_EQ(call->GetType(), GetUnknownType());
+    EXPECT_EQ(call->args_.size(), 4U);
+    EXPECT_THROW(launch(MakeScalarVar("cols", DataType::FP32), TensorView{}), npu::tile_fwk::Error);
+    auto two = std::make_shared<ConstInt>(2, DataType::INT64, Sp());
+    EXPECT_EQ(launch(cols, TensorView({one, two}, Layout::ND))->GetType(), GetUnknownType());
+    EXPECT_EQ(launch(cols, TensorView({cols, one}, Layout::ND))->GetType(), GetUnknownType());
+}
+
 TEST(SimtOpsTest, CastTypeDeductionContracts)
 {
     auto& registry = OpRegistry::GetInstance();
@@ -711,16 +731,34 @@ TEST(SimtOpsTest, RejectsInvalidContextAxisAndLaunchBounds)
                  npu::tile_fwk::Error);
 }
 
+TEST(SimtOpsTest, AcceptsStaticNzTensorWithDnAndNzVecTiles)
+{
+    auto& registry = OpRegistry::GetInstance();
+    auto one = std::make_shared<ConstInt>(1, DataType::INT64, Sp());
+    const Kwargs kwargs = {{"callee", std::string("simt_entry")}, {"max_threads", 1}};
+    const std::vector<int64_t> shape = {32, 64};
+    auto tensor_type = std::make_shared<TensorType>(shape, DataType::FP16, std::nullopt, TensorView({}, Layout::NZ));
+    auto tensor = std::make_shared<Var>("tensor", tensor_type, Sp());
+    auto address = std::make_shared<ConstInt>(0, DataType::INT64, Sp());
+    MemRefPtr memref = std::make_shared<MemRef>(MemorySpace::Vec, address, 4096);
+    for (auto slayout : {TileLayout::none_box, TileLayout::row_major}) {
+        HardwareInfo hw(TileLayout::col_major, slayout);
+        auto tile_type = std::make_shared<TileType>(shape, DataType::FP16, memref, std::nullopt, hw);
+        auto tile = std::make_shared<Var>("tile", tile_type, Sp());
+        EXPECT_NO_THROW((void)registry.Create("simt.launch", {one, one, one, tensor, tile}, kwargs, Sp()));
+    }
+}
+
 TEST(SimtOpsTest, RejectsInvalidLaunchArgumentAbi)
 {
     auto& registry = OpRegistry::GetInstance();
-    auto nz_type = std::make_shared<TensorType>(std::vector<int64_t>{16, 16}, DataType::FP32, std::nullopt,
-                                                TensorView({}, Layout::NZ));
+    auto dn_type = std::make_shared<TensorType>(std::vector<int64_t>{16, 16}, DataType::FP32, std::nullopt,
+                                                TensorView({}, Layout::DN));
     std::vector<ExprPtr> tensor_args = {
         std::make_shared<ConstInt>(1, DataType::INT64, Sp()),
         std::make_shared<ConstInt>(1, DataType::INT64, Sp()),
         std::make_shared<ConstInt>(1, DataType::INT64, Sp()),
-        std::make_shared<Var>("tensor", nz_type, Sp()),
+        std::make_shared<Var>("tensor", dn_type, Sp()),
     };
     EXPECT_THROW((void)registry.Create("simt.launch", tensor_args,
                                        Kwargs{{"callee", std::string("simt_entry")}, {"max_threads", 1}}, Sp()),

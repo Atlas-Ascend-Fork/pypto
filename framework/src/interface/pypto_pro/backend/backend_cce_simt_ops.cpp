@@ -2230,6 +2230,9 @@ std::string MakeSimtLaunchCodegenCCE(const ir::CallPtr& op, codegen::CodegenBase
             call << ", " << codegen.GetExprAsCode(op->args_[i]);
         }
     }
+    for (size_t i = 3; i < op->args_.size(); ++i) {
+        codegen.AppendSimtTensorMetadata(call, op->args_[i]);
+    }
     call << ");";
     codegen.Emit(call.str());
     return "";

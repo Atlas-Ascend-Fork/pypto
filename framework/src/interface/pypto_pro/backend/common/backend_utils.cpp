@@ -100,13 +100,12 @@ std::string GetScalarAccessOffset(codegen::CCECodegen& codegen, const ir::ExprPt
         // Explicit getval/setval offsets are already linear.
         return codegen.GetExprAsCode(index);
     }
-    // Lower coordinates for getval/setval and atomics in every function mode.
-    // Preserve MakeMul/MakeAdd promotion and unit-stride omission for unsigned offsets.
-    auto tile_type = ir::As<ir::TileType>(container->GetType());
-    if (!tile_type && !codegen.IsInSimtContext()) {
-        return codegen.ComputeLinearTensorOffset(container, coordinates);
+    const auto& type = container->GetType();
+    if (ir::As<ir::TensorType>(type)) {
+        return codegen.ComputeTensorOffset(container, coordinates);
     }
-    const auto& shape = tile_type ? tile_type->shape_ : ir::As<ir::TensorType>(container->GetType())->shape_;
+    // Tile offsets use the allocation shape, independent of the valid region.
+    const auto& shape = ir::As<ir::TileType>(type)->shape_;
     ir::ExprPtr offset = coordinates->elements_.back();
     ir::ExprPtr stride = shape.back();
     for (size_t axis = coordinates->elements_.size() - 1; axis > 0; --axis) {

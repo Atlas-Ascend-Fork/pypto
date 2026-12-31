@@ -23,7 +23,7 @@ template<class Tile, uint32_t N> struct SyncedTile {
 #include <pypto_dump.h>
 __simt_vf__ __launch_bounds__(1) inline void atomic_discard_probe(__gm__ int32_t* dst_0)
 {
-    auto __simt_atomic_result_0 = atomicAdd(dst_0 + (static_cast<int64_t>((static_cast<int64_t>((0 * 32)) + 0))), 1);
+    auto __simt_atomic_result_0 = atomicAdd(dst_0 + ((0 * (static_cast<int64_t>(32)) + 0 * (static_cast<int64_t>(1)))), 1);
     return;
 }
 
@@ -35,12 +35,12 @@ __simt_vf__ __launch_bounds__(1) inline void atomic_half_probe(__ubuf__ half* ub
     atomicAdd(ub_bf16_0 + (static_cast<int64_t>((static_cast<int64_t>((0 * 16)) + 0))), ((bfloat16_t)1.0f));
     atomicMax(ub_bf16_0 + (static_cast<int64_t>((static_cast<int64_t>((0 * 16)) + 1))), ((bfloat16_t)2.0f));
     atomicMin(ub_bf16_0 + (static_cast<int64_t>((static_cast<int64_t>((0 * 16)) + 2))), ((bfloat16_t)3.0f));
-    atomicAdd(gm_fp16_0 + (static_cast<int64_t>((static_cast<int64_t>((0 * 3)) + 0))), ((half)1.0f));
-    atomicMax(gm_fp16_0 + (static_cast<int64_t>((static_cast<int64_t>((0 * 3)) + 1))), ((half)2.0f));
-    atomicMin(gm_fp16_0 + (static_cast<int64_t>((static_cast<int64_t>((0 * 3)) + 2))), ((half)3.0f));
-    atomicAdd(gm_bf16_0 + (static_cast<int64_t>((static_cast<int64_t>((0 * 3)) + 0))), ((bfloat16_t)1.0f));
-    atomicMax(gm_bf16_0 + (static_cast<int64_t>((static_cast<int64_t>((0 * 3)) + 1))), ((bfloat16_t)2.0f));
-    atomicMin(gm_bf16_0 + (static_cast<int64_t>((static_cast<int64_t>((0 * 3)) + 2))), ((bfloat16_t)3.0f));
+    atomicAdd(gm_fp16_0 + ((0 * (static_cast<int64_t>(3)) + 0 * (static_cast<int64_t>(1)))), ((half)1.0f));
+    atomicMax(gm_fp16_0 + ((0 * (static_cast<int64_t>(3)) + 1 * (static_cast<int64_t>(1)))), ((half)2.0f));
+    atomicMin(gm_fp16_0 + ((0 * (static_cast<int64_t>(3)) + 2 * (static_cast<int64_t>(1)))), ((half)3.0f));
+    atomicAdd(gm_bf16_0 + ((0 * (static_cast<int64_t>(3)) + 0 * (static_cast<int64_t>(1)))), ((bfloat16_t)1.0f));
+    atomicMax(gm_bf16_0 + ((0 * (static_cast<int64_t>(3)) + 1 * (static_cast<int64_t>(1)))), ((bfloat16_t)2.0f));
+    atomicMin(gm_bf16_0 + ((0 * (static_cast<int64_t>(3)) + 2 * (static_cast<int64_t>(1)))), ((bfloat16_t)3.0f));
     return;
 }
 
@@ -58,16 +58,16 @@ __simt_vf__ __launch_bounds__(32) inline void atomic_probe_version_1(__gm__ int6
     auto tid_0 = (threadIdx.x + threadIdx.y * blockDim.x + threadIdx.z * blockDim.x * blockDim.y);
     auto __simt_atomic_result_0 = atomicAdd(dst_0 + (tid_0), 1);
     auto _expr_tmp_0_0 = __simt_atomic_result_0;
-    *((__gm__ int64_t*)old_values_0 + static_cast<int64_t>((static_cast<int64_t>((0 * 32)) + ((int64_t)tid_0)))) = _expr_tmp_0_0;
+    *((__gm__ int64_t*)old_values_0 + (0 * (static_cast<int64_t>(32)) + tid_0 * (static_cast<int64_t>(1)))) = _expr_tmp_0_0;
     return;
 }
 
 __simt_vf__ __launch_bounds__(32) inline void atomic_probe_version_2(__gm__ int64_t* dst_0, __gm__ int64_t* old_values_0)
 {
     auto tid_0 = (threadIdx.x + threadIdx.y * blockDim.x + threadIdx.z * blockDim.x * blockDim.y);
-    auto __simt_atomic_result_0 = atomicAdd(dst_0 + (static_cast<int64_t>((static_cast<int64_t>((0 * 32)) + 0))), 1);
+    auto __simt_atomic_result_0 = atomicAdd(dst_0 + ((0 * (static_cast<int64_t>(32)) + 0 * (static_cast<int64_t>(1)))), 1);
     auto _expr_tmp_0_0 = __simt_atomic_result_0;
-    *((__gm__ int64_t*)old_values_0 + static_cast<int64_t>((static_cast<int64_t>((0 * 32)) + ((int64_t)tid_0)))) = _expr_tmp_0_0;
+    *((__gm__ int64_t*)old_values_0 + (0 * (static_cast<int64_t>(32)) + tid_0 * (static_cast<int64_t>(1)))) = _expr_tmp_0_0;
     return;
 }
 

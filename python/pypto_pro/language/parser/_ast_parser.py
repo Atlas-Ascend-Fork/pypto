@@ -899,8 +899,6 @@ class ASTParser(
         subject = f"SIMT kernel Tensor parameter '{param_name}'"
         with current_span(param_span):
             _validate_simt_tensor_type(param_type, subject)
-        if any(dim.value == -1 for dim in param_type.shape):
-            raise InvalidType(f"{subject} requires a static shape", span=param_span)
 
     def _validate_vf_constant_annotation(self, arg: ast.arg, parameter_index: int, value: Any) -> None:
         if self.type_resolver._resolve_tensor_direction(arg.annotation) is Local:
@@ -1022,7 +1020,7 @@ class ASTParser(
             raise NotSupported(f"VF parameter '{arg.arg}' cannot accept an aggregate reference", span=span)
         if arg.annotation is not None and not is_local:
             annotated_type = self.type_resolver.resolve_param_type(
-                arg.annotation, parameter_name=arg.arg, parameter_index=parameter_index
+                arg.annotation, parameter_name=arg.arg, parameter_index=parameter_index, callsite_type=callsite_type
             )
             with current_span(span):
                 _check_type_compatible(annotated_type, callsite_type, what="VF parameter", name=arg.arg)

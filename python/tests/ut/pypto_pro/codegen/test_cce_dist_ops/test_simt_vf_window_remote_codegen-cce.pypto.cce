@@ -35,7 +35,7 @@ __simt_callee__ inline void _remote_view_callee(__gm__ pypto::dist::Window* win_
     auto signal_0 = reinterpret_cast<__gm__ int32_t*>(pypto::dist::RemotePtrSimt(reinterpret_cast<__gm__ pypto::dist::Window*>(win_0), reinterpret_cast<int64_t>(buf_0), static_cast<int32_t>(peer_0)));
     auto tid_0 = (threadIdx.x + threadIdx.y * blockDim.x + threadIdx.z * blockDim.x * blockDim.y);
     uint32_t _tuple_anchor_3_0[] = {static_cast<uint32_t>(tid_0)};
-    auto __simt_atomic_result_0 = atomicAdd(signal_0 + (tid_0), 1);
+    auto __simt_atomic_result_0 = atomicAdd(signal_0 + ((tid_0 * (static_cast<int64_t>(1)))), 1);
     return;
 }
 

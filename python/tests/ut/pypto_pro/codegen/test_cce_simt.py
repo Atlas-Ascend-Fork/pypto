@@ -18,7 +18,7 @@ native tests. Device coverage lives in the sanitizer ST test_sanitizer_simt.py.
 import re
 from tempfile import TemporaryDirectory
 
-from pypto_pro._errors import DynamicShapeUnsupported, NotSupported
+from pypto_pro._errors import NotSupported
 import pypto_pro.language as pl
 from pypto_pro.runtime.kernel import parse_target_program
 from pypto_pro.runtime.sanitizer_replay import RECORD_MAGIC, ScalarAxisRecord
@@ -410,8 +410,8 @@ def test_simt_constant_specialization_matches_helper_and_launch_signatures():
         assert len(parameters.split(",")) == parameter_count
     for name in ("entry", "entry_version_1", "entry_version_2"):
         assert f"cce::async_invoke<{name}>" in cpp
-    assert "+ 0) = 1;" in _simt_function_source(cpp, "store")
-    assert "+ 1) = 2;" in _simt_function_source(cpp, "store_version_1")
+    assert "+ (0 * (static_cast<int64_t>(1)))) = 1;" in _simt_function_source(cpp, "store")
+    assert "+ (1 * (static_cast<int64_t>(1)))) = 2;" in _simt_function_source(cpp, "store_version_1")
 
 
 def test_simt_tile_codegen_emits_direct_cce_function_launch_and_ub_accesses():
@@ -540,7 +540,8 @@ def _scalar_offset_paths_kernel(index_dtype, columns):
 @pytest.mark.parametrize(
     ("index_dtype", "columns", "golden_name"),
     [(pl.DT_UINT32, 1, "scalar_offset_uint32_unit_stride"),
-     (pl.DT_UINT64, 2, "scalar_offset_uint64")],
+     (pl.DT_UINT64, 2, "scalar_offset_uint64"),
+     (pl.DT_UINT64, pl.DYNAMIC, "scalar_offset_dynamic_columns")],
 )
 def test_scalar_coordinate_lowering_agrees_across_simd_and_simt(
     index_dtype, columns, golden_name, simt_arch, assert_kernel_source,
@@ -549,6 +550,10 @@ def test_scalar_coordinate_lowering_agrees_across_simd_and_simt(
     # The complete source pins integer promotion and unit-stride behavior.
     assert_kernel_source(_scalar_offset_paths_kernel(index_dtype, columns), arch=simt_arch, case=golden_name)
 
+
+def test_simt_static_stride_widens_uint32_product():
+    cpp = _compile_to_cce(_scalar_offset_paths_kernel(pl.DT_UINT32, 65536))
+    assert "row_0 * (static_cast<int64_t>(65536))" in _simt_function_source(cpp, "simt_read")
 
 
 @pytest.mark.parametrize("index_dtype,columns", [(pl.DT_UINT32, 1), (pl.DT_UINT64, 2)])
@@ -628,15 +633,17 @@ def test_non_simt_coordinates_preserve_dynamic_tensor_dimensions():
             assert bound.kwargs["axis"] == axis
 
 
-def test_explicit_getval_setval_keep_linear_offsets():
+@pytest.mark.parametrize("layout", [pl.ND, pl.NZ])
+def test_explicit_getval_setval_keep_linear_offsets(layout):
     from pypto.pypto_impl.ir import SANITIZER_RECORD_MAGIC
 
     @pl.jit(auto_mutex=False)
-    def kernel(data: pl.Tensor[[4, 4], pl.DT_INT32], offset: pl.DT_INT64):
+    def kernel(data: pl.Tensor[[4, 4], pl.DT_INT32, layout], offset: pl.DT_INT64):
         with pl.section_vector():
             pl.setval(data, offset, pl.getval(data, offset))
 
-    _compile_to_cce(kernel, sanitizer=False)
+    cpp = _compile_to_cce(kernel, sanitizer=False)
+    assert cpp.count("data_0.data() + offset_0") == 2
     _compile_to_cce(kernel, sanitizer=True)
     program = _sanitized_program(kernel)
     calls = list(_statement_calls(program.get_function("kernel").body))
@@ -819,6 +826,75 @@ def test_simt_kernel_codegen_emits_implementation_and_headers():
     assert "#include <pto/pto-inst.hpp>" in mixed_cpp
     assert "using namespace pto" in mixed_cpp
     assert "#include <pypto_dump.h>" in mixed_cpp
+
+
+def test_simt_kernel_derives_dynamic_strides_for_scalar_and_atomic_access():
+    @pl.jit(mode="simt", max_threads=32)
+    def kernel(x: pl.Tensor[[2, pl.DYNAMIC, pl.DYNAMIC], pl.DT_INT32]):
+        col = pl.simt.thread_idx().x
+        if col < x.shape[2]:
+            pl.simt.atomic_add(x, [1, x.shape[1] - 1, col], x[0, 0, col])
+
+    signature, body = _simt_function_source(_compile_to_cce(kernel), "kernel_impl").split("\n", 1)
+    assert signature.endswith("(int32_t* x_0, int64_t __pypto_dyn_x_0_d1, int64_t __pypto_dyn_x_0_d2)")
+    for access in ("(x_0)[", "__atomic_add("):
+        line = next(line for line in body.splitlines() if access in line)
+        assert "__pypto_dyn_x_0_d1 * __pypto_dyn_x_0_d2" in line
+        assert " * (__pypto_dyn_x_0_d2)" in line
+    assert "__pypto_dyn_x_0_s" not in body
+    assert ".GetShape(" not in body and ".GetStride(" not in body
+
+
+def test_simt_kernel_nz_scalar_and_atomic_access_use_logical_coordinates():
+    @pl.jit(mode="simt", max_threads=32)
+    def kernel(x: pl.Tensor[[2, pl.DYNAMIC, pl.DYNAMIC], pl.DT_INT32, pl.NZ]):
+        col = pl.simt.thread_idx().x
+        if col < x.shape[2]:
+            pl.simt.atomic_add(x, [1, 1, col], x[0, 2, col])
+
+    signature, body = _simt_function_source(_compile_to_cce(kernel), "kernel_impl").split("\n", 1)
+    assert signature.endswith("(int32_t* x_0, int64_t __pypto_dyn_x_0_d1, int64_t __pypto_dyn_x_0_d2)")
+    rows = "((__pypto_dyn_x_0_d1 + 15) / 16 * 16)"
+    cols = "((__pypto_dyn_x_0_d2 + 7) / 8 * 8)"
+    for access, batch, row in (("(x_0)[", 0, 2), ("__atomic_add(", 1, 1)):
+        line = next(line for line in body.splitlines() if access in line)
+        assert f"{batch} * {rows} * {cols} + (col_0 / 8) * {rows} * 8 + {row} * 8 + col_0 % 8" in line
+
+
+def test_simt_kernel_stride_uses_static_inner_stride():
+    @pl.jit(mode="simt", max_threads=1)
+    def kernel(x: pl.Tensor[[2, pl.DYNAMIC, 8], pl.DT_INT32], out: pl.Tensor[[1], pl.DT_INT64]):
+        out[0] = x.stride[0]
+
+    body = _simt_function_source(_compile_to_cce(kernel), "kernel_impl")
+    assert "__pypto_dyn_x_0_d1 * static_cast<int64_t>(8)" in body
+    assert "__pypto_dyn_x_0_s" not in body
+
+
+def test_simt_kernel_forwards_dynamic_tensor_metadata_to_nested_helpers():
+    @pl.jit(mode="simt", max_threads=32)
+    def kernel(
+        src: pl.Tensor[[2, pl.DYNAMIC], pl.DT_INT32],
+        delta: pl.DT_INT32,
+        dst: pl.Tensor[[pl.DYNAMIC, 32], pl.DT_INT32],
+    ):
+        index = pl.simt.linear_thread_idx()
+        if index < src.shape[1]:
+            _callee_apply(dst, src, index, delta)
+
+    cpp = _compile_to_cce(kernel)
+    signature, body = _simt_function_source(cpp, "kernel_impl").split("\n", 1)
+    assert signature.endswith("int32_t* src_0, int32_t delta_0, int32_t* dst_0, "
+                              "int64_t __pypto_dyn_src_0_d1, int64_t __pypto_dyn_dst_0_d0)")
+    assert "__pypto_dyn_dst_0_s0" not in cpp
+    assert "__pypto_dyn_src_0_s0" not in body
+    assert ("_callee_apply(dst_0, src_0, index_0, delta_0, __pypto_dyn_dst_0_d0, "
+            "__pypto_dyn_src_0_d1, __pypto_dyn_src_0_d1);" in body)
+    helper = _simt_function_source(cpp, "_callee_apply")
+    assert ("int64_t __pypto_dyn_dst_0_d0, int64_t __pypto_dyn_src_0_d1, "
+            "int64_t __pypto_dyn_src_0_s0)" in helper)
+    assert "_callee_load(src_0, index_0, __pypto_dyn_src_0_d1, __pypto_dyn_src_0_s0);" in helper
+    assert "int64_t __pypto_dyn_src_0_s0 =" not in helper
 
 
 @pytest.mark.parametrize("mode", ["simt", "simd"])
@@ -1995,7 +2071,7 @@ def test_tile_valid_shape_reports_effective_region_instead_of_allocation():
 
 
 @pytest.mark.parametrize("view", ["direct", "selected", "dynamic_stride"])
-def test_simt_launch_rejects_noncontiguous_tensor(view):
+def test_simt_launch_uses_nonunit_innermost_stride(view):
     @pl.vector_function(mode="simt", max_threads=1)
     def write(data):
         data[1] = 5
@@ -2009,23 +2085,189 @@ def test_simt_launch_rejects_noncontiguous_tensor(view):
                     selected = pl.make_tensor(b, [4], [2])
             write[1](selected)
 
-    with pytest.raises(NotSupported, match="contiguous"):
-        _compile_to_cce(kernel)
+    cpp = _compile_to_cce(kernel)
+    launch = next(line for line in cpp.splitlines() if "async_invoke<write>" in line)
+    signature, body = _simt_function_source(cpp, "write").split("\n", 1)
+    if view == "dynamic_stride":
+        assert signature.endswith(", int64_t __pypto_dyn_data_0_s0)")
+        assert launch.endswith(", selected_0.GetStride(0));")
+        assert "1 * (__pypto_dyn_data_0_s0)" in body
+    else:
+        assert "__pypto_dyn_" not in signature and "GetStride" not in launch
+        assert "1 * (static_cast<int64_t>(2))" in body
 
 
-# Host: simt.launch retains the existing static Tensor shape contract.
-def test_simt_launch_rejects_dynamic_tensor_shape():
+@pytest.mark.parametrize("sanitizer", [False, True])
+def test_simt_launch_forwards_dynamic_tensor_shape(sanitizer):
     @pl.vector_function(mode="simt", max_threads=1)
     def dynamic_access(data):
-        pl.simt.atomic_add(data, [0, 0, 0], 1)
+        pl.simt.atomic_add(data, [data.shape[0] - 1, data.shape[1] - 1, data.shape[2] - 1], 1)
 
     @pl.jit
-    def kernel(data: pl.Tensor[[pl.DYNAMIC, pl.DYNAMIC, pl.DYNAMIC], pl.DT_INT32]):
+    def kernel(x: pl.Tensor[[pl.DYNAMIC, pl.DYNAMIC, pl.DYNAMIC], pl.DT_INT32]):
         with pl.section_vector():
-            dynamic_access[1](data)
+            dynamic_access[1](x)
 
-    with pytest.raises(DynamicShapeUnsupported, match="must have a static shape"):
-        _compile_to_cce(kernel)
+    cpp = _compile_to_cce(kernel, sanitizer=sanitizer)
+    launch = next(line for line in cpp.splitlines() if "async_invoke<dynamic_access>" in line)
+    signature, body = _simt_function_source(cpp, "dynamic_access").split("\n", 1)
+    assert launch.endswith(
+        ", x_0.GetShape(0), x_0.GetShape(1), x_0.GetShape(2), x_0.GetStride(0), x_0.GetStride(1));"
+    )
+    assert signature.endswith(
+        ", int64_t __pypto_dyn_data_0_d0, int64_t __pypto_dyn_data_0_d1, int64_t __pypto_dyn_data_0_d2"
+        ", int64_t __pypto_dyn_data_0_s0, int64_t __pypto_dyn_data_0_s1)"
+    )
+    atomic = next(line for line in body.splitlines() if "atomicAdd(" in line)
+    assert "__pypto_dyn_data_0_s0" in atomic and "__pypto_dyn_data_0_s1" in atomic
+    assert "__pypto_dyn_x_" not in body
+    for axis in range(3):
+        assert f"__pypto_dyn_data_0_d{axis}" in body
+    if sanitizer:
+        function = _sanitized_program(kernel).get_function("dynamic_access")
+        _assert_axis_records_before_accesses(function, 1)
+        records = [call for call in _statement_calls(function.body) if call.name == "block.sanitizer_log"]
+        for axis, record in enumerate(records):
+            bound = record.args[6].left.operand
+            assert isinstance(bound, ir.Call) and bound.name == "tensor.shape"
+            assert bound.args[0].same_as(function.params[0])
+            assert bound.kwargs["axis"] == axis
+
+
+def test_simt_dynamic_tensor_dims_follow_formals_across_calls():
+    @pl.vector_function(mode="simt")
+    def copy_last(dst, src):
+        dst[1, dst.stride[0] - 1] = src[1, src.shape[1] - 1]
+
+    @pl.vector_function(mode="simt", max_threads=1)
+    def entry(a, b):
+        copy_last(b, a)
+
+    @pl.jit
+    def kernel(x: pl.Tensor[[2, pl.DYNAMIC], pl.DT_INT32], y: pl.Tensor[[2, pl.DYNAMIC], pl.DT_INT32]):
+        with pl.section_vector():
+            entry[1](x, x)
+            entry[1](x, y)
+
+    cpp = _compile_to_cce(kernel)
+    launches = [line for line in cpp.splitlines() if "async_invoke<entry" in line]
+    assert len(launches) == 2
+    assert launches[0].endswith(", x_0.GetShape(1), x_0.GetStride(0), x_0.GetShape(1), x_0.GetStride(0));")
+    assert launches[1].endswith(", x_0.GetShape(1), x_0.GetStride(0), y_0.GetShape(1), y_0.GetStride(0));")
+    vf = _simt_function_source(cpp, "entry")
+    assert ("int64_t __pypto_dyn_a_0_d1, int64_t __pypto_dyn_a_0_s0, "
+            "int64_t __pypto_dyn_b_0_d1, int64_t __pypto_dyn_b_0_s0)") in vf
+    assert ("copy_last(b_0, a_0, __pypto_dyn_b_0_d1, __pypto_dyn_b_0_s0, "
+            "__pypto_dyn_a_0_d1, __pypto_dyn_a_0_s0);") in vf
+    helper = _simt_function_source(cpp, "copy_last")
+    assert ("int64_t __pypto_dyn_dst_0_d1, int64_t __pypto_dyn_dst_0_s0, "
+            "int64_t __pypto_dyn_src_0_d1, int64_t __pypto_dyn_src_0_s0)") in helper
+    # dst.stride[0] and the store offset read the same forwarded stride.
+    assert helper.split("\n", 1)[1].count("__pypto_dyn_dst_0_s0") == 2
+    assert "__pypto_dyn_dst_0_d0" not in helper
+    assert ".GetStride(" not in helper
+
+
+@pytest.mark.parametrize("layout", [pl.ND, pl.DN, pl.NZ])
+def test_simt_dynamic_tensor_and_tile_dims_reach_nested_helpers(layout):
+    @pl.jit
+    def kernel(x: pl.Tensor[[pl.DYNAMIC, pl.DYNAMIC], pl.DT_INT32], delta: pl.DT_INT32):
+        tile_type = pl.TileType(
+            shape=[16, 64], dtype=pl.DT_INT32, target_memory=pl.MemorySpace.Vec, valid_shape=[-1, -1], layout=layout
+        )
+        dst = pl.make_tile(tile_type, addr=0)
+        with pl.section_vector():
+            pl.set_validshape(dst, [x.shape[0], x.shape[1] - 1])
+            _callee_entry[32](dst, x, delta)
+
+    cpp = _compile_to_cce(kernel)
+    launch = next(line for line in cpp.splitlines() if "async_invoke<_callee_entry>" in line)
+    assert "GetValidRow()" in launch and "GetValidCol()" in launch
+    assert launch.endswith(", delta_0, x_0.GetShape(0), x_0.GetShape(1), x_0.GetStride(0));")
+    entry = _simt_function_source(cpp, "_callee_entry")
+    assert ("_callee_apply(dst_0, dst_0__valid_row, dst_0__valid_col, src_0, tid_0, delta_0, "
+            "__pypto_dyn_src_0_d0, __pypto_dyn_src_0_d1, __pypto_dyn_src_0_s0);") in entry
+    helper = _simt_function_source(cpp, "_callee_apply")
+    assert ("_callee_load(src_0, index_0, __pypto_dyn_src_0_d0, __pypto_dyn_src_0_d1, "
+            "__pypto_dyn_src_0_s0);") in helper
+
+
+@pytest.mark.parametrize("runtime_stride", [False, True])
+def test_simt_launch_uses_dynamic_tensor_with_explicit_stride(runtime_stride):
+    @pl.vector_function(mode="simt", max_threads=1)
+    def entry(data):
+        data[1, 0] = 1
+
+    @pl.jit
+    def kernel(x: pl.Tensor[[pl.DYNAMIC, 32], pl.DT_INT32]):
+        with pl.section_vector():
+            if runtime_stride:
+                # Both the explicit pitch and an inferred pitch would normalize to -1.
+                view = pl.make_tensor(x, shape=[2, x.shape[0]], stride=[x.shape[0] + 1, 1])
+            else:
+                view = pl.make_tensor(x, shape=[x.shape[0], 16], stride=[32, 1])
+            entry[1](view)
+
+    cpp = _compile_to_cce(kernel)
+    launch = next(line for line in cpp.splitlines() if "async_invoke<entry>" in line)
+    signature, body = _simt_function_source(cpp, "entry").split("\n", 1)
+    if runtime_stride:
+        assert launch.endswith(", view_0.GetShape(1), view_0.GetStride(0));")
+        assert signature.endswith(", int64_t __pypto_dyn_data_0_d1, int64_t __pypto_dyn_data_0_s0)")
+        assert "1 * (__pypto_dyn_data_0_s0)" in body and "__pypto_dyn_data_0_d1" not in body
+    else:
+        assert launch.endswith(", view_0.GetShape(0));")
+        assert signature.endswith(", int64_t __pypto_dyn_data_0_d0)")
+        assert "1 * (static_cast<int64_t>(32))" in body
+
+
+def test_simt_nd_and_nz_specializations_forward_different_metadata():
+    @pl.vector_function(mode="simt")
+    def write(data):
+        data[1, 17] = 5
+
+    @pl.vector_function(mode="simt", max_threads=1)
+    def entry(data):
+        write(data)
+
+    @pl.jit
+    def kernel(
+        x: pl.Tensor[[32, pl.DYNAMIC], pl.DT_INT32],
+        y: pl.Tensor[[32, pl.DYNAMIC], pl.DT_INT32, pl.NZ],
+    ):
+        with pl.section_vector():
+            entry[1](x)
+            entry[1](y)
+
+    cpp = _compile_to_cce(kernel)
+    nd = next(line for line in cpp.splitlines() if "async_invoke<entry>" in line)
+    nz = next(line for line in cpp.splitlines() if "async_invoke<entry_version_1>" in line)
+    assert nd.endswith(", x_0.GetShape(1), x_0.GetStride(0));")
+    assert nz.endswith(", y_0.GetShape(1));")
+    assert "write_version_1(data_0, __pypto_dyn_data_0_d1);" in _simt_function_source(cpp, "entry_version_1")
+    assert "1 * (__pypto_dyn_data_0_s0)" in _simt_function_source(cpp, "write")
+    nz_write = _simt_function_source(cpp, "write_version_1")
+    assert "(17 / 8) * ((32 + 15) / 16 * 16) * 8 + 1 * 8 + 17 % 8" in nz_write
+
+
+def test_simt_specializes_equal_shapes_with_different_static_strides():
+    @pl.vector_function(mode="simt", max_threads=1)
+    def write(data):
+        data[1, 2] = 5
+
+    @pl.jit
+    def kernel(x: pl.Tensor[[4, 8], pl.DT_INT32]):
+        with pl.section_vector():
+            dense = pl.make_tensor(x, [2, 4])
+            window = pl.tensor_view(x, [1, 0], [2, 4])
+            write[1](dense)
+            write[1](window)
+
+    cpp = _compile_to_cce(kernel)
+    assert "1 * (static_cast<int64_t>(4))" in _simt_function_source(cpp, "write")
+    assert "1 * (static_cast<int64_t>(8))" in _simt_function_source(cpp, "write_version_1")
+    launches = [line for line in cpp.splitlines() if "async_invoke<write" in line]
+    assert len(launches) == 2 and all("GetStride" not in line for line in launches)
 
 
 # -----------------------------------------------------------------------------------------------------------

@@ -27,7 +27,6 @@ from pypto_pro.ir.op._op_registry import _AST_OP_REGISTRY, _OP_REGISTRY
 
 from ..._errors import (
     BadFd,
-    DynamicShapeUnsupported,
     InvalidArgument,
     InvalidOperation,
     InvalidShape,
@@ -359,18 +358,25 @@ def _is_const_arg(arg: Any) -> bool:
 
 
 def _types_compatible(annotated: ir.Type, actual: ir.Type) -> bool:
-    """Check the type kind and require matching dtypes where applicable.
-
-    Ignores shape/memref/layout details. ``UnknownType`` is compatible with anything.
-    """
+    """Match kind, dtype, shape and Tensor layout. Expected Tensor dimensions of -1 are wildcards."""
 
     if isinstance(annotated, ir.UnknownType) or isinstance(actual, ir.UnknownType):
         return True
     if isinstance(annotated, (ir.ScalarType, ir.PtrType, ir.RegType)):
         return ir.structural_equal(annotated, actual)
-    # TensorType / TileType both derive from ShapedType; compare dtype, ignore shape/memref.
     if isinstance(annotated, ir.ShapedType) and isinstance(actual, ir.ShapedType):
-        return type(annotated) is type(actual) and annotated.dtype == actual.dtype
+        if type(annotated) is not type(actual) or annotated.dtype != actual.dtype:
+            return False
+        if isinstance(annotated, ir.TensorType) and annotated.tensor_view.layout != actual.tensor_view.layout:
+            return False
+        if len(annotated.shape) != len(actual.shape):
+            return False
+        for expected, received in zip(annotated.shape, actual.shape):
+            if isinstance(annotated, ir.TensorType) and isinstance(expected, ir.ConstInt) and expected.value == -1:
+                continue
+            if not ir.structural_equal(expected, received):
+                return False
+        return True
     if isinstance(annotated, ir.TupleType) and isinstance(actual, ir.TupleType):
         if len(annotated.types) != len(actual.types):
             return False
@@ -394,10 +400,10 @@ def _validate_simt_tensor_type(tensor_type: ir.TensorType, subject: str) -> None
             hint="Use a byte-addressable Tensor element type such as pl.DT_UINT8 or wider.",
             parser_retry=True,
         )
-    if tensor_type.tensor_view.layout not in (ir.Layout.ND, ir.Layout.NCHW, ir.Layout.NCDHW):
+    if tensor_type.tensor_view.layout not in (ir.Layout.ND, ir.Layout.NZ, ir.Layout.NCHW, ir.Layout.NCDHW):
         raise InvalidVal(
-            f"{subject} requires a contiguous layout (ND/NCHW/NCDHW)",
-            hint="Use pl.Tensor[[shape], dtype] or specify pl.ND explicitly.",
+            f"{subject} requires ND, NZ, NCHW or NCDHW layout",
+            hint="Use the default ND layout or specify pl.NZ, pl.NCHW or pl.NCDHW.",
             parser_retry=True,
         )
 
@@ -1103,18 +1109,6 @@ class CallParserMixin:
                 what=f"{kind} parameter",
                 name=param.name,
             )
-            if not _is_simt_func_type(callee.func_type) or not isinstance(actual.type, ir.TensorType):
-                continue
-
-            # SIMT receives a bare pointer and computes offsets from the static shape.
-            shape = actual.type.shape
-            if any(dim.value == -1 for dim in shape):
-                raise DynamicShapeUnsupported(f"SIMT Tensor parameter '{param.name}' must have a static shape")
-            expected = 1
-            for dim, stride in zip(reversed(shape), reversed(actual.type.tensor_view.stride)):
-                if stride.value != expected:
-                    raise NotSupported(f"SIMT Tensor parameter '{param.name}' requires contiguous static strides")
-                expected *= dim.value
 
     def _instantiate_vf_call(
         self,

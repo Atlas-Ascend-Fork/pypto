@@ -141,6 +141,35 @@ def test_simt_kernel_caller_emits_entry_and_launch(monkeypatch, tmp_path, max_th
     assert "__builtin_bit_cast" not in launch
 
 
+@pytest.mark.parametrize("arch", [NpuArch.DAV_3510, NpuArch.DAV_9201])
+def test_simt_kernel_caller_forwards_only_dynamic_extents(monkeypatch, tmp_path, arch):
+    @pl.jit(mode="simt", max_threads=32)
+    def copy_row(
+        x: pl.Tensor[[2, pl.DYNAMIC], pl.DT_INT32],
+        row: pl.DT_INT32,
+        out: pl.Tensor[[pl.DYNAMIC, pl.DYNAMIC], pl.DT_INT32],
+    ):
+        col = pl.simt.thread_idx().x
+        if col < x.shape[1]:
+            out[row, col] = x[1, col]
+
+    target = get_jit_compile_config().resolve_kernel_target(arch, has_cube=False, has_vector=True)
+    cg = jit._codegen(jit._parse_ir(copy_row, arch=arch, build_dir=str(tmp_path)))
+    monkeypatch.setattr(jit, "_compile_shared_library", lambda *_args: "unused.so")
+    jit._build_jit_so(cg, arch, clean_up=False, compile_timeout=30, target=target)
+    caller = (tmp_path / "call_kernel.cpp").read_text()
+
+    dims = ["__pypto_dyn_x_0_d1", "__pypto_dyn_out_0_d0", "__pypto_dyn_out_0_d1"]
+    tail = ", ".join(f"int64_t {name}" for name in dims)
+    args = ", ".join(["x_0", "row_0", "out_0", *dims])
+    assert f"copy_row_impl(int32_t* x_0, int32_t row_0, int32_t* out_0, {tail})" in cg.content
+    assert f"void copy_row(int32_t* x_0, int32_t row_0, int32_t* out_0, {tail})" in caller
+    assert f"::copy_row_impl({args});" in caller
+    launch = next(line for line in caller.splitlines() if "copy_row<<<" in line)
+    assert launch.endswith(", " + ", ".join(dims) + ");")
+    assert "__pypto_dyn_x_0_s0" not in caller and "__pypto_dyn_out_0_s0" not in caller
+
+
 def test_architecture_specific_mixed_geometry_is_independent(future_config):
     """A future 1:1 target must not overwrite the 1:2 rule of an existing architecture."""
     target_3510 = future_config.resolve_kernel_target(NpuArch.DAV_3510, has_cube=True, has_vector=True)

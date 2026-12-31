@@ -17,8 +17,9 @@ import ast
 from typing import TYPE_CHECKING, Any
 
 from pypto_pro import DataType, ir
-from pypto_pro._errors import InvalidArgument, InvalidType
+from pypto_pro._errors import InvalidArgument, InvalidShape, InvalidType, InvalidVal
 import pypto_pro.language as pl
+from pypto_pro.language.parser._call_parser import _types_compatible
 from pypto_pro.language.parser._expr_evaluator import ExprEvaluator
 from pypto_pro.language.parser._type_resolver import TypeResolver
 from pypto_pro.runtime.kernel import parse_target_program
@@ -80,6 +81,68 @@ def test_resolve_dynamic_policy_and_int_variable_mixed():
     tensor_type = resolver.resolve_param_type(node, parameter_name="x")
     assert isinstance(tensor_type.shape[0], ir.ConstInt)
     assert tensor_type.shape[1].value == 64
+
+
+def test_callsite_dynamic_axis_is_a_wildcard_only_in_the_annotation():
+    resolver = _make_resolver(closure_vars={"pl": pl})
+    node = ast.parse("pl.Tensor[[2, pl.DYNAMIC], pl.DT_FP32]", mode="eval").body
+    actual = ir.TensorType([2, 4], DataType.FP32)
+    annotated = resolver.resolve_param_type(node, parameter_name="x", callsite_type=actual)
+    assert [dim.value for dim in annotated.shape] == [2, -1]
+    assert _types_compatible(annotated, actual)
+    assert not _types_compatible(actual, annotated)
+
+
+@pytest.mark.parametrize("columns", [-1, 4])
+def test_callsite_binds_policy_axes_and_preserves_annotation_constraints(columns):
+    resolver = _make_resolver(closure_vars={"pl": pl})
+    node = ast.parse("pl.Tensor[[2, pl.DYNAMIC, pl.STATIC, ...], pl.DT_FP32]", mode="eval").body
+    actual = ir.TensorType([3, columns, 8, 16, 32], DataType.FP16)
+    annotated = resolver.resolve_param_type(node, parameter_name="x", callsite_type=actual)
+    assert [dim.value for dim in annotated.shape] == [2, -1, 8, 16, 32]
+    assert annotated.dtype == DataType.FP32
+
+    with pytest.raises(InvalidShape, match="without a concrete shape binding"):
+        resolver.resolve_param_type(node, parameter_name="x")
+
+
+@pytest.mark.parametrize("shape", ["[2, pl.DYNAMIC, 8]", "[2, pl.DYNAMIC, pl.DYNAMIC]"])
+def test_callsite_rank_mismatch_without_static_binding_is_rejected_by_type_check(shape):
+    resolver = _make_resolver(closure_vars={"pl": pl})
+    node = ast.parse(f"pl.Tensor[{shape}, pl.DT_FP32]", mode="eval").body
+    actual = ir.TensorType([2, 4], DataType.FP32)
+    annotated = resolver.resolve_param_type(node, parameter_name="x", callsite_type=actual)
+    assert not _types_compatible(annotated, actual)
+
+
+@pytest.mark.parametrize("shape, message", [
+    ("[2, pl.STATIC]", "STATIC axis 1"),
+    ("[2, ...]", "ellipsis axis 1"),
+    ("[2, pl.DYNAMIC, pl.STATIC]", "rank"),
+    ("[2, pl.STATIC, 8, ...]", "rank"),
+])
+def test_callsite_static_axes_require_existing_constant_dimensions(shape, message):
+    resolver = _make_resolver(closure_vars={"pl": pl})
+    actual = resolver.resolve_param_type(
+        ast.parse("pl.Tensor[[2, pl.DYNAMIC], pl.DT_FP32]", mode="eval").body, parameter_name="actual"
+    )
+    node = ast.parse(f"pl.Tensor[{shape}, pl.DT_FP32]", mode="eval").body
+    with pytest.raises(InvalidShape, match=message):
+        resolver.resolve_param_type(node, parameter_name="x", callsite_type=actual)
+
+
+@pytest.mark.parametrize("shape", [[16], [16, 64], [16, pl.DYNAMIC]])
+def test_inline_helper_rejects_incompatible_fixed_tensor_shape(shape):
+    def helper(x: pl.Tensor[[16, 32], pl.DT_INT32]):
+        x[0, 0] = 1
+
+    @pl.jit
+    def kernel(data: pl.Tensor[shape, pl.DT_INT32]):
+        with pl.section_vector():
+            helper(data)
+
+    with pytest.raises(InvalidVal, match="Parameter 'x' annotated as"):
+        parse_target_program(kernel, ir.SectionKind.Vector)
 
 
 def test_dynamic_policy_has_int64_scalar_type():

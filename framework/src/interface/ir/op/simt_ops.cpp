@@ -520,21 +520,27 @@ TypePtr DeduceSimtLaunchType(const std::vector<ExprPtr>& args,
                 << "simt.launch Tile argument has no memory reference";
             PRO_IR_CHECK(ExternalError::INVALID_TYPE, (*tileType->memref_)->GetMemorySpace() == MemorySpace::Vec)
                 << "simt.launch Tile argument must be a Vec-memory Tile";
-            PRO_IR_CHECK(ExternalError::INVALID_FORMAT, tileType->hardwareInfo_.has_value() &&
-                                                            tileType->hardwareInfo_->blayout == TileLayout::row_major &&
-                                                            tileType->hardwareInfo_->slayout == TileLayout::none_box)
-                << "simt.launch Tile argument must be an ND Vec Tile";
+            PRO_IR_CHECK(ExternalError::INVALID_FORMAT, tileType->hardwareInfo_.has_value())
+                << "simt.launch Tile argument has no layout information";
+            const auto& hw = *tileType->hardwareInfo_;
+            const bool isND = hw.blayout == TileLayout::row_major && hw.slayout == TileLayout::none_box;
+            const bool isDN = hw.blayout == TileLayout::col_major && hw.slayout == TileLayout::none_box;
+            const bool isNZ = hw.blayout == TileLayout::col_major && hw.slayout == TileLayout::row_major;
+            PRO_IR_CHECK(ExternalError::INVALID_FORMAT, isND || isDN || isNZ)
+                << "simt.launch Tile argument must use ND, DN or NZ layout";
         } else if (auto tensorType = As<TensorType>(argType)) {
             PRO_IR_CHECK(ExternalError::INVALID_SHAPE, !tensorType->shape_.empty())
                 << "simt.launch Tensor argument must have a non-empty shape";
             for (const auto& dim : tensorType->shape_) {
                 PRO_IR_CHECK(ExternalError::DYNAMIC_SHAPE_COMPUTE_UNSUPPORTED, As<ConstInt>(dim) != nullptr)
-                    << "simt.launch Tensor argument must have a static shape";
+                    << "simt.launch Tensor dimensions must be constants or -1";
             }
             PRO_IR_CHECK(ExternalError::INVALID_TYPE, tensorType->dtype_.GetBit() >= NUM_VALUE_8)
                 << "simt.launch Tensor argument has a sub-byte element dtype";
-            PRO_IR_CHECK(ExternalError::INVALID_FORMAT, tensorType->tensor_view_.layout == Layout::ND)
-                << "simt.launch Tensor argument must use ND layout";
+            const auto layout = tensorType->tensor_view_.layout;
+            PRO_IR_CHECK(ExternalError::INVALID_FORMAT, layout == Layout::ND || layout == Layout::NZ ||
+                                                            layout == Layout::NCHW || layout == Layout::NCDHW)
+                << "simt.launch Tensor argument must use ND, NZ, NCHW or NCDHW layout";
             PRO_IR_CHECK(ExternalError::INVALID_TYPE, As<Var>(args[i]) != nullptr)
                 << "simt.launch Tensor argument must be a Var";
         } else {

@@ -653,6 +653,26 @@ def test_t02_vec_nz_element_and_tile_offsets(device: str) -> None:
     _assert_nz_close("t02 vector tile offsets", tile_out, expected)
 
 
+@pl.jit(auto_mutex=False)
+def _vec_nz_scalar_copy(x: pl.Tensor[[32, pl.DYNAMIC], pl.DT_FP16, pl.NZ]):
+    with pl.section_vector():
+        x[5, 15] = x[1, 15]
+        x[5, 16] = x[1, 16]
+        x[5, 17] = x[1, 17]
+
+
+@pytest.mark.soc("950", "960")
+def test_vec_nz_scalar_access_across_c0(device: str) -> None:
+    # FP16 has 16 lanes per NZ panel. Check both sides of the first panel boundary.
+    expected = torch.arange(32 * 48, dtype=torch.float32).reshape(32, 48).to(torch.float16)
+    data = _to_nz(expected, device)
+    _vec_nz_scalar_copy[1](data)
+    torch.npu.synchronize()
+
+    expected[5, 15:18] = expected[1, 15:18]
+    _assert_nz_close("vector NZ scalar offsets", data, expected)
+
+
 _VEC_DTYPE_CASES = [
     ("int8", pl.DT_INT8, torch.int8, 32),
     ("fp8_e4m3", pl.DT_FP8E4M3FN, torch.float8_e4m3fn, 32),

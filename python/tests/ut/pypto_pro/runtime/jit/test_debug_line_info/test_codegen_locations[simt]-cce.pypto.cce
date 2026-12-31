@@ -16,7 +16,7 @@ __aicore__ inline void simt_kernel_impl(float* out_0)
 // line 57 "<tests>/test_debug_line_info.py"
     auto index_0 = threadIdx.x;
 // line 58 "<tests>/test_debug_line_info.py"
-    (out_0)[index_0] = 1.0f;
+    (out_0)[(index_0 * (static_cast<int64_t>(1)))] = 1.0f;
 // line 58 "<tests>/test_debug_line_info.py"
     return;
 // line 0

@@ -123,6 +123,7 @@ class TypeResolver:
         self.bound_signature = bound_signature
         self._parameter_name: str | None = None
         self._parameter_index: int | None = None
+        self._callsite_type: ir.Type | None = None
         self.param_directions: dict[int, TensorDirection] = {}
 
     @staticmethod
@@ -253,6 +254,7 @@ class TypeResolver:
         type_node: ast.expr,
         parameter_name: str | None = None,
         parameter_index: int | None = None,
+        callsite_type: ir.Type | None = None,
     ) -> "ir.Type":
         """Resolve AST type annotation to ir.Type for function parameters.
 
@@ -260,6 +262,7 @@ class TypeResolver:
             type_node: AST expression representing the type annotation
             parameter_name: Source parameter name used by shape policies
             parameter_index: Stable parameter position used by direction metadata
+            callsite_type: Actual argument type used to bind VF parameter shapes
 
         Returns:
             Resolved IR type
@@ -272,13 +275,16 @@ class TypeResolver:
 
         previous_parameter = self._parameter_name
         previous_index = self._parameter_index
+        previous_callsite = self._callsite_type
         self._parameter_name = parameter_name
         self._parameter_index = parameter_index
+        self._callsite_type = callsite_type
         try:
             resolved = self.resolve_type(type_node)
         finally:
             self._parameter_name = previous_parameter
             self._parameter_index = previous_index
+            self._callsite_type = previous_callsite
         if isinstance(resolved, ir.TupleType):
             raise NotSupported(
                 "Parameter type cannot be a tuple",
@@ -560,6 +566,43 @@ class TypeResolver:
             parser_retry=True,
         )
 
+    @staticmethod
+    def _bind_callsite_tensor_shape(spec: TensorShapeSpec, actual: ir.TensorType, span: ir.Span) -> list[ir.Expr]:
+        """Bind STATIC and ellipsis axes while preserving fixed and dynamic dimensions."""
+        from pypto_pro.runtime.shape_policy import DynamicDim, FixedDim, StaticDim, StaticTail
+
+        shape = actual.shape
+        explicit_rank = len(spec.dimensions) - (1 if spec.has_ellipsis else 0)
+        if len(shape) < explicit_rank:
+            raise InvalidShape(
+                f"Tensor parameter '{spec.parameter_name}' requires at least "
+                f"{explicit_rank} dimensions, got rank {len(shape)}",
+                span=span,
+                parser_retry=True,
+            )
+
+        def static_dim(axis: int, policy: str) -> ir.Expr:
+            if shape[axis].value == -1:
+                raise InvalidShape(
+                    f"Tensor parameter '{spec.parameter_name}' {policy} axis {axis} "
+                    "requires a constant caller dimension",
+                    span=span,
+                    parser_retry=True,
+                )
+            return shape[axis]
+
+        result: list[ir.Expr] = []
+        for axis, dim in enumerate(spec.dimensions):
+            if isinstance(dim, FixedDim):
+                result.append(ir.ConstInt(dim.value, DataType.INT64, span))
+            elif isinstance(dim, DynamicDim):
+                result.append(ir.ConstInt(-1, DataType.INT64, span))
+            elif isinstance(dim, StaticDim):
+                result.append(static_dim(axis, "STATIC"))
+            elif isinstance(dim, StaticTail):
+                result.extend(static_dim(i, "ellipsis") for i in range(axis, len(shape)))
+        return result
+
     def _resolve_annotation_shape(self, shape_node: ast.expr, type_name: str) -> list[int] | list[ir.Expr]:
         """Resolve a shaped annotation, applying a bound tensor policy when present."""
         parameter_name = self._parameter_name
@@ -586,6 +629,8 @@ class TypeResolver:
         try:
             shape_spec = TensorShapeSpec.from_annotation(parameter_name, 0, raw_shape)
             if shape_spec.requires_binding:
+                if isinstance(self._callsite_type, ir.TensorType):
+                    return self._bind_callsite_tensor_shape(shape_spec, self._callsite_type, span)
                 raise InvalidShape(
                     f"Tensor parameter '{parameter_name}' uses STATIC or ellipsis without a concrete shape binding",
                     span=span,
