@@ -14,6 +14,8 @@
 #include <cstddef>
 #include <cstdint>
 
+#define __noinline __attribute__((noinline))
+
 // The CANN device headers must come before pypto_assert.h: both CANN and PyPTO's
 // vendored debug headers define the same debug globals, and only the PyPTO copy defers
 // to the CANN include guards, so CANN has to be seen first.
@@ -31,12 +33,26 @@ namespace pypto::dist {
 
 // Lightweight poll/barrier backoff. Inline nops only: AscendC::Nop<N>() wraps the nops
 // in PipeBarrier<PIPE_ALL>, which is not a lightweight relaxation.
+// Small counts unroll fully. Large counts repeat 64-nop chunks (rounded down to a multiple
+// of 64): a non-unrolled loop costs ~10 extra control instructions per iteration, so a
+// per-nop loop is far too slow.
 template <int32_t kRelaxNopCount>
 __aicore__ inline void Relax()
 {
+    constexpr int32_t kUnrollLimit = 64;
+    if constexpr (kRelaxNopCount <= kUnrollLimit) {
+#pragma unroll
+        for (int32_t i = 0; i < kRelaxNopCount; ++i) {
+            asm volatile("nop");
+        }
+    } else {
 #pragma unroll 1
-    for (int32_t i = 0; i < kRelaxNopCount; ++i) {
-        asm volatile("nop");
+        for (int32_t i = 0; i < kRelaxNopCount / kUnrollLimit; ++i) {
+#pragma unroll
+            for (int32_t j = 0; j < kUnrollLimit; ++j) {
+                asm volatile("nop");
+            }
+        }
     }
 }
 

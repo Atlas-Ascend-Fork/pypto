@@ -222,7 +222,7 @@ struct RoceChannel {
     __aicore__ inline uint32_t CqDepth() const { return queue_.cqDepth; }
 
     // Another AIV may have advanced either queue while we waited for the lock.
-    __aicore__ inline void Lock()
+    __aicore__ __noinline void Lock()
     {
         auto* lock = reinterpret_cast<__gm__ uint32_t*>(queue_.lockAddr);
         while (atomicCAS(lock, kDistLockFree, kDistLockHeld) != kDistLockFree) {
@@ -231,7 +231,7 @@ struct RoceChannel {
         RefreshQueueState();
     }
 
-    __aicore__ inline void Unlock()
+    __aicore__ __noinline void Unlock()
     {
         // Posts and polls already published their cursors. Flush deferred work
         // and order its doorbell before the next AIV acquires the lock.
@@ -643,18 +643,11 @@ private:
                CqPi() - queue_.cqTail < CqDepth() - kDistNearFullThreshold;
     }
 
+    // Send-space pressure slow path of ReserveSendSpace. Kept out of line: every op
+    // wrapper inlines ReserveSendSpace's fast check, but the wait loop is large and cold.
     template <int64_t kTimeout>
-    __aicore__ inline void ReserveSendSpace(uint32_t count)
+    __aicore__ __noinline void ReserveSendSpaceSlow(uint32_t count)
     {
-        if (HasSendSpace(count)) {
-            // The low watermark is a hint. Reclaim ready work without waiting.
-            const uint32_t freeSlots = SqDepth() - (SqPi() - queue_.sqTail);
-            if (freeSlots <= kDistNearFullThreshold && CounterBefore(queue_.cqTail, CqPi())) {
-                RingDoorbellIfPending();
-                PollCompletions<0, WaitMode::None>(CqPi(), kDistReclaimBatch);
-            }
-            return;
-        }
         const int64_t start = get_sys_cnt();
         RingDoorbellIfPending();
         do {
@@ -667,6 +660,23 @@ private:
             }
             PollCompletions<kTimeout, WaitMode::First>(CqPi(), kDistReclaimBatch);
         } while (!HasSendSpace(count));
+    }
+
+    // Direct posts and staged batches are both smaller than the ring. Keep
+    // the slot following the batch free for the invalid owner marker.
+    template <int64_t kTimeout>
+    __aicore__ inline void ReserveSendSpace(uint32_t count)
+    {
+        if (HasSendSpace(count)) {
+            // The low watermark is a hint. Reclaim ready work without waiting.
+            const uint32_t freeSlots = SqDepth() - (SqPi() - queue_.sqTail);
+            if (freeSlots <= kDistNearFullThreshold && CounterBefore(queue_.cqTail, CqPi())) {
+                RingDoorbellIfPending();
+                PollCompletions<0, WaitMode::None>(CqPi(), kDistReclaimBatch);
+            }
+            return;
+        }
+        ReserveSendSpaceSlow<kTimeout>(count);
     }
 
     __aicore__ inline void ReportCqeError(__gm__ uint8_t* cqe, uint32_t ownerQpn) const
@@ -708,7 +718,7 @@ private:
     }
 
     template <int64_t kTimeout, WaitMode kWait>
-    __aicore__ inline uint32_t PollCompletions(uint32_t target, uint32_t max = 0U)
+    __aicore__ __noinline uint32_t PollCompletions(uint32_t target, uint32_t max = 0U)
     {
         const uint32_t start = queue_.cqTail;
         if (!CounterBefore(start, target)) {

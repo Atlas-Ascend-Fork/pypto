@@ -169,7 +169,7 @@ __aicore__ inline __gm__ uint8_t* RemotePtr(__gm__ Window* win, int64_t local_pt
 }
 
 template <int64_t kTimeoutCycles, bool kFlushStore = true>
-__aicore__ inline void BarrierSync(__gm__ Window* win)
+__aicore__ __noinline void BarrierSync(__gm__ Window* win)
 {
     if constexpr (kFlushStore) {
         // Store flush: drain this AIV's outstanding MTE3 stores (e.g. a preceding pl.store
@@ -781,11 +781,11 @@ public:
     }
 
     // Reload both producer and consumer cursors after taking the cross-AIV lock.
-    __aicore__ inline void Lock()
+    __aicore__ __noinline void Lock()
     {
         __gm__ uint32_t* lock = LockWord();
         while (atomicCAS(lock, kDistLockFree, kDistLockHeld) != kDistLockFree) {
-            AscendC::Nop<kDistLockBackoff>(); // vendor backoff: reduce atomic contention
+            Relax<kDistLockBackoff>(); // reduce atomic contention
         }
         // The previous owner may have both posted and reclaimed work.
         info_->packed_head = AscendC::ReadGmBypassDCache(reinterpret_cast<__gm__ uint64_t*>(info_->sq_head_addr));
@@ -793,7 +793,7 @@ public:
         cqTail_ = CqCi();
     }
 
-    __aicore__ inline void Unlock()
+    __aicore__ __noinline void Unlock()
     {
         // Hand the cached producer state (head + expected CQEs) over before the next AIV
         // can read it. The store bypasses the DCache, which is what the vendor's
@@ -857,7 +857,7 @@ private:
     enum class CqWait { All, First, None };
 
     template <int64_t kTimeoutCycles, CqWait kWait = CqWait::All>
-    __aicore__ inline uint32_t PollCqUntil(uint32_t target, uint32_t max = 0U)
+    __aicore__ __noinline uint32_t PollCqUntil(uint32_t target, uint32_t max = 0U)
     {
         uint32_t tail = cqTail_;
         // A target already behind the consumed tail is satisfied; nothing to reclaim
@@ -925,15 +925,15 @@ public:
         return PollCqUntil<0, CqWait::None>(CqPi(), static_cast<uint32_t>(max));
     }
 
-    // Reserve SQ/CQ capacity for a single post or a staged batch.
+    // Capacity-pressure slow path of ReserveOrWait. Kept out of line: every op wrapper
+    // inlines ReserveOrWait's fast check, but the wait loop is large and cold.
     template <int64_t kTimeoutCycles>
-    __aicore__ inline void ReserveOrWait(uint32_t wqebbs, uint32_t completions)
+    __aicore__ __noinline void ReserveOrWaitSlow(uint32_t wqebbs, uint32_t completions)
     {
-        uint32_t sqDepth = info_->sq_depth;
-        uint32_t cqLimit = info_->cq_depth - kDistNearFullThreshold - completions;
-
-        uint32_t head = static_cast<uint32_t>(info_->packed_head);
-        uint32_t expected = static_cast<uint32_t>(info_->packed_head >> 32U);
+        const uint32_t sqDepth = info_->sq_depth;
+        const uint32_t cqLimit = info_->cq_depth - kDistNearFullThreshold - completions;
+        const uint32_t head = static_cast<uint32_t>(info_->packed_head);
+        const uint32_t expected = static_cast<uint32_t>(info_->packed_head >> 32U);
         int64_t start = 0;
         bool published = false;
 
@@ -965,6 +965,22 @@ public:
             // Wait for one completion, then reclaim only the already-ready prefix.
             PollCqUntil<kTimeoutCycles, CqWait::First>(expected, kDistReclaimBatch);
         }
+    }
+
+    // Reserve SQ/CQ capacity for a single post or a staged batch.
+    template <int64_t kTimeoutCycles>
+    __aicore__ inline void ReserveOrWait(uint32_t wqebbs, uint32_t completions)
+    {
+        const uint32_t sqDepth = info_->sq_depth;
+        const uint32_t cqLimit = info_->cq_depth - kDistNearFullThreshold - completions;
+        const uint32_t head = static_cast<uint32_t>(info_->packed_head);
+        const uint32_t expected = static_cast<uint32_t>(info_->packed_head >> 32U);
+        const uint32_t usedSq = head - sqTail_;
+        const uint32_t usedCq = expected - cqTail_;
+        if (usedSq <= sqDepth && wqebbs <= sqDepth - usedSq && usedCq <= cqLimit) {
+            return;
+        }
+        ReserveOrWaitSlow<kTimeoutCycles>(wqebbs, completions);
     }
 
 private:
