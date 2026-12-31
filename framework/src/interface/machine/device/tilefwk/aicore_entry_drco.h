@@ -3116,6 +3116,11 @@ INLINE void KernelEntryDrco(int64_t ffts_addr, int64_t inputs, int64_t outputs, 
 
         // 首个 devTask 紧跟 InitCtx 的整块 D-Cache 失效，入口到此处没有 devTask 镜像访问；
         // 跳过首任务的整块失效，后续 devTask 仍按原逻辑整块失效。
+        // 读队列指针时该行前 64 字节（DevStartArgsBase）可能以旧值残留在 L1；
+        // 首任务跳过整块失效，需按行单独失效，避免 leaf 读到旧输入地址。
+        if (devTaskIdx == 0) {
+            DRCO_DCCI_SINGLE_CACHE_LINE(state.base);
+        }
         UpdateCacheDevTask(&state.ctx, state.ctx.curLeafTaskParallelIdx, (int64_t)deviceTask->dynFuncDataList,
                            devTaskIdx != 0);
         __gm__ npu::tile_fwk::DrcoRootFuncList* rootFuncList = deviceTask->drcoRootFuncList;
