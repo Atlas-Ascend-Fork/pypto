@@ -122,9 +122,8 @@ pypto_pro.language.move(
 
 - 多块成对搬运约束（dst_tile/src_tile为tuple/list时）：
 
-  - 两端必须同为序列（等长、非空、按位置配对）；仅支持L1 Buffer → L0A Buffer/L0B Buffer（Mat→Left、Mat→Right），且两端通路一致。
-  - 源、目的layout必须相同：仅Mat NZ → L0A Buffer NZ、Mat ZN → L0B Buffer ZN这两种非转置组合会合并；其它布局组合（如Mat ND/NZ/ZZ → L0A Buffer、Mat ND/NZ/ZZ → L0B Buffer）的单块搬运走转置加载，成对形式退化为逐块搬运，结果与逐对调用pypto_pro.language.move一致。
-  - 每块为整数个分形：`16m 行 × k0 列`，其中`k0 = 32B / sizeof(dtype)`；同一段内（含源端与目的端）`m`一致，两端dtype相同。支持的dtype与单分形（m=1）块形状如下：
+  - 两端必须同为序列（等长、非空、按位置配对）。
+  - 支持的dtype与单分形（m=1）块形状如下，其中`k0 = 32B / sizeof(dtype)`：
 
   | dtype | k0 | 单分形块 |
   |---|---|---|
@@ -132,16 +131,20 @@ pypto_pro.language.move(
   | DT_INT8、DT_FP8E4M3FN、DT_FP8E5M2、DT_HF8 | 32 | 16×32 |
   | DT_FP32 | 8 | 16×8 |
 
-  - 不支持DT_INT16、DT_UINT16、DT_INT32、DT_UINT32、DT_UINT8、DT_FP8E8M0、64-bit类型和DT_BOOL，这些dtype在单Tile搬运的组合表中没有L1 Buffer → L0A Buffer/L0B Buffer组合（DT_UINT8仅UB→UB，以及L1 Buffer → L0A_MX Buffer/L0B_MX Buffer；FP8E8M0仅Mat→Scale*/MX与UB→UB）。
-  - DT_FP4E2M1、DT_FP4E1M2在单Tile搬运的组合表中支持L1 Buffer → L0A Buffer/L0B Buffer，但需走打包搬运路径，成对形式不参与合并。
-  - DT_FP32的16×16块为2个K分形，不满足单一步长，不能合并。
-  - 序列形式不支持`offset`、`acc_to_vec_mode`、`relu_pre_mode`、`scale`、`phase`、`transpose`，这些场景请使用单Tile调用。
-  - 地址须满足"同一端共享基址 + 常量相对偏移"：支持编译期常量地址的Tile、同一父Tile的子块视图（如`tile[r:r+16, c:c+16]`，保留父Tile布局，含L0A Buffer/L0B Buffer切片），以及TileGroup(depth>1).current()选中的运行时slot（要求同一端所有块来自同一次current()，即同一基址；不同基址不合并）。
-  - 切片可用于本搬运；但pypto_pro.language.matmul的操作数必须是整块L0A Buffer/L0B Buffer Tile，传入L0A Buffer/L0B Buffer切片会被pypto_pro.language.matmul、pypto_pro.language.matmul_acc、pypto_pro.language.matmul_mx、pypto_pro.language.matmul_mx_acc拒绝。
+  - 不支持DT_INT16、DT_UINT16、DT_INT32、DT_UINT32、DT_UINT8、DT_FP8E8M0、64-bit类型和DT_BOOL，这些dtype在单Tile搬运的组合表中没有L1 Buffer → L0A Buffer/L0B Buffer组合（DT_UINT8仅UB→UB，以及L1 Buffer → L0A_MX Buffer/L0B_MX Buffer；FP8E8M0仅L1 Buffer → L0A_MX Buffer/L0B_MX Buffer与UB→UB）。
+  - 合并条件（须同时满足）：
+    - 搬运通路一致：仅支持L1 Buffer → L0A Buffer/L0B Buffer（Mat→Left、Mat→Right），同一段内通路一致。
+    - 块形状与dtype一致：每块为整数个分形`16m 行 × k0 列`（`cols == k0`、`rows`为16的整数倍、`m = rows / 16`且`1 ≤ m ≤ 255`，超出时编译报错）；两端dtype相同且属于上表，同一段内（含源端与目的端）`m`一致。
+    - 源、目的layout必须相同：仅Mat NZ → L0A Buffer NZ、Mat ZN → L0B Buffer ZN这两种非转置组合会合并；其它布局组合（如Mat ND/NZ/ZZ → L0A Buffer、Mat ND/NZ/ZZ → L0B Buffer）的单块搬运走转置加载，成对形式退化为逐块搬运，结果与逐对调用pypto_pro.language.move一致。
+    - DT_FP4E2M1、DT_FP4E1M2在单Tile搬运的组合表中支持L1 Buffer → L0A Buffer/L0B Buffer，但需走打包搬运路径，成对形式不参与合并。
+    - DT_FP32的16×16块为2个K分形，不满足单一步长，不能合并。
+    - 源、目的Tile（或其父Tile、TileGroup slot）未被运行时`pypto_pro.language.set_validshape`修改过：合并按静态块形状发射，修改过valid_shape的块不参与合并。
+    - 地址须满足"同一端共享基址 + 常量相对偏移"：支持编译期常量地址的Tile、同一父Tile的子块视图（如`tile[r:r+16, c:c+16]`，保留父Tile布局，含L0A Buffer/L0B Buffer切片），以及TileGroup(depth>1).current()选中的运行时slot（要求同一端所有块来自同一次current()，即同一基址；不同基址不合并）。
+    - 相邻块在源端与目的端的字节增量须各自为常量，为512字节（Byte）的非负整数倍（允许0，表示重复同一块）且不超过65535×512字节；单条指令的重复次数不超过255，超出会分段生成多条指令。
+    - 任一条件不满足的相邻对不参与合并，改为逐对发射，结果与逐对调用pypto_pro.language.move等价。
   - 不能合并的配对会退化为逐对调用pypto_pro.language.move；若该对的源是子块视图，则按等价的offset形式`pypto_pro.language.move(dst, 源父Tile, [row, col])`发射，与单Tile搬运算子能力保持一致。视图的偏移是**运行时值**时无法证明编译期等距，同样按该offset形式单搬（不参与合并）。
-  - 相邻块在源端与目的端的字节增量须各自为常量，为512字节（Byte）的非负整数倍（允许0，表示重复同一块）且不超过65535×512字节；单条指令的重复次数不超过255，超出会分段生成多条指令。
-  - 结果按书写顺序生效：目的区间重叠（含目的步长为0的同址写入）不做拦截，按书写顺序合并，后写覆盖；未覆盖区域保持原值。
-  - 任一条件不满足的相邻对不参与合并，改为逐对发射，结果与逐对调用pypto_pro.language.move等价。
+  - 目标块能否重叠由调用方保证（含目的步长为0的同址写入）；合并结果按书写顺序生效（后写覆盖），未覆盖区域保持原值。
+  - 序列形式不支持`offset`；需要以偏移方式搬运子块时请使用单Tile调用。
 
 ## 返回值说明
 
