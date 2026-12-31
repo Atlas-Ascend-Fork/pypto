@@ -18,23 +18,16 @@ namespace codegen {
 
 std::string RenderIdentifier(const std::string& name)
 {
-    static constexpr char kHex[] = "0123456789abcdef";
+    if (name.empty()) {
+        return "var";
+    }
     std::string result;
     result.reserve(name.size());
-    for (unsigned char ch : name) {
-        if (std::isalnum(ch) != 0) {
-            result.push_back(static_cast<char>(ch));
-        } else if (ch == '_') {
-            // Underline is allowed, but we append "_U" to avoid conflicts with reserved keywords.
-            result.append("_U");
-        } else {
-            result.push_back('_');
-            result.push_back(kHex[ch >> 4]);
-            result.push_back(kHex[ch & 0x0f]);
-        }
-    }
-    if (result.empty() || std::isdigit(static_cast<unsigned char>(result.front())) != 0) {
-        result.insert(result.begin(), '_');
+    const unsigned char first = static_cast<unsigned char>(name[0]);
+    result.push_back((std::isalpha(first) != 0 || name[0] == '_') ? name[0] : '_');
+    for (size_t i = 1; i < name.size(); ++i) {
+        const unsigned char ch = static_cast<unsigned char>(name[i]);
+        result.push_back((std::isalnum(ch) != 0 || ch == '_') ? static_cast<char>(ch) : '_');
     }
     return result;
 }

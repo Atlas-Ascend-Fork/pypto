@@ -40,8 +40,7 @@ bool IsTileType(const ir::TypePtr& type)
 
 bool IsValuelessType(const ir::TypePtr& type)
 {
-    return ir::As<ir::UnknownType>(type) != nullptr || ir::As<ir::NoneType>(type) != nullptr ||
-           ir::As<ir::TokenType>(type) != nullptr;
+    return ir::As<ir::UnknownType>(type) != nullptr || ir::As<ir::NoneType>(type) != nullptr;
 }
 
 bool IsScalarOpKind(ir::ObjectKind kind)
@@ -211,7 +210,8 @@ void UnifiedCodeGenChecker::CheckType(const ir::TypePtr& type) const
         return;
     }
     if (ir::As<ir::ScalarType>(type) != nullptr || ir::As<ir::TensorType>(type) != nullptr ||
-        ir::As<ir::PtrType>(type) != nullptr || ir::As<ir::StructType>(type) != nullptr) {
+        ir::As<ir::PtrType>(type) != nullptr || ir::As<ir::TokenType>(type) != nullptr ||
+        ir::As<ir::StructType>(type) != nullptr) {
         return;
     }
     if (auto reg = ir::As<ir::RegType>(type)) {

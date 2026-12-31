@@ -1,0 +1,5 @@
+function token_launch incast(int32_t %n) outcast() #entry(false) #type(pro) {
+    token<normal> %token = mpmd.launch(tuple(%n), tuple(), callee=load);
+    mpmd.launch(tuple(%n), tuple(%token), callee=store);
+    return;
+}

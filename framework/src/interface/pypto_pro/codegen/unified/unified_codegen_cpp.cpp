@@ -49,8 +49,7 @@ bool IsTileType(const ir::TypePtr& type)
 
 bool IsValuelessType(const ir::TypePtr& type)
 {
-    return ir::As<ir::UnknownType>(type) != nullptr || ir::As<ir::NoneType>(type) != nullptr ||
-           ir::As<ir::TokenType>(type) != nullptr;
+    return ir::As<ir::UnknownType>(type) != nullptr || ir::As<ir::NoneType>(type) != nullptr;
 }
 
 struct FunctionPolicy {
@@ -281,6 +280,8 @@ private:
         return ir::As<ir::ScalarType>(type)->dtype_.ToCTypeString();
     }
 
+    std::string RenderTokenType(const ir::TypePtr& /*type*/) const { return "Token"; }
+
     std::string RenderRegType(const ir::TypePtr& type) const
     {
         auto reg = ir::As<ir::RegType>(type);
@@ -376,7 +377,11 @@ private:
         for (const auto& element : tuple->types_) {
             types.push_back(RenderType(element));
         }
-        return "std::tuple<" + npu::tile_fwk::StringUtils::Join(types, ", ") + ">";
+        if (!types.empty() &&
+            std::all_of(types.begin(), types.end(), [&](const std::string& item) { return item == types.front(); })) {
+            return "TupleArray<" + types.front() + ", " + std::to_string(types.size()) + ">";
+        }
+        return "Tuple<" + npu::tile_fwk::StringUtils::Join(types, ", ") + ">";
     }
 
     std::string RenderArrayType(const ir::TypePtr& type) const
@@ -417,7 +422,7 @@ private:
             {ir::ObjectKind::StructType, &UnifiedCodeGenCppEmitter::RenderStructType},
             {ir::ObjectKind::UnknownType, &UnifiedCodeGenCppEmitter::RenderValuelessType},
             {ir::ObjectKind::NoneType, &UnifiedCodeGenCppEmitter::RenderValuelessType},
-            {ir::ObjectKind::TokenType, &UnifiedCodeGenCppEmitter::RenderValuelessType},
+            {ir::ObjectKind::TokenType, &UnifiedCodeGenCppEmitter::RenderTokenType},
         };
         auto it = handlers.find(type->GetKind());
         if (it != handlers.end()) {
@@ -707,6 +712,7 @@ private:
         std::sort(kwargs.begin(), kwargs.end(), [](const auto& lhs, const auto& rhs) { return lhs.first < rhs.first; });
         for (const auto& [key, value] : kwargs) {
             if (key == "callee") {
+                info.argList.push_back(RenderIdentifier(std::any_cast<const std::string&>(value)));
                 continue;
             }
             info.argList.push_back(RenderAttr(value));

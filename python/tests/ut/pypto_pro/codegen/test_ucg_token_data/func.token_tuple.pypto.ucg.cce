@@ -1,0 +1,14 @@
+void token_tuple(int32_t n) {
+    TupleArray<Token, 2> tokens;
+    PYPTO_BUILTIN_TUPLE_MAKE(tokens, 2);
+    Token first;
+    PYPTO_BUILTIN_MPMD_LAUNCH(first, PYPTO_MAKE_TUPLE(n), PYPTO_MAKE_TUPLE(), load);
+    Token second;
+    PYPTO_BUILTIN_MPMD_LAUNCH(second, PYPTO_MAKE_TUPLE(n), PYPTO_MAKE_TUPLE(first), scale);
+    PYPTO_BUILTIN_TUPLE_SET(tokens, 0, first);
+    PYPTO_BUILTIN_TUPLE_SET(tokens, 1, second);
+    PYPTO_ALIAS(dep0, PYPTO_GET_ITEM(tokens, 0));
+    PYPTO_ALIAS(dep1, PYPTO_GET_ITEM(tokens, 1));
+    PYPTO_BUILTIN_MPMD_LAUNCH(PYPTO_MAKE_TUPLE(n), PYPTO_MAKE_TUPLE(dep0, dep1), merge);
+    PYPTO_RETURN();
+}

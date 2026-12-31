@@ -1,0 +1,11 @@
+function token_tuple incast(int32_t %n) outcast() #entry(false) #type(pro) {
+    tuple<token<normal>, token<normal>> %tokens = tuple.make(2);
+    token<normal> %first = mpmd.launch(tuple(%n), tuple(), callee=load);
+    token<normal> %second = mpmd.launch(tuple(%n), tuple(%first), callee=scale);
+    tuple.set(%tokens, 0, %first);
+    tuple.set(%tokens, 1, %second);
+    token<normal> %dep0 = getitem(%tokens, 0);
+    token<normal> %dep1 = getitem(%tokens, 1);
+    mpmd.launch(tuple(%n), tuple(%dep0, %dep1), callee=merge);
+    return;
+}

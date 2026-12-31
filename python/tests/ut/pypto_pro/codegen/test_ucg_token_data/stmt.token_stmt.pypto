@@ -1,0 +1,9 @@
+{
+    tuple<token<normal>, token<normal>> %tokens = tuple.make(2);
+    token<normal> %first = mpmd.launch(tuple(1), tuple(), callee=load);
+    token<normal> %second = mpmd.launch(tuple(2), tuple(%first), callee=scale);
+    tuple.set(%tokens, 0, %first);
+    tuple.set(%tokens, 1, %second);
+    token<normal> %dep0 = getitem(%tokens, 0);
+    mpmd.launch(tuple(3), tuple(%dep0), callee=merge);
+}

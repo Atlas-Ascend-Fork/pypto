@@ -1,0 +1,6 @@
+void token_launch(int32_t n) {
+    Token token;
+    PYPTO_BUILTIN_MPMD_LAUNCH(token, PYPTO_MAKE_TUPLE(n), PYPTO_MAKE_TUPLE(), load);
+    PYPTO_BUILTIN_MPMD_LAUNCH(PYPTO_MAKE_TUPLE(n), PYPTO_MAKE_TUPLE(token), store);
+    PYPTO_RETURN();
+}

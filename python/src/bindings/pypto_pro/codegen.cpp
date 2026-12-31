@@ -15,6 +15,7 @@
 #include <pybind11/stl.h>
 
 #include "codegen/cce/cce_codegen.h"
+#include "codegen/unified/unified_codegen.h"
 
 namespace py = pybind11;
 
@@ -31,6 +32,30 @@ void BindCodegen(py::module_& m)
 
     codegenModule.def("device_tensor_access", &CCECodegen::AnalyzeDeviceTensorAccess, py::arg("function"),
                       "Conservative tensor access in function parameter order.");
+    codegenModule.def(
+        "ucg_program",
+        [](const ProgramPtr& program) {
+            std::string buffer;
+            UnifiedCodeGenCpp(buffer, program);
+            return buffer;
+        },
+        py::arg("program"), "Generate unified C++ code from a Program.");
+    codegenModule.def(
+        "ucg_function",
+        [](const FunctionPtr& function) {
+            std::string buffer;
+            UnifiedCodeGenCpp(buffer, function);
+            return buffer;
+        },
+        py::arg("function"), "Generate unified C++ code from a Function.");
+    codegenModule.def(
+        "ucg_stmt",
+        [](const StmtPtr& stmt) {
+            std::string buffer;
+            UnifiedCodeGenCpp(buffer, stmt);
+            return buffer;
+        },
+        py::arg("stmt"), "Generate unified C++ code from a Stmt.");
     codegenModule.def(
         "get_struct_cpp_type",
         [](const std::string& name) -> std::optional<std::string> {
