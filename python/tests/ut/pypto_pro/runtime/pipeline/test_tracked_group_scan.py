@@ -130,6 +130,26 @@ def test_a_tracked_factory_group_slot_taken_in_the_loop_body_is_refused():
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.parametrize("op_name", ["matmul", "matmul_acc"])
+def test_matmul_reads_tracked_quant_pre(op_name):
+    from pypto_pro.runtime.pipeline._analyzer import StageCall, StageOpAccess
+    from pypto_pro.runtime.pipeline._cross_core_scanner import AccessTables, stage_accesses
+
+    stage = StageCall(func_name="compute", section_kind="cube", args=[], delay=0)
+    access = StageOpAccess(
+        op_name=op_name,
+        operands=((None, "quant_pre", ("scale",)),),
+        keyword_names=("quant_pre",),
+        in_vf=False,
+        span=None,
+    )
+    tables = AccessTables(
+        cross_buffers={}, all_buffer_memory={"scale": pl.MemorySpace.Scaling},
+        group_names={"scale"}, addr_shared={"scale"}, closure_vars={},
+    )
+    assert stage_accesses(stage, {None: [access]}, tables) == [("scale", "R", "M")]
+
+
 def _cross_core():
     return pl.make_tile_group(
         type=pl.TileType(shape=[TM, TN], dtype=pl.DT_FP16, target_memory=pl.MemorySpace.Vec),

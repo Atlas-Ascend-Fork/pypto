@@ -4945,3 +4945,474 @@ def test_l5101_vec_to_mat_rejects_unaligned_column(monkeypatch, column, extract)
     op = "move" if extract else "insert"
     with pytest.raises(InvalidVal, match=rf"{op}: offset\[1\] must be a multiple of 16"):
         parse_target_program(kernel, ir.SectionKind.Cube, include_all_sections=True)
+
+
+# ===========================================================================
+# 5101 (kirin9050 / dav-l510) frontend validation
+# ===========================================================================
+
+
+def test_l5101_matmul_rejects_unsupported_dtype_combo(monkeypatch):
+    monkeypatch.setenv("PYPTOPRO_JIT_ARCH", "5101")
+
+    with pytest.raises(InvalidType, match="unsupported dtype combination"):
+
+        @pl.jit(auto_mutex=False)
+        def main(_jit_entry: pl.DT_INT64):
+            dst_type = pl.TileType(shape=[64, 64], dtype=pl.DT_FP32, target_memory=pl.MemorySpace.Mat)
+            lhs_type = pl.TileType(shape=[64, 64], dtype=pl.DT_FP16, target_memory=pl.MemorySpace.Mat)
+            rhs_type = pl.TileType(shape=[64, 64], dtype=pl.DT_FP16, target_memory=pl.MemorySpace.Right)
+            dst = pl.make_tile(dst_type, addr=0x0000)
+            lhs = pl.make_tile(lhs_type, addr=0x0000)
+            rhs = pl.make_tile(rhs_type, addr=0x0000)
+            pl.matmul(dst, lhs, rhs)
+
+        parse_target_program(main, ir.SectionKind.Cube)
+
+
+def test_l5101_matmul_int32_output_forbids_quant_pre(monkeypatch):
+    monkeypatch.setenv("PYPTOPRO_JIT_ARCH", "5101")
+
+    with pytest.raises(InvalidArgument, match="quant_pre must be None for INT32 output"):
+
+        @pl.jit(auto_mutex=False)
+        def main(_jit_entry: pl.DT_INT64):
+            dst_type = pl.TileType(shape=[64, 64], dtype=pl.DT_INT32, target_memory=pl.MemorySpace.Mat)
+            lhs_type = pl.TileType(shape=[64, 64], dtype=pl.DT_FP16, target_memory=pl.MemorySpace.Mat)
+            rhs_type = pl.TileType(shape=[64, 64], dtype=pl.DT_FP16, target_memory=pl.MemorySpace.Right)
+            quant_type = pl.TileType(shape=[1, 64], dtype=pl.DT_INT64, target_memory=pl.MemorySpace.Scaling)
+            dst = pl.make_tile(dst_type, addr=0x0000)
+            lhs = pl.make_tile(lhs_type, addr=0x0000)
+            rhs = pl.make_tile(rhs_type, addr=0x0000)
+            quant_pre = pl.make_tile(quant_type, addr=0x0000)
+            pl.matmul(dst, lhs, rhs, quant_pre=quant_pre)
+
+        parse_target_program(main, ir.SectionKind.Cube)
+
+
+def test_l5101_matmul_int8_output_requires_quant_pre(monkeypatch):
+    monkeypatch.setenv("PYPTOPRO_JIT_ARCH", "5101")
+
+    with pytest.raises(InvalidArgument, match="quant_pre is required for INT8 output"):
+
+        @pl.jit(auto_mutex=False)
+        def main(_jit_entry: pl.DT_INT64):
+            dst_type = pl.TileType(shape=[64, 64], dtype=pl.DT_INT8, target_memory=pl.MemorySpace.Mat)
+            lhs_type = pl.TileType(shape=[64, 64], dtype=pl.DT_FP16, target_memory=pl.MemorySpace.Mat)
+            rhs_type = pl.TileType(shape=[64, 64], dtype=pl.DT_FP16, target_memory=pl.MemorySpace.Right)
+            dst = pl.make_tile(dst_type, addr=0x0000)
+            lhs = pl.make_tile(lhs_type, addr=0x0000)
+            rhs = pl.make_tile(rhs_type, addr=0x0000)
+            pl.matmul(dst, lhs, rhs)
+
+        parse_target_program(main, ir.SectionKind.Cube)
+
+
+def test_l5101_matmul_int8_to_fp16_requires_quant_pre(monkeypatch):
+    monkeypatch.setenv("PYPTOPRO_JIT_ARCH", "5101")
+
+    with pytest.raises(InvalidArgument, match="quant_pre is required for INT8"):
+
+        @pl.jit(auto_mutex=False)
+        def main(_jit_entry: pl.DT_INT64):
+            dst_type = pl.TileType(shape=[64, 64], dtype=pl.DT_FP16, target_memory=pl.MemorySpace.Mat)
+            lhs_type = pl.TileType(shape=[64, 64], dtype=pl.DT_INT8, target_memory=pl.MemorySpace.Mat)
+            rhs_type = pl.TileType(shape=[64, 64], dtype=pl.DT_INT8, target_memory=pl.MemorySpace.Right)
+            dst = pl.make_tile(dst_type, addr=0x0000)
+            lhs = pl.make_tile(lhs_type, addr=0x0000)
+            rhs = pl.make_tile(rhs_type, addr=0x0000)
+            pl.matmul(dst, lhs, rhs)
+
+        parse_target_program(main, ir.SectionKind.Cube)
+
+
+def test_l5101_matmul_fp16_to_fp16_forbids_quant_pre(monkeypatch):
+    monkeypatch.setenv("PYPTOPRO_JIT_ARCH", "5101")
+
+    with pytest.raises(InvalidArgument, match="quant_pre must be None for FP16"):
+
+        @pl.jit(auto_mutex=False)
+        def main(_jit_entry: pl.DT_INT64):
+            dst_type = pl.TileType(shape=[64, 64], dtype=pl.DT_FP16, target_memory=pl.MemorySpace.Mat)
+            lhs_type = pl.TileType(shape=[64, 64], dtype=pl.DT_FP16, target_memory=pl.MemorySpace.Mat)
+            rhs_type = pl.TileType(shape=[64, 64], dtype=pl.DT_FP16, target_memory=pl.MemorySpace.Right)
+            quant_type = pl.TileType(shape=[1, 64], dtype=pl.DT_INT64, target_memory=pl.MemorySpace.Scaling)
+            dst = pl.make_tile(dst_type, addr=0x0000)
+            lhs = pl.make_tile(lhs_type, addr=0x0000)
+            rhs = pl.make_tile(rhs_type, addr=0x0000)
+            quant_pre = pl.make_tile(quant_type, addr=0x0000)
+            pl.matmul(dst, lhs, rhs, quant_pre=quant_pre)
+
+        parse_target_program(main, ir.SectionKind.Cube)
+
+
+def test_l5101_matmul_requires_mat_space(monkeypatch):
+    monkeypatch.setenv("PYPTOPRO_JIT_ARCH", "5101")
+
+    with pytest.raises(InvalidOperation, match=r"dst_tile must be in L1 \(Mat\)"):
+
+        @pl.jit(auto_mutex=False)
+        def main(_jit_entry: pl.DT_INT64):
+            dst_type = pl.TileType(shape=[64, 64], dtype=pl.DT_FP16, target_memory=pl.MemorySpace.Vec)
+            lhs_type = pl.TileType(shape=[64, 64], dtype=pl.DT_FP16, target_memory=pl.MemorySpace.Mat)
+            rhs_type = pl.TileType(shape=[64, 64], dtype=pl.DT_FP16, target_memory=pl.MemorySpace.Right)
+            dst = pl.make_tile(dst_type, addr=0x0000)
+            lhs = pl.make_tile(lhs_type, addr=0x0000)
+            rhs = pl.make_tile(rhs_type, addr=0x0000)
+            pl.matmul(dst, lhs, rhs)
+
+        parse_target_program(main, ir.SectionKind.Cube)
+
+
+@pytest.mark.parametrize("acc_shape", [[64, 64], [64, 32]])
+@pytest.mark.parametrize("dst_dtype", [pl.DT_FP16, pl.DT_INT8])
+def test_l5101_matmul_acc_s32_partial_differs_from_final_dst(monkeypatch, acc_shape, dst_dtype):
+    monkeypatch.setenv("PYPTOPRO_JIT_ARCH", "5101")
+    quantized = dst_dtype == pl.DT_INT8
+
+    @pl.jit(auto_mutex=False)
+    def main(_jit_entry: pl.DT_INT64):
+        dst_type = pl.TileType(shape=[64, 64], dtype=dst_dtype, target_memory=pl.MemorySpace.Mat)
+        acc_type = pl.TileType(shape=acc_shape, dtype=pl.DT_INT32, target_memory=pl.MemorySpace.Mat)
+        lhs_type = pl.TileType(shape=[64, 64], dtype=dst_dtype, target_memory=pl.MemorySpace.Mat)
+        rhs_type = pl.TileType(shape=[64, 64], dtype=dst_dtype, target_memory=pl.MemorySpace.Right)
+        dst = pl.make_tile(dst_type, addr=0x0000)
+        acc = pl.make_tile(acc_type, addr=0x4000)
+        lhs = pl.make_tile(lhs_type, addr=0x8000)
+        rhs = pl.make_tile(rhs_type, addr=0x0000)
+        if quantized:
+            scale = pl.make_tile(
+                pl.TileType(shape=[1, 64], dtype=pl.DT_INT64, target_memory=pl.MemorySpace.Scaling), addr=0
+            )
+            pl.matmul_acc(dst, acc, lhs, rhs, phase=pl.AccPhase.Final, quant_pre=scale)
+        else:
+            pl.matmul_acc(dst, acc, lhs, rhs, phase=pl.AccPhase.Final)
+
+    if acc_shape != [64, 64]:
+        with pytest.raises(InvalidType, match="acc_tile shape must match dst_tile shape"):
+            parse_target_program(main, ir.SectionKind.Cube)
+        return
+
+    program = parse_target_program(main, ir.SectionKind.Cube).program
+    call = _find_call(program.get_function(main.__name__), "block.matmul_acc")
+    assert [tile.type.dtype for tile in call.args[:2]] == [dst_dtype, ir.DataType.INT32]
+    assert len(call.args) == (5 if quantized else 4)
+    if quantized:
+        assert call.args[4].type.memref.memory_space == ir.MemorySpace.Scaling
+    assert [tile.type.memref.addr.value for tile in call.args[:2]] == [0, 0x4000]
+
+
+@pytest.mark.parametrize(
+    "dtype, phase, quantized",
+    [
+        (pl.DT_INT32, pl.AccPhase.Partial, False),
+        (pl.DT_INT32, pl.AccPhase.Final, False),
+        (pl.DT_INT8, pl.AccPhase.Final, True),
+        (pl.DT_FP16, pl.AccPhase.Final, True),
+        (pl.DT_FP16, pl.AccPhase.Final, False),
+    ],
+)
+def test_l5101_matmul_acc_in_place_storage(monkeypatch, dtype, phase, quantized):
+    monkeypatch.setenv("PYPTOPRO_JIT_ARCH", "5101")
+    input_dtype = pl.DT_FP16 if dtype == pl.DT_FP16 and not quantized else pl.DT_INT8
+
+    def parse(in_place):
+        @pl.jit(auto_mutex=False)
+        def main(_jit_entry: pl.DT_INT64):
+            out_type = pl.TileType(shape=[64, 64], dtype=dtype, target_memory=pl.MemorySpace.Mat)
+            dst = pl.make_tile(out_type, addr=0)
+            if in_place:
+                acc = dst
+            else:
+                acc = pl.make_tile(out_type, addr=0x4000)
+            lhs = pl.make_tile(
+                pl.TileType(shape=[64, 64], dtype=input_dtype, target_memory=pl.MemorySpace.Mat), addr=0x8000
+            )
+            rhs = pl.make_tile(
+                pl.TileType(shape=[64, 64], dtype=input_dtype, target_memory=pl.MemorySpace.Right), addr=0
+            )
+            if quantized:
+                scale = pl.make_tile(
+                    pl.TileType(shape=[1, 64], dtype=pl.DT_INT64, target_memory=pl.MemorySpace.Scaling), addr=0
+                )
+                pl.matmul_acc(dst, acc, lhs, rhs, phase=phase, quant_pre=scale)
+            else:
+                pl.matmul_acc(dst, acc, lhs, rhs, phase=phase)
+
+        return parse_target_program(main, ir.SectionKind.Cube).program
+
+    call = _find_call(parse(True).get_function("main"), "block.matmul_acc")
+    assert len(call.args) == (5 if quantized else 4)
+    assert ir.structural_equal(call.args[0].type.memref.addr, call.args[1].type.memref.addr)
+    with pytest.raises(InvalidOperation, match="acc_tile and dst_tile must share backing storage"):
+        parse(False)
+
+
+def test_l5101_matmul_quant_pre_positive_path(monkeypatch):
+    monkeypatch.setenv("PYPTOPRO_JIT_ARCH", "5101")
+
+    @pl.jit(auto_mutex=False)
+    def main(_jit_entry: pl.DT_INT64):
+        dst_type = pl.TileType(shape=[64, 64], dtype=pl.DT_INT8, target_memory=pl.MemorySpace.Mat)
+        lhs_type = pl.TileType(shape=[64, 64], dtype=pl.DT_INT8, target_memory=pl.MemorySpace.Mat)
+        rhs_type = pl.TileType(shape=[64, 64], dtype=pl.DT_INT8, target_memory=pl.MemorySpace.Right)
+        quant_type = pl.TileType(shape=[1, 64], dtype=pl.DT_INT64, target_memory=pl.MemorySpace.Scaling)
+        dst = pl.make_tile(dst_type, addr=0x0000)
+        lhs = pl.make_tile(lhs_type, addr=0x0000)
+        rhs = pl.make_tile(rhs_type, addr=0x0000)
+        quant_pre = pl.make_tile(quant_type, addr=0x0000)
+        pl.matmul(dst, lhs, rhs, quant_pre=quant_pre)
+
+    program = parse_target_program(main, ir.SectionKind.Cube).program
+    call = _find_call(program.get_function(main.__name__), "block.matmul")
+    assert len(call.args) == 4
+    assert call.args[3].type.memref.memory_space == ir.MemorySpace.Scaling
+
+
+@pytest.mark.parametrize("arch", ["3510", "9201"])
+@pytest.mark.parametrize("accumulate", [False, True])
+def test_matmul_quant_pre_none_follows_jit_target(monkeypatch, arch, accumulate):
+    @pl.jit(auto_mutex=False)
+    def main(_jit_entry: pl.DT_INT64):
+        mat = pl.TileType(shape=[64, 64], dtype=pl.DT_FP16, target_memory=pl.MemorySpace.Mat)
+        right = pl.TileType(shape=[64, 64], dtype=pl.DT_FP16, target_memory=pl.MemorySpace.Right)
+        dst = pl.make_tile(mat, addr=0)
+        lhs = pl.make_tile(mat, addr=0x4000)
+        rhs = pl.make_tile(right, addr=0)
+        if accumulate:
+            pl.matmul_acc(dst, dst, lhs, rhs, quant_pre=None)
+        else:
+            pl.matmul(dst, lhs, rhs, quant_pre=None)
+
+    monkeypatch.setenv("PYPTOPRO_JIT_ARCH", "5101")
+    program = parse_target_program(main, ir.SectionKind.Cube).program
+    call = _find_call(program.get_function(main.__name__), "block.matmul_acc" if accumulate else "block.matmul")
+    assert len(call.args) == (4 if accumulate else 3)
+
+    monkeypatch.setenv("PYPTOPRO_JIT_ARCH", arch)
+    with pytest.raises(NotSupported, match="quant_pre is only supported on 5101"):
+        parse_target_program(main, ir.SectionKind.Cube)
+
+
+@pytest.mark.parametrize("arch", ["3510", "9201"])
+@pytest.mark.parametrize("accumulate", [False, True])
+def test_non_kirin_matmul_forbids_quant_pre(monkeypatch, arch, accumulate):
+    monkeypatch.setenv("PYPTOPRO_JIT_ARCH", arch)
+
+    with pytest.raises(NotSupported, match="only supported on 5101"):
+
+        @pl.jit(auto_mutex=False)
+        def main(_jit_entry: pl.DT_INT64):
+            dst_type = pl.TileType(
+                shape=[64, 64],
+                dtype=pl.DT_FP32,
+                target_memory=pl.MemorySpace.Acc,
+                layout=pl.NZ,
+                fractal=1024,
+            )
+            lhs_type = pl.TileType(
+                shape=[64, 64], dtype=pl.DT_FP16, target_memory=pl.MemorySpace.Left, layout=pl.NZ
+            )
+            rhs_type = pl.TileType(
+                shape=[64, 64], dtype=pl.DT_FP16, target_memory=pl.MemorySpace.Right, layout=pl.ZN
+            )
+            quant_type = pl.TileType(shape=[1, 64], dtype=pl.DT_INT64, target_memory=pl.MemorySpace.Scaling)
+            dst = pl.make_tile(dst_type, addr=0x0000)
+            lhs = pl.make_tile(lhs_type, addr=0x0000)
+            rhs = pl.make_tile(rhs_type, addr=0x0000)
+            quant_pre = pl.make_tile(quant_type, addr=0x0000)
+            if accumulate:
+                pl.matmul_acc(dst, dst, lhs, rhs, quant_pre=quant_pre)
+            else:
+                pl.matmul(dst, lhs, rhs, quant_pre=quant_pre)
+
+        parse_target_program(main, ir.SectionKind.Cube)
+
+
+def _parse_l5101_matmul(
+    dst_shape,
+    dst_dtype,
+    lhs_shape,
+    rhs_shape,
+    *,
+    lhs_dtype=pl.DT_FP16,
+    rhs_dtype=None,
+    quant=None,
+    bias_dtype=None,
+    phase=None,
+):
+    if rhs_dtype is None:
+        rhs_dtype = lhs_dtype
+    # 解析器会逐句解释 kernel 函数体，因此：不能用 `xxx is not None`（它只支持 pl.Ptr 参数）、
+    # 也不能用参数解包（`pl.matmul(*args)` 直接报 "does not support argument unpacking"）。
+    # 这里把可选操作数在 host 侧折成布尔量，kernel 内按固定形态显式调用。
+    has_bias = bias_dtype is not None
+    has_quant = quant is not None
+    has_phase = phase is not None
+    bias_shape = [1, dst_shape[1]]
+    quant_shape, quant_dtype = quant if has_quant else ([1, 1], pl.DT_INT64)
+
+    @pl.jit(auto_mutex=False)
+    def main(_jit_entry: pl.DT_INT64):
+        dst = pl.make_tile(
+            pl.TileType(shape=dst_shape, dtype=dst_dtype, target_memory=pl.MemorySpace.Mat), addr=0x0000
+        )
+        lhs = pl.make_tile(
+            pl.TileType(shape=lhs_shape, dtype=lhs_dtype, target_memory=pl.MemorySpace.Mat), addr=0x0000
+        )
+        rhs = pl.make_tile(
+            pl.TileType(shape=rhs_shape, dtype=rhs_dtype, target_memory=pl.MemorySpace.Right), addr=0x0000
+        )
+        if has_bias:
+            bias = pl.make_tile(
+                pl.TileType(shape=bias_shape, dtype=bias_dtype, target_memory=pl.MemorySpace.Bias), addr=0x0000
+            )
+        if has_quant:
+            quant_pre = pl.make_tile(
+                pl.TileType(shape=quant_shape, dtype=quant_dtype, target_memory=pl.MemorySpace.Scaling),
+                addr=0x0000,
+            )
+        # An omitted phase must stay omitted: the parser treats a captured None as a Var.
+        if has_phase:
+            if has_bias and has_quant:
+                pl.matmul(dst, lhs, rhs, bias, phase=phase, quant_pre=quant_pre)
+            elif has_bias:
+                pl.matmul(dst, lhs, rhs, bias, phase=phase)
+            elif has_quant:
+                pl.matmul(dst, lhs, rhs, phase=phase, quant_pre=quant_pre)
+            else:
+                pl.matmul(dst, lhs, rhs, phase=phase)
+        elif has_bias and has_quant:
+            pl.matmul(dst, lhs, rhs, bias, quant_pre=quant_pre)
+        elif has_bias:
+            pl.matmul(dst, lhs, rhs, bias)
+        elif has_quant:
+            pl.matmul(dst, lhs, rhs, quant_pre=quant_pre)
+        else:
+            pl.matmul(dst, lhs, rhs)
+
+    return parse_target_program(main, ir.SectionKind.Cube).program
+
+
+@pytest.mark.parametrize("arch", ["3510", "9201"])
+def test_matmul_dispatch_follows_current_arch(monkeypatch, arch):
+    # The builders are registered once, but the JIT target may change between parses.
+    def parse():
+        return _parse_l5101_matmul([64, 64], pl.DT_FP16, [64, 16], [16, 64])
+
+    monkeypatch.setenv("PYPTOPRO_JIT_ARCH", "5101")
+    assert len(_find_call(parse().get_function("main"), "block.matmul").args) == 3
+    monkeypatch.setenv("PYPTOPRO_JIT_ARCH", arch)
+    with pytest.raises(InvalidOperation, match=r"dst_tile must be in L0C \(Acc\), got Mat"):
+        parse()
+
+
+def test_l5101_accepts_int32_bias_with_int32_dst(monkeypatch):
+    monkeypatch.setenv("PYPTOPRO_JIT_ARCH", "5101")
+    program = _parse_l5101_matmul([64, 64], pl.DT_INT32, [64, 16], [16, 64], bias_dtype=pl.DT_INT32)
+    call = _find_call(program.get_function("main"), "block.matmul")
+    assert len(call.args) == 4
+    assert call.args[3].type.memref.memory_space == ir.MemorySpace.Bias
+
+
+def test_l5101_accepts_fp16_bias_with_fp16_dst(monkeypatch):
+    monkeypatch.setenv("PYPTOPRO_JIT_ARCH", "5101")
+    program = _parse_l5101_matmul([64, 64], pl.DT_FP16, [64, 16], [16, 64], bias_dtype=pl.DT_FP16)
+    call = _find_call(program.get_function("main"), "block.matmul")
+    assert len(call.args) == 4
+    assert call.args[3].type.memref.memory_space == ir.MemorySpace.Bias
+
+
+def test_l5101_matmul_keeps_bias_and_quant_pre_in_operand_order(monkeypatch):
+    monkeypatch.setenv("PYPTOPRO_JIT_ARCH", "5101")
+    program = _parse_l5101_matmul(
+        [64, 64],
+        pl.DT_INT8,
+        [64, 32],
+        [32, 64],
+        lhs_dtype=pl.DT_INT8,
+        bias_dtype=pl.DT_INT8,
+        quant=([1, 64], pl.DT_INT64),
+    )
+    call = _find_call(program.get_function("main"), "block.matmul")
+    assert [arg.type.memref.memory_space for arg in call.args] == [
+        ir.MemorySpace.Mat,
+        ir.MemorySpace.Mat,
+        ir.MemorySpace.Right,
+        ir.MemorySpace.Bias,
+        ir.MemorySpace.Scaling,
+    ]
+
+
+def test_l5101_rejects_int32_bias_with_fp16_dst(monkeypatch):
+    monkeypatch.setenv("PYPTOPRO_JIT_ARCH", "5101")
+    with pytest.raises(InvalidType, match="bias dtype must be INT32 when C is INT32"):
+        _parse_l5101_matmul([64, 64], pl.DT_FP16, [64, 16], [16, 64], bias_dtype=pl.DT_INT32)
+
+
+def test_l5101_rejects_gemv_and_transposed_a(monkeypatch):
+    monkeypatch.setenv("PYPTOPRO_JIT_ARCH", "5101")
+    with pytest.raises(InvalidArgument, match="GEMV"):
+        _parse_l5101_matmul([1, 64], pl.DT_FP16, [1, 16], [16, 64])
+    with pytest.raises(InvalidArgument, match="transposed A"):
+        _parse_l5101_matmul([64, 32], pl.DT_FP16, [16, 64], [64, 32])
+
+
+def test_l5101_accepts_b_transpose_shape(monkeypatch):
+    monkeypatch.setenv("PYPTOPRO_JIT_ARCH", "5101")
+    program = _parse_l5101_matmul([64, 32], pl.DT_FP16, [64, 16], [32, 16])
+    assert len(_find_call(program.get_function("main"), "block.matmul").args) == 3
+
+
+def test_l5101_quant_pre_at_scaling_capacity(monkeypatch):
+    monkeypatch.setenv("PYPTOPRO_JIT_ARCH", "5101")
+    program = _parse_l5101_matmul(
+        [16, 256], pl.DT_INT8, [16, 32], [32, 256], lhs_dtype=pl.DT_INT8, quant=([1, 256], pl.DT_INT64)
+    )
+    call = _find_call(program.get_function("main"), "block.matmul")
+    assert len(call.args) == 4
+    assert call.args[3].type.memref.memory_space == ir.MemorySpace.Scaling
+    assert [dim.value for dim in call.args[3].type.shape] == [1, 256]
+
+
+def test_l5101_quant_pre_shape_and_dtype(monkeypatch):
+    monkeypatch.setenv("PYPTOPRO_JIT_ARCH", "5101")
+    with pytest.raises(InvalidType, match="quant_pre dtype must be INT64"):
+        _parse_l5101_matmul(
+            [64, 64], pl.DT_INT8, [64, 32], [32, 64], lhs_dtype=pl.DT_INT8, quant=([1, 64], pl.DT_FP32)
+        )
+    with pytest.raises(InvalidShape, match=r"quant_pre shape must be \[1, N\]"):
+        _parse_l5101_matmul(
+            [64, 64], pl.DT_INT8, [64, 32], [32, 64], lhs_dtype=pl.DT_INT8, quant=([2, 64], pl.DT_INT64)
+        )
+    # [1, 512] int64 = 4096 B，先被 Scaling 的 2048 B 容量检查拦下（比 N <= 256 的前端规则更早生效）。
+    with pytest.raises(OutOfRange, match="exceeds Scaling capacity"):
+        _parse_l5101_matmul(
+            [64, 512], pl.DT_INT8, [64, 32], [32, 512], lhs_dtype=pl.DT_INT8, quant=([1, 512], pl.DT_INT64)
+        )
+    with pytest.raises(InvalidShape, match="quant_pre N must equal dst N"):
+        _parse_l5101_matmul(
+            [64, 64], pl.DT_INT8, [64, 32], [32, 64], lhs_dtype=pl.DT_INT8, quant=([1, 32], pl.DT_INT64)
+        )
+
+
+@pytest.mark.parametrize("with_bias, with_quant", [(True, False), (False, True), (True, True)])
+def test_l5101_partial_with_optional_operands_requires_int32_dst(monkeypatch, with_bias, with_quant):
+    monkeypatch.setenv("PYPTOPRO_JIT_ARCH", "5101")
+    dtype = pl.DT_INT8 if with_quant else pl.DT_FP16
+    with pytest.raises(InvalidArgument, match="phase=Partial"):
+        _parse_l5101_matmul(
+            [64, 64], dtype, [64, 32], [32, 64],
+            lhs_dtype=dtype,
+            bias_dtype=dtype if with_bias else None,
+            quant=([1, 64], pl.DT_INT64) if with_quant else None,
+            phase=pl.AccPhase.Partial,
+        )
+
+
+def test_l5101_partial_requires_int32_dst(monkeypatch):
+    monkeypatch.setenv("PYPTOPRO_JIT_ARCH", "5101")
+    with pytest.raises(InvalidArgument, match="phase=Partial"):
+        _parse_l5101_matmul([64, 64], pl.DT_FP16, [64, 16], [16, 64], phase=pl.AccPhase.Partial)
+    program = _parse_l5101_matmul([64, 64], pl.DT_INT32, [64, 16], [16, 64], phase=pl.AccPhase.Partial)
+    assert len(_find_call(program.get_function("main"), "block.matmul").args) == 3

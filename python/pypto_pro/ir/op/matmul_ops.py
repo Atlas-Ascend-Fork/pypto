@@ -42,6 +42,7 @@ from ..._errors import (
     InvalidType,
     InvalidVal,
 )
+from . import matmul_epilogue_ops as _epilogue
 from ._op_registry import op_impl
 from .tile_ops import _frontend_dtype_name
 
@@ -83,19 +84,18 @@ _MATMUL_DTYPE_COMBOS = {
 
 def _check_matmul_dtype(
     op_name: str,
+    arch: NpuArch,
     dst: Expr,
     lhs: Expr,
     rhs: Expr,
     *,
-    bias: Expr | None = None,
-    acc: Expr | None = None,
+    bias: Expr | None,
+    acc: Expr | None,
+    quant_pre: Expr | None,
 ) -> None:
     """Validate MATMUL dtype combinations for configured architectures."""
-
-    from pypto_pro.runtime.jit import get_current_arch
-
-    arch = get_current_arch()
-    combos = _MATMUL_DTYPE_COMBOS.get(arch)
+    supports_epilogue = _epilogue.supports_cube_epilogue(arch)
+    combos = _epilogue.DTYPE_COMBOS if supports_epilogue else _MATMUL_DTYPE_COMBOS.get(arch)
 
     # 当前平台没有配置 MATMUL frontend dtype rules 时不做硬拦截。
     if combos is None:
@@ -123,6 +123,10 @@ def _check_matmul_dtype(
             f"C={_frontend_dtype_name(dst_dtype)}; "
             "please check whether MATMUL supports the current A, B, and C dtypes."
         )
+
+    if supports_epilogue:
+        _epilogue.check_operand_dtypes(op_name, arch, dst, lhs_dtype, quant_pre=quant_pre, bias=bias, acc=acc)
+        return
 
     if acc is not None:
         acc_dtype = getattr(acc.type, "dtype", None)
@@ -173,56 +177,99 @@ def _check_tile_memory_space(
         raise InvalidOperation(f"{op_name}: {operand_name} must be in {expected_desc}, got {mem.name}")
 
 
-def _ir_matmul(
-    dst: Expr, lhs: Expr, rhs: Expr, bias: Expr | None = None, *, span: Span | None = None,
-    phase: AccPhase | None = None
-) -> Expr:
-    actual_span = span or _span()
-    _validate_acc_phase("matmul", phase)
-    _check_tile_memory_space("matmul", "dst_tile", dst, MemorySpace.Acc, "L0C (Acc)")
-    _check_tile_memory_space("matmul", "lhs_tile", lhs, MemorySpace.Left, "L0A (Left)")
-    _check_tile_memory_space("matmul", "rhs_tile", rhs, MemorySpace.Right, "L0B (Right)")
+def _check_matmul_operands(
+    op_name: str,
+    arch: NpuArch,
+    dst: Expr,
+    lhs: Expr,
+    rhs: Expr,
+    *,
+    phase: AccPhase | None,
+    quant_pre: Expr | None,
+    bias: Expr | None = None,
+    acc: Expr | None = None,
+) -> None:
+    _validate_acc_phase(op_name, phase)
+    supports_epilogue = _epilogue.supports_cube_epilogue(arch)
+    dst_space = _epilogue.MAT_SPACE if supports_epilogue else (MemorySpace.Acc, "L0C (Acc)")
+    lhs_space = _epilogue.MAT_SPACE if supports_epilogue else (MemorySpace.Left, "L0A (Left)")
+    _check_tile_memory_space(op_name, "dst_tile", dst, *dst_space)
+    if acc is not None:
+        _check_tile_memory_space(op_name, "acc_tile", acc, *dst_space)
+    _check_tile_memory_space(op_name, "lhs_tile", lhs, *lhs_space)
+    _check_tile_memory_space(op_name, "rhs_tile", rhs, MemorySpace.Right, "L0B (Right)")
+    if supports_epilogue:
+        _epilogue.check_matmul_contract(op_name, arch, dst, lhs, rhs, phase, acc)
     if bias is not None:
-        _check_tile_memory_space("matmul", "bias_tile", bias, MemorySpace.Bias, "BiasTable (Bias)")
-    _check_matmul_dtype("matmul", dst, lhs, rhs, bias=bias)
+        _check_tile_memory_space(op_name, "bias_tile", bias, MemorySpace.Bias, "BiasTable (Bias)")
+    _check_matmul_dtype(op_name, arch, dst, lhs, rhs, bias=bias, acc=acc, quant_pre=quant_pre)
+    if acc is not None:
+        if supports_epilogue:
+            _epilogue.check_accumulator(arch, dst, acc, phase)
+        elif not _ir_core.structural_equal(unwrap_type(dst.type), unwrap_type(acc.type), enable_auto_mapping=False):
+            raise InvalidType("matmul_acc: acc_tile type must match dst_tile type")
+
+
+def _ir_matmul(
+    dst: Expr, lhs: Expr, rhs: Expr, bias: Expr | None = None, *,
+    span: Span | None = None, phase: AccPhase | None = None, quant_pre: Expr | None = None,
+) -> Expr:
+    from pypto_pro.runtime.jit import get_current_arch
+
+    actual_span = span or _span()
+    arch = get_current_arch()
+    quant_pre = _epilogue.normalize_quant_pre("matmul", arch, quant_pre)
+    _check_matmul_operands("matmul", arch, dst, lhs, rhs, bias=bias, phase=phase, quant_pre=quant_pre)
     kwargs: dict[str, Any] = {}
     if phase is not None:
         kwargs["phase"] = phase
-    args = [dst, lhs, rhs] if bias is None else [dst, lhs, rhs, bias]
-    return _ir_core.create_op_call("block.matmul", args, kwargs, actual_span)
+    # quant_pre 是宏指令的操作数（读取 FIX_QUANT_PRE），必须进 args_ 才能被依赖与生命周期分析看到。
+    op_args: list[Expr] = [dst, lhs, rhs]
+    if bias is not None:
+        op_args.append(bias)
+    if quant_pre is not None:
+        op_args.append(quant_pre)
+    return _ir_core.create_op_call("block.matmul", op_args, kwargs, actual_span)
 
 
 @op_impl("matmul_acc")
-def _ir_matmul_acc(self,
-    dst: Expr, acc: Expr, lhs: Expr, rhs: Expr, *, span: Span | None = None, phase: AccPhase | None = None
+def _ir_matmul_acc(
+    self,
+    dst: Expr,
+    acc: Expr,
+    lhs: Expr,
+    rhs: Expr,
+    *,
+    span: Span | None = None,
+    phase: AccPhase | None = None,
+    quant_pre: Expr | None = None,
 ) -> Expr:
+    from pypto_pro.runtime.jit import get_current_arch
+
     actual_span = span or _span()
-    _reject_sliced_l0_operands(
-        self, "matmul_acc", ("lhs_tile", lhs), ("rhs_tile", rhs),
-    )
-    _validate_acc_phase("matmul_acc", phase)
-    _check_tile_memory_space("matmul_acc", "dst_tile", dst, MemorySpace.Acc, "L0C (Acc)")
-    _check_tile_memory_space("matmul_acc", "acc_tile", acc, MemorySpace.Acc, "L0C (Acc)")
-    _check_tile_memory_space("matmul_acc", "lhs_tile", lhs, MemorySpace.Left, "L0A (Left)")
-    _check_tile_memory_space("matmul_acc", "rhs_tile", rhs, MemorySpace.Right, "L0B (Right)")
-    _check_matmul_dtype("matmul_acc", dst, lhs, rhs, acc=acc)
-    if not _ir_core.structural_equal(unwrap_type(dst.type), unwrap_type(acc.type), enable_auto_mapping=False):
-        raise InvalidType("matmul_acc: acc_tile type must match dst_tile type")
+    arch = get_current_arch()
+    quant_pre = _epilogue.normalize_quant_pre("matmul_acc", arch, quant_pre)
+    _reject_sliced_l0_operands(self, "matmul_acc", ("lhs_tile", lhs), ("rhs_tile", rhs))
+    _check_matmul_operands("matmul_acc", arch, dst, lhs, rhs, acc=acc, phase=phase, quant_pre=quant_pre)
     kwargs: dict[str, Any] = {}
     if phase is not None:
         kwargs["phase"] = phase
-    return _ir_core.create_op_call("block.matmul_acc", [dst, acc, lhs, rhs], kwargs, actual_span)
+    # quant_pre 是宏指令的操作数（读取 FIX_QUANT_PRE），必须进 args_ 才能被依赖与生命周期分析看到。
+    op_args: list[Expr] = [dst, acc, lhs, rhs]
+    if quant_pre is not None:
+        op_args.append(quant_pre)
+    return _ir_core.create_op_call("block.matmul_acc", op_args, kwargs, actual_span)
 
 
 @op_impl("matmul")
 def _build_matmul(
     self, dst_tile: Expr, lhs_tile: Expr, rhs_tile: Expr, bias_tile: Expr | None = None, /,
-    *, phase: AccPhase | None = None, span: Span,
+    *, phase: AccPhase | None = None, quant_pre: Expr | None = None, span: Span,
 ) -> Expr:
     _reject_sliced_l0_operands(
         self, "matmul", ("lhs_tile", lhs_tile), ("rhs_tile", rhs_tile),
     )
-    return _ir_matmul(dst_tile, lhs_tile, rhs_tile, bias_tile, phase=phase, span=span)
+    return _ir_matmul(dst_tile, lhs_tile, rhs_tile, bias_tile, phase=phase, quant_pre=quant_pre, span=span)
 
 
 _MX_GROUP_SIZE = 32

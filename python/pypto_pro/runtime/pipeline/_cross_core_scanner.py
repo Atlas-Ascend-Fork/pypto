@@ -484,8 +484,8 @@ _BLOCK_OP_TILE_ROLES: dict[str, list] = {
     # (dst_tile, src_tile, offset, *, relu_pre_mode, scale, phase)
     "insert": ["W", "R", None, None, "R", None],
     # ===== Matmul =====
-    "matmul": ["W", "R", "R", "R", None],  # (dst, lhs, rhs, bias, *, phase)
-    "matmul_acc": ["RW", "R", "R", "R", None],  # (dst, acc, lhs, rhs, *, phase); dst is acc
+    "matmul": ["W", "R", "R", "R", None, "R"],  # (dst, lhs, rhs, bias, *, phase, quant_pre)
+    "matmul_acc": ["RW", "R", "R", "R", None, "R"],  # (dst, acc, lhs, rhs, *, phase, quant_pre)
     # (dst, lhs, rhs, scale_a, scale_b, bias, *, phase)
     "matmul_mx": ["W", "R", "R", "R", "R", "R", None],
     "matmul_mx_acc": ["RW", "R", "R", "R", "R", "R", None],

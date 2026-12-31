@@ -1038,37 +1038,58 @@ def partmul(out: Tile, src0: Tile, src1: Tile) -> None:
 @_api_decl
 def matmul(
     dst_tile: Tile, lhs_tile: Tile, rhs_tile: Tile, bias_tile: Optional[Tile] = None, /,
-    *, phase: Optional[AccPhase] = None
+    *, phase: Optional[AccPhase] = None, quant_pre: Optional[Tile] = None
 ) -> None:
     """Matrix multiply: ``dst = lhs @ rhs`` (L0A × L0B → L0C).
 
     When ``bias_tile`` is provided, performs fused matmul + bias:
     ``dst = lhs @ rhs + bias`` (bias row-broadcast [1,N], added in fixpipe).
 
+    On ``5101``, ``quant_pre`` selects macro-instruction internal quantization:
+    it is required for ``INT8`` output and for ``INT8→FP16``, forbidden for
+    ``FP16→FP16`` and ``INT32`` output. It is a Tile resident in
+    ``MemorySpace.Scaling`` (FIX_QUANT_PRE), dtype ``INT64``, shape ``[1, N]``
+    with ``N`` equal to the destination ``N`` and at most 256, holding packed
+    per-channel fp19 scales. ``M`` and ``N`` are multiples of 16, ``K`` is
+    32-byte aligned, ``M == 1`` is rejected, and ``lhs`` must be ``[M, K]``.
+    The bias dtype must match the destination dtype. When both ``bias_tile``
+    and ``quant_pre`` are provided, the bias is applied before quantization.
+    ``phase=Partial`` requires an ``INT32`` destination.
+
     Args:
-        dst_tile: Accumulator Tile (L0C, output)
-        lhs_tile: Left matrix Tile (L0A)
-        rhs_tile: Right matrix Tile (L0B)
+        dst_tile: Accumulator Tile (L0C, output; on 5101, an L1 Mat Tile)
+        lhs_tile: Left matrix Tile (L0A; on 5101, an L1 Mat Tile, shape [M, K])
+        rhs_tile: Right matrix Tile (L0B; on 5101, [K, N] or [N, K])
         bias_tile: Optional positional Bias Tile (BiasTable buffer, shape [1, N], row-broadcast)
-        phase: Optional — ``pl.AccPhase.Partial`` or ``pl.AccPhase.Final``
+        phase: Optional — ``pl.AccPhase.Partial`` (5101: INT32 dst only) or ``pl.AccPhase.Final``
+        quant_pre: 5101-only Scaling Tile of shape [1, N]. Omit this keyword on other targets.
     """
 
 
 @_api_decl
 def matmul_acc(
-    dst_tile: Tile, acc_tile: Tile, lhs_tile: Tile, rhs_tile: Tile, /, *, phase: Optional[AccPhase] = None
+    dst_tile: Tile, acc_tile: Tile, lhs_tile: Tile, rhs_tile: Tile, /,
+    *, phase: Optional[AccPhase] = None, quant_pre: Optional[Tile] = None
 ) -> None:
-    """In-place accumulating matrix multiply: ``dst += lhs @ rhs``.
+    """Accumulating matrix multiply: ``dst = acc + lhs @ rhs``.
 
-    ``acc_tile`` must be the same Tile as ``dst_tile``. Initialize it with
-    ``matmul`` before the first accumulating operation; this operation does not zero it.
+    Initialize the accumulator with ``matmul`` before the first accumulating
+    operation. Use the same Tile for ``acc_tile`` and ``dst_tile`` except for
+    the ``5101`` final conversion described below.
+
+    On ``5101``, same-dtype accumulation requires shared storage, including
+    plain ``FP16`` accumulation. Only ``phase=Final`` with an ``FP16`` or ``INT8``
+    destination can read a separate ``INT32`` partial sum of the same shape.
+    ``quant_pre`` follows the same rules as ``matmul`` (Tile in ``MemorySpace.Scaling``,
+    shape ``[1, N]``, packed per-channel fp19 scales).
 
     Args:
-        dst_tile: Accumulator Tile (L0C, input/output)
-        acc_tile: Must be the same Tile as dst_tile
-        lhs_tile: Left matrix Tile (L0A)
+        dst_tile: Accumulator Tile (L0C, input/output; on 5101, an L1 Mat Tile)
+        acc_tile: Same Tile as dst_tile, except for the 5101 final conversion described above
+        lhs_tile: Left matrix Tile (L0A; on 5101, an L1 Mat Tile)
         rhs_tile: Right matrix Tile (L0B)
         phase: Optional — ``pl.AccPhase.Partial`` or ``pl.AccPhase.Final``
+        quant_pre: 5101-only Scaling Tile of shape [1, N]. Omit this keyword on other targets.
     """
 
 
