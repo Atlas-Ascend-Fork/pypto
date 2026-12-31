@@ -15,8 +15,12 @@
 
 #include "gtest/gtest.h"
 
+#include <atomic>
+#include <cstddef>
 #include <fstream>
+#include <future>
 #include <string>
+#include <thread>
 
 #include "core/logging.h"
 
@@ -112,6 +116,45 @@ TEST(CoreLoggingTest, TestLoggerManagerRegister)
     // Registering same name should return same instance
     auto logger1Again = LoggerManager::LineLoggerRegister("logger1");
     ASSERT_EQ(logger1, logger1Again);
+}
+
+TEST(CoreLoggingTest, ConcurrentLogLevelReadsAndWrites)
+{
+    const auto savedLevel = LoggerManager::GetLevel();
+    const bool savedStd = LoggerManager::GetManager().stdEnabled;
+    const auto lines = LoggerManager::LineLoggerRegister("concurrent_levels");
+    LoggerManager::StdLoggerEnable(false);
+
+    std::promise<void> started;
+    std::atomic<bool> done{false};
+    std::thread writer([&] {
+        LoggerManager::SetLevel(LogLevel::WARN);
+        started.set_value();
+        do {
+            LoggerManager::SetLevel(LogLevel::ERROR);
+            LoggerManager::SetLevel(LogLevel::WARN);
+            std::this_thread::yield();
+        } while (!done.load());
+    });
+
+    started.get_future().wait();
+    // Both thresholds must suppress INFO and preserve every ERROR.
+    constexpr std::size_t count = 100;
+    for (std::size_t i = 0; i < count; ++i) {
+        IR_LOGI() << "filtered";
+        IR_LOGE() << "kept " << i;
+    }
+    done.store(true);
+    writer.join();
+    EXPECT_EQ(LoggerManager::GetLevel(), LogLevel::WARN);
+    LoggerManager::LineLoggerUnregister("concurrent_levels");
+    LoggerManager::StdLoggerEnable(savedStd);
+    LoggerManager::SetLevel(savedLevel);
+
+    ASSERT_EQ(lines->size(), count);
+    for (std::size_t i = 0; i < count; ++i) {
+        EXPECT_NE((*lines)[i].find("kept " + std::to_string(i) + "\n"), std::string::npos);
+    }
 }
 
 TEST(CoreLoggingTest, TestFileLoggerMultipleWrites)

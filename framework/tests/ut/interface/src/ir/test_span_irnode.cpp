@@ -15,8 +15,12 @@
 
 #include "gtest/gtest.h"
 
+#include <atomic>
+#include <future>
 #include <memory>
 #include <string>
+#include <thread>
+#include <vector>
 
 #include "ir/scalar_expr.h"
 
@@ -33,6 +37,33 @@ TEST(IRCoreTest, TestSpanBasic)
     ASSERT_EQ(span.BeginColumn(), 5);
     ASSERT_EQ(span.EndLine(), 10);
     ASSERT_EQ(span.EndColumn(), 15);
+}
+
+TEST(IRCoreTest, ConcurrentSpanLookupDuringRegistryGrowth)
+{
+    const Span original("shared.py", 1, 1);
+    constexpr int count = 2048;
+    std::vector<Span> distinct;
+    distinct.reserve(count);
+
+    std::promise<void> started;
+    std::atomic<bool> done{false};
+    std::thread reader([&] {
+        started.set_value();
+        do {
+            const Span duplicate("shared.py", 1, 1);
+            // Filename() returns a reference into the shared SpanImpl.
+            EXPECT_EQ(&duplicate.Filename(), &original.Filename());
+        } while (!done.load());
+    });
+
+    started.get_future().wait();
+    // Keep all locations alive so insertions can trigger a registry rehash.
+    for (int line = 1; line <= count; ++line) {
+        distinct.emplace_back("other.py", line, 1);
+    }
+    done.store(true);
+    reader.join();
 }
 
 TEST(IRCoreTest, TestSpanToString)

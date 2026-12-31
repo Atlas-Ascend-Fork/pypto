@@ -73,10 +73,11 @@ struct SpanRegistry {
         std::unique_lock lock(mutex);
         auto it = spans.find(span);
         if (it != spans.end()) {
-            (*it)->refcnt++;
+            auto* existing = *it;
+            existing->refcnt++;
             lock.unlock();
             delete span;
-            return *it;
+            return existing;
         }
         spans.insert(span);
         return span;

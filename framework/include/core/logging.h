@@ -22,6 +22,7 @@
  */
 
 #pragma once
+#include <atomic>
 #include <chrono>
 #include <cstdarg>
 #include <cstdio>
@@ -155,15 +156,16 @@ public:
  * - Multiple file loggers
  * - Multiple line (in-memory) loggers
  *
- * All logging operations are thread-safe.
+ * Logging and log level changes are thread-safe. Configure output destinations
+ * before starting concurrent logging.
  */
 class LoggerManager {
 public:
     std::mutex logMtx;
 #ifdef NDEBUG
-    LogLevel level{LogLevel::ERROR};
+    std::atomic<LogLevel> level{LogLevel::ERROR};
 #else
-    LogLevel level{LogLevel::DEBUG};
+    std::atomic<LogLevel> level{LogLevel::DEBUG};
 #endif
     bool stdEnabled{true};
     StdLogger stdLogger;
@@ -183,7 +185,7 @@ public:
     void Log(LogLevel l, T&& t, T&& tRich)
     {
         std::scoped_lock lock(logMtx);
-        if (l >= level) {
+        if (l >= level.load(std::memory_order_relaxed)) {
             if (stdEnabled) {
                 stdLogger.Log(std::forward<T>(tRich));
             }
@@ -202,13 +204,13 @@ public:
      * \brief Set the global log level threshold
      * \param l New log level
      */
-    static void SetLevel(LogLevel l) { GetManager().level = l; }
+    static void SetLevel(LogLevel l) { GetManager().level.store(l, std::memory_order_relaxed); }
 
     /**
      * \brief Get the current global log level threshold
      * \return Current log level
      */
-    static LogLevel GetLevel() { return GetManager().level; }
+    static LogLevel GetLevel() { return GetManager().level.load(std::memory_order_relaxed); }
 
     /**
      * \brief Enable or disable standard output logging
@@ -314,7 +316,7 @@ public:
      */
     Logger(LogLevel levelIn, [[maybe_unused]] int line) : level(levelIn)
     {
-        enableLog = LoggerManager::GetManager().level <= level;
+        enableLog = LoggerManager::GetLevel() <= level;
         if (enableLog) {
             static const char* MSG = "DIWEFVN";
             auto now = std::chrono::system_clock::now();
@@ -437,11 +439,11 @@ inline std::string FormatLogMessage(const char* fmt, ...)
 }
 
 // Printf-style logging macros
-#define LOG_F(lvl, fmt, args...)                                                \
-    do {                                                                        \
-        if (pypto::LoggerManager::GetManager().level <= pypto::LogLevel::lvl) { \
-            LOG_##lvl(pypto::FormatLogMessage(fmt, ##args).c_str());            \
-        }                                                                       \
+#define LOG_F(lvl, fmt, args...)                                        \
+    do {                                                                \
+        if (pypto::LoggerManager::GetLevel() <= pypto::LogLevel::lvl) { \
+            LOG_##lvl(pypto::FormatLogMessage(fmt, ##args).c_str());    \
+        }                                                               \
     } while (false)
 
 #define LOG_DEBUG_F(fmt, args...) LOG_F(DEBUG, fmt, ##args)
