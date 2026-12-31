@@ -47,7 +47,7 @@ def kernel(
 
 pypto_pro.language.Input表示输入，pypto_pro.language.Output表示输出。direction可省略，未标注时默认使用pypto_pro.language.Input；需要在Profiling结果中将Tensor上报为输出时，使用pypto_pro.language.Output。
 
-在方括号形式中，direction可与layout、memref一起声明，推荐将direction放在标注末尾，例如`pl.Tensor[[64, 128], pl.DT_FP16, pl.NZ, pl.Output]`。调用式也支持将direction作为第三个参数，例如`pl.Tensor([64, 128], pl.DT_FP16, pl.Output)`。
+在方括号形式中，direction可与layout一起声明，推荐将direction放在标注末尾，例如`pl.Tensor[[64, 128], pl.DT_FP16, pl.NZ, pl.Output]`。调用式也支持将direction作为第三个参数，例如`pl.Tensor([64, 128], pl.DT_FP16, pl.Output)`。
 
 输入/输出标注只影响Profiling结果中的Tensor输入、输出信息，不改变Kernel的读写语义。完整语法和约束请参考[pypto_pro.language.Tensor](../../../../api/pro_api/SIMD-API/basic_data_structures/Tensor.md)。
 
@@ -87,6 +87,7 @@ pypto_pro.language.make_tensor(
     shape,
     stride=None,
     dtype=None,
+    layout=None,
 )
 ```
 
@@ -96,7 +97,7 @@ ptr可以是pypto_pro.language.Ptr或已有Tensor。新Tensor与源对象共享�
 
 ### 创建连续Tensor视图
 
-省略stride时，框架根据shape生成连续的行主序stride：
+在ND、NCHW和NCDHW布局下，省略stride时，框架根据shape自动生成连续的行主序stride。下例使用默认的ND布局。
 
 ```python
 import pypto_pro.language as pl
@@ -127,7 +128,7 @@ TilingData的声明和传入方式请参考[Tiling参数定义与传递](tiling/
 
 ### 创建带显式stride的Tensor视图
 
-显式传入stride可以描述行间不连续或轴交换后的GM视图。stride包含的元素个数必须与shape的维数相同，单位是元素，不是字节。对于不足8 bit的数据类型，最后一维stride必须是编译期常量1：
+仅ND布局支持显式传入stride，用于描述行间不连续或轴交换后的GM视图。stride包含的元素个数必须与shape的维数相同，单位是元素，不是字节。对于不足8 bit的数据类型，最后一维stride必须是编译期常量1：
 
 ```python
 import pypto_pro.language as pl

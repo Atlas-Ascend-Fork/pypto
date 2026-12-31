@@ -33,7 +33,7 @@ class Ptr:
 
         @pl.jit
         def kernel(ptr: pl.Ptr[pl.DT_FP32]):
-            view: pl.Tensor[[32, 32], pl.DT_FP32] = pl.make_tensor(ptr, [32, 32], [32, 1])
+            view = pl.make_tensor(ptr, [32, 32], [32, 1])
 
     Annotation mode (used in type hints)::
 

@@ -25,7 +25,7 @@ def test_function_printed_with_subscript_types():
 
     @pl.jit(auto_mutex=False)
     def test_func(x: pl.Tensor[[64, 128], pl.DT_FP16]):
-        result: pl.Tensor[[64, 128], pl.DT_FP32] = pl.make_tensor(x, [64, 128], [128, 1], dtype=pl.DT_FP32)
+        result = pl.make_tensor(x, [64, 128], [128, 1], dtype=pl.DT_FP32)
         _test_result = result
 
     test_func_program = parse_target_program(test_func, ir.SectionKind.Vector).program

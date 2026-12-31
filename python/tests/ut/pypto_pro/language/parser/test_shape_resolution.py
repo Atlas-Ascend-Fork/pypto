@@ -485,7 +485,7 @@ def test_parametrized_shape_and_dtype(rows, cols, dtype):
 
 
 def test_tile_shape_and_dtype_from_closure():
-    """User defines tile shape and dtype outside, uses in body annotations."""
+    """TileType uses the shape and dtype captured from the closure."""
     tensor_shape = [128, 128]
     tile_shape = [64, 64]
     dtype = pl.DT_FP32
@@ -497,8 +497,7 @@ def test_tile_shape_and_dtype_from_closure():
         tile_type = pl.TileType(shape=tile_shape, dtype=dtype)
         a = pl.make_tile(tile_type, addr=0)
         pl.load(a, t, [0, 0])
-        result: pl.Tensor[tensor_shape, dtype] = pl.store(out, a, [0, 0])
-        _test_result = result
+        pl.store(out, a, [0, 0])
 
     func_program = parse_target_program(func, ir.SectionKind.Vector).program
     func = func_program.get_function(func.__name__)
@@ -517,8 +516,7 @@ def test_shapes_kwarg_from_variable():
         tile_type = pl.TileType(shape=tile_shape, dtype=pl.DT_FP32)
         a = pl.make_tile(tile_type, addr=0)
         pl.load(a, t, [0, 0])
-        result: pl.Tensor[[128, 128], pl.DT_FP32] = pl.store(out, a, [0, 0])
-        _test_result = result
+        pl.store(out, a, [0, 0])
 
     func_program = parse_target_program(func, ir.SectionKind.Vector).program
     func = func_program.get_function(func.__name__)
@@ -550,7 +548,7 @@ def test_dtype_kwarg_from_closure():
 
     @pl.jit(auto_mutex=False)
     def func(x: pl.Tensor[[64, 64], pl.DT_FP32]):
-        result: pl.Tensor[[64, 64], pl.DT_FP16] = pl.make_tensor(x, [64, 64], [64, 1], dtype=out_dtype)
+        result = pl.make_tensor(x, [64, 64], [64, 1], dtype=out_dtype)
         _test_result = result
 
     func_program = parse_target_program(func, ir.SectionKind.Vector).program
@@ -573,8 +571,7 @@ def test_full_parametrized_kernel():
         b = pl.make_tile(tile_type, addr=16384)
         pl.load(a, t, [0, 0])
         pl.add(b, a, 5)
-        result: pl.Tensor[shape, dtype] = pl.store(out, b, [0, 0])
-        _test_result = result
+        pl.store(out, b, [0, 0])
 
     kernel_add_program = parse_target_program(kernel_add, ir.SectionKind.Vector).program
     kernel_add = kernel_add_program.get_function(kernel_add.__name__)
@@ -599,8 +596,7 @@ def test_function_with_closure_shapes_in_body():
         tile_type = pl.TileType(shape=tile_shape, dtype=dtype)
         a = pl.make_tile(tile_type, addr=0)
         pl.load(a, t, [0, 0])
-        result: pl.Tensor[shape, dtype] = pl.store(out, a, [0, 0])
-        _test_result = result
+        pl.store(out, a, [0, 0])
 
     compute_program = parse_target_program(compute, ir.SectionKind.Vector).program
     compute = compute_program.get_function(compute.__name__)
@@ -692,8 +688,7 @@ def test_tile_type_with_variable_shape():
         tile_type = pl.TileType(shape=tile_shape, dtype=pl.DT_FP32)
         a = pl.make_tile(tile_type, addr=0)
         pl.load(a, t, [0, 0])
-        result: pl.Tensor[[128, 128], pl.DT_FP32] = pl.store(out, a, [0, 0])
-        _test_result = result
+        pl.store(out, a, [0, 0])
 
     func_program = parse_target_program(func, ir.SectionKind.Vector).program
     func = func_program.get_function(func.__name__)

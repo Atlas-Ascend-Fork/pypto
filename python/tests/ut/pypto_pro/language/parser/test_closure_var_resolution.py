@@ -33,8 +33,7 @@ def test_list_closure_var_as_positional_arg():
         tile_type = pl.TileType(shape=tile_shape, dtype=pl.DT_FP32)
         a = pl.make_tile(tile_type, addr=0)
         pl.load(a, t, offset_value)
-        result: pl.Tensor[[128, 128], pl.DT_FP32] = pl.store(out, a, offset_value)
-        _test_result = result
+        pl.store(out, a, offset_value)
 
     func_program = parse_target_program(func, ir.SectionKind.Vector).program
     func = func_program.get_function(func.__name__)
@@ -103,8 +102,7 @@ def test_tuple_closure_var_as_positional_arg():
         tile_type = pl.TileType(shape=tile_shape, dtype=pl.DT_FP32)
         a = pl.make_tile(tile_type, addr=0)
         pl.load(a, t, offset_value)
-        result: pl.Tensor[[128, 128], pl.DT_FP32] = pl.store(out, a, offset_value)
-        _test_result = result
+        pl.store(out, a, offset_value)
 
     func_program = parse_target_program(func, ir.SectionKind.Vector).program
     func = func_program.get_function(func.__name__)
@@ -142,8 +140,7 @@ def test_nested_list_closure_var():
         tile_type = pl.TileType(shape=[64, 64], dtype=pl.DT_FP32)
         a = pl.make_tile(tile_type, addr=0)
         pl.load(a, t, offsets_value)  # type: ignore[arg-type]
-        result: pl.Tensor[[128, 128], pl.DT_FP32] = pl.store(out, a, [0, 0])
-        _test_result = result
+        pl.store(out, a, [0, 0])
 
     func_program = parse_target_program(func, ir.SectionKind.Vector).program
     func = func_program.get_function(func.__name__)

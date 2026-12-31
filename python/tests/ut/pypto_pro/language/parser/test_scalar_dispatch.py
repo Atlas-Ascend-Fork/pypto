@@ -189,8 +189,7 @@ def test_tile_min_still_works():
         tile_c = pl.make_tile(reduced_type, addr=8192)
         pl.load(tile_a, x, [0, 0])
         pl.minimum(tile_a, tmp, tile_c, dim=0)
-        out: pl.Tensor[[32, 32], pl.DT_FP32] = pl.store(x, tile_c, [0, 0])
-        _test_result = out
+        pl.store(x, tile_c, [0, 0])
 
     test_tile_min_program = parse_target_program(test_tile_min, ir.SectionKind.Vector).program
     test_tile_min = test_tile_min_program.get_function(test_tile_min.__name__)

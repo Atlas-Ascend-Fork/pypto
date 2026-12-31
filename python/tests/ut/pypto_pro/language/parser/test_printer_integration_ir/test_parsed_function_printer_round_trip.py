@@ -28,8 +28,8 @@ def test_parsed_function_printer_round_trip():
         x: pl.Tensor[[64], pl.DT_FP32],
         y: pl.Tensor[[64], pl.DT_FP32],
     ):
-        sum_val: pl.Tensor[[64], pl.DT_FP32] = pl.make_tensor(x, [64], [1])
-        result: pl.Tensor[[64], pl.DT_FP32] = pl.make_tensor(sum_val, [64], [1])
+        sum_val = pl.make_tensor(x, [64], [1])
+        result = pl.make_tensor(sum_val, [64], [1])
         _test_result = result
 
     round_trip_program = parse_target_program(round_trip, ir.SectionKind.Vector).program

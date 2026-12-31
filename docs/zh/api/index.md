@@ -323,6 +323,8 @@
       - [pypto_pro.language.load_extent](pro_api/SIMD-API/memory_data_movement/load_extent.md)
       - [pypto_pro.language.load_tile](pro_api/SIMD-API/memory_data_movement/load_tile.md)
       - [pypto_pro.language.move](pro_api/SIMD-API/memory_data_movement/move.md)
+      - [pypto_pro.language.ssbuf_load](pro_api/SIMD-API/memory_data_movement/ssbuf_load.md)
+      - [pypto_pro.language.ssbuf_store](pro_api/SIMD-API/memory_data_movement/ssbuf_store.md)
       - [pypto_pro.language.store](pro_api/SIMD-API/memory_data_movement/store.md)
       - [pypto_pro.language.store_tile](pro_api/SIMD-API/memory_data_movement/store_tile.md)
     - [标量原子操作](pro_api/SIMD-API/atomic/index.md)

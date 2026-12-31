@@ -1,4 +1,0 @@
-function test_fn incast(tensor<64, float, tensor_view<1, ND>> %x_0) outcast() #entry(false) #type(pro) {
-    tensor<64, float, tensor_view<1, ND>> %y_0 = ptr.make_tensor(%x_0, tuple(64), tuple(1), layout=0);
-    return;
-}
