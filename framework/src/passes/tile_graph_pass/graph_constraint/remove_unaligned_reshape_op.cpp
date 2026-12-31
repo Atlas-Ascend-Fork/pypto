@@ -462,6 +462,12 @@ void RemoveUnalignedReshape::InsertUBReshapeCopy(Function& function, Operation& 
 
     reshapeCopyOutOp.UpdateSubgraphID(op.GetSubgraphID());
     reshapeCopyInOp.UpdateSubgraphID(op.GetSubgraphID());
+    const auto& unrollBranchKey = OpAttributeKey::unrollBranchId;
+    const auto unrollBranchId = op.HasAttribute(unrollBranchKey) ? op.GetIntAttribute(unrollBranchKey) : -1;
+    if (unrollBranchId >= 0) {
+        reshapeCopyOutOp.SetAttribute(unrollBranchKey, unrollBranchId);
+        reshapeCopyInOp.SetAttribute(unrollBranchKey, unrollBranchId);
+    }
 
     SetReshapeCopyOutValidShapeAttr(reshapeCopyOutOp);
     SetReshapeCopyInValidShapeAttr(reshapeCopyInOp);

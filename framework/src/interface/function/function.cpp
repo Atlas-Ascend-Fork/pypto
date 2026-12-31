@@ -1726,6 +1726,9 @@ unsigned long Function::ComputeHashOrderless() const
     std::stringstream ss;
     ss << std::to_string(static_cast<int>(functionType_)) << " ";
     ss << std::to_string(static_cast<int>(graphType_)) << " ";
+    if (paramConfigs_.oooPreload >= 0) {
+        ss << "ooo_preload:" << paramConfigs_.oooPreload << " ";
+    }
     if (!IsGraphType({GraphType::BLOCK_GRAPH, GraphType::LEAF_VF_GRAPH}) &&
         !IsFunctionTypeAndGraphType(FunctionType::STATIC, GraphType::TENSOR_GRAPH)) {
         ss << GetMagicName() << " ";
@@ -2746,6 +2749,7 @@ Json Function::DumpJson(bool useTable)
     funcJson["_mg_vec_parallel_lb"] = paramConfigs_.mgVecParallelLb;
     funcJson["_total_subgraph_count"] = totalSubGraphCount_;
     funcJson["_auto_mix_partition"] = paramConfigs_.autoMixPartition;
+    funcJson["_ooo_preload"] = paramConfigs_.oooPreload;
     funcJson["_ooo_preschedule_method"] = paramConfigs_.OoOPreScheduleMethod;
     funcJson["_cube_l1_reuse_setting"] = paramConfigs_.cubeL1ReuseSetting;
     funcJson["_cube_nbuffer_setting"] = paramConfigs_.cubeNBufferSetting;
@@ -3064,6 +3068,7 @@ std::shared_ptr<Function> Function::LoadJson(Program& belongTo, const Json& func
     func->paramConfigs_.sgMgCopyInUpperBound = funcJson["_sg_mg_copyin_upper_bound"].get<int>();
     func->paramConfigs_.mgVecParallelLb = funcJson["_mg_vec_parallel_lb"].get<int>();
     func->paramConfigs_.autoMixPartition = funcJson["_auto_mix_partition"].get<int>();
+    func->paramConfigs_.oooPreload = funcJson.value("_ooo_preload", -1);
     // Keep defaults when loading older dumps without these configuration fields.
     func->paramConfigs_.cubeL1ReuseSetting = funcJson.value("_cube_l1_reuse_setting",
                                                             func->paramConfigs_.cubeL1ReuseSetting);

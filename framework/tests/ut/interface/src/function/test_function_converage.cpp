@@ -54,6 +54,43 @@ public:
     }
 };
 
+// 验证同一 Function 的 preload 配置、哈希和 JSON 兼容性。
+TEST_F(FunctionCoverageTest, PreloadConfigHashAndJson)
+{
+    auto& program = Program::GetInstance();
+    Function function(program, "preload", "preload", nullptr);
+    auto scope = std::make_shared<ConfigScope>(ConfigManagerNg::CurrentScope());
+    const std::string key = std::string("pass.") + OOO_PRELOAD;
+    scope->UpdateValue(key, -1);
+    program.SetParamConfig(&function, scope);
+    ASSERT_EQ(function.paramConfigs_.oooPreload, -1);
+    const auto defaultHash = function.ComputeHashOrderless();
+
+    scope->UpdateValue(key, 0);
+    program.SetParamConfig(&function, scope);
+    ASSERT_EQ(function.paramConfigs_.oooPreload, 0);
+    const auto zeroHash = function.ComputeHashOrderless();
+    EXPECT_NE(zeroHash, defaultHash);
+
+    scope->UpdateValue(key, 1);
+    program.SetParamConfig(&function, scope);
+    ASSERT_EQ(function.paramConfigs_.oooPreload, 1);
+    const auto oneHash = function.ComputeHashOrderless();
+    EXPECT_NE(oneHash, defaultHash);
+    EXPECT_NE(oneHash, zeroHash);
+
+    auto dump = function.DumpJson(false);
+    EXPECT_EQ(dump.at("_ooo_preload").get<int>(), 1);
+    EXPECT_EQ(Function::LoadJson(program, dump)->paramConfigs_.oooPreload, 1);
+    dump.erase("_ooo_preload");
+    EXPECT_EQ(Function::LoadJson(program, dump)->paramConfigs_.oooPreload, -1);
+
+    scope->UpdateValue(key, -1);
+    program.SetParamConfig(&function, scope);
+    EXPECT_EQ(function.paramConfigs_.oooPreload, -1);
+    EXPECT_EQ(function.ComputeHashOrderless(), defaultHash);
+}
+
 TEST_F(FunctionCoverageTest, ConverageCase4)
 {
     config::SetHostOption(COMPILE_STAGE, CS_EXECUTE_GRAPH);

@@ -16,6 +16,8 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <limits>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -42,6 +44,7 @@
 #include "passes/block_graph_pass/schedule_ooo/pre_schedule/local_search_solver.h"
 #include "passes/block_graph_pass/schedule_ooo/pre_schedule/prior_dfs_sort.h"
 #include "passes/block_graph_pass/schedule_ooo/pre_schedule/task_splitter.h"
+#include "passes/block_graph_pass/schedule_ooo/pre_schedule/preload_schedule.h"
 #include "passes/block_graph_pass/schedule_ooo/pre_schedule/vf_affinity_sort.h"
 #include "passes/pass_utils/pass_common_defs.h"
 #include "passes/pass_utils/pass_utils.h"
@@ -6056,6 +6059,664 @@ TEST_F(ScheduleOoOTest, PrintOpListArchFuseBranch)
     scheduler.PrintOpList({});
     SUCCEED();
 }
+
+namespace preload_ut {
+
+class PreloadTaskSplitTest : public testing::Test {
+protected:
+    void SetUp() override { Program::GetInstance().Reset(); }
+
+    // 每个名字对应一条真实的 Tensor 生产者和消费者关系。
+    static void Add(ComputationalGraphBuilder& graph, const std::string& name, Opcode opcode,
+                    const std::vector<std::string>& inputs, MemoryType memory, int64_t unrollBand = -1)
+    {
+        ASSERT_TRUE(graph.AddTensor(DataType::DT_FP32, {16, 16}, memory, name));
+        ASSERT_TRUE(graph.AddOp(opcode, inputs, {name}, name));
+        if (unrollBand >= 0) {
+            auto* op = graph.GetOp(name);
+            ASSERT_NE(op, nullptr);
+            op->SetAttribute(OpAttributeKey::unrollBranchId, unrollBand);
+        }
+    }
+
+    // 构建 CV 或 VC 开头的流水，首轮省略尾部状态更新。
+    static void AddRound(ComputationalGraphBuilder& graph, const std::string& s, int64_t unrollBand, bool vectorFirst,
+                         bool standaloneView = false)
+    {
+        const auto input = "copy" + s;
+        if (standaloneView) {
+            ASSERT_TRUE(graph.AddTensor(DataType::DT_FP32, {16, 16}, MEM_L1, input));
+        } else {
+            ASSERT_TRUE(graph.AddTensor(DataType::DT_FP32, {16, 16}, MEM_DEVICE_DDR, "gm" + s));
+            ASSERT_NO_FATAL_FAILURE(Add(graph, input, Opcode::OP_COPY_IN, {"gm" + s}, MEM_L1));
+        }
+        ASSERT_NO_FATAL_FAILURE(
+            Add(graph, "view" + s, Opcode::OP_VIEW, {input}, MEM_L1, standaloneView ? unrollBand : -1));
+        auto* view = graph.GetOp("view" + s);
+        ASSERT_NE(view, nullptr);
+        view->SetAttribute(OpAttributeKey::isCube, true);
+        ASSERT_NO_FATAL_FAILURE(Add(graph, "a" + s, Opcode::OP_L1_TO_L0A, {"view" + s}, MEM_L0A));
+        std::vector<std::string> cubeInputs{"a" + s};
+        if (vectorFirst) {
+            ASSERT_NO_FATAL_FAILURE(Add(graph, "prep" + s, Opcode::OP_ADDS, {}, MEM_UB, unrollBand));
+            ASSERT_NO_FATAL_FAILURE(Add(graph, "prepL1" + s, Opcode::OP_UB_COPY_L1, {"prep" + s}, MEM_L1));
+            ASSERT_NO_FATAL_FAILURE(Add(graph, "prepB" + s, Opcode::OP_L1_TO_L0B, {"prepL1" + s}, MEM_L0B));
+            cubeInputs.push_back("prepB" + s);
+        }
+        ASSERT_NO_FATAL_FAILURE(Add(graph, "c1" + s, Opcode::OP_A_MUL_B, cubeInputs, MEM_L0C, unrollBand));
+        ASSERT_NO_FATAL_FAILURE(Add(graph, "save" + s, Opcode::OP_L0C_COPY_UB, {"c1" + s}, MEM_UB));
+        ASSERT_TRUE(graph.AddTensor(DataType::DT_FP32, {16, 16}, MEM_UB, "bias" + s));
+        ASSERT_NO_FATAL_FAILURE(Add(graph, "v1Add" + s, Opcode::OP_ADD, {"save" + s, "bias" + s}, MEM_UB, unrollBand));
+        ASSERT_NO_FATAL_FAILURE(Add(graph, "v1" + s, Opcode::OP_ADDS, {"v1Add" + s}, MEM_UB, unrollBand));
+        ASSERT_NO_FATAL_FAILURE(Add(graph, "nz" + s, Opcode::OP_UB_COPY_ND2NZ, {"v1" + s}, MEM_UB));
+        ASSERT_NO_FATAL_FAILURE(Add(graph, "p" + s, Opcode::OP_UB_COPY_L1, {"nz" + s}, MEM_L1));
+        ASSERT_NO_FATAL_FAILURE(Add(graph, "b" + s, Opcode::OP_L1_TO_L0B, {"p" + s}, MEM_L0B));
+        ASSERT_NO_FATAL_FAILURE(Add(graph, "c2" + s, Opcode::OP_A_MUL_B, {"b" + s}, MEM_L0C, unrollBand));
+        ASSERT_NO_FATAL_FAILURE(Add(graph, "save2" + s, Opcode::OP_L0C_COPY_UB, {"c2" + s}, MEM_UB));
+        if (s != "0") {
+            ASSERT_NO_FATAL_FAILURE(
+                Add(graph, "tail" + s, Opcode::OP_ADD, {"save2" + s, "save20"}, MEM_UB, unrollBand));
+        }
+    }
+
+    // 复用生产建图接口读取真实 Operand 边。
+    static TaskSplitter BuildGraph(ComputationalGraphBuilder& builder)
+    {
+        TaskSplitter graph;
+        graph.opList_ = builder.GetFunction()->Operations(false).DuplicatedOpList();
+        graph.BuildOpGraph();
+        return graph;
+    }
+
+    static int Index(const TaskSplitter& graph, const Operation* op)
+    {
+        return graph.opMagicToIdx_.at(op->GetOpMagic());
+    }
+
+    static bool HasTransfer(const PreloadSplitPlan& plan, Operation* anchor, Operation* move)
+    {
+        const auto it = plan.transfers.find(anchor);
+        return it != plan.transfers.end() && std::find(it->second.begin(), it->second.end(), move) != it->second.end();
+    }
+};
+
+// 构造含 ALLOC 与搬运的 CV 阶段。
+static void AddEntryCv(ComputationalGraphBuilder& builder, const std::string& s, int64_t unrollBand,
+                       const std::string& incomingL1 = "")
+{
+    const auto ddr = "ddr" + s, l1a = "l1a" + s, l1b = "l1b" + s;
+    const auto a = "a" + s, b = "b" + s, c = "c" + s, ub = "ub" + s, v = "v" + s;
+    ASSERT_TRUE(builder.AddTensors(DT_FP32, {16, 16},
+                                   {MEM_DEVICE_DDR, MEM_L1, MEM_L0A, MEM_L0B, MEM_L0C, MEM_UB, MEM_UB},
+                                   {ddr, l1b, a, b, c, ub, v}, 0));
+    if (incomingL1.empty()) {
+        ASSERT_TRUE(builder.AddTensor(DT_FP32, {16, 16}, MEM_L1, l1a));
+        ASSERT_TRUE(builder.AddOps({Opcode::OP_L1_ALLOC, Opcode::OP_COPY_IN}, {{}, {ddr}}, {{l1a}, {l1a}},
+                                   {"alloc" + l1a, "load" + l1a}, true));
+    }
+    ASSERT_TRUE(builder.AddOps(
+        {Opcode::OP_L1_ALLOC, Opcode::OP_L0A_ALLOC, Opcode::OP_L0B_ALLOC, Opcode::OP_L0C_ALLOC, Opcode::OP_UB_ALLOC,
+         Opcode::OP_UB_ALLOC, Opcode::OP_COPY_IN, Opcode::OP_L1_TO_L0A, Opcode::OP_L1_TO_L0B, Opcode::OP_A_MUL_B,
+         Opcode::OP_L0C_COPY_UB, Opcode::OP_ADDS},
+        {{}, {}, {}, {}, {}, {}, {ddr}, {incomingL1.empty() ? l1a : incomingL1}, {l1b}, {a, b}, {c}, {ub}},
+        {{l1b}, {a}, {b}, {c}, {ub}, {v}, {l1b}, {a}, {b}, {c}, {ub}, {v}},
+        {"alloc" + l1b, "alloc" + a, "alloc" + b, "alloc" + c, "alloc" + ub, "alloc" + v, "load" + l1b, "to" + a,
+         "to" + b, c, "save" + c, v},
+        true));
+    builder.GetOp(v)->SetAttribute(OpAttributeKey::isCube, false);
+    if (unrollBand >= 0) {
+        builder.GetOp(c)->SetAttribute(OpAttributeKey::unrollBranchId, unrollBand);
+        builder.GetOp(v)->SetAttribute(OpAttributeKey::unrollBranchId, unrollBand);
+    }
+}
+
+// 用 UB 到 L1 的搬运连接同轮两段 CV。
+static void AddEntryRound(ComputationalGraphBuilder& builder, const std::string& s, int64_t unrollBand)
+{
+    const auto head = s + "_head", tail = s + "_tail", handoff = "p" + s, out = "out" + s;
+    ASSERT_NO_FATAL_FAILURE(AddEntryCv(builder, head, unrollBand));
+    ASSERT_TRUE(builder.AddTensor(DT_FP32, {16, 16}, MEM_L1, handoff));
+    ASSERT_TRUE(builder.AddOps({Opcode::OP_L1_ALLOC, Opcode::OP_UB_COPY_L1}, {{}, {"v" + head}}, {{handoff}, {handoff}},
+                               {"alloc" + handoff, "write" + handoff}, true));
+    ASSERT_NO_FATAL_FAILURE(AddEntryCv(builder, tail, unrollBand, handoff));
+    ASSERT_TRUE(builder.AddTensor(DT_FP32, {16, 16}, MEM_DEVICE_DDR, out));
+    ASSERT_TRUE(builder.AddOps({Opcode::OP_COPY_OUT}, {{"v" + tail}}, {{out}}, {"copy" + out}, true));
+}
+
+class PreloadScheduleEntryTest : public ScheduleOoOTest {
+protected:
+    // 读取 Schedule 拼接后的 Cube 预排顺序。
+    void RunEntry(int preload, bool tagged, std::vector<int>& plannedCubeOrder, int leafPreload = -1)
+    {
+        Program::GetInstance().Reset();
+        auto& program = Program::GetInstance();
+        ComputationalGraphBuilder builder;
+        ASSERT_NO_FATAL_FAILURE(AddEntryRound(builder, "r0", 7));
+        ASSERT_NO_FATAL_FAILURE(AddEntryRound(builder, "r1", tagged ? 13 : -1));
+        auto* function = builder.GetFunction();
+        ASSERT_EQ(function->paramConfigs_.oooPreload, -1);
+        if (preload >= 0) {
+            auto scope = std::make_shared<ConfigScope>(ConfigManagerNg::CurrentScope());
+            scope->UpdateValue(std::string("pass.") + OOO_PRELOAD, preload);
+            program.SetParamConfig(function, scope);
+        }
+        ASSERT_EQ(function->paramConfigs_.oooPreload, preload);
+        Function outer(program, "outer", "outer", nullptr);
+        auto* owner = function;
+        if (leafPreload >= 0) {
+            outer.paramConfigs_.oooPreload = preload;
+            function->paramConfigs_.oooPreload = leafPreload;
+            owner = &outer;
+        }
+        const std::vector<Operation*> cubes{builder.GetOp("cr0_head"), builder.GetOp("cr0_tail"),
+                                            builder.GetOp("cr1_head"), builder.GetOp("cr1_tail")};
+        auto ops = function->Operations(false).DuplicatedOpList();
+        std::pair<uint64_t, Function*> functionPair{0, function};
+        int64_t workspaceSize = 0;
+        NpuArchScope arch(NPUArch::DAV_3510);
+        ASSERT_EQ(OoOSchedule().Schedule(ops, *owner, functionPair, workspaceSize), SUCCESS);
+        for (const auto* op : ops) {
+            const auto it = std::find(cubes.begin(), cubes.end(), op);
+            if (it != cubes.end()) {
+                plannedCubeOrder.push_back(static_cast<int>(it - cubes.begin()));
+            }
+        }
+        ASSERT_EQ(plannedCubeOrder.size(), cubes.size());
+    }
+};
+
+TEST_F(PreloadScheduleEntryTest, PreloadChangesConcatenatedCubeOrder)
+{
+    std::vector<int> zeroOrder, twoOrder;
+    ASSERT_NO_FATAL_FAILURE(RunEntry(0, true, zeroOrder));
+    ASSERT_NO_FATAL_FAILURE(RunEntry(2, true, twoOrder));
+    EXPECT_EQ(zeroOrder, (std::vector<int>{0, 1, 2, 3}));
+    EXPECT_EQ(twoOrder, (std::vector<int>{0, 2, 1, 3}));
+}
+
+TEST_F(PreloadScheduleEntryTest, UntaggedRoundFallsBackToDefaultAtScheduleEntry)
+{
+    std::vector<int> defaultOrder, fallbackOrder;
+    ASSERT_NO_FATAL_FAILURE(RunEntry(-1, false, defaultOrder));
+    ASSERT_NO_FATAL_FAILURE(RunEntry(2, false, fallbackOrder));
+    EXPECT_EQ(fallbackOrder, defaultOrder);
+}
+
+// 外层 Function 的 N 决定拼接后的 Cube 顺序。
+TEST_F(PreloadScheduleEntryTest, UsesOuterPreloadWhenLeafDisagrees)
+{
+    std::vector<int> zeroOrder, twoOrder;
+    ASSERT_NO_FATAL_FAILURE(RunEntry(0, true, zeroOrder, 2));
+    ASSERT_NO_FATAL_FAILURE(RunEntry(2, true, twoOrder, 0));
+    EXPECT_EQ(zeroOrder, (std::vector<int>{0, 1, 2, 3}));
+    EXPECT_EQ(twoOrder, (std::vector<int>{0, 2, 1, 3}));
+}
+
+// 制造不可用布局，保留真实 Task DAG 验证自动排序。
+TEST_F(PreloadScheduleEntryTest, RejectedLayoutUsesDefaultTaskSchedule)
+{
+    NpuArchScope arch(NPUArch::DAV_3510);
+    ComputationalGraphBuilder builder;
+    ASSERT_NO_FATAL_FAILURE(AddEntryRound(builder, "r0", 7));
+    ASSERT_NO_FATAL_FAILURE(AddEntryRound(builder, "r1", 13));
+    auto* function = builder.GetFunction();
+    auto ops = function->Operations(false).DuplicatedOpList();
+    TaskSplitter automatic, fallback;
+    ASSERT_TRUE(PreloadTaskSplitter().SplitGraph(ops, automatic, "automatic", 0).has_value());
+    auto layout = PreloadTaskSplitter().SplitGraph(ops, fallback, "fallback", 0);
+    ASSERT_TRUE(layout.has_value());
+    layout->computeAnchors.clear();
+    OoOSchedule scheduler;
+    ASSERT_EQ(scheduler.TaskSchedule(ops, *function, automatic), SUCCESS);
+    ASSERT_EQ(scheduler.TaskSchedule(ops, *function, fallback, &*layout, 2), SUCCESS);
+    const auto& expected = automatic.GetTaskGraph();
+    const auto& actual = fallback.GetTaskGraph();
+    ASSERT_EQ(actual.tasks.size(), expected.tasks.size());
+    EXPECT_GT(actual.makespan, 0);
+    EXPECT_EQ(actual.makespan, expected.makespan);
+    for (size_t i = 0; i < actual.tasks.size(); ++i) {
+        EXPECT_EQ(actual.tasks[i].targetCoreType, expected.tasks[i].targetCoreType);
+        EXPECT_EQ(actual.tasks[i].startTime, expected.tasks[i].startTime);
+        EXPECT_EQ(actual.tasks[i].endTime, expected.tasks[i].endTime);
+    }
+}
+
+TEST_F(PreloadTaskSplitTest, MatchCvAndPublishRealTaskEdges)
+{
+    ComputationalGraphBuilder builder;
+    ASSERT_NO_FATAL_FAILURE(AddRound(builder, "0", 7, false));
+    ASSERT_NO_FATAL_FAILURE(AddRound(builder, "1", 13, false));
+    const auto graph = BuildGraph(builder);
+    const auto plan = MatchPipelineTaskSplit(graph.opList_, graph.opCoreTypes_, graph.opInGraph_);
+    ASSERT_TRUE(plan.has_value());
+    ASSERT_EQ(plan->layout.rounds.size(), 2U);
+    EXPECT_EQ(plan->layout.rounds[0].unrollBand, 7);
+    EXPECT_EQ(plan->layout.rounds[1].unrollBand, 13);
+    EXPECT_EQ(plan->layout.computeAnchors.size(), 9U);
+    EXPECT_EQ(plan->layout.computeAnchors.count(builder.GetOp("v1Add0")), 1U);
+    for (const auto& [anchor, move] : std::vector<std::pair<std::string, std::string>>{
+             {"c10", "a0"}, {"c10", "save0"}, {"c20", "b0"}, {"v10", "nz0"}, {"v10", "p0"}}) {
+        EXPECT_TRUE(HasTransfer(*plan, builder.GetOp(anchor), builder.GetOp(move))) << move;
+    }
+    EXPECT_EQ(plan->opGroups[Index(graph, builder.GetOp("view0"))], -1);
+    EXPECT_EQ(plan->opGroups[Index(graph, builder.GetOp("copy0"))], -1);
+
+    TaskSplitter result;
+    const auto layout = PreloadTaskSplitter().SplitGraph(graph.opList_, result, "cv", 0);
+    ASSERT_TRUE(layout.has_value());
+    ASSERT_EQ(layout->stages.size(), 4U);
+    const auto task = [&](const char* name) { return result.opIdxToTaskId_.at(Index(result, builder.GetOp(name))); };
+    EXPECT_EQ(task("c10"), task("a0"));
+    EXPECT_EQ(task("v10"), task("p0"));
+    EXPECT_EQ(task("v1Add0"), task("v10"));
+    EXPECT_NE(task("c10"), task("c11"));
+    EXPECT_EQ(result.outGraph_.at(task("c10")).count(task("v10")), 1U);
+    EXPECT_EQ(result.outGraph_.at(task("v10")).count(task("c20")), 1U);
+    EXPECT_EQ(result.outGraph_.at(task("save20")).count(task("tail1")), 1U);
+    EXPECT_EQ(layout->rounds[0].taskIds[0], (std::vector<int>{task("c10")}));
+    EXPECT_TRUE(layout->rounds[0].taskIds[3].empty());
+    EXPECT_EQ(layout->rounds[1].taskIds[3], (std::vector<int>{task("tail1")}));
+}
+
+TEST_F(PreloadTaskSplitTest, KeepsStandaloneL1ViewAndBindsOutputChain)
+{
+    ComputationalGraphBuilder builder;
+    ASSERT_NO_FATAL_FAILURE(AddRound(builder, "0", 7, false, true));
+    ASSERT_NO_FATAL_FAILURE(AddRound(builder, "1", 13, false));
+    builder.GetOp("copy1")->SetAttribute(OpAttributeKey::isCube, true);
+    // 输出转换和写回跟随同轮生产者。
+    ASSERT_NO_FATAL_FAILURE(Add(builder, "outConvert", Opcode::OP_UB_COPY_ND2NZ, {"tail1"}, MEM_UB));
+    ASSERT_NO_FATAL_FAILURE(Add(builder, "out", Opcode::OP_COPY_OUT, {"outConvert"}, MEM_DEVICE_DDR));
+    const auto graph = BuildGraph(builder);
+    const auto plan = MatchPipelineTaskSplit(graph.opList_, graph.opCoreTypes_, graph.opInGraph_);
+    ASSERT_TRUE(plan.has_value());
+    EXPECT_FALSE(HasTransfer(*plan, builder.GetOp("c10"), builder.GetOp("view0")));
+    EXPECT_TRUE(HasTransfer(*plan, builder.GetOp("c10"), builder.GetOp("a0")));
+    EXPECT_TRUE(HasTransfer(*plan, builder.GetOp("c11"), builder.GetOp("copy1")));
+    EXPECT_TRUE(HasTransfer(*plan, builder.GetOp("tail1"), builder.GetOp("outConvert")));
+    EXPECT_TRUE(HasTransfer(*plan, builder.GetOp("tail1"), builder.GetOp("out")));
+    TaskSplitter result;
+    ASSERT_TRUE(PreloadTaskSplitter().SplitGraph(graph.opList_, result, "transfers", 0).has_value());
+    const auto task = [&](const char* name) { return result.opIdxToTaskId_.at(Index(result, builder.GetOp(name))); };
+    EXPECT_NE(task("view0"), task("c10"));
+    EXPECT_EQ(task("tail1"), task("outConvert"));
+    EXPECT_EQ(task("tail1"), task("out"));
+}
+
+TEST_F(PreloadTaskSplitTest, VcKeepsIndependentVectorBranches)
+{
+    ComputationalGraphBuilder builder;
+    ASSERT_NO_FATAL_FAILURE(AddRound(builder, "0", 4, true));
+    ASSERT_NO_FATAL_FAILURE(AddRound(builder, "1", 9, true));
+    ASSERT_NO_FATAL_FAILURE(Add(builder, "side", Opcode::OP_ADDS, {"save0"}, MEM_UB, 4));
+    const auto graph = BuildGraph(builder);
+    const auto plan = MatchPipelineTaskSplit(graph.opList_, graph.opCoreTypes_, graph.opInGraph_);
+    ASSERT_TRUE(plan.has_value());
+    ASSERT_EQ(plan->layout.stages.size(), 5U);
+    EXPECT_EQ(plan->layout.stages.front().kind, PipelineStageKind::VECTOR);
+    EXPECT_TRUE(HasTransfer(*plan, builder.GetOp("prep0"), builder.GetOp("prepL10")));
+    const auto& main = plan->groups.at(plan->opGroups[Index(graph, builder.GetOp("v10"))]);
+    const auto& side = plan->groups.at(plan->opGroups[Index(graph, builder.GetOp("side"))]);
+    ASSERT_TRUE(main.has_value() && side.has_value());
+    EXPECT_EQ(main->stage, side->stage);
+    EXPECT_NE(plan->opGroups[Index(graph, builder.GetOp("v10"))], plan->opGroups[Index(graph, builder.GetOp("side"))]);
+}
+
+TEST_F(PreloadTaskSplitTest, MissingCubeBandFallsBackWithoutPublishing)
+{
+    ComputationalGraphBuilder builder;
+    ASSERT_NO_FATAL_FAILURE(AddRound(builder, "0", 7, false));
+    ASSERT_NO_FATAL_FAILURE(AddRound(builder, "1", 13, false));
+    builder.GetOp("c11")->SetAttribute(OpAttributeKey::unrollBranchId, int64_t{-1});
+    const auto graph = BuildGraph(builder);
+    TaskSplitter result;
+    result.opIdxToTaskId_ = {23};
+    EXPECT_FALSE(PreloadTaskSplitter().SplitGraph(graph.opList_, result, "untagged", 0).has_value());
+    EXPECT_EQ(result.opIdxToTaskId_, (std::vector<int>{23}));
+}
+
+TEST_F(PreloadTaskSplitTest, RejectsCyclicOrDisconnectedRounds)
+{
+    ComputationalGraphBuilder builder;
+    ASSERT_NO_FATAL_FAILURE(AddRound(builder, "0", 7, false));
+    ASSERT_NO_FATAL_FAILURE(AddRound(builder, "1", 13, false));
+    const auto graph = BuildGraph(builder);
+    auto edges = graph.opInGraph_;
+    edges.at(Index(graph, builder.GetOp("c10"))).insert(Index(graph, builder.GetOp("v10")));
+    EXPECT_FALSE(MatchPipelineTaskSplit(graph.opList_, graph.opCoreTypes_, edges).has_value());
+    edges = graph.opInGraph_;
+    for (const auto* name : {"v1Add0", "c20"}) {
+        edges.at(Index(graph, builder.GetOp(name))).clear();
+    }
+    EXPECT_FALSE(MatchPipelineTaskSplit(graph.opList_, graph.opCoreTypes_, edges).has_value());
+}
+
+TEST_F(PreloadTaskSplitTest, ValidatesClusterBoundariesAndBindsEachTaskOnce)
+{
+    PreloadSplitPlan plan;
+    plan.groups = {PreloadSplitGroup{0, 0}, PreloadSplitGroup{0, 1}, std::nullopt, PreloadSplitGroup{1, 0}};
+    plan.opGroups = {0, 0, 1, 2, -1, 3};
+    plan.layout.rounds = {{4, {{}, {}}}, {9, {{}, {}}}};
+    const auto cube = ScheduleCoreType::AIC;
+    const auto vec = ScheduleCoreType::AIV;
+    const std::vector<int> ids{0, 0, 1, 2, 3, 4};
+    const std::vector<ScheduleCoreType> cores{cube, vec, cube, cube, cube};
+    EXPECT_EQ(plan.ValidateClusters(ids, cores, {{0}, {1}, {2, 3}, {4}}), nullptr);
+    EXPECT_STREQ(plan.ValidateClusters(ids, cores, {{0, 4}}), "stage_binding_conflict");
+    EXPECT_STREQ(plan.ValidateClusters({0, 0, 1, 2, 3, 0}, cores, {}), "stage_binding_conflict");
+    auto sameRound = plan;
+    sameRound.groups[3] = PreloadSplitGroup{0, 0};
+    EXPECT_EQ(sameRound.ValidateClusters(ids, cores, {{0, 4}}), nullptr);
+    EXPECT_EQ(sameRound.ValidateClusters({0, 0, 1, 2, 3, 0}, cores, {}), nullptr);
+    EXPECT_STREQ(plan.ValidateClusters(ids, cores, {{0, 1}}), "mixed_core_cycle");
+    EXPECT_STREQ(plan.ValidateClusters(ids, cores, {{0, 2}}), "stage_binding_conflict");
+    EXPECT_STREQ(plan.ValidateClusters({0, 0, 0, 2, 3, 4}, cores, {}), "stage_binding_conflict");
+    plan.BindTasks(ids, cores.size());
+    EXPECT_EQ(plan.layout.rounds[0].taskIds[0], (std::vector<int>{0}));
+    EXPECT_EQ(plan.layout.rounds[0].taskIds[1], (std::vector<int>{1}));
+    EXPECT_EQ(plan.layout.rounds[1].taskIds[0], (std::vector<int>{4}));
+    EXPECT_TRUE(plan.layout.rounds[1].taskIds[1].empty());
+}
+
+using Kind = PipelineStageKind;
+using Core = ScheduleCoreType;
+using Target = TargetCoreType;
+
+class PreloadScheduleTest : public testing::Test {
+protected:
+    // 构造可独立排程的 Task，按需登记计算锚点。
+    int AddTask(Core core, int latency = 3, bool anchor = true)
+    {
+        const int id = graph.AddTask("task", core, latency);
+        auto& op = AddOp(id, core == Core::AIC ? Opcode::OP_A_MUL_B : Opcode::OP_ADD);
+        if (anchor) {
+            layout.computeAnchors.insert(&op);
+        }
+        return id;
+    }
+
+    Operation& AddOp(int id, Opcode opcode, const LogicalTensors& inputs = {}, const LogicalTensors& outputs = {})
+    {
+        auto& op = function.AddOperation(opcode, inputs, outputs);
+        graph.tasks[id].opList_.push_back(&op);
+        return op;
+    }
+
+    Operation* Anchor(int id) { return graph.tasks[id].opList_.front(); }
+
+    // 每轮构造四阶段主干，可省略第一轮的末阶段。
+    void BuildPipeline(bool omitHead = false)
+    {
+        layout.stages = {{Kind::CUBE, 0}, {Kind::VECTOR, 1}, {Kind::CUBE, 2}, {Kind::VECTOR, 3}};
+        for (int64_t round = 0; round < 4; ++round) {
+            PreloadPipelineRound entry{round + 8, {{}, {}, {}, {}}};
+            int previous = -1;
+            for (size_t stage = 0; stage < layout.stages.size(); ++stage) {
+                if (omitHead && round == 0 && stage == 3) {
+                    continue;
+                }
+                const int id = AddTask(stage % 2 == 0 ? Core::AIC : Core::AIV);
+                entry.taskIds[stage].push_back(id);
+                if (previous >= 0) {
+                    graph.AddDependency(previous, id);
+                }
+                previous = id;
+            }
+            layout.rounds.push_back(std::move(entry));
+        }
+    }
+
+    LogicalTensorPtr Tensor() { return std::make_shared<LogicalTensor>(function, DataType::DT_FP32, Shape{16, 16}); }
+
+    // 在同一 L0C 上构造两个写回，分别连接到可观察选核的消费者。
+    Operation& AddCopy(int cube, int consumer, const LogicalTensorPtr& source, std::vector<OpImmediate> offset,
+                       std::vector<OpImmediate> shape)
+    {
+        auto out = Tensor();
+        auto& copy = AddOp(cube, Opcode::OP_L0C_COPY_UB, {source}, {out});
+        copy.SetOpAttribute(std::make_shared<CopyOpAttribute>(std::move(offset), MEM_UB, shape, shape));
+        if (consumer >= 0) {
+            auto& op = AddOp(consumer, Opcode::OP_ADD, {out}, {Tensor()});
+            out->AddConsumer(op);
+        }
+        return copy;
+    }
+
+    void BindCube(int cube)
+    {
+        layout.stages = {{Kind::CUBE, 0}};
+        layout.rounds = {{8, {{cube}}}};
+    }
+
+    Function function{Program::GetInstance(), "PreloadScheduleUT", "PreloadScheduleUT", nullptr};
+    TaskGraph graph;
+    PreloadPipelineLayout layout;
+    PreloadScheduler scheduler;
+};
+
+// 按实际开始时间还原单核任务顺序，并检查同一核没有时间重叠。
+std::vector<int> TasksOnCore(const TaskGraph& graph, Target core)
+{
+    std::vector<int> tasks;
+    for (const auto& task : graph.tasks) {
+        if (task.targetCoreType == core) {
+            tasks.push_back(task.idx);
+        }
+    }
+    const auto startTime = [&](int task) { return graph.tasks[task].startTime; };
+    std::sort(tasks.begin(), tasks.end(), [&](int left, int right) { return startTime(left) < startTime(right); });
+    for (size_t i = 1; i < tasks.size(); ++i) {
+        EXPECT_LE(graph.tasks[tasks[i - 1]].endTime, startTime(tasks[i]));
+    }
+    return tasks;
+}
+
+// 检查每个任务已放置、真实依赖已满足，以及所有任务都已排空。
+void ExpectCompleteSchedule(const TaskGraph& graph)
+{
+    int lastEnd = 0;
+    for (const auto& task : graph.tasks) {
+        SCOPED_TRACE(task.idx);
+        if (task.coreType == Core::AIC) {
+            EXPECT_EQ(task.targetCoreType, Target::AIC);
+        } else {
+            EXPECT_TRUE(task.targetCoreType == Target::AIV0 || task.targetCoreType == Target::AIV1);
+        }
+        EXPECT_GE(task.startTime, 0);
+        EXPECT_EQ(task.endTime - task.startTime, task.latency);
+        for (int pred : task.inTasks) {
+            EXPECT_LE(graph.tasks[pred].endTime, task.startTime);
+        }
+        lastEnd = std::max(lastEnd, task.endTime);
+    }
+    EXPECT_EQ(graph.makespan, lastEnd);
+}
+
+TEST_F(PreloadScheduleTest, PreloadsZeroOneTwoAndDrainsBothResources)
+{
+    NpuArchScope arch(NPUArch::DAV_3510);
+    BuildPipeline();
+    const std::vector<std::vector<int>> expected{
+        {0, 2, 4, 6, 8, 10, 12, 14}, {0, 4, 2, 8, 6, 12, 10, 14}, {0, 4, 8, 2, 12, 6, 10, 14}};
+    for (size_t n = 0; n < expected.size(); ++n) {
+        SCOPED_TRACE(n);
+        ASSERT_TRUE(scheduler.Schedule(graph, layout, n));
+        EXPECT_EQ(TasksOnCore(graph, Target::AIC), expected[n]);
+        EXPECT_EQ(TasksOnCore(graph, Target::AIV0).size() + TasksOnCore(graph, Target::AIV1).size(), 8U);
+        ExpectCompleteSchedule(graph);
+        EXPECT_EQ(graph.makespan, graph.tasks.back().endTime);
+    }
+}
+
+TEST_F(PreloadScheduleTest, AcceptsMissingFirstRoundTail)
+{
+    NpuArchScope arch(NPUArch::DAV_9201);
+    BuildPipeline(true);
+    ASSERT_TRUE(layout.rounds[0].taskIds[3].empty());
+    ASSERT_EQ(graph.tasks.size(), 15U);
+    const std::vector<std::vector<int>> expectedCube{{0, 3, 2, 7, 5, 11, 9, 13}, {0, 3, 7, 2, 11, 5, 9, 13}};
+    // V2(1) 分别在 V1(1) 和 V1(2) 之后预排。
+    const std::vector<std::vector<int>> expectedVector{{1, 4, 6, 8, 10, 12, 14}, {1, 4, 8, 6, 12, 10, 14}};
+    for (size_t preload = 1; preload <= expectedCube.size(); ++preload) {
+        SCOPED_TRACE(preload);
+        ASSERT_TRUE(scheduler.Schedule(graph, layout, preload));
+        EXPECT_EQ(TasksOnCore(graph, Target::AIC), expectedCube[preload - 1]);
+        EXPECT_EQ(TasksOnCore(graph, Target::AIV0), expectedVector[preload - 1]);
+        EXPECT_TRUE(TasksOnCore(graph, Target::AIV1).empty());
+        ExpectCompleteSchedule(graph);
+        EXPECT_EQ(graph.makespan, graph.tasks.back().endTime);
+    }
+}
+
+// 后发现的浅层 Stage 在同 tick 优先排序。
+TEST_F(PreloadScheduleTest, OrdersLaterDiscoveredStageByDepth)
+{
+    NpuArchScope arch(NPUArch::DAV_9201);
+    const int v0 = AddTask(Core::AIV);
+    const int c1 = AddTask(Core::AIC);
+    const int v2 = AddTask(Core::AIV);
+    const int c0 = AddTask(Core::AIC);
+    const int v1 = AddTask(Core::AIV);
+    layout.stages = {{Kind::VECTOR, 0}, {Kind::CUBE, 1}, {Kind::VECTOR, 2}, {Kind::CUBE, 0}, {Kind::VECTOR, 1}};
+    layout.rounds = {{8, {{v0}, {c1}, {v2}, {}, {}}}, {9, {{}, {}, {}, {c0}, {v1}}}};
+    graph.AddDependency(v0, c1);
+    graph.AddDependency(c1, v2);
+    graph.AddDependency(c0, v1);
+    ASSERT_TRUE(scheduler.Schedule(graph, layout, 1));
+    EXPECT_EQ(TasksOnCore(graph, Target::AIV0), (std::vector<int>{v0, v1, v2}));
+    EXPECT_TRUE(TasksOnCore(graph, Target::AIV1).empty());
+    ExpectCompleteSchedule(graph);
+}
+
+TEST_F(PreloadScheduleTest, InvalidGroupsDoNotPublish)
+{
+    graph.makespan = 42;
+    const auto reject = [&] {
+        EXPECT_FALSE(scheduler.Schedule(graph, layout, 0));
+        EXPECT_EQ(graph.makespan, 42);
+        for (const auto& task : graph.tasks) {
+            EXPECT_EQ(task.targetCoreType, Target::UNKNOWN);
+            EXPECT_EQ(task.targetCoreTypeCandidate, Target::UNKNOWN);
+        }
+    };
+    reject();
+    const int cube = AddTask(Core::AIC);
+    BindCube(cube);
+    layout.rounds[0].taskIds[0].push_back(cube);
+    reject();
+    layout.rounds[0].taskIds[0].pop_back();
+    layout.computeAnchors.clear();
+    reject();
+    layout.computeAnchors.insert(Anchor(cube));
+    const int other = AddTask(Core::AIC);
+    reject();
+    layout.computeAnchors.erase(Anchor(other));
+    graph.tasks[other].opList_ = {Anchor(cube)};
+    layout.rounds.push_back({9, {{other}}});
+    reject();
+}
+
+TEST_F(PreloadScheduleTest, RejectsCycleIntroducedByGroupOrder)
+{
+    const int first = AddTask(Core::AIC);
+    const int second = AddTask(Core::AIC);
+    BindCube(first);
+    layout.rounds.push_back({9, {{second}}});
+    graph.AddDependency(second, first);
+    graph.makespan = 42;
+    EXPECT_FALSE(scheduler.Schedule(graph, layout, 0));
+    EXPECT_EQ(graph.makespan, 42);
+    EXPECT_EQ(graph.tasks[first].targetCoreType, Target::UNKNOWN);
+    EXPECT_EQ(graph.tasks[second].targetCoreTypeCandidate, Target::UNKNOWN);
+}
+
+TEST_F(PreloadScheduleTest, PlacementFailureClearsSchedule)
+{
+    const int first = AddTask(Core::AIC, std::numeric_limits<int>::max());
+    const int second = AddTask(Core::AIC);
+    BindCube(first);
+    layout.rounds.push_back({9, {{second}}});
+    EXPECT_FALSE(scheduler.Schedule(graph, layout, 0));
+    EXPECT_EQ(graph.makespan, -1);
+    for (const auto& task : graph.tasks) {
+        EXPECT_EQ(task.targetCoreType, Target::UNKNOWN);
+        EXPECT_EQ(task.targetCoreTypeCandidate, Target::UNKNOWN);
+        EXPECT_EQ(task.endTimeCandidate, 0);
+    }
+}
+
+TEST_F(PreloadScheduleTest, AivChoosesAvailableLaneAndPinsConnectedBranch)
+{
+    NpuArchScope arch(NPUArch::DAV_3510);
+    const int cube = AddTask(Core::AIC);
+    const int left = AddTask(Core::AIV, 10, false);
+    const int right = AddTask(Core::AIV, 5, false);
+    const int pinned = AddTask(Core::AIV, 3, false);
+    const int free = AddTask(Core::AIV, 2, false);
+    graph.tasks[right].vecBranchId = graph.tasks[pinned].vecBranchId = 4;
+    graph.AddDependency(right, pinned);
+    graph.AddDependency(left, free);
+    BindCube(cube);
+    ASSERT_TRUE(scheduler.Schedule(graph, layout, 0));
+    EXPECT_EQ(graph.tasks[left].targetCoreTypeCandidate, Target::AIV0);
+    EXPECT_EQ(graph.tasks[right].startTime, 0);
+    EXPECT_EQ(graph.tasks[pinned].startTime, graph.tasks[right].endTime);
+    EXPECT_EQ(graph.tasks[pinned].targetCoreTypeCandidate, graph.tasks[right].targetCoreTypeCandidate);
+    EXPECT_EQ(graph.tasks[free].targetCoreTypeCandidate, Target::AIV0);
+}
+
+TEST_F(PreloadScheduleTest, SingleAivArchitectureSerializesIndependentTasks)
+{
+    NpuArchScope arch(NPUArch::DAV_9201);
+    const int cube = AddTask(Core::AIC);
+    const int first = AddTask(Core::AIV, 3, false);
+    const int second = AddTask(Core::AIV, 3, false);
+    BindCube(cube);
+    ASSERT_TRUE(scheduler.Schedule(graph, layout, 0));
+    EXPECT_EQ(graph.tasks[first].targetCoreType, Target::AIV0);
+    EXPECT_EQ(graph.tasks[second].targetCoreType, Target::AIV0);
+    EXPECT_EQ(graph.tasks[second].startTime, graph.tasks[first].endTime);
+}
+
+TEST_F(PreloadScheduleTest, DualDstGeometryAndEligibility)
+{
+    NpuArchScope arch(NPUArch::DAV_3510);
+    const int cube = AddTask(Core::AIC);
+    const int large = AddTask(Core::AIV, 3, false);
+    const int small = AddTask(Core::AIV, 3, false);
+    graph.tasks[large].vecBranchId = 0;
+    graph.tasks[small].vecBranchId = 1;
+    graph.AddDependency(cube, large);
+    graph.AddDependency(cube, small);
+    BindCube(cube);
+    auto source = Tensor();
+    const auto tile = OpImmediate::Specified(Shape{16, 16});
+    auto& a = AddCopy(cube, large, source, OpImmediate::Specified(Shape{16, 0}), tile);
+    AddCopy(cube, small, source, OpImmediate::Specified(Shape{0, 0}), tile);
+    const auto original = a.GetOpAttribute();
+    const auto check = [&](bool affinity) {
+        ASSERT_TRUE(scheduler.Schedule(graph, layout, 0));
+        EXPECT_EQ(graph.tasks[large].startTime, graph.tasks[cube].endTime);
+        EXPECT_EQ(graph.tasks[small].startTime, graph.tasks[large].startTime);
+        EXPECT_EQ(graph.tasks[large].targetCoreTypeCandidate, affinity ? Target::AIV1 : Target::AIV0);
+        EXPECT_EQ(graph.tasks[small].targetCoreTypeCandidate, affinity ? Target::AIV0 : Target::AIV1);
+    };
+    check(true);
+    for (const Shape& offset : {Shape{0, 16}, Shape{16, 16}, Shape{16}}) {
+        a.SetOpAttribute(std::make_shared<CopyOpAttribute>(OpImmediate::Specified(offset), MEM_UB, tile, tile));
+        check(offset == Shape{0, 16});
+    }
+    a.SetOpAttribute(std::make_shared<CopyOpAttribute>(
+        std::vector<OpImmediate>{OpImmediate::Parameter(0), OpImmediate::Specified(0)}, MEM_UB, tile, tile));
+    check(false);
+    a.GetOpAttribute().reset();
+    check(false);
+    a.SetOpAttribute(original);
+    graph.tasks[small].latency = 4;
+    check(false);
+}
+
+} // namespace preload_ut
 
 } // namespace tile_fwk
 } // namespace npu

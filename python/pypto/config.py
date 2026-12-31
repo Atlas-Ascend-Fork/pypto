@@ -313,6 +313,12 @@ def set_print_options(
     pypto_impl.SetPrintOptions(edgeitems, precision, threshold, linewidth)
 
 
+def _validate_ooo_preload(value: int) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or not -1 <= value <= 10:
+        raise ValueError(f"Invalid ooo_preload: {value!r}. Expected an integer from -1 to 10.")
+    return value
+
+
 def set_pass_options(
     *,
     vec_nbuffer_setting: Optional[Dict[Union[int, str], int]] = None,
@@ -389,6 +395,9 @@ def set_pass_options(
         Positive values preserve at least that many pairwise independent CALLs.
         If initial width is at or below the floor, skip active memory reuse.
         Graph width does not guarantee device performance; None preserves the value.
+        'ooo_preload': number of logical rounds to preload, as an integer from -1 to 10.
+        -1 disables manual preload (default). 0 enables manual scheduling with no lead.
+        Omitting the key preserves the current value.
 
     Raises
     ------
@@ -431,10 +440,12 @@ def set_pass_options(
             elif key == 'gm_ordered_reuse_min_parallelism':
                 if val is not None:
                     pass_options[key] = val
+            elif key == 'ooo_preload':
+                pass_options[key] = _validate_ooo_preload(val)
             else:
                 raise ValueError(
                     f"Invalid experimental key: '{key}'. Supported keys: "
-                    "'sg_set_atomic_scope', 'gm_ordered_reuse_min_parallelism'."
+                    "'sg_set_atomic_scope', 'gm_ordered_reuse_min_parallelism', 'ooo_preload'."
                 )
     if ooo_sched_mode is not None:
         if ooo_sched_mode not in ("", "GAPMIN", "HLF"):
@@ -486,6 +497,7 @@ def get_pass_options() -> Dict[str, Union[str, int, bool, List[int], Dict[int, i
     result['experimental'] = {
         'sg_set_atomic_scope': scope_val,
         'gm_ordered_reuse_min_parallelism': rst.get('gm_ordered_reuse_min_parallelism', -1),
+        'ooo_preload': rst.get('ooo_preload', -1),
     }
     result['ooo_sched_mode'] = rst.get('ooo_sched_mode', '')
     result['sg_set_tunevf_mode'] = rst.get('sg_set_tunevf_mode', 0)

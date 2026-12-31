@@ -132,7 +132,8 @@ Status OoOSchedule::ModifyTaskOplist(std::vector<Operation*>& taskList,
     return SUCCESS;
 }
 
-Status OoOSchedule::TaskSchedule(std::vector<Operation*>& opList, Function& function, TaskSplitter& splitter)
+Status OoOSchedule::TaskSchedule(std::vector<Operation*>& opList, Function& function, TaskSplitter& splitter,
+                                 const PreloadPipelineLayout* layout, int preload)
 {
     std::unordered_map<int, Operation*> allocMap;
     for (const auto& op : opList) {
@@ -158,9 +159,14 @@ Status OoOSchedule::TaskSchedule(std::vector<Operation*>& opList, Function& func
         taskNode.latency = estimator.state_.clock;
     }
 
-    // 核间调度
-    CoreScheduler coreScheduler;
-    coreScheduler.Schedule(splitter.GetTaskGraph(), function.paramConfigs_.oooSchedMode);
+    // 模式识别成功后由 PreloadScheduler 排布，其他情况沿用自动核间调度。
+    auto& graph = splitter.GetTaskGraph();
+    if (!layout || preload < 0 || !PreloadScheduler().Schedule(graph, *layout, static_cast<size_t>(preload))) {
+        CoreScheduler().Schedule(graph, function.paramConfigs_.oooSchedMode);
+    } else {
+        APASS_LOG_INFO_F(Elements::Operation, "Preload Task schedule selected: leaf=%s N=%d.",
+                         function.GetMagicName().c_str(), preload);
+    }
     if (splitter.MarkInternalSubgraphID() != SUCCESS) {
         return FAILED;
     }
@@ -303,10 +309,18 @@ Status OoOSchedule::Schedule(std::vector<Operation*>& opList, Function& function
         opList = optimizeSort.GetOperations();
         // task划分
         TaskSplitter splitter;
-        splitter.SplitGraph(opList);
+        std::optional<PreloadPipelineLayout> layout;
+        const int preload = function.paramConfigs_.oooPreload;
+        if (preload >= 0) {
+            layout = PreloadTaskSplitter().SplitGraph(opList, splitter, program.second->GetMagicName().c_str(),
+                                                      program.first);
+        }
+        if (!layout) {
+            splitter.SplitGraph(opList);
+        }
 
         // task调度
-        if (TaskSchedule(opList, *program.second, splitter) != SUCCESS) {
+        if (TaskSchedule(opList, *program.second, splitter, layout ? &*layout : nullptr, preload) != SUCCESS) {
             return FAILED;
         }
 

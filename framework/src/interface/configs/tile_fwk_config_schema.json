@@ -171,6 +171,16 @@
                     "minimum": 0,
                     "maximum": 1000000
                 },
+                "ooo_preload": {
+                    "type": "integer",
+                    "default": -1,
+                    "minimum": -1,
+                    "maximum": 10,
+                    "label": {
+                        "zh": "OoO 流水手动提前的逻辑轮数。-1 表示自动调度，0 至 10 表示手动档位。",
+                        "en": "Logical rounds to preload. -1 selects automatic scheduling; 0 through 10 select manual scheduling."
+                    }
+                },
                 "auto_mix_partition": {
                     "type": "integer",
                     "default": 1,

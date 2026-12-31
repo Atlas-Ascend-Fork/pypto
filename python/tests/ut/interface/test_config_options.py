@@ -347,6 +347,31 @@ def test_auto_mix_partition():
     pypto.reset_options()
 
 
+def test_ooo_preload():
+    pypto.reset_options()
+    try:
+        assert pypto.get_pass_options()["experimental"]["ooo_preload"] == -1
+        for value in (0, 10, -1):
+            pypto.set_pass_options(experimental={"ooo_preload": value, "sg_set_atomic_scope": 5})
+            options = pypto.get_pass_options()["experimental"]
+            assert options["ooo_preload"] == value
+            assert options["sg_set_atomic_scope"] == 5
+        pypto.set_pass_options(experimental={"ooo_preload": 10})
+        pypto.set_pass_options(experimental={"sg_set_atomic_scope": 6})
+        assert pypto.get_pass_options()["experimental"]["ooo_preload"] == 10
+    finally:
+        pypto.reset_options()
+    assert pypto.get_pass_options()["experimental"]["ooo_preload"] == -1
+
+
+def test_ooo_preload_invalid():
+    for value in (-2, 11, True, 4.0, "4", None):
+        with pytest.raises(ValueError, match="Invalid ooo_preload"):
+            pypto.set_pass_options(experimental={"ooo_preload": value})
+    with pytest.raises(ValueError, match="Supported keys: .*'ooo_preload'"):
+        pypto.set_pass_options(experimental={"unknown": 4})
+
+
 def test_vf_options():
     a = pypto.tensor([32, 32], pypto.DT_FP32, "a")
     b = pypto.tensor([32, 32], pypto.DT_FP32, "b")

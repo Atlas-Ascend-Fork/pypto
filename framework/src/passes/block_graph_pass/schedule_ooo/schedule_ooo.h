@@ -16,6 +16,8 @@
 #ifndef PASS_SCHEDULE_OOO_H
 #define PASS_SCHEDULE_OOO_H
 
+#include <vector>
+
 #include "passes/block_graph_pass/schedule_ooo/common/buffer_pool.h"
 #include "passes/block_graph_pass/schedule_ooo/common/iso_matcher.h"
 #include "passes/block_graph_pass/schedule_ooo/post_schedule/ooo_scheduler.h"
@@ -24,6 +26,7 @@
 #include "passes/block_graph_pass/schedule_ooo/pre_schedule/core_assign.h"
 #include "passes/block_graph_pass/schedule_ooo/pre_schedule/latency_estimator.h"
 #include "passes/block_graph_pass/schedule_ooo/pre_schedule/optimize_sort.h"
+#include "passes/block_graph_pass/schedule_ooo/pre_schedule/preload_schedule.h"
 #include "passes/block_graph_pass/schedule_ooo/pre_schedule/task_splitter.h"
 #include "passes/pass_utils/pass_utils.h"
 #include "passes/statistics/memory_tracer.h"
@@ -62,7 +65,8 @@ private:
     void DoHealthCheckAfter(Function& function, const std::string& folderPath) override;
     void CollectStatistic(OoOScheduleStatistic& oooHealthCheck, Function& function,
                           std::pair<uint64_t, Function*>& program);
-    Status TaskSchedule(std::vector<Operation*>& opList, Function& function, TaskSplitter& splitter);
+    Status TaskSchedule(std::vector<Operation*>& opList, Function& function, TaskSplitter& splitter,
+                        const PreloadPipelineLayout* layout = nullptr, int preload = -1);
     Status ConcatTaskOpLists(TaskSplitter& splitter, std::vector<Operation*>& newOpList, Function& function,
                              bool enableDualDst);
     void StableUnique(std::vector<Operation*>& newOpList);

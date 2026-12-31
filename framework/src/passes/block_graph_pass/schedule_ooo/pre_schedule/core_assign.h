@@ -143,10 +143,15 @@ public:
     static bool HasAtomicScopeTasks(const TaskGraph& taskGraph);
     void NormalizeSingleAIVBranches(TaskGraph& taskGraph);
 
-    // 亲和 dualdst：task 划分后、调度前（仅 HLF）计算 per-branch 的候选核提示。
-    // 尽力而为，仅在 EFTWithInsertSchedule 平局时参考，不改变任何原有约束。
-    // order 为 HLFSchedule 的调度顺序，遍历它找 AIC task 使候选归属与调度顺序一致。
+    // 按传入的 Task 调度顺序计算分支候选核。
     void AssignDualDstCandidates(TaskGraph& taskGraph, const std::vector<int>& order);
+
+    // 查询分支候选核，未命中时返回 UNKNOWN。
+    TargetCoreType GetDualDstCandidate(int branchId) const
+    {
+        const auto it = branchCandidate_.find(branchId);
+        return it == branchCandidate_.end() ? TargetCoreType::UNKNOWN : it->second;
+    }
 
 private:
     // EFTWithInsertSchedule 的单 task 核选择: AIC 直接排 AIC; AIV 先查分支 pin,

@@ -7,6 +7,7 @@
         "mg_vec_parallel_lb": 48,
         "copyout_resolve_coalescing": 0,
         "auto_mix_partition": 1,
+        "ooo_preload": -1,
         "sg_set_tunevf_mode": 0,
         "enable_slice": true,
         "gm_ordered_reuse_min_parallelism": -1,
