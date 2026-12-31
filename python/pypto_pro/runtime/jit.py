@@ -40,6 +40,7 @@ from pypto_pro import DataType
 from pypto_pro.ir._utils import _is_int, _is_struct_type
 from pypto_pro.language.typing._tiling import _pack_tiling_arg as _tiling_pack_args
 from pypto_pro.language.typing.direction import TensorDirection
+from pypto_pro.runtime import sim_launcher
 from pypto_pro.runtime.aicpu_compile import (
     compile_aicpu_variant as _compile_aicpu_variant_impl,
 )
@@ -60,6 +61,7 @@ from pypto_pro.runtime.kernel import (
     targets_for_func_type,
     validate_target_ops_or_raise,
 )
+from pypto_pro.runtime.kirin.compile_config import TARGETS as _KIRIN_TARGETS
 from pypto_pro.runtime.platform import NpuArch, is_unified_core, normalize_arch
 from pypto_pro.runtime.shape_policy import BoundKernelSignature, KernelSignatureSpec
 
@@ -219,7 +221,7 @@ class ParamSpec:
 
 @dataclasses.dataclass
 class CompiledKernel:
-    """Result of compile(): the .so path together with IR-derived parameter metadata."""
+    """Result of compile(): the binary path and IR-derived parameter metadata."""
 
     lib_path: str
     launch_param: _KernelSignature | None = dataclasses.field(default=None, repr=False)
@@ -260,7 +262,7 @@ class CompilePaths:
 
 @dataclasses.dataclass
 class GeneratedKernel:
-    """Generated source metadata needed for the final shared-library compile."""
+    """Generated source metadata for the final JIT compilation."""
 
     content: str
     has_cross_sync: bool
@@ -1342,9 +1344,8 @@ def _prepare_parse_input(
 
 def _make_jit_paths(build_dir: str) -> CompilePaths:
     """JIT artifact paths within one tilingkey's output dir: kernel.cpp, call_kernel.cpp and
-    the compiled library all live side by side in ``build_dir``. The compiled library is built
-    under a process-unique temp name and renamed to call_kernel_<digest>.so
-    (see :func:`_compile_shared_library`)."""
+    the compiled binary live together. The compiler publishes a content-addressed
+    shared library or device object (see :func:`_compile_binary`)."""
     return CompilePaths(
         build_dir=build_dir,
         raw_cpp_path=os.path.join(build_dir, "kernel.cpp"),
@@ -2006,7 +2007,7 @@ def _run_bisheng(
     compile_timeout: int,
     output_path: str,
 ) -> bool:
-    """Run bisheng to build the shared library at ``output_path``."""
+    """Run bisheng to build the kernel binary at ``output_path``."""
     result = subprocess.run(
         [
             bisheng_path,
@@ -2054,7 +2055,6 @@ def _compile_shared_library(
     hangs the core) unless the framework happens to coordinate that exact set/wait, so V3
     is required when the SK_BIND cap carries bits 1/2.
     """
-    pto_lib_path = os.environ["ASCEND_TOOLKIT_HOME"]
     link_args = _runtime_link_args()
     # The generated caller references the aclprof* tensor-info range interfaces
     # (aclprofStr2Id / aclprofRangePushEx / aclprofRangePop, declared in
@@ -2063,13 +2063,25 @@ def _compile_shared_library(
     if "-lmsprofiler" not in link_args:
         link_args = link_args + ["-lmsprofiler"]
 
-    resolved_enable_print_debug = generated.needs_print_debug
+    return _compile_binary(paths, arch, generated, clean_up, compile_timeout, link_args=link_args)
+
+
+def _compile_binary(
+    paths: CompilePaths,
+    arch: NpuArch,
+    generated: GeneratedKernel,
+    clean_up: bool,
+    compile_timeout: int,
+    *,
+    link_args: list[str] | None = None,
+) -> str | None:
+    """Compile a device object when no host link step is requested."""
     flags = _build_bisheng_flags(
-        pto_lib_path,
+        os.environ["ASCEND_TOOLKIT_HOME"],
         arch,
         generated.target,
         generated.has_cross_sync,
-        enable_print_debug=resolved_enable_print_debug,
+        enable_print_debug=generated.needs_print_debug,
         enable_simt=generated.simt_kernel,
         sk_cap=generated.sk_cap,
     )
@@ -2080,23 +2092,28 @@ def _compile_shared_library(
         logging.error("bisheng executable was not found")
         return None
 
-    tmp_lib_path = os.path.join(paths.build_dir, f".call_kernel.{os.getpid()}.{uuid.uuid4().hex}.so")
+    suffix = ".so"
+    if link_args is None:
+        flags.insert(0, "-c")
+        link_args = []
+        suffix = ".o"
+    tmp_path = os.path.join(paths.build_dir, f".call_kernel.{os.getpid()}.{uuid.uuid4().hex}{suffix}")
     try:
-        if not _run_bisheng(bisheng_path, flags, arch, paths, link_args, compile_timeout, tmp_lib_path):
+        if not _run_bisheng(bisheng_path, flags, arch, paths, link_args, compile_timeout, tmp_path):
             return None
 
         if clean_up:
             os.remove(paths.raw_cpp_path)
             os.remove(paths.final_kernel)
 
-        lib_bytes = Path(tmp_lib_path).read_bytes()
-        digest = hashlib.sha256(lib_bytes).hexdigest()[:12]
-        unique_lib_path = os.path.join(paths.build_dir, f"call_kernel_{digest}.so")
-        os.replace(tmp_lib_path, unique_lib_path)
-        return unique_lib_path
+        binary = Path(tmp_path).read_bytes()
+        digest = hashlib.sha256(binary).hexdigest()[:12]
+        binary_path = os.path.join(paths.build_dir, f"call_kernel_{digest}{suffix}")
+        os.replace(tmp_path, binary_path)
+        return binary_path
     finally:
-        if os.path.exists(tmp_lib_path):
-            os.remove(tmp_lib_path)
+        if os.path.exists(tmp_path):
+            os.remove(tmp_path)
 
 
 def _codegen(prepared: _PreparedTargetPrograms, *, debug_line_info: bool = False) -> CodegenResult:
@@ -2199,8 +2216,7 @@ def _build_jit_so(
     schedmode: int = 0,
 ) -> str | None:
     """Write call_kernel.cpp next to the (already per-key) kernel.cpp in ``cg.build_dir`` and
-    compile the .so. kernel.cpp, call_kernel.cpp and the resulting call_kernel_<digest>.so all
-    share that one dir."""
+    compile the shared library or device-only object in the same directory."""
     if sk_cap is not None and cg.simt_kernel:
         raise NotSupported(
             "standalone SIMT kernel cannot emit SK_BIND or join SuperKernel fusion",
@@ -2248,6 +2264,8 @@ def _build_jit_so(
         sk_cap=sk_cap,
         sanitizer=cg.sanitizer,
     )
+    if arch in _KIRIN_TARGETS:
+        return _compile_binary(paths, arch, generated, clean_up, compile_timeout)
     return _compile_shared_library(paths, arch, generated, clean_up, compile_timeout)
 
 
@@ -3003,7 +3021,20 @@ class _TileJitKernel:
     def _validate_launch_arch(self) -> None:
         from pypto_pro.runtime.platform import get_platform_info
 
+        if sim_launcher.get_run_mode() == sim_launcher.RUN_MODE_SIM:
+            arch = self._arch if self._arch is not None else get_current_arch()
+            if arch not in _KIRIN_TARGETS:
+                raise NotSupported(f"CAModel execution is not supported on arch '{arch}'")
+            if self._func_type in (ir.FunctionType.SimtKernel, ir.FunctionType.AicpuKernel) or self._sanitizer:
+                raise NotSupported("CAModel execution requires a SIMD kernel without sanitizer")
+            self._arch = arch
+            return
+
+        if self._arch in _KIRIN_TARGETS:
+            raise NotSupported("Kirin device objects require PYPTOPRO_RUN_MODE=sim")
         platform_arch = get_platform_info().arch
+        if platform_arch in _KIRIN_TARGETS:
+            raise NotSupported("Kirin platforms require PYPTOPRO_RUN_MODE=sim")
         if platform_arch is None:
             raise NotSupported("PyPTO Pro only supports arch '3510' or '9201'; current platform arch is unknown")
         if self._arch is None:
@@ -3255,15 +3286,19 @@ class _TileJitKernel:
             needs_print_debug=cg.needs_print_debug,
             sk_cap=effective_sk_cap,
         )
-        compiled.debug_cmd = _build_debug_compile_cmd(compiled)
-        if cg.sanitizer:
-            # Pre-bind the sanitizer wrapper as the launch entry: it allocates
-            # the GM log buffer, appends the hidden sanitizer_log arguments,
-            # launches via the upstream entry, builds the single report file
-            # and scans it for detections.
-            compiled.entry = _build_sanitizer_entry(compiled, cg.build_dir)
+        if arch in _KIRIN_TARGETS:
+            plan = _LaunchPlan(compiled.param_specs)
+            compiled.entry = sim_launcher.build_sim_entry(compiled, arch, plan)
         else:
-            compiled.entry = _build_launch_entry(compiled)
+            compiled.debug_cmd = _build_debug_compile_cmd(compiled)
+            if cg.sanitizer:
+                # Pre-bind the sanitizer wrapper as the launch entry: it allocates
+                # the GM log buffer, appends the hidden sanitizer_log arguments,
+                # launches via the upstream entry, builds the single report file
+                # and scans it for detections.
+                compiled.entry = _build_sanitizer_entry(compiled, cg.build_dir)
+            else:
+                compiled.entry = _build_launch_entry(compiled)
         # Cache hits bypass the compile lock, so publish only a fully bound variant.
         self._compiled_by_signature[(static_signature, dtype_hash, tilingkey_packed)] = compiled
         return compiled
