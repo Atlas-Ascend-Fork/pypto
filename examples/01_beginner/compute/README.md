@@ -5,7 +5,7 @@
 目录内提供两个版本：
 
 - `elementwise_ops.py` / `matmul_ops.py` / `reduce_ops.py`：PyPTO Tensor 编程方式，通过 `pypto.set_vec_tile_shapes` / `pypto.set_cube_tile_shapes` 配置分块，数据搬运与分块调度由框架完成。
-- `elementwise_ops_pro.py` / `matmul_ops_pro.py` / `reduce_ops_pro.py`：PyPTO Pro Tile 编程方式，通过 `pypto_pro.language.TileType` / `pypto_pro.language.make_tile_group` 显式描述 Tile，在 Kernel 中手动完成数据搬运（`pl.load` / `pl.store`）、分块循环与多核任务划分，并支持动态形状与尾块处理。
+- `elementwise_ops_pypto_pro.py` / `matmul_ops_pypto_pro.py` / `reduce_ops_pypto_pro.py`：PyPTO Pro Tile 编程方式，通过 `pypto_pro.language.TileType` / `pypto_pro.language.make_tile_group` 显式描述 Tile，在 Kernel 中手动完成数据搬运（`pl.load` / `pl.store`）、分块循环与多核任务划分，并支持动态形状与尾块处理。
 
 ## 总览介绍
 
@@ -19,9 +19,9 @@
 - **`elementwise_ops.py`**: 逐元素算子示例，涵盖 `abs`, `add`, `clip`, `div`, `exp`, `expm1`, `log`, `mul`, `neg`, `pow`, `rsqrt`, `sqrt`, `ceil`, `floor`, `trunc`, `round`, `sub`。
 - **`matmul_ops.py`**: 矩阵乘法示例，涵盖基础矩阵乘法、批量矩阵乘法、广播矩阵乘法、带转置的矩阵乘法以及带 Bias 的矩阵乘法。
 - **`reduce_ops.py`**: 归约算子示例，涵盖 `amax`, `amin`, `maximum`, `minimum`, `sum`。
-- **`elementwise_ops_pro.py`**: `elementwise_ops.py` 的 PyPTO Pro 对应实现，涵盖 `abs`, `add`, `clip`, `div`, `exp`, `log`, `mul`, `neg`, `pow`, `round`, `rsqrt`, `ceil`, `floor`, `trunc`, `sqrt`, `sub`（暂未包含 `expm1`），共 33 个用例，含广播、标量与多行块（multi-block）场景。
-- **`matmul_ops_pro.py`**: `matmul_ops.py` 的 PyPTO Pro 对应实现，涵盖基础矩阵乘法、批量矩阵乘法、广播矩阵乘法、带转置的矩阵乘法以及带 Bias 的矩阵乘法，共 7 个用例，含多分块与尾块（tail tile）场景。
-- **`reduce_ops_pro.py`**: `reduce_ops.py` 的 PyPTO Pro 对应实现，涵盖 `amax`, `amin`, `maximum`, `minimum`, `sum`，共 10 个用例，含不同维度与多行块（multi-block）场景。
+- **`elementwise_ops_pypto_pro.py`**: `elementwise_ops.py` 的 PyPTO Pro 对应实现，涵盖 `abs`, `add`, `clip`, `div`, `exp`, `log`, `mul`, `neg`, `pow`, `round`, `rsqrt`, `ceil`, `floor`, `trunc`, `sqrt`, `sub`（暂未包含 `expm1`），共 33 个用例，含广播、标量与多行块（multi-block）场景。
+- **`matmul_ops_pypto_pro.py`**: `matmul_ops.py` 的 PyPTO Pro 对应实现，涵盖基础矩阵乘法、批量矩阵乘法、广播矩阵乘法、带转置的矩阵乘法以及带 Bias 的矩阵乘法，共 7 个用例，含多分块与尾块（tail tile）场景。
+- **`reduce_ops_pypto_pro.py`**: `reduce_ops.py` 的 PyPTO Pro 对应实现，涵盖 `amax`, `amin`, `maximum`, `minimum`, `sum`，共 10 个用例，含不同维度与多行块（multi-block）场景。
 
 ## 运行方法
 
@@ -54,17 +54,17 @@ python3 elementwise_ops.py --list
 python3 elementwise_ops.py abs::test_abs_basic
 
 # 运行 PyPTO Pro 版本（需要 NPU 与匹配的 PyPTO Pro 环境）
-python3 elementwise_ops_pro.py
+python3 elementwise_ops_pypto_pro.py
 
 # 列出 PyPTO Pro 版本的所有用例
-python3 elementwise_ops_pro.py --list
+python3 elementwise_ops_pypto_pro.py --list
 
 # 运行 PyPTO Pro 版本的特定用例
-python3 elementwise_ops_pro.py add::test_add_basic
+python3 elementwise_ops_pypto_pro.py add::test_add_basic
 
 # 矩阵乘法与归约运算的 PyPTO Pro 版本用法相同
-python3 matmul_ops_pro.py
-python3 reduce_ops_pro.py
+python3 matmul_ops_pypto_pro.py
+python3 reduce_ops_pypto_pro.py
 ```
 
 ## 算子特性说明

@@ -15,9 +15,9 @@ The PyPTO version reduces an N-D tensor with one line:
     out[:] = pypto.sum(a, dim=dim, keepdim=keepdim)
 
 Usage:
-    python reduce_ops_pro.py                         # Run all examples
-    python reduce_ops_pro.py --list                  # List all available examples
-    python reduce_ops_pro.py reduce::test_sum_basic  # Run a specific case
+    python reduce_ops_pypto_pro.py                         # Run all examples
+    python reduce_ops_pypto_pro.py --list                  # List all available examples
+    python reduce_ops_pypto_pro.py reduce::test_sum_basic  # Run a specific case
 """
 
 import argparse
@@ -486,9 +486,9 @@ def main():
     """Run reduction examples.
 
     Usage:
-        python reduce_ops_pro.py                         # Run all examples
-        python reduce_ops_pro.py --list                  # List all available examples
-        python reduce_ops_pro.py reduce::test_sum_basic  # Run a specific case
+        python reduce_ops_pypto_pro.py                         # Run all examples
+        python reduce_ops_pypto_pro.py --list                  # List all available examples
+        python reduce_ops_pypto_pro.py reduce::test_sum_basic  # Run a specific case
     """
     parser = argparse.ArgumentParser(
         description="PyPTO Pro Reduction Operation Examples",

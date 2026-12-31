@@ -22,9 +22,9 @@ CASE:
     matmul::test_matmul_bias
 
 Usage:
-    python matmul_ops_pro.py                     # Run all examples
-    python matmul_ops_pro.py --list              # List all available examples
-    python matmul_ops_pro.py matmul::test_matmul_basic    # Run a specific case
+    python matmul_ops_pypto_pro.py                     # Run all examples
+    python matmul_ops_pypto_pro.py --list              # List all available examples
+    python matmul_ops_pypto_pro.py matmul::test_matmul_basic    # Run a specific case
 """
 
 import argparse
@@ -468,9 +468,9 @@ def main():
     """Run matrix multiplication examples.
 
     Usage:
-        python matmul_ops_pro.py                     # Run all examples
-        python matmul_ops_pro.py --list              # List all available examples
-        python matmul_ops_pro.py matmul::test_matmul_basic    # Run a specific case
+        python matmul_ops_pypto_pro.py                     # Run all examples
+        python matmul_ops_pypto_pro.py --list              # List all available examples
+        python matmul_ops_pypto_pro.py matmul::test_matmul_basic    # Run a specific case
     """
     parser = argparse.ArgumentParser(
         description="PyPTO Pro Matrix Multiplication (matmul) Operation Examples",

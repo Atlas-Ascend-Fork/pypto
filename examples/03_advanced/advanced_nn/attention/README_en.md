@@ -2,6 +2,11 @@
 
 This sample demonstrates how to implement the scaled dot-product attention mechanism using PyPTO, which is the most core component of the Transformer architecture.
 
+The directory contains two versions:
+
+- `attention.py`: PyPTO tensor programming style, computing through composed operators such as `pypto.matmul` and `pypto.softmax`, with tiling and the memory management of intermediate results handled by the framework.
+- `attention_pypto_pro.py`: PyPTO Pro tile programming style, which implements the `matmul`, `transpose`, `mul` and `softmax` operators used by `attention.py` as Pro kernels and launches them in the operator order of `attention.py` on the host side.
+
 ## Overview
 
 This sample covers the entire process from basic attention computation to a complete multi-head attention implementation:
@@ -14,6 +19,11 @@ This sample covers the entire process from basic attention computation to a comp
 ## Code Structure
 
 - **`attention.py`**: Contains the core attention mechanism implementation logic, configuration class, and detailed test cases.
+- **`attention_pypto_pro.py`**: PyPTO Pro counterpart of `attention.py`, containing the matmul, transpose, scalar multiplication and softmax kernels, which `scaled_dot_product_attention_kernel` and `attention_with_projection_kernel` launch in the order of `attention.py`, and keeping the two original test cases; it also provides `_vf` cases whose softmax is implemented with the VF register API (the scale is folded into softmax).
+  - `attention_dynamic::test_attention_dynamic`: Scaled dot-product attention case with 4-D Q/K/V inputs.
+  - `attention_dynamic::test_attention_dynamic_vf`: Scaled dot-product attention case whose softmax uses the VF register API.
+  - `attention_with_projection::test_attention_with_projection`: Complete attention case including the QKV projections and the output projection.
+  - `attention_with_projection::test_attention_with_projection_vf`: Complete attention case whose softmax uses the VF register API.
 
 ## Running the Sample
 
@@ -39,6 +49,12 @@ python3 attention.py
 
 # List all available samples
 python3 attention.py --list
+
+# Run the PyPTO Pro version of the attention sample (requires Ascend 950PR&950DT series products or Ascend 960PR&960DT series products)
+python3 attention_pypto_pro.py
+
+# List all cases of the PyPTO Pro version
+python3 attention_pypto_pro.py --list
 ```
 
 ## Core Algorithm Implementation

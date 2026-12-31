@@ -12,9 +12,9 @@
 Element-wise Operation Examples for PyPTO PRO
 
 Usage:
-    python elementwise_ops_pro.py              # Run all examples
-    python elementwise_ops_pro.py --list       # List all available examples
-    python elementwise_ops_pro.py abs::test_abs_basic    # Run a specific case (name from --list)
+    python elementwise_ops_pypto_pro.py              # Run all examples
+    python elementwise_ops_pypto_pro.py --list       # List all available examples
+    python elementwise_ops_pypto_pro.py abs::test_abs_basic    # Run a specific case (name from --list)
 """
 
 import argparse
@@ -690,9 +690,9 @@ def main():
     """Run element-wise examples.
 
     Usage:
-        python elementwise_ops_pro.py              # Run all examples
-        python elementwise_ops_pro.py --list       # List all available examples
-        python elementwise_ops_pro.py abs::test_abs_basic    # Run a specific case (name from --list)
+        python elementwise_ops_pypto_pro.py              # Run all examples
+        python elementwise_ops_pypto_pro.py --list       # List all available examples
+        python elementwise_ops_pypto_pro.py abs::test_abs_basic    # Run a specific case (name from --list)
     """
     parser = argparse.ArgumentParser(
         description="PyPTO Pro Element-wise Operation Examples",

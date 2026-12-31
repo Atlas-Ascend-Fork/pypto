@@ -5,7 +5,7 @@ This directory contains usage samples of various compute operators in PyPTO, inc
 The directory contains two versions:
 
 - `elementwise_ops.py` / `matmul_ops.py` / `reduce_ops.py`: PyPTO tensor programming style, configuring tiling through `pypto.set_vec_tile_shapes` / `pypto.set_cube_tile_shapes`, with data movement and tile scheduling handled by the framework.
-- `elementwise_ops_pro.py` / `matmul_ops_pro.py` / `reduce_ops_pro.py`: PyPTO Pro tile programming style, describing tiles explicitly with `pypto_pro.language.TileType` / `pypto_pro.language.make_tile_group` and performing data movement (`pl.load` / `pl.store`), tile loops, and multi-core work distribution manually inside the kernel, with dynamic-shape and tail-tile support.
+- `elementwise_ops_pypto_pro.py` / `matmul_ops_pypto_pro.py` / `reduce_ops_pypto_pro.py`: PyPTO Pro tile programming style, describing tiles explicitly with `pypto_pro.language.TileType` / `pypto_pro.language.make_tile_group` and performing data movement (`pl.load` / `pl.store`), tile loops, and multi-core work distribution manually inside the kernel, with dynamic-shape and tail-tile support.
 
 ## Overview
 
@@ -19,9 +19,9 @@ The compute operator samples cover the following content:
 - **`elementwise_ops.py`**: Element-wise operator samples covering `abs`, `add`, `clip`, `div`, `exp`, `expm1`, `log`, `mul`, `neg`, `pow`, `rsqrt`, `sqrt`, `ceil`, `floor`, `trunc`, `round`, `sub`.
 - **`matmul_ops.py`**: Matrix multiplication samples covering basic matrix multiplication, batched matrix multiplication, broadcast matrix multiplication, matrix multiplication with transpose, and matrix multiplication with Bias.
 - **`reduce_ops.py`**: Reduction operator samples covering `amax`, `amin`, `maximum`, `minimum`, `sum`.
-- **`elementwise_ops_pro.py`**: PyPTO Pro counterpart of `elementwise_ops.py`, covering `abs`, `add`, `clip`, `div`, `exp`, `log`, `mul`, `neg`, `pow`, `round`, `rsqrt`, `ceil`, `floor`, `trunc`, `sqrt`, and `sub` (`expm1` is not included yet), with 33 cases including broadcasting, scalar, and multi-block scenarios.
-- **`matmul_ops_pro.py`**: PyPTO Pro counterpart of `matmul_ops.py`, covering basic matrix multiplication, batched matrix multiplication, broadcast matrix multiplication, matrix multiplication with transpose, and matrix multiplication with Bias, with 7 cases including a multi-block case with tail tiles.
-- **`reduce_ops_pro.py`**: PyPTO Pro counterpart of `reduce_ops.py`, covering `amax`, `amin`, `maximum`, `minimum`, and `sum`, with 10 cases including different-dimension and multi-block scenarios.
+- **`elementwise_ops_pypto_pro.py`**: PyPTO Pro counterpart of `elementwise_ops.py`, covering `abs`, `add`, `clip`, `div`, `exp`, `log`, `mul`, `neg`, `pow`, `round`, `rsqrt`, `ceil`, `floor`, `trunc`, `sqrt`, and `sub` (`expm1` is not included yet), with 33 cases including broadcasting, scalar, and multi-block scenarios.
+- **`matmul_ops_pypto_pro.py`**: PyPTO Pro counterpart of `matmul_ops.py`, covering basic matrix multiplication, batched matrix multiplication, broadcast matrix multiplication, matrix multiplication with transpose, and matrix multiplication with Bias, with 7 cases including a multi-block case with tail tiles.
+- **`reduce_ops_pypto_pro.py`**: PyPTO Pro counterpart of `reduce_ops.py`, covering `amax`, `amin`, `maximum`, `minimum`, and `sum`, with 10 cases including different-dimension and multi-block scenarios.
 
 ## How To Run
 
@@ -54,17 +54,17 @@ python3 elementwise_ops.py --list
 python3 elementwise_ops.py abs::test_abs_basic
 
 # Run the PyPTO Pro version (requires an NPU and a matching PyPTO Pro environment)
-python3 elementwise_ops_pro.py
+python3 elementwise_ops_pypto_pro.py
 
 # List all PyPTO Pro cases
-python3 elementwise_ops_pro.py --list
+python3 elementwise_ops_pypto_pro.py --list
 
 # Run a specific PyPTO Pro case
-python3 elementwise_ops_pro.py add::test_add_basic
+python3 elementwise_ops_pypto_pro.py add::test_add_basic
 
 # The PyPTO Pro versions of matrix multiplication and reduction follow the same usage
-python3 matmul_ops_pro.py
-python3 reduce_ops_pro.py
+python3 matmul_ops_pypto_pro.py
+python3 reduce_ops_pypto_pro.py
 ```
 
 ## Operator Feature Description

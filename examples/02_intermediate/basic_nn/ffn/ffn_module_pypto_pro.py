@@ -31,6 +31,7 @@ if sys.version_info < (3, 10):
 
 try:
     import pypto_pro.language as pl
+    from pypto_pro.language import Vf as vf  # noqa: N813
 except ImportError as exc:
     print(f"SKIP: pypto_pro is not available in this environment ({exc})")
     raise SystemExit(0)
@@ -52,6 +53,7 @@ GELU_NEG_COEFF = F_NEGA_1 * GELU_COEFF
 
 TILE_M, TILE_K, TILE_N = 16, 32, 32
 VEC_M, VEC_N = 16, 128
+VF_LANES = 64
 
 SUPPORTED_DEVICES = ("Ascend950", "Ascend960")
 
@@ -367,26 +369,168 @@ RELU_KERNELS = {
 }
 
 
+@pl.vector_function
+def gelu_rows_vf(in_tile, out_tile, n_rows: pl.DT_INT64, n_cols: pl.DT_INT64):
+    preg_all = vf.create_mask(pattern=pl.MaskPattern.ALL, dtype=pl.DT_FP32)
+    one = vf.full(F_1, preg_all, dtype=pl.DT_FP32)
+    vf.mem_bar(mode=pl.MemBarMode.VST_VLD)
+    for row in pl.range(0, n_rows):
+        base = row * VEC_N
+        for col in pl.range(0, n_cols, VF_LANES):
+            preg = vf.update_mask(pl.min(n_cols - col, VF_LANES), dtype=pl.DT_FP32)
+            off = base + col
+            x = vf.load_align(in_tile, off)
+            s = vf.muls(x, GELU_NEG_COEFF, preg)
+            e = vf.exp(s, preg)
+            s = vf.adds(e, F_1, preg)
+            e = vf.div(one, s, preg)
+            y = vf.mul(x, e, preg)
+            vf.store_align(out_tile, y, preg, off)
+    vf.mem_bar(mode=pl.MemBarMode.VST_VLD)
+
+
+@pl.vector_function
+def swiglu_rows_vf(gate_tile, up_tile, out_tile, n_rows: pl.DT_INT64, n_cols: pl.DT_INT64):
+    preg_all = vf.create_mask(pattern=pl.MaskPattern.ALL, dtype=pl.DT_FP32)
+    one = vf.full(F_1, preg_all, dtype=pl.DT_FP32)
+    vf.mem_bar(mode=pl.MemBarMode.VST_VLD)
+    for row in pl.range(0, n_rows):
+        base = row * VEC_N
+        for col in pl.range(0, n_cols, VF_LANES):
+            preg = vf.update_mask(pl.min(n_cols - col, VF_LANES), dtype=pl.DT_FP32)
+            off = base + col
+            g = vf.load_align(gate_tile, off)
+            u = vf.load_align(up_tile, off)
+            s = vf.muls(g, F_NEGA_1, preg)
+            e = vf.exp(s, preg)
+            s = vf.adds(e, F_1, preg)
+            e = vf.div(one, s, preg)
+            s = vf.mul(g, e, preg)
+            y = vf.mul(s, u, preg)
+            vf.store_align(out_tile, y, preg, off)
+    vf.mem_bar(mode=pl.MemBarMode.VST_VLD)
+
+
+def make_gelu_vf_kernel(dtype, name):
+    @pl.jit(auto_mutex=True, name=name)
+    def gelu_vf_kernel(
+        x: pl.Tensor[[pl.DYNAMIC, pl.DYNAMIC], dtype],
+        out: pl.Tensor[[pl.DYNAMIC, pl.DYNAMIC], dtype],
+    ):
+        tt = pl.TileType(shape=[VEC_M, VEC_N], dtype=dtype, target_memory=pl.MemorySpace.Vec,
+                         valid_shape=[-1, -1])
+        tt_fp32 = pl.TileType(shape=[VEC_M, VEC_N], dtype=pl.DT_FP32, target_memory=pl.MemorySpace.Vec,
+                              valid_shape=[-1, -1])
+        t_x = pl.make_tile_group(type=tt, addrs=0x00000, mutex_ids=[0])
+        t_x32 = pl.make_tile_group(type=tt_fp32, addrs=0x04000, mutex_ids=[1])
+        t_o32 = pl.make_tile_group(type=tt_fp32, addrs=0x08000, mutex_ids=[2])
+        t_o = pl.make_tile_group(type=tt, addrs=0x0C000, mutex_ids=[3])
+        with pl.section_vector():
+            m, n = x.shape[0], x.shape[1]
+            m_blks = (m + VEC_M - 1) // VEC_M
+            n_blks = (n + VEC_N - 1) // VEC_N
+            start, end = range_rows(m_blks)
+            for i in pl.range(start, end, 1):
+                valid_m = pl.min(m - i * VEC_M, VEC_M)
+                for j in pl.range(0, n_blks, 1):
+                    valid_n = pl.min(n - j * VEC_N, VEC_N)
+                    cur_x, cur_o = t_x.current(), t_o.current()
+                    cur_x32, cur_o32 = t_x32.current(), t_o32.current()
+                    pl.set_validshape(cur_x, [valid_m, valid_n])
+                    pl.set_validshape(cur_x32, [valid_m, valid_n])
+                    pl.set_validshape(cur_o32, [valid_m, valid_n])
+                    pl.set_validshape(cur_o, [valid_m, valid_n])
+                    pl.load(cur_x, x, [i * VEC_M, j * VEC_N])
+                    pl.cast(cur_x32, cur_x)
+                    gelu_rows_vf(cur_x32, cur_o32, valid_m, valid_n)
+                    pl.cast(cur_o, cur_o32)
+                    pl.store(out, cur_o, [i * VEC_M, j * VEC_N])
+
+    return gelu_vf_kernel
+
+
+GELU_VF_KERNELS = {
+    torch.bfloat16: make_gelu_vf_kernel(pl.DT_BF16, "ffn_gelu_vf_bf16"),
+    torch.float16: make_gelu_vf_kernel(pl.DT_FP16, "ffn_gelu_vf_fp16"),
+}
+
+
+def make_swiglu_vf_kernel(dtype, name):
+    @pl.jit(auto_mutex=True, name=name)
+    def swiglu_vf_kernel(
+        gate: pl.Tensor[[pl.DYNAMIC, pl.DYNAMIC], dtype],
+        up: pl.Tensor[[pl.DYNAMIC, pl.DYNAMIC], dtype],
+        out: pl.Tensor[[pl.DYNAMIC, pl.DYNAMIC], dtype],
+    ):
+        tt = pl.TileType(shape=[VEC_M, VEC_N], dtype=dtype, target_memory=pl.MemorySpace.Vec,
+                         valid_shape=[-1, -1])
+        tt_fp32 = pl.TileType(shape=[VEC_M, VEC_N], dtype=pl.DT_FP32, target_memory=pl.MemorySpace.Vec,
+                              valid_shape=[-1, -1])
+        t_g = pl.make_tile_group(type=tt, addrs=0x00000, mutex_ids=[0])
+        t_u = pl.make_tile_group(type=tt, addrs=0x04000, mutex_ids=[1])
+        t_g32 = pl.make_tile_group(type=tt_fp32, addrs=0x08000, mutex_ids=[2])
+        t_u32 = pl.make_tile_group(type=tt_fp32, addrs=0x0C000, mutex_ids=[3])
+        t_o32 = pl.make_tile_group(type=tt_fp32, addrs=0x10000, mutex_ids=[4])
+        t_o = pl.make_tile_group(type=tt, addrs=0x14000, mutex_ids=[5])
+        with pl.section_vector():
+            m, n = gate.shape[0], gate.shape[1]
+            m_blks = (m + VEC_M - 1) // VEC_M
+            n_blks = (n + VEC_N - 1) // VEC_N
+            start, end = range_rows(m_blks)
+            for i in pl.range(start, end, 1):
+                valid_m = pl.min(m - i * VEC_M, VEC_M)
+                for j in pl.range(0, n_blks, 1):
+                    valid_n = pl.min(n - j * VEC_N, VEC_N)
+                    cur_g, cur_u, cur_o = t_g.current(), t_u.current(), t_o.current()
+                    cur_g32, cur_u32 = t_g32.current(), t_u32.current()
+                    cur_o32 = t_o32.current()
+                    pl.set_validshape(cur_g, [valid_m, valid_n])
+                    pl.set_validshape(cur_u, [valid_m, valid_n])
+                    pl.set_validshape(cur_g32, [valid_m, valid_n])
+                    pl.set_validshape(cur_u32, [valid_m, valid_n])
+                    pl.set_validshape(cur_o32, [valid_m, valid_n])
+                    pl.set_validshape(cur_o, [valid_m, valid_n])
+                    pl.load(cur_g, gate, [i * VEC_M, j * VEC_N])
+                    pl.load(cur_u, up, [i * VEC_M, j * VEC_N])
+                    pl.cast(cur_g32, cur_g)
+                    pl.cast(cur_u32, cur_u)
+                    swiglu_rows_vf(cur_g32, cur_u32, cur_o32, valid_m, valid_n)
+                    pl.cast(cur_o, cur_o32)
+                    pl.store(out, cur_o, [i * VEC_M, j * VEC_N])
+
+    return swiglu_vf_kernel
+
+
+SWIGLU_VF_KERNELS = {
+    torch.bfloat16: make_swiglu_vf_kernel(pl.DT_BF16, "ffn_swiglu_vf_bf16"),
+    torch.float16: make_swiglu_vf_kernel(pl.DT_FP16, "ffn_swiglu_vf_fp16"),
+}
+
+
 def launch(kernel, cores, *args):
     kernel[None, cores](*args)
     torch.npu.synchronize()
 
 
-def ffn_activation_kernel(hidden_states, gate_proj_weight, up_proj_weight, down_proj_weight, output, config):
+def ffn_activation_kernel(
+    hidden_states, gate_proj_weight, up_proj_weight, down_proj_weight, output, config, use_vf=False
+):
     rows = hidden_states.shape[0]
     cols = up_proj_weight.shape[1]
     matmul_kernel = MATMUL_KERNELS[config.dtype]
+    gelu_kernels = GELU_VF_KERNELS if use_vf else GELU_KERNELS
+    swiglu_kernels = SWIGLU_VF_KERNELS if use_vf else SWIGLU_KERNELS
     up = torch.empty(rows, cols, dtype=config.dtype, device=_device)
     activated = torch.empty(rows, cols, dtype=config.dtype, device=_device)
 
     if config.activation == "gelu":
         launch(matmul_kernel, _cube_cores, hidden_states, up_proj_weight, up)
-        launch(GELU_KERNELS[config.dtype], _vec_cores, up, activated)
+        launch(gelu_kernels[config.dtype], _vec_cores, up, activated)
     elif config.activation == "swiglu":
         gate = torch.empty(rows, cols, dtype=config.dtype, device=_device)
         launch(matmul_kernel, _cube_cores, hidden_states, gate_proj_weight, gate)
         launch(matmul_kernel, _cube_cores, hidden_states, up_proj_weight, up)
-        launch(SWIGLU_KERNELS[config.dtype], _vec_cores, gate, up, activated)
+        launch(swiglu_kernels[config.dtype], _vec_cores, gate, up, activated)
     elif config.activation == "relu":
         launch(matmul_kernel, _cube_cores, hidden_states, up_proj_weight, up)
         launch(RELU_KERNELS[config.dtype], _vec_cores, up, activated)
@@ -426,10 +570,11 @@ def check_output(output, output_torch_ref):
     assert_allclose(output.cpu().to(torch.float32), output_torch_ref.cpu().to(torch.float32), rtol=3e-3, atol=3e-3)
 
 
-def test_ffn_static_gelu():
+def test_ffn_static_gelu(use_vf=False):
     """Test static FFN with GELU activation."""
+    suffix = " (VF)" if use_vf else ""
     print("=" * 60)
-    print("Testing Static FFN with GELU Activation")
+    print(f"Testing Static FFN with GELU Activation{suffix}")
     print("=" * 60)
 
     batch_size = 16
@@ -467,17 +612,19 @@ def test_ffn_static_gelu():
     output = torch.empty(batch_size, hidden_size, dtype=dtype, device=_device)
 
     ffn_activation_kernel(
-        hidden_states_torch, gate_proj_weight_torch, up_proj_weight_torch, down_proj_weight_torch, output, config
+        hidden_states_torch, gate_proj_weight_torch, up_proj_weight_torch, down_proj_weight_torch, output, config,
+        use_vf,
     )
     check_output(output, output_torch_ref)
-    print("✓ Static FFN with GELU test completed")
+    print(f"✓ Static FFN with GELU test completed{suffix}")
     print()
 
 
-def test_ffn_static_swiglu():
+def test_ffn_static_swiglu(use_vf=False):
     """Test static FFN with SwiGLU activation."""
+    suffix = " (VF)" if use_vf else ""
     print("=" * 60)
-    print("Testing Static FFN with SwiGLU Activation")
+    print(f"Testing Static FFN with SwiGLU Activation{suffix}")
     print("=" * 60)
 
     batch_size = 16
@@ -512,7 +659,8 @@ def test_ffn_static_swiglu():
     output = torch.empty(batch_size, hidden_size, dtype=dtype, device=_device)
 
     ffn_activation_kernel(
-        hidden_states_torch, gate_proj_weight_torch, up_proj_weight_torch, down_proj_weight_torch, output, config
+        hidden_states_torch, gate_proj_weight_torch, up_proj_weight_torch, down_proj_weight_torch, output, config,
+        use_vf,
     )
     print(f"Input shape: {hidden_states_torch.shape}")
     print(f"Gate weight shape: {gate_proj_weight_torch.shape}")
@@ -520,8 +668,16 @@ def test_ffn_static_swiglu():
     print(f"Down weight shape: {down_proj_weight_torch.shape}")
 
     check_output(output, output_torch_ref)
-    print("✓ Static FFN with SwiGLU test completed")
+    print(f"✓ Static FFN with SwiGLU test completed{suffix}")
     print()
+
+
+def test_ffn_static_gelu_vf():
+    test_ffn_static_gelu(use_vf=True)
+
+
+def test_ffn_static_swiglu_vf():
+    test_ffn_static_swiglu(use_vf=True)
 
 
 def test_ffn_dynamic_gelu(dynamic: bool = True):
@@ -633,6 +789,8 @@ CASES = [
     ("ffn_static_swiglu::test_ffn_static_swiglu", test_ffn_static_swiglu),
     ("ffn_static_relu::test_ffn_static_relu", test_ffn_static_relu),
     ("ffn_dynamic_gelu::test_ffn_dynamic_gelu", test_ffn_dynamic_gelu),
+    ("ffn_static_gelu_vf::test_ffn_static_gelu_vf", test_ffn_static_gelu_vf),
+    ("ffn_static_swiglu_vf::test_ffn_static_swiglu_vf", test_ffn_static_swiglu_vf),
 ]
 
 _device = None
@@ -644,8 +802,8 @@ def main():
     """Run FFN module examples.
 
     Usage:
-        python ffn_module_pro.py          # Run all examples
-        python ffn_module_pro.py --list   # List all examples
+        python ffn_module_pypto_pro.py          # Run all examples
+        python ffn_module_pypto_pro.py --list   # List all examples
     """
     global _device, _cube_cores, _vec_cores
     parser = argparse.ArgumentParser(

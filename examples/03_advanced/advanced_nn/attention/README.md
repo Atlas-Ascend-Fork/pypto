@@ -2,6 +2,11 @@
 
 本样例展示了如何使用 PyPTO 实现缩放点积注意力（Scaled Dot-Product Attention）机制，这是 Transformer 架构中最核心的组件。
 
+目录内提供两个版本：
+
+- `attention.py`：PyPTO Tensor 编程方式，通过组合 `pypto.matmul`、`pypto.softmax` 等算子完成计算，分块与中间结果的内存管理由框架完成。
+- `attention_pypto_pro.py`：PyPTO Pro Tile 编程方式，将 `attention.py` 用到的 `matmul`、`transpose`、`mul`、`softmax` 算子分别实现为 Pro Kernel，并按 `attention.py` 的算子顺序在 Host 侧依次启动。
+
 ## 总览介绍
 
 本样例涵盖了从基础注意力计算到完整的多头注意力（Multi-head Attention）实现的全部过程：
@@ -14,6 +19,11 @@
 ## 代码结构
 
 - **`attention.py`**: 包含注意力机制的核心实现逻辑、配置类以及详细的测试用例。
+- **`attention_pypto_pro.py`**: `attention.py` 的 PyPTO Pro 对应实现，包含矩阵乘、转置、标量乘法与 Softmax Kernel，由 `scaled_dot_product_attention_kernel` 和 `attention_with_projection_kernel` 按 `attention.py` 的顺序依次启动，并保留原有的两个测试用例；另提供 Softmax 基于 VF 寄存器接口实现（缩放系数并入 Softmax）的 `_vf` 用例。
+  - `attention_dynamic::test_attention_dynamic`: 4 维 Q/K/V 输入的缩放点积注意力用例。
+  - `attention_dynamic::test_attention_dynamic_vf`: Softmax 使用 VF 寄存器接口实现的缩放点积注意力用例。
+  - `attention_with_projection::test_attention_with_projection`: 包含 QKV 投影与输出投影的完整注意力用例。
+  - `attention_with_projection::test_attention_with_projection_vf`: Softmax 使用 VF 寄存器接口实现的完整注意力用例。
 
 ## 运行方法
 
@@ -39,6 +49,12 @@ python3 attention.py
 
 # 列出所有可用的样例
 python3 attention.py --list
+
+# 运行 PyPTO Pro 版本的注意力样例（需要 Ascend 950PR&950DT系列产品、Ascend 960PR&960DT系列产品）
+python3 attention_pypto_pro.py
+
+# 列出 PyPTO Pro 版本的所有用例
+python3 attention_pypto_pro.py --list
 ```
 
 ## 核心算法实现
